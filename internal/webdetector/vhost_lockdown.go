@@ -58,6 +58,13 @@ const (
 // whether anything changed, and ok=false when target has no active manual
 // challenge. A no-op (lifting an absent lockdown) writes no audit row.
 func (e *Engine) SetManualChallengeLockdownAs(target string, ttl time.Duration, actor string) (until time.Time, capped, changed, ok bool) {
+	return e.SetManualChallengeLockdownBy(target, ttl, actor, "")
+}
+
+// SetManualChallengeLockdownBy is SetManualChallengeLockdownAs with the
+// principal's name, recorded as the lockdown row's "by" (see
+// ManualChallengeVhostBy).
+func (e *Engine) SetManualChallengeLockdownBy(target string, ttl time.Duration, actor, by string) (until time.Time, capped, changed, ok bool) {
 	var want time.Time
 	if ttl > 0 {
 		if ttl > maxLockdownTTL {
@@ -86,6 +93,9 @@ func (e *Engine) SetManualChallengeLockdownAs(target string, ttl time.Duration, 
 	}
 	if actor != "" {
 		payload["actor"] = actor
+	}
+	if by != "" {
+		payload["by"] = by
 	}
 	logging.LogfCHALLENGES("[challenge][vhost] action=manual_lockdown host=%s lockdown=%v until=%s actor=%s",
 		target, on, untilStr, actorOrDash(actor))

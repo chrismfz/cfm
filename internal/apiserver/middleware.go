@@ -85,6 +85,29 @@ func withAuthnSubject(ctx context.Context, subject string) context.Context {
 	return context.WithValue(ctx, authnSubjectCtxKey{}, subject)
 }
 
+// withActorName records the principal's display name for audit rows
+// (webdet.CtxActorNameKey: the manual challenge rows' "by"). Never a
+// credential: a session's username, "local-cli", a scoped token's label (its
+// id when unlabelled). The admin token carries none, so cfm-web may name its
+// own signed-in operator (webdet.actorName).
+func withActorName(ctx context.Context, name string) context.Context {
+	if name == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, webdet.CtxActorNameKey{}, name)
+}
+
+// scopedActorName is a scoped token's audit name: its label, else its id.
+func scopedActorName(st *ScopedToken) string {
+	if st == nil {
+		return ""
+	}
+	if st.Label != "" {
+		return st.Label
+	}
+	return st.ID
+}
+
 func authnSubjectFromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
@@ -507,6 +530,7 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 					ctx = context.WithValue(ctx, webdet.CtxRoleKey{}, webdet.CtxRoleAdmin)
 					ctx = withAuthnMechanism(ctx, authnMechanismTokenAdmin)
 					ctx = withAuthnSubject(ctx, "admin")
+					ctx = withActorName(ctx, "local-cli")
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -521,6 +545,7 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 					ctx = context.WithValue(ctx, webdet.CtxRoleKey{}, webdet.CtxRoleScoped)
 					ctx = withAuthnMechanism(ctx, authnMechanismTokenScoped)
 					ctx = withAuthnSubject(ctx, st.ID) // per-token bucket: one scoped token can't drain another (Step 8)
+					ctx = withActorName(ctx, scopedActorName(st))
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -572,6 +597,7 @@ func TokenMiddleware(adminToken string, store *TokenStore, opts ...TokenMiddlewa
 				ctx = withAuthnMechanism(ctx, authnMechanismSession)
 				if u, ok := authUserFromContext(r.Context()); ok && u != nil && u.Username != "" {
 					ctx = withAuthnSubject(ctx, "user:"+u.Username) // per-user session bucket (Step 8)
+					ctx = withActorName(ctx, u.Username)
 				}
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return

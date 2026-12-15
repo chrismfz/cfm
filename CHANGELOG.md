@@ -29,8 +29,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   clicks). It survives a restart: after the 2026-12-15 deploy every live
   automatic arm in the fleet read score 0 / uniq_ip 0 / rps 0
   (`auto_rehydrated`), and the list never said which trigger armed it.
-  Admin only; absent for a manual arm. cfm-web's "Currently challenged"
-  reads it.
+  Admin only; present whenever the ledger holds an open automatic arm for
+  the host (a manual arm on top of one included). cfm-web's "Currently
+  challenged" reads it.
+- Manual vhost challenge history rows (`challenge_vhost_manual_on`,
+  `_manual_off`, `challenge_vhost_lockdown`) now carry `by`, who armed or
+  lifted it: a cfm-admin user name, `local-cli`, a scoped token's label, or
+  the operator an admin caller names (`by=` on `vhost/add`, `vhost/lockdown`
+  and `vhost/remove`; cfm-web passes its signed-in user). Only `actor`
+  (admin / scoped) was recorded before. A scoped history read never carries
+  `by`.
+- Automatic vhost challenge: the `challenge_vhost_auto_off` row now names
+  the `trigger` of the arm it ends (score_on, uniqip_on, uniqip_max), so a
+  lift reads on its own without finding its arm.
+- Automatic form arm: a natural lapse writes its own
+  `challenge_form_arm` row (`action=expired`, with the rule id and the
+  expiry), once; before, a form arm that simply ran out left no row, and a
+  reader could not tell an expired arm from a live one without the rule
+  list. An arm that lapses while the daemon is down is not reported.
 
 ## 2026.12.14
 

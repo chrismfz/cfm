@@ -86,6 +86,11 @@ var scopedRedactedPayloadKeys = map[string]struct{}{
 	"lift_net": {},
 	"lift_asn": {},
 	"why":      {},
+	// Who armed or lifted a manual vhost challenge or a lockdown
+	// (manual_challenge.go, vhost_lockdown.go, 2026-12-15) — the eleventh
+	// entry: an operator's user name or token label. Generic name, withheld
+	// on every row type.
+	"by": {},
 }
 
 // scopedRedactedPayloadPrefix strips every v2_* key (v2_via, v2_waived,
@@ -117,8 +122,8 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // (scopedRedactedPayloadKeys) from history rows before they leave the endpoint
 // for a SCOPED (cPanel) caller. Admin callers see the rows untouched.
 //
-// Eight entries today; the fifth (the v2 family) and the sixth (ips +
-// good_bots) are groups of keys.
+// Eleven entries today; the fifth (the v2 family), the sixth (ips +
+// good_bots), the ninth and the tenth are groups of keys.
 //
 // The first is payload.sig — the ChallengeV2 Rung-1 device readings
 // (hardwareConcurrency, deviceMemory, devicePixelRatio, pointer/touch/key
@@ -250,6 +255,13 @@ func hasScopedRedactedKey(p map[string]interface{}) bool {
 // The challenge_form_arm row (2026-12-11, form_autoarm.go) carries the same
 // network keys and why, withheld the same way; its endpoint, action, rule id,
 // until and counts stay: the challenge on the tenant's own form.
+//
+// The eleventh is payload.by (2026-12-15) on the manual vhost challenge and
+// lockdown rows (challenge_vhost_manual_on/off, challenge_vhost_lockdown):
+// the name of who armed or lifted it — a cfm-admin user name, the label of a
+// scoped token, or a name cfm-web passed for its own signed-in user. An
+// operator's identity is not tenant data. The actor (admin / scoped) stays:
+// the tenant may know whether the challenge on its vhost was its own.
 //
 // The payload map is copied rather than edited so the caller's own map is
 // never mutated, but note the LIMIT of that: the slice element is reassigned

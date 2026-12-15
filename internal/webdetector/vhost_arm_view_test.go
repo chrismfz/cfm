@@ -54,7 +54,7 @@ func TestHandleChallengeVhost_ArmAdminOnly(t *testing.T) {
 	vhostArms.reset()
 	t.Cleanup(vhostArms.reset)
 	e.chalAPI.RecordVhostAuto("shop.example.com", true, SuspiciousRow{Score: 0.8}, 0.72, 0.6, time.Hour)
-	vhostArms.openArm("shop.example.com", "score_on", SuspiciousRow{Score: 0.8, UniqueIPs: 90}, time.Hour, 1, time.Now())
+	vhostArms.openArm("shop.example.com", "score_on", SuspiciousRow{Score: 0.8, UniqueIPs: 90}, time.Hour, e.armEngineID(), time.Now())
 	read := func(ctxAdmin bool) ChallengeVhostState {
 		t.Helper()
 		ctx := scopedCtx("shop.example.com")
@@ -93,5 +93,14 @@ func TestHandleChallengeVhost_ArmAdminOnly(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("list: %s", rr.Body.String())
+	}
+
+	// The arm goes with its close: the row stays (the store's own state),
+	// the ledger's evidence does not.
+	if _, ok := vhostArms.closeArm("shop.example.com", time.Now()); !ok {
+		t.Fatal("close: no arm")
+	}
+	if v := read(true); v.Arm != nil {
+		t.Fatalf("closed arm still shown: %+v", v.Arm)
 	}
 }

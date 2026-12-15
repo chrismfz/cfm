@@ -82,12 +82,19 @@ type formArmState struct {
 	// arms: how many times this daemon armed an endpoint (auto_on), the
 	// history row's arm_count
 	arms map[string]int
+	// live: the until of each automatic rule this process saw enabled and
+	// not yet expired (ident → until). A rule seen expired with the same
+	// until lapsed on its own: one "expired" row (2026-12-15), so the
+	// history says when a form arm ended without a take-down. A rule that
+	// lapsed while the daemon was down, or was already lapsed when it
+	// started, was never seen live and writes none.
+	live map[string]time.Time
 }
 
 var formArms = newFormArmState()
 
 func newFormArmState() *formArmState {
-	return &formArmState{mine: map[string]time.Time{}, ids: map[string]string{}, tomb: map[string]time.Time{}, logged: map[string]time.Time{}, arms: map[string]int{}}
+	return &formArmState{mine: map[string]time.Time{}, ids: map[string]string{}, tomb: map[string]time.Time{}, logged: map[string]time.Time{}, arms: map[string]int{}, live: map[string]time.Time{}}
 }
 
 func formArmIdent(host, path string) string { return host + "\x00" + path }
@@ -269,6 +276,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 		id := fa.ids[ident]
 		delete(fa.mine, ident)
 		delete(fa.ids, ident)
+		delete(fa.live, ident)
 		if now.Before(until) {
 			fa.tomb[ident] = now.Add(formArmTombstone)
 			host, path, _ := strings.Cut(ident, "\x00")
@@ -300,11 +308,19 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 			// a disabled one stays: it is the operator's "keep it off"
 			fa.mine[ident] = r.Match.untilAt
 			fa.ids[ident] = r.ID
+			if ev, ok := fa.noteLive(ident, r, now); ok {
+				rows = append(rows, ev)
+				if logOn {
+					logging.LogfCHALLENGES("[challenge][form] action=expired host=%s path=%s rule_id=%s until=%s",
+						host, formArmLogPath(r.Match.PathAny[0]), r.ID, r.Match.untilAt.Format(time.RFC3339))
+				}
+			}
 			continue
 		}
 		if st.Remove(r.ID) {
 			delete(fa.mine, ident)
 			delete(fa.ids, ident)
+			delete(fa.live, ident)
 			delete(auto, ident)
 			if !r.Match.Expired(now) {
 				live--
@@ -381,6 +397,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 			}
 			until = nr.Match.untilAt
 			fa.mine[ident] = until
+			fa.live[ident] = until
 			fa.ids[ident] = nr.ID
 			auto[ident] = nr
 			act := "auto_refresh"
@@ -423,6 +440,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 			continue
 		}
 		fa.mine[ident] = until
+		fa.live[ident] = until
 		fa.ids[ident] = nr.ID
 		auto[ident] = nr
 		live++
@@ -437,9 +455,31 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 	}
 }
 
+// noteLive tracks an automatic rule's life under fa.mu: an enabled rule not
+// yet expired is remembered with its until; the same rule seen expired with
+// that until returns its "expired" row (once). A disabled rule, or one whose
+// until moved (a refresh), is not a lapse.
+func (fa *formArmState) noteLive(ident string, r TrafficRule, now time.Time) (HistoryEvent, bool) {
+	if !r.Enabled || r.Match.untilAt.IsZero() {
+		delete(fa.live, ident)
+		return HistoryEvent{}, false
+	}
+	if !r.Match.Expired(now) {
+		fa.live[ident] = r.Match.untilAt
+		return HistoryEvent{}, false
+	}
+	seen, ok := fa.live[ident]
+	if !ok || !seen.Equal(r.Match.untilAt) {
+		return HistoryEvent{}, false
+	}
+	delete(fa.live, ident)
+	return formArmRow(now, "expired", r.Scope.Vhosts[0], r.Match.PathAny[0], r.ID, r.Match.untilAt, nil, 0), true
+}
+
 // formArmRow is the challenge_form_arm detection_history row: one per arm
-// (auto_on), take-down (auto_off:<why>) and operator removal, never per
-// refresh. With the reading (an arm) it carries who posted: the top network
+// (auto_on), take-down (auto_off:<why>), operator removal and natural lapse
+// (expired, seen live by this process: noteLive), never per refresh. With
+// the reading (an arm) it carries who posted: the top network
 // and ASN and their lift against the vhost's readers, the counts and the rule
 // terms. top_net / top_asn / lift_net / lift_asn / why are withheld from
 // scoped callers (scopedRedactedPayloadKeys, the form_abuse row's entry);

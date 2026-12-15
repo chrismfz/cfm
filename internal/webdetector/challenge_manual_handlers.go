@@ -31,6 +31,10 @@ type chalVhostAddRequest struct {
 	// their own vhosts: it only adds challenges, on a vhost they own.
 	Lockdown    *bool  `json:"lockdown"`
 	LockdownTTL string `json:"lockdown_ttl"`
+	// By names the operator for an admin caller whose credential has none
+	// (an admin token: cfm-web passes its signed-in user). Ignored for a
+	// scoped caller and when the login itself names one (actorName).
+	By string `json:"by"`
 }
 
 type chalVhostAddResponse struct {
@@ -119,6 +123,49 @@ func actorFromScope(scope map[string]struct{}) string {
 	return "scoped"
 }
 
+// CtxActorNameKey carries the authenticated principal's display name, set by
+// the apiserver middleware where the login names one: a cfm-admin session's
+// username, "local-cli" for the node's own CLI token, a scoped token's label.
+// Never a credential. An admin token carries none.
+type CtxActorNameKey struct{}
+
+// maxActorNameLen caps the recorded name (history payload "by").
+const maxActorNameLen = 64
+
+// actorName is who armed, for the manual history rows' "by" (2026-12-15):
+// the name the login carries (CtxActorNameKey), else, for an ADMIN caller
+// only, the name the request gives (claimed: an admin token has no name of
+// its own, so cfm-web passes its signed-in operator). A scoped caller can
+// never claim a name. "" = not known. Control characters are stripped and
+// the length capped, as for the reason.
+func actorName(r *http.Request, claimed string) string {
+	if r != nil {
+		if n, _ := r.Context().Value(CtxActorNameKey{}).(string); n != "" {
+			return capAuditText(n, maxActorNameLen)
+		}
+	}
+	if claimed == "" || !IsAdminRequest(r) {
+		return ""
+	}
+	return capAuditText(claimed, maxActorNameLen)
+}
+
+// capAuditText is sanitizeAuditReason with another length cap.
+func capAuditText(s string, maxLen int) string {
+	s = sanitizeAuditReason(s)
+	if len(s) <= maxLen {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > maxLen {
+			break
+		}
+		cut = i
+	}
+	return s[:cut]
+}
+
 // scopedMaxChallengeTTL caps how long a SCOPED (cPanel customer) token may arm
 // a manual challenge on its own vhost (docs/challenge-arming.md §1.7, a
 // tenant's own emergency arm: the panic button is a temporary shield, not a permanent config — a customer who wants a
@@ -155,6 +202,9 @@ const rungWildcardNote = "wildcard host: the vhost grain matches exact hosts (an
 // An optional rung (older callers) changes nothing: see chalVhostAddRequest.Rung.
 // lockdown absent keeps the arm's lockdown (a re-arm never lifts it); see
 // vhost/lockdown for switching it on an armed vhost without re-arming.
+// by (optional, query or body) names the operator on the manual_on row for
+// an admin caller whose login names no one (actorName; a scoped caller's is
+// ignored).
 //
 // Scoped tokens: own vhosts only (vhostAllowed, fail-closed), and the TTL is
 // clamped to scopedMaxChallengeTTL (24h) with ttl_capped=true in the
@@ -166,6 +216,7 @@ func (e *Engine) handleChallengeVhostAdd(w http.ResponseWriter, r *http.Request)
 		Reason:      r.URL.Query().Get("reason"),
 		Rung:        r.URL.Query().Get("rung"),
 		LockdownTTL: r.URL.Query().Get("lockdown_ttl"),
+		By:          r.URL.Query().Get("by"),
 	}
 	if v, set, err := parseLockdownParam(r.URL.Query().Get("lockdown")); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -199,6 +250,9 @@ func (e *Engine) handleChallengeVhostAdd(w http.ResponseWriter, r *http.Request)
 		}
 		if bodyReq.LockdownTTL != "" {
 			req.LockdownTTL = bodyReq.LockdownTTL
+		}
+		if bodyReq.By != "" {
+			req.By = bodyReq.By
 		}
 	}
 
@@ -268,14 +322,15 @@ func (e *Engine) handleChallengeVhostAdd(w http.ResponseWriter, r *http.Request)
 	}
 
 	actor := actorFromScope(scope)
-	e.ManualChallengeVhostAs(req.Host, ttl, req.Reason, actor)
+	by := actorName(r, req.By)
+	e.ManualChallengeVhostBy(req.Host, ttl, req.Reason, actor, by)
 	lockCapped := false
 	if req.Lockdown != nil {
 		lt := time.Duration(0)
 		if *req.Lockdown {
 			lt = lockTTL
 		}
-		_, lockCapped, _, _ = e.SetManualChallengeLockdownAs(req.Host, lt, actor)
+		_, lockCapped, _, _ = e.SetManualChallengeLockdownBy(req.Host, lt, actor, by)
 	}
 
 	tier := e.challengeV2VhostTier(req.Host)
@@ -311,14 +366,16 @@ func (e *Engine) handleChallengeVhostAdd(w http.ResponseWriter, r *http.Request)
 // lockdown=1 to do both at once). Lifting an absent lockdown is a no-op
 // (changed=false, no audit row). Scope: as vhost/add — a scoped token may
 // lock down its own vhost (it only adds challenges, on a vhost it owns).
+// by: as vhost/add (actorName), recorded on the lockdown row.
 func (e *Engine) handleChallengeVhostLockdown(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	type lockdownRequest struct {
 		Host     string `json:"host"`
 		Lockdown *bool  `json:"lockdown"`
 		TTL      string `json:"ttl"`
+		By       string `json:"by"` // see chalVhostAddRequest.By
 	}
-	req := lockdownRequest{Host: q.Get("host"), TTL: q.Get("ttl")}
+	req := lockdownRequest{Host: q.Get("host"), TTL: q.Get("ttl"), By: q.Get("by")}
 	if v, set, err := parseLockdownParam(q.Get("lockdown")); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -339,6 +396,9 @@ func (e *Engine) handleChallengeVhostLockdown(w http.ResponseWriter, r *http.Req
 		}
 		if body.TTL != "" {
 			req.TTL = body.TTL
+		}
+		if body.By != "" {
+			req.By = body.By
 		}
 	}
 	host := normalizeHost(req.Host)
@@ -380,7 +440,7 @@ func (e *Engine) handleChallengeVhostLockdown(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "the arm covering " + host + " is on " + target + ", which is not in scope"})
 		return
 	}
-	_, capped, changed, ok := e.SetManualChallengeLockdownAs(target, ttl, actorFromScope(scope))
+	_, capped, changed, ok := e.SetManualChallengeLockdownBy(target, ttl, actorFromScope(scope), actorName(r, req.By))
 	if !ok {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "the manual challenge on " + target + " expired"})
 		return
@@ -413,16 +473,22 @@ func tierJSON(t vhostV2Tier) map[string]string {
 }
 
 // POST /api/v1/challenge/vhost/remove
-// Body: { "host": "example.gr" }
-// Also accepts: ?host=example.gr
+// Body: { "host": "example.gr", "by": "chris" }
+// Also accepts: ?host=example.gr&by=chris
+// by: as vhost/add (actorName), recorded on the manual_off row.
 func (e *Engine) handleChallengeVhostRemove(w http.ResponseWriter, r *http.Request) {
 	host := r.URL.Query().Get("host")
+	by := r.URL.Query().Get("by")
 	if host == "" {
 		var body struct {
 			Host string `json:"host"`
+			By   string `json:"by"` // see chalVhostAddRequest.By
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body)
 		host = body.Host
+		if by == "" {
+			by = body.By
+		}
 	}
 
 	host = normalizeHost(host)
@@ -438,7 +504,7 @@ func (e *Engine) handleChallengeVhostRemove(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	e.ClearManualChallengeVhostAs(host, actorFromScope(scope))
+	e.ClearManualChallengeVhostBy(host, actorFromScope(scope), actorName(r, by))
 
 	writeJSON(w, http.StatusOK, map[string]string{
 		"host":   host,

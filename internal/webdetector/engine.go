@@ -1463,6 +1463,8 @@ func (e *Engine) RecordVhostAuto(host string, active bool, row SuspiciousRow, on
 	typ := "challenge_vhost_auto_off"
 	if active {
 		typ = "challenge_vhost_auto_on"
+	} else {
+		payload = withArmTrigger(host, payload)
 	}
 	e.appendHistory(HistoryEvent{TsUnix: time.Now().Unix(), Type: typ, Host: host, Mode: "auto", Score: row.Score, UniqIP: row.UniqueIPs, RPS: row.RPS, Reason: strings.Join(row.Reasons, ","), Payload: payload})
 }

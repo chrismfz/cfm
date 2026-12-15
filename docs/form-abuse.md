@@ -658,10 +658,12 @@ auto-written traffic rule.
 - **Kill switch:** `[webdetector] CHALLENGE_V2_AUTO_FORM` (default 1); 0
   arms nothing new and removes the live automatic rules at the next tick
   (a disabled one stays).
-- **Lines:** `[challenge][form] action=auto_on|auto_refresh|auto_off|
+- **Lines:** `[challenge][form] action=auto_on|auto_refresh|auto_off|expired|
   removed_by_operator|changed_by_operator|would_arm_skipped host= path= …` in the challenges
   log, and a `challenge_form_arm` detection_history row per arm
-  (`auto_on`), take-down (`auto_off:<why>`) and operator removal, never per
+  (`auto_on`), take-down (`auto_off:<why>`), natural lapse (`expired`,
+  since 2026-12-15: once per arm this daemon saw live, so a lapse while it
+  was down is not reported) and operator removal, never per
   refresh: the endpoint, the rule id and until, the counts, the top network
   and ASN with their lift, the rule terms and `arm_count` (how often this
   daemon armed the endpoint). Query: `detection_history

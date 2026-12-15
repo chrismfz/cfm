@@ -65,3 +65,23 @@ func (l *armLedger) ownArmView(host string) *ChallengeVhostArm {
 		Asks: a.asks, AskedClients: len(a.asked), Clicks: a.clicks,
 	}
 }
+
+// withArmTrigger adds the trigger of host's own open arm to an auto_off
+// row's payload (2026-12-15): the lift names what it ends, so a reader of
+// the history alone (cfm-web) need not find the auto_on. The callers write
+// the row BEFORE armClosed, while the ledger still holds the arm; a host the
+// ledger never booked (or a payload that already names one) is unchanged.
+func withArmTrigger(host string, payload map[string]interface{}) map[string]interface{} {
+	if _, ok := payload["trigger"]; ok {
+		return payload
+	}
+	trigger, _, ok := vhostArms.ownArm(host, time.Now())
+	if !ok || trigger == "" {
+		return payload
+	}
+	if payload == nil {
+		payload = map[string]interface{}{}
+	}
+	payload["trigger"] = trigger
+	return payload
+}
