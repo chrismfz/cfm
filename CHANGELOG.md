@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- WAF rule 530 (WooCommerce add-to-cart crawling): a GET `add-to-cart` with
+  no Referer, no same-site Fetch Metadata and no cart or login cookie is now
+  challenged (`challenge_v2`) instead of only logged. Three days on the
+  fleet: ~320 000 such requests from rotating residential networks, one page
+  each, none a person; each one opened a WooCommerce session and cart in PHP.
+  Crawlers keep their redirect, links from other sites and in-app browsers
+  stay logged only, and a shopper browsing the shop is never affected.
 
 ## 2026.12.15
 

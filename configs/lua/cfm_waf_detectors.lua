@@ -10799,7 +10799,9 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
     return "CRAWLER"
   end
   if ref then return "XSITE" end
-  return "NO_REFERER"
+  -- in_app: the caller keeps a named in-app browser's NO_REFERER at
+  -- logonly (a link in an app's post or ad opens with no Referer)
+  return "NO_REFERER", in_app
 end
 
 

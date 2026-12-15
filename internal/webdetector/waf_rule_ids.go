@@ -246,9 +246,11 @@ var wafRuleIDs = []WAFRule{
 	// rule (2026-10-06), removed 2026-10-08 (CHANGELOG "Removed").
 	// 530: a WooCommerce add-to-cart GET from a crawler or from a browser UA
 	// with no same-site Referer and no cart/login cookie (crawl cost, not an
-	// attack). Logonly: every tag is client-authored. No block rule, so the
-	// family is never armed for waf_security.
-	{ID: 530, Name: "rule_wc_cart_get_crawl", ReasonFamily: "WAF_CART_CRAWL", DefaultMode: "logonly"},
+	// attack). challenge_v2 since 2026-12-15 for the NO_REFERER tag only (not
+	// a named in-app browser's): the Lua clamps CRAWLER, XSITE and in-app to
+	// logonly. Every tag is client-authored, so no block rule and the family
+	// is never armed for waf_security (a challenge tier never feeds it).
+	{ID: 530, Name: "rule_wc_cart_get_crawl", ReasonFamily: "WAF_CART_CRAWL", DefaultMode: "challenge_v2"},
 
 	// 6xx header / protocol anomaly
 	{ID: 601, Name: "rule_ctrl_chars", ReasonFamily: "WAF_CTRL_CHARS", DefaultMode: "challenge_v2"},

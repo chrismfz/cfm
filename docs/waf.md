@@ -1718,7 +1718,8 @@ hides a 201 one for that IP. Give 202 its own family at the promotion if
 
 ## Rule 530 — `rule_wc_cart_get_crawl` (WooCommerce add-to-cart crawling)
 
-Family **`WAF_CART_CRAWL`**, `logonly`, a cost signal. WooCommerce adds to the
+Family **`WAF_CART_CRAWL`**, `challenge_v2` since 2026-12-15 for the
+`NO_REFERER` tag only (below; the other tags `logonly`), a cost signal. WooCommerce adds to the
 cart for any `add-to-cart=<id>` request, and listings print that link on every
 product. Each crawled request starts a session and writes a cart, uncached,
 at 1-3 s of PHP. One day on six nodes (2026-11-17): ~265 000 such GETs, mostly
@@ -1779,8 +1780,25 @@ in the access log). The redirect:
   fields as sent, and sends a path with leading slashes collapsed (`//x/`
   would be another site's URL).
 
-`NO_REFERER` and `XSITE` stay logonly: real shoppers from ad campaigns may be
-among them. `wc_cart_crawl_redirect = false` in `cfm_waf_config.lua` turns
+**`NO_REFERER` is challenged (`challenge_v2`, since 2026-12-15).** The
+three-day read to 12-15 (7 of 8 nodes, every WooCommerce node): ~320 000
+`add-to-cart` GETs from ~216 000 addresses on dozens of shops a node (titan
+96 k, orion 71 k, rigel 64 k, mars 39 k, earth 30 k), rotating residential and
+proxy networks (Byteplus, Zenlayer, NTT, GTT, RCN, Cox, hundreds more), two
+fingerprints carrying most of it. On orion, of 17 020 of their visits in the
+client ledger: 96 % one page, 99 % no asset, 99 % no cookie, no Referer,
+though 94 % sent Sec-Fetch-Mode (real browsers); none of the 47 714
+addresses had ever solved a challenge with input. The tag clamp in
+`cfm_waf.lua` keeps everything else at `logonly` whatever the rule's mode:
+`CRAWLER` (its 301 follows a logonly verdict), `XSITE` (a link from another
+site: an ad, a comparison site, possibly a person) and a named in-app
+browser's `NO_REFERER` (a link in an app's post or ad opens with no
+Referer). A shopper browsing the shop is never tagged (the stand-downs
+above). Who pays: a person opening a direct `add-to-cart` link with no
+Referer outside an app, a newsletter's "buy now" in a desktop mail client:
+one challenge. The challenge tier never feeds `waf_security` (no ban).
+`rule_wc_cart_get_crawl = "logonly"` (the cfm-admin WAF page or
+`cfm_waf_config.lua`) turns it back to measurement. `wc_cart_crawl_redirect = false` in `cfm_waf_config.lua` turns
 the redirect off (next edge reload). No family block rule is planned, so
 `waf_security` never arms the family.
 
