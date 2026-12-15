@@ -162,7 +162,7 @@ func (e *Engine) handleSiteCacheGet(w http.ResponseWriter, r *http.Request) {
 // one TTL without touching the static tier or the cookie settings. A NEW host
 // must enable a tier, or turn BOTH off explicitly (an opt-out — see Apply).
 // Clearing takes an explicit value: `"strict_cookies":false`,
-// `"auth_cookies":[]`, `"ttl":""`. A SiteCacheEntry as returned by get is
+// `"auth_cookies":[]`, `"tracking_cookies":[]`, `"ttl":""`. A SiteCacheEntry as returned by get is
 // accepted too, but its omitempty fields drop exactly those values, so posting
 // an edited entry back cannot clear them (it keeps them — the safe direction);
 // and it always carries both tiers' "enabled", so for a NEW host with both
@@ -345,8 +345,8 @@ func siteCacheAuditState(e SiteCacheEntry) string {
 		}
 		return t.Recipe
 	}
-	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d gen=%d",
-		tier(e.Static), tier(e.Micro), e.StrictCookies, len(e.AuthCookies), e.Generation)
+	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d gen=%d",
+		tier(e.Static), tier(e.Micro), e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), e.Generation)
 }
 
 // siteCacheNoPolicyMsg explains a 404 for host: plainly "no policy", or — when

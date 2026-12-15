@@ -8,7 +8,17 @@ import {
   MICRO_RECIPES_OFFERED,
   MICRO_BUCKETS,
   MAX_AUTH_COOKIES,
+  MAX_TRACKING_COOKIES,
   MAX_HOST_LEN,
+  BUILTIN_TRACKING,
+  TRACKING_PRESETS,
+  TRACKING_SESSION_WORDS,
+  TRACKING_SESSION_PREFIXES,
+  TRACKING_SESSION_EXACT,
+  trackingCookieError,
+  parseTrackingCookies,
+  presetState,
+  togglePreset,
   canonHost,
   hostError,
   parseTTLSeconds,
@@ -72,6 +82,7 @@ test("the limits are site_cache.go's", () => {
     return Number(m[1]);
   };
   assert.equal(MAX_AUTH_COOKIES, constOf("maxSiteCacheAuthCookies"));
+  assert.equal(MAX_TRACKING_COOKIES, constOf("maxSiteCacheTrackingCookies"));
   assert.equal(MAX_HOST_LEN, constOf("maxSiteCacheHostLen"));
 });
 
@@ -102,6 +113,10 @@ test("the shared ttl / bucket / host / cookie cases", () => {
       assert.equal(String(microBucketSeconds(c.input)), c.want, where);
     } else if (c.kind === "host") {
       assert.equal(hostError(c.input) === "" ? "ok" : "bad", c.want, where);
+    } else if (c.kind === "tracking") {
+      assert.equal(trackingCookieError(c.input) === "" ? "ok" : "bad", c.want, where);
+      const parsed = parseTrackingCookies(c.input);
+      assert.equal(parsed.errors.length === 0 && parsed.names.length === 1 ? "ok" : "bad", c.want, `${where} via parseTrackingCookies`);
     } else if (c.kind === "cookie" || c.kind === "cookieq") {
       const name = c.kind === "cookieq" ? JSON.parse(`"${c.input}"`) : c.input;
       assert.equal(cookieNameError(name) === "" ? "ok" : "bad", c.want, where);
@@ -112,7 +127,7 @@ test("the shared ttl / bucket / host / cookie cases", () => {
       assert.fail(`${where}: unknown kind`);
     }
   }
-  for (const k of ["ttl", "bucket", "host", "cookie", "cookieq"]) assert.ok(counts[k] > 0, `no ${k} cases`);
+  for (const k of ["ttl", "bucket", "host", "cookie", "cookieq", "tracking"]) assert.ok(counts[k] > 0, `no ${k} cases`);
 });
 
 // ── Host / TTL / cookie helpers ───────────────────────────────────────────
@@ -353,4 +368,71 @@ test("generationSinceMs: a wall-clock generation is a time, a counter is not", (
   assert.equal(generationSinceMs(7, now), null);
   assert.equal(generationSinceMs(999999999999, now), null, "below the daemon's 1e12 floor: a legacy counter");
   assert.equal(generationSinceMs(now + 2 * 86400000, now), null);
+});
+
+// ── Tracking cookies ──────────────────────────────────────────────────────
+
+test("TRACKING_SESSION_WORDS is site_cache.go's siteCacheTrackingSessionWords", () => {
+  const src = read("internal/webdetector/site_cache.go");
+  const m = /var siteCacheTrackingSessionWords = \[\]string\{([\s\S]*?)\n\}/.exec(src);
+  assert.ok(m, "no siteCacheTrackingSessionWords in site_cache.go");
+  const words = [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
+  assert.deepEqual([...TRACKING_SESSION_WORDS], words);
+  const p = /var siteCacheTrackingSessionPrefixes = \[\]string\{([\s\S]*?)\n\}/.exec(src);
+  assert.ok(p, "no siteCacheTrackingSessionPrefixes in site_cache.go");
+  assert.deepEqual([...TRACKING_SESSION_PREFIXES], [...p[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
+  const e = /var siteCacheTrackingSessionExact = map\[string\]struct\{\}\{([\s\S]*?)\n\}/.exec(src);
+  assert.ok(e, "no siteCacheTrackingSessionExact in site_cache.go");
+  assert.deepEqual([...TRACKING_SESSION_EXACT].sort(), [...e[1].matchAll(/"([^"]+)":/g)].map((x) => x[1]).sort());
+});
+
+test("BUILTIN_TRACKING lists cfm_cache.lua's built-in tracking names", () => {
+  const m = /^local MICRO_SETCOOKIE_TRACKING_EXACT = \{([\s\S]*?)\n\}/m.exec(read("configs/lua/cfm_cache.lua"));
+  assert.ok(m, "no MICRO_SETCOOKIE_TRACKING_EXACT in cfm_cache.lua");
+  const lua = [...m[1].matchAll(/\["([^"]+)"\]\s*=\s*true/g)].map((x) => x[1]).sort();
+  const page = BUILTIN_TRACKING.flatMap((b) => b.names).filter((n) => !n.includes("<")).sort();
+  assert.deepEqual(page, lua);
+});
+
+test("the presets are valid tracking names and none is built in", () => {
+  const builtin = new Set(BUILTIN_TRACKING.flatMap((b) => b.names));
+  for (const p of TRACKING_PRESETS) {
+    for (const n of p.names) {
+      assert.equal(trackingCookieError(n), "", `${p.key}: ${n}`);
+      assert.ok(!builtin.has(n), `${p.key}: ${n} is built in already`);
+    }
+  }
+});
+
+test("parseTrackingCookies: case-sensitive dedup, sorted, refuses an auth-list overlap", () => {
+  assert.deepEqual(parseTrackingCookies(" _clsk, _clck, _clck, _CLCK ").names, ["_CLCK", "_clck", "_clsk"]);
+  const r = parseTrackingCookies("_clck, my_id", ["MY_ID"]);
+  assert.deepEqual(r.names, ["_clck"]);
+  assert.match(r.errors.join(" "), /also on this vhost's auth cookies/);
+});
+
+test("presetState / togglePreset drive the editor's tracking menu", () => {
+  assert.deepEqual(presetState(""), { clarity: "none", hotjar: "none" });
+  assert.deepEqual(presetState("_clck"), { clarity: "some", hotjar: "none" });
+  let csv = togglePreset("_x_id", "clarity", true);
+  assert.equal(csv, "_x_id, _clck, _clsk");
+  assert.equal(presetState(csv).clarity, "all");
+  assert.equal(togglePreset(togglePreset(csv, "clarity", true), "clarity", false), "_x_id");
+});
+
+test("tracking cookies in the form: patch, validation, generation warning", () => {
+  const entry = { host: "a.com", micro: { enabled: true, recipe: "micro_safe", ttl: "5s" }, tracking_cookies: ["_clck"] };
+  const f = formFromEntry(entry);
+  assert.equal(f.trackingCookies, "_clck");
+  assert.equal(buildPatch(f, entry).tracking_cookies, undefined, "untouched → not sent");
+  f.trackingCookies = "_clck, _clsk";
+  assert.deepEqual(buildPatch(f, entry).tracking_cookies, ["_clck", "_clsk"]);
+  assert.match(validateForm(f, { original: entry }).warnings.join(" "), /new generation/);
+  f.trackingCookies = "";
+  assert.deepEqual(buildPatch(f, entry).tracking_cookies, [], "cleared → an empty list");
+  f.trackingCookies = "PHPSESSID";
+  assert.match(validateForm(f, { original: entry }).errors.join(" "), /Tracking cookie "PHPSESSID"/);
+  const nf = { ...emptyForm(), host: "b.com", microOn: true, trackingCookies: "_clck" };
+  assert.deepEqual(buildPatch(nf).tracking_cookies, ["_clck"]);
+  assert.equal(buildPatch({ ...nf, trackingCookies: "" }).tracking_cookies, undefined);
 });

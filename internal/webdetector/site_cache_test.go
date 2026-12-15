@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -1304,6 +1306,119 @@ func TestSiteCacheAuthCookieValidation(t *testing.T) {
 	}
 }
 
+func TestSiteCacheTrackingCookies(t *testing.T) {
+	s := newSiteCacheTestStore(t)
+	on := &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("micro_safe")}
+	ok := []string{" _clck ", "_clsk", "_hjSessionUser_*", "_hjSession_*", "_pk_id*", "_clck"}
+	e, err := s.Apply(SiteCachePatch{Host: "a.com", Micro: on, TrackingCookies: &ok}, false)
+	if err != nil || strings.Join(e.TrackingCookies, ",") != "_clck,_clsk,_hjSessionUser_*,_hjSession_*,_pk_id*" {
+		t.Fatalf("valid tracking names (trimmed, deduped, sorted): %v %v", err, e.TrackingCookies)
+	}
+	gen := e.Generation
+	for _, bad := range [][]string{
+		{"PHPSESSID"}, {"wordpress_logged_in_*"}, {"wp_woocommerce_session_x"}, {"sess*"}, {"my_session"}, {"app_sid"},
+		{"cfm_clearance"}, {"XSRF-TOKEN"}, {"_csrf"}, {"edd_items_in_cart"}, {"auth"}, {"wp-settings-1"},
+		{"a b"}, {"a=b"}, {"a.b"}, {"cart[id]"}, {"ab*"}, {"*"}, {"__Host-x"}, {strings.Repeat("c", 129)},
+	} {
+		if _, err := s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &bad}, false); err == nil {
+			t.Errorf("tracking names %q accepted", bad)
+		}
+	}
+	if got, _ := s.Get("a.com"); got.Generation != gen || len(got.TrackingCookies) != 5 {
+		t.Fatalf("a rejected patch changed the stored policy: %+v", got)
+	}
+	// a name on the vhost's own auth cookies is never a tracking cookie
+	auth := []string{"_clsk"}
+	if _, err := s.Apply(SiteCachePatch{Host: "a.com", AuthCookies: &auth}, false); err == nil ||
+		!strings.Contains(err.Error(), "auth cookies") {
+		t.Fatalf("auth/tracking overlap: err = %v", err)
+	}
+	many := make([]string, maxSiteCacheTrackingCookies+1)
+	for i := range many {
+		many[i] = "_t" + strconv.Itoa(i)
+	}
+	if _, err := s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &many}, false); err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Fatalf("%d tracking cookies: err = %v", len(many), err)
+	}
+	// unrelated changes keep the generation; a list change issues a new one
+	ttl := "10s"
+	e, err = s.Apply(SiteCachePatch{Host: "a.com", Micro: &SiteCacheTierPatch{TTL: &ttl}}, false)
+	if err != nil || e.Generation != gen || len(e.TrackingCookies) != 5 {
+		t.Fatalf("a TTL retune: %v gen %d→%d list %v", err, gen, e.Generation, e.TrackingCookies)
+	}
+	same := []string{"_pk_id*", "_hjSession_*", "_hjSessionUser_*", "_clsk", "_clck"}
+	if e, err = s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &same}, false); err != nil || e.Generation != gen {
+		t.Fatalf("the same list in another order must not purge: %v gen %d→%d", err, gen, e.Generation)
+	}
+	fewer := []string{"_clck"}
+	if e, err = s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &fewer}, false); err != nil || e.Generation == gen {
+		t.Fatalf("a shorter list must issue a new generation (stored copies keep the dropped name's line): %v gen %d", err, e.Generation)
+	}
+	gen = e.Generation
+	empty := []string{}
+	if e, err = s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &empty}, false); err != nil || e.TrackingCookies != nil || e.Generation == gen {
+		t.Fatalf("an empty list clears it (new generation): %v %v gen %d", err, e.TrackingCookies, e.Generation)
+	}
+	// an auth-cookie change while a tracking list is set starts over too: a
+	// name it adds may be one a tracking prefix let a stored copy keep
+	pre := []string{"_myt*"}
+	if e, err = s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &pre}, false); err != nil {
+		t.Fatal(err)
+	}
+	gen = e.Generation
+	authAdd := []string{"_myt_x"}
+	if e, err = s.Apply(SiteCachePatch{Host: "a.com", AuthCookies: &authAdd}, false); err != nil || e.Generation == gen {
+		t.Fatalf("an auth-cookie change under a tracking list must issue a new generation: %v gen %d", err, e.Generation)
+	}
+	clear := []string{}
+	if _, err = s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &clear, AuthCookies: &clear}, false); err != nil {
+		t.Fatal(err)
+	}
+	// micro off and staying off: a list change does nothing, no purge of the static tier
+	stOnly := &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("static_lean")}
+	microOff := &SiteCacheTierPatch{Enabled: boolPtr(false)}
+	if e, err = s.Apply(SiteCachePatch{Host: "b.com", Static: stOnly, Micro: microOff}, false); err != nil {
+		t.Fatal(err)
+	}
+	gen = e.Generation
+	if e, err = s.Apply(SiteCachePatch{Host: "b.com", TrackingCookies: &fewer}, false); err != nil || e.Generation != gen {
+		t.Fatalf("micro off: a tracking-list change must keep the generation (static cache): %v gen %d→%d", err, gen, e.Generation)
+	}
+	// turning micro off and changing the list in one save keeps it too
+	both := &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("micro_safe")}
+	if _, err = s.Apply(SiteCachePatch{Host: "c.com", Static: stOnly, Micro: both, TrackingCookies: &fewer}, false); err != nil {
+		t.Fatal(err)
+	}
+	cg, _ := s.Get("c.com")
+	if e, err = s.Apply(SiteCachePatch{Host: "c.com", Micro: microOff, TrackingCookies: &clear}, false); err != nil || e.Generation != cg.Generation {
+		t.Fatalf("micro off + list cleared in one save must keep the generation: %v gen %d→%d", err, cg.Generation, e.Generation)
+	}
+	// the feed carries the list only with the micro tier on
+	list := []string{"_clck"}
+	if _, err := s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &list}, false); err != nil {
+		t.Fatal(err)
+	}
+	rowA := func() *CachePolicyRow {
+		for _, r := range s.PolicyFeed() {
+			if r.Host == "a.com" {
+				return &r
+			}
+		}
+		return nil
+	}
+	if r := rowA(); r == nil || strings.Join(r.TrackingCookies, ",") != "_clck" {
+		t.Fatalf("feed: %+v", r)
+	}
+	st := &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("static_lean")}
+	off := &SiteCacheTierPatch{Enabled: boolPtr(false)}
+	if _, err := s.Apply(SiteCachePatch{Host: "a.com", Static: st, Micro: off}, false); err != nil {
+		t.Fatal(err)
+	}
+	if r := rowA(); r == nil || r.TrackingCookies != nil {
+		t.Fatalf("micro off: the feed row must not carry the list: %+v", r)
+	}
+}
+
 func TestSiteCacheAuditLine(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/site-cache/set", nil)
 	r.RemoteAddr = "192.0.2.7:1234"
@@ -1406,5 +1521,105 @@ func TestSiteCacheStore_StatsKeyForMirrorsEdgeNormalize(t *testing.T) {
 	// fails the validator instead of becoming k.example.com
 	if _, err := s.Apply(SiteCachePatch{Host: "K2.example.com", Static: &SiteCacheTierPatch{Enabled: boolPtr(true), Recipe: strPtr("static_lean")}}, false); err == nil {
 		t.Fatal("a non-ASCII policy host was folded and accepted")
+	}
+}
+
+// TestSiteCacheTrackingRefusesEdgeSessionNames: every name the edge's
+// request-side session rules match (cfm_cache.lua MICRO_AUTH_EXACT / _PREFIX /
+// _SUFFIX / _CONTAINS) is refused as a tracking cookie, so the daemon never
+// accepts an entry the edge then ignores without a word
+// (setcookie_vhost_tracking). Read from the Lua, so a name added there fails
+// here until siteCacheTrackingNameError refuses it too.
+func TestSiteCacheTrackingRefusesEdgeSessionNames(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "lua", "cfm_cache.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := func(name string) string {
+		// a one-line table first ("local X = { … }"), else a multi-line one
+		// closed by a "}" at the start of a line
+		m := regexp.MustCompile(`(?m)^local ` + name + ` = \{([^\n]*)\}[ \t]*$`).FindSubmatch(src)
+		if m == nil {
+			m = regexp.MustCompile(`(?ms)^local ` + name + ` = \{$(.*?)^\}`).FindSubmatch(src)
+		}
+		if m == nil {
+			t.Fatalf("no %s in cfm_cache.lua", name)
+		}
+		return regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(string(m[1]), "")
+	}
+	exempt := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\["([^"]+)"\]`).FindAllStringSubmatch(block("MICRO_AUTH_EXEMPT"), -1) {
+		exempt[m[1]] = true
+	}
+	var names []string
+	for _, m := range regexp.MustCompile(`\["([^"]+)"\]`).FindAllStringSubmatch(block("MICRO_AUTH_EXACT"), -1) {
+		names = append(names, m[1])
+	}
+	quoted := regexp.MustCompile(`"([^"]+)"`)
+	for _, m := range quoted.FindAllStringSubmatch(block("MICRO_AUTH_PREFIX"), -1) {
+		names = append(names, m[1]+"x", m[1]+"*")
+	}
+	for _, m := range quoted.FindAllStringSubmatch(block("MICRO_AUTH_SUFFIX"), -1) {
+		names = append(names, "app"+m[1])
+	}
+	for _, m := range quoted.FindAllStringSubmatch(block("MICRO_AUTH_CONTAINS"), -1) {
+		names = append(names, "a"+m[1]+"b")
+	}
+	if len(names) < 40 {
+		t.Fatalf("read only %d names from cfm_cache.lua: the parser is stale", len(names))
+	}
+	for _, n := range names {
+		if exempt[strings.ToLower(n)] {
+			continue
+		}
+		for _, v := range []string{n, strings.ToUpper(n[:1]) + n[1:]} {
+			if siteCacheTrackingNameError(v) == nil {
+				t.Errorf("tracking cookie %q accepted, but the edge's session rules match it (and would ignore it)", v)
+			}
+		}
+	}
+}
+
+// TestSiteCacheTrackingEdgeMirrorsDaemonWords: the edge refuses, for every
+// name a vhost tracking entry matches, the same session shapes the daemon
+// refuses for the entry as written (cfm_cache.lua VHOST_TRACKING_SESSION_*).
+func TestSiteCacheTrackingEdgeMirrorsDaemonWords(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "lua", "cfm_cache.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := func(name string) []string {
+		m := regexp.MustCompile(`(?ms)^local ` + name + ` = \{(.*?)\}\n`).FindSubmatch(src)
+		if m == nil {
+			t.Fatalf("no %s in cfm_cache.lua", name)
+		}
+		var out []string
+		for _, x := range regexp.MustCompile(`"([^"]+)"`).FindAllSubmatch(m[1], -1) {
+			out = append(out, string(x[1]))
+		}
+		sort.Strings(out)
+		return out
+	}
+	sorted := func(in []string) []string {
+		out := append([]string(nil), in...)
+		sort.Strings(out)
+		return out
+	}
+	var exact []string
+	for k := range siteCacheTrackingSessionExact {
+		exact = append(exact, k)
+	}
+	for _, c := range []struct {
+		lua  string
+		want []string
+	}{
+		{"VHOST_TRACKING_SESSION_WORDS", siteCacheTrackingSessionWords},
+		{"VHOST_TRACKING_SESSION_PREFIXES", siteCacheTrackingSessionPrefixes},
+		{"VHOST_TRACKING_SESSION_EXACT", exact},
+		{"VHOST_TRACKING_SESSION_SUFFIXES", []string{"_session", "_sid"}},
+	} {
+		if got, want := table(c.lua), sorted(c.want); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("cfm_cache.lua %s = %v, site_cache.go has %v", c.lua, got, want)
+		}
 	}
 }

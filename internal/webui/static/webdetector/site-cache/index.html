@@ -91,6 +91,12 @@
                 <select v-if="v.type === 'select'" :id="'sc-recipe-var-' + v.key" class="input" v-model="scRecipeVars[v.key]">
                   <option v-for="o in v.options" :key="o" :value="o">{{ o }}</option>
                 </select>
+                <div v-else-if="v.type === 'presets'" :id="'sc-recipe-var-' + v.key">
+                  <label class="form-check" v-for="o in v.options" :key="o.value">
+                    <input type="checkbox" :value="o.value" v-model="scRecipeVars[v.key]" /><span>{{ o.label }}</span>
+                  </label>
+                  <p class="muted form-hint">{{ v.hint }}</p>
+                </div>
                 <input v-else :id="'sc-recipe-var-' + v.key" class="input" type="text" v-model.trim="scRecipeVars[v.key]"
                   :placeholder="v.placeholder || v.default || ''" :list="v.type === 'vhosts' ? 'cfm-vhost-list' : null" />
               </template>
@@ -154,6 +160,17 @@
               <label for="sc-auth-cookies">Auth cookies</label>
               <input id="sc-auth-cookies" class="input" type="text" v-model.trim="scForm.authCookies" :disabled="!scForm.microOn" placeholder="myapp_session, shop_login" />
               <p class="muted form-hint">This app's session cookies, added to the built-in list (WordPress, WooCommerce, Magento, PrestaShop, Drupal, PHP, Rails, Django, Java, ASP.NET, Node…). A request carrying one is never micro-cached.</p>
+              <label for="sc-tracking-cookies">Tracking cookies</label>
+              <div>
+                <label class="form-check" v-for="p in scTrackingPresets" :key="p.key">
+                  <input type="checkbox" :checked="scPresetOn(p.key)" :disabled="!scForm.microOn" @change="scTogglePreset(p.key, $event.target.checked)" />
+                  <span>{{ p.label }} (<code>{{ p.names.join(', ') }}</code>)</span>
+                </label>
+                <input id="sc-tracking-cookies" class="input" type="text" v-model.trim="scForm.trackingCookies" :disabled="!scForm.microOn" placeholder="_clck, _hjSessionUser_*" />
+                <p class="muted form-hint">Analytics cookies the site sets on every page, which would otherwise stop a page from being stored. The edge strips them from every cached page, so no visitor gets another's id. Always handled, no need to list:
+                  <span v-for="(b, i) in scBuiltinTracking" :key="b.vendor">{{ b.vendor }} (<code>{{ b.names.join(', ') }}</code>){{ i < scBuiltinTracking.length - 1 ? '; ' : '.' }}</span>
+                  Exact names, or <code>name*</code> for a prefix. Session, login and cart cookies are refused.</p>
+              </div>
               <label for="sc-strict">Strict</label>
               <label class="form-check"><input id="sc-strict" type="checkbox" v-model="scForm.strictCookies" :disabled="!scForm.microOn" /><span>skip any request with a cookie that is not on the ignore list (analytics, consent, <code>cfm_*</code>)</span></label>
             </div>
@@ -255,7 +272,7 @@
                   <span :class="row.microOn ? (scMicroMode === 'dryrun' || scCacheOff ? 'pill warn' : 'pill ok') : 'muted'">{{ scMicroText(row) }}</span>
                   <span class="muted" v-if="row.microOn && scCacheOff"> off</span>
                   <span class="muted" v-else-if="row.microOn && scMicroMode === 'dryrun'"> dry run</span>
-                  <span class="muted" v-if="row.microOn && (row.strictCookies || row.authCookies.length)"> · cookies</span>
+                  <span class="muted" v-if="row.microOn && (row.strictCookies || row.authCookies.length || row.trackingCookies.length)"> · cookies</span>
                 </td>
                 <td :title="scGenTitle(row)">{{ scGenText(row) }}</td>
                 <td :title="scUpdatedTitle(row)">{{ scUpdatedText(row) }}</td>
