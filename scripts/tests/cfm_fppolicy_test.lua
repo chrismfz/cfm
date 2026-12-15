@@ -14,6 +14,9 @@ package.loaded["cjson.safe"] = {
     local out = {}
     for k, v in s:gmatch('"(%w+)"%s*:%s*"([^"]*)"') do out[k] = v end
     for k, v in s:gmatch('"(%w+)"%s*:%s*(%d+)') do out[k] = tonumber(v) end
+    for k, v in s:gmatch('"(%w+)"%s*:%s*(%a+)') do
+      if v == "true" then out[k] = true elseif v == "false" then out[k] = false end
+    end
     return out
   end,
 }
@@ -238,6 +241,84 @@ do
   local a, id = fpp.lookup({ raw = raw, sh = nil,
     rpc = function() return '{"action":"challenge","id":"ee001122","ttl":30}', nil end })
   check(a == "challenge" and id == "ee001122", "dictless lookup still answers")
+end
+
+-- ── lookup_ip: the client deny at the clearance fast path ────────────────────
+-- Nothing armed node-wide: one RPC, then nothing per client for the ttl.
+do
+  local sh, calls = new_dict(), 0
+  local deps = { sh = sh, rpc = function(path)
+    calls = calls + 1
+    check(path == "/nginx/ippolicy?ip=203.0.113.5", "lookup_ip rpc path: " .. path)
+    return '{"action":"","armed":false,"ttl":30}', nil
+  end }
+  deps.ip = "203.0.113.5"
+  check(fpp.lookup_ip(deps) == "", "nothing armed → no action")
+  deps.ip = "203.0.113.6"
+  deps.rpc = function() calls = calls + 1; return nil, "should not be called" end
+  check(fpp.lookup_ip(deps) == "", "nothing armed, another client → no action")
+  check(calls == 1, "nothing armed: one RPC node-wide, got " .. calls)
+end
+
+-- A deny armed: the denied client is answered deny (and cached); another
+-- client is cached as no action.
+do
+  local sh, calls = new_dict(), 0
+  local rpc = function(path)
+    calls = calls + 1
+    if path:find("198.51.100.1", 1, true) then
+      return '{"action":"deny","armed":true,"ttl":30}', nil
+    end
+    return '{"action":"","armed":true,"ttl":30}', nil
+  end
+  check(fpp.lookup_ip({ ip = "198.51.100.1", sh = sh, rpc = rpc }) == "deny", "armed deny answered")
+  check(fpp.lookup_ip({ ip = "198.51.100.1", sh = sh, rpc = rpc }) == "deny", "cached deny answered")
+  check(fpp.lookup_ip({ ip = "198.51.100.2", sh = sh, rpc = rpc }) == "", "other client: no action")
+  check(fpp.lookup_ip({ ip = "198.51.100.2", sh = sh, rpc = rpc }) == "", "other client cached")
+  check(calls == 2, "one RPC per client, got " .. calls)
+  check(sh._store["ipp|198.51.100.1|"].ttl == 120, "a deny is kept longer than the answer's ttl")
+  check(sh._store["ipp|198.51.100.2|"].ttl == 30, "a no-action answer keeps the answer's ttl")
+end
+
+-- host and country ride the path; the cache is per (ip, host).
+do
+  local sh, paths = new_dict(), {}
+  local rpc = function(path) paths[#paths + 1] = path; return '{"action":"","armed":true,"ttl":30}', nil end
+  fpp.lookup_ip({ ip = "192.0.2.9", host = "webmail.example.com", country = "GR", sh = sh, rpc = rpc })
+  check(paths[1] == "/nginx/ippolicy?ip=192.0.2.9&host=webmail.example.com&country=GR", "path: " .. tostring(paths[1]))
+  fpp.lookup_ip({ ip = "192.0.2.9", host = "shop.example.com", sh = sh, rpc = rpc })
+  check(#paths == 2, "another host is asked on its own")
+end
+
+-- Fail-open: an RPC error, a garbage body, no ip.
+do
+  local sh = new_dict()
+  check(fpp.lookup_ip({ ip = "192.0.2.1", sh = sh, rpc = function() return nil, "down" end }) == "",
+        "rpc error fails open")
+  check(fpp.lookup_ip({ ip = "192.0.2.2", sh = sh, rpc = function() return "garbage", nil end }) == "",
+        "garbage body fails open")
+  check(fpp.lookup_ip({ ip = "", sh = sh, rpc = function() error("no rpc without ip") end }) == "",
+        "no ip → no action")
+  check(fpp.lookup_ip(nil) == "", "nil deps → no action")
+end
+
+-- An older daemon (no /nginx/ippolicy, http 404): nothing armed node-wide,
+-- one RPC, not one per cleared client.
+do
+  local sh, calls = new_dict(), 0
+  local rpc = function() calls = calls + 1; return nil, "http 404 body=404 page not found" end
+  check(fpp.lookup_ip({ ip = "192.0.2.40", sh = sh, rpc = rpc }) == "", "404 fails open")
+  check(fpp.lookup_ip({ ip = "192.0.2.41", sh = sh, rpc = rpc }) == "", "404: another client")
+  check(calls == 1, "404 caches nothing-armed node-wide, got " .. calls)
+end
+
+-- Over the per-second budget: fail open without an RPC.
+do
+  local sh, calls = new_dict(), 0
+  local rpc = function() calls = calls + 1; return '{"action":"deny","armed":true,"ttl":30}', nil end
+  for i = 1, 200 do fpp.lookup_ip({ ip = "10.0.0." .. i, sh = sh, rpc = rpc }) end
+  check(fpp.lookup_ip({ ip = "10.0.1.1", sh = sh, rpc = rpc }) == "", "over budget fails open")
+  check(calls == 200, "over budget makes no RPC, got " .. calls)
 end
 
 if fails > 0 then

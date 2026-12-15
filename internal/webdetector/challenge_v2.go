@@ -874,7 +874,7 @@ func challengeV2HostArmedVia(host string) (bool, string) {
 // them short and stable.
 const (
 	v2GrainFP    = "fp"    // an armed challenge_v2 fingerprint policy
-	v2GrainGeo   = "geo"   // a fleet-armed country/ASN policy covering the IP
+	v2GrainGeo   = "geo"   // a fleet-armed country/ASN/ip policy covering the IP
 	v2GrainVhost = "vhost" // a v2-tier vhost challenge on the host (a manual arm, or automatic via CHALLENGE_V2_AUTO_VHOST)
 	v2GrainMark  = "mark"  // a rung mark: per (ip,host) from a traffic rule, per IP from a WAF rule (web scope)
 	// v2GrainUnsolicited: a web solve no challenge covered at verify (src=-):
@@ -1647,6 +1647,9 @@ func (s ChallengeSolve) HumanitySuffix() string {
 	// move, as they did for every member added here).
 	if s.V2Confirm != "" {
 		out += fmt.Sprintf(" v2_confirm=%s v2_confirm_ms=%d", s.V2Confirm, s.V2ConfirmMS)
+		if s.ConfirmArm != "" {
+			out += " v2_confirm_arm=" + s.ConfirmArm
+		}
 	}
 	if s.V2ConfirmShadow != "" {
 		out += " v2_confirm_shadow=" + s.V2ConfirmShadow

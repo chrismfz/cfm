@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- Emergency arms from cfm-web: a policy can now target an address or a CIDR
+  (the `ip` kind) as well as a fingerprint, a country or an ASN, and any
+  `challenge_v2` policy can ask for the click ("Challenge + click", the
+  feed's `confirm`): every solve it covers must click the Continue button,
+  even one that reports pointer or key input, which costs a farm that passes
+  the challenge with one scripted event a second, explicit step (the click
+  is still a client request, so a farm written for it can make it). Logged as
+  `confirm=arm v2_confirm_arm=<kind>`. A node that does not have this ignores
+  `confirm` and still serves the challenge.
 - Site Cache micro tier: a page whose only cookies are tracking ones is now
   micro-cached for TikTok (`_ttp`, `ttclid`, `ttcsid`, `ttcsid_<code>`),
   Pinterest (`_pin_unauth`, `_epik`, `_derived_epik`) and Microsoft Advertising
@@ -43,6 +52,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   remembered-uncacheable skip that follows names the same reason in
   `microcache=bypass:uncacheable:<why>` and in the access log's `mwhy=`
   (runbook §4).
+
+### Changed
+- A country or ASN policy may now be a 403 `deny` (operator decision, an
+  emergency lever with an expiry; before, the node dropped it). A deny
+  blocks on the decision path whatever per-IP challenge or solved state the
+  client has. When several policies cover one client, the strongest decides
+  (deny, then the click, then the challenge); before, a country hit always
+  won over an ASN hit. A client that already solved is denied too: while a
+  client deny is armed, the edge asks the daemon (`/nginx/ippolicy`, cached
+  30 s per client) before it honours a clearance cookie; with none armed it
+  asks once every 30 s for the whole node. A challenge or click policy still
+  lets an already cleared client through until its cookie expires (60 min).
+  A client deny also refuses the panel ports' logins (cPanel, WHM, webmail
+  on 2083 / 2087 / 2096) where `PANEL_DECISION_MODE` enforces, and its 403s are not
+  counted towards a 403 flood ban (logged `up=cfm_block_policy`), so an
+  expiring deny never turns into an nft ban that outlives it; a WAF block or
+  an IP ban from the same client still counts. An ip policy wider than a /8
+  (IPv4) or a /16 (IPv6) is refused, and a bare IPv6 address covers its /64.
 
 ## 2026.12.15
 

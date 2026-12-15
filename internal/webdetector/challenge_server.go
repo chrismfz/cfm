@@ -736,6 +736,11 @@ type ChallengeSolve struct {
 	// touch input without the click, which the page never sends. Log-only:
 	// rendered v2_confirm_shadow= after v2_confirm=.
 	V2ConfirmShadow string
+	// ConfirmArm names the armed cfm-web policy that asked this solve for the
+	// click ("Challenge + click", policyConfirmArm): tls / ip / country / asn,
+	// "" when none did. Rendered v2_confirm_arm= on the result=v2_confirm line
+	// and, after a click, next to v2_confirm=clicked on the solve line and row.
+	ConfirmArm string
 	// ConfirmFallback marks a confirm asked by the Rung-1 reject fallback
 	// (challenge_v2_fallback.go) rather than the under-attack step: rendered
 	// confirm=fallback on the result=v2_confirm line.
@@ -1294,7 +1299,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// empty report (only UA-borne openers can fire) — absence never
 		// convicts (D5b).
 		v2On, v2Fail, v2Debug, v2Shadow, v2HW, v2Rescue := challengeV2SettingsAll()
-		hs, hsTells, hsNoPayload, v2Grain, v2Via := 0, "", false, "", ""
+		hs, hsTells, hsNoPayload, v2Grain, v2Via, armClick := 0, "", false, "", "", ""
 		var hsSig *humanitySignals
 		if v2On {
 			sig := parseHumanityBody(humanityBody)
@@ -1309,6 +1314,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// below consumes this same answer, and the solve line renders it,
 			// so "did the teeth cover this solve" cannot be read two ways.
 			v2Grain, v2Via = challengeV2ArmGrainVia(fp.ID, ipStr, host, scope)
+			// The policy that asks for the click ("Challenge + click"),
+			// web scope only; read by the fallback and the confirm step.
+			if scope == "web" {
+				armClick = policyConfirmArm(fp.ID, ipStr)
+			}
 		}
 
 		solve := ChallengeSolve{
@@ -1486,11 +1496,13 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.V2Waived = bot
 					// ms= must include the waiver's inline forward-confirm.
 					solve.VerifyMS = time.Since(verifyStart).Milliseconds()
-				case fallback && confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1"):
+				case fallback && confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
+					(armClick == "" || r.Header.Get(clickHeader) == "1"):
 					// The confirm fallback's click (challenge_v2_fallback.go):
 					// the solve takes the normal solved path, marked.
 					solve.V2Rescued = v2RescuedConfirm
 					solve.V2Confirm = confirmClicked
+					solve.ConfirmArm = armClick
 					if ms := verifyAt.Sub(confirmAt).Milliseconds(); ms > 0 {
 						solve.V2ConfirmMS = ms
 					}
@@ -1502,6 +1514,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					// SAME token, never a new one (one PoW must not stay alive
 					// for as long as a client keeps re-posting).
 					solve.ConfirmFallback = true
+					solve.ConfirmArm = armClick
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
 						solve.WouldGroup = wouldGroupOf(solve)
@@ -1577,6 +1590,15 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// token: a new one minted from a re-post would keep one PoW alive
 		// for as long as a client keeps re-posting. A verified good bot is
 		// never asked (confirmGoodBot).
+		// cfm-web's "Challenge + click" (policyConfirmArm, docs/challenge.md
+		// §7.1): a web solve covered by a policy armed with the click must
+		// click the button, whatever input it reports: its first POST is
+		// asked, and its re-post passes only with the button's click
+		// (X-CFM-Click), so a farm's one scripted key or pointer event no
+		// longer carries it through. A verified good bot is spared as on
+		// every confirm, except under a fingerprint arm (strict, like the
+		// fingerprint grain).
+		// (armClick is resolved with the grain, above.)
 		if v2On {
 			switch {
 			// Under CHALLENGE_V2_ASK_KEY (C2) a key-only re-post must carry
@@ -1589,10 +1611,11 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// its re-post needs the click, whatever input it reports.
 			case confirmOK && confirmInput(hsSig, r.Header.Get(clickHeader) == "1") &&
 				!(r.Header.Get(clickHeader) != "1" &&
-					((askKeyOn.Load() && confirmKeyOnly(hsSig)) || (askPtr1On.Load() && confirmPtr1(hsSig)) ||
+					(armClick != "" || (askKeyOn.Load() && confirmKeyOnly(hsSig)) || (askPtr1On.Load() && confirmPtr1(hsSig)) ||
 						(askGroupOn.Load() && wasGroupAsked(ipStr, host, powTok)) ||
 						(askUAStackOn.Load() && wasUAStackAsked(ipStr, host, powTok)))):
 				solve.V2Confirm = confirmClicked
+				solve.ConfirmArm = armClick
 				// A would_ask ask already reached the evidence readers on
 				// the withheld stream; the click's solve must not fold the
 				// same PoW into them again (confirmAskEchoed).
@@ -1618,7 +1641,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				w.Header().Set(confirmHeader, r.Header.Get(confirmHeader))
 				http.Error(w, "confirm", http.StatusForbidden)
 				return
-			case confirmRequired(solve, hsSig) && !confirmGoodBot(r.Context(), solve):
+			case (armClick != "" || confirmRequired(solve, hsSig)) &&
+				(armClick == "tls" || !confirmGoodBot(r.Context(), solve)):
+				solve.ConfirmArm = armClick
 				solve.WouldGroup = wouldGroupOf(solve)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)

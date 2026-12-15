@@ -62,3 +62,36 @@ func TestFetchFingerprintPolicies(t *testing.T) {
 		t.Fatalf("auth failure must surface an error")
 	}
 }
+
+// The "Challenge + click" flag and the ip kind: confirm reads true / 1 / "1"
+// as set and anything else as unset, and an odd value never fails the feed.
+func TestFetchFingerprintPolicies_ConfirmAndIPKind(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"policies": [
+			{"fingerprint":"203.0.113.0/24","policy_kind":"ip","action":"challenge_v2","confirm":true,"expires_at":null},
+			{"fingerprint":"6799","policy_kind":"asn","action":"deny","confirm":1},
+			{"fingerprint":"GR","policy_kind":"country","action":"challenge_v2","confirm":"1"},
+			{"fingerprint":"c28caa00","action":"challenge_v2","confirm":0},
+			{"fingerprint":"aabbccdd","action":"challenge_v2","confirm":{"odd":1}},
+			{"fingerprint":"eeff0011","action":"challenge_v2"}
+		]}`))
+	}))
+	defer srv.Close()
+	rows, err := (&APIClient{BaseURL: srv.URL, Token: "t"}).FetchFingerprintPolicies(context.Background())
+	if err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	want := []bool{true, true, true, false, false, false}
+	if len(rows) != len(want) {
+		t.Fatalf("rows=%d, want %d", len(rows), len(want))
+	}
+	for i, w := range want {
+		if rows[i].Confirm != w {
+			t.Errorf("row %d (%s) confirm=%v, want %v", i, rows[i].Fingerprint, rows[i].Confirm, w)
+		}
+	}
+	if rows[0].Kind != "ip" || rows[0].Fingerprint != "203.0.113.0/24" {
+		t.Errorf("ip row: %+v", rows[0])
+	}
+}

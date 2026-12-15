@@ -172,7 +172,7 @@ func (a tmSmall) out() tmOut {
 const (
 	tmOutCached      = iota // a cfm_apache* location answered without its upstream: a static / micro cache hit
 	tmOutChallenge          // the challenge: cfm.lua sent the client to it, or the client loaded /__cfm_challenge or posted /__cfm_verify (the page's pixel, resource and trap GETs are tmOutOtherEdge)
-	tmOutBlocked            // cfm_block: a WAF block, an IP / edge ban, a fingerprint or geo deny, a UA emergency rule
+	tmOutBlocked            // cfm_block (+ cfm_block_policy): a WAF block, an IP / edge ban, a fingerprint or client policy deny, a UA emergency rule
 	tmOutRuleBlocked        // cfm_block_rule: a traffic rule's block
 	tmOutRateLimited        // a 429 the edge answered itself (no upstream)
 	tmOutRedirect           // cfm_redirect
@@ -231,7 +231,7 @@ func tmOutcome(rec LogRec) int {
 		// cfm_challenge_resume: a challenged POST stored for replay and
 		// answered with a 303 to the challenge (cfm.lua set_resume_upstream).
 		return tmOutChallenge
-	case "cfm_block":
+	case "cfm_block", upstreamPolicyBlock:
 		if rec.Status == 429 {
 			return tmOutRateLimited
 		}

@@ -2349,6 +2349,30 @@ end
 -- forced-challenge and bridge-decision steps below — clearance means
 -- "don't repeatedly challenge this client for the same gate."
 if clearance_allow then
+  -- A client deny armed in cfm-web (an address / CIDR, a country or an ASN:
+  -- the emergency lever) must reach a client that already solved: it would
+  -- otherwise pass on its cookie until the cookie expires. One cached lookup
+  -- (cfm_fppolicy.lookup_ip); nothing per client while no deny is armed.
+  -- pcall-guarded and fail-open; gated by FP_POLICY like Step 0c.
+  if CFG.fp_policy then
+    local ok_ipp, ipp_act = pcall(function()
+      return require("cfm_fppolicy").lookup_ip({
+        ip      = ip,
+        host    = host,
+        country = geo_country_cached(ip),
+        sh      = ngx.shared.cfm_fppolicy or SH,
+        rpc     = function(path)
+          return decision:rpc("fppolicy", "GET", path, nil, { ip = ip, host = host })
+        end,
+      })
+    end)
+    if ok_ipp and ipp_act == "deny" then
+      ngx.header["X-CFM-Action"] = "policy_deny"
+      ngx.var.cfm_upstream = "cfm_block_policy"; ngx.var.cfm_pass = ""
+      log_route(ngx.WARN, "policy_deny ip=" .. ip .. " host=" .. host .. " cleared=1")
+      return exit_refused(CFG.block_code)
+    end
+  end
   refresh_clearance_cookie(clearance_cookie, ip, host, clearance_scope)
   touch_ok_scoped(ip, host, clearance_scope)
   -- Post-clearance cadence shadow (Track-2 B2), edge-local + LOG-ONLY. A cleared
@@ -2459,8 +2483,13 @@ if ip_action == "block" or vh_action == "block" or rule_action == "block" then
   -- A refusal that only a traffic rule asked for is logged as cfm_block_rule:
   -- the daemon's 403 counters skip it (webdetector isRuleBlock403), so a
   -- rule's block never grows into a node-wide nft ban for 403_flood.
+  -- A refusal only an armed client policy deny asked for (cfm-web emergency
+  -- lever, d.policy_deny) is cfm_block_policy, skipped the same way
+  -- (webdetector isClientPolicyDeny403): the deny expires, an nft ban would not.
   if ip_action ~= "block" and vh_action ~= "block" then
     ngx.var.cfm_upstream = "cfm_block_rule"
+  elseif d.policy_deny == true and vh_action ~= "block" then
+    ngx.var.cfm_upstream = "cfm_block_policy"
   else
     ngx.var.cfm_upstream = "cfm_block"
   end

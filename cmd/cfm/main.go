@@ -1346,6 +1346,7 @@ func runDaemon(args []string) {
 				ID:        row.Fingerprint,
 				Kind:      row.Kind,
 				Action:    row.Action,
+				Confirm:   row.Confirm,
 				ExpiresAt: row.ExpiresAt,
 			})
 		}
