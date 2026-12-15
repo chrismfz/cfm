@@ -28,6 +28,11 @@ local cases = {
   { v = { ip_action = "allow", vhost_action = "block" }, up = "cfm_block", what = "vhost block" },
   { v = { ip_action = "block", vhost_action = "allow", rule_action = "block", rule_id = "r1" }, up = "cfm_block", what = "IP block + rule block" },
   { v = { ip_action = "allow", vhost_action = "block", rule_action = "block", rule_id = "r1" }, up = "cfm_block", what = "vhost block + rule block" },
+  -- An armed client policy deny (cfm-web emergency lever) is its own label,
+  -- skipped by isClientPolicyDeny403; a vhost block next to it still counts.
+  { v = { ip_action = "block", vhost_action = "allow", policy_deny = true }, up = "cfm_block_policy", what = "client policy deny" },
+  { v = { ip_action = "block", vhost_action = "block", policy_deny = true }, up = "cfm_block", what = "policy deny + vhost block" },
+  { v = { ip_action = "block", vhost_action = "allow", policy_deny = "1" }, up = "cfm_block", what = "policy_deny not a boolean" },
 }
 for _, c in ipairs(cases) do
   local r = H.run{ verdict = c.v }
@@ -40,8 +45,8 @@ end
 for _, conf in ipairs({ "configs/cfm-edge.conf" }) do
   local f = assert(io.open(conf, "r"))
   local s = f:read("*a"); f:close()
-  check(s:find('"~^cfm_block(_rule)?\\|"', 1, true) ~= nil,
-        conf .. ": $log_cfm map must match cfm_block_rule as well as cfm_block")
+  check(s:find('"~^cfm_block(_rule|_policy)?\\|"', 1, true) ~= nil,
+        conf .. ": $log_cfm map must match cfm_block_rule and cfm_block_policy as well as cfm_block")
 end
 
 if fails > 0 then

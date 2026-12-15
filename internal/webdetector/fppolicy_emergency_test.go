@@ -305,20 +305,38 @@ func TestHandleIPPolicyBypassesAndEdgeCountry(t *testing.T) {
 // A 403 a client deny caused is skipped by the 403 counters.
 func TestClientPolicyDeny403IsSkipped(t *testing.T) {
 	resetFPPolicies(t)
-	rec := LogRec{IP: "203.0.113.5", Status: 403, UpstreamName: "cfm_block"}
-	if skip403(rec) {
-		t.Fatal("nothing armed: the 403 must count")
-	}
 	SetFingerprintPolicies([]FingerprintPolicy{{ID: "203.0.113.0/24", Kind: "ip", Action: "deny"}})
-	if !skip403(rec) {
-		t.Error("a client deny's 403 must be skipped")
+	if !skip403(LogRec{IP: "203.0.113.5", Status: 403, UpstreamName: upstreamPolicyBlock}) {
+		t.Error("a client deny's 403 (cfm_block_policy) must be skipped")
 	}
-	if skip403(LogRec{IP: "198.51.100.1", Status: 403, UpstreamName: "cfm_block"}) {
-		t.Error("another client's block must count")
+	// Keyed on the label alone: a WAF block or an IP ban from the same denied
+	// client (a host the deny does not reach, e.g. a bypassed one) still counts.
+	if skip403(LogRec{IP: "203.0.113.5", Status: 403, UpstreamName: "cfm_block"}) {
+		t.Error("a plain cfm_block 403 from a denied client must count")
 	}
-	SetFingerprintPolicies([]FingerprintPolicy{{ID: "203.0.113.0/24", Kind: "ip", Action: "challenge"}})
-	if skip403(rec) {
-		t.Error("a challenge policy is no deny: the 403 must count")
+	if skip403(LogRec{IP: "203.0.113.5", Status: 429, UpstreamName: upstreamPolicyBlock}) {
+		t.Error("only a 403 is skipped")
+	}
+}
+
+func TestIPPolicyBareIPv6IsItsSlash64(t *testing.T) {
+	resetFPPolicies(t)
+	SetFingerprintPolicies([]FingerprintPolicy{
+		{ID: "2001:db8:1:2::5", Kind: "ip", Action: "deny"},
+		{ID: "2001:db8:9:9::5/128", Kind: "ip", Action: "deny"},
+		{ID: "198.51.100.7", Kind: "ip", Action: "deny"},
+	})
+	if h := ClientPolicyForIP("2001:db8:1:2:ffff::1"); h.Action != "deny" {
+		t.Errorf("a bare IPv6 target must cover its /64: %+v", h)
+	}
+	if h := ClientPolicyForIP("2001:db8:1:3::5"); h.Action != "" {
+		t.Errorf("the next /64 must not be covered: %+v", h)
+	}
+	if h := ClientPolicyForIP("2001:db8:9:9::6"); h.Action != "" {
+		t.Errorf("an explicit /128 stays a /128: %+v", h)
+	}
+	if h := ClientPolicyForIP("198.51.100.8"); h.Action != "" {
+		t.Errorf("a bare IPv4 target is a /32: %+v", h)
 	}
 }
 

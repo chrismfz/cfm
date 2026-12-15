@@ -2368,7 +2368,7 @@ if clearance_allow then
     end)
     if ok_ipp and ipp_act == "deny" then
       ngx.header["X-CFM-Action"] = "policy_deny"
-      ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
+      ngx.var.cfm_upstream = "cfm_block_policy"; ngx.var.cfm_pass = ""
       log_route(ngx.WARN, "policy_deny ip=" .. ip .. " host=" .. host .. " cleared=1")
       return exit_refused(CFG.block_code)
     end
@@ -2483,8 +2483,13 @@ if ip_action == "block" or vh_action == "block" or rule_action == "block" then
   -- A refusal that only a traffic rule asked for is logged as cfm_block_rule:
   -- the daemon's 403 counters skip it (webdetector isRuleBlock403), so a
   -- rule's block never grows into a node-wide nft ban for 403_flood.
+  -- A refusal only an armed client policy deny asked for (cfm-web emergency
+  -- lever, d.policy_deny) is cfm_block_policy, skipped the same way
+  -- (webdetector isClientPolicyDeny403): the deny expires, an nft ban would not.
   if ip_action ~= "block" and vh_action ~= "block" then
     ngx.var.cfm_upstream = "cfm_block_rule"
+  elseif d.policy_deny == true and vh_action ~= "block" then
+    ngx.var.cfm_upstream = "cfm_block_policy"
   else
     ngx.var.cfm_upstream = "cfm_block"
   end

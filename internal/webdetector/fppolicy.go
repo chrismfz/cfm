@@ -56,6 +56,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/ipkey"
 	"cfm/internal/logging"
 	"cfm/internal/tlsfp"
 )
@@ -495,8 +496,12 @@ func livePolicy(p FingerprintPolicy, ok bool) bool {
 	return geoPolicyLive(p, ok) != ""
 }
 
-// parseIPPolicyTarget reads an ip policy target: an address (a /32 or /128)
-// or a CIDR, masked to its network.
+// parseIPPolicyTarget reads an ip policy target: an address or a CIDR,
+// masked to its network. A bare address is its client key (ipkey.Prefix): a
+// /32 for IPv4, the /64 for IPv6 (CLAUDE.md §5: a per-client control groups
+// IPv6 by /64, or a denied client rotates past it inside its /64), a /128
+// only for the addresses ipkey leaves ungrouped. An explicit CIDR, /128
+// included, is taken as written.
 func parseIPPolicyTarget(s string) (netip.Prefix, bool) {
 	if strings.Contains(s, "/") {
 		pfx, err := netip.ParsePrefix(s)
@@ -516,8 +521,11 @@ func parseIPPolicyTarget(s string) (netip.Prefix, bool) {
 	if err != nil {
 		return netip.Prefix{}, false
 	}
-	a = a.Unmap()
-	return netip.PrefixFrom(a, a.BitLen()), true
+	if a.Zone() != "" {
+		return netip.Prefix{}, false
+	}
+	pfx, _ := ipkey.Prefix(a)
+	return pfx, pfx.IsValid()
 }
 
 // ClientPolicy returns the strongest armed policy covering a client: its
@@ -737,19 +745,19 @@ func clientPolicyDeny(ip, edgeCountry string) bool {
 	return ClientPolicy(ip, country, func() uint64 { return asn }).Action == "deny"
 }
 
-// isClientPolicyDeny403 reports whether rec is the edge's 403 for a client a
-// live ip / country / asn deny covers (cfm.lua Step 2b, or a decision-path
-// block from policyDeny): both are logged as plain "cfm_block". The 403
-// counters skip it (skip403), as they skip the proxied IP filter's: counting
-// an operator's expiring emergency deny would turn every visitor of a denied
-// ASN into this node's own nft ban, outliving the policy. Asked only for a
-// 403 cfm_block while a client deny is armed; an in-memory and mmdb lookup.
+// upstreamPolicyBlock is the $cfm_upstream cfm.lua sets when the only reason
+// for its refusal is an armed client policy deny: the decision answered
+// policy_deny (Step 3), or the Step 2b /nginx/ippolicy check refused a
+// cleared client. Every other refusal stays "cfm_block".
+const upstreamPolicyBlock = "cfm_block_policy"
+
+// isClientPolicyDeny403 reports whether rec is the edge's 403 for an armed
+// client (ip / country / ASN) policy deny. The 403 counters skip it: the
+// operator's deny already refuses the client at the edge and expires on its
+// own, and counting its refusals would turn it into a 403_flood nft ban
+// that outlives it. Keyed on the label alone, so a WAF block or an IP ban
+// from the same client keeps counting. An edge on older Lua logs the deny
+// as "cfm_block", which keeps counting until the edge is upgraded.
 func isClientPolicyDeny403(rec LogRec) bool {
-	if rec.Status != 403 || rec.UpstreamName != "cfm_block" {
-		return false
-	}
-	fpPolicies.mu.RLock()
-	armed := clientDenyArmedLocked()
-	fpPolicies.mu.RUnlock()
-	return armed && clientPolicyDeny(rec.IP, "")
+	return rec.Status == 403 && rec.UpstreamName == upstreamPolicyBlock
 }

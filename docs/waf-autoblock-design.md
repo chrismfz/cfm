@@ -611,6 +611,8 @@ stay `cfm_block`), and the counters skip it (`isRuleBlock403`): a rule
 blocking WhatsApp's fetcher on one shop turned a shopper's link-preview
 retries into an hour's nft ban of their home IP. An edge on older Lua still
 writes `cfm_block` there, so its rule blocks keep counting until it is
-upgraded. One predicate (`skip403`, `wp_rest_403.go`) decides all of this,
+upgraded. (c) The same for an armed client (ip / country / ASN) policy deny
+from cfm-web: `cfm_block_policy`, skipped by `isClientPolicyDeny403`, so an
+expiring emergency deny never becomes an nft ban that outlives it. One predicate (`skip403`, `wp_rest_403.go`) decides all of this,
 and the per-IP challenge counters (`CHALLENGE_RPS_4XX`,
 `CHALLENGE_ERR_RATIO`) read it too.

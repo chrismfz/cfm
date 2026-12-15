@@ -302,6 +302,16 @@ do
   check(fpp.lookup_ip(nil) == "", "nil deps → no action")
 end
 
+-- An older daemon (no /nginx/ippolicy, http 404): nothing armed node-wide,
+-- one RPC, not one per cleared client.
+do
+  local sh, calls = new_dict(), 0
+  local rpc = function() calls = calls + 1; return nil, "http 404 body=404 page not found" end
+  check(fpp.lookup_ip({ ip = "192.0.2.40", sh = sh, rpc = rpc }) == "", "404 fails open")
+  check(fpp.lookup_ip({ ip = "192.0.2.41", sh = sh, rpc = rpc }) == "", "404: another client")
+  check(calls == 1, "404 caches nothing-armed node-wide, got " .. calls)
+end
+
 -- Over the per-second budget: fail open without an RPC.
 do
   local sh, calls = new_dict(), 0

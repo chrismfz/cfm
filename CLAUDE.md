@@ -825,7 +825,8 @@ from cfm-web, always with an expiry; a deny is a decision-path block that no
 per-IP entry, solved-ok state or exemption softens, and a cleared client meets
 it at `cfm.lua` Step 2b through `/nginx/ippolicy`, asked per client only while
 a client deny is armed; it also refuses the panel ports' logins, and its
-403s are skipped by the 403 counters, `isClientPolicyDeny403`), and any `challenge_v2`
+403s, logged `up=cfm_block_policy`, are skipped by the 403 counters,
+`isClientPolicyDeny403`; a bare IPv6 target is its /64), and any `challenge_v2`
 policy may carry `confirm` ("Challenge + click": the covered solve must click
 the confirm button whatever input it reports, `policyConfirmArm`,
 `v2_confirm_arm=`). An older node ignores `confirm` (plain challenge_v2) and

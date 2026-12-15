@@ -256,10 +256,19 @@ function M.lookup_ip(deps)
     path = path .. "&country=" .. ngx.escape_uri(deps.country)
   end
   local ck = "ipp|" .. ip .. "|" .. (deps.host or "")
-  local body = deps.rpc(path)
+  local body, rerr = deps.rpc(path)
   local obj = body and cjson.decode(body)
   if type(obj) ~= "table" then
-    if sh then sh:set(ck, "-", ERR_TTL) end
+    if sh then
+      if type(rerr) == "string" and rerr:find("^http 404") then
+        -- A daemon older than this Lua has no /nginx/ippolicy: it can arm no
+        -- client deny, so "nothing armed" for the whole node, not one RPC
+        -- per cleared client every ERR_TTL until it is upgraded.
+        sh:set("ippn|", 1, MISS_TTL)
+      else
+        sh:set(ck, "-", ERR_TTL)
+      end
+    end
     return ""
   end
   local ttl = tonumber(obj.ttl) or DEFAULT_TTL

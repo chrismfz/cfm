@@ -2621,6 +2621,12 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		"vhost_action": vhAction, // "allow" | "challenge"
 		"clrrv":        clrRevoked,
 	}
+	if policyDeny {
+		// The edge logs this refusal as cfm_block_policy (not cfm_block), so
+		// the 403 counters can skip exactly the policy's 403s
+		// (isClientPolicyDeny403) and nothing else from that client.
+		resp["policy_deny"] = true
+	}
 	if pxListed {
 		resp["rule_action"] = ruleActionObserve // a matched traffic rule below replaces it
 	}

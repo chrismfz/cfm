@@ -25,8 +25,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (the `ip` kind) as well as a fingerprint, a country or an ASN, and any
   `challenge_v2` policy can ask for the click ("Challenge + click", the
   feed's `confirm`): every solve it covers must click the Continue button,
-  even one that reports pointer or key input, so a farm that passes the
-  challenge with one scripted event is stopped. Logged as
+  even one that reports pointer or key input, which costs a farm that passes
+  the challenge with one scripted event a second, explicit step (the click
+  is still a client request, so a farm written for it can make it). Logged as
   `confirm=arm v2_confirm_arm=<kind>`. A node that does not have this ignores
   `confirm` and still serves the challenge.
 - Site Cache micro tier: a page whose only cookies are tracking ones is now
@@ -65,9 +66,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   lets an already cleared client through until its cookie expires (60 min).
   A client deny also refuses the panel ports' logins (cPanel, WHM, webmail
   on 2083 / 2087 / 2096) where `PANEL_DECISION_MODE` enforces, and its 403s are not
-  counted towards a 403 flood ban, so an expiring deny never turns into an
-  nft ban that outlives it. An ip policy wider than a /8 (IPv4) or a /16
-  (IPv6) is refused.
+  counted towards a 403 flood ban (logged `up=cfm_block_policy`), so an
+  expiring deny never turns into an nft ban that outlives it; a WAF block or
+  an IP ban from the same client still counts. An ip policy wider than a /8
+  (IPv4) or a /16 (IPv6) is refused, and a bare IPv6 address covers its /64.
 
 ## 2026.12.15
 
