@@ -803,6 +803,80 @@ cfm-edge). A failed load must never take the
 edge down: a patch fails closed to "absent", a module is optional until it
 has a fleet read behind it.
 
+## 9g. Proxied VHosts and a standalone edge
+
+What NGM gave us on its own nodes, on every CFM node: put a host the
+operator names in front of a local service (a Go binary on
+`127.0.0.1:3000`) with the edge's WAF, challenge and bans, and a
+certificate CFM gets itself. Then the same with no web server behind the
+edge at all. Discussed with the operator 2026-12-14/15; nothing is built.
+cfm-edge's side: its `ROADMAP.md` §4 (`nginx-acme`).
+
+- **Proxied VHosts (host → loopback service)** — [idea]. Admin-only first
+  (API, CLI, cfm-admin), never a scoped token.
+  - Where it plugs in: every allowed request leaves `cfm.lua` through
+    `origin_pass_for()`, the one routing point. A per-host table looked up
+    there, delivered like the Site Cache per-vhost policy (daemon → edge,
+    no reload), keeps WAF, challenge, edge ban and traffic rules in front
+    of the app for free.
+  - The target is a loopback port from an allowlist, never a URL (SSRF), and
+    never a panel or CFM port (2082–2096, 2222, the challenge server, the
+    admin API): a route to `127.0.0.1:2087` would put WHM behind none of
+    the panel gates.
+  - WebSockets / SSE: the 80/443 servers hide the origin's `Upgrade`
+    (`proxy_hide_header Upgrade`) and nothing in `cfm-edge.conf` passes
+    `$http_upgrade`, so a WebSocket through the edge most likely fails today.
+    Measure it on a node first; it may concern existing sites too. A proxied
+    host needs HTTP/1.1 upstream, the upgrade headers, no buffering and long
+    timeouts.
+  - When the edge is out of the path (`cfm edge off`, an out-of-path
+    restart), the host falls through to the panel's vhost (an empty
+    docroot). The operator's fallback is a panel-side `ProxyPass` include.
+  - Site Cache stays off for these hosts (bypass-by-default already).
+- **Certificates: one directory, then ACME** — [idea].
+  - The contract is a directory (e.g. `/var/lib/cfm/certs/`, root:cfm):
+    one file per host holding certificate and key together, written to a
+    temp file and renamed (separate files let a renewal pair a new cert
+    with an old key), matched by SAN, never by file name. A certificate
+    gone from its source is removed. sslcollector adds it as a source;
+    whether sslcollector later moves into the edge does not change the
+    contract.
+  - Who writes it: first nginx.org's `nginx-acme` in cfm-edge (Rust,
+    ngx-rust, the same `ngx = 0.5.1` as `ngx_cfm`), later CFM's own ACME
+    client if a reload per new host is a nuisance. Read in its source
+    (v0.4.2, 2026-12-15):
+    - its HTTP-01 handler sits in the http-wide `POST_READ` phase, before
+      `access_by_lua`, so the WAF and the challenge never see the token
+      request;
+    - it answers only tokens it issued itself (anything else is
+      `NGX_DECLINED` and goes on to the origin), so AutoSSL, certbot and
+      NGM keep validating their own sites; it does not check the Host;
+    - what to issue lives in the config: `acme_certificate` in a `server`
+      block. CFM would render one block per host on an internal listener
+      (`127.0.0.1:<port> ssl`), which no public SNI reaches, so the
+      public `server_name _` server stays the only one. A new host is a
+      rendered file, `-t` and a reload;
+    - issued pairs land in its `state_path` as `<name>-<hash>.crt/.key`
+      (hence matching by SAN); it needs a `resolver` in the http block,
+      outbound 443 to the CA, and an `acme_shared_zone` sized for the hosts
+      (the default 256k holds about 50 ECDSA keys).
+  - Prerequisites per host: DNS points at the node, and port 80 reaches the
+    edge (DNAT on, or standalone). A DNAT-off window only fails one renewal
+    attempt.
+  - Holds on every node with the edge in the path: cPanel, DirectAdmin,
+    Virtualmin and NGM nodes alike. On a panel node the vhost need not
+    exist in the panel at all.
+- **Standalone edge (no web server behind it)** — [idea], after the two
+  above. Per host the origin becomes one of `apache` (today), `proxy
+  127.0.0.1:N` or `static <root>` (`root` takes a variable); an unknown
+  host gets 404 / 444, not `$server_addr`. Decide: keep 80/443 → 9080/9443
+  DNAT, or let the edge listen on 80/443 itself. `edge_health` and the
+  origin real-IP check need a "no origin" state instead of warning.
+- **Certificates from shared memory** — [idea], independent of the rest:
+  sslcollector's pairs are parsed once per worker today; one copy in the
+  edge for every worker (cfm-edge `ROADMAP.md` §4). The daemon (root) keeps
+  finding and reading the panels' keys either way.
+
 ## 10. PHP runtime defense (CFM-managed Snuffleupagus)
 
 Design: `docs/roadmaps/php-runtime-defense.md`. CFM renders Snuffleupagus
@@ -854,9 +928,11 @@ Proposal: `docs/roadmaps/security_headers.md`.
   defence in depth.
 - **NGM integration is done on the NGM side** — [decided]. NGM mints scoped
   tokens and admin SSO codes with `AUTH_TOKEN` and proxies `/cfm-admin/`
-  itself; no `panelauth` provider or NGM metadata endpoint in CFM. NGM stays
-  the TLS front door (2026-11-12), so its panel port is not in CFM's panel
-  DNAT map (2026-09-09). As-built: `ngm/docs/cfm-integration-map.md`. CFM
+  itself; no `panelauth` provider or NGM metadata endpoint in CFM. An NGM
+  node runs CFM with the edge in front on 80/443 like any other (NGM trusts
+  the edge's loopback hop, `ngm trusted-proxies refresh`; "NGM stays the TLS
+  front door", 2026-11-12, no longer holds). NGM's own panel port (9601) is
+  not in CFM's panel DNAT map (2026-09-09). As-built: `ngm/docs/cfm-integration-map.md`. CFM
   side: the `ngm_auth` detector (`docs/ngm-auth-detector.md`).
 
 ---
