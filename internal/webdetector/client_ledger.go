@@ -57,6 +57,8 @@ package webdetector
 //	                them apart), any with a site cookie, the most cookies
 //	                on one
 //	ja4n tcpfp      the last JA4N and SYN (the JA4T part) seen
+//	qtp             the last QUIC transport parameters' fingerprint seen
+//	                (cfm_ja4.lua qtp; HTTP/3 connections only)
 //	relay_n relay syn_n syn_mis  connections with a relay reading, of
 //	                them relays; with a SYN-vs-UA reading, of them
 //	                mismatches (stack_readings.go's definitions)
@@ -76,7 +78,7 @@ package webdetector
 //	h2              the last HTTP/2 fingerprint's hash (a connection's)
 //	pre             on a line whose visit the edge challenged
 //	                (cfm_challenge*): the counts above (n … ac_html), and
-//	                pf / al / ja4n, up to and including its first
+//	                pf / al / ja4n / qtp, up to and including its first
 //	                challenged request (its own cookies counted when it is
 //	                a page GET / HEAD, whatever the challenge answered),
 //	                with its time ("at"): what the edge knew when it
@@ -145,6 +147,7 @@ type clientVisit struct {
 	ckN, ckMax          int32
 	ckAny               bool
 	ja4n, tcpfp         string
+	qtp                 string
 	relayN, relay       int32
 	synN, synMis        int32
 	trt                 uint32
@@ -351,6 +354,9 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	if rec.JA4N != "" && rec.JA4N != v.ja4n {
 		v.ja4n = strings.Clone(rec.JA4N)
 	}
+	if rec.QTP != "" && rec.QTP != v.qtp {
+		v.qtp = strings.Clone(rec.QTP)
+	}
 	if rec.TCPFP != "" {
 		if j, _, _ := strings.Cut(rec.TCPFP, "/"); j != v.tcpfp {
 			v.tcpfp = strings.Clone(j)
@@ -385,7 +391,7 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			sfN: v.sfN, sfMode: v.sfMode, sfCHUA: v.sfCHUA, ckN: v.ckN, ckAny: v.ckAny, ckMax: v.ckMax,
 			relayN: v.relayN, relay: v.relay, synN: v.synN, synMis: v.synMis,
 			pfN: v.pfN, pfMis: v.pfMis, acN: v.acN, acHTML: v.acHTML,
-			pf: v.pf, al: v.al, ja4n: v.ja4n}
+			pf: v.pf, al: v.al, ja4n: v.ja4n, qtp: v.qtp}
 	}
 }
 
@@ -403,6 +409,7 @@ type clientPre struct {
 	acN, acHTML         int32
 	pf                  byte
 	al, ja4n            string
+	qtp                 string
 }
 
 // preLine is the "pre" object of a ledger line: the counts the edge had
@@ -432,6 +439,7 @@ type preLine struct {
 	PF     string `json:"pf,omitempty"`
 	AL     string `json:"al,omitempty"`
 	JA4N   string `json:"ja4n,omitempty"`
+	QTP    string `json:"qtp,omitempty"`
 }
 
 // pfMismatch reports a Sec-CH-UA-Platform class that contradicts the UA's
@@ -645,6 +653,7 @@ type clientLine struct {
 	CkAny   *bool    `json:"ck_any,omitempty"`
 	CkMax   *int32   `json:"ck_max,omitempty"`
 	JA4N    string   `json:"ja4n,omitempty"`
+	QTP     string   `json:"qtp,omitempty"`
 	TCPFP   string   `json:"tcpfp,omitempty"`
 	RelayN  *int32   `json:"relay_n,omitempty"`
 	Relay   *int32   `json:"relay,omitempty"`
@@ -672,7 +681,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 		Host: v.host, IP: v.ip, N: v.n, Pages: v.pages, Assets: v.assets, Posts: v.posts,
 		St:   strconv.Itoa(int(v.st[0])) + "/" + strconv.Itoa(int(v.st[1])) + "/" + strconv.Itoa(int(v.st[2])) + "/" + strconv.Itoa(int(v.st[3])),
 		Chal: v.chal, Own: v.own, UA: v.ua, UAN: len(v.uas), Bot: v.bot, Bypass: v.bypass, PX: v.px,
-		JA4N: v.ja4n, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
+		JA4N: v.ja4n, QTP: v.qtp, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
 	}
 	if geo != nil {
 		g := geo(v.ip)
@@ -706,7 +715,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 	}
 	if p := v.pre; p != nil {
 		pl := &preLine{At: p.at.UTC().Format(time.RFC3339), N: p.n, Pages: p.pages, Assets: p.assets, Posts: p.posts,
-			AL: p.al, JA4N: p.ja4n}
+			AL: p.al, JA4N: p.ja4n, QTP: p.qtp}
 		if p.sfN > 0 {
 			pl.SfN, pl.SfMode, pl.SfCHUA = i32p(p.sfN), i32p(p.sfMode), i32p(p.sfCHUA)
 		}

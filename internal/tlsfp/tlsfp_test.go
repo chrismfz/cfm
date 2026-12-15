@@ -530,3 +530,17 @@ func TestTLSRTTAndTCPFPNotInTheID(t *testing.T) {
 		t.Fatalf("empty optional fields read as values: %+v", full)
 	}
 }
+
+// QTPField is cfm_ja4.lua's qtp shape and nothing else.
+func TestQTPField(t *testing.T) {
+	if got := QTPField("12_2334d4173f3b_0d9afe9b2f6b"); got != "12_2334d4173f3b_0d9afe9b2f6b" {
+		t.Fatalf("qtp rejected: %q", got)
+	}
+	for _, bad := range []string{"", "12_2334D4173F3B_0d9afe9b2f6b", "1_2334d4173f3b_0d9afe9b2f6b",
+		"123_2334d4173f3b_0d9afe9b2f6b", "12_2334d4173f3b_0d9afe9b2f6", "12_2334d4173f3b_0d9afe9b2f6b_",
+		"t13d1516h2_8daaf6152771_bc9a4605e104"} {
+		if QTPField(bad) != "" {
+			t.Errorf("%q accepted as qtp", bad)
+		}
+	}
+}

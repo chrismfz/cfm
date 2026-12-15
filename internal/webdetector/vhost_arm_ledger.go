@@ -88,6 +88,8 @@ type armRecord struct {
 	on            time.Time
 	score         float64
 	uniq          int
+	rps           float64  // the arm's evidence (the row that armed it), kept
+	reasons       []string // for the challenged-vhost list after a rehydrate
 	hold          time.Duration
 	streak        int
 	steps         int    // backoff doublings (armOpenInfo.steps)
@@ -128,7 +130,7 @@ type armRecord struct {
 	// rehydWarm: until then the adopting Engine's window is not full, so
 	// would_lift reason=cooled is not read (markCooled).
 	rehydWarm time.Time
-	onCtx       string // the auto_on_ctx readings
+	onCtx     string // the auto_on_ctx readings
 	// target: the would_target reading at the arm (P8 S0, log only:
 	// abuse_shadow_vhost_target.go), "" when it was not taken.
 	target string
@@ -232,6 +234,7 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 	}
 	l.open[host] = &armRecord{
 		host: host, trigger: trigger, on: now, score: row.Score, uniq: row.UniqueIPs,
+		rps: row.RPS, reasons: append([]string(nil), row.Reasons...),
 		hold: hold, streak: info.streak, steps: info.steps, engine: engine,
 		chal: map[string]bool{}, solved: map[string]struct{}{},
 	}
@@ -988,7 +991,7 @@ func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 	if e.canRehydrate(autoOn) {
 		for _, a := range vhostArms.adopt(e.armEngineID(), held, e.rehydrateAllowed, now,
 			e.cfg.ChallengeSuspiciousHolddown, e.rehydrateHorizon()) {
-			e.rehydrateArm(a.Host, a.Trigger, "engine_rebuilt", a.On, a.RehydUntil)
+			e.rehydrateArm(a, "engine_rebuilt", a.RehydUntil)
 			held[a.Host] = true
 		}
 	}
@@ -1022,7 +1025,7 @@ func (e *Engine) armReconcile(now time.Time, autoOn bool) {
 				continue
 			}
 			if until, ok := vhostArms.restore(a, e.armEngineID(), now, e.cfg.ChallengeSuspiciousHolddown, e.rehydrateHorizon()); ok {
-				e.rehydrateArm(h, a.Trigger, "daemon_restart", a.On, until)
+				e.rehydrateArm(a, "daemon_restart", until)
 				held[h] = true
 			}
 		}
