@@ -41,8 +41,15 @@ type ChallengeExclude struct {
     rules []challengeExcludeRule
 }
 
+// ChallengeExcludeAIPath is where the package installs the generated AI
+// crawler / fetcher rules (configs/challenge_exclude_ai.txt, written by
+// scripts/build_ai_fetchers.py at release). [global] CHALLENGE_EXCLUDE_AI_FILE
+// overrides it; CHALLENGE_EXCLUDE_AI = 0 turns the file off. Read only.
+var ChallengeExcludeAIPath = "/usr/share/cfm/configs/challenge_exclude_ai.txt"
+
 type challengeExcludeRule struct {
     raw    string
+    logRaw string // raw, cut to logRawMax for log lines (set at parse: no allocation on the hot path)
     ua     string
     asn    string
     ptr    string
@@ -95,8 +102,37 @@ func LoadChallengeExclude(path string) (*ChallengeExclude, error) {
     return ce, nil
 }
 
+// WithRules returns a ChallengeExclude holding ce's rules followed by
+// other's (the operator file first, then the package's generated AI file:
+// the first matching rule names the hit). Either may be nil; nil when both
+// hold no rule. Neither argument is modified.
+func (ce *ChallengeExclude) WithRules(other *ChallengeExclude) *ChallengeExclude {
+    var rules []challengeExcludeRule
+    if ce != nil {
+        rules = append(rules, ce.rules...)
+    }
+    if other != nil {
+        rules = append(rules, other.rules...)
+    }
+    if len(rules) == 0 {
+        return nil
+    }
+    return &ChallengeExclude{rules: rules}
+}
+
+// Len is the number of rules (0 for nil).
+func (ce *ChallengeExclude) Len() int {
+    if ce == nil {
+        return 0
+    }
+    return len(ce.rules)
+}
+
 func parseChallengeExcludeRule(line string) challengeExcludeRule {
-    r := challengeExcludeRule{raw: line}
+    r := challengeExcludeRule{raw: line, logRaw: line}
+    if len(line) > logRawMax {
+        r.logRaw = line[:logRawMax] + "…"
+    }
     parts := strings.Split(line, ";")
     for _, p := range parts {
         p = strings.TrimSpace(p)
@@ -141,6 +177,9 @@ func parseChallengeExcludeRule(line string) challengeExcludeRule {
     }
     return r
 }
+
+// logRawMax bounds the rule text Match / MatchNoDNS hand to log lines.
+const logRawMax = 160
 
 // minNetsBitsV4 / minNetsBitsV6 bound how wide one nets= entry may be. The
 // file names partners' fetchers, not networks: a /8 typo, or a whole
@@ -226,11 +265,7 @@ func (ce *ChallengeExclude) Match(ip, host, ua, asn, ptr, ruleName string) (stri
     if !ok {
         return "", "", false
     }
-    why := r.raw
-    if len(why) > 160 {
-        why = why[:160] + "…"
-    }
-    return r.action, why, true
+    return r.action, r.logRaw, true
 }
 
 // MatchNoDNS is Match for the edge decision hot path (one call per request on
@@ -249,14 +284,15 @@ func (ce *ChallengeExclude) Match(ip, host, ua, asn, ptr, ruleName string) (stri
 // them) from a vhost-wide challenge.
 // ip is the client address, for nets= rules only (no DNS is done with it
 // here; "" matches no nets= condition).
-// It returns the matched rule's action and its raw text (for the caller's log).
+// It returns the matched rule's action and its raw text cut to logRawMax (for
+// the caller's log: a generated AI rule holds up to 64 ranges).
 func (ce *ChallengeExclude) MatchNoDNS(ip, host, ua string, asnFn, ptrFn func() string, ruleName string) (action, rule string, ok bool) {
     lz := excludeLookup{asnFn: asnFn, ptrFn: ptrFn}
     r, ok := ce.eval(ip, host, ua, &lz, ruleName, true)
     if !ok {
         return "", "", false
     }
-    return r.action, r.raw, true
+    return r.action, r.logRaw, true
 }
 
 // excludeLookup resolves a request's ASN / PTR at most once, on first use.

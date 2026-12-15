@@ -25,6 +25,33 @@ _Nothing yet._
 ## 2026.12.15
 
 ### Added
+- AI crawlers and fetchers are no longer stopped by a vhost-wide challenge
+  when they come from their operator's published ranges: ChatGPT-User,
+  OAI-SearchBot, GPTBot (OpenAI), PerplexityBot, Perplexity-User
+  (Perplexity), ClaudeBot, Claude-SearchBot and Claude-User (Anthropic's
+  crawler list). Each rule needs the address AND the bot's UA, so the WARP
+  clients that call themselves
+  ChatGPT-User while they scan for `/.env` stay challenged; the WAF, per-IP
+  challenges and bans still apply, and a vhost lockdown still withdraws it.
+  The rules are a package file, `/usr/share/cfm/configs/challenge_exclude_ai.txt`,
+  loaded after the operator's `webdetector_challenge_exclude.txt` and
+  refreshed by every release from the six published bot lists
+  (`scripts/build_ai_fetchers.py`, fail-safe like the bypass list: a failed
+  or suspicious source keeps the last-good file). `[global]
+  CHALLENGE_EXCLUDE_AI = 0` in `detectors.conf` turns it off on a node
+  (deleting the operator file no longer turns every exclude off). It is on
+  by default: the user-triggered fetchers (ChatGPT-User, Perplexity-User,
+  Claude-User) fetch a URL their user picks, so on a challenged vhost a
+  request through them is no longer challenged (the vendors rate-limit them;
+  the WAF and per-IP controls remain). A lifted request is logged with the
+  bot's rule (`exclude_lift … rule="ua=*chatgpt-user*; …"`).
+  Anthropic's outbound ranges (connectors, MCP calls) are deliberately left
+  out: every Anthropic customer shares them, Claude Code's cloud sandboxes
+  included, so with a chosen UA they would lift the challenge for anyone
+  running code there. A bot-list range inside them (bots.json's
+  153.61.208.192/27) is dropped too, and the committed file's check refuses
+  one. A Claude MCP connector on a challenged vhost still
+  gets the challenge.
 - Challenge log: `sf_pg=` and `sf_v=` on the solved, reject and confirm
   lines (shadow, nothing decides on them): whether the client's pages before
   its challenge, and its verify request, carried the browser's own
