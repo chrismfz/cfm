@@ -203,20 +203,34 @@ func TestExpiredIPChallenge_SweepIsUncapped(t *testing.T) {
 	}
 }
 
+// fakeStoreClock drives the store's clock (nowFn) so an issue, a solve and a
+// refresh are ordered exactly, with no sleeps.
+type fakeStoreClock struct{ t time.Time }
+
+func (c *fakeStoreClock) now() time.Time       { return c.t }
+func (c *fakeStoreClock) step(d time.Duration) { c.t = c.t.Add(d) }
+func withFakeClock(e *Engine) *fakeStoreClock {
+	c := &fakeStoreClock{t: time.Now().Truncate(time.Second)}
+	e.chalAPI.nowFn = c.now
+	return c
+}
+
+const chalTTL = 10 * time.Minute
+
 // A per-IP challenge the IP solved did not "expire unsolved": RecordSolved
 // never moves the row out of State=="challenge", so before the solve was
 // compared with the issue time every solved challenge was reported expired
 // once its TTL lapsed. The row still ages out.
 func TestExpiredIPChallenge_SolvedThenExpiredIsNotReported(t *testing.T) {
 	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
 	ip := "203.0.113.20"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	c.step(8 * time.Second)
 	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
-	exp := time.Now().Add(time.Millisecond) // lapses after the solve
-	setIPExpiry(e, ip, exp)
 
-	e.expireOldChallengesAt(exp.Add(time.Minute))
-	e.expireOldChallengesAt(exp.Add(chalExpiredRetention + time.Minute))
+	e.expireOldChallengesAt(c.t.Add(chalTTL))
+	e.expireOldChallengesAt(c.t.Add(chalTTL + chalExpiredRetention + time.Minute))
 	if rows := expiredRows(t, e); len(rows) != 0 {
 		t.Fatalf("got %d rows for a solved challenge, want 0", len(rows))
 	}
@@ -226,46 +240,89 @@ func TestExpiredIPChallenge_SolvedThenExpiredIsNotReported(t *testing.T) {
 }
 
 // Solved, then challenged again once the solved challenge lapsed: the new
-// challenge going unsolved is reported.
+// challenge going unsolved is reported (once), whatever the rule.
 func TestExpiredIPChallenge_ReChallengeAfterSolveIsReported(t *testing.T) {
 	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
 	ip := "203.0.113.21"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_UNIQPATHS_IP", "/", "GET", 404, chalTTL)
+	c.step(8 * time.Second)
 	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
-	t0 := time.Now().Add(time.Millisecond)
-	setIPExpiry(e, ip, t0) // the solved challenge lapses after the solve
-	time.Sleep(2 * time.Millisecond)
-	e.expireOldChallengesAt(time.Now())
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
-	exp := time.Now().Add(time.Second)
-	setIPExpiry(e, ip, exp)
-	e.expireOldChallengesAt(exp.Add(time.Minute))
-	e.expireOldChallengesAt(exp.Add(2 * time.Minute))
+	c.step(chalTTL) // the solved challenge lapsed
+	e.expireOldChallengesAt(c.t)
+	c.step(time.Minute)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_UNIQPATHS_IP", "/", "GET", 404, chalTTL)
+	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
+	e.expireOldChallengesAt(c.t.Add(chalTTL + 2*time.Minute))
 	if rows := expiredRows(t, e); len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1 (the second, unsolved challenge)", len(rows))
 	}
 }
 
-// A web solve ends the live challenge (the edge released the IP on every
-// host), so a rule that fires again starts a new one: unanswered, it is
-// reported once.
-func TestExpiredIPChallenge_RefreshAfterSolveIsANewChallenge(t *testing.T) {
+// The malpath rule revokes the IP's clearance (clearanceRevokeArms), so its
+// refresh after a web solve reaches the client: a new challenge, reported
+// once if it goes unanswered.
+func TestExpiredIPChallenge_RevokingRefreshAfterSolveIsANewChallenge(t *testing.T) {
 	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
 	ip := "203.0.113.23"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
 	first, _ := e.chalAPI.GetIP(ip)
+	c.step(8 * time.Second)
 	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
-	time.Sleep(2 * time.Millisecond)
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	c.step(2 * time.Second)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
 	again, _ := e.chalAPI.GetIP(ip)
 	if !again.IssuedAt.After(first.IssuedAt) {
-		t.Fatalf("a challenge after a web solve kept IssuedAt %v", again.IssuedAt)
+		t.Fatalf("a revoking challenge after a web solve kept IssuedAt %v", again.IssuedAt)
 	}
-	exp := time.Now().Add(-time.Minute)
-	setIPExpiry(e, ip, exp)
-	e.expireOldChallengesAt(exp.Add(time.Minute))
+	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
 	if rows := expiredRows(t, e); len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1", len(rows))
+	}
+}
+
+// The other rules re-fire every few seconds while the IP stays flagged, but a
+// cleared client never sees such a refresh (cfm.lua Step 2b): the challenge it
+// answered is not reported, for the same rule or another non-revoking one.
+func TestExpiredIPChallenge_NonRevokingRefreshAfterSolveIsNotReported(t *testing.T) {
+	for _, second := range []string{"CHALLENGE_UNIQPATHS_IP", "CHALLENGE_NO_UA"} {
+		t.Run(second, func(t *testing.T) {
+			e := newExpirySweepTestEngine(t)
+			c := withFakeClock(e)
+			ip := "203.0.113.26"
+			e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_UNIQPATHS_IP", "/", "GET", 404, chalTTL)
+			c.step(8 * time.Second)
+			e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+			for i := 0; i < 6; i++ { // the 5 s re-fire, for 30 s
+				c.step(5 * time.Second)
+				e.chalAPI.RecordIPChallenge(ip, "a.gr", second, "/", "GET", 404, chalTTL)
+			}
+			e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
+			e.expireOldChallengesAt(c.t.Add(chalTTL + 2*time.Minute))
+			if rows := expiredRows(t, e); len(rows) != 0 {
+				t.Fatalf("got %d rows, want 0", len(rows))
+			}
+		})
+	}
+}
+
+// With CHALLENGE_PATHS_REVOKE off the malpath rule revokes nothing either, so
+// its refresh after a solve is no new challenge.
+func TestExpiredIPChallenge_MalpathRefreshWithRevokeOffIsNotReported(t *testing.T) {
+	ConfigureClearanceRevoke(false)
+	t.Cleanup(func() { ConfigureClearanceRevoke(true) })
+	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
+	ip := "203.0.113.27"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	c.step(8 * time.Second)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	c.step(5 * time.Second)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 0 {
+		t.Fatalf("got %d rows, want 0", len(rows))
 	}
 }
 
@@ -273,12 +330,12 @@ func TestExpiredIPChallenge_RefreshAfterSolveIsANewChallenge(t *testing.T) {
 // decision, so it does not answer the web challenge: its expiry is reported.
 func TestExpiredIPChallenge_PanelSolveDoesNotAnswerWebChallenge(t *testing.T) {
 	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
 	ip := "203.0.113.24"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	c.step(8 * time.Second)
 	e.chalAPI.RecordSolved(ip, "a.gr", "/", "panel:2083", 16, 0)
-	exp := time.Now().Add(-time.Minute)
-	setIPExpiry(e, ip, exp)
-	e.expireOldChallengesAt(exp.Add(time.Minute))
+	e.expireOldChallengesAt(c.t.Add(chalTTL))
 	if rows := expiredRows(t, e); len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1", len(rows))
 	}
@@ -287,12 +344,12 @@ func TestExpiredIPChallenge_PanelSolveDoesNotAnswerWebChallenge(t *testing.T) {
 // A solve after the challenge lapsed does not answer it.
 func TestExpiredIPChallenge_SolveAfterLapseIsReported(t *testing.T) {
 	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
 	ip := "203.0.113.25"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
-	exp := time.Now().Add(-time.Second)
-	setIPExpiry(e, ip, exp)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	c.step(chalTTL + time.Second)
 	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
-	e.expireOldChallengesAt(time.Now())
+	e.expireOldChallengesAt(c.t)
 	if rows := expiredRows(t, e); len(rows) != 1 {
 		t.Fatalf("got %d rows, want 1", len(rows))
 	}
@@ -301,12 +358,12 @@ func TestExpiredIPChallenge_SolveAfterLapseIsReported(t *testing.T) {
 // A per-IP challenge covers every host: a solve on another host answers it.
 func TestExpiredIPChallenge_SolveOnOtherHostIsNotReported(t *testing.T) {
 	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
 	ip := "203.0.113.22"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_NO_UA", "/", "GET", 200, 10*time.Minute)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_NO_UA", "/", "GET", 200, chalTTL)
+	c.step(8 * time.Second)
 	e.chalAPI.RecordSolved(ip, "b.gr", "/", "web", 16, 0)
-	exp := time.Now().Add(time.Millisecond) // lapses after the solve
-	setIPExpiry(e, ip, exp)
-	e.expireOldChallengesAt(exp.Add(time.Minute))
+	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
 	if rows := expiredRows(t, e); len(rows) != 0 {
 		t.Fatalf("got %d rows, want 0", len(rows))
 	}
@@ -316,11 +373,13 @@ func TestExpiredIPChallenge_SolveOnOtherHostIsNotReported(t *testing.T) {
 // between two refreshes still answers it.
 func TestRecordIPChallenge_RefreshKeepsIssuedAt(t *testing.T) {
 	s := NewChallengeAPIStore(10)
+	c := &fakeStoreClock{t: time.Now().Truncate(time.Second)}
+	s.nowFn = c.now
 	ip := "198.51.100.30"
-	s.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute)
+	s.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
 	first, _ := s.GetIP(ip)
-	time.Sleep(2 * time.Millisecond)
-	if s.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, 10*time.Minute) {
+	c.step(5 * time.Second)
+	if s.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL) {
 		t.Fatalf("a refresh of a live challenge reported as new")
 	}
 	again, _ := s.GetIP(ip)

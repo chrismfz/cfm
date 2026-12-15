@@ -38,9 +38,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   issued and when the IP last solved on the web (`issued_at`,
   `last_solved_at` in `/challenge/ips`, any host). A solve before the expiry
   answers it; a panel-port solve does not, as it does not release the web
-  per-IP decision either. A web solve ends the challenge, so a rule that
-  fires again afterwards starts a new one, still reported if it goes
-  unanswered.
+  per-IP decision either. The rules keep re-firing while an IP stays
+  flagged, and a client holding its clearance never sees those refreshes, so
+  a refresh after the solve does not start a new challenge. Only the malpath
+  rule (`CHALLENGE_PATHS`, while `CHALLENGE_PATHS_REVOKE` is on) revokes the
+  clearance and reaches the client: its challenge after a solve is new, and
+  reported if it goes unanswered, as is any challenge issued after the solved
+  one lapsed.
 
 ## 2026.12.15
 

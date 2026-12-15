@@ -125,8 +125,11 @@ type ChallengeIPState struct {
 	// LastSolvedAt is the IP's latest WEB-scope solve (RecordSolved, any
 	// host): the one that releases the per-IP decision at the edge. A solve
 	// from IssuedAt to ExpiresAt answered the current challenge
-	// (challengeSolved): its expiry is not "unsolved", and it ended that
-	// challenge, so the next RecordIPChallenge starts a new one.
+	// (challengeSolved): its expiry is not "unsolved". The rules re-fire every
+	// few seconds while an IP stays flagged, and a cleared client never sees
+	// such a refresh (cfm.lua Step 2b), so a refresh after the solve keeps
+	// IssuedAt; only a rule that revokes the clearance (clearanceRevokeArms,
+	// the malpath challenge) reaches the client and starts a new one.
 	IssuedAt     time.Time `json:"issued_at,omitzero"`
 	LastSolvedAt time.Time `json:"last_solved_at,omitzero"`
 	Fails        int       `json:"fails"`
@@ -166,6 +169,19 @@ type ChallengeAPIStore struct {
 	events []ChallengeEvent
 	head   int
 	size   int
+
+	// nowFn is the clock of RecordIPChallenge / RecordSolved (nil =
+	// time.Now); tests set it to order an issue and a solve exactly.
+	nowFn func() time.Time
+}
+
+// clock reads the store's clock. Callers hold s.mu, so the time they stamp
+// is ordered with the expiry sweep's read of the same row.
+func (s *ChallengeAPIStore) clock() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
 }
 
 func NewChallengeAPIStore(maxEvents int) *ChallengeAPIStore {
@@ -341,9 +357,9 @@ func (s *ChallengeAPIStore) recordVhostManual(host string, active bool, window, 
 // live challenge return false — letting callers log the issuance once per window
 // instead of once per tick.
 func (s *ChallengeAPIStore) RecordIPChallenge(ip, host, rule, uri, method string, status int, ttl time.Duration) bool {
-	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.clock()
 
 	st, ok := s.ips[ip]
 	// Capture prior liveness BEFORE we overwrite st below. A zero ExpiresAt with
@@ -351,13 +367,17 @@ func (s *ChallengeAPIStore) RecordIPChallenge(ip, host, rule, uri, method string
 	wasActive := ok && st.State == "challenge" && st.Rule == rule &&
 		(st.ExpiresAt.IsZero() || st.ExpiresAt.After(now))
 	// A new challenge starts (IssuedAt) when the row holds no live one,
-	// whatever the rule. A web solve ends the live one: it released the IP's
-	// decision at the edge (releaseSolvedIP → ClearIP, every host), so a rule
-	// that fires again pushes a new challenge, whose expiry is reported if it
-	// goes unanswered. wasActive (the issuance-log dedup) is unchanged.
+	// whatever the rule. A web solve ends the live one only for a rule that
+	// reaches the cleared client: the rules re-fire every few seconds while
+	// an IP stays flagged, and cfm.lua Step 2b passes a valid cfm_clearance
+	// before any bridge decision, so a refresh after the solve is no new
+	// challenge and its expiry must not read as unsolved. Only a rule that
+	// revokes the clearance (clearanceRevokeArms: the malpath challenge,
+	// judged by the rule firing NOW) makes the client face it again.
+	// wasActive (the issuance-log dedup) is unchanged.
 	live := ok && st.State == "challenge" &&
 		(st.ExpiresAt.IsZero() || st.ExpiresAt.After(now)) &&
-		!st.challengeSolved()
+		!(st.challengeSolved() && clearanceRevokeArms(rule))
 	if !ok {
 		st = &ChallengeIPState{IP: ip, FirstSeen: now}
 		s.ips[ip] = st
@@ -408,9 +428,9 @@ func (st *ChallengeIPState) challengeSolved() bool {
 // it sets LastSolvedAt; a panel-port solve must not read as an answer to a web
 // per-IP challenge.
 func (s *ChallengeAPIStore) RecordSolved(ip, host, uri, scope string, diff int, ms int64) {
-	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.clock()
 
 	st, ok := s.ips[ip]
 	if !ok {
