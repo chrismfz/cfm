@@ -126,6 +126,9 @@ func TestSFSuffixOnTheSolveLine(t *testing.T) {
 // readings too; an asked one carries them once (through CorpusSuffix).
 func TestSFOnTheConfirmLine(t *testing.T) {
 	s := ChallengeSolve{IP: "192.0.2.1", Host: "a.gr", HumanityScored: true, SFPg: "miss", SFV: "ok"}
+	if ln := (ChallengeSolve{SFPg: "miss", SFV: "ok"}).ConfirmLine(); strings.Contains(ln, "sf_pg=") {
+		t.Errorf("unscored: %s", ln)
+	}
 	if ln := s.ConfirmLine(); strings.Count(ln, "sf_pg=miss sf_v=ok") != 1 {
 		t.Errorf("fallback confirm: %s", ln)
 	}

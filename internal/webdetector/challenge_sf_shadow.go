@@ -26,8 +26,9 @@ import (
 //	               ingested), no request over TLS read, or a UA not expected
 //	               to send it.
 //	sf_v=ok|miss   the verify request itself (the challenge page's own
-//	               fetch POST): Sec-Fetch-Mode present or not. Absent: the
-//	               edge's scheme was not https, the client came through a
+//	               fetch POST): Sec-Fetch-Mode present or not. Web scope
+//	               only (the panel ports' verify sets no X-CFM-Peer).
+//	               Absent: the edge's scheme was not https, the client came through a
 //	               trusted proxy (Cloudflare: the edge's scheme is the
 //	               proxy's, not the visitor's, who may be on http), or the
 //	               UA is not expected to send it.
@@ -100,7 +101,9 @@ func sfPageReading(scope, host, ip, ua string) string {
 // setSFReadings fills sf_v and sf_pg at the verify.
 func (s *ChallengeSolve) setSFReadings(r *http.Request) {
 	ua := strings.ToLower(r.UserAgent())
-	s.SFV = sfVerifyReading(r.Header, ua, trustedForwardedProto(r))
+	if s.Scope == "web" {
+		s.SFV = sfVerifyReading(r.Header, ua, trustedForwardedProto(r))
+	}
 	s.SFPg = sfPageReading(s.Scope, s.Host, s.IP, ua)
 }
 
