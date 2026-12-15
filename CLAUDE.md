@@ -1059,7 +1059,7 @@ make release    # builds bin/cfm, then the .deb and .rpm; also stamps CHANGELOG 
 make sync       # rsyncs today's .deb/.rpm (+ checksums) to the remote repo
 ```
 
-- `make release` runs `bypass-list bpf deb rpm` (BPF needs `clang` +
+- `make release` runs `bypass-list trusted-proxies ai-fetchers bpf deb rpm` (BPF needs `clang` +
   `libbpf-dev`). `bypass-list` re-fetches `configs/challenge_waf_bypass.conf`
   (crawler + CDN ranges) and `trusted-proxies` refreshes
   `configs/trusted_proxies.conf` (Cloudflare's ranges for `CF-Connecting-IP`),
@@ -1083,6 +1083,10 @@ make sync       # rsyncs today's .deb/.rpm (+ checksums) to the remote repo
   `configs/challenge_exclude_ai.txt`, refreshed by `make release`
   (`ai-fetchers`, `scripts/build_ai_fetchers.py`), each rule the bot's
   published ranges AND its UA, `skip_vhost_only`, so the WAF still runs.
+  Only a list a vendor publishes FOR the bot: never a vendor's shared egress
+  (Anthropic's outbound ranges carry every customer's traffic, Claude Code
+  sandboxes included; a chosen UA from there would lift every vhost-wide
+  challenge).
   `trusted_proxies.conf` is Cloudflare-only on purpose: a proxy that passes a
   client-supplied `CF-Connecting-IP` through (QUIC.cloud does) must never be
   added.
@@ -1100,8 +1104,9 @@ make sync       # rsyncs today's .deb/.rpm (+ checksums) to the remote repo
 2. **`make release` stamps, commits and pushes it**: `scripts/stamp-changelog.sh
    $(REL_DATE)` moves `[Unreleased]` under a `## YYYY.MM.DD` (UTC) heading and
    leaves a fresh empty `## [Unreleased]`. The commit is path-scoped to
-   `CHANGELOG.md`, `configs/challenge_waf_bypass.conf` and
-   `configs/trusted_proxies.conf` (`git commit -- <those>`), never the whole
+   `CHANGELOG.md`, `configs/challenge_waf_bypass.conf`,
+   `configs/trusted_proxies.conf` and `configs/challenge_exclude_ai.txt`
+   (`git commit -- <those>`), never the whole
    tree, so built binaries / BPF objects are never swept in. A failed
    commit/push warns but never aborts a good release.
 

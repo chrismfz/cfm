@@ -86,6 +86,12 @@ func TestShippedAIExcludeFile_RealAndSpoofedClients(t *testing.T) {
 	held := []struct{ ip, ua string }{
 		{"104.28.219.140", "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)"},
 		{"203.0.113.7", "Claude-User"},
+		// Anthropic's SHARED outbound range (every customer's connectors,
+		// Claude Code cloud sandboxes: a review session egressed from
+		// 160.79.106.145): a chosen "Claude-User" UA from there must not lift
+		// a vhost-wide challenge (review of the first draft, 2026-12-15).
+		{"160.79.106.145", "curl/8 Claude-User"},
+		{"153.61.216.10", "Claude-User"},
 		{"160.79.106.183", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"},
 		{"9.205.30.158", "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)"},
 	}

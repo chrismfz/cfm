@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Build configs/challenge_exclude_ai.txt: challenge-exclude rules for the AI
-crawlers and fetchers, from the address lists their operators publish.
+crawlers and fetchers, from the address lists their operators publish for
+those bots (never a vendor's shared egress ranges: see SOURCES).
 
 Just run it:   python3 scripts/build_ai_fetchers.py   # writes configs/challenge_exclude_ai.txt
 Or override:   python3 scripts/build_ai_fetchers.py /custom/path.txt
@@ -62,17 +63,19 @@ DEFAULT_OUTPUT = os.path.join(
 class Source:
     name: str
     url: str
-    kind: str            # "json" (a {"prefixes": [{"ipv4Prefix": ...}]} feed) | "anthropic-md"
+    kind: str            # "json": a {"prefixes": [{"ipv4Prefix": ...}]} feed
     uas: tuple[str, ...]  # the UA tokens these ranges serve (lowercase, as the rule glob)
     min_count: int
     max_count: int
 
 
-# The seven published lists. Anthropic's crawler list (bots.json) covers
-# ClaudeBot, Claude-SearchBot and Claude-User; Claude-User also calls out of
-# Anthropic's outbound ranges (connectors and MCP servers: tokkiyo.gr's MCP
-# endpoint saw it from 160.79.106.0/24, which bots.json does not hold), listed
-# only on the API docs' IP addresses page.
+# The published lists. Anthropic's crawler list (bots.json) covers ClaudeBot,
+# Claude-SearchBot and Claude-User. Its OUTBOUND ranges (160.79.104.0/21,
+# 153.61.208.0/20: connectors, MCP calls, webhooks) are deliberately NOT used:
+# every Anthropic customer shares them, Claude Code's cloud sandboxes included
+# (a review session egressed from 160.79.106.145), and Anthropic says not to
+# use them as the only access control; with a chosen UA they would lift every
+# vhost-wide challenge for anyone running code there.
 SOURCES: tuple[Source, ...] = (
     Source("openai-chatgpt-user", "https://openai.com/chatgpt-user.json", "json", ("chatgpt-user",), 20, 3000),
     Source("openai-searchbot", "https://openai.com/searchbot.json", "json", ("oai-searchbot",), 5, 1000),
@@ -81,8 +84,6 @@ SOURCES: tuple[Source, ...] = (
     Source("perplexity-user", "https://www.perplexity.ai/perplexity-user.json", "json", ("perplexity-user",), 2, 1000),
     Source("anthropic-bots", "https://claude.com/crawling/bots.json", "json",
            ("claudebot", "claude-searchbot", "claude-user"), 2, 1000),
-    Source("anthropic-outbound", "https://platform.claude.com/docs/en/api/ip-addresses.md", "anthropic-md",
-           ("claude-user",), 1, 50),
 )
 
 # The UA tokens, in the file's order. The committed-file check refuses any other.
@@ -126,16 +127,6 @@ def normalize_prefix(value: Any) -> str | None:
     return str(net)
 
 
-def _checked(name: str, values: Iterable[Any]) -> list[str]:
-    out = []
-    for v in values:
-        p = normalize_prefix(v)
-        if p is None:
-            raise ValueError(f"{name}: unusable entry {blp.oneline(v, 60)!r}")
-        out.append(p)
-    return out
-
-
 def parse_json_feed(name: str, doc: Any) -> list[str]:
     """The prefixes of a {"creationTime": ..., "prefixes": [{"ipv4Prefix": ...}
     | {"ipv6Prefix": ...}]} feed (OpenAI, Perplexity, Anthropic use it).
@@ -156,41 +147,9 @@ def parse_json_feed(name: str, doc: Any) -> list[str]:
     return vals
 
 
-_FENCE = re.compile(r"^```")
-
-
-def parse_anthropic_md(name: str, text: str) -> list[str]:
-    """The ranges in the fenced blocks of the "## Outbound IP addresses"
-    section of Anthropic's IP addresses page (up to the next "## " heading:
-    the inbound and phased-out ranges are other sections). Every line inside
-    a block must be a range."""
-    if not isinstance(text, str):
-        raise ValueError(f"{name}: not text")
-    lines = text.splitlines()
-    try:
-        start = next(i for i, ln in enumerate(lines) if ln.strip() == "## Outbound IP addresses")
-    except StopIteration:
-        raise ValueError(f"{name}: no '## Outbound IP addresses' section") from None
-    vals: list[str] = []
-    in_block = False
-    for ln in lines[start + 1:]:
-        if not in_block and ln.startswith("## "):
-            break
-        if _FENCE.match(ln.strip()):
-            in_block = not in_block
-            continue
-        if in_block and ln.strip():
-            vals.append(ln.strip())
-    if in_block:
-        raise ValueError(f"{name}: unterminated code block")
-    return _checked(name, vals)
-
-
 def fetch_source(src: Source) -> list[str]:
     if src.kind == "json":
         got = parse_json_feed(src.name, blp.fetch_json(src.url))
-    elif src.kind == "anthropic-md":
-        got = parse_anthropic_md(src.name, blp.fetch_text(src.url))
     else:  # pragma: no cover - a programming error
         raise ValueError(f"{src.name}: unknown kind {src.kind}")
     got = sorted(set(got), key=blp.sort_key)

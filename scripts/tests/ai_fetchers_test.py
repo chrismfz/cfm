@@ -3,7 +3,7 @@
 
   1. Unit-test the generator's safety logic (scripts/build_ai_fetchers.py):
      prefix bounds (the exclude loader's /16 IPv4, /32 IPv6), the feed and
-     docs-page parsers, the shrink / address-space guards, and main()'s
+ feed parser, the shrink / address-space guards, and main()'s
      keep-the-existing-file paths (fetch stubbed).
   2. Re-validate the COMMITTED configs/challenge_exclude_ai.txt: a hand edit
      that adds a wide or private range, another UA token or another action
@@ -40,29 +40,6 @@ def feed(*prefixes: str) -> dict:
         {"ipv6Prefix" if ":" in p else "ipv4Prefix": p} for p in prefixes]}
 
 
-MD = """---
-title: IP addresses
----
-## Outbound IP addresses
-Text.
-### IPv4
-```text wrap
-160.79.104.0/21
-153.61.208.0/20
-```
-### Which traffic uses which range
-`160.79.104.0/21` carries a mix of traffic.
-## Inbound IP addresses
-```text wrap
-160.79.104.0/23
-```
-## Phased-out IP addresses
-```text wrap
-34.162.46.92/32
-```
-"""
-
-
 def test_normalize_prefix() -> None:
     np = ai.normalize_prefix
     for bad in ["0.0.0.0/0", "10.0.0.0/8", "192.168.1.0/24", "100.64.0.0/16", "203.0.113.0/24",
@@ -95,20 +72,12 @@ def test_parse_json_feed() -> None:
             pass
 
 
-def test_parse_anthropic_md() -> None:
-    got = ai.parse_anthropic_md("x", MD)
-    check(got == ["160.79.104.0/21", "153.61.208.0/20"], f"outbound section only: {got}")
-    for name, text in {
-        "no section": MD.replace("## Outbound IP addresses", "## Outgoing"),
-        "junk in block": MD.replace("153.61.208.0/20", "see below"),
-        "unterminated": "## Outbound IP addresses\n```\n160.79.104.0/21\n",
-        "wide": MD.replace("153.61.208.0/20", "153.0.0.0/8"),
-    }.items():
-        try:
-            ai.parse_anthropic_md("x", text)
-            check(False, f"parse_anthropic_md should refuse: {name}")
-        except ValueError:
-            pass
+def test_no_shared_egress() -> None:
+    """Only the bots' own lists: Anthropic's shared outbound ranges (every
+    customer, Claude Code sandboxes included) must never be a source."""
+    for s in ai.SOURCES:
+        check(s.kind == "json", f"{s.name}: only the bots' published JSON lists")
+        check("ip-addresses" not in s.url, f"{s.name}: Anthropic's shared outbound page is not a bot list")
 
 
 def test_render_and_validate() -> None:
@@ -137,6 +106,7 @@ def test_guards() -> None:
     check(ai.check_guards(half, old) is not None, "a count that halved is refused")
     grown = {"claude-user": ["160.79.104.0/21", "153.61.208.0/20"]}
     check(ai.check_guards(grown, old) is not None, "an address space that more than doubled is refused")
+    # (the ranges above are only test data: Anthropic's shared outbound ranges are never a source)
     prev = {"perplexity-user": [f"18.97.43.{80 + i}/32" for i in range(4)]}
     check(ai.check_guards({"perplexity-user": prev["perplexity-user"][:1]}, prev) is not None,
           "a short /32 list losing more than half its space is refused too")
@@ -146,32 +116,24 @@ def test_guards() -> None:
 
 def run_main(output: str, docs: dict | None = None, exc: Exception | None = None,
              force: bool = False) -> int:
-    real_json, real_text = ai.blp.fetch_json, ai.blp.fetch_text
+    real_json = ai.blp.fetch_json
 
     def fj(url):
         if exc is not None:
             raise exc
         return docs[url]
-
-    def ft(url):
-        if exc is not None:
-            raise exc
-        return docs[url]
-    ai.blp.fetch_json, ai.blp.fetch_text = fj, ft
+    ai.blp.fetch_json = fj
     try:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             return ai.main([output] + (["--force"] if force else []))
     finally:
-        ai.blp.fetch_json, ai.blp.fetch_text = real_json, real_text
+        ai.blp.fetch_json = real_json
 
 
 def good_docs() -> dict:
     d = {}
     for i, s in enumerate(ai.SOURCES):
-        if s.kind == "anthropic-md":
-            d[s.url] = MD
-        else:
-            d[s.url] = feed(*[f"20.{10 + i}.{j}.0/28" for j in range(max(s.min_count, 3))])
+        d[s.url] = feed(*[f"20.{10 + i}.{j}.0/28" for j in range(max(s.min_count, 3))])
     return d
 
 
@@ -211,7 +173,7 @@ def validate_committed() -> None:
 
 
 def main() -> int:
-    for t in (test_normalize_prefix, test_parse_json_feed, test_parse_anthropic_md,
+    for t in (test_normalize_prefix, test_parse_json_feed, test_no_shared_egress,
               test_render_and_validate, test_guards, test_main, validate_committed):
         t()
     if _failures:
