@@ -381,6 +381,103 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-15 late — the 23:00 read: seg= and asn_rep's first hours, rule 530 challenging, early is not farm (8 nodes, read-only)
+
+Window: the JSON challenges log since 12-12 00:00 (node time). `seg=` and
+`asn_rep` since #2101 (~13:00 UTC), the verify_reject geo and `early`
+since #2102 (~13:30 UTC), rule 530 at `challenge_v2` since #2100 (the
+10 h before the read). Per-node outputs: the session's scratchpad
+`read23_1215/`.
+
+- **`seg=` (#2101, the node's own suspect list, hours old).** Fleet
+  totals over the solve and reject lines under an automatic vhost arm:
+
+  | | `in` | `out_asn` | `out_el` |
+  |---|---|---|---|
+  | rejected | 1 784 | 1 581 | 0 |
+  | solved with input, GR/CY | 0 | 252 | 0 |
+  | solved with input, other | 3 | 68 | 0 |
+  | solved without input | 5 | 1 246 | 1 |
+
+  A segment arm on today's lists would have challenged 53 % of the
+  rejected and none of the GR/CY people with input; 3 foreign people with
+  input sat in the segment. The lists are hours old (8 suspect ASNs on
+  orion, 6 on earth, 3 on rigel, 1 on titan and qualityweb, 0 elsewhere),
+  so `out_asn` still holds farm whose ASN has not crossed 20. Read again
+  after a week before anything moves.
+- **The fleet list instead of a week (cfm-web ASN Reputation, 23:13).**
+  cfm-web already merges three days of challenge evidence (since 12-12
+  14:55): at ≥ 90 % farm on ≥ 2 nodes, 109 ASNs cover 92.9 % of its farm
+  clients. Replayed as the segment over every automatic vhost arm's solve,
+  reject and confirm lines since 12-12 (8 nodes, 54 129 host × client
+  pairs, in-sample: the list was built from the same days):
+
+  | | in the segment | out |
+  |---|---|---|
+  | rejected | 10 258 (92.5 %) | 827 |
+  | people with input, GR/CY | 9 (0.5 %) | 1 662 |
+  | people with input, other | 102 | 291 |
+  | solved without input, GR/CY | 15 | 8 179 |
+  | confirm step | 9 038 | 21 857 |
+
+  A segment arm on the fleet list keeps 92.5 % of the rejects at a cost of
+  5.4 % of the people with input (0.5 % of GR/CY), and spares 8 179 GR/CY
+  clients who solved without input. Open: the 21 857 confirm-step clients
+  outside the list (who they are decides what the segment lets through);
+  cfm-web counts a solve without input as farm, the node's `asn_rep` does
+  not (only rejects); Google's ASNs (15169, 396982) read "list" from their
+  crawlers and rendering, and a crawler ASN must never be armed.
+- **`asn_rep` totals at the read:** orion 370 ASNs / 146 people / 1 073
+  farm / 569 early (Cox 331 farm, RCN 183, Comcast 86); earth 144 / 29 /
+  384 / 140 (Datacamp, Web2Objects, GTT, M247); rigel 119 / 63 / 186 / 391
+  (M247, Datacamp, HostRoyale); qualityweb 323 / 56 / 79 / 1 032 (early:
+  Baidu 391, Google 101).
+- **verify_reject is bad_token, and bad_token is not farm.** Fleet
+  `verify_reject` reasons since 12-12: `bad_token` ~176 000 (qualityweb
+  136 700 of them), `bad_pow` ~550, `missing_cookie` ~400,
+  `missing_token` 48. The 12-15 replay's 28 709 verify_reject "farm" were
+  almost all `bad_token`, which #2102 books as `early`, outside the share.
+  The early side on qualityweb is Baidu and Google (crawlers that render
+  the page and verify from another address), which confirms the split: a
+  bad token says the address changed, not who the client is. The farm side
+  from verify_reject (no token / no PoW) stays tiny. So the list fills from
+  the humanity gate, not from verify_reject.
+- **Rule 530 at `challenge_v2` (#2100), the 10 h before the read:**
+  NO_REFERER challenged 38 483 hits from 33 664 addresses (titan 11 926,
+  orion 9 416, rigel 7 763, mars 4 656, earth 2 701, virgo 1 719,
+  speedhost 302; qualityweb has no WooCommerce crawl). The NO_REFERER
+  `logonly` rows in the window are the hours before the deploy and the
+  in-app browsers. XSITE stays logonly (read at 16:00: the `c28caa00`
+  farm sends `Referer: https://www.google.com/` in bursts on mydigit.gr,
+  but amabilecreations.com's Google visitors and megashopgr.gr's Facebook
+  visitors read as people, and a Google click sends the same header; the
+  farm on mydigit is caught by its vhost arm, 1 653 rejects, 0 solves).
+  Chrome/159 and `c28caa00` are populations (GR/CY people solved with
+  input on both).
+- **`sf_pg` / `sf_v` (#2098):** of 365 solves with input, 1 read `miss`
+  (`sf_pg`, foreign); 0 GR/CY. But only 134 of 3 887 rejects (3.4 %) and
+  255 of 3 488 confirms carry a miss: the farm that reaches the challenge
+  sends Sec-Fetch. The replay's 77 % `sf` failure was over every farm
+  visit, most never challenged. As a verify-time tell, `sf` separates
+  little; it stays shadow.
+- **G1c (`would_group_pre_stack`), orion + rigel + titan:** 17 GR/CY and
+  31 foreign people with input against 1 427 farm and 2 044 solved without
+  input; 13 512 matched clients never challenged. ~1 % people among the
+  labelled; not "none". G3 stays shadow.
+- **Edge readings (vhost_features, 3 days):** `px_ch_miss` /
+  `px_sf_miss` / `px_ck_none` are present on the Cloudflare-fronted vhosts
+  (mars, orion, rigel, earth ~1 300–1 700 lines each), in the same
+  proportions as the direct readings. The anastasiadi.gr sample read
+  nothing: the script kept its first 400 lines, older than the px keys;
+  re-read with the newest lines.
+- **Header order:** Chrome's h2 orders spread over many hashes
+  (`4d25278f` 213 000, then ten between 40 000 and 60 000); Safari's
+  `97d277f1` 39 000. Without per-order people/farm labels this read cannot
+  say whether an order tells; the next one joins the order to the outcome.
+- **Actions:** none. Next: read the out-of-list confirm-step clients; the
+  fleet list as `seg=`'s source (the plan's step 3) with crawler ASNs left
+  out; the anastasiadi px re-read; header order joined to outcomes.
+
 ### 2026-12-13 late — the 23:00 read: noctx's first day, and the stack per client against per vhost (8 nodes, read-only)
 
 The first read after steps 0–6 and #2070 (20:13). Window: noctx and the
