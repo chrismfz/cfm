@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- An expired per-IP challenge (the `CHALLENGE_*` rules) is now reported as
+  `challenge_expired_unsolved` once. Nothing ever removed an expired row from
+  the daemon's challenge store, and its "already reported" mark was dropped
+  every ~20 minutes, so every expiry since the daemon started was reported
+  again on each sweep, on every node (about 80k rows a day across the fleet
+  against a few hundred issued, which inflated cfm-web's "expired" counts).
+  An expired row now stays in `/challenge/ips` for an hour after it expires,
+  then is dropped. A solve-only row (an IP that solved but was never
+  challenged per IP) is dropped after 24 h idle, so the store no longer grows
+  until a restart.
 
 ## 2026.12.15
 

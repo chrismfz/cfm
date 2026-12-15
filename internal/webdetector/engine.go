@@ -1605,30 +1605,64 @@ func (e *Engine) WAFInspected(host string, hours int) int {
 	return n
 }
 
-func (e *Engine) expireOldChallenges() {
-	if e == nil || e.history == nil || e.chalAPI == nil {
+// chalExpiredRetention is how long an expired per-IP challenge row stays in
+// the challenge store (and so in /challenge/ips?state=challenge) after its
+// expiry was reported; then the sweep drops it. chalIdleRetention is the same
+// for a row that is no challenge at all (a solve only).
+const (
+	chalExpiredRetention = time.Hour
+	chalIdleRetention    = 24 * time.Hour
+)
+
+func (e *Engine) expireOldChallenges() { e.expireOldChallengesAt(time.Now()) }
+
+// expireOldChallengesAt reports each per-IP challenge expiry ONCE
+// (challenge_expired_unsolved) and drops the row chalExpiredRetention after
+// its expiry. Before, nothing ever removed a row from the store while the
+// seen-key was pruned every long horizon (~20 min), so every expired challenge
+// since the daemon started was reported again on each prune, fleet-wide
+// (2026-12-15: ~80k expired rows a day against a few hundred issued).
+//
+// chalExpiredSeen mirrors the expired rows exactly, keyed by IP like the
+// store (a later solve on another host rewrites the row's Host, which must not
+// read as a new expiry): a key whose row is gone or was re-armed (no longer
+// expired, or expired again with another ExpiresAt) is deleted here, by this
+// sweep only. Solve-only rows are pruned on the pruneEmitMaps cadence.
+func (e *Engine) expireOldChallengesAt(now time.Time) {
+	if e == nil || e.chalAPI == nil {
 		return
 	}
-	now := time.Now()
-	for _, st := range e.chalAPI.ListIPs("", "challenge", 2000) {
-		if st.ExpiresAt.IsZero() || st.ExpiresAt.After(now) {
+	if e.chalExpiredSeen == nil {
+		e.chalExpiredSeen = make(map[string]time.Time)
+	}
+	live := make(map[string]struct{})
+	forgetBefore := now.Add(-chalExpiredRetention)
+	for _, st := range e.chalAPI.ExpiredIPChallenges(now) {
+		key := st.IP
+		if ts, ok := e.chalExpiredSeen[key]; !ok || !ts.Equal(st.ExpiresAt) {
+			e.chalExpiredSeen[key] = st.ExpiresAt
+			if e.history != nil {
+				e.history.Append(HistoryEvent{
+					TsUnix: now.Unix(),
+					Type:   "challenge_expired_unsolved",
+					Host:   st.Host,
+					IP:     st.IP,
+					Reason: st.Rule,
+					Payload: map[string]interface{}{
+						"expires_at": st.ExpiresAt.Unix(),
+					},
+				})
+			}
+		}
+		if st.ExpiresAt.Before(forgetBefore) && e.chalAPI.ForgetExpiredIP(st.IP, st.ExpiresAt) {
 			continue
 		}
-		key := st.IP + "|" + cleanHost(st.Host)
-		if ts, ok := e.chalExpiredSeen[key]; ok && ts.Equal(st.ExpiresAt) {
-			continue
+		live[key] = struct{}{}
+	}
+	for key := range e.chalExpiredSeen {
+		if _, ok := live[key]; !ok {
+			delete(e.chalExpiredSeen, key)
 		}
-		e.chalExpiredSeen[key] = st.ExpiresAt
-		e.history.Append(HistoryEvent{
-			TsUnix: now.Unix(),
-			Type:   "challenge_expired_unsolved",
-			Host:   st.Host,
-			IP:     st.IP,
-			Reason: st.Rule,
-			Payload: map[string]interface{}{
-				"expires_at": st.ExpiresAt.Unix(),
-			},
-		})
 	}
 }
 
@@ -2758,7 +2792,6 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 		horizon = 20 * time.Minute
 	}
 	cutoff := now.Add(-2 * horizon)
-	longCutoff := now.Add(-horizon)
 
 	// --- ipLastEmit, ipLastChalEmit, subnetLastChalEmit (under emitMu) ---
 	e.emitMu.Lock()
@@ -2841,16 +2874,12 @@ func (e *Engine) pruneEmitMaps(now time.Time) {
 		e.ipLong.mu.Unlock()
 	}
 
-	// --- chalExpiredSeen (direct field, under emitMu for safety) ---
-	e.emitMu.Lock()
-	if e.chalExpiredSeen != nil {
-		for key, t := range e.chalExpiredSeen {
-			if t.Before(longCutoff) {
-				delete(e.chalExpiredSeen, key)
-			}
-		}
+	if e.chalAPI != nil {
+		e.chalAPI.PruneIdleIPs(now.Add(-chalIdleRetention))
 	}
-	e.emitMu.Unlock()
+	// chalExpiredSeen is NOT pruned here: expireOldChallengesAt keeps it equal
+	// to the store's expired rows. Pruning it by age while the row lived
+	// re-reported every expiry each horizon.
 }
 
 // snapshotMiniLocked builds MiniMetrics per host from current short-window buckets.
