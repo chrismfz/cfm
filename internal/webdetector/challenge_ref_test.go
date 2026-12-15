@@ -66,6 +66,9 @@ func TestLogVerifyRejectRef(t *testing.T) {
 	old := verifyRejectLog
 	verifyRejectLog = func(l string) { lines = append(lines, l) }
 	t.Cleanup(func() { verifyRejectLog = old })
+	oldGeo := verifyRejectGeo.Load()
+	verifyRejectGeo.Store(nil) // no geo suffix after the ref
+	t.Cleanup(func() { verifyRejectGeo.Store(oldGeo) })
 	r := pixelReq(http.MethodPost, "/__cfm_verify", "203.0.113.88", "")
 	r.Header.Set(refHeader, "ZyXw9876")
 	logVerifyReject(r, "203.0.113.88", "h.gr", "missing_cookie", "/")

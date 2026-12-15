@@ -1109,6 +1109,8 @@ func NewEngine(cfg Config) *Engine {
 			r.PTR = enr.LookupCachedOrAsync(ip).PTR
 			return r
 		})
+		// verify_reject lines: country and ASN only, never a reverse lookup.
+		SetVerifyRejectGeo(enr.LookupGeoFast)
 		// The ref join's ASN of a fetching address: the live mmdb read
 		// (the ASN database alone), never a reverse lookup
 		// (challenge_v2_refjoin.go).
@@ -1124,6 +1126,7 @@ func NewEngine(cfg Config) *Engine {
 		}, e.appendHistory)
 	} else {
 		SetChallengeSolveEnricher(nil)
+		SetVerifyRejectGeo(nil)
 		ConfigureRefJoin(e.cfg.AbuseShadow && e.cfg.AbuseShadowRefJoin, nil)
 		formAbuse.configure(nil, e.appendHistory)
 	}

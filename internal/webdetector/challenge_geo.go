@@ -53,6 +53,34 @@ func SetChallengeSolveEnricher(fn func(ip string) enrich.Result) {
 	challengeSolveEnricher.Store(&fn)
 }
 
+// verifyRejectGeo maps a verify_reject client's IP to its country and ASN
+// (the live mmdb read only, never a reverse lookup: a reject flood must not
+// start one per address). Wired next to challengeSolveEnricher; nil leaves
+// the line without geo and the reject uncounted.
+var verifyRejectGeo atomic.Pointer[func(ip string) enrich.Result]
+
+// SetVerifyRejectGeo installs the verify_reject geo lookup; nil disables it.
+func SetVerifyRejectGeo(fn func(ip string) enrich.Result) {
+	if fn == nil {
+		verifyRejectGeo.Store(nil)
+		return
+	}
+	verifyRejectGeo.Store(&fn)
+}
+
+// verifyRejectIdentity is a verify_reject client's country and ASN (no PTR),
+// as a ChallengeSolve so the line renders them through GeoSuffix.
+func verifyRejectIdentity(ip string) ChallengeSolve {
+	s := ChallengeSolve{IP: ip}
+	p := verifyRejectGeo.Load()
+	if p == nil || ip == "" {
+		return s
+	}
+	r := (*p)(ip)
+	s.CountryISO, s.ASN, s.ASNName = r.CountryISO, r.ASN, r.ASNName
+	return s
+}
+
 // resolveGeo fills the solve's network-identity fields from the wired
 // enricher. Called once per verify, before the v2 gate, so a rejected solve
 // carries them too.
