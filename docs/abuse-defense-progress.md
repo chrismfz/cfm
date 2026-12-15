@@ -422,8 +422,22 @@ since #2102 (~13:30 UTC), rule 530 at `challenge_v2` since #2100 (the
 
   A segment arm on the fleet list keeps 92.5 % of the rejects at a cost of
   5.4 % of the people with input (0.5 % of GR/CY), and spares 8 179 GR/CY
-  clients who solved without input. Open: the 21 857 confirm-step clients
-  outside the list (who they are decides what the segment lets through);
+  clients who solved without input. **But not 92.5 % of the farm** (read
+  the same night): the 21 913 clients whose last outcome outside the list
+  was the confirm step never clicked. 99 % had no input, 91 % on
+  `c28caa00` Chrome, ask contexts `auto+farm` / `+orph` / `+dc`, spread
+  over hosting (DigitalOcean 14061, Tencent 132203, Alibaba 45102,
+  Byteplus, Huawei Cloud) and mobile and residential networks worldwide
+  (Chinanet, China Mobile, VNPT, Viettel, Claro, Jio; CN, US, BR, DE, VN,
+  IN first), on a few vhosts each node (mathematica.gr and
+  vitolighting.com on orion, somabed.gr on qualityweb, deli-sweet.com on
+  earth, e-athlos.com on titan). Counting an unclicked ask as farm, the
+  list caught 19 296 of about 42 000 farm-like clients: **46 %**. They are not
+  on the list because cfm-web counts an unclicked ask as neither (the plan
+  counts it as farm, §6.6) and a solve without input as farm (the plan does
+  not); the cfm-web task fixes both. The long tail of small mobile ASNs
+  stays out of any ASN list: there the ask itself is what stops them.
+  Other opens:
   cfm-web counts a solve without input as farm, the node's `asn_rep` does
   not (only rejects); Google's ASNs (15169, 396982) read "list" from their
   crawlers and rendering, and a crawler ASN must never be armed.
