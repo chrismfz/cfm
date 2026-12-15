@@ -102,6 +102,15 @@ do
   act(req({ uri = "/shop/", args = "add-to-cart=3801",
             ua = "Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/154.0.0.0 Mobile Safari/537.36 Instagram 400.0.0.40.80 Android" }),
     "Instagram Android in-app, no Referer", "NO_REFERER", "logonly")
+  -- a crawler naming an app keeps CRAWLER and its 301
+  act(req({ uri = "/shop/", args = "add-to-cart=3801",
+            ua = "Mozilla/5.0 (compatible; Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots)" }),
+    "Snap URL preview", "CRAWLER", "logonly")
+  do
+    local _, _, _, _, h = waf.check(req({ uri = "/shop/", args = "add-to-cart=3801",
+      ua = "Mozilla/5.0 (compatible; Snap URL Preview Service; bot; snapchat; https://developers.snap.com/robots)" }))
+    check(waf.cart_crawl_redirect(h) == true, "Snap URL preview: the CRAWLER redirect")
+  end
   -- Sec-Fetch-Site none (typed, a bookmark, a desktop mail client): challenged
   act(req({ uri = "/shop/", args = "add-to-cart=3801", ua = CHROME, site = "none" }),
     "Sec-Fetch-Site none", "NO_REFERER", "challenge_v2")

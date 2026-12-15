@@ -3621,7 +3621,8 @@ local PUSH_KEY_KEEPS_TAG = {
   -- still collapses to one push per window.
   WAF_ADMIN_XSCREEN = true,
   -- Rule 530's tag is the client class (CRAWLER / NO_REFERER / XSITE), the
-  -- split its burn-in is read by. Logonly, three tags.
+  -- split its burn-in is read by. Three tags; only NO_REFERER outside an
+  -- in-app browser is challenged (2026-12-15), the rest logonly.
   WAF_CART_CRAWL = true,
 }
 
@@ -3702,8 +3703,9 @@ function _M.should_push(shdict, ip, reason, action, rule_id)
     -- NO_FETCH_META_IN_APP (and NO_FETCH_META_GFE) are populations read apart
     -- (the in-app pool is a real person's), and they share CGNAT mobile IPs — a
     -- family-keyed window would drop whichever tag fires second per IP in the
-    -- window and bias exactly that comparison. Safe here because the family is
-    -- logonly-only (no block rule, no autoblock feed) and has three tags, so a
+    -- window and bias exactly that comparison. Safe here because the family has
+    -- no block rule and feeds no autoblock (its challenge tier, 530's
+    -- NO_REFERER since 2026-12-15, never does) and has three tags, so a
     -- per-IP flood still collapses to at most three pushes per window.
     key_reason = (reason and reason:match("^[^:]+:[^:]+")) or fam
   end

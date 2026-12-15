@@ -10794,14 +10794,6 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
   -- opens with no Referer. ua_is_in_app_browser covers the named in-app
   -- tokens 612 already measures apart.
   local in_app = ua_is_in_app_browser(ua) or ua:find("[pinterest/", 1, true) ~= nil
-  -- The apps whose posts and ads open a shop's link in their own browser,
-  -- often with no Referer (530 only: 612's list is the apps that also omit
-  -- Fetch Metadata). A farm can claim one: it is then only logged.
-  if not in_app then
-    for _, t in ipairs({ "fban/", "fbav/", "fb_iab", "instagram", "linkedinapp", "snapchat", " line/" }) do
-      if ua:find(t, 1, true) then in_app = true; break end
-    end
-  end
   -- The generic word needs a version slash or the end after "bot"
   -- (SERankingBacklinksBot/1.0, ClaudeBot/1.0): a device name such as
   -- "CUBOT X50" is followed by a space.
@@ -10811,8 +10803,17 @@ function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, ge
     return "CRAWLER"
   end
   if ref or site == "cross-site" then return "XSITE" end
-  -- in_app: the caller keeps a named in-app browser's NO_REFERER at
-  -- logonly (a link in an app's post or ad opens with no Referer)
+  -- in_app (the second value): the caller keeps a named in-app browser's
+  -- NO_REFERER at logonly (a link in an app's post or ad opens with no
+  -- Referer). Besides 612's list, the apps whose posts and ads open a
+  -- shop's link in their own browser (530 only), read after the CRAWLER
+  -- test so a crawler naming one (Snap's URL preview says "snapchat") keeps
+  -- its tag and its 301. A farm can claim one: it is then only logged.
+  if not in_app then
+    for _, t in ipairs({ "fban/", "fbav/", "fb_iab", "instagram", "linkedinapp", "snapchat", " line/" }) do
+      if ua:find(t, 1, true) then in_app = true; break end
+    end
+  end
   return "NO_REFERER", in_app
 end
 
