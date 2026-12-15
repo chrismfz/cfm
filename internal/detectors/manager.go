@@ -404,6 +404,28 @@ func (m *manager) maybeReload(parent context.Context) {
 			logging.Logf("[detectors] challenge exclude loaded: file=%q rules=%d", p, len(chalExclude.rules))
 		}
 	}
+	// The package's AI crawler / fetcher rules (scripts/build_ai_fetchers.py:
+	// each operator's published ranges AND its UA, skip_vhost_only), loaded
+	// after the operator's file. [global] CHALLENGE_EXCLUDE_AI = 0 turns them
+	// off; CHALLENGE_EXCLUDE_AI_FILE moves them. Logged as a summary: the
+	// ChatGPT-User rules alone hold hundreds of ranges.
+	if kvBool(secs.Global, "CHALLENGE_EXCLUDE_AI", true) {
+		p := kvStrClean(secs.Global, "CHALLENGE_EXCLUDE_AI_FILE", ChallengeExcludeAIPath)
+		ai, err := LoadChallengeExclude(p)
+		switch {
+		case err != nil && os.IsNotExist(err):
+			logging.Logf("[detectors] AI challenge exclude inactive: file not present: %q", p)
+		case err != nil:
+			logging.Logf("[detectors] AI challenge exclude load failed: file=%q err=%v", p, err)
+		case ai == nil:
+			logging.Logf("[detectors] AI challenge exclude file has no valid rules: %q", p)
+		default:
+			chalExclude = chalExclude.WithRules(ai)
+			logging.Logf("[detectors] AI challenge exclude loaded: file=%q rules=%d (total rules=%d)", p, ai.Len(), chalExclude.Len())
+		}
+	} else {
+		logging.Logf("[detectors] AI challenge exclude off (CHALLENGE_EXCLUDE_AI = 0)")
+	}
 
 	// stop all on any change (baby steps, clean & robust)
 	if m.running {

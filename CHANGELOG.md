@@ -20,7 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- AI crawlers and fetchers are no longer stopped by a vhost-wide challenge
+  when they come from their operator's published ranges: ChatGPT-User,
+  OAI-SearchBot, GPTBot (OpenAI), PerplexityBot, Perplexity-User
+  (Perplexity), ClaudeBot, Claude-SearchBot and Claude-User (Anthropic, its
+  connector / MCP ranges included). A Claude MCP connector got the challenge on
+  a site's `/wp-json/mcp/` endpoint 484 times on 2026-12-15. Each rule needs
+  the address AND the bot's UA, so the WARP clients that call themselves
+  ChatGPT-User while they scan for `/.env` stay challenged; the WAF, per-IP
+  challenges and bans still apply, and a vhost lockdown still withdraws it.
+  The rules are a package file, `/usr/share/cfm/configs/challenge_exclude_ai.txt`,
+  loaded after the operator's `webdetector_challenge_exclude.txt` and
+  refreshed by every release from the seven published lists
+  (`scripts/build_ai_fetchers.py`, fail-safe like the bypass list: a failed
+  or suspicious source keeps the last-good file). `[global]
+  CHALLENGE_EXCLUDE_AI = 0` in `detectors.conf` turns it off on a node.
 
 ## 2026.12.15
 

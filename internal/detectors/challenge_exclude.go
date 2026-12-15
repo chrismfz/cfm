@@ -41,6 +41,12 @@ type ChallengeExclude struct {
     rules []challengeExcludeRule
 }
 
+// ChallengeExcludeAIPath is where the package installs the generated AI
+// crawler / fetcher rules (configs/challenge_exclude_ai.txt, written by
+// scripts/build_ai_fetchers.py at release). [global] CHALLENGE_EXCLUDE_AI_FILE
+// overrides it; CHALLENGE_EXCLUDE_AI = 0 turns the file off. Read only.
+var ChallengeExcludeAIPath = "/usr/share/cfm/configs/challenge_exclude_ai.txt"
+
 type challengeExcludeRule struct {
     raw    string
     ua     string
@@ -93,6 +99,32 @@ func LoadChallengeExclude(path string) (*ChallengeExclude, error) {
         return nil, nil
     }
     return ce, nil
+}
+
+// WithRules returns a ChallengeExclude holding ce's rules followed by
+// other's (the operator file first, then the package's generated AI file:
+// the first matching rule names the hit). Either may be nil; nil when both
+// hold no rule. Neither argument is modified.
+func (ce *ChallengeExclude) WithRules(other *ChallengeExclude) *ChallengeExclude {
+    var rules []challengeExcludeRule
+    if ce != nil {
+        rules = append(rules, ce.rules...)
+    }
+    if other != nil {
+        rules = append(rules, other.rules...)
+    }
+    if len(rules) == 0 {
+        return nil
+    }
+    return &ChallengeExclude{rules: rules}
+}
+
+// Len is the number of rules (0 for nil).
+func (ce *ChallengeExclude) Len() int {
+    if ce == nil {
+        return 0
+    }
+    return len(ce.rules)
 }
 
 func parseChallengeExcludeRule(line string) challengeExcludeRule {

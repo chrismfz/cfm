@@ -84,6 +84,14 @@
 #      (CHALLENGE_GOODBOT_EXEMPT) and a Challenge Access-Control entry get the
 #      same redirect.
 
+# AI crawlers and fetchers
+#   Their rules are NOT in this file: the package ships them, generated from
+#   OpenAI's, Perplexity's and Anthropic's published ranges, in
+#   /usr/share/cfm/configs/challenge_exclude_ai.txt (each rule: the bot's
+#   ranges AND its UA, skip_vhost_only), loaded after this file. Every release
+#   refreshes it; [global] CHALLENGE_EXCLUDE_AI = 0 in detectors.conf turns it
+#   off. A rule here matches first, so a local rule for one of those bots wins.
+
 # Glob semantics
 #   '*' matches any run of characters (including the empty string). It is NOT
 #       a path separator — it freely crosses '/' inside UA strings.

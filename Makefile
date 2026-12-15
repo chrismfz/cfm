@@ -452,7 +452,7 @@ changelog:
 BYPASS_REFRESH ?= 1
 BYPASS_TIMEOUT ?= 300
 ifneq ($(filter release,$(MAKECMDGOALS)),)
-deb stage-pkgroot: | bypass-list trusted-proxies
+deb stage-pkgroot: | bypass-list trusted-proxies ai-fetchers
 endif
 .PHONY: bypass-list
 bypass-list: ## Refresh challenge_waf_bypass.conf from the crawler/CDN feeds
@@ -511,10 +511,38 @@ trusted-proxies: ## Refresh trusted_proxies.conf from Cloudflare's published ran
 	rm -f configs/.trusted_proxies.*.tmp; rm -rf scripts/__pycache__ scripts/tests/__pycache__; \
 	vout="$$(BYPASS_PYTHON="$$PY" ./scripts/tests/check_bypass_list.sh 2>&1)" || { printf '%s\n' "$$vout"; echo "❌ trusted_proxies.conf / bypass list failed validation — not packaging them"; exit 1; }
 
-# release flow: (0) `bypass-list` and `trusted-proxies` refresh
-# configs/challenge_waf_bypass.conf and configs/trusted_proxies.conf before
+# Refresh configs/challenge_exclude_ai.txt (challenge-exclude rules for the AI
+# crawlers and fetchers: OpenAI, Perplexity and Anthropic's published ranges,
+# each paired with its bot's UA) the same way: fail-safe (one source that
+# fails, answers an unexpected shape or trips a bound keeps the last-good
+# file, with a warning), unchanged ranges leave the file untouched, and
+# BYPASS_REFRESH=0 skips it. check_bypass_list.sh validates it with the others.
+.PHONY: ai-fetchers
+ai-fetchers: ## Refresh challenge_exclude_ai.txt from the AI operators' published ranges
+	@set -u; \
+	if [ "$(BYPASS_REFRESH)" = "0" ]; then \
+	  echo "⏭️  BYPASS_REFRESH=0 — packaging challenge_exclude_ai.txt as-is (not refreshed)"; \
+	  exit 0; \
+	fi; \
+	PY="$$(./scripts/tests/check_bypass_list.sh --which-python)" || exit 1; \
+	echo "🌐 Refreshing challenge_exclude_ai.txt from OpenAI / Perplexity / Anthropic ($$PY)..."; \
+	TO=""; command -v timeout >/dev/null 2>&1 && TO="timeout --foreground 300"; \
+	PYTHONDONTWRITEBYTECODE=1 $$TO "$$PY" scripts/build_ai_fetchers.py; rc=$$?; \
+	case "$$rc" in \
+	  0) echo "✅ challenge_exclude_ai.txt up to date." ;; \
+	  1) echo "⚠️  AI fetchers refresh: a source did not answer or did not parse (network? moved?) — keeping the last-good file." ;; \
+	  2) echo "⚠️  AI fetchers refresh refused: an unusable range, a count out of bounds, a halved list or a doubled address space — keeping the last-good file. If an operator really changed that much: review it, then run scripts/build_ai_fetchers.py --force (it skips only the shrink/space guards)." ;; \
+	  124) echo "⚠️  AI fetchers refresh timed out — keeping the last-good file." ;; \
+	  *) echo "⚠️  AI fetchers refresh failed (exit $$rc) — keeping the last-good file." ;; \
+	esac; \
+	rm -f configs/.challenge_exclude_ai.*.tmp; rm -rf scripts/__pycache__ scripts/tests/__pycache__; \
+	vout="$$(BYPASS_PYTHON="$$PY" ./scripts/tests/check_bypass_list.sh 2>&1)" || { printf '%s\n' "$$vout"; echo "❌ challenge_exclude_ai.txt / bypass list failed validation — not packaging them"; exit 1; }
+
+# release flow: (0) `bypass-list`, `trusted-proxies` and `ai-fetchers` refresh
+# configs/challenge_waf_bypass.conf, configs/trusted_proxies.conf and
+# configs/challenge_exclude_ai.txt before
 # deb/rpm package them; (1) stamp CHANGELOG for today's UTC date; (2)
-# commit & push ONLY CHANGELOG.md + those two files — never the whole tree,
+# commit & push ONLY CHANGELOG.md + those three files — never the whole tree,
 # since a release host usually has built binaries / compiled BPF objects sitting
 # in the working dir that must not be committed; (3) create + publish a tag-only GitHub release (title +
 # CHANGELOG notes, NO .deb/.rpm assets; packages ship via `make sync`). Steps 2 and 3
@@ -522,16 +550,17 @@ trusted-proxies: ## Refresh trusted_proxies.conf from Cloudflare's published ran
 # inside them: a comment without a trailing backslash ends the segment, so the
 # shell vars (DEB_FILE/RPM_FILE/REPO/NOTES_FILE) set above it silently vanish and the rest
 # runs without `set -e`. (That exact trap masked a broken gh-release publish.)
-release: bypass-list trusted-proxies bpf deb rpm
+release: bypass-list trusted-proxies ai-fetchers bpf deb rpm
 	@scripts/stamp-changelog.sh $(REL_DATE)
 	@set -uo pipefail; \
 	REL_FILES="CHANGELOG.md"; \
-	if [ "$(BYPASS_REFRESH)" != "0" ]; then REL_FILES="$$REL_FILES configs/challenge_waf_bypass.conf configs/trusted_proxies.conf"; fi; \
+	if [ "$(BYPASS_REFRESH)" != "0" ]; then REL_FILES="$$REL_FILES configs/challenge_waf_bypass.conf configs/trusted_proxies.conf configs/challenge_exclude_ai.txt"; fi; \
 	if git rev-parse --git-dir >/dev/null 2>&1 && [ -n "$$(git status --porcelain -- $$REL_FILES)" ]; then \
 	  echo "📝 Committing $$REL_FILES (only) for $(REL_DATE)..."; \
 	  MSG="changelog: stamp $(REL_DATE) release"; \
 	  if [ -n "$$(git status --porcelain -- configs/challenge_waf_bypass.conf)" ] && [ "$(BYPASS_REFRESH)" != "0" ]; then MSG="$$MSG + refresh bypass list"; fi; \
 	  if [ -n "$$(git status --porcelain -- configs/trusted_proxies.conf)" ] && [ "$(BYPASS_REFRESH)" != "0" ]; then MSG="$$MSG + refresh Cloudflare trusted_proxies"; fi; \
+	  if [ -n "$$(git status --porcelain -- configs/challenge_exclude_ai.txt)" ] && [ "$(BYPASS_REFRESH)" != "0" ]; then MSG="$$MSG + refresh AI fetcher ranges"; fi; \
 	  if git commit -q -m "$$MSG" -- $$REL_FILES; then \
 	    branch="$$(git rev-parse --abbrev-ref HEAD)"; \
 	    if [ "$$branch" = "HEAD" ]; then \

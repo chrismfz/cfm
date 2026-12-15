@@ -1078,6 +1078,11 @@ make sync       # rsyncs today's .deb/.rpm (+ checksums) to the remote repo
   takes Google's common and special-case crawler feeds only, and
   `internal/goodbot` never verifies those PTRs): ~440 of them walked a forum
   on orion for days in 2026-11.
+  The AI fetchers (ChatGPT-User, Perplexity-User, Claude-User and their
+  crawlers) are a challenge EXCLUDE instead, never the bypass:
+  `configs/challenge_exclude_ai.txt`, refreshed by `make release`
+  (`ai-fetchers`, `scripts/build_ai_fetchers.py`), each rule the bot's
+  published ranges AND its UA, `skip_vhost_only`, so the WAF still runs.
   `trusted_proxies.conf` is Cloudflare-only on purpose: a proxy that passes a
   client-supplied `CF-Connecting-IP` through (QUIC.cloud does) must never be
   added.
