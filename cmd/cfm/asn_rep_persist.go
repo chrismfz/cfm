@@ -18,7 +18,7 @@ const asnRepShutdownBudget = 3 * time.Second
 func startAsnRepPersist(ctx context.Context) {
 	n, err := webdet.LoadAsnRep()
 	if err != nil {
-		logging.Logf("[asn_rep] restore failed, starting empty (the first save, in %s, replaces the file): %v", webdet.AsnRepSaveEvery, err)
+		logging.Logf("[asn_rep] restore failed: %v (a corrupt file or another version is replaced by the first save, in %s; a file that could not be read is left alone and nothing is saved until the next start)", err, webdet.AsnRepSaveEvery)
 	} else if n > 0 {
 		logging.Logf("[asn_rep] restored %d ASNs", n)
 	}

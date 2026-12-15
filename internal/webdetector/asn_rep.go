@@ -92,7 +92,11 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 		return
 	}
 	day := at.UTC().Unix() / 86400
-	today := s.clock().UTC().Unix() / 86400
+	clock := s.clock
+	if clock == nil {
+		clock = time.Now
+	}
+	today := clock().UTC().Unix() / 86400
 	if day > today+1 || day <= today-asnRepDays {
 		return // a clock far ahead of the wall clock, or a day already out of the window
 	}
@@ -103,23 +107,27 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 	key := kind + strconv.FormatUint(uint64(asn), 10) + "|" + ipkey.Client(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if day != s.seenDay {
-		// a new day, either way (a clock set back must not stop the count
-		// until it catches up): the day's dedupe starts over, and the
-		// records with no day left in the window are dropped
+	// A late line of the day before (a verify that started before
+	// midnight) counts without the dedupe, whose set is the new day's; any
+	// other change of day (a new day, a clock set back further) starts the
+	// day's dedupe over and drops the records with no day left in the window.
+	late := s.seenDay != 0 && day == s.seenDay-1
+	if !late && day != s.seenDay {
 		s.seenDay, s.seen = day, map[string]struct{}{}
 		s.pruneLocked(today)
 	}
-	if _, dup := s.seen[key]; dup {
-		return
-	}
-	if len(s.seen) < asnRepMaxSeen {
-		s.seen[key] = struct{}{}
+	if !late {
+		if _, dup := s.seen[key]; dup {
+			return
+		}
+		if len(s.seen) < asnRepMaxSeen {
+			s.seen[key] = struct{}{}
+		}
 	}
 	r := s.asns[asn]
 	if r == nil {
 		if len(s.asns) >= asnRepMaxASNs {
-			s.evictLocked(day)
+			s.evictLocked(today)
 		}
 		r = &asnRec{}
 		s.asns[asn] = r
@@ -184,7 +192,7 @@ func (s *asnRepStore) evictLocked(today int64) {
 // totals sums asn's days within the window ending today.
 func (s *asnRepStore) totalsLocked(r *asnRec, today int64) (people, farm int64) {
 	for _, d := range r.Days {
-		if d.Day > today-asnRepDays {
+		if d.Day > today-asnRepDays && d.Day <= today {
 			people += int64(d.People)
 			farm += int64(d.Farm)
 		}
@@ -316,9 +324,7 @@ func LoadAsnRep() (int, error) {
 		if err != nil || a == 0 || r == nil {
 			continue
 		}
-		if len(r.Days) > asnRepDays {
-			r.Days = r.Days[len(r.Days)-asnRepDays:]
-		}
+		r.Days = mergeASNDays(r.Days, nil) // sorted, one entry a day, at most asnRepDays
 		r.Name = cutUTF8(r.Name, asnRepNameMax)
 		m[uint(a)] = r
 		if len(m) >= asnRepMaxASNs {
