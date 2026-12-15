@@ -346,6 +346,8 @@ func TestExpiredIPChallenge_ExtendedOrRefusedRevocationDoesNotRestart(t *testing
 	full := "203.0.113.29"
 	e.chalAPI.RecordIPChallenge(full, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
 	e.chalAPI.RecordSolved(full, "a.gr", "/", "web", 16, 0)
+	before, _ := e.chalAPI.GetIP(full)
+	c.step(5 * time.Second) // a wrong restart would now stamp a later IssuedAt
 	b.mu.Lock()
 	for i := 0; len(b.clrRevoked) < clearanceRevokeMax; i++ {
 		b.clrRevoked["10.9."+strconv.Itoa(i/256)+"."+strconv.Itoa(i%256)] = time.Now().Add(time.Hour)
@@ -354,8 +356,39 @@ func TestExpiredIPChallenge_ExtendedOrRefusedRevocationDoesNotRestart(t *testing
 	if bridgeRevoke(b, full, time.Now().Add(chalTTL)) {
 		t.Fatalf("a full revocation list recorded one more")
 	}
+	if after, _ := e.chalAPI.GetIP(full); !after.IssuedAt.Equal(before.IssuedAt) {
+		t.Fatalf("a refused revocation restarted IssuedAt: %v -> %v", before.IssuedAt, after.IssuedAt)
+	}
 
 	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 0 {
+		t.Fatalf("got %d rows, want 0", len(rows))
+	}
+}
+
+// An operator's manual per-IP challenge of an hour on a solved detector row
+// with minutes left: the restart raises the row's expiry to the revocation's
+// end, so a solve 20 minutes later answers it and nothing is reported.
+func TestExpiredIPChallenge_ManualRevocationExtendsTheRow(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
+	b := newRevokeBridge(e)
+	ip := "203.0.113.30"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_UNIQPATHS_IP", "/", "GET", 404, chalTTL)
+	c.step(8 * time.Second)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	c.step(7 * time.Minute) // minutes left on the detector row
+	until := c.t.Add(time.Hour)
+	b.mu.Lock()
+	b.revokeClearanceLocked(ip, until, c.t)
+	b.mu.Unlock()
+	if row, _ := e.chalAPI.GetIP(ip); !row.ExpiresAt.Equal(until) {
+		t.Fatalf("ExpiresAt = %v, want the revocation's end %v", row.ExpiresAt, until)
+	}
+	e.expireOldChallengesAt(c.t.Add(10 * time.Minute)) // the detector's expiry has passed
+	c.step(20 * time.Minute)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	e.expireOldChallengesAt(until.Add(time.Minute))
 	if rows := expiredRows(t, e); len(rows) != 0 {
 		t.Fatalf("got %d rows, want 0", len(rows))
 	}

@@ -43,11 +43,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   IP every few seconds, but the sink pushes at most once per
   `CHALLENGE_COOLDOWN`), so only a revocation of its clearance starts a new
   challenge: the malpath challenge or a manual per-IP challenge, when the
-  bridge newly records it. That one, or a challenge issued after the solved
-  row lapsed, is reported if it goes unanswered. Known limit: the clearance
-  is per host while the per-IP challenge covers every host, so a later
-  challenge the client meets on another host and never solves is not
-  reported while the row stays live.
+  bridge newly records it, and the row then lives as long as that
+  revocation. That one, or a challenge issued after the solved row lapsed, is
+  reported if it goes unanswered. Known limits: the clearance is per host
+  while the per-IP challenge covers every host, so a later challenge the
+  client meets on another host and never solves is not reported while the
+  row stays live; and a malpath revocation landing in the microseconds
+  between a solve and its release reads as a new, unanswered challenge.
 
 ## 2026.12.15
 

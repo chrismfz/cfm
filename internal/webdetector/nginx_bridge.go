@@ -103,11 +103,12 @@ type NginxBridge struct {
 	clrRevokeEpoch string
 
 	// onClearanceRevoked is told of each NEWLY recorded revocation (none was
-	// live for the IP): the edge will challenge the cleared client again, so
-	// the challenge store starts a new per-IP challenge for an IP that had
-	// solved (ChallengeAPIStore.RestartSolvedChallenge). Called under b.mu;
-	// the store never takes b.mu. Set once by the Engine at construction.
-	onClearanceRevoked func(ip string)
+	// live for the IP) and its end: the edge will challenge the cleared
+	// client again until then, so the challenge store starts a new per-IP
+	// challenge for an IP that had solved (ChallengeAPIStore.
+	// RestartSolvedChallenge). Called under b.mu; the store never takes b.mu.
+	// Set once by the Engine at construction.
+	onClearanceRevoked func(ip string, until time.Time)
 
 	// goodBotExempt: when set (CHALLENGE_GOODBOT_EXEMPT, default on), a would-be
 	// challenge is downgraded to allow for an FCrDNS-verified good bot (it cannot
