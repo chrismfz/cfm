@@ -31,6 +31,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   then is dropped. A solve-only row (an IP that solved but was never
   challenged per IP) is dropped after 24 h idle, so the store no longer grows
   until a restart.
+- A per-IP challenge the client solved is no longer reported as
+  `challenge_expired_unsolved` when its TTL lapses. A solve never moved the
+  row out of its challenge, so every solved per-IP challenge also counted as
+  expired unsolved in cfm-web. The row now records when the challenge was
+  issued and when the IP last solved on the web (`issued_at`,
+  `last_solved_at` in `/challenge/ips`, any host). A solve before the expiry
+  answers it; a panel-port solve does not, as it does not release the web
+  per-IP decision either. A client holding its clearance passes the edge
+  without seeing a per-IP challenge again (the detector re-records a flagged
+  IP every few seconds, but the sink pushes at most once per
+  `CHALLENGE_COOLDOWN`), so only a revocation of its clearance starts a new
+  challenge: the malpath challenge or a manual per-IP challenge, when the
+  bridge newly records it, and the row then lives as long as that
+  revocation. That one, or a challenge issued after the solved row lapsed, is
+  reported if it goes unanswered. Known limits: the clearance is per host
+  while the per-IP challenge covers every host, so a later challenge the
+  client meets on another host and never solves is not reported while the
+  row stays live; and a malpath revocation landing in the microseconds
+  between a solve and its release reads as a new, unanswered challenge.
 
 ## 2026.12.15
 
