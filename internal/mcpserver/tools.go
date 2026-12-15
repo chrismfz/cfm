@@ -338,7 +338,7 @@ func registerChallengeEvents(srv *mcp.Server, d Deps) {
 
 type asnReputationInput struct {
 	MinFarm    int  `json:"min_farm,omitempty" jsonschema:"only ASNs with at least this many farm clients in the window; default 1"`
-	IncludeAll bool `json:"include_all,omitempty" jsonschema:"also the ASNs with people and no farm (min_farm 0): what an ASN list would cost"`
+	IncludeAll bool `json:"include_all,omitempty" jsonschema:"also the ASNs with no farm (people or early only; min_farm 0): what an ASN list would cost"`
 	Limit      int  `json:"limit,omitempty" jsonschema:"max ASNs (most farm first); default 100, cap 5000"`
 }
 
@@ -346,7 +346,7 @@ func registerAsnReputation(srv *mcp.Server, d Deps) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Annotations: readOnly,
 		Name:        "asn_reputation",
-		Description: "This node's per-ASN challenge outcomes (asn_rep.go, shadow since 2026-12-15, scored by nothing): per ASN and UTC day over the last 7 days, the clients (ipkey.Client, once a day) that solved a challenge with real input (people: an upper bound, a farm can fake input) and the clients rejected at the ChallengeV2 humanity gate (farm; a verify_reject carries no geo and is not counted; a client rejected and later solved counts on both sides). Each row: asn, name, people, farm, farm_share, suspect (>= 20 farm and >= 90 % farm: the node's own list, read by the seg= shadow on vhost-arm solves) and the days. An ASN is a population: nothing arms on it. node=\"all\" gives the fleet's counts for cfm-web's ASN Reputation page to merge (an ASN suspect on several nodes is stronger evidence than on one). Answers \"which networks does this node's challenge meet as farm, and would an ASN list cost people?\"",
+		Description: "This node's per-ASN challenge outcomes (asn_rep.go, shadow since 2026-12-15, scored by nothing): per ASN and UTC day over the last 7 days, the clients (ipkey.Client, once a day) that solved a challenge with real input (people: an upper bound, a farm can fake input) and the clients rejected as bots (farm: the ChallengeV2 humanity gate, or a web verify with no token or PoW, the page's script never ran, not relayed by a proxy; a client rejected and later solved counts on both sides). A web verify with a bad token or PoW, which a person gets too (an address change, a stale tab), is early: reported (an early-only ASN with include_all), outside farm_share and suspect. Each row: asn, name, people, farm, early, farm_share, suspect (>= 20 farm and >= 90 % farm: the node's own list, read by the seg= shadow on vhost-arm solves) and the days. An ASN is a population: nothing arms on it. node=\"all\" gives the fleet's counts for cfm-web's ASN Reputation page to merge (an ASN suspect on several nodes is stronger evidence than on one). Answers \"which networks does this node's challenge meet as farm, and would an ASN list cost people?\"",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in asnReputationInput) (*mcp.CallToolResult, any, error) {
 		q := url.Values{}
 		setInt(q, "min_farm", in.MinFarm)

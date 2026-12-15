@@ -1369,8 +1369,9 @@ datacenters (DigitalOcean, Google, Amazon, Facebook). The operator's call:
 a narrower arm costing ~10 % of people is better than a whole-vhost arm.
 Built, shadow:
 - **`asn_rep.go`**: per ASN and day, 7 days, the clients (`ipkey.Client`,
-  once a day) solving with real input and those rejected at the humanity
-  gate, at every verify; `/var/lib/cfm/asn_rep.json`, saved every 5 min and
+  once a day) solving with real input and those rejected as bots (the
+  humanity gate; since the follow-up below, also a verify that never ran
+  the page's script), at every verify; `/var/lib/cfm/asn_rep.json`, saved every 5 min and
   on stop; `GET /api/v1/webdet/asn_rep`, MCP `asn_reputation`, admin only.
   The node's own suspect rule: ≥ 20 farm and ≥ 90 % farm in the window.
   It counts outcomes per client, never how often the ASN was challenged (no
@@ -1381,6 +1382,20 @@ Built, shadow:
   a restart mid-day can count a client again (the share holds, the floor of
   20 is crossed sooner). Days outside the window are dropped, and past the
   20 000-ASN cap the ASN with the fewest outcomes in the window goes.
+  Since the same day's follow-up, a `verify_reject` line carries `cc` /
+  `asn` / `asn_name` (live mmdb, no PTR), and on web scope, unrelayed
+  (`X-CFM-Peer` = `X-Real-IP`), one is counted (`verifyRejectKind`): no
+  token or no PoW (the page's script never ran) as farm; a bad token or PoW
+  as `early`, reported but outside the share and the suspect rule, because a
+  person gets one too (an address change between page and verify on a
+  mobile network or NAT pool, a stale tab; 367 webmail addresses with only
+  `bad_token` in the 12-08 read of the panel subdomains). A missing cookie and `pow_disabled` are
+  not counted; a relayed request is not (its address is the proxy's word,
+  and one POST per chosen address would book farm for it), so a vhost
+  behind Cloudflare adds no verify_reject counts; an early-only ASN is
+  listed with `min_farm=0`. Whether `early`
+  can join the share is a replay question (people who later solved against
+  those who never did), not a default.
   cfm-web's ASN Reputation page merges the nodes' counts (a separate task).
 - **`seg=`** on the solved and reject lines under an automatic vhost arm
   (`challenge_seg_shadow.go`): what a segment arm would have done with the

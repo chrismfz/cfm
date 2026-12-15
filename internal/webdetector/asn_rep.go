@@ -41,8 +41,18 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 //   - seg= on the solve / reject lines under a vhost arm
 //     (challenge_seg_shadow.go): the node's own suspect list.
 //
-// An ASN is a population, never one client: nothing arms on it. A
-// verify_reject (a failed PoW or token) carries no geo and is not counted.
+// An ASN is a population, never one client: nothing arms on it.
+//
+// verify_reject (2026-12-15, most of the replay's farm): on web scope and
+// not relayed by a trusted proxy (verifyRejectKind), no token or no PoW (the
+// page's script never ran: no browser a person uses) counts as farm; a bad
+// token or PoW is booked apart as early, reported and outside the share and
+// the suspect rule, because a person gets one too (an address change between
+// page and verify on a mobile network or NAT pool, a stale or throttled
+// tab); a missing cookie and pow_disabled are not counted. Rejects are
+// counted only for a line the verify_reject throttle writes: when its store
+// is full (a large flood) they go uncounted while solves keep counting, so
+// the share then leans to people.
 
 const (
 	asnRepDays     = 7
@@ -63,7 +73,17 @@ type asnDay struct {
 	Day    int64 `json:"day"` // unix day (UTC)
 	People int32 `json:"people"`
 	Farm   int32 `json:"farm"`
+	Early  int32 `json:"early,omitempty"` // bad token / PoW verify_rejects: reported, not in the share
 }
+
+// asnKind is the side an outcome is booked on.
+type asnKind byte
+
+const (
+	asnPeople asnKind = 'p' // a solve with real input
+	asnFarm   asnKind = 'f' // a humanity reject, or a verify that never ran the page's script
+	asnEarly  asnKind = 'e' // a bad token or PoW (a person can get one too): reported only
+)
 
 type asnRec struct {
 	Name string   `json:"name,omitempty"`
@@ -85,9 +105,9 @@ func newAsnRepStore() *asnRepStore {
 	return &asnRepStore{asns: map[uint]*asnRec{}, seen: map[string]struct{}{}, clock: time.Now}
 }
 
-// note books one outcome: people (a solve with real input) or farm (a
-// humanity reject), once per client and day.
-func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time) {
+// note books one outcome of kind (asnPeople, asnFarm, asnEarly), once per
+// client, kind and day.
+func (s *asnRepStore) note(asn uint, name, ip string, kind asnKind, at time.Time) {
 	if asn == 0 || ip == "" {
 		return
 	}
@@ -100,11 +120,10 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 	if day > today+1 || day <= today-asnRepDays {
 		return // a clock far ahead of the wall clock, or a day already out of the window
 	}
-	kind := "f"
-	if people {
-		kind = "p"
+	if kind != asnPeople && kind != asnFarm && kind != asnEarly {
+		return
 	}
-	key := kind + strconv.FormatUint(uint64(asn), 10) + "|" + ipkey.Client(ip)
+	key := string(kind) + strconv.FormatUint(uint64(asn), 10) + "|" + ipkey.Client(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A late line of the day before (a verify that started before
@@ -149,10 +168,13 @@ func (s *asnRepStore) note(asn uint, name, ip string, people bool, at time.Time)
 			}
 		}
 	}
-	if people {
+	switch kind {
+	case asnPeople:
 		r.Days[i].People++
-	} else {
+	case asnFarm:
 		r.Days[i].Farm++
+	case asnEarly:
+		r.Days[i].Early++
 	}
 }
 
@@ -181,8 +203,8 @@ func (s *asnRepStore) evictLocked(today int64) {
 	var low uint
 	lowN := int64(-1)
 	for a, r := range s.asns {
-		p, f := s.totalsLocked(r, today)
-		if t := p + f; lowN < 0 || t < lowN {
+		p, f, e := s.totalsLocked(r, today)
+		if t := p + f + e; lowN < 0 || t < lowN {
 			low, lowN = a, t
 		}
 	}
@@ -190,11 +212,12 @@ func (s *asnRepStore) evictLocked(today int64) {
 }
 
 // totals sums asn's days within the window ending today.
-func (s *asnRepStore) totalsLocked(r *asnRec, today int64) (people, farm int64) {
+func (s *asnRepStore) totalsLocked(r *asnRec, today int64) (people, farm, early int64) {
 	for _, d := range r.Days {
 		if d.Day > today-asnRepDays && d.Day <= today {
 			people += int64(d.People)
 			farm += int64(d.Farm)
+			early += int64(d.Early)
 		}
 	}
 	return
@@ -219,7 +242,7 @@ func (s *asnRepStore) suspect(asn uint, now time.Time) (suspect, known bool) {
 	if r == nil {
 		return false, true // seen by no outcome: not suspect
 	}
-	p, f := s.totalsLocked(r, now.UTC().Unix()/86400)
+	p, f, _ := s.totalsLocked(r, now.UTC().Unix()/86400)
 	return f >= asnSuspectMinFarm && float64(f) >= asnSuspectShare*float64(p+f), true
 }
 
@@ -229,23 +252,28 @@ type AsnRepRow struct {
 	Name    string   `json:"name,omitempty"`
 	People  int64    `json:"people"`
 	Farm    int64    `json:"farm"`
+	Early   int64    `json:"early"` // bad token / PoW verify_rejects, outside the share
 	Share   float64  `json:"farm_share"`
 	Suspect bool     `json:"suspect"`
 	Days    []asnDay `json:"days"`
 }
 
-// list returns the ASNs with at least minFarm farm clients in the window,
-// most farm first, at most limit.
+// list returns the ASNs with at least minFarm farm clients in the window
+// (minFarm 0: every ASN with any outcome, an early-only one included, its
+// share 0), most farm first (then most early), at most limit.
 func (s *asnRepStore) list(now time.Time, minFarm int64, limit int) []AsnRepRow {
 	today := now.UTC().Unix() / 86400
 	s.mu.Lock()
 	out := make([]AsnRepRow, 0, len(s.asns))
 	for a, r := range s.asns {
-		p, f := s.totalsLocked(r, today)
-		if f < minFarm || p+f == 0 {
+		p, f, e := s.totalsLocked(r, today)
+		if f < minFarm || p+f+e == 0 {
 			continue
 		}
-		row := AsnRepRow{ASN: a, Name: r.Name, People: p, Farm: f, Share: float64(f) / float64(p+f)}
+		row := AsnRepRow{ASN: a, Name: r.Name, People: p, Farm: f, Early: e}
+		if p+f > 0 {
+			row.Share = float64(f) / float64(p+f)
+		}
 		for _, d := range r.Days {
 			if d.Day > today-asnRepDays && d.Day <= today {
 				row.Days = append(row.Days, d)
@@ -258,6 +286,9 @@ func (s *asnRepStore) list(now time.Time, minFarm int64, limit int) []AsnRepRow 
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Farm != out[j].Farm {
 			return out[i].Farm > out[j].Farm
+		}
+		if out[i].Early != out[j].Early {
+			return out[i].Early > out[j].Early
 		}
 		return out[i].ASN < out[j].ASN
 	})
@@ -360,6 +391,7 @@ func mergeASNDays(a, b []asnDay) []asnDay {
 		}
 		x.People += d.People
 		x.Farm += d.Farm
+		x.Early += d.Early
 	}
 	out := make([]asnDay, 0, len(byDay))
 	for _, d := range byDay {
@@ -392,7 +424,8 @@ func (e *Engine) handleAsnRep(w http.ResponseWriter, r *http.Request) {
 		"asns": asnRep.list(now, minFarm, limit),
 		"rules": map[string]any{
 			"window_days": asnRepDays, "people": "solved a challenge with real input (an upper bound)",
-			"farm": "rejected at the ChallengeV2 humanity gate", "unit": "a client (ipkey.Client) once per day",
+			"farm": "rejected at the ChallengeV2 humanity gate, or a web verify with no token or PoW (the page's script never ran; not relayed by a proxy)",
+			"early": "a web verify with a bad token or PoW (a person can get one: an address change, a stale tab); outside farm_share", "unit": "a client (ipkey.Client) once per day",
 			"suspect_min_farm": asnSuspectMinFarm, "suspect_share": asnSuspectShare,
 		},
 		"loaded": asnRep.loaded.Load(),

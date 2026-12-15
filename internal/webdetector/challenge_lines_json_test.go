@@ -38,7 +38,8 @@ func TestChallengeLineJSON_RoundTrip(t *testing.T) {
 		"solved":        s.SolvedLine(),
 		"v2_reject":     s.RejectLine(),
 		"v2_confirm":    s.ConfirmLine(),
-		"verify_reject": verifyRejectLine("198.51.100.7", "shop.gr", "bad_token", "/next path", "curl/8", ""),
+		"verify_reject": verifyRejectLine("198.51.100.7", "shop.gr", "bad_token", "/next path", "curl/8", "") +
+			ChallengeSolve{CountryISO: "US", ASN: 22773, ASNName: "Cox Communications"}.GeoSuffix(),
 	}
 	for ev, line := range cases {
 		m := conv(t, line, now)
@@ -56,7 +57,8 @@ func TestChallengeLineJSON_RoundTrip(t *testing.T) {
 			}
 		}
 		if ev == "verify_reject" {
-			if m["reason"] != "bad_token" || m["next"] != "/next path" || m["ua"] != "curl/8" {
+			if m["reason"] != "bad_token" || m["next"] != "/next path" || m["ua"] != "curl/8" ||
+				m["cc"] != "US" || m["asn"] != float64(22773) || m["asn_name"] != "Cox Communications" {
 				t.Errorf("verify_reject fields: %v", m)
 			}
 			continue

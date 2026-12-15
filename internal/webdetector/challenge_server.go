@@ -215,12 +215,47 @@ func carriesResumeToken(next string) bool {
 // trace at all (ligaapola.gr on mars, 2026-09-30).
 //
 // ref= (challenge_ref.go, verifyRef) is read only for a line that is
-// written: a reject flood pays no signature per dropped line.
+// written: a reject flood pays no signature per dropped line. So are the
+// client's country and ASN (cc= asn= asn_name=, a live mmdb read, no PTR),
+// and the ASN reputation's count (verifyRejectKind) is booked for a written
+// line only: the throttle bounds both.
 func logVerifyReject(r *http.Request, ip, host, reason, next string) {
 	if !verifyRejects.putIfAbsent(ip+"|"+reason, struct{}{}, time.Now()) {
 		return
 	}
-	verifyRejectLog(verifyRejectLine(ip, host, reason, next, r.UserAgent(), verifyRef(r, ip)))
+	geo := verifyRejectIdentity(ip)
+	verifyRejectLog(verifyRejectLine(ip, host, reason, next, r.UserAgent(), verifyRef(r, ip)) + geo.GeoSuffix())
+	if kind, ok := verifyRejectKind(r, reason); ok {
+		asnRep.note(geo.ASN, geo.ASNName, ip, kind, time.Now()) // ASN reputation (asn_rep.go)
+	}
+}
+
+// verifyRejectKind is the ASN reputation side of a verify_reject: farm for a
+// verify that never ran the page's script (no token, no PoW), early for one
+// that failed it (a bad token or PoW, which a person gets too: kept outside
+// the share). Counted only on web scope and for a request no trusted proxy
+// relayed (X-CFM-Peer present and equal to X-Real-IP): a relayed request's
+// client address is the proxy's word, and one POST per chosen address would
+// book farm for it. Not a missing cookie (cookies blocked, a second tab that
+// lost it: ligaapola.gr, 2026-09-30) nor pow_disabled (the node's config).
+func verifyRejectKind(r *http.Request, reason string) (asnKind, bool) {
+	var kind asnKind
+	switch reason {
+	case "missing_token", "missing_pow":
+		kind = asnFarm
+	case "bad_token", "bad_pow":
+		kind = asnEarly
+	default:
+		return 0, false
+	}
+	if clearanceScope(r) != "web" {
+		return 0, false
+	}
+	peer := strings.TrimSpace(r.Header.Get("X-CFM-Peer"))
+	if peer == "" || peer != strings.TrimSpace(r.Header.Get("X-Real-IP")) {
+		return 0, false
+	}
+	return kind, true
 }
 
 // verifyRejectLog writes a verify_reject line (a variable so tests can read
@@ -1498,7 +1533,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.WouldGroup = wouldGroupOf(solve)
 					solve.Seg = solve.segReading(verifyAt) // P10 shadow, before the count below
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
-					asnRep.note(solve.ASN, solve.ASNName, ipStr, false, verifyAt) // ASN reputation (asn_rep.go)
+					asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
 					noteChallengeGroupReject(solve, hsSig, verifyAt)              // G0 groups, display only
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
@@ -1685,7 +1720,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 		solve.Seg = solve.segReading(verifyAt) // P10 shadow (challenge_seg_shadow.go)
 		if solve.HasRealInput() {
-			asnRep.note(solve.ASN, solve.ASNName, ipStr, true, verifyAt) // ASN reputation (asn_rep.go)
+			asnRep.note(solve.ASN, solve.ASNName, ipStr, asnPeople, verifyAt) // ASN reputation (asn_rep.go)
 		}
 		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
 		publishChallengeSolveEvent(solve)

@@ -239,7 +239,8 @@ be lost.
 ### 2.3 The verify, in order (`challenge_server.go`)
 
 1. **Token, PoW and cookie checks.** A failure writes a `verify_reject` line (for
-   example `bad_token`).
+   example `bad_token`), with the client's `cc` / `asn` / `asn_name` from the
+   live mmdb read (no PTR) since 2026-12-15.
 2. **Score and identity.**
    - `hs` is computed (§4).
    - Country / ASN come from a live mmdb read; the PTR from the cache.
@@ -983,7 +984,7 @@ The humanity suffix, in order:
 | `tls_fp`, `ua_family`, `ua` | Fingerprint id (`-` behind a trusted proxy), UA family, raw UA | all |
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |
 | `ms`, `solve_ms`, `diff` | Verify ms, client solve ms (`-` unknown), PoW difficulty | solved |
-| `cc`, `asn`, `asn_name`, `ptr` | Network identity, live mmdb and cached PTR; absent when unresolved | all |
+| `cc`, `asn`, `asn_name`, `ptr` | Network identity, live mmdb and cached PTR; absent when unresolved | all (`verify_reject`: no `ptr`) |
 | `src` | Every source covering (ip, host) at verify: `waf:<id>`, `ip:<rule>`, `vhost:<reason>`, `rule:<id>`, `fp`, `geo`; `-` = none | solved, reject, confirm, `would_v2`, rows |
 | `scope` | `web` or `panel:<port>` | same |
 | `ref` | Page reference (footer) | solved, reject, confirm, `verify_reject`, `trap`, `res_orphan` |
