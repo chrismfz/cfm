@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.15
+
 ### Added
 - ASN reputation per node (shadow, nothing decides on it): per network and
   day, for 7 days, how many clients solved a challenge with real input and
@@ -40,8 +44,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   Instagram, Pinterest, LinkedIn, Snapchat and LINE stay logged only; a
   shopper browsing the shop is never affected. As with every WAF challenge,
   a hit challenges that address on all of the node's sites for 10 minutes.
-
-## 2026.12.15
 
 ### Added
 - AI crawlers and fetchers are no longer stopped by a vhost-wide challenge
