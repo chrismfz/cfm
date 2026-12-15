@@ -120,16 +120,29 @@ type ChallengeIPState struct {
 	FirstSeen time.Time `json:"first_seen"`
 	LastSeen  time.Time `json:"last_seen"`
 	ExpiresAt time.Time `json:"expires_at,omitempty"`
-	// IssuedAt is when the current per-IP challenge started (RecordIPChallenge
-	// on a row with no live challenge; a refresh of a live one keeps it).
+	// IssuedAt is when the current per-IP challenge started: RecordIPChallenge
+	// on a row with no live challenge, or RestartSolvedChallenge when the
+	// bridge newly revokes the clearance of an IP that had solved. A refresh
+	// of a live row keeps it, solved or not.
 	// LastSolvedAt is the IP's latest WEB-scope solve (RecordSolved, any
 	// host): the one that releases the per-IP decision at the edge. A solve
 	// from IssuedAt to ExpiresAt answered the current challenge
-	// (challengeSolved): its expiry is not "unsolved". The rules re-fire every
-	// few seconds while an IP stays flagged, and a cleared client never sees
-	// such a refresh (cfm.lua Step 2b), so a refresh after the solve keeps
-	// IssuedAt; only a rule that revokes the clearance (clearanceRevokeArms,
-	// the malpath challenge) reaches the client and starts a new one.
+	// (challengeSolved): its expiry is not "unsolved".
+	//
+	// Why a refresh after a solve keeps IssuedAt: the detector re-records a
+	// flagged IP on its own emit gate (5 s), but what reaches the edge is the
+	// sink's, once per CHALLENGE_COOLDOWN (30m) from the last enforced issue,
+	// and cfm.lua Step 2b passes a valid cfm_clearance before any bridge
+	// decision. A cleared client faces the challenge again only when its
+	// clearance is revoked (the malpath challenge, a manual per-IP
+	// challenge), which is decided in the bridge, past the sink's cooldown:
+	// hence the restart there, never here.
+	//
+	// Known limit (telemetry only): the clearance is per host while the
+	// per-IP challenge covers every host. A sink re-arm after its cooldown by
+	// a non-revoking rule challenges the client on a host where it holds no
+	// cookie; if it never solves there, nothing is reported while detector
+	// refreshes keep the row live.
 	IssuedAt     time.Time `json:"issued_at,omitzero"`
 	LastSolvedAt time.Time `json:"last_solved_at,omitzero"`
 	Fails        int       `json:"fails"`
@@ -367,17 +380,12 @@ func (s *ChallengeAPIStore) RecordIPChallenge(ip, host, rule, uri, method string
 	wasActive := ok && st.State == "challenge" && st.Rule == rule &&
 		(st.ExpiresAt.IsZero() || st.ExpiresAt.After(now))
 	// A new challenge starts (IssuedAt) when the row holds no live one,
-	// whatever the rule. A web solve ends the live one only for a rule that
-	// reaches the cleared client: the rules re-fire every few seconds while
-	// an IP stays flagged, and cfm.lua Step 2b passes a valid cfm_clearance
-	// before any bridge decision, so a refresh after the solve is no new
-	// challenge and its expiry must not read as unsolved. Only a rule that
-	// revokes the clearance (clearanceRevokeArms: the malpath challenge,
-	// judged by the rule firing NOW) makes the client face it again.
-	// wasActive (the issuance-log dedup) is unchanged.
+	// whatever the rule. A live row keeps it, even after a solve: whether the
+	// cleared client faces the challenge again is the bridge's call
+	// (RestartSolvedChallenge, see IssuedAt). wasActive (the issuance-log
+	// dedup) is unchanged.
 	live := ok && st.State == "challenge" &&
-		(st.ExpiresAt.IsZero() || st.ExpiresAt.After(now)) &&
-		!(st.challengeSolved() && clearanceRevokeArms(rule))
+		(st.ExpiresAt.IsZero() || st.ExpiresAt.After(now))
 	if !ok {
 		st = &ChallengeIPState{IP: ip, FirstSeen: now}
 		s.ips[ip] = st
@@ -410,6 +418,25 @@ func (s *ChallengeAPIStore) RecordIPChallenge(ip, host, rule, uri, method string
 		Rule: rule,
 	})
 	return !wasActive
+}
+
+// RestartSolvedChallenge starts a new per-IP challenge on ip's row when the
+// IP had solved the live one: the bridge newly revoked its clearance
+// (revokeClearanceLocked), so the edge challenges the client again. A row
+// with no live challenge, or one not answered, is left as it is (its
+// challenge already faces the client). Called with the bridge's lock held.
+func (s *ChallengeAPIStore) RestartSolvedChallenge(ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.ips[ip]
+	if !ok || st == nil || st.State != "challenge" || !st.challengeSolved() {
+		return
+	}
+	now := s.clock()
+	if !st.ExpiresAt.IsZero() && !st.ExpiresAt.After(now) {
+		return
+	}
+	st.IssuedAt = now
 }
 
 // challengeSolved reports whether the IP solved (web scope) while its current

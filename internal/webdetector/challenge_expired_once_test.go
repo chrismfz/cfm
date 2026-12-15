@@ -259,22 +259,48 @@ func TestExpiredIPChallenge_ReChallengeAfterSolveIsReported(t *testing.T) {
 	}
 }
 
-// The malpath rule revokes the IP's clearance (clearanceRevokeArms), so its
-// refresh after a web solve reaches the client: a new challenge, reported
-// once if it goes unanswered.
-func TestExpiredIPChallenge_RevokingRefreshAfterSolveIsANewChallenge(t *testing.T) {
+// bridgeRevoke records a revocation the way the sink's malpath / manual
+// paths do (revokeClearanceLocked under b.mu), with the Engine's hook wired.
+func bridgeRevoke(b *NginxBridge, ip string, until time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.revokeClearanceLocked(ip, until, time.Now())
+}
+
+func newRevokeBridge(e *Engine) *NginxBridge {
+	b := NewNginxBridge("/tmp/cfm-test-revoke.sock", "tok", time.Minute, time.Minute)
+	b.onClearanceRevoked = e.chalAPI.RestartSolvedChallenge
+	return b
+}
+
+// A revocation the bridge newly records puts the challenge back in front of a
+// client that had solved (the edge stops honouring its cookie): a new
+// challenge, reported once if it goes unanswered.
+func TestExpiredIPChallenge_NewRevocationAfterSolveIsANewChallenge(t *testing.T) {
 	e := newExpirySweepTestEngine(t)
 	c := withFakeClock(e)
+	b := newRevokeBridge(e)
 	ip := "203.0.113.23"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_UNIQPATHS_IP", "/", "GET", 404, chalTTL)
 	first, _ := e.chalAPI.GetIP(ip)
 	c.step(8 * time.Second)
 	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
-	c.step(2 * time.Second)
+	// The IP stays flagged: detector refreshes keep the row live past the
+	// sink's 30m cooldown, then malpath re-arms and the bridge revokes.
+	for i := 0; i < 7; i++ {
+		c.step(5 * time.Minute)
+		e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_UNIQPATHS_IP", "/", "GET", 404, chalTTL)
+	}
+	if mid, _ := e.chalAPI.GetIP(ip); !mid.IssuedAt.Equal(first.IssuedAt) {
+		t.Fatalf("a refresh of the live, solved row moved IssuedAt")
+	}
 	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	if !bridgeRevoke(b, ip, time.Now().Add(chalTTL)) {
+		t.Fatalf("revocation not recorded")
+	}
 	again, _ := e.chalAPI.GetIP(ip)
 	if !again.IssuedAt.After(first.IssuedAt) {
-		t.Fatalf("a revoking challenge after a web solve kept IssuedAt %v", again.IssuedAt)
+		t.Fatalf("a new revocation after a web solve kept IssuedAt %v", again.IssuedAt)
 	}
 	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
 	if rows := expiredRows(t, e); len(rows) != 1 {
@@ -282,9 +308,63 @@ func TestExpiredIPChallenge_RevokingRefreshAfterSolveIsANewChallenge(t *testing.
 	}
 }
 
-// The other rules re-fire every few seconds while the IP stays flagged, but a
-// cleared client never sees such a refresh (cfm.lua Step 2b): the challenge it
-// answered is not reported, for the same rule or another non-revoking one.
+// Inside the sink's CHALLENGE_COOLDOWN a malpath re-fire is suppressed: the
+// detector re-records the row, but nothing revokes or pushes, so the cleared
+// client never sees it and the answered challenge is not reported.
+func TestExpiredIPChallenge_MalpathRefireWithoutRevocationIsNotReported(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
+	ip := "203.0.113.27"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	c.step(8 * time.Second)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	for i := 0; i < 6; i++ {
+		c.step(5 * time.Second)
+		e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	}
+	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 0 {
+		t.Fatalf("got %d rows, want 0", len(rows))
+	}
+}
+
+// An extension of a revocation already live changes nothing the client
+// faces, and a revocation the full list refuses is never recorded: neither
+// restarts the challenge.
+func TestExpiredIPChallenge_ExtendedOrRefusedRevocationDoesNotRestart(t *testing.T) {
+	e := newExpirySweepTestEngine(t)
+	c := withFakeClock(e)
+	b := newRevokeBridge(e)
+	ip := "203.0.113.28"
+	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	bridgeRevoke(b, ip, time.Now().Add(chalTTL)) // the first push's revocation, before the solve
+	c.step(8 * time.Second)
+	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
+	c.step(5 * time.Second)
+	bridgeRevoke(b, ip, time.Now().Add(2*chalTTL)) // still live: an extension
+
+	full := "203.0.113.29"
+	e.chalAPI.RecordIPChallenge(full, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
+	e.chalAPI.RecordSolved(full, "a.gr", "/", "web", 16, 0)
+	b.mu.Lock()
+	for i := 0; len(b.clrRevoked) < clearanceRevokeMax; i++ {
+		b.clrRevoked["10.9."+strconv.Itoa(i/256)+"."+strconv.Itoa(i%256)] = time.Now().Add(time.Hour)
+	}
+	b.mu.Unlock()
+	if bridgeRevoke(b, full, time.Now().Add(chalTTL)) {
+		t.Fatalf("a full revocation list recorded one more")
+	}
+
+	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
+	if rows := expiredRows(t, e); len(rows) != 0 {
+		t.Fatalf("got %d rows, want 0", len(rows))
+	}
+}
+
+// The detector re-records a flagged IP on its 5 s emit gate, but a cleared
+// client never sees such a refresh (cfm.lua Step 2b) unless the bridge revokes
+// its clearance: the challenge it answered is not reported, for the same rule
+// or another one.
 func TestExpiredIPChallenge_NonRevokingRefreshAfterSolveIsNotReported(t *testing.T) {
 	for _, second := range []string{"CHALLENGE_UNIQPATHS_IP", "CHALLENGE_NO_UA"} {
 		t.Run(second, func(t *testing.T) {
@@ -304,25 +384,6 @@ func TestExpiredIPChallenge_NonRevokingRefreshAfterSolveIsNotReported(t *testing
 				t.Fatalf("got %d rows, want 0", len(rows))
 			}
 		})
-	}
-}
-
-// With CHALLENGE_PATHS_REVOKE off the malpath rule revokes nothing either, so
-// its refresh after a solve is no new challenge.
-func TestExpiredIPChallenge_MalpathRefreshWithRevokeOffIsNotReported(t *testing.T) {
-	ConfigureClearanceRevoke(false)
-	t.Cleanup(func() { ConfigureClearanceRevoke(true) })
-	e := newExpirySweepTestEngine(t)
-	c := withFakeClock(e)
-	ip := "203.0.113.27"
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
-	c.step(8 * time.Second)
-	e.chalAPI.RecordSolved(ip, "a.gr", "/", "web", 16, 0)
-	c.step(5 * time.Second)
-	e.chalAPI.RecordIPChallenge(ip, "a.gr", "CHALLENGE_PATHS", "/", "GET", 404, chalTTL)
-	e.expireOldChallengesAt(c.t.Add(chalTTL + time.Minute))
-	if rows := expiredRows(t, e); len(rows) != 0 {
-		t.Fatalf("got %d rows, want 0", len(rows))
 	}
 }
 
@@ -385,5 +446,13 @@ func TestRecordIPChallenge_RefreshKeepsIssuedAt(t *testing.T) {
 	again, _ := s.GetIP(ip)
 	if !again.IssuedAt.Equal(first.IssuedAt) {
 		t.Fatalf("refresh moved IssuedAt: %v -> %v", first.IssuedAt, again.IssuedAt)
+	}
+}
+
+// The Engine wires the bridge's new-revocation hook to its challenge store.
+func TestNewEngine_WiresClearanceRevokedHook(t *testing.T) {
+	e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute})
+	if e.nginxBridge == nil || e.nginxBridge.onClearanceRevoked == nil {
+		t.Fatalf("NewEngine left the bridge's onClearanceRevoked unset")
 	}
 }

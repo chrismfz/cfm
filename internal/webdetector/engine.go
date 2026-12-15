@@ -957,6 +957,7 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.cfg.Trace = cfg.OpenRestyBridgeTrace
 	e.nginxBridge.goodBotExempt = cfg.ChallengeGoodBotExempt
 	e.nginxBridge.IsWAFExcluded = e.isWAFExcluded
+	e.nginxBridge.onClearanceRevoked = e.chalAPI.RestartSolvedChallenge
 	e.nginxBridge.HasWAFExcludes = e.WAFExcludeHasAny
 	e.nginxBridge.ListWAFExcludes = e.WAFExcludeList
 	e.nginxBridge.ListClamScanOverrides = e.ClamOverrideList

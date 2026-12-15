@@ -133,6 +133,12 @@ func (b *NginxBridge) revokeClearanceLocked(ip string, until, now time.Time) boo
 			b.clrPublished[ip] = until
 		}
 	}
+	// A new revocation (an extension changes nothing the client faces) puts
+	// the challenge back in front of a client that had solved: the store's
+	// per-IP row starts a new challenge, reported if it goes unanswered.
+	if !wasLive && b.onClearanceRevoked != nil {
+		b.onClearanceRevoked(ip)
+	}
 	// okState is not scanned here (O(okState) under the write lock, once per
 	// newly revoked IP — a botnet sweep is thousands): handleDecision skips
 	// it for a revoked IP, and no touch writes it while the revocation lives.
