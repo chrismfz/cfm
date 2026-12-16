@@ -511,21 +511,36 @@ var bondConfigPatterns = []string{
 // whitespace before the key).
 var bondConfigLine = regexp.MustCompile(`(?im)^\s*(bonding_opts\s*=|type\s*=\s*"?bond"?\s*$|(slave|port)-type\s*=\s*bond\s*$|bond[-_][a-z]|bonds\s*:|kind\s*=\s*bond\s*$|bond\s*=)`)
 
+// tlsOffloadDrivers are NIC drivers that link tls when built with kTLS
+// offload. A NIC on one of them needs tls even when no installed kernel's
+// modules.dep says so yet: the next kernel package may build the offload
+// in, and dracut host-only copies the block into its initramfs, so the
+// node would boot without its network (safety_modules.go's delayed brick).
+var tlsOffloadDrivers = map[string]struct{}{
+	"mlx5_core": {}, "cxgb4": {}, "ch_ktls": {}, "chcr": {}, "nfp": {}, "fun_eth": {},
+}
+
 // detectKTLSNeed reports whether blocking the tls module would break the
-// host, and which signal said so. Three cases, cheapest first:
+// host, and which signal said so:
 //   - a bond is up or configured: bonding depends on tls, so with tls
 //     blocked bonding fails to load at boot and the bond never comes up;
-//   - a network interface's driver holds tls (/sys/module/tls/holders:
-//     mlx5_core with TLS offload, cxgb4, ...): the NIC would lose its
-//     driver. A driver in use is loaded, and a loaded module that depends
-//     on tls is listed there, so this needs no modules.dep (an unreadable
-//     one would have read as "no dependency");
+//   - a network interface's driver depends on tls: it holds tls now
+//     (/sys/module/tls/holders), any installed kernel's modules.dep lists
+//     tls for it (the next boot may run that kernel), or it is a known
+//     kTLS-offload driver (tlsOffloadDrivers);
 //   - kTLS sockets are open right now (/proc/net/tls_stat TlsCurr* > 0).
+//
+// A read that fails for any reason but "does not exist" is an unknown, and
+// an unknown is a need: the rule is skipped and the note says what could
+// not be read (CLAUDE.md: an unknown never reads as OK).
 //
 // An idle holder (bonding loaded with no bond, cxgb4 with no Chelsio NIC)
 // is not a need: blocking it is safe, and it is reported separately as
 // TLSHolders so the operator unloads it.
 func detectKTLSNeed() (bool, string) {
+	unknown := func(what string, err error) (bool, string) {
+		return true, "could not read " + strings.TrimPrefix(what, hostProfileProbeRoot) + " (" + err.Error() + ") — not blocking tls on an unknown"
+	}
 	if anyGlobMatches("/sys/class/net/*/bonding") {
 		return true, "bond interface present (/sys/class/net/*/bonding) — bonding depends on tls"
 	}
@@ -533,24 +548,72 @@ func detectKTLSNeed() (bool, string) {
 		matches, _ := filepath.Glob(hostProfilePath(pattern))
 		for _, m := range matches {
 			b, err := os.ReadFile(m)
-			if err == nil && bondConfigLine.Match(b) {
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				if fi, serr := os.Stat(m); serr == nil && fi.IsDir() {
+					continue
+				}
+				return unknown(m, err)
+			}
+			if bondConfigLine.Match(b) {
 				return true, "bond configured in " + strings.TrimPrefix(m, hostProfileProbeRoot) + " — bonding depends on tls and would fail to load at boot"
 			}
 		}
 	}
-	holders := map[string]struct{}{}
-	for _, h := range strings.Fields(detectTLSHolders()) {
-		holders[h] = struct{}{}
+	ifaces, err := netDriverModules()
+	if err != nil {
+		return unknown(hostProfilePath("/sys/class/net"), err)
 	}
-	for _, iface := range netDriverModules() {
-		if _, ok := holders[iface.module]; ok {
-			return true, "network interface " + iface.name + " uses driver " + iface.module + ", which depends on tls"
+	if len(ifaces) > 0 {
+		dependents := map[string]struct{}{}
+		for _, h := range strings.Fields(detectTLSHolders()) {
+			dependents[h] = struct{}{}
+		}
+		deps, _ := filepath.Glob(hostProfilePath("/lib/modules/*/modules.dep"))
+		for _, f := range deps {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				return unknown(f, err)
+			}
+			for m := range tlsDependentsIn(b) {
+				dependents[m] = struct{}{}
+			}
+		}
+		for d := range tlsOffloadDrivers {
+			dependents[d] = struct{}{}
+		}
+		for _, iface := range ifaces {
+			if _, ok := dependents[iface.module]; ok {
+				return true, "network interface " + iface.name + " uses driver " + iface.module + ", which depends on tls (now, in an installed kernel, or as a kTLS-offload driver)"
+			}
 		}
 	}
 	if ktlsSocketsOpen() {
 		return true, "kTLS sockets open (/proc/net/tls_stat TlsCurr* non-zero)"
 	}
 	return false, ""
+}
+
+// tlsDependentsIn returns the modules whose modules.dep line lists tls
+// (depmod writes the whole dependency closure, so an indirect dependency
+// is listed too).
+func tlsDependentsIn(modulesDep []byte) map[string]struct{} {
+	out := map[string]struct{}{}
+	for _, line := range strings.Split(string(modulesDep), "\n") {
+		mod, deps, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		for _, d := range strings.Fields(deps) {
+			if moduleNameFromPath(d) == "tls" {
+				out[moduleNameFromPath(mod)] = struct{}{}
+				break
+			}
+		}
+	}
+	return out
 }
 
 // moduleNameFromPath turns "../../module/mlx5_core" or
@@ -568,22 +631,31 @@ type netDriverModule struct{ name, module string }
 
 // netDriverModules lists each network interface with the module that
 // drives it (/sys/class/net/<if>/device/driver/module). Virtual
-// interfaces have no device and are left out.
-func netDriverModules() []netDriverModule {
+// interfaces (no device) and built-in drivers (no module link) are left
+// out: a modprobe block cannot touch them. A missing /sys/class/net is no
+// interfaces; any other read error is returned.
+func netDriverModules() ([]netDriverModule, error) {
 	base := hostProfilePath("/sys/class/net")
 	entries, err := os.ReadDir(base)
 	if err != nil {
-		return nil
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	var out []netDriverModule
 	for _, e := range entries {
-		target, err := os.Readlink(filepath.Join(base, e.Name(), "device", "driver", "module"))
+		link := filepath.Join(base, e.Name(), "device", "driver", "module")
+		target, err := os.Readlink(link)
 		if err != nil {
-			continue
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, fmt.Errorf("%s: %w", strings.TrimPrefix(link, hostProfileProbeRoot), err)
 		}
 		out = append(out, netDriverModule{name: e.Name(), module: moduleNameFromPath(target)})
 	}
-	return out
+	return out, nil
 }
 
 // ktlsSocketsOpen reports whether /proc/net/tls_stat (present while tls

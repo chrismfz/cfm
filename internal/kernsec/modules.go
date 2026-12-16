@@ -105,7 +105,7 @@ var Tier1Modules = []ModuleRule{
 		ID: "KSEC-MOD-recent_cves-013", Group: "modules.recent_cves.tls", Tier: Tier1,
 		Name:        "tls",
 		Description: "Kernel TLS (kTLS) ULP; CVE-2026-145930 \"Dirty Wrap\" LPE (page-cache overwrite of any readable file). Nothing CFM ships uses kTLS (cfm-edge does TLS in userspace).",
-		Affects:     "Auto-skipped when blocking it would break the host (host-profile gated via NeedsKTLS): a bond interface or bond config (bonding depends on tls), a NIC whose driver depends on tls (mlx5_core, cxgb4, ...), or live kTLS sockets. Bonding / an unused offload driver holding tls must be unloaded too for the block to close the hole before the next boot.",
+		Affects:     "Auto-skipped when blocking it would break the host (host-profile gated via NeedsKTLS): a bond interface or bond config (bonding depends on tls), a NIC whose driver depends on tls in the running or any installed kernel or is a kTLS-offload driver (mlx5_core, cxgb4, ...), live kTLS sockets, or any of these unreadable. Bonding / an unused offload driver holding tls must be unloaded too for the block to close the hole before the next boot.",
 	},
 
 	// --- modules.net.legacy: dead network protocols ------------------

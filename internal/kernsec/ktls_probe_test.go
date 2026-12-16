@@ -126,14 +126,65 @@ func TestDetectKTLSNeed_NICDriverHoldsTLS(t *testing.T) {
 	}
 }
 
-// A kernel built without TLS offload in mlx5_core: the driver does not
-// hold tls, so the NIC survives the block.
-func TestDetectKTLSNeed_NICDriverNotHoldingTLS(t *testing.T) {
+// A kTLS-offload driver needs tls even when the running kernel's build
+// does not link it: the next kernel package may, and dracut copies the
+// block into that kernel's initramfs.
+func TestDetectKTLSNeed_OffloadDriverAlwaysNeedsTLS(t *testing.T) {
 	root := withHostProfileRoot(t)
 	addNetIface(t, root, "ens1f0np0", "mlx5_core")
-	if need, note := detectKTLSNeed(); need {
-		t.Fatalf("a driver that does not hold tls must not skip the block; got %q", note)
+	need, note := detectKTLSNeed()
+	if !need || !strings.Contains(note, "mlx5_core") {
+		t.Fatalf("a NIC on mlx5_core must skip the tls block; got %v %q", need, note)
 	}
+}
+
+// An installed kernel that is not running yet: its modules.dep says the
+// NIC's driver depends on tls (here indirectly, through a helper; depmod
+// writes the whole closure), so the next boot would lose the NIC.
+func TestDetectKTLSNeed_InstalledKernelModulesDep(t *testing.T) {
+	root := withHostProfileRoot(t)
+	addNetIface(t, root, "eth0", "foo_eth")
+	writeHostFileTLS(t, root, "/lib/modules/6.12.0-old/modules.dep",
+		"kernel/drivers/net/foo-eth.ko.xz:\nkernel/net/tls/tls.ko.xz:\n")
+	if need, note := detectKTLSNeed(); need {
+		t.Fatalf("foo_eth does not depend on tls in any kernel; got %q", note)
+	}
+	writeHostFileTLS(t, root, "/lib/modules/6.12.0-new/modules.dep",
+		"kernel/drivers/net/foo-eth.ko.xz: kernel/drivers/net/foo-lib.ko.xz kernel/net/tls/tls.ko.xz\nkernel/net/tls/tls.ko.xz:\n")
+	need, note := detectKTLSNeed()
+	if !need || !strings.Contains(note, "foo_eth") {
+		t.Fatalf("foo_eth depends on tls in an installed kernel; got %v %q", need, note)
+	}
+}
+
+// A read that fails for another reason than "does not exist" is an
+// unknown, and an unknown never reads as OK.
+func TestDetectKTLSNeed_ReadErrorsAreUnknown(t *testing.T) {
+	t.Run("bond config", func(t *testing.T) {
+		root := withHostProfileRoot(t)
+		dir := filepath.Join(root, "etc/sysconfig/network-scripts")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// A symlink loop: ELOOP, never os.IsNotExist, unreadable as root too.
+		if err := os.Symlink("ifcfg-bond0", filepath.Join(dir, "ifcfg-bond0")); err != nil {
+			t.Fatal(err)
+		}
+		need, note := detectKTLSNeed()
+		if !need || !strings.Contains(note, "could not read") {
+			t.Fatalf("an unreadable ifcfg must skip the tls block; got %v %q", need, note)
+		}
+	})
+	t.Run("driver link", func(t *testing.T) {
+		root := withHostProfileRoot(t)
+		addNetIface(t, root, "eth0", "")
+		// A regular file where the module symlink belongs: EINVAL.
+		writeHostFileTLS(t, root, "/sys/class/net/eth0/device/driver/module", "x")
+		need, note := detectKTLSNeed()
+		if !need || !strings.Contains(note, "could not read") {
+			t.Fatalf("an unreadable driver link must skip the tls block; got %v %q", need, note)
+		}
+	})
 }
 
 // rosso on 2026-12-16: cxgb4 (via cxgb4i) held tls but no interface used

@@ -49,8 +49,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   of a file it can read (`/bin/su`) and become root, on EL8 through EL10,
   Debian and Ubuntu, whenever `tls` is loaded. CFM does not use kTLS. The
   rule skips a host where the block would break it (a bond up or configured,
-  since bonding depends on `tls`; a NIC whose driver depends on `tls`; open
-  kTLS sockets). When an idle `bonding` or offload driver holds `tls`, the
+  since bonding depends on `tls`; a NIC whose driver depends on `tls` in
+  the running or any installed kernel; open kTLS sockets; or any of these
+  that could not be read). When an idle `bonding` or offload driver holds `tls`, the
   preview names it: run `modprobe -r <holder> tls` to close the hole before
   the next boot.
 
