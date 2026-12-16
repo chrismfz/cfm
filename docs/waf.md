@@ -1507,6 +1507,33 @@ Neither runs on `is_known_legit_php_upload_endpoint`. **First reading**
 files (the WordPress file editor's `newcontent`, the cPanel File Manager), so
 418 measures before any promotion; a promotion needs the editors told apart.
 
+**Simulation (2026-12-16).** `scripts/waf_corpus/body_facts_corpus.lua`
+writes 12 attacks and 10 benign bodies of the shapes the facts are for, and
+`run.lua --facts-bin` sends each whole body through cfm-edge's own parser
+(`modules/cfm_body`, `cargo build --release --example facts`) and the
+WAF, as the edge does:
+
+```bash
+luajit scripts/waf_corpus/body_facts_corpus.lua /tmp/bfc
+luajit scripts/waf_corpus/run.lua --facts-bin <cfm-edge>/modules/cfm_body/target/release/examples/facts --out /tmp/bf.tsv /tmp/bfc
+```
+
+- **6 of the 12 attacks only 418 / 419 see.** The Lua rules read 32 KB and
+  miss them all: PHP in a form field past 32 KB (plain and %-encoded), in a
+  JSON body, in a text upload with a webshell name, a JPEG polyglot past 32
+  KB, and a second file after a large first one.
+- **The other 6 the Lua rules block already** (401 on the name, 402 / 415 on
+  the content). There 418 / 419 never run: a block ends the check before
+  the late group. The facts saw them all: `~mm` on `shell.php` as
+  `image/jpeg` and on `shell.php.jpg`, `php_echo` on the GIF short tag,
+  `heif_mp4` with `php_tag` on the MP4.
+- **Benign:** 9 of 10 clean. The one hit is 418 on an article about PHP
+  whose text names `eval(` past 32 KB. It is logonly, and a promotion would
+  first narrow 418 in a text field to `<?php` or a webshell name. The
+  60 KB plugin-editor save stays clean when its PHP is within 32 KB (the
+  fleet's editor hits had markers past it).
+- **Prefilter misses:** none. Every attack's facts held a marker.
+
 **Pre-filter measurement.** cfm.lua logs `[cfm] body_facts_prefilter_miss
 waf_rule_id=<id>` (WARN, once a minute per rule) when a body-PHP rule
 (`BODY_FACTS_PREFILTER_RULES`: 402, 404, 412, 415, 416, 417, 432, 433, 437,

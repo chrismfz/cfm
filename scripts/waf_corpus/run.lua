@@ -37,6 +37,12 @@
 --                     literal (10.10.3.128) and its benign samples a hostname,
 --                     so the IP-host rule (602) would "detect" the corpus layout.
 --   --max-body N      body cap (default: CFM_WAF_BODY_MAX_LEN or 32768, as cfm_cfg)
+--   --facts-bin FILE  cfm-edge's body parser (modules/cfm_body `cargo build --release
+--                     --example facts`): each POST / PUT / PATCH body, WHOLE, goes through
+--                     it and the WAF gets its line as ctx.body_facts, as the edge's
+--                     ngx_cfm hands it (rules 418 / 419). The --out TSV then also has
+--                     `facts` (the line, `-` = none) and `prefilter_miss` (a body-PHP rule
+--                     that hit a body whose facts hold no marker)
 --   --limit N         stop after N samples (smoke runs)
 --   --top N           rows in the per-rule and missed-sample tables (default 25)
 
@@ -245,6 +251,11 @@ function M.evaluate(waf, req, opts, seq)
     cookie = type(headers.cookie) == "table" and table.concat(headers.cookie, "; ") or (headers.cookie or ""),
     shdict = newdict(), headers = headers, body = body, self_origin = false,
   }
+  local facts_line
+  if opts.facts_bin and body ~= "" then
+    facts_line = M.body_facts(opts.facts_bin, headers["content-type"], full)
+    if facts_line then ctx.body_facts = waf.parse_body_facts(facts_line) end
+  end
   local ok, hit, _, _, action, hits, rule_id = pcall(waf.check, ctx)
   if not ok then return { outcome = "error", err = tostring(hit), ids = {} } end
   -- Does the verdict need the body? Asked again without it. On the edge a
@@ -253,6 +264,8 @@ function M.evaluate(waf, req, opts, seq)
   -- dynamic-endpoint list; body_ct_ok records the first (the real util
   -- function), the list is not copied here.
   local body_dep, body_ct_ok
+  local miss = ctx.body_facts and waf.body_facts_prefilter_miss(ctx.body_facts, hits) or nil
+  ctx.body_facts = nil -- the body-free pass below has no body, so no facts
   if hit and body ~= "" then
     -- Without the body, as a bodiless request: no Content-Length either, or
     -- a rule reading the declared length against the body could fire here
@@ -278,9 +291,26 @@ function M.evaluate(waf, req, opts, seq)
   end
   if rule_id and not seen[rule_id] then ids[#ids + 1] = rule_id end
   table.sort(ids)
-  if not hit then return { outcome = "clean", ids = ids } end
+  if not hit then return { outcome = "clean", ids = ids, facts = facts_line, miss = miss } end
   return { outcome = action or "logonly", action = action, headline = rule_id, ids = ids,
-           body_dep = body_dep, body_ct_ok = body_ct_ok }
+           body_dep = body_dep, body_ct_ok = body_ct_ok, facts = facts_line, miss = miss }
+end
+
+-- cfm-edge's facts line for one whole body: the parser binary reads the body
+-- from a file (its first output line is Facts::summary). nil when it fails.
+function M.body_facts(bin, ct, body)
+  if type(ct) == "table" then ct = ct[1] end
+  local tmp = os.tmpname()
+  local f = io.open(tmp, "wb")
+  if not f then return nil end
+  f:write(body); f:close()
+  local q = function(x) return "'" .. tostring(x):gsub("'", "'\\''") .. "'" end
+  local p = io.popen(q(bin) .. " " .. q(ct or "") .. " " .. q(tmp) .. " 2>/dev/null")
+  local line = p and p:read("*l")
+  if p then p:close() end
+  os.remove(tmp)
+  if line == nil or line == "" then return nil end
+  return line
 end
 
 -- ── corpus walk + report ───────────────────────────────────────────────────
@@ -338,6 +368,7 @@ local function main(argv)
     elseif a == "--keep-host" then opts.keep_host = true
     elseif a == "--max-body" then opts.max_body = num(argv[i + 1], a); i = i + 1
     elseif a == "--limit" then opts.limit = num(argv[i + 1], a); i = i + 1
+    elseif a == "--facts-bin" then opts.facts_bin = val(argv[i + 1], a); i = i + 1
     elseif a == "--top" then opts.top = num(argv[i + 1], a); i = i + 1
     elseif a:sub(1, 2) == "--" then io.stderr:write("unknown option " .. a .. "\n"); os.exit(2)
     else dir = a end
@@ -357,7 +388,10 @@ local function main(argv)
   local files = list_files(dir)
   if #files == 0 then io.stderr:write("no .black/.white samples under " .. dir .. "\n"); os.exit(2) end
   local out = opts.out and assert(io.open(opts.out, "w"))
-  if out then out:write("path\tlabel\toutcome\taction\theadline_rule\trule_ids\tbody\n") end
+  if out then
+    out:write("path\tlabel\toutcome\taction\theadline_rule\trule_ids\tbody",
+              opts.facts_bin and "\tfacts\tprefilter_miss" or "", "\n")
+  end
 
   local tot = { black = {}, white = {} }
   local per_rule = {}   -- id -> { black = n, white = n, head_black = n, head_white = n }
@@ -402,7 +436,8 @@ local function main(argv)
     current[rel] = r.outcome .. "\t" .. ids
     if out then
       out:write(rel, "\t", label, "\t", r.outcome, "\t", tostring(r.action or ""), "\t",
-                tostring(r.headline or ""), "\t", ids, "\t", body_tag(r), "\n")
+                tostring(r.headline or ""), "\t", ids, "\t", body_tag(r),
+                opts.facts_bin and ("\t" .. (r.facts or "-") .. "\t" .. tostring(r.miss or "")) or "", "\n")
     end
   end
   if out then out:close() end

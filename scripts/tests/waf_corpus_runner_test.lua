@@ -140,6 +140,33 @@ local rb = M.evaluate(spy2, assert(M.parse("POST /p HTTP/1.1\r\nHost: x\r\n\r\na
 eq(cls[1] .. "," .. tostring(cls[2]), "3,nil", "recheck runs without Content-Length")
 check(rb.body_dep == true, "a body-only verdict is tagged body-dependent")
 
+-- --facts-bin: the whole body goes to the parser (here a stand-in script that
+-- prints a fixed line and records its arguments), and the WAF gets the parsed
+-- line as ctx.body_facts; the body-free recheck gets none.
+do
+  local dir = os.tmpname(); os.remove(dir); os.execute("mkdir -p '" .. dir .. "'")
+  local bin, rec = dir .. "/facts", dir .. "/args"
+  local f = assert(io.open(bin, "w"))
+  f:write("#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$(wc -c < \"$2\" | tr -d ' ')\" > '" .. rec .. "'\n",
+          "echo 'enc=ue bytes=40010 n=1 closed=0 past=1 f:x:-:-:php:20~av!php_tag'\n")
+  f:close(); os.execute("chmod +x '" .. bin .. "'")
+  local facts_seen = {}
+  local spy3 = {
+    parse_body_facts = waf.parse_body_facts,
+    body_facts_prefilter_miss = waf.body_facts_prefilter_miss,
+    check = function(ctx) facts_seen[#facts_seen + 1] = ctx.body_facts and ctx.body_facts.past or false
+      return #ctx.body > 0, "R", 1, "logonly", { { waf_rule_id = 418 } }, 418 end,
+  }
+  local body = string.rep("a", 40000)
+  local rf = M.evaluate(spy3, assert(M.parse("POST /p HTTP/1.1\r\nHost: x\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nx=" .. body)),
+                        { max_body = 32768, facts_bin = bin }, 1)
+  local a = io.open(rec):read("*l")
+  eq(a, "application/x-www-form-urlencoded 40002", "--facts-bin: the parser gets the Content-Type and the WHOLE body")
+  check(facts_seen[1] == true and facts_seen[2] == false, "--facts-bin: facts on the check, none on the body-free recheck")
+  check(rf.facts and rf.facts:match("^enc=ue") ~= nil, "--facts-bin: the line is kept for --out")
+  os.execute("rm -rf '" .. dir .. "'")
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)
