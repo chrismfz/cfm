@@ -695,8 +695,14 @@ func runDaemon(args []string) {
 	// AFTER the daemon's first writes elsewhere in startup, races
 	// possible with edge reloads.
 	//
-	// /var/lib/cfm/sslcollector is owned root:cfm 0770 so the edge
-	// worker (running as the cfm user) can read the cert snapshot there.
+	// /var/lib/cfm/sslcollector is owned root:cfm 0750 so the edge
+	// worker (running as the cfm user) can read the cert snapshot there,
+	// and only read it: everything in it is written by this daemon as
+	// root (dump.json, the /dumpall temp files, the cache metadata), and
+	// the edge never writes there (its unit's ProtectSystem=strict keeps
+	// it read-only anyway). Until 2026-12-17 it was 0770, which let any
+	// cfm-user process rename a file in or an old dump back (cfm-edge
+	// ROADMAP §4, the native cert store's trust boundary).
 	// cfmGID is 0 when the cfm group does not exist yet
 	// (the package has not created it yet): nothing is chowned —
 	// permissions stay root:root and the daemon logs a warning when the
@@ -726,7 +732,7 @@ func runDaemon(args []string) {
 	}{
 		{"/var/lib/cfm", 0o701, ownNone, false},
 		{"/var/lib/cfm/lua", 0o750, ownCfm, false},
-		{"/var/lib/cfm/sslcollector", 0o770, ownCfm, false},
+		{"/var/lib/cfm/sslcollector", 0o750, ownCfm, false},
 		// scanner: root:cfm 0750, traversable by the edge. pending:
 		// root:cfm 0770 — the edge worker (cfm user) writes upload spool
 		// files there via cfm_clamav.lua when the request body is not

@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **The certificate snapshot's directory is read-only for the edge's user.**
+  `/var/lib/cfm/sslcollector` (every site's certificate and key, in
+  `dump.json`) was `root:cfm 0770`: any process running as the `cfm` user
+  could rename a file in or put an old dump back. The edge only reads it,
+  and everything in it is written by the daemon as root, so it is now
+  `0750`, applied at every daemon start. Read on all 8 nodes before the
+  change: only the root-owned `dump.json` is there, and the edge's unit
+  (`ProtectSystem=strict`) already kept it read-only for the workers; this
+  closes it for any other `cfm` process too, before the edge's native
+  certificate store (cfm-edge ROADMAP §4) ever serves from that file.
 
 ## 2026.12.16
 
