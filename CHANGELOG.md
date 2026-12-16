@@ -67,8 +67,9 @@ _Nothing yet._
 - Form abuse: an endpoint whose arm lapsed re-arms on the same farm even on
   a big site whose reader count has overflowed. For 7 days after an arm, the
   network or ASN that was then measured as the farm still counts as lifted
-  while its lift cannot be measured (`why=lift_mem`). On e-athlos.com about
-  120 contact-form POSTs reached the site in such a gap on 12-14.
+  for the relative rule while the site's readers are too many to count it
+  (`why=lift_mem`); too few readers never take the memory. On e-athlos.com
+  about 120 contact-form POSTs reached the site in such a gap on 12-14.
 - An expired per-IP challenge (the `CHALLENGE_*` rules) is now reported as
   `challenge_expired_unsolved` once. Nothing ever removed an expired row from
   the daemon's challenge store, and its "already reported" mark was dropped

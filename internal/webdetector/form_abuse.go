@@ -1329,15 +1329,18 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 	var why []string
 	lifted, mem := false, false
 	// The remembered lift (2026-12-16): a top network or ASN whose lift is
-	// UNKNOWN now (a big vhost's reader table past its cap, and the network
-	// never counted as a reader) and which is the one whose known lift made
-	// this endpoint read would_arm in the last formLiftMemSec, holding the
-	// same share of the POSTs, reads as lifted (why lift_mem). A lift known
-	// now, high or low, is never overridden: a network that reads the site
-	// today is the site's. e-athlos.com, 12-14: the arm lapsed while
-	// AS6079's farm went on, every reading lift unknown all day, ~120
-	// POSTs reached the site before the next day's table re-armed it.
-	memOK := unix < ep.memUntil
+	// unknown now ONLY because the vhost's readers were measured but not
+	// all counted (the reader table past its cap, or a reader network's ASN
+	// unresolved), and which is the one whose known lift made this endpoint
+	// arm (a logged would_arm, noteLiftMemLocked) in the last
+	// formLiftMemSec, holding the same share of the POSTs, reads as lifted
+	// for the relative rule only (why lift_mem). Too few readers, or none,
+	// is no measurement and never takes the memory. A lift known now, high
+	// or low, is never overridden: a network that reads the site today is
+	// the site's. e-athlos.com, 12-14: the arm lapsed while AS6079's farm
+	// went on, every reading's lift unknown all day (the table overflowed),
+	// ~120 POSTs reached the site before the next day's table re-armed it.
+	memOK := unix < ep.memUntil && lv.known()
 	if topN != "" {
 		x, known := lv.net(topN, topNPosts, r.Posts24h)
 		r.TopNet = topN
@@ -1346,8 +1349,8 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 		if known && x >= formLiftArm && share {
 			lifted, r.liftedNet = true, true
 			why = append(why, "lift_net")
-		} else if !known && share && memOK && topN == ep.memNet {
-			lifted, mem = true, true
+		} else if !known && share && memOK && lv.overflow && topN == ep.memNet {
+			mem = true
 		}
 	}
 	if topA != "" {
@@ -1358,8 +1361,8 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 		if known && x >= formLiftArm && share {
 			lifted, r.liftedASN = true, true
 			why = append(why, "lift_asn")
-		} else if !known && share && memOK && topA == ep.memASN {
-			lifted, mem = true, true
+		} else if !known && share && memOK && (lv.overflow || lv.asnReads[""] > 0) && topA == ep.memASN {
+			mem = true
 		}
 	}
 	if mem {
@@ -1368,21 +1371,26 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 	if !lv.known() {
 		why = append(why, "readers_unknown")
 	}
-	l.rulesLocked(ep, &r, lifted, lv, why)
-	// Only a KNOWN lift is remembered: a reading lifted by the memory alone
-	// never extends it, so it ends formLiftMemSec after the last arm a
-	// known lift carried.
-	if r.WouldArm && (r.liftedNet || r.liftedASN) {
-		ep.memNet, ep.memASN = "", ""
-		if r.liftedNet {
-			ep.memNet = topN
-		}
-		if r.liftedASN {
-			ep.memASN = topA
-		}
-		ep.memUntil = unix + formLiftMemSec
-	}
+	l.rulesLocked(ep, &r, lifted, mem && !lifted, lv, why)
 	return r
+}
+
+// noteLiftMemLocked remembers the top network and ASN of a logged would_arm
+// reading whose lift was KNOWN (tick's line path only: a vhost profile's
+// read never writes it). A reading lifted by the memory alone never extends
+// it, so it ends formLiftMemSec after the last arm a known lift carried.
+func (ep *formEP) noteLiftMemLocked(r FormAbuseReading, unix int64) {
+	if !r.WouldArm || !(r.liftedNet || r.liftedASN) {
+		return
+	}
+	ep.memNet, ep.memASN = "", ""
+	if r.liftedNet {
+		ep.memNet = r.TopNet
+	}
+	if r.liftedASN {
+		ep.memASN = strings.TrimPrefix(r.TopASN, "AS")
+	}
+	ep.memUntil = unix + formLiftMemSec
 }
 
 // formLiftView is a vhost's readers as the lift reads them.
@@ -1471,7 +1479,9 @@ func formIsFast(p50, siteP50 int) bool {
 }
 
 // rulesLocked applies the candidate rules (§4) to a reading.
-func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, lv formLiftView, why []string) {
+// liftMem: the remembered lift (readLocked), which only the relative rule
+// takes.
+func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted, liftMem bool, lv formLiftView, why []string) {
 	fast := formIsFast(r.FastP50, r.FastSiteP50)
 	if fast {
 		why = append(why, "fast")
@@ -1488,7 +1498,7 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 		why = append(why, "base_young")
 	}
 	rel := r.Posts24h >= formFloor24h && r.Posts24h >= formRelMult*r.Base &&
-		r.Clients >= formMinClients && (fast || seq || h10) && lifted
+		r.Clients >= formMinClients && (fast || seq || h10) && (lifted || liftMem)
 	// yesterday's successes; a partial yesterday (a restart, a late close)
 	// counts as what it saw: a lower bound, so >= formAbsOK there is >=
 	// formAbsOK for the whole day (a partial day is still never a baseline
@@ -1831,6 +1841,7 @@ func (l *formLedger) tick(now time.Time) (arms []FormAbuseReading) {
 		if r.WouldArm && !ep.armToday {
 			ep.armToday, ep.armRule, ep.armWhy = true, r.Rule, r.Why
 		}
+		ep.noteLiftMemLocked(r, unix)
 		if r.WouldArm {
 			arms = append(arms, r)
 		}

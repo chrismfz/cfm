@@ -157,3 +157,53 @@ func formEPKeyForTest(l *formLedger, host string) string {
 	}
 	return ""
 }
+
+// Too few readers is no measurement: the remembered farm back on a quiet day
+// (fewer than formReadersMin reads today and yesterday) does not arm on the
+// memory.
+func TestFormAbuse_LiftMemNotOnFewReaders(t *testing.T) {
+	l, _, lines := formTestLedger(t)
+	host := "big.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formLiftMemAttack(t, l, lines, host, t0, 30*time.Hour, "186.88.88") // the memory: 185.77.77 / AS1077
+	t2 := t0.Add(80 * time.Hour)                                        // two days on: the readers rolled away
+	for n := 0; n < 5; n++ {
+		formGet(l, fmt.Sprintf("90.%d.0.1", n), host, "/", t2.Add(time.Duration(n)*time.Second))
+	}
+	for i := 0; i < 20; i++ {
+		formPost(l, fmt.Sprintf("185.77.77.%d", 10+i), host, "/my-account/", "https://"+host+"/my-account/", formRegOK, 302, t2.Add(time.Duration(10+i)*time.Minute))
+	}
+	n := len(*lines)
+	l.tick(t2.Add(40 * time.Minute))
+	if len(*lines) != n+1 {
+		t.Fatalf("lines: %v", *lines)
+	}
+	ln := (*lines)[n]
+	if formWhyHas(ln, "lift_mem") || strings.Contains(ln, "would_arm=1") || !formWhyHas(ln, "readers_unknown") {
+		t.Fatalf("the memory armed on too few readers: %s", ln)
+	}
+}
+
+// A vhost profile's read (readings) never writes the memory; the tick's
+// logged line does.
+func TestFormAbuse_LiftMemOnlyFromTheTick(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "shop.example.gr"
+	t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	formPost(l, "62.0.0.10", host, "/my-account/", "https://"+host+"/my-account/", formRegOK, 302, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	for i := 0; i < 20; i++ {
+		formPost(l, fmt.Sprintf("185.77.77.%d", 10+i), host, "/my-account/", "https://"+host+"/my-account/", formRegOK, 302, t0.Add(time.Duration(20+i)*time.Minute))
+	}
+	l.mu.Lock()
+	ep := l.eps[formEPKeyForTest(l, host)]
+	l.mu.Unlock()
+	rs := l.readings(host, t0.Add(45*time.Minute))
+	if len(rs) == 0 || !rs[0].WouldArm || ep.memUntil != 0 {
+		t.Fatalf("readings: %+v, memory %q %q %d", rs, ep.memNet, ep.memASN, ep.memUntil)
+	}
+	l.tick(t0.Add(45 * time.Minute))
+	if ep.memNet != "185.77.77.0/24" || ep.memASN != "1077" || ep.memUntil != t0.Add(45*time.Minute).Unix()+formLiftMemSec {
+		t.Fatalf("the tick did not write the memory: %q %q %d", ep.memNet, ep.memASN, ep.memUntil)
+	}
+}
