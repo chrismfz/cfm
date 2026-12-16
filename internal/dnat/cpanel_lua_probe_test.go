@@ -74,8 +74,8 @@ func TestPanelLuaProbe_PlainLuaWithoutBitIsUnknown(t *testing.T) {
 	if st.LoadState != "unknown" {
 		t.Fatalf("LoadState=%q LoadError=%q, want unknown", st.LoadState, st.LoadError)
 	}
-	if !strings.Contains(st.LoadError, "not LuaJIT") {
-		t.Fatalf("LoadError=%q should say the interpreter is not LuaJIT", st.LoadError)
+	if !strings.Contains(st.LoadError, "has no bit") || !strings.Contains(st.LoadError, "not the edge's LuaJIT") {
+		t.Fatalf("LoadError=%q should name the missing module and say it is not the edge's LuaJIT", st.LoadError)
 	}
 }
 
@@ -93,5 +93,47 @@ func TestPanelLuaProbe_PlainLuaOtherErrorIsFalse(t *testing.T) {
 	st := checkPanelLuaGuard(luaPath)
 	if st.LoadState != "false" || !strings.Contains(st.LoadError, "unexpected symbol") {
 		t.Fatalf("LoadState=%q LoadError=%q, want false with the error", st.LoadState, st.LoadError)
+	}
+}
+
+// The real panel Lua under real system interpreters that are not the edge's
+// runtime (CI's luajit has no cjson; lua5.1 has no bit). cfm_panel.lua
+// pcall-requires cfm_clearance at load and the selftest requires it again;
+// under 5.1 / LuaJIT the second require only says "loop or previous error",
+// which hid the missing module and read false (review of cfm#2118). Each such
+// interpreter must give no verdict (unknown), never false.
+func TestPanelLuaProbe_RealSystemInterpretersGiveNoVerdict(t *testing.T) {
+	luaDir, err := filepath.Abs("../../configs/lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	for _, interp := range []string{"luajit", "lua5.1", "lua"} {
+		bin, err := exec.LookPath(interp)
+		if err != nil {
+			continue
+		}
+		t.Run(interp, func(t *testing.T) {
+			oldLook := lookPath
+			t.Cleanup(func() { lookPath = oldLook })
+			lookPath = func(name string) (string, error) {
+				if name == interp {
+					return bin, nil
+				}
+				return "", exec.ErrNotFound
+			}
+			// The selftest resolves modules from /var/lib/cfm/lua first,
+			// then package.path: point the latter at the repo's Lua.
+			t.Setenv("LUA_PATH", luaDir+"/?.lua;;")
+			st := checkPanelLuaGuard(filepath.Join(luaDir, "cfm_panel.lua"))
+			if st.LoadState == "false" {
+				t.Fatalf("%s: LoadState=false (%q); a runtime without bit/cjson must give no verdict", interp, st.LoadError)
+			}
+			t.Logf("%s: LoadState=%q LoadError=%q", interp, st.LoadState, st.LoadError)
+		})
+		ran++
+	}
+	if ran == 0 {
+		t.Skip("no luajit / lua5.1 / lua installed; CI installs luajit")
 	}
 }
