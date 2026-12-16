@@ -53,5 +53,6 @@ A node or two first, then the fleet, the facts staying shadow (cfm-edge
 `ROADMAP.md` §4, "`cfm_body` into use, step by step", step 2). Before each
 node, check its CPU and the worker RSS. In the 13 h RSS reading of the fleet
 (2026-12-16), every node rose for about 3 h and then held, with the facts on
-or off (cfm-edge `ROADMAP.md` §4). Step 3, the facts
+or off (cfm-edge `ROADMAP.md` §4). Default on comes after about a week
+with the whole fleet on (`docs/ROADMAP.md` §9f). Step 3, the facts
 feeding the WAF (logonly on `past=1` first), is a separate, reviewed change.
