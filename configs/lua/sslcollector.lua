@@ -154,6 +154,11 @@ local FORCE_DUMPALL_AFTER = 3600  -- 1h
 local FORCE_DUMPALL_SAME_VERSION_AFTER = 86400  -- 24h safety net
 -- /stats must have answered within this for its version to count.
 local STATS_FRESH_SECS = 120
+-- The status keys an ingest writes (meta:ready, version, generated_at,
+-- last_dumpall_src) outlive the 24h safety net: with a TTL equal to it, a
+-- node whose version stood still read "not ready" for the seconds between the
+-- keys expiring and the first worker's forced ingest (review of 2026-12-16).
+local META_TTL = 2 * FORCE_DUMPALL_SAME_VERSION_AFTER
 
 -- [FIX-A] Minimum time between force-dumpall ATTEMPTS (success or fail).
 -- Prevents hammering /dumpall on every poll tick during sustained outages.
@@ -478,10 +483,10 @@ end
 local function ingest_dumpall(data, src)
   local ver = data.version or data.Version or ""
   if ver ~= "" then
-    dict:set("meta:version", ver, 86400)
+    dict:set("meta:version", ver, META_TTL)
   end
   if data.generated_at then
-    dict:set("meta:generated_at", tostring(data.generated_at), 86400)
+    dict:set("meta:generated_at", tostring(data.generated_at), META_TTL)
   end
 
   local exact_list = data.exact or data.Exact or {}
@@ -582,9 +587,9 @@ local function ingest_dumpall(data, src)
         set_last_error("ingest: payload shrank " .. prevN .. " -> " .. nextN .. ", merged")
       end
     end
-    dict:set("meta:ready",            "1",         86400)
+    dict:set("meta:ready",            "1",         META_TTL)
     dict:set("meta:last_dumpall_at",   ngx.time(), 0)
-    dict:set("meta:last_dumpall_src",  src or "?", 86400)
+    dict:set("meta:last_dumpall_src",  src or "?", META_TTL)
     -- Advance this worker's view of its version and freshness timestamp.
     -- Doing it here (inside ingest) covers all paths: version-triggered
     -- dumpall, force-refresh, and snapshot load on startup.
@@ -954,7 +959,7 @@ local function poll_stats(premature)
           end
           -- Always update the shared monitoring key regardless of whether
           -- do_dumpall() was blocked — other workers and cfm_stats read it.
-          dict:set("meta:version", newv, 86400)
+          dict:set("meta:version", newv, META_TTL)
         end
       end
     end

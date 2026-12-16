@@ -41,6 +41,30 @@ old `OPENRESTY_*` names are still read (`detconf.EdgeKey`, the new name wins
 in one file), and stock keeps the `OPENRESTY_SOCK` / `OPENRESTY_TOKEN` lines
 for a rollback to an older binary.
 
+**Moving edge Lua into cfm-edge, step by step (operator, 2026-12-16).** The
+direction is to move pieces of the edge Lua into cfm-edge: a Rust module
+(`ngx_cfm`), a C module or an nginx patch. The reasons are security,
+stability and independence from the Lua stack; speed counts only when it is
+measured (the edge Lua is ~1.1 core fleet-wide, `docs/ROADMAP.md` §9f). One
+piece at a time, never a big-bang rewrite:
+- the native code ships off by default or shadow next to the Lua, which
+  still decides;
+- both run the same fixture, and their live readings are compared on a
+  canary;
+- then the native code decides, with the Lua as the fallback for an older
+  cfm-edge;
+- the Lua goes only once every node runs a cfm-edge that carries the
+  replacement.
+
+When it goes, the same change writes its record to `edge-native/NNNN-name/`:
+- the removed Lua verbatim, with the commit it was taken from;
+- what it did, and where and how the native code does it now;
+- the rollback steps, and the tests.
+
+`edge-native/README.md` holds the template. That folder is a deliberate
+exception to the docs policy (§7): it is the one place that says how to put
+a piece of Lua back. Nothing in it is packaged or run.
+
 `README.md` is the short overview (install, config files, feature tour with
 links); the reference for each subsystem is its doc under `docs/` (§7).
 
@@ -1055,7 +1079,8 @@ commit's parent. Its two open items are in `docs/ROADMAP.md` §1.
 decision that would otherwise be reopened. Finished audits, closed plans and
 "as-built" notes the code now states are deleted, not archived: git history
 keeps them, and a stale doc read as current misleads (code moves on, the doc
-does not). A standing "no" goes into `docs/ROADMAP.md` as a `[decided]` line.
+does not). The one exception is `edge-native/`, the record of edge Lua moved into
+cfm-edge (§1, "Moving edge Lua into cfm-edge"). A standing "no" goes into `docs/ROADMAP.md` as a `[decided]` line.
 
 ---
 

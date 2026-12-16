@@ -69,9 +69,10 @@ package.loaded["cjson.safe"] = {
 }
 
 local dict_data = {}
+local dict_ttl = {}
 local dict = {
   get = function(_, k) return dict_data[k] end,
-  set = function(_, k, v) dict_data[k] = v; return true end,
+  set = function(_, k, v, ttl) dict_data[k] = v; dict_ttl[k] = ttl; return true end,
   add = function(_, k, v)
     if dict_data[k] ~= nil then return false, "exists" end
     dict_data[k] = v; return true
@@ -206,6 +207,15 @@ clock = T0 + 70 * 3600
 take({ version = "v7", complete = false })
 dict_data["meta:version"] = "v7"
 check(poll_at(clock + 3601) == 1, "merged worker with a matching shared version: still forced")
+
+-- 7. The status keys an ingest writes outlive the 24 h safety net: with a TTL
+--    equal to it, a node whose version stood still read "not ready" between
+--    the keys expiring and the first worker's forced ingest.
+for _, k in ipairs({ "meta:ready", "meta:version", "meta:last_dumpall_src" }) do
+  local ttl = dict_ttl[k]
+  check(ttl ~= nil and (ttl == 0 or ttl > 24 * 3600),
+        k .. " TTL outlives the 24 h safety net (got " .. tostring(ttl) .. ")")
+end
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
