@@ -636,7 +636,12 @@ A reading ships shadow first, by the rules below; the module tooling
   what Lua cannot do (a streaming body scan, a pre-handshake reject,
   per-connection state), never by speed. A flame graph (perf / `jit.p` /
   stapxx) only once one path shows its own cost (e.g. the body scanner's
-  per-body ms).
+  per-body ms). Widened 2026-12-16 (operator): pieces of edge Lua that work
+  may also move into cfm-edge for security, stability and independence from
+  the Lua stack, one at a time, shadow first, with the Lua as the fallback
+  (CLAUDE.md, "Moving edge Lua into cfm-edge"; the record of each in
+  `edge-native/`). Speed is still never the reason on its own: it counts
+  only when one path shows its own cost.
 - **gixy-ng on the edge config** — [no gate]. Run once 2026-12-14
   (gixy-ng 0.2.71): no real issue, and its parser misreads
   `*_by_lua_block` (half the config unseen), so not a CI gate. Of its two

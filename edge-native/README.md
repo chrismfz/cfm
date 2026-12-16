@@ -15,10 +15,11 @@ deliberate exception to the docs policy (CLAUDE.md §7: finished work is
 deleted and left to git history): an entry here is the one place that says
 how to put the Lua back.
 
-Nothing here is packaged, deployed or run: `make lua`, `make test-lua` and
-the package read only `configs/lua/*.lua` and `scripts/tests/*_test.lua`.
-Never load a file from here into an edge as is; a rollback follows the
-entry's own steps.
+Nothing here is packaged, deployed or run: the package stages `configs/`,
+`scripts/` and `plugins/`, `make lua` reads `configs/lua/*.lua`, `make
+test-lua` runs `scripts/tests/*_test.lua`, and no guard or workflow walks this
+folder. Never load a file from here into an edge as is; a rollback follows
+the entry's own steps.
 
 ## How a piece moves (CLAUDE.md, "Moving edge Lua into cfm-edge")
 
@@ -43,8 +44,20 @@ entry's own steps.
   - **Behaviour kept and changed**: what the native code must keep doing
     (the parity fixtures), and anything that deliberately differs.
   - **Rollback**: the last CFM release and commit that shipped the Lua, and
-    the exact steps to put it back (files, the conf lines that loaded it,
-    the reload), with what to check after.
+    the exact steps to put it back. In an emergency that is a CFM release
+    (or a downgrade to that one), not a hand edit: `/var/lib/cfm/lua/` is
+    overwritten by the next upgrade (CLAUDE.md §5). A change that restores
+    the Lua must also:
+    - put the file back in `configs/lua/` AND in `scripts/install-edge.sh`
+      `CFM_LUA_MANIFEST` (`check_shared_lua_layout.sh` pins the two equal),
+      and in `internal/apiserver/edge_health_reload.go`'s Lua file list;
+    - put back the conf lines that loaded or called it (`configs/*.conf`);
+    - turn the native side off, so the two never both decide (the
+      `ngx_cfm` directive or its drop-in, a patch's variable left unread);
+    - put back any Go reader of its log keys or variables, and the Lua↔Go
+      parity fixtures and tests that went with it;
+    - say what to check after the reload (the log line, the variable, the
+      test that must pass).
   - **Tests**: the parity fixture, the cfm-edge tests (Test::Nginx, fuzz),
     and the Lua tests that were removed with it.
 - `original/`: the removed Lua files verbatim, with the commit they were

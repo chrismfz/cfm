@@ -871,8 +871,13 @@ local function maybe_force_dumpall()
     return
   end
 
+  -- Name the limit that fired: the 1h one, or the 24h safety net for a worker
+  -- that held the reported version whole.
+  local held_whole = _worker_clean and _worker_version ~= "" and _worker_version == _wanted_version
   ngx.log(ngx.WARN,
-    "[sslcollector] worker store ", age, "s old (limit ", FORCE_DUMPALL_AFTER, "s), forcing refresh")
+    "[sslcollector] worker store ", age, "s old (limit ",
+    held_whole and FORCE_DUMPALL_SAME_VERSION_AFTER or FORCE_DUMPALL_AFTER,
+    "s", held_whole and ", same version: safety net" or "", "), forcing refresh")
   do_dumpall(true)
 end
 

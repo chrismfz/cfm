@@ -29,7 +29,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   holds the reported version whole (its last ingest replaced the store with
   every pair parsed, and `/stats` confirmed the version within 2 minutes) now
   skips it. A worker whose last ingest merged (an incomplete payload, a held
-  shrink) keeps the hourly fetch, and a full fetch every 24 hours remains the
+  shrink) or kept a pair back (one that did not parse) keeps the hourly fetch, and a full fetch every 24 hours remains the
   safety net. A new certificate still arrives within about 30 seconds,
   through the version change.
 
