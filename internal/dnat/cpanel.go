@@ -538,34 +538,80 @@ type panelLuaProbe struct {
 	Args   []string
 	Syntax bool
 	UseEnv bool
+	// Env is extra environment for this probe (an edge LuaJIT's module
+	// paths).
+	Env []string
+	// Foreign marks an interpreter that is not the edge's own runtime (a
+	// system luajit or lua 5.x): it may lack modules the edge has (bit, ffi
+	// in lua 5.x; cjson, resty.* anywhere). Its failure for that reason says
+	// nothing about the file.
+	Foreign bool
 }
 
-// panelLuaSelftestScript is shared in contract with the two proxy installers.
+// edgeLuaJITRuntimes is the edge engines' own LuaJIT CLIs (cfm-edge's is not
+// in PATH) with their module paths; a var so tests can point it elsewhere.
+var edgeLuaJITRuntimes = edgeengine.LuaJITRuntimes
+
+// runtimeModuleMissing matches a require that failed because the
+// interpreter lacks a module the edge's runtime provides.
+var runtimeModuleMissing = regexp.MustCompile(`module '(bit|ffi|cjson|cjson\.safe|resty\.[A-Za-z0-9_.]+)' not found`)
+
+// foreignRuntimeMissing returns the edge-runtime module a foreign
+// interpreter lacked, or "" when the failure is about something else.
+func foreignRuntimeMissing(msg string) string {
+	if m := runtimeModuleMissing.FindStringSubmatch(msg); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// panelLuaSelftestScript drives cfm_panel.lua's selftest hook
+// (CFM_PANEL_SELFTEST_ONLY / cfm_panel_selftest, which
+// scripts/tests/check_cfm_panel_selftest_contract.sh keeps in the Lua; the
+// proxy installers that once carried a copy went with OpenResty). It wraps
+// require so a module's FIRST load error is the one reported: under
+// Lua 5.1 / LuaJIT a second require of a module that failed only says "loop
+// or previous error loading module", and cfm_panel.lua pcall-requires
+// cfm_clearance at load before the selftest requires it again.
 // The target module path is supplied via CFM_PANEL_SELFTEST_PATH instead of as
 // a positional Lua argument: plain lua/luajit otherwise auto-execute the file
 // after `-e`, and arg[] semantics differ from resty's runner. The generic
 // ngx.shared fake covers any load-time shared-dict access, not only the current
 // cfm_decisions dictionary.
 func panelLuaSelftestScript() string {
-	return `package.path='/var/lib/cfm/lua/?.lua;'..package.path; local path=os.getenv('CFM_PANEL_SELFTEST_PATH'); if not path or path=='' then error('CFM_PANEL_SELFTEST_PATH missing') end; ngx={log=function() end,ERR=3,WARN=4,NOTICE=5,INFO=6,HTTP_FORBIDDEN=403,HTTP_INTERNAL_SERVER_ERROR=500,HTTP_NOT_FOUND=404,time=os.time,now=os.time,escape_uri=function(s) return tostring(s or '') end,unescape_uri=function(s) return tostring(s or '') end,var={},header={},ctx={},shared=setmetatable({},{__index=function(t,k) local d={get=function() return nil end,set=function() return true end,add=function() return true end,replace=function() return false end,delete=function() return true end,incr=function() return nil end,len=function() return 0 end,touch=function() return true end,flush_all=function() return true end,flush_expired=function() return 0 end,capacity=function() return 0 end,free_space=function() return 0 end}; rawset(t,k,d); return d end}),req={get_method=function() return 'GET' end,is_internal=function() return true end},exit=function(code) return code end}; local ok,a,b=pcall(dofile,path); if not ok then error(a) end; if a==false then error(b or 'selftest failed') end; if a==true then return end; if type(cfm_panel_selftest)=='function' then local ok2,err=cfm_panel_selftest(); assert(ok2, err or 'selftest failed'); return end; error('missing cfm_panel_selftest')`
+	return `package.path='/var/lib/cfm/lua/?.lua;'..package.path; local cfm_req,cfm_req_err=require,{}; require=function(m) if cfm_req_err[m] then error(cfm_req_err[m],0) end; local ok,v=pcall(cfm_req,m); if ok then return v end; cfm_req_err[m]=v; error(v,0) end; local path=os.getenv('CFM_PANEL_SELFTEST_PATH'); if not path or path=='' then error('CFM_PANEL_SELFTEST_PATH missing') end; ngx={log=function() end,ERR=3,WARN=4,NOTICE=5,INFO=6,HTTP_FORBIDDEN=403,HTTP_INTERNAL_SERVER_ERROR=500,HTTP_NOT_FOUND=404,time=os.time,now=os.time,escape_uri=function(s) return tostring(s or '') end,unescape_uri=function(s) return tostring(s or '') end,var={},header={},ctx={},shared=setmetatable({},{__index=function(t,k) local d={get=function() return nil end,set=function() return true end,add=function() return true end,replace=function() return false end,delete=function() return true end,incr=function() return nil end,len=function() return 0 end,touch=function() return true end,flush_all=function() return true end,flush_expired=function() return 0 end,capacity=function() return 0 end,free_space=function() return 0 end}; rawset(t,k,d); return d end}),req={get_method=function() return 'GET' end,is_internal=function() return true end},exit=function(code) return code end}; local ok,a,b=pcall(dofile,path); if not ok then error(a) end; if a==false then error(b or 'selftest failed') end; if a==true then return end; if type(cfm_panel_selftest)=='function' then local ok2,err=cfm_panel_selftest(); assert(ok2, err or 'selftest failed'); return end; error('missing cfm_panel_selftest')`
 }
 
 func panelLuaGuardProbes() []panelLuaProbe {
 	selftest := panelLuaSelftestScript()
-	return []panelLuaProbe{
+	// The edge's own LuaJIT first: the VM the workers run. Without it a node
+	// fell through to the system lua 5.x, which cannot load CFM's Lua, and
+	// every node read "load check: false" (2026-12-16).
+	probes := []panelLuaProbe{}
+	for _, rt := range edgeLuaJITRuntimes() {
+		var env []string
+		if rt.Path != "" {
+			env = append(env, "LUA_PATH="+rt.Path+";;")
+		}
+		if rt.CPath != "" {
+			env = append(env, "LUA_CPATH="+rt.CPath+";;")
+		}
+		probes = append(probes, panelLuaProbe{Name: rt.Bin, Args: []string{"-e", selftest}, UseEnv: true, Env: env})
+	}
+	return append(probes, []panelLuaProbe{
 		{Name: "resty", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "luajit", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.1", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.4", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.3", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.2", Args: []string{"-e", selftest}, UseEnv: true},
+		{Name: "luajit", Args: []string{"-e", selftest}, UseEnv: true, Foreign: true},
+		{Name: "lua", Args: []string{"-e", selftest}, UseEnv: true, Foreign: true},
+		{Name: "lua5.1", Args: []string{"-e", selftest}, UseEnv: true, Foreign: true},
+		{Name: "lua5.4", Args: []string{"-e", selftest}, UseEnv: true, Foreign: true},
+		{Name: "lua5.3", Args: []string{"-e", selftest}, UseEnv: true, Foreign: true},
+		{Name: "lua5.2", Args: []string{"-e", selftest}, UseEnv: true, Foreign: true},
 		{Name: "luac", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.1", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.4", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.3", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.2", Args: []string{"-p"}, Syntax: true},
-	}
+	}...)
 }
 
 func runPanelLuaGuardProbe(st panelLuaGuardStatus, cmdPath string) panelLuaGuardStatus {
@@ -581,6 +627,7 @@ func runPanelLuaGuardProbe(st panelLuaGuardStatus, cmdPath string) panelLuaGuard
 		cmd := execCommand(probe.Name, args...)
 		if probe.UseEnv {
 			cmd.Env = append(os.Environ(), "CFM_PANEL_SELFTEST_ONLY=1", "CFM_PANEL_SELFTEST_PATH="+cmdPath)
+			cmd.Env = append(cmd.Env, probe.Env...)
 		}
 		out, err := cmd.CombinedOutput()
 		msg := strings.TrimSpace(string(out))
@@ -596,6 +643,13 @@ func runPanelLuaGuardProbe(st panelLuaGuardStatus, cmdPath string) panelLuaGuard
 			}
 			st.LoadState = "true"
 			st.LoadError = ""
+			return st
+		}
+		if mod := foreignRuntimeMissing(msg); probe.Foreign && mod != "" {
+			// No verdict, not a failure: this interpreter is not the
+			// edge's runtime.
+			st.LoadState = "unknown"
+			st.LoadError = probe.Name + " has no " + mod + " (not the edge's LuaJIT) and cannot load CFM's Lua; the edge's own LuaJIT was not found to check it"
 			return st
 		}
 		st.LoadState = "false"

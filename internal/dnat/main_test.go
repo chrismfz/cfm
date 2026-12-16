@@ -1,6 +1,7 @@
 package dnat
 
 import (
+	"cfm/internal/edgeengine"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +17,9 @@ func TestMain(m *testing.M) {
 	}
 	panelDNATModePath = filepath.Join(dir, "dnat_panel_mode")
 	panelDNATPriorityPath = filepath.Join(dir, "dnat_panel_priority")
+	// No edge LuaJIT unless a test sets one: on a box with cfm-edge
+	// installed the panel Lua probe would otherwise run the real one.
+	edgeLuaJITRuntimes = func() []edgeengine.LuaJITRuntime { return nil }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

@@ -637,3 +637,57 @@ func TestStorageSectionPrintsMDADMRAIDStatusLine(t *testing.T) {
 		t.Fatalf("expected mdadm RAID status line with warning badge, got:\n%s", out)
 	}
 }
+
+// Panel DNAT is opt-in per node: off without a saved ON intent is a choice
+// (it read CRIT on every node that never turned it on), off WITH the intent
+// is the failsafe holding it and warns, and an unread state never reads OK.
+func TestPanelDNATLabel(t *testing.T) {
+	cases := []struct {
+		state    string
+		intentOn bool
+		want     healthLabelRank
+		text     string
+	}{
+		{"on", true, okLabel, "on"},
+		{"on", false, okLabel, "on"},
+		{"off", false, okLabel, "off (not enabled on this node)"},
+		{"off", true, warnLabel, "saved intent is ON"},
+		{"unavailable", false, warnLabel, "unavailable"},
+		{"unknown", true, warnLabel, "unknown"},
+	}
+	for _, c := range cases {
+		got, text := panelDNATLabel(c.state, c.intentOn)
+		if got != c.want || !strings.Contains(text, c.text) {
+			t.Errorf("panelDNATLabel(%q, %v) = %v %q, want %v containing %q", c.state, c.intentOn, got, text, c.want, c.text)
+		}
+	}
+}
+
+// The printed line takes the saved intent into account; web DNAT keeps its
+// own label (off is still CRIT there).
+func TestPrintDNATSubchecks_PanelOffIsNotCritical(t *testing.T) {
+	old := panelDNATIntentOn
+	t.Cleanup(func() { panelDNATIntentOn = old })
+	for _, tc := range []struct {
+		intent bool
+		want   string
+	}{
+		{false, "[OK]  Panel Traffic DNAT: off (not enabled on this node)"},
+		{true, "[WARN]  Panel Traffic DNAT: off while its saved intent is ON"},
+	} {
+		panelDNATIntentOn = func() bool { return tc.intent }
+		out, err := runWithCapturedStdout(func() error {
+			printDNATSubchecks("off", "off", cliOptions{NoColor: true})
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("intent=%v: missing %q in:\n%s", tc.intent, tc.want, out)
+		}
+		if !strings.Contains(out, "[CRIT]  Web Traffic DNAT: off") {
+			t.Errorf("web DNAT off must stay CRIT:\n%s", out)
+		}
+	}
+}

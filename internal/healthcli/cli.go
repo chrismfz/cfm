@@ -3,6 +3,7 @@ package healthcli
 import (
 	"cfm/internal/clihelp"
 	"cfm/internal/clihttp"
+	"cfm/internal/dnat"
 	"cfm/internal/edgeengine"
 	"cfm/internal/healthmodel"
 	"cfm/internal/originrealip"
@@ -516,7 +517,34 @@ func printDNATSubchecks(webState, panelState string, opts cliOptions) {
 	webState = normalizeDNATState(webState)
 	panelState = normalizeDNATState(panelState)
 	fmt.Printf("  %s  Web Traffic DNAT: %s\n", badge(dnatLabel(webState), opts), webState)
-	fmt.Printf("  %s  Panel Traffic DNAT: %s\n", badge(dnatLabel(panelState), opts), panelState)
+	label, text := panelDNATLabel(panelState, panelDNATIntentOn())
+	fmt.Printf("  %s  Panel Traffic DNAT: %s\n", badge(label, opts), text)
+}
+
+// panelDNATIntentOn reports the saved panel DNAT intent; a var for tests.
+var panelDNATIntentOn = func() bool {
+	on, _ := dnat.LoadIntent(dnat.ScopeCPanel)
+	return on
+}
+
+// panelDNATLabel: panel DNAT is opt-in per node, so "off" on a node that
+// never turned it on is a choice, not a fault (it read CRIT on every such
+// node, 2026-12-16). Off while the saved intent is ON is not what the
+// operator asked for (the failsafe waiting for the edge, a failed restore,
+// a reset): that one warns. A state that
+// could not be read warns too; an unknown never reads as OK.
+func panelDNATLabel(state string, intentOn bool) (healthLabelRank, string) {
+	switch state {
+	case "on":
+		return okLabel, state
+	case "off":
+		if intentOn {
+			return warnLabel, "off while its saved intent is ON (the failsafe waiting for the edge, a failed restore, or a reset): check `cfm dnat cpanel status`"
+		}
+		return okLabel, "off (not enabled on this node)"
+	default:
+		return warnLabel, state
+	}
 }
 
 func normalizeDNATState(state string) string {

@@ -20,7 +20,28 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **`cfm dnat cpanel status`: the panel Lua load check no longer reads
+  `false` on every node.** It ran the system `lua` 5.x, which has no `bit` or
+  `ffi` and cannot load CFM's Lua at all (`module 'bit' not found`), so every
+  node showed `Panel Lua load check: false` while the panel worked. It now
+  runs cfm-edge's own LuaJIT (`/usr/lib/cfm-edge/luajit/bin/luajit`, with the
+  module paths the workers use) first. Another interpreter (a system luajit,
+  lua 5.1–5.4) that lacks a module of the edge's runtime (`bit`, `ffi`,
+  `cjson`, `resty.*`) gives no verdict: `unknown`, never `false`. The
+  selftest reports a module's first load error, so 5.1 and LuaJIT no longer
+  hide it behind "loop or previous error loading module".
+- **The edge sends one `Content-Type` on `/cfm-admin/lua-stats` and
+  `/cfm-admin/purge-ip`** (`default_type` instead of an `add_header` that
+  added a second one; found by gixy-ng).
+
+### Changed
+- **`cfm health`: `Panel Traffic DNAT: off` is no longer `[CRIT]`.** Panel
+  DNAT is turned on per node, so off on a node that never turned it on is a
+  choice: it reads `[OK] off (not enabled on this node)`. Off while the saved
+  intent is ON (the failsafe waiting for the edge, a failed restore, a reset)
+  reads `[WARN]`, and so does a state that could not be read or is unknown. Web DNAT is
+  unchanged.
 
 ## 2026.12.16
 
