@@ -43,6 +43,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   reads `[WARN]`, and so does a state that could not be read or is unknown. Web DNAT is
   unchanged.
 
+### Security
+- kernsec blocks the `tls` (kTLS) module (`KSEC-MOD-recent_cves-013`):
+  CVE-2026-145930 "Dirty Wrap" lets any local user overwrite the page cache
+  of a file it can read (`/bin/su`) and become root, on EL8 through EL10,
+  Debian and Ubuntu, whenever `tls` is loaded. CFM does not use kTLS. The
+  rule skips a host where the block would break it (a bond up or configured,
+  since bonding depends on `tls`; a NIC whose driver depends on `tls` in
+  the running or any installed kernel; open kTLS sockets; or any of these
+  that could not be read). When an idle `bonding` or offload driver holds `tls`, the
+  preview names it: run `modprobe -r <holder> tls` to close the hole before
+  the next boot.
+
 ## 2026.12.16
 
 ### Added
