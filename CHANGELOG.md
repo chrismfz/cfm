@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The edge's sslcollector no longer re-parses every certificate each hour
+  when nothing changed.** Each worker forced a full `/dumpall` once an hour
+  even when the daemon's version had not moved: on titan, 25 of 35 full
+  ingests in 6 hours, each of 3 420 certificates, for 2 versions. The version
+  hashes every pair's fingerprint, mtimes and name mapping, so a worker that
+  holds the reported version whole (its last ingest replaced the store with
+  every pair parsed, and `/stats` confirmed the version within 2 minutes) now
+  skips it. A worker whose last ingest merged (an incomplete payload, a held
+  shrink) keeps the hourly fetch, and a full fetch every 24 hours remains the
+  safety net. A new certificate still arrives within about 30 seconds,
+  through the version change.
 
 ## 2026.12.16
 

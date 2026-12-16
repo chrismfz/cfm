@@ -112,11 +112,27 @@ the hourly rescan).
 - The startup fetch and the age-forced fetch (a worker whose store is older
   than 1h, `FORCE_DUMPALL_AFTER`, retried at most every 10 minutes across
   workers) take the shared `lock:dumpall`; a version-triggered fetch does not.
+- The age-forced fetch is skipped while the worker holds, whole, the version
+  `/stats` still reports. The version hashes every pair's fingerprint, mtimes
+  and name mapping (`stats.go`), so the same version is the same store. The
+  skip needs all three of these:
+  - its last ingest was a `replace` with every pair parsed;
+  - `/stats` confirmed that version within 120s (`STATS_FRESH_SECS`);
+  - the store is under 24h old (`FORCE_DUMPALL_SAME_VERSION_AFTER`, the safety
+    net).
+
+  After a merge (an incomplete payload, a held shrink) the hourly fetch stays:
+  the same version can come complete later, and a lasting shrink is taken
+  that way. Measured before the change (titan, 2026-12-16, 12:00–18:00,
+  6 workers, 3 420 names): 35 `/dumpall` ingests, 25 of them age-forced,
+  for 2 versions.
 - A worker that has never ingested anything retries the snapshot on every poll.
 
 A new domain is live on every worker within about 30s (2s watcher debounce +
 ≤10s poll + ≤20s stagger; longer for a change inside a burst, up to the 30s
-gap). The 1h fallbacks bound the worst case.
+gap). The 1h fallbacks bound the worst case (24h for a worker that holds
+the reported version whole, which no later change can leave stale: a change
+is a new version).
 
 On a cold boot the edge usually starts before the daemon's socket is ready.
 Once the socket is bound and the index holds at least one entry, the daemon

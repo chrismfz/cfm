@@ -400,13 +400,14 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   `malloc_trim` was tried (cfm#1771) and dropped: the memory is in use, not
   free.
 - **sslcollector: no hourly full re-ingest of an unchanged version** —
-  [idea]. Each worker rebuilds its whole store about once an hour (the
-  age-forced `/dumpall`) even when the version has not changed (rigel,
-  2026-11-23: same version all day, a full replace every 10 min across six
-  workers), re-parsing every PEM and releasing a whole store each time. Skip
-  the re-parse when the worker already holds that version, keeping a sparser
-  staleness check. The release cost itself is handled by the post-ingest
-  collect (cfm#1767).
+  [done 2026-12-16, on a node with the CFM build that carries it]. A worker
+  that holds, whole, the version `/stats` still reports skips the hourly
+  forced `/dumpall`. Whole means its last ingest was a `replace` with every
+  pair parsed, and `/stats` confirmed the version within 120s. After a merge
+  the hourly fetch stays, and a 24h forced fetch remains the safety net
+  (`docs/ssl-collector.md`). Before: titan, 2026-12-16 12:00–18:00, 35
+  `/dumpall` ingests, 25 of them age-forced, for 2 versions. Read the same
+  count after the deploy.
 - **sslcollector / ingest as an nginx module** — [idea, measure first].
   The handshake path is already FFI `set_cert` on cached cdata, so a module
   would win, if at all, on memory: one cert store per master instead of one
@@ -507,7 +508,8 @@ is the decision log it cites, not a chat):
   went with OpenResty. The reason is in §9d's own items: each worker holds
   its own cert store (six workers, six stores; titan ~350 MB PSS per
   worker, glibc keeping ~3 stores each), and each one re-ingests and
-  re-parses on its own, on every reload and every age-forced refresh. One store per master in shared memory, filled once
+  re-parses on its own, on every reload (the hourly age-forced refresh of
+  an unchanged version is gone, 2026-12-16; §9d). One store per master in shared memory, filled once
   and read by every worker, removes both (operator, 2026-12-13). Measure the
   per-worker memory and the refresh churn on titan before and after.
 - **Site Cache in the edge, not in buckets and zones**

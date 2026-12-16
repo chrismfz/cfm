@@ -141,6 +141,20 @@ local LOCK_TTL = 180  -- 3m
 -- Set to 0 to disable.
 local FORCE_DUMPALL_AFTER = 3600  -- 1h
 
+-- A worker whose last ingest TOOK the whole payload (a replace, every pair
+-- parsed) of the version /stats still reports skips the hourly forced fetch:
+-- the version is a hash of every pair's fingerprint, mtimes and name mapping
+-- (internal/sslcollector/stats.go), so the same version is the same store,
+-- and re-parsing it hourly in every worker only churned memory (rigel,
+-- 2026-11-23: a full replace every 10 min across six workers, ROADMAP §9d).
+-- It still forces when the last ingest MERGED (an incomplete payload or a
+-- held shrink: the same version can later come complete, and a lasting
+-- shrink is taken that way), when /stats has not confirmed the version
+-- lately, and at the latest after FORCE_DUMPALL_SAME_VERSION_AFTER.
+local FORCE_DUMPALL_SAME_VERSION_AFTER = 86400  -- 24h safety net
+-- /stats must have answered within this for its version to count.
+local STATS_FRESH_SECS = 120
+
 -- [FIX-A] Minimum time between force-dumpall ATTEMPTS (success or fail).
 -- Prevents hammering /dumpall on every poll tick during sustained outages.
 -- The lock (LOCK_TTL) already prevents concurrent runs within a single worker,
@@ -243,6 +257,11 @@ local SOFT_START_RETRY_SECS = 5    -- short interval while cfm sock not yet heal
 -- the hourly force-refresh.
 local _worker_version     = ""   -- last version this worker successfully ingested
 local _worker_last_dumpall = 0   -- unix time of last successful ingest for this worker
+-- true when the last ingest replaced the store with every pair of a complete
+-- payload (no merge, no pair kept back): that version is held whole.
+local _worker_clean = false
+-- unix time of this worker's last /stats answer that carried a version
+local _last_stats_ok_at = 0
 
 local M = {}
 
@@ -571,6 +590,7 @@ local function ingest_dumpall(data, src)
     -- dumpall, force-refresh, and snapshot load on startup.
     if ver ~= "" then _worker_version = ver end
     _worker_last_dumpall = ngx.time()
+    _worker_clean = (mode == "replace" and failN == 0 and ver ~= "")
   end
 
   local cached_exact, cached_wild = 0, 0
@@ -828,6 +848,14 @@ local function maybe_force_dumpall()
     return  -- this worker's store is fresh enough
   end
 
+  -- The daemon still reports the version this worker took whole: the same
+  -- store, nothing to re-parse (see FORCE_DUMPALL_SAME_VERSION_AFTER).
+  if _worker_clean and _worker_version ~= "" and _worker_version == _wanted_version
+     and (ngx.time() - _last_stats_ok_at) <= STATS_FRESH_SECS
+     and age <= FORCE_DUMPALL_SAME_VERSION_AFTER then
+    return
+  end
+
   -- This worker's store is stale; check cross-worker throttle before hitting socket
   local last_attempt = dict:get("meta:last_dumpall_attempt_at") or 0
   local since_attempt = ngx.time() - last_attempt
@@ -875,6 +903,7 @@ local function poll_stats(premature)
     if type(st) == "table" then
       local newv = st.Version or st.version or ""
       if newv ~= "" then
+        _last_stats_ok_at = ngx.time()
         -- Compare against _worker_version, not the shared dict. Each worker
         -- must independently detect version changes and fetch for itself.
         -- If the fetch fails or is still pending, _worker_version won't
