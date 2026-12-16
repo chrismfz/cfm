@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.16
+
 ### Added
 - **`cfm edge body on|off|status`: cfm-edge's request-body facts on one
   node.** `on` writes `/etc/cfm-edge/cfm-body.conf` (ngx_cfm's `cfm_body on`,
