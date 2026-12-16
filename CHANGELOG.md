@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.16
+
 ### Fixed
 - **`cfm dnat cpanel status`: the panel Lua load check no longer reads
   `false` on every node.** It ran the system `lua` 5.x, which has no `bit` or
@@ -54,8 +58,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   that could not be read). When an idle `bonding` or offload driver holds `tls`, the
   preview names it: run `modprobe -r <holder> tls` to close the hole before
   the next boot.
-
-## 2026.12.16
 
 ### Added
 - The automatic form arm now reports what it did: an `arm_outcome` line in
