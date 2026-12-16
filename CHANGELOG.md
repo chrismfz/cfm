@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.16
+
 ### Added
 - The automatic form arm now reports what it did: an `arm_outcome` line in
   the challenges log and a `challenge_form_arm` history row (reason
@@ -38,8 +42,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (or a reader network's ASN could not be resolved) (`why=lift_mem`); too
   few readers never take the memory. On e-athlos.com
   about 120 contact-form POSTs reached the site in such a gap on 12-14.
-
-## 2026.12.16
 
 ### Added
 - **`cfm edge body on|off|status`: cfm-edge's request-body facts on one
