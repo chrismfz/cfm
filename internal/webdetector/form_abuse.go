@@ -101,7 +101,8 @@ const (
 	// (52 at 02:26 on 12-14, 22 h before it was armed by hand), at 20 two
 	// more registration forms, at 100 none.
 	//
-	// 50 → 10, and lift, fast or h10 instead of lift alone (2026-12-16): a
+	// 50 → 10, and lift or h10 (or a registration's fast) instead of lift
+	// alone (2026-12-16; the kinds' tells: rulesLocked): a
 	// farm that is the site's audience reads its own network as the readers
 	// (ikteorodopis.gr: AS25159 99 % of the POSTs and lift 1.4, because each
 	// registration also fetched two other pages; every POST HTTP/1.0).
@@ -1469,8 +1470,20 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 	// own readers (ikteorodopis.gr, lift 1.4), and its HTTP/1.0 or its pace
 	// tells it apart instead. With none of them (a small business's contact
 	// form, a dozen people from a dozen networks) it stays unarmed.
-	young := r.BaseDays < formBaseDaysYoung && r.OK24h >= formYoungOK && r.Clients >= formMinClients &&
-		(lifted || fast || h10) && lv.known() && r.Readers/2 < formAbsReadersDay
+	//
+	// Which tell counts depends on the kind (the review of 2026-12-16):
+	//   - reset: never young. A small shop's customers on one office /24
+	//     after a mailing read lifted, and a reset farm is rare;
+	//   - contact / newsletter: lifted or h10, never fast alone (a
+	//     one-field form filled by autofill posts in 2 s);
+	//   - register: lifted, h10, or fast over at least formMinClients
+	//     timed POSTs (one remembered GET is no pace).
+	youngTell := lifted || h10
+	if ep.kind == "register" && fast && r.Timed >= formMinClients {
+		youngTell = true
+	}
+	young := ep.kind != "reset" && r.BaseDays < formBaseDaysYoung && r.OK24h >= formYoungOK &&
+		r.Clients >= formMinClients && youngTell && lv.known() && r.Readers/2 < formAbsReadersDay
 	// mark: registrations, formMarkArm clients with formMarkOK+ successes
 	// each in 24 h (would_mark), whatever the lift, the baseline or the
 	// audience

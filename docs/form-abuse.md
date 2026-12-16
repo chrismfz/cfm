@@ -319,7 +319,7 @@ These are a starting point for the F0 read, not decided.
 |---|---|
 | **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` (at most half the site's own median delay, never above 3 s) or `seq`, and a network with lift ≥ 8 (10 until 2026-12-11) holding ≥ 50 % of the POSTs |
 | **Absolute** | ≥ N successes a day for D days on an endpoint whose page has a small reader audience, with a lifted network. This catches a drip the relative rule has learned |
-| **Young** (2026-12-14; 2026-12-16) | ≥ 10 successes in 24 h (50 until 2026-12-16), from ≥ 3 clients, with a lifted network, `fast` or `h10` (a lifted network alone until 2026-12-16), on a site with a small reader audience, for an endpoint with fewer than 7 clean baseline days: the farm that reads the page and waits before a baseline or a full yesterday exists, and the farm that is the site's audience |
+| **Young** (2026-12-14; 2026-12-16) | ≥ 10 successes in 24 h (50 until 2026-12-16), from ≥ 3 clients, with a lifted network or `h10`, or on a registration `fast` over ≥ 3 timed POSTs (a lifted network alone until 2026-12-16); never a reset form; on a site with a small reader audience, for an endpoint with fewer than 7 clean baseline days: the farm that reads the page and waits before a baseline or a full yesterday exists, and the farm that is the site's audience |
 | **Mark** (2026-12-16) | a registration endpoint with ≥ 3 clients that each have ≥ 2 successful registrations in 24 h (`would_mark` ≥ 3). No lift, baseline or audience term: a person does not register twice |
 | **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2), and the mark rule's count |
 | **Never arm** | a path that saw a JSON POST, or a non-browser UA, in the window (an app or CRM); `kind=comment` / `checkout` |
@@ -494,7 +494,7 @@ Where it differs from the plan above, or fills it in:
   whose days read partial, or one armed most of the fortnight; the
   replay below read the logged `base_days`, so it measured those too),
   ≥ 50 successes in the
-  last 24 h, ≥ 3 clients, a lifted network and the same reader bar (the
+  last 24 h (10 since 2026-12-16, with the tells below), ≥ 3 clients, a lifted network and the same reader bar (the
   readers of today and yesterday, halved: early in the UTC day, or on a
   host tracked only since today, that is under one day's reads, so a site
   of up to ~1000 GETs a day can pass; the replay measured it the same way). It is
@@ -522,9 +522,18 @@ Where it differs from the plan above, or fills it in:
   Both had several clients with two or more successes each (`would_mark`
   15 and 5), a reading no rule used. Three changes:
   - **Young rule:** the bar is 10, and its lift term is now lifted *or*
-    `fast` *or* `h10`. Without a tell, a small business's contact form (a
-    dozen people from a dozen networks, `TestFormAbuse_PeoplesFormReadsZero`)
-    stays unarmed.
+    `h10`, *or* on a registration `fast` over ≥ 3 timed POSTs
+    (`TestFormAbuse_YoungFastByKind`). The review of the same day set the
+    rest:
+    - **Reset forms are never young.** A small shop's customers on one
+      office /24 after a mailing read lifted
+      (`TestFormAbuse_FastCapThroughTheLedger`'s 8 s case).
+    - **Contact and newsletter forms are never young on `fast` alone.** A
+      one-field form filled by autofill posts in 2 s.
+    - **One remembered GET is no pace.**
+
+    Without a tell, a small business's contact form (a dozen people from a
+    dozen networks, `TestFormAbuse_PeoplesFormReadsZero`) stays unarmed.
   - **Mark rule:** for registrations.
   - **`h10` reading:** POSTs over HTTP/1.0 with a browser UA, the term at
     ≥ 50 % of the POSTs from ≥ 3 clients. It is a tell for the relative and

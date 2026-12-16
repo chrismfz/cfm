@@ -26,10 +26,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   from Russian mobile addresses with no arm, and eydamth.gr's took ~50. Three
   changes:
   - **Young rule:** 10 successes in 24 h, down from 50. A lifted network is
-    no longer required: a fast pace or HTTP/1.0 counts instead. A farm that is
-    most of a small site's traffic counts as its own audience, so its network
-    never read as lifted. A form where a dozen people write from a dozen
-    networks still stays unarmed.
+    no longer the only tell: HTTP/1.0 counts too, and on a registration a
+    fast pace over at least 3 timed POSTs. A farm that is most of a small
+    site's traffic counts as its own audience, so its network never read as
+    lifted. Password-reset forms are never young. Contact and newsletter
+    forms need a lifted network or HTTP/1.0, never a fast pace alone: a
+    one-field form filled by autofill posts in 2 s. A form where a dozen
+    people write from a dozen networks still stays unarmed.
   - **New `mark` rule:** a registration endpoint arms when 3 clients have
     registered twice or more each within 24 h, whatever the lift, the baseline
     or the audience. A person does not register twice. Joomla answers a

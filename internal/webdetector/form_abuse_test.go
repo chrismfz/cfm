@@ -1247,10 +1247,13 @@ func TestFormAbuse_FastCapThroughTheLedger(t *testing.T) {
 			if formWhyHas(ln, "seq") {
 				t.Fatalf("seq: %s", ln)
 			}
-			// the relative rule is the speed leg's; the young rule (a
-			// lifted network on a small audience, formYoungOK) arms both
-			if got := strings.Contains(ln, "rule=relative"); got != tc.fast {
-				t.Errorf("relative = %v, want %v: %s", got, tc.fast, ln)
+			// a reset form is never young: the speed leg decides alone
+			want := "would_arm=0"
+			if tc.fast {
+				want = "would_arm=1"
+			}
+			if !strings.Contains(ln, want) {
+				t.Errorf("want %s: %s", want, ln)
 			}
 		})
 	}
@@ -1536,6 +1539,59 @@ func TestFormAbuse_MarkRule(t *testing.T) {
 		got := len(arms) == 1 && arms[0].WouldArm
 		if got != want || strings.Contains(ln, "rule=mark") != want {
 			t.Errorf("%d marked: armed %v, want %v: %s", marked, got, want, ln)
+		}
+	}
+}
+
+// The young rule's tells by kind (2026-12-16 review): a newsletter filled by
+// autofill in ~2 s reads fast but never arms young without a lifted network
+// or h10; a registration needs formMinClients timed POSTs before its fast
+// counts.
+func TestFormAbuse_YoungFastByKind(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		uri   string
+		form  string
+		timed int // POSTs whose page GET came first, 1 s before
+		want  bool
+	}{
+		{"newsletter, autofill pace", "/?na=s", "b=1;ac=0;aj=0;j=0;f=ne", 12, false},
+		{"registration, fast over enough timed POSTs", "/my-account/?action=register", formRegOK, 12, true},
+		{"registration, one timed POST", "/my-account/?action=register", formRegOK, 1, false},
+	} {
+		l, _, lines := formTestLedger(t)
+		host := "small.example.gr"
+		t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+		formPost(l, "62.0.0.10", host, tc.uri, "", tc.form, 302, t0) // tracks the host
+		formSeedReaders(l, host, t0.Add(time.Minute))                // the posters are the site's own networks: nothing lifted
+		for i := 0; i < 12; i++ {
+			// networks with no other reads: the site's median stays unknown
+			// (bar 3 s), and no one of them holds half the POSTs
+			ip := fmt.Sprintf("63.%d.%d.10", i, i)
+			at := t0.Add(time.Duration(20+i*3) * time.Minute)
+			formGet(l, ip, host, "/product/1", at.Add(-time.Minute)) // two documents: not seq
+			ref := "https://" + host + "/about"                      // not the page it read last: no delay
+			if i < tc.timed {
+				formGet(l, ip, host, tc.uri, at)
+				ref = "https://" + host + tc.uri
+			} else {
+				formGet(l, ip, host, "/product/2", at)
+			}
+			formPost(l, ip, host, tc.uri, ref, tc.form, 302, at.Add(time.Second))
+		}
+		l.tick(t0.Add(70 * time.Minute))
+		if len(*lines) == 0 {
+			t.Fatalf("%s: no line", tc.name)
+		}
+		ln := (*lines)[len(*lines)-1]
+		if formWhyHas(ln, "readers_unknown") || formWhyHas(ln, "lift_net") || formWhyHas(ln, "lift_asn") || formWhyHas(ln, "seq") || formWhyHas(ln, "h10") {
+			t.Fatalf("%s: the fixture has another tell: %s", tc.name, ln)
+		}
+		if !formWhyHas(ln, "fast") || !strings.Contains(ln, fmt.Sprintf(" timed=%d ", tc.timed)) {
+			t.Fatalf("%s: the fixture does not read fast over %d timed POSTs: %s", tc.name, tc.timed, ln)
+		}
+		if got := strings.Contains(ln, "rule=young"); got != tc.want {
+			t.Errorf("%s: young = %v, want %v: %s", tc.name, got, tc.want, ln)
 		}
 	}
 }
