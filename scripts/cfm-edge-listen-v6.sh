@@ -236,8 +236,10 @@ origin_has_v6() {
 #    On udp a tenant could co-bind it with SO_REUSEADDR (proved) until
 #    cfm-edge's patches/nginx/0006 (2026-12-16), which stops the edge setting
 #    that option on its reuseport UDP sockets. A socket that got in before
-#    is ignored here (on an older edge, nginx's own SO_REUSEADDR still binds
-#    next to it); at a cold start it counts as taken (docs/ROADMAP.md §9c).
+#    is ignored here while the edge holds the port; it stays, and on an edge
+#    with 0006 it would stop the edge's next start (IPv4 too, which this
+#    script does not read); at a cold start it counts as taken
+#    (docs/ROADMAP.md §9c).
 #    Leftovers of a
 #    stopped edge (FIN_WAIT, TIME_WAIT) have no owner and read uid 0. With no root listener, a socket on the port owned
 #    by anyone but root counts as taken, in ANY state and on any address, ::1

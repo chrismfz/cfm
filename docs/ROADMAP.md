@@ -362,7 +362,11 @@ binds `::1`.
   same uid only), and each master clears it on inherited sockets, so the
   hot upgrade closes it. The candidates noted before (an nft rule by socket
   owner, a reuseport eBPF select) were not needed: the fix is at the source.
-  A tenant socket bound before the upgrade stays until an edge restart.
+  A tenant socket co-bound BEFORE the upgrade is not evicted: it keeps the
+  datagrams it gets, and it now stops the edge from starting (the old build
+  bound next to it), so find its owner first (`/proc/net/udp` / `udp6`,
+  local port `2353`, a uid other than 0). Not yet: a check of that in
+  `upgrade-restart.sh` or `edge_health`.
 - **A root daemon on [::]:9080 / 9043 is taken for the edge** — [open, low].
   `cfm-edge-listen-v6.sh` treats a root `[::]` listener as the edge's own
   (skipping the bind test); at a cold start it can only be another root
