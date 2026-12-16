@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- The automatic form arm now reports what it did: an `arm_outcome` line in
+  the challenges log and a `challenge_form_arm` history row (reason
+  `arm_outcome`) when an arm ends, and every 12 hours while it stays live.
+  It counts the form's POSTs (challenged, reached the site, accepted) and,
+  for the clients the arm challenged, how many solved with real input,
+  solved without it, or were rejected. When the POSTs cannot be counted
+  (the form-abuse shadow off, or the form no longer tracked) they are left
+  out, never reported as 0. Log only: nothing acts on it yet.
+
 ### Fixed
 - Form abuse: an endpoint whose arm lapsed re-arms on the same farm even on
   a big site whose reader count has overflowed. For 7 days after an arm, the

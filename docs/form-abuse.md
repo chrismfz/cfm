@@ -733,9 +733,7 @@ auto-written traffic rule.
   daemon armed the endpoint). Query: `detection_history
   type=challenge_form_arm node="all"`; cfm-admin **Web → Challenge arms**
   shows them with the vhost arms, and who met each one.
-- **Not built yet (below):** the arm's `arm_outcome` (challenged, solved,
-  rejected),
-  the counting of challenged attempts as a separate reading, the
+- **Not built yet (below):** the counting of challenged attempts as a separate reading, the
   `would_lift=humans` lift and the re-arm backoff (the 24 h until is the
   lift), the per-client mark and clearance revoke (a farm that solves once
   posts freely for the clearance's life), the tenant badge and the tenant
@@ -796,8 +794,35 @@ ledger of its own.
   with the edge's upstream name split out. It does not count only the
   POSTs that reach the origin, which read "cooled" once armed and would
   make the arm flap.
-- **An `arm_outcome` row:** challenged, solved with real input, rejected,
-  reached origin, successes.
+- **An `arm_outcome` row: built 2026-12-16** (`form_arm_outcome.go`,
+  LOG-ONLY). One `[challenge][form] action=arm_outcome` line and one
+  `challenge_form_arm` history row (reason `arm_outcome`) per period:
+  `period=final` when the arm ends (lapsed, taken down, disabled or removed
+  by an operator, or made permanent by one: theirs from then on) and
+  `period=interim` every 12 h while it stays live (a period stays inside
+  the ledger's 24 h ring). Its counts:
+  - from the form ledger, the endpoint's POSTs in the period's whole hours
+    (the arm's first hour counts its POSTs from before the arm too; an
+    interim counts the hours before its own and the next period starts at
+    it; a re-arm or re-enable in the hour a final ended starts at the next
+    hour, so no hour counts twice): `posts`, `challenged`, `origin` (reached
+    the site), `ok` (successes the site answered), `edge` (refused by the
+    edge). `posts_reported=0`, and none of these keys, when the ledger
+    cannot say at any tick of the period (the `FORM_ABUSE_SHADOW` off, or
+    the endpoint no longer held): never a 0, nor a short count;
+  - from the verify, raw and per client (`ipkey.Client`):
+    `solved_input`, `solved_noinput`, `rejected`, for the clients the arm's
+    rule challenged (the rule that last challenged that client on that
+    host: a client another rule challenged after it counts for that rule);
+    `clients_capped=1` when a client set hit its cap (4096: the distinct
+    counts are then floors). A verify counts only while its client's rule
+    note lives (~15 min after the challenge), and a confirm ask's outcome
+    is not counted;
+  - `partial=1`: the period began before this process saw the arm (a
+    restart), so its verify counts are short.
+
+  Nothing reads it: the lift (`would_lift=humans`) and the `ineffective`
+  flag below are decided on these rows.
 - **Lifts:**
   - when the solves are people (`would_lift=humans`);
   - flagged `ineffective` when solves keep pace with POSTs;
