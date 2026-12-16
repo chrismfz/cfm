@@ -471,32 +471,53 @@ is the decision log it cites, not a chat):
   days, 0.5 % were past 32 KB (urlencoded 56 %, multipart 29 %, JSON 9 %),
   and the Lua WAF spends ~14 ms on a cut body's first 32 KB, so its rules
   cannot read whole bodies. Still open:
-  1. `cfm_body on` beyond the canaries (virgo, titan): `cfm edge body on`
-     writes the drop-in, and an edge without the module reads "not
-     reported" (`docs/edge-body-facts.md`; the drop-in is the state, no
-     cfm.conf key). Next: a node or two more, then the fleet (cfm-edge
-     `ROADMAP.md` §4).
+  1. `cfm_body on` on the fleet: `cfm edge body on` writes the drop-in, and
+     an edge without the module reads "not reported"
+     (`docs/edge-body-facts.md`; the drop-in is the state, no cfm.conf key).
+     **On all 8 nodes since 2026-12-16 17:42** (one by one, each checked: no
+     crash, p50 13–34 µs a body; the log is 2–6 % of the access log's size).
 
-     Then default on (operator, 2026-12-16), after about a week with the
-     whole fleet on and nothing wrong. Not before, because:
-     - the fleet has not run it yet, only virgo and titan;
-     - its disk cost on the big nodes is unmeasured (titan 137 MB a day
-       before compression);
-     - a drop-in written by default stays when someone downgrades cfm-edge
-       to a build without ngx_cfm (older than 2026-12-15, still in the repo),
-       and then `-t` fails, so the next reload or restart fails.
-
-     The package deploy writes the drop-in when cfm-edge has ngx_cfm, the
-     edge runs and the node has not opted out (a marker file, as cfm-edge's
-     `no-hot-upgrade`), with `cfm edge body on`'s own `-t` and putting back.
-     cfm-edge's side: its upgrade refuses an rpm without ngx_cfm while the
-     drop-in is there. The WAF's step (4) needs the facts on every node,
-     which is what the default is for: shadow alone does not need it;
-  2. its facts compared hit for hit with Lua's `kind=markers` /
-     `kind=parts`, and a longer RSS look (reloads every few hours hid any
-     slow leak);
+     Then default on (operator, 2026-12-16): the package deploy writes the
+     drop-in when cfm-edge has ngx_cfm, the edge runs and the node has not
+     opted out (a marker file, as cfm-edge's `no-hot-upgrade`), with `cfm
+     edge body on`'s own `-t` and putting back. cfm-edge's side: its upgrade
+     refuses an rpm without ngx_cfm while the drop-in is there. Why it waits:
+     a drop-in written by default stays when someone downgrades cfm-edge to a
+     build without ngx_cfm (older than 2026-12-15, still in the repo), and
+     then `-t` fails, so the next reload or restart fails;
+  2. ~~its facts compared hit for hit with Lua's `kind=parts`, and a longer
+     RSS look~~ done 2026-12-16: 140 pairs alike (0 real mismatches), and on
+     a 13 h no-reload curve every node's worker RSS rose ~3 h and then held,
+     with or without the module;
   3. JSON and XML-RPC field parsers (urlencoded first);
-  4. only then a WAF rule reads the facts and the 32 KB cut goes.
+  4. the WAF reads the facts, in two steps (operator, 2026-12-16):
+     - **Step 1, done 2026-12-16** (logonly): cfm.lua passes the parsed facts
+       to the rules (`waf_ctx.body_facts`); rules 418 (a PHP marker in a body
+       past 32 KB) and 419 (a disguised or polyglot upload, whole) read them;
+       `body_facts_prefilter_miss` logs a body-PHP rule's hit on a body whose
+       facts hold no marker (`docs/waf.md` "Rules 418 and 419").
+     - **Step 2, plan: the body scan moves into the module, the decision
+       stays in Lua.** The cost is reading the bytes: the Lua rules spend
+       ~14 ms on a cut body's first 32 KB, the module 13–34 µs (p50) on a
+       whole one. Not the whole WAF in Rust: modes, tenant excludes
+       (`critical_only`), `php_request_fields`, panel hosts, challenge tiers,
+       the push and autoblock stay in Lua, and a rule change must keep
+       shipping with the CFM package in minutes (a CVE), not with a cfm-edge
+       build, fuzz, ASan and canary. So the body rules become data: CFM
+       writes `/etc/cfm-edge/cfm-body.rules` (per rule: id, needles or a
+       regex, where: field / file name / byte class / extension, and `~mm`
+       style conditions); the module loads it at each reload and sets a short
+       variable with the ids that matched; Lua decides on those ids as it
+       does today, without reading the body. The 32 KB cut then goes for
+       those rules. Rules move one by one (402, 415, the webshell and upload
+       detectors, the CVEs keyed on a body marker), each kept in Lua as
+       shadow until the comparison shows nothing lost. On cfm-edge's side: a
+       rules parser that never lets a bad rule decide (an unreadable rule is
+       "not reported") nor take a worker down; the `regex` crate if regexes
+       are needed (linear time, a new crate under RustSec, vendored, fuzzed);
+       fuzz and ASan as for every `cfm_body` change. The pre-filter (skip
+       the Lua body scan on clean facts) goes on only if
+       `body_facts_prefilter_miss` shows nothing it would lose.
 
   Binary and archive parts go to ClamAV, which stays the backstop.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
