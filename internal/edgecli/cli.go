@@ -8,6 +8,7 @@
 //	cfm edge panel …           = cfm dnat cpanel …          (alias: cfm edge cpanel)
 //	cfm edge realip …          = cfm realip …
 //	cfm edge ipv6 [status]     = cfm-edge-listen-v6.sh status
+//	cfm edge body [status]     = cfm-edge's request-body facts (body.go)
 //
 // and a bare `cfm edge` prints one summary of all of them, read-only. `cfm
 // dnat` and `cfm realip` stay as they are (scripts and the installers call
@@ -46,6 +47,8 @@ type deps struct {
 	ipv6    func() ([]string, error)
 	check   func(window int) ([]byte, error)
 	setIPv6 func(value string, renderArgs []string) int
+	body    func() bodyState
+	setBody func(on bool) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -64,8 +67,10 @@ func Run(args []string, backend func() firewall.Backend) int {
 		},
 		ipv6:  ipv6Status,
 		check: fetchEdgeHealth,
+		body:  readBodyState,
 	}
 	d.setIPv6 = func(value string, renderArgs []string) int { return setIPv6(d, value, renderArgs) }
+	d.setBody = func(on bool) int { return setBody(d, on) }
 	return run(args, d)
 }
 
@@ -104,6 +109,8 @@ func run(args []string, d deps) int {
 		return runIPv6(rest, d)
 	case "check":
 		return runCheck(rest, d)
+	case "body":
+		return runBody(rest, d)
 	case "help", "-h", "--help":
 		fmt.Fprint(d.out, usage)
 		return 0
@@ -124,6 +131,8 @@ const usage = `Usage:
   cfm edge realip [status|fix]     does the origin log the visitor, not 127.0.0.1 (= cfm realip …)
   cfm edge ipv6 [status]           the IPv6 listen decision of every installed engine (docs/edge-ipv6.md)
   cfm edge ipv6 on [engine] | off  lift / set the EDGE_LISTEN_V6 kill switch, then render (RELOADS a running edge)
+  cfm edge body [status]           cfm-edge's request-body facts: on, off or not reported (docs/edge-body-facts.md)
+  cfm edge body on | off           write / remove the cfm_body drop-in (RELOADS a running edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 
@@ -204,6 +213,16 @@ func printSummary(d deps) int {
 		}
 	}
 
+	// Body facts: only where cfm-edge is the engine (an unknown is "not
+	// reported", never "off").
+	if s.ActiveEdge == "cfm-edge" || s.ActiveEdge == "" {
+		line, bad := bodySummary(d.body())
+		fmt.Fprintln(w, "  Body facts:  "+line)
+		if bad {
+			rc = 1
+		}
+	}
+
 	// The origin's trust matters as soon as traffic is sent to an edge, running
 	// or not: with DNAT on and the edge down, "n/a, no edge in front" would
 	// contradict the DNAT lines above.
@@ -260,7 +279,7 @@ func printSummary(d deps) int {
 		}
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge realip | cfm edge help")
+	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge body | cfm edge realip | cfm edge help")
 	return rc
 }
 
