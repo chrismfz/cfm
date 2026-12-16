@@ -20,6 +20,33 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- The automatic form arm (form_abuse) now catches registration farms it
+  missed. On earth, ikteorodopis.gr's Joomla registration took 243 POSTs a day
+  from Russian mobile addresses with no arm, and eydamth.gr's took ~50. Three
+  changes:
+  - **Young rule:** 10 successes in 24 h, down from 50. A lifted network is
+    no longer the only tell: HTTP/1.0 counts too, and on a registration a
+    fast pace over at least 3 timed POSTs. A farm that is most of a small
+    site's traffic counts as its own audience, so its network never read as
+    lifted. Password-reset forms are never young. Contact and newsletter
+    forms need a lifted network or HTTP/1.0, never a fast pace alone: a
+    one-field form filled by autofill posts in 2 s. A form where a dozen
+    people write from a dozen networks still stays unarmed.
+  - **New `mark` rule:** a registration endpoint arms when 3 clients have
+    registered twice or more each within 24 h, whatever the lift, the baseline
+    or the audience. A person does not register twice. Joomla answers a
+    refused registration with a 303 too, which the signal counts as a
+    success, so a member form where people retry may arm (24 h, POST only).
+  - **New `h10` reading:** POSTs over HTTP/1.0 with a browser UA. No browser
+    speaks HTTP/1.0. It is a tell like `fast` and `seq`, for the relative and
+    young rules. The form_abuse line and the daily row carry `h10=` /
+    `h10_pct`.
+- form_abuse now reads a site's own contact handlers: `send.php`,
+  `sendmail.php`, `mail.php`, `contact-process.php` and similar names, in any
+  directory, including a theme's under `/wp-content/`, which was never learned
+  before.
+
 ### Fixed
 - An expired per-IP challenge (the `CHALLENGE_*` rules) is now reported as
   `challenge_expired_unsolved` once. Nothing ever removed an expired row from

@@ -123,6 +123,33 @@ known	newsletter	/?na=ajaxsub	cfm
 known	contact	/epikinonia	cfm
 known	contact	/*/epikinonia	cfm
 known	contact	/*/epikinonia/	cfm
+# A site's own contact handler (2026-12-16: dimitra-sa.gr's /send.php).
+# A theme's script under /wp-content/ is never learned (formScriptPath),
+# so only a line here reads it.
+known	contact	/send.php	cfm
+known	contact	/*/send.php	cfm
+known	contact	/sendmail.php	cfm
+known	contact	/*/sendmail.php	cfm
+known	contact	/send_mail.php	cfm
+known	contact	/*/send_mail.php	cfm
+known	contact	/send-mail.php	cfm
+known	contact	/*/send-mail.php	cfm
+known	contact	/sendemail.php	cfm
+known	contact	/*/sendemail.php	cfm
+known	contact	/send_email.php	cfm
+known	contact	/*/send_email.php	cfm
+known	contact	/mail.php	cfm
+known	contact	/*/mail.php	cfm
+known	contact	/contact-process.php	cfm
+known	contact	/*/contact-process.php	cfm
+known	contact	/contact_process.php	cfm
+known	contact	/*/contact_process.php	cfm
+known	contact	/contact-form.php	cfm
+known	contact	/*/contact-form.php	cfm
+known	contact	/contact_form.php	cfm
+known	contact	/*/contact_form.php	cfm
+known	contact	/contactform.php	cfm
+known	contact	/*/contactform.php	cfm
 case	/my-account/	action=register	register
 case	/my-account/	<empty>	register
 case	/my-account/lost-password/	<empty>	reset
@@ -154,3 +181,7 @@ case	/checkout/	<empty>	none
 case	/index.php	route=account/register	register
 case	/user/register	<empty>	register
 case	/contact.php	<empty>	contact
+case	/send.php	<empty>	contact
+case	/wp-content/themes/x/sendmail.php	<empty>	contact
+case	/el/contact-process.php	<empty>	contact
+case	/sending.php	<empty>	none
