@@ -565,8 +565,11 @@ func foreignRuntimeMissing(msg string) string {
 	return ""
 }
 
-// panelLuaSelftestScript is shared in contract with the two proxy installers.
-// It wraps require so a module's FIRST load error is the one reported: under
+// panelLuaSelftestScript drives cfm_panel.lua's selftest hook
+// (CFM_PANEL_SELFTEST_ONLY / cfm_panel_selftest, which
+// scripts/tests/check_cfm_panel_selftest_contract.sh keeps in the Lua; the
+// proxy installers that once carried a copy went with OpenResty). It wraps
+// require so a module's FIRST load error is the one reported: under
 // Lua 5.1 / LuaJIT a second require of a module that failed only says "loop
 // or previous error loading module", and cfm_panel.lua pcall-requires
 // cfm_clearance at load before the selftest requires it again.

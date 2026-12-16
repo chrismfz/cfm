@@ -122,9 +122,17 @@ func TestPanelLuaProbe_RealSystemInterpretersGiveNoVerdict(t *testing.T) {
 				}
 				return "", exec.ErrNotFound
 			}
-			// The selftest resolves modules from /var/lib/cfm/lua first,
-			// then package.path: point the latter at the repo's Lua.
+			// The selftest resolves modules from /var/lib/cfm/lua first
+			// (CI seeds it from configs/lua; a node has its own), then
+			// package.path: point the latter at the repo's Lua.
 			t.Setenv("LUA_PATH", luaDir+"/?.lua;;")
+			// Deterministic on any box: no init chunk, and C modules only
+			// from an empty dir, so cjson is missing even where the system
+			// has lua-cjson (with it, the load would go on to the bridge
+			// token and fail for a reason this test is not about).
+			t.Setenv("LUA_INIT", "")
+			t.Setenv("LUA_INIT_5_1", "")
+			t.Setenv("LUA_CPATH", t.TempDir()+"/?.so")
 			st := checkPanelLuaGuard(filepath.Join(luaDir, "cfm_panel.lua"))
 			if st.LoadState == "false" {
 				t.Fatalf("%s: LoadState=false (%q); a runtime without bit/cjson must give no verdict", interp, st.LoadError)

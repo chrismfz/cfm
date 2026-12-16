@@ -651,7 +651,7 @@ func TestPanelDNATLabel(t *testing.T) {
 		{"on", true, okLabel, "on"},
 		{"on", false, okLabel, "on"},
 		{"off", false, okLabel, "off (not enabled on this node)"},
-		{"off", true, warnLabel, "failsafe"},
+		{"off", true, warnLabel, "saved intent is ON"},
 		{"unavailable", false, warnLabel, "unavailable"},
 		{"unknown", true, warnLabel, "unknown"},
 	}
@@ -673,7 +673,7 @@ func TestPrintDNATSubchecks_PanelOffIsNotCritical(t *testing.T) {
 		want   string
 	}{
 		{false, "[OK]  Panel Traffic DNAT: off (not enabled on this node)"},
-		{true, "[WARN]  Panel Traffic DNAT: off (saved intent ON"},
+		{true, "[WARN]  Panel Traffic DNAT: off while its saved intent is ON"},
 	} {
 		panelDNATIntentOn = func() bool { return tc.intent }
 		out, err := runWithCapturedStdout(func() error {

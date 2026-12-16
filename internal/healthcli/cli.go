@@ -529,8 +529,9 @@ var panelDNATIntentOn = func() bool {
 
 // panelDNATLabel: panel DNAT is opt-in per node, so "off" on a node that
 // never turned it on is a choice, not a fault (it read CRIT on every such
-// node, 2026-12-16). Off while the saved intent is ON means the daemon's
-// failsafe holds it off until the edge answers: that one warns. A state that
+// node, 2026-12-16). Off while the saved intent is ON is not what the
+// operator asked for (the failsafe waiting for the edge, a failed restore,
+// a reset): that one warns. A state that
 // could not be read warns too; an unknown never reads as OK.
 func panelDNATLabel(state string, intentOn bool) (healthLabelRank, string) {
 	switch state {
@@ -538,7 +539,7 @@ func panelDNATLabel(state string, intentOn bool) (healthLabelRank, string) {
 		return okLabel, state
 	case "off":
 		if intentOn {
-			return warnLabel, "off (saved intent ON: the failsafe holds it off until the edge answers)"
+			return warnLabel, "off while its saved intent is ON (the failsafe waiting for the edge, a failed restore, or a reset): check `cfm dnat cpanel status`"
 		}
 		return okLabel, "off (not enabled on this node)"
 	default:

@@ -39,8 +39,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **`cfm health`: `Panel Traffic DNAT: off` is no longer `[CRIT]`.** Panel
   DNAT is turned on per node, so off on a node that never turned it on is a
   choice: it reads `[OK] off (not enabled on this node)`. Off while the saved
-  intent is ON (the failsafe holding it off until the edge answers) reads
-  `[WARN]`, and so does a state that could not be read. Web DNAT is
+  intent is ON (the failsafe waiting for the edge, a failed restore, a reset)
+  reads `[WARN]`, and so does a state that could not be read or is unknown. Web DNAT is
   unchanged.
 
 ## 2026.12.16
