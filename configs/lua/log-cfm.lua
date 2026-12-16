@@ -584,6 +584,9 @@ local FORM_PATH_WORDS = {
   "regist", "signup", "sign-up", "account", "password", "forgot", "pwreset",
   "contact", "kontakt", "epikoinonia", "epikinonia", "επικοινωνία", "λογαριασμ",
   "feedback", "profiles-add", "reset", "eggrafi", "εγγραφ",
+  -- a site's own contact handler (send.php, sendmail.php, mail.php, ...,
+  -- 2026-12-16): the endpoint table's "cfm" contact lines
+  "send", "mail.php",
 }
 local FORM_QUERY_WORDS = {
   "regist", "account", "password", "forgotten", "recover", "contact",

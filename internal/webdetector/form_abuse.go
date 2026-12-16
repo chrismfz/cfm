@@ -100,7 +100,21 @@ const (
 	// lines, 356 endpoints): at 50 only dreamworld.gr's registration farm
 	// (52 at 02:26 on 12-14, 22 h before it was armed by hand), at 20 two
 	// more registration forms, at 100 none.
-	formYoungOK  = 50
+	//
+	// 50 → 10, and lift, fast or h10 instead of lift alone (2026-12-16): a
+	// farm that is the site's audience reads its own network as the readers
+	// (ikteorodopis.gr: AS25159 99 % of the POSTs and lift 1.4, because each
+	// registration also fetched two other pages; every POST HTTP/1.0).
+	formYoungOK = 10
+	// formMarkArm: the mark rule (2026-12-16), a registration endpoint with
+	// this many clients each holding formMarkOK+ successes in 24 h, lift or
+	// not (a person does not register twice). The replay: ikteorodopis.gr
+	// (15), eydamth.gr (5), dreamworld.gr (5) and planetgym.gr's member form
+	// (3, people, or Joomla's 303 back to the form read as a success).
+	formMarkArm = 3
+	// formH10Pct: the share of HTTP/1.0 browser-UA POSTs that is the h10
+	// term (a tell like fast and seq, for the relative and young rules).
+	formH10Pct   = 50
 	formGuardPct = 10 // JSON / non-browser share that keeps an endpoint unarmed
 	formMarkOK   = 2  // successes from one client in 24 h: would_mark
 	// posts to one known endpoint from one client in a day that write a
@@ -133,6 +147,10 @@ const (
 	// so a snapshot from before it loads (a shorter array) and an older
 	// daemon reads a newer one (the extra element is dropped).
 	fcFacts
+	// fcH10: POSTs over HTTP/1.0 whose UA claims a browser. No browser speaks
+	// HTTP/1.0: a script that dresses as one (ikteorodopis.gr's registration
+	// farm, 2026-12-16). Last, for the same snapshot reason as fcFacts.
+	fcH10
 	fcN
 )
 
@@ -1088,6 +1106,8 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	}
 	if !formBrowserUA(rec.UA) {
 		c[fcNonBrowser]++
+	} else if strings.EqualFold(rec.Proto, "http/1.0") {
+		c[fcH10]++
 	}
 	switch {
 	case chal:
@@ -1198,6 +1218,7 @@ type FormAbuseReading struct {
 	AJAXPct     int    `json:"ajax_pct"`
 	JSONPct     int    `json:"json_pct"`
 	NonBrowser  int    `json:"non_browser_pct"`
+	H10Pct      int    `json:"h10_pct"` // POSTs over HTTP/1.0 with a browser UA
 	Status      string `json:"st"`
 	Readers     int    `json:"readers"`
 	TopNet      string `json:"top_net,omitempty"`
@@ -1261,6 +1282,7 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 	r.ajaxPosts, r.factsPosts = c[fcAJAX], c[fcFacts]
 	r.JSONPct = formPct(c[fcJSON], c[fcPosts])
 	r.NonBrowser = formPct(c[fcNonBrowser], c[fcPosts])
+	r.H10Pct = formPct(c[fcH10], c[fcPosts])
 	r.Status = fmt.Sprintf("2xx:%d,3xx:%d,4xx:%d,5xx:%d,other:%d,chal:%d,edge:%d", c[fcSt200], c[fcSt3xx], c[fcSt4xx], c[fcSt5xx], c[fcStOther], c[fcChal], c[fcEdge])
 
 	for _, m := range ep.clients {
@@ -1417,11 +1439,15 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 	if seq {
 		why = append(why, "seq")
 	}
+	h10 := r.Clients >= formMinClients && r.H10Pct >= formH10Pct
+	if h10 {
+		why = append(why, "h10")
+	}
 	if r.BaseDays < formBaseDaysYoung {
 		why = append(why, "base_young")
 	}
 	rel := r.Posts24h >= formFloor24h && r.Posts24h >= formRelMult*r.Base &&
-		r.Clients >= formMinClients && (fast || seq) && lifted
+		r.Clients >= formMinClients && (fast || seq || h10) && lifted
 	// yesterday's successes; a partial yesterday (a restart, a late close)
 	// counts as what it saw: a lower bound, so >= formAbsOK there is >=
 	// formAbsOK for the whole day (a partial day is still never a baseline
@@ -1438,9 +1464,17 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 	// one armed most of the fortnight: the replay read the logged
 	// base_days, so it measured those too), under a farm that reads the
 	// form page and waits (neither fast nor seq): many successes from a
-	// lifted network to a small audience's site
+	// small audience's site. Since 2026-12-16 (formYoungOK) the lift is one
+	// tell of three: a farm that is most of a small site's traffic is its
+	// own readers (ikteorodopis.gr, lift 1.4), and its HTTP/1.0 or its pace
+	// tells it apart instead. With none of them (a small business's contact
+	// form, a dozen people from a dozen networks) it stays unarmed.
 	young := r.BaseDays < formBaseDaysYoung && r.OK24h >= formYoungOK && r.Clients >= formMinClients &&
-		lifted && lv.known() && r.Readers/2 < formAbsReadersDay
+		(lifted || fast || h10) && lv.known() && r.Readers/2 < formAbsReadersDay
+	// mark: registrations, formMarkArm clients with formMarkOK+ successes
+	// each in 24 h (would_mark), whatever the lift, the baseline or the
+	// audience
+	mark := ep.kind == "register" && r.WouldMark >= formMarkArm
 	switch {
 	case rel:
 		r.Rule = "relative"
@@ -1451,6 +1485,9 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 	case young:
 		r.Rule = "young"
 		why = append(why, "ok_young")
+	case mark:
+		r.Rule = "mark"
+		why = append(why, "ok_mark")
 	}
 	guard := false
 	if ep.learned {
@@ -1465,7 +1502,7 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted bool, l
 		why = append(why, "!non_browser")
 		guard = true
 	}
-	r.WouldArm = (rel || abs || young) && !guard
+	r.WouldArm = (rel || abs || young || mark) && !guard
 	if len(why) == 0 {
 		why = append(why, "-")
 	}
@@ -1566,8 +1603,8 @@ func (l *formLedger) clientRowsLocked(ep *formEP, day int64, dayPosts int, parti
 // formThresholds is the rules' thresholds, carried in every row (operator
 // policy: withheld from scoped callers).
 func formThresholds() string {
-	return fmt.Sprintf("floor=%d,rel=%dx,clients=%d,fast_ms=%d,lift=%.0f,lift_share=%d,seq=%d,abs_ok=%d,abs_readers=%d,young_ok=%d,guard=%d,mark=%d",
-		formFloor24h, formRelMult, formMinClients, formFastBarMs, formLiftArm, formLiftSharePct, formSeqPct, formAbsOK, formAbsReadersDay, formYoungOK, formGuardPct, formMarkOK)
+	return fmt.Sprintf("floor=%d,rel=%dx,clients=%d,fast_ms=%d,lift=%.0f,lift_share=%d,seq=%d,abs_ok=%d,abs_readers=%d,young_ok=%d,guard=%d,mark=%d,mark_arm=%d,h10=%d",
+		formFloor24h, formRelMult, formMinClients, formFastBarMs, formLiftArm, formLiftSharePct, formSeqPct, formAbsOK, formAbsReadersDay, formYoungOK, formGuardPct, formMarkOK, formMarkArm, formH10Pct)
 }
 
 // netASNLocked is a reader network's ASN from a two-generation cache (a
@@ -1907,9 +1944,9 @@ func formLine(r FormAbuseReading) string {
 	if r.WouldArm {
 		verdict = "would_arm"
 	}
-	return fmt.Sprintf("[abuse-shadow] signal=form_abuse verdict=%s host=%s path=%s kind=%s posts10m=%d posts24h=%d ok24h=%d base=%d base_days=%d clients=%d nets=%d asns=%d fast_p50=%d fast_site_p50=%d timed=%d seq=%d ajax=%d json=%d non_browser=%d st=%s readers=%d lift_net=%s lift_asn=%s would_arm=%d would_mark=%d rule=%s why=%s",
+	return fmt.Sprintf("[abuse-shadow] signal=form_abuse verdict=%s host=%s path=%s kind=%s posts10m=%d posts24h=%d ok24h=%d base=%d base_days=%d clients=%d nets=%d asns=%d fast_p50=%d fast_site_p50=%d timed=%d seq=%d ajax=%d json=%d non_browser=%d h10=%d st=%s readers=%d lift_net=%s lift_asn=%s would_arm=%d would_mark=%d rule=%s why=%s",
 		verdict, sp(r.Host), sp(r.Path), r.Kind, r.Posts10m, r.Posts24h, r.OK24h, r.Base, r.BaseDays, r.Clients, r.Nets, r.ASNs,
-		r.FastP50, r.FastSiteP50, r.Timed, r.SeqPct, r.AJAXPct, r.JSONPct, r.NonBrowser, r.Status, r.Readers,
+		r.FastP50, r.FastSiteP50, r.Timed, r.SeqPct, r.AJAXPct, r.JSONPct, r.NonBrowser, r.H10Pct, r.Status, r.Readers,
 		sp(r.LiftNet), sp(r.LiftASN), b01(r.WouldArm), r.WouldMark, sp(r.Rule), sp(r.Why))
 }
 
@@ -1925,7 +1962,7 @@ func formHistoryRow(r FormAbuseReading, day int64, arm bool, now time.Time) Hist
 			"posts": r.Posts24h, "ok": r.OK24h, "base": r.Base, "base_days": r.BaseDays,
 			"clients": r.Clients, "nets": r.Nets, "asns": r.ASNs,
 			"fast_p50_ms": r.FastP50, "fast_site_p50_ms": r.FastSiteP50, "seq_pct": r.SeqPct,
-			"ajax_pct": r.AJAXPct, "json_pct": r.JSONPct, "non_browser_pct": r.NonBrowser,
+			"ajax_pct": r.AJAXPct, "json_pct": r.JSONPct, "non_browser_pct": r.NonBrowser, "h10_pct": r.H10Pct,
 			"st": r.Status, "readers": r.Readers, "would_arm": b01(arm), "rule": r.Rule,
 			"would_mark": r.WouldMark,
 			"top_net":    r.TopNet, "top_asn": r.TopASN, "lift_net": r.LiftNet, "lift_asn": r.LiftASN,

@@ -198,7 +198,10 @@ The doctrine is challenge-arming.md §5.1. For forms it means:
     every client's POST to it counts, scripted ones included. The cost: a
     theme's own handler under `/wp-content/` (`sendmail.php`,
     `contact-process.php`), a classic spam-relay target, is not seen
-    unless a known line names it. `/var/lib/cfm/form_abuse.json` marks
+    unless a known line names it. Since 2026-12-16 the known table names the
+    usual handler names (`send.php`, `sendmail.php`, `send_mail.php`,
+    `mail.php`, `contact-process.php`, `contact-form.php`, …) in any
+    directory, `/wp-content/` included (dimitra-sa.gr's `/send.php`). `/var/lib/cfm/form_abuse.json` marks
     each learned endpoint a browser created (`browser`); one without the
     mark (an older build's, from any client) or with such a path is
     dropped at load. An app or a crawler still posting to it would
@@ -316,8 +319,9 @@ These are a starting point for the F0 read, not decided.
 |---|---|
 | **Relative** | 24 h POSTs ≥ 10 and ≥ 5 × the baseline (a baseline of 0 counts as 1), from ≥ 3 clients, `fast` (at most half the site's own median delay, never above 3 s) or `seq`, and a network with lift ≥ 8 (10 until 2026-12-11) holding ≥ 50 % of the POSTs |
 | **Absolute** | ≥ N successes a day for D days on an endpoint whose page has a small reader audience, with a lifted network. This catches a drip the relative rule has learned |
-| **Young** (2026-12-14) | ≥ 50 successes in 24 h, from ≥ 3 clients and a lifted network, on a site with a small reader audience, for an endpoint with fewer than 7 clean baseline days: the farm that reads the page and waits (neither `fast` nor `seq`) before a baseline or a full yesterday exists |
-| **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2) |
+| **Young** (2026-12-14; 2026-12-16) | ≥ 10 successes in 24 h (50 until 2026-12-16), from ≥ 3 clients, with a lifted network, `fast` or `h10` (a lifted network alone until 2026-12-16), on a site with a small reader audience, for an endpoint with fewer than 7 clean baseline days: the farm that reads the page and waits before a baseline or a full yesterday exists, and the farm that is the site's audience |
+| **Mark** (2026-12-16) | a registration endpoint with ≥ 3 clients that each have ≥ 2 successful registrations in 24 h (`would_mark` ≥ 3). No lift, baseline or audience term: a person does not register twice |
+| **Per client** | ≥ 2 successful registrations from one `CountKey` in 24 h on one vhost is not a person: a `would_mark` reading (§5 F2), and the mark rule's count |
 | **Never arm** | a path that saw a JSON POST, or a non-browser UA, in the window (an app or CRM); `kind=comment` / `checkout` |
 
 ### The line
@@ -325,7 +329,7 @@ These are a starting point for the F0 read, not decided.
 `cfm.abuse_shadow.log`:
 
 ```
-[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 rule=relative|absolute|young why=<terms>
+[abuse-shadow] signal=form_abuse host=<h> path=<endpoint key> kind=register|reset|contact|newsletter posts10m= posts24h= ok24h= base=<per day> clients= nets= asns= fast_p50=<ms> fast_site_p50=<ms> seq=<pct> ajax=<pct> json=<pct> non_browser=<pct> h10=<pct> st=<200:n,302:n,4xx:n> lift_net=<cidr>:<x>:<pct> lift_asn=<asn>:<x>:<pct> would_arm=0|1 would_mark=<n> rule=relative|absolute|young|mark why=<terms>
 ```
 
 - **When it is written:** only above a floor (`posts24h ≥ 10`), so quiet
@@ -503,6 +507,37 @@ Where it differs from the plan above, or fills it in:
   100 none. Armed from the start (the operator's call: a challenged
   registration costs a person one click). `why` carries `ok_young`. Guards: a learned
   endpoint, or ≥ 10 % JSON or non-browser POSTs in 24 h.
+
+  **2026-12-16: young at 10, mark, h10.** On earth the signal let two Joomla
+  registration farms through:
+  - **ikteorodopis.gr:** 243 POSTs on 12-15, about 70 % answered with a 303,
+    99 % from AS25159 (MegaFon mobile). It was a plain HTTP/1.0 client with a
+    rotating Chrome UA and no assets. Each registration also fetched two other
+    pages, so the farm was most of the site's readers. Its lift read 1.4, and
+    its own delays became the site median (`fast_site_p50` 2 s, so the bar
+    fell to 1 s).
+  - **eydamth.gr:** ~50 a day from datacenter proxies, a driven browser
+    waiting ~50 s per form.
+
+  Both had several clients with two or more successes each (`would_mark`
+  15 and 5), a reading no rule used. Three changes:
+  - **Young rule:** the bar is 10, and its lift term is now lifted *or*
+    `fast` *or* `h10`. Without a tell, a small business's contact form (a
+    dozen people from a dozen networks, `TestFormAbuse_PeoplesFormReadsZero`)
+    stays unarmed.
+  - **Mark rule:** for registrations.
+  - **`h10` reading:** POSTs over HTTP/1.0 with a browser UA, the term at
+    ≥ 50 % of the POSTs from ≥ 3 clients. It is a tell for the relative and
+    young rules.
+
+  The replay of the fleet's lines (7 nodes, ~3–7 days; h10 not in them)
+  added six endpoints to the arms: ikteorodopis, eydamth and dreamworld
+  (mark), arampatzisd.gr (young, fast), and planetgym.gr's member form on
+  both hosts (mark). That form is people: Joomla answers a refused
+  registration with a 303 back to the form, which reads as a success, so a
+  person who retries counts twice. The edge does not send a form POST's
+  Location query (`layout=complete` is Joomla's success). That is the known
+  cost: a 24 h POST challenge on that form.
   The medians are histogram bin upper bounds, compared as such (at the
   3 s ceiling a 3 s bin is fast and a 5 s bin is not). The 3 s ceiling
   dates from 2026-12-12: uncapped, a site median of 30 s on 2026-12-11 made
@@ -624,7 +659,8 @@ whole vhost.
 ahead of P8 S2 and of F1, as the first of the two options below: an
 auto-written traffic rule.
 - **When:** an endpoint's `signal=form_abuse` line reads `would_arm=1`
-  (the relative, the absolute or, since 2026-12-14, the young rule; the
+  (the relative, the absolute or, since 2026-12-14, the young rule, and
+  since 2026-12-16 the mark rule; the
   lift bar is 8 since 2026-12-11, 10 before). A learned endpoint never arms.
 - **The rule:** one vhost, `path_any` = the endpoint key (its decoded,
   lowercased path plus its routing query keys, matched per parameter),

@@ -570,7 +570,7 @@ func TestFormAbuse_ReaderOverflowIsUnknown(t *testing.T) {
 		t.Fatalf("lines: %v", *lines)
 	}
 	ln := (*lines)[0]
-	if !strings.Contains(ln, "lift_net=71.9.9.0/24:?:") || !strings.Contains(ln, "would_arm=0") || strings.Contains(ln, "why=lift_net") {
+	if !strings.Contains(ln, "lift_net=71.9.9.0/24:?:") || formWhyHas(ln, "lift_net") {
 		t.Fatalf("an uncounted network read as lifted: %s", ln)
 	}
 }
@@ -1247,12 +1247,10 @@ func TestFormAbuse_FastCapThroughTheLedger(t *testing.T) {
 			if formWhyHas(ln, "seq") {
 				t.Fatalf("seq: %s", ln)
 			}
-			want := "would_arm=0"
-			if tc.fast {
-				want = "would_arm=1"
-			}
-			if !strings.Contains(ln, want) {
-				t.Errorf("want %s: %s", want, ln)
+			// the relative rule is the speed leg's; the young rule (a
+			// lifted network on a small audience, formYoungOK) arms both
+			if got := strings.Contains(ln, "rule=relative"); got != tc.fast {
+				t.Errorf("relative = %v, want %v: %s", got, tc.fast, ln)
 			}
 		})
 	}
@@ -1313,13 +1311,15 @@ func TestFormAbuse_ResetCountsTheRequestOnly(t *testing.T) {
 	}
 }
 
-// The young rule (2026-12-14): a new endpoint's registration farm that
-// reads the form page and waits (neither fast nor seq) arms on >=
-// formYoungOK successes in 24 h from a lifted network; below it, nothing.
+// The young rule (2026-12-14; formYoungOK 50 → 10 on 2026-12-16): a new
+// endpoint's registration farm that reads the form page and waits (neither
+// fast nor seq) arms on >= formYoungOK successes in 24 h from a lifted
+// network; below it, nothing.
 // dreamworld.gr's 12-14 farm: 6 addresses of one /24, a page read ~10 s
 // before each POST, ~350 accounts in a day.
 func TestFormAbuse_YoungRule(t *testing.T) {
-	farm := func(i int) string { return fmt.Sprintf("31.59.168.%d", 10+i%6) }
+	// one POST per address: the mark rule (formMarkArm) is out
+	farm := func(i int) string { return fmt.Sprintf("31.59.168.%d", 10+i) }
 	for _, tc := range []struct {
 		name  string
 		n     int // + the opening POST: ok24h = n+1
@@ -1335,6 +1335,7 @@ func TestFormAbuse_YoungRule(t *testing.T) {
 		// readers/2 >= formAbsReadersDay: not a small audience
 		{"a large audience", formYoungOK - 1, 9, farm, false},
 	} {
+		tc := tc
 		l, _, lines := formTestLedger(t)
 		host := "shop.example.gr"
 		t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
@@ -1351,7 +1352,10 @@ func TestFormAbuse_YoungRule(t *testing.T) {
 		}
 		arms := l.tick(t0.Add(time.Duration(30+tc.n*12) * time.Minute))
 		if len(*lines) == 0 {
-			t.Fatalf("%s: no line", tc.name)
+			if tc.want || tc.n+1 >= formFloor24h {
+				t.Fatalf("%s: no line", tc.name)
+			}
+			continue // under the line's floor (formFloor24h): nothing armed
 		}
 		ln := (*lines)[len(*lines)-1]
 		got := len(arms) == 1 && arms[0].WouldArm
@@ -1396,7 +1400,7 @@ func TestFormAbuse_YoungRuleNotOnABaseline(t *testing.T) {
 		formSeedReaders(l, host, t0.Add(time.Duration(1+k*100)*time.Minute))
 	}
 	for i := 0; i < formYoungOK; i++ {
-		ip := fmt.Sprintf("31.59.168.%d", 10+i%6)
+		ip := fmt.Sprintf("31.59.168.%d", 10+i) // one POST each: no would_mark
 		at := t0.Add(time.Duration(20+i*12) * time.Minute)
 		formGet(l, ip, host, "/", at.Add(-time.Minute))
 		formGet(l, ip, host, reg, at)
@@ -1453,6 +1457,85 @@ func TestFormAbuse_AbsoluteTakesAPartialYesterday(t *testing.T) {
 		}
 		if strings.Contains(ln, "rule=absolute") != tc.want {
 			t.Errorf("a partial yesterday with %d successes: want absolute %v: %s", tc.yesterday, tc.want, ln)
+		}
+	}
+}
+
+// h10: a farm with a browser UA over HTTP/1.0 is the site's audience
+// (ikteorodopis.gr, 2026-12-16): its network reads as the readers (no lift)
+// and its own delays are the site's median (no fast), yet a young endpoint
+// arms on its HTTP/1.0. The same POSTs over HTTP/1.1 arm nothing.
+func TestFormAbuse_YoungArmsOnH10(t *testing.T) {
+	for _, proto := range []string{"http/1.0", "http/1.1"} {
+		l, _, lines := formTestLedger(t)
+		host := "ikteo.example.gr"
+		uri := "/index.php/component/users/?task=registration.register&itemid=437"
+		t0 := time.Date(2026, 12, 15, 4, 0, 0, 0, time.UTC)
+		for i := 0; i < 30; i++ {
+			ip := fmt.Sprintf("31.173.%d.%d", 80+i%5, 10+i)
+			at := t0.Add(time.Duration(i*3) * time.Minute)
+			// the farm reads the site's pages itself: it is the audience
+			for k := 0; k < 2; k++ {
+				l.observe(LogRec{IP: ip, Host: host, Method: "get", URI: fmt.Sprintf("/index.php/contact%d", k), Proto: proto, Status: 200, UA: formUA,
+					UpstreamName: "cfm_apache", Upstream: true}, host, at.Add(time.Duration(k)*time.Second), nil)
+			}
+			l.observe(LogRec{IP: ip, Host: host, Method: "post", URI: uri, Proto: proto, Status: 303, UA: formUA,
+				UpstreamName: "cfm_apache", Upstream: true}, host, at.Add(30*time.Second), nil)
+		}
+		l.tick(t0.Add(100 * time.Minute))
+		if len(*lines) == 0 {
+			t.Fatalf("%s: no line", proto)
+		}
+		ln := (*lines)[len(*lines)-1]
+		if formWhyHas(ln, "lift_net") || formWhyHas(ln, "lift_asn") || formWhyHas(ln, "fast") {
+			t.Fatalf("%s: the fixture is not a farm that is the site's audience: %s", proto, ln)
+		}
+		h10 := proto == "http/1.0"
+		if formWhyHas(ln, "h10") != h10 || strings.Contains(ln, "rule=young") != h10 || strings.Contains(ln, "would_arm=1") != h10 {
+			t.Errorf("%s: want h10 and the young arm = %v: %s", proto, h10, ln)
+		}
+	}
+}
+
+// The mark rule: formMarkArm clients with formMarkOK successful
+// registrations each arm a registration endpoint whatever the lift and the
+// baseline; formMarkArm-1 such clients do not.
+func TestFormAbuse_MarkRule(t *testing.T) {
+	for _, marked := range []int{formMarkArm, formMarkArm - 1} {
+		l, _, lines := formTestLedger(t)
+		host := "shop.example.gr"
+		reg := "/my-account/?action=register"
+		ref := "https://shop.example.gr" + reg
+		t0 := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+		formPost(l, "62.0.0.10", host, "/my-account/", "https://shop.example.gr/my-account/", formRegOK, 302, t0)
+		for k := 0; k < 6; k++ { // a large audience: the young rule is out
+			formSeedReaders(l, host, t0.Add(time.Duration(1+k*100)*time.Minute))
+		}
+		n := 0
+		post := func(ip string) {
+			at := t0.Add(time.Duration(20+n*12) * time.Minute)
+			n++
+			formGet(l, ip, host, "/", at.Add(-time.Minute))
+			formGet(l, ip, host, reg, at)
+			formPost(l, ip, host, reg, ref, formRegOK, 302, at.Add(10*time.Second))
+		}
+		// the audience's own networks: nothing lifted, nothing fast or seq
+		for i := 0; i < marked; i++ {
+			post(fmt.Sprintf("62.%d.%d.20", i, i))
+			post(fmt.Sprintf("62.%d.%d.20", i, i))
+		}
+		for i := marked; i < 12; i++ {
+			post(fmt.Sprintf("62.%d.%d.20", i, i))
+		}
+		arms := l.tick(t0.Add(time.Duration(30+n*12) * time.Minute))
+		if len(*lines) == 0 {
+			t.Fatalf("%d marked: no line", marked)
+		}
+		ln := (*lines)[len(*lines)-1]
+		want := marked >= formMarkArm
+		got := len(arms) == 1 && arms[0].WouldArm
+		if got != want || strings.Contains(ln, "rule=mark") != want {
+			t.Errorf("%d marked: armed %v, want %v: %s", marked, got, want, ln)
 		}
 	}
 }
