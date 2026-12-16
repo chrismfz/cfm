@@ -29,9 +29,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   holds the reported version whole (its last ingest replaced the store with
   every pair parsed, and `/stats` confirmed the version within 2 minutes) now
   skips it. A worker whose last ingest merged (an incomplete payload, a held
-  shrink) or kept a pair back (one that did not parse) keeps the hourly fetch, and a full fetch every 24 hours remains the
-  safety net. A new certificate still arrives within about 30 seconds,
-  through the version change.
+  shrink) or kept a pair back (one that did not parse) keeps the hourly
+  fetch, and a full fetch every 24 hours remains the safety net. A new
+  certificate still arrives within about 30 seconds, through the version
+  change.
+
+## 2026.12.16
+
 ### Added
 - **The WAF reads cfm-edge's body facts (shadow).** cfm.lua passes the parsed
   `$cfm_body_facts` (the whole body, as PHP reads it) to the rules. Two new
@@ -46,8 +50,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   on the code-editor / installer endpoints. `[cfm] body_facts_prefilter_miss`
   logs a body-PHP rule's hit on a body whose facts hold no marker, to measure
   a later pre-filter. `docs/waf.md` "Rules 418 and 419".
-
-## 2026.12.16
 
 ### Fixed
 - **`cfm dnat cpanel status`: the panel Lua load check no longer reads
