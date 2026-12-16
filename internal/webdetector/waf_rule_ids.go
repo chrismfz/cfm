@@ -200,6 +200,13 @@ var wafRuleIDs = []WAFRule{
 	// burn-in: 5 hits, every one an attacker; 0 FP), ban held so such a save
 	// is a 403, never a 6 h ban.
 	{ID: 417, Name: "rule_php_webshell_body_deep", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "block", HoldAutoblock: true},
+	// 418 / 419: cfm-edge's body facts ($cfm_body_facts, ngx_cfm), the whole
+	// body as PHP reads it. Logonly shadow from 2026-12-16 (docs/edge-body-facts.md):
+	// 418 a PHP / webshell marker in a body with a marker past the 32 KB the
+	// Lua rules read (past=1); 419 an uploaded file that is not what it
+	// claims (a script name over other bytes, a PHP marker in an image).
+	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "logonly"},
+	{ID: 419, Name: "rule_body_facts_disguise", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "logonly"},
 	{ID: 421, Name: "rule_php_split_string_canary", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 422, Name: "rule_php_dropper_wget_curl", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 423, Name: "rule_php_dropper_markers", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},

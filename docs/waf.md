@@ -1478,6 +1478,43 @@ list, so an email over 2 KB that quotes PHP, or an attachment with PHP past
 402's head, gets a 403. The 7-day read saw no hit on a webmail host; watch for
 it, and remedy one with a rule-scoped exclude on the webmail host.
 
+### Rules 418 and 419 — cfm-edge's body facts (`rule_body_facts_past`, `rule_body_facts_disguise`)
+
+Both **`logonly`** (shadow) since 2026-12-16. They read cfm-edge's body facts
+(`$cfm_body_facts`, the `ngx_cfm` module, `docs/edge-body-facts.md`): the whole
+body, multipart and urlencoded as PHP reads them, with the parts, their names,
+extensions, declared types, the class their bytes are, `~mm` and the markers in
+each. cfm.lua reads the line once the body is read (the module finishes it at
+the body's last buffer) and parses it (`cfm_waf_detectors.parse_body_facts`).
+No line (an edge without the module, `cfm edge body off`, a body not read) is
+"not reported": both rules stand down, never read it as clean.
+
+- **418** `WAF_PHP_WEBSHELL_BODY:FACTS_PAST_<MARKER>_FILE|_FIELD`: a PHP or
+  webshell marker (`<?php`, `<?=`, `eval(`, `system(`, `move_uploaded_file`,
+  `php://`, the webshell names; not the SQL, JNDI or serialization ones) in a
+  body with a marker past the 32 KB the rules here read (`past=1`). The facts
+  say past for the body, not for one marker, so the tag names the first PHP
+  marker of the first part that has one.
+- **419** `WAF_UPLOAD_CONTENT:FACTS_DISGUISE|FACTS_POLYGLOT`: an uploaded file
+  that is not what it claims, whole (402 / 412 / 415 read within 32 KB): a
+  script extension whose bytes or declared type promise another format
+  (`shell.php` as `image/jpeg`; `~mm`), or an image / PDF / audio file with a
+  PHP marker (in a binary format the module counts `<?=` only when PHP
+  follows it).
+
+Neither runs on `is_known_legit_php_upload_endpoint`. **First reading**
+(rigel, 2026-12-16): all 10 `past=1` bodies were legitimate saves of PHP
+files (the WordPress file editor's `newcontent`, the cPanel File Manager), so
+418 measures before any promotion; a promotion needs the editors told apart.
+
+**Pre-filter measurement.** cfm.lua logs `[cfm] body_facts_prefilter_miss
+waf_rule_id=<id>` (WARN, once a minute per rule) when a body-PHP rule
+(`BODY_FACTS_PREFILTER_RULES`: 402, 404, 412, 415, 416, 417, 432, 433, 437,
+438) hits a body whose facts hold no marker at all: what skipping the Lua body
+scan on clean facts would miss. Off with `body_facts_prefilter_log = false`.
+The plan of record for moving the body scan into the module is
+`docs/ROADMAP.md` §9f.
+
 ### Fleet read of 702, 10029 and 415 (2026-11-17, 14 days, 8 nodes)
 
 | Rule | Hits | What they were | Decision |
