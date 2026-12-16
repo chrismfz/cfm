@@ -233,10 +233,12 @@ origin_has_v6() {
 #    the port nothing else can bind it: every other socket on the port is a
 #    connection it accepted, owned by the WORKER that accepted it (nobody /
 #    cfm / nginx, not root: speedhost's edge, uid 969), and does not count.
-#    On udp a tenant CAN co-bind it with SO_REUSEADDR (proved); such a socket
-#    cannot stop the edge's own later bind (nginx sets SO_REUSEADDR too), so
-#    it is ignored here; at a cold start it counts as taken. (It can take the
-#    edge's QUIC datagrams, IPv4 too: docs/ROADMAP.md §9c.) Leftovers of a
+#    On udp a tenant could co-bind it with SO_REUSEADDR (proved) until
+#    cfm-edge's patches/nginx/0006 (2026-12-16), which stops the edge setting
+#    that option on its reuseport UDP sockets. A socket that got in before
+#    is ignored here (on an older edge, nginx's own SO_REUSEADDR still binds
+#    next to it); at a cold start it counts as taken (docs/ROADMAP.md §9c).
+#    Leftovers of a
 #    stopped edge (FIN_WAIT, TIME_WAIT) have no owner and read uid 0. With no root listener, a socket on the port owned
 #    by anyone but root counts as taken, in ANY state and on any address, ::1
 #    and v4-mapped included (a tenant that bound the port and connected out
