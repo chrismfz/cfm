@@ -303,8 +303,8 @@ func TestFormAutoArm_HistoryRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("rows = %d, want 2 (auto_on, auto_off): %+v", len(rows), rows)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want 3 (auto_on, auto_off, its arm_outcome): %+v", len(rows), rows)
 	}
 	var on HistoryEvent
 	for _, r := range rows {

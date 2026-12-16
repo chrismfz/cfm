@@ -1547,9 +1547,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.Seg = solve.segReading(verifyAt) // P10 shadow, before the count below
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
 					asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
-					noteChallengeGroupReject(solve, hsSig, verifyAt)              // G0 groups, display only
+					noteChallengeGroupReject(solve, hsSig, verifyAt)                // G0 groups, display only
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
+						noteFormArmVerify(ipStr, host, formArmRejected)    // form arm outcome, log only
 					}
 					if challengeV2RejectHook != nil {
 						challengeV2RejectHook(solve)
@@ -1741,6 +1742,12 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			vhostArms.noteSolved(host, ipStr, solve.CountryISO)
 			if solve.V2Confirm == confirmClicked {
 				vhostArms.noteVerify(host, ipStr, armVerifyClick)
+			}
+			// The form arm's outcome (form_arm_outcome.go, log only).
+			if solve.HasRealInput() {
+				noteFormArmVerify(ipStr, host, formArmSolvedInput)
+			} else {
+				noteFormArmVerify(ipStr, host, formArmSolvedNoInput)
 			}
 		}
 		solve.Seg = solve.segReading(verifyAt) // P10 shadow (challenge_seg_shadow.go)

@@ -89,12 +89,20 @@ type formArmState struct {
 	// lapsed while the daemon was down, or was already lapsed when it
 	// started, was never seen live and writes none.
 	live map[string]time.Time
+	// out: each live automatic rule's outcome count for the current period
+	// (rule id → count; form_arm_outcome.go), under outMu: the verify takes
+	// it alone, the tick inside mu (never mu inside outMu)
+	outMu sync.Mutex
+	out   map[string]*formArmOut
+	// outLastTo: an endpoint's last final's hour (ident → unix hour), kept
+	// within that hour only, so its next period starts after it
+	outLastTo map[string]int64
 }
 
 var formArms = newFormArmState()
 
 func newFormArmState() *formArmState {
-	return &formArmState{mine: map[string]time.Time{}, ids: map[string]string{}, tomb: map[string]time.Time{}, logged: map[string]time.Time{}, arms: map[string]int{}, live: map[string]time.Time{}}
+	return &formArmState{mine: map[string]time.Time{}, ids: map[string]string{}, tomb: map[string]time.Time{}, logged: map[string]time.Time{}, arms: map[string]int{}, live: map[string]time.Time{}, out: map[string]*formArmOut{}, outLastTo: map[string]int64{}}
 }
 
 func formArmIdent(host, path string) string { return host + "\x00" + path }
@@ -290,6 +298,9 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 					act, host, formArmLogPath(path), id, formArmTombstone)
 			}
 		}
+		if ev, ok := fa.outcomeLocked(id, now, true, logOn); ok {
+			rows = append(rows, ev)
+		}
 	}
 
 	// The switch off, or the host now excluded: the live rules go.
@@ -306,6 +317,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 		}
 		if why == "" || !r.Enabled {
 			// a disabled one stays: it is the operator's "keep it off"
+			_, seenBefore := fa.mine[ident]
 			fa.mine[ident] = r.Match.untilAt
 			fa.ids[ident] = r.ID
 			if ev, ok := fa.noteLive(ident, r, now); ok {
@@ -313,6 +325,25 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 				if logOn {
 					logging.LogfCHALLENGES("[challenge][form] action=expired host=%s path=%s rule_id=%s until=%s",
 						host, formArmLogPath(r.Match.PathAny[0]), r.ID, r.Match.untilAt.Format(time.RFC3339))
+				}
+			}
+			switch {
+			case !r.Enabled || r.Match.Expired(now) || r.Match.untilAt.IsZero():
+				// lapsed, disabled by an operator, or made permanent by one
+				// (theirs from then on): the arm's last period
+				if ev, ok := fa.outcomeLocked(r.ID, now, true, logOn); ok {
+					rows = append(rows, ev)
+				}
+			default:
+				// live: counted from now if this process has no count
+				// (partial on its first sight of the rule only: a restart;
+				// not a re-enable), and an interim period every 12 h
+				fa.ensureOutLocked(r.ID, ident, now, !seenBefore)
+				fa.noteOutKnownLocked(r.ID)
+				if fa.outAgeLocked(r.ID, now) >= formArmOutcomeEvery {
+					if ev, ok := fa.outcomeLocked(r.ID, now, false, logOn); ok {
+						rows = append(rows, ev)
+					}
 				}
 			}
 			continue
@@ -327,6 +358,9 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 				perHost[host]--
 			}
 			rows = append(rows, formArmRow(now, "auto_off:"+why, host, r.Match.PathAny[0], r.ID, r.Match.untilAt, nil, 0))
+			if ev, ok := fa.outcomeLocked(r.ID, now, true, logOn); ok {
+				rows = append(rows, ev)
+			}
 			if logOn {
 				logging.LogfCHALLENGES("[challenge][form] action=auto_off host=%s path=%s rule_id=%s reason=%s",
 					host, formArmLogPath(r.Match.PathAny[0]), r.ID, why)
@@ -406,6 +440,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 				live++
 				perHost[host]++
 				fa.arms[ident]++
+				fa.startOutLocked(r.ID, ident, now)
 				a := a
 				rows = append(rows, formArmRow(now, act, host, path, r.ID, until, &a, fa.arms[ident]))
 			}
@@ -446,6 +481,7 @@ func (e *Engine) applyFormArms(now time.Time, arms []FormAbuseReading) {
 		live++
 		perHost[host]++
 		fa.arms[ident]++
+		fa.startOutLocked(nr.ID, ident, now)
 		a := a
 		rows = append(rows, formArmRow(now, "auto_on", host, path, nr.ID, until, &a, fa.arms[ident]))
 		if logOn {
