@@ -637,10 +637,12 @@ A reading ships shadow first, by the rules below; the module tooling
   per-body ms).
 - **gixy-ng on the edge config** — [no gate]. Run once 2026-12-14
   (gixy-ng 0.2.71): no real issue, and its parser misreads
-  `*_by_lua_block` (half the config unseen), so not a CI gate. Its two nits
-  are fixed (2026-12-16): `/cfm-admin/lua-stats` and `/purge-ip` set
-  `default_type` (one `Content-Type`, measured on cfm-edge), and
-  `/cpanelwebcall`'s `proxy_pass` has no path (cpsrvd gets the URI as sent).
+  `*_by_lua_block` (half the config unseen), so not a CI gate. Of its two
+  nits (2026-12-16): `/cfm-admin/lua-stats` and `/purge-ip` now set
+  `default_type` (one `Content-Type`, measured on cfm-edge). [decided]
+  `/cpanelwebcall` keeps the path in its `proxy_pass`: the location skips the
+  WAF, and the path makes nginx send cpsrvd the normalized URI it matched on;
+  without it a raw `/json-api/../cpanelwebcall/x` would reach cpsrvd as is.
 
 Kept a decided no: **the GREASE flag is not a signal** (`challenge.md`
 2026-07-28: a `grease=false` client was Greek residential users behind an

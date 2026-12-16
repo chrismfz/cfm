@@ -30,8 +30,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   fails for that reason, the check reads `unknown`, never `false`.
 - **The edge sends one `Content-Type` on `/cfm-admin/lua-stats` and
   `/cfm-admin/purge-ip`** (`default_type` instead of an `add_header` that
-  added a second one). `/cpanelwebcall` passes cpsrvd the request URI as the
-  client sent it, not nginx's normalized copy (found by gixy-ng).
+  added a second one; found by gixy-ng).
 
 ### Changed
 - **`cfm health`: `Panel Traffic DNAT: off` is no longer `[CRIT]`.** Panel
