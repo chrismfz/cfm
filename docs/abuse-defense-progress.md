@@ -381,6 +381,74 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-16 — the overdue reads: P9 form arms, UNIQUA, crawler files, distributed (8 nodes, read-only)
+
+The reads the §8 table dated 12-14 / 12-15, missed until now. Sources: the
+edge's `access.log*` (kept 3–6 days: from 12-10 on mars, virgo, earth,
+speedhost, 12-12 on titan and rigel, 12-13 22:00 on orion), the challenges
+JSON log and the abuse_shadow log since 12-08 / 12-09.
+
+- **P9 form arms (14 automatic arms 12-12 → 12-15, `fleet_challenges`
+  history).** Readable for 12 (orion's logs start after its arm; qualityweb
+  had none). Per arm, the POSTs to the armed path in the 24 h before and
+  after it:
+  - **After the arm every POST is intercepted.** `up=cfm_challenge_resume`
+    status 303 (the edge holds the POST and sends the client to the
+    challenge): e-athlos.com 273, epiplotexan.gr 150, b2bnodo.com 106,
+    lipogen.net 58, seretistravel.gr 50, the registration pages 9–22 each.
+    What reached the site during an arm: 5 POSTs on b2bnodo.com, 1 on
+    kubara.gr, 1 on lipogen.net (403 from the site): solves resumed, or
+    clients already cleared (a clearance skips the rule). 0 elsewhere.
+  - **How fast it arms depends on the shape.** A burst arms in hours:
+    e-athlos.com's first wave (6, 13, 14 POSTs an hour) was armed after
+    ~5 h and 34 POSTs; b2bnodo.com after ~4 h and 24; mak-xyl.gr after 1;
+    freedivegear.gr after 1. A drip arms late: epiplotexan.gr's contact
+    form took ~10 POSTs an hour for a full day and more (191 in the 24 h
+    before its arm), lipogen.net's ~2–4 an hour (56). The registration
+    pages (bamakita, xsportswear, perfumeandsoap, kubara, nikoufineparts)
+    took 6–10 POSTs over the day before the arm.
+  - **A lifted arm lets the drip back in.** e-athlos.com's first arm lifted
+    after its day; the farm went on, and the re-arm (12-15 00:08) came
+    after 199 POSTs from 145 addresses in the 24 h before it, ~17 h after
+    the drip resumed. The relative rule's baseline now holds the attack
+    days, so the second arm needs a bigger lift.
+  - Open: F2 (the arm's own outcome and ledger rows), a re-arm that
+    remembers a lifted arm on the same path, and the drip shape (a
+    sustained rate far above the endpoint's normal, not a burst).
+- **UNIQUA `would_challenge` (bar 12, JSON log 12-09 → 12-16):** 9 102
+  lines, ~3 300 client keys (summed per node). 12-10 and 12-11 carry 6 067
+  of them (a campaign); ~370–800 a day otherwise. DigitalOcean (AS14061)
+  5 212 lines, Google Cloud 680, then 24940 (Hetzner), 207043, 51167
+  (Contabo), **Meta 32934 237** (its crawler rotates UAs: titan 179) and
+  395904. `mobile_only=1` on 50 lines: Amazon 16, Tencent 20, and **Greek
+  carriers 12** (Vodafone GR 3329: 5, OTE 6799: 4, Wind 25472: 2, Forthnet
+  1, all on titan): the carrier-NAT shape the guard is for. `excluded=1`
+  on 347 (252 on titan), `allowed=1` on 3. Before any enforce: a crawler-
+  ASN guard (Meta) and a carrier-NAT guard (`mobile_only=1` on a consumer
+  carrier) are both needed; the enforce cost (~200 ms a tick at 20 000
+  addresses) was not measured from the logs.
+- **Crawler files challenged at the edge (`up=cfm_challenge`, 12-09 →
+  12-16):** robots.txt 21 283, sitemaps 5 330, ads.txt 226, llms.txt 114.
+  Not ~0, but the access log carries no reason: these include per-IP
+  challenges (WAF marks, rule marks), manual arms and lockdowns, which the
+  exemption deliberately leaves, and hosts it does not cover (bare IPs
+  84.54.49.x, `webmail.` / `cpanel.` hosts). UAs: browser strings 17 153,
+  self-declared bots 9 774, **Googlebot 26** (earth 25, qualityweb 1:
+  worth a look, under a lockdown or manual arm they are expected).
+  `crawler_files_budget` lines: 0 on every node (the 64-name budget was
+  never reached). Next: join a sample to the decision's reason before
+  calling the exemption good or leaky.
+- **`signal=distributed` (12-08 → 12-16):** ~245 hourly summary lines a
+  node and 8 (speedhost) to 1 869 (qualityweb) population lines. The top
+  populations on every node are the same few browser strings: Mac Chrome
+  `10_15_7`, **iPhone `OS 13_2_3`** (a 2019 iOS, a known fixed bot UA),
+  Linux Chrome, Windows Chrome; `self_named=1` is rare (113 on virgo, 36 on
+  earth, ≤ 34 elsewhere). For the 12-22 D3 review: it names the populations
+  the farms hide in, consistently across nodes.
+- **Actions:** none. Next: F2 and the re-arm memory for P9 (a code
+  proposal), the two UNIQUA guards before any enforce, a reason join for
+  the challenged crawler files.
+
 ### 2026-12-15 late — the 23:00 read: seg= and asn_rep's first hours, rule 530 challenging, early is not farm (8 nodes, read-only)
 
 Window: the JSON challenges log since 12-12 00:00 (node time). `seg=` and
