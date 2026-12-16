@@ -538,6 +538,23 @@ type panelLuaProbe struct {
 	Args   []string
 	Syntax bool
 	UseEnv bool
+	// Env is extra environment for this probe (an edge LuaJIT's module
+	// paths).
+	Env []string
+	// PlainLua marks a lua 5.x interpreter: not LuaJIT, so it has no `bit`
+	// or `ffi` and cannot load CFM's Lua (cfm_clearance requires bit). Its
+	// failure for that reason says nothing about the file.
+	PlainLua bool
+}
+
+// edgeLuaJITRuntimes is the edge engines' own LuaJIT CLIs (cfm-edge's is not
+// in PATH) with their module paths; a var so tests can point it elsewhere.
+var edgeLuaJITRuntimes = edgeengine.LuaJITRuntimes
+
+// plainLuaCannotLoad reports a plain lua failing only because CFM's Lua
+// needs LuaJIT's built-in modules.
+func plainLuaCannotLoad(msg string) bool {
+	return strings.Contains(msg, "module 'bit' not found") || strings.Contains(msg, "module 'ffi' not found")
 }
 
 // panelLuaSelftestScript is shared in contract with the two proxy installers.
@@ -552,20 +569,34 @@ func panelLuaSelftestScript() string {
 
 func panelLuaGuardProbes() []panelLuaProbe {
 	selftest := panelLuaSelftestScript()
-	return []panelLuaProbe{
+	// The edge's own LuaJIT first: the VM the workers run. Without it a node
+	// fell through to the system lua 5.x, which cannot load CFM's Lua, and
+	// every node read "load check: false" (2026-12-16).
+	probes := []panelLuaProbe{}
+	for _, rt := range edgeLuaJITRuntimes() {
+		var env []string
+		if rt.Path != "" {
+			env = append(env, "LUA_PATH="+rt.Path+";;")
+		}
+		if rt.CPath != "" {
+			env = append(env, "LUA_CPATH="+rt.CPath+";;")
+		}
+		probes = append(probes, panelLuaProbe{Name: rt.Bin, Args: []string{"-e", selftest}, UseEnv: true, Env: env})
+	}
+	return append(probes, []panelLuaProbe{
 		{Name: "resty", Args: []string{"-e", selftest}, UseEnv: true},
 		{Name: "luajit", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.1", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.4", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.3", Args: []string{"-e", selftest}, UseEnv: true},
-		{Name: "lua5.2", Args: []string{"-e", selftest}, UseEnv: true},
+		{Name: "lua", Args: []string{"-e", selftest}, UseEnv: true, PlainLua: true},
+		{Name: "lua5.1", Args: []string{"-e", selftest}, UseEnv: true, PlainLua: true},
+		{Name: "lua5.4", Args: []string{"-e", selftest}, UseEnv: true, PlainLua: true},
+		{Name: "lua5.3", Args: []string{"-e", selftest}, UseEnv: true, PlainLua: true},
+		{Name: "lua5.2", Args: []string{"-e", selftest}, UseEnv: true, PlainLua: true},
 		{Name: "luac", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.1", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.4", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.3", Args: []string{"-p"}, Syntax: true},
 		{Name: "luac5.2", Args: []string{"-p"}, Syntax: true},
-	}
+	}...)
 }
 
 func runPanelLuaGuardProbe(st panelLuaGuardStatus, cmdPath string) panelLuaGuardStatus {
@@ -581,6 +612,7 @@ func runPanelLuaGuardProbe(st panelLuaGuardStatus, cmdPath string) panelLuaGuard
 		cmd := execCommand(probe.Name, args...)
 		if probe.UseEnv {
 			cmd.Env = append(os.Environ(), "CFM_PANEL_SELFTEST_ONLY=1", "CFM_PANEL_SELFTEST_PATH="+cmdPath)
+			cmd.Env = append(cmd.Env, probe.Env...)
 		}
 		out, err := cmd.CombinedOutput()
 		msg := strings.TrimSpace(string(out))
@@ -596,6 +628,12 @@ func runPanelLuaGuardProbe(st panelLuaGuardStatus, cmdPath string) panelLuaGuard
 			}
 			st.LoadState = "true"
 			st.LoadError = ""
+			return st
+		}
+		if probe.PlainLua && plainLuaCannotLoad(msg) {
+			// No verdict, not a failure: this interpreter is not LuaJIT.
+			st.LoadState = "unknown"
+			st.LoadError = probe.Name + " is not LuaJIT (no bit/ffi) and cannot load CFM's Lua; no LuaJIT found to check it"
 			return st
 		}
 		st.LoadState = "false"

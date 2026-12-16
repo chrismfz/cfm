@@ -3,6 +3,7 @@ package edgeengine
 import (
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -90,6 +91,20 @@ func TestLookupIsExact(t *testing.T) {
 	for _, in := range []string{"", "nginx", "httpd", "angie", "angie2", "open", "Angie", "cfm", "CFM-EDGE", "cfm-edge.service", "openresty", " openresty ", "openresty.service"} {
 		if IsEdge(in) {
 			t.Errorf("IsEdge(%q) = true", in)
+		}
+	}
+}
+
+// The selftest runs the engine's LuaJIT by absolute path (cfm-edge's is not
+// in PATH) with its module paths, so each must be absolute and present.
+func TestLuaJITRuntimesAreAbsolute(t *testing.T) {
+	rts := LuaJITRuntimes()
+	if len(rts) == 0 {
+		t.Fatal("no engine ships a LuaJIT CLI: the panel Lua selftest falls back to a plain lua that cannot load CFM's Lua")
+	}
+	for _, rt := range rts {
+		if !strings.HasPrefix(rt.Bin, "/") || !strings.HasPrefix(rt.Path, "/") || !strings.HasPrefix(rt.CPath, "/") {
+			t.Errorf("not absolute: %+v", rt)
 		}
 	}
 }

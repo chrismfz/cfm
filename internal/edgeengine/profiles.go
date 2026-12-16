@@ -51,6 +51,23 @@ type Profile struct {
 	ConfigHookPaths []string
 	// ProcessAliases are the process names this engine's processes show.
 	ProcessAliases []string
+	// LuaJIT is the engine's own LuaJIT command line (the VM its workers
+	// run), for CFM's Lua selftests: a plain lua 5.x has no `bit` or `ffi`
+	// and cannot load CFM's Lua at all. Empty for an engine that ships none.
+	LuaJIT string
+	// LuaPath and LuaCPath are the module search paths the engine compiles
+	// into its workers (cjson, resty.*); its LuaJIT CLI does not know them,
+	// so a selftest passes them as LUA_PATH / LUA_CPATH.
+	LuaPath  string
+	LuaCPath string
+}
+
+// LuaJITRuntime is an engine's LuaJIT CLI with the module paths its workers
+// use.
+type LuaJITRuntime struct {
+	Bin   string
+	Path  string
+	CPath string
 }
 
 // Unit is the engine's systemd unit name.
@@ -81,6 +98,14 @@ var Profiles = []Profile{
 		LegacyLuaDir:    "",
 		ConfigHookPaths: []string{"/etc/cfm-edge/trusted_proxies.conf"},
 		ProcessAliases:  []string{"cfm-edge", "nginx"},
+		// The package installs the LuaJIT CLI next to its private library
+		// ("the luajit CLI for CFM's Lua selftests", cfm-edge's spec); it is
+		// not in PATH.
+		LuaJIT: "/usr/lib/cfm-edge/luajit/bin/luajit",
+		// The spec's LUA_DEFAULT_PATH / LUA_DEFAULT_CPATH (site lualib, then
+		// lualib; cjson.so in the C lualib).
+		LuaPath:  "/usr/share/cfm-edge/site/lualib/?.lua;/usr/share/cfm-edge/site/lualib/?/init.lua;/usr/share/cfm-edge/lualib/?.lua;/usr/share/cfm-edge/lualib/?/init.lua",
+		LuaCPath: "/usr/lib/cfm-edge/lualib/?.so",
 	},
 }
 
@@ -141,6 +166,18 @@ func LuaTokenCandidates() []string {
 			continue // an engine that never had a legacy Lua dir (cfm-edge)
 		}
 		out = append(out, p.LegacyLuaDir+"/cfm_token.lua")
+	}
+	return out
+}
+
+// LuaJITRuntimes is each engine's own LuaJIT CLI with its module paths, in
+// detection order (engines that ship none are left out).
+func LuaJITRuntimes() []LuaJITRuntime {
+	out := make([]LuaJITRuntime, 0, len(Profiles))
+	for _, p := range Profiles {
+		if p.LuaJIT != "" {
+			out = append(out, LuaJITRuntime{Bin: p.LuaJIT, Path: p.LuaPath, CPath: p.LuaCPath})
+		}
 	}
 	return out
 }
