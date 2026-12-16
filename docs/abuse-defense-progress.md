@@ -399,22 +399,28 @@ JSON log and the abuse_shadow log since 12-08 / 12-09.
     What reached the site during an arm: 5 POSTs on b2bnodo.com, 1 on
     kubara.gr, 1 on lipogen.net (403 from the site): solves resumed, or
     clients already cleared (a clearance skips the rule). 0 elsewhere.
-  - **How fast it arms depends on the shape.** A burst arms in hours:
-    e-athlos.com's first wave (6, 13, 14 POSTs an hour) was armed after
-    ~5 h and 34 POSTs; b2bnodo.com after ~4 h and 24; mak-xyl.gr after 1;
-    freedivegear.gr after 1. A drip arms late: epiplotexan.gr's contact
-    form took ~10 POSTs an hour for a full day and more (191 in the 24 h
-    before its arm), lipogen.net's ~2–4 an hour (56). The registration
-    pages (bamakita, xsportswear, perfumeandsoap, kubara, nikoufineparts)
-    took 6–10 POSTs over the day before the arm.
-  - **A lifted arm lets the drip back in.** e-athlos.com's first arm lifted
-    after its day; the farm went on, and the re-arm (12-15 00:08) came
-    after 199 POSTs from 145 addresses in the 24 h before it, ~17 h after
-    the drip resumed. The relative rule's baseline now holds the attack
-    days, so the second arm needs a bigger lift.
-  - Open: F2 (the arm's own outcome and ledger rows), a re-arm that
-    remembers a lifted arm on the same path, and the drip shape (a
-    sustained rate far above the endpoint's normal, not a burst).
+  - **How fast it arms: the reading was early, the arm waited for the
+    deploy.** The form_abuse lines already read `would_arm=1` for every one
+    of these endpoints at 12-12 00:03 (the oldest line kept): epiplotexan.gr
+    since 12-11 00:02 at 24 POSTs, e-athlos.com, b2bnodo.com, mak-xyl.gr,
+    freedivegear.gr and seretistravel.gr from 12-12's first line. The arms
+    all landed 12-12 19:07–21:07 local, when the automatic arm reached the
+    nodes. So the POSTs "before the arm" above (191 on epiplotexan.gr, 56 on
+    lipogen.net) are the days before the deploy, not a slow detection.
+  - **The real gap: a lapsed arm on a big site re-arms late.** e-athlos.com
+    (55 000 reader requests a day): the arm's last refresh was 12-13 ~17:00,
+    it lapsed 12-14 ~17:00 while the farm went on (`chal` stopped at 80,
+    `4xx` climbed), and the re-arm came 12-15 02:08, after ~120 POSTs
+    reached the site. All of 12-14 read `lift_net=74.82.107.0/24:?` and
+    `lift_asn=AS6079:?`: the vhost's reader table had overflowed its
+    256 networks, and a network with no counted read is then unknown (an
+    unknown never reads as "never read the site"), so the relative rule's
+    `lifted` term failed. The new day's table read it again before it
+    filled (lift_asn 12 750 at 02:08). The same network and ASN as the first
+    arm.
+  - Open: F2 (the arm's own outcome and ledger rows), and an arm that
+    remembers the lifted network or ASN of its last arm on the same
+    endpoint when today's lift is unknown.
 - **UNIQUA `would_challenge` (bar 12, JSON log 12-09 → 12-16):** 9 102
   lines, ~3 300 client keys (summed per node). 12-10 and 12-11 carry 6 067
   of them (a campaign); ~370–800 a day otherwise. DigitalOcean (AS14061)
@@ -445,9 +451,9 @@ JSON log and the abuse_shadow log since 12-08 / 12-09.
   Linux Chrome, Windows Chrome; `self_named=1` is rare (113 on virgo, 36 on
   earth, ≤ 34 elsewhere). For the 12-22 D3 review: it names the populations
   the farms hide in, consistently across nodes.
-- **Actions:** none. Next: F2 and the re-arm memory for P9 (a code
-  proposal), the two UNIQUA guards before any enforce, a reason join for
-  the challenged crawler files.
+- **Actions:** none. Next: the remembered lift for P9 (a code proposal),
+  F2, the two UNIQUA guards before any enforce, a reason join for the
+  challenged crawler files.
 
 ### 2026-12-15 late — the 23:00 read: seg= and asn_rep's first hours, rule 530 challenging, early is not farm (8 nodes, read-only)
 
