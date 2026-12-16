@@ -93,6 +93,20 @@ var Tier1Modules = []ModuleRule{
 		Description: "Siemens R3964 TTY line discipline — dead, CTF-popular surface.",
 		Affects:     "None.",
 	},
+	{
+		// CVE-2026-145930 "Dirty Wrap": an unprivileged user writes into
+		// the page cache of any file it can read (e.g. /bin/su) through a
+		// kTLS socket → root. Public exploit, works on EL8 (backported),
+		// EL9, EL10, Debian, Ubuntu. Only a user with CAP_NET_ADMIN can
+		// autoload the TLS ULP, so the hole is open exactly while `tls`
+		// is loaded — usually dragged in by an idle `bonding` (Proxmox,
+		// NetworkManager) or a NIC driver with TLS offload. Measured on
+		// the fleet 2026-12-16: 11 hosts had it loaded, none used kTLS.
+		ID: "KSEC-MOD-recent_cves-013", Group: "modules.recent_cves.tls", Tier: Tier1,
+		Name:        "tls",
+		Description: "Kernel TLS (kTLS) ULP; CVE-2026-145930 \"Dirty Wrap\" LPE (page-cache overwrite of any readable file). Nothing CFM ships uses kTLS (cfm-edge does TLS in userspace).",
+		Affects:     "Auto-skipped when blocking it would break the host (host-profile gated via NeedsKTLS): a bond interface or bond config (bonding depends on tls), a NIC whose driver depends on tls (mlx5_core, cxgb4, ...), or live kTLS sockets. Bonding / an unused offload driver holding tls must be unloaded too for the block to close the hole before the next boot.",
+	},
 
 	// --- modules.net.legacy: dead network protocols ------------------
 

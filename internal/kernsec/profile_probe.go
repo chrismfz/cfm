@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -64,6 +66,9 @@ type HostProfile struct {
 	MountedDeadFSDetail      string `json:"mounted_dead_fs_detail,omitempty"`      // which FS triggered HasMountedDeadFS — surfaced in the skip reason
 	HasFirewireHardware      bool   `json:"has_firewire_hardware"`                 // /sys/bus/firewire/devices non-empty → don't blacklist firewire-* modules
 	HasKSMBDServer           bool   `json:"has_ksmbd_server"`                      // kernel SMB server in use: /sys/class/ksmbd, ksmbd.mountd process, ksmbd-tools installed → don't blacklist ksmbd
+	NeedsKTLS                bool   `json:"needs_ktls"`                            // blocking tls would break the host: bond interface / bond config (bonding depends on tls), a NIC whose driver depends on tls, or live kTLS sockets → don't blacklist tls
+	NeedsKTLSNote            string `json:"needs_ktls_note,omitempty"`             // which signal set NeedsKTLS — surfaced as the SkipByHostProfile reason
+	TLSHolders               string `json:"tls_holders,omitempty"`                 // loaded modules holding tls (/sys/module/tls/holders), e.g. an idle bonding — surfaced as an advisory: unload them too or the hole stays open until reboot
 	HasDevTools              bool   `json:"has_dev_tools"`                         // gdb / strace / py-spy / bpftrace / bcc-tools installed → soft advisory for yama.ptrace_scope and unprivileged_bpf_disabled
 	HasNFS                   bool   `json:"has_nfs"`                               // active NFS mounts → keep NFS untouched (already excluded by policy)
 	IsEFIBoot                bool   `json:"is_efi_boot"`                           // /sys/firmware/efi present → EFI boot (informational; no boot-arg rule gates on this anymore)
@@ -129,6 +134,8 @@ func DetectHostProfile() HostProfile {
 	p.HasDKMS = hasOutOfTreeModuleEvidence(p)
 	p.HasActiveUserNamespaces, p.ActiveUserNamespacesNote = defaultUsernsProbe().detect()
 	p.HasMountedDeadFS, p.MountedDeadFSDetail = detectMountedDeadFS()
+	p.NeedsKTLS, p.NeedsKTLSNote = detectKTLSNeed()
+	p.TLSHolders = detectTLSHolders()
 	return p
 }
 
@@ -479,6 +486,136 @@ func detectKSMBDServer() bool {
 		"/usr/lib/systemd/system/ksmbd.service",
 		"/lib/systemd/system/ksmbd.service",
 	)
+}
+
+// bondConfigPatterns are the network-config files that can declare a bond
+// that comes up at boot (and so needs bonding, which depends on tls). On
+// EL the scan stays on ifcfg-* only: network-scripts also holds helper
+// scripts (network-functions defines bond_master_exists), which matched a
+// looser scan on every EL8 node on 2026-12-16.
+var bondConfigPatterns = []string{
+	"/etc/sysconfig/network-scripts/ifcfg-*",
+	"/etc/NetworkManager/system-connections/*",
+	"/etc/network/interfaces",
+	"/etc/network/interfaces.d/*",
+	"/etc/netplan/*.yaml",
+	"/etc/netplan/*.yml",
+	"/etc/systemd/network/*.netdev",
+	"/etc/systemd/network/*.network",
+}
+
+// bondConfigLine matches a line that declares or joins a bond: ifcfg
+// BONDING_OPTS / TYPE=Bond, NetworkManager type=bond / slave-type=bond /
+// port-type=bond, Debian bond-* / bond_* options, netplan bonds:, systemd
+// Kind=bond / Bond=. A comment never matches (the anchor allows only
+// whitespace before the key).
+var bondConfigLine = regexp.MustCompile(`(?im)^\s*(bonding_opts\s*=|type\s*=\s*"?bond"?\s*$|(slave|port)-type\s*=\s*bond\s*$|bond[-_][a-z]|bonds\s*:|kind\s*=\s*bond\s*$|bond\s*=)`)
+
+// detectKTLSNeed reports whether blocking the tls module would break the
+// host, and which signal said so. Three cases, cheapest first:
+//   - a bond is up or configured: bonding depends on tls, so with tls
+//     blocked bonding fails to load at boot and the bond never comes up;
+//   - a network interface's driver holds tls (/sys/module/tls/holders:
+//     mlx5_core with TLS offload, cxgb4, ...): the NIC would lose its
+//     driver. A driver in use is loaded, and a loaded module that depends
+//     on tls is listed there, so this needs no modules.dep (an unreadable
+//     one would have read as "no dependency");
+//   - kTLS sockets are open right now (/proc/net/tls_stat TlsCurr* > 0).
+//
+// An idle holder (bonding loaded with no bond, cxgb4 with no Chelsio NIC)
+// is not a need: blocking it is safe, and it is reported separately as
+// TLSHolders so the operator unloads it.
+func detectKTLSNeed() (bool, string) {
+	if anyGlobMatches("/sys/class/net/*/bonding") {
+		return true, "bond interface present (/sys/class/net/*/bonding) — bonding depends on tls"
+	}
+	for _, pattern := range bondConfigPatterns {
+		matches, _ := filepath.Glob(hostProfilePath(pattern))
+		for _, m := range matches {
+			b, err := os.ReadFile(m)
+			if err == nil && bondConfigLine.Match(b) {
+				return true, "bond configured in " + strings.TrimPrefix(m, hostProfileProbeRoot) + " — bonding depends on tls and would fail to load at boot"
+			}
+		}
+	}
+	holders := map[string]struct{}{}
+	for _, h := range strings.Fields(detectTLSHolders()) {
+		holders[h] = struct{}{}
+	}
+	for _, iface := range netDriverModules() {
+		if _, ok := holders[iface.module]; ok {
+			return true, "network interface " + iface.name + " uses driver " + iface.module + ", which depends on tls"
+		}
+	}
+	if ktlsSocketsOpen() {
+		return true, "kTLS sockets open (/proc/net/tls_stat TlsCurr* non-zero)"
+	}
+	return false, ""
+}
+
+// moduleNameFromPath turns "../../module/mlx5_core" or
+// "kernel/drivers/net/foo-bar.ko.xz" into the name lsmod shows
+// ("mlx5_core", "foo_bar").
+func moduleNameFromPath(p string) string {
+	name := filepath.Base(strings.TrimSpace(p))
+	if i := strings.Index(name, ".ko"); i >= 0 {
+		name = name[:i]
+	}
+	return strings.ReplaceAll(name, "-", "_")
+}
+
+type netDriverModule struct{ name, module string }
+
+// netDriverModules lists each network interface with the module that
+// drives it (/sys/class/net/<if>/device/driver/module). Virtual
+// interfaces have no device and are left out.
+func netDriverModules() []netDriverModule {
+	base := hostProfilePath("/sys/class/net")
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil
+	}
+	var out []netDriverModule
+	for _, e := range entries {
+		target, err := os.Readlink(filepath.Join(base, e.Name(), "device", "driver", "module"))
+		if err != nil {
+			continue
+		}
+		out = append(out, netDriverModule{name: e.Name(), module: moduleNameFromPath(target)})
+	}
+	return out
+}
+
+// ktlsSocketsOpen reports whether /proc/net/tls_stat (present while tls
+// is loaded) counts any open kTLS socket.
+func ktlsSocketsOpen() bool {
+	b, err := os.ReadFile(hostProfilePath("/proc/net/tls_stat"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && strings.HasPrefix(f[0], "TlsCurr") && f[1] != "0" {
+			return true
+		}
+	}
+	return false
+}
+
+// detectTLSHolders lists the loaded modules that hold tls
+// (/sys/module/tls/holders), space-separated and sorted. "" when tls is
+// not loaded or nothing holds it.
+func detectTLSHolders() string {
+	entries, err := os.ReadDir(hostProfilePath("/sys/module/tls/holders"))
+	if err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	return strings.Join(names, " ")
 }
 
 // detectTIPCWorkload reports whether the host has any evidence of TIPC
@@ -982,6 +1119,13 @@ func (p HostProfile) Advisories(id, _ string) []string {
 		if p.HasLivePatchingModules || p.HasKernelCare || p.HasKsplice {
 			out = append(out, "live-patching active (KernelCare / Ksplice / kpatch) — kexec_load_disabled is compatible (live-patches don't use kexec) but does not add to live-patching's protection")
 		}
+	case "KSEC-MOD-recent_cves-013":
+		// tls held by a module the profile found unused (an idle
+		// bonding, an offload driver with no NIC): the unload pass
+		// reports tls BUSY and the hole stays open until reboot.
+		if p.TLSHolders != "" {
+			out = append(out, "tls is held by "+p.TLSHolders+" (not in use here) — run `modprobe -r "+p.TLSHolders+" tls` to close CVE-2026-145930 now; otherwise the block takes effect at the next boot")
+		}
 	case "KSEC-BOOT-tier3.mempaint-001":
 		// init_on_free=1 — stacks alloc cost on subsystems that
 		// already have heavy memory traffic.
@@ -1083,6 +1227,14 @@ func (p HostProfile) SkipReason(group string) string {
 		// loaded module says it's in use.
 		if p.HasKSMBDServer {
 			return "ksmbd in use — kernel module loaded, /sys/class/ksmbd populated, or ksmbd-tools (ksmbd.mountd / /etc/ksmbd) installed"
+		}
+	case "modules.recent_cves.tls":
+		// tls (CVE-2026-145930) is blocked by default, but bonding and
+		// several NIC drivers (mlx5_core with TLS offload, cxgb4, ...)
+		// depend on it: with `install tls /bin/false` they fail to load
+		// at the next boot and the host comes up without its network.
+		if p.NeedsKTLS {
+			return p.NeedsKTLSNote
 		}
 	case "modules.net.legacy.tipc":
 		// TIPC has had LPEs and zero use on web hosting, but it's the

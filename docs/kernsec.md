@@ -315,6 +315,7 @@ All module rules are Tier 1.
 |---|---|---|
 | `modules.recent_cves` | `n_hdlc`, `vivid`, `watch_queue`, `binfmt_aout`, `nfc`, `nfcsim`, `pn533`, `pn533_usb`, `kcm`, `n_gsm`, `n_r3964` | — |
 | `modules.recent_cves.ksmbd` | `ksmbd` | `HasKSMBDServer` |
+| `modules.recent_cves.tls` | `tls` (CVE-2026-145930 "Dirty Wrap") | `NeedsKTLS` |
 | `modules.net.legacy` | `dccp`, `ax25`, `netrom`, `x25`, `rose`, `decnet`, `econet`, `ipx`, `appletalk`, `psnap`, `p8023`, `p8022`, `smc`, `smc_diag`, `slip`, `gtp`, `can`, `atm`, `irda`, `phonet`, `caif`, `caif_socket`, `hsr` | — (skip per rule if the host uses SMC) |
 | `modules.net.legacy.llc` | `llc`, `llc2` | bridge in use: `UsesBridge`, containers, KVM host, libvirt, Proxmox |
 | `modules.net.legacy.ppp` | `slhc` | L2TP or PPTP workload |
@@ -604,6 +605,7 @@ Signals:
 | `HasRDSWorkload` | `rds` loaded, `/proc/net/rds*`, or Oracle indicators (`/etc/oratab`, `lsnrctl`, `/u01/app/oracle`). |
 | `HasMountedDeadFS` | A `modules.fs.unused` filesystem in `/proc/mounts` or `/etc/fstab`. |
 | `HasKSMBDServer` | `ksmbd` loaded, `/sys/class/ksmbd` populated, `ksmbd.mountd` or `/etc/ksmbd`, or `ksmbd.service`. |
+| `NeedsKTLS` | A bond up (`/sys/class/net/*/bonding`) or configured (`ifcfg-*` BONDING_OPTS / TYPE=Bond, a NetworkManager bond or bond port, Debian `bond-*`, netplan `bonds:`, systemd `Kind=bond` / `Bond=`): bonding depends on `tls`. A network interface whose driver holds `tls` (`/sys/module/tls/holders`: `mlx5_core` with TLS offload, `cxgb4`, ...). Open kTLS sockets (`/proc/net/tls_stat` `TlsCurr*` > 0). A holder that is loaded but unused (`bonding` with no bond, `cxgb4` with no Chelsio NIC) is not a need: the rule applies and an advisory names it (`TLSHolders`), because the unload pass reports `tls` BUSY until the holder goes too (`modprobe -r <holder> tls`). |
 
 Informational only (no gate): DKMS / akmods / out-of-tree modules, ZFS and
 NVIDIA (advisory below), NFS mounts, EFI boot.
