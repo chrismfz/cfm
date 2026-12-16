@@ -1361,11 +1361,11 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 		if known && x >= formLiftArm && share {
 			lifted, r.liftedASN = true, true
 			why = append(why, "lift_asn")
-		} else if !known && share && memOK && (lv.overflow || lv.asnReads[""] > 0) && topA == ep.memASN {
+		} else if !known && share && memOK && (lv.overflow || (lv.asnReads[""] > 0 && lv.asnReads[""] < lv.total)) && topA == ep.memASN {
 			mem = true
 		}
 	}
-	if mem {
+	if mem && !lifted {
 		why = append(why, "lift_mem")
 	}
 	if !lv.known() {
