@@ -123,6 +123,9 @@ const (
 	// twice, or a few more times past a validation error)
 	formClientRowPosts = 5
 	formSiteReaderMin  = 3 // a network with this many document GETs is the site's own
+	// formLiftMemSec: how long an endpoint remembers the network and ASN
+	// whose known lift made it read would_arm (lift_mem, readLocked).
+	formLiftMemSec = 7 * 86400
 )
 
 // The per-hour counters of an endpoint.
@@ -496,9 +499,14 @@ type formEP struct {
 	armToday bool
 	armRule  string // the rule and terms of the day's first would_arm reading
 	armWhy   string
-	creator  string // the learnNet key that created it ("" after a load)
-	lastLine int64
-	lastSeen int64
+	// memNet / memASN: the top network and ASN (the ASN as digits) whose
+	// KNOWN lift last made this endpoint read would_arm, until memUntil
+	// (unix): the remembered lift (lift_mem, readLocked)
+	memNet, memASN string
+	memUntil       int64
+	creator        string // the learnNet key that created it ("" after a load)
+	lastLine       int64
+	lastSeen       int64
 }
 
 type formReaders struct {
@@ -1319,29 +1327,61 @@ func (l *formLedger) readLocked(ep *formEP, now time.Time, readerASN func(string
 		}
 	}
 	var why []string
-	lifted := false
+	lifted, mem := false, false
+	// The remembered lift (2026-12-16): a top network or ASN whose lift is
+	// UNKNOWN now (a big vhost's reader table past its cap, and the network
+	// never counted as a reader) and which is the one whose known lift made
+	// this endpoint read would_arm in the last formLiftMemSec, holding the
+	// same share of the POSTs, reads as lifted (why lift_mem). A lift known
+	// now, high or low, is never overridden: a network that reads the site
+	// today is the site's. e-athlos.com, 12-14: the arm lapsed while
+	// AS6079's farm went on, every reading lift unknown all day, ~120
+	// POSTs reached the site before the next day's table re-armed it.
+	memOK := unix < ep.memUntil
 	if topN != "" {
 		x, known := lv.net(topN, topNPosts, r.Posts24h)
 		r.TopNet = topN
 		r.LiftNet = formLiftStr(topN, x, known, topNPosts, r.Posts24h)
-		if known && x >= formLiftArm && formPct(topNPosts, r.Posts24h) >= formLiftSharePct {
+		share := formPct(topNPosts, r.Posts24h) >= formLiftSharePct
+		if known && x >= formLiftArm && share {
 			lifted, r.liftedNet = true, true
 			why = append(why, "lift_net")
+		} else if !known && share && memOK && topN == ep.memNet {
+			lifted, mem = true, true
 		}
 	}
 	if topA != "" {
 		x, known := lv.asn(topA, topAPosts, r.Posts24h)
 		r.TopASN = "AS" + topA
 		r.LiftASN = formLiftStr("AS"+topA, x, known, topAPosts, r.Posts24h)
-		if known && x >= formLiftArm && formPct(topAPosts, r.Posts24h) >= formLiftSharePct {
+		share := formPct(topAPosts, r.Posts24h) >= formLiftSharePct
+		if known && x >= formLiftArm && share {
 			lifted, r.liftedASN = true, true
 			why = append(why, "lift_asn")
+		} else if !known && share && memOK && topA == ep.memASN {
+			lifted, mem = true, true
 		}
+	}
+	if mem {
+		why = append(why, "lift_mem")
 	}
 	if !lv.known() {
 		why = append(why, "readers_unknown")
 	}
 	l.rulesLocked(ep, &r, lifted, lv, why)
+	// Only a KNOWN lift is remembered: a reading lifted by the memory alone
+	// never extends it, so it ends formLiftMemSec after the last arm a
+	// known lift carried.
+	if r.WouldArm && (r.liftedNet || r.liftedASN) {
+		ep.memNet, ep.memASN = "", ""
+		if r.liftedNet {
+			ep.memNet = topN
+		}
+		if r.liftedASN {
+			ep.memASN = topA
+		}
+		ep.memUntil = unix + formLiftMemSec
+	}
 	return r
 }
 
@@ -2030,6 +2070,11 @@ type formSnapEP struct {
 	ArmToday bool   `json:"arm_today,omitempty"`
 	ArmRule  string `json:"arm_rule,omitempty"`
 	ArmWhy   string `json:"arm_why,omitempty"`
+	// the remembered lift (formEP.memNet / memASN / memUntil); absent in a
+	// file from before 2026-12-16
+	MemNet   string `json:"mem_net,omitempty"`
+	MemASN   string `json:"mem_asn,omitempty"`
+	MemUntil int64  `json:"mem_until,omitempty"`
 	// the day counts: the day's row keeps the POSTs counted before a restart
 	// (the day itself is partial unless the start was in its first hour)
 	DCDay    int64     `json:"dc_day,omitempty"`
@@ -2087,6 +2132,7 @@ func (l *formLedger) saveTo(path string, now time.Time) error {
 		// (observePost), and loadFrom keeps only those
 		snap.Endpoints = append(snap.Endpoints, formSnapEP{Host: ep.host, Key: ep.key, Kind: ep.kind,
 			Learned: ep.learned, Browser: ep.learned, Day: ep.day, ArmToday: ep.armToday, ArmRule: ep.armRule, ArmWhy: ep.armWhy,
+			MemNet: ep.memNet, MemASN: ep.memASN, MemUntil: ep.memUntil,
 			DCDay: ep.dc.day, DCCur: ep.dc.cur, DCPrev: ep.dc.prev, LastSeen: ep.lastSeen,
 			Days: append([]formDay(nil), ep.days...), Win: ep.snapWindowsLocked(hour)})
 	}
@@ -2253,6 +2299,7 @@ func (l *formLedger) loadFrom(path string, now time.Time) (int, error) {
 		if s.ArmToday {
 			ep.armRule, ep.armWhy = formSnapWord(s.ArmRule), formSnapWord(s.ArmWhy)
 		}
+		ep.memNet, ep.memASN, ep.memUntil = formSnapMem(s.MemNet, s.MemASN, s.MemUntil, unix)
 		// the day counts only for the day being accumulated (or the one
 		// before it) and never past the day's own POSTs
 		if (s.DCDay == s.Day || s.DCDay == s.Day+1) && s.DCDay <= unix/86400 &&
@@ -2310,5 +2357,32 @@ func (ep *formEP) resetAheadLocked(unix int64) {
 	if ep.day > day {
 		ep.day, ep.armToday, ep.armRule, ep.armWhy = day, false, "", ""
 	}
+	if ep.memUntil > unix+formLiftMemSec {
+		ep.memNet, ep.memASN, ep.memUntil = "", "", 0
+	}
 	ep.lastSeen, ep.lastLine = unix, 0
+}
+
+// formSnapMem is a loaded remembered lift, or none: a live until no further
+// than formLiftMemSec ahead, a network that is a client network key
+// (formClientNet's /24 or /48) and an ASN of digits.
+func formSnapMem(network, asn string, until, unix int64) (string, string, int64) {
+	if until <= unix || until > unix+formLiftMemSec {
+		return "", "", 0
+	}
+	if network != "" {
+		pfx, err := netip.ParsePrefix(network)
+		if err != nil || pfx.Masked() != pfx || (pfx.Addr().Is4() && pfx.Bits() != 24) || (!pfx.Addr().Is4() && pfx.Bits() != 48) {
+			network = ""
+		}
+	}
+	if asn != "" {
+		if v, err := strconv.ParseUint(asn, 10, 32); err != nil || v == 0 || strconv.FormatUint(v, 10) != asn {
+			asn = ""
+		}
+	}
+	if network == "" && asn == "" {
+		return "", "", 0
+	}
+	return network, asn, until
 }

@@ -444,6 +444,20 @@ Where it differs from the plan above, or fills it in:
   unresolved ASN is never cached). A lift is unknown (`net:?:pct`), never
   large, when the readers overflowed the 256 networks or an ASN could not
   be resolved and the network or ASN reads 0.
+- **The remembered lift (`lift_mem`, 2026-12-16).** An endpoint remembers,
+  for 7 days, the top network and ASN whose KNOWN lift (`lift_net` /
+  `lift_asn`) made it read `would_arm`. While the memory lasts, that same
+  network or ASN, holding half the POSTs again with its lift UNKNOWN now,
+  counts as lifted (`why=lift_mem`). A lift known now, high or low, is
+  never overridden, and a reading lifted by the memory alone never extends
+  it, so it ends 7 days after the last arm a known lift carried. It is
+  saved with the ledger (`mem_net`, `mem_asn`, `mem_until`). Why: on a big
+  vhost the reader table overflows every day, and a farm network that
+  never reads is then unknown; e-athlos.com's arm lapsed on 12-14 while
+  AS6079's farm went on, every reading read `lift_asn=AS6079:?` all day,
+  and ~120 POSTs reached the site before the next day's fresh table
+  re-armed it. The other terms of a rule still apply (the relative rule's
+  ×5 baseline, its clients and its fast / seq / h10).
 - **The "last document GET" memory:** two 5-minute generations of one slot
   per `ipkey.Client` (100 000 a generation, 256 per /24 per generation), only
   on tracked vhosts. `fast` is the delay from that GET of the POST's Referer
