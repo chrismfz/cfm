@@ -1030,6 +1030,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Setting up a node (new server or disaster recovery: order, per-node values, what no package does) | `docs/node-setup.md` |
 | Log rotation (who rotates what) | `docs/log-rotation.md` |
 | Origin real IP (the origin sees the visitor, not the edge's 127.0.0.1; `cfm edge realip`) | `docs/origin-real-ip.md` |
+| Edge body facts (cfm-edge's `ngx_cfm` reading whole request bodies; `cfm edge body on` / `off`, shadow) | `docs/edge-body-facts.md` |
 | Edge IPv6 listen (on by default since IPv6 /64 grouping, `EDGE_LISTEN_V6 = off` the kill switch; generated listen files turned on by `render`, re-checked before every edge start) | `docs/edge-ipv6.md` (operator runbook, why and gotchas at the top) |
 | ClamAV upload scanning (scope, inline mode, signature excludes) | `docs/clamav.md` |
 | Backup check (JetBackup / Virtualmin / Proxmox → detection_history) | `docs/backup-check.md` |

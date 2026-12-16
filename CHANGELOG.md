@@ -20,6 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`cfm edge body on|off|status`: cfm-edge's request-body facts on one
+  node.** `on` writes `/etc/cfm-edge/cfm-body.conf` (ngx_cfm's `cfm_body on`,
+  one line of facts per whole request body in
+  `/var/log/cfm-edge/body_facts.log`), tests the config and reloads the
+  running edge; a failed test puts the old file back. It is refused when
+  cfm-edge is not running or has no ngx_cfm (a build older than 2026-12-15).
+  `off` removes the drop-in, also the hand-written one on the canaries.
+  `cfm edge` shows the state; an edge without the module reads "not
+  reported", never "off". The facts are shadow: nothing reads them yet
+  (`docs/edge-body-facts.md`).
+
 ### Changed
 - The automatic form arm (form_abuse) now catches registration farms it
   missed. On earth, ikteorodopis.gr's Joomla registration took 243 POSTs a day

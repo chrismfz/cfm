@@ -463,9 +463,11 @@ is the decision log it cites, not a chat):
   days, 0.5 % were past 32 KB (urlencoded 56 %, multipart 29 %, JSON 9 %),
   and the Lua WAF spends ~14 ms on a cut body's first 32 KB, so its rules
   cannot read whole bodies. Still open:
-  1. `cfm_body on` beyond the canaries (virgo, titan): CFM writes the
-     drop-in behind a key and reads an edge without it as "not reported"
-     (cfm-edge `ROADMAP.md` §4);
+  1. `cfm_body on` beyond the canaries (virgo, titan): `cfm edge body on`
+     writes the drop-in, and an edge without the module reads "not
+     reported" (`docs/edge-body-facts.md`; the drop-in is the state, no
+     cfm.conf key). Next: a node or two more, then the fleet (cfm-edge
+     `ROADMAP.md` §4);
   2. its facts compared hit for hit with Lua's `kind=markers` /
      `kind=parts`, and a longer RSS look (reloads every few hours hid any
      slow leak);

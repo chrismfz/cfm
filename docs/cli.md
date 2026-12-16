@@ -263,6 +263,8 @@ cfm edge panel [status|on|off|bypass …]   # = cfm dnat cpanel … (alias: cfm 
 cfm edge realip [status|fix]     # = cfm realip …
 cfm edge ipv6 [status]           # the IPv6 listen decision of every installed engine
 cfm edge ipv6 on [engine] | off  # lift / set the EDGE_LISTEN_V6 kill switch in /etc/cfm/cfm.conf, then render (reloads a running edge; off renders every engine; docs/edge-ipv6.md)
+cfm edge body [status]           # cfm-edge's request-body facts: on, off or not reported
+cfm edge body on | off           # write / remove /etc/cfm-edge/cfm-body.conf, test, reload a running edge (docs/edge-body-facts.md)
 cfm edge check [--json] [--window N]      # the edge_health checks (docs/edge-health.md); exit 0 only when all ok
 ```
 
@@ -271,7 +273,8 @@ cfm edge check [--json] [--window N]      # the edge_health checks (docs/edge-he
 The bare `cfm edge` prints the engine (`running`, or `enabled, NOT running`
 for an enabled one that stopped; a warning when more than one is active), web
 DNAT (priority, target ports, bypass count, last health
-probe), panel DNAT (priority), the running engine's IPv6 listen decision and
+probe), panel DNAT (priority), the running engine's IPv6 listen decision,
+the body facts (on, off, or "not reported" on a cfm-edge without ngx_cfm) and
 the origin real-IP verdict, then what needs a look:
 
 - web or panel DNAT on with no edge engine running (that traffic goes to
@@ -285,7 +288,7 @@ the origin real-IP verdict, then what needs a look:
 A state it cannot read prints `UNKNOWN (…)` (an unreadable bypass list: "bypass
 list unreadable") and exits 1, never `OFF`; the panel priority is the live
 chain's, the saved one only when the rules do not parse (and it says so). The
-routes that need no firewall (`realip`, `ipv6`, `help`) also work where the
+routes that need no firewall (`realip`, `ipv6`, `body`, `help`) also work where the
 nft backend cannot start. Flags go after the subcommand (`cfm edge panel on
 --priority -99`); one before it is refused.
 
