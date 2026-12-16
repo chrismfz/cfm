@@ -1489,12 +1489,22 @@ the body's last buffer) and parses it (`cfm_waf_detectors.parse_body_facts`).
 No line (an edge without the module, `cfm edge body off`, a body not read) is
 "not reported": both rules stand down, never read it as clean.
 
-- **418** `WAF_PHP_WEBSHELL_BODY:FACTS_PAST_<MARKER>_FILE|_FIELD`: a PHP or
-  webshell marker (`<?php`, `<?=`, `eval(`, `system(`, `move_uploaded_file`,
-  `php://`, the webshell names; not the SQL, JNDI or serialization ones) in a
-  body with a marker past the 32 KB the rules here read (`past=1`). The facts
-  say past for the body, not for one marker, so the tag names the first PHP
-  marker of the first part that has one.
+- **418** `WAF_PHP_WEBSHELL_BODY:FACTS_PAST_<MARKER>_FILE|_FIELD`: PHP in a
+  body with a marker past the 32 KB the rules here read (`past=1`). A part
+  counts when it holds PHP context, or a call next to a request superglobal
+  (narrowed 2026-12-16, tag `…_SG_…`):
+  - PHP context: `<?php`, `<?=`, the verified short tag `<?` (`php_short`), a
+    webshell's name;
+  - a call: `eval(`, `system(`, `move_uploaded_file`, `php://`, …;
+  - a superglobal: `$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`, `$_SERVER`,
+    `$_FILES`, `$GLOBALS` (`sg_*`).
+
+  A bare `eval(` in an article is neither. `php_short` and `sg_*` come with
+  cfm-edge's parser of 2026-12-16 (cfm-edge #61). On an older cfm-edge the
+  only marker of a short-tag shell is its call, so 418 does not see it there
+  (logonly: a gap in the measurement, not in the blocks). Ship that cfm-edge
+  first. The facts say past for the body, not for one marker, so the tag
+  names the first part that qualifies.
 - **419** `WAF_UPLOAD_CONTENT:FACTS_DISGUISE|FACTS_POLYGLOT`: an uploaded file
   that is not what it claims, whole (402 / 412 / 415 read within 32 KB): a
   script extension whose bytes or declared type promise another format
@@ -1508,7 +1518,7 @@ files (the WordPress file editor's `newcontent`, the cPanel File Manager), so
 418 measures before any promotion; a promotion needs the editors told apart.
 
 **Simulation (2026-12-16).** `scripts/waf_corpus/body_facts_corpus.lua`
-writes 12 attacks and 10 benign bodies of the shapes the facts are for, and
+writes 15 attacks and 11 benign bodies of the shapes the facts are for, and
 `run.lua --facts-bin` sends each whole body through cfm-edge's own parser
 (`modules/cfm_body`, `cargo build --release --example facts`) and the
 WAF, as the edge does:
@@ -1518,20 +1528,25 @@ luajit scripts/waf_corpus/body_facts_corpus.lua /tmp/bfc
 luajit scripts/waf_corpus/run.lua --facts-bin <cfm-edge>/modules/cfm_body/target/release/examples/facts --out /tmp/bf.tsv /tmp/bfc
 ```
 
-- **6 of the 12 attacks only 418 / 419 see.** The Lua rules read 32 KB and
-  miss them all: PHP in a form field past 32 KB (plain and %-encoded), in a
-  JSON body, in a text upload with a webshell name, a JPEG polyglot past 32
-  KB, and a second file after a large first one.
+- **9 of the 15 attacks only 418 / 419 see.** The Lua rules read 32 KB and
+  miss them all:
+  - PHP in a form field past 32 KB (plain and %-encoded), in a JSON body, in
+    a text upload with a webshell name;
+  - a JPEG polyglot past 32 KB, and a second file after a large first one;
+  - after 418's narrowing and cfm-edge's `php_short` / `sg_*`: a short-tag
+    shell, a shell with no function name (`$f($_POST[2])`), and a
+    `<? echo shell_exec(...)`.
 - **The other 6 the Lua rules block already** (401 on the name, 402 / 415 on
   the content). There 418 / 419 never run: a block ends the check before
   the late group. The facts saw them all: `~mm` on `shell.php` as
   `image/jpeg` and on `shell.php.jpg`, `php_echo` on the GIF short tag,
   `heif_mp4` with `php_tag` on the MP4.
-- **Benign:** 9 of 10 clean. The one hit is 418 on an article about PHP
-  whose text names `eval(` past 32 KB. It is logonly, and a promotion would
-  first narrow 418 in a text field to `<?php` or a webshell name. The
-  60 KB plugin-editor save stays clean when its PHP is within 32 KB (the
-  fleet's editor hits had markers past it).
+- **Benign:** 10 of 11 clean. The first run's one hit, 418 on an article
+  naming `eval(` past 32 KB, is gone with the narrowing. What remains is a
+  PHP tutorial that names `$_GET` and `system()` in its prose, a call next
+  to a superglobal. That is the shape to watch in the burn-in. The 60 KB
+  plugin-editor save stays clean when its PHP is within 32 KB (the fleet's
+  editor hits had markers past it).
 - **Prefilter misses:** none. Every attack's facts held a marker.
 
 **Pre-filter measurement.** cfm.lua logs `[cfm] body_facts_prefilter_miss

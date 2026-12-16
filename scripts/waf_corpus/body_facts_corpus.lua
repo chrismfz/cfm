@@ -112,6 +112,15 @@ write("b12_upload_webshell_name_past_32k.black", "/upload.php", MP,
   multipart({ { name = "f", filename = "readme.txt", ct = "text/plain",
                 data = lorem(40000) .. "\n/* b374k shell */ " .. SHELL } }))
 
+-- The short open tag past 32 KB (no `<?php`), and a shell with no function
+-- name: only cfm-edge's php_short / sg_* markers (2026-12-16) see them.
+write("b13_field_short_tag_past_32k.black", "/index.php", UE,
+  "pad=" .. lorem(40000) .. "&x=" .. urlenc("<? system($_GET['c']); ?>"))
+write("b14_field_variable_function_past_32k.black", "/index.php", UE,
+  "pad=" .. lorem(40000) .. "&x=" .. urlenc("<? $f = $_GET[1]; $f($_POST[2]); ?>"))
+write("b15_field_short_echo_past_32k.black", "/index.php", UE,
+  "pad=" .. lorem(40000) .. "&x=" .. urlenc("<? echo shell_exec($_REQUEST['q']); ?>"))
+
 -- ── benign ──────────────────────────────────────────────────────────────────
 -- A long article (urlencoded) with no code at all.
 write("w01_long_article.white", "/wp-admin/post.php", UE,
@@ -133,6 +142,11 @@ write("w06_wp_editor_save_60k.white", "/wp-admin/admin-ajax.php", UE,
 -- An article about PHP security, mentioning eval( past 32 KB.
 write("w07_article_about_php.white", "/wp-admin/post.php", UE,
   "action=editpost&content=" .. urlenc(lorem(40000) .. " Never call eval( on user input; use json_decode instead."))
+-- A PHP tutorial: names $_GET and system() in prose past 32 KB. The narrowed
+-- 418 (a call next to a superglobal) reads it as PHP: the shape to watch.
+write("w11_php_tutorial.white", "/wp-admin/post.php", UE,
+  "action=editpost&content=" .. urlenc(lorem(40000) ..
+  " Read the id from $_GET['id'] and never pass user input to system() or eval()."))
 -- A form with many short fields (a shop's checkout).
 do
   local t = {}
