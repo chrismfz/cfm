@@ -377,6 +377,7 @@ it never writes `dump.json`, which is the daemon's. On the edge, the `meta:*` ke
 | `configs/cfm-edge.conf` | `init_worker_by_lua_block` bootstrap + `ssl_certificate_by_lua_block` wiring |
 | `/var/lib/cfm/lua/cfm_token.lua` | Token mirror (`0640 root:cfm`) |
 | `/var/lib/cfm/lua/cfm_sslcollector_config.lua` | Runtime flags for the workers (`offline_cache`; `0640 root:cfm`) |
+| `/var/lib/cfm/sslcollector/` | The snapshot's directory (`0750 root:cfm`: only the daemon writes there, as root; set at every daemon start, `0770` until 2026-12-17) |
 | `/var/lib/cfm/sslcollector/dump.json` | Snapshot (`0640 root:cfm`, contains key material) |
 
 ---
