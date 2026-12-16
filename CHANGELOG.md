@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.16
+
 ### Changed
 - **The edge's sslcollector no longer re-parses every certificate each hour
   when nothing changed.** Each worker forced a full `/dumpall` once an hour
@@ -33,8 +37,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   fetch, and a full fetch every 24 hours remains the safety net. A new
   certificate still arrives within about 30 seconds, through the version
   change.
-
-## 2026.12.16
 
 ### Added
 - **The WAF reads cfm-edge's body facts (shadow).** cfm.lua passes the parsed
