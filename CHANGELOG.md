@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- Form abuse: an endpoint whose arm lapsed re-arms on the same farm even on
+  a big site whose reader count has overflowed. For 7 days after an arm, the
+  network or ASN that was then measured as the farm still counts as lifted
+  for the relative rule while the site's readers are too many to count it
+  (or a reader network's ASN could not be resolved) (`why=lift_mem`); too
+  few readers never take the memory. On e-athlos.com
+  about 120 contact-form POSTs reached the site in such a gap on 12-14.
 
 ## 2026.12.16
 
