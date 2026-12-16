@@ -202,7 +202,7 @@ var wafRuleIDs = []WAFRule{
 	{ID: 417, Name: "rule_php_webshell_body_deep", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "block", HoldAutoblock: true},
 	// 418 / 419: cfm-edge's body facts ($cfm_body_facts, ngx_cfm), the whole
 	// body as PHP reads it. Logonly shadow from 2026-12-16 (docs/edge-body-facts.md):
-	// 418 a PHP / webshell marker in a body with a marker past the 32 KB the
+	// 418 PHP context, or a call next to a superglobal (2026-12-16), in a body with a marker past the 32 KB the
 	// Lua rules read (past=1); 419 an uploaded file that is not what it
 	// claims (a script name over other bytes, a PHP marker in an image).
 	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "logonly"},

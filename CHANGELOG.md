@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **WAF rule 418 (logonly) reads PHP as PHP, not a function's name.** A part
+  counts when it holds PHP context (`<?php`, `<?=`, the short tag `<?`, a
+  webshell's name), or a call next to a request superglobal (`$_GET`,
+  `$_POST`, …). A blog post naming `eval(` past 32 KB no longer counts, and
+  a short-tag shell or one with no function name now does. It needs
+  cfm-edge's body parser of 2026-12-16 (`php_short`, `sg_*`): **update
+  cfm-edge first**, or 418 misses short-tag shells (logonly, measurement only).
 
 ## 2026.12.16
 

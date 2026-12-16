@@ -71,8 +71,24 @@ check(det.detect_body_facts_past(P(EDITOR)) == "PAST_PHP_TAG_FIELD", "418: edito
 check(det.detect_body_facts_past(P(EDITOR:gsub("past=1", "past=0"))) == nil, "418: past=0 is not past")
 check(det.detect_body_facts_past(P("enc=ue bytes=40000 n=1 closed=0 past=1 f:q:-:-:text:39990!union_select us=3")) == nil,
       "418: an SQL marker is not a PHP one")
+-- narrowed 2026-12-16: a call counts only next to a request superglobal
 check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.txt:text/plain:text:89000!system us=3"))
-      == "PAST_SYSTEM_FILE", "418: in a file")
+      == nil, "418: a bare call in a file is not enough")
+check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.txt:text/plain:text:89000!system+sg_get us=3"))
+      == "PAST_SYSTEM_SG_FILE", "418: a call next to a superglobal, in a file")
+check(det.detect_body_facts_past(P("enc=ue bytes=40050 n=2 closed=0 past=1 f:x:-:-:text:23!php_short+system+sg_get us=3"))
+      == "PAST_PHP_SHORT_FIELD", "418: the short open tag")
+check(det.detect_body_facts_past(P("enc=ue bytes=40050 n=2 closed=0 past=1 f:x:-:-:text:33!php_short+sg_get+sg_post us=3"))
+      == "PAST_PHP_SHORT_FIELD", "418: a shell with no function name")
+check(det.detect_body_facts_past(P("enc=ue bytes=40050 n=2 closed=0 past=1 f:x:-:-:text:25!eval us=3")) == nil,
+      "418: an article naming eval( is not PHP")
+check(det.detect_body_facts_past(P("enc=ue bytes=40050 n=2 closed=0 past=1 f:x:-:-:text:25!sg_get us=3")) == nil,
+      "418: a superglobal alone is not PHP")
+check(det.detect_body_facts_past(P("enc=ue bytes=40050 n=2 closed=0 past=1 f:x:-:-:text:25!ws_b374k us=3"))
+      == "PAST_WS_B374K_FIELD", "418: a webshell's name")
+-- php_short is not a polyglot marker (a chance `<? $` in compressed bytes)
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.jpg:image/jpeg:jpeg:2900!php_short us=3"))
+      == nil, "419: php_short alone in an image is not a POLYGLOT")
 check(det.detect_body_facts_past(nil) == nil, "418: not reported")
 
 check(det.detect_body_facts_disguise(P(SHELL_JPG)) == "DISGUISE", "419: shell.php as image/jpeg is a DISGUISE")

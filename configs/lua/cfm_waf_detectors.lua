@@ -11074,18 +11074,51 @@ local function bf_first_php_marker(p)
   return nil
 end
 
--- Rule 418: a PHP / webshell marker in a body the module saw past the 32 KB
--- the rules here read (`past=1`). The facts say past=1 for the body, not for
--- one marker, so the tag names the first PHP marker of the first part that
--- has one. Tag PAST_<MARKER>_FILE / _FIELD.
+-- Rule 418's two kinds of marker (2026-12-16, cfm-edge's php_short and
+-- sg_* markers). PHP context: the source itself is there (an opening tag, the
+-- verified short tag, a webshell's name). A call: a function a shell runs,
+-- which an article about PHP names too, so it counts only next to a request
+-- superglobal (`system($_GET[c])`, `$f($_POST[2])` has the superglobal and
+-- php_short). A bare `eval(` in a blog post is neither.
+local BF_PHP_CONTEXT = {
+  "php_tag", "php_tag_pct", "php_tag_json", "php_tag_json2",
+  "php_echo", "php_echo_pct", "php_short",
+  "ws_b374k", "ws_c99", "ws_r57", "ws_indoxploit", "ws_0byt3m1n1", "ws_weevely",
+}
+local BF_PHP_CALLS = {
+  "eval", "assert", "create_func", "shell_exec", "passthru", "system",
+  "proc_open", "fput_contents", "move_upload", "gzinflate", "str_rot13",
+  "php_wrapper", "phar", "expect",
+}
+local BF_SUPERGLOBALS = {
+  "sg_get", "sg_post", "sg_request", "sg_cookie", "sg_server", "sg_files", "sg_globals",
+}
+local function bf_first(p, list)
+  for i = 1, #list do
+    if p.hits[list[i]] then return list[i] end
+  end
+  return nil
+end
+
+-- Rule 418: PHP in a body the module saw past the 32 KB the rules here read
+-- (`past=1`): a part with a PHP-context marker, or a call next to a request
+-- superglobal. The facts say past=1 for the body, not for one marker, so the
+-- tag names the first part that qualifies: PAST_<MARKER>_FILE / _FIELD, a
+-- call's tag ending _SG. A cfm-edge older than php_short / sg_* (before
+-- 2026-12-16) reports neither: there a short-tag shell's only marker is its
+-- call, and 418 does not see it (logonly: a gap in the measurement, never a
+-- block).
 function _M.detect_body_facts_past(f)
   if not f or not f.past then return nil end
   for i = 1, #f.parts do
     local p = f.parts[i]
     if p.any_hit then
-      local m = bf_first_php_marker(p)
-      if m then
-        return "PAST_" .. m:upper() .. (p.file and "_FILE" or "_FIELD")
+      local where = p.file and "_FILE" or "_FIELD"
+      local m = bf_first(p, BF_PHP_CONTEXT)
+      if m then return "PAST_" .. m:upper() .. where end
+      local c = bf_first(p, BF_PHP_CALLS)
+      if c and bf_first(p, BF_SUPERGLOBALS) then
+        return "PAST_" .. c:upper() .. "_SG" .. where
       end
     end
   end
