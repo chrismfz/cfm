@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The WAF reads cfm-edge's body facts (shadow).** cfm.lua passes the parsed
+  `$cfm_body_facts` (the whole body, as PHP reads it) to the rules. Two new
+  logonly rules read them:
+  - **418** (`WAF_PHP_WEBSHELL_BODY:FACTS_PAST_…`): a PHP or webshell marker
+    in a body with a marker past the 32 KB the Lua rules read;
+  - **419** (`WAF_UPLOAD_CONTENT:FACTS_DISGUISE` / `FACTS_POLYGLOT`): an
+    uploaded file that is not what it claims, whole (a script name over other
+    bytes, a PHP marker in an image).
+
+  Both stand down without the facts (an older edge, `cfm edge body off`) and
+  on the code-editor / installer endpoints. `[cfm] body_facts_prefilter_miss`
+  logs a body-PHP rule's hit on a body whose facts hold no marker, to measure
+  a later pre-filter. `docs/waf.md` "Rules 418 and 419".
 
 ## 2026.12.16
 

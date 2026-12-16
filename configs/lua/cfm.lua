@@ -1941,6 +1941,18 @@ if waf_runs then
       if refuse_headers then return exit_refused(431) end
     end
     local req_body    = get_req_body_for_waf(uri, method, CFG.waf_body_max_len)
+    -- cfm-edge's body facts ($cfm_body_facts, ngx_cfm): complete once the body
+    -- is read, since the module finishes the line at the body's last buffer.
+    -- nil = not reported (an edge without ngx_cfm, cfm_body off, no body read):
+    -- rules 418 / 419 then stand down. pcall: an edge without the variable.
+    local body_facts
+    if req_body ~= "" and waf.parse_body_facts then
+      local okf, line = pcall(function() return ngx.var.cfm_body_facts end)
+      if okf and line then
+        local okp, f = pcall(waf.parse_body_facts, line)
+        if okp then body_facts = f end
+      end
+    end
     local self_origin = is_self_origin(ip)
     -- Burn-in (cfm_cfg waf_body_buffered_enforce): a body read only because
     -- the location buffers it (chunked, or over waf_body_read_max_cl, on
@@ -1954,6 +1966,7 @@ if waf_runs then
       host = host, ip = ip, cookie = ngx.var.http_cookie or "",
       peer = peer_ip, cf_ip = cf_ip, shdict = SH,
       headers = req_headers, body = body_burnin and "" or req_body, self_origin = self_origin,
+      body_facts = body_facts,
       -- The body is held back for the second (burn-in) pass below: a rule
       -- that reads an empty body as "not read" must not decide on it here.
       body_deferred = body_burnin or nil,
@@ -2068,6 +2081,15 @@ if waf_runs then
             end
           end
         end
+      end
+    end
+    -- A body-PHP rule's hit on a body whose facts hold no marker: what a facts
+    -- pre-filter would miss (measurement only, cfm_waf body_facts_prefilter_log).
+    if body_facts and waf_ran and waf.body_facts_prefilter_miss then
+      local okm, miss = pcall(waf.body_facts_prefilter_miss, body_facts, waf_hits)
+      if okm and miss and (not SH or SH:add("bfpfmiss|" .. tostring(miss), 1, 60)) then
+        log_ev(ngx.WARN, "[cfm] body_facts_prefilter_miss waf_rule_id=", tostring(miss),
+               " request_id=", ngx.var.request_id or "-")
       end
     end
     if bf_prof then pcall(bf.prof_end) end

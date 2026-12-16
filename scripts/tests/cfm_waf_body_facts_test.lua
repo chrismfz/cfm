@@ -1,0 +1,146 @@
+-- Tests for cfm-edge's body facts in the WAF: the reader of $cfm_body_facts
+-- (cfm_waf_detectors.parse_body_facts), rules 418 (rule_body_facts_past) and
+-- 419 (rule_body_facts_disguise), both logonly shadow from 2026-12-16, and
+-- the pre-filter measurement (cfm_waf.body_facts_prefilter_miss).
+--
+-- The lines are the module's own format (cfm-edge modules/cfm_body/src/lib.rs
+-- Facts::summary, ngx_cfm's partial= / cut= / us=), with made-up names. The
+-- first 418 shape is what rigel logged on 2026-12-16: a WordPress file-editor
+-- save (urlencoded `newcontent`, PHP past 32 KB).
+
+_G.ngx = {
+  now           = function() return 1000 end,
+  decode_base64 = function(_) return nil end,
+  log           = function(_, _) end,
+  ERR           = 0, WARN = 1, INFO = 2,
+}
+
+package.path = "configs/lua/?.lua;" .. package.path
+local waf = require("cfm_waf")
+local det = require("cfm_waf_detectors")
+
+local fails = 0
+local function check(cond, msg)
+  if cond then return end
+  fails = fails + 1
+  io.stderr:write("FAIL: " .. msg .. "\n")
+end
+
+local P = det.parse_body_facts
+
+-- ── The reader ───────────────────────────────────────────────────────────────
+local EDITOR = "enc=ue bytes=105890 n=7 closed=0 past=1 f:nonce:-:-:text:10 " ..
+  "f:newcontent:-:-:php:76243~av!php_tag+php_echo f:action:-:-:text:22 us=41"
+do
+  local f = P(EDITOR)
+  check(f ~= nil, "editor line parses")
+  check(f.enc == "ue" and f.past == true and f.partial == false and f.cut == false, "editor: header fields")
+  check(#f.parts == 3, "editor: 3 parts (got " .. #f.parts .. ")")
+  local p = f.parts[2]
+  check(p.name == "newcontent" and p.file == false and p.class == "php" and p.size == 76243, "editor: newcontent part")
+  check(p.av == true and p.mm == nil and p.hits.php_tag and p.hits.php_echo, "editor: ~av and the two markers")
+  check(f.any_hit == true, "editor: any_hit")
+  check(f.parts[1].ext == nil and f.parts[1].ct == nil and not f.parts[1].any_hit, "editor: a plain field")
+end
+
+local SHELL_JPG = "enc=mp bytes=2048 n=2 closed=1 past=0 f:a:-:-:text:4 " ..
+  "F:file:.php:image/jpeg:jpeg:1800~mm~av!php_tag!name:php_echo us=12"
+do
+  local f = P(SHELL_JPG)
+  local p = f.parts[2]
+  check(p.file and p.ext == "php" and p.ct == "image/jpeg" and p.class == "jpeg", "multipart file part fields")
+  check(p.mm and p.av and p.hits.php_tag and p.name_hits.php_echo, "~mm ~av, a marker and a name marker")
+  check(not p.hits.php_echo, "the name marker is not a content marker")
+end
+
+do
+  local f = P("partial=1 enc=mp bytes=900000 n=1 closed=0 past=0 F:up:.zip:application/zip:zip:899000+~av us=300")
+  check(f and f.partial and f.parts[1].open and f.parts[1].av, "partial line, open part")
+  -- a cut line drops its last, maybe half-written part
+  local c = P("enc=ue bytes=5000000 n=900 closed=0 past=0 f:a:-:-:text:1 f:b:-:-:text:1 f:c:-:-:te cut=1 us=900")
+  check(c and c.cut and #c.parts == 2, "cut line: an unreadable half token drops nothing (got " .. (c and #c.parts or -1) .. ")")
+  -- a half part that still parses (size cut short, markers lost) is dropped
+  local c2 = P("enc=mp bytes=5000000 n=900 closed=0 past=0 f:a:-:-:text:1 F:f:.jpg:image/jpeg:jpeg:29 cut=1 us=900")
+  check(c2 and #c2.parts == 1 and c2.parts[1].name == "a", "cut line: a parsable half part is dropped")
+  check(P("") == nil and P(nil) == nil and P("garbage here") == nil, "not reported: empty, nil, no enc=")
+  check(P("enc=raw bytes=10 n=0 closed=0 past=0 us=1").any_hit == false, "a raw body without parts")
+end
+
+-- ── The detectors ────────────────────────────────────────────────────────────
+check(det.detect_body_facts_past(P(EDITOR)) == "PAST_PHP_TAG_FIELD", "418: editor save PAST_PHP_TAG_FIELD")
+check(det.detect_body_facts_past(P(EDITOR:gsub("past=1", "past=0"))) == nil, "418: past=0 is not past")
+check(det.detect_body_facts_past(P("enc=ue bytes=40000 n=1 closed=0 past=1 f:q:-:-:text:39990!union_select us=3")) == nil,
+      "418: an SQL marker is not a PHP one")
+check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.txt:text/plain:text:89000!system us=3"))
+      == "PAST_SYSTEM_FILE", "418: in a file")
+check(det.detect_body_facts_past(nil) == nil, "418: not reported")
+
+check(det.detect_body_facts_disguise(P(SHELL_JPG)) == "DISGUISE", "419: shell.php as image/jpeg is a DISGUISE")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.jpg:image/jpeg:jpeg:2900!php_tag us=3"))
+      == "POLYGLOT", "419: a JPEG with <?php is a POLYGLOT")
+-- every binary class name the module prints (magic.rs Class::name) is read
+for _, cls in ipairs({ "jpeg", "png", "gif", "webp", "tiff", "ico", "pdf", "heif_mp4", "riff", "mkv", "mp3", "ogg", "flac" }) do
+  check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.x:-:" .. cls .. ":2900!php_tag us=3"))
+        == "POLYGLOT", "419: a " .. cls .. " with <?php is a POLYGLOT")
+end
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.jpg:image/jpeg:jpeg:2900 us=3")) == nil,
+      "419: a clean JPEG")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.jpg:image/jpeg:png:2900~mm us=3")) == nil,
+      "419: an image named as another image is not a script disguise")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 f:f:-:-:php:2900~mm!php_tag us=3")) == nil,
+      "419: a field is not an uploaded file")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.zip:application/zip:zip:2900!php_tag us=3"))
+      == nil, "419: an archive is ClamAV's, not 419's")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.pdf:application/pdf:pdf:2900!union_select us=3"))
+      == nil, "419: a PDF with SQL text is not PHP")
+
+-- ── The rules in waf.check ───────────────────────────────────────────────────
+check(waf.get_config().rule_body_facts_past == "logonly", "418 ships logonly")
+check(waf.get_config().rule_body_facts_disguise == "logonly", "419 ships logonly")
+
+local function req(line, uri, body)
+  return { uri = uri or "/wp-admin/admin-ajax.php", args = "", method = "POST",
+           raw_uri = uri or "/wp-admin/admin-ajax.php", host = "example.test", ip = "192.0.2.10",
+           headers = { host = "example.test", ["content-type"] = "application/x-www-form-urlencoded",
+                       ["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/140.0" },
+           body = body or "a=1&b=2", cookie = "", body_facts = line and P(line) or nil }
+end
+local function rule_hit(c, rid)
+  local _, _, _, _, hits = waf.check(c)
+  for _, h in ipairs(hits or {}) do
+    if h.waf_rule_id == rid then return h end
+  end
+  return nil
+end
+
+do
+  local h = rule_hit(req(EDITOR), 418)
+  check(h and h.action == "logonly" and h.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_TAG_FIELD",
+        "check: 418 logonly with its reason (got " .. tostring(h and h.reason) .. ")")
+  check(rule_hit(req(nil), 418) == nil, "check: no facts, no 418")
+  check(rule_hit(req(EDITOR, "/wp-json/code-snippets/v1/snippets"), 418) == nil,
+        "check: 418 stands down on a code editor endpoint")
+  check(rule_hit(req(EDITOR, nil, ""), 418) == nil, "check: no body read, no 418")
+  local d = rule_hit(req(SHELL_JPG), 419)
+  check(d and d.action == "logonly" and d.reason == "WAF_UPLOAD_CONTENT:FACTS_DISGUISE", "check: 419 logonly DISGUISE")
+  waf.set_rule("rule_body_facts_past", "disabled")
+  check(rule_hit(req(EDITOR), 418) == nil, "check: 418 disabled")
+  waf.set_rule("rule_body_facts_past", "logonly")
+end
+
+-- ── The pre-filter measurement ───────────────────────────────────────────────
+do
+  local clean = P("enc=ue bytes=200 n=2 closed=0 past=0 f:a:-:-:text:10 f:b:-:-:text:10 us=2")
+  check(waf.body_facts_prefilter_miss(clean, { { waf_rule_id = 402 } }) == 402, "miss: 402 on clean facts")
+  check(waf.body_facts_prefilter_miss(clean, { { waf_rule_id = 101 } }) == nil, "miss: not a body-PHP rule")
+  check(waf.body_facts_prefilter_miss(P(EDITOR), { { waf_rule_id = 417 } }) == nil, "miss: the facts saw a marker")
+  check(waf.body_facts_prefilter_miss(nil, { { waf_rule_id = 402 } }) == nil, "miss: not reported")
+  local cut = P("enc=ue bytes=9000000 n=900 closed=0 past=0 f:a:-:-:text:1 f:b:-:-:te cut=1 us=900")
+  check(waf.body_facts_prefilter_miss(cut, { { waf_rule_id = 402 } }) == nil, "miss: a cut line says nothing")
+end
+
+if fails > 0 then
+  io.stderr:write(fails .. " failure(s)\n")
+  os.exit(1)
+end
+print("cfm_waf_body_facts_test: ok")

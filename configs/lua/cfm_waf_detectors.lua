@@ -10969,4 +10969,174 @@ _M.detect_secret_file_path = (function()
   end
 end)()
 
+-- ── cfm-edge's body facts ($cfm_body_facts, ngx_cfm) ─────────────────────────
+-- cfm-edge's Rust module reads every request body whole, multipart and
+-- urlencoded as PHP reads them, and writes one summary line
+-- ($cfm_body_facts; cfm-edge modules/cfm_body/README.md): the parts, each
+-- with its name, extension, declared type, the class its bytes are, its size,
+-- `~mm` (the name or type promises a format the bytes are not) and the
+-- markers found in it, and `past=1` when a marker ended past the 32 KB the
+-- rules here read (Limits::window = waf_body_max_len). The line is complete
+-- in the access phase once the body is read (the module finishes it at the
+-- body's last buffer). cfm.lua reads it and parses it here; nil = not
+-- reported (an edge without ngx_cfm, `cfm_body` off, a body not read), and
+-- then the rules below decide nothing. docs/edge-body-facts.md.
+
+;(function() -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- One part token: `F|f:name:.ext:ct:class:size` then `+` (open), `~mm`,
+-- `~av`, `!m1+m2` (markers), `!name:m1+m2` (markers in its names). Every
+-- field before the size is a summary token ([A-Za-z0-9._-[]/+], `-` empty),
+-- so none holds a `:`.
+local function parse_bf_part(t)
+  local kind, name, ext, ct, class, size, rest =
+    t:match("^([Ff]):([^:]*):([^:]*):([^:]*):([^:]*):(%d+)(.*)$")
+  if not kind then return nil end
+  local p = {
+    file = (kind == "F"), name = name, class = class, size = tonumber(size),
+    ext = (ext ~= "-") and ext:sub(2) or nil,
+    ct = (ct ~= "-") and ct or nil,
+    hits = {}, name_hits = {},
+  }
+  if rest:sub(1, 1) == "+" then p.open = true; rest = rest:sub(2) end
+  if rest:sub(1, 3) == "~mm" then p.mm = true; rest = rest:sub(4) end
+  if rest:sub(1, 3) == "~av" then p.av = true; rest = rest:sub(4) end
+  local nh = rest:find("!name:", 1, true)
+  local body_hits = nh and rest:sub(1, nh - 1) or rest
+  if nh then
+    for m in rest:sub(nh + 6):gmatch("[^+]+") do p.name_hits[m] = true end
+  end
+  if body_hits:sub(1, 1) == "!" then
+    for m in body_hits:sub(2):gmatch("[^+]+") do
+      p.hits[m] = true
+      p.any_hit = true
+    end
+  end
+  return p
+end
+
+-- parse_body_facts(line) -> table or nil. nil for an empty or unreadable
+-- line ("not reported", never "nothing found"). A cut line (cut=1) loses its
+-- last, possibly half-written part and is marked cut.
+function _M.parse_body_facts(line)
+  if type(line) ~= "string" or line == "" then return nil end
+  local f = { parts = {}, any_hit = false }
+  local toks = {}
+  for t in line:gmatch("%S+") do toks[#toks + 1] = t end
+  local last_part_tok
+  for i = 1, #toks do
+    local t = toks[i]
+    local k, v = t:match("^(%a+)=(%S*)$")
+    if k and (k == "enc" or k == "bytes" or k == "n" or k == "closed" or k == "past"
+              or k == "partial" or k == "cut" or k == "us") then
+      -- the token just before cut=1 may be a part cut mid-token (its size
+      -- or its markers lost): never read half a part
+      if k == "cut" and v == "1" and last_part_tok == i - 1 then
+        f.parts[#f.parts] = nil
+      end
+      f[k] = v
+    elseif t:match("^[Ff]:") then
+      local p = parse_bf_part(t)
+      if p then
+        f.parts[#f.parts + 1] = p
+        last_part_tok = i
+      end
+    end
+  end
+  if not f.enc then return nil end
+  for i = 1, #f.parts do
+    local p = f.parts[i]
+    if p.any_hit or next(p.name_hits) then f.any_hit = true end
+  end
+  f.past = (f.past == "1")
+  f.partial = (f.partial == "1")
+  f.cut = (f.cut == "1")
+  return f
+end
+
+-- The markers that mean PHP source or a webshell wherever they stand
+-- (cfm-edge modules/cfm_body/src/markers.rs NEEDLES, by name). Not the SQL,
+-- JNDI, gopher or serialization ones: other rules own those, and in a field
+-- past 32 KB they are mostly documentation and data.
+local BF_PHP_MARKERS = {
+  "php_tag", "php_tag_pct", "php_tag_json", "php_tag_json2",
+  "php_echo", "php_echo_pct",
+  "eval", "assert", "create_func", "shell_exec", "passthru", "system",
+  "proc_open", "fput_contents", "move_upload", "gzinflate", "str_rot13",
+  "php_wrapper", "phar", "expect",
+  "ws_b374k", "ws_c99", "ws_r57", "ws_indoxploit", "ws_0byt3m1n1", "ws_weevely",
+}
+
+local function bf_first_php_marker(p)
+  for i = 1, #BF_PHP_MARKERS do
+    local m = BF_PHP_MARKERS[i]
+    if p.hits[m] then return m end
+  end
+  return nil
+end
+
+-- Rule 418: a PHP / webshell marker in a body the module saw past the 32 KB
+-- the rules here read (`past=1`). The facts say past=1 for the body, not for
+-- one marker, so the tag names the first PHP marker of the first part that
+-- has one. Tag PAST_<MARKER>_FILE / _FIELD.
+function _M.detect_body_facts_past(f)
+  if not f or not f.past then return nil end
+  for i = 1, #f.parts do
+    local p = f.parts[i]
+    if p.any_hit then
+      local m = bf_first_php_marker(p)
+      if m then
+        return "PAST_" .. m:upper() .. (p.file and "_FILE" or "_FIELD")
+      end
+    end
+  end
+  return nil
+end
+
+-- What a web server runs, by the uploaded file's extension (cfm-edge
+-- modules/cfm_body/src/magic.rs ext_group's Script).
+local BF_SCRIPT_EXT = {
+  php = true, php2 = true, php3 = true, php4 = true, php5 = true, php6 = true,
+  php7 = true, php8 = true, phtml = true, pht = true, phps = true, phar = true,
+  inc = true, shtml = true, cgi = true, pl = true, asp = true, aspx = true,
+  jsp = true, jspx = true, htaccess = true,
+}
+
+-- The binary classes a PHP marker has no business in (magic.rs Class names).
+local BF_BINARY_CLASS = {
+  jpeg = true, png = true, gif = true, webp = true, tiff = true, ico = true,
+  pdf = true, heif_mp4 = true, riff = true, mkv = true, mp3 = true, ogg = true,
+  flac = true, ole = true, rtf = true,
+}
+
+-- Rule 419: an uploaded file that is not what it claims, whole (the facts
+-- cover the whole file, rules 402 / 412 / 415 read what is within 32 KB):
+--   DISGUISE  a script name whose bytes or declared type promise another
+--             format (`shell.php` sent as image/jpeg, a JPEG named .php): `~mm`
+--   POLYGLOT  a binary format (an image, a PDF, audio) carrying a PHP marker
+--             (in a binary format the module counts `<?=` only when PHP
+--             follows it)
+function _M.detect_body_facts_disguise(f)
+  if not f then return nil end
+  for i = 1, #f.parts do
+    local p = f.parts[i]
+    if p.file then
+      if p.mm and p.ext and BF_SCRIPT_EXT[p.ext] then return "DISGUISE" end
+      if BF_BINARY_CLASS[p.class] and p.any_hit and bf_first_php_marker(p) then
+        return "POLYGLOT"
+      end
+    end
+  end
+  return nil
+end
+
+-- The body-PHP rules whose hits the facts should explain: a hit of one of
+-- these on a body whose facts hold no marker at all is what a facts
+-- pre-filter (skip the Lua body scan when the facts are clean) would miss.
+-- cfm.lua logs those (body_facts_prefilter_miss), measurement only.
+_M.BODY_FACTS_PREFILTER_RULES = {
+  [402] = true, [404] = true, [412] = true, [415] = true, [416] = true,
+  [417] = true, [432] = true, [433] = true, [437] = true, [438] = true,
+}
+end)()
+
 return _M
