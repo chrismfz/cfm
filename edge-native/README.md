@@ -1,0 +1,70 @@
+# edge-native: edge Lua that moved into cfm-edge
+
+CFM's edge logic is moving, one piece at a time, out of the Lua in
+`configs/lua/` and into cfm-edge itself: a Rust module (`ngx_cfm`, ngx-rust),
+a C module, or an nginx patch (`chrismfz/cfm-edge`, `patches/`, `modules/`).
+The reasons are security (a parser in Rust instead of a string-handling Lua),
+stability (no LuaJIT VM state on the hot path) and independence from the Lua
+stack. Speed counts only with a measurement: the edge's Lua costs ~1.1 core
+across the fleet (`docs/ROADMAP.md` §9f, "Where the edge's Lua spends CPU").
+
+This folder is the record of what moved. Once a piece's Lua is removed from
+`configs/lua/`, its entry stays here, for a rollback in an emergency, as a
+reference for what the native code must keep doing, and as history. It is a
+deliberate exception to the docs policy (CLAUDE.md §7: finished work is
+deleted and left to git history): an entry here is the one place that says
+how to put the Lua back.
+
+Nothing here is packaged, deployed or run: the package stages `configs/`,
+`scripts/` and `plugins/`, `make lua` reads `configs/lua/*.lua`, `make
+test-lua` runs `scripts/tests/*_test.lua`, and no guard or workflow walks this
+folder. Never load a file from here into an edge as is; a rollback follows
+the entry's own steps.
+
+## How a piece moves (CLAUDE.md, "Moving edge Lua into cfm-edge")
+
+1. The native code ships in cfm-edge **off by default or shadow**, next to the
+   Lua that still decides (as `cfm_body` did, 2026-12-15).
+2. Both sides run the same fixture (the Go↔Lua parity pattern), and their
+   live readings are compared on the canaries.
+3. The native code decides; the Lua stays as the fallback for an edge
+   without it (a feature degrades to "not reported", never breaks).
+4. When every node runs a cfm-edge that has it, the Lua is removed, and its
+   entry is written here **in the same change**.
+
+## An entry: `NNNN-short-name/`
+
+- `README.md`, with these headings:
+  - **What it did**: the Lua's job, its inputs and outputs, the nginx phase.
+  - **Why it moved**: the measured reason (security, stability,
+    independence; speed only with numbers).
+  - **Where it lives now**: the cfm-edge module / patch / directive, the
+    variable or log line it produces, the cfm-edge version that first
+    carried it.
+  - **Behaviour kept and changed**: what the native code must keep doing
+    (the parity fixtures), and anything that deliberately differs.
+  - **Rollback**: the last CFM release and commit that shipped the Lua, and
+    the exact steps to put it back. In an emergency that is a CFM release
+    (or a downgrade to that one), not a hand edit: `/var/lib/cfm/lua/` is
+    overwritten by the next upgrade (CLAUDE.md §5). A change that restores
+    the Lua must also:
+    - put the file back in `configs/lua/` AND in `scripts/install-edge.sh`
+      `CFM_LUA_MANIFEST` (`check_shared_lua_layout.sh` pins the two equal),
+      and in `internal/apiserver/edge_health_reload.go`'s Lua file list;
+    - put back the conf lines that loaded or called it (`configs/*.conf`);
+    - turn the native side off, so the two never both decide (the
+      `ngx_cfm` directive or its drop-in, a patch's variable left unread);
+    - put back any Go reader of its log keys or variables, and the Lua↔Go
+      parity fixtures and tests that went with it;
+    - say what to check after the reload (the log line, the variable, the
+      test that must pass).
+  - **Tests**: the parity fixture, the cfm-edge tests (Test::Nginx, fuzz),
+    and the Lua tests that were removed with it.
+- `original/`: the removed Lua files verbatim, with the commit they were
+  taken from at the top of the README (`git show <sha>:configs/lua/<file>`).
+
+## Entries
+
+None yet. The native readings so far (JA4 raw extensions, `h2fp`, `tls_rtt`,
+`tcpfp`, `cfm_body`) are new readings, not replacements, and their Lua
+counterparts still run.

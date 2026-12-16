@@ -129,8 +129,10 @@ func (c *Collector) computeStats() statsCache {
 	// chain-only rotation — eg DA rewrites <domain>.cacert during a
 	// Let's Encrypt intermediate transition without touching the leaf
 	// or key — produces a new version and wakes the lua workers.
-	// Without this, chain-only changes would only be picked up by
-	// FORCE_DUMPALL_AFTER (1h), serving the stale chain in between.
+	// Without this, a chain-only change would never reach a worker that
+	// holds the version whole: since 2026-12-16 such a worker re-fetches
+	// only on a version change (or after its 24h safety net,
+	// sslcollector.lua FORCE_DUMPALL_SAME_VERSION_AFTER), not hourly.
 	keys := make([]string, 0, len(uniq))
 	for e := range uniq {
 		keys = append(keys,
