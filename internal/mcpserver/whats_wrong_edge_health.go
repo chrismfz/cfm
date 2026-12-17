@@ -81,6 +81,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"origin-real-ip":         "origin does not trust the edge's loopback (logs 127.0.0.1 / ::1)",
 	"web-dnat-order":         "web traffic DNAT'd ahead of the edge",
 	"edge-reload-stale":      "edge reload did not take (old Lua, or the unit cannot reload)",
+	"served-cert":            "edge serves another certificate than the daemon's index",
 }
 
 func edgeHealthTitle(check string) string {

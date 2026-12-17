@@ -542,11 +542,14 @@ func stubEdgeHealth(t *testing.T) func() {
 	edgeHealthReloadProbe = func(context.Context, string) edgeReloadProbe {
 		return healthyReloadProbe()
 	}
+	// Check J: an edge that serves the index's certificate for every name.
+	restoreCerts := stubServedCertHealthy(t)
 	oRealIP := edgeHealthOriginRealIP
 	edgeHealthOriginRealIP = func() (originrealip.Probe, bool) {
 		return originrealip.Probe{Panel: "cpanel", Stack: "apache", Trusted: true, Directive: "RemoteIP{Internal,Trusted}Proxy 127.0.0.1", Source: "/etc/apache2/conf.d/i360.remoteip.conf", Header: "X-Forwarded-For"}, true
 	}
 	return func() {
+		restoreCerts()
 		edgeHealthNATReport, edgeHealthWebShieldLog = oNAT, oWSLog
 		edgeHealthOriginRealIP = oRealIP
 		edgeHealthReloadProbe = oReload
