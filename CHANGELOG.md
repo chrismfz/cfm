@@ -28,8 +28,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and an older cfm-edge's cut one (`cut=1`), as incomplete, never clean:
   the pre-filter measurement stands down on it (it logged false misses),
   and rule 418 (logonly) tags `FACTS_HIDDEN` when a body has a marker past
-  32 KB and a hidden part, the shape of a body padded to hide a PHP field.
-  Measurement only; an older cfm-edge never writes `hidden=`. The replay
+  32 KB and a part with evidence the line could not list. It is a weak,
+  noisy measurement (any marker, any evidence), not a signal to promote:
+  how often a long body hides something. An older cfm-edge never writes
+  `hidden=`. The replay
   tool counts the cut and hidden lines (`docs/edge-body-facts.md`).
 
 ## 2026.12.17
