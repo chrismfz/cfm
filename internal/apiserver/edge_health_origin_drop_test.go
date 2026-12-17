@@ -713,3 +713,24 @@ func TestHasUpstreamPeer_IgnoresQuotedInjection(t *testing.T) {
 		t.Fatal("hasUpstreamPeer missed a real peer")
 	}
 }
+
+// TestNoResponseHeader_IgnoresQuotedInjection: a cf="…" ending in " uht=" must
+// not make the reader take cf's closing quote for uht's opening one (it then
+// read ` host=… proto=` as the value and hid the client's own drops).
+func TestNoResponseHeader_IgnoresQuotedInjection(t *testing.T) {
+	l := strings.Replace(dropLine("a.gr", "502", 0), "client=94.68.40.255",
+		`client=94.68.40.255 cf="0 uht="`, 1)
+	if !noResponseHeader(l) {
+		t.Fatal("a cf= value ending in uht= hid a headerless drop")
+	}
+	answered := strings.Replace(l, `uht="-"`, `uht="0.412"`, 1)
+	if noResponseHeader(answered) {
+		t.Fatal("an answered request read as headerless")
+	}
+	if noResponseHeader(`status=502 ua="x uht="`) {
+		t.Fatal("uht= inside a quoted value read as the field")
+	}
+	if !noResponseHeader(`uct="0.000, 0.001" uht="-, -" sslr=r`) {
+		t.Fatal(`missed uht="-, -"`)
+	}
+}

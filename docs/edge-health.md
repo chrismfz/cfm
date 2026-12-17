@@ -153,7 +153,9 @@ in the error log come from the Lua cosockets (the decision RPC, log-cfm),
 which never set `$upstream_addr`: they do not reach this check at all; the
 socket test only guards a future `proxy_pass` to it. Both fields are read from
 the line with its quoted values blanked, so a client-written `up=` or
-`uaddr=` in `cf=` or `ua=` cannot hide a real origin drop. These lines go to
+`uaddr=` in `cf=` or `ua=` cannot hide a real origin drop. `uht="…"` is found
+the same way, by its key outside every quoted value (a `cf=` ending in
+` uht=` once made the reader take cf's closing quote for uht's). These lines go to
 the evidence (`cfm_own_no_response_header`, and `cfm_own_recent` inside the
 freshness window) and to an `ok` summary; they never set the severity. A
 daemon restart shows in `service_status` and the cfm journal.

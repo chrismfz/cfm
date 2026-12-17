@@ -37,7 +37,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - Both fields are read with the quoted values blanked, so a client-written
     `up=` in `cf=` or `ua=` cannot hide a real origin drop. The origin-peer
     test (`uaddr=`) now reads it the same way: a `uaddr=` written inside
-    `cf="…"` gave an edge-made 5xx a peer.
+    `cf="…"` gave an edge-made 5xx a peer. The no-header test (`uht=`) is
+    read by walking the quotes: a `cf=` value ending in ` uht=` made the
+    old regex take cf's closing quote for uht's, which hid that client's own
+    drops.
   - `docs/edge-health.md` §E.
 
 ## 2026.12.17

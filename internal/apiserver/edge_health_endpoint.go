@@ -126,12 +126,9 @@ var (
 	ehUctZeroRe = regexp.MustCompile(`uct="0\.000"`)
 	ehKnobRe    = regexp.MustCompile(`origin_keepalive\s*=\s*(true|false)`)
 	ehDigitsRe  = regexp.MustCompile(`^(\d+)`)
-	// uht carries ONE value per upstream attempt, comma-joined. The leading
-	// `(?:^|\s)uht="` anchor is injection-proof on its own: a client cannot emit
-	// a literal `"` into a logged value (nginx escapes it as \x22), so this can
-	// only ever match the real field. See noResponseHeader for why every element
-	// must be "-" rather than the whole value being the single string "-".
-	ehUhtRe = regexp.MustCompile(`(?:^|\s)uht="([^"]*)"`)
+	// uht carries ONE value per upstream attempt, comma-joined; it is read with
+	// quotedFieldValue, not a regex (see there). See noResponseHeader for why
+	// every element must be "-" rather than the whole value being "-".
 	// uaddr names the upstream peer the edge selected. It is "-" (or absent)
 	// when NO upstream was ever contacted — an edge-synthesised response such as
 	// a block or a 303 to the challenge. Requiring a real peer is what keeps
@@ -904,16 +901,41 @@ func lineStatus(line string) string {
 // catch. A retry that DID get a header (`uht="-, 0.412"`) is not a drop: the
 // client was served, so every element must be "-".
 func noResponseHeader(line string) bool {
-	m := ehUhtRe.FindStringSubmatch(line)
-	if m == nil {
+	v, ok := quotedFieldValue(line, "uht")
+	if !ok {
 		return false
 	}
-	for _, p := range strings.Split(m[1], ",") {
+	for _, p := range strings.Split(v, ",") {
 		if strings.TrimSpace(p) != "-" {
 			return false
 		}
 	}
 	return true
+}
+
+// quotedFieldValue returns the value of the quoted field key="…" whose key
+// stands OUTSIDE every quoted value. A regex anchored on `(?:^|\s)uht="` is
+// not enough: a client cannot write a `"` (nginx logs it as \x22), but it can
+// end a quoted value such as cf="…" with " uht=", and the regex then takes
+// cf's own closing quote for the field's opening one. Walking the line with
+// the quote state, as stripQuoted does, only ever finds the real field.
+func quotedFieldValue(line, key string) (string, bool) {
+	prefix := key + `="`
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		if !inQuote && (i == 0 || line[i-1] == ' ') && strings.HasPrefix(line[i:], prefix) {
+			rest := line[i+len(prefix):]
+			end := strings.IndexByte(rest, '"')
+			if end < 0 {
+				return "", false
+			}
+			return rest[:end], true
+		}
+		if line[i] == '"' {
+			inQuote = !inQuote
+		}
+	}
+	return "", false
 }
 
 // hasUpstreamPeer reports whether the edge selected an upstream peer for this
