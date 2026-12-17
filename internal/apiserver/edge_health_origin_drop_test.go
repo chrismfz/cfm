@@ -577,3 +577,160 @@ func TestStripQuotedAndLineStatus(t *testing.T) {
 		}
 	}
 }
+
+// cfmOwnDropLine is a gateway failure from CFM's OWN challenge server, the
+// shape the edge logged on 2026-12-17 on qualityweb while the daemon restarted
+// for a deploy: /__cfm_verify and /__cfm_challenge got "connect() failed (111:
+// Connection refused)" or a reset from 127.0.0.1:9098, uht="-" with a real
+// uaddr — exactly the origin-drop shape, but not the origin.
+func cfmOwnDropLine(host, up, uri, uaddr string, ageSec int64) string {
+	return `ts="17/Dec/2026:19:54:37 +0200" msec=` + itoa64(dropTestNow-ageSec) +
+		`.112 client=202.46.62.15 peer=202.46.62.15 cf="-" host=` + host +
+		` method=GET uri=` + uri + ` proto="HTTP/1.1" status=502 rt=0.001 urt="0.000"` +
+		` uct="-" uht="-" sslr="." luams=0.0 ust=502 ucache="-" uaddr=` + uaddr +
+		` uloc="-" sch=https xfp_in="-" xfp_out="https" xfp_trust=0 up=` + up +
+		` pass=- dst=84.54.49.83:9043 ua="Mozilla/5.0" bytes=150`
+}
+
+// TestOriginDrop_IgnoresCfmOwnUpstream: a daemon restart's gateway 5xx from
+// CFM's own peers (challenge server, admin API, bridge socket) is not an
+// origin fault. The qualityweb burst (12 lines, 10 on one vhost, in 50000)
+// read `warn` before; it must read ok, with the lines kept as evidence.
+func TestOriginDrop_IgnoresCfmOwnUpstream(t *testing.T) {
+	defer stubEdgeHealth(t)()
+
+	var lines []string
+	for i := 0; i < 10; i++ {
+		lines = append(lines, cfmOwnDropLine("www.naturehealth.gr", "cfm_own",
+			"/__cfm_verify?c=1&p=ipUZXv59ygiUbbtw", "127.0.0.1:9098", int64(i)))
+	}
+	// cfm.lua's challenge route (up=cfm_challenge via $cfm_pass).
+	lines = append(lines, cfmOwnDropLine("www.somabed.gr", "cfm_challenge",
+		"/ell/categories/x/1", "127.0.0.1:9098", 5))
+	// The admin API: its locations keep the server's up= label, so only the
+	// peer address tells it apart.
+	lines = append(lines, cfmOwnDropLine("www.inharmony.gr", "cfm_apache",
+		"/cfm-admin/api/v1/status", "127.0.0.1:6060", 5))
+	// The bridge socket, both spellings, and a retried pair.
+	lines = append(lines, cfmOwnDropLine("rellas.gr", "cfm_apache",
+		"/x", "unix:/var/run/cfm/cfm_nginx.sock", 5))
+	lines = append(lines, cfmOwnDropLine("rellas.gr", "cfm_apache",
+		"/x", "unix:/run/cfm/cfm_nginx.sock,", 5))
+	stubDropScan(t, 50_000, lines)
+
+	rep := buildEdgeHealthReport(context.Background(), 50_000)
+	f := findFinding(t, rep, "origin-premature-close")
+	if f["severity"] != "ok" {
+		t.Fatalf("severity = %v, want ok (every peer is CFM's own daemon)", f["severity"])
+	}
+	ev := f["evidence"].(map[string]any)
+	if got := ev["origin_no_response_header"]; got != 0 {
+		t.Errorf("origin_no_response_header = %v, want 0", got)
+	}
+	if got := ev["cfm_own_no_response_header"]; got != 14 {
+		t.Errorf("cfm_own_no_response_header = %v, want 14", got)
+	}
+	if got := ev["cfm_own_recent"]; got != 14 {
+		t.Errorf("cfm_own_recent = %v, want 14", got)
+	}
+	if got := ev["gateway_5xx_total"]; got != 14 {
+		t.Errorf("gateway_5xx_total = %v, want 14 (still counted as gateway 5xx)", got)
+	}
+	if s := f["summary"].(string); !strings.Contains(s, "14 more from CFM's own daemon") {
+		t.Errorf("summary should say the own-daemon lines were left out, got %q", s)
+	}
+}
+
+// TestOriginDrop_CfmOwnDoesNotHideOrigin: the own-daemon test must not swallow
+// real origin drops, and a client cannot fake it: cf="…" (before up=) and
+// ua="…" are client-written, and a " up=cfm_own" or " uaddr=127.0.0.1:9098"
+// inside them must not turn an origin drop into a CFM one.
+func TestOriginDrop_CfmOwnDoesNotHideOrigin(t *testing.T) {
+	defer stubEdgeHealth(t)()
+
+	var lines []string
+	for i := 0; i < 35; i++ {
+		l := dropLine("shop.gr", "502", int64(i*10))
+		l = strings.Replace(l, "client=94.68.40.255",
+			`client=94.68.40.255 cf="0 up=cfm_own uaddr=127.0.0.1:9098 0"`, 1)
+		l += ` ua="x up=cfm_challenge uaddr=unix:/run/cfm/cfm_nginx.sock"`
+		lines = append(lines, l)
+	}
+	// One own-daemon line next to them: counted apart, never in the rate.
+	lines = append(lines, cfmOwnDropLine("shop.gr", "cfm_own", "/__cfm_verify", "127.0.0.1:9098", 1))
+	stubDropScan(t, 50_000, lines)
+
+	rep := buildEdgeHealthReport(context.Background(), 50_000)
+	f := findFinding(t, rep, "origin-premature-close")
+	if f["severity"] != "warn" {
+		t.Fatalf("severity = %v, want warn (35 real origin drops)", f["severity"])
+	}
+	ev := f["evidence"].(map[string]any)
+	if got := ev["origin_no_response_header"]; got != 35 {
+		t.Errorf("origin_no_response_header = %v, want 35", got)
+	}
+	if got := ev["cfm_own_no_response_header"]; got != 1 {
+		t.Errorf("cfm_own_no_response_header = %v, want 1", got)
+	}
+	if s := f["summary"].(string); strings.Contains(s, "CFM's own daemon") {
+		t.Errorf("a non-ok summary must not carry the own-daemon note, got %q", s)
+	}
+}
+
+// TestCfmOwnPeer pins the classifier on single lines.
+func TestCfmOwnPeer(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want bool
+	}{
+		{"origin", dropLine("a.gr", "502", 0), false},
+		{"cfm_own label", cfmOwnDropLine("a.gr", "cfm_own", "/__cfm_verify", "127.0.0.1:9098", 0), true},
+		{"challenge resume", cfmOwnDropLine("a.gr", "cfm_challenge_resume", "/", "-", 0), true},
+		{"admin api", cfmOwnDropLine("a.gr", "cfm_apache", "/cfm-admin/", "127.0.0.1:6060", 0), true},
+		{"bridge sock", cfmOwnDropLine("a.gr", "-", "/", "unix:/var/run/cfm/cfm_nginx.sock", 0), true},
+		{"other unix sock", cfmOwnDropLine("a.gr", "cfm_apache", "/", "unix:/var/run/php-fpm.sock", 0), false},
+		{"cpanel webcall", cfmOwnDropLine("a.gr", "cfm_apache", "/cpanelwebcall/x", "127.0.0.1:2082", 0), false},
+		{"panel listener", cfmOwnDropLine("a.gr", "cfm_panel_2083", "/", "127.0.0.1:2083", 0), false},
+		{"origin pool lookalike label", cfmOwnDropLine("a.gr", "cfm_apache_ka", "/", "84.54.49.83:443", 0), false},
+	}
+	for _, c := range cases {
+		if got := cfmOwnPeer(c.line); got != c.want {
+			t.Errorf("%s: cfmOwnPeer = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestHasUpstreamPeer_IgnoresQuotedInjection: a uaddr= written by the client
+// inside cf="…" (before the real field) must not give a peer-less line a peer.
+func TestHasUpstreamPeer_IgnoresQuotedInjection(t *testing.T) {
+	line := `ts="x" msec=1 client=1.2.3.4 cf="0 uaddr=84.54.49.83:443 0" host=a.gr` +
+		` method=GET uri=/ proto="HTTP/1.1" status=502 uht="-" uaddr=- up=cfm_apache`
+	if hasUpstreamPeer(line) {
+		t.Fatal("hasUpstreamPeer took the uaddr= inside cf=\"…\" for the real peer")
+	}
+	if !hasUpstreamPeer(dropLine("a.gr", "502", 0)) {
+		t.Fatal("hasUpstreamPeer missed a real peer")
+	}
+}
+
+// TestNoResponseHeader_IgnoresQuotedInjection: a cf="…" ending in " uht=" must
+// not make the reader take cf's closing quote for uht's opening one (it then
+// read ` host=… proto=` as the value and hid the client's own drops).
+func TestNoResponseHeader_IgnoresQuotedInjection(t *testing.T) {
+	l := strings.Replace(dropLine("a.gr", "502", 0), "client=94.68.40.255",
+		`client=94.68.40.255 cf="0 uht="`, 1)
+	if !noResponseHeader(l) {
+		t.Fatal("a cf= value ending in uht= hid a headerless drop")
+	}
+	answered := strings.Replace(l, `uht="-"`, `uht="0.412"`, 1)
+	if noResponseHeader(answered) {
+		t.Fatal("an answered request read as headerless")
+	}
+	if noResponseHeader(`status=502 ua="x uht="`) {
+		t.Fatal("uht= inside a quoted value read as the field")
+	}
+	if !noResponseHeader(`uct="0.000, 0.001" uht="-, -" sslr=r`) {
+		t.Fatal(`missed uht="-, -"`)
+	}
+}

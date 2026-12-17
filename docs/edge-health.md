@@ -131,8 +131,34 @@ A gateway status (502/503/504) where **every** upstream attempt logged no
 response header (`uht="-"`, or `"-, -"` after the `cfm_origin_ka` retry) and
 `uaddr=` names a real peer: the edge chose an origin and never got a header
 back (a dropped connection, or a connect/TLS failure). An application 500
-always carries a header, and a response the edge produced itself (challenge,
-block, admin error page) names no peer, so neither counts.
+always carries a header, and a response the edge produced itself (a block, a
+303 to the challenge) names no peer, so neither counts.
+
+A peer that is CFM's own daemon is not the origin either, and is left out of
+the count and the rate. While the daemon restarts (a deploy), the challenge
+locations get a refused or reset connection from it, in the very shape of an
+origin drop: on 2026-12-17 a deploy on qualityweb read `warn`, "12 of 50000
+… across 3 vhosts — an origin-wide fault", all of them `/__cfm_verify` and
+`/__cfm_challenge` from `127.0.0.1:9098`. A line is CFM's own when either:
+
+- `up=` is `cfm_own` (the challenge page and the verify), `cfm_challenge` or
+  `cfm_challenge_resume`;
+- `uaddr=` is the challenge server `127.0.0.1:9098` or the admin API
+  `127.0.0.1:6060` (both literal in `configs/cfm-edge.conf`; the admin
+  locations keep the server's `up=` label), or a unix socket under
+  `/run/cfm/` or `/var/run/cfm/` (the bridge, `cfm_nginx.sock`).
+
+The bridge's own `connect() to unix:/var/run/cfm/cfm_nginx.sock failed` lines
+in the error log come from the Lua cosockets (the decision RPC, log-cfm),
+which never set `$upstream_addr`: they do not reach this check at all; the
+socket test only guards a future `proxy_pass` to it. Both fields are read from
+the line with its quoted values blanked, so a client-written `up=` or
+`uaddr=` in `cf=` or `ua=` cannot hide a real origin drop. `uht="…"` is found
+the same way, by its key outside every quoted value (a `cf=` ending in
+` uht=` once made the reader take cf's closing quote for uht's). These lines go to
+the evidence (`cfm_own_no_response_header`, and `cfm_own_recent` inside the
+freshness window) and to an `ok` summary; they never set the severity. A
+daemon restart shows in `service_status` and the cfm journal.
 
 The status is read only from the line with its quoted values blanked:
 client-controlled fields such as `cf=` sit before `status=` and nginx does not

@@ -126,20 +126,23 @@ var (
 	ehUctZeroRe = regexp.MustCompile(`uct="0\.000"`)
 	ehKnobRe    = regexp.MustCompile(`origin_keepalive\s*=\s*(true|false)`)
 	ehDigitsRe  = regexp.MustCompile(`^(\d+)`)
-	// uht carries ONE value per upstream attempt, comma-joined. The leading
-	// `(?:^|\s)uht="` anchor is injection-proof on its own: a client cannot emit
-	// a literal `"` into a logged value (nginx escapes it as \x22), so this can
-	// only ever match the real field. See noResponseHeader for why every element
-	// must be "-" rather than the whole value being the single string "-".
-	ehUhtRe = regexp.MustCompile(`(?:^|\s)uht="([^"]*)"`)
+	// uht carries ONE value per upstream attempt, comma-joined; it is read with
+	// quotedFieldValue, not a regex (see there). See noResponseHeader for why
+	// every element must be "-" rather than the whole value being "-".
 	// uaddr names the upstream peer the edge selected. It is "-" (or absent)
 	// when NO upstream was ever contacted — an edge-synthesised response such as
-	// a challenge page, a block, or the admin upstream-error page while the
-	// daemon restarts. Requiring a real peer is what keeps Check E about the
-	// ORIGIN hop: a connect/TLS failure still names its peer (nginx sets
-	// $upstream_addr once a peer is chosen) and correctly counts, while a
-	// response the edge produced by itself never does.
+	// a block or a 303 to the challenge. Requiring a real peer is what keeps
+	// Check E about an upstream hop: a connect/TLS failure still names its peer
+	// (nginx sets $upstream_addr once a peer is chosen) and correctly counts,
+	// while a response the edge produced by itself never does. A peer can still
+	// be CFM's OWN daemon rather than the origin (see cfmOwnPeer).
 	ehUaddrRe = regexp.MustCompile(`(?:^|\s)uaddr=(\S+)`)
+	// up= is $cfm_upstream: where cfm.lua / the conf routed the request
+	// ("cfm_apache*" the origin, "cfm_challenge*" / "cfm_own" CFM's own
+	// challenge server; log-cfm.lua column 12 documents the labels). Read
+	// ONLY from a stripQuoted line: cf="…" sits before it and can carry a
+	// client-written " up=cfm_own" that would otherwise hide a real origin drop.
+	ehUpRe = regexp.MustCompile(`(?:^|\s)up=(\S+)`)
 	// The edge ERROR log opens each line with local-time "YYYY/MM/DD HH:MM:SS".
 	// Unlike the access log there is no epoch field, so this is the only way to
 	// age a tier line.
@@ -241,6 +244,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	// fingerprint — one tail of a multi-GB log, two checks — so adding this
 	// check costs no extra I/O.
 	gateway5xx, originDrop, recentDrops := 0, 0, 0
+	cfmOwnDrop, recentCfmOwnDrops := 0, 0
 	dropByStatus := map[string]int{}
 	dropHosts := map[string]int{}
 	var newestDropTS int64 // 0 ⇒ no drop carried a parseable msec
@@ -257,7 +261,16 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 				gateway5xx++
 				// Both conditions are required: no response header came back AND
 				// the edge actually selected an origin peer (see ehUaddrRe).
-				if noResponseHeader(line) && hasUpstreamPeer(line) {
+				if noResponseHeader(line) && hasUpstreamPeer(line) && cfmOwnPeer(line) {
+					// The peer was CFM's own daemon (challenge server, admin
+					// API, bridge socket), not the origin: a daemon restart or
+					// deploy, which service_status / the cfm journal already
+					// show. Kept as evidence only, never in the verdict.
+					cfmOwnDrop++
+					if ts := parseMsecUnix(line); ts > 0 && ts >= dropFreshCutoff {
+						recentCfmOwnDrops++
+					}
+				} else if noResponseHeader(line) && hasUpstreamPeer(line) {
 					originDrop++
 					dropByStatus[status]++
 					if ts := parseMsecUnix(line); ts > 0 {
@@ -355,16 +368,18 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		dropLive := recentDrops > 0 || (originDrop > 0 && newestDropTS == 0)
 		eEv := func() map[string]any {
 			ev := map[string]any{
-				"origin_no_response_header": originDrop,
-				"gateway_5xx_total":         gateway5xx,
-				"by_status":                 dropByStatus,
-				"rate_pct":                  pct3(dropRate),
-				"recent_drops":              recentDrops,
-				"fresh_window_sec":          edgeHealthOriginDropFreshWindowSec,
-				"distinct_hosts":            len(dropHosts),
-				"top_hosts":                 topHosts(dropHosts, 8),
-				"scanned_lines":             accScanned,
-				"log_file":                  accLog,
+				"origin_no_response_header":  originDrop,
+				"gateway_5xx_total":          gateway5xx,
+				"cfm_own_no_response_header": cfmOwnDrop,
+				"cfm_own_recent":             recentCfmOwnDrops,
+				"by_status":                  dropByStatus,
+				"rate_pct":                   pct3(dropRate),
+				"recent_drops":               recentDrops,
+				"fresh_window_sec":           edgeHealthOriginDropFreshWindowSec,
+				"distinct_hosts":             len(dropHosts),
+				"top_hosts":                  topHosts(dropHosts, 8),
+				"scanned_lines":              accScanned,
+				"log_file":                   accLog,
 			}
 			if newestDropTS > 0 {
 				ev["newest_drop_unix"] = newestDropTS
@@ -379,6 +394,12 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		if len(dropHosts) == 1 {
 			scope = "all on a single vhost — likely that app, not the origin"
 		}
+		// Said in the ok summaries only: next to an origin verdict it would read
+		// as an excuse, and the evidence carries the count either way.
+		ownNote := ""
+		if cfmOwnDrop > 0 {
+			ownNote = "; " + itoa(cfmOwnDrop) + " more from CFM's own daemon (challenge / admin / bridge socket: a daemon restart, not the origin) are not counted"
+		}
 		const dropNext = "edge_error_tail grep=\"upstream prematurely closed\" for the failing hosts, then dmesg_tail grep=segfault (a crashing origin worker) and service_status for the origin daemon"
 
 		switch {
@@ -387,7 +408,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 			// a reader gets origin_no_response_header:0 explicitly rather than a
 			// missing key they have to interpret.
 			findings = append(findings, sev.add("origin-premature-close", "ok",
-				"no gateway 5xx without a response header from a selected origin peer in the last "+itoa(accScanned)+" access lines",
+				"no gateway 5xx without a response header from a selected origin peer in the last "+itoa(accScanned)+" access lines"+ownNote,
 				eEv(), ""))
 		case originDrop >= edgeHealthOriginDropMinEvents && dropRate >= edgeHealthOriginDropCritRate && dropLive:
 			findings = append(findings, sev.add("origin-premature-close", "critical",
@@ -409,7 +430,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 			// normal background on a busy box (an origin restart, a killed worker).
 			// Reporting it would cry wolf on every healthy node.
 			findings = append(findings, sev.add("origin-premature-close", "ok",
-				itoa(originDrop)+" origin premature-closes in the last "+itoa(accScanned)+" access lines ("+pct3(dropRate)+"%) — below the "+itoa(edgeHealthOriginDropMinEvents)+"-event / "+pct3(edgeHealthOriginDropWarnRate)+"% reporting floor",
+				itoa(originDrop)+" origin premature-closes in the last "+itoa(accScanned)+" access lines ("+pct3(dropRate)+"%) — below the "+itoa(edgeHealthOriginDropMinEvents)+"-event / "+pct3(edgeHealthOriginDropWarnRate)+"% reporting floor"+ownNote,
 				eEv(), ""))
 		}
 	}
@@ -880,11 +901,11 @@ func lineStatus(line string) string {
 // catch. A retry that DID get a header (`uht="-, 0.412"`) is not a drop: the
 // client was served, so every element must be "-".
 func noResponseHeader(line string) bool {
-	m := ehUhtRe.FindStringSubmatch(line)
-	if m == nil {
+	v, ok := quotedFieldValue(line, "uht")
+	if !ok {
 		return false
 	}
-	for _, p := range strings.Split(m[1], ",") {
+	for _, p := range strings.Split(v, ",") {
 		if strings.TrimSpace(p) != "-" {
 			return false
 		}
@@ -892,11 +913,38 @@ func noResponseHeader(line string) bool {
 	return true
 }
 
+// quotedFieldValue returns the value of the quoted field key="…" whose key
+// stands OUTSIDE every quoted value. A regex anchored on `(?:^|\s)uht="` is
+// not enough: a client cannot write a `"` (nginx logs it as \x22), but it can
+// end a quoted value such as cf="…" with " uht=", and the regex then takes
+// cf's own closing quote for the field's opening one. Walking the line with
+// the quote state, as stripQuoted does, only ever finds the real field.
+func quotedFieldValue(line, key string) (string, bool) {
+	prefix := key + `="`
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		if !inQuote && (i == 0 || line[i-1] == ' ') && strings.HasPrefix(line[i:], prefix) {
+			rest := line[i+len(prefix):]
+			end := strings.IndexByte(rest, '"')
+			if end < 0 {
+				return "", false
+			}
+			return rest[:end], true
+		}
+		if line[i] == '"' {
+			inQuote = !inQuote
+		}
+	}
+	return "", false
+}
+
 // hasUpstreamPeer reports whether the edge selected an upstream peer for this
 // request — i.e. uaddr names a real address rather than "-"/absent. See
-// ehUaddrRe for why Check E requires it.
+// ehUaddrRe for why Check E requires it. Read from the stripQuoted line, like
+// the status: cf="…" sits before uaddr= and a client-written " uaddr=1.2.3.4"
+// in it would otherwise give an edge-made 5xx (no peer) an origin peer.
 func hasUpstreamPeer(line string) bool {
-	m := ehUaddrRe.FindStringSubmatch(line)
+	m := ehUaddrRe.FindStringSubmatch(stripQuoted(line))
 	if m == nil {
 		return false
 	}
@@ -904,6 +952,46 @@ func hasUpstreamPeer(line string) bool {
 	// which is all we need — any real peer means an origin hop was attempted.
 	v := strings.Trim(m[1], `",`)
 	return v != "" && v != "-"
+}
+
+// cfmOwnPeer reports whether the upstream the edge selected was CFM's own
+// daemon rather than the site's origin. While the daemon restarts (a deploy,
+// 2026-12-17 on qualityweb) the challenge locations (/__cfm_challenge,
+// /__cfm_verify, a cfm.lua challenge) get a refused or reset connection from
+// 127.0.0.1:9098, uht="-" with a real uaddr, which is otherwise exactly the
+// origin-drop shape. Either signal is enough:
+//   - up= names CFM's own routing: "cfm_own" (the challenge page and the
+//     verify), "cfm_challenge" or "cfm_challenge_resume";
+//   - uaddr is a CFM-only peer: the challenge server (127.0.0.1:9098) and the
+//     admin API (127.0.0.1:6060), both literal in configs/cfm-edge.conf, or a
+//     unix socket under /run/cfm/ or /var/run/cfm/ (the bridge,
+//     cfm_nginx.sock; today only the Lua cosockets use it, which never set
+//     $upstream_addr, so this guards a future proxy_pass to it).
+//
+// The origin is always $server_addr or its pools, never loopback on those
+// ports. Both fields are read from the stripQuoted line (see ehUpRe).
+func cfmOwnPeer(line string) bool {
+	plain := stripQuoted(line)
+	if m := ehUpRe.FindStringSubmatch(plain); m != nil {
+		switch strings.Trim(m[1], `",`) {
+		case "cfm_own", "cfm_challenge", "cfm_challenge_resume":
+			return true
+		}
+	}
+	m := ehUaddrRe.FindStringSubmatch(plain)
+	if m == nil {
+		return false
+	}
+	// With a retry the field is `uaddr=a, b`: the first element is the peer
+	// the location chose; a location's peers are all of one kind.
+	v := strings.Trim(m[1], `",`)
+	switch {
+	case v == "127.0.0.1:9098", v == "127.0.0.1:6060":
+		return true
+	case strings.HasPrefix(v, "unix:/run/cfm/"), strings.HasPrefix(v, "unix:/var/run/cfm/"):
+		return true
+	}
+	return false
 }
 
 // countHost tallies an access line's host= field into counts. It caps the

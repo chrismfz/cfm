@@ -20,7 +20,28 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **edge_health check E no longer reports a CFM daemon restart as an origin
+  fault.** While the daemon restarts (a deploy), the challenge locations get
+  a refused or reset connection from CFM's own challenge server
+  (`127.0.0.1:9098`): a gateway 5xx with no response header and a real
+  `uaddr=`, the shape `origin-premature-close` counts as an origin drop. On
+  2026-12-17 a deploy on qualityweb read `warn`, "12 of 50000 … an
+  origin-wide fault"; all 12 were `/__cfm_verify` and `/__cfm_challenge`.
+  - A line whose `up=` is `cfm_own` / `cfm_challenge` /
+    `cfm_challenge_resume`, or whose peer is the challenge server, the admin
+    API (`127.0.0.1:6060`) or a unix socket under `/run/cfm/` /
+    `/var/run/cfm/`, is now left out of the count and the rate.
+  - It is kept as evidence (`cfm_own_no_response_header`, `cfm_own_recent`)
+    and named in an `ok` summary; it never sets the severity.
+  - Both fields are read with the quoted values blanked, so a client-written
+    `up=` in `cf=` or `ua=` cannot hide a real origin drop. The origin-peer
+    test (`uaddr=`) now reads it the same way: a `uaddr=` written inside
+    `cf="…"` gave an edge-made 5xx a peer. The no-header test (`uht=`) is
+    read by walking the quotes: a `cf=` value ending in ` uht=` made the
+    old regex take cf's closing quote for uht's, which hid that client's own
+    drops.
+  - `docs/edge-health.md` §E.
 
 ## 2026.12.17
 
