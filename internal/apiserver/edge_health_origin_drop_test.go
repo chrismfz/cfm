@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -732,5 +733,54 @@ func TestNoResponseHeader_IgnoresQuotedInjection(t *testing.T) {
 	}
 	if !noResponseHeader(`uct="0.000, 0.001" uht="-, -" sslr=r`) {
 		t.Fatal(`missed uht="-, -"`)
+	}
+}
+
+// cfmOwnPeer knows CFM's own loopback peers by address (127.0.0.1:9098, the
+// challenge server; 127.0.0.1:6060, the daemon's API). This pins that list
+// against configs/cfm-edge.conf in both directions: every loopback peer the
+// edge proxies to is either CFM's (cfmOwnPeer says so) or a named outsider,
+// and every CFM peer below is still in the conf. Without it a new CFM service
+// added to the edge would, on each daemon restart, read as an origin drop
+// again (the 2026-12-17 deploy warning #2130 fixed).
+//
+// Literal peers only: a service reached through a variable (proxy_pass $var,
+// set from Lua) is not seen here and must be added to cfmOwnPeer by hand. A
+// loopback peer written as localhost or [::1] fails the test outright, since
+// cfmOwnPeer matches 127.0.0.1 only.
+func TestCfmOwnPeer_MatchesTheEdgeConf(t *testing.T) {
+	b, err := os.ReadFile("../../configs/cfm-edge.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf := string(b)
+	cfm := map[string]bool{"127.0.0.1:9098": true, "127.0.0.1:6060": true}
+	notCFM := map[string]bool{"127.0.0.1:2082": true} // cPanel's cpsrvd: its drops stay a finding
+	if lo := regexp.MustCompile(`(?m)^\s*(?:proxy_pass\s+https?://|server\s+)(localhost|\[::1\])`).FindString(conf); lo != "" {
+		t.Errorf("the edge conf names a loopback peer as %q: use 127.0.0.1 so cfmOwnPeer can match it", strings.TrimSpace(lo))
+	}
+	re := regexp.MustCompile(`(?m)^\s*(?:proxy_pass\s+https?://|server\s+)(127\.0\.0\.1:\d+)`)
+	seen := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(conf, -1) {
+		peer := m[1]
+		seen[peer] = true
+		line := strings.Replace(dropLine("x.gr", "502", 0), "uaddr=84.54.49.202:443", "uaddr="+peer, 1)
+		own := cfmOwnPeer(line)
+		switch {
+		case cfm[peer] && !own:
+			t.Errorf("%s is CFM's, but cfmOwnPeer does not say so", peer)
+		case notCFM[peer] && own:
+			t.Errorf("%s is not CFM's, but cfmOwnPeer takes it as CFM's", peer)
+		case !cfm[peer] && !notCFM[peer]:
+			t.Errorf("the edge conf proxies to %s: if it is CFM's, add it to cfmOwnPeer and to cfm here; if not, to notCFM", peer)
+		}
+	}
+	for p := range cfm {
+		if !seen[p] {
+			t.Errorf("%s is listed as CFM's, but the edge conf no longer proxies to it: drop it from cfmOwnPeer", p)
+		}
+	}
+	if len(seen) == 0 {
+		t.Fatal("no loopback peer found in the edge conf: the pattern no longer matches it")
 	}
 }
