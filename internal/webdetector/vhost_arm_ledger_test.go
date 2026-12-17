@@ -584,3 +584,69 @@ func TestArmLedger_BackoffStepsAfterPeople(t *testing.T) {
 		t.Fatalf("re-arm after a rebuild of a people arm: %+v", i)
 	}
 }
+
+// armFarmCrowd books a crowd that reads arm_farm: 40 challenged browser
+// clients, 10 rejected, none solved.
+func armFarmCrowd(t *testing.T, l *armLedger, host string) {
+	t.Helper()
+	for i := 0; i < 40; i++ {
+		ip := "198.51.100." + itoaTest(i)
+		l.noteChallenged(host, ip, "mozilla/5.0")
+		if i < 10 {
+			l.noteVerifyCC(host, ip, armVerifyReject, "")
+		}
+	}
+}
+
+// The farm backoff shadow: a re-arm within armFarmRearmWindow of a farm
+// arm's lift doubles would_hold_farm per farm step (the 60 min window saw
+// none of these), says whether the last arm held that long would still
+// have been on, and starts over after an arm that was not a farm.
+func TestArmLedger_FarmBackoffShadow(t *testing.T) {
+	l := newArmLedger()
+	t0 := time.Unix(1_800_000_000, 0)
+	hold := 25 * time.Minute
+	row := SuspiciousRow{}
+	// a farm wave every 2 h, each arm lifted after 26 min
+	info := l.openArm("f.gr", "uniqip_on", row, hold, 1, t0)
+	if info.farmSteps != 0 || info.farmGap != 0 || info.wouldHoldFarm != hold || info.farmCovered != -1 {
+		t.Fatalf("first arm: %+v", info)
+	}
+	wantHold := []time.Duration{50 * time.Minute, 100 * time.Minute, 200 * time.Minute, armWouldHoldMax, armWouldHoldMax}
+	wantCovered := []int{0, 0, 0, 1, 1} // held 25, 50, 100 min: no; 200 min, 4 h: yes
+	at := t0
+	for i := range wantHold {
+		armFarmCrowd(t, l, "f.gr")
+		l.closeArm("f.gr", at.Add(26*time.Minute))
+		at = at.Add(2 * time.Hour)
+		info = l.openArm("f.gr", "uniqip_on", row, hold, 1, at)
+		if info.streak != 0 || info.wouldHold != hold {
+			t.Fatalf("wave %d: the 60 min backoff read it: %+v", i, info)
+		}
+		if info.farmSteps != i+1 || info.farmGap != 94*time.Minute || info.wouldHoldFarm != wantHold[i] || info.farmCovered != wantCovered[i] {
+			t.Fatalf("wave %d: %+v (want steps %d hold %s covered %d)", i, info, i+1, wantHold[i], wantCovered[i])
+		}
+	}
+	// an arm that was not a farm (nobody challenged): the next re-arm
+	// starts over
+	l.closeArm("f.gr", at.Add(26*time.Minute))
+	info = l.openArm("f.gr", "uniqip_on", row, hold, 1, at.Add(time.Hour))
+	if info.farmSteps != 0 || info.farmGap != 0 || info.wouldHoldFarm != hold || info.farmCovered != -1 {
+		t.Fatalf("after a non-farm arm: %+v", info)
+	}
+	// a farm re-arm past the window starts over too
+	armFarmCrowd(t, l, "f.gr")
+	l.closeArm("f.gr", at.Add(2*time.Hour))
+	info = l.openArm("f.gr", "uniqip_on", row, hold, 1, at.Add(2*time.Hour+armFarmRearmWindow))
+	if info.farmSteps != 0 || info.farmCovered != -1 {
+		t.Fatalf("past the window: %+v", info)
+	}
+	// a rehydrated farm arm's hold is not known: its lift reads farm with
+	// the streak started over (a restart forgets it) and covered is not
+	// reported
+	l2 := newArmLedger()
+	l2.lifts["r.gr"] = armLift{at: t0, farm: true, armOn: t0.Add(-30 * time.Minute)}
+	if info := l2.openArm("r.gr", "uniqip_on", row, hold, 1, t0.Add(time.Hour)); info.farmSteps != 1 || info.farmCovered != -1 || info.wouldHoldFarm != 50*time.Minute {
+		t.Fatalf("after a rehydrated farm arm: %+v", info)
+	}
+}
