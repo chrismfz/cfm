@@ -1,0 +1,57 @@
+-- scripts/waf_corpus/replay_body_facts.lua: it runs rules 418 / 419 over
+-- body_facts.log lines the way the edge would (docs/waf.md "Replaying the
+-- body facts"). Run with: luajit scripts/tests/waf_replay_body_facts_test.lua
+
+local fails = 0
+local function check(cond, msg)
+  if cond then return end
+  fails = fails + 1
+  io.stderr:write("FAIL: " .. msg .. "\n")
+end
+
+local dir = os.tmpname(); os.remove(dir); os.execute("mkdir -p " .. dir)
+local input = dir .. "/in.log"
+local f = assert(io.open(input, "w"))
+f:write(table.concat({
+  -- an attack: shell.php sent as a GIF (419 DISGUISE)
+  "2026-12-17T10:00:00+02:00 198.51.100.1 a.example POST /index.php enc=mp bytes=467 n=1 closed=1 past=0 F:file:.php:image/gif:gif:296~mm~av!php_tag+eval+sg_post us=39",
+  -- a WordPress media upload whose JPEG holds a chance <?= (no hit)
+  "2026-12-17T10:00:01+02:00 198.51.100.2 a.example POST /wp-admin/async-upload.php enc=mp bytes=3073103 n=1 closed=1 past=1 F:async-upload:.jpg:image/jpeg:jpeg:3072000!php_echo us=3",
+  -- PHP in a field past 32 KB (418)
+  "2026-12-17T10:00:02+02:00 198.51.100.3 a.example POST /index.php?x=1 enc=ue bytes=40060 n=2 closed=0 past=1 f:pad:-:-:text:40000 f:x:-:-:text:25!php_short+system+sg_get us=3",
+  -- the cPanel proxy session API: skipped (Step 0d)
+  "2026-12-17T10:00:03+02:00 198.51.100.4 cpanel.a.example POST /cpsess123/json-api/cpanel enc=ue bytes=40060 n=1 closed=0 past=1 f:content:-:-:php:40000!php_tag us=3",
+  -- the operator's test address: skipped with --skip-ip
+  "2026-12-17T10:00:04+02:00 203.0.113.7 a.example POST /x enc=ue bytes=40060 n=1 closed=0 past=1 f:x:-:-:text:40000!php_tag us=3",
+  -- before --since: skipped
+  "2026-12-17T09:00:00+02:00 198.51.100.5 a.example POST /x enc=ue bytes=40060 n=1 closed=0 past=1 f:x:-:-:text:40000!php_tag us=3",
+  -- no marker: not a candidate
+  "2026-12-17T10:00:05+02:00 198.51.100.6 a.example POST /x enc=ue bytes=10 n=1 closed=0 past=0 f:x:-:-:text:5 us=3",
+  -- a line in another format: counted as malformed, never dropped silently
+  "garbage",
+}, "\n") .. "\n")
+f:close()
+
+local out, err = dir .. "/out", dir .. "/err"
+local cmd = ("luajit scripts/waf_corpus/replay_body_facts.lua --lua configs/lua --since 2026-12-17T09:30 --skip-ip 203.0.113.7 < %s > %s 2> %s")
+  :format(input, out, err)
+local rc = os.execute(cmd)
+check(rc == 0 or rc == true, "the tool runs")
+local function slurp(p) local h = io.open(p) local s = h and h:read("*a") or "" if h then h:close() end return s end
+local o, e = slurp(out), slurp(err)
+
+check(e:find("#replay lines=8 candidates=3 hits=2 errors=0 malformed=1 unparsed=0", 1, true) ~= nil, "summary counts (got " .. e .. ")")
+check(o:find("419\tWAF_UPLOAD_CONTENT:FACTS_DISGUISE\tPOST\t/index.php\t2026-12-17T10:00:00", 1, true) ~= nil,
+      "the disguised upload is a 419 hit")
+check(o:find("418\tWAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_SHORT_FIELD\tPOST\t/index.php\t2026-12-17T10:00:02", 1, true) ~= nil,
+      "PHP past 32 KB is a 418 hit, path without the query")
+check(not o:find("async-upload", 1, true), "a chance <?= in a JPEG is no hit")
+check(not o:find("/cpsess", 1, true), "the cPanel session API is skipped")
+check(not o:find("10:00:04", 1, true) and not o:find("09:00:00", 1, true), "--skip-ip and --since honoured")
+
+os.execute("rm -rf " .. dir)
+if fails > 0 then
+  io.stderr:write(("waf_replay_body_facts tests: %d FAILED\n"):format(fails))
+  os.exit(1)
+end
+print("waf_replay_body_facts: ok")

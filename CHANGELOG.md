@@ -20,6 +20,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`scripts/waf_corpus/replay_body_facts.lua`:** replays the WAF's body-facts
+  rules (418, 419) over a node's `body_facts.log`, with the node's own Lua.
+  A rule change is measured on every body the fleet has seen, in seconds,
+  instead of a week of live logonly hits (`docs/waf.md`, "Replaying the body
+  facts"). Its first run covered 3.13 M bodies on 8 nodes.
+
+### Changed
+- **WAF rules 418 / 419 count `<?=` inside a binary part only next to a call
+  or a request superglobal** (an image, a PDF, audio, or unnamed binary
+  bytes). The replay found the lone three-byte tag by chance in WordPress
+  media uploads (JPEG / PNG / WebP of 0.1–3 MB) and in an app's own binary
+  deploy upload, never in an attack. A shell's `<?=`$_GET[c]`?>` still
+  counts, and so do `<?php`, the short tag and webshell names. Both rules
+  stay logonly. 419 goes to block after a day live (its 12 hits on the
+  current parser were all attacks). 418 waits for the body rules in
+  `ngx_cfm`: the WordPress file editor's save is its one remaining false hit.
+
 ### Fixed
 - **edge_health check E no longer reports a CFM daemon restart as an origin
   fault.** While the daemon restarts (a deploy), the challenge locations get

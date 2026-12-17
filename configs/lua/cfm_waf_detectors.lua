@@ -11066,14 +11066,6 @@ local BF_PHP_MARKERS = {
   "ws_b374k", "ws_c99", "ws_r57", "ws_indoxploit", "ws_0byt3m1n1", "ws_weevely",
 }
 
-local function bf_first_php_marker(p)
-  for i = 1, #BF_PHP_MARKERS do
-    local m = BF_PHP_MARKERS[i]
-    if p.hits[m] then return m end
-  end
-  return nil
-end
-
 -- Rule 418's two kinds of marker (2026-12-16, cfm-edge's php_short and
 -- sg_* markers). PHP context: the source itself is there (an opening tag, the
 -- verified short tag, a webshell's name). A call: a function a shell runs,
@@ -11100,31 +11092,6 @@ local function bf_first(p, list)
   return nil
 end
 
--- Rule 418: PHP in a body the module saw past the 32 KB the rules here read
--- (`past=1`): a part with a PHP-context marker, or a call next to a request
--- superglobal. The facts say past=1 for the body, not for one marker, so the
--- tag names the first part that qualifies: PAST_<MARKER>_FILE / _FIELD, a
--- call's tag ending _SG. A cfm-edge older than php_short / sg_* (before
--- 2026-12-16) reports neither: there a short-tag shell's only marker is its
--- call, and 418 does not see it (logonly: a gap in the measurement, never a
--- block).
-function _M.detect_body_facts_past(f)
-  if not f or not f.past then return nil end
-  for i = 1, #f.parts do
-    local p = f.parts[i]
-    if p.any_hit then
-      local where = p.file and "_FILE" or "_FIELD"
-      local m = bf_first(p, BF_PHP_CONTEXT)
-      if m then return "PAST_" .. m:upper() .. where end
-      local c = bf_first(p, BF_PHP_CALLS)
-      if c and bf_first(p, BF_SUPERGLOBALS) then
-        return "PAST_" .. c:upper() .. "_SG" .. where
-      end
-    end
-  end
-  return nil
-end
-
 -- What a web server runs, by the uploaded file's extension (cfm-edge
 -- modules/cfm_body/src/magic.rs ext_group's Script).
 local BF_SCRIPT_EXT = {
@@ -11141,20 +11108,71 @@ local BF_BINARY_CLASS = {
   flac = true, ole = true, rtf = true,
 }
 
+-- `<?=` is three bytes, and in megabytes of binary data it turns up by
+-- chance even in the form cfm-edge verifies there (followed by PHP-shaped
+-- bytes): the 2026-12-17 replay of the fleet's facts found it alone in
+-- WordPress media uploads (JPEG / PNG / WebP of 0.1-3 MB) and in an app's
+-- own 1.5 MB binary deploy upload, never in an attack. So in a binary part
+-- (an image, a PDF, audio, or bytes cfm-edge could not name, class `bin`)
+-- the echo tag counts for rules 418 and 419 only next to a call or a request
+-- superglobal, as a shell's has (`<?=`$_GET[c]`?>`, `<?=system($_GET[c])?>`);
+-- chance bytes never spell `$_get` too. `<?php`, the verified short tag and a
+-- webshell's name count alone, as before.
+local BF_ECHO = { php_echo = true, php_echo_pct = true }
+-- Also the executables (elf, exe), which cfm-edge scans; archives it does not
+-- scan, so they carry no marker.
+local BF_OTHER_BINARY = { bin = true, elf = true, exe = true }
+local function bf_binary(p)
+  return BF_BINARY_CLASS[p.class] or BF_OTHER_BINARY[p.class]
+end
+local function bf_first_evidence(p, list)
+  local echo_ok = not bf_binary(p)
+    or bf_first(p, BF_PHP_CALLS) ~= nil or bf_first(p, BF_SUPERGLOBALS) ~= nil
+  for i = 1, #list do
+    local m = list[i]
+    if p.hits[m] and (echo_ok or not BF_ECHO[m]) then return m end
+  end
+  return nil
+end
+
+-- Rule 418: PHP in a body the module saw past the 32 KB the rules here read
+-- (`past=1`): a part with a PHP-context marker, or a call next to a request
+-- superglobal. The facts say past=1 for the body, not for one marker, so the
+-- tag names the first part that qualifies: PAST_<MARKER>_FILE / _FIELD, a
+-- call's tag ending _SG. A cfm-edge older than php_short / sg_* (before
+-- 2026-12-16) reports neither: there a short-tag shell's only marker is its
+-- call, and 418 does not see it (logonly: a gap in the measurement, never a
+-- block).
+function _M.detect_body_facts_past(f)
+  if not f or not f.past then return nil end
+  for i = 1, #f.parts do
+    local p = f.parts[i]
+    if p.any_hit then
+      local where = p.file and "_FILE" or "_FIELD"
+      local m = bf_first_evidence(p, BF_PHP_CONTEXT)
+      if m then return "PAST_" .. m:upper() .. where end
+      local c = bf_first(p, BF_PHP_CALLS)
+      if c and bf_first(p, BF_SUPERGLOBALS) then
+        return "PAST_" .. c:upper() .. "_SG" .. where
+      end
+    end
+  end
+  return nil
+end
+
 -- Rule 419: an uploaded file that is not what it claims, whole (the facts
 -- cover the whole file, rules 402 / 412 / 415 read what is within 32 KB):
 --   DISGUISE  a script name whose bytes or declared type promise another
 --             format (`shell.php` sent as image/jpeg, a JPEG named .php): `~mm`
 --   POLYGLOT  a binary format (an image, a PDF, audio) carrying a PHP marker
---             (in a binary format the module counts `<?=` only when PHP
---             follows it)
+--             (`<?=` only next to a call or a superglobal: bf_first_evidence)
 function _M.detect_body_facts_disguise(f)
   if not f then return nil end
   for i = 1, #f.parts do
     local p = f.parts[i]
     if p.file then
       if p.mm and p.ext and BF_SCRIPT_EXT[p.ext] then return "DISGUISE" end
-      if BF_BINARY_CLASS[p.class] and p.any_hit and bf_first_php_marker(p) then
+      if BF_BINARY_CLASS[p.class] and p.any_hit and bf_first_evidence(p, BF_PHP_MARKERS) then
         return "POLYGLOT"
       end
     end

@@ -1561,13 +1561,20 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   that is not what it claims, whole (402 / 412 / 415 read within 32 KB): a
   script extension whose bytes or declared type promise another format
   (`shell.php` as `image/jpeg`; `~mm`), or an image / PDF / audio file with a
-  PHP marker (in a binary format the module counts `<?=` only when PHP
-  follows it).
+  PHP marker (the echo tag only next to a call or a superglobal).
 
-Neither runs on `is_known_legit_php_upload_endpoint`. **First reading**
-(rigel, 2026-12-16): all 10 `past=1` bodies were legitimate saves of PHP
-files (the WordPress file editor's `newcontent`, the cPanel File Manager), so
-418 measures before any promotion; a promotion needs the editors told apart.
+**`<?=` alone in a binary part is no evidence** (2026-12-17). The tag is
+three bytes. In megabytes of binary data it turns up by chance, even in the
+form cfm-edge verifies there (followed by PHP-shaped bytes). So in an image, a
+PDF, audio, an executable or bytes cfm-edge could not name (class `bin`), both
+rules count it
+only next to a call or a request superglobal, as a shell's has
+(`<?=`$_GET[c]`?>`, `<?=system($_GET[c])?>`). Chance bytes never also spell
+`$_get`. `<?php`, the verified short tag and a webshell's name count alone.
+The replay below found the lone tag only in WordPress media uploads (JPEG /
+PNG / WebP of 0.1–3 MB, through `async-upload.php` and
+`/wp-json/wp/v2/media`) and in an app's own 1.5 MB binary deploy upload,
+never in an attack.
 
 **Simulation (2026-12-16).** `scripts/waf_corpus/body_facts_corpus.lua`
 writes 15 attacks and 11 benign bodies of the shapes the facts are for, and
@@ -1600,6 +1607,66 @@ luajit scripts/waf_corpus/run.lua --facts-bin <cfm-edge>/modules/cfm_body/target
   plugin-editor save stays clean when its PHP is within 32 KB (the fleet's
   editor hits had markers past it).
 - **Prefilter misses:** none. Every attack's facts held a marker.
+
+**Replay of the fleet's facts (2026-12-17).** `replay_body_facts.lua` (below)
+ran both rules over every body the 8 nodes' `body_facts.log` held.
+
+- **The whole log, 3.13 M bodies since 14–16 Dec.** The false hits were:
+  - the chance `<?=` in WordPress media uploads (fixed by the rule above);
+    most of these came from the parser before cfm-edge #56, which counted a
+    bare `<?=` in a binary format;
+  - the WordPress theme / plugin editor (`admin-ajax.php`, `newcontent`);
+  - cPanel File Manager saves on `/cpsess…` (the replay now skips these:
+    Step 0d passes them before the WAF).
+- **The current parser only (1.64 M bodies since 2026-12-17 02:45), live hits
+  matching:**
+  - **419: 12 hits, all attacks.** 10 `DISGUISE` (`.php` sent as GIF / PNG /
+    JPEG with `eval` / `system` / `file_put_contents`, a wp-file-manager
+    connector upload). 2 `POLYGLOT` (a DedeCMS `select_images_post.php` PNG
+    with `<?php` and `move_uploaded_file`).
+  - **418: 3 hits, none an attack.** One WordPress editor save of a plugin
+    file larger than 32 KB, and two binary deploy uploads carrying a lone
+    `<?=` (gone with the rule above).
+
+So 419 is ready to move once the echo change has a day live. 418 is not. The
+WordPress editor's save sends `action=edit-theme-plugin-file` after
+`newcontent`, so the action falls past the 32 KB the Lua reads, and the facts
+carry no field values. Telling the save apart needs the body scored as rule
+417 scores it, which is ROADMAP §4 step 2 (the rules in `ngx_cfm`). An
+exemption keyed on `admin-ajax.php` is the unsafe kind (FP case 6).
+
+### Replaying the body facts
+
+To measure a body-facts rule change on everything a node has seen, run the
+WAF over its `body_facts.log` (read-only; the node's own Lua modules):
+
+```bash
+zcat -f /var/log/cfm-edge/body_facts.log* | \
+  luajit scripts/waf_corpus/replay_body_facts.lua --lua /var/lib/cfm/lua \
+    --since 2026-12-17T02:45 --skip-ip <your test address> > /tmp/hits.tsv
+```
+
+On a node without `luajit` use cfm-edge's own build of it:
+`/usr/lib/cfm-edge/luajit/bin/luajit-2.1.*`. To try a change before it ships,
+point `--lua` at a checkout's `configs/lua`. The tool prints one TSV line per
+418 / 419 hit (rule, reason, method, path, time, facts) and a summary on
+stderr.
+
+It differs from the live WAF:
+- it cannot see `cfm.lua`'s gates before the WAF, so a body the edge did not
+  read for the WAF still counts;
+- it skips `/cpsess` URIs on every host, not only the cPanel proxy
+  subdomains;
+- it passes the logged URI as written, where the edge passes the normalised
+  one;
+- as at the edge, a rule that blocks first ends the check, so a body another
+  rule already blocks does not show among 418 / 419's hits.
+
+So read a hit as "the rule would match", and compare with `cfm.waf.log`. A
+line it could not read is counted (`malformed=`, `unparsed=`), never dropped
+silently.
+Use `--since` for the time the node got the cfm-edge parser you measure:
+older lines were written by an older parser.
 
 **Pre-filter measurement.** cfm.lua logs `[cfm] body_facts_prefilter_miss
 waf_rule_id=<id>` (WARN, once a minute per rule) when a body-PHP rule
