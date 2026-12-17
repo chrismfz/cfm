@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.17
+
 ### Added
 - **The edge config includes `/etc/cfm-edge/cfm-certs.conf` when it exists**
   (a glob: no file, nothing included), next to `cfm-body.conf`. It is the
@@ -29,8 +33,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   logs a `loaded` line to compare with sslcollector's `ingest`; the Lua
   still serves every certificate. Nothing writes the file: it goes by hand
   on a canary first (`docs/ssl-collector.md`).
-
-## 2026.12.17
 
 ### Changed
 - **WAF rule 418 (logonly) reads PHP as PHP, not a function's name.** A part
