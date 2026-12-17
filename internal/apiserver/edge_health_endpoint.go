@@ -716,6 +716,9 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	}
 	findings = append(findings, edgeReloadFinding(engine, reload, time.Unix(now, 0), &sev))
 
+	// ── Check J: the edge serves the daemon's certificates (edge_health_certs.go) ─
+	findings = append(findings, servedCertFinding(ctx, engine, time.Unix(now, 0), &sev))
+
 	sort.SliceStable(findings, func(i, j int) bool {
 		return sevRank(findings[i]["severity"].(string)) > sevRank(findings[j]["severity"].(string))
 	})

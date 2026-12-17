@@ -194,3 +194,11 @@ func TestClipKeepsRunes(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// Text from the daemon reaches a terminal without control characters (an
+// escape sequence from a tenant's certificate or a local listener).
+func TestNoControl(t *testing.T) {
+	if got := noControl("a\x1b[31mb\x07c\td é"); got != "a[31mbcd é" {
+		t.Fatalf("noControl = %q", got)
+	}
+}

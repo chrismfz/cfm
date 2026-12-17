@@ -69,6 +69,9 @@ func (c *Collector) Stats() Stats {
 		c.mu.RUnlock()
 	}
 	sc := c.statsCache
+	if sc.ver != c.verSeen {
+		c.verSeen, c.verSince = sc.ver, time.Now()
+	}
 	c.statsMu.Unlock()
 
 	bySrc := make(map[Source]int, len(sc.bySrc))
