@@ -624,7 +624,9 @@ for f in "$EDG"; do
   # lines only (check_edge_listen_v6.sh fails on anything else in them).
   # cfm-body.con[f]: the operator's ngx_cfm drop-in on a canary (cfm_body,
   # its log_format / map / access_log only; the conf's comment above it).
-  want_incs="$idir/cfm-body.con[f] $idir/cfm-listen-v6-http.con[f] $idir/cfm-listen-v6-https.con[f] $idir/cfm-panel-listeners.conf $idir/challenge_waf_bypass.conf $idir/mime.types $idir/trusted_proxies.conf "
+  # cfm-certs.con[f]: the same for the native cert store (one
+  # cfm_certs_shadow line, http level; the conf's comment above it).
+  want_incs="$idir/cfm-body.con[f] $idir/cfm-certs.con[f] $idir/cfm-listen-v6-http.con[f] $idir/cfm-listen-v6-https.con[f] $idir/cfm-panel-listeners.conf $idir/challenge_waf_bypass.conf $idir/mime.types $idir/trusted_proxies.conf "
   [ "$incs" = "$want_incs" ] \
     || err "$f: the conf includes [$incs] — expected exactly [$want_incs]; an included file is not scanned by this guard."
   mzones_of["$f"]=$(sed -n 's/^MZONE //p' <<< "$parsed")
