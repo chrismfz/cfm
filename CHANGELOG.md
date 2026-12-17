@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.17
+
 ### Changed
 - **WAF rule 418 (logonly) reads PHP as PHP, not a function's name.** A part
   counts when it holds PHP context (`<?php`, `<?=`, the short tag `<?`, a
