@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.17
+
 ### Added
 - **The WAF reads cfm-edge's `drop=` / `hidden=`.** From cfm-edge #68 a
   body-facts line too long for 4 KB drops whole parts, plain ones first
@@ -33,8 +37,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   how often a long body hides something. An older cfm-edge never writes
   `hidden=`. The replay
   tool counts the cut and hidden lines (`docs/edge-body-facts.md`).
-
-## 2026.12.17
 
 ### Changed
 - **WAF rule 419 blocks** (`WAF_UPLOAD_CONTENT:FACTS_DISGUISE` /
