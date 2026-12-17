@@ -42,6 +42,10 @@ type webdetectorWrapped struct {
 	// Global ignore (from [global] IGNORE_IPS/IGNORE_NETS)
 	ipIgnore *IPIgnore
 
+	// [webdetector] WAF_TEST_IPS (wafTestIPSet; nil = none): the bridge
+	// keeps no state for them and their WAF hits only reach cfm.waf.log.
+	wafTest func(string) bool
+
 	// Track background servers so hot-reload waits for ports to be free.
 	srvWG    sync.WaitGroup
 	stopOnce sync.Once
@@ -260,6 +264,9 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 			if w.ipIgnore != nil {
 				b.SetBypassFunc(w.ipIgnore.ShouldIgnore)
 			}
+			// Set every time (nil included): a reload that empties
+			// WAF_TEST_IPS must clear the previous list.
+			b.SetWAFTestFunc(w.wafTest)
 			// The v2-reject holds live outside the bridge: re-impose them on
 			// this one, so a config reload cannot be used to wait one out.
 			// After the bypass wiring, so an IP added to IGNORE_IPS is dropped.
@@ -421,8 +428,17 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					if len(alsoRuleIDs) > 0 {
 						entry["also_rule_ids"] = alsoRuleIDs
 					}
+					// A WAF test address (WAF_TEST_IPS): logged, marked, and
+					// nothing else: no history row, no autoblock event.
+					wafTest := b.IsWAFTestIP(ip)
+					if wafTest {
+						entry["test"] = true
+					}
 					if buf, err := json.Marshal(entry); err == nil {
 						logging.LogfWAF("%s", string(buf))
+					}
+					if wafTest {
+						return
 					}
 
 					w.eng.RecordWAFTrigger(ip, host, uri, method, action, reason, ttl, asn, asnName, country, countryISO, wafRuleID, ua, referer, contentType, fingerprint, alsoRuleIDs)
@@ -1262,6 +1278,8 @@ func init() {
 
 		// Wire IGNORE_IPS / IGNORE_NETS to engine immediately (before RunOnce).
 		// The bridge gets it inside startOnce.Do once edge mode starts.
+		wafTest := wafTestIPSet(wafTestIPs(kv))
+		engine.SetWAFTestFunc(wafTest)
 		if ipIgnore != nil {
 			engine.SetBypassFunc(ipIgnore.ShouldIgnore)
 		}
@@ -1324,6 +1342,7 @@ func init() {
 			eng:      engine,
 			cfg:      cfg,
 			ipIgnore: ipIgnore,
+			wafTest:  wafTest,
 			extQ:     make(chan core.Alert, 2048),
 		}, nil
 

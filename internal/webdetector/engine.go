@@ -729,6 +729,10 @@ type Engine struct {
 	// bypassFunc: covers IGNORE_IPS / IGNORE_NETS — skip emit entirely for these IPs.
 	// Set once at startup via SetBypassFunc (no lock needed).
 	bypassFunc func(string) bool
+	// wafTestFunc: [webdetector] WAF_TEST_IPS (SetWAFTestFunc). The engine
+	// ingests nothing of theirs: a WAF test run (403s, 404 probes, malpath
+	// samples) must not count toward any per-IP or per-vhost signal.
+	wafTestFunc func(string) bool
 
 	// chalExcludeFunc: covers ASN/UA/PTR challenge-exclude rules.
 	// Signature mirrors ChallengeExclude.Match but returns only (action, matched).
@@ -1945,6 +1949,12 @@ const (
 func (e *Engine) ingest(rec LogRec, rawLine string) {
 	host := strings.ToLower(strings.TrimSpace(rec.Host))
 	if host == "" {
+		return
+	}
+	// A WAF test address (WAF_TEST_IPS) is not traffic: its run of attack
+	// samples must feed no counter (403 / 404 / 40x, malpath, the vhost-wide
+	// signals), or it ends in a ban or a vhost challenge for everyone.
+	if e.isWAFTestIP(rec.IP) {
 		return
 	}
 	// The traffic mix counts every request, before any exemption below
@@ -4246,7 +4256,7 @@ func uaMatchAny(ua string, subs []string) bool {
 //
 // Thread-safe. Non-blocking.
 func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string) {
-	if ip == "" {
+	if ip == "" || e.isWAFTestIP(ip) {
 		return
 	}
 	// Normalize just like ingest() does
@@ -4933,6 +4943,17 @@ func (e *Engine) SetChalExcludeHotFunc(fn func(ip, host, ua string, asn, ptr fun
 // solver-farm finding IPs as block-exempt crawlers. Must be called before RunOnce.
 func (e *Engine) SetChalGoodBotFunc(fn func(ip, ptr string, budget *int) (string, bool)) {
 	e.chalGoodBotFunc = fn
+}
+
+// SetWAFTestFunc wires [webdetector] WAF_TEST_IPS (nil: none). Must be called
+// before RunOnce.
+func (e *Engine) SetWAFTestFunc(fn func(string) bool) {
+	e.wafTestFunc = fn
+}
+
+// isWAFTestIP reports whether ip is one of [webdetector] WAF_TEST_IPS.
+func (e *Engine) isWAFTestIP(ip string) bool {
+	return e != nil && e.wafTestFunc != nil && e.wafTestFunc(ip)
 }
 
 // isBypassed reports whether ip is in the global IGNORE_IPS / IGNORE_NETS list.

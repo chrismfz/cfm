@@ -3706,6 +3706,30 @@ function _M.also_rule_ids(hits, headline_id)
   return out
 end
 
+-- The verdict a WAF test address ([webdetector] WAF_TEST_IPS) is told in its
+-- X-CFM-WAF response header: "none" when nothing matched, else the headline
+-- "<rule id>:<action>" first, then every other matched rule's, at most
+-- ALSO_RULE_IDS_MAX of them ("401:block,402:block,418:logonly"). Rule ids
+-- and actions only: never a reason tag, which can carry request bytes.
+function _M.test_verdict(hit, headline_id, action, hits)
+  if not hit then return "none" end
+  local hid = tonumber(headline_id)
+  local out = { tostring(hid or 0) .. ":" .. tostring(action or "challenge"):gsub("[^%w_]", "") }
+  local seen = { [hid or 0] = true }
+  if type(hits) == "table" then
+    for _, h in ipairs(hits) do
+      local id = tonumber(h and h.waf_rule_id)
+      if id and id > 0 and not seen[id] then
+        seen[id] = true
+        local a = tostring(h.action or "-"):gsub("[^%w_]", "")
+        out[#out + 1] = id .. ":" .. a
+        if #out > ALSO_RULE_IDS_MAX then break end
+      end
+    end
+  end
+  return table.concat(out, ",")
+end
+
 function _M.should_push(shdict, ip, reason, action, rule_id)
   if not shdict or not ip or ip == "" then return true end
   -- Dedup on (ip, reason FAMILY, action tier).

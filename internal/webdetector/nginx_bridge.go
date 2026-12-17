@@ -90,7 +90,13 @@ type NginxBridge struct {
 	// bypassFn is IGNORE_IPS / IGNORE_NETS (SetBypassFunc; read through
 	// bypassed). Atomic: a detectors.conf reload sets it again while the
 	// handlers and the edge ban rebuild beside the polls read it.
-	bypassFn       atomic.Pointer[func(string) bool]
+	bypassFn atomic.Pointer[func(string) bool]
+	// wafTestFn is [webdetector] WAF_TEST_IPS (SetWAFTestFunc; read through
+	// IsWAFTestIP): an operator's own test addresses. Their decisions are the
+	// IGNORE bypass's (no per-IP state), their pushes keep no state and their
+	// observations are dropped, while the edge still runs the WAF for them
+	// (unlike IGNORE, which the edge exempts from everything).
+	wafTestFn      atomic.Pointer[func(string) bool]
 	hostBypassFunc func(string) bool // host-level permanent allow (CHALLENGE_HOST_BYPASS); set once at startup, before serving starts
 	stats          bridgeStatsState
 
@@ -694,6 +700,28 @@ func (b *NginxBridge) SetBypassFunc(fn func(string) bool) {
 // bypassed reports whether ip is on IGNORE_IPS / IGNORE_NETS.
 func (b *NginxBridge) bypassed(ip string) bool {
 	fn := b.bypassFn.Load()
+	return fn != nil && (*fn)(ip)
+}
+
+// SetWAFTestFunc wires [webdetector] WAF_TEST_IPS (nil: none). Safe to call
+// while serving (a detectors.conf reload).
+func (b *NginxBridge) SetWAFTestFunc(fn func(string) bool) {
+	if b == nil {
+		return
+	}
+	if fn == nil {
+		b.wafTestFn.Store(nil)
+	} else {
+		b.wafTestFn.Store(&fn)
+	}
+}
+
+// IsWAFTestIP reports whether ip is one of [webdetector] WAF_TEST_IPS.
+func (b *NginxBridge) IsWAFTestIP(ip string) bool {
+	if b == nil {
+		return false
+	}
+	fn := b.wafTestFn.Load()
 	return fn != nil && (*fn)(ip)
 }
 
@@ -2322,7 +2350,10 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 
 	// ── NEW: static bypass — always allow, ignores ipState/vhState entirely ──
-	if b.bypassed(ip) {
+	// A WAF test address (WAF_TEST_IPS) is answered the same way: what the
+	// test measures is the WAF, which the edge runs before this decision, and
+	// a per-IP state an earlier test request left must not decide the next.
+	if b.bypassed(ip) || b.IsWAFTestIP(ip) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"ip_action":    "allow",
@@ -2944,16 +2975,21 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 	// The OnTrigger hook below still receives the verbatim "challenge_v2" so
 	// cfm.waf.log / waf_trigger history / WAFHitEvent carry the real tier
 	// (wafsec feeds on action=="block" only, so autoblock stays un-keyed).
+	// A WAF test address (WAF_TEST_IPS) keeps no state: no rung mark, no
+	// ipState. The hook below still runs (cfm.waf.log), and skips the rest.
+	wafTest := b.IsWAFTestIP(msg.IP)
 	storeAction := msg.Action
 	if msg.Action == "challenge_v2" {
 		storeAction = "challenge"
-		MarkChallengeV2IP(msg.IP)
+		if !wafTest {
+			MarkChallengeV2IP(msg.IP)
+		}
 	}
 
 	// logonly is a "dry-run audit" action:
 	// - it should be logged (via OnTrigger hook)
 	// - but it MUST NOT create an active IP decision in the bridge
-	if msg.Action != "logonly" {
+	if msg.Action != "logonly" && !wafTest {
 		b.mu.Lock()
 		b.ipState[msg.IP] = b.pushedIPEntryLocked(msg.IP, storeAction, time.Now().Add(ttl), reason, msg.WAFRuleID)
 		b.mu.Unlock()
@@ -3156,7 +3192,9 @@ func (b *NginxBridge) handleObserve(w http.ResponseWriter, r *http.Request) {
 	// Fire hook (do not block bridge). Dispatched async — InjectObserved
 	// writes history rows and runs the ingest pipeline, either of which
 	// can spike well past the Lua client's decision_timeout_ms.
-	if b.OnObserve != nil {
+	// A WAF test address's 403s are not counted (WAF_TEST_IPS): a test run
+	// must not grow into a 403-flood decision.
+	if b.OnObserve != nil && !b.IsWAFTestIP(ip) {
 		b.dispatchHook(func() {
 			b.OnObserve(ip, host, uri, method, status, reason, wafRuleID, ua)
 		})

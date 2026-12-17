@@ -2,6 +2,7 @@ package sslcollector
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,6 +324,12 @@ type WebdetectorBridgeConfig struct {
 	// renders the field in every file; the edge reads an ABSENT field (an older
 	// daemon's file) as false (cfm_bridge_cfg.lua), a fail-safe.
 	MicroCacheEnforce bool
+	// WAFTestIPs mirrors [webdetector] WAF_TEST_IPS to the edge: the
+	// operator's own test addresses (canonical net.IP strings, at most a
+	// handful; the detectors parser validates them). cfm.lua logs every WAF
+	// hit of theirs (no push cooldown) and answers them an X-CFM-WAF header
+	// with the verdict. Rendered as a set; empty = none.
+	WAFTestIPs []string
 }
 
 // WriteWebdetectorBridgeConfig atomically writes a Lua module exposing
@@ -368,6 +375,7 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 			"  fp_policy = %s,\n"+
 			"  site_cache = %s,\n"+
 			"  micro_cache_enforce = %s,\n"+
+			"  waf_test_ips = {%s},\n"+
 			"}\n",
 		luaBool(cfg.ClearanceRefresh),
 		luaBool(cfg.OriginKeepalive),
@@ -381,6 +389,30 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 		luaBool(cfg.FPPolicy),
 		luaBool(cfg.SiteCache),
 		luaBool(cfg.MicroCacheEnforce),
+		luaAddrSet(cfg.WAFTestIPs),
 	)
 	return writeLuaFileAtomic(luaPath, content, cfmGID, "sslcollector", "[sslcollector]", "webdetector bridge config")
+}
+
+// luaAddrSet renders addresses as a Lua set body (` ["1.2.3.4"] = true,`).
+// Only what parses as an address is written, in its canonical form, so
+// nothing else can reach the generated file. An IPv4 address is written in
+// its IPv4-mapped form too: on a dual-stack listen nginx reports an IPv4
+// client as ::ffff:a.b.c.d, which Go reads as a.b.c.d.
+func luaAddrSet(ips []string) string {
+	var b strings.Builder
+	for _, s := range ips {
+		ip := net.ParseIP(strings.TrimSpace(s))
+		if ip == nil {
+			continue
+		}
+		fmt.Fprintf(&b, " [%q] = true,", ip.String())
+		if v4 := ip.To4(); v4 != nil {
+			fmt.Fprintf(&b, " [%q] = true,", "::ffff:"+v4.String())
+		}
+	}
+	if b.Len() > 0 {
+		b.WriteString(" ")
+	}
+	return b.String()
 }
