@@ -19,12 +19,14 @@ week while the root cause was the engine version (nginx ≥ 1.29.7 turned native
 upstream keepalive ON by default, SNI-blind), and nothing correlated the two.
 
 Read-only: it reads files, the nft ruleset, `systemctl show` and the edge
-unit's journal, and runs the edge binary's `-v` for the version. It never runs
-`-t`, reloads, blocks or changes config.
+unit's journal, runs the edge binary's `-v` for the version, and makes TLS
+handshakes with the edge on 127.0.0.1 (check J: the handshake only, no
+request). It never runs `-t`, reloads, blocks or changes config.
 
 Code: `internal/apiserver/edge_health_endpoint.go` (checks A–G),
 `internal/apiserver/edge_health_webshield.go` (check H),
 `internal/apiserver/edge_health_reload.go` (check I),
+`internal/apiserver/edge_health_certs.go` (check J),
 `internal/mcpserver/edge_health.go` (the tool),
 `internal/mcpserver/whats_wrong_edge_health.go` (the `whats_wrong` mapping).
 
@@ -55,6 +57,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | G | `origin-real-ip` | the origin's configuration |
 | H | `web-dnat-order` | nft ruleset + WebShield access log |
 | I | `edge-reload-stale` | the edge's processes, `/var/lib/cfm/lua`, the edge unit's journal |
+| J | `served-cert` | the daemon's certificate index, the edge's `/__ssl_debug`, TLS handshakes with the edge |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -317,6 +320,79 @@ Not changed here: the cfm-edge unit itself (`chrismfz/cfm-edge`).
 `PrivateTmp=`, would keep securetmp from breaking it; both go through that
 repo's canary recipe.
 
+### J. The edge serves the daemon's certificates (`served-cert`)
+
+The edge picks a certificate per SNI from its own copy of the daemon's
+index: `sslcollector.lua` in each worker today, cfm-edge's native store
+later (cfm-edge `ROADMAP.md` §4, which needs this check before that store
+serves anything). Nothing compared that copy with the daemon: a worker that
+never took a new version, a pair the Lua kept (`keep_old`) or held
+(`merge_shrink`), or no certificate at all (nginx's default) went unseen
+until a visitor met it.
+
+The check asks the edge itself. For each sampled name it makes a TLS
+handshake with the edge's HTTPS listener on 127.0.0.1 (the DNAT target,
+`HTTPS_PORT`, 9043) with that SNI, takes the leaf, and compares its sha256
+with the fingerprint the daemon's index holds for the name (the same lookup
+as the edge's: the exact name, then the longest wildcard suffix). Only the
+handshake: no request is sent, so nothing reaches the access log, the WAF or
+the counters. The sample, at most 50 handshakes, 4 at a time, 3 s each, 15 s
+in all:
+
+- the names whose certificate changed in the last 7 days (a renewal is where
+  a stale copy shows first), newest first, at most 20;
+- random exact names up to 40 in all;
+- up to 10 random wildcard zones, through the name
+  `cfm-edge-health-probe.<zone>`.
+
+Never a name the edge cannot be asked about by SNI: an IP address (a
+certificate's CN; a TLS client sends no SNI for one, and the edge then serves
+its fallback certificate), or anything but a plain ASCII host name. A probe
+the 15 s budget (or the caller) cut off is not a failed handshake: it is
+counted in `not_probed` and left out.
+
+It compares only a settled version: the index's version must be the one the
+edge reports (`/__ssl_debug` on 127.0.0.1:9080, the DNAT health probe's URL)
+and at least 2 min old, and an index that changes while it is read or probed
+is not compared. The edge's version is ONE shared key that the first worker
+to poll the daemon's `/stats` sets, before any worker has taken the new dump
+in: a match says the edge's polling sees the version, not that every worker
+holds it. That is what the sampled handshakes check. Each worker fetches the
+dump itself within ~20 s of its poll, hence the 2 min.
+
+Severities:
+
+- no active edge engine ⇒ `ok` (`measured: false`);
+- a name served a certificate that does not cover it or has expired, while
+  the index holds a valid, not self-signed one ⇒ `critical` (visitors get a
+  certificate error);
+- a name served a valid certificate for it that is not the index's (an older
+  copy the edge kept, a worker on an old version), or a failed handshake ⇒
+  `warn`;
+- the edge still reports another version 10 min after the index changed ⇒
+  `warn`: no edge worker has seen the new version on `/stats`, so the edge's
+  polling is failing (the socket, its token, a backoff), and renewals and new
+  sites since then are likely not served;
+- a newer version than 2 min, the edge reporting another version for less
+  than 10 min, an index that moved while read or probed, an empty index, or
+  no name that can be asked by SNI ⇒ `ok` (`measured: false`);
+- no index in this process, `/__ssl_debug` unreadable, every handshake
+  failed, or none finished within the budget ⇒ `unknown`.
+
+A served certificate counts as `critical` only against an index entry that
+is valid now (not before its `NotBefore`, not after its `NotAfter`, not
+self-signed). Go's TLS client parses the whole chain, more strictly than
+OpenSSL: a malformed intermediate in a site's chain would show as a failed
+handshake (`warn`) where browsers connect.
+
+Evidence: `index_version`, `index_version_since`, `edge_ready`,
+`edge_version`, `probed`, `not_probed`, `recent_changes_probed`, `matched`,
+and up to 20 each of `wrong`,
+`different` and `handshake_failed` (name, both fingerprints' first 16 hex,
+both `not_after`, the served subject, whether it covers the name). `next`
+points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
+`sslcollector` (the edge's ingest lines).
+
 ## Output
 
 ```jsonc
@@ -336,7 +412,7 @@ repo's canary recipe.
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–I, most severe first
+    // one finding per check A–C, E–J, most severe first
   ]
 }
 ```
@@ -365,7 +441,8 @@ nginx); otherwise `sources` says it was not evaluated.
   reloaded; check I covers CFM's Lua and a failed reload), WAF / challenge Lua
   errors.
 - Latency split (`uct`/`uht`/`luams`/`sslr`), 499 rates, worker respawns,
-  cert/SSL edge errors.
+  SSL errors in the edge's error log (check J samples the served
+  certificates, it does not read those).
 - A notifier alert on a 421 rate.
 - The two-vhost same-IP integration test (backend-observed SNI == Host, zero
   421) belongs in a test harness, not this read tool.

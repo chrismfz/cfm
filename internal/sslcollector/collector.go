@@ -45,6 +45,11 @@ type Collector struct {
 
 	statsMu    sync.Mutex
 	statsCache statsCache
+	// verSeen and verSince: the last version Stats reported and when it
+	// first did (statsMu). edge_health reads them through IndexView to give
+	// the edge's workers time to take a new version before it compares.
+	verSeen  string
+	verSince time.Time
 
 	// known files + memo sigs (for cheap stat loop)
 	filesMu    sync.RWMutex

@@ -158,6 +158,11 @@ func Start(
 		return
 	}
 
+	if ssl != nil {
+		// edge_health's served-cert check compares the edge with this index.
+		edgeHealthCertIndex = ssl.IndexView
+		edgeHealthCertIndexVersion = func() string { return ssl.Stats().Version }
+	}
 	configureDebugCaptureFromConfig(cfg)
 	setMFARolloutPolicyFromConfig(cfg)
 

@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- `edge_health` check J (`served-cert`), also in `cfm edge check` and
+  `whats_wrong`: does the edge serve the certificate the daemon's index names?
+  It makes a TLS handshake (no request) with the edge on 127.0.0.1 for up to
+  50 sampled names, renewals of the last 7 days first, and compares the
+  served leaf with the index. `critical` when a name gets a certificate that
+  does not cover it or has expired while the daemon holds a valid one, `warn`
+  for an older valid copy, a failed handshake, or an edge whose polling of
+  the daemon has not seen a new version 10 min after the change. It waits
+  until the edge reports the index's version and that version is 2 min old,
+  and never probes an IP address or a name it cannot send as SNI. Until now nothing compared the
+  edge's copy of the certificates with the daemon's; cfm-edge's native
+  certificate store (its ROADMAP §4) needs this before it serves anything.
+  `docs/edge-health.md` J.
 
 ## 2026.12.17
 
