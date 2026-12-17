@@ -123,6 +123,18 @@ check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.
 check(det.detect_body_facts_past(nil) == nil, "418: not reported")
 
 check(det.detect_body_facts_disguise(P(SHELL_JPG)) == "DISGUISE", "419: shell.php as image/jpeg is a DISGUISE")
+-- A call alone is no evidence in a binary part (2026-12-17 review): a PDF's own
+-- JavaScript says eval(, a document can quote system( in its text.
+for _, m in ipairs({ "eval", "system", "gzinflate", "fput_contents" }) do
+  for _, cls in ipairs({ "pdf", "ole", "rtf", "png" }) do
+    check(det.detect_body_facts_disguise(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.x:-:" .. cls .. ":89000!" .. m .. " us=3"))
+          == nil, "419: " .. m .. " alone in a " .. cls .. " is not a POLYGLOT")
+  end
+end
+check(det.detect_body_facts_disguise(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.pdf:application/pdf:pdf:89000!system+sg_get us=3"))
+      == "POLYGLOT", "419: a call next to a superglobal in a PDF is")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.jpg:image/jpeg:jpeg:89000!ws_c99 us=3"))
+      == "POLYGLOT", "419: a webshell's name in a JPEG is")
 check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.jpg:image/jpeg:jpeg:2900!php_tag us=3"))
       == "POLYGLOT", "419: a JPEG with <?php is a POLYGLOT")
 -- every binary class name the module prints (magic.rs Class::name) is read

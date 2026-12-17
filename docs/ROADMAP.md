@@ -506,7 +506,8 @@ is the decision log it cites, not a chat):
          container does.
        419 met all three and **blocks since 2026-12-18** with its ban held
        (`HoldAutoblock`, `RULE_419 = 0`): after #2133 the replay of 3.2 M
-       bodies found 12 hits, all attacks, its live hits matched, and the
+       bodies found 12 hits, all attacks; live it logged no hit in a day
+       (earlier armed rules blocked the same requests first), and the
        test address's samples answered as the container did. 418 waits for
        step 2: its one false-hit shape is the WordPress file editor's save,
        which only a score of the whole body tells apart from a shell.

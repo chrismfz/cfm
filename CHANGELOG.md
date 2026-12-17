@@ -29,8 +29,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   false one. It is an edge 403 only: the ban is held per rule (`RULE_419 = 0`;
   `= 1` arms it), and the rule runs late with the other held rules, so an
   armed rule that also catches the request keeps the ban. Without the facts
-  (an older cfm-edge, `cfm edge body off`) it stands down. 418 stays
-  logonly.
+  (an older cfm-edge, `cfm edge body off`, a body the edge does not read for
+  the WAF) it stands down. In an image, a PDF or a document a PHP call alone
+  (a PDF's own `eval(`) no longer makes a `POLYGLOT`: it needs PHP context or
+  a call next to a superglobal. 418 stays logonly.
 
 ## 2026.12.17
 
