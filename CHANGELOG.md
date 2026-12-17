@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.17
+
 ### Changed
 - **WAF rule 419 blocks** (`WAF_UPLOAD_CONTENT:FACTS_DISGUISE` /
   `FACTS_POLYGLOT`, from cfm-edge's body facts): an uploaded file that is not
@@ -33,8 +37,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the WAF) it stands down. In an image, a PDF or a document a PHP call alone
   (a PDF's own `eval(`) no longer makes a `POLYGLOT`: it needs PHP context or
   a call next to a superglobal. 418 stays logonly.
-
-## 2026.12.17
 
 ### Added
 - **`scripts/waf_corpus/replay_body_facts.lua`:** replays the WAF's body-facts
