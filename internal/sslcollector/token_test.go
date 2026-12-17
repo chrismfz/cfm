@@ -371,3 +371,32 @@ func TestWriteLuaTokenLeavesNoTmp(t *testing.T) {
 		t.Fatalf("unexpected content: %q", string(data))
 	}
 }
+
+// [webdetector] WAF_TEST_IPS reaches the edge as a Lua set of canonical
+// addresses; anything that is not an address never reaches the file.
+func TestWriteWebdetectorBridgeConfig_WAFTestIPs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	luaPath := filepath.Join(dir, "cfm_bridge_config.lua")
+
+	if err := WriteWebdetectorBridgeConfig(luaPath, WebdetectorBridgeConfig{}, 0); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	data, _ := os.ReadFile(luaPath)
+	if !strings.Contains(string(data), "  waf_test_ips = {},\n") {
+		t.Fatalf("empty list: want an empty set, got %q", data)
+	}
+
+	cfg := WebdetectorBridgeConfig{WAFTestIPs: []string{"203.0.113.7", "2001:DB8::1", `1.2.3.4"] = true, x = {`, "::ffff:198.51.100.2"}}
+	if err := WriteWebdetectorBridgeConfig(luaPath, cfg, 0); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	data, _ = os.ReadFile(luaPath)
+	want := `  waf_test_ips = { ["203.0.113.7"] = true, ["::ffff:203.0.113.7"] = true, ["2001:db8::1"] = true, ["198.51.100.2"] = true, ["::ffff:198.51.100.2"] = true, },` + "\n"
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("want %q in %q", want, data)
+	}
+	if strings.Contains(string(data), "x = {") {
+		t.Fatalf("a non-address reached the generated file: %q", data)
+	}
+}

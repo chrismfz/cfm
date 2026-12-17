@@ -70,6 +70,9 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// in DRY-RUN (verdict on the observe header, no ngx.exec, nothing
 		// stored) without disarming any vhost.
 		MicroCacheEnforce: kvBool(wdKV, "MICRO_CACHE_ENFORCE", true),
+		// The operator's own WAF test addresses (docs/waf.md "Testing the
+		// WAF from your own address"); empty by default.
+		WAFTestIPs: wafTestIPs(wdKV),
 	}
 	// Guard nonsense values; the Lua side re-guards but keep the
 	// published file sane. Idle must stay below Apache's

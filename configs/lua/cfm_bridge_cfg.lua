@@ -40,6 +40,10 @@
 --                       Not an opt-in (the per-vhost policy store arms vhosts);
 --                       false = cfm_cache.lua stops caching: no feed poll, no
 --                       cache gate, no X-CFM-Cache header, no stats push)
+--   waf_test_ips        table, a set of address strings (empty when the
+--                       file/field is missing; [webdetector] WAF_TEST_IPS, the
+--                       operator's own WAF test addresses: cfm.lua logs every
+--                       WAF hit of theirs and answers them X-CFM-WAF)
 --   micro_cache_enforce boolean (default FALSE when file/field missing; the
 --                       Site Cache Tier B ENFORCE gate — [webdetector]
 --                       MICRO_CACHE_ENFORCE, which the daemon defaults ON and
@@ -55,7 +59,7 @@ local PATH = "/var/lib/cfm/lua/cfm_bridge_config.lua"
 -- Served when the file is missing or unloadable (fresh install, upgrade
 -- lag). clearance_refresh=true mirrors the historical fail-safe default;
 -- the origin_* fields stay nil so callers fall back to their defaults.
-local FALLBACK = { clearance_refresh = true }
+local FALLBACK = { clearance_refresh = true, waf_test_ips = {} }
 
 -- Hoisted to module scope: this module's state persists across requests
 -- (unlike cfm.lua's chunk), and fc.get only consults opts on a cache
@@ -108,6 +112,16 @@ local OPTS = {
     -- micro gate ngx.exec to a cache location. Mirror-image of site_cache's
     -- fail-safe idiom: HTML caching never starts from a file the edge cannot read.
     out.micro_cache_enforce = (val.micro_cache_enforce == true)
+    -- WAF test addresses ([webdetector] WAF_TEST_IPS): a set of strings.
+    -- Anything else in the field is dropped (an older daemon has no field:
+    -- an empty set, nobody is a test address).
+    local wti = {}
+    if type(val.waf_test_ips) == "table" then
+      for k, v in pairs(val.waf_test_ips) do
+        if v == true and type(k) == "string" and k ~= "" then wti[k] = true end
+      end
+    end
+    out.waf_test_ips = wti
     return out
   end,
 }

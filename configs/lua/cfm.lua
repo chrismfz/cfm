@@ -2095,6 +2095,12 @@ if waf_runs then
     if bf_prof then pcall(bf.prof_end) end
     if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port, bf_prof) end
     maybe_flush_waf_insp()
+    -- A WAF test address ([webdetector] WAF_TEST_IPS) is told the verdict:
+    -- the matched rule ids and actions ("none" when the WAF ran clean), so a
+    -- test script needs no log access. Nobody else ever gets this header.
+    if waf_ran and waf.test_verdict and (_bridge_cfg.waf_test_ips or {})[ip] then
+      ngx.header["X-CFM-WAF"] = waf.test_verdict(hit, waf_rule_id, waf_action, waf_hits)
+    end
     if hit then
       waf_action = waf_action or "challenge"
       local p_host = ngx.var.host or host
@@ -2170,7 +2176,11 @@ if waf_runs then
       -- load-bearing: it is what writes the (per-IP) rung mark the verify
       -- gate keys on, so a body-carried payload must not dodge it.
       local function push_and_log_waf_hit()
-        if waf.should_push and waf.should_push(SH, ip, reason, waf_action, waf_rule_id) then
+        -- A WAF test address ([webdetector] WAF_TEST_IPS) skips the push
+        -- cooldown: a test run wants every hit in cfm.waf.log (the daemon
+        -- keeps no state for it and logs it "test":true).
+        if waf.should_push and ((_bridge_cfg.waf_test_ips or {})[ip]
+                                or waf.should_push(SH, ip, reason, waf_action, waf_rule_id)) then
           -- Forensic fields (UA / Referer / Content-Type) are always
           -- attached. The single cfm.waf.log now emits one JSON record
           -- per trigger carrying everything Go knows: timestamp, action,

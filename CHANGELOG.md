@@ -20,7 +20,26 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`[webdetector] WAF_TEST_IPS`: test the WAF from your own address with real
+  requests.**
+  - For a listed address the edge runs the whole WAF as usual, 403s included.
+  - It answers an `X-CFM-WAF` header with the matched rule ids and actions
+    (`401:block,418:logonly`, or `none`).
+  - The daemon keeps no state for it: no per-IP decision, no history row, no
+    autoblock, and the log-driven engine counts none of its requests (403 /
+    404 / malpath thresholds, vhost signals). Each hit goes to `cfm.waf.log`
+    with `"test":true`, without the per-IP push cooldown. The rest of its
+    decision is `IGNORE_IPS`'s as well; ClamAV still scans its uploads.
+
+  Before this, a test run from one address could not be read: the first block
+  hit left a per-IP block, which then refused the benign samples after it, and
+  the cooldown kept most hits out of the log.
+
+  The key takes exact addresses only, at most 8, and is empty by default. It is
+  not a whitelist: put the address in an nft allow as well, and on an Imunify360
+  node in Imunify's whitelist (`docs/waf.md`, "Testing the WAF from your own
+  address").
 
 ## 2026.12.17
 

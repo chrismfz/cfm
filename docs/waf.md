@@ -233,6 +233,58 @@ This is exactly what `cfm.lua` would see at access-phase time. Useful for:
   see what triggers them.
 - **New detectors** — sanity-check before pushing to production.
 
+### Testing the WAF from your own address (`WAF_TEST_IPS`)
+
+The offline check above runs `cfm_waf.lua` alone. To test a rule with real
+requests through a node's edge (its real config, HTTP/2, chunked bodies,
+cfm-edge's body facts), list the address you test from in that node's
+`[webdetector] WAF_TEST_IPS` (exact addresses, at most 8; applies within
+~15 s, no reload). For that address:
+
+- the WAF runs as for anyone, and its 403s stand;
+- every response the WAF checked carries `X-CFM-WAF`: the matched rules as
+  `<id>:<action>`, the headline first (`401:block,402:block`), or `none`.
+  No header means the WAF did not run for that request (a path or method it
+  skips, an error, or an edge whose Lua predates the key);
+- nothing stays behind. The bridge keeps no per-IP decision for it (its
+  answer is the `IGNORE_IPS` one, so the block one sample earned cannot
+  refuse the next), and records no history row, no autoblock event and no
+  403 observation. The log-driven engine ingests none of its requests
+  either: a run of attack samples counts toward no 403 / 404 / malpath
+  threshold and no vhost-wide signal. Each hit is logged to `cfm.waf.log` with `"test":true`,
+  without the per-(IP, family, tier) cooldown.
+
+The bridge's answer for it is the `IGNORE_IPS` one for the whole decision,
+not only the per-IP part. A test address also passes the edge ban, the
+proxied-client IP filter, client policies, traffic rules and vhost (lockdown
+included) challenges, on the panel ports too. An edge that cached an allow for
+it keeps that answer up to `EDGE_OK_IP_TTL` after you remove the address.
+What the edge does after the WAF still runs. ClamAV still scans its uploads,
+so an EICAR or webshell sample still raises the infected-upload notification,
+and inline mode refuses it (`clam_block`). `X-CFM-WAF` shows what the rules
+matched; what was enforced can differ, for example a challenge converted to
+logonly for a client holding a clearance. Test with POSTs or uncached paths
+when the host is behind Cloudflare: a cache rule that ignores
+`Cache-Control` could store the header with the page.
+
+It is not `IGNORE_IPS`: the edge exempts an ignored address from everything,
+the WAF included (`cfm.lua` Step 0a). It whitelists nothing else either. Other
+detectors can still ban the address (ModSecurity at the origin, for one), so put
+it in an nft allow as well (`cfm allow`, or the dyndns list). On an Imunify360
+node, add it to Imunify's whitelist too:
+
+```bash
+imunify360-agent ip-list local add --purpose white <ip> --comment "cfm WAF test"
+```
+
+Imunify graylists an address whose requests trip its own WAF at the origin.
+Its graylist then drops the address's port 443 in the filter table *after*
+CFM's DNAT. The node stops answering that address altogether, even though
+CFM's NAT rule runs first. This happened on virgo on 2026-12-17, during the
+first test run.
+
+Remove the address when the test is done.
+
 ### Investigating FPs in `cfm.waf.log`
 
 Every WAF trigger writes one JSON object per line to `cfm.waf.log`, with
