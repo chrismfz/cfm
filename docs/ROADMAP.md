@@ -496,6 +496,19 @@ is the decision log it cites, not a chat):
        past 32 KB) and 419 (a disguised or polyglot upload, whole) read them;
        `body_facts_prefilter_miss` logs a body-PHP rule's hit on a body whose
        facts hold no marker (`docs/waf.md` "Rules 418 and 419").
+       **Promotion (operator, 2026-12-17):** not after a fixed week. A rule
+       moves out of logonly when:
+       - the replay of every body the fleet's `body_facts.log` holds
+         (`scripts/waf_corpus/replay_body_facts.lua`, current parser
+         only) shows no false hit;
+       - its live hits agree for a day;
+       - the test address's samples (`WAF_TEST_IPS`) answer as the
+         container does.
+       419 meets the first and third as of 2026-12-17 (12 hits, all attacks,
+       once a lone chance `<?=` in a binary part stopped counting), so it goes to block
+       with its ban held (`HoldAutoblock`) after a day live. 418 waits for
+       step 2: its one false-hit shape is the WordPress file editor's save,
+       which only a score of the whole body tells apart from a shell.
      - **Step 2, plan: the body scan moves into the module, the decision
        stays in Lua.** The cost is reading the bytes: the Lua rules spend
        ~14 ms on a cut body's first 32 KB, the module 13–34 µs (p50) on a

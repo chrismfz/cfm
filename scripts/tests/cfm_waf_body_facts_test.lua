@@ -89,6 +89,36 @@ check(det.detect_body_facts_past(P("enc=ue bytes=40050 n=2 closed=0 past=1 f:x:-
 -- php_short is not a polyglot marker (a chance `<? $` in compressed bytes)
 check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.jpg:image/jpeg:jpeg:2900!php_short us=3"))
       == nil, "419: php_short alone in an image is not a POLYGLOT")
+-- `<?=` in a binary part is no evidence (2026-12-17 replay: WordPress media
+-- uploads and an app's binary deploy upload, never an attack).
+check(det.detect_body_facts_past(P("enc=raw bytes=1536000 n=1 closed=0 past=1 f:-:-:-:bin:1536000~av!php_echo us=3")) == nil,
+      "418: <?= in a binary raw body is not PHP")
+check(det.detect_body_facts_past(P("enc=mp bytes=3073103 n=1 closed=1 past=1 F:async-upload:.jpg:image/jpeg:jpeg:3072000!php_echo us=3")) == nil,
+      "418: <?= in a JPEG is not PHP")
+check(det.detect_body_facts_past(P("enc=mp bytes=3073103 n=1 closed=1 past=1 F:a:.jpg:image/jpeg:jpeg:3072000!php_echo+php_tag us=3"))
+      == "PAST_PHP_TAG_FILE", "418: <?php in a JPEG still is")
+check(det.detect_body_facts_past(P("enc=ue bytes=40050 n=2 closed=0 past=1 f:x:-:-:text:25!php_echo us=3"))
+      == "PAST_PHP_ECHO_FIELD", "418: <?= in a text field still is")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=95251 n=2 closed=1 past=0 F:file:.webp:image/webp:webp:94926!php_echo us=3")) == nil,
+      "419: <?= alone in a WebP is not a POLYGLOT")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.png:image/png:png:2900!php_echo_pct us=3")) == nil,
+      "419: the encoded <?= alone in a PNG is not a POLYGLOT")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=12063 n=1 closed=1 past=0 F:upload:-:image/png:png:11887!php_tag+sg_files+move_upload us=3"))
+      == "POLYGLOT", "419: a PNG with <?php and move_uploaded_file is (DedeCMS, rigel 2026-12-17)")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.gif:image/gif:gif:2900!php_echo+system us=3"))
+      == "POLYGLOT", "419: <?= next to a call in a GIF still is")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.gif:image/gif:gif:89000!php_echo+sg_get us=3"))
+      == "POLYGLOT", "419: <?=`$_GET[c]` in a GIF past 32 KB still is (the superglobal)")
+check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.gif:image/gif:gif:89000!php_echo+sg_get us=3"))
+      == "PAST_PHP_ECHO_FILE", "418: <?=`$_GET[c]` in a GIF past 32 KB still is")
+check(det.detect_body_facts_past(P("enc=raw bytes=1536000 n=1 closed=0 past=1 f:-:-:-:bin:1536000!php_echo+system+sg_get us=3"))
+      == "PAST_PHP_ECHO_FIELD", "418: <?= with a call and a superglobal in binary bytes still is")
+-- A control byte up front makes a part `bin`: a lone <?= there is no evidence,
+-- the shell's superglobal still is.
+check(det.detect_body_facts_past(P("enc=raw bytes=40100 n=1 closed=0 past=1 f:-:-:-:bin:40100!php_echo+sg_post us=3"))
+      == "PAST_PHP_ECHO_FIELD", "418: a bin body with <?= and $_POST still is")
+check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.so:application/octet-stream:elf:89000!php_echo us=3")) == nil,
+      "418: a lone <?= in an ELF is not PHP")
 check(det.detect_body_facts_past(nil) == nil, "418: not reported")
 
 check(det.detect_body_facts_disguise(P(SHELL_JPG)) == "DISGUISE", "419: shell.php as image/jpeg is a DISGUISE")
