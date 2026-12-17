@@ -391,7 +391,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		// The requests to CFM's own services, said but never counted.
 		ownNote := ""
 		if ownDrops > 0 {
-			ownNote = " (" + itoa(ownDrops) + " more went to CFM's own services, the challenge server, the API or the daemon's sockets, which answer nothing while the daemon restarts: not counted)"
+			ownNote = " (" + itoa(ownDrops) + " more went to CFM's own services, the challenge server or the API, which answer nothing while the daemon restarts: not counted)"
 		}
 		const dropNext = "edge_error_tail grep=\"upstream prematurely closed\" for the failing hosts, then dmesg_tail grep=segfault (a crashing origin worker) and service_status for the origin daemon"
 
@@ -909,8 +909,13 @@ func noResponseHeader(line string) bool {
 // hasUpstreamPeer reports whether the edge selected an upstream peer for this
 // request — i.e. uaddr names a real address rather than "-"/absent. See
 // ehUaddrRe for why Check E requires it.
+//
+// Read outside every quoted value (stripQuoted): `cf="..."` sits before
+// `uaddr=` and nginx does not escape spaces, so a client sending
+// `CF-Connecting-IP: x uaddr=1.2.3.4` would otherwise give an edge-made 502
+// a peer and count it.
 func hasUpstreamPeer(line string) bool {
-	m := ehUaddrRe.FindStringSubmatch(line)
+	m := ehUaddrRe.FindStringSubmatch(stripQuoted(line))
 	if m == nil {
 		return false
 	}
@@ -923,7 +928,9 @@ func hasUpstreamPeer(line string) bool {
 // edgeHealthCFMOwnPeers are CFM's own services the edge proxies to, as
 // configs/cfm-edge.conf names them (TestCFMOwnPeers_MatchTheEdgeConf pins the
 // list against every loopback proxy_pass there): the challenge server and the
-// daemon's API (/cfm-admin). A unix socket under CFM's run dirs is CFM's too.
+// daemon's API (/cfm-admin). A unix socket under CFM's run dirs is CFM's too,
+// defensively: the edge reaches the daemon's sockets from Lua cosockets, which
+// never set $upstream_addr, so no access line names one today.
 // cPanel's cpsrvd (127.0.0.1:2082) is not: a panel that drops is a finding.
 var edgeHealthCFMOwnPeers = map[string]bool{
 	"127.0.0.1:9098": true, // upstream cfm_challenge
@@ -938,8 +945,16 @@ var ehUpOwnRe = regexp.MustCompile(`(?:^|\s)up=cfm_own(?:\s|$)`)
 // edgeHealthCFMOwnPeers or a unix socket under /run/cfm or /var/run/cfm.
 // The daemon restarts on every CFM upgrade, and for those seconds each of
 // these answers nothing: counted as an origin drop, one deploy read as "an
-// origin-wide fault" (qualityweb and virgo, 2026-12-17).
+// origin-wide fault" (qualityweb and virgo, 2026-12-17). The exclusion has no
+// time limit: a challenge server that stays down while the API answers is not
+// seen here (it is CFM's own fault, not the origin's).
+//
+// Both fields are read outside every quoted value (stripQuoted), as
+// lineStatus reads the status: a client's `User-Agent: x up=cfm_own` or
+// `CF-Connecting-IP: x uaddr=127.0.0.1:9098` would otherwise take its own
+// origin drops out of the count.
 func cfmOwnPeer(line string) bool {
+	line = stripQuoted(line)
 	if ehUpOwnRe.MatchString(line) {
 		return true
 	}

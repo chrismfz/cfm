@@ -633,7 +633,7 @@ func TestCFMOwnPeer(t *testing.T) {
 		"127.0.0.1:9098": true, "127.0.0.1:6060": true,
 		"unix:/var/run/cfm/cfm_nginx.sock": true, "unix:/run/cfm/ingest.sock": true,
 		"127.0.0.1:2082": false, "84.54.49.202:443": false, "unix:/tmp/other.sock": false,
-		"unix:/var/run/cfmx/a.sock": false, `"127.0.0.1:9098,"`: true,
+		"unix:/var/run/cfmx/a.sock": false, "127.0.0.1:9098, 127.0.0.1:9098": true,
 	} {
 		if got := cfmOwnPeer(ownDropLine("x.gr", uaddr, "cfm_apache", 0)); got != own {
 			t.Errorf("%s: own = %v, want %v", uaddr, got, own)
@@ -669,5 +669,24 @@ func TestCFMOwnPeers_MatchTheEdgeConf(t *testing.T) {
 		if !seen[p] {
 			t.Errorf("edgeHealthCFMOwnPeers lists %s, which the edge conf no longer proxies to", p)
 		}
+	}
+}
+
+// A client's own header text cannot make its origin drops read as CFM's
+// (up=cfm_own in the User-Agent, uaddr= in CF-Connecting-IP, which comes
+// before the real uaddr), nor give an edge-made 502 a peer.
+func TestOriginDrop_ClientTextCannotRelabel(t *testing.T) {
+	ua := dropLine("x.gr", "502", 0) + ` ua="M up=cfm_own y"`
+	cf := strings.Replace(dropLine("x.gr", "502", 0), " host=", ` cf="x uaddr=127.0.0.1:9098 y" host=`, 1)
+	if cfmOwnPeer(ua) || cfmOwnPeer(cf) {
+		t.Fatalf("client text relabelled an origin drop: ua=%v cf=%v", cfmOwnPeer(ua), cfmOwnPeer(cf))
+	}
+	edgeMade := strings.Replace(strings.Replace(dropLine("x.gr", "502", 0), "uaddr=84.54.49.202:443", "uaddr=-", 1),
+		" host=", ` cf="x uaddr=1.2.3.4 y" host=`, 1)
+	if hasUpstreamPeer(edgeMade) {
+		t.Fatal("client text gave an edge-made 502 an upstream peer")
+	}
+	if !hasUpstreamPeer(dropLine("x.gr", "502", 0)) {
+		t.Fatal("a real origin peer was lost")
 	}
 }

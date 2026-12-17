@@ -136,15 +136,19 @@ block, admin error page) names no peer, so neither counts.
 
 Nor does a request to one of CFM's own services behind the edge
 (`cfmOwnPeer`): labelled `up=cfm_own` (the challenge page and the verify), or
-its peer is the challenge server (`127.0.0.1:9098`), the daemon's API
-(`127.0.0.1:6060`, `/cfm-admin`) or a unix socket under `/run/cfm/` or
-`/var/run/cfm/`. Those answer nothing for the seconds the daemon restarts,
+its peer is the challenge server (`127.0.0.1:9098`) or the daemon's API
+(`127.0.0.1:6060`, `/cfm-admin`); a unix socket under `/run/cfm/` or
+`/var/run/cfm/` too, defensively (the edge reaches the daemon's sockets from
+Lua, which logs no upstream). Both fields are read outside the quoted values,
+like the status, so a client's header text cannot relabel its own line. Those
+answer nothing for the seconds the daemon restarts,
 which every CFM upgrade does: counted, one deploy read as "an origin-wide
 fault" (qualityweb and virgo, 2026-12-17). They are said in the summary and as
 `cfm_own_no_response` in the evidence, never counted. cPanel's cpsrvd
 (`127.0.0.1:2082`) is not CFM's and still counts. A test pins the list
 against every loopback peer `configs/cfm-edge.conf` proxies to, so a new CFM
-service there must be listed.
+service there must be listed. The exclusion has no time limit: a challenge
+server that stays down while the API answers is not seen by this check.
 
 The status is read only from the line with its quoted values blanked:
 client-controlled fields such as `cf=` sit before `status=` and nginx does not

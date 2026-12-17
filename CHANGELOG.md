@@ -24,11 +24,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - `edge_health` check E (`origin-premature-close`, also `cfm edge check` and
   `whats_wrong`) no longer reads a CFM upgrade as "an origin-wide fault". For
   the seconds the daemon restarts, the edge's requests to CFM's own services
-  (the challenge page and verify on 127.0.0.1:9098, `/cfm-admin` on :6060,
-  the daemon's unix sockets) get a 502 with no response header, and the check
+  (the challenge page and verify on 127.0.0.1:9098, `/cfm-admin` on :6060)
+  get a 502 with no response header, and the check
   counted them as origin drops: a warn after every deploy (qualityweb and
   virgo, 2026-12-17). They are now listed apart (`cfm_own_no_response`) and
-  never counted; cPanel's cpsrvd still counts. `docs/edge-health.md` E.
+  never counted; cPanel's cpsrvd still counts. The check also reads the peer
+  outside the log line's quoted values now: a client could put `uaddr=` in
+  its `CF-Connecting-IP` header and give an edge-made 502 an origin peer.
+  `docs/edge-health.md` E.
 
 ## 2026.12.17
 
