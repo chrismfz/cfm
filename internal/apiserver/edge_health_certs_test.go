@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"errors"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -53,6 +54,7 @@ type certWorld struct {
 	view    sslcollector.IndexView
 	served  map[string]*x509.Certificate
 	failing map[string]bool
+	failErr error           // what a failing probe returns (default: a plain error)
 	slow    map[string]bool // blocks until the budget runs out
 	edgeVer string
 	// edgeVerFn, when set, answers the edge's version (and can move the index).
@@ -89,6 +91,9 @@ func (w *certWorld) install(t *testing.T) {
 			return nil, errors.New("wrong address " + addr)
 		}
 		if w.failing[sni] {
+			if w.failErr != nil {
+				return nil, w.failErr
+			}
 			return nil, errors.New("handshake failed")
 		}
 		if w.slow[sni] {
@@ -246,9 +251,23 @@ func TestServedCert_HandshakeFailures(t *testing.T) {
 	if f := runJ(now); f["severity"] != "warn" {
 		t.Fatalf("one failed handshake: %v", f)
 	}
+	// Every handshake failed after the connect: the edge is there and serves
+	// nobody, a finding, not an unknown.
 	w.failing = map[string]bool{"a.example.gr": true, "www.a.example.gr": true, "wild.gr": true, edgeHealthCertProbeLabel + ".wild.gr": true}
-	if f := runJ(now); f["severity"] != "unknown" {
+	if f := runJ(now); f["severity"] != "warn" {
 		t.Fatalf("every handshake failed: %v", f)
+	}
+	// No TCP connection at all: unknown.
+	w.failErr = &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+	if f := runJ(now); f["severity"] != "unknown" {
+		t.Fatalf("no connection: %v", f)
+	}
+	// The edge refuses the handshake with an alert for a name it holds a
+	// valid certificate for: visitors cannot connect, critical.
+	w.failErr = tls.AlertError(40)
+	w.failing = map[string]bool{"a.example.gr": true}
+	if f := runJ(now); f["severity"] != "critical" || len(f["evidence"].(map[string]any)["handshake_refused"].([]map[string]any)) != 1 {
+		t.Fatalf("refused handshake: %v", f)
 	}
 }
 
@@ -265,8 +284,26 @@ func TestServedCert_EdgeOnAnotherVersion(t *testing.T) {
 		t.Fatalf("edge still fetching: %v (probed %v)", f, w.probed)
 	}
 	w.view.Since = now.Add(-edgeHealthCertBehind - time.Minute)
-	if f := runJ(now); f["severity"] != "warn" {
-		t.Fatalf("edge behind: %v", f)
+	f = runJ(now)
+	if f["severity"] != "warn" || len(w.probed) == 0 || f["evidence"].(map[string]any)["edge_behind"] != true {
+		t.Fatalf("edge behind: %v (probed %v)", f, w.probed)
+	}
+	// Behind AND serving an expired copy: the probes name it, critical.
+	w.served["a.example.gr"] = testLeaf(t, now.Add(-time.Hour), "a.example.gr")
+	if f := runJ(now); f["severity"] != "critical" || !strings.Contains(f["summary"].(string), "a.example.gr") {
+		t.Fatalf("edge behind, expired copy served: %v", f)
+	}
+}
+
+// A served certificate not valid yet is as bad as an expired one.
+func TestServedCert_NotYetValidServedIsCritical(t *testing.T) {
+	now := time.Now()
+	w := healthyCertWorld(t, now)
+	c := testLeaf(t, now.Add(200*24*time.Hour), "a.example.gr") // NotBefore = NotAfter - 90 d: in the future
+	w.served["a.example.gr"] = c
+	w.install(t)
+	if f := runJ(now); f["severity"] != "critical" {
+		t.Fatalf("not yet valid served: %v", f)
 	}
 }
 

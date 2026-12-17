@@ -30,15 +30,18 @@ func TestIndexViewLookupMatchesCollector(t *testing.T) {
 // IndexView on a real collector: a copy, its version is Stats', Since moves
 // only when the version does, and an empty index is ok.
 func TestCollectorIndexView(t *testing.T) {
-	c := &Collector{}
+	if _, ok := (&Collector{}).IndexView(); ok {
+		t.Fatal("a collector that never scanned has no index yet: not ok")
+	}
+	c := &Collector{exact: map[string]*Entry{}, wildSuffix: map[string]*Entry{}}
 	if v, ok := c.IndexView(); !ok || len(v.Exact) != 0 {
 		t.Fatalf("empty index: %+v %v", v, ok)
 	}
 	e := &Entry{Fingerprint: "a"}
 	c.mu.Lock()
 	c.exact, c.wildSuffix = map[string]*Entry{"a.gr": e}, map[string]*Entry{"w.gr": e}
-	c.forgetStats()
 	c.mu.Unlock()
+	c.forgetStats() // after mu, as scan.go: Stats takes statsMu, then mu
 	v1, ok := c.IndexView()
 	if !ok || v1.Version != c.Stats().Version || v1.Exact["a.gr"].Fingerprint != "a" || v1.Wild["w.gr"].Fingerprint != "a" {
 		t.Fatalf("view %+v", v1)
@@ -50,8 +53,8 @@ func TestCollectorIndexView(t *testing.T) {
 	// The same content in new maps (a rescan): same version, same Since.
 	c.mu.Lock()
 	c.exact, c.wildSuffix = map[string]*Entry{"a.gr": e}, map[string]*Entry{"w.gr": e}
-	c.forgetStats()
 	c.mu.Unlock()
+	c.forgetStats() // after mu, as scan.go: Stats takes statsMu, then mu
 	v2, _ := c.IndexView()
 	if v2.Version != v1.Version || !v2.Since.Equal(v1.Since) {
 		t.Fatalf("rescan moved the version: %s %v -> %s %v", v1.Version, v1.Since, v2.Version, v2.Since)
@@ -59,10 +62,54 @@ func TestCollectorIndexView(t *testing.T) {
 	// Another name: a new version and a later Since.
 	c.mu.Lock()
 	c.exact = map[string]*Entry{"a.gr": e, "c.gr": e}
-	c.forgetStats()
 	c.mu.Unlock()
+	c.forgetStats() // after mu, as scan.go: Stats takes statsMu, then mu
 	v3, _ := c.IndexView()
 	if v3.Version == v1.Version || v3.Since.Before(v1.Since) {
 		t.Fatalf("new name: %s %v", v3.Version, v3.Since)
+	}
+}
+
+// IndexView while scans swap the maps: every view is consistent (its version
+// is the one its maps hash to), never a mix (run under -race).
+func TestCollectorIndexViewDuringSwaps(t *testing.T) {
+	e := &Entry{Fingerprint: "a"}
+	c := &Collector{exact: map[string]*Entry{"ha.gr": e}, wildSuffix: map[string]*Entry{}}
+	versions := map[int]string{}
+	for n := 1; n <= 2; n++ {
+		m := map[string]*Entry{}
+		for i := 0; i < n; i++ {
+			m["h"+string(rune('a'+i))+".gr"] = e
+		}
+		probe := &Collector{exact: m, wildSuffix: map[string]*Entry{}}
+		versions[n] = probe.Stats().Version
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 2000; i++ {
+			m := map[string]*Entry{}
+			for j := 0; j < 1+i%2; j++ {
+				m["h"+string(rune('a'+j))+".gr"] = e
+			}
+			c.mu.Lock()
+			c.exact, c.wildSuffix = m, map[string]*Entry{}
+			c.mu.Unlock()
+			c.forgetStats()
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		v, ok := c.IndexView()
+		if !ok {
+			continue
+		}
+		if want, known := versions[len(v.Exact)]; known && v.Version != want {
+			t.Fatalf("view of %d names carries version %s, want %s", len(v.Exact), v.Version, want)
+		}
 	}
 }

@@ -336,8 +336,8 @@ handshake with the edge's HTTPS listener on 127.0.0.1 (the DNAT target,
 with the fingerprint the daemon's index holds for the name (the same lookup
 as the edge's: the exact name, then the longest wildcard suffix). Only the
 handshake: no request is sent, so nothing reaches the access log, the WAF or
-the counters. The sample, at most 50 handshakes, 4 at a time, 3 s each, 15 s
-in all:
+the counters. The sample, at most 50 handshakes, 4 at a time, 3 s each, 8 s
+in all (the whole report is one `whats_wrong` section with a 25 s budget):
 
 - the names whose certificate changed in the last 7 days (a renewal is where
   a stale copy shows first), newest first, at most 20;
@@ -348,7 +348,7 @@ in all:
 Never a name the edge cannot be asked about by SNI: an IP address (a
 certificate's CN; a TLS client sends no SNI for one, and the edge then serves
 its fallback certificate), or anything but a plain ASCII host name. A probe
-the 15 s budget (or the caller) cut off is not a failed handshake: it is
+the 8 s budget (or the caller) cut off is not a failed handshake: it is
 counted in `not_probed` and left out.
 
 It compares only a settled version: the index's version must be the one the
@@ -357,27 +357,35 @@ and at least 2 min old, and an index that changes while it is read or probed
 is not compared. The edge's version is ONE shared key that the first worker
 to poll the daemon's `/stats` sets, before any worker has taken the new dump
 in: a match says the edge's polling sees the version, not that every worker
-holds it. That is what the sampled handshakes check. Each worker fetches the
-dump itself within ~20 s of its poll, hence the 2 min.
+holds it. That is what the sampled handshakes check, as far as they reach:
+the edge's 9043 listener has no `reuseport`, so 50 loopback handshakes may
+land on a few workers, and one stale worker can go unsampled. Each worker
+fetches the dump itself within ~20 s of its poll, hence the 2 min.
 
 Severities:
 
 - no active edge engine ⇒ `ok` (`measured: false`);
-- a name served a certificate that does not cover it or has expired, while
-  the index holds a valid, not self-signed one ⇒ `critical` (visitors get a
-  certificate error);
+- a name served a certificate that does not cover it, has expired or is not
+  valid yet, or whose handshake the edge refused with a TLS alert, while the
+  index holds a valid, not self-signed one ⇒ `critical` (visitors get a
+  certificate error, or cannot connect at all);
 - a name served a valid certificate for it that is not the index's (an older
-  copy the edge kept, a worker on an old version), or a failed handshake ⇒
+  copy the edge kept, a worker on an old version), or a handshake that failed
+  after the connect without an alert (a timeout, a chain Go cannot parse) ⇒
   `warn`;
 - the edge still reports another version 10 min after the index changed ⇒
   `warn`: no edge worker has seen the new version on `/stats`, so the edge's
   polling is failing (the socket, its token, a backoff), and renewals and new
-  sites since then are likely not served;
+  sites since then are likely not served. The names are still probed then
+  (that is when an expired copy is served), so a `critical` above wins and
+  names the hosts (`edge_behind: true` in the evidence);
 - a newer version than 2 min, the edge reporting another version for less
   than 10 min, an index that moved while read or probed, an empty index, or
   no name that can be asked by SNI ⇒ `ok` (`measured: false`);
-- no index in this process, `/__ssl_debug` unreadable, every handshake
-  failed, or none finished within the budget ⇒ `unknown`.
+- no index in this process (or none built yet), `/__ssl_debug` unreadable,
+  no TCP connection to the edge for any name, none finished within the
+  budget, or the caller cancelled ⇒ `unknown`. Every handshake failing AFTER
+  the connect is not `unknown`: the edge is there and serves nobody.
 
 A served certificate counts as `critical` only against an index entry that
 is valid now (not before its `NotBefore`, not after its `NotAfter`, not
@@ -388,7 +396,7 @@ handshake (`warn`) where browsers connect.
 Evidence: `index_version`, `index_version_since`, `edge_ready`,
 `edge_version`, `probed`, `not_probed`, `recent_changes_probed`, `matched`,
 and up to 20 each of `wrong`,
-`different` and `handshake_failed` (name, both fingerprints' first 16 hex,
+`different`, `handshake_refused` and `handshake_failed` (name, both fingerprints' first 16 hex,
 both `not_after`, the served subject, whether it covers the name). `next`
 points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 `sslcollector` (the edge's ingest lines).

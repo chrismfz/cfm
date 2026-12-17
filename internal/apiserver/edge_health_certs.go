@@ -26,11 +26,15 @@ package apiserver
 // that). A mismatch past edgeHealthCertBehind therefore means the edge's
 // /stats polling is failing (socket, token, backoff).
 //
-// Severity: a served certificate that does not cover the name or has
-// expired, where the index holds a valid one, is `critical` (visitors get a
-// certificate error); any other difference (a valid certificate for the name,
-// just not the index's: an older copy the edge kept) is `warn`, as is a
-// failed handshake. A probe that cannot be made is `unknown`, never `ok`.
+// Severity: a served certificate that does not cover the name, has expired
+// or is not valid yet, or a handshake the edge refused with an alert, where
+// the index holds a valid one, is `critical` (visitors get a certificate
+// error or cannot connect); any other difference (a valid certificate for
+// the name, just not the index's: an older copy the edge kept) is `warn`, as
+// is a handshake that failed otherwise, and an edge whose /stats polling is
+// behind (still probed: that is when it serves an expired copy). A probe
+// that cannot be made (no TCP connection, out of time) is `unknown`, never
+// `ok`.
 
 import (
 	"context"
@@ -76,7 +80,9 @@ const (
 )
 
 // edgeHealthCertBudget bounds all the handshakes of one check (a var: tests).
-var edgeHealthCertBudget = 15 * time.Second
+// It is small because the whole edge_health report is one whats_wrong
+// section with a 25 s budget, and checks A–I run before this one.
+var edgeHealthCertBudget = 8 * time.Second
 
 var (
 	// edgeHealthCertIndex reads the daemon's certificate index and
@@ -284,12 +290,32 @@ func runCertProbes(ctx context.Context, addr string, probes []certProbe) {
 			defer func() { <-sem }()
 			p.served, p.err = edgeHealthCertProbe(bctx, addr, p.name)
 			// Cut off by the budget or the caller: not a failed handshake.
-			if p.err != nil && bctx.Err() != nil {
+			if p.err != nil && bctx.Err() != nil &&
+				(errors.Is(p.err, context.DeadlineExceeded) || errors.Is(p.err, context.Canceled)) {
 				p.skipped, p.err = true, nil
 			}
 		}(&probes[i])
 	}
 	wg.Wait()
+}
+
+// Kinds of a failed probe.
+const (
+	probeDialFailed = "dial"    // no TCP connection: the edge is not there to ask
+	probeRefused    = "refused" // the edge answered the handshake with a TLS alert
+	probeFailed     = "failed"  // anything else after the connect (a timeout, a chain Go cannot parse)
+)
+
+func probeFailure(err error) string {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return probeDialFailed
+	}
+	var alert tls.AlertError
+	if errors.As(err, &alert) {
+		return probeRefused
+	}
+	return probeFailed
 }
 
 func certFP(c *x509.Certificate) string {
@@ -317,7 +343,7 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 	}
 	idx, ok := edgeHealthCertIndex()
 	if !ok {
-		return sev.add(check, "unknown", "the daemon's certificate index kept changing while it was read",
+		return sev.add(check, "unknown", "the daemon's certificate index is not built yet or kept changing while it was read",
 			map[string]any{}, "run it again in a minute")
 	}
 	if len(idx.Exact) == 0 && len(idx.Wild) == 0 {
@@ -347,6 +373,10 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 	}
 	ev["edge_ready"], ev["edge_version"] = ready, edgeVer
 	age := now.Sub(idx.Since)
+	// behind: the edge has not seen the index's version for
+	// edgeHealthCertBehind. It is still probed: that is when it serves an old,
+	// maybe expired, certificate, and the probes name the hosts.
+	behind := ""
 	if edgeVer != idx.Version {
 		// The index may have moved between the two reads (the edge ahead of
 		// the copy, not behind it).
@@ -358,10 +388,9 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 			ev["measured"] = false
 			return sev.add(check, "ok", "not compared: the daemon's index changed "+age.Truncate(time.Second).String()+" ago and the edge still reports another version (its workers poll /stats every 10 s; a finding after "+edgeHealthCertBehind.String()+")", ev, "")
 		}
-		return sev.add(check, "warn", "the edge reports certificate version "+edgeVer+" while the daemon's index has been "+idx.Version+" for "+age.Truncate(time.Minute).String()+": no edge worker has seen the new version on the daemon's /stats, so its polling is failing and renewals and new sites since then are likely not served",
-			ev, "edge_error_tail with `sslcollector` shows why the workers' /stats poll fails (the socket, its token, a backoff); a reload of the edge makes every worker seed from the snapshot again")
-	}
-	if age < edgeHealthCertSettle {
+		behind = "the edge reports certificate version " + edgeVer + " while the daemon's index has been " + idx.Version + " for " + age.Truncate(time.Minute).String() + ": no edge worker has seen the new version on the daemon's /stats, so its polling is failing and renewals and new sites since then are likely not served"
+		ev["edge_behind"] = true
+	} else if age < edgeHealthCertSettle {
 		ev["measured"] = false
 		return sev.add(check, "ok", "not compared yet: the index changed "+age.Truncate(time.Second).String()+" ago; each edge worker takes it on its own poll", ev, "")
 	}
@@ -375,8 +404,8 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 		return sev.add(check, "ok", "not compared: the daemon's index changed while the edge was probed", ev, "run it again in a few minutes")
 	}
 
-	matched, recentN, skipped := 0, 0, 0
-	var wrong, differ, failed []map[string]any
+	matched, recentN, skipped, dialFailed := 0, 0, 0, 0
+	var wrong, differ, failed, refused []map[string]any
 	for _, p := range probes {
 		if p.skipped {
 			skipped++
@@ -387,9 +416,22 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 		}
 		item := map[string]any{"name": p.name, "expected_fp": shortFP(p.expected.Fingerprint),
 			"expected_not_after": ts(p.expected.NotAfter)}
+		expectedGood := !p.expected.SelfSigned && now.Before(p.expected.NotAfter) && !now.Before(p.expected.NotBefore)
 		if p.err != nil {
 			item["error"] = p.err.Error()
-			failed = append(failed, item)
+			kind := probeFailure(p.err)
+			item["failure"] = kind
+			switch {
+			case kind == probeDialFailed:
+				dialFailed++
+				failed = append(failed, item)
+			case kind == probeRefused && expectedGood:
+				// The edge refused the handshake for a name it holds a valid
+				// certificate for: a visitor cannot connect at all.
+				refused = append(refused, item)
+			default:
+				failed = append(failed, item)
+			}
 			continue
 		}
 		fp := certFP(p.served)
@@ -398,10 +440,9 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 			continue
 		}
 		covers := p.served.VerifyHostname(p.name) == nil
-		expired := now.After(p.served.NotAfter)
+		expired := now.After(p.served.NotAfter) || now.Before(p.served.NotBefore)
 		item["served_fp"], item["served_not_after"] = shortFP(fp), ts(p.served.NotAfter)
 		item["served_subject"], item["served_covers_name"] = p.served.Subject.CommonName, covers
-		expectedGood := !p.expected.SelfSigned && now.Before(p.expected.NotAfter) && !now.Before(p.expected.NotBefore)
 		if (!covers || expired) && expectedGood {
 			wrong = append(wrong, item)
 		} else {
@@ -416,16 +457,21 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 	}
 	probed := len(probes) - skipped
 	ev["probed"], ev["recent_changes_probed"], ev["matched"], ev["not_probed"] = probed, recentN, matched, skipped
-	ev["wrong"], ev["different"], ev["handshake_failed"] = clip(wrong), clip(differ), clip(failed)
+	ev["wrong"], ev["different"], ev["handshake_failed"], ev["handshake_refused"] = clip(wrong), clip(differ), clip(failed), clip(refused)
 	if probed == 0 {
 		ev["measured"] = false
-		if skipped > 0 {
+		switch {
+		case skipped > 0 && ctx.Err() != nil:
+			return sev.add(check, "unknown", "not compared: the caller cancelled the check before a handshake finished", ev, "")
+		case skipped > 0:
 			return sev.add(check, "unknown", "no handshake with the edge finished within "+edgeHealthCertBudget.String(), ev, "run it again; a slow edge answers handshakes late")
 		}
 		return sev.add(check, "ok", "not compared: no name in the index can be asked by SNI (IP addresses, wildcards only)", ev, "")
 	}
-	if len(failed) == probed {
-		return sev.add(check, "unknown", "every TLS handshake with the edge on 127.0.0.1:"+itoa(httpsPort)+" failed ("+itoa(len(failed))+" names)",
+	// No TCP connection at all: the edge is not there to ask (the DNAT
+	// failsafe covers a down edge). A refused handshake is not this case.
+	if dialFailed == probed {
+		return sev.add(check, "unknown", "no TCP connection to the edge on 127.0.0.1:"+itoa(httpsPort)+" ("+itoa(dialFailed)+" names)",
 			ev, "check that the edge listens on that port (`cfm dnat status`)")
 	}
 	names := func(l []map[string]any) string {
@@ -440,6 +486,12 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 		return strings.Join(n, ", ")
 	}
 	var parts []string
+	if behind != "" {
+		parts = append(parts, behind)
+	}
+	if len(refused) > 0 {
+		parts = append(parts, itoa(len(refused))+" name(s) had their TLS handshake refused by the edge ("+names(refused)+"): visitors cannot connect at all")
+	}
 	if len(wrong) > 0 {
 		parts = append(parts, itoa(len(wrong))+" name(s) served a certificate that does not cover them or has expired while the daemon holds a valid one ("+names(wrong)+"): visitors get a certificate error")
 	}
@@ -451,7 +503,7 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 	}
 	next := "compare with `cfm ssl dump <name>` (the daemon's pair) and edge_error_tail `sslcollector` (the edge's ingest lines); a reload of the edge makes every worker seed its store from the daemon again"
 	switch {
-	case len(wrong) > 0:
+	case len(wrong) > 0 || len(refused) > 0:
 		return sev.add(check, "critical", strings.Join(parts, "; "), ev, next)
 	case len(parts) > 0:
 		return sev.add(check, "warn", strings.Join(parts, "; "), ev, next)

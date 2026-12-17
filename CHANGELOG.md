@@ -26,7 +26,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   It makes a TLS handshake (no request) with the edge on 127.0.0.1 for up to
   50 sampled names, renewals of the last 7 days first, and compares the
   served leaf with the index. `critical` when a name gets a certificate that
-  does not cover it or has expired while the daemon holds a valid one, `warn`
+  does not cover it, has expired or is not valid yet, or the edge refuses
+  its handshake, while the daemon holds a valid one, `warn`
   for an older valid copy, a failed handshake, or an edge whose polling of
   the daemon has not seen a new version 10 min after the change. It waits
   until the edge reports the index's version and that version is 2 min old,

@@ -23,15 +23,16 @@ type IndexView struct {
 }
 
 // IndexView returns the index with the version it hashes to. A scan that
-// replaces the maps between the two reads is retried; ok is false only when
-// the index kept moving (three tries). An empty index is ok, with no names.
+// replaces the maps between the two reads is retried; ok is false when the
+// index kept moving (three tries) or was never built. An empty index is ok,
+// with no names.
 func (c *Collector) IndexView() (IndexView, bool) {
 	for try := 0; try < 3; try++ {
 		c.mu.RLock()
 		exact, wild := c.exact, c.wildSuffix
 		c.mu.RUnlock()
 		if exact == nil && wild == nil {
-			return IndexView{Exact: map[string]IndexEntry{}, Wild: map[string]IndexEntry{}}, true // no scan yet
+			return IndexView{}, false // no scan yet: not "no certificate"
 		}
 		st := c.Stats()
 		c.statsMu.Lock()
