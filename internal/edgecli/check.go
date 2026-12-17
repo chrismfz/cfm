@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"cfm/internal/clihttp"
@@ -92,13 +93,26 @@ const checkUsage = `Usage: cfm edge check [--json] [--window N]
   The edge's health checks (the MCP edge_health tool, docs/edge-health.md):
   engine version traps, origin 421 / premature-close storms, origin keepalive,
   a CDN caching the challenge, origin real IP, web DNAT order, a reload that
-  did not take (old Lua, or a unit that cannot reload).
+  did not take (old Lua, or a unit that cannot reload), and whether the edge
+  serves the daemon's certificates (TLS handshakes, no request).
   --window N   access-log lines to scan (default 50000, the daemon caps it at 500000)
   --json       the daemon's report as it came
 Exit status: 0 all ok; 1 a warn / unknown / critical finding, or no report
 (a resolved 421 storm still in the log tail stays warn until it scrolls out);
 2 a usage error.
 `
+
+// noControl drops control characters (ESC and friends) from text the daemon
+// reports: parts of it come from the edge, the logs and tenants' certificates,
+// and it goes to an operator's terminal.
+func noControl(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 func clip(s string, n int) string {
 	if len(s) <= n {
@@ -208,9 +222,9 @@ func printCheck(d deps, rep edgeHealthReport) {
 		if sev != "ok" {
 			label = strings.ToUpper(sev)
 		}
-		fmt.Fprintf(w, "  %-8s %-*s  %s\n", label, width, f.Check, f.Summary)
+		fmt.Fprintf(w, "  %-8s %-*s  %s\n", label, width, noControl(f.Check), noControl(f.Summary))
 		if sev != "ok" && f.Next != "" {
-			fmt.Fprintf(w, "  %-8s %-*s  next: %s\n", "", width, "", f.Next)
+			fmt.Fprintf(w, "  %-8s %-*s  next: %s\n", "", width, "", noControl(f.Next))
 		}
 	}
 	if len(rep.Findings) == 0 {

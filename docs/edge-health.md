@@ -383,21 +383,30 @@ Severities:
   than 10 min, an index that moved while read or probed, an empty index, or
   no name that can be asked by SNI ⇒ `ok` (`measured: false`);
 - no index in this process (or none built yet), `/__ssl_debug` unreadable,
-  no TCP connection to the edge for any name, none finished within the
-  budget, or the caller cancelled ⇒ `unknown`. Every handshake failing AFTER
+  the edge reporting no version or not ready (just started, its workers not
+  seeded yet: they serve nginx's fallback until they are), no TCP connection
+  to the edge for any name, none finished within the budget, or the caller
+  cancelled ⇒ `unknown`. Every handshake failing AFTER
   the connect is not `unknown`: the edge is there and serves nobody.
 
 A served certificate counts as `critical` only against an index entry that
 is valid now (not before its `NotBefore`, not after its `NotAfter`, not
-self-signed). Go's TLS client parses the whole chain, more strictly than
-OpenSSL: a malformed intermediate in a site's chain would show as a failed
+self-signed). A refused handshake is one the edge answered
+with a TLS alert: Go's client reports it as a `*net.OpError` with
+`Op: "remote error"` (`tls.AlertError` is QUIC's only), which is what
+`set_cert` leaving no certificate produces. Go's TLS client parses the whole
+chain, more strictly than OpenSSL: a malformed intermediate in a site's chain would show as a failed
 handshake (`warn`) where browsers connect.
 
 Evidence: `index_version`, `index_version_since`, `edge_ready`,
 `edge_version`, `probed`, `not_probed`, `recent_changes_probed`, `matched`,
 and up to 20 each of `wrong`,
-`different`, `handshake_refused` and `handshake_failed` (name, both fingerprints' first 16 hex,
-both `not_after`, the served subject, whether it covers the name). `next`
+`different`, `handshake_refused` and `handshake_failed` (a failed one with
+its `error` and `failure`: `dial`, `refused` or `failed`; name, both fingerprints' first 16 hex,
+both `not_after`, the served subject, whether it covers the name). What answers on 127.0.0.1:9080 is not trusted: no redirect is followed, a
+`version` that is not a short plain token reads `-`, a served subject that
+does not look like a host name reads `(other)`, and `cfm edge check` drops
+control characters from what it prints. `next`
 points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 `sslcollector` (the edge's ingest lines).
 

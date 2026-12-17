@@ -264,7 +264,9 @@ func TestServedCert_HandshakeFailures(t *testing.T) {
 	}
 	// The edge refuses the handshake with an alert for a name it holds a
 	// valid certificate for: visitors cannot connect, critical.
-	w.failErr = tls.AlertError(40)
+	// (the shape Go's client really returns over TCP; see
+	// TestProbeFailure_RealServerAlert).
+	w.failErr = &net.OpError{Op: "remote error", Err: errors.New("tls: handshake failure")}
 	w.failing = map[string]bool{"a.example.gr": true}
 	if f := runJ(now); f["severity"] != "critical" || len(f["evidence"].(map[string]any)["handshake_refused"].([]map[string]any)) != 1 {
 		t.Fatalf("refused handshake: %v", f)
@@ -515,5 +517,81 @@ func TestReadEdgeCertVersion(t *testing.T) {
 	code = 403
 	if _, _, err := readEdgeCertVersion(context.Background(), port); err == nil {
 		t.Fatal("a 403 must be an error")
+	}
+}
+
+// A real server that refuses the handshake (no certificate for the SNI, as
+// set_cert leaves it after clear_certs) is classified "refused": Go's client
+// reports the alert as *net.OpError{Op: "remote error"}, not tls.AlertError.
+func TestProbeFailure_RealServerAlert(t *testing.T) {
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return nil, errors.New("no certificate")
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			_ = c.(*tls.Conn).Handshake()
+			c.Close()
+		}
+	}()
+	_, perr := probeServedCert(context.Background(), ln.Addr().String(), "a.example.gr")
+	if perr == nil {
+		t.Fatal("handshake without a certificate succeeded")
+	}
+	if k := probeFailure(perr); k != probeRefused {
+		t.Fatalf("server alert %T %v classified %q, want %q", perr, perr, k, probeRefused)
+	}
+	// A refused TCP connect is a dial failure.
+	addr := ln.Addr().String()
+	ln.Close()
+	if _, derr := probeServedCert(context.Background(), addr, "a.example.gr"); derr == nil || probeFailure(derr) != probeDialFailed {
+		t.Fatalf("closed port: %v classified %q", derr, probeFailure(derr))
+	}
+}
+
+// The edge just started (no version yet, not ready): not compared, and never
+// "behind" with probes that meet nginx's fallback certificate.
+func TestServedCert_EdgeNotReady(t *testing.T) {
+	now := time.Now()
+	w := healthyCertWorld(t, now)
+	w.view.Since = now.Add(-72 * time.Hour)
+	w.edgeVer = "-"
+	w.install(t)
+	if f := runJ(now); f["severity"] != "unknown" || len(w.probed) != 0 {
+		t.Fatalf("edge not ready: %v (probed %v)", f, w.probed)
+	}
+}
+
+// What answers on the edge's port is not trusted: no redirect is followed,
+// and a version that is not a plain token reads "-".
+func TestReadEdgeCertVersion_Untrusted(t *testing.T) {
+	followed := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			followed = true
+			_, _ = w.Write([]byte("ready=1\nversion=x\n"))
+			return
+		}
+		_, _ = w.Write([]byte("ready=1\nversion=\x1b[31mevil\n"))
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	if _, v, err := readEdgeCertVersion(context.Background(), port); err != nil || v != "-" {
+		t.Fatalf("escape in version: %q %v", v, err)
+	}
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, srv.URL+"/elsewhere", http.StatusFound)
+	}))
+	defer redir.Close()
+	rport, _ := strconv.Atoi(redir.URL[strings.LastIndex(redir.URL, ":")+1:])
+	if _, _, err := readEdgeCertVersion(context.Background(), rport); err == nil || followed {
+		t.Fatalf("redirect followed=%v err=%v", followed, err)
+	}
+	if hostLike("a.example.gr") != "a.example.gr" || hostLike("x\x1b[0m") != "(other)" || hostLike("*.Wild.gr") != "*.Wild.gr" {
+		t.Fatal("hostLike")
 	}
 }

@@ -138,8 +138,14 @@ func readEdgeCertVersion(ctx context.Context, httpPort int) (ready bool, version
 	if err != nil {
 		return false, "", err
 	}
-	// No keep-alive: one GET per check, nothing left open on the edge.
-	resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}).Do(req)
+	// No keep-alive: one GET per check, nothing left open on the edge. No
+	// redirect: whatever answers on the port (a local user's listener while
+	// the edge is down) cannot send the root daemon elsewhere.
+	client := &http.Client{
+		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return false, "", err
 	}
@@ -158,10 +164,26 @@ func readEdgeCertVersion(ctx context.Context, httpPort int) (ready bool, version
 		case "ready":
 			ready = v == "1"
 		case "version":
-			version = v
+			version = safeToken(v, 128)
 		}
 	}
 	return ready, version, nil
+}
+
+// safeToken keeps s only when it is a short plain token ([A-Za-z0-9._:-]),
+// else "-": the value comes from whatever answers on a local port and ends up
+// in summaries `cfm edge check` prints to a terminal.
+func safeToken(s string, max int) string {
+	if s == "" || len(s) > max {
+		return "-"
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == ':' || c == '-') {
+			return "-"
+		}
+	}
+	return s
 }
 
 // certProbe is one sampled name and what the edge served for it.
@@ -311,11 +333,33 @@ func probeFailure(err error) string {
 	if errors.As(err, &op) && op.Op == "dial" {
 		return probeDialFailed
 	}
+	// A TLS alert from the server: over TCP, Go's client returns it as a
+	// *net.OpError with Op "remote error" around its unexported alert type
+	// (crypto/tls conn.go); tls.AlertError is only the QUIC path's. Both are
+	// matched. TestProbeFailure_RealServerAlert pins it against a real server.
+	if errors.As(err, &op) && op.Op == "remote error" {
+		return probeRefused
+	}
 	var alert tls.AlertError
 	if errors.As(err, &alert) {
 		return probeRefused
 	}
 	return probeFailed
+}
+
+// hostLike keeps a certificate's CN (a tenant chooses it) only when it looks
+// like a host name (as sniProbeable, plus '*' and upper case), else "(other)".
+func hostLike(cn string) string {
+	if len(cn) > 253 {
+		return "(other)"
+	}
+	for i := 0; i < len(cn); i++ {
+		c := cn[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '*') {
+			return "(other)"
+		}
+	}
+	return cn
 }
 
 func certFP(c *x509.Certificate) string {
@@ -372,6 +416,13 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 			ev, "check that the edge answers on 127.0.0.1:"+itoa(httpPort)+" (the DNAT health probe uses the same URL)")
 	}
 	ev["edge_ready"], ev["edge_version"] = ready, edgeVer
+	// No version or not ready: the edge has just (re)started and its workers
+	// have not seeded yet (they serve nginx's fallback until they do), or it
+	// never ingested. Not a comparison either way, and never "behind".
+	if !ready || edgeVer == "-" {
+		return sev.add(check, "unknown", "the edge's certificate store reports no version yet (ready="+fmt.Sprint(ready)+"): it has just started, or its workers never took the daemon's certificates in",
+			ev, "run it again in a minute; if it stays so, edge_error_tail with `sslcollector` shows why the workers do not ingest")
+	}
 	age := now.Sub(idx.Since)
 	// behind: the edge has not seen the index's version for
 	// edgeHealthCertBehind. It is still probed: that is when it serves an old,
@@ -442,7 +493,7 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 		covers := p.served.VerifyHostname(p.name) == nil
 		expired := now.After(p.served.NotAfter) || now.Before(p.served.NotBefore)
 		item["served_fp"], item["served_not_after"] = shortFP(fp), ts(p.served.NotAfter)
-		item["served_subject"], item["served_covers_name"] = p.served.Subject.CommonName, covers
+		item["served_subject"], item["served_covers_name"] = hostLike(p.served.Subject.CommonName), covers
 		if (!covers || expired) && expectedGood {
 			wrong = append(wrong, item)
 		} else {
