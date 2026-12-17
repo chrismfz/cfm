@@ -1,6 +1,7 @@
 -- Tests for cfm-edge's body facts in the WAF: the reader of $cfm_body_facts
 -- (cfm_waf_detectors.parse_body_facts), rules 418 (rule_body_facts_past) and
--- 419 (rule_body_facts_disguise), both logonly shadow from 2026-12-16, and
+-- 419 (rule_body_facts_disguise), logonly shadow from 2026-12-16 (419 blocks
+-- since 2026-12-18, its ban held, late with the held rules), and
 -- the pre-filter measurement (cfm_waf.body_facts_prefilter_miss).
 --
 -- The lines are the module's own format (cfm-edge modules/cfm_body/src/lib.rs
@@ -122,6 +123,18 @@ check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.
 check(det.detect_body_facts_past(nil) == nil, "418: not reported")
 
 check(det.detect_body_facts_disguise(P(SHELL_JPG)) == "DISGUISE", "419: shell.php as image/jpeg is a DISGUISE")
+-- A call alone is no evidence in a binary part (2026-12-17 review): a PDF's own
+-- JavaScript says eval(, a document can quote system( in its text.
+for _, m in ipairs({ "eval", "system", "gzinflate", "fput_contents" }) do
+  for _, cls in ipairs({ "pdf", "ole", "rtf", "png" }) do
+    check(det.detect_body_facts_disguise(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.x:-:" .. cls .. ":89000!" .. m .. " us=3"))
+          == nil, "419: " .. m .. " alone in a " .. cls .. " is not a POLYGLOT")
+  end
+end
+check(det.detect_body_facts_disguise(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.pdf:application/pdf:pdf:89000!system+sg_get us=3"))
+      == "POLYGLOT", "419: a call next to a superglobal in a PDF is")
+check(det.detect_body_facts_disguise(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:f:.jpg:image/jpeg:jpeg:89000!ws_c99 us=3"))
+      == "POLYGLOT", "419: a webshell's name in a JPEG is")
 check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.jpg:image/jpeg:jpeg:2900!php_tag us=3"))
       == "POLYGLOT", "419: a JPEG with <?php is a POLYGLOT")
 -- every binary class name the module prints (magic.rs Class::name) is read
@@ -142,7 +155,7 @@ check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:
 
 -- ── The rules in waf.check ───────────────────────────────────────────────────
 check(waf.get_config().rule_body_facts_past == "logonly", "418 ships logonly")
-check(waf.get_config().rule_body_facts_disguise == "logonly", "419 ships logonly")
+check(waf.get_config().rule_body_facts_disguise == "block", "419 ships block (2026-12-18)")
 
 local function req(line, uri, body)
   return { uri = uri or "/wp-admin/admin-ajax.php", args = "", method = "POST",
@@ -168,7 +181,31 @@ do
         "check: 418 stands down on a code editor endpoint")
   check(rule_hit(req(EDITOR, nil, ""), 418) == nil, "check: no body read, no 418")
   local d = rule_hit(req(SHELL_JPG), 419)
-  check(d and d.action == "logonly" and d.reason == "WAF_UPLOAD_CONTENT:FACTS_DISGUISE", "check: 419 logonly DISGUISE")
+  check(d and d.action == "block" and d.reason == "WAF_UPLOAD_CONTENT:FACTS_DISGUISE", "check: 419 block DISGUISE")
+  -- 419 alone: the edge blocks with it as the headline.
+  local hit, reason, _, action, _, rid = waf.check(req(SHELL_JPG))
+  check(hit == true and action == "block" and rid == 419 and reason == "WAF_UPLOAD_CONTENT:FACTS_DISGUISE",
+        "check: 419 alone blocks as the headline (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
+  check(rule_hit(req(SHELL_JPG, "/wp-json/code-snippets/v1/snippets"), 419) == nil,
+        "check: 419 stands down on a code editor endpoint")
+  local _, _, _, na = waf.check(req(nil))
+  check(na ~= "block", "check: no facts, no 419 block")
+  -- Held (HoldAutoblock), it runs late: an armed block rule that also sees
+  -- the request (401, a .php file name) keeps the headline and the ban.
+  local B = "----cfmt"
+  local mp = "--" .. B .. "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"shell.php\"\r\n" ..
+             "Content-Type: image/jpeg\r\n\r\nGIF89a<?php system($_GET['c']); ?>\r\n--" .. B .. "--\r\n"
+  local c = req(SHELL_JPG, "/upload.php", mp)
+  c.headers["content-type"] = "multipart/form-data; boundary=" .. B
+  local h2, r2, _, a2, _, rid2 = waf.check(c)
+  check(h2 == true and a2 == "block" and rid2 ~= 419 and rid2 ~= nil,
+        "check: an armed rule keeps the headline over held 419 (got " .. tostring(r2) .. " " .. tostring(rid2) .. ")")
+  waf.set_rule("rule_body_facts_disguise", "logonly")
+  local l = rule_hit(req(SHELL_JPG), 419)
+  check(l and l.action == "logonly", "check: 419 set back to logonly logs only")
+  local _, _, _, la = waf.check(req(SHELL_JPG))
+  check(la ~= "block", "check: 419 logonly does not block (got " .. tostring(la) .. ")")
+  waf.set_rule("rule_body_facts_disguise", "block")
   waf.set_rule("rule_body_facts_past", "disabled")
   check(rule_hit(req(EDITOR), 418) == nil, "check: 418 disabled")
   waf.set_rule("rule_body_facts_past", "logonly")

@@ -1532,7 +1532,19 @@ it, and remedy one with a rule-scoped exclude on the webmail host.
 
 ### Rules 418 and 419 — cfm-edge's body facts (`rule_body_facts_past`, `rule_body_facts_disguise`)
 
-Both **`logonly`** (shadow) since 2026-12-16. They read cfm-edge's body facts
+418 is **`logonly`** (shadow) since 2026-12-16. 419 was shadow from
+2026-12-16 and **blocks since 2026-12-18**, an edge 403 with its ban held per
+rule (`HoldAutoblock`, `RULE_419 = 0`; `RULE_419 = 1` arms it). Held, it runs
+late, right after 415, so an armed block family that also sees the request
+keeps the headline and the ban. A body the edge does not read for the WAF (a
+clean-URL POST over `waf_body_read_max_cl` or a chunked one, read only by the
+burn-in pass, where 419 only logs) has no facts there, and 419 stands down.
+What it can wrongly stop: a script-named file whose bytes are not text (a
+zip or tar `.phar`, a UTF-16 `.php`) is a `DISGUISE`; a per-vhost exclude of
+419 is the remedy. In a binary part a call alone (`eval(` in a PDF's own
+JavaScript, `system(` quoted in a document) is not a `POLYGLOT`: it needs PHP
+context (`<?php`, a webshell's name, `<?=` next to a call or a superglobal) or
+a call next to a superglobal (2026-12-17 review). Both read cfm-edge's body facts
 (`$cfm_body_facts`, the `ngx_cfm` module, `docs/edge-body-facts.md`): the whole
 body, multipart and urlencoded as PHP reads them, with the parts, their names,
 extensions, declared types, the class their bytes are, `~mm` and the markers in
@@ -1628,7 +1640,20 @@ ran both rules over every body the 8 nodes' `body_facts.log` held.
     file larger than 32 KB, and two binary deploy uploads carrying a lone
     `<?=` (gone with the rule above).
 
-So 419 is ready to move once the echo change has a day live. 418 is not. The
+**After the echo change (#2133), 2026-12-17 evening:** 3.2 M bodies on the 8
+nodes, the test address's own samples left out. **419: 12 hits, all attacks,
+0 false.** 9 on one node (8 `.php` sent as GIF with `<?php`, `eval` and
+`$_POST`; a wp-file-manager connector upload of a `.php` as PNG with `system`
+and `$_GET`), 2 DedeCMS `select_images_post.php` PNG `POLYGLOT`s, 1
+`wp-comments-post.php` with a comment-image field carrying a `.php` as GIF.
+**418: 1 hit, the WordPress editor save.** Live, 419 logged none of them:
+an armed rule earlier in the check blocked the same requests first (401 on
+the `.php` file name; the replay passes a placeholder body, so it cannot see
+401), and a block ends the check before the late group. So 419's 403 lands
+where 401 / 402 / 415 do not look: PHP past 32 KB in a file part. The test
+address's samples (run 2, 56 of 56) answered as the container did. So
+419 went to block on 2026-12-18 (ROADMAP §9f promotion criteria). 418 is not
+ready. The
 WordPress editor's save sends `action=edit-theme-plugin-file` after
 `newcontent`, so the action falls past the 32 KB the Lua reads, and the facts
 carry no field values. Telling the save apart needs the body scored as rule

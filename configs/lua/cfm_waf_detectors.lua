@@ -11053,20 +11053,7 @@ function _M.parse_body_facts(line)
   return f
 end
 
--- The markers that mean PHP source or a webshell wherever they stand
--- (cfm-edge modules/cfm_body/src/markers.rs NEEDLES, by name). Not the SQL,
--- JNDI, gopher or serialization ones: other rules own those, and in a field
--- past 32 KB they are mostly documentation and data.
-local BF_PHP_MARKERS = {
-  "php_tag", "php_tag_pct", "php_tag_json", "php_tag_json2",
-  "php_echo", "php_echo_pct",
-  "eval", "assert", "create_func", "shell_exec", "passthru", "system",
-  "proc_open", "fput_contents", "move_upload", "gzinflate", "str_rot13",
-  "php_wrapper", "phar", "expect",
-  "ws_b374k", "ws_c99", "ws_r57", "ws_indoxploit", "ws_0byt3m1n1", "ws_weevely",
-}
-
--- Rule 418's two kinds of marker (2026-12-16, cfm-edge's php_short and
+-- The two kinds of PHP marker, for rules 418 and 419 (2026-12-16, cfm-edge's php_short and
 -- sg_* markers). PHP context: the source itself is there (an opening tag, the
 -- verified short tag, a webshell's name). A call: a function a shell runs,
 -- which an article about PHP names too, so it counts only next to a request
@@ -11077,6 +11064,12 @@ local BF_PHP_CONTEXT = {
   "php_echo", "php_echo_pct", "php_short",
   "ws_b374k", "ws_c99", "ws_r57", "ws_indoxploit", "ws_0byt3m1n1", "ws_weevely",
 }
+-- Rule 419's PHP context in a binary part: BF_PHP_CONTEXT without the short
+-- tag, which compressed bytes spell by chance (`<? $`).
+local BF_POLYGLOT_CONTEXT = {}
+for _, m in ipairs(BF_PHP_CONTEXT) do
+  if m ~= "php_short" then BF_POLYGLOT_CONTEXT[#BF_POLYGLOT_CONTEXT + 1] = m end
+end
 local BF_PHP_CALLS = {
   "eval", "assert", "create_func", "shell_exec", "passthru", "system",
   "proc_open", "fput_contents", "move_upload", "gzinflate", "str_rot13",
@@ -11164,15 +11157,22 @@ end
 -- cover the whole file, rules 402 / 412 / 415 read what is within 32 KB):
 --   DISGUISE  a script name whose bytes or declared type promise another
 --             format (`shell.php` sent as image/jpeg, a JPEG named .php): `~mm`
---   POLYGLOT  a binary format (an image, a PDF, audio) carrying a PHP marker
---             (`<?=` only next to a call or a superglobal: bf_first_evidence)
+--   POLYGLOT  a binary format (an image, a PDF, audio) carrying PHP: a PHP
+--             context marker (`<?=` only next to a call or a superglobal:
+--             bf_first_evidence), or a call next to a superglobal. A call
+--             alone is not enough there (a PDF's JavaScript says eval().
 function _M.detect_body_facts_disguise(f)
   if not f then return nil end
   for i = 1, #f.parts do
     local p = f.parts[i]
     if p.file then
       if p.mm and p.ext and BF_SCRIPT_EXT[p.ext] then return "DISGUISE" end
-      if BF_BINARY_CLASS[p.class] and p.any_hit and bf_first_evidence(p, BF_PHP_MARKERS) then
+      -- PHP context, or a call next to a superglobal: a call alone is no
+      -- evidence in a binary part (a PDF's own JavaScript says eval(, an
+      -- OLE / RTF document can quote system( in its text; 2026-12-17 review).
+      if BF_BINARY_CLASS[p.class] and p.any_hit
+         and (bf_first_evidence(p, BF_POLYGLOT_CONTEXT)
+              or (bf_first(p, BF_PHP_CALLS) and bf_first(p, BF_SUPERGLOBALS))) then
         return "POLYGLOT"
       end
     end
