@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- Vhost arms: a shadow reading for farms that come back in waves. When an
+  automatic arm read as a farm (`arm_farm=1`) and the host is armed again
+  within 3 hours of its lift, the `auto_on_ctx` line and the history row now
+  say how long a farm backoff would hold it (`would_hold_farm`, doubling per
+  farm wave: 25, 50, 100, 200 min, at most 4 h) and whether the last arm, held
+  that long, would still have been on when this wave came (`farm_covered`).
+  The existing backoff only reads re-arms within 60 minutes and missed these
+  farms (mydigit.gr: a wave every 90-110 minutes, 250-500 requests on the
+  origin before each arm). Log only: nothing changes how long an arm holds.
 
 ## 2026.12.17
 

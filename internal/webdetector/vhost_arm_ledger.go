@@ -28,7 +28,8 @@ import (
 //     trigger, would_skip=score_only for an arm the score alone set (seen
 //     only with CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM = 1 since P2), the
 //     re-arm gap and streak with the hold a doubling backoff would give
-//     (would_hold, P4), and the vhost's short-window readings (who the crowd
+//     (would_hold, P4), the same for a re-arm within 3 h of a farm arm's
+//     lift (would_hold_farm, farm_covered: the farm backoff shadow), and the vhost's short-window readings (who the crowd
 //     is: ips_botua for P3, oneshot / noasset / ua_top / net_top / asn_top and
 //     contra=, the contradiction rule, for P1).
 //   - would_lift (at most once per reason per arm): reason=cooled, the scorer
@@ -68,6 +69,14 @@ const (
 	armRearmWindow = 60 * time.Minute
 	// armWouldHoldMax caps the doubled hold P4 proposes.
 	armWouldHoldMax = 4 * time.Hour
+	// armFarmRearmWindow: the farm backoff shadow's window (P4, 2026-12-17,
+	// log only). A farm comes back in waves an hour or two apart (mydigit.gr:
+	// a wave every 90-110 min, each armed 2-6 min in, 250-500 requests on the
+	// origin before the arm): the 60 min window saw none of them. On the
+	// 12-10..12-17 read (8 nodes, 828 farm arms) 352 re-armed within 60 min
+	// and 285 more within 60-180; the next arm after a farm lift re-armed
+	// within 60-360 min read farm 288 of 345 times, people 2.
+	armFarmRearmWindow = 3 * time.Hour
 	// would_lift reason=humans: at least this many browser clients challenged,
 	// and at least this share of them solved (2026-12-03: the arms on people
 	// solved 30-60 %, the farm arms 0-5 %).
@@ -94,6 +103,12 @@ type armRecord struct {
 	streak        int
 	steps         int    // backoff doublings (armOpenInfo.steps)
 	engine        uint64 // the Engine that armed it (armEngineID)
+	// farmSteps / farmHold: the farm backoff shadow at the arm (armOpenInfo);
+	// not known on a rehydrated arm (P5b keeps neither): a restart starts
+	// the farm streak over, as it forgets the humans reading.
+	farmSteps int
+	farmHold  time.Duration
+	farmKnown bool // false on a rehydrated arm
 
 	chal       map[string]bool // client -> sent a bot UA
 	solved     map[string]struct{}
@@ -149,6 +164,15 @@ type armLift struct {
 	// humansAt: the host's last humans lift, carried over later lifts
 	// within armRearmWindow (the once-an-hour guard reads it).
 	humansAt time.Time
+	// The farm backoff shadow (armFarmRearmWindow): the arm read arm_farm
+	// at its lift, its farm doublings, when it armed and the hold the farm
+	// backoff would have given it, and whether that is known (not on a
+	// rehydrated arm's lift, nor on one an Engine lost: auto_lost).
+	farm      bool
+	farmSteps int
+	armOn     time.Time
+	farmHold  time.Duration
+	farmKnown bool
 }
 
 type armLedger struct {
@@ -193,6 +217,18 @@ type armOpenInfo struct {
 	// P3 shadow: the arming row's exempt= / bot_nc= / score_nc=
 	// (vhostProfileNC), written on auto_on_ctx.
 	nc string
+	// The farm backoff shadow (log only): farmGap since the host's last lift
+	// when that arm read arm_farm and it lifted less than
+	// armFarmRearmWindow ago (0 = no such lift); farmSteps the farm re-arms
+	// in a row; wouldHoldFarm the hold doubled per farm step (capped at
+	// armWouldHoldMax); farmCovered whether that last arm, held for its own
+	// would_hold_farm from its arm, would still have been on now (this wave
+	// would have met an armed host): 1 / 0, -1 = not known (no farm lift
+	// within the window, or the last arm's hold is not known).
+	farmGap       time.Duration
+	farmSteps     int
+	wouldHoldFarm time.Duration
+	farmCovered   int
 }
 
 // open books an arm. A host already open (an Engine that lost its state and
@@ -225,6 +261,26 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 	if info.wouldHold > armWouldHoldMax {
 		info.wouldHold = armWouldHoldMax
 	}
+	info.wouldHoldFarm, info.farmCovered = hold, -1
+	if last, ok := l.lifts[host]; ok && last.farm && !last.humans && !now.Before(last.at) && now.Sub(last.at) < armFarmRearmWindow {
+		info.farmGap = now.Sub(last.at)
+		if info.farmGap <= 0 {
+			info.farmGap = time.Second
+		}
+		info.farmSteps = last.farmSteps + 1
+		if last.farmKnown && !last.armOn.IsZero() {
+			info.farmCovered = 0
+			if now.Before(last.armOn.Add(last.farmHold)) {
+				info.farmCovered = 1
+			}
+		}
+	}
+	for i := 0; i < info.farmSteps && info.wouldHoldFarm < armWouldHoldMax; i++ {
+		info.wouldHoldFarm *= 2
+	}
+	if info.wouldHoldFarm > armWouldHoldMax {
+		info.wouldHoldFarm = armWouldHoldMax
+	}
 	if cur, ok := l.open[host]; ok {
 		cur.engine = engine // the live Engine holds it now
 		return info
@@ -236,6 +292,7 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 		host: host, trigger: trigger, on: now, score: row.Score, uniq: row.UniqueIPs,
 		rps: row.RPS, reasons: append([]string(nil), row.Reasons...),
 		hold: hold, streak: info.streak, steps: info.steps, engine: engine,
+		farmSteps: info.farmSteps, farmHold: info.wouldHoldFarm, farmKnown: true,
 		chal: map[string]bool{}, solved: map[string]struct{}{},
 	}
 	return info
@@ -288,10 +345,12 @@ func (l *armLedger) closeArm(host string, now time.Time) (a *armRecord, ok bool)
 }
 
 // lift is the arm's lift as the next re-arm reads it: its streak, its
-// backoff steps, and whether people solved it (would_lift humans with
-// aud_ok), whatever ended it (a lift, a rebuild).
+// backoff steps, whether people solved it (would_lift humans with aud_ok)
+// and the farm backoff shadow's reading (arm_farm at the lift), whatever
+// ended it (a lift, a rebuild).
 func (a *armRecord) lift(now time.Time) armLift {
-	return armLift{at: now, streak: a.streak, steps: a.steps, humans: a.liftHumans > 0 && a.audOK}
+	return armLift{at: now, streak: a.streak, steps: a.steps, humans: a.liftHumans > 0 && a.audOK,
+		farm: armFarm(a, armRejectedUnsolved(a)), farmSteps: a.farmSteps, armOn: a.on, farmHold: a.farmHold, farmKnown: a.farmKnown}
 }
 
 // rememberLift is rememberLiftLocked for a caller without the lock.
@@ -303,8 +362,10 @@ func (l *armLedger) rememberLift(host string, lift armLift, now time.Time) {
 
 func (l *armLedger) rememberLiftLocked(host string, lift armLift, now time.Time) {
 	if _, ok := l.lifts[host]; !ok && len(l.lifts) >= armLedgerMaxLifts {
+		// past every window that reads it: 60 min, or 3 h for a farm arm's
+		// lift (the farm backoff shadow)
 		for h, x := range l.lifts {
-			if now.Sub(x.at) >= armRearmWindow {
+			if age := now.Sub(x.at); age >= armFarmRearmWindow || (!x.farm && age >= armRearmWindow) {
 				delete(l.lifts, h)
 			}
 		}
@@ -743,6 +804,15 @@ func (e *Engine) armOnPayload(trigger string, info armOpenInfo, hold time.Durati
 	if info.holdApplied > 0 {
 		shadow["hold_applied"] = int(info.holdApplied.Seconds())
 	}
+	// The farm backoff shadow (log only).
+	shadow["farm_streak"] = info.farmSteps
+	shadow["would_hold_farm"] = int(info.wouldHoldFarm.Seconds())
+	if info.farmGap > 0 {
+		shadow["farm_rearm_gap_sec"] = int(info.farmGap.Seconds())
+	}
+	if info.farmCovered >= 0 {
+		shadow["farm_covered"] = info.farmCovered == 1
+	}
 	if trigger == "score_on" {
 		shadow["would_skip"] = "score_only"
 	}
@@ -773,7 +843,7 @@ func armHostOK(host string) bool {
 // ledger takes only its own lock) and returns the history payload.
 func (e *Engine) armOpened(host, trigger string, row SuspiciousRow, hold time.Duration, now time.Time) (armOpenInfo, map[string]interface{}) {
 	if !armHostOK(host) {
-		info := armOpenInfo{wouldHold: hold, nc: vhostProfileNC(row)}
+		info := armOpenInfo{wouldHold: hold, wouldHoldFarm: hold, farmCovered: -1, nc: vhostProfileNC(row)}
 		info.holdApplied = e.armApplyBackoff(host, info, hold) // clears a stale one
 		return info, e.armOnPayload(trigger, info, hold)
 	}
@@ -827,8 +897,16 @@ func (e *Engine) logArmContext(host, trigger string, info armOpenInfo, now time.
 		if info.holdApplied > 0 {
 			applied = armMinutes(info.holdApplied)
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s hold_applied=%s%s %s",
-			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, applied, info.nc, ctx)
+		farmGap, covered := "-", "-"
+		if info.farmGap > 0 {
+			farmGap = armMinutes(info.farmGap)
+		}
+		if info.farmCovered >= 0 {
+			covered = strconv.Itoa(info.farmCovered)
+		}
+		logging.LogfCHALLENGES("[challenge][vhost] action=auto_on_ctx host=%s trigger=%s would_skip=%s rearm_gap=%s streak=%d would_hold=%s backoff=%s hold_applied=%s farm_gap=%s farm_streak=%d would_hold_farm=%s farm_covered=%s%s %s",
+			host, trigger, skip, gap, info.streak, armMinutes(info.wouldHold), backoff, applied,
+			farmGap, info.farmSteps, armMinutes(info.wouldHoldFarm), covered, info.nc, ctx)
 	}
 	// P8 S0 (log only): which segments of this crowd a targeted arm would
 	// have challenged; the outcome row keeps it (shadow.would_target).
@@ -876,10 +954,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d farm_streak=%d would_hold_farm=%s",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
 			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
-			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated)
+			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated, a.farmSteps, armFarmHoldField(a.farmHold, a.farmKnown))
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -922,6 +1000,11 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		shadow["aud"] = aud
 	}
 	shadow["arm_farm"] = farm == 1 // the detection's own reading: operator policy
+	// the farm backoff shadow at the arm (not known after a rehydrate)
+	if a.farmKnown {
+		shadow["farm_streak"] = a.farmSteps
+		shadow["would_hold_farm"] = int(a.farmHold.Seconds())
+	}
 	if a.target != "" {
 		shadow["would_target"] = a.target
 	}
@@ -933,6 +1016,15 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_arm_outcome", Host: a.host, Mode: "auto",
 		Score: a.score, UniqIP: a.uniq, Reason: offReason, Payload: p})
+}
+
+// armFarmHoldField is would_hold_farm on the outcome line: "-" when not
+// known (a rehydrated arm).
+func armFarmHoldField(d time.Duration, known bool) string {
+	if !known {
+		return "-"
+	}
+	return armMinutes(d)
 }
 
 // armWouldLiftCooled logs would_lift reason=cooled the first time the scorer

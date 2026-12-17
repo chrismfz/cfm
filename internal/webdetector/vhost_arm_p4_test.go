@@ -3,6 +3,7 @@ package webdetector
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -360,5 +361,39 @@ func TestP4_HourGuardSurvivesALaterLift(t *testing.T) {
 	}
 	if !vhostArms.humansLiftable("pulse.gr", now.Add(61*time.Minute)) {
 		t.Fatal("after the hour the lift applies again")
+	}
+}
+
+// The farm backoff shadow decides nothing: a re-arm 100 min after a farm
+// arm's lift (outside the 60 min backoff) is lifted on the plain holddown,
+// switch on or off, and its auto_on_ctx and arm_outcome lines carry the
+// would-be farm hold.
+func TestP4_FarmBackoffShadowIsLogOnly(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostBackoff(false) })
+	for _, on := range []bool{false, true} {
+		on := on
+		t.Run(strconv.FormatBool(on), func(t *testing.T) {
+			ConfigureChallengeVhostBackoff(on)
+			host := "farmwave.gr"
+			now := time.Now()
+			e, p := p4TickEngine(t)
+			vhostArms.rememberLift(host, armLift{at: now.Add(-100 * time.Minute), farm: true,
+				armOn: now.Add(-126 * time.Minute), farmHold: 25 * time.Minute, farmKnown: true}, now)
+			if !p4Tick(t, e, host, 10, now) {
+				t.Fatal("precondition: the re-arm")
+			}
+			if p4Tick(t, e, host, 0, now.Add(30*time.Minute)) {
+				t.Fatal("the shadow held the arm past the holddown")
+			}
+			b, _ := os.ReadFile(p)
+			for _, want := range []string{`"farm_gap":"100.0m"`, `"farm_streak":1`, `"would_hold_farm":"50.0m"`, `"farm_covered":0`, `"hold_applied":`} {
+				if !strings.Contains(string(b), want) {
+					t.Fatalf("want %s in\n%s", want, b)
+				}
+			}
+			if !strings.Contains(string(b), `"action":"arm_outcome"`) || strings.Count(string(b), `"would_hold_farm":"50.0m"`) != 2 {
+				t.Fatalf("arm_outcome should carry would_hold_farm=50.0m:\n%s", b)
+			}
+		})
 	}
 }
