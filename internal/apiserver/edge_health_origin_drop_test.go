@@ -657,7 +657,14 @@ func TestCFMOwnPeers_MatchTheEdgeConf(t *testing.T) {
 		t.Fatal(err)
 	}
 	notCFM := map[string]bool{"127.0.0.1:2082": true} // cPanel's cpsrvd
+	// Literal loopback peers only: a CFM service reached through a variable
+	// (proxy_pass $var, set from Lua) is not seen here, so such a service must
+	// be added to edgeHealthCFMOwnPeers by hand. localhost and [::1] fail the
+	// test outright: name the peer as 127.0.0.1 so this list can see it.
 	re := regexp.MustCompile(`(?m)^\s*(?:proxy_pass\s+https?://|server\s+)(127\.0\.0\.1:\d+)`)
+	if lo := regexp.MustCompile(`(?m)^\s*(?:proxy_pass\s+https?://|server\s+)(localhost|\[::1\])`).FindString(string(b)); lo != "" {
+		t.Errorf("the edge conf names a loopback peer as %q: use 127.0.0.1 so edgeHealthCFMOwnPeers can match it", strings.TrimSpace(lo))
+	}
 	seen := map[string]bool{}
 	for _, m := range re.FindAllStringSubmatch(string(b), -1) {
 		seen[m[1]] = true

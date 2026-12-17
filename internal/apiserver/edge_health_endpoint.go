@@ -257,12 +257,18 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 				gateway5xx++
 				// Both conditions are required: no response header came back AND
 				// the edge actually selected an origin peer (see ehUaddrRe).
-				if noResponseHeader(line) && hasUpstreamPeer(line) {
+				// One strip for both peer reads (each also exists on a raw
+				// line: hasUpstreamPeer, cfmOwnPeer).
+				bare := ""
+				if noResponseHeader(line) {
+					bare = stripQuoted(line)
+				}
+				if bare != "" && hasUpstreamPeerBare(bare) {
 					// CFM's own services behind the edge (the challenge
 					// server, the API, the daemon's sockets) drop every
 					// request for the seconds the daemon restarts: not the
 					// origin (cfmOwnPeer).
-					if cfmOwnPeer(line) {
+					if cfmOwnPeerBare(bare) {
 						ownDrops++
 						return
 					}
@@ -914,8 +920,11 @@ func noResponseHeader(line string) bool {
 // `uaddr=` and nginx does not escape spaces, so a client sending
 // `CF-Connecting-IP: x uaddr=1.2.3.4` would otherwise give an edge-made 502
 // a peer and count it.
-func hasUpstreamPeer(line string) bool {
-	m := ehUaddrRe.FindStringSubmatch(stripQuoted(line))
+func hasUpstreamPeer(line string) bool { return hasUpstreamPeerBare(stripQuoted(line)) }
+
+// hasUpstreamPeerBare is hasUpstreamPeer on a line stripQuoted already blanked.
+func hasUpstreamPeerBare(line string) bool {
+	m := ehUaddrRe.FindStringSubmatch(line)
 	if m == nil {
 		return false
 	}
@@ -953,8 +962,10 @@ var ehUpOwnRe = regexp.MustCompile(`(?:^|\s)up=cfm_own(?:\s|$)`)
 // lineStatus reads the status: a client's `User-Agent: x up=cfm_own` or
 // `CF-Connecting-IP: x uaddr=127.0.0.1:9098` would otherwise take its own
 // origin drops out of the count.
-func cfmOwnPeer(line string) bool {
-	line = stripQuoted(line)
+func cfmOwnPeer(line string) bool { return cfmOwnPeerBare(stripQuoted(line)) }
+
+// cfmOwnPeerBare is cfmOwnPeer on a line stripQuoted already blanked.
+func cfmOwnPeerBare(line string) bool {
 	if ehUpOwnRe.MatchString(line) {
 		return true
 	}
