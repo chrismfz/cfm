@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.17
+
 ### Added
 - **`scripts/waf_corpus/replay_body_facts.lua`:** replays the WAF's body-facts
   rules (418, 419) over a node's `body_facts.log`, with the node's own Lua.
@@ -60,8 +64,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
     old regex take cf's closing quote for uht's, which hid that client's own
     drops.
   - `docs/edge-health.md` §E.
-
-## 2026.12.17
 
 ### Added
 - **`[webdetector] WAF_TEST_IPS`: test the WAF from your own address with real
