@@ -456,3 +456,78 @@ wildcard too (§6).
   any visitor (Step 2b is a micro entry since 2026-11-24; each gets their own
   cookie back, HIT included). Only on an edge conf older than that, which
   has no `$cfm_edge_sc`, does it still go to the origin (`mwhy="clearance"`).
+
+## 12. `ignore long locked inactive cache entry` in the edge error log
+
+```
+[alert] 3244856#0: ignore long locked inactive cache entry 28c271c527a89cfb0d06fcd2f531066f, count:1
+```
+
+nginx's cache manager writes this (`ngx_http_file_cache_expire`) when an
+entry has gone a zone's `inactive` time without a new request while some
+request still holds it (`count` > 0). It does not delete the entry: it moves
+it to the head of the zone's queue and checks again one `inactive` later. So
+one held entry gives one line per `inactive` for as long as it is held. The
+hex is the md5 of the entry's `proxy_cache_key`.
+
+**Usually it is a slow origin, not a fault.** A micro request that misses holds
+its entry for the whole origin fetch. The micro locations inherit
+`proxy_read_timeout 600s`, but their zones' `inactive` is 60-390 s (§10), so
+every micro MISS whose origin answers later than its zone's `inactive` writes
+the line, once per `inactive`, until the answer arrives. Then the count drops
+and the entry ages out as usual. A distributed crawl of a shop's filter URLs
+(each one a MISS) against a throttled account (CloudLinux LVE faults, 503)
+writes thousands of these in a few minutes. The cache is not harmed: nothing
+is served stale or blocked because of it, and the entries are released. The
+harm is the slow origin itself.
+
+**A real leak looks different.** A worker killed while it held entries (`exited
+on signal` in the same log) leaves them locked for good. The same key then
+repeats every `inactive` for hours, through reloads (a reload keeps the
+shared zone), until a restart or a hot binary upgrade makes a new zone. A
+purge does not stop the lines: it moves the vhost to a new key, and the old
+entry stays held.
+
+Tell them apart by how often each key repeats. A request holds an entry for
+for about `proxy_read_timeout` (600 s) at most (longer only if the origin
+or the client trickles bytes slower than the timeouts), so a slow-origin key repeats at
+most about 600 / `inactive` + 1 times: 11 in the 5 s and 10 s zones, 6 in
+the 30 s zone, 4 in the 60 s and 90 s zones, 3 in the 120 s zone, 2 in the
+300 s zone.
+
+```bash
+L=/var/log/cfm-edge/error.log
+# Repeats per key: under the bound above, it is a slow origin.
+grep -a 'long locked inactive' $L | grep -o 'entry [0-9a-f]*' | sort | uniq -c | sort -rn | head
+# A worker that died, which a leak needs:
+grep -ac 'exited on signal' $L
+# The vhosts whose micro MISSes took 60 s or more (the bursts' hours should match):
+grep -a 'ucache="MISS"' /var/log/cfm-edge/access.log | awk '{h="";r=0;for(i=1;i<=NF;i++){if($i~/^host=/)h=substr($i,6);if($i~/^rt=/)r=substr($i,4)+0} if(r>=60)print h}' | sort | uniq -c | sort -rn | head
+```
+
+To map one key to its URL, hash the micro key for a candidate URL from the
+access log and compare: `printf '%s' 'g<gen>|sc1|<server_addr>|https|https://<host><uri>' | md5sum`.
+`<server_addr>` is the address in the access log's `dst=` without the port.
+Read `<gen>` from the `KEY:` line of any stored file of the same vhost
+(`grep -ar 'https://<host>/' /var/cache/nginx/cfm_micro_5s | grep -a KEY: | head -1`).
+It is `t<n>` for a visitor and `ct<n>` for a crawler. A held key usually has
+no file on disk, because its fetch has not finished.
+
+**In a fleet check** this line is not an incident on its own. It is one when
+a key repeats past the bound above, or when it comes with `exited on signal`.
+Otherwise report it as the vhost whose origin is slow (the third command)
+and look at that account (LVE faults, the clients behind the MISSes).
+
+Don't silence it by raising the micro zones' `inactive` above
+`proxy_read_timeout`: the uncacheable mark (420 s) must outlast every micro
+`inactive`, and `check_site_cache_config.sh` pins that margin (design,
+the "remembers an uncacheable key" row). Raising it would
+also let a stale page be served longer on a failing origin (design, the
+`use_stale` row).
+
+Measured on orion, 2026-12-17 01:27-01:34: 1326 lines and 386 keys. 381 of
+the keys were mydigit.gr's `cfm_micro_5s` MISSes, mostly WooCommerce filter
+URLs from 371 client addresses. The origin answered in 60-402 s while the
+account was at its LVE CPU, memory and process limits. No key repeated more
+than 10 times (the bound is 11), and no worker had died. Every burst since
+2026-12-10, the oldest log on the node, has the same pattern.
