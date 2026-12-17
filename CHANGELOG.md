@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **WAF rule 419 blocks** (`WAF_UPLOAD_CONTENT:FACTS_DISGUISE` /
+  `FACTS_POLYGLOT`, from cfm-edge's body facts): an uploaded file that is not
+  what it claims, read whole, such as a `.php` sent as an image or an image
+  carrying PHP. Logonly since 2026-12-16. The replay of every body on the 8
+  nodes after the `<?=` change (3.2 M) found 12 hits, all attacks, and no
+  false one. It is an edge 403 only: the ban is held per rule (`RULE_419 = 0`;
+  `= 1` arms it), and the rule runs late with the other held rules, so an
+  armed rule that also catches the request keeps the ban. Without the facts
+  (an older cfm-edge, `cfm edge body off`) it stands down. 418 stays
+  logonly.
 
 ## 2026.12.17
 

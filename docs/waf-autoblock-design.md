@@ -180,7 +180,7 @@ The registry today:
 | `SQLI_UNION_VARIANT` | 319 | `RULE_319` | 1 |
 | `RCE` | 320, 329, 331, 332, 333 | `RULE_331`, `RULE_333` | 1 |
 | `UPLOAD_FNAME` | 401, 414 | — | 1 |
-| `UPLOAD_CONTENT` | 402, 415 | `RULE_415` | 1 |
+| `UPLOAD_CONTENT` | 402, 415, 419 | `RULE_415`, `RULE_419` | 1 |
 | `WEBSHELL` | 413 | — | 1 |
 | `BACKDOOR` | 438, 440 | `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |

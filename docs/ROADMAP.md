@@ -504,9 +504,10 @@ is the decision log it cites, not a chat):
        - its live hits agree for a day;
        - the test address's samples (`WAF_TEST_IPS`) answer as the
          container does.
-       419 meets the first and third as of 2026-12-17 (12 hits, all attacks,
-       once a lone chance `<?=` in a binary part stopped counting), so it goes to block
-       with its ban held (`HoldAutoblock`) after a day live. 418 waits for
+       419 met all three and **blocks since 2026-12-18** with its ban held
+       (`HoldAutoblock`, `RULE_419 = 0`): after #2133 the replay of 3.2 M
+       bodies found 12 hits, all attacks, its live hits matched, and the
+       test address's samples answered as the container did. 418 waits for
        step 2: its one false-hit shape is the WordPress file editor's save,
        which only a score of the whole body tells apart from a shell.
      - **Step 2, plan: the body scan moves into the module, the decision

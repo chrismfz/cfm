@@ -205,8 +205,11 @@ var wafRuleIDs = []WAFRule{
 	// 418 PHP context, or a call next to a superglobal (2026-12-16), in a body with a marker past the 32 KB the
 	// Lua rules read (past=1); 419 an uploaded file that is not what it
 	// claims (a script name over other bytes, a PHP marker in an image).
+	// 419 blocks since 2026-12-18 (the replay of every body on 8 nodes: 12
+	// hits, all attacks, 0 FP), ban held: WAF_UPLOAD_CONTENT is armed by 402,
+	// and a 6 h ban waits on the rule's live record.
 	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "logonly"},
-	{ID: 419, Name: "rule_body_facts_disguise", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "logonly"},
+	{ID: 419, Name: "rule_body_facts_disguise", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 421, Name: "rule_php_split_string_canary", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 422, Name: "rule_php_dropper_wget_curl", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 423, Name: "rule_php_dropper_markers", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},

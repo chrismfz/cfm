@@ -43,8 +43,8 @@ off`.**
 ## In the WAF
 
 cfm.lua reads the facts of every body it reads for the WAF and passes them to
-the rules (`waf_ctx.body_facts`). Rules 418 and 419 read them, logonly
-(`docs/waf.md` "Rules 418 and 419"), and cfm.lua logs
+the rules (`waf_ctx.body_facts`). Rules 418 (logonly) and 419 (block since
+2026-12-18, ban held) read them (`docs/waf.md` "Rules 418 and 419"), and cfm.lua logs
 `body_facts_prefilter_miss` when a body-PHP rule hits a body whose facts hold
 no marker. A body the WAF does not read has no facts at that point, and an
 edge without the module reports none: both are "not reported".
