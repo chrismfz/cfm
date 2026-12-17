@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.17
+
 ### Added
 - Vhost arms: a shadow reading for farms that come back in waves. When an
   automatic arm read as a farm (`arm_farm=1`) and the host is armed again
@@ -30,8 +34,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   The existing backoff only reads re-arms within 60 minutes and missed these
   farms (mydigit.gr: a wave every 90-110 minutes, 250-500 requests on the
   origin before each arm). Log only: nothing changes how long an arm holds.
-
-## 2026.12.17
 
 ### Added
 - **The edge config includes `/etc/cfm-edge/cfm-certs.conf` when it exists**
