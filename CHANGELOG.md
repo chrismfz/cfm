@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.17
+
 ### Added
 - **`[webdetector] WAF_TEST_IPS`: test the WAF from your own address with real
   requests.**
@@ -54,8 +58,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   edge's copy of the certificates with the daemon's; cfm-edge's native
   certificate store (its ROADMAP §4) needs this before it serves anything.
   `docs/edge-health.md` J.
-
-## 2026.12.17
 
 ### Added
 - Vhost arms: a shadow reading for farms that come back in waves. When an
