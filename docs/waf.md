@@ -1563,7 +1563,12 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   - a superglobal: `$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`, `$_SERVER`,
     `$_FILES`, `$GLOBALS` (`sg_*`).
 
-  A bare `eval(` in an article is neither. `php_short` and `sg_*` come with
+  A bare `eval(` in an article is neither. With no listed part to name and
+  `hidden>0` on the line (cfm-edge #68: a part with evidence that did not
+  fit in the 4 KB line, normally not one of the files PHP reads), the tag is
+  `FACTS_HIDDEN` (2026-12-18; `docs/edge-body-facts.md`). Weak and noisy by
+  design (any marker past 32 KB, any evidence hidden): a measurement, and it
+  stays logonly even if 418 is promoted. `php_short` and `sg_*` come with
   cfm-edge's parser of 2026-12-16 (cfm-edge #61). On an older cfm-edge the
   only marker of a short-tag shell is its call, so 418 does not see it there
   (logonly: a gap in the measurement, not in the blocks). Ship that cfm-edge
@@ -1689,7 +1694,10 @@ It differs from the live WAF:
 
 So read a hit as "the rule would match", and compare with `cfm.waf.log`. A
 line it could not read is counted (`malformed=`, `unparsed=`), never dropped
-silently.
+silently. `cut=` and `hidden=` in the summary count the lines whose facts are
+incomplete (an older cfm-edge's cut line; parts with evidence a cfm-edge
+from #68 could not list), and a line with `hidden>0` is a candidate even
+without a visible marker.
 Use `--since` for the time the node got the cfm-edge parser you measure:
 older lines were written by an older parser.
 

@@ -27,6 +27,10 @@ f:write(table.concat({
   "2026-12-17T09:00:00+02:00 198.51.100.5 a.example POST /x enc=ue bytes=40060 n=1 closed=0 past=1 f:x:-:-:text:40000!php_tag us=3",
   -- no marker: not a candidate
   "2026-12-17T10:00:05+02:00 198.51.100.6 a.example POST /x enc=ue bytes=10 n=1 closed=0 past=0 f:x:-:-:text:5 us=3",
+  -- cfm-edge #68: PHP past 32 KB whose part the line could not list (418
+  -- HIDDEN), and an older edge's cut line (counted)
+  "2026-12-17T10:00:06+02:00 198.51.100.7 a.example POST /wp-admin/admin-ajax.php enc=ue bytes=90000 n=300 closed=0 past=1 f:a:-:-:text:1 drop=250 hidden=1 us=9",
+  "2026-12-17T10:00:07+02:00 198.51.100.8 a.example POST /wp-admin/post.php enc=ue bytes=9000 n=200 closed=0 past=0 f:a:-:-:text:1 f:b:-:-:te cut=1 us=9",
   -- a line in another format: counted as malformed, never dropped silently
   "garbage",
 }, "\n") .. "\n")
@@ -40,7 +44,9 @@ check(rc == 0 or rc == true, "the tool runs")
 local function slurp(p) local h = io.open(p) local s = h and h:read("*a") or "" if h then h:close() end return s end
 local o, e = slurp(out), slurp(err)
 
-check(e:find("#replay lines=8 candidates=3 hits=2 errors=0 malformed=1 unparsed=0", 1, true) ~= nil, "summary counts (got " .. e .. ")")
+check(e:find("#replay lines=10 candidates=4 hits=3 errors=0 malformed=1 unparsed=0 cut=1 hidden=1", 1, true) ~= nil, "summary counts (got " .. e .. ")")
+check(o:find("418\tWAF_PHP_WEBSHELL_BODY:FACTS_HIDDEN\tPOST\t/wp-admin/admin-ajax.php", 1, true) ~= nil,
+      "a hidden part past 32 KB is a 418 HIDDEN hit")
 check(o:find("419\tWAF_UPLOAD_CONTENT:FACTS_DISGUISE\tPOST\t/index.php\t2026-12-17T10:00:00", 1, true) ~= nil,
       "the disguised upload is a 419 hit")
 check(o:find("418\tWAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_SHORT_FIELD\tPOST\t/index.php\t2026-12-17T10:00:02", 1, true) ~= nil,

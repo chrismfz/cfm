@@ -49,6 +49,23 @@ the rules (`waf_ctx.body_facts`). Rules 418 (logonly) and 419 (block since
 no marker. A body the WAF does not read has no facts at that point, and an
 edge without the module reports none: both are "not reported".
 
+**A long line is incomplete, never clean.** The line is kept under 4 KB.
+From cfm-edge #68 (2026-12-18) it drops whole parts to fit, plain fields
+first and the files PHP reads with evidence last (normally always listed:
+at most 20, in a compact token if needed), and ends with `drop=<parts left
+out> hidden=<parts with evidence not listed, or never kept>`; an older
+cfm-edge cut it instead (`cut=1`: 0.68% of the 8 nodes' bodies on
+2026-12-17, nearly all WordPress admin saves with 100–2000 fields, none with
+`past=1`). `parse_body_facts` reads both as `f.incomplete`: the prefilter
+measurement stands down on it, and rule 418 tags a body with `past=1` and
+`hidden>0` and no listed part to name `FACTS_HIDDEN` (logonly). It is weak
+evidence and expected to be noisy: `past` is any marker past 32 KB anywhere
+in the body, and `hidden` counts any evidence that did not fit (a lone
+`$_SERVER`, a name marker), not only PHP. It measures how often a long body
+hides something; a promotion needs a sharper signal from cfm-edge (a count
+of hidden PHP parts), and HIDDEN must stay logonly if 418 itself is ever
+promoted.
+
 ## The log
 
 `/var/log/cfm-edge/body_facts.log`, one line per request whose body was read
