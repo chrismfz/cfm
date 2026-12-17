@@ -240,7 +240,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	// Check E accumulators. They ride the SAME access-log pass as the 421
 	// fingerprint — one tail of a multi-GB log, two checks — so adding this
 	// check costs no extra I/O.
-	gateway5xx, originDrop, recentDrops := 0, 0, 0
+	gateway5xx, originDrop, recentDrops, ownDrops := 0, 0, 0, 0
 	dropByStatus := map[string]int{}
 	dropHosts := map[string]int{}
 	var newestDropTS int64 // 0 ⇒ no drop carried a parseable msec
@@ -258,6 +258,14 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 				// Both conditions are required: no response header came back AND
 				// the edge actually selected an origin peer (see ehUaddrRe).
 				if noResponseHeader(line) && hasUpstreamPeer(line) {
+					// CFM's own services behind the edge (the challenge
+					// server, the API, the daemon's sockets) drop every
+					// request for the seconds the daemon restarts: not the
+					// origin (cfmOwnPeer).
+					if cfmOwnPeer(line) {
+						ownDrops++
+						return
+					}
 					originDrop++
 					dropByStatus[status]++
 					if ts := parseMsecUnix(line); ts > 0 {
@@ -356,6 +364,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		eEv := func() map[string]any {
 			ev := map[string]any{
 				"origin_no_response_header": originDrop,
+				"cfm_own_no_response":       ownDrops,
 				"gateway_5xx_total":         gateway5xx,
 				"by_status":                 dropByStatus,
 				"rate_pct":                  pct3(dropRate),
@@ -379,6 +388,11 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 		if len(dropHosts) == 1 {
 			scope = "all on a single vhost — likely that app, not the origin"
 		}
+		// The requests to CFM's own services, said but never counted.
+		ownNote := ""
+		if ownDrops > 0 {
+			ownNote = " (" + itoa(ownDrops) + " more went to CFM's own services, the challenge server, the API or the daemon's sockets, which answer nothing while the daemon restarts: not counted)"
+		}
 		const dropNext = "edge_error_tail grep=\"upstream prematurely closed\" for the failing hosts, then dmesg_tail grep=segfault (a crashing origin worker) and service_status for the origin daemon"
 
 		switch {
@@ -387,7 +401,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 			// a reader gets origin_no_response_header:0 explicitly rather than a
 			// missing key they have to interpret.
 			findings = append(findings, sev.add("origin-premature-close", "ok",
-				"no gateway 5xx without a response header from a selected origin peer in the last "+itoa(accScanned)+" access lines",
+				"no gateway 5xx without a response header from a selected origin peer in the last "+itoa(accScanned)+" access lines"+ownNote,
 				eEv(), ""))
 		case originDrop >= edgeHealthOriginDropMinEvents && dropRate >= edgeHealthOriginDropCritRate && dropLive:
 			findings = append(findings, sev.add("origin-premature-close", "critical",
@@ -409,7 +423,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 			// normal background on a busy box (an origin restart, a killed worker).
 			// Reporting it would cry wolf on every healthy node.
 			findings = append(findings, sev.add("origin-premature-close", "ok",
-				itoa(originDrop)+" origin premature-closes in the last "+itoa(accScanned)+" access lines ("+pct3(dropRate)+"%) — below the "+itoa(edgeHealthOriginDropMinEvents)+"-event / "+pct3(edgeHealthOriginDropWarnRate)+"% reporting floor",
+				itoa(originDrop)+" origin premature-closes in the last "+itoa(accScanned)+" access lines ("+pct3(dropRate)+"%) — below the "+itoa(edgeHealthOriginDropMinEvents)+"-event / "+pct3(edgeHealthOriginDropWarnRate)+"% reporting floor"+ownNote,
 				eEv(), ""))
 		}
 	}
@@ -904,6 +918,43 @@ func hasUpstreamPeer(line string) bool {
 	// which is all we need — any real peer means an origin hop was attempted.
 	v := strings.Trim(m[1], `",`)
 	return v != "" && v != "-"
+}
+
+// edgeHealthCFMOwnPeers are CFM's own services the edge proxies to, as
+// configs/cfm-edge.conf names them (TestCFMOwnPeers_MatchTheEdgeConf pins the
+// list against every loopback proxy_pass there): the challenge server and the
+// daemon's API (/cfm-admin). A unix socket under CFM's run dirs is CFM's too.
+// cPanel's cpsrvd (127.0.0.1:2082) is not: a panel that drops is a finding.
+var edgeHealthCFMOwnPeers = map[string]bool{
+	"127.0.0.1:9098": true, // upstream cfm_challenge
+	"127.0.0.1:6060": true, // the daemon's API (/cfm-admin, its auth check)
+}
+
+var ehUpOwnRe = regexp.MustCompile(`(?:^|\s)up=cfm_own(?:\s|$)`)
+
+// cfmOwnPeer reports whether the line's request went to one of CFM's own
+// services rather than the origin: labelled up=cfm_own by the edge (the
+// challenge page and the verify), or its first upstream peer is one of
+// edgeHealthCFMOwnPeers or a unix socket under /run/cfm or /var/run/cfm.
+// The daemon restarts on every CFM upgrade, and for those seconds each of
+// these answers nothing: counted as an origin drop, one deploy read as "an
+// origin-wide fault" (qualityweb and virgo, 2026-12-17).
+func cfmOwnPeer(line string) bool {
+	if ehUpOwnRe.MatchString(line) {
+		return true
+	}
+	m := ehUaddrRe.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	v := strings.Trim(m[1], `",`)
+	if edgeHealthCFMOwnPeers[v] {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(v, "unix:"); ok {
+		return strings.HasPrefix(rest, "/run/cfm/") || strings.HasPrefix(rest, "/var/run/cfm/")
+	}
+	return false
 }
 
 // countHost tallies an access line's host= field into counts. It caps the

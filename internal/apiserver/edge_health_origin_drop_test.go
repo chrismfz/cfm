@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -574,6 +575,99 @@ func TestStripQuotedAndLineStatus(t *testing.T) {
 	for _, c := range cases {
 		if got := lineStatus(c.line); got != c.want {
 			t.Errorf("lineStatus(%q) = %q, want %q", c.line, got, c.want)
+		}
+	}
+}
+
+// ownDropLine is a gateway failure with no response header from one of CFM's
+// own services: the shapes a daemon restart leaves (qualityweb, 2026-12-17
+// 19:54:37: the challenge page and verify to 127.0.0.1:9098, /cfm-admin to
+// 127.0.0.1:6060, the daemon's unix sockets).
+func ownDropLine(host, uaddr, up string, ageSec int64) string {
+	return `ts="17/Dec/2026:19:54:37 +0200" msec=` + itoa64(dropTestNow-ageSec) +
+		`.100 client=202.46.61.85 host=` + host +
+		` method=GET uri=/__cfm_challenge?next=%2F proto="HTTP/1.1" status=502` +
+		` rt=0.001 urt="0.000" uct="-" uht="-" sslr="." luams=1.0 ust=502` +
+		` uaddr=` + uaddr + ` uloc="-" sch=https up=` + up +
+		` pass=- dst=84.54.49.83:9043 bytes=150`
+}
+
+// A CFM daemon restart is not an origin fault: its own services' drops are
+// said, never counted; the origin's own drops still are.
+func TestOriginDrop_CFMOwnServicesAreNotTheOrigin(t *testing.T) {
+	defer stubEdgeHealth(t)()
+	var lines []string
+	for i := 0; i < 12; i++ {
+		lines = append(lines,
+			ownDropLine("www.naturehealth.gr", "127.0.0.1:9098", "cfm_own", int64(i)),
+			ownDropLine("www.naturehealth.gr", "127.0.0.1:9098", "cfm_apache", int64(i)), // labelled only by its peer
+			ownDropLine("a.gr", "127.0.0.1:6060", "cfm_apache", int64(i)),                // /cfm-admin, no label
+			ownDropLine("b.gr", "unix:/var/run/cfm/cfm_nginx.sock", "cfm_apache", int64(i)),
+			ownDropLine("c.gr", "unix:/run/cfm/ingest.sock", "cfm_apache", int64(i)))
+	}
+	stubDropScan(t, 50_000, lines)
+	f := findFinding(t, buildEdgeHealthReport(context.Background(), 50_000), "origin-premature-close")
+	ev := f["evidence"].(map[string]any)
+	if f["severity"] != "ok" || ev["origin_no_response_header"] != 0 || ev["cfm_own_no_response"] != 60 {
+		t.Fatalf("a daemon restart read as the origin: %v", f)
+	}
+	if !strings.Contains(f["summary"].(string), "CFM's own services") {
+		t.Errorf("summary should say the own-service drops: %q", f["summary"])
+	}
+
+	// The same restart next to a real origin incident: the origin's drops count
+	// as before, the own ones still do not.
+	for i := 0; i < 35; i++ {
+		lines = append(lines, dropLine("sei.gr", "502", int64(i*10)))
+	}
+	stubDropScan(t, 50_000, lines)
+	f = findFinding(t, buildEdgeHealthReport(context.Background(), 50_000), "origin-premature-close")
+	if ev := f["evidence"].(map[string]any); f["severity"] != "warn" || ev["origin_no_response_header"] != 35 {
+		t.Fatalf("origin drops beside a restart: %v", f)
+	}
+}
+
+// cpsrvd (127.0.0.1:2082) is cPanel's, not CFM's: its drops stay a finding.
+func TestCFMOwnPeer(t *testing.T) {
+	for uaddr, own := range map[string]bool{
+		"127.0.0.1:9098": true, "127.0.0.1:6060": true,
+		"unix:/var/run/cfm/cfm_nginx.sock": true, "unix:/run/cfm/ingest.sock": true,
+		"127.0.0.1:2082": false, "84.54.49.202:443": false, "unix:/tmp/other.sock": false,
+		"unix:/var/run/cfmx/a.sock": false, `"127.0.0.1:9098,"`: true,
+	} {
+		if got := cfmOwnPeer(ownDropLine("x.gr", uaddr, "cfm_apache", 0)); got != own {
+			t.Errorf("%s: own = %v, want %v", uaddr, got, own)
+		}
+	}
+	// The edge's own label wins whatever the peer.
+	if !cfmOwnPeer(ownDropLine("x.gr", "84.54.49.202:443", "cfm_own", 0)) {
+		t.Error("up=cfm_own must mark a line as CFM's own")
+	}
+	if cfmOwnPeer(dropLine("x.gr", "502", 0)) || cfmOwnPeer(ownDropLine("x.gr", "84.54.49.202:443", "cfm_own_x", 0)) {
+		t.Error("an origin line read as CFM's own")
+	}
+}
+
+// Every loopback peer the edge conf proxies to is either one of CFM's own
+// (edgeHealthCFMOwnPeers) or a named outsider: a new CFM service on the edge
+// must be added here, or its restart reads as the origin again.
+func TestCFMOwnPeers_MatchTheEdgeConf(t *testing.T) {
+	b, err := os.ReadFile("../../configs/cfm-edge.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notCFM := map[string]bool{"127.0.0.1:2082": true} // cPanel's cpsrvd
+	re := regexp.MustCompile(`(?m)^\s*(?:proxy_pass\s+https?://|server\s+)(127\.0\.0\.1:\d+)`)
+	seen := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+		seen[m[1]] = true
+		if !edgeHealthCFMOwnPeers[m[1]] && !notCFM[m[1]] {
+			t.Errorf("the edge conf proxies to %s: add it to edgeHealthCFMOwnPeers (CFM's) or notCFM here", m[1])
+		}
+	}
+	for p := range edgeHealthCFMOwnPeers {
+		if !seen[p] {
+			t.Errorf("edgeHealthCFMOwnPeers lists %s, which the edge conf no longer proxies to", p)
 		}
 	}
 }

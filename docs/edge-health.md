@@ -134,6 +134,18 @@ back (a dropped connection, or a connect/TLS failure). An application 500
 always carries a header, and a response the edge produced itself (challenge,
 block, admin error page) names no peer, so neither counts.
 
+Nor does a request to one of CFM's own services behind the edge
+(`cfmOwnPeer`): labelled `up=cfm_own` (the challenge page and the verify), or
+its peer is the challenge server (`127.0.0.1:9098`), the daemon's API
+(`127.0.0.1:6060`, `/cfm-admin`) or a unix socket under `/run/cfm/` or
+`/var/run/cfm/`. Those answer nothing for the seconds the daemon restarts,
+which every CFM upgrade does: counted, one deploy read as "an origin-wide
+fault" (qualityweb and virgo, 2026-12-17). They are said in the summary and as
+`cfm_own_no_response` in the evidence, never counted. cPanel's cpsrvd
+(`127.0.0.1:2082`) is not CFM's and still counts. A test pins the list
+against every loopback peer `configs/cfm-edge.conf` proxies to, so a new CFM
+service there must be listed.
+
 The status is read only from the line with its quoted values blanked:
 client-controlled fields such as `cf=` sit before `status=` and nginx does not
 escape spaces in them, but escapes `"` as `\x22`, so nothing can be injected
