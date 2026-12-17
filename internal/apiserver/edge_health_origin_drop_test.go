@@ -765,6 +765,9 @@ func TestCfmOwnPeer_MatchesTheEdgeConf(t *testing.T) {
 		peer := m[1]
 		seen[peer] = true
 		line := strings.Replace(dropLine("x.gr", "502", 0), "uaddr=84.54.49.202:443", "uaddr="+peer, 1)
+		if !strings.Contains(line, " uaddr="+peer+" ") {
+			t.Fatalf("dropLine no longer carries uaddr=84.54.49.202:443: the peer %s was not put in", peer)
+		}
 		own := cfmOwnPeer(line)
 		switch {
 		case cfm[peer] && !own:
