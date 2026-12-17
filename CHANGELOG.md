@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The WAF reads cfm-edge's `drop=` / `hidden=`.** From cfm-edge #68 a
+  body-facts line too long for 4 KB drops whole parts, plain ones first
+  and the files PHP reads with evidence last, and says how many parts with
+  evidence it could not list (`hidden=`). The WAF now takes such a line,
+  and an older cfm-edge's cut one (`cut=1`), as incomplete, never clean:
+  the pre-filter measurement stands down on it (it logged false misses),
+  and rule 418 (logonly) tags `FACTS_HIDDEN` when a body has a marker past
+  32 KB and a hidden part, the shape of a body padded to hide a PHP field.
+  Measurement only; an older cfm-edge never writes `hidden=`. The replay
+  tool counts the cut and hidden lines (`docs/edge-body-facts.md`).
 
 ## 2026.12.17
 

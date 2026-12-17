@@ -48,13 +48,21 @@ _G.ngx = _G.ngx or {
 local waf = require("cfm_waf")
 
 local lines, read, hits, errors, malformed, unparsed = 0, 0, 0, 0, 0, 0
+-- lines whose facts are incomplete: cut (an older cfm-edge) or with parts
+-- with evidence the line could not list (hidden=, cfm-edge #68)
+local cut_lines, hidden_lines = 0, 0
 local by = {}
 for line in io.lines() do
   lines = lines + 1
   local ts, ip, _, m, uri, facts = line:match("^(%S+) (%S+) (%S+) (%S+) (%S+) (.*)$")
   if not ts and line ~= "" then malformed = malformed + 1 end
+  local hid = ts and facts:match(" hidden=(%d+)")
+  if ts and (not since or ts >= since) and not skip[ip] and not uri:find("^/cpsess") then
+    if facts:find(" cut=1", 1, true) then cut_lines = cut_lines + 1 end
+    if hid and hid ~= "0" then hidden_lines = hidden_lines + 1 end
+  end
   if ts and (not since or ts >= since) and not skip[ip] and not uri:find("^/cpsess")
-     and (facts:find("!", 1, true) or facts:find("~mm", 1, true)) then
+     and (facts:find("!", 1, true) or facts:find("~mm", 1, true) or (hid and hid ~= "0")) then
     read = read + 1
     local okp, f = pcall(waf.parse_body_facts, facts)
     if not (okp and f) then unparsed = unparsed + 1 end
@@ -84,8 +92,8 @@ end
 
 -- A line or facts it could not read is counted, never dropped silently: a
 -- changed log format must show here, not as a quiet hits=0.
-io.stderr:write(("#replay lines=%d candidates=%d hits=%d errors=%d malformed=%d unparsed=%d\n")
-  :format(lines, read, hits, errors, malformed, unparsed))
+io.stderr:write(("#replay lines=%d candidates=%d hits=%d errors=%d malformed=%d unparsed=%d cut=%d hidden=%d\n")
+  :format(lines, read, hits, errors, malformed, unparsed, cut_lines, hidden_lines))
 local keys = {}
 for k in pairs(by) do keys[#keys + 1] = k end
 table.sort(keys)

@@ -11027,7 +11027,7 @@ function _M.parse_body_facts(line)
     local t = toks[i]
     local k, v = t:match("^(%a+)=(%S*)$")
     if k and (k == "enc" or k == "bytes" or k == "n" or k == "closed" or k == "past"
-              or k == "partial" or k == "cut" or k == "us") then
+              or k == "partial" or k == "cut" or k == "us" or k == "drop" or k == "hidden") then
       -- the token just before cut=1 may be a part cut mid-token (its size
       -- or its markers lost): never read half a part
       if k == "cut" and v == "1" and last_part_tok == i - 1 then
@@ -11050,6 +11050,15 @@ function _M.parse_body_facts(line)
   f.past = (f.past == "1")
   f.partial = (f.partial == "1")
   f.cut = (f.cut == "1")
+  -- cfm-edge from 2026-12-18 (#68) fits a long line by dropping whole parts,
+  -- plain ones first and the files PHP reads with evidence last: drop= the
+  -- parts left out of the line, hidden= those with evidence among them (or
+  -- never kept). An older cfm-edge cut the line instead (cut=1). Either way
+  -- the facts are then incomplete: a part the line does not list is not
+  -- "clean".
+  f.drop = tonumber(f.drop) or 0
+  f.hidden = tonumber(f.hidden) or 0
+  f.incomplete = f.cut or f.hidden > 0
   return f
 end
 
@@ -11136,8 +11145,21 @@ end
 -- 2026-12-16) reports neither: there a short-tag shell's only marker is its
 -- call, and 418 does not see it (logonly: a gap in the measurement, never a
 -- block).
+local bf_past_visible
 function _M.detect_body_facts_past(f)
   if not f or not f.past then return nil end
+  local tag = bf_past_visible(f)
+  if tag then return tag end
+  -- A marker past 32 KB, and a part with evidence the line could not list
+  -- (hidden=, cfm-edge #68): the part 418 would read is not in the facts.
+  -- With #68 the files PHP reads are always listed, so this is a PHP field
+  -- or a decoy that did not fit, the shape of a body padded to hide one.
+  -- Measured, logonly like 418 (2026-12-18).
+  if (f.hidden or 0) > 0 then return "HIDDEN" end
+  return nil
+end
+
+bf_past_visible = function(f)
   for i = 1, #f.parts do
     local p = f.parts[i]
     if p.any_hit then

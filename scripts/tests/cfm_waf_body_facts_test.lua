@@ -153,6 +153,26 @@ check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:
 check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:f:.pdf:application/pdf:pdf:2900!union_select us=3"))
       == nil, "419: a PDF with SQL text is not PHP")
 
+-- ── drop= / hidden= (cfm-edge #68): incomplete facts ───────────────────────
+do
+  local f = P("enc=ue bytes=90000 n=300 closed=0 past=1 f:a:-:-:text:1 drop=250 hidden=1 us=9")
+  check(f.drop == 250 and f.hidden == 1 and f.incomplete == true and f.cut == false, "drop / hidden read, incomplete")
+  check(#f.parts == 1, "drop= / hidden= are not parts")
+  check(det.detect_body_facts_past(f) == "HIDDEN", "418: past=1 and a hidden part is HIDDEN")
+  local g = P("enc=ue bytes=90000 n=300 closed=0 past=0 f:a:-:-:text:1 drop=250 hidden=1 us=9")
+  check(det.detect_body_facts_past(g) == nil, "418: hidden without past=1: the Lua rules read those bytes")
+  local h = P("enc=ue bytes=90000 n=300 closed=0 past=1 f:a:-:-:text:1 drop=250 hidden=0 us=9")
+  check(h.incomplete == false and det.detect_body_facts_past(h) == nil, "418: plain parts dropped only: nothing")
+  local v = P("enc=ue bytes=90000 n=300 closed=0 past=1 f:x:-:-:text:25!php_tag drop=250 hidden=3 us=9")
+  check(det.detect_body_facts_past(v) == "PAST_PHP_TAG_FIELD", "418: a visible part names the hit before HIDDEN")
+  local old = P("enc=ue bytes=9000 n=200 closed=0 past=0 f:a:-:-:text:1 f:b:-:-:te cut=1 us=9")
+  check(old.hidden == 0 and old.drop == 0 and old.incomplete == true, "an older edge's cut line: incomplete, hidden 0")
+  local plain = P("enc=ue bytes=10 n=1 closed=0 past=0 f:x:-:-:text:5 us=3")
+  check(plain.incomplete == false and plain.hidden == 0, "a whole line: complete")
+  check(det.detect_body_facts_disguise(f) == nil, "419: HIDDEN is 418's, never 419's")
+  check(waf.body_facts_prefilter_miss(f, { { waf_rule_id = 402 } }) == nil, "miss: hidden facts say nothing")
+end
+
 -- ── The rules in waf.check ───────────────────────────────────────────────────
 check(waf.get_config().rule_body_facts_past == "logonly", "418 ships logonly")
 check(waf.get_config().rule_body_facts_disguise == "block", "419 ships block (2026-12-18)")
