@@ -333,6 +333,36 @@ Referenced from `socketapi.go` and `sslcollector.lua`:
 
 ---
 
+## Native shadow store (cfm-edge, phase 2)
+
+cfm-edge's `ngx_cfm` carries a native copy of this store (`cfm_certs_shadow`,
+cfm-edge ROADMAP §4; in every cfm-edge since 2026-12-17, off by default). In
+shadow it reads the same `dump.json` with the same rules as `sslcollector.lua`
+(names, wildcards, `complete`, `merge_incomplete`, `mode=none`), once per node,
+into shared memory, and every worker checks what it reads. **It serves
+nothing: the Lua above still chooses every certificate.** It reads only a
+regular, root-owned file writable by its owner alone (the daemon's
+`0640 root:cfm`), never through a symlink.
+
+On a canary, by hand (nothing in CFM writes this file yet):
+
+```
+echo 'cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json;' > /etc/cfm-edge/cfm-certs.conf
+cfm-edge -t && systemctl reload cfm-edge
+```
+
+Read, at every new version (all at warn, so a node's log shows them):
+
+- `ngx_cfm: cfm_certs_shadow: loaded ver=… complete=… mode=… exact=… wild=… ok=… fail=… pairs=… bytes=… gen=… ms=…`
+  next to the same version's `[sslcollector] ingest … reported_exact=… reported_wild=… ok=… fail=… mode=… ver=…`:
+  the version and the counts must agree (one `loaded` per node, one `ingest`
+  per worker); `ms=` is the load's cost in the one worker that did it;
+- no `check FAILED`, no `refused`, no `[alert]`, no worker exit by signal.
+
+Off: `rm /etc/cfm-edge/cfm-certs.conf && cfm-edge -t && systemctl reload cfm-edge`.
+A cfm-edge older than 2026-12-17 refuses the directive: remove the file
+before installing one.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |

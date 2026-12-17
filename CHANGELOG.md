@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The edge config includes `/etc/cfm-edge/cfm-certs.conf` when it exists**
+  (a glob: no file, nothing included), next to `cfm-body.conf`. It is the
+  operator's drop-in for cfm-edge's native certificate store in shadow
+  (`cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json;`, cfm-edge
+  ROADMAP §4): it loads the same snapshot as the Lua, in shared memory, and
+  logs a `loaded` line to compare with sslcollector's `ingest`; the Lua
+  still serves every certificate. Nothing writes the file: it goes by hand
+  on a canary first (`docs/ssl-collector.md`).
 
 ## 2026.12.17
 
