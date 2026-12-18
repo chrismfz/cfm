@@ -1192,45 +1192,72 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
 - Durable / historical stats (hourly buckets, per-tier split, bytes saved)
   and the `whats_wrong` "armed but ~0 hits" signal (§11.2).
 - Rendering the `cache.zones` totals on the lua-stats dashboard (§11.1).
-- **Tracking parameters out of the key** (idea, operator 2026-12-18, after
-  CloudLinux's MAx Cache, which keys a WordPress page on an allowlist of
-  query parameters and normalises them). Every key carries the whole
-  `$request_uri`, and the micro tier stores pages with a query (only
-  `doing_wp_cron` and `_envelope` are refused, `micro_args_blocked`), so
-  `?utm_source=…`, `fbclid`, `gclid`, `msclkid` and the like make each
-  visitor from a campaign or a social share a MISS on a page every other
-  visitor hits. The idea: a fixed, reviewed list of tracking parameters
-  that do not change the page, dropped from the key.
-  - **Measure first:** the share of micro MISSes on armed vhosts whose
-    query holds only listed parameters, from the access log. If it is
-    small, this stays an idea.
-  - **Key and origin together.** Dropped from the key only, the origin
-    still sees the first visitor's parameters, and a page that echoes them
-    (a hidden form field, a canonical link) would be stored with them and
-    served to everyone. So they are dropped from the upstream request too,
-    as CDNs do. Analytics are not lost: GA and similar read the address in
-    the browser, which keeps the parameters, and an attribution cookie set
-    by the origin already keeps a response out of the store (the
-    Set-Cookie rail).
-  - **Rebuilding the query is the trap.** `strip_cdn_bust_arg` (`cfm.lua`,
-    CLAUDE.md §6 "Never serve challenge CONTENT") strips `cfm_nc` only on
-    a plain path, because a changed query rebuilt by nginx sends the
-    origin the DECODED path. The same rule applies here: the raw query is
-    edited as bytes, never decoded and re-encoded, and a request the edit
-    cannot handle safely keeps its query and its own key.
-  - **An allowlist, never a guess.** Only listed names are removed. An
-    unknown parameter keeps the page uncached-by-variant as today
-    (`?p=`, `?s=`, `?add-to-cart=` change the page). MAx Cache's other half,
-    keying only on allowed parameters and refusing the rest, is not taken:
-    it needs the application's knowledge, which the edge does not have.
-  - **Tier A too**, with care: asset versions ride on `?ver=`, which is
-    never on the list.
-  - The list has a Go / Lua / page-model parity fixture like the other
-    rails (§7), and `check_site_cache_config.sh` (§13) pins it. That guard
-    already refuses any writer of an `$arg_*` variable (it would shadow
-    the real value), so the edit goes through the raw request line, not
-    through `set` or `map`. A native Site Cache (`docs/ROADMAP.md` §9f)
-    carries the list over unchanged.
+- **Tracking parameters out of the key** — [decided, not now] (operator
+  2026-12-18). The idea, after CloudLinux's MAx Cache, which keys a
+  WordPress page on an allowlist of normalised query parameters: every key
+  carries the whole `$request_uri`, and the micro tier stores pages with a
+  query (only `doing_wp_cron` and `_envelope` are refused,
+  `micro_args_blocked`). So `utm_*`, `fbclid`, `gclid` and the like could
+  make a campaign visitor a MISS on a page everyone else hits.
+
+  **Measured 2026-12-18:** every micro-armed vhost on earth, orion, rigel,
+  titan and virgo (`up=cfm_apache_micro` lines of the last rotated and the
+  live access log, 9.6–46.6 h per node, 435k micro requests):
+
+  | | share of MISS + EXPIRED (413k) |
+  |---|---|
+  | no query | 74 % |
+  | only tracking parameters | 0.4 % (1,718; 1,276 of them on titan) |
+  | tracking and other parameters | 0.6 % |
+  | other queries (shop facets: `filter_*`, `query_type_*`, `color`, `per_page`, …) | 25 % |
+
+  At most 330 of those requests (0.08 % of the micro requests) found the
+  same path without a query cached within the vhost's TTL, so dropping the
+  parameters would have turned at most that many into HITs. This is an
+  upper bound: the estimate ignores the key's scheme and destination
+  address. So it is not built.
+
+  What keeps the micro HIT ratio low (5.2 % overall; for browser user
+  agents 0.7–19 % per node, highest on virgo and orion) is not the key:
+  - **bots:** ~63 % of the MISSes carry a crawler or bot user agent (a
+    rough regex; 40–83 % per node), walking the long tail one URL at a
+    time, far apart compared with a 5–300 s TTL;
+  - **facets:** the permutations of shop filters, which no normalisation
+    joins.
+
+  **Reopen when** the cache is wanted to take load off the origin under a
+  bot wave on a vhost that has it armed (the cache is opt-in, off by
+  default). A wave that repeats URLs with campaign or random tracking
+  parameters would then collapse onto cached copies. The design notes for
+  that day:
+  - the parameters leave the upstream request too: a page that echoes them
+    would otherwise be stored with the first visitor's values and served to
+    everyone;
+  - the raw query is edited as bytes, never decoded and re-encoded, the
+    rule `strip_cdn_bust_arg` already follows (CLAUDE.md §6);
+  - only listed names go. MAx Cache's other half, keying only on allowed
+    parameters, needs the application's knowledge, which the edge does not
+    have;
+  - `?ver=` is never on the list (Tier A);
+  - `check_site_cache_config.sh` (§13) already refuses a writer of an
+    `$arg_*` variable, so the edit goes through the raw request line;
+  - the list gets a parity fixture like the other rails (§7).
+- **A longer TTL for crawlers** (idea, from the same measurement). Crawlers
+  already have their own keyspace (`gc<gen>|…`, §5.3), and a copy a few
+  minutes old does them no harm. A longer bucket for that class would serve
+  the bot share of the MISSes above from the cache. This is the cache's
+  part of `docs/ROADMAP.md` §9f "Load-aware protection: shed the bots, not
+  the people": under origin pressure, bots are served older copies before
+  any person is slowed down. Measure the crawler re-visit interval per URL
+  first. A crawler that never asks for a URL twice gains nothing from a
+  longer TTL.
+- **State-changing GETs in the micro location** (to check). The same logs
+  show micro MISSes for URLs with `_wpnonce` (~5.5k on orion), WooCommerce
+  `remove_item` (titan) and YITH `add_to_wishlist`. They were MISSes, and
+  the response rails (a session cookie, a Set-Cookie) probably keep them
+  out of the store; this was not checked. A HIT on such a URL would mean the
+  action never reached the origin. Check whether any can be stored, and if
+  so, refuse them in `micro_args_blocked`, as `doing_wp_cron` already is.
 
 Each edge-affecting PR runs `docs/challenge-waf-release-checklist.md`; each
 runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
