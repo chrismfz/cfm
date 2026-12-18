@@ -605,3 +605,80 @@ func putExact(col *Collector, host string, e *Entry) {
 	m[host] = e
 	col.exact = m
 }
+
+// A pair whose files changed since the scan is left out of the payload and
+// makes it not complete: the version hashes the scan's mtimes, not the
+// bytes, so a renewal between the scan and the read would otherwise put the
+// new PEM under the old version, and /dumpall and dump.json could carry two
+// different pairs under one version (cfm-edge ROADMAP §4, 3b). A zero mtime
+// (a stat that failed at the scan) is not compared.
+func TestPayloadLeavesOutAPairChangedSinceTheScan(t *testing.T) {
+	col, _ := newSnapshotCollector(t)
+	stamp := func(e *Entry) {
+		t.Helper()
+		for _, f := range []struct {
+			path string
+			mt   *time.Time
+			size *int64
+		}{{e.CertPath, &e.CertMTime, &e.CertSize}, {e.KeyPath, &e.KeyMTime, &e.KeySize}, {e.ChainPath, &e.ChainMTime, &e.ChainSize}} {
+			if f.path == "" {
+				continue
+			}
+			st, err := os.Stat(f.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*f.mt, *f.size = st.ModTime(), st.Size()
+		}
+	}
+	a := col.exact["a.example.com"]
+	chain := filepath.Join(filepath.Dir(a.CertPath), "chain.pem")
+	if err := os.WriteFile(chain, fakePEM("CERTIFICATE", 32), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.ChainPath = chain
+	stamp(a)
+	stamp(col.wildSuffix["example.com"])
+	build := func() payloadResult {
+		t.Helper()
+		var b bytes.Buffer
+		res, err := col.writePayload(&b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if r := build(); !r.Complete || r.Changed != 0 || r.ExactN != 1 || r.WildN != 1 {
+		t.Fatalf("files as scanned: %+v, want complete with both entries", r)
+	}
+	// the chain alone rewritten (an intermediate rotation): the exact entry
+	// that carries it is left out
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(chain, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if r := build(); r.Complete || r.Changed != 1 || r.ExactN != 0 || r.WildN != 1 {
+		t.Fatalf("chain changed: %+v, want the exact entry out, not complete", r)
+	}
+	// the key rewritten too (a renewal): both entries share it
+	if err := os.WriteFile(a.KeyPath, fakePEM("PRIVATE KEY", 65), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := build(); r.Complete || r.Changed != 2 || r.ExactN != 0 || r.WildN != 0 {
+		t.Fatalf("key changed: %+v, want both entries out, not complete", r)
+	}
+	// rescanned (the stat loop's Refresh records the new mtimes): complete
+	stamp(a)
+	stamp(col.wildSuffix["example.com"])
+	if r := build(); !r.Complete || r.Changed != 0 || r.ExactN != 1 || r.WildN != 1 {
+		t.Fatalf("after the rescan: %+v, want complete", r)
+	}
+	// a stat that failed at the scan (zero mtime) is not compared
+	a.KeyMTime = time.Time{}
+	if err := os.WriteFile(a.KeyPath, fakePEM("PRIVATE KEY", 66), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := build(); r.ExactN != 1 {
+		t.Fatalf("unknown key mtime: %+v, want the exact entry sent", r)
+	}
+}

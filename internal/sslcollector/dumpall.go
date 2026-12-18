@@ -124,6 +124,28 @@ type payloadResult struct {
 	// still written and served, but never taken as current — the snapshot
 	// is rewritten until a whole one is made.
 	Complete bool
+	// Changed: pairs left out because a file changed since the scan
+	// (unchangedSinceScan); each also makes the payload not complete.
+	Changed int
+}
+
+// unchangedSinceScan reports whether e's cert, key and chain files still
+// have the mtime and size the scan recorded (buildEntry). Checked after the
+// read: a file rewritten before or during it has a new mtime by now. A file
+// whose stat failed at the scan (zero mtime: unknown) is not compared; the
+// version does not cover it either.
+func unchangedSinceScan(e *Entry) bool {
+	same := func(path string, mt time.Time, size int64) bool {
+		if path == "" || mt.IsZero() {
+			return true
+		}
+		st, err := os.Stat(path)
+		return err == nil && st.ModTime().Equal(mt) && st.Size() == size
+	}
+	chainOK := e.ChainPath == "" || e.ChainPath == e.CertPath ||
+		same(e.ChainPath, e.ChainMTime, e.ChainSize)
+	return same(e.CertPath, e.CertMTime, e.CertSize) &&
+		same(e.KeyPath, e.KeyMTime, e.KeySize) && chainOK
 }
 
 // payloadCountWidth is the room reserved for exact_n / wild_n in the header.
@@ -212,6 +234,22 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 		// worker that had no older pair for the name (one just started) with
 		// none.
 		if !hasPEMBlock(certPEM) || !hasPEMBlock(keyPEM) {
+			return "", "", false
+		}
+		// The bytes must be the files the scan saw. The version hashes the
+		// scan's fingerprints and mtimes, not the bytes, and this payload
+		// reads the files again (so does each snapshot build): a renewal
+		// between the scan and this read put the new pair under the old
+		// version, and the /dumpall payload and dump.json could then carry
+		// different PEMs under one version (the edge's phase 3a saw it; for
+		// 3b, where the native store serves from dump.json, ROADMAP §4 of
+		// cfm-edge, it would serve another pair than the Lua). A pair whose
+		// files changed since the scan is left out like an unreadable one:
+		// the payload is not complete, the edge merges it, and the stat loop
+		// (StatEvery) or the watcher rescans within the minute, under a new
+		// version.
+		if !unchangedSinceScan(e) {
+			res.Changed++
 			return "", "", false
 		}
 		cert, key := string(certPEM), string(privateKeyBlocksOnly(keyPEM))

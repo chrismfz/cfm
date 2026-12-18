@@ -20,7 +20,29 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The sslcollector payload carries only the files the scan saw.** The
+  version hashes the scan's fingerprints and mtimes, while each `/dumpall`
+  build and each snapshot read the PEM files again. A renewal between the
+  scan and a build could put the new pair under the old version, and
+  `/dumpall` and `dump.json` then held two different pairs under one version
+  (seen by cfm-edge's phase 3a comparison; a blocker for its native store
+  serving, cfm-edge ROADMAP §4, 3b). A pair whose cert, key or chain file
+  changed since the scan is now left out like an unreadable one: the payload
+  is not complete (the edge merges it), the snapshot's `wrote` line says how
+  many pairs, and the stat loop or the watcher rescans within the minute.
+- **The native-store comparison (phase 3a) compares the key too, and skips
+  per name.** With cfm-edge's lookup it asks for the key and compares its
+  digest, taken straight from the C buffer (no Lua string of a key) with the
+  buffer zeroed after every call; a disagreement line says `key=same|differs`.
+  A pair the worker's ingest could not take now skips only the names it can
+  reach, not every comparison on that worker.
+
+### Fixed
+- **The snapshot directory is recreated `0750` at most, not `0770`**, if it
+  is removed while the daemon runs (the unit's `UMask=0077` made it `0700`
+  anyway), and its comment no longer says the edge's user can write it
+  (`0750 root:cfm` at every start since #2123).
 
 ## 2026.12.18
 

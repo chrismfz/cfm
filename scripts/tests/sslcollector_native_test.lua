@@ -15,7 +15,11 @@
 --   * busy / empty / short are counted, a short buffer grows once;
 --   * -1 (no drop-in) and an error stop this worker asking, never the serve;
 --   * the RAW SNI is passed (the native side normalises it once);
---   * ingest takes the digest once per distinct cert_pem.
+--   * ingest takes the digest once per distinct cert_pem;
+--   * with resty.core's md5 (every cfm-edge), the key is compared too, by a
+--     digest taken from the buffer, and the buffer is zeroed after each call;
+--   * a pair the last ingest could not take skips only the names it can
+--     reach, not the whole worker.
 -- What this does not cover: the real FFI call (the cdef, a Lua string as
 -- const char*, the C side's normalisation). The stand-in normalises as the Lua
 -- does; the C side's parity is cfm-edge's (cfm_certs index.rs tests,
@@ -59,7 +63,9 @@ _G.ngx = {
   now = function() return _now end,
   time = function() return _now end,
   -- a stand-in digest: equal for equal input, and countable
-  md5 = function(s) md5_calls = md5_calls + 1; return string.format("%08x%024d", #s, #s) .. s:sub(-4) end,
+  -- 32 characters, as ngx.md5's hex (the key's digest is copied from a C
+  -- buffer of 32)
+  md5 = function(s) md5_calls = md5_calls + 1; return string.format("%08x%020d%4s", #s, #s, s:sub(-4)) end,
   WARN = 1, ERR = 2, INFO = 3, DEBUG = 4, NOTICE = 5,
   timer = { at = function() return true end, every = function() return true end },
   worker = { id = function() return 0 end, count = function() return 1 end, pid = function() return 1 end, exiting = function() return false end },
@@ -152,9 +158,10 @@ local function stand_in(sni, sni_len, buf, cap, opts, out)
       if tmp:find("%.") and native["*." .. tmp] then hit = native["*." .. tmp]; break end
     end
   end
-  local parts = { nat_ver, hit and hit.name or "", hit and hit.cert or "" }
-  local need = #parts[1] + #parts[2] + #parts[3]
-  out.version_len, out.name_len, out.cert_len = #parts[1], #parts[2], #parts[3]
+  local parts = { nat_ver, hit and hit.name or "", hit and hit.cert or "",
+                  (opts == 1 and hit) and (hit.key or "K") or "" }
+  local need = #parts[1] + #parts[2] + #parts[3] + #parts[4]
+  out.version_len, out.name_len, out.cert_len, out.key_len = #parts[1], #parts[2], #parts[3], #parts[4]
   out.kind = hit and hit.kind or 0
   if need > tonumber(cap) or rc_override == -4 then
     rc_override = nil
@@ -322,6 +329,51 @@ sample("a.example")
 local sum
 for _, l in ipairs(lines[1]) do if l:find("native compare: compared=", 1, true) then sum = l end end
 check(sum ~= nil and sum:find("agree=2", 1, true) ~= nil, "a summary line after 10 min: " .. tostring(sum))
+
+-- ── 9. the key, by its digest; the buffer zeroed after each call ────────────
+enable()
+nat.md5_out = ffi.new("unsigned char[32]")
+local md5_from_buf = 0
+nat.md5 = function(src, len, dst)
+  md5_from_buf = md5_from_buf + 1
+  ffi.copy(dst, ngx.md5(ffi.string(src, len)), 32)
+end
+md5_calls = 0
+ingest(payload("v1", true,
+  { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" },
+    { "long.example", string.rep("P", 200) } }, { { "c.example", "PEM-C" } }), "test")
+check(md5_calls == 5, "four distinct PEMs and one distinct key: five digests (got " .. md5_calls .. ")")
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+sample("a.example")
+check(asked[#asked].opts == 1, "the key asked (opts 1)")
+check(nat.st.agree == 1 and nat.st.disagree == 0, "the same key: agree")
+check(md5_from_buf == 1, "the key's digest taken from the buffer")
+local zero = true
+for i = 0, nat.cap - 1 do if nat.buf[i] ~= 0 then zero = false; break end end
+check(zero, "the buffer is zeroed after the call")
+lines[1] = {}
+_now = _now + 61
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A", key = "K-OTHER" }
+sample("a.example")
+check(nat.st.disagree == 1, "another key for the same certificate: disagree")
+check((lines[1][#lines[1]] or ""):find(" key=differs ", 1, true) ~= nil, "said: " .. tostring(lines[1][#lines[1]]))
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+
+-- ── 10. a pair the ingest could not take skips only the names it reaches ─────
+enable()
+nat.md5, nat.md5_out = nil, nil
+ingest(payload("v1", true,
+  { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" },
+    { "long.example", string.rep("P", 200) }, { "bad.example", nil } },
+  { { "c.example", "PEM-C" }, { "w.example", nil } }), "test")
+sample("a.example")
+check(nat.st.agree == 1 and nat.st.skipped == 0, "a name the failure does not reach: compared")
+sample("bad.example")
+check(nat.st.skipped == 1, "the exact name that failed: skipped")
+sample("x.w.example")
+check(nat.st.skipped == 2, "a name under a wildcard that failed: skipped")
+sample("x.c.example")
+check(nat.st.agree == 2 and nat.st.skipped == 2, "a name under a wildcard that was taken: compared")
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

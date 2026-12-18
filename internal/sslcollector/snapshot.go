@@ -154,6 +154,11 @@ func (c *Collector) WriteSnapshot() {
 		logging.Logf("[sslcollector] snapshot: write failed: %v", err)
 		return
 	}
+	if res.Changed > 0 {
+		logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s (not complete: %d pair(s) changed since the scan, left out until the rescan)",
+			exactN, wildN, path, res.Changed)
+		return
+	}
 	logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s",
 		exactN, wildN, path)
 }
@@ -334,12 +339,17 @@ func writeSnapshotAtomic(path string, body []byte) error {
 
 // openSnapshotTmp creates the temp file a snapshot is written to before
 // commitSnapshotTmp renames it over path: a new file with a random name
-// (O_EXCL), never a fixed one — the directory is group-writable by the
-// edge's user, and a fixed "dump.json.tmp" planted as a symlink had root
-// truncate, fill and chmod/chown the link's target.
+// (O_EXCL), never a fixed one — the directory was group-writable by the
+// edge's user before #2123, and a fixed "dump.json.tmp" planted as a
+// symlink had root truncate, fill and chmod/chown the link's target. The
+// daemon makes the directory 0750 root:cfm at start (cmd/cfm/main.go), and
+// cfm-edge's native store refuses a directory others can write (its loader,
+// 2026-12-18). Should it be removed while the daemon runs, this recreates it
+// 0750 at most (the unit's UMask=0077 makes that 0700, root's): unreadable
+// by the edge until the next start fixes it, never writable by it.
 func openSnapshotTmp(path string) (*os.File, error) {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o770); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", dir, err)
 	}
 	// Temp files left by a crash: the fixed name an older daemon used, and
