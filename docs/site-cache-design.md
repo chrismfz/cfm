@@ -1192,6 +1192,45 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
 - Durable / historical stats (hourly buckets, per-tier split, bytes saved)
   and the `whats_wrong` "armed but ~0 hits" signal (§11.2).
 - Rendering the `cache.zones` totals on the lua-stats dashboard (§11.1).
+- **Tracking parameters out of the key** (idea, operator 2026-12-18, after
+  CloudLinux's MAx Cache, which keys a WordPress page on an allowlist of
+  query parameters and normalises them). Every key carries the whole
+  `$request_uri`, and the micro tier stores pages with a query (only
+  `doing_wp_cron` and `_envelope` are refused, `micro_args_blocked`), so
+  `?utm_source=…`, `fbclid`, `gclid`, `msclkid` and the like make each
+  visitor from a campaign or a social share a MISS on a page every other
+  visitor hits. The idea: a fixed, reviewed list of tracking parameters
+  that do not change the page, dropped from the key.
+  - **Measure first:** the share of micro MISSes on armed vhosts whose
+    query holds only listed parameters, from the access log. If it is
+    small, this stays an idea.
+  - **Key and origin together.** Dropped from the key only, the origin
+    still sees the first visitor's parameters, and a page that echoes them
+    (a hidden form field, a canonical link) would be stored with them and
+    served to everyone. So they are dropped from the upstream request too,
+    as CDNs do. Analytics are not lost: GA and similar read the address in
+    the browser, which keeps the parameters, and an attribution cookie set
+    by the origin already keeps a response out of the store (the
+    Set-Cookie rail).
+  - **Rebuilding the query is the trap.** `strip_cdn_bust_arg` (`cfm.lua`,
+    CLAUDE.md §6 "Never serve challenge CONTENT") strips `cfm_nc` only on
+    a plain path, because a changed query rebuilt by nginx sends the
+    origin the DECODED path. The same rule applies here: the raw query is
+    edited as bytes, never decoded and re-encoded, and a request the edit
+    cannot handle safely keeps its query and its own key.
+  - **An allowlist, never a guess.** Only listed names are removed. An
+    unknown parameter keeps the page uncached-by-variant as today
+    (`?p=`, `?s=`, `?add-to-cart=` change the page). MAx Cache's other half,
+    keying only on allowed parameters and refusing the rest, is not taken:
+    it needs the application's knowledge, which the edge does not have.
+  - **Tier A too**, with care: asset versions ride on `?ver=`, which is
+    never on the list.
+  - The list has a Go / Lua / page-model parity fixture like the other
+    rails (§7), and `check_site_cache_config.sh` (§13) pins it. That guard
+    already refuses any writer of an `$arg_*` variable (it would shadow
+    the real value), so the edit goes through the raw request line, not
+    through `set` or `map`. A native Site Cache (`docs/ROADMAP.md` §9f)
+    carries the list over unchanged.
 
 Each edge-affecting PR runs `docs/challenge-waf-release-checklist.md`; each
 runtime PR adds a `CHANGELOG.md [Unreleased]` entry.

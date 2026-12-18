@@ -302,6 +302,10 @@ operating it: `docs/site-cache-runbook.md`.
 - **Per-URL purge** and a per-host purge under an admin wildcard — [idea].
 - **`whats_wrong`: "armed but ~0 hits"** — [idea].
 - **Durable stats** (history, per-tier split, bytes saved) — [idea].
+- **Tracking parameters out of the cache key** (`utm_*`, `fbclid`,
+  `gclid`, …: dropped from the key and from the upstream request, from a
+  reviewed list, the raw query edited as bytes) — [idea, measure first]
+  (operator 2026-12-18; `site-cache-design.md` §14).
 - **Bypass on `Vary: Cookie`**, static TTL buckets, a per-vhost fill
   budget — [idea].
 
