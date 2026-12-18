@@ -40,6 +40,23 @@ cfm edge body off        # remove it, test the config, reload
 **Before installing a cfm-edge older than 2026-12-15, run `cfm edge body
 off`.**
 
+## Files per body
+
+PHP saves the first `max_file_uploads` file parts of one request (default
+20) and skips the rest. A host raises it in php.ini or a pool (earth's
+ea-php82: 50, 2026-12-18), and so can a tenant's `.user.ini` or `.htaccess`
+for its own directory: the setting is `PHP_INI_SYSTEM|PHP_INI_PERDIR`
+(php-src `main/main.c`). A file PHP saves that the module did not read has
+no facts, and rule 419 cannot see a shell there.
+
+From cfm-edge 2026-12-19 the module reads up to 1000 files of one body by
+default (`cfm_body_max_uploads`, cfm-edge `modules/ngx_cfm/README.md`;
+before, 20). CFM writes nothing for it: no host-wide reading of PHP's
+configs can bound what a directory's `.user.ini` allows, so the module reads
+the most it takes. (A first version of this change read the host's configs
+and wrote the largest value; the independent review found the per-directory
+case and it was dropped.)
+
 ## In the WAF
 
 cfm.lua reads the facts of every body it reads for the WAF and passes them to

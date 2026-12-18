@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- Rule 419's test runs the fixture cfm-edge's `cfm_body` ranks parts by
+  (`scripts/tests/fixtures/rule419.txt`, a byte-for-byte copy of cfm-edge's
+  `modules/cfm_body/tests/fixtures/rule419.txt`): the part a long body's
+  facts line keeps first is the one the rule blocks on. With cfm-edge from
+  2026-12-19 the module reads up to 1000 files of one body (was 20, PHP's
+  default), so a shell past the 20th file of an upload is in the facts on a
+  host whose PHP takes more (`docs/edge-body-facts.md`, "Files per body").
 
 ## 2026.12.18
 
