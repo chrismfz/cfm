@@ -725,32 +725,25 @@ func TestChangedPairIsCountedOnceAsksARescanAndIsShared(t *testing.T) {
 	// a rescan that did not help: the gap doubles (one request in a row so
 	// far: 20 s now)
 	col.rescanLast.Store(time.Now().Add(-15 * time.Second).UnixNano())
-	col.askRescan()
+	ver := col.Stats().Version
+	col.askRescan(ver)
 	if len(col.rescan) != 0 {
-		t.Errorf("asked again 15 s later after a rescan that did not help, want a 20 s gap")
+		t.Errorf("asked again 15 s later under the same version, want a 20 s gap")
 	}
 	col.rescanLast.Store(time.Now().Add(-25 * time.Second).UnixNano())
-	col.askRescan()
+	col.askRescan(ver)
 	if len(col.rescan) != 1 {
 		t.Errorf("not asked 25 s later, want one")
 	}
 	<-col.rescan
-	// a payload with nothing changed ends the streak
-	col.rescanStreak.Store(4)
-	_, _ = col.writePayload(new(bytes.Buffer), nil)
-	if col.rescanStreak.Load() != 4 {
-		t.Errorf("the streak moved while a pair is still changed")
+	// a request under another version (the rescan helped, or a new
+	// episode) starts the backoff again
+	col.rescanLast.Store(time.Now().Add(-11 * time.Second).UnixNano())
+	col.askRescan(ver + "-next")
+	if len(col.rescan) != 1 || col.rescanStreak.Load() != 1 {
+		t.Errorf("another version: queued=%d streak=%d, want 1 and 1", len(col.rescan), col.rescanStreak.Load())
 	}
-	if err := os.Chtimes(cert2, st2.ModTime(), st2.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	_, _ = col.writePayload(new(bytes.Buffer), nil)
-	if n := col.rescanStreak.Load(); n != 0 {
-		t.Errorf("streak %d after a payload with nothing changed, want 0", n)
-	}
-	if err := os.Chtimes(cert2, later, later); err != nil {
-		t.Fatal(err)
-	}
+	<-col.rescan
 
 	// shared for its version: concurrent workers make one build
 	builds := 0

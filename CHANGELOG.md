@@ -31,7 +31,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   changed since the scan is now left out like an unreadable one: the payload
   is not complete (the edge merges it), the snapshot's `wrote` line says how
   many pairs, and the build asks for a rescan at once (at most every 10 s,
-  backing off to 5 min while rescans do not help), which moves the
+  backing off to 5 min while the version does not move), which moves the
   version. The scan also stats the cert on the descriptor it reads, before
   the read, so a renewal landing between the two is seen. A `/dumpall` build that lacks only such pairs is
   shared by the workers for its version, as a complete one is.

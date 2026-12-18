@@ -369,10 +369,9 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 	res.Complete = res.ExactN == len(exactKeys) && res.WildN == len(wildKeys) && sameIndex
 	res.onlyChanged = res.Changed > 0 && sameIndex &&
 		res.ExactN+res.WildN+changedNames == len(exactKeys)+len(wildKeys)
-	if res.Changed > 0 {
-		c.askRescan()
-	} else if sameIndex {
-		c.rescanStreak.Store(0)
+	// a build across an index swap needs no rescan: the index moved
+	if res.Changed > 0 && sameIndex {
+		c.askRescan(st.Version)
 	}
 	patches := []struct {
 		off int

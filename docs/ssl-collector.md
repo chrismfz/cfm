@@ -162,7 +162,7 @@ hold:
   something was left out. A left-out changed pair is said on the snapshot's
   `wrote …` line (`not complete: N pair(s) changed since the scan`), and
   the build asks for a rescan at once (at most every 10 s, the gap doubling
-  up to 5 min while the rescans do not help, as for a carried pair; the
+  up to 5 min while the version does not move, as for a carried pair; the
   watcher also rescans a watched path within seconds), which moves the
   version. A file replaced with its mtime and size kept (`cp -p`, `rsync
   -a`, a restore) is not seen, by this check nor by the version. A

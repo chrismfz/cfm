@@ -29,7 +29,8 @@ type Collector struct {
 	// the send is then dropped.
 	rescan       chan struct{}
 	rescanLast   atomic.Int64 // unix nanos of the last request
-	rescanStreak atomic.Int32 // requests in a row whose rescan did not help
+	rescanStreak atomic.Int32 // requests in a row under one version (their rescans did not move it)
+	rescanVer    atomic.Value // string: the version of the last request
 
 	// refreshedOnce flips to true after the first successful Refresh()
 	// completes. Run() consults this to skip its own initial Refresh
@@ -116,9 +117,10 @@ func New(cfg Config) *Collector {
 
 // rescanMinGap: the shortest time between two rescans a payload build asks
 // for (an AutoSSL run lands certificates for minutes; the watcher already
-// rescans each within seconds). It doubles for each request in a row whose
-// rescan left a changed pair (a carried entry: its files changed and do not
-// build, so no rescan helps until it leaves the index), up to
+// rescans each within seconds). It doubles for each request in a row under
+// one version, i.e. whose rescan did not move it (a carried entry: its files
+// changed and do not build, so no rescan helps until it leaves the index),
+// up to
 // rescanMaxGap: each rescan also writes the snapshot (~110 MB on the
 // largest node).
 const (
@@ -126,8 +128,15 @@ const (
 	rescanMaxGap = 5 * time.Minute
 )
 
-// askRescan asks Run for a Refresh soon (never blocks).
-func (c *Collector) askRescan() {
+// askRescan asks Run for a Refresh soon (never blocks). ver is the version
+// the build that found a changed pair was made for: a request under another
+// version than the last one starts the backoff again (the last rescan
+// helped, or this is a new episode).
+func (c *Collector) askRescan(ver string) {
+	if prev, _ := c.rescanVer.Load().(string); prev != ver {
+		c.rescanVer.Store(ver)
+		c.rescanStreak.Store(0)
+	}
 	now := time.Now().UnixNano()
 	last := c.rescanLast.Load()
 	gap := rescanMinGap << min(c.rescanStreak.Load(), 5)
