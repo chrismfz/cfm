@@ -31,6 +31,11 @@ f:write(table.concat({
   -- HIDDEN), and an older edge's cut line (counted)
   "2026-12-17T10:00:06+02:00 198.51.100.7 a.example POST /wp-admin/admin-ajax.php enc=ue bytes=90000 n=300 closed=0 past=1 f:a:-:-:text:1 drop=250 hidden=1 us=9",
   "2026-12-17T10:00:07+02:00 198.51.100.8 a.example POST /wp-admin/post.php enc=ue bytes=9000 n=200 closed=0 past=0 f:a:-:-:text:1 f:b:-:-:te cut=1 us=9",
+  -- code editors (2026-12-19): WordPress's file editor and WPCode, PHP only in
+  -- their own fields: no hit through the whole check; PHP in another field: 418
+  "2026-12-17T10:00:08+02:00 198.51.100.9 a.example POST /wp-admin/admin-ajax.php enc=ue bytes=105890 n=3 closed=0 past=1 f:nonce:-:-:text:10 f:newcontent:-:-:php:76243~av!php_tag f:action:-:-:text:22 us=41",
+  "2026-12-17T10:00:09+02:00 198.51.100.10 a.example POST /wp-admin/admin.php?page=wpcode-snippet-manager&snippet_id=1 enc=ue bytes=36261 n=2 closed=0 past=1 f:wpcode_snippet_code:-:-:text:9147!php_tag f:wpcode_snippet_text:-:-:text:8705!php_tag us=559",
+  "2026-12-17T10:00:10+02:00 198.51.100.11 a.example POST /wp-admin/admin-ajax.php enc=ue bytes=105990 n=2 closed=0 past=1 f:newcontent:-:-:php:76243~av!php_tag f:shell:-:-:text:90!php_short+system+sg_get us=41",
   -- a line in another format: counted as malformed, never dropped silently
   "garbage",
 }, "\n") .. "\n")
@@ -44,7 +49,7 @@ check(rc == 0 or rc == true, "the tool runs")
 local function slurp(p) local h = io.open(p) local s = h and h:read("*a") or "" if h then h:close() end return s end
 local o, e = slurp(out), slurp(err)
 
-check(e:find("#replay lines=10 candidates=4 hits=3 errors=0 malformed=1 unparsed=0 cut=1 hidden=1", 1, true) ~= nil, "summary counts (got " .. e .. ")")
+check(e:find("#replay lines=13 candidates=7 hits=4 errors=0 malformed=1 unparsed=0 cut=1 hidden=1", 1, true) ~= nil, "summary counts (got " .. e .. ")")
 check(o:find("418\tWAF_PHP_WEBSHELL_BODY:FACTS_HIDDEN\tPOST\t/wp-admin/admin-ajax.php", 1, true) ~= nil,
       "a hidden part past 32 KB is a 418 HIDDEN hit")
 check(o:find("419\tWAF_UPLOAD_CONTENT:FACTS_DISGUISE\tPOST\t/index.php\t2026-12-17T10:00:00", 1, true) ~= nil,
@@ -52,6 +57,9 @@ check(o:find("419\tWAF_UPLOAD_CONTENT:FACTS_DISGUISE\tPOST\t/index.php\t2026-12-
 check(o:find("418\tWAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_SHORT_FIELD\tPOST\t/index.php\t2026-12-17T10:00:02", 1, true) ~= nil,
       "PHP past 32 KB is a 418 hit, path without the query")
 check(not o:find("async-upload", 1, true), "a chance <?= in a JPEG is no hit")
+check(not o:find("10:00:08", 1, true) and not o:find("10:00:09", 1, true), "the code editors' saves are no hit")
+check(o:find("418\tWAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_SHORT_FIELD\tPOST\t/wp-admin/admin-ajax.php\t2026-12-17T10:00:10", 1, true) ~= nil,
+      "PHP beside newcontent is a 418 hit")
 check(not o:find("/cpsess", 1, true), "the cPanel session API is skipped")
 check(not o:find("10:00:04", 1, true) and not o:find("09:00:00", 1, true), "--skip-ip and --since honoured")
 

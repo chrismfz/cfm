@@ -70,6 +70,68 @@ end
 -- ── The detectors ────────────────────────────────────────────────────────────
 check(det.detect_body_facts_past(P(EDITOR)) == "PAST_PHP_TAG_FIELD", "418: editor save PAST_PHP_TAG_FIELD")
 check(det.detect_body_facts_past(P(EDITOR:gsub("past=1", "past=0"))) == nil, "418: past=0 is not past")
+
+-- 418's code editors (2026-12-19): PHP only in the field the editor on this
+-- path saves is no hit; PHP anywhere else in the same body still is.
+do
+  local AJ = "/wp-admin/admin-ajax.php"
+  check(det.detect_body_facts_past(P(EDITOR), AJ, "") == nil, "418: the WordPress file editor's save (newcontent on admin-ajax)")
+  check(det.detect_body_facts_past(P(EDITOR), "/wp-admin/theme-editor.php", "file=x.php") == nil, "418: newcontent on theme-editor.php")
+  check(det.detect_body_facts_past(P(EDITOR), "/wp-admin/plugin-editor.php", "") == nil, "418: newcontent on plugin-editor.php")
+  check(det.detect_body_facts_past(P(EDITOR), "/WP-ADMIN/plugin-editor.php", "") == "PAST_PHP_TAG_FIELD", "418: the path is exact, case and all")
+  check(det.detect_body_facts_past(P(EDITOR), "/xmlrpc.php", "") == "PAST_PHP_TAG_FIELD", "418: newcontent on another path counts")
+  check(det.detect_body_facts_past(P(EDITOR), "/wp-admin/admin-ajax.php/x", "") == "PAST_PHP_TAG_FIELD", "418: a path past the script counts")
+  check(det.detect_body_facts_past(P(EDITOR), nil, nil) == "PAST_PHP_TAG_FIELD", "418: without the path every part counts")
+  -- a second field with PHP: that one is named
+  local two = "enc=ue bytes=105990 n=3 closed=0 past=1 f:newcontent:-:-:php:76243~av!php_tag " ..
+    "f:shell:-:-:text:90!php_short+system+sg_get f:action:-:-:text:22 us=41"
+  check(det.detect_body_facts_past(P(two), AJ, "") == "PAST_PHP_SHORT_FIELD", "418: PHP in another field beside newcontent counts")
+  -- the name as a file part, or in another case, is not the editor's field
+  check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 F:newcontent:.txt:text/plain:text:89000!php_tag us=3"), AJ, "")
+        == "PAST_PHP_TAG_FILE", "418: a FILE named newcontent counts")
+  check(det.detect_body_facts_past(P((EDITOR:gsub("f:newcontent:", "f:NewContent:"))), AJ, "") == "PAST_PHP_TAG_FIELD",
+        "418: NewContent is another PHP key")
+  check(det.detect_body_facts_past(P((EDITOR:gsub("f:newcontent:", "f:newcontent_:"))), AJ, "") == "PAST_PHP_TAG_FIELD",
+        "418: a longer name (newcontent_, what a sanitized byte becomes) counts")
+  -- independent review (2026-12-19): incomplete facts, duplicates and the raw
+  -- path all fail closed, so editor fields cannot be decoys
+  check(det.detect_body_facts_past(P("enc=ue bytes=90000 n=300 closed=0 past=1 f:newcontent:-:-:php:80000!php_tag drop=250 hidden=1 us=9"), AJ, "")
+        == "PAST_PHP_TAG_FIELD", "418: hidden= -> the editor field counts (a decoy pushing the shell out is not HIDDEN)")
+  check(det.detect_body_facts_past(P((EDITOR:gsub(" us=41", " drop=3 hidden=0 us=41"))), AJ, "") == "PAST_PHP_TAG_FIELD",
+        "418: drop= -> the editor field counts")
+  check(det.detect_body_facts_past(P((EDITOR:gsub(" us=41", " f:z:-:-:te cut=1 us=41"))), AJ, "") == "PAST_PHP_TAG_FIELD",
+        "418: cut= -> the editor field counts")
+  local dup = "enc=ue bytes=105990 n=3 closed=0 past=1 f:newcontent:-:-:php:76243!php_tag f:newcontent:-:-:php:90!php_tag f:action:-:-:text:22 us=41"
+  check(det.detect_body_facts_past(P(dup), AJ, "") == "PAST_PHP_TAG_FIELD", "418: newcontent twice counts")
+  check(det.detect_body_facts_past(P((EDITOR:gsub("f:newcontent:", "f:newcontent[]:"))), AJ, "") == "PAST_PHP_TAG_FIELD",
+        "418: newcontent[] is another key")
+  check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 f:newcontent:-:-:php:89000!php_tag us=3"), AJ, "") == nil,
+        "418: a multipart field newcontent is the editor's too")
+  for _, raw in ipairs({ "/wp-admin/admin%2Dajax.php", "/x/up.php/..%2f..%2fwp-admin/admin-ajax.php",
+                         "/x/up.php/../../wp-admin/admin-ajax.php", "//wp-admin/admin-ajax.php", "/wp-admin/./admin-ajax.php" }) do
+    check(det.detect_body_facts_past(P(EDITOR), raw, "") == "PAST_PHP_TAG_FIELD", "418: raw path " .. raw .. " is not the editor's")
+  end
+  check(det.detect_body_facts_past(P(EDITOR), AJ .. "?action=edit-theme-plugin-file", "action=edit-theme-plugin-file") == nil,
+        "418: the raw path is taken before the query")
+
+  -- WPCode: its two snippet fields, on admin.php?page=wpcode-snippet-manager
+  local WPC = "enc=ue bytes=36261 n=4 closed=0 past=1 f:wpcode_snippet_title:-:-:text:77 " ..
+    "f:wpcode_snippet_code:-:-:text:9147!php_tag f:wpcode_snippet_text:-:-:text:8705!php_tag f:id:-:-:text:5 us=559"
+  local AD = "/wp-admin/admin.php"
+  check(det.detect_body_facts_past(P(WPC), AD, "page=wpcode-snippet-manager&snippet_id=1") == nil, "418: a WPCode snippet save")
+  check(det.detect_body_facts_past(P(WPC), AD, "snippet_id=1&page=wpcode-snippet-manager") == nil, "418: page= not first")
+  check(det.detect_body_facts_past(P(WPC), AD, "page=wpcode-snippet-managerx") == "PAST_PHP_TAG_FIELD", "418: another page")
+  check(det.detect_body_facts_past(P(WPC), AD, "xpage=wpcode-snippet-manager") == "PAST_PHP_TAG_FIELD", "418: page= inside another parameter")
+  check(det.detect_body_facts_past(P(WPC), AD, "") == "PAST_PHP_TAG_FIELD", "418: admin.php without page=")
+  check(det.detect_body_facts_past(P(WPC), AD, "page=wpcode-snippet-manager&page=other") == "PAST_PHP_TAG_FIELD", "418: page= twice (PHP keeps the last)")
+  check(det.detect_body_facts_past(P(WPC), AD, "page=wpcode-snippet-manager&pa%67e=other") == "PAST_PHP_TAG_FIELD", "418: an encoded query")
+  check(det.detect_body_facts_past(P(WPC), AD, "page[]=wpcode-snippet-manager") == "PAST_PHP_TAG_FIELD", "418: page[] is an array")
+  check(det.detect_body_facts_past(P(WPC), AD, "page=wpcode-snippet-manager&page[]=x") == "PAST_PHP_TAG_FIELD", "418: a later page[] makes it an array")
+  check(det.detect_body_facts_past(P(WPC), AD, "page=other&page=wpcode-snippet-manager") == "PAST_PHP_TAG_FIELD", "418: page= twice counts, whichever comes last")
+  check(det.detect_body_facts_past(P(WPC), AD, "PAGE=wpcode-snippet-manager") == "PAST_PHP_TAG_FIELD", "418: PAGE is another key")
+  check(det.detect_body_facts_past(P(WPC), AJ, "page=wpcode-snippet-manager") == "PAST_PHP_TAG_FIELD", "418: WPCode's fields on admin-ajax")
+  check(det.detect_body_facts_past(P(EDITOR), AD, "page=wpcode-snippet-manager") == "PAST_PHP_TAG_FIELD", "418: newcontent on WPCode's screen")
+end
 check(det.detect_body_facts_past(P("enc=ue bytes=40000 n=1 closed=0 past=1 f:q:-:-:text:39990!union_select us=3")) == nil,
       "418: an SQL marker is not a PHP one")
 -- narrowed 2026-12-16: a call counts only next to a request superglobal
@@ -193,13 +255,15 @@ local function rule_hit(c, rid)
 end
 
 do
-  local h = rule_hit(req(EDITOR), 418)
+  local h = rule_hit(req(EDITOR, "/index.php"), 418)
   check(h and h.action == "logonly" and h.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_TAG_FIELD",
         "check: 418 logonly with its reason (got " .. tostring(h and h.reason) .. ")")
-  check(rule_hit(req(nil), 418) == nil, "check: no facts, no 418")
+  -- the same body on the file editor's own path: its newcontent save
+  check(rule_hit(req(EDITOR), 418) == nil, "check: the file editor's save on admin-ajax is no 418")
+  check(rule_hit(req(nil, "/index.php"), 418) == nil, "check: no facts, no 418")
   check(rule_hit(req(EDITOR, "/wp-json/code-snippets/v1/snippets"), 418) == nil,
         "check: 418 stands down on a code editor endpoint")
-  check(rule_hit(req(EDITOR, nil, ""), 418) == nil, "check: no body read, no 418")
+  check(rule_hit(req(EDITOR, "/index.php", ""), 418) == nil, "check: no body read, no 418")
   local d = rule_hit(req(SHELL_JPG), 419)
   check(d and d.action == "block" and d.reason == "WAF_UPLOAD_CONTENT:FACTS_DISGUISE", "check: 419 block DISGUISE")
   -- 419 alone: the edge blocks with it as the headline.

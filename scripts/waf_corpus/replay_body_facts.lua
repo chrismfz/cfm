@@ -69,7 +69,7 @@ for line in io.lines() do
     if okp and f then
       local path, args = uri:match("^([^?]*)%??(.*)$")
       local ok, _, _, _, _, list = pcall(waf.check, {
-        uri = path, args = args, method = m, ip = "192.0.2.1",
+        uri = path, args = args, raw_uri = uri, method = m, ip = "192.0.2.1",
         headers = { ["Content-Type"] = "application/x-www-form-urlencoded" },
         body = "x=1", body_facts = f,
       })

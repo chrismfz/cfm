@@ -1574,6 +1574,58 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   (logonly: a gap in the measurement, not in the blocks). Ship that cfm-edge
   first. The facts say past for the body, not for one marker, so the tag
   names the first part that qualifies.
+
+  **Code editors (2026-12-19).** A field that only an authenticated editor's
+  save reads, on that editor's own path, does not count; PHP in any other
+  part of the same body still does (`BF_PAST_EDITOR_FIELDS`,
+  `cfm_waf_detectors.lua`):
+  - WordPress's theme / plugin file editor: `newcontent` on
+    `/wp-admin/admin-ajax.php` (its `edit-theme-plugin-file` save),
+    `theme-editor.php` and `plugin-editor.php`;
+  - WPCode: `wpcode_snippet_code` / `wpcode_snippet_text` on
+    `/wp-admin/admin.php` with `page=wpcode-snippet-manager` in the query.
+
+  Every 418 hit on the fleet from 2026-12-16 to 12-18 was one of these
+  (`cfm.waf.log`: rigel 2 theme-editor saves, titan 1 WPCode save; the
+  replay of every `body_facts.log`: rigel 12, titan 1, before; 0 after, 5.2 M
+  lines on 8 nodes; every one of those saves, rigel's 12 and titan's 40
+  WPCode lines past 32 KB, meets the conditions below). Keyed on the path,
+  which is in the request line, and on the field's **name**, never on
+  admin-ajax's `action` value, which can sit past the 32 KB the Lua reads
+  (FP case 6). A sender may name a field `newcontent`, but a vulnerable
+  handler reads its own field: WordPress core reads `newcontent` only in
+  `wp_ajax_edit_theme_plugin_file` (logged in, nonce, `edit_themes` /
+  `edit_plugins`), WPCode its snippet fields only in its own save. The
+  boundary is which code reads that name, as for the installer and the code
+  editors (FP case 7), not a login: WordPress runs every plugin's `init` /
+  `plugins_loaded`, and admin-ajax its `nopriv` hooks, before any login
+  check.
+
+  The skip holds only where each of these holds; otherwise the part counts
+  (independent review, 2026-12-19):
+  - **complete facts**: no `hidden=`, `drop=` or `cut=1`. Otherwise editor
+    fields are free decoys: 100+ `newcontent=<?php` fields push the real
+    shell out of the 4 KB line, and 418 would say `HIDDEN` (logonly) instead
+    of `PAST_…`;
+  - **each editor field once** (WordPress and WPCode send it once);
+  - **the raw path** (`$request_uri` before `?`) equals the editor's, case
+    and all: no `%`, dot segment or `//`. nginx's `$uri` decodes and merges
+    them (`/x/up.php/..%2f..%2fwp-admin/admin-ajax.php` is `$uri`
+    `/wp-admin/admin-ajax.php`, while an origin that allows encoded slashes
+    runs `up.php`);
+  - **WPCode's `page=` once**, never `page[]`, in a query without `%` (PHP
+    keeps the last duplicate and decodes names: `pa%67e=` is `page`).
+
+  The module's name token turns a byte outside `[A-Za-z0-9._-[]/+]` into
+  `_` (cut at 40), so `newcontent`, which has no `_`, is exactly PHP's key;
+  a WPCode name's `_` may stand for another byte (`wpcode%00snippet_code`), a
+  key no editor reads. A file part of that name, another case
+  (`NewContent`), `newcontent[]`, another path or another `page=` counts.
+  **Residual:** a vulnerable handler that writes the whole `$_POST`, or a
+  field whose name the sender chooses, to a file.
+  Another editor that trips 418 on one site gets the operator's rule-scoped
+  exclude (`--type path --rule 418 --scope <host>`); one seen on several
+  sites goes into the list.
 - **419** `WAF_UPLOAD_CONTENT:FACTS_DISGUISE|FACTS_POLYGLOT`: an uploaded file
   that is not what it claims, whole (402 / 412 / 415 read within 32 KB): a
   script extension whose bytes or declared type promise another format
@@ -1657,13 +1709,24 @@ the `.php` file name; the replay passes a placeholder body, so it cannot see
 401), and a block ends the check before the late group. So 419's 403 lands
 where 401 / 402 / 415 do not look: PHP past 32 KB in a file part. The test
 address's samples (run 2, 56 of 56) answered as the container did. So
-419 went to block on 2026-12-18 (ROADMAP §9f promotion criteria). 418 is not
-ready. The
-WordPress editor's save sends `action=edit-theme-plugin-file` after
-`newcontent`, so the action falls past the 32 KB the Lua reads, and the facts
-carry no field values. Telling the save apart needs the body scored as rule
-417 scores it, which is ROADMAP §4 step 2 (the rules in `ngx_cfm`). An
-exemption keyed on `admin-ajax.php` is the unsafe kind (FP case 6).
+419 went to block on 2026-12-18 (ROADMAP §9f promotion criteria). 418 was not
+ready: its one false-hit shape was the WordPress editor's save, whose
+`action=edit-theme-plugin-file` falls past the 32 KB the Lua reads, and an
+exemption keyed on that action is the unsafe kind (FP case 6). The code
+editors' fields (2026-12-19, above) take it out by the field that holds the
+PHP instead.
+
+**Replay 2026-12-19, every `body_facts.log` on the 8 nodes (5.2 M lines,
+2026-12-16 to 12-19):**
+- **418:** 13 hits before the code-editor fields (rigel 12 `newcontent`,
+  titan 1 WPCode), **0 after**.
+- **419:** 128 hits, **all attacks, 0 false**: a campaign on 12-18 / 12-19
+  posting a `.php` as `image/png` with `shell_exec` / `system` and
+  `$_GET` / `$_POST` to `admin-ajax.php` (earth 52, speedhost 16, virgo 16,
+  mars 16), PrestaShop module upload exploits (`.php` as JPEG with
+  `move_uploaded_file`), the comment-image upload (`ns_image_upload`),
+  wp-file-manager, and `.php` / `.php5` / `.phtml` as JPEG with
+  `base64_decode` and `file_put_contents`.
 
 ### Replaying the body facts
 
