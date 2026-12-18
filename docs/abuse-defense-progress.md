@@ -381,6 +381,65 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-18 — P1 `contra`, the two-week read (8 nodes, `cfm.challenges.json.log` 12-09 ~17:00 → 12-18 ~12:30 EET, read-only)
+
+- **How it was read.**
+  - **Arms:** each `arm_outcome` (sub vhost) joined to the `auto_on_ctx` of its arm. An arm with 30+ challenged clients is labelled **farm** (`arm_farm=1` or solve share < 5 %), **people** (≥ 30 %) or **mid** (5–30 %).
+  - **Unarmed vhosts:** `vhost_features` windows (every 5 min, uniq 20+) with `chal=none` and `contra` set, followed for 6 h for the next arm and its label.
+  - The JSON challenges log starts 12-09, so the read covers 9 days, not 14.
+- **At the arm, contra is precise:**
+
+  | arm outcome (30+ challenged) | with `contra` | without `contra` |
+  |---|---|---|
+  | farm | **406** | 1 243 |
+  | mid (5–30 %) | 80 | 225 |
+  | people (≥ 30 %) | **1** (www.anastasiadi.gr, mars) | 72 |
+
+  Of 487 `contra` arms, 406 were farms (83 %), 80 mid and 1 people. The 1-in-129 of the interim reads holds.
+- **Recall is low:** 406 of 1 649 farm arms (25 %). The farms that miss it are UA-rotating, or have no static share:
+  - qualityweb 17 of 385: inharmony 150 without it, achro 60;
+  - orion: vitolighting 145, mathematica;
+  - earth: fex 28, malamidis 26;
+  - mars: ministryofmen 28.
+
+  `contra` cannot replace the uniqIP count; it can only add to it.
+- **Below 150 on unarmed vhosts:** 153 hosts read `contra` in at least one window.
+  - **113** were not armed within 6 h of their first `contra` window. These are the hosts P1 would newly challenge, and their crowd is unlabelled.
+  - **23** were next armed as a farm (mydigit 62 windows before its arms, whitedecor 68, tokkiyo 107, inharmony 84, malamidis, e-athlos, sfragida, begreen, vitolighting).
+  - **8** were next armed mid, 8 were armed and still open, 1 small.
+- **The unlabelled 113 hold known people's vhosts:**
+  - polis-hammam.gr: 11 windows. It is the false positive of 12-04, and its arms solve like people.
+  - www.anastasiadi.gr: 4 windows, plus the one people arm above.
+- **They also hold large, steady `contra` readers that never armed:**
+  - epiplavouniozou: 286 windows;
+  - tzampalampa: 270;
+  - oikoshomeware: 137;
+  - ekalogeropoulos: 110;
+  - karotsaki: 83;
+  - polykarpos-bio: 79.
+
+  These are shops and blogs whose crowd is one-shot on a few networks every day. Arming them on `contra` would challenge them all day, on a reading with no outcome behind it.
+- **Reading:**
+  - "Arm on `contra` below 150" as written would arm ~150 vhosts, three quarters of them with no evidence of a farm.
+  - The useful part is the 23 hosts that were armed as a farm hours later. For them, `contra` came before the count. mydigit read it in 62 windows below 150 before its waves were armed.
+  - That overlaps with the farm backoff shadow (#2127, 12-17), which reads the same hosts from their last farm arm.
+- **Proposal for the operator** (the decision is the operator's):
+  1. Keep `contra` as a reading. Do not arm on it alone.
+  2. Do not retire it either: 83 % precise at the arm, 1 people arm in 9 days.
+  3. If anything, measure a narrower shadow: `contra` below 150 on a host that had a farm arm in the last 24 h (`would_arm=contra_farm`). That catches mydigit-like waves one to several windows earlier, on hosts whose crowd was already labelled.
+
+  Read it beside `farm_covered` on 12-24.
+- **Same read, the first rows of two shadows (deploy of 12-16 evening / 12-17 ~03:50 EET):**
+  - **Form arm outcome (#2116):** 7 `arm_outcome` rows fleet-wide, all `partial=1` (the arms were live at the restart).
+    - Every one counted its POSTs (`posts_reported=1`).
+    - Under the arm every POST was challenged and none reached the site: e-athlos /contact-us 115/115, epiplotexan /contact-us 75/75, b2bnodo /my-account 53/53, lipogen /contact 27/27, seretistravel's newsletter 24/24.
+    - Almost no verify was attributed to them: b2bnodo 1 solve with input and 2 without, seretistravel 2 rejects.
+    - The two Joomla registration arms on earth read 0 POSTs in their 11–12 h: the farm had stopped.
+  - **Farm backoff shadow (#2127):** 102 farm re-arms within 3 h in ~31 h.
+    - 32 read `farm_covered=1` (the wave would have met an armed host), 65 `0`, 5 `-`.
+    - Covered most: vitolighting 9 of 12, malamidis 5 of 8, picantiko 4 of 6, inharmony 7 of 17.
+    - mydigit: 5 re-arms, none covered yet. Its waves are 90–110 min apart, so the doubling has to reach 200 min first. The week's read (12-24) says whether it does.
+
 ### 2026-12-16 — the overdue reads: P9 form arms, UNIQUA, crawler files, distributed (8 nodes, read-only)
 
 The reads the §8 table dated 12-14 / 12-15, missed until now. Sources: the
