@@ -43,7 +43,8 @@ func TestWriteSnapshotAtomic_RoundTripAndPermissions(t *testing.T) {
 }
 
 // The temp file is created new (O_EXCL, random name), never opened by a
-// fixed name: the directory is group-writable by the edge's user, and a
+// fixed name: the directory was group-writable by the edge's user (before
+// #2123), and a
 // "dump.json.tmp" planted as a symlink had root truncate and fill its target
 // with the snapshot (private keys included) and chmod/chown it root:cfm 0640.
 func TestWriteSnapshotDoesNotFollowAPlantedTmpSymlink(t *testing.T) {

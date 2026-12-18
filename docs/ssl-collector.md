@@ -87,9 +87,10 @@ Scanned sources (`sources.go` `discoverPairs`):
 A pair whose key file is missing, empty or a dangling symlink is not indexed
 (`buildEntry`). A pair that was indexed and fails to build for a moment (a
 cert or key caught mid-rewrite) keeps its entry for 10 minutes
-(`buildFailCarry`); while carried its files are re-read at payload time and
-sent if they hold a PEM block, else left out (the payload is then
-incomplete, see below). A cert file that is gone, or a cert symlink that
+(`buildFailCarry`); while carried it is left out of the payload when its
+files cannot be read, hold no PEM block, or changed since the scan that
+built it (usually the case: they were being rewritten), and the payload is
+then incomplete (see below), so the edge keeps the pair it held. A cert file that is gone, or a cert symlink that
 dangles, drops the entry at once. A pair that stays broken leaves at the
 first Refresh after the 10 minutes (a watcher event, a stat-loop change or
 the hourly rescan).
@@ -154,8 +155,20 @@ every name the payload lacks, a payload replaces the store only when both
 hold:
 
 - **It says `"complete": true`.** The daemon leaves out a name whose PEM it
-  cannot read rather than send it empty; only this flag tells the edge that
-  something was left out. The snapshot and the per-version `/dumpall` build
+  cannot read rather than send it empty, and (since 2026-12-18) a pair whose
+  cert, key or chain file changed since the scan (mtime or size, read after
+  the PEM: a renewal between the scan and the build would otherwise put the
+  new PEM under the old version); only this flag tells the edge that
+  something was left out. A left-out changed pair is said on the snapshot's
+  `wrote …` line (`not complete: N pair(s) changed since the scan`), and
+  the build asks for a rescan at once (at most every 10 s, the gap doubling
+  up to 5 min while the version does not move, as for a carried pair; the
+  watcher also rescans a watched path within seconds), which moves the
+  version. A file replaced with its mtime and size kept (`cp -p`, `rsync
+  -a`, a restore) is not seen, by this check nor by the version. A
+  `/dumpall` build that lacks only such pairs is shared by the workers for
+  its version (30 s), as a complete one is: during an AutoSSL run each
+  worker would otherwise build its own. The snapshot and the per-version `/dumpall` build
   carry it; the last-resort streamed `/dumpall` (no room for a temp file)
   never does. Every incomplete payload is merged into the store.
 - **It is not a sudden shrink.** A payload under two thirds of the last
@@ -379,18 +392,25 @@ store; the comparison runs under `pcall` and only reads.
   another time than the PEM, and blind to a chain-only change.
 - **Compared only when both should agree:** the native answer is a hit or a
   miss, its version is this worker's own (`_worker_version`), this worker's
-  last ingest was a clean replace, and the native blob did not come from a
-  merge (any bit of the native answer's `flags` skips: a later cfm-edge may
-  add more reasons not to compare). Otherwise the handshake counts as
-  `skipped`; a busy store lock, an empty store, a short buffer (the buffer
-  starts at 16 KB and doubles, up to 64 KB, with one retry per call) or a
-  damaged blob count as `busy` / `empty` / `short` / `bad`, never as a
-  disagreement. One pair this worker could not parse makes its ingest not
-  clean, so the whole worker skips until a clean one (conservative: a node
-  with a permanently broken pair shows `compared=0`).
-- **The key is not compared** (only the certificate): taking it into Lua
-  would leave a private key in a string nothing can wipe. 3b, which serves
-  the native key, compares it first.
+  last ingest replaced its store with a complete payload, none of the names
+  `set_cert` could reach for this SNI (its exact name, its wildcard
+  suffixes) is a pair that ingest could not take (one that did not parse,
+  or had no PEM: it kept its old pair, or none), and the native answer's
+  `flags` is 0 (any bit skips: a merge, an incomplete dump, a refused
+  pair, or a reason a later cfm-edge adds). Otherwise the handshake counts
+  as `skipped`; a busy store lock, an empty store, a short buffer (the
+  buffer starts at 16 KB and doubles, up to 64 KB, with one retry per
+  call) or a damaged blob count as `busy` / `empty` / `short` / `bad`,
+  never as a disagreement. Since 2026-12-18 a pair the Lua could not take
+  skips only the names it reaches, not the whole worker.
+- **The key is compared too** (since 2026-12-18), by a digest: the lookup
+  copies the key (`opts` 1), its md5 is taken straight from the buffer
+  with resty.core's `ngx_http_lua_ffi_md5` (no Lua string is made of the
+  native copy; the payload's own `key_pem` was a Lua string already), and
+  the buffer is zeroed after every call (and before it is
+  replaced by a larger one). The Lua's own digest is of the `key_pem`
+  string the payload already holds, taken at ingest. Without that symbol
+  only the certificate is compared.
 - **Cost:** a digest per distinct PEM at each ingest while the worker may
   compare (earth: ~1050 distinct PEMs, some 15 ms per ingest; also on a 3a
   cfm-edge without the drop-in, until its first sampled handshake turns the
@@ -407,17 +427,16 @@ Read (warn):
   every 10 min per worker that compared: `disagree=0` is the expected
   reading; `busy` should stay a small share (a publish, or another worker's
   lookup, holds the lock for moments);
-- `[sslcollector] native disagrees sni=… lua=<entry>/<digest> native=<entry>/<digest> ver=… gen=… (N since last line)`:
+- `[sslcollector] native disagrees sni=… lua=<entry>/<digest> native=<entry>/<digest> key=same|differs|- ver=… gen=… (N since last line)`:
   at most one line a minute per worker, the SNI sanitised (a miss is
   reachable with any SNI). Each one is a name the two stores answer
   differently while they claim the same version: compare `cfm ssl dump
-  <name>` with the native `loaded` line of that version. One benign cause
-  is known: the version hashes the scan's metadata, not the PEM bytes, and
-  each payload build reads the files again, so a certificate or chain
-  rewritten between the `/dumpall` build this worker took and the snapshot
-  the native store read gives the same version two different PEMs (around a
-  renewal; it ends when the version moves, seconds later). A content digest
-  in the payload would close it (cfm-edge ROADMAP §4).
+  <name>` with the native `loaded` line of that version. Until 2026-12-18
+  one benign cause was known: the version hashes the scan's metadata, not
+  the PEM bytes, and each payload build reads the files again, so a file
+  rewritten between the scan and a build gave the same version two
+  different PEMs. A build now leaves such a pair out (above), so any
+  disagreement is worth reading.
 
 Off: remove the drop-in (above); the Lua alone then serves and compares
 nothing.

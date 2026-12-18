@@ -265,6 +265,13 @@ local _worker_last_dumpall = 0   -- unix time of last successful ingest for this
 -- true when the last ingest replaced the store with every pair of a complete
 -- payload (no merge, no pair kept back): that version is held whole.
 local _worker_clean = false
+-- Phase 3a: the last ingest replaced the store (a complete payload), and the
+-- names whose pair it could not take (kept from before, or absent): the
+-- comparison skips only those, not the whole worker (cfm-edge ROADMAP §4).
+-- _worker_clean stays as it was (false on any failure): the forced-refresh
+-- logic reads it.
+local _worker_replaced = false
+local _worker_unclean = {}
 -- unix time of this worker's last /stats answer that carried a version
 local _last_stats_ok_at = 0
 
@@ -291,9 +298,19 @@ local M = {}
 --
 -- A disagreement counts only when both stores should hold the same: the
 -- native answer is a hit or a miss, its version is this worker's
--- _worker_version, this worker's last ingest was clean (_worker_clean: a
--- complete payload replaced whole), and the native blob did not come from a
--- merge. Everything else is counted as skipped or not asked.
+-- _worker_version, this worker's last ingest replaced its store with a
+-- complete payload (_worker_replaced) and took every pair the SNI could
+-- reach (none of its exact or wildcard candidates is in _worker_unclean: a
+-- pair that did not parse, or one without a PEM, kept its old pair or none),
+-- and the native answer's flags are 0. Everything else is counted as
+-- skipped or not asked.
+--
+-- The key is compared too, by a digest, when resty.core's
+-- ngx_http_lua_ffi_md5 is there (it is in every cfm-edge): the lookup is
+-- asked to copy the key (opts 1), its digest is taken straight from the
+-- buffer, so the key never becomes a Lua string, and the buffer is zeroed
+-- after every call. This module's own digest is of the key_pem string the
+-- payload already holds.
 local NATIVE_SAMPLE        = 64      -- one handshake in this many is compared
 local NATIVE_LOG_INTERVAL  = 60      -- disagreement lines: at most one a minute
 local NATIVE_SUMMARY_SECS  = 600     -- one summary line per worker this often
@@ -302,6 +319,7 @@ local NATIVE_BUF_MAX       = 65536
 
 local _native = {
   fn = nil,            -- ffi.C.cfm_certs_lookup_v1, or nil: not asked
+  md5 = nil,           -- ffi.C.ngx_http_lua_ffi_md5, or nil: the key is not compared
   off = "",            -- why not asked ("" while it is)
   buf = nil, cap = 0, out = nil,
   n = 0,               -- handshakes seen, for the sample
@@ -330,6 +348,16 @@ do
       _native.ffi = ffi
       _native.cap = NATIVE_BUF_START
       _native.buf = ffi.new("unsigned char[?]", NATIVE_BUF_START)
+      -- resty.core.hash declares it too: a second cdef throws, hence pcall
+      pcall(ffi.cdef, [[
+        void ngx_http_lua_ffi_md5(const unsigned char *src, size_t len,
+                                  unsigned char *dst);
+      ]])
+      local ok_md5, md5 = pcall(function() return ffi.C.ngx_http_lua_ffi_md5 end)
+      if ok_md5 and md5 then
+        _native.md5 = md5
+        _native.md5_out = ffi.new("unsigned char[32]")
+      end
     else
       _native.off = "no cfm_certs_lookup_v1 in this cfm-edge"
     end
@@ -571,6 +599,7 @@ local function ingest_dumpall(data, src)
   -- 15 ms per ingest, next to the 7.5k PEM parses store_pair does).
   local want_md5 = _native.fn ~= nil and ngx.md5 ~= nil
   local md5_of = {}
+  local unclean = {}
   -- Built aside and swapped in whole below: set_cert reads _store, and this
   -- runs in a timer with no yield, so a handshake sees the old or the new
   -- store, never a mix.
@@ -603,18 +632,30 @@ local function ingest_dumpall(data, src)
             md5_of[cert_pem] = d
           end
           next_store[key].pem_md5 = d
+          if _native.md5 then
+            local k = md5_of[key_pem]
+            if not k then
+              k = ngx.md5(key_pem)
+              md5_of[key_pem] = k
+            end
+            next_store[key].key_md5 = k
+          end
         end
         okN = okN + 1
         if not had then nextN = nextN + 1 end
       else
         failN = failN + 1
         keep_old(key)
+        unclean[key] = true
         ngx.log(ngx.WARN, "[sslcollector] store ", kind, " fail ",
           kind == "exact" and "host=" or "suffix=", name, " err=", e)
       end
     else
       failN = failN + 1
-      if name ~= "" then keep_old(key) end
+      if name ~= "" then
+        keep_old(key)
+        unclean[key] = true
+      end
       ngx.log(ngx.WARN, "[sslcollector] skip ", kind, " ",
         kind == "exact" and "host=" or "suffix=",
         tostring(name ~= "" and name or (raw or "?")),
@@ -679,6 +720,8 @@ local function ingest_dumpall(data, src)
     if ver ~= "" then _worker_version = ver end
     _worker_last_dumpall = ngx.time()
     _worker_clean = (mode == "replace" and failN == 0 and ver ~= "")
+    _worker_replaced = (mode == "replace" and ver ~= "")
+    _worker_unclean = _worker_replaced and unclean or {}
   end
 
   local cached_exact, cached_wild = 0, 0
@@ -1101,22 +1144,44 @@ local function native_summary(now)
   _native.sum_at = now
 end
 
+-- Whether any name set_cert could reach for this SNI (its exact name, or a
+-- wildcard suffix of two labels or more, as set_cert walks them) is one this
+-- worker's last ingest could not take: there the two stores may differ by
+-- design (a kept old pair, or none), not by a bug.
+local function touches_unclean(raw)
+  if next(_worker_unclean) == nil then return false end
+  local sni = normalize_name(raw)
+  if _worker_unclean["e:" .. sni] then return true end
+  local tmp = sni
+  while true do
+    local dot = string.find(tmp, "%.")
+    if not dot then break end
+    tmp = string.sub(tmp, dot + 1)
+    if string.find(tmp, "%.") and _worker_unclean["w:" .. tmp] then return true end
+  end
+  return false
+end
+
 -- raw: the SNI as the client sent it (the native lookup normalises it once;
 -- normalising twice is not the same). lua_key / lua_entry: what set_cert chose
 -- ("e:"/"w:" key and its store entry), or nil on a miss.
 local function native_compare(raw, lua_key, lua_entry)
   local nat = _native
   local ffi = nat.ffi
-  local rc = nat.fn(raw, #raw, nat.buf, nat.cap, 0, nat.out)
+  -- opts 1: the key is copied too, to be compared by its digest
+  local opts = nat.md5 and 1 or 0
+  local rc = nat.fn(raw, #raw, nat.buf, nat.cap, opts, nat.out)
   if rc == LOOKUP_SHORT then
     local need = tonumber(nat.out.version_len) + tonumber(nat.out.name_len)
       + tonumber(nat.out.cert_len) + tonumber(nat.out.key_len)
     if need <= NATIVE_BUF_MAX then
       local cap = math.max(need, nat.cap * 2)
       if cap > NATIVE_BUF_MAX then cap = NATIVE_BUF_MAX end
+      -- the old buffer may hold an earlier key: zeroed before it is dropped
+      ffi.fill(nat.buf, nat.cap, 0)
       nat.buf = ffi.new("unsigned char[?]", cap)
       nat.cap = cap
-      rc = nat.fn(raw, #raw, nat.buf, nat.cap, 0, nat.out)
+      rc = nat.fn(raw, #raw, nat.buf, nat.cap, opts, nat.out)
     end
   end
   local st = nat.st
@@ -1143,22 +1208,31 @@ local function native_compare(raw, lua_key, lua_entry)
   -- both stores should hold the same only on these terms
   -- flags: any bit is a "do not compare" from the native side (1: its blob
   -- came from a merge; a later cfm-edge may add more, all honoured here)
-  if ver ~= _worker_version or not _worker_clean
+  if ver ~= _worker_version or not _worker_replaced
      or tonumber(out.flags) ~= 0
-     or (lua_entry and not lua_entry.pem_md5) then
+     or (lua_entry and not lua_entry.pem_md5)
+     or (lua_entry and opts == 1 and not lua_entry.key_md5)
+     or touches_unclean(raw) then
     st.skipped = st.skipped + 1
     return
   end
   st.compared = st.compared + 1
-  local nat_key, nat_md5
+  local nat_key, nat_md5, nat_key_md5
   if rc == LOOKUP_HIT then
     local kind = tonumber(out.kind)
     local name = ffi.string(nat.buf + vl, nl)
     nat_key = (kind == 2 and "w:" or "e:") .. name
     nat_md5 = ngx.md5(ffi.string(nat.buf + vl + nl, cl))
+    if opts == 1 then
+      -- the key's digest from the buffer itself: no Lua string of the key
+      nat.md5(nat.buf + vl + nl + cl, tonumber(out.key_len), nat.md5_out)
+      nat_key_md5 = ffi.string(nat.md5_out, 32)
+    end
   end
   local lua_md5 = lua_entry and lua_entry.pem_md5 or nil
-  if nat_key == lua_key and nat_md5 == lua_md5 then
+  local lua_key_md5 = opts == 1 and lua_entry and lua_entry.key_md5 or nil
+  local key_same = nat_key_md5 == lua_key_md5
+  if nat_key == lua_key and nat_md5 == lua_md5 and key_same then
     st.agree = st.agree + 1
     return
   end
@@ -1174,6 +1248,7 @@ local function native_compare(raw, lua_key, lua_entry)
     ngx.log(ngx.WARN, "[sslcollector] native disagrees sni=", safe_sni(raw),
       " lua=", show(lua_key), "/", lua_md5 and lua_md5:sub(1, 8) or "-",
       " native=", show(nat_key), "/", nat_md5 and nat_md5:sub(1, 8) or "-",
+      " key=", (opts ~= 1 and "-" or key_same and "same" or "differs"),
       " ver=", safe_sni(ver:sub(1, 12)), " gen=", (tostring(out.generation):gsub("ULL$", "")),
       " (", nat.log_suppressed, " since last line)")
     nat.log_at = now
@@ -1188,6 +1263,10 @@ local function native_sample(raw, lua_key, lua_entry)
   _native.n = _native.n + 1
   if _native.n % NATIVE_SAMPLE ~= 0 then return end
   local ok, err = pcall(native_compare, raw, lua_key, lua_entry)
+  -- the lookup may have copied a key: no key stays in this worker's buffer
+  if _native.md5 and _native.buf then
+    pcall(_native.ffi.fill, _native.buf, _native.cap, 0)
+  end
   if not ok then
     _native.fn = nil
     _native.off = "error: " .. tostring(err)

@@ -605,3 +605,163 @@ func putExact(col *Collector, host string, e *Entry) {
 	m[host] = e
 	col.exact = m
 }
+
+// A pair whose files changed since the scan is left out of the payload and
+// makes it not complete: the version hashes the scan's mtimes, not the
+// bytes, so a renewal between the scan and the read would otherwise put the
+// new PEM under the old version, and /dumpall and dump.json could carry two
+// different pairs under one version (cfm-edge ROADMAP §4, 3b). A zero mtime
+// (a stat that failed at the scan) is not compared.
+func TestPayloadLeavesOutAPairChangedSinceTheScan(t *testing.T) {
+	col, _ := newSnapshotCollector(t)
+	stamp := func(e *Entry) {
+		t.Helper()
+		for _, f := range []struct {
+			path string
+			mt   *time.Time
+			size *int64
+		}{{e.CertPath, &e.CertMTime, &e.CertSize}, {e.KeyPath, &e.KeyMTime, &e.KeySize}, {e.ChainPath, &e.ChainMTime, &e.ChainSize}} {
+			if f.path == "" {
+				continue
+			}
+			st, err := os.Stat(f.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*f.mt, *f.size = st.ModTime(), st.Size()
+		}
+	}
+	a := col.exact["a.example.com"]
+	chain := filepath.Join(filepath.Dir(a.CertPath), "chain.pem")
+	if err := os.WriteFile(chain, fakePEM("CERTIFICATE", 32), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.ChainPath = chain
+	stamp(a)
+	stamp(col.wildSuffix["example.com"])
+	build := func() payloadResult {
+		t.Helper()
+		var b bytes.Buffer
+		res, err := col.writePayload(&b, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if r := build(); !r.Complete || r.Changed != 0 || r.ExactN != 1 || r.WildN != 1 {
+		t.Fatalf("files as scanned: %+v, want complete with both entries", r)
+	}
+	// the chain alone rewritten (an intermediate rotation): the exact entry
+	// that carries it is left out
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(chain, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if r := build(); r.Complete || r.Changed != 1 || r.ExactN != 0 || r.WildN != 1 {
+		t.Fatalf("chain changed: %+v, want the exact entry out, not complete", r)
+	}
+	// the key rewritten too (a renewal): both entries share it
+	if err := os.WriteFile(a.KeyPath, fakePEM("PRIVATE KEY", 65), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := build(); r.Complete || r.Changed != 2 || r.ExactN != 0 || r.WildN != 0 {
+		t.Fatalf("key changed: %+v, want both entries out, not complete", r)
+	}
+	// rescanned (the stat loop's Refresh records the new mtimes): complete
+	stamp(a)
+	stamp(col.wildSuffix["example.com"])
+	if r := build(); !r.Complete || r.Changed != 0 || r.ExactN != 1 || r.WildN != 1 {
+		t.Fatalf("after the rescan: %+v, want complete", r)
+	}
+	// a stat that failed at the scan (zero mtime) is not compared
+	a.KeyMTime = time.Time{}
+	if err := os.WriteFile(a.KeyPath, fakePEM("PRIVATE KEY", 66), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := build(); r.ExactN != 1 {
+		t.Fatalf("unknown key mtime: %+v, want the exact entry sent", r)
+	}
+}
+
+// A pair changed since the scan is counted once (not per name it covers),
+// asks Run for a rescan (once per rescanMinGap), and a build that lacks only
+// such pairs is shared for its version: during an AutoSSL run every worker
+// would otherwise build its own ~110 MB payload per version.
+func TestChangedPairIsCountedOnceAsksARescanAndIsShared(t *testing.T) {
+	col, path := newSnapshotCollector(t)
+	_ = os.Remove(path)
+	a := col.exact["a.example.com"]
+	// one pair with its own files, two names
+	cert2 := a.CertPath + ".2"
+	if err := os.WriteFile(cert2, fakePEM("CERTIFICATE", 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st2, _ := os.Stat(cert2)
+	shared := &Entry{Fingerprint: "fpS", CertPath: cert2, KeyPath: a.KeyPath, CertMTime: st2.ModTime(), CertSize: st2.Size(), NotAfter: time.Now().Add(24 * time.Hour)}
+	putExact(col, "s1.example.com", shared)
+	putExact(col, "s2.example.com", shared)
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(cert2, later, later); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	r, err := col.writePayload(&b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Changed != 1 || !r.onlyChanged || r.Complete || r.ExactN != 1 {
+		t.Fatalf("one changed pair under two names: %+v, want Changed=1, onlyChanged, not complete", r)
+	}
+	if len(col.rescan) != 1 {
+		t.Fatalf("a rescan asked: %d queued, want 1", len(col.rescan))
+	}
+	<-col.rescan
+	if _, err := col.writePayload(&b, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(col.rescan) != 0 {
+		t.Errorf("a second rescan asked within %s", rescanMinGap)
+	}
+	// a rescan that did not help: the gap doubles (one request in a row so
+	// far: 20 s now)
+	col.rescanLast.Store(time.Now().Add(-15 * time.Second).UnixNano())
+	ver := col.Stats().Version
+	col.askRescan(ver)
+	if len(col.rescan) != 0 {
+		t.Errorf("asked again 15 s later under the same version, want a 20 s gap")
+	}
+	col.rescanLast.Store(time.Now().Add(-25 * time.Second).UnixNano())
+	col.askRescan(ver)
+	if len(col.rescan) != 1 {
+		t.Errorf("not asked 25 s later, want one")
+	}
+	<-col.rescan
+	// a request under another version (the rescan helped, or a new
+	// episode) starts the backoff again
+	col.rescanLast.Store(time.Now().Add(-11 * time.Second).UnixNano())
+	col.askRescan(ver + "-next")
+	if len(col.rescan) != 1 || col.rescanStreak.Load() != 1 {
+		t.Errorf("another version: queued=%d streak=%d, want 1 and 1", len(col.rescan), col.rescanStreak.Load())
+	}
+	<-col.rescan
+
+	// shared for its version: concurrent workers make one build
+	builds := 0
+	dumpAllAfterStatsHook = func() { builds++ }
+	t.Cleanup(func() { dumpAllAfterStatsHook = nil })
+	s := &sockServer{col: col, cfg: SockServerConfig{Token: strongToken}}
+	b1 := dumpAllBody(t, s)
+	b2 := dumpAllBody(t, s)
+	if builds != 1 || b1 != b2 || strings.Contains(b1, `"s1.example.com"`) {
+		t.Errorf("builds=%d (want 1, shared), same=%v", builds, b1 == b2)
+	}
+
+	// a build missing a name for another reason (an unreadable key) is not
+	// shared, as before
+	key := a.KeyPath + ".x"
+	putExact(col, "k.example.com", &Entry{Fingerprint: "fpK", CertPath: a.CertPath, KeyPath: key, NotAfter: time.Now().Add(24 * time.Hour)})
+	var c bytes.Buffer
+	if r, _ := col.writePayload(&c, nil); r.onlyChanged {
+		t.Errorf("an unreadable key too: %+v, want onlyChanged false", r)
+	}
+}

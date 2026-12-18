@@ -21,6 +21,17 @@ type Collector struct {
 	// (dumpAllBuilt), one build at a time and reused for its version.
 	built dumpAllBuildState
 
+	// rescan: a payload build found a pair whose files changed since the
+	// scan (writePayload, unchangedSinceScan) and asks Run for a Refresh now,
+	// at most once per rescanMinGap: the stat loop does not see every such
+	// change (a chain file removed or emptied), and the payload stays not
+	// complete until the version moves. nil in a Collector not made by New:
+	// the send is then dropped.
+	rescan       chan struct{}
+	rescanLast   atomic.Int64 // unix nanos of the last request
+	rescanStreak atomic.Int32 // requests in a row under one version (their rescans did not move it)
+	rescanVer    atomic.Value // string: the version of the last request
+
 	// refreshedOnce flips to true after the first successful Refresh()
 	// completes. Run() consults this to skip its own initial Refresh
 	// when the daemon already kicked one off synchronously at startup
@@ -36,7 +47,7 @@ type Collector struct {
 	refreshCallCount atomic.Int32
 
 	// host index
-	mu         sync.RWMutex
+	mu sync.RWMutex
 	// exact and wildSuffix are REPLACED by a scan, never changed in place:
 	// Stats reuses its version while both maps are the ones it hashed
 	// (statsCache). An entry is never changed after it is built.
@@ -100,6 +111,45 @@ func New(cfg Config) *Collector {
 		knownFiles: map[string]struct{}{},
 		fileMemo:   map[string]fileSig{},
 		certCache:  map[string]cachedCert{},
+		rescan:     make(chan struct{}, 1),
+	}
+}
+
+// rescanMinGap: the shortest time between two rescans a payload build asks
+// for (an AutoSSL run lands certificates for minutes; the watcher already
+// rescans each within seconds). It doubles for each request in a row under
+// one version, i.e. whose rescan did not move it (a carried entry: its files
+// changed and do not build, so no rescan helps until it leaves the index),
+// up to
+// rescanMaxGap: each rescan also writes the snapshot (~110 MB on the
+// largest node).
+const (
+	rescanMinGap = 10 * time.Second
+	rescanMaxGap = 5 * time.Minute
+)
+
+// askRescan asks Run for a Refresh soon (never blocks). ver is the version
+// the build that found a changed pair was made for: a request under another
+// version than the last one starts the backoff again (the last rescan
+// helped, or this is a new episode).
+func (c *Collector) askRescan(ver string) {
+	if prev, _ := c.rescanVer.Load().(string); prev != ver {
+		c.rescanVer.Store(ver)
+		c.rescanStreak.Store(0)
+	}
+	now := time.Now().UnixNano()
+	last := c.rescanLast.Load()
+	gap := rescanMinGap << min(c.rescanStreak.Load(), 5)
+	if gap > rescanMaxGap {
+		gap = rescanMaxGap
+	}
+	if now-last < int64(gap) || !c.rescanLast.CompareAndSwap(last, now) {
+		return
+	}
+	c.rescanStreak.Add(1)
+	select {
+	case c.rescan <- struct{}{}:
+	default:
 	}
 }
 
@@ -321,6 +371,9 @@ func (c *Collector) Run(ctx context.Context) error {
 			}
 
 		case <-discoTicker.C:
+			_ = c.Refresh(ctx)
+
+		case <-c.rescan:
 			_ = c.Refresh(ctx)
 		}
 	}

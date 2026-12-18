@@ -124,6 +124,32 @@ type payloadResult struct {
 	// still written and served, but never taken as current — the snapshot
 	// is rewritten until a whole one is made.
 	Complete bool
+	// Changed: pairs left out because a file changed since the scan
+	// (unchangedSinceScan); each also makes the payload not complete.
+	Changed int
+	// onlyChanged: not complete for that reason alone (every other name in,
+	// the index unchanged meanwhile): dumpAllBuilt shares such a build for
+	// its version, as a rescan is already asked for.
+	onlyChanged bool
+}
+
+// unchangedSinceScan reports whether e's cert, key and chain files still
+// have the mtime and size the scan recorded (buildEntry). Checked after the
+// read: a file rewritten before or during it has a new mtime by now. A file
+// whose stat failed at the scan (zero mtime: unknown) is not compared; the
+// version does not cover it either.
+func unchangedSinceScan(e *Entry) bool {
+	same := func(path string, mt time.Time, size int64) bool {
+		if path == "" || mt.IsZero() {
+			return true
+		}
+		st, err := os.Stat(path)
+		return err == nil && st.ModTime().Equal(mt) && st.Size() == size
+	}
+	chainOK := e.ChainPath == "" || e.ChainPath == e.CertPath ||
+		same(e.ChainPath, e.ChainMTime, e.ChainSize)
+	return same(e.CertPath, e.CertMTime, e.CertSize) &&
+		same(e.KeyPath, e.KeyMTime, e.KeySize) && chainOK
 }
 
 // payloadCountWidth is the room reserved for exact_n / wild_n in the header.
@@ -181,16 +207,28 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 	}
 	sort.Strings(wildKeys)
 
-	// PEM bytes are read once per fingerprint: one (cert,key) commonly
-	// covers several names (domain, www., mail., …).
-	type pemPair struct{ cert, key string }
-	pemByFP := map[string]pemPair{}
+	// PEM bytes are read once per pair of files: one (cert,key) commonly
+	// covers several names (domain, www., mail., …). Keyed by the files, not
+	// the fingerprint alone: two entries with the same leaf can have other
+	// files (another chain), and each must be read and checked as its own.
+	// A pair left out is remembered too, so it is read, checked and counted
+	// once.
+	type pemPair struct {
+		cert, key   string
+		ok, changed bool
+	}
+	pemByFiles := map[[4]string]pemPair{}
+	changedNames := 0
 	getPEM := func(e *Entry) (string, string, bool) {
 		if e == nil {
 			return "", "", false
 		}
-		if pp, ok := pemByFP[e.Fingerprint]; ok {
-			return pp.cert, pp.key, true
+		fk := [4]string{e.Fingerprint, e.CertPath, e.KeyPath, e.ChainPath}
+		if pp, ok := pemByFiles[fk]; ok {
+			if pp.changed {
+				changedNames++
+			}
+			return pp.cert, pp.key, pp.ok
 		}
 		// assembleCertPEM reads CertPath and, when present, appends the
 		// scrubbed ChainPath bytes so DA-style leaf-only certs reach
@@ -199,10 +237,12 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 		// in CertPath, so this is a no-op for them.
 		certPEM, err := assembleCertPEM(e.CertPath, e.ChainPath)
 		if err != nil {
+			pemByFiles[fk] = pemPair{}
 			return "", "", false
 		}
 		keyPEM, err := os.ReadFile(e.KeyPath)
 		if err != nil {
+			pemByFiles[fk] = pemPair{}
 			return "", "", false
 		}
 		// A file that reads but holds no PEM (empty, or cut mid-rewrite: what
@@ -212,10 +252,30 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 		// worker that had no older pair for the name (one just started) with
 		// none.
 		if !hasPEMBlock(certPEM) || !hasPEMBlock(keyPEM) {
+			pemByFiles[fk] = pemPair{}
+			return "", "", false
+		}
+		// The bytes must be the files the scan saw. The version hashes the
+		// scan's fingerprints and mtimes, not the bytes, and this payload
+		// reads the files again (so does each snapshot build): a renewal
+		// between the scan and this read put the new pair under the old
+		// version, and the /dumpall payload and dump.json could then carry
+		// different PEMs under one version (the edge's phase 3a saw it; for
+		// 3b, where the native store serves from dump.json, ROADMAP §4 of
+		// cfm-edge, it would serve another pair than the Lua). A pair whose
+		// files changed since the scan is left out like an unreadable one:
+		// the payload is not complete, the edge merges it, and the stat loop
+		// or the watcher rescans within seconds, and a rescan is asked for
+		// here too (a chain file removed is not a change the stat loop sees),
+		// under a new version.
+		if !unchangedSinceScan(e) {
+			res.Changed++
+			changedNames++
+			pemByFiles[fk] = pemPair{changed: true}
 			return "", "", false
 		}
 		cert, key := string(certPEM), string(privateKeyBlocksOnly(keyPEM))
-		pemByFP[e.Fingerprint] = pemPair{cert: cert, key: key}
+		pemByFiles[fk] = pemPair{cert: cert, key: key, ok: true}
 		return cert, key, true
 	}
 
@@ -305,8 +365,14 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 	// does not have. Such a payload is not complete — a snapshot trusted as
 	// current at that label would never be rewritten (an unchanged version
 	// is skipped).
-	res.Complete = res.ExactN == len(exactKeys) && res.WildN == len(wildKeys) &&
-		c.Stats().Version == st.Version
+	sameIndex := c.Stats().Version == st.Version
+	res.Complete = res.ExactN == len(exactKeys) && res.WildN == len(wildKeys) && sameIndex
+	res.onlyChanged = res.Changed > 0 && sameIndex &&
+		res.ExactN+res.WildN+changedNames == len(exactKeys)+len(wildKeys)
+	// a build across an index swap needs no rescan: the index moved
+	if res.Changed > 0 && sameIndex {
+		c.askRescan(st.Version)
+	}
 	patches := []struct {
 		off int
 		b   string
@@ -423,8 +489,9 @@ var errSnapshotCurrent = errors.New("snapshot is current")
 // complete — as the in-memory payload of the earlier fallback was, at ~4x
 // its size in heap. release must be called when done reading.
 //
-// The file is never reopened by name: the directory is group-writable by
-// the edge's user, so a path could be swapped for a symlink.
+// The file is never reopened by name: the directory was group-writable by
+// the edge's user before #2123 (0750 root:cfm at every start since), and a
+// path could then be swapped for a symlink.
 func (c *Collector) dumpAllBuilt(ctx context.Context) (*builtPayload, func(), error) {
 	b := &c.built
 	b.mu.Lock()
@@ -464,8 +531,11 @@ func (c *Collector) dumpAllBuilt(ctx context.Context) (*builtPayload, func(), er
 	// complete; one that lost an entry to a transient PEM read error is not
 	// complete either. Not reused: shared with every worker, it would keep
 	// them merging (the edge replaces its store only on a complete payload)
-	// until the next version change.
-	if res.Complete && res.Version == ver {
+	// until the next version change. Except a build that lacks only pairs
+	// changed since the scan: a rescan is already asked for (it moves the
+	// version within seconds), and during an AutoSSL run every build would
+	// otherwise be one per worker, ~110 MB each on the largest node.
+	if (res.Complete || res.onlyChanged) && res.Version == ver {
 		b.retire(b.cur)
 		b.cur = bp
 		time.AfterFunc(dumpAllBuildTTL, func() {
