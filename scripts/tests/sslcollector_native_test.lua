@@ -151,7 +151,7 @@ local function stand_in(sni, sni_len, buf, cap, opts, out)
     if rc ~= -4 then return rc end
   end
   if opts == 2 and not no_pem_supported then return -6 end
-  out.generation = nat_gen
+  out.generation = (opts == 1 and moved_on_fill) and (nat_gen + 1) or nat_gen
   out.flags = nat_flags
   local s = sni
   s = ffi.string(s, sni_len):lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("%.$", "")
@@ -408,7 +408,7 @@ local function pem_of(c)
   if type(c) == "table" then return c.pem end
   return reg[tonumber(ffi.cast("intptr_t", c))]
 end
-sslmock.set_cert = function(c) sslmock._served = pem_of(c); return true end
+sslmock.set_cert = function(c) sslmock._served = pem_of(c); sslmock._served_type = type(c); return true end
 local key_fail = false
 sslmock.set_priv_key = function(k)
   sslmock._key = pem_of(k)
@@ -416,20 +416,23 @@ sslmock.set_priv_key = function(k)
   return true
 end
 local serve_val = 0
+pcert_fail = false
+freed_ids, free_twice = freed_ids or {}, free_twice or false
+moved_on_fill = false  -- global: the stand-in above reads it
 local function enable3b()
   enable()
   nat.md5_out = ffi.new("unsigned char[32]")
   nat.md5 = function(src, len, dst) ffi.copy(dst, ngx.md5(ffi.string(src, len)), 32) end
-  pcall(ffi.cdef, "typedef struct { long tv_sec; long tv_nsec; } cfm_timespec_t;")
-  nat.ts = ffi.new("cfm_timespec_t")
+  local clk = 0
+  nat.now_us = function() clk = clk + 7; return clk end
   nat.errp = ffi.new("char *[1]")
+  nat.cache_max = 4096
   nat.b3 = {
     serve = function() return serve_val end,
-    pcert = function(p, len) if ffi.string(p, len):sub(1, 3) == "BAD" then return nil end return pobj(p, len) end,
+    pcert = function(p, len) if pcert_fail then return nil end return pobj(p, len) end,
     pkey = function(p, len) return pobj(p, len) end,
-    fcert = function() freed = freed + 1 end,
-    fkey = function() freed = freed + 1 end,
-    clock = function(_, ts) ts.tv_sec = 1; ts.tv_nsec = 0; return 0 end,
+    fcert = function(c) freed = freed + 1; free_twice = free_twice or freed_ids[tostring(c)]; freed_ids[tostring(c)] = true end,
+    fkey = function(k) freed = freed + 1; free_twice = free_twice or freed_ids[tostring(k)]; freed_ids[tostring(k)] = true end,
   }
   nat.serve = nil
   for k in pairs(b3st.why) do b3st.why[k] = nil end
@@ -451,7 +454,8 @@ ingest(payload("v1", true, P5, { { "c.example", "PEM-C" } }), "test")
 sslmock._served = nil
 sample("a.example")
 check(b3st.shadow.ok == 1, "the shadow built the native objects: " .. tostring(b3st.shadow.ok))
-check(sslmock._served == "PEM-A", "served by the Lua's own objects (a table, not a native cdata)")
+check(sslmock._served == "PEM-A" and sslmock._served_type == "table",
+  "served by the Lua's own objects (a table, not a native cdata): " .. tostring(sslmock._served_type))
 check(nat.serve == false, "the switch read once: off")
 check(asked[#asked].opts == 1 and asked[#asked - 1].opts == 2,
   "the shadow asked without the PEMs, then filled with the key")
@@ -553,8 +557,151 @@ _now = _now + 601
 sample("a.example")
 local sum3
 for _, l in ipairs(lines[1]) do if l:find("native compare: compared=", 1, true) then sum3 = l end end
-check(sum3 ~= nil and sum3:find(" | 3b serve=on native=", 1, true) ~= nil
-  and sum3:find(" us_native=1", 1, false) == nil, "the summary carries 3b: " .. tostring(sum3))
+check(sum3 ~= nil and sum3:find(" | 3b serve=on native=", 1, true) ~= nil,
+  "the summary carries 3b: " .. tostring(sum3))
+local p50, p99 = (sum3 or ""):match(" us_native=(%d+)/(%d+)")
+check(p50 and tonumber(p50) > 0 and tonumber(p99) >= tonumber(p50),
+  "native µs p50/p99 from the clock: " .. tostring(p50) .. "/" .. tostring(p99))
+
+-- ── 17. the paths each review mutation survived before ───────────────────────
+-- each case on a new native generation: within one generation the cache
+-- rightly keeps what it parsed (a changed pair always comes as a new one)
+local function fresh(ver)
+  nat_gen = nat_gen + 1
+  enable3b()
+  serve_val = 1
+  ingest(payload(ver or "v1", true, P5, { { "c.example", "PEM-C" } }), "test")
+  nat_ver = ver or "v1"
+  sslmock._sni = "a.example"
+end
+-- decision 2, the key half: the same certificate, another key
+fresh()
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A", key = "K-OTHER" }
+sslmock._served, sslmock._key = nil, nil
+M.set_cert()
+check(b3st.why.disagree == 1 and sslmock._key ~= "K-OTHER", "another key: the Lua's pair (decision 2, the key)")
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+-- the name: the native store matches a wildcard where the Lua has the exact name
+fresh()
+native["a.example"] = nil
+native["*.a.example"] = nil
+native["www.a.example"] = nil
+native["*.example"] = nil
+local saved = native["b.example"]
+native["b.example"] = nil
+sslmock._sni = "b.example"
+native["*.example"] = { kind = 2, name = "example", cert = "PEM-B" }
+M.set_cert()
+check(b3st.why.miss == 1 or b3st.why.disagree == 1, "another entry on the native side: the Lua serves")
+native["*.example"] = nil
+native["b.example"] = saved
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+native["www.a.example"] = { kind = 1, name = "www.a.example", cert = "PEM-A" }
+-- the cap: one object, a second pair is refused, the first still served
+fresh()
+nat.cache_max = 1
+M.set_cert()
+sslmock._sni = "b.example"
+M.set_cert()
+check(b3st.why.cap == 1 and sslmock._served == "PEM-B", "over the cap: the Lua serves")
+sslmock._sni = "www.a.example"
+M.set_cert()
+check(b3st.served_native == 2, "another name of a cached pair is not refused by the cap")
+-- the fill moved: the generation changed between the two asks
+fresh()
+moved_on_fill = true
+M.set_cert()
+moved_on_fill = false
+check(b3st.why.moved == 1 and sslmock._served == "PEM-A", "the generation moved during the fill: the Lua serves")
+-- a version change on this worker's side drops the cache
+fresh()
+M.set_cert()
+local before = reg_n
+ingest(payload("v2", true, P5, { { "c.example", "PEM-C" } }), "test")
+nat_ver = "v2"
+M.set_cert()
+check(reg_n > before and b3st.served_native == 2, "a new version: the cache dropped, parsed again")
+nat_ver = "v1"
+-- dropped objects are freed in a timer
+fresh()
+M.set_cert()
+local real_timer = ngx.timer.at
+local ran = 0
+ngx.timer.at = function(_, f) ran = ran + 1; f(false); return true end
+freed = 0
+nat_gen = nat_gen + 1
+M.set_cert()
+ngx.timer.at = real_timer
+check(ran == 1 and freed == 2, "the old generation's objects freed in a timer (" .. ran .. ", " .. freed .. ")")
+collectgarbage("collect")
+collectgarbage("collect")
+check(not free_twice, "and their finalizers removed first: no object freed twice, at GC either")
+-- an unclean name: never served natively
+fresh()
+ingest(payload("v1", true, { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) }, { "bad.example", "BAD" } },
+  { { "c.example", "PEM-C" } }), "test")
+native["bad.example"] = { kind = 1, name = "bad.example", cert = "BAD" }
+sslmock._sni = "a.example"
+M.set_cert()
+check(b3st.served_native == 1, "a clean name still served natively next to an unclean one")
+-- a name this worker kept an old pair for (its new one did not parse):
+-- unclean, never served natively (decision 2 would also refuse it; unclean
+-- is said first)
+fresh()
+ingest(payload("v1b", true, { { "a.example", "BAD-NEW" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) } },
+  { { "c.example", "PEM-C" } }), "test")
+nat_ver = "v1b"
+native["a.example"] = { kind = 1, name = "a.example", cert = "BAD-NEW" }
+sslmock._sni = "a.example"
+M.set_cert()
+check(b3st.why.unclean == 1 and b3st.served_native == 0, "a kept (unclean) name: the Lua serves, said unclean")
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+nat_ver = "v1"
+-- a merged (not replaced) store: never served natively
+fresh()
+ingest(payload("v1", false, P5, { { "c.example", "PEM-C" } }), "test")
+sslmock._sni = "a.example"
+M.set_cert()
+check(b3st.why.unclean == 1 and b3st.served_native == 0, "a merged store: the Lua serves")
+-- the same pair under another entry (an exact name where the Lua matched a
+-- wildcard): decision 2 is the same ENTRY too
+fresh()
+native["x.c.example"] = { kind = 1, name = "x.c.example", cert = "PEM-C" }
+sslmock._sni = "x.c.example"
+M.set_cert()
+native["x.c.example"] = nil
+check(b3st.why.disagree == 1 and b3st.served_native == 0, "the same pair under another entry: the Lua serves")
+-- a native pair that does not parse: the Lua serves, and it is not parsed again
+fresh()
+pcert_fail = true
+M.set_cert()
+local asked_n = #asked
+M.set_cert()
+pcert_fail = false
+check(b3st.why.parse == 2 and #asked == asked_n + 1 and asked[#asked].opts == 2,
+  "a pair that does not parse: the Lua serves, remembered (one ask without PEMs after)")
+-- the fill of a long pair: the short buffer grows, then the buffer is zeroed
+fresh()
+sslmock._sni = "long.example"
+native["long.example"] = { kind = 1, name = "long.example", cert = string.rep("P", 200) }
+local cap0 = nat.cap
+M.set_cert()
+check(nat.cap > cap0 and b3st.served_native == 1, "a fill past the buffer: grown and served natively")
+local z = true
+for i = 0, nat.cap - 1 do if nat.buf[i] ~= 0 then z = false; break end end
+check(z, "the buffer zeroed after a fill in set_cert")
+-- a Lua miss: no native ask to serve (no opts 2 for that SNI)
+fresh()
+sslmock._sni = "only-native.example"
+native["only-native.example"] = { kind = 1, name = "only-native.example", cert = "PEM-N" }
+asked_n = #asked
+M.set_cert()
+local served_ask = false
+for i = asked_n + 1, #asked do if asked[i].opts == 2 then served_ask = true end end
+check(not served_ask and b3st.served_native == 0, "a Lua miss: the native store is not asked to serve")
+native["only-native.example"] = nil
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

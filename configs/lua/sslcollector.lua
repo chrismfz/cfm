@@ -319,6 +319,7 @@ local NATIVE_BUF_MAX       = 65536
 
 local _native = {
   fn = nil,            -- ffi.C.cfm_certs_lookup_v1, or nil: not asked
+  cache_max = 4096,    -- 3b: objects (pairs) per worker; over it the Lua serves
   md5 = nil,           -- ffi.C.ngx_http_lua_ffi_md5, or nil: the key is not compared
   off = "",            -- why not asked ("" while it is)
   buf = nil, cap = 0, out = nil,
@@ -371,22 +372,33 @@ do
         void ngx_http_lua_ffi_free_cert(void *cdata);
         void ngx_http_lua_ffi_free_priv_key(void *cdata);
       ]])
-      pcall(ffi.cdef, [[
-        typedef struct { long tv_sec; long tv_nsec; } cfm_timespec_t;
-        int clock_gettime(int clk, cfm_timespec_t *tp);
-      ]])
       local ok3b, fns = pcall(function()
         return { serve = ffi.C.cfm_certs_serve_v1,
                  pcert = ffi.C.ngx_http_lua_ffi_parse_pem_cert,
                  pkey = ffi.C.ngx_http_lua_ffi_parse_pem_priv_key,
                  fcert = ffi.C.ngx_http_lua_ffi_free_cert,
-                 fkey = ffi.C.ngx_http_lua_ffi_free_priv_key,
-                 clock = ffi.C.clock_gettime }
+                 fkey = ffi.C.ngx_http_lua_ffi_free_priv_key }
       end)
       if ok3b and _native.md5 then
         _native.b3 = fns
         _native.errp = ffi.new("char *[1]")
-        _native.ts = ffi.new("cfm_timespec_t")
+      end
+      -- The clock for 3b's timings, under a name of our own (__asm__), as
+      -- cfm_body_facts.lua has it: LuaJIT keeps the FIRST declaration of a
+      -- name, so a plain clock_gettime declared another way by any module
+      -- would make every call here throw, in set_cert, on every handshake.
+      -- Probed once; any failure leaves no clock and no timings, never an
+      -- error. 64-bit Linux only (struct timespec is two longs there).
+      if ffi.abi and ffi.abi("64bit") and ffi.os == "Linux"
+         and pcall(ffi.cdef, "int cfm_ssl_clock_gettime(int clk, long *ts) __asm__(\"clock_gettime\");") then
+        local ts = ffi.new("long[2]")
+        local C = ffi.C
+        if pcall(function() return C.cfm_ssl_clock_gettime(1, ts) end) then  -- CLOCK_MONOTONIC
+          _native.now_us = function()
+            if C.cfm_ssl_clock_gettime(1, ts) ~= 0 then return nil end
+            return tonumber(ts[0]) * 1000000 + math.floor(tonumber(ts[1]) / 1000)
+          end
+        end
       end
     else
       _native.off = "no cfm_certs_lookup_v1 in this cfm-edge"
@@ -1193,7 +1205,7 @@ local function native_summary(now)
   local st = _native.st
   local b3 = ""
   if _native.b3 then
-    b3 = " | 3b serve=" .. (_native.serve and "on" or "off")
+    b3 = " | 3b serve=" .. (_native.serve and "on" or ("off" .. (_native.serve_off and ("(" .. _native.serve_off .. ")") or "")))
       .. " native=" .. _b3st.served_native .. " lua=" .. _b3st.served_lua
       .. " why=" .. counts(_b3st.why) .. " set_fail=" .. _b3st.set_fail
       .. " us_native=" .. pct(_b3st.us_native) .. " us_lua=" .. pct(_b3st.us_lua)
@@ -1341,7 +1353,6 @@ end
 -- handshake: a full one took 85-300 ms on titan). Over NATIVE_CACHE_MAX
 -- objects the Lua serves (no eviction, which an SNI sweep would turn into a
 -- parse per handshake).
-local NATIVE_CACHE_MAX = 4096
 local NATIVE_OPT_KEY, NATIVE_OPT_NO_PEM = 1, 2
 local NATIVE_TIMING_KEEP = 256  -- timings kept per path per summary window
 
@@ -1369,26 +1380,36 @@ local function ncache_reset(gen, ver)
       pcall(free_objs, old)
       collectgarbage("step")
     end)
-    if not ok then
-      -- no timer: the objects' own finalizers (ffi.gc) free them later
-      old = nil
-    end
+    -- no timer (ok false, or timer.at refusing: a worker exiting, too
+    -- many pending): the objects' own finalizers (ffi.gc) free them when
+    -- the GC collects the dropped table
+    if not ok then old = nil end
   end
 end
 
--- monotonic µs (the FFI clock; resty's monotonic clock has ms only)
+-- monotonic µs, or nil (no clock): never throws
 local function now_us()
-  local f = _native.b3
-  f.clock(1, _native.ts)  -- CLOCK_MONOTONIC
-  return tonumber(_native.ts.tv_sec) * 1000000 + math.floor(tonumber(_native.ts.tv_nsec) / 1000)
+  local f = _native.now_us
+  if not f then return nil end
+  local ok, v = pcall(f)
+  return ok and v or nil
 end
 
 local function bump(t, k)
   t[k] = (t[k] or 0) + 1
 end
 
+-- a reservoir over the window (not its first handshakes: right after a
+-- reload those are mostly cache fills)
 local function keep_us(t, us)
-  if #t < NATIVE_TIMING_KEEP then t[#t + 1] = us end
+  if not us then return end
+  t.n = (t.n or 0) + 1
+  if #t < NATIVE_TIMING_KEEP then
+    t[#t + 1] = us
+  else
+    local j = math.random(t.n)
+    if j <= NATIVE_TIMING_KEEP then t[j] = us end
+  end
 end
 
 -- The ask that may copy: grows the buffer once on SHORT, as native_compare.
@@ -1441,8 +1462,8 @@ local function native_objects(raw, lua_key, lua_entry)
   end
   local nm = _ncache.names[lua_key]
   if not nm then
-    if _ncache.nobj >= NATIVE_CACHE_MAX then return nil, "cap" end
     -- fill: the PEMs and the key, in one answer that must be the first's
+    nat.dirty = true
     rc = nat_ask(raw, NATIVE_OPT_KEY)
     if rc ~= 1 then return nil, (rc == 0 and "miss" or (RC_WHY[rc] or "bad")) end
     vl, nl = tonumber(out.version_len), tonumber(out.name_len)
@@ -1458,19 +1479,28 @@ local function native_objects(raw, lua_key, lua_entry)
     local km = ffi.string(nat.md5_out, 32)
     nm = { cm = cm, km = km }
     local dk = cm .. km
-    if not _ncache.objs[dk] then
+    -- decision 2 before any parse: a pair this worker would not serve is
+    -- never parsed nor counted against the cap (the name keeps its digests,
+    -- so it is not asked again until the cache moves)
+    if not _ncache.objs[dk] and cm == lua_entry.pem_md5 and km == lua_entry.key_md5 then
+      if _ncache.nobj >= nat.cache_max then return nil, "cap" end
       local f = nat.b3
       local c = f.pcert(cp, cl, nat.errp)
-      if c == nil then return nil, "parse" end
-      c = ffi.gc(c, f.fcert)
-      local k = f.pkey(kp, kl, nat.errp)
-      if k == nil then return nil, "parse" end
-      k = ffi.gc(k, f.fkey)
-      _ncache.objs[dk] = { c = c, k = k }
+      local k = c ~= nil and f.pkey(kp, kl, nat.errp) or nil
+      if c == nil or k == nil then
+        if c ~= nil then f.fcert(c) end
+        -- remembered: a pair that does not parse is not parsed again on
+        -- every handshake for this name
+        nm.bad = true
+        _ncache.names[lua_key] = nm
+        return nil, "parse"
+      end
+      _ncache.objs[dk] = { c = ffi.gc(c, f.fcert), k = ffi.gc(k, f.fkey) }
       _ncache.nobj = _ncache.nobj + 1
     end
     _ncache.names[lua_key] = nm
   end
+  if nm.bad then return nil, "parse" end
   -- decision 2: only what this worker's own store would serve
   if nm.cm ~= lua_entry.pem_md5 or nm.km ~= lua_entry.key_md5 then
     return nil, "disagree"
@@ -1512,9 +1542,14 @@ local function native_sample(raw, lua_key, lua_entry)
   if _native.n % NATIVE_SAMPLE ~= 0 then return end
   local ok, err = pcall(native_compare, raw, lua_key, lua_entry)
   -- 3b's shadow while the switch is off: the serving path, never set
-  if ok and _native.fn and not serve_on() then
+  if ok and _native.fn and _native.b3 and not serve_on() then
     local sok, serr = pcall(native_shadow, raw, lua_key, lua_entry)
-    if not sok then bump(_b3st.shadow, "error"); ok, err = false, serr end
+    if not sok then
+      -- the shadow alone stops (the 3a comparison goes on)
+      bump(_b3st.shadow, "error")
+      _native.b3 = nil
+      ngx.log(ngx.ERR, "[sslcollector] native 3b shadow off after an error: ", tostring(serr))
+    end
   end
   -- the lookup may have copied a key: no key stays in this worker's buffer
   if _native.md5 and _native.buf then
@@ -1614,16 +1649,21 @@ function M.set_cert()
   end
 
   local t0 = _native.b3 and now_us() or nil
+  local tried = false
 
   -- Phase 3b: the native store's objects for the SAME pair, when the switch
   -- is on (see "Phase 3b" above). Everything under pcall, and the objects
   -- ready before the clear; any failure after the clear clears again and the
   -- Lua's objects below are set in this same handshake.
   if _native.fn and serve_on() then
+    tried = true
+    _native.dirty = false
     local ok, c, k = pcall(native_objects, raw, key, entry)
-    if _native.buf then pcall(_native.ffi.fill, _native.buf, _native.cap, 0) end
+    -- a fill copied a key: none stays in this worker's buffer
+    if _native.dirty and _native.buf then pcall(_native.ffi.fill, _native.buf, _native.cap, 0) end
     if not ok then
       _native.serve = false
+      _native.serve_off = "error"
       bump(_b3st.why, "error")
       ngx.log(ngx.ERR, "[sslcollector] native serving off in this worker after an error: ", tostring(c))
     elseif c then
@@ -1636,7 +1676,10 @@ function M.set_cert()
       end)
       if sok then
         _b3st.served_native = _b3st.served_native + 1
-        if t0 then keep_us(_b3st.us_native, now_us() - t0) end
+        if t0 then
+          local t1 = now_us()
+          if t1 then keep_us(_b3st.us_native, t1 - t0) end
+        end
         native_sample(raw, key, entry)
         return
       end
@@ -1644,7 +1687,8 @@ function M.set_cert()
       -- native serving in this worker (a key OpenSSL refuses will not change)
       _b3st.set_fail = _b3st.set_fail + 1
       _native.serve = false
-      ngx.log(ngx.ERR, "[sslcollector] native set failed sni=", sni,
+      _native.serve_off = "set_fail"
+      ngx.log(ngx.ERR, "[sslcollector] native set failed sni=", safe_sni(raw),
         ": the Lua's pair served, native serving off in this worker")
     else
       bump(_b3st.why, k or "?")
@@ -1668,7 +1712,12 @@ function M.set_cert()
     return
   end
 
-  if t0 then keep_us(_b3st.us_lua, now_us() - t0) end
+  -- the Lua's own time only when no native attempt preceded it: with the
+  -- switch off that is every handshake, the baseline to compare with
+  if t0 and not tried then
+    local t1 = now_us()
+    if t1 then keep_us(_b3st.us_lua, t1 - t0) end
+  end
   -- Phase 3a: after this worker's own certificate is set
   native_sample(raw, key, entry)
 end

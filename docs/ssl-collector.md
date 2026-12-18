@@ -468,12 +468,18 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   made of the native key), and the buffer is zeroed after every call. The
   cache is dropped whole when the generation or the version moves: it is
   detached in the handshake, and the objects are freed in a timer (no
-  collect in the handshake). Over 4096 objects this worker serves its own
-  pair (no eviction).
+  collect in the handshake). Over 4096 pairs (a certificate chain and a
+  key each) this worker serves its own pair (no eviction); a pair whose
+  digests are not this worker's is never parsed nor counted, and one that
+  does not parse is remembered and not parsed again for that generation.
 - **Shadow while the switch is off:** on the 3a sample the same path runs
   (the lookup without PEMs, the fill, the parse, the digests) and never sets.
   Its results are in the summary's `shadow=`. This is how the new cfm-edge
-  paths run on the canaries before any node serves.
+  paths run on the canaries before any node serves. The shadow keeps the
+  objects it built, per worker, until the generation moves: up to one more
+  parsed copy of the sampled pairs next to the worker's own store (worker
+  RSS). An error in the shadow turns the shadow off in that worker, never
+  the 3a comparison.
 - **Reading:** the 3a summary line gains
   `| 3b serve=on|off native=N lua=M why=<reason:count,...> set_fail=N
   us_native=p50/p99 us_lua=p50/p99 shadow=<result:count,...> cache=N`.
@@ -481,12 +487,23 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   `nodigest`, `unclean`, `miss`, `busy`, `empty`, `short`, `bad`, `notconf`,
   `args` (a cfm-edge without the no-PEM lookup), `version`, `flags`,
   `disagree`, `moved` (the generation moved between the two asks), `cap`,
-  `parse`, `error`. The µs are `set_cert`'s own time (the monotonic clock),
-  up to 256 per path per window. Resumed handshakes do not run the callback.
+  `parse`, `error`; `moved` is any change between the two asks of a fill
+  (generation, version, flags or entry). The µs run from the end of this
+  worker's own lookup to the certificate set (the monotonic clock, through
+  FFI under a name of its own, so no other declaration of `clock_gettime`
+  can break it), a reservoir of 256 per path per window; `us_lua` counts
+  only handshakes with no native attempt before (with the switch off: every
+  one, the baseline). `serve=off(set_fail)` / `off(error)` names a worker
+  that turned it off itself. Resumed handshakes do not run the callback.
 - **Turning it on and off:** `cfm edge certs serve on|off` (a later CFM
   change) checks the running master's binary, writes the drop-in, runs
   `-t`, reloads and confirms. Until then do not edit `serve=` by hand: an
   older cfm-edge refuses the parameter, and every later reload would fail.
+  Before any node turns it on, the same later change also brings the
+  package deploy removing `serve=on` when the binary lacks
+  `cfm_certs_serve_v1` (a downgrade would otherwise leave the edge down at
+  its next cold start) and `edge_health` warning while the drop-in and the
+  binary disagree (cfm-edge ROADMAP §4).
   Off is `serve=off` (or no `serve=`) and a reload; this worker's own
   objects stay ready in every worker throughout.
 
