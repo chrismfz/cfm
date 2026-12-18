@@ -77,6 +77,9 @@ const (
 	// and 285 more within 60-180; the next arm after a farm lift re-armed
 	// within 60-360 min read farm 288 of 345 times, people 2.
 	armFarmRearmWindow = 3 * time.Hour
+	// armFarmMemory: how long a host's last farm arm is remembered for the
+	// contra_farm shadow (vhost_contra_farm.go).
+	armFarmMemory = 24 * time.Hour
 	// would_lift reason=humans: at least this many browser clients challenged,
 	// and at least this share of them solved (2026-12-03: the arms on people
 	// solved 30-60 %, the farm arms 0-5 %).
@@ -173,6 +176,10 @@ type armLift struct {
 	armOn     time.Time
 	farmHold  time.Duration
 	farmKnown bool
+	// farmAt: the host's last lift of an arm that read arm_farm, carried
+	// over later lifts within armFarmMemory (the contra_farm shadow reads
+	// it: vhost_contra_farm.go).
+	farmAt time.Time
 }
 
 type armLedger struct {
@@ -349,8 +356,12 @@ func (l *armLedger) closeArm(host string, now time.Time) (a *armRecord, ok bool)
 // and the farm backoff shadow's reading (arm_farm at the lift), whatever
 // ended it (a lift, a rebuild).
 func (a *armRecord) lift(now time.Time) armLift {
-	return armLift{at: now, streak: a.streak, steps: a.steps, humans: a.liftHumans > 0 && a.audOK,
+	x := armLift{at: now, streak: a.streak, steps: a.steps, humans: a.liftHumans > 0 && a.audOK,
 		farm: armFarm(a, armRejectedUnsolved(a)), farmSteps: a.farmSteps, armOn: a.on, farmHold: a.farmHold, farmKnown: a.farmKnown}
+	if x.farm {
+		x.farmAt = now
+	}
+	return x
 }
 
 // rememberLift is rememberLiftLocked for a caller without the lock.
@@ -365,7 +376,9 @@ func (l *armLedger) rememberLiftLocked(host string, lift armLift, now time.Time)
 		// past every window that reads it: 60 min, or 3 h for a farm arm's
 		// lift (the farm backoff shadow)
 		for h, x := range l.lifts {
-			if age := now.Sub(x.at); age >= armFarmRearmWindow || (!x.farm && age >= armRearmWindow) {
+			age := now.Sub(x.at)
+			past := age >= armFarmRearmWindow || (!x.farm && age >= armRearmWindow)
+			if past && (x.farmAt.IsZero() || now.Sub(x.farmAt) >= armFarmMemory) {
 				delete(l.lifts, h)
 			}
 		}
@@ -375,6 +388,9 @@ func (l *armLedger) rememberLiftLocked(host string, lift armLift, now time.Time)
 	}
 	if old, ok := l.lifts[host]; ok && !old.humansAt.IsZero() && now.Sub(old.humansAt) < armRearmWindow && lift.humansAt.IsZero() {
 		lift.humansAt = old.humansAt
+	}
+	if old, ok := l.lifts[host]; ok && !old.farmAt.IsZero() && now.Sub(old.farmAt) < armFarmMemory && lift.farmAt.IsZero() {
+		lift.farmAt = old.farmAt
 	}
 	l.lifts[host] = lift
 }
@@ -1016,6 +1032,29 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_arm_outcome", Host: a.host, Mode: "auto",
 		Score: a.score, UniqIP: a.uniq, Reason: offReason, Payload: p})
+}
+
+// lastFarmLift reports how long ago host's last farm arm lifted, within
+// armFarmMemory, the host's own or its www. / apex twin's (an apex arm covers
+// its www. host); ok false: none remembered (a restart forgets it).
+func (l *armLedger) lastFarmLift(host string, now time.Time) (time.Duration, bool) {
+	twin := "www." + host
+	if strings.HasPrefix(host, "www.") {
+		twin = host[4:]
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	best, ok := time.Duration(0), false
+	for _, h := range []string{host, twin} {
+		x, found := l.lifts[h]
+		if !found || x.farmAt.IsZero() || now.Before(x.farmAt) || now.Sub(x.farmAt) >= armFarmMemory {
+			continue
+		}
+		if d := now.Sub(x.farmAt); !ok || d < best {
+			best, ok = d, true
+		}
+	}
+	return best, ok
 }
 
 // armFarmHoldField is would_hold_farm on the outcome line: "-" when not
