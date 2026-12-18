@@ -1574,6 +1574,36 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   (logonly: a gap in the measurement, not in the blocks). Ship that cfm-edge
   first. The facts say past for the body, not for one marker, so the tag
   names the first part that qualifies.
+
+  **Code editors (2026-12-19).** A field that only an authenticated editor's
+  save reads, on that editor's own path, does not count; PHP in any other
+  part of the same body still does (`BF_PAST_EDITOR_FIELDS`,
+  `cfm_waf_detectors.lua`):
+  - WordPress's theme / plugin file editor: `newcontent` on
+    `/wp-admin/admin-ajax.php` (its `edit-theme-plugin-file` save),
+    `theme-editor.php` and `plugin-editor.php`;
+  - WPCode: `wpcode_snippet_code` / `wpcode_snippet_text` on
+    `/wp-admin/admin.php` with `page=wpcode-snippet-manager` in the query.
+
+  Every 418 hit on the fleet from 2026-12-16 to 12-18 was one of these
+  (`cfm.waf.log`: rigel 2 theme-editor saves, titan 1 WPCode save; the
+  replay of every `body_facts.log`: rigel 12, titan 1, before; 0 after, 5.2 M
+  bodies on 8 nodes). Keyed on the path, which is in the request line, and on
+  the field's **name**, never on admin-ajax's `action` value, which can sit
+  past the 32 KB the Lua reads (FP case 6). The module reads every field name
+  of the whole body, and its name token turns any byte outside
+  `[A-Za-z0-9._-[]/+]` into `_` (cut at 40), so a token equal to `newcontent`
+  is a key PHP reads as `newcontent`. A sender may name a field
+  `newcontent`, but a vulnerable handler reads its own field: the PHP lands
+  in a file only through the editor, which checks `edit_themes` /
+  `edit_plugins` (WPCode its own capability, behind `admin.php`'s login), the
+  trust boundary of the installer and the code editors (FP case 7). A file
+  part of that name, another case (`NewContent`), another path, or a
+  different `page=` counts. **Residual:** a vulnerable handler that writes
+  the whole `$_POST`, or a field whose name the sender chooses, to a file.
+  Another editor that trips 418 on one site gets the operator's rule-scoped
+  exclude (`--type path --rule 418 --scope <host>`); one seen on several
+  sites goes into the list.
 - **419** `WAF_UPLOAD_CONTENT:FACTS_DISGUISE|FACTS_POLYGLOT`: an uploaded file
   that is not what it claims, whole (402 / 412 / 415 read within 32 KB): a
   script extension whose bytes or declared type promise another format
@@ -1657,13 +1687,24 @@ the `.php` file name; the replay passes a placeholder body, so it cannot see
 401), and a block ends the check before the late group. So 419's 403 lands
 where 401 / 402 / 415 do not look: PHP past 32 KB in a file part. The test
 address's samples (run 2, 56 of 56) answered as the container did. So
-419 went to block on 2026-12-18 (ROADMAP §9f promotion criteria). 418 is not
-ready. The
-WordPress editor's save sends `action=edit-theme-plugin-file` after
-`newcontent`, so the action falls past the 32 KB the Lua reads, and the facts
-carry no field values. Telling the save apart needs the body scored as rule
-417 scores it, which is ROADMAP §4 step 2 (the rules in `ngx_cfm`). An
-exemption keyed on `admin-ajax.php` is the unsafe kind (FP case 6).
+419 went to block on 2026-12-18 (ROADMAP §9f promotion criteria). 418 was not
+ready: its one false-hit shape was the WordPress editor's save, whose
+`action=edit-theme-plugin-file` falls past the 32 KB the Lua reads, and an
+exemption keyed on that action is the unsafe kind (FP case 6). The code
+editors' fields (2026-12-19, above) take it out by the field that holds the
+PHP instead.
+
+**Replay 2026-12-19, every `body_facts.log` on the 8 nodes (5.2 M lines,
+2026-12-16 to 12-19):**
+- **418:** 13 hits before the code-editor fields (rigel 12 `newcontent`,
+  titan 1 WPCode), **0 after**.
+- **419:** 128 hits, **all attacks, 0 false**: a campaign on 12-18 / 12-19
+  posting a `.php` as `image/png` with `shell_exec` / `system` and
+  `$_GET` / `$_POST` to `admin-ajax.php` (earth 52, speedhost 16, virgo 16,
+  mars 16), PrestaShop module upload exploits (`.php` as JPEG with
+  `move_uploaded_file`), the comment-image upload (`ns_image_upload`),
+  wp-file-manager, and `.php` / `.php5` / `.phtml` as JPEG with
+  `base64_decode` and `file_put_contents`.
 
 ### Replaying the body facts
 
