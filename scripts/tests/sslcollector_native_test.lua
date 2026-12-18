@@ -240,6 +240,10 @@ check(last:find("lua=miss/-", 1, true) ~= nil and last:find("native=e:evil?forge
   "the entry's prefix kept, its name sanitised: " .. last)
 check(last:find(" gen=7 ", 1, true) ~= nil, "the generation as an integer: " .. last)
 native["evil\nforged line"] = nil
+-- a junk SNI neither store has: a miss on both sides agrees
+local agree_junk = nat.st.agree
+sample("x\njunk.example")
+check(nat.st.agree == agree_junk + 1, "a miss on both sides for a junk SNI agrees")
 native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
 
 -- ── 5. skipped, never a disagreement ─────────────────────────────────────────

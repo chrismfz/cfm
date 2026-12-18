@@ -1125,7 +1125,9 @@ local function native_compare(raw, lua_key, lua_entry)
     nat.fn = nil
     nat.off = "the native store is not configured (no cfm-certs drop-in)"
     ngx.log(ngx.INFO, "[sslcollector] native compare off: ", nat.off)
-    if nat.st.compared + nat.st.skipped + nat.st.busy > 0 then
+    local seen = 0
+    for _, v in pairs(nat.st) do seen = seen + v end
+    if seen > 0 then
       pcall(native_summary, ngx.now())
     end
     return
