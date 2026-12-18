@@ -125,13 +125,14 @@ func TestStateMismatch(t *testing.T) {
 	}{
 		{"no drop-in", State{}, ""},
 		{"shadow", State{Exists: true, BinServe: false}, ""},
-		{"both read it", State{Exists: true, Parsed: serve, BinServe: true, MasterPID: 7, MasterServe: true}, ""},
-		{"installed lacks", State{Exists: true, Parsed: serve, MasterPID: 7, MasterServe: true}, "installed"},
-		{"master lacks", State{Exists: true, Parsed: serve, BinServe: true, MasterPID: 7}, "running master (pid 7)"},
-		{"serve=off counts too", State{Exists: true, Parsed: Parsed{Serve: "off"}, BinServe: false}, "installed"},
-		{"installed unknown", State{Exists: true, Parsed: serve, BinErr: errors.New("x"), MasterPID: 7, MasterServe: true}, ""},
-		{"master unknown", State{Exists: true, Parsed: serve, BinServe: true, MasterPID: 7, MasterExErr: errors.New("x")}, ""},
-		{"no master", State{Exists: true, Parsed: serve, BinServe: true}, ""},
+		{"both read it", State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 7, MasterServe: true}, ""},
+		{"installed lacks", State{Exists: true, ServeParam: true, Parsed: serve, MasterPID: 7, MasterServe: true}, "installed"},
+		{"master lacks", State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 7}, "running master (pid 7)"},
+		{"serve=off counts too", State{Exists: true, ServeParam: true, Parsed: Parsed{Serve: "off"}, BinServe: false}, "installed"},
+		{"a shape Parse refuses, with serve=", State{Exists: true, ServeParam: true, FileErr: ErrShape}, "installed"},
+		{"installed unknown", State{Exists: true, ServeParam: true, Parsed: serve, BinErr: errors.New("x"), MasterPID: 7, MasterServe: true}, ""},
+		{"master unknown", State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 7, MasterExErr: errors.New("x")}, ""},
+		{"no master", State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true}, ""},
 	}
 	for _, c := range cases {
 		got := c.s.Mismatch()
@@ -141,11 +142,12 @@ func TestStateMismatch(t *testing.T) {
 	}
 }
 
-// scripts/cfm-edge-certs-guard.sh removes serve= with sed when the binary
-// lacks the symbol; its result must be SetServe(…, false)'s, line for line,
-// and it must leave the file alone when the binary has the symbol, when there
-// is no serve=, and when it cannot read the binary.
-func TestGuardScriptMatchesSetServeOff(t *testing.T) {
+// scripts/cfm-edge-certs-guard.sh removes serve= with awk when the binary
+// lacks the symbol; its result must be StripServe's, byte for byte (awk ends
+// the last line with a newline), and it must leave the file alone when the
+// binary has the symbol, when there is no serve= outside a comment, and when
+// it cannot read the binary. A symlinked drop-in keeps its link.
+func TestGuardScriptMatchesStripServe(t *testing.T) {
 	script, err := filepath.Abs("../../scripts/cfm-edge-certs-guard.sh")
 	if err != nil {
 		t.Fatal(err)
@@ -159,9 +161,9 @@ func TestGuardScriptMatchesSetServeOff(t *testing.T) {
 	if err := os.WriteFile(newBin, []byte("\x7fELF cfm_certs_lookup_v1 cfm_certs_serve_v1"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	dropIn := filepath.Join(dir, "cfm-certs.conf")
 	run := func(text, bin, mode string) (string, string) {
 		t.Helper()
-		dropIn := filepath.Join(dir, "cfm-certs.conf")
 		if err := os.WriteFile(dropIn, []byte(text), 0o640); err != nil {
 			t.Fatal(err)
 		}
@@ -175,8 +177,7 @@ func TestGuardScriptMatchesSetServeOff(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fi, _ := os.Stat(dropIn)
-		if fi.Mode().Perm() != 0o640 {
+		if fi, _ := os.Stat(dropIn); fi.Mode().Perm() != 0o640 {
 			t.Errorf("mode changed: %v", fi.Mode().Perm())
 		}
 		return string(b), string(out)
@@ -186,11 +187,18 @@ func TestGuardScriptMatchesSetServeOff(t *testing.T) {
 		on,
 		strings.Replace(canary, "dump.json;", "dump.json serve=off;", 1),
 		"# a\n\t cfm_certs_shadow /d.json serve=on max=64m interval=5s; # canary\n",
-		"cfm_certs_shadow /d.json max=64m serve=on interval=5s;",
+		"cfm_certs_shadow /d.json max=64m serve=on interval=5s;", // no final newline
+		"cfm_certs_shadow  /d.json   serve=on;# c serve=on\n",    // spacing kept, the comment too
+		"cfm_certs_shadow /d.json\n    serve=on;\n",              // over two lines
+		"cfm_certs_shadow /d.json\nserve=on;\n",                  // the parameter at a line's start
+		"cfm_certs_shadow /d.json\tserve=on\r\n",                 // tab, CRLF
 	} {
-		want, err := SetServe(text, false)
-		if err != nil {
-			t.Fatal(err)
+		want := StripServe(text)
+		if !strings.HasSuffix(want, "\n") {
+			want += "\n"
+		}
+		if HasServeParam(want) {
+			t.Fatalf("StripServe left a serve= in %q", want)
 		}
 		for _, mode := range []string{"prestart", "deploy"} {
 			got, out := run(text, oldBin, mode)
@@ -211,7 +219,65 @@ func TestGuardScriptMatchesSetServeOff(t *testing.T) {
 			t.Errorf("no binary: changed %q", text)
 		}
 	}
-	if got, _ := run(canary, oldBin, "prestart"); got != canary {
-		t.Errorf("no serve=: changed %q", got)
+	for _, text := range []string{canary, "cfm_certs_shadow /d.json; # serve=on later\n", "cfm_certs_shadow /d.jsonxserve=on;\n"} {
+		if got, out := run(text, oldBin, "prestart"); got != text || out != "" {
+			t.Errorf("no serve= outside a comment: changed %q to %q (%q)", text, got, out)
+		}
+	}
+	// a symlinked drop-in: its target is edited, the link stays
+	target := filepath.Join(dir, "real-certs.conf")
+	if err := os.WriteFile(target, []byte(on), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link-certs.conf")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script, "prestart")
+	cmd.Env = append(os.Environ(), "CFM_CERTS_DROPIN="+link, "CFM_EDGE_BIN="+oldBin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the symlink was replaced")
+	}
+	if b, _ := os.ReadFile(target); string(b) != canary {
+		t.Fatalf("the target: %q", b)
+	}
+}
+
+func TestStripServe(t *testing.T) {
+	for in, want := range map[string]string{
+		"cfm_certs_shadow /d.json serve=on;":              "cfm_certs_shadow /d.json;",
+		"cfm_certs_shadow /d.json serve=on max=1;":        "cfm_certs_shadow /d.json max=1;",
+		"cfm_certs_shadow /d.json; # serve=on":            "cfm_certs_shadow /d.json; # serve=on",
+		"cfm_certs_shadow /d.json\n  serve=off;\n":        "cfm_certs_shadow /d.json\n;\n",
+		"cfm_certs_shadow /d.json\nserve=on;":             "cfm_certs_shadow /d.json\n;",
+		"cfm_certs_shadow /d.jsonserve=on;":               "cfm_certs_shadow /d.jsonserve=on;",
+		"cfm_certs_shadow /d.json serve=on serve=off;# x": "cfm_certs_shadow /d.json;# x",
+	} {
+		if got := StripServe(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+		if HasServeParam(StripServe(in)) {
+			t.Errorf("%q: a serve= is left", in)
+		}
+	}
+	// what SetServe(off) gives is StripServe's, on any shape
+	got, err := SetServe("cfm_certs_shadow /d.json\n serve=on;\n", false)
+	if err != nil || got != "cfm_certs_shadow /d.json\n;\n" {
+		t.Fatalf("off on a shape Parse refuses: %q %v", got, err)
+	}
+}
+
+func TestParseRefusesWhatNginxReadsOtherwise(t *testing.T) {
+	for _, bad := range []string{
+		"cfm_certs_shadow /d.json\u00a0serve=on;", // a non-breaking space: one token for nginx
+		"cfm_certs_shadow /d.json\vserve=on;",
+		"cfm_certs_shadow /d.json\x00 serve=on;",
+	} {
+		if _, err := Parse(bad); !errors.Is(err, ErrShape) {
+			t.Errorf("%q: want ErrShape, got %v", bad, err)
+		}
 	}
 }

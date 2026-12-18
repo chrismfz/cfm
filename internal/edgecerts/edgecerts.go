@@ -11,8 +11,8 @@
 // `serve=off` as much as `serve=on`, so off removes the parameter.
 //
 // scripts/cfm-edge-certs-guard.sh removes `serve=` before an edge start when
-// the binary lacks ServeSymbol (a downgrade); its sed and SetServe(…, false)
-// make the same line (TestGuardScriptMatchesSetServeOff).
+// the binary lacks ServeSymbol (a downgrade); its awk and StripServe make the
+// same file, byte for byte (TestGuardScriptMatchesStripServe).
 package edgecerts
 
 import (
@@ -20,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -76,13 +78,22 @@ func Parse(text string) (Parsed, error) {
 		if found {
 			return Parsed{}, fmt.Errorf("%w: a second statement on line %d", ErrShape, i+1)
 		}
+		for k := 0; k < len(line); k++ {
+			if line[k] >= 0x80 || (line[k] < 0x20 && line[k] != '\t' && line[k] != '\r') {
+				return Parsed{}, fmt.Errorf("%w: line %d has a byte nginx would read otherwise", ErrShape, i+1)
+			}
+		}
 		if strings.ContainsAny(line, "'\"{}\\$") {
 			return Parsed{}, fmt.Errorf("%w: line %d has quotes, braces, a backslash or a variable", ErrShape, i+1)
 		}
 		if !strings.HasSuffix(line, ";") || strings.Count(line, ";") != 1 {
 			return Parsed{}, fmt.Errorf("%w: line %d is not one statement ending in ';'", ErrShape, i+1)
 		}
-		f := strings.Fields(strings.TrimSuffix(line, ";"))
+		// nginx splits on space, tab, CR and LF only (strings.Fields would
+		// also split on a non-ASCII space, which is refused above anyway)
+		f := strings.FieldsFunc(strings.TrimSuffix(line, ";"), func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '\r'
+		})
 		if len(f) < 2 || f[0] != Directive {
 			return Parsed{}, fmt.Errorf("%w: line %d is not %s <path> …", ErrShape, i+1, Directive)
 		}
@@ -107,10 +118,14 @@ func Parse(text string) (Parsed, error) {
 }
 
 // SetServe returns text with the directive's serve= set: on appends
-// `serve=on`, off removes every serve= (never writes serve=off). Every other
-// line, and every other parameter in its order, stays as it is; the edited
-// line keeps its indentation and any trailing comment.
+// `serve=on` to the one directive line Parse accepts (every other parameter
+// in its order, the indentation and a trailing comment stay); off is
+// StripServe (never writes serve=off), which needs no shape: the way out
+// must work on any file.
 func SetServe(text string, on bool) (string, error) {
+	if !on {
+		return StripServe(text), nil
+	}
 	p, err := Parse(text)
 	if err != nil {
 		return "", err
@@ -133,6 +148,54 @@ func SetServe(text string, on bool) (string, error) {
 	}
 	lines[p.Line] = indent + Directive + " " + strings.Join(args, " ") + ";" + comment
 	return strings.Join(lines, "\n"), nil
+}
+
+// A serve= parameter outside a comment: after a space or tab, or at the
+// start of a line (a statement nginx reads over two lines). The guard's awk
+// uses the same two expressions.
+var (
+	serveAfterSpace = regexp.MustCompile(`[ \t]+serve=[^ \t;]*`)
+	serveAtStart    = regexp.MustCompile(`^serve=[^ \t;]*`)
+)
+
+// codeAndComment splits a line at its first '#', as nginx reads a comment.
+func codeAndComment(line string) (string, string) {
+	if j := strings.IndexByte(line, '#'); j >= 0 {
+		return line[:j], line[j:]
+	}
+	return line, ""
+}
+
+// HasServeParam: any serve= outside a comment, on any line.
+func HasServeParam(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		code, _ := codeAndComment(line)
+		if serveAfterSpace.MatchString(code) || serveAtStart.MatchString(code) {
+			return true
+		}
+	}
+	return false
+}
+
+// StripServe removes every serve= parameter outside a comment, on any line,
+// with the whitespace before it; nothing else changes (scripts/
+// cfm-edge-certs-guard.sh does the same with awk).
+func StripServe(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		code, comment := codeAndComment(line)
+		code = serveAfterSpace.ReplaceAllString(code, "")
+		code = serveAtStart.ReplaceAllString(code, "")
+		lines[i] = code + comment
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Resolve is the file to edit for DropIn: its target when it is a symlink
+// (an edit replaces the file through a rename, which would replace the link
+// itself and leave the target as it was).
+func Resolve() (string, error) {
+	return filepath.EvalSymlinks(DropIn)
 }
 
 // HasServe reports whether the ELF file at path exports ServeSymbol. A path
@@ -158,9 +221,10 @@ func HasServe(path string) (bool, error) {
 // State is the drop-in and the binaries, as `cfm edge certs` and
 // edge_health read them. Each Err means unknown, never "no".
 type State struct {
-	Exists  bool
-	Parsed  Parsed
-	FileErr error // unreadable, or a shape Parse refuses
+	Exists     bool
+	Parsed     Parsed
+	FileErr    error // unreadable, or a shape Parse refuses
+	ServeParam bool  // a serve= outside a comment (HasServeParam), whatever the shape
 
 	BinServe bool // the installed binary exports ServeSymbol
 	BinErr   error
@@ -183,6 +247,7 @@ func (s *State) ReadFile() {
 		return
 	}
 	s.Exists = true
+	s.ServeParam = HasServeParam(string(b))
 	s.Parsed, s.FileErr = Parse(string(b))
 }
 
@@ -212,12 +277,12 @@ var procRoot = "/proc"
 // would load it (the installed one at the next start or test, the running
 // master at the next reload), or "" when there is none or it is unknown.
 func (s State) Mismatch() string {
-	if !s.Exists || s.FileErr != nil || s.Parsed.Serve == "" {
+	if !s.Exists || !s.ServeParam {
 		return ""
 	}
 	var why []string
 	if s.BinErr == nil && !s.BinServe {
-		why = append(why, "the installed "+EdgeBin+" lacks "+ServeSymbol+" (its next config test or start fails)")
+		why = append(why, "the installed "+EdgeBin+" lacks "+ServeSymbol+" (every config test fails, so every reload and the next start, until serve= goes)")
 	}
 	if s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterServe {
 		why = append(why, fmt.Sprintf("the running master (pid %d) lacks %s (its next reload fails)", s.MasterPID, ServeSymbol))

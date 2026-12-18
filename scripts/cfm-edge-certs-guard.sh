@@ -7,8 +7,10 @@
 # cfm_certs_serve_v1 (cfm-edge #75, 2026-12-18) knows that parameter; an older
 # one refuses the whole config. A downgrade of cfm-edge would then leave the
 # edge DOWN at its next cold start (and every reload failing). This script
-# removes every `serve=` from that line when the installed binary lacks the
-# symbol, so the store goes back to shadow (serving nothing) instead.
+# removes every `serve=` outside a comment, on any line (a statement nginx
+# reads over two lines too), when the installed binary lacks the symbol, so
+# the store goes back to shadow (serving nothing) instead. internal/edgecerts
+# StripServe does the same in Go (TestGuardScriptMatchesStripServe).
 #
 # Usage: cfm-edge-certs-guard.sh prestart|deploy|status
 #   prestart  before every start of the edge (cfm-edge-listen-v6.service runs
@@ -41,13 +43,32 @@ case $mode in
 esac
 
 [ -e "$DROPIN" ] || exit 0
+# a symlinked drop-in: edit its target (a rename would replace the link)
+if [ -L "$DROPIN" ]; then
+    target=$(readlink -f "$DROPIN" 2>/dev/null) || target=""
+    if [ -z "$target" ] || [ ! -e "$target" ]; then
+        say "WARNING: $DROPIN is a dangling symlink; changing nothing"
+        exit 0
+    fi
+    DROPIN=$target
+fi
 if [ ! -r "$DROPIN" ]; then
     say "WARNING: cannot read $DROPIN; changing nothing"
     exit 0
 fi
 
-# the directive line(s) carrying a serve= parameter
-if ! grep -Eq '^[[:space:]]*cfm_certs_shadow[[:space:]].*[[:space:]]serve=' "$DROPIN"; then
+# The code part of a line is what comes before its first '#' (nginx's
+# comment). A serve= there follows a space or tab, or starts the line.
+# shellcheck disable=SC2016
+AWK_HAS='{ c = $0; i = index(c, "#"); if (i) c = substr(c, 1, i - 1)
+          if (c ~ /[ \t]serve=/ || c ~ /^serve=/) f = 1 }
+        END { exit f ? 0 : 1 }'
+# shellcheck disable=SC2016
+AWK_STRIP='{ c = $0; m = ""; i = index(c, "#"); if (i) { m = substr(c, i); c = substr(c, 1, i - 1) }
+            gsub(/[ \t]+serve=[^ \t;]*/, "", c); sub(/^serve=[^ \t;]*/, "", c)
+            print c m }'
+
+if ! awk "$AWK_HAS" "$DROPIN"; then
     [ "$mode" = status ] && say "no serve= in $DROPIN: nothing to guard"
     exit 0
 fi
@@ -86,8 +107,8 @@ tmp=$(mktemp "$dir/.cfm-certs.conf.guard.XXXXXX" 2>/dev/null) || {
     say "WARNING: $EDGE_BIN lacks $SYMBOL but $dir is not writable: $DROPIN keeps serve= and the edge's config test will FAIL; remove it by hand"
     exit 0
 }
-# Every serve=<anything> on the directive line; the rest of the file as it is.
-if sed -E '/^[[:space:]]*cfm_certs_shadow[[:space:]]/ s/[[:space:]]+serve=[^[:space:];]*//g' "$DROPIN" >"$tmp" &&
+# Every serve=<anything> outside a comment; the rest of the file as it is.
+if awk "$AWK_STRIP" "$DROPIN" >"$tmp" &&
     chmod --reference="$DROPIN" "$tmp" 2>/dev/null &&
     mv -f "$tmp" "$DROPIN"; then
     say "WARNING: $EDGE_BIN lacks $SYMBOL (a cfm-edge older than 2026-12-18): removed serve= from $DROPIN, the certificate store is back to shadow and serves nothing"

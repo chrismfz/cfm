@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"cfm/internal/clihelp"
 	"cfm/internal/edgecerts"
+	"cfm/internal/procstart"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +53,10 @@ const (
 	certsLineSetFail = "[sslcollector] native set failed"
 )
 
+// certsChildren lists a process's children (a seam for tests): the workers
+// the master had before the reload, whose lines are not the new ones'.
+var certsChildren = procstart.Children
+
 // certsMainPID is the edge's master, 0 when it has none (a seam for tests).
 var certsMainPID = func() (int, error) {
 	out, err := bodyRun("systemctl", "show", "-p", "MainPID", "--value", certsUnit)
@@ -92,7 +98,11 @@ func certsSummary(s certsState) (line string, bad bool) {
 	case !s.Exists:
 		return "off (no " + edgecerts.DropIn + ")", false
 	case s.FileErr != nil:
-		return fmt.Sprintf("UNKNOWN (%s: %v)", edgecerts.DropIn, s.FileErr), true
+		line := fmt.Sprintf("UNKNOWN (%s: %v)", edgecerts.DropIn, s.FileErr)
+		if m := s.Mismatch(); m != "" {
+			line += "; it has serve=, and " + m + ": run cfm edge certs serve off"
+		}
+		return line, true
 	}
 	mode := "shadow (serves nothing)"
 	if s.Parsed.ServeOn() {
@@ -177,7 +187,8 @@ func setServe(d deps, on bool) int {
 		}
 		fmt.Fprintln(d.out, "Native certificates: already not serving (no drop-in)")
 		return 0
-	case s.FileErr != nil:
+	case s.FileErr != nil && (on || !errors.Is(s.FileErr, edgecerts.ErrShape)):
+		// off needs no shape (StripServe), only a readable file
 		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", edgecerts.DropIn, s.FileErr)
 		return 1
 	}
@@ -185,7 +196,7 @@ func setServe(d deps, on bool) int {
 		fmt.Fprintln(d.out, "Native certificates: already serving (serve=on)")
 		return 0
 	}
-	if !on && s.Parsed.Serve == "" {
+	if !on && !s.ServeParam {
 		fmt.Fprintln(d.out, "Native certificates: already not serving (shadow)")
 		return 0
 	}
@@ -200,30 +211,35 @@ func setServe(d deps, on bool) int {
 		}
 	}
 
-	old, err := os.ReadFile(edgecerts.DropIn)
+	path, err := edgecerts.Resolve()
 	if err != nil {
-		fmt.Fprintf(d.errOut, "edge certs: cannot read %s: %v\n", edgecerts.DropIn, err)
+		fmt.Fprintf(d.errOut, "edge certs: %s: %v\n", edgecerts.DropIn, err)
+		return 1
+	}
+	old, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(d.errOut, "edge certs: cannot read %s: %v\n", path, err)
 		return 1
 	}
 	text, err := edgecerts.SetServe(string(old), on)
 	if err != nil {
-		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", edgecerts.DropIn, err)
+		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", path, err)
 		return 1
 	}
 	perm := os.FileMode(0o644)
-	if fi, serr := os.Stat(edgecerts.DropIn); serr == nil {
+	if fi, serr := os.Stat(path); serr == nil {
 		perm = fi.Mode().Perm()
 	}
-	if err := writeFileAtomic(edgecerts.DropIn, []byte(text), perm); err != nil {
+	if err := writeFileAtomic(path, []byte(text), perm); err != nil {
 		fmt.Fprintf(d.errOut, "edge certs: %v\n", err)
 		return 1
 	}
 	restore := func() bool {
-		if rerr := writeFileAtomic(edgecerts.DropIn, old, perm); rerr != nil {
-			fmt.Fprintf(d.errOut, "edge certs: COULD NOT PUT BACK %s: %v; check it by hand before the next reload\n", edgecerts.DropIn, rerr)
+		if rerr := writeFileAtomic(path, old, perm); rerr != nil {
+			fmt.Fprintf(d.errOut, "edge certs: COULD NOT PUT BACK %s: %v; check it by hand before the next reload\n", path, rerr)
 			return false
 		}
-		fmt.Fprintf(d.errOut, "edge certs: put %s back as it was\n", edgecerts.DropIn)
+		fmt.Fprintf(d.errOut, "edge certs: put %s back as it was\n", path)
 		return true
 	}
 
@@ -235,8 +251,10 @@ func setServe(d deps, on bool) int {
 				return 1
 			}
 			// Removing serve= cannot be what fails the test (an older binary
-			// fails WITH it): keep it removed, report.
-			fmt.Fprintln(d.errOut, "edge certs: serve= is removed; the config fails its test for another reason: the edge was NOT reloaded")
+			// fails WITH it): keep it removed, report. Until the config
+			// passes again no reload can take it, and the running workers
+			// go on serving natively.
+			fmt.Fprintln(d.errOut, "edge certs: serve= is removed, but the config fails its test for another reason, so the edge was NOT reloaded and its workers still serve natively: fix the config, then systemctl reload "+certsUnit)
 			return 1
 		}
 	}
@@ -246,12 +264,21 @@ func setServe(d deps, on bool) int {
 	}
 
 	logAt := certsLogSize()
+	before := map[int]bool{}
+	if s.MasterPID > 0 {
+		if kids, kerr := certsChildren(s.MasterPID); kerr == nil {
+			for _, k := range kids {
+				before[k] = true
+			}
+		}
+	}
 	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
-		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s FAILED: %v\n%s", certsUnit, rerr, out)
+		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
 		if on && restore() {
-			// the running edge kept its old configuration; the file says so
-			// again, so the next start or reload does not serve unasked
-			fmt.Fprintln(d.errOut, "edge certs: the running edge did not take serve=on: see journalctl -u "+certsUnit)
+			// The file is back as the running edge had it before; whether
+			// the reload's HUP went out (a timeout) is not known: one more
+			// reload makes the edge and the file agree.
+			fmt.Fprintln(d.errOut, "edge certs: the edge may or may not have taken serve=on: run systemctl reload "+certsUnit+" once the unit can reload again (journalctl -u "+certsUnit+")")
 			return 1
 		}
 		fmt.Fprintln(d.errOut, "edge certs: the drop-in is written but the running edge did not take it: see journalctl -u "+certsUnit)
@@ -261,7 +288,26 @@ func setServe(d deps, on bool) int {
 		fmt.Fprintln(d.out, "Native certificates: shadow (serve= removed, edge reloaded); the new workers serve their own pairs")
 		return 0
 	}
-	return certsConfirm(d, logAt)
+	switch r := certsConfirm(d, logAt, before); r {
+	case confirmCrash:
+		// a new worker died: off again, at once
+		if restore() {
+			if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
+				fmt.Fprintf(d.errOut, "edge certs: the reload that turns serving off again FAILED: %v\n%s", rerr, out)
+			} else {
+				fmt.Fprintln(d.errOut, "edge certs: serving turned off again (file put back, edge reloaded)")
+			}
+		}
+		return 1
+	case confirmRejected:
+		// the master refused the new config and runs the old one: the file
+		// must say what runs, or the next reload or start serves unasked
+		restore()
+		return 1
+	case confirmOff:
+		return 1
+	}
+	return 0
 }
 
 // certsServeRefusal says why serve on must not go ahead, or "".
@@ -317,48 +363,95 @@ func certsNewLog(at int64) ([]byte, error) {
 	return b, nil
 }
 
-// certsConfirm watches the error log after the reload: each new worker
-// says `native serving on` at its first handshake; a worker that turns it
-// off says so on an ERR line.
-func certsConfirm(d deps, at int64) int {
+type confirmResult int
+
+const (
+	confirmOK       confirmResult = iota
+	confirmOff                    // a new worker turned native serving off (it serves its own pairs)
+	confirmCrash                  // a new worker died on a signal
+	confirmRejected               // the master refused the new configuration ([emerg])
+)
+
+// certsLinePID is the pid nginx writes on each line: "... [level] PID#TID: ...".
+var certsLinePID = regexp.MustCompile(`\[[a-z]+\] ([0-9]+)#[0-9]+: `)
+
+// certsSignalPID is the worker a master line says died on a signal.
+var certsSignalPID = regexp.MustCompile(`worker process ([0-9]+) exited on signal`)
+
+// certsConfirm watches the error log after the reload. Lines from workers
+// that ran BEFORE the reload (in before: they drain with the old
+// configuration) are not counted. Each new worker says `native serving on`
+// at its first handshake; a new worker that turns it off says so on an ERR
+// line; a new worker dying on a signal, or an [emerg] (the master refusing
+// the new configuration), ends the wait at once.
+func certsConfirm(d deps, at int64, before map[int]bool) confirmResult {
 	deadline := time.Now().Add(certsConfirmWait)
-	var on, off int
-	var offLines []string
+	var on int
+	var bad []string
+	res := confirmOK
 	for {
 		b, err := certsNewLog(at)
 		if err != nil {
 			fmt.Fprintf(d.out, "Native certificates: serve=on, edge reloaded; cannot read %s to confirm (%v)\n", certsErrorLog, err)
-			return 0
+			return confirmOK
 		}
-		on, off, offLines = 0, 0, offLines[:0]
+		on, bad, res = 0, bad[:0], confirmOK
 		for _, l := range bytes.Split(b, []byte("\n")) {
-			switch {
-			case bytes.Contains(l, []byte(certsLineOn)):
-				on++
-			case bytes.Contains(l, []byte(certsLineOffErr)), bytes.Contains(l, []byte(certsLineSetFail)):
-				off++
-				if len(offLines) < 3 {
-					offLines = append(offLines, string(l))
+			line := string(l)
+			if m := certsSignalPID.FindStringSubmatch(line); m != nil {
+				if pid, _ := strconv.Atoi(m[1]); !before[pid] {
+					res, bad = confirmCrash, append(bad, line)
 				}
+				continue
+			}
+			if strings.Contains(line, "[emerg]") {
+				if res != confirmCrash {
+					res = confirmRejected
+				}
+				bad = append(bad, line)
+				continue
+			}
+			pid := 0
+			if m := certsLinePID.FindStringSubmatch(line); m != nil {
+				pid, _ = strconv.Atoi(m[1])
+			}
+			if before[pid] {
+				continue
+			}
+			switch {
+			case strings.Contains(line, certsLineOn):
+				on++
+			case strings.Contains(line, certsLineOffErr), strings.Contains(line, certsLineSetFail):
+				if res == confirmOK {
+					res = confirmOff
+				}
+				bad = append(bad, line)
 			}
 		}
-		if off > 0 || !time.Now().Before(deadline) {
+		if res != confirmOK || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(certsPoll)
 	}
-	if off > 0 {
-		fmt.Fprintf(d.errOut, "edge certs: serve=on, but %d worker line(s) say native serving went off or a set failed (those workers serve their own pairs):\n%s\n",
-			off, strings.Join(offLines, "\n"))
+	if len(bad) > 3 {
+		bad = bad[:3]
+	}
+	switch res {
+	case confirmCrash:
+		fmt.Fprintf(d.errOut, "edge certs: serve=on, and a NEW worker died on a signal:\n%s\n", strings.Join(bad, "\n"))
+	case confirmRejected:
+		fmt.Fprintf(d.errOut, "edge certs: the edge refused the new configuration after the reload (it runs the old one, not serving):\n%s\n", strings.Join(bad, "\n"))
+	case confirmOff:
+		fmt.Fprintf(d.errOut, "edge certs: serve=on, but a new worker says native serving went off or a set failed (it serves its own pairs):\n%s\n", strings.Join(bad, "\n"))
 		fmt.Fprintln(d.errOut, "edge certs: look at the error log, and turn it off with cfm edge certs serve off")
-		return 1
+	case confirmOK:
+		if on == 0 {
+			fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); no new worker has had a handshake yet in %s: each says %q at its first\n",
+				certsConfirmWait, certsLineOn)
+		} else {
+			fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); %d new worker(s) confirmed in %s; the summary line every 10 min says how many handshakes each served (| 3b serve=on native=…)\n",
+				on, certsErrorLog)
+		}
 	}
-	if on == 0 {
-		fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); no worker has had a handshake yet in %s: each says %q at its first\n",
-			certsConfirmWait, certsLineOn)
-		return 0
-	}
-	fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); %d worker(s) confirmed in %s; the summary line every 10 min says how many handshakes each served (| 3b serve=on native=…)\n",
-		on, certsErrorLog)
-	return 0
+	return res
 }
