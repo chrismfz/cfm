@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.18
+
 ### Changed
 - **WAF rule 418 (PHP in a body past 32 KB, logonly) no longer counts PHP in
   a code editor's own field.** WordPress's theme / plugin file editor
@@ -34,8 +38,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   that push a shell out of the line (independent review; `docs/waf.md`
   "Rules 418 and 419"). 418 stays logonly; its promotion is a separate change after a
   day live.
-
-## 2026.12.18
 
 ### Changed
 - Rule 419's test runs the fixture cfm-edge's `cfm_body` ranks parts by
