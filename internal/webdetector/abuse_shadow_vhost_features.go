@@ -76,6 +76,9 @@ func resetVhostFeaturesForTest() {
 	vhostFeaturesMu.Lock()
 	vhostFeaturesLastRun = time.Time{}
 	vhostFeaturesMu.Unlock()
+	contraFarmMu.Lock()
+	contraFarmLast = map[string]time.Time{}
+	contraFarmMu.Unlock()
 	vhostVol = newVhostVolStore()
 }
 
@@ -136,6 +139,8 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 		t := segTableFrom(v, e.segLookupFor(v))
 		vhostFeaturesLog(e.vhostFeaturesHead(row, chal) + fields + vhostFeaturesTail(r) + browserFields(r) + vhostArms.soFarField(row.Host, now) + " anomaly=" + anomalyField(tells) +
 			shiftField(t, segNormals.snapshot(row.Host)) + vhostVol.fields(row.Host, now) + v.connFields() + v.stackFields() + v.hdrFields() + v.cookieFields() + v.pxFields() + e.rttFields(v) + v.hoFields())
+		// P1's contra_farm shadow (vhost_contra_farm.go, log only).
+		e.contraFarmShadow(row, chal, r, fields, now)
 		// The SYN-mismatch sample (diagnostic, stack_readings.go).
 		if l := e.stackSampleLine(row.Host, v); l != "" {
 			vhostFeaturesLog(l)

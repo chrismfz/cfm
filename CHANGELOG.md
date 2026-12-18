@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- Vhost arms: a shadow reading for farms that come back below the arm bar.
+  When an unarmed vhost's crowd reads `contra` (one behaviour tell and one
+  concentration tell) below `UNIQIP_ON`, within 24 hours of the lift of an arm
+  that read as a farm, the challenges log writes `action=would_arm
+  reason=contra_farm` (once per holddown per host) with the crowd's readings.
+  On the last week's logs this would have armed 239 farm waves a median 3-20
+  minutes before the uniqIP count did, and no vhost whose arms people solve.
+  Log only: it arms nothing.
 
 ## 2026.12.18
 
