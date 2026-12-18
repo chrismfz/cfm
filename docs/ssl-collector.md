@@ -504,17 +504,32 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   shadow runs in that worker as with the switch off (after `off(error)` it
   will likely fail the same way: `shadow=error:1` next to it). Resumed
   handshakes do not run the callback.
-- **Turning it on and off:** `cfm edge certs serve on|off` (a later CFM
-  change) checks the running master's binary, writes the drop-in, runs
-  `-t`, reloads and confirms. Until then do not edit `serve=` by hand: an
-  older cfm-edge refuses the parameter, and every later reload would fail.
-  Before any node turns it on, the same later change also brings the
-  package deploy removing `serve=on` when the binary lacks
-  `cfm_certs_serve_v1` (a downgrade would otherwise leave the edge down at
-  its next cold start) and `edge_health` warning while the drop-in and the
-  binary disagree (cfm-edge ROADMAP §4).
-  Off is `serve=off` (or no `serve=`) and a reload; this worker's own
-  objects stay ready in every worker throughout.
+- **Turning it on and off:** `cfm edge certs serve on` / `off`;
+  `cfm edge certs` says off, shadow or serving (also a line of `cfm edge`).
+  `serve on` is refused unless the drop-in is there (the store runs in
+  shadow), `cfm-edge.service` runs, and both the installed binary and the
+  running master (`/proc/<pid>/exe`) export `cfm_certs_serve_v1`. It edits
+  only the `serve=` of the drop-in's one `cfm_certs_shadow` line (the
+  operator's comments and other parameters stay; a drop-in of another shape
+  is refused, to edit by hand), runs `cfm-edge -t`, reloads, and watches the
+  error log for 20 s: each new worker says `native serving on in this worker`
+  at its first handshake. A failed test or reload puts the old file back; a
+  worker that turns it off again (`native serving off`, `native set failed`)
+  fails the command. `serve off` removes `serve=` (it never writes
+  `serve=off`, which an older cfm-edge refuses too), tests and reloads; it
+  works whatever the binaries, since it is the way out. The drop-in itself
+  (the store on or off) stays the operator's: the command never creates or
+  removes it. Do not edit `serve=` by hand.
+- **A downgrade:** `scripts/cfm-edge-certs-guard.sh` runs before every start
+  of the edge (first in `cfm-edge-listen-v6.service`, before any config test)
+  and from the package deploy (before the edge config is tested). When the
+  installed binary lacks `cfm_certs_serve_v1` it removes `serve=` from the
+  drop-in, with a WARNING line, so the store goes back to shadow instead of
+  the edge failing its start. It changes nothing when it cannot read the
+  binary or the drop-in. `edge_health` check K (`certs-serve`) warns while
+  the drop-in has `serve=` and the installed binary or the running master
+  lacks the symbol (`docs/edge-health.md`).
+  Off keeps this worker's own objects ready in every worker throughout.
 
 ## Configuration reference (`cfm.conf`)
 

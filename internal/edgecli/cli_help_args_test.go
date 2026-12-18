@@ -14,20 +14,22 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 	var out, errOut bytes.Buffer
 	fail := func(what string) { t.Errorf("%s called on a help word", what) }
 	d := deps{
-		out:     &out,
-		errOut:  &errOut,
-		summary: func() dnat.Summary { fail("summary"); return dnat.Summary{} },
-		dnat:    func([]string) int { fail("dnat"); return 0 },
-		realip:  func([]string) int { fail("realip"); return 0 },
-		verdict: func(bool) (bool, string) { fail("verdict"); return true, "" },
-		ipv6:    func() ([]string, error) { fail("ipv6"); return nil, nil },
-		check:   func(int) ([]byte, error) { fail("check"); return nil, nil },
-		setIPv6: func(string, []string) int { fail("setIPv6"); return 0 },
-		body:    func() bodyState { fail("body"); return bodyState{} },
-		setBody: func(bool) int { fail("setBody"); return 0 },
+		out:      &out,
+		errOut:   &errOut,
+		summary:  func() dnat.Summary { fail("summary"); return dnat.Summary{} },
+		dnat:     func([]string) int { fail("dnat"); return 0 },
+		realip:   func([]string) int { fail("realip"); return 0 },
+		verdict:  func(bool) (bool, string) { fail("verdict"); return true, "" },
+		ipv6:     func() ([]string, error) { fail("ipv6"); return nil, nil },
+		check:    func(int) ([]byte, error) { fail("check"); return nil, nil },
+		setIPv6:  func(string, []string) int { fail("setIPv6"); return 0 },
+		body:     func() bodyState { fail("body"); return bodyState{} },
+		setBody:  func(bool) int { fail("setBody"); return 0 },
+		certs:    func() certsState { fail("certs"); return certsState{} },
+		setServe: func(bool) int { fail("setServe"); return 0 },
 	}
 	for _, h := range []string{"-h", "--help", "help"} {
-		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}} {
+		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"certs"}, {"certs", "status"}, {"certs", "serve"}, {"certs", "serve", "on"}, {"certs", "serve", "off"}} {
 			out.Reset()
 			args := append(append([]string{}, pre...), h)
 			want := "cfm edge [status]"
@@ -36,6 +38,9 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 			}
 			if len(pre) > 0 && pre[0] == "body" {
 				want = "cfm edge body"
+			}
+			if len(pre) > 0 && pre[0] == "certs" {
+				want = "cfm edge certs"
 			}
 			if rc := run(args, d); rc != 0 || !strings.Contains(out.String(), want) {
 				t.Errorf("%q: rc=%d out=%q err=%q", args, rc, out.String(), errOut.String())

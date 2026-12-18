@@ -37,6 +37,7 @@ func testDeps(r *recorder, s dnat.Summary, v6 []string, v6err error) (deps, *byt
 		setIPv6: func(v string, a []string) int { r.ipv6Set = append(r.ipv6Set, append([]string{v}, a...)); return 0 },
 		body:    func() bodyState { return bodyState{module: bodyModuleYes, active: true} },
 		setBody: func(on bool) int { r.bodySet = append(r.bodySet, on); return 0 },
+		certs:   func() certsState { return certsState{} },
 	}, &out, &errOut
 }
 
@@ -124,6 +125,7 @@ func TestSummaryOutput(t *testing.T) {
 		"Panel DNAT:  ON   priority -101\n",
 		"IPv6 listen: cfm-edge: listening on IPv6 too (ready)\n",
 		"Origin:      OK   cpanel/apache trusts the edge",
+		"  Native certs: off (no ",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
@@ -134,6 +136,20 @@ func TestSummaryOutput(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "! ") {
 		t.Errorf("a healthy edge printed a warning:\n%s", out.String())
+	}
+}
+
+// A serve= an edge binary cannot read flags the summary (rc 1).
+func TestSummaryFlagsBrokenNativeCerts(t *testing.T) {
+	s := dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, LastProbe: dnat.ProbeResult{OK: true}}
+	d, out, _ := testDeps(&recorder{}, s, nil, nil)
+	d.certs = func() certsState {
+		var c certsState
+		c.Exists, c.Parsed.Serve, c.BinServe, c.MasterPID, c.MasterServe = true, "on", false, 7, true
+		return c
+	}
+	if rc := run(nil, d); rc != 1 || !strings.Contains(out.String(), "Native certs: SERVING") || !strings.Contains(out.String(), "BROKEN: the installed") {
+		t.Fatalf("rc=%d out:\n%s", rc, out)
 	}
 }
 

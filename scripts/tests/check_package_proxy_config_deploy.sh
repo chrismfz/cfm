@@ -1173,6 +1173,12 @@ el_drop=$(printf '%s\n' "$el_main" | rg -n '^drop_test_created_cfmedge_logs$' | 
 [ -n "$el_snap" ] && [ -n "$el_bin" ] && [ -n "$el_v6" ] && [ -n "$el_drop" ] \
   && [ "$el_snap" -lt "$el_bin" ] && [ "$el_v6" -lt "$el_drop" ] \
   || { echo "FAIL: the deploy must snapshot the cfm-edge logs before its cfm-edge section and drop the test-created ones after deploy_edge_listen_v6" >&2; exit 1; }
+# The native-certificate guard runs before the first cfm-edge config test (a
+# serve= an older cfm-edge cannot read would fail every test and reload).
+el_guard=$(printf '%s\n' "$el_main" | rg -n 'sh "\$guard_script" deploy' | cut -d: -f1 || true)
+el_proc=$(printf '%s\n' "$el_main" | rg -n '^    process_engine' | cut -d: -f1 | head -1 || true)
+[ -n "$el_guard" ] && [ -n "$el_proc" ] && [ "$el_bin" -lt "$el_guard" ] && [ "$el_guard" -lt "$el_proc" ] \
+  || { echo "FAIL: the deploy must run cfm-edge-certs-guard.sh deploy before process_engine tests cfm-edge" >&2; exit 1; }
 awk '/^cleanup_on_exit\(\)/,/^}/' "$tmp/functions.sh" | rg -q '^ *drop_test_created_cfmedge_logs$' \
   || { echo "FAIL: cleanup_on_exit does not drop the test-created cfm-edge logs" >&2; exit 1; }
 

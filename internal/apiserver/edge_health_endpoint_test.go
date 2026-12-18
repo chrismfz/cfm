@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"cfm/internal/edgecerts"
 	"cfm/internal/firewall/netfilterdiag"
 	"cfm/internal/originrealip"
 	webdet "cfm/internal/webdetector"
@@ -544,12 +545,16 @@ func stubEdgeHealth(t *testing.T) func() {
 	}
 	// Check J: an edge that serves the index's certificate for every name.
 	restoreCerts := stubServedCertHealthy(t)
+	// Check K: no native certificate store.
+	oServe := edgeHealthCertsServe
+	edgeHealthCertsServe = func(context.Context, string) edgecerts.State { return edgecerts.State{} }
 	oRealIP := edgeHealthOriginRealIP
 	edgeHealthOriginRealIP = func() (originrealip.Probe, bool) {
 		return originrealip.Probe{Panel: "cpanel", Stack: "apache", Trusted: true, Directive: "RemoteIP{Internal,Trusted}Proxy 127.0.0.1", Source: "/etc/apache2/conf.d/i360.remoteip.conf", Header: "X-Forwarded-For"}, true
 	}
 	return func() {
 		restoreCerts()
+		edgeHealthCertsServe = oServe
 		edgeHealthNATReport, edgeHealthWebShieldLog = oNAT, oWSLog
 		edgeHealthOriginRealIP = oRealIP
 		edgeHealthReloadProbe = oReload

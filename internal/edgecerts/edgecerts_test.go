@@ -1,0 +1,217 @@
+package edgecerts
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The canaries' hand-made drop-in (titan, 2026-12-17).
+const canary = `# cfm-edge native cert store, shadow (cfm-edge ROADMAP 4, phase 2 canary, 2026-12-17).
+# Off: rm this file && cfm-edge -t && systemctl reload cfm-edge
+cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json;
+`
+
+func TestParse(t *testing.T) {
+	p, err := Parse(canary)
+	if err != nil || p.Line != 2 || p.Path() != "/var/lib/cfm/sslcollector/dump.json" || p.Serve != "" || p.ServeOn() {
+		t.Fatalf("canary: %+v %v", p, err)
+	}
+	for text, serve := range map[string]string{
+		"cfm_certs_shadow /d.json serve=on;":                    "on",
+		"  cfm_certs_shadow /d.json interval=5s serve=off; # x": "off",
+		"cfm_certs_shadow /d.json max=64m interval=5s;":         "",
+	} {
+		p, err := Parse(text)
+		if err != nil || p.Serve != serve {
+			t.Errorf("%q: %+v %v", text, p, err)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		"# only a comment\n",
+		"cfm_certs_shadow /d.json", // no ;
+		"cfm_certs_shadow;",        // no path
+		"cfm_certs_shadow /d.json;\ncfm_certs_shadow /e.json;", // two
+		"cfm_certs_shadow /d.json; cfm_body on;",               // two on a line
+		"cfm_certs_shadow\n  /d.json;",                         // over lines
+		"cfm_certs_shadow \"/d.json\";",                        // quotes
+		"cfm_certs_shadow /d.json serve=yes;",
+		"cfm_certs_shadow /d.json serve=on serve=off;",
+		"include /etc/x.conf;",
+		"cfm_certs_shadow $path;",
+	} {
+		if _, err := Parse(bad); !errors.Is(err, ErrShape) {
+			t.Errorf("%q: want ErrShape, got %v", bad, err)
+		}
+	}
+}
+
+func TestSetServe(t *testing.T) {
+	on, err := SetServe(canary, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(canary, "dump.json;", "dump.json serve=on;", 1)
+	if on != want {
+		t.Fatalf("on:\n%s\nwant:\n%s", on, want)
+	}
+	off, err := SetServe(on, false)
+	if err != nil || off != canary {
+		t.Fatalf("off did not give the canary back:\n%s %v", off, err)
+	}
+	// other parameters keep their order; serve= goes wherever it was; the
+	// indentation and a trailing comment stay; serve=off is never written
+	in := "# a\n\t cfm_certs_shadow /d.json serve=off max=64m interval=5s; # canary\n"
+	got, err := SetServe(in, true)
+	if err != nil || got != "# a\n\t cfm_certs_shadow /d.json max=64m interval=5s serve=on; # canary\n" {
+		t.Fatalf("on: %q %v", got, err)
+	}
+	got, err = SetServe(in, false)
+	if err != nil || got != "# a\n\t cfm_certs_shadow /d.json max=64m interval=5s; # canary\n" || strings.Contains(got, "serve=") {
+		t.Fatalf("off: %q %v", got, err)
+	}
+	if _, err := SetServe("cfm_body on;", true); !errors.Is(err, ErrShape) {
+		t.Fatalf("a shape it refuses: %v", err)
+	}
+}
+
+// HasServe on real ELF files: one exporting the symbol, one importing it
+// (undefined: not a binary that has it), one without it.
+func TestHasServe(t *testing.T) {
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler to build the test ELF files")
+	}
+	dir := t.TempDir()
+	build := func(name, src string, args ...string) string {
+		c := filepath.Join(dir, name+".c")
+		if err := os.WriteFile(c, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, name)
+		cmd := exec.Command(cc, append(append([]string{"-o", out}, args...), c)...)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("cc %s: %v\n%s", name, err, b)
+		}
+		return out
+	}
+	has := build("has.so", "int cfm_certs_serve_v1(void){return 1;}\nint cfm_certs_lookup_v1(void){return 0;}\n", "-shared", "-fPIC")
+	old := build("old.so", "int cfm_certs_lookup_v1(void){return 0;}\n", "-shared", "-fPIC")
+	uses := build("uses.so", "extern int cfm_certs_serve_v1(void);\nint f(void){return cfm_certs_serve_v1();}\n", "-shared", "-fPIC")
+	for path, want := range map[string]bool{has: true, old: false, uses: false} {
+		got, err := HasServe(path)
+		if err != nil || got != want {
+			t.Errorf("%s: %v %v, want %v", filepath.Base(path), got, err, want)
+		}
+	}
+	if _, err := HasServe(filepath.Join(dir, "has.so.c")); err == nil {
+		t.Error("not an ELF file: want an error")
+	}
+	if _, err := HasServe(filepath.Join(dir, "absent")); err == nil {
+		t.Error("absent: want an error")
+	}
+}
+
+func TestStateMismatch(t *testing.T) {
+	serve := Parsed{Serve: "on"}
+	cases := []struct {
+		name string
+		s    State
+		want string // a substring, "" for none
+	}{
+		{"no drop-in", State{}, ""},
+		{"shadow", State{Exists: true, BinServe: false}, ""},
+		{"both read it", State{Exists: true, Parsed: serve, BinServe: true, MasterPID: 7, MasterServe: true}, ""},
+		{"installed lacks", State{Exists: true, Parsed: serve, MasterPID: 7, MasterServe: true}, "installed"},
+		{"master lacks", State{Exists: true, Parsed: serve, BinServe: true, MasterPID: 7}, "running master (pid 7)"},
+		{"serve=off counts too", State{Exists: true, Parsed: Parsed{Serve: "off"}, BinServe: false}, "installed"},
+		{"installed unknown", State{Exists: true, Parsed: serve, BinErr: errors.New("x"), MasterPID: 7, MasterServe: true}, ""},
+		{"master unknown", State{Exists: true, Parsed: serve, BinServe: true, MasterPID: 7, MasterExErr: errors.New("x")}, ""},
+		{"no master", State{Exists: true, Parsed: serve, BinServe: true}, ""},
+	}
+	for _, c := range cases {
+		got := c.s.Mismatch()
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// scripts/cfm-edge-certs-guard.sh removes serve= with sed when the binary
+// lacks the symbol; its result must be SetServe(…, false)'s, line for line,
+// and it must leave the file alone when the binary has the symbol, when there
+// is no serve=, and when it cannot read the binary.
+func TestGuardScriptMatchesSetServeOff(t *testing.T) {
+	script, err := filepath.Abs("../../scripts/cfm-edge-certs-guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	oldBin := filepath.Join(dir, "old-cfm-edge")
+	newBin := filepath.Join(dir, "new-cfm-edge")
+	if err := os.WriteFile(oldBin, []byte("\x7fELF cfm_certs_lookup_v1 ngx_cfm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newBin, []byte("\x7fELF cfm_certs_lookup_v1 cfm_certs_serve_v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(text, bin, mode string) (string, string) {
+		t.Helper()
+		dropIn := filepath.Join(dir, "cfm-certs.conf")
+		if err := os.WriteFile(dropIn, []byte(text), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", script, mode)
+		cmd.Env = append(os.Environ(), "CFM_CERTS_DROPIN="+dropIn, "CFM_EDGE_BIN="+bin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("guard exited %v: %s", err, out)
+		}
+		b, err := os.ReadFile(dropIn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, _ := os.Stat(dropIn)
+		if fi.Mode().Perm() != 0o640 {
+			t.Errorf("mode changed: %v", fi.Mode().Perm())
+		}
+		return string(b), string(out)
+	}
+	on, _ := SetServe(canary, true)
+	for _, text := range []string{
+		on,
+		strings.Replace(canary, "dump.json;", "dump.json serve=off;", 1),
+		"# a\n\t cfm_certs_shadow /d.json serve=on max=64m interval=5s; # canary\n",
+		"cfm_certs_shadow /d.json max=64m serve=on interval=5s;",
+	} {
+		want, err := SetServe(text, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"prestart", "deploy"} {
+			got, out := run(text, oldBin, mode)
+			if got != want {
+				t.Errorf("%s %q:\n got %q\nwant %q", mode, text, got, want)
+			}
+			if !strings.Contains(out, "removed serve=") {
+				t.Errorf("%s: no WARNING line: %q", mode, out)
+			}
+		}
+		if got, _ := run(text, oldBin, "status"); got != text {
+			t.Errorf("status changed the file: %q", got)
+		}
+		if got, _ := run(text, newBin, "prestart"); got != text {
+			t.Errorf("a binary with the symbol: changed %q to %q", text, got)
+		}
+		if got, _ := run(text, filepath.Join(dir, "absent"), "prestart"); got != text {
+			t.Errorf("no binary: changed %q", text)
+		}
+	}
+	if got, _ := run(canary, oldBin, "prestart"); got != canary {
+		t.Errorf("no serve=: changed %q", got)
+	}
+}

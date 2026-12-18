@@ -1073,6 +1073,13 @@ rm -f "$tmp/edge.active"
 # The unit runs prestart, ignores failure, and the drop-in is Wants + After.
 grep -qxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-listen-v6.sh prestart' configs/cfm-edge-listen-v6.service || fail "unit ExecStart"
 grep -qxF 'Type=oneshot' configs/cfm-edge-listen-v6.service || fail "unit Type"
+# The native-certificate guard runs first: a serve= the installed cfm-edge
+# cannot read would fail prestart's config test (which then drops the IPv6
+# listen files) as well as the edge's own (scripts/cfm-edge-certs-guard.sh).
+ug=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-certs-guard.sh prestart' configs/cfm-edge-listen-v6.service | cut -d: -f1)
+uv=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-listen-v6.sh prestart' configs/cfm-edge-listen-v6.service | cut -d: -f1)
+{ [ -n "$ug" ] && [ -n "$uv" ] && [ "$ug" -lt "$uv" ]; } || fail "unit: the certs guard ExecStart must come before the IPv6 prestart"
+[ -f scripts/cfm-edge-certs-guard.sh ] || fail "scripts/cfm-edge-certs-guard.sh missing (the unit runs it)"
 grep -q '^\[Install\]' configs/cfm-edge-listen-v6.service && fail "the unit must have no [Install] (only the edge pulls it in)"
 grep -qxF 'Wants=cfm-edge-listen-v6.service' configs/cfm-edge-listen-v6-dropin.conf || fail "drop-in Wants"
 grep -qxF 'After=cfm-edge-listen-v6.service' configs/cfm-edge-listen-v6-dropin.conf || fail "drop-in After"

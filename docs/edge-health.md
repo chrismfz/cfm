@@ -58,6 +58,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | H | `web-dnat-order` | nft ruleset + WebShield access log |
 | I | `edge-reload-stale` | the edge's processes, `/var/lib/cfm/lua`, the edge unit's journal |
 | J | `served-cert` | the daemon's certificate index, the edge's `/__ssl_debug`, TLS handshakes with the edge |
+| K | `certs-serve` | `/etc/cfm-edge/cfm-certs.conf`, the installed `cfm-edge` and the running master's binary (`/proc/<pid>/exe`) |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -435,6 +436,29 @@ does not look like a host name reads `(other)`, and `cfm edge check` drops
 control characters from what it prints. `next`
 points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 `sslcollector` (the edge's ingest lines).
+
+### K. A `serve=` a binary cannot read (`certs-serve`)
+
+`cfm edge certs serve on` adds `serve=on` to the `cfm_certs_shadow` line of
+`/etc/cfm-edge/cfm-certs.conf` (`docs/ssl-collector.md`, "Phase 3b"). Only a
+cfm-edge that exports `cfm_certs_serve_v1` (cfm-edge #75, 2026-12-18) knows
+the parameter; an older one refuses the whole config. With a `serve=` in the
+drop-in:
+- the installed binary without the symbol (a downgrade) means the next
+  config test, start or package deploy fails. Before a start and on the
+  package deploy, `scripts/cfm-edge-certs-guard.sh` removes `serve=`; this
+  check says it is pending;
+- the running master without it (the package installed a new binary, the edge
+  still runs the old one) means the next reload fails.
+
+Either one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
+cannot be read is `unknown`. Without a `serve=` (no store, or shadow) the
+check is `ok` and reads no binary.
+
+Evidence: `drop_in`, `store` (`off`, `shadow`, `serve=on|off`), and with a
+`serve=`: `installed_binary`, `installed_has_symbol` (or
+`installed_error`), `master_pid`, `master_exe`, `master_has_symbol` (or
+`master_exe_error` / `master_error`).
 
 ## Output
 
