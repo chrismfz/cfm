@@ -1192,6 +1192,72 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
 - Durable / historical stats (hourly buckets, per-tier split, bytes saved)
   and the `whats_wrong` "armed but ~0 hits" signal (§11.2).
 - Rendering the `cache.zones` totals on the lua-stats dashboard (§11.1).
+- **Tracking parameters out of the key** — [decided, not now] (operator
+  2026-12-18). The idea, after CloudLinux's MAx Cache, which keys a
+  WordPress page on an allowlist of normalised query parameters: every key
+  carries the whole `$request_uri`, and the micro tier stores pages with a
+  query (only `doing_wp_cron` and `_envelope` are refused,
+  `micro_args_blocked`). So `utm_*`, `fbclid`, `gclid` and the like could
+  make a campaign visitor a MISS on a page everyone else hits.
+
+  **Measured 2026-12-18:** every micro-armed vhost on earth, orion, rigel,
+  titan and virgo (`up=cfm_apache_micro` lines of the last rotated and the
+  live access log, 9.6–46.6 h per node, 435k micro requests):
+
+  | | share of MISS + EXPIRED (413k) |
+  |---|---|
+  | no query | 74 % |
+  | only tracking parameters | 0.4 % (1,718; 1,276 of them on titan) |
+  | tracking and other parameters | 0.6 % |
+  | other queries (shop facets: `filter_*`, `query_type_*`, `color`, `per_page`, …) | 25 % |
+
+  At most 330 of those requests (0.08 % of the micro requests) found the
+  same path without a query cached within the vhost's TTL, so dropping the
+  parameters would have turned at most that many into HITs. This is an
+  upper bound: the estimate ignores the key's scheme and destination
+  address. So it is not built.
+
+  What keeps the micro HIT ratio low (5.2 % overall; for browser user
+  agents 0.7–19 % per node, highest on virgo and orion) is not the key:
+  - **bots:** ~63 % of the MISSes carry a crawler or bot user agent (a
+    rough regex; 40–83 % per node), walking the long tail one URL at a
+    time, far apart compared with a 5–300 s TTL;
+  - **facets:** the permutations of shop filters, which no normalisation
+    joins.
+
+  **Reopen when** the cache is wanted to take load off the origin under a
+  bot wave on a vhost that has it armed (the cache is opt-in, off by
+  default). A wave that repeats URLs with campaign or random tracking
+  parameters would then collapse onto cached copies. The design notes for
+  that day:
+  - the parameters leave the upstream request too: a page that echoes them
+    would otherwise be stored with the first visitor's values and served to
+    everyone;
+  - the raw query is edited as bytes, never decoded and re-encoded, the
+    rule `strip_cdn_bust_arg` already follows (CLAUDE.md §6);
+  - only listed names go. MAx Cache's other half, keying only on allowed
+    parameters, needs the application's knowledge, which the edge does not
+    have;
+  - `?ver=` is never on the list (Tier A);
+  - `check_site_cache_config.sh` (§13) already refuses a writer of an
+    `$arg_*` variable, so the edit goes through the raw request line;
+  - the list gets a parity fixture like the other rails (§7).
+- **A longer TTL for crawlers** (idea, from the same measurement). Crawlers
+  already have their own keyspace (`gc<gen>|…`, §5.3), and a copy a few
+  minutes old does them no harm. A longer bucket for that class would serve
+  the bot share of the MISSes above from the cache. This is the cache's
+  part of `docs/ROADMAP.md` §9f "Load-aware protection: shed the bots, not
+  the people": under origin pressure, bots are served older copies before
+  any person is slowed down. Measure the crawler re-visit interval per URL
+  first. A crawler that never asks for a URL twice gains nothing from a
+  longer TTL.
+- **State-changing GETs in the micro location** (to check). The same logs
+  show micro MISSes for URLs with `_wpnonce` (~5.5k on orion), WooCommerce
+  `remove_item` (titan) and YITH `add_to_wishlist`. They were MISSes, and
+  the response rails (a session cookie, a Set-Cookie) probably keep them
+  out of the store; this was not checked. A HIT on such a URL would mean the
+  action never reached the origin. Check whether any can be stored, and if
+  so, refuse them in `micro_args_blocked`, as `doing_wp_cron` already is.
 
 Each edge-affecting PR runs `docs/challenge-waf-release-checklist.md`; each
 runtime PR adds a `CHANGELOG.md [Unreleased]` entry.

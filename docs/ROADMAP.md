@@ -35,6 +35,25 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   requests (Jetpack, WooCommerce filters, search boxes). The attacks fell
   into a few shapes, now rules 301 / 332 (`docs/waf.md` "SQLi gaps,
   2026-11-18"). A shape that passes gets its own measured rule.
+  **To review (operator, 2026-12-18):** the ~170 false positives were
+  counted, not read, so the "no" was decided on a number alone. Before
+  it stays decided:
+  - classify them: which apps, which parameters, SQLi or XSS, and whether
+    a few shapes (Jetpack's `token`, WooCommerce's `;` filters, search
+    boxes) make up most of them, so a per-parameter or per-app exclude, or
+    a score threshold, would remove them;
+  - count again what it caught that CFM still lets through after rules
+    301 / 309 / 319 / 332;
+  - weigh it as a TOKENIZER beside the substring rules (it sees evasions
+    they cannot, the "Known gaps" of `docs/waf.md`), not as a list of hits:
+    logonly first, and a family of its own held from autoblock;
+  - where it would run: in `ngx_cfm`, as a rule type of §9f "More
+    ideas" job 3 or of the body rules (C library or a Rust port, either
+    one fuzzed and under ASan), or in Go (`go-libinjection`) on the daemon
+    side, which sees only what the edge sends it;
+  - its maintenance: upstream's activity and CVE history, and who fixes
+    it when it breaks.
+  A clean classification reopens it; otherwise this line gets its reasons.
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
   `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
@@ -93,7 +112,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   TRACK / CONNECT. A blanket DAV flag breaks ownCloud / Nextcloud /
   Outlook.
 - **Ideas from naxsi** — [idea] (reviewed 2026-12-13; its score model,
-  learning mode and parser are not worth taking, libinjection stays decided
+  learning mode and parser are not worth taking; libinjection is its own entry
   above). Four small ones, each `logonly` first and measured on the fleet:
   1. Log WHICH field matched (arg / body field / header name) on every hit,
      then allow an exclude scoped to that field (`rule X on field Y on
@@ -283,6 +302,13 @@ operating it: `docs/site-cache-runbook.md`.
 - **Per-URL purge** and a per-host purge under an admin wildcard — [idea].
 - **`whats_wrong`: "armed but ~0 hits"** — [idea].
 - **Durable stats** (history, per-tier split, bytes saved) — [idea].
+- **Tracking parameters out of the cache key** — [decided, not now]
+  (measured 2026-12-18: 0.4 % of micro MISSes, ≤0.08 % would have become
+  HITs). Reopen when the cache should take load off the origin under a bot
+  wave on an armed vhost. Bots are ~63 % of the MISSes and shop facets 25 %;
+  a longer TTL for crawlers and a check of state-changing GETs
+  (`_wpnonce`, `remove_item`) in the micro location are the follow-ups
+  (`site-cache-design.md` §14).
 - **Bypass on `Vary: Cookie`**, static TTL buckets, a per-vhost fill
   budget — [idea].
 
@@ -686,6 +712,133 @@ A reading ships shadow first, by the rules below; the module tooling
   `/cpanelwebcall` keeps the path in its `proxy_pass`: the location skips the
   WAF, and the path makes nginx send cpsrvd the normalized URI it matched on;
   without it a raw `/json-api/../cpanelwebcall/x` would reach cpsrvd as is.
+
+More ideas (operator discussion, 2026-12-18), none started and not yet
+placed in the order below.
+
+**What moves and what stays (operator, 2026-12-18).** The direction is to
+leave as much of the edge Lua as can go (§1, "Moving edge Lua into
+cfm-edge"): security, stability, independence from the Lua stack. So a
+piece is no longer kept in Lua for being small, or because native would not
+be faster. The line is mechanism against policy:
+- **mechanism moves:** parsing, decoding, crypto, lookups in tables,
+  transport to the daemon, per-connection state. It changes rarely, can be
+  tested against an oracle, and gains from fuzz and ASan;
+- **policy stays Lua, or becomes data CFM writes:** WAF rules and modes,
+  tenant excludes, traffic rules, panel routing, challenge tiers, the Site
+  Cache rails. A rule change must ship with the CFM package in minutes (a
+  CVE), never wait for a cfm-edge build, fuzz, ASan and canary (the body
+  item's step 2 above). The WAF's ~15k lines (`cfm_waf.lua`,
+  `cfm_waf_detectors.lua`) leave Lua only as data (`cfm-body.rules` and
+  what follows it), never as a port.
+
+The mechanism, as jobs. Each is one `ngx_cfm` piece, shadow first, with the
+Lua it replaces kept as the fallback until every node runs a cfm-edge that
+carries it, then removed with its `edge-native/` record:
+
+1. **Certificates**: `sslcollector.lua` → `cfm_certs`. In progress (phase
+   3b serving on titan, virgo and rigel since 2026-12-18).
+2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. In progress
+   (shadow on all 8; the rules as data next).
+3. **Request reading and decoding**: `php_request_fields`
+   (`cfm_waf_detectors.lua`) and `cfm_waf_util.lua`'s decoders and strips
+   (`url_decode_once`, the SQL comment strips; §1's "Decoding /
+   normalization transforms" is the same work). A field the edge reads
+   differently from PHP is a bypass (CLAUDE.md §6), so one reader, fuzzed
+   and run against `scripts/tests/php_request_fields_oracle.py` (a real
+   PHP), handed to the Lua as facts. [reopen] The body item's step 2 lists
+   `php_request_fields` among what stays in Lua; it is a reader, not a
+   decision, and moves only with the operator's yes.
+4. **Fingerprints**: `cfm_ja4.lua`, `cfm_tlsfp.lua`, the header order in
+   `log-cfm.lua`, `qtp`: computed once per connection natively, then CFM's
+   own hashes beside JA4 in shadow ("Fingerprints in the edge"). The
+   pre-handshake reject above needs the hello-time key this gives.
+5. **Client tables in shared memory**: `cfm_geo.lua`, `cfm_edgeban.lua`,
+   `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
+   - Geo and ASN: today the country is a `resty.maxminddb` FFI call (the
+     `init` that never frees, both schemas to read: MaxMind's and
+     IPLocate's), cached per address for 90 s in `cfm_geocache`, and the
+     edge has no ASN at all (the daemon resolves it). The `maxminddb`
+     crate (read-only mmap) gives `$cfm_geo_cc` and `$cfm_asn` in the
+     access phase and drops libmaxminddb from the system dependencies.
+     Both schemas read and tested on the real files (§6); a database
+     refresh opens a new mapping per generation and never unmaps one under
+     a worker (§6, "mmap'd readers").
+   - The proxied-client filter (fleet feeds, `block_v4`, the allows) lives
+     in the daemon because a Lua shdict cannot hold it
+     (`docs/proxied-ipfilter.md`: 64 MB is ~83k entries, the feed ~268k).
+     A blob of sorted arrays, written by CFM and loaded as `cfm_certs`
+     loads, has no such limit. The edge ban store already flips atomically
+     in a shdict (two slots, a change journal), so it moves last, if at
+     all. The order stays Step 0e's: edge ban first, allows first within
+     the filter.
+   - The operator's country / ASN / ip client policies (today
+     `/nginx/ippolicy` per client, cached) in the same table. **For the
+     challenge arming:** an armed Deny, Challenge or Challenge + click is
+     matched in the edge without a daemon lookup per new address, which
+     counts most in the flood it is armed for (a rotating pool, every
+     address new and a cache miss); a Deny can be answered in the access
+     phase. The decision stays CFM's: the edge matches the table CFM
+     wrote, and a missing table or database reads "not reported", never
+     "no policy". P10's rule stands: an ASN's reputation never arms alone
+     (`challenge-arming.md` §6.6). The challenge itself (page, PoW,
+     verify) stays with the daemon.
+6. **Connection state**: the per-request readings (`cr`, `rs`, `trt`,
+   `sf`, `ck`, `ho`), "Per-connection behaviour", "Slow clients", "HTTP/2
+   abuse", plus a body's read rate and `tcp_info` (rtt, retransmits) as
+   access-phase variables: one per-connection state, many variables.
+7. **Clearance**: `cfm_clearance.lua`'s cookie (HMAC, expiry, scope, IP
+   binding) verified natively, the Lua deciding at Step 2b as now; the same
+   vectors on both sides. Today it reaches HMAC through `resty.sha256`'s
+   FFI, alive only because nginx links with `-Wl,-E` (cfm-edge CLAUDE.md).
+8. **Counters and accounting**: `cfm_shdict.lua`, `cfm_stats.lua`,
+   `cfm_pcw.lua`'s counter, "Edge-side sketches" and "Per-vhost /
+   per-tenant accounting" above: one shared zone of fixed-size slots, with
+   no crc32 collision and nothing emptied when a size changes on a reload.
+9. **Transport to the daemon**: `cfm_decision.lua` (the bridge RPC) and
+   `log-cfm.lua`'s ingest record (16 TSV columns to `/run/cfm/ingest.sock`,
+   batched, with backoff; the edge reads no log file).
+   **[benchmark first]**, the one job where cost decides the form:
+   - the edge's time in `log-cfm.lua` per request, sampled (1 in 64, as
+     the 3a comparison sampled), and its GC;
+   - the daemon's CPU in the ingest parse (pprof of `ingest_socket.go`);
+   - a native writer only where those show a cost. It can come before its
+     inputs move: the Lua sets them as variables and the module writes the
+     record (`cfm_body` already installs a native log handler). A new wire
+     format (binary, length-prefixed; not JSON, which Go parses slower
+     than TSV) changes the contract between the repos: the daemon reads
+     both during the switch.
+10. **Uploads to ClamAV**: `cfm_clamav.lua` copies a multipart body to a
+    temp file for the bridge; streamed instead (clamd INSTREAM) from the
+    bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
+    or absent clamd (`docs/clamav.md`) decide it.
+11. **libinjection, measured properly**: [to review], §1's entry. If it
+    comes back, it is a rule type in job 3's reader or the body rules, not
+    a job of its own.
+
+The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
+`cfm_purge`, `cfm_filecache`, `cfm_hostmatch`, `cfm_ipkey`) goes with the
+last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
+`cfm_waf_excl`, `cfm_rules`, `cfm_panel*`, `cfm_lockdown`,
+`cfm_ua_emergency`, and `cfm_cache` (its C form is "Site Cache in the edge"
+above).
+
+Notes on entries above: the response side (`cfm_body`'s scanner on the
+origin's answer) is "Outbound response inspection"; it, "Traps in tenant
+pages" and part of "Site Cache in the edge" share one question first, the
+br / gzip responses and Site Cache copies (decode, or sample identity
+only), which is decided once for all three.
+
+What every job needs and none has yet:
+- **one downgrade guard** for every drop-in that needs a module: cfm-edge
+  #78 is the certificate store's; `cfm_body` default-on needs the same. One
+  rule, "this drop-in needs cfm-edge ≥ X", instead of one guard per job;
+- **one status for the native jobs** (generation, loads, errors), read by
+  `edge_health`, instead of a summary line format per job;
+- **the panel listeners** (`cfm_panel.lua`, 2083 / 2087 / 2096) named in
+  each job, covered or not (a client deny already applies there);
+- **the Lua each job replaces**, named, and its `edge-native/` record when
+  it goes.
 
 Kept a decided no: **the GREASE flag is not a signal** (`challenge.md`
 2026-07-28: a `grease=false` client was Greek residential users behind an
