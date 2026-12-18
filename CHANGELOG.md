@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.18
+
 ### Changed
 - **The sslcollector payload carries only the files the scan saw.** The
   version hashes the scan's fingerprints and mtimes, while each `/dumpall`
@@ -47,8 +51,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   is removed while the daemon runs (the unit's `UMask=0077` made it `0700`
   anyway), and its comment no longer says the edge's user can write it
   (`0750 root:cfm` at every start since #2123).
-
-## 2026.12.18
 
 ### Added
 - The edge Lua compares its certificate choice with cfm-edge's native
