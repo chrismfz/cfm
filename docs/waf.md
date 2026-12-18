@@ -3029,7 +3029,8 @@ edge access logs on all 8 nodes (~96 M requests with a query): of its 2 057
 hits, ~1 590 CFM already blocked or challenged; of the 463 that reached the
 origin, ~200 were attacks and ~170 legitimate traffic it would have broken
 (Jetpack's `token`, WooCommerce `;` filters, customers' search boxes). So
-libinjection was not adopted (`docs/ROADMAP.md` §1); the attacks it caught
+libinjection was not adopted then (`docs/ROADMAP.md` §1; re-measured per value
+2026-12-19, "libinjection, re-measured" below); the attacks it caught
 fell into a few shapes, each measured on its own over the same logs (8 nodes,
 8 days): every match was an attack, none a legitimate request.
 
@@ -3123,6 +3124,67 @@ or …` followed by more words (it reads like that prose); `'nvOpzp; AND 1=1 OR
 `scripts/tests/cfm_waf_sqlcomment_query_strip_test.lua` (the body strip
 stays pinned by `cfm_waf_sqlcomment_strip_test.lua`).
 
+### libinjection, re-measured 2026-12-19
+
+**Why.** The 2026-11-18 run ("SQLi gaps" above) counted ~170 legitimate
+requests libinjection would have broken, but never read them, and its
+scripts and results were lost with the session that ran it. The "no" in
+`docs/ROADMAP.md` §1 rested on that number alone.
+
+**How.** libinjection v4.0.3 (commit `40946c5c`, built on each node from
+GitHub, not vendored) ran over every edge access log the 8 nodes still
+held: 16–19 Dec, about 2.5 days, 49.3 M requests with a query and 74.8 M
+parameters. Each request was checked in two ways:
+- **per value** (`v:`): each parameter decoded as PHP reads it (`+` is a
+  space, `%XX` decoded), which is what a rule would see;
+- **whole query** (`q:`): the decoded query string as one input. This was
+  probably the 2026-11-18 method.
+
+A hit is `O` when the request reached the origin (an upstream status is
+logged) and `E` when the edge answered it (a WAF block, a challenge, a
+ban). Only counts, parameter names, libinjection fingerprints and value
+shapes left the nodes. The scripts are in
+`scripts/waf_corpus/libinjection_scan/` (`run.sh` says how to run them).
+
+**Whole query: almost all of the "false positives".** `q:xss` fired on
+20,000+ ordinary requests that reached the origin (orion 4,766, earth 8,930,
+mars 6,708, …). Its XSS detector reads `name=value` as an HTML attribute, so
+a parameter named `filter`, `sort`, `order` or `limit` (an OpenCart listing,
+a forum, a search page) is a "dangerous attribute". This is an artefact of
+feeding it a query string. It says nothing about the values.
+
+**Per value, reached the origin: 595 hits**, classified by hand from their
+shapes and fingerprints:
+
+| | hits | what |
+|---|---|---|
+| CFM's own endpoints (`/__cfm_verify`, `/__cfm_challenge`) | 213 | the PoW answer `p` / `s` (`123--abc`, fingerprint `1c`) and probes of `next` / `c` / `m`; the daemon answers these, nothing to protect |
+| fingerprint `1c` (a number, then `--`) | 30 | all legitimate: `utm_content` with `--` (17), a slug `newsid` (4), an admin `filter_model` `1.2-3---4` (7), a search `123--` (2) |
+| fingerprint `n)on)` | 60 | a `token` of Jetpack's form (57 on one site's `/xmlrpc.php`, 3 on another site's `/`) |
+| a cPanel `/cpsess…/` path | 1 | phpMyAdmin's `sql_query` |
+| other legitimate | 27 | WooCommerce `_category=a-b;c-d;e-f` (13, fingerprint `n;En;`), search boxes (4), malformed URLs with HTML in a parameter, flagged as XSS (10) |
+| **attacks CFM let through** | **264** | mostly a **bareword before `UNION ALL SELECT`** (`?lang=xyz union all select …`, fingerprints `nUEsc` / `nUEvc` / `nUEf(`: no quote, paren or number before `union`, close to the deliberate miss listed under rule 319's "Not covered", which avoids noun-phrase false hits) and Joomla-style boolean probes in `option` / `view` / `itemid` / `id` (`son),`, `n&1o(` …), in any parameter: `filter_size`, `srsltid`, `add-to-cart`, `room_type` |
+
+For scale: per value, the edge already answered 12,774 libinjection hits
+itself (`E`). So the 264 are about 2 % more attacks, in 2.5 days, on 8
+nodes. Per value, XSS added almost nothing: 13 hits that reached the origin,
+3 of them an attack.
+
+**With four excludes** (skip `/__cfm_*` and `/cpsess…/` paths; ignore the
+fingerprints `1c` and `n)on)`), per-value SQLi leaves **264 attacks against
+27 legitimate requests** (WooCommerce's `;` filter, search boxes, junk
+URLs) in 2.5 days fleet-wide. No `E` hit carried an excluded fingerprint,
+so the excludes lost no attack the edge already saw.
+
+**Limits.**
+- 2.5 days, not the 8 of November.
+- `O` / `E` is read from the access log. A request the WAF logged as
+  logonly and let through counts as `O`.
+- The bot / browser split is a UA regex.
+- The classification is by hand, from shapes, not from the values.
+
+What it changes: `docs/ROADMAP.md` §1.
+
 ### FP review — rule 101 (`WAF_TRAVERSAL`), 2026-09-05
 
 Six servers, 7 days: **11 507 hits**, ~2 300 IPs, **0 from Greece**, >95 %
@@ -3167,9 +3229,11 @@ only on a clean window.
 ## Known gaps
 
 - **Tokenizer-level SQLi / XSS evasions** (HTML5 mutation XSS, SQLi with no
-  fixed token) slip past the substring detectors. libinjection was measured
-  on the fleet and not adopted ("SQLi gaps, 2026-11-18"); a shape that
-  passes gets its own measured rule.
+  fixed token) slip past the substring detectors. libinjection, checked per
+  value, catches some of them: 264 attacks the edge let through in 2.5 days
+  against 27 legitimate requests ("libinjection, re-measured 2026-12-19";
+  `docs/ROADMAP.md` §1, reopened as a logonly candidate). Until then a shape
+  that passes gets its own measured rule.
 - **A rule after a short-circuiting `block`** is never evaluated on that
   request, so it never appears in `also_rule_ids` (cost design; see the
   autoblock decision record).
