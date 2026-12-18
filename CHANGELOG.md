@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **Phase 3b (native certificates): a name over the 4096-pair cache is
+  remembered**, so with `serve=on` it costs one lookup without PEMs per
+  handshake instead of copying the key and taking two digests every time.
+- **An error in the 3b shadow no longer hides it**: the summary keeps its
+  `| 3b` part with `shadow=error:1`, and the objects the shadow built are
+  released instead of being held for the worker's life. The 3a comparison
+  goes on as before. Found by the review of the 3b fixes; no node has
+  `serve=on`, and no shadow error was seen on the canaries.
 
 ## 2026.12.18
 
