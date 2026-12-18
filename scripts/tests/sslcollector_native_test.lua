@@ -1,0 +1,330 @@
+-- Tests for sslcollector.lua's phase-3a comparison with cfm-edge's native
+-- certificate store (cfm_certs_lookup_v1, cfm-edge ROADMAP §4).
+--
+-- The native lookup is a C function exported by cfm-edge; plain LuaJIT has no
+-- such symbol, so the module must load and serve without it, and the tests
+-- inject a Lua stand-in with the same contract (writes into the buffer, fills
+-- the answer struct, returns the result code). Pinned here:
+--   * without the symbol: nothing asked, set_cert serves as before;
+--   * one handshake in NATIVE_SAMPLE is compared, after set_cert served;
+--   * the same pair (name and cert_pem digest) agrees; another name, another
+--     PEM, or a miss on one side disagrees, on a rate-limited WARN line with
+--     a sanitised SNI;
+--   * a different version, a merged native blob, or a worker whose last
+--     ingest was not clean is skipped, never a disagreement;
+--   * busy / empty / short are counted, a short buffer grows once;
+--   * -1 (no drop-in) and an error stop this worker asking, never the serve;
+--   * the RAW SNI is passed (the native side normalises it once);
+--   * ingest takes the digest once per distinct cert_pem.
+-- What this does not cover: the real FFI call (the cdef, a Lua string as
+-- const char*, the C side's normalisation). The stand-in normalises as the Lua
+-- does; the C side's parity is cfm-edge's (cfm_certs index.rs tests,
+-- Test::Nginx 24-27), and the real call is exercised by cfm-edge's cfm-conf
+-- with this module and on the canaries.
+
+-- ── Mocks ────────────────────────────────────────────────────────────────────
+local sslmock
+sslmock = {
+  _sni = "",
+  server_name = function() return sslmock._sni end,
+  parse_pem_cert = function(p) return { pem = p } end,
+  parse_pem_priv_key = function(p) return { pem = p } end,
+  clear_certs = function() return true end,
+  set_cert = function(c) sslmock._served = c and c.pem; return true end,
+  set_priv_key = function() return true end,
+}
+package.loaded["ngx.ssl"] = sslmock
+package.loaded["resty.http"] = { new = function() return {} end }
+package.loaded["cjson.safe"] = { encode = function() return "{}" end, decode = function() return nil end }
+
+local dict_data = {}
+local dict = {
+  get = function(_, k) return dict_data[k] end,
+  set = function(_, k, v) dict_data[k] = v; return true end,
+  add = function(_, k, v)
+    if dict_data[k] ~= nil then return false, "exists" end
+    dict_data[k] = v; return true
+  end,
+  delete = function(_, k) dict_data[k] = nil end,
+}
+
+local lines = { [1] = {}, [2] = {}, [3] = {} }
+local md5_calls = 0
+local _now = 1000
+_G.ngx = {
+  shared = { sslcache = dict },
+  log = function(lvl, ...)
+    if lines[lvl] then lines[lvl][#lines[lvl] + 1] = table.concat({ ... }) end
+  end,
+  now = function() return _now end,
+  time = function() return _now end,
+  -- a stand-in digest: equal for equal input, and countable
+  md5 = function(s) md5_calls = md5_calls + 1; return string.format("%08x%024d", #s, #s) .. s:sub(-4) end,
+  WARN = 1, ERR = 2, INFO = 3, DEBUG = 4, NOTICE = 5,
+  timer = { at = function() return true end, every = function() return true end },
+  worker = { id = function() return 0 end, count = function() return 1 end, pid = function() return 1 end, exiting = function() return false end },
+  config = { subsystem = "http" },
+  re = { match = function() return nil end },
+}
+
+local _real_loadfile = loadfile
+_G.loadfile = function(path)
+  if path == "/var/lib/cfm/lua/cfm_token.lua" then
+    return function() return string.rep("a", 48) end
+  end
+  return _real_loadfile(path)
+end
+package.path = "configs/lua/?.lua;" .. package.path
+local M = require("sslcollector")
+_G.loadfile = _real_loadfile
+
+local fails = 0
+local function check(cond, msg)
+  if cond then return end
+  fails = fails + 1
+  io.stderr:write("FAIL: " .. msg .. "\n")
+end
+
+local function find_upvalue(fn, want, seen)
+  seen = seen or {}
+  if seen[fn] then return nil end
+  seen[fn] = true
+  local i = 1
+  while true do
+    local name, val = debug.getupvalue(fn, i)
+    if not name then return nil end
+    if name == want then return val end
+    if type(val) == "function" then
+      local r = find_upvalue(val, want, seen)
+      if r then return r end
+    end
+    i = i + 1
+  end
+end
+
+local ffi = require("ffi")
+local nat = find_upvalue(M.set_cert, "_native")
+local ingest = find_upvalue(M.start_background, "ingest_dumpall")
+local SAMPLE = find_upvalue(M.set_cert, "NATIVE_SAMPLE")
+check(nat ~= nil and ingest ~= nil and SAMPLE ~= nil, "found _native, ingest_dumpall, NATIVE_SAMPLE")
+if not (nat and ingest and SAMPLE) then os.exit(1) end
+
+-- ── 1. plain LuaJIT: no symbol, nothing asked, the serve unchanged ───────────
+check(nat.fn == nil, "no cfm_certs_lookup_v1 in plain LuaJIT: fn is nil")
+check(nat.off:find("no cfm_certs_lookup_v1", 1, true) ~= nil, "off says why: " .. tostring(nat.off))
+
+local function payload(ver, complete, exact, wild)
+  local e, w = {}, {}
+  for _, x in ipairs(exact) do e[#e + 1] = { host = x[1], cert_pem = x[2], key_pem = "K" } end
+  for _, x in ipairs(wild or {}) do w[#w + 1] = { suffix = x[1], cert_pem = x[2], key_pem = "K" } end
+  return { version = ver, complete = complete, exact = e, wild = w }
+end
+
+ingest(payload("v1", true, { { "a.example", "PEM-A" } }), "test")
+check(md5_calls == 0, "no native: no digest taken at ingest (got " .. md5_calls .. ")")
+sslmock._sni = "a.example"
+for _ = 1, SAMPLE do M.set_cert() end
+check(sslmock._served == "PEM-A", "no native: served as before")
+
+-- ── a stand-in for cfm_certs_lookup_v1 ───────────────────────────────────────
+-- native: name -> { kind, name, cert }; rc_override forces a result code
+local native = {}
+local nat_ver, nat_flags, rc_override = "v1", 0, nil
+local asked = {}
+local function stand_in(sni, sni_len, buf, cap, opts, out)
+  asked[#asked + 1] = { sni = ffi.string(sni, sni_len), opts = opts, cap = tonumber(cap) }
+  out.generation, out.version_len, out.name_len, out.cert_len, out.key_len, out.kind, out.flags = 0, 0, 0, 0, 0, 0, 0
+  if rc_override then
+    local rc = rc_override
+    if rc ~= -4 then return rc end
+  end
+  out.generation = 7
+  out.flags = nat_flags
+  local s = sni
+  s = ffi.string(s, sni_len):lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("%.$", "")
+  local hit = native[s]
+  if not hit then
+    local tmp = s
+    while true do
+      local dot = tmp:find("%.")
+      if not dot then break end
+      tmp = tmp:sub(dot + 1)
+      if tmp:find("%.") and native["*." .. tmp] then hit = native["*." .. tmp]; break end
+    end
+  end
+  local parts = { nat_ver, hit and hit.name or "", hit and hit.cert or "" }
+  local need = #parts[1] + #parts[2] + #parts[3]
+  out.version_len, out.name_len, out.cert_len = #parts[1], #parts[2], #parts[3]
+  out.kind = hit and hit.kind or 0
+  if need > tonumber(cap) or rc_override == -4 then
+    rc_override = nil
+    return -4
+  end
+  local at = 0
+  for _, p in ipairs(parts) do
+    ffi.copy(buf + at, p, #p)
+    at = at + #p
+  end
+  return hit and 1 or 0
+end
+
+local function enable()
+  nat.fn = stand_in
+  nat.off = ""
+  nat.ffi = ffi
+  pcall(ffi.cdef, [[
+    typedef struct { uint64_t generation; uint32_t version_len, name_len,
+                     cert_len, key_len, kind, flags; } cfm_certs_answer_v1_t;
+  ]])
+  nat.out = ffi.new("cfm_certs_answer_v1_t")
+  nat.cap = 64
+  nat.buf = ffi.new("unsigned char[?]", 64)
+  for k in pairs(nat.st) do nat.st[k] = 0 end
+  nat.n, nat.log_at, nat.log_suppressed, nat.sum_at = 0, 0, 0, 0
+end
+
+-- serve `sni` exactly one sample's worth of times (the last one is compared)
+local function sample(sni)
+  sslmock._sni = sni
+  local before = #asked
+  for _ = 1, SAMPLE do M.set_cert() end
+  return #asked - before
+end
+
+-- ── 2. ingest takes the digest once per distinct cert_pem ────────────────────
+enable()
+md5_calls = 0
+ingest(payload("v1", true,
+  { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" } },
+  { { "c.example", "PEM-C" } }), "test")
+check(md5_calls == 3, "three distinct PEMs, three digests (got " .. md5_calls .. ")")
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+native["www.a.example"] = { kind = 1, name = "www.a.example", cert = "PEM-A" }
+native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
+native["*.c.example"] = { kind = 2, name = "c.example", cert = "PEM-C" }
+
+-- ── 3. the sample: one in NATIVE_SAMPLE, raw SNI, opts 0, after the serve ────
+check(sample("a.example") == 1, "one lookup per NATIVE_SAMPLE handshakes")
+check(sslmock._served == "PEM-A", "served by the Lua store")
+check(nat.st.agree == 1 and nat.st.disagree == 0, "same name and PEM: agree")
+check(asked[#asked].opts == 0, "no key asked (opts 0)")
+sample(" WWW.A.example. ")
+check(asked[#asked].sni == " WWW.A.example. ", "the RAW SNI is passed: " .. asked[#asked].sni)
+check(nat.st.agree == 2, "normalised on the native side: agree")
+sample("x.c.example")
+check(nat.st.agree == 3, "wildcard on both sides: agree")
+sample("nope.example")
+check(nat.st.agree == 4, "a miss on both sides: agree")
+
+-- ── 4. disagreements, rate-limited, sanitised ────────────────────────────────
+lines[1] = {}
+native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-OTHER" }
+sample("b.example")
+check(nat.st.disagree == 1, "another PEM for the same name: disagree")
+local warn = lines[1][#lines[1]] or ""
+check(warn:find("native disagrees sni=b.example", 1, true) ~= nil, "a disagreement line: " .. warn)
+native["b.example"] = nil
+sample("b.example")
+check(nat.st.disagree == 2, "a miss on the native side only: disagree")
+check(#lines[1] == 1, "the second disagreement within a minute is not written (got " .. #lines[1] .. ")")
+_now = _now + 61
+-- a hostile SNI (a newline to forge a log line) that the native side
+-- answers and the Lua does not: the disagreement line must stay one line
+native["evil\nforged line"] = { kind = 1, name = "evil\nforged line", cert = "PEM-X" }
+sample("evil\nforged line")
+check(nat.st.disagree == 3, "a hit on the native side only: disagree")
+local last = lines[1][#lines[1]] or ""
+check(last:find("(2 since last line)", 1, true) ~= nil, "the line carries what it held back: " .. last)
+check(not last:find("\n", 1, true), "no newline on a disagreement line: " .. last)
+check(last:find("lua=miss/-", 1, true) ~= nil and last:find("native=e:evil?forged?line/", 1, true) ~= nil,
+  "the entry's prefix kept, its name sanitised: " .. last)
+check(last:find(" gen=7 ", 1, true) ~= nil, "the generation as an integer: " .. last)
+native["evil\nforged line"] = nil
+-- a junk SNI neither store has: a miss on both sides agrees
+local agree_junk = nat.st.agree
+sample("x\njunk.example")
+check(nat.st.agree == agree_junk + 1, "a miss on both sides for a junk SNI agrees")
+native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
+
+-- ── 5. skipped, never a disagreement ─────────────────────────────────────────
+native["x.example"] = { kind = 1, name = "x.example", cert = "PEM-X" }
+local dis = nat.st.disagree
+nat_ver = "v0"
+sample("x.example")
+check(nat.st.disagree == dis and nat.st.skipped == 1, "another version: skipped")
+nat_ver = "v1"
+nat_flags = 1
+sample("x.example")
+check(nat.st.disagree == dis and nat.st.skipped == 2, "a merged native blob: skipped")
+nat_flags = 2
+sample("x.example")
+check(nat.st.disagree == dis and nat.st.skipped == 3, "any other native flag (a later cfm-edge's): skipped")
+nat_flags = 0
+ingest(payload("v1", false, { { "a.example", "PEM-A" } }), "test") -- incomplete: a merge
+sample("x.example")
+check(nat.st.disagree == dis and nat.st.skipped == 4, "a worker whose last ingest merged: skipped")
+ingest(payload("v1", true,
+  { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" } },
+  { { "c.example", "PEM-C" } }), "test")
+native["x.example"] = nil
+sample("a.example")
+check(nat.st.agree >= 5, "a clean ingest compares again")
+
+-- ── 6. not asked: busy / empty / short (grown once), bad ─────────────────────
+rc_override = -2; sample("a.example"); rc_override = nil
+check(nat.st.busy == 1, "busy counted")
+rc_override = -3; sample("a.example"); rc_override = nil
+check(nat.st.empty == 1, "empty counted")
+rc_override = -5; sample("a.example"); rc_override = nil
+check(nat.st.bad == 1, "a damaged blob counted as bad")
+native["long.example"] = { kind = 1, name = "long.example", cert = string.rep("P", 200) }
+ingest(payload("v1", true,
+  { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" },
+    { "long.example", string.rep("P", 200) } }, { { "c.example", "PEM-C" } }), "test")
+local before_cap = nat.cap
+local agree_before = nat.st.agree
+sample("long.example")
+check(nat.cap > before_cap, "a short buffer grew (" .. before_cap .. " -> " .. nat.cap .. ")")
+check(nat.st.short == 0, "and the retry answered")
+check(nat.st.agree == agree_before + 1, "and the long PEM compared equal")
+
+-- ── 7. -1 and an error stop asking, never the serve ──────────────────────────
+rc_override = -1
+sample("a.example")
+rc_override = nil
+check(nat.fn == nil and nat.off:find("not configured", 1, true) ~= nil, "-1: this worker stops asking")
+local n_asked = #asked
+sample("a.example")
+check(#asked == n_asked, "and asks nothing more")
+check(sslmock._served == "PEM-A", "still served by the Lua store")
+
+enable()
+ingest(payload("v1", true, { { "a.example", "PEM-A" } }), "test")
+nat.fn = function() error("boom") end
+lines[2] = {}
+sslmock._served = nil
+sample("a.example")
+check(sslmock._served == "PEM-A", "an error in the comparison: the serve stands")
+check(nat.fn == nil, "an error: this worker stops asking")
+check((lines[2][1] or ""):find("native compare off after an error", 1, true) ~= nil, "said at error: " .. tostring(lines[2][1]))
+
+-- ── 8. the summary line, every NATIVE_SUMMARY_SECS ───────────────────────────
+enable()
+-- at least as many names as the last payload taken (4): no shrink hold
+ingest(payload("v1", true,
+  { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" },
+    { "long.example", string.rep("P", 200) } }, { { "c.example", "PEM-C" } }), "test")
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+lines[1] = {}
+sample("a.example")
+_now = _now + 601
+sample("a.example")
+local sum
+for _, l in ipairs(lines[1]) do if l:find("native compare: compared=", 1, true) then sum = l end end
+check(sum ~= nil and sum:find("agree=2", 1, true) ~= nil, "a summary line after 10 min: " .. tostring(sum))
+
+if fails > 0 then
+  io.stderr:write(fails .. " failure(s)\n")
+  os.exit(1)
+end
+print("sslcollector_native_test: ok")

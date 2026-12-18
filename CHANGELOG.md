@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- The edge Lua compares its certificate choice with cfm-edge's native
+  certificate store (phase 3a, cfm-edge ROADMAP §4). Where cfm-edge exports
+  `cfm_certs_lookup_v1` (cfm-edge #67) and the node carries the store's
+  drop-in, `sslcollector.lua` asks the native store on one handshake in 64,
+  after it has set its own certificate, and compares the entry and a digest
+  of the `cert_pem` both sides hold. It still serves only from its own
+  store: the comparison runs under `pcall`, only reads, and stops on any
+  error. A summary line every 10 min per worker (`native compare:
+  compared= agree= disagree= …`) and at most one `native disagrees` line a
+  minute, with a sanitised SNI. Nothing changes on a node without the
+  drop-in or with an older cfm-edge. `docs/ssl-collector.md` "Phase 3a".
 
 ## 2026.12.17
 

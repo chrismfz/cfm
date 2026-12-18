@@ -363,6 +363,65 @@ Off: `rm /etc/cfm-edge/cfm-certs.conf && cfm-edge -t && systemctl reload cfm-edg
 A cfm-edge older than 2026-12-17 refuses the directive: remove the file
 before installing one.
 
+### Phase 3a: the Lua compares, per name, in live traffic
+
+With a cfm-edge that exports `cfm_certs_lookup_v1` (the 3a build, cfm-edge
+#67) and the drop-in above, `sslcollector.lua` asks the native store on one
+handshake in 64 (per worker), **after** it has chosen and set its own
+certificate, and compares the two answers. It still serves only from its own
+store; the comparison runs under `pcall` and only reads.
+
+- **Same pair** means the same entry (`e:<host>` or `w:<suffix>`) and the
+  same digest of the `cert_pem` string (leaf and chain, the bytes of the
+  dump). The Lua takes the digest at ingest (`ngx.md5`, once per distinct
+  PEM) and of the certificate the native lookup copies. Not the dump's
+  `fingerprint`: that is the leaf's sha256 from the daemon's scan, read at
+  another time than the PEM, and blind to a chain-only change.
+- **Compared only when both should agree:** the native answer is a hit or a
+  miss, its version is this worker's own (`_worker_version`), this worker's
+  last ingest was a clean replace, and the native blob did not come from a
+  merge (any bit of the native answer's `flags` skips: a later cfm-edge may
+  add more reasons not to compare). Otherwise the handshake counts as
+  `skipped`; a busy store lock, an empty store, a short buffer (the buffer
+  starts at 16 KB and doubles, up to 64 KB, with one retry per call) or a
+  damaged blob count as `busy` / `empty` / `short` / `bad`, never as a
+  disagreement. One pair this worker could not parse makes its ingest not
+  clean, so the whole worker skips until a clean one (conservative: a node
+  with a permanently broken pair shows `compared=0`).
+- **The key is not compared** (only the certificate): taking it into Lua
+  would leave a private key in a string nothing can wipe. 3b, which serves
+  the native key, compares it first.
+- **Cost:** a digest per distinct PEM at each ingest while the worker may
+  compare (earth: ~1050 distinct PEMs, some 15 ms per ingest; also on a 3a
+  cfm-edge without the drop-in, until its first sampled handshake turns the
+  comparison off), and on a sampled handshake a lookup (tens of µs under the
+  store's lock) and one digest.
+- **Without the drop-in** the lookup answers "not configured" and the worker
+  stops asking (one info line); **an older cfm-edge** has no symbol and
+  nothing is asked. An error in the comparison stops that worker asking and
+  is logged at error; the handshake is served as before.
+
+Read (warn):
+
+- `[sslcollector] native compare: compared=… agree=… disagree=… skipped=… busy=… empty=… short=… bad=… sample=1/64 ver=…`
+  every 10 min per worker that compared: `disagree=0` is the expected
+  reading; `busy` should stay a small share (a publish, or another worker's
+  lookup, holds the lock for moments);
+- `[sslcollector] native disagrees sni=… lua=<entry>/<digest> native=<entry>/<digest> ver=… gen=… (N since last line)`:
+  at most one line a minute per worker, the SNI sanitised (a miss is
+  reachable with any SNI). Each one is a name the two stores answer
+  differently while they claim the same version: compare `cfm ssl dump
+  <name>` with the native `loaded` line of that version. One benign cause
+  is known: the version hashes the scan's metadata, not the PEM bytes, and
+  each payload build reads the files again, so a certificate or chain
+  rewritten between the `/dumpall` build this worker took and the snapshot
+  the native store read gives the same version two different PEMs (around a
+  renewal; it ends when the version moves, seconds later). A content digest
+  in the payload would close it (cfm-edge ROADMAP §4).
+
+Off: remove the drop-in (above); the Lua alone then serves and compares
+nothing.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |

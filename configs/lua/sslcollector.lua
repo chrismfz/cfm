@@ -271,6 +271,74 @@ local _last_stats_ok_at = 0
 local M = {}
 
 -- ---------------------------------------------------------------------------
+-- Phase 3a: compare with cfm-edge's native store (cfm-edge ROADMAP §4)
+-- ---------------------------------------------------------------------------
+-- cfm-edge (>= the 3a build) exports cfm_certs_lookup_v1: its own shared-memory
+-- copy of the daemon's certificates, answered for one SNI. On one handshake in
+-- NATIVE_SAMPLE this worker asks it AFTER choosing its own certificate and logs
+-- when the two disagree. It never changes what is served: the comparison runs
+-- under pcall, after set_cert, and only reads. It runs only where the binary
+-- has the symbol (an older cfm-edge: never) and the node carries the store's
+-- drop-in (/etc/cfm-edge/cfm-certs.con[f]; without it the call answers -1 and
+-- this worker stops asking). Turning it off on a node is removing the drop-in.
+--
+-- "The same pair" is a digest of the cert_pem string itself, on both sides:
+-- this module takes it per name at ingest (ngx.md5, once per distinct PEM)
+-- and of the certificate bytes the native lookup copies. Not the dump's
+-- `fingerprint`: that is the leaf's sha256 from the daemon's scan, while
+-- cert_pem (leaf and chain) is read again when the dump is written, so a
+-- renewal between the two, or a chain-only change, would read wrong.
+--
+-- A disagreement counts only when both stores should hold the same: the
+-- native answer is a hit or a miss, its version is this worker's
+-- _worker_version, this worker's last ingest was clean (_worker_clean: a
+-- complete payload replaced whole), and the native blob did not come from a
+-- merge. Everything else is counted as skipped or not asked.
+local NATIVE_SAMPLE        = 64      -- one handshake in this many is compared
+local NATIVE_LOG_INTERVAL  = 60      -- disagreement lines: at most one a minute
+local NATIVE_SUMMARY_SECS  = 600     -- one summary line per worker this often
+local NATIVE_BUF_START     = 16384   -- version + name + a certificate with its chain
+local NATIVE_BUF_MAX       = 65536
+
+local _native = {
+  fn = nil,            -- ffi.C.cfm_certs_lookup_v1, or nil: not asked
+  off = "",            -- why not asked ("" while it is)
+  buf = nil, cap = 0, out = nil,
+  n = 0,               -- handshakes seen, for the sample
+  log_at = 0, log_suppressed = 0,
+  sum_at = 0,
+  st = { compared = 0, agree = 0, disagree = 0, skipped = 0,
+         busy = 0, empty = 0, short = 0, bad = 0 },
+}
+
+do
+  local ok_ffi, ffi = pcall(require, "ffi")
+  if ok_ffi then
+    -- pcall: a second cdef of the same type in this VM throws
+    pcall(ffi.cdef, [[
+      typedef struct { uint64_t generation; uint32_t version_len, name_len,
+                       cert_len, key_len, kind, flags; } cfm_certs_answer_v1_t;
+      int cfm_certs_lookup_v1(const char *sni, size_t sni_len, unsigned char *buf,
+                              size_t cap, int opts, cfm_certs_answer_v1_t *out);
+    ]])
+    -- an older cfm-edge has no such symbol: indexing ffi.C throws
+    local ok_sym, fn = pcall(function() return ffi.C.cfm_certs_lookup_v1 end)
+    local ok_out, out = pcall(ffi.new, "cfm_certs_answer_v1_t")
+    if ok_sym and fn and ok_out and ffi.sizeof(out) == 32 then
+      _native.fn = fn
+      _native.out = out
+      _native.ffi = ffi
+      _native.cap = NATIVE_BUF_START
+      _native.buf = ffi.new("unsigned char[?]", NATIVE_BUF_START)
+    else
+      _native.off = "no cfm_certs_lookup_v1 in this cfm-edge"
+    end
+  else
+    _native.off = "no ffi"
+  end
+end
+
+-- ---------------------------------------------------------------------------
 -- Helpers
 -- ---------------------------------------------------------------------------
 
@@ -496,6 +564,13 @@ local function ingest_dumpall(data, src)
   local reported_wild  = #wild_list
 
   local okN, failN = 0, 0
+  -- Phase 3a: a digest of each distinct cert_pem (see _native above), only
+  -- while this worker may compare with the native store: on a 3a cfm-edge
+  -- that is also a node without the drop-in until the first sampled
+  -- handshake turns it off (earth: ~1050 distinct PEMs, ~8 MB of md5, some
+  -- 15 ms per ingest, next to the 7.5k PEM parses store_pair does).
+  local want_md5 = _native.fn ~= nil and ngx.md5 ~= nil
+  local md5_of = {}
   -- Built aside and swapped in whole below: set_cert reads _store, and this
   -- runs in a timer with no yield, so a handshake sees the old or the new
   -- store, never a mix.
@@ -521,6 +596,14 @@ local function ingest_dumpall(data, src)
       local had = next_store[key] ~= nil
       local ok, e = store_pair(next_store, prefix, name, cert_pem, key_pem)
       if ok then
+        if want_md5 then
+          local d = md5_of[cert_pem]
+          if not d then
+            d = ngx.md5(cert_pem)
+            md5_of[cert_pem] = d
+          end
+          next_store[key].pem_md5 = d
+        end
         okN = okN + 1
         if not had then nextN = nextN + 1 end
       else
@@ -998,6 +1081,129 @@ local function poll_stats(premature)
 end
 
 -- ---------------------------------------------------------------------------
+-- Phase 3a: the comparison (see _native above)
+-- ---------------------------------------------------------------------------
+
+local LOOKUP_HIT, LOOKUP_MISS, LOOKUP_NOT_CONFIGURED = 1, 0, -1
+local LOOKUP_BUSY, LOOKUP_EMPTY, LOOKUP_SHORT = -2, -3, -4
+
+-- An SNI on a log line: hostname-shaped and bounded (F43; any client picks it).
+local function safe_sni(s)
+  return (tostring(s):gsub("[^%w%.%-%*]", "?"):sub(1, 100))
+end
+
+local function native_summary(now)
+  local st = _native.st
+  ngx.log(ngx.WARN, "[sslcollector] native compare: compared=", st.compared,
+    " agree=", st.agree, " disagree=", st.disagree, " skipped=", st.skipped,
+    " busy=", st.busy, " empty=", st.empty, " short=", st.short, " bad=", st.bad,
+    " sample=1/", NATIVE_SAMPLE, " ver=", (_worker_version ~= "" and _worker_version:sub(1, 12) or "-"))
+  _native.sum_at = now
+end
+
+-- raw: the SNI as the client sent it (the native lookup normalises it once;
+-- normalising twice is not the same). lua_key / lua_entry: what set_cert chose
+-- ("e:"/"w:" key and its store entry), or nil on a miss.
+local function native_compare(raw, lua_key, lua_entry)
+  local nat = _native
+  local ffi = nat.ffi
+  local rc = nat.fn(raw, #raw, nat.buf, nat.cap, 0, nat.out)
+  if rc == LOOKUP_SHORT then
+    local need = tonumber(nat.out.version_len) + tonumber(nat.out.name_len)
+      + tonumber(nat.out.cert_len) + tonumber(nat.out.key_len)
+    if need <= NATIVE_BUF_MAX then
+      local cap = math.max(need, nat.cap * 2)
+      if cap > NATIVE_BUF_MAX then cap = NATIVE_BUF_MAX end
+      nat.buf = ffi.new("unsigned char[?]", cap)
+      nat.cap = cap
+      rc = nat.fn(raw, #raw, nat.buf, nat.cap, 0, nat.out)
+    end
+  end
+  local st = nat.st
+  if rc == LOOKUP_NOT_CONFIGURED then
+    -- no store on this node (no drop-in): this worker stops asking
+    nat.fn = nil
+    nat.off = "the native store is not configured (no cfm-certs drop-in)"
+    ngx.log(ngx.INFO, "[sslcollector] native compare off: ", nat.off)
+    local seen = 0
+    for _, v in pairs(nat.st) do seen = seen + v end
+    if seen > 0 then
+      pcall(native_summary, ngx.now())
+    end
+    return
+  elseif rc == LOOKUP_BUSY then st.busy = st.busy + 1; return
+  elseif rc == LOOKUP_EMPTY then st.empty = st.empty + 1; return
+  elseif rc == LOOKUP_SHORT then st.short = st.short + 1; return
+  elseif rc ~= LOOKUP_HIT and rc ~= LOOKUP_MISS then st.bad = st.bad + 1; return
+  end
+  local out = nat.out
+  local vl, nl = tonumber(out.version_len), tonumber(out.name_len)
+  local cl = tonumber(out.cert_len)
+  local ver = ffi.string(nat.buf, vl)
+  -- both stores should hold the same only on these terms
+  -- flags: any bit is a "do not compare" from the native side (1: its blob
+  -- came from a merge; a later cfm-edge may add more, all honoured here)
+  if ver ~= _worker_version or not _worker_clean
+     or tonumber(out.flags) ~= 0
+     or (lua_entry and not lua_entry.pem_md5) then
+    st.skipped = st.skipped + 1
+    return
+  end
+  st.compared = st.compared + 1
+  local nat_key, nat_md5
+  if rc == LOOKUP_HIT then
+    local kind = tonumber(out.kind)
+    local name = ffi.string(nat.buf + vl, nl)
+    nat_key = (kind == 2 and "w:" or "e:") .. name
+    nat_md5 = ngx.md5(ffi.string(nat.buf + vl + nl, cl))
+  end
+  local lua_md5 = lua_entry and lua_entry.pem_md5 or nil
+  if nat_key == lua_key and nat_md5 == lua_md5 then
+    st.agree = st.agree + 1
+    return
+  end
+  st.disagree = st.disagree + 1
+  nat.log_suppressed = nat.log_suppressed + 1
+  local now = ngx.now()
+  if now - nat.log_at >= NATIVE_LOG_INTERVAL then
+    -- "e:"/"w:" kept as is, the name after it sanitised
+    local function show(k)
+      if not k then return "miss" end
+      return k:sub(1, 2) .. safe_sni(k:sub(3))
+    end
+    ngx.log(ngx.WARN, "[sslcollector] native disagrees sni=", safe_sni(raw),
+      " lua=", show(lua_key), "/", lua_md5 and lua_md5:sub(1, 8) or "-",
+      " native=", show(nat_key), "/", nat_md5 and nat_md5:sub(1, 8) or "-",
+      " ver=", safe_sni(ver:sub(1, 12)), " gen=", (tostring(out.generation):gsub("ULL$", "")),
+      " (", nat.log_suppressed, " since last line)")
+    nat.log_at = now
+    nat.log_suppressed = 0
+  end
+end
+
+-- From set_cert, once its own choice is made and set: one handshake in
+-- NATIVE_SAMPLE asks the native store. Never throws, never changes the choice.
+local function native_sample(raw, lua_key, lua_entry)
+  if not _native.fn then return end
+  _native.n = _native.n + 1
+  if _native.n % NATIVE_SAMPLE ~= 0 then return end
+  local ok, err = pcall(native_compare, raw, lua_key, lua_entry)
+  if not ok then
+    _native.fn = nil
+    _native.off = "error: " .. tostring(err)
+    ngx.log(ngx.ERR, "[sslcollector] native compare off after an error: ", tostring(err))
+    pcall(native_summary, ngx.now())
+    return
+  end
+  local now = ngx.now()
+  if _native.sum_at == 0 then
+    _native.sum_at = now
+  elseif now - _native.sum_at >= NATIVE_SUMMARY_SECS then
+    pcall(native_summary, now)
+  end
+end
+
+-- ---------------------------------------------------------------------------
 -- Public API
 -- ---------------------------------------------------------------------------
 
@@ -1025,14 +1231,15 @@ end
 
 -- QUIC-safe: no socket I/O, no yield points.
 function M.set_cert()
-  local sni = ssl.server_name()
-  if not sni or sni == "" then
+  local raw = ssl.server_name()
+  if not raw or raw == "" then
     return
   end
-  sni = normalize_name(sni)
+  local sni = normalize_name(raw)
 
   -- 1) Exact match
-  local entry = _store["e:" .. sni]
+  local key = "e:" .. sni
+  local entry = _store[key]
 
   -- 2) Wildcard: longest-suffix match
   --    foo.bar.example.com -> bar.example.com -> example.com
@@ -1049,7 +1256,8 @@ function M.set_cert()
       if not dot then break end
       tmp = string.sub(tmp, dot + 1)
       if string.find(tmp, "%.") then
-        entry = _store["w:" .. tmp]
+        key = "w:" .. tmp
+        entry = _store[key]
         if entry then break end
       end
     end
@@ -1069,6 +1277,7 @@ function M.set_cert()
       _miss_log_at     = now
       _miss_suppressed = 0
     end
+    native_sample(raw, nil, nil)
     return
   end
 
@@ -1087,6 +1296,9 @@ function M.set_cert()
     ngx.log(ngx.ERR, "[sslcollector] ssl.set_priv_key failed sni=", sni, " err=", (err2 or "?"))
     return
   end
+
+  -- Phase 3a: after this worker's own certificate is set
+  native_sample(raw, key, entry)
 end
 
 -- Returns exact-host and wildcard counts from the worker-local store.
