@@ -27,9 +27,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and WPCode (its snippet fields on `admin.php?page=wpcode-snippet-manager`)
   save PHP by design; every 418 hit on the fleet since 2026-12-16 was one of
   them, and a replay of every node's body facts (5.2 M lines) gives 0 left.
-  PHP in any other field of the same body still counts. Keyed on the path and
-  the field's name, never on admin-ajax's `action` (`docs/waf.md` "Rules 418
-  and 419"). 418 stays logonly; its promotion is a separate change after a
+  PHP in any other field of the same body still counts. Keyed on the raw
+  request path (exact, no `%` or dot segments) and the field's name, never on
+  admin-ajax's `action`, and only on complete facts (no `hidden=` / `drop=` /
+  `cut=1`) with each editor field once, so editor fields cannot be decoys
+  that push a shell out of the line (independent review; `docs/waf.md`
+  "Rules 418 and 419"). 418 stays logonly; its promotion is a separate change after a
   day live.
 
 ## 2026.12.18

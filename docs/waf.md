@@ -1588,19 +1588,41 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   Every 418 hit on the fleet from 2026-12-16 to 12-18 was one of these
   (`cfm.waf.log`: rigel 2 theme-editor saves, titan 1 WPCode save; the
   replay of every `body_facts.log`: rigel 12, titan 1, before; 0 after, 5.2 M
-  bodies on 8 nodes). Keyed on the path, which is in the request line, and on
-  the field's **name**, never on admin-ajax's `action` value, which can sit
-  past the 32 KB the Lua reads (FP case 6). The module reads every field name
-  of the whole body, and its name token turns any byte outside
-  `[A-Za-z0-9._-[]/+]` into `_` (cut at 40), so a token equal to `newcontent`
-  is a key PHP reads as `newcontent`. A sender may name a field
-  `newcontent`, but a vulnerable handler reads its own field: the PHP lands
-  in a file only through the editor, which checks `edit_themes` /
-  `edit_plugins` (WPCode its own capability, behind `admin.php`'s login), the
-  trust boundary of the installer and the code editors (FP case 7). A file
-  part of that name, another case (`NewContent`), another path, or a
-  different `page=` counts. **Residual:** a vulnerable handler that writes
-  the whole `$_POST`, or a field whose name the sender chooses, to a file.
+  lines on 8 nodes; every one of those saves, rigel's 12 and titan's 40
+  WPCode lines past 32 KB, meets the conditions below). Keyed on the path,
+  which is in the request line, and on the field's **name**, never on
+  admin-ajax's `action` value, which can sit past the 32 KB the Lua reads
+  (FP case 6). A sender may name a field `newcontent`, but a vulnerable
+  handler reads its own field: WordPress core reads `newcontent` only in
+  `wp_ajax_edit_theme_plugin_file` (logged in, nonce, `edit_themes` /
+  `edit_plugins`), WPCode its snippet fields only in its own save. The
+  boundary is which code reads that name, as for the installer and the code
+  editors (FP case 7), not a login: WordPress runs every plugin's `init` /
+  `plugins_loaded`, and admin-ajax its `nopriv` hooks, before any login
+  check.
+
+  The skip holds only where each of these holds; otherwise the part counts
+  (independent review, 2026-12-19):
+  - **complete facts**: no `hidden=`, `drop=` or `cut=1`. Otherwise editor
+    fields are free decoys: 100+ `newcontent=<?php` fields push the real
+    shell out of the 4 KB line, and 418 would say `HIDDEN` (logonly) instead
+    of `PAST_…`;
+  - **each editor field once** (WordPress and WPCode send it once);
+  - **the raw path** (`$request_uri` before `?`) equals the editor's, case
+    and all: no `%`, dot segment or `//`. nginx's `$uri` decodes and merges
+    them (`/x/up.php/..%2f..%2fwp-admin/admin-ajax.php` is `$uri`
+    `/wp-admin/admin-ajax.php`, while an origin that allows encoded slashes
+    runs `up.php`);
+  - **WPCode's `page=` once**, never `page[]`, in a query without `%` (PHP
+    keeps the last duplicate and decodes names: `pa%67e=` is `page`).
+
+  The module's name token turns a byte outside `[A-Za-z0-9._-[]/+]` into
+  `_` (cut at 40), so `newcontent`, which has no `_`, is exactly PHP's key;
+  a WPCode name's `_` may stand for another byte (`wpcode%00snippet_code`), a
+  key no editor reads. A file part of that name, another case
+  (`NewContent`), `newcontent[]`, another path or another `page=` counts.
+  **Residual:** a vulnerable handler that writes the whole `$_POST`, or a
+  field whose name the sender chooses, to a file.
   Another editor that trips 418 on one site gets the operator's rule-scoped
   exclude (`--type path --rule 418 --scope <host>`); one seen on several
   sites goes into the list.

@@ -3331,7 +3331,7 @@ local function check_impl(ctx, st)
     if f and body_inspect_ok and not legit_archive_upload then
       local mode = rule_mode(CFG.rule_body_facts_past, "logonly")
       if mode ~= "disabled" then
-        local tag = det.detect_body_facts_past(f, uri, args)
+        local tag = det.detect_body_facts_past(f, raw_uri, args)
         if tag then
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_PHP_WEBSHELL_BODY:FACTS_" .. tag, ttl, mode, RULE_IDS.rule_body_facts_past) then goto done end

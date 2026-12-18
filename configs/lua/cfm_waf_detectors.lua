@@ -11153,17 +11153,34 @@ end
 -- (titan). Such a part does not count; PHP in any OTHER part of the same body
 -- still does. Keyed on the path (request line) and the field's NAME, never on
 -- a routing value such as admin-ajax's `action` (which can sit past the 32 KB
--- the Lua reads and is overridable in the body: docs/waf.md FP case 6). The
--- module reads every field name of the whole body, and its name token maps
--- any byte outside [A-Za-z0-9._-[]/+] to `_` (cut at 40), so a token equal to
--- one of these names is a key PHP reads as that name. An attacker may name a
--- field `newcontent`, but a vulnerable handler reads its own field, not this
--- one: the PHP lands in a file only through the editor, which checks
--- `edit_themes` / `edit_plugins` (WPCode: its own capability, behind
--- admin.php's login). The same trust boundary as the installer and the code
--- editors of is_known_legit_php_upload_endpoint (FP case 7). Residual: a
--- vulnerable handler that writes the whole $_POST, or a field the sender
--- names, to a file (docs/waf.md "Rules 418 and 419").
+-- the Lua reads and is overridable in the body: docs/waf.md FP case 6). A
+-- sender may name a field `newcontent`, but a vulnerable handler reads its
+-- own field: WordPress core reads `newcontent` only in
+-- wp_ajax_edit_theme_plugin_file (logged in, nonce, edit_themes /
+-- edit_plugins), WPCode its snippet fields only in its own save. The boundary
+-- is which code reads that name, as for the installer and the code editors of
+-- is_known_legit_php_upload_endpoint (FP case 7); WordPress runs every
+-- plugin's init / plugins_loaded, and admin-ajax its nopriv hooks, without a
+-- login. Residual: a handler that writes the whole $_POST, or a field the
+-- sender names, to a file (docs/waf.md "Rules 418 and 419").
+--
+-- Where the skip holds (independent review, 2026-12-19), every condition
+-- failing closed (the part counts):
+--   * the facts are complete: no hidden=, no drop=, no cut. Otherwise the
+--     editor fields could be decoys that push the real shell out of the 4 KB
+--     line (100+ `newcontent` fields, then `cmd=<?php system(...)`: HIDDEN,
+--     which stays logonly);
+--   * each editor field appears once (WordPress and WPCode send it once);
+--   * the RAW request path ($request_uri before `?`) equals the editor's,
+--     case and all (so no `%`, dot segment or `//`): nginx's $uri decodes and merges dot segments
+--     (`/x/up.php/..%2f..%2fwp-admin/admin-ajax.php` is $uri
+--     /wp-admin/admin-ajax.php while the origin may run up.php);
+--   * WPCode's page= appears once, never as page[], in a query without `%`
+--     (PHP keeps the last duplicate, decodes names: `pa%67e=` is page, and
+--     a later page[] makes it an array).
+-- The module's name token maps a byte outside [A-Za-z0-9._-[]/+] to `_`, so
+-- `newcontent` (no `_`) is exactly PHP's key; a WPCode name's `_` may stand
+-- for another byte (`wpcode%00snippet_code`), a key no editor or plugin reads.
 local BF_PAST_EDITOR_FIELDS = {
   -- WordPress's theme / plugin file editor: the save is admin-ajax's
   -- edit-theme-plugin-file; the two screens took the POST before WP 4.9.
@@ -11173,36 +11190,48 @@ local BF_PAST_EDITOR_FIELDS = {
   -- WPCode (Insert Headers and Footers): a snippet's save posts to its own
   -- admin screen, keyed on the query's page=.
   ["/wp-admin/admin.php"] = {
-    page = "wpcode%-snippet%-manager",
+    page = "wpcode-snippet-manager",
     fields = { wpcode_snippet_code = true, wpcode_snippet_text = true },
   },
 }
 
--- bf_editor_part(uri, args, p): p is a field (never a file) that the editor
--- on this path saves PHP from.
-local function bf_editor_part(uri, args, p)
-  if p.file or not uri then return false end
-  local e = BF_PAST_EDITOR_FIELDS[uri:lower()]
-  if not e or not e.fields[p.name] then return false end
+-- bf_editor_for(f, raw_uri, args) -> the editor entry whose fields this body's
+-- 418 skips, or nil (every part counts). raw_uri is $request_uri.
+local function bf_editor_for(f, raw_uri, args)
+  if type(raw_uri) ~= "string" then return nil end
+  if f.cut or (f.hidden or 0) ~= 0 or (f.drop or 0) ~= 0 then return nil end
+  -- exact: an encoded byte, a dot segment or `//` is never an editor's path
+  local e = BF_PAST_EDITOR_FIELDS[raw_uri:match("^[^?]*")]
+  if not e then return nil end
   if e.page then
-    -- page= as a whole query parameter (as update.php's action=), not a
-    -- substring of another parameter's name or value
-    local a = (args or ""):lower()
-    if not (a:match("^page=" .. e.page .. "%f[&%z]")
-            or a:match("&page=" .. e.page .. "%f[&%z]")) then
-      return false
+    local a = args or ""
+    if a:find("%", 1, true) then return nil end
+    local n, val = 0, nil
+    for k, v in ("&" .. a):gmatch("&([^&=]*)=?([^&]*)") do
+      -- page[] / page[x] make $_GET['page'] an array: never WPCode's
+      if k:sub(1, 5) == "page[" then return nil end
+      if k == "page" then n = n + 1; val = v end
+    end
+    if n ~= 1 or val ~= e.page then return nil end
+  end
+  local seen = {}
+  for i = 1, #f.parts do
+    local nm = f.parts[i].name
+    if e.fields[nm] then
+      if seen[nm] then return nil end
+      seen[nm] = true
     end
   end
-  return true
+  return e
 end
 
 local bf_past_visible
--- detect_body_facts_past(f, uri, args): uri is the request's path ($uri) and
--- args its query, for the code-editor fields above; without them every part
--- counts.
-function _M.detect_body_facts_past(f, uri, args)
+-- detect_body_facts_past(f, raw_uri, args): raw_uri is the request's
+-- $request_uri and args its query, for the code-editor fields above; without
+-- them every part counts.
+function _M.detect_body_facts_past(f, raw_uri, args)
   if not f or not f.past then return nil end
-  local tag = bf_past_visible(f, uri, args)
+  local tag = bf_past_visible(f, bf_editor_for(f, raw_uri, args))
   if tag then return tag end
   -- A marker past 32 KB, and a part with evidence the line could not list
   -- (hidden=, cfm-edge #68): the part 418 would read is not in the facts.
@@ -11213,10 +11242,10 @@ function _M.detect_body_facts_past(f, uri, args)
   return nil
 end
 
-bf_past_visible = function(f, uri, args)
+bf_past_visible = function(f, editor)
   for i = 1, #f.parts do
     local p = f.parts[i]
-    if p.any_hit and not bf_editor_part(uri, args, p) then
+    if p.any_hit and not (editor and not p.file and editor.fields[p.name]) then
       local where = p.file and "_FILE" or "_FIELD"
       local m = bf_first_evidence(p, BF_PHP_CONTEXT)
       if m then return "PAST_" .. m:upper() .. where end
