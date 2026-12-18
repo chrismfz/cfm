@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.18
+
 ### Added
 - The edge Lua compares its certificate choice with cfm-edge's native
   certificate store (phase 3a, cfm-edge ROADMAP §4). Where cfm-edge exports
