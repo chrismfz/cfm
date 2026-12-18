@@ -317,6 +317,8 @@ func certsServeRefusal(s certsState) string {
 		return fmt.Sprintf("cannot tell whether %s exports %s (%v)", edgecerts.EdgeBin, edgecerts.ServeSymbol, s.BinErr)
 	case !s.BinServe:
 		return fmt.Sprintf("the installed %s lacks %s (a cfm-edge older than 2026-12-18): upgrade cfm-edge first", edgecerts.EdgeBin, edgecerts.ServeSymbol)
+	case !s.PkgGuard:
+		return fmt.Sprintf("the installed cfm-edge has no downgrade guard (%s): a later downgrade would leave serve= next to a binary that refuses it; upgrade cfm-edge first", edgecerts.PackageGuardGlob)
 	case s.MasterErr != nil:
 		return fmt.Sprintf("cannot find the running master: %v", s.MasterErr)
 	case s.MasterPID <= 0:

@@ -31,6 +31,25 @@ var DropIn = "/etc/cfm-edge/cfm-certs.conf"
 // EdgeBin is the installed cfm-edge binary.
 var EdgeBin = "/usr/sbin/cfm-edge"
 
+// PackageGuardGlob is cfm-edge's own downgrade guard, one per build: its
+// rpm preun / deb postrm removes serve= when another cfm-edge replaces it and
+// the binary then installed lacks ServeSymbol. A build without it
+// (20261218.150211 and older) leaves serve= behind on a downgrade, next to a
+// binary that refuses it; only this package's guard before a start is left.
+var PackageGuardGlob = "/usr/lib/cfm-edge/certs-serve-guard-*.sh"
+
+// HasPackageGuard: the installed cfm-edge carries its downgrade guard (an
+// executable file matching PackageGuardGlob).
+func HasPackageGuard() bool {
+	m, _ := filepath.Glob(PackageGuardGlob)
+	for _, p := range m {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // ServeSymbol is what a cfm-edge that reads `serve=` exports (cfm-edge #75).
 const ServeSymbol = "cfm_certs_serve_v1"
 
@@ -236,6 +255,7 @@ type State struct {
 
 	BinServe bool // the installed binary exports ServeSymbol
 	BinErr   error
+	PkgGuard bool // the installed cfm-edge carries its downgrade guard (HasPackageGuard)
 
 	MasterPID   int // 0: no running master (or unknown: MasterErr)
 	MasterErr   error
@@ -267,6 +287,7 @@ func (s *State) ReadBinaries(pid int) {
 	} else {
 		s.BinServe, s.BinErr = HasServe(EdgeBin)
 	}
+	s.PkgGuard = HasPackageGuard()
 	s.MasterPID = pid
 	if pid <= 0 {
 		return

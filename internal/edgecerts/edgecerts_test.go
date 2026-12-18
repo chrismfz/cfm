@@ -167,6 +167,11 @@ func TestGuardScriptMatchesStripServe(t *testing.T) {
 		if err := os.WriteFile(dropIn, []byte(text), 0o640); err != nil {
 			t.Fatal(err)
 		}
+		if os.Geteuid() == 0 {
+			if err := os.Chown(dropIn, 0, 5); err != nil {
+				t.Fatal(err)
+			}
+		}
 		cmd := exec.Command("sh", script, mode)
 		cmd.Env = append(os.Environ(), "CFM_CERTS_DROPIN="+dropIn, "CFM_EDGE_BIN="+bin)
 		out, err := cmd.CombinedOutput()
@@ -179,6 +184,11 @@ func TestGuardScriptMatchesStripServe(t *testing.T) {
 		}
 		if fi, _ := os.Stat(dropIn); fi.Mode().Perm() != 0o640 {
 			t.Errorf("mode changed: %v", fi.Mode().Perm())
+		}
+		if os.Geteuid() == 0 {
+			if st, ok := statOwner(dropIn); ok && st != "0:5" {
+				t.Errorf("owner changed: %s", st)
+			}
 		}
 		return string(b), string(out)
 	}
@@ -284,4 +294,35 @@ func TestParseRefusesWhatNginxReadsOtherwise(t *testing.T) {
 			t.Errorf("%q: want ErrShape, got %v", bad, err)
 		}
 	}
+}
+
+func TestHasPackageGuard(t *testing.T) {
+	dir := t.TempDir()
+	o := PackageGuardGlob
+	t.Cleanup(func() { PackageGuardGlob = o })
+	PackageGuardGlob = filepath.Join(dir, "certs-serve-guard-*.sh")
+	if HasPackageGuard() {
+		t.Fatal("none: true")
+	}
+	p := filepath.Join(dir, "certs-serve-guard-1.31.11-20261218.180000.sh")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if HasPackageGuard() {
+		t.Fatal("not executable: true")
+	}
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !HasPackageGuard() {
+		t.Fatal("executable: false")
+	}
+}
+
+func statOwner(p string) (string, bool) {
+	out, err := exec.Command("stat", "-c", "%u:%g", p).Output()
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(out)), true
 }

@@ -118,6 +118,7 @@ tmp=$(mktemp "$dir/.cfm-certs.conf.guard.XXXXXX" 2>/dev/null) || {
 # Every serve=<anything> outside a comment; the rest of the file as it is.
 if LC_ALL=C awk "$AWK_STRIP" "$DROPIN" >"$tmp" &&
     chmod --reference="$DROPIN" "$tmp" 2>/dev/null &&
+    { chown --reference="$DROPIN" "$tmp" 2>/dev/null || :; } &&
     mv -f "$tmp" "$DROPIN"; then
     say "WARNING: $EDGE_BIN lacks $SYMBOL (a cfm-edge older than 2026-12-18): removed serve= from $DROPIN, the certificate store is back to shadow and serves nothing"
     command -v logger >/dev/null 2>&1 &&

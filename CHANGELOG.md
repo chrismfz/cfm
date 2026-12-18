@@ -20,6 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **`cfm edge certs serve on` also requires the installed cfm-edge to carry
+  its downgrade guard** (`/usr/lib/cfm-edge/certs-serve-guard-<version>.sh`,
+  the cfm-edge build after 20261218.150211): without it, a later cfm-edge
+  downgrade would leave `serve=` next to a binary that refuses it. CFM's own
+  guard now keeps the drop-in's owner as well as its mode.
+
 ### Added
 - **`cfm edge certs` and `cfm edge certs serve on|off`**: the native
   certificate store's state (off, shadow, serving; also a line of
