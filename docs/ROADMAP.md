@@ -29,31 +29,38 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   code carve-outs.
 - **WAF CVE detectors (`WAF_CVE`)** — [track]. Per-CVE rules in the `10000+`
   band. Never write a signature from memory.
-- **libinjection SQLi / XSS tokenizer** — [decided] not adopted
-  (2026-11-18). Run over ~8 days of query strings on all 8 nodes it caught
-  ~200 attacks CFM let through, and would have broken ~170 legitimate
-  requests (Jetpack, WooCommerce filters, search boxes). The attacks fell
-  into a few shapes, now rules 301 / 332 (`docs/waf.md` "SQLi gaps,
-  2026-11-18"). A shape that passes gets its own measured rule.
-  **To review (operator, 2026-12-18):** the ~170 false positives were
-  counted, not read, so the "no" was decided on a number alone. Before
-  it stays decided:
-  - classify them: which apps, which parameters, SQLi or XSS, and whether
-    a few shapes (Jetpack's `token`, WooCommerce's `;` filters, search
-    boxes) make up most of them, so a per-parameter or per-app exclude, or
-    a score threshold, would remove them;
-  - count again what it caught that CFM still lets through after rules
-    301 / 309 / 319 / 332;
-  - weigh it as a TOKENIZER beside the substring rules (it sees evasions
-    they cannot, the "Known gaps" of `docs/waf.md`), not as a list of hits:
-    logonly first, and a family of its own held from autoblock;
-  - where it would run: in `ngx_cfm`, as a rule type of §9f "More
-    ideas" job 3 or of the body rules (C library or a Rust port, either
-    one fuzzed and under ASan), or in Go (`go-libinjection`) on the daemon
-    side, which sees only what the edge sends it;
-  - its maintenance: upstream's activity and CVE history, and who fixes
-    it when it breaks.
-  A clean classification reopens it; otherwise this line gets its reasons.
+- **libinjection SQLi tokenizer** — [reopened 2026-12-19, logonly
+  candidate]. Decided "no" on 2026-11-18 on ~170 legitimate requests it
+  would have broken, which were counted, not read. Re-measured 2026-12-19
+  on all 8 nodes over 2.5 days (49 M requests with a query; `docs/waf.md`
+  "libinjection, re-measured 2026-12-19"):
+  - most of those false positives came from feeding it the **whole query
+    string**: its XSS detector reads `filter=` / `sort=` / `order=` as HTML
+    attributes;
+  - checked **per value**, as PHP reads each parameter, and after four
+    excludes (skip `/__cfm_*` and `/cpsess…/` paths; ignore the fingerprints
+    `1c` and `n)on)`, i.e. a number before `--` and Jetpack's `token`),
+    SQLi leaves **264 attacks CFM let through against 27 legitimate
+    requests**: WooCommerce's `;` filter, search boxes and junk URLs;
+  - the attacks are mostly a bareword before `UNION ALL SELECT` and
+    Joomla-style boolean probes, in any parameter;
+  - XSS per value added almost nothing (3 attacks of 13 hits): leave it out.
+
+  Next, if the operator agrees:
+  - a `logonly` family of its own, query arguments first, then body fields
+    through `cfm_body`, held from autoblock;
+  - a week of hits read against the estimate (about 11 legitimate requests
+    a day, fleet-wide) before any `challenge`;
+  - where it runs: §9f "More ideas" job 3 (the request reader in
+    `ngx_cfm`: the C library or a Rust port, fuzzed and under ASan), or
+    an FFI binding in cfm-edge as a first step. The edge's Lua cannot
+    tokenize as well itself;
+  - maintenance: BSD-3, upstream active (v4.0.3 fixed an XSS bypass,
+    GHSA-r97g-xfh2-h3jj).
+
+  The other half of the 2026-11-18 decision stands: a shape the rules miss
+  can still get its own measured rule. Rule 301's bareword gap is one
+  candidate, if libinjection stays out.
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
   `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
@@ -812,9 +819,10 @@ carries it, then removed with its `edge-native/` record:
     temp file for the bridge; streamed instead (clamd INSTREAM) from the
     bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
     or absent clamd (`docs/clamav.md`) decide it.
-11. **libinjection, measured properly**: [to review], §1's entry. If it
-    comes back, it is a rule type in job 3's reader or the body rules, not
-    a job of its own.
+11. **libinjection**: [reopened 2026-12-19], §1's entry (per value, SQLi
+    only, 264 missed attacks against 27 legitimate requests in 2.5 days).
+    It is a rule type in job 3's reader or the body rules, not a job of its
+    own.
 
 The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`, `cfm_ipkey`) goes with the
