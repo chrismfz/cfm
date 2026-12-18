@@ -451,7 +451,9 @@ drop-in:
   check says it is pending. With no edge active, this one still warns: it is
   what keeps cfm-edge from starting;
 - the running master without it (the package installed a new binary, the edge
-  still runs the old one) means the next reload fails.
+  still runs the old one) means a reload does not take: `systemctl reload`
+  passes (the installed binary tests the config), the master logs `[emerg]`
+  and keeps its old configuration.
 
 Either one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
 cannot be read is `unknown`. Without a `serve=` outside a comment (no store,

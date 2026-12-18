@@ -67,10 +67,7 @@ func Parse(text string) (Parsed, error) {
 	var p Parsed
 	found := false
 	for i, raw := range strings.Split(text, "\n") {
-		line := raw
-		if j := strings.IndexByte(line, '#'); j >= 0 {
-			line = line[:j]
-		}
+		line, _ := codeAndComment(raw)
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -134,8 +131,8 @@ func SetServe(text string, on bool) (string, error) {
 	raw := lines[p.Line]
 	indent := raw[:len(raw)-len(strings.TrimLeft(raw, " \t"))]
 	comment := ""
-	if j := strings.IndexByte(raw, '#'); j >= 0 {
-		comment = " " + raw[j:]
+	if _, c := codeAndComment(raw); c != "" {
+		comment = " " + c
 	}
 	args := make([]string, 0, len(p.Args)+1)
 	for _, a := range p.Args {
@@ -158,9 +155,20 @@ var (
 	serveAtStart    = regexp.MustCompile(`^serve=[^ \t;]*`)
 )
 
-// codeAndComment splits a line at its first '#', as nginx reads a comment.
+// codeAndComment splits a line where nginx starts a comment: a '#' that
+// begins a token (the line's first byte, or after a space or tab). A '#'
+// inside a token (`/x#y`) is part of it. The guard's awk splits the same way.
 func codeAndComment(line string) (string, string) {
-	if j := strings.IndexByte(line, '#'); j >= 0 {
+	j := -1
+	if strings.HasPrefix(line, "#") {
+		j = 0
+	} else if k := strings.Index(line, " #"); k >= 0 {
+		j = k + 1
+	}
+	if k := strings.Index(line, "\t#"); k >= 0 && (j < 0 || k+1 < j) {
+		j = k + 1
+	}
+	if j >= 0 {
 		return line[:j], line[j:]
 	}
 	return line, ""
@@ -285,7 +293,7 @@ func (s State) Mismatch() string {
 		why = append(why, "the installed "+EdgeBin+" lacks "+ServeSymbol+" (every config test fails, so every reload and the next start, until serve= goes)")
 	}
 	if s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterServe {
-		why = append(why, fmt.Sprintf("the running master (pid %d) lacks %s (its next reload fails)", s.MasterPID, ServeSymbol))
+		why = append(why, fmt.Sprintf("the running master (pid %d) lacks %s (a reload does not take: it refuses the config and keeps its old one)", s.MasterPID, ServeSymbol))
 	}
 	return strings.Join(why, "; ")
 }

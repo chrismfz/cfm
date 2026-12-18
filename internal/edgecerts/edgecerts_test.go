@@ -192,10 +192,13 @@ func TestGuardScriptMatchesStripServe(t *testing.T) {
 		"cfm_certs_shadow /d.json\n    serve=on;\n",              // over two lines
 		"cfm_certs_shadow /d.json\nserve=on;\n",                  // the parameter at a line's start
 		"cfm_certs_shadow /d.json\tserve=on\r\n",                 // tab, CRLF
+		"cfm_certs_shadow /x#y serve=on; # serve=on\n",           // '#' inside a token is not a comment
+		"cfm_certs_shadow /d.json\nserve=on",                     // the last line strips to nothing, no newline
+		"cfm_certs_shadow /d.json\tserve=on #c\n\t#serve=on\n",
 	} {
 		want := StripServe(text)
-		if !strings.HasSuffix(want, "\n") {
-			want += "\n"
+		if !strings.HasSuffix(text, "\n") {
+			want += "\n" // awk ends every line it prints
 		}
 		if HasServeParam(want) {
 			t.Fatalf("StripServe left a serve= in %q", want)
@@ -255,6 +258,7 @@ func TestStripServe(t *testing.T) {
 		"cfm_certs_shadow /d.json\nserve=on;":             "cfm_certs_shadow /d.json\n;",
 		"cfm_certs_shadow /d.jsonserve=on;":               "cfm_certs_shadow /d.jsonserve=on;",
 		"cfm_certs_shadow /d.json serve=on serve=off;# x": "cfm_certs_shadow /d.json;# x",
+		"cfm_certs_shadow /x#y serve=on; #serve=on":       "cfm_certs_shadow /x#y; #serve=on",
 	} {
 		if got := StripServe(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)

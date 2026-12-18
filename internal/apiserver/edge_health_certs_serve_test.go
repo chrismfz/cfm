@@ -32,6 +32,7 @@ func TestCertsServeFinding(t *testing.T) {
 		{"no edge active, binary unreadable", "", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinErr: errors.New("x")}, "ok", "no cfm-edge"},
 		{"another shape with serve=, old binary", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, FileErr: edgecerts.ErrShape}, "warn", "has serve="},
 		{"another shape without serve=", "cfm-edge", edgecerts.State{Exists: true, FileErr: edgecerts.ErrShape}, "unknown", "cannot read"},
+		{"another shape with serve=, binaries read it", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, FileErr: edgecerts.ErrShape, BinServe: true, MasterPID: 9, MasterServe: true}, "unknown", "a shape"},
 		{"installed unknown", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinErr: errors.New("x"), MasterPID: 9, MasterServe: true}, "unknown", "could not be read"},
 		{"master unknown", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterErr: errors.New("systemctl")}, "unknown", "could not be read"},
 		{"master exe unknown", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 9, MasterExErr: errors.New("EACCES")}, "unknown", "could not be read"},

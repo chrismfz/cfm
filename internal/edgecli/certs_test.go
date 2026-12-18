@@ -3,6 +3,7 @@ package edgecli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,7 +118,7 @@ func dropText(t *testing.T) string {
 
 func healthyCerts() *certsFake {
 	return &certsFake{active: true, bin: true, pid: 42, master: true, reloadOK: true,
-		logLines: []string{"2026/12/18 [warn] 9#0: [lua] " + certsLineOn + " (serve=on)", "2026/12/18 [warn] 10#0: [lua] " + certsLineOn + " (serve=on)"}}
+		logLines: []string{luaLine("warn", 9, certsLineOn+" (serve=on)"), luaLine("warn", 10, certsLineOn+" (serve=on)")}}
 }
 
 func TestCertsServeOnConfirmed(t *testing.T) {
@@ -153,7 +154,7 @@ func TestCertsServeOnNoHandshakeYet(t *testing.T) {
 
 func TestCertsServeOnWorkerTurnedOff(t *testing.T) {
 	f := healthyCerts()
-	f.logLines = append(f.logLines, "2026/12/18 [error] 9#0: [lua] "+certsLineSetFail+" sni=a.example: the Lua's pair served")
+	f.logLines = append(f.logLines, luaLine("error", 9, certsLineSetFail+" sni=a.example: the Lua's pair served"))
 	d, _, errOut := setupCerts(t, f, canaryDropIn)
 	if rc := run([]string{"certs", "serve", "on"}, d); rc != 1 || !strings.Contains(errOut.String(), "went off or a set failed") {
 		t.Fatalf("rc=%d err=%q", rc, errOut)
@@ -338,8 +339,8 @@ func TestCertsServeOnNewWorkerCrashTurnsItOff(t *testing.T) {
 	f := healthyCerts()
 	f.kids = []int{3}
 	f.logLines = []string{
-		"2026/12/18 18:00:00 [alert] 1#1: worker process 3 exited on signal 9",
-		"2026/12/18 18:00:01 [alert] 1#1: worker process 11 exited on signal 11 (core dumped)",
+		"2026/12/18 18:00:00 [alert] 42#42: worker process 3 exited on signal 9",
+		"2026/12/18 18:00:01 [alert] 42#42: worker process 11 exited on signal 11 (core dumped)",
 	}
 	d, _, errOut := setupCerts(t, f, canaryDropIn)
 	if rc := run([]string{"certs", "serve", "on"}, d); rc != 1 {
@@ -354,7 +355,7 @@ func TestCertsServeOnNewWorkerCrashTurnsItOff(t *testing.T) {
 	// only an old worker died: not this switch's
 	f2 := healthyCerts()
 	f2.kids = []int{3}
-	f2.logLines = append(f2.logLines, "2026/12/18 18:00:00 [alert] 1#1: worker process 3 exited on signal 9")
+	f2.logLines = append(f2.logLines, "2026/12/18 18:00:00 [alert] 42#42: worker process 3 exited on signal 9")
 	d2, out2, _ := setupCerts(t, f2, canaryDropIn)
 	if rc := run([]string{"certs", "serve", "on"}, d2); rc != 0 || reloads(f2.calls) != 1 || !strings.Contains(out2.String(), "SERVING") {
 		t.Fatalf("rc=%d calls=%v out=%q", rc, f2.calls, out2)
@@ -378,9 +379,9 @@ func TestCertsConfirmIgnoresOldWorkers(t *testing.T) {
 	f := healthyCerts()
 	f.kids = []int{3, 4}
 	f.logLines = []string{
-		"2026/12/18 18:00:00 [error] 3#3: [lua] " + certsLineSetFail + " sni=a.example",
-		"2026/12/18 18:00:00 [warn] 4#4: [lua] " + certsLineOn + " (serve=on)",
-		"2026/12/18 18:00:01 [warn] 12#12: [lua] " + certsLineOn + " (serve=on)",
+		luaLine("error", 3, certsLineSetFail+" sni=a.example"),
+		luaLine("warn", 4, certsLineOn+" (serve=on)"),
+		luaLine("warn", 12, certsLineOn+" (serve=on)"),
 	}
 	d, out, errOut := setupCerts(t, f, canaryDropIn)
 	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 || !strings.Contains(out.String(), "1 new worker(s) confirmed") {
@@ -438,5 +439,32 @@ func TestCertsServeSymlinkedDropIn(t *testing.T) {
 	}
 	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("target mode %v", fi.Mode().Perm())
+	}
+}
+
+// luaLine is a line as nginx writes sslcollector.lua's ngx.log.
+func luaLine(level string, pid int, msg string) string {
+	return fmt.Sprintf("2026/12/18 18:00:00 [%s] %d#%d: *77 [lua] sslcollector.lua:1533: serve_on(): %s, context: ssl_certificate_by_lua*", level, pid, pid, msg)
+}
+
+// Text a client chose (a URI, a Host) never counts: only nginx's own head
+// and a message that starts right after it.
+func TestCertsConfirmIgnoresClientText(t *testing.T) {
+	f := healthyCerts()
+	f.logLines = []string{
+		`2026/12/18 18:00:00 [error] 12#12: *5 client intended to send too large body, client: 1.2.3.4, request: "GET /[emerg] HTTP/1.1", host: "a.example"`,
+		`2026/12/18 18:00:00 [warn] 12#12: *6 [lua] cfm_waf.lua:884: host=a.example uri=/x worker process 13 exited on signal 11`,
+		`2026/12/18 18:00:00 [error] 12#12: *7 request: "GET /` + certsLineSetFail + ` HTTP/1.1"`,
+		`2026/12/18 18:00:00 [warn] 12#12: *8 [lua] cfm_panel_tunnel.lua:362: uri=/` + certsLineOn,
+		`2026/12/18 18:00:00 [emerg] 12#12: not the master`,
+		`[emerg] 42#42: no date: not nginx's head`,
+		luaLine("warn", 12, certsLineOn+" (serve=on)"),
+	}
+	d, out, errOut := setupCerts(t, f, strings.Replace(canaryDropIn, "interval=5s;", "interval=5s;", 1))
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 || !strings.Contains(out.String(), "1 new worker(s) confirmed") || reloads(f.calls) != 1 {
+		t.Fatalf("rc=%d calls=%v out=%q err=%q", rc, f.calls, out, errOut)
+	}
+	if !strings.Contains(dropText(t), "serve=on") {
+		t.Fatal("client text put the file back")
 	}
 }

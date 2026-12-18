@@ -108,6 +108,12 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 			edgecerts.DropIn+" has serve=, but "+m+": a cfm-edge without "+edgecerts.ServeSymbol+" refuses the parameter and with it the whole config",
 			ev, "run `cfm edge certs serve off` (removes serve=, tests, reloads); or bring the binary up to date: upgrade cfm-edge, or restart the edge into the installed binary out of the path (`cfm edge off`, `systemctl restart cfm-edge`, `cfm edge on`)")
 	}
+	if s.FileErr != nil {
+		// a shape `cfm edge certs` does not edit: its serve= value is not
+		// read, so do not claim it serves
+		return sev.add(check, "unknown", "serve= in a drop-in of a shape `cfm edge certs` does not edit ("+s.FileErr.Error()+"); the binaries read serve=", ev,
+			"look at "+edgecerts.DropIn+": one `cfm_certs_shadow <path> [params];` line")
+	}
 	if s.BinErr != nil || s.MasterErr != nil || (s.MasterPID > 0 && s.MasterExErr != nil) {
 		return sev.add(check, "unknown", "serve= in "+edgecerts.DropIn+", and a binary that loads it could not be read", ev, "")
 	}

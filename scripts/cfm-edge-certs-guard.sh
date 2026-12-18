@@ -57,18 +57,26 @@ if [ ! -r "$DROPIN" ]; then
     exit 0
 fi
 
-# The code part of a line is what comes before its first '#' (nginx's
-# comment). A serve= there follows a space or tab, or starts the line.
+# The code part of a line is what comes before nginx's comment: a '#' that
+# begins a token (the first byte, or after a space or tab; one inside a token
+# is part of it). A serve= there follows a space or tab, or starts the line.
+# Bytes, not characters: LC_ALL=C (gawk in a UTF-8 locale stops a [^...] at
+# an invalid byte and rewrites one in a comment).
 # shellcheck disable=SC2016
-AWK_HAS='{ c = $0; i = index(c, "#"); if (i) c = substr(c, 1, i - 1)
+AWK_SPLIT='function cut(c,   i) { if (substr(c, 1, 1) == "#") return 1
+                                  i = match(c, /[ \t]#/); return i ? i + 1 : 0 }'
+# shellcheck disable=SC2016
+AWK_HAS=$AWK_SPLIT'
+        { c = $0; i = cut(c); if (i) c = substr(c, 1, i - 1)
           if (c ~ /[ \t]serve=/ || c ~ /^serve=/) f = 1 }
         END { exit f ? 0 : 1 }'
 # shellcheck disable=SC2016
-AWK_STRIP='{ c = $0; m = ""; i = index(c, "#"); if (i) { m = substr(c, i); c = substr(c, 1, i - 1) }
+AWK_STRIP=$AWK_SPLIT'
+          { c = $0; m = ""; i = cut(c); if (i) { m = substr(c, i); c = substr(c, 1, i - 1) }
             gsub(/[ \t]+serve=[^ \t;]*/, "", c); sub(/^serve=[^ \t;]*/, "", c)
             print c m }'
 
-if ! awk "$AWK_HAS" "$DROPIN"; then
+if ! LC_ALL=C awk "$AWK_HAS" "$DROPIN"; then
     [ "$mode" = status ] && say "no serve= in $DROPIN: nothing to guard"
     exit 0
 fi
@@ -108,7 +116,7 @@ tmp=$(mktemp "$dir/.cfm-certs.conf.guard.XXXXXX" 2>/dev/null) || {
     exit 0
 }
 # Every serve=<anything> outside a comment; the rest of the file as it is.
-if awk "$AWK_STRIP" "$DROPIN" >"$tmp" &&
+if LC_ALL=C awk "$AWK_STRIP" "$DROPIN" >"$tmp" &&
     chmod --reference="$DROPIN" "$tmp" 2>/dev/null &&
     mv -f "$tmp" "$DROPIN"; then
     say "WARNING: $EDGE_BIN lacks $SYMBOL (a cfm-edge older than 2026-12-18): removed serve= from $DROPIN, the certificate store is back to shadow and serves nothing"

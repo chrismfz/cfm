@@ -288,7 +288,7 @@ func setServe(d deps, on bool) int {
 		fmt.Fprintln(d.out, "Native certificates: shadow (serve= removed, edge reloaded); the new workers serve their own pairs")
 		return 0
 	}
-	switch r := certsConfirm(d, logAt, before); r {
+	switch r := certsConfirm(d, logAt, s.MasterPID, before); r {
 	case confirmCrash:
 		// a new worker died: off again, at once
 		if restore() {
@@ -372,11 +372,35 @@ const (
 	confirmRejected               // the master refused the new configuration ([emerg])
 )
 
-// certsLinePID is the pid nginx writes on each line: "... [level] PID#TID: ...".
-var certsLinePID = regexp.MustCompile(`\[[a-z]+\] ([0-9]+)#[0-9]+: `)
+// certsLineHead is nginx's own start of a line: "YYYY/MM/DD HH:MM:SS
+// [level] PID#TID: ". Everything after it may hold text a client chose (a
+// URI, a Host, an SNI), so a line is judged only by this head and by a
+// message that STARTS right after it.
+var certsLineHead = regexp.MustCompile(`^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} \[([a-z]+)\] ([0-9]+)#[0-9]+: `)
 
-// certsSignalPID is the worker a master line says died on a signal.
-var certsSignalPID = regexp.MustCompile(`worker process ([0-9]+) exited on signal`)
+// certsSignalMsg is the master's own [alert] when a worker dies.
+var certsSignalMsg = regexp.MustCompile(`^worker process ([0-9]+) exited on signal [0-9]+`)
+
+// certsLuaMsg is sslcollector.lua's own line: "[*CONN ]?[lua] sslcollector.lua:
+// LINE: [func(): ]" and then the marker.
+var certsLuaMsg = regexp.MustCompile(`^(?:\*[0-9]+ )?\[lua\] sslcollector\.lua:[0-9]+: (?:[A-Za-z_][A-Za-z0-9_.:]*\(\): )?`)
+
+// certsParse splits a line into nginx's level, pid and message, or ok false
+// for a line nginx did not start (a continuation of a multi-line message).
+func certsParse(line string) (level string, pid int, msg string, ok bool) {
+	m := certsLineHead.FindStringSubmatchIndex(line)
+	if m == nil {
+		return "", 0, "", false
+	}
+	pid, _ = strconv.Atoi(line[m[4]:m[5]])
+	return line[m[2]:m[3]], pid, line[m[1]:], true
+}
+
+// certsLuaIs: msg is sslcollector.lua's line starting with marker.
+func certsLuaIs(msg, marker string) bool {
+	m := certsLuaMsg.FindStringIndex(msg)
+	return m != nil && strings.HasPrefix(msg[m[1]:], marker)
+}
 
 // certsConfirm watches the error log after the reload. Lines from workers
 // that ran BEFORE the reload (in before: they drain with the old
@@ -384,7 +408,7 @@ var certsSignalPID = regexp.MustCompile(`worker process ([0-9]+) exited on signa
 // at its first handshake; a new worker that turns it off says so on an ERR
 // line; a new worker dying on a signal, or an [emerg] (the master refusing
 // the new configuration), ends the wait at once.
-func certsConfirm(d deps, at int64, before map[int]bool) confirmResult {
+func certsConfirm(d deps, at int64, master int, before map[int]bool) confirmResult {
 	deadline := time.Now().Add(certsConfirmWait)
 	var on int
 	var bad []string
@@ -398,30 +422,35 @@ func certsConfirm(d deps, at int64, before map[int]bool) confirmResult {
 		on, bad, res = 0, bad[:0], confirmOK
 		for _, l := range bytes.Split(b, []byte("\n")) {
 			line := string(l)
-			if m := certsSignalPID.FindStringSubmatch(line); m != nil {
-				if pid, _ := strconv.Atoi(m[1]); !before[pid] {
-					res, bad = confirmCrash, append(bad, line)
-				}
+			level, pid, msg, ok := certsParse(line)
+			if !ok {
 				continue
 			}
-			if strings.Contains(line, "[emerg]") {
-				if res != confirmCrash {
-					res = confirmRejected
+			if pid == master {
+				// the master's own lines: a worker's death, or the
+				// configuration refused
+				switch {
+				case level == "alert":
+					if m := certsSignalMsg.FindStringSubmatch(msg); m != nil {
+						if w, _ := strconv.Atoi(m[1]); !before[w] {
+							res, bad = confirmCrash, append(bad, line)
+						}
+					}
+				case level == "emerg":
+					if res != confirmCrash {
+						res = confirmRejected
+					}
+					bad = append(bad, line)
 				}
-				bad = append(bad, line)
 				continue
-			}
-			pid := 0
-			if m := certsLinePID.FindStringSubmatch(line); m != nil {
-				pid, _ = strconv.Atoi(m[1])
 			}
 			if before[pid] {
 				continue
 			}
 			switch {
-			case strings.Contains(line, certsLineOn):
+			case level == "warn" && certsLuaIs(msg, certsLineOn):
 				on++
-			case strings.Contains(line, certsLineOffErr), strings.Contains(line, certsLineSetFail):
+			case level == "error" && (certsLuaIs(msg, certsLineOffErr) || certsLuaIs(msg, certsLineSetFail)):
 				if res == confirmOK {
 					res = confirmOff
 				}
