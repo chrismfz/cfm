@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.18
+
 ### Changed
 - **`cfm edge certs serve on` also requires the installed cfm-edge to carry
   its downgrade guard** (`/usr/lib/cfm-edge/certs-serve-guard-<version>.sh`,
@@ -52,8 +56,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   released instead of being held for the worker's life. The 3a comparison
   goes on as before. Found by the review of the 3b fixes; no node has
   `serve=on`, and no shadow error was seen on the canaries.
-
-## 2026.12.18
 
 ### Added
 - **The edge can serve certificates from cfm-edge's native store (phase 3b),
