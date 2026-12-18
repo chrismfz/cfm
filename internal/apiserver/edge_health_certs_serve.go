@@ -117,6 +117,13 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	if s.BinErr != nil || s.MasterErr != nil || (s.MasterPID > 0 && s.MasterExErr != nil) {
 		return sev.add(check, "unknown", "serve= in "+edgecerts.DropIn+", and a binary that loads it could not be read", ev, "")
 	}
+	if !s.PkgGuard {
+		ev["package_guard"] = false
+		return sev.add(check, "warn",
+			"serve= in "+edgecerts.DropIn+", and the installed cfm-edge carries no downgrade guard ("+edgecerts.PackageGuardGlob+"): a downgrade from it would leave serve= next to a binary that refuses it (every reload failing; only CFM's guard before a start is left)",
+			ev, "upgrade cfm-edge to a build that carries it, or `cfm edge certs serve off`")
+	}
+	ev["package_guard"] = true
 	what := "serves the native store's certificates (serve=on, only the pair each worker's own store would serve)"
 	if s.Parsed.Serve == "off" {
 		what = "says serve=off"

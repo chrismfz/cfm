@@ -19,6 +19,7 @@ import (
 type certsFake struct {
 	active    bool
 	bin       bool  // the installed binary exports the symbol
+	noGuard   bool  // the installed cfm-edge has no downgrade guard
 	binErr    error // it could not be read
 	pid       int
 	master    bool // the running master exports the symbol
@@ -96,6 +97,7 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 		s.ReadFile()
 		s.active = f.active
 		s.BinServe, s.BinErr = f.bin, f.binErr
+		s.PkgGuard = !f.noGuard
 		if f.active {
 			s.MasterPID = f.pid
 			s.MasterServe, s.MasterExErr = f.master, f.masterErr
@@ -173,6 +175,7 @@ func TestCertsServeOnRefusals(t *testing.T) {
 		"installed lacks":       {func(f *certsFake) { f.bin = false }, canaryDropIn, "upgrade cfm-edge first"},
 		"installed unreadable":  {func(f *certsFake) { f.binErr = errors.New("EACCES") }, canaryDropIn, "cannot tell"},
 		"master lacks":          {func(f *certsFake) { f.master = false }, canaryDropIn, "restart the edge into the new binary"},
+		"no package guard":      {func(f *certsFake) { f.noGuard = true }, canaryDropIn, "no downgrade guard"},
 		"master unreadable":     {func(f *certsFake) { f.masterErr = errors.New("EACCES") }, canaryDropIn, "cannot read the running master"},
 		"no master":             {func(f *certsFake) { f.pid = 0 }, canaryDropIn, "has no main process"},
 		"a shape it won't edit": {nil, "cfm_certs_shadow /d.json;\ncfm_body on;\n", "edit it by hand"},

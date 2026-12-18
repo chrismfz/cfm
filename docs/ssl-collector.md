@@ -508,7 +508,11 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   `cfm edge certs` says off, shadow or serving (also a line of `cfm edge`).
   `serve on` is refused unless the drop-in is there (the store runs in
   shadow), `cfm-edge.service` runs, and both the installed binary and the
-  running master (`/proc/<pid>/exe`) export `cfm_certs_serve_v1`. It edits
+  running master (`/proc/<pid>/exe`) export `cfm_certs_serve_v1`, and the
+  installed cfm-edge carries its own downgrade guard
+  (`/usr/lib/cfm-edge/certs-serve-guard-<version>.sh`: its package removes
+  `serve=` when another cfm-edge replaces it with a binary that lacks the
+  symbol, and on its removal; 20261218.150211 and older do not). It edits
   only the `serve=` of the drop-in's one `cfm_certs_shadow` line (through a
   symlink, its target; the operator's comments and other parameters stay; a
   drop-in of another shape is refused, to edit by hand), runs `cfm-edge -t`,

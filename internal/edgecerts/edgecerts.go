@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -30,6 +31,55 @@ var DropIn = "/etc/cfm-edge/cfm-certs.conf"
 
 // EdgeBin is the installed cfm-edge binary.
 var EdgeBin = "/usr/sbin/cfm-edge"
+
+// PackageGuardGlob is cfm-edge's own downgrade guard, one per build: its
+// rpm preun / deb postrm removes serve= when another cfm-edge replaces it and
+// the binary then installed lacks ServeSymbol. A build without it
+// (20261218.150211 and older) leaves serve= behind on a downgrade, next to a
+// binary that refuses it; only this package's guard before a start is left.
+var PackageGuardGlob = "/usr/lib/cfm-edge/certs-serve-guard-*.sh"
+
+// HasPackageGuard: the installed cfm-edge carries its downgrade guard: the
+// executable certs-serve-guard-<V>-<R>.sh of THIS build, its version read
+// from `cfm-edge -v` ("(cfm-edge-<V>-<R>)"); a guard file left behind by
+// another build does not count. When the version cannot be read, any
+// executable match counts.
+func HasPackageGuard() bool {
+	exec := func(p string) bool {
+		fi, err := os.Stat(p)
+		return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+	}
+	if vr := InstalledVersion(); vr != "" {
+		return exec(strings.Replace(PackageGuardGlob, "*", vr, 1))
+	}
+	m, _ := filepath.Glob(PackageGuardGlob)
+	for _, p := range m {
+		if exec(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// edgeVersionRe is cfm-edge's build in `cfm-edge -v`.
+var edgeVersionRe = regexp.MustCompile(`\(cfm-edge-([0-9][0-9A-Za-z.]*-[0-9][0-9A-Za-z.]*)\)`)
+
+// EdgeVersionOutput runs `cfm-edge -v` (a seam for tests).
+var EdgeVersionOutput = func() ([]byte, error) {
+	return osexec.Command(EdgeBin, "-v").CombinedOutput()
+}
+
+// InstalledVersion is the installed cfm-edge's <version>-<release>, or "".
+func InstalledVersion() string {
+	out, err := EdgeVersionOutput()
+	if err != nil {
+		return ""
+	}
+	if m := edgeVersionRe.FindSubmatch(out); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
 
 // ServeSymbol is what a cfm-edge that reads `serve=` exports (cfm-edge #75).
 const ServeSymbol = "cfm_certs_serve_v1"
@@ -236,6 +286,7 @@ type State struct {
 
 	BinServe bool // the installed binary exports ServeSymbol
 	BinErr   error
+	PkgGuard bool // the installed cfm-edge carries its downgrade guard (HasPackageGuard)
 
 	MasterPID   int // 0: no running master (or unknown: MasterErr)
 	MasterErr   error
@@ -267,6 +318,7 @@ func (s *State) ReadBinaries(pid int) {
 	} else {
 		s.BinServe, s.BinErr = HasServe(EdgeBin)
 	}
+	s.PkgGuard = HasPackageGuard()
 	s.MasterPID = pid
 	if pid <= 0 {
 		return
