@@ -140,6 +140,8 @@ check(sslmock._served == "PEM-A", "no native: served as before")
 -- native: name -> { kind, name, cert }; rc_override forces a result code
 local native = {}
 local nat_ver, nat_flags, rc_override = "v1", 0, nil
+local nat_gen = 7
+local no_pem_supported = true
 local asked = {}
 local function stand_in(sni, sni_len, buf, cap, opts, out)
   asked[#asked + 1] = { sni = ffi.string(sni, sni_len), opts = opts, cap = tonumber(cap) }
@@ -148,7 +150,8 @@ local function stand_in(sni, sni_len, buf, cap, opts, out)
     local rc = rc_override
     if rc ~= -4 then return rc end
   end
-  out.generation = 7
+  if opts == 2 and not no_pem_supported then return -6 end
+  out.generation = nat_gen
   out.flags = nat_flags
   local s = sni
   s = ffi.string(s, sni_len):lower():gsub("^%s+", ""):gsub("%s+$", ""):gsub("%.$", "")
@@ -162,7 +165,8 @@ local function stand_in(sni, sni_len, buf, cap, opts, out)
       if tmp:find("%.") and native["*." .. tmp] then hit = native["*." .. tmp]; break end
     end
   end
-  local parts = { nat_ver, hit and hit.name or "", hit and hit.cert or "",
+  local parts = { nat_ver, hit and hit.name or "",
+                  (opts ~= 2 and hit) and hit.cert or "",
                   (opts == 1 and hit) and (hit.key or "K") or "" }
   local need = #parts[1] + #parts[2] + #parts[3] + #parts[4]
   out.version_len, out.name_len, out.cert_len, out.key_len = #parts[1], #parts[2], #parts[3], #parts[4]
@@ -390,6 +394,167 @@ sample("x.c.example")
 check(nat.st.agree == 2 and nat.st.skipped == 2, "a name under a wildcard that was taken: compared")
 sample("noparse.example")
 check(nat.st.skipped == 3, "a pair that did not parse: skipped")
+
+-- ── 11. 3b: the stand-ins for the switch, the parsers and the clock ──────────
+local b3st = find_upvalue(M.set_cert, "_b3st")
+check(b3st ~= nil, "found _b3st")
+local reg, reg_n, freed = {}, 0, 0
+local function pobj(p, len)
+  reg_n = reg_n + 1
+  reg[reg_n] = ffi.string(p, len)
+  return ffi.cast("void *", reg_n)
+end
+local function pem_of(c)
+  if type(c) == "table" then return c.pem end
+  return reg[tonumber(ffi.cast("intptr_t", c))]
+end
+sslmock.set_cert = function(c) sslmock._served = pem_of(c); return true end
+local key_fail = false
+sslmock.set_priv_key = function(k)
+  sslmock._key = pem_of(k)
+  if key_fail then return nil, "key does not match" end
+  return true
+end
+local serve_val = 0
+local function enable3b()
+  enable()
+  nat.md5_out = ffi.new("unsigned char[32]")
+  nat.md5 = function(src, len, dst) ffi.copy(dst, ngx.md5(ffi.string(src, len)), 32) end
+  pcall(ffi.cdef, "typedef struct { long tv_sec; long tv_nsec; } cfm_timespec_t;")
+  nat.ts = ffi.new("cfm_timespec_t")
+  nat.errp = ffi.new("char *[1]")
+  nat.b3 = {
+    serve = function() return serve_val end,
+    pcert = function(p, len) if ffi.string(p, len):sub(1, 3) == "BAD" then return nil end return pobj(p, len) end,
+    pkey = function(p, len) return pobj(p, len) end,
+    fcert = function() freed = freed + 1 end,
+    fkey = function() freed = freed + 1 end,
+    clock = function(_, ts) ts.tv_sec = 1; ts.tv_nsec = 0; return 0 end,
+  }
+  nat.serve = nil
+  for k in pairs(b3st.why) do b3st.why[k] = nil end
+  for k in pairs(b3st.shadow) do b3st.shadow[k] = nil end
+  b3st.served_native, b3st.served_lua, b3st.set_fail = 0, 0, 0
+end
+local P5 = { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" },
+             { "long.example", string.rep("P", 200) } }
+native = {}
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+native["www.a.example"] = { kind = 1, name = "www.a.example", cert = "PEM-A" }
+native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
+native["*.c.example"] = { kind = 2, name = "c.example", cert = "PEM-C" }
+
+-- ── 12. 3b off: the shadow on the 3a sample, never a set from it ─────────────
+enable3b()
+serve_val = 0
+ingest(payload("v1", true, P5, { { "c.example", "PEM-C" } }), "test")
+sslmock._served = nil
+sample("a.example")
+check(b3st.shadow.ok == 1, "the shadow built the native objects: " .. tostring(b3st.shadow.ok))
+check(sslmock._served == "PEM-A", "served by the Lua's own objects (a table, not a native cdata)")
+check(nat.serve == false, "the switch read once: off")
+check(asked[#asked].opts == 1 and asked[#asked - 1].opts == 2,
+  "the shadow asked without the PEMs, then filled with the key")
+sample("x.c.example")
+check(b3st.shadow.ok == 2, "a wildcard in the shadow too")
+local zero = true
+for i = 0, nat.cap - 1 do if nat.buf[i] ~= 0 then zero = false; break end end
+check(zero, "the buffer is zeroed after the shadow")
+
+-- ── 13. 3b on: served natively, only what the Lua would serve ────────────────
+enable3b()
+serve_val = 1
+ingest(payload("v1", true, P5, { { "c.example", "PEM-C" } }), "test")
+sslmock._sni = "a.example"
+M.set_cert()
+check(nat.serve == true, "the switch read once: on")
+check(b3st.served_native == 1 and sslmock._served == "PEM-A" and sslmock._key == "K",
+  "served natively: the same certificate and key (" .. tostring(sslmock._served) .. ")")
+local asked_before = #asked
+M.set_cert()
+check(#asked == asked_before + 1 and asked[#asked].opts == 2, "a cache hit asks once, without the PEMs")
+check(b3st.served_native == 2, "served natively again from the cache")
+sslmock._sni = "www.a.example"
+local objs_before = reg_n
+M.set_cert()
+check(b3st.served_native == 3 and reg_n == objs_before, "another name of the same pair: no new parse")
+-- the native pair differs from the Lua's: the Lua serves (decision 2)
+native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-OTHER" }
+sslmock._sni = "b.example"
+M.set_cert()
+check(sslmock._served == "PEM-B" and b3st.why.disagree == 1, "a different native pair: the Lua's served")
+native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
+-- a Lua miss: never asked to serve
+sslmock._sni = "nope.example"
+asked_before = #asked
+M.set_cert()
+check(#asked <= asked_before + 1, "a Lua miss: the native store is not asked to serve")
+-- another version on the native side: the Lua serves
+nat_ver = "v0"
+sslmock._sni = "a.example"
+M.set_cert()
+check(b3st.why.version == 1 and sslmock._served == "PEM-A", "another version: the Lua serves")
+nat_ver = "v1"
+-- flags: the Lua serves
+nat_flags = 2
+M.set_cert()
+check(b3st.why.flags == 1, "a flag: the Lua serves")
+nat_flags = 0
+-- busy: the Lua serves
+rc_override = -2
+M.set_cert()
+rc_override = nil
+check(b3st.why.busy == 1 and sslmock._served == "PEM-A", "busy: the Lua serves")
+-- a new generation: the cache is dropped and rebuilt
+local gen_before = reg_n
+nat_gen = 8
+M.set_cert()
+check(reg_n > gen_before and b3st.served_native >= 4, "a new generation: parsed again, served natively")
+nat_gen = 7
+-- a cfm-edge without opts 2: the Lua serves
+no_pem_supported = false
+M.set_cert()
+check(b3st.why.args == 1, "no opts 2 (an older cfm-edge): the Lua serves")
+no_pem_supported = true
+
+-- ── 14. a set that fails after the clear: the Lua's pair, serving off ────────
+key_fail = true
+local cleared = 0
+local real_clear = sslmock.clear_certs
+sslmock.clear_certs = function() cleared = cleared + 1; return true end
+sslmock._served = nil
+M.set_cert()
+key_fail = false
+sslmock.clear_certs = real_clear
+check(b3st.set_fail == 1, "set_fail counted")
+check(cleared == 2, "cleared again before the Lua's pair (" .. cleared .. ")")
+check(sslmock._served == "PEM-A", "the Lua's certificate served in the same handshake")
+check(nat.serve == false, "native serving off in this worker after a failed set")
+
+-- ── 15. an error in the native path: the Lua serves, serving off ─────────────
+enable3b()
+serve_val = 1
+ingest(payload("v1", true, P5, { { "c.example", "PEM-C" } }), "test")
+nat.fn = function() error("boom") end
+sslmock._sni = "a.example"
+sslmock._served = nil
+M.set_cert()
+check(sslmock._served == "PEM-A", "an error: the Lua's pair served")
+check(nat.serve == false and b3st.why.error == 1, "an error: native serving off in this worker")
+
+-- ── 16. the summary line carries 3b ──────────────────────────────────────────
+enable3b()
+serve_val = 1
+nat.fn = stand_in
+ingest(payload("v1", true, P5, { { "c.example", "PEM-C" } }), "test")
+lines[1] = {}
+sample("a.example")
+_now = _now + 601
+sample("a.example")
+local sum3
+for _, l in ipairs(lines[1]) do if l:find("native compare: compared=", 1, true) then sum3 = l end end
+check(sum3 ~= nil and sum3:find(" | 3b serve=on native=", 1, true) ~= nil
+  and sum3:find(" us_native=1", 1, false) == nil, "the summary carries 3b: " .. tostring(sum3))
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

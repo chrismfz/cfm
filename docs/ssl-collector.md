@@ -441,6 +441,55 @@ Read (warn):
 Off: remove the drop-in (above); the Lua alone then serves and compares
 nothing.
 
+### Phase 3b: the native store serves (off until `serve=on`)
+
+With cfm-edge's 3b build (cfm-edge #75: `cfm_certs_serve_v1`, a lookup that
+copies no PEM) `set_cert` can serve the native store's objects. It does so
+only when the drop-in says `serve=on` (`cfm_certs_shadow ... serve=on;`, read
+once per worker on its first handshake), and then only for **the pair this
+worker's own store would serve**: the same entry, the same certificate and
+key digests (the operator's decision, cfm-edge ROADMAP §4). The design and
+the reasons are in cfm-edge's ROADMAP §4 "3b design".
+
+- **The order:** this worker's own lookup first. On a miss the native store
+  is never asked to serve. Then, under `pcall`: the 3a terms (the worker's
+  version, flags 0, a replaced store, no unclean name), one lookup without
+  PEMs, the objects from a per-worker cache, and the digests compared.
+  Only with both objects ready does it `clear_certs` and set them. Any
+  failure after the clear (a `set_cert` / `set_priv_key` that returns nil,
+  OpenSSL refusing the key) clears again and sets this worker's own pair in
+  the same handshake (`set_fail`). An error, or one failed set, turns native
+  serving off in that worker (an ERR line says so).
+- **The cache:** one native generation and one version, held as numbers and
+  strings, never as a `uint64` cdata key. It maps names to the pair's
+  digests, and digests to the objects, so one object serves every name of a
+  pair. The objects are parsed from the lookup's buffer
+  (`ngx_http_lua_ffi_parse_pem_cert` / `_priv_key`, so no Lua string is
+  made of the native key), and the buffer is zeroed after every call. The
+  cache is dropped whole when the generation or the version moves: it is
+  detached in the handshake, and the objects are freed in a timer (no
+  collect in the handshake). Over 4096 objects this worker serves its own
+  pair (no eviction).
+- **Shadow while the switch is off:** on the 3a sample the same path runs
+  (the lookup without PEMs, the fill, the parse, the digests) and never sets.
+  Its results are in the summary's `shadow=`. This is how the new cfm-edge
+  paths run on the canaries before any node serves.
+- **Reading:** the 3a summary line gains
+  `| 3b serve=on|off native=N lua=M why=<reason:count,...> set_fail=N
+  us_native=p50/p99 us_lua=p50/p99 shadow=<result:count,...> cache=N`.
+  `why` is why this worker's own pair was served while the switch was on:
+  `nodigest`, `unclean`, `miss`, `busy`, `empty`, `short`, `bad`, `notconf`,
+  `args` (a cfm-edge without the no-PEM lookup), `version`, `flags`,
+  `disagree`, `moved` (the generation moved between the two asks), `cap`,
+  `parse`, `error`. The µs are `set_cert`'s own time (the monotonic clock),
+  up to 256 per path per window. Resumed handshakes do not run the callback.
+- **Turning it on and off:** `cfm edge certs serve on|off` (a later CFM
+  change) checks the running master's binary, writes the drop-in, runs
+  `-t`, reloads and confirms. Until then do not edit `serve=` by hand: an
+  older cfm-edge refuses the parameter, and every later reload would fail.
+  Off is `serve=off` (or no `serve=`) and a reload; this worker's own
+  objects stay ready in every worker throughout.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |
