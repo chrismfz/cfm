@@ -20,6 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`cfm edge certs` and `cfm edge certs serve on|off`**: the native
+  certificate store's state (off, shadow, serving; also a line of
+  `cfm edge`), and the switch of phase 3b. `serve on` is refused unless the
+  store runs in shadow, the edge runs, and both the installed cfm-edge and
+  the running master export `cfm_certs_serve_v1`; it edits only `serve=`,
+  tests, reloads and confirms from the workers' log lines, putting the old
+  file back on a failure. `serve off` removes `serve=` (never writes
+  `serve=off`). No node serves until the operator runs it on a canary
+  (`docs/ssl-collector.md`).
+- **A downgrade of cfm-edge can no longer leave the edge down over
+  `serve=`**: `scripts/cfm-edge-certs-guard.sh` removes it before every edge
+  start and on the package deploy when the installed binary lacks the
+  symbol, and `edge_health` check K (`certs-serve`) warns while a `serve=`
+  sits next to a binary (installed or running) that cannot read it.
+
 ### Fixed
 - **Phase 3b (native certificates): a name over the 4096-pair cache is
   remembered**, so with `serve=on` it costs one lookup without PEMs per

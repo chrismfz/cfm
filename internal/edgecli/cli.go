@@ -9,6 +9,7 @@
 //	cfm edge realip …          = cfm realip …
 //	cfm edge ipv6 [status]     = cfm-edge-listen-v6.sh status
 //	cfm edge body [status]     = cfm-edge's request-body facts (body.go)
+//	cfm edge certs [status]    = cfm-edge's native certificate store (certs.go)
 //
 // and a bare `cfm edge` prints one summary of all of them, read-only. `cfm
 // dnat` and `cfm realip` stay as they are (scripts and the installers call
@@ -16,9 +17,9 @@
 package edgecli
 
 import (
-	"cfm/internal/clihelp"
 	"bufio"
 	"bytes"
+	"cfm/internal/clihelp"
 	"context"
 	"fmt"
 	"io"
@@ -38,17 +39,19 @@ var ListenV6Script = "/usr/share/cfm/scripts/cfm-edge-listen-v6.sh"
 
 // deps are the seams the tests replace; production wires them in Run.
 type deps struct {
-	out     io.Writer
-	errOut  io.Writer
-	summary func() dnat.Summary
-	dnat    func(args []string) int
-	realip  func(args []string) int
-	verdict func(edgeInFront bool) (ok bool, text string)
-	ipv6    func() ([]string, error)
-	check   func(window int) ([]byte, error)
-	setIPv6 func(value string, renderArgs []string) int
-	body    func() bodyState
-	setBody func(on bool) int
+	out      io.Writer
+	errOut   io.Writer
+	summary  func() dnat.Summary
+	dnat     func(args []string) int
+	realip   func(args []string) int
+	verdict  func(edgeInFront bool) (ok bool, text string)
+	ipv6     func() ([]string, error)
+	check    func(window int) ([]byte, error)
+	setIPv6  func(value string, renderArgs []string) int
+	body     func() bodyState
+	setBody  func(on bool) int
+	certs    func() certsState
+	setServe func(on bool) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -68,9 +71,11 @@ func Run(args []string, backend func() firewall.Backend) int {
 		ipv6:  ipv6Status,
 		check: fetchEdgeHealth,
 		body:  readBodyState,
+		certs: readCertsState,
 	}
 	d.setIPv6 = func(value string, renderArgs []string) int { return setIPv6(d, value, renderArgs) }
 	d.setBody = func(on bool) int { return setBody(d, on) }
+	d.setServe = func(on bool) int { return setServe(d, on) }
 	return run(args, d)
 }
 
@@ -111,6 +116,8 @@ func run(args []string, d deps) int {
 		return runCheck(rest, d)
 	case "body":
 		return runBody(rest, d)
+	case "certs":
+		return runCerts(rest, d)
 	case "help", "-h", "--help":
 		fmt.Fprint(d.out, usage)
 		return 0
@@ -133,6 +140,8 @@ const usage = `Usage:
   cfm edge ipv6 on [engine] | off  lift / set the EDGE_LISTEN_V6 kill switch, then render (RELOADS a running edge)
   cfm edge body [status]           cfm-edge's request-body facts: on, off or not reported (docs/edge-body-facts.md)
   cfm edge body on | off           write / remove the cfm_body drop-in (RELOADS a running edge)
+  cfm edge certs [status]          cfm-edge's native certificate store: off, shadow or serving (docs/ssl-collector.md)
+  cfm edge certs serve on | off    let the edge serve the store's certificates, or not (RELOADS the edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 
@@ -221,6 +230,11 @@ func printSummary(d deps) int {
 		if bad {
 			rc = 1
 		}
+		cline, cbad := certsSummary(d.certs())
+		fmt.Fprintln(w, "  Native certs: "+cline)
+		if cbad {
+			rc = 1
+		}
 	}
 
 	// The origin's trust matters as soon as traffic is sent to an edge, running
@@ -279,7 +293,7 @@ func printSummary(d deps) int {
 		}
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge body | cfm edge realip | cfm edge help")
+	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge body | cfm edge certs | cfm edge realip | cfm edge help")
 	return rc
 }
 

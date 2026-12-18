@@ -58,6 +58,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | H | `web-dnat-order` | nft ruleset + WebShield access log |
 | I | `edge-reload-stale` | the edge's processes, `/var/lib/cfm/lua`, the edge unit's journal |
 | J | `served-cert` | the daemon's certificate index, the edge's `/__ssl_debug`, TLS handshakes with the edge |
+| K | `certs-serve` | `/etc/cfm-edge/cfm-certs.conf`, the installed `cfm-edge` and the running master's binary (`/proc/<pid>/exe`) |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -435,6 +436,35 @@ does not look like a host name reads `(other)`, and `cfm edge check` drops
 control characters from what it prints. `next`
 points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 `sslcollector` (the edge's ingest lines).
+
+### K. A `serve=` a binary cannot read (`certs-serve`)
+
+`cfm edge certs serve on` adds `serve=on` to the `cfm_certs_shadow` line of
+`/etc/cfm-edge/cfm-certs.conf` (`docs/ssl-collector.md`, "Phase 3b"). Only a
+cfm-edge that exports `cfm_certs_serve_v1` (cfm-edge #75, 2026-12-18) knows
+the parameter; an older one refuses the whole config. With a `serve=` in the
+drop-in:
+- the installed binary without the symbol (a downgrade) means every config
+  test fails: every reload (the unit's `ExecReload` tests with the installed
+  binary), the next start and the package deploy. Before a start and on the
+  package deploy, `scripts/cfm-edge-certs-guard.sh` removes `serve=`; this
+  check says it is pending. With no edge active, this one still warns: it is
+  what keeps cfm-edge from starting;
+- the running master without it (the package installed a new binary, the edge
+  still runs the old one) means a reload does not take: `systemctl reload`
+  passes (the installed binary tests the config), the master logs `[emerg]`
+  and keeps its old configuration.
+
+Either one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
+cannot be read is `unknown`. Without a `serve=` outside a comment (no store,
+or shadow) the check is `ok` and reads no binary. A drop-in of a shape
+`cfm edge certs` does not edit is `unknown`, unless it has a `serve=` a
+binary cannot read (then `warn`).
+
+Evidence: `drop_in`, `store` (`off`, `shadow`, `serve=on|off`), and with a
+`serve=`: `installed_binary`, `installed_has_symbol` (or
+`installed_error`), `master_pid`, `master_exe`, `master_has_symbol` (or
+`master_exe_error` / `master_error`).
 
 ## Output
 

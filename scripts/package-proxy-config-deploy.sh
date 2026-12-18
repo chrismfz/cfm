@@ -978,6 +978,13 @@ trap '' PIPE
 # dropped again by drop_test_created_cfmedge_logs.
 snapshot_cfmedge_logs
 CFMEDGE_BIN=$(find_first_executable cfm-edge /usr/sbin/cfm-edge || true)
+# Before any config test: a native-certificate `serve=` the installed
+# cfm-edge cannot read (a downgrade) would fail every test and reload. The
+# guard removes it then, and only then (docs/ssl-collector.md, "Phase 3b").
+guard_script=${CFM_EDGE_CERTS_GUARD_SCRIPT:-/usr/share/cfm/scripts/cfm-edge-certs-guard.sh}
+if [ -f "$guard_script" ]; then
+    sh "$guard_script" deploy || true
+fi
 if [ -n "$CFMEDGE_BIN" ] && ! cfmedge_adopted /etc/cfm-edge/nginx.conf; then
     CFMEDGE_NOT_ADOPTED=1
     echo "CFM proxy config: cfm-edge installed but not adopted (its nginx.conf is not CFM's; install-edge.sh adopts it); leaving it unchanged"

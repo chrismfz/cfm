@@ -82,6 +82,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"web-dnat-order":         "web traffic DNAT'd ahead of the edge",
 	"edge-reload-stale":      "edge reload did not take (old Lua, or the unit cannot reload)",
 	"served-cert":            "edge serves another certificate than the daemon's index",
+	"certs-serve":            "native certificate serve= next to a cfm-edge that cannot read it",
 }
 
 func edgeHealthTitle(check string) string {

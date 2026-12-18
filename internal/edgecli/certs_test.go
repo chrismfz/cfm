@@ -1,0 +1,470 @@
+package edgecli
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"cfm/internal/edgecerts"
+)
+
+// certsFake is the outside world of `cfm edge certs`: the binaries (as
+// symbol answers), the master, cfm-edge -t, systemd's reload, and the lines
+// the new workers write after a reload.
+type certsFake struct {
+	active    bool
+	bin       bool  // the installed binary exports the symbol
+	binErr    error // it could not be read
+	pid       int
+	master    bool // the running master exports the symbol
+	masterErr error
+	tErr      bool
+	reloadOK  bool
+	logLines  []string // appended to the error log by a successful reload
+	kids      []int    // the master's children before the reload (old workers)
+	calls     []string
+}
+
+const canaryDropIn = `# cfm-edge native cert store, shadow (canary).
+cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json interval=5s;
+`
+
+func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	dir := t.TempDir()
+	oDrop, oBin, oRun, oLog, oWait, oPoll, oKids := edgecerts.DropIn, bodyEdgeBin, bodyRun, certsErrorLog, certsConfirmWait, certsPoll, certsChildren
+	t.Cleanup(func() {
+		edgecerts.DropIn, bodyEdgeBin, bodyRun, certsErrorLog, certsConfirmWait, certsPoll, certsChildren = oDrop, oBin, oRun, oLog, oWait, oPoll, oKids
+	})
+	certsChildren = func(pid int) ([]int, error) {
+		if pid != f.pid {
+			t.Fatalf("children of %d, master %d", pid, f.pid)
+		}
+		return f.kids, nil
+	}
+	edgecerts.DropIn = filepath.Join(dir, "cfm-certs.conf")
+	if dropIn != "" {
+		if err := os.WriteFile(edgecerts.DropIn, []byte(dropIn), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bodyEdgeBin = filepath.Join(dir, "cfm-edge")
+	if err := os.WriteFile(bodyEdgeBin, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	certsErrorLog = filepath.Join(dir, "error.log")
+	if err := os.WriteFile(certsErrorLog, []byte("2026/12/18 old line\n"+certsLineOn+" (an OLD worker)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	certsConfirmWait, certsPoll = 300*time.Millisecond, 10*time.Millisecond
+	bodyRun = func(name string, args ...string) ([]byte, error) {
+		call := filepath.Base(name) + " " + strings.Join(args, " ")
+		f.calls = append(f.calls, call)
+		switch call {
+		case "cfm-edge -t":
+			if f.tErr {
+				return []byte("nginx: [emerg] invalid parameter \"serve=on\"\n"), errors.New("exit status 1")
+			}
+			return []byte("test is successful\n"), nil
+		case "systemctl reload cfm-edge.service":
+			if !f.reloadOK {
+				return []byte("Job failed\n"), errors.New("exit status 1")
+			}
+			lf, err := os.OpenFile(certsErrorLog, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range f.logLines {
+				_, _ = lf.WriteString(l + "\n")
+			}
+			_ = lf.Close()
+			f.logLines = nil // a second reload (the way back) writes nothing
+			return nil, nil
+		}
+		t.Fatalf("unexpected command %q", call)
+		return nil, nil
+	}
+	var out, errOut bytes.Buffer
+	d := deps{out: &out, errOut: &errOut}
+	d.certs = func() certsState {
+		var s certsState
+		s.ReadFile()
+		s.active = f.active
+		s.BinServe, s.BinErr = f.bin, f.binErr
+		if f.active {
+			s.MasterPID = f.pid
+			s.MasterServe, s.MasterExErr = f.master, f.masterErr
+			s.MasterExe = "/usr/sbin/cfm-edge"
+		}
+		return s
+	}
+	d.setServe = func(on bool) int { return setServe(d, on) }
+	return d, &out, &errOut
+}
+
+func dropText(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(edgecerts.DropIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func healthyCerts() *certsFake {
+	return &certsFake{active: true, bin: true, pid: 42, master: true, reloadOK: true,
+		logLines: []string{luaLine("warn", 9, certsLineOn+" (serve=on)"), luaLine("warn", 10, certsLineOn+" (serve=on)")}}
+}
+
+func TestCertsServeOnConfirmed(t *testing.T) {
+	f := healthyCerts()
+	d, out, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+	}
+	want := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s serve=on;", 1)
+	if got := dropText(t); got != want {
+		t.Fatalf("drop-in:\n%s", got)
+	}
+	if fi, _ := os.Stat(edgecerts.DropIn); fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode not kept: %v", fi.Mode().Perm())
+	}
+	if !has(f.calls, "cfm-edge -t") || !has(f.calls, "systemctl reload cfm-edge.service") {
+		t.Fatalf("calls %v", f.calls)
+	}
+	// the OLD worker's line before the reload is not counted
+	if !strings.Contains(out.String(), "2 new worker(s) confirmed") {
+		t.Fatalf("out=%q", out)
+	}
+}
+
+func TestCertsServeOnNoHandshakeYet(t *testing.T) {
+	f := healthyCerts()
+	f.logLines = nil
+	d, out, _ := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 || !strings.Contains(out.String(), "no new worker has had a handshake yet") {
+		t.Fatalf("rc=%d out=%q", rc, out)
+	}
+}
+
+func TestCertsServeOnWorkerTurnedOff(t *testing.T) {
+	f := healthyCerts()
+	f.logLines = append(f.logLines, luaLine("error", 9, certsLineSetFail+" sni=a.example: the Lua's pair served"))
+	d, _, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 1 || !strings.Contains(errOut.String(), "went off or a set failed") {
+		t.Fatalf("rc=%d err=%q", rc, errOut)
+	}
+}
+
+// Every refusal changes nothing and runs nothing.
+func TestCertsServeOnRefusals(t *testing.T) {
+	cases := map[string]struct {
+		mod    func(*certsFake)
+		dropIn string
+		want   string
+	}{
+		"no drop-in":            {nil, "", "the native store is off"},
+		"edge down":             {func(f *certsFake) { f.active = false }, canaryDropIn, "is not running"},
+		"installed lacks":       {func(f *certsFake) { f.bin = false }, canaryDropIn, "upgrade cfm-edge first"},
+		"installed unreadable":  {func(f *certsFake) { f.binErr = errors.New("EACCES") }, canaryDropIn, "cannot tell"},
+		"master lacks":          {func(f *certsFake) { f.master = false }, canaryDropIn, "restart the edge into the new binary"},
+		"master unreadable":     {func(f *certsFake) { f.masterErr = errors.New("EACCES") }, canaryDropIn, "cannot read the running master"},
+		"no master":             {func(f *certsFake) { f.pid = 0 }, canaryDropIn, "has no main process"},
+		"a shape it won't edit": {nil, "cfm_certs_shadow /d.json;\ncfm_body on;\n", "edit it by hand"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := healthyCerts()
+			if c.mod != nil {
+				c.mod(f)
+			}
+			d, _, errOut := setupCerts(t, f, c.dropIn)
+			if rc := run([]string{"certs", "serve", "on"}, d); rc != 1 || !strings.Contains(errOut.String(), c.want) {
+				t.Fatalf("rc=%d err=%q", rc, errOut)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("ran %v", f.calls)
+			}
+			if c.dropIn != "" && dropText(t) != c.dropIn {
+				t.Fatalf("changed the drop-in: %q", dropText(t))
+			}
+			if c.dropIn == "" {
+				if _, err := os.Stat(edgecerts.DropIn); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("created a drop-in")
+				}
+			}
+		})
+	}
+}
+
+func TestCertsServeOnTestOrReloadFailsPutsBack(t *testing.T) {
+	for _, name := range []string{"test", "reload"} {
+		t.Run(name, func(t *testing.T) {
+			f := healthyCerts()
+			if name == "test" {
+				f.tErr = true
+			} else {
+				f.reloadOK = false
+			}
+			d, _, errOut := setupCerts(t, f, canaryDropIn)
+			if rc := run([]string{"certs", "serve", "on"}, d); rc != 1 {
+				t.Fatalf("rc=%d", rc)
+			}
+			if got := dropText(t); got != canaryDropIn {
+				t.Fatalf("not put back: %q", got)
+			}
+			if !strings.Contains(errOut.String(), "put "+edgecerts.DropIn+" back") {
+				t.Fatalf("err=%q", errOut)
+			}
+			if name == "test" && has(f.calls, "systemctl reload cfm-edge.service") {
+				t.Fatal("reloaded after a failed test")
+			}
+		})
+	}
+}
+
+func TestCertsServeOff(t *testing.T) {
+	on := strings.Replace(canaryDropIn, "interval=5s;", "serve=on interval=5s;", 1)
+	// off works with an older binary: it is the way out of a mismatch
+	f := healthyCerts()
+	f.bin, f.master = false, false
+	d, out, errOut := setupCerts(t, f, on)
+	if rc := run([]string{"certs", "serve", "off"}, d); rc != 0 {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+	}
+	if got := dropText(t); got != canaryDropIn || strings.Contains(got, "serve=") {
+		t.Fatalf("off wrote %q (never serve=off)", got)
+	}
+	if !has(f.calls, "systemctl reload cfm-edge.service") {
+		t.Fatalf("calls %v", f.calls)
+	}
+	// already off: nothing runs
+	f2 := healthyCerts()
+	d2, out2, _ := setupCerts(t, f2, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "off"}, d2); rc != 0 || len(f2.calls) != 0 || !strings.Contains(out2.String(), "already not serving") {
+		t.Fatalf("rc=%d calls=%v out=%q", rc, f2.calls, out2)
+	}
+	// edge down: written, tested, nothing reloaded
+	f3 := healthyCerts()
+	f3.active = false
+	d3, out3, _ := setupCerts(t, f3, on)
+	if rc := run([]string{"certs", "serve", "off"}, d3); rc != 0 || has(f3.calls, "systemctl reload cfm-edge.service") || dropText(t) != canaryDropIn {
+		t.Fatalf("rc=%d calls=%v out=%q", rc, f3.calls, out3)
+	}
+	// a failed test keeps serve= removed and reloads nothing
+	f4 := healthyCerts()
+	f4.tErr = true
+	d4, _, err4 := setupCerts(t, f4, on)
+	if rc := run([]string{"certs", "serve", "off"}, d4); rc != 1 || dropText(t) != canaryDropIn || has(f4.calls, "systemctl reload cfm-edge.service") {
+		t.Fatalf("rc=%d calls=%v err=%q", rc, f4.calls, err4)
+	}
+}
+
+func TestCertsServeOnAlreadyOn(t *testing.T) {
+	on := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s serve=on;", 1)
+	f := healthyCerts()
+	d, out, _ := setupCerts(t, f, on)
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 || len(f.calls) != 0 || !strings.Contains(out.String(), "already serving") {
+		t.Fatalf("rc=%d calls=%v out=%q", rc, f.calls, out)
+	}
+}
+
+func TestCertsStatus(t *testing.T) {
+	on := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s serve=on;", 1)
+	cases := []struct {
+		name   string
+		dropIn string
+		mod    func(*certsFake)
+		rc     int
+		want   string
+	}{
+		{"off", "", nil, 0, "off (no "},
+		{"shadow", canaryDropIn, nil, 0, "shadow (serves nothing)"},
+		{"shadow, old binary", canaryDropIn, func(f *certsFake) { f.bin, f.master = false, false }, 0, "shadow (serves nothing)"},
+		{"serving", on, nil, 0, "SERVING"},
+		{"serving, installed lacks", on, func(f *certsFake) { f.bin = false }, 1, "BROKEN: the installed"},
+		{"serving, master lacks", on, func(f *certsFake) { f.master = false }, 1, "BROKEN: the running master"},
+		{"serving, unknown", on, func(f *certsFake) { f.binErr = errors.New("EACCES") }, 1, "UNKNOWN"},
+		{"unreadable shape", "garbage;\n", nil, 1, "UNKNOWN"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := healthyCerts()
+			if c.mod != nil {
+				c.mod(f)
+			}
+			d, out, _ := setupCerts(t, f, c.dropIn)
+			if rc := run([]string{"certs"}, d); rc != c.rc || !strings.Contains(out.String(), c.want) {
+				t.Fatalf("rc=%d out=%q", rc, out)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("status ran %v", f.calls)
+			}
+		})
+	}
+}
+
+func TestCertsUsageErrors(t *testing.T) {
+	f := healthyCerts()
+	d, _, _ := setupCerts(t, f, canaryDropIn)
+	for _, args := range [][]string{{"certs", "serve"}, {"certs", "serve", "maybe"}, {"certs", "serve", "on", "x"}, {"certs", "nope"}, {"certs", "status", "x"}} {
+		if rc := run(args, d); rc != 2 {
+			t.Errorf("%q: rc=%d", args, rc)
+		}
+	}
+	if len(f.calls) != 0 || dropText(t) != canaryDropIn {
+		t.Fatalf("a usage error ran %v", f.calls)
+	}
+}
+
+func reloads(calls []string) int {
+	n := 0
+	for _, c := range calls {
+		if c == "systemctl reload cfm-edge.service" {
+			n++
+		}
+	}
+	return n
+}
+
+// A new worker dying on a signal: the file goes back and the edge is
+// reloaded again, at once (serving off); a worker that died before the
+// reload (an old one) is not this switch's.
+func TestCertsServeOnNewWorkerCrashTurnsItOff(t *testing.T) {
+	f := healthyCerts()
+	f.kids = []int{3}
+	f.logLines = []string{
+		"2026/12/18 18:00:00 [alert] 42#42: worker process 3 exited on signal 9",
+		"2026/12/18 18:00:01 [alert] 42#42: worker process 11 exited on signal 11 (core dumped)",
+	}
+	d, _, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 1 {
+		t.Fatalf("rc=%d err=%q", rc, errOut)
+	}
+	if dropText(t) != canaryDropIn || reloads(f.calls) != 2 || !strings.Contains(errOut.String(), "turned off again") {
+		t.Fatalf("drop-in %q, calls %v, err %q", dropText(t), f.calls, errOut)
+	}
+	if strings.Contains(errOut.String(), "worker process 3 ") {
+		t.Fatalf("an old worker's death counted: %q", errOut)
+	}
+	// only an old worker died: not this switch's
+	f2 := healthyCerts()
+	f2.kids = []int{3}
+	f2.logLines = append(f2.logLines, "2026/12/18 18:00:00 [alert] 42#42: worker process 3 exited on signal 9")
+	d2, out2, _ := setupCerts(t, f2, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "on"}, d2); rc != 0 || reloads(f2.calls) != 1 || !strings.Contains(out2.String(), "SERVING") {
+		t.Fatalf("rc=%d calls=%v out=%q", rc, f2.calls, out2)
+	}
+}
+
+// The master refusing the new configuration ([emerg] after the reload): the
+// file goes back to what runs, and nothing is reloaded again.
+func TestCertsServeOnRejectedPutsBack(t *testing.T) {
+	f := healthyCerts()
+	f.logLines = []string{"2026/12/18 18:00:00 [emerg] 42#42: invalid parameter \"serve=on\" in /etc/cfm-edge/cfm-certs.conf:2"}
+	d, _, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 1 || dropText(t) != canaryDropIn || reloads(f.calls) != 1 {
+		t.Fatalf("rc=%d drop-in %q calls %v err %q", rc, dropText(t), f.calls, errOut)
+	}
+}
+
+// Lines from workers that ran before the reload (draining with the old
+// configuration) are not the new workers'.
+func TestCertsConfirmIgnoresOldWorkers(t *testing.T) {
+	f := healthyCerts()
+	f.kids = []int{3, 4}
+	f.logLines = []string{
+		luaLine("error", 3, certsLineSetFail+" sni=a.example"),
+		luaLine("warn", 4, certsLineOn+" (serve=on)"),
+		luaLine("warn", 12, certsLineOn+" (serve=on)"),
+	}
+	d, out, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 || !strings.Contains(out.String(), "1 new worker(s) confirmed") {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+	}
+}
+
+// Off works on a drop-in of a shape on refuses (a statement over two lines,
+// a hand edit), through StripServe.
+func TestCertsServeOffAnyShape(t *testing.T) {
+	odd := "cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json\n    serve=on;\n"
+	f := healthyCerts()
+	d, out, errOut := setupCerts(t, f, odd)
+	if rc := run([]string{"certs", "serve", "off"}, d); rc != 0 {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+	}
+	if got := dropText(t); got != "cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json\n;\n" {
+		t.Fatalf("off wrote %q", got)
+	}
+	// status says what it can: unknown shape, serve= next to an old binary
+	f2 := healthyCerts()
+	f2.bin = false
+	d2, out2, _ := setupCerts(t, f2, odd)
+	if rc := run([]string{"certs"}, d2); rc != 1 || !strings.Contains(out2.String(), "it has serve=") {
+		t.Fatalf("rc=%d out=%q", rc, out2)
+	}
+	// on refuses that shape
+	f3 := healthyCerts()
+	d3, _, err3 := setupCerts(t, f3, "cfm_certs_shadow /d.json\n interval=5s;\n")
+	if rc := run([]string{"certs", "serve", "on"}, d3); rc != 1 || len(f3.calls) != 0 || !strings.Contains(err3.String(), "edit it by hand") {
+		t.Fatalf("rc=%d calls=%v err=%q", rc, f3.calls, err3)
+	}
+}
+
+// A symlinked drop-in: its target is edited, the link stays.
+func TestCertsServeSymlinkedDropIn(t *testing.T) {
+	f := healthyCerts()
+	d, out, errOut := setupCerts(t, f, "")
+	target := filepath.Join(filepath.Dir(edgecerts.DropIn), "real.conf")
+	if err := os.WriteFile(target, []byte(canaryDropIn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, edgecerts.DropIn); err != nil {
+		t.Fatal(err)
+	}
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+	}
+	if fi, err := os.Lstat(edgecerts.DropIn); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("the link was replaced")
+	}
+	b, _ := os.ReadFile(target)
+	if !strings.Contains(string(b), "serve=on") {
+		t.Fatalf("target %q", b)
+	}
+	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("target mode %v", fi.Mode().Perm())
+	}
+}
+
+// luaLine is a line as nginx writes sslcollector.lua's ngx.log.
+func luaLine(level string, pid int, msg string) string {
+	return fmt.Sprintf("2026/12/18 18:00:00 [%s] %d#%d: *77 [lua] sslcollector.lua:1533: serve_on(): %s, context: ssl_certificate_by_lua*", level, pid, pid, msg)
+}
+
+// Text a client chose (a URI, a Host) never counts: only nginx's own head
+// and a message that starts right after it.
+func TestCertsConfirmIgnoresClientText(t *testing.T) {
+	f := healthyCerts()
+	f.logLines = []string{
+		`2026/12/18 18:00:00 [error] 12#12: *5 client intended to send too large body, client: 1.2.3.4, request: "GET /[emerg] HTTP/1.1", host: "a.example"`,
+		`2026/12/18 18:00:00 [warn] 12#12: *6 [lua] cfm_waf.lua:884: host=a.example uri=/x worker process 13 exited on signal 11`,
+		`2026/12/18 18:00:00 [error] 12#12: *7 request: "GET /` + certsLineSetFail + ` HTTP/1.1"`,
+		`2026/12/18 18:00:00 [warn] 12#12: *8 [lua] cfm_panel_tunnel.lua:362: uri=/` + certsLineOn,
+		`2026/12/18 18:00:00 [emerg] 12#12: not the master`,
+		`[emerg] 42#42: no date: not nginx's head`,
+		luaLine("warn", 12, certsLineOn+" (serve=on)"),
+	}
+	d, out, errOut := setupCerts(t, f, strings.Replace(canaryDropIn, "interval=5s;", "interval=5s;", 1))
+	if rc := run([]string{"certs", "serve", "on"}, d); rc != 0 || !strings.Contains(out.String(), "1 new worker(s) confirmed") || reloads(f.calls) != 1 {
+		t.Fatalf("rc=%d calls=%v out=%q err=%q", rc, f.calls, out, errOut)
+	}
+	if !strings.Contains(dropText(t), "serve=on") {
+		t.Fatal("client text put the file back")
+	}
+}
