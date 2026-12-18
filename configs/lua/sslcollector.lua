@@ -320,6 +320,7 @@ local NATIVE_BUF_MAX       = 65536
 local _native = {
   fn = nil,            -- ffi.C.cfm_certs_lookup_v1, or nil: not asked
   cache_max = 4096,    -- 3b: objects (pairs) per worker; over it the Lua serves
+  shadow_off = nil,    -- 3b: true once the shadow failed in this worker
   md5 = nil,           -- ffi.C.ngx_http_lua_ffi_md5, or nil: the key is not compared
   off = "",            -- why not asked ("" while it is)
   buf = nil, cap = 0, out = nil,
@@ -1376,14 +1377,14 @@ local function ncache_reset(gen, ver)
   local old = _ncache.objs
   _ncache = { gen = gen, ver = ver, names = {}, objs = {}, nobj = 0 }
   if next(old) ~= nil then
-    local ok = pcall(ngx.timer.at, 0, function()
+    -- a timer refused (pcall failing, or timer.at answering nil: a worker
+    -- exiting, too many pending) needs nothing more: the objects' own
+    -- finalizers (ffi.gc) free them when the GC collects the dropped table,
+    -- and free_objs removes a finalizer before it frees, so never twice
+    pcall(ngx.timer.at, 0, function()
       pcall(free_objs, old)
       collectgarbage("step")
     end)
-    -- no timer (ok false, or timer.at refusing: a worker exiting, too
-    -- many pending): the objects' own finalizers (ffi.gc) free them when
-    -- the GC collects the dropped table
-    if not ok then old = nil end
   end
 end
 
@@ -1483,7 +1484,15 @@ local function native_objects(raw, lua_key, lua_entry)
     -- never parsed nor counted against the cap (the name keeps its digests,
     -- so it is not asked again until the cache moves)
     if not _ncache.objs[dk] and cm == lua_entry.pem_md5 and km == lua_entry.key_md5 then
-      if _ncache.nobj >= nat.cache_max then return nil, "cap" end
+      if _ncache.nobj >= nat.cache_max then
+        -- remembered: the cache only grows within a generation, so this
+        -- name stays over the cap until it moves; without it every
+        -- handshake for the name would copy the key and take two digests
+        -- before answering "cap" again
+        nm.cap = true
+        _ncache.names[lua_key] = nm
+        return nil, "cap"
+      end
       local f = nat.b3
       local c = f.pcert(cp, cl, nat.errp)
       local k = c ~= nil and f.pkey(kp, kl, nat.errp) or nil
@@ -1505,6 +1514,7 @@ local function native_objects(raw, lua_key, lua_entry)
   if nm.cm ~= lua_entry.pem_md5 or nm.km ~= lua_entry.key_md5 then
     return nil, "disagree"
   end
+  if nm.cap then return nil, "cap" end
   local o = _ncache.objs[nm.cm .. nm.km]
   if not o then return nil, "moved" end
   return o.c, o.k
@@ -1542,12 +1552,16 @@ local function native_sample(raw, lua_key, lua_entry)
   if _native.n % NATIVE_SAMPLE ~= 0 then return end
   local ok, err = pcall(native_compare, raw, lua_key, lua_entry)
   -- 3b's shadow while the switch is off: the serving path, never set
-  if ok and _native.fn and _native.b3 and not serve_on() then
+  if ok and _native.fn and _native.b3 and not _native.shadow_off and not serve_on() then
     local sok, serr = pcall(native_shadow, raw, lua_key, lua_entry)
     if not sok then
-      -- the shadow alone stops (the 3a comparison goes on)
+      -- the shadow alone stops (the 3a comparison goes on). _native.b3
+      -- stays: the summary keeps its 3b part (shadow=error:1), and the
+      -- objects the shadow built are released now, not held for the
+      -- worker's life
       bump(_b3st.shadow, "error")
-      _native.b3 = nil
+      _native.shadow_off = true
+      pcall(ncache_reset, nil, nil)
       ngx.log(ngx.ERR, "[sslcollector] native 3b shadow off after an error: ", tostring(serr))
     end
   end

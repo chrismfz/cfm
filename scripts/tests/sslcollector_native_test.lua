@@ -435,6 +435,9 @@ local function enable3b()
     fkey = function(k) freed = freed + 1; free_twice = free_twice or freed_ids[tostring(k)]; freed_ids[tostring(k)] = true end,
   }
   nat.serve = nil
+  nat.shadow_off = nil
+  nat.serve_off = nil
+  b3st.us_native, b3st.us_lua = {}, {}
   for k in pairs(b3st.why) do b3st.why[k] = nil end
   for k in pairs(b3st.shadow) do b3st.shadow[k] = nil end
   b3st.served_native, b3st.served_lua, b3st.set_fail = 0, 0, 0
@@ -582,20 +585,16 @@ M.set_cert()
 check(b3st.why.disagree == 1 and sslmock._key ~= "K-OTHER", "another key: the Lua's pair (decision 2, the key)")
 native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
 -- the name: the native store matches a wildcard where the Lua has the exact name
+-- (the Lua has the exact www.a.example; the native store only the wildcard
+-- *.a.example, with the same certificate: a hit there, under another entry)
 fresh()
-native["a.example"] = nil
-native["*.a.example"] = nil
 native["www.a.example"] = nil
-native["*.example"] = nil
-local saved = native["b.example"]
-native["b.example"] = nil
-sslmock._sni = "b.example"
-native["*.example"] = { kind = 2, name = "example", cert = "PEM-B" }
+native["*.a.example"] = { kind = 2, name = "a.example", cert = "PEM-A" }
+sslmock._sni = "www.a.example"
 M.set_cert()
-check(b3st.why.miss == 1 or b3st.why.disagree == 1, "another entry on the native side: the Lua serves")
-native["*.example"] = nil
-native["b.example"] = saved
-native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+check(b3st.why.disagree == 1 and b3st.served_native == 0,
+  "another entry on the native side (its wildcard, the Lua's exact name): the Lua serves")
+native["*.a.example"] = nil
 native["www.a.example"] = { kind = 1, name = "www.a.example", cert = "PEM-A" }
 -- the cap: one object, a second pair is refused, the first still served
 fresh()
@@ -607,6 +606,12 @@ check(b3st.why.cap == 1 and sslmock._served == "PEM-B", "over the cap: the Lua s
 sslmock._sni = "www.a.example"
 M.set_cert()
 check(b3st.served_native == 2, "another name of a cached pair is not refused by the cap")
+-- the name over the cap is remembered: one ask without PEMs, no fill
+sslmock._sni = "b.example"
+local asked_cap, md5_cap = #asked, md5_calls
+M.set_cert()
+check(b3st.why.cap == 2 and #asked == asked_cap + 1 and asked[#asked].opts == 2 and md5_calls == md5_cap,
+  "a name over the cap is remembered: one ask without PEMs, no fill nor digest")
 -- the fill moved: the generation changed between the two asks
 fresh()
 moved_on_fill = true
@@ -702,6 +707,133 @@ local served_ask = false
 for i = asked_n + 1, #asked do if asked[i].opts == 2 then served_ask = true end end
 check(not served_ask and b3st.served_native == 0, "a Lua miss: the native store is not asked to serve")
 native["only-native.example"] = nil
+
+-- ── 18. what the focused review's mutations survived ─────────────────────────
+-- the clock throws (now_us without its pcall): set_cert serves, no timing
+for _, sv in ipairs({ 0, 1 }) do
+  fresh()
+  serve_val = sv
+  nat.now_us = function() error("clock") end
+  sslmock._served = nil
+  local ok = pcall(M.set_cert)
+  check(ok and sslmock._served == "PEM-A", "a clock that throws: set_cert serves (serve=" .. sv .. ")")
+  check(#b3st.us_lua == 0 and #b3st.us_native == 0, "a clock that throws: nothing timed")
+end
+-- us_lua only without a native attempt before it
+fresh()
+serve_val = 0
+M.set_cert()
+check(#b3st.us_lua == 1, "switch off: the Lua's handshake timed (" .. #b3st.us_lua .. ")")
+fresh()
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A", key = "K-OTHER" }
+M.set_cert()
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+check(b3st.why.disagree == 1 and #b3st.us_lua == 0,
+  "a native attempt then the Lua's pair: not in us_lua (" .. #b3st.us_lua .. ")")
+-- the summary names a worker that turned serving off itself
+local function summary_line()
+  lines[1] = {}
+  nat.sum_at = _now - 601  -- a window started and over
+  nat.n = SAMPLE - 1
+  M.set_cert()
+  local l
+  for _, x in ipairs(lines[1]) do if x:find("native compare: compared=", 1, true) then l = x end end
+  return l or ""
+end
+fresh()
+key_fail = true
+M.set_cert()
+key_fail = false
+check(summary_line():find(" | 3b serve=off(set_fail) ", 1, true) ~= nil, "summary: serve=off(set_fail)")
+fresh()
+nat.fn = function() error("boom") end
+M.set_cert()
+nat.fn = stand_in
+check(summary_line():find(" | 3b serve=off(error) ", 1, true) ~= nil, "summary: serve=off(error)")
+-- the set_fail line carries the sanitised SNI, never the raw one
+fresh()
+key_fail = true
+lines[2] = {}
+sslmock._sni = " a.example\r\n"
+M.set_cert()
+key_fail = false
+local sf
+for _, l in ipairs(lines[2]) do if l:find("native set failed", 1, true) then sf = l end end
+check(sf ~= nil and not sf:find("[\r\n ]a%.example") and sf:find("sni=?a.example??", 1, true) ~= nil,
+  "the set_fail line: the SNI sanitised: " .. tostring(sf))
+sslmock._sni = "a.example"
+-- an error in the shadow: the shadow alone stops, its objects released, the
+-- summary keeps its 3b part, the 3a comparison goes on
+fresh()
+serve_val = 0
+sample("a.example")
+check(b3st.shadow.ok == 1, "the shadow ran once")
+local real_timer2 = ngx.timer.at
+local ran2 = 0
+ngx.timer.at = function(_, f) ran2 = ran2 + 1; f(false); return true end
+freed = 0
+nat.b3.pcert = function() error("shadow boom") end
+sslmock._sni = "b.example"
+sample("b.example")
+ngx.timer.at = real_timer2
+check(b3st.shadow.error == 1 and nat.shadow_off == true and nat.b3 ~= nil,
+  "a shadow error: the shadow off, b3 kept")
+check(ran2 == 1 and freed == 2, "a shadow error: its objects released (" .. ran2 .. ", " .. freed .. ")")
+local cmp = nat.st.compared
+sample("a.example")
+check(nat.st.compared == cmp + 1 and b3st.shadow.ok == 1, "after a shadow error: 3a compares, the shadow does not run")
+local sl = summary_line()
+check(sl:find("shadow=error:1", 1, true) ~= nil and sl:find(" | 3b ", 1, true) ~= nil,
+  "after a shadow error: the summary keeps 3b with shadow=error: " .. sl)
+-- a refused timer (nil, or a throw): the dropped objects are freed by their
+-- finalizers at GC, each once, and the handshake still serves
+for _, refuse in ipairs({ function() return nil, "too many pending" end,
+                          function() error("timer boom") end }) do
+  fresh()
+  M.set_cert()
+  -- earlier sections' dropped objects first, so only this case is counted
+  collectgarbage("collect")
+  collectgarbage("collect")
+  local real_t = ngx.timer.at
+  ngx.timer.at = refuse
+  freed, freed_ids, free_twice = 0, {}, false
+  nat_gen = nat_gen + 1
+  sslmock._served = nil
+  local ok = pcall(M.set_cert)
+  ngx.timer.at = real_t
+  check(ok and sslmock._served == "PEM-A" and freed == 0,
+    "a refused timer: served, nothing freed in the handshake (" .. freed .. ")")
+  collectgarbage("collect")
+  collectgarbage("collect")
+  check(freed == 2 and not free_twice, "a refused timer: the finalizers free the old objects once (" .. freed .. ")")
+end
+-- -1 on a 3a sample in a serving worker (the drop-in gone): no more native
+fresh()
+M.set_cert()
+check(b3st.served_native == 1, "served natively before the drop-in went")
+rc_override = -1
+nat.n = SAMPLE - 1
+M.set_cert()
+rc_override = nil
+local sn = b3st.served_native
+sslmock._served = nil
+M.set_cert()
+check(nat.fn == nil and b3st.served_native == sn and sslmock._served == "PEM-A",
+  "-1 on a sample: this worker stops asking the native store, the Lua serves")
+-- the reservoir: past 256 a later value replaces a kept one
+local keep_us = find_upvalue(M.set_cert, "keep_us")
+check(keep_us ~= nil, "found keep_us")
+if keep_us then
+  local real_random = math.random
+  math.random = function() return 1 end
+  local t = {}
+  for i = 1, 300 do keep_us(t, i) end
+  math.random = real_random
+  check(#t == 256 and t.n == 300 and t[1] == 300 and t[256] == 256,
+    "the reservoir keeps 256 of 300 and replaces past them: #" .. #t .. " n=" .. tostring(t.n) .. " t[1]=" .. tostring(t[1]))
+  keep_us(t, nil)
+  check(t.n == 300, "keep_us(nil) changes nothing")
+end
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

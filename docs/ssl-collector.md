@@ -469,7 +469,9 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   cache is dropped whole when the generation or the version moves: it is
   detached in the handshake, and the objects are freed in a timer (no
   collect in the handshake). Over 4096 pairs (a certificate chain and a
-  key each) this worker serves its own pair (no eviction); a pair whose
+  key each) this worker serves its own pair (no eviction, and the name is
+  remembered, so it costs one lookup without PEMs per handshake, not a
+  fill, until the cache moves); a pair whose
   digests are not this worker's is never parsed nor counted, and one that
   does not parse is remembered and not parsed again for that generation.
 - **Shadow while the switch is off:** on the 3a sample the same path runs
@@ -479,7 +481,8 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   objects it built, per worker, until the generation moves: up to one more
   parsed copy of the sampled pairs next to the worker's own store (worker
   RSS). An error in the shadow turns the shadow off in that worker, never
-  the 3a comparison.
+  the 3a comparison: the summary keeps its 3b part (`shadow=error:1`, an
+  ERR line says why) and the shadow's objects are released.
 - **Reading:** the 3a summary line gains
   `| 3b serve=on|off native=N lua=M why=<reason:count,...> set_fail=N
   us_native=p50/p99 us_lua=p50/p99 shadow=<result:count,...> cache=N`.
@@ -493,8 +496,14 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   FFI under a name of its own, so no other declaration of `clock_gettime`
   can break it), a reservoir of 256 per path per window; `us_lua` counts
   only handshakes with no native attempt before (with the switch off: every
-  one, the baseline). `serve=off(set_fail)` / `off(error)` names a worker
-  that turned it off itself. Resumed handshakes do not run the callback.
+  one, the baseline). With the switch on, `us_lua` is therefore empty in a
+  worker that tries every handshake, and a handshake the native path
+  declined (any `why`) is timed in neither list: compare `us_native` with
+  the same node's `us_lua` from before the switch. `serve=off(set_fail)` /
+  `off(error)` names a worker that turned it off itself; from then on the
+  shadow runs in that worker as with the switch off (after `off(error)` it
+  will likely fail the same way: `shadow=error:1` next to it). Resumed
+  handshakes do not run the callback.
 - **Turning it on and off:** `cfm edge certs serve on|off` (a later CFM
   change) checks the running master's binary, writes the drop-in, runs
   `-t`, reloads and confirms. Until then do not edit `serve=` by hand: an
