@@ -21,6 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **The edge can serve certificates from cfm-edge's native store (phase 3b),
+  off until the drop-in says `serve=on`** (`docs/ssl-collector.md`, cfm-edge
+  ROADMAP §4). It serves only the pair the worker's own store would serve
+  (the same entry, the same certificate and key digests), under `pcall`,
+  with the objects ready before `clear_certs`. Any failure after the clear
+  sets the worker's own pair in the same handshake and turns native serving
+  off in that worker. The objects are parsed once per pair, lazily, from
+  the lookup's buffer (the native key never becomes a Lua string), and held
+  in a per-worker cache for one generation and version, freed in a timer.
+  While the switch is off the same path runs in shadow on the 3a sample.
+  The summary line gains a `| 3b` part: served native/Lua with reasons,
+  `set_fail`, `set_cert` µs p50/p99, the shadow's results, the cache size.
+  Needs cfm-edge #75; an older cfm-edge runs 3a as before.
 - Vhost arms: a shadow reading for farms that come back below the arm bar.
   When an unarmed vhost's crowd reads `contra` (one behaviour tell and one
   concentration tell) below `UNIQIP_ON`, within 24 hours of the lift of an arm
