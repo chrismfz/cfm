@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.18
+
 ### Changed
 - Rule 419's test runs the fixture cfm-edge's `cfm_body` ranks parts by
   (`scripts/tests/fixtures/rule419.txt`, a byte-for-byte copy of cfm-edge's
@@ -28,8 +32,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   2026-12-19 the module reads up to 1000 files of one body (was 20, PHP's
   default), so a shell past the 20th file of an upload is in the facts on a
   host whose PHP takes more (`docs/edge-body-facts.md`, "Files per body").
-
-## 2026.12.18
 
 ### Changed
 - **`cfm edge certs serve on` also requires the installed cfm-edge to carry
