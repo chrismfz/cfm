@@ -1,0 +1,122 @@
+# CFM rule 419 (cfm_waf_detectors.lua detect_body_facts_disguise) on one
+# file part, the condition cfm_body's Part::rank puts first (cfm_body::rule419).
+# Both sides run this file: cfm-edge modules/cfm_body/tests/rule419.rs and
+# CFM scripts/tests/cfm_waf_body_facts_test.lua, from its copy
+# scripts/tests/fixtures/rule419.txt. Keep the two byte for byte equal.
+#
+# class  ext  mm  hits(comma-separated, - for none)  expect(1|0)  note
+jpeg   php   1  -                    1  DISGUISE: shell.php over JPEG bytes
+php    php   1  -                    1  DISGUISE: PHP bytes declared as an image (~mm)
+gif    phtml 1  -                    1  DISGUISE: another script extension
+png    jpg   1  -                    0  ~mm between images, not a script name
+text   php   0  php_tag              0  a .php of PHP text, nothing disguised
+jpeg   -     0  php_tag              1  POLYGLOT: <?php in a JPEG
+png    -     0  php_tag_pct          1  POLYGLOT: the encoded tag
+gif    -     0  ws_c99               1  POLYGLOT: a webshell's name
+ole    -     0  php_tag              1  POLYGLOT: a document with <?php
+png    -     0  php_short            0  the short tag: chance bytes in compressed data
+png    -     0  php_echo             0  a lone <?= in a binary part
+png    -     0  php_echo,system      1  <?= next to a call
+gif    -     0  php_echo,sg_get      1  <?= next to a superglobal
+pdf    -     0  eval                 0  a call alone (a PDF's own JavaScript)
+pdf    -     0  system,sg_get        1  a call next to a superglobal
+riff   -     0  sg_server            0  a superglobal alone
+zip    -     0  php_tag              0  archives are not read for 419
+bin    -     0  php_tag              0  unnamed bytes are not a binary format for 419
+text   -     0  php_tag,system       0  text is 418's, not 419's
+jpeg     -     0  php_tag              1  POLYGLOT in jpeg
+jpeg     -     0  eval                 0  a call alone in jpeg
+png      -     0  php_tag              1  POLYGLOT in png
+png      -     0  eval                 0  a call alone in png
+gif      -     0  php_tag              1  POLYGLOT in gif
+gif      -     0  eval                 0  a call alone in gif
+webp     -     0  php_tag              1  POLYGLOT in webp
+webp     -     0  eval                 0  a call alone in webp
+tiff     -     0  php_tag              1  POLYGLOT in tiff
+tiff     -     0  eval                 0  a call alone in tiff
+ico      -     0  php_tag              1  POLYGLOT in ico
+ico      -     0  eval                 0  a call alone in ico
+pdf      -     0  php_tag              1  POLYGLOT in pdf
+pdf      -     0  eval                 0  a call alone in pdf
+heif_mp4 -     0  php_tag              1  POLYGLOT in heif_mp4
+heif_mp4 -     0  eval                 0  a call alone in heif_mp4
+riff     -     0  php_tag              1  POLYGLOT in riff
+riff     -     0  eval                 0  a call alone in riff
+mkv      -     0  php_tag              1  POLYGLOT in mkv
+mkv      -     0  eval                 0  a call alone in mkv
+mp3      -     0  php_tag              1  POLYGLOT in mp3
+mp3      -     0  eval                 0  a call alone in mp3
+ogg      -     0  php_tag              1  POLYGLOT in ogg
+ogg      -     0  eval                 0  a call alone in ogg
+flac     -     0  php_tag              1  POLYGLOT in flac
+flac     -     0  eval                 0  a call alone in flac
+ole      -     0  php_tag              1  POLYGLOT in ole
+ole      -     0  eval                 0  a call alone in ole
+rtf      -     0  php_tag              1  POLYGLOT in rtf
+rtf      -     0  eval                 0  a call alone in rtf
+elf      -     0  php_tag,system,sg_get 0  elf is not a binary format for 419
+exe      -     0  php_tag,system,sg_get 0  exe is not a binary format for 419
+zip      -     0  php_tag,system,sg_get 0  zip is not a binary format for 419
+gzip     -     0  php_tag,system,sg_get 0  gzip is not a binary format for 419
+empty    -     0  php_tag,system,sg_get 0  empty is not a binary format for 419
+html     -     0  php_tag,system,sg_get 0  html is not a binary format for 419
+xml      -     0  php_tag,system,sg_get 0  xml is not a binary format for 419
+svg      -     0  php_tag,system,sg_get 0  svg is not a binary format for 419
+jpeg     php2  1  -                    1  DISGUISE: .php2 over JPEG bytes
+text     php2  0  -                    0  .php2 of text, nothing disguised
+jpeg     php3  1  -                    1  DISGUISE: .php3 over JPEG bytes
+text     php3  0  -                    0  .php3 of text, nothing disguised
+jpeg     php4  1  -                    1  DISGUISE: .php4 over JPEG bytes
+text     php4  0  -                    0  .php4 of text, nothing disguised
+jpeg     php5  1  -                    1  DISGUISE: .php5 over JPEG bytes
+text     php5  0  -                    0  .php5 of text, nothing disguised
+jpeg     php6  1  -                    1  DISGUISE: .php6 over JPEG bytes
+text     php6  0  -                    0  .php6 of text, nothing disguised
+jpeg     php7  1  -                    1  DISGUISE: .php7 over JPEG bytes
+text     php7  0  -                    0  .php7 of text, nothing disguised
+jpeg     php8  1  -                    1  DISGUISE: .php8 over JPEG bytes
+text     php8  0  -                    0  .php8 of text, nothing disguised
+jpeg     pht   1  -                    1  DISGUISE: .pht over JPEG bytes
+text     pht   0  -                    0  .pht of text, nothing disguised
+jpeg     phps  1  -                    1  DISGUISE: .phps over JPEG bytes
+text     phps  0  -                    0  .phps of text, nothing disguised
+jpeg     phar  1  -                    1  DISGUISE: .phar over JPEG bytes
+text     phar  0  -                    0  .phar of text, nothing disguised
+jpeg     inc   1  -                    1  DISGUISE: .inc over JPEG bytes
+text     inc   0  -                    0  .inc of text, nothing disguised
+jpeg     shtml 1  -                    1  DISGUISE: .shtml over JPEG bytes
+text     shtml 0  -                    0  .shtml of text, nothing disguised
+jpeg     cgi   1  -                    1  DISGUISE: .cgi over JPEG bytes
+text     cgi   0  -                    0  .cgi of text, nothing disguised
+jpeg     pl    1  -                    1  DISGUISE: .pl over JPEG bytes
+text     pl    0  -                    0  .pl of text, nothing disguised
+jpeg     asp   1  -                    1  DISGUISE: .asp over JPEG bytes
+text     asp   0  -                    0  .asp of text, nothing disguised
+jpeg     aspx  1  -                    1  DISGUISE: .aspx over JPEG bytes
+text     aspx  0  -                    0  .aspx of text, nothing disguised
+jpeg     jsp   1  -                    1  DISGUISE: .jsp over JPEG bytes
+text     jsp   0  -                    0  .jsp of text, nothing disguised
+jpeg     jspx  1  -                    1  DISGUISE: .jspx over JPEG bytes
+text     jspx  0  -                    0  .jspx of text, nothing disguised
+jpeg     htaccess 1  -                    1  DISGUISE: .htaccess over JPEG bytes
+text     htaccess 0  -                    0  .htaccess of text, nothing disguised
+php      jpg   1  -                    0  ~mm on .jpg is not a script name
+php      png   1  -                    0  ~mm on .png is not a script name
+php      gif   1  -                    0  ~mm on .gif is not a script name
+php      pdf   1  -                    0  ~mm on .pdf is not a script name
+php      zip   1  -                    0  ~mm on .zip is not a script name
+php      txt   1  -                    0  ~mm on .txt is not a script name
+php      html  1  -                    0  ~mm on .html is not a script name
+php      svg   1  -                    0  ~mm on .svg is not a script name
+png      -     1  -                    0  ~mm with no extension
+png      -     0  php_tag_json         1  POLYGLOT: php_tag_json alone
+png      -     0  php_tag_json2        1  POLYGLOT: php_tag_json2 alone
+png      -     0  ws_b374k             1  POLYGLOT: ws_b374k alone
+png      -     0  ws_r57               1  POLYGLOT: ws_r57 alone
+png      -     0  ws_indoxploit        1  POLYGLOT: ws_indoxploit alone
+png      -     0  ws_0byt3m1n1         1  POLYGLOT: ws_0byt3m1n1 alone
+png      -     0  ws_weevely           1  POLYGLOT: ws_weevely alone
+png      -     0  php_echo_pct         0  the encoded <?= alone
+png      -     0  php_echo_pct,sg_post 1  the encoded <?= next to a superglobal
+png      -     0  php_short,eval,assert,gzinflate,str_rot13,create_func,shell_exec,passthru,system,proc_open,sg_get 1  the review's shape: call + superglobal behind the short tag and nine calls
+png      -     0  ws_unknown           0  a webshell name only one side knows

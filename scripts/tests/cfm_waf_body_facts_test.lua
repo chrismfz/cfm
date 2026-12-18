@@ -242,6 +242,35 @@ do
   check(waf.body_facts_prefilter_miss(cut, { { waf_rule_id = 402 } }) == nil, "miss: a cut line says nothing")
 end
 
+-- ── Rule 419 against the fixture cfm-edge's cfm_body runs too ─────────────────
+-- scripts/tests/fixtures/rule419.txt is cfm-edge's
+-- modules/cfm_body/tests/fixtures/rule419.txt, byte for byte: the module ranks
+-- first (keeps in a long body's line) the part this rule blocks on
+-- (cfm_body::rule419, 2026-12-19). One row = one file part.
+do
+  local fh = assert(io.open("scripts/tests/fixtures/rule419.txt", "r"))
+  local n = 0
+  local ln = 0
+  for line in fh:lines() do
+    ln = ln + 1
+    local t = line:match("^%s*(.-)%s*$")
+    if t ~= "" and t:sub(1, 1) ~= "#" then
+      local class, ext, mm, hits, want = t:match("^(%S+)%s+(%S+)%s+([01])%s+(%S+)%s+([01])")
+      check(class ~= nil, "rule419.txt line " .. ln .. " parses: " .. t)
+      if class then
+        local tok = "F:f:" .. (ext == "-" and "-" or ("." .. ext)) .. ":-:" .. class .. ":100"
+          .. (mm == "1" and "~mm" or "")
+          .. (hits == "-" and "" or ("!" .. hits:gsub(",", "+")))
+        local got = det.detect_body_facts_disguise(P("enc=mp bytes=200 n=1 closed=1 past=0 " .. tok .. " us=1")) ~= nil
+        check(got == (want == "1"), "rule419.txt line " .. ln .. " (" .. tok .. "): got " .. tostring(got))
+        n = n + 1
+      end
+    end
+  end
+  fh:close()
+  check(n >= 110, "rule419.txt: the whole fixture was read (" .. n .. " rows)")
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)
