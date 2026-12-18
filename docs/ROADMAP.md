@@ -35,6 +35,25 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   requests (Jetpack, WooCommerce filters, search boxes). The attacks fell
   into a few shapes, now rules 301 / 332 (`docs/waf.md` "SQLi gaps,
   2026-11-18"). A shape that passes gets its own measured rule.
+  **To review (operator, 2026-12-18):** the ~170 false positives were
+  counted, not read, so the "no" was decided on a number alone. Before
+  it stays decided:
+  - classify them: which apps, which parameters, SQLi or XSS, and whether
+    a few shapes (Jetpack's `token`, WooCommerce's `;` filters, search
+    boxes) make up most of them, so a per-parameter or per-app exclude, or
+    a score threshold, would remove them;
+  - count again what it caught that CFM still lets through after rules
+    301 / 309 / 319 / 332;
+  - weigh it as a TOKENIZER beside the substring rules (it sees evasions
+    they cannot, the "Known gaps" of `docs/waf.md`), not as a list of hits:
+    logonly first, and a family of its own held from autoblock;
+  - where it would run: an `ngx_cfm` job on the query and the body's
+    fields (§9f "More ideas" item 8; C library or a Rust port, either one
+    fuzzed and under ASan), or Go (`go-libinjection`) on the daemon side,
+    which sees only what the edge sends it;
+  - its maintenance: upstream's activity and CVE history, and who fixes
+    it when it breaks.
+  A clean classification reopens it; otherwise this line gets its reasons.
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
   `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
@@ -93,7 +112,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   TRACK / CONNECT. A blanket DAV flag breaks ownCloud / Nextcloud /
   Outlook.
 - **Ideas from naxsi** — [idea] (reviewed 2026-12-13; its score model,
-  learning mode and parser are not worth taking, libinjection stays decided
+  learning mode and parser are not worth taking; libinjection is its own entry
   above). Four small ones, each `logonly` first and measured on the fleet:
   1. Log WHICH field matched (arg / body field / header name) on every hit,
      then allow an exclude scoped to that field (`rule X on field Y on
@@ -686,6 +705,90 @@ A reading ships shadow first, by the rules below; the module tooling
   `/cpanelwebcall` keeps the path in its `proxy_pass`: the location skips the
   WAF, and the path makes nginx send cpsrvd the normalized URI it matched on;
   without it a raw `/json-api/../cpanelwebcall/x` would reach cpsrvd as is.
+
+More ideas (operator discussion, 2026-12-18), none started and not yet
+placed in the order below. Three of that day's ideas were already in this
+list and are notes on their entries here, not new items:
+- response facts: the `cfm_body` scanner reused on the response side is
+  "Outbound response inspection" above, and the br / gzip question still
+  comes first;
+- per-connection timing (body read rate, gaps between chunks, `tcp_info`
+  rtt / retransmits as access-phase variables) belongs with "Slow clients"
+  and "Per-connection behaviour";
+- the JA4 computed once per connection natively, next to CFM's own hello
+  hash in shadow, is the "JA4 native" job of step 3 and the first half of
+  "Fingerprints in the edge".
+
+Most of them reuse what `cfm_certs` built (a blob CFM writes, loaded once
+by the master, flipped atomically, read by every worker; the loader's
+directory check, the publish fence, the package's downgrade guard) or what
+`cfm_body` built (fuzz, ASan, an oracle against a real implementation):
+
+1. **The edge's IP sets in shared memory** — [idea]. The edge ban store is
+   `ngx.shared.cfm_edgeban`, filled by Lua; the fleet feeds (~307k hosts),
+   `block_v4` and the allows reach a proxied client only through the
+   daemon (`internal/proxyipfilter`). One blob (an interval or radix
+   tree, allows included) written by CFM, loaded as `cfm_certs` loads,
+   gives a lookup in the access phase, before any Lua, with one copy per
+   node and no daemon round trip, and no shared dict reset when its size
+   changes on a reload. The daemon stays the writer, and the order (edge
+   ban first, allows first within the filter) stays as `cfm.lua` Step 0e
+   has it. With item 3 the same table can carry the operator's country /
+   ASN / ip client policies (today `/nginx/ippolicy` per client, cached).
+2. **`php_request_fields` in Rust** — [idea]. A field the edge reads
+   differently from PHP is a bypass (CLAUDE.md §6, WAF CVE detectors), and
+   `cfm_body` already reads multipart and urlencoded bodies as PHP does. One
+   reader for the query string, cookies and urlencoded bodies, fuzzed and
+   run against `scripts/tests/php_request_fields_oracle.py` (a real PHP),
+   handed to the Lua as facts. The Lua reader stays as the fallback for an
+   older cfm-edge and as the shadow until both agree on the fleet.
+3. **Geo and ASN as native variables** — [idea]. Today the country is a
+   `resty.maxminddb` FFI call in `cfm_geo.lua` (the `init` that never
+   frees, the two schemas: MaxMind's and IPLocate's flat one), cached per
+   address for 90 s in `cfm_geocache`, and the edge has no ASN at all: the
+   daemon resolves it. The `maxminddb` crate (read-only mmap) gives
+   `$cfm_geo_cc` and `$cfm_asn` in the access phase and drops libmaxminddb
+   from the system dependencies (cfm-edge CLAUDE.md). Both schemas must be
+   read (§6, "Both geo schemas"), tested on the real files, and a database
+   refresh opens a new mapping per generation and never unmaps one under a
+   worker (§6, "mmap'd readers").
+   **What it gives the challenge arming:** with item 1, an operator-armed
+   country / ASN policy (Deny, Challenge, Challenge + click, cfm-web's
+   emergency arms) is matched in the edge from data CFM pushed, without a
+   daemon lookup per new address. That matters most in the flood it is
+   armed for, a rotating proxy pool where every address is new and misses
+   the per-address cache. A Deny could then be answered in the access
+   phase, before the Lua. The decision stays CFM's: the edge only matches
+   the table CFM wrote, a missing table or database reads "not reported",
+   never "no policy". P10's rule does not change: an ASN's reputation never
+   arms alone (`challenge-arming.md` §6.6); this speeds up what an operator
+   armed, and gives the arm's tells an ASN at the edge. The challenge itself
+   (the page, the PoW, the verify) stays with the daemon.
+4. **The clearance cookie verified natively** — [idea]. `cfm_clearance`
+   reaches HMAC through `resty.sha256`'s FFI, which works only because
+   nginx links with `-Wl,-E` (cfm-edge CLAUDE.md, "FFI needs exported
+   symbols"): if that goes, every node's cookies fail. A native verify
+   (valid / expired / bad, the scope and the IP binding) as a variable,
+   with the Lua deciding at Step 2b as now; the same test vectors on both
+   sides.
+5. **Counters and rate limits in a zone of our own** — [idea]. Fixed digest
+   keys and atomic slots: no crc32 collision (today `cfm_shdict.incr` plus
+   cfm-edge's `0001` patch), and a size change does not empty it on a
+   reload. Only for counters that measure a hot path; the rest stay in
+   shdicts.
+6. **Edge events through a shared ring, not the log** — [idea, large]. The
+   webdetector parses access log lines it tails. A ring buffer in shared
+   memory the daemon maps would save the format / parse and the rotation
+   coupling. It changes the contract between the two repos, so it comes
+   after a measurement of what the tail and parse cost today.
+7. **Uploads streamed to ClamAV (INSTREAM) from the body filter** — [idea].
+   The bytes `cfm_body` already reads, sent as they arrive instead of
+   buffered for the Lua (`docs/clamav.md`, inline mode). The timeouts and
+   the fail-open on a slow or absent clamd decide whether it is safe.
+8. **libinjection, measured properly** — [to review], see §1's entry: the
+   2026-11-18 decision counted ~170 false positives but never classified
+   them. As an `ngx_cfm` job (the C library or a Rust port, fuzzed) or in
+   Go (on the edge's facts), only once that review says it is worth it.
 
 Kept a decided no: **the GREASE flag is not a signal** (`challenge.md`
 2026-07-28: a `grease=false` client was Greek residential users behind an
