@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.18
+
 ### Added
 - **The edge can serve certificates from cfm-edge's native store (phase 3b),
   off until the drop-in says `serve=on`** (`docs/ssl-collector.md`, cfm-edge
@@ -42,8 +46,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   On the last week's logs this would have armed 239 farm waves a median 3-20
   minutes before the uniqIP count did, and no vhost whose arms people solve.
   Log only: it arms nothing.
-
-## 2026.12.18
 
 ### Changed
 - **The sslcollector payload carries only the files the scan saw.** The
