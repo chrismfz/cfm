@@ -499,8 +499,11 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   one, the baseline). With the switch on, `us_lua` is therefore empty in a
   worker that tries every handshake, and a handshake the native path
   declined (any `why`) is timed in neither list: compare `us_native` with
-  the same node's `us_lua` from before the switch. `serve=off(set_fail)` / `off(error)` names a worker
-  that turned it off itself. Resumed handshakes do not run the callback.
+  the same node's `us_lua` from before the switch. `serve=off(set_fail)` /
+  `off(error)` names a worker that turned it off itself; from then on the
+  shadow runs in that worker as with the switch off (after `off(error)` it
+  will likely fail the same way: `shadow=error:1` next to it). Resumed
+  handshakes do not run the callback.
 - **Turning it on and off:** `cfm edge certs serve on|off` (a later CFM
   change) checks the running master's binary, writes the drop-in, runs
   `-t`, reloads and confirms. Until then do not edit `serve=` by hand: an

@@ -436,6 +436,7 @@ local function enable3b()
   }
   nat.serve = nil
   nat.shadow_off = nil
+  nat.serve_off = nil
   b3st.us_native, b3st.us_lua = {}, {}
   for k in pairs(b3st.why) do b3st.why[k] = nil end
   for k in pairs(b3st.shadow) do b3st.shadow[k] = nil end
@@ -784,6 +785,41 @@ check(nat.st.compared == cmp + 1 and b3st.shadow.ok == 1, "after a shadow error:
 local sl = summary_line()
 check(sl:find("shadow=error:1", 1, true) ~= nil and sl:find(" | 3b ", 1, true) ~= nil,
   "after a shadow error: the summary keeps 3b with shadow=error: " .. sl)
+-- a refused timer (nil, or a throw): the dropped objects are freed by their
+-- finalizers at GC, each once, and the handshake still serves
+for _, refuse in ipairs({ function() return nil, "too many pending" end,
+                          function() error("timer boom") end }) do
+  fresh()
+  M.set_cert()
+  -- earlier sections' dropped objects first, so only this case is counted
+  collectgarbage("collect")
+  collectgarbage("collect")
+  local real_t = ngx.timer.at
+  ngx.timer.at = refuse
+  freed, freed_ids, free_twice = 0, {}, false
+  nat_gen = nat_gen + 1
+  sslmock._served = nil
+  local ok = pcall(M.set_cert)
+  ngx.timer.at = real_t
+  check(ok and sslmock._served == "PEM-A" and freed == 0,
+    "a refused timer: served, nothing freed in the handshake (" .. freed .. ")")
+  collectgarbage("collect")
+  collectgarbage("collect")
+  check(freed == 2 and not free_twice, "a refused timer: the finalizers free the old objects once (" .. freed .. ")")
+end
+-- -1 on a 3a sample in a serving worker (the drop-in gone): no more native
+fresh()
+M.set_cert()
+check(b3st.served_native == 1, "served natively before the drop-in went")
+rc_override = -1
+nat.n = SAMPLE - 1
+M.set_cert()
+rc_override = nil
+local sn = b3st.served_native
+sslmock._served = nil
+M.set_cert()
+check(nat.fn == nil and b3st.served_native == sn and sslmock._served == "PEM-A",
+  "-1 on a sample: this worker stops asking the native store, the Lua serves")
 -- the reservoir: past 256 a later value replaces a kept one
 local keep_us = find_upvalue(M.set_cert, "keep_us")
 check(keep_us ~= nil, "found keep_us")
