@@ -87,9 +87,10 @@ Scanned sources (`sources.go` `discoverPairs`):
 A pair whose key file is missing, empty or a dangling symlink is not indexed
 (`buildEntry`). A pair that was indexed and fails to build for a moment (a
 cert or key caught mid-rewrite) keeps its entry for 10 minutes
-(`buildFailCarry`); while carried its files are re-read at payload time and
-sent if they hold a PEM block, else left out (the payload is then
-incomplete, see below). A cert file that is gone, or a cert symlink that
+(`buildFailCarry`); while carried it is left out of the payload when its
+files cannot be read, hold no PEM block, or changed since the scan that
+built it (usually the case: they were being rewritten), and the payload is
+then incomplete (see below), so the edge keeps the pair it held. A cert file that is gone, or a cert symlink that
 dangles, drops the entry at once. A pair that stays broken leaves at the
 first Refresh after the 10 minutes (a watcher event, a stat-loop change or
 the hourly rescan).
@@ -159,8 +160,15 @@ hold:
   the PEM: a renewal between the scan and the build would otherwise put the
   new PEM under the old version); only this flag tells the edge that
   something was left out. A left-out changed pair is said on the snapshot's
-  `wrote …` line (`not complete: N pair(s) changed since the scan`), and the
-  stat loop or the watcher rescans within the minute, under a new version. The snapshot and the per-version `/dumpall` build
+  `wrote …` line (`not complete: N pair(s) changed since the scan`), and
+  the build asks for a rescan at once (at most every 10 s, the gap doubling
+  up to 5 min while the rescans do not help, as for a carried pair; the
+  watcher also rescans a watched path within seconds), which moves the
+  version. A file replaced with its mtime and size kept (`cp -p`, `rsync
+  -a`, a restore) is not seen, by this check nor by the version. A
+  `/dumpall` build that lacks only such pairs is shared by the workers for
+  its version (30 s), as a complete one is: during an AutoSSL run each
+  worker would otherwise build its own. The snapshot and the per-version `/dumpall` build
   carry it; the last-resort streamed `/dumpall` (no room for a temp file)
   never does. Every incomplete payload is merged into the store.
 - **It is not a sudden shrink.** A payload under two thirds of the last
@@ -397,8 +405,9 @@ store; the comparison runs under `pcall` and only reads.
   skips only the names it reaches, not the whole worker.
 - **The key is compared too** (since 2026-12-18), by a digest: the lookup
   copies the key (`opts` 1), its md5 is taken straight from the buffer
-  with resty.core's `ngx_http_lua_ffi_md5` (no Lua string of the key is
-  made), and the buffer is zeroed after every call (and before it is
+  with resty.core's `ngx_http_lua_ffi_md5` (no Lua string is made of the
+  native copy; the payload's own `key_pem` was a Lua string already), and
+  the buffer is zeroed after every call (and before it is
   replaced by a larger one). The Lua's own digest is of the `key_pem`
   string the payload already holds, taken at ingest. Without that symbol
   only the certificate is compared.

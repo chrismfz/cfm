@@ -307,8 +307,9 @@ func openCurrentSnapshot(version string) (*os.File, int64, bool) {
 }
 
 // openSnapshotFile opens the snapshot for reading: not through a symlink,
-// and only a regular file. The directory is writable by the edge's user,
-// and a FIFO planted at dump.json blocked a plain open forever — every
+// and only a regular file. The directory was writable by the edge's user
+// before #2123 (0750 root:cfm at every start since), and a FIFO planted at
+// dump.json blocked a plain open forever — every
 // /dumpall and every snapshot write (under snapshotMu) with it.
 func openSnapshotFile(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)

@@ -682,3 +682,93 @@ func TestPayloadLeavesOutAPairChangedSinceTheScan(t *testing.T) {
 		t.Fatalf("unknown key mtime: %+v, want the exact entry sent", r)
 	}
 }
+
+// A pair changed since the scan is counted once (not per name it covers),
+// asks Run for a rescan (once per rescanMinGap), and a build that lacks only
+// such pairs is shared for its version: during an AutoSSL run every worker
+// would otherwise build its own ~110 MB payload per version.
+func TestChangedPairIsCountedOnceAsksARescanAndIsShared(t *testing.T) {
+	col, path := newSnapshotCollector(t)
+	_ = os.Remove(path)
+	a := col.exact["a.example.com"]
+	// one pair with its own files, two names
+	cert2 := a.CertPath + ".2"
+	if err := os.WriteFile(cert2, fakePEM("CERTIFICATE", 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st2, _ := os.Stat(cert2)
+	shared := &Entry{Fingerprint: "fpS", CertPath: cert2, KeyPath: a.KeyPath, CertMTime: st2.ModTime(), CertSize: st2.Size(), NotAfter: time.Now().Add(24 * time.Hour)}
+	putExact(col, "s1.example.com", shared)
+	putExact(col, "s2.example.com", shared)
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(cert2, later, later); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	r, err := col.writePayload(&b, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Changed != 1 || !r.onlyChanged || r.Complete || r.ExactN != 1 {
+		t.Fatalf("one changed pair under two names: %+v, want Changed=1, onlyChanged, not complete", r)
+	}
+	if len(col.rescan) != 1 {
+		t.Fatalf("a rescan asked: %d queued, want 1", len(col.rescan))
+	}
+	<-col.rescan
+	if _, err := col.writePayload(&b, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(col.rescan) != 0 {
+		t.Errorf("a second rescan asked within %s", rescanMinGap)
+	}
+	// a rescan that did not help: the gap doubles (one request in a row so
+	// far: 20 s now)
+	col.rescanLast.Store(time.Now().Add(-15 * time.Second).UnixNano())
+	col.askRescan()
+	if len(col.rescan) != 0 {
+		t.Errorf("asked again 15 s later after a rescan that did not help, want a 20 s gap")
+	}
+	col.rescanLast.Store(time.Now().Add(-25 * time.Second).UnixNano())
+	col.askRescan()
+	if len(col.rescan) != 1 {
+		t.Errorf("not asked 25 s later, want one")
+	}
+	<-col.rescan
+	// a payload with nothing changed ends the streak
+	col.rescanStreak.Store(4)
+	_, _ = col.writePayload(new(bytes.Buffer), nil)
+	if col.rescanStreak.Load() != 4 {
+		t.Errorf("the streak moved while a pair is still changed")
+	}
+	if err := os.Chtimes(cert2, st2.ModTime(), st2.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = col.writePayload(new(bytes.Buffer), nil)
+	if n := col.rescanStreak.Load(); n != 0 {
+		t.Errorf("streak %d after a payload with nothing changed, want 0", n)
+	}
+	if err := os.Chtimes(cert2, later, later); err != nil {
+		t.Fatal(err)
+	}
+
+	// shared for its version: concurrent workers make one build
+	builds := 0
+	dumpAllAfterStatsHook = func() { builds++ }
+	t.Cleanup(func() { dumpAllAfterStatsHook = nil })
+	s := &sockServer{col: col, cfg: SockServerConfig{Token: strongToken}}
+	b1 := dumpAllBody(t, s)
+	b2 := dumpAllBody(t, s)
+	if builds != 1 || b1 != b2 || strings.Contains(b1, `"s1.example.com"`) {
+		t.Errorf("builds=%d (want 1, shared), same=%v", builds, b1 == b2)
+	}
+
+	// a build missing a name for another reason (an unreadable key) is not
+	// shared, as before
+	key := a.KeyPath + ".x"
+	putExact(col, "k.example.com", &Entry{Fingerprint: "fpK", CertPath: a.CertPath, KeyPath: key, NotAfter: time.Now().Add(24 * time.Hour)})
+	var c bytes.Buffer
+	if r, _ := col.writePayload(&c, nil); r.onlyChanged {
+		t.Errorf("an unreadable key too: %+v, want onlyChanged false", r)
+	}
+}

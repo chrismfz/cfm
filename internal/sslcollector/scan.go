@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -160,9 +161,11 @@ func (c *Collector) Refresh(ctx context.Context) error {
 // once. The payload is still complete without it, the edge REPLACES its store
 // on a complete payload (sslcollector.lua ingest_dumpall), and the site served
 // the default cert until the next Refresh. Carried, the entry stays in the
-// payload: when its files can be read and hold PEM, they are sent; when they
-// cannot or do not (empty, cut mid-write), getPEM skips it and the payload is
-// incomplete, which the edge merges. A pair still failing after this long (a
+// index, and getPEM leaves it out of the payload when its files cannot be
+// read, hold no PEM (empty, cut mid-write), or changed since the scan that
+// built the carried entry (unchangedSinceScan: a carried pair is usually
+// one whose files were rewritten): the payload is then incomplete, and the
+// edge merges it, keeping the pair it held. A pair still failing after this long (a
 // key that became a dangling symlink) leaves the index at the first Refresh
 // past it.
 const buildFailCarry = 10 * time.Minute
@@ -225,9 +228,22 @@ func buildEntry(p Pair, now time.Time) (*Entry, error) {
 	if !fileOK(p.KeyPath) {
 		return nil, errKeyUnusable
 	}
-	b, err := os.ReadFile(p.CertPath)
+	// The cert is stat'ed on the descriptor it is read from, before the
+	// read: a stat after it could record a renewal's mtime next to the old
+	// bytes' fingerprint and names, and the payload's check against the scan
+	// (unchangedSinceScan) would then pass the new bytes under them.
+	cf, err := os.Open(p.CertPath)
 	if err != nil {
 		return nil, err
+	}
+	stC, serr := cf.Stat()
+	b, err := io.ReadAll(cf)
+	_ = cf.Close()
+	if err != nil {
+		return nil, err
+	}
+	if serr != nil {
+		stC = nil
 	}
 	block, _ := pem.Decode(b)
 	if block == nil {
@@ -247,7 +263,6 @@ func buildEntry(p Pair, now time.Time) (*Entry, error) {
 	names = append(names, cert.DNSNames...)
 	names = uniqNamesKeepWild(names)
 
-	stC, _ := os.Stat(p.CertPath)
 	stK, _ := os.Stat(p.KeyPath)
 	var stChain os.FileInfo
 	if p.ChainPath != "" && p.ChainPath != p.CertPath {

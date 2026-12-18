@@ -31,7 +31,11 @@ local sslmock
 sslmock = {
   _sni = "",
   server_name = function() return sslmock._sni end,
-  parse_pem_cert = function(p) return { pem = p } end,
+  -- "BAD..." does not parse (store_pair's failure branch)
+  parse_pem_cert = function(p)
+    if p:sub(1, 3) == "BAD" then return nil, "bad pem" end
+    return { pem = p }
+  end,
   parse_pem_priv_key = function(p) return { pem = p } end,
   clear_certs = function() return true end,
   set_cert = function(c) sslmock._served = c and c.pem; return true end,
@@ -358,13 +362,23 @@ sample("a.example")
 check(nat.st.disagree == 1, "another key for the same certificate: disagree")
 check((lines[1][#lines[1]] or ""):find(" key=differs ", 1, true) ~= nil, "said: " .. tostring(lines[1][#lines[1]]))
 native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+-- a short buffer grows: the old one, which held a key, is zeroed first
+native["long.example"] = { kind = 1, name = "long.example", cert = string.rep("P", 200) }
+local old_buf, old_cap = nat.buf, nat.cap
+for i = 0, old_cap - 1 do old_buf[i] = 0x41 end
+sample("long.example")
+check(nat.cap > old_cap, "the buffer grew")
+local old_zero = true
+for i = 0, old_cap - 1 do if old_buf[i] ~= 0 then old_zero = false; break end end
+check(old_zero, "the old buffer is zeroed before it is replaced")
 
 -- ── 10. a pair the ingest could not take skips only the names it reaches ─────
 enable()
 nat.md5, nat.md5_out = nil, nil
 ingest(payload("v1", true,
   { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" },
-    { "long.example", string.rep("P", 200) }, { "bad.example", nil } },
+    { "long.example", string.rep("P", 200) }, { "bad.example", nil },
+    { "noparse.example", "BAD-PEM" } },
   { { "c.example", "PEM-C" }, { "w.example", nil } }), "test")
 sample("a.example")
 check(nat.st.agree == 1 and nat.st.skipped == 0, "a name the failure does not reach: compared")
@@ -374,6 +388,8 @@ sample("x.w.example")
 check(nat.st.skipped == 2, "a name under a wildcard that failed: skipped")
 sample("x.c.example")
 check(nat.st.agree == 2 and nat.st.skipped == 2, "a name under a wildcard that was taken: compared")
+sample("noparse.example")
+check(nat.st.skipped == 3, "a pair that did not parse: skipped")
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
