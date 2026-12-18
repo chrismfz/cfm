@@ -16,6 +16,11 @@
 --   * -1 (no drop-in) and an error stop this worker asking, never the serve;
 --   * the RAW SNI is passed (the native side normalises it once);
 --   * ingest takes the digest once per distinct cert_pem.
+-- What this does not cover: the real FFI call (the cdef, a Lua string as
+-- const char*, the C side's normalisation). The stand-in normalises as the Lua
+-- does; the C side's parity is cfm-edge's (cfm_certs index.rs tests,
+-- Test::Nginx 24-27), and the real call is exercised by cfm-edge's cfm-conf
+-- with this module and on the canaries.
 
 -- ── Mocks ────────────────────────────────────────────────────────────────────
 local sslmock
@@ -223,19 +228,22 @@ sample("b.example")
 check(nat.st.disagree == 2, "a miss on the native side only: disagree")
 check(#lines[1] == 1, "the second disagreement within a minute is not written (got " .. #lines[1] .. ")")
 _now = _now + 61
-native["evil\n.a.example"] = nil
-sslmock._sni = "x\nforged line"
-for _ = 1, SAMPLE do M.set_cert() end
-check(nat.st.disagree == 2, "a miss on both sides for a junk SNI agrees")
-native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
-native["x.example"] = { kind = 1, name = "x.example", cert = "PEM-X" }
-sample("x.example")
+-- a hostile SNI (a newline to forge a log line) that the native side
+-- answers and the Lua does not: the disagreement line must stay one line
+native["evil\nforged line"] = { kind = 1, name = "evil\nforged line", cert = "PEM-X" }
+sample("evil\nforged line")
 check(nat.st.disagree == 3, "a hit on the native side only: disagree")
 local last = lines[1][#lines[1]] or ""
 check(last:find("(2 since last line)", 1, true) ~= nil, "the line carries what it held back: " .. last)
-check(not last:find("\n", 1, true), "no newline on a disagreement line")
+check(not last:find("\n", 1, true), "no newline on a disagreement line: " .. last)
+check(last:find("lua=miss/-", 1, true) ~= nil and last:find("native=e:evil?forged?line/", 1, true) ~= nil,
+  "the entry's prefix kept, its name sanitised: " .. last)
+check(last:find(" gen=7 ", 1, true) ~= nil, "the generation as an integer: " .. last)
+native["evil\nforged line"] = nil
+native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
 
 -- ── 5. skipped, never a disagreement ─────────────────────────────────────────
+native["x.example"] = { kind = 1, name = "x.example", cert = "PEM-X" }
 local dis = nat.st.disagree
 nat_ver = "v0"
 sample("x.example")
@@ -244,10 +252,13 @@ nat_ver = "v1"
 nat_flags = 1
 sample("x.example")
 check(nat.st.disagree == dis and nat.st.skipped == 2, "a merged native blob: skipped")
+nat_flags = 2
+sample("x.example")
+check(nat.st.disagree == dis and nat.st.skipped == 3, "any other native flag (a later cfm-edge's): skipped")
 nat_flags = 0
 ingest(payload("v1", false, { { "a.example", "PEM-A" } }), "test") -- incomplete: a merge
 sample("x.example")
-check(nat.st.disagree == dis and nat.st.skipped == 3, "a worker whose last ingest merged: skipped")
+check(nat.st.disagree == dis and nat.st.skipped == 4, "a worker whose last ingest merged: skipped")
 ingest(payload("v1", true,
   { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" }, { "b.example", "PEM-B" } },
   { { "c.example", "PEM-C" } }), "test")

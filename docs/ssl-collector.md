@@ -380,9 +380,22 @@ store; the comparison runs under `pcall` and only reads.
 - **Compared only when both should agree:** the native answer is a hit or a
   miss, its version is this worker's own (`_worker_version`), this worker's
   last ingest was a clean replace, and the native blob did not come from a
-  merge. Otherwise the handshake counts as `skipped`; a busy store lock, an
-  empty store, a short buffer (grown once to 64 KB) or a damaged blob count
-  as `busy` / `empty` / `short` / `bad`, never as a disagreement.
+  merge (any bit of the native answer's `flags` skips: a later cfm-edge may
+  add more reasons not to compare). Otherwise the handshake counts as
+  `skipped`; a busy store lock, an empty store, a short buffer (the buffer
+  starts at 16 KB and doubles, up to 64 KB, with one retry per call) or a
+  damaged blob count as `busy` / `empty` / `short` / `bad`, never as a
+  disagreement. One pair this worker could not parse makes its ingest not
+  clean, so the whole worker skips until a clean one (conservative: a node
+  with a permanently broken pair shows `compared=0`).
+- **The key is not compared** (only the certificate): taking it into Lua
+  would leave a private key in a string nothing can wipe. 3b, which serves
+  the native key, compares it first.
+- **Cost:** a digest per distinct PEM at each ingest while the worker may
+  compare (earth: ~1050 distinct PEMs, some 15 ms per ingest; also on a 3a
+  cfm-edge without the drop-in, until its first sampled handshake turns the
+  comparison off), and on a sampled handshake a lookup (tens of µs under the
+  store's lock) and one digest.
 - **Without the drop-in** the lookup answers "not configured" and the worker
   stops asking (one info line); **an older cfm-edge** has no symbol and
   nothing is asked. An error in the comparison stops that worker asking and
@@ -398,7 +411,13 @@ Read (warn):
   at most one line a minute per worker, the SNI sanitised (a miss is
   reachable with any SNI). Each one is a name the two stores answer
   differently while they claim the same version: compare `cfm ssl dump
-  <name>` with the native `loaded` line of that version.
+  <name>` with the native `loaded` line of that version. One benign cause
+  is known: the version hashes the scan's metadata, not the PEM bytes, and
+  each payload build reads the files again, so a certificate or chain
+  rewritten between the `/dumpall` build this worker took and the snapshot
+  the native store read gives the same version two different PEMs (around a
+  renewal; it ends when the version moves, seconds later). A content digest
+  in the payload would close it (cfm-edge ROADMAP §4).
 
 Off: remove the drop-in (above); the Lua alone then serves and compares
 nothing.

@@ -565,7 +565,10 @@ local function ingest_dumpall(data, src)
 
   local okN, failN = 0, 0
   -- Phase 3a: a digest of each distinct cert_pem (see _native above), only
-  -- while this worker compares with the native store.
+  -- while this worker may compare with the native store: on a 3a cfm-edge
+  -- that is also a node without the drop-in until the first sampled
+  -- handshake turns it off (earth: ~1050 distinct PEMs, ~8 MB of md5, some
+  -- 15 ms per ingest, next to the 7.5k PEM parses store_pair does).
   local want_md5 = _native.fn ~= nil and ngx.md5 ~= nil
   local md5_of = {}
   -- Built aside and swapped in whole below: set_cert reads _store, and this
@@ -1122,6 +1125,9 @@ local function native_compare(raw, lua_key, lua_entry)
     nat.fn = nil
     nat.off = "the native store is not configured (no cfm-certs drop-in)"
     ngx.log(ngx.INFO, "[sslcollector] native compare off: ", nat.off)
+    if nat.st.compared + nat.st.skipped + nat.st.busy > 0 then
+      pcall(native_summary, ngx.now())
+    end
     return
   elseif rc == LOOKUP_BUSY then st.busy = st.busy + 1; return
   elseif rc == LOOKUP_EMPTY then st.empty = st.empty + 1; return
@@ -1133,8 +1139,10 @@ local function native_compare(raw, lua_key, lua_entry)
   local cl = tonumber(out.cert_len)
   local ver = ffi.string(nat.buf, vl)
   -- both stores should hold the same only on these terms
+  -- flags: any bit is a "do not compare" from the native side (1: its blob
+  -- came from a merge; a later cfm-edge may add more, all honoured here)
   if ver ~= _worker_version or not _worker_clean
-     or (tonumber(out.flags) % 2) == 1
+     or tonumber(out.flags) ~= 0
      or (lua_entry and not lua_entry.pem_md5) then
     st.skipped = st.skipped + 1
     return
@@ -1156,10 +1164,15 @@ local function native_compare(raw, lua_key, lua_entry)
   nat.log_suppressed = nat.log_suppressed + 1
   local now = ngx.now()
   if now - nat.log_at >= NATIVE_LOG_INTERVAL then
+    -- "e:"/"w:" kept as is, the name after it sanitised
+    local function show(k)
+      if not k then return "miss" end
+      return k:sub(1, 2) .. safe_sni(k:sub(3))
+    end
     ngx.log(ngx.WARN, "[sslcollector] native disagrees sni=", safe_sni(raw),
-      " lua=", lua_key and safe_sni(lua_key) or "miss", "/", lua_md5 and lua_md5:sub(1, 8) or "-",
-      " native=", nat_key and safe_sni(nat_key) or "miss", "/", nat_md5 and nat_md5:sub(1, 8) or "-",
-      " ver=", ver:sub(1, 12), " gen=", tostring(tonumber(out.generation)),
+      " lua=", show(lua_key), "/", lua_md5 and lua_md5:sub(1, 8) or "-",
+      " native=", show(nat_key), "/", nat_md5 and nat_md5:sub(1, 8) or "-",
+      " ver=", safe_sni(ver:sub(1, 12)), " gen=", (tostring(out.generation):gsub("ULL$", "")),
       " (", nat.log_suppressed, " since last line)")
     nat.log_at = now
     nat.log_suppressed = 0
@@ -1177,6 +1190,7 @@ local function native_sample(raw, lua_key, lua_entry)
     _native.fn = nil
     _native.off = "error: " .. tostring(err)
     ngx.log(ngx.ERR, "[sslcollector] native compare off after an error: ", tostring(err))
+    pcall(native_summary, ngx.now())
     return
   end
   local now = ngx.now()
