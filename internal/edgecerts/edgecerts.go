@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -38,16 +39,46 @@ var EdgeBin = "/usr/sbin/cfm-edge"
 // binary that refuses it; only this package's guard before a start is left.
 var PackageGuardGlob = "/usr/lib/cfm-edge/certs-serve-guard-*.sh"
 
-// HasPackageGuard: the installed cfm-edge carries its downgrade guard (an
-// executable file matching PackageGuardGlob).
+// HasPackageGuard: the installed cfm-edge carries its downgrade guard: the
+// executable certs-serve-guard-<V>-<R>.sh of THIS build, its version read
+// from `cfm-edge -v` ("(cfm-edge-<V>-<R>)"); a guard file left behind by
+// another build does not count. When the version cannot be read, any
+// executable match counts.
 func HasPackageGuard() bool {
+	exec := func(p string) bool {
+		fi, err := os.Stat(p)
+		return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+	}
+	if vr := InstalledVersion(); vr != "" {
+		return exec(strings.Replace(PackageGuardGlob, "*", vr, 1))
+	}
 	m, _ := filepath.Glob(PackageGuardGlob)
 	for _, p := range m {
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+		if exec(p) {
 			return true
 		}
 	}
 	return false
+}
+
+// edgeVersionRe is cfm-edge's build in `cfm-edge -v`.
+var edgeVersionRe = regexp.MustCompile(`\(cfm-edge-([0-9][0-9A-Za-z.]*-[0-9][0-9A-Za-z.]*)\)`)
+
+// EdgeVersionOutput runs `cfm-edge -v` (a seam for tests).
+var EdgeVersionOutput = func() ([]byte, error) {
+	return osexec.Command(EdgeBin, "-v").CombinedOutput()
+}
+
+// InstalledVersion is the installed cfm-edge's <version>-<release>, or "".
+func InstalledVersion() string {
+	out, err := EdgeVersionOutput()
+	if err != nil {
+		return ""
+	}
+	if m := edgeVersionRe.FindSubmatch(out); m != nil {
+		return string(m[1])
+	}
+	return ""
 }
 
 // ServeSymbol is what a cfm-edge that reads `serve=` exports (cfm-edge #75).

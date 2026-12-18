@@ -455,14 +455,19 @@ drop-in:
   passes (the installed binary tests the config), the master logs `[emerg]`
   and keeps its old configuration.
 
-Either one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
+- the installed cfm-edge without its own downgrade guard
+  (`/usr/lib/cfm-edge/certs-serve-guard-<version>.sh` of the installed build,
+  its version read from `cfm-edge -v`): a downgrade from it would leave
+  `serve=` next to a binary that refuses it (20261218.150211 and older).
+
+Each one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
 cannot be read is `unknown`. Without a `serve=` outside a comment (no store,
 or shadow) the check is `ok` and reads no binary. A drop-in of a shape
 `cfm edge certs` does not edit is `unknown`, unless it has a `serve=` a
 binary cannot read (then `warn`).
 
 Evidence: `drop_in`, `store` (`off`, `shadow`, `serve=on|off`), and with a
-`serve=`: `installed_binary`, `installed_has_symbol` (or
+`serve=`: `package_guard`, `installed_binary`, `installed_has_symbol` (or
 `installed_error`), `master_pid`, `master_exe`, `master_has_symbol` (or
 `master_exe_error` / `master_error`).
 

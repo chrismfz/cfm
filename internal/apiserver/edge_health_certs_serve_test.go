@@ -23,7 +23,8 @@ func TestCertsServeFinding(t *testing.T) {
 		{"unreadable", "cfm-edge", edgecerts.State{Exists: true, FileErr: errors.New("EACCES")}, "unknown", "cannot read"},
 		{"shadow", "cfm-edge", edgecerts.State{Exists: true}, "ok", "shadow"},
 		{"shadow, old binary", "cfm-edge", edgecerts.State{Exists: true, BinServe: false}, "ok", "shadow"},
-		{"serving", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 9, MasterServe: true}, "ok", "serves the native store"},
+		{"serving", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 9, MasterServe: true, PkgGuard: true}, "ok", "serves the native store"},
+		{"serving, no package guard", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 9, MasterServe: true}, "warn", "no downgrade guard"},
 		{"installed lacks", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, MasterPID: 9, MasterServe: true}, "warn", "the installed"},
 		{"master lacks", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: serve, BinServe: true, MasterPID: 9}, "warn", "running master (pid 9)"},
 		{"serve=off, old binary", "cfm-edge", edgecerts.State{Exists: true, ServeParam: true, Parsed: edgecerts.Parsed{Serve: "off"}}, "warn", "has serve="},
@@ -43,7 +44,7 @@ func TestCertsServeFinding(t *testing.T) {
 		if f["check"] != "certs-serve" || f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
 			t.Errorf("%s: %v %q", c.name, f["severity"], f["summary"])
 		}
-		if c.sev == "warn" && !strings.Contains(f["next"].(string), "cfm edge certs serve off") {
+		if c.sev == "warn" && !strings.Contains(f["next"].(string), "serve off") {
 			t.Errorf("%s: next %q", c.name, f["next"])
 		}
 	}

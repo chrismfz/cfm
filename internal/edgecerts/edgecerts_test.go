@@ -301,6 +301,9 @@ func TestHasPackageGuard(t *testing.T) {
 	o := PackageGuardGlob
 	t.Cleanup(func() { PackageGuardGlob = o })
 	PackageGuardGlob = filepath.Join(dir, "certs-serve-guard-*.sh")
+	ov := EdgeVersionOutput
+	t.Cleanup(func() { EdgeVersionOutput = ov })
+	EdgeVersionOutput = func() ([]byte, error) { return nil, errors.New("no binary") }
 	if HasPackageGuard() {
 		t.Fatal("none: true")
 	}
@@ -316,6 +319,19 @@ func TestHasPackageGuard(t *testing.T) {
 	}
 	if !HasPackageGuard() {
 		t.Fatal("executable: false")
+	}
+	// with the version readable, only this build's guard counts
+	EdgeVersionOutput = func() ([]byte, error) {
+		return []byte("nginx version: nginx/1.31.11 (cfm-edge-1.31.11-20261218.190000)\n"), nil
+	}
+	if HasPackageGuard() {
+		t.Fatal("another build's guard counted")
+	}
+	EdgeVersionOutput = func() ([]byte, error) {
+		return []byte("nginx version: nginx/1.31.11 (cfm-edge-1.31.11-20261218.180000)\n"), nil
+	}
+	if !HasPackageGuard() || InstalledVersion() != "1.31.11-20261218.180000" {
+		t.Fatalf("this build's guard: %v %q", HasPackageGuard(), InstalledVersion())
 	}
 }
 
