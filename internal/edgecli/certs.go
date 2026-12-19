@@ -457,7 +457,7 @@ func setBlob(d deps, on bool) int {
 		return 1
 	}
 	if on {
-		fmt.Fprintln(d.out, "Native certificates: blob=on (edge reloaded). The reload keeps the loaded store, so the blob is first used when dump.json next changes (a certificate added or renewed); that load's line in "+certsErrorLog+" says blob=used (or why not). A reload goes on parsing dump.json and comparing the blob (blob=same)")
+		fmt.Fprintln(d.out, "Native certificates: blob=on (edge reloaded). The reload keeps the loaded store, so the blob is first used when dump.json next changes (a certificate added or renewed); that load's line in "+certsErrorLog+" says blob=used (or why not). While blob=on the edge compares the blob with dump.json only when it parses (a fallback); blob off turns the compare back on")
 		return 0
 	}
 	fmt.Fprintln(d.out, "Native certificates: blob= removed (edge reloaded); loads parse dump.json again")
