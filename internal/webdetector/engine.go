@@ -978,6 +978,8 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.ChallengeAccessNeedsVerifiedBot = e.challengeAccess.NeedsVerifiedBotFor
 	// The crawler-file lift (isCrawlerFileRequest, crawlerFileLiftOK).
 	e.nginxBridge.CrawlerFileLift = e.crawlerFileLiftHook()
+	// The segment arm narrows the automatic arm only (vhost_segment.go).
+	e.nginxBridge.AutoArmOnly = e.crawlerFileLiftOK
 
 	// Re-assert manual vhost challenges that survived a restart (loaded from
 	// disk in manualChal.init above) now that the bridge exists — push each with

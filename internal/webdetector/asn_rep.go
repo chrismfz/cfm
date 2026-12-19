@@ -246,6 +246,28 @@ func (s *asnRepStore) suspect(asn uint, now time.Time) (suspect, known bool) {
 	return f >= asnSuspectMinFarm && float64(f) >= asnSuspectShare*float64(p+f), true
 }
 
+// The segment arm's "clean" rule (vhost_segment.go): an ASN is spared only on
+// its own evidence of people, at least asnCleanMinPeople people (solved with
+// input) in the window and fewer farm than people. No count, a thin one or a
+// mixed one is not clean: the client is challenged as before, and its
+// outcome then feeds the counts (the arm never starves its own evidence).
+const asnCleanMinPeople = 5
+
+// clean reports whether asn reads clean by the node's own counts.
+func (s *asnRepStore) clean(asn uint, now time.Time) bool {
+	if asn == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.asns[asn]
+	if r == nil {
+		return false
+	}
+	p, f, _ := s.totalsLocked(r, now.UTC().Unix()/86400)
+	return p >= asnCleanMinPeople && f < p
+}
+
 // AsnRepRow is one ASN in the API answer.
 type AsnRepRow struct {
 	ASN     uint     `json:"asn"`
