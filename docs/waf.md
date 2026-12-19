@@ -1061,6 +1061,42 @@ from datacenter addresses (`Go-http-client` `POST /` with text bodies, Psiphon
 **Lesson:** a byte that is framing in a common protocol cannot be a payload
 signal in a body; carve out the byte, not one app's path.
 
+### FP case 14 — `WAF_UPLOAD_CONTENT` (402 / 415) on WordPress in a subdirectory, and a Jetpack zip
+
+**Shape:** a plugin `.zip` uploaded from `plugin-install.php` to
+`/wp/wp-admin/update.php?action=upload-plugin` (titan, a Greek ISP, four
+blocks on 2026-12-05/06, 415 `UPLOAD_PHP_TAG_DEEP:zip`). The plugin
+installer is exempt from the body-PHP rules
+(`is_known_legit_php_upload_endpoint`), but only at the root path, and
+this site runs WordPress under `/wp/`.
+
+**Fix:** the exemption also matches below an install or language prefix
+(`wp_unprefixed`, `cfm_waf_util.lua`): up to three plain segments (letters,
+digits, `-`, `_`) in front of `/wp-admin/` or `/wp-json/`, so
+`/wp/wp-admin/update.php` and the Code Snippets / String Locator saves
+under `/el/wp-json/` (WPML, Polylang; rigel, 2026-12-19) count as the root
+ones. A prefix adds no reach: a path that is no file goes to the same front
+controller as the root one, and the action / route checks are unchanged.
+A script or a dot segment in the prefix, a fourth segment, or path info
+after `update.php` are not exempt. Test:
+`scripts/tests/cfm_waf_php_body_deep_test.lua`.
+
+**Not changed: a zip with PHP in it outside the installer.** The six weeks of
+402 / 415 hits on 8 nodes (2026-11-06..12-19) held two other zip uploads:
+- an attack, earth 2026-12-16: a 215-byte zip with PHP in it, as an icon-font
+  upload through `admin-ajax.php`, from a hosting network;
+- Jetpack, titan 2026-12-17: WordPress.com's media upload
+  (`admin-ajax.php` with Jetpack's signed query, from Automattic's
+  network) of a 67 KB zip into the media library.
+
+A zip carrying PHP is blocked on every path but the installer, whoever
+sends it: the same upload through `async-upload.php` is blocked too.
+cfm-edge's facts do not read archives at all (ClamAV does), so 402 / 415
+are the only edge rules that see a stored entry's `<?php`. A Jetpack-network
+carve-out (as for XML-RPC, `is_known_legit_xmlrpc`) is possible, but was not
+taken for one upload in six weeks.
+
+
 ### Structural anti-patterns to check during rule review
 
 Every one of these surfaced as a real FP above. Read new detector PRs with

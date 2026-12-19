@@ -361,6 +361,32 @@ do
   local util = require("cfm_waf_util")
   check(util.is_known_legit_php_upload_endpoint("/index.php", "rest_route=/code-snippets/v1/snippets") == false,
         "?rest_route= Code Snippets: not exempt")
+  -- WordPress under an install or language prefix (titan, 2026-12-05/06: a
+  -- plugin upload to /wp/wp-admin/update.php blocked four times by 415; rigel,
+  -- 2026-12-19: Code Snippets saves under /el/ and /en/): up to three plain
+  -- segments in front, nothing else.
+  local legit = util.is_known_legit_php_upload_endpoint
+  check(legit("/wp/wp-admin/update.php", "action=upload-plugin") == true, "/wp/ installer: exempt")
+  check(legit("/a/b/c/wp-admin/update.php", "action=upload-theme") == true, "three-segment prefix: exempt")
+  check(legit("/el/wp-json/code-snippets/v1/snippets", "") == true, "/el/ Code Snippets: exempt")
+  check(legit("/blog_2/wp-json/string-locator/v1/save", "") == true, "/blog_2/ String Locator: exempt")
+  check(legit("/a/b/c/d/wp-admin/update.php", "action=upload-plugin") == false, "four-segment prefix: not exempt")
+  check(legit("/wp/wp-admin/update.php", "action=upgrade-plugin") == false, "/wp/ update.php, other action: not exempt")
+  check(legit("/wp/wp-admin/async-upload.php", "") == false, "/wp/ media upload: not exempt")
+  check(legit("/x.php/wp-admin/update.php", "action=upload-plugin") == false, "a script in the prefix: not exempt")
+  check(legit("/x/../wp-admin/update.php", "action=upload-plugin") == false, "a dot segment in the prefix: not exempt")
+  check(legit("/wp/wp-admin/update.php/x", "action=upload-plugin") == false, "/wp/ update.php + path info: not exempt")
+  check(legit("/wpwp-admin/update.php", "action=upload-plugin") == false, "no segment boundary: not exempt")
+  check(legit("/wp-admin/update.php", "action=upload-plugin") == true, "root installer: still exempt")
+  local sub = req("--b\r\nContent-Disposition: form-data; name=\"pluginzip\"; filename=\"x.zip\"\r\nContent-Type: application/zip\r\n\r\n" ..
+                  string.rep("PK", 300) .. "<?php echo 1; ?>\r\n--b--\r\n",
+                  "/wp/wp-admin/update.php", "multipart/form-data; boundary=b")
+  sub.args = "action=upload-plugin"; sub.raw_uri = "/wp/wp-admin/update.php?action=upload-plugin"
+  hit, reason, _, _, _, rid = waf.check(sub)
+  check(not (hit and (rid == 402 or rid == 415)), "/wp/ plugin installer upload: no 402 / 415 (got " .. tostring(reason) .. ")")
+  sub.uri = "/wp/wp-admin/admin-ajax.php"; sub.args = "action=upload-plugin"; sub.raw_uri = "/wp/wp-admin/admin-ajax.php?action=upload-plugin"
+  hit, reason, _, _, _, rid = waf.check(sub)
+  check(hit and (rid == 402 or rid == 415), "the same zip to /wp/ admin-ajax: 402 / 415 (got " .. tostring(rid) .. " " .. tostring(reason) .. ")")
   local oc = req("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"shell.php\"\r\nContent-Type: application/octet-stream\r\n\r\n<?php system($_GET[c]); ?>\r\n--b--\r\n",
                  "/index.php", "multipart/form-data; boundary=b")
   oc.args = "route=tool/upload&rest_route=/code-snippets/x"; oc.raw_uri = "/index.php?" .. oc.args

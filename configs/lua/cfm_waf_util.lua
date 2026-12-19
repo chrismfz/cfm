@@ -103,9 +103,24 @@ end
 -- code-editor endpoints (Code Snippets, String Locator) are keyed on a fixed
 -- request path instead — the property that makes them safe to allowlist in
 -- code, unlike a body-overridable admin-ajax action (see docs/waf.md FP 6/7).
+-- The path below a WordPress install or language prefix: `/wp/wp-admin/...`
+-- (WordPress in a subdirectory: a plugin upload on titan was blocked four
+-- times, 2026-12-05/06), `/el/wp-json/...` (WPML / Polylang). At most three
+-- plain segments (letters, digits, `-`, `_`) are dropped; nil when the path
+-- reaches neither /wp-admin/ nor /wp-json/. A prefix adds no reach: a path
+-- that is no file goes to the same front controller as the root one.
+local function wp_unprefixed(u)
+  for _ = 0, 3 do
+    if u:sub(1, 10) == "/wp-admin/" or u:sub(1, 9) == "/wp-json/" then return u end
+    u = u:match("^/[%w_%-]+(/.*)$")
+    if not u then return nil end
+  end
+  return nil
+end
+
 local function is_known_legit_php_upload_endpoint(uri, args)
-  local u = lower(uri or "")
-  if u == "" then return false end
+  local u = wp_unprefixed(lower(uri or ""))
+  if not u then return false end
 
   -- Code Snippets plugin REST API import/parse flow.
   if u:match("^/wp%-json/code%-snippets/") then
