@@ -30,6 +30,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   later cfm-edge compares, then loads it instead of parsing the JSON. The
   Lua is unchanged.
 
+## 2026.12.19
+
 ### Changed
 - **Native certificates (3b): a pair past the 64 KB lookup buffer is
   remembered** per name until the cache moves, like a name over the cache
@@ -47,8 +49,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   review).
 - **`cfm edge`'s certificate line reads `TLS certs:`**, aligned with the
   other lines (it read `Native certs:`).
-
-_Nothing yet._
+- **The edge's header-order reading is compared with cfm-edge's own list
+  (shadow).** `log-cfm.lua` reads the request's header names through
+  lua-nginx-module's internal FFI, which is not a public API. cfm-edge's
+  patch 0007 gives the same names as `$cfm_hdr_names`. On an edge that has
+  it, the Lua now hashes both lists the same way and logs
+  `[cfm_hdr_order] kind=native_diff` when they disagree, plus a
+  `kind=native_summary` line every 10 minutes per worker (`lua=nil` on a
+  diff line means the FFI reading itself is off on that worker). The `ho`
+  the daemon receives is still the FFI's; nothing changes on an older edge.
+  This is stage 2 of moving the reading into cfm-edge (`edge-native/`
+  "In flight"; the `NATIVE:` note in `log-cfm.lua`).
 
 ### Fixed
 - **WAF rule 418 no longer blocks an image (or other binary file) for a
@@ -57,8 +68,6 @@ _Nothing yet._
   `PAST_PHP_SHORT_FILE` on rigel minutes after 418 went to block
   (2026-12-19). `<?php`, and `<?=` next to a call or a superglobal, still
   count there.
-
-## 2026.12.19
 
 ### Added
 - Vhost arms: the segment arm (`CHALLENGE_VHOST_SEGMENT`, off by default).
