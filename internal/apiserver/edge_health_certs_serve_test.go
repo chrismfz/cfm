@@ -84,7 +84,7 @@ func TestCertsServeFindingBlob(t *testing.T) {
 		want   string
 		next   string
 	}{
-		{"both read both", "cfm-edge", nil, "ok", "blob=on (loads take the daemon's dump.blob)", ""},
+		{"both read both", "cfm-edge", nil, "ok", "blob=on (asked", ""},
 		{"blob only", "cfm-edge", func(s *edgecerts.State) { s.ServeParam, s.Parsed = false, blob }, "ok", "both read blob=", ""},
 		{"installed lacks blob", "cfm-edge", func(s *edgecerts.State) { s.BinBlob = false }, "warn", "has blob=, but the installed", "blob off"},
 		{"master lacks blob", "cfm-edge", func(s *edgecerts.State) { s.MasterBlob = false }, "warn", "lacks cfm_certs_blob_v1", "blob off"},

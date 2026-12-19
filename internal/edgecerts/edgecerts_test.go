@@ -456,3 +456,18 @@ func TestStateMismatchBlob(t *testing.T) {
 		}
 	}
 }
+
+func TestWayOutNamesEveryParameter(t *testing.T) {
+	s := State{Exists: true, ServeParam: true, BlobParam: true, MasterPID: 7}
+	if w := s.WayOut(); w != "cfm edge certs serve off and cfm edge certs blob off" {
+		t.Fatalf("both: %q", w)
+	}
+	s.BinServe, s.MasterServe = true, true
+	if w := s.WayOut(); w != "cfm edge certs blob off" {
+		t.Fatalf("blob only: %q", w)
+	}
+	s.BinBlob, s.MasterBlob = true, true
+	if w := s.WayOut(); w != "" {
+		t.Fatalf("none: %q", w)
+	}
+}

@@ -432,17 +432,36 @@ func (s State) Mismatch() string {
 	return strings.Join(why, "; ")
 }
 
-// MismatchParam is the first parameter Mismatch is about ("serve" or
-// "blob"), for the way out it names; "" when there is none.
-func (s State) MismatchParam() string {
+// MismatchParams are the parameters Mismatch is about ("serve", "blob"),
+// in that order, for the way out it names (every one must go).
+func (s State) MismatchParams() []string {
 	if !s.Exists {
-		return ""
+		return nil
 	}
+	var ps []string
 	if s.ServeParam && ((s.BinErr == nil && !s.BinServe) || (s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterServe)) {
-		return ParamServe
+		ps = append(ps, ParamServe)
 	}
 	if s.BlobParam && ((s.BinErr == nil && !s.BinBlob) || (s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterBlob)) {
-		return ParamBlob
+		ps = append(ps, ParamBlob)
+	}
+	return ps
+}
+
+// MismatchParam is the first of MismatchParams, "" when there is none.
+func (s State) MismatchParam() string {
+	if ps := s.MismatchParams(); len(ps) > 0 {
+		return ps[0]
 	}
 	return ""
+}
+
+// WayOut is the command(s) that remove what Mismatch is about: "cfm edge
+// certs serve off", "... blob off", or both joined by " and ".
+func (s State) WayOut() string {
+	var w []string
+	for _, p := range s.MismatchParams() {
+		w = append(w, "cfm edge certs "+p+" off")
+	}
+	return strings.Join(w, " and ")
 }

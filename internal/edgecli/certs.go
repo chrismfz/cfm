@@ -106,8 +106,7 @@ func certsSummary(s certsState) (line string, bad bool) {
 	case s.FileErr != nil:
 		line := fmt.Sprintf("UNKNOWN (%s: %v)", edgecerts.DropIn, s.FileErr)
 		if m := s.Mismatch(); m != "" {
-			p := s.MismatchParam()
-			line += "; it has " + p + "=, and " + m + ": run cfm edge certs " + p + " off"
+			line += "; it has " + strings.Join(s.MismatchParams(), "= and ") + "=, and " + m + ": run " + s.WayOut()
 		}
 		return line, true
 	}
@@ -116,10 +115,10 @@ func certsSummary(s certsState) (line string, bad bool) {
 		mode = "SERVING (serve=on: the Lua serves the native pair when it is its own)"
 	}
 	if s.Parsed.BlobOn() {
-		mode += "; loads the daemon's blob (blob=on)"
+		mode += "; blob=on (a load for a new dump.json takes the daemon's dump.blob; its line says blob=used)"
 	}
 	if m := s.Mismatch(); m != "" {
-		return mode + "; BROKEN: " + m + ": run cfm edge certs " + s.MismatchParam() + " off", true
+		return mode + "; BROKEN: " + m + ": run " + s.WayOut(), true
 	}
 	var unk []string
 	if s.Parsed.Serve != "" || s.Parsed.Blob != "" {
@@ -458,7 +457,7 @@ func setBlob(d deps, on bool) int {
 		return 1
 	}
 	if on {
-		fmt.Fprintln(d.out, "Native certificates: blob=on (edge reloaded); the next load takes the daemon's blob: its line in "+certsErrorLog+" says blob=used")
+		fmt.Fprintln(d.out, "Native certificates: blob=on (edge reloaded). The reload keeps the loaded store, so the blob is first used when dump.json next changes (a certificate added or renewed); that load's line in "+certsErrorLog+" says blob=used (or why not). A reload goes on parsing dump.json and comparing the blob (blob=same)")
 		return 0
 	}
 	fmt.Fprintln(d.out, "Native certificates: blob= removed (edge reloaded); loads parse dump.json again")

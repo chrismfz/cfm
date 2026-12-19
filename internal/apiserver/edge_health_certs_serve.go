@@ -24,6 +24,7 @@ package apiserver
 
 import (
 	"context"
+	"strings"
 
 	"cfm/internal/edgecerts"
 	"cfm/internal/edgeengine"
@@ -93,10 +94,14 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 		ev["store"] = "shadow"
 		return sev.add(check, "ok", "the native certificate store runs in shadow (no serve=, no blob=): nothing reads a parameter an older binary could refuse", ev, "")
 	}
-	ev["store"] = "serve=" + s.Parsed.Serve
-	if s.BlobParam {
-		ev["store"] = "serve=" + s.Parsed.Serve + " blob=" + s.Parsed.Blob
+	var st []string
+	if s.ServeParam {
+		st = append(st, "serve="+s.Parsed.Serve)
 	}
+	if s.BlobParam {
+		st = append(st, "blob="+s.Parsed.Blob)
+	}
+	ev["store"] = strings.Join(st, " ")
 	if s.FileErr != nil {
 		ev["store"] = "serve=/blob= (a drop-in of another shape)"
 	}
@@ -123,7 +128,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 		p := s.MismatchParam()
 		return sev.add(check, "warn",
 			edgecerts.DropIn+" has "+p+"=, but "+m+": a cfm-edge without "+edgecerts.SymbolOf(p)+" refuses the parameter and with it the whole config",
-			ev, "run `cfm edge certs "+p+" off` (removes "+p+"=, tests, reloads); or bring the binary up to date: upgrade cfm-edge, or restart the edge into the installed binary out of the path (`cfm edge off`, `systemctl restart cfm-edge`, `cfm edge on`)")
+			ev, "run `"+s.WayOut()+"` (removes it, tests, reloads); or bring the binary up to date: upgrade cfm-edge, or restart the edge into the installed binary out of the path (`cfm edge off`, `systemctl restart cfm-edge`, `cfm edge on`)")
 	}
 	if s.FileErr != nil {
 		// a shape `cfm edge certs` does not edit: its serve= value is not
@@ -150,7 +155,11 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	}
 	reads := "serve="
 	if s.BlobParam {
-		what += "; blob=" + s.Parsed.Blob + " (loads take the daemon's dump.blob)"
+		if s.Parsed.Blob == "on" {
+			what += "; blob=on (asked: a load for a new dump.json takes the daemon's dump.blob; the edge's loaded line says whether it did)"
+		} else {
+			what += "; blob=" + s.Parsed.Blob
+		}
 		reads = "serve= and blob="
 		if !s.ServeParam {
 			reads = "blob="

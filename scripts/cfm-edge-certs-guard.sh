@@ -20,7 +20,8 @@
 #   deploy    once from the package deploy, before the edge config is tested
 #   status    say what it would do, change nothing
 #
-# It never adds anything and never touches a drop-in without `serve=`. It
+# It never adds anything and never touches a drop-in without `serve=` or
+# `blob=`. It
 # changes nothing when it cannot tell (no binary, an unreadable binary or
 # drop-in): an unknown is not a decision. It always exits 0.
 #
