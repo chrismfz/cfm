@@ -22,6 +22,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 _Nothing yet._
 
+### Fixed
+- **WAF rule 418 no longer blocks an image (or other binary file) for a
+  chance short tag.** In a binary part the short tag never counts, as for rule
+  419: a 5 MB JPEG uploaded to a listing site was blocked as
+  `PAST_PHP_SHORT_FILE` on rigel minutes after 418 went to block
+  (2026-12-19). `<?php`, and `<?=` next to a call or a superglobal, still
+  count there.
+
 ## 2026.12.19
 
 ### Added

@@ -11345,13 +11345,20 @@ local function bf_part_past(p, pm)
   return not pm or (p.file and next(p.past) ~= nil)
 end
 
+-- In a binary part (an image, a PDF, audio, `bin`, an executable) the short
+-- tag never counts, as for rule 419's POLYGLOT: compressed bytes spell
+-- `<? $x(` by chance. A 5 MB JPEG uploaded to a listing site was 418's
+-- PAST_PHP_SHORT_FILE block on rigel minutes after 418 went to block
+-- (2026-12-19 17:48). `<?=` there still needs a call or a superglobal
+-- (bf_first_evidence).
 local function bf_past_context(p, pm)
-  if bf_part_past(p, pm) then return bf_first_evidence(p, BF_PHP_CONTEXT) end
+  local list = bf_binary(p) and BF_POLYGLOT_CONTEXT or BF_PHP_CONTEXT
+  if bf_part_past(p, pm) then return bf_first_evidence(p, list) end
   if p.file then return nil end
   local echo_ok = not bf_binary(p)
     or bf_first(p, BF_PHP_CALLS) ~= nil or bf_first(p, BF_SUPERGLOBALS) ~= nil
-  for i = 1, #BF_PHP_CONTEXT do
-    local m = BF_PHP_CONTEXT[i]
+  for i = 1, #list do
+    local m = list[i]
     if p.hits[m] and p.past[m] and (echo_ok or not BF_ECHO[m]) then return m end
   end
   return nil

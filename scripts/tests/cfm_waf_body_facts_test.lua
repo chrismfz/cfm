@@ -71,6 +71,28 @@ end
 check(det.detect_body_facts_past(P(EDITOR)) == "PAST_PHP_TAG_FIELD", "418: editor save PAST_PHP_TAG_FIELD")
 check(det.detect_body_facts_past(P(EDITOR:gsub("past=1", "past=0"))) == nil, "418: past=0 is not past")
 
+-- 418 never counts the short tag in a binary part (rigel, 2026-12-19 17:48:
+-- a 5 MB listing JPEG blocked as PAST_PHP_SHORT_FILE), with or without pm=1
+do
+  local jpg = "enc=mp bytes=5010849 n=3 closed=1 past=1 pm=1 f:tlw_listing_upload_image:-:-:text:1 f:csrf_token:-:-:text:64 " ..
+    "F:file:.jpg:image/jpeg:jpeg:5010379!php_short+past_php_short us=11239"
+  check(det.detect_body_facts_past(P(jpg), "/website_is/listing-directory/seller/listings/products/index.php", "") == nil,
+        "418: the rigel JPEG's chance short tag is no hit")
+  check(det.detect_body_facts_past(P((jpg:gsub(" pm=1", ""):gsub("%+past_php_short", ""))), "/x.php", "") == nil,
+        "418: the same without pm=1")
+  for _, cls in ipairs({ "png", "gif", "pdf", "bin", "elf", "mp3" }) do
+    check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 pm=1 F:f:.x:-:" .. cls .. ":89000!php_short+past_php_short us=3"), "/x.php", "")
+          == nil, "418: php_short in " .. cls .. " is no hit")
+  end
+  -- the short tag still counts in text, and <?php in a binary part still does
+  check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 pm=1 F:f:.txt:-:text:89000!php_short+past_php_short us=3"), "/x.php", "")
+        == "PAST_PHP_SHORT_FILE", "418: php_short in a text file")
+  check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 pm=1 F:f:.jpg:-:jpeg:89000!php_short+php_tag+past_php_tag us=3"), "/x.php", "")
+        == "PAST_PHP_TAG_FILE", "418: <?php in a JPEG")
+  check(det.detect_body_facts_past(P("enc=mp bytes=90000 n=1 closed=1 past=1 pm=1 F:f:.gif:-:gif:89000!php_echo+sg_get+past_php_echo us=3"), "/x.php", "")
+        == "PAST_PHP_ECHO_FILE", "418: <?= next to a superglobal in a GIF")
+end
+
 -- cfm-edge #83 (2026-12-19): past_<marker> per part, pm=1 in the head
 do
   local f = P("enc=ue bytes=40100 n=1 closed=0 past=1 pm=1 f:x:-:-:php:40090!php_tag+system+past_system us=3")
