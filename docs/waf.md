@@ -1551,10 +1551,15 @@ the shell (`HIDDEN`, logonly).
 
 **Past per marker (2026-12-20, cfm-edge #83).** A line with `pm=1` marks, per
 part, each marker that ended past the window (`+past_<marker>`; `p.past` in
-the parsed facts). There 418 counts a part only on what the Lua rules did not
-read: a PHP-context marker that is itself past, or a call and a superglobal of
-which at least one is past. A `<?php` in a long post's first 32 KB with a later
-`system(` is no longer a hit (it was the reason 418 blocks files only). What
+the parsed facts). There 418 counts a **field** only on what the Lua rules did
+not read: a PHP-context marker that is itself past, or a call and a superglobal
+of which at least one is past. A `<?php` in a long post's first 32 KB with a
+later `system(` is no longer a hit (it was the reason 418 blocks files only).
+A **file** counts on any PHP context once some marker of that same part is
+past (no longer a marker in another part): an opener can end just inside the
+window while what makes it PHP lies beyond (`<?=` ending at byte 32768, then
+`` `$_GET[c]` ``), where 402 and 415, which need the expression, see nothing
+(independent review). A file's early `<?php` is 402's block anyway. What
 it does not change: `past_` means *some* occurrence ended past the window, so
 a post with a second `<?php` block after 32 KB still counts. Fields therefore
 stay logonly, now measured on this sharper signal, until a burn-in says

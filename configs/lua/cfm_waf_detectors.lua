@@ -11255,14 +11255,16 @@ function _M.detect_body_facts_past(f, raw_uri, args)
 end
 
 -- body_facts_past_enforced(tag): 418 enforces (blocks) PHP context in an
--- uploaded FILE only (2026-12-20). The facts say past=1 for the BODY, not for
--- the marker (independent review): a field whose `<?php` sits in the first
--- 32 KB, which the Lua rules read and do not block (an article explaining
--- PHP, a long post save), counts once any marker of the body ends past 32 KB.
--- In a file part that early `<?php` is 402's already (it blocks it), so a
--- FILE tag adds no false hit of its own. A field (`_FIELD`), a call next to a
--- superglobal (`_SG_`) and HIDDEN stay logonly whatever 418's mode, until
--- cfm-edge reports `past` per part.
+-- uploaded FILE only (2026-12-20). An older cfm-edge says past=1 for the BODY
+-- (independent review): a field whose `<?php` sits in the first 32 KB, which
+-- the Lua rules read and do not block (a long post save), counted once any
+-- marker of the body ended past 32 KB. In a file part that early `<?php` is
+-- 402's already, so a FILE tag adds no false hit of its own. cfm-edge #83
+-- marks past per marker (pm=1, bf_past_context), but `past_` means SOME
+-- occurrence ended past the window, so a post with a second `<?php` block
+-- after 32 KB still counts: a field (`_FIELD`), a call next to a superglobal
+-- (`_SG_`) and HIDDEN stay logonly whatever 418's mode, by choice, until a
+-- burn-in on the per-marker facts.
 function _M.body_facts_past_enforced(tag)
   if type(tag) ~= "string" or tag:sub(1, 5) ~= "PAST_" then return false end
   return tag:sub(-5) == "_FILE" and not tag:find("_SG_", 1, true)
@@ -11271,14 +11273,26 @@ end
 -- The tag of every part with evidence; the first enforced one wins over any
 -- logged-only one wherever it sits, so a decoy field (`x=eval($_GET[1])`) in
 -- front of the shell cannot turn its block into a log line (review).
--- With pm=1 a part counts only on what ended past the window, what the Lua
--- rules here did not read: a PHP-context marker that is itself past, or a
--- call and a superglobal of which at least one is past. A `<?php` in a long
--- post's first 32 KB with a later `system(` no longer counts (2026-12-20).
+-- With pm=1 (cfm-edge #83) the past is per part:
+--   * a FIELD counts only on what ended past the window, what the Lua rules
+--     here did not read: a PHP-context marker that is itself past, or a call
+--     and a superglobal of which at least one is past. A `<?php` in a long
+--     post's first 32 KB with a later `system(` no longer counts.
+--   * a FILE counts on any PHP context once some marker of THAT part is past
+--     (no longer one in another part). Stricter would miss an opener that
+--     ends just inside the window while what makes it PHP lies beyond:
+--     `<?=` ending at byte 32768, then `$_GET[c]` (independent review; 402
+--     and 415 need the expression, which they cannot read). A file's early
+--     `<?php` is 402's block anyway.
 -- Without pm=1 (an older cfm-edge) the body-wide past=1 stands for every
 -- marker, as before.
+local function bf_part_past(p, pm)
+  return not pm or (p.file and next(p.past) ~= nil)
+end
+
 local function bf_past_context(p, pm)
-  if not pm then return bf_first_evidence(p, BF_PHP_CONTEXT) end
+  if bf_part_past(p, pm) then return bf_first_evidence(p, BF_PHP_CONTEXT) end
+  if p.file then return nil end
   local echo_ok = not bf_binary(p)
     or bf_first(p, BF_PHP_CALLS) ~= nil or bf_first(p, BF_SUPERGLOBALS) ~= nil
   for i = 1, #BF_PHP_CONTEXT do
@@ -11308,7 +11322,7 @@ bf_past_visible = function(f, editor)
       else
         local c = bf_first(p, BF_PHP_CALLS)
         if c and bf_first(p, BF_SUPERGLOBALS)
-           and (not f.pm or bf_any_past(p, BF_PHP_CALLS) or bf_any_past(p, BF_SUPERGLOBALS)) then
+           and (bf_part_past(p, f.pm) or bf_any_past(p, BF_PHP_CALLS) or bf_any_past(p, BF_SUPERGLOBALS)) then
           tag = "PAST_" .. c:upper() .. "_SG" .. where
         end
       end

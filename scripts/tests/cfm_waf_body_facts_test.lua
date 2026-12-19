@@ -89,7 +89,20 @@ do
   -- a file: the same rule, and it still blocks when its tag is past
   local file = "enc=mp bytes=90000 n=1 closed=1 past=1 pm=1 F:up:.txt:text/plain:text:89000!php_tag+past_php_tag us=3"
   check(det.detect_body_facts_past(P(file), "/index.php", "") == "PAST_PHP_TAG_FILE", "418 pm: a file's tag past the window")
-  check(det.detect_body_facts_past(P((file:gsub("%+past_php_tag", ""))), "/index.php", "") == nil, "418 pm: a file's early tag is 402's")
+  check(det.detect_body_facts_past(P((file:gsub("%+past_php_tag", ""))), "/index.php", "") == nil, "418 pm: a file's early tag, nothing past, is 402's")
+  -- independent review: an opener ending just inside the window, what makes
+  -- it PHP beyond (402 / 415 need the expression): a file still counts
+  local straddle = "enc=mp bytes=40000 n=1 closed=1 past=1 pm=1 F:up:.txt:text/plain:text:39900!php_echo+sg_get+past_sg_get us=3"
+  check(det.detect_body_facts_past(P(straddle), "/index.php", "") == "PAST_PHP_ECHO_FILE", "418 pm: <?= at the window's edge, $_GET past it")
+  check(det.body_facts_past_enforced("PAST_PHP_ECHO_FILE"), "418 pm: the straddling file blocks")
+  local short = "enc=mp bytes=40000 n=1 closed=1 past=1 pm=1 F:up:.txt:text/plain:text:39900!php_short+system+past_system us=3"
+  check(det.detect_body_facts_past(P(short), "/index.php", "") == "PAST_PHP_SHORT_FILE", "418 pm: <? at the window's edge, a call past it")
+  -- a past marker in ANOTHER part no longer makes a file's early tag count
+  local other = "enc=mp bytes=90000 n=2 closed=1 past=1 pm=1 F:up:.txt:text/plain:text:100!php_tag f:z:-:-:text:89000!eval+past_eval us=3"
+  check(det.detect_body_facts_past(P(other), "/index.php", "") == nil, "418 pm: another part's past marker is not this file's")
+  -- the same straddle in a FIELD is no hit (fields need the marker itself past; logonly anyway)
+  check(det.detect_body_facts_past(P((straddle:gsub("F:up:%.txt:text/plain", "f:up:-:-"))), "/index.php", "") == nil,
+        "field straddle: the opener itself is not past (fields need it; logonly anyway)")
   -- without pm=1 (an older cfm-edge): the body-wide past=1, as before
   check(det.detect_body_facts_past(P("enc=ue bytes=40100 n=1 closed=0 past=1 f:x:-:-:php:40090!php_tag+system us=3"), "/index.php", "")
         == "PAST_PHP_TAG_FIELD", "418 without pm: as before")

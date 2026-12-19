@@ -37,8 +37,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Changed
 - **WAF rule 418 reads cfm-edge's past-per-marker facts** (cfm-edge #83:
   `+past_<marker>`, `pm=1`). On such a line a part counts only on what the
-  Lua rules did not read: a PHP-context marker that is itself past 32 KB, or a
-  call and a superglobal of which one is past. A long post whose `<?php` sits
+  Lua rules did not read: for a field, a PHP-context marker that is itself
+  past 32 KB, or a call and a superglobal of which one is past; for a file,
+  any PHP context once a marker of that part is past (an opener ending just
+  inside the window, its expression beyond, still blocks: review). A long post whose `<?php` sits
   in its first 32 KB no longer counts because a later marker ended past them.
   Fields stay logonly (a second `<?php` block after 32 KB still counts:
   burn-in first); files keep blocking. Without `pm=1` (an older cfm-edge),
