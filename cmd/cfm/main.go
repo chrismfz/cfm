@@ -775,8 +775,17 @@ func runDaemon(args []string) {
 		// root:root before the cfm group was in place). Without this,
 		// the edge (cfm user) cannot read the snapshot on startup
 		// until it successfully writes a new one. Not through a symlink.
-		if err := safefs.ChownRegularFile("/var/lib/cfm/sslcollector/dump.json", cfmGID); err != nil {
-			logging.Logf("[startup] WARNING snapshot: %v", err)
+		// The blob and manifest beside it (cfm-edge phase 3c) as well: an
+		// unchanged snapshot is not rewritten, so a file left root:root
+		// would stay unreadable to the edge.
+		for _, p := range []string{
+			"/var/lib/cfm/sslcollector/dump.json",
+			"/var/lib/cfm/sslcollector/dump.blob",
+			"/var/lib/cfm/sslcollector/dump.manifest",
+		} {
+			if err := safefs.ChownRegularFile(p, cfmGID); err != nil {
+				logging.Logf("[startup] WARNING snapshot: %v", err)
+			}
 		}
 		// Site Cache dirs (root:cfm 0770, parent traversable) — see
 		// ensureSiteCacheDirs in site_cache_dirs.go.

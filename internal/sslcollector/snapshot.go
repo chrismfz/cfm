@@ -89,7 +89,7 @@ func (c *Collector) WriteSnapshot() {
 		// (snapshot_manifest.go): the first write after an upgrade, or after
 		// a crash between the renames, makes all three.
 		if ok && h.Complete && h.Version != "" && h.Version == c.Stats().Version && !forceSnapshot() &&
-			manifestBound(f, path, h.Version) {
+			(manifestBound(f, path, h.Version) || !manifestVersionOK(h.Version)) {
 			// On the open file: by name, a symlink swapped in meanwhile
 			// would have root stamp its target.
 			now := time.Now()

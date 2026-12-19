@@ -126,7 +126,13 @@ func parseManifest(s string) (snapshotManifest, error) {
 			return m, fmt.Errorf("want %q, have %q", key, f[0])
 		}
 		i++
-		num := func(s string) (uint64, error) { return strconv.ParseUint(s, 10, 64) }
+		num := func(s string) (uint64, error) {
+			// canonical decimal only, as the writer writes it
+			if s == "" || (len(s) > 1 && s[0] == '0') {
+				return 0, fmt.Errorf("not canonical")
+			}
+			return strconv.ParseUint(s, 10, 64)
+		}
 		var err error
 		var n uint64
 		switch key {
@@ -170,7 +176,7 @@ func parseManifest(s string) (snapshotManifest, error) {
 			if len(f) != 3 || !isSHA256Hex(f[2]) {
 				return m, fmt.Errorf("bad blob")
 			}
-			if n, err = num(f[1]); err != nil || n > 1<<32 {
+			if n, err = num(f[1]); err != nil || n > 1<<32-1 {
 				return m, fmt.Errorf("bad blob size")
 			}
 			m.HasBlob, m.BlobSize, m.BlobSum = true, int64(n), f[2]
@@ -217,7 +223,7 @@ func fileDevIno(f *os.File) (dev, ino uint64, size int64, ok bool) {
 
 // manifestBound says whether the manifest next to the open snapshot f is
 // bound to it (its device, inode and size) at this version, and, when it
-// names a blob, that the blob is there at its size. Skip-if-unchanged
+// names a blob, that the blob is there with its size and sha256. Skip-if-unchanged
 // requires it, so the first write after the daemon's upgrade, or after a
 // crash between the renames, makes all three.
 func manifestBound(f *os.File, snapshot, version string) bool {
@@ -244,9 +250,12 @@ func manifestBound(f *os.File, snapshot, version string) bool {
 		if err != nil {
 			return false
 		}
-		st, err := bf.Stat()
+		// the sha too, not the size alone: a renewal often keeps every
+		// PEM's length (~25 ms for earth's blob, on the skip path only)
+		h := sha256.New()
+		n, err := io.Copy(h, io.LimitReader(bf, m.BlobSize+1))
 		_ = bf.Close()
-		if err != nil || st.Size() != m.BlobSize {
+		if err != nil || n != m.BlobSize || hex.EncodeToString(h.Sum(nil)) != m.BlobSum {
 			return false
 		}
 	}
@@ -263,11 +272,13 @@ func writeManifestFor(tmp *os.File, snapshot string, b *certBlob, version string
 	blobPath, manPath := manifestPaths(snapshot)
 	if !manifestVersionOK(version) {
 		_ = os.Remove(manPath)
+		_ = os.Remove(blobPath)
 		return "no manifest (version not one plain field)"
 	}
 	dev, ino, size, ok := fileDevIno(tmp)
 	if !ok {
 		_ = os.Remove(manPath)
+		_ = os.Remove(blobPath)
 		return "no manifest (cannot stat the snapshot)"
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
@@ -285,9 +296,18 @@ func writeManifestFor(tmp *os.File, snapshot string, b *certBlob, version string
 		Made: time.Now().Unix(),
 	}
 	note := "no blob (past the edge reader's limits)"
-	if blob, ok := b.encode(); ok {
+	blob, ok := b.encode()
+	if !ok {
+		// an older blob holds keys of pairs that may be gone: not kept
+		_ = os.Remove(blobPath)
+	} else {
 		if err := writeSnapshotAtomic(blobPath, blob); err != nil {
-			note = fmt.Sprintf("no blob (%v)", err)
+			// no manifest at all, not one without a blob line: that would
+			// be bound, and skip-if-unchanged would keep the edge on the
+			// JSON until the next version; without one the next Refresh
+			// writes all three again
+			_ = os.Remove(manPath)
+			return fmt.Sprintf("no manifest (blob: %v)", err)
 		} else {
 			sum := sha256.Sum256(blob)
 			m.HasBlob, m.BlobSize, m.BlobSum = true, int64(len(blob)), hex.EncodeToString(sum[:])
