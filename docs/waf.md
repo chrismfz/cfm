@@ -3154,7 +3154,9 @@ a forum, a search page) is a "dangerous attribute". This is an artefact of
 feeding it a query string. It says nothing about the values.
 
 **Per value, reached the origin: 595 hits**, classified by hand from their
-shapes and fingerprints:
+shapes and fingerprints. A hit is one flagged parameter, not one request: a
+probe often trips several parameters of the same request (`option`, `view`,
+`itemid`, `id`), while each legitimate hit below is about one request.
 
 | | hits | what |
 |---|---|---|
@@ -3162,18 +3164,19 @@ shapes and fingerprints:
 | fingerprint `1c` (a number, then `--`) | 30 | all legitimate: `utm_content` with `--` (17), a slug `newsid` (4), an admin `filter_model` `1.2-3---4` (7), a search `123--` (2) |
 | fingerprint `n)on)` | 60 | a `token` of Jetpack's form (57 on one site's `/xmlrpc.php`, 3 on another site's `/`) |
 | a cPanel `/cpsess…/` path | 1 | phpMyAdmin's `sql_query` |
-| other legitimate | 27 | WooCommerce `_category=a-b;c-d;e-f` (13, fingerprint `n;En;`), search boxes (4), malformed URLs with HTML in a parameter, flagged as XSS (10) |
-| **attacks CFM let through** | **264** | mostly a **bareword before `UNION ALL SELECT`** (`?lang=xyz union all select …`, fingerprints `nUEsc` / `nUEvc` / `nUEf(`: no quote, paren or number before `union`, close to the deliberate miss listed under rule 319's "Not covered", which avoids noun-phrase false hits) and Joomla-style boolean probes in `option` / `view` / `itemid` / `id` (`son),`, `n&1o(` …), in any parameter: `filter_size`, `srsltid`, `add-to-cart`, `room_type` |
+| other legitimate, SQLi | 17 | WooCommerce `_category=a-b;c-d;e-f` (13, fingerprint `n;En;`, 13 clients), search boxes (4) |
+| XSS | 13 | malformed URLs with HTML in a parameter (10), attacks (3) |
+| **SQLi attacks CFM let through** | **261** | mostly a **bareword before `UNION ALL SELECT`** (`?lang=xyz union all select …`, fingerprints `nUEsc` / `nUEvc` / `nUEf(`: no quote, paren or number before `union`, close to the deliberate miss listed under rule 319's "Not covered", which avoids noun-phrase false hits) and Joomla-style boolean probes in `option` / `view` / `itemid` / `id` (`son),`, `n&1o(` …), in any parameter: `filter_size`, `srsltid`, `add-to-cart`, `room_type` |
 
 For scale: per value, the edge already answered 12,774 libinjection hits
-itself (`E`). So the 264 are about 2 % more attacks, in 2.5 days, on 8
+itself (`E`). So the 261 are about 2 % more attacks, in 2.5 days, on 8
 nodes. Per value, XSS added almost nothing: 13 hits that reached the origin,
 3 of them an attack.
 
 **With four excludes** (skip `/__cfm_*` and `/cpsess…/` paths; ignore the
-fingerprints `1c` and `n)on)`), per-value SQLi leaves **264 attacks against
-27 legitimate requests** (WooCommerce's `;` filter, search boxes, junk
-URLs) in 2.5 days fleet-wide. No `E` hit carried an excluded fingerprint,
+fingerprints `1c` and `n)on)`), per-value SQLi leaves **261 attack hits
+(about 50 client and path pairs) against 17 legitimate requests**
+(WooCommerce's `;` filter, search boxes) in 2.5 days fleet-wide. No `E` hit carried an excluded fingerprint,
 so the excludes lost no attack the edge already saw.
 
 **Limits.**
@@ -3182,6 +3185,11 @@ so the excludes lost no attack the edge already saw.
   logonly and let through counts as `O`.
 - The bot / browser split is a UA regex.
 - The classification is by hand, from shapes, not from the values.
+- A hit counts a flagged parameter, not a request (above).
+- The first `extract.awk` read a field from anywhere in the line, so a
+  client's `CF-Connecting-IP` could plant a fake `host=` / `uri=`; it now
+  reads fields only outside quoted values. No row of the 2.5 days carries
+  such an address, so the counts above stand.
 
 What it changes: `docs/ROADMAP.md` §1.
 
@@ -3230,8 +3238,8 @@ only on a clean window.
 
 - **Tokenizer-level SQLi / XSS evasions** (HTML5 mutation XSS, SQLi with no
   fixed token) slip past the substring detectors. libinjection, checked per
-  value, catches some of them: 264 attacks the edge let through in 2.5 days
-  against 27 legitimate requests ("libinjection, re-measured 2026-12-19";
+  value, catches some of them: 261 SQLi attack hits the edge let through in
+  2.5 days against 17 legitimate requests ("libinjection, re-measured 2026-12-19";
   `docs/ROADMAP.md` §1, reopened as a logonly candidate). Until then a shape
   that passes gets its own measured rule.
 - **A rule after a short-circuiting `block`** is never evaluated on that

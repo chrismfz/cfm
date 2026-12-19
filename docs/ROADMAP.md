@@ -40,8 +40,9 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   - checked **per value**, as PHP reads each parameter, and after four
     excludes (skip `/__cfm_*` and `/cpsess…/` paths; ignore the fingerprints
     `1c` and `n)on)`, i.e. a number before `--` and Jetpack's `token`),
-    SQLi leaves **264 attacks CFM let through against 27 legitimate
-    requests**: WooCommerce's `;` filter, search boxes and junk URLs;
+    SQLi leaves **261 attack hits CFM let through (about 50 client and
+    path pairs) against 17 legitimate requests**: WooCommerce's `;`
+    filter and search boxes;
   - the attacks are mostly a bareword before `UNION ALL SELECT` and
     Joomla-style boolean probes, in any parameter;
   - XSS per value added almost nothing (3 attacks of 13 hits): leave it out.
@@ -49,7 +50,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   Next, if the operator agrees:
   - a `logonly` family of its own, query arguments first, then body fields
     through `cfm_body`, held from autoblock;
-  - a week of hits read against the estimate (about 11 legitimate requests
+  - a week of hits read against the estimate (about 7 legitimate requests
     a day, fleet-wide) before any `challenge`;
   - where it runs: §9f "More ideas" job 3 (the request reader in
     `ngx_cfm`: the C library or a Rust port, fuzzed and under ASan), or
@@ -837,7 +838,8 @@ carries it, then removed with its `edge-native/` record:
     bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
     or absent clamd (`docs/clamav.md`) decide it.
 11. **libinjection**: [reopened 2026-12-19], §1's entry (per value, SQLi
-    only, 264 missed attacks against 27 legitimate requests in 2.5 days).
+    only, 261 missed attack hits against 17 legitimate requests in 2.5
+    days).
     It is a rule type in job 3's reader or the body rules, not a job of its
     own.
 
