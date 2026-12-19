@@ -312,3 +312,28 @@ func TestParseManifestCanonicalNumbers(t *testing.T) {
 		}
 	}
 }
+
+// The text the writer makes for the golden dump (device, inode and time
+// fixed) is cfm-edge's golden manifest, byte for byte: the reader there
+// (cfm_certs::parse_manifest) is tested on the same file.
+func TestManifestTextIsCfmEdgesGolden(t *testing.T) {
+	want, err := os.ReadFile("testdata/blob_parity.manifest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, _ := os.ReadFile("testdata/blob_parity.json")
+	bl, _ := os.ReadFile("testdata/blob_parity.blob")
+	jsum, bsum := sha256.Sum256(js), sha256.Sum256(bl)
+	m := snapshotManifest{
+		Version: "v-blob-parity-1", Complete: true, OK: 19, Fail: 6,
+		JSONDev: 2049, JSONIno: 131, JSONSize: int64(len(js)), JSONSum: hex.EncodeToString(jsum[:]),
+		HasBlob: true, BlobSize: int64(len(bl)), BlobSum: hex.EncodeToString(bsum[:]),
+		Made: 1766170000,
+	}
+	if got := m.text(); got != string(want) {
+		t.Fatalf("the writer's manifest differs from cfm-edge's golden one:\n%s\nwant\n%s", got, want)
+	}
+	if p, err := parseManifest(string(want)); err != nil || p != m {
+		t.Fatalf("the golden manifest does not parse back: %v", err)
+	}
+}
