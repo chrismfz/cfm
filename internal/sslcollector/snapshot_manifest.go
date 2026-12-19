@@ -283,11 +283,13 @@ func writeManifestFor(tmp *os.File, snapshot string, b *certBlob, version string
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 		_ = os.Remove(manPath)
+		_ = os.Remove(blobPath)
 		return "no manifest (cannot re-read the snapshot)"
 	}
 	h := sha256.New()
 	if n, err := io.Copy(h, tmp); err != nil || n != size {
 		_ = os.Remove(manPath)
+		_ = os.Remove(blobPath)
 		return "no manifest (cannot re-read the snapshot)"
 	}
 	m := snapshotManifest{
@@ -305,8 +307,13 @@ func writeManifestFor(tmp *os.File, snapshot string, b *certBlob, version string
 			// no manifest at all, not one without a blob line: that would
 			// be bound, and skip-if-unchanged would keep the edge on the
 			// JSON until the next version; without one the next Refresh
-			// writes all three again
+			// writes all three again. While the failure lasts (ENOSPC, a
+			// read-only or blocked path), each Refresh rebuilds the snapshot
+			// (every 15 min or on a change, ~18 s on the largest node): a
+			// trade-off kept on purpose, said in each write's log line. The
+			// older blob goes too (keys of pairs that may be gone).
 			_ = os.Remove(manPath)
+			_ = os.Remove(blobPath)
 			return fmt.Sprintf("no manifest (blob: %v)", err)
 		} else {
 			sum := sha256.Sum256(blob)

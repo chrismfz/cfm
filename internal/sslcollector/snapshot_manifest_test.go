@@ -301,8 +301,8 @@ func TestParseManifestCanonicalNumbers(t *testing.T) {
 	for name, bad := range map[string]string{
 		"leading zero": strings.Replace(txt, "ok 0\n", "ok 00\n", 1),
 		"4 GiB":        strings.Replace(txt, "blob 4294967295", "blob 4294967296", 1),
-		"plus":         strings.Replace(txt, "fail 0\n", "fail +0\n", 1),
-		"empty":        strings.Replace(txt, "fail 0\n", "fail \n", 1),
+		"zero size":    strings.Replace(txt, "blob 4294967295", "blob 04294967295", 1),
+		"zero json":    strings.Replace(txt, "json 0 0 0 ", "json 0 00 0 ", 1),
 	} {
 		if bad == txt {
 			t.Fatalf("%s: the replacement did not apply", name)
