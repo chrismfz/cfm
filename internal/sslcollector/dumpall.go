@@ -178,6 +178,12 @@ const payloadCountWidth = 10
 // each entry, which every JSON reader skips. The entries are written by hand
 // (writeJSONString), with no per-entry allocation.
 func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, error) {
+	return c.writePayloadBlob(w, at, nil)
+}
+
+// writePayloadBlob is writePayload that also hands every entry it writes,
+// in the JSON's order, to blob (the snapshot's dump.blob; nil for none).
+func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob) (payloadResult, error) {
 	st := c.Stats()
 	res := payloadResult{Version: st.Version}
 	if dumpAllAfterStatsHook != nil {
@@ -308,6 +314,11 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 	bw := bufio.NewWriterSize(w, 256<<10)
 	var date []byte
 	entry := func(nameKey, name string, e *Entry, certPEM, keyPEM string) {
+		if blob != nil {
+			// generated_at and not_after are short fixed formats: no
+			// string limit to count for them
+			blob.add(nameKey == "suffix", name, certPEM, keyPEM, e.Fingerprint)
+		}
 		// Keys in the order the earlier map encoding had them (sorted).
 		bw.WriteString(`{"cert_pem":`)
 		writeJSONString(bw, certPEM)
@@ -328,6 +339,9 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 			writeJSONString(bw, name)
 		}
 		bw.WriteString("}\n")
+	}
+	if blob != nil {
+		blob.setHeader(st.Version, "")
 	}
 	bw.WriteString(head.String())
 	for _, host := range exactKeys {

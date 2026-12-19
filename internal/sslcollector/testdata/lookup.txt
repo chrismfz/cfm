@@ -1,0 +1,44 @@
+# The edge's certificate choice, one case per line. cfm-certs' tests run it
+# (tests/lookup.rs), and the edge Lua's set_cert must give the same answers
+# (CFM sslcollector.lua; tools/lookup_parity.lua runs it there).
+#
+#   exact <raw name> <pair>     an exact entry, in dump order
+#   wild  <raw suffix> <pair>   a wildcard entry, in dump order
+#   q     <raw sni> <pair|->    the pair served for this SNI, or - (nginx's default)
+#
+# Raw fields are %XX-escaped (%20 a space, %09 a tab, %2E a dot, %00 none).
+# A later entry with the same normalised name replaces the earlier one.
+
+exact example.com A
+exact www.example.com A
+exact %20Mixed.CASE.gr.%09 B
+wild example.com W
+wild shop.example.com S
+wild com X
+exact dup.test C
+exact DUP.test. D
+exact %2E E
+wild a..b.c Z
+
+q example.com A
+q EXAMPLE.COM. A
+q %20example.com%20 A
+q www.example.com A
+q foo.example.com W
+q a.b.example.com W
+q x.shop.example.com S
+q shop.example.com W
+q y.x.shop.example.com S
+q mixed.case.gr B
+q MIXED.case.GR.. -
+q dup.test D
+q other.com -
+q com -
+q x.com -
+q %00 -
+q . -
+q .example.com W
+q q.a..b.c Z
+q a..b.c -
+q example.com.. -
+q %c3%a9.example.com W

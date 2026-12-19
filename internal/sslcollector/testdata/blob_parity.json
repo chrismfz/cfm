@@ -1,0 +1,186 @@
+{
+"version": "v-blob-parity-1",
+"generated_at": "2026-12-19T20:00:00+02:00",
+"exact_n": 19,
+"wild_n": 6,
+"complete": true,
+"exact": [
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "example.com",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "www.example.com",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nB\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "Mixed.CASE.gr.",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nB\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nC\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": " spaced.gr\t",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nC\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nD\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "dup.test",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nD\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nE\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "DUP.test.",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nE\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": ".",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nB\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "a..",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nB\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN PRIVATE KEY-----\nX\n-----END PRIVATE KEY-----\n",
+"fingerprint": "fp",
+"host": "nocert.test",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "nokey.test",
+"key_pem": "-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "emptykey.test",
+"key_pem": "",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nR\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "rsa.test",
+"key_pem": "-----BEGIN RSA PRIVATE KEY-----\nR\n-----END RSA PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nEC\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "ec.test",
+"key_pem": "-----BEGIN EC PRIVATE KEY-----\nEC\n-----END EC PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nesc \"q\" \\b / é �� tab\there\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "esc.test",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nesc \"q\" \\b / é �� tab\there\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nC\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "ÜNÏ.GR",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nC\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nW\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "shared.wild.test",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nW\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "AZ.ZONE.Test",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"host": "\u000b\t\fVT.test\r\n",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z"
+}
+],
+"wild": [
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nW\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nW\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z",
+"suffix": "example.com"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nS\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nS\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z",
+"suffix": "Shop.Example.com."
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nW2\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nW2\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z",
+"suffix": "example.com"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nW\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nW\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z",
+"suffix": "wild.test"
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z",
+"suffix": "example.com."
+},
+{
+"cert_pem": "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----\n",
+"fingerprint": "fp",
+"key_pem": "-----BEGIN PRIVATE KEY-----\nA\n-----END PRIVATE KEY-----\n",
+"not_after": "2027-03-01T00:00:00Z",
+"suffix": " "
+}
+]
+}

@@ -85,7 +85,11 @@ func (c *Collector) WriteSnapshot() {
 	path := snapshotPath()
 	if f, err := openSnapshotFile(path); err == nil {
 		h, ok := readSnapshotHeaderFrom(f, false)
-		if ok && h.Complete && h.Version != "" && h.Version == c.Stats().Version && !forceSnapshot() {
+		// The manifest must be bound to this file and its blob there
+		// (snapshot_manifest.go): the first write after an upgrade, or after
+		// a crash between the renames, makes all three.
+		if ok && h.Complete && h.Version != "" && h.Version == c.Stats().Version && !forceSnapshot() &&
+			(manifestBound(f, path, h.Version) || !manifestVersionOK(h.Version)) {
 			// On the open file: by name, a symlink swapped in meanwhile
 			// would have root stamp its target.
 			now := time.Now()
@@ -104,7 +108,8 @@ func (c *Collector) WriteSnapshot() {
 		logging.Logf("[sslcollector] snapshot: write failed: %v", err)
 		return
 	}
-	res, err := c.writePayload(tmp, tmp)
+	blob := newCertBlob()
+	res, err := c.writePayloadBlob(tmp, tmp, blob)
 	if err != nil {
 		discardSnapshotTmp(tmp)
 		logging.Logf("[sslcollector] snapshot: build payload failed: %v", err)
@@ -150,17 +155,21 @@ func (c *Collector) WriteSnapshot() {
 		}
 	}
 
+	// dump.blob, then dump.manifest naming this temp file, then the JSON
+	// (cfm-edge ROADMAP.md §4, phase 3c); the directory synced last.
+	manNote := writeManifestFor(tmp, path, blob, res.Version, res.Complete)
 	if err := commitSnapshotTmp(tmp, path); err != nil {
 		logging.Logf("[sslcollector] snapshot: write failed: %v", err)
 		return
 	}
+	syncDir(filepath.Dir(path))
 	if res.Changed > 0 {
-		logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s (not complete: %d pair(s) changed since the scan, left out until the rescan)",
-			exactN, wildN, path, res.Changed)
+		logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s (not complete: %d pair(s) changed since the scan, left out until the rescan; %s)",
+			exactN, wildN, path, res.Changed, manNote)
 		return
 	}
-	logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s",
-		exactN, wildN, path)
+	logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s (%s)",
+		exactN, wildN, path, manNote)
 }
 
 // readSnapshotCounts returns (exactN, wildN, ok). ok=false when the file

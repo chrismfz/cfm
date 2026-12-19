@@ -233,11 +233,32 @@ The daemon writes `/var/lib/cfm/sslcollector/dump.json` (mode `0640`,
 write:
 
 - is skipped when the file on disk is already this version and complete
-  (its mtime is re-stamped instead);
+  and the manifest below is bound to it with its blob there (its mtime is
+  re-stamped instead);
 - is refused for an empty index;
 - is refused when it would shrink the file by more than a third, unless the
   file is over an hour old or the daemon runs with
   `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1`.
+
+With every write it also writes, for cfm-edge's native certificate store
+(cfm-edge ROADMAP.md §4, phase 3c), in this order and with the same mode:
+
+- `dump.blob`: the store's flat blob (`CFMCERT1`), byte for byte what
+  cfm-edge's own encoder makes from this `dump.json` (`certblob.go`; its
+  golden test runs a verbatim copy of cfm-edge's fixture,
+  `internal/sslcollector/testdata/blob_parity.*`). None past the edge JSON
+  reader's limits (a string over 1 MiB, over a million entries);
+- `dump.manifest`: a few lines of text (`snapshot_manifest.go` holds the
+  format) naming the version, `complete`, the entry counts, the blob's size
+  and sha256, and the JSON's device, inode, size and sha256. It names the
+  JSON's temp file before the rename, so a new `dump.json` always finds its
+  manifest already there.
+
+The edge takes the blob only when `dump.json`'s size and sha256 are the
+manifest's (and the blob's its own): a manifest an older daemon left
+behind names another JSON and is ignored, and the edge reads the JSON as
+before. Until cfm-edge reads it (its phase 3c steps 2 and 3), nothing
+reads either file. The Lua never does.
 
 `/dumpall` streams the snapshot when it is the current version. Otherwise
 (between a Refresh's swap and its snapshot write, a write the guard
@@ -603,6 +624,8 @@ it never writes `dump.json`, which is the daemon's. On the edge, the `meta:*` ke
 | `/var/lib/cfm/lua/cfm_sslcollector_config.lua` | Runtime flags for the workers (`offline_cache`; `0640 root:cfm`) |
 | `/var/lib/cfm/sslcollector/` | The snapshot's directory (`0750 root:cfm`: only the daemon writes there, as root; set at every daemon start, `0770` until 2026-12-17) |
 | `/var/lib/cfm/sslcollector/dump.json` | Snapshot (`0640 root:cfm`, contains key material) |
+| `/var/lib/cfm/sslcollector/dump.blob` | The snapshot as cfm-edge's native store blob (`0640 root:cfm`, contains key material) |
+| `/var/lib/cfm/sslcollector/dump.manifest` | Which `dump.blob` goes with which `dump.json` (`0640 root:cfm`) |
 
 ---
 

@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The certificate snapshot also comes as cfm-edge's native store blob**
+  (`/var/lib/cfm/sslcollector/dump.blob`) with a `dump.manifest` that binds
+  it to one `dump.json` (cfm-edge phase 3c, step 1). Written with every
+  snapshot, byte for byte what cfm-edge's encoder makes from the JSON
+  (pinned by a golden fixture shared with cfm-edge); much smaller than
+  the JSON, since each pair is stored once. Nothing reads it yet: a
+  later cfm-edge compares, then loads it instead of parsing the JSON. The
+  Lua is unchanged.
 
 ## 2026.12.19
 
