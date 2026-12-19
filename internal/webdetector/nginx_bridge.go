@@ -233,6 +233,10 @@ type NginxBridge struct {
 	// CHALLENGE_CRAWLER_FILES on and the host not under attack (manual or
 	// automatic, confirmAttackState). Nil = off.
 	CrawlerFileLift func(host string) bool
+	// AutoArmOnly reports whether host's vhost challenge is the automatic arm
+	// alone, from the engine's state (crawlerFileLiftOK): the segment arm
+	// (vhost_segment.go) may narrow only that one. Nil = never.
+	AutoArmOnly func(host string) bool
 	// ChallengeAccessNeedsVerifiedBot reports whether an enabled challenge-access
 	// entry scoped to host uses verified_bot, so the FCrDNS good-bot cache is
 	// consulted only when an entry for THIS host can use it (same gate as
@@ -2653,6 +2657,27 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The segment arm (CHALLENGE_VHOST_SEGMENT, default off;
+	// vhost_segment.go): under an automatic vhost arm only, a client whose
+	// ASN the node does not read as suspect meets the vhost as unarmed. It
+	// lifts the vhost-wide challenge only; a per-IP challenge or block stays.
+	// The ASN is the inline mmdb read (chalExcludeASN), never the async
+	// enrich: a cache miss there reads no ASN, and a new client would meet the
+	// challenge on its first page.
+	// Cheapest test first: the ASN reading before the engine-state read
+	// (AutoArmOnly copies the manual-arm table).
+	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() &&
+		automaticVhostArmReason(vhReason) &&
+		segmentSpares(uint(segmentASN(geoLoaded, geoResult, b, ip)), now) &&
+		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
+		vhAction = "allow"
+		// counted only when it lets the client through (a per-IP challenge
+		// or block still meets it)
+		if ipAction == "allow" {
+			vhostArms.noteSegSpared(host, ip)
+		}
+	}
+
 	okStateProbe(ip, host, scope, ua, preOKVh, preOKIP, vhAction, ipAction, okOverrode, now)
 
 	resp := map[string]any{
@@ -2761,6 +2786,15 @@ func (b *NginxBridge) noteChalExcludeLift(host, ip, ua, rule string, now time.Ti
 	}
 	logging.LogfCHALLENGES("[challenge][vhost] action=exclude_lift host=%s ip=%s ua=%q rule=%q note=vhost_challenge_lifted_by_exclude_file (per-host, 1/min)",
 		logToken(host), ip, ua, rule)
+}
+
+// segmentASN is the request's ASN for the segment arm: this request's geo
+// lookup when one already ran and holds an ASN, else the inline mmdb read.
+func segmentASN(geoLoaded bool, geo enrich.Result, b *NginxBridge, ip string) uint32 {
+	if geoLoaded && geo.ASN != 0 {
+		return uint32(geo.ASN)
+	}
+	return b.chalExcludeASN(ip)
 }
 
 // chalExcludeASN is the request ASN for the challenge-exclude hot matcher: an

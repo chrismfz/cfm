@@ -1154,6 +1154,10 @@ func init() {
 		// the re-arm backoff (would_hold applied). Both default off.
 		webdet.ConfigureChallengeVhostHumansLift(kvBool(kv, "CHALLENGE_VHOST_HUMANS_LIFT", false))
 		webdet.ConfigureChallengeVhostBackoff(kvBool(kv, "CHALLENGE_VHOST_BACKOFF", false))
+		// P10 (2026-12-19): the segment arm. Under an automatic vhost arm
+		// only the clients of a suspect ASN (the node's asn_rep) are
+		// challenged. Default off.
+		webdet.ConfigureChallengeVhostSegment(kvBool(kv, "CHALLENGE_VHOST_SEGMENT", false))
 		// The confirm fallback for a Rung-1 reject with no certain tell:
 		// off | audience (default: CHALLENGE_V2_CONFIRM_AUDIENCE, never a
 		// datacenter ASN) | all.

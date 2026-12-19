@@ -131,6 +131,7 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_VHOST_BACKOFF":                    KeyBool,
 	"CHALLENGE_VHOST_HUMANS_LIFT":                KeyBool,
 	"CHALLENGE_VHOST_REHYDRATE":                  KeyBool,
+	"CHALLENGE_VHOST_SEGMENT":                    KeyBool,
 	"CHALLENGE_VHOST_UNIQPATHS_CAP":              KeyInt,
 	"CHALLENGE_VHOST_UNIQPATHS_ENABLED":          KeyBool,
 	"CHALLENGE_VHOST_UNIQPATHS_MIN":              KeyInt,
