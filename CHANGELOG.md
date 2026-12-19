@@ -62,12 +62,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 - **WAF rule 415 no longer blocks a PDF (or image) for chance short-tag
-  bytes when cfm-edge's body facts read it clean.** A match that is only the
-  short tag (`<?` / `<?=` with code after it) does not count when the facts
-  are complete and every uploaded file of that extension is a binary format
-  with no PHP marker, the verified short tag included; `<?php` always counts.
-  A PDF attached in Roundcube was blocked three times on qualityweb
-  (2026-12-18). Without facts, as before (`docs/waf.md` "Rule 415").
+  bytes.** In a file whose first bytes say a binary format, a match that is
+  only the short tag (`<?` / `<?=` with code after it) counts only when the
+  same part also holds a request superglobal, a call a shell makes,
+  `include` / `require` or `php://`. `<?php` always counts; a text file keeps
+  the old rule. A PDF attached in Roundcube was blocked three times on
+  qualityweb (2026-12-18). Decided on the file's own bytes, not on cfm-edge's
+  facts (independent review: two bypasses there; `docs/waf.md` "Rule 415").
 
 ## 2026.12.18
 

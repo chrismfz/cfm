@@ -1159,21 +1159,22 @@ in a second file. Each part is read from its start, to the multipart budget
 not: 402 scans text fields too, and a ticket quoting `<? echo $title; ?>` is
 no webshell. The tag names the file's extension (`UPLOAD_PHP_TAG_DEEP:<ext>`).
 
-**A binary file the body facts read clean (2026-12-20).** In compressed data
-the short tag with code-like bytes after it turns up by chance: a PDF attached
-in Roundcube (`/cpsess…/roundcube/`, qualityweb, 2026-12-18) was blocked three
-times, its facts clean (the prefilter measurement's misses). A match that is
-**only** the short tag (`<?` / `<?=` with code after it; `<?php` always
-counts) does not count when cfm-edge's facts (`ctx.body_facts`) are complete
-(no `cut`, `hidden`, `drop`), list at least one uploaded file of that
-extension, and every such file is a binary format (image, PDF, audio, Office)
-with no PHP-context marker, the module's verified short tag and `<?=`
-included (`det.body_facts_files_clean`). The facts read the same file whole
-and verify the tag (`<?` then white space and code within 40 bytes; `<?=` in
-a binary format only before `$`, a backtick, `(` or a call). A short-tag
-shell whose code the module does not verify, in a binary file, still meets
-419 when it calls a function with a request superglobal (POLYGLOT). Without
-facts (an older cfm-edge, `cfm_body` off), as before.
+**The short tag in a binary file (2026-12-19).** In compressed data the
+short tag with code-like bytes after it turns up by chance: a PDF attached in
+Roundcube (`/cpsess…/roundcube/`, qualityweb, 2026-12-18) was blocked three
+times. In a file whose own first bytes say a binary format (a PDF, JPEG, PNG,
+GIF, RIFF / WebP, TIFF, ICO, ISO media, Office, RTF, MP3, FLAC, Ogg, Matroska),
+a match that is **only** the short tag (`<?` / `<?=` with code after it)
+counts only when the same part also holds what a shell needs: a request
+superglobal by its whole name (`$_get` … `$globals`; a bare `$_` is two bytes,
+chance), a call a shell makes (`eval`, `system`, `assert`, `base64_decode`,
+`file_put_contents`, ...), `include` / `require`, or `php://`. `<?php` always
+counts, and a text file keeps the old rule. Decided on the part's own bytes,
+not on cfm-edge's body facts: a first version waived the match when the
+facts read the file clean, and the independent review showed two bypasses
+(the facts' short-tag check is narrower, `<?$a=$_COOKIE;…` glued; and the two
+sides compute a file's extension differently, so a decoy file could vouch for
+the shell).
 
 402 reads superglobal words only in file parts and only next to a PHP opener
 in the same part (any `<?` but an XML-style PI PHP cannot parse:
@@ -1550,7 +1551,7 @@ it, and remedy one with a rule-scoped exclude on the webmail host.
 
 419 was shadow from 2026-12-16 and **blocks since 2026-12-18**, an edge 403
 with its ban held per rule (`HoldAutoblock`, `RULE_419 = 0`; `RULE_419 = 1`
-arms it). 418 was shadow from 2026-12-16 and **blocks since 2026-12-20**, the
+arms it). 418 was shadow from 2026-12-16 and **blocks since 2026-12-19**, the
 same way (`RULE_418 = 0`), but only for PHP context in an uploaded **file**
 (`PAST_PHP_TAG_FILE`, `…PHP_SHORT_FILE`, `…PHP_ECHO_FILE`, a webshell's name
 `…_FILE`). The facts' `past=1` is the body's, not the marker's (independent
@@ -1565,7 +1566,7 @@ logged-only part, so a decoy field in front of the shell file cannot turn the
 block into a log line. Known limit: decoy parts that fill the 4 KB line hide
 the shell (`HIDDEN`, logonly).
 
-**Past per marker (2026-12-20, cfm-edge #83).** A line with `pm=1` marks, per
+**Past per marker (2026-12-19, cfm-edge #83).** A line with `pm=1` marks, per
 part, each marker that ended past the window (`+past_<marker>`; `p.past` in
 the parsed facts). There 418 counts a **field** only on what the Lua rules did
 not read: a PHP-context marker that is itself past, or a call and a superglobal

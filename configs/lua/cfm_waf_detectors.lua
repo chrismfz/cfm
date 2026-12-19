@@ -6238,14 +6238,51 @@ end
 -- ticket and forum text fields carry. Ships logonly (burn-in):
 -- these bytes were never scanned before, and a text attachment quoting PHP
 -- would be a 6 h autoblock at block.
--- facts (optional): the parsed $cfm_body_facts. A file whose only match is
--- the short open tag (`<?` / `<?=` with PHP after it, not `<?php`) does not
--- count when the facts, which read the same file whole and verify that tag,
--- say every uploaded file of its extension is a binary format with no PHP
--- (_M.body_facts_files_clean): those bytes are chance in compressed data. A
--- PDF attached in Roundcube was blocked three times on 2026-12-18, the facts
--- clean (the prefilter measurement's misses). `<?php` always counts.
-function _M.detect_upload_content_deep(body, headers, facts)
+-- A binary file (by its own first bytes: a PDF, an image, audio / video, an
+-- Office or RTF document) whose only match is the short open tag (`<?` /
+-- `<?=` with code-like bytes after it, never `<?php`) counts only when the
+-- same part also holds what a shell needs: a request superglobal (`$_GET`,
+-- `$_COOKIE`, ... `$GLOBALS`), a call a shell makes, or `include` /
+-- `require` (bf415_shell_words). Compressed data spells `<? x(` by chance
+-- (a PDF attached in Roundcube was blocked three times on qualityweb,
+-- 2026-12-18), never `$_cookie` too. Decided on the part's own bytes, not
+-- on cfm-edge's facts: the facts' short-tag check is narrower than this one
+-- (`<?$a=$_COOKIE;...` glued) and their file extension is computed
+-- differently, so a waiver read from them let a shell through (independent
+-- review, 2026-12-19).
+do -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- The part's own first bytes say a binary format (lowercased, as 415 reads).
+local BF415_MAGIC = {
+  "%pdf-", "\255\216\255", "\137png", "gif8", "riff", "ii*\0", "mm\0*",
+  "\0\0\1\0", "\208\207\017\224", "{\\rtf", "id3", "flac", "oggs",
+  "\026e\223\163",
+}
+local function bf415_binary_magic(part)
+  for i = 1, #BF415_MAGIC do
+    local m = BF415_MAGIC[i]
+    if part:sub(1, #m) == m then return true end
+  end
+  -- ISO media (mp4, mov, heif): `ftyp` at offset 4
+  return part:sub(5, 8) == "ftyp"
+end
+-- What a short-tag shell in a binary file needs, lowercased: a request
+-- superglobal, a call a shell makes, or a file it pulls in.
+local BF415_SHELL_WORDS = {
+  -- whole names: a bare `$_` is two bytes, chance in compressed data
+  "$_get", "$_post", "$_request", "$_cookie", "$_server", "$_files", "$_env",
+  "$_session", "$globals", "eval", "assert", "system", "exec", "passthru", "popen",
+  "proc_open", "create_function", "call_user_func", "base64_decode",
+  "gzinflate", "gzuncompress", "str_rot13", "file_put_contents",
+  "move_uploaded_file", "preg_replace", "include", "require", "php://",
+}
+local function bf415_shell_words(part)
+  for i = 1, #BF415_SHELL_WORDS do
+    if part:find(BF415_SHELL_WORDS[i], 1, true) then return true end
+  end
+  return false
+end
+
+function _M.detect_upload_content_deep(body, headers)
   if not body or body == "" then return nil end
   headers = headers or {}
   local ct = php_content_type(headers)
@@ -6266,12 +6303,13 @@ function _M.detect_upload_content_deep(body, headers, facts)
     ext = ext and ext:sub(1, 8) or "none"
     if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
     if has_php_short_echo(part, true)
-       and not (facts and _M.body_facts_files_clean and _M.body_facts_files_clean(facts, ext)) then
+       and (not bf415_binary_magic(part) or bf415_shell_words(part)) then
       return "UPLOAD_PHP_TAG_DEEP:" .. ext
     end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end
   end
   return nil
+end
 end
 
 -- SP Page Builder unauthenticated arbitrary file upload -> RCE (CVE-2026-48908,
@@ -11018,7 +11056,7 @@ local function parse_bf_part(t)
   end
   if body_hits:sub(1, 1) == "!" then
     for m in body_hits:sub(2):gmatch("[^+]+") do
-      -- cfm-edge from 2026-12-20 (#83): `past_<marker>` after the markers,
+      -- cfm-edge from 2026-12-19 (#83): `past_<marker>` after the markers,
       -- for each that ended past the 32 KB window (the line says pm=1)
       local base = m:match("^past_(.+)$")
       if base then
@@ -11077,7 +11115,7 @@ function _M.parse_body_facts(line)
   f.drop = tonumber(f.drop) or 0
   f.hidden = tonumber(f.hidden) or 0
   f.incomplete = f.cut or f.hidden > 0
-  -- pm=1 (cfm-edge #83, 2026-12-20): each listed part marks which of its
+  -- pm=1 (cfm-edge #83, 2026-12-19): each listed part marks which of its
   -- markers ended past the 32 KB window (`p.past`), so a part without one
   -- has none past. Without it (an older cfm-edge) only the body-wide
   -- past=1 is known.
@@ -11266,7 +11304,7 @@ function _M.detect_body_facts_past(f, raw_uri, args)
 end
 
 -- body_facts_past_enforced(tag): 418 enforces (blocks) PHP context in an
--- uploaded FILE only (2026-12-20). An older cfm-edge says past=1 for the BODY
+-- uploaded FILE only (2026-12-19). An older cfm-edge says past=1 for the BODY
 -- (independent review): a field whose `<?php` sits in the first 32 KB, which
 -- the Lua rules read and do not block (a long post save), counted once any
 -- marker of the body ended past 32 KB. In a file part that early `<?php` is
@@ -11344,29 +11382,6 @@ bf_past_visible = function(f, editor)
     end
   end
   return first
-end
-
--- body_facts_files_clean(f, ext): the facts are complete (no cut, hidden or
--- drop), list at least one uploaded file with extension `ext` ("none" for
--- none), and every such file is a binary format (BF_BINARY_CLASS: an image,
--- a PDF, audio, an Office file) with no PHP-context marker, the verified
--- short tag and `<?=` included. Rule 415 then leaves a short-tag-only match
--- in such a file alone. Fails closed: any doubt keeps the rule's match.
-function _M.body_facts_files_clean(f, ext)
-  if type(f) ~= "table" or f.cut or (f.hidden or 0) ~= 0 or (f.drop or 0) ~= 0 then return false end
-  local want = (ext ~= "none") and ext or nil
-  local seen = false
-  for i = 1, #f.parts do
-    local p = f.parts[i]
-    if p.file and (p.ext and p.ext:lower() or nil) == want then
-      if not BF_BINARY_CLASS[p.class] then return false end
-      for j = 1, #BF_PHP_CONTEXT do
-        if p.hits[BF_PHP_CONTEXT[j]] then return false end
-      end
-      seen = true
-    end
-  end
-  return seen
 end
 
 -- Rule 419: an uploaded file that is not what it claims, whole (the facts

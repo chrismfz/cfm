@@ -535,7 +535,7 @@ is the decision log it cites, not a chat):
        bodies found 12 hits, all attacks; live it logged no hit in a day
        (earlier armed rules blocked the same requests first), and the
        test address's samples answered as the container did. 418 met them
-       on 2026-12-19 and **blocks since 2026-12-20** for PHP context in an
+       on 2026-12-19 and **blocks since 2026-12-19** for PHP context in an
        uploaded file only, ban held (`RULE_418 = 0`): its false-hit shape, a code editor's save
        (WordPress's `newcontent`, WPCode), no longer counts (the editor's own
        field on its own raw path, complete facts, the field once), the replay
@@ -567,13 +567,13 @@ is the decision log it cites, not a chat):
        are needed (linear time, a new crate under RustSec, vendored, fuzzed);
        fuzz and ASan as for every `cfm_body` change.
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
-       2026-12-20: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
+       2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
        clean facts, but skipping them saves 0.002–0.02 of one core
        fleet-wide (the ~20 k clean bodies over 32 KB, ~14 ms each, and at
        most 1 ms for the rest), while it would have to keep archives and
        every part the module does not scan. Its four misses were the Lua
        rules' own false hits, where the facts were right: 415 on a PDF
-       attached in Roundcube (fixed with the facts, `docs/waf.md` "Rule
+       attached in Roundcube (fixed in 415 itself, `docs/waf.md` "Rule
        415") and 402 on a Jetpack `.zip` upload (archives are not scanned).
        `body_facts_prefilter_miss` stays as a measurement.
 
