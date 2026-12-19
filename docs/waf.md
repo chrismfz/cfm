@@ -1159,6 +1159,31 @@ in a second file. Each part is read from its start, to the multipart budget
 not: 402 scans text fields too, and a ticket quoting `<? echo $title; ?>` is
 no webshell. The tag names the file's extension (`UPLOAD_PHP_TAG_DEEP:<ext>`).
 
+**Roundcube's attachment upload (2026-12-19).** In compressed data the short
+tag with code-like bytes after it turns up by chance: a PDF attached in
+Roundcube (qualityweb, 2026-12-18) was blocked three times. On Roundcube's
+attachment upload only, a
+file whose own first bytes say a binary format (PDF, JPEG, PNG, GIF, RIFF /
+WebP, TIFF, ICO, ISO media, Office, RTF, MP3, FLAC, Ogg, Matroska) does not
+count when its only match is the short tag; `<?php` always counts, and a text
+file keeps the rule. Roundcube's upload is read where it can only be
+Roundcube: a `cpanel.` / `whm.` / `webmail.` proxy host (as rule 302's cPanel
+carve-out: on any other vhost a POST to `/cpsess1/…` boots that site's front
+controller, whose plugins read `$_POST`), the **raw** path
+`/cpsess<N>/3rdparty/roundcube/…` exactly, with no `%`, `//` or dot segment
+(nginx's `$uri` decodes and merges them), and `_action=upload` as a whole
+query parameter. There it is behind a cPanel session and attachments are
+stored outside every docroot. Residual, as for 302: with
+`proxysubdomainsoverride=1` a tenant's own `webmail.<domain>` site can be an
+app. Everywhere else 415 is unchanged. Two wider waivers were
+reviewed and dropped: one read from cfm-edge's body facts (their short-tag
+check is narrower, `<?$a=$_COOKIE;…` glued, and a decoy file could vouch for
+the shell through an extension the two sides compute differently), and one
+keyed on the bytes holding no superglobal or shell call (a `<?=` shell built
+from `getenv()` / `getallheaders()` avoids any such list, and the sender picks
+the magic bytes). Another site with the same false hit gets a rule-scoped
+exclude (`--type path --rule 415 --scope <host>`).
+
 402 reads superglobal words only in file parts and only next to a PHP opener
 in the same part (any `<?` but an XML-style PI PHP cannot parse:
 `<?xml version=`, `<?xml-stylesheet`, `<?xpacket`, `<?mso-application` plus an
@@ -1534,7 +1559,7 @@ it, and remedy one with a rule-scoped exclude on the webmail host.
 
 419 was shadow from 2026-12-16 and **blocks since 2026-12-18**, an edge 403
 with its ban held per rule (`HoldAutoblock`, `RULE_419 = 0`; `RULE_419 = 1`
-arms it). 418 was shadow from 2026-12-16 and **blocks since 2026-12-20**, the
+arms it). 418 was shadow from 2026-12-16 and **blocks since 2026-12-19**, the
 same way (`RULE_418 = 0`), but only for PHP context in an uploaded **file**
 (`PAST_PHP_TAG_FILE`, `…PHP_SHORT_FILE`, `…PHP_ECHO_FILE`, a webshell's name
 `…_FILE`). The facts' `past=1` is the body's, not the marker's (independent
@@ -1549,7 +1574,7 @@ logged-only part, so a decoy field in front of the shell file cannot turn the
 block into a log line. Known limit: decoy parts that fill the 4 KB line hide
 the shell (`HIDDEN`, logonly).
 
-**Past per marker (2026-12-20, cfm-edge #83).** A line with `pm=1` marks, per
+**Past per marker (2026-12-19, cfm-edge #83).** A line with `pm=1` marks, per
 part, each marker that ended past the window (`+past_<marker>`; `p.past` in
 the parsed facts). There 418 counts a **field** only on what the Lua rules did
 not read: a PHP-context marker that is itself past, or a call and a superglobal

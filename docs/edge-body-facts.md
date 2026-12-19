@@ -61,7 +61,7 @@ case and it was dropped.)
 
 cfm.lua reads the facts of every body it reads for the WAF and passes them to
 the rules (`waf_ctx.body_facts`). Rules 419 (block since 2026-12-18) and 418
-(block since 2026-12-20, PHP context in a file only), both with their ban held,
+(block since 2026-12-19, PHP context in a file only), both with their ban held,
 read them (`docs/waf.md` "Rules 418 and 419"), and cfm.lua logs
 `body_facts_prefilter_miss` when a body-PHP rule hits a body whose facts hold
 no marker. A body the WAF does not read has no facts at that point, and an

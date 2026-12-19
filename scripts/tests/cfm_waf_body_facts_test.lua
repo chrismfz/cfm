@@ -71,7 +71,7 @@ end
 check(det.detect_body_facts_past(P(EDITOR)) == "PAST_PHP_TAG_FIELD", "418: editor save PAST_PHP_TAG_FIELD")
 check(det.detect_body_facts_past(P(EDITOR:gsub("past=1", "past=0"))) == nil, "418: past=0 is not past")
 
--- cfm-edge #83 (2026-12-20): past_<marker> per part, pm=1 in the head
+-- cfm-edge #83 (2026-12-19): past_<marker> per part, pm=1 in the head
 do
   local f = P("enc=ue bytes=40100 n=1 closed=0 past=1 pm=1 f:x:-:-:php:40090!php_tag+system+past_system us=3")
   local p = f.parts[1]
@@ -276,7 +276,7 @@ do
 end
 
 -- ── The rules in waf.check ───────────────────────────────────────────────────
-check(waf.get_config().rule_body_facts_past == "block", "418 ships block (2026-12-20)")
+check(waf.get_config().rule_body_facts_past == "block", "418 ships block (2026-12-19)")
 -- 418 enforces a PHP-context tag only
 for tag, want in pairs({
   PAST_PHP_TAG_FILE = true, PAST_PHP_SHORT_FILE = true, PAST_PHP_ECHO_FILE = true,
@@ -332,6 +332,25 @@ do
   check(sga ~= "block", "check: an _SG_ hit never blocks")
   local hd = rule_hit(req("enc=ue bytes=90000 n=300 closed=0 past=1 f:a:-:-:text:1 drop=250 hidden=1 us=9", "/index.php"), 418)
   check(hd and hd.action == "logonly" and hd.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_HIDDEN", "check: 418 HIDDEN stays logonly")
+  -- 415 through the whole check (2026-12-19): a PDF's chance short tag on
+  -- Roundcube's attachment upload is no hit; the same PDF elsewhere is
+  local B = "----pdf"
+  local pdfmp = "--" .. B .. "\r\nContent-Disposition: form-data; name=\"_file[]\"; filename=\"Invoice.pdf\"\r\n" ..
+    "Content-Type: application/pdf\r\n\r\n%PDF-1.7\n" .. string.rep("x", 3000) .. "<? echo $a; ?>" ..
+    string.rep("y", 200) .. "\r\n--" .. B .. "--\r\n"
+  local pdfline = "enc=mp bytes=3300 n=1 closed=1 past=0 F:_file__:.pdf:application/pdf:pdf:3250~av us=9"
+  local c415 = req(pdfline, "/cpsess1/3rdparty/roundcube/", pdfmp)
+  c415.headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. B }
+  c415.args = "_task=mail&_from=compose&_action=upload"
+  c415.raw_uri = "/cpsess1/3rdparty/roundcube/?" .. c415.args
+  c415.host = "webmail.example.gr"
+  check(rule_hit(c415, 415) == nil, "check: 415 leaves a PDF's chance short tag alone on Roundcube's upload")
+  local c415b = req(pdfline, "/upload.php", pdfmp)
+  c415b.headers = c415.headers
+  check(rule_hit(c415b, 415) ~= nil, "check: the same PDF elsewhere is 415's")
+  local c415c = req(pdfline, "/cpsess1/3rdparty/roundcube/", pdfmp)
+  c415c.headers, c415c.args, c415c.raw_uri = c415.headers, c415.args, c415.raw_uri
+  check(rule_hit(c415c, 415) ~= nil, "check: Roundcube's path on an ordinary vhost is 415's")
   -- 419 and 418 on one body: 419 first, the headline
   local both = "enc=mp bytes=90000 n=2 closed=1 past=1 F:file:.php:image/jpeg:jpeg:1800~mm~av!php_tag " ..
     "f:x:-:-:text:40000!php_tag us=3"

@@ -6238,12 +6238,62 @@ end
 -- ticket and forum text fields carry. Ships logonly (burn-in):
 -- these bytes were never scanned before, and a text attachment quoting PHP
 -- would be a 6 h autoblock at block.
-function _M.detect_upload_content_deep(body, headers)
+-- One exception, on Roundcube's attachment upload only (bf415_webmail_upload:
+-- a cPanel proxy host, the raw path `/cpsess<N>/3rdparty/roundcube/`, and
+-- `_action=upload`; behind a cPanel session, attachments outside every
+-- docroot): a binary file (its
+-- own first bytes: a PDF, an image, audio / video, an Office or RTF document)
+-- whose only match is the short open tag (`<?` / `<?=` with code-like bytes
+-- after it, never `<?php`) does not count. Compressed data spells `<? x(` by
+-- chance: a PDF attached there was blocked three times on qualityweb
+-- (2026-12-18). Everywhere else 415 is unchanged. Two wider waivers were
+-- reviewed and dropped (2026-12-19): one read from cfm-edge's facts (their
+-- short-tag check is narrower, and a decoy file could vouch for the shell),
+-- one keyed on the bytes holding no superglobal or shell call (a `<?=` shell
+-- built from getenv() / getallheaders() avoids any such list, and the sender
+-- picks the magic bytes).
+do -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- The part's own first bytes say a binary format (lowercased, as 415 reads).
+local BF415_MAGIC = {
+  "%pdf-", "\255\216\255", "\137png", "gif8", "riff", "ii*\0", "mm\0*",
+  "\0\0\1\0", "\208\207\017\224", "{\\rtf", "id3", "flac", "oggs",
+  "\026e\223\163",
+}
+local function bf415_binary_magic(part)
+  for i = 1, #BF415_MAGIC do
+    local m = BF415_MAGIC[i]
+    if part:sub(1, #m) == m then return true end
+  end
+  -- ISO media (mp4, mov, heif): `ftyp` at offset 4
+  return part:sub(5, 8) == "ftyp"
+end
+-- Roundcube's attachment upload, read where it can only be Roundcube (third
+-- review): a cpanel. / whm. / webmail. proxy host (xss_is_panel_host, as rule
+-- 302's cPanel carve-out: on any other vhost a POST to /cpsess1/... boots
+-- that site's front controller and its plugins read $_POST); the RAW path
+-- ($request_uri before `?`), exactly, with no `%`, `//` or dot segment
+-- (nginx's $uri decodes and merges them: `/x/up.php/..%2f..%2fcpsess1/...`);
+-- and the upload action as a whole query parameter. Residual: with
+-- proxysubdomainsoverride=1 a tenant's own webmail.<domain> site can be an
+-- app (as for 302).
+local function bf415_webmail_upload(raw_uri, args, host)
+  if type(raw_uri) ~= "string" then return false end
+  local path = raw_uri:match("^[^?]*")
+  if not path:match("^/cpsess%d+/3rdparty/roundcube/") then return false end
+  if path:find("%", 1, true) or path:find("//", 1, true)
+     or path:find("/%.%.?/") or path:find("/%.%.?$") then return false end
+  if not xss_is_panel_host(host) then return false end
+  local a = args or ""
+  return (a:match("^_action=upload%f[&%z]") or a:match("&_action=upload%f[&%z]")) ~= nil
+end
+
+function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not body or body == "" then return nil end
   headers = headers or {}
   local ct = php_content_type(headers)
   if not has(lower(ct), "multipart/form-data") then return nil end
   local limit = body_budget(headers)
+  local webmail = bf415_webmail_upload(raw_uri, args, host)
   for _, f in ipairs(php_file_parts(body, ct)) do
     local s, e = f[2], f[3]
     if s > limit then break end
@@ -6257,10 +6307,15 @@ function _M.detect_upload_content_deep(body, headers)
     -- the log could not name, so no promotion or carve-out could be decided.
     local ext = lower(f[1] or ""):match("%.([%w]+)$")
     ext = ext and ext:sub(1, 8) or "none"
-    if has(part, "<?php") or has_php_short_echo(part, true) then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
+    if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
+    if has_php_short_echo(part, true)
+       and not (webmail and bf415_binary_magic(part)) then
+      return "UPLOAD_PHP_TAG_DEEP:" .. ext
+    end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end
   end
   return nil
+end
 end
 
 -- SP Page Builder unauthenticated arbitrary file upload -> RCE (CVE-2026-48908,
@@ -11007,7 +11062,7 @@ local function parse_bf_part(t)
   end
   if body_hits:sub(1, 1) == "!" then
     for m in body_hits:sub(2):gmatch("[^+]+") do
-      -- cfm-edge from 2026-12-20 (#83): `past_<marker>` after the markers,
+      -- cfm-edge from 2026-12-19 (#83): `past_<marker>` after the markers,
       -- for each that ended past the 32 KB window (the line says pm=1)
       local base = m:match("^past_(.+)$")
       if base then
@@ -11066,7 +11121,7 @@ function _M.parse_body_facts(line)
   f.drop = tonumber(f.drop) or 0
   f.hidden = tonumber(f.hidden) or 0
   f.incomplete = f.cut or f.hidden > 0
-  -- pm=1 (cfm-edge #83, 2026-12-20): each listed part marks which of its
+  -- pm=1 (cfm-edge #83, 2026-12-19): each listed part marks which of its
   -- markers ended past the 32 KB window (`p.past`), so a part without one
   -- has none past. Without it (an older cfm-edge) only the body-wide
   -- past=1 is known.
@@ -11255,7 +11310,7 @@ function _M.detect_body_facts_past(f, raw_uri, args)
 end
 
 -- body_facts_past_enforced(tag): 418 enforces (blocks) PHP context in an
--- uploaded FILE only (2026-12-20). An older cfm-edge says past=1 for the BODY
+-- uploaded FILE only (2026-12-19). An older cfm-edge says past=1 for the BODY
 -- (independent review): a field whose `<?php` sits in the first 32 KB, which
 -- the Lua rules read and do not block (a long post save), counted once any
 -- marker of the body ended past 32 KB. In a file part that early `<?php` is

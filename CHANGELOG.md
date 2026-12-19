@@ -60,6 +60,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   answered as expected. 419 now runs before 418, so a body both see keeps
   419 as the headline (`docs/waf.md` "Rules 418 and 419").
 
+### Fixed
+- **WAF rule 415 no longer blocks a PDF (or image) attached in Roundcube for
+  chance short-tag bytes.** On Roundcube's attachment upload only (a
+  `cpanel.` / `whm.` / `webmail.` proxy host, the raw path
+  `/cpsess<N>/3rdparty/roundcube/`, `_action=upload`), a binary file whose
+  only match is the short tag (`<?` / `<?=` with code after it) does not
+  count; `<?php` always counts, and everywhere else 415 is unchanged. A PDF
+  attachment was blocked three times on qualityweb (2026-12-18). Two wider
+  waivers (from cfm-edge's facts; from the absence of shell words) were
+  dropped after independent reviews found bypasses (`docs/waf.md` "Rule 415").
+
 ## 2026.12.18
 
 ### Changed
