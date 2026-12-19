@@ -473,7 +473,9 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   remembered, so it costs one lookup without PEMs per handshake, not a
   fill, until the cache moves); a pair whose
   digests are not this worker's is never parsed nor counted, and one that
-  does not parse is remembered and not parsed again for that generation.
+  does not parse is remembered and not parsed again for that generation;
+  so is a pair past the 64 KB buffer (`short`), which then costs one
+  lookup without PEMs per handshake, not a key copied into the buffer.
 - **Shadow while the switch is off:** on the 3a sample the same path runs
   (the lookup without PEMs, the fill, the parse, the digests) and never sets.
   Its results are in the summary's `shadow=`. This is how the new cfm-edge
@@ -489,7 +491,10 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   `why` is why this worker's own pair was served while the switch was on:
   `nodigest`, `unclean`, `miss`, `busy`, `empty`, `short`, `bad`, `notconf`,
   `args` (a cfm-edge without the no-PEM lookup), `version`, `flags`,
-  `disagree`, `moved` (the generation moved between the two asks), `cap`,
+  `disagree`, `moved` (the generation moved between the two asks),
+  `refill` (a name whose memo met another pair that this worker's store
+  has since taken at the same version: forgotten, filled at the next
+  handshake), `short` (a pair past the 64 KB buffer), `cap`,
   `parse`, `error`; `moved` is any change between the two asks of a fill
   (generation, version, flags or entry). The µs run from the end of this
   worker's own lookup to the certificate set (the monotonic clock, through

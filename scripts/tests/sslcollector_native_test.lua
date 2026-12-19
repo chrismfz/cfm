@@ -171,7 +171,7 @@ local function stand_in(sni, sni_len, buf, cap, opts, out)
   local need = #parts[1] + #parts[2] + #parts[3] + #parts[4]
   out.version_len, out.name_len, out.cert_len, out.key_len = #parts[1], #parts[2], #parts[3], #parts[4]
   out.kind = hit and hit.kind or 0
-  if need > tonumber(cap) or rc_override == -4 then
+  if need > tonumber(cap) or rc_override == -4 or (short_always and opts == 1) then
     rc_override = nil
     return -4
   end
@@ -419,6 +419,7 @@ local serve_val = 0
 pcert_fail = false
 freed_ids, free_twice = freed_ids or {}, free_twice or false
 moved_on_fill = false  -- global: the stand-in above reads it
+short_always = false   -- global for the same reason: a SHORT on every fill
 local function enable3b()
   enable()
   nat.md5_out = ffi.new("unsigned char[32]")
@@ -820,6 +821,65 @@ sslmock._served = nil
 M.set_cert()
 check(nat.fn == nil and b3st.served_native == sn and sslmock._served == "PEM-A",
   "-1 on a sample: this worker stops asking the native store, the Lua serves")
+-- a pair past NATIVE_BUF_MAX (64 KB): "short", remembered for the cache's
+-- life (one ask without PEMs after, no fill), and the Lua's pair served
+fresh()
+local HUGE = string.rep("H", 70000)
+ingest(payload("v1", true, { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) }, { "huge.example", HUGE } },
+  { { "c.example", "PEM-C" } }), "test")
+native["huge.example"] = { kind = 1, name = "huge.example", cert = HUGE }
+sslmock._sni = "huge.example"
+sslmock._served = nil
+M.set_cert()
+check(b3st.why.short == 1 and sslmock._served == HUGE and b3st.served_native == 0,
+  "a pair past 64 KB: short, the Lua's pair served")
+local asked_h = #asked
+M.set_cert()
+check(b3st.why.short == 2 and #asked == asked_h + 1 and asked[#asked].opts == 2,
+  "a pair past 64 KB is remembered: one ask without PEMs after (" .. (#asked - asked_h) .. " asks)")
+-- a new generation drops the memory: the fill is tried again
+nat_gen = nat_gen + 1
+asked_h = #asked
+M.set_cert()
+check(b3st.why.short == 3 and #asked > asked_h + 1, "a new generation tries the fill again")
+-- a new version of this worker's store drops it too
+asked_h = #asked
+ingest(payload("v2", true, { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) }, { "huge.example", HUGE } },
+  { { "c.example", "PEM-C" } }), "test")
+nat_ver = "v2"
+M.set_cert()
+check(b3st.why.short == 4 and #asked > asked_h + 1, "a new version tries the fill again")
+nat_ver = "v1"
+native["huge.example"] = nil
+sslmock._sni = "a.example"
+-- a short that is not past 64 KB (the answer changed between the two asks)
+-- is not remembered: the next handshake fills again
+fresh()
+short_always = true
+M.set_cert()
+asked_h = #asked
+M.set_cert()
+short_always = false
+check(b3st.why.short == 2 and #asked > asked_h + 1,
+  "a short under 64 KB is not remembered: filled again (" .. (#asked - asked_h) .. " asks)")
+-- the same version re-ingested with the native pair, after a fill that met
+-- another pair: the name is not stuck at "moved", the next handshake fills
+-- and serves natively (independent review of the 3b memos)
+fresh()
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A2" }
+M.set_cert()
+check(b3st.why.disagree == 1 and sslmock._served == "PEM-A", "the native pair differs: the Lua's pair")
+ingest(payload("v1", true, { { "a.example", "PEM-A2" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) } },
+  { { "c.example", "PEM-C" } }), "test")
+M.set_cert()
+M.set_cert()
+check(b3st.served_native >= 1 and sslmock._served == "PEM-A2" and b3st.why.refill == 1 and not b3st.why.moved,
+  "after the Lua took the same pair at the same version: one refill, then served natively ("
+    .. tostring(b3st.why.refill) .. ", moved " .. tostring(b3st.why.moved) .. ")")
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
 -- the reservoir: past 256 a later value replaces a kept one
 local keep_us = find_upvalue(M.set_cert, "keep_us")
 check(keep_us ~= nil, "found keep_us")

@@ -231,7 +231,7 @@ func printSummary(d deps) int {
 			rc = 1
 		}
 		cline, cbad := certsSummary(d.certs())
-		fmt.Fprintln(w, "  Native certs: "+cline)
+		fmt.Fprintln(w, "  TLS certs:   "+cline)
 		if cbad {
 			rc = 1
 		}
