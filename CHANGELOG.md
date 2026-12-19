@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **WAF rule 418 blocks PHP past the 32 KB the Lua reads** (cfm-edge's body
+  facts), an edge 403 with its ban held (`RULE_418 = 0`, `RULE_418 = 1` arms
+  it). Only a PHP-context tag blocks: `<?php`, the encoded tag, the verified
+  short tag, `<?=`, a webshell's name. A call next to a superglobal
+  (`…_SG_…`, what an article explaining PHP says) and `HIDDEN` stay logonly
+  in every mode. Shadow since 2026-12-16; its only false-hit shape, a code
+  editor's save, stopped counting on 2026-12-19, the replay of every node's
+  body facts (5.2 M lines) left 0 hits, and the test address's samples
+  answered as expected. 419 now runs before 418, so a body both see keeps
+  419 as the headline (`docs/waf.md` "Rules 418 and 419").
 
 ## 2026.12.18
 

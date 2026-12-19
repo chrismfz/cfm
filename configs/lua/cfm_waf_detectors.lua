@@ -11242,6 +11242,15 @@ function _M.detect_body_facts_past(f, raw_uri, args)
   return nil
 end
 
+-- body_facts_past_enforced(tag): 418 enforces (blocks) a PHP-context tag only
+-- (2026-12-20). A call next to a request superglobal (`PAST_EVAL_SG_FIELD`) is
+-- also what an article explaining PHP says (the test corpus's tutorial), and
+-- HIDDEN names no part at all: both stay logonly whatever 418's mode.
+function _M.body_facts_past_enforced(tag)
+  if type(tag) ~= "string" or tag == "HIDDEN" then return false end
+  return tag:sub(1, 5) == "PAST_" and not tag:find("_SG_", 1, true)
+end
+
 bf_past_visible = function(f, editor)
   for i = 1, #f.parts do
     local p = f.parts[i]

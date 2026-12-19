@@ -312,7 +312,7 @@ local CFG = {
   rule_upload_content     = "block",  -- webshell bytes / PHP tags inside uploaded file content
   rule_php_file_body = "block", -- rule 416: a non-multipart POST / PUT / PATCH body that IS a PHP file (opens with <?php / <?=, or a GIF header and one), whatever its Content-Type says: 402 reads multipart, 404 reads textual types and only 2 KB, and a real form / JSON / XML body never opens with a PHP tag. A php://input dropper's upload, as dmkomotinis.gr's up.php took yavuzshell.php as application/octet-stream (2026-11-12). Promoted logonly→block 2026-11-17 (burn-in: 289 hits / 269 IPs in 7 days, the PHPUnit eval-stdin.php sweep and a PUT dropper, 0 FP); family WAF_PHP_WEBSHELL_BODY, ban held through a burn-in, armed 2026-11-24 (74 hits / 66 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_416 = 1.
   rule_upload_content_deep = "block", -- rule 415: 402's PHP/JSP openers (+ the `<?` short open tag) in each uploaded FILE, whole, where 402 reads only its head (added 2026-10-09). Promoted logonly→block 2026-11-24 (burn-in: one hit in 7 days on 8 nodes, a `.png` carrying `<?php` through Bricksforge's form_file_upload on novamotors.sa; the two admin media uploads of the first burn-in did not recur; 0 FP); ban held per rule (HoldAutoblock, RULE_415 = 0), since WAF_UPLOAD_CONTENT is armed by 402. Recorded late, with the held rules: a held block rule shadows armed ones.
-  rule_body_facts_past     = "logonly", -- rule 418 (WAF_PHP_WEBSHELL_BODY): cfm-edge's body facts ($cfm_body_facts, ngx_cfm) saw PHP in a body with a marker past the 32 KB these rules read (past=1): PHP context (<?php, <?=, the verified short tag php_short, a webshell's name), or a call next to a request superglobal (sg_*; narrowed 2026-12-16, so a bare eval( in an article is not PHP). php_short / sg_* need cfm-edge's parser of 2026-12-16 (#61): ship it first. Shadow from 2026-12-16: the first reading (rigel) was all legitimate file-editor saves (WordPress newcontent, cPanel File Manager), so it measures before any promotion; the 2026-12-17 replay (scripts/waf_corpus/replay_body_facts.lua, 1.64 M bodies) found no attack among its hits and the WordPress file editor's save as its false-hit shape, so it waited for the body rules in ngx_cfm (ROADMAP §9f step 2); since 2026-12-19 a code editor's own field (WordPress's file editor newcontent, WPCode's snippet fields, on their own paths) does not count (cfm_waf_detectors BF_PAST_EDITOR_FIELDS): the 2026-12-19 replay of every node's facts (5.2 M lines) left 0 hits. <?= in a binary part counts only next to a call or a superglobal (cfm_waf_detectors bf_first_evidence). Not on is_known_legit_php_upload_endpoint. Off without the facts (an edge without ngx_cfm, cfm_body off): not reported, never "clean". FACTS_HIDDEN (2026-12-18): past=1 and hidden>0 with no listed part to name, a part with evidence that did not fit in cfm-edge #68's 4 KB line; weak and noisy (any marker past 32 KB, any evidence hidden), a measurement: it stays logonly even if 418 is promoted.
+  rule_body_facts_past     = "block", -- rule 418 (WAF_PHP_WEBSHELL_BODY): cfm-edge's body facts ($cfm_body_facts, ngx_cfm) saw PHP in a body with a marker past the 32 KB these rules read (past=1): PHP context (<?php, <?=, the verified short tag php_short, a webshell's name), or a call next to a request superglobal (sg_*; narrowed 2026-12-16, so a bare eval( in an article is not PHP). Shadow 2026-12-16..19: every hit was a code editor's save (WordPress's file editor newcontent, WPCode), which no longer counts since 2026-12-19 (cfm_waf_detectors BF_PAST_EDITOR_FIELDS: complete facts, the field once, the raw path); the replay of every node's facts (5.2 M lines) then left 0 hits, and the test address's samples answered as the container did. Block since 2026-12-20, ONLY for a PHP-context tag (det.body_facts_past_enforced): a call next to a superglobal (_SG_; the test corpus's PHP tutorial) and HIDDEN (a part the line could not list) stay logonly in every mode. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_418 = 0; WAF_PHP_WEBSHELL_BODY is armed by 416), so it runs late, with the held rules (after 419). <?= in a binary part counts only next to a call or a superglobal (bf_first_evidence). Not on is_known_legit_php_upload_endpoint. Off without the facts (an edge without ngx_cfm, cfm_body off): not reported, never "clean".
   rule_body_facts_disguise = "block", -- rule 419 (WAF_UPLOAD_CONTENT): the facts say an uploaded file is not what it claims, whole: a script name over other bytes or with another declared type (DISGUISE, `~mm`), or an image / PDF / audio file carrying a PHP marker (POLYGLOT). 402 / 412 / 415 read only what is within 32 KB. Shadow 2026-12-16..18; block since 2026-12-18: the replay of every body on 8 nodes after #2133 (3.2 M) found 12 hits, all attacks (.php as GIF / PNG with eval / system, wp-file-manager and comment-image shell uploads, the DedeCMS PNG), 0 FP. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_419 = 0), so it runs late, with the held rules (after 415). Not on is_known_legit_php_upload_endpoint. No facts (an older cfm-edge, cfm_body off): not reported, the rule stands down.
   -- Log (WARN, at most one a minute per rule) a hit of a body-PHP rule
   -- (det.BODY_FACTS_PREFILTER_RULES) on a body whose facts hold no marker:
@@ -3320,29 +3320,32 @@ local function check_impl(ctx, st)
   -- ── cfm-edge's body facts (418 logonly, 419 block, ban held) — late ────────
   -- ctx.body_facts is the parsed $cfm_body_facts (det.parse_body_facts), set by
   -- cfm.lua once the body is read; nil = not reported, and both rules stand
-  -- down. 418 is logonly (never the headline over a block, never feeds
-  -- waf_security). 419 blocks since 2026-12-18 with its ban held per rule
-  -- (HoldAutoblock, RULE_419 = 0): WAF_UPLOAD_CONTENT is armed by 402, so it
-  -- stays here in the late group, after every armed block family, or its
-  -- headline would shadow their ban (CLAUDE.md §6). Not on the code-editor /
-  -- installer endpoints the body-PHP rules stand down for.
+  -- down. Both block, each with its ban held per rule (HoldAutoblock,
+  -- RULE_418 = 0, RULE_419 = 0): their families are armed by 416 / 402, so
+  -- they stay here in the late group, after every armed block family, or a
+  -- headline of theirs would shadow that family's ban (CLAUDE.md §6). 419
+  -- first: the more specific of the two, and a block ends the check. 418
+  -- blocks only a PHP-context tag; a call next to a superglobal (_SG_) and
+  -- HIDDEN stay logonly whatever the mode (det.body_facts_past_enforced). Not
+  -- on the code-editor / installer endpoints the body-PHP rules stand down for.
   do
     local f = ctx.body_facts
     if f and body_inspect_ok and not legit_archive_upload then
-      local mode = rule_mode(CFG.rule_body_facts_past, "logonly")
-      if mode ~= "disabled" then
-        local tag = det.detect_body_facts_past(f, raw_uri, args)
-        if tag then
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_PHP_WEBSHELL_BODY:FACTS_" .. tag, ttl, mode, RULE_IDS.rule_body_facts_past) then goto done end
-        end
-      end
-      mode = rule_mode(CFG.rule_body_facts_disguise, "logonly")
+      local mode = rule_mode(CFG.rule_body_facts_disguise, "logonly")
       if mode ~= "disabled" then
         local tag = det.detect_body_facts_disguise(f)
         if tag then
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_UPLOAD_CONTENT:FACTS_" .. tag, ttl, mode, RULE_IDS.rule_body_facts_disguise) then goto done end
+        end
+      end
+      mode = rule_mode(CFG.rule_body_facts_past, "logonly")
+      if mode ~= "disabled" then
+        local tag = det.detect_body_facts_past(f, raw_uri, args)
+        if tag then
+          if not det.body_facts_past_enforced(tag) then mode = "logonly" end -- every enforcing mode, challenge included
+          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+          if record("WAF_PHP_WEBSHELL_BODY:FACTS_" .. tag, ttl, mode, RULE_IDS.rule_body_facts_past) then goto done end
         end
       end
     end

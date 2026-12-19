@@ -1532,11 +1532,16 @@ it, and remedy one with a rule-scoped exclude on the webmail host.
 
 ### Rules 418 and 419 — cfm-edge's body facts (`rule_body_facts_past`, `rule_body_facts_disguise`)
 
-418 is **`logonly`** (shadow) since 2026-12-16. 419 was shadow from
-2026-12-16 and **blocks since 2026-12-18**, an edge 403 with its ban held per
-rule (`HoldAutoblock`, `RULE_419 = 0`; `RULE_419 = 1` arms it). Held, it runs
-late, right after 415, so an armed block family that also sees the request
-keeps the headline and the ban. A body the edge does not read for the WAF (a
+419 was shadow from 2026-12-16 and **blocks since 2026-12-18**, an edge 403
+with its ban held per rule (`HoldAutoblock`, `RULE_419 = 0`; `RULE_419 = 1`
+arms it). 418 was shadow from 2026-12-16 and **blocks since 2026-12-20**, the
+same way (`RULE_418 = 0`), but only for a PHP-context tag (`PAST_PHP_TAG`,
+`PHP_SHORT`, `PHP_ECHO`, a webshell's name): `PAST_<CALL>_SG_…` (a call next
+to a superglobal, what an article explaining PHP says: the test corpus's
+tutorial hit it) and `HIDDEN` stay logonly in every mode
+(`det.body_facts_past_enforced`). Held, both run late, 419 first, right after
+415, so an armed block family that also sees the request keeps the headline
+and the ban. A body the edge does not read for the WAF (a
 clean-URL POST over `waf_body_read_max_cl` or a chunked one, read only by the
 burn-in pass, where 419 only logs) has no facts there, and 419 stands down.
 What it can wrongly stop: a script-named file whose bytes are not text (a
