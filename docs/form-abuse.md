@@ -225,6 +225,78 @@ The doctrine is challenge-arming.md §5.1. For forms it means:
   sees (WooCommerce and WordPress post it as a plain form, which the
   challenge stores and replays).
 
+**AJAX forms (2026-12-20, shadow).** WordPress form plugins that submit by
+AJAX post to `/wp-admin/admin-ajax.php` with `action=<x>` in the **body**
+(rigel, 47circles.com: WPForms' `wpforms_submit`). admin-ajax dispatches on
+`$_REQUEST['action']`, and with PHP's `request_order = "GP"` a body value
+overrides the query's. A key on path + query read every such submit as plain
+admin-ajax (the heartbeat, every plugin's AJAX), so the ledger could neither
+count nor arm them, even in a flood.
+- **The edge** writes the body's action as the form facts' `aa=` key (§4)
+  when it is on a fixed list (log-cfm.lua `AJAX_FORM_ACTIONS`), each read
+  from the plugin's own source (its `wp_ajax_nopriv_<action>` hook and the
+  JS or hidden input that posts it; the version read is in log-cfm.lua):
+
+  | Action | Plugin | Kind |
+  |---|---|---|
+  | `wpforms_submit` | WPForms | contact |
+  | `forminator_submit_form_custom-forms` | Forminator (forms; not polls / quizzes) | contact |
+  | `nf_ajax_submit` | Ninja Forms | contact |
+  | `fluentform_submit` | Fluent Forms | contact |
+  | `frm_entries_create` | Formidable Forms | contact |
+  | `everest_forms_ajax_form_submission` | Everest Forms | contact |
+  | `kb_process_ajax_submit`, `kb_process_advanced_form_submit` | Kadence Blocks | contact |
+  | `user_registration_user_form_submit` | User Registration | register |
+
+  Not on it: Elementor Pro's form (not on wordpress.org; its source was not
+  read, and an action string is never written from memory), Gravity Forms
+  (it posts to the page), WooCommerce (its account forms post to the page).
+  An action is added with a `known` line in
+  `scripts/tests/fixtures/form_endpoints.txt` and the same entry in
+  `AJAX_FORM_ACTIONS`; `cfm_log_form_test.lua` fails when they differ.
+- **The daemon** keys such a POST as `…/admin-ajax.php?action=<aa>` and takes
+  its kind from that known line; it then goes through the same rules as any
+  endpoint (thresholds, lift, the line, the daily row). **Only on a URL whose
+  query carries no `action`.** Where the query has one, the key stays the
+  query's, exactly as before `aa` existed, although admin-ajax would run the
+  body's. The edge's read is not exact enough to override it (Limits below),
+  and the 2026-12-20 review showed what an override cost: one crafted body
+  field moved a flood on the Newsletter's `action=tnp&na=s`, which is counted
+  and armable, to another key or out of the ledger. The plugins above post
+  to the bare `admin-ajax.php` (their JS reads `ajaxurl`), so they are seen.
+  An unlisted `aa` (a newer edge's) reads as none. The edge never writes an
+  unlisted action, not even as `other`.
+- **Never armed (decision (c), until measured).** The automatic form arm
+  writes a traffic rule on the path + query, and a rule cannot match a body
+  field, so a rule on `admin-ajax.php?action=wpforms_submit` would not be what
+  the ledger counted. `form_autoarm.go` `formArmBodyRouted` skips these
+  endpoints (`reason=body_action`): the `would_arm` reading is the
+  measurement. The two ways to arm them, decided after a few days of fleet
+  lines: (a) arm the page the form lives on, from a learned Referer (what the
+  operator did by hand on 47circles.com: `challenge_v2` on `/contact-us/`);
+  (b) teach the traffic-rule matcher a body-action match fed by the edge. An
+  AJAX submit cannot show a challenge page either way, so (a) is the likely
+  shape. To read them: `abuse_shadow` / `cfm_log_tail`, `node="all"`,
+  `signal=form_abuse path=…admin-ajax.php?action=`.
+- **Limits.**
+  - The edge reads the name lowercased (php_request_fields with a
+    want-list), so a crafted `ACTION=` body field reads as the action
+    although PHP's key is case-sensitive. An `action[]=` array reads as its
+    value although admin-ajax refuses a non-scalar action with a 400 (which
+    creates no endpoint). On a URL without a query action, either can only
+    mis-key the crafter's own POSTs in a shadow reading.
+  - The gate's query check lowercases and decodes the whole query before
+    splitting it: it may take a POST whose query action PHP would not run.
+    That costs a column; the daemon keys it on its own reading of the query,
+    as for every query-routed endpoint.
+  - A body over 64 KB (an upload) or one nginx spilled to disk reads `b=0`,
+    with no `aa`. An ungated admin-ajax POST then carries no column: an AJAX
+    form with a large upload is not seen. A gated one keys on its query
+    action, though an unread body action may have overridden it.
+  - Cost: every admin-ajax POST whose body nginx buffered now pays a
+    want-list parse in the log phase (the heartbeat, every plugin's AJAX).
+    This is not measured yet; read it on a canary before the fleet.
+
 **Login is not this.** It is the login ledger's (`login_*` rows), but the
 ledger reads only paths containing "login" / "admin". WooCommerce
 `/my-account/` carries both the login and the registration form, so the
@@ -256,16 +328,19 @@ column) did. An older daemon folds extra columns into the bypass flag
 
 As built (2026-12-09): column 15 of the ingest line (`-` on a POST without
 facts when the extension column, column 16, follows: 2026-12-13),
-`b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>;f=<names>` (log-cfm.lua `form_field`,
+`b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>[;aa=<action>];f=<names>` (log-cfm.lua `form_field`,
 parsed by `parseFormField`). `b=0` means the body was not there to read
 (spooled, a streaming location, over 64 KB, or a truncated header read): the fields are unknown, never "none". The
 edge sends it for a POST its gate takes (`form_gate`: path and query words, a
 superset of the endpoint table, pinned by `cfm_log_form_test.lua` against the
 recipe's fixture); the daemon decides the endpoint and its kind. On such a
 line that is not a login POST, column 14 is `-`.
-Learned endpoints (§3) and a form whose action rides in the body of
-`admin-ajax.php` (jannis.gr, §1) carry no form facts: the gate does not take
-them. Every bit is the client's to set (`j`, `aj` included): a reading, never
+Learned endpoints (§3) carry no form facts: the gate does not take them. An
+`admin-ajax.php` POST carries them when the gate takes it (a listed query
+action included) or when its body's action is one of the listed AJAX form
+submits (`aa=`, §3 "AJAX forms", 2026-12-20; before that, a form whose action
+rode in the body, jannis.gr §1, carried none); its body is read for that on
+every admin-ajax POST nginx buffered, and every other one keeps its line. Every bit is the client's to set (`j`, `aj` included): a reading, never
 alone a guard, so "never arm a path that saw a JSON POST" needs a share, not
 one POST.
 

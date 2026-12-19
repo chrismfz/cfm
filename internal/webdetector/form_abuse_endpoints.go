@@ -76,6 +76,21 @@ func formEndpointKey(uri string) (key, path, rawQuery string) {
 	return key, path, q
 }
 
+// formKeyHasAction reports an endpoint key whose routing query carries an
+// `action` (any value, an empty one included).
+func formKeyHasAction(key string) bool {
+	_, q, ok := strings.Cut(key, "?")
+	if !ok {
+		return false
+	}
+	for _, kv := range strings.Split(q, "&") {
+		if strings.HasPrefix(kv, "action=") {
+			return true
+		}
+	}
+	return false
+}
+
 // formNormPath is a logged path (no query) as the endpoint key reads it:
 // decoded once (as Apache does), lowercased, "//" runs collapsed, a trailing
 // "/" dropped (/register/ and /register are one form), cut at formKeyMaxPath.

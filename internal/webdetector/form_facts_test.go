@@ -82,3 +82,42 @@ func TestFormColumnOldParserSkew(t *testing.T) {
 		t.Fatalf("an older daemon lost li=2 to the form column: %+v %v", af, ok)
 	}
 }
+
+// The edge's aa= (admin-ajax's body action): only a listed action is a key;
+// anything else (a value a newer edge lists and this build does not
+// included) reads as none; without the body (b=0) it is never trusted.
+func TestParseFormField_AjaxAction(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f=", "wpforms_submit"},
+		{"b=1;ac=0;aj=1;j=0;aa=forminator_submit_form_custom-forms;f=email", "forminator_submit_form_custom-forms"},
+		{"b=1;ac=0;aj=1;j=0;aa=other;f=ne", ""},
+		{"b=1;ac=0;aj=1;j=0;aa=heartbeat;f=", ""},
+		{"b=1;ac=0;aj=1;j=0;aa=WPFORMS_SUBMIT;f=", ""},
+		{"b=1;ac=0;aj=1;j=0;aa=;f=", ""},
+		{"b=0;ac=0;aj=1;j=0;aa=wpforms_submit;f=", ""},
+		{"b=1;ac=0;aj=1;j=0;f=email", ""}, // an older edge / no body action
+	} {
+		ff, ok := parseFormField(c.in)
+		if !ok || ff.AjaxAction != c.want {
+			t.Errorf("parseFormField(%q).AjaxAction = %q (ok=%v), want %q", c.in, ff.AjaxAction, ok, c.want)
+		}
+	}
+	ff, _ := parseFormField("b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f=email,your-name")
+	if !ff.has("email") || !ff.has("your-name") || len(ff.Fields) != 2 {
+		t.Fatalf("aa before f must keep the names: %+v", ff)
+	}
+}
+
+// The aa list is the endpoint table's admin-ajax action lines, each a kind.
+func TestFormAjaxActions_FromTheTable(t *testing.T) {
+	set := formAjaxActions()
+	if len(set) < 9 || !set["wpforms_submit"] || !set["user_registration_user_form_submit"] || set["tnp"] {
+		t.Fatalf("formAjaxActions = %v", set)
+	}
+	for a := range set {
+		line, ok := formClassify("/wp-admin/admin-ajax.php", "action="+a)
+		if !ok || line.Exclude || (line.Kind != "contact" && line.Kind != "register") {
+			t.Errorf("action %s classifies as %+v ok=%v", a, line, ok)
+		}
+	}
+}

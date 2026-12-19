@@ -968,6 +968,18 @@ func formKindOf(rec LogRec, path, rawQuery string, ff formField, hasFF bool) (ki
 func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 	key, path, q := formEndpointKey(rec.URI)
 	ff, hasFF := parseFormField(rec.Form)
+	if hasFF && ff.AjaxAction != "" && formAdminAjaxPath(path) && !formKeyHasAction(key) {
+		// An AJAX form submit with its action in the BODY (the edge's aa=):
+		// keyed per action. Only on a URL whose query carries no `action`:
+		// where it does, the key stays the query's, as before aa existed.
+		// admin-ajax would run the body's (PHP's request_order "GP"), but
+		// the edge reads the name lowercased and cannot see an `action[]`
+		// array, so a crafted body field could otherwise move a query-routed
+		// endpoint's flood (the Newsletter's action=tnp, which arms) to
+		// another key, or out of the ledger.
+		q = "action=" + ff.AjaxAction
+		key = path + "?" + q
+	}
 	kind, pathOnly, ok := formKindOf(rec, path, q, ff, hasFF)
 	if !ok {
 		return

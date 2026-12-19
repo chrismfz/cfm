@@ -21,6 +21,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **form_abuse now sees WordPress forms that submit by AJAX** (shadow). A
+  WPForms, Ninja Forms, Forminator, Fluent Forms, Formidable, Everest Forms,
+  Kadence Blocks or User Registration form posts to `admin-ajax.php` with its
+  `action` in the body, so the form ledger read it as plain admin-ajax (the
+  heartbeat, every plugin's AJAX) and could neither count nor arm it, even in
+  a flood. The edge's form facts now carry the body's action (`aa=`) when it
+  is one of those plugins' submit actions (a fixed list, each string read
+  from the plugin's source; a client's own string is never written), and the
+  daemon keys the POST as `admin-ajax.php?action=<action>`, a contact (or,
+  for User Registration, register) endpoint with the usual thresholds and
+  `would_arm` lines. The automatic form arm never arms one yet (a traffic rule
+  cannot match a body field; `reason=body_action`): the arming decision
+  follows a few days of fleet readings. Every other admin-ajax POST keeps its
+  log line unchanged; an older daemon ignores the new key.
+  `docs/form-abuse.md` §3 "AJAX forms".
 - **`cfm edge certs blob on|off`: cfm-edge's certificate store loads the
   daemon's `dump.blob` in place of parsing `dump.json`** (cfm-edge phase
   3c, step 3). Off unless set; refused unless the installed cfm-edge and

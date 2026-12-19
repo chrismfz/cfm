@@ -100,7 +100,8 @@
 --                                         takes: which form fields the body
 --                                         carries (names, never values), the
 --                                         logged-in cookie, the AJAX / JSON
---                                         bits. Column 14 is "-" on such a
+--                                         bits, admin-ajax's listed form
+--                                         action (aa, 2026-12-20). Column 14 is "-" on such a
 --                                         line when it is not a login POST.
 --                                         Added 2026-12-09 (form-abuse.md
 --                                         §4); "-" when column 16 follows
@@ -530,7 +531,7 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 -- the daemon decides the endpoint and its kind (form_abuse.go), so a gate
 -- wider than the endpoint table costs a column, never a reading.
 --
--- Value: "b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>;f=<names>"
+-- Value: "b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>[;aa=<action>];f=<names>"
 --   b   1 when the request body was there to read (the WAF buffered it);
 --       0 = unknown (a body spooled to disk, a streaming location, a header
 --       read cut at 1000 lines): f is then empty and means nothing.
@@ -553,9 +554,29 @@ _M._auth_field = auth_field -- exposed for scripts/tests/cfm_log_auth_test.lua
 -- want-list; on a urlencoded body over 4 KB its prefilter rarely prunes (the
 -- short names "ne", "nn", "log"), so the body is split pair by pair here;
 -- a body over FORM_BODY_MAX (or one nginx spilled to a file) is not read and
--- reads b=0 (unknown). Learned endpoints (form-abuse.md §3) and a form
--- whose action rides in the body of admin-ajax.php carry no facts: the gate
--- does not take them.
+-- reads b=0 (unknown). Learned endpoints (form-abuse.md §3) carry no facts:
+-- the gate does not take them.
+--   aa  admin-ajax.php only (form-abuse.md §3 "AJAX forms", 2026-12-20): the
+--       action the BODY carries, when it is one of AJAX_FORM_ACTIONS and
+--       every value it was sent with is that one (PHP keeps the last one it
+--       registered, and max_input_vars may drop a trailing decoy). Absent
+--       otherwise: no body action, an unlisted one, or the body not read.
+--       admin-ajax reads $_REQUEST['action'] (a body value overrides the
+--       query's with PHP's request_order "GP"); the daemon still keys on the
+--       query's action whenever the URL carries one, because this read is
+--       not exact enough to override it (next paragraph). Only a value of the
+--       fixed list is ever written, never a client's string: the line is
+--       TAB / ";" / "=" delimited, and the list bounds the endpoint keys a
+--       client can mint. An older daemon ignores the key (parseFormField).
+--       Not exact: the name is read lowercased (php_request_fields with a
+--       want-list), so a crafted `ACTION=` field reads as the action
+--       although PHP's key is case-sensitive, and `action[]=` reads as its
+--       value although admin-ajax refuses an array (400). On a URL without a
+--       query action that can only mis-key the crafter's own POST.
+-- An admin-ajax POST the word gate does not take (heartbeat, a plugin's own
+-- AJAX) gets the column only when its body's action is on the list, so its
+-- line stays as it was; its body is read to find out (the cost of a want-list
+-- parse on every admin-ajax POST whose body nginx buffered).
 -- Like column 14, the line is unchanged for every other request. On a form
 -- line that is not a login POST, column 14 is "-": an older daemon (which
 -- reads 15 columns) then sees "-\t<facts>" as its login column, which it
@@ -592,28 +613,83 @@ local FORM_QUERY_WORDS = {
   "regist", "account", "password", "forgotten", "recover", "contact",
   "profiles.add", "action=tnp", "na=s", "na=ajaxsub", "action=rp", "reset",
 }
+-- The admin-ajax actions that submit a form a person fills (the aa key
+-- above). Each string is from the plugin's own source (its
+-- wp_ajax_nopriv_<action> hook and the JS or the hidden input that posts
+-- it), never from memory; the version read is named. Each has a "known" line
+-- `/*wp-admin/admin-ajax.php?action=<action>` in
+-- scripts/tests/fixtures/form_endpoints.txt, which gives its kind on the
+-- daemon side; cfm_log_form_test.lua fails when the two lists differ.
+-- Not on it: Elementor Pro's form (not on wordpress.org, its source not read),
+-- Gravity Forms (posts to the page), The Newsletter Plugin (query-routed,
+-- action=tnp&na=s: FORM_QUERY_WORDS).
+local AJAX_FORM_ACTIONS = {
+  wpforms_submit = true,                          -- WPForms (wpforms-lite 2.0.6)
+  ["forminator_submit_form_custom-forms"] = true, -- Forminator 1.59.0 (forms; not polls / quizzes)
+  nf_ajax_submit = true,                          -- Ninja Forms 3.16.3
+  fluentform_submit = true,                       -- Fluent Forms 7.0.1
+  frm_entries_create = true,                      -- Formidable Forms 7.2 (reads it from $_POST)
+  everest_forms_ajax_form_submission = true,      -- Everest Forms 3.7.0
+  kb_process_ajax_submit = true,                  -- Kadence Blocks 3.9.5, the form block
+  kb_process_advanced_form_submit = true,         -- Kadence Blocks 3.9.5, the advanced form
+  user_registration_user_form_submit = true,      -- User Registration 5.3.5 (a registration)
+}
+_M._AJAX_FORM_ACTIONS = AJAX_FORM_ACTIONS -- exposed for scripts/tests/cfm_log_form_test.lua
+local ADMIN_AJAX = "/wp-admin/admin-ajax.php"
+-- FORM_FIELDS plus `action`, for an admin-ajax body (the names column never
+-- lists `action`).
+local FORM_FIELDS_AJAX = { action = true }
+for k in pairs(FORM_FIELDS) do FORM_FIELDS_AJAX[k] = true end
 local FORM_QUERY_MAX = 512
 local FORM_MAX = 240
 local FORM_BODY_MAX = 65536
 
+-- Returns taken, admin_ajax: admin_ajax is true for a path ending in
+-- /wp-admin/admin-ajax.php (decoded, lowercased), whose body form_field
+-- reads for its action even when the gate does not take it. The gate takes
+-- an admin-ajax POST whose query `action` (its last) is on
+-- AJAX_FORM_ACTIONS, so the endpoint table's admin-ajax lines carry facts.
 local function form_gate(uri)
   local path = uri:match("^[^?#]*") or ""
   if path:find("%", 1, true) then path = ngx.unescape_uri(path) end
   path = path:lower()
+  local ajax = path:sub(-#ADMIN_AJAX) == ADMIN_AJAX
   for i = 1, #FORM_PATH_WORDS do
-    if path:find(FORM_PATH_WORDS[i], 1, true) then return true end
+    if path:find(FORM_PATH_WORDS[i], 1, true) then return true, ajax end
   end
   local q = uri:match("%?([^#]*)")
-  if not q or q == "" then return false end
+  if not q or q == "" then return false, ajax end
   q = q:sub(1, FORM_QUERY_MAX)
   if q:find("%", 1, true) then q = ngx.unescape_uri(q) end
   q = q:lower()
   for i = 1, #FORM_QUERY_WORDS do
-    if q:find(FORM_QUERY_WORDS[i], 1, true) then return true end
+    if q:find(FORM_QUERY_WORDS[i], 1, true) then return true, ajax end
   end
-  return false
+  if ajax then
+    local act
+    for kv in q:gmatch("[^&]+") do
+      local k, v = kv:match("^([^=]*)=(.*)$")
+      if k == "action" then act = v end
+    end
+    if act and AJAX_FORM_ACTIONS[act] then return true, ajax end
+  end
+  return false, ajax
 end
+
 _M._form_gate = form_gate -- exposed for scripts/tests/cfm_log_form_test.lua
+
+-- The body's admin-ajax action (the aa key): the action when every value it
+-- was sent with is that one listed action, nil otherwise (none, unlisted,
+-- several that disagree). vals is php_request_fields' value list for `action`.
+local function ajax_action(vals)
+  if type(vals) ~= "table" or vals[1] == nil then return nil end
+  local a = vals[1]
+  for i = 2, #vals do
+    if vals[i] ~= a then return nil end
+  end
+  if AJAX_FORM_ACTIONS[a] then return a end
+  return nil
+end
 
 local det_fields_fn -- nil = not resolved yet, false = unavailable
 local function php_fields()
@@ -635,7 +711,9 @@ end
 local function form_field(var)
   if var.request_method ~= "POST" then return nil end
   local uri = var.request_uri
-  if not uri or uri == "" or not form_gate(uri) then return nil end
+  if not uri or uri == "" then return nil end
+  local gated, ajax_ep = form_gate(uri)
+  if not gated and not ajax_ep then return nil end
   -- As many header lines as the WAF reads (cfm_waf_util): a Content-Type
   -- past a shorter cap would leave the body unparsed and read as a body
   -- with no form fields. A truncated read is an unknown (b=0).
@@ -650,23 +728,31 @@ local function form_field(var)
   local ajax = json or hdr1(headers, "x-requested-with") ~= nil
     or (sfm ~= nil and sfm ~= "" and sfm:lower() ~= "navigate")
 
-  local b, names = "0", {}
+  local b, names, aa = "0", {}, nil
   local okb, body = pcall(ngx.req.get_body_data)
   local fn = php_fields()
   if hdr_ok and okb and type(body) == "string" and body ~= ""
     and #body <= FORM_BODY_MAX and fn then
     -- No args string: every name read is a body field (the query's are not).
-    local okf, f = pcall(fn, "post", "", body, headers, FORM_FIELDS)
+    local okf, f = pcall(fn, "post", "", body, headers, ajax_ep and FORM_FIELDS_AJAX or FORM_FIELDS)
     if okf and type(f) == "table" then
       b = "1"
-      for name in pairs(f) do names[#names + 1] = name end
+      for name in pairs(f) do
+        if FORM_FIELDS[name] then names[#names + 1] = name end
+      end
       table.sort(names)
+      if ajax_ep then aa = ajax_action(f.action) end
     end
   end
+  -- An admin-ajax POST only the body's action could take: a listed one, or
+  -- the line stays as it was.
+  if not gated and aa == nil then return nil end
   local li = wp_logged_in(ngx.header)
-  -- The flags first, the names last: a cut field loses names, never a flag.
+  -- The flags and aa first, the names last: a cut field loses names, never
+  -- a flag or the action.
   local v = "b=" .. b .. ";ac=" .. (li and "1" or "0")
-    .. ";aj=" .. (ajax and "1" or "0") .. ";j=" .. (json and "1" or "0") .. ";f=" .. table.concat(names, ",")
+    .. ";aj=" .. (ajax and "1" or "0") .. ";j=" .. (json and "1" or "0")
+    .. (aa and (";aa=" .. aa) or "") .. ";f=" .. table.concat(names, ",")
   return v:sub(1, FORM_MAX)
 end
 _M._form_field = form_field -- exposed for scripts/tests/cfm_log_form_test.lua

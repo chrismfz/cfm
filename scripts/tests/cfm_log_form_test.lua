@@ -183,6 +183,102 @@ do
         "all 20 names fit FORM_MAX (" .. #v .. " bytes: " .. v .. ")")
 end
 
+-- ── admin-ajax forms: the body's action (aa) ─────────────────────────────────
+-- The edge's list is the endpoint table's admin-ajax action lines (the
+-- daemon's kinds): one list, two copies, pinned equal here.
+do
+  local want = {}
+  local fe2 = assert(io.open("scripts/tests/fixtures/form_endpoints.txt", "r"))
+  for line in fe2:lines() do
+    local a = line:match("^known\t[^\t]+\t/%*wp%-admin/admin%-ajax%.php%?action=([^&\t]+)\t")
+    if a then want[a] = true end
+  end
+  fe2:close()
+  local n = 0
+  for a in pairs(want) do
+    n = n + 1
+    check(m._AJAX_FORM_ACTIONS[a], "the endpoint table's admin-ajax action " .. a .. " is not on AJAX_FORM_ACTIONS")
+  end
+  for a in pairs(m._AJAX_FORM_ACTIONS) do
+    check(want[a], "AJAX_FORM_ACTIONS' " .. a .. " has no known line in form_endpoints.txt")
+    check(a:match("^[a-z0-9_-]+$"), "an action is [a-z0-9_-] only: " .. a)
+  end
+  check(n >= 9, "read the table's admin-ajax action lines (" .. n .. ")")
+end
+local AJ = { ["content-type"] = "application/x-www-form-urlencoded", ["x-requested-with"] = "XMLHttpRequest" }
+-- the gate: a listed query action, and every admin-ajax path is flagged
+check(gate("/wp-admin/admin-ajax.php?action=wpforms_submit"), "the gate takes a listed query action")
+check(gate("/blog/WP-ADMIN/admin-ajax.php?x=1&action=nf_ajax_submit"), "a subdirectory install, any case")
+check(not gate("/wp-admin/admin-ajax.php?action=wpforms_submit&action=heartbeat"), "the query's LAST action decides")
+check(select(2, gate("/wp-admin/admin-ajax.php")) == true, "an admin-ajax path is flagged for the body read")
+check(select(2, gate("/wp-admin/admin-ajax.php.bak")) == false, "the exact suffix only")
+check(select(2, gate("/register")) == false, "not admin-ajax")
+
+-- urlencoded, ungated (no query): a listed body action takes it
+v = run("POST", "/wp-admin/admin-ajax.php", "wpforms%5Bfields%5D%5B1%5D=a%40b.c&action=wpforms_submit&page_url=x", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f=", "a WPForms AJAX submit (urlencoded): " .. tostring(v))
+-- multipart
+v = run("POST", "/wp-admin/admin-ajax.php",
+  "--XX\r\nContent-Disposition: form-data; name=\"email\"\r\n\r\na@b.c\r\n--XX\r\nContent-Disposition: form-data; name=\"action\"\r\n\r\nforminator_submit_form_custom-forms\r\n--XX--\r\n",
+  { ["content-type"] = "multipart/form-data; boundary=XX", ["sec-fetch-mode"] = "cors" }, {})
+check(v == "b=1;ac=0;aj=1;j=0;aa=forminator_submit_form_custom-forms;f=email", "a Forminator submit (multipart): " .. tostring(v))
+-- an unlisted body action, ungated: no column, the line as it was
+check(run("POST", "/wp-admin/admin-ajax.php", "action=heartbeat&interval=60&data%5Bx%5D=1", AJ, {}) == nil,
+  "a heartbeat keeps its line")
+check(run("POST", "/wp-admin/admin-ajax.php?action=heartbeat", "interval=60", AJ, {}) == nil,
+  "no body action, no listed query action: no column")
+-- a forged value: never written (a ';' / '=' / TAB would forge fields)
+check(run("POST", "/wp-admin/admin-ajax.php", "action=wpforms_submit%3Bf%3Dx", AJ, {}) == nil, "a forged value is never written")
+check(run("POST", "/wp-admin/admin-ajax.php", "action=WPFORMS_SUBMIT", AJ, {}) == nil, "case-sensitive (WordPress' hook name is)")
+-- the edge writes the body's listed action whatever the query says (the
+-- daemon decides: a query action keeps its key, form_abuse.go)
+v = run("POST", "/wp-admin/admin-ajax.php?action=heartbeat", "action=fluentform_submit&data=x", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;aa=fluentform_submit;f=", "a listed body action under another query action: " .. tostring(v))
+-- an unlisted body action never writes aa: the line is what it was before
+-- aa (a crafted field must not hide the Newsletter's tnp endpoint)
+v = run("POST", "/wp-admin/admin-ajax.php?action=wpforms_submit", "action=heartbeat", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=", "an unlisted body action under a listed query one: " .. tostring(v))
+v = run("POST", "/wp-admin/admin-ajax.php?action=tnp&na=s", "action=tnp&ne=a%40b.c", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=ne", "the Newsletter's own body action: " .. tostring(v))
+v = run("POST", "/wp-admin/admin-ajax.php?action=tnp&na=s", "ACTION=x&ne=a%40b.c", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=ne", "a different-case name: no aa: " .. tostring(v))
+-- the query's action alone (no body action): no aa, the daemon keys on the query
+v = run("POST", "/wp-admin/admin-ajax.php?action=wpforms_submit", "email=a%40b.c", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=email", "a listed query action with no body action: " .. tostring(v))
+-- several body actions that disagree (a decoy past max_input_vars): no aa
+v = run("POST", "/wp-admin/admin-ajax.php?action=wpforms_submit", "action=wpforms_submit&action=heartbeat", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=", "disagreeing body actions write no aa: " .. tostring(v))
+check(run("POST", "/wp-admin/admin-ajax.php", "action=wpforms_submit&action=heartbeat", AJ, {}) == nil,
+  "and take no ungated POST")
+v = run("POST", "/wp-admin/admin-ajax.php?action=nf_ajax_submit", "action=", AJ, {})
+check(v == "b=1;ac=0;aj=1;j=0;f=", "an empty body action: " .. tostring(v))
+-- a body over FORM_BODY_MAX: b=0 and no aa (unknown); ungated it has no column
+v = run("POST", "/wp-admin/admin-ajax.php?action=wpforms_submit", "action=wpforms_submit&x=" .. string.rep("x", 65536), AJ, {})
+check(v == "b=0;ac=0;aj=1;j=0;f=", "a body over FORM_BODY_MAX: b=0, no aa (" .. tostring(v) .. ")")
+check(run("POST", "/wp-admin/admin-ajax.php", "action=wpforms_submit&x=" .. string.rep("x", 65536), AJ, {}) == nil,
+  "ungated, an unread body takes no column")
+-- a JSON body: PHP registers no $_POST, so no body action
+check(run("POST", "/wp-admin/admin-ajax.php", '{"action":"wpforms_submit"}', { ["content-type"] = "application/json" }, {}) == nil,
+  "a JSON body carries no PHP action")
+-- `action` is never listed among the names, and not on another path
+v = run("POST", "/register", "action=wpforms_submit&email=a%40b.c", FORM, {})
+check(v == "b=1;ac=0;aj=0;j=0;f=email", "no aa off admin-ajax: " .. tostring(v))
+-- every name plus the longest action: FORM_MAX may cut the names (no real
+-- form posts all 20), never the flags or aa, which come before f
+do
+  local longest = ""
+  for a in pairs(m._AJAX_FORM_ACTIONS) do if #a > #longest then longest = a end end
+  local parts = { "action=" .. longest }
+  for _, n in ipairs({ "register", "login", "email", "user_email", "username", "user_login", "password", "pwd",
+    "log", "user_pass", "woocommerce-register-nonce", "woocommerce-login-nonce", "woocommerce-lost-password-nonce",
+    "your-email", "your-name", "your-message", "message", "subject", "ne", "nn" }) do
+    parts[#parts + 1] = n .. "=1"
+  end
+  v = run("POST", "/wp-admin/admin-ajax.php", table.concat(parts, "&"), AJ, {})
+  check(#v <= 240 and v:find("^b=1;ac=0;aj=1;j=0;aa=" .. longest:gsub("%-", "%%-") .. ";f=email,") ~= nil,
+    "the cut loses names only (" .. #v .. " bytes: " .. v .. ")")
+end
+
 -- ── The line ─────────────────────────────────────────────────────────────────
 local function line_for(var, body, headers, resp)
   ngx._headers, ngx._body, ngx.header = headers or {}, body, resp or {}

@@ -559,3 +559,25 @@ func TestFormAutoArm_ExpiryWritesOneRow(t *testing.T) {
 		t.Fatalf("a lapse never seen live wrote a row: %d", m)
 	}
 }
+
+// An endpoint keyed on an admin-ajax form's BODY action is never armed: a
+// rule matches the query only, so it would not be what the ledger counted.
+func TestFormAutoArm_BodyRoutedStaysShadow(t *testing.T) {
+	e, logs := formArmTestEngine(t)
+	r := formArmReading("a.gr", "/wp-admin/admin-ajax.php?action=wpforms_submit")
+	r.Kind = "contact"
+	sub := formArmReading("b.gr", "/blog/wp-admin/admin-ajax.php?action=user_registration_user_form_submit")
+	e.applyFormArms(time.Now(), []FormAbuseReading{r, sub})
+	if rs := formAutoRules(e); len(rs) != 0 {
+		t.Fatalf("armed: %+v", rs)
+	}
+	if l := logs(); strings.Count(l, `"reason":"body_action"`) != 2 {
+		t.Fatalf("skip lines: %s", l)
+	}
+	for _, k := range []string{"/wp-admin/admin-ajax.php?action=tnp&na=s", "/wp-admin/admin-ajax.php?action=heartbeat",
+		"/contact", "/wp-admin/admin-ajax.php.bak?action=wpforms_submit"} {
+		if formArmBodyRouted(k) {
+			t.Errorf("formArmBodyRouted(%q) = true", k)
+		}
+	}
+}

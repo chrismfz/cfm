@@ -119,6 +119,23 @@ known	register	/*/my-account/*	recipe
 known	newsletter	/*wp-admin/admin-ajax.php?action=tnp&na=s	cfm
 known	newsletter	/*wp-admin/admin-ajax.php?action=tnp&na=ajaxsub	cfm
 known	newsletter	/?na=s	cfm
+# AJAX-submitted WordPress forms (2026-12-20, form-abuse.md §3 "AJAX forms"):
+# admin-ajax dispatches on $_REQUEST['action'], which these plugins post in
+# the BODY. The edge writes the body's action as the form facts' aa= key when
+# it is one of these (log-cfm.lua AJAX_FORM_ACTIONS, the same list:
+# cfm_log_form_test.lua pins it), and the daemon keys the POST on
+# admin-ajax.php?action=<aa>. Shadow only: the automatic form arm never arms
+# one (form_autoarm.go formArmBodyRouted). Each action is from the plugin's
+# source; the version read is in log-cfm.lua.
+known	contact	/*wp-admin/admin-ajax.php?action=wpforms_submit	cfm
+known	contact	/*wp-admin/admin-ajax.php?action=forminator_submit_form_custom-forms	cfm
+known	contact	/*wp-admin/admin-ajax.php?action=nf_ajax_submit	cfm
+known	contact	/*wp-admin/admin-ajax.php?action=fluentform_submit	cfm
+known	contact	/*wp-admin/admin-ajax.php?action=frm_entries_create	cfm
+known	contact	/*wp-admin/admin-ajax.php?action=everest_forms_ajax_form_submission	cfm
+known	contact	/*wp-admin/admin-ajax.php?action=kb_process_ajax_submit	cfm
+known	contact	/*wp-admin/admin-ajax.php?action=kb_process_advanced_form_submit	cfm
+known	register	/*wp-admin/admin-ajax.php?action=user_registration_user_form_submit	cfm
 known	newsletter	/?na=ajaxsub	cfm
 known	contact	/epikinonia	cfm
 known	contact	/*/epikinonia	cfm
@@ -174,6 +191,12 @@ case	/wp-admin/admin-ajax.php	action=tnp&na=uc	none
 case	/	na=ocu	none
 case	/	na=u	none
 case	/wp-admin/admin-ajax.php	action=heartbeat	none
+case	/wp-admin/admin-ajax.php	action=wpforms_submit	contact
+case	/blog/wp-admin/admin-ajax.php	action=nf_ajax_submit	contact
+case	/wp-admin/admin-ajax.php	action=forminator_submit_form_custom-forms	contact
+case	/wp-admin/admin-ajax.php	action=forminator_submit_form_poll	none
+case	/wp-admin/admin-ajax.php	action=user_registration_user_form_submit	register
+case	/wp-admin/admin-ajax.php	action=user_registration_ajax_login_submit	none
 case	/wp-comments-post.php	<empty>	excluded
 case	/	wc-ajax=checkout	excluded
 case	/wp-json/wc/store/v1/checkout	<empty>	excluded

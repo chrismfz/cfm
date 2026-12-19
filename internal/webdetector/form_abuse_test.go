@@ -1595,3 +1595,87 @@ func TestFormAbuse_YoungFastByKind(t *testing.T) {
 		}
 	}
 }
+
+// AJAX-submitted forms (form-abuse.md §3 "AJAX forms"): the body's action
+// (the edge's aa=) keys an admin-ajax POST per action, only on a URL whose
+// query carries no action; anything else on admin-ajax mints no endpoint.
+func TestFormAbuse_AjaxFormEndpoints(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "circles.example.gr"
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	ajax := "/wp-admin/admin-ajax.php"
+	formPost(l, "62.0.0.10", host, ajax, "https://"+host+"/contact-us/", "b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f=", 200, t0)
+	formPost(l, "62.0.0.11", host, "/blog"+ajax, "", "b=1;ac=0;aj=1;j=0;aa=nf_ajax_submit;f=", 200, t0)
+	formPost(l, "62.0.0.12", host, ajax, "", "b=1;ac=0;aj=1;j=0;aa=user_registration_user_form_submit;f=user_email", 200, t0)
+	// not counted: an unlisted action (forged, or a newer edge's), no aa on
+	// a plain admin-ajax POST, aa under a query action that is no form
+	formPost(l, "62.0.0.13", host, ajax, "", "b=1;ac=0;aj=1;j=0;aa=evil_x;f=", 200, t0)
+	formPost(l, "62.0.0.16", host, ajax, "", "b=1;ac=0;aj=1;j=0;f=", 200, t0)
+	formPost(l, "62.0.0.19", host, ajax+"?action=heartbeat", "", "b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f=", 200, t0)
+	// A query action keeps the key, whatever the body says: a crafted body
+	// field (`ACTION=wpforms_submit`, which the edge reads lowercased) must
+	// not move the Newsletter's armable endpoint out of the ledger.
+	formPost(l, "62.0.0.14", host, ajax+"?action=tnp&na=s", "", "b=1;ac=0;aj=1;j=0;f=ne", 200, t0)
+	formPost(l, "62.0.0.15", host, ajax+"?action=tnp&na=s", "", "b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f=ne", 200, t0)
+	// an older edge (no aa) with the action in the query: keyed on the query
+	formPost(l, "62.0.0.17", host, ajax+"?action=fluentform_submit", "", "b=1;ac=0;aj=1;j=0;f=", 200, t0)
+	// aa off admin-ajax is ignored (the edge writes none there)
+	formPost(l, "62.0.0.18", host, "/contact/", "", "b=1;ac=0;aj=0;j=0;aa=wpforms_submit;f=email", 200, t0)
+
+	want := map[string]string{
+		ajax + "?action=wpforms_submit":                     "contact",
+		"/blog" + ajax + "?action=nf_ajax_submit":           "contact",
+		ajax + "?action=user_registration_user_form_submit": "register",
+		ajax + "?action=fluentform_submit":                  "contact",
+		ajax + "?action=tnp&na=s":                           "newsletter",
+		"/contact":                                          "contact",
+	}
+	l.mu.Lock()
+	got := map[string]string{}
+	posts := 0
+	for _, ep := range l.eps {
+		got[ep.key] = ep.kind
+		if ep.key == ajax+"?action=tnp&na=s" {
+			posts = ep.hr.posts(t0.Unix() / 3600)
+		}
+	}
+	l.mu.Unlock()
+	if posts != 2 {
+		t.Errorf("the tnp endpoint counted %d POSTs, want 2 (a body aa never moves a query-routed POST)", posts)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("endpoints = %v, want %v", got, want)
+	}
+	for k, kind := range want {
+		if got[k] != kind {
+			t.Errorf("endpoint %s = %q, want %q (all: %v)", k, got[k], kind, got)
+		}
+	}
+}
+
+// A flood through an AJAX form reads would_arm like any endpoint: the
+// reading is the measurement; the arm stays off (form_autoarm.go).
+func TestFormAbuse_AjaxFormFloodReadsWouldArm(t *testing.T) {
+	l, _, lines := formTestLedger(t)
+	host := "circles.example.gr"
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	ajax := "/wp-admin/admin-ajax.php"
+	const facts = "b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f="
+	formPost(l, "62.0.0.10", host, ajax, "https://"+host+"/contact-us/", facts, 200, t0)
+	formSeedReaders(l, host, t0.Add(time.Minute))
+	for i := 0; i < 40; i++ {
+		ip := fmt.Sprintf("185.77.77.%d", 10+i%20)
+		formPost(l, ip, host, ajax, "https://"+host+"/contact-us/", facts, 200, t0.Add(time.Duration(20+i/2)*time.Minute))
+	}
+	arms := l.tick(t0.Add(45 * time.Minute))
+	if len(*lines) != 1 || !strings.Contains((*lines)[0], "path="+ajax+"?action=wpforms_submit") ||
+		!strings.Contains((*lines)[0], "kind=contact") {
+		t.Fatalf("lines: %v", *lines)
+	}
+	if len(arms) != 1 || arms[0].Path != ajax+"?action=wpforms_submit" {
+		t.Fatalf("arms: %+v (line %v)", arms, *lines)
+	}
+	if !formArmBodyRouted(arms[0].Path) {
+		t.Fatal("the reading's key must read as body-routed")
+	}
+}
