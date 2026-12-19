@@ -1162,12 +1162,20 @@ no webshell. The tag names the file's extension (`UPLOAD_PHP_TAG_DEEP:<ext>`).
 **Roundcube's attachment upload (2026-12-19).** In compressed data the short
 tag with code-like bytes after it turns up by chance: a PDF attached in
 Roundcube (qualityweb, 2026-12-18) was blocked three times. On Roundcube's
-attachment upload only (`/cpsess<N>/3rdparty/roundcube/` with `_action=upload`,
-behind a cPanel session; attachments are stored outside every docroot), a
+attachment upload only, a
 file whose own first bytes say a binary format (PDF, JPEG, PNG, GIF, RIFF /
 WebP, TIFF, ICO, ISO media, Office, RTF, MP3, FLAC, Ogg, Matroska) does not
 count when its only match is the short tag; `<?php` always counts, and a text
-file keeps the rule. Everywhere else 415 is unchanged. Two wider waivers were
+file keeps the rule. Roundcube's upload is read where it can only be
+Roundcube: a `cpanel.` / `whm.` / `webmail.` proxy host (as rule 302's cPanel
+carve-out: on any other vhost a POST to `/cpsess1/…` boots that site's front
+controller, whose plugins read `$_POST`), the **raw** path
+`/cpsess<N>/3rdparty/roundcube/…` exactly, with no `%`, `//` or dot segment
+(nginx's `$uri` decodes and merges them), and `_action=upload` as a whole
+query parameter. There it is behind a cPanel session and attachments are
+stored outside every docroot. Residual, as for 302: with
+`proxysubdomainsoverride=1` a tenant's own `webmail.<domain>` site can be an
+app. Everywhere else 415 is unchanged. Two wider waivers were
 reviewed and dropped: one read from cfm-edge's body facts (their short-tag
 check is narrower, `<?$a=$_COOKIE;…` glued, and a decoy file could vouch for
 the shell through an extension the two sides compute differently), and one

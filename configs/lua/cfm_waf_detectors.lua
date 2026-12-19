@@ -6239,8 +6239,9 @@ end
 -- these bytes were never scanned before, and a text attachment quoting PHP
 -- would be a 6 h autoblock at block.
 -- One exception, on Roundcube's attachment upload only (bf415_webmail_upload:
--- `/cpsess<N>/3rdparty/roundcube/` with `_action=upload`, behind a cPanel
--- session; attachments are stored outside every docroot): a binary file (its
+-- a cPanel proxy host, the raw path `/cpsess<N>/3rdparty/roundcube/`, and
+-- `_action=upload`; behind a cPanel session, attachments outside every
+-- docroot): a binary file (its
 -- own first bytes: a PDF, an image, audio / video, an Office or RTF document)
 -- whose only match is the short open tag (`<?` / `<?=` with code-like bytes
 -- after it, never `<?php`) does not count. Compressed data spells `<? x(` by
@@ -6266,21 +6267,33 @@ local function bf415_binary_magic(part)
   -- ISO media (mp4, mov, heif): `ftyp` at offset 4
   return part:sub(5, 8) == "ftyp"
 end
--- Roundcube's attachment upload: the cPanel session path and its upload
--- action as a whole query parameter.
-local function bf415_webmail_upload(uri, args)
-  if not lower(uri or ""):match("^/cpsess%d+/3rdparty/roundcube/") then return false end
-  local a = lower(args or "")
+-- Roundcube's attachment upload, read where it can only be Roundcube (third
+-- review): a cpanel. / whm. / webmail. proxy host (xss_is_panel_host, as rule
+-- 302's cPanel carve-out: on any other vhost a POST to /cpsess1/... boots
+-- that site's front controller and its plugins read $_POST); the RAW path
+-- ($request_uri before `?`), exactly, with no `%`, `//` or dot segment
+-- (nginx's $uri decodes and merges them: `/x/up.php/..%2f..%2fcpsess1/...`);
+-- and the upload action as a whole query parameter. Residual: with
+-- proxysubdomainsoverride=1 a tenant's own webmail.<domain> site can be an
+-- app (as for 302).
+local function bf415_webmail_upload(raw_uri, args, host)
+  if type(raw_uri) ~= "string" then return false end
+  local path = raw_uri:match("^[^?]*")
+  if not path:match("^/cpsess%d+/3rdparty/roundcube/") then return false end
+  if path:find("%", 1, true) or path:find("//", 1, true)
+     or path:find("/%.%.?/") or path:find("/%.%.?$") then return false end
+  if not xss_is_panel_host(host) then return false end
+  local a = args or ""
   return (a:match("^_action=upload%f[&%z]") or a:match("&_action=upload%f[&%z]")) ~= nil
 end
 
-function _M.detect_upload_content_deep(body, headers, uri, args)
+function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not body or body == "" then return nil end
   headers = headers or {}
   local ct = php_content_type(headers)
   if not has(lower(ct), "multipart/form-data") then return nil end
   local limit = body_budget(headers)
-  local webmail = bf415_webmail_upload(uri, args)
+  local webmail = bf415_webmail_upload(raw_uri, args, host)
   for _, f in ipairs(php_file_parts(body, ct)) do
     local s, e = f[2], f[3]
     if s > limit then break end

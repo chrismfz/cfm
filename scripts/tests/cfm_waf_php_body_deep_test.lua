@@ -272,23 +272,35 @@ do
   end
   local H = { ["content-type"] = "multipart/form-data; boundary=b" }
   local D = det.detect_upload_content_deep
-  local RC, RCA = "/cpsess1029112019/3rdparty/roundcube/", "_task=mail&_from=compose&_id=1&_uploadid=u1&_action=upload"
+  local RC, RCA, WH = "/cpsess1029112019/3rdparty/roundcube/", "_task=mail&_from=compose&_id=1&_uploadid=u1&_action=upload", "webmail.example.gr"
   local noise = string.rep("x", 3000)
   -- chance bytes in binary formats, on Roundcube's upload: no hit
   for name, head in pairs({ pdf = "%PDF-1.7\n", jpg = "\255\216\255\224", png = "\137PNG\r\n", gif = "GIF89a",
                             doc = "\208\207\017\224", mp4 = "\0\0\0\24ftypisom", rtf = "{\\rtf1" }) do
-    check(D(mp("a." .. name, head .. noise .. "<? echo $a; ?>" .. noise), H, RC, RCA) == nil, "415 webmail: chance short tag in " .. name)
+    check(D(mp("a." .. name, head .. noise .. "<? echo $a; ?>" .. noise), H, RC .. "?" .. RCA, RCA, WH) == nil, "415 webmail: chance short tag in " .. name)
   end
-  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, RC, "_action=upload&_task=mail") == nil, "415 webmail: _action first")
+  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, RC, "_action=upload&_task=mail", WH) == nil, "415 webmail: _action first")
   -- the same PDF anywhere else, or Roundcube without the upload action: as before
   check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: no path, as before")
-  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, "/upload.php", RCA) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: another path")
-  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, RC, "_action=uploadx") == "UPLOAD_PHP_TAG_DEEP:pdf", "415: another action")
-  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, RC, "x_action=upload") == "UPLOAD_PHP_TAG_DEEP:pdf", "415: _action inside another parameter")
-  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, "/cpsess1/x/roundcube/", RCA) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: not 3rdparty/roundcube")
+  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, "/upload.php", RCA, WH) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: another path")
+  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, RC, "_action=uploadx", WH) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: another action")
+  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, RC, "x_action=upload", WH) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: _action inside another parameter")
+  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>"), H, "/cpsess1/x/roundcube/", RCA, WH) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: not 3rdparty/roundcube")
+  -- third review: only on a cPanel proxy host, and on the raw path exactly
+  local PDFC = mp("a.pdf", "%PDF-1.7\n" .. noise .. "<? echo $a; ?>")
+  check(D(PDFC, H, RC, RCA, "shop.example.gr") == "UPLOAD_PHP_TAG_DEEP:pdf", "415: Roundcube's path on an ordinary vhost")
+  check(D(PDFC, H, RC, RCA, nil) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: no host")
+  check(D(PDFC, H, RC, RCA, "cpanel.example.gr") == nil, "415 webmail: a cpanel. proxy host")
+  for _, raw in ipairs({ "/x/up.php/..%2f..%2fcpsess1/3rdparty/roundcube/", "/cpsess1/3rdparty/roundcube/../../x/up.php",
+                         "/cpsess1/3rdparty//roundcube/", "/cpsess1/3rdparty/roundcube/./", "/CPSESS1/3rdparty/roundcube/",
+                         "/cpsess1/3rdparty/roundcube%2f", "/cpsess1/3rdparty/roundcube/%2e%2e/%2e%2e/x/up.php",
+                         "/cpsess1/3rdparty/roundcube//x/up.php" }) do
+    check(D(PDFC, H, raw, RCA, WH) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: raw path " .. raw)
+  end
+  check(D(PDFC, H, nil, RCA, WH) == "UPLOAD_PHP_TAG_DEEP:pdf", "415: no raw path")
   -- on Roundcube too: a text file, and <?php, still count
-  check(D(mp("a.txt", noise .. "<? echo $a; ?>"), H, RC, RCA) == "UPLOAD_PHP_TAG_DEEP:txt", "415 webmail: a text file")
-  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<?php echo 1;"), H, RC, RCA) == "UPLOAD_PHP_TAG_DEEP:pdf", "415 webmail: <?php")
+  check(D(mp("a.txt", noise .. "<? echo $a; ?>"), H, RC .. "?" .. RCA, RCA, WH) == "UPLOAD_PHP_TAG_DEEP:txt", "415 webmail: a text file")
+  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<?php echo 1;"), H, RC .. "?" .. RCA, RCA, WH) == "UPLOAD_PHP_TAG_DEEP:pdf", "415 webmail: <?php")
   -- the independent reviews' shells, off Roundcube: every one blocks
   for _, sh in ipairs({
     "\255\216\255\224" .. noise .. "<?$a=$_COOKIE;$a[0]($a[1]);",

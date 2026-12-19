@@ -3309,7 +3309,7 @@ local function check_impl(ctx, st)
     if mode ~= "disabled"
        and body_inspect_ok
        and not legit_archive_upload then
-      local tag = det.detect_upload_content_deep(body, headers, uri, args)
+      local tag = det.detect_upload_content_deep(body, headers, raw_uri, args, ctx.host)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_UPLOAD_CONTENT:" .. tag, ttl, mode, RULE_IDS.rule_upload_content_deep) then goto done end

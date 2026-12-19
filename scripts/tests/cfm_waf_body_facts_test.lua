@@ -342,10 +342,15 @@ do
   local c415 = req(pdfline, "/cpsess1/3rdparty/roundcube/", pdfmp)
   c415.headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. B }
   c415.args = "_task=mail&_from=compose&_action=upload"
+  c415.raw_uri = "/cpsess1/3rdparty/roundcube/?" .. c415.args
+  c415.host = "webmail.example.gr"
   check(rule_hit(c415, 415) == nil, "check: 415 leaves a PDF's chance short tag alone on Roundcube's upload")
   local c415b = req(pdfline, "/upload.php", pdfmp)
   c415b.headers = c415.headers
   check(rule_hit(c415b, 415) ~= nil, "check: the same PDF elsewhere is 415's")
+  local c415c = req(pdfline, "/cpsess1/3rdparty/roundcube/", pdfmp)
+  c415c.headers, c415c.args, c415c.raw_uri = c415.headers, c415.args, c415.raw_uri
+  check(rule_hit(c415c, 415) ~= nil, "check: Roundcube's path on an ordinary vhost is 415's")
   -- 419 and 418 on one body: 419 first, the headline
   local both = "enc=mp bytes=90000 n=2 closed=1 past=1 F:file:.php:image/jpeg:jpeg:1800~mm~av!php_tag " ..
     "f:x:-:-:text:40000!php_tag us=3"

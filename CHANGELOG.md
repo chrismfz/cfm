@@ -62,8 +62,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 - **WAF rule 415 no longer blocks a PDF (or image) attached in Roundcube for
-  chance short-tag bytes.** On Roundcube's attachment upload only
-  (`/cpsess<N>/3rdparty/roundcube/`, `_action=upload`), a binary file whose
+  chance short-tag bytes.** On Roundcube's attachment upload only (a
+  `cpanel.` / `whm.` / `webmail.` proxy host, the raw path
+  `/cpsess<N>/3rdparty/roundcube/`, `_action=upload`), a binary file whose
   only match is the short tag (`<?` / `<?=` with code after it) does not
   count; `<?php` always counts, and everywhere else 415 is unchanged. A PDF
   attachment was blocked three times on qualityweb (2026-12-18). Two wider
