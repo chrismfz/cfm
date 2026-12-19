@@ -381,6 +381,53 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-19 — P6 `vol_z` / `ref_ext` at the arm, and P10: cfm-web's ASN list and node `seg=` (8 nodes, 12-15 → 12-19, read-only)
+
+- **How it was read.**
+  - **Arms:** `arm_outcome` (sub vhost) since 12-15, joined to its `auto_on_ctx` for `vol_z`, `ref_ext` and `vol_med`. Farm is `arm_farm=1` or solve share < 5 % with 30+ challenged; people is ≥ 30 %.
+  - **Size class** by `vol_med` (clients per 5 min): s < 5, m 5–20, l > 20.
+  - **Clients:** per host × address, web-scope `solved` / `v2_reject` lines since 12-15. people = solved with pointer, touch or key input; farm = rejected and never solved with input; no_input = solved without input.
+  - **cfm-web:** MCP `asn_reputation`, 7d and 14d.
+- **P6, `vol_z` is weaker than the replay:**
+
+  | | farm arms | people's arms | AUC |
+  |---|---|---|---|
+  | all | 748 | 26 | **0.68** (replay 0.87) |
+  | m (5–20) | 303 | 15 | 0.79 |
+  | l (> 20) | 387 | 9 | 0.59 |
+  | s (< 5) | 58 | 2 | 0.66 (2 people: no reading) |
+
+  "z ≥ 5 unless `ref_ext` ≥ 20 %" holds 175 of 748 farm arms (23 %, replay 74 %) and 0 of 26 people's. 292 farm arms read `vol_z=-` (under 2 days of history, or an unreadable bin).
+- **P6, `ref_ext` holds:** AUC **0.96** (m 0.97, l 0.99; 30 people's arms). People come from search and social, farms do not. It stays what it was decided as: an annotation, never an exemption.
+- **P6 verdict (the operator's to confirm):**
+  - `vol_z` carries no gate or annotation; it stays a reading.
+  - `ref_ext` stays an annotation.
+  - `nodewide`, planned "after it", is not worth building on this `vol_z`.
+  - The people labels are thin (26–30 arms, most from two or three vhosts), as in every P6 read.
+- **P10, cfm-web's list:**
+  - **Coverage.** 7d: 3,441 ASNs at ≥ 90 % on ≥ 2 nodes cover 90.1 % of 155,120 farm clients. 14d: 95.6 % of 393,605.
+  - **Stability week over week.** 38 % overlap by count (1,710 kept, 1,731 new, 1,052 dropped). Every ASN of the top 25 is kept at 93–100 % share; the churn is in the tail (12–130 farm clients each). The farms do not change provider; the list's tail is noise at `min_nodes` 2 with no volume floor.
+  - **The tool's `people_cost` (56 at 7d) counts GR/CY people only** (Starlink 46, Datacamp 8, Google 2). The top 200 list ASNs alone hold **1,444 of the 2,020 people** (solved with input). On the nodes, all verifies since 12-15: in-list 19,742 farm / 1,325 people, out 2,276 farm / 3,307 people. So 90 % of farm at **29 % of people**.
+
+    The 12-15 replay's "112 people" is not this week's cost. Starlink (46 GR/CY people a week) and Datacamp's Greek datacenter are the visible cost. To fix in cfm-web: label it `people_cost_gr_cy`, and report the whole people cost beside it.
+- **P10, node `seg=`** (the node's own suspect ASNs, browsers not Greek-first; vhost-arm verifies only):
+
+  | `seg` | farm | people | no_input |
+  |---|---|---|---|
+  | `in` | **13,302** | **39** | 98 |
+  | `out_el` (suspect, Greek first) | 0 | 3 | 6 |
+  | `out_asn` | 3,072 | 4,113 | 9,856 |
+
+  A vhost arm narrowed to `seg=in` would have challenged **81 % of its farm** and **0.9 % of its people** (39 of 4,155); the 3,072 farm clients outside would have gone through. That is the best people-cost of any reading so far. The Greek-first carve-out (`out_el`) spared 3 people and let no farm through.
+
+  Why it beats cfm-web's list: the scope (vhost arms only), the node's floor (20 farm), and the Greek-first carve-out.
+- **Not done:** step 3, the groups narrowed to their ASNs (G data needed; for the 12-22 read).
+- **Proposal for the operator:**
+  - P8/P10's next step is a segment arm. Under an automatic vhost arm, only `seg=in` clients are challenged; everyone else passes as when unarmed.
+  - Built off by default. A narrowing only: a segment is challenged only where the whole vhost would be.
+  - The cost to weigh is the 19 % of farm it lets through against the 99 % of people it spares. The farm backoff and `contra_farm` shadows (12-24 read) address the waves that would still get through.
+  - The 12-21 `would_target` read compares it with P8's own segments.
+
 ### 2026-12-18 — P1 `contra`, the two-week read (8 nodes, `cfm.challenges.json.log` 12-09 ~17:00 → 12-18 ~12:30 EET, read-only)
 
 - **How it was read.**
