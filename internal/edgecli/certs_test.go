@@ -19,10 +19,12 @@ import (
 type certsFake struct {
 	active    bool
 	bin       bool  // the installed binary exports the symbol
+	blob      bool  // ... and cfm_certs_blob_v1 (blob=)
 	noGuard   bool  // the installed cfm-edge has no downgrade guard
 	binErr    error // it could not be read
 	pid       int
 	master    bool // the running master exports the symbol
+	mblob     bool // ... and cfm_certs_blob_v1
 	masterErr error
 	tErr      bool
 	reloadOK  bool
@@ -97,15 +99,18 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 		s.ReadFile()
 		s.active = f.active
 		s.BinServe, s.BinErr = f.bin, f.binErr
+		s.BinBlob = f.blob
 		s.PkgGuard = !f.noGuard
 		if f.active {
 			s.MasterPID = f.pid
 			s.MasterServe, s.MasterExErr = f.master, f.masterErr
+			s.MasterBlob = f.mblob
 			s.MasterExe = "/usr/sbin/cfm-edge"
 		}
 		return s
 	}
 	d.setServe = func(on bool) int { return setServe(d, on) }
+	d.setBlob = func(on bool) int { return setBlob(d, on) }
 	return d, &out, &errOut
 }
 
@@ -469,5 +474,102 @@ func TestCertsConfirmIgnoresClientText(t *testing.T) {
 	}
 	if !strings.Contains(dropText(t), "serve=on") {
 		t.Fatal("client text put the file back")
+	}
+}
+
+func blobCerts() *certsFake {
+	f := healthyCerts()
+	f.blob, f.mblob = true, true
+	f.logLines = nil
+	return f
+}
+
+func TestCertsBlobOnOff(t *testing.T) {
+	f := blobCerts()
+	d, out, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "blob", "on"}, d); rc != 0 {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+	}
+	on := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s blob=on;", 1)
+	if got := dropText(t); got != on {
+		t.Fatalf("on wrote %q", got)
+	}
+	if !has(f.calls, "cfm-edge -t") || !has(f.calls, "systemctl reload cfm-edge.service") || !strings.Contains(out.String(), "blob=used") {
+		t.Fatalf("calls=%v out=%q", f.calls, out)
+	}
+	// already on: nothing runs
+	f.calls = nil
+	out.Reset()
+	if rc := run([]string{"certs", "blob", "on"}, d); rc != 0 || len(f.calls) != 0 || !strings.Contains(out.String(), "already blob=on") {
+		t.Fatalf("rc=%d calls=%v out=%q", rc, f.calls, out)
+	}
+	// off works with a binary that lacks the symbol: the way out
+	f.blob, f.mblob = false, false
+	if rc := run([]string{"certs", "blob", "off"}, d); rc != 0 || dropText(t) != canaryDropIn {
+		t.Fatalf("rc=%d drop=%q err=%q", rc, dropText(t), errOut)
+	}
+	// serve= is left alone by blob
+	both := strings.Replace(canaryDropIn, "interval=5s;", "serve=on interval=5s blob=on;", 1)
+	f2 := blobCerts()
+	d2, _, _ := setupCerts(t, f2, both)
+	if rc := run([]string{"certs", "blob", "off"}, d2); rc != 0 || dropText(t) != strings.Replace(canaryDropIn, "interval=5s;", "serve=on interval=5s;", 1) {
+		t.Fatalf("rc=%d drop=%q", rc, dropText(t))
+	}
+}
+
+func TestCertsBlobOnRefusals(t *testing.T) {
+	cases := map[string]struct {
+		mod  func(*certsFake)
+		want string
+	}{
+		"installed lacks blob": {func(f *certsFake) { f.blob = false }, "lacks cfm_certs_blob_v1"},
+		"master lacks blob":    {func(f *certsFake) { f.mblob = false }, "restart the edge into the new binary"},
+		"no package guard":     {func(f *certsFake) { f.noGuard = true }, "leave blob= next to a binary"},
+		"edge down":            {func(f *certsFake) { f.active = false }, "is not running"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := blobCerts()
+			c.mod(f)
+			d, _, errOut := setupCerts(t, f, canaryDropIn)
+			if rc := run([]string{"certs", "blob", "on"}, d); rc != 1 || !strings.Contains(errOut.String(), c.want) {
+				t.Fatalf("rc=%d err=%q", rc, errOut)
+			}
+			if len(f.calls) != 0 || dropText(t) != canaryDropIn {
+				t.Fatalf("ran %v / changed %q", f.calls, dropText(t))
+			}
+		})
+	}
+}
+
+func TestCertsBlobOnFailurePutsBack(t *testing.T) {
+	for _, name := range []string{"test", "reload"} {
+		t.Run(name, func(t *testing.T) {
+			f := blobCerts()
+			if name == "test" {
+				f.tErr = true
+			} else {
+				f.reloadOK = false
+			}
+			d, _, errOut := setupCerts(t, f, canaryDropIn)
+			if rc := run([]string{"certs", "blob", "on"}, d); rc != 1 || dropText(t) != canaryDropIn || !strings.Contains(errOut.String(), "back as it was") {
+				t.Fatalf("rc=%d drop=%q err=%q", rc, dropText(t), errOut)
+			}
+		})
+	}
+}
+
+func TestCertsStatusSaysBlob(t *testing.T) {
+	f := blobCerts()
+	d, out, _ := setupCerts(t, f, strings.Replace(canaryDropIn, "interval=5s;", "interval=5s serve=on blob=on;", 1))
+	if rc := run([]string{"certs"}, d); rc != 0 || !strings.Contains(out.String(), "blob=on") {
+		t.Fatalf("rc=%d out=%q", rc, out)
+	}
+	// a binary without the symbol: BROKEN, and the way out names blob
+	f2 := blobCerts()
+	f2.blob = false
+	d2, out2, _ := setupCerts(t, f2, strings.Replace(canaryDropIn, "interval=5s;", "interval=5s blob=on;", 1))
+	if rc := run([]string{"certs"}, d2); rc != 1 || !strings.Contains(out2.String(), "cfm edge certs blob off") {
+		t.Fatalf("rc=%d out=%q", rc, out2)
 	}
 }

@@ -1,6 +1,8 @@
 #!/bin/sh
-# cfm-edge-certs-guard.sh — keep a `serve=` the edge binary cannot read out of
-# the native certificate store's drop-in (docs/ssl-collector.md, "Phase 3b").
+# cfm-edge-certs-guard.sh — keep a `serve=` or `blob=` the edge binary cannot
+# read out of the native certificate store's drop-in (docs/ssl-collector.md,
+# "Phase 3b" and "Phase 3c"). blob= (cfm edge certs blob on) is judged on
+# its own symbol, cfm_certs_blob_v1, the same way as serve= below.
 #
 # `cfm edge certs serve on` writes `serve=on` into the `cfm_certs_shadow` line
 # of /etc/cfm-edge/cfm-certs.conf. Only a cfm-edge that exports
@@ -18,7 +20,8 @@
 #   deploy    once from the package deploy, before the edge config is tested
 #   status    say what it would do, change nothing
 #
-# It never adds anything and never touches a drop-in without `serve=`. It
+# It never adds anything and never touches a drop-in without `serve=` or
+# `blob=`. It
 # changes nothing when it cannot tell (no binary, an unreadable binary or
 # drop-in): an unknown is not a decision. It always exits 0.
 #
@@ -28,7 +31,6 @@ set -u
 
 DROPIN=${CFM_CERTS_DROPIN:-/etc/cfm-edge/cfm-certs.conf}
 EDGE_BIN=${CFM_EDGE_BIN:-/usr/sbin/cfm-edge}
-SYMBOL=cfm_certs_serve_v1
 TAG="CFM edge certs guard"
 
 say() { echo "$TAG: $*"; }
@@ -59,72 +61,85 @@ fi
 
 # The code part of a line is what comes before nginx's comment: a '#' that
 # begins a token (the first byte, or after a space or tab; one inside a token
-# is part of it). A serve= there follows a space or tab, or starts the line.
+# is part of it). An option there follows a space or tab, or starts the line.
 # Bytes, not characters: LC_ALL=C (gawk in a UTF-8 locale stops a [^...] at
-# an invalid byte and rewrites one in a comment).
+# an invalid byte and rewrites one in a comment). The option (serve, blob)
+# comes in as awk's `o`.
 # shellcheck disable=SC2016
 AWK_SPLIT='function cut(c,   i) { if (substr(c, 1, 1) == "#") return 1
                                   i = match(c, /[ \t]#/); return i ? i + 1 : 0 }'
 # shellcheck disable=SC2016
 AWK_HAS=$AWK_SPLIT'
         { c = $0; i = cut(c); if (i) c = substr(c, 1, i - 1)
-          if (c ~ /[ \t]serve=/ || c ~ /^serve=/) f = 1 }
+          if (c ~ ("[ \t]" o "=") || c ~ ("^" o "=")) f = 1 }
         END { exit f ? 0 : 1 }'
 # shellcheck disable=SC2016
 AWK_STRIP=$AWK_SPLIT'
           { c = $0; m = ""; i = cut(c); if (i) { m = substr(c, i); c = substr(c, 1, i - 1) }
-            gsub(/[ \t]+serve=[^ \t;]*/, "", c); sub(/^serve=[^ \t;]*/, "", c)
+            gsub("[ \t]+" o "=[^ \t;]*", "", c); sub("^" o "=[^ \t;]*", "", c)
             print c m }'
 
-if ! LC_ALL=C awk "$AWK_HAS" "$DROPIN"; then
-    [ "$mode" = status ] && say "no serve= in $DROPIN: nothing to guard"
-    exit 0
-fi
+# guard_one <option> <symbol> <since> <what the store does without it>:
+# each option judged on its own symbol (internal/edgecerts SymbolOf)
+guard_one() {
+    opt=$1
+    SYMBOL=$2
+    since=$3
+    what=$4
+    if ! LC_ALL=C awk -v o="$opt" "$AWK_HAS" "$DROPIN"; then
+        [ "$mode" = status ] && say "no $opt= in $DROPIN: nothing to guard"
+        return 0
+    fi
 
-if [ ! -e "$EDGE_BIN" ]; then
-    say "no $EDGE_BIN: nothing starts it; changing nothing"
-    exit 0
-fi
-if [ ! -r "$EDGE_BIN" ]; then
-    say "WARNING: cannot read $EDGE_BIN; changing nothing"
-    exit 0
-fi
-# The exported symbol's name is in the binary's dynamic string table; no
-# older cfm-edge carries that string at all.
-grep -qaF "$SYMBOL" "$EDGE_BIN"
-rc=$?
-case $rc in
-    0)
-        [ "$mode" = status ] && say "$EDGE_BIN has $SYMBOL: serve= in $DROPIN is understood"
-        exit 0
-        ;;
-    1) ;;
-    *)
-        say "WARNING: cannot read $EDGE_BIN (grep exit $rc); changing nothing"
-        exit 0
-        ;;
-esac
+    if [ ! -e "$EDGE_BIN" ]; then
+        say "no $EDGE_BIN: nothing starts it; changing nothing"
+        return 0
+    fi
+    if [ ! -r "$EDGE_BIN" ]; then
+        say "WARNING: cannot read $EDGE_BIN; changing nothing"
+        return 0
+    fi
+    # The exported symbol's name is in the binary's dynamic string table; no
+    # older cfm-edge carries that string at all.
+    grep -qaF "$SYMBOL" "$EDGE_BIN"
+    rc=$?
+    case $rc in
+        0)
+            [ "$mode" = status ] && say "$EDGE_BIN has $SYMBOL: $opt= in $DROPIN is understood"
+            return 0
+            ;;
+        1) ;;
+        *)
+            say "WARNING: cannot read $EDGE_BIN (grep exit $rc); changing nothing"
+            return 0
+            ;;
+    esac
 
-if [ "$mode" = status ]; then
-    say "$EDGE_BIN lacks $SYMBOL: prestart/deploy would remove serve= from $DROPIN"
-    exit 0
-fi
+    if [ "$mode" = status ]; then
+        say "$EDGE_BIN lacks $SYMBOL: prestart/deploy would remove $opt= from $DROPIN"
+        return 0
+    fi
 
-dir=$(dirname "$DROPIN")
-tmp=$(mktemp "$dir/.cfm-certs.conf.guard.XXXXXX" 2>/dev/null) || {
-    say "WARNING: $EDGE_BIN lacks $SYMBOL but $dir is not writable: $DROPIN keeps serve= and the edge's config test will FAIL; remove it by hand"
-    exit 0
+    dir=$(dirname "$DROPIN")
+    tmp=$(mktemp "$dir/.cfm-certs.conf.guard.XXXXXX" 2>/dev/null) || {
+        say "WARNING: $EDGE_BIN lacks $SYMBOL but $dir is not writable: $DROPIN keeps $opt= and the edge's config test will FAIL; remove it by hand"
+        return 0
+    }
+    # Every <opt>=<anything> outside a comment; the rest of the file as it is.
+    if LC_ALL=C awk -v o="$opt" "$AWK_STRIP" "$DROPIN" >"$tmp" &&
+        chmod --reference="$DROPIN" "$tmp" 2>/dev/null &&
+        { chown --reference="$DROPIN" "$tmp" 2>/dev/null || :; } &&
+        mv -f "$tmp" "$DROPIN"; then
+        say "WARNING: $EDGE_BIN lacks $SYMBOL (a cfm-edge older than $since): removed $opt= from $DROPIN, $what"
+        command -v logger >/dev/null 2>&1 &&
+            logger -t cfm "$TAG: removed $opt= from $DROPIN ($EDGE_BIN lacks $SYMBOL)" 2>/dev/null
+    else
+        rm -f "$tmp" 2>/dev/null
+        say "WARNING: $EDGE_BIN lacks $SYMBOL and $DROPIN could not be rewritten: it keeps $opt= and the edge's config test will FAIL; remove it by hand"
+    fi
+    return 0
 }
-# Every serve=<anything> outside a comment; the rest of the file as it is.
-if LC_ALL=C awk "$AWK_STRIP" "$DROPIN" >"$tmp" &&
-    chmod --reference="$DROPIN" "$tmp" 2>/dev/null &&
-    { chown --reference="$DROPIN" "$tmp" 2>/dev/null || :; } &&
-    mv -f "$tmp" "$DROPIN"; then
-    say "WARNING: $EDGE_BIN lacks $SYMBOL (a cfm-edge older than 2026-12-18): removed serve= from $DROPIN, the certificate store is back to shadow and serves nothing"
-    command -v logger >/dev/null 2>&1 &&
-        logger -t cfm "$TAG: removed serve= from $DROPIN ($EDGE_BIN lacks $SYMBOL)" 2>/dev/null
-else
-    rm -f "$tmp" 2>/dev/null
-    say "WARNING: $EDGE_BIN lacks $SYMBOL and $DROPIN could not be rewritten: it keeps serve= and the edge's config test will FAIL; remove it by hand"
-fi
+
+guard_one serve cfm_certs_serve_v1 "2026-12-18" "the certificate store is back to shadow and serves nothing"
+guard_one blob cfm_certs_blob_v1 "its phase 3c step 3" "the store loads by parsing the file again"
 exit 0
