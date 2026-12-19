@@ -31,7 +31,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   after a same-version re-ingest.** When a fill met another pair (decision
   2 skipped the parse) and this worker's store then took that pair at the
   same version, the name answered `moved` on every handshake until the
-  next generation. It now forgets the name and fills again. Never a wrong
+  next generation. It now forgets the name (counted as `refill` in the
+  summary) and fills again. Never a wrong
   certificate either way: only native coverage (found by the independent
   review).
 - **`cfm edge`'s certificate line reads `TLS certs:`**, aligned with the

@@ -876,9 +876,9 @@ ingest(payload("v1", true, { { "a.example", "PEM-A2" }, { "www.a.example", "PEM-
   { { "c.example", "PEM-C" } }), "test")
 M.set_cert()
 M.set_cert()
-check(b3st.served_native >= 1 and sslmock._served == "PEM-A2" and (b3st.why.moved or 0) <= 1,
-  "after the Lua took the same pair at the same version: served natively, not stuck at moved ("
-    .. tostring(b3st.why.moved) .. ")")
+check(b3st.served_native >= 1 and sslmock._served == "PEM-A2" and b3st.why.refill == 1 and not b3st.why.moved,
+  "after the Lua took the same pair at the same version: one refill, then served natively ("
+    .. tostring(b3st.why.refill) .. ", moved " .. tostring(b3st.why.moved) .. ")")
 native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
 -- the reservoir: past 256 a later value replaces a kept one
 local keep_us = find_upvalue(M.set_cert, "keep_us")

@@ -1532,11 +1532,11 @@ local function native_objects(raw, lua_key, lua_entry)
     -- the name's digests now match this worker's entry, but no object was
     -- built for them: the fill met another pair (decision 2 skipped the
     -- parse), and this worker's store has since taken that pair at the same
-    -- version (a re-ingest), or the cache moved under it. Forget the name:
-    -- the next handshake fills again, instead of answering "moved" until
-    -- the generation moves
+    -- version (a re-ingest; a reset drops names and objects together).
+    -- Forget the name: the next handshake fills again, instead of the Lua
+    -- serving it until the generation moves
     _ncache.names[lua_key] = nil
-    return nil, "moved"
+    return nil, "refill"
   end
   return o.c, o.k
 end

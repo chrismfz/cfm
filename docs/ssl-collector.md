@@ -491,7 +491,10 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   `why` is why this worker's own pair was served while the switch was on:
   `nodigest`, `unclean`, `miss`, `busy`, `empty`, `short`, `bad`, `notconf`,
   `args` (a cfm-edge without the no-PEM lookup), `version`, `flags`,
-  `disagree`, `moved` (the generation moved between the two asks), `cap`,
+  `disagree`, `moved` (the generation moved between the two asks),
+  `refill` (a name whose memo met another pair that this worker's store
+  has since taken at the same version: forgotten, filled at the next
+  handshake), `short` (a pair past the 64 KB buffer), `cap`,
   `parse`, `error`; `moved` is any change between the two asks of a fill
   (generation, version, flags or entry). The µs run from the end of this
   worker's own lookup to the certificate set (the monotonic clock, through
