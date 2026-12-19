@@ -361,6 +361,54 @@ do
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0,"al":"n","ac":"n"}', "the header order (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("user-agent", 1, true), "never a header name in the clear")
+  -- the native shadow (stage 2, cfm-edge patch 0007): the variable's list
+  -- is hashed the same way and compared; "ho" stays the FFI's either way
+  do
+    local logs, real_log, real_now, real_native = {}, ngx.log, ngx.now, m.native_header_names
+    ngx.log = function(_, ...) logs[#logs + 1] = table.concat({ ... }) end
+    local same = m.header_names()
+    m.native_header_names = function() return same end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0,"al":"n","ac":"n"}', "shadow, same list: ho unchanged (" .. tostring(c[17]) .. ")")
+    check(#logs == 0, "shadow, same list: no diff line (" .. table.concat(logs, " | ") .. ")")
+    m.native_header_names = function() return { "host", "accept", "user-agent", "accept-language", "accept-encoding" } end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"ho":"6cc0e47b","hn":4,', 1, true), "shadow, another list: ho is still the FFI's (" .. tostring(c[17]) .. ")")
+    check(#logs == 1 and logs[1]:find("[cfm_hdr_order] kind=native_diff lua=6cc0e47b/4 native=", 1, true)
+      and logs[1]:find("/4$"), "shadow, another list: one diff line (" .. table.concat(logs, " | ") .. ")")
+    for _ = 1, 10 do line_for(v, nil, FORM, {}) end
+    check(#logs == 5, "at most 5 diff lines a period (" .. #logs .. ")")
+    m.native_header_names = function() return nil end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"ho":"6cc0e47b"', 1, true) and #logs == 5, "an edge without 0007: nothing compared, nothing logged")
+    m.native_header_names = function() error("boom") end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"ho":"6cc0e47b"', 1, true), "a failing shadow never touches ho (" .. tostring(c[17]) .. ")")
+    m.native_header_names = function() return same end
+    ngx.now = function() return 1000 + 600 end
+    line_for(v, nil, FORM, {})
+    check(logs[#logs] == "[cfm_hdr_order] kind=native_summary compared=13 differs=11",
+      "the 10-minute summary (" .. tostring(logs[#logs]) .. ")")
+    ngx.now = function() return 1000 + 601 end
+    m.native_header_names = function() return { "host", "accept" } end
+    line_for(v, nil, FORM, {})
+    check(logs[#logs]:find("kind=native_diff", 1, true), "a new period: diff lines again")
+    ngx.log, ngx.now = real_log, real_now
+    -- the reader of the variable itself
+    m.native_header_names = real_native
+    local saved = ngx.var
+    ngx.var = { cfm_hdr_names = "host:user-agent:accept" }
+    local nn = m.native_header_names()
+    check(type(nn) == "table" and #nn == 3 and nn[1] == "host" and nn[3] == "accept", "the variable split on ':'")
+    ngx.var = { cfm_hdr_names = "host:a,b:accept" }
+    nn = m.native_header_names()
+    check(type(nn) == "table" and #nn == 3 and nn[2] == "a,b", "a ',' kept in a name (ignore_invalid_headers off) stays one name")
+    ngx.var = {}
+    check(m.native_header_names() == nil, "an edge without 0007: nil")
+    ngx.var = { cfm_hdr_names = "" }
+    check(m.native_header_names() == nil, "an empty variable: nil")
+    ngx.var = saved
+  end
   v.http_sec_fetch_dest = "document"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"ho":"6cc0e47b"', 1, true), "Sec-Fetch-Dest document: read (" .. tostring(c[17]) .. ")")
