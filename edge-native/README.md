@@ -63,6 +63,19 @@ the entry's own steps.
 - `original/`: the removed Lua files verbatim, with the commit they were
   taken from at the top of the README (`git show <sha>:configs/lua/<file>`).
 
+## In flight
+
+A piece on its way, before its Lua is removed. Its Lua carries a `NATIVE:`
+note at the code that moves (`grep -rn 'NATIVE:' configs/lua`): where it
+goes, the stage, what still decides. The docs that define the reading
+name its source and stage too, so a session reading tells and signals
+knows which side feeds a value without opening the Lua. The row and the
+note change at each stage; at stage 4 the row becomes an entry below.
+
+| What | Lua | Where it goes | Stage | Since |
+|---|---|---|---|---|
+| The header order's names (`ho` / `hn`, the extension column) | `log-cfm.lua`: `ho_init`, `ffi_header_names`, `_M.header_names` (lua-nginx-module's internal FFI). The gate, `HO_SKIP`, the cap of 99 and the hash stay in Lua (`ho_hash`) | cfm-edge `patches/nginx/0007`, `$cfm_hdr_names` | 2: shadow. The FFI feeds `ho`; the variable is compared (`[cfm_hdr_order] kind=native_diff` / `kind=native_summary` in the edge's error log) | 2026-12-19 |
+
 ## Entries
 
 None yet. The native readings so far (JA4 raw extensions, `h2fp`, `tls_rtt`,

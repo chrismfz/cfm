@@ -785,6 +785,22 @@ end
 -- array keeps nginx's arrival order; get_headers() itself drops it into a
 -- hash table. Lower-case names (HTTP/2 sends them lower-case anyway).
 local ho_ffi -- nil = not tried yet, false = unavailable
+-- NATIVE: header order -> cfm-edge patches/nginx/0007 ($cfm_hdr_names).
+--   Stage 2 of 4 (SHADOW, 2026-12-19). The FFI reading below (ho_init,
+--   ffi_header_names, _M.header_names) still feeds "ho" / "hn". On a
+--   cfm-edge with 0007, _M.native_header_names() reads the same list from
+--   the variable, ho_compare() hashes it the same way and logs
+--   "[cfm_hdr_order] kind=native_diff" when the two disagree, plus a
+--   "kind=native_summary" line every 10 minutes per worker. A diff line
+--   with lua=nil means the FFI reading is off on that worker (a
+--   lua-nginx-module change), which is the case the move protects against.
+--   Moves: only the READING of the header names (the FFI on
+--   lua-nginx-module's internal, non-public symbols). Stays here: the gate
+--   (a page GET), HO_SKIP, the cap of 99 and the hash (ho_hash), i.e. what
+--   the reading means: change them here, never in the patch.
+--   Next: stage 3, the variable feeds "ho" and the FFI is the fallback for
+--   an edge without 0007; stage 4, the FFI goes and its record is written
+--   to edge-native/ (README.md there, "In flight").
 local function ho_init()
   local ok_ffi, ffi = pcall(require, "ffi")
   local ok_base, base = pcall(require, "resty.core.base")
@@ -846,12 +862,10 @@ local HO_SKIP = {
   ["sec-fetch-user"] = true, ["sec-purpose"] = true, purpose = true,
 }
 
-local function hdr_order(var)
-  if var.request_method ~= "GET" then return nil end
-  local dest = var.http_sec_fetch_dest
-  if dest ~= nil and dest ~= "document" then return nil end
-  local names = _M.header_names()
-  if type(names) ~= "table" then return nil end
+-- ho_hash: the reading's meaning, from an ordered list of names (the FFI's
+-- or the variable's): HO_SKIP and x-cfm-* left out, at most 99 kept, their
+-- CRC-32. Returns the hash and the count, or nil when nothing is left.
+local function ho_hash(names)
   local keep, k = {}, 0
   for i = 1, #names do
     local name = names[i]
@@ -864,6 +878,61 @@ local function hdr_order(var)
   if k == 0 then return nil end
   return string.format("%08x", ngx.crc32_long(table.concat(keep, ","))), k
 end
+
+-- _M.native_header_names: $cfm_hdr_names (cfm-edge patch 0007) as a list,
+-- or nil on an edge without it (an unknown variable reads nil there; the
+-- confs never name it, so an older binary still starts). The names are
+-- joined by ":", which nginx never keeps in a header name. Replaceable in
+-- tests.
+function _M.native_header_names()
+  local ok, v = pcall(function() return ngx.var.cfm_hdr_names end)
+  if not ok or type(v) ~= "string" or v == "" then return nil end
+  local t, n = {}, 0
+  for name in v:gmatch("[^:]+") do
+    n = n + 1
+    t[n] = name
+  end
+  return t
+end
+
+-- The shadow comparison (stage 2): per worker, reset with each summary.
+local ho_shadow = { n = 0, diff = 0, logged = 0, since = nil }
+local HO_SHADOW_EVERY = 600 -- seconds between summary lines
+local HO_SHADOW_DIFFS = 5   -- diff lines per worker per summary period
+
+local function ho_compare(hash, k)
+  local names = _M.native_header_names()
+  if names == nil then return end -- an edge without 0007: nothing to compare
+  local nh, nk = ho_hash(names)
+  local st = ho_shadow
+  st.n = st.n + 1
+  if nh ~= hash or nk ~= k then
+    st.diff = st.diff + 1
+    if st.logged < HO_SHADOW_DIFFS then
+      st.logged = st.logged + 1
+      ngx.log(ngx.WARN, "[cfm_hdr_order] kind=native_diff lua=", tostring(hash), "/", tostring(k),
+        " native=", tostring(nh), "/", tostring(nk))
+    end
+  end
+  local now = ngx.now()
+  if st.since == nil then st.since = now end
+  if now - st.since >= HO_SHADOW_EVERY then
+    ngx.log(ngx.WARN, "[cfm_hdr_order] kind=native_summary compared=", st.n, " differs=", st.diff)
+    st.n, st.diff, st.logged, st.since = 0, 0, 0, now
+  end
+end
+
+local function hdr_order(var)
+  if var.request_method ~= "GET" then return nil end
+  local dest = var.http_sec_fetch_dest
+  if dest ~= nil and dest ~= "document" then return nil end
+  local names = _M.header_names()
+  local hash, k
+  if type(names) == "table" then hash, k = ho_hash(names) end
+  pcall(ho_compare, hash, k) -- shadow: never changes what is returned
+  return hash, k
+end
+
 
 -- page_hints (2026-12-14, SHADOW; client_ledger.go): three classes of a
 -- page GET's headers, never a value, on the same gate as the header order
