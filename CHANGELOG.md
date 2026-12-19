@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.19
+
 ### Changed
 - **Native certificates (3b): a pair past the 64 KB lookup buffer is
   remembered** per name until the cache moves, like a name over the cache
@@ -47,8 +51,6 @@ _Nothing yet._
   `PAST_PHP_SHORT_FILE` on rigel minutes after 418 went to block
   (2026-12-19). `<?php`, and `<?=` next to a call or a superglobal, still
   count there.
-
-## 2026.12.19
 
 ### Added
 - Vhost arms: the segment arm (`CHALLENGE_VHOST_SEGMENT`, off by default).
