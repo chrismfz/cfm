@@ -65,6 +65,17 @@ When it goes, the same change writes its record to `edge-native/NNNN-name/`:
 exception to the docs policy (§7): it is the one place that says how to put
 a piece of Lua back. Nothing in it is packaged or run.
 
+While a piece moves (stages 1 to 3), it is findable from both sides, so a
+session working on tells, signals or rules never reads a value from the
+wrong place:
+- a `NATIVE:` note at the Lua that moves (`grep -rn 'NATIVE:'
+  configs/lua`) says where it goes, the stage, what still decides and what
+  stays in Lua;
+- the doc that defines the reading names its source and stage;
+- a row in `edge-native/README.md` "In flight".
+
+Each stage updates all three in the same change.
+
 `README.md` is the short overview (install, config files, feature tour with
 links); the reference for each subsystem is its doc under `docs/` (§7).
 
