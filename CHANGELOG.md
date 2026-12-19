@@ -34,6 +34,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the farm while sparing most people; the week after the deploy measures the
   real cost first.
 
+### Changed
+- **WAF rule 418 blocks PHP in an uploaded file past the 32 KB the Lua
+  reads** (cfm-edge's body facts), an edge 403 with its ban held
+  (`RULE_418 = 0`, `RULE_418 = 1` arms it). Only PHP context in a file part
+  blocks: `<?php`, the encoded tag, the verified short tag, `<?=`, a
+  webshell's name. A form field, a call next to a superglobal (`…_SG_…`, what
+  an article explaining PHP says) and `HIDDEN` stay logonly in every mode:
+  the facts' `past=1` is the body's, not the marker's, so a long post with an
+  early `<?php` would count (independent review); a field waits for cfm-edge
+  to report `past` per part. A decoy field in front of the file cannot turn
+  the block into a log line. Shadow since 2026-12-16; its only false-hit shape, a code
+  editor's save, stopped counting on 2026-12-19, the replay of every node's
+  body facts (5.2 M lines) left 0 hits, and the test address's samples
+  answered as expected. 419 now runs before 418, so a body both see keeps
+  419 as the headline (`docs/waf.md` "Rules 418 and 419").
+
 ## 2026.12.18
 
 ### Changed

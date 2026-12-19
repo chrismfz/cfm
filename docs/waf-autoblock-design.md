@@ -188,7 +188,7 @@ The registry today:
 | `CVE` | every 10xxx rule (10001-10042; 10035 and 10038 logonly, and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10040`, `RULE_10041`, `RULE_10042` | 1 |
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
-| `PHP_WEBSHELL_BODY` | 416, 417 | `RULE_416`, `RULE_417` | 1 |
+| `PHP_WEBSHELL_BODY` | 416, 417, 418 | `RULE_416`, `RULE_417`, `RULE_418` | 1 |
 | `TRAVERSAL` | 101, 103 | the family (`heldAutoblockFamilies`) | **0** |
 
 Every other family has no block rule, defaults to `0` and is inert in

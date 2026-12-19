@@ -192,7 +192,9 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	// since it was split from 10011, edge 403 only.
 	// 419 (cfm-edge's body facts: a disguised or polyglot upload, whole)
 	// blocks since 2026-12-18, edge 403 only.
-	for _, id := range []string{"10041", "10042", "333", "419"} {
+	// 418 (cfm-edge's body facts: PHP context in an uploaded file, a marker
+	// past the 32 KB the Lua reads) blocks since 2026-12-20, edge 403 only.
+	for _, id := range []string{"10041", "10042", "333", "419", "418"} {
 		if got, ok := wafSecurityRuleOverrides(KV{})[id]; !ok || got != 0 {
 			t.Errorf("RULE_%s should default to the code hold 0, got %d (present=%v)", id, got, ok)
 		}

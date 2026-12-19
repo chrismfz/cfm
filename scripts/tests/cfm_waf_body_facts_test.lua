@@ -236,7 +236,17 @@ do
 end
 
 -- ── The rules in waf.check ───────────────────────────────────────────────────
-check(waf.get_config().rule_body_facts_past == "logonly", "418 ships logonly")
+check(waf.get_config().rule_body_facts_past == "block", "418 ships block (2026-12-20)")
+-- 418 enforces a PHP-context tag only
+for tag, want in pairs({
+  PAST_PHP_TAG_FILE = true, PAST_PHP_SHORT_FILE = true, PAST_PHP_ECHO_FILE = true,
+  PAST_PHP_TAG_PCT_FILE = true, PAST_WS_C99_FILE = true,
+  PAST_PHP_TAG_FIELD = false, PAST_WS_C99_FIELD = false,
+  PAST_EVAL_SG_FIELD = false, PAST_SYSTEM_SG_FILE = false, HIDDEN = false,
+}) do
+  check(det.body_facts_past_enforced(tag) == want, "418 enforced(" .. tag .. ") == " .. tostring(want))
+end
+check(det.body_facts_past_enforced(nil) == false and det.body_facts_past_enforced("X") == false, "418 enforced: nothing else")
 check(waf.get_config().rule_body_facts_disguise == "block", "419 ships block (2026-12-18)")
 
 local function req(line, uri, body)
@@ -255,9 +265,39 @@ local function rule_hit(c, rid)
 end
 
 do
-  local h = rule_hit(req(EDITOR, "/index.php"), 418)
-  check(h and h.action == "logonly" and h.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_TAG_FIELD",
-        "check: 418 logonly with its reason (got " .. tostring(h and h.reason) .. ")")
+  -- PHP context in a FILE blocks; in a FIELD it is logged (the facts' past
+  -- is the body's, not the marker's: an early <?php in a long post counts)
+  local FILEPHP = "enc=mp bytes=90000 n=2 closed=1 past=1 f:t:-:-:text:4 F:up:.txt:text/plain:text:89000!php_tag us=3"
+  local h = rule_hit(req(FILEPHP, "/index.php"), 418)
+  check(h and h.action == "block" and h.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_TAG_FILE",
+        "check: 418 blocks PHP context in a file (got " .. tostring(h and h.action) .. " " .. tostring(h and h.reason) .. ")")
+  local hit, reason, _, action, _, rid = waf.check(req(FILEPHP, "/index.php"))
+  check(hit == true and action == "block" and rid == 418, "check: 418 alone blocks as the headline (got "
+        .. tostring(reason) .. " " .. tostring(rid) .. ")")
+  local hf = rule_hit(req(EDITOR, "/index.php"), 418)
+  check(hf and hf.action == "logonly" and hf.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_TAG_FIELD",
+        "check: 418 logs PHP context in a field (got " .. tostring(hf and hf.action) .. ")")
+  -- a decoy field in front of the shell file: the file's tag wins
+  local decoy = "enc=mp bytes=90000 n=3 closed=1 past=1 f:x:-:-:text:20!eval+sg_get f:y:-:-:text:20!php_tag " ..
+    "F:up:.txt:text/plain:text:89000!php_tag us=3"
+  check(det.detect_body_facts_past(P(decoy), "/index.php", "") == "PAST_PHP_TAG_FILE", "418: decoys in front never hide the file")
+  local hd2 = rule_hit(req(decoy, "/index.php"), 418)
+  check(hd2 and hd2.action == "block", "check: decoy fields in front still block")
+  -- a call next to a superglobal, and HIDDEN, stay logonly
+  local sg = "enc=ue bytes=40060 n=2 closed=0 past=1 f:pad:-:-:text:40000 f:x:-:-:text:25!eval+sg_get us=3"
+  local hs = rule_hit(req(sg, "/index.php"), 418)
+  check(hs and hs.action == "logonly" and hs.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_PAST_EVAL_SG_FIELD",
+        "check: 418 _SG_ stays logonly (got " .. tostring(hs and hs.action) .. ")")
+  local _, _, _, sga = waf.check(req(sg, "/index.php"))
+  check(sga ~= "block", "check: an _SG_ hit never blocks")
+  local hd = rule_hit(req("enc=ue bytes=90000 n=300 closed=0 past=1 f:a:-:-:text:1 drop=250 hidden=1 us=9", "/index.php"), 418)
+  check(hd and hd.action == "logonly" and hd.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_HIDDEN", "check: 418 HIDDEN stays logonly")
+  -- 419 and 418 on one body: 419 first, the headline
+  local both = "enc=mp bytes=90000 n=2 closed=1 past=1 F:file:.php:image/jpeg:jpeg:1800~mm~av!php_tag " ..
+    "f:x:-:-:text:40000!php_tag us=3"
+  local _, br, _, ba, _, brid = waf.check(req(both, "/index.php"))
+  check(ba == "block" and brid == 419 and br == "WAF_UPLOAD_CONTENT:FACTS_DISGUISE",
+        "check: 419 runs before 418 (got " .. tostring(br) .. ")")
   -- the same body on the file editor's own path: its newcontent save
   check(rule_hit(req(EDITOR), 418) == nil, "check: the file editor's save on admin-ajax is no 418")
   check(rule_hit(req(nil, "/index.php"), 418) == nil, "check: no facts, no 418")

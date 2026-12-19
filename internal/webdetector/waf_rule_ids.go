@@ -208,7 +208,13 @@ var wafRuleIDs = []WAFRule{
 	// 419 blocks since 2026-12-18 (the replay of every body on 8 nodes: 12
 	// hits, all attacks, 0 FP), ban held: WAF_UPLOAD_CONTENT is armed by 402,
 	// and a 6 h ban waits on the rule's live record.
-	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "logonly"},
+	// 418 blocks since 2026-12-20, PHP context in an uploaded FILE only (a
+	// field, a call next to a superglobal and HIDDEN stay logonly in the Lua,
+	// until cfm-edge reports past per part): every shadow hit was a
+	// code editor's save, which no longer counts; the replay of every node's
+	// facts (5.2 M lines) left 0. Ban held: WAF_PHP_WEBSHELL_BODY is armed by
+	// 416.
+	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 419, Name: "rule_body_facts_disguise", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 421, Name: "rule_php_split_string_canary", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 422, Name: "rule_php_dropper_wget_curl", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},

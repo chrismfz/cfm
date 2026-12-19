@@ -11242,20 +11242,44 @@ function _M.detect_body_facts_past(f, raw_uri, args)
   return nil
 end
 
+-- body_facts_past_enforced(tag): 418 enforces (blocks) PHP context in an
+-- uploaded FILE only (2026-12-20). The facts say past=1 for the BODY, not for
+-- the marker (independent review): a field whose `<?php` sits in the first
+-- 32 KB, which the Lua rules read and do not block (an article explaining
+-- PHP, a long post save), counts once any marker of the body ends past 32 KB.
+-- In a file part that early `<?php` is 402's already (it blocks it), so a
+-- FILE tag adds no false hit of its own. A field (`_FIELD`), a call next to a
+-- superglobal (`_SG_`) and HIDDEN stay logonly whatever 418's mode, until
+-- cfm-edge reports `past` per part.
+function _M.body_facts_past_enforced(tag)
+  if type(tag) ~= "string" or tag:sub(1, 5) ~= "PAST_" then return false end
+  return tag:sub(-5) == "_FILE" and not tag:find("_SG_", 1, true)
+end
+
+-- The tag of every part with evidence; the first enforced one wins over any
+-- logged-only one wherever it sits, so a decoy field (`x=eval($_GET[1])`) in
+-- front of the shell cannot turn its block into a log line (review).
 bf_past_visible = function(f, editor)
+  local first
   for i = 1, #f.parts do
     local p = f.parts[i]
     if p.any_hit and not (editor and not p.file and editor.fields[p.name]) then
       local where = p.file and "_FILE" or "_FIELD"
+      local tag
       local m = bf_first_evidence(p, BF_PHP_CONTEXT)
-      if m then return "PAST_" .. m:upper() .. where end
-      local c = bf_first(p, BF_PHP_CALLS)
-      if c and bf_first(p, BF_SUPERGLOBALS) then
-        return "PAST_" .. c:upper() .. "_SG" .. where
+      if m then
+        tag = "PAST_" .. m:upper() .. where
+      else
+        local c = bf_first(p, BF_PHP_CALLS)
+        if c and bf_first(p, BF_SUPERGLOBALS) then tag = "PAST_" .. c:upper() .. "_SG" .. where end
+      end
+      if tag then
+        if _M.body_facts_past_enforced(tag) then return tag end
+        first = first or tag
       end
     end
   end
-  return nil
+  return first
 end
 
 -- Rule 419: an uploaded file that is not what it claims, whole (the facts

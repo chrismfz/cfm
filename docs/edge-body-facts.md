@@ -60,8 +60,9 @@ case and it was dropped.)
 ## In the WAF
 
 cfm.lua reads the facts of every body it reads for the WAF and passes them to
-the rules (`waf_ctx.body_facts`). Rules 418 (logonly) and 419 (block since
-2026-12-18, ban held) read them (`docs/waf.md` "Rules 418 and 419"), and cfm.lua logs
+the rules (`waf_ctx.body_facts`). Rules 419 (block since 2026-12-18) and 418
+(block since 2026-12-20, PHP context in a file only), both with their ban held,
+read them (`docs/waf.md` "Rules 418 and 419"), and cfm.lua logs
 `body_facts_prefilter_miss` when a body-PHP rule hits a body whose facts hold
 no marker. A body the WAF does not read has no facts at that point, and an
 edge without the module reports none: both are "not reported".
@@ -80,8 +81,8 @@ evidence and expected to be noisy: `past` is any marker past 32 KB anywhere
 in the body, and `hidden` counts any evidence that did not fit (a lone
 `$_SERVER`, a name marker), not only PHP. It measures how often a long body
 hides something; a promotion needs a sharper signal from cfm-edge (a count
-of hidden PHP parts), and HIDDEN must stay logonly if 418 itself is ever
-promoted.
+of hidden PHP parts), and HIDDEN stays logonly now that 418 blocks
+(`det.body_facts_past_enforced`).
 
 ## The log
 
