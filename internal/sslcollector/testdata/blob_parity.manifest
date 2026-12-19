@@ -1,0 +1,8 @@
+cfm-certs-manifest 1
+version v-blob-parity-1
+complete 1
+ok 19
+fail 6
+json 2049 131 6011 822b7289e636c85b583974d2ebe8058fa9919b495262be711f9eb587076c6557
+blob 1639 ff6aa0dced9f8e1ade5f024a90d68b834d2edea787bfb471edb18412026fede2
+made 1766170000
