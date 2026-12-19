@@ -10995,7 +10995,7 @@ local function parse_bf_part(t)
     file = (kind == "F"), name = name, class = class, size = tonumber(size),
     ext = (ext ~= "-") and ext:sub(2) or nil,
     ct = (ct ~= "-") and ct or nil,
-    hits = {}, name_hits = {},
+    hits = {}, name_hits = {}, past = {},
   }
   if rest:sub(1, 1) == "+" then p.open = true; rest = rest:sub(2) end
   if rest:sub(1, 3) == "~mm" then p.mm = true; rest = rest:sub(4) end
@@ -11007,8 +11007,15 @@ local function parse_bf_part(t)
   end
   if body_hits:sub(1, 1) == "!" then
     for m in body_hits:sub(2):gmatch("[^+]+") do
-      p.hits[m] = true
-      p.any_hit = true
+      -- cfm-edge from 2026-12-20 (#83): `past_<marker>` after the markers,
+      -- for each that ended past the 32 KB window (the line says pm=1)
+      local base = m:match("^past_(.+)$")
+      if base then
+        p.past[base] = true
+      else
+        p.hits[m] = true
+        p.any_hit = true
+      end
     end
   end
   return p
@@ -11026,7 +11033,7 @@ function _M.parse_body_facts(line)
   for i = 1, #toks do
     local t = toks[i]
     local k, v = t:match("^(%a+)=(%S*)$")
-    if k and (k == "enc" or k == "bytes" or k == "n" or k == "closed" or k == "past"
+    if k and (k == "enc" or k == "bytes" or k == "n" or k == "closed" or k == "past" or k == "pm"
               or k == "partial" or k == "cut" or k == "us" or k == "drop" or k == "hidden") then
       -- the token just before cut=1 may be a part cut mid-token (its size
       -- or its markers lost): never read half a part
@@ -11059,6 +11066,11 @@ function _M.parse_body_facts(line)
   f.drop = tonumber(f.drop) or 0
   f.hidden = tonumber(f.hidden) or 0
   f.incomplete = f.cut or f.hidden > 0
+  -- pm=1 (cfm-edge #83, 2026-12-20): each listed part marks which of its
+  -- markers ended past the 32 KB window (`p.past`), so a part without one
+  -- has none past. Without it (an older cfm-edge) only the body-wide
+  -- past=1 is known.
+  f.pm = (f.pm == "1")
   return f
 end
 
@@ -11243,14 +11255,16 @@ function _M.detect_body_facts_past(f, raw_uri, args)
 end
 
 -- body_facts_past_enforced(tag): 418 enforces (blocks) PHP context in an
--- uploaded FILE only (2026-12-20). The facts say past=1 for the BODY, not for
--- the marker (independent review): a field whose `<?php` sits in the first
--- 32 KB, which the Lua rules read and do not block (an article explaining
--- PHP, a long post save), counts once any marker of the body ends past 32 KB.
--- In a file part that early `<?php` is 402's already (it blocks it), so a
--- FILE tag adds no false hit of its own. A field (`_FIELD`), a call next to a
--- superglobal (`_SG_`) and HIDDEN stay logonly whatever 418's mode, until
--- cfm-edge reports `past` per part.
+-- uploaded FILE only (2026-12-20). An older cfm-edge says past=1 for the BODY
+-- (independent review): a field whose `<?php` sits in the first 32 KB, which
+-- the Lua rules read and do not block (a long post save), counted once any
+-- marker of the body ended past 32 KB. In a file part that early `<?php` is
+-- 402's already, so a FILE tag adds no false hit of its own. cfm-edge #83
+-- marks past per marker (pm=1, bf_past_context), but `past_` means SOME
+-- occurrence ended past the window, so a post with a second `<?php` block
+-- after 32 KB still counts: a field (`_FIELD`), a call next to a superglobal
+-- (`_SG_`) and HIDDEN stay logonly whatever 418's mode, by choice, until a
+-- burn-in on the per-marker facts.
 function _M.body_facts_past_enforced(tag)
   if type(tag) ~= "string" or tag:sub(1, 5) ~= "PAST_" then return false end
   return tag:sub(-5) == "_FILE" and not tag:find("_SG_", 1, true)
@@ -11259,6 +11273,42 @@ end
 -- The tag of every part with evidence; the first enforced one wins over any
 -- logged-only one wherever it sits, so a decoy field (`x=eval($_GET[1])`) in
 -- front of the shell cannot turn its block into a log line (review).
+-- With pm=1 (cfm-edge #83) the past is per part:
+--   * a FIELD counts only on what ended past the window, what the Lua rules
+--     here did not read: a PHP-context marker that is itself past, or a call
+--     and a superglobal of which at least one is past. A `<?php` in a long
+--     post's first 32 KB with a later `system(` no longer counts.
+--   * a FILE counts on any PHP context once some marker of THAT part is past
+--     (no longer one in another part). Stricter would miss an opener that
+--     ends just inside the window while what makes it PHP lies beyond:
+--     `<?=` ending at byte 32768, then `$_GET[c]` (independent review; 402
+--     and 415 need the expression, which they cannot read). A file's early
+--     `<?php` is 402's block anyway.
+-- Without pm=1 (an older cfm-edge) the body-wide past=1 stands for every
+-- marker, as before.
+local function bf_part_past(p, pm)
+  return not pm or (p.file and next(p.past) ~= nil)
+end
+
+local function bf_past_context(p, pm)
+  if bf_part_past(p, pm) then return bf_first_evidence(p, BF_PHP_CONTEXT) end
+  if p.file then return nil end
+  local echo_ok = not bf_binary(p)
+    or bf_first(p, BF_PHP_CALLS) ~= nil or bf_first(p, BF_SUPERGLOBALS) ~= nil
+  for i = 1, #BF_PHP_CONTEXT do
+    local m = BF_PHP_CONTEXT[i]
+    if p.hits[m] and p.past[m] and (echo_ok or not BF_ECHO[m]) then return m end
+  end
+  return nil
+end
+
+local function bf_any_past(p, list)
+  for i = 1, #list do
+    if p.hits[list[i]] and p.past[list[i]] then return true end
+  end
+  return false
+end
+
 bf_past_visible = function(f, editor)
   local first
   for i = 1, #f.parts do
@@ -11266,12 +11316,15 @@ bf_past_visible = function(f, editor)
     if p.any_hit and not (editor and not p.file and editor.fields[p.name]) then
       local where = p.file and "_FILE" or "_FIELD"
       local tag
-      local m = bf_first_evidence(p, BF_PHP_CONTEXT)
+      local m = bf_past_context(p, f.pm)
       if m then
         tag = "PAST_" .. m:upper() .. where
       else
         local c = bf_first(p, BF_PHP_CALLS)
-        if c and bf_first(p, BF_SUPERGLOBALS) then tag = "PAST_" .. c:upper() .. "_SG" .. where end
+        if c and bf_first(p, BF_SUPERGLOBALS)
+           and (bf_part_past(p, f.pm) or bf_any_past(p, BF_PHP_CALLS) or bf_any_past(p, BF_SUPERGLOBALS)) then
+          tag = "PAST_" .. c:upper() .. "_SG" .. where
+        end
       end
       if tag then
         if _M.body_facts_past_enforced(tag) then return tag end
