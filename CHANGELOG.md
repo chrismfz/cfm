@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.19
+
 ### Added
 - Vhost arms: the segment arm (`CHALLENGE_VHOST_SEGMENT`, off by default).
   Under an automatic vhost arm, a client from a network (ASN) where this node
