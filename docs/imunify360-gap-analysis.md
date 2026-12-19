@@ -20,7 +20,7 @@ kept where they size a gap or justify a decision.
 | G2 WooCommerce `add-to-cart` crawling | **built; `NO_REFERER` challenged since 2026-12-15** | rule 530 `WAF_CART_CRAWL` (`configs/lua/cfm_waf.lua`, `internal/webdetector/waf_rule_ids.go`): the `CRAWLER` tag gets a 301 without `add-to-cart` (2026-11-24), `NO_REFERER` outside an in-app browser `challenge_v2`, the rest logonly (`docs/waf.md` "Rule 530") |
 | G3 attacks Imunify's ModSec saw past CFM | **re-scoped**, see G3b | webshell-path GET probes not built, by decision; headless-UA rule rejected; `?author=N` skipped |
 | G3b PHP uploaded past rule 404's 2 KB window | **built; 417 and 415 block since 2026-11-24 (bans held)** | rules 417 and 415 (`rule_php_webshell_body_deep`, `rule_upload_content_deep` in `cfm_waf.lua` and `waf_rule_ids.go`); rule 10029 at block, `WAF_CVE` armed (`rule_cve_fabrik_listfilter_eval`); rule 415's tag carries the file extension (`configs/lua/cfm_waf_detectors.lua:5870`); multipart media type read as PHP does (`cfm_waf_detectors.lua:734`) |
-| G3c PHP past the 32 KB the Lua WAF reads | **419 blocks since 2026-12-18, 418 since 2026-12-20 (PHP context only), bans held** | rules 418 / 419 on cfm-edge's body facts (`docs/waf.md` "Rules 418 and 419"), `scripts/waf_corpus/replay_body_facts.lua` |
+| G3c PHP past the 32 KB the Lua WAF reads | **419 blocks since 2026-12-18, 418 since 2026-12-20 (PHP context in a file; a field logonly), bans held** | rules 418 / 419 on cfm-edge's body facts (`docs/waf.md` "Rules 418 and 419"), `scripts/waf_corpus/replay_body_facts.lua` |
 | G4 vulnerable code on disk | **decided: no collector** (2026-11-27) | `docs/ROADMAP.md` §12 |
 | G5 PHP runtime | open | design only: `docs/roadmaps/php-runtime-defense.md`, `docs/lsm-php-drop-detection.md` (FS-009) |
 | G6 malware at rest | open | ClamAV-vs-Imunify signature comparison not done |
@@ -158,9 +158,9 @@ edge passed. Its audit log for the chunked run:
 
 | Samples | CFM | Imunify |
 |---|---|---|
-| PHP in a form field / JSON past 32 KB (`<?php`, `<?php eval($_POST)`, short tag) | 418 blocks (since 2026-12-20) | blocked: 77211230 PHP Injection Attack, 77134464 High-Risk PHP Function |
+| PHP in a form field / JSON past 32 KB (`<?php`, `<?php eval($_POST)`, short tag) | 418, logonly (a field: the facts' past is the body's) | blocked: 77211230 PHP Injection Attack, 77134464 High-Risk PHP Function |
 | A file with PHP past 32 KB (JPEG / PNG polyglot, webshell name in a text file) | 419 blocks (since 2026-12-18); 418 blocks (since 2026-12-20) | blocked: 33331 Attempt to upload malware (its file scanner) |
-| `<? echo shell_exec(...)` past 32 KB | 418 blocks (the verified short tag; since 2026-12-20) | not blocked (77350517 Track PHP input only) |
+| `<? echo shell_exec(...)` past 32 KB | 418: blocks in a file, logonly in a field | not blocked (77350517 Track PHP input only) |
 | Within 32 KB: `shell.php` as an image, GIF / MP4 with PHP, base64 `<?php` | blocked at the edge (401, 402, 415, 438) | never reached it |
 | The benign samples | allowed | "track" rules only (File upload, theme edit), and 33326 IPR (the address's reputation after the attack samples) |
 
@@ -170,7 +170,8 @@ not read: rules 418 / 419 exist for it. The replay of the fleet's facts
 2026-12-18. A lone chance `<?=` in a
 binary part no longer counts. 418's false hit, a code editor's save, no
 longer counts (2026-12-19), and 418 blocks since 2026-12-20 for PHP context
-(a call next to a superglobal stays logonly).
+in an uploaded file (a field stays logonly until cfm-edge reports past per
+part).
 
 ### G4. Vulnerable code on disk
 

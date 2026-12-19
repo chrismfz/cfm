@@ -1535,11 +1535,19 @@ it, and remedy one with a rule-scoped exclude on the webmail host.
 419 was shadow from 2026-12-16 and **blocks since 2026-12-18**, an edge 403
 with its ban held per rule (`HoldAutoblock`, `RULE_419 = 0`; `RULE_419 = 1`
 arms it). 418 was shadow from 2026-12-16 and **blocks since 2026-12-20**, the
-same way (`RULE_418 = 0`), but only for a PHP-context tag (`PAST_PHP_TAG`,
-`PHP_SHORT`, `PHP_ECHO`, a webshell's name): `PAST_<CALL>_SG_…` (a call next
-to a superglobal, what an article explaining PHP says: the test corpus's
-tutorial hit it) and `HIDDEN` stay logonly in every mode
-(`det.body_facts_past_enforced`). Held, both run late, 419 first, right after
+same way (`RULE_418 = 0`), but only for PHP context in an uploaded **file**
+(`PAST_PHP_TAG_FILE`, `…PHP_SHORT_FILE`, `…PHP_ECHO_FILE`, a webshell's name
+`…_FILE`). The facts' `past=1` is the body's, not the marker's (independent
+review): a field whose `<?php` sits in the first 32 KB, which the Lua rules
+read and let through (a long post explaining PHP), counts once any marker of
+the body ends past 32 KB. In a file part that early `<?php` is 402's block
+already, so a file tag adds no false hit of its own. A field (`…_FIELD`), a
+call next to a superglobal (`PAST_<CALL>_SG_…`, the test corpus's tutorial)
+and `HIDDEN` stay logonly in every mode (`det.body_facts_past_enforced`)
+until cfm-edge reports `past` per part. The enforced tag wins over any
+logged-only part, so a decoy field in front of the shell file cannot turn the
+block into a log line. Known limit: decoy parts that fill the 4 KB line hide
+the shell (`HIDDEN`, logonly). Held, both run late, 419 first, right after
 415, so an armed block family that also sees the request keeps the headline
 and the ban. A body the edge does not read for the WAF (a
 clean-URL POST over `waf_body_read_max_cl` or a chunked one, read only by the

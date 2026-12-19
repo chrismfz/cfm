@@ -535,13 +535,17 @@ is the decision log it cites, not a chat):
        bodies found 12 hits, all attacks; live it logged no hit in a day
        (earlier armed rules blocked the same requests first), and the
        test address's samples answered as the container did. 418 met them
-       on 2026-12-19 and **blocks since 2026-12-20**, a PHP-context tag only,
-       ban held (`RULE_418 = 0`): its false-hit shape, a code editor's save
+       on 2026-12-19 and **blocks since 2026-12-20** for PHP context in an
+       uploaded file only, ban held (`RULE_418 = 0`): its false-hit shape, a code editor's save
        (WordPress's `newcontent`, WPCode), no longer counts (the editor's own
        field on its own raw path, complete facts, the field once), the replay
        of 5.2 M lines left 0 hits, and the samples, the reviewer's decoy shape
-       included, answered as expected. A call next to a superglobal (`_SG_`,
-       what a PHP tutorial says) and `HIDDEN` stay logonly.
+       included, answered as expected. A field, a call next to a superglobal
+       (`_SG_`, what a PHP tutorial says) and `HIDDEN` stay logonly: the
+       facts' `past=1` is the body's, so an early `<?php` in a long post
+       would count (independent review). **Next, on cfm-edge's side:**
+       report `past` per part (the marker that ended past 32 KB), so 418 can
+       block a field whose PHP itself sits past the window.
      - **Step 2, plan: the body scan moves into the module, the decision
        stays in Lua.** The cost is reading the bytes: the Lua rules spend
        ~14 ms on a cut body's first 32 KB, the module 13–34 µs (p50) on a
