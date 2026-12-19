@@ -106,21 +106,37 @@ end
 -- The path below a WordPress install or language prefix: `/wp/wp-admin/...`
 -- (WordPress in a subdirectory: a plugin upload on titan was blocked four
 -- times, 2026-12-05/06), `/el/wp-json/...` (WPML / Polylang). At most three
--- plain segments (letters, digits, `-`, `_`) are dropped; nil when the path
--- reaches neither /wp-admin/ nor /wp-json/. A prefix adds no reach: a path
--- that is no file goes to the same front controller as the root one.
+-- plain segments (letters, digits, `-`, `_`) are dropped; returns the rest
+-- and the prefix ("" at the root), or nil when the path reaches neither
+-- /wp-admin/ nor /wp-json/.
+-- A prefix DOES add reach (independent review, 2026-12-19): a second app in
+-- a subdirectory with its own front controller (`/shop/.htaccess` ->
+-- `/shop/index.php`) answers `/shop/wp-admin/update.php` itself, where the
+-- root form always reached WordPress. So a prefixed match is narrower: a
+-- REST path only under one language segment (`el`, `en-us`, `pt_br`), and the
+-- installer only for the body WordPress's form sends, which the caller checks
+-- (det.php_upload_endpoint_ok: every file a `.zip`, the body whole).
 local function wp_unprefixed(u)
+  local start = u
   for _ = 0, 3 do
-    if u:sub(1, 10) == "/wp-admin/" or u:sub(1, 9) == "/wp-json/" then return u end
+    if u:sub(1, 10) == "/wp-admin/" or u:sub(1, 9) == "/wp-json/" then
+      return u, start:sub(1, #start - #u)
+    end
     u = u:match("^/[%w_%-]+(/.*)$")
     if not u then return nil end
   end
   return nil
 end
 
+-- Returns true, and for a match under a prefix the kind the caller must
+-- still check ("installer"); a prefixed REST match needs no body check.
 local function is_known_legit_php_upload_endpoint(uri, args)
-  local u = wp_unprefixed(lower(uri or ""))
+  local u, prefix = wp_unprefixed(lower(uri or ""))
   if not u then return false end
+  if prefix ~= "" and u:sub(1, 9) == "/wp-json/"
+     and not (prefix:match("^/%a%a$") or prefix:match("^/%a%a[%-_]%a%a$")) then
+    return false
+  end
 
   -- Code Snippets plugin REST API import/parse flow.
   if u:match("^/wp%-json/code%-snippets/") then
@@ -170,6 +186,7 @@ local function is_known_legit_php_upload_endpoint(uri, args)
     for _, act in ipairs({ "upload%-plugin", "upload%-theme" }) do
       if a:match("^action=" .. act .. "%f[%W]")
          or a:match("&action=" .. act .. "%f[%W]") then
+        if prefix ~= "" then return true, "installer" end
         return true
       end
     end

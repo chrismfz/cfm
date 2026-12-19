@@ -1071,15 +1071,30 @@ installer is exempt from the body-PHP rules
 this site runs WordPress under `/wp/`.
 
 **Fix:** the exemption also matches below an install or language prefix
-(`wp_unprefixed`, `cfm_waf_util.lua`): up to three plain segments (letters,
-digits, `-`, `_`) in front of `/wp-admin/` or `/wp-json/`, so
-`/wp/wp-admin/update.php` and the Code Snippets / String Locator saves
-under `/el/wp-json/` (WPML, Polylang; rigel, 2026-12-19) count as the root
-ones. A prefix adds no reach: a path that is no file goes to the same front
-controller as the root one, and the action / route checks are unchanged.
-A script or a dot segment in the prefix, a fourth segment, or path info
-after `update.php` are not exempt. Test:
-`scripts/tests/cfm_waf_php_body_deep_test.lua`.
+(`wp_unprefixed` in `cfm_waf_util.lua`, `det.php_upload_endpoint_ok`), but
+narrower than at the root. A prefix can be a second app: a subdirectory with
+its own front controller (`/shop/.htaccess` -> `/shop/index.php`) answers
+`/shop/wp-admin/update.php` itself, where the root form always reached
+WordPress (independent review, 2026-12-19). So:
+- **The installer** (`update.php?action=upload-plugin|upload-theme`) under up
+  to three plain segments (letters, digits, `-`, `_`; no `~`, `.` or `;`)
+  counts only for the body WordPress's upload form sends: at least one file,
+  and every file a `.zip`. That is read over the whole body: cfm-edge's facts
+  when reported (complete: closed, no `cut`, `drop` or `hidden` part; a
+  `.zip` with `~mm` does not count), else the body the edge read when it is
+  the whole body (its Content-Length). A plugin zip is past the 32 KB the
+  edge reads, so without the facts a prefixed install stays blocked.
+- **Code Snippets and String Locator** (`/wp-json/...`) only under one
+  language segment (`/el/`, `/en-us/`, `/pt_br/`; WPML, Polylang; rigel,
+  2026-12-19). `/wp/wp-json/...` is not exempt: a site there gets a
+  rule-scoped exclude.
+
+The root forms are unchanged. Test: `scripts/tests/cfm_waf_php_body_deep_test.lua`.
+
+**Residual.** A second app in a two-letter subdirectory (`/el/`) gets the
+code-editor REST exemption, and one under any prefix that stores an uploaded
+`.zip` and later extracts it is not covered by the installer check (the
+same holds at the root).
 
 **Not changed: a zip with PHP in it outside the installer.** The six weeks of
 402 / 415 hits on 8 nodes (2026-11-06..12-19) held two other zip uploads:

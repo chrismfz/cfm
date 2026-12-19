@@ -363,28 +363,78 @@ do
         "?rest_route= Code Snippets: not exempt")
   -- WordPress under an install or language prefix (titan, 2026-12-05/06: a
   -- plugin upload to /wp/wp-admin/update.php blocked four times by 415; rigel,
-  -- 2026-12-19: Code Snippets saves under /el/ and /en/): up to three plain
-  -- segments in front, nothing else.
+  -- 2026-12-19: Code Snippets saves under /el/ and /en/). A prefix can be a
+  -- second app's own front controller (independent review): the REST paths
+  -- count only under one language segment, and a prefixed installer only for
+  -- the body WordPress's form sends (det.php_upload_endpoint_ok).
   local legit = util.is_known_legit_php_upload_endpoint
-  check(legit("/wp/wp-admin/update.php", "action=upload-plugin") == true, "/wp/ installer: exempt")
-  check(legit("/a/b/c/wp-admin/update.php", "action=upload-theme") == true, "three-segment prefix: exempt")
+  local ok_ep = det.php_upload_endpoint_ok
+  check(legit("/wp/wp-admin/update.php", "action=upload-plugin") == true, "/wp/ installer: a candidate")
+  check(select(2, legit("/wp/wp-admin/update.php", "action=upload-plugin")) == "installer", "/wp/ installer: needs the body check")
+  check(select(2, legit("/wp-admin/update.php", "action=upload-plugin")) == nil, "root installer: no body check")
+  check(legit("/a/b/c/wp-admin/update.php", "action=upload-theme") == true, "three-segment prefix: a candidate")
   check(legit("/el/wp-json/code-snippets/v1/snippets", "") == true, "/el/ Code Snippets: exempt")
-  check(legit("/blog_2/wp-json/string-locator/v1/save", "") == true, "/blog_2/ String Locator: exempt")
+  check(legit("/en-us/wp-json/string-locator/v1/save", "") == true, "/en-us/ String Locator: exempt")
+  check(legit("/PT_BR/wp-json/code-snippets/v1/snippets", "") == true, "/pt_br/ (any case): exempt")
+  check(legit("/shop/wp-json/code-snippets/x", "task=upload") == false, "/shop/ REST: not exempt (a second app)")
+  check(legit("/blog_2/wp-json/string-locator/v1/save", "") == false, "/blog_2/ REST: not exempt")
+  check(legit("/el/x/wp-json/code-snippets/v1/snippets", "") == false, "two-segment REST prefix: not exempt")
   check(legit("/a/b/c/d/wp-admin/update.php", "action=upload-plugin") == false, "four-segment prefix: not exempt")
   check(legit("/wp/wp-admin/update.php", "action=upgrade-plugin") == false, "/wp/ update.php, other action: not exempt")
   check(legit("/wp/wp-admin/async-upload.php", "") == false, "/wp/ media upload: not exempt")
   check(legit("/x.php/wp-admin/update.php", "action=upload-plugin") == false, "a script in the prefix: not exempt")
   check(legit("/x/../wp-admin/update.php", "action=upload-plugin") == false, "a dot segment in the prefix: not exempt")
+  check(legit("/~user/wp-admin/update.php", "action=upload-plugin") == false, "a ~user prefix (another docroot): not exempt")
+  check(legit("/~us/wp-json/code-snippets/v1/snippets", "") == false, "a ~ REST prefix: not exempt")
   check(legit("/wp/wp-admin/update.php/x", "action=upload-plugin") == false, "/wp/ update.php + path info: not exempt")
   check(legit("/wpwp-admin/update.php", "action=upload-plugin") == false, "no segment boundary: not exempt")
   check(legit("/wp-admin/update.php", "action=upload-plugin") == true, "root installer: still exempt")
-  local sub = req("--b\r\nContent-Disposition: form-data; name=\"pluginzip\"; filename=\"x.zip\"\r\nContent-Type: application/zip\r\n\r\n" ..
-                  string.rep("PK", 300) .. "<?php echo 1; ?>\r\n--b--\r\n",
-                  "/wp/wp-admin/update.php", "multipart/form-data; boundary=b")
-  sub.args = "action=upload-plugin"; sub.raw_uri = "/wp/wp-admin/update.php?action=upload-plugin"
+  -- The prefixed installer's body: the facts when reported, else the whole body.
+  local MP = "multipart/form-data; boundary=b"
+  local function mp(fname, n)
+    return "--b\r\nContent-Disposition: form-data; name=\"_wpnonce\"\r\n\r\nabc\r\n" ..
+           "--b\r\nContent-Disposition: form-data; name=\"pluginzip\"; filename=\"" .. fname .. "\"\r\nContent-Type: application/zip\r\n\r\n" ..
+           string.rep("PK", n or 300) .. "<?php echo 1; ?>\r\n--b--\r\n"
+  end
+  local function hd(body) return { ["content-type"] = MP, ["content-length"] = tostring(#body) } end
+  local U, A = "/wp/wp-admin/update.php", "action=upload-plugin"
+  local zb = mp("plugin.zip")
+  check(ok_ep(U, A, zb, hd(zb), nil) == true, "/wp/ installer, whole body, a .zip: exempt")
+  check(ok_ep(U, A, zb, { ["content-type"] = MP }, nil) == false, "no Content-Length: not exempt")
+  check(ok_ep(U, A, zb:sub(1, 200), hd(zb), nil) == false, "the body cut (Content-Length larger): not exempt")
+  local pb = mp("shell.php")
+  check(ok_ep(U, A, pb, hd(pb), nil) == false, "/wp/ installer, a .php file: not exempt")
+  local two = zb:gsub("%-%-b%-%-\r\n$", "") .. "--b\r\nContent-Disposition: form-data; name=\"x\"; filename=\"s.phtml\"\r\n\r\n<?php system($_GET[c]);\r\n--b--\r\n"
+  check(ok_ep(U, A, two, hd(two), nil) == false, "/wp/ installer, a .zip and a .phtml: not exempt")
+  local ub = "action=upload&x=1"
+  check(ok_ep(U, A, ub, { ["content-type"] = "application/x-www-form-urlencoded", ["content-length"] = tostring(#ub) }, nil) == false,
+        "/wp/ installer, no file at all: not exempt")
+  local F = det.parse_body_facts
+  local big = mp("plugin.zip", 40000)  -- past the 32 KB the edge reads: only the facts see it whole
+  check(ok_ep(U, A, big:sub(1, 32768), hd(big), F("enc=mp bytes=80200 n=2 closed=1 past=0 f:_wpnonce:-:-:text:3 F:pluginzip:.zip:application/zip:zip:80016~av us=9")) == true,
+        "/wp/ installer, a big zip, the facts complete: exempt")
+  check(ok_ep(U, A, big:sub(1, 32768), hd(big), nil) == false, "a big zip without the facts: not exempt")
+  check(ok_ep(U, A, big, hd(big), F("enc=mp bytes=80200 n=3 closed=1 past=1 F:pluginzip:.zip:application/zip:zip:80016~av F:x:.php:-:php:30!php_tag")) == false,
+        "the facts list a .php after the zip: not exempt")
+  check(ok_ep(U, A, big, hd(big), F("enc=mp bytes=80200 n=3 closed=1 past=0 F:pluginzip:.zip:application/zip:zip:80016~av drop=1 hidden=0")) == false,
+        "the facts dropped a part: not exempt")
+  check(ok_ep(U, A, big, hd(big), F("enc=mp bytes=80200 n=2 closed=0 past=0 F:pluginzip:.zip:application/zip:zip:80016~av")) == false,
+        "the facts not closed: not exempt")
+  check(ok_ep(U, A, big, hd(big), F("enc=mp bytes=900 n=1 closed=1 past=0 F:pluginzip:.zip:image/gif:php:900~mm!php_tag")) == false,
+        "a .zip that is not a zip (~mm): not exempt")
+  check(ok_ep(U, A, big, hd(big), F("enc=ue bytes=20 n=1 closed=1 past=0 f:action:-:-:text:6")) == false,
+        "the facts: not multipart: not exempt")
+  check(ok_ep("/wp-admin/update.php", A, pb, hd(pb), nil) == true, "root installer: no body check (unchanged)")
+  check(ok_ep("/el/wp-json/code-snippets/v1/snippets", "", "{}", {}, nil) == true, "/el/ REST: no body check")
+  local sub = req(zb, U, MP)
+  sub.args = A; sub.raw_uri = U .. "?" .. A; sub.headers["content-length"] = tostring(#zb)
   hit, reason, _, _, _, rid = waf.check(sub)
   check(not (hit and (rid == 402 or rid == 415)), "/wp/ plugin installer upload: no 402 / 415 (got " .. tostring(reason) .. ")")
-  sub.uri = "/wp/wp-admin/admin-ajax.php"; sub.args = "action=upload-plugin"; sub.raw_uri = "/wp/wp-admin/admin-ajax.php?action=upload-plugin"
+  local shop = req(pb, "/shop/wp-admin/update.php", MP)
+  shop.args = A; shop.raw_uri = "/shop/wp-admin/update.php?" .. A; shop.headers["content-length"] = tostring(#pb)
+  hit, reason, _, _, _, rid = waf.check(shop)
+  check(hit and (rid == 401 or rid == 402 or rid == 415), "/shop/ update.php with a .php file: still blocked (got " .. tostring(rid) .. " " .. tostring(reason) .. ")")
+  sub.uri = "/wp/wp-admin/admin-ajax.php"; sub.raw_uri = "/wp/wp-admin/admin-ajax.php?" .. A
   hit, reason, _, _, _, rid = waf.check(sub)
   check(hit and (rid == 402 or rid == 415), "the same zip to /wp/ admin-ajax: 402 / 415 (got " .. tostring(rid) .. " " .. tostring(reason) .. ")")
   local oc = req("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"shell.php\"\r\nContent-Type: application/octet-stream\r\n\r\n<?php system($_GET[c]); ?>\r\n--b--\r\n",

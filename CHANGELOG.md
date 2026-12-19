@@ -25,8 +25,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   installer and the Code Snippets / String Locator editors are exempt from
   the WAF's PHP-upload rules, but only at the site root: a plugin `.zip`
   uploaded to `/wp/wp-admin/update.php` was blocked four times by rule 415
-  on titan. The exemption now also matches under an install or language
-  prefix (up to three plain segments, e.g. `/wp/`, `/el/`).
+  on titan. The installer is now exempt under an install prefix (up to three
+  plain segments, e.g. `/wp/`) when every uploaded file is a `.zip`, read over
+  the whole body (needs cfm-edge's body facts for a plugin past 32 KB), and
+  the code editors under a language prefix (`/el/`, `/en-us/`).
 - **WAF rule 418 no longer blocks an image (or other binary file) for a
   chance short tag.** In a binary part the short tag never counts, as for rule
   419: a 5 MB JPEG uploaded to a listing site was blocked as

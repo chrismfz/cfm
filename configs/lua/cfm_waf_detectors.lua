@@ -660,6 +660,47 @@ end
 local function php_file_parts(body, ct_raw)
   return (php_multipart_parse(body, ct_raw))
 end
+-- is_known_legit_php_upload_endpoint, with the body check a prefixed match
+-- needs (cfm_waf_util wp_unprefixed): `/<dir>/wp-admin/update.php` may be a
+-- second app's front controller, so the installer counts there only for what
+-- WordPress's upload form sends: at least one file, every file a `.zip`, read
+-- over the WHOLE body. That is cfm-edge's facts when reported (f: the parsed
+-- $cfm_body_facts; complete: no cut, drop or hidden part, closed), else the
+-- body the edge read, only when it is the whole body (its Content-Length):
+-- a part past the cut would go unchecked, and 418 / 419, which read the whole
+-- body, stand down too. A plugin zip is past the 32 KB the edge reads, so on
+-- an edge without the facts a prefixed install stays blocked. The root form
+-- is unchanged.
+function _M.php_upload_endpoint_ok(uri, args, body, headers, f)
+  local ok, kind = is_known_legit_php_upload_endpoint(uri, args)
+  if not ok then return false end
+  if kind ~= "installer" then return true end
+  if f then
+    if f.enc ~= "mp" or f.closed ~= "1" or f.cut or (f.drop or 0) ~= 0 or (f.hidden or 0) ~= 0 then
+      return false
+    end
+    local files = 0
+    for _, p in ipairs(f.parts or {}) do
+      if p.file then
+        if lower(p.ext or "") ~= "zip" or p.mm then return false end
+        files = files + 1
+      end
+    end
+    return files > 0
+  end
+  body = body or ""
+  local cl = headers and (headers["content-length"] or headers["Content-Length"])
+  if type(cl) ~= "string" or not cl:match("^%d+$") or tonumber(cl) ~= #body then return false end
+  local ct = php_content_type(headers)
+  if php_media_type(ct) ~= "multipart/form-data" then return false end
+  local parts = php_file_parts(body, ct)
+  if #parts == 0 then return false end
+  for _, fp in ipairs(parts) do
+    if not lower(fp[1] or ""):match("%.zip$") then return false end
+  end
+  return true
+end
+
 -- The file names php_file_parts sees (raw, as sent), for the oracle test.
 function _M.php_file_names(body, ct_raw)
   local out = {}
