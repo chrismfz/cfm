@@ -332,19 +332,20 @@ do
   check(sga ~= "block", "check: an _SG_ hit never blocks")
   local hd = rule_hit(req("enc=ue bytes=90000 n=300 closed=0 past=1 f:a:-:-:text:1 drop=250 hidden=1 us=9", "/index.php"), 418)
   check(hd and hd.action == "logonly" and hd.reason == "WAF_PHP_WEBSHELL_BODY:FACTS_HIDDEN", "check: 418 HIDDEN stays logonly")
-  -- 415 through the whole check: a PDF's chance short tag (Roundcube,
-  -- 2026-12-18) is no hit, with or without the facts
+  -- 415 through the whole check (2026-12-19): a PDF's chance short tag on
+  -- Roundcube's attachment upload is no hit; the same PDF elsewhere is
   local B = "----pdf"
   local pdfmp = "--" .. B .. "\r\nContent-Disposition: form-data; name=\"_file[]\"; filename=\"Invoice.pdf\"\r\n" ..
-    "Content-Type: application/pdf\r\n\r\n%PDF-1.7\n" .. string.rep("x", 200) .. "<? echo $a; ?>" ..
+    "Content-Type: application/pdf\r\n\r\n%PDF-1.7\n" .. string.rep("x", 3000) .. "<? echo $a; ?>" ..
     string.rep("y", 200) .. "\r\n--" .. B .. "--\r\n"
-  local pdfline = "enc=mp bytes=500 n=1 closed=1 past=0 F:_file__:.pdf:application/pdf:pdf:450~av us=9"
+  local pdfline = "enc=mp bytes=3300 n=1 closed=1 past=0 F:_file__:.pdf:application/pdf:pdf:3250~av us=9"
   local c415 = req(pdfline, "/cpsess1/3rdparty/roundcube/", pdfmp)
   c415.headers = { ["Content-Type"] = "multipart/form-data; boundary=" .. B }
-  check(rule_hit(c415, 415) == nil, "check: 415 leaves a PDF's chance short tag alone")
-  local c415b = req(nil, "/cpsess1/3rdparty/roundcube/", pdfmp)
+  c415.args = "_task=mail&_from=compose&_action=upload"
+  check(rule_hit(c415, 415) == nil, "check: 415 leaves a PDF's chance short tag alone on Roundcube's upload")
+  local c415b = req(pdfline, "/upload.php", pdfmp)
   c415b.headers = c415.headers
-  check(rule_hit(c415b, 415) == nil, "check: the same without facts (415 decides on the part's bytes)")
+  check(rule_hit(c415b, 415) ~= nil, "check: the same PDF elsewhere is 415's")
   -- 419 and 418 on one body: 419 first, the headline
   local both = "enc=mp bytes=90000 n=2 closed=1 past=1 F:file:.php:image/jpeg:jpeg:1800~mm~av!php_tag " ..
     "f:x:-:-:text:40000!php_tag us=3"

@@ -6238,18 +6238,19 @@ end
 -- ticket and forum text fields carry. Ships logonly (burn-in):
 -- these bytes were never scanned before, and a text attachment quoting PHP
 -- would be a 6 h autoblock at block.
--- A binary file (by its own first bytes: a PDF, an image, audio / video, an
--- Office or RTF document) whose only match is the short open tag (`<?` /
--- `<?=` with code-like bytes after it, never `<?php`) counts only when the
--- same part also holds what a shell needs: a request superglobal (`$_GET`,
--- `$_COOKIE`, ... `$GLOBALS`), a call a shell makes, or `include` /
--- `require` (bf415_shell_words). Compressed data spells `<? x(` by chance
--- (a PDF attached in Roundcube was blocked three times on qualityweb,
--- 2026-12-18), never `$_cookie` too. Decided on the part's own bytes, not
--- on cfm-edge's facts: the facts' short-tag check is narrower than this one
--- (`<?$a=$_COOKIE;...` glued) and their file extension is computed
--- differently, so a waiver read from them let a shell through (independent
--- review, 2026-12-19).
+-- One exception, on Roundcube's attachment upload only (bf415_webmail_upload:
+-- `/cpsess<N>/3rdparty/roundcube/` with `_action=upload`, behind a cPanel
+-- session; attachments are stored outside every docroot): a binary file (its
+-- own first bytes: a PDF, an image, audio / video, an Office or RTF document)
+-- whose only match is the short open tag (`<?` / `<?=` with code-like bytes
+-- after it, never `<?php`) does not count. Compressed data spells `<? x(` by
+-- chance: a PDF attached there was blocked three times on qualityweb
+-- (2026-12-18). Everywhere else 415 is unchanged. Two wider waivers were
+-- reviewed and dropped (2026-12-19): one read from cfm-edge's facts (their
+-- short-tag check is narrower, and a decoy file could vouch for the shell),
+-- one keyed on the bytes holding no superglobal or shell call (a `<?=` shell
+-- built from getenv() / getallheaders() avoids any such list, and the sender
+-- picks the magic bytes).
 do -- own scope: the main chunk is at LuaJIT's 200-local limit
 -- The part's own first bytes say a binary format (lowercased, as 415 reads).
 local BF415_MAGIC = {
@@ -6265,29 +6266,21 @@ local function bf415_binary_magic(part)
   -- ISO media (mp4, mov, heif): `ftyp` at offset 4
   return part:sub(5, 8) == "ftyp"
 end
--- What a short-tag shell in a binary file needs, lowercased: a request
--- superglobal, a call a shell makes, or a file it pulls in.
-local BF415_SHELL_WORDS = {
-  -- whole names: a bare `$_` is two bytes, chance in compressed data
-  "$_get", "$_post", "$_request", "$_cookie", "$_server", "$_files", "$_env",
-  "$_session", "$globals", "eval", "assert", "system", "exec", "passthru", "popen",
-  "proc_open", "create_function", "call_user_func", "base64_decode",
-  "gzinflate", "gzuncompress", "str_rot13", "file_put_contents",
-  "move_uploaded_file", "preg_replace", "include", "require", "php://",
-}
-local function bf415_shell_words(part)
-  for i = 1, #BF415_SHELL_WORDS do
-    if part:find(BF415_SHELL_WORDS[i], 1, true) then return true end
-  end
-  return false
+-- Roundcube's attachment upload: the cPanel session path and its upload
+-- action as a whole query parameter.
+local function bf415_webmail_upload(uri, args)
+  if not lower(uri or ""):match("^/cpsess%d+/3rdparty/roundcube/") then return false end
+  local a = lower(args or "")
+  return (a:match("^_action=upload%f[&%z]") or a:match("&_action=upload%f[&%z]")) ~= nil
 end
 
-function _M.detect_upload_content_deep(body, headers)
+function _M.detect_upload_content_deep(body, headers, uri, args)
   if not body or body == "" then return nil end
   headers = headers or {}
   local ct = php_content_type(headers)
   if not has(lower(ct), "multipart/form-data") then return nil end
   local limit = body_budget(headers)
+  local webmail = bf415_webmail_upload(uri, args)
   for _, f in ipairs(php_file_parts(body, ct)) do
     local s, e = f[2], f[3]
     if s > limit then break end
@@ -6303,7 +6296,7 @@ function _M.detect_upload_content_deep(body, headers)
     ext = ext and ext:sub(1, 8) or "none"
     if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
     if has_php_short_echo(part, true)
-       and (not bf415_binary_magic(part) or bf415_shell_words(part)) then
+       and not (webmail and bf415_binary_magic(part)) then
       return "UPLOAD_PHP_TAG_DEEP:" .. ext
     end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end

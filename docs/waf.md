@@ -1159,22 +1159,22 @@ in a second file. Each part is read from its start, to the multipart budget
 not: 402 scans text fields too, and a ticket quoting `<? echo $title; ?>` is
 no webshell. The tag names the file's extension (`UPLOAD_PHP_TAG_DEEP:<ext>`).
 
-**The short tag in a binary file (2026-12-19).** In compressed data the
-short tag with code-like bytes after it turns up by chance: a PDF attached in
-Roundcube (`/cpsess…/roundcube/`, qualityweb, 2026-12-18) was blocked three
-times. In a file whose own first bytes say a binary format (a PDF, JPEG, PNG,
-GIF, RIFF / WebP, TIFF, ICO, ISO media, Office, RTF, MP3, FLAC, Ogg, Matroska),
-a match that is **only** the short tag (`<?` / `<?=` with code after it)
-counts only when the same part also holds what a shell needs: a request
-superglobal by its whole name (`$_get` … `$globals`; a bare `$_` is two bytes,
-chance), a call a shell makes (`eval`, `system`, `assert`, `base64_decode`,
-`file_put_contents`, ...), `include` / `require`, or `php://`. `<?php` always
-counts, and a text file keeps the old rule. Decided on the part's own bytes,
-not on cfm-edge's body facts: a first version waived the match when the
-facts read the file clean, and the independent review showed two bypasses
-(the facts' short-tag check is narrower, `<?$a=$_COOKIE;…` glued; and the two
-sides compute a file's extension differently, so a decoy file could vouch for
-the shell).
+**Roundcube's attachment upload (2026-12-19).** In compressed data the short
+tag with code-like bytes after it turns up by chance: a PDF attached in
+Roundcube (qualityweb, 2026-12-18) was blocked three times. On Roundcube's
+attachment upload only (`/cpsess<N>/3rdparty/roundcube/` with `_action=upload`,
+behind a cPanel session; attachments are stored outside every docroot), a
+file whose own first bytes say a binary format (PDF, JPEG, PNG, GIF, RIFF /
+WebP, TIFF, ICO, ISO media, Office, RTF, MP3, FLAC, Ogg, Matroska) does not
+count when its only match is the short tag; `<?php` always counts, and a text
+file keeps the rule. Everywhere else 415 is unchanged. Two wider waivers were
+reviewed and dropped: one read from cfm-edge's body facts (their short-tag
+check is narrower, `<?$a=$_COOKIE;…` glued, and a decoy file could vouch for
+the shell through an extension the two sides compute differently), and one
+keyed on the bytes holding no superglobal or shell call (a `<?=` shell built
+from `getenv()` / `getallheaders()` avoids any such list, and the sender picks
+the magic bytes). Another site with the same false hit gets a rule-scoped
+exclude (`--type path --rule 415 --scope <host>`).
 
 402 reads superglobal words only in file parts and only next to a PHP opener
 in the same part (any `<?` but an XML-style PI PHP cannot parse:
