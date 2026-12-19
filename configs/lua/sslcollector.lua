@@ -1466,7 +1466,17 @@ local function native_objects(raw, lua_key, lua_entry)
     -- fill: the PEMs and the key, in one answer that must be the first's
     nat.dirty = true
     rc = nat_ask(raw, NATIVE_OPT_KEY)
-    if rc ~= 1 then return nil, (rc == 0 and "miss" or (RC_WHY[rc] or "bad")) end
+    if rc ~= 1 then
+      if rc == -4 and tonumber(out.version_len) + tonumber(out.name_len)
+          + tonumber(out.cert_len) + tonumber(out.key_len) > NATIVE_BUF_MAX then
+        -- a pair past NATIVE_BUF_MAX: the same answer for this name until
+        -- the cache moves (a new generation or version drops it), so it is
+        -- remembered as "cap" and "parse" are: one ask without PEMs per
+        -- handshake, not a key copy into a 64 KB buffer every time
+        _ncache.names[lua_key] = { short = true }
+      end
+      return nil, (rc == 0 and "miss" or (RC_WHY[rc] or "bad"))
+    end
     vl, nl = tonumber(out.version_len), tonumber(out.name_len)
     local cl, kl = tonumber(out.cert_len), tonumber(out.key_len)
     if tonumber(out.generation) ~= gen or tonumber(out.flags) ~= 0
@@ -1509,6 +1519,7 @@ local function native_objects(raw, lua_key, lua_entry)
     end
     _ncache.names[lua_key] = nm
   end
+  if nm.short then return nil, "short" end
   if nm.bad then return nil, "parse" end
   -- decision 2: only what this worker's own store would serve
   if nm.cm ~= lua_entry.pem_md5 or nm.km ~= lua_entry.key_md5 then

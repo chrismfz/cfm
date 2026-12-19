@@ -171,7 +171,7 @@ local function stand_in(sni, sni_len, buf, cap, opts, out)
   local need = #parts[1] + #parts[2] + #parts[3] + #parts[4]
   out.version_len, out.name_len, out.cert_len, out.key_len = #parts[1], #parts[2], #parts[3], #parts[4]
   out.kind = hit and hit.kind or 0
-  if need > tonumber(cap) or rc_override == -4 then
+  if need > tonumber(cap) or rc_override == -4 or (short_always and opts == 1) then
     rc_override = nil
     return -4
   end
@@ -820,6 +820,40 @@ sslmock._served = nil
 M.set_cert()
 check(nat.fn == nil and b3st.served_native == sn and sslmock._served == "PEM-A",
   "-1 on a sample: this worker stops asking the native store, the Lua serves")
+-- a pair past NATIVE_BUF_MAX (64 KB): "short", remembered for the cache's
+-- life (one ask without PEMs after, no fill), and the Lua's pair served
+fresh()
+local HUGE = string.rep("H", 70000)
+ingest(payload("v1", true, { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) }, { "huge.example", HUGE } },
+  { { "c.example", "PEM-C" } }), "test")
+native["huge.example"] = { kind = 1, name = "huge.example", cert = HUGE }
+sslmock._sni = "huge.example"
+sslmock._served = nil
+M.set_cert()
+check(b3st.why.short == 1 and sslmock._served == HUGE and b3st.served_native == 0,
+  "a pair past 64 KB: short, the Lua's pair served")
+local asked_h = #asked
+M.set_cert()
+check(b3st.why.short == 2 and #asked == asked_h + 1 and asked[#asked].opts == 2,
+  "a pair past 64 KB is remembered: one ask without PEMs after (" .. (#asked - asked_h) .. " asks)")
+-- a new generation drops the memory: the fill is tried again
+nat_gen = nat_gen + 1
+asked_h = #asked
+M.set_cert()
+check(b3st.why.short == 3 and #asked > asked_h + 1, "a new generation tries the fill again")
+native["huge.example"] = nil
+sslmock._sni = "a.example"
+-- a short that is not past 64 KB (the answer changed between the two asks)
+-- is not remembered: the next handshake fills again
+fresh()
+short_always = true
+M.set_cert()
+asked_h = #asked
+M.set_cert()
+short_always = false
+check(b3st.why.short == 2 and #asked > asked_h + 1,
+  "a short under 64 KB is not remembered: filled again (" .. (#asked - asked_h) .. " asks)")
 -- the reservoir: past 256 a later value replaces a kept one
 local keep_us = find_upvalue(M.set_cert, "keep_us")
 check(keep_us ~= nil, "found keep_us")

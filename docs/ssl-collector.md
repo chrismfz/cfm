@@ -473,7 +473,9 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   remembered, so it costs one lookup without PEMs per handshake, not a
   fill, until the cache moves); a pair whose
   digests are not this worker's is never parsed nor counted, and one that
-  does not parse is remembered and not parsed again for that generation.
+  does not parse is remembered and not parsed again for that generation;
+  so is a pair past the 64 KB buffer (`short`), which then costs one
+  lookup without PEMs per handshake, not a key copied into the buffer.
 - **Shadow while the switch is off:** on the 3a sample the same path runs
   (the lookup without PEMs, the fill, the parse, the digests) and never sets.
   Its results are in the summary's `shadow=`. This is how the new cfm-edge

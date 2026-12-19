@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **Native certificates (3b): a pair past the 64 KB lookup buffer is
+  remembered** per name until the cache moves, like a name over the cache
+  cap or a pair that does not parse: one lookup without PEMs per handshake
+  instead of a 64 KB key copy every time. Not seen on the fleet so far
+  (earth's reasons are only `busy` and `version`); it closes a review
+  finding.
+- **`cfm edge`'s certificate line reads `TLS certs:`**, aligned with the
+  other lines (it read `Native certs:`).
+
 _Nothing yet._
 
 ## 2026.12.19
