@@ -60,6 +60,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   answered as expected. 419 now runs before 418, so a body both see keeps
   419 as the headline (`docs/waf.md` "Rules 418 and 419").
 
+### Fixed
+- **WAF rule 415 no longer blocks a PDF (or image) for chance short-tag
+  bytes when cfm-edge's body facts read it clean.** A match that is only the
+  short tag (`<?` / `<?=` with code after it) does not count when the facts
+  are complete and every uploaded file of that extension is a binary format
+  with no PHP marker, the verified short tag included; `<?php` always counts.
+  A PDF attached in Roundcube was blocked three times on qualityweb
+  (2026-12-18). Without facts, as before (`docs/waf.md` "Rule 415").
+
 ## 2026.12.18
 
 ### Changed

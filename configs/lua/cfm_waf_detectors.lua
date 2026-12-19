@@ -6238,7 +6238,14 @@ end
 -- ticket and forum text fields carry. Ships logonly (burn-in):
 -- these bytes were never scanned before, and a text attachment quoting PHP
 -- would be a 6 h autoblock at block.
-function _M.detect_upload_content_deep(body, headers)
+-- facts (optional): the parsed $cfm_body_facts. A file whose only match is
+-- the short open tag (`<?` / `<?=` with PHP after it, not `<?php`) does not
+-- count when the facts, which read the same file whole and verify that tag,
+-- say every uploaded file of its extension is a binary format with no PHP
+-- (_M.body_facts_files_clean): those bytes are chance in compressed data. A
+-- PDF attached in Roundcube was blocked three times on 2026-12-18, the facts
+-- clean (the prefilter measurement's misses). `<?php` always counts.
+function _M.detect_upload_content_deep(body, headers, facts)
   if not body or body == "" then return nil end
   headers = headers or {}
   local ct = php_content_type(headers)
@@ -6257,7 +6264,11 @@ function _M.detect_upload_content_deep(body, headers)
     -- the log could not name, so no promotion or carve-out could be decided.
     local ext = lower(f[1] or ""):match("%.([%w]+)$")
     ext = ext and ext:sub(1, 8) or "none"
-    if has(part, "<?php") or has_php_short_echo(part, true) then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
+    if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
+    if has_php_short_echo(part, true)
+       and not (facts and _M.body_facts_files_clean and _M.body_facts_files_clean(facts, ext)) then
+      return "UPLOAD_PHP_TAG_DEEP:" .. ext
+    end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end
   end
   return nil
@@ -11333,6 +11344,29 @@ bf_past_visible = function(f, editor)
     end
   end
   return first
+end
+
+-- body_facts_files_clean(f, ext): the facts are complete (no cut, hidden or
+-- drop), list at least one uploaded file with extension `ext` ("none" for
+-- none), and every such file is a binary format (BF_BINARY_CLASS: an image,
+-- a PDF, audio, an Office file) with no PHP-context marker, the verified
+-- short tag and `<?=` included. Rule 415 then leaves a short-tag-only match
+-- in such a file alone. Fails closed: any doubt keeps the rule's match.
+function _M.body_facts_files_clean(f, ext)
+  if type(f) ~= "table" or f.cut or (f.hidden or 0) ~= 0 or (f.drop or 0) ~= 0 then return false end
+  local want = (ext ~= "none") and ext or nil
+  local seen = false
+  for i = 1, #f.parts do
+    local p = f.parts[i]
+    if p.file and (p.ext and p.ext:lower() or nil) == want then
+      if not BF_BINARY_CLASS[p.class] then return false end
+      for j = 1, #BF_PHP_CONTEXT do
+        if p.hits[BF_PHP_CONTEXT[j]] then return false end
+      end
+      seen = true
+    end
+  end
+  return seen
 end
 
 -- Rule 419: an uploaded file that is not what it claims, whole (the facts

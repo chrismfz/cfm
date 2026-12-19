@@ -257,6 +257,48 @@ do
   check(det.detect_upload_content_deep(mp("a.p-h.p", pad .. "<?php echo 1;"), H) == "UPLOAD_PHP_TAG_DEEP:p", "415 tag: last segment, alnum only")
 end
 
+-- ── 415 and the body facts: a short-tag-only match in a binary file the facts
+-- read clean (2026-12-20: a PDF attached in Roundcube, blocked three times
+-- on 2026-12-18, chance `<?` bytes in compressed data)
+do
+  local function mp(fname, data)
+    return "--b\r\nContent-Disposition: form-data; name=\"_file[]\"; filename=\"" .. fname ..
+           "\"\r\nContent-Type: application/pdf\r\n\r\n" .. data .. "\r\n--b--\r\n"
+  end
+  local H = { ["content-type"] = "multipart/form-data; boundary=b" }
+  local PDFB = "%PDF-1.7\n" .. string.rep("x", 200) .. "<? echo $a; ?>" .. string.rep("y", 200)
+  local F = function(s) return det.parse_body_facts(s) end
+  local clean = F("enc=mp bytes=500 n=1 closed=1 past=0 F:_file__:.pdf:application/pdf:pdf:450~av us=9")
+  check(det.detect_upload_content_deep(mp("Invoice.pdf", PDFB), H) == "UPLOAD_PHP_TAG_DEEP:pdf", "415 facts: without facts, as before")
+  check(det.detect_upload_content_deep(mp("Invoice.pdf", PDFB), H, clean) == nil, "415 facts: a clean PDF's chance short tag")
+  check(det.detect_upload_content_deep(mp("Invoice.pdf", "%PDF-1.7\n<?php system($_GET[c]);"), H, clean) == "UPLOAD_PHP_TAG_DEEP:pdf",
+        "415 facts: <?php always counts")
+  -- the facts saw PHP in that file, or in another of the same extension
+  check(det.detect_upload_content_deep(mp("Invoice.pdf", PDFB), H,
+        F("enc=mp bytes=500 n=1 closed=1 past=0 F:_file__:.pdf:application/pdf:pdf:450~av!php_echo+sg_get us=9")) == "UPLOAD_PHP_TAG_DEEP:pdf",
+        "415 facts: the facts verified the tag")
+  check(det.detect_upload_content_deep(mp("Invoice.pdf", PDFB), H,
+        F("enc=mp bytes=900 n=2 closed=1 past=0 F:a:.pdf:-:pdf:400 F:b:.pdf:-:pdf:450!php_short us=9")) == "UPLOAD_PHP_TAG_DEEP:pdf",
+        "415 facts: another file of that extension has PHP")
+  -- not a binary format, another extension, or incomplete facts: as before
+  check(det.detect_upload_content_deep(mp("Invoice.pdf", PDFB), H,
+        F("enc=mp bytes=500 n=1 closed=1 past=0 F:_file__:.pdf:application/pdf:text:450 us=9")) == "UPLOAD_PHP_TAG_DEEP:pdf",
+        "415 facts: a .pdf of text bytes")
+  check(det.detect_upload_content_deep(mp("Invoice.pdf", PDFB), H,
+        F("enc=mp bytes=500 n=1 closed=1 past=0 F:_file__:.jpg:image/jpeg:jpeg:450 us=9")) == "UPLOAD_PHP_TAG_DEEP:pdf",
+        "415 facts: no facts file of that extension")
+  for _, tail in ipairs({ " drop=1 hidden=0", " drop=1 hidden=1", " f:z:-:-:te cut=1" }) do
+    check(det.detect_upload_content_deep(mp("Invoice.pdf", PDFB), H,
+          F("enc=mp bytes=500 n=2 closed=1 past=0 F:_file__:.pdf:application/pdf:pdf:450~av" .. tail .. " us=9")) == "UPLOAD_PHP_TAG_DEEP:pdf",
+          "415 facts: incomplete facts (" .. tail .. ")")
+  end
+  -- a GIF shell with the verified short echo: the facts mark it, 415 still blocks
+  local gif = "GIF89a\x01\x00<?=`$_GET[c]`?>"
+  check(det.detect_upload_content_deep(mp("x.gif", gif), H,
+        F("enc=mp bytes=100 n=1 closed=1 past=0 F:_file__:.gif:image/gif:gif:30~av!php_echo+sg_get us=9")) == "UPLOAD_PHP_TAG_DEEP:gif",
+        "415 facts: a GIF short-echo shell")
+end
+
 -- ── 415 / 417 are block with their bans held, so they run late: an armed
 -- block rule recorded after their old place (332, WAF_RCE, step 60d) still
 -- owns the headline and the ban (promotion 2026-11-24).

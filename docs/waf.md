@@ -1159,6 +1159,22 @@ in a second file. Each part is read from its start, to the multipart budget
 not: 402 scans text fields too, and a ticket quoting `<? echo $title; ?>` is
 no webshell. The tag names the file's extension (`UPLOAD_PHP_TAG_DEEP:<ext>`).
 
+**A binary file the body facts read clean (2026-12-20).** In compressed data
+the short tag with code-like bytes after it turns up by chance: a PDF attached
+in Roundcube (`/cpsess…/roundcube/`, qualityweb, 2026-12-18) was blocked three
+times, its facts clean (the prefilter measurement's misses). A match that is
+**only** the short tag (`<?` / `<?=` with code after it; `<?php` always
+counts) does not count when cfm-edge's facts (`ctx.body_facts`) are complete
+(no `cut`, `hidden`, `drop`), list at least one uploaded file of that
+extension, and every such file is a binary format (image, PDF, audio, Office)
+with no PHP-context marker, the module's verified short tag and `<?=`
+included (`det.body_facts_files_clean`). The facts read the same file whole
+and verify the tag (`<?` then white space and code within 40 bytes; `<?=` in
+a binary format only before `$`, a backtick, `(` or a call). A short-tag
+shell whose code the module does not verify, in a binary file, still meets
+419 when it calls a function with a request superglobal (POLYGLOT). Without
+facts (an older cfm-edge, `cfm_body` off), as before.
+
 402 reads superglobal words only in file parts and only next to a PHP opener
 in the same part (any `<?` but an XML-style PI PHP cannot parse:
 `<?xml version=`, `<?xml-stylesheet`, `<?xpacket`, `<?mso-application` plus an

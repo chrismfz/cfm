@@ -565,9 +565,17 @@ is the decision log it cites, not a chat):
        rules parser that never lets a bad rule decide (an unreadable rule is
        "not reported") nor take a worker down; the `regex` crate if regexes
        are needed (linear time, a new crate under RustSec, vendored, fuzzed);
-       fuzz and ASan as for every `cfm_body` change. The pre-filter (skip
-       the Lua body scan on clean facts) goes on only if
-       `body_facts_prefilter_miss` shows nothing it would lose.
+       fuzz and ASan as for every `cfm_body` change.
+       **[decided] No pre-filter** (skip the Lua body scan on clean facts),
+       2026-12-20: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
+       clean facts, but skipping them saves 0.002–0.02 of one core
+       fleet-wide (the ~20 k clean bodies over 32 KB, ~14 ms each, and at
+       most 1 ms for the rest), while it would have to keep archives and
+       every part the module does not scan. Its four misses were the Lua
+       rules' own false hits, where the facts were right: 415 on a PDF
+       attached in Roundcube (fixed with the facts, `docs/waf.md` "Rule
+       415") and 402 on a Jetpack `.zip` upload (archives are not scanned).
+       `body_facts_prefilter_miss` stays as a measurement.
 
   Binary and archive parts go to ClamAV, which stays the backstop.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,
