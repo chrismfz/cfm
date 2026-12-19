@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.19
+
 ### Added
 - **The certificate snapshot also comes as cfm-edge's native store blob**
   (`/var/lib/cfm/sslcollector/dump.blob`) with a `dump.manifest` that binds
@@ -29,8 +33,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the JSON, since each pair is stored once. Nothing reads it yet: a
   later cfm-edge compares, then loads it instead of parsing the JSON. The
   Lua is unchanged.
-
-## 2026.12.19
 
 ### Changed
 - **Native certificates (3b): a pair past the 64 KB lookup buffer is
