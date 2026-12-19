@@ -30,6 +30,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   later cfm-edge compares, then loads it instead of parsing the JSON. The
   Lua is unchanged.
 
+### Changed
+- **A mail hijack that only reads is paged critical when it is no trip.**
+  A mailbox back as a hijack within 30 days from two countries its earlier
+  hijack findings were not seen from, or logged in from five countries
+  within a day (the open finding's countries add up, also across a recovery
+  within the day), is critical, "likely a stolen password", instead of the
+  "reading only — ask the owner" warning. On earth (19 Dec) a stolen
+  password read by a proxy pool from eight countries in one evening was
+  paged twice as a traveller and RESOLVED in between; the first page is now
+  critical. A trip (home PC + the phone abroad, a stop on the way) stays a
+  warning, and a warning's recovery now says what makes it critical.
+  Resolved hijacks are remembered 30 days (was 7; the quiet rule still uses
+  7). `docs/mail-abuse.md` "A thief that only reads is no trip either".
+
 ## 2026.12.19
 
 ### Changed

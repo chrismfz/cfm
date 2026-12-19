@@ -23,7 +23,7 @@ mainlog / maillog every minute into hourly per-user counters) checks:
 |---|---|---|
 | `mail_script_spike` | warning / critical | a unix user's LOCAL submissions (`U=user P=local`: PHP `mail()`, sendmail from a script or cron) far above that user's own history — a hacked site or an abused contact form. The message names the script directory (`cwd=`), the envelope sender (flagged when it is not a domain on this host), and how many different recipients. `root`, `mailnull`, `cpanel*`, `exim` are skipped |
 | `mail_outbound_spike` | info / warning / critical | an authenticated mailbox (SMTP AUTH) sending far above its own history, and above its own largest burst of the last 28 days. **Info** (listed, never paged) when nothing about it looks like abuse — see "Volume alone" below |
-| `mail_hijack` | warning / critical | one mailbox SUCCESSFULLY logging in from ≥ 3 countries, or from ≥ 10 sources of which ≥ 5 are outside its main country, within an hour. SMTP AUTH (exim `A=…` + `H=[ip]`, Postfix `sasl_username` + `client=[ip]`) and IMAP/POP3 (dovecot `Login:` / `Logged in:` + `rip=`; a failed login never counts). **Critical** only when the mailbox is also being USED — see "Hijack severity" below; logins alone are a warning. See "Hijack sources" below; without GeoIP data there is no hijack finding |
+| `mail_hijack` | warning / critical | one mailbox SUCCESSFULLY logging in from ≥ 3 countries, or from ≥ 10 sources of which ≥ 5 are outside its main country, within an hour. SMTP AUTH (exim `A=…` + `H=[ip]`, Postfix `sasl_username` + `client=[ip]`) and IMAP/POP3 (dovecot `Login:` / `Logged in:` + `rip=`; a failed login never counts). **Critical** when the mailbox is also being USED, or when logins alone are no trip (back from new countries within 30 days, 5 countries in a day) — see "Hijack severity" below; other logins alone are a warning. See "Hijack sources" below; without GeoIP data there is no hijack finding |
 | `mail_bounce_spike` | warning / critical | a sender (local user or authenticated mailbox) whose remote deliveries bounce in bulk: ≥ 20 bounces and ≥ 25 % of its delivered + bounced in the last 2 h (critical from 100 and 50 %; counted per recipient). A failure through a local transport (a full or deleted mailbox on this host) is not a bounce, as local deliveries are not counted either, nor is a message this host refused to send itself (cPanel's hourly limits and holds, an alias `:fail:`, a forward refused as spam: a failure line naming one of the local routers in `mailmeter.localPolicyRouters` and no transport; an unknown router counts) — a form or hacked account writing to harvested or made-up addresses. The one exception: a message cPanel discarded for "the max defers and failures per hour" counts as a bounce (`over-failure-limit`), since a sender writing to dead addresses mostly gets defers, which are not counted, and then those discards. Names the main bounce reason (`no-such-user`, `blocked-reputation`, …) and the sender context. Stays open down to half of each threshold |
 | `mail_queue_hog` | warning / critical | one envelope sender holding ≥ 50 % of a queue of ≥ 100 messages, with ≥ 100 of them of which ≥ 50 are frozen or stuck over 1 h — a campaign going out fine is not a clogged queue (critical from 1 000); bounces (null sender: exim `<>`, Postfix `MAILER-DAEMON`) are not counted — frozen undeliverable bounces piling up are the normal state of a cPanel queue, not one sender's doing. Read from the exim/postfix queue detector's latest listing (`exim_queues` / `postfix_queues` must be on). A listing that failed (count fine, nothing listed — a big queue is slow to list) or is 10 min – 1 h old leaves an open finding as it is; older than that (the detector switched off) it no longer holds it. Stays open down to 30 % / 50 messages |
 | `mail_rbl_listed` | warning / critical | one of the node's public IPv4 addresses on Spamhaus ZEN (SBL / XBL / PBL), SpamCop, Barracuda or PSBL, checked every 30 min. Spamhaus refuses `zen.spamhaus.org` through public resolvers (the fleet's 1.1.1.1 / 8.8.8.8): set `MAIL_RBL_SPAMHAUS_DQS_KEY` and it is asked through Data Query Service (`<key>.zen.dq.spamhaus.net`) instead; the key is never logged or shown. Critical for a Spamhaus SBL/XBL listing or two lists at once. Each list is judged on its own: one that does not answer cleanly (a timeout, or Spamhaus's `127.255.255.x` "your resolver is refused" — logged once) keeps its own last verdict, never read as "delisted" and never holding the other lists' verdicts. An address that leaves the node is resolved |
@@ -259,9 +259,37 @@ compromise: the mail is read now and the fraud sent from elsewhere later), so
 it is still published, shown in `whats_wrong` and `mail_traffic`, and rises to
 critical, published again, the moment one of the above appears.
 
+**A thief that only reads is no trip either.** A reading-only warning also
+rises to critical when (`hijackEscalation`, in the publisher, which keeps the
+past):
+
+- the mailbox is back as a hijack within **30 days** from **2 countries** its
+  earlier hijack findings in those 30 days were not seen from
+  (`… · back 9 days after the last finding (DE, GR, JP) from new countries AR,
+  RU — likely a stolen password`);
+- or its findings within **a day** cover **5 countries** or more: the
+  countries of the open finding add up while it is open, and with the one
+  resolved within the day (`5 countries within a day (…)`).
+
+earth, 19 Dec 2026: apostolos@mantzidis.gr was read from DE/GR/JP on the 10th,
+then a proxy pool logged in once per address, about once an hour, from RU,
+AR, US, BR, FR, KE, IN and TH in one evening while the owner read from home.
+The one-hour window held 3 countries at a time, so it was paged as a
+traveller at 18:30, RESOLVED at 19:20 with the logins still coming, and paged
+as a traveller again at 21:10. Under these rules the 18:30 page is critical.
+A trip stays a warning: the PC left on at home (GR) and the phone in Thailand
+are two countries; with a stop on the way three, and the next trip within the
+month brings one new country, not two. Its recovery says so (`back from new
+countries within 30 days, it is critical`). Measured and NOT a tell: a session
+closed after `UID SEARCH`, or with large commands (earth, one day: 12 622
+sessions closed after `UID SEARCH`, from ordinary mailboxes); a single new
+country with a reading pattern needs each mailbox's countries over weeks,
+which is not kept.
+
 **No re-page for the same trip.** A resolved WARNING hijack is remembered for
 7 days (`/var/lib/cfm/mail_abuse_published_hijacks.json`, next to the open
-findings) with every country it was seen from while open. The same mailbox
+findings) with every country it was seen from while open (the countries of
+the hijacks before it within 30 days are kept with it, for the rule above). The same mailbox
 back as a warning from no new country is not published again (it is still
 listed in `whats_wrong` / `mail_traffic`), and each such sighting renews the
 7 days, so an owner behind the same VPN every day is not paged every week. A

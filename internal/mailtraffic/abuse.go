@@ -727,6 +727,9 @@ type abuseFinding struct {
 	Type, Severity, Key, Message string
 	Expected                     float64  // the spike's expected volume when it opened
 	Countries                    []string // a hijack's countries (re-publishing is judged on them)
+	// head: a hijack's first clause (who, how, from where), which the
+	// publisher reuses when it escalates a warning (hijackEscalation)
+	head string
 }
 
 // AbuseView is one current finding with its full context, for whats_wrong
@@ -1136,6 +1139,10 @@ type pastFinding struct {
 	Countries []string  `json:"countries"`
 	Severity  string    `json:"severity"`
 	At        time.Time `json:"at"` // when it was resolved
+	// Last: a hijack's countries of the finding resolved at At alone
+	// (Countries holds those of the findings before it within hijackRepeat
+	// too); the episode rule reads it
+	Last []string `json:"last,omitempty"`
 }
 
 type publisher struct {
@@ -1206,7 +1213,7 @@ func (p *publisher) load() {
 
 func (p *publisher) save(now time.Time) {
 	for k, h := range p.past {
-		keep := hijackQuiet
+		keep := hijackRepeat
 		if !strings.HasPrefix(k, "mail:hijack:") {
 			keep = anomalyPeakDays * 24 * time.Hour
 		}
@@ -1311,6 +1318,20 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 			prev.Countries = unionSorted(prev.Countries, f.Countries) // every country of the episode
 			p.open[f.Key] = prev
 		}
+		if f.Type == TypeHijack && f.Severity == "warning" {
+			ep := f.Countries
+			if seen {
+				ep = prev.Countries
+			}
+			if why := p.hijackEscalation(f.Key, ep, now); why != "" {
+				head := f.head
+				if head == "" {
+					head = f.Message
+				}
+				f.Severity = "critical"
+				f.Message = clip(head + " · " + why + " — likely a stolen password")
+			}
+		}
 		if seen && sevRank(f.Severity) <= sevRank(prev.Severity) {
 			continue // still open, no worse: nothing new to say
 		}
@@ -1350,7 +1371,7 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		var msg string
 		switch o.Type {
 		case TypeHijack:
-			msg = "no more logins from many places (was: " + o.Message + ")"
+			msg = "no logins from many places within the last hour; back from new countries within 30 days, it is critical (was: " + o.Message + ")"
 			if o.Severity == "critical" {
 				msg = "no more logins from many places — still change the password (was: " + o.Message + ")"
 			}
@@ -1372,7 +1393,10 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		}
 		msg = clip(msg)
 		if publish(TypeRecovered, "info", key, msg, now) {
-			if o.Type == TypeHijack || (spike && sevRank(o.Severity) >= sevRank("warning")) {
+			if o.Type == TypeHijack {
+				p.past[key] = p.hijackPast(key, o, now)
+				p.pastDirty = true
+			} else if spike && sevRank(o.Severity) >= sevRank("warning") {
 				p.past[key] = pastFinding{Countries: o.Countries, Severity: o.Severity, At: now}
 				p.pastDirty = true
 			}

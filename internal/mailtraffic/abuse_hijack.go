@@ -30,6 +30,19 @@ const (
 	// country and no more severe, is not published again (the owner on the
 	// same trip, or behind the same VPN, every day).
 	hijackQuiet = 7 * 24 * time.Hour
+	// hijackRepeat: how long a resolved hijack's countries are remembered. A
+	// mailbox back as a hijack within it from hijackRepeatNew countries it was
+	// not seen from before is not its owner on a trip: earth, 19 Dec 2026,
+	// apostolos@ read from DE/GR/JP on the 10th, then AR/GR/RU, then FR/IN/KE
+	// in one evening — three "reading only" warnings, a stolen password.
+	hijackRepeat    = 30 * 24 * time.Hour
+	hijackRepeatNew = 2
+	// hijackEpisode / hijackEpisodeCountries: a mailbox's hijacks within a
+	// day are one episode; this many countries in one is no trip either (a
+	// proxy pool logs in once per address, about once an hour, so the
+	// one-hour window closes the finding and opens it again).
+	hijackEpisode          = 24 * time.Hour
+	hijackEpisodeCountries = 5
 )
 
 var (
@@ -150,7 +163,7 @@ func (h hijackCand) finding(found map[string]bool, rules map[string]string) abus
 	}
 	head := fmt.Sprintf("%s: logged in (%s) from %d IPs in %d countries (%s) within an hour",
 		h.user, strings.Join(h.vias, "/"), h.sources, len(h.countries), strings.Join(h.countries, ", "))
-	f := abuseFinding{Type: TypeHijack, Key: "mail:hijack:" + h.user, Countries: h.countries}
+	f := abuseFinding{Type: TypeHijack, Key: "mail:hijack:" + h.user, Countries: h.countries, head: head}
 	if len(did) > 0 {
 		f.Severity = "critical"
 		f.Message = clip(head + " and " + strings.Join(did, ", ") + " — likely a stolen password")
@@ -264,4 +277,65 @@ func scanLines(path string, fn func(string) bool) {
 			return
 		}
 	}
+}
+
+// hijackEscalation says why a WARNING hijack (logins only) is no trip, given
+// the countries of its episode (ep: open so far, or this check's): back
+// within hijackRepeat from hijackRepeatNew countries the last findings were
+// not from, or hijackEpisodeCountries countries within hijackEpisode. ""
+// when neither. The caller holds p.mu.
+func (p *publisher) hijackEscalation(key string, ep []string, now time.Time) string {
+	h, ok := p.past[key]
+	if ok && (now.Sub(h.At) >= hijackRepeat || now.Before(h.At)) {
+		ok = false
+	}
+	if ok {
+		was := map[string]bool{}
+		for _, cc := range h.Countries {
+			was[cc] = true
+		}
+		var fresh []string
+		for _, cc := range ep {
+			if !was[cc] {
+				fresh = append(fresh, cc)
+			}
+		}
+		if len(fresh) >= hijackRepeatNew {
+			return fmt.Sprintf("back %s after the last finding (%s) from new countries %s",
+				agoText(now.Sub(h.At)), strings.Join(h.Countries, ", "), strings.Join(fresh, ", "))
+		}
+	}
+	all := ep
+	if ok && now.Sub(h.At) < hijackEpisode {
+		all = unionSorted(h.Last, ep) // the finding of the day, not the month
+	}
+	if len(all) >= hijackEpisodeCountries {
+		return fmt.Sprintf("%d countries within a day (%s)", len(all), strings.Join(all, ", "))
+	}
+	return ""
+}
+
+// hijackPast is what a resolved hijack leaves remembered: its countries with
+// those of the findings before it within hijackRepeat, and the most severe
+// of them (after a critical one nothing is quiet).
+func (p *publisher) hijackPast(key string, o openFinding, now time.Time) pastFinding {
+	h := pastFinding{Countries: o.Countries, Severity: o.Severity, At: now, Last: o.Countries}
+	if old, ok := p.past[key]; ok && now.Sub(old.At) < hijackRepeat && !now.Before(old.At) {
+		h.Countries = unionSorted(old.Countries, o.Countries)
+		if sevRank(old.Severity) > sevRank(h.Severity) {
+			h.Severity = old.Severity
+		}
+	}
+	return h
+}
+
+// agoText: "40 min", "5 h", "9 days".
+func agoText(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
