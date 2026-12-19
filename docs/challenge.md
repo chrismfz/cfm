@@ -980,7 +980,7 @@ The humanity suffix, in order:
 | `res`, `res_pg` | Resource fetches by browser key / by page signature | corpus |
 | `re_solve`, `re_solve_same` | Recent clearances of this client on the vhost | solved, confirm |
 | `would_group` | The live reject group (§4.4 of challenge-arming.md, G1a) this solve's key belongs to; shadow, nothing decides from it | solved, reject, confirm |
-| `seg` | `in` / `out_el` / `out_asn`: what a P10 segment arm would have done with this client under an automatic vhost arm (its ASN suspect by the node's `asn_rep` counts and its browser not asking for Greek first); web scope; shadow, nothing decides from it (challenge-arming.md §6.6) | solved, reject |
+| `seg` | `in` / `out_el` / `out_asn` / `out_new`: the client's segment under an automatic vhost arm, by the node's `asn_rep` counts. `in`: its ASN reads suspect and its browser does not ask for Greek first. `out_el`: suspect, Greek first. `out_asn`: its ASN reads clean (5+ people, fewer farm than people; spared by the segment arm). `out_new`: neither, so challenged (since 2026-12-19; `out_asn` before). Web scope; read by the segment arm `CHALLENGE_VHOST_SEGMENT` only through the same counts (challenge-arming.md §6.6) | solved, reject |
 | `sf_pg` / `sf_v` | `ok` / `miss`: Sec-Fetch-Mode on the visit's requests up to its first challenge (the client ledger) / on the verify POST itself; web scope, a Chromium 80+ / Firefox 90+ UA, absent when not read (challenge-arming.md §5.3); shadow, nothing decides from them | solved, reject, confirm |
 | `tls_fp`, `ua_family`, `ua` | Fingerprint id (`-` behind a trusted proxy), UA family, raw UA | all |
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |

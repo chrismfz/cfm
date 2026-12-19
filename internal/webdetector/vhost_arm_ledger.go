@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cfm/internal/firewall"
+	"cfm/internal/ipkey"
 	"cfm/internal/logging"
 )
 
@@ -112,6 +113,9 @@ type armRecord struct {
 	farmSteps int
 	farmHold  time.Duration
 	farmKnown bool // false on a rehydrated arm
+	// segSpared: the clients (ipkey.Client) the segment arm let through
+	// (vhost_segment.go), at most armLedgerMaxClients; nil = none.
+	segSpared map[string]struct{}
 
 	chal       map[string]bool // client -> sent a bot UA
 	solved     map[string]struct{}
@@ -405,6 +409,21 @@ func (l *armLedger) armForLocked(host string) *armRecord {
 		return l.open[host[4:]]
 	}
 	return nil
+}
+
+// noteSegSpared books a client the segment arm let through to the host's
+// open arm (the decision path: ipkey.Client, never firewall.CountKey, which
+// can read nft).
+func (l *armLedger) noteSegSpared(host, ip string) {
+	if host == "" || ip == "" || !l.hasArmFor(host) {
+		return
+	}
+	k := ipkey.Client(ip)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if a := l.armForLocked(host); a != nil {
+		a.segSpared = addArmClient(a.segSpared, k)
+	}
 }
 
 // noteChallenged books a request the edge answered with the challenge
@@ -970,10 +989,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d farm_streak=%d would_hold_farm=%s",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d farm_streak=%d would_hold_farm=%s seg_spared=%s",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
 			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
-			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated, a.farmSteps, armFarmHoldField(a.farmHold, a.farmKnown))
+			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated, a.farmSteps, armFarmHoldField(a.farmHold, a.farmKnown), segSparedField(a))
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -1016,6 +1035,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		shadow["aud"] = aud
 	}
 	shadow["arm_farm"] = farm == 1 // the detection's own reading: operator policy
+	// the segment arm's spared clients (only while CHALLENGE_VHOST_SEGMENT is on)
+	if armSegmentOn.Load() || a.segSpared != nil {
+		shadow["seg_spared"] = len(a.segSpared)
+	}
 	// the farm backoff shadow at the arm (not known after a rehydrate)
 	if a.farmKnown {
 		shadow["farm_streak"] = a.farmSteps
@@ -1032,6 +1055,15 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	}
 	e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "challenge_vhost_arm_outcome", Host: a.host, Mode: "auto",
 		Score: a.score, UniqIP: a.uniq, Reason: offReason, Payload: p})
+}
+
+// segSparedField is seg_spared= on the outcome line: "-" with the segment
+// arm off and nothing spared (not reported, never a 0).
+func segSparedField(a *armRecord) string {
+	if !armSegmentOn.Load() && a.segSpared == nil {
+		return "-"
+	}
+	return strconv.Itoa(len(a.segSpared))
 }
 
 // lastFarmLift reports how long ago host's last farm arm lifted, within

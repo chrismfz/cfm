@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- Vhost arms: the segment arm (`CHALLENGE_VHOST_SEGMENT`, off by default).
+  Under an automatic vhost arm, a client from a network (ASN) where this node
+  has seen real people solve the challenge (5 or more, and fewer farm than
+  people) browses the site as if it were not armed. Everyone else is
+  challenged as before, including a client from a network the node has no
+  evidence on. A manual arm, a host under attack, `CHALLENGE_VHOST`, per-IP
+  challenges, the WAF and blocks are unchanged. `arm_outcome` reports
+  `seg_spared=` (the clients let through), and the `seg=` reading on solves
+  and rejects now separates `out_new` (no evidence: challenged) from
+  `out_asn` (clean: spared). Last week's arms suggest it challenges most of
+  the farm while sparing most people; the week after the deploy measures the
+  real cost first.
 
 ## 2026.12.18
 

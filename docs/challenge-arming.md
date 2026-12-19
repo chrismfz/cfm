@@ -979,7 +979,7 @@ read to decide who gets challenged.
 | **P7** | an operator-armed, one-vhost, short-TTL JA4 challenge from a suggestion on the vhost card | JA4 on the solve lines | low priority: the farms run real Chrome, so a JA4 catches only farms on their own client |
 | **P8** | challenge the crowd's segments, not the whole vhost; the whole vhost when no small set covers it | `would_target` (S0) | ~12-21 read → S1 (a suggestion, operator click) → S2 (automatic, via a traffic rule; needs `asn_in` and `ja4_in` matches and the ledger booking segment arms; kill switch `CHALLENGE_VHOST_TARGET`, reserved, off until decided). §4's G2 is P8 with a learned group as the segment |
 | **P9** | form abuse: a path-scoped challenge on a registration / contact / newsletter endpoint whose POSTs depart from its own near-zero baseline (plan: [`form-abuse.md`](form-abuse.md)) | `signal=form_abuse` (F0, 2026-12-10); `[challenge][form] action=auto_on` | **the automatic arm ENFORCING 2026-12-11** (operator): a `would_arm=1` endpoint gets a 24 h POST `challenge_v2` traffic rule (`auto:form_abuse`, caps 20/node and 2/vhost, `CHALLENGE_V2_AUTO_FORM`). Built before P8 S2 and F1; its ledger rows, outcome and per-client mark are still to build ([`form-abuse.md`](form-abuse.md) §5 F2 "As built") |
-| **P10** | a tiered per-ASN reputation, learnt from challenge outcomes across the fleet, as one more tell on a crowd (it never arms alone) and as a key that narrows a challenge group (fingerprint × ASN) (proposal 2026-12-12, §6.6) | `seg=` on vhost-arm solves / rejects (shadow 12-15), from the node's `asn_rep.go` counts (`asn_reputation`) | **12-19 read:** `seg=in` held 13,302 farm and 39 people (81 % of the farm, 0.9 % of the people under vhost arms); cfm-web's list covers 90 % of farm at 29 % of people (its `people_cost` counts GR/CY only). Next, the operator's call: a segment arm (`seg=in` only under an automatic vhost arm), off by default |
+| **P10** | a tiered per-ASN reputation, learnt from challenge outcomes across the fleet, as one more tell on a crowd (it never arms alone) and as a key that narrows a challenge group (fingerprint × ASN) (proposal 2026-12-12, §6.6) | `seg=` on vhost-arm solves / rejects (shadow 12-15), from the node's `asn_rep.go` counts (`asn_reputation`) | **12-19 read:** `seg=in` held 13,302 farm and 39 people (81 % of the farm, 0.9 % of the people under vhost arms); cfm-web's list covers 90 % of farm at 29 % of people (its `people_cost` counts GR/CY only). **Built 2026-12-19, default off:** `CHALLENGE_VHOST_SEGMENT` (§6.6, the segment arm); `seg_spared=` on `arm_outcome` |
 | **If P6 works** | (a) self-declared bots out of the scorer, both halves; (b) `UNIQIP_ON` to 200+ with the anomaly reading as the arm below it | — | each needs the replay's numbers and its own shadow read |
 
 Then, with P1 and P4 live and read, the `CHALLENGE_VHOST_IGNORE` vhosts can
@@ -996,7 +996,7 @@ leave that list.
 [challenge][vhost] action=would_lift host=<h> reason=humans after=<m> trigger= challenged_browser= solved= solve_share= aud=<cc>:<pct>/<n> aud_ok=<0|1>
 [challenge][vhost] action=auto_off host=<h> … reason=<cooled|humans|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= on cooled / humans]   (humans: P4, CHALLENGE_VHOST_HUMANS_LIFT)
 [challenge][vhost] action=arm_held_humans host=<h> trigger= uniqIP= score= rest_left=<m>   (P4: a host resting one holddown after a humans lift; throttled)
-[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|-
+[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off)
 [challenge][vhost] action=would_arm reason=contra_farm host=<h> uniqIP= uniq_on= score= farm_ago=<m> <short-window fields, contra= among them>   (P1 shadow, 12-18: an unarmed vhost below uniq_on reads contra within 24 h of its last farm arm; one per host per holddown; with ABUSE_SHADOW, read on the vhost_features run)
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
 [challenge][vhost] action=auto_rehydrated host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= held_until=   (P5b)
@@ -1404,10 +1404,56 @@ Built, shadow:
   (`challenge_seg_shadow.go`): what a segment arm would have done with the
   client. `in` = its ASN reads suspect and its browser does not put Greek
   first; `out_el` = suspect, but Greek first (a reading of the browser,
-  not of the country); `out_asn` = not suspect. The read joins it to the
+  not of the country); `out_asn` = clean (5+ people, fewer farm than people); `out_new` = neither (since 12-19; before, both read `out_asn`). The read joins it to the
   outcome: the people an ASN arm would spare, the farm it would let
   through. Narrowing only: a segment is challenged only where the whole
   vhost would be. Then the fleet list from cfm-web as the suspect source.
+
+**The segment arm (built 2026-12-19, `CHALLENGE_VHOST_SEGMENT`, default
+off; `vhost_segment.go`).** On the 12-19 read of `seg=` (journal
+2026-12-19): under automatic vhost arms the suspect segment held 13,302 farm
+clients and 39 people, outside it 3,072 farm and 4,116 people (81 % of the
+farm at 0.9 % of the people). With the switch on, the bridge's decision under
+an automatic vhost arm lifts the vhost challenge only for a client whose ASN
+the node's `asn_rep` reads as **clean**: 5+ people (solved with input) in the
+window and fewer farm than people. Everyone else is challenged as before: a
+suspect ASN, an ASN with no counts or thin or mixed ones, and a client with
+no ASN.
+
+That makes the arm wider than the shadow's `in` segment. The review of
+12-19 found that sparing "not suspect" would spare every ASN the node had
+never seen. It would also stop those ASNs from ever being learnt, because
+the counts come only from challenges. `seg=out_new` (since 12-19) marks
+these clients on the verify lines, so the next read gives this rule's own
+cost.
+
+- **Only the automatic arm.** The entry's reason must be `suspicious_vhost` /
+  `uniqpaths_short`, and the engine's state must agree (`crawlerFileLiftOK`).
+  So a manual arm, a `CHALLENGE_VHOST` host, a host under attack and a
+  lockdown always challenge everyone.
+- **Only the vhost-wide challenge.** A per-IP challenge, a block, the WAF and
+  the traffic rules are unchanged.
+- **The ASN source.** The ASN is the inline mmdb read (`chalExcludeASN`): the
+  async enrich reads none on a cache miss, and a new client would meet the
+  challenge on its first page.
+- **An unknown never spares.** Only an ASN with its own people evidence on
+  this node is spared, so the clients it challenges keep feeding the counts.
+  The cost: small Greek networks with few challenged clients on one node read
+  `out_new` and are challenged. Example: AS200736 Medianet on titan, with 4
+  people and 0 farm on 12-19. Fleet-wide it is plainly people's, 41 vs 6.
+  cfm-web's list as a source would answer that (§6.6).
+- **No Greek-first carve-out.** The shadow's `out_el` is not applied: the
+  edge sends no `Accept-Language` on a decision, and the read found 3 people
+  and no farm in it.
+- **What to read.** `arm_outcome` carries `seg_spared=` (the distinct clients
+  let through) next to `challenged=` / `rejected_unsolved=`. The cost is the
+  farm in clean ASNs, which goes through while the switch is on. That is at
+  most 19 % on the 12-19 read; the people cost was at least 0.9 %. The
+  `out_new` read after the deploy gives the clean rule's real split.
+- **What changes when it is on.** With people spared, the challenged crowd
+  is mostly the suspect and `out_new` clients. `solve_share`, `would_lift_humans` and
+  `arm_farm` are then no longer comparable with earlier weeks: the humans
+  lift rarely fires and the farm readings rise.
 
 ## 7. Rejected and why — do not reopen without new data
 
