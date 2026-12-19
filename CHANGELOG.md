@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`cfm edge certs blob on|off`: cfm-edge's certificate store loads the
+  daemon's `dump.blob` in place of parsing `dump.json`** (cfm-edge phase
+  3c, step 3). Off unless set; refused unless the installed cfm-edge and
+  the running master export `cfm_certs_blob_v1` and the installed cfm-edge
+  carries its downgrade guard. The guard before every edge start
+  (`cfm-edge-certs-guard.sh`) and `edge_health` check K now cover `blob=`
+  as they cover `serve=`, each on its own symbol. `cfm edge certs` shows
+  `blob=on`. Nothing changes for the Lua.
 
 ## 2026.12.19
 

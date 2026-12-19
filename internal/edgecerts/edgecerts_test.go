@@ -342,3 +342,117 @@ func statOwner(p string) (string, bool) {
 	}
 	return strings.TrimSpace(string(out)), true
 }
+
+// blob= (phase 3c step 3) is judged on its own symbol, cfm_certs_blob_v1:
+// the guard's result is StripParam's for blob, byte for byte, serve= kept
+// by a binary that reads serve= only, both stripped by one that reads
+// neither, nothing changed by one that reads both.
+func TestGuardScriptMatchesStripParamBlob(t *testing.T) {
+	script, err := filepath.Abs("../../scripts/cfm-edge-certs-guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bins := map[string]string{
+		"old":  "\x7fELF cfm_certs_lookup_v1 ngx_cfm",
+		"mid":  "\x7fELF cfm_certs_lookup_v1 cfm_certs_serve_v1",
+		"both": "\x7fELF cfm_certs_lookup_v1 cfm_certs_serve_v1 cfm_certs_blob_v1",
+	}
+	for k, v := range bins {
+		p := filepath.Join(dir, k)
+		if err := os.WriteFile(p, []byte(v), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bins[k] = p
+	}
+	dropIn := filepath.Join(dir, "cfm-certs.conf")
+	run := func(text, bin string) (string, string) {
+		t.Helper()
+		if err := os.WriteFile(dropIn, []byte(text), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", script, "prestart")
+		cmd.Env = append(os.Environ(), "CFM_CERTS_DROPIN="+dropIn, "CFM_EDGE_BIN="+bin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("guard exited %v: %s", err, out)
+		}
+		b, _ := os.ReadFile(dropIn)
+		return string(b), string(out)
+	}
+	for _, text := range []string{
+		"cfm_certs_shadow /d.json serve=on blob=on max=64m; # blob=on\n",
+		"cfm_certs_shadow /d.json blob=off;\n",
+		"cfm_certs_shadow /d.json\nblob=on;\n",
+		"cfm_certs_shadow /x#y blob=on serve=on; # serve=on blob=on\n",
+	} {
+		want := StripParam(text, ParamBlob)
+		if HasParam(want, ParamBlob) {
+			t.Fatalf("StripParam left a blob= in %q", want)
+		}
+		got, out := run(text, bins["mid"])
+		if got != want || !strings.Contains(out, "removed blob=") || strings.Contains(out, "removed serve=") {
+			t.Errorf("mid %q:\n got %q (%q)\nwant %q", text, got, out, want)
+		}
+		want2 := StripParam(StripParam(text, ParamServe), ParamBlob)
+		if got, _ := run(text, bins["old"]); got != want2 {
+			t.Errorf("old %q:\n got %q\nwant %q", text, got, want2)
+		}
+		if got, _ := run(text, bins["both"]); got != text {
+			t.Errorf("both: changed %q to %q", text, got)
+		}
+	}
+	if got, out := run("cfm_certs_shadow /d.jsonxblob=on;\n", bins["mid"]); got != "cfm_certs_shadow /d.jsonxblob=on;\n" || out != "" {
+		t.Errorf("blob= inside a token: %q %q", got, out)
+	}
+}
+
+func TestParseSetBlob(t *testing.T) {
+	p, err := Parse("cfm_certs_shadow /d.json serve=on blob=on;\n")
+	if err != nil || !p.ServeOn() || !p.BlobOn() || p.Value(ParamBlob) != "on" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, bad := range []string{"cfm_certs_shadow /d.json blob=yes;", "cfm_certs_shadow /d.json blob=on blob=off;"} {
+		if _, err := Parse(bad); !errors.Is(err, ErrShape) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	on, err := SetParam("# c\ncfm_certs_shadow /d.json serve=on max=64m; # x\n", ParamBlob, true)
+	if err != nil || on != "# c\ncfm_certs_shadow /d.json serve=on max=64m blob=on; # x\n" {
+		t.Fatalf("on: %q %v", on, err)
+	}
+	if again, _ := SetParam(on, ParamBlob, true); again != on {
+		t.Errorf("on twice: %q", again)
+	}
+	off, err := SetParam(on, ParamBlob, false)
+	if err != nil || off != "# c\ncfm_certs_shadow /d.json serve=on max=64m; # x\n" {
+		t.Fatalf("off: %q %v", off, err)
+	}
+	if SymbolOf(ParamBlob) != BlobSymbol || SymbolOf(ParamServe) != ServeSymbol {
+		t.Error("SymbolOf")
+	}
+}
+
+func TestStateMismatchBlob(t *testing.T) {
+	blob := Parsed{Blob: "on"}
+	cases := []struct {
+		name  string
+		s     State
+		want  string
+		param string
+	}{
+		{"both read it", State{Exists: true, BlobParam: true, Parsed: blob, BinServe: true, BinBlob: true, MasterPID: 7, MasterServe: true, MasterBlob: true}, "", ""},
+		{"installed lacks blob", State{Exists: true, BlobParam: true, Parsed: blob, BinServe: true, MasterPID: 7, MasterServe: true, MasterBlob: true}, "lacks cfm_certs_blob_v1", ParamBlob},
+		{"master lacks blob", State{Exists: true, BlobParam: true, Parsed: blob, BinServe: true, BinBlob: true, MasterPID: 7, MasterServe: true}, "running master (pid 7) lacks cfm_certs_blob_v1", ParamBlob},
+		{"serve first", State{Exists: true, ServeParam: true, BlobParam: true, MasterPID: 7}, "lacks cfm_certs_serve_v1", ParamServe},
+	}
+	for _, c := range cases {
+		got := c.s.Mismatch()
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+		if p := c.s.MismatchParam(); p != c.param {
+			t.Errorf("%s: param %q, want %q", c.name, p, c.param)
+		}
+	}
+}

@@ -30,6 +30,12 @@ import (
 // `serve off` removes `serve=` (never writes serve=off, which an older binary
 // refuses too), tests and reloads. The store goes on in shadow.
 //
+// `blob on|off` (phase 3c step 3, docs/ssl-collector.md "Phase 3c") adds or
+// removes `blob=on`: the store then loads the daemon's dump.blob bound to
+// dump.json in place of parsing it. Refused on the same terms as `serve on`,
+// with cfm_certs_blob_v1 as the symbol; nothing in the Lua changes, so a
+// reload's test is the confirmation (the next load says blob=used).
+//
 // The drop-in itself (the store on or off) stays the operator's: this
 // command never creates or removes it.
 
@@ -100,7 +106,8 @@ func certsSummary(s certsState) (line string, bad bool) {
 	case s.FileErr != nil:
 		line := fmt.Sprintf("UNKNOWN (%s: %v)", edgecerts.DropIn, s.FileErr)
 		if m := s.Mismatch(); m != "" {
-			line += "; it has serve=, and " + m + ": run cfm edge certs serve off"
+			p := s.MismatchParam()
+			line += "; it has " + p + "=, and " + m + ": run cfm edge certs " + p + " off"
 		}
 		return line, true
 	}
@@ -108,11 +115,14 @@ func certsSummary(s certsState) (line string, bad bool) {
 	if s.Parsed.ServeOn() {
 		mode = "SERVING (serve=on: the Lua serves the native pair when it is its own)"
 	}
+	if s.Parsed.BlobOn() {
+		mode += "; loads the daemon's blob (blob=on)"
+	}
 	if m := s.Mismatch(); m != "" {
-		return mode + "; BROKEN: " + m + ": run cfm edge certs serve off", true
+		return mode + "; BROKEN: " + m + ": run cfm edge certs " + s.MismatchParam() + " off", true
 	}
 	var unk []string
-	if s.Parsed.Serve != "" {
+	if s.Parsed.Serve != "" || s.Parsed.Blob != "" {
 		if s.BinErr != nil {
 			unk = append(unk, fmt.Sprintf("the installed binary is UNKNOWN (%v)", s.BinErr))
 		}
@@ -130,6 +140,7 @@ func certsSummary(s certsState) (line string, bad bool) {
 
 const certsUsage = `Usage: cfm edge certs [status]
        cfm edge certs serve on|off
+       cfm edge certs blob on|off
   status      the native certificate store: off, shadow or serving (changes nothing)
   serve on    let the edge serve the native store's certificates, only the pair
               the worker's own store would serve: adds serve=on to the
@@ -139,6 +150,11 @@ const certsUsage = `Usage: cfm edge certs [status]
               and the running master export cfm_certs_serve_v1. A failed test
               or reload puts the old file back.
   serve off   remove serve= (the store goes on in shadow), test and RELOAD
+  blob on     load the daemon's dump.blob (bound to dump.json by dump.manifest)
+              in place of parsing dump.json: adds blob=on, tests and RELOADS;
+              refused on the same terms as serve on, the symbol being
+              cfm_certs_blob_v1. The next load says blob=used.
+  blob off    remove blob= (loads parse dump.json again), test and RELOAD
 The drop-in itself is the operator's: this never creates or removes it.
 Turning serving on is a canary decision (docs/ssl-collector.md, "Phase 3b").
 `
@@ -170,6 +186,12 @@ func runCerts(args []string, d deps) int {
 			return 2
 		}
 		return d.setServe(args[1] == "on")
+	case "blob":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			fmt.Fprintf(d.errOut, "edge certs: blob takes on or off\n\n%s", certsUsage)
+			return 2
+		}
+		return d.setBlob(args[1] == "on")
 	default:
 		fmt.Fprintf(d.errOut, "edge certs: unknown subcommand %q\n\n%s", sub, certsUsage)
 		return 2
@@ -312,23 +334,135 @@ func setServe(d deps, on bool) int {
 
 // certsServeRefusal says why serve on must not go ahead, or "".
 func certsServeRefusal(s certsState) string {
+	return certsRefusal(s, edgecerts.ParamServe)
+}
+
+// certsRefusal says why `<param> on` must not go ahead, or "": the
+// installed binary and the running master must export param's symbol, and
+// the installed cfm-edge carry its downgrade guard (every build that
+// exports cfm_certs_blob_v1 ships a guard that knows blob=).
+func certsRefusal(s certsState, param string) string {
+	sym := edgecerts.SymbolOf(param)
+	bin, master := s.BinServe, s.MasterServe
+	older := "a cfm-edge older than 2026-12-18"
+	if param == edgecerts.ParamBlob {
+		bin, master = s.BinBlob, s.MasterBlob
+		older = "a cfm-edge without phase 3c step 3"
+	}
 	switch {
 	case s.BinErr != nil:
-		return fmt.Sprintf("cannot tell whether %s exports %s (%v)", edgecerts.EdgeBin, edgecerts.ServeSymbol, s.BinErr)
-	case !s.BinServe:
-		return fmt.Sprintf("the installed %s lacks %s (a cfm-edge older than 2026-12-18): upgrade cfm-edge first", edgecerts.EdgeBin, edgecerts.ServeSymbol)
+		return fmt.Sprintf("cannot tell whether %s exports %s (%v)", edgecerts.EdgeBin, sym, s.BinErr)
+	case !bin:
+		return fmt.Sprintf("the installed %s lacks %s (%s): upgrade cfm-edge first", edgecerts.EdgeBin, sym, older)
 	case !s.PkgGuard:
-		return fmt.Sprintf("the installed cfm-edge has no downgrade guard (%s): a later downgrade would leave serve= next to a binary that refuses it; upgrade cfm-edge first", edgecerts.PackageGuardGlob)
+		return fmt.Sprintf("the installed cfm-edge has no downgrade guard (%s): a later downgrade would leave %s= next to a binary that refuses it; upgrade cfm-edge first", edgecerts.PackageGuardGlob, param)
 	case s.MasterErr != nil:
 		return fmt.Sprintf("cannot find the running master: %v", s.MasterErr)
 	case s.MasterPID <= 0:
 		return certsUnit + " has no main process"
 	case s.MasterExErr != nil:
 		return fmt.Sprintf("cannot read the running master's binary (pid %d): %v", s.MasterPID, s.MasterExErr)
-	case !s.MasterServe:
-		return fmt.Sprintf("the running master (pid %d, %s) lacks %s: it runs an older cfm-edge than the installed one; restart the edge into the new binary first (out of the path: cfm edge off, restart, cfm edge on)", s.MasterPID, s.MasterExe, edgecerts.ServeSymbol)
+	case !master:
+		return fmt.Sprintf("the running master (pid %d, %s) lacks %s: it runs an older cfm-edge than the installed one; restart the edge into the new binary first (out of the path: cfm edge off, restart, cfm edge on)", s.MasterPID, s.MasterExe, sym)
 	}
 	return ""
+}
+
+// setBlob edits the drop-in's blob=, tests and reloads (phase 3c step 3).
+// Like setServe without the Lua's confirmation: nothing in the Lua reads
+// blob=, and the store takes it at its next load (the reload keeps the
+// loaded blob); a refused config puts the old file back.
+func setBlob(d deps, on bool) int {
+	s := d.certs()
+	switch {
+	case !s.Exists:
+		if on {
+			fmt.Fprintf(d.errOut, "edge certs: no %s: the native store is off (it must run first, cfm-edge ROADMAP §4)\n", edgecerts.DropIn)
+			return 1
+		}
+		fmt.Fprintln(d.out, "Native certificates: blob= already off (no drop-in)")
+		return 0
+	case s.FileErr != nil && (on || !errors.Is(s.FileErr, edgecerts.ErrShape)):
+		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", edgecerts.DropIn, s.FileErr)
+		return 1
+	}
+	if on && s.Parsed.Blob == "on" {
+		fmt.Fprintln(d.out, "Native certificates: already blob=on")
+		return 0
+	}
+	if !on && !s.BlobParam {
+		fmt.Fprintln(d.out, "Native certificates: blob= already off (loads parse dump.json)")
+		return 0
+	}
+	if on {
+		if !s.active {
+			fmt.Fprintf(d.errOut, "edge certs: %s is not running\n", certsUnit)
+			return 1
+		}
+		if msg := certsRefusal(s, edgecerts.ParamBlob); msg != "" {
+			fmt.Fprintln(d.errOut, "edge certs: "+msg)
+			return 1
+		}
+	}
+	path, err := edgecerts.Resolve()
+	if err != nil {
+		fmt.Fprintf(d.errOut, "edge certs: %s: %v\n", edgecerts.DropIn, err)
+		return 1
+	}
+	old, err := os.ReadFile(path)
+	if err != nil {
+		fmt.Fprintf(d.errOut, "edge certs: cannot read %s: %v\n", path, err)
+		return 1
+	}
+	text, err := edgecerts.SetParam(string(old), edgecerts.ParamBlob, on)
+	if err != nil {
+		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", path, err)
+		return 1
+	}
+	perm := os.FileMode(0o644)
+	if fi, serr := os.Stat(path); serr == nil {
+		perm = fi.Mode().Perm()
+	}
+	if err := writeFileAtomic(path, []byte(text), perm); err != nil {
+		fmt.Fprintf(d.errOut, "edge certs: %v\n", err)
+		return 1
+	}
+	restore := func() {
+		if rerr := writeFileAtomic(path, old, perm); rerr != nil {
+			fmt.Fprintf(d.errOut, "edge certs: COULD NOT PUT BACK %s: %v; check it by hand before the next reload\n", path, rerr)
+			return
+		}
+		fmt.Fprintf(d.errOut, "edge certs: put %s back as it was\n", path)
+	}
+	if _, statErr := os.Stat(bodyEdgeBin); statErr == nil {
+		if out, terr := bodyRun(bodyEdgeBin, "-t"); terr != nil {
+			fmt.Fprintf(d.errOut, "edge certs: %s -t failed: %v\n%s", bodyEdgeBin, terr, out)
+			if on {
+				restore()
+				return 1
+			}
+			fmt.Fprintln(d.errOut, "edge certs: blob= is removed, but the config fails its test for another reason, so the edge was NOT reloaded: fix the config, then systemctl reload "+certsUnit)
+			return 1
+		}
+	}
+	if !s.active {
+		fmt.Fprintf(d.out, "Native certificates: blob= removed; %s is not running: nothing reloaded\n", certsUnit)
+		return 0
+	}
+	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
+		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
+		if on {
+			restore()
+			fmt.Fprintln(d.errOut, "edge certs: the edge may or may not have taken blob=on: run systemctl reload "+certsUnit+" once the unit can reload again (journalctl -u "+certsUnit+")")
+		}
+		return 1
+	}
+	if on {
+		fmt.Fprintln(d.out, "Native certificates: blob=on (edge reloaded); the next load takes the daemon's blob: its line in "+certsErrorLog+" says blob=used")
+		return 0
+	}
+	fmt.Fprintln(d.out, "Native certificates: blob= removed (edge reloaded); loads parse dump.json again")
+	return 0
 }
 
 // certsLogSize is the error log's size now (where to read new lines from).

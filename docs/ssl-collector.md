@@ -578,6 +578,33 @@ the reasons are in cfm-edge's ROADMAP §4 "3b design".
   and also when no edge runs and the installed binary lacks it (the edge
   cannot start) (`docs/edge-health.md`).
 
+### Phase 3c: the daemon's blob (step 3: `blob=on`)
+
+The snapshot writes `dump.blob` and `dump.manifest` with `dump.json` (step 1,
+above). cfm-edge's loader compares the blob with its own reading of the JSON
+on every load (step 2: `blob=same|...` on its `loaded` line), and with
+`blob=on` in the drop-in loads it in place of the parse (step 3): a blob the
+manifest binds to the JSON just read (its size and sha256) that opens at the
+manifest's version and holds a name is published as it is (`blob=used`),
+merged into what is loaded for an incomplete dump. No manifest, an unbound
+one, or any failed check parses the JSON as before. The Lua reads the JSON
+as always; nothing here changes what it serves.
+
+- **Turning it on and off:** `cfm edge certs blob on` / `off`; `cfm edge
+  certs` shows `blob=on`. `on` is refused on the same terms as `serve on`,
+  the symbol being `cfm_certs_blob_v1`: the installed cfm-edge and the
+  running master must export it, and the installed cfm-edge must carry its
+  downgrade guard. It adds `blob=on` to the directive line, tests and
+  reloads (a refused test or reload puts the file back). The loaded blob is
+  kept over the reload; the next change of `dump.json` loads from the blob.
+  `off` removes `blob=` (never writes `blob=off`), tests and reloads.
+- **The guards:** `scripts/cfm-edge-certs-guard.sh` and cfm-edge's package
+  guard remove `blob=` when the installed binary lacks `cfm_certs_blob_v1`,
+  each parameter judged on its own symbol (a binary that reads `serve=` but
+  not `blob=` keeps the first). `edge_health` check K warns the same way for
+  `blob=`.
+- **Before a downgrade:** `cfm edge certs blob off`, as for `serve=`.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |

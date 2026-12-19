@@ -437,7 +437,7 @@ control characters from what it prints. `next`
 points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 `sslcollector` (the edge's ingest lines).
 
-### K. A `serve=` a binary cannot read (`certs-serve`)
+### K. A `serve=` or `blob=` a binary cannot read (`certs-serve`)
 
 `cfm edge certs serve on` adds `serve=on` to the `cfm_certs_shadow` line of
 `/etc/cfm-edge/cfm-certs.conf` (`docs/ssl-collector.md`, "Phase 3b"). Only a
@@ -459,6 +459,11 @@ drop-in:
   (`/usr/lib/cfm-edge/certs-serve-guard-<version>.sh` of the installed build,
   its version read from `cfm-edge -v`): a downgrade from it would leave
   `serve=` next to a binary that refuses it (20261218.150211 and older).
+
+`blob=` (`cfm edge certs blob on`, "Phase 3c" in `docs/ssl-collector.md`)
+is judged the same way on its own symbol, `cfm_certs_blob_v1`; its `next`
+names `cfm edge certs blob off`, and the evidence adds `blob`,
+`installed_has_blob_symbol` and `master_has_blob_symbol`.
 
 Each one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
 cannot be read is `unknown`. Without a `serve=` outside a comment (no store,

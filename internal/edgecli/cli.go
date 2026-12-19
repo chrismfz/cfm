@@ -52,6 +52,7 @@ type deps struct {
 	setBody  func(on bool) int
 	certs    func() certsState
 	setServe func(on bool) int
+	setBlob  func(on bool) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -76,6 +77,7 @@ func Run(args []string, backend func() firewall.Backend) int {
 	d.setIPv6 = func(value string, renderArgs []string) int { return setIPv6(d, value, renderArgs) }
 	d.setBody = func(on bool) int { return setBody(d, on) }
 	d.setServe = func(on bool) int { return setServe(d, on) }
+	d.setBlob = func(on bool) int { return setBlob(d, on) }
 	return run(args, d)
 }
 

@@ -70,3 +70,38 @@ func TestEdgeHealthCarriesCertsServe(t *testing.T) {
 		t.Fatalf("a warn finding left overall %v", rep["overall"])
 	}
 }
+
+// blob= (phase 3c step 3) is judged on its own symbol, cfm_certs_blob_v1.
+func TestCertsServeFindingBlob(t *testing.T) {
+	both := edgecerts.Parsed{Serve: "on", Blob: "on"}
+	blob := edgecerts.Parsed{Blob: "on"}
+	all := edgecerts.State{Exists: true, ServeParam: true, BlobParam: true, Parsed: both, BinServe: true, BinBlob: true, MasterPID: 9, MasterServe: true, MasterBlob: true, PkgGuard: true}
+	cases := []struct {
+		name   string
+		engine string
+		mod    func(*edgecerts.State)
+		sev    string
+		want   string
+		next   string
+	}{
+		{"both read both", "cfm-edge", nil, "ok", "blob=on (loads take the daemon's dump.blob)", ""},
+		{"blob only", "cfm-edge", func(s *edgecerts.State) { s.ServeParam, s.Parsed = false, blob }, "ok", "both read blob=", ""},
+		{"installed lacks blob", "cfm-edge", func(s *edgecerts.State) { s.BinBlob = false }, "warn", "has blob=, but the installed", "blob off"},
+		{"master lacks blob", "cfm-edge", func(s *edgecerts.State) { s.MasterBlob = false }, "warn", "lacks cfm_certs_blob_v1", "blob off"},
+		{"no edge active, blob= the installed binary cannot read", "", func(s *edgecerts.State) { s.BinBlob = false }, "warn", "cannot start", "blob off"},
+	}
+	for _, c := range cases {
+		s := all
+		if c.mod != nil {
+			c.mod(&s)
+		}
+		var sev severityTracker
+		f := certsServeFinding(c.engine, s, &sev)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
+			t.Errorf("%s: %v %q", c.name, f["severity"], f["summary"])
+		}
+		if c.next != "" && !strings.Contains(f["next"].(string), c.next) {
+			t.Errorf("%s: next %q", c.name, f["next"])
+		}
+	}
+}
