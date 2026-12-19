@@ -1547,7 +1547,19 @@ and `HIDDEN` stay logonly in every mode (`det.body_facts_past_enforced`)
 until cfm-edge reports `past` per part. The enforced tag wins over any
 logged-only part, so a decoy field in front of the shell file cannot turn the
 block into a log line. Known limit: decoy parts that fill the 4 KB line hide
-the shell (`HIDDEN`, logonly). Held, both run late, 419 first, right after
+the shell (`HIDDEN`, logonly).
+
+**Past per marker (2026-12-20, cfm-edge #83).** A line with `pm=1` marks, per
+part, each marker that ended past the window (`+past_<marker>`; `p.past` in
+the parsed facts). There 418 counts a part only on what the Lua rules did not
+read: a PHP-context marker that is itself past, or a call and a superglobal of
+which at least one is past. A `<?php` in a long post's first 32 KB with a later
+`system(` is no longer a hit (it was the reason 418 blocks files only). What
+it does not change: `past_` means *some* occurrence ended past the window, so
+a post with a second `<?php` block after 32 KB still counts. Fields therefore
+stay logonly, now measured on this sharper signal, until a burn-in says
+otherwise. Without `pm=1` (an older cfm-edge) the body-wide `past=1` stands
+for every marker, as before. Held, both run late, 419 first, right after
 415, so an armed block family that also sees the request keeps the headline
 and the ban. A body the edge does not read for the WAF (a
 clean-URL POST over `waf_body_read_max_cl` or a chunked one, read only by the
