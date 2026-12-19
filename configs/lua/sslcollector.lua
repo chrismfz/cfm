@@ -1472,7 +1472,8 @@ local function native_objects(raw, lua_key, lua_entry)
         -- a pair past NATIVE_BUF_MAX: the same answer for this name until
         -- the cache moves (a new generation or version drops it), so it is
         -- remembered as "cap" and "parse" are: one ask without PEMs per
-        -- handshake, not a key copy into a 64 KB buffer every time
+        -- handshake, not a second locked lookup and the buffer's zeroing
+        -- (nothing is copied on SHORT) every time
         _ncache.names[lua_key] = { short = true }
       end
       return nil, (rc == 0 and "miss" or (RC_WHY[rc] or "bad"))
@@ -1527,7 +1528,16 @@ local function native_objects(raw, lua_key, lua_entry)
   end
   if nm.cap then return nil, "cap" end
   local o = _ncache.objs[nm.cm .. nm.km]
-  if not o then return nil, "moved" end
+  if not o then
+    -- the name's digests now match this worker's entry, but no object was
+    -- built for them: the fill met another pair (decision 2 skipped the
+    -- parse), and this worker's store has since taken that pair at the same
+    -- version (a re-ingest), or the cache moved under it. Forget the name:
+    -- the next handshake fills again, instead of answering "moved" until
+    -- the generation moves
+    _ncache.names[lua_key] = nil
+    return nil, "moved"
+  end
   return o.c, o.k
 end
 

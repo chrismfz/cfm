@@ -419,6 +419,7 @@ local serve_val = 0
 pcert_fail = false
 freed_ids, free_twice = freed_ids or {}, free_twice or false
 moved_on_fill = false  -- global: the stand-in above reads it
+short_always = false   -- global for the same reason: a SHORT on every fill
 local function enable3b()
   enable()
   nat.md5_out = ffi.new("unsigned char[32]")
@@ -842,6 +843,15 @@ nat_gen = nat_gen + 1
 asked_h = #asked
 M.set_cert()
 check(b3st.why.short == 3 and #asked > asked_h + 1, "a new generation tries the fill again")
+-- a new version of this worker's store drops it too
+asked_h = #asked
+ingest(payload("v2", true, { { "a.example", "PEM-A" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) }, { "huge.example", HUGE } },
+  { { "c.example", "PEM-C" } }), "test")
+nat_ver = "v2"
+M.set_cert()
+check(b3st.why.short == 4 and #asked > asked_h + 1, "a new version tries the fill again")
+nat_ver = "v1"
 native["huge.example"] = nil
 sslmock._sni = "a.example"
 -- a short that is not past 64 KB (the answer changed between the two asks)
@@ -854,6 +864,22 @@ M.set_cert()
 short_always = false
 check(b3st.why.short == 2 and #asked > asked_h + 1,
   "a short under 64 KB is not remembered: filled again (" .. (#asked - asked_h) .. " asks)")
+-- the same version re-ingested with the native pair, after a fill that met
+-- another pair: the name is not stuck at "moved", the next handshake fills
+-- and serves natively (independent review of the 3b memos)
+fresh()
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A2" }
+M.set_cert()
+check(b3st.why.disagree == 1 and sslmock._served == "PEM-A", "the native pair differs: the Lua's pair")
+ingest(payload("v1", true, { { "a.example", "PEM-A2" }, { "www.a.example", "PEM-A" },
+  { "b.example", "PEM-B" }, { "long.example", string.rep("P", 200) } },
+  { { "c.example", "PEM-C" } }), "test")
+M.set_cert()
+M.set_cert()
+check(b3st.served_native >= 1 and sslmock._served == "PEM-A2" and (b3st.why.moved or 0) <= 1,
+  "after the Lua took the same pair at the same version: served natively, not stuck at moved ("
+    .. tostring(b3st.why.moved) .. ")")
+native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
 -- the reservoir: past 256 a later value replaces a kept one
 local keep_us = find_upvalue(M.set_cert, "keep_us")
 check(keep_us ~= nil, "found keep_us")
