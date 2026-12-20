@@ -64,6 +64,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
   `cfm lsm disable` and `restart` use the same pacing and print each
   release.
+- **`cfm edge body` no longer reports "an older text" after an upgrade.**
+  The package deploy's `cfm edge body default` now refreshes CFM's own
+  drop-in when CFM has changed its text (as the 2026-12-20 release changed
+  its comments on all 8 nodes), with a config test and the old text put
+  back on a failure. Body facts stay on; nothing changes for an operator's
+  own file or an OFF marker.
 
 ## 2026.12.20
 
