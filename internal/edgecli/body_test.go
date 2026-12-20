@@ -321,7 +321,7 @@ func TestBodyDefault(t *testing.T) {
 	}
 }
 
-// A failing test after `off` is reported and not reloaded; the drop-in stays
+// A failing test after `off` is reported and not reloaded; the OFF marker stays
 // removed (putting it back could keep a binary without ngx_cfm failing).
 func TestBodyOffFailedTest(t *testing.T) {
 	f := &bodyFake{V: vWith, active: "active", reloadOK: true, tErr: true}
@@ -412,5 +412,71 @@ func TestBodyDropInMatchesTheInclude(t *testing.T) {
 	}
 	if !strings.HasPrefix(bodyDropInText, bodyMarker) || !strings.Contains(bodyDropInText, "\ncfm_body on;\n") {
 		t.Error("drop-in lost its marker or its directive")
+	}
+}
+
+// `default` on a cfm-edge without ngx_cfm (a downgrade) takes CFM's own
+// drop-in out, loudly, back to "not decided"; an operator's file stays.
+func TestBodyDefaultDowngradeRemovesCFMsDropIn(t *testing.T) {
+	for _, c := range []struct {
+		name, file string
+		gone       bool
+	}{
+		{"CFM's", bodyDropInText, true},
+		{"older CFM text", bodyMarker + " (old)\ncfm_body on;\n", true},
+		{"operator's own", "cfm_body on;\n", false},
+		{"OFF marker", bodyOffText, false},
+	} {
+		f := &bodyFake{V: vWithout, active: "active"}
+		setupBody(t, f)
+		if err := os.WriteFile(bodyDropIn, []byte(c.file), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d, _, errOut := bodyDeps()
+		rc := run([]string{"body", "default"}, d)
+		_, present := readDrop(t)
+		if present == c.gone || rc != 0 {
+			t.Errorf("%s: present=%v rc=%d err=%q", c.name, present, rc, errOut)
+		}
+		if c.gone && !strings.Contains(errOut.String(), "WARNING") {
+			t.Errorf("%s: removal not loud: %q", c.name, errOut)
+		}
+		if has(f.calls, "systemctl reload cfm-edge.service") || has(f.calls, "cfm-edge -t") {
+			t.Errorf("%s: calls %v", c.name, f.calls)
+		}
+	}
+}
+
+// A file written between `default`'s read and its write (an operator's
+// `off`) wins: default never replaces a file.
+func TestBodyDefaultNeverReplacesAFile(t *testing.T) {
+	f := &bodyFake{V: vWith, active: "active"}
+	setupBody(t, f)
+	d, out, _ := bodyDeps()
+	d.body = func() bodyState {
+		s := readBodyState()
+		// the operator's off lands right after the read
+		if err := os.WriteFile(bodyDropIn, []byte(bodyOffText), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if rc := run([]string{"body", "default"}, d); rc != 0 || !strings.Contains(out.String(), "appeared meanwhile") {
+		t.Errorf("rc=%d out=%q", rc, out)
+	}
+	if got, _ := readDrop(t); got != bodyOffText {
+		t.Errorf("the operator's OFF marker was replaced: %q", got)
+	}
+}
+
+// The OFF marker is "off" only while it holds no directive.
+func TestBodyOffMarkerWithADirectiveIsNotOff(t *testing.T) {
+	f := &bodyFake{V: vWith, active: "active"}
+	setupBody(t, f)
+	if err := os.WriteFile(bodyDropIn, []byte(bodyOffText+"cfm_body on;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := readBodyState(); s.file != bodyFileOther {
+		t.Errorf("want the operator's own, got %v", s.file)
 	}
 }

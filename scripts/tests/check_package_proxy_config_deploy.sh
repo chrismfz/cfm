@@ -25,10 +25,12 @@ cfmedge_dst_dir="$tmp/cfmedge-dst"
 bin_dir="$tmp/bin"
 mkdir -p "$configs" "$edge2_conf" "$cfmedge_conf" "$edge2_dst_dir" "$cfmedge_dst_dir" "$bin_dir"
 # The deploy runs `cfm edge body default` for an adopted cfm-edge: never the
-# real cfm here (it would write the live /etc/cfm-edge), a recording stub.
+# real cfm here (it would write the live /etc/cfm-edge), a no-op stub. Where
+# the deploy calls it is checked structurally below (the adopted branch,
+# before process_engine, never failing the deploy).
 cat >"$bin_dir/cfm-body-default-stub" <<'STUB'
 #!/bin/sh
-echo "$*" >>"${CFM_BODY_STUB_LOG:-/dev/null}"
+exit 0
 STUB
 chmod +x "$bin_dir/cfm-body-default-stub"
 CFM_BODY_DEFAULT_CLI="$bin_dir/cfm-body-default-stub"

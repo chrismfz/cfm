@@ -31,7 +31,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   writes an OFF marker in place of the drop-in, so a node turned off stays
   off across upgrades (`docs/edge-body-facts.md`). **A node turned off
   before this release has no file, which now reads as "not decided"**: the
-  upgrade turns it on; run `cfm edge body off` once to keep it off.
+  upgrade turns it on; run `cfm edge body off` once to keep it off. On a
+  cfm-edge without `ngx_cfm` (a downgrade), the deploy removes CFM's own
+  drop-in with a WARNING, so the edge's config test keeps passing.
 
 ## 2026.12.20
 

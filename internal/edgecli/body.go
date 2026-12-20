@@ -122,7 +122,8 @@ func readBodyState() bodyState {
 		s.file = bodyFileNone
 	case err != nil:
 		s.file, s.fileErr = bodyFileUnreadable, err
-	case strings.HasPrefix(string(b), bodyOffMarker):
+	case strings.HasPrefix(string(b), bodyOffMarker) && !hasDirective(string(b)):
+		// a marker someone added a directive to is no longer "off"
 		s.file = bodyFileOff
 	case string(b) == bodyDropInText:
 		s.file = bodyFileCFM
@@ -364,6 +365,18 @@ func setBodyDefault(d deps) int {
 	case s.file == bodyFileUnreadable:
 		fmt.Fprintf(d.errOut, "edge body default: cannot read %s: %v; left as it is\n", bodyDropIn, s.fileErr)
 		return 1
+	case (s.file == bodyFileCFM || s.file == bodyFileCFMOld) && s.module == bodyModuleNo:
+		// CFM's drop-in on a cfm-edge without ngx_cfm (a downgrade to a build
+		// older than 2026-12-15): its config test fails, so the next reload
+		// or restart would. Take CFM's own file out (back to "not decided",
+		// on again once cfm-edge has the module), as cfm-edge-certs-guard.sh
+		// does for `serve=`; an operator's own file is left to them.
+		if err := os.Remove(bodyDropIn); err != nil {
+			fmt.Fprintf(d.errOut, "WARNING: edge body default: this cfm-edge has no ngx_cfm and %s could not be removed: %v; its config test fails until it goes\n", bodyDropIn, err)
+			return 1
+		}
+		fmt.Fprintf(d.errOut, "WARNING: edge body default: this cfm-edge has no ngx_cfm (a build older than 2026-12-15): removed CFM's %s, whose cfm_body it refuses; body facts are off until cfm-edge has the module again\n", bodyDropIn)
+		return 0
 	case s.file != bodyFileNone:
 		line, _ := bodySummary(s)
 		fmt.Fprintln(d.out, "Body facts: "+line+" (decided; the default leaves it)")
@@ -378,7 +391,13 @@ func setBodyDefault(d deps) int {
 		fmt.Fprintf(d.out, "Body facts: not turned on (%s is not running; a deploy with it running does)\n", bodyUnit)
 		return 0
 	}
-	if err := writeFileAtomic(bodyDropIn, []byte(bodyDropInText), 0o644); err != nil {
+	// Created only if still absent (a link fails on an existing file): an
+	// operator's `cfm edge body off` written since the read above wins.
+	if err := createFileExclusive(bodyDropIn, []byte(bodyDropInText), 0o644); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			fmt.Fprintf(d.out, "Body facts: %s appeared meanwhile; the default leaves it\n", bodyDropIn)
+			return 0
+		}
 		fmt.Fprintf(d.errOut, "edge body default: %v\n", err)
 		return 1
 	}
@@ -393,6 +412,44 @@ func setBodyDefault(d deps) int {
 	}
 	fmt.Fprintf(d.out, "Body facts: turned on by default (%s; applies at the edge reload that follows; off: cfm edge body off)\n", bodyDropIn)
 	return 0
+}
+
+// hasDirective: any line that is neither blank nor a comment.
+func hasDirective(text string) bool {
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l != "" && !strings.HasPrefix(l, "#") {
+			return true
+		}
+	}
+	return false
+}
+
+// createFileExclusive writes data to a temp file in path's directory and
+// links it in as path only if path does not exist yet (fs.ErrExist then): a
+// whole file or none, and never over one written meanwhile.
+func createFileExclusive(path string, data []byte, perm os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".cfm-body.conf.*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, perm); err != nil {
+		return err
+	}
+	return os.Link(tmpName, path)
 }
 
 // writeFileAtomic replaces path with data (mode perm, owner root as the

@@ -32,7 +32,16 @@ out again on a failure), and never reloads: the package reloads the running
 edge after the deploy. A new or rebuilt node so gets body facts, and with
 them rules 418 / 419, at its first CFM package deploy after the edge runs.
 Any file there is a decision and is left as it is: CFM's drop-in, an older
-CFM text, the operator's own, or the OFF marker.
+CFM text, the operator's own, or the OFF marker (a marker with a directive
+added by hand counts as the operator's own). It only ever creates the file
+(a link, which fails on an existing one), so an operator's `off` written
+meanwhile wins. One exception: on a cfm-edge without `ngx_cfm` (a downgrade
+to a build older than 2026-12-15), `default` removes CFM's own drop-in, with
+a WARNING, because its config test would fail and with it the next reload or
+restart; the file is then "not decided" again, and on comes back once
+cfm-edge has the module. A new node gets body facts at the first CFM package
+deploy after its edge runs (`install-edge.sh` runs no deploy); `cfm edge body
+on` has them now.
 
 - `on` writes `/etc/cfm-edge/cfm-body.conf`, which `cfm-edge.conf` includes
   as a glob (`cfm-body.con[f]`: no file, nothing included). It runs
