@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.20
+
 ### Security
 - **WAF rule 104 (`rule_secret_file_path`, a secret file asked for by name)
   is now `block`: an edge 403, with its nft ban held (`RULE_104 = 0`).** Its
@@ -70,8 +74,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   its comments on all 8 nodes), with a config test and the old text put
   back on a failure. Body facts stay on; nothing changes for an operator's
   own file or an OFF marker.
-
-## 2026.12.20
 
 ### Changed
 - **The header-order reading now comes from cfm-edge's `$cfm_hdr_names`
