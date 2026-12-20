@@ -1061,6 +1061,62 @@ from datacenter addresses (`Go-http-client` `POST /` with text bodies, Psiphon
 **Lesson:** a byte that is framing in a common protocol cannot be a payload
 signal in a body; carve out the byte, not one app's path.
 
+### FP case 14 — `WAF_UPLOAD_CONTENT` (402 / 415) on a plugin zip under `/wp/`, and a Jetpack zip
+
+**Shape:** a plugin `.zip` uploaded from `plugin-install.php` to
+`/wp/wp-admin/update.php?action=upload-plugin` (titan, a staging site, a
+Greek ISP, four blocks on 2026-12-05/06, 415 `UPLOAD_PHP_TAG_DEEP:zip`).
+WordPress there lives in its own directory (`siteurl` = `/wp`, home = `/`),
+so the admin is `/wp/wp-admin/`. The installer is exempt from the body-PHP
+rules (`is_known_legit_php_upload_endpoint`) only at the exact root path
+`/wp-admin/update.php`.
+
+**Remedy: a rule-scoped exclude** (applied 2026-12-19):
+`cfm webtop waf exclude add /wp/wp-admin/update.php --type path --rule 415 --scope <host>`.
+In six weeks of 402 / 415 hits on 8 nodes (2026-11-06..12-19) this was the
+only plugin upload under a prefix that was blocked, and the access logs
+(3-7 days) showed every plugin / theme upload at the root path, none under
+a renamed admin path. 402 / 415 see `<?php` only in a zip entry STORED
+without compression; most plugin zips are deflated and pass anyway.
+
+**Rejected: exempting `*/wp-admin/update.php` (any prefix) in code.** Built
+and dropped after two independent reviews (2026-12-19):
+- a prefix can be a second app: a subdirectory with its own front
+  controller (`/shop/.htaccess` -> `/shop/index.php`) answers
+  `/shop/wp-admin/update.php` itself, with the upload rules off; at the root
+  the real WordPress file always answers. That no other CMS has a
+  `wp-admin` does not matter: the attacker picks the URL;
+- narrowed to "every file part a `.zip`, read over the whole body", it still
+  let through `s.php.zip` (Apache's `AddHandler` runs it), an app that names
+  the stored file from another field, and, without cfm-edge's facts, any
+  bytes named `.zip`.
+
+**The general fix, not built yet** (`docs/ROADMAP.md` §1): exempt a
+prefixed installer only when `<docroot>/<prefix>/wp-admin/update.php` exists
+on disk. Apache then runs WordPress's own file, never another app's front
+controller. The daemon knows the cPanel docroots; the edge asks only for a
+POST with `action=upload-plugin|upload-theme`. It does not cover an admin
+path renamed by a rewrite (Hide My WP style): the file is not at the URL's
+path there.
+
+**Not changed: a zip with PHP in it outside the installer.** The same six
+weeks held two other zip uploads with PHP inside:
+- an attack, earth 2026-12-16: a 215-byte zip as an icon-font upload through
+  `admin-ajax.php`, from a hosting network (402 block);
+- Jetpack, titan 2026-12-17: WordPress.com's media upload
+  (`admin-ajax.php` with Jetpack's signed query, from Automattic's network)
+  of a 67 KB zip into the media library (402 block, 403 only).
+
+A zip carrying PHP is blocked on every path but the installer, whoever
+sends it: the same upload through `async-upload.php` is blocked too, so
+exempting Jetpack would give WordPress.com more than the site's own admin.
+The edge cannot verify Jetpack's signature (it needs the site's token); a
+carve-out keyed on Jetpack's networks (as for XML-RPC,
+`is_known_legit_xmlrpc`) is possible, but was not taken for one upload in
+six weeks. A site that needs it gets a rule-scoped exclude of 402.
+cfm-edge's facts do not read archives (ClamAV does), so 402 / 415 are the
+only edge rules that see a stored entry's `<?php`.
+
 ### Structural anti-patterns to check during rule review
 
 Every one of these surfaced as a real FP above. Read new detector PRs with
