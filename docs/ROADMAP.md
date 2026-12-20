@@ -518,14 +518,16 @@ is the decision log it cites, not a chat):
      **On all 8 nodes since 2026-12-16 17:42** (one by one, each checked: no
      crash, p50 13–34 µs a body; the log is 2–6 % of the access log's size).
 
-     Then default on (operator, 2026-12-16): the package deploy writes the
-     drop-in when cfm-edge has ngx_cfm, the edge runs and the node has not
-     opted out (a marker file, as cfm-edge's `no-hot-upgrade`), with `cfm
-     edge body on`'s own `-t` and putting back. cfm-edge's side: its upgrade
-     refuses an rpm without ngx_cfm while the drop-in is there. Why it waits:
-     a drop-in written by default stays when someone downgrades cfm-edge to a
-     build without ngx_cfm (older than 2026-12-15, still in the repo), and
-     then `-t` fails, so the next reload or restart fails;
+     **Default on since 2026-12-20** (operator, 2026-12-16): the package
+     deploy runs `cfm edge body default`, which writes the drop-in only where
+     there is no file at all, cfm-edge has ngx_cfm and runs, with its own
+     `-t` and taking it out again. The opt-out is the drop-in itself: `cfm
+     edge body off` writes an OFF marker there (no directive), which the
+     default keeps. Still open (cfm-edge's side): its packages do not refuse
+     a downgrade to a build without ngx_cfm (older than 2026-12-15, still in
+     the repo) while the drop-in is there; `-t` would then fail and the next
+     reload or restart with it. The 8 nodes carried that risk since they
+     were turned on by hand; `cfm edge body off` before such a downgrade;
   2. ~~its facts compared hit for hit with Lua's `kind=parts`, and a longer
      RSS look~~ done 2026-12-16: 140 pairs alike (0 real mismatches), and on
      a 13 h no-reload curve every node's worker RSS rose ~3 h and then held,

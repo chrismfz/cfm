@@ -989,6 +989,16 @@ if [ -n "$CFMEDGE_BIN" ] && ! cfmedge_adopted /etc/cfm-edge/nginx.conf; then
     CFMEDGE_NOT_ADOPTED=1
     echo "CFM proxy config: cfm-edge installed but not adopted (its nginx.conf is not CFM's; install-edge.sh adopts it); leaving it unchanged"
 elif [ -n "$CFMEDGE_BIN" ]; then
+    # Body facts on by default (rules 418 / 419 read them): only where no
+    # decision is on disk (no /etc/cfm-edge/cfm-body.conf; `cfm edge body off`
+    # leaves an OFF marker there, which this keeps), cfm-edge has ngx_cfm and
+    # runs. It tests the config itself and never reloads: the package reloads
+    # the running edge after this deploy (docs/edge-body-facts.md).
+    body_cli=${CFM_BODY_DEFAULT_CLI:-$(find_first_executable cfm /usr/bin/cfm /usr/sbin/cfm || true)}
+    if [ -n "$body_cli" ]; then
+        "$body_cli" edge body default ||
+            echo "WARNING: CFM proxy config: cfm edge body default failed (see above); body facts stay as they were"
+    fi
     process_engine \
         cfm-edge \
         "$CFMEDGE_BIN" \

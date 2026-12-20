@@ -195,7 +195,7 @@ func TestBodyOff(t *testing.T) {
 	}{
 		{"CFM's", bodyFake{V: vWith, active: "active", reloadOK: true}, bodyDropInText, true, "Body facts: off"},
 		{"operator's", bodyFake{V: vWith, active: "active", reloadOK: true}, "cfm_body on;\n", true, "Body facts: off"},
-		{"no module", bodyFake{V: vWithout, active: "active", reloadOK: true}, bodyDropInText, true, "not reported (this cfm-edge has no ngx_cfm)"},
+		{"no module", bodyFake{V: vWithout, active: "active", reloadOK: true}, bodyDropInText, true, "Body facts: off (cfm edge body off"},
 		{"stopped", bodyFake{V: vWith, active: "inactive"}, bodyDropInText, false, "nothing reloaded"},
 	} {
 		f := c.f
@@ -207,8 +207,8 @@ func TestBodyOff(t *testing.T) {
 		if rc := run([]string{"body", "off"}, d); rc != 0 {
 			t.Errorf("%s: rc=%d err=%q", c.name, rc, errOut)
 		}
-		if _, ok := readDrop(t); ok {
-			t.Errorf("%s: drop-in still there", c.name)
+		if got, ok := readDrop(t); !ok || got != bodyOffText {
+			t.Errorf("%s: want the OFF marker, got %q (present %v)", c.name, got, ok)
 		}
 		if has(f.calls, "systemctl reload cfm-edge.service") != c.reload {
 			t.Errorf("%s: calls %v", c.name, f.calls)
@@ -217,15 +217,107 @@ func TestBodyOff(t *testing.T) {
 			t.Errorf("%s: out %q", c.name, out)
 		}
 	}
-	// already off: no test, no reload
+	// already off (the marker): no write, no test, no reload
 	f := &bodyFake{V: vWith, active: "active", reloadOK: true}
 	setupBody(t, f)
+	if err := os.WriteFile(bodyDropIn, []byte(bodyOffText), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	d, out, _ := bodyDeps()
 	if rc := run([]string{"body", "off"}, d); rc != 0 || !strings.Contains(out.String(), "already off") {
 		t.Errorf("already off: rc=%d out=%q", rc, out)
 	}
 	if has(f.calls, "cfm-edge -t") || has(f.calls, "systemctl reload cfm-edge.service") {
 		t.Errorf("already off: calls %v", f.calls)
+	}
+	// no file (never decided): the OFF marker is recorded, nothing reloaded
+	f = &bodyFake{V: vWith, active: "active", reloadOK: true}
+	setupBody(t, f)
+	d, out, _ = bodyDeps()
+	if rc := run([]string{"body", "off"}, d); rc != 0 || !strings.Contains(out.String(), "recorded in") {
+		t.Errorf("no file: rc=%d out=%q", rc, out)
+	}
+	if got, ok := readDrop(t); !ok || got != bodyOffText {
+		t.Errorf("no file: want the OFF marker, got %q", got)
+	}
+	if has(f.calls, "cfm-edge -t") || has(f.calls, "systemctl reload cfm-edge.service") {
+		t.Errorf("no file: calls %v", f.calls)
+	}
+}
+
+// `on` over the OFF marker turns it on; a failed test puts the marker back.
+func TestBodyOnOverTheOffMarker(t *testing.T) {
+	f := &bodyFake{V: vWith, active: "active", reloadOK: true}
+	setupBody(t, f)
+	if err := os.WriteFile(bodyDropIn, []byte(bodyOffText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, _, errOut := bodyDeps()
+	if rc := run([]string{"body", "on"}, d); rc != 0 {
+		t.Fatalf("rc=%d err=%q", rc, errOut)
+	}
+	if got, _ := readDrop(t); got != bodyDropInText {
+		t.Errorf("want CFM's drop-in, got %q", got)
+	}
+	f = &bodyFake{V: vWith, active: "active", reloadOK: true, tErr: true}
+	setupBody(t, f)
+	if err := os.WriteFile(bodyDropIn, []byte(bodyOffText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, _, _ = bodyDeps()
+	if rc := run([]string{"body", "on"}, d); rc != 1 {
+		t.Errorf("failed test: rc=%d", rc)
+	}
+	if got, _ := readDrop(t); got != bodyOffText {
+		t.Errorf("failed test: want the OFF marker back, got %q", got)
+	}
+}
+
+// `default` (the package deploy) turns it on only where nothing was decided,
+// cfm-edge has ngx_cfm and runs; it tests, never reloads, and takes the
+// drop-in out again when the test fails.
+func TestBodyDefault(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		f        bodyFake
+		file     string // "" none
+		wantFile string // "" none
+		wantRC   int
+		wantOut  string
+		tested   bool
+	}{
+		{"not decided, running", bodyFake{V: vWith, active: "active"}, "", bodyDropInText, 0, "turned on by default", true},
+		{"operator off", bodyFake{V: vWith, active: "active"}, bodyOffText, bodyOffText, 0, "keeps it off", false},
+		{"already on", bodyFake{V: vWith, active: "active"}, bodyDropInText, bodyDropInText, 0, "decided", false},
+		{"older CFM text", bodyFake{V: vWith, active: "active"}, bodyMarker + " (old)\ncfm_body on;\n", bodyMarker + " (old)\ncfm_body on;\n", 0, "decided", false},
+		{"operator's own", bodyFake{V: vWith, active: "active"}, "cfm_body on;\n", "cfm_body on;\n", 0, "decided", false},
+		{"no module", bodyFake{V: vWithout, active: "active"}, "", "", 0, "no ngx_cfm", false},
+		{"module unknown", bodyFake{V: "", active: "active"}, "", "", 0, "cannot tell", false},
+		{"edge stopped", bodyFake{V: vWith, active: "inactive"}, "", "", 0, "not running", false},
+		{"test fails", bodyFake{V: vWith, active: "active", tErr: true}, "", "", 1, "", true},
+	} {
+		f := c.f
+		setupBody(t, &f)
+		if c.file != "" {
+			if err := os.WriteFile(bodyDropIn, []byte(c.file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d, out, errOut := bodyDeps()
+		rc := run([]string{"body", "default"}, d)
+		if rc != c.wantRC || !strings.Contains(out.String()+errOut.String(), c.wantOut) {
+			t.Errorf("%s: rc=%d out=%q err=%q", c.name, rc, out, errOut)
+		}
+		got, ok := readDrop(t)
+		if (c.wantFile == "") == ok || got != c.wantFile {
+			t.Errorf("%s: file %q (present %v), want %q", c.name, got, ok, c.wantFile)
+		}
+		if has(f.calls, "systemctl reload cfm-edge.service") {
+			t.Errorf("%s: default reloaded", c.name)
+		}
+		if has(f.calls, "cfm-edge -t") != c.tested {
+			t.Errorf("%s: calls %v", c.name, f.calls)
+		}
 	}
 }
 
@@ -241,8 +333,8 @@ func TestBodyOffFailedTest(t *testing.T) {
 	if rc := run([]string{"body", "off"}, d); rc != 1 || !strings.Contains(errOut.String(), "NOT reloaded") {
 		t.Errorf("rc=%d err=%q", rc, errOut)
 	}
-	if _, ok := readDrop(t); ok {
-		t.Error("drop-in put back")
+	if got, _ := readDrop(t); got != bodyOffText {
+		t.Errorf("want the OFF marker (CFM's drop-in not put back), got %q", got)
 	}
 	if has(f.calls, "systemctl reload cfm-edge.service") {
 		t.Error("reloaded after a failed test")
@@ -260,7 +352,9 @@ func TestBodyStatus(t *testing.T) {
 		want   string
 		wantRC int
 	}{
-		{"off", bodyFake{V: vWith, active: "active"}, "", false, "Body facts: off", 0},
+		{"off, not decided", bodyFake{V: vWith, active: "active"}, "", false, "Body facts: off (not decided", 0},
+		{"off, the marker", bodyFake{V: vWith, active: "active"}, bodyOffText, false, "Body facts: off (cfm edge body off", 0},
+		{"off marker, no module", bodyFake{V: vWithout, active: "active"}, bodyOffText, false, "Body facts: off (cfm edge body off", 0},
 		{"on", bodyFake{V: vWith, active: "active"}, bodyDropInText, false, "Body facts: on (shadow", 0},
 		{"operator's", bodyFake{V: vWith, active: "active"}, "cfm_body on;\n", false, "the operator's own drop-in", 0},
 		{"older CFM text", bodyFake{V: vWith, active: "active"}, bodyMarker + " (old)\ncfm_body on;\n", false, "an older text", 0},

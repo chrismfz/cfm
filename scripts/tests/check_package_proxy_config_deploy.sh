@@ -24,6 +24,15 @@ edge2_dst_dir="$tmp/edge2-dst"
 cfmedge_dst_dir="$tmp/cfmedge-dst"
 bin_dir="$tmp/bin"
 mkdir -p "$configs" "$edge2_conf" "$cfmedge_conf" "$edge2_dst_dir" "$cfmedge_dst_dir" "$bin_dir"
+# The deploy runs `cfm edge body default` for an adopted cfm-edge: never the
+# real cfm here (it would write the live /etc/cfm-edge), a recording stub.
+cat >"$bin_dir/cfm-body-default-stub" <<'STUB'
+#!/bin/sh
+echo "$*" >>"${CFM_BODY_STUB_LOG:-/dev/null}"
+STUB
+chmod +x "$bin_dir/cfm-body-default-stub"
+CFM_BODY_DEFAULT_CLI="$bin_dir/cfm-body-default-stub"
+export CFM_BODY_DEFAULT_CLI
 
 cat >"$configs/edge2.conf" <<'CONF'
 events {}
@@ -1179,6 +1188,14 @@ el_guard=$(printf '%s\n' "$el_main" | rg -n 'sh "\$guard_script" deploy' | cut -
 el_proc=$(printf '%s\n' "$el_main" | rg -n '^    process_engine' | cut -d: -f1 | head -1 || true)
 [ -n "$el_guard" ] && [ -n "$el_proc" ] && [ "$el_bin" -lt "$el_guard" ] && [ "$el_guard" -lt "$el_proc" ] \
   || { echo "FAIL: the deploy must run cfm-edge-certs-guard.sh deploy before process_engine tests cfm-edge" >&2; exit 1; }
+# Body facts' default runs for an ADOPTED cfm-edge only (the elif branch),
+# before process_engine, and never fails the deploy.
+el_body=$(printf '%s\n' "$el_main" | rg -n '"\$body_cli" edge body default' | cut -d: -f1 || true)
+el_adopt=$(printf '%s\n' "$el_main" | rg -n '^elif \[ -n "\$CFMEDGE_BIN" \]; then$' | cut -d: -f1 || true)
+[ -n "$el_body" ] && [ -n "$el_adopt" ] && [ "$el_adopt" -lt "$el_body" ] && [ "$el_body" -lt "$el_proc" ] \
+  || { echo "FAIL: the deploy must run cfm edge body default in the adopted cfm-edge branch, before process_engine" >&2; exit 1; }
+printf '%s\n' "$el_main" | rg -q -A1 '"\$body_cli" edge body default \|\|$' \
+  || { echo "FAIL: a failed cfm edge body default must not fail the deploy (|| WARNING)" >&2; exit 1; }
 awk '/^cleanup_on_exit\(\)/,/^}/' "$tmp/functions.sh" | rg -q '^ *drop_test_created_cfmedge_logs$' \
   || { echo "FAIL: cleanup_on_exit does not drop the test-created cfm-edge logs" >&2; exit 1; }
 
