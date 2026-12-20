@@ -61,6 +61,33 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   Lua is unchanged.
 
 ### Changed
+- **A mail hijack: one login each from 4 countries in a day is critical.**
+  Each mailbox's login sources are now kept for a week; its home is the
+  countries of the addresses that log in more than once. Logins from 4
+  countries outside it within 24 h, each from an address seen once (a proxy
+  pool), page a critical `mail_hijack` "likely a stolen password", also when
+  the one-hour window never held 3 countries. Measured on 8 nodes over a
+  week before it was built: no ordinary mailbox reached 4, the known
+  hijacks read 3–18. The sources are saved in
+  `/var/lib/cfm/mail_abuse_published_sources.json` (survives a restart; a
+  node without it waits 24 h before judging). `docs/mail-abuse.md` "One
+  login each, from many countries".
+- **A mail hijack that only reads is paged critical when it is no trip.**
+  A mailbox back as a hijack within 30 days from two countries its earlier
+  hijack findings were not seen from, or logged in from five countries
+  within a day (the countries the open finding listed in the last 24 h,
+  also across a recovery within the day), is critical, "likely a stolen password", instead of the
+  "reading only — ask the owner" warning. On earth (19 Dec) a stolen
+  password read by a proxy pool from eight countries in one evening was
+  paged twice as a traveller and RESOLVED in between; the first page is now
+  critical. A trip (home PC + the phone abroad, a stop on the way) stays a
+  warning, and a warning's recovery now says what makes it critical.
+  Resolved hijacks are remembered 30 days (was 7; the quiet rule still uses
+  7). `docs/mail-abuse.md` "A thief that only reads is no trip either".
+
+## 2026.12.19
+
+### Changed
 - **Native certificates (3b): a pair past the 64 KB lookup buffer is
   remembered** per name until the cache moves, like a name over the cache
   cap or a pair that does not parse: one lookup without PEMs per handshake

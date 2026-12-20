@@ -30,6 +30,19 @@ const (
 	// country and no more severe, is not published again (the owner on the
 	// same trip, or behind the same VPN, every day).
 	hijackQuiet = 7 * 24 * time.Hour
+	// hijackRepeat: how long a resolved hijack's countries are remembered. A
+	// mailbox back as a hijack within it from hijackRepeatNew countries it was
+	// not seen from before is not its owner on a trip: earth, 19 Dec 2026,
+	// apostolos@ read from DE/GR/JP on the 10th, then AR/GR/RU, then FR/IN/KE
+	// in one evening — three "reading only" warnings, a stolen password.
+	hijackRepeat    = 30 * 24 * time.Hour
+	hijackRepeatNew = 2
+	// hijackEpisode / hijackEpisodeCountries: a mailbox's hijacks within a
+	// day are one episode; this many countries in one is no trip either (a
+	// proxy pool logs in once per address, about once an hour, so the
+	// one-hour window closes the finding and opens it again).
+	hijackEpisode          = 24 * time.Hour
+	hijackEpisodeCountries = 5
 )
 
 var (
@@ -59,6 +72,12 @@ type hijackCand struct {
 	// hour the majority is whoever has more addresses, and a thief behind a
 	// proxy pool has more than the owner.
 	sentFrom, sentUnread []string
+	// away: one-shot logins from awayMinCountries countries outside the
+	// mailbox's home within awayWindow (abuse_sources.go); nil when not
+	away *awayFrom
+	// dayOnly: listed by the day rule alone (no logins from many places
+	// within the hour)
+	dayOnly bool
 }
 
 // hijackCandidates lists the mailboxes logged in from hijackMinCountries
@@ -116,6 +135,21 @@ func (t *tracker) hijackCandidates(now time.Time) []hijackCand {
 		}
 		out = append(out, h)
 	}
+	// the day rule: a mailbox the hour's window did not list is a candidate
+	// of its own (a proxy pool logs in about once an hour)
+	aw := t.src.away(now)
+	idx := map[string]int{}
+	for i := range out {
+		idx[out[i].user] = i
+	}
+	for _, u := range sortedAway(aw) {
+		a := aw[u]
+		if i, ok := idx[u]; ok {
+			out[i].away = &a
+			continue
+		}
+		out = append(out, hijackCand{user: u, sources: a.sources, countries: a.countries, vias: a.vias, away: &a, dayOnly: true})
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].user < out[j].user })
 	return out
 }
@@ -150,10 +184,25 @@ func (h hijackCand) finding(found map[string]bool, rules map[string]string) abus
 	}
 	head := fmt.Sprintf("%s: logged in (%s) from %d IPs in %d countries (%s) within an hour",
 		h.user, strings.Join(h.vias, "/"), h.sources, len(h.countries), strings.Join(h.countries, ", "))
-	f := abuseFinding{Type: TypeHijack, Key: "mail:hijack:" + h.user, Countries: h.countries}
-	if len(did) > 0 {
+	countries := h.countries
+	if a := h.away; a != nil {
+		day := fmt.Sprintf("once each from %d addresses in %d countries within a day (%s), none of them its usual places",
+			a.sources, len(a.countries), strings.Join(a.countries, ", "))
+		if h.dayOnly {
+			head = fmt.Sprintf("%s: logged in (%s) %s", h.user, strings.Join(a.vias, "/"), day)
+		} else {
+			did = append([]string{"logged in " + day}, did...)
+		}
+		countries = unionSorted(h.countries, a.countries)
+	}
+	f := abuseFinding{Type: TypeHijack, Key: "mail:hijack:" + h.user, Countries: countries, head: head}
+	if len(did) > 0 || h.away != nil {
+		// the day rule is critical by itself: no trip or VPN looks like it
 		f.Severity = "critical"
-		f.Message = clip(head + " and " + strings.Join(did, ", ") + " — likely a stolen password")
+		if len(did) > 0 {
+			head += " and " + strings.Join(did, ", ")
+		}
+		f.Message = clip(head + " — likely a stolen password")
 		return f
 	}
 	what := "reading only"
@@ -264,4 +313,91 @@ func scanLines(path string, fn func(string) bool) {
 			return
 		}
 	}
+}
+
+// hijackEscalation says why a WARNING hijack (logins only) is no trip, given
+// the countries of its episode (ep: open so far, or this check's): back
+// within hijackRepeat from hijackRepeatNew countries the last findings were
+// not from, or hijackEpisodeCountries countries within hijackEpisode. ""
+// when neither. The caller holds p.mu.
+func (p *publisher) hijackEscalation(key string, ep []string, now time.Time) string {
+	h, ok := p.past[key]
+	if ok && (now.Sub(h.At) >= hijackRepeat || now.Before(h.At)) {
+		ok = false
+	}
+	if ok {
+		was := map[string]bool{}
+		for _, cc := range h.Countries {
+			was[cc] = true
+		}
+		var fresh []string
+		for _, cc := range ep {
+			if !was[cc] {
+				fresh = append(fresh, cc)
+			}
+		}
+		if len(fresh) >= hijackRepeatNew {
+			return fmt.Sprintf("back %s after the last finding (%s) from new countries %s",
+				agoText(now.Sub(h.At)), strings.Join(h.Countries, ", "), strings.Join(fresh, ", "))
+		}
+	}
+	all := ep
+	if ok && now.Sub(h.At) < hijackEpisode {
+		all = unionSorted(h.Last, ep) // the finding of the day, not the month
+	}
+	if len(all) >= hijackEpisodeCountries {
+		return fmt.Sprintf("%d countries within a day (%s)", len(all), strings.Join(all, ", "))
+	}
+	return ""
+}
+
+// hijackPast is what a resolved hijack leaves remembered: its countries with
+// those of the findings before it within hijackRepeat, and the most severe
+// of them (after a critical one nothing is quiet).
+func (p *publisher) hijackPast(key string, o openFinding, now time.Time) pastFinding {
+	h := pastFinding{Countries: o.Countries, Severity: o.Severity, At: now, Last: o.Countries}
+	if old, ok := p.past[key]; ok && now.Sub(old.At) < hijackRepeat && !now.Before(old.At) {
+		h.Countries = unionSorted(old.Countries, o.Countries)
+		if sevRank(old.Severity) > sevRank(h.Severity) {
+			h.Severity = old.Severity
+		}
+	}
+	return h
+}
+
+// agoText: "40 min", "5 h", "9 days".
+func agoText(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	}
+	return fmt.Sprintf("%d days", int(d.Hours()/24))
+}
+
+// touchCountries marks ccs seen now in m (a new map: m may be shared with a
+// stored openFinding) and drops what is older than hijackEpisode.
+func touchCountries(m map[string]time.Time, ccs []string, now time.Time) map[string]time.Time {
+	out := make(map[string]time.Time, len(m)+len(ccs))
+	for cc, at := range m {
+		if now.Sub(at) < hijackEpisode && !at.After(now) {
+			out[cc] = at
+		}
+	}
+	for _, cc := range ccs {
+		out[cc] = now
+	}
+	return out
+}
+
+// recentCountries lists, sorted, the countries seen within hijackEpisode.
+func recentCountries(m map[string]time.Time, now time.Time) []string {
+	set := map[string]bool{}
+	for cc, at := range m {
+		if now.Sub(at) < hijackEpisode && !at.After(now) {
+			set[cc] = true
+		}
+	}
+	return sortedKeys(set)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -55,6 +56,10 @@ func newCollector(st *Store, abuseStatePath string) *Collector {
 	rep := newRepTracker()
 	ab := newTracker()
 	ab.rep = rep
+	if abuseStatePath != "" {
+		// next to the published findings: survives a restart (every upgrade)
+		ab.src = newSourceBook(strings.TrimSuffix(abuseStatePath, ".json")+"_sources.json", time.Now())
+	}
 	return &Collector{
 		rep:    rep,
 		ctx:    ctx,

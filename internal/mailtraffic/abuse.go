@@ -270,6 +270,7 @@ type tracker struct {
 	outcomes   map[string][]outcome           // sender key → recent remote delivery outcomes
 	rules      map[string]rulesSeen           // mailbox → its forwarder / filter answer (abuse_hijack.go)
 	alerted    map[string]bool                // spike keys alerted on within anomalyPeakDays (doneBefore)
+	src        *sourceBook                    // every mailbox's sources over a week (abuse_sources.go)
 
 	last      []AbuseView // the latest check's findings, for whats_wrong / mail_traffic
 	lastCheck time.Time
@@ -314,6 +315,7 @@ func newTracker() *tracker {
 		owners:   map[string]owner{},
 		outcomes: map[string][]outcome{},
 		started:  time.Now(),
+		src:      newSourceBook("", time.Now()),
 	}
 }
 
@@ -335,6 +337,27 @@ var (
 	// an exim mainlog line's message id and flag: `<date> <time> [pid] <id> <flag> `
 	reEximID = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: [-+]\d{4})? (?:\[\d+\] )?([0-9A-Za-z]{6}-[0-9A-Za-z]{6,11}-[0-9A-Za-z]{2,4}) (<=|=>|->|\*\*|==) `)
 )
+
+// syslogTime is a syslog line's own time: `Dec 19 18:16:43 host …` (the
+// year is now's, or the one before for a December line read in January) or
+// RFC 3339 (`2026-12-19T18:16:43.123+02:00 host …`); now when neither.
+func syslogTime(line string, now time.Time) time.Time {
+	if len(line) >= 15 && line[3] == ' ' && line[6] == ' ' {
+		if t, err := time.ParseInLocation("Jan _2 15:04:05", line[:15], time.Local); err == nil {
+			t = t.AddDate(now.Year()-t.Year(), 0, 0)
+			if t.After(now.Add(24 * time.Hour)) {
+				t = t.AddDate(-1, 0, 0)
+			}
+			return t
+		}
+	}
+	if i := strings.IndexByte(line, ' '); i >= 19 {
+		if t, err := time.Parse(time.RFC3339Nano, line[:i]); err == nil {
+			return t
+		}
+	}
+	return now
+}
 
 func logTime(line string, now time.Time) time.Time {
 	if m := reLogTime.FindStringSubmatch(line); m != nil {
@@ -448,7 +471,7 @@ func (t *tracker) observeExim(line string, now time.Time) {
 			t.addOwner(id[1], "auth:"+user, s.at)
 		}
 		if ip := reHostIP.FindStringSubmatch(line); ip != nil {
-			t.addAuth(user, ip[1], "smtp", s.at)
+			t.addAuth(user, ip[1], "smtp", s.at, s.at)
 		}
 	}
 }
@@ -459,12 +482,12 @@ func (t *tracker) observeMaillog(line string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if m := reDovecotLogin.FindStringSubmatch(line); m != nil {
-		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now)
+		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now, syslogTime(line, now))
 		return
 	}
 	if m := rePostfixAuth.FindStringSubmatch(line); m != nil {
 		user := strings.ToLower(m[3])
-		t.addAuth(user, m[2], "smtp", now)
+		t.addAuth(user, m[2], "smtp", now, syslogTime(line, now))
 		if m[1] != "" {
 			t.addOwner(m[1], "auth:"+user, now)
 		}
@@ -519,7 +542,13 @@ func (t *tracker) addSample(key string, s sample) {
 	t.samples[key] = ss
 }
 
-func (t *tracker) addAuth(user, ip, via string, at time.Time) {
+// addAuth records a successful login: at is when it was read (the hour's
+// window), logged when the line says it happened (the source book: a backlog
+// read after a downtime keeps its own times).
+func (t *tracker) addAuth(user, ip, via string, at, logged time.Time) {
+	if src, cc := authSource(ip); src != "" {
+		t.src.add(user, src, cc, via, logged)
+	}
 	ips := t.authIPs[user]
 	if ips == nil {
 		if len(t.authIPs) >= maxTrackedUsers {
@@ -585,6 +614,7 @@ func (t *tracker) prune(now time.Time) {
 			delete(t.authIPs, u)
 		}
 	}
+	t.src.prune(now)
 	t.pruneOutcomes(now)
 }
 
@@ -727,6 +757,9 @@ type abuseFinding struct {
 	Type, Severity, Key, Message string
 	Expected                     float64  // the spike's expected volume when it opened
 	Countries                    []string // a hijack's countries (re-publishing is judged on them)
+	// head: a hijack's first clause (who, how, from where), which the
+	// publisher reuses when it escalates a warning (hijackEscalation)
+	head string
 }
 
 // AbuseView is one current finding with its full context, for whats_wrong
@@ -890,6 +923,7 @@ func (t *tracker) evaluateWith(st *Store, now time.Time, open map[string]bool, r
 		views = append(views, AbuseView{Type: f.Type, Severity: f.Severity, Key: f.Key, Message: f.Message, Subject: h.user, IPs: h.sources, Countries: h.countries, Context: &c})
 	}
 	t.last, t.lastCheck = views, now
+	t.src.save()
 	return fs, recent, held, true
 }
 
@@ -1127,6 +1161,10 @@ type openFinding struct {
 	QuietSince time.Time `json:"quiet_since,omitempty"`
 	// Countries: a hijack's countries when it was published.
 	Countries []string `json:"countries,omitempty"`
+	// CountrySeen: when an open hijack last listed each country, within
+	// hijackEpisode (the episode rule counts these, not Countries: a finding
+	// open for days must not add its days up into "within a day")
+	CountrySeen map[string]time.Time `json:"country_seen,omitempty"`
 }
 
 // pastFinding is a resolved finding remembered after it closed: a hijack for
@@ -1136,6 +1174,10 @@ type pastFinding struct {
 	Countries []string  `json:"countries"`
 	Severity  string    `json:"severity"`
 	At        time.Time `json:"at"` // when it was resolved
+	// Last: a hijack's countries of the finding resolved at At alone
+	// (Countries holds those of the findings before it within hijackRepeat
+	// too); the episode rule reads it
+	Last []string `json:"last,omitempty"`
 }
 
 type publisher struct {
@@ -1206,7 +1248,7 @@ func (p *publisher) load() {
 
 func (p *publisher) save(now time.Time) {
 	for k, h := range p.past {
-		keep := hijackQuiet
+		keep := hijackRepeat
 		if !strings.HasPrefix(k, "mail:hijack:") {
 			keep = anomalyPeakDays * 24 * time.Hour
 		}
@@ -1309,7 +1351,22 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		}
 		if seen && f.Type == TypeHijack {
 			prev.Countries = unionSorted(prev.Countries, f.Countries) // every country of the episode
+			prev.CountrySeen = touchCountries(prev.CountrySeen, f.Countries, now)
 			p.open[f.Key] = prev
+		}
+		if f.Type == TypeHijack && f.Severity == "warning" {
+			ep := f.Countries
+			if seen {
+				ep = recentCountries(prev.CountrySeen, now) // the last day's, not the episode's
+			}
+			if why := p.hijackEscalation(f.Key, ep, now); why != "" {
+				head := f.head
+				if head == "" {
+					head = f.Message
+				}
+				f.Severity = "critical"
+				f.Message = clip(head + " · " + why + " — likely a stolen password")
+			}
 		}
 		if seen && sevRank(f.Severity) <= sevRank(prev.Severity) {
 			continue // still open, no worse: nothing new to say
@@ -1324,7 +1381,11 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		if seen {
 			exp = prev.Expected // keep the baseline from before the incident
 		}
-		p.open[f.Key] = openFinding{Type: f.Type, Severity: f.Severity, Message: f.Message, Expected: exp, Countries: unionSorted(prev.Countries, f.Countries)}
+		o := openFinding{Type: f.Type, Severity: f.Severity, Message: f.Message, Expected: exp, Countries: unionSorted(prev.Countries, f.Countries)}
+		if f.Type == TypeHijack {
+			o.CountrySeen = touchCountries(prev.CountrySeen, f.Countries, now)
+		}
+		p.open[f.Key] = o
 	}
 	for key, o := range p.open {
 		if current[key] || held[key] {
@@ -1350,7 +1411,7 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		var msg string
 		switch o.Type {
 		case TypeHijack:
-			msg = "no more logins from many places (was: " + o.Message + ")"
+			msg = "no logins from many places within the last hour; back from new countries within 30 days, it is critical (was: " + o.Message + ")"
 			if o.Severity == "critical" {
 				msg = "no more logins from many places — still change the password (was: " + o.Message + ")"
 			}
@@ -1372,7 +1433,10 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		}
 		msg = clip(msg)
 		if publish(TypeRecovered, "info", key, msg, now) {
-			if o.Type == TypeHijack || (spike && sevRank(o.Severity) >= sevRank("warning")) {
+			if o.Type == TypeHijack {
+				p.past[key] = p.hijackPast(key, o, now)
+				p.pastDirty = true
+			} else if spike && sevRank(o.Severity) >= sevRank("warning") {
 				p.past[key] = pastFinding{Countries: o.Countries, Severity: o.Severity, At: now}
 				p.pastDirty = true
 			}
