@@ -266,6 +266,19 @@ count nor arm them, even in a flood.
   to the bare `admin-ajax.php` (their JS reads `ajaxurl`), so they are seen.
   An unlisted `aa` (a newer edge's) reads as none. The edge never writes an
   unlisted action, not even as `other`.
+- **Success is not known there.** The plugins answer a rejected submit
+  (captcha, nonce, validation: `wp_send_json_error`) with a 200 JSON, as they
+  do an accepted one, and User Registration answers a registration with a 200
+  and no login cookie unless the site logs the user in. On an
+  `admin-ajax.php?action=<listed>` endpoint, keyed from the body or from the
+  query, the ledger therefore counts a success only from a login cookie
+  (`ac=1`), never from the status. Its line carries `ok_unknown` in `why=`.
+  `ok24h=0` there means "not known", never "none went through". The absolute,
+  young and mark rules need successes, so in practice only the relative rule
+  (a lift over the endpoint's own POST baseline, which counts POSTs, not
+  successes) can read such an endpoint as `would_arm`. This is found
+  2026-12-20 in the PR's own review: counted as before, a rejected flood read
+  as delivered submits.
 - **Never armed (decision (c), until measured).** The automatic form arm
   writes a traffic rule on the path + query, and a rule cannot match a body
   field, so a rule on `admin-ajax.php?action=wpforms_submit` would not be what

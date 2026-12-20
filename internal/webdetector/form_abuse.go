@@ -1021,9 +1021,14 @@ func (l *formLedger) observePost(rec LogRec, host string, at time.Time) {
 
 	origin := formFromOrigin(rec)
 	chal := strings.HasPrefix(rec.UpstreamName, "cfm_challenge")
-	success := origin && ((hasFF && ff.LoggedIn) ||
-		(rec.Status >= 301 && rec.Status <= 303) ||
-		(rec.Status == 200 && (kind == "contact" || kind == "newsletter" || kind == "learned")))
+	// An AJAX form submit's answer is a 200 JSON whether the plugin took the
+	// submit or rejected it (formAjaxFormKey): only a login cookie on it (an
+	// account created and logged in) is a known success there; its status
+	// never is.
+	ajaxForm := formAjaxFormKey(key)
+	success := origin && ((hasFF && ff.LoggedIn) || (!ajaxForm &&
+		((rec.Status >= 301 && rec.Status <= 303) ||
+			(rec.Status == 200 && (kind == "contact" || kind == "newsletter" || kind == "learned")))))
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1563,6 +1568,12 @@ func (l *formLedger) rulesLocked(ep *formEP, r *FormAbuseReading, lifted, liftMe
 	case mark:
 		r.Rule = "mark"
 		why = append(why, "ok_mark")
+	}
+	if formAjaxFormKey(ep.key) {
+		// ok24h counts only logged-in answers there (a registration that
+		// logs the user in); a 0 is "not known", never "none went through",
+		// so the absolute, young and mark rules mostly cannot read it
+		why = append(why, "ok_unknown")
 	}
 	guard := false
 	if ep.learned {

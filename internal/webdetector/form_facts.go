@@ -68,6 +68,28 @@ func formAjaxActions() map[string]bool {
 	return formAjaxActionSet
 }
 
+// formAjaxFormKey reports an endpoint key on admin-ajax.php whose routing
+// `action` is a listed AJAX form submit (formAjaxActions), keyed from the
+// body's aa= or from the query. Its answer says nothing about the submit:
+// the plugins answer a rejected one (captcha, nonce, validation) with a 200
+// JSON (wp_send_json_error) as they do an accepted one, and a registration
+// with a 200 and no login cookie unless the site logs the user in. So the
+// ledger counts a success there only from a login cookie, never from the
+// status (form_abuse.go, why ok_unknown), and the automatic form arm never
+// arms it (formArmBodyRouted).
+func formAjaxFormKey(key string) bool {
+	p, q, ok := strings.Cut(strings.ToLower(key), "?")
+	if !ok || !formAdminAjaxPath(p) {
+		return false
+	}
+	for _, kv := range strings.Split(q, "&") {
+		if k, v, _ := strings.Cut(kv, "="); k == "action" && formAjaxActions()[v] {
+			return true
+		}
+	}
+	return false
+}
+
 // formAdminAjaxPath reports a decoded, lowercased endpoint path that is
 // WordPress's admin-ajax.php (a subdirectory install included).
 func formAdminAjaxPath(path string) bool {

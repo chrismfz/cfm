@@ -31,7 +31,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   from the plugin's source; a client's own string is never written), and the
   daemon keys the POST as `admin-ajax.php?action=<action>`, a contact (or,
   for User Registration, register) endpoint with the usual thresholds and
-  `would_arm` lines. The automatic form arm never arms one yet (a traffic rule
+  `would_arm` lines, when the URL's query carries no `action` of its own.
+  A 200 there says nothing about the submit (the plugins answer a rejected
+  one the same way), so only a login cookie counts as a success, and the
+  line says `ok_unknown`. The automatic form arm never arms one yet (a traffic rule
   cannot match a body field; `reason=body_action`): the arming decision
   follows a few days of fleet readings. Every other admin-ajax POST keeps its
   log line unchanged; an older daemon ignores the new key.

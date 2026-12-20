@@ -1678,4 +1678,48 @@ func TestFormAbuse_AjaxFormFloodReadsWouldArm(t *testing.T) {
 	if !formArmBodyRouted(arms[0].Path) {
 		t.Fatal("the reading's key must read as body-routed")
 	}
+	// A 200 JSON says nothing about the submit (the plugin answers a
+	// rejected one the same way): no success is counted, and the line says
+	// it is unknown rather than none.
+	if arms[0].OK24h != 0 || arms[0].Rule != "relative" || !strings.Contains((*lines)[0], "ok24h=0") ||
+		!strings.Contains((*lines)[0], "ok_unknown") {
+		t.Fatalf("ok must be unknown: rule=%s ok24h=%d line %s", arms[0].Rule, arms[0].OK24h, (*lines)[0])
+	}
+}
+
+// An AJAX form endpoint's 200 is no success, whether it was keyed from the
+// body's aa= or the query; only a login cookie is (a registration that logs
+// the user in). A classic contact form still counts its 200s.
+func TestFormAbuse_AjaxFormOKUnknown(t *testing.T) {
+	l, _, _ := formTestLedger(t)
+	host := "circles.example.gr"
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	ajax := "/wp-admin/admin-ajax.php"
+	for i := 0; i < 3; i++ {
+		ip := fmt.Sprintf("62.0.%d.10", i)
+		formPost(l, ip, host, ajax, "", "b=1;ac=0;aj=1;j=0;aa=wpforms_submit;f=", 200, t0)
+		formPost(l, ip, host, ajax+"?action=fluentform_submit", "", "b=1;ac=0;aj=1;j=0;f=", 200, t0)
+		formPost(l, ip, host, ajax, "", "b=1;ac=0;aj=1;j=0;aa=user_registration_user_form_submit;f=user_email", 200, t0)
+		formPost(l, ip, host, "/blog"+ajax, "", "b=1;ac=1;aj=1;j=0;aa=user_registration_user_form_submit;f=user_email", 200, t0)
+		formPost(l, ip, host, "/contact/", "", "b=1;ac=0;aj=0;j=0;f=email,message", 200, t0)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, ep := range l.eps {
+		r := l.readLocked(ep, t0.Add(time.Minute), l.readerASNFn())
+		if strings.HasPrefix(ep.key, "/blog/") {
+			if r.OK24h != 3 || !strings.Contains(r.Why, "ok_unknown") {
+				t.Errorf("%s (logged in): ok24h=%d why=%s, want 3 and ok_unknown", ep.key, r.OK24h, r.Why)
+			}
+		} else if formAjaxFormKey(ep.key) {
+			if r.OK24h != 0 || !strings.Contains(r.Why, "ok_unknown") {
+				t.Errorf("%s: ok24h=%d why=%s, want 0 and ok_unknown", ep.key, r.OK24h, r.Why)
+			}
+		} else if r.OK24h != 3 || strings.Contains(r.Why, "ok_unknown") {
+			t.Errorf("%s (a page's form): ok24h=%d why=%s, want 3 and no ok_unknown", ep.key, r.OK24h, r.Why)
+		}
+	}
+	if len(l.eps) != 5 {
+		t.Fatalf("endpoints: %d", len(l.eps))
+	}
 }

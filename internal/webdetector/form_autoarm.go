@@ -177,24 +177,13 @@ func formArmRulePath(key string) (string, bool) {
 }
 
 // formArmBodyRouted reports an admin-ajax endpoint keyed on a form submit's
-// action (formAjaxActions: WPForms, Ninja Forms, …), which the plugin posts
+// action (formAjaxFormKey: WPForms, Ninja Forms, …), which the plugin posts
 // in the BODY. A traffic rule matches the path and the query only, so a rule
 // on "admin-ajax.php?action=<x>" would not be the endpoint the ledger
 // counted: these endpoints stay shadow (a would_arm reading, never an arm)
 // until the measurement says how to arm them (form-abuse.md §3 "AJAX
 // forms").
-func formArmBodyRouted(key string) bool {
-	p, q, ok := strings.Cut(strings.ToLower(key), "?")
-	if !ok || !formAdminAjaxPath(p) {
-		return false
-	}
-	for _, kv := range strings.Split(q, "&") {
-		if k, v, _ := strings.Cut(kv, "="); k == "action" && formAjaxActions()[v] {
-			return true
-		}
-	}
-	return false
-}
+func formArmBodyRouted(key string) bool { return formAjaxFormKey(key) }
 
 // formArmAJAXPath reports an endpoint whose POSTs are AJAX by nature (a REST
 // route, admin-ajax, wc-ajax, a newsletter's ajaxsub): a fetch cannot show a
