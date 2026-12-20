@@ -375,3 +375,29 @@ func agoText(d time.Duration) string {
 	}
 	return fmt.Sprintf("%d days", int(d.Hours()/24))
 }
+
+// touchCountries marks ccs seen now in m (a new map: m may be shared with a
+// stored openFinding) and drops what is older than hijackEpisode.
+func touchCountries(m map[string]time.Time, ccs []string, now time.Time) map[string]time.Time {
+	out := make(map[string]time.Time, len(m)+len(ccs))
+	for cc, at := range m {
+		if now.Sub(at) < hijackEpisode && !at.After(now) {
+			out[cc] = at
+		}
+	}
+	for _, cc := range ccs {
+		out[cc] = now
+	}
+	return out
+}
+
+// recentCountries lists, sorted, the countries seen within hijackEpisode.
+func recentCountries(m map[string]time.Time, now time.Time) []string {
+	set := map[string]bool{}
+	for cc, at := range m {
+		if now.Sub(at) < hijackEpisode && !at.After(now) {
+			set[cc] = true
+		}
+	}
+	return sortedKeys(set)
+}

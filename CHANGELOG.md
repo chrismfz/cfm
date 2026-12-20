@@ -45,8 +45,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A mail hijack that only reads is paged critical when it is no trip.**
   A mailbox back as a hijack within 30 days from two countries its earlier
   hijack findings were not seen from, or logged in from five countries
-  within a day (the open finding's countries add up, also across a recovery
-  within the day), is critical, "likely a stolen password", instead of the
+  within a day (the countries the open finding listed in the last 24 h,
+  also across a recovery within the day), is critical, "likely a stolen password", instead of the
   "reading only — ask the owner" warning. On earth (19 Dec) a stolen
   password read by a proxy pool from eight countries in one evening was
   paged twice as a traveller and RESOLVED in between; the first page is now

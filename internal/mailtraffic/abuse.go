@@ -1161,6 +1161,10 @@ type openFinding struct {
 	QuietSince time.Time `json:"quiet_since,omitempty"`
 	// Countries: a hijack's countries when it was published.
 	Countries []string `json:"countries,omitempty"`
+	// CountrySeen: when an open hijack last listed each country, within
+	// hijackEpisode (the episode rule counts these, not Countries: a finding
+	// open for days must not add its days up into "within a day")
+	CountrySeen map[string]time.Time `json:"country_seen,omitempty"`
 }
 
 // pastFinding is a resolved finding remembered after it closed: a hijack for
@@ -1347,12 +1351,13 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		}
 		if seen && f.Type == TypeHijack {
 			prev.Countries = unionSorted(prev.Countries, f.Countries) // every country of the episode
+			prev.CountrySeen = touchCountries(prev.CountrySeen, f.Countries, now)
 			p.open[f.Key] = prev
 		}
 		if f.Type == TypeHijack && f.Severity == "warning" {
 			ep := f.Countries
 			if seen {
-				ep = prev.Countries
+				ep = recentCountries(prev.CountrySeen, now) // the last day's, not the episode's
 			}
 			if why := p.hijackEscalation(f.Key, ep, now); why != "" {
 				head := f.head
@@ -1376,7 +1381,11 @@ func (p *publisher) applyHeld(fs []abuseFinding, recent map[string]int64, held m
 		if seen {
 			exp = prev.Expected // keep the baseline from before the incident
 		}
-		p.open[f.Key] = openFinding{Type: f.Type, Severity: f.Severity, Message: f.Message, Expected: exp, Countries: unionSorted(prev.Countries, f.Countries)}
+		o := openFinding{Type: f.Type, Severity: f.Severity, Message: f.Message, Expected: exp, Countries: unionSorted(prev.Countries, f.Countries)}
+		if f.Type == TypeHijack {
+			o.CountrySeen = touchCountries(prev.CountrySeen, f.Countries, now)
+		}
+		p.open[f.Key] = o
 	}
 	for key, o := range p.open {
 		if current[key] || held[key] {

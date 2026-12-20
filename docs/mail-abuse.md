@@ -267,9 +267,11 @@ past):
   earlier hijack findings in those 30 days were not seen from
   (`… · back 9 days after the last finding (DE, GR, JP) from new countries AR,
   RU — likely a stolen password`);
-- or its findings within **a day** cover **5 countries** or more: the
-  countries of the open finding add up while it is open, and with the one
-  resolved within the day (`5 countries within a day (…)`).
+- or its findings within **a day** cover **5 countries** or more: each
+  country the open finding listed in the last 24 h counts (a finding open for
+  days does not add its days up: an owner behind a VPN that changes exit
+  country every day is not five countries in one), and with the one resolved
+  within the day (`5 countries within a day (…)`).
 
 earth, 19 Dec 2026: apostolos@mantzidis.gr was read from DE/GR/JP on the 10th,
 then a proxy pool logged in once per address, about once an hour, from RU,

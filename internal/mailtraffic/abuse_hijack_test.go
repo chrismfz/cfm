@@ -515,3 +515,37 @@ func TestHijackEpisodeIsNotTheMonth(t *testing.T) {
 		}
 	}
 }
+
+// A warning open for days (an owner behind a VPN that changes its exit
+// country) adds no days up: the episode rule counts the countries of the last
+// day only (review of PR #2160).
+func TestHijackOpenForDaysIsNotFiveCountriesInADay(t *testing.T) {
+	got := recordAbuse(t)
+	w := func(cs ...string) abuseFinding {
+		return abuseFinding{Type: TypeHijack, Severity: "warning", Key: "mail:hijack:a@x.gr", Message: "m", Countries: cs}
+	}
+	T := time.Unix(1_700_000_000, 0)
+	p := &publisher{}
+	for h := 0; h < 24; h++ {
+		p.apply([]abuseFinding{w("GR", "MK", "RS")}, nil, T.Add(time.Duration(h)*time.Hour))
+	}
+	for h := 24; h < 48; h++ { // GR only in between: still open (held, as after a restart)
+		p.applyHeld(nil, nil, map[string]bool{"mail:hijack:a@x.gr": true}, T.Add(time.Duration(h)*time.Hour))
+	}
+	for h := 48; h < 72; h++ { // MK and RS last seen 25 h before
+		p.apply([]abuseFinding{w("GR", "IT", "TR")}, nil, T.Add(time.Duration(h)*time.Hour))
+	}
+	for _, e := range *got {
+		if e.sev == "critical" {
+			t.Fatalf("two days of three countries is not five in a day: %+v", *got)
+		}
+	}
+	if o := p.open["mail:hijack:a@x.gr"]; strings.Join(o.Countries, ",") != "GR,IT,MK,RS,TR" {
+		t.Fatalf("the episode's countries are still all listed: %+v", o)
+	}
+	// five within the day, while open: critical
+	p.apply([]abuseFinding{w("GR", "DE", "FR")}, nil, T.Add(72*time.Hour))
+	if n := len(*got); n != 2 || (*got)[1].sev != "critical" || !strings.Contains((*got)[1].msg, "5 countries within a day (DE, FR, GR, IT, TR)") {
+		t.Fatalf("five within the day: %+v", *got)
+	}
+}
