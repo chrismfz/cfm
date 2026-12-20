@@ -187,7 +187,7 @@ func bodySummary(s bodyState) (line string, bad bool) {
 	where := ""
 	switch s.file {
 	case bodyFileCFMOld:
-		where = ", an older text: cfm edge body on rewrites it"
+		where = ", an older text: the next package deploy (or cfm edge body on) rewrites it"
 	case bodyFileOther:
 		where = ", the operator's own drop-in: cfm edge body on replaces it with CFM's"
 	}
@@ -377,6 +377,8 @@ func setBodyDefault(d deps) int {
 		}
 		fmt.Fprintf(d.errOut, "WARNING: edge body default: this cfm-edge has no ngx_cfm (a build older than 2026-12-15): removed CFM's %s, whose cfm_body it refuses; body facts are off until cfm-edge has the module again\n", bodyDropIn)
 		return 0
+	case s.file == bodyFileCFMOld && s.module == bodyModuleYes && s.active:
+		return refreshBodyDropIn(d)
 	case s.file != bodyFileNone:
 		line, _ := bodySummary(s)
 		fmt.Fprintln(d.out, "Body facts: "+line+" (decided; the default leaves it)")
@@ -411,6 +413,40 @@ func setBodyDefault(d deps) int {
 		return 1
 	}
 	fmt.Fprintf(d.out, "Body facts: turned on by default (%s; applies at the edge reload that follows; off: cfm edge body off)\n", bodyDropIn)
+	return 0
+}
+
+// refreshBodyDropIn: CFM's own drop-in in an older text (its marker line,
+// another body: CFM changed its comments or its lines since) is rewritten to
+// the current one, so `cfm edge body` stops reporting "an older text"; it was
+// on and stays on. Only if the file still holds the text just read (an
+// operator's `off` or own file written meanwhile wins); tested with -t, put
+// back on a failure; never reloaded (the package reloads the edge after the
+// deploy, and a reload with only new comments changes nothing anyway).
+func refreshBodyDropIn(d deps) int {
+	old, err := os.ReadFile(bodyDropIn)
+	if err != nil {
+		fmt.Fprintf(d.errOut, "edge body default: cannot read %s: %v; left as it is\n", bodyDropIn, err)
+		return 1
+	}
+	if !strings.HasPrefix(string(old), bodyMarker) || string(old) == bodyDropInText {
+		fmt.Fprintf(d.out, "Body facts: %s changed meanwhile; the default leaves it\n", bodyDropIn)
+		return 0
+	}
+	if err := writeFileAtomic(bodyDropIn, []byte(bodyDropInText), 0o644); err != nil {
+		fmt.Fprintf(d.errOut, "edge body default: %v\n", err)
+		return 1
+	}
+	if out, terr := bodyRun(bodyEdgeBin, "-t"); terr != nil {
+		fmt.Fprintf(d.errOut, "WARNING: edge body default: %s -t failed with the current drop-in: %v\n%s", bodyEdgeBin, terr, out)
+		if rerr := writeFileAtomic(bodyDropIn, old, 0o644); rerr != nil {
+			fmt.Fprintf(d.errOut, "WARNING: edge body default: COULD NOT PUT BACK %s: %v; check it before the next reload\n", bodyDropIn, rerr)
+		} else {
+			fmt.Fprintf(d.errOut, "edge body default: put the older %s back\n", bodyDropIn)
+		}
+		return 1
+	}
+	fmt.Fprintf(d.out, "Body facts: on; CFM's %s refreshed to the current text (applies at the edge reload that follows)\n", bodyDropIn)
 	return 0
 }
 

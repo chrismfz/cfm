@@ -289,7 +289,10 @@ func TestBodyDefault(t *testing.T) {
 		{"not decided, running", bodyFake{V: vWith, active: "active"}, "", bodyDropInText, 0, "turned on by default", true},
 		{"operator off", bodyFake{V: vWith, active: "active"}, bodyOffText, bodyOffText, 0, "keeps it off", false},
 		{"already on", bodyFake{V: vWith, active: "active"}, bodyDropInText, bodyDropInText, 0, "decided", false},
-		{"older CFM text", bodyFake{V: vWith, active: "active"}, bodyMarker + " (old)\ncfm_body on;\n", bodyMarker + " (old)\ncfm_body on;\n", 0, "decided", false},
+		{"older CFM text, running: refreshed", bodyFake{V: vWith, active: "active"}, bodyMarker + " (old)\ncfm_body on;\n", bodyDropInText, 0, "refreshed", true},
+		{"older CFM text, edge stopped: left", bodyFake{V: vWith, active: "inactive"}, bodyMarker + " (old)\ncfm_body on;\n", bodyMarker + " (old)\ncfm_body on;\n", 0, "decided", false},
+		{"older CFM text, module unknown: left", bodyFake{V: "", active: "active"}, bodyMarker + " (old)\ncfm_body on;\n", bodyMarker + " (old)\ncfm_body on;\n", 0, "", false},
+		{"older CFM text, test fails: put back", bodyFake{V: vWith, active: "active", tErr: true}, bodyMarker + " (old)\ncfm_body on;\n", bodyMarker + " (old)\ncfm_body on;\n", 1, "put the older", true},
 		{"operator's own", bodyFake{V: vWith, active: "active"}, "cfm_body on;\n", "cfm_body on;\n", 0, "decided", false},
 		{"no module", bodyFake{V: vWithout, active: "active"}, "", "", 0, "no ngx_cfm", false},
 		{"module unknown", bodyFake{V: "", active: "active"}, "", "", 0, "cannot tell", false},
@@ -478,5 +481,29 @@ func TestBodyOffMarkerWithADirectiveIsNotOff(t *testing.T) {
 	}
 	if s := readBodyState(); s.file != bodyFileOther {
 		t.Errorf("want the operator's own, got %v", s.file)
+	}
+}
+
+// A file replaced between default's read and the refresh (an operator's
+// `off`) is left as it is.
+func TestBodyDefaultRefreshLeavesAFileChangedMeanwhile(t *testing.T) {
+	f := &bodyFake{V: vWith, active: "active"}
+	setupBody(t, f)
+	if err := os.WriteFile(bodyDropIn, []byte(bodyMarker+" (old)\ncfm_body on;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, out, _ := bodyDeps()
+	d.body = func() bodyState {
+		st := readBodyState()
+		if err := os.WriteFile(bodyDropIn, []byte(bodyOffText), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	if rc := run([]string{"body", "default"}, d); rc != 0 || !strings.Contains(out.String(), "changed meanwhile") {
+		t.Errorf("rc=%d out=%q", rc, out)
+	}
+	if got, _ := readDrop(t); got != bodyOffText {
+		t.Errorf("the operator's OFF marker was replaced: %q", got)
 	}
 }

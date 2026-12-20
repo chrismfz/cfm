@@ -31,8 +31,12 @@ and cfm-edge has `ngx_cfm` and runs, tests the config with it (and takes it
 out again on a failure), and never reloads: the package reloads the running
 edge after the deploy. A new or rebuilt node so gets body facts, and with
 them rules 418 / 419, at its first CFM package deploy after the edge runs.
-Any file there is a decision and is left as it is: CFM's drop-in, an older
-CFM text, the operator's own, or the OFF marker (a marker with a directive
+Any file there is a decision and is left as it is: CFM's drop-in, the
+operator's own, or the OFF marker. An older CFM text (CFM's marker line, a
+body CFM has since changed) is refreshed to the current one while cfm-edge
+has the module and runs, with the same `-t` and putting the old text back
+on a failure, so `cfm edge body` stops saying "an older text"; it stays on.
+Other than that, any file is left as it is (a marker with a directive
 added by hand counts as the operator's own). It only ever creates the file
 (a link, which fails on an existing one), so an operator's `off` written
 meanwhile wins. One exception: on a cfm-edge without `ngx_cfm` (a downgrade
