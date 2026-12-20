@@ -1644,7 +1644,20 @@ window while what makes it PHP lies beyond (`<?=` ending at byte 32768, then
 it does not change: `past_` means *some* occurrence ended past the window, so
 a post with a second `<?php` block after 32 KB still counts. Fields therefore
 stay logonly, now measured on this sharper signal, until a burn-in says
-otherwise. Without `pm=1` (an older cfm-edge) the body-wide `past=1` stands
+otherwise.
+
+**Fields stay logonly (decided 2026-12-21, re-measured 2027-01-04).** The
+first burn-in with `pm=1`, every node, 2026-12-19 17:46 to 12-21 (~2.5
+days, the test address left out): 5 field hits, all one shop's Code
+Snippets saves under a language prefix (`/el/wp-json/code-snippets/...`,
+`/en/...`; the Code Snippets exemption matches only the root `/wp-json/`),
+and **no attack**. The attacks of those days came through other rules (416's
+PHPUnit `eval-stdin`, 402, 419). Blocking fields would only have stopped that
+shop. They stay logonly; the next reading decides again. A field block needs
+attacks that only 418 sees in a field, and then the Code Snippets exemption
+under a language prefix in the same change (`docs/ROADMAP.md` §1, "The
+plugin installer under a WordPress prefix", for why a prefixed exemption
+needs care). Without `pm=1` (an older cfm-edge) the body-wide `past=1` stands
 for every marker, as before. Held, both run late, 419 first, right after
 415, so an armed block family that also sees the request keeps the headline
 and the ban. A body the edge does not read for the WAF (a
