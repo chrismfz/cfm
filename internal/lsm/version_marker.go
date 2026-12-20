@@ -26,19 +26,50 @@ const DefaultBuildVersionMarker = "/var/lib/cfm/lsm-build-version"
 type BuildMarker struct {
 	Version   string // ldflags-injected cfm version (e.g. "2026.05.18-1.180744.el10")
 	BuildTime string // ldflags-injected build timestamp; tie-break when Version is "dev"
+	// BPF is the digest of the BPF the build pinned (RunningBPFDigest).
+	// Empty in a marker written before 2026-12-20: such pins are refreshed
+	// once on the next build change, as before.
+	BPF string
 }
 
-// String returns the canonical on-disk form: "<Version>\t<BuildTime>".
-// Tab separator survives a `cat` and makes the file human-readable
-// without parsing fragility.
+// String returns the canonical on-disk form: "<Version>\t<BuildTime>",
+// followed by "\t<BPF>" when the BPF digest is known. Tab separator
+// survives a `cat` and makes the file human-readable without parsing
+// fragility. An older binary reading a three-field marker keeps the third
+// field inside BuildTime, so it sees a mismatch and refreshes (safe).
 func (m BuildMarker) String() string {
-	return m.Version + "\t" + m.BuildTime
+	s := m.Version + "\t" + m.BuildTime
+	if m.BPF != "" {
+		s += "\t" + m.BPF
+	}
+	return s
 }
 
-// Equal compares two markers field-by-field. Used by the adopt path:
-// running-binary marker vs pinned-build marker. Any difference → refresh.
+// pinsReusable decides whether pins stamped with pinned may be adopted by a
+// binary whose marker is running, and says why in a log-ready phrase. The
+// same BPF digest adopts whatever the build (the common upgrade: the BPF
+// did not change, so nothing needs a teardown); the same build adopts as it
+// always did; anything else refreshes.
+func pinsReusable(pinned, running BuildMarker) (bool, string) {
+	switch {
+	case pinned.BPF != "" && running.BPF != "" && pinned.BPF == running.BPF:
+		if pinned.Version == running.Version && pinned.BuildTime == running.BuildTime {
+			return true, "same build"
+		}
+		return true, "build changed but its BPF did not (bpf=" + running.BPF + ")"
+	case pinned.BPF != "" && running.BPF != "":
+		return false, "BPF changed (pinned bpf=" + pinned.BPF + " running bpf=" + running.BPF + ")"
+	case pinned.Version == running.Version && pinned.BuildTime == running.BuildTime:
+		return true, "same build"
+	default:
+		return false, "build changed and the pinned BPF digest is unknown"
+	}
+}
+
+// Equal compares two markers field-by-field, the BPF digest included.
+// The adopt decision is pinsReusable, not Equal.
 func (m BuildMarker) Equal(other BuildMarker) bool {
-	return m.Version == other.Version && m.BuildTime == other.BuildTime
+	return m.Version == other.Version && m.BuildTime == other.BuildTime && m.BPF == other.BPF
 }
 
 // WriteBuildMarker stamps the marker file at path atomically. Used at
@@ -97,10 +128,13 @@ func ReadBuildMarker(path string) (BuildMarker, bool, error) {
 		return BuildMarker{}, false, err
 	}
 	line := strings.TrimRight(string(b), "\n")
-	parts := strings.SplitN(line, "\t", 2)
+	parts := strings.SplitN(line, "\t", 3)
 	m := BuildMarker{Version: parts[0]}
-	if len(parts) == 2 {
+	if len(parts) >= 2 {
 		m.BuildTime = parts[1]
+	}
+	if len(parts) == 3 {
+		m.BPF = parts[2]
 	}
 	if m.Version == "" {
 		return BuildMarker{}, false, fmt.Errorf("malformed marker %q", line)

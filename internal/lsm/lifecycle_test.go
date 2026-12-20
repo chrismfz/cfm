@@ -3,6 +3,7 @@
 package lsm
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -292,7 +293,7 @@ func TestLifecycle_openOrCreateLoader_BackoffGateReturnsSentinelSilently(t *test
 	lc.nextActivationAttempt = base.Add(time.Hour)
 
 	conf := &Conf{Enabled: true, Modes: map[PolicyID]Mode{PolicyMemfdExec: ModeMonitor}}
-	loader, fresh, err := lc.openOrCreateLoader(conf)
+	loader, fresh, err := lc.openOrCreateLoader(context.Background(), conf)
 	if !errors.Is(err, errActivationBackoff) {
 		t.Fatalf("gated fresh path must return errActivationBackoff; got loader=%v fresh=%v err=%v", loader, fresh, err)
 	}

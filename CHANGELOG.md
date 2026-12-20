@@ -20,7 +20,29 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **A cfm upgrade could hang an EL9/EL10 node in the cfm-lsm refresh, and it
+  rebooted titan on 2026-12-20.** The refresh removed all 28 pinned BPF links
+  at once. On EL9/EL10 kernels, each link's release waits for an RCU-tasks
+  grace period under ftrace's lock, and the releases run one after another.
+  Under load a grace period took 10 to 60 s, so the kernel workers and the
+  daemon's next BPF load sat blocked for minutes:
+  - qualityweb logged `task cfm blocked for more than 122 seconds` after the
+    upgrades of 2026-12-01 and 2026-12-18;
+  - titan has `kernel.hung_task_panic = 1`, so it panicked and rebooted.
+
+  Three changes:
+  - An upgrade whose BPF did not change now keeps the running programs: the
+    version marker carries a digest of the BPF, so nothing is torn down.
+    That covers most releases.
+  - When the BPF did change, the pins are removed one at a time. Each one
+    goes only after the kernel has released the previous one. A release
+    slower than 60 s pauses the refresh (logged, retried after 2 minutes)
+    rather than stacking more work on the kernel.
+  - The activation now runs off the daemon's main loop.
+
+  `cfm lsm disable` and `restart` use the same pacing and print each
+  release.
 
 ## 2026.12.20
 
