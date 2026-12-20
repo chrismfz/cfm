@@ -457,8 +457,9 @@ do
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0,"al":"n","ac":"n"}', "the header order (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("user-agent", 1, true), "never a header name in the clear")
-  -- the native shadow (stage 2, cfm-edge patch 0007): the variable's list
-  -- is hashed the same way and compared; "ho" stays the FFI's either way
+  -- stage 3 (cfm-edge patch 0007): the variable's list decides "ho" and is
+  -- compared with the FFI's (now the shadow); the FFI decides only where
+  -- the variable is absent or its read fails
   do
     local logs, real_log, real_now, real_native = {}, ngx.log, ngx.now, m.native_header_names
     ngx.log = function(_, ...) logs[#logs + 1] = table.concat({ ... }) end
@@ -469,21 +470,41 @@ do
     check(#logs == 0, "shadow, same list: no diff line (" .. table.concat(logs, " | ") .. ")")
     m.native_header_names = function() return { "host", "accept", "user-agent", "accept-language", "accept-encoding" } end
     c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"6cc0e47b","hn":4,', 1, true), "shadow, another list: ho is still the FFI's (" .. tostring(c[17]) .. ")")
     check(#logs == 1 and logs[1]:find("[cfm_hdr_order] kind=native_diff lua=6cc0e47b/4 native=", 1, true)
-      and logs[1]:find("/4$"), "shadow, another list: one diff line (" .. table.concat(logs, " | ") .. ")")
+      and logs[1]:find("/4$"), "another list: one diff line (" .. table.concat(logs, " | ") .. ")")
+    local nh = logs[1] and logs[1]:match("native=(%x+)/4$")
+    check(nh and nh ~= "6cc0e47b" and c[17]:find('"ho":"' .. nh .. '","hn":4,', 1, true),
+      "another list: ho is the variable's (" .. tostring(c[17]) .. ")")
     for _ = 1, 10 do line_for(v, nil, FORM, {}) end
     check(#logs == 5, "at most 5 diff lines a period (" .. #logs .. ")")
     m.native_header_names = function() return nil end
     c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"6cc0e47b"', 1, true) and #logs == 5, "an edge without 0007: nothing compared, nothing logged")
+    check(c[17]:find('"ho":"6cc0e47b"', 1, true) and #logs == 5, "an edge without 0007: the FFI's ho, nothing compared")
     m.native_header_names = function() error("boom") end
     c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"6cc0e47b"', 1, true), "a failing shadow never touches ho (" .. tostring(c[17]) .. ")")
+    check(c[17]:find('"ho":"6cc0e47b"', 1, true) and #logs == 5, "a failing variable read: the FFI's ho (" .. tostring(c[17]) .. ")")
+    -- the FFI off (lua=nil) or failing: the variable still decides
+    local real_ffi = m.header_names
+    m.native_header_names = function() return same end
+    m.header_names = function() return nil end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"ho":"6cc0e47b","hn":4,', 1, true), "the FFI off: ho from the variable (" .. tostring(c[17]) .. ")")
+    m.header_names = function() error("ffi") end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"ho":"6cc0e47b","hn":4,', 1, true), "a failing FFI: ho from the variable (" .. tostring(c[17]) .. ")")
+    -- the variable decides even where it leaves nothing, and its list is capped too
+    m.header_names = function() return same end
+    m.native_header_names = function() return { "cookie", "referer", "host" } end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(not c[17]:find('"ho"', 1, true), "the variable leaves nothing: no order, not the FFI's (" .. tostring(c[17]) .. ")")
+    m.native_header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"ho":"3a16fcf4","hn":99,', 1, true), "the variable's list capped at 99 (" .. tostring(c[17]) .. ")")
+    m.header_names = real_ffi
     m.native_header_names = function() return same end
     ngx.now = function() return 1000 + 600 end
     line_for(v, nil, FORM, {})
-    check(logs[#logs] == "[cfm_hdr_order] kind=native_summary compared=13 differs=11",
+    check(logs[#logs] == "[cfm_hdr_order] kind=native_summary compared=17 differs=15",
       "the 10-minute summary (" .. tostring(logs[#logs]) .. ")")
     ngx.now = function() return 1000 + 601 end
     m.native_header_names = function() return { "host", "accept" } end

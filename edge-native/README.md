@@ -74,7 +74,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| The header order's names (`ho` / `hn`, the extension column) | `log-cfm.lua`: `ho_init`, `ffi_header_names`, `_M.header_names` (lua-nginx-module's internal FFI). The gate, `HO_SKIP`, the cap of 99 and the hash stay in Lua (`ho_hash`) | cfm-edge `patches/nginx/0007`, `$cfm_hdr_names` | 2: shadow. The FFI feeds `ho`; the variable is compared (`[cfm_hdr_order] kind=native_diff` / `kind=native_summary` in the edge's error log) | 2026-12-19 |
+| The header order's names (`ho` / `hn`, the extension column) | `log-cfm.lua`: `ho_init`, `ffi_header_names`, `_M.header_names` (lua-nginx-module's internal FFI). The gate, `HO_SKIP`, the cap of 99 and the hash stay in Lua (`ho_hash`) | cfm-edge `patches/nginx/0007`, `$cfm_hdr_names` | 3: native decides. The variable feeds `ho` on an edge with 0007; the FFI is the fallback without it, and the shadow while both read (`[cfm_hdr_order] kind=native_diff` / `kind=native_summary` in the edge's error log). Stage 2 (2026-12-19/20): 0 differences in 8.45 M comparisons on all 8 nodes | 2026-12-20 |
 
 ## Entries
 
