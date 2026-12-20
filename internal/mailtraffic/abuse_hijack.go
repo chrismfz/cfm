@@ -72,6 +72,12 @@ type hijackCand struct {
 	// hour the majority is whoever has more addresses, and a thief behind a
 	// proxy pool has more than the owner.
 	sentFrom, sentUnread []string
+	// away: one-shot logins from awayMinCountries countries outside the
+	// mailbox's home within awayWindow (abuse_sources.go); nil when not
+	away *awayFrom
+	// dayOnly: listed by the day rule alone (no logins from many places
+	// within the hour)
+	dayOnly bool
 }
 
 // hijackCandidates lists the mailboxes logged in from hijackMinCountries
@@ -129,6 +135,21 @@ func (t *tracker) hijackCandidates(now time.Time) []hijackCand {
 		}
 		out = append(out, h)
 	}
+	// the day rule: a mailbox the hour's window did not list is a candidate
+	// of its own (a proxy pool logs in about once an hour)
+	aw := t.src.away(now)
+	idx := map[string]int{}
+	for i := range out {
+		idx[out[i].user] = i
+	}
+	for _, u := range sortedAway(aw) {
+		a := aw[u]
+		if i, ok := idx[u]; ok {
+			out[i].away = &a
+			continue
+		}
+		out = append(out, hijackCand{user: u, sources: a.sources, countries: a.countries, vias: a.vias, away: &a, dayOnly: true})
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].user < out[j].user })
 	return out
 }
@@ -163,10 +184,25 @@ func (h hijackCand) finding(found map[string]bool, rules map[string]string) abus
 	}
 	head := fmt.Sprintf("%s: logged in (%s) from %d IPs in %d countries (%s) within an hour",
 		h.user, strings.Join(h.vias, "/"), h.sources, len(h.countries), strings.Join(h.countries, ", "))
-	f := abuseFinding{Type: TypeHijack, Key: "mail:hijack:" + h.user, Countries: h.countries, head: head}
-	if len(did) > 0 {
+	countries := h.countries
+	if a := h.away; a != nil {
+		day := fmt.Sprintf("once each from %d addresses in %d countries within a day (%s), none of them its usual places",
+			a.sources, len(a.countries), strings.Join(a.countries, ", "))
+		if h.dayOnly {
+			head = fmt.Sprintf("%s: logged in (%s) %s", h.user, strings.Join(a.vias, "/"), day)
+		} else {
+			did = append([]string{"logged in " + day}, did...)
+		}
+		countries = unionSorted(h.countries, a.countries)
+	}
+	f := abuseFinding{Type: TypeHijack, Key: "mail:hijack:" + h.user, Countries: countries, head: head}
+	if len(did) > 0 || h.away != nil {
+		// the day rule is critical by itself: no trip or VPN looks like it
 		f.Severity = "critical"
-		f.Message = clip(head + " and " + strings.Join(did, ", ") + " — likely a stolen password")
+		if len(did) > 0 {
+			head += " and " + strings.Join(did, ", ")
+		}
+		f.Message = clip(head + " — likely a stolen password")
 		return f
 	}
 	what := "reading only"

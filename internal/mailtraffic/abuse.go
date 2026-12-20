@@ -270,6 +270,7 @@ type tracker struct {
 	outcomes   map[string][]outcome           // sender key → recent remote delivery outcomes
 	rules      map[string]rulesSeen           // mailbox → its forwarder / filter answer (abuse_hijack.go)
 	alerted    map[string]bool                // spike keys alerted on within anomalyPeakDays (doneBefore)
+	src        *sourceBook                    // every mailbox's sources over a week (abuse_sources.go)
 
 	last      []AbuseView // the latest check's findings, for whats_wrong / mail_traffic
 	lastCheck time.Time
@@ -314,6 +315,7 @@ func newTracker() *tracker {
 		owners:   map[string]owner{},
 		outcomes: map[string][]outcome{},
 		started:  time.Now(),
+		src:      newSourceBook("", time.Now()),
 	}
 }
 
@@ -335,6 +337,27 @@ var (
 	// an exim mainlog line's message id and flag: `<date> <time> [pid] <id> <flag> `
 	reEximID = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: [-+]\d{4})? (?:\[\d+\] )?([0-9A-Za-z]{6}-[0-9A-Za-z]{6,11}-[0-9A-Za-z]{2,4}) (<=|=>|->|\*\*|==) `)
 )
+
+// syslogTime is a syslog line's own time: `Dec 19 18:16:43 host …` (the
+// year is now's, or the one before for a December line read in January) or
+// RFC 3339 (`2026-12-19T18:16:43.123+02:00 host …`); now when neither.
+func syslogTime(line string, now time.Time) time.Time {
+	if len(line) >= 15 && line[3] == ' ' && line[6] == ' ' {
+		if t, err := time.ParseInLocation("Jan _2 15:04:05", line[:15], time.Local); err == nil {
+			t = t.AddDate(now.Year()-t.Year(), 0, 0)
+			if t.After(now.Add(24 * time.Hour)) {
+				t = t.AddDate(-1, 0, 0)
+			}
+			return t
+		}
+	}
+	if i := strings.IndexByte(line, ' '); i >= 19 {
+		if t, err := time.Parse(time.RFC3339Nano, line[:i]); err == nil {
+			return t
+		}
+	}
+	return now
+}
 
 func logTime(line string, now time.Time) time.Time {
 	if m := reLogTime.FindStringSubmatch(line); m != nil {
@@ -448,7 +471,7 @@ func (t *tracker) observeExim(line string, now time.Time) {
 			t.addOwner(id[1], "auth:"+user, s.at)
 		}
 		if ip := reHostIP.FindStringSubmatch(line); ip != nil {
-			t.addAuth(user, ip[1], "smtp", s.at)
+			t.addAuth(user, ip[1], "smtp", s.at, s.at)
 		}
 	}
 }
@@ -459,12 +482,12 @@ func (t *tracker) observeMaillog(line string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if m := reDovecotLogin.FindStringSubmatch(line); m != nil {
-		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now)
+		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now, syslogTime(line, now))
 		return
 	}
 	if m := rePostfixAuth.FindStringSubmatch(line); m != nil {
 		user := strings.ToLower(m[3])
-		t.addAuth(user, m[2], "smtp", now)
+		t.addAuth(user, m[2], "smtp", now, syslogTime(line, now))
 		if m[1] != "" {
 			t.addOwner(m[1], "auth:"+user, now)
 		}
@@ -519,7 +542,13 @@ func (t *tracker) addSample(key string, s sample) {
 	t.samples[key] = ss
 }
 
-func (t *tracker) addAuth(user, ip, via string, at time.Time) {
+// addAuth records a successful login: at is when it was read (the hour's
+// window), logged when the line says it happened (the source book: a backlog
+// read after a downtime keeps its own times).
+func (t *tracker) addAuth(user, ip, via string, at, logged time.Time) {
+	if src, cc := authSource(ip); src != "" {
+		t.src.add(user, src, cc, via, logged)
+	}
 	ips := t.authIPs[user]
 	if ips == nil {
 		if len(t.authIPs) >= maxTrackedUsers {
@@ -585,6 +614,7 @@ func (t *tracker) prune(now time.Time) {
 			delete(t.authIPs, u)
 		}
 	}
+	t.src.prune(now)
 	t.pruneOutcomes(now)
 }
 
@@ -893,6 +923,7 @@ func (t *tracker) evaluateWith(st *Store, now time.Time, open map[string]bool, r
 		views = append(views, AbuseView{Type: f.Type, Severity: f.Severity, Key: f.Key, Message: f.Message, Subject: h.user, IPs: h.sources, Countries: h.countries, Context: &c})
 	}
 	t.last, t.lastCheck = views, now
+	t.src.save()
 	return fs, recent, held, true
 }
 

@@ -18,7 +18,7 @@ func stubGeo(t *testing.T, fn func(ip string) (string, uint)) {
 }
 
 func dovecotLogin(tr *tracker, user, proto, ip string, at time.Time) {
-	tr.observeMaillog("Oct 13 10:00:00 orion dovecot[1]: "+proto+"-login: Logged in: user=<"+user+">, method=PLAIN, rip="+ip+", lip=9.9.9.9, mpid=1, TLS, session=<a>", at)
+	tr.observeMaillog(at.Format("Jan _2 15:04:05")+" orion dovecot[1]: "+proto+"-login: Logged in: user=<"+user+">, method=PLAIN, rip="+ip+", lip=9.9.9.9, mpid=1, TLS, session=<a>", at)
 }
 
 func smtpLogin(tr *tracker, user, ip string, at time.Time) {
