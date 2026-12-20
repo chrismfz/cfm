@@ -27,6 +27,13 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   (Joomla K2/elFinder, `/.well-known/`, WP migration/backup imports). Promote
   `logonly` → `challenge` → `block`; operator-side rule-scoped excludes over
   code carve-outs.
+- **The plugin installer under a WordPress prefix** — [backlog]. Exempt
+  `/<prefix>/wp-admin/update.php?action=upload-plugin|upload-theme` from the
+  body-PHP rules only when that file exists in the vhost's docroot (the
+  daemon knows the cPanel docroots), so a second app with its own front
+  controller in the subdirectory never gets the exemption. Code keyed on the
+  path alone was rejected in review (`docs/waf.md` FP case 14); until then a
+  site under `/wp/` gets a rule-scoped exclude.
 - **WAF CVE detectors (`WAF_CVE`)** — [track]. Per-CVE rules in the `10000+`
   band. Never write a signature from memory.
 - **libinjection SQLi tokenizer** — [reopened 2026-12-19, logonly
