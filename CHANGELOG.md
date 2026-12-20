@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.20
+
 ### Changed
 - **The header-order reading now comes from cfm-edge's `$cfm_hdr_names`
   (stage 3).** On a cfm-edge with patch 0007, `ho` / `hn` are hashed from
@@ -43,8 +47,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   upgrade turns it on; run `cfm edge body off` once to keep it off. On a
   cfm-edge without `ngx_cfm` (a downgrade), the deploy removes CFM's own
   drop-in with a WARNING, so the edge's config test keeps passing.
-
-## 2026.12.20
 
 ### Added
 - **form_abuse now sees WordPress forms that submit by AJAX** (shadow). A
