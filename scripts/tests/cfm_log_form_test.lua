@@ -492,11 +492,19 @@ do
     m.header_names = function() error("ffi") end
     c = cols(line_for(v, nil, FORM, {}))
     check(c[17]:find('"ho":"6cc0e47b","hn":4,', 1, true), "a failing FFI: ho from the variable (" .. tostring(c[17]) .. ")")
+    -- the variable decides even where it leaves nothing, and its list is capped too
+    m.header_names = function() return same end
+    m.native_header_names = function() return { "cookie", "referer", "host" } end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(not c[17]:find('"ho"', 1, true), "the variable leaves nothing: no order, not the FFI's (" .. tostring(c[17]) .. ")")
+    m.native_header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"ho":"3a16fcf4","hn":99,', 1, true), "the variable's list capped at 99 (" .. tostring(c[17]) .. ")")
     m.header_names = real_ffi
     m.native_header_names = function() return same end
     ngx.now = function() return 1000 + 600 end
     line_for(v, nil, FORM, {})
-    check(logs[#logs] == "[cfm_hdr_order] kind=native_summary compared=15 differs=13",
+    check(logs[#logs] == "[cfm_hdr_order] kind=native_summary compared=17 differs=15",
       "the 10-minute summary (" .. tostring(logs[#logs]) .. ")")
     ngx.now = function() return 1000 + 601 end
     m.native_header_names = function() return { "host", "accept" } end
