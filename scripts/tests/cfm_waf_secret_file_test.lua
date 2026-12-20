@@ -1,5 +1,6 @@
--- Tests for rule 104 (rule_secret_file_path, WAF_SECRET_FILE, logonly): a GET /
--- HEAD / POST for a secret file by name.
+-- Tests for rule 104 (rule_secret_file_path, WAF_SECRET_FILE, block since
+-- 2026-12-20, its ban held in Go): a GET / HEAD / POST for a secret file by
+-- name.
 --
 -- The positives are paths from the fleet's edge logs (2026-12-12/13, the
 -- census behind the malpath list's fifth read): .env and its variants, Git
@@ -10,7 +11,12 @@
 -- reads: .env templates, wp-config-sample.php, a slug that only contains a
 -- name, a non-PHP editor leftover, a public key, a WebDAV verb, a WebDAV
 -- target (Nextcloud, a gated cPanel Web Disk host), a cPanel session path
--- (File Manager's viewer).
+-- (File Manager's viewer). The 2026-12-20 additions (dotfiles with a token,
+-- SFTP configs, appsettings, docker-compose, /.docker/, /.kube/, framework
+-- secrets YAML, WordPress's debug.log, database dumps by name) are paths a
+-- GCP sweep and others asked for on orion, earth and virgo that day; the
+-- single-page-app runtime configs the same sweep asked for are negatives
+-- (sites on the fleet serve them).
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -65,8 +71,12 @@ local function clean(uri, method, host)
 end
 
 -- ── Shipped configuration ──────────────────────────────────────────────────
-check(waf.get_config().rule_secret_file_path == "logonly", "104 ships logonly")
-fires("/.env", "ENV")
+check(waf.get_config().rule_secret_file_path == "block", "104 ships block")
+do
+  local hit, reason, _, action, _, rid = waf.check(req("/.env"))
+  check(hit == true and rid == 104 and action == "block" and reason == "WAF_SECRET_FILE:ENV",
+        "shipped: /.env is a 403 as rule 104 (got " .. tostring(action) .. " " .. tostring(reason) .. ")")
+end
 
 set_only({ rule_secret_file_path = "logonly" })
 
@@ -131,6 +141,41 @@ fires("/index.php.orig", "PHP_BACKUP")
 -- decoded into "?" is part of the path.
 fires("/x?/.env", "ENV")
 
+-- 2026-12-20 additions (paths from the fleet's edge logs that day).
+fires("/.npmrc", "CRED_DOTFILE")
+fires("/.netrc", "CRED_DOTFILE")
+fires("/.pgpass", "CRED_DOTFILE")
+fires("/.my.cnf", "CRED_DOTFILE")
+fires("/.s3cfg", "CRED_DOTFILE")
+fires("/.pypirc", "CRED_DOTFILE")
+fires("/.boto", "CRED_DOTFILE")
+fires("/.dockercfg", "DOCKER")
+fires("/.docker/config.json", "DOCKER")
+fires("/.kube/config", "KUBE")
+fires("/sftp-config.json", "SFTP_CONFIG")
+fires("/.vscode/sftp.json", "SFTP_CONFIG")
+fires("/.ftpconfig", "SFTP_CONFIG")
+fires("/appsettings.json", "APPSETTINGS")
+fires("/appsettings.Production.json", "APPSETTINGS")
+fires("/api/appsettings.Development.json", "APPSETTINGS")
+fires("/docker-compose.yml", "DOCKER_COMPOSE")
+fires("/docker-compose.yaml", "DOCKER_COMPOSE")
+fires("/docker-compose.prod.yml", "DOCKER_COMPOSE")
+fires("/secrets.yml", "APP_SECRETS")
+fires("/config/database.yml", "APP_SECRETS")
+fires("/app/config/parameters.yml", "APP_SECRETS")
+fires("/wp-content/debug.log", "WP_DEBUG_LOG")
+fires("/blog/wp-content/debug.log", "WP_DEBUG_LOG")
+fires("/database.sql", "SQL_DUMP")
+fires("/dump.sql", "SQL_DUMP")
+fires("/db.sql", "SQL_DUMP")
+fires("/backup.sql.gz", "SQL_DUMP")
+fires("/backup.sql.zip", "SQL_DUMP")
+fires("/data/dump.sql", "SQL_DUMP")
+fires("/mysqldump.sql", "SQL_DUMP")
+fires("/www.sql", "SQL_DUMP")
+fires("/db_backup.sql.tar.gz", "SQL_DUMP")
+
 -- ── Negatives ──────────────────────────────────────────────────────────────
 -- Published templates and samples.
 clean("/.env.example")
@@ -160,6 +205,33 @@ clean("/wp-content/plugins/x/admin.php")
 clean("/docs/terraform-tfstate-explained/")
 clean("/credentials.json/edit")
 clean("/proc/self/")
+-- 2026-12-20: what a site serves on purpose next to the new names.
+-- A single-page app's runtime config (greenstrom.gr, ivessel.ai serve them).
+clean("/config.json")
+clean("/config.js")
+clean("/env.js")
+clean("/env.json")
+clean("/runtime-config.json")
+clean("/firebase-config.json")
+clean("/asset-manifest.json")
+clean("/.vite/manifest.json")
+clean("/openapi.json")
+-- Neighbours of the new names.
+clean("/appsettings")
+clean("/appsettings.json.html")
+clean("/docker-compose-guide/")
+clean("/blog/docker-compose.html")
+clean("/wp-content/debug.log.html")
+clean("/wp-content/uploads/debug.log.png")
+clean("/my-database.sql")
+clean("/downloads/sample.sql")
+clean("/schema.sql")
+clean("/db.sqlite")
+clean("/.npmrc.example")
+clean("/.dockerignore")
+clean("/docs/kube/config")
+-- cPanel's own database backup download is a session path.
+clean("/cpsess1234567890/getsqlbackup/db.sql.gz")
 clean("/")
 -- WebDAV verbs never match.
 clean("/.env", "PUT")

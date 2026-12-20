@@ -79,16 +79,20 @@ local CFG = {
                                        -- root-escaping one is already a 400 from nginx.
                                        -- Family WAF_TRAVERSAL: autoblock held (403 only).
                                        -- Web edge only — the panel gate passes no raw_uri.
-  rule_secret_file_path = "logonly",   -- rule 104 (WAF_SECRET_FILE): a GET / HEAD / POST whose last path segment names a secret
-                                       -- file by exact name, prefix or suffix (.env and .env.<x> but not its templates, .git,
-                                       -- .git-credentials, .htpasswd, id_rsa / id_dsa / id_ecdsa / id_ed25519, a shell history,
-                                       -- *.tfstate / *.tfvars, *credentials.json, *service-account.json, wp-config.*, *.php.bak /
-                                       -- .old / .save or a PHP file's editor leftover; an exact name's name~ copy too) or a path
-                                       -- under /.git/, /.ssh/, /.aws/, /proc/self/environ. A WebDAV target (/remote.php/, a gated
-                                       -- webdisk.* host) and a /cpsess<N>/ path never match. The in-path twin of the malpath list,
-                                       -- which is read from the access log after the request was served. Logonly burn-in
-                                       -- (2026-12-13). A block promotion sets HoldAutoblock on the Go entry in the same change: an
-                                       -- edge 403 with the ban held, the malpath challenge and its escalation staying what bans.
+  rule_secret_file_path = "block",     -- rule 104 (WAF_SECRET_FILE): a GET / HEAD / POST for a secret file by name: .env and
+                                       -- .env.<x> but not its templates, .git, .git-credentials, .htpasswd, id_rsa / id_dsa /
+                                       -- id_ecdsa / id_ed25519, a shell history, *.tfstate / *.tfvars, *credentials.json,
+                                       -- *service-account.json, wp-config.*, *.php.bak / .old / .save or a PHP file's editor
+                                       -- leftover, a client dotfile with a token (.npmrc, .netrc, .pgpass, .my.cnf, ...),
+                                       -- sftp-config.json, appsettings*.json, docker-compose*.yml, secrets / database /
+                                       -- parameters .yml, a database dump by name (db.sql, dump.sql.gz, ...); an exact name's
+                                       -- name~ copy too; or a path under /.git/, /.ssh/, /.aws/, /.docker/, /.kube/,
+                                       -- /proc/self/environ, or ending /wp-content/debug.log or /.vscode/sftp.json. A WebDAV
+                                       -- target (/remote.php/, a gated webdisk.* host) and a /cpsess<N>/ path never match. The
+                                       -- in-path twin of the malpath list, which is read from the access log after the request
+                                       -- was served. Logonly burn-in 2026-12-13; block (an edge 403) since 2026-12-20 after a
+                                       -- clean 7-day read on 6 nodes (~136k hits, no visitor's request). Its ban is held
+                                       -- (HoldAutoblock on the Go entry): the malpath challenge and its escalation stay what bans.
   rule_rce             = "block",      -- strong RCE / shell / jndi markers
   rule_exploit_methods = "challenge_v2",  -- TRACE/TRACK/CONNECT etc
   rule_xss             = "challenge_v2", -- cheap reflected-XSS style patterns.
@@ -3486,12 +3490,12 @@ local function check_impl(ctx, st)
       end
     end
   end
-  -- ── Secret file by name (104, logonly) ──────────────────────────────────
+  -- ── Secret file by name (104, block, ban held) ─────────────────────────
   -- Late, after every armed block family and the held rules: a block
   -- promotion holds its ban (HoldAutoblock), and a held block must not shadow
   -- an armed one (CLAUDE.md §6). Before 612 and 530, which are weaker tells.
   do
-    local mode = rule_mode(CFG.rule_secret_file_path, "logonly")
+    local mode = rule_mode(CFG.rule_secret_file_path, "block")
     if mode ~= "disabled" then
       local tag = det.detect_secret_file_path(m_lower, uri, ctx.host)
       if tag then

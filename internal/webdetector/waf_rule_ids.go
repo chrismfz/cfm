@@ -68,14 +68,19 @@ var wafRuleIDs = []WAFRule{
 	// 104 (2026-12-13): a GET / HEAD / POST for a secret file by name (.env,
 	// a Git checkout, an SSH key, cloud credentials, Terraform state, a shell
 	// history, a wp-config.* copy, a PHP .bak / .old / .save copy or a PHP
-	// file's editor leftover (~, .swp, .swo, .orig)). The
-	// in-path twin of the malpath list, which acts only after the access log
-	// line, so the first request is served. Logonly burn-in: no block rule,
-	// so the family is never armed for waf_security. WHEN PROMOTING TO BLOCK,
-	// set HoldAutoblock: true here in the same change (TestWAFSecurityRuleHolds
-	// refuses it on a logonly rule today); without it the promotion arms
-	// WAF_SECRET_FILE for waf_security (key SECRET_FILE).
-	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE", DefaultMode: "logonly"},
+	// file's editor leftover (~, .swp, .swo, .orig); since 2026-12-20 also a
+	// client dotfile with a token, an SFTP config, appsettings*.json,
+	// docker-compose*.yml, /.docker/, /.kube/, a framework's secrets YAML,
+	// /wp-content/debug.log and database dumps by name). The in-path twin of
+	// the malpath list, which acts only after the access log line, so the
+	// first request is served. Logonly burn-in from 2026-12-13; block (an edge
+	// 403) since 2026-12-20 after a clean 7-day fleet read (~136k hits on 6
+	// nodes, no visitor's request), with its ban HELD: the scanners it meets
+	// rotate thousands of addresses (a GCP sweep on 2026-12-20), and the
+	// malpath challenge and its escalation stay what bans. The hold also keeps
+	// WAF_SECRET_FILE (key SECRET_FILE), armed by this block rule, from
+	// banning: RULE_104 = 1 arms it.
+	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE", DefaultMode: "block", HoldAutoblock: true},
 
 	// 2xx client identity
 	// Mixed-mode: challenge is the parent default; score >= 99 is hard-blocked in Lua.

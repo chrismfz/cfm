@@ -20,7 +20,27 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **WAF rule 104 (`rule_secret_file_path`, a secret file asked for by name)
+  is now `block`: an edge 403, with its nft ban held (`RULE_104 = 0`).** Its
+  7-day logonly read on 6 nodes held ~136 000 hits and no visitor's request.
+  On 2026-12-20 a scanner sweeping from ~1 300 Google Cloud addresses reached
+  PHP on every node with these names (each address's first `.env` was served
+  by the origin), and took orion and titan to 99 % CPU. A per-address ban does
+  not keep up with such a sweep, so the malpath challenge and its escalation
+  stay what bans; `RULE_104 = 1` arms the 6h ban. On the panel ports the
+  rule blocks too; a `/cpsess<N>/` path (File Manager, the database backup
+  download) never matches.
+- **Rule 104 names more secret files**, each one scanners asked for in the
+  fleet's edge logs that day: client dotfiles with a token (`.npmrc`,
+  `.netrc`, `.pgpass`, `.my.cnf`, `.s3cfg`, `.pypirc`, `.boto`), SFTP configs
+  (`sftp-config.json`, `.vscode/sftp.json`, `.ftpconfig`),
+  `appsettings*.json`, `docker-compose*.yml`, `/.docker/`, `/.kube/`,
+  `secrets` / `database` / `parameters` `.yml`, `/wp-content/debug.log` and
+  database dumps by name (`db.sql`, `dump.sql.gz`, ...). A single-page app's
+  runtime config (`/config.json`, `/env.js`, ...) stays out: sites on the
+  fleet serve them. The malpath list gains the four dump names it lacked
+  (`db_backup.sql`, `mysqldump.sql`, `dbdump.sql`, `www.sql`).
 
 ## 2026.12.20
 
