@@ -155,6 +155,10 @@ cfm edge check                                  # every line ok
 Check from another host: a few sites over http and https, the panel ports
 (2083/2087/2096), SSH and mail. Way back: `cfm edge panel off; cfm edge off`.
 
+Body facts (rules 418 / 419) come on by themselves at the next CFM package
+deploy with the edge running (`cfm edge body default`); to have them now:
+`cfm edge body on` (`docs/edge-body-facts.md`).
+
 ## 6. Afterwards
 
 - Write the change into the host's own notes (`/root/OPS.md` on the fleet).

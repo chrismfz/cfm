@@ -141,7 +141,7 @@ const usage = `Usage:
   cfm edge ipv6 [status]           the IPv6 listen decision of every installed engine (docs/edge-ipv6.md)
   cfm edge ipv6 on [engine] | off  lift / set the EDGE_LISTEN_V6 kill switch, then render (RELOADS a running edge)
   cfm edge body [status]           cfm-edge's request-body facts: on, off or not reported (docs/edge-body-facts.md)
-  cfm edge body on | off           write / remove the cfm_body drop-in (RELOADS a running edge)
+  cfm edge body on | off | default  write the cfm_body drop-in / its OFF marker (RELOADS a running edge); default: the package deploy's on-if-undecided
   cfm edge certs [status]          cfm-edge's native certificate store: off, shadow or serving (docs/ssl-collector.md)
   cfm edge certs serve on | off    let the edge serve the store's certificates, or not (RELOADS the edge)
   cfm edge check [--json] [--window N]

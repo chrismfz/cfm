@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **Edge body facts are on by default.** Every CFM package deploy now runs
+  `cfm edge body default`, which turns cfm-edge's body facts on (and with
+  them WAF rules 418 / 419) where nothing was decided yet: no
+  `/etc/cfm-edge/cfm-body.conf`, cfm-edge has `ngx_cfm` and runs. It tests
+  the config and never reloads (the package reloads the edge after the
+  deploy). A new or rebuilt node no longer needs `cfm edge body on` by hand;
+  the 8 fleet nodes, all on already, do not change. `cfm edge body off` now
+  writes an OFF marker in place of the drop-in, so a node turned off stays
+  off across upgrades (`docs/edge-body-facts.md`). **A node turned off
+  before this release has no file, which now reads as "not decided"**: the
+  upgrade turns it on; run `cfm edge body off` once to keep it off. On a
+  cfm-edge without `ngx_cfm` (a downgrade), the deploy removes CFM's own
+  drop-in with a WARNING, so the edge's config test keeps passing.
 
 ## 2026.12.20
 

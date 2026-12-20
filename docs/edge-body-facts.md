@@ -8,17 +8,40 @@ and the attack markers found in them, with where (`past=1` = past the 32 KB
 the Lua WAF reads). The format and the rules are cfm-edge's
 `modules/cfm_body/README.md`.
 
-**Shadow.** Nothing reads the facts yet: no WAF rule, no detector, no ban.
-Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The WAF's body
-parsing and the 32 KB window".
+**Who reads them.** WAF rules 419 (a disguised or polyglot upload) and 418
+(PHP past the 32 KB the Lua reads; files block, fields log only) read the
+facts, both at block with the ban held (`docs/waf.md`). No facts (an edge
+without the module, body facts off) is "not reported": both rules stand
+down. Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The
+WAF's body parsing and the 32 KB window".
 
 ## On and off
 
 ```bash
 cfm edge body            # status: on, off, or not reported
 cfm edge body on         # write the drop-in, test the config, reload
-cfm edge body off        # remove it, test the config, reload
+cfm edge body off        # write the OFF marker, test the config, reload
+cfm edge body default    # the package deploy's step: on where nothing was decided
 ```
+
+**On by default (2026-12-20).** Every CFM package deploy
+(`package-proxy-config-deploy.sh`, for an adopted cfm-edge) runs `cfm edge
+body default`. It writes CFM's drop-in only when there is no file at all
+and cfm-edge has `ngx_cfm` and runs, tests the config with it (and takes it
+out again on a failure), and never reloads: the package reloads the running
+edge after the deploy. A new or rebuilt node so gets body facts, and with
+them rules 418 / 419, at its first CFM package deploy after the edge runs.
+Any file there is a decision and is left as it is: CFM's drop-in, an older
+CFM text, the operator's own, or the OFF marker (a marker with a directive
+added by hand counts as the operator's own). It only ever creates the file
+(a link, which fails on an existing one), so an operator's `off` written
+meanwhile wins. One exception: on a cfm-edge without `ngx_cfm` (a downgrade
+to a build older than 2026-12-15), `default` removes CFM's own drop-in, with
+a WARNING, because its config test would fail and with it the next reload or
+restart; the file is then "not decided" again, and on comes back once
+cfm-edge has the module. A new node gets body facts at the first CFM package
+deploy after its edge runs (`install-edge.sh` runs no deploy); `cfm edge body
+on` has them now.
 
 - `on` writes `/etc/cfm-edge/cfm-body.conf`, which `cfm-edge.conf` includes
   as a glob (`cfm-body.con[f]`: no file, nothing included). It runs
@@ -28,10 +51,14 @@ cfm edge body off        # remove it, test the config, reload
 - `on` is refused when cfm-edge is not running, or when its `-V` shows no
   `modules/ngx_cfm` (a build older than 2026-12-15, which refuses
   `cfm_body`), or when `-V` cannot be read.
-- `off` removes the drop-in, also a hand-written one (the virgo and titan
-  canaries, 2026-12-14: `cfm edge body on` replaces theirs with CFM's).
-- The drop-in is the state: there is no cfm.conf key. Nothing else would
-  read one, and a key beside the file could disagree with it.
+- `off` replaces the drop-in, also a hand-written one (the virgo and titan
+  canaries, 2026-12-14: `cfm edge body on` replaces theirs with CFM's), with
+  the OFF marker: a file with no directive that records the operator's
+  "off", so the package deploy's default keeps it off. With no file at all,
+  `off` only writes the marker (nothing to reload). `on` replaces the marker.
+- The drop-in is the state, "off" included: there is no cfm.conf key.
+  Nothing else would read one, and a key beside the file could disagree with
+  it. Absent = not decided (`cfm edge body` says so), the marker = off.
 - `cfm edge` (the summary) shows the same line. An edge without the module,
   or a cfm-edge `-V` that cannot be read, is "not reported", never "off". A
   drop-in on a cfm-edge without the module is BROKEN: its config test fails,

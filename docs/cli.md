@@ -264,7 +264,8 @@ cfm edge realip [status|fix]     # = cfm realip …
 cfm edge ipv6 [status]           # the IPv6 listen decision of every installed engine
 cfm edge ipv6 on [engine] | off  # lift / set the EDGE_LISTEN_V6 kill switch in /etc/cfm/cfm.conf, then render (reloads a running edge; off renders every engine; docs/edge-ipv6.md)
 cfm edge body [status]           # cfm-edge's request-body facts: on, off or not reported
-cfm edge body on | off           # write / remove /etc/cfm-edge/cfm-body.conf, test, reload a running edge (docs/edge-body-facts.md)
+cfm edge body on | off           # write /etc/cfm-edge/cfm-body.conf / its OFF marker, test, reload a running edge (docs/edge-body-facts.md)
+cfm edge body default            # the package deploy's step: on only where nothing was decided (no file); tests, never reloads
 cfm edge check [--json] [--window N]      # the edge_health checks (docs/edge-health.md); exit 0 only when all ok
 ```
 
