@@ -560,9 +560,12 @@ is the decision log it cites, not a chat):
        included, answered as expected. A field, a call next to a superglobal
        (`_SG_`, what a PHP tutorial says) and `HIDDEN` stay logonly: the
        facts' `past=1` is the body's, so an early `<?php` in a long post
-       would count (independent review). **Next, on cfm-edge's side:**
-       report `past` per part (the marker that ended past 32 KB), so 418 can
-       block a field whose PHP itself sits past the window.
+       would count (independent review). cfm-edge reports `past` per part
+       since 2026-12-19 (#83, `pm=1`). **[decided 2026-12-21] Fields stay
+       logonly:** the first ~2.5 days with it saw 5 field hits on the fleet,
+       all one shop's Code Snippets saves under `/el/` / `/en/`, and no
+       attack (`docs/waf.md` "Fields stay logonly"). Re-measured on
+       2027-01-04; a field block needs attacks only 418 sees in a field.
      - **Step 2, plan: the body scan moves into the module, the decision
        stays in Lua.** The cost is reading the bytes: the Lua rules spend
        ~14 ms on a cut body's first 32 KB, the module 13–34 µs (p50) on a
