@@ -100,3 +100,56 @@ func TestWriteBuildMarker_Atomic(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMarker_BPFDigestRoundtrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marker")
+	want := BuildMarker{Version: "2026.12.20-1.194549.el9", BuildTime: "2026-12-20T19:45:49", BPF: "0123abcd-g1"}
+	if err := WriteBuildMarker(path, want); err != nil {
+		t.Fatal(err)
+	}
+	got, present, err := ReadBuildMarker(path)
+	if err != nil || !present || !got.Equal(want) {
+		t.Fatalf("roundtrip: got=%+v present=%v err=%v", got, present, err)
+	}
+}
+
+// A marker written before the BPF digest (two fields) still parses, with
+// no digest.
+func TestReadBuildMarker_LegacyTwoFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marker")
+	if err := os.WriteFile(path, []byte("2026.12.20\t2026-12-20T00:48:47\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, present, err := ReadBuildMarker(path)
+	if err != nil || !present {
+		t.Fatalf("present=%v err=%v", present, err)
+	}
+	if got.Version != "2026.12.20" || got.BuildTime != "2026-12-20T00:48:47" || got.BPF != "" {
+		t.Fatalf("legacy marker parsed as %+v", got)
+	}
+}
+
+func TestPinsReusable(t *testing.T) {
+	b1 := BuildMarker{Version: "2026.12.20", BuildTime: "T1"}
+	b2 := BuildMarker{Version: "2026.12.20", BuildTime: "T2"}
+	withBPF := func(m BuildMarker, d string) BuildMarker { m.BPF = d; return m }
+	cases := []struct {
+		name            string
+		pinned, running BuildMarker
+		want            bool
+	}{
+		{"new build, same BPF: adopt (no teardown on upgrade)", withBPF(b1, "aa-g1"), withBPF(b2, "aa-g1"), true},
+		{"same build, same BPF", withBPF(b1, "aa-g1"), withBPF(b1, "aa-g1"), true},
+		{"BPF changed: refresh", withBPF(b1, "aa-g1"), withBPF(b2, "bb-g1"), false},
+		{"loader generation bumped: refresh", withBPF(b1, "aa-g1"), withBPF(b2, "aa-g2"), false},
+		{"BPF changed, same build string: refresh", withBPF(b1, "aa-g1"), withBPF(b1, "bb-g1"), false},
+		{"legacy marker, new build: refresh once", b1, withBPF(b2, "aa-g1"), false},
+		{"legacy marker, same build: adopt", b1, withBPF(b1, "aa-g1"), true},
+	}
+	for _, tc := range cases {
+		got, why := pinsReusable(tc.pinned, tc.running)
+		if got != tc.want || why == "" {
+			t.Errorf("%s: got %v (%q), want %v", tc.name, got, why, tc.want)
+		}
+	}
+}

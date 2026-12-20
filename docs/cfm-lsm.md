@@ -969,10 +969,52 @@ with no process holding an fd.
 `enabled = true`. If pins exist it adopts them (`AdoptPinned`), refreshes
 the maps (new accounts, new setuid binaries), and starts the drain
 goroutine that feeds the log, notify and kmsg. If none exist it runs
-preflight and creates them itself. The build that pinned is recorded in
-`/var/lib/cfm/lsm-build-version`; after a package upgrade the daemon
-tears the old pins down and re-enables with the new BPF. Daemon shutdown
-closes its fds; the pinned programs stay attached.
+preflight and creates them itself. The activation runs in its own
+goroutine, never on the daemon's main tick loop: a refresh can wait on the
+kernel for minutes (below). Daemon shutdown closes its fds; the pinned
+programs stay attached.
+
+### Upgrades: when the pins are rebuilt, and how they are torn down
+
+`/var/lib/cfm/lsm-build-version` records the build that pinned and, since
+2026-12-20, a digest of its BPF (`RunningBPFDigest`: sha256 of the embedded
+object plus `bpfLoaderGeneration`). On a daemon start after an upgrade:
+
+- **same BPF digest, whatever the build: the pins are adopted** and the
+  marker is restamped. Most releases do not touch the BPF, so most upgrades
+  tear nothing down (`lsm.log`: `build changed but its BPF did not`).
+- **BPF changed**, or a marker from before the digest with a different
+  build: the old pins are torn down and the new BPF is loaded.
+
+Bump `bpfLoaderGeneration` (`bpf_digest.go`) in a change to the load-time
+logic that shapes the pinned state without changing the object: which
+program a policy attaches, the constants rewritten at load, the pin names,
+the layout the daemon writes into the maps.
+
+**The teardown is paced, one link at a time** (`paced_unpin.go`). Releasing
+a pinned LSM/fentry link empties its hook's BPF trampoline, and an EL9/EL10
+kernel then unregisters the ftrace direct call, which waits for an RCU-tasks
+grace period (`ftrace_shutdown` → `synchronize_rcu_tasks`) under ftrace's
+`direct_mutex`. One link costs one grace period, and the releases run one
+after another. EL8's 4.18 kernel does no such wait: the same refresh takes
+under 2 s there and 5 to 7 s on EL9. Removing all 28 pins at once queued 28
+releases in kworkers, and the daemon's next `bpf_prog_load` waited behind
+them in `bpf_trampoline_get`. Under load a grace period took 10 to 60 s:
+- qualityweb (EL10) logged `task cfm blocked for more than 122 seconds`
+  after the cfm upgrades of 2026-12-01 and 2026-12-18 (the refresh took
+  5 min 35 s);
+- titan (EL9, `kernel.hung_task_panic = 1`) panicked and rebooted after the
+  upgrade of 2026-12-20.
+
+So each pin is removed only once the previous link's program ID is gone
+(the kernel has released it), which keeps at most one release waiting on
+the kernel's locks. A release slower than 60 s stops the teardown: the
+remaining pins stay (the old programs keep running, nothing drains them
+meanwhile), and the daemon logs `refresh: the kernel has not released …;
+paused`, then resumes 2 minutes later. The maps go, and the fresh load
+starts, only once every link is released. `cfm lsm disable` (and so
+`restart`) use the same pacing, print each release, and stop with
+`Disable PAUSED` on a stalled one; running it again resumes.
 
 ### What survives daemon downtime
 

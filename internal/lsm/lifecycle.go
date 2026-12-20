@@ -115,6 +115,50 @@ type Lifecycle struct {
 	// still picked up on the very next tick regardless of backoff state.
 	activationBackoff     time.Duration
 	nextActivationAttempt time.Time
+
+	// activating is true while the activation goroutine runs (adopt, or
+	// refresh + preflight + load + attach). ApplyConfig never runs the
+	// activation itself: a refresh waits on the kernel for seconds, and
+	// under load for minutes (paced_unpin.go), and ApplyConfig is called
+	// from the daemon's main tick loop. activationDone is closed when the
+	// goroutine ends; activationCancel stops a teardown between two links.
+	activating       bool
+	activationDone   chan struct{}
+	activationCancel context.CancelFunc
+	// stopping is set by Stop; an activation that ends after it closes
+	// the loader it built instead of starting a drain.
+	stopping bool
+
+	// refreshPending is the program of a stale pin whose release the
+	// paced teardown started and did not see finish (refreshPendingName
+	// is its pin). The next attempt waits for it before it removes
+	// another pin. nextRefreshAttempt gates that attempt. Touched only by
+	// the activation goroutine (one at a time).
+	refreshPending     uint32
+	refreshPendingName string
+	nextRefreshAttempt time.Time
+
+	// pinOps is the kernel surface of the paced teardown (faked in tests).
+	pinOps linkPinOps
+}
+
+// stopActivationWait bounds how long Stop waits for an activation in
+// flight (a package var so tests need not wait 2 s).
+var stopActivationWait = 2 * time.Second
+
+// refreshRetryAfter is the wait before a stalled refresh tries again.
+const refreshRetryAfter = 2 * time.Minute
+
+// errRefreshDeferred is returned by openOrCreateLoader while a refresh's
+// paced teardown has not finished (a release still pending, or pins left).
+// A stalled attempt logs once; the ticks between two attempts
+// (refreshRetryAfter) are quiet.
+var errRefreshDeferred = errors.New("lsm refresh deferred: stale pin release still pending")
+
+// lsmOpenLoader is the activation core the activation goroutine runs; a
+// package var so tests can stand in for the kernel.
+var lsmOpenLoader = func(l *Lifecycle, ctx context.Context, conf *Conf) (*Loader, bool, error) {
+	return l.openOrCreateLoader(ctx, conf)
 }
 
 // NewLifecycle returns a fresh lifecycle. Safe to call before any
@@ -124,7 +168,7 @@ type Lifecycle struct {
 // haven't been updated still work; the adopt path then treats every
 // existing pin as stale (one-time refresh per startup).
 func NewLifecycle(build BuildMarker) *Lifecycle {
-	return &Lifecycle{build: build}
+	return &Lifecycle{build: withRunningBPF(build), pinOps: kernelLinkPinOps{}}
 }
 
 // ApplyConfig checks whether cfm-lsm should be active and, if so,
@@ -250,13 +294,50 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context) {
 		return
 	}
 
-	loader, fresh, err := l.openOrCreateLoader(conf)
+	if l.activating {
+		// An activation (possibly a paced refresh waiting on the kernel)
+		// is already running; it reports its own outcome.
+		l.mu.Unlock()
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	actCtx, actCancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	l.activating = true
+	l.activationDone = done
+	l.activationCancel = actCancel
+	l.mu.Unlock()
+
+	go l.activate(ctx, actCtx, actCancel, done, conf)
+}
+
+// activate runs one activation attempt off the caller's goroutine: adopt
+// the pins, or refresh them (paced) and load fresh ones, then start the
+// drain. ctx is the daemon's (the drain lives under it); actCtx ends the
+// attempt early (Stop).
+func (l *Lifecycle) activate(ctx, actCtx context.Context, actCancel context.CancelFunc, done chan struct{}, conf *Conf) {
+	defer close(done)
+	defer actCancel()
+
+	loader, fresh, err := lsmOpenLoader(l, actCtx, conf)
+
+	l.mu.Lock()
+	l.activating = false
 	if err != nil {
 		l.mu.Unlock()
 		// openOrCreateLoader already surfaced the reason (log, and kmsg
-		// for load/attach failures); a backoff-deferred attempt returns
-		// errActivationBackoff silently by design. Either way we stay
-		// dormant this tick.
+		// for load/attach failures); a backoff- or refresh-deferred
+		// attempt returns silently by design. Either way we stay
+		// dormant until a later tick.
+		return
+	}
+	if l.stopping {
+		l.mu.Unlock()
+		if cerr := loader.Close(); cerr != nil {
+			logging.LogfLSM("[lsm] loader close after stop: %v", cerr)
+		}
 		return
 	}
 
@@ -329,54 +410,77 @@ func (l *Lifecycle) ApplyConfig(ctx context.Context) {
 // bpffs is RAM-only, so on every boot the daemon comes up to find
 // no pins, runs the same load+attach+pin work `cfm lsm enable` would
 // have done, and resumes protection without operator intervention.
-func (l *Lifecycle) openOrCreateLoader(conf *Conf) (loader *Loader, fresh bool, err error) {
+func (l *Lifecycle) openOrCreateLoader(ctx context.Context, conf *Conf) (loader *Loader, fresh bool, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	pinned := InspectPinned(DefaultPinDir)
-	if pinned.Exists && len(pinned.Links) > 0 {
-		// Version-marker gate: compare the build that stamped the pins
-		// against this binary. Mismatch (or absent marker on a host
-		// that pinned with an older marker-unaware build) → tear down
-		// and fall through to the fresh path so the new BPF gets
-		// loaded. Preflight inside the fresh path is the safety net:
-		// if it FAILs (kernel mismatch, missing BTF), the fresh path
-		// returns an error and the host is left without LSM coverage
-		// — that's the documented trade-off and matches what the
-		// operator would see if they ran `cfm lsm restart` by hand.
-		pinnedBuild, present, rerr := ReadBuildMarker(DefaultBuildVersionMarker)
-		if rerr != nil {
-			logging.LogfLSM("[lsm] startup version check: marker at %s unreadable (%v); treating as stale and refreshing",
-				DefaultBuildVersionMarker, rerr)
-		}
-		switch {
-		case !present:
-			logging.LogfLSM("[lsm] startup version check: no marker at %s — pinned BPF was loaded by a pre-marker build; refreshing to running=%q",
-				DefaultBuildVersionMarker, l.build.String())
-		case !pinnedBuild.Equal(l.build):
-			logging.LogfLSM("[lsm] startup version check: pinned=%q running=%q — build changed since pins were created; refreshing",
-				pinnedBuild.String(), l.build.String())
-		default:
-			logging.LogfLSM("[lsm] startup version check: pinned=%q matches running build; adopting existing pins",
-				pinnedBuild.String())
-			lr, err := AdoptPinned(DefaultPinDir, LoaderOptions{EventBufferSize: 1024})
-			if err != nil {
-				logging.LogfLSM("[lsm] adopt pinned state at %s failed: %v", DefaultPinDir, err)
-				KmsgStatef("ISSUE", "adopt pinned state at %s failed: %v", DefaultPinDir, err)
-				return nil, false, err
+	if l.refreshPending != 0 || (pinned.Exists && len(pinned.Links) > 0) {
+		// Version-marker gate: compare what stamped the pins against
+		// this binary. The same BPF digest adopts whatever the build (the
+		// usual upgrade: the BPF did not change, so nothing is torn
+		// down); a changed BPF, or a pre-digest marker from another
+		// build, refreshes. The decision is made afresh on every attempt
+		// while link pins exist, a resumed refresh included: an operator's
+		// `cfm lsm restart` during a paused refresh leaves current pins
+		// that must be adopted, not torn down. A pending release with no
+		// link pins left is only waited for (below), before any load.
+		// Preflight inside the fresh path is the safety net: if it FAILs
+		// (kernel mismatch, missing BTF), the host is left without LSM
+		// coverage — the documented trade-off, as with `cfm lsm restart`
+		// by hand.
+		if pinned.Exists && len(pinned.Links) > 0 {
+			pinnedBuild, present, rerr := ReadBuildMarker(DefaultBuildVersionMarker)
+			if rerr != nil {
+				logging.LogfLSM("[lsm] startup version check: marker at %s unreadable (%v); treating as stale and refreshing",
+					DefaultBuildVersionMarker, rerr)
 			}
-			// Healthy adopt clears any fresh-path backoff so a later
-			// pin loss re-enters the fresh path without an inherited wait.
-			l.resetActivationBackoff()
-			return lr, false, nil
+			reusable, why := false, "no marker"
+			if present {
+				reusable, why = pinsReusable(pinnedBuild, l.build)
+			}
+			switch {
+			case !present:
+				logging.LogfLSM("[lsm] startup version check: no marker at %s — pinned BPF was loaded by a pre-marker build; refreshing to running=%q",
+					DefaultBuildVersionMarker, l.build.String())
+			case !reusable:
+				logging.LogfLSM("[lsm] startup version check: pinned=%q running=%q — %s; refreshing",
+					pinnedBuild.String(), l.build.String(), why)
+			default:
+				logging.LogfLSM("[lsm] startup version check: pinned=%q running=%q — %s; adopting existing pins",
+					pinnedBuild.String(), l.build.String(), why)
+				lr, err := AdoptPinned(DefaultPinDir, LoaderOptions{EventBufferSize: 1024})
+				if err != nil {
+					logging.LogfLSM("[lsm] adopt pinned state at %s failed: %v", DefaultPinDir, err)
+					KmsgStatef("ISSUE", "adopt pinned state at %s failed: %v", DefaultPinDir, err)
+					return nil, false, err
+				}
+				// The pins now belong to this build: stamp it, so the
+				// marker names the running build and its BPF digest.
+				if !pinnedBuild.Equal(l.build) {
+					if werr := WriteBuildMarker(DefaultBuildVersionMarker, l.build); werr != nil {
+						logging.LogfLSM("[lsm] version marker write failed at %s: %v", DefaultBuildVersionMarker, werr)
+					}
+				}
+				// Healthy adopt clears any fresh-path backoff so a later
+				// pin loss re-enters the fresh path without an inherited wait,
+				// and ends any refresh this one replaced (its pending
+				// release was of an old program; the kernel finishes it).
+				l.resetActivationBackoff()
+				l.refreshPending, l.refreshPendingName = 0, ""
+				l.nextRefreshAttempt = time.Time{}
+				return lr, false, nil
+			}
 		}
-		// Stale pin → unpin so the fresh path below has a clean slate.
-		// UnpinAll is best-effort; if it leaves residue the fresh path
-		// will likely fail to attach (EBUSY on link create) and log a
-		// loud error rather than silently load nothing.
-		if uerr := UnpinAll(DefaultPinDir); uerr != nil {
-			logging.LogfLSM("[lsm] refresh: failed to remove stale pins at %s: %v (continuing — fresh attach may fail)",
-				DefaultPinDir, uerr)
-			KmsgStatef("ISSUE", "refresh: stale pin removal failed: %v", uerr)
-		} else {
-			logging.LogfLSM("[lsm] refresh: stale pins removed at %s; entering fresh-enable path", DefaultPinDir)
+		// Stale pins → paced teardown, one link release at a time
+		// (paced_unpin.go). It never piles releases up on the kernel's
+		// trampoline locks, and it stops when one release is slow,
+		// leaving the rest pinned (the old programs keep running) for a
+		// later attempt. Only a complete teardown goes on to the fresh
+		// load: a load or attach started while a release is pending
+		// waits on the same locks.
+		if err := l.refreshStalePins(ctx, DefaultPinDir); err != nil {
+			return nil, false, err
 		}
 	}
 
@@ -465,9 +569,15 @@ func (l *Lifecycle) openOrCreateLoader(conf *Conf) (loader *Loader, fresh bool, 
 		l.noteFreshActivationFailure(now)
 		logging.LogfLSM("[lsm] auto-enable failed: %v (next retry in %s)", lerr, l.activationBackoff)
 		KmsgStatef("ISSUE", "auto-enable failed: %v", lerr)
-		// Try to clean up any partial pin state so the next reload
-		// tick starts from scratch rather than half-pinned.
-		_ = UnpinAll(DefaultPinDir)
+		// Clean up any partial pin state so the next reload tick starts
+		// from scratch rather than half-pinned: paced, like a refresh
+		// (whatever it leaves is resumed by the next attempt's refresh,
+		// the marker being stale or absent).
+		if res := pacedUnpinAll(ctx, DefaultPinDir, l.linkPinOps(), daemonUnpinPacing, 0, "", nil); !res.Done() {
+			l.refreshPending, l.refreshPendingName = res.Pending, res.PendingName
+			logging.LogfLSM("[lsm] auto-enable cleanup left %d pin(s) (pending=%s err=%v); the next attempt resumes it",
+				res.Remaining, res.PendingName, res.Err)
+		}
 		return nil, false, lerr
 	}
 	// Stamp the marker so the NEXT daemon start can detect a stale
@@ -485,8 +595,52 @@ func (l *Lifecycle) openOrCreateLoader(conf *Conf) (loader *Loader, fresh bool, 
 	return lr, true, nil
 }
 
+// linkPinOps is the paced teardown's kernel surface: the kernel's unless
+// a test set its own.
+func (l *Lifecycle) linkPinOps() linkPinOps {
+	if l.pinOps == nil {
+		return kernelLinkPinOps{}
+	}
+	return l.pinOps
+}
+
+// refreshStalePins tears the stale pins under pinDir down, one link
+// release at a time, resuming a teardown an earlier attempt left. It
+// returns nil once every pin is gone and released, and errRefreshDeferred
+// while one is not (each stalled attempt logs why). Called only from the
+// activation goroutine.
+func (l *Lifecycle) refreshStalePins(ctx context.Context, pinDir string) error {
+	now := lsmActivationClock()
+	if now.Before(l.nextRefreshAttempt) {
+		return errRefreshDeferred
+	}
+	res := pacedUnpinAll(ctx, pinDir, l.linkPinOps(), daemonUnpinPacing, l.refreshPending, l.refreshPendingName, nil)
+	l.refreshPending, l.refreshPendingName = res.Pending, res.PendingName
+	if res.Done() {
+		l.nextRefreshAttempt = time.Time{}
+		logging.LogfLSM("[lsm] refresh: stale pins removed at %s (%d link(s) released in %s, slowest %s %s); entering fresh-enable path",
+			pinDir, res.Released, res.Total.Round(time.Millisecond), res.SlowestName, res.Slowest.Round(time.Millisecond))
+		return nil
+	}
+	l.nextRefreshAttempt = now.Add(refreshRetryAfter)
+	switch {
+	case res.Err != nil:
+		logging.LogfLSM("[lsm] refresh: stale pin removal at %s failed after %d release(s): %v; %d pin(s) left, retry in %s",
+			pinDir, res.Released, res.Err, res.Remaining, refreshRetryAfter)
+		KmsgStatef("ISSUE", "refresh: stale pin removal failed: %v", res.Err)
+	case res.Pending != 0:
+		logging.LogfLSM("[lsm] refresh: the kernel has not released %s after %s (an RCU-tasks grace period is slow: host under load?); "+
+			"paused with %d pin(s) left, the old programs keep running; retry in %s",
+			res.PendingName, daemonUnpinPacing.ReleaseWait, res.Remaining, refreshRetryAfter)
+		KmsgStatef("ISSUE", "refresh paused: release of %s pending past %s; %d pin(s) left", res.PendingName, daemonUnpinPacing.ReleaseWait, res.Remaining)
+	default:
+		logging.LogfLSM("[lsm] refresh: interrupted with %d pin(s) left at %s", res.Remaining, pinDir)
+	}
+	return errRefreshDeferred
+}
+
 // freshActivationDue reports whether the fresh auto-enable path may run
-// at time now. Called with l.mu held.
+// at time now. Called only from the activation goroutine (one runs at a time).
 func (l *Lifecycle) freshActivationDue(now time.Time) bool {
 	return !now.Before(l.nextActivationAttempt)
 }
@@ -494,7 +648,7 @@ func (l *Lifecycle) freshActivationDue(now time.Time) bool {
 // noteFreshActivationFailure grows the fresh-path backoff after a failed
 // auto-enable attempt and arms the next-attempt gate. The first failure
 // waits activationBackoffInitial; each subsequent failure doubles the
-// wait up to activationBackoffMax. Called with l.mu held.
+// wait up to activationBackoffMax. Called only from the activation goroutine (one runs at a time).
 func (l *Lifecycle) noteFreshActivationFailure(now time.Time) {
 	switch {
 	case l.activationBackoff <= 0:
@@ -516,7 +670,7 @@ func (l *Lifecycle) noteFreshActivationFailure(now time.Time) {
 // failures (a transient blip mid-escalation must not reset spam
 // suppression and let doomed attempts resume at the 1-minute floor).
 // It therefore arms the next attempt at the larger of the fixed floor
-// and the current backoff. Called with l.mu held.
+// and the current backoff. Called only from the activation goroutine (one runs at a time).
 func (l *Lifecycle) armTransientRetry(now time.Time) {
 	wait := activationBackoffInitial
 	if l.activationBackoff > wait {
@@ -527,7 +681,7 @@ func (l *Lifecycle) armTransientRetry(now time.Time) {
 }
 
 // resetActivationBackoff clears the fresh-path backoff after a
-// successful activation. Called with l.mu held.
+// successful activation. Called only from the activation goroutine (one runs at a time).
 func (l *Lifecycle) resetActivationBackoff() {
 	l.activationBackoff = 0
 	l.nextActivationAttempt = time.Time{}
@@ -545,6 +699,25 @@ func (l *Lifecycle) Stop() {
 	if l == nil {
 		return
 	}
+	l.mu.Lock()
+	l.stopping = true
+	actCancel, actDone := l.activationCancel, l.activationDone
+	l.mu.Unlock()
+	// An activation in flight stops between two link releases; one
+	// blocked in the kernel (a load or attach waiting on a slow grace
+	// period) is not waited for past 2 s: it closes what it built when it
+	// returns (activate checks stopping).
+	if actCancel != nil {
+		actCancel()
+	}
+	if actDone != nil {
+		select {
+		case <-actDone:
+		case <-time.After(stopActivationWait):
+			logging.LogfLSM("[lsm] activation still running at stop (waiting on the kernel); not waiting for it")
+		}
+	}
+
 	l.mu.Lock()
 	cancel := l.drainCancel
 	done := l.drainDone
