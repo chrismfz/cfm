@@ -10933,7 +10933,14 @@ end)()
 --   * .env templates (.env.example, .env.sample, .env.dist, .env.template)
 --     are published on purpose and never match.
 -- Tags: ENV, GIT, SSH_KEY, SSH_DIR, AWS, HTPASSWD, TERRAFORM, CREDENTIALS,
--- HISTORY, WPCONFIG, PHP_BACKUP, PROC_ENVIRON.
+-- HISTORY, WPCONFIG, PHP_BACKUP, PROC_ENVIRON; since 2026-12-20 (the names a
+-- GCP sweep and the malpath list ask for, read from the fleet's edge logs)
+-- CRED_DOTFILE, SFTP_CONFIG, APPSETTINGS, APP_SECRETS, DOCKER,
+-- DOCKER_COMPOSE, KUBE, WP_DEBUG_LOG, SQL_DUMP. Never: a single-page app's
+-- runtime config (/config.json, /config.js, /env.js, /env.json,
+-- /runtime-config.json, /firebase-config.json): sites on the fleet serve
+-- them to their visitors' browsers (greenstrom.gr, ivessel.ai), and a
+-- Firebase web config is public by design.
 -- Built in a closure: the main chunk is at Lua's 200-local limit, so this
 -- section adds no local to it.
 _M.detect_secret_file_path = (function()
@@ -10943,7 +10950,28 @@ _M.detect_secret_file_path = (function()
     { "/.ssh/",             "SSH_DIR" },
     { "/.aws/",             "AWS" },
     { "/proc/self/environ", "PROC_ENVIRON" },
+    -- 2026-12-20 (the GCP sweep): a Docker / Kubernetes client's config
+    -- holds registry and cluster credentials.
+    { "/.docker/",          "DOCKER" },
+    { "/.kube/",            "KUBE" },
   }
+  -- 2026-12-20: whole paths, matched at the end of the path.
+  local SECRET_FILE_PATH_SUFFIXES = {
+    -- WordPress's WP_DEBUG_LOG default: paths, queries, sometimes
+    -- credentials and customers' e-mail addresses.
+    { "/wp-content/debug.log", "WP_DEBUG_LOG" },
+    -- An editor's SFTP plugin config, with the server's password.
+    { "/.vscode/sftp.json",    "SFTP_CONFIG" },
+  }
+  -- 2026-12-20: database dumps by the names the sweeps ask for (no generic
+  -- *.sql: a site may publish one on purpose), each also gzip / zip / tar.gz
+  -- / bz2 compressed.
+  local SECRET_FILE_SQL_STEMS = {
+    ["database"] = true, ["dump"] = true, ["db"] = true, ["backup"] = true,
+    ["mysql"] = true, ["db_backup"] = true, ["data"] = true,
+    ["mysqldump"] = true, ["dbdump"] = true, ["www"] = true,
+  }
+  local SECRET_FILE_SQL_EXTS = { ".sql", ".sql.gz", ".sql.zip", ".sql.tar.gz", ".sql.bz2" }
   local SECRET_FILE_NAMES = {
     [".env"]             = "ENV",
     [".git"]             = "GIT",
@@ -10959,6 +10987,27 @@ _M.detect_secret_file_path = (function()
     [".mysql_history"]   = "HISTORY",
     [".psql_history"]    = "HISTORY",
     [".python_history"]  = "HISTORY",
+    -- 2026-12-20 (the GCP sweep and the malpath list): client dotfiles
+    -- that hold a token or a password.
+    [".npmrc"]           = "CRED_DOTFILE",
+    [".pypirc"]          = "CRED_DOTFILE",
+    [".netrc"]           = "CRED_DOTFILE",
+    [".pgpass"]          = "CRED_DOTFILE",
+    [".my.cnf"]          = "CRED_DOTFILE",
+    [".s3cfg"]           = "CRED_DOTFILE",
+    [".boto"]            = "CRED_DOTFILE",
+    [".dockercfg"]       = "DOCKER",
+    ["sftp-config.json"] = "SFTP_CONFIG",
+    [".ftpconfig"]       = "SFTP_CONFIG",
+    -- An ASP.NET app's settings (connection strings); a framework's
+    -- secrets / database settings (Rails, Symfony).
+    ["appsettings.json"] = "APPSETTINGS",
+    ["secrets.yml"]      = "APP_SECRETS",
+    ["secrets.yaml"]     = "APP_SECRETS",
+    ["database.yml"]     = "APP_SECRETS",
+    ["database.yaml"]    = "APP_SECRETS",
+    ["parameters.yml"]   = "APP_SECRETS",
+    ["parameters.yaml"]  = "APP_SECRETS",
   }
   local SECRET_FILE_SUFFIXES = {
     { ".tfstate",              "TERRAFORM" },
@@ -10989,6 +11038,10 @@ _M.detect_secret_file_path = (function()
       local d = SECRET_FILE_DIRS[i]
       if has(p, d[1]) then return d[2] end
     end
+    for i = 1, #SECRET_FILE_PATH_SUFFIXES do
+      local s = SECRET_FILE_PATH_SUFFIXES[i]
+      if ends_with(p, s[1]) then return s[2] end
+    end
 
     local last = p:match("([^/]*)$") or ""
     if last == "" then return nil end
@@ -10996,6 +11049,21 @@ _M.detect_secret_file_path = (function()
     -- An editor's `name~` copy is the same file (.env~, .htpasswd~).
     local tag = SECRET_FILE_NAMES[last] or SECRET_FILE_NAMES[last:gsub("~$", "")]
     if tag then return tag end
+
+    -- appsettings.<environment>.json (appsettings.Production.json).
+    if last:match("^appsettings%.[%w_-]+%.json$") then return "APPSETTINGS" end
+    -- docker-compose.yml / .yaml and its per-environment copies
+    -- (docker-compose.prod.yml): the services' environment, passwords too.
+    if last:match("^docker%-compose%.ya?ml$")
+       or last:match("^docker%-compose%.[%w_-]+%.ya?ml$") then
+      return "DOCKER_COMPOSE"
+    end
+    for i = 1, #SECRET_FILE_SQL_EXTS do
+      local ext = SECRET_FILE_SQL_EXTS[i]
+      if ends_with(last, ext) and SECRET_FILE_SQL_STEMS[last:sub(1, #last - #ext)] then
+        return "SQL_DUMP"
+      end
+    end
 
     if last:sub(1, 5) == ".env." then
       for word in last:sub(6):gmatch("[^.]+") do

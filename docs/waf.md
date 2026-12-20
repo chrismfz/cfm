@@ -2025,9 +2025,11 @@ entry): find and clean it, as was done for PixelYourSite's `pys_enrich_data`.
 
 ## Rule 104 — `rule_secret_file_path` (a secret file asked for by name)
 
-Family **`WAF_SECRET_FILE`**, reason `WAF_SECRET_FILE:<tag>`, `logonly` since
-2026-12-13. Fires on a GET, HEAD or POST (Apache's default handler serves a
-static file to a POST too) whose path names a file that holds secrets:
+Family **`WAF_SECRET_FILE`**, reason `WAF_SECRET_FILE:<tag>`, `logonly` from
+2026-12-13, **`block` (an edge 403) since 2026-12-20, its ban held**
+(`HoldAutoblock`, `RULE_104 = 0`; see Tiers). Fires on a GET, HEAD or POST
+(Apache's default handler serves a static file to a POST too) whose path names
+a file that holds secrets:
 
 | Tag | Match (lowercased decoded path) |
 |---|---|
@@ -2037,6 +2039,19 @@ static file to a POST too) whose path names a file that holds secrets:
 | `TERRAFORM`, `CREDENTIALS` | last segment ends `.tfstate`, `.tfstate.backup`, `.tfvars`, `.tfvars.json`; `credentials.json`, `service-account.json`, `service_account.json` |
 | `WPCONFIG` | last segment starts `wp-config.` (`wp-config.php` and every copy: `.bak`, `.old`, `.txt`, `.php~`, `.php.swp`); `wp-config-sample.php` does not |
 | `PHP_BACKUP` | last segment contains `.php.bak`, `.php.old` or `.php.save`, or ends `.php~`, `.php.swp`, `.php.swo`, `.php.orig` (an editor leftover is served as source) |
+| `CRED_DOTFILE` | last segment exactly `.npmrc`, `.pypirc`, `.netrc`, `.pgpass`, `.my.cnf`, `.s3cfg`, `.boto` |
+| `DOCKER`, `KUBE` | the path contains `/.docker/` or `/.kube/`; or the last segment is exactly `.dockercfg` (`DOCKER`) |
+| `SFTP_CONFIG` | last segment exactly `sftp-config.json` or `.ftpconfig`; or the path ends `/.vscode/sftp.json` |
+| `APPSETTINGS` | last segment `appsettings.json` or `appsettings.<env>.json` |
+| `APP_SECRETS` | last segment exactly `secrets.yml` / `.yaml`, `database.yml` / `.yaml`, `parameters.yml` / `.yaml` |
+| `DOCKER_COMPOSE` | last segment `docker-compose.yml` / `.yaml` or `docker-compose.<env>.yml` / `.yaml` |
+| `WP_DEBUG_LOG` | the path ends `/wp-content/debug.log` |
+| `SQL_DUMP` | last segment `<stem>.sql`, `.sql.gz`, `.sql.zip`, `.sql.tar.gz` or `.sql.bz2`, the stem one of `database`, `dump`, `db`, `backup`, `mysql`, `db_backup`, `data`, `mysqldump`, `dbdump`, `www` (no generic `*.sql`: a site may publish one) |
+
+The rows from `CRED_DOTFILE` down were added on 2026-12-20, each a name the
+fleet's edge logs showed scanners asking for that day (a GCP sweep of
+~1 300 addresses on orion alone), all of them already on the malpath list
+(the four dump names it lacked were added there too).
 
 Every exact name in the table (`.env`, `.git`, `.git-credentials`, `.htpasswd`,
 the SSH keys, the histories) also matches its editor copy `name~`.
@@ -2065,6 +2080,13 @@ day with thousands of such requests in the access log.
   leaks nothing.
 - `.env` templates; a name that only contains a secret name
   (`/blog/environment/`, `.envrc`, `id_rsa.pub`, `wp-config-sample.php`).
+- A single-page app's runtime config: `/config.json`, `/config.js`,
+  `/env.js`, `/env.json`, `/runtime-config.json`, `/firebase-config.json`.
+  The 2026-12-20 sweep asked for them more than for anything else, but sites
+  on the fleet serve them to their visitors' browsers (greenstrom.gr,
+  ivessel.ai, with 200), and a Firebase web config is public by design.
+- A session path also covers cPanel's own database backup download
+  (`/cpsess<N>/getsqlbackup/<db>.sql.gz`).
 
 **To measure in the burn-in.** Shapes that match without being a secret,
 to count before a promotion (narrow the match or write an exclude if they
@@ -2078,15 +2100,24 @@ show up):
 - A POST matches git's smart HTTP served from a working tree
   (`POST /project/.git/git-upload-pack`), itself an exposure of the tree.
 
-**Tiers.** Logonly for the burn-in (count it from the headline and from
-`also_rule_ids`: a stronger rule on the same request keeps the headline).
-Then `block`, an edge 403 for that request only, with the ban held per rule:
-the promotion sets `HoldAutoblock: true` on the Go entry in the same change
-(`TestWAFSecurityRuleHolds` refuses the hold on a logonly rule today), and
-the malpath challenge and its escalation stay what bans. It runs late, after
-the held rules, so the promotion moves nothing. A block promotion arms the
-rule on the panel ports too (CLAUDE.md §6); both edges pass the decoded
-`ngx.var.uri`, query excluded.
+**Tiers.** Logonly for the burn-in, 2026-12-13 → 12-20. The read before the
+promotion (cfm.waf.log, 6 nodes, 7 days): ~136 000 hits from ~54 000
+addresses counted per node (orion 21 142, earth 50 265, virgo 23 761, mars 15 511, titan
+14 713, rigel 10 718), every sampled one a scanner's; none of the four shapes
+above from a visitor; no POST to a `.git` path; the GR/CY hits were scanners
+(a residential range walking `.php.save` / `.git/` names on mars) or one
+person reading their own `wp-config.php.bak-…` with curl (a 403 is right
+there too). That day a GCP sweep reached PHP with thousands of these names
+on every node, the first request per address served by the origin.
+
+`block` since 2026-12-20: an edge 403 for that request only, with the ban
+held per rule (`HoldAutoblock: true` on the Go entry, `RULE_104 = 0`): the
+sweeps rotate addresses faster than a per-address ban helps, and the malpath
+challenge and its escalation stay what bans. `RULE_104 = 1` arms the 6h nft
+ban. It runs late, after the held rules, so the promotion moved nothing else.
+The promotion arms the rule on the panel ports too (CLAUDE.md §6); both edges
+pass the decoded `ngx.var.uri`, query excluded, and a `/cpsess<N>/` path
+(File Manager, the database backup download) never matches.
 
 ## Rule 202 — `rule_ua_quoted` (a User-Agent wrapped in quotes)
 

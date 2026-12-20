@@ -140,6 +140,12 @@
 /db.sql
 /data.sql
 /mysql.sql
+# 2026-12-20: the rest of the dump names one sweep asked for on virgo (rule
+# 104 names the same ones in-path).
+/db_backup.sql
+/mysqldump.sql
+/dbdump.sql
+/www.sql
 .dbml
 # Not listed, on purpose: .sql.gz (cPanel's own "Download a MySQL Database
 # Backup" is /cpsess<N>/getsqlbackup/<db>.sql.gz — 20 of them in a migration
