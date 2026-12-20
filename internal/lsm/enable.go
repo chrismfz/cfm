@@ -4,11 +4,13 @@ package lsm
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 )
 
 // EnableOptions controls RunEnable behaviour.
@@ -213,7 +215,7 @@ func RunEnable(w io.Writer, opts EnableOptions) int {
 	// package upgrade and refresh the pins. Best-effort: a write
 	// failure here just means the next start treats the marker as
 	// absent and refreshes once (harmless, idempotent).
-	if werr := WriteBuildMarker(DefaultBuildVersionMarker, opts.Build); werr != nil {
+	if werr := WriteBuildMarker(DefaultBuildVersionMarker, withRunningBPF(opts.Build)); werr != nil {
 		fmt.Fprintf(w, "Warning: version marker write failed at %s: %v\n", DefaultBuildVersionMarker, werr)
 		fmt.Fprintln(w, "         (next daemon start will refresh pins once; harmless)")
 	}
@@ -312,12 +314,34 @@ func RunDisable(w io.Writer) int {
 		fmt.Fprintf(w, "Removing pinned link  for %s\n", id)
 	}
 
-	if err := UnpinAll(DefaultPinDir); err != nil {
+	// One link at a time, each release seen before the next pin goes
+	// (paced_unpin.go): removing them all at once queued one RCU-tasks
+	// grace period per link on the kernel's trampoline locks, which under
+	// load left tasks blocked for minutes (hung-task reports, a reboot on
+	// a node with kernel.hung_task_panic = 1).
+	fmt.Fprintln(w)
+	res := PacedUnpinAll(context.Background(), DefaultPinDir, cliUnpinPacing,
+		func(name string, took time.Duration, blind bool) {
+			note := ""
+			if blind {
+				note = " (release not observable; waited a fixed gap)"
+			}
+			fmt.Fprintf(w, "  released %-28s %s%s\n", name, took.Round(time.Millisecond), note)
+		})
+	if !res.Done() {
 		fmt.Fprintln(w)
-		fmt.Fprintf(w, "Disable FAILED: %v\n", err)
-		fmt.Fprintln(w, "Partial-disable is possible — inspect", DefaultPinDir, "by hand.")
+		switch {
+		case res.Err != nil:
+			fmt.Fprintf(w, "Disable FAILED: %v\n", res.Err)
+		case res.Pending != 0:
+			fmt.Fprintf(w, "Disable PAUSED: the kernel has not released %s after %s (a slow RCU-tasks grace period: host under load?).\n",
+				res.PendingName, cliUnpinPacing.ReleaseWait)
+			fmt.Fprintln(w, "No further pin was removed, so nothing else queues behind it. Run `cfm lsm disable` again to continue.")
+		}
+		fmt.Fprintf(w, "Partial disable: %d link pin(s) left under %s.\n", res.Remaining, DefaultPinDir)
 		return 1
 	}
+	fmt.Fprintf(w, "%d link(s) released in %s.\n", res.Released, res.Total.Round(time.Millisecond))
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "cfm-lsm disabled. All BPF programs detached.")

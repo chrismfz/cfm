@@ -666,8 +666,23 @@ and `make release` regenerates objects; don't bypass these. After a BPF or
 drain change reaches a node, `cfm lsm selftest` proves each policy still
 fires (harmless triggers as `nobody`, never mailed); a new policy gets a
 selftest row in the same change (`TestSelftestCoversEveryPolicy`), and a
-selftest PASS is the D3a evidence before enforce or retirement. Reference:
-`docs/cfm-lsm.md`, `docs/kernsec.md`.
+selftest PASS is the D3a evidence before enforce or retirement.
+
+**Never release the pinned LSM links all at once, and never on the main
+loop.** On EL9/EL10 each link's release waits for an RCU-tasks grace period
+under ftrace's lock, one after another. A grace period takes 10–60 s under
+load, so the old all-at-once refresh blocked the daemon and the kworkers for
+minutes. It logged hung tasks on qualityweb, and on 2026-12-20 it rebooted
+titan (`kernel.hung_task_panic = 1`). The rules:
+- a teardown goes through `PacedUnpinAll` (one release at a time, it pauses
+  on a slow release);
+- activation runs in its own goroutine;
+- an upgrade whose BPF digest is unchanged adopts the pins;
+- bump `bpfLoaderGeneration` when the load-time logic changes the pinned
+  state.
+
+Detail: `docs/cfm-lsm.md` "Upgrades". Reference: `docs/cfm-lsm.md`,
+`docs/kernsec.md`.
 
 ### WAF → autoblock (`waf_security`) — move carefully
 Turns in-path WAF hits into a persistent nft block via the detector framework
