@@ -872,21 +872,22 @@ end
 -- hash table. Lower-case names (HTTP/2 sends them lower-case anyway).
 local ho_ffi -- nil = not tried yet, false = unavailable
 -- NATIVE: header order -> cfm-edge patches/nginx/0007 ($cfm_hdr_names).
---   Stage 2 of 4 (SHADOW, 2026-12-19). The FFI reading below (ho_init,
---   ffi_header_names, _M.header_names) still feeds "ho" / "hn". On a
---   cfm-edge with 0007, _M.native_header_names() reads the same list from
---   the variable, ho_compare() hashes it the same way and logs
---   "[cfm_hdr_order] kind=native_diff" when the two disagree, plus a
---   "kind=native_summary" line every 10 minutes per worker. A diff line
---   with lua=nil means the FFI reading is off on that worker (a
---   lua-nginx-module change), which is the case the move protects against.
+--   Stage 3 of 4 (NATIVE DECIDES, 2026-12-20). "ho" / "hn" come from the
+--   variable (_M.native_header_names) on a cfm-edge with 0007; the FFI
+--   reading below (ho_init, ffi_header_names, _M.header_names) is the
+--   fallback for an edge without it, and the shadow while both read:
+--   ho_compare() still logs "[cfm_hdr_order] kind=native_diff" when the two
+--   disagree and "kind=native_summary" every 10 minutes per worker, as in
+--   stage 2 (0 differences in 8.45 M comparisons on all 8 nodes,
+--   2026-12-19/20). A diff line with lua=nil now means only that the FFI
+--   fallback is off on that worker; "ho" is unaffected there.
 --   Moves: only the READING of the header names (the FFI on
 --   lua-nginx-module's internal, non-public symbols). Stays here: the gate
 --   (a page GET), HO_SKIP, the cap of 99 and the hash (ho_hash), i.e. what
 --   the reading means: change them here, never in the patch.
---   Next: stage 3, the variable feeds "ho" and the FFI is the fallback for
---   an edge without 0007; stage 4, the FFI goes and its record is written
---   to edge-native/ (README.md there, "In flight").
+--   Next: stage 4, once every node runs a cfm-edge with 0007: the FFI and
+--   the comparison go, and their record is written to edge-native/
+--   (README.md there, "In flight").
 local function ho_init()
   local ok_ffi, ffi = pcall(require, "ffi")
   local ok_base, base = pcall(require, "resty.core.base")
@@ -981,15 +982,13 @@ function _M.native_header_names()
   return t
 end
 
--- The shadow comparison (stage 2): per worker, reset with each summary.
+-- The comparison of the two readings (stage 2 on, the FFI's as the shadow
+-- since stage 3): per worker, reset with each summary.
 local ho_shadow = { n = 0, diff = 0, logged = 0, since = nil }
 local HO_SHADOW_EVERY = 600 -- seconds between summary lines
 local HO_SHADOW_DIFFS = 5   -- diff lines per worker per summary period
 
-local function ho_compare(hash, k)
-  local names = _M.native_header_names()
-  if names == nil then return end -- an edge without 0007: nothing to compare
-  local nh, nk = ho_hash(names)
+local function ho_compare(hash, k, nh, nk)
   local st = ho_shadow
   st.n = st.n + 1
   if nh ~= hash or nk ~= k then
@@ -1012,11 +1011,17 @@ local function hdr_order(var)
   if var.request_method ~= "GET" then return nil end
   local dest = var.http_sec_fetch_dest
   if dest ~= nil and dest ~= "document" then return nil end
-  local names = _M.header_names()
+  local okn, native = pcall(_M.native_header_names) -- a failing read falls back to the FFI
+  if not okn then native = nil end
+  local okf, names = pcall(_M.header_names) -- nor does a failing FFI take the variable's reading
   local hash, k
-  if type(names) == "table" then hash, k = ho_hash(names) end
-  pcall(ho_compare, hash, k) -- shadow: never changes what is returned
-  return hash, k
+  if okf and type(names) == "table" then hash, k = ho_hash(names) end
+  if type(native) ~= "table" then
+    return hash, k -- an edge without 0007: the FFI's reading, as before
+  end
+  local nh, nk = ho_hash(native)
+  pcall(ho_compare, hash, k, nh, nk) -- the FFI as the shadow: never changes what is returned
+  return nh, nk
 end
 
 

@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **The header-order reading now comes from cfm-edge's `$cfm_hdr_names`
+  (stage 3).** On a cfm-edge with patch 0007, `ho` / `hn` are hashed from
+  the variable; lua-nginx-module's internal FFI reads them only on an edge
+  without it, and as the shadow while both read (the same
+  `[cfm_hdr_order] kind=native_diff` / `kind=native_summary` lines). A
+  failing read on one side falls back to the other. The value is unchanged:
+  the shadow (stage 2) found 0 differences in 8.45 M comparisons on all 8
+  nodes. Next, once every node runs a cfm-edge with 0007, the FFI goes
+  (stage 4, `edge-native/`).
 - **Edge body facts are on by default.** Every CFM package deploy now runs
   `cfm edge body default`, which turns cfm-edge's body facts on (and with
   them WAF rules 418 / 419) where nothing was decided yet: no
