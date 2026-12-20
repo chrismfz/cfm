@@ -21,6 +21,36 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **form_abuse now sees WordPress forms that submit by AJAX** (shadow). A
+  WPForms, Ninja Forms, Forminator, Fluent Forms, Formidable, Everest Forms,
+  Kadence Blocks or User Registration form posts to `admin-ajax.php` with its
+  `action` in the body, so the form ledger read it as plain admin-ajax (the
+  heartbeat, every plugin's AJAX) and could neither count nor arm it, even in
+  a flood. The edge's form facts now carry the body's action (`aa=`) when it
+  is one of those plugins' submit actions (a fixed list, each string read
+  from the plugin's source; a client's own string is never written), and the
+  daemon keys the POST as `admin-ajax.php?action=<action>`, a contact (or,
+  for User Registration, register) endpoint with the usual thresholds and
+  `would_arm` lines, when the URL's query carries no `action` of its own.
+  A 200 there says nothing about the submit (the plugins answer a rejected
+  one the same way), so only a login cookie counts as a success, and the
+  line says `ok_unknown`. The automatic form arm never arms one yet (a traffic rule
+  cannot match a body field; `reason=body_action`): the arming decision
+  follows a few days of fleet readings. Every other admin-ajax POST keeps its
+  log line unchanged; an older daemon ignores the new key.
+  `docs/form-abuse.md` §3 "AJAX forms".
+- **`cfm edge certs blob on|off`: cfm-edge's certificate store loads the
+  daemon's `dump.blob` in place of parsing `dump.json`** (cfm-edge phase
+  3c, step 3). Off unless set; refused unless the installed cfm-edge and
+  the running master export `cfm_certs_blob_v1` and the installed cfm-edge
+  carries its downgrade guard. The guard before every edge start
+  (`cfm-edge-certs-guard.sh`) and `edge_health` check K now cover `blob=`
+  as they cover `serve=`, each on its own symbol. `cfm edge certs` shows
+  `blob=on`. Nothing changes for the Lua.
+
+## 2026.12.19
+
+### Added
 - **The certificate snapshot also comes as cfm-edge's native store blob**
   (`/var/lib/cfm/sslcollector/dump.blob`) with a `dump.manifest` that binds
   it to one `dump.json` (cfm-edge phase 3c, step 1). Written with every
