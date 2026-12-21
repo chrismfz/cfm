@@ -28,9 +28,10 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 		certs:    func() certsState { fail("certs"); return certsState{} },
 		setServe: func(bool) int { fail("setServe"); return 0 },
 		setBlob:  func(bool) int { fail("setBlob"); return 0 },
+		setParse: func(bool) int { fail("setParse"); return 0 },
 	}
 	for _, h := range []string{"-h", "--help", "help"} {
-		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "serve"}, {"certs", "serve", "on"}, {"certs", "serve", "off"}, {"certs", "blob"}, {"certs", "blob", "on"}, {"certs", "blob", "off"}} {
+		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "serve"}, {"certs", "serve", "on"}, {"certs", "serve", "off"}, {"certs", "blob"}, {"certs", "blob", "on"}, {"certs", "blob", "off"}, {"certs", "parse"}, {"certs", "parse", "on"}, {"certs", "parse", "off"}} {
 			out.Reset()
 			args := append(append([]string{}, pre...), h)
 			want := "cfm edge [status]"

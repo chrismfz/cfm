@@ -471,3 +471,106 @@ func TestWayOutNamesEveryParameter(t *testing.T) {
 		t.Fatalf("none: %q", w)
 	}
 }
+
+func TestGuardScriptMatchesStripParamParse(t *testing.T) {
+	script, err := filepath.Abs("../../scripts/cfm-edge-certs-guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	bins := map[string]string{
+		"both": "\x7fELF cfm_certs_lookup_v1 cfm_certs_serve_v1 cfm_certs_blob_v1",
+		"all":  "\x7fELF cfm_certs_lookup_v1 cfm_certs_serve_v1 cfm_certs_blob_v1 cfm_certs_parse_v1",
+	}
+	for k, v := range bins {
+		p := filepath.Join(dir, k)
+		if err := os.WriteFile(p, []byte(v), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bins[k] = p
+	}
+	dropIn := filepath.Join(dir, "cfm-certs.conf")
+	run := func(text, bin string) (string, string) {
+		t.Helper()
+		if err := os.WriteFile(dropIn, []byte(text), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", script, "prestart")
+		cmd.Env = append(os.Environ(), "CFM_CERTS_DROPIN="+dropIn, "CFM_EDGE_BIN="+bin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("guard exited %v: %s", err, out)
+		}
+		b, _ := os.ReadFile(dropIn)
+		return string(b), string(out)
+	}
+	for _, text := range []string{
+		"cfm_certs_shadow /d.json serve=on blob=on parse=on max=64m; # parse=on\n",
+		"cfm_certs_shadow /d.json parse=off;\n",
+		"cfm_certs_shadow /d.json\nparse=on;\n",
+	} {
+		want := StripParam(text, ParamParse)
+		if HasParam(want, ParamParse) {
+			t.Fatalf("StripParam left a parse= in %q", want)
+		}
+		got, out := run(text, bins["both"])
+		if got != want || !strings.Contains(out, "removed parse=") || strings.Contains(out, "removed serve=") || strings.Contains(out, "removed blob=") {
+			t.Errorf("both %q:\n got %q (%q)\nwant %q", text, got, out, want)
+		}
+		if got, _ := run(text, bins["all"]); got != text {
+			t.Errorf("all: changed %q to %q", text, got)
+		}
+	}
+}
+
+func TestParseSetParse(t *testing.T) {
+	p, err := Parse("cfm_certs_shadow /d.json serve=on blob=on parse=on;\n")
+	if err != nil || !p.ParseOn() || p.Value(ParamParse) != "on" || !p.BlobOn() || !p.ServeOn() {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, bad := range []string{"cfm_certs_shadow /d.json parse=yes;", "cfm_certs_shadow /d.json parse=on parse=off;"} {
+		if _, err := Parse(bad); !errors.Is(err, ErrShape) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	on, err := SetParam("cfm_certs_shadow /d.json blob=on; # x\n", ParamParse, true)
+	if err != nil || on != "cfm_certs_shadow /d.json blob=on parse=on; # x\n" {
+		t.Fatalf("on: %q %v", on, err)
+	}
+	// on over an explicit parse=off replaces it, never doubles it
+	if over, err := SetParam("cfm_certs_shadow /d.json parse=off blob=on;\n", ParamParse, true); err != nil || over != "cfm_certs_shadow /d.json blob=on parse=on;\n" {
+		t.Fatalf("over off: %q %v", over, err)
+	}
+	off, err := SetParam(on, ParamParse, false)
+	if err != nil || off != "cfm_certs_shadow /d.json blob=on; # x\n" {
+		t.Fatalf("off: %q %v", off, err)
+	}
+	if SymbolOf(ParamParse) != ParseSymbol {
+		t.Error("SymbolOf parse")
+	}
+}
+
+// a parameter this package does not know is never taken for serve=
+func TestUnknownParameter(t *testing.T) {
+	if SymbolOf("nope") != "" {
+		t.Errorf("SymbolOf(nope) = %q", SymbolOf("nope"))
+	}
+	text := "cfm_certs_shadow /d.json nope=on serve=on;\n"
+	if HasParam(text, "nope") || StripParam(text, "nope") != text {
+		t.Error("an unknown parameter is read or stripped")
+	}
+	if _, err := SetParam(text, "nope", true); err == nil {
+		t.Error("SetParam took an unknown parameter")
+	}
+}
+
+func TestStateMismatchParse(t *testing.T) {
+	s := State{Exists: true, ParseParam: true, Parsed: Parsed{ParseOpt: "on"}, BinServe: true, BinBlob: true, MasterPID: 7, MasterServe: true, MasterBlob: true}
+	if m := s.Mismatch(); !strings.Contains(m, "lacks cfm_certs_parse_v1") || s.MismatchParam() != ParamParse || s.WayOut() != "cfm edge certs parse off" {
+		t.Fatalf("%q %q %q", m, s.MismatchParam(), s.WayOut())
+	}
+	s.BinParse, s.MasterParse = true, true
+	if m := s.Mismatch(); m != "" {
+		t.Fatalf("both read it: %q", m)
+	}
+}

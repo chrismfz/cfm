@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`cfm edge certs parse on|off`: cfm-edge's certificate store parses every
+  pair with OpenSSL at load, as the edge Lua does** (cfm-edge #96, a phase 4
+  prerequisite). Off unless set; refused unless the installed cfm-edge and
+  the running master export `cfm_certs_parse_v1` and the installed cfm-edge
+  carries its downgrade guard. The guard before every edge start
+  (`cfm-edge-certs-guard.sh`) and `edge_health` check K cover `parse=` as
+  they cover `serve=` and `blob=`, each on its own symbol; `cfm edge certs`
+  shows `parse=on`. `parse on|off` confirms from the reload's own `loaded`
+  line (`parse_ms=`), or says it is not confirmed. To roll back both
+  packages, roll back cfm-edge first (or `parse off` first).
+  `internal/edgecerts` now reads its parameters from one
+  table, so an unknown one is never taken for `serve=`. Nothing changes for
+  the Lua.
 
 ## 2026.12.20
 
