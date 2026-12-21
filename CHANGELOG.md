@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.21
+
 ### Added
 - **`cfm edge certs parse on|off`: cfm-edge's certificate store parses every
   pair with OpenSSL at load, as the edge Lua does** (cfm-edge #96, a phase 4
