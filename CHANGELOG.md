@@ -32,7 +32,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   addresses, mixed with real Worker-hosted services); no ban can reach the
   source, so it is measured first. The Cloudflare ranges are the edge's own
   `trusted_proxies.conf`, read by `cfm_selfip.is_trusted_proxy` (no second
-  list). Recorded last: behind a block it rides `also_rule_ids`. Its family
+  list). Recorded last: behind a block it rides `also_rule_ids`. A request
+  only 337 matched is measured, not flagged: it is served as a clean one (no
+  logonly `X-CFM-Action`, the micro cache stays open). Its family
   has no block rule, so nothing autoblocks (docs/waf.md "Cloudflare with no
   client (337)").
 - **The `CF-Worker` header is logged**: `cfw="…"` at the end of the edge's

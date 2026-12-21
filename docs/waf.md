@@ -3388,7 +3388,11 @@ hit (realip did not trust its peer).
 
 **Placement.** Recorded last, so behind a block (the `.git` probes, 104) it
 rides `also_rule_ids`, and it is the headline (and the push) only when
-nothing else hit. A vhost exclude of 337 and a site owner's WAF switch
+nothing else hit. When it is the only rule that matched, the request is pushed and
+logged but served as a clean one (`cfm.lua`: no logonly `X-CFM-Action`, the
+Site Cache micro tier stays open): it says who sent the request, not what it
+carries, and the micro cache is what absorbs the scan's `/` fetches and the
+Worker-hosted feed readers. A vhost exclude of 337 and a site owner's WAF switch
 (`critical_only`) drop it like any rule.
 
 **CF-Worker, logged.** The edge access log carries `cfw="$http_cf_worker"`
