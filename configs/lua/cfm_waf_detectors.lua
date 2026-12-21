@@ -11084,6 +11084,9 @@ _M.detect_secret_file_path = (function()
       return "DOCKER_COMPOSE"
     end
     do
+      -- The bare stem too (/knexfile, /next.config): with Apache's MultiViews
+      -- on, content negotiation serves knexfile.js for it.
+      if SECRET_BUILD_CONFIG[last] then return "BUILD_CONFIG" end
       local stem, ext = last:match("^(.+)%.(%a+)$")
       if stem and SECRET_BUILD_CONFIG[stem] and SECRET_BUILD_CONFIG_EXTS[ext] then
         return "BUILD_CONFIG"

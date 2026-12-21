@@ -191,6 +191,9 @@ fires("/gatsby-config.js", "BUILD_CONFIG")
 fires("/knexfile.js", "BUILD_CONFIG")
 fires("/ormconfig.cjs", "BUILD_CONFIG")
 fires("/NEXT.CONFIG.JS", "BUILD_CONFIG")
+-- The bare stem: Apache's MultiViews serves knexfile.js for /knexfile.
+fires("/knexfile", "BUILD_CONFIG")
+fires("/next.config", "BUILD_CONFIG")
 
 -- ── Negatives ──────────────────────────────────────────────────────────────
 -- Published templates and samples.
