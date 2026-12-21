@@ -19,8 +19,9 @@ package apiserver
 // parameter, and the store (shadow, or none) is reported as such.
 //
 // `blob=` (`cfm edge certs blob on`, phase 3c step 3: the store loads the
-// daemon's dump.blob in place of parsing dump.json) is judged the same way,
-// on its own symbol, cfm_certs_blob_v1.
+// daemon's dump.blob in place of parsing dump.json) and `parse=` (`cfm edge
+// certs parse on`: every pair parsed with OpenSSL at load) are judged the
+// same way, each on its own symbol (cfm_certs_blob_v1, cfm_certs_parse_v1).
 
 import (
 	"context"
@@ -37,7 +38,7 @@ var edgeHealthCertsServe = probeCertsServe
 func probeCertsServe(ctx context.Context, engine string) edgecerts.State {
 	var s edgecerts.State
 	s.ReadFile()
-	if !s.Exists || (!s.ServeParam && !s.BlobParam) {
+	if !s.Exists || (!s.ServeParam && !s.BlobParam && !s.ParseParam) {
 		return s
 	}
 	unit := "cfm-edge.service"
@@ -64,7 +65,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 		for _, c := range []struct {
 			param    string
 			has, bin bool
-		}{{edgecerts.ParamServe, s.ServeParam, s.BinServe}, {edgecerts.ParamBlob, s.BlobParam, s.BinBlob}} {
+		}{{edgecerts.ParamServe, s.ServeParam, s.BinServe}, {edgecerts.ParamBlob, s.BlobParam, s.BinBlob}, {edgecerts.ParamParse, s.ParseParam, s.BinParse}} {
 			if s.Exists && c.has && s.BinErr == nil && !c.bin {
 				ev["installed_binary"], ev["installed_has_symbol"] = edgecerts.EdgeBin, false
 				ev["param"] = c.param
@@ -80,7 +81,8 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 		ev["store"] = "off"
 		return sev.add(check, "ok", "no native certificate store (no "+edgecerts.DropIn+")", ev, "")
 	}
-	if s.FileErr != nil && !s.ServeParam && !s.BlobParam {
+	anyParam := s.ServeParam || s.BlobParam || s.ParseParam
+	if s.FileErr != nil && !anyParam {
 		ev["error"] = s.FileErr.Error()
 		return sev.add(check, "unknown", "cannot read the native certificate store's drop-in: "+s.FileErr.Error(), ev,
 			"look at "+edgecerts.DropIn+": `cfm edge certs` reads one `cfm_certs_shadow <path> [params];` line")
@@ -90,9 +92,10 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	}
 	ev["serve"] = s.Parsed.Serve
 	ev["blob"] = s.Parsed.Blob
-	if !s.ServeParam && !s.BlobParam {
+	ev["parse"] = s.Parsed.ParseOpt
+	if !anyParam {
 		ev["store"] = "shadow"
-		return sev.add(check, "ok", "the native certificate store runs in shadow (no serve=, no blob=): nothing reads a parameter an older binary could refuse", ev, "")
+		return sev.add(check, "ok", "the native certificate store runs in shadow (no serve=, blob= or parse=): nothing reads a parameter an older binary could refuse", ev, "")
 	}
 	var st []string
 	if s.ServeParam {
@@ -101,9 +104,12 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	if s.BlobParam {
 		st = append(st, "blob="+s.Parsed.Blob)
 	}
+	if s.ParseParam {
+		st = append(st, "parse="+s.Parsed.ParseOpt)
+	}
 	ev["store"] = strings.Join(st, " ")
 	if s.FileErr != nil {
-		ev["store"] = "serve=/blob= (a drop-in of another shape)"
+		ev["store"] = "serve=/blob=/parse= (a drop-in of another shape)"
 	}
 	ev["installed_binary"] = edgecerts.EdgeBin
 	if s.BinErr != nil {
@@ -111,6 +117,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	} else {
 		ev["installed_has_symbol"] = s.BinServe
 		ev["installed_has_blob_symbol"] = s.BinBlob
+		ev["installed_has_parse_symbol"] = s.BinParse
 	}
 	if s.MasterErr != nil {
 		ev["master_error"] = s.MasterErr.Error()
@@ -122,6 +129,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 		} else {
 			ev["master_has_symbol"] = s.MasterServe
 			ev["master_has_blob_symbol"] = s.MasterBlob
+			ev["master_has_parse_symbol"] = s.MasterParse
 		}
 	}
 	if m := s.Mismatch(); m != "" {
@@ -133,17 +141,17 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	if s.FileErr != nil {
 		// a shape `cfm edge certs` does not edit: its serve= value is not
 		// read, so do not claim it serves
-		return sev.add(check, "unknown", "serve=/blob= in a drop-in of a shape `cfm edge certs` does not edit ("+s.FileErr.Error()+"); the binaries read them", ev,
+		return sev.add(check, "unknown", "serve=/blob=/parse= in a drop-in of a shape `cfm edge certs` does not edit ("+s.FileErr.Error()+"); the binaries read them", ev,
 			"look at "+edgecerts.DropIn+": one `cfm_certs_shadow <path> [params];` line")
 	}
 	if s.BinErr != nil || s.MasterErr != nil || (s.MasterPID > 0 && s.MasterExErr != nil) {
-		return sev.add(check, "unknown", "serve=/blob= in "+edgecerts.DropIn+", and a binary that loads it could not be read", ev, "")
+		return sev.add(check, "unknown", "serve=/blob=/parse= in "+edgecerts.DropIn+", and a binary that loads it could not be read", ev, "")
 	}
 	if !s.PkgGuard {
 		ev["package_guard"] = false
 		return sev.add(check, "warn",
-			"serve=/blob= in "+edgecerts.DropIn+", and the installed cfm-edge carries no downgrade guard ("+edgecerts.PackageGuardGlob+"): a downgrade from it would leave the parameter next to a binary that refuses it (every reload failing; only CFM's guard before a start is left)",
-			ev, "upgrade cfm-edge to a build that carries it, or `cfm edge certs serve off` / `cfm edge certs blob off`")
+			"serve=/blob=/parse= in "+edgecerts.DropIn+", and the installed cfm-edge carries no downgrade guard ("+edgecerts.PackageGuardGlob+"): a downgrade from it would leave the parameter next to a binary that refuses it (every reload failing; only CFM's guard before a start is left)",
+			ev, "upgrade cfm-edge to a build that carries it, or `cfm edge certs serve off` / `blob off` / `parse off`")
 	}
 	ev["package_guard"] = true
 	what := "runs in shadow"
@@ -153,17 +161,29 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	case "off":
 		what = "says serve=off"
 	}
-	reads := "serve="
 	if s.BlobParam {
 		if s.Parsed.Blob == "on" {
 			what += "; blob=on (asked: a load for a new dump.json takes the daemon's dump.blob; the edge's loaded line says whether it did)"
 		} else {
 			what += "; blob=" + s.Parsed.Blob
 		}
-		reads = "serve= and blob="
-		if !s.ServeParam {
-			reads = "blob="
+	}
+	if s.ParseParam {
+		if s.Parsed.ParseOpt == "on" {
+			what += "; parse=on (every pair parsed with OpenSSL at load; the edge's loaded line says parse_ms=)"
+		} else {
+			what += "; parse=" + s.Parsed.ParseOpt
 		}
 	}
+	var present []string
+	for _, c := range []struct {
+		name string
+		has  bool
+	}{{"serve=", s.ServeParam}, {"blob=", s.BlobParam}, {"parse=", s.ParseParam}} {
+		if c.has {
+			present = append(present, c.name)
+		}
+	}
+	reads := strings.Join(present, " and ")
 	return sev.add(check, "ok", "the native certificate store "+what+", and the installed and running binaries both read "+reads, ev, "")
 }

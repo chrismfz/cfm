@@ -36,6 +36,13 @@ import (
 // with cfm_certs_blob_v1 as the symbol; nothing in the Lua changes, so a
 // reload's test is the confirmation (the next load says blob=used).
 //
+// `parse on|off` (cfm-edge #96, a phase 4 prerequisite) adds or removes
+// `parse=on`: the store then parses every pair with OpenSSL at load, as the
+// Lua's store_pair, refuses one that does not parse (its name keeps its
+// current pair) and says `parse_ms=` on its loaded line. Refused on the same
+// terms, with cfm_certs_parse_v1; the reload re-reads the file (the mode is
+// part of a load), so the confirmation is that load's line.
+//
 // The drop-in itself (the store on or off) stays the operator's: this
 // command never creates or removes it.
 
@@ -117,11 +124,14 @@ func certsSummary(s certsState) (line string, bad bool) {
 	if s.Parsed.BlobOn() {
 		mode += "; blob=on (a load for a new dump.json takes the daemon's dump.blob; its line says blob=used)"
 	}
+	if s.Parsed.ParseOn() {
+		mode += "; parse=on (every pair parsed with OpenSSL at load; its line says parse_ms=)"
+	}
 	if m := s.Mismatch(); m != "" {
 		return mode + "; BROKEN: " + m + ": run " + s.WayOut(), true
 	}
 	var unk []string
-	if s.Parsed.Serve != "" || s.Parsed.Blob != "" {
+	if s.Parsed.Serve != "" || s.Parsed.Blob != "" || s.Parsed.ParseOpt != "" {
 		if s.BinErr != nil {
 			unk = append(unk, fmt.Sprintf("the installed binary is UNKNOWN (%v)", s.BinErr))
 		}
@@ -140,6 +150,7 @@ func certsSummary(s certsState) (line string, bad bool) {
 const certsUsage = `Usage: cfm edge certs [status]
        cfm edge certs serve on|off
        cfm edge certs blob on|off
+       cfm edge certs parse on|off
   status      the native certificate store: off, shadow or serving (changes nothing)
   serve on    let the edge serve the native store's certificates, only the pair
               the worker's own store would serve: adds serve=on to the
@@ -154,6 +165,12 @@ const certsUsage = `Usage: cfm edge certs [status]
               refused on the same terms as serve on, the symbol being
               cfm_certs_blob_v1. The next load says blob=used.
   blob off    remove blob= (loads parse dump.json again), test and RELOAD
+  parse on    parse every pair with OpenSSL at load, as the edge's Lua does: a
+              pair that does not parse is refused and its name keeps its
+              current pair; adds parse=on, tests and RELOADS (the reload
+              re-reads dump.json; its loaded line says parse_ms=). Refused
+              on the same terms, the symbol being cfm_certs_parse_v1
+  parse off   remove parse= (loads check a PEM's shape only), test and RELOAD
 The drop-in itself is the operator's: this never creates or removes it.
 Turning serving on is a canary decision (docs/ssl-collector.md, "Phase 3b").
 `
@@ -191,6 +208,12 @@ func runCerts(args []string, d deps) int {
 			return 2
 		}
 		return d.setBlob(args[1] == "on")
+	case "parse":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			fmt.Fprintf(d.errOut, "edge certs: parse takes on or off\n\n%s", certsUsage)
+			return 2
+		}
+		return d.setParse(args[1] == "on")
 	default:
 		fmt.Fprintf(d.errOut, "edge certs: unknown subcommand %q\n\n%s", sub, certsUsage)
 		return 2
@@ -344,9 +367,13 @@ func certsRefusal(s certsState, param string) string {
 	sym := edgecerts.SymbolOf(param)
 	bin, master := s.BinServe, s.MasterServe
 	older := "a cfm-edge older than 2026-12-18"
-	if param == edgecerts.ParamBlob {
+	switch param {
+	case edgecerts.ParamBlob:
 		bin, master = s.BinBlob, s.MasterBlob
 		older = "a cfm-edge without phase 3c step 3"
+	case edgecerts.ParamParse:
+		bin, master = s.BinParse, s.MasterParse
+		older = "a cfm-edge without parse= (cfm-edge #96)"
 	}
 	switch {
 	case s.BinErr != nil:
@@ -371,7 +398,36 @@ func certsRefusal(s certsState, param string) string {
 // Like setServe without the Lua's confirmation: nothing in the Lua reads
 // blob=, and the store takes it at its next load (the reload keeps the
 // loaded blob); a refused config puts the old file back.
-func setBlob(d deps, on bool) int {
+func setBlob(d deps, on bool) int { return setParam(d, edgecerts.ParamBlob, on) }
+
+// setParse edits the drop-in's parse= the same way (cfm-edge #96).
+func setParse(d deps, on bool) int { return setParam(d, edgecerts.ParamParse, on) }
+
+// paramWords are setParam's messages for a parameter: what on and off say
+// once done, and what "already off" means.
+var paramWords = map[string]struct{ already, on, off string }{
+	edgecerts.ParamBlob: {
+		already: "loads parse dump.json",
+		on:      "Native certificates: blob=on (edge reloaded). The reload keeps the loaded store, so the blob is first used when dump.json next changes (a certificate added or renewed); that load's line in " + certsErrorLog + " says blob=used (or why not). While blob=on the edge compares the blob with dump.json only when it parses (a fallback); blob off turns the compare back on",
+		off:     "Native certificates: blob= removed (edge reloaded); loads parse dump.json again",
+	},
+	edgecerts.ParamParse: {
+		already: "loads check a PEM's shape only",
+		on:      "Native certificates: parse=on (edge reloaded). The reload re-reads dump.json and parses every pair (the mode is part of a load): that load's line in " + certsErrorLog + " says parse_ms=, and a pair that does not parse is named on a warn line (\"entries refused\"); its name keeps its current pair",
+		off:     "Native certificates: parse= removed (edge reloaded); the reload re-reads dump.json, checking a PEM's shape only",
+	},
+}
+
+// setParam edits one of the drop-in's switches other than serve= (blob=,
+// parse=), tests and reloads; a refused config puts the old file back.
+func setParam(d deps, param string, on bool) int {
+	words := paramWords[param]
+	has := func(s certsState) bool {
+		if param == edgecerts.ParamParse {
+			return s.ParseParam
+		}
+		return s.BlobParam
+	}
 	s := d.certs()
 	switch {
 	case !s.Exists:
@@ -379,18 +435,18 @@ func setBlob(d deps, on bool) int {
 			fmt.Fprintf(d.errOut, "edge certs: no %s: the native store is off (it must run first, cfm-edge ROADMAP §4)\n", edgecerts.DropIn)
 			return 1
 		}
-		fmt.Fprintln(d.out, "Native certificates: blob= already off (no drop-in)")
+		fmt.Fprintf(d.out, "Native certificates: %s= already off (no drop-in)\n", param)
 		return 0
 	case s.FileErr != nil && (on || !errors.Is(s.FileErr, edgecerts.ErrShape)):
 		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", edgecerts.DropIn, s.FileErr)
 		return 1
 	}
-	if on && s.Parsed.Blob == "on" {
-		fmt.Fprintln(d.out, "Native certificates: already blob=on")
+	if on && s.Parsed.Value(param) == "on" {
+		fmt.Fprintf(d.out, "Native certificates: already %s=on\n", param)
 		return 0
 	}
-	if !on && !s.BlobParam {
-		fmt.Fprintln(d.out, "Native certificates: blob= already off (loads parse dump.json)")
+	if !on && !has(s) {
+		fmt.Fprintf(d.out, "Native certificates: %s= already off (%s)\n", param, words.already)
 		return 0
 	}
 	if on {
@@ -398,7 +454,7 @@ func setBlob(d deps, on bool) int {
 			fmt.Fprintf(d.errOut, "edge certs: %s is not running\n", certsUnit)
 			return 1
 		}
-		if msg := certsRefusal(s, edgecerts.ParamBlob); msg != "" {
+		if msg := certsRefusal(s, param); msg != "" {
 			fmt.Fprintln(d.errOut, "edge certs: "+msg)
 			return 1
 		}
@@ -413,7 +469,7 @@ func setBlob(d deps, on bool) int {
 		fmt.Fprintf(d.errOut, "edge certs: cannot read %s: %v\n", path, err)
 		return 1
 	}
-	text, err := edgecerts.SetParam(string(old), edgecerts.ParamBlob, on)
+	text, err := edgecerts.SetParam(string(old), param, on)
 	if err != nil {
 		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", path, err)
 		return 1
@@ -440,27 +496,27 @@ func setBlob(d deps, on bool) int {
 				restore()
 				return 1
 			}
-			fmt.Fprintln(d.errOut, "edge certs: blob= is removed, but the config fails its test for another reason, so the edge was NOT reloaded: fix the config, then systemctl reload "+certsUnit)
+			fmt.Fprintf(d.errOut, "edge certs: %s= is removed, but the config fails its test for another reason, so the edge was NOT reloaded: fix the config, then systemctl reload %s\n", param, certsUnit)
 			return 1
 		}
 	}
 	if !s.active {
-		fmt.Fprintf(d.out, "Native certificates: blob= removed; %s is not running: nothing reloaded\n", certsUnit)
+		fmt.Fprintf(d.out, "Native certificates: %s= removed; %s is not running: nothing reloaded\n", param, certsUnit)
 		return 0
 	}
 	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
 		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
 		if on {
 			restore()
-			fmt.Fprintln(d.errOut, "edge certs: the edge may or may not have taken blob=on: run systemctl reload "+certsUnit+" once the unit can reload again (journalctl -u "+certsUnit+")")
+			fmt.Fprintf(d.errOut, "edge certs: the edge may or may not have taken %s=on: run systemctl reload %s once the unit can reload again (journalctl -u %s)\n", param, certsUnit, certsUnit)
 		}
 		return 1
 	}
 	if on {
-		fmt.Fprintln(d.out, "Native certificates: blob=on (edge reloaded). The reload keeps the loaded store, so the blob is first used when dump.json next changes (a certificate added or renewed); that load's line in "+certsErrorLog+" says blob=used (or why not). While blob=on the edge compares the blob with dump.json only when it parses (a fallback); blob off turns the compare back on")
+		fmt.Fprintln(d.out, words.on)
 		return 0
 	}
-	fmt.Fprintln(d.out, "Native certificates: blob= removed (edge reloaded); loads parse dump.json again")
+	fmt.Fprintln(d.out, words.off)
 	return 0
 }
 

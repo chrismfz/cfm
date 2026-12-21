@@ -605,6 +605,30 @@ as always; nothing here changes what it serves.
   `blob=`.
 - **Before a downgrade:** `cfm edge certs blob off`, as for `serve=`.
 
+### `parse=on`: every pair parsed at load (a phase 4 prerequisite)
+
+With `parse=on` in the drop-in (cfm-edge #96), cfm-edge's loader parses every
+pair with OpenSSL at load, with the calls the Lua's `store_pair` makes
+(lua-nginx-module's `parse_pem_cert`, the whole chain, and
+`parse_pem_priv_key`, no password: an encrypted key does not parse). Entry
+by entry as the Lua: a name keeps the dump's last entry that parsed; one with
+none is refused (a warn line, `entries refused`) and keeps its current pair
+(keep_old). No lookup flag is set for it: the Lua refuses the same pair per
+name (unclean), so 3a and 3b go on for every other name. The `loaded` line
+counts a refused entry in `fail=` as the Lua's ingest line does, and says
+`kept=` and `parse_ms=`. Without it the store checks a PEM's shape only.
+
+- **Turning it on and off:** `cfm edge certs parse on` / `off`; `cfm edge
+  certs` shows `parse=on`. Refused on the same terms as `blob on`, the
+  symbol being `cfm_certs_parse_v1`. The reload re-reads `dump.json` (the
+  mode is part of a load), so its `loaded` line says `parse_ms=` at once.
+- **The guards:** `scripts/cfm-edge-certs-guard.sh` and cfm-edge's package
+  guard remove `parse=` when the installed binary lacks `cfm_certs_parse_v1`;
+  `edge_health` check K warns the same way.
+- **Canary first:** measure `parse_ms=` on a large node (earth) against the
+  Lua's own ingest before more nodes.
+- **Before a downgrade:** `cfm edge certs parse off`.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |

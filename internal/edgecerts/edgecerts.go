@@ -1,7 +1,8 @@
 // Package edgecerts reads and edits the drop-in of cfm-edge's native
 // certificate store (`cfm_certs_shadow`, cfm-edge ROADMAP §4) and tells
 // whether a cfm-edge binary can read its `serve=` parameter (phase 3b,
-// docs/ssl-collector.md "Phase 3b") and its `blob=` (phase 3c step 3).
+// docs/ssl-collector.md "Phase 3b"), its `blob=` (phase 3c step 3) and its
+// `parse=` (every pair parsed with OpenSSL at load, a phase 4 prerequisite).
 //
 // The drop-in is the state: cfm-edge.conf includes it as
 // /etc/cfm-edge/cfm-certs.con[f]. On the canaries it is the operator's own
@@ -88,20 +89,37 @@ const ServeSymbol = "cfm_certs_serve_v1"
 // 3: the store loads the daemon's dump.blob in place of parsing dump.json).
 const BlobSymbol = "cfm_certs_blob_v1"
 
+// ParseSymbol is what a cfm-edge that reads `parse=` exports (cfm-edge #96:
+// every pair parsed with OpenSSL at load, as the Lua's store_pair).
+const ParseSymbol = "cfm_certs_parse_v1"
+
 // The drop-in's parameters this package edits, each with the symbol that
 // says a binary reads it. The guard (scripts/cfm-edge-certs-guard.sh) knows
-// the same two.
+// the same three.
 const (
 	ParamServe = "serve"
 	ParamBlob  = "blob"
+	ParamParse = "parse"
 )
 
-// SymbolOf is the exported name that says a binary reads param.
+// Params is every parameter this package edits, in the order they are
+// judged and named, with its symbol: the one list (SymbolOf, Parse, the
+// regexps, State, Mismatch all read it).
+var Params = []struct{ Name, Symbol string }{
+	{ParamServe, ServeSymbol},
+	{ParamBlob, BlobSymbol},
+	{ParamParse, ParseSymbol},
+}
+
+// SymbolOf is the exported name that says a binary reads param, "" for a
+// parameter this package does not know.
 func SymbolOf(param string) string {
-	if param == ParamBlob {
-		return BlobSymbol
+	for _, p := range Params {
+		if p.Name == param {
+			return p.Symbol
+		}
 	}
-	return ServeSymbol
+	return ""
 }
 
 // Directive is the store's directive name.
@@ -109,10 +127,11 @@ const Directive = "cfm_certs_shadow"
 
 // Parsed is the drop-in's one directive.
 type Parsed struct {
-	Line  int      // its index in the file's lines
-	Args  []string // its parameters after the directive name, without the ";"
-	Serve string   // "on", "off" or "" (no serve=)
-	Blob  string   // "on", "off" or "" (no blob=)
+	Line     int      // its index in the file's lines
+	Args     []string // its parameters after the directive name, without the ";"
+	Serve    string   // "on", "off" or "" (no serve=)
+	Blob     string   // "on", "off" or "" (no blob=)
+	ParseOpt string   // "on", "off" or "" (no parse=)
 }
 
 // ServeOn: the drop-in asks the store to serve.
@@ -121,12 +140,28 @@ func (p Parsed) ServeOn() bool { return p.Serve == "on" }
 // BlobOn: the drop-in asks the store to load the daemon's blob.
 func (p Parsed) BlobOn() bool { return p.Blob == "on" }
 
+// ParseOn: the drop-in asks the store to parse every pair at load.
+func (p Parsed) ParseOn() bool { return p.ParseOpt == "on" }
+
 // Value is param's value ("on", "off" or "").
 func (p Parsed) Value(param string) string {
-	if param == ParamBlob {
-		return p.Blob
+	if v := p.field(param); v != nil {
+		return *v
 	}
-	return p.Serve
+	return ""
+}
+
+// field is the field that holds param's value, nil for an unknown one.
+func (p *Parsed) field(param string) *string {
+	switch param {
+	case ParamServe:
+		return &p.Serve
+	case ParamBlob:
+		return &p.Blob
+	case ParamParse:
+		return &p.ParseOpt
+	}
+	return nil
 }
 
 // Path is the dump the store reads (its first parameter).
@@ -178,7 +213,8 @@ func Parse(text string) (Parsed, error) {
 		}
 		p.Line, p.Args = i, f[1:]
 		for _, a := range p.Args {
-			for _, k := range []string{ParamServe, ParamBlob} {
+			for _, prm := range Params {
+				k := prm.Name
 				v, ok := strings.CutPrefix(a, k+"=")
 				if !ok {
 					continue
@@ -186,10 +222,7 @@ func Parse(text string) (Parsed, error) {
 				if v != "on" && v != "off" {
 					return Parsed{}, fmt.Errorf("%w: line %d has %s=%s", ErrShape, i+1, k, v)
 				}
-				dst := &p.Serve
-				if k == ParamBlob {
-					dst = &p.Blob
-				}
+				dst := p.field(k)
 				if *dst != "" {
 					return Parsed{}, fmt.Errorf("%w: line %d has %s= twice", ErrShape, i+1, k)
 				}
@@ -213,9 +246,12 @@ func SetServe(text string, on bool) (string, error) {
 	return SetParam(text, ParamServe, on)
 }
 
-// SetParam is SetServe for either parameter (serve, blob): on appends
+// SetParam is SetServe for any parameter of Params: on appends
 // `<param>=on`, off strips it (StripParam), never writing `=off`.
 func SetParam(text, param string, on bool) (string, error) {
+	if SymbolOf(param) == "" {
+		return "", fmt.Errorf("unknown parameter %q", param)
+	}
 	if !on {
 		return StripParam(text, param), nil
 	}
@@ -241,13 +277,17 @@ func SetParam(text, param string, on bool) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// A serve= parameter outside a comment: after a space or tab, or at the
-// start of a line (a statement nginx reads over two lines). The guard's awk
-// uses the same two expressions.
-var paramRe = map[string][2]*regexp.Regexp{
-	ParamServe: {regexp.MustCompile(`[ \t]+serve=[^ \t;]*`), regexp.MustCompile(`^serve=[^ \t;]*`)},
-	ParamBlob:  {regexp.MustCompile(`[ \t]+blob=[^ \t;]*`), regexp.MustCompile(`^blob=[^ \t;]*`)},
-}
+// A <param>= outside a comment: after a space or tab, or at the start of a
+// line (a statement nginx reads over two lines). The guard's awk uses the
+// same two expressions. One pair per parameter of Params.
+var paramRe = func() map[string][2]*regexp.Regexp {
+	m := map[string][2]*regexp.Regexp{}
+	for _, p := range Params {
+		q := regexp.QuoteMeta(p.Name)
+		m[p.Name] = [2]*regexp.Regexp{regexp.MustCompile(`[ \t]+` + q + `=[^ \t;]*`), regexp.MustCompile(`^` + q + `=[^ \t;]*`)}
+	}
+	return m
+}()
 
 // codeAndComment splits a line where nginx starts a comment: a '#' that
 // begins a token (the line's first byte, or after a space or tab). A '#'
@@ -271,9 +311,13 @@ func codeAndComment(line string) (string, string) {
 // HasServeParam: any serve= outside a comment, on any line.
 func HasServeParam(text string) bool { return HasParam(text, ParamServe) }
 
-// HasParam: any <param>= outside a comment, on any line.
+// HasParam: any <param>= outside a comment, on any line (false for a
+// parameter not in Params).
 func HasParam(text, param string) bool {
-	re := paramRe[param]
+	re, ok := paramRe[param]
+	if !ok {
+		return false
+	}
 	for _, line := range strings.Split(text, "\n") {
 		code, _ := codeAndComment(line)
 		if re[0].MatchString(code) || re[1].MatchString(code) {
@@ -291,7 +335,10 @@ func StripServe(text string) string { return StripParam(text, ParamServe) }
 // StripParam removes every <param>= outside a comment, on any line, as
 // StripServe does for serve=.
 func StripParam(text, param string) string {
-	re := paramRe[param]
+	re, ok := paramRe[param]
+	if !ok {
+		return text
+	}
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
 		code, comment := codeAndComment(line)
@@ -315,6 +362,9 @@ func HasServe(path string) (bool, error) { return HasSymbol(path, ServeSymbol) }
 
 // HasBlob reports whether the ELF file at path exports BlobSymbol.
 func HasBlob(path string) (bool, error) { return HasSymbol(path, BlobSymbol) }
+
+// HasParse reports whether the ELF file at path exports ParseSymbol.
+func HasParse(path string) (bool, error) { return HasSymbol(path, ParseSymbol) }
 
 // HasSymbol reports whether the ELF file at path exports sym.
 func HasSymbol(path, sym string) (bool, error) {
@@ -343,9 +393,11 @@ type State struct {
 	FileErr    error // unreadable, or a shape Parse refuses
 	ServeParam bool  // a serve= outside a comment (HasServeParam), whatever the shape
 	BlobParam  bool  // a blob= outside a comment (HasParam), whatever the shape
+	ParseParam bool  // a parse= outside a comment (HasParam), whatever the shape
 
 	BinServe bool // the installed binary exports ServeSymbol
 	BinBlob  bool // the installed binary exports BlobSymbol
+	BinParse bool // the installed binary exports ParseSymbol
 	BinErr   error
 	PkgGuard bool // the installed cfm-edge carries its downgrade guard (HasPackageGuard)
 
@@ -353,6 +405,7 @@ type State struct {
 	MasterErr   error
 	MasterServe bool // the running master's binary exports ServeSymbol
 	MasterBlob  bool // the running master's binary exports BlobSymbol
+	MasterParse bool // the running master's binary exports ParseSymbol
 	MasterExe   string
 	MasterExErr error
 }
@@ -370,6 +423,7 @@ func (s *State) ReadFile() {
 	s.Exists = true
 	s.ServeParam = HasServeParam(string(b))
 	s.BlobParam = HasParam(string(b), ParamBlob)
+	s.ParseParam = HasParam(string(b), ParamParse)
 	s.Parsed, s.FileErr = Parse(string(b))
 }
 
@@ -382,6 +436,9 @@ func (s *State) ReadBinaries(pid int) {
 		s.BinServe, s.BinErr = HasServe(EdgeBin)
 		if s.BinErr == nil {
 			s.BinBlob, s.BinErr = HasBlob(EdgeBin)
+		}
+		if s.BinErr == nil {
+			s.BinParse, s.BinErr = HasParse(EdgeBin)
 		}
 	}
 	s.PkgGuard = HasPackageGuard()
@@ -396,6 +453,9 @@ func (s *State) ReadBinaries(pid int) {
 	s.MasterServe, s.MasterExErr = HasServe(exe)
 	if s.MasterExErr == nil {
 		s.MasterBlob, s.MasterExErr = HasBlob(exe)
+	}
+	if s.MasterExErr == nil {
+		s.MasterParse, s.MasterExErr = HasParse(exe)
 	}
 }
 
@@ -417,6 +477,7 @@ func (s State) Mismatch() string {
 	}{
 		{ParamServe, s.ServeParam, s.BinServe, s.MasterServe},
 		{ParamBlob, s.BlobParam, s.BinBlob, s.MasterBlob},
+		{ParamParse, s.ParseParam, s.BinParse, s.MasterParse},
 	} {
 		if !c.has {
 			continue
@@ -432,8 +493,8 @@ func (s State) Mismatch() string {
 	return strings.Join(why, "; ")
 }
 
-// MismatchParams are the parameters Mismatch is about ("serve", "blob"),
-// in that order, for the way out it names (every one must go).
+// MismatchParams are the parameters Mismatch is about ("serve", "blob",
+// "parse"), in that order, for the way out it names (every one must go).
 func (s State) MismatchParams() []string {
 	if !s.Exists {
 		return nil
@@ -444,6 +505,9 @@ func (s State) MismatchParams() []string {
 	}
 	if s.BlobParam && ((s.BinErr == nil && !s.BinBlob) || (s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterBlob)) {
 		ps = append(ps, ParamBlob)
+	}
+	if s.ParseParam && ((s.BinErr == nil && !s.BinParse) || (s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterParse)) {
+		ps = append(ps, ParamParse)
 	}
 	return ps
 }
