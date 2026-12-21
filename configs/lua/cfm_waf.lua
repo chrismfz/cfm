@@ -113,6 +113,7 @@ local CFG = {
   rule_sqli            = "block",      -- cheap SQLi signatures + DBMS-unique blind primitives (promoted challenge→block 2026-07 after a clean 6-server FP review: 24/24 TP, 0 FP)
   rule_sqli_blind_lexical = "block", -- word/method-colliding blind tokens (extractvalue(/updatexml(/benchmark(/…); promoted challenge→block 2026-08-23 after expanded fleet burn-in; prior 188/188 TP, 0 FP review (docs/waf.md)
   rule_sqli_union_variant = "block",   -- obfuscated UNION (union all/distinct select, union(select, union/**/select) that rule 301's adjacent `union select` misses; promoted logonly→challenge 2026-08-23, challenge→challenge_v2 2026-09-23, challenge_v2→block 2026-12-01 (449 hits / 438 IPs in 7 days on 8 nodes, sqlmap's `UNION ALL SELECT '<32 random>'-- <tag>` from the residential-proxy SQLi scanner 301/309 also catch, 0 FP). Ban held per rule (HoldAutoblock, RULE_319 = 0): the scanner's IPs are Greek homes, and one request each. Recorded late, with the held rules — docs/waf.md
+  rule_sqli_shape = "logonly",          -- rule 334 (added 2026-12-21): sqlmap / scanner SQLi shapes that reached the origin past 301 / 309 / 319 (UNION_OPERAND: `<value> union [all] select <SQL operand>` after a value ending in a letter; CHR_CONCAT; EXEC_COMMENT `/*!50000`; NUM_TAUTOLOGY `and (N=N`; ORDER_BY_DASH `order by 1-- -`), path + query only. Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 9 597 matches, 231 passed to the origin, all attacks, 0 legitimate. Logonly burn-in before challenge / block (CLAUDE.md §6); its family WAF_SQLI_SHAPE has no block rule, so nothing autoblocks — docs/waf.md "SQLi shapes past the value-break guard"
   rule_superglobal_override = "challenge_v2", -- request param KEY named like a PHP superglobal (_GET/_SERVER/GLOBALS/…) = variable poisoning; promoted logonly→challenge_v2 2026-09-23 (attack-only — a WHMCS logout probe was the only 30d hit, 0 FP; a real user's solve still passes)
 
   -- ── Safer rollout / audit-first rules ─────────────────────────────────────
@@ -675,6 +676,7 @@ local RULE_IDS = {
   rule_sqli                    = 301,
   rule_sqli_blind_lexical      = 309,
   rule_sqli_union_variant      = 319,
+  rule_sqli_shape              = 334,
   rule_superglobal_override    = 318,
   rule_xss                     = 302,
   rule_xss_body                = 330,
@@ -2118,6 +2120,23 @@ local function check_impl(ctx, st)
 
   -- (21bb, obfuscated UNION variants (319), runs late with the held block
   -- rules: see "Obfuscated UNION variants (319)" before traversal.)
+
+  -- ── 21c) SQLi shapes past the value-break guard (334, logonly) ──────────
+  -- sqlmap's UNION / CHR() / N=N / ORDER BY probes after a value ending in a
+  -- letter, which 301 / 319's digit-quote-paren guard leaves alone (see
+  -- detect_sqli_shape). Path + query only. Logonly: it records, never
+  -- blocks, so where it runs shadows nothing.
+  do
+    local mode = rule_mode(CFG.rule_sqli_shape, "logonly")
+    if mode ~= "disabled" then
+      local _, scw = get_sqli_ua()
+      local tag = det.detect_sqli_shape(get_scan_ua(), scw)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_SQLI_SHAPE:" .. tag, ttl, mode, RULE_IDS.rule_sqli_shape) then goto done end
+      end
+    end
+  end
 
   -- ── 21c) Superglobal / variable-override probe (logonly) ──────────────────
   -- A request param KEY named like a PHP superglobal (_GET/_POST/_SERVER/

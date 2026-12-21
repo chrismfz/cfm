@@ -36,6 +36,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the Lua.
 
 ### Security
+- **New WAF rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, logonly)** records
+  the SQL injection probes that reached the origin past rules 301 / 309 / 319:
+  sqlmap's `UNION ALL SELECT NULL,'…'-- ` appended to a value that ends in a
+  letter (301 / 319 need a digit, quote or paren before `union`), `+`-spaced
+  `union+all+select+exp(1),…` (PhpRegexScanner), PostgreSQL / MSSQL
+  `CHR(113)||CHR(106)` / `CHAR(113)+CHAR(118)` concatenation, MySQL
+  executable comments (`/*!50000extractvalue`), `AND (N=N` tautologies and
+  `ORDER BY 1-- -`. Path and query only. The 2026-12-21 sweep of every kept
+  access log on the 8 edge nodes found 9 597 such requests, 231 of them
+  answered by the origin, all attacks and none legitimate. It ships logonly
+  (its family has no block rule, so nothing autoblocks); promotion follows a
+  burn-in read of its hits (docs/waf.md "Rule 334").
 - **WAF rule 104 now also refuses a JavaScript project's build or process
   config by name (`BUILD_CONFIG`)**: `ecosystem.config.js` (pm2's
   environment), `next` / `nuxt` / `vite` / `webpack` config, `webpack.mix.js`,

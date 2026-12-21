@@ -3137,6 +3137,71 @@ select`) and `union all(select`; a value-leading `?p=union all select…` (only
 `=` before `union`), a deliberate miss to avoid noun-phrase FPs, as in 301.
 None is a new block-path hole: 301 still blocks the adjacent form.
 
+### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `logonly`) — SQLi shapes past the value-break guard
+
+**Why (fleet sweep, 2026-12-21).** 301 / 319 fire on `union` only after a
+value break (a digit, quote or paren). sqlmap appends its UNION probe to the
+parameter's own value, and when that value ends in a letter or `=`, the probe
+reaches the origin: `act=viewCat UNION ALL SELECT NULL,'<32 random>'-- x`,
+`srsltid=AfmBO…xTd2I UNION ALL SELECT '<random>',NULL-- x`,
+`fn=<base64>= UNION ALL SELECT …` (319 blocks the same payload when a quote
+comes first). PhpRegexScanner/1.0 sends `xxl+union+all+select+exp(1),exp(1),…`.
+The same scanner's PostgreSQL / Oracle / MSSQL probes
+(`AND 6520=CAST((CHR(113)||CHR(106)…`, `IN (SELECT (CHAR(113)+CHAR(118)…`),
+its `AND (261465987=261465987'` tautology, `ORDER BY 1-- -` after a letter,
+and `/*!50000eXtracTvalUe/**4**/*/(` (the `/**4**/` comments hide
+`extractvalue(` from 309) passed too. Most of it comes from the
+residential-proxy pool 301 / 309 / 319 already see (one Greek home IP per
+request).
+
+**Measured.** The five shapes, as a Python mirror of the detector, over every
+edge access log the 8 nodes still kept (live and rotated, path + query):
+9 597 matches; 231 reached the origin; every match was an attack (sqlmap
+or PhpRegexScanner), none a legitimate request. BlazeHTTP corpus
+(`make waf-corpus`): 1 attack, 0 of 33 219 benign samples.
+
+| tag | matches | reached the origin |
+|---|---|---|
+| `UNION_OPERAND` | 5 989 | 180 |
+| `CHR_CONCAT` | 1 277 | 14 |
+| `NUM_TAUTOLOGY` | 1 912 | 7 |
+| `ORDER_BY_DASH` | 410 | 28 |
+| `EXEC_COMMENT` | 9 | 2 |
+
+**What it matches** (`detect_sqli_shape`, path + query only; the body carries
+SQL consoles and code snippets):
+- `UNION_OPERAND`: `union [all|distinct] [(] select` (also comment-collapsed,
+  `unionselect`) whose select list opens with a SQL operand (`null`, a quoted
+  string, a number, `0x…`, `@@var`, or a call such as `exp(1)`) closed by `,`,
+  `)`, `&`, `#`, `--` or the end, whatever precedes `union`. The closed operand
+  is what keeps prose out ("credit union all selected", "union select board",
+  "the union select 1st team").
+- `CHR_CONCAT`: `chr(N)||chr(N)` / `char(N)+char(N)`, read on the raw scan
+  string, where `+` is kept.
+- `EXEC_COMMENT`: a MySQL executable comment `/*!` / `/*M!` followed by a
+  word.
+- `NUM_TAUTOLOGY`: `and|or [(]N=N` with the same number of 3+ digits on both
+  sides, closed like SQL (a quote, paren, `&`, `#`, `-`, the end, or a keyword
+  glued on). `and 100=100 percent` (a space, then a word) does not count.
+- `ORDER_BY_DASH`: `order by N-- -`, sqlmap's column count with its `-- -`
+  comment, after any value (301's probe needs a value break).
+
+**Cost.** Each tag runs only after a plain find has seen its keyword; at most
+16 `union`s per request are read (each reads ahead to its `&`), and the test
+pins adversarial inputs (thousands of unclosed `union select '`, long digit
+and separator runs) to well under a second for five rounds.
+
+**Mode.** `logonly`, a new family with no block rule: it records and arms
+nothing (`waf_security` defaults it to 0). Promote to `challenge` / `block`
+only after a burn-in read of `WAF_SQLI_SHAPE` hits on all nodes (CLAUDE.md
+§6). If it then blocks, decide the autoblock intent in that change: the
+scanner's IPs are shared Greek homes (a real visitor on the same address the
+same day was seen on 2026-12-21), so hold the ban as 319 does.
+
+**Not covered:** Acunetix's `'nvOpzp; AND 1=1 OR (<'">…` (a `;` before `and`),
+SQLi in a path segment (`/search/test' AND SLEEP(3)-- `), and anything in a
+POST body. Tests: `scripts/tests/cfm_waf_sqli_shape_test.lua`.
+
 ### SQLi gaps, 2026-11-18 (rules 301, 309, 319, 332)
 
 **Why.** libinjection 4.0.2 was run over the query strings of ~8 days of

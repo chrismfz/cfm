@@ -167,6 +167,10 @@ var wafRuleIDs = []WAFRule{
 	// 2026-12-07, edge 403 only: the ban is held per rule (a real admin
 	// request is the FP to fear). Deferred to the late group.
 	{ID: 333, Name: "rule_php_object_injection_wp_cookie", ReasonFamily: "WAF_RCE", DefaultMode: "block", HoldAutoblock: true},
+	// 334: sqlmap / scanner SQLi shapes past 301 / 309 / 319's value-break
+	// guard (2026-12-21 fleet read: 9 597 matches, 0 legitimate). Logonly
+	// burn-in; its own family, with no block rule, so it arms nothing.
+	{ID: 334, Name: "rule_sqli_shape", ReasonFamily: "WAF_SQLI_SHAPE", DefaultMode: "logonly"},
 
 	// 4xx upload / malware
 	{ID: 401, Name: "rule_upload_filename", ReasonFamily: "WAF_UPLOAD_FNAME", DefaultMode: "block"},

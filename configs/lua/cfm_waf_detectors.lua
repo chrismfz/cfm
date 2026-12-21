@@ -2105,6 +2105,108 @@ function _M.detect_sqli_union_variant(sc, scw)
   return false
 end
 
+do -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- detect_sqli_shape (rule 334, logonly): sqlmap / scanner shapes that reached
+-- the origin past 301 / 309 / 319, measured on the fleet's access logs
+-- (2026-12-21, 8 nodes, every kept rotation, path + query): 9 597 matches,
+-- 231 of them passed to the origin, and every one was an attack (sqlmap from
+-- the Greek residential-proxy pool, PhpRegexScanner/1.0); no legitimate
+-- request matched. docs/waf.md "SQLi shapes past the value-break guard".
+-- Path + query only (the body carries SQL consoles and code snippets).
+--   UNION_OPERAND   `<value> union [all|distinct] select <operand>` where the
+--                   select list opens with a SQL operand (null, a quoted
+--                   string, a number, 0x…, @@var or a call) closed by `,`,
+--                   `)`, `&`, `#`, `--` or the end. 301 / 319 need a digit,
+--                   quote or paren right before `union`, so sqlmap's
+--                   `viewCat UNION ALL SELECT NULL,'x'-- ` (a value ending
+--                   in a letter) and `xxl+union+all+select+exp(1),…` passed.
+--                   The operand is what keeps prose out: "credit union all
+--                   selected", "union select board" open no SQL operand.
+--   CHR_CONCAT      `chr(113)||chr(106)` / `char(113)+char(118)`: sqlmap's
+--                   PostgreSQL / Oracle / MSSQL marker concatenation.
+--   EXEC_COMMENT    a MySQL executable comment `/*!50000…` in the query
+--                   (`/*!50000extractvalue*/`): the query strip keeps its
+--                   content, but the `/**4**/` comments around it still hid
+--                   `extractvalue(` from 309.
+--   NUM_TAUTOLOGY   `and (261465987=261465987` / `or 6520=6520`: the same
+--                   number of 3+ digits on both sides.
+--   ORDER_BY_DASH   `order by 1-- -`: sqlmap's column count with its `-- -`
+--                   comment, after any value (301's probe needs a value break).
+-- raw = the path + query scan string (decoded, lowercased, '+' kept);
+-- scw = its comment-stripped, '+'/whitespace-collapsed SQLi copy.
+local function sql_operand_closes(s, q)
+  local e = s:match("^null()", q)
+         or s:match("^'[^'&]*'()", q)
+         or s:match('^"[^"&]*"()', q)
+         or s:match("^%-?%d+()", q)
+         or s:match("^0x%x+()", q)
+         or s:match("^@@[%a_]+()", q)
+         or s:match("^[%a_][%w_]* ?%([^()&]*%)()", q)
+  if not e then return false end
+  e = s:match("^ ?()", e)
+  local c = s:sub(e, e)
+  return c == "" or c == "," or c == ")" or c == "&" or c == "#"
+      or s:sub(e, e + 1) == "--"
+end
+
+-- At most UNION_SHAPE_MAX `union`s are read: each reads ahead to its `&`, so
+-- a query of thousands of `union select '` with no closing quote would
+-- otherwise cost (count x length). sqlmap sends one or two.
+local UNION_SHAPE_MAX = 16
+local function union_operand(scw)
+  local i, seen = 1, 0
+  while seen < UNION_SHAPE_MAX do
+    seen = seen + 1
+    local _, e = scw:find("union", i, true)
+    if not e then return false end
+    local p = e + 1
+    p = scw:match("^ ?all()", p) or scw:match("^ ?distinct()", p) or p
+    local q = scw:match("^ ?%(? ?select ?()", p)
+    if q and sql_operand_closes(scw, q) then return true end
+    i = e + 1
+  end
+  return false
+end
+
+-- `and|or (N=N` closed like SQL: by a quote, paren, `&`, `#`, `-`, the end,
+-- or a keyword glued on (`=908581170and extractvalue(`). A space and then a
+-- word is prose ("and 100=100 percent").
+local NUM_TAUT_KW = { "and", "or" }
+local function num_tautology(scw)
+  for _, kw in ipairs(NUM_TAUT_KW) do
+    local i = 1
+    while true do
+      local _, e = scw:find("%f[%w]" .. kw .. " ?%(? ?(%d%d%d+) ?= ?%1%f[%D]", i)
+      if not e then break end
+      local c = scw:sub(e + 1, e + 1)
+      if c == "" or c:match("^[%a%)'\"&#%-]$") then return true end
+      if c == " " then
+        local c2 = scw:sub(e + 2, e + 2)
+        if c2 == "" or c2:match("^[%)'\"&#%-]$") then return true end
+      end
+      i = e + 1
+    end
+  end
+  return false
+end
+
+function _M.detect_sqli_shape(raw, scw)
+  raw, scw = raw or "", scw or ""
+  if has(scw, "union") and union_operand(scw) then return "UNION_OPERAND" end
+  if (has(raw, "chr(") or has(raw, "char("))
+     and (raw:find("%f[%w]cha?r%(%d%d?%d?%)[ +]*||[ +]*%(?[ +]*cha?r%(%d")
+          or raw:find("%f[%w]cha?r%(%d%d?%d?%)[ ]*%+[ +]*%(?[ ]*cha?r%(%d")) then
+    return "CHR_CONCAT"
+  end
+  if has(raw, "/*") and raw:find("/%*m?!%d*%a") then return "EXEC_COMMENT" end
+  if has(scw, "=") and num_tautology(scw) then return "NUM_TAUTOLOGY" end
+  if has(raw, "order") and raw:find("order[ +]+by[ +]+%d+[ +]*%-%-[ +]*%-") then
+    return "ORDER_BY_DASH"
+  end
+  return nil
+end
+end
+
 -- Superglobal / variable-override probe. A request parameter whose KEY is a
 -- PHP superglobal / reserved name (e.g. `?_SERVER[x]=`, `&GLOBALS[x]=`, or
 -- `_GET[x]=` in the body) is a PHP variable-poisoning attempt against code
