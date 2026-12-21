@@ -381,6 +381,49 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-21 — P8 `would_target`, the two-week read, against P10's `seg=` and cfm-web's ASN list (8 nodes, `cfm.challenges.json.log` incl. rotated, ~12-09 → 12-21, read-only)
+
+- **How it was read.**
+  - **Arms:** every `would_target at=arm` line. Its window runs from the arm to the next `auto_off` (else 4 h after the arm), plus 120 s, and includes the www/apex twin.
+  - **Clients:** per host × address, web-scope verifies under an automatic arm (`v2_via=auto:*`).
+    - people = solved with pointer, touch or key input;
+    - farm = rejected, or asked (`v2_confirm`) and never solved with input.
+  - **Excluded:** 2,687 farm clients and 543 people met no arm window.
+  - **The definitions compared:**
+    - P8's named segments (an `asn` / `net` / `ua` / `cc` match);
+    - P8 with its `fallback=vhost` (the whole vhost);
+    - node `seg=`: `in` challenged, `out_asn` and `out_el` spared, and `out_new` challenged (as the segment arm treats it);
+    - cfm-web's top 200 7d list.
+- **Totals under arms:** 225,855 farm clients and 7,674 people.
+
+  | definition | farm kept | people spared | S1 bars (≥ 80 % / ≥ 70 %) |
+  |---|---|---|---|
+  | P8, named segments only | **0.8 %** | 99.9 % | fails |
+  | P8 with its fallback (whole vhost) | 84.0 % | **22.9 %** | fails: it is the arm itself |
+  | cfm-web list (top 200, 7d) | 68.6 % | 77.5 % | fails on farm |
+  | node `seg=in` | 86.3 % | 98.8 % | passes, with the coverage limit below |
+  | node `seg=in` + `out_new` (the segment arm's own rule: only a clean ASN passes) | **89.6 %** | **96.1 %** | passes, with the coverage limit below |
+  | P8 named, else `seg=in` on its fallback | 7.1 % | 99.5 % | fails (most verify lines carry no `seg`) |
+
+- **P8 does not segment.**
+  - The fallback reasons, summed over client lines: `no_normal` 167,859, `no_set` 57,247, `few_clients` 2,725, `no_shift` 89. So 83 % of the farm clients met an arm that named no segment.
+  - Where it names segments, they miss the farm: 1,747 farm clients inside them, 36,100 outside.
+  - Its fallback challenges 77 % of people, because the fallback is the whole vhost.
+  - Verdict: S1 as designed (P8's segments suggested for an operator click) is **not** next. P8 stays a reading on the vhost card (`challenge-arming.md` §6.3).
+- **Node `seg=` carries the read, with a coverage limit.**
+  - `seg` is written only on `solved` / `v2_reject` lines, and only since the P10 shadow. A `v2_confirm` (ask) line never carries it.
+  - So only 30,089 of 225,855 farm clients (13 %) and 4,708 of 7,674 people (61 %) have a reading. The ask-only farm, which the bar counts, is not measured.
+  - Per node, `seg=in` + `out_new` keeps:
+    - orion 94.2 %, earth 89.4 %, rigel 83.9 %, titan 83.0 %;
+    - qualityweb 77.9 %;
+    - mars 58.5 % (602 farm clients read).
+  - It spares ≥ 85 % of people on every node with a real sample.
+- **cfm-web's list** has no coverage gap (every line carries `asn`) and keeps 68.6 % at 77.5 %. It is weaker than the node's own reading, for the reasons of 12-19: scope, floor, and the Greek-first carve-out.
+- **Proposal for the operator:**
+  - The segment arm that is already built takes S1's place (`CHALLENGE_VHOST_SEGMENT`, off).
+  - After the 12-24 read (farm backoff, `contra_farm`, `seg_spared=`): a canary on one node, orion (the largest sample: 94 % of farm kept, 85 % of people spared).
+  - Before that, one small shadow fix: write `seg=` on the `v2_confirm` line too, so the ask-only farm is measured.
+
 ### 2026-12-19 — P6 `vol_z` / `ref_ext` at the arm, and P10: cfm-web's ASN list and node `seg=` (8 nodes, 12-15 → 12-19, read-only)
 
 - **How it was read.**
