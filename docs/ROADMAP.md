@@ -560,29 +560,32 @@ is the decision log it cites, not a chat):
        included, answered as expected. A field, a call next to a superglobal
        (`_SG_`, what a PHP tutorial says) and `HIDDEN` stay logonly: the
        facts' `past=1` is the body's, so an early `<?php` in a long post
-       would count (independent review). **Next, on cfm-edge's side:**
-       report `past` per part (the marker that ended past 32 KB), so 418 can
-       block a field whose PHP itself sits past the window.
-     - **Step 2, plan: the body scan moves into the module, the decision
-       stays in Lua.** The cost is reading the bytes: the Lua rules spend
-       ~14 ms on a cut body's first 32 KB, the module 13–34 µs (p50) on a
-       whole one. Not the whole WAF in Rust: modes, tenant excludes
-       (`critical_only`), `php_request_fields`, panel hosts, challenge tiers,
-       the push and autoblock stay in Lua, and a rule change must keep
-       shipping with the CFM package in minutes (a CVE), not with a cfm-edge
-       build, fuzz, ASan and canary. So the body rules become data: CFM
-       writes `/etc/cfm-edge/cfm-body.rules` (per rule: id, needles or a
-       regex, where: field / file name / byte class / extension, and `~mm`
-       style conditions); the module loads it at each reload and sets a short
-       variable with the ids that matched; Lua decides on those ids as it
-       does today, without reading the body. The 32 KB cut then goes for
-       those rules. Rules move one by one (402, 415, the webshell and upload
-       detectors, the CVEs keyed on a body marker), each kept in Lua as
-       shadow until the comparison shows nothing lost. On cfm-edge's side: a
-       rules parser that never lets a bad rule decide (an unreadable rule is
-       "not reported") nor take a worker down; the `regex` crate if regexes
-       are needed (linear time, a new crate under RustSec, vendored, fuzzed);
-       fuzz and ASan as for every `cfm_body` change.
+       would count (independent review). cfm-edge reports `past` per part
+       since 2026-12-19 (#83, `pm=1`). **[decided 2026-12-21] Fields stay
+       logonly:** the first ~2.5 days with it saw 5 field hits on the fleet,
+       all one shop's Code Snippets saves under `/el/` / `/en/`, and no
+       attack (`docs/waf.md` "Fields stay logonly"). Re-measured on
+       2027-01-04; a field block needs attacks only 418 sees in a field.
+     - **Step 2: the native WAF engine, approved 2026-12-21** (operator,
+       after two independent reviews). Plan of record: cfm-edge's
+       `NATIVE-WAF.md`. The matching moves into `ngx_cfm`, and the rules
+       become data: CFM writes `/etc/cfm-edge/cfm-waf.rules` from its rule
+       registry, and the module writes the ids that matched to
+       `$cfm_waf_hits`. The decisions stay in Lua: modes, excludes,
+       `critical_only`, the late group, the push and autoblock. A rule
+       change still ships with the CFM package in minutes.
+
+       Rules move one at a time, shadow → compare → native, and a rule's
+       Lua goes last. The Lua twin decides whenever the hits cannot speak
+       for the body: a rule not loaded, a scan not done, a challenge-resumed
+       POST, or the burn-in pass. A hit past the window is recorded as
+       418 / 419, with their held bans.
+
+       Phase 1 builds the engine and moves rule 416; phase 2 moves the rest
+       of the body rules. The speed gain is nil (~0.04 % of a core on
+       earth, `kind=prof`, 2026-12-21). The gains are the whole body and
+       leaving LuaJIT.
+
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
        clean facts, but skipping them saves 0.002–0.02 of one core
