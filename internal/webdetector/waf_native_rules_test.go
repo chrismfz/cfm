@@ -22,7 +22,7 @@ const nativeRulesPath = "../../configs/cfm-waf.rules"
 // and the top level). A field outside it would be left out by the engine.
 var nativeTopFields = map[string]bool{"version": true, "engine_min": true, "window": true, "rules": true}
 var nativeRuleFields = map[string]bool{
-	"id": true, "rev": true, "tag": true, "tags": true, "engine_min": true, "phase": true,
+	"id": true, "name": true, "description": true, "rev": true, "tag": true, "tags": true, "engine_min": true, "phase": true,
 	"where": true, "tf": true, "multi": true, "match": true, "all_of": true, "when": true,
 	"head": true, "budget": true, "weight": true,
 }
@@ -80,6 +80,15 @@ func TestNativeWAFRules_Schema(t *testing.T) {
 		if !ok {
 			t.Errorf("rule %d: not in the registry (waf_rule_ids.go)", id)
 			continue
+		}
+		// name: the registry's Name (the CFG key), so excludes, searches,
+		// the CLI and cfm-admin can use it; description: for people
+		var name, desc string
+		if err := json.Unmarshal(r["name"], &name); err != nil || name != reg.Name {
+			t.Errorf("rule %d: name %s, want the registry's %q", id, r["name"], reg.Name)
+		}
+		if err := json.Unmarshal(r["description"], &desc); err != nil || desc == "" || len(desc) > 512 {
+			t.Errorf("rule %d: description %s: 1 to 512 bytes", id, r["description"])
 		}
 		var tag string
 		if err := json.Unmarshal(r["tag"], &tag); err != nil || !nativeTagRE.MatchString(tag) {
