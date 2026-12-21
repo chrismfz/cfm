@@ -21,6 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **The edge measures what its log module costs (measurement only).**
+  `log-cfm.lua` times one log call in 64 in the worker thread's own CPU
+  time and logs `[cfm_log_cost] kind=summary` every 10 minutes per worker:
+  - µs per call (average, p50 / p90 / p99, max);
+  - how much of that is the body facts' part, which stays in Lua whatever
+    the transport becomes;
+  - the Lua heap it allocated;
+  - an estimate in CPU ms per minute;
+  - the batches delivered to the daemon's socket.
+
+  Nothing logged or sent changes. It answers
+  `docs/ROADMAP.md` §9f job 9 ("Transport to the daemon", benchmark first)
+  and goes with that decision.
 - **WAF rule 337 `rule_cf_noclient` (`WAF_CF_NOCLIENT`, logonly): a request
   from a Cloudflare address that names no real client.** A Cloudflare
   Worker's own subrequest arrives from Cloudflare with no `CF-Connecting-IP`
