@@ -106,6 +106,27 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   fleet serve them. The malpath list gains the four dump names it lacked
   (`db_backup.sql`, `mysqldump.sql`, `dbdump.sql`, `www.sql`).
 ### Fixed
+- **WAF rule 415 no longer refuses a WordPress admin's image upload over
+  chance bytes.** Compressed image data can spell a PHP short tag followed by
+  something that reads like code (`<?G7x(`): in 4 GB of random bytes behind a
+  WebP header, 40 parts did, about one per 100 MB of uploads. An admin on
+  beprincess.gr (mars) was refused a WebP product photo four times on
+  2026-12-16. On WordPress's media upload (`/wp-admin/async-upload.php`,
+  which WordPress refuses without a login that may upload), a file under a
+  media extension whose own bytes say a binary format no longer counts when
+  its only match is the short tag and no `<?` in it opens a plain-text
+  statement that runs something (a `;` or `?>`, and a call, a backtick or
+  include / require, before any non-text byte). Every short-tag webshell in
+  the tests still blocks there, `<?php` always counts, and every other
+  endpoint is unchanged. Roundcube's attachment waiver now takes the same
+  test, so a shell-shaped short tag in a PDF attachment blocks again. No
+  exclude is needed for beprincess.gr.
+- **WAF rule 702 reads raw GitHub / Gist URLs in the query only.** In 14 days
+  on the 8 nodes, 40 of its 46 `GITHUB_RAW` hits were members of one forum
+  (www.mathematica.gr, orion) linking code in posts and signatures, who got a
+  challenge on `posting.php` / `ucp.php`; the other 6 were SSRF probes, 5 of
+  them with the URL in the query. Paste, webhook and tunnel hosts still count
+  in the body. No exclude is needed for www.mathematica.gr.
 - **A cfm upgrade could hang an EL9/EL10 node in the cfm-lsm refresh, and it
   rebooted titan on 2026-12-20.** The refresh removed all 28 pinned BPF links
   at once. On EL9/EL10 kernels, each link's release waits for an RCU-tasks

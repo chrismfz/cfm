@@ -1231,14 +1231,37 @@ controller, whose plugins read `$_POST`), the **raw** path
 query parameter. There it is behind a cPanel session and attachments are
 stored outside every docroot. Residual, as for 302: with
 `proxysubdomainsoverride=1` a tenant's own `webmail.<domain>` site can be an
-app. Everywhere else 415 is unchanged. Two wider waivers were
+app.
+
+**WordPress's media upload (2026-12-21).** The same waiver holds on
+`/wp-admin/async-upload.php` (at the root or under one directory, the raw
+path exactly, as for Roundcube) for a file under a media extension (images,
+PDF, audio / video, legacy Office) whose own bytes say a binary format: an
+admin on beprincess.gr (mars) was refused a WebP product photo four times in
+five minutes on 2026-12-16. WordPress refuses that endpoint without a login
+that may upload files and keeps a file only under an allowed extension.
+
+**On both, the short tag must not look like a statement.** A `<?` in the file
+opens one when, before the first non-text byte, the printable text after it
+holds a `;` (or ends with `?>`) and a `(`, a backtick, `include` or
+`require` (`bf415_shell_like`). Chance bytes do not: 4 GB of random bytes
+behind a WebP header tripped the short-tag read in 40 parts (about one per
+100 MB of uploads), and none had such a statement; the longest printable run
+after the opener was 10 bytes. Every short-tag shell of the reviews below
+does, so it still blocks on both endpoints, as does `<?php`, a text file or a
+non-media name. A sender who knows the test can defeat it (a high byte in a
+string before the call); that is why it waives only where the endpoint
+itself needs a login, never elsewhere. More than 64 openers in a part count
+(fail closed).
+
+Everywhere else 415 is unchanged. Two wider waivers were
 reviewed and dropped: one read from cfm-edge's body facts (their short-tag
 check is narrower, `<?$a=$_COOKIE;…` glued, and a decoy file could vouch for
 the shell through an extension the two sides compute differently), and one
 keyed on the bytes holding no superglobal or shell call (a `<?=` shell built
 from `getenv()` / `getallheaders()` avoids any such list, and the sender picks
-the magic bytes). Another site with the same false hit gets a rule-scoped
-exclude (`--type path --rule 415 --scope <host>`).
+the magic bytes). Another site with the same false hit on another endpoint gets a
+rule-scoped exclude (`--type path --rule 415 --scope <host>`).
 
 402 reads superglobal words only in file parts and only next to a PHP opener
 in the same part (any `<?` but an XML-style PI PHP cannot parse:
@@ -1903,6 +1926,15 @@ The plan of record for moving the body scan into the module is
 | 10029 Fabrik `[eval]` | 10 | all `EVAL_ZERO` (`[eval]=0`) from Greek users on three Fabrik sites (Fabrik's own form); `EVAL_ARG` only from the dmkomotinis attacker | **block**, armed (WAF_CVE): the first probe bans |
 | 702 C2 tunnel | 355 | 176 `RENTRY` on `zort.me/shorten` (a URL shortener we host, the known FP source of 611); the rest comment spam with tunnel links, a Joomla `component/ajax` poller, `/wp-22.php?sfilecontent=<?php` writers | stays `challenge_v2`; `zort.me` needs a rule-scoped exclude (operator) |
 | 415 upload deep | 2 | both `/wp-admin/async-upload.php` from Greek admins (media library) | stayed logonly; its tag now names the file's extension (`UPLOAD_PHP_TAG_DEEP:<ext>`). Promoted to block (ban held) on 2026-11-24, see "Rule 415" |
+
+**702 reads `raw.githubusercontent.com/` and `gist.githubusercontent.com/` in
+the query only (2026-12-21).** 14 days on the 8 nodes: 46 `GITHUB_RAW` hits,
+40 from Greek members of www.mathematica.gr (orion) posting code links in
+`posting.php` / `ucp.php` bodies (challenged), 6 SSRF probes (`/_image?url=`,
+`/o/get/image?url=`, an openapi-generator POST), 5 with the URL in the
+query. The one body probe is lost; a body that fetches and runs one (`curl
+…|sh`, `file_get_contents`) is left to the RCE and PHP-code rules. Paste, webhook and tunnel
+hosts still count anywhere.
 
 ## Rule 501 — `rule_auth_burst` (login submissions)
 

@@ -314,6 +314,59 @@ do
   end
   check(D(mp("a", "\255\216\255\224" .. noise, "evil.jpg ", "\255\216\255\224" .. noise .. "<? $a=$_COOKIE;$a[0]($a[1]);"), H)
         == "UPLOAD_PHP_TAG_DEEP:none", "415: a decoy file, the shell under a trailing-space name")
+
+  -- WordPress's media upload (2026-12-21, beprincess.gr): a binary file whose
+  -- short tag runs into non-text bytes (chance bytes in compressed data, as in
+  -- the 40 chance hits in 4 GB of random WebP parts) does not count.
+  local WP, WEBP = "/wp-admin/async-upload.php", "RIFF\0\0\0\0WEBPVP8 "
+  local chance = { "<?BUh(8N\143\200", "<?=(\143[2\200", "<?G7x(\144\145", "<?$ey`:\150\151", "<?=v;}Hz\200" }
+  for _, c in ipairs(chance) do
+    local f = mp("photo.webp", WEBP .. noise .. c .. noise)
+    check(D(f, H, WP, "", "shop.example.gr") == nil, "415 wp media: chance short tag " .. c:gsub("[^%g]", "."))
+    check(D(f, H, "/blog/wp-admin/async-upload.php", "", "shop.example.gr") == nil, "415 wp media: under one directory")
+    check(D(f, H, "/wp-admin/admin-ajax.php", "action=upload", "shop.example.gr") == "UPLOAD_PHP_TAG_DEEP:webp",
+          "415: the same file on another endpoint")
+  end
+  check(D(mp("photo.jpg", "\255\216\255\224" .. noise .. "<?G7x(\144" .. noise), H, WP .. "?x=1", "x=1") == nil,
+        "415 wp media: a jpg, query on the raw path")
+  -- what still counts there: every review shell, <?php, a text file, a
+  -- non-media extension, a path that is not WordPress's exactly
+  for _, sh in ipairs({
+    "\255\216\255\224" .. noise .. "<?$a=$_COOKIE;$a[0]($a[1]);",
+    "\255\216\255\224" .. noise .. "<? /**/ $a=$_COOKIE;$a[0]($a[1]);",
+    "\255\216\255\224" .. noise .. "<?=`{${'HTTP_X'}}`;$h=getallheaders();echo`{$h['x']}`?>",
+    "GIF89a<?$c=getenv('HTTP_X');echo`$c`;?>",
+    "GIF89a" .. noise .. "<?$f='sys'.'tem';$f(getenv('HTTP_X'));",
+    "%PDF-1.7\n" .. noise .. "<?$h=getallheaders();$h['a']($h['b']);",
+    "\255\216\255\224" .. noise .. "<? include $_GET[f]; ?>" .. "\255\254",
+    "\255\216\255\224" .. noise .. "<?=`$_GET[c]`?>" .. "\255\254\253",
+    WEBP .. noise .. "<?G7x(\144" .. noise .. "<?$x=$_POST;$x[0]($x[1]);" .. "\255",
+  }) do
+    check(D(mp("a.jpg", sh), H, WP, "") ~= nil, "415 wp media: a short-tag shell blocks: " .. sh:sub(-30):gsub("[^%g ]", "."))
+  end
+  check(D(mp("a.webp", WEBP .. noise .. "<?php echo 1;"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415 wp media: <?php")
+  check(D(mp("a.txt", noise .. "<?G7x(\144"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:txt", "415 wp media: a text file")
+  check(D(mp("a.php", WEBP .. noise .. "<?G7x(\144"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:php", "415 wp media: a .php name")
+  check(D(mp("a.phtml", WEBP .. noise .. "<?G7x(\144"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:phtml", "415 wp media: a .phtml name")
+  local CH = mp("a.webp", WEBP .. noise .. "<?G7x(\144" .. noise)
+  for _, raw in ipairs({ "/a/b/wp-admin/async-upload.php", "/wp-admin/async-upload.php/", "/wp-admin//async-upload.php",
+                         "/wp-admin/x/../async-upload.php", "/wp-admin/async-upload.php%00", "/wp%2dadmin/async-upload.php",
+                         "/WP-ADMIN/async-upload.php", "/x.php/wp-admin/async-upload.php", "/wp-admin/async-upload.phpx" }) do
+    check(D(CH, H, raw, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415: raw path " .. raw)
+  end
+  check(D(CH, H, nil, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415: no raw path")
+  -- Roundcube's waiver now also needs a file with no shell-like statement
+  check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<?$a=$_COOKIE;$a[0]($a[1]);"), H, RC .. "?" .. RCA, RCA, WH)
+        == "UPLOAD_PHP_TAG_DEEP:pdf", "415 webmail: a shell-like short tag in a PDF")
+  -- cost: a part of printable openers fails closed after 64, quickly
+  do
+    local t0 = os.clock()
+    for _ = 1, 5 do
+      check(D(mp("a.webp", WEBP .. string.rep("<?$a; ", 3000)), H, WP, "") ~= nil, "415 wp media: 3000 openers count")
+      D(mp("a.webp", WEBP .. string.rep("<?$a" .. string.rep("b", 250) .. "\255", 60) .. "<?G7x(\144"), H, WP, "")
+    end
+    check(os.clock() - t0 < 1.0, "415 wp media: opener reads stay cheap")
+  end
 end
 
 -- ── 415 / 417 are block with their bans held, so they run late: an armed

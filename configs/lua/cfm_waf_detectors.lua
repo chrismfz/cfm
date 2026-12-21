@@ -6507,7 +6507,11 @@ end
 -- whose only match is the short open tag (`<?` / `<?=` with code-like bytes
 -- after it, never `<?php`) does not count. Compressed data spells `<? x(` by
 -- chance: a PDF attached there was blocked three times on qualityweb
--- (2026-12-18). Everywhere else 415 is unchanged. Two wider waivers were
+-- (2026-12-18). The same holds on WordPress's media upload
+-- (bf415_wp_media_upload, 2026-12-21: a WebP product photo on beprincess.gr)
+-- for a file under a media extension, and on both only when no `<?` in the
+-- file opens a plain-text statement that runs something (bf415_shell_like).
+-- Everywhere else 415 is unchanged. Two wider waivers were
 -- reviewed and dropped (2026-12-19): one read from cfm-edge's facts (their
 -- short-tag check is narrower, and a decoy file could vouch for the shell),
 -- one keyed on the bytes holding no superglobal or shell call (a `<?=` shell
@@ -6548,6 +6552,64 @@ local function bf415_webmail_upload(raw_uri, args, host)
   return (a:match("^_action=upload%f[&%z]") or a:match("&_action=upload%f[&%z]")) ~= nil
 end
 
+-- WordPress's media upload (`/wp-admin/async-upload.php`, at the root or under
+-- one directory), on the RAW path exactly: no `%`, `//` or dot segment.
+-- WordPress refuses it without a logged-in user who may upload files
+-- (auth_redirect, then current_user_can('upload_files')), and keeps a file
+-- only under an allowed media extension. beprincess.gr (mars, 2026-12-16):
+-- an admin's WebP product photo was refused four times in five minutes.
+local function bf415_wp_media_upload(raw_uri)
+  if type(raw_uri) ~= "string" then return false end
+  local path = raw_uri:match("^[^?]*")
+  return path == "/wp-admin/async-upload.php"
+      or path:match("^/[%w_%-]+/wp%-admin/async%-upload%.php$") ~= nil
+end
+local BF415_WP_MEDIA_EXT = {
+  jpg = true, jpeg = true, jpe = true, png = true, gif = true, webp = true, avif = true,
+  heic = true, heif = true, ico = true, tif = true, tiff = true, pdf = true,
+  mp3 = true, m4a = true, ogg = true, oga = true, wav = true, flac = true,
+  mp4 = true, m4v = true, mov = true, webm = true, ogv = true, mkv = true,
+  doc = true, xls = true, ppt = true, rtf = true,
+}
+-- Does any `<?` in the part open a statement that runs something, in plain
+-- text? From the opener: printable bytes (or tab / CR / LF) holding a `;`, or
+-- ended by `?>`, and a `(` or a backtick (a call, a variable function, an
+-- exec) or include / require, before the first other byte. Every short-tag
+-- shell the reviews wrote does (`<?$a=$_COOKIE;$a[0]($a[1]);`,
+-- `<?=`{${'HTTP_X'}}`;…`); chance bytes in compressed data do not: in 4 GB of
+-- random bytes behind a WebP header, 40 parts tripped the short-tag read, and
+-- none of them had one (the longest printable run after the opener: 10
+-- bytes). It does not hold against a sender who knows it (a high byte in a
+-- string before the call), so it waives only on the upload endpoints that
+-- already need a login (Roundcube's, WordPress's media) and only for a file
+-- whose own bytes say a binary format. At most 64 openers are read; past
+-- that the part counts (fail closed).
+local BF415_SHELL_OPENERS = 64
+local function bf415_shell_like(part)
+  local i, seen = 1, 0
+  while true do
+    local p = part:find("<?", i, true)
+    if not p then return false end
+    seen = seen + 1
+    if seen > BF415_SHELL_OPENERS then return true end
+    local q, lim = p + 2, math.min(#part, p + 257)
+    local term, exec = false, false
+    while q <= lim do
+      local c = part:byte(q)
+      if c == 63 and part:byte(q + 1) == 62 then term = true; break end
+      if not ((c >= 32 and c <= 126) or c == 9 or c == 10 or c == 13) then break end
+      if c == 59 then term = true
+      elseif c == 40 or c == 96 then exec = true end
+      q = q + 1
+    end
+    if term then
+      local t = part:sub(p, q)
+      if exec or has(t, "include") or has(t, "require") then return true end
+    end
+    i = p + 2
+  end
+end
+
 function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not body or body == "" then return nil end
   headers = headers or {}
@@ -6555,6 +6617,7 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not has(lower(ct), "multipart/form-data") then return nil end
   local limit = body_budget(headers)
   local webmail = bf415_webmail_upload(raw_uri, args, host)
+  local wpmedia = not webmail and bf415_wp_media_upload(raw_uri)
   for _, f in ipairs(php_file_parts(body, ct)) do
     local s, e = f[2], f[3]
     if s > limit then break end
@@ -6570,7 +6633,8 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
     ext = ext and ext:sub(1, 8) or "none"
     if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
     if has_php_short_echo(part, true)
-       and not (webmail and bf415_binary_magic(part)) then
+       and not ((webmail or (wpmedia and BF415_WP_MEDIA_EXT[ext]))
+                and bf415_binary_magic(part) and not bf415_shell_like(part)) then
       return "UPLOAD_PHP_TAG_DEEP:" .. ext
     end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end
@@ -8482,9 +8546,16 @@ local C2_TUNNEL_HOSTS = {
   { "controlc.com/",            "CONTROLC" },
   { "ix.io/",                   "IX_IO" },
 
-  -- Code-host raw content (gist / github raw URLs are heavily abused)
-  { "gist.githubusercontent.com/", "GIST_RAW" },
-  { "raw.githubusercontent.com/",  "GITHUB_RAW" },
+  -- Code-host raw content (gist / github raw URLs are heavily abused). Read
+  -- in the QUERY only (`q`): people paste these links into forum posts,
+  -- signatures and comments, so in a body they say nothing. 14 days on the
+  -- 8 nodes to 2026-12-21: 46 GITHUB_RAW hits, 40 of them Greek members of
+  -- one forum posting (posting.php / ucp.php bodies), the other 6 SSRF probes
+  -- (`/_image?url=`, `/o/get/image?url=`, …), 5 of them in the query. A
+  -- dropper that fetches one in a body (`curl …|sh`, file_get_contents) is
+  -- left to the RCE and PHP-code rules.
+  { "gist.githubusercontent.com/", "GIST_RAW", q = true },
+  { "raw.githubusercontent.com/",  "GITHUB_RAW", q = true },
 
   -- Request-bin / webhook services
   { "webhook.site/",            "WEBHOOK_SITE" },
@@ -8518,16 +8589,24 @@ for i = 1, #C2_TUNNEL_HOSTS do
   C2_TUNNEL_HOSTS[i][3] = "%f[%w]" .. esc
 end
 
-function _M.detect_c2_tunnel(args, body, _ns)
+-- _ns: the normalised args + body (get_norm_ab); _na: the normalised args
+-- alone (get_norm_args), read for the query-only (`q`) tokens.
+function _M.detect_c2_tunnel(args, body, _ns, _na)
   local s = _ns or normalize(cap(args or "", CFG.max_scan_len) .. "&" .. cap(body or "", CFG.max_scan_len))
   if s == "" then return nil end
+  local a
 
   for i = 1, #C2_TUNNEL_HOSTS do
     local p = C2_TUNNEL_HOSTS[i]
+    local t = s
+    if p.q then
+      a = a or _na or normalize(cap(args or "", CFG.max_scan_len))
+      t = a
+    end
     -- Cheap plain-substring precheck (fast path) before the boundary pattern:
     -- the token must be present at all, and only then do we pay for the frontier
     -- match that rejects longer-hostname suffixes (matrix.io/ vs ix.io/).
-    if has(s, p[1]) and string.find(s, p[3], 1, false) then
+    if has(t, p[1]) and string.find(t, p[3], 1, false) then
       return p[2]
     end
   end

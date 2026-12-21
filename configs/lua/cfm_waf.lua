@@ -2610,7 +2610,7 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_c2_tunnel, "logonly")
     if mode ~= "disabled" then
-      local tag = det.detect_c2_tunnel(args, body, get_norm_ab())
+      local tag = det.detect_c2_tunnel(args, body, get_norm_ab(), get_norm_args())
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_C2:TUNNEL:" .. tag, ttl, mode, RULE_IDS.rule_c2_tunnel) then goto done end
