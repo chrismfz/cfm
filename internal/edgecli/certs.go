@@ -527,9 +527,11 @@ func setParam(d deps, param string, on bool) int {
 	} else {
 		fmt.Fprintln(d.out, words.off)
 	}
-	if param == edgecerts.ParamParse {
-		// the reload re-reads dump.json under the new mode (cfm-edge keeps the
-		// mode with a load): its loaded line says whether the workers took it
+	// the reload re-reads dump.json under the new mode (cfm-edge keeps the
+	// mode with a load): its loaded line says whether the workers took it.
+	// Not when the mode does not change (an explicit parse=off removed):
+	// nothing is re-read then
+	if param == edgecerts.ParamParse && (on || s.Parsed.ParseOn()) {
 		parseConfirm(d, logAt, s.MasterPID, on)
 	}
 	return 0
@@ -542,7 +544,9 @@ var certsLoadedMsg = regexp.MustCompile(`^ngx_cfm: cfm_certs_shadow: loaded ver=
 // parseConfirm watches the error log after a parse= reload for the new
 // workers' load of dump.json: its parse_ms= says which mode loaded it. A
 // line is judged only by nginx's own head and a message that starts with
-// ngx_cfm's (client text cannot make one). Nothing seen in certsConfirmWait
+// ngx_cfm's: client text on a line nginx started cannot make one (only a raw
+// line feed inside some logged message could, and that would only print a
+// wrong "confirmed" to the operator; it enforces nothing). Nothing seen in certsConfirmWait
 // is said, not failed: a node whose dump.json is unreadable loads nothing.
 func parseConfirm(d deps, at int64, master int, on bool) {
 	deadline := time.Now().Add(certsConfirmWait)

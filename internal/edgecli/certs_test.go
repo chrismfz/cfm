@@ -718,4 +718,37 @@ func TestCertsParseConfirm(t *testing.T) {
 	if rc := run([]string{"certs", "parse", "on"}, d2); rc != 0 || !strings.Contains(out2.String(), "NOT CONFIRMED") || strings.Contains(out2.String(), "confirmed: the edge") {
 		t.Fatalf("spoof: rc=%d out=%q", rc, out2)
 	}
+	// none of these confirm: a [warn] whose message starts with other text
+	// (a Lua line, a connection's), trailing text after parse_ms=, the
+	// master's own pid, and a right-mode line already there before the reload
+	f3 := parseCerts()
+	f3.logLines = []string{
+		`2026/12/21 10:00:00 [warn] 9#9: *1 [lua] x.lua:1: ngx_cfm: cfm_certs_shadow: loaded ver=x a parse_ms=5`,
+		`2026/12/21 10:00:00 [warn] 9#9: *1 ngx_cfm: cfm_certs_shadow: loaded ver=x a parse_ms=5`,
+		loadedLine(9, "5") + `, client: 1.2.3.4`,
+		loadedLine(42, "5"),
+	}
+	d3, out3, _ := setupCerts(t, f3, canaryDropIn)
+	lf, err := os.OpenFile(certsErrorLog, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = lf.WriteString(loadedLine(9, "7") + "\n")
+	_ = lf.Close()
+	if rc := run([]string{"certs", "parse", "on"}, d3); rc != 0 || !strings.Contains(out3.String(), "NOT CONFIRMED") {
+		t.Fatalf("not-a-confirmation: rc=%d out=%q", rc, out3)
+	}
+}
+
+// parse off over an explicit parse=off changes no mode: nothing to confirm,
+// no wait
+func TestCertsParseOffOverOffNoConfirm(t *testing.T) {
+	f := parseCerts()
+	d, out, _ := setupCerts(t, f, strings.Replace(canaryDropIn, "interval=5s;", "interval=5s parse=off;", 1))
+	if rc := run([]string{"certs", "parse", "off"}, d); rc != 0 || strings.Contains(out.String(), "CONFIRMED") || strings.Contains(out.String(), "confirmed") {
+		t.Fatalf("rc=%d out=%q", rc, out)
+	}
+	if dropText(t) != canaryDropIn {
+		t.Fatalf("drop=%q", dropText(t))
+	}
 }
