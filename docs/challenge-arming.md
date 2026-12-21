@@ -1400,7 +1400,7 @@ Built, shadow:
   can join the share is a replay question (people who later solved against
   those who never did), not a default.
   cfm-web's ASN Reputation page merges the nodes' counts (a separate task).
-- **`seg=`** on the solved and reject lines under an automatic vhost arm
+- **`seg=`** on the solved, reject and `v2_confirm` (ask) lines under an automatic vhost arm (the ask line since 12-21: an ask nobody clicks is farm the read counts)
   (`challenge_seg_shadow.go`): what a segment arm would have done with the
   client. `in` = its ASN reads suspect and its browser does not put Greek
   first; `out_el` = suspect, but Greek first (a reading of the browser,

@@ -1518,6 +1518,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
 						solve.WouldGroup = wouldGroupOf(solve)
+						solve.Seg = solve.segReading(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
 						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
 						// The arm ledger books the fallback's ask like the
@@ -1646,6 +1647,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				(armClick == "tls" || !confirmGoodBot(r.Context(), solve)):
 				solve.ConfirmArm = armClick
 				solve.WouldGroup = wouldGroupOf(solve)
+				solve.Seg = solve.segReading(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				setNoStore(w.Header())
@@ -1720,6 +1722,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					noteUAStackAsked(ipStr, host, powTok)
 				}
 				solve.WouldGroup = wouldGroupOf(solve)
+				solve.Seg = solve.segReading(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the

@@ -11,8 +11,9 @@ import (
 // is challenged. The narrower arm P10 proposes challenges, while the vhost is
 // armed anyway, only the clients of a suspect ASN that do not ask for Greek
 // (narrowing, never widening: a segment is challenged only where the whole
-// vhost would be). seg= on the solved and reject lines says what that arm
-// would have done with this client:
+// vhost would be). seg= on the solved, reject and v2_confirm (ask) lines
+// says what that arm would have done with this client (on the ask line
+// since 2026-12-21: an ask nobody clicks is farm the read must count):
 //
 //	seg=in       its ASN reads suspect (asn_rep.go: the node's own counts)
 //	             and its browser does not put Greek first: challenged

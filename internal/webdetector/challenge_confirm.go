@@ -415,6 +415,12 @@ func (s ChallengeSolve) ConfirmLine() string {
 	if !s.ConfirmByAsk && s.HumanityScored {
 		why += s.SFSuffix() // challenge_sf_shadow.go (CorpusSuffix carries it on an ask)
 	}
+	// seg= (challenge_seg_shadow.go): CorpusSuffix carries it on a scored
+	// ask; every other ask writes it here, so an ask nobody clicks (the
+	// farm a segment arm must keep) is read too.
+	if !(s.ConfirmByAsk && s.HumanityScored) {
+		why += s.SegSuffix()
+	}
 	return fmt.Sprintf("[challenge] ip=%s host=%s uri=%s result=v2_confirm hs=%s tells=%s%s%s tls_fp=%s ua=%q%s%s%s%s%s%s%s%s",
 		s.IP, logToken(s.Host), LogURI(s.URI), hs, tells, s.SignalSuffix(), grain, s.TLSFingerprintOrDash(), s.UA,
 		s.GeoSuffix(), s.SrcSuffix(), via, s.ScopeSuffix(), why, s.RefSuffix(), s.JA4Suffix(), s.VhAnom)
