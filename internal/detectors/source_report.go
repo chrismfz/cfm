@@ -54,8 +54,9 @@ var (
 // own exim is up is not waiting for a mailcow container, and on qualityweb
 // (2026-10-27: cPanel, exim, the docker CLI installed with no container) the
 // retry rebuilt every detector once a minute for five minutes after each
-// restart, each rebuild a new webdetector Engine (the bridge socket gone for a
-// moment, the uniqIP windows emptied). It asks for the running unit, not the
+// restart, each rebuild a new webdetector Engine (the uniqIP windows emptied;
+// the bridge socket, since 2026-12-21, stays: its listener outlives the
+// Engine, webdetector/bridge_listener.go). It asks for the running unit, not the
 // binary: Debian installs exim4 by default and a mailcow host keeps the binary
 // with the service stopped (mailcow takes port 25). An exim not up yet at boot
 // leaves the retry armed, and the next rebuild that sees it running clears it.

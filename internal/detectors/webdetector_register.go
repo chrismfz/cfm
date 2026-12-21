@@ -207,6 +207,15 @@ func (w *webdetectorWrapped) drainExternal(out chan<- core.Alert) {
 	}
 }
 
+// BridgeSockPath is the socket this detector's bridge serves on ("" when it
+// has none), for the manager's RetainBridgeListeners.
+func (w *webdetectorWrapped) BridgeSockPath() string {
+	if b := w.eng.NginxBridge(); b != nil && b.Enabled() {
+		return b.SockPath()
+	}
+	return ""
+}
+
 func (w *webdetectorWrapped) Name() string         { return w.eng.Name() }
 func (w *webdetectorWrapped) Every() time.Duration { return w.eng.Every() }
 
@@ -1631,3 +1640,8 @@ func edgeOkIPTTL(kv KV) time.Duration {
 	}
 	return kvDur(kv, "EDGE_OK_IP_TTL", 0)
 }
+
+// The manager keeps the bridge socket of a started webdetector through this
+// interface; a detector type that stopped satisfying it would have every
+// reload close the socket (bridge_listener_wiring_test.go).
+var _ bridgeSockPather = (*webdetectorWrapped)(nil)

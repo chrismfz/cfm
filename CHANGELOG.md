@@ -20,7 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **A detectors reload no longer takes the edge bridge socket away.** Each
+  reload (a `detectors.d` write, even a file created and removed, a tailed
+  log's rotation, the boot-race retry) builds a new web detector, and its
+  bridge used to remove `/var/run/cfm/cfm_nginx.sock` and listen again: in
+  between, cfm-edge's Lua calls failed with `[crit] connect() to
+  unix:/var/run/cfm/cfm_nginx.sock failed (2: No such file or directory)`
+  (virgo 4, orion 1 on 2026-12-21). The socket now belongs to the daemon:
+  created once at start (a crashed daemon's leftover file is still
+  replaced), kept across reloads with its root:cfm 0660, and removed only
+  when the daemon stops, the web detector is turned off or `EDGE_SOCK`
+  moves. A new bridge takes over the requests the moment it starts; until
+  then (the seconds a rebuild takes) the previous one answers decisions from
+  the last state it had, and a request in flight finishes where it started.
+  What the edge pushes in that window (`/nginx/observe`, `/nginx/ip`,
+  `/nginx/ok/touch`) is accepted and then dropped with the old state, as
+  the refused connect lost it before.
 
 ## 2026.12.21
 

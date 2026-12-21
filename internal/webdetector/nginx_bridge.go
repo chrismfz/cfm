@@ -297,6 +297,15 @@ type NginxBridge struct {
 	hookCh      chan func()
 	hookDropped atomic.Int64
 	hookStopped atomic.Bool
+	// hookMu orders the queue's close (stopHooks) after every send: a
+	// retired bridge stays the listener's handler until its successor
+	// attaches, so a handler can dispatch after the bridge stopped.
+	hookMu sync.RWMutex
+	// hooksMu guards OnTrigger / OnObserve / OnWAFStats / OnCacheStats: the
+	// wrapper clears them when its Engine stops while the retired bridge may
+	// still answer (bridge_listener.go). Handlers read them once, through
+	// triggerHook etc., and call the copy they read.
+	hooksMu sync.RWMutex
 
 	// edgeBanJournal backs /nginx/edgeban (edge_ban_feed.go).
 	edgeBanJournal edgeBanJournal
@@ -1409,7 +1418,9 @@ func (b *NginxBridge) SetTriggerHook(fn func(ip, action, reason string, ttl time
 	if b == nil {
 		return
 	}
+	b.hooksMu.Lock()
 	b.OnTrigger = fn
+	b.hooksMu.Unlock()
 }
 
 // SetObserveHook registers a callback for observation events (WAF 403, etc).
@@ -1417,7 +1428,9 @@ func (b *NginxBridge) SetObserveHook(fn func(ip, host, uri, method string, statu
 	if b == nil {
 		return
 	}
+	b.hooksMu.Lock()
 	b.OnObserve = fn
+	b.hooksMu.Unlock()
 }
 
 // SetWAFStatsHook registers a callback that fires once per row of the
@@ -1427,7 +1440,9 @@ func (b *NginxBridge) SetWAFStatsHook(fn func(hourUnix int64, host string, count
 	if b == nil {
 		return
 	}
+	b.hooksMu.Lock()
 	b.OnWAFStats = fn
+	b.hooksMu.Unlock()
 }
 
 // SetCacheStatsHook registers a callback that fires once per row of the Site
@@ -1438,7 +1453,9 @@ func (b *NginxBridge) SetCacheStatsHook(fn func(host string, counts map[string]i
 	if b == nil {
 		return
 	}
+	b.hooksMu.Lock()
 	b.OnCacheStats = fn
+	b.hooksMu.Unlock()
 }
 
 // hookQueueSize is the buffer depth for the async hook dispatcher. Sized so
@@ -1482,13 +1499,17 @@ func (b *NginxBridge) dispatchHook(fn func()) {
 	if b == nil || fn == nil {
 		return
 	}
+	b.hookMu.RLock()
 	if b.hookStopped.Load() || b.hookCh == nil {
+		b.hookMu.RUnlock()
 		fn()
 		return
 	}
 	select {
 	case b.hookCh <- fn:
+		b.hookMu.RUnlock()
 	default:
+		b.hookMu.RUnlock()
 		n := b.hookDropped.Add(1)
 		// Log the first drop and then every 1000th — a noisy attacker
 		// shouldn't be able to flood our own error log.
@@ -1496,6 +1517,30 @@ func (b *NginxBridge) dispatchHook(fn func()) {
 			logging.Logf("[nginx_bridge] hook queue full; dropped %d events (buffer=%d)", n, cap(b.hookCh))
 		}
 	}
+}
+
+func (b *NginxBridge) triggerHook() func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int) {
+	b.hooksMu.RLock()
+	defer b.hooksMu.RUnlock()
+	return b.OnTrigger
+}
+
+func (b *NginxBridge) observeHook() func(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string) {
+	b.hooksMu.RLock()
+	defer b.hooksMu.RUnlock()
+	return b.OnObserve
+}
+
+func (b *NginxBridge) wafStatsHook() func(hourUnix int64, host string, count int) {
+	b.hooksMu.RLock()
+	defer b.hooksMu.RUnlock()
+	return b.OnWAFStats
+}
+
+func (b *NginxBridge) cacheStatsHook() func(host string, counts map[string]int) {
+	b.hooksMu.RLock()
+	defer b.hooksMu.RUnlock()
+	return b.OnCacheStats
 }
 
 // HookDroppedCount returns the cumulative number of hook events dropped
@@ -1931,7 +1976,8 @@ func (b *NginxBridge) recordErr(msg string) {
 // ── ServeHTTP: the unix-socket server that Lua reads from ─────────────────────
 //
 // This is the *server* side — edge Lua connects here to get the current
-// decision state. Run as: go bridge.ServeDecisions(ctx)
+// decision state. Run as: go bridge.ServeDecisions(ctx). The socket itself
+// belongs to the daemon (bridge_listener.go), not to the bridge.
 
 // slowHandlerThreshold is the "anything above this is worth investigating"
 // bar for bridge HTTP handlers. Under normal conditions all handlers finish
@@ -2041,23 +2087,6 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	}
 
 	sockPath := b.cfg.SockPath
-	if dir := filepath.Dir(sockPath); dir != "" && dir != "." {
-		_ = os.MkdirAll(dir, 0o750)
-		if gid := sslcollector.CfmGroupID(); gid > 0 {
-			_ = os.Chown(dir, 0, gid)
-		}
-	}
-	_ = os.Remove(sockPath)
-
-	ln, err := net.Listen("unix", sockPath)
-	if err != nil {
-		return fmt.Errorf("nginx_bridge listen %s: %w", sockPath, err)
-	}
-	// root:cfm 0660 — allows edge workers (cfm group) to connect.
-	_ = os.Chmod(sockPath, 0o660)
-	if gid := sslcollector.CfmGroupID(); gid > 0 {
-		_ = os.Chown(sockPath, 0, gid)
-	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/nginx/decision", b.instrument("/nginx/decision", b.handleDecision))
@@ -2087,30 +2116,48 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/lockdown", b.instrument("/nginx/lockdown", b.handleLockdownFeed))
 	mux.HandleFunc("/nginx/clearance/revoked", b.instrument("/nginx/clearance/revoked", b.handleClearanceRevoked))
 
-	srv := newBridgeHTTPServer(mux)
-
 	hookDone := b.startHookDispatcher()
 
-	go func() {
-		<-ctx.Done()
-		ctx2, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(ctx2)
-		_ = os.Remove(sockPath)
-		// HTTP handlers are done; safe to stop accepting new hook events
-		// and let the drainer finish whatever it was mid-flight.
-		b.hookStopped.Store(true)
-		if b.hookCh != nil {
-			close(b.hookCh)
-			<-hookDone
+	// The listener outlives this bridge (bridge_listener.go): attaching makes
+	// this bridge the one that answers, and a reload never leaves the socket
+	// absent. The socket is created (and a crashed daemon's leftover removed)
+	// only when the path has no listener yet.
+	if err := attachBridge(ctx, sockPath, b, mux); err != nil {
+		b.stopHooks(hookDone)
+		if errors.Is(err, errBridgeRetired) {
+			return nil // a reload ended it first: nothing to serve
 		}
-	}()
-
-	logging.Logf("[nginx_bridge] decision server listening on unix:%s", sockPath)
-	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		return err
 	}
+	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
+
+	<-ctx.Done()
+	// Retired: this bridge stays the listener's handler until its successor
+	// attaches (the edge keeps getting answers from the last state CFM had),
+	// or RetainBridgeListeners closes the listener. Its requests, in flight
+	// or still to come, run their hooks inline once the queue is stopped.
+	b.stopHooks(hookDone)
 	return nil
+}
+
+// stopHooks stops the hook queue: later hooks run inline (dispatchHook), and
+// the drainer finishes what was queued. Safe while handlers still run on this
+// bridge: the close and every send hold hookMu.
+func (b *NginxBridge) stopHooks(hookDone <-chan struct{}) {
+	b.hookMu.Lock()
+	if b.hookStopped.Load() {
+		b.hookMu.Unlock()
+		return
+	}
+	b.hookStopped.Store(true)
+	ch := b.hookCh
+	if ch != nil {
+		close(ch)
+	}
+	b.hookMu.Unlock()
+	if ch != nil && hookDone != nil {
+		<-hookDone
+	}
 }
 
 // Bridge HTTP-server timeouts (F51). Without ReadTimeout/WriteTimeout/IdleTimeout
@@ -3035,12 +3082,12 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 	// (they log via challenge_rules.go / RecordIPChallenge instead).
 	// Dispatched async — hook writes to SQLite and disk, which must not be
 	// allowed to exceed the Lua client's decision_timeout_ms.
-	if reason != "" && b.OnTrigger != nil {
+	if onTrigger := b.triggerHook(); reason != "" && onTrigger != nil {
 		ip, action, host, uri, method, wafRuleID := msg.IP, msg.Action, msg.Host, msg.URI, msg.Method, msg.WAFRuleID
 		ua, referer, ct, fp := msg.UA, msg.Referer, msg.ContentType, msg.Fingerprint
 		also := sanitizeAlsoRuleIDs([]int(msg.AlsoRuleIDs), wafRuleID)
 		b.dispatchHook(func() {
-			b.OnTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also)
+			onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also)
 		})
 	}
 
@@ -3228,9 +3275,9 @@ func (b *NginxBridge) handleObserve(w http.ResponseWriter, r *http.Request) {
 	// can spike well past the Lua client's decision_timeout_ms.
 	// A WAF test address's 403s are not counted (WAF_TEST_IPS): a test run
 	// must not grow into a 403-flood decision.
-	if b.OnObserve != nil && !b.IsWAFTestIP(ip) {
+	if onObserve := b.observeHook(); onObserve != nil && !b.IsWAFTestIP(ip) {
 		b.dispatchHook(func() {
-			b.OnObserve(ip, host, uri, method, status, reason, wafRuleID, ua)
+			onObserve(ip, host, uri, method, status, reason, wafRuleID, ua)
 		})
 	}
 
@@ -3311,9 +3358,9 @@ func (b *NginxBridge) handleEventsBatch(w http.ResponseWriter, r *http.Request) 
 			reason := strings.TrimSpace(msg.Reason)
 			wafRuleID := msg.WAFRuleID
 			ua := boundStr(strings.TrimSpace(msg.UA), accessMaxUA)
-			if b.OnObserve != nil {
+			if onObserve := b.observeHook(); onObserve != nil {
 				b.dispatchHook(func() {
-					b.OnObserve(ip, host, uri, method, status, reason, wafRuleID, ua)
+					onObserve(ip, host, uri, method, status, reason, wafRuleID, ua)
 				})
 			}
 			processed++
@@ -3376,12 +3423,12 @@ func (b *NginxBridge) handleEventsBatch(w http.ResponseWriter, r *http.Request) 
 				b.ipState[msg.IP] = b.pushedIPEntryLocked(msg.IP, storeAction, now.Add(ttl), reason, msg.WAFRuleID)
 				b.mu.Unlock()
 			}
-			if reason != "" && b.OnTrigger != nil {
+			if onTrigger := b.triggerHook(); reason != "" && onTrigger != nil {
 				ip, action, host, uri, method, wafRuleID := msg.IP, msg.Action, msg.Host, msg.URI, msg.Method, msg.WAFRuleID
 				ua, referer, ct, fp := msg.UA, msg.Referer, msg.ContentType, msg.Fingerprint
 				also := sanitizeAlsoRuleIDs([]int(msg.AlsoRuleIDs), wafRuleID)
 				b.dispatchHook(func() {
-					b.OnTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also)
+					onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also)
 				})
 			}
 			processed++
@@ -3600,7 +3647,7 @@ func (b *NginxBridge) handleWAFStats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	if b.OnWAFStats != nil && len(msg.Rows) > 0 {
+	if onWAFStats := b.wafStatsHook(); onWAFStats != nil && len(msg.Rows) > 0 {
 		// Copy fields out of the request-scope slice; dispatch one hook per
 		// row so each persistence call is independent. Cap the fan-out at
 		// maxWAFStatsRows (far above the edge's own get_keys(2000) snapshot).
@@ -3610,7 +3657,7 @@ func (b *NginxBridge) handleWAFStats(w http.ResponseWriter, r *http.Request) {
 			}
 			hr, host, cnt := msg.Rows[i].HourUnix, msg.Rows[i].Host, msg.Rows[i].Count
 			b.dispatchHook(func() {
-				b.OnWAFStats(hr, host, cnt)
+				onWAFStats(hr, host, cnt)
 			})
 		}
 	}
@@ -3655,7 +3702,7 @@ func (b *NginxBridge) handleCacheStats(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	if b.OnCacheStats != nil && len(msg.Rows) > 0 {
+	if fn := b.cacheStatsHook(); fn != nil && len(msg.Rows) > 0 {
 		rows := msg.Rows
 		if len(rows) > maxCacheStatsRows {
 			rows = rows[:maxCacheStatsRows]
@@ -3663,7 +3710,6 @@ func (b *NginxBridge) handleCacheStats(w http.ResponseWriter, r *http.Request) {
 		// ONE hook event per push, not one per row: a push of a few thousand
 		// rows used to overflow the hook queue (hookQueueSize) and drop the
 		// excess, leaving those vhosts without stats.
-		fn := b.OnCacheStats
 		b.dispatchHook(func() {
 			for i := range rows {
 				// Per row: one panicking row must not drop the rest of the
