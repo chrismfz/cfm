@@ -2190,6 +2190,17 @@ local function num_tautology(scw)
   return false
 end
 
+-- `and|or|select [(] sleep (N)`: a time probe with a space before the
+-- paren, which 309's `sleep(` tokens never see (`test' AND SLEEP (3) -- `,
+-- `(SELECT SLEEP (3))x`). scw collapses runs of spaces to one.
+local SLEEP_KW = { "and", "or", "select" }
+local function sleep_spaced(scw)
+  for _, kw in ipairs(SLEEP_KW) do
+    if scw:find("%f[%w]" .. kw .. " ?%(? ?sleep %( ?%d+ ?%)") then return true end
+  end
+  return false
+end
+
 function _M.detect_sqli_shape(raw, scw)
   raw, scw = raw or "", scw or ""
   if has(scw, "union") and union_operand(scw) then return "UNION_OPERAND" end
@@ -2202,6 +2213,154 @@ function _M.detect_sqli_shape(raw, scw)
   if has(scw, "=") and num_tautology(scw) then return "NUM_TAUTOLOGY" end
   if has(raw, "order") and raw:find("order[ +]+by[ +]+%d+[ +]*%-%-[ +]*%-") then
     return "ORDER_BY_DASH"
+  end
+  if has(scw, "sleep (") and sleep_spaced(scw) then return "SLEEP_SPACE" end
+  return nil
+end
+end
+
+do -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- detect_probe_marker (rule 335, logonly): the markers a scanner leaves in a
+-- request to see whether a hole answers, measured on the fleet's access logs
+-- (2026-12-21, 8 nodes, every kept rotation): none of them matched a
+-- legitimate request, and before this rule nothing caught them.
+-- docs/waf.md "Probe markers (335) and scanner User-Agents (336)".
+--   OAST        an out-of-band canary host (Acunetix bxss.me, interactsh,
+--               Burp Collaborator, …) anywhere in the path or query: the
+--               scanner waits for that host's DNS / HTTP callback. A host
+--               whose label runs into the suffix ("notbxss.me") is not one.
+--   SSTI_ARITH  a template / shell expression multiplying two numbers:
+--               `{{27084*27084}}`, `${7*7}`, `#{7*7}`, `<%= 7*7 %>`,
+--               `$((6*7))`, `{{7*'7'}}`. The scanner reads the product back.
+--               A template tag that does not multiply two numbers
+--               (`{{site_source_name}}`, a Facebook ad macro) is not one.
+--   VITE_FS     a Vite dev-server path: `/@fs/…` (anywhere in the path:
+--               `/app/@fs/proc/self/environ`), `/@fsC:/…`, `/@id/__vite…`
+--               (CVE-2025-30208 / -31125 / -32395 probes). No site here
+--               runs a Vite dev server behind the edge.
+--   LFI_ABS     a query value that IS a sensitive absolute file:
+--               `/etc/passwd`, `/etc/shadow`, `/proc/self/environ|cmdline`,
+--               `c:\windows\win.ini` (optionally `file://`). 103 / 304 need
+--               a `../`; `?file=C:\Windows\win.ini` and `?template=/etc/passwd`
+--               carry none.
+-- path = the request path (decoded); scan = the path + query scan string
+-- (decoded twice, lowercased, '+' kept); args_n = the query alone, normalized
+-- the same way.
+local OAST_HOSTS = {
+  "bxss.me", "oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun",
+  "oast.me", "interact.sh", "interactsh.com", "burpcollaborator.net",
+  "oastify.com", "dnslog.cn", "ceye.io", "requestrepo.com", "pingb.in",
+  "xss.ht",
+}
+-- At most OAST_SCAN_MAX occurrences of one suffix are looked at, so a query
+-- of thousands of "xbxss.me" costs a bounded number of finds.
+local OAST_SCAN_MAX = 16
+local function oast_host(s)
+  for _, h in ipairs(OAST_HOSTS) do
+    local i, seen = 1, 0
+    while seen < OAST_SCAN_MAX do
+      seen = seen + 1
+      local b, e = s:find(h, i, true)
+      if not b then break end
+      local before = b > 1 and s:sub(b - 1, b - 1) or ""
+      local after = s:sub(e + 1, e + 1)
+      if not before:match("^[%w_%-]$") and not after:match("^[%w_%-]$") then
+        return true
+      end
+      i = e + 1
+    end
+  end
+  return false
+end
+
+local N = "%d[%d.]*"
+local SP = "[ +]*"
+local SSTI_PATS = {
+  "{{" .. SP .. N .. SP .. "%*" .. SP .. "['\"]?" .. N .. "['\"]?" .. SP .. "}}",
+  "[$#]{" .. SP .. N .. SP .. "%*" .. SP .. N .. SP .. "}",
+  "<%%=" .. SP .. N .. SP .. "%*" .. SP .. N .. SP .. "%%>",
+  "%$%(%(" .. SP .. N .. SP .. "%*" .. SP .. N .. SP .. "%)%)",
+}
+local function ssti_arith(s)
+  if not has(s, "*") then return false end
+  for _, p in ipairs(SSTI_PATS) do
+    if s:find(p) then return true end
+  end
+  return false
+end
+
+local LFI_FILES = {
+  "/etc/passwd", "/etc/shadow", "/proc/self/environ", "/proc/self/cmdline",
+}
+-- The byte before the file: the start of the query or a value separator.
+local function lfi_boundary(s, b)
+  if b == 1 then return true end
+  local c = s:sub(b - 1, b - 1)
+  if c == "=" or c == "&" or c == "," or c == ";" or c == " " or c == "+" then return true end
+  -- `file:///etc/passwd`: a short window, so a query of thousands of
+  -- `//etc/passwd` copies no more than 16 bytes per occurrence.
+  if c == "/" then return s:sub(b > 16 and b - 16 or 1, b - 1):find("file:/+$") ~= nil end
+  return false
+end
+local function lfi_abs(a)
+  for _, f in ipairs(LFI_FILES) do
+    local i = 1
+    while true do
+      local b, e = a:find(f, i, true)
+      if not b then break end
+      local after = a:sub(e + 1, e + 1)
+      if lfi_boundary(a, b) and (f:sub(1, 6) == "/proc/" or not after:match("^[%w_%-]$")) then
+        return true
+      end
+      i = e + 1
+    end
+  end
+  if has(a, "win.ini") then
+    local b = a:find("[\\/]+windows[\\/]+win%.ini")
+    if b then
+      local c = (b > 2 and a:sub(b - 2, b - 1) == "c:") and b - 2 or b
+      if lfi_boundary(a, c) then return true end
+    end
+  end
+  return false
+end
+
+function _M.detect_probe_marker(path, scan, args_n)
+  path, scan, args_n = lower(path or ""), scan or "", args_n or ""
+  if has(path, "/@") and (has(path, "/@fs/") or path:find("/@fs%a:")
+                          or path:sub(1, 11) == "/@id/__vite") then
+    return "VITE_FS"
+  end
+  if oast_host(scan) then return "OAST" end
+  if ssti_arith(scan) then return "SSTI_ARITH" end
+  if args_n ~= "" and lfi_abs(args_n) then return "LFI_ABS" end
+  return nil
+end
+
+-- detect_scanner_ua (rule 336, logonly): User-Agents that name a scanner or
+-- misspell a browser on purpose, measured on the same logs. None loaded a
+-- page's assets like a browser.
+--   UA_MOZLILA          `Mozlila/5.0 (… Bulid/NRD90M …) … Moblie Safari`:
+--                       the webshell hunt for `/images/images/cache.php`,
+--                       `/moddofuns.php`, `/filefuns.php`. The token is the
+--                       misspelt product, not `Bulid/`: some real Huawei
+--                       browsers send `Bulid/` and load pages like people.
+--   UA_NEMESIIS         `nemesiis-bulk/3.0 (CVE-…)`, `bissa-nemesiis/1.0`,
+--                       `nemesiis-go/1.0`: ASP.NET `/(X(A))/` and `a"b.aspx`
+--                       probes.
+--   UA_PHPREGEXSCANNER  `PhpRegexScanner/1.0`: SQLi and SSTI probes in
+--                       shop filters.
+local SCANNER_UA = {
+  { "mozlila/",        "UA_MOZLILA" },
+  { "nemesiis",        "UA_NEMESIIS" },
+  { "phpregexscanner", "UA_PHPREGEXSCANNER" },
+}
+function _M.detect_scanner_ua(headers)
+  headers = headers or {}
+  local ual = lower(header_string(headers["user-agent"] or headers["User-Agent"]))
+  if ual == "" then return nil end
+  for _, t in ipairs(SCANNER_UA) do
+    if has(ual, t[1]) then return t[2] end
   end
   return nil
 end

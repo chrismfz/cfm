@@ -171,6 +171,13 @@ var wafRuleIDs = []WAFRule{
 	// guard (2026-12-21 fleet read: 9 597 matches, 0 legitimate). Logonly
 	// burn-in; its own family, with no block rule, so it arms nothing.
 	{ID: 334, Name: "rule_sqli_shape", ReasonFamily: "WAF_SQLI_SHAPE", DefaultMode: "logonly"},
+	// 335: scanner probe markers (OAST canary hosts, SSTI arithmetic, Vite
+	// dev-server paths, an absolute sensitive file as a query value) and
+	// 336: scanner User-Agents rule 201 does not know (2026-12-21 fleet
+	// read: 0 legitimate matches). Logonly burn-in; their own families, with
+	// no block rule, so they arm nothing.
+	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE", DefaultMode: "logonly"},
+	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA", DefaultMode: "logonly"},
 
 	// 4xx upload / malware
 	{ID: 401, Name: "rule_upload_filename", ReasonFamily: "WAF_UPLOAD_FNAME", DefaultMode: "block"},

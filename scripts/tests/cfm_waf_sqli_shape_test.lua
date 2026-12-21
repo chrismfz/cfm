@@ -83,6 +83,12 @@ local pos = {
     "pcode_from_q=Y%20ORDER%20BY%201--%20-&dispatch=products.search" },
   { "ORDER_BY_DASH", "/pegasus/products01/tab00.php",
     "code=45920&cd=%20ORDER%20BY%201--%20-" },
+  -- a time probe with a space before the paren, in a pretty-URL path and in
+  -- the query (309's `sleep(` tokens never see `sleep (`)
+  { "SLEEP_SPACE", "/search/test' AND SLEEP (3) -- ", "" },
+  { "SLEEP_SPACE", "/goto/3135' AND SLEEP (3)#", "" },
+  { "SLEEP_SPACE", "/search/test",
+    "q=test%27%20AND%20(SELECT%201%20FROM%20(SELECT%20SLEEP%20(3))x)--%20" },
 }
 for _, c in ipairs(pos) do
   local reason, action = shape(c[2], c[3])
@@ -107,6 +113,8 @@ local neg = {
   { "/pegasus/h003/subscription00.php",
     "pcode=H003_SUBSCRIPTION&action=../products05/showlist00.php&pcode=WISHLIST&add=042378" },
   { "/rologia/rologia-xeiros/", "sort_by=product&sort_order=asc&layout=short_list" },
+  { "/s", "q=work+and+sleep+(well)" },                     -- no number in the parens
+  { "/s", "q=sleep+(3+hours)+and+eat" },                   -- no and/or/select before it
 }
 for _, c in ipairs(neg) do
   local reason = shape(c[1], c[2])
@@ -134,12 +142,14 @@ do
   local big2 = "/s?q=" .. string.rep("and " .. string.rep("9", 60) .. "=8 ", 200)
   local big3 = "/s?q=order" .. string.rep(" ", 8000) .. "by 1"
   local big4 = "/s?q=" .. string.rep("chr(1)", 2000)
+  local big5 = "/s?q=" .. string.rep("and ( sleep (", 1200)
   local t0 = os.clock()
   for _ = 1, 5 do
     det.detect_sqli_shape(big1, big1)
     det.detect_sqli_shape(big2, big2)
     det.detect_sqli_shape(big3, big3)
     det.detect_sqli_shape(big4, big4)
+    det.detect_sqli_shape(big5, big5)
   end
   local dt = os.clock() - t0
   check(dt < 1.0, string.format("adversarial inputs took %.3f s for 5 rounds (want < 1 s)", dt))

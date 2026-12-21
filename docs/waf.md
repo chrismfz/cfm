@@ -3167,6 +3167,7 @@ or PhpRegexScanner), none a legitimate request. BlazeHTTP corpus
 | `NUM_TAUTOLOGY` | 1 912 | 7 |
 | `ORDER_BY_DASH` | 410 | 28 |
 | `EXEC_COMMENT` | 9 | 2 |
+| `SLEEP_SPACE` (added the same day, second read) | 26 | 19 |
 
 **What it matches** (`detect_sqli_shape`, path + query only; the body carries
 SQL consoles and code snippets):
@@ -3185,6 +3186,11 @@ SQL consoles and code snippets):
   glued on). `and 100=100 percent` (a space, then a word) does not count.
 - `ORDER_BY_DASH`: `order by N-- -`, sqlmap's column count with its `-- -`
   comment, after any value (301's probe needs a value break).
+- `SLEEP_SPACE`: `and|or|select [(] sleep (N)` with a space before the
+  paren (`test' AND SLEEP (3) -- `, `(SELECT SLEEP (3))x`). 309's tokens are
+  `sleep(`, so the spaced form passed, in a pretty-URL path
+  (`/search/<term>`) as in the query. All 26 came from one scan of one site
+  on mars; 19 were answered.
 
 **Cost.** Each tag runs only after a plain find has seen its keyword; at most
 16 `union`s per request are read (each reads ahead to its `&`), and the test
@@ -3198,9 +3204,96 @@ only after a burn-in read of `WAF_SQLI_SHAPE` hits on all nodes (CLAUDE.md
 scanner's IPs are shared Greek homes (a real visitor on the same address the
 same day was seen on 2026-12-21), so hold the ban as 319 does.
 
-**Not covered:** Acunetix's `'nvOpzp; AND 1=1 OR (<'">…` (a `;` before `and`),
-SQLi in a path segment (`/search/test' AND SLEEP(3)-- `), and anything in a
-POST body. Tests: `scripts/tests/cfm_waf_sqli_shape_test.lua`.
+**Not covered:** Acunetix's `'nvOpzp; AND 1=1 OR (<'">…` (a `;` before `and`)
+and anything in a POST body. (`/search/test' AND SLEEP(3)-- ` in a path is
+309's, blocked; the spaced `SLEEP (3)` is `SLEEP_SPACE`.) Tests:
+`scripts/tests/cfm_waf_sqli_shape_test.lua`.
+
+### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `logonly`
+
+**Why (fleet sweep, 2026-12-21).** The same sweep ran the engine over
+probes the access logs showed reaching the origin and found these caught by
+no rule:
+- Acunetix's out-of-band canaries (`&nslookup+hit<id>.bxss.me&`,
+  `/\xfs.bxss.me?<host>`): 1 747 requests on one shop on earth, from about
+  1 500 addresses, almost all answered; nuclei / interactsh `oast.*` hosts in
+  `src=` / `url=` / `goto=` (bitrix open redirect to `interact.sh` on
+  speedhost, answered).
+- template-injection arithmetic read back by the scanner:
+  `prev_url=…gad_campaignid={{27084*27084}}` (282 on one store on titan, 43
+  addresses), Supsystic contact form `first_name={{41540*41887}}`,
+  PhpRegexScanner's `{{1.3591409142295225*2.0}}` glued to a filter value, and
+  the WordPress sidebar probe `echo CALC42_$((6*7))` (answered 200 on virgo
+  and speedhost).
+- Vite dev-server file reads (`/@fs/etc/passwd`, `/@fsC:/Windows/win.ini`,
+  `/@fs/.env`, `/@id/__vite-browser-external:…`; CVE-2025-30208 and
+  successors): 187 answered 200 on speedhost (WordPress soft 404s).
+- an absolute file with no `../`: `DownloadFileHandler.ashx?file=C:\Windows\win.ini`
+  (Go-http-client, on every node; 38 answered 200 on speedhost),
+  `template=/etc/passwd`, `language=/etc/passwd`, `url=file:///etc/passwd`.
+  103 / 304 confirm a traversal by its `../`, so none of these was one.
+- User-Agents rule 201 does not name: `Mozlila/5.0 (… Bulid/NRD90M …) …
+  Moblie Safari`, the webshell hunt for `/images/images/cache.php`,
+  `/cgi-bin/…/cache.php`, `/moddofuns.php`, `/filefuns.php` on every node;
+  `nemesiis-bulk/3.0 (CVE-…)`, `bissa-nemesiis/1.0`, `nemesiis-go/1.0`
+  (ASP.NET `/(X(A))/…` and `a"b.aspx` probes); `PhpRegexScanner/1.0`.
+
+**Measured.** The final shapes, as a Python mirror, over every edge access
+log the 8 nodes kept (live and rotated):
+
+| rule:tag | matches | answered by the origin | addresses | legitimate |
+|---|---|---|---|---|
+| 335 `OAST` | 1 820 | 1 729 | ~1 500 | 0 |
+| 335 `SSTI_ARITH` | 357 | 304 | ~70 | 0 |
+| 335 `LFI_ABS` | 421 | 112 | ~210 | 0 |
+| 335 `VITE_FS` | 1 066 | 205 | ~100 | 0 |
+| 336 `UA_MOZLILA` | 79 209 | 20 537 | ~940 | 0 |
+| 336 `UA_NEMESIIS` | 5 127 | 591 | ~700 | 0 |
+| 336 `UA_PHPREGEXSCANNER` | 434 | 113 | ~190 | 0 |
+
+(Addresses are summed per node.) BlazeHTTP corpus (`make waf-corpus`): 335
+caught 8 attacks and 0 of 33 219 benign samples (336 reads only the
+User-Agent, which the corpus does not vary). `Mozlila/` loaded at most 4 static files per
+node in three days: it is not a browser. `Bulid/` was measured and dropped:
+real Huawei browsers send `Bulid/HUAWEI…` and load pages and their assets
+like people (2 298 static files on titan alone).
+
+**What it matches.** 335 (`detect_probe_marker`, path + query):
+- `VITE_FS`: `/@fs/` anywhere in the path, `/@fs<drive>:`, or a path that
+  starts `/@id/__vite`. A handle such as `/@fsociety` or `/@john/…` is not
+  one.
+- `OAST`: one of `bxss.me`, `oast.{pro,live,site,online,fun,me}`,
+  `interact.sh`, `interactsh.com`, `burpcollaborator.net`, `oastify.com`,
+  `dnslog.cn`, `ceye.io`, `requestrepo.com`, `pingb.in`, `xss.ht`, not run
+  into a longer label on either side (`notbxss.me`, `interact.shop` are not
+  canaries).
+- `SSTI_ARITH`: `{{N*N}}`, `{{N*'N'}}`, `${N*N}`, `#{N*N}`, `<%= N*N %>`,
+  `$((N*N))` with two numbers. An unexpanded tag that multiplies no two
+  numbers (`{{site_source_name}}`, `{{qty*2}}`) is not one.
+- `LFI_ABS`: in the query alone, `/etc/passwd`, `/etc/shadow`,
+  `/proc/self/environ|cmdline` or `[c:]\windows\win.ini` right after `=`,
+  `&`, `,`, `;`, a space or `file://`. `/var/www/etc/passwd` and
+  `/etc/passwd-guide` are not.
+
+336 (`detect_scanner_ua`): the lowercased User-Agent contains `mozlila/`,
+`nemesiis` or `phpregexscanner`.
+
+**Cost.** Plain finds; each canary suffix is looked at no more than 16 times
+per request, and the `file://` check reads a 16-byte window. The test pins
+adversarial inputs (thousands of near-canaries, unclosed `{{`, `//etc/passwd`
+runs) to well under a second for five rounds.
+
+**Mode.** Both `logonly`, in new families with no block rule: they record and
+arm nothing. These are scanners, not people, so they are the natural next
+promotions after a burn-in read of `WAF_PROBE` / `WAF_SCANNER_UA` on all
+nodes: 336 and 335 `VITE_FS` / `OAST` first. Decide the autoblock intent in
+the promoting change (CLAUDE.md §6); the `Mozlila/` and `nemesiis` sources
+are datacenter scanners, the SSTI and OAST probes partly come through the
+same residential-proxy pool as the SQLi of rule 334.
+
+**Not covered:** a canary host written as an IP or a private OAST server, a
+template expression that is not a product of two numbers, an absolute file
+in a POST body. Tests: `scripts/tests/cfm_waf_probe_marker_test.lua`.
 
 ### SQLi gaps, 2026-11-18 (rules 301, 309, 319, 332)
 

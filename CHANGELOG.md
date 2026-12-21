@@ -42,12 +42,30 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   letter (301 / 319 need a digit, quote or paren before `union`), `+`-spaced
   `union+all+select+exp(1),…` (PhpRegexScanner), PostgreSQL / MSSQL
   `CHR(113)||CHR(106)` / `CHAR(113)+CHAR(118)` concatenation, MySQL
-  executable comments (`/*!50000extractvalue`), `AND (N=N` tautologies and
-  `ORDER BY 1-- -`. Path and query only. The 2026-12-21 sweep of every kept
+  executable comments (`/*!50000extractvalue`), `AND (N=N` tautologies,
+  `ORDER BY 1-- -` and `AND SLEEP (3)` with a space before the paren (309's
+  `sleep(` tokens never saw it, in a pretty-URL path or the query; 26 on
+  mars, 19 answered). Path and query only. The 2026-12-21 sweep of every kept
   access log on the 8 edge nodes found 9 597 such requests, 231 of them
   answered by the origin, all attacks and none legitimate. It ships logonly
   (its family has no block rule, so nothing autoblocks); promotion follows a
   burn-in read of its hits (docs/waf.md "Rule 334").
+- **New WAF rules 335 `rule_probe_marker` (`WAF_PROBE`) and 336
+  `rule_scanner_ua` (`WAF_SCANNER_UA`), both logonly**, record scanner probes
+  that nothing caught before. 335: an out-of-band canary host in the path or
+  query (Acunetix `bxss.me`, interactsh, `oast.*`, Burp Collaborator…),
+  template or shell arithmetic (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), Vite
+  dev-server paths (`/@fs/…`, `/@id/__vite…`), and a query value that is
+  itself `/etc/passwd`, `/proc/self/environ` or `C:\Windows\win.ini` (no
+  `../`, so 103 / 304 let `?file=C:\Windows\win.ini` and
+  `?template=/etc/passwd` through). 336: the User-Agents `Mozlila/` (the
+  `/images/images/cache.php` webshell hunt), `nemesiis` and
+  `PhpRegexScanner`; not `Bulid/`, which real Huawei browsers send. The
+  2026-12-21 read of every kept access log on the 8 edge nodes: 3 664 rule-335
+  matches (2 350 answered by the origin) and 84 770 rule-336 matches (21 241
+  answered), none of them a legitimate request. Both ship logonly in families with no
+  block rule, so nothing autoblocks (docs/waf.md "Probe markers (335) and
+  scanner User-Agents (336)").
 - **WAF rule 104 now also refuses a JavaScript project's build or process
   config by name (`BUILD_CONFIG`)**: `ecosystem.config.js` (pm2's
   environment), `next` / `nuxt` / `vite` / `webpack` config, `webpack.mix.js`,
