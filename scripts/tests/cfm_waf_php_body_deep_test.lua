@@ -319,15 +319,28 @@ do
   -- short tag runs into non-text bytes (chance bytes in compressed data, as in
   -- the 40 chance hits in 4 GB of random WebP parts) does not count.
   local WP, WEBP = "/wp-admin/async-upload.php", "RIFF\0\0\0\0WEBPVP8 "
+  -- the shape WordPress's uploader (plupload) sends: a logged-in cookie, a
+  -- _wpnonce field, the file in the async-upload field
+  local HW = { ["content-type"] = "multipart/form-data; boundary=b",
+               ["cookie"] = "wordpress_logged_in_0123abcd=admin%7C1%7Cx; wp-settings-1=x" }
+  local function mpw(fname, data, field, nonce)
+    local s = ""
+    if nonce ~= false then
+      s = "--b\r\nContent-Disposition: form-data; name=\"_wpnonce\"\r\n\r\n0a1b2c3d4e\r\n"
+    end
+    s = s .. "--b\r\nContent-Disposition: form-data; name=\"action\"\r\n\r\nupload-attachment\r\n"
+    return s .. "--b\r\nContent-Disposition: form-data; name=\"" .. (field or "async-upload") .. "\"; filename=\"" .. fname ..
+           "\"\r\nContent-Type: application/octet-stream\r\n\r\n" .. data .. "\r\n--b--\r\n"
+  end
   local chance = { "<?BUh(8N\143\200", "<?=(\143[2\200", "<?G7x(\144\145", "<?$ey`:\150\151", "<?=v;}Hz\200" }
   for _, c in ipairs(chance) do
-    local f = mp("photo.webp", WEBP .. noise .. c .. noise)
-    check(D(f, H, WP, "", "shop.example.gr") == nil, "415 wp media: chance short tag " .. c:gsub("[^%g]", "."))
-    check(D(f, H, "/blog/wp-admin/async-upload.php", "", "shop.example.gr") == nil, "415 wp media: under one directory")
-    check(D(f, H, "/wp-admin/admin-ajax.php", "action=upload", "shop.example.gr") == "UPLOAD_PHP_TAG_DEEP:webp",
+    local f = mpw("photo.webp", WEBP .. noise .. c .. noise)
+    check(D(f, HW, WP, "", "shop.example.gr") == nil, "415 wp media: chance short tag " .. c:gsub("[^%g]", "."))
+    check(D(f, HW, "/blog/wp-admin/async-upload.php", "", "shop.example.gr") == nil, "415 wp media: under one directory")
+    check(D(f, HW, "/wp-admin/admin-ajax.php", "action=upload", "shop.example.gr") == "UPLOAD_PHP_TAG_DEEP:webp",
           "415: the same file on another endpoint")
   end
-  check(D(mp("photo.jpg", "\255\216\255\224" .. noise .. "<?G7x(\144" .. noise), H, WP .. "?x=1", "x=1") == nil,
+  check(D(mpw("photo.jpg", "\255\216\255\224" .. noise .. "<?G7x(\144" .. noise), HW, WP .. "?x=1", "x=1") == nil,
         "415 wp media: a jpg, query on the raw path")
   -- what still counts there: every review shell, <?php, a text file, a
   -- non-media extension, a path that is not WordPress's exactly
@@ -342,19 +355,26 @@ do
     "\255\216\255\224" .. noise .. "<?=`$_GET[c]`?>" .. "\255\254\253",
     WEBP .. noise .. "<?G7x(\144" .. noise .. "<?$x=$_POST;$x[0]($x[1]);" .. "\255",
   }) do
-    check(D(mp("a.jpg", sh), H, WP, "") ~= nil, "415 wp media: a short-tag shell blocks: " .. sh:sub(-30):gsub("[^%g ]", "."))
+    check(D(mpw("a.jpg", sh), HW, WP, "") ~= nil, "415 wp media: a short-tag shell blocks: " .. sh:sub(-30):gsub("[^%g ]", "."))
   end
-  check(D(mp("a.webp", WEBP .. noise .. "<?php echo 1;"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415 wp media: <?php")
-  check(D(mp("a.txt", noise .. "<?G7x(\144"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:txt", "415 wp media: a text file")
-  check(D(mp("a.php", WEBP .. noise .. "<?G7x(\144"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:php", "415 wp media: a .php name")
-  check(D(mp("a.phtml", WEBP .. noise .. "<?G7x(\144"), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:phtml", "415 wp media: a .phtml name")
-  local CH = mp("a.webp", WEBP .. noise .. "<?G7x(\144" .. noise)
+  check(D(mpw("a.webp", WEBP .. noise .. "<?php echo 1;"), HW, WP, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415 wp media: <?php")
+  check(D(mpw("a.txt", noise .. "<?G7x(\144"), HW, WP, "") == "UPLOAD_PHP_TAG_DEEP:txt", "415 wp media: a text file")
+  check(D(mpw("a.php", WEBP .. noise .. "<?G7x(\144"), HW, WP, "") == "UPLOAD_PHP_TAG_DEEP:php", "415 wp media: a .php name")
+  check(D(mpw("a.phtml", WEBP .. noise .. "<?G7x(\144"), HW, WP, "") == "UPLOAD_PHP_TAG_DEEP:phtml", "415 wp media: a .phtml name")
+  local CH = mpw("a.webp", WEBP .. noise .. "<?G7x(\144" .. noise)
   for _, raw in ipairs({ "/a/b/wp-admin/async-upload.php", "/wp-admin/async-upload.php/", "/wp-admin//async-upload.php",
                          "/wp-admin/x/../async-upload.php", "/wp-admin/async-upload.php%00", "/wp%2dadmin/async-upload.php",
                          "/WP-ADMIN/async-upload.php", "/x.php/wp-admin/async-upload.php", "/wp-admin/async-upload.phpx" }) do
-    check(D(CH, H, raw, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415: raw path " .. raw)
+    check(D(CH, HW, raw, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415: raw path " .. raw)
   end
-  check(D(CH, H, nil, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415: no raw path")
+  check(D(CH, HW, nil, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415: no raw path")
+  -- review 2026-12-21: only in WordPress's own upload shape
+  local CHB = WEBP .. noise .. "<?G7x(\144" .. noise
+  check(D(mpw("a.webp", CHB), H, WP, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415 wp media: no logged-in cookie")
+  check(D(mpw("a.webp", CHB), { ["content-type"] = HW["content-type"], ["cookie"] = "wordpress_test_cookie=1" }, WP, "")
+        == "UPLOAD_PHP_TAG_DEEP:webp", "415 wp media: another WordPress cookie")
+  check(D(mpw("a.webp", CHB, nil, false), HW, WP, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415 wp media: no _wpnonce field")
+  check(D(mpw("a.webp", CHB, "file"), HW, WP, "") == "UPLOAD_PHP_TAG_DEEP:webp", "415 wp media: file in another field")
   -- Roundcube's waiver now also needs a file with no shell-like statement
   check(D(mp("a.pdf", "%PDF-1.7\n" .. noise .. "<?$a=$_COOKIE;$a[0]($a[1]);"), H, RC .. "?" .. RCA, RCA, WH)
         == "UPLOAD_PHP_TAG_DEEP:pdf", "415 webmail: a shell-like short tag in a PDF")
@@ -362,8 +382,8 @@ do
   do
     local t0 = os.clock()
     for _ = 1, 5 do
-      check(D(mp("a.webp", WEBP .. string.rep("<?$a; ", 3000)), H, WP, "") ~= nil, "415 wp media: 3000 openers count")
-      D(mp("a.webp", WEBP .. string.rep("<?$a" .. string.rep("b", 250) .. "\255", 60) .. "<?G7x(\144"), H, WP, "")
+      check(D(mpw("a.webp", WEBP .. string.rep("<?$a; ", 3000)), HW, WP, "") ~= nil, "415 wp media: 3000 openers count")
+      D(mpw("a.webp", WEBP .. string.rep("<?$a" .. string.rep("b", 250) .. "\255", 60) .. "<?G7x(\144"), HW, WP, "")
     end
     check(os.clock() - t0 < 1.0, "415 wp media: opener reads stay cheap")
   end

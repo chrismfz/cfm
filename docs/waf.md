@@ -1236,10 +1236,17 @@ app.
 **WordPress's media upload (2026-12-21).** The same waiver holds on
 `/wp-admin/async-upload.php` (at the root or under one directory, the raw
 path exactly, as for Roundcube) for a file under a media extension (images,
-PDF, audio / video, legacy Office) whose own bytes say a binary format: an
-admin on beprincess.gr (mars) was refused a WebP product photo four times in
-five minutes on 2026-12-16. WordPress refuses that endpoint without a login
-that may upload files and keeps a file only under an allowed extension.
+PDF, audio / video, legacy Office) whose own bytes say a binary format, sent
+in the shape WordPress's uploader sends it: a `wordpress_logged_in_*` cookie,
+a `_wpnonce` field and the file in the `async-upload` field. An admin on
+beprincess.gr (mars) was refused a WebP product photo four times in five
+minutes on 2026-12-16. WordPress refuses that endpoint without a login that
+may upload files and keeps a file only under an allowed extension. Residual
+(review 2026-12-21): the edge cannot tell that the vhost runs WordPress. On a
+site whose front controller takes every path and stores uploads without a
+login, a sender who forges that shape and knows the test below gets a
+short-tag file past 415; `<?php` still blocks. The shape keeps the waiver off
+every request not aimed at it.
 
 **On both, the short tag must not look like a statement.** A `<?` in the file
 opens one when, before the first non-text byte, the printable text after it
@@ -1932,7 +1939,8 @@ the query only (2026-12-21).** 14 days on the 8 nodes: 46 `GITHUB_RAW` hits,
 40 from Greek members of www.mathematica.gr (orion) posting code links in
 `posting.php` / `ucp.php` bodies (challenged), 6 SSRF probes (`/_image?url=`,
 `/o/get/image?url=`, an openapi-generator POST), 5 with the URL in the
-query. The one body probe is lost; a body that fetches and runs one (`curl
+query (read to the same cap as the args + body surface, so query padding does
+not push the URL out of reach). The one body probe is lost; a body that fetches and runs one (`curl
 …|sh`, `file_get_contents`) is left to the RCE and PHP-code rules. Paste, webhook and tunnel
 hosts still count anywhere.
 

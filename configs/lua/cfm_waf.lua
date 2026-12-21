@@ -2610,7 +2610,18 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_c2_tunnel, "logonly")
     if mode ~= "disabled" then
-      local tag = det.detect_c2_tunnel(args, body, get_norm_ab(), get_norm_args())
+      -- The query-only tokens (raw GitHub / Gist) read the query to the same
+      -- cap get_norm_ab gives it (the body budget or the request-line budget,
+      -- whichever is larger), not max_scan_len: 2 KB of query padding must not
+      -- push the URL out of reach.
+      local na = get_norm_args()
+      if #(args or "") > CFG.max_scan_len then
+        local acap = util.body_budget(headers)
+        local ucap = util.uri_scan_cap()
+        if ucap > acap then acap = ucap end
+        if acap > CFG.max_scan_len then na = normalize(cap(args, acap)) end
+      end
+      local tag = det.detect_c2_tunnel(args, body, get_norm_ab(), na)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_C2:TUNNEL:" .. tag, ttl, mode, RULE_IDS.rule_c2_tunnel) then goto done end

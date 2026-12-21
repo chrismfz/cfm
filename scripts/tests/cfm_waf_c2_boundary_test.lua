@@ -92,6 +92,9 @@ fires(q("url=https://raw.githubusercontent.com/projectdiscovery/x/main/a.png&w=1
       "GITHUB_RAW in the query (/_image SSRF probe)", "WAF_C2:TUNNEL:GITHUB_RAW")
 fires(post("/index.php", "src=https://raw.githubusercontent.com/a/b/c.php", "x=1"),
       "GITHUB_RAW in a POST's query", "WAF_C2:TUNNEL:GITHUB_RAW")
+-- review 2026-12-21: 2 KB of query padding must not push the URL out of reach
+fires(q("pad=" .. string.rep("a", 2100) .. "&url=https://raw.githubusercontent.com/x/y/z.png"),
+      "GITHUB_RAW after 2 KB of query padding", "WAF_C2:TUNNEL:GITHUB_RAW")
 -- the paste / webhook / tunnel hosts still count in the body
 fires(post("/forum/posting.php", "mode=reply", "message=https://pastebin.com/raw/abcd"),
       "PASTEBIN_RAW in a body", "WAF_C2:TUNNEL:PASTEBIN_RAW")

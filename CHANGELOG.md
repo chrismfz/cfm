@@ -112,7 +112,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   WebP header, 40 parts did, about one per 100 MB of uploads. An admin on
   beprincess.gr (mars) was refused a WebP product photo four times on
   2026-12-16. On WordPress's media upload (`/wp-admin/async-upload.php`,
-  which WordPress refuses without a login that may upload), a file under a
+  which WordPress refuses without a login that may upload), sent the way
+  WordPress's uploader sends it (a logged-in cookie, `_wpnonce`, the file in
+  `async-upload`), a file under a
   media extension whose own bytes say a binary format no longer counts when
   its only match is the short tag and no `<?` in it opens a plain-text
   statement that runs something (a `;` or `?>`, and a call, a backtick or
