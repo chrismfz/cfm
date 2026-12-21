@@ -4,16 +4,13 @@ package webdetector
 import (
 	"bufio"
 	"context"
-	"fmt"
+	"errors"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"cfm/internal/logging"
-	"cfm/internal/sslcollector"
 	"cfm/internal/telemetry"
 )
 
@@ -98,12 +95,15 @@ func (s *IngestSocket) LastReceived() time.Time {
 	return time.Unix(t, 0)
 }
 
-// Listening reports whether the accept loop currently holds the socket.
+// Listening reports whether this socket is the running one (its Serve is
+// live) and the daemon's listener on its path still holds the socket file: a
+// file removed under the listener reads false, never OK, until the next
+// attach listens again.
 func (s *IngestSocket) Listening() bool {
 	if s == nil {
 		return false
 	}
-	return s.listening.Load()
+	return s.listening.Load() && ingestPathAlive(s.sockPath)
 }
 
 // Active reports whether the socket has received a line within the
@@ -120,90 +120,25 @@ func (s *IngestSocket) Active(now time.Time) bool {
 	return now.Unix()-t <= int64(SocketActiveWindow.Seconds())
 }
 
-// Serve binds the Unix stream socket and accepts connections until ctx
-// is cancelled. Each connection is handled by its own goroutine. On
-// shutdown the listener is closed and the socket file removed.
+// Serve makes this socket and e the receivers of the lines on s's path until
+// ctx is cancelled. The listener itself belongs to the daemon
+// (ingest_listener.go): created at the first Serve on the path (a stale file
+// removed, root:cfm 0660), kept across reloads, closed by RetainEdgeSockets.
+// Once ctx ends, this pair keeps receiving until its successor attaches.
 func (s *IngestSocket) Serve(ctx context.Context, e *Engine) error {
 	if s == nil || e == nil {
 		return nil
 	}
-
-	// Ensure the parent directory exists (tmpfs under systemd is wiped on boot).
-	// 0750 root:cfm — workers (cfm group) traverse in to reach the socket, no
-	// other user needs access. main.go normally does the Chmod+Chown at daemon
-	// start; this is a defensive fallback if webdetector comes up first. Only
-	// for the socket's own default directory: a socket elsewhere (a test's temp
-	// dir) must neither create nor re-own the live /run/cfm, and chowning some
-	// other parent (say /tmp) to root:cfm would be worse.
-	if runDir := filepath.Dir(DefaultIngestSockPath); filepath.Dir(s.sockPath) == runDir {
-		_ = os.MkdirAll(runDir, 0o750)
-		if gid := sslcollector.CfmGroupID(); gid > 0 {
-			_ = os.Chown(runDir, 0, gid)
+	if err := attachIngest(ctx, s, e); err != nil {
+		if errors.Is(err, errBridgeRetired) {
+			return nil // a reload ended it first
 		}
+		return err
 	}
-
-	// Remove any stale socket file from a previous run.
-	_ = os.Remove(s.sockPath)
-
-	ln, err := net.Listen("unix", s.sockPath)
-	if err != nil {
-		return fmt.Errorf("ingest_socket listen %s: %w", s.sockPath, err)
-	}
-	// root:cfm 0660 — same pattern as the nginx_bridge decision socket, lets
-	// cfm-edge workers (cfm group) connect without running as root.
-	_ = os.Chmod(s.sockPath, 0o660)
-	if gid := sslcollector.CfmGroupID(); gid > 0 {
-		_ = os.Chown(s.sockPath, 0, gid)
-	}
-
 	s.listening.Store(true)
 	defer s.listening.Store(false)
-
-	go func() {
-		<-ctx.Done()
-		_ = ln.Close()
-		_ = os.Remove(s.sockPath)
-	}()
-
-	logging.Logf("[webdetector] ingest socket listening on unix:%s", s.sockPath)
-
-	// Bound concurrent connections (audit F52). A buffered channel of capacity
-	// maxConns is the ceiling: accept() acquires a slot before spawning serveConn
-	// (which releases on exit); if the cap is full the connection is refused
-	// (closed) instead of spawning an unbounded goroutine + 256 KB buffer.
-	maxConns := s.maxConns
-	if maxConns <= 0 {
-		maxConns = defaultMaxIngestConns
-	}
-	sem := make(chan struct{}, maxConns)
-
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			logging.Logf("[webdetector] ingest accept: %v", err)
-			// Avoid a tight error loop if the listener goes unhealthy.
-			time.Sleep(250 * time.Millisecond)
-			continue
-		}
-		select {
-		case sem <- struct{}{}:
-			go func() {
-				defer func() { <-sem }()
-				s.serveConn(ctx, e, conn)
-			}()
-		default:
-			// At the concurrent-connection cap: refuse rather than pin another
-			// goroutine + 256 KB buffer. Reaching this needs a runaway peer or a
-			// very large, very busy box mid-reload (see defaultMaxIngestConns); the
-			// refused peer's connect() still succeeded, so it just loses this one
-			// line and reconnects on the next request. Throttled log.
-			s.noteConnRefused()
-			_ = conn.Close()
-		}
-	}
+	<-ctx.Done()
+	return nil
 }
 
 // serveConn reads newline-delimited TSV lines off one connection. Line length is
@@ -220,6 +155,14 @@ func (s *IngestSocket) Serve(ctx context.Context, e *Engine) error {
 // is an accepted, pre-existing exposure: the socket is root:cfm 0660, so any caller
 // is already trusted at nginx-worker level.
 func (s *IngestSocket) serveConn(ctx context.Context, e *Engine, conn net.Conn) {
+	serveIngestConn(ctx, conn, func() (*IngestSocket, *Engine) { return s, e })
+}
+
+// serveIngestConn is serveConn for the daemon's listener: each line goes to
+// the pair current() returns when it is read (the newest Engine after a
+// reload), so a pooled edge connection outlives the Engine that accepted it.
+// ctx is the listener's life.
+func serveIngestConn(ctx context.Context, conn net.Conn, current func() (*IngestSocket, *Engine)) {
 	defer conn.Close()
 
 	const (
@@ -245,7 +188,9 @@ func (s *IngestSocket) serveConn(ctx context.Context, e *Engine, conn net.Conn) 
 			// Oversized line: > maxLine with no newline yet. Drop it and resync at
 			// the next newline so the connection keeps ingesting; give up (close)
 			// if a single line floods past maxDrain. Memory stays bounded to maxLine.
-			s.noteOversizedLine()
+			if s, _ := current(); s != nil {
+				s.noteOversizedLine()
+			}
 			dropped := len(line)
 			for err == bufio.ErrBufferFull {
 				if ctx.Err() != nil {
@@ -271,7 +216,9 @@ func (s *IngestSocket) serveConn(ctx context.Context, e *Engine, conn net.Conn) 
 			line = line[:len(line)-1]
 			// ReadSlice returns a slice into br's buffer, invalidated by the next
 			// read — copy to a string before handing it downstream, which retains it.
-			s.handleLine(e, string(line))
+			if s, e := current(); s != nil && e != nil {
+				s.handleLine(e, string(line))
+			}
 		} else if len(line) > 0 {
 			telemetry.RecordWebdetParseFailure() // a record cut off mid-send
 		}
@@ -299,18 +246,18 @@ func (s *IngestSocket) noteOversizedLine() {
 // connection count reached the ceiling (a runaway peer, or a very large box mid-
 // reload; see defaultMaxIngestConns) — worth surfacing, but throttled so a
 // persistent flood can't spam the log.
-func (s *IngestSocket) noteConnRefused() {
+func (s *IngestSocket) noteConnRefused(capN int) {
 	total := s.connRefused.Add(1)
 	now := time.Now().Unix()
 	last := s.lastRefusedLog.Load()
 	if now-last >= 60 && s.lastRefusedLog.CompareAndSwap(last, now) {
 		logging.Logf("[webdetector] ingest socket at the %d-connection cap; refusing "+
-			"new connections (%d refused so far)", s.maxConnsOrDefault(), total)
+			"new connections (%d refused so far)", capN, total)
 	}
 }
 
-// maxConnsOrDefault mirrors the fallback used in Serve so log messages report the
-// cap actually in force.
+// maxConnsOrDefault is the connection cap a new listener on this socket's
+// path takes (the default for a zero or negative value).
 func (s *IngestSocket) maxConnsOrDefault() int {
 	if s.maxConns > 0 {
 		return s.maxConns

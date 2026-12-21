@@ -213,6 +213,8 @@ func (m *manager) loop(parent context.Context) {
 		select {
 		case <-parent.Done():
 			m.stopAll()
+			// The daemon stops: close the edge sockets, which reloads keep.
+			webdet.RetainEdgeSockets()
 			return
 		case <-t.C:
 			m.maybeReload(parent)
@@ -555,6 +557,7 @@ func (m *manager) maybeReload(parent context.Context) {
 	resetResolvedSources()
 
 	// instantiate + run all enabled sections
+	var edgeSocks []string // the sockets the started web detectors serve on
 	for secName, kv := range secs.ByName {
 		if secName == "global" {
 			continue
@@ -751,6 +754,10 @@ func (m *manager) maybeReload(parent context.Context) {
 
 		secSink := newSectionSink(secName, pol, m.opts.Sink, m.opts.FW, enr, m.ignore, chalCooldown, secExclude, leniency)
 
+		if es, ok := det.(edgeSockPather); ok {
+			edgeSocks = append(edgeSocks, es.EdgeSockPaths()...)
+		}
+
 		m.wg.Add(1)
 		go func(sectionName string, detector core.PeriodicDetector) {
 			defer m.wg.Done()
@@ -778,6 +785,13 @@ func (m *manager) maybeReload(parent context.Context) {
 
 		}(secName, det)
 	}
+
+	// The edge sockets (the bridge's and the log ingest's) outlive the Engine
+	// (webdet bridge_listener.go, ingest_listener.go): the new Engine attaches
+	// to the listeners the old one served on, so a reload never leaves a
+	// socket absent. Close only a listener no detector started here wants:
+	// the web detector turned off, or EDGE_SOCK moved.
+	webdet.RetainEdgeSockets(edgeSocks...)
 
 	// Boot-race re-resolution schedule. A mail register set the pending flag if
 	// its section resolved provisionally while the docker CLI is present — the
@@ -847,6 +861,12 @@ func emptyDetectorSections() Sections {
 		},
 		ByType: make(map[string][]string),
 	}
+}
+
+// edgeSockPather is a detector that serves edge sockets (the bridge and the
+// log ingest), and on which paths (webdetectorWrapped).
+type edgeSockPather interface {
+	EdgeSockPaths() []string
 }
 
 func (m *manager) stopAll() {

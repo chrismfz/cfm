@@ -25,6 +25,7 @@ func TestIngestSocketConnCap(t *testing.T) {
 	)
 	sock := filepath.Join(t.TempDir(), "ingest.sock")
 	s := &IngestSocket{sockPath: sock, maxConns: capN}
+	t.Cleanup(func() { closeIngestListenerForTest(sock) }) // the listener outlives Serve
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 

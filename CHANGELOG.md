@@ -57,6 +57,37 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   what an abuse report to Cloudflare names. The access-log field takes effect
   with the edge config the package deploys (a reload).
 
+### Fixed
+- **A detectors reload no longer takes the edge bridge socket away.** Each
+  reload (a `detectors.d` write, even a file created and removed, a tailed
+  log's rotation, the boot-race retry) builds a new web detector, and its
+  bridge used to remove `/var/run/cfm/cfm_nginx.sock` and listen again: in
+  between, cfm-edge's Lua calls failed with `[crit] connect() to
+  unix:/var/run/cfm/cfm_nginx.sock failed (2: No such file or directory)`
+  (virgo 4, orion 1 on 2026-12-21). The socket now belongs to the daemon:
+  created once at start (a crashed daemon's leftover file is still
+  replaced), kept across reloads with its root:cfm 0660, and removed only
+  when the daemon stops, the web detector is turned off or `EDGE_SOCK`
+  moves. A new bridge takes over the requests the moment it starts; until
+  then (the seconds a rebuild takes) the previous one answers decisions from
+  the last state it had, and a request in flight finishes where it started.
+  What the edge pushes in that window (`/nginx/observe`, `/nginx/ip`,
+  `/nginx/ok/touch`) is accepted, its hooks still log and record it (off
+  the request path: the old bridge's hook queue runs until its successor
+  takes over), and its effect on the old bridge's state is dropped with
+  that state, as the refused connect lost it before.
+- **The same for the log ingest socket (`/run/cfm/ingest.sock`).** A reload
+  removed and re-created it too (log-cfm.lua's connects failed, nginx logged
+  `[crit]`, and a late removal by the old detector could even unlink the new
+  socket), and closed every pooled edge connection with the old detector.
+  The socket now lives as long as the daemon, like the bridge's, and each
+  line goes to the detector current when it arrives, so a pooled
+  connection carries on across a reload and feeds the new one. Lines that
+  arrive in the seconds before the new detector starts go to the old one
+  and are dropped with its state, as the refused connect lost them before.
+  The ingest source's `sock_listening` now reads false when the socket file
+  was removed under the daemon (it read true).
+
 ## 2026.12.21
 
 ### Added
