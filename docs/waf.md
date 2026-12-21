@@ -3351,6 +3351,60 @@ same residential-proxy pool as the SQLi of rule 334.
 template expression that is not a product of two numbers, an absolute file
 in a POST body. Tests: `scripts/tests/cfm_waf_probe_marker_test.lua`.
 
+### Cloudflare with no client (337) — `WAF_CF_NOCLIENT`, `logonly`
+
+**Why (fleet scan, 2026-12-15..21, 8 nodes).** A site proxied by Cloudflare
+names its visitor in `CF-Connecting-IP`; the realip module then makes that
+the client. A Cloudflare **Worker's own subrequest** (anyone's Worker,
+fetching any host directly) arrives from a Cloudflare address with **no**
+such header, or with the Workers placeholder `2a06:98c0:3600::103`. The scan
+found ~94 400 requests of the first kind and ~14 600 of the second, from up
+to ~6 300 Cloudflare addresses per node and aimed at 700–6 200 vhosts per
+node, with random browser User-Agents, growing (one node ~3k/day to 12.4k on
+2026-12-21). About 65% asked for `/.git/HEAD` / `/.git/config` (rule 104 has
+blocked them since 2026-12-21), ~4 200 for `/wp-admin/install.php?step=1`
+with the URL as the User-Agent. Mixed in: real services hosted on Workers
+(feed readers, uptime monitors, mail image proxies, SSL checkers). Nothing
+can ban the source: it is a Cloudflare address (the sink refuses a
+trusted-proxy ban, `ignored_trusted_proxy`, and the edge ban store would
+take every visitor of every Cloudflare site with it), and a per-IP counter
+dilutes across thousands of them. So the WAF's 403 is what is left, and
+337 measures first.
+
+**What it matches.** At `::done::`, last, after every rule:
+- `NOCLIENT`: the TCP peer is in the edge's trusted-proxy ranges and realip
+  named no client (no `CF-Connecting-IP`, or a value it would not take);
+- `WORKER`: realip took the client from the header (the peer is trusted)
+  and it is the placeholder `2a06:98c0:3600::103`;
+- `CF_CLIENT`: the same, and the client named is another Cloudflare address;
+- `:CFW` appended when the request also carries a `CF-Worker` header (the
+  Cloudflare zone running the Worker; never its value in the tag).
+
+The Cloudflare ranges are **the edge's own** `/etc/cfm-edge/trusted_proxies.conf`
+(`set_real_ip_from` lines, `cfm_selfip.is_trusted_proxy`, re-read every 60 s),
+never a second list. An unreadable or empty file is unknown: no hit. A
+direct client sending its own `CF-Connecting-IP` / `CF-Worker` is never a
+hit (realip did not trust its peer).
+
+**Placement.** Recorded last, so behind a block (the `.git` probes, 104) it
+rides `also_rule_ids`, and it is the headline (and the push) only when
+nothing else hit. A vhost exclude of 337 and a site owner's WAF switch
+(`critical_only`) drop it like any rule.
+
+**CF-Worker, logged.** The edge access log carries `cfw="$http_cf_worker"`
+(the last field; as sent, so trust it only when `peer=` is a Cloudflare
+address), and when 337 matched the WAF push carries `cf_worker`, which the
+daemon keeps only as a hostname (`[a-z0-9._-]`, at most 253 bytes) in
+`cfm.waf.log` and the `waf_trigger` history payload. It is what an abuse
+report to Cloudflare names.
+
+**Reading it.** `waf_rule_detail` 337 / `security_activity rule=337`
+(headline) and `also_matches` (behind 104 and others); the access log for
+the whole volume (`peer=` Cloudflare, `cf=""` or the placeholder, `cfw=`).
+Before anything stricter (a challenge on `NOCLIENT` for HTML pages would hit
+the Worker-hosted feed readers and monitors), measure which `cfw=` zones and
+paths the legitimate share uses.
+
 ### SQLi gaps, 2026-11-18 (rules 301, 309, 319, 332)
 
 **Why.** libinjection 4.0.2 was run over the query strings of ~8 days of

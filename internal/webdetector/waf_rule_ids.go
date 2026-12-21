@@ -178,6 +178,14 @@ var wafRuleIDs = []WAFRule{
 	// no block rule, so they arm nothing.
 	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE", DefaultMode: "logonly"},
 	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA", DefaultMode: "logonly"},
+	// 337: a request from a Cloudflare address that names no real client
+	// (no CF-Connecting-IP, the Workers placeholder 2a06:98c0:3600::103, or
+	// another Cloudflare address): Workers used as a rotating proxy pool
+	// (2026-12-21 fleet read: ~94k + ~14.6k requests, mostly /.git/ probes,
+	// mixed with real Worker-hosted services). Logonly measurement, recorded
+	// last; its own family, with no block rule, so it arms nothing (and the
+	// sink refuses to ban a trusted-proxy address anyway).
+	{ID: 337, Name: "rule_cf_noclient", ReasonFamily: "WAF_CF_NOCLIENT", DefaultMode: "logonly"},
 
 	// 4xx upload / malware
 	{ID: 401, Name: "rule_upload_filename", ReasonFamily: "WAF_UPLOAD_FNAME", DefaultMode: "block"},

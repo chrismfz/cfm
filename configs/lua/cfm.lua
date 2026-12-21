@@ -2222,6 +2222,18 @@ if waf_runs then
           -- encode an empty table as an object).
           local also = waf.also_rule_ids and waf.also_rule_ids(waf_hits, waf_rule_id)
           if also and #also > 0 then push.also_rule_ids = also end
+          -- CF-Worker (the Cloudflare zone whose Worker made the request,
+          -- what an abuse report to Cloudflare names): attached only when
+          -- rule 337 matched, i.e. the edge itself placed the peer in its
+          -- trusted Cloudflare ranges (any client can send the header).
+          -- Bounded here; the daemon keeps it only as a hostname.
+          for _, h in ipairs(waf_hits or {}) do
+            if h and h.waf_rule_id == 337 then
+              local cfw = push_header(req_headers["cf-worker"])
+              if cfw and cfw ~= "" then push.cf_worker = cfw:sub(1, 253) end
+              break
+            end
+          end
           decision:rpc("ip_push", "POST", "/nginx/ip", cjson.encode(push),
             { ip = ip, host = p_host, uri = p_uri, method = p_meth })
         end

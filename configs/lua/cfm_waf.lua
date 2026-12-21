@@ -116,6 +116,7 @@ local CFG = {
   rule_sqli_shape = "logonly",          -- rule 334 (added 2026-12-21): sqlmap / scanner SQLi shapes that reached the origin past 301 / 309 / 319 (UNION_OPERAND: `<value> union [all] select <SQL operand>` after a value ending in a letter; CHR_CONCAT; EXEC_COMMENT `/*!50000`; NUM_TAUTOLOGY `and (N=N`; ORDER_BY_DASH `order by 1-- -`; SLEEP_SPACE `and sleep (3)`, a space before the paren), path + query only. Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 9 597 matches, 231 passed to the origin, all attacks, 0 legitimate. Logonly burn-in before challenge / block (CLAUDE.md §6); its family WAF_SQLI_SHAPE has no block rule, so nothing autoblocks — docs/waf.md "SQLi shapes past the value-break guard"
   rule_probe_marker = "logonly",        -- rule 335 (added 2026-12-21): scanner probe markers nothing else caught — OAST (an out-of-band canary host: bxss.me, interactsh, Burp Collaborator…), SSTI_ARITH (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), VITE_FS (`/@fs/…`, `/@id/__vite…`), LFI_ABS (a query value that is `/etc/passwd`, `/proc/self/environ` or `c:\windows\win.ini`, no `../`). Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 0 legitimate matches. Logonly burn-in; its family WAF_PROBE has no block rule, so nothing autoblocks — docs/waf.md "Probe markers (335) and scanner User-Agents (336)"
   rule_scanner_ua = "logonly",          -- rule 336 (added 2026-12-21): self-named or misspelt scanner User-Agents rule 201 does not know — `Mozlila/` (the cache.php / moddofuns.php webshell hunt), `nemesiis`, `PhpRegexScanner`. Not `Bulid/`: real Huawei browsers send it. Logonly burn-in; family WAF_SCANNER_UA, no block rule — same doc section
+  rule_cf_noclient = "logonly",         -- rule 337 (added 2026-12-21): a request from a Cloudflare address that names no real client — no CF-Connecting-IP (tag NOCLIENT), the Workers placeholder 2a06:98c0:3600::103 (WORKER) or another Cloudflare address (CF_CLIENT); ":CFW" when a CF-Worker header came too. Cloudflare Workers used as a rotating proxy pool (fleet 2026-12-15..21: ~94k + ~14.6k requests, ~65% /.git/, ~4.2k install.php?step=1), mixed with real Worker-hosted services. Recorded last (at ::done::), so it is the headline only when nothing else hit, and behind a block it rides also_rule_ids. Logonly measurement; family WAF_CF_NOCLIENT has no block rule; nothing could ban the source anyway (a Cloudflare address) — docs/waf.md "Cloudflare with no client (337)"
   rule_superglobal_override = "challenge_v2", -- request param KEY named like a PHP superglobal (_GET/_SERVER/GLOBALS/…) = variable poisoning; promoted logonly→challenge_v2 2026-09-23 (attack-only — a WHMCS logout probe was the only 30d hit, 0 FP; a real user's solve still passes)
 
   -- ── Safer rollout / audit-first rules ─────────────────────────────────────
@@ -691,6 +692,7 @@ local RULE_IDS = {
   rule_sqli_shape              = 334,
   rule_probe_marker            = 335,
   rule_scanner_ua              = 336,
+  rule_cf_noclient             = 337,
   rule_superglobal_override    = 318,
   rule_xss                     = 302,
   rule_xss_body                = 330,
@@ -3802,6 +3804,22 @@ local function check_impl(ctx, st)
   end
 
   ::done::
+  -- Rule 337 (a Cloudflare address that names no real client, logonly):
+  -- here, last, after every rule and behind any block that ended the check,
+  -- so it rides also_rule_ids behind a stronger hit (the .git probes it
+  -- measures are rule 104 blocks) and is the headline only when nothing
+  -- else hit. The Cloudflare ranges are the edge's own trusted_proxies.conf.
+  do
+    local mode = rule_mode(CFG.rule_cf_noclient, "logonly")
+    if mode ~= "disabled" and ctx.peer then
+      local okr, sip = pcall(require, "cfm_selfip")
+      local tp = okr and type(sip) == "table" and sip.is_trusted_proxy or nil
+      local tag = tp and det.detect_cf_noclient(ip, ctx.peer, ctx.cf_ip, ctx.headers, tp)
+      if tag then
+        record("WAF_CF_NOCLIENT:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_cf_noclient)
+      end
+    end
+  end
   -- An earlier block ended evaluation before a deferred block (10042, 10041,
   -- 333, 511, 201) was recorded: keep the hit (it does not take the headline,
   -- an equal-severity hit is already there).
