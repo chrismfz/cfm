@@ -20,7 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **WAF rule 104 now also refuses a JavaScript project's build or process
+  config by name (`BUILD_CONFIG`)**: `ecosystem.config.js` (pm2's
+  environment), `next` / `nuxt` / `vite` / `webpack` config, `webpack.mix.js`,
+  `gatsby-config.js`, `knexfile.js` and `ormconfig.js` (database
+  credentials), as `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts`. The
+  2026-12-20 sweep asked every node for them. No page loads one, and four
+  days of the 7 edge nodes' logs held no 200 from a real file, although such
+  files sit in docroots (WordPress plugins, Laravel and Next.js projects). A
+  runtime config the browser loads (`/env.js`, `/config.js`,
+  `/runtime-config.js`, `/aws-exports.js`) stays out.
+- **These `.js` names no longer skip the WAF.** The edge's static-asset
+  locations (css, js, fonts, images) skip cfm.lua, so a `.js` secret name
+  reached the origin uninspected, even from an address the edge was already
+  refusing. Their regex now leaves these names to cfm.lua; every other static
+  file stays on the fast path.
 
 ## 2026.12.20
 

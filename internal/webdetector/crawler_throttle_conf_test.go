@@ -110,7 +110,9 @@ func TestCrawlerThrottleImageLimitsWhereverPageLimitsApply(t *testing.T) {
 // crawler rendering a landing page (2026-11-11). The two lists cannot share
 // one definition in nginx, so this test is what keeps them together.
 func TestCrawlerThrottleStaticBudgetCoversStaticLocation(t *testing.T) {
-	locRe := regexp.MustCompile(`location ~\* "\^\(\?!\.\*\\\.\(\?:phtml\|pht\|php\[0-9\]\|php\|phar\)/\)\.\*\\\.\(\?:([a-z0-9|?]+)\)\$" \{`)
+	// The optional second lookahead leaves the secret build configs (WAF rule
+	// 104, BUILD_CONFIG) to cfm.lua; cfm_waf_secret_file_test.lua pins it.
+	locRe := regexp.MustCompile(`location ~\* "\^\(\?!\.\*\\\.\(\?:phtml\|pht\|php\[0-9\]\|php\|phar\)/\)(?:\(\?!\.\*/\(\?:[a-z0-9\\.|-]+\)\\\.js\$\))?\.\*\\\.\(\?:([a-z0-9|?]+)\)\$" \{`)
 	mapExt := regexp.MustCompile(`\\\.\(\?:([a-z0-9|?]+)\)\$" 1;`).FindStringSubmatch(metaStaticMapLine)
 	if mapExt == nil {
 		t.Fatal("extension group not found in metaStaticMapLine")
