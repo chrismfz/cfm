@@ -348,3 +348,32 @@ func TestBridgeHookClearedWhileServing(t *testing.T) {
 	close(stopCh)
 	wg.Wait()
 }
+
+// A retired bridge keeps its hook queue until the listener lets it go: a WAF
+// trigger in the reload window must not run its hook (geo, log, SQLite)
+// inline on the edge's request path. Its successor's attach stops it.
+func TestBridgeRetiredKeepsItsHookQueueUntilReplaced(t *testing.T) {
+	sock := shortSockPath(t)
+	a := NewNginxBridge(sock, "a", 0, 0)
+	stopA := serveGeneration(t, a, sock)
+	stopA() // retired, no successor yet
+
+	if a.hookStopped.Load() {
+		t.Fatal("the retired bridge's hook queue stopped before a successor took over: its hooks would run inline")
+	}
+	ran := make(chan struct{})
+	a.dispatchHook(func() { close(ran) }) // queued: the drainer runs it
+	select {
+	case <-ran:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a hook queued on the retired bridge never ran")
+	}
+
+	b := NewNginxBridge(sock, "b", 0, 0)
+	stopB := serveGeneration(t, b, sock)
+	defer stopB()
+	waitUntil(t, 2*time.Second, a.hookStopped.Load, "the replaced bridge's hook queue to stop")
+	if b.hookStopped.Load() {
+		t.Fatal("the serving bridge's hook queue stopped")
+	}
+}

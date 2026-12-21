@@ -35,8 +35,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   then (the seconds a rebuild takes) the previous one answers decisions from
   the last state it had, and a request in flight finishes where it started.
   What the edge pushes in that window (`/nginx/observe`, `/nginx/ip`,
-  `/nginx/ok/touch`) is accepted and then dropped with the old state, as
-  the refused connect lost it before.
+  `/nginx/ok/touch`) is accepted, its hooks still log and record it (off
+  the request path: the old bridge's hook queue runs until its successor
+  takes over), and its effect on the old bridge's state is dropped with
+  that state, as the refused connect lost it before.
 - **The same for the log ingest socket (`/run/cfm/ingest.sock`).** A reload
   removed and re-created it too (log-cfm.lua's connects failed, nginx logged
   `[crit]`, and a late removal by the old detector could even unlink the new

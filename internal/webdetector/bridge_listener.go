@@ -129,7 +129,9 @@ func attachBridge(ctx context.Context, sockPath string, b *NginxBridge, h http.H
 	}
 	if l := bridgeListeners[sockPath]; l != nil {
 		if l.alive() {
-			l.cur.Store(&bridgeServing{b: b, h: h})
+			if old := l.cur.Swap(&bridgeServing{b: b, h: h}); old != nil && old.b != b {
+				old.b.retire() // no new request reaches it any more
+			}
 			return nil
 		}
 		// Its file was removed or replaced, or Serve died: the edge cannot
@@ -194,6 +196,9 @@ func (l *bridgeListener) close() {
 	defer cancel()
 	_ = l.srv.Shutdown(ctx)
 	_ = l.ln.Close() // Serve never started (or already closed it): harmless
+	if s := l.cur.Load(); s != nil {
+		s.b.retire() // its handlers are done (Shutdown) or cut off
+	}
 	if ino, dev, ok := socketID(l.path); ok && ino == l.ino && dev == l.dev {
 		_ = os.Remove(l.path)
 	}
@@ -231,8 +236,8 @@ func RetainEdgeSockets(keep ...string) {
 	}
 }
 
-// servingBridge returns the bridge that currently answers on sockPath (tests,
-// status), or nil.
+// servingBridge returns the bridge that currently answers on sockPath (tests),
+// or nil.
 func servingBridge(sockPath string) *NginxBridge {
 	bridgeListenersMu.Lock()
 	l := bridgeListeners[sockPath]

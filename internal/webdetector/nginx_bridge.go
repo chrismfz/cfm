@@ -302,10 +302,12 @@ type NginxBridge struct {
 	// attaches, so a handler can dispatch after the bridge stopped.
 	hookMu sync.RWMutex
 	// hooksMu guards OnTrigger / OnObserve / OnWAFStats / OnCacheStats: the
-	// wrapper clears them when its Engine stops while the retired bridge may
-	// still answer (bridge_listener.go). Handlers read them once, through
+	// wrapper may clear them when its Engine stops while the retired bridge
+	// still answers (bridge_listener.go). Handlers read them once, through
 	// triggerHook etc., and call the copy they read.
 	hooksMu sync.RWMutex
+	// hookDone is the drainer's done channel (ServeDecisions), for retire.
+	hookDone <-chan struct{}
 
 	// edgeBanJournal backs /nginx/edgeban (edge_ban_feed.go).
 	edgeBanJournal edgeBanJournal
@@ -2117,6 +2119,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/clearance/revoked", b.instrument("/nginx/clearance/revoked", b.handleClearanceRevoked))
 
 	hookDone := b.startHookDispatcher()
+	b.hookDone = hookDone // read by retire, when a successor replaces this bridge
 
 	// The listener outlives this bridge (bridge_listener.go): attaching makes
 	// this bridge the one that answers, and a reload never leaves the socket
@@ -2134,10 +2137,26 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	<-ctx.Done()
 	// Retired: this bridge stays the listener's handler until its successor
 	// attaches (the edge keeps getting answers from the last state CFM had),
-	// or RetainEdgeSockets closes the listener. Its requests, in flight
-	// or still to come, run their hooks inline once the queue is stopped.
-	b.stopHooks(hookDone)
+	// or RetainEdgeSockets closes the listener. Its hook queue keeps running
+	// until then (retire, called by the listener when it lets the bridge go):
+	// stopped now, every hook of a request in that window (a WAF trigger's
+	// geo lookup, log line and SQLite write) would run inline on the edge's
+	// request path. The wrapper clears the hooks only when a RunOnce is in
+	// flight at the cancel, which is rare.
 	return nil
+}
+
+// retire stops the hook queue of a bridge the listener no longer hands
+// requests to (replaced by its successor, or the listener closed). In the
+// background: draining the queue may take SQLite writes, and the caller may
+// hold the manager's lock. Requests still running on it then run their hooks
+// inline, as after the old server's drain.
+func (b *NginxBridge) retire() {
+	if b == nil {
+		return
+	}
+	done := b.hookDone
+	go b.stopHooks(done)
 }
 
 // stopHooks stops the hook queue: later hooks run inline (dispatchHook), and
