@@ -11132,16 +11132,26 @@ end
 -- however it is labelled, and a dropper only has to relabel its upload to
 -- pass a type-keyed exclusion (404 reads 2 KB of it; yavuzshell.php's first
 -- eval is at byte 4 077). A form FIELD carrying PHP source (the cPanel File
--- Manager editor) starts with its name and is not matched. Multipart is 402's.
+-- Manager editor) starts with its name and is not matched.
+-- A multipart Content-Type no longer excludes the body (2026-12-21): a real
+-- multipart body opens with its boundary, never with a PHP tag, while PHP
+-- hands the raw body to php://input whenever it does not parse multipart
+-- itself, and it reads the Content-Type differently from this file. Measured
+-- through the edge, Apache and PHP-FPM on virgo: `multipart/mixed` and
+-- `multipart/related` (no other rule matched either), an empty Content-Type
+-- line before `multipart/form-data` (PHP sees ", multipart/…") and
+-- `multipart/form-data` without a boundary (402 caught those two, inside its
+-- 32 KB window) all left the raw body in php://input, and the old exclusion
+-- skipped every one. Such
+-- a hit is tagged _MULTIPART and runs at CFG.php_file_body_multipart_mode
+-- (logonly) until its burn-in is read (docs/waf.md "Rule 416").
 -- The tag names the Content-Type class (NONE, OCTET, TEXT, FORM, JSON, XML,
--- OTHER), which the burn-in review reads.
+-- MULTIPART, OTHER), which the burn-in review reads.
 -- Bodies are read on the routes cfm.lua reads them (every *.php path; an
 -- octet-stream body to a clean URL is not read at all).
 function _M.detect_php_file_body(body, headers)
   if not body or body == "" then return nil end
   headers = headers or {}
-  local ct = lower(header_string(headers["content-type"] or headers["Content-Type"]))
-  if has(ct, "multipart/") then return nil end
   local head = body:sub(1, 256)
   local kind
   local h = lower(head):gsub("^\239\187\191", ""):gsub("^%s+", "")
@@ -11161,7 +11171,13 @@ end
 function _M.php_file_body_class(headers)
   headers = headers or {}
   local ct = lower(header_string(headers["content-type"] or headers["Content-Type"]))
+  -- MULTIPART only when the media type itself is multipart/* (PHP decides on
+  -- it, cut at the first `;`, `,` or blank): a parameter such as
+  -- `application/octet-stream; x=multipart/` must not move a body into the
+  -- multipart leg's burn-in mode (review, 2026-12-21)
+  local media = ct:match("^%s*([^;,%s]*)") or ""
   if ct == "" then return "NONE"
+  elseif media:sub(1, 10) == "multipart/" then return "MULTIPART"
   elseif has(ct, "application/octet-stream") then return "OCTET"
   elseif has(ct, "x-www-form-urlencoded") then return "FORM"
   elseif has(ct, "json") then return "JSON"

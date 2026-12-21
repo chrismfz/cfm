@@ -1496,7 +1496,8 @@ nodes:
   `eval-stdin.php` sweep, a PUT dropper). Its ban was held per rule
   through a second burn-in and is armed since 2026-11-24 (74 hits from 66
   IPs in 5.5 days, all datacenter, 0 GR/CY): a 416 hit bans for the
-  `[waf_security]` `BLOCK` TTL (6 h by default).
+  `[waf_security]` `BLOCK` TTL (6 h by default). Its multipart leg
+  (`_MULTIPART`, 2026-12-21) does not while it is `logonly`.
   `RULE_416 = 0` holds it again. Armed, it runs at step 60e again, before
   the held rules.
 
@@ -1545,7 +1546,30 @@ Family **`WAF_PHP_WEBSHELL_BODY`**, reasons
 body that opens with `<?php` / `<?=` (after an optional BOM and blanks;
 KIND `PHP_FILE`), or a `GIF87a` / `GIF89a` header with a PHP tag in the first
 256 bytes (`GIF_POLYGLOT`). CT names the Content-Type class (`NONE`, `OCTET`,
-`TEXT`, `FORM`, `JSON`, `XML`, `OTHER`). Multipart never matches (402's).
+`TEXT`, `FORM`, `JSON`, `XML`, `MULTIPART`, `OTHER`).
+
+**A multipart label no longer excludes the body (2026-12-21).** It did, as
+402's, but PHP reads the Content-Type differently: whenever PHP does not
+parse the body as multipart itself, the raw body is in `php://input`.
+Measured through the edge, Apache and PHP-FPM on virgo, each of these left a
+PHP file there while the old exclusion skipped it:
+- `multipart/mixed`, `multipart/related` (any `multipart/*` but `form-data`):
+  nothing else matched either, a real bypass;
+- an empty `Content-Type:` line before `multipart/form-data` (Apache merges
+  them, PHP sees `, multipart/…`), and `multipart/form-data` without a
+  `boundary`: 402 blocked these already (`UPLOAD_PHP_TAG`, it reads the
+  first non-empty label), but only inside its 32 KB window.
+
+A real multipart body opens with its boundary, never with a PHP tag, so the
+check now runs on every body. Such a hit is tagged `_MULTIPART`
+(`BODY_IS_PHP_FILE_MULTIPART`) and runs at `CFG.php_file_body_multipart_mode`
+(`logonly`, never above the rule's own mode; `disabled` turns the leg off)
+until its burn-in is read; then it is promoted to the rule's `block` in its
+own change. MULTIPART is the media type itself (`multipart/*`, as PHP cuts
+it at `;`, `,` or a blank), never a parameter: `application/octet-stream;
+x=multipart/` stays OCTET and blocks. The native engine's
+rule (`configs/cfm-waf.rules`, rev 2) dropped its multipart gate in the same
+change, so the shadow comparison stays like for like.
 
 **Why shaped this way.** It tests the body's first bytes, not its label, so
 relabelling the upload as a form does not help: a real form body opens with a

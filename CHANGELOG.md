@@ -20,6 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Security
+- **Rule 416 (a PHP file as the raw body) no longer skips a body labelled
+  multipart.** PHP leaves the raw body in `php://input` whenever it does not
+  parse multipart itself, and it reads the Content-Type differently from the
+  WAF: `multipart/mixed` / `related` (any `multipart/*` but `form-data`) got
+  a PHP file past every rule; an empty `Content-Type` line before
+  `multipart/form-data`, or `multipart/form-data` without a boundary, got it
+  past 416, where only 402's 32 KB window caught it (measured through the
+  edge on virgo). A real
+  multipart body opens with its boundary, so the check now reads every body;
+  such a hit is tagged `_MULTIPART` and is `logonly`
+  (`CFG.php_file_body_multipart_mode`) until its burn-in is read. The native
+  engine's 416 (`configs/cfm-waf.rules`, rev 2) drops its multipart gate too.
+
 ### Added
 - **`edge_health` check L, `certs-native-fresh`: does cfm-edge's native
   certificate store hold the version the daemon wrote?** The edge's
