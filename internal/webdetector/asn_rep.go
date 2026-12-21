@@ -38,7 +38,7 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 // What reads it:
 //   - GET /api/v1/webdet/asn_rep (MCP asn_reputation), admin only: the
 //     counts, for cfm-web's fleet ASN Reputation page to merge;
-//   - seg= on the solve / reject lines under a vhost arm
+//   - seg= on the solve / reject / ask lines under a vhost arm
 //     (challenge_seg_shadow.go): the node's own suspect list.
 //
 // An ASN is a population, never one client: nothing arms on it.
