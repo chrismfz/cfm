@@ -2060,11 +2060,24 @@ a file that holds secrets:
 | `DOCKER_COMPOSE` | last segment `docker-compose.yml` / `.yaml` or `docker-compose.<env>.yml` / `.yaml` |
 | `WP_DEBUG_LOG` | the path ends `/wp-content/debug.log` |
 | `SQL_DUMP` | last segment `<stem>.sql`, `.sql.gz`, `.sql.zip`, `.sql.tar.gz` or `.sql.bz2`, the stem one of `database`, `dump`, `db`, `backup`, `mysql`, `db_backup`, `data`, `mysqldump`, `dbdump`, `www` (no generic `*.sql`: a site may publish one) |
+| `BUILD_CONFIG` | last segment `<stem>.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts`, or the bare stem (Apache's MultiViews serves `knexfile.js` for `/knexfile`), the stem one of `ecosystem.config`, `next.config`, `nuxt.config`, `vite.config`, `webpack.config`, `webpack.mix`, `gatsby-config`, `knexfile`, `ormconfig` (a JavaScript project's build or process config: pm2's environment, a bundler's env block, the database credentials) |
 
 The rows from `CRED_DOTFILE` down were added on 2026-12-20, each a name the
 fleet's edge logs showed scanners asking for that day (a GCP sweep of
 ~1 300 addresses on orion alone), all of them already on the malpath list
 (the four dump names it lacked were added there too).
+
+`BUILD_CONFIG` was added on 2026-12-21, after the same sweep asked every node
+for these names. No page loads a build config, and four days of the 7 edge
+nodes' access logs held no 200 from a real one (every 200 was an app's
+catch-all page), although such files do sit in docroots (a WordPress plugin's
+`webpack.config.js`, a Laravel app's `vite.config.js`, a Next.js project's
+`next.config.js`). A `.js` one used to reach the origin uninspected: the
+static-asset locations of `cfm-edge.conf` (css, js, fonts, images, maps) skip
+cfm.lua. Their regex now leaves these names to cfm.lua with a negative
+lookahead built from the detector's `SECRET_BUILD_CONFIG_STEMS`, and
+`cfm_waf_secret_file_test.lua` fails when the two lists differ. Every other
+`.js` stays on the static path, out of every rule's reach.
 
 Every exact name in the table (`.env`, `.git`, `.git-credentials`, `.htpasswd`,
 the SSH keys, the histories) also matches its editor copy `name~`.
@@ -2094,7 +2107,9 @@ day with thousands of such requests in the access log.
 - `.env` templates; a name that only contains a secret name
   (`/blog/environment/`, `.envrc`, `id_rsa.pub`, `wp-config-sample.php`).
 - A single-page app's runtime config: `/config.json`, `/config.js`,
-  `/env.js`, `/env.json`, `/runtime-config.json`, `/firebase-config.json`.
+  `/env.js`, `/env.json`, `/runtime-config.json`, `/firebase-config.json`,
+  and the `.js` ones the browser loads too (`/runtime-config.js`,
+  `/aws-exports.js`).
   The 2026-12-20 sweep asked for them more than for anything else, but sites
   on the fleet serve them to their visitors' browsers (greenstrom.gr,
   ivessel.ai, with 200), and a Firebase web config is public by design.

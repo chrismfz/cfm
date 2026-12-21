@@ -176,6 +176,25 @@ fires("/mysqldump.sql", "SQL_DUMP")
 fires("/www.sql", "SQL_DUMP")
 fires("/db_backup.sql.tar.gz", "SQL_DUMP")
 
+-- 2026-12-21: a JavaScript project's build / process config (the sweep's
+-- .js names; four days of the 7 edge nodes' logs held no 200 from a real file).
+fires("/ecosystem.config.js", "BUILD_CONFIG")
+fires("/next.config.js", "BUILD_CONFIG")
+fires("/next.config.mjs", "BUILD_CONFIG")
+fires("/app/next.config.js", "BUILD_CONFIG")
+fires("/nuxt.config.ts", "BUILD_CONFIG")
+fires("/vite.config.js", "BUILD_CONFIG")
+fires("/laravel/vite.config.js", "BUILD_CONFIG")
+fires("/wp-content/plugins/gp-premium/webpack.config.js", "BUILD_CONFIG")
+fires("/webpack.mix.js", "BUILD_CONFIG")
+fires("/gatsby-config.js", "BUILD_CONFIG")
+fires("/knexfile.js", "BUILD_CONFIG")
+fires("/ormconfig.cjs", "BUILD_CONFIG")
+fires("/NEXT.CONFIG.JS", "BUILD_CONFIG")
+-- The bare stem: Apache's MultiViews serves knexfile.js for /knexfile.
+fires("/knexfile", "BUILD_CONFIG")
+fires("/next.config", "BUILD_CONFIG")
+
 -- ── Negatives ──────────────────────────────────────────────────────────────
 -- Published templates and samples.
 clean("/.env.example")
@@ -216,6 +235,17 @@ clean("/firebase-config.json")
 clean("/asset-manifest.json")
 clean("/.vite/manifest.json")
 clean("/openapi.json")
+-- 2026-12-21: runtime configs a browser loads stay out of BUILD_CONFIG, and
+-- so do neighbours of its names.
+clean("/runtime-config.js")
+clean("/aws-exports.js")
+clean("/config.prod.js")
+clean("/next.config.json")
+clean("/next.config.js.map")
+clean("/my-next.config.js")
+clean("/docs/vite.config.js/")
+clean("/vite.config.html")
+clean("/webpack.config.prod.js")
 -- Neighbours of the new names.
 clean("/appsettings")
 clean("/appsettings.json.html")
@@ -279,6 +309,31 @@ check(det.detect_secret_file_path("get", "") == nil, "empty uri")
 check(det.detect_secret_file_path("get", nil) == nil, "nil uri")
 check(det.detect_secret_file_path(nil, "/.env") == nil, "nil method")
 check(det.detect_secret_file_path("get", "/.env", nil) == "ENV", "nil host")
+
+-- ── The static-asset locations leave the BUILD_CONFIG names to cfm.lua ─────
+-- Both static-asset locations in cfm-edge.conf skip cfm.lua, so a .js build
+-- config would reach the origin without meeting this rule. Their regex carries
+-- a negative lookahead built from det.SECRET_BUILD_CONFIG_STEMS: one list,
+-- pinned here.
+do
+  local stems = det.SECRET_BUILD_CONFIG_STEMS
+  check(type(stems) == "table" and #stems > 0, "SECRET_BUILD_CONFIG_STEMS exported")
+  local alts = {}
+  for i = 1, #(stems or {}) do alts[i] = (stems[i]:gsub("%.", "\\.")) end
+  local want = "(?!.*/(?:" .. table.concat(alts, "|") .. ")\\.js$)"
+  local f = io.open("configs/cfm-edge.conf", "r")
+  local conf = f and f:read("*a") or ""
+  if f then f:close() end
+  local n, with = 0, 0
+  for line in conf:gmatch("[^\n]+") do
+    if line:find("^%s*location ~%* \"%^%(%?!%.%*\\%.%(%?:phtml") and line:find("css|js", 1, true) then
+      n = n + 1
+      if line:find(want, 1, true) then with = with + 1 end
+    end
+  end
+  check(n == 2, "cfm-edge.conf has 2 static-asset locations (got " .. n .. ")")
+  check(with == n, "every static-asset location leaves the BUILD_CONFIG names to cfm.lua: " .. want)
+end
 
 -- ── Off switch ─────────────────────────────────────────────────────────────
 set_only({ rule_secret_file_path = "disabled" })
