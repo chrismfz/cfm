@@ -1,0 +1,51 @@
+-- Rule 416's multipart leg with an operator's cfm_waf_config.lua and every
+-- other rule at its shipped default (one process, so the config is loaded
+-- the way a worker loads it):
+-- - php_file_body_multipart_mode = "block" promotes the leg;
+-- - 402 still owns the two multipart/form-data shapes PHP leaves in
+--   php://input (an empty first Content-Type line, no boundary), and 416's
+--   leg takes multipart/mixed and /related (measured on virgo, 2026-12-21).
+
+_G.ngx = {
+  now = function() return 1000 end, decode_base64 = function(_) return nil end,
+  log = function(_, _) end, ERR = 0, WARN = 1, INFO = 2,
+}
+package.loaded["cfm_waf_config"] = { php_file_body_multipart_mode = "block" }
+package.path = "configs/lua/?.lua;" .. package.path
+local waf = require("cfm_waf")
+
+local fails = 0
+local function check(cond, msg)
+  if cond then return end
+  fails = fails + 1
+  io.stderr:write("FAIL: " .. msg .. "\n")
+end
+
+local SHELL = "<?php system($_GET['c']); ?>"
+local function upload(ct)
+  return { uri = "/up.php", args = "", method = "POST", raw_uri = "/up.php", host = "www.example.gr",
+           ip = "194.36.27.8", cookie = "", body = SHELL,
+           headers = { host = "www.example.gr", ["content-type"] = ct,
+                       ["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0" } }
+end
+
+check(waf.get_config().php_file_body_multipart_mode == "block", "the operator's config is loaded")
+
+local _, reason, _, action, _, rid = waf.check(upload("multipart/mixed; boundary=x"))
+check(rid == 416 and reason == "WAF_PHP_WEBSHELL_BODY:BODY_IS_PHP_FILE_MULTIPART" and action == "block",
+      "multipart/mixed: 416's leg, promoted to block (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+_, reason, _, action, _, rid = waf.check(upload("multipart/related; boundary=x"))
+check(rid == 416 and action == "block", "multipart/related: 416's leg (got " .. tostring(reason) .. ")")
+_, reason, _, _, _, rid = waf.check(upload({ "", "multipart/form-data; boundary=x" }))
+check(rid == 402 and reason == "WAF_UPLOAD_CONTENT:UPLOAD_PHP_TAG",
+      "an empty first Content-Type line is 402's (got " .. tostring(reason) .. ")")
+_, reason, _, _, _, rid = waf.check(upload("multipart/form-data"))
+check(rid == 402, "multipart/form-data without a boundary is 402's (got " .. tostring(reason) .. ")")
+_, reason, _, action, _, rid = waf.check(upload("application/octet-stream"))
+check(rid == 416 and reason == "WAF_PHP_WEBSHELL_BODY:BODY_IS_PHP_FILE_OCTET" and action == "block", "octet-stream: 416")
+
+if fails > 0 then
+  io.stderr:write(fails .. " failure(s)\n")
+  os.exit(1)
+end
+print("ok: cfm_waf rule 416's multipart leg with an operator's config and the defaults")

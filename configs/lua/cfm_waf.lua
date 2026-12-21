@@ -619,6 +619,13 @@ local CFG = {
   -- rules configs/cfm-waf.rules carries mean anything here.
   -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21; the Lua decides.
   native_source = { [416] = "shadow" },
+
+  -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
+  -- sent with a multipart Content-Type PHP does not parse (an empty first
+  -- Content-Type line, multipart/mixed or /related, no boundary), which the
+  -- old multipart exclusion let through to php://input (2026-12-21). Its own
+  -- mode while its burn-in runs; never above the rule's own mode.
+  php_file_body_multipart_mode = "logonly",
 }
 
 -- Optional operator overrides. The operator edits /etc/cfm/cfm_waf_config.lua;
@@ -3197,8 +3204,19 @@ local function check_impl(ctx, st)
       tag = native_decide(rid416, tag, native_tag_416, headers, ctx.host, uri,
         critical_only or (skip_rule_ids and skip_rule_ids[rid416]) or false)
       if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_PHP_WEBSHELL_BODY:BODY_IS_" .. tag, ttl, mode, RULE_IDS.rule_php_file_body) then goto done end
+        -- the multipart leg runs at its own mode during its burn-in, and
+        -- never above the rule's (a 416 the operator set to logonly stays so)
+        local m = mode
+        if tag:sub(-10) == "_MULTIPART" then
+          local mm = rule_mode(CFG.php_file_body_multipart_mode, "logonly")
+          if mm == "disabled" or (ACTION_SEVERITY[mm] or 0) < (ACTION_SEVERITY[mode] or 0) then
+            m = mm
+          end
+        end
+        if m ~= "disabled" then
+          local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+          if record("WAF_PHP_WEBSHELL_BODY:BODY_IS_" .. tag, ttl, m, RULE_IDS.rule_php_file_body) then goto done end
+        end
       end
     end
   end

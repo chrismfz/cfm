@@ -184,7 +184,20 @@ clean(upload("application/x-www-form-urlencoded", "content=" .. SHELL), "a form 
 clean(upload("application/json", '{"code":"<?php echo 1;"}'), "JSON")
 clean(upload("application/xml", "<?xml version=\"1.0\"?><a/>"), "XML")
 clean(upload("multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\n<?php\r\n--b--\r\n"),
-      "multipart (402's)")
+      "a real multipart body opens with its boundary (402's)")
+-- A raw PHP file under a multipart label PHP does not parse: measured on virgo
+-- (2026-12-21), each left the raw body in php://input.
+fires(upload("multipart/mixed; boundary=x", SHELL), "multipart/mixed", B .. "PHP_FILE_MULTIPART", 416)
+fires(upload("multipart/related; boundary=x", SHELL), "multipart/related", B .. "PHP_FILE_MULTIPART", 416)
+fires(upload("multipart/form-data", SHELL), "multipart/form-data without a boundary", B .. "PHP_FILE_MULTIPART", 416)
+do
+  local c = upload("multipart/form-data; boundary=x", SHELL)
+  c.headers["content-type"] = { "", "multipart/form-data; boundary=x" }
+  fires(c, "an empty Content-Type line, then multipart (PHP sees \", multipart/…\")", B .. "PHP_FILE_MULTIPART", 416)
+  -- a well-formed multipart label on a body that is a PHP file: PHP parses it
+  -- as multipart and php://input is empty, but no client sends it: matched
+  fires(upload("multipart/form-data; boundary=x", SHELL), "a PHP file under a real multipart label", B .. "PHP_FILE_MULTIPART", 416)
+end
 clean(upload("application/octet-stream", "\137PNG\r\n\26\n" .. string.rep("x", 100) .. "<?php"), "a PNG naming <?php past its header")
 clean(upload("application/octet-stream", "hello <?php"), "a PHP tag not at the start")
 clean(upload("image/gif", "GIF89a" .. string.rep("\0", 300) .. "<?php"), "a GIF tag past 256 bytes")
@@ -193,8 +206,34 @@ clean(req({ method = "GET", uri = "/up.php", body = "" }), "GET")
 check(det.detect_php_file_body(nil, {}) == nil, "416 nil")
 check(det.detect_php_file_body("", {}) == nil, "416 empty")
 
+-- the multipart leg runs logonly while the rule blocks (its burn-in); a
+-- multipart PARAMETER on another media type is not the multipart leg
+set_only({ rule_php_file_body = "block" })
+do
+  local hit, reason, _, action = waf.check(upload("application/octet-stream; x=multipart/", SHELL))
+  check(hit == true and reason == B .. "PHP_FILE_OCTET" and action == "block",
+        "a multipart/ parameter on octet-stream blocks as OCTET (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  hit, reason = waf.check(upload("  Multipart/Related ; boundary=x", SHELL))
+  check(reason == B .. "PHP_FILE_MULTIPART", "the media type, any case, blanks before it")
+end
+do
+  local hit, reason, _, action, _, rid = waf.check(upload("multipart/mixed; boundary=x", SHELL))
+  check(hit == true and reason == B .. "PHP_FILE_MULTIPART" and rid == 416 and action == "logonly",
+        "416 block: the multipart leg is logonly (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  hit, reason, _, action = waf.check(upload("application/octet-stream", SHELL))
+  check(hit == true and reason == B .. "PHP_FILE_OCTET" and action == "block", "416 block: octet-stream blocks")
+end
+
+-- never above the rule's own mode; the leg's own switch
+do
+  set_only({ rule_php_file_body = "challenge" })
+  local _, _, _, action = waf.check(upload("multipart/mixed; boundary=x", SHELL))
+  check(action == "logonly", "416 at challenge: the multipart leg is still logonly (got " .. tostring(action) .. ")")
+  set_only({ rule_php_file_body = "block" })
+end
 set_only({ rule_php_file_body = "disabled" })
 clean(upload("application/octet-stream", SHELL), "416 disabled")
+clean(upload("multipart/mixed; boundary=x", SHELL), "416 disabled: the multipart leg too")
 
 if fails > 0 then
   io.stderr:write(("cfm_waf php code args / PHP file body tests: %d FAILED\n"):format(fails))

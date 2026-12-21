@@ -173,6 +173,19 @@ _, reason = waf.check(upload("application/octet-stream", SHELL))
 check(reason == B .. "PHP_FILE_OCTET" and parity_lines() == before, "lua: as before")
 cfg.native_source[416] = "shadow"
 
+-- the multipart leg in shadow: the engine's kind plus the Lua's class
+-- MULTIPART agrees with the Lua's tag; an engine miss is a disagreement
+do
+  waf._native_set_loaded(yes)
+  local before = parity_lines()
+  ngx.var.cfm_waf_hits = LINE
+  local _, r = waf.check(upload("multipart/mixed; boundary=x", SHELL))
+  check(r == B .. "PHP_FILE_MULTIPART" and parity_lines() == before, "multipart leg, agree: " .. tostring(r))
+  ngx.var.cfm_waf_hits = NONE
+  _, r = waf.check(upload("multipart/mixed; boundary=x", SHELL))
+  check(r == B .. "PHP_FILE_MULTIPART" and parity_lines() == before + 1, "multipart leg, native misses: a parity line")
+end
+
 -- the summary: every comparison and every reason counted, one line per
 -- window per rule once the window ends
 do
