@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.21
+
 ### Added
 - **The edge measures what its log module costs (measurement only).**
   `log-cfm.lua` times one log call in 64 in the worker thread's own CPU
@@ -87,8 +91,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and are dropped with its state, as the refused connect lost them before.
   The ingest source's `sock_listening` now reads false when the socket file
   was removed under the daemon (it read true).
-
-## 2026.12.21
 
 ### Added
 - **`cfm edge certs parse on|off`: cfm-edge's certificate store parses every
