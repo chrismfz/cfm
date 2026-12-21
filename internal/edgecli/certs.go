@@ -362,7 +362,8 @@ func certsServeRefusal(s certsState) string {
 // certsRefusal says why `<param> on` must not go ahead, or "": the
 // installed binary and the running master must export param's symbol, and
 // the installed cfm-edge carry its downgrade guard (every build that
-// exports cfm_certs_blob_v1 ships a guard that knows blob=).
+// exports cfm_certs_blob_v1 ships a guard that knows blob=, and every one
+// that exports cfm_certs_parse_v1 one that knows parse=).
 func certsRefusal(s certsState, param string) string {
 	sym := edgecerts.SymbolOf(param)
 	bin, master := s.BinServe, s.MasterServe
@@ -421,12 +422,20 @@ var paramWords = map[string]struct{ already, on, off string }{
 // setParam edits one of the drop-in's switches other than serve= (blob=,
 // parse=), tests and reloads; a refused config puts the old file back.
 func setParam(d deps, param string, on bool) int {
-	words := paramWords[param]
+	words, ok := paramWords[param]
+	if !ok {
+		// serve= has its own path (setServe, with the Lua's confirmation)
+		fmt.Fprintf(d.errOut, "edge certs: %s= is not switched here\n", param)
+		return 2
+	}
 	has := func(s certsState) bool {
-		if param == edgecerts.ParamParse {
+		switch param {
+		case edgecerts.ParamParse:
 			return s.ParseParam
+		case edgecerts.ParamBlob:
+			return s.BlobParam
 		}
-		return s.BlobParam
+		return false
 	}
 	s := d.certs()
 	switch {
@@ -504,6 +513,7 @@ func setParam(d deps, param string, on bool) int {
 		fmt.Fprintf(d.out, "Native certificates: %s= removed; %s is not running: nothing reloaded\n", param, certsUnit)
 		return 0
 	}
+	logAt := certsLogSize()
 	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
 		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
 		if on {
@@ -514,10 +524,59 @@ func setParam(d deps, param string, on bool) int {
 	}
 	if on {
 		fmt.Fprintln(d.out, words.on)
-		return 0
+	} else {
+		fmt.Fprintln(d.out, words.off)
 	}
-	fmt.Fprintln(d.out, words.off)
+	if param == edgecerts.ParamParse {
+		// the reload re-reads dump.json under the new mode (cfm-edge keeps the
+		// mode with a load): its loaded line says whether the workers took it
+		parseConfirm(d, logAt, s.MasterPID, on)
+	}
 	return 0
+}
+
+// certsLoadedMsg is cfm-edge's own `loaded` line (ngx_cfm, a worker's warn),
+// and the parse_ms= it ends with: a number under parse=on, "-" without.
+var certsLoadedMsg = regexp.MustCompile(`^ngx_cfm: cfm_certs_shadow: loaded ver=\S+ .* parse_ms=([0-9]+|-)$`)
+
+// parseConfirm watches the error log after a parse= reload for the new
+// workers' load of dump.json: its parse_ms= says which mode loaded it. A
+// line is judged only by nginx's own head and a message that starts with
+// ngx_cfm's (client text cannot make one). Nothing seen in certsConfirmWait
+// is said, not failed: a node whose dump.json is unreadable loads nothing.
+func parseConfirm(d deps, at int64, master int, on bool) {
+	deadline := time.Now().Add(certsConfirmWait)
+	for {
+		b, err := certsNewLog(at)
+		if err != nil {
+			fmt.Fprintf(d.out, "Native certificates: cannot read %s to confirm (%v)\n", certsErrorLog, err)
+			return
+		}
+		for _, l := range bytes.Split(b, []byte("\n")) {
+			level, pid, msg, ok := certsParse(string(l))
+			if !ok || level != "warn" || pid == master {
+				continue
+			}
+			m := certsLoadedMsg.FindStringSubmatch(strings.TrimRight(msg, "\r"))
+			if m == nil {
+				continue
+			}
+			switch {
+			case on && m[1] != "-":
+				fmt.Fprintf(d.out, "Native certificates: confirmed: the edge re-read dump.json with parse=on (parse_ms=%s)\n", m[1])
+				return
+			case !on && m[1] == "-":
+				fmt.Fprintln(d.out, "Native certificates: confirmed: the edge re-read dump.json without the parse (parse_ms=-)")
+				return
+			}
+		}
+		if !time.Now().Before(deadline) {
+			fmt.Fprintf(d.out, "Native certificates: NOT CONFIRMED in %s: no load of dump.json in %s says parse_ms=%s yet; look there (and at journalctl -u %s) before relying on it\n",
+				certsConfirmWait, certsErrorLog, map[bool]string{true: "<ms>", false: "-"}[on], certsUnit)
+			return
+		}
+		time.Sleep(certsPoll)
+	}
 }
 
 // certsLogSize is the error log's size now (where to read new lines from).

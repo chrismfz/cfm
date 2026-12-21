@@ -625,9 +625,18 @@ counts a refused entry in `fail=` as the Lua's ingest line does, and says
 - **The guards:** `scripts/cfm-edge-certs-guard.sh` and cfm-edge's package
   guard remove `parse=` when the installed binary lacks `cfm_certs_parse_v1`;
   `edge_health` check K warns the same way.
+- **Confirmation:** `parse on` / `off` reads the reload's `loaded` line
+  (`parse_ms=<ms>` under on, `-` off) and says `confirmed`, or `NOT
+  CONFIRMED` when none came in 20 s (an unreadable `dump.json` loads
+  nothing).
 - **Canary first:** measure `parse_ms=` on a large node (earth) against the
-  Lua's own ingest before more nodes.
-- **Before a downgrade:** `cfm edge certs parse off`.
+  Lua's own ingest before more nodes. A reload that turns it on during a
+  shrink hold merges the current pairs unparsed until the next file
+  (cfm-edge ROADMAP §4); under 3b those names are the Lua's own.
+- **Before a downgrade:** `cfm edge certs parse off`. To roll back both
+  packages, cfm-edge goes first, or `parse off` first: CFM's start guard
+  knows `parse=` only from this version on, so an older CFM next to a
+  cfm-edge downgraded without its scripts would leave `parse=` in place.
 
 ## Configuration reference (`cfm.conf`)
 

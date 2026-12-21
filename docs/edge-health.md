@@ -470,16 +470,20 @@ is judged the same way on `cfm_certs_parse_v1`; its `next` names `cfm edge
 certs parse off`, and the evidence adds `parse`, `installed_has_parse_symbol`
 and `master_has_parse_symbol`.
 
-Each one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
-cannot be read is `unknown`. Without a `serve=` outside a comment (no store,
-or shadow) the check is `ok` and reads no binary. A drop-in of a shape
-`cfm edge certs` does not edit is `unknown`, unless it has a `serve=` a
-binary cannot read (then `warn`).
+Each one `warn`s, `next` naming `cfm edge certs <param> off` for every
+parameter a binary cannot read. A binary that cannot be read is `unknown`.
+Without a `serve=`, `blob=` or `parse=` outside a comment (no store, or
+shadow) the check is `ok` and reads no binary. A drop-in of a shape `cfm edge
+certs` does not edit is `unknown`, unless it has one of them that a binary
+cannot read (then `warn`).
 
-Evidence: `drop_in`, `store` (`off`, `shadow`, `serve=on|off`), and with a
-`serve=`: `package_guard`, `installed_binary`, `installed_has_symbol` (or
-`installed_error`), `master_pid`, `master_exe`, `master_has_symbol` (or
-`master_exe_error` / `master_error`).
+Evidence: `drop_in`, `store` (`off`, `shadow`, or the parameters present:
+`serve=on blob=on parse=on`), `serve`, `blob`, `parse`, and with any of
+them: `package_guard`, `installed_binary`, `installed_has_symbol`,
+`installed_has_blob_symbol`, `installed_has_parse_symbol` (or
+`installed_error`), `master_pid`, `master_exe`, `master_has_symbol`,
+`master_has_blob_symbol`, `master_has_parse_symbol` (or `master_exe_error` /
+`master_error`).
 
 ## Output
 

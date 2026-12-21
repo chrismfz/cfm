@@ -686,3 +686,36 @@ func TestCertsParseUsage(t *testing.T) {
 		t.Fatalf("ran %v", f.calls)
 	}
 }
+
+// loadedLine is cfm-edge's own loaded line, as a worker writes it
+func loadedLine(pid int, parseMS string) string {
+	return fmt.Sprintf("2026/12/21 10:00:00 [warn] %d#%d: ngx_cfm: cfm_certs_shadow: loaded ver=v1 complete=1 mode=replace exact=1 wild=0 ok=1 fail=0 pairs=1 bytes=9 gen=2 ms=3 reason=reload blob=none blob_ms=0 kept=0 parse_ms=%s", pid, pid, parseMS)
+}
+
+// parse on|off reads the reload's loaded line: parse_ms=<n> under on, "-"
+// under off; client text (a request line holding the same words) does not
+// count; nothing seen is said, never a failure
+func TestCertsParseConfirm(t *testing.T) {
+	f := parseCerts()
+	f.logLines = []string{loadedLine(9, "12")}
+	d, out, _ := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "parse", "on"}, d); rc != 0 || !strings.Contains(out.String(), "confirmed: the edge re-read dump.json with parse=on (parse_ms=12)") {
+		t.Fatalf("rc=%d out=%q", rc, out)
+	}
+	out.Reset()
+	f.logLines = []string{loadedLine(9, "-")}
+	if rc := run([]string{"certs", "parse", "off"}, d); rc != 0 || !strings.Contains(out.String(), "confirmed: the edge re-read dump.json without the parse") {
+		t.Fatalf("off: rc=%d out=%q", rc, out)
+	}
+	// a client's text in another line, and a load of the wrong mode: not a
+	// confirmation
+	f2 := parseCerts()
+	f2.logLines = []string{
+		`2026/12/21 10:00:00 [error] 9#9: *1 open() "/x" failed, request: "GET /ngx_cfm: cfm_certs_shadow: loaded ver=x a parse_ms=5 HTTP/1.1"`,
+		loadedLine(9, "-"),
+	}
+	d2, out2, _ := setupCerts(t, f2, canaryDropIn)
+	if rc := run([]string{"certs", "parse", "on"}, d2); rc != 0 || !strings.Contains(out2.String(), "NOT CONFIRMED") || strings.Contains(out2.String(), "confirmed: the edge") {
+		t.Fatalf("spoof: rc=%d out=%q", rc, out2)
+	}
+}

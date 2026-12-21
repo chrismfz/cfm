@@ -537,6 +537,10 @@ func TestParseSetParse(t *testing.T) {
 	if err != nil || on != "cfm_certs_shadow /d.json blob=on parse=on; # x\n" {
 		t.Fatalf("on: %q %v", on, err)
 	}
+	// on over an explicit parse=off replaces it, never doubles it
+	if over, err := SetParam("cfm_certs_shadow /d.json parse=off blob=on;\n", ParamParse, true); err != nil || over != "cfm_certs_shadow /d.json blob=on parse=on;\n" {
+		t.Fatalf("over off: %q %v", over, err)
+	}
 	off, err := SetParam(on, ParamParse, false)
 	if err != nil || off != "cfm_certs_shadow /d.json blob=on; # x\n" {
 		t.Fatalf("off: %q %v", off, err)

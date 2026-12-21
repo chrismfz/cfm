@@ -7,13 +7,15 @@
 // The drop-in is the state: cfm-edge.conf includes it as
 // /etc/cfm-edge/cfm-certs.con[f]. On the canaries it is the operator's own
 // file (one directive line and comments), so it is edited in place, never
-// rewritten from a template: only the `serve=` parameter of that line
-// changes. `serve=off` is never written: a cfm-edge without phase 3b refuses
-// `serve=off` as much as `serve=on`, so off removes the parameter.
+// rewritten from a template: only the one parameter asked for (serve=,
+// blob=, parse=) changes. `<param>=off` is never written: a cfm-edge that
+// does not know the parameter refuses `=off` as much as `=on`, so off
+// removes it.
 //
-// scripts/cfm-edge-certs-guard.sh removes `serve=` before an edge start when
-// the binary lacks ServeSymbol (a downgrade); its awk and StripServe make the
-// same file, byte for byte (TestGuardScriptMatchesStripServe).
+// scripts/cfm-edge-certs-guard.sh removes each of them before an edge start
+// when the binary lacks its symbol (a downgrade); its awk and StripParam make
+// the same file, byte for byte (TestGuardScriptMatchesStripServe, ...Blob,
+// ...Parse).
 package edgecerts
 
 import (
@@ -462,7 +464,7 @@ func (s *State) ReadBinaries(pid int) {
 // procRoot is /proc (a seam for tests).
 var procRoot = "/proc"
 
-// Mismatch says why a drop-in with serve=on cannot be read by a binary that
+// Mismatch says why a drop-in with serve=, blob= or parse= cannot be read by a binary that
 // would load it (the installed one at the next start or test, the running
 // master at the next reload), or "" when there is none or it is unknown.
 func (s State) Mismatch() string {

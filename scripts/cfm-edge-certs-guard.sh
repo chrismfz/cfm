@@ -144,5 +144,5 @@ guard_one() {
 
 guard_one serve cfm_certs_serve_v1 "2026-12-18" "the certificate store is back to shadow and serves nothing"
 guard_one blob cfm_certs_blob_v1 "its phase 3c step 3" "the store loads by parsing the file again"
-guard_one parse cfm_certs_parse_v1 "parse= (cfm-edge #96)" "the store checks a PEM's shape only again"
+guard_one parse cfm_certs_parse_v1 "2026-12-21 (parse=, cfm-edge #96)" "the store checks a PEM's shape only again"
 exit 0

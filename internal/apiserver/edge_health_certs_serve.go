@@ -151,7 +151,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 		ev["package_guard"] = false
 		return sev.add(check, "warn",
 			"serve=/blob=/parse= in "+edgecerts.DropIn+", and the installed cfm-edge carries no downgrade guard ("+edgecerts.PackageGuardGlob+"): a downgrade from it would leave the parameter next to a binary that refuses it (every reload failing; only CFM's guard before a start is left)",
-			ev, "upgrade cfm-edge to a build that carries it, or `cfm edge certs serve off` / `blob off` / `parse off`")
+			ev, "upgrade cfm-edge to a build that carries it, or "+offFor(s))
 	}
 	ev["package_guard"] = true
 	what := "runs in shadow"
@@ -184,6 +184,24 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 			present = append(present, c.name)
 		}
 	}
-	reads := strings.Join(present, " and ")
+	reads := present[0]
+	if n := len(present); n > 1 {
+		reads = strings.Join(present[:n-1], ", ") + " and " + present[n-1]
+	}
 	return sev.add(check, "ok", "the native certificate store "+what+", and the installed and running binaries both read "+reads, ev, "")
+}
+
+// offFor is the way out for every parameter the drop-in holds:
+// `cfm edge certs <param> off`, joined by " / ".
+func offFor(s edgecerts.State) string {
+	var w []string
+	for _, c := range []struct {
+		name string
+		has  bool
+	}{{edgecerts.ParamServe, s.ServeParam}, {edgecerts.ParamBlob, s.BlobParam}, {edgecerts.ParamParse, s.ParseParam}} {
+		if c.has {
+			w = append(w, "`cfm edge certs "+c.name+" off`")
+		}
+	}
+	return strings.Join(w, " / ")
 }

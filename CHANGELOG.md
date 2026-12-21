@@ -28,7 +28,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   carries its downgrade guard. The guard before every edge start
   (`cfm-edge-certs-guard.sh`) and `edge_health` check K cover `parse=` as
   they cover `serve=` and `blob=`, each on its own symbol; `cfm edge certs`
-  shows `parse=on`. `internal/edgecerts` now reads its parameters from one
+  shows `parse=on`. `parse on|off` confirms from the reload's own `loaded`
+  line (`parse_ms=`), or says it is not confirmed. To roll back both
+  packages, roll back cfm-edge first (or `parse off` first).
+  `internal/edgecerts` now reads its parameters from one
   table, so an unknown one is never taken for `serve=`. Nothing changes for
   the Lua.
 
