@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.21
+
 ### Security
 - **Rule 416 (a PHP file as the raw body) no longer skips a body labelled
   multipart.** PHP leaves the raw body in `php://input` whenever it does not
@@ -45,8 +49,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   judged. Today the Lua serves such handshakes (3b needs the same version);
   in phase 4 (cfm-edge ROADMAP §4) there is no Lua store behind the native
   one, so this is 3b's freshness gate kept as an alert.
-
-## 2026.12.21
 
 ### Added
 - **The edge measures what its log module costs (measurement only).**
