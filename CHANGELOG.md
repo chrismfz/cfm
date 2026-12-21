@@ -68,6 +68,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the drop-in, so `cfm-edge-waf-guard.sh` moves it aside before an edge start
   and a deploy (as the certificate store's guard does for `serve=`).
 
+### Removed
+- **The header-order reading's lua-nginx-module FFI is gone (stage 4).**
+  `ho` / `hn` come only from cfm-edge's `$cfm_hdr_names` (patch 0007, on
+  every node since 2026-12-19). The internal-FFI reader and the
+  `[cfm_hdr_order] kind=native_diff` / `kind=native_summary` comparison
+  lines are removed. Stages 2 and 3 found 0 differences in 14.6 M
+  comparisons on all 8 nodes. On a cfm-edge without 0007 the line carries
+  no `ho` (not reported). The removed Lua, why it moved and how to put it
+  back are in `edge-native/0001-header-order/`.
+
 ## 2026.12.20
 
 ### Security
