@@ -536,6 +536,59 @@ do
   check(not c[17]:find("[;=\t]"), "no ';', '=' or TAB in the object (an older daemon's form parser finds no fact)")
 end
 
+-- the module's own cost (measurement only, docs/ROADMAP.md §9f job 9): one
+-- call in 64 timed, one summary line a worker every 10 minutes, and the
+-- logged line never changes whether a call is timed or not
+do
+  local logs, real_log, real_now = {}, ngx.log, ngx.now
+  ngx.log = function(_, ...) logs[#logs + 1] = table.concat({ ... }) end
+  local t = 5000
+  ngx.now = function() return t end
+  local v = var("GET", "/cost")
+  local first = line_for(v, nil, FORM, {}) -- closes the earlier tests' period (now = 1000)
+  logs = {}
+  local same = true
+  for _ = 1, 200 do
+    if line_for(v, nil, FORM, {}) ~= first then same = false end
+  end
+  check(same, "a timed call logs the same line as an untimed one")
+  local summaries = 0
+  for _, l in ipairs(logs) do if l:find("[cfm_log_cost]", 1, true) then summaries = summaries + 1 end end
+  check(summaries == 0, "no summary inside the period (" .. table.concat(logs, " | ") .. ")")
+  t = t + 600
+  line_for(v, nil, FORM, {})
+  local sum = logs[#logs] or ""
+  check(sum:find("^%[cfm_log_cost%] kind=summary calls=%d+ sampled=%d+ every=64 us_avg=") ~= nil
+    and sum:find("cpu_ms_per_min=", 1, true) and sum:find("flushes=%d+ lines=%d+ kb_sent="),
+    "the 10-minute summary (" .. sum .. ")")
+  check(tonumber(sum:match("us_max=([%d.]+)")) and tonumber(sum:match("us_max=([%d.]+)")) > 0
+    and sum:find("body_us_avg=", 1, true), "the clock really timed the calls (" .. sum .. ")")
+  local sampled = tonumber(sum:match("sampled=(%d+)"))
+  local calls = tonumber(sum:match("calls=(%d+)"))
+  check(calls and sampled and calls >= 200 and sampled >= 3 and sampled <= calls / 64 + 1,
+    "about one call in 64 is timed (" .. sum .. ")")
+  check(tonumber(sum:match("flushes=(%d+)")) and tonumber(sum:match("flushes=(%d+)")) >= 1, "the sends are counted")
+  logs = {}
+  line_for(v, nil, FORM, {})
+  check(#logs == 0, "a new period starts: no second summary at once")
+  -- a broken clock never touches the line: no timing, the line still sent
+  local saved_ffi, saved_pre = package.loaded.ffi, package.preload.ffi
+  package.loaded.ffi = nil
+  package.preload.ffi = function() error("no ffi") end
+  m._cost_reset_clock_for_test()
+  local ok = true
+  for _ = 1, 130 do if line_for(v, nil, FORM, {}) ~= first then ok = false end end
+  check(ok, "no clock: the line is unchanged")
+  t = t + 600
+  logs = {}
+  line_for(v, nil, FORM, {})
+  check((logs[#logs] or ""):find("sampled=0 ", 1, true), "no clock: nothing timed (" .. tostring(logs[#logs]) .. ")")
+  package.preload.ffi = saved_pre
+  package.loaded.ffi = saved_ffi
+  m._cost_reset_clock_for_test()
+  ngx.log, ngx.now = real_log, real_now
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)

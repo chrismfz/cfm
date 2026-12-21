@@ -21,7 +21,7 @@ func TestWAFTestIP_PushKeepsNoState(t *testing.T) {
 	b.SetWAFTestFunc(func(ip string) bool { return ip == "203.0.113.7" })
 
 	var triggers atomic.Int32
-	b.SetTriggerHook(func(_, _, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int) {
+	b.SetTriggerHook(func(_, _, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int, _ string) {
 		triggers.Add(1)
 	})
 

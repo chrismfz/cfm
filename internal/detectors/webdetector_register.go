@@ -408,7 +408,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 			// action = "logonly", "challenge", "challenge_v2" or "block";
 			// reason = "WAF_XSS", "WAF_TRAVERSAL", etc.
 			if b := w.eng.NginxBridge(); b != nil {
-				b.SetTriggerHook(func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int) {
+				b.SetTriggerHook(func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string) {
 					var asn uint
 					var asnName, country, countryISO string
 					if enr := w.eng.Enricher(); enr != nil {
@@ -444,6 +444,9 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 					if len(alsoRuleIDs) > 0 {
 						entry["also_rule_ids"] = alsoRuleIDs
 					}
+					if cfWorker != "" {
+						entry["cf_worker"] = cfWorker
+					}
 					// A WAF test address (WAF_TEST_IPS): logged, marked, and
 					// nothing else: no history row, no autoblock event.
 					wafTest := b.IsWAFTestIP(ip)
@@ -457,7 +460,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 						return
 					}
 
-					w.eng.RecordWAFTrigger(ip, host, uri, method, action, reason, ttl, asn, asnName, country, countryISO, wafRuleID, ua, referer, contentType, fingerprint, alsoRuleIDs)
+					w.eng.RecordWAFTrigger(ip, host, uri, method, action, reason, ttl, asn, asnName, country, countryISO, wafRuleID, ua, referer, contentType, fingerprint, alsoRuleIDs, cfWorker)
 				})
 
 				// NEW: Hook per-request observations (e.g. the edge WAF returned 403)

@@ -1502,7 +1502,7 @@ func (e *Engine) appendHistory(ev HistoryEvent) {
 // ua, referer, contentType are the per-request forensic fields already
 // captured by the Lua bridge (see cfm.waf.log). They are persisted into
 // payload_json only when non-empty so older rows stay compact.
-func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, ttl time.Duration, asn uint, asnName, country, countryISO string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int) {
+func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, ttl time.Duration, asn uint, asnName, country, countryISO string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string) {
 	if e == nil {
 		return
 	}
@@ -1529,6 +1529,11 @@ func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, 
 	// measured from history.
 	if len(alsoRuleIDs) > 0 {
 		payload["also_rule_ids"] = alsoRuleIDs
+	}
+	// The Cloudflare zone whose Worker made the request (rule 337; already a
+	// sanitized hostname from the bridge). Record-only.
+	if cfWorker != "" {
+		payload["cf_worker"] = cfWorker
 	}
 	if ua = strings.TrimSpace(ua); ua != "" {
 		payload["ua"] = ua

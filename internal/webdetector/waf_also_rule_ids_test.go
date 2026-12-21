@@ -45,7 +45,7 @@ func TestWAFPushCarriesAlsoRuleIDsToTheHook(t *testing.T) {
 	b := NewNginxBridge("/tmp/cfm-test-also.sock", "tok", time.Minute, time.Minute)
 	var got []int
 	var gotID int
-	b.SetTriggerHook(func(_, _, _ string, _ time.Duration, _, _, _ string, wafRuleID int, _, _, _, _ string, also []int) {
+	b.SetTriggerHook(func(_, _, _ string, _ time.Duration, _, _, _ string, wafRuleID int, _, _, _, _ string, also []int, _ string) {
 		gotID, got = wafRuleID, also
 	})
 	code := postIPPush(t, b, `{"ip":"203.0.113.71","action":"challenge_v2","host":"shop.example","uri":"/up.php","method":"post",`+
@@ -91,9 +91,9 @@ func TestRecordWAFTriggerStoresAlsoRuleIDs(t *testing.T) {
 	}
 	e := &Engine{history: hs}
 	e.RecordWAFTrigger("203.0.113.73", "shop.example", "/up.php", "post", "challenge_v2",
-		"WAF_PHP_WEBSHELL_BODY:X", time.Minute, 0, "", "", "", 404, "ua", "", "", "", []int{422, 612})
+		"WAF_PHP_WEBSHELL_BODY:X", time.Minute, 0, "", "", "", 404, "ua", "", "", "", []int{422, 612}, "")
 	e.RecordWAFTrigger("203.0.113.74", "shop.example", "/", "get", "logonly",
-		"WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", time.Minute, 0, "", "", "", 612, "ua", "", "", "", nil)
+		"WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", time.Minute, 0, "", "", "", 612, "ua", "", "", "", nil, "")
 
 	evs, err := hs.QueryEvents("", "", "waf_trigger", 10)
 	if err != nil {

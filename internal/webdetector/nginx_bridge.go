@@ -150,7 +150,7 @@ type NginxBridge struct {
 	// OTHER rule ids that matched the same request behind the headline
 	// (sanitizeAlsoRuleIDs; record-only, nothing enforces on them).
 	// Set via SetTriggerHook. Called without b.mu held.
-	OnTrigger func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int)
+	OnTrigger func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string)
 
 	// OnWAFStats is called once per row of the snapshot pushed by Lua.
 	// Each call carries an absolute count for the (hour_unix, host) tuple;
@@ -537,6 +537,31 @@ type nginxIPMsg struct {
 	// decoded leniently (alsoRuleIDList): a malformed value must never fail
 	// the decode of the message that carries the enforcement decision.
 	AlsoRuleIDs alsoRuleIDList `json:"also_rule_ids,omitempty"`
+
+	// CFWorker is the request's CF-Worker header (the Cloudflare zone whose
+	// Worker made it), sent by cfm.lua only when WAF rule 337 matched, i.e.
+	// the edge placed the TCP peer in its trusted Cloudflare ranges. What an
+	// abuse report to Cloudflare names. Record-only; kept only as a hostname
+	// (sanitizeCFWorker), anything else is dropped.
+	CFWorker string `json:"cf_worker,omitempty"`
+}
+
+// sanitizeCFWorker keeps a CF-Worker value only when it is a plausible
+// hostname: lowercased, at most 253 bytes, [a-z0-9.-_] only. Anything else
+// (header bytes, a quote, a space) is "", never a reworded value.
+func sanitizeCFWorker(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" || len(v) > 253 {
+		return ""
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' {
+			continue
+		}
+		return ""
+	}
+	return v
 }
 
 // alsoRuleIDList decodes also_rule_ids best-effort: integral numbers are kept,
@@ -1416,7 +1441,7 @@ func (b *NginxBridge) BlockIP(ip string, ttl time.Duration) {
 // SetTriggerHook registers a callback that fires whenever an external push
 // (POST /nginx/ip) sets a new IP decision. Use this to log WAF trigger events
 // to cfm.challenges.log with enrichment from the webdetector engine.
-func (b *NginxBridge) SetTriggerHook(fn func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int)) {
+func (b *NginxBridge) SetTriggerHook(fn func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string)) {
 	if b == nil {
 		return
 	}
@@ -1521,7 +1546,7 @@ func (b *NginxBridge) dispatchHook(fn func()) {
 	}
 }
 
-func (b *NginxBridge) triggerHook() func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int) {
+func (b *NginxBridge) triggerHook() func(ip, action, reason string, ttl time.Duration, host, uri, method string, wafRuleID int, ua, referer, contentType, fingerprint string, alsoRuleIDs []int, cfWorker string) {
 	b.hooksMu.RLock()
 	defer b.hooksMu.RUnlock()
 	return b.OnTrigger
@@ -3105,8 +3130,9 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 		ip, action, host, uri, method, wafRuleID := msg.IP, msg.Action, msg.Host, msg.URI, msg.Method, msg.WAFRuleID
 		ua, referer, ct, fp := msg.UA, msg.Referer, msg.ContentType, msg.Fingerprint
 		also := sanitizeAlsoRuleIDs([]int(msg.AlsoRuleIDs), wafRuleID)
+		cfw := sanitizeCFWorker(msg.CFWorker)
 		b.dispatchHook(func() {
-			onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also)
+			onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also, cfw)
 		})
 	}
 
@@ -3446,8 +3472,9 @@ func (b *NginxBridge) handleEventsBatch(w http.ResponseWriter, r *http.Request) 
 				ip, action, host, uri, method, wafRuleID := msg.IP, msg.Action, msg.Host, msg.URI, msg.Method, msg.WAFRuleID
 				ua, referer, ct, fp := msg.UA, msg.Referer, msg.ContentType, msg.Fingerprint
 				also := sanitizeAlsoRuleIDs([]int(msg.AlsoRuleIDs), wafRuleID)
+				cfw := sanitizeCFWorker(msg.CFWorker)
 				b.dispatchHook(func() {
-					onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also)
+					onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also, cfw)
 				})
 			}
 			processed++

@@ -20,6 +20,43 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **The edge measures what its log module costs (measurement only).**
+  `log-cfm.lua` times one log call in 64 in the worker thread's own CPU
+  time and logs `[cfm_log_cost] kind=summary` every 10 minutes per worker:
+  - µs per call (average, p50 / p90 / p99, max);
+  - how much of that is the body facts' part, which stays in Lua whatever
+    the transport becomes;
+  - the Lua heap it allocated;
+  - an estimate in CPU ms per minute;
+  - the batches delivered to the daemon's socket.
+
+  Nothing logged or sent changes. It answers
+  `docs/ROADMAP.md` §9f job 9 ("Transport to the daemon", benchmark first)
+  and goes with that decision.
+- **WAF rule 337 `rule_cf_noclient` (`WAF_CF_NOCLIENT`, logonly): a request
+  from a Cloudflare address that names no real client.** A Cloudflare
+  Worker's own subrequest arrives from Cloudflare with no `CF-Connecting-IP`
+  (`NOCLIENT`) or with the Workers placeholder `2a06:98c0:3600::103`
+  (`WORKER`); `CF_CLIENT` when the header names another Cloudflare address;
+  `:CFW` when a `CF-Worker` header came too. The fleet scan of 2026-12-15..21
+  found ~94k + ~14.6k such requests on the 8 nodes (mostly `/.git/` and
+  `install.php?step=1` probes from thousands of rotating Cloudflare
+  addresses, mixed with real Worker-hosted services); no ban can reach the
+  source, so it is measured first. The Cloudflare ranges are the edge's own
+  `trusted_proxies.conf`, read by `cfm_selfip.is_trusted_proxy` (no second
+  list). Recorded last: behind a block it rides `also_rule_ids`. A request
+  only 337 matched is measured, not flagged: it is served as a clean one (no
+  logonly `X-CFM-Action`, the micro cache stays open). Its family
+  has no block rule, so nothing autoblocks (docs/waf.md "Cloudflare with no
+  client (337)").
+- **The `CF-Worker` header is logged**: `cfw="…"` at the end of the edge's
+  `cfm` access-log line, and, when rule 337 matched, `cf_worker` on the WAF
+  push, kept by the daemon (as a hostname only) in `cfm.waf.log` and the
+  `waf_trigger` history payload: the Cloudflare zone running the Worker,
+  what an abuse report to Cloudflare names. The access-log field takes effect
+  with the edge config the package deploys (a reload).
+
 ### Fixed
 - **A detectors reload no longer takes the edge bridge socket away.** Each
   reload (a `detectors.d` write, even a file created and removed, a tailed

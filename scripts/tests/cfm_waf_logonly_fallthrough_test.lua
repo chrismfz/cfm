@@ -133,6 +133,37 @@ do
   check(r.ok and r.execd == nil and r.action == "waf_error" and r.upstream == "cfm_apache",
         "WAF error with micro armed: origin, not the micro cache (" .. desc(r) .. ")")
 end
+-- ── Rule 337 alone (who sent it, not what it carries): measured, not flagged ─
+-- Pushed like any hit, but served as a clean request: micro cache open, no
+-- logonly X-CFM-Action. With another logonly rule beside it, the usual
+-- logonly handling applies.
+do
+  local function fake(hits)
+    local real = H.real_waf()
+    return setmetatable({
+      enabled = function() return true end,
+      check = function()
+        local h = hits[1]
+        return true, h.reason, 600, "logonly", hits, h.waf_rule_id
+      end,
+    }, { __index = real })
+  end
+  local only337 = { { reason = "WAF_CF_NOCLIENT:NOCLIENT", action = "logonly", waf_rule_id = 337 } }
+  local r = H.run{ micro = true, waf_fake = fake(only337) }
+  check(r.ok and r.execd == "@cfm_micro_5s" and r.action ~= "logonly",
+        "337 alone with micro armed: micro cache, no logonly action (" .. desc(r) .. ")")
+  check(r.rpcs:find("ip_push", 1, true), "337 alone: still pushed (" .. desc(r) .. ")")
+  r = H.run{ waf_fake = fake(only337), verdict = { ip_action = "allow", vhost_action = "challenge" } }
+  check(r.ok and r.action == "challenge", "337 alone + vhost challenge → challenge (" .. desc(r) .. ")")
+
+  local with612 = {
+    { reason = "WAF_FETCH_METADATA:X", action = "logonly", waf_rule_id = 612 },
+    { reason = "WAF_CF_NOCLIENT:NOCLIENT", action = "logonly", waf_rule_id = 337 },
+  }
+  r = H.run{ micro = true, waf_fake = fake(with612) }
+  check(r.ok and r.execd == nil and r.action == "logonly",
+        "337 beside another logonly rule: origin, logonly as before (" .. desc(r) .. ")")
+end
 do
   local f = assert(io.open("configs/lua/cfm.lua", "r"))
   local src = f:read("*a"); f:close()

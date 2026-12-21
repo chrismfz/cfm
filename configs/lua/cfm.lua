@@ -2222,6 +2222,18 @@ if waf_runs then
           -- encode an empty table as an object).
           local also = waf.also_rule_ids and waf.also_rule_ids(waf_hits, waf_rule_id)
           if also and #also > 0 then push.also_rule_ids = also end
+          -- CF-Worker (the Cloudflare zone whose Worker made the request,
+          -- what an abuse report to Cloudflare names): attached only when
+          -- rule 337 matched, i.e. the edge itself placed the peer in its
+          -- trusted Cloudflare ranges (any client can send the header).
+          -- Bounded here; the daemon keeps it only as a hostname.
+          for _, h in ipairs(waf_hits or {}) do
+            if h and h.waf_rule_id == 337 then
+              local cfw = push_header(req_headers["cf-worker"])
+              if cfw and cfw ~= "" then push.cf_worker = cfw:sub(1, 253) end
+              break
+            end
+          end
           decision:rpc("ip_push", "POST", "/nginx/ip", cjson.encode(push),
             { ip = ip, host = p_host, uri = p_uri, method = p_meth })
         end
@@ -2299,7 +2311,22 @@ if waf_runs then
         end
       end
 
-      if waf_action == "logonly" then
+      -- Rule 337 (a Cloudflare address naming no client) is about who sent
+      -- the request, not what it carries: when it is the only rule that
+      -- matched, the request is measured (pushed and logged below) and
+      -- served exactly as without it: no logonly X-CFM-Action, and the micro
+      -- cache stays open (its legitimate share is Worker-hosted feed readers
+      -- and monitors, and the scan's `/` fetches are what the cache absorbs).
+      local identity_only = waf_action == "logonly" and not converted_from_challenge
+      if identity_only then
+        for _, h in ipairs(waf_hits or {}) do
+          if not h or h.waf_rule_id ~= 337 then identity_only = false; break end
+        end
+        if not waf_hits or #waf_hits == 0 then identity_only = false end
+      end
+      if identity_only then
+        -- Not a decision and nothing flagged in the payload: as no hit.
+      elseif waf_action == "logonly" then
         -- Not a decision: Steps 2b-4 decide (see waf_allow_action).
         -- The steps after this one set X-CFM-Action from it.
         waf_allow_action = converted_from_challenge and "logonly_pc" or "logonly"
