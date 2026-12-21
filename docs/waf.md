@@ -1536,6 +1536,22 @@ domain), since the Host is the client's.
 footprint (a POST over 2 KB to a `*.php` with a `.php` name in its query)
 matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 
+**Source: the Lua decides; the native engine runs in shadow (stage 1, since
+2026-12-21).** cfm-edge's native WAF engine (`cfm edge waf on`, cfm-edge
+`NATIVE-WAF.md`) answers the same question from `configs/cfm-waf.rules`
+(its `php_file_start` check, the KIND only; the CT class stays the Lua's),
+and `cfm_waf.lua` compares: a disagreement is one `[cfm_waf]
+kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
+error log (at most 30 a minute per worker, with its `request_id`), and every
+comparison is counted: one `[cfm_waf] kind=waf_parity_summary v=1 rule=416
+window=300 … compared= agree= differ= no_line= not_done= not_loaded= no_ffi=
+resumed= malformed=` line per worker per 5 minutes it saw any (zero
+disagreements with zero `compared` is no evidence). A vhost that excludes 416
+or runs `critical_only` compares nothing. `CFG.native_source[416]` is the
+switch (`lua` / `shadow` / `native`); a hit counts only for a rule the
+worker's own set loaded (`cfm_waf_loaded_v1`), never on a challenge-resumed
+POST, and no line means the Lua's answer alone.
+
 ### Rule 417 — `rule_php_webshell_body_deep`
 
 Reason `WAF_PHP_WEBSHELL_BODY:DEEP_<404's tag>`, **`block`** since

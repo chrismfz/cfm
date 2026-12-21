@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# scripts/cfm-edge-waf-guard.sh: a cfm_waf_rules drop-in on a cfm-edge
+# without the native WAF engine (no cfm_waf_v1) is moved aside, so the edge
+# starts; with the engine, without the directive (a comment), or when it
+# cannot tell, nothing changes. It always exits 0.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+G=scripts/cfm-edge-waf-guard.sh
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "ok: $*"; }
+
+run() { CFM_WAF_DROPIN="$tmp/cfm-waf.conf" CFM_EDGE_BIN="$tmp/cfm-edge" sh "$G" "$@"; }
+reset() {
+    rm -f "$tmp/cfm-waf.conf" "$tmp/cfm-waf.conf.disabled" "$tmp/cfm-edge"
+    printf '%s' "$1" >"$tmp/cfm-waf.conf"
+    [ -n "$2" ] && printf '%s' "$2" >"$tmp/cfm-edge"
+    return 0
+}
+DROP=$'# Written by `cfm edge waf on`\ncfm_waf_rules /usr/share/cfm/configs/cfm-waf.rules;\n'
+
+reset "$DROP" $'\177ELF cfm_certs_lookup_v1'
+run prestart >/dev/null
+[ ! -e "$tmp/cfm-waf.conf" ] && [ -f "$tmp/cfm-waf.conf.disabled" ] || fail "prestart without the engine: not moved aside"
+[ "$(cat "$tmp/cfm-waf.conf.disabled")" = "$(printf '%s' "$DROP")" ] || fail "the moved file changed"
+ok "prestart, no cfm_waf_v1: moved aside"
+
+reset "$DROP" $'\177ELF cfm_certs_lookup_v1'
+run deploy >/dev/null
+[ ! -e "$tmp/cfm-waf.conf" ] || fail "deploy without the engine: not moved aside"
+ok "deploy, no cfm_waf_v1: moved aside"
+
+# a second time: the first aside copy is kept, the second gets its own name
+printf 'older\n' >"$tmp/cfm-waf.conf.disabled"
+printf '%s' "$DROP" >"$tmp/cfm-waf.conf"
+run prestart >/dev/null
+[ ! -e "$tmp/cfm-waf.conf" ] && [ "$(cat "$tmp/cfm-waf.conf.disabled")" = older ] \
+    && ls "$tmp"/cfm-waf.conf.disabled.* >/dev/null 2>&1 || fail "a second move overwrote the first aside copy"
+rm -f "$tmp"/cfm-waf.conf.disabled.*
+ok "an earlier aside copy is kept"
+
+reset "$DROP" $'\177ELF cfm_waf_loaded_v1 cfm_waf_v1'
+run prestart >/dev/null
+[ -f "$tmp/cfm-waf.conf" ] || fail "with the engine: moved"
+ok "with cfm_waf_v1: kept"
+
+reset "$DROP" $'\177ELF old'
+out=$(run status)
+[ -f "$tmp/cfm-waf.conf" ] && [[ $out == *"would move"* ]] || fail "status changed something or said nothing: $out"
+ok "status: changes nothing"
+
+reset $'# cfm_waf_rules /x;\n  # off for now\n' $'\177ELF old'
+run prestart >/dev/null
+[ -f "$tmp/cfm-waf.conf" ] || fail "a commented-out directive: moved"
+ok "only a comment: kept"
+
+reset "$DROP" ""
+run prestart >/dev/null
+[ -f "$tmp/cfm-waf.conf" ] || fail "no binary: moved"
+ok "no binary: kept (an unknown is not a decision)"
+
+rm -f "$tmp/cfm-waf.conf"
+run prestart >/dev/null || fail "no drop-in: exit status"
+ok "no drop-in: nothing to do"
+
+reset "$DROP" $'\177ELF old'
+chmod 000 "$tmp/cfm-edge"
+if [ "$(id -u)" -ne 0 ]; then
+    run prestart >/dev/null
+    [ -f "$tmp/cfm-waf.conf" ] || fail "unreadable binary: moved"
+    ok "unreadable binary: kept"
+fi
+chmod 644 "$tmp/cfm-edge"
+echo "check_edge_waf_guard: ok"

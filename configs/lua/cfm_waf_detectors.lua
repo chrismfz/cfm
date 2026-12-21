@@ -10749,15 +10749,23 @@ function _M.detect_php_file_body(body, headers)
   else
     return nil
   end
-  local cls
-  if ct == "" then cls = "NONE"
-  elseif has(ct, "application/octet-stream") then cls = "OCTET"
-  elseif has(ct, "x-www-form-urlencoded") then cls = "FORM"
-  elseif has(ct, "json") then cls = "JSON"
-  elseif has(ct, "xml") then cls = "XML"
-  elseif has(ct, "text/") then cls = "TEXT"
-  else cls = "OTHER" end
-  return kind .. "_" .. cls
+  return kind .. "_" .. _M.php_file_body_class(headers)
+end
+
+-- Rule 416's Content-Type class (the tag's suffix): what the body claimed to
+-- be. Shared with the native engine's hit, which carries only the kind
+-- (cfm_waf.lua native_tag_416; cfm-edge's php_file_start check).
+function _M.php_file_body_class(headers)
+  headers = headers or {}
+  local ct = lower(header_string(headers["content-type"] or headers["Content-Type"]))
+  if ct == "" then return "NONE"
+  elseif has(ct, "application/octet-stream") then return "OCTET"
+  elseif has(ct, "x-www-form-urlencoded") then return "FORM"
+  elseif has(ct, "json") then return "JSON"
+  elseif has(ct, "xml") then return "XML"
+  elseif has(ct, "text/") then return "TEXT"
+  end
+  return "OTHER"
 end
 
 -- Rule 530 — WooCommerce add-to-cart by GET from a crawler (WAF_CART_CRAWL;

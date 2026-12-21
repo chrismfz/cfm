@@ -1190,6 +1190,9 @@ el_guard=$(printf '%s\n' "$el_main" | rg -n 'sh "\$guard_script" deploy' | cut -
 el_proc=$(printf '%s\n' "$el_main" | rg -n '^    process_engine' | cut -d: -f1 | head -1 || true)
 [ -n "$el_guard" ] && [ -n "$el_proc" ] && [ "$el_bin" -lt "$el_guard" ] && [ "$el_guard" -lt "$el_proc" ] \
   || { echo "FAIL: the deploy must run cfm-edge-certs-guard.sh deploy before process_engine tests cfm-edge" >&2; exit 1; }
+el_wguard=$(printf '%s\n' "$el_main" | rg -n 'sh "\$waf_guard_script" deploy' | cut -d: -f1 || true)
+[ -n "$el_wguard" ] && [ "$el_bin" -lt "$el_wguard" ] && [ "$el_wguard" -lt "$el_proc" ] \
+  || { echo "FAIL: the deploy must run cfm-edge-waf-guard.sh deploy before process_engine tests cfm-edge" >&2; exit 1; }
 # Body facts' default runs for an ADOPTED cfm-edge only (the elif branch),
 # before process_engine, and never fails the deploy.
 el_body=$(printf '%s\n' "$el_main" | rg -n '"\$body_cli" edge body default' | cut -d: -f1 || true)

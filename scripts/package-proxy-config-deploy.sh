@@ -985,6 +985,12 @@ guard_script=${CFM_EDGE_CERTS_GUARD_SCRIPT:-/usr/share/cfm/scripts/cfm-edge-cert
 if [ -f "$guard_script" ]; then
     sh "$guard_script" deploy || true
 fi
+# The same for the native WAF engine's drop-in (cfm edge waf on): a cfm-edge
+# without the engine refuses cfm_waf_rules, so it is moved aside first.
+waf_guard_script=${CFM_EDGE_WAF_GUARD_SCRIPT:-/usr/share/cfm/scripts/cfm-edge-waf-guard.sh}
+if [ -f "$waf_guard_script" ]; then
+    sh "$waf_guard_script" deploy || true
+fi
 if [ -n "$CFMEDGE_BIN" ] && ! cfmedge_adopted /etc/cfm-edge/nginx.conf; then
     CFMEDGE_NOT_ADOPTED=1
     echo "CFM proxy config: cfm-edge installed but not adopted (its nginx.conf is not CFM's; install-edge.sh adopts it); leaving it unchanged"
