@@ -15,14 +15,30 @@ import (
 	"cfm/internal/logging"
 )
 
-// regressionGuardMaxStale is the maximum age of the existing on-disk
-// snapshot before the >33%-shrink guard automatically releases. Without
-// this release valve, a legitimate bulk cert deletion (operator removes
-// half their domains) would be permanently refused and the stale
-// snapshot would resurface on every reboot. One hour is short enough
-// that the next discovery tick (15min) plus its follow-ups will give us
-// a clean post-deletion snapshot well within the window.
+// regressionGuardMaxStale is how long THIS daemon must have seen a
+// >33% shrink before the guard lets it be written. Without this release
+// valve, a legitimate bulk cert deletion (operator removes half their
+// domains) would be permanently refused and the stale snapshot would
+// resurface on every reboot. One hour is short enough that the next
+// discovery tick (15min) plus its follow-ups will give us a clean
+// post-deletion snapshot well within the window.
+//
+// The clock is the daemon's own (shrinkSeenAt), started at the first
+// write the guard held back, never the file's mtime: after a boot that
+// followed more than an hour of downtime, the file was already "older
+// than an hour", so a scan that lost a mount at boot was written at once,
+// and cfm-edge's native store, on a new zone with no baseline of its own,
+// took it (cfm-edge ROADMAP §4, phase 4 decision, 2026-12-22: the
+// daemon's dump.json is the baseline across zones).
 var regressionGuardMaxStale = 1 * time.Hour
+
+// shrinkSeenAt is when this daemon first held a shrink back (zero: none
+// held). Under snapshotMu; reset once a write does not shrink, or the
+// held one is written. snapshotNow is the clock (tests).
+var (
+	shrinkSeenAt time.Time
+	snapshotNow  = time.Now
+)
 
 func forceSnapshot() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("CFM_SSLCOLLECTOR_FORCE_SNAPSHOT")))
@@ -77,11 +93,11 @@ func (c *Collector) WriteSnapshot() {
 	// skip the rebuild — on a 7 800-host node it re-read every PEM and
 	// wrote ~110 MB, taking ~18 s.
 	//
-	// The skip re-stamps the file's mtime: the regression guard below
-	// releases on a snapshot older than regressionGuardMaxStale, and that
-	// age must mean "not confirmed current for an hour", not "unchanged for
-	// an hour" — or a partial scan after a quiet week (a reboot) would
-	// overwrite a good snapshot. Only a Complete one is skipped.
+	// The skip re-stamps the file's mtime, so it says when the daemon last
+	// confirmed the file current. The regression guard below no longer
+	// reads it (since 2026-12-22 it runs on this daemon's own clock: after
+	// downtime the file is always old, and a partial scan at boot was let
+	// through). Only a Complete one is skipped.
 	path := snapshotPath()
 	if f, err := openSnapshotFile(path); err == nil {
 		h, ok := readSnapshotHeaderFrom(f, false)
@@ -90,6 +106,8 @@ func (c *Collector) WriteSnapshot() {
 		// a crash between the renames, makes all three.
 		if ok && h.Complete && h.Version != "" && h.Version == c.Stats().Version && !forceSnapshot() &&
 			(manifestBound(f, path, h.Version) || !manifestVersionOK(h.Version)) {
+			// the file is the index: no shrink is held any more
+			shrinkSeenAt = time.Time{}
 			// On the open file: by name, a symlink swapped in meanwhile
 			// would have root stamp its target.
 			now := time.Now()
@@ -133,27 +151,30 @@ func (c *Collector) WriteSnapshot() {
 		// Release valves so an operator who legitimately removed many
 		// certs isn't stuck on a stale snapshot forever:
 		//   1. CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1 — emergency manual override.
-		//   2. Time-based: if the existing snapshot is older than
-		//      regressionGuardMaxStale (default 1h), accept the shrink.
-		//      Real cert deletions will pass the guard on the next
-		//      Refresh tick after this window.
+		//   2. Time-based: once this daemon has held a shrink back for
+		//      regressionGuardMaxStale (default 1h, its own clock, not the
+		//      file's mtime), accept it. Real cert deletions pass the
+		//      guard on the first Refresh tick after this window.
 		// Using next*3 < prev*2 (strict 33%) avoids integer-division
 		// asymmetry at small counts.
 		shrunkTooFar := next*3 < prev*2
 		if shrunkTooFar {
+			release, held := shrinkGuard(snapshotNow())
 			if forceSnapshot() {
 				logging.Logf("[sslcollector] snapshot: regression guard bypassed by CFM_SSLCOLLECTOR_FORCE_SNAPSHOT (existing=%d new=%d)", prev, next)
-			} else if st, sterr := os.Stat(path); sterr == nil && time.Since(st.ModTime()) > regressionGuardMaxStale {
-				logging.Logf("[sslcollector] snapshot: regression guard released by staleness (existing=%d new=%d, snapshot age=%s > %s)",
-					prev, next, time.Since(st.ModTime()).Truncate(time.Second), regressionGuardMaxStale)
+			} else if release {
+				logging.Logf("[sslcollector] snapshot: regression guard released: this daemon has seen the shrink for %s > %s (existing=%d new=%d)",
+					held.Truncate(time.Second), regressionGuardMaxStale, prev, next)
 			} else {
-				logging.Logf("[sslcollector] snapshot: skip write (regression guard: existing has %d entries, new has %d; >33%% drop). Set CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1 to override.",
-					prev, next)
+				logging.Logf("[sslcollector] snapshot: skip write (regression guard: existing has %d entries, new has %d; >33%% drop; held %s of %s). Set CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1 to override.",
+					prev, next, held.Truncate(time.Second), regressionGuardMaxStale)
 				discardSnapshotTmp(tmp)
 				return
 			}
 		}
 	}
+	// written (no shrink, or a shrink released): nothing is held now
+	shrinkSeenAt = time.Time{}
 
 	// dump.blob, then dump.manifest naming this temp file, then the JSON
 	// (cfm-edge ROADMAP.md §4, phase 3c); the directory synced last.
@@ -170,6 +191,17 @@ func (c *Collector) WriteSnapshot() {
 	}
 	logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s (%s)",
 		exactN, wildN, path, manNote)
+}
+
+// shrinkGuard says whether a shrink the guard holds back has now been
+// seen by this daemon for regressionGuardMaxStale, starting its clock at
+// the first call (under snapshotMu). held is how long it has been held.
+func shrinkGuard(now time.Time) (release bool, held time.Duration) {
+	if shrinkSeenAt.IsZero() || now.Before(shrinkSeenAt) {
+		shrinkSeenAt = now
+	}
+	held = now.Sub(shrinkSeenAt)
+	return held > regressionGuardMaxStale, held
 }
 
 // readSnapshotCounts returns (exactN, wildN, ok). ok=false when the file

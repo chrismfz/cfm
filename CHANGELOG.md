@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **The certificate snapshot's shrink guard now holds a shrink at boot.**
+  `dump.json` is refused a write that drops more than a third of its names
+  until the shrink has lasted an hour, but the hour was the file's age: after
+  a boot that followed more than an hour of downtime the file was already
+  "old", so a scan that lost a mount at boot was written at once, and
+  cfm-edge's native store (a new zone, no baseline) took it. The hour is now
+  the daemon's own: from the first write it held back, reset once a write no
+  longer shrinks. This file is the native store's baseline across a new
+  zone (cfm-edge ROADMAP §4, phase 4 decision, 2026-12-22).
 
 ## 2026.12.21
 

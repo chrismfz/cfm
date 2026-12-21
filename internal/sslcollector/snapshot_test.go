@@ -143,47 +143,89 @@ func TestForceSnapshotEnv(t *testing.T) {
 	}
 }
 
-// TestRegressionGuard_ReleasesOnStaleness verifies that when the
-// existing snapshot is older than regressionGuardMaxStale, the guard
-// releases and the new (smaller) write is accepted. This is the
-// release valve for legitimate bulk cert deletions.
-func TestRegressionGuard_ReleasesOnStaleness(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "dump.json")
-	if err := os.WriteFile(path, []byte(`{"version":"old","exact":[1,2,3,4,5,6,7,8,9,10],"wild":[]}`), 0o640); err != nil {
-		t.Fatalf("seed: %v", err)
+// TestRegressionGuard_HoldsOnTheDaemonsClockNotTheFiles is the boot
+// case: a dump.json last written hours ago (the node was down) must not
+// let a shrunk scan through at once. The guard releases only after THIS
+// daemon has held the shrink for regressionGuardMaxStale (cfm-edge
+// ROADMAP §4, phase 4 decision 2026-12-22: dump.json is the native
+// store's baseline across zones).
+func TestRegressionGuard_HoldsOnTheDaemonsClockNotTheFiles(t *testing.T) {
+	tmp := t.TempDir()
+	certPath := filepath.Join(tmp, "cert.pem")
+	keyPath := filepath.Join(tmp, "key.pem")
+	if err := os.WriteFile(certPath, fakePEM("CERTIFICATE", 64), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	// Make the existing snapshot look 2h old.
-	old := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatalf("chtimes: %v", err)
+	if err := os.WriteFile(keyPath, fakePEM("PRIVATE KEY", 64), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origPath, origNow, origSeen := snapshotPathForTests, snapshotNow, shrinkSeenAt
+	snapshotPathForTests = filepath.Join(tmp, "dump.json")
+	shrinkSeenAt = time.Time{}
+	t.Cleanup(func() { snapshotPathForTests, snapshotNow, shrinkSeenAt = origPath, origNow, origSeen })
+	// the last good snapshot: 10 names, written 5 h ago (a node down since)
+	seed := `{"version":"good","complete":true,"exact_n":10,"wild_n":0,"exact":[1,2,3,4,5,6,7,8,9,10],"wild":[]}`
+	if err := os.WriteFile(snapshotPathForTests, []byte(seed), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-5 * time.Hour)
+	if err := os.Chtimes(snapshotPathForTests, old, old); err != nil {
+		t.Fatal(err)
+	}
+	// the scan at boot lost a mount: 2 names
+	col := New(Config{CacheDir: tmp})
+	e := func(fp string) *Entry {
+		return &Entry{Fingerprint: fp, CertPath: certPath, KeyPath: keyPath, NotAfter: time.Now().Add(24 * time.Hour)}
+	}
+	col.exact = map[string]*Entry{"a.example.com": e("fpA"), "b.example.com": e("fpB")}
+	col.wildSuffix = map[string]*Entry{}
+	t0 := time.Now()
+	clock := t0
+	snapshotNow = func() time.Time { return clock }
+	version := func() string {
+		v, _, ok := SnapshotVersion()
+		if !ok {
+			t.Fatal("snapshot unreadable")
+		}
+		return v
 	}
 
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
+	col.WriteSnapshot()
+	if v := version(); v != "good" {
+		t.Fatalf("a shrink at boot was written at once (version %q): the guard went by the file's mtime", v)
 	}
-	if time.Since(st.ModTime()) < regressionGuardMaxStale {
-		t.Fatalf("setup error: chtimes did not stick (age %v < %v)", time.Since(st.ModTime()), regressionGuardMaxStale)
+	clock = t0.Add(regressionGuardMaxStale - time.Minute)
+	col.WriteSnapshot()
+	if v := version(); v != "good" {
+		t.Fatalf("written after %s of the daemon's own hold, under %s", regressionGuardMaxStale-time.Minute, regressionGuardMaxStale)
 	}
+	clock = t0.Add(regressionGuardMaxStale + time.Minute)
+	col.WriteSnapshot()
+	if v := version(); v == "good" {
+		t.Fatal("a shrink held for longer than the window was never written")
+	}
+	if !shrinkSeenAt.IsZero() {
+		t.Fatal("the hold's clock was not reset after the write")
+	}
+}
 
-	// A real WriteSnapshot run with these conditions would log
-	// "released by staleness" and overwrite. Verify the decision logic
-	// in isolation: prev=10, next=2 (80% drop), staleness > 1h, so
-	// the staleness branch must take precedence over the shrink block.
-	prev := 10
-	next := 2
-	shrunkTooFar := next*3 < prev*2
-	if !shrunkTooFar {
-		t.Fatalf("setup error: math regression — expected shrunkTooFar=true")
+func TestShrinkGuard_ClockStartsAtTheFirstHoldAndNeverRunsBack(t *testing.T) {
+	orig := shrinkSeenAt
+	t.Cleanup(func() { shrinkSeenAt = orig })
+	shrinkSeenAt = time.Time{}
+	t0 := time.Unix(1_000_000, 0)
+	if rel, held := shrinkGuard(t0); rel || held != 0 {
+		t.Fatalf("first hold: release=%v held=%v", rel, held)
 	}
-	stale := time.Since(st.ModTime()) > regressionGuardMaxStale
-	if !stale {
-		t.Fatalf("setup error: expected stale=true")
+	if rel, _ := shrinkGuard(t0.Add(regressionGuardMaxStale)); rel {
+		t.Fatal("released at exactly the window")
 	}
-	// Combined gate inside WriteSnapshot: bypass when forceSnapshot() OR stale.
-	if !(forceSnapshot() || stale) {
-		t.Fatalf("release valve did not engage")
+	if rel, _ := shrinkGuard(t0.Add(regressionGuardMaxStale + time.Second)); !rel {
+		t.Fatal("not released past the window")
+	}
+	// a clock that went back (a time step) starts the hold again
+	if rel, held := shrinkGuard(t0.Add(-time.Hour)); rel || held != 0 {
+		t.Fatalf("clock back: release=%v held=%v", rel, held)
 	}
 }
 

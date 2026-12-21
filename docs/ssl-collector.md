@@ -236,9 +236,15 @@ write:
   and the manifest below is bound to it with its blob there (its mtime is
   re-stamped instead);
 - is refused for an empty index;
-- is refused when it would shrink the file by more than a third, unless the
-  file is over an hour old or the daemon runs with
-  `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1`.
+- is refused when it would shrink the file by more than a third, until this
+  daemon has seen that shrink for an hour (its own clock, from the first
+  write it held back; the file's age does not count, so a scan that lost a
+  mount at boot after hours of downtime is held too), or when the daemon
+  runs with `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1`. The clock resets once a
+  write no longer shrinks. This file is cfm-edge's native store's baseline
+  across a new zone (boot, restart, hot upgrade), which keeps none of its
+  own (cfm-edge ROADMAP §4, phase 4 decision of 2026-12-22). Before
+  2026-12-22 the guard released on a file over an hour old.
 
 With every write it also writes, for cfm-edge's native certificate store
 (cfm-edge ROADMAP.md §4, phase 3c), in this order and with the same mode:
