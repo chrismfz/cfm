@@ -59,6 +59,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | I | `edge-reload-stale` | the edge's processes, `/var/lib/cfm/lua`, the edge unit's journal |
 | J | `served-cert` | the daemon's certificate index, the edge's `/__ssl_debug`, TLS handshakes with the edge |
 | K | `certs-serve` | `/etc/cfm-edge/cfm-certs.conf`, the installed `cfm-edge` and the running master's binary (`/proc/<pid>/exe`) |
+| L | `certs-native-fresh` | the daemon's certificate index, its `dump.json` header, the edge's `/__ssl_debug` (`native=`) |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -484,6 +485,41 @@ them: `package_guard`, `installed_binary`, `installed_has_symbol`,
 `installed_error`), `master_pid`, `master_exe`, `master_has_symbol`,
 `master_has_blob_symbol`, `master_has_parse_symbol` (or `master_exe_error` /
 `master_error`).
+
+### L. The native store holds the daemon's version (`certs-native-fresh`)
+
+cfm-edge's native certificate store (`cfm_certs_shadow`, the drop-in
+`/etc/cfm-edge/cfm-certs.conf`, `docs/ssl-collector.md`) loads `dump.json`
+on its own. Phase 3b serves from it only when its version is the Lua's, so
+a store left behind costs nothing today: the Lua serves. In phase 4 the
+native store is the certificate callback with no Lua store behind it, and a
+store that stopped loading would serve old certificates on every handshake.
+This is 3b's freshness gate kept as an alert.
+
+The edge's `/__ssl_debug` reports the store (`sslcollector.lua`
+`native_state`: one lookup with no PEM): `native=ok`, `native_version=`,
+`native_gen=`, or `native=none` (no lookup in this cfm-edge), `notconf`
+(the running workers have no store), `empty`, `busy`, `bad` (its current
+blob failed its checks), `error`. Three versions are compared: the index,
+the `dump.json` header, and the store's.
+- the store holds the index's version: `ok`;
+- `dump.json` holds the index's version and the store another one,
+  `edgeHealthCertBehind` (10 min) after the index changed: `warn` (its loads
+  fail or are refused: `edge_error_tail` with `cfm_certs_shadow`); within
+  those 10 min, `ok` and not compared;
+- `dump.json` holds another version than the index: the daemon has not
+  written it (the snapshot's shrink guard holds a large drop back for an
+  hour, or a write failed), so the store cannot hold it: `ok`, not
+  compared, and the text says which versions; an unreadable `dump.json` is
+  `unknown`;
+- `notconf` with the drop-in present and `bad`: `warn`; an edge config too
+  old to report (`native=` absent), `none`, `empty`, `busy`: `unknown`;
+- no drop-in, or no cfm-edge active: `ok`, not measured.
+
+Evidence: `drop_in`, `behind_after_sec`, `index_version`,
+`index_version_since`, `native`, `native_version`, `native_generation`,
+`snapshot_version`, `snapshot_complete`, `snapshot_readable`, and
+`native_behind` when it warns.
 
 ## Output
 

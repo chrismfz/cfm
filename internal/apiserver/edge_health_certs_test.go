@@ -152,8 +152,16 @@ func stubServedCertHealthy(t *testing.T) func() {
 	edgeHealthEdgeCertVersion = func(context.Context, int) (bool, string, error) { return true, "v1", nil }
 	edgeHealthCertShuffle = func([]string) {}
 	edgeHealthCertPorts = func() (int, int) { return 9080, 9043 }
+	// and Check L: the native store holds the same version
+	oNat, oSnap, oDrop := edgeHealthEdgeNativeCert, edgeHealthSnapshotVersion, edgeHealthCertsDropIn
+	edgeHealthEdgeNativeCert = func(context.Context, int) (edgeNativeCertState, error) {
+		return edgeNativeCertState{state: "ok", version: "v1", generation: 3}, nil
+	}
+	edgeHealthSnapshotVersion = func() (string, bool, bool) { return "v1", true, true }
+	edgeHealthCertsDropIn = func() bool { return true }
 	return func() {
 		edgeHealthCertIndex, edgeHealthCertIndexVersion, edgeHealthCertProbe, edgeHealthEdgeCertVersion, edgeHealthCertShuffle, edgeHealthCertPorts = oIdx, oIdxV, oProbe, oVer, oShuf, oPorts
+		edgeHealthEdgeNativeCert, edgeHealthSnapshotVersion, edgeHealthCertsDropIn = oNat, oSnap, oDrop
 	}
 }
 
