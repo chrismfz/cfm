@@ -1199,7 +1199,7 @@ over two weeks on the 8 nodes:
 - they spare ≥ 70 % of the people with input who were challenged;
 - the fallback falls on the residential pools, not on the known farms.
 
-If it fails, P8 stays a reading on the vhost card. After the read, the
+If it fails, P8 stays a reading on the vhost card. **Read 2026-12-21: it failed.** The named segments keep 0.8 % of farm. 83 % of the farm met an arm with no named segment, and that fallback spares only 23 % of people. The node `seg=` segment arm (§6.6) passed the same bars instead (journal 2026-12-21). After the read, the
 candidates (each a shadow first): S0b (a `path` kind, `ua+asn` / `ua+cc`
 combinations, per-segment `oneshot=` / `static=`) and a per-client `shape=`.
 
@@ -1548,7 +1548,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | **2026-12-22** | D3 review of the traffic mix's `automation` class and the distributed tell (§5.3): keep as a label / feed a would-challenge shadow / retune / retire | operator |
 | ~2026-12-15 (proposed) | UNIQUA `would_challenge` lines, a week at bar 12: people-like shapes (`mobile_only=1`, one carrier ASN), then the guards (crawler ASN, carrier NAT) and the enforce cost (~200 ms per tick at 20 000 addresses) before any `enforce` | operator |
 | ~~2026-12-18~~ | ~~P1 `contra`: the two-week read since 12-04~~ read 12-18 (journal): precise at the arm (1 people of 487), 25 % recall, 113 of 153 unarmed hosts below 150 unlabelled. Open: the operator's call on keeping it a reading, and whether to measure `contra` + a farm arm in the last 24 h as a shadow | operator |
-| **~2026-12-21** | P8 `would_target` two-week read (§6.3) → S1 or not | operator |
+| ~~2026-12-21~~ | ~~P8 `would_target` two-week read (§6.3)~~ read 12-21 (journal): P8's named segments keep 0.8 % of farm, and 83 % of the farm met an arm with no named segment, so S1 is not next and P8 stays a reading. Node `seg=in` + `out_new` keeps 89.6 % of farm and spares 96.1 % of people, but only 13 % of farm clients carry a reading (an ask line has no `seg`). Open: the operator's call on a `CHALLENGE_VHOST_SEGMENT` canary after the 12-24 read | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |
 | ~~2026-12-19~~ | ~~`vol_z=` / `ref_ext=`~~ read 12-19 (journal): `vol_z` AUC 0.68, a reading only; `ref_ext` 0.96, an annotation; `nodewide` not built. P10 read the same day: `seg=in` 81 % of farm at 0.9 % of people; the segment arm is the operator's call | operator |
