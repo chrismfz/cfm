@@ -292,10 +292,12 @@ local function flush(premature, kind)
   -- Snapshot synchronously (no yield) so concurrent appends land in a fresh
   -- buffer and are drained by the next timer, not double-sent or lost.
   local batch = buf
+  local sent_n, sent_bytes = buf_n, buf_bytes
   buf       = {}
   buf_n     = 0
   buf_bytes = 0
 
+  _M.cost_flushed(sent_n, sent_bytes)
   send_payload(table.concat(batch))
 end
 
@@ -1087,7 +1089,7 @@ local function ext_field(var)
   return "{" .. table.concat(parts, ",") .. "}"
 end
 
-function _M.log()
+local function log_line()
   body_facts()
   local var = ngx.var
   local af, ff, xf
@@ -1151,6 +1153,116 @@ function _M.log()
   if not eager_set and (buf_n >= FLUSH_LINES or buf_bytes >= FLUSH_BYTES) then
     eager_set = arm(0, "eager")
   end
+end
+
+-- The cost of this module (2026-12-21, MEASUREMENT ONLY; docs/ROADMAP.md §9f
+-- job 9, "Transport to the daemon", [benchmark first]): one log call in
+-- COST_EVERY is timed in the worker thread's own CPU time (clock_gettime
+-- CLOCK_THREAD_CPUTIME_ID: the log phase never yields, so the delta is this
+-- module's work only, not another request's or a thread pool's) together
+-- with the Lua heap it allocated, and every COST_SUMMARY seconds a worker
+-- logs one line:
+--   [cfm_log_cost] kind=summary calls=<log calls> sampled=<timed> every=64
+--     us_avg= us_p50= us_p90= us_p99= us_max= kb_avg=<allocated per call>
+--     gc_samples=<timed calls during which a GC step freed more than was
+--     allocated> cpu_ms_per_min=<calls x us_avg, per minute>
+--     flushes=<socket batches> lines= kb_sent=
+-- The send itself runs in a timer and yields on the socket, so it is only
+-- counted, never timed. Nothing here changes what is logged or sent, and a
+-- failure in it never touches the line. It goes once the job's decision is
+-- made (that change removes this block and the cost_flushed call).
+local COST_EVERY   = 64
+local COST_SUMMARY = 600
+local COST_KEEP    = 4096 -- samples kept a period for the percentiles
+local cost = { calls = 0, n = 0, sum = 0, max = 0, kb = 0, kbn = 0, gc = 0,
+  us = {}, flushes = 0, lines = 0, bytes = 0, since = nil }
+local cpu_us -- nil = not tried yet, false = unavailable
+local function cpu_init()
+  local ok, ffi = pcall(require, "ffi")
+  if not ok then return false end
+  pcall(ffi.cdef, "struct timespec { long tv_sec; long tv_nsec; };")
+  pcall(ffi.cdef, "int clock_gettime(int clk_id, struct timespec *tp);")
+  local ok2, ts = pcall(ffi.new, "struct timespec")
+  if not ok2 then return false end
+  local C = ffi.C
+  local f = function()
+    if C.clock_gettime(3, ts) ~= 0 then return nil end -- 3 = CLOCK_THREAD_CPUTIME_ID
+    return tonumber(ts.tv_sec) * 1e6 + tonumber(ts.tv_nsec) / 1e3
+  end
+  local ok3, v = pcall(f)
+  if not ok3 or v == nil then return false end
+  return f
+end
+
+-- Tests only: forget the clock so the next timed call sets it up again.
+function _M._cost_reset_clock_for_test() cpu_us = nil end
+
+function _M.cost_flushed(n, bytes)
+  cost.flushes = cost.flushes + 1
+  cost.lines = cost.lines + (n or 0)
+  cost.bytes = cost.bytes + (bytes or 0)
+end
+
+local function cost_summary(now)
+  local n = cost.n
+  local us = cost.us
+  table.sort(us)
+  local function pct(q)
+    if #us == 0 then return 0 end
+    local i = math.floor(q * #us + 0.5)
+    if i < 1 then i = 1 elseif i > #us then i = #us end
+    return us[i]
+  end
+  local avg = n > 0 and cost.sum / n or 0
+  local mins = (now - cost.since) / 60
+  ngx.log(ngx.WARN, string.format(
+    "[cfm_log_cost] kind=summary calls=%d sampled=%d every=%d us_avg=%.1f us_p50=%.1f us_p90=%.1f us_p99=%.1f us_max=%.1f kb_avg=%.2f gc_samples=%d cpu_ms_per_min=%.1f flushes=%d lines=%d kb_sent=%.0f",
+    cost.calls, n, COST_EVERY, avg, pct(0.5), pct(0.9), pct(0.99), cost.max,
+    cost.kbn > 0 and cost.kb / cost.kbn or 0, cost.gc,
+    mins > 0 and cost.calls * avg / 1000 / mins or 0,
+    cost.flushes, cost.lines, cost.bytes / 1024))
+  cost.calls, cost.n, cost.sum, cost.max, cost.kb, cost.kbn, cost.gc = 0, 0, 0, 0, 0, 0, 0
+  cost.us, cost.flushes, cost.lines, cost.bytes, cost.since = {}, 0, 0, 0, now
+end
+
+local function cost_note(dt, dkb)
+  if dt and dt >= 0 then
+    cost.n = cost.n + 1
+    cost.sum = cost.sum + dt
+    if dt > cost.max then cost.max = dt end
+    if #cost.us < COST_KEEP then cost.us[#cost.us + 1] = dt end
+  end
+  if dkb >= 0 then
+    cost.kb, cost.kbn = cost.kb + dkb, cost.kbn + 1
+  else
+    cost.gc = cost.gc + 1
+  end
+end
+
+local function cost_tick()
+  local now = ngx.now()
+  if cost.since == nil then cost.since = now end
+  if now - cost.since >= COST_SUMMARY then cost_summary(now) end
+end
+
+function _M.log()
+  cost.calls = cost.calls + 1
+  if cost.calls % COST_EVERY ~= 0 then
+    log_line()
+    pcall(cost_tick)
+    return
+  end
+  if cpu_us == nil then
+    local ok, f = pcall(cpu_init)
+    cpu_us = ok and f or false
+  end
+  local t0 = cpu_us and cpu_us()
+  local m0 = collectgarbage("count")
+  log_line()
+  local t1 = t0 and cpu_us()
+  local dkb = collectgarbage("count") - m0
+  pcall(cost_note, (t0 and t1) and (t1 - t0) or nil, dkb)
+  pcall(cost_tick)
 end
 
 return _M

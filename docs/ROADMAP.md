@@ -838,7 +838,11 @@ carries it, then removed with its `edge-native/` record:
    batched, with backoff; the edge reads no log file).
    **[benchmark first]**, the one job where cost decides the form:
    - the edge's time in `log-cfm.lua` per request, sampled (1 in 64, as
-     the 3a comparison sampled), and its GC;
+     the 3a comparison sampled), and its GC: measuring since 2026-12-21,
+     `[cfm_log_cost] kind=summary` in the edge's error log every 10 minutes
+     per worker (the worker thread's CPU per timed call, its p50 / p90 /
+     p99, the heap it allocated, an estimate in CPU ms per minute, and the
+     socket batches sent). The block goes with the decision;
    - the daemon's CPU in the ingest parse (pprof of `ingest_socket.go`);
    - a native writer only where those show a cost. It can come before its
      inputs move: the Lua sets them as variables and the module writes the
