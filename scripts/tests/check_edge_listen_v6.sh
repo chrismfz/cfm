@@ -1080,6 +1080,13 @@ ug=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-certs-guard.s
 uv=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-listen-v6.sh prestart' configs/cfm-edge-listen-v6.service | cut -d: -f1)
 { [ -n "$ug" ] && [ -n "$uv" ] && [ "$ug" -lt "$uv" ]; } || fail "unit: the certs guard ExecStart must come before the IPv6 prestart"
 [ -f scripts/cfm-edge-certs-guard.sh ] || fail "scripts/cfm-edge-certs-guard.sh missing (the unit runs it)"
+# The native WAF engine's guard too (a cfm_waf_rules drop-in on a cfm-edge
+# without the engine would fail every config test), also before the prestart.
+uw=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-waf-guard.sh prestart' configs/cfm-edge-listen-v6.service | cut -d: -f1)
+{ [ -n "$uw" ] && [ "$uw" -lt "$uv" ]; } || fail "unit: the native WAF guard ExecStart must come before the IPv6 prestart"
+[ -f scripts/cfm-edge-waf-guard.sh ] || fail "scripts/cfm-edge-waf-guard.sh missing (the unit runs it)"
+# and what it does (its own cases: moved aside only without cfm_waf_v1)
+bash scripts/tests/check_edge_waf_guard.sh >/dev/null || fail "scripts/cfm-edge-waf-guard.sh: scripts/tests/check_edge_waf_guard.sh failed"
 grep -q '^\[Install\]' configs/cfm-edge-listen-v6.service && fail "the unit must have no [Install] (only the edge pulls it in)"
 grep -qxF 'Wants=cfm-edge-listen-v6.service' configs/cfm-edge-listen-v6-dropin.conf || fail "drop-in Wants"
 grep -qxF 'After=cfm-edge-listen-v6.service' configs/cfm-edge-listen-v6-dropin.conf || fail "drop-in After"

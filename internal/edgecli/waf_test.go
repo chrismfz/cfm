@@ -1,0 +1,246 @@
+package edgecli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// wafFake is the outside world of `cfm edge waf`: the cfm-edge binary (with
+// or without the engine's symbol), its -t output, systemd's is-active and
+// reload. Every call is recorded.
+type wafFake struct {
+	engine   bool
+	tOut     string
+	tErr     bool
+	active   string
+	reloadOK bool
+	calls    []string
+}
+
+const wafLoadOK = "nginx: [notice] 1#1: ngx_cfm: cfm_waf_rules /usr/share/cfm/configs/cfm-waf.rules: engine=1 sha256=" +
+	"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef set=0123456789ab window=32768 loaded=1\n" +
+	"nginx: configuration file /etc/cfm-edge/nginx.conf test is successful\n"
+
+func setupWaf(t *testing.T, f *wafFake) string {
+	t.Helper()
+	dir := t.TempDir()
+	oldDrop, oldRules, oldBin, oldRun := wafDropIn, wafRulesFile, bodyEdgeBin, bodyRun
+	t.Cleanup(func() { wafDropIn, wafRulesFile, bodyEdgeBin, bodyRun = oldDrop, oldRules, oldBin, oldRun })
+	wafDropIn = filepath.Join(dir, "cfm-waf.conf")
+	wafRulesFile = filepath.Join(dir, "cfm-waf.rules")
+	if err := os.WriteFile(wafRulesFile, []byte(`{"version":1,"rules":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bodyEdgeBin = filepath.Join(dir, "cfm-edge")
+	bin := "\x7fELF ngx_http_cfm_module cfm_certs_lookup_v1"
+	if f.engine {
+		bin += " cfm_waf_loaded_v1 cfm_waf_v1"
+	}
+	if err := os.WriteFile(bodyEdgeBin, []byte(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bodyRun = func(name string, args ...string) ([]byte, error) {
+		call := filepath.Base(name) + " " + strings.Join(args, " ")
+		f.calls = append(f.calls, call)
+		switch call {
+		case "cfm-edge -t":
+			if f.tErr {
+				return []byte("nginx: [emerg] unknown directive \"cfm_waf_rules\"\n"), errors.New("exit status 1")
+			}
+			return []byte(f.tOut), nil
+		case "systemctl is-active cfm-edge.service":
+			return []byte(f.active + "\n"), nil
+		case "systemctl reload cfm-edge.service":
+			if !f.reloadOK {
+				return []byte("Job failed\n"), errors.New("exit status 1")
+			}
+			return nil, nil
+		}
+		t.Fatalf("unexpected command %q", call)
+		return nil, nil
+	}
+	return dir
+}
+
+func wafDeps() (deps, *bytes.Buffer, *bytes.Buffer) {
+	var out, errOut bytes.Buffer
+	d := deps{out: &out, errOut: &errOut, waf: readWafState}
+	d.setWaf = func(on bool) int { return setWaf(d, on) }
+	return d, &out, &errOut
+}
+
+func wafDrop(t *testing.T) (string, bool) {
+	t.Helper()
+	b, err := os.ReadFile(wafDropIn)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b), true
+}
+
+func TestWafOnWritesTestsReloads(t *testing.T) {
+	f := &wafFake{engine: true, tOut: wafLoadOK, active: "active", reloadOK: true}
+	setupWaf(t, f)
+	d, out, errOut := wafDeps()
+	if rc := runWaf([]string{"on"}, d); rc != 0 {
+		t.Fatalf("rc=%d err=%s", rc, errOut)
+	}
+	got, ok := wafDrop(t)
+	if !ok || got != wafDropInText() || !strings.Contains(got, "cfm_waf_rules "+wafRulesFile+";") {
+		t.Fatalf("drop-in = %q", got)
+	}
+	if strings.Join(f.calls, "|") != "systemctl is-active cfm-edge.service|cfm-edge -t|systemctl reload cfm-edge.service|systemctl is-active cfm-edge.service" {
+		t.Errorf("calls %v", f.calls)
+	}
+	if !strings.Contains(out.String(), "Native WAF: on (") {
+		t.Errorf("out %q", out)
+	}
+	// on again: nothing to do
+	f.calls = nil
+	if rc := runWaf([]string{"on"}, d); rc != 0 || !strings.Contains(out.String(), "already on") {
+		t.Errorf("second on: rc=%d out=%q", rc, out)
+	}
+	for _, c := range f.calls {
+		if c != "systemctl is-active cfm-edge.service" {
+			t.Errorf("second on ran %q", c)
+		}
+	}
+}
+
+func TestWafOnRefusals(t *testing.T) {
+	cases := []struct {
+		name string
+		f    wafFake
+		want string
+	}{
+		{"no engine", wafFake{engine: false, active: "active"}, "no native WAF engine"},
+		{"not running", wafFake{engine: true, active: "inactive"}, "is not running"},
+	}
+	for _, c := range cases {
+		f := c.f
+		setupWaf(t, &f)
+		d, _, errOut := wafDeps()
+		if rc := runWaf([]string{"on"}, d); rc != 1 || !strings.Contains(errOut.String(), c.want) {
+			t.Errorf("%s: rc=%d err=%q", c.name, rc, errOut)
+		}
+		if _, ok := wafDrop(t); ok {
+			t.Errorf("%s: a drop-in was written", c.name)
+		}
+		for _, call := range f.calls {
+			if strings.HasPrefix(call, "systemctl reload") || strings.HasPrefix(call, "cfm-edge -t") {
+				t.Errorf("%s: ran %q", c.name, call)
+			}
+		}
+	}
+}
+
+// A rule the engine leaves out, no rule loaded, no load line or a failed
+// test: `on` puts the old state back and never reloads.
+func TestWafOnPutsBackOnAProblem(t *testing.T) {
+	for _, c := range []struct {
+		name, tOut string
+		tErr       bool
+		want       string
+	}{
+		{"not_loaded", strings.Replace(wafLoadOK, "loaded=1", "loaded=1 not_loaded=9:where.t%20args", 1), false, "left rules out"},
+		{"error", strings.Replace(wafLoadOK, "loaded=1", "loaded=0 error=not%20JSON", 1), false, "loaded no rule"},
+		{"none", strings.Replace(wafLoadOK, "loaded=1", "loaded=0", 1), false, "loaded no rule"},
+		{"no load line", "nginx: configuration file /etc/cfm-edge/nginx.conf test is successful\n", false, "no cfm_waf_rules load line"},
+		{"-t fails", "", true, "-t failed"},
+	} {
+		f := &wafFake{engine: true, tOut: c.tOut, tErr: c.tErr, active: "active", reloadOK: true}
+		setupWaf(t, f)
+		d, _, errOut := wafDeps()
+		if rc := runWaf([]string{"on"}, d); rc != 1 || !strings.Contains(errOut.String(), c.want) {
+			t.Errorf("%s: rc=%d err=%q", c.name, rc, errOut)
+		}
+		if _, ok := wafDrop(t); ok {
+			t.Errorf("%s: the drop-in stayed", c.name)
+		}
+		for _, call := range f.calls {
+			if strings.HasPrefix(call, "systemctl reload") {
+				t.Errorf("%s: reloaded", c.name)
+			}
+		}
+	}
+	// the operator's own file is put back as it was
+	f := &wafFake{engine: true, tOut: strings.Replace(wafLoadOK, "loaded=1", "loaded=0", 1), active: "active"}
+	setupWaf(t, f)
+	own := "cfm_waf_rules /etc/my.rules;\n"
+	if err := os.WriteFile(wafDropIn, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, _, _ := wafDeps()
+	if rc := runWaf([]string{"on"}, d); rc != 1 {
+		t.Errorf("own file: rc=%d", rc)
+	}
+	if got, _ := wafDrop(t); got != own {
+		t.Errorf("own file not put back: %q", got)
+	}
+}
+
+func TestWafOff(t *testing.T) {
+	f := &wafFake{engine: true, tOut: "test is successful\n", active: "active", reloadOK: true}
+	setupWaf(t, f)
+	d, out, errOut := wafDeps()
+	if rc := runWaf([]string{"off"}, d); rc != 0 || !strings.Contains(out.String(), "already off") {
+		t.Fatalf("off without a file: rc=%d out=%q", rc, out)
+	}
+	if err := os.WriteFile(wafDropIn, []byte(wafDropInText()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	if rc := runWaf([]string{"off"}, d); rc != 0 {
+		t.Fatalf("off: rc=%d err=%s", rc, errOut)
+	}
+	if _, ok := wafDrop(t); ok {
+		t.Error("the drop-in is still there")
+	}
+	if strings.Join(f.calls, "|") != "systemctl is-active cfm-edge.service|cfm-edge -t|systemctl reload cfm-edge.service|systemctl is-active cfm-edge.service" {
+		t.Errorf("calls %v", f.calls)
+	}
+	// off works without the engine too (the way out of a downgrade)
+	f2 := &wafFake{engine: false, tOut: "test is successful\n", active: "active", reloadOK: true}
+	setupWaf(t, f2)
+	if err := os.WriteFile(wafDropIn, []byte(wafDropInText()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d2, _, _ := wafDeps()
+	if rc := runWaf([]string{"status"}, d2); rc != 1 {
+		t.Errorf("status of a drop-in without the engine: rc=%d, want 1 (BROKEN)", rc)
+	}
+	if rc := runWaf([]string{"off"}, d2); rc != 0 {
+		t.Errorf("off without the engine: rc=%d", rc)
+	}
+	if _, ok := wafDrop(t); ok {
+		t.Error("off without the engine left the drop-in")
+	}
+}
+
+func TestWafSummary(t *testing.T) {
+	for _, c := range []struct {
+		s    wafState
+		want string
+		bad  bool
+	}{
+		{wafState{file: wafFileNone, engine: wafEngineYes}, "off (cfm edge waf on", false},
+		{wafState{file: wafFileNone, engine: wafEngineNo}, "off (this cfm-edge has no native WAF engine)", false},
+		{wafState{file: wafFileCFM, engine: wafEngineNo}, "BROKEN", true},
+		{wafState{file: wafFileCFM, engine: wafEngineYes}, "on (", false},
+		{wafState{file: wafFileOther, engine: wafEngineYes}, "the operator's own drop-in", false},
+		{wafState{file: wafFileCFM, engine: wafEngineUnknown, engErr: errors.New("x")}, "UNKNOWN", true},
+		{wafState{file: wafFileUnreadable, fileErr: errors.New("x")}, "UNKNOWN", true},
+	} {
+		got, bad := wafSummary(c.s)
+		if !strings.Contains(got, c.want) || bad != c.bad {
+			t.Errorf("%+v: %q bad=%v", c.s, got, bad)
+		}
+	}
+}

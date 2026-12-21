@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The native WAF engine's first rule, in shadow (cfm-edge `NATIVE-WAF.md`,
+  phase 1).** `configs/cfm-waf.rules` carries rule 416 (a body that is a
+  PHP file) for cfm-edge's Rust engine; `cfm edge waf on` turns the engine on
+  (a drop-in naming that file; off by default, a canary first) and `off`
+  turns it off, each testing the config and reloading. The engine decides
+  nothing: `cfm_waf.lua` reads `$cfm_waf_hits` and, for 416, still decides
+  itself, logging each disagreement as `[cfm_waf] kind=waf_parity`
+  (`CFG.native_source`). A hit counts only for a rule the worker loaded, and
+  never on a challenge-resumed POST. A cfm-edge without the engine refuses
+  the drop-in, so `cfm-edge-waf-guard.sh` moves it aside before an edge start
+  and a deploy (as the certificate store's guard does for `serve=`).
 
 ## 2026.12.20
 

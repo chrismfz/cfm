@@ -53,6 +53,8 @@ type deps struct {
 	certs    func() certsState
 	setServe func(on bool) int
 	setBlob  func(on bool) int
+	waf      func() wafState
+	setWaf   func(on bool) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -73,11 +75,13 @@ func Run(args []string, backend func() firewall.Backend) int {
 		check: fetchEdgeHealth,
 		body:  readBodyState,
 		certs: readCertsState,
+		waf:   readWafState,
 	}
 	d.setIPv6 = func(value string, renderArgs []string) int { return setIPv6(d, value, renderArgs) }
 	d.setBody = func(on bool) int { return setBody(d, on) }
 	d.setServe = func(on bool) int { return setServe(d, on) }
 	d.setBlob = func(on bool) int { return setBlob(d, on) }
+	d.setWaf = func(on bool) int { return setWaf(d, on) }
 	return run(args, d)
 }
 
@@ -120,6 +124,8 @@ func run(args []string, d deps) int {
 		return runBody(rest, d)
 	case "certs":
 		return runCerts(rest, d)
+	case "waf":
+		return runWaf(rest, d)
 	case "help", "-h", "--help":
 		fmt.Fprint(d.out, usage)
 		return 0
@@ -144,6 +150,7 @@ const usage = `Usage:
   cfm edge body on | off | default  write the cfm_body drop-in / its OFF marker (RELOADS a running edge); default: the package deploy's on-if-undecided
   cfm edge certs [status]          cfm-edge's native certificate store: off, shadow or serving (docs/ssl-collector.md)
   cfm edge certs serve on | off    let the edge serve the store's certificates, or not (RELOADS the edge)
+  cfm edge waf [status] | on | off  cfm-edge's native WAF engine (shadow, rule by rule; RELOADS the edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 
@@ -237,6 +244,11 @@ func printSummary(d deps) int {
 		if cbad {
 			rc = 1
 		}
+		wline, wbad := wafSummary(d.waf())
+		fmt.Fprintln(w, "  Native WAF:  "+wline)
+		if wbad {
+			rc = 1
+		}
 	}
 
 	// The origin's trust matters as soon as traffic is sent to an edge, running
@@ -295,7 +307,7 @@ func printSummary(d deps) int {
 		}
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge body | cfm edge certs | cfm edge realip | cfm edge help")
+	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge body | cfm edge certs | cfm edge waf | cfm edge realip | cfm edge help")
 	return rc
 }
 

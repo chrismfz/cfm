@@ -26,6 +26,10 @@ Type=oneshot
 # read (a downgrade) would fail the config test below and the edge's own, so
 # it is removed before them. Never fatal (the "-", and it always exits 0).
 ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-certs-guard.sh prestart
+# Then the native WAF engine's (scripts/cfm-edge-waf-guard.sh, cfm-edge
+# NATIVE-WAF.md): a cfm_waf_rules drop-in on a cfm-edge without the engine (a
+# downgrade) is moved aside before the config tests. Never fatal either.
+ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-waf-guard.sh prestart
 # A hung ss / cfm realip / config test must not hold the edge's start for ever
 # (the edge starts anyway when this unit fails: Wants= and the "-").
 TimeoutStartSec=60

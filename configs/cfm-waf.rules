@@ -1,0 +1,8 @@
+{"version": 1, "engine_min": 1, "window": 32768, "rules": [
+ {"id": 416, "rev": 1, "tag": "BODY_IS_", "tags": ["WAF_PHP_WEBSHELL_BODY"], "engine_min": 1, "phase": "body",
+  "where": [{"t": "raw_head"}],
+  "match": [{"op": "check", "v": "php_file_start"}],
+  "all_of": [{"where": [{"t": "header", "key": "content-type"}], "tf": ["lowercase"],
+              "match": [{"op": "pm", "v": ["multipart/"], "negate": true}]}],
+  "when": {"method": ["POST", "PUT", "PATCH"]}}
+]}
