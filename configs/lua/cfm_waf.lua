@@ -85,7 +85,9 @@ local CFG = {
                                        -- *service-account.json, wp-config.*, *.php.bak / .old / .save or a PHP file's editor
                                        -- leftover, a client dotfile with a token (.npmrc, .netrc, .pgpass, .my.cnf, ...),
                                        -- sftp-config.json, appsettings*.json, docker-compose*.yml, secrets / database /
-                                       -- parameters .yml, a database dump by name (db.sql, dump.sql.gz, ...); an exact name's
+                                       -- parameters .yml, a database dump by name (db.sql, dump.sql.gz, ...), a JavaScript
+                                       -- build / process config (next.config.js, ecosystem.config.js, knexfile.js, ...,
+                                       -- since 2026-12-21; the static-asset locations leave those to cfm.lua); an exact name's
                                        -- name~ copy too; or a path under /.git/, /.ssh/, /.aws/, /.docker/, /.kube/,
                                        -- /proc/self/environ, or ending /wp-content/debug.log or /.vscode/sftp.json. A WebDAV
                                        -- target (/remote.php/, a gated webdisk.* host) and a /cpsess<N>/ path never match. The

@@ -21,6 +21,36 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`cfm edge certs parse on|off`: cfm-edge's certificate store parses every
+  pair with OpenSSL at load, as the edge Lua does** (cfm-edge #96, a phase 4
+  prerequisite). Off unless set; refused unless the installed cfm-edge and
+  the running master export `cfm_certs_parse_v1` and the installed cfm-edge
+  carries its downgrade guard. The guard before every edge start
+  (`cfm-edge-certs-guard.sh`) and `edge_health` check K cover `parse=` as
+  they cover `serve=` and `blob=`, each on its own symbol; `cfm edge certs`
+  shows `parse=on`. `parse on|off` confirms from the reload's own `loaded`
+  line (`parse_ms=`), or says it is not confirmed. To roll back both
+  packages, roll back cfm-edge first (or `parse off` first).
+  `internal/edgecerts` now reads its parameters from one
+  table, so an unknown one is never taken for `serve=`. Nothing changes for
+  the Lua.
+
+### Security
+- **WAF rule 104 now also refuses a JavaScript project's build or process
+  config by name (`BUILD_CONFIG`)**: `ecosystem.config.js` (pm2's
+  environment), `next` / `nuxt` / `vite` / `webpack` config, `webpack.mix.js`,
+  `gatsby-config.js`, `knexfile.js` and `ormconfig.js` (database
+  credentials), as `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts`. The
+  2026-12-20 sweep asked every node for them. No page loads one, and four
+  days of the 7 edge nodes' logs held no 200 from a real file, although such
+  files sit in docroots (WordPress plugins, Laravel and Next.js projects). A
+  runtime config the browser loads (`/env.js`, `/config.js`,
+  `/runtime-config.js`, `/aws-exports.js`) stays out.
+- **These `.js` names no longer skip the WAF.** The edge's static-asset
+  locations (css, js, fonts, images) skip cfm.lua, so a `.js` secret name
+  reached the origin uninspected, even from an address the edge was already
+  refusing. Their regex now leaves these names to cfm.lua; every other static
+  file stays on the fast path.
 - **The native WAF engine's first rule, in shadow (cfm-edge `NATIVE-WAF.md`,
   phase 1).** `configs/cfm-waf.rules` carries rule 416 (a body that is a
   PHP file) for cfm-edge's Rust engine, each rule with its `name` (the

@@ -53,6 +53,7 @@ type deps struct {
 	certs    func() certsState
 	setServe func(on bool) int
 	setBlob  func(on bool) int
+	setParse func(on bool) int
 	waf      func() wafState
 	setWaf   func(on bool) int
 }
@@ -81,6 +82,7 @@ func Run(args []string, backend func() firewall.Backend) int {
 	d.setBody = func(on bool) int { return setBody(d, on) }
 	d.setServe = func(on bool) int { return setServe(d, on) }
 	d.setBlob = func(on bool) int { return setBlob(d, on) }
+	d.setParse = func(on bool) int { return setParse(d, on) }
 	d.setWaf = func(on bool) int { return setWaf(d, on) }
 	return run(args, d)
 }
@@ -150,6 +152,7 @@ const usage = `Usage:
   cfm edge body on | off | default  write the cfm_body drop-in / its OFF marker (RELOADS a running edge); default: the package deploy's on-if-undecided
   cfm edge certs [status]          cfm-edge's native certificate store: off, shadow or serving (docs/ssl-collector.md)
   cfm edge certs serve on | off    let the edge serve the store's certificates, or not (RELOADS the edge)
+  cfm edge certs blob|parse on|off  load the daemon's dump.blob / parse every pair at load, or not (RELOADS the edge)
   cfm edge waf [status] | on | off  cfm-edge's native WAF engine (shadow, rule by rule; RELOADS the edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)

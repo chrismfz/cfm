@@ -105,3 +105,34 @@ func TestCertsServeFindingBlob(t *testing.T) {
 		}
 	}
 }
+
+func TestCertsServeFindingParse(t *testing.T) {
+	all := edgecerts.State{Exists: true, ParseParam: true, Parsed: edgecerts.Parsed{ParseOpt: "on"}, BinServe: true, BinBlob: true, BinParse: true, MasterPID: 9, MasterServe: true, MasterBlob: true, MasterParse: true, PkgGuard: true}
+	cases := []struct {
+		name   string
+		engine string
+		mod    func(*edgecerts.State)
+		sev    string
+		want   string
+		next   string
+	}{
+		{"both read parse=", "cfm-edge", nil, "ok", "parse=on (every pair parsed", ""},
+		{"installed lacks parse", "cfm-edge", func(s *edgecerts.State) { s.BinParse = false }, "warn", "has parse=, but the installed", "parse off"},
+		{"master lacks parse", "cfm-edge", func(s *edgecerts.State) { s.MasterParse = false }, "warn", "lacks cfm_certs_parse_v1", "parse off"},
+		{"no edge active, parse= the installed binary cannot read", "", func(s *edgecerts.State) { s.BinParse = false }, "warn", "cannot start", "parse off"},
+	}
+	for _, c := range cases {
+		s := all
+		if c.mod != nil {
+			c.mod(&s)
+		}
+		var sev severityTracker
+		f := certsServeFinding(c.engine, s, &sev)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
+			t.Errorf("%s: %v %q", c.name, f["severity"], f["summary"])
+		}
+		if c.next != "" && !strings.Contains(f["next"].(string), c.next) {
+			t.Errorf("%s: next %q", c.name, f["next"])
+		}
+	}
+}

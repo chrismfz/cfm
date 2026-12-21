@@ -437,7 +437,7 @@ control characters from what it prints. `next`
 points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 `sslcollector` (the edge's ingest lines).
 
-### K. A `serve=` or `blob=` a binary cannot read (`certs-serve`)
+### K. A `serve=`, `blob=` or `parse=` a binary cannot read (`certs-serve`)
 
 `cfm edge certs serve on` adds `serve=on` to the `cfm_certs_shadow` line of
 `/etc/cfm-edge/cfm-certs.conf` (`docs/ssl-collector.md`, "Phase 3b"). Only a
@@ -465,16 +465,25 @@ is judged the same way on its own symbol, `cfm_certs_blob_v1`; its `next`
 names `cfm edge certs blob off`, and the evidence adds `blob`,
 `installed_has_blob_symbol` and `master_has_blob_symbol`.
 
-Each one `warn`s, `next` naming `cfm edge certs serve off`. A binary that
-cannot be read is `unknown`. Without a `serve=` outside a comment (no store,
-or shadow) the check is `ok` and reads no binary. A drop-in of a shape
-`cfm edge certs` does not edit is `unknown`, unless it has a `serve=` a
-binary cannot read (then `warn`).
+`parse=` (`cfm edge certs parse on`, "`parse=on`" in `docs/ssl-collector.md`)
+is judged the same way on `cfm_certs_parse_v1`; its `next` names `cfm edge
+certs parse off`, and the evidence adds `parse`, `installed_has_parse_symbol`
+and `master_has_parse_symbol`.
 
-Evidence: `drop_in`, `store` (`off`, `shadow`, `serve=on|off`), and with a
-`serve=`: `package_guard`, `installed_binary`, `installed_has_symbol` (or
-`installed_error`), `master_pid`, `master_exe`, `master_has_symbol` (or
-`master_exe_error` / `master_error`).
+Each one `warn`s, `next` naming `cfm edge certs <param> off` for every
+parameter a binary cannot read. A binary that cannot be read is `unknown`.
+Without a `serve=`, `blob=` or `parse=` outside a comment (no store, or
+shadow) the check is `ok` and reads no binary. A drop-in of a shape `cfm edge
+certs` does not edit is `unknown`, unless it has one of them that a binary
+cannot read (then `warn`).
+
+Evidence: `drop_in`, `store` (`off`, `shadow`, or the parameters present:
+`serve=on blob=on parse=on`), `serve`, `blob`, `parse`, and with any of
+them: `package_guard`, `installed_binary`, `installed_has_symbol`,
+`installed_has_blob_symbol`, `installed_has_parse_symbol` (or
+`installed_error`), `master_pid`, `master_exe`, `master_has_symbol`,
+`master_has_blob_symbol`, `master_has_parse_symbol` (or `master_exe_error` /
+`master_error`).
 
 ## Output
 

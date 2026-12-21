@@ -1,8 +1,10 @@
 #!/bin/sh
-# cfm-edge-certs-guard.sh — keep a `serve=` or `blob=` the edge binary cannot
-# read out of the native certificate store's drop-in (docs/ssl-collector.md,
-# "Phase 3b" and "Phase 3c"). blob= (cfm edge certs blob on) is judged on
-# its own symbol, cfm_certs_blob_v1, the same way as serve= below.
+# cfm-edge-certs-guard.sh — keep a `serve=`, `blob=` or `parse=` the edge
+# binary cannot read out of the native certificate store's drop-in
+# (docs/ssl-collector.md, "Phase 3b", "Phase 3c" and "parse="). blob= (cfm
+# edge certs blob on) and parse= (cfm edge certs parse on) are each judged on
+# their own symbol, cfm_certs_blob_v1 and cfm_certs_parse_v1, the same way as
+# serve= below.
 #
 # `cfm edge certs serve on` writes `serve=on` into the `cfm_certs_shadow` line
 # of /etc/cfm-edge/cfm-certs.conf. Only a cfm-edge that exports
@@ -20,8 +22,8 @@
 #   deploy    once from the package deploy, before the edge config is tested
 #   status    say what it would do, change nothing
 #
-# It never adds anything and never touches a drop-in without `serve=` or
-# `blob=`. It
+# It never adds anything and never touches a drop-in without `serve=`,
+# `blob=` or `parse=`. It
 # changes nothing when it cannot tell (no binary, an unreadable binary or
 # drop-in): an unknown is not a decision. It always exits 0.
 #
@@ -63,8 +65,8 @@ fi
 # begins a token (the first byte, or after a space or tab; one inside a token
 # is part of it). An option there follows a space or tab, or starts the line.
 # Bytes, not characters: LC_ALL=C (gawk in a UTF-8 locale stops a [^...] at
-# an invalid byte and rewrites one in a comment). The option (serve, blob)
-# comes in as awk's `o`.
+# an invalid byte and rewrites one in a comment). The option (serve, blob,
+# parse) comes in as awk's `o`.
 # shellcheck disable=SC2016
 AWK_SPLIT='function cut(c,   i) { if (substr(c, 1, 1) == "#") return 1
                                   i = match(c, /[ \t]#/); return i ? i + 1 : 0 }'
@@ -142,4 +144,5 @@ guard_one() {
 
 guard_one serve cfm_certs_serve_v1 "2026-12-18" "the certificate store is back to shadow and serves nothing"
 guard_one blob cfm_certs_blob_v1 "its phase 3c step 3" "the store loads by parsing the file again"
+guard_one parse cfm_certs_parse_v1 "2026-12-21 (parse=, cfm-edge #96)" "the store checks a PEM's shape only again"
 exit 0

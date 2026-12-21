@@ -10948,7 +10948,9 @@ end)()
 -- runtime config (/config.json, /config.js, /env.js, /env.json,
 -- /runtime-config.json, /firebase-config.json): sites on the fleet serve
 -- them to their visitors' browsers (greenstrom.gr, ivessel.ai), and a
--- Firebase web config is public by design.
+-- Firebase web config is public by design. Since 2026-12-21 BUILD_CONFIG:
+-- a JavaScript project's build or process config by name
+-- (SECRET_BUILD_CONFIG_STEMS), which no page ever loads.
 -- Built in a closure: the main chunk is at Lua's 200-local limit, so this
 -- section adds no local to it.
 _M.detect_secret_file_path = (function()
@@ -10980,6 +10982,29 @@ _M.detect_secret_file_path = (function()
     ["mysqldump"] = true, ["dbdump"] = true, ["www"] = true,
   }
   local SECRET_FILE_SQL_EXTS = { ".sql", ".sql.gz", ".sql.zip", ".sql.tar.gz", ".sql.bz2" }
+  -- 2026-12-21: a JavaScript project's build or process config, .js / .cjs /
+  -- .mjs / .ts / .cts / .mts. A bundler or process manager reads it from the
+  -- project's directory; no page ever loads it, so a request for one is a
+  -- scanner's (a 2026-12-20/21 sweep asked for all of them on every node;
+  -- four days of the 7 edge nodes' logs held no 200 from a real file).
+  -- ecosystem.config (pm2) carries the app's environment, next / nuxt /
+  -- vite / webpack / gatsby configs often an env block, knexfile and
+  -- ormconfig the database credentials. These files do sit in docroots
+  -- (a WordPress plugin's webpack.config.js, a Laravel app's vite.config.js),
+  -- which is why they are worth refusing. A runtime config the browser
+  -- loads (/config.js, /env.js, /runtime-config.js, /aws-exports.js) is not
+  -- one of them. The static-asset locations in cfm-edge.conf skip cfm.lua,
+  -- so their regex leaves these names out (a .js one would never reach this
+  -- rule otherwise); cfm_waf_secret_file_test.lua pins that regex to this
+  -- list.
+  local SECRET_BUILD_CONFIG_STEMS = {
+    "ecosystem.config", "next.config", "nuxt.config", "vite.config",
+    "webpack.config", "webpack.mix", "gatsby-config", "knexfile", "ormconfig",
+  }
+  local SECRET_BUILD_CONFIG = {}
+  for i = 1, #SECRET_BUILD_CONFIG_STEMS do SECRET_BUILD_CONFIG[SECRET_BUILD_CONFIG_STEMS[i]] = true end
+  local SECRET_BUILD_CONFIG_EXTS = { js = true, cjs = true, mjs = true, ts = true, cts = true, mts = true }
+  _M.SECRET_BUILD_CONFIG_STEMS = SECRET_BUILD_CONFIG_STEMS  -- the edge conf's static regex (test)
   local SECRET_FILE_NAMES = {
     [".env"]             = "ENV",
     [".git"]             = "GIT",
@@ -11065,6 +11090,15 @@ _M.detect_secret_file_path = (function()
     if last:match("^docker%-compose%.ya?ml$")
        or last:match("^docker%-compose%.[%w_-]+%.ya?ml$") then
       return "DOCKER_COMPOSE"
+    end
+    do
+      -- The bare stem too (/knexfile, /next.config): with Apache's MultiViews
+      -- on, content negotiation serves knexfile.js for it.
+      if SECRET_BUILD_CONFIG[last] then return "BUILD_CONFIG" end
+      local stem, ext = last:match("^(.+)%.(%a+)$")
+      if stem and SECRET_BUILD_CONFIG[stem] and SECRET_BUILD_CONFIG_EXTS[ext] then
+        return "BUILD_CONFIG"
+      end
     end
     for i = 1, #SECRET_FILE_SQL_EXTS do
       local ext = SECRET_FILE_SQL_EXTS[i]
