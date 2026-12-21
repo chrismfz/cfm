@@ -75,7 +75,10 @@ so it was about 0.01–0.18 % of the requests.
 **Changed:**
 - **HTTP/3.** The FFI put a synthetic `host` first, from `:authority`. The
   variable lists `host` only where the client sent a Host header, at its
-  arrival position. `host` is in `HO_SKIP`, so the reading is the same.
+  arrival position. `host` is in `HO_SKIP`, so the reading is the same,
+  unless one of the skipped names stands among the first 100. On HTTP/3
+  the FFI's synthetic `host` took one of the 100 slots. This was read from
+  the source, not tested, and the comparison saw no such case.
 - **An older cfm-edge.** On an edge without 0007 the variable reads nil, and
   the line carries no `ho` / `hn` (not reported). The FFI no longer stands in.
   On 2026-12-21 every node runs a cfm-edge with 0007.
@@ -84,8 +87,10 @@ so it was about 0.01–0.18 % of the requests.
 
 ## Rollback
 
-The Lua comes back by releasing a CFM whose `log-cfm.lua` has the FFI
-reading again. Never hand-edit `/var/lib/cfm/lua/`: the next upgrade
+The last CFM release that shipped the FFI reading is 2026.12.20 (on the
+fleet as 2026.12.20-1.194549, then -1.221235), from commit `d6c1993`. A
+downgrade to it is the fastest way back. Otherwise, the Lua comes back by
+releasing a CFM whose `log-cfm.lua` has the FFI reading again. Never hand-edit `/var/lib/cfm/lua/`: the next upgrade
 overwrites it.
 
 1. **Restore the file.** Take `configs/lua/log-cfm.lua` from `d6c1993`
