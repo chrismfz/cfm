@@ -41,9 +41,15 @@ do
   local q = waf.native_parse("v=1 set=" .. SET .. " done=1 9:X;t=header;k=x-a;o=3;past=1")
   check(q and q.hits[9].past == true and q.hits[9].t == "header", "past=1 and a key")
   check(waf.native_parse(NONE).hits[416] == nil, "a done line without hits")
-  for _, bad in ipairs({ "", "v=1 set=" .. SET, "v=1 set=zz done=1", "v=2 set=" .. SET .. " done=1",
-                         LINE .. " 416:PHP_FILE;t=raw_head;o=0;past=0" }) do
+  for _, bad in ipairs({ "", "v=1 set=" .. SET, "v=1 set=zz done=1", "v=2 set=" .. SET .. " done=1" }) do
     check(waf.native_parse(bad) == nil, "refused: " .. bad)
+  end
+  -- strict: anything after done=1 that is not a hit is malformed, never a miss
+  for _, bad in ipairs({ LINE .. " 416:PHP_FILE;t=raw_head;o=0;past=0", NONE .. " budget=1",
+                         NONE .. " 416:php_file;t=raw_head;o=0;past=0", NONE .. " 416:PHP_FILE;o=0;past=0",
+                         NONE .. " 416:PHP_FILE;t=raw_head", NONE .. " 416:PHP_FILE;t=raw_head;o=0;past=2" }) do
+    local q, why = waf.native_parse(bad)
+    check(q == nil and why == "malformed", "malformed: " .. bad .. " (" .. tostring(why) .. ")")
   end
   check(waf.native_parse(nil) == nil, "nil")
 end
@@ -106,14 +112,23 @@ ngx.var.cfm_waf_hits = NONE
 _, reason = waf.check(upload("application/octet-stream", SHELL))
 check(reason == B .. "PHP_FILE_OCTET", "shadow, native misses: the Lua decides")
 check(parity_lines() == 1, "shadow, native misses: one parity line")
-check(logged[#logged]:find("rule=416 lua=PHP_FILE_OCTET native=- host=www.example.gr uri=/up.php", 1, true) ~= nil,
+check(logged[#logged]:find("rule=416 lua=PHP_FILE_OCTET native=- host=www.example.gr uri=/up.php request_id=-", 1, true) ~= nil,
       "the parity line: " .. tostring(logged[#logged]))
+
+-- a client's host / uri cannot forge or split the line (\ and bytes >= 0x80 too)
+do
+  local c = upload("application/octet-stream", SHELL)
+  c.uri = "/a b\\x0A\n\128.php"
+  waf.check(c)
+  check(logged[#logged]:find("uri=/a\\x20b\\x5Cx0A\\x0A\\x80.php", 1, true) ~= nil,
+        "escaped uri: " .. tostring(logged[#logged]))
+end
 
 -- shadow, the engine hits where the Lua does not: the Lua decides (no hit)
 ngx.var.cfm_waf_hits = LINE
 local hit = waf.check(upload("application/octet-stream", "hello"))
 check(hit ~= true, "shadow, native-only hit: the Lua decides")
-check(parity_lines() == 2, "shadow, native-only hit: a parity line")
+check(parity_lines() == 3, "shadow, native-only hit: a parity line")
 
 -- native: the engine decides, the class is the Lua's
 cfg.native_source[416] = "native"
@@ -137,6 +152,19 @@ _, reason = waf.check(upload("application/octet-stream", SHELL))
 check(reason == B .. "PHP_FILE_OCTET", "native, resumed POST: the Lua twin")
 ngx.ctx.cfm_resumed_post = nil
 
+-- a vhost that excludes 416 (or runs critical_only): nothing compared
+do
+  local before = parity_lines()
+  ngx.var.cfm_waf_hits = NONE
+  local c = upload("application/octet-stream", SHELL)
+  c.skip_rule_ids = { [416] = true }
+  waf.check(c)
+  local c2 = upload("application/octet-stream", SHELL)
+  c2.critical_only = true
+  waf.check(c2)
+  check(parity_lines() == before, "skipped / critical_only: no parity line")
+end
+
 -- lua: the engine is never asked
 cfg.native_source[416] = "lua"
 local before = parity_lines()
@@ -144,6 +172,27 @@ ngx.var.cfm_waf_hits = NONE
 _, reason = waf.check(upload("application/octet-stream", SHELL))
 check(reason == B .. "PHP_FILE_OCTET" and parity_lines() == before, "lua: as before")
 cfg.native_source[416] = "shadow"
+
+-- the summary: every comparison and every reason counted, one line per
+-- window per rule once the window ends
+do
+  local S = waf._native_summary
+  local c = S.by_id[416] or {}
+  check((c.compared or 0) >= 4 and (c.differ or 0) >= 2 and (c.agree or 0) >= 1,
+        "counted: compared " .. tostring(c.compared) .. " agree " .. tostring(c.agree) .. " differ " .. tostring(c.differ))
+  check((c.no_line or 0) >= 1 and (c.not_loaded or 0) >= 1 and (c.resumed or 0) >= 1, "the reasons counted")
+  ngx.now = function() return 1000 + 300 end
+  ngx.var.cfm_waf_hits = LINE
+  waf._native_set_loaded(yes)
+  waf.check(upload("application/octet-stream", SHELL))
+  local found
+  for _, l in ipairs(logged) do
+    if l:find("kind=waf_parity_summary v=1 rule=416 window=300 start=900 compared=", 1, true) then found = l end
+  end
+  check(found ~= nil and found:find(" no_line=%d+ not_done=0 not_loaded=%d+ no_ffi=0 resumed=%d+ malformed=0$") ~= nil,
+        "the summary line: " .. tostring(found))
+  check((S.by_id[416] or {}).compared == 1, "a new window starts from zero")
+end
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

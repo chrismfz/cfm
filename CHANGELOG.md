@@ -27,8 +27,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (a drop-in naming that file; off by default, a canary first) and `off`
   turns it off, each testing the config and reloading. The engine decides
   nothing: `cfm_waf.lua` reads `$cfm_waf_hits` and, for 416, still decides
-  itself, logging each disagreement as `[cfm_waf] kind=waf_parity`
-  (`CFG.native_source`). A hit counts only for a rule the worker loaded, and
+  itself, logging each disagreement as `[cfm_waf] kind=waf_parity` and
+  every comparison in a 5-minute `kind=waf_parity_summary` per worker
+  (`CFG.native_source`). `on` refuses while the running master is an older
+  binary than the installed one (it would refuse the directive at the
+  reload). A hit counts only for a rule the worker loaded, and
   never on a challenge-resumed POST. A cfm-edge without the engine refuses
   the drop-in, so `cfm-edge-waf-guard.sh` moves it aside before an edge start
   and a deploy (as the certificate store's guard does for `serve=`).

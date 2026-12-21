@@ -31,6 +31,15 @@ run deploy >/dev/null
 [ ! -e "$tmp/cfm-waf.conf" ] || fail "deploy without the engine: not moved aside"
 ok "deploy, no cfm_waf_v1: moved aside"
 
+# a second time: the first aside copy is kept, the second gets its own name
+printf 'older\n' >"$tmp/cfm-waf.conf.disabled"
+printf '%s' "$DROP" >"$tmp/cfm-waf.conf"
+run prestart >/dev/null
+[ ! -e "$tmp/cfm-waf.conf" ] && [ "$(cat "$tmp/cfm-waf.conf.disabled")" = older ] \
+    && ls "$tmp"/cfm-waf.conf.disabled.* >/dev/null 2>&1 || fail "a second move overwrote the first aside copy"
+rm -f "$tmp"/cfm-waf.conf.disabled.*
+ok "an earlier aside copy is kept"
+
 reset "$DROP" $'\177ELF cfm_waf_loaded_v1 cfm_waf_v1'
 run prestart >/dev/null
 [ -f "$tmp/cfm-waf.conf" ] || fail "with the engine: moved"

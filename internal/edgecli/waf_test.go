@@ -13,12 +13,13 @@ import (
 // or without the engine's symbol), its -t output, systemd's is-active and
 // reload. Every call is recorded.
 type wafFake struct {
-	engine   bool
-	tOut     string
-	tErr     bool
-	active   string
-	reloadOK bool
-	calls    []string
+	engine    bool
+	masterOld bool // the running master runs a binary without the engine
+	tOut      string
+	tErr      bool
+	active    string
+	reloadOK  bool
+	calls     []string
 }
 
 const wafLoadOK = "nginx: [notice] 1#1: ngx_cfm: cfm_waf_rules /usr/share/cfm/configs/cfm-waf.rules: engine=1 sha256=" +
@@ -29,7 +30,20 @@ func setupWaf(t *testing.T, f *wafFake) string {
 	t.Helper()
 	dir := t.TempDir()
 	oldDrop, oldRules, oldBin, oldRun := wafDropIn, wafRulesFile, bodyEdgeBin, bodyRun
-	t.Cleanup(func() { wafDropIn, wafRulesFile, bodyEdgeBin, bodyRun = oldDrop, oldRules, oldBin, oldRun })
+	oldSym, oldProc := wafHasSymbol, wafProcRoot
+	t.Cleanup(func() {
+		wafDropIn, wafRulesFile, bodyEdgeBin, bodyRun = oldDrop, oldRules, oldBin, oldRun
+		wafHasSymbol, wafProcRoot = oldSym, oldProc
+	})
+	// the fake binaries are not ELF: their "symbols" are the words in them
+	wafHasSymbol = func(path, sym string) (bool, error) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return false, err
+		}
+		return strings.Contains(string(b), " "+sym), nil
+	}
+	wafProcRoot = filepath.Join(dir, "proc")
 	wafDropIn = filepath.Join(dir, "cfm-waf.conf")
 	wafRulesFile = filepath.Join(dir, "cfm-waf.rules")
 	if err := os.WriteFile(wafRulesFile, []byte(`{"version":1,"rules":[]}`), 0o644); err != nil {
@@ -43,6 +57,16 @@ func setupWaf(t *testing.T, f *wafFake) string {
 	if err := os.WriteFile(bodyEdgeBin, []byte(bin), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	master := bin
+	if f.masterOld {
+		master = "\x7fELF ngx_http_cfm_module"
+	}
+	if err := os.MkdirAll(filepath.Join(wafProcRoot, "4242"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wafProcRoot, "4242", "exe"), []byte(master), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	bodyRun = func(name string, args ...string) ([]byte, error) {
 		call := filepath.Base(name) + " " + strings.Join(args, " ")
 		f.calls = append(f.calls, call)
@@ -54,6 +78,8 @@ func setupWaf(t *testing.T, f *wafFake) string {
 			return []byte(f.tOut), nil
 		case "systemctl is-active cfm-edge.service":
 			return []byte(f.active + "\n"), nil
+		case "systemctl show -p MainPID --value cfm-edge.service":
+			return []byte("4242\n"), nil
 		case "systemctl reload cfm-edge.service":
 			if !f.reloadOK {
 				return []byte("Job failed\n"), errors.New("exit status 1")
@@ -96,21 +122,17 @@ func TestWafOnWritesTestsReloads(t *testing.T) {
 	if !ok || got != wafDropInText() || !strings.Contains(got, "cfm_waf_rules "+wafRulesFile+";") {
 		t.Fatalf("drop-in = %q", got)
 	}
-	if strings.Join(f.calls, "|") != "systemctl is-active cfm-edge.service|cfm-edge -t|systemctl reload cfm-edge.service|systemctl is-active cfm-edge.service" {
+	want := "systemctl is-active cfm-edge.service|systemctl show -p MainPID --value cfm-edge.service|cfm-edge -t|systemctl reload cfm-edge.service|systemctl is-active cfm-edge.service|systemctl show -p MainPID --value cfm-edge.service"
+	if strings.Join(f.calls, "|") != want {
 		t.Errorf("calls %v", f.calls)
 	}
 	if !strings.Contains(out.String(), "Native WAF: on (") {
 		t.Errorf("out %q", out)
 	}
-	// on again: nothing to do
+	// on again: tested and reloaded again (a failed reload is retried)
 	f.calls = nil
-	if rc := runWaf([]string{"on"}, d); rc != 0 || !strings.Contains(out.String(), "already on") {
-		t.Errorf("second on: rc=%d out=%q", rc, out)
-	}
-	for _, c := range f.calls {
-		if c != "systemctl is-active cfm-edge.service" {
-			t.Errorf("second on ran %q", c)
-		}
+	if rc := runWaf([]string{"on"}, d); rc != 0 || strings.Join(f.calls, "|") != want {
+		t.Errorf("second on: rc=%d calls %v", rc, f.calls)
 	}
 }
 
@@ -122,6 +144,7 @@ func TestWafOnRefusals(t *testing.T) {
 	}{
 		{"no engine", wafFake{engine: false, active: "active"}, "no native WAF engine"},
 		{"not running", wafFake{engine: true, active: "inactive"}, "is not running"},
+		{"old master", wafFake{engine: true, masterOld: true, active: "active"}, "the running master (pid 4242) lacks cfm_waf_v1"},
 	}
 	for _, c := range cases {
 		f := c.f
@@ -203,7 +226,7 @@ func TestWafOff(t *testing.T) {
 	if _, ok := wafDrop(t); ok {
 		t.Error("the drop-in is still there")
 	}
-	if strings.Join(f.calls, "|") != "systemctl is-active cfm-edge.service|cfm-edge -t|systemctl reload cfm-edge.service|systemctl is-active cfm-edge.service" {
+	if strings.Join(f.calls, "|") != "systemctl is-active cfm-edge.service|systemctl show -p MainPID --value cfm-edge.service|cfm-edge -t|systemctl reload cfm-edge.service|systemctl is-active cfm-edge.service|systemctl show -p MainPID --value cfm-edge.service" {
 		t.Errorf("calls %v", f.calls)
 	}
 	// off works without the engine too (the way out of a downgrade)

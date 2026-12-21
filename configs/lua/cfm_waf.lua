@@ -957,6 +957,12 @@ end
 -- this worker's own set loaded (cfm_waf_loaded_v1 with the line's set=), and
 -- never on a challenge-resumed POST: ngx.req.set_body_data put that body back
 -- past nginx's body filter, so the line describes nothing.
+--
+-- Shadow is measured, not only its disagreements: every comparison counts
+-- (agree / differ, and each reason the engine could not answer), and each
+-- worker writes one [cfm_waf] kind=waf_parity_summary line per rule per
+-- PARITY_WINDOW seconds in which it compared or skipped anything. Zero
+-- disagreement lines with zero `compared` is no evidence (NATIVE-WAF.md).
 
 local native = { tried = false, loaded = nil }
 
@@ -976,21 +982,21 @@ local function native_ffi()
 end
 
 -- The line parsed: { set = "…", hits = { [id] = { tag =, t =, past = } } }, or
--- nil, why. Exposed for the tests (_M.native_parse).
+-- nil, why. Strict: a token after `done=1` that is not a hit of the module's
+-- grammar makes the whole line "malformed" (a newer format this reader does
+-- not know is not reported, never a miss). Exposed for the tests.
 local function native_parse(line)
   if type(line) ~= "string" or line == "" then return nil, "no_line" end
-  local set = line:match("^v=1 set=(%x%x%x%x%x%x%x%x%x%x%x%x) done=1")
+  local set, rest = line:match("^v=1 set=(%x%x%x%x%x%x%x%x%x%x%x%x) done=1(.*)$")
   if not set then return nil, "not_done" end
   local hits = {}
-  for tok in line:gmatch("%S+") do
-    local id, tag, rest = tok:match("^(%d+):([%u%d_]+);(.*)$")
-    if id then
-      local h = { tag = tag, t = rest:match("^t=([%w_]+)"), past = rest:find(";past=1", 1, true) ~= nil }
-      local n = tonumber(id)
-      -- one hit per rule id: a repeat is not this module's line
-      if hits[n] then return nil, "repeat" end
-      hits[n] = h
-    end
+  for tok in rest:gmatch("%S+") do
+    local id, tag, t, kv = tok:match("^(%d+):([%u%d_]+);t=([%l_]+);(.*)$")
+    if not id or not kv:match("o=%d+;past=[01]$") then return nil, "malformed" end
+    local n = tonumber(id)
+    -- one hit per rule id: a repeat is not this module's line
+    if hits[n] then return nil, "malformed" end
+    hits[n] = { tag = tag, t = t, past = kv:sub(-1) == "1" }
   end
   return { set = set, hits = hits }
 end
@@ -1015,40 +1021,84 @@ local function native_verdict(id, line, loaded)
 end
 _M.native_verdict = native_verdict
 
+-- For a log line: client bytes (host, uri) escaped as \xNN outside printable
+-- ASCII, the backslash included, so no line can be forged or split.
+local function native_clean(v, max)
+  v = tostring(v or "-")
+  if #v > max then v = v:sub(1, max) end
+  return (v:gsub("[%z\1-\32\92\127-\255]", function(c) return string.format("\\x%02X", c:byte()) end))
+end
+
 -- kind=waf_parity: one line per disagreement in shadow, at most PARITY_MAX a
 -- minute per worker (a flood of one mismatch must not flood the log).
 local PARITY_MAX = 30
+local PARITY_WINDOW = 300
 local parity = { minute = -1, n = 0 }
 local function native_parity(id, lua_tag, native_tag, host, uri)
   local m = math.floor((ngx and ngx.now and ngx.now() or 0) / 60)
   if m ~= parity.minute then parity.minute, parity.n = m, 0 end
   parity.n = parity.n + 1
   if parity.n > PARITY_MAX then return end
-  local function clean(v, max)
-    v = tostring(v or "-")
-    if #v > max then v = v:sub(1, max) end
-    return (v:gsub("[%z\1-\32\127]", function(c) return string.format("\\x%02X", c:byte()) end))
-  end
   if ngx and ngx.log then
-    ngx.log(ngx.WARN, "[cfm_waf] kind=waf_parity rule=", id, " lua=", clean(lua_tag, 80),
-      " native=", clean(native_tag, 80), " host=", clean(host, 128), " uri=", clean(uri, 256))
+    local rid = ngx.var and ngx.var.request_id
+    ngx.log(ngx.WARN, "[cfm_waf] kind=waf_parity rule=", id, " lua=", native_clean(lua_tag, 80),
+      " native=", native_clean(native_tag, 80), " host=", native_clean(host, 128),
+      " uri=", native_clean(uri, 256), " request_id=", native_clean(rid, 64))
   end
 end
 
--- The rule's tag as the source switch says: `lua_tag` is the Lua twin's
--- answer (nil = no hit), `to_tag` turns the engine's tag into the same shape.
--- Returns the tag that decides.
-local function native_decide(id, lua_tag, to_tag, host, uri)
+-- Per worker, per rule: what shadow compared in the current window.
+local summary = { window = -1, by_id = {} }
+local SUMMARY_KEYS = { "compared", "agree", "differ", "no_line", "not_done", "not_loaded",
+                       "no_ffi", "resumed", "malformed" }
+local function native_flush(w)
+  for id, c in pairs(summary.by_id) do
+    local parts = {}
+    for _, k in ipairs(SUMMARY_KEYS) do parts[#parts + 1] = k .. "=" .. (c[k] or 0) end
+    if ngx and ngx.log then
+      ngx.log(ngx.WARN, "[cfm_waf] kind=waf_parity_summary v=1 rule=", id, " window=", PARITY_WINDOW,
+        " start=", summary.window * PARITY_WINDOW, " ", table.concat(parts, " "))
+    end
+  end
+  summary.window, summary.by_id = w, {}
+end
+local function native_count(id, key)
+  local w = math.floor((ngx and ngx.now and ngx.now() or 0) / PARITY_WINDOW)
+  if w ~= summary.window then native_flush(w) end
+  local c = summary.by_id[id]
+  if not c then c = {}; summary.by_id[id] = c end
+  c[key] = (c[key] or 0) + 1
+end
+_M._native_summary = summary
+
+-- The rule's tag as the source switch says. `lua_tag` is the Lua twin's
+-- answer (nil = no hit); `to_tag(kind, arg)` turns the engine's tag into the
+-- same shape (a module-level function: no closure per request). `skipped`:
+-- the vhost excludes this rule or runs critical_only, so its answer is not
+-- used and nothing is compared. Returns the tag that decides.
+local function native_decide(id, lua_tag, to_tag, arg, host, uri, skipped)
   local src = type(CFG.native_source) == "table" and CFG.native_source[id] or "lua"
   if src ~= "shadow" and src ~= "native" then return lua_tag end
+  if skipped then return lua_tag end
   local v, tag = native_verdict(id)
-  if v == nil then return lua_tag end
-  local ntag = (v == "hit") and to_tag(tag) or nil
+  if v == nil then
+    native_count(id, tag)
+    return lua_tag
+  end
+  local ntag = (v == "hit") and to_tag(tag, arg) or nil
+  native_count(id, "compared")
+  native_count(id, ntag == lua_tag and "agree" or "differ")
   if src == "native" then return ntag end
   if ntag ~= lua_tag then native_parity(id, lua_tag, ntag, host, uri) end
   return lua_tag
 end
 _M.native_decide = native_decide
+
+-- Rule 416's engine tag (the kind) plus the Lua's Content-Type class.
+local function native_tag_416(kind, headers)
+  return kind .. "_" .. det.php_file_body_class(headers)
+end
+
 -- tests only: stand in for the FFI (`fn(set, len, id)` -> 1 / 0, or nil)
 function _M._native_set_loaded(fn)
   native.tried, native.loaded = true, fn
@@ -3078,9 +3128,9 @@ local function check_impl(ctx, st)
       -- NATIVE: stage 1 (shadow, CFG.native_source[416]): cfm-edge's
       -- engine answers the same question (its php_file_start check, the kind
       -- only); the class is this file's. The Lua decides (NATIVE-WAF.md).
-      tag = native_decide(RULE_IDS.rule_php_file_body, tag, function(kind)
-        return kind .. "_" .. det.php_file_body_class(headers)
-      end, ctx.host, uri)
+      local rid416 = RULE_IDS.rule_php_file_body
+      tag = native_decide(rid416, tag, native_tag_416, headers, ctx.host, uri,
+        critical_only or (skip_rule_ids and skip_rule_ids[rid416]) or false)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_PHP_WEBSHELL_BODY:BODY_IS_" .. tag, ttl, mode, RULE_IDS.rule_php_file_body) then goto done end

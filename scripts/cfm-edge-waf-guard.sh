@@ -79,6 +79,8 @@ case $rc in
 esac
 
 aside="$DROPIN.disabled"
+# never over an earlier one (a second downgrade keeps both)
+[ -e "$aside" ] && aside="$DROPIN.disabled.$(date +%Y%m%d%H%M%S)"
 if [ "$mode" = status ]; then
     say "$EDGE_BIN lacks $SYMBOL: prestart/deploy would move $DROPIN to $aside"
     exit 0

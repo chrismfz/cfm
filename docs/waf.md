@@ -1542,7 +1542,12 @@ matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 (its `php_file_start` check, the KIND only; the CT class stays the Lua's),
 and `cfm_waf.lua` compares: a disagreement is one `[cfm_waf]
 kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
-error log (at most 30 a minute per worker). `CFG.native_source[416]` is the
+error log (at most 30 a minute per worker, with its `request_id`), and every
+comparison is counted: one `[cfm_waf] kind=waf_parity_summary v=1 rule=416
+window=300 … compared= agree= differ= no_line= not_done= not_loaded= no_ffi=
+resumed= malformed=` line per worker per 5 minutes it saw any (zero
+disagreements with zero `compared` is no evidence). A vhost that excludes 416
+or runs `critical_only` compares nothing. `CFG.native_source[416]` is the
 switch (`lua` / `shadow` / `native`); a hit counts only for a rule the
 worker's own set loaded (`cfm_waf_loaded_v1`), never on a challenge-resumed
 POST, and no line means the Lua's answer alone.

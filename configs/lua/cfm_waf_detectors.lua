@@ -10754,7 +10754,7 @@ end
 
 -- Rule 416's Content-Type class (the tag's suffix): what the body claimed to
 -- be. Shared with the native engine's hit, which carries only the kind
--- (cfm_waf.lua native_416; cfm-edge's php_file_start check).
+-- (cfm_waf.lua native_tag_416; cfm-edge's php_file_start check).
 function _M.php_file_body_class(headers)
   headers = headers or {}
   local ct = lower(header_string(headers["content-type"] or headers["Content-Type"]))

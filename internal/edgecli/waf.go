@@ -1,8 +1,8 @@
 package edgecli
 
 import (
-	"bytes"
 	"cfm/internal/clihelp"
+	"cfm/internal/edgecerts"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -72,9 +72,16 @@ const (
 type wafState struct {
 	file    wafFile
 	fileErr error
-	engine  wafEngine
+	engine  wafEngine // the installed binary
 	engErr  error
 	active  bool
+
+	// the running master (when active): an upgrade the edge was not
+	// restarted into leaves the old binary running, which refuses the
+	// directive at the reload `on` would send it
+	masterPID    int
+	masterErr    error
+	masterEngine wafEngine
 }
 
 func readWafState() wafState {
@@ -92,23 +99,35 @@ func readWafState() wafState {
 	default:
 		s.file = wafFileOther
 	}
-	s.engine, s.engErr = edgeWafEngine()
+	s.engine, s.engErr = wafEngineOf(bodyEdgeBin)
 	s.active = edgeActive()
+	if s.active {
+		s.masterPID, s.masterErr = certsMainPID()
+		if s.masterErr == nil && s.masterPID > 0 {
+			s.masterEngine, s.masterErr = wafEngineOf(fmt.Sprintf("%s/%d/exe", wafProcRoot, s.masterPID))
+		}
+	}
 	return s
 }
 
-// edgeWafEngine: the symbol's name is in the binary's dynamic string table
-// (exported with -Wl,-E); no cfm-edge without the engine carries the string.
-// The guard script reads the binary the same way (grep -aF).
-func edgeWafEngine() (wafEngine, error) {
-	b, err := os.ReadFile(bodyEdgeBin)
-	if errors.Is(err, fs.ErrNotExist) {
-		return wafEngineUnknown, fmt.Errorf("no %s", bodyEdgeBin)
+// wafProcRoot is /proc (a seam for tests).
+var wafProcRoot = "/proc"
+
+// wafHasSymbol: the ELF's dynamic symbols (a seam for tests). A path under
+// /proc/<pid>/exe reads the running binary, even one replaced on disk.
+var wafHasSymbol = edgecerts.HasSymbol
+
+// wafEngineOf: whether the ELF at path exports cfm_waf_v1 (exported with
+// -Wl,-E). The guard script, which has no ELF reader, greps for the name.
+func wafEngineOf(path string) (wafEngine, error) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return wafEngineUnknown, fmt.Errorf("no %s", path)
 	}
-	if err != nil {
+	ok, err := wafHasSymbol(path, wafSymbol)
+	switch {
+	case err != nil:
 		return wafEngineUnknown, err
-	}
-	if bytes.Contains(b, []byte(wafSymbol)) {
+	case ok:
 		return wafEngineYes, nil
 	}
 	return wafEngineNo, nil
@@ -226,14 +245,23 @@ func setWaf(d deps, on bool) int {
 			fmt.Fprintf(d.errOut, "edge waf: %s is not running\n", bodyUnit)
 			return 1
 		}
+		switch {
+		case s.masterErr != nil:
+			fmt.Fprintf(d.errOut, "edge waf: cannot tell whether the running master has the engine: %v\n", s.masterErr)
+			return 1
+		case s.masterPID <= 0:
+			fmt.Fprintf(d.errOut, "edge waf: %s has no main process\n", bodyUnit)
+			return 1
+		case s.masterEngine != wafEngineYes:
+			fmt.Fprintf(d.errOut, "edge waf: the running master (pid %d) lacks %s: it runs an older cfm-edge than the installed one; restart the edge into the new binary first (out of the path: cfm edge off, restart, cfm edge on)\n", s.masterPID, wafSymbol)
+			return 1
+		}
 		if _, err := os.Stat(wafRulesFile); err != nil {
 			fmt.Fprintf(d.errOut, "edge waf: no rules file: %v\n", err)
 			return 1
 		}
-		if s.file == wafFileCFM {
-			fmt.Fprintf(d.out, "Native WAF: already on (%s)\n", wafDropIn)
-			return 0
-		}
+		// already CFM's text: tested and reloaded again all the same, so a
+		// reload that failed before is retried
 	} else if s.file == wafFileNone {
 		fmt.Fprintln(d.out, "Native WAF: already off")
 		return 0
