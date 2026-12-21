@@ -189,6 +189,11 @@ _Nothing yet._
   own file or an OFF marker.
 
 ### Changed
+- **`seg=` is now also written on the `v2_confirm` (ask) challenge line**
+  under an automatic vhost arm, as on the solved and reject lines. The
+  12-21 read could measure only 13 % of the farm clients, because a client
+  that was only asked, and never clicked, carried no reading. A shadow
+  reading only: nothing acts on it.
 - **The header-order reading now comes from cfm-edge's `$cfm_hdr_names`
   (stage 3).** On a cfm-edge with patch 0007, `ho` / `hn` are hashed from
   the variable; lua-nginx-module's internal FFI reads them only on an edge
