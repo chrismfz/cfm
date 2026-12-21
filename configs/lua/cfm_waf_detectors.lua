@@ -2366,6 +2366,56 @@ function _M.detect_scanner_ua(headers)
 end
 end
 
+-- detect_cf_noclient (rule 337, logonly): a request from Cloudflare that
+-- names no real client. A site proxied by Cloudflare sends CF-Connecting-IP
+-- with the visitor's address; a Cloudflare Worker's own subrequest (anyone's
+-- Worker, fetching any host) sends none, or the Workers placeholder
+-- 2a06:98c0:3600::103. Fleet read 2026-12-15..21 (8 nodes): ~94k such
+-- requests with no header and ~14.6k with the placeholder, from up to ~6.3k
+-- Cloudflare addresses per node, ~65% `/.git/HEAD` / `/.git/config`, ~4.2k
+-- `/wp-admin/install.php?step=1`; mixed with real services hosted on
+-- Workers (feed readers, monitors, mail image proxies). Nothing can ban the
+-- source (a Cloudflare address), hence measured first.
+--   ip, peer, cf_ip   the client (after realip), the TCP peer, the raw
+--                     CF-Connecting-IP header;
+--   is_trusted        cfm_selfip.is_trusted_proxy (injected for tests):
+--                     true / false / nil (unknown: no hit).
+-- Tags: NOCLIENT (Cloudflare peer, no header), WORKER (the placeholder),
+-- CF_CLIENT (the header names another Cloudflare address); ":CFW" appended
+-- when the request carries a CF-Worker header (its value is never in the
+-- tag).
+do
+  local CF_WORKER_PLACEHOLDER = "2a06:98c0:3600::103"
+  function _M.detect_cf_noclient(ip, peer, cf_ip, headers, is_trusted)
+    if type(is_trusted) ~= "function" then return nil end
+    ip, peer, cf_ip = ip or "", peer or "", cf_ip or ""
+    if peer == "" or ip == "" then return nil end
+    local tag
+    if ip == peer then
+      -- realip named no client: no header, or one it would not take. A
+      -- Cloudflare peer is then a request nobody is behind; anything else is
+      -- a direct client (its own CF-* headers are ignored).
+      if is_trusted(peer) ~= true then return nil end
+      tag = "NOCLIENT"
+    else
+      -- realip took the client from the header, so the peer is trusted.
+      local lip = lower(ip)
+      if lip == CF_WORKER_PLACEHOLDER then
+        tag = "WORKER"
+      elseif is_trusted(lip) == true then
+        tag = "CF_CLIENT"
+      else
+        return nil
+      end
+    end
+    headers = headers or {}
+    if header_string(headers["cf-worker"] or headers["CF-Worker"]) ~= "" then
+      tag = tag .. ":CFW"
+    end
+    return tag
+  end
+end
+
 -- Superglobal / variable-override probe. A request parameter whose KEY is a
 -- PHP superglobal / reserved name (e.g. `?_SERVER[x]=`, `&GLOBALS[x]=`, or
 -- `_GET[x]=` in the body) is a PHP variable-poisoning attempt against code

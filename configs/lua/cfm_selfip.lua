@@ -241,10 +241,111 @@ local function count_key(ip)
   return k
 end
 
+-- ── Trusted proxies (Cloudflare) ─────────────────────────────────────────
+-- is_trusted_proxy(ip): is ip inside a range of the edge's own trusted-proxy
+-- list, /etc/cfm-edge/trusted_proxies.conf (the `set_real_ip_from` lines the
+-- realip module reads: Cloudflare's published ranges, written by `make
+-- release`)? Read from that file, never a second list. true / false, or nil
+-- when the file cannot be read or holds no range (unknown: a caller must not
+-- read it as "not a proxy" for a decision; WAF rule 337 just stays silent).
+-- The realip module tells only half of it: it rewrites the client only when
+-- the peer sent CF-Connecting-IP, so a Cloudflare peer with no such header
+-- (a Worker's subrequest) looks like a direct client; this answers the rest.
+local _TRUSTED_PROXIES_FILE = "/etc/cfm-edge/trusted_proxies.conf"
+local _TRUSTED_TTL_SEC = 60
+local _TRUSTED_MISSING_TTL_SEC = 10
+local _TRUSTED_MAX_LINES = 4096
+local _trusted = { expires_at = 0, v4 = nil, v6 = nil }
+
+local function now_sec()
+  if ngx and ngx.now then return ngx.now() end
+  return os.time()
+end
+
+-- parse_trusted_proxies: the `set_real_ip_from <cidr>;` lines of the conf
+-- text as { v4 = { {lo, hi}, … }, v6 = { {hex32, bits}, … } }. A line that is
+-- not exactly that shape (a hostname, `unix:`, a bad prefix) is skipped,
+-- never widened.
+local function parse_trusted_proxies(text)
+  local v4, v6 = {}, {}
+  local n = 0
+  for line in tostring(text or ""):gmatch("[^\n]+") do
+    n = n + 1
+    if n > _TRUSTED_MAX_LINES then break end
+    local cidr = line:match("^%s*set_real_ip_from%s+([%x%.:/]+)%s*;")
+    if cidr then
+      local addr, bits = cidr:match("^([^/]+)/(%d+)$")
+      if not addr then addr = cidr end
+      bits = tonumber(bits)
+      local a4 = ipv4_to_uint32(addr)
+      if a4 then
+        bits = bits or 32
+        if bits >= 0 and bits <= 32 then
+          local size = 2 ^ (32 - bits)
+          local lo = a4 - (a4 % size)
+          v4[#v4 + 1] = { lo, lo + size - 1 }
+        end
+      else
+        local h = ipv6_to_hex32(lower(addr))
+        bits = bits or 128
+        if h and bits >= 0 and bits <= 128 then v6[#v6 + 1] = { h, bits } end
+      end
+    end
+  end
+  return v4, v6
+end
+
+local function load_trusted_proxies()
+  local now = now_sec()
+  if now < _trusted.expires_at then return _trusted.v4, _trusted.v6 end
+  local v4, v6
+  local f = io.open(_TRUSTED_PROXIES_FILE, "r")
+  if f then
+    local text = f:read(256 * 1024)
+    f:close()
+    v4, v6 = parse_trusted_proxies(text)
+    if #v4 == 0 and #v6 == 0 then v4, v6 = nil, nil end
+  end
+  _trusted.v4, _trusted.v6 = v4, v6
+  _trusted.expires_at = now + (v4 and _TRUSTED_TTL_SEC or _TRUSTED_MISSING_TTL_SEC)
+  return v4, v6
+end
+
+local function is_trusted_proxy(ip)
+  local nip = normalize_ip(ip)
+  if nip == "" then return false end
+  local v4, v6 = load_trusted_proxies()
+  if not v4 then return nil end
+  local n = ipv4_to_uint32(nip)
+  if n then
+    for i = 1, #v4 do
+      if n >= v4[i][1] and n <= v4[i][2] then return true end
+    end
+    return false
+  end
+  local h = ipv6_to_hex32(nip)
+  if not h then return false end
+  -- A v4-mapped address is an IPv4 client (as is_in_ignore_nets).
+  if h:sub(1, 24) == "00000000000000000000ffff" then return false end
+  for i = 1, #v6 do
+    if hex32_in_prefix(h, v6[i][1], v6[i][2]) then return true end
+  end
+  return false
+end
+
+-- For tests: point the trusted-proxy reader at another file and drop its cache.
+local function set_trusted_proxies_file_for_test(path)
+  _TRUSTED_PROXIES_FILE = path
+  _trusted.expires_at = 0
+end
+
 return {
   count_key              = count_key,
   normalize_ip           = normalize_ip,
   is_loopback_or_linklocal = is_loopback_or_linklocal,
   is_self_origin         = is_self_origin,
   ipv6_to_hex32          = ipv6_to_hex32,
+  is_trusted_proxy       = is_trusted_proxy,
+  parse_trusted_proxies  = parse_trusted_proxies,
+  set_trusted_proxies_file_for_test = set_trusted_proxies_file_for_test,
 }
