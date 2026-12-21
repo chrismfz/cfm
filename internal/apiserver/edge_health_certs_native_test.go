@@ -1,0 +1,159 @@
+package apiserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"cfm/internal/sslcollector"
+)
+
+// nativeWorld stubs Check L's inputs: the index (v1, changed an hour ago),
+// the snapshot and the native store, all healthy unless a case changes one.
+func nativeWorld(t *testing.T, now time.Time) (nat *edgeNativeCertState, snap *[3]any, drop *bool) {
+	t.Helper()
+	restore := stubServedCertHealthy(t)
+	t.Cleanup(restore)
+	w := healthyCertWorld(t, now)
+	edgeHealthCertIndex = func() (sslcollector.IndexView, bool) { return w.view, true }
+	nat = &edgeNativeCertState{state: "ok", version: "v1", generation: 7}
+	snap = &[3]any{"v1", true, true}
+	drop = new(bool)
+	*drop = true
+	edgeHealthEdgeNativeCert = func(context.Context, int) (edgeNativeCertState, error) { return *nat, nil }
+	edgeHealthSnapshotVersion = func() (string, bool, bool) {
+		return snap[0].(string), snap[1].(bool), snap[2].(bool)
+	}
+	edgeHealthCertsDropIn = func() bool { return *drop }
+	return nat, snap, drop
+}
+
+func runL(now time.Time) map[string]any {
+	sev := severityTracker{}
+	return nativeCertFreshFinding(context.Background(), "cfm-edge", now, &sev)
+}
+
+func TestNativeFresh_SameVersionIsOK(t *testing.T) {
+	now := time.Now()
+	nativeWorld(t, now)
+	f := runL(now)
+	if f["severity"] != "ok" || f["check"] != "certs-native-fresh" {
+		t.Fatalf("got %v", f)
+	}
+	if f["evidence"].(map[string]any)["native_generation"] != uint64(7) {
+		t.Fatalf("evidence: %v", f["evidence"])
+	}
+}
+
+func TestNativeFresh_BehindAWrittenVersionWarnsAfterTheThreshold(t *testing.T) {
+	now := time.Now()
+	nat, _, _ := nativeWorld(t, now)
+	nat.version = "v0"
+	// the index changed an hour ago (healthyCertWorld): past the threshold
+	f := runL(now)
+	if f["severity"] != "warn" || f["evidence"].(map[string]any)["native_behind"] != true {
+		t.Fatalf("got %v", f)
+	}
+	if !strings.Contains(f["summary"].(string), "v0") {
+		t.Fatalf("summary: %v", f["summary"])
+	}
+	// within the threshold: not compared yet
+	f = runL(now.Add(-time.Hour + edgeHealthCertBehind/2))
+	if f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
+		t.Fatalf("within the threshold: %v", f)
+	}
+}
+
+func TestNativeFresh_AnUnwrittenVersionIsNotTheStores(t *testing.T) {
+	now := time.Now()
+	nat, snap, _ := nativeWorld(t, now)
+	nat.version = "v0"
+	snap[0] = "v0"
+	f := runL(now)
+	if f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
+		t.Fatalf("got %v", f)
+	}
+	if !strings.Contains(f["summary"].(string), "has not written") {
+		t.Fatalf("summary: %v", f["summary"])
+	}
+	// an unreadable snapshot is unknown, never ok
+	snap[2] = false
+	if f := runL(now); f["severity"] != "unknown" {
+		t.Fatalf("unreadable snapshot: %v", f)
+	}
+}
+
+func TestNativeFresh_StatesThatCompareNothing(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct{ state, sev string }{
+		{"", "unknown"}, {"none", "unknown"}, {"notconf", "warn"}, {"empty", "unknown"},
+		{"bad", "warn"}, {"busy", "unknown"}, {"error", "unknown"},
+	} {
+		nat, _, _ := nativeWorld(t, now)
+		nat.state = c.state
+		if f := runL(now); f["severity"] != c.sev {
+			t.Errorf("native=%q: got %v, want %s", c.state, f["severity"], c.sev)
+		}
+	}
+}
+
+func TestNativeFresh_OffOrNoEdge(t *testing.T) {
+	now := time.Now()
+	_, _, drop := nativeWorld(t, now)
+	*drop = false
+	if f := runL(now); f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
+		t.Fatalf("no drop-in: %v", f)
+	}
+	sev := severityTracker{}
+	if f := nativeCertFreshFinding(context.Background(), "", now, &sev); f["severity"] != "ok" {
+		t.Fatalf("no edge: %v", f)
+	}
+	*drop = true
+	edgeHealthEdgeNativeCert = func(context.Context, int) (edgeNativeCertState, error) {
+		return edgeNativeCertState{}, errors.New("refused")
+	}
+	if f := runL(now); f["severity"] != "unknown" {
+		t.Fatalf("unreachable: %v", f)
+	}
+}
+
+func TestReadEdgeNativeCertState_ParsesTheEndpoint(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/__ssl_debug" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, "ready=1\nversion=abc\nnative=ok\nnative_version=abc\nnative_gen=42\n")
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	st, err := readEdgeNativeCertState(context.Background(), port)
+	if err != nil || st.state != "ok" || st.version != "abc" || st.generation != 42 {
+		t.Fatalf("got %+v %v", st, err)
+	}
+	// an older config: no native lines at all
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ready=1\nversion=abc\n")
+	}))
+	defer srv2.Close()
+	port2, _ := strconv.Atoi(srv2.URL[strings.LastIndex(srv2.URL, ":")+1:])
+	st, err = readEdgeNativeCertState(context.Background(), port2)
+	if err != nil || st.state != "" {
+		t.Fatalf("older config: %+v %v", st, err)
+	}
+	// a hostile value is cut to "-"
+	srv3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "native=ok\nnative_version=\x1b[31mred\n")
+	}))
+	defer srv3.Close()
+	port3, _ := strconv.Atoi(srv3.URL[strings.LastIndex(srv3.URL, ":")+1:])
+	if st, _ := readEdgeNativeCertState(context.Background(), port3); st.version != "-" {
+		t.Fatalf("hostile version kept: %q", st.version)
+	}
+}

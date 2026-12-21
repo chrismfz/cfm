@@ -617,6 +617,14 @@ none is refused (a warn line, `entries refused`) and keeps its current pair
 name (unclean), so 3a and 3b go on for every other name. The `loaded` line
 counts a refused entry in `fail=` as the Lua's ingest line does, and says
 `kept=` and `parse_ms=`. Without it the store checks a PEM's shape only.
+`parse_ms=` measures the parse check, through the cache of pairs already
+parsed (a pair unchanged since the last two loads is not parsed again), but
+not the same thing on each path: on the JSON path (`blob=` off or not used)
+it is the build plus the check, on the blob path (`blob=used`) the check of
+the blob's pairs alone (cfm-edge 20261221.150846 and later; earlier ones
+said `-` there). For a canary measurement, read the `loaded` line of the
+reload that turned it on (a cold cache) and of the next new version (a warm
+one).
 
 - **Turning it on and off:** `cfm edge certs parse on` / `off`; `cfm edge
   certs` shows `parse=on`. Refused on the same terms as `blob on`, the

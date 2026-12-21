@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`edge_health` check L, `certs-native-fresh`: does cfm-edge's native
+  certificate store hold the version the daemon wrote?** The edge's
+  `/__ssl_debug` now also reports the native store (`native=`,
+  `native_version=`, `native_gen=`, one lookup with no PEM), and the check
+  warns when the store lags a `dump.json` the daemon wrote for 10 minutes
+  after the index changed (its loads fail or are refused). A version the
+  daemon has not written yet (the snapshot's shrink guard) is reported, not
+  judged. Today the Lua serves such handshakes (3b needs the same version);
+  in phase 4 (cfm-edge ROADMAP §4) there is no Lua store behind the native
+  one, so this is 3b's freshness gate kept as an alert.
 
 ## 2026.12.21
 

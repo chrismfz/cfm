@@ -895,6 +895,39 @@ if keep_us then
   check(t.n == 300, "keep_us(nil) changes nothing")
 end
 
+-- ── native_state: the native store's line for /__ssl_debug ──────────────────
+do
+  local saved_fn = nat.fn
+  nat.fn = nil
+  check(M.native_state() == "native=none", "no symbol: native=none, got " .. tostring(M.native_state()))
+  enable()
+  no_pem_supported, rc_override, short_always, moved_on_fill = true, nil, nil, nil
+  nat_ver, nat_gen = "abc123", 12
+  local before = #asked
+  local s = M.native_state()
+  check(s == "native=ok\nnative_version=abc123\nnative_gen=12", "a loaded store: " .. tostring(s))
+  local q = asked[before + 1]
+  check(q and q.sni == "" and q.opts == 2, "asked with an empty SNI and no PEM")
+  check(q and q.cap == 512, "in a buffer of its own (512), not the handshakes'")
+  rc_override = -3
+  check(M.native_state() == "native=empty", "empty")
+  rc_override = -1
+  check(M.native_state() == "native=notconf", "not configured")
+  rc_override = -2
+  check(M.native_state() == "native=busy", "busy")
+  rc_override = nil
+  nat_ver = "v1 bad\nline"
+  check(M.native_state() == "native=ok\nnative_version=-\nnative_gen=12", "a version that is not a token is '-'")
+  nat.fn = function() error("boom") end
+  check(M.native_state() == "native=error", "a throwing lookup is native=error, never an error")
+  -- a worker that stopped comparing (fn cleared) still reports the store
+  nat.fn, nat.lookup = nil, stand_in
+  check(M.native_state() == "native=ok\nnative_version=-\nnative_gen=12", "fn cleared, lookup kept: still asked")
+  nat.lookup = nil
+  nat.fn = saved_fn
+  nat_ver = "v1"
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)

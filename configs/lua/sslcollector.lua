@@ -346,6 +346,10 @@ do
     local ok_out, out = pcall(ffi.new, "cfm_certs_answer_v1_t")
     if ok_sym and fn and ok_out and ffi.sizeof(out) == 32 then
       _native.fn = fn
+      -- the symbol itself, never cleared: fn above is cleared when this
+      -- worker stops comparing (-1, an error), and /__ssl_debug still asks
+      -- the store (native_state)
+      _native.lookup = fn
       _native.out = out
       _native.ffi = ffi
       _native.cap = NATIVE_BUF_START
@@ -1769,6 +1773,43 @@ function M.cert_counts()
     end
   end
   return exact, wild
+end
+
+-- The native store's state for /__ssl_debug (edge_health's
+-- certs-native-fresh, docs/edge-health.md): "native=<word>" and, when it
+-- holds a version, "native_version=<v>" and "native_gen=<n>". One lookup
+-- with no PEM and an empty SNI (a miss that still copies the version),
+-- into a buffer of its own: the handshakes' buffer may hold a key. Never
+-- throws: the endpoint is also the DNAT health probe.
+local _dbg = { buf = nil, out = nil }
+function M.native_state()
+  local nat = _native
+  local fn = nat.lookup or nat.fn
+  if not fn then
+    return "native=none"
+  end
+  local ok, line = pcall(function()
+    local ffi = nat.ffi
+    if not _dbg.buf then
+      _dbg.buf = ffi.new("unsigned char[?]", 512)
+      _dbg.out = ffi.new("cfm_certs_answer_v1_t")
+    end
+    local rc = fn("", 0, _dbg.buf, 512, NATIVE_OPT_NO_PEM, _dbg.out)
+    if rc ~= LOOKUP_HIT and rc ~= LOOKUP_MISS then
+      return "native=" .. (RC_WHY[rc] or tostring(rc))
+    end
+    local v = tonumber(_dbg.out.version_len)
+    local ver = ffi.string(_dbg.buf, v)
+    if not ver:match("^[%w%.:_%-]+$") then
+      ver = "-"
+    end
+    return "native=ok\nnative_version=" .. ver ..
+           "\nnative_gen=" .. tostring(tonumber(_dbg.out.generation))
+  end)
+  if not ok then
+    return "native=error"
+  end
+  return line
 end
 
 return M

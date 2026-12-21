@@ -205,6 +205,14 @@ func readSnapshotHeader(path string, needCounts bool) (snapshotHeader, bool) {
 	return readSnapshotHeaderFrom(f, needCounts)
 }
 
+// SnapshotVersion is the version and completeness the on-disk snapshot
+// (dump.json, what cfm-edge's native store loads) says, from its header
+// only. ok=false for a missing, unreadable or malformed file.
+func SnapshotVersion() (version string, complete bool, ok bool) {
+	h, ok := readSnapshotHeader(snapshotPath(), false)
+	return h.Version, h.Complete, ok
+}
+
 func readSnapshotHeaderFrom(r io.Reader, needCounts bool) (snapshotHeader, bool) {
 	var h snapshotHeader
 	dec := json.NewDecoder(bufio.NewReaderSize(r, 4096))
