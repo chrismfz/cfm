@@ -2105,6 +2105,267 @@ function _M.detect_sqli_union_variant(sc, scw)
   return false
 end
 
+do -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- detect_sqli_shape (rule 334, logonly): sqlmap / scanner shapes that reached
+-- the origin past 301 / 309 / 319, measured on the fleet's access logs
+-- (2026-12-21, 8 nodes, every kept rotation, path + query): 9 597 matches,
+-- 231 of them passed to the origin, and every one was an attack (sqlmap from
+-- the Greek residential-proxy pool, PhpRegexScanner/1.0); no legitimate
+-- request matched. docs/waf.md "SQLi shapes past the value-break guard".
+-- Path + query only (the body carries SQL consoles and code snippets).
+--   UNION_OPERAND   `<value> union [all|distinct] select <operand>` where the
+--                   select list opens with a SQL operand (null, a quoted
+--                   string, a number, 0x…, @@var or a call) closed by `,`,
+--                   `)`, `&`, `#`, `--` or the end. 301 / 319 need a digit,
+--                   quote or paren right before `union`, so sqlmap's
+--                   `viewCat UNION ALL SELECT NULL,'x'-- ` (a value ending
+--                   in a letter) and `xxl+union+all+select+exp(1),…` passed.
+--                   The operand is what keeps prose out: "credit union all
+--                   selected", "union select board" open no SQL operand.
+--   CHR_CONCAT      `chr(113)||chr(106)` / `char(113)+char(118)`: sqlmap's
+--                   PostgreSQL / Oracle / MSSQL marker concatenation.
+--   EXEC_COMMENT    a MySQL executable comment `/*!50000…` in the query
+--                   (`/*!50000extractvalue*/`): the query strip keeps its
+--                   content, but the `/**4**/` comments around it still hid
+--                   `extractvalue(` from 309.
+--   NUM_TAUTOLOGY   `and (261465987=261465987` / `or 6520=6520`: the same
+--                   number of 3+ digits on both sides.
+--   ORDER_BY_DASH   `order by 1-- -`: sqlmap's column count with its `-- -`
+--                   comment, after any value (301's probe needs a value break).
+-- raw = the path + query scan string (decoded, lowercased, '+' kept);
+-- scw = its comment-stripped, '+'/whitespace-collapsed SQLi copy.
+local function sql_operand_closes(s, q)
+  local e = s:match("^null()", q)
+         or s:match("^'[^'&]*'()", q)
+         or s:match('^"[^"&]*"()', q)
+         or s:match("^%-?%d+()", q)
+         or s:match("^0x%x+()", q)
+         or s:match("^@@[%a_]+()", q)
+         or s:match("^[%a_][%w_]* ?%([^()&]*%)()", q)
+  if not e then return false end
+  e = s:match("^ ?()", e)
+  local c = s:sub(e, e)
+  return c == "" or c == "," or c == ")" or c == "&" or c == "#"
+      or s:sub(e, e + 1) == "--"
+end
+
+-- At most UNION_SHAPE_MAX `union`s are read: each reads ahead to its `&`, so
+-- a query of thousands of `union select '` with no closing quote would
+-- otherwise cost (count x length). sqlmap sends one or two.
+local UNION_SHAPE_MAX = 16
+local function union_operand(scw)
+  local i, seen = 1, 0
+  while seen < UNION_SHAPE_MAX do
+    seen = seen + 1
+    local _, e = scw:find("union", i, true)
+    if not e then return false end
+    local p = e + 1
+    p = scw:match("^ ?all()", p) or scw:match("^ ?distinct()", p) or p
+    local q = scw:match("^ ?%(? ?select ?()", p)
+    if q and sql_operand_closes(scw, q) then return true end
+    i = e + 1
+  end
+  return false
+end
+
+-- `and|or (N=N` closed like SQL: by a quote, paren, `&`, `#`, `-`, the end,
+-- or a keyword glued on (`=908581170and extractvalue(`). A space and then a
+-- word is prose ("and 100=100 percent").
+local NUM_TAUT_KW = { "and", "or" }
+local function num_tautology(scw)
+  for _, kw in ipairs(NUM_TAUT_KW) do
+    local i = 1
+    while true do
+      local _, e = scw:find("%f[%w]" .. kw .. " ?%(? ?(%d%d%d+) ?= ?%1%f[%D]", i)
+      if not e then break end
+      local c = scw:sub(e + 1, e + 1)
+      if c == "" or c:match("^[%a%)'\"&#%-]$") then return true end
+      if c == " " then
+        local c2 = scw:sub(e + 2, e + 2)
+        if c2 == "" or c2:match("^[%)'\"&#%-]$") then return true end
+      end
+      i = e + 1
+    end
+  end
+  return false
+end
+
+-- `and|or|select [(] sleep (N)`: a time probe with a space before the
+-- paren, which 309's `sleep(` tokens never see (`test' AND SLEEP (3) -- `,
+-- `(SELECT SLEEP (3))x`). scw collapses runs of spaces to one.
+local SLEEP_KW = { "and", "or", "select" }
+local function sleep_spaced(scw)
+  for _, kw in ipairs(SLEEP_KW) do
+    if scw:find("%f[%w]" .. kw .. " ?%(? ?sleep %( ?%d+ ?%)") then return true end
+  end
+  return false
+end
+
+function _M.detect_sqli_shape(raw, scw)
+  raw, scw = raw or "", scw or ""
+  if has(scw, "union") and union_operand(scw) then return "UNION_OPERAND" end
+  if (has(raw, "chr(") or has(raw, "char("))
+     and (raw:find("%f[%w]cha?r%(%d%d?%d?%)[ +]*||[ +]*%(?[ +]*cha?r%(%d")
+          or raw:find("%f[%w]cha?r%(%d%d?%d?%)[ ]*%+[ +]*%(?[ ]*cha?r%(%d")) then
+    return "CHR_CONCAT"
+  end
+  if has(raw, "/*") and raw:find("/%*m?!%d*%a") then return "EXEC_COMMENT" end
+  if has(scw, "=") and num_tautology(scw) then return "NUM_TAUTOLOGY" end
+  if has(raw, "order") and raw:find("order[ +]+by[ +]+%d+[ +]*%-%-[ +]*%-") then
+    return "ORDER_BY_DASH"
+  end
+  if has(scw, "sleep (") and sleep_spaced(scw) then return "SLEEP_SPACE" end
+  return nil
+end
+end
+
+do -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- detect_probe_marker (rule 335, logonly): the markers a scanner leaves in a
+-- request to see whether a hole answers, measured on the fleet's access logs
+-- (2026-12-21, 8 nodes, every kept rotation): none of them matched a
+-- legitimate request, and before this rule nothing caught them.
+-- docs/waf.md "Probe markers (335) and scanner User-Agents (336)".
+--   OAST        an out-of-band canary host (Acunetix bxss.me, interactsh,
+--               Burp Collaborator, …) anywhere in the path or query: the
+--               scanner waits for that host's DNS / HTTP callback. A host
+--               whose label runs into the suffix ("notbxss.me") is not one.
+--   SSTI_ARITH  a template / shell expression multiplying two numbers:
+--               `{{27084*27084}}`, `${7*7}`, `#{7*7}`, `<%= 7*7 %>`,
+--               `$((6*7))`, `{{7*'7'}}`. The scanner reads the product back.
+--               A template tag that does not multiply two numbers
+--               (`{{site_source_name}}`, a Facebook ad macro) is not one.
+--   VITE_FS     a Vite dev-server path: `/@fs/…` (anywhere in the path:
+--               `/app/@fs/proc/self/environ`), `/@fsC:/…`, `/@id/__vite…`
+--               (CVE-2025-30208 / -31125 / -32395 probes). No site here
+--               runs a Vite dev server behind the edge.
+--   LFI_ABS     a query value that IS a sensitive absolute file:
+--               `/etc/passwd`, `/etc/shadow`, `/proc/self/environ|cmdline`,
+--               `c:\windows\win.ini` (optionally `file://`). 103 / 304 need
+--               a `../`; `?file=C:\Windows\win.ini` and `?template=/etc/passwd`
+--               carry none.
+-- path = the request path (decoded); scan = the path + query scan string
+-- (decoded twice, lowercased, '+' kept); args_n = the query alone, normalized
+-- the same way.
+local OAST_HOSTS = {
+  "bxss.me", "oast.pro", "oast.live", "oast.site", "oast.online", "oast.fun",
+  "oast.me", "interact.sh", "interactsh.com", "burpcollaborator.net",
+  "oastify.com", "dnslog.cn", "ceye.io", "requestrepo.com", "pingb.in",
+  "xss.ht",
+}
+-- At most OAST_SCAN_MAX occurrences of one suffix are looked at, so a query
+-- of thousands of "xbxss.me" costs a bounded number of finds.
+local OAST_SCAN_MAX = 16
+local function oast_host(s)
+  for _, h in ipairs(OAST_HOSTS) do
+    local i, seen = 1, 0
+    while seen < OAST_SCAN_MAX do
+      seen = seen + 1
+      local b, e = s:find(h, i, true)
+      if not b then break end
+      local before = b > 1 and s:sub(b - 1, b - 1) or ""
+      local after = s:sub(e + 1, e + 1)
+      if not before:match("^[%w_%-]$") and not after:match("^[%w_%-]$") then
+        return true
+      end
+      i = e + 1
+    end
+  end
+  return false
+end
+
+local N = "%d[%d.]*"
+local SP = "[ +]*"
+local SSTI_PATS = {
+  "{{" .. SP .. N .. SP .. "%*" .. SP .. "['\"]?" .. N .. "['\"]?" .. SP .. "}}",
+  "[$#]{" .. SP .. N .. SP .. "%*" .. SP .. N .. SP .. "}",
+  "<%%=" .. SP .. N .. SP .. "%*" .. SP .. N .. SP .. "%%>",
+  "%$%(%(" .. SP .. N .. SP .. "%*" .. SP .. N .. SP .. "%)%)",
+}
+local function ssti_arith(s)
+  if not has(s, "*") then return false end
+  for _, p in ipairs(SSTI_PATS) do
+    if s:find(p) then return true end
+  end
+  return false
+end
+
+local LFI_FILES = {
+  "/etc/passwd", "/etc/shadow", "/proc/self/environ", "/proc/self/cmdline",
+}
+-- The byte before the file: the start of the query or a value separator.
+local function lfi_boundary(s, b)
+  if b == 1 then return true end
+  local c = s:sub(b - 1, b - 1)
+  if c == "=" or c == "&" or c == "," or c == ";" or c == " " or c == "+" then return true end
+  -- `file:///etc/passwd`: a short window, so a query of thousands of
+  -- `//etc/passwd` copies no more than 16 bytes per occurrence.
+  if c == "/" then return s:sub(b > 16 and b - 16 or 1, b - 1):find("file:/+$") ~= nil end
+  return false
+end
+local function lfi_abs(a)
+  for _, f in ipairs(LFI_FILES) do
+    local i = 1
+    while true do
+      local b, e = a:find(f, i, true)
+      if not b then break end
+      local after = a:sub(e + 1, e + 1)
+      if lfi_boundary(a, b) and (f:sub(1, 6) == "/proc/" or not after:match("^[%w_%-]$")) then
+        return true
+      end
+      i = e + 1
+    end
+  end
+  if has(a, "win.ini") then
+    local b = a:find("[\\/]+windows[\\/]+win%.ini")
+    if b then
+      local c = (b > 2 and a:sub(b - 2, b - 1) == "c:") and b - 2 or b
+      if lfi_boundary(a, c) then return true end
+    end
+  end
+  return false
+end
+
+function _M.detect_probe_marker(path, scan, args_n)
+  path, scan, args_n = lower(path or ""), scan or "", args_n or ""
+  if has(path, "/@") and (has(path, "/@fs/") or path:find("/@fs%a:")
+                          or path:sub(1, 11) == "/@id/__vite") then
+    return "VITE_FS"
+  end
+  if oast_host(scan) then return "OAST" end
+  if ssti_arith(scan) then return "SSTI_ARITH" end
+  if args_n ~= "" and lfi_abs(args_n) then return "LFI_ABS" end
+  return nil
+end
+
+-- detect_scanner_ua (rule 336, logonly): User-Agents that name a scanner or
+-- misspell a browser on purpose, measured on the same logs. None loaded a
+-- page's assets like a browser.
+--   UA_MOZLILA          `Mozlila/5.0 (… Bulid/NRD90M …) … Moblie Safari`:
+--                       the webshell hunt for `/images/images/cache.php`,
+--                       `/moddofuns.php`, `/filefuns.php`. The token is the
+--                       misspelt product, not `Bulid/`: some real Huawei
+--                       browsers send `Bulid/` and load pages like people.
+--   UA_NEMESIIS         `nemesiis-bulk/3.0 (CVE-…)`, `bissa-nemesiis/1.0`,
+--                       `nemesiis-go/1.0`: ASP.NET `/(X(A))/` and `a"b.aspx`
+--                       probes.
+--   UA_PHPREGEXSCANNER  `PhpRegexScanner/1.0`: SQLi and SSTI probes in
+--                       shop filters.
+local SCANNER_UA = {
+  { "mozlila/",        "UA_MOZLILA" },
+  { "nemesiis",        "UA_NEMESIIS" },
+  { "phpregexscanner", "UA_PHPREGEXSCANNER" },
+}
+function _M.detect_scanner_ua(headers)
+  headers = headers or {}
+  local ual = lower(header_string(headers["user-agent"] or headers["User-Agent"]))
+  if ual == "" then return nil end
+  for _, t in ipairs(SCANNER_UA) do
+    if has(ual, t[1]) then return t[2] end
+  end
+  return nil
+end
+end
+
 -- Superglobal / variable-override probe. A request parameter whose KEY is a
 -- PHP superglobal / reserved name (e.g. `?_SERVER[x]=`, `&GLOBALS[x]=`, or
 -- `_GET[x]=` in the body) is a PHP variable-poisoning attempt against code
@@ -6246,7 +6507,11 @@ end
 -- whose only match is the short open tag (`<?` / `<?=` with code-like bytes
 -- after it, never `<?php`) does not count. Compressed data spells `<? x(` by
 -- chance: a PDF attached there was blocked three times on qualityweb
--- (2026-12-18). Everywhere else 415 is unchanged. Two wider waivers were
+-- (2026-12-18). The same holds on WordPress's media upload
+-- (bf415_wp_media_upload, 2026-12-21: a WebP product photo on beprincess.gr)
+-- for a file under a media extension, and on both only when no `<?` in the
+-- file opens a plain-text statement that runs something (bf415_shell_like).
+-- Everywhere else 415 is unchanged. Two wider waivers were
 -- reviewed and dropped (2026-12-19): one read from cfm-edge's facts (their
 -- short-tag check is narrower, and a decoy file could vouch for the shell),
 -- one keyed on the bytes holding no superglobal or shell call (a `<?=` shell
@@ -6287,6 +6552,77 @@ local function bf415_webmail_upload(raw_uri, args, host)
   return (a:match("^_action=upload%f[&%z]") or a:match("&_action=upload%f[&%z]")) ~= nil
 end
 
+-- WordPress's media upload (`/wp-admin/async-upload.php`, at the root or under
+-- one directory), on the RAW path exactly: no `%`, `//` or dot segment, and in
+-- the shape WordPress's uploader sends it: a `wordpress_logged_in_*` cookie, a
+-- `_wpnonce` field and the file in the `async-upload` field. WordPress refuses
+-- it without a logged-in user who may upload files (auth_redirect, then
+-- current_user_can('upload_files')), and keeps a file only under an allowed
+-- media extension. beprincess.gr (mars, 2026-12-16): an admin's WebP product
+-- photo was refused four times in five minutes. Residual (review 2026-12-21):
+-- the edge cannot tell that the vhost runs WordPress. On a site whose front
+-- controller takes every path and stores uploads without a login, a sender
+-- who forges this shape and knows bf415_shell_like gets a short-tag file past
+-- 415 (`<?php` still blocks); the shape only keeps the waiver off requests
+-- not aimed at it.
+local function bf415_wp_media_upload(raw_uri, body, ct, headers)
+  if type(raw_uri) ~= "string" then return false end
+  local path = raw_uri:match("^[^?]*")
+  if not (path == "/wp-admin/async-upload.php"
+          or path:match("^/[%w_%-]+/wp%-admin/async%-upload%.php$")) then
+    return false
+  end
+  local ck = lower(header_string(headers["cookie"] or headers["Cookie"]))
+  if not has(ck, "wordpress_logged_in_") then return false end
+  local _, names = php_multipart_parse(body, ct)
+  return names["async-upload"] == true and names["_wpnonce"] == true
+end
+local BF415_WP_MEDIA_EXT = {
+  jpg = true, jpeg = true, jpe = true, png = true, gif = true, webp = true, avif = true,
+  heic = true, heif = true, ico = true, tif = true, tiff = true, pdf = true,
+  mp3 = true, m4a = true, ogg = true, oga = true, wav = true, flac = true,
+  mp4 = true, m4v = true, mov = true, webm = true, ogv = true, mkv = true,
+  doc = true, xls = true, ppt = true, rtf = true,
+}
+-- Does any `<?` in the part open a statement that runs something, in plain
+-- text? From the opener: printable bytes (or tab / CR / LF) holding a `;`, or
+-- ended by `?>`, and a `(` or a backtick (a call, a variable function, an
+-- exec) or include / require, before the first other byte. Every short-tag
+-- shell the reviews wrote does (`<?$a=$_COOKIE;$a[0]($a[1]);`,
+-- `<?=`{${'HTTP_X'}}`;…`); chance bytes in compressed data do not: in 4 GB of
+-- random bytes behind a WebP header, 40 parts tripped the short-tag read, and
+-- none of them had one (the longest printable run after the opener: 10
+-- bytes). It does not hold against a sender who knows it (a high byte in a
+-- string before the call), so it waives only on the upload endpoints that
+-- already need a login (Roundcube's, WordPress's media) and only for a file
+-- whose own bytes say a binary format. At most 64 openers are read; past
+-- that the part counts (fail closed).
+local BF415_SHELL_OPENERS = 64
+local function bf415_shell_like(part)
+  local i, seen = 1, 0
+  while true do
+    local p = part:find("<?", i, true)
+    if not p then return false end
+    seen = seen + 1
+    if seen > BF415_SHELL_OPENERS then return true end
+    local q, lim = p + 2, math.min(#part, p + 257)
+    local term, exec = false, false
+    while q <= lim do
+      local c = part:byte(q)
+      if c == 63 and part:byte(q + 1) == 62 then term = true; break end
+      if not ((c >= 32 and c <= 126) or c == 9 or c == 10 or c == 13) then break end
+      if c == 59 then term = true
+      elseif c == 40 or c == 96 then exec = true end
+      q = q + 1
+    end
+    if term then
+      local t = part:sub(p, q)
+      if exec or has(t, "include") or has(t, "require") then return true end
+    end
+    i = p + 2
+  end
+end
+
 function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not body or body == "" then return nil end
   headers = headers or {}
@@ -6294,6 +6630,7 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not has(lower(ct), "multipart/form-data") then return nil end
   local limit = body_budget(headers)
   local webmail = bf415_webmail_upload(raw_uri, args, host)
+  local wpmedia = not webmail and bf415_wp_media_upload(raw_uri, body, ct, headers)
   for _, f in ipairs(php_file_parts(body, ct)) do
     local s, e = f[2], f[3]
     if s > limit then break end
@@ -6309,7 +6646,8 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
     ext = ext and ext:sub(1, 8) or "none"
     if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
     if has_php_short_echo(part, true)
-       and not (webmail and bf415_binary_magic(part)) then
+       and not ((webmail or (wpmedia and BF415_WP_MEDIA_EXT[ext]))
+                and bf415_binary_magic(part) and not bf415_shell_like(part)) then
       return "UPLOAD_PHP_TAG_DEEP:" .. ext
     end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end
@@ -8221,9 +8559,16 @@ local C2_TUNNEL_HOSTS = {
   { "controlc.com/",            "CONTROLC" },
   { "ix.io/",                   "IX_IO" },
 
-  -- Code-host raw content (gist / github raw URLs are heavily abused)
-  { "gist.githubusercontent.com/", "GIST_RAW" },
-  { "raw.githubusercontent.com/",  "GITHUB_RAW" },
+  -- Code-host raw content (gist / github raw URLs are heavily abused). Read
+  -- in the QUERY only (`q`): people paste these links into forum posts,
+  -- signatures and comments, so in a body they say nothing. 14 days on the
+  -- 8 nodes to 2026-12-21: 46 GITHUB_RAW hits, 40 of them Greek members of
+  -- one forum posting (posting.php / ucp.php bodies), the other 6 SSRF probes
+  -- (`/_image?url=`, `/o/get/image?url=`, …), 5 of them in the query. A
+  -- dropper that fetches one in a body (`curl …|sh`, file_get_contents) is
+  -- left to the RCE and PHP-code rules.
+  { "gist.githubusercontent.com/", "GIST_RAW", q = true },
+  { "raw.githubusercontent.com/",  "GITHUB_RAW", q = true },
 
   -- Request-bin / webhook services
   { "webhook.site/",            "WEBHOOK_SITE" },
@@ -8257,16 +8602,24 @@ for i = 1, #C2_TUNNEL_HOSTS do
   C2_TUNNEL_HOSTS[i][3] = "%f[%w]" .. esc
 end
 
-function _M.detect_c2_tunnel(args, body, _ns)
+-- _ns: the normalised args + body (get_norm_ab); _na: the normalised args
+-- alone (get_norm_args), read for the query-only (`q`) tokens.
+function _M.detect_c2_tunnel(args, body, _ns, _na)
   local s = _ns or normalize(cap(args or "", CFG.max_scan_len) .. "&" .. cap(body or "", CFG.max_scan_len))
   if s == "" then return nil end
+  local a
 
   for i = 1, #C2_TUNNEL_HOSTS do
     local p = C2_TUNNEL_HOSTS[i]
+    local t = s
+    if p.q then
+      a = a or _na or normalize(cap(args or "", CFG.max_scan_len))
+      t = a
+    end
     -- Cheap plain-substring precheck (fast path) before the boundary pattern:
     -- the token must be present at all, and only then do we pay for the frontier
     -- match that rejects longer-hostname suffixes (matrix.io/ vs ix.io/).
-    if has(s, p[1]) and string.find(s, p[3], 1, false) then
+    if has(t, p[1]) and string.find(t, p[3], 1, false) then
       return p[2]
     end
   end

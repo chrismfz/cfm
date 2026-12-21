@@ -113,6 +113,9 @@ local CFG = {
   rule_sqli            = "block",      -- cheap SQLi signatures + DBMS-unique blind primitives (promoted challenge→block 2026-07 after a clean 6-server FP review: 24/24 TP, 0 FP)
   rule_sqli_blind_lexical = "block", -- word/method-colliding blind tokens (extractvalue(/updatexml(/benchmark(/…); promoted challenge→block 2026-08-23 after expanded fleet burn-in; prior 188/188 TP, 0 FP review (docs/waf.md)
   rule_sqli_union_variant = "block",   -- obfuscated UNION (union all/distinct select, union(select, union/**/select) that rule 301's adjacent `union select` misses; promoted logonly→challenge 2026-08-23, challenge→challenge_v2 2026-09-23, challenge_v2→block 2026-12-01 (449 hits / 438 IPs in 7 days on 8 nodes, sqlmap's `UNION ALL SELECT '<32 random>'-- <tag>` from the residential-proxy SQLi scanner 301/309 also catch, 0 FP). Ban held per rule (HoldAutoblock, RULE_319 = 0): the scanner's IPs are Greek homes, and one request each. Recorded late, with the held rules — docs/waf.md
+  rule_sqli_shape = "logonly",          -- rule 334 (added 2026-12-21): sqlmap / scanner SQLi shapes that reached the origin past 301 / 309 / 319 (UNION_OPERAND: `<value> union [all] select <SQL operand>` after a value ending in a letter; CHR_CONCAT; EXEC_COMMENT `/*!50000`; NUM_TAUTOLOGY `and (N=N`; ORDER_BY_DASH `order by 1-- -`; SLEEP_SPACE `and sleep (3)`, a space before the paren), path + query only. Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 9 597 matches, 231 passed to the origin, all attacks, 0 legitimate. Logonly burn-in before challenge / block (CLAUDE.md §6); its family WAF_SQLI_SHAPE has no block rule, so nothing autoblocks — docs/waf.md "SQLi shapes past the value-break guard"
+  rule_probe_marker = "logonly",        -- rule 335 (added 2026-12-21): scanner probe markers nothing else caught — OAST (an out-of-band canary host: bxss.me, interactsh, Burp Collaborator…), SSTI_ARITH (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), VITE_FS (`/@fs/…`, `/@id/__vite…`), LFI_ABS (a query value that is `/etc/passwd`, `/proc/self/environ` or `c:\windows\win.ini`, no `../`). Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 0 legitimate matches. Logonly burn-in; its family WAF_PROBE has no block rule, so nothing autoblocks — docs/waf.md "Probe markers (335) and scanner User-Agents (336)"
+  rule_scanner_ua = "logonly",          -- rule 336 (added 2026-12-21): self-named or misspelt scanner User-Agents rule 201 does not know — `Mozlila/` (the cache.php / moddofuns.php webshell hunt), `nemesiis`, `PhpRegexScanner`. Not `Bulid/`: real Huawei browsers send it. Logonly burn-in; family WAF_SCANNER_UA, no block rule — same doc section
   rule_superglobal_override = "challenge_v2", -- request param KEY named like a PHP superglobal (_GET/_SERVER/GLOBALS/…) = variable poisoning; promoted logonly→challenge_v2 2026-09-23 (attack-only — a WHMCS logout probe was the only 30d hit, 0 FP; a real user's solve still passes)
 
   -- ── Safer rollout / audit-first rules ─────────────────────────────────────
@@ -685,6 +688,9 @@ local RULE_IDS = {
   rule_sqli                    = 301,
   rule_sqli_blind_lexical      = 309,
   rule_sqli_union_variant      = 319,
+  rule_sqli_shape              = 334,
+  rule_probe_marker            = 335,
+  rule_scanner_ua              = 336,
   rule_superglobal_override    = 318,
   rule_xss                     = 302,
   rule_xss_body                = 330,
@@ -2286,6 +2292,50 @@ local function check_impl(ctx, st)
   -- (21bb, obfuscated UNION variants (319), runs late with the held block
   -- rules: see "Obfuscated UNION variants (319)" before traversal.)
 
+  -- ── 21c) SQLi shapes past the value-break guard (334, logonly) ──────────
+  -- sqlmap's UNION / CHR() / N=N / ORDER BY probes after a value ending in a
+  -- letter, which 301 / 319's digit-quote-paren guard leaves alone (see
+  -- detect_sqli_shape). Path + query only. Logonly: it records, never
+  -- blocks, so where it runs shadows nothing.
+  do
+    local mode = rule_mode(CFG.rule_sqli_shape, "logonly")
+    if mode ~= "disabled" then
+      local _, scw = get_sqli_ua()
+      local tag = det.detect_sqli_shape(get_scan_ua(), scw)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_SQLI_SHAPE:" .. tag, ttl, mode, RULE_IDS.rule_sqli_shape) then goto done end
+      end
+    end
+  end
+
+  -- ── 21c) Probe markers (335, logonly) ─────────────────────────────────────
+  -- OAST canary hosts, template / shell arithmetic, Vite dev-server paths and
+  -- an absolute sensitive file as a query value (see detect_probe_marker).
+  -- Path + query only. Logonly: it records, never blocks.
+  do
+    local mode = rule_mode(CFG.rule_probe_marker, "logonly")
+    if mode ~= "disabled" then
+      local tag = det.detect_probe_marker(uri, get_scan_ua(), get_norm_args())
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_PROBE:" .. tag, ttl, mode, RULE_IDS.rule_probe_marker) then goto done end
+      end
+    end
+  end
+
+  -- ── 21c) Scanner User-Agents rule 201 does not know (336, logonly) ────────
+  do
+    local mode = rule_mode(CFG.rule_scanner_ua, "logonly")
+    if mode ~= "disabled" then
+      local tag = det.detect_scanner_ua(headers)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_SCANNER_UA:" .. tag, ttl, mode, RULE_IDS.rule_scanner_ua) then goto done end
+      end
+    end
+  end
+
   -- ── 21c) Superglobal / variable-override probe (logonly) ──────────────────
   -- A request param KEY named like a PHP superglobal (_GET/_POST/_SERVER/
   -- GLOBALS/…) is a PHP variable-poisoning attempt (extract()/register_globals
@@ -2727,7 +2777,18 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_c2_tunnel, "logonly")
     if mode ~= "disabled" then
-      local tag = det.detect_c2_tunnel(args, body, get_norm_ab())
+      -- The query-only tokens (raw GitHub / Gist) read the query to the same
+      -- cap get_norm_ab gives it (the body budget or the request-line budget,
+      -- whichever is larger), not max_scan_len: 2 KB of query padding must not
+      -- push the URL out of reach.
+      local na = get_norm_args()
+      if #(args or "") > CFG.max_scan_len then
+        local acap = util.body_budget(headers)
+        local ucap = util.uri_scan_cap()
+        if ucap > acap then acap = ucap end
+        if acap > CFG.max_scan_len then na = normalize(cap(args, acap)) end
+      end
+      local tag = det.detect_c2_tunnel(args, body, get_norm_ab(), na)
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_C2:TUNNEL:" .. tag, ttl, mode, RULE_IDS.rule_c2_tunnel) then goto done end

@@ -40,6 +40,36 @@ _Nothing yet._
   the Lua.
 
 ### Security
+- **New WAF rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, logonly)** records
+  the SQL injection probes that reached the origin past rules 301 / 309 / 319:
+  sqlmap's `UNION ALL SELECT NULL,'…'-- ` appended to a value that ends in a
+  letter (301 / 319 need a digit, quote or paren before `union`), `+`-spaced
+  `union+all+select+exp(1),…` (PhpRegexScanner), PostgreSQL / MSSQL
+  `CHR(113)||CHR(106)` / `CHAR(113)+CHAR(118)` concatenation, MySQL
+  executable comments (`/*!50000extractvalue`), `AND (N=N` tautologies,
+  `ORDER BY 1-- -` and `AND SLEEP (3)` with a space before the paren (309's
+  `sleep(` tokens never saw it, in a pretty-URL path or the query; 26 on
+  mars, 19 answered). Path and query only. The 2026-12-21 sweep of every kept
+  access log on the 8 edge nodes found 9 597 such requests, 231 of them
+  answered by the origin, all attacks and none legitimate. It ships logonly
+  (its family has no block rule, so nothing autoblocks); promotion follows a
+  burn-in read of its hits (docs/waf.md "Rule 334").
+- **New WAF rules 335 `rule_probe_marker` (`WAF_PROBE`) and 336
+  `rule_scanner_ua` (`WAF_SCANNER_UA`), both logonly**, record scanner probes
+  that nothing caught before. 335: an out-of-band canary host in the path or
+  query (Acunetix `bxss.me`, interactsh, `oast.*`, Burp Collaborator…),
+  template or shell arithmetic (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), Vite
+  dev-server paths (`/@fs/…`, `/@id/__vite…`), and a query value that is
+  itself `/etc/passwd`, `/proc/self/environ` or `C:\Windows\win.ini` (no
+  `../`, so 103 / 304 let `?file=C:\Windows\win.ini` and
+  `?template=/etc/passwd` through). 336: the User-Agents `Mozlila/` (the
+  `/images/images/cache.php` webshell hunt), `nemesiis` and
+  `PhpRegexScanner`; not `Bulid/`, which real Huawei browsers send. The
+  2026-12-21 read of every kept access log on the 8 edge nodes: 3 664 rule-335
+  matches (2 350 answered by the origin) and 84 770 rule-336 matches (21 241
+  answered), none of them a legitimate request. Both ship logonly in families with no
+  block rule, so nothing autoblocks (docs/waf.md "Probe markers (335) and
+  scanner User-Agents (336)").
 - **WAF rule 104 now also refuses a JavaScript project's build or process
   config by name (`BUILD_CONFIG`)**: `ecosystem.config.js` (pm2's
   environment), `next` / `nuxt` / `vite` / `webpack` config, `webpack.mix.js`,
@@ -106,6 +136,29 @@ _Nothing yet._
   fleet serve them. The malpath list gains the four dump names it lacked
   (`db_backup.sql`, `mysqldump.sql`, `dbdump.sql`, `www.sql`).
 ### Fixed
+- **WAF rule 415 no longer refuses a WordPress admin's image upload over
+  chance bytes.** Compressed image data can spell a PHP short tag followed by
+  something that reads like code (`<?G7x(`): in 4 GB of random bytes behind a
+  WebP header, 40 parts did, about one per 100 MB of uploads. An admin on
+  beprincess.gr (mars) was refused a WebP product photo four times on
+  2026-12-16. On WordPress's media upload (`/wp-admin/async-upload.php`,
+  which WordPress refuses without a login that may upload), sent the way
+  WordPress's uploader sends it (a logged-in cookie, `_wpnonce`, the file in
+  `async-upload`), a file under a
+  media extension whose own bytes say a binary format no longer counts when
+  its only match is the short tag and no `<?` in it opens a plain-text
+  statement that runs something (a `;` or `?>`, and a call, a backtick or
+  include / require, before any non-text byte). Every short-tag webshell in
+  the tests still blocks there, `<?php` always counts, and every other
+  endpoint is unchanged. Roundcube's attachment waiver now takes the same
+  test, so a shell-shaped short tag in a PDF attachment blocks again. No
+  exclude is needed for beprincess.gr.
+- **WAF rule 702 reads raw GitHub / Gist URLs in the query only.** In 14 days
+  on the 8 nodes, 40 of its 46 `GITHUB_RAW` hits were members of one forum
+  (www.mathematica.gr, orion) linking code in posts and signatures, who got a
+  challenge on `posting.php` / `ucp.php`; the other 6 were SSRF probes, 5 of
+  them with the URL in the query. Paste, webhook and tunnel hosts still count
+  in the body. No exclude is needed for www.mathematica.gr.
 - **A cfm upgrade could hang an EL9/EL10 node in the cfm-lsm refresh, and it
   rebooted titan on 2026-12-20.** The refresh removed all 28 pinned BPF links
   at once. On EL9/EL10 kernels, each link's release waits for an RCU-tasks

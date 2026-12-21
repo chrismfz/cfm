@@ -1231,14 +1231,44 @@ controller, whose plugins read `$_POST`), the **raw** path
 query parameter. There it is behind a cPanel session and attachments are
 stored outside every docroot. Residual, as for 302: with
 `proxysubdomainsoverride=1` a tenant's own `webmail.<domain>` site can be an
-app. Everywhere else 415 is unchanged. Two wider waivers were
+app.
+
+**WordPress's media upload (2026-12-21).** The same waiver holds on
+`/wp-admin/async-upload.php` (at the root or under one directory, the raw
+path exactly, as for Roundcube) for a file under a media extension (images,
+PDF, audio / video, legacy Office) whose own bytes say a binary format, sent
+in the shape WordPress's uploader sends it: a `wordpress_logged_in_*` cookie,
+a `_wpnonce` field and the file in the `async-upload` field. An admin on
+beprincess.gr (mars) was refused a WebP product photo four times in five
+minutes on 2026-12-16. WordPress refuses that endpoint without a login that
+may upload files and keeps a file only under an allowed extension. Residual
+(review 2026-12-21): the edge cannot tell that the vhost runs WordPress. On a
+site whose front controller takes every path and stores uploads without a
+login, a sender who forges that shape and knows the test below gets a
+short-tag file past 415; `<?php` still blocks. The shape keeps the waiver off
+every request not aimed at it.
+
+**On both, the short tag must not look like a statement.** A `<?` in the file
+opens one when, before the first non-text byte, the printable text after it
+holds a `;` (or ends with `?>`) and a `(`, a backtick, `include` or
+`require` (`bf415_shell_like`). Chance bytes do not: 4 GB of random bytes
+behind a WebP header tripped the short-tag read in 40 parts (about one per
+100 MB of uploads), and none had such a statement; the longest printable run
+after the opener was 10 bytes. Every short-tag shell of the reviews below
+does, so it still blocks on both endpoints, as does `<?php`, a text file or a
+non-media name. A sender who knows the test can defeat it (a high byte in a
+string before the call); that is why it waives only where the endpoint
+itself needs a login, never elsewhere. More than 64 openers in a part count
+(fail closed).
+
+Everywhere else 415 is unchanged. Two wider waivers were
 reviewed and dropped: one read from cfm-edge's body facts (their short-tag
 check is narrower, `<?$a=$_COOKIE;…` glued, and a decoy file could vouch for
 the shell through an extension the two sides compute differently), and one
 keyed on the bytes holding no superglobal or shell call (a `<?=` shell built
 from `getenv()` / `getallheaders()` avoids any such list, and the sender picks
-the magic bytes). Another site with the same false hit gets a rule-scoped
-exclude (`--type path --rule 415 --scope <host>`).
+the magic bytes). Another site with the same false hit on another endpoint gets a
+rule-scoped exclude (`--type path --rule 415 --scope <host>`).
 
 402 reads superglobal words only in file parts and only next to a PHP opener
 in the same part (any `<?` but an XML-style PI PHP cannot parse:
@@ -1919,6 +1949,16 @@ The plan of record for moving the body scan into the module is
 | 10029 Fabrik `[eval]` | 10 | all `EVAL_ZERO` (`[eval]=0`) from Greek users on three Fabrik sites (Fabrik's own form); `EVAL_ARG` only from the dmkomotinis attacker | **block**, armed (WAF_CVE): the first probe bans |
 | 702 C2 tunnel | 355 | 176 `RENTRY` on `zort.me/shorten` (a URL shortener we host, the known FP source of 611); the rest comment spam with tunnel links, a Joomla `component/ajax` poller, `/wp-22.php?sfilecontent=<?php` writers | stays `challenge_v2`; `zort.me` needs a rule-scoped exclude (operator) |
 | 415 upload deep | 2 | both `/wp-admin/async-upload.php` from Greek admins (media library) | stayed logonly; its tag now names the file's extension (`UPLOAD_PHP_TAG_DEEP:<ext>`). Promoted to block (ban held) on 2026-11-24, see "Rule 415" |
+
+**702 reads `raw.githubusercontent.com/` and `gist.githubusercontent.com/` in
+the query only (2026-12-21).** 14 days on the 8 nodes: 46 `GITHUB_RAW` hits,
+40 from Greek members of www.mathematica.gr (orion) posting code links in
+`posting.php` / `ucp.php` bodies (challenged), 6 SSRF probes (`/_image?url=`,
+`/o/get/image?url=`, an openapi-generator POST), 5 with the URL in the
+query (read to the same cap as the args + body surface, so query padding does
+not push the URL out of reach). The one body probe is lost; a body that fetches and runs one (`curl
+…|sh`, `file_get_contents`) is left to the RCE and PHP-code rules. Paste, webhook and tunnel
+hosts still count anywhere.
 
 ## Rule 501 — `rule_auth_burst` (login submissions)
 
@@ -3152,6 +3192,164 @@ shared terminator class); asymmetric single-side comments (`union/**/all
 select`) and `union all(select`; a value-leading `?p=union all select…` (only
 `=` before `union`), a deliberate miss to avoid noun-phrase FPs, as in 301.
 None is a new block-path hole: 301 still blocks the adjacent form.
+
+### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `logonly`) — SQLi shapes past the value-break guard
+
+**Why (fleet sweep, 2026-12-21).** 301 / 319 fire on `union` only after a
+value break (a digit, quote or paren). sqlmap appends its UNION probe to the
+parameter's own value, and when that value ends in a letter or `=`, the probe
+reaches the origin: `act=viewCat UNION ALL SELECT NULL,'<32 random>'-- x`,
+`srsltid=AfmBO…xTd2I UNION ALL SELECT '<random>',NULL-- x`,
+`fn=<base64>= UNION ALL SELECT …` (319 blocks the same payload when a quote
+comes first). PhpRegexScanner/1.0 sends `xxl+union+all+select+exp(1),exp(1),…`.
+The same scanner's PostgreSQL / Oracle / MSSQL probes
+(`AND 6520=CAST((CHR(113)||CHR(106)…`, `IN (SELECT (CHAR(113)+CHAR(118)…`),
+its `AND (261465987=261465987'` tautology, `ORDER BY 1-- -` after a letter,
+and `/*!50000eXtracTvalUe/**4**/*/(` (the `/**4**/` comments hide
+`extractvalue(` from 309) passed too. Most of it comes from the
+residential-proxy pool 301 / 309 / 319 already see (one Greek home IP per
+request).
+
+**Measured.** The five shapes, as a Python mirror of the detector, over every
+edge access log the 8 nodes still kept (live and rotated, path + query):
+9 597 matches; 231 reached the origin; every match was an attack (sqlmap
+or PhpRegexScanner), none a legitimate request. BlazeHTTP corpus
+(`make waf-corpus`): 1 attack, 0 of 33 219 benign samples.
+
+| tag | matches | reached the origin |
+|---|---|---|
+| `UNION_OPERAND` | 5 989 | 180 |
+| `CHR_CONCAT` | 1 277 | 14 |
+| `NUM_TAUTOLOGY` | 1 912 | 7 |
+| `ORDER_BY_DASH` | 410 | 28 |
+| `EXEC_COMMENT` | 9 | 2 |
+| `SLEEP_SPACE` (added the same day, second read) | 26 | 19 |
+
+**What it matches** (`detect_sqli_shape`, path + query only; the body carries
+SQL consoles and code snippets):
+- `UNION_OPERAND`: `union [all|distinct] [(] select` (also comment-collapsed,
+  `unionselect`) whose select list opens with a SQL operand (`null`, a quoted
+  string, a number, `0x…`, `@@var`, or a call such as `exp(1)`) closed by `,`,
+  `)`, `&`, `#`, `--` or the end, whatever precedes `union`. The closed operand
+  is what keeps prose out ("credit union all selected", "union select board",
+  "the union select 1st team").
+- `CHR_CONCAT`: `chr(N)||chr(N)` / `char(N)+char(N)`, read on the raw scan
+  string, where `+` is kept.
+- `EXEC_COMMENT`: a MySQL executable comment `/*!` / `/*M!` followed by a
+  word.
+- `NUM_TAUTOLOGY`: `and|or [(]N=N` with the same number of 3+ digits on both
+  sides, closed like SQL (a quote, paren, `&`, `#`, `-`, the end, or a keyword
+  glued on). `and 100=100 percent` (a space, then a word) does not count.
+- `ORDER_BY_DASH`: `order by N-- -`, sqlmap's column count with its `-- -`
+  comment, after any value (301's probe needs a value break).
+- `SLEEP_SPACE`: `and|or|select [(] sleep (N)` with a space before the
+  paren (`test' AND SLEEP (3) -- `, `(SELECT SLEEP (3))x`). 309's tokens are
+  `sleep(`, so the spaced form passed, in a pretty-URL path
+  (`/search/<term>`) as in the query. All 26 came from one scan of one site
+  on mars; 19 were answered.
+
+**Cost.** Each tag runs only after a plain find has seen its keyword; at most
+16 `union`s per request are read (each reads ahead to its `&`), and the test
+pins adversarial inputs (thousands of unclosed `union select '`, long digit
+and separator runs) to well under a second for five rounds.
+
+**Mode.** `logonly`, a new family with no block rule: it records and arms
+nothing (`waf_security` defaults it to 0). Promote to `challenge` / `block`
+only after a burn-in read of `WAF_SQLI_SHAPE` hits on all nodes (CLAUDE.md
+§6). If it then blocks, decide the autoblock intent in that change: the
+scanner's IPs are shared Greek homes (a real visitor on the same address the
+same day was seen on 2026-12-21), so hold the ban as 319 does.
+
+**Not covered:** Acunetix's `'nvOpzp; AND 1=1 OR (<'">…` (a `;` before `and`)
+and anything in a POST body. (`/search/test' AND SLEEP(3)-- ` in a path is
+309's, blocked; the spaced `SLEEP (3)` is `SLEEP_SPACE`.) Tests:
+`scripts/tests/cfm_waf_sqli_shape_test.lua`.
+
+### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `logonly`
+
+**Why (fleet sweep, 2026-12-21).** The same sweep ran the engine over
+probes the access logs showed reaching the origin and found these caught by
+no rule:
+- Acunetix's out-of-band canaries (`&nslookup+hit<id>.bxss.me&`,
+  `/\xfs.bxss.me?<host>`): 1 747 requests on one shop on earth, from about
+  1 500 addresses, almost all answered; nuclei / interactsh `oast.*` hosts in
+  `src=` / `url=` / `goto=` (bitrix open redirect to `interact.sh` on
+  speedhost, answered).
+- template-injection arithmetic read back by the scanner:
+  `prev_url=…gad_campaignid={{27084*27084}}` (282 on one store on titan, 43
+  addresses), Supsystic contact form `first_name={{41540*41887}}`,
+  PhpRegexScanner's `{{1.3591409142295225*2.0}}` glued to a filter value, and
+  the WordPress sidebar probe `echo CALC42_$((6*7))` (answered 200 on virgo
+  and speedhost).
+- Vite dev-server file reads (`/@fs/etc/passwd`, `/@fsC:/Windows/win.ini`,
+  `/@fs/.env`, `/@id/__vite-browser-external:…`; CVE-2025-30208 and
+  successors): 187 answered 200 on speedhost (WordPress soft 404s).
+- an absolute file with no `../`: `DownloadFileHandler.ashx?file=C:\Windows\win.ini`
+  (Go-http-client, on every node; 38 answered 200 on speedhost),
+  `template=/etc/passwd`, `language=/etc/passwd`, `url=file:///etc/passwd`.
+  103 / 304 confirm a traversal by its `../`, so none of these was one.
+- User-Agents rule 201 does not name: `Mozlila/5.0 (… Bulid/NRD90M …) …
+  Moblie Safari`, the webshell hunt for `/images/images/cache.php`,
+  `/cgi-bin/…/cache.php`, `/moddofuns.php`, `/filefuns.php` on every node;
+  `nemesiis-bulk/3.0 (CVE-…)`, `bissa-nemesiis/1.0`, `nemesiis-go/1.0`
+  (ASP.NET `/(X(A))/…` and `a"b.aspx` probes); `PhpRegexScanner/1.0`.
+
+**Measured.** The final shapes, as a Python mirror, over every edge access
+log the 8 nodes kept (live and rotated):
+
+| rule:tag | matches | answered by the origin | addresses | legitimate |
+|---|---|---|---|---|
+| 335 `OAST` | 1 820 | 1 729 | ~1 500 | 0 |
+| 335 `SSTI_ARITH` | 357 | 304 | ~70 | 0 |
+| 335 `LFI_ABS` | 421 | 112 | ~210 | 0 |
+| 335 `VITE_FS` | 1 066 | 205 | ~100 | 0 |
+| 336 `UA_MOZLILA` | 79 209 | 20 537 | ~940 | 0 |
+| 336 `UA_NEMESIIS` | 5 127 | 591 | ~700 | 0 |
+| 336 `UA_PHPREGEXSCANNER` | 434 | 113 | ~190 | 0 |
+
+(Addresses are summed per node.) BlazeHTTP corpus (`make waf-corpus`): 335
+caught 8 attacks and 0 of 33 219 benign samples (336 reads only the
+User-Agent, which the corpus does not vary). `Mozlila/` loaded at most 4 static files per
+node in three days: it is not a browser. `Bulid/` was measured and dropped:
+real Huawei browsers send `Bulid/HUAWEI…` and load pages and their assets
+like people (2 298 static files on titan alone).
+
+**What it matches.** 335 (`detect_probe_marker`, path + query):
+- `VITE_FS`: `/@fs/` anywhere in the path, `/@fs<drive>:`, or a path that
+  starts `/@id/__vite`. A handle such as `/@fsociety` or `/@john/…` is not
+  one.
+- `OAST`: one of `bxss.me`, `oast.{pro,live,site,online,fun,me}`,
+  `interact.sh`, `interactsh.com`, `burpcollaborator.net`, `oastify.com`,
+  `dnslog.cn`, `ceye.io`, `requestrepo.com`, `pingb.in`, `xss.ht`, not run
+  into a longer label on either side (`notbxss.me`, `interact.shop` are not
+  canaries).
+- `SSTI_ARITH`: `{{N*N}}`, `{{N*'N'}}`, `${N*N}`, `#{N*N}`, `<%= N*N %>`,
+  `$((N*N))` with two numbers. An unexpanded tag that multiplies no two
+  numbers (`{{site_source_name}}`, `{{qty*2}}`) is not one.
+- `LFI_ABS`: in the query alone, `/etc/passwd`, `/etc/shadow`,
+  `/proc/self/environ|cmdline` or `[c:]\windows\win.ini` right after `=`,
+  `&`, `,`, `;`, a space or `file://`. `/var/www/etc/passwd` and
+  `/etc/passwd-guide` are not.
+
+336 (`detect_scanner_ua`): the lowercased User-Agent contains `mozlila/`,
+`nemesiis` or `phpregexscanner`.
+
+**Cost.** Plain finds; each canary suffix is looked at no more than 16 times
+per request, and the `file://` check reads a 16-byte window. The test pins
+adversarial inputs (thousands of near-canaries, unclosed `{{`, `//etc/passwd`
+runs) to well under a second for five rounds.
+
+**Mode.** Both `logonly`, in new families with no block rule: they record and
+arm nothing. These are scanners, not people, so they are the natural next
+promotions after a burn-in read of `WAF_PROBE` / `WAF_SCANNER_UA` on all
+nodes: 336 and 335 `VITE_FS` / `OAST` first. Decide the autoblock intent in
+the promoting change (CLAUDE.md §6); the `Mozlila/` and `nemesiis` sources
+are datacenter scanners, the SSTI and OAST probes partly come through the
+same residential-proxy pool as the SQLi of rule 334.
+
+**Not covered:** a canary host written as an IP or a private OAST server, a
+template expression that is not a product of two numbers, an absolute file
+in a POST body. Tests: `scripts/tests/cfm_waf_probe_marker_test.lua`.
 
 ### SQLi gaps, 2026-11-18 (rules 301, 309, 319, 332)
 

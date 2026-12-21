@@ -75,6 +75,31 @@ fires(q("u=https://cdn.discordapp.com/attachments/1/2/x.exe"), "discord CDN /att
 clean(q("u=https://example.com/page"),  "benign host, no C2 token")
 clean(q("q=how to use pastebin"),        "prose mentioning pastebin, no raw/ path")
 
+-- ── Code-host raw URLs count in the query only (2026-12-21) ─────────────────
+-- A forum post / signature linking a raw GitHub file is no C2: 40 of the 46
+-- GITHUB_RAW hits in 14 days were members of one forum (mathematica.gr,
+-- posting.php / ucp.php bodies). The SSRF probes put it in the query.
+local function post(path, qs, body)
+  return { uri = path, args = qs, method = "POST", ip = "203.0.113.96",
+           headers = { ["content-type"] = "application/x-www-form-urlencoded" }, body = body }
+end
+clean(post("/forum/posting.php", "mode=reply&t=1234",
+           "subject=Re&message=" .. "%CE%94%CE%B5%CE%AF%CF%84%CE%B5+https%3A%2F%2Fraw.githubusercontent.com%2Fuser%2Frepo%2Fmain%2Fnb.m"
+           .. "&post=Submit"), "GITHUB_RAW link in a forum post body")
+clean(post("/forum/ucp.php", "i=ucp_profile&mode=signature",
+           "signature=https://gist.githubusercontent.com/u/abc/raw/x.tex&submit=1"), "GIST_RAW in a signature body")
+fires(q("url=https://raw.githubusercontent.com/projectdiscovery/x/main/a.png&w=1"),
+      "GITHUB_RAW in the query (/_image SSRF probe)", "WAF_C2:TUNNEL:GITHUB_RAW")
+fires(post("/index.php", "src=https://raw.githubusercontent.com/a/b/c.php", "x=1"),
+      "GITHUB_RAW in a POST's query", "WAF_C2:TUNNEL:GITHUB_RAW")
+-- review 2026-12-21: 2 KB of query padding must not push the URL out of reach
+fires(q("pad=" .. string.rep("a", 2100) .. "&url=https://raw.githubusercontent.com/x/y/z.png"),
+      "GITHUB_RAW after 2 KB of query padding", "WAF_C2:TUNNEL:GITHUB_RAW")
+-- the paste / webhook / tunnel hosts still count in the body
+fires(post("/forum/posting.php", "mode=reply", "message=https://pastebin.com/raw/abcd"),
+      "PASTEBIN_RAW in a body", "WAF_C2:TUNNEL:PASTEBIN_RAW")
+fires(post("/x.php", "", "u=https://webhook.site/abc-123"), "WEBHOOK_SITE in a body", "WAF_C2:TUNNEL:WEBHOOK_SITE")
+
 if fails > 0 then
   io.stderr:write(("cfm_waf C2 boundary tests: %d FAILED\n"):format(fails))
   os.exit(1)
