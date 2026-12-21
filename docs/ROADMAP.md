@@ -496,8 +496,9 @@ is the decision log it cites, not a chat):
   licence item): a p0f-style SYN signature (as
   `studio-vitalyn/ngx-tcp-fingerprint`, BSD-2) instead of the JA4T in
   `$cfm_tcpfp`, a CFM hash of the ClientHello instead of JA4N, and the
-  header order (step 6, today lua-resty-core FFI in `log-cfm.lua`) as nginx
-  variables. `challenge.md`'s 2026-09-29 row ("no module for OpenResty /
+  header order as nginx variables (the header order is done: cfm-edge's
+  `$cfm_hdr_names`, patch 0007, its only source since 2026-12-21,
+  `edge-native/0001-header-order`). `challenge.md`'s 2026-09-29 row ("no module for OpenResty /
   Angie") is the original refusal.
 - **The WAF's body parsing and the 32 KB window** — [shadow]. The rules see
   the first 32 KB of a body, so padding puts a payload past the cut
@@ -621,9 +622,9 @@ is the decision log it cites, not a chat):
   rebuild a per-worker policy table (operator, 2026-12-13). The rails
   (`check_site_cache_config.sh`, the parity fixtures) stay the test: a C
   cache must keep every rule they pin.
-- **lua-nginx-module workarounds** — `raw_header()` refusing HTTP/2
-  (`log-cfm.lua`'s header order works around it): fix it in cfm-edge's
-  copy. The `shdict:incr` fix is in (cfm-edge #50); `cfm_shdict.incr` stays
+- **lua-nginx-module workarounds** — `raw_header()` refusing HTTP/2: no
+  reader needs it now (the header order reads cfm-edge's `$cfm_hdr_names`
+  since 2026-12-21). The `shdict:incr` fix is in (cfm-edge #50); `cfm_shdict.incr` stays
   until every node runs that build, then goes.
 
 New ideas this opens (operator discussions, 2026-12-13 / 14), none started.

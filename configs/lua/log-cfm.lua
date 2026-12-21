@@ -860,87 +860,19 @@ end
 -- one both: the same browser would read as two orders), and so are the
 -- edge's own x-cfm-* headers (cfm_tlsfp re-sets X-CFM-TLS, which moves it
 -- to the end) and Host: under HTTP/2 nginx builds it from :authority,
--- first up to 1.29.0 and after every other header from 1.29.1, and
--- lua-nginx-module puts a synthetic one first under HTTP/3, so its place
--- is the edge build's, not the client's. Left out too, the headers one
+-- first up to 1.29.0 and after every other header from 1.29.1, and under
+-- HTTP/3 it is listed only where the client sent a Host header, so its
+-- place is the edge build's, not the client's. Left out too, the headers one
 -- browser adds or drops from one page to the next: If-None-Match /
 -- If-Modified-Since (a revalidation), Cache-Control / Pragma (a reload),
 -- Sec-Fetch-User (a click, not a script navigation), Sec-Purpose /
--- Purpose (a prefetch): kept, a returning visitor would read as two orders. ngx.req.raw_header() refuses HTTP/2, so the names come
--- from the same C call ngx.req.get_headers() makes (lua-resty-core), whose
--- array keeps nginx's arrival order; get_headers() itself drops it into a
--- hash table. Lower-case names (HTTP/2 sends them lower-case anyway).
-local ho_ffi -- nil = not tried yet, false = unavailable
--- NATIVE: header order -> cfm-edge patches/nginx/0007 ($cfm_hdr_names).
---   Stage 3 of 4 (NATIVE DECIDES, 2026-12-20). "ho" / "hn" come from the
---   variable (_M.native_header_names) on a cfm-edge with 0007; the FFI
---   reading below (ho_init, ffi_header_names, _M.header_names) is the
---   fallback for an edge without it, and the shadow while both read:
---   ho_compare() still logs "[cfm_hdr_order] kind=native_diff" when the two
---   disagree and "kind=native_summary" every 10 minutes per worker, as in
---   stage 2 (0 differences in 8.45 M comparisons on all 8 nodes,
---   2026-12-19/20). A diff line with lua=nil now means only that the FFI
---   fallback is off on that worker; "ho" is unaffected there.
---   Moves: only the READING of the header names (the FFI on
---   lua-nginx-module's internal, non-public symbols). Stays here: the gate
---   (a page GET), HO_SKIP, the cap of 99 and the hash (ho_hash), i.e. what
---   the reading means: change them here, never in the patch.
---   Next: stage 4, once every node runs a cfm-edge with 0007: the FFI and
---   the comparison go, and their record is written to edge-native/
---   (README.md there, "In flight").
-local function ho_init()
-  local ok_ffi, ffi = pcall(require, "ffi")
-  local ok_base, base = pcall(require, "resty.core.base")
-  local ok_req = pcall(require, "resty.core.request") -- the cdefs
-  if not (ok_ffi and ok_base and ok_req and type(base) == "table" and base.get_request and base.get_string_buf) then
-    return false
-  end
-  local C = ffi.C
-  local ok = pcall(function()
-    return C.ngx_http_lua_ffi_req_get_headers_count ~= nil and C.ngx_http_lua_ffi_req_get_headers ~= nil
-  end)
-  if not ok then return false end
-  return {
-    ffi = ffi, C = C, base = base,
-    et = ffi.typeof("ngx_http_lua_ffi_table_elt_t*"),
-    es = ffi.sizeof("ngx_http_lua_ffi_table_elt_t"),
-    tr = ffi.new("int[1]"),
-  }
-end
-
-local function ffi_header_names()
-  local f = ho_ffi
-  local r = f.base.get_request()
-  if not r then return nil end
-  local n = tonumber(f.C.ngx_http_lua_ffi_req_get_headers_count(r, 100, f.tr))
-  if not n or n <= 0 then return nil end
-  local buf = f.ffi.cast(f.et, f.base.get_string_buf(n * f.es))
-  if f.C.ngx_http_lua_ffi_req_get_headers(r, buf, n, 0) ~= 0 then return nil end
-  local names = {}
-  for i = 0, n - 1 do
-    local key = buf[i].key
-    names[i + 1] = f.ffi.string(key.data, key.len)
-  end
-  return names
-end
-
--- _M.header_names returns the request's header names in arrival order
--- (lower-case: raw = 0 hands nginx's lowcase_key), or nil; replaceable in
--- tests. A setup or call that throws turns the reading off for the worker
--- (never a Lua error on every page GET).
-function _M.header_names()
-  if ho_ffi == nil then
-    local ok, f = pcall(ho_init)
-    ho_ffi = ok and f or false
-  end
-  if not ho_ffi then return nil end
-  local ok, names = pcall(ffi_header_names)
-  if not ok then
-    ho_ffi = false
-    return nil
-  end
-  return names
-end
+-- Purpose (a prefetch): kept, a returning visitor would read as two orders.
+-- The names come from cfm-edge's $cfm_hdr_names (patches/nginx/0007:
+-- nginx's lowcase_key in arrival order, at most 100, joined by ":"). Until
+-- 2026-12 they came from lua-nginx-module's internal FFI; that reading and
+-- how to put it back are in edge-native/0001-header-order/. On a cfm-edge
+-- without 0007 the variable reads nil and the line carries no "ho" (not
+-- reported, never a guess).
 
 local HO_SKIP = {
   cookie = true, referer = true, host = true,
@@ -949,8 +881,8 @@ local HO_SKIP = {
   ["sec-fetch-user"] = true, ["sec-purpose"] = true, purpose = true,
 }
 
--- ho_hash: the reading's meaning, from an ordered list of names (the FFI's
--- or the variable's): HO_SKIP and x-cfm-* left out, at most 99 kept, their
+-- ho_hash: the reading's meaning, from the ordered list of names:
+-- HO_SKIP and x-cfm-* left out, at most 99 kept, their
 -- CRC-32. Returns the hash and the count, or nil when nothing is left.
 local function ho_hash(names)
   local keep, k = {}, 0
@@ -982,46 +914,13 @@ function _M.native_header_names()
   return t
 end
 
--- The comparison of the two readings (stage 2 on, the FFI's as the shadow
--- since stage 3): per worker, reset with each summary.
-local ho_shadow = { n = 0, diff = 0, logged = 0, since = nil }
-local HO_SHADOW_EVERY = 600 -- seconds between summary lines
-local HO_SHADOW_DIFFS = 5   -- diff lines per worker per summary period
-
-local function ho_compare(hash, k, nh, nk)
-  local st = ho_shadow
-  st.n = st.n + 1
-  if nh ~= hash or nk ~= k then
-    st.diff = st.diff + 1
-    if st.logged < HO_SHADOW_DIFFS then
-      st.logged = st.logged + 1
-      ngx.log(ngx.WARN, "[cfm_hdr_order] kind=native_diff lua=", tostring(hash), "/", tostring(k),
-        " native=", tostring(nh), "/", tostring(nk))
-    end
-  end
-  local now = ngx.now()
-  if st.since == nil then st.since = now end
-  if now - st.since >= HO_SHADOW_EVERY then
-    ngx.log(ngx.WARN, "[cfm_hdr_order] kind=native_summary compared=", st.n, " differs=", st.diff)
-    st.n, st.diff, st.logged, st.since = 0, 0, 0, now
-  end
-end
-
 local function hdr_order(var)
   if var.request_method ~= "GET" then return nil end
   local dest = var.http_sec_fetch_dest
   if dest ~= nil and dest ~= "document" then return nil end
-  local okn, native = pcall(_M.native_header_names) -- a failing read falls back to the FFI
-  if not okn then native = nil end
-  local okf, names = pcall(_M.header_names) -- nor does a failing FFI take the variable's reading
-  local hash, k
-  if okf and type(names) == "table" then hash, k = ho_hash(names) end
-  if type(native) ~= "table" then
-    return hash, k -- an edge without 0007: the FFI's reading, as before
-  end
-  local nh, nk = ho_hash(native)
-  pcall(ho_compare, hash, k, nh, nk) -- the FFI as the shadow: never changes what is returned
-  return nh, nk
+  local names = _M.native_header_names()
+  if type(names) ~= "table" then return nil end -- a cfm-edge without 0007: not reported
+  return ho_hash(names)
 end
 
 

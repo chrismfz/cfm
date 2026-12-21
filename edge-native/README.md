@@ -75,10 +75,13 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
 | Rule 416 (a body that IS a PHP file, `rule_php_file_body`) | `cfm_waf_detectors.lua`: `detect_php_file_body`'s kind (the first 256 bytes: BOM, blanks, `<?php` / `<?=`, the GIF polyglot). Its gates (method, WebDAV, multipart), the CT class (`php_file_body_class`), the mode and `record()` stay in Lua | cfm-edge's native WAF engine (`cfm_waf_rules`, `NATIVE-WAF.md`): rule 416 of `configs/cfm-waf.rules`, its `php_file_start` check, `$cfm_waf_hits` | 1: shadow. The Lua decides; `cfm_waf.lua` `native_decide` logs a disagreement (`[cfm_waf] kind=waf_parity`); `CFG.native_source[416]`. Only where `cfm edge waf on` (off by default, a canary first) | 2026-12-21 |
-| The header order's names (`ho` / `hn`, the extension column) | `log-cfm.lua`: `ho_init`, `ffi_header_names`, `_M.header_names` (lua-nginx-module's internal FFI). The gate, `HO_SKIP`, the cap of 99 and the hash stay in Lua (`ho_hash`) | cfm-edge `patches/nginx/0007`, `$cfm_hdr_names` | 3: native decides. The variable feeds `ho` on an edge with 0007; the FFI is the fallback without it, and the shadow while both read (`[cfm_hdr_order] kind=native_diff` / `kind=native_summary` in the edge's error log). Stage 2 (2026-12-19/20): 0 differences in 8.45 M comparisons on all 8 nodes | 2026-12-20 |
 
 ## Entries
 
-None yet. The native readings so far (JA4 raw extensions, `h2fp`, `tls_rtt`,
+| Entry | What moved | Where it lives now | Lua removed |
+|---|---|---|---|
+| [`0001-header-order`](0001-header-order/README.md) | The header order's names (`ho` / `hn`): lua-nginx-module's internal FFI in `log-cfm.lua` (`ho_init`, `ffi_header_names`, `_M.header_names`) and the stage 2–3 comparison | cfm-edge `patches/nginx/0007`, `$cfm_hdr_names` (cfm-edge 1.31.11-20261219.195728) | 2026-12-21 |
+
+The other native readings so far (JA4 raw extensions, `h2fp`, `tls_rtt`,
 `tcpfp`, `cfm_body`) are new readings, not replacements, and their Lua
 counterparts still run.

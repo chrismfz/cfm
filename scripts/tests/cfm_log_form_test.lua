@@ -448,82 +448,43 @@ do
   -- the header order (step 6): names in arrival order, Cookie / Referer /
   -- Host / x-cfm-* and the per-page headers (revalidation, reload, click,
   -- prefetch) left out, hashed; a GET for a page only
-  local real_names = m.header_names
-  m.header_names = function()
-    return { "host", "user-agent", "cache-control", "cookie", "accept", "sec-fetch-user", "accept-language", "referer",
-      "if-none-match", "x-cfm-tls", "accept-encoding", "pragma", "if-modified-since", "sec-purpose", "purpose" }
-  end
+  local real_names = m.native_header_names
+  local page = { "host", "user-agent", "cache-control", "cookie", "accept", "sec-fetch-user", "accept-language", "referer",
+    "if-none-match", "x-cfm-tls", "accept-encoding", "pragma", "if-modified-since", "sec-purpose", "purpose" }
+  m.native_header_names = function() return page end
   v.connection_requests = "3"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0,"al":"n","ac":"n"}', "the header order (" .. tostring(c[17]) .. ")")
   check(not c[17]:find("user-agent", 1, true), "never a header name in the clear")
-  -- stage 3 (cfm-edge patch 0007): the variable's list decides "ho" and is
-  -- compared with the FFI's (now the shadow); the FFI decides only where
-  -- the variable is absent or its read fails
+  -- the names come only from $cfm_hdr_names (cfm-edge patch 0007) since
+  -- stage 4; the FFI reading and its comparison are gone
+  -- (edge-native/0001-header-order)
   do
-    local logs, real_log, real_now, real_native = {}, ngx.log, ngx.now, m.native_header_names
+    local logs, real_log = {}, ngx.log
     ngx.log = function(_, ...) logs[#logs + 1] = table.concat({ ... }) end
-    local same = m.header_names()
-    m.native_header_names = function() return same end
-    c = cols(line_for(v, nil, FORM, {}))
-    check(c[17] == '{"sf":16,"cr":3,"ho":"6cc0e47b","hn":4,"ck":0,"al":"n","ac":"n"}', "shadow, same list: ho unchanged (" .. tostring(c[17]) .. ")")
-    check(#logs == 0, "shadow, same list: no diff line (" .. table.concat(logs, " | ") .. ")")
     m.native_header_names = function() return { "host", "accept", "user-agent", "accept-language", "accept-encoding" } end
     c = cols(line_for(v, nil, FORM, {}))
-    check(#logs == 1 and logs[1]:find("[cfm_hdr_order] kind=native_diff lua=6cc0e47b/4 native=", 1, true)
-      and logs[1]:find("/4$"), "another list: one diff line (" .. table.concat(logs, " | ") .. ")")
-    local nh = logs[1] and logs[1]:match("native=(%x+)/4$")
-    check(nh and nh ~= "6cc0e47b" and c[17]:find('"ho":"' .. nh .. '","hn":4,', 1, true),
-      "another list: ho is the variable's (" .. tostring(c[17]) .. ")")
-    for _ = 1, 10 do line_for(v, nil, FORM, {}) end
-    check(#logs == 5, "at most 5 diff lines a period (" .. #logs .. ")")
+    check(c[17]:find('"hn":4,', 1, true) and not c[17]:find('"ho":"6cc0e47b"', 1, true), "another list: another order (" .. tostring(c[17]) .. ")")
+    check(#logs == 0, "no comparison line any more (" .. table.concat(logs, " | ") .. ")")
+    ngx.log = real_log
     m.native_header_names = function() return nil end
     c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"6cc0e47b"', 1, true) and #logs == 5, "an edge without 0007: the FFI's ho, nothing compared")
-    m.native_header_names = function() error("boom") end
-    c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"6cc0e47b"', 1, true) and #logs == 5, "a failing variable read: the FFI's ho (" .. tostring(c[17]) .. ")")
-    -- the FFI off (lua=nil) or failing: the variable still decides
-    local real_ffi = m.header_names
-    m.native_header_names = function() return same end
-    m.header_names = function() return nil end
-    c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"6cc0e47b","hn":4,', 1, true), "the FFI off: ho from the variable (" .. tostring(c[17]) .. ")")
-    m.header_names = function() error("ffi") end
-    c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"6cc0e47b","hn":4,', 1, true), "a failing FFI: ho from the variable (" .. tostring(c[17]) .. ")")
-    -- the variable decides even where it leaves nothing, and its list is capped too
-    m.header_names = function() return same end
-    m.native_header_names = function() return { "cookie", "referer", "host" } end
-    c = cols(line_for(v, nil, FORM, {}))
-    check(not c[17]:find('"ho"', 1, true), "the variable leaves nothing: no order, not the FFI's (" .. tostring(c[17]) .. ")")
-    m.native_header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
-    c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"ho":"3a16fcf4","hn":99,', 1, true), "the variable's list capped at 99 (" .. tostring(c[17]) .. ")")
-    m.header_names = real_ffi
-    m.native_header_names = function() return same end
-    ngx.now = function() return 1000 + 600 end
-    line_for(v, nil, FORM, {})
-    check(logs[#logs] == "[cfm_hdr_order] kind=native_summary compared=17 differs=15",
-      "the 10-minute summary (" .. tostring(logs[#logs]) .. ")")
-    ngx.now = function() return 1000 + 601 end
-    m.native_header_names = function() return { "host", "accept" } end
-    line_for(v, nil, FORM, {})
-    check(logs[#logs]:find("kind=native_diff", 1, true), "a new period: diff lines again")
-    ngx.log, ngx.now = real_log, real_now
+    check(c[17] == '{"sf":16,"cr":3,"ck":0,"al":"n","ac":"n"}', "an edge without 0007: no order, the line intact (" .. tostring(c[17]) .. ")")
+    m.native_header_names = function() return page end
     -- the reader of the variable itself
-    m.native_header_names = real_native
     local saved = ngx.var
     ngx.var = { cfm_hdr_names = "host:user-agent:accept" }
-    local nn = m.native_header_names()
+    local nn = real_names()
     check(type(nn) == "table" and #nn == 3 and nn[1] == "host" and nn[3] == "accept", "the variable split on ':'")
     ngx.var = { cfm_hdr_names = "host:a,b:accept" }
-    nn = m.native_header_names()
+    nn = real_names()
     check(type(nn) == "table" and #nn == 3 and nn[2] == "a,b", "a ',' kept in a name (ignore_invalid_headers off) stays one name")
     ngx.var = {}
-    check(m.native_header_names() == nil, "an edge without 0007: nil")
+    check(real_names() == nil, "an edge without 0007: nil")
     ngx.var = { cfm_hdr_names = "" }
-    check(m.native_header_names() == nil, "an empty variable: nil")
+    check(real_names() == nil, "an empty variable: nil")
+    ngx.var = setmetatable({}, { __index = function() error("no ngx.var here") end })
+    check(real_names() == nil, "a failing variable read: nil, never an error")
     ngx.var = saved
   end
   v.http_sec_fetch_dest = "document"
@@ -537,13 +498,13 @@ do
   pv.connection_requests = "2"
   c = cols(line_for(pv, nil, FORM, {}))
   check(not c[17]:find('"ho"', 1, true), "a POST: no order (" .. tostring(c[17]) .. ")")
-  m.header_names = function() return { "cookie", "referer" } end
+  m.native_header_names = function() return { "cookie", "referer" } end
   c = cols(line_for(v, nil, FORM, {}))
   check(not c[17]:find('"ho"', 1, true), "nothing left after the exclusions: no order")
-  m.header_names = function() error("ffi") end
+  m.native_header_names = function() error("boom") end
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":3,"ck":0,"al":"n","ac":"n"}', "a failing read: no order, the line intact (" .. tostring(c[17]) .. ")")
-  m.header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
+  m.native_header_names = function() local t = {} for i = 1, 120 do t[i] = "h" .. i end return t end
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"ho":"3a16fcf4","hn":99,', 1, true), "hn capped at 99, the hash over the same 99 (" .. tostring(c[17]) .. ")")
   -- page hints (2026-12-14): Sec-CH-UA-Platform / Accept-Language /
@@ -564,8 +525,8 @@ do
   c = cols(line_for(v, nil, FORM, {}))
   check(not c[17]:find('"pf"', 1, true) and not c[17]:find('"al"', 1, true), "a sub-resource: no hints (" .. tostring(c[17]) .. ")")
   v.http_sec_fetch_dest, v.http_sec_ch_ua_platform, v.http_accept_language, v.http_accept = nil, nil, nil, nil
-  m.header_names = real_names
-  check(m.header_names() == nil, "no lua-resty-core here: no names, never a guess")
+  m.native_header_names = real_names
+  check(m.native_header_names() == nil, "no $cfm_hdr_names here: no names, never a guess")
   v.connection_requests = "1"
   local p = var("POST", "/my-account/?action=register")
   p.connection_requests = "2"
