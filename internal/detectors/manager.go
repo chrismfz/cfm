@@ -213,8 +213,8 @@ func (m *manager) loop(parent context.Context) {
 		select {
 		case <-parent.Done():
 			m.stopAll()
-			// The daemon stops: close the bridge socket, which reloads keep.
-			webdet.RetainBridgeListeners()
+			// The daemon stops: close the edge sockets, which reloads keep.
+			webdet.RetainEdgeSockets()
 			return
 		case <-t.C:
 			m.maybeReload(parent)
@@ -557,7 +557,7 @@ func (m *manager) maybeReload(parent context.Context) {
 	resetResolvedSources()
 
 	// instantiate + run all enabled sections
-	var bridgeSocks []string // the sockets the started bridges serve on
+	var edgeSocks []string // the sockets the started web detectors serve on
 	for secName, kv := range secs.ByName {
 		if secName == "global" {
 			continue
@@ -754,8 +754,8 @@ func (m *manager) maybeReload(parent context.Context) {
 
 		secSink := newSectionSink(secName, pol, m.opts.Sink, m.opts.FW, enr, m.ignore, chalCooldown, secExclude, leniency)
 
-		if bs, ok := det.(bridgeSockPather); ok {
-			bridgeSocks = append(bridgeSocks, bs.BridgeSockPath())
+		if es, ok := det.(edgeSockPather); ok {
+			edgeSocks = append(edgeSocks, es.EdgeSockPaths()...)
 		}
 
 		m.wg.Add(1)
@@ -786,11 +786,12 @@ func (m *manager) maybeReload(parent context.Context) {
 		}(secName, det)
 	}
 
-	// The bridge socket outlives the Engine (webdet bridge_listener.go): the
-	// new bridge attaches to the listener the old one served on, so a reload
-	// never leaves the socket absent. Close only a listener no bridge started
-	// here wants: the web detector turned off, or EDGE_SOCK moved.
-	webdet.RetainBridgeListeners(bridgeSocks...)
+	// The edge sockets (the bridge's and the log ingest's) outlive the Engine
+	// (webdet bridge_listener.go, ingest_listener.go): the new Engine attaches
+	// to the listeners the old one served on, so a reload never leaves a
+	// socket absent. Close only a listener no detector started here wants:
+	// the web detector turned off, or EDGE_SOCK moved.
+	webdet.RetainEdgeSockets(edgeSocks...)
 
 	// Boot-race re-resolution schedule. A mail register set the pending flag if
 	// its section resolved provisionally while the docker CLI is present — the
@@ -862,10 +863,10 @@ func emptyDetectorSections() Sections {
 	}
 }
 
-// bridgeSockPather is a detector that serves the edge bridge, and on which
-// socket (webdetectorWrapped).
-type bridgeSockPather interface {
-	BridgeSockPath() string
+// edgeSockPather is a detector that serves edge sockets (the bridge and the
+// log ingest), and on which paths (webdetectorWrapped).
+type edgeSockPather interface {
+	EdgeSockPaths() []string
 }
 
 func (m *manager) stopAll() {

@@ -2134,7 +2134,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	<-ctx.Done()
 	// Retired: this bridge stays the listener's handler until its successor
 	// attaches (the edge keeps getting answers from the last state CFM had),
-	// or RetainBridgeListeners closes the listener. Its requests, in flight
+	// or RetainEdgeSockets closes the listener. Its requests, in flight
 	// or still to come, run their hooks inline once the queue is stopped.
 	b.stopHooks(hookDone)
 	return nil

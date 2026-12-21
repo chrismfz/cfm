@@ -207,13 +207,18 @@ func (w *webdetectorWrapped) drainExternal(out chan<- core.Alert) {
 	}
 }
 
-// BridgeSockPath is the socket this detector's bridge serves on ("" when it
-// has none), for the manager's RetainBridgeListeners.
-func (w *webdetectorWrapped) BridgeSockPath() string {
+// EdgeSockPaths are the sockets this detector serves the edge on: its
+// bridge's (when the bridge is on) and its log ingest's, for the manager's
+// RetainEdgeSockets.
+func (w *webdetectorWrapped) EdgeSockPaths() []string {
+	var p []string
 	if b := w.eng.NginxBridge(); b != nil && b.Enabled() {
-		return b.SockPath()
+		p = append(p, b.SockPath())
 	}
-	return ""
+	if s := w.eng.IngestSocketRef(); s != nil {
+		p = append(p, s.SockPath())
+	}
+	return p
 }
 
 func (w *webdetectorWrapped) Name() string         { return w.eng.Name() }
@@ -249,6 +254,8 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 		// Log ingest Unix socket (preferred source for cfm-edge via
 		// log_by_lua_block). Runs unconditionally — if nothing connects, the
 		// arbiter transparently falls back to the file tailer. Zero config.
+		// The socket outlives this Engine (webdet ingest_listener.go): Serve
+		// only makes this Engine the one its lines feed.
 		if sock := w.eng.IngestSocketRef(); sock != nil {
 			w.srvWG.Add(1)
 			go func() {
@@ -1641,7 +1648,7 @@ func edgeOkIPTTL(kv KV) time.Duration {
 	return kvDur(kv, "EDGE_OK_IP_TTL", 0)
 }
 
-// The manager keeps the bridge socket of a started webdetector through this
+// The manager keeps the edge sockets of a started webdetector through this
 // interface; a detector type that stopped satisfying it would have every
-// reload close the socket (bridge_listener_wiring_test.go).
-var _ bridgeSockPather = (*webdetectorWrapped)(nil)
+// reload close them (edge_sockets_wiring_test.go).
+var _ edgeSockPather = (*webdetectorWrapped)(nil)

@@ -30,7 +30,7 @@ import (
 //
 // Now one listener per socket path lives for the daemon: created by the first
 // bridge that serves on the path, kept across reloads, closed only by
-// RetainBridgeListeners (a reload that no longer runs a bridge there, or the
+// RetainEdgeSockets (a reload that no longer runs a bridge there, or the
 // daemon's stop). Each request is handed to the CURRENT bridge's handler,
 // read from an atomic pointer per request: a bridge that starts serving swaps
 // itself in, a retired one stays current until its successor does (its state
@@ -199,12 +199,13 @@ func (l *bridgeListener) close() {
 	}
 }
 
-// RetainBridgeListeners closes every bridge listener whose socket path is not
-// in keep, and removes its socket file. The detectors manager calls it after
-// each (re)start with the socket of the bridge it started, if any (a reload
-// that turns the web detector off, or moves EDGE_SOCK, drops the old socket
-// as a restart would), and with nothing at the daemon's stop.
-func RetainBridgeListeners(keep ...string) {
+// RetainEdgeSockets closes every edge socket listener (the bridge's,
+// bridge_listener.go, and the log ingest's, ingest_listener.go) whose path is
+// not in keep, and removes its socket file. The detectors manager calls it
+// after each (re)start with the sockets of the web detector it started, if
+// any (a reload that turns the web detector off, or moves EDGE_SOCK, drops
+// the old socket as a restart would), and with nothing at the daemon's stop.
+func RetainEdgeSockets(keep ...string) {
 	want := make(map[string]bool, len(keep))
 	for _, p := range keep {
 		if p != "" {
@@ -224,6 +225,9 @@ func RetainBridgeListeners(keep ...string) {
 	for _, l := range drop {
 		l.close()
 		logging.Logf("[nginx_bridge] decision server on unix:%s closed", l.path)
+	}
+	for _, p := range retainIngestListeners(want) {
+		logging.Logf("[webdetector] ingest socket on unix:%s closed", p)
 	}
 }
 

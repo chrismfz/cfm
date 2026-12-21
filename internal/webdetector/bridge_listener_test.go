@@ -32,7 +32,7 @@ func shortSockPath(t *testing.T) string {
 	return p
 }
 
-// closeBridgeListenerForTest closes only path's listener (RetainBridgeListeners
+// closeBridgeListenerForTest closes only path's listener (RetainEdgeSockets
 // with no argument would close every test's).
 func closeBridgeListenerForTest(path string) {
 	bridgeListenersMu.Lock()
@@ -212,7 +212,7 @@ func TestBridgeListenerHandsOverToTheNewestBridge(t *testing.T) {
 		t.Errorf("old bridge's token after the handover: status %d, want 403 (the new bridge answers)", code)
 	}
 
-	RetainBridgeListeners(otherBridgeSocks(sock)...)
+	RetainEdgeSockets(otherEdgeSocks(sock)...)
 	if _, err := os.Lstat(sock); !os.IsNotExist(err) {
 		t.Errorf("socket after the listener closed: %v, want it removed", err)
 	}
@@ -221,8 +221,8 @@ func TestBridgeListenerHandsOverToTheNewestBridge(t *testing.T) {
 	}
 }
 
-// otherBridgeSocks is every listener's path but p: RetainBridgeListeners
-// closes only p, whatever other tests hold.
+// otherBridgeSocks is every bridge listener's path but p (otherEdgeSocks adds
+// the ingest listeners').
 func otherBridgeSocks(p string) []string {
 	bridgeListenersMu.Lock()
 	defer bridgeListenersMu.Unlock()

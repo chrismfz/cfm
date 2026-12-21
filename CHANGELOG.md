@@ -37,6 +37,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   What the edge pushes in that window (`/nginx/observe`, `/nginx/ip`,
   `/nginx/ok/touch`) is accepted and then dropped with the old state, as
   the refused connect lost it before.
+- **The same for the log ingest socket (`/run/cfm/ingest.sock`).** A reload
+  removed and re-created it too (log-cfm.lua's connects failed, nginx logged
+  `[crit]`, and a late removal by the old detector could even unlink the new
+  socket), and closed every pooled edge connection with the old detector.
+  The socket now lives as long as the daemon, like the bridge's, and each
+  line goes to the detector current when it arrives, so a pooled
+  connection carries on across a reload and feeds the new one. Lines that
+  arrive in the seconds before the new detector starts go to the old one
+  and are dropped with its state, as the refused connect lost them before.
+  The ingest source's `sock_listening` now reads false when the socket file
+  was removed under the daemon (it read true).
 
 ## 2026.12.21
 
