@@ -7,6 +7,7 @@ import (
 	"cfm/internal/blocklists"
 	cfgpkg "cfm/internal/config"
 	detpkg "cfm/internal/detectors"
+	"cfm/internal/detectors/paneltakeover"
 	"cfm/internal/edgeban"
 	"cfm/internal/enrich"
 	"cfm/internal/firewall"
@@ -838,6 +839,30 @@ func runDaemon(args []string) {
 		})
 	})
 	defer persistaudit.Shutdown()
+
+	// cPanel account takeover (shadow, docs/panel-takeover.md): a finding is
+	// a notifier alert; its detection_history row is wired with the
+	// webdetector, and the detector itself runs as the [panel_takeover]
+	// section.
+	paneltakeover.SetNotifySink(func(f paneltakeover.Finding) {
+		extra := map[string]string{
+			"account": f.Account, "client": f.ClientKey, "origin": f.Origin,
+			"novelty": f.Novelty, "known_countries": strings.Join(f.Known, ","),
+		}
+		if f.Creator != "" {
+			extra["creator"] = f.Creator
+		}
+		notify.Enqueue(notify.Event{
+			Kind:     paneltakeover.AlertKind,
+			Section:  paneltakeover.AlertSection,
+			When:     f.When,
+			SrcIP:    f.Client,
+			Reason:   f.Message,
+			Severity: f.Severity,
+			Samples:  f.Samples,
+			Extra:    extra,
+		})
+	})
 
 	// Daemon context — created early so sslcollector (started right
 	// below) and any other early-start subsystem can use it for their

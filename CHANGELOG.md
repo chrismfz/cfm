@@ -35,6 +35,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   engine's 416 (`configs/cfm-waf.rules`, rev 2) drops its multipart gate too.
 
 ### Added
+- **cPanel account takeover detector (`panel_takeover`, shadow: alerts
+  only).** A cPanel session from a country the account has not logged in
+  from in a year (or, for an account always on one network, another network),
+  followed within 15 minutes by a risky action: a file uploaded or saved
+  through the File Manager, a mailbox password changed, a mailbox, FTP
+  account, SSH key or cron job added. A new country alone is no alert.
+  Critical when the edge's body facts saw an executable upload (PHP). The
+  finding is a `detection_history` event (`panel_takeover`) and a notifier
+  alert (`PANEL/TAKEOVER`) naming how the session was opened (password,
+  WHM's `create_user_session` as a billing panel's SSO uses it, a WHM
+  transfer); it never blocks. It reads cPanel's `access_log` and
+  `session_log` and the edge's body facts; the first run builds each
+  account's history from cPanel's monthly archives. Root's own "log in to
+  cPanel" from WHM and `ALLOW_NETS` are neither judged nor learned. Runs on
+  every cPanel node, also without a `[panel_takeover]` section. Replayed on
+  orion's December logs it flags the 2026-12-21 takeover (a WHMCS login
+  without 2FA used from the US, a PHP mailer uploaded) and nothing else.
+  `docs/panel-takeover.md`.
 - **`edge_health` check L, `certs-native-fresh`: does cfm-edge's native
   certificate store hold the version the daemon wrote?** The edge's
   `/__ssl_debug` now also reports the native store (`native=`,

@@ -49,8 +49,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"cfm/internal/enrich"
 	"cfm/internal/logging"
+	"cfm/internal/logingeo"
 	"cfm/internal/mailmeter"
 
 	"golang.org/x/text/encoding/htmlindex"
@@ -131,9 +131,9 @@ var (
 	localDomainFiles = []string{"/etc/localdomains", "/etc/virtualdomains", "/etc/virtual/domains"}
 
 	// geoOf resolves an IP to its ISO country ("" when unknown) and ASN (0
-	// when unknown). A var so tests stub it; the default opens the node's
-	// GeoIP databases lazily.
-	geoOf = defaultGeoOf
+	// when unknown). A var so tests stub it; the default is the shared
+	// lookup (internal/logingeo), which opens the GeoIP databases lazily.
+	geoOf = logingeo.Lookup
 )
 
 func init() { abuseOn.Store(true) }
@@ -174,20 +174,6 @@ func keySubject(key string) string {
 	return key
 }
 
-var (
-	geoOnce sync.Once
-	geoEnr  *enrich.Enricher
-)
-
-func defaultGeoOf(ip string) (string, uint) {
-	geoOnce.Do(func() { geoEnr, _ = enrich.New("/etc/cfm", "/var/lib/cfm/maxmind") })
-	if geoEnr == nil {
-		return "", 0
-	}
-	r := geoEnr.LookupGeoFast(ip)
-	return r.CountryISO, r.ASN
-}
-
 // fetcherASNs are the networks whose servers log in to a mailbox on its owner's
 // behalf: Gmail fetching over POP3 or sending "as" the address, Outlook.com,
 // Yahoo, iCloud, Mail.ru / VK's mail collector (rimap*.m.smailru.net — the
@@ -207,19 +193,6 @@ var fetcherASNs = map[uint]bool{
 	47764: true, // Mail.ru / VK
 }
 
-// proxyASNs are corporate security gateways (SASE / secure web gateways): a
-// company sends its staff's traffic out through the vendor's nearest point of
-// presence, which geolocates anywhere (orion, Oct 2026:
-// larrynail@aspirephysiciansolutions.com read from a US phone, the French
-// office and Netskope exits in IN and UG — paged as a hijack every few hours).
-// A paid enterprise tenant, not a VPN anyone can buy: they count as one source
-// with no country, like the fetchers. ASNs checked on RIPEstat (Oct 2026).
-var proxyASNs = map[uint]bool{
-	55256: true,                           // Netskope
-	53813: true, 62044: true, 22616: true, // Zscaler
-	36692: true, // Cisco Umbrella
-}
-
 // authSource normalises a login's source address: "" for an address that is not
 // a remote client (loopback, private: webmail, a local relay), the network for
 // a provider fetching mail, the /64 for IPv6 (one device rotates privacy
@@ -237,7 +210,7 @@ func authSource(ip string) (src, country string) {
 		return "", ""
 	}
 	cc, asn := geoOf(ip)
-	if fetcherASNs[asn] || proxyASNs[asn] {
+	if fetcherASNs[asn] || logingeo.GatewayASN(asn) {
 		return fmt.Sprintf("AS%d", asn), ""
 	}
 	if v4 := pip.To4(); v4 != nil {

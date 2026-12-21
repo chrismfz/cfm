@@ -23,6 +23,7 @@ import (
 	core "cfm/internal/detectors/core"
 	"cfm/internal/detectors/health"
 	"cfm/internal/detectors/meta"
+	"cfm/internal/detectors/paneltakeover"
 	"cfm/internal/detectors/solverfarm"
 	"cfm/internal/logging"
 	"cfm/internal/mailtraffic"
@@ -1275,6 +1276,12 @@ func init() {
 		// Flagged persistence-audit changes (an SSH key or cron line) ride
 		// the same path (docs/persistence-audit.md "Events and alerts").
 		persistaudit.SetHistorySink(func(typ, severity, key, message string, when time.Time) bool {
+			host, _ := os.Hostname()
+			return engine.RecordNodeFaultEvent(health.NodeFaultEvent{Type: typ, Severity: severity, Host: host, Key: key, Message: message, When: when})
+		})
+		// cPanel account takeover findings (shadow) ride the same path
+		// (docs/panel-takeover.md).
+		paneltakeover.SetHistorySink(func(typ, severity, key, message string, when time.Time) bool {
 			host, _ := os.Hostname()
 			return engine.RecordNodeFaultEvent(health.NodeFaultEvent{Type: typ, Severity: severity, Host: host, Key: key, Message: message, When: when})
 		})
