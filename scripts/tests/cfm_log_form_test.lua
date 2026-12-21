@@ -561,6 +561,8 @@ do
   check(sum:find("^%[cfm_log_cost%] kind=summary calls=%d+ sampled=%d+ every=64 us_avg=") ~= nil
     and sum:find("cpu_ms_per_min=", 1, true) and sum:find("flushes=%d+ lines=%d+ kb_sent="),
     "the 10-minute summary (" .. sum .. ")")
+  check(tonumber(sum:match("us_max=([%d.]+)")) and tonumber(sum:match("us_max=([%d.]+)")) > 0
+    and sum:find("body_us_avg=", 1, true), "the clock really timed the calls (" .. sum .. ")")
   local sampled = tonumber(sum:match("sampled=(%d+)"))
   local calls = tonumber(sum:match("calls=(%d+)"))
   check(calls and sampled and calls >= 200 and sampled >= 3 and sampled <= calls / 64 + 1,
@@ -570,15 +572,20 @@ do
   line_for(v, nil, FORM, {})
   check(#logs == 0, "a new period starts: no second summary at once")
   -- a broken clock never touches the line: no timing, the line still sent
-  local saved_ffi = package.loaded.ffi
+  local saved_ffi, saved_pre = package.loaded.ffi, package.preload.ffi
   package.loaded.ffi = nil
   package.preload.ffi = function() error("no ffi") end
   m._cost_reset_clock_for_test()
   local ok = true
   for _ = 1, 130 do if line_for(v, nil, FORM, {}) ~= first then ok = false end end
   check(ok, "no clock: the line is unchanged")
-  package.preload.ffi = nil
+  t = t + 600
+  logs = {}
+  line_for(v, nil, FORM, {})
+  check((logs[#logs] or ""):find("sampled=0 ", 1, true), "no clock: nothing timed (" .. tostring(logs[#logs]) .. ")")
+  package.preload.ffi = saved_pre
   package.loaded.ffi = saved_ffi
+  m._cost_reset_clock_for_test()
   ngx.log, ngx.now = real_log, real_now
 end
 
