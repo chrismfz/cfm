@@ -119,6 +119,9 @@ type LogRec struct {
 	// ingest's "px"); its header bits and cookies are booked apart
 	// (header_readings.go px_*).
 	Proxied bool
+	// distVhost: set by ingest from distributedVhost.observe, read by the
+	// client ledger (dv).
+	distVhost bool
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
@@ -2034,6 +2037,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 		nh := normalizeHost(host)
 		formAbuse.observe(rec, nh, at, e.isBypassed)
+		// Would a challenge keyed on this exact UA on this vhost meet the
+		// request (distributed_vhost.go, shadow)? Own lock.
+		rec.distVhost = distributedVhost.observe(rec, nh, NormalizeUA(rec.UA) == "mozilla", at)
 		// The client ledger (client_ledger.go, shadow): every client's
 		// visit, challenged or not. Own sharded lock.
 		clientLedger.observe(rec, nh, at)

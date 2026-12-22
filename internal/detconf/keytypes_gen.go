@@ -156,6 +156,7 @@ var KeyTypes = map[string]KeyType{
 	"DENIED_IP":                                  KeyInt,
 	"DENIED_USER":                                KeyInt,
 	"DISK_ROOT_PCT":                              KeyInt,
+	"DISTRIBUTED_VHOST_SHADOW":                   KeyBool,
 	"DRY_RUN":                                    KeyBool,
 	"ECC_ALERT":                                  KeyBool,
 	"EDGE_BAN":                                   KeyBool,
