@@ -1,8 +1,11 @@
 package webdetector
 
 import (
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -29,6 +32,7 @@ func TestStrongInput(t *testing.T) {
 		{"a mouse", &humanitySignals{PTR: i(13), TCH: i(0), KEY: i(0), MV: f(398)}, true},
 		{"two touches", &humanitySignals{PTR: i(0), TCH: i(2), KEY: i(0), MV: f(0)}, true},
 		{"two keys", &humanitySignals{PTR: i(0), TCH: i(0), KEY: i(2), MV: f(0)}, true},
+		{"a key next to two pointer events", &humanitySignals{PTR: i(2), TCH: i(0), KEY: i(1), MV: f(0)}, true},
 		{"a touch drag", &humanitySignals{PTR: i(3), TCH: i(1), KEY: i(0), MV: f(0)}, true},
 	} {
 		if got := strongInput(tc.sig); got != tc.want {
@@ -80,5 +84,75 @@ func TestAsnRep_CleanNeedsStrongPeople(t *testing.T) {
 	}
 	if asnRep.clean(asn, now) {
 		t.Fatal("clean with as much farm as strong people (50 weak ones must not outvote it)")
+	}
+}
+
+// Strong people outside the 7-day window clear nothing, and a day saved by an
+// older daemon brings its farm but no strong people.
+func TestAsnRep_StrongWindowAndOldDays(t *testing.T) {
+	resetAsnRep(t)
+	now := time.Now().UTC()
+	today := now.Unix() / 86400
+	asnRep.asns[64511] = &asnRec{Days: []asnDay{{Day: today - asnRepDays, People: 9, Strong: 9}}}
+	if asnRep.clean(64511, now) {
+		t.Fatal("clean on people older than the window")
+	}
+	asnRep.asns[64512] = &asnRec{Days: []asnDay{{Day: today - 1, People: 500, Farm: 7}, {Day: today, People: 7, Strong: 7}}}
+	if asnRep.clean(64512, now) {
+		t.Fatal("clean with no more strong people than farm")
+	}
+	asnRep.asns[64512].Days[1].Strong = 8
+	if !asnRep.clean(64512, now) {
+		t.Fatal("not clean past the old days' farm")
+	}
+}
+
+// With the dedupe full, a repeat strong solve is not counted again.
+func TestAsnRep_StrongNotCountedPastTheDedupe(t *testing.T) {
+	resetAsnRep(t)
+	now := time.Now().UTC()
+	asnRep.note(64513, "ISP", "192.0.2.1", asnPeople, now)
+	for i := len(asnRep.seen); i < asnRepMaxSeen; i++ {
+		asnRep.seen["x"+strconv.Itoa(i)] = struct{}{}
+	}
+	for i := 0; i < 2*asnCleanMinPeople; i++ {
+		asnRep.note(64513, "ISP", "192.0.2.1", asnStrong, now)
+	}
+	if asnRep.clean(64513, now) {
+		t.Fatal("one client cleared its ASN past the dedupe cap")
+	}
+}
+
+// End to end: a verify with the farm's one 0 px pointermove counts as people
+// and never as strong; one that moved counts as both.
+func TestVerify_StrongInputReachesAsnRep(t *testing.T) {
+	resetAsnRep(t)
+	base, _ := startVerifyServer(t) // every client is AS6799
+	post := func(ip, body string) {
+		t.Helper()
+		if resp := postVerify(t, base, ip, "shop.example", confirmUA, body); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s: status=%d, want 303", ip, resp.StatusCode)
+		}
+	}
+	row := func() AsnRepRow {
+		t.Helper()
+		r := asnRep.list(time.Now(), 0, 5)
+		if len(r) != 1 || r[0].ASN != 6799 {
+			t.Fatalf("rows %+v", r)
+		}
+		return r[0]
+	}
+	post("198.51.100.31", `{"v":1,"wd":false,"ptr":1,"tch":0,"key":0,"mv":0}`)
+	if r := row(); r.People != 1 || r.Strong != 0 {
+		t.Fatalf("a token event: people=%d strong=%d, want 1 / 0", r.People, r.Strong)
+	}
+	post("198.51.100.32", `{"v":1,"wd":false,"ptr":12,"tch":0,"key":0,"mv":400}`)
+	r := row()
+	if r.People != 2 || r.Strong != 1 {
+		t.Fatalf("movement: people=%d strong=%d, want 2 / 1", r.People, r.Strong)
+	}
+	b, err := json.Marshal(r)
+	if err != nil || !strings.Contains(string(b), `"people_strong":1`) {
+		t.Fatalf("row %s (%v)", b, err)
 	}
 }

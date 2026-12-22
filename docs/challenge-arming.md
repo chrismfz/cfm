@@ -1433,8 +1433,12 @@ foreign networks read clean there (journal 2026-12-22). It is evidence for
 this count only: such a solve still passes, because 11 % of GR/CY's solves
 with input look the same. `asn_rep` books it as `people_strong` next to
 `people`, which stays as it was for cfm-web. A day saved before the change
-has none, so after the upgrade every ASN is challenged until it has 5 again.
-A farm that sends real-looking movement still gets through this.
+has none but keeps its farm, so for a week after the upgrade an ASN reads
+clean only once its new strong people pass both 5 and the farm of the old
+days: fewer clients are spared at first, never more. Two limits: one unit
+more is enough for a farm (1 px of movement, a second key or touch), so the
+next read must look for that; and a phone's single tap reads weak too, the
+click on the confirm button included.
 
 That makes the arm wider than the shadow's `in` segment. The review of
 12-19 found that sparing "not suspect" would spare every ASN the node had

@@ -20,7 +20,8 @@ import (
 // touch or keys: inputReading), the people side of the ASN counts.
 func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.HumanityInputSome }
 
-// ASN reputation, per node (2026-12-15, SHADOW: scored by nothing).
+// ASN reputation, per node (2026-12-15). Scored by nothing; since 2026-12-19
+// the segment arm reads its clean rule (off by default).
 //
 // Per ASN and per UTC day, the last asnRepDays days: the clients that solved
 // a challenge with real input (people: an upper bound, a farm can fake
@@ -40,7 +41,9 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 //   - GET /api/v1/webdet/asn_rep (MCP asn_reputation), admin only: the
 //     counts, for cfm-web's fleet ASN Reputation page to merge;
 //   - seg= on the solve / reject / ask lines under a vhost arm
-//     (challenge_seg_shadow.go): the node's own suspect list.
+//     (challenge_seg_shadow.go): the node's own suspect list and clean rule;
+//   - the segment arm (vhost_segment.go, CHALLENGE_VHOST_SEGMENT): the clean
+//     rule, to lift an automatic vhost challenge.
 //
 // An ASN is a population, never one client: nothing arms on it.
 //
@@ -77,7 +80,8 @@ type asnDay struct {
 	Early  int32 `json:"early,omitempty"` // bad token / PoW verify_rejects: reported, not in the share
 	// Strong are the people among People whose input was more than a token
 	// event (strongInput): the clean rule's evidence. Absent on a day saved
-	// before 2026-12-22 (not reported, so the day clears nothing).
+	// by an older daemon: such a day adds its farm but no strong people, so
+	// for a week after the upgrade the clean rule errs to challenging.
 	Strong int32 `json:"people_strong,omitempty"`
 }
 
@@ -147,6 +151,8 @@ func (s *asnRepStore) note(asn uint, name, ip string, kind asnKind, at time.Time
 		}
 		if len(s.seen) < asnRepMaxSeen {
 			s.seen[key] = struct{}{}
+		} else if kind == asnStrong {
+			return // not deduped any more: one client could clear its ASN
 		}
 	}
 	r := s.asns[asn]
@@ -270,7 +276,8 @@ func (s *asnRepStore) suspect(asn uint, now time.Time) (suspect, known bool) {
 // input (strongInput) in the window and fewer farm than such people. Any
 // input is not enough: on 2026-12-16/17 a farm of ~1,800 addresses, one solve
 // each with one pointer event of no movement, made 80 foreign networks read
-// clean on one node. No count, a thin one or a
+// clean on one node. A "person" is a client counted once a day, so one
+// regular visitor can count on several days. No count, a thin one or a
 // mixed one is not clean: the client is challenged as before, and its
 // outcome then feeds the counts (the arm never starves its own evidence).
 const asnCleanMinPeople = 5
@@ -472,7 +479,7 @@ func (e *Engine) handleAsnRep(w http.ResponseWriter, r *http.Request) {
 		"asns": asnRep.list(now, minFarm, limit),
 		"rules": map[string]any{
 			"window_days": asnRepDays, "people": "solved a challenge with real input (an upper bound)",
-			"people_strong": "of them, with more than a token event (movement, or repeated touches or keys); the segment arm's clean rule reads these; counted since 2026-12-22",
+			"people_strong": "of them, with more than a token event (movement, or repeated touches or keys); the segment arm's clean rule reads these; counted since this node's upgrade (2026-12-22 or later)",
 			"farm": "rejected at the ChallengeV2 humanity gate, or a web verify with no token or PoW (the page's script never ran; not relayed by a proxy)",
 			"early": "a web verify with a bad token or PoW (a person can get one: an address change, a stale tab); outside farm_share", "unit": "a client (ipkey.Client) once per day",
 			"suspect_min_farm": asnSuspectMinFarm, "suspect_share": asnSuspectShare,

@@ -401,12 +401,13 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   | one pointermove, no movement | 9 % | **83 %** |
   | one touch | 2 % | 1 % |
   | one key | 0.2 % | 2 % |
-  | any of these, or pointer events that never moved | 11 % | 87 % |
+  | all weak shapes (these, one of each kind, pointer events that never moved) | 11 % | 87 % |
 
   GR/CY is a cost reading here, never a criterion: 11 % of its solves look the same, so this is no tell and nobody is refused on it.
 - **Fixed:** the clean rule reads only strong input (`strongInput`, `people_strong`; `challenge-arming.md` §6.6). Replayed over 7 days, qualityweb falls from 90 clean ASNs to 10, all of them people's. The fleet loses three small ones whose people mostly solve with one event: National Infrastructures on orion, Medianet on mars, Cloudflare on earth. They are challenged as before.
 - **The 12-21 read was inflated by the same farm.** Without qualityweb, `seg=in` + `out_new` keeps 90 % of the farm and spares **93 %** of the people, not 96 %. It still passes both S1 bars. The other nodes' people counts carry some of the same shape, so 93 % is an upper reading too.
-- **Open:** the floor of 5 people. Hosting and access networks still read clean at it (Alibaba on titan, HostRoyale on mars, Starlink on rigel). A floor of 10 drops all three and also small Greek networks (Medianet, Information Society, DEH on rigel, OTEnet on virgo and speedhost). The operator's call, on the 12-24 read.
+- **Open:** the floor of 5 people. Hosting and access networks still read clean at it (Alibaba on titan, HostRoyale on mars, Starlink on rigel). A floor of 10 drops all three and also small Greek networks (Medianet, Information Society, DEH on rigel, OTEnet on virgo and speedhost). The operator's call, on a read a week after the upgrade (~12-29), not on 12-24: until then the old days bring their farm without strong people, so fewer networks read clean than the replay's.
+- **Watch for:** the farm sending one unit more (1 px, a second key or touch). `strongInput` would take it for people again.
 
 ### 2026-12-21 — P8 `would_target`, the two-week read, against P10's `seg=` and cfm-web's ASN list (8 nodes, `cfm.challenges.json.log` incl. rotated, ~12-09 → 12-21, read-only)
 
