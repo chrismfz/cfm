@@ -168,16 +168,19 @@ var wafRuleIDs = []WAFRule{
 	// request is the FP to fear). Deferred to the late group.
 	{ID: 333, Name: "rule_php_object_injection_wp_cookie", ReasonFamily: "WAF_RCE", DefaultMode: "block", HoldAutoblock: true},
 	// 334: sqlmap / scanner SQLi shapes past 301 / 309 / 319's value-break
-	// guard (2026-12-21 fleet read: 9 597 matches, 0 legitimate). Logonly
-	// burn-in; its own family, with no block rule, so it arms nothing.
-	{ID: 334, Name: "rule_sqli_shape", ReasonFamily: "WAF_SQLI_SHAPE", DefaultMode: "logonly"},
+	// guard (2026-12-21 fleet read: 9 597 matches, 0 legitimate). challenge_v2
+	// since 2026-12-22, after a 24 h burn-in with 0 legitimate hits; its own
+	// family, with no block rule, so it arms nothing.
+	{ID: 334, Name: "rule_sqli_shape", ReasonFamily: "WAF_SQLI_SHAPE", DefaultMode: "challenge_v2"},
 	// 335: scanner probe markers (OAST canary hosts, SSTI arithmetic, Vite
 	// dev-server paths, an absolute sensitive file as a query value) and
 	// 336: scanner User-Agents rule 201 does not know (2026-12-21 fleet
-	// read: 0 legitimate matches). Logonly burn-in; their own families, with
-	// no block rule, so they arm nothing.
-	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE", DefaultMode: "logonly"},
-	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA", DefaultMode: "logonly"},
+	// read: 0 legitimate matches). challenge_v2 since 2026-12-22, after a 24 h
+	// burn-in; 335's OAST and SSTI_ARITH stay logonly at ANY mode (cfm_waf.lua
+	// PROBE_LOGONLY_TAGS), since real crawlers follow links a scanner left
+	// them in. Their own families, with no block rule, so they arm nothing.
+	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE", DefaultMode: "challenge_v2"},
+	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA", DefaultMode: "challenge_v2"},
 	// 337: a request from a Cloudflare address that names no real client
 	// (no CF-Connecting-IP, the Workers placeholder 2a06:98c0:3600::103, or
 	// another Cloudflare address): Workers used as a rotating proxy pool
@@ -474,6 +477,13 @@ var wafRuleIDs = []WAFRule{
 	// batch would match). Detected in 10011's step-0 pass, recorded late with
 	// the held rules; in BURNIN_ENFORCE_IDS.
 	{ID: 10042, Name: "rule_cve_wp2shell_oversize", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	// 10043: vBulletin runMaths() RCE (CVE-2026-61511) on the ajax/render
+	// route: a number field holding an expression (PAGE_FIELD) or a field
+	// calling a name built from digits (PAYLOAD), or a body the edge did
+	// not hold whole (OVERSIZE). Edge 403 only: the ban is
+	// held per rule (its predecessor 10015 was removed for a ban on forum
+	// mathematics). Late, with the held rules; in BURNIN_ENFORCE_IDS.
+	{ID: 10043, Name: "rule_cve_vbulletin_runmaths", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

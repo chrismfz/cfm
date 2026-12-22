@@ -190,11 +190,13 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	// 2026-12-07, edge 403 only.
 	// 10042 (wp2shell's OVERSIZE, a size on the core batch route) blocks
 	// since it was split from 10011, edge 403 only.
+	// 10043 (vBulletin runMaths, CVE-2026-61511) blocks since 2026-12-22,
+	// edge 403 only.
 	// 419 (cfm-edge's body facts: a disguised or polyglot upload, whole)
 	// blocks since 2026-12-18, edge 403 only.
 	// 418 (cfm-edge's body facts: PHP context in an uploaded file, a marker
 	// past the 32 KB the Lua reads) blocks since 2026-12-19, edge 403 only.
-	for _, id := range []string{"10041", "10042", "333", "419", "418"} {
+	for _, id := range []string{"10041", "10042", "10043", "333", "419", "418"} {
 		if got, ok := wafSecurityRuleOverrides(KV{})[id]; !ok || got != 0 {
 			t.Errorf("RULE_%s should default to the code hold 0, got %d (present=%v)", id, got, ok)
 		}

@@ -27,6 +27,9 @@ local det = require("cfm_waf_detectors")   -- same cached table the engine uses
 waf.set_rule("rule_sqli",               "challenge")
 waf.set_rule("rule_sqli_blind_lexical", "logonly")
 waf.set_rule("rule_sqli_union_variant", "logonly")
+-- 334 reads the same shared pair; logonly here, or its challenge_v2 would take
+-- the headline from 301 at the plain "challenge" set above.
+waf.set_rule("rule_sqli_shape",         "logonly")
 
 -- Count strip computations by wrapping the exported helper the getters call.
 local orig  = det.sqli_scan_strings
