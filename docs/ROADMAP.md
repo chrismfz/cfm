@@ -65,6 +65,9 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
     tokenize as well itself;
   - maintenance: BSD-3, upstream active (v4.0.3 fixed an XSS bypass,
     GHSA-r97g-xfh2-h3jj).
+  - which one: the C library. Measured 2026-12-22, the Rust port
+    (`saarw/libinjectionrs`) misses 1,771 of 80,891 SQLi samples C catches
+    and is ~4x slower (`scripts/waf_corpus/libinjection_bench/README.md`).
 
   The other half of the 2026-11-18 decision stands: a shape the rules miss
   can still get its own measured rule. Rule 301's bareword gap is one
