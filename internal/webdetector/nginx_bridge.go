@@ -237,6 +237,9 @@ type NginxBridge struct {
 	// alone, from the engine's state (crawlerFileLiftOK): the segment arm
 	// (vhost_segment.go) may narrow only that one. Nil = never.
 	AutoArmOnly func(host string) bool
+	// HostChallengeExcluded reports whether host is in the Challenge excludes:
+	// the group challenge (challenge_group_gate.go) leaves it alone. Nil = never.
+	HostChallengeExcluded func(host string) bool
 	// ChallengeAccessNeedsVerifiedBot reports whether an enabled challenge-access
 	// entry scoped to host uses verified_bot, so the FCrDNS good-bot cache is
 	// consulted only when an entry for THIS host can use it (same gate as
@@ -2488,7 +2491,18 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// have caught this client before its challenge? Log only, rate-limited,
 	// from a read-only snapshot; fp is the edge's cfm_tlsfp tuple, rtt / tcp
 	// the connection's tls_rtt / tcpfp (G1c; sent only with fp).
-	noteGroupPreStack(ip, host, uri, qs, ua, q.Get("fp"), q.Get("rtt"), q.Get("tcp"), now)
+	groupIDs := noteGroupPreStack(ip, host, uri, qs, ua, q.Get("fp"), q.Get("rtt"), q.Get("tcp"), now)
+	// The group challenge (CHALLENGE_GROUP_ARM, default off;
+	// challenge_group_gate.go): such a client showing both stack tells meets
+	// this vhost as challenged when it asks for a page, armed or not. Web
+	// scope only.
+	groupArm, groupSpared, groupASN := false, "", uint32(0)
+	if sc := strings.TrimSpace(q.Get("scope")); len(groupIDs) > 0 && groupArmOn.Load() && (sc == "" || sc == "web") &&
+		groupArmPage(method, uri, qs) {
+		groupASN = segmentASN(geoLoaded, geoResult, b, ip)
+		groupSpared = b.groupArmSpares(host, groupASN)
+		groupArm = groupSpared == ""
+	}
 
 	ipAction := "allow"
 	vhAction := "allow"
@@ -2558,6 +2572,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		vhAction = h.Action
 		vhReason = h.Reason
 	}
+	if groupArm && vhAction == "allow" {
+		vhAction = "challenge"
+	}
 
 	scope := strings.TrimSpace(q.Get("scope"))
 	if scope == "" {
@@ -2574,10 +2591,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// malpath challenge revokes the IP's (web) clearance: the solved-ok state
 	// predates it and answered "allow" over that challenge (clearance_revoke.go).
 	// The okstate probe (okstate_probe.go) reads what okState overrode.
-	preOKVh, preOKIP, okOverrode := vhAction, ipAction, false
+	preOKVh, preOKIP, okOverrode, solvedOK := vhAction, ipAction, false, false
 	if b.cfg.OkIPTTL > 0 && clrRevoked == 0 {
 		k := okStateKey{IP: ip, Host: host, Scope: scope}
 		if exp, ok := b.okState[k]; ok && exp.After(now) {
+			solvedOK = true
 			okOverrode = vhAction != "allow" || ipAction != "allow"
 			vhAction = "allow"
 			ipAction = "allow"
@@ -2762,8 +2780,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// enrich: a cache miss there reads no ASN, and a new client would meet the
 	// challenge on its first page.
 	// Cheapest test first: the ASN reading before the engine-state read
-	// (AutoArmOnly copies the manual-arm table).
-	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() &&
+	// (AutoArmOnly copies the manual-arm table). A client the group challenge
+	// covers is never spared.
+	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() && !groupArm &&
 		automaticVhostArmReason(vhReason) &&
 		segmentSpares(uint(segmentASN(geoLoaded, geoResult, b, ip)), now) &&
 		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
@@ -2773,6 +2792,14 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		if ipAction == "allow" {
 			vhostArms.noteSegSpared(host, ip)
 		}
+	}
+
+	switch {
+	case ipAction == "block" || solvedOK:
+	case groupArm && vhAction == "challenge":
+		noteGroupChallenge(groupIDs, ip, host, uri, qs, country, groupASN, now)
+	case groupSpared != "":
+		logGroupArm("group_spared", groupIDs, ip, host, uri, qs, country, groupASN, " why="+groupSpared, now)
 	}
 
 	okStateProbe(ip, host, scope, ua, preOKVh, preOKIP, vhAction, ipAction, okOverrode, now)

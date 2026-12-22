@@ -21,7 +21,7 @@ func withGroupStore(t *testing.T) *challengeGroupStore {
 	t.Helper()
 	prevStore, prevLog, prevLine := challengeGroups, preLog, preLogLine
 	challengeGroups = newChallengeGroupStore()
-	preLog = &preLogLimiter{last: map[string]time.Time{}}
+	preLog = newPreLogLimiter("would_group_pre")
 	preSnap.Store(nil)
 	ConfigureChallengeGroupShadow(true)
 	t.Cleanup(func() {
@@ -241,7 +241,7 @@ func TestWouldGroupPre_Budget(t *testing.T) {
 // A full limiter map that a sweep cannot thin starts over instead of
 // sweeping on every line.
 func TestPreLogLimiter_FullMapStartsOver(t *testing.T) {
-	l := &preLogLimiter{last: map[string]time.Time{}}
+	l := newPreLogLimiter("would_group_pre")
 	now := time.Now()
 	for i := 0; i < groupPreLogMax; i++ {
 		l.last[fmt.Sprintf("c%d|g", i)] = now

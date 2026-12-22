@@ -181,6 +181,8 @@ var challengeJSONLists = map[string]string{
 	"would_group_pre":       "+",
 	"would_group_pre_ja4n":  "+",
 	"would_group_pre_stack": "+",
+	"group_challenge":       "+",
+	"group_spared":          "+",
 }
 
 func challengeJSONValue(key, val string) any {

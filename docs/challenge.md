@@ -935,6 +935,7 @@ Parse every line by key: fields are appended over time.
 | `[challenge] trap=<kind> bound=<0\|1>` | A trap fetched | `ip host tls_fp ua`; one per client, kind and binding a minute |
 | `res_orphan=<why>` | A resource request not bound to its page | per client / host / reason a minute |
 | `[challenge] would_group_pre=<id>[+<id>…]` | A request of a live reject group's fingerprint, device and host, before any challenge (G1b, needs `FP_POLICY`; `CHALLENGE_GROUP_SHADOW`) | `ip host path tls_fp dev`; each group at most once per client per 10 min (the line lists the groups not yet listed), 600 a minute per node, then one `would_group_pre_suppressed=<n> per_min= min=<the minute counted>` line |
+| `[challenge] group_challenge=<ids>` / `group_spared=<ids>` | A client the group challenge (`CHALLENGE_GROUP_ARM`, `challenge-arming.md` §4.4 G3) challenged, or left out | `ip host path cc asn`, then `why=relay_net\|no_asn\|vhost_excluded` when spared; each group once per client and vhost per 10 min, 600 a minute per node, the rest of both on `group_challenge_suppressed=` |
 | `[abuse-shadow] signal=humanity … verdict=would_v2` | An unarmed failing solve (only with `CHALLENGE_V2_ALL = 0`) | `host ip hs tells fp verdict=would_v2`, then `cc asn provider ptr ua_family ua_bot v2_rescued src scope` |
 | `[challenge] ask_miss … not_written= failed= pending_dropped=` | The `challenge_ask_missed` writer went over its hourly budget (3 000), a history append failed, or the pending list was full | `written not_written failed pending_dropped hour_budget` |
 | `[abuse-shadow] signal=ref_join` | A join | `host ref ip asn fp input result away_ip away_asn kind lag_ms` |
@@ -986,7 +987,7 @@ The humanity suffix, in order:
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |
 | `ms`, `solve_ms`, `diff` | Verify ms, client solve ms (`-` unknown), PoW difficulty | solved |
 | `cc`, `asn`, `asn_name`, `ptr` | Network identity, live mmdb and cached PTR; absent when unresolved | all (`verify_reject`: no `ptr`) |
-| `src` | Every source covering (ip, host) at verify: `waf:<id>`, `ip:<rule>`, `vhost:<reason>`, `rule:<id>`, `fp`, `geo`; `-` = none | solved, reject, confirm, `would_v2`, rows |
+| `src` | Every source covering (ip, host) at verify: `waf:<id>`, `ip:<rule>`, `vhost:<reason>`, `rule:<id>`, `group:<id>` (the group challenge, G3), `fp`, `geo`, `list`; `-` = none | solved, reject, confirm, `would_v2`, rows |
 | `scope` | `web` or `panel:<port>` | same |
 | `ref` | Page reference (footer) | solved, reject, confirm, `verify_reject`, `trap`, `res_orphan` |
 | `ja4`, `ja4n`, `ua_stack`, `h2fp`, `tls_rtt`, `tcpfp` | Stack readings (§10) | solved, reject, confirm |

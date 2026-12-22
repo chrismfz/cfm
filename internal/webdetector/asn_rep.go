@@ -32,7 +32,9 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 // share holds; the >= 20 floor can be crossed sooner). Only challenged
 // clients produce outcomes, so the counts describe the ASN's challenged
 // clients, not its whole audience; an unsolicited-grain reject counts as
-// farm too. The fleet replay of 12-15
+// farm too, and an outcome only the group challenge covers is not counted
+// (challenge_group_gate.go: it samples farm-like clients only; its
+// verify_rejects still are). The fleet replay of 12-15
 // (8 nodes, 3 days: 1,954 people, 12,212 farm clients with an ASN) found a
 // list of ASNs at >= 90 % farm on >= 2 nodes covering 90 % of the farm and
 // 112 people (9 GR/CY): docs/challenge-arming.md P10.

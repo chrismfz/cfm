@@ -376,7 +376,7 @@ type HumanitySummary struct {
 	WithContext   int  `json:"with_context"` // lines carrying src= (attributable)
 	UABot         int  `json:"ua_bot"`       // lines whose UA self-declares a bot (unverified)
 	Rescued       int  `json:"rescued"`      // lines with v2_rescued=input: an armed gate would clear them (lines − rescued is an upper bound on the rejects)
-	BySrcKind     []kv `json:"by_src_kind"`  // per line, each distinct kind once: waf/ip/vhost/rule/fp/geo, "-" none, "(unknown)" no src=
+	BySrcKind     []kv `json:"by_src_kind"`  // per line, each distinct kind once: waf/ip/vhost/rule/group/fp/geo/list, "-" none, "(unknown)" no src=
 	BySrc         []kv `json:"by_src"`       // full tokens, e.g. vhost:suspicious_vhost, waf:302
 	ByFP          []kv `json:"by_fp"`
 	ByTells       []kv `json:"by_tells"`

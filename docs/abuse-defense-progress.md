@@ -380,6 +380,25 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-22 night — who the browsing group matches are: proxies that load images; with BOTH stack tells almost no person is left (read-only)
+
+- **The question** (from the midday entry): `would_group_pre_stack` clients that met no challenge and still browse (3+ assets and a cookie). 1,098 then, 1,422 now. virgo and speedhost have none: no group there carries a stack tell.
+- **They are mostly not visitors.** 46 of the 1,422 are GR/CY, nearly all real customers by what they did. The rest come mostly from datacenter and proxy networks (M247, Datacamp, code200, HostRoyale, Huawei Cloud) or, on orion's fmboutique.gr / begreen.gr, from US home lines all wearing Linux Chrome 159. Typically two pages, no referrer, `en`, no click. They read as browsing because they load the images.
+- **Split by which tell the client shows** (`c_relay` / `c_syn_mis` on the `would_group_pre` line; 6 nodes; outcomes ~4 days, ledger the last four files, ~21 to ~37 h; `people` = solved with strong input):
+
+  | tells | farm | people | met no challenge | of those browse | GR/CY among them |
+  |---|---|---|---|---|---|
+  | both | 10,048 | 2 | 33,252 | 1,491 | 1 (a VPN) |
+  | relay only | 7,043 | 20 | 17,457 | 689 | 69 |
+  | SYN only | 1,277 | 11 | 21,091 | 440 | 26 |
+  | varied | 416 | 2 | 1,925 | 49 | 0 |
+
+  So asking for both keeps 53 % of the farm the match finds and loses 95 of the 96 Greek browsing clients. One tell alone is not enough.
+- **What the browse bar hid: Chrome's prefetch proxy.** A GR/CY read without the bar gives 423 `both` ledger lines that met no challenge. In a sample of up to 14 lines a node they are HostRoyale proxies, one-page Mac UAs on home lines, and Google's `*.fetch.tunnel.googlezip.net` (162.120.187–188.x, 72.14.201.x): Chrome fetching a Google result ahead for a real searcher (`ref` search, `el`). It relays by design, so it shows both tells. **Any rule on this must leave it out**, by verified PTR. One real phone with both tells was in the sample too (somabed.gr, 72 assets; it met a challenge).
+- **Not known:** how many of the 33,252 reached the origin, and how many people one page long are among them outside GR/CY.
+- **Proposal for the operator (G3):** challenge a client that matches a group AND shows both tells, on any vhost, Google's prefetch proxy left out; a switch, default off, a canary first.
+- **Operator (same night):** yes, default off in the package and switched on on all 8 nodes at once. Built as `CHALLENGE_GROUP_ARM` (`challenge-arming.md` §4.4 G3). Google is left out by ASN (AS15169), not by PTR: a new address has no known PTR at its first request. Cloudflare, Akamai and Fastly (WARP, iCloud Private Relay) too: 4 of 53,521 both-tells clients. The review added: pages only, no ASN reputation from it, `cc=` on its lines.
+
 ### 2026-12-22 midday — the D3 review: `signal=distributed` separates, `automation` is a label, the groups before the challenge again (8 nodes, read-only)
 
 - **How it was read.**

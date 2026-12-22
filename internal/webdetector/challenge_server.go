@@ -1551,8 +1551,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.WouldGroup = wouldGroupOf(solve)
 					solve.Seg = solve.segReading(verifyAt) // P10 shadow, before the count below
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
-					asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
-					noteChallengeGroupReject(solve, hsSig, verifyAt)                // G0 groups, display only
+					if !solve.onlyGroupSrc() {
+						asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
+					}
+					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups, display only
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
 						noteFormArmVerify(ipStr, host, formArmRejected)    // form arm outcome, log only
@@ -1758,7 +1760,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			}
 		}
 		solve.Seg = solve.segReading(verifyAt) // P10 shadow (challenge_seg_shadow.go)
-		if solve.HasRealInput() {
+		if solve.HasRealInput() && !solve.onlyGroupSrc() {
 			asnRep.note(solve.ASN, solve.ASNName, ipStr, asnPeople, verifyAt) // ASN reputation (asn_rep.go)
 			if solve.StrongInput {
 				asnRep.note(solve.ASN, solve.ASNName, ipStr, asnStrong, verifyAt)

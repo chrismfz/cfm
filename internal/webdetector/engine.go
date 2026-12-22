@@ -983,6 +983,8 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.CrawlerFileLift = e.crawlerFileLiftHook()
 	// The segment arm narrows the automatic arm only (vhost_segment.go).
 	e.nginxBridge.AutoArmOnly = e.crawlerFileLiftOK
+	// The group challenge leaves a Challenge-excluded vhost alone.
+	e.nginxBridge.HostChallengeExcluded = e.hostChallengeExcluded
 
 	// Re-assert manual vhost challenges that survived a restart (loaded from
 	// disk in manualChal.init above) now that the bridge exists — push each with
