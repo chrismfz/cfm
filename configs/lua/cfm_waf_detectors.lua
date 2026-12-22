@@ -22,6 +22,7 @@ local CFG, util
 -- use it (the PHP form reader, the filename*= check) work before _M.init and
 -- with a partial util alike.
 local url_decode_once = require("cfm_waf_util").url_decode_once
+_M.trim_ows = require("cfm_waf_util").trim_ows -- a field: the chunk is at Lua's 200 locals
 local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
 local has, header_string, lower, cap, count_occurs, has_long_b64_blob,
       is_known_legit_php_upload_endpoint, score_obfuscation_blob, begins,
@@ -627,16 +628,22 @@ end
 -- The Content-Type PHP sees: Apache joins a repeated request header with ", "
 -- before handing it to PHP, so a second Content-Type line can carry the
 -- boundary (header_string would read the first only).
+-- Apache also trims the spaces and tabs around each line (mod_php and PHP-FPM,
+-- measured 2026-12-22), while nginx keeps a tab, and in HTTP/2 / 3 a space:
+-- untrimmed, one tab after the boundary or the media type and no rule here
+-- read a file or a field of a body PHP parsed. waf_request_headers trims every
+-- header for the live checks; here too, for a caller with its own table.
 local function php_content_type(headers)
   local v = headers and (headers["Content-Type"] or headers["content-type"])
   if type(v) == "table" then
     local parts = {}
     for _, s in ipairs(v) do
-      if type(s) == "string" and s ~= "" then parts[#parts + 1] = s end
+      s = type(s) == "string" and _M.trim_ows(s) or ""
+      if s ~= "" then parts[#parts + 1] = s end
     end
     return table.concat(parts, ", ")
   end
-  return v or ""
+  return type(v) == "string" and _M.trim_ows(v) or ""
 end
 
 -- The file parts PHP registers in a multipart body, as { filename, s, e }
