@@ -2014,9 +2014,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if rec.Pixel {
 		return
 	}
+	wpLogin := false
 	if rec.Auth != "" {
 		if af, ok := parseAuthField(rec.Auth); ok {
 			outcome := authOutcome(rec, af)
+			wpLogin = af.Tag == "WP_LOGIN" && outcome == "ok"
 			if e.authCorpus != nil {
 				e.authCorpus.addParsed(rec, host, af, outcome)
 			}
@@ -2026,6 +2028,15 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 				e.loginLedger.observeForm(rec, host, af.Tag, outcome, authFormFail(af))
 			}
 		}
+	}
+	// WordPress logins and what an admin does after one, for the
+	// account_takeover detector (wp_admin_feed.go). Own lock.
+	if (wpLogin || wpAdminLine(rec.URI)) && !rec.Bypass && !e.isBypassed(rec.IP) {
+		at := time.Now()
+		if rec.TS > 0 {
+			at = tsToTime(rec.TS)
+		}
+		wpFeed.observe(rec, normalizeHost(host), wpLogin, at)
 	}
 	// The form_abuse signal (form_abuse.go, shadow): a POST to a form
 	// endpoint, and a tracked vhost's document GETs. Own lock.

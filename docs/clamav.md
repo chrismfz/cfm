@@ -64,8 +64,9 @@ WOULD block, never blocks: watch latency and false positives), then
 **What the WAF did.** The edge scans an upload only when the WAF did not
 block it. The alert, the history row (`payload.waf`, `waf_rule_id`,
 `waf_reason`), the log (`waf=`) and the ClamAV page say what it did instead:
-`none` (it ran, no rule matched), `logonly`, `challenge` / `challenge_v2`
-(the site gets the upload only if the visitor passes), or `off` (the WAF did
+`none` (it ran, no rule matched), `partial` (the same, but an exclude or the
+owner's WAF switch keeps some of its rules off on this site), `logonly`,
+`challenge` / `challenge_v2` (the site gets the upload only if the visitor passes), or `off` (the WAF did
 not inspect the request). It is the WAF's part only: a block, a challenge or a
 traffic rule after it, or the site itself, may still have refused the request,
 so read the access log's status before calling a site infected. An edge whose

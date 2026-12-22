@@ -278,6 +278,7 @@ var KeyTypes = map[string]KeyType{
 	"WATCH_FTP":                                  KeyBool,
 	"WATCH_MAIL":                                 KeyBool,
 	"WATCH_SSH":                                  KeyBool,
+	"WATCH_WORDPRESS":                            KeyBool,
 	"WINDOW":                                     KeyDuration,
 	"XH_TRACK":                                   KeyBool,
 	"XH_WINDOW":                                  KeyDuration,

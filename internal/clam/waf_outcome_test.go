@@ -8,6 +8,7 @@ import (
 func TestWAFOutcome(t *testing.T) {
 	for _, c := range []struct{ action, rule, reason, token, text string }{
 		{"none", "", "", "none", "not stopped: no rule matched"},
+		{"partial", "", "", "partial", "not stopped: no active rule matched (this site has WAF excludes)"},
 		{"none", "402", "X", "none", "not stopped: no rule matched"},
 		{"logonly", "402", "WAF_X:Y", "logonly:402", "not stopped: only logged (rule 402, WAF_X:Y)"},
 		{"challenge_v2", "401", "", "challenge_v2:401", "challenged: the site gets the upload only if the visitor passes (rule 401)"},

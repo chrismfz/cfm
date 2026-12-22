@@ -58,6 +58,7 @@ test("what the WAF did with the same request", () => {
   assert.equal(w({}), "not reported", "an older edge: never read as passed");
   assert.equal(w({ waf: "bogus" }), "not reported");
   assert.equal(w({ waf: "none" }), "not stopped: no rule matched");
+  assert.match(w({ waf: "partial" }), /^not stopped: no active rule matched .*excludes/);
   assert.equal(w({ waf: "logonly", waf_rule_id: "402", waf_reason: "WAF_X:Y" }), "not stopped: only logged (rule 402, WAF_X:Y)");
   assert.match(w({ waf: "challenge_v2", waf_rule_id: "401" }), /^challenged: .*\(rule 401\)$/);
   assert.match(w({ waf: "off" }), /^not checked/);

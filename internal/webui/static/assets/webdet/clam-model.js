@@ -112,6 +112,7 @@ export function wafText(row) {
   const rule = p.waf_rule_id ? ` (rule ${p.waf_rule_id}${p.waf_reason ? `, ${p.waf_reason}` : ""})` : "";
   switch (p.waf) {
     case "none": return "not stopped: no rule matched";
+    case "partial": return "not stopped: no active rule matched (this site has WAF excludes)";
     case "logonly": return `not stopped: only logged${rule}`;
     case "challenge":
     case "challenge_v2": return `challenged: the site gets the upload only if the visitor passes${rule}`;

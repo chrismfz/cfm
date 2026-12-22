@@ -293,7 +293,9 @@ thresholds below are the starting ones. The units, as built:
 
 Spray rows carry counts, never a site name, so a scoped caller reading its
 own host's rows sees no other tenant. L3 (vhost
-under attack), L5 and L6 are not built. They need a per-vhost baseline, the
+under attack), L5 and L6 are not built here (since 2026-12-22
+`account_takeover` alerts on the two together, by country: `docs/account-takeover.md`
+"WordPress"). They need a per-vhost baseline, the
 learned admin origins, and the follow-up-request check (§2.1). The other
 CMSes join when the corpus gives them an outcome rule.
 

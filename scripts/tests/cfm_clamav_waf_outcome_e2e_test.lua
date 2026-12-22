@@ -37,6 +37,16 @@ want("logonly", "WAF_T:X", "logonly", 402)
 want("challenge", "WAF_T:X", "challenge", 402)
 want("challenge_v2", "WAF_T:X", "challenge_v2", 402)
 want("raise", nil, "off", nil)
+-- some of the WAF's rules are off for the site: "no rule matched" would mislead
+local wx = require("cfm_waf_excl")
+local skip_for = wx.skip_for
+wx.skip_for = function() return false, nil, true end -- the owner's WAF switch
+want(nil, nil, "partial", nil)
+wx.skip_for = function() return false, { [401] = true }, false end -- a rule exclude
+want(nil, nil, "partial", nil)
+want("logonly", "WAF_T:X", "logonly", 402)
+want("raise", nil, "off", nil)
+wx.skip_for = skip_for
 check(#(run("block")) == 0, "a blocked upload is not scanned")
 
 if fails > 0 then

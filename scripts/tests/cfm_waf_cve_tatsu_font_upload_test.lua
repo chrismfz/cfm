@@ -82,6 +82,10 @@ fires({ body = font({ "x.woff" }, { no_action = true }), args = "action=add%5Fcu
 fires({ body = "action=add_custom_font", ct = "application/x-www-form-urlencoded" }, "ANON", "a probe with no file")
 fires({ uri = "/blog//wp-admin/admin-ajax.php", body = font({ ".a.php" }) }, "PHP_IN_ZIP", "a WordPress in a folder")
 fires({ body = font({ ".a.png" }, { pad = 60000 }):sub(1, 32768) }, "ANON", "a body the edge holds in part")
+-- the zip first: its action lies past what the edge reads
+local function file_first(entry, action) return part("file", zip({ entry }, 60000), "nzg.zip") .. part("action", action) end
+fires({ body = file_first(".a.php", "add_custom_font"):sub(1, 32768) }, "CUT_PHP_IN_ZIP", "the zip before the action, cut")
+fires({ body = file_first(".a.php", "add_custom_font") }, "PHP_IN_ZIP", "the zip before the action, whole")
 fires({ body = font({ ".a.php" }), burnin = true }, "PHP_IN_ZIP", "the burn-in second pass")
 
 -- ── Legitimate traffic ──────────────────────────────────────────────────────
@@ -90,6 +94,9 @@ clean({ body = font({ "icons/a.woff" }, { pad = 60000 }):sub(1, 32768), cookie =
 clean({ body = font({ "plugin/main.php" }, { action = "wpbackitup_upload" }), cookie = LOGIN }, "another action's zip")
 clean({ body = font({ "a.woff" }, { action = "Add_Custom_Font" }) }, "WordPress hook names are case-sensitive")
 clean({ body = "action=save&note=add_custom_font", ct = "application/x-www-form-urlencoded" }, "the word in another field")
+clean({ body = file_first("photos/a.jpg", "contact_upload"):sub(1, 32768) }, "a visitor's large zip sent first")
+clean({ body = file_first("plugin/main.php", "x"):sub(1, 32768), cookie = LOGIN }, "a logged-in user's large zip sent first")
+clean({ body = part("action", "support_upload") .. file_first("plugin/main.php", "x"):sub(1, 40000) }, "another action, then a large zip")
 clean({ uri = "/upload.php", body = font({ "a.woff" }) }, "not admin-ajax.php")
 clean({ method = "GET", args = "action=add_custom_font" }, "a GET uploads nothing")
 

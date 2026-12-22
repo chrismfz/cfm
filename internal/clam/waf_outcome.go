@@ -6,7 +6,8 @@ import "strings"
 // scanned. The edge scans an upload only when the WAF did not block it, so an
 // infected verdict without this says nothing about whether the WAF saw it.
 type WAFOutcome struct {
-	// Action: "none" (the WAF ran, no rule matched), "logonly", "challenge",
+	// Action: "none" (the WAF ran, no rule matched), "partial" (the same,
+	// but an exclude keeps some of its rules off here), "logonly", "challenge",
 	// "challenge_v2", or "off" (the WAF did not inspect the request). Empty:
 	// not reported, from an edge older than the field.
 	Action string
@@ -19,7 +20,7 @@ type WAFOutcome struct {
 func NewWAFOutcome(action, ruleID, reason string) WAFOutcome {
 	switch action = strings.TrimSpace(action); action {
 	case "logonly", "challenge", "challenge_v2":
-	case "none", "off":
+	case "none", "partial", "off":
 		return WAFOutcome{Action: action}
 	default:
 		return WAFOutcome{}
@@ -31,7 +32,7 @@ func NewWAFOutcome(action, ruleID, reason string) WAFOutcome {
 	return WAFOutcome{Action: action, RuleID: ruleID, Reason: strings.TrimSpace(reason)}
 }
 
-// Token is the log form: none | off | <action>[:<rule>] | - (not reported).
+// Token is the log form: none | partial | off | <action>[:<rule>] | - (not reported).
 func (w WAFOutcome) Token() string {
 	if w.Action == "" {
 		return "-"
@@ -55,6 +56,8 @@ func (w WAFOutcome) Text() string {
 	switch w.Action {
 	case "none":
 		return "not stopped: no rule matched"
+	case "partial":
+		return "not stopped: no active rule matched (this site has WAF excludes)"
 	case "logonly":
 		return "not stopped: only logged" + rule
 	case "challenge", "challenge_v2":

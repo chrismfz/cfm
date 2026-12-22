@@ -7,7 +7,8 @@ package takeover
 //
 // It is keyed by whoever logs in: a system user (cPanel account, ssh user and
 // FTP user of one name are one password, so one entry), or an FTP virtual
-// user ("ftp:dev@example.gr"). Places are kept per credential: what the
+// user ("ftp:dev@example.gr"), or a WordPress site ("wp:shop.example.gr": the
+// edge sees no user name). Places are kept per credential: what the
 // password was used from, and apart from it what each ssh key was used from,
 // or a deploy key run from a US build service would make the US a usual
 // place of the account's password.

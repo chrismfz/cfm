@@ -2384,7 +2384,7 @@ if waf_runs then
       -- No WAF rule fired (or the WAF raised under fail_open and inspected
       -- nothing): scan the upload.
       if clamav_ok then
-        local cv = clamav.notify(ip, nil, waf_ran and "none" or "off")
+        local cv = clamav.notify(ip, nil, not waf_ran and "off" or (waf_critical_only or skip_rule_ids) and "partial" or "none")
         if cv and cv.block then
           ngx.header["X-CFM-Action"] = "clam_block"
           log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..

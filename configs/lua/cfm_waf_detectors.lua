@@ -8159,23 +8159,34 @@ end
 --   ANON        any other call without a wordpress_logged_in_ cookie. The
 --               only page that sends this action is the plugin's own settings
 --               screen in wp-admin.
+--   CUT_PHP_IN_ZIP  the zip sent before the action, which then lies past the
+--               bytes the edge reads: no action seen, no login cookie, a PHP
+--               name in the zip. No visitor's form sends that.
 --
--- The gate is the field, read as PHP reads it, on admin-ajax.php. Residual: a
--- junk login cookie together with a zip whose PHP entry lies past the bytes
--- the edge reads (a real font pack is larger than that too, so its size says
--- nothing); the ClamAV upload scan is behind it.
+-- The gate is the field, read as PHP reads it, on admin-ajax.php. Residual,
+-- both by size: a junk field longer than the bytes the edge reads in front of
+-- the rest, and a junk login cookie with a zip whose PHP entry lies past them
+-- (a real font pack is larger than that too, so its size says nothing). The
+-- ClamAV upload scan is behind it.
 function _M.detect_cve_tatsu_font_upload(uri, method, args, body, headers, cookie, _nab, get_fields)
   if method ~= "post" then return nil end
   if not has(lower(uri or ""), "admin-ajax.php") then return nil end
-  if not field_gate_open(method, args, body, headers, _nab, "add_custom_font", true) then return nil end
+  local cut = body_was_cut(body or "", headers)
+  if not cut and not field_gate_open(method, args, body, headers, _nab, "add_custom_font", true) then return nil end
   local f = request_fields(method, args, body, headers, get_fields)
   local hit = false
   for _, a in ipairs(f.action or {}) do
     if a == "add_custom_font" then hit = true; break end
   end
-  if not hit then return nil end
+  local anon = not has(lower(cookie or ""), "wordpress_logged_in_")
+  if not hit then
+    if cut and anon and #(f.action or {}) == 0 and _M.detect_upload_archive_php(body, headers) then
+      return "CUT_PHP_IN_ZIP"
+    end
+    return nil
+  end
   if _M.detect_upload_archive_php(body, headers) then return "PHP_IN_ZIP" end
-  if not has(lower(cookie or ""), "wordpress_logged_in_") then return "ANON" end
+  if anon then return "ANON" end
   return nil
 end
 
