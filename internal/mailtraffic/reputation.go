@@ -10,8 +10,9 @@ package mailtraffic
 //
 //   - mail_provider_blocked: a big provider refused us as blocked (critical;
 //     a warning for Microsoft 365, judged per tenant);
-//   - mail_provider_throttled: a provider rate-limiting us above the
-//     configured attempts per hour or distinct messages per 24 h (warning);
+//   - mail_provider_throttled: a provider holding back our mail, rate limited
+//     or refused for the sender's identity (SPF / DKIM / From:), above the
+//     configured distinct messages in the recent window or in 24 h (warning);
 //   - mail_backscatter: bounces (null sender) still retrying in the queue
 //     over an hour — backscatter to forged senders (warning).
 //
@@ -26,6 +27,9 @@ package mailtraffic
 import (
 	"database/sql"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -50,11 +54,13 @@ type RepConfig struct {
 	// (this clock hour and the previous one: the hourly buckets) that
 	// open mail_provider_blocked (MAIL_REP_BLOCK_MIN, default 1).
 	BlockMin int
-	// ThrottlePerHour: throttle answers from one provider within the recent
-	// window (this clock hour and the previous one) (MAIL_REP_THROTTLE_PER_HOUR, default 30).
+	// ThrottlePerHour: distinct messages one provider newly held back within
+	// the recent window (this clock hour and the previous one). Messages,
+	// never attempts: one message retried 88 times is one
+	// (MAIL_REP_THROTTLE_PER_HOUR, default 10).
 	ThrottlePerHour int
-	// ThrottleMsgs24h: distinct messages throttled by one provider in 24 h
-	// (MAIL_REP_THROTTLE_MSGS_24H, default 50).
+	// ThrottleMsgs24h: distinct messages held back by one provider in 24 h
+	// (MAIL_REP_THROTTLE_MSGS_24H, default 20).
 	ThrottleMsgs24h int
 	// BackscatterStuck: queued bounces still retrying after an hour
 	// (MAIL_REP_BACKSCATTER_STUCK, default 30).
@@ -62,7 +68,7 @@ type RepConfig struct {
 }
 
 // DefaultRepConfig is the shipped defaults.
-var DefaultRepConfig = RepConfig{BlockMin: 1, ThrottlePerHour: 30, ThrottleMsgs24h: 50, BackscatterStuck: 30}
+var DefaultRepConfig = RepConfig{BlockMin: 1, ThrottlePerHour: 10, ThrottleMsgs24h: 20, BackscatterStuck: 30}
 
 var repCfg atomic.Value // RepConfig
 
@@ -111,9 +117,10 @@ const (
 // Identity kinds: who a reputation failure is attributed to.
 const (
 	IdentForwarder  = "forwarder"   // the local address whose forwarder relayed it
-	IdentSender     = "sender"      // the envelope sender of direct mail
+	IdentSender     = "sender"      // the envelope sender of direct mail (of delivered mail too: who writes to the provider)
 	IdentBounce     = "bounce"      // a bounce (null sender) — backscatter
 	IdentDKIMDomain = "dkim_domain" // the DKIM domain Gmail throttles
+	IdentHeaderFrom = "header_from" // the From: address of a message refused for its identity
 )
 
 // reputationClass reports whether a class is about the server's reputation
@@ -134,6 +141,7 @@ type identKey struct{ Group, Class, Kind, Ident string }
 
 type identCell struct {
 	Attempts int64
+	Msgs     int64
 	User     string
 	Score    float64
 }
@@ -143,6 +151,16 @@ type RepDelta struct {
 	Cells  map[repKey]*repCell
 	Idents map[identKey]*identCell
 	nIdent map[string]int // group|class → identities kept (repMaxIdentsPerPoll)
+	msgs   []repMsg       // messages first refused this poll (mail_rep_msg)
+	spool  int            // spool headers read this poll (repMaxSpoolReads)
+}
+
+// repMsg is a refused message kept on disk: its retries come for days, and
+// after a restart (every upgrade) they would otherwise count as new messages
+// from "(unknown)".
+type repMsg struct {
+	id, group, class string
+	o                origin
 }
 
 func newRepDelta() *RepDelta {
@@ -235,6 +253,7 @@ func (r *repTracker) observeAttempt(a mailmeter.Attempt, d *RepDelta, now time.T
 	}
 	c.Attempts++
 	newMsg := true
+	o := r.origins[a.MsgID]
 	// A delivered attempt is its message's last: no retry to fold, so only
 	// failures are remembered (a busy node's deliveries would fill the map).
 	if a.MsgID != "" && a.Class != mailmeter.ClassDelivered {
@@ -249,10 +268,28 @@ func (r *repTracker) observeAttempt(a mailmeter.Attempt, d *RepDelta, now time.T
 				}
 			}
 			r.seen[sk] = now
+			if reputationClass(a.Class) {
+				d.msgs = append(d.msgs, repMsg{a.MsgID, a.Group, a.Class, o})
+			}
 		}
 	}
 	if newMsg {
 		c.Msgs++
+	}
+	kind, ident := IdentSender, o.sender
+	switch {
+	case a.Forwarded:
+		kind, ident = IdentForwarder, a.Forwarder
+	case o.bounce:
+		kind, ident = IdentBounce, "<>"
+	}
+	if a.Class == mailmeter.ClassDelivered {
+		// who writes to a big provider: the other half of "why is it
+		// limiting us" (every small domain summed would only grow the table)
+		if a.Group != mailmeter.ProvOther && ident != "" {
+			d.addIdent(identKey{a.Group, a.Class, kind, ident}, o.user, 0, true)
+		}
+		return
 	}
 	if !reputationClass(a.Class) {
 		return
@@ -263,25 +300,70 @@ func (r *repTracker) observeAttempt(a mailmeter.Attempt, d *RepDelta, now time.T
 	} else {
 		r.samples[sk] = append(s, redactSample(a.Raw))
 	}
-
-	o := r.origins[a.MsgID]
-	kind, ident := IdentSender, o.sender
-	switch {
-	case a.Forwarded:
-		kind, ident = IdentForwarder, a.Forwarder
-	case o.bounce:
-		kind, ident = IdentBounce, "<>"
-	}
 	if ident == "" {
-		ident = "(unknown)"
+		ident = identUnknown
 	}
-	d.addIdent(identKey{a.Group, a.Class, kind, ident}, o.user, o.score)
+	d.addIdent(identKey{a.Group, a.Class, kind, ident}, o.user, o.score, newMsg)
 	if a.DKIMDomain != "" {
-		d.addIdent(identKey{a.Group, a.Class, IdentDKIMDomain, a.DKIMDomain}, "", 0)
+		d.addIdent(identKey{a.Group, a.Class, IdentDKIMDomain, a.DKIMDomain}, "", 0, newMsg)
+	}
+	if a.Class == mailmeter.ClassAuth && newMsg && d.spool < repMaxSpoolReads {
+		// the log has the envelope sender only; what is wrong is the From:
+		d.spool++
+		if from := spoolFrom(a.MsgID); from != "" {
+			who := o.user
+			if who == "" && kind != IdentBounce && ident != identUnknown {
+				who = ident
+			}
+			d.addIdent(identKey{a.Group, a.Class, IdentHeaderFrom, from}, who, 0, true)
+		}
 	}
 }
 
-func (d *RepDelta) addIdent(k identKey, user string, score float64) {
+// identUnknown: a refused message whose arrival was never read (it was queued
+// before the Mail Monitor first ran).
+const identUnknown = "(unknown)"
+
+// repMaxSpoolReads bounds the spool files one poll opens.
+const repMaxSpoolReads = 50
+
+// eximSpoolInput is exim's queue directory (a var so tests point elsewhere).
+var eximSpoolInput = "/var/spool/exim/input"
+
+var (
+	reEximSpoolID = regexp.MustCompile(`^[0-9A-Za-z]{6}-[0-9A-Za-z]{6,11}-[0-9A-Za-z]{2,4}$`)
+	// a header in exim's -H file: `031F From: Shop <a@b.gr>`, folded lines after
+	reSpoolFrom = regexp.MustCompile(`(?mi)^\d{3,}F From:((?:.*)(?:\n[ \t].*)*)`)
+	reAddress   = regexp.MustCompile(`[A-Za-z0-9._%+=-]+@[A-Za-z0-9.-]+`)
+)
+
+// spoolFrom reads the From: address of a message still in exim's queue ("" for
+// any other: delivered, gone, postfix). Read only, header file only.
+func spoolFrom(id string) string {
+	if !reEximSpoolID.MatchString(id) {
+		return ""
+	}
+	for _, p := range []string{filepath.Join(eximSpoolInput, id[5:6], id+"-H"), filepath.Join(eximSpoolInput, id+"-H")} {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		b, _ := io.ReadAll(io.LimitReader(f, 64<<10))
+		_ = f.Close()
+		m := reSpoolFrom.FindSubmatch(b)
+		if m == nil {
+			return ""
+		}
+		// the display name comes first and may itself look like an address
+		if all := reAddress.FindAllString(string(m[1]), -1); len(all) > 0 {
+			return strings.ToLower(all[len(all)-1])
+		}
+		return ""
+	}
+	return ""
+}
+
+func (d *RepDelta) addIdent(k identKey, user string, score float64, newMsg bool) {
 	c := d.Idents[k]
 	if c == nil {
 		gc := k.Group + "|" + k.Class
@@ -296,6 +378,9 @@ func (d *RepDelta) addIdent(k identKey, user string, score float64) {
 		}
 	}
 	c.Attempts++
+	if newMsg {
+		c.Msgs++
+	}
 	if user != "" {
 		c.User = user
 	}
@@ -376,11 +461,64 @@ CREATE TABLE IF NOT EXISTS mail_rep_ident (
 	usr      TEXT    NOT NULL DEFAULT '',  -- cPanel / unix account when known
 	score    REAL    NOT NULL DEFAULT 0,   -- highest SpamAssassin score seen
 	attempts INTEGER NOT NULL,
+	msgs     INTEGER NOT NULL DEFAULT 0,   -- distinct messages (added 2026-12)
 	PRIMARY KEY (bucket, grp, class, kind, ident)
 );
-CREATE INDEX IF NOT EXISTS mail_rep_ident_bucket ON mail_rep_ident(bucket);`
+CREATE INDEX IF NOT EXISTS mail_rep_ident_bucket ON mail_rep_ident(bucket);
+CREATE TABLE IF NOT EXISTS mail_rep_msg (  -- refused messages, for their retries after a restart
+	msgid  TEXT    NOT NULL,
+	grp    TEXT    NOT NULL,
+	class  TEXT    NOT NULL,
+	sender TEXT    NOT NULL,
+	usr    TEXT    NOT NULL,
+	bounce INTEGER NOT NULL,
+	score  REAL    NOT NULL,
+	at     INTEGER NOT NULL,  -- when it was counted
+	PRIMARY KEY (msgid, grp, class)
+);`
 
-func upsertRep(tx *sql.Tx, bucket int64, d *RepDelta) error {
+// migrateRep adds what a database from an older version lacks.
+func migrateRep(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('mail_rep_ident') WHERE name='msgs'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := db.Exec(`ALTER TABLE mail_rep_ident ADD COLUMN msgs INTEGER NOT NULL DEFAULT 0`)
+	return err
+}
+
+// loadRepMsgs restores the tracker's memory of refused messages.
+func (s *Store) loadRepMsgs(r *repTracker, now time.Time) error {
+	rows, err := s.db.Query(`SELECT msgid, grp, class, sender, usr, bounce, score, at FROM mail_rep_msg WHERE at>=?`, now.Add(-repOriginKeep).Unix())
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for rows.Next() {
+		var id, g, c string
+		var o origin
+		var at int64
+		if err := rows.Scan(&id, &g, &c, &o.sender, &o.user, &o.bounce, &o.score, &at); err != nil {
+			return err
+		}
+		o.at = time.Unix(at, 0)
+		if o.sender != "" || o.bounce { // a nameless one stays unknown
+			r.origins[id] = o
+		}
+		if now.Sub(o.at) < repMsgWindow {
+			r.seen[id+"|"+g+"|"+c] = o.at
+		}
+	}
+	return rows.Err()
+}
+
+func upsertRep(tx *sql.Tx, now time.Time, d *RepDelta) error {
+	bucket := bucketOf(now)
 	if len(d.Cells) > 0 {
 		stmt, err := tx.Prepare(`INSERT INTO mail_rep(bucket,grp,class,outcome,fwd,attempts,msgs) VALUES(?,?,?,?,?,?,?)
 			ON CONFLICT(bucket,grp,class,outcome,fwd) DO UPDATE SET attempts=attempts+excluded.attempts, msgs=msgs+excluded.msgs`)
@@ -399,8 +537,8 @@ func upsertRep(tx *sql.Tx, bucket int64, d *RepDelta) error {
 		}
 	}
 	if len(d.Idents) > 0 {
-		stmt, err := tx.Prepare(`INSERT INTO mail_rep_ident(bucket,grp,class,kind,ident,usr,score,attempts) VALUES(?,?,?,?,?,?,?,?)
-			ON CONFLICT(bucket,grp,class,kind,ident) DO UPDATE SET attempts=attempts+excluded.attempts,
+		stmt, err := tx.Prepare(`INSERT INTO mail_rep_ident(bucket,grp,class,kind,ident,usr,score,attempts,msgs) VALUES(?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(bucket,grp,class,kind,ident) DO UPDATE SET attempts=attempts+excluded.attempts, msgs=msgs+excluded.msgs,
 				usr=CASE WHEN excluded.usr<>'' THEN excluded.usr ELSE usr END,
 				score=MAX(score, excluded.score)`)
 		if err != nil {
@@ -408,9 +546,15 @@ func upsertRep(tx *sql.Tx, bucket int64, d *RepDelta) error {
 		}
 		defer stmt.Close()
 		for k, c := range d.Idents {
-			if _, err := stmt.Exec(bucket, k.Group, k.Class, k.Kind, k.Ident, c.User, c.Score, c.Attempts); err != nil {
+			if _, err := stmt.Exec(bucket, k.Group, k.Class, k.Kind, k.Ident, c.User, c.Score, c.Attempts, c.Msgs); err != nil {
 				return err
 			}
+		}
+	}
+	for _, m := range d.msgs {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO mail_rep_msg(msgid,grp,class,sender,usr,bounce,score,at) VALUES(?,?,?,?,?,?,?,?)`,
+			m.id, m.group, m.class, m.o.sender, m.o.user, m.o.bounce, m.o.score, now.Unix()); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -438,6 +582,7 @@ type RepIdent struct {
 	User     string  `json:"user,omitempty"`
 	Score    float64 `json:"spam_score,omitempty"`
 	Attempts int64   `json:"attempts"`
+	Msgs     int64   `json:"msgs"` // distinct messages (0 for rows from before they were counted)
 }
 
 // RepProvider is one provider's reputation picture over a window.
@@ -447,6 +592,8 @@ type RepProvider struct {
 	Classes  map[string]*RepClassCounts `json:"classes"`
 	Top      []RepIdent                 `json:"top,omitempty"`
 	Samples  map[string][]string        `json:"samples,omitempty"`
+	// Senders: whose mail the provider ACCEPTED most (messages delivered)
+	Senders []RepIdent `json:"senders,omitempty"`
 }
 
 // Reputation is the mail_traffic `reputation` block (admin only).
@@ -497,9 +644,9 @@ func (s *Store) repTop(since int64, group string, classes []string, limit int) (
 	if len(classes) == 0 {
 		classes = []string{mailmeter.ClassBlock, mailmeter.ClassThrottle, mailmeter.ClassAuth}
 	}
-	q := `SELECT kind, ident, MAX(usr), MAX(score), SUM(attempts) c FROM mail_rep_ident
+	q := `SELECT kind, ident, MAX(usr), MAX(score), SUM(attempts) c, SUM(msgs) m FROM mail_rep_ident
 		WHERE bucket>=? AND grp=? AND class IN (` + strings.TrimSuffix(strings.Repeat("?,", len(classes)), ",") + `)
-		GROUP BY kind, ident ORDER BY c DESC, ident LIMIT ?`
+		GROUP BY kind, ident ORDER BY m DESC, c DESC, ident LIMIT ?`
 	args := []any{since, group}
 	for _, c := range classes {
 		args = append(args, c)
@@ -513,7 +660,7 @@ func (s *Store) repTop(since int64, group string, classes []string, limit int) (
 	var out []RepIdent
 	for rows.Next() {
 		var r RepIdent
-		if err := rows.Scan(&r.Kind, &r.Ident, &r.User, &r.Score, &r.Attempts); err != nil {
+		if err := rows.Scan(&r.Kind, &r.Ident, &r.User, &r.Score, &r.Attempts, &r.Msgs); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -528,14 +675,19 @@ func classCount(m map[string]*RepClassCounts, class string) RepClassCounts {
 	return *m[class]
 }
 
+// heldBack counts the messages a provider rate limited or refused for the
+// sender's identity (SPF / DKIM / From:): its customers wait either way.
+func heldBack(m map[string]*RepClassCounts) int64 {
+	return classCount(m, mailmeter.ClassThrottle).Msgs + classCount(m, mailmeter.ClassAuth).Msgs
+}
+
 // providerStatus judges one provider over the recent window (this clock hour
 // and the previous one: counts are hourly buckets).
 func providerStatus(group string, last map[string]*RepClassCounts, day map[string]*RepClassCounts, cfg RepConfig) string {
 	if classCount(last, mailmeter.ClassBlock).Attempts >= int64(cfg.BlockMin) && group != mailmeter.ProvOther {
 		return "blocked"
 	}
-	if group != mailmeter.ProvOther && (classCount(last, mailmeter.ClassThrottle).Attempts >= int64(cfg.ThrottlePerHour) ||
-		classCount(day, mailmeter.ClassThrottle).Msgs >= int64(cfg.ThrottleMsgs24h)) {
+	if group != mailmeter.ProvOther && (heldBack(last) >= int64(cfg.ThrottlePerHour) || heldBack(day) >= int64(cfg.ThrottleMsgs24h)) {
 		return "throttled"
 	}
 	return "ok"
@@ -565,6 +717,11 @@ func (s *Store) ReputationView(now time.Time, hours, limit int) (*Reputation, er
 			return nil, err
 		}
 		p.Top = top
+		if g != mailmeter.ProvOther {
+			if p.Senders, err = s.repTop(bucketOf(now.Add(-time.Duration(hours)*time.Hour)), g, []string{mailmeter.ClassDelivered}, limit); err != nil {
+				return nil, err
+			}
+		}
 		for _, c := range []string{mailmeter.ClassBlock, mailmeter.ClassThrottle, mailmeter.ClassAuth} {
 			if smp := rt.samplesOf(g, c); len(smp) > 0 {
 				if p.Samples == nil {
@@ -647,28 +804,102 @@ func repFindings(st *Store, rt *repTracker, now time.Time, open, held map[string
 		}
 		// throttled
 		key = "mail:throttled:" + g
-		thr1h := classCount(last[g], mailmeter.ClassThrottle)
-		thr24 := classCount(day[g], mailmeter.ClassThrottle)
-		over := thr1h.Attempts >= int64(cfg.ThrottlePerHour) || thr24.Msgs >= int64(cfg.ThrottleMsgs24h)
+		n2, n24 := heldBack(last[g]), heldBack(day[g])
+		over := n2 >= int64(cfg.ThrottlePerHour) || n24 >= int64(cfg.ThrottleMsgs24h)
 		if open[key] {
-			over = thr1h.Attempts >= int64(cfg.ThrottlePerHour+1)/2 || thr24.Msgs >= int64(cfg.ThrottleMsgs24h+1)/2
+			over = n2 >= int64(cfg.ThrottlePerHour+1)/2 || n24 >= int64(cfg.ThrottleMsgs24h+1)/2
 		}
 		if over {
-			msg := fmt.Sprintf("%s is rate-limiting this server: %d attempts in the last 2h, %d (%d messages) in 24h%s",
-				g, thr1h.Attempts, thr24.Attempts, thr24.Msgs, pathSplit(thr24))
-			msg += topSuffix(st, since24, g, mailmeter.ClassThrottle)
-			msg += sampleSuffix(rt, g, mailmeter.ClassThrottle)
-			out = append(out, AbuseView{Type: TypeProviderThrottled, Severity: "warning", Key: key, Message: clipRep(msg), Subject: g, Recent: thr24.Attempts})
+			msg := fmt.Sprintf("%s holds back mail from this server: %d messages in 24h, %d of them in the last 2h", g, n24, n2)
+			msg += heldBackDetail(st, since24, g, day[g])
+			if classCount(day[g], mailmeter.ClassThrottle).Msgs > 0 {
+				msg += sampleSuffix(rt, g, mailmeter.ClassThrottle)
+			} else {
+				msg += sampleSuffix(rt, g, mailmeter.ClassAuth)
+			}
+			thr24, auth24 := classCount(day[g], mailmeter.ClassThrottle), classCount(day[g], mailmeter.ClassAuth)
+			out = append(out, AbuseView{Type: TypeProviderThrottled, Severity: "warning", Key: key, Message: clipRep(msg), Subject: g, Recent: thr24.Attempts + auth24.Attempts})
 		}
 	}
 	return out
 }
 
+// heldBackDetail says why and who, one " · " part each (cfm-web shows a line
+// per part): wrong sender identity, forwarders, senders, then who writes to
+// this provider most.
+func heldBackDetail(st *Store, since int64, group string, day map[string]*RepClassCounts) string {
+	const show = 3
+	pick := func(class string, kinds ...string) string {
+		top, err := st.repTop(since, group, []string{class}, 50)
+		if err != nil {
+			return ""
+		}
+		var parts []string
+		for _, t := range top {
+			for _, k := range kinds {
+				if t.Kind == k && t.Ident != identUnknown && t.Ident != "(other)" && len(parts) < show {
+					parts = append(parts, identLabel(t))
+				}
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
+	var out string
+	add := func(label, who string) {
+		if who != "" {
+			out += " · " + label + ": " + who
+		}
+	}
+	if n := classCount(day, mailmeter.ClassAuth).Msgs; n > 0 {
+		who := pick(mailmeter.ClassAuth, IdentHeaderFrom)
+		if who == "" {
+			who = pick(mailmeter.ClassAuth, IdentSender, IdentForwarder, IdentBounce)
+		}
+		add(fmt.Sprintf("wrong From/SPF/DKIM (%d)", n), who)
+		if who == "" {
+			out += fmt.Sprintf(" · wrong From/SPF/DKIM: %d", n)
+		}
+	}
+	if n := classCount(day, mailmeter.ClassThrottle).Msgs; n > 0 {
+		out += fmt.Sprintf(" · rate limited: %d", n)
+		add("forwarders", strings.ReplaceAll(pick(mailmeter.ClassThrottle, IdentForwarder), " (forward)", ""))
+		add("senders", pick(mailmeter.ClassThrottle, IdentSender, IdentBounce))
+		add("DKIM domains", strings.ReplaceAll(pick(mailmeter.ClassThrottle, IdentDKIMDomain), "DKIM ", ""))
+	}
+	add("most mail to "+group, pick(mailmeter.ClassDelivered, IdentSender, IdentForwarder))
+	return out
+}
+
+// identLabel is one identity with its message count.
+func identLabel(t RepIdent) string {
+	p := t.Ident
+	switch t.Kind {
+	case IdentForwarder:
+		p += " (forward)"
+	case IdentDKIMDomain:
+		p = "DKIM " + p
+	case IdentBounce:
+		p = "bounces"
+	case IdentHeaderFrom:
+		if t.User != "" {
+			return fmt.Sprintf("%s as %s ×%d", t.User, p, max(t.Msgs, 1))
+		}
+	}
+	if t.User != "" {
+		p += " [" + t.User + "]"
+	}
+	n := t.Msgs
+	if n == 0 {
+		n = t.Attempts // counted before messages were, or only retries since
+	}
+	return fmt.Sprintf("%s ×%d", p, n)
+}
+
 // clipRep bounds a reputation message: longer than the abuse findings' (it
 // carries the split, the top senders and a sample answer), still one post.
 func clipRep(s string) string {
-	if r := []rune(s); len(r) > 480 {
-		return string(r[:479]) + "…"
+	if r := []rune(s); len(r) > 700 {
+		return string(r[:699]) + "…"
 	}
 	return s
 }
@@ -688,19 +919,9 @@ func topSuffix(st *Store, since int64, group, class string) string {
 	}
 	parts := make([]string, 0, len(top))
 	for _, t := range top {
-		p := t.Ident
-		switch t.Kind {
-		case IdentForwarder:
-			p += " (forward)"
-		case IdentDKIMDomain:
-			p = "DKIM " + p
-		case IdentBounce:
-			p = "bounces"
+		if t.Kind != IdentHeaderFrom {
+			parts = append(parts, identLabel(t))
 		}
-		if t.User != "" {
-			p += " [" + t.User + "]"
-		}
-		parts = append(parts, fmt.Sprintf("%s ×%d", p, t.Attempts))
 	}
 	return " · top: " + strings.Join(parts, ", ")
 }

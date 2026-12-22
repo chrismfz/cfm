@@ -414,3 +414,137 @@ func TestUnderPeakRunsSortLast(t *testing.T) {
 		t.Fatalf("the real spike first: %+v %v", an, err)
 	}
 }
+
+// withDomainOwners writes a userdomains ("dom: account") as both the served
+// domains and their owners.
+func withDomainOwners(t *testing.T, lines ...string) {
+	t.Helper()
+	withLocalDomains(t, lines...)
+	orig := domainOwnerFiles
+	domainOwnerFiles = localDomainFiles
+	t.Cleanup(func() { domainOwnerFiles = orig })
+}
+
+// Dec 2026: 22 warnings named a tell that was none: a mailbox sending as
+// itself whose domain receives mail elsewhere, read receipts (the empty
+// sender), a customer's other domain or subdomain.
+func TestSenderTellsAreAboutAnotherOwner(t *testing.T) {
+	withDomainOwners(t, "*: nobody", "shop.gr: shopuser", "shop.edu.gr: shopuser", "host.gr: host", "tenant.host.gr: tenant", "other.gr: other")
+	for _, tc := range []struct {
+		name, mailbox, from string
+		foreign, other      bool
+	}{
+		{"itself, domain not listed", "info@workspace.gr", "info@workspace.gr", false, false},
+		{"empty sender", "info@shop.gr", "<>", false, false},
+		{"another domain of the account", "info@shop.gr", "info@shop.edu.gr", false, false},
+		{"its own subdomain", "info@shop.gr", "noreply@news.shop.gr", false, false},
+		{"another account", "info@shop.gr", "info@other.gr", false, true},
+		{"the host's parent domain", "info@tenant.host.gr", "billing@host.gr", false, true},
+		{"a subdomain of another account", "info@host.gr", "info@tenant.host.gr", false, true},
+		{"not here", "info@shop.gr", "ceo@bank.example", true, true},
+	} {
+		tr := newTracker()
+		sendAs(tr, tc.mailbox, tc.from, 6)
+		c := tr.context("auth:"+tc.mailbox, tc.mailbox)
+		if c.ForeignFrom != tc.foreign || c.OtherFrom != tc.other || c.abusive() != (tc.foreign || tc.other) {
+			t.Errorf("%s: %+v", tc.name, c)
+		}
+	}
+	if foreignSender("a@www.shop.gr") || !foreignSender("a@gmail.com") {
+		t.Error("a served domain's subdomain is served, gmail.com is not")
+	}
+}
+
+// evafeiadis, lpr (Dec 2026): an e-shop's busy day at 3–4× is listed, not
+// paged; the hacked sites ran at 11–45× and still warn, tell or no tell.
+func TestMildScriptSpikeIsVolumeOnly(t *testing.T) {
+	for _, tc := range []struct {
+		a    Anomaly
+		mild bool
+	}{
+		{Anomaly{Kind: "spike", Recent: 121, Ratio: 3.3}, true},
+		{Anomaly{Kind: "spike", Recent: 37, Ratio: 11}, false},
+		{Anomaly{Kind: "spike", Recent: 400, Ratio: 4}, false},
+		{Anomaly{Kind: "new-sender", Recent: 60}, false},
+	} {
+		if got := mildScriptSpike(tc.a); got != tc.mild {
+			t.Errorf("%+v: %v", tc.a, got)
+		}
+	}
+	st := openTemp(t)
+	for d := 1; d <= 5; d++ {
+		if err := st.AddReport(spikeT.Add(-time.Duration(d)*24*time.Hour), localReport("shop", 9)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.AddReport(spikeT.Add(-time.Hour), localReport("shop", 60)); err != nil {
+		t.Fatal(err)
+	}
+	fs, _, _, _ := newTracker().evaluateWith(st, spikeT, nil, nil)
+	if len(fs) != 1 || fs[0].Severity != "info" || !strings.Contains(fs[0].Message, "usual 9.0/h) · volume only") {
+		t.Fatalf("a busy shop: %+v", fs)
+	}
+	tr := newTracker() // the same volume, bouncing: a tell
+	for i := 0; i < 40; i++ {
+		tr.outcomes["local:shop"] = append(tr.outcomes["local:shop"], outcome{at: spikeT, bounced: true})
+	}
+	fs, _, _, _ = tr.evaluateWith(st, spikeT, nil, nil)
+	if len(fs) != 2 || fs[0].Severity != "warning" {
+		t.Fatalf("bouncing: a warning: %+v", fs)
+	}
+}
+
+// oionei (Dec 2026): a mailbox that rarely sends, writing its greetings from
+// one Greek address with nothing bouncing, is listed, not paged. Any one of
+// the conditions missing keeps the warning.
+func TestGreetingsFromHomeAreNotAnAlert(t *testing.T) {
+	withDomainOwners(t, "oio.gr: oio", "oio.edu.gr: oio")
+	stubGeo(t, func(ip string) (string, uint) {
+		if strings.HasPrefix(ip, "9.") {
+			return "NL", 1
+		}
+		return "GR", 3
+	})
+	run := func(n int, from string, bounced int, ip func(int) string) (*tracker, *Store, []abuseFinding) {
+		st := openTemp(t)
+		addOut(t, st, "info@oio.gr", spikeT.Add(-time.Hour), n)
+		tr := newTracker()
+		ts := spikeT.Add(-30 * time.Minute).Format("2006-01-02 15:04:05")
+		for i := 0; i < 40; i++ {
+			tr.observeExim(fmt.Sprintf("%s 1abc <= %s H=(x) [%s]:1 P=esmtpsa A=dovecot_login:info@oio.gr S=1 for c%d@gmail.com", ts, from, ip(i), i), spikeT)
+			tr.outcomes["auth:info@oio.gr"] = append(tr.outcomes["auth:info@oio.gr"], outcome{at: spikeT.Add(-20 * time.Minute), bounced: i < bounced})
+		}
+		fs, _, _, _ := tr.evaluateWith(st, spikeT, nil, nil)
+		return tr, st, fs
+	}
+	home := func(int) string { return "79.1.1.1" }
+	tr, st, fs := run(79, "info@oio.edu.gr", 1, home)
+	if f := outFinding(t, fs); f == nil || f.Severity != "info" || !strings.Contains(f.Message, "(it rarely sends mail) · volume only · from one address in GR") {
+		t.Fatalf("greetings from the office: %+v", fs)
+	}
+	// two hours on the messages are out of the context, not of the counters:
+	// the open finding must not rise to a warning by itself
+	later := spikeT.Add(100 * time.Minute)
+	fs, _, _, _ = tr.evaluateWith(st, later, map[string]bool{"mail:out:info@oio.gr": true}, nil)
+	if f := outFinding(t, fs); f != nil && f.Severity != "info" {
+		t.Fatalf("no new evidence, no rise: %+v", f)
+	}
+	for name, tc := range map[string]struct {
+		n, bounced int
+		from       string
+		ip         func(int) string
+		sev        string
+	}{
+		"abroad":         {79, 0, "info@oio.gr", func(int) string { return "9.1.1.1" }, "warning"},
+		"two addresses":  {79, 0, "info@oio.gr", func(i int) string { return fmt.Sprintf("79.1.1.%d", i%2+1) }, "warning"},
+		"bouncing":       {79, 5, "info@oio.gr", home, "warning"},
+		"another sender": {79, 0, "x@gmail.com", home, "warning"},
+		"empty sender":   {79, 0, "<>", home, "warning"},
+		"200 and more":   {200, 0, "info@oio.gr", home, "critical"},
+	} {
+		_, _, fs := run(tc.n, tc.from, tc.bounced, tc.ip)
+		if f := outFinding(t, fs); f == nil || f.Severity != tc.sev {
+			t.Errorf("%s: want %s: %+v", name, tc.sev, fs)
+		}
+	}
+}

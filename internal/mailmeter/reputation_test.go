@@ -71,15 +71,18 @@ func TestReputationProvider(t *testing.T) {
 
 func TestReasonClass(t *testing.T) {
 	for reason, want := range map[string]string{
-		"550 5.7.1 Service unavailable, Client host [1.2.3.4] blocked using Spamhaus":  ClassBlock,
-		"554 5.7.1 1.2.3.4 listed at b.barracudacentral.org":                           ClassBlock,
-		"550 5.7.511 Access denied, banned sending IP [1.2.3.4]":                       ClassBlock,
-		"451 4.7.650 The mail server [1.2.3.4] has been temporarily rate limited":      ClassThrottle,
-		"421 4.7.0 [TSS09] All messages from 1.2.3.4 will be permanently deferred":     ClassThrottle,
-		"550 5.7.1 Email rejected per DMARC policy for shop.gr":                        ClassAuth,
-		"550 5.7.27 sender not authorized to send":                                     ClassAuth,
-		"550 5.1.1 <a@b>: Recipient address rejected: User unknown in virtual mailbox": ClassRecipient,
-		"452 4.2.2 The email account that you tried to reach is over quota":            ClassOther,
+		"550 5.7.1 Service unavailable, Client host [1.2.3.4] blocked using Spamhaus":                  ClassBlock,
+		"554 5.7.1 1.2.3.4 listed at b.barracudacentral.org":                                           ClassBlock,
+		"550 5.7.511 Access denied, banned sending IP [1.2.3.4]":                                       ClassBlock,
+		"451 4.7.650 The mail server [1.2.3.4] has been temporarily rate limited":                      ClassThrottle,
+		"421 4.7.0 [TSS09] All messages from 1.2.3.4 will be permanently deferred":                     ClassThrottle,
+		"550 5.7.1 Email rejected per DMARC policy for shop.gr":                                        ClassAuth,
+		"421-4.7.32 Your email has been rate limited because the From: header (RFC5322) isn't aligned": ClassAuth,
+		"421-4.7.27 Your email has been rate limited because SPF authentication didn't pass":           ClassAuth,
+		"421-4.7.28 mail sent from your domain has been temporarily rate limited":                      ClassThrottle,
+		"550 5.7.27 sender not authorized to send":                                                     ClassAuth,
+		"550 5.1.1 <a@b>: Recipient address rejected: User unknown in virtual mailbox":                 ClassRecipient,
+		"452 4.2.2 The email account that you tried to reach is over quota":                            ClassOther,
 		"Connection timed out": ClassOther,
 		// a domain in the message on a domain list: the sender's content, not our IP
 		"554 5.7.1 Rejected: domain present in the Spamhaus DBL, see https://www.spamhaus.org/query/dbl?domain=x.gr": ClassOther,

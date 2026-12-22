@@ -2,6 +2,7 @@ package mailtraffic
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,8 +65,8 @@ func TestReputation_BlockedForwarderAttributed(t *testing.T) {
 	}
 }
 
-// 300 retries of the same 5 messages are 300 attempts and 5 messages, and
-// one finding per provider, not one per retry.
+// 300 retries of the same 5 messages are 300 attempts and 5 messages: no
+// finding on retries alone; 10 messages are one finding, not one per retry.
 func TestReputation_RetriesAreOneMessage(t *testing.T) {
 	c, log, now := repSetup(t)
 	var lines []string
@@ -82,6 +83,14 @@ func TestReputation_RetriesAreOneMessage(t *testing.T) {
 	if got == nil || got.Attempts != 300 || got.Msgs != 5 {
 		t.Fatalf("want 300 attempts / 5 msgs, got %+v", got)
 	}
+	if vs := repFindings(c.st, c.rep, now, map[string]bool{}, map[string]bool{}); len(vs) != 0 {
+		t.Fatalf("5 messages retried 300 times are 5 messages: %+v", vs)
+	}
+	lines = lines[:0]
+	for i := 5; i < 10; i++ {
+		lines = append(lines, fmt.Sprintf(`2026-12-10 21:29:00 1xbAAA-0000000AAAA-000%d == someone%d@gmail.com R=dkim_lookuphost T=dkim_remote_smtp defer (-44) H=gmail-smtp-in.l.google.com [172.253.143.26]: SMTP error from remote mail server after end of data: 421-4.7.28 Gmail has detected an unusual rate of unsolicited mail.`, i, i))
+	}
+	feedRep(t, c, now, log, lines...)
 	vs := repFindings(c.st, c.rep, now, map[string]bool{}, map[string]bool{})
 	n := 0
 	for _, v := range vs {
@@ -97,18 +106,18 @@ func TestReputation_RetriesAreOneMessage(t *testing.T) {
 func TestReputation_ThrottleBelowThresholdIsQuiet(t *testing.T) {
 	c, log, now := repSetup(t)
 	var lines []string
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 4; i++ {
 		lines = append(lines, fmt.Sprintf(`2026-12-10 21:20:%02d 1xbCCC-0000000CCCC-00%02d == y@yahoo.gr R=dkim_lookuphost T=dkim_remote_smtp defer (-46) H=mx-aol.mail.gm0.yahoodns.net [67.195.228.86]: SMTP error from remote mail server after pipelined MAIL FROM:<x@earth.myip.gr> SIZE=8937: 421 4.7.0 [TSS04] Messages from 84.54.49.203 temporarily deferred due to unexpected volume or user complaints`, i, i))
 	}
 	feedRep(t, c, now, log, lines...)
 	if vs := repFindings(c.st, c.rep, now, map[string]bool{}, map[string]bool{}); len(vs) != 0 {
-		t.Fatalf("10 throttles are under the threshold: %+v", vs)
+		t.Fatalf("4 messages are under the threshold: %+v", vs)
 	}
 	// an OPEN finding stays open down to half
 	if vs := repFindings(c.st, c.rep, now, map[string]bool{"mail:throttled:yahoo_aol": true}, map[string]bool{}); findView(vs, "mail:throttled:yahoo_aol") != nil {
-		t.Fatalf("10 attempts / 10 msgs are under half of 30/50 too: %+v", vs)
+		t.Fatalf("4 messages are under half of 10 / 20 too: %+v", vs)
 	}
-	SetRepConfig(RepConfig{ThrottlePerHour: 10})
+	SetRepConfig(RepConfig{ThrottlePerHour: 4})
 	defer SetRepConfig(RepConfig{})
 	if vs := repFindings(c.st, c.rep, now, map[string]bool{}, map[string]bool{}); findView(vs, "mail:throttled:yahoo_aol") == nil {
 		t.Fatalf("a lowered threshold opens it: %+v", vs)
@@ -173,9 +182,9 @@ func TestBackscatterFindings(t *testing.T) {
 func TestRepIdentCapIsPerProviderClass(t *testing.T) {
 	d := newRepDelta()
 	for i := 0; i < repMaxIdentsPerPoll+10; i++ {
-		d.addIdent(identKey{"google", "throttle", IdentSender, fmt.Sprintf("s%d@x.gr", i)}, "", 0)
+		d.addIdent(identKey{"google", "throttle", IdentSender, fmt.Sprintf("s%d@x.gr", i)}, "", 0, true)
 	}
-	d.addIdent(identKey{"microsoft_consumer", "block", IdentForwarder, "info@shop.gr"}, "shop", 0)
+	d.addIdent(identKey{"microsoft_consumer", "block", IdentForwarder, "info@shop.gr"}, "shop", 0, true)
 	if d.Idents[identKey{"microsoft_consumer", "block", IdentForwarder, "info@shop.gr"}] == nil {
 		t.Fatal("hotmail forwarder folded into (other) by google's flood")
 	}
@@ -197,5 +206,94 @@ func TestEvictOldest(t *testing.T) {
 	}
 	if _, ok := m["7"]; !ok {
 		t.Fatal("newest entry evicted")
+	}
+}
+
+const alignDefer = `2026-12-10 21:2%d:00 %s == shop@gmail.com R=dkim_lookuphost T=dkim_remote_smtp defer (-46) H=gmail-smtp-in.l.google.com [172.253.143.26]: SMTP error from remote mail server after end of data: 421-4.7.32 Your email has been rate limited because the From: header (RFC5322)\\n421-4.7.32 in this message isn't aligned with either the authenticated SPF or\\n421-4.7.32 DKIM organizational domain.`
+
+// rigel, 22 Dec 2026: the alert named "(unknown)" and an attempt count. It
+// must say who sends with a wrong From:, whose forwarder is limited and who
+// writes to the provider most, and still know them after a restart.
+func TestReputation_ThrottledSaysWhoAndSurvivesARestart(t *testing.T) {
+	c, log, now := repSetup(t)
+	orig := eximSpoolInput
+	eximSpoolInput = t.TempDir()
+	t.Cleanup(func() { eximSpoolInput = orig })
+	const bad = "1xfAAA-0000000AAAA-0001"
+	if err := os.MkdirAll(filepath.Join(eximSpoolInput, "A"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(eximSpoolInput, "A", bad+"-H"), bad+"-H\nshopuser 1001 1001\n\n031T To: shop@gmail.com\n062F From: \"a@decoy.example\"\n\t<Parts@Gmail.com>\n020  Subject: From: no@no.no\n")
+	lines := []string{
+		`2026-12-10 21:20:00 ` + bad + ` <= shopuser@host.example U=shopuser P=local S=1 for shop@gmail.com`,
+		fmt.Sprintf(alignDefer, 0, bad),
+	}
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("1xfBBB-0000000BBBB-00%02d", i)
+		lines = append(lines, `2026-12-10 21:21:00 `+id+` <= x@out.example H=mx.out.example [59.153.151.201]:5 P=esmtps S=5`,
+			`2026-12-10 21:21:05 `+id+` == me@gmail.com (info@shop.gr) <info@shop.gr> R=dkim_lookuphost T=dkim_remote_forwarded_smtp defer (-44) H=gmail-smtp-in.l.google.com [172.253.143.26]: SMTP error from remote mail server after end of data: 421-4.7.28 Gmail has detected an unusual rate of unsolicited mail.`)
+	}
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("1xfCCC-0000000CCCC-00%02d", i)
+		lines = append(lines, `2026-12-10 21:22:00 `+id+` <= news@big.gr H=(x) [1.1.1.1]:1 P=esmtpsa A=dovecot_login:news@big.gr S=1 for c@gmail.com`,
+			`2026-12-10 21:22:05 `+id+` => c@gmail.com R=dkim_lookuphost T=dkim_remote_smtp H=gmail-smtp-in.l.google.com [172.253.143.26] C="250 2.0.0 OK"`)
+	}
+	feedRep(t, c, now, log, lines...)
+	v := findView(repFindings(c.st, c.rep, now, nil, map[string]bool{}), "mail:throttled:google")
+	if v == nil {
+		t.Fatal("11 messages held back in the last 2h is a finding")
+	}
+	for _, want := range []string{"11 messages in 24h", "wrong From/SPF/DKIM (1): shopuser as parts@gmail.com ×1", "rate limited: 10", "forwarders: info@shop.gr ×10", "most mail to google: news@big.gr ×3"} {
+		if !strings.Contains(v.Message, want) {
+			t.Errorf("message lacks %q: %s", want, v.Message)
+		}
+	}
+
+	// a new collector on the same store: the retry is no new message, its sender known
+	c2 := newCollector(c.st, "")
+	c2.rep = newRepTracker()
+	if err := c.st.loadRepMsgs(c2.rep, now); err != nil {
+		t.Fatal(err)
+	}
+	feedRep(t, c2, now, log, fmt.Sprintf(alignDefer, 9, bad))
+	cnt, _ := c.st.repCounts(bucketOf(now.Add(-time.Hour)))
+	if got := cnt[mailmeter.ProvGoogle][mailmeter.ClassAuth]; got == nil || got.Attempts != 2 || got.Msgs != 1 {
+		t.Fatalf("a retry after a restart is the same message: %+v", got)
+	}
+	top, _ := c.st.repTop(0, mailmeter.ProvGoogle, []string{mailmeter.ClassAuth}, 9)
+	for _, i := range top {
+		if i.Ident == identUnknown {
+			t.Fatalf("its sender is known after a restart: %+v", top)
+		}
+	}
+}
+
+// A database from before messages were counted per identity opens and counts.
+func TestOpenMigratesAnOlderReputationTable(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "mt.db")
+	st, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.Exec(`ALTER TABLE mail_rep_ident DROP COLUMN msgs; DROP TABLE mail_rep_msg;
+		INSERT INTO mail_rep_ident(bucket,grp,class,kind,ident,attempts) VALUES(1,'google','throttle','sender','old@x.gr',7)`); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if st, err = Open(p); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	top, err := st.repTop(0, "google", nil, 5)
+	if err != nil || len(top) != 1 || identLabel(top[0]) != "old@x.gr ×7" {
+		t.Fatalf("%+v %v", top, err)
+	}
+}
+
+func TestSpoolFromRefusesOddIDs(t *testing.T) {
+	for _, id := range []string{"", "../../etc/passwd", "1xfAAA-0000000AAAA-0009"} {
+		if got := spoolFrom(id); got != "" {
+			t.Errorf("%q: %q", id, got)
+		}
 	}
 }

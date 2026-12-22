@@ -74,6 +74,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := migrateRep(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	s := &Store{
 		db:        db,
 		retention: defaultRetention,
@@ -241,7 +245,7 @@ func (s *Store) FlushWith(now time.Time, r mailmeter.Report, deliv map[DeliveryK
 		}
 	}
 	if rep != nil {
-		if err := upsertRep(tx, bucket, rep); err != nil {
+		if err := upsertRep(tx, now, rep); err != nil {
 			_ = tx.Rollback()
 			return err
 		}
@@ -330,6 +334,7 @@ func (s *Store) pruneLoop() {
 				_, _ = s.db.Exec(`DELETE FROM mail_delivery WHERE bucket < ?`, cutoff)
 				_, _ = s.db.Exec(`DELETE FROM mail_rep WHERE bucket < ?`, cutoff)
 				_, _ = s.db.Exec(`DELETE FROM mail_rep_ident WHERE bucket < ?`, cutoff)
+				_, _ = s.db.Exec(`DELETE FROM mail_rep_msg WHERE at < ?`, time.Now().Add(-repOriginKeep).Unix())
 				s.wmu.Unlock()
 			}
 		case <-s.stop:

@@ -100,13 +100,20 @@ claims system, a payroll run: volume and nothing else. A mailbox spike with no
 an operator sets to `info` receives them) and a would-be critical as a warning
 (still seen: 422 read receipts in 2 h is a loop worth knowing about). The
 message says `· volume only`. A **new sender** (no history at all) is not
-stepped down: a dormant mailbox suddenly sending is the strongest signal. The
-tells:
+stepped down for that: a dormant mailbox suddenly sending is the strongest
+signal ("Greetings from home" below is the one exception). The tells:
 
-- the envelope sender is not a domain on this host (`(not a domain here)`);
-- the mailbox sends as an address of ANOTHER domain (`(another domain)`); as
-  another address of its own domain (`mail@` sending its `claim@` notices) it
-  is the same owner, shown as `· as claim@…` and no tell;
+- the envelope sender is not a domain on this host (`(not a domain here)`).
+  Served domains are read from `/etc/localdomains`, `/etc/remotedomains`,
+  `/etc/userdomains` (cPanel; a customer whose mail is received at Google or
+  Microsoft is in the last two only) and DirectAdmin's lists; a subdomain of
+  one is served too. A mailbox sending as itself is never a tell;
+- the mailbox sends as an address of ANOTHER customer's domain
+  (`(another domain)`). The same owner is no tell, shown as `· as claim@…`:
+  another address of its own domain (`mail@` sending its `claim@` notices), a
+  domain of the same account (`/etc/userdomains`, DirectAdmin's
+  `domainowners`), or, when the panel does not say, a subdomain of its own
+  domain. The empty sender `<>` (read receipts) names nobody and is no tell;
 - the contact-form pattern;
 - a `mail_bounce_spike` finding of the same mailbox this check;
 - it SENT mail (SMTP AUTH) from 10 addresses or more in the hour (a botnet
@@ -132,10 +139,21 @@ country, tell-less, sending 200 where the record is 100, is caught that way.
 Left open: such a thief sending under 1.5× the record, or under the alert
 floor, leaves the hijack a warning that names his country.
 
-Local script spikes (`mail_script_spike`) keep their severity: a hacked site
-sending as its own domain to many addresses shows none of these tells. "Done
-before" still applies to them, unless they send as a foreign domain, in the
-contact-form pattern, or bounce.
+**Local script spikes** (`mail_script_spike`) are stepped down to info only
+when MILD: a sender with a history, under 10× its usual and under 200 messages
+in the 2 h, no tell. Two e-shops' busy days (50–121 messages at 3–4×) were 15
+warnings in two weeks (Dec 2026). A hacked site sending as its own domain shows
+no tell, so volume never clears it: the real ones ran at 11–45× a quiet site's
+usual and still warn. Left open: a hacked site that is already a busy sender,
+staying under 10× and 200, is listed only (in the daily digest).
+
+**Greetings from home.** A mailbox that rarely sends is info, not a warning,
+when ALL of these hold: every message in the 2 h came from one address, in
+Greece or Cyprus; it sends as its own customer's domain; deliveries were seen
+and at most 5 % bounced; under 200 messages; no hijack candidate. That is an
+office writing its season's greetings (79 in 28 minutes, Dec 2026). What it
+misses: a stolen password used from a single Greek or Cypriot address. The
+message says `· volume only · from one address in GR`.
 
 One gap is left on purpose: a mailbox sending as another address of its OWN
 domain used to count as spoofing, and kept even a 20-message spike an alert.

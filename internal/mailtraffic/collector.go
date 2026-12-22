@@ -54,6 +54,11 @@ type Collector struct {
 func newCollector(st *Store, abuseStatePath string) *Collector {
 	ctx, cancel := context.WithCancel(context.Background())
 	rep := newRepTracker()
+	if st != nil {
+		if err := st.loadRepMsgs(rep, time.Now()); err != nil {
+			logging.Logf("[mailtraffic] refused messages not restored: %v", err)
+		}
+	}
 	ab := newTracker()
 	ab.rep = rep
 	if abuseStatePath != "" {
