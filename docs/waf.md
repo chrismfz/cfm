@@ -2226,7 +2226,8 @@ what bans. `RULE_104 = 1` arms the 6h nft ban. Measured since (2026-12-22,
 requests around its one or two 104 hits, so a ban per address would help.
 Arming it is open (`docs/ROADMAP.md` §1). A node with `IP403WAF_COUNT` set
 already bans on 104's 403s, hold or no hold: orion, at 5, banned 1 021 of the
-3 697 addresses 104 blocked on 2026-12-21, half of them within 9 seconds. It runs late, after the held rules, so the promotion moved nothing else.
+3 697 addresses 104 blocked on 2026-12-21, half of them within 9 seconds.
+104 runs late, after the held rules, so the promotion moved nothing else.
 The promotion arms the rule on the panel ports too (CLAUDE.md §6); both edges
 pass the decoded `ngx.var.uri`, query excluded, and a `/cpsess<N>/` path
 (File Manager, the database backup download) never matches.
@@ -3433,7 +3434,7 @@ report to Cloudflare names.
 **Reading it.** `waf_rule_detail` 337 / `security_activity rule=337`
 (headline) and `also_matches` (behind 104 and others); the access log for
 the whole volume (`peer=` Cloudflare, `cf=""` or the placeholder, `cfw=`).
-First read (2026-12-22, ~8 h on earth, up to ~26 h on orion): every rule 104
+First read (2026-12-22, ~8 h on earth, ~4 h on orion): every rule 104
 hit that carried a `cf_worker` came from ONE `workers.dev` zone (earth 2 587,
 orion 1 092), asking only for `/.git/HEAD` and `/.git/config`, each refused
 with a 403 at the edge. Nothing more is worth building for it: the remedy is
