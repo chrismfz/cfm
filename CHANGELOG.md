@@ -20,7 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Removed
+- **The log module's cost measurement** (`[cfm_log_cost]` lines in the edge's
+  error log, added 2026.12.21). It answered its question: `log-cfm.lua`
+  costs ~4 % of one core for the whole fleet, so moving the log line's
+  writer into cfm-edge is no CPU win and comes last, after the readings.
+  The numbers are in `docs/ROADMAP.md` §9f job 9.
 
 ## 2026.12.22
 

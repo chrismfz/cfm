@@ -836,26 +836,41 @@ carries it, then removed with its `edge-native/` record:
 9. **Transport to the daemon**: `cfm_decision.lua` (the bridge RPC) and
    `log-cfm.lua`'s ingest record (16 TSV columns to `/run/cfm/ingest.sock`,
    batched, with backoff; the edge reads no log file).
-   **[benchmark first]**, the one job where cost decides the form:
-   - the edge's time in `log-cfm.lua` per request, sampled (1 in 64, as
-     the 3a comparison sampled), and its GC: measuring since 2026-12-21,
-     `[cfm_log_cost] kind=summary` in the edge's error log every 10 minutes
-     per worker. It gives:
-     - the worker thread's CPU per timed call, with its p50 / p90 / p99;
-     - `body_us_avg`, the part spent in `cfm_body_facts.on_log`, which
-       stays in Lua whatever the transport becomes;
-     - the heap it allocated;
-     - an estimate in CPU ms per minute;
-     - the batches delivered to the socket.
+   **[measured 2026-12-22: not for CPU; the ingest writer goes last]**
+   - **The daemon's side:** the ingest parse is at most 0.6 % of a core at
+     peak (pprof, 2026-12-19).
+   - **The edge's side:** `log-cfm.lua`'s log call, one in 64 timed in the
+     worker thread's CPU time, 2026-12-21 17:54 to 12-22 18:10 (Athens),
+     all 8 nodes. CPU in ms per minute, a node's workers summed:
 
-     The block goes with the decision;
-   - the daemon's CPU in the ingest parse (pprof of `ingest_socket.go`);
-   - a native writer only where those show a cost. It can come before its
-     inputs move: the Lua sets them as variables and the module writes the
-     record (`cfm_body` already installs a native log handler). A new wire
+     | Node | Average | Worst 10 min | Median p99 |
+     |---|---|---|---|
+     | orion | 470 | 675 | 266 µs |
+     | qualityweb | 413 | 495 | 414 µs |
+     | titan | 362 | 680 | 229 µs |
+     | earth | 346 | 1,159 | 323 µs |
+     | mars | 302 | 505 | 298 µs |
+     | virgo | 257 | 913 | 488 µs |
+     | rigel | 196 | 333 | 181 µs |
+     | speedhost | 34 | 52 | 135 µs |
+
+     Together ~2,400 ms a minute: ~4 % of one core for the whole fleet,
+     the most native code could save here. A call allocates 3-4 KB of Lua
+     heap, and `cfm_body_facts.on_log` is 8-13 % of its time. The peaks
+     looked at (earth and orion, 12-21 23:20) were traffic: up to 4 times
+     the calls at the same cost each.
+   - **Not measured:** the readings (login, form, extension column) apart
+     from building the line, and the socket send (it runs in a timer).
+   - **So:** a writer alone is not worth it. It changes the contract
+     between the repos and the Lua still runs on every request. The
+     readings move first, one at a time, where they are mechanism (as the
+     header order did, `edge-native/0001-header-order`); a class that is
+     policy becomes data, or is decided in the daemon from the raw fact.
+     The writer comes last, when it takes `log-cfm.lua` with it. A new wire
      format (binary, length-prefixed; not JSON, which Go parses slower
-     than TSV) changes the contract between the repos: the daemon reads
-     both during the switch.
+     than TSV) then has the daemon read both during the switch.
+   - **The bridge RPC** (`cfm_decision.lua`) was not measured at the edge.
+     In the daemon its decisions cost more than the ingest does.
 10. **Uploads to ClamAV**: `cfm_clamav.lua` copies a multipart body to a
     temp file for the bridge; streamed instead (clamd INSTREAM) from the
     bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
