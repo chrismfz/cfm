@@ -240,7 +240,8 @@ tested in the `php_upload_progress` files, 10029 in
   reached, or Content-Length past it)
   and a smaller one may be (`GARBLED_STOP_SMALL:rest=N`). No boundary
   parameter (`NO_BOUNDARY`) and a boundary over 5116 bytes
-  (`BOUNDARY_TOO_LARGE`) make PHP parse nothing. A body with no boundary line
+  (`BOUNDARY_TOO_LARGE`, tagged from 5115: PHP reads those two lengths with a
+  buffer no reader here knows) make PHP parse nothing. A body with no boundary line
   at all (an empty FormData, JSON labelled multipart) is read to its end and
   not tagged. Fleet (2026-11-20): fixed PHP everywhere (CloudLinux
   backported the EOL branches the day before), mostly LSAPI, no

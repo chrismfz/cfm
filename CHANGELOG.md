@@ -75,6 +75,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   facts (rules 418 and 419) had the Content-Type gap too; that half is in
   cfm-edge's next build.
 
+### Changed
+- **Rule 10033 (`BOUNDARY_TOO_LARGE`) starts at 5115 bytes, not 5117.** PHP
+  takes a multipart boundary of 5115 or 5116 bytes, but reads the body unlike
+  any reader here, so a file could be hidden with one. Real clients send at
+  most 70 bytes.
+- **The body facts of a form field that starts like an archive** (cfm-edge's
+  next build scans those): a lone `<?=` in one is read as chance bytes, as in
+  an image, so rule 418 does not log it.
+
 ## 2026.12.21
 
 ### Security
