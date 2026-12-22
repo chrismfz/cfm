@@ -41,8 +41,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   mode there, bans included. Measured first, 8 days on the 8 nodes: 365 such
   bodies of 12.9 million, none would have been blocked or challenged. The WAF
   still sees a body's first 32 KB. To go back on one node, put
-  `body_buffered_enforce = false` in `/etc/cfm/cfm_waf_config.lua` and reload
-  the edge (docs/waf.md, "Which request bodies the WAF reads").
+  `return { body_buffered_enforce = false }` in
+  `/etc/cfm/cfm_waf_config.lua`, wait about 5 seconds for the daemon to copy
+  it, and reload the edge (docs/waf.md, "Which request bodies the WAF
+  reads"). A rule that raises no longer loses rule 10042's pending block.
 
 ## 2026.12.22
 

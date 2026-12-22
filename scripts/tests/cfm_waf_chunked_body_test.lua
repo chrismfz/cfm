@@ -221,6 +221,18 @@ do
   package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = saved_waf, saved_cfg
 end
 
+-- BURNIN_ENFORCE_IDS, exactly: it acts only on a node switched back to the
+-- burn-in, so a lost entry would show nowhere else.
+do
+  local f = assert(io.open("configs/lua/cfm.lua")); local src = f:read("*a"); f:close()
+  local ids = {}
+  for id in (src:match("local BURNIN_ENFORCE_IDS = (%b{})") or ""):gmatch('%["(%d+)"%] = true') do ids[#ids + 1] = id end
+  table.sort(ids)
+  local got = table.concat(ids, " ")
+  check(got == "10011 10021 10024 10027 10028 10030 10031 10033 10034 10039 10040 10041 10042 10043",
+        "BURNIN_ENFORCE_IDS changed (got " .. got .. "): WAF_CVE.md §1.5 lists it too")
+end
+
 -- ── waf_body_gate's `buffered` argument ─────────────────────────────────────
 do
   local g = util.waf_body_gate

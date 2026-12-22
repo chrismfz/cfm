@@ -3000,9 +3000,12 @@ Key invariants:
   bodies of 12.9 M, 0 would have been blocked or challenged, 1 logonly hit (418, a scanner's
   `POST /phpinfo`); the sampled ones were webmail attachments and customers' photo uploads to
   shops. A challenged body over the replay limit (512 KB) is lost, as on any other path.
-- **The way back, per node:** `body_buffered_enforce = false` in `/etc/cfm/cfm_waf_config.lua`,
-  then reload the edge (`CFM_WAF_BODY_BUFFERED_ENFORCE=0` in the edge's environment does the
-  same, at the next restart). These bodies are then in **burn-in**: the request is decided
+- **The way back, per node:** put `return { body_buffered_enforce = false }` in
+  `/etc/cfm/cfm_waf_config.lua` (or add the key to the table the file already returns), wait for
+  the daemon's `[wafconfig] … copied` log line (~5 s), then reload the edge: a reload before the
+  copy keeps the old setting. `CFM_WAF_BODY_BUFFERED_ENFORCE=0` in the edge's environment does the
+  same, at the next restart. Either one switches enforcement off; the other cannot switch it back
+  on. These bodies are then in **burn-in**: the request is decided
   without them, except that a block by a rule in `BURNIN_ENFORCE_IDS` (`cfm.lua`) is enforced.
   When the body-free check made no hit, a hit the body produces is pushed as logonly; with no
   hit or a logonly one, the strongest hit only the body produces is logged in the edge error log
