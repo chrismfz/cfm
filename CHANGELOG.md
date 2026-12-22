@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.22
+
 ### Added
 - **`cfm edge certs native on|off`: cfm-edge's certificate store can answer
   TLS handshakes before the Lua** (phase 4a; off by default, needs a cfm-edge
@@ -125,8 +129,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`MAIL_REP_THROTTLE_MSGS_24H`, was 50) or 10 new ones in 2 h.
   **`MAIL_REP_THROTTLE_PER_HOUR` now counts messages, not attempts: a node that
   sets it should review the value.**
-
-## 2026.12.22
 
 ### Security
 - **New WAF rule 10043 blocks the vBulletin `runMaths()` takeover**
