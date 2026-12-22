@@ -32,6 +32,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   marks each such client (`dv`). Nothing is challenged. Sites behind
   Cloudflare are left out.
 
+### Security
+- **The WAF now decides on every POST body the edge reads, large and
+  chunked ones included.** A POST without a Content-Length, or over 1 MB, to
+  a clean-URL route (`/checkout`, `/`, a product page) was only logged for
+  most rules, so a webshell or SQL injection padded past 1 MB passed there
+  while the same body to a `.php` was blocked. Every rule now acts at its own
+  mode there, bans included. Measured first, 8 days on the 8 nodes: 365 such
+  bodies of 12.9 million, none would have been blocked or challenged. The WAF
+  still sees a body's first 32 KB. To go back on one node, put
+  `body_buffered_enforce = false` in `/etc/cfm/cfm_waf_config.lua` and reload
+  the edge (docs/waf.md, "Which request bodies the WAF reads").
+
 ## 2026.12.22
 
 ### Security

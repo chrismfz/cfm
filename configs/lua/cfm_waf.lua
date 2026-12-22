@@ -159,6 +159,13 @@ local CFG = {
   -- measurement"). false turns it off. Read by cfm.lua through
   -- body_markers_enabled() below.
   body_markers = true,
+  -- A POST body the edge reads only because the location buffers it (no
+  -- Content-Length, or over 1 MB, off cfm.lua's path allowlist) decides like
+  -- any other body. false puts such bodies back in burn-in: only cfm.lua's
+  -- BURNIN_ENFORCE_IDS block, every other hit is logged as logonly
+  -- (docs/waf.md "Which request bodies the WAF reads"). Read by cfm.lua
+  -- through body_buffered_enforced() below.
+  body_buffered_enforce = true,
   rule_xmlrpc_multicall   = "block", -- system.multicall in XML-RPC body
   rule_xmlrpc_pingback    = "block", -- pingback.ping in XML-RPC body. Edge 403 only: autoblock held in code (RULE_511 = 0), WordPress's own pingback client sends it. Recorded late, after the armed families.
   rule_xmlrpc_post_burst  = "block", -- generic repeated POST /xmlrpc.php
@@ -4226,6 +4233,13 @@ end
 -- cfm_waf_config.lua.
 function _M.body_markers_enabled()
   return CFG.body_markers ~= false
+end
+
+-- cfm.lua's question before a check: does a body read only because the
+-- location buffers it decide the request? Not with body_buffered_enforce =
+-- false in cfm_waf_config.lua (then it is in burn-in).
+function _M.body_buffered_enforced()
+  return CFG.body_buffered_enforce ~= false
 end
 
 -- cfm.lua's reader of cfm-edge's body facts: the parsed $cfm_body_facts, or

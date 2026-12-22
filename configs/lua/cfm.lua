@@ -602,7 +602,7 @@ local function waf_should_read_body(uri, method)
   -- `uri` is the path ($uri carries no query string): WooCommerce's
   -- `/?wc-ajax=…` endpoint is matched on the query, by argument name. This
   -- entry was dead until 2026-10-09: a body the size/CT gate would not have
-  -- read here is new to the WAF, so it is in burn-in like the buffered ones.
+  -- read here is marked like the buffered ones (burn-in when switched off).
   -- AFTER the path allowlist: anyone can append `wc-ajax=` to any URL, and
   -- checked above them it put a chunked or large body to most of them (read
   -- and enforced without it) in burn-in, where only BURNIN_ENFORCE_IDS
@@ -625,7 +625,8 @@ local function waf_should_read_body(uri, method)
   -- the location buffers it anyway (`buffered`, above); elsewhere it streams.
   local read = wutil_ok and wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, buffered) or false
   -- Read only because the location buffers it (the old gate would not have):
-  -- its hits are in burn-in unless CFG.waf_body_buffered_enforce (Step 2).
+  -- marked, so Step 2 can put it in burn-in when buffered bodies are not
+  -- enforced (CFG.waf_body_buffered_enforce, waf.body_buffered_enforced).
   if read and buffered and not wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, false) then
     ngx.ctx.cfm_body_burnin = true
   end
@@ -639,8 +640,8 @@ end
 -- 10028 (CVE-2026-48356). Read only where the gate above would not, and
 -- never more than it would read (waf_body_read_max_cl, or a buffering
 -- location), so a large or chunked PUT / PATCH keeps streaming (an unread
--- body is 10028's to refuse). Such a body is in burn-in for every rule but
--- those two (BURNIN_ENFORCE_IDS).
+-- body is 10028's to refuse). Such a body is marked like a buffered one: in
+-- burn-in for every rule outside BURNIN_ENFORCE_IDS when switched off.
 local function waf_should_read_body_or_soap(uri, method)
   if waf_should_read_body(uri, method) then return true end
   local m = lower(method or "")
@@ -1849,7 +1850,8 @@ local clearance_allow = clearance_ok
 
 -- Burn-in (Step 2): the strongest of the body's own hits is the one recorded.
 local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
--- Body rules whose block is enforced in burn-in too. 10021 (CVE-2026-109618,
+-- Body rules whose block is enforced in burn-in too (it matters only where
+-- buffered bodies are switched back to burn-in; Step 2). 10021 (CVE-2026-109618,
 -- the PHP multipart OOM shapes) and 10024 (CVE-2026-109619, the session
 -- upload progress field PHP2Shell sends) are new to every body, and their
 -- exploit is exactly a large or chunked body on `location /` (POST / to
@@ -1956,11 +1958,15 @@ if waf_runs then
       end
     end
     local self_origin = is_self_origin(ip)
-    -- Burn-in (cfm_cfg waf_body_buffered_enforce): a body read only because
-    -- the location buffers it (chunked, or over waf_body_read_max_cl, on
-    -- `location /`) is new to the WAF. The request is decided without it,
-    -- as before; its own hits are checked after, pushed and logged as logonly.
-    local body_burnin = ngx.ctx.cfm_body_burnin and not CFG.waf_body_buffered_enforce
+    -- A body read only because the location buffers it (chunked, or over
+    -- waf_body_read_max_cl, on `location /`) decides like any other since
+    -- 2026-12-22. Switched off (body_buffered_enforce = false in
+    -- cfm_waf_config.lua, or cfm_cfg waf_body_buffered_enforce), it is in
+    -- burn-in: the request is decided without it, and its own hits are
+    -- checked after, pushed and logged as logonly (BURNIN_ENFORCE_IDS block).
+    local buffered_enforced = CFG.waf_body_buffered_enforce
+                              and not (waf.body_buffered_enforced and not waf.body_buffered_enforced())
+    local body_burnin = ngx.ctx.cfm_body_burnin and not buffered_enforced
                         and req_body ~= ""
     local waf_ctx = {
       uri = uri, args = ngx.var.args or "", method = method,

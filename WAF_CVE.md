@@ -106,9 +106,12 @@ get the reason format right.
 
 ### 1.5 Body burn-in
 
-A large or chunked body on `location /` is read by cfm.lua in a burn-in pass,
-where only the block rules in `BURNIN_ENFORCE_IDS` (`configs/lua/cfm.lua`)
-are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042, 10043**. A rule whose
+A large or chunked body on `location /` is enforced like any other since
+2026-12-22. On a node switched back (`body_buffered_enforce = false`,
+`docs/waf.md` "Which request bodies the WAF reads") cfm.lua reads it in a
+burn-in pass, where only the block rules in `BURNIN_ENFORCE_IDS`
+(`configs/lua/cfm.lua`) are enforced; the list is kept for that switch, and
+where this file says "in the burn-in" it means such a node: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042, 10043**. A rule whose
 exploit arrives that way must be in that list and must run before any other
 block rule that the same request can trip (the pass ends at the first block,
 enforced or not). That is why 10021, 10024, 10027, 10011 and 10030 run first in
@@ -298,7 +301,8 @@ tested in the `php_upload_progress` files, 10029 in
     fleet, frames requests in its own packets, so on an LSAPI node an
     LSAPI-shaped attempt leaves only 10033's trace (an LSAPI leg needs its
     format from lsapidef.h / lsapilib, never from memory).
-  - The body burn-in second pass (a chunked or large body on `location /`)
+  - The body burn-in second pass (a chunked or large body on `location /`,
+    until 2026-12-22 and on a node switched back to it)
     logs only its best hit, once per IP a minute, as a `waf_body_burnin`
     error-log line: a 10031 behind another body hit there leaves no record.
   - "0 hits" is not "no attacks": an earlier block that ends the check
@@ -526,9 +530,7 @@ tested in the `php_upload_progress` files, 10029 in
   outside the list (it lists the review's bypass finds too: `error_log`,
   `insert_with_markers`, `map_deep`, `update_user_option`, …), a
   `Class::method` string or an array callable, and a `callback` past a body
-  cut at `waf_body_max_len` (as for every field-keyed rule), and a chunked
-  or large body (or a renamed ajax path off the read list) that cfm.lua
-  reads in the burn-in pass, where 10036 is not enforced. Every hit, `_HOOK`
+  cut at `waf_body_max_len` (as for every field-keyed rule). Every hit, `_HOOK`
   included, writes the callable as resolved (`[cfm_waf] evidence rule=10036
   … value="callback=<name>"`, edge error log, one line per IP a minute):
   the body is logged nowhere else. Logonly 2026-12-03..06: 469 `MEGA_MENU`
