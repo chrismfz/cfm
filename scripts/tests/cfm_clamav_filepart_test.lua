@@ -87,7 +87,7 @@ local function run(scenario)
   S = scenario
   sent, encoded = {}, {}
   _G.ngx = build_ngx()
-  M.notify("203.0.113.9", scenario.tag)
+  M.notify("203.0.113.9", scenario.tag, scenario.waf, scenario.rule)
   return #sent > 0
 end
 
@@ -144,6 +144,13 @@ check(not run{ host = "blocked.example.gr", waf_body = 'filename="a.php"',
 -- Non-multipart content-type: not the ClamAV lane at all.
 check(not run{ ct = "application/json", waf_body = 'filename="a.php"' },
       "non-multipart CT -> no scan")
+
+-- What the WAF did goes to the daemon with the upload; absent, not reported.
+run{ waf_body = 'filename="a.php"', body_file = "/spool/req", tag = "WAF_X:Y", waf = "logonly", rule = 402 }
+check(encoded[1].waf == "logonly" and encoded[1].waf_rule_id == "402" and encoded[1].reason == "WAF_X:Y",
+      "the WAF's action and rule are sent")
+run{ waf_body = 'filename="a.php"', body_file = "/spool/req" }
+check(encoded[1].waf == nil and encoded[1].waf_rule_id == nil, "no action: not reported")
 
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " test(s) failed in cfm_clamav_filepart_test.lua\n")

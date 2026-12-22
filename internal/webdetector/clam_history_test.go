@@ -30,6 +30,7 @@ func TestRecordClamScanEvent_ScopedIngest(t *testing.T) {
 		FileName:  "x.php",
 		Signature: "Php.Malware.Agent",
 		Evidence:  "/var/lib/cfm/scanner/infected/x.php",
+		WAF:       clam.NewWAFOutcome("logonly", "402", "WAF_UPLOAD_CONTENT:X"),
 		When:      time.Unix(1_700_000_000, 0),
 	})
 
@@ -56,6 +57,9 @@ func TestRecordClamScanEvent_ScopedIngest(t *testing.T) {
 	}
 	if row.Payload["filename"] != "x.php" || row.Payload["uri"] != "/wp-content/uploads/x.php" {
 		t.Fatalf("payload not preserved: %+v", row.Payload)
+	}
+	if row.Payload["waf"] != "logonly" || row.Payload["waf_rule_id"] != "402" || row.Payload["waf_reason"] != "WAF_UPLOAD_CONTENT:X" {
+		t.Fatalf("the WAF's outcome is missing: %+v", row.Payload)
 	}
 	// The quarantine path is the node's, never the tenant's (the eighth
 	// scopedRedactedPayloadKeys entry): withheld from the owner too.

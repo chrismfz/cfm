@@ -96,7 +96,7 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 		publishScanEvent(ScanEvent{
 			EventType: "clam_infected", Host: job.Host, IP: job.IP, URI: job.URI,
 			FileName: jobFileName(job), Signature: r.Signature,
-			SigIgnored: true, IgnoredBy: by, Mode: mode, When: time.Now(),
+			SigIgnored: true, IgnoredBy: by, WAF: job.WAF, Mode: mode, When: time.Now(),
 		})
 		return SyncVerdict{Verdict: "skipped_ignored", Signature: r.Signature}
 	}
@@ -116,7 +116,7 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 	publishScanEvent(ScanEvent{
 		EventType: "clam_infected", Host: job.Host, IP: job.IP, URI: job.URI,
 		FileName: jobFileName(job), Signature: r.Signature, Evidence: evidence,
-		Mode: mode, When: time.Now(),
+		WAF: job.WAF, Mode: mode, When: time.Now(),
 	})
 
 	if m.cfg.InlineDryRun {

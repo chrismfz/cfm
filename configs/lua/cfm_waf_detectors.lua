@@ -8144,6 +8144,41 @@ function _M.detect_cve_vbulletin_runmaths(uri, method, args, body, headers, _nab
 end
 end
 
+-- Rule 10044: Tatsu Builder before 3.3.12, CVE-2021-25094 (unauthenticated
+-- RCE). Its Typehub part registers wp_ajax_nopriv_add_custom_font, which
+-- unzips $_FILES['file'] into wp-content/uploads/typehub/custom/<zip name>/
+-- with no login, capability or nonce check, then deletes the folder if it
+-- lists a file that is no font. The list leaves out dot-files, so a zip whose
+-- entry is `.abcde.php` stays on disk. Read from typehub 2.0.4's
+-- class-typehub-store.php, the public exploit (Exploit-DB 52260) and the
+-- requests captured on orion (laicdesign.gr, 2026-12-03, nine zips from one
+-- address: `cjcht.php`, `fvrbb.php.inc` and so on).
+--
+--   PHP_IN_ZIP  a PHP-executable name, .htaccess or .user.ini in the zip
+--               (rule 414's scanner), whoever sends it: a font pack has none.
+--   ANON        any other call without a wordpress_logged_in_ cookie. The
+--               only page that sends this action is the plugin's own settings
+--               screen in wp-admin.
+--
+-- The gate is the field, read as PHP reads it, on admin-ajax.php. Residual: a
+-- junk login cookie together with a zip whose PHP entry lies past the bytes
+-- the edge reads (a real font pack is larger than that too, so its size says
+-- nothing); the ClamAV upload scan is behind it.
+function _M.detect_cve_tatsu_font_upload(uri, method, args, body, headers, cookie, _nab, get_fields)
+  if method ~= "post" then return nil end
+  if not has(lower(uri or ""), "admin-ajax.php") then return nil end
+  if not field_gate_open(method, args, body, headers, _nab, "add_custom_font", true) then return nil end
+  local f = request_fields(method, args, body, headers, get_fields)
+  local hit = false
+  for _, a in ipairs(f.action or {}) do
+    if a == "add_custom_font" then hit = true; break end
+  end
+  if not hit then return nil end
+  if _M.detect_upload_archive_php(body, headers) then return "PHP_IN_ZIP" end
+  if not has(lower(cookie or ""), "wordpress_logged_in_") then return "ANON" end
+  return nil
+end
+
 -- phpfuck / numeric-XOR obfuscation blob detector, used by the generic
 -- obfuscation rule (439, logonly). Matches the INVARIANT shape of a PHP payload
 -- built to survive an eval() sink that permits only digits and arithmetic/

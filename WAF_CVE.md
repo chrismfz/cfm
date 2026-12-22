@@ -36,7 +36,7 @@ keeps the rest.)
 - **Grouping:** `Group = id / 100`, and `wafRuleGroupNames[100] = "cve"`.
   `TestWAFRuleIDs_GroupingDigits` accepts ids in `10000–99999` **but also
   requires the group to be in `wafRuleGroupNames`, which only has `100`** — so
-  as the code stands only `10000–10099` pass. The next free id is `10044`; an
+  as the code stands only `10000–10099` pass. The next free id is `10045`; an
   id `>= 10100` needs a `wafRuleGroupNames` change first.
 - **`rule_log4shell` (id `328`)** predates the band, keeps its legacy id and
   also reports the `WAF_CVE` family (default `challenge_v2`, so its hits never
@@ -84,7 +84,7 @@ get the reason format right.
   (`wafSecurityRuleOverrides`), which reaches configs that predate the rule;
   an operator's `RULE_<id>` in `detectors.conf` still wins. Mention the hold
   in the `[waf_security]` comment block of `configs/detectors.conf`. Held
-  today: **10020, 10022, 10026, 10028, 10031, 10032, 10033, 10034, 10036, 10037, 10040, 10041, 10042, 10043**.
+  today: **10020, 10022, 10026, 10028, 10031, 10032, 10033, 10034, 10036, 10037, 10040, 10041, 10042, 10043, 10044**.
 - **A CVE under active exploitation may ship straight at `block` (403) or
   `challenge`** (`docs/waf.md` playbook, "Exception"), when the detector is
   keyed on the exploit's own marker. The nft ban is the separate decision: a
@@ -108,11 +108,11 @@ get the reason format right.
 
 A large or chunked body on `location /` is read by cfm.lua in a burn-in pass,
 where only the block rules in `BURNIN_ENFORCE_IDS` (`configs/lua/cfm.lua`)
-are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042, 10043**. A rule whose
+are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042, 10043, 10044**. A rule whose
 exploit arrives that way must be in that list and must run before any other
 block rule that the same request can trip (the pass ends at the first block,
 enforced or not). That is why 10021, 10024, 10027, 10011 and 10030 run first in
-`check()`, and why 10028, 10034, 10043, then 10031 / 10033 run early in the burn-in second pass
+`check()`, and why 10028, 10034, 10043, 10044, then 10031 / 10033 run early in the burn-in second pass
 (`ctx.burnin_pass`, after 10027 and 10030) but late otherwise. The held
 10041 and 10042 are detected in their armed sibling's early pass (10039,
 10011) and recorded there in the second pass, late otherwise.
@@ -169,6 +169,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10041 | `rule_cve_magento_sessionreaper_held` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's `SESSION_OBJECT` (a file part holding a PHP object on the upload route) and `SESSION_CONFIG` (stage 2, a `sessionConfig` name in a web API call) | **block**, held (403 only, since 2026-12-07; in `BURNIN_ENFORCE_IDS`) |
 | 10042 | `rule_cve_wp2shell_oversize` | CVE-2026-63030 (wp2shell) | WordPress core | 10011's `OVERSIZE`: a POST (or a GET / PUT under the method override) to the core batch route exactly (rest_route `^/*batch/v1/*$`, or a path ending `/batch/v1`; not a plugin's `acme-batch/v1`, a `/batch/v12` or a path going on past it) whose body the edge did not hold whole (antalaktica.gr, 2026-11-15: 2.7-3.1 MB of padding put the payload past the read). A `wordpress_logged_in_*` cookie WITH a REST nonce (`X-WP-Nonce` / `?_wpnonce=`) is `OVERSIZE:WP_LOGGED_IN`, logonly (WordPress treats a cookie without a nonce as anonymous). Checked after 10011's markers. Residual: a forged login cookie plus a scraped logged-out `wp_rest` nonce; FP: an editor behind a renamed `LOGGED_IN_COOKIE`, an Application Password / JWT client, or another app's own `/…/batch/v1` endpoint, sending a body over 32 KB (a 403, no waf_security ban; the 403 flood counter still counts a client that keeps retrying). It is `WAF_CVE`, so a site owner's WAF switch keeps it and a tenant cannot exclude it: the remedy is an operator's per-vhost exclude of 10042 (`docs/waf.md` "Per-vhost rule exclusions"). Checked even when a 10011 marker hit at a mode that does not block | **block**, held (403 only: a size, not a marker; in `BURNIN_ENFORCE_IDS`; recorded late, at once in the burn-in second pass) |
 | 10043 | `rule_cve_vbulletin_runmaths` | CVE-2026-61511 | vBulletin 5.x, 6.x < 6.2.2 | on the `ajax/render/<template>` route (path, or a `routestring` field): `PAGE_FIELD`, a number field (`pagenav[pagenumber]`, `pagenum`, `count` …) holding `^`, `\|`, `&`, a call or a string join; `PAYLOAD`, any other field that, after `runMaths()`'s own character filter, calls a name built from joined and XORed digits (`(…(9).(1)^…)(…)`); `OVERSIZE`, a POST whose body the edge did not hold whole. Source: vBulletin 5.7.0's `runMaths()`, templates and router; exploited on alfisti.gr 2026-12-22 (§3) | block, ban held |
+| 10044 | `rule_cve_tatsu_font_upload` | CVE-2021-25094 | Tatsu Builder < 3.3.12 (its Typehub plugin; the `nopriv` action was read in typehub 2.0.4 and is absent from 1.2 and 1.4) | POST `admin-ajax.php` with `action=add_custom_font`: `PHP_IN_ZIP`, a PHP-executable name, `.htaccess` or `.user.ini` in the uploaded zip, logged in or not; `ANON`, any other call without a `wordpress_logged_in_*` cookie. Residual: a forged login cookie with the zip's PHP entry past the bytes the edge reads. Source: the plugin's code, Exploit-DB 52260, and the requests captured on orion (laicdesign.gr, 2026-12-03) | **block**, held (403 only; in `BURNIN_ENFORCE_IDS`) |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -897,7 +898,7 @@ are what justified block.
 
 ### Step 1 — Pick the id
 
-Next free id (`10044` today). Never reuse `10015`. An id `>= 10100` needs a
+Next free id (`10045` today). Never reuse `10015`. An id `>= 10100` needs a
 `wafRuleGroupNames` entry first (§1.1).
 
 ### Step 2 — Lua detector (`configs/lua/cfm_waf_detectors.lua`)

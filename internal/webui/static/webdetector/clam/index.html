@@ -198,6 +198,7 @@
                       <span class="muted">Full request</span><code>{{ clamRequest(row) || '-' }}</code>
                       <template v-if="isAdmin"><span class="muted">Evidence</span><code>{{ (row.payload && row.payload.evidence) || '- (nothing quarantined)' }}</code></template>
                       <span class="muted">Mode</span><span>{{ clamModeText(row) }}</span>
+                      <span class="muted">WAF</span><span>{{ clamWAFText(row) }}</span>
                       <template v-if="clamIgnored(row)"><span class="muted">Ignored by</span><code>{{ row.payload.ignored_by || '-' }}</code></template>
                       <span class="muted">Same IP</span><span>{{ clamSameIP(row.ip).hits }} hit{{ clamSameIP(row.ip).hits === 1 ? '' : 's' }} on {{ clamSameIP(row.ip).vhosts }} vhost{{ clamSameIP(row.ip).vhosts === 1 ? '' : 's' }} in this window · <button type="button" class="cl-link" @click="showClamIP(row.ip)">show</button></span>
                     </div>

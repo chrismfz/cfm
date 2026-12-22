@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  WINDOWS, windowStart, windowDays, needMore, inWindow, outcomeOf, modeText, geoLabel, requestLine,
+  WINDOWS, windowStart, windowDays, needMore, inWindow, outcomeOf, modeText, wafText, geoLabel, requestLine,
   filterRows, aggregate, sameIP, summarize, sumScanned, perDay, utcDay, fmtWhen, relTime, fmtInt,
   csvCell, buildCSV,
 } from "./clam-model.js";
@@ -51,6 +51,16 @@ test("outcome comes from payload.mode, sig_ignored first", () => {
   assert.match(modeText(ROWS[1]), /^inline \(blocked/);
   assert.match(modeText(ROWS[0]), /^async/);
   assert.match(modeText(ROWS[4]), /log-only/);
+});
+
+test("what the WAF did with the same request", () => {
+  const w = (payload) => wafText({ payload });
+  assert.equal(w({}), "not reported", "an older edge: never read as passed");
+  assert.equal(w({ waf: "bogus" }), "not reported");
+  assert.equal(w({ waf: "none" }), "not stopped: no rule matched");
+  assert.equal(w({ waf: "logonly", waf_rule_id: "402", waf_reason: "WAF_X:Y" }), "not stopped: only logged (rule 402, WAF_X:Y)");
+  assert.match(w({ waf: "challenge_v2", waf_rule_id: "401" }), /^challenged: .*\(rule 401\)$/);
+  assert.match(w({ waf: "off" }), /^not checked/);
 });
 
 test("labels", () => {
@@ -140,7 +150,7 @@ test("csv: quoting and formula injection", () => {
   const csv = buildCSV([ROWS[0], { ...ROWS[2], payload: { ...ROWS[2].payload, filename: "=cmd|' /C calc'!A0" } }]);
   const lines = csv.trimEnd().split("\r\n");
   assert.equal(lines.length, 3);
-  assert.equal(lines[0], "time_utc,vhost,endpoint,source_ip,country,asn,asn_name,file,signature,outcome,mode,ignored_by");
+  assert.equal(lines[0], "time_utc,vhost,endpoint,source_ip,country,asn,asn_name,file,signature,outcome,mode,ignored_by,waf");
   assert.ok(lines[1].startsWith("2026-12-02T14:30:00.000Z,shop.example.gr,/wp-admin/update.php?action=upload-plugin,103.130.18.141,VN,AS45899,VNPT,a.zip,"));
   assert.ok(lines[2].includes(",'=cmd|' /C calc'!A0,"));
   assert.ok(!csv.includes("/var/lib/cfm"), "no evidence column unless asked");

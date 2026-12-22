@@ -60,6 +60,7 @@ type Job struct {
 	URI         string
 	FileName    string
 	Reason      string
+	WAF         WAFOutcome // what the edge WAF did with this upload
 	TempCopy    bool   // worker must handle file after scan
 	InfectedDir string // where to move infected evidence
 }
@@ -509,8 +510,8 @@ func (m *Manager) process(job Job) {
 				dest = p
 			}
 		}
-		logf("[clam_scan] evidence kept path=%s ip=%s host=%s sig=%q",
-			dest, job.IP, job.Host, r.Signature)
+		logf("[clam_scan] evidence kept path=%s ip=%s host=%s sig=%q waf=%s",
+			dest, job.IP, job.Host, r.Signature, job.WAF.Token())
 
 		m.safeNotifyInfected(job, r, dest, "async")
 
@@ -522,6 +523,7 @@ func (m *Manager) process(job Job) {
 			FileName:  jobFileName(job),
 			Signature: r.Signature,
 			Evidence:  dest,
+			WAF:       job.WAF,
 			Mode:      "async",
 			When:      time.Now(),
 		})
@@ -541,6 +543,7 @@ func (m *Manager) process(job Job) {
 			Signature:  r.Signature,
 			SigIgnored: true,
 			IgnoredBy:  sigIgnoredBy,
+			WAF:        job.WAF,
 			Mode:       "async",
 			When:       time.Now(),
 		})
@@ -656,12 +659,14 @@ func (m *Manager) notifyInfected(job Job, r *Result, evidencePath, mode string) 
 			"host=" + job.Host,
 			"file=" + filename,
 			"sig=" + r.Signature,
+			"waf=" + job.WAF.Text(),
 			"evidence=" + evidencePath,
 		},
 		Extra: map[string]string{
 			"uri":      job.URI,
 			"filename": filename,
 			"sig":      r.Signature,
+			"waf":      job.WAF.Token(),
 			"evidence": evidencePath,
 			"key":      job.IP,
 		},

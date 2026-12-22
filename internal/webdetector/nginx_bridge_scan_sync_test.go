@@ -99,12 +99,13 @@ func TestHandleUploadScanSync(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{
 		"ip": "203.0.113.1", "host": "Shop.Example.COM", "uri": "/up",
 		"filename": "a.zip", "body_file": tmp, "already_copied": true,
+		"waf": "logonly", "waf_rule_id": "402", "reason": "WAF_X:Y",
 	})
 	out := decode(post(string(body)))
 	if !out.Block || out.Signature != "Win.Trojan.Hide-1" || out.Verdict != "infected" {
 		t.Fatalf("verdict not relayed: %+v", out)
 	}
-	if !fake.scanned || fake.lastJob.Host != "shop.example.com" || fake.lastJob.FileName != "a.zip" {
+	if !fake.scanned || fake.lastJob.Host != "shop.example.com" || fake.lastJob.FileName != "a.zip" || fake.lastJob.WAF.Token() != "logonly:402" {
 		t.Fatalf("job fields wrong: %+v", fake.lastJob)
 	}
 	if _, err := os.Stat(tmp); !os.IsNotExist(err) {

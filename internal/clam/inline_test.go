@@ -103,7 +103,8 @@ func TestScanUploadSync_InfectedBlocksAndQuarantines(t *testing.T) {
 	inf := t.TempDir()
 	m := inlineManager(t, sock, nil)
 	p := zipFile(t)
-	v := m.ScanUploadSync(Job{Path: p, Host: "h.example.com", IP: "203.0.113.1", InfectedDir: inf})
+	v := m.ScanUploadSync(Job{Path: p, Host: "h.example.com", IP: "203.0.113.1", InfectedDir: inf,
+		WAF: NewWAFOutcome("challenge", "401", "R")})
 	if !v.Block || v.Verdict != "infected" || v.Signature != "Win.Trojan.Hide-1" {
 		t.Fatalf("infected verdict wrong: %+v", v)
 	}
@@ -118,7 +119,7 @@ func TestScanUploadSync_InfectedBlocksAndQuarantines(t *testing.T) {
 	if _, err := os.Stat(p); err != nil {
 		t.Fatalf("original spool must remain (caller owns it): %v", err)
 	}
-	if got.Mode != "inline" || got.SigIgnored {
+	if got.Mode != "inline" || got.SigIgnored || got.WAF.Token() != "challenge:401" {
 		t.Fatalf("published event wrong: %+v", got)
 	}
 	if m.Health().InlineBlocked != 1 {

@@ -119,7 +119,10 @@ function H.run(req)
     count_key = function(s) return require("cfm_ipkey").client(s) end,
   }
   package.loaded["cfm_clamav"] = nil
-  package.preload["cfm_clamav"] = function() error("no clamav in harness") end
+  -- req.clamav: a stand-in module ({ init =, notify = }); absent = none.
+  package.preload["cfm_clamav"] = function()
+    return req.clamav or error("no clamav in harness")
+  end
   package.preload["cfm_rules"] = function() error("no") end
   package.preload["cfm_ua_emergency"] = function() error("no") end
   -- req.lockdown: a host -> true table (Step 0's lockdown set), a function
