@@ -226,7 +226,7 @@ local CFG = {
   rule_content_type_anomaly = "challenge_v2",  -- non-standard charset bypass; malformed multipart boundary
                                             -- (all observed hits POST `/` against webmail / MX hosts
                                             --  with non-string CT — never legitimate browser traffic)
-  rule_content_type_repeated = "block", -- rule 613 (WAF_CT_ANOMALY:CT_REPEATED): more than one Content-Type line, any method. Apache joins the lines for PHP, others keep one, so what each reader takes the body for differs: a WAF evasion, not a client. 604 also reports it (CT_NON_STRING) and only challenges, and a client holding a clearance cookie got logonly there. Block since 2026-12-22, edge 403 only (HoldAutoblock, RULE_613 = 0), so it runs late with the held rules: 46 days of cfm.waf.log on 8 nodes held our own tests and one scanner. Also denied on the panel ports.
+  rule_content_type_repeated = "block", -- rule 613 (WAF_CT_ANOMALY:CT_REPEATED): more than one Content-Type line, any method. Apache joins the lines for PHP, others keep one, so what each reader takes the body for differs: a WAF evasion, not a client. 604 also reports it (CT_NON_STRING) and only challenges, and a client holding a clearance cookie got logonly there. Block since 2026-12-22, edge 403 only (HoldAutoblock, RULE_613 = 0), so it runs last of the block rules; stands down where 604 is disabled or excluded. 46 days of cfm.waf.log on 8 nodes held our own tests and one scanner. Also denied on the panel ports.
 
   -- Fetch-metadata missing (headless / automation tell) — logonly SHADOW.
   -- Fires ONLY when a UA CLAIMS a Sec-Fetch-capable browser (Chrome >= 76 /
@@ -3668,18 +3668,6 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── A repeated Content-Type header (rule 613) ─────────────────────────────
-  -- Block, ban held per rule (HoldAutoblock, RULE_613 = 0): here, after every
-  -- armed block rule, so an exploit sent with two Content-Type lines keeps its
-  -- own headline and ban.
-  do
-    local mode = rule_mode(CFG.rule_content_type_repeated, "block")
-    if mode ~= "disabled" and det.detect_content_type_repeated(headers) then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      if record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
-    end
-  end
-
   -- ── WordPress privileged action from another screen (503, logonly) ──────
   -- A request-context rule: the payload is the admin's own session, so
   -- nothing earlier sees it (det.detect_wp_admin_cross_screen). Last but 612 and 530,
@@ -3777,6 +3765,24 @@ local function check_impl(ctx, st)
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
       end
+    end
+  end
+
+  -- ── A repeated Content-Type header (613, block, ban held) ──────────────
+  -- The last block rule: the shape says nothing about the payload, so any
+  -- rule that names one (331, 10032 and 104 included, an operator may have
+  -- armed them) keeps the headline and its ban. 604 switched off or excluded
+  -- on the vhost stands 613 down too: that let such a client through before
+  -- 613 existed, and must still.
+  do
+    local mode = rule_mode(CFG.rule_content_type_repeated, "block")
+    if rule_mode(CFG.rule_content_type_anomaly, "logonly") == "disabled"
+       or (ctx.skip_rule_ids and ctx.skip_rule_ids[RULE_IDS.rule_content_type_anomaly]) then
+      mode = "disabled"
+    end
+    if mode ~= "disabled" and det.detect_content_type_repeated(headers) then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
     end
   end
 

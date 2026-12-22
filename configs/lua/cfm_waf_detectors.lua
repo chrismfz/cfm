@@ -4206,8 +4206,7 @@ function _M.detect_content_type_anomaly(headers)
 end
 
 -- Rule 613: more than one Content-Type line. ngx.req.get_headers() returns a
--- table only for a repeated header, so equal lines and an empty one count too:
--- PHP then reads the joined value ("a, a", ", a").
+-- table only for a repeated header, so equal lines and an empty one count too.
 function _M.detect_content_type_repeated(headers)
   local ct = headers and (headers["content-type"] or headers["Content-Type"])
   return type(ct) == "table" and #ct > 1

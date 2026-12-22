@@ -2271,8 +2271,11 @@ hides a 201 one for that IP. Give 202 its own family at the promotion if
 ## Rule 613 — `rule_content_type_repeated` (more than one Content-Type line)
 
 `WAF_CT_ANOMALY:CT_REPEATED`, `block` since 2026-12-22, any method, edge 403
-only (`HoldAutoblock`, `RULE_613 = 0`). It runs late, with the held rules, so
-an exploit on the same request keeps its own rule's headline and ban.
+only (`HoldAutoblock`, `RULE_613 = 0`). It is the last block rule to run, so
+an exploit on the same request keeps its own rule's headline and ban. (On a node
+switched back to the body burn-in, `body_buffered_enforce = false`, a POST read
+only there is refused by 613 before its body is judged: still a 403, without the
+ban a body rule would give.)
 
 HTTP allows one Content-Type. When a request has two, Apache joins them
 (`a, b`) before PHP reads them and another reader may take the first or the
@@ -2281,16 +2284,20 @@ kind of body. No browser or HTTP library sends two.
 
 Rule 604 also reports the shape (`CT_NON_STRING`) and only challenges it. A
 client holding a clearance cookie passed there: a challenge-tier hit of a family
-that is not high-risk is `logonly` after clearance. 604 is unchanged; with 613
-off or excluded on a vhost it still challenges, so a client that needs two
-lines needs both 604 and 613 excluded.
+that is not high-risk is `logonly` after clearance. 604 is unchanged.
+For a client that needs two lines, exclude 604 on the vhost: 613 stands down
+with it (as it does where 604 is disabled). Excluding 613 alone leaves 604's
+challenge. The panel ports read no per-vhost exclude. 613 arms the
+`CT_ANOMALY` family, so an operator who sets 604 to `block` also gets its ban
+(`RULE_604 = 0` holds it).
 
 Measured before the block (2026-12-22, read only): `cfm.waf.log` of the 8 nodes
 from 11-06 (one node from 12-08) held 5 such requests, 4 of them our own tests
 and 1 a `POST /` to a server's bare address from a datacenter without a
 User-Agent; the panel ports' log (12-16 to 12-22) held none. The log keeps one
 line per IP a minute, and clients the WAF skips are not in it (the rule does
-not see those either). Block tier also denies the request on the panel ports.
+not see those either); a request an early block rule ended first is not counted.
+Block tier also denies the request on the panel ports.
 
 Not covered: one line holding a comma-joined value (`a, b`), which is what PHP
 sees anyway and what the field reader reads.

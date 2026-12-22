@@ -323,7 +323,8 @@ PolyShell / PixelYourSite / vBulletin CVE legs (10018-10020, 10037, 10040, 10036
 10034, 10043, 10031, 10033, 10028, 10026), then the deferred 10042 (wp2shell's
 OVERSIZE), 10041 (SessionReaper's SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
 `wordpress_logged_in_` cookie), then 511, 201, 440, 319, 303, 415,
-then traversal 101 / 103 (and the held 331, 417 and 10032 after them). A held
+419, 418, then traversal 101 / 103 (and the held 331, 417, 10032, 104 and,
+last, 613 after them). A held
 block rule must go there; an armed rule there is merely late.
 
 **Rule 201's block joins the late group (2026-10-09).** `WAF_BAD_UA` has no
