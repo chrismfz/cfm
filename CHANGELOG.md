@@ -52,11 +52,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   elsewhere (`/etc/remotedomains`, `/etc/userdomains` are read too); read
   receipts (the empty sender) and another domain or subdomain of the same
   account are no longer "another domain". A site with a history sending under
-  10× its usual and under 200 messages in 2 h, with nothing abusive about it,
-  is info ("volume only"), as mailboxes already were; quiet sites that suddenly
+  10× its usual and under 200 messages in 2 h, with nothing abusive about it
+  (its messages read, not lost to a restart), is info ("volume only"), as mailboxes already were; quiet sites that suddenly
   send still warn. A mailbox that rarely sends is info when every message came
   from one address in Greece or Cyprus, as its own domain, with at most 5 %
   bounced and under 200 messages.
+- **A mail client's HELO is no longer read as its address.** One that says
+  `HELO [192.168.1.5]` was counted under that address instead of its real one in
+  the mail-abuse checks (hijack, "sent from N IPs"), and a stolen mailbox could
+  name any address it liked.
 - **The "provider is rate-limiting this server" alert counts messages and says
   why and who (`docs/mail-deliverability.md`).** One message retried 88 times is
   one. It splits a sender's wrong From / SPF / DKIM (Gmail 4.7.32, named as

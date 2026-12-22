@@ -480,11 +480,28 @@ func TestMildScriptSpikeIsVolumeOnly(t *testing.T) {
 	if err := st.AddReport(spikeT.Add(-time.Hour), localReport("shop", 60)); err != nil {
 		t.Fatal(err)
 	}
-	fs, _, _, _ := newTracker().evaluateWith(st, spikeT, nil, nil)
+	tr := newTracker()
+	seeLocal(tr, spikeT, "shop", "shop@shop.gr", 40)
+	fs, _, _, _ := tr.evaluateWith(st, spikeT, nil, nil)
 	if len(fs) != 1 || fs[0].Severity != "info" || !strings.Contains(fs[0].Message, "usual 9.0/h) · volume only") {
 		t.Fatalf("a busy shop: %+v", fs)
 	}
-	tr := newTracker() // the same volume, bouncing: a tell
+	// restarted mid-spike: the counters remember it, its messages are gone.
+	// Nothing seen is not nothing abusive; an open finding does not rise
+	for _, seen := range []int{0, 5} {
+		tr = newTracker()
+		tr.started = spikeT.Add(-time.Minute)
+		seeLocal(tr, spikeT, "shop", "shop@shop.gr", seen)
+		fs, _, _, _ = tr.evaluateWith(st, spikeT, nil, nil)
+		if len(fs) != 1 || fs[0].Severity != "warning" || strings.Contains(fs[0].Message, "volume only") {
+			t.Fatalf("%d of 60 messages seen: %+v", seen, fs)
+		}
+		fs, _, _, _ = tr.evaluateWith(st, spikeT, map[string]bool{"mail:script:shop": true}, nil)
+		if len(fs) != 1 || fs[0].Severity != "info" {
+			t.Fatalf("open, %d of 60 messages seen: %+v", seen, fs)
+		}
+	}
+	tr = newTracker() // the same volume, bouncing: a tell
 	for i := 0; i < 40; i++ {
 		tr.outcomes["local:shop"] = append(tr.outcomes["local:shop"], outcome{at: spikeT, bounced: true})
 	}
@@ -530,6 +547,18 @@ func TestGreetingsFromHomeAreNotAnAlert(t *testing.T) {
 	if f := outFinding(t, fs); f != nil && f.Severity != "info" {
 		t.Fatalf("no new evidence, no rise: %+v", f)
 	}
+	// some of the run as somebody else: the most common sender does not vouch
+	// for the rest (read receipts, the empty sender, are no one else)
+	for from, sev := range map[string]string{"x@gmail.com": "warning", "<>": "info"} {
+		tr, st, _ := run(79, "info@oio.gr", 0, home)
+		for i := 0; i < 10; i++ {
+			tr.samples["auth:info@oio.gr"][i].from = from
+		}
+		fs, _, _, _ := tr.evaluateWith(st, spikeT, nil, nil)
+		if f := outFinding(t, fs); f == nil || f.Severity != sev {
+			t.Errorf("10 of 40 as %s: want %s: %+v", from, sev, fs)
+		}
+	}
 	tr.started = spikeT.Add(-time.Hour) // restarted mid-run: part of it was never seen
 	fs, _, _, _ = tr.evaluateWith(st, spikeT, nil, nil)
 	if f := outFinding(t, fs); f == nil || f.Severity != "warning" {
@@ -551,6 +580,33 @@ func TestGreetingsFromHomeAreNotAnAlert(t *testing.T) {
 		_, _, fs := run(tc.n, tc.from, tc.bounced, tc.ip)
 		if f := outFinding(t, fs); f == nil || f.Severity != tc.sev {
 			t.Errorf("%s: want %s: %+v", name, tc.sev, fs)
+		}
+	}
+}
+
+// seeLocal has the tracker read n messages of a site's scripts.
+func seeLocal(tr *tracker, now time.Time, user, from string, n int) {
+	ts := now.Add(-30 * time.Minute).Format("2006-01-02 15:04:05")
+	for i := 0; i < n; i++ {
+		tr.observeExim(fmt.Sprintf("%s 1abc%02d-0000000AAAA-0001 <= %s U=%s P=local S=1 for c%d@gmail.com", ts, i, from, user, i), now)
+	}
+}
+
+// The HELO is the client's own words: an address in it is never the sender's.
+func TestAuthedAddressIsNotTheHelo(t *testing.T) {
+	for h, want := range map[string]string{
+		"H=([79.1.1.1]) [9.1.1.1]:5":                "9.1.1.1",
+		"H=ppp1.isp.gr ([192.168.1.5]) [9.1.1.1]:5": "9.1.1.1",
+		"H=([IPv6:2a02:587::1]) [9.1.1.1]:5":        "9.1.1.1",
+		"H=(pc) [9.1.1.1]:5":                        "9.1.1.1",
+		"H=mx.isp.gr [9.1.1.1]:5":                   "9.1.1.1",
+		"H=mx.isp.gr (pc) [2a02:587::1]:5":          "2a02:587::1",
+		"H=[9.1.1.1]:5":                             "9.1.1.1",
+	} {
+		tr := newTracker()
+		tr.observeExim(spikeT.Format("2006-01-02 15:04:05")+" 1abc <= a@x.gr "+h+" P=esmtpsa A=dovecot_login:a@x.gr S=1 for c@gmail.com", spikeT)
+		if ss := tr.samples["auth:a@x.gr"]; len(ss) != 1 || ss[0].ip != want {
+			t.Errorf("%s: want %s, got %+v", h, want, ss)
 		}
 	}
 }

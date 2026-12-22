@@ -141,7 +141,9 @@ floor, leaves the hijack a warning that names his country.
 
 **Local script spikes** (`mail_script_spike`) are stepped down to info only
 when MILD: a sender with a history, under 10× its usual and under 200 messages
-in the 2 h, no tell. Two e-shops' busy days (50–121 messages at 3–4×) were 15
+in the 2 h, no tell, and its messages were read (after a restart the counters
+remember a spike whose messages are gone: with under half of it seen, it
+warns). Two e-shops' busy days (50–121 messages at 3–4×) were 15
 warnings in two weeks (Dec 2026). A hacked site sending as its own domain shows
 no tell, so volume never clears it: the real ones ran at 11–45× a quiet site's
 usual and still warn. Left open: a hacked site that is already a busy sender,
@@ -149,7 +151,8 @@ staying under 10× and 200, is listed only (in the daily digest).
 
 **Greetings from home.** A mailbox that rarely sends is info, not a warning,
 when ALL of these hold: every message in the 2 h came from one address, in
-Greece or Cyprus; it sends as its own customer's domain; deliveries were seen
+Greece or Cyprus; every one was sent as its own customer's domain
+(or as `<>`); deliveries were seen
 and at most 5 % bounced; under 200 messages; no hijack candidate; the daemon has run for the whole 2 h
 (after a restart part of the run was never seen). That is an
 office writing its season's greetings (79 in 28 minutes, Dec 2026). What it

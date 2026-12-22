@@ -676,19 +676,38 @@ func classCount(m map[string]*RepClassCounts, class string) RepClassCounts {
 	return *m[class]
 }
 
-// heldBack counts the messages a provider rate limited or refused for the
-// sender's identity (SPF / DKIM / From:): its customers wait either way.
-func heldBack(m map[string]*RepClassCounts) int64 {
-	return classCount(m, mailmeter.ClassThrottle).Msgs + classCount(m, mailmeter.ClassAuth).Msgs
+// heldBack counts the distinct messages each provider rate limited or refused
+// for the sender's identity (SPF / DKIM / From:), whose recipients wait either
+// way: over 24 h, and those first held back within the recent window. A message
+// refused in both ways is one, so this is not the sum of the two classes.
+func (s *Store) heldBack(now time.Time) (day, recent map[string]int64, err error) {
+	rows, err := s.db.Query(`SELECT grp, COUNT(*), SUM(first>=?) FROM (
+			SELECT grp, msgid, MIN(at) AS first FROM mail_rep_msg
+			WHERE at>=? AND class IN (?,?) GROUP BY grp, msgid
+		) GROUP BY grp`, bucketOf(now.Add(-time.Hour)), bucketOf(now.Add(-24*time.Hour)), mailmeter.ClassThrottle, mailmeter.ClassAuth)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	day, recent = map[string]int64{}, map[string]int64{}
+	for rows.Next() {
+		var g string
+		var n, r int64
+		if err := rows.Scan(&g, &n, &r); err != nil {
+			return nil, nil, err
+		}
+		day[g], recent[g] = n, r
+	}
+	return day, recent, rows.Err()
 }
 
 // providerStatus judges one provider over the recent window (this clock hour
 // and the previous one: counts are hourly buckets).
-func providerStatus(group string, last map[string]*RepClassCounts, day map[string]*RepClassCounts, cfg RepConfig) string {
+func providerStatus(group string, last map[string]*RepClassCounts, held2h, held24h int64, cfg RepConfig) string {
 	if classCount(last, mailmeter.ClassBlock).Attempts >= int64(cfg.BlockMin) && group != mailmeter.ProvOther {
 		return "blocked"
 	}
-	if group != mailmeter.ProvOther && (heldBack(last) >= int64(cfg.ThrottlePerHour) || heldBack(day) >= int64(cfg.ThrottleMsgs24h)) {
+	if group != mailmeter.ProvOther && (held2h >= int64(cfg.ThrottlePerHour) || held24h >= int64(cfg.ThrottleMsgs24h)) {
 		return "throttled"
 	}
 	return "ok"
@@ -704,7 +723,7 @@ func (s *Store) ReputationView(now time.Time, hours, limit int) (*Reputation, er
 	if err != nil {
 		return nil, err
 	}
-	day, err := s.repCounts(bucketOf(now.Add(-24 * time.Hour)))
+	held24h, held2h, err := s.heldBack(now)
 	if err != nil {
 		return nil, err
 	}
@@ -712,7 +731,7 @@ func (s *Store) ReputationView(now time.Time, hours, limit int) (*Reputation, er
 	cfg := repConfig()
 	rep := &Reputation{Window: fmt.Sprintf("%dh", hours), Providers: []RepProvider{}}
 	for g, classes := range win {
-		p := RepProvider{Provider: g, Classes: classes, Status: providerStatus(g, last[g], day[g], cfg)}
+		p := RepProvider{Provider: g, Classes: classes, Status: providerStatus(g, last[g], held2h[g], held24h[g], cfg)}
 		top, err := s.repTop(bucketOf(now.Add(-time.Duration(hours)*time.Hour)), g, nil, limit)
 		if err != nil {
 			return nil, err
@@ -773,7 +792,8 @@ func repFindings(st *Store, rt *repTracker, now time.Time, open, held map[string
 	last, err1 := st.repCounts(bucketOf(now.Add(-time.Hour)))
 	keep, err2 := st.repCounts(bucketOf(now.Add(-repBlockKeep)))
 	day, err3 := st.repCounts(bucketOf(now.Add(-24 * time.Hour)))
-	if err1 != nil || err2 != nil || err3 != nil {
+	held24h, held2h, err4 := st.heldBack(now)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
 		hold()
 		return nil
 	}
@@ -805,7 +825,7 @@ func repFindings(st *Store, rt *repTracker, now time.Time, open, held map[string
 		}
 		// throttled
 		key = "mail:throttled:" + g
-		n2, n24 := heldBack(last[g]), heldBack(day[g])
+		n2, n24 := held2h[g], held24h[g]
 		over := n2 >= int64(cfg.ThrottlePerHour) || n24 >= int64(cfg.ThrottleMsgs24h)
 		if open[key] {
 			over = n2 >= int64(cfg.ThrottlePerHour+1)/2 || n24 >= int64(cfg.ThrottleMsgs24h+1)/2

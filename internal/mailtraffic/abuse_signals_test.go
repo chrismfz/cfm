@@ -515,6 +515,7 @@ func TestSpikeAlertFloor(t *testing.T) {
 			// 67 at 8× is past the floor: with no tell of abuse, volume only
 			// (info, never paged)
 			want := "info"
+			seeLocal(tr, T, "shop", "shop@shop.gr", 40)
 			if fs, _, _, _ := tr.evaluateWith(st, T, nil, nil); len(fs) != 1 || fs[0].Severity != want {
 				t.Fatalf("67 messages is a (%s) finding: %+v", want, fs)
 			}

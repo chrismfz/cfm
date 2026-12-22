@@ -297,3 +297,29 @@ func TestSpoolFromRefusesOddIDs(t *testing.T) {
 		}
 	}
 }
+
+// The same message rate limited on one try and refused for its From: on the
+// next is one message held back, in the threshold and in the headline.
+func TestReputation_AMessageRefusedInTwoWaysIsOne(t *testing.T) {
+	c, log, now := repSetup(t)
+	var lines []string
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("1xfDDD-0000000DDDD-00%02d", i)
+		lines = append(lines, `2026-12-10 21:20:00 `+id+` == me@gmail.com R=dkim_lookuphost T=dkim_remote_smtp defer (-44) H=gmail-smtp-in.l.google.com [172.253.143.26]: SMTP error from remote mail server after end of data: 421-4.7.28 Gmail has detected an unusual rate of unsolicited mail.`,
+			fmt.Sprintf(alignDefer, 5, id))
+	}
+	feedRep(t, c, now, log, lines...)
+	if v := findView(repFindings(c.st, c.rep, now, nil, map[string]bool{}), "mail:throttled:google"); v != nil {
+		t.Fatalf("6 messages are under 10: %s", v.Message)
+	}
+	SetRepConfig(RepConfig{ThrottlePerHour: 6})
+	defer SetRepConfig(RepConfig{})
+	v := findView(repFindings(c.st, c.rep, now, nil, map[string]bool{}), "mail:throttled:google")
+	if v == nil || !strings.Contains(v.Message, "6 messages in 24h, 6 of them in the last 2h") {
+		t.Fatalf("want 6 messages: %+v", v)
+	}
+	rep, err := c.st.ReputationView(now, 24, 5)
+	if err != nil || len(rep.Providers) != 1 || rep.Providers[0].Status != "throttled" {
+		t.Fatalf("the view judges the same count: %+v %v", rep, err)
+	}
+}

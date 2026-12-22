@@ -306,7 +306,10 @@ var (
 	reCwdLine = regexp.MustCompile(`\scwd=(\S+)\s+\d+\s+args:`)
 	reLogTime = regexp.MustCompile(`^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)`)
 	reFrom    = regexp.MustCompile(`\s<=\s(\S+)`)
-	reHostIP  = regexp.MustCompile(`\bH=[^\[]*\[([0-9a-fA-F:.]+)\]`)
+	// the connecting address: `H=name (helo) [ip]:port`, each part before it
+	// optional. The HELO is the client's own words and may itself be an
+	// address, `H=([192.168.1.5]) [1.2.3.4]`: never taken for the real one
+	reHostIP = regexp.MustCompile(`\sH=(?:[^\s\[(]\S*\s+)?(?:\([^)]*\)\s+)?\[([0-9a-fA-F:.]+)\]`)
 	// T="subject" (exim log_selector +subject; `\"` escapes a quote)
 	reSubject = regexp.MustCompile(`\sT="((?:[^"\\]|\\.)*)"`)
 	// Postfix submission: `QID: client=host[ip], sasl_method=PLAIN, sasl_username=user`
@@ -816,7 +819,7 @@ func (t *tracker) evaluateWith(st *Store, now time.Time, open map[string]bool, r
 			continue
 		}
 		head, sev := fmt.Sprintf("%s: %d messages sent by scripts in %dh (%s)", a.Addr, a.Recent, anomalyRecentHours, usual(a)), spikeSeverity(a)
-		if !tell && mildScriptSpike(a) {
+		if !tell && mildScriptSpike(a) && t.seenEnough(c, a, open[key], now) {
 			sev = volumeOnly(sev)
 			head += " · volume only"
 		}
@@ -1055,6 +1058,17 @@ func mildScriptSpike(a Anomaly) bool {
 	return a.Kind == "spike" && a.Ratio < abuseCritRatio && a.Recent < abuseNewCritFloor
 }
 
+// seenEnough: whether "nothing looks abusive" about a spike rests on its own
+// messages. The counters survive a restart, the messages behind the tells do
+// not: a spike hardly any of which was read is unknown, not harmless. An open
+// finding was judged when it opened.
+func (t *tracker) seenEnough(c Context, a Anomaly, open bool, now time.Time) bool {
+	if open {
+		return true
+	}
+	return c.Messages > 0 && (now.Sub(t.started) >= contextWindow || int64(c.Messages)*2 >= a.Recent)
+}
+
 // homeCountries are the fleet's customers' own (the leniency list's: GR, CY).
 var homeCountries = map[string]bool{"GR": true, "CY": true}
 
@@ -1073,8 +1087,13 @@ func (t *tracker) homeRun(key string, c Context) string {
 	if c.From == "" { // the empty sender or none logged: not known to be the owner
 		return ""
 	}
-	src, country := "", ""
+	src, country, self := "", "", strings.TrimPrefix(key, "auth:")
 	for _, s := range t.samples[key] {
+		// every sender, not the most common one: some of the run going out as
+		// somebody else is no owner writing to their contacts
+		if s.from != "<>" && s.from != self && !sameOwner(domainOf(s.from), domainOf(self)) {
+			return ""
+		}
 		one, cc := authSource(s.ip)
 		if one == "" || !homeCountries[cc] || (src != "" && one != src) {
 			return ""

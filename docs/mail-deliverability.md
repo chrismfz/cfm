@@ -80,7 +80,7 @@ the top identities and the samples. `mail_queue_summary` shows `bounces`.
 | Type | Severity | When |
 |---|---|---|
 | `mail_provider_blocked` | critical (big provider) / warning (Microsoft 365) | ≥ `MAIL_REP_BLOCK_MIN` (1) block answers from one provider in the last 2 h (this clock hour and the previous one: the counters are hourly). Stays open while there was one in the last 6 h. Microsoft 365 is a warning: one company's tenant refusing is not the whole of Microsoft. |
-| `mail_provider_throttled` | warning | ≥ `MAIL_REP_THROTTLE_MSGS_24H` (20) distinct messages held back (`throttle` + `auth`) in 24 h, or ≥ `MAIL_REP_THROTTLE_PER_HOUR` (10) new ones in the last 2 h. Messages, never attempts: 276 attempts on rigel were 22 messages, one of them retried 88 times. Stays open down to half. |
+| `mail_provider_throttled` | warning | ≥ `MAIL_REP_THROTTLE_MSGS_24H` (20) distinct messages held back (`throttle` + `auth`) in 24 h, or ≥ `MAIL_REP_THROTTLE_PER_HOUR` (10) new ones in the last 2 h. Messages, never attempts: 276 attempts on rigel were 22 messages, one of them retried 88 times. A message refused in both ways is one, so the two reasons may add up to more than the total. Stays open down to half. |
 | `mail_backscatter` | warning | ≥ `MAIL_REP_BACKSCATTER_STUCK` (30) bounces (`<>` / `MAILER-DAEMON`) **not frozen** and older than 1 h in the queue, from the `exim_queues` / `postfix_queues` listing. Stays open down to half. Frozen bounces are cPanel's normal state and are not counted (2026-12-11, whole fleet: 2–69 bounces per node, almost all frozen, 0–11 stuck). A stale or failed listing leaves an open finding as it is. |
 | `mail_recovered` | info | the same key is over. |
 
