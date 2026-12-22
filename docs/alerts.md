@@ -52,6 +52,12 @@ dryrun; before 2026-11-06 only `mode` was read, so sink rows had none),
 `ttl_sec`, `count`, `section`, `delivery`, `event_id`, up to 5
 sample lines (2 KB each) and the detector's extra fields (JSON).
 
+## Who reads it besides the API
+
+A cfm-web unblock (`internal/agent/ban_reason.go`): `Store.LastBan` gives the
+newest ban of the address still in force, and its `kind | section` goes out as
+the reason of the node's own nft bans, which carry none themselves.
+
 ## Storage
 
 - `/var/lib/cfm/alerts.db` (SQLite, WAL), `alerts.DefaultPath`. Created 0600

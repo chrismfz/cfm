@@ -36,6 +36,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   writer into cfm-edge is no CPU win and comes last, after the readings.
   The numbers are in `docs/ROADMAP.md` §9f job 9.
 
+### Changed
+- **An unblock now says why the address was banned.** The nodes told cfm-web
+  where they found an address ("blocked in nft block_v4") and never the
+  reason, because an nft element carries none. The daemon now adds it for its
+  own bans from the alert log (`WEB/BOT | webdetector`), so it shows in
+  cfm-web's "Found On" and, as a general cause, on the unblock page. A ban
+  with no alert on record, and one from a fleet feed, go out as before.
+
 ## 2026.12.22
 
 ### Added

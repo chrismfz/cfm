@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -446,4 +447,26 @@ func (s *Store) Overview(f Filter) (Overview, error) {
 	}
 	ov.Categories = cats
 	return ov, nil
+}
+
+// LastBan is the newest ban a detector or the autoblocker recorded for ip that
+// is still in force at now: permanent, or a TTL that has not run out. ok is
+// false when there is none; dry runs and alert-only events are not bans. It
+// reads the address as recorded, so another address of an IPv6 client banned
+// as its /64 finds nothing.
+func (s *Store) LastBan(ctx context.Context, ip string, now time.Time) (r Record, ok bool, err error) {
+	err = s.ro.QueryRowContext(ctx, `
+SELECT ts_unix, kind, section, mode, ttl_sec FROM alerts
+WHERE ip = ? AND ts_unix <= ?
+  AND (mode = 'permanent' OR (mode = 'ttl' AND ts_unix + ttl_sec > ?))
+ORDER BY ts_unix DESC, id DESC LIMIT 1`, ip, now.Unix(), now.Unix()).
+		Scan(&r.TsUnix, &r.Kind, &r.Section, &r.Mode, &r.TTLSec)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Record{}, false, nil
+	}
+	if err != nil {
+		return Record{}, false, err
+	}
+	r.IP = ip
+	return r, true, nil
 }
