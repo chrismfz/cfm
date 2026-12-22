@@ -133,6 +133,15 @@ fires(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form
       "no boundary parameter", "WAF_CVE:CVE_2026_129289:PHP:NO_BOUNDARY")
 fires(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data; boundary=" .. string.rep("b", 5117) }),
       "boundary PHP refuses as too large", "WAF_CVE:CVE_2026_129289:PHP:BOUNDARY_TOO_LARGE")
+-- PHP takes 5115 and 5116, with a larger read buffer than the readers here
+-- and in cfm-edge know (a part hidden in a file MAX_FILE_SIZE cancels)
+fires(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data; boundary=" .. string.rep("b", 5115) }),
+      "boundary past the readers' own limit", "WAF_CVE:CVE_2026_129289:PHP:BOUNDARY_TOO_LARGE")
+do
+  local b = string.rep("b", 5114)
+  clean(req("POST", (field("a", "1") .. CLOSE):gsub("%-%-XB", "--" .. b), { ["Content-Type"] = "multipart/form-data; boundary=" .. b }),
+        "the longest boundary the readers know")
+end
 -- a small rest is already in PHP's buffer; a garbled LAST part leaves nothing
 fires(req("POST", field("a", "1") .. GARBLED .. "zz\r\n" .. field("b", "2") .. CLOSE),
       "garbled part, small rest (PHP may still leave some unread)", "WAF_CVE:CVE_2026_129289:PHP:GARBLED_STOP_SMALL:rest=", "logonly")
@@ -169,8 +178,8 @@ clean(req("POST", field("a", "1") .. "--XB\r\nX-Foo: y\r\n\r\nzz\r\n" .. field("
 clean(req("POST", field("a", "1") .. CLOSE .. field("b", "2") .. CLOSE), "bytes after the closing boundary")
 clean(req("POST", "   \r\n"), "a blank body")
 clean(req("POST", "a=1", { ["Content-Type"] = "application/x-www-form-urlencoded" }), "urlencoded")
-clean(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data; boundary=" .. string.rep("b", 5115) .. "x" }),
-      "boundary at PHP's limit, no such line in the body (read to EOF)")
+clean(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data; boundary=" .. string.rep("b", 5113) .. "x" }),
+      "boundary at the limit, no such line in the body (read to EOF)")
 
 -- ── the shipped modes ───────────────────────────────────────────────────────
 do

@@ -216,6 +216,16 @@ check(det.detect_body_facts_disguise(P("enc=mp bytes=3000 n=1 closed=1 past=0 F:
       == nil, "419: php_short alone in an image is not a POLYGLOT")
 -- `<?=` in a binary part is no evidence (2026-12-17 replay: WordPress media
 -- uploads and an app's binary deploy upload, never an attack).
+-- cfm-edge scans a form field that starts like an archive (2026-12-22)
+for _, class in ipairs({ "zip", "gzip", "bzip2", "xz", "rar", "7z" }) do
+  local line = "enc=mp bytes=1536000 n=1 closed=1 past=1 pm=1 f:d:-:-:" .. class .. ":1535000~av!php_echo"
+  check(det.detect_body_facts_past(P(line .. "+past_php_echo us=3")) == nil, class .. " field: a lone <?= is chance bytes")
+  check(det.detect_body_facts_past(P(line .. "+sg_get+past_php_echo+past_sg_get us=3")) ~= nil, class .. " field: next to a superglobal it counts")
+end
+do -- a file under a script's name, with a zip's first bytes: still a block
+  local tag = det.detect_body_facts_past(P("enc=mp bytes=40200 n=1 closed=1 past=1 pm=1 F:f:.jpg:image/jpeg:zip:40027~mm~av!php_short+system+sg_get+past_php_short+past_system+past_sg_get us=3"))
+  check(tag == "PAST_PHP_SHORT_FILE" and det.body_facts_past_enforced(tag), "a zip-looking shell.php.jpg keeps its block (" .. tostring(tag) .. ")")
+end
 check(det.detect_body_facts_past(P("enc=raw bytes=1536000 n=1 closed=0 past=1 f:-:-:-:bin:1536000~av!php_echo us=3")) == nil,
       "418: <?= in a binary raw body is not PHP")
 check(det.detect_body_facts_past(P("enc=mp bytes=3073103 n=1 closed=1 past=1 F:async-upload:.jpg:image/jpeg:jpeg:3072000!php_echo us=3")) == nil,

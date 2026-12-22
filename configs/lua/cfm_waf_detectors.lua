@@ -10188,7 +10188,9 @@ end
 --           NO_BOUNDARY         no boundary parameter: PHP parses nothing
 --                               (mostly broken clients: a noise baseline);
 --           BOUNDARY_TOO_LARGE  a boundary PHP refuses ("Boundary too
---                               large", over FILLUNIT - 4 bytes).
+--                               large", over FILLUNIT - 4 bytes), or up to 2
+--                               bytes shorter: PHP takes those, but reads
+--                               them unlike every reader here.
 --         A body with no boundary line at all is NOT tagged: PHP reads it to
 --         its end (an empty FormData, JSON labelled multipart).
 -- LSAPI (most of this fleet) frames its requests in its own packets, not
@@ -10276,7 +10278,10 @@ function _M.detect_cve_php_multipart_desync(method, body, headers)
   if php_media_type(ct_raw) ~= "multipart/form-data" then return nil end
   local bnd = php_mp_boundary(ct_raw)
   if not bnd then return "NO_BOUNDARY" end
-  if #bnd > MP_FILLUNIT - 4 then return "BOUNDARY_TOO_LARGE" end
+  -- PHP refuses more than MP_FILLUNIT - 4 bytes; 2 fewer here, because at 5115
+  -- and 5116 its read buffer grows past MP_FILLUNIT and it finds a part inside
+  -- a file cancelled at MAX_FILE_SIZE where no reader here or in cfm-edge does
+  if #bnd > MP_FILLUNIT - 6 then return "BOUNDARY_TOO_LARGE" end
   local stat = {}
   multipart_parse(body, ct_raw, nil, nil, MP_MAX_FILE_UPLOADS, stat)
   if stat.stop ~= "garbled" then return nil end
@@ -11724,11 +11729,14 @@ local BF_BINARY_CLASS = {
 -- chance bytes never spell `$_get` too. `<?php`, the verified short tag and a
 -- webshell's name count alone, as before.
 local BF_ECHO = { php_echo = true, php_echo_pct = true }
--- Also the executables (elf, exe), which cfm-edge scans; archives it does not
--- scan, so they carry no marker.
+-- Also the executables (elf, exe), and an archive in a form FIELD, which
+-- cfm-edge scans whatever its first bytes say. Not an archive sent as a file:
+-- cfm-edge scans one only under a script's name or type (`shell.php.jpg` with
+-- a zip's first bytes), and there every marker counts.
 local BF_OTHER_BINARY = { bin = true, elf = true, exe = true }
+local BF_ARCHIVE = { zip = true, gzip = true, bzip2 = true, xz = true, rar = true, ["7z"] = true }
 local function bf_binary(p)
-  return BF_BINARY_CLASS[p.class] or BF_OTHER_BINARY[p.class]
+  return BF_BINARY_CLASS[p.class] or BF_OTHER_BINARY[p.class] or (not p.file and BF_ARCHIVE[p.class])
 end
 local function bf_first_evidence(p, list)
   local echo_ok = not bf_binary(p)
