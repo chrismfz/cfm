@@ -21,6 +21,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Security
+- **New WAF rule 10043 blocks the vBulletin `runMaths()` takeover**
+  (CVE-2026-61511, vBulletin 5.x and 6.x before 6.2.2), which was used to
+  drop webshells on a hosted forum on 2026-12-22. Until now rule 439 only
+  logged the payload. The new rule reads the fields of vBulletin's
+  `ajax/render` requests, so forum posts with mathematics are not touched. It
+  answers 403 and does not ban (`RULE_10043 = 1` in `[waf_security]` arms the
+  ban). Forums still need the vBulletin update.
 - **WAF rules 334, 336 and part of 335 now challenge** (`challenge_v2`)
   instead of only logging: SQL injection shapes the block rules missed (334),
   scanner User-Agents such as `Mozlila/` and `nemesiis` (336), and requests

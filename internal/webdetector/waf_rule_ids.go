@@ -477,6 +477,13 @@ var wafRuleIDs = []WAFRule{
 	// batch would match). Detected in 10011's step-0 pass, recorded late with
 	// the held rules; in BURNIN_ENFORCE_IDS.
 	{ID: 10042, Name: "rule_cve_wp2shell_oversize", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	// 10043: vBulletin runMaths() RCE (CVE-2026-61511) on the ajax/render
+	// route: a number field holding an expression (PAGE_FIELD) or a field
+	// calling a name built from digits (PAYLOAD), or a body the edge did
+	// not hold whole (OVERSIZE). Edge 403 only: the ban is
+	// held per rule (its predecessor 10015 was removed for a ban on forum
+	// mathematics). Late, with the held rules; in BURNIN_ENFORCE_IDS.
+	{ID: 10043, Name: "rule_cve_vbulletin_runmaths", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

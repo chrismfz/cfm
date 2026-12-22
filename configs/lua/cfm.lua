@@ -1877,11 +1877,13 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- (antalaktica.gr, 2026-11-15): past waf_body_read_max_cl on `location /`,
 -- read only in burn-in. Its block tags (DESYNC, SQLI) and 10042 (its
 -- OVERSIZE without a login, ban held) are enforced there too.
--- check() runs the held ones (10028, 10040, 10041, 10042, 10034, 10031 /
--- 10033) early in the burn-in second pass only.
+-- 10043 (vBulletin runMaths, CVE-2026-61511) is a POST to index.php, which
+-- can come chunked.
+-- check() runs the held ones (10028, 10040, 10041, 10042, 10034, 10043,
+-- 10031 / 10033) early in the burn-in second pass only.
 local BURNIN_ENFORCE_IDS = { ["10011"] = true, ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
                              ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
-                             ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true }
+                             ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true }
 
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
 -- Steps 2b-4 like a clean request (it used to route to the origin there and

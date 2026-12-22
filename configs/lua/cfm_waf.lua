@@ -312,6 +312,7 @@ local CFG = {
   rule_cve_php_fpm_smuggle = "block", -- CVE-2026-129289 (GHSA-qc49-hpvq-g2w6, php-src 2026-11-19, fixed 8.2.36/8.3.37/8.4.28/8.5.13): PHP-FPM request smuggling through an unread body on a kept-open backend connection (fastcgi_keep_conn, enablereuse, LSAPI): a malformed multipart stops PHP's parser and a FastCGI request in the body is read as the next one (SCRIPT_FILENAME, REMOTE_ADDR, PHP_ADMIN_VALUE). Fires on the raw POST body (any content type) holding a FastCGI BEGIN_REQUEST record followed by a PARAMS record (FCGI_BEGIN_REQUEST, read as fcgi_read_request accepts it: any version, reserved byte or request id, role 1-3), or a length-prefixed SCRIPT_FILENAME / PATH_TRANSLATED / PHP_ADMIN_VALUE / REMOTE_ADDR parameter (FCGI_PARAMS). Logonly burn-in 2026-11-21..28 (0 hits on 8 nodes), then block, ban held per rule (HoldAutoblock, RULE_10031 = 0). Late, with the held rules: the exploit's own request (php://input in PHP_ADMIN_VALUE) is 305's, an armed block. Not a substitute for the PHP update.
   rule_cve_php_oversized_auth = "block", -- CVE-2026-129496 (GHSA-gr4f-wgx5-jpfv, php-src 2026-11-19): ext/date use-after-free; the advisory's FPM code-execution proof used an HTTP Basic Authorization header larger than nginx's default per-header limit (8 KB), which this edge (64 KB) lets through. BASIC_OVERSIZE / OVERSIZE (any other scheme), with `:len=N`. Logonly burn-in 2026-11-21..28 (0 hits), then BASIC_OVERSIZE blocks, ban held per rule (HoldAutoblock, RULE_10032 = 0); OVERSIZE stays logonly (forced in code). Late (header only). Not a substitute for the PHP update.
   rule_cve_php_multipart_desync = "block", -- CVE-2026-129289's first leg, for the class of PHP multipart parser desyncs: a multipart POST that leaves bytes PHP never reads. GARBLED_STOP (a part with a Content-Disposition but neither name nor filename ends PHP's parse, checked against PHP 8.3.6, and more than one 5120-byte read buffer of content follows: certainly unread; `:rest=trunc` for a body the edge holds only in part), GARBLED_STOP_SMALL (a smaller rest: PHP may still leave some unread), NO_BOUNDARY (no boundary parameter: PHP parses nothing; mostly broken clients, a noise baseline), BOUNDARY_TOO_LARGE (a boundary PHP refuses, over 5116 bytes, or of 5115 / 5116, which it reads unlike the readers here). Logonly burn-in 2026-11-21..28 (0 GARBLED_STOP / BOUNDARY_TOO_LARGE on 8 nodes; 108 NO_BOUNDARY, one site's broken client and a scanner), then GARBLED_STOP / BOUNDARY_TOO_LARGE block with the ban held per rule (HoldAutoblock, RULE_10033 = 0); GARBLED_STOP_SMALL stays logonly (forced in code); NO_BOUNDARY blocks too since 2026-12-14 (2026-11-28..12-14 on 8 nodes: one site's desktop activator, given a path exclude on its node, and scanners posting to /). Late, with 10031 and the held rules.
+  rule_cve_vbulletin_runmaths = "block", -- CVE-2026-61511 (vBulletin 5.x / 6.x < 6.2.2), rule 10043: unauthenticated RCE through ajax/render/<template>, whose fields reach runMaths()'s eval() (digits, `.` and `^` only). PAGE_FIELD: a page number / index / count field holding a bitwise operator, a call or a string join; PAYLOAD: any other field that calls a function name built from joined and XORed digits, read as the sink reads it; OVERSIZE: a body the edge did not hold whole. Only on the ajax/render route. Block from the start (CLAUDE.md §6: exploited on alfisti.gr, orion, 2026-12-22, where 439 only logged it); edge 403 only, the ban is held (HoldAutoblock, RULE_10043 = 0), because the removed 10015 would have banned forum users for mathematics. In BURNIN_ENFORCE_IDS.
   rule_cve_wp_rocket_beacon = "block", -- CVE-2026-125812 (WP Rocket < 3.24.2): unauthenticated POST action=rocket_beacon (admin-ajax.php; keyed on the fields, not the path, which a security plugin can rename) whose `results` JSON carries a preconnect_external_domain entry that is not a bare origin (NON_ORIGIN). add_data() stored it through sanitize_url() only; the page printed it as a dns-prefetch link that LazyLoad for CSS background images / Host Fonts Locally fetched and wrote to the cache as .php (wp-content/cache/background-css/). The browser sends url.origin only (wpr-beacon.js), and the 3.24.2 fix (OriginTrait::get_origin) keeps only scheme://host[:port], so any other entry is the exploit; so is a cut beacon body that is not the browser's shape (OVERSIZE: no single results starting {" and running to the end of the held body, an extra field, a short field over 4 KB, no body; a large real beacon is cut inside results and is 10035's OVERSIZE_RESULTS). Residuals: padding before action, or inside results. Sources: the CVE record (Patchstack), Patchstack's 2026-11-27 advisory, the wp-rocket v3.24.1..v3.24.2 diff. Also PRELOAD_FONTS: a preload_fonts entry naming fonts.googleapis.com once read as PHP stores it (stored through sanitize_url() only, unchanged in 3.24.2; Host Fonts Locally fetched it from the attacker's host; seen in the wild with the preconnect payload). Edge 403 with the ban held for good (RULE_10034 = 0; = 1 arms it on a node): the 403 alone stops the write, and a false positive on a page every visitor loads would ban them all; late with the other held rules.
   rule_cve_wp_rocket_beacon_unseen = "logonly", -- CVE-2026-125812, a rocket_beacon POST whose results the edge's JSON reader does not decode, where PHP's json_decode might (UNPARSED: naming preconnect, or carrying \u escapes). Also OVERSIZE_RESULTS: a body cut inside results, the shape of a large legitimate beacon (padding inside results looks the same). Logonly: measures how often the read fails.
   rule_cve_sneeit_callback = "block", -- Sneeit Framework (bundled with ThemeForest themes) unauthenticated RCE: a nopriv ajax handler hands the request's `callback` to call_user_func() with `args`. PAGINATION: action=sneeit_articles_pagination, CVE-2025-6389 (sneeit_articles_pagination_callback, <= 8.3; reason WAF_CVE:CVE_2025_6389:SNEEIT:…). MEGA_MENU: action=sneeit_compact_menu_mega_content, CVE-2026-106125 (sneeit_compact_menu_mega_content_callback, <= 8.7, Wordfence CNA 2026-11-27; reason WAF_CVE:CVE_2026_106125:SNEEIT:…). Fires when the `callback` names a dangerous PHP/WordPress function (code/command execution, file writes, user/option writes, callback runners); keyed on the fields (query or body), not the admin-ajax path. Generic hook/render/dump callbacks a theme might pass (do_shortcode, apply_filters, do_action, get_option, print_r, file, …) are tagged `_HOOK` and stay logonly whatever the mode. Every hit logs the callable as a `[cfm_waf] evidence` line. Fleet: logonly 2026-12-03..06 recorded 469 MEGA_MENU hits on 7 nodes, one per vhost, from AWS / Tencent sweeps; Imunify blocks the same requests. Block since 2026-12-06, edge 403 only: the ban is held per rule (HoldAutoblock, RULE_10036 = 0), so the check runs in the late group with the other held rules.
@@ -842,6 +843,7 @@ local RULE_IDS = {
   rule_cve_magento_sessionreaper_elsewhere = 10040,
   rule_cve_magento_sessionreaper_held = 10041,
   rule_cve_wp2shell_oversize = 10042,
+  rule_cve_vbulletin_runmaths = 10043,
   rule_cve_wp_pagename_traversal = 10017,
   rule_cve_translatepress_reset_preview = 10018,
   rule_cve_translatepress_reset_preview_authed = 10020,
@@ -1633,6 +1635,19 @@ local function check_impl(ctx, st)
           local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_125812:WP_ROCKET:" .. tag, ttl, m, id) then goto done end
         end
+      end
+    end
+  end
+  -- vBulletin runMaths (rule 10043, ban held) in the burn-in second pass:
+  -- early, for the same reason as 10028 above.
+  if ctx.burnin_pass then
+    local mode = rule_mode(CFG.rule_cve_vbulletin_runmaths, "block")
+    if mode ~= "disabled" then
+      local tag = det.detect_cve_vbulletin_runmaths(uri, m_lower, args, body, headers, get_norm_ab(),
+        ctx.body_deferred == true, ctx.body_unread == true)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CVE:CVE_2026_61511:VBULLETIN:" .. tag, ttl, mode, RULE_IDS.rule_cve_vbulletin_runmaths) then goto done end
       end
     end
   end
@@ -3317,6 +3332,20 @@ local function check_impl(ctx, st)
           local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_125812:WP_ROCKET:" .. tag, ttl, m, id) then goto done end
         end
+      end
+    end
+  end
+
+  -- vBulletin runMaths (rule 10043, CVE-2026-61511). Ban held in code, so
+  -- here with the other held rules; early in the burn-in second pass.
+  if not ctx.burnin_pass then
+    local mode = rule_mode(CFG.rule_cve_vbulletin_runmaths, "block")
+    if mode ~= "disabled" then
+      local tag = det.detect_cve_vbulletin_runmaths(uri, m_lower, args, body, headers, get_norm_ab(),
+        ctx.body_deferred == true, ctx.body_unread == true)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CVE:CVE_2026_61511:VBULLETIN:" .. tag, ttl, mode, RULE_IDS.rule_cve_vbulletin_runmaths) then goto done end
       end
     end
   end

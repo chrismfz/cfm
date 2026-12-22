@@ -8001,6 +8001,142 @@ do
   end
 end
 
+do -- own scope: the main chunk is at LuaJIT's 200-local limit
+-- Rule 10043: vBulletin 5.x / 6.x before 6.2.2, CVE-2026-61511. The
+-- ajax/render/<template> route hands every request field to the template, and
+-- some 60 stock templates pass one to runMaths(), which deletes every byte
+-- but `+-*=/()0-9^<>&|.` and eval()s the rest. PHP built from digits, `.`
+-- (joins them) and `^` (turns them into letters) then runs without a login.
+-- Read from vBulletin 5.7.0's runMaths(), its compiled templates and its
+-- router, after the attack on alfisti.gr (orion, 2026-12-22, ~440 POSTs to
+-- /forum/index.php).
+--
+-- The field is read the way the sink reads it: decoded, then projected on
+-- runMaths()'s own character set, so letters or spaces between the digits
+-- hide nothing.
+--   PAGE_FIELD  a field the stock templates do arithmetic on (a page number,
+--               an index, a count) holds a bitwise operator, a call or a
+--               string join. Its real value is a plain number.
+--   PAYLOAD     any other field calls the result of an expression that both
+--               joins digits and combines them bitwise, `(…(9).(1)^…)(…)`:
+--               the only way to name a function with the sink's characters.
+--               Mathematics in a post does not call such a group.
+--   OVERSIZE    a POST on the route whose body the edge did not hold whole:
+--               padding would hide the payload.
+-- Keyed on the route, so a post or a search is never read by it: the path or
+-- the `routestring` field the site's rewrite fills. That rewrite
+-- (`^(.*)$ index.php?routestring=$1 [QSA]`) pastes the decoded path into the
+-- query string, so a `%26` in the path starts a new field and a `%252F` is
+-- still a slash (both checked on a live vBulletin 5.7.0). Residual: padding
+-- that pushes `routestring` itself past the bytes the edge holds, on
+-- index.php. The fix is vBulletin 6.2.2.
+local RM_FIELDS = {}
+for f in ([[pagenum pagenumber currentpage currentpagenumber totalpages
+  contentpagenum idx index postindex commentindex count counter itemcount ctr
+  depth currentdepth from total thispagetotal totalcount totalcount_1
+  startertotalcount topindexfrom topindexto bottomindexfrom iteration
+  loopiteration resultsperpage screennameindex subchannelsperrow cols monthnum
+  timenow eventstartdate]]):gmatch("%S+") do RM_FIELDS[f] = true end
+
+-- A PHP comment is made of characters the sink keeps, and `f/**/()` is a call.
+local function strip_comments(p)
+  local i = p:find("/*", 1, true)
+  if not i then return p end
+  local out, from = {}, 1
+  while i do
+    out[#out + 1] = p:sub(from, i - 1)
+    local _, e = p:find("*/", i + 2, true)
+    if not e then return table.concat(out) end
+    from = e + 1
+    i = p:find("/*", from, true)
+  end
+  out[#out + 1] = p:sub(from)
+  return table.concat(out)
+end
+
+-- Is a parenthesised group that holds a bitwise operator and a string join
+-- (a `.` before anything but a digit: `.(`, `.-1`, `1...2`) called, `(…)(`? One pass, a stack of open groups; what a
+-- group holds, the group around it holds too.
+local function calls_built_name(p)
+  if not p:find("[%^|&]") or not p:find(")(", 1, true)
+     or not p:find("%.[(%-+.]") then
+    return false
+  end
+  local op, join, n = {}, {}, 0
+  local i = p:find("[()%^|&.]")
+  while i do
+    local c = p:byte(i)
+    if c == 40 then                                      -- (
+      n = n + 1
+      op[n], join[n] = false, false
+    elseif c == 41 then                                  -- )
+      if n > 0 then
+        local o, j = op[n], join[n]
+        if o and j and p:byte(i + 1) == 40 then return true end
+        n = n - 1
+        if n > 0 then op[n], join[n] = op[n] or o, join[n] or j end
+      end
+    elseif n > 0 then
+      if c ~= 46 then op[n] = true
+      elseif p:find("^%.[(%-+.]", i) then join[n] = true end
+    end
+    i = p:find("[()%^|&.]", i + 1)
+  end
+  return false
+end
+
+-- The key's base name or any of its [sub-keys] is a number field. Any, not
+-- the last: PHP stops at the first `]` that no `[` follows, so
+-- `pagenav[pagenumber]x[y]` is still pagenav's pagenumber.
+local function rm_number_field(k)
+  if RM_FIELDS[lower(php_var_name(k))] then return true end
+  local i = k:find("[", 1, true)
+  while i do
+    local e = k:find("]", i + 1, true)
+    if not e then return false end
+    if e - i <= 32 and RM_FIELDS[lower(k:sub(i + 1, e - 1))] then return true end
+    i = k:find("[", e + 1, true)
+  end
+  return false
+end
+
+-- body_deferred: cfm.lua's first pass over a burn-in body (the second reads
+-- it); body_unread: a gate that reads no body (the panel ports).
+function _M.detect_cve_vbulletin_runmaths(uri, method, args, body, headers, _nab, body_deferred, body_unread)
+  uri = uri or ""
+  local lpath = lower(uri)
+  if lpath:find("%", 1, true) then lpath = lower(url_decode_once(lpath)) end
+  local route = has(lpath, "ajax/render")
+  if not route and not field_gate_open(method, args, body, headers, _nab, "ajax/render", true) then
+    return nil
+  end
+  local tag
+  local function field(k, v, _, enc)
+    if enc and v:find("[%%+]") then v = _form_unescape(v) end
+    if not route and lower(v):find("ajax/render", 1, true) and php_var_name(k) == "routestring" then
+      route = true
+      return
+    end
+    if tag == "PAGE_FIELD" or not v:find("[%^|&(]") then return end
+    local p = strip_comments((v:gsub("[^%+%-%*=/%(%)%d%^<>&|%.]", "")))
+    if (p:find("[%^|&]") or p:find(")(", 1, true) or p:find(".(", 1, true)) and rm_number_field(k) then
+      tag = "PAGE_FIELD"
+    elseif not tag and calls_built_name(p) then
+      tag = "PAYLOAD"
+    end
+  end
+  local amp = uri:find("&", 1, true)
+  if amp then each_form_pair(uri:sub(amp + 1), "args", field) end
+  each_request_field(method, args, body, headers, field)
+  if not route then return nil end
+  if tag then return tag end
+  if method == "post" and not body_deferred and not body_unread and body_was_cut(body or "", headers) then
+    return "OVERSIZE"
+  end
+  return nil
+end
+end
+
 -- phpfuck / numeric-XOR obfuscation blob detector, used by the generic
 -- obfuscation rule (439, logonly). Matches the INVARIANT shape of a PHP payload
 -- built to survive an eval() sink that permits only digits and arithmetic/
@@ -9621,7 +9757,8 @@ end
 -- Deliberately LOGONLY and best-effort. An endpoint-anchored BLOCK companion
 -- (the vBulletin CVE rule 10015) was removed after it false-positive-banned
 -- spaced math forum posts (see has_phpfuck_blob's history note), so this rule
--- must never be promoted above logonly without solving that FP. Known limits,
+-- must never be promoted above logonly without solving that FP. The block for
+-- the vBulletin route is rule 10043, which reads the fields instead. Known limits,
 -- all acceptable for logonly visibility: (a) BODY-ONLY — a phpfuck delivered in
 -- the GET query string is not scanned here; (b) the tight charset means no-op
 -- operators / spaces / letters interspersed in the payload fragment the run and
