@@ -61,7 +61,7 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 const (
 	asnRepDays     = 7
 	asnRepMaxASNs  = 20000  // distinct ASNs kept (the least seen dropped first)
-	asnRepMaxSeen  = 400000 // per-day dedupe entries; past it a new key counts on every note (inflates its own ASN only)
+	asnRepMaxSeen  = 400000 // per-day dedupe entries; past it a new key counts on every note (inflates its own ASN only), a strong one never
 	asnRepNameMax  = 40
 	asnRepSaveVers = 1
 )

@@ -121,6 +121,12 @@ func TestAsnRep_StrongNotCountedPastTheDedupe(t *testing.T) {
 	if asnRep.clean(64513, now) {
 		t.Fatal("one client cleared its ASN past the dedupe cap")
 	}
+	// Only the strong count stops: new people and farm still count.
+	asnRep.note(64513, "ISP", "192.0.2.2", asnPeople, now)
+	asnRep.note(64513, "ISP", "192.0.2.3", asnFarm, now)
+	if r := asnRep.list(now, 0, 5); len(r) != 1 || r[0].People != 2 || r[0].Farm != 1 {
+		t.Fatalf("past the cap: %+v, want 2 people and 1 farm", r)
+	}
 }
 
 // End to end: a verify with the farm's one 0 px pointermove counts as people
