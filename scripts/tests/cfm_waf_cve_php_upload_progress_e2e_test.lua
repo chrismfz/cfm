@@ -15,7 +15,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
+  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 
@@ -32,6 +32,8 @@ local function post(t)
                 headers = headers, vars = vars }
 end
 
+-- Run twice (below): buffered bodies enforced, and in the body burn-in.
+local function cases()
 -- 10024 in the body burn-in (chunked POST / on `location /`): blocked.
 do
   local r = post{ buffered = true }
@@ -65,6 +67,8 @@ do
             headers = { referer = "https://120.gr/", ["sec-fetch-site"] = "same-origin" } }
   check(r.ok and r.exited == 403, "tool UA POST with forged browser headers: blocked (" .. desc(r) .. ")")
 end
+end
+H.both_body_modes(cases)
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

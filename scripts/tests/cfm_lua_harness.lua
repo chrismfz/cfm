@@ -155,6 +155,7 @@ function H.run(req)
   os.getenv = function(k)
     if k == "CFM_FAIL_OPEN" and req.fail_open ~= nil then return req.fail_open and "1" or "0" end
     if req.env and req.env[k] ~= nil then return req.env[k] end
+    if H.env and H.env[k] ~= nil then return H.env[k] end
     return real_getenv(k)
   end
   package.loaded["cfm_waf"] = req.waf_fake or H.real_waf()
@@ -167,6 +168,18 @@ function H.run(req)
     rpcs = table.concat(rpcs, ","), logs = logs, SH = SH, reads = reads, vars = vars,
     headers = headers_out, plain = plain_seen[1],
   }
+end
+
+-- Run a file's cases twice: with buffered bodies (chunked, or over 1 MB, on
+-- `location /`) enforced, the default, and in the body burn-in
+-- (BURNIN_ENFORCE_IDS, the way back). H.mode names the running one.
+function H.both_body_modes(cases)
+  for _, mode in ipairs({ "enforced", "burn-in" }) do
+    H.mode = mode
+    H.env = { CFM_WAF_BODY_BUFFERED_ENFORCE = mode == "burn-in" and "0" or nil }
+    cases()
+  end
+  H.env, H.mode = nil, nil
 end
 
 -- The real cfm_decision module, loaded once (its free names at load: cjson).

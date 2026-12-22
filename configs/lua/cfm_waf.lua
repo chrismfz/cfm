@@ -159,6 +159,13 @@ local CFG = {
   -- measurement"). false turns it off. Read by cfm.lua through
   -- body_markers_enabled() below.
   body_markers = true,
+  -- A POST body the edge reads only because the location buffers it (no
+  -- Content-Length, or over 1 MB, off cfm.lua's path allowlist) decides like
+  -- any other body. false puts such bodies back in burn-in: only cfm.lua's
+  -- BURNIN_ENFORCE_IDS block, every other hit is logged as logonly
+  -- (docs/waf.md "Which request bodies the WAF reads"). Read by cfm.lua
+  -- through body_buffered_enforced() below.
+  body_buffered_enforce = true,
   rule_xmlrpc_multicall   = "block", -- system.multicall in XML-RPC body
   rule_xmlrpc_pingback    = "block", -- pingback.ping in XML-RPC body. Edge 403 only: autoblock held in code (RULE_511 = 0), WordPress's own pingback client sends it. Recorded late, after the armed families.
   rule_xmlrpc_post_burst  = "block", -- generic repeated POST /xmlrpc.php
@@ -3918,7 +3925,7 @@ end
 -- them all first (see "Bad UA block, deferred" and "XML-RPC pingback block,
 -- deferred"), and under fail_open a rule that raised would let the request
 -- through uninspected (cfm.lua's waf_error) where it used to be blocked.
--- Blocked as the deferred rule here instead (511, then 10041, 333, 201, the
+-- Blocked as the deferred rule here instead (511, then 10042, 10041, 333, 201, the
 -- first one pending; the request blocks either way); with no deferred block
 -- the error goes up as before. A deferred 511 is stored only when 511 is not excluded for the
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
@@ -3932,8 +3939,10 @@ function _M.check(ctx)
   -- Under critical_only neither deferred block is of a kept family (201 is
   -- WAF_BAD_UA; a deferred 511 is not stored at all).
   if c.critical_only == true then ua = nil end
-  -- The held CVE / RCE blocks deferred to the late group (10041, 333) too,
+  -- The held CVE / RCE blocks deferred to the late group (10042, 10041, 333) too,
   -- honouring the vhost's rule excludes and critical_only as record() does.
+  local ov = st.wp2shell_oversize
+  if ov and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_cve_wp2shell_oversize] then ov = nil end
   local sr = st.sessionreaper_held
   if sr and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_cve_magento_sessionreaper_held] then sr = nil end
   local oc = st.php_obj_cookie
@@ -3941,6 +3950,7 @@ function _M.check(ctx)
   if oc and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_php_object_injection_wp_cookie] then oc = nil end
   if oc and c.critical_only == true then oc = nil end  -- WAF_RCE is not a kept family
   local b, rid = st.xmlrpc_pingback, RULE_IDS.rule_xmlrpc_pingback
+  if not b and ov then b, rid = ov, RULE_IDS.rule_cve_wp2shell_oversize end
   if not b and sr then b, rid = sr, RULE_IDS.rule_cve_magento_sessionreaper_held end
   if not b and oc then b, rid = oc, RULE_IDS.rule_php_object_injection_wp_cookie end
   if not b then b, rid = ua, RULE_IDS.rule_bad_ua end
@@ -4226,6 +4236,13 @@ end
 -- cfm_waf_config.lua.
 function _M.body_markers_enabled()
   return CFG.body_markers ~= false
+end
+
+-- cfm.lua's question before a check: does a body read only because the
+-- location buffers it decide the request? Not with body_buffered_enforce =
+-- false in cfm_waf_config.lua (then it is in burn-in).
+function _M.body_buffered_enforced()
+  return CFG.body_buffered_enforce ~= false
 end
 
 -- cfm.lua's reader of cfm-edge's body facts: the parsed $cfm_body_facts, or

@@ -106,9 +106,12 @@ get the reason format right.
 
 ### 1.5 Body burn-in
 
-A large or chunked body on `location /` is read by cfm.lua in a burn-in pass,
-where only the block rules in `BURNIN_ENFORCE_IDS` (`configs/lua/cfm.lua`)
-are enforced: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042, 10043**. A rule whose
+A large or chunked body on `location /` is enforced like any other since
+2026-12-22. On a node switched back (`body_buffered_enforce = false`,
+`docs/waf.md` "Which request bodies the WAF reads") cfm.lua reads it in a
+burn-in pass, where only the block rules in `BURNIN_ENFORCE_IDS`
+(`configs/lua/cfm.lua`) are enforced; the list is kept for that switch, and
+where this file says "in the burn-in" it means such a node: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042, 10043**. A rule whose
 exploit arrives that way must be in that list and must run before any other
 block rule that the same request can trip (the pass ends at the first block,
 enforced or not). That is why 10021, 10024, 10027, 10011 and 10030 run first in
@@ -207,8 +210,8 @@ tested in the `php_upload_progress` files, 10029 in
   Forced logonly in code, as 10024's SAME_SITE: 10032's OVERSIZE (a rare
   legitimate large Bearer token), 10033's GARBLED_STOP_SMALL (PHP may still
   read a small rest) and, until 2026-12-14, NO_BOUNDARY (below). 10031 / 10033 are in
-  `BURNIN_ENFORCE_IDS` and run early in the body burn-in second pass (a
-  chunked or > 1 MB `POST /` carrying them reached the origin otherwise; in
+  `BURNIN_ENFORCE_IDS` and run early in the body burn-in second pass
+  (§1.5, only on a node switched back; in
   that pass they also come before 305, so a chunked advisory request is
   theirs, a 403 without a ban). Elsewhere, as held block rules, all three run late, after every armed
   block rule (a held block evaluated earlier would take the headline and end
@@ -273,7 +276,8 @@ tested in the `php_upload_progress` files, 10029 in
   - pull the 305 (`WAF_PHP_WRAPPER`) and 201 hits on multipart POSTs too: the
     real exploit lands there (with 10031 in `also_rule_ids` during the
     logonly burn-in; at block, late, it is 305's alone);
-  - grep the edge error.log for `waf_body_burnin` lines with
+  - before 2026-12-22, or on a node switched back to the burn-in (§1.5), grep
+    the edge error.log for `waf_body_burnin` lines with
     `CVE_2026_129289` (a body read in the burn-in second pass after a
     body-free first-pass hit logs there only) and for `[cfm_panel_waf]`
     lines with `CVE_2026_129496` (10032 on 2083 / 2087 / 2096; the panel gate
@@ -298,7 +302,8 @@ tested in the `php_upload_progress` files, 10029 in
     fleet, frames requests in its own packets, so on an LSAPI node an
     LSAPI-shaped attempt leaves only 10033's trace (an LSAPI leg needs its
     format from lsapidef.h / lsapilib, never from memory).
-  - The body burn-in second pass (a chunked or large body on `location /`)
+  - The body burn-in second pass (a chunked or large body on `location /`,
+    until 2026-12-22 and on a node switched back to it)
     logs only its best hit, once per IP a minute, as a `waf_body_burnin`
     error-log line: a 10031 behind another body hit there leaves no record.
   - "0 hits" is not "no attacks": an earlier block that ends the check
@@ -526,9 +531,7 @@ tested in the `php_upload_progress` files, 10029 in
   outside the list (it lists the review's bypass finds too: `error_log`,
   `insert_with_markers`, `map_deep`, `update_user_option`, …), a
   `Class::method` string or an array callable, and a `callback` past a body
-  cut at `waf_body_max_len` (as for every field-keyed rule), and a chunked
-  or large body (or a renamed ajax path off the read list) that cfm.lua
-  reads in the burn-in pass, where 10036 is not enforced. Every hit, `_HOOK`
+  cut at `waf_body_max_len` (as for every field-keyed rule). Every hit, `_HOOK`
   included, writes the callable as resolved (`[cfm_waf] evidence rule=10036
   … value="callback=<name>"`, edge error log, one line per IP a minute):
   the body is logged nowhere else. Logonly 2026-12-03..06: 469 `MEGA_MENU`
@@ -570,10 +573,7 @@ tested in the `php_upload_progress` files, 10029 in
   from 91.196.152.0/24, one UA, dozens of vhosts), never a Joomla client
   sending `public`. Block tier also denies it on the panel ports
   (`cfm_panel.lua`), where cPanel's own paths never contain
-  `/api/index.php/`. Residual (as for the held 10032): a query-only block in
-  cfm.lua's first pass skips the body burn-in pass, so a large or chunked
-  POST to `/api/index.php/…?public=1` carrying a burn-in body exploit is
-  still a 403 but loses that rule's armed ban. Its ban is held per rule (`HoldAutoblock`, `RULE_10037 = 0`):
+  `/api/index.php/`. Its ban is held per rule (`HoldAutoblock`, `RULE_10037 = 0`):
   the operator's decision was an edge deny, not a 6 h nft ban. Held, it runs
   in the late group of `cfm_waf.lua`, after every armed block rule.
 - **10038 Magento CosmicSting** (CVE-2024-34102, APSB24-40, fixed
@@ -713,8 +713,8 @@ tested in the `php_upload_progress` files, 10029 in
     check, so it is listed with 329's block through `also_rule_ids`; early
     in the burn-in second pass, like 10040). 10039, 10040 and 10041 are in `cfm.lua`'s
     `BURNIN_ENFORCE_IDS`: a chunked or large upload off the read list (a
-    renamed route, 10040's case) is in the body burn-in, where an unlisted
-    block is only logged. The upload route itself is always read and
+    renamed route, 10040's case) can be in the body burn-in (§1.5), where an
+    unlisted block is only logged. The upload route itself is always read and
     enforced; a `?wc-ajax=` query argument (Magento ignores it) put it in
     burn-in until 2026-12-05
     (`cfm_waf_cve_magento_sessionreaper_e2e_test.lua` pins both).

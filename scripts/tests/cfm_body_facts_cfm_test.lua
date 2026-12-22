@@ -243,8 +243,8 @@ r = post("/gallery", nil, "application/json", { cfm_body_buffered = "", http_con
 check(r.SH:get(key("o", "skip_nocl", "nocl")) == 1, "no Content-Length on a streaming location: skip_nocl")
 
 -- a chunked 50 KB JSON POST to a clean route on `location /`: read only
--- because the location buffers it (burn-in, two check() passes, one time)
-r = H.run{ method = "POST", uri = "/checkout", body = '{"a":"' .. string.rep("y", 50000) .. '"}',
+-- because the location buffers it. Burn-in: two check() passes, one time.
+r = H.run{ env = { CFM_WAF_BODY_BUFFERED_ENFORCE = "0" }, method = "POST", uri = "/checkout", body = '{"a":"' .. string.rep("y", 50000) .. '"}',
            vars = { http_content_type = "application/json", server_port = "443", cfm_body_buffered = "1" } }
 check(r.ok, "burn-in run: " .. tostring(r.err))
 check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("burnin")) == 1, "a buffered chunked body: cut + burnin")
@@ -255,6 +255,12 @@ check(r.SH:get(key("pn")) == 1, "both passes are one profile")
 check(last_prof and last_prof.calls["det.detect_rce"] == 2,
       "the burn-in pass is timed too: detect_rce counted in both passes, got "
       .. tostring(last_prof and last_prof.calls["det.detect_rce"]))
+-- Enforced (the default): one pass, still counted as a buffered body.
+last_prof = nil
+r = H.run{ method = "POST", uri = "/checkout", body = '{"a":"' .. string.rep("y", 50000) .. '"}',
+           vars = { http_content_type = "application/json", server_port = "443", cfm_body_buffered = "1" } }
+check(r.ok and r.SH:get(key("burnin")) == 1, "enforced, a buffered chunked body is still counted")
+check(last_prof and last_prof.calls["det.detect_rce"] == 1, "enforced, the body is checked once")
 
 -- a large PUT: why = big
 r = H.run{ method = "PUT", uri = "/api/thing", vars = { http_content_type = "application/json",

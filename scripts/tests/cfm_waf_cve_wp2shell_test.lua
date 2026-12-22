@@ -219,6 +219,21 @@ do
   check(seen, "the held 10042 is still recorded after an earlier block (::done::)")
   set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block" })
 end
+-- A rule that raises after step 0: the deferred 10042 still blocks (an
+-- operator's exclude of it lets the error go up, as before).
+do
+  local DET = require("cfm_waf_detectors")
+  local orig = DET.detect_cve_pixelyoursite_session_xss
+  set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block",
+             rule_cve_pixelyoursite_session_xss = "block" })
+  DET.detect_cve_pixelyoursite_session_xss = function() error("boom") end
+  local function cut() return req{ args = "rest_route=/batch/v1", body = PAD, headers = json_cut_headers(2700000) } end
+  acts(cut(), "a raise after 10042's pass blocks as the deferred 10042", OVERSIZE, "block")
+  local c = cut(); c.skip_rule_ids = { [10042] = true }
+  check(not pcall(waf.check, c), "a raise with 10042 excluded goes up as before")
+  DET.detect_cve_pixelyoursite_session_xss = orig
+  set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block" })
+end
 -- The size is a fact about the core route only: a plugin's own batch-like
 -- namespace, a /batch/v12 or another app's API with a large body is not it.
 clean(req{ uri = "/wp-json/acme-batch/v1/import", body = PAD, headers = json_cut_headers(900000) },
