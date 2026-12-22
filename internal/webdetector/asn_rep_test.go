@@ -182,6 +182,8 @@ func TestSegReading(t *testing.T) {
 	}
 	for i := 0; i < asnCleanMinPeople; i++ {
 		asnRep.note(3329, "Vodafone GR", "192.0.2."+strconv.Itoa(i), asnPeople, now)
+		asnRep.note(3329, "Vodafone GR", "192.0.2."+strconv.Itoa(i), asnStrong, now)
+		asnRep.note(64555, "token events", "192.0.2."+strconv.Itoa(i), asnPeople, now)
 	}
 	asnRep.note(64777, "thin", "203.0.113.1", asnPeople, now)
 	base := ChallengeSolve{Scope: "web", V2Grain: v2GrainVhost, V2Via: "auto:suspicious_vhost", ASN: 6079}
@@ -194,6 +196,7 @@ func TestSegReading(t *testing.T) {
 		{"suspect ASN, no Accept-Language", func(s *ChallengeSolve) {}, "in"},
 		{"suspect ASN, Greek first", func(s *ChallengeSolve) { s.acceptLang = "el-gr" }, "out_el"},
 		{"a clean ASN", func(s *ChallengeSolve) { s.ASN = 3329 }, "out_asn"},
+		{"an ASN of people with token input only", func(s *ChallengeSolve) { s.ASN = 64555 }, "out_new"},
 		{"an ASN with too few people", func(s *ChallengeSolve) { s.ASN = 64777 }, "out_new"},
 		{"an ASN never seen", func(s *ChallengeSolve) { s.ASN = 64888 }, "out_new"},
 		{"a manual vhost arm", func(s *ChallengeSolve) { s.V2Via = "manual" }, ""},

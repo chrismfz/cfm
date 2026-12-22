@@ -381,6 +381,33 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-22 — the segment arm's first night: it works, and one node's "clean" networks were a farm's (read-only)
+
+- **The canary.** `CHALLENGE_VHOST_SEGMENT = 1` on orion, qualityweb and rigel since 2026-12-22 01:52 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`). titan and earth stayed off as controls. **qualityweb was switched off again at 10:50.**
+- **First 7.5 hours (01:53 → 09:20).** All 60 arms that ended report `seg_spared=`: 436 spared against 40,646 challenged (counted per arm). Load and arm counts stayed within the three nights before on orion and qualityweb. rigel's load was a little higher (5.0 against 4.0–4.6), with one large wave on tokkiyo.gr; the cause was not established.
+- **Who came from a clean ASN and opened a page under an arm** (client ledger, a wider set than `seg_spared=`):
+
+  | node | clean ASNs | GR/CY clients (pages) | other clients |
+  |---|---|---|---|
+  | orion | 15 | 50 (452) | 8, 7 of them on Cloudflare |
+  | rigel | 12 | 137 (2,326) | 138, 133 of them on Starlink, 124 with one page and no asset |
+  | qualityweb | **90** | 67 (220) | **242**, 191 with one page and no asset |
+
+- **Why qualityweb read 90 networks clean.** On 12-16 and 12-17 about 1,800 foreign addresses solved a challenge there, one solve each, nearly all on three shops (charakidas-store, generalpharmacy, rellas); 95 % of the week's foreign solves had one browser (Chrome 156 on Linux). Their input is the known `ptr:1 mv:0` shape: one pointermove of 0 px. `asn_rep` took any input for people.
+- **Input shapes, 14 days, 8 nodes** (web solves with input, one per client, host, day and shape):
+
+  | shape | GR/CY (6,900) | others (3,850) |
+  |---|---|---|
+  | one pointermove, no movement | 9 % | **83 %** |
+  | one touch | 2 % | 1 % |
+  | one key | 0.2 % | 2 % |
+  | any of these, or pointer events that never moved | 11 % | 87 % |
+
+  GR/CY is a cost reading here, never a criterion: 11 % of its solves look the same, so this is no tell and nobody is refused on it.
+- **Fixed:** the clean rule reads only strong input (`strongInput`, `people_strong`; `challenge-arming.md` §6.6). Replayed over 7 days, qualityweb falls from 90 clean ASNs to 10, all of them people's. The fleet loses three small ones whose people mostly solve with one event: National Infrastructures on orion, Medianet on mars, Cloudflare on earth. They are challenged as before.
+- **The 12-21 read was inflated by the same farm.** Without qualityweb, `seg=in` + `out_new` keeps 90 % of the farm and spares **93 %** of the people, not 96 %. It still passes both S1 bars. The other nodes' people counts carry some of the same shape, so 93 % is an upper reading too.
+- **Open:** the floor of 5 people. Hosting and access networks still read clean at it (Alibaba on titan, HostRoyale on mars, Starlink on rigel). A floor of 10 drops all three and also small Greek networks (Medianet, Information Society, DEH on rigel, OTEnet on virgo and speedhost). The operator's call, on the 12-24 read.
+
 ### 2026-12-21 — P8 `would_target`, the two-week read, against P10's `seg=` and cfm-web's ASN list (8 nodes, `cfm.challenges.json.log` incl. rotated, ~12-09 → 12-21, read-only)
 
 - **How it was read.**

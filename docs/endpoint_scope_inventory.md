@@ -256,7 +256,7 @@ is what the handler adds on top. Handler files are under `internal/webdetector/`
 - `/api/v1/clam/health` (`clam_health_api.go:50`: box-level ClamAV scanner status — clamd reachability, circuit breaker, queue geometry, lifetime counters, 24h infection count (persisted), global scan default. Not per-vhost, so admin-only. Per-vhost scan coverage on the ClamAV page comes from the scoped `/api/v1/webdet/vhosts` instead.)
 - `/api/v1/challenge/summary|vhosts|ips|ip` (`challenge_api_handlers.go:12`, `:94`, `:199`, `:220`)
 - `/api/v1/challenge/groups`, `/api/v1/challenge/group?id=` (`challenge_groups_api.go`, 2026-12-09): the ChallengeV2 reject groups (G0, display only; `challenge_groups.go`). Admin/loopback only: a group's members and sets are clients of every tenant (Guard 3, as `challenge/ips`); a scoped token gets `403` (`TestChallenge_Groups_AdminOnly`). Read only; MCP `challenge_groups`.
-- `/api/v1/webdet/asn_rep` (`asn_rep.go`, 2026-12-15): the node's per-ASN challenge outcomes (people / farm clients per day, 7 days; shadow). Admin/loopback only: the outcomes are of every tenant's clients; a scoped token gets `403` (`TestAsnRep_AdminOnly`). Read only; MCP `asn_reputation`.
+- `/api/v1/webdet/asn_rep` (`asn_rep.go`, 2026-12-15): the node's per-ASN challenge outcomes (people / people_strong / farm clients per day, 7 days). Admin/loopback only: the outcomes are of every tenant's clients; a scoped token gets `403` (`TestAsnRep_AdminOnly`). Read only; MCP `asn_reputation`.
 - `/api/v1/site-cache/purge?all=1` (`RequireAdmin` inside `handleSiteCachePurge`, `site_cache_api_handlers.go:257`: a global purge spans every tenant; a scoped attempt is `403` and audit-logged as denied — see the scoped `/api/v1/site-cache/*` entry above)
 
 ### Self-authenticating

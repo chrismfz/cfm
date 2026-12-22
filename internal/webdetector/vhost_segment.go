@@ -8,8 +8,8 @@ import (
 // The segment arm (P10, 2026-12-19; docs/challenge-arming.md §6.6),
 // CHALLENGE_VHOST_SEGMENT, default OFF. Under an AUTOMATIC vhost arm, the
 // edge's vhost challenge is lifted only for the clients whose ASN the node's
-// own outcomes read as clean (asn_rep.go: 5+ people, solved with input, and
-// fewer farm than people in the window); every other client (a suspect ASN,
+// own outcomes read as clean (asn_rep.go: 5+ people, solved with strong
+// input, and fewer farm than such people in the window); every other client (a suspect ASN,
 // an ASN with no or thin counts, a mixed one, no ASN) is challenged as
 // before. An unknown never spares, and the clients it challenges keep
 // feeding the counts it reads. The

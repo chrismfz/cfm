@@ -20,8 +20,8 @@ import (
 //	seg=out_el   a suspect ASN, but Accept-Language starts with "el": spared
 //	             (a reading of the browser, not of the country: GR/CY is
 //	             never a criterion)
-//	seg=out_asn  its ASN reads clean (asn_rep.go: 5+ people, fewer farm
-//	             than people): spared, as the segment arm spares it
+//	seg=out_asn  its ASN reads clean (asn_rep.go: 5+ people with strong
+//	             input, fewer farm than such people): spared, as the segment arm spares it
 //	seg=out_new  neither suspect nor clean (no count, a thin or a mixed
 //	             one): the segment arm challenges it (an unknown never
 //	             spares); since 2026-12-19, out_asn before

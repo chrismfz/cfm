@@ -32,6 +32,7 @@ func TestHandleDecision_SegmentArm(t *testing.T) {
 	}
 	for i := 0; i < asnCleanMinPeople; i++ {
 		asnRep.note(peopleASN, "ISP", "192.0.2."+strconv.Itoa(i), asnPeople, now)
+		asnRep.note(peopleASN, "ISP", "192.0.2."+strconv.Itoa(i), asnStrong, now)
 	}
 	const thinASN = 64502
 	asnRep.note(thinASN, "Thin", "192.0.2.200", asnPeople, now)

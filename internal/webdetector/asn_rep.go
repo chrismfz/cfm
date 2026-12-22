@@ -24,7 +24,8 @@ func (s ChallengeSolve) HasRealInput() bool { return s.HumanityInput == core.Hum
 //
 // Per ASN and per UTC day, the last asnRepDays days: the clients that solved
 // a challenge with real input (people: an upper bound, a farm can fake
-// input) and the clients rejected at the ChallengeV2 humanity gate (farm),
+// input; people_strong: those whose input was more than a token event,
+// strongInput, which the segment arm's clean rule reads) and the clients rejected at the ChallengeV2 humanity gate (farm),
 // each client (ipkey.Client) counted once a day per process: the day's
 // dedupe is not saved, so a restart mid-day can count a client again (the
 // share holds; the >= 20 floor can be crossed sooner). Only challenged
@@ -74,6 +75,10 @@ type asnDay struct {
 	People int32 `json:"people"`
 	Farm   int32 `json:"farm"`
 	Early  int32 `json:"early,omitempty"` // bad token / PoW verify_rejects: reported, not in the share
+	// Strong are the people among People whose input was more than a token
+	// event (strongInput): the clean rule's evidence. Absent on a day saved
+	// before 2026-12-22 (not reported, so the day clears nothing).
+	Strong int32 `json:"people_strong,omitempty"`
 }
 
 // asnKind is the side an outcome is booked on.
@@ -83,6 +88,7 @@ const (
 	asnPeople asnKind = 'p' // a solve with real input
 	asnFarm   asnKind = 'f' // a humanity reject, or a verify that never ran the page's script
 	asnEarly  asnKind = 'e' // a bad token or PoW (a person can get one too): reported only
+	asnStrong asnKind = 's' // a solve with strong input (strongInput), booked next to its asnPeople
 )
 
 type asnRec struct {
@@ -105,7 +111,7 @@ func newAsnRepStore() *asnRepStore {
 	return &asnRepStore{asns: map[uint]*asnRec{}, seen: map[string]struct{}{}, clock: time.Now}
 }
 
-// note books one outcome of kind (asnPeople, asnFarm, asnEarly), once per
+// note books one outcome of kind (asnPeople, asnStrong, asnFarm, asnEarly), once per
 // client, kind and day.
 func (s *asnRepStore) note(asn uint, name, ip string, kind asnKind, at time.Time) {
 	if asn == 0 || ip == "" {
@@ -120,7 +126,7 @@ func (s *asnRepStore) note(asn uint, name, ip string, kind asnKind, at time.Time
 	if day > today+1 || day <= today-asnRepDays {
 		return // a clock far ahead of the wall clock, or a day already out of the window
 	}
-	if kind != asnPeople && kind != asnFarm && kind != asnEarly {
+	if kind != asnPeople && kind != asnFarm && kind != asnEarly && kind != asnStrong {
 		return
 	}
 	key := string(kind) + strconv.FormatUint(uint64(asn), 10) + "|" + ipkey.Client(ip)
@@ -175,6 +181,8 @@ func (s *asnRepStore) note(asn uint, name, ip string, kind asnKind, at time.Time
 		r.Days[i].Farm++
 	case asnEarly:
 		r.Days[i].Early++
+	case asnStrong:
+		r.Days[i].Strong++
 	}
 }
 
@@ -223,6 +231,17 @@ func (s *asnRepStore) totalsLocked(r *asnRec, today int64) (people, farm, early 
 	return
 }
 
+// strongLocked sums the people with strong input within the window ending
+// today.
+func (s *asnRepStore) strongLocked(r *asnRec, today int64) (n int64) {
+	for _, d := range r.Days {
+		if d.Day > today-asnRepDays && d.Day <= today {
+			n += int64(d.Strong)
+		}
+	}
+	return
+}
+
 // The node's own suspect rule (shadow): at least asnSuspectMinFarm farm
 // clients in the window and a farm share of at least asnSuspectShare.
 const (
@@ -247,8 +266,11 @@ func (s *asnRepStore) suspect(asn uint, now time.Time) (suspect, known bool) {
 }
 
 // The segment arm's "clean" rule (vhost_segment.go): an ASN is spared only on
-// its own evidence of people, at least asnCleanMinPeople people (solved with
-// input) in the window and fewer farm than people. No count, a thin one or a
+// its own evidence of people, at least asnCleanMinPeople people with STRONG
+// input (strongInput) in the window and fewer farm than such people. Any
+// input is not enough: on 2026-12-16/17 a farm of ~1,800 addresses, one solve
+// each with one pointer event of no movement, made 80 foreign networks read
+// clean on one node. No count, a thin one or a
 // mixed one is not clean: the client is challenged as before, and its
 // outcome then feeds the counts (the arm never starves its own evidence).
 const asnCleanMinPeople = 5
@@ -264,7 +286,9 @@ func (s *asnRepStore) clean(asn uint, now time.Time) bool {
 	if r == nil {
 		return false
 	}
-	p, f, _ := s.totalsLocked(r, now.UTC().Unix()/86400)
+	today := now.UTC().Unix() / 86400
+	_, f, _ := s.totalsLocked(r, today)
+	p := s.strongLocked(r, today)
 	return p >= asnCleanMinPeople && f < p
 }
 
@@ -273,6 +297,7 @@ type AsnRepRow struct {
 	ASN     uint     `json:"asn"`
 	Name    string   `json:"name,omitempty"`
 	People  int64    `json:"people"`
+	Strong  int64    `json:"people_strong"` // of them, with strong input (the clean rule's)
 	Farm    int64    `json:"farm"`
 	Early   int64    `json:"early"` // bad token / PoW verify_rejects, outside the share
 	Share   float64  `json:"farm_share"`
@@ -292,7 +317,7 @@ func (s *asnRepStore) list(now time.Time, minFarm int64, limit int) []AsnRepRow 
 		if f < minFarm || p+f+e == 0 {
 			continue
 		}
-		row := AsnRepRow{ASN: a, Name: r.Name, People: p, Farm: f, Early: e}
+		row := AsnRepRow{ASN: a, Name: r.Name, People: p, Strong: s.strongLocked(r, today), Farm: f, Early: e}
 		if p+f > 0 {
 			row.Share = float64(f) / float64(p+f)
 		}
@@ -414,6 +439,7 @@ func mergeASNDays(a, b []asnDay) []asnDay {
 		x.People += d.People
 		x.Farm += d.Farm
 		x.Early += d.Early
+		x.Strong += d.Strong
 	}
 	out := make([]asnDay, 0, len(byDay))
 	for _, d := range byDay {
@@ -446,6 +472,7 @@ func (e *Engine) handleAsnRep(w http.ResponseWriter, r *http.Request) {
 		"asns": asnRep.list(now, minFarm, limit),
 		"rules": map[string]any{
 			"window_days": asnRepDays, "people": "solved a challenge with real input (an upper bound)",
+			"people_strong": "of them, with more than a token event (movement, or repeated touches or keys); the segment arm's clean rule reads these; counted since 2026-12-22",
 			"farm": "rejected at the ChallengeV2 humanity gate, or a web verify with no token or PoW (the page's script never ran; not relayed by a proxy)",
 			"early": "a web verify with a bad token or PoW (a person can get one: an address change, a stale tab); outside farm_share", "unit": "a client (ipkey.Client) once per day",
 			"suspect_min_farm": asnSuspectMinFarm, "suspect_share": asnSuspectShare,

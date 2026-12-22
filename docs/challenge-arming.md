@@ -1408,7 +1408,7 @@ Built, shadow:
   (`challenge_seg_shadow.go`): what a segment arm would have done with the
   client. `in` = its ASN reads suspect and its browser does not put Greek
   first; `out_el` = suspect, but Greek first (a reading of the browser,
-  not of the country); `out_asn` = clean (5+ people, fewer farm than people); `out_new` = neither (since 12-19; before, both read `out_asn`). The read joins it to the
+  not of the country); `out_asn` = clean (5+ people with strong input, fewer farm than such people); `out_new` = neither (since 12-19; before, both read `out_asn`). The read joins it to the
   outcome: the people an ASN arm would spare, the farm it would let
   through. Narrowing only: a segment is challenged only where the whole
   vhost would be. Then the fleet list from cfm-web as the suspect source.
@@ -1419,10 +1419,22 @@ off; `vhost_segment.go`).** On the 12-19 read of `seg=` (journal
 clients and 39 people, outside it 3,072 farm and 4,116 people (81 % of the
 farm at 0.9 % of the people). With the switch on, the bridge's decision under
 an automatic vhost arm lifts the vhost challenge only for a client whose ASN
-the node's `asn_rep` reads as **clean**: 5+ people (solved with input) in the
-window and fewer farm than people. Everyone else is challenged as before: a
+the node's `asn_rep` reads as **clean**: 5+ people with **strong input** in the
+window and fewer farm than such people. Everyone else is challenged as before: a
 suspect ASN, an ASN with no counts or thin or mixed ones, and a client with
 no ASN.
+
+**Strong input (`strongInput`, 2026-12-22).** Movement (`mv` above 0), two or
+more touches or keys, or a touch or key next to two or more pointer events.
+One event of a kind with no movement does not count. Until then any input
+did: on 2026-12-16/17 about 1,800 foreign addresses solved once each on three
+shops of qualityweb, nearly all with one pointermove of 0 px, and made 80
+foreign networks read clean there (journal 2026-12-22). It is evidence for
+this count only: such a solve still passes, because 11 % of GR/CY's solves
+with input look the same. `asn_rep` books it as `people_strong` next to
+`people`, which stays as it was for cfm-web. A day saved before the change
+has none, so after the upgrade every ASN is challenged until it has 5 again.
+A farm that sends real-looking movement still gets through this.
 
 That makes the arm wider than the shadow's `in` segment. The review of
 12-19 found that sparing "not suspect" would spare every ASN the node had

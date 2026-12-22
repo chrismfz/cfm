@@ -107,6 +107,27 @@ func inputReading(sig *humanitySignals) int8 {
 	return core.HumanityInputUnknown
 }
 
+// strongInput reports input that is more than a token event: pointer events
+// that moved (mv above 0), two or more touches or keys, or a touch or key
+// next to two or more pointer events. One event of a kind with no movement
+// (one pointermove of 0 px, one key, one touch, one of each) and any number
+// of pointer events that never moved are not: that is what a farm sends to
+// get past no_input (confirmPtr1). An unreported mv is not movement.
+//
+// Evidence for a COUNT only (asn_rep's clean rule), never a tell: people
+// solve that way too (14 days to 2026-12-22, 8 nodes: 11 % of GR/CY's solves
+// with input, against 87 % of everyone else's).
+func strongInput(sig *humanitySignals) bool {
+	if sig == nil {
+		return false
+	}
+	ptr, tch, key := intVal(sig.PTR), intVal(sig.TCH), intVal(sig.KEY)
+	if ptr > 0 && sig.MV != nil && *sig.MV > 0 {
+		return true
+	}
+	return tch >= 2 || key >= 2 || (ptr >= 2 && tch+key >= 1)
+}
+
 // hasTell reports whether name is one of the comma-joined tells.
 func hasTell(tells, name string) bool {
 	for _, t := range strings.Split(tells, ",") {
