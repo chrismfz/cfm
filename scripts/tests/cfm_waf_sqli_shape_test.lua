@@ -1,4 +1,4 @@
--- Rule 334 (rule_sqli_shape, logonly): sqlmap / scanner SQLi shapes that
+-- Rule 334 (rule_sqli_shape, challenge_v2): sqlmap / scanner SQLi shapes that
 -- reached the origin past 301 / 309 / 319's value-break guard. Every positive
 -- below is a request taken from the fleet's access logs (2026-12-21 sweep,
 -- hosts and random markers shortened); the negatives are prose and app
@@ -94,8 +94,8 @@ for _, c in ipairs(pos) do
   local reason, action = shape(c[2], c[3])
   check(reason == "WAF_SQLI_SHAPE:" .. c[1],
         "334 should tag " .. c[1] .. " on " .. c[2] .. "?" .. c[3] .. " (got " .. tostring(reason) .. ")")
-  check(reason == nil or action == "logonly",
-        "334 ships logonly, got action " .. tostring(action) .. " for " .. c[3])
+  check(reason == nil or action == "challenge_v2",
+        "334 ships challenge_v2, got action " .. tostring(action) .. " for " .. c[3])
 end
 
 -- ── Negatives: prose and app traffic ────────────────────────────────────────

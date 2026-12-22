@@ -113,9 +113,9 @@ local CFG = {
   rule_sqli            = "block",      -- cheap SQLi signatures + DBMS-unique blind primitives (promoted challenge→block 2026-07 after a clean 6-server FP review: 24/24 TP, 0 FP)
   rule_sqli_blind_lexical = "block", -- word/method-colliding blind tokens (extractvalue(/updatexml(/benchmark(/…); promoted challenge→block 2026-08-23 after expanded fleet burn-in; prior 188/188 TP, 0 FP review (docs/waf.md)
   rule_sqli_union_variant = "block",   -- obfuscated UNION (union all/distinct select, union(select, union/**/select) that rule 301's adjacent `union select` misses; promoted logonly→challenge 2026-08-23, challenge→challenge_v2 2026-09-23, challenge_v2→block 2026-12-01 (449 hits / 438 IPs in 7 days on 8 nodes, sqlmap's `UNION ALL SELECT '<32 random>'-- <tag>` from the residential-proxy SQLi scanner 301/309 also catch, 0 FP). Ban held per rule (HoldAutoblock, RULE_319 = 0): the scanner's IPs are Greek homes, and one request each. Recorded late, with the held rules — docs/waf.md
-  rule_sqli_shape = "logonly",          -- rule 334 (added 2026-12-21): sqlmap / scanner SQLi shapes that reached the origin past 301 / 309 / 319 (UNION_OPERAND: `<value> union [all] select <SQL operand>` after a value ending in a letter; CHR_CONCAT; EXEC_COMMENT `/*!50000`; NUM_TAUTOLOGY `and (N=N`; ORDER_BY_DASH `order by 1-- -`; SLEEP_SPACE `and sleep (3)`, a space before the paren), path + query only. Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 9 597 matches, 231 passed to the origin, all attacks, 0 legitimate. Logonly burn-in before challenge / block (CLAUDE.md §6); its family WAF_SQLI_SHAPE has no block rule, so nothing autoblocks — docs/waf.md "SQLi shapes past the value-break guard"
-  rule_probe_marker = "logonly",        -- rule 335 (added 2026-12-21): scanner probe markers nothing else caught — OAST (an out-of-band canary host: bxss.me, interactsh, Burp Collaborator…), SSTI_ARITH (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), VITE_FS (`/@fs/…`, `/@id/__vite…`), LFI_ABS (a query value that is `/etc/passwd`, `/proc/self/environ` or `c:\windows\win.ini`, no `../`). Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 0 legitimate matches. Logonly burn-in; its family WAF_PROBE has no block rule, so nothing autoblocks — docs/waf.md "Probe markers (335) and scanner User-Agents (336)"
-  rule_scanner_ua = "logonly",          -- rule 336 (added 2026-12-21): self-named or misspelt scanner User-Agents rule 201 does not know — `Mozlila/` (the cache.php / moddofuns.php webshell hunt), `nemesiis`, `PhpRegexScanner`. Not `Bulid/`: real Huawei browsers send it. Logonly burn-in; family WAF_SCANNER_UA, no block rule — same doc section
+  rule_sqli_shape = "challenge_v2",     -- rule 334 (added 2026-12-21; challenge_v2 since 2026-12-22): sqlmap / scanner SQLi shapes that reached the origin past 301 / 309 / 319 (UNION_OPERAND: `<value> union [all] select <SQL operand>` after a value ending in a letter; CHR_CONCAT; EXEC_COMMENT `/*!50000`; NUM_TAUTOLOGY `and (N=N`; ORDER_BY_DASH `order by 1-- -`; SLEEP_SPACE `and sleep (3)`, a space before the paren), path + query only. Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 9 597 matches, 231 passed to the origin, all attacks, 0 legitimate; 24 h burn-in on 8 nodes: 57 hits as the headline, 86 more behind 319, 0 legitimate. Recorded last (at ::done::), so it never takes the headline from an equal-tier high-risk rule. Its family WAF_SQLI_SHAPE has no block rule, so nothing autoblocks — docs/waf.md "SQLi shapes past the value-break guard"
+  rule_probe_marker = "challenge_v2",   -- rule 335 (added 2026-12-21; challenge_v2 since 2026-12-22 for VITE_FS and LFI_ABS only): scanner probe markers nothing else caught — OAST (an out-of-band canary host: bxss.me, interactsh, Burp Collaborator…), SSTI_ARITH (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), VITE_FS (`/@fs/…`, `/@id/__vite…`), LFI_ABS (a query value that is `/etc/passwd`, `/proc/self/environ` or `c:\windows\win.ini`, no `../`). Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 0 legitimate matches; 24 h burn-in: VITE_FS 566, LFI_ABS 31, 0 legitimate. OAST and SSTI_ARITH stay logonly at ANY mode (PROBE_LOGONLY_TAGS): a scanner leaves its marker in links that real crawlers then follow (136 of 137 SSTI_ARITH hits were Meta's crawler). Recorded last, like 334; its family WAF_PROBE has no block rule, so nothing autoblocks — docs/waf.md "Probe markers (335) and scanner User-Agents (336)"
+  rule_scanner_ua = "challenge_v2",     -- rule 336 (added 2026-12-21; challenge_v2 since 2026-12-22): self-named or misspelt scanner User-Agents rule 201 does not know — `Mozlila/` (the cache.php / moddofuns.php webshell hunt), `nemesiis`, `PhpRegexScanner`. Not `Bulid/`: real Huawei browsers send it. 24 h burn-in: 2 007 hits as the headline, 0 legitimate. Recorded last, like 334; family WAF_SCANNER_UA, no block rule — same doc section
   rule_cf_noclient = "logonly",         -- rule 337 (added 2026-12-21): a request from a Cloudflare address that names no real client — no CF-Connecting-IP (tag NOCLIENT), the Workers placeholder 2a06:98c0:3600::103 (WORKER) or another Cloudflare address (CF_CLIENT); ":CFW" when a CF-Worker header came too. Cloudflare Workers used as a rotating proxy pool (fleet 2026-12-15..21: ~94k + ~14.6k requests, ~65% /.git/, ~4.2k install.php?step=1), mixed with real Worker-hosted services. Recorded last (at ::done::), so it is the headline only when nothing else hit, and behind a block it rides also_rule_ids. Logonly measurement; family WAF_CF_NOCLIENT has no block rule; nothing could ban the source anyway (a Cloudflare address) — docs/waf.md "Cloudflare with no client (337)"
   rule_superglobal_override = "challenge_v2", -- request param KEY named like a PHP superglobal (_GET/_SERVER/GLOBALS/…) = variable poisoning; promoted logonly→challenge_v2 2026-09-23 (attack-only — a WHMCS logout probe was the only 30d hit, 0 FP; a real user's solve still passes)
 
@@ -853,6 +853,12 @@ local RULE_IDS = {
 -- / ${date:} / ${base64:}, ${main:}) and a bare ${${ (JS template literals).
 -- Only JNDI / DEFAULT_VAL / LOWER / UPPER / RESOLVED are enforced
 -- (detect_log4shell).
+-- Rule 335's tags that stay logonly whatever its mode: a scanner leaves these
+-- markers in links (a filter, a prev_url) that a real crawler then follows, so
+-- the client that sends them is often not the scanner (24 h burn-in,
+-- 2026-12-22: 136 of 137 SSTI_ARITH hits were Meta's crawler on one shop).
+local PROBE_LOGONLY_TAGS = { OAST = true, SSTI_ARITH = true }
+
 local LOG4SHELL_LOGONLY_TAGS = {
   NESTED = true, ENV = true, SYS = true, MAIN = true, DATE = true, BASE64 = true,
 }
@@ -2305,49 +2311,8 @@ local function check_impl(ctx, st)
   -- (21bb, obfuscated UNION variants (319), runs late with the held block
   -- rules: see "Obfuscated UNION variants (319)" before traversal.)
 
-  -- ── 21c) SQLi shapes past the value-break guard (334, logonly) ──────────
-  -- sqlmap's UNION / CHR() / N=N / ORDER BY probes after a value ending in a
-  -- letter, which 301 / 319's digit-quote-paren guard leaves alone (see
-  -- detect_sqli_shape). Path + query only. Logonly: it records, never
-  -- blocks, so where it runs shadows nothing.
-  do
-    local mode = rule_mode(CFG.rule_sqli_shape, "logonly")
-    if mode ~= "disabled" then
-      local _, scw = get_sqli_ua()
-      local tag = det.detect_sqli_shape(get_scan_ua(), scw)
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_SQLI_SHAPE:" .. tag, ttl, mode, RULE_IDS.rule_sqli_shape) then goto done end
-      end
-    end
-  end
-
-  -- ── 21c) Probe markers (335, logonly) ─────────────────────────────────────
-  -- OAST canary hosts, template / shell arithmetic, Vite dev-server paths and
-  -- an absolute sensitive file as a query value (see detect_probe_marker).
-  -- Path + query only. Logonly: it records, never blocks.
-  do
-    local mode = rule_mode(CFG.rule_probe_marker, "logonly")
-    if mode ~= "disabled" then
-      local tag = det.detect_probe_marker(uri, get_scan_ua(), get_norm_args())
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_PROBE:" .. tag, ttl, mode, RULE_IDS.rule_probe_marker) then goto done end
-      end
-    end
-  end
-
-  -- ── 21c) Scanner User-Agents rule 201 does not know (336, logonly) ────────
-  do
-    local mode = rule_mode(CFG.rule_scanner_ua, "logonly")
-    if mode ~= "disabled" then
-      local tag = det.detect_scanner_ua(headers)
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_SCANNER_UA:" .. tag, ttl, mode, RULE_IDS.rule_scanner_ua) then goto done end
-      end
-    end
-  end
+  -- (21c, SQLi shapes (334), probe markers (335) and scanner User-Agents (336),
+  -- is recorded at ::done::, after every other rule: see there.)
 
   -- ── 21c) Superglobal / variable-override probe (logonly) ──────────────────
   -- A request param KEY named like a PHP superglobal (_GET/_POST/_SERVER/
@@ -3826,6 +3791,46 @@ local function check_impl(ctx, st)
   end
 
   ::done::
+  -- SQLi shapes past the value-break guard (334), probe markers (335) and
+  -- scanner User-Agents rule 201 does not know (336). Path, query and
+  -- User-Agent only (see the detectors). Here, last, because they are
+  -- challenge_v2 and not high-risk families: the first hit of a tier owns the
+  -- headline, and a cleared client's hit is judged by that headline, so placed
+  -- earlier they would turn a high-risk challenge-tier hit behind them (a
+  -- webshell path, a reverse shell), which a cleared client gets as a 403,
+  -- into logonly. Behind a block they ride also_rule_ids.
+  do
+    local mode = rule_mode(CFG.rule_sqli_shape, "challenge_v2")
+    if mode ~= "disabled" then
+      local _, scw = get_sqli_ua()
+      local tag = det.detect_sqli_shape(get_scan_ua(), scw)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        record("WAF_SQLI_SHAPE:" .. tag, ttl, mode, RULE_IDS.rule_sqli_shape)
+      end
+    end
+  end
+  do
+    local mode = rule_mode(CFG.rule_probe_marker, "challenge_v2")
+    if mode ~= "disabled" then
+      local tag = det.detect_probe_marker(uri, get_scan_ua(), get_norm_args())
+      if tag then
+        if PROBE_LOGONLY_TAGS[tag] then mode = "logonly" end
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        record("WAF_PROBE:" .. tag, ttl, mode, RULE_IDS.rule_probe_marker)
+      end
+    end
+  end
+  do
+    local mode = rule_mode(CFG.rule_scanner_ua, "challenge_v2")
+    if mode ~= "disabled" then
+      local tag = det.detect_scanner_ua(headers)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        record("WAF_SCANNER_UA:" .. tag, ttl, mode, RULE_IDS.rule_scanner_ua)
+      end
+    end
+  end
   -- Rule 337 (a Cloudflare address that names no real client, logonly):
   -- here, last, after every rule and behind any block that ended the check,
   -- so it rides also_rule_ids behind a stronger hit (the .git probes it

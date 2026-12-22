@@ -3228,7 +3228,7 @@ select`) and `union all(select`; a value-leading `?p=union all select…` (only
 `=` before `union`), a deliberate miss to avoid noun-phrase FPs, as in 301.
 None is a new block-path hole: 301 still blocks the adjacent form.
 
-### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `logonly`) — SQLi shapes past the value-break guard
+### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `challenge_v2`) — SQLi shapes past the value-break guard
 
 **Why (fleet sweep, 2026-12-21).** 301 / 319 fire on `union` only after a
 value break (a digit, quote or paren). sqlmap appends its UNION probe to the
@@ -3288,10 +3288,12 @@ SQL consoles and code snippets):
 pins adversarial inputs (thousands of unclosed `union select '`, long digit
 and separator runs) to well under a second for five rounds.
 
-**Mode.** `logonly`, a new family with no block rule: it records and arms
-nothing (`waf_security` defaults it to 0). Promote to `challenge` / `block`
-only after a burn-in read of `WAF_SQLI_SHAPE` hits on all nodes (CLAUDE.md
-§6). If it then blocks, decide the autoblock intent in that change: the
+**Mode.** `challenge_v2` since 2026-12-22 (operator decision), logonly for
+the day before. Burn-in read, 24 h on the 8 nodes: 57 hits as the headline
+and 86 more behind 319's block, all attacks, 0 legitimate. Its family has no
+block rule, so it arms nothing (`waf_security` defaults it to 0). It is
+recorded last (`::done::`), see "Where 334, 335 and 336 run" below. If it
+ever blocks, decide the autoblock intent in that change: the
 scanner's IPs are shared Greek homes (a real visitor on the same address the
 same day was seen on 2026-12-21), so hold the ban as 319 does.
 
@@ -3300,7 +3302,7 @@ and anything in a POST body. (`/search/test' AND SLEEP(3)-- ` in a path is
 309's, blocked; the spaced `SLEEP (3)` is `SLEEP_SPACE`.) Tests:
 `scripts/tests/cfm_waf_sqli_shape_test.lua`.
 
-### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `logonly`
+### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `challenge_v2`
 
 **Why (fleet sweep, 2026-12-21).** The same sweep ran the engine over
 probes the access logs showed reaching the origin and found these caught by
@@ -3374,13 +3376,27 @@ per request, and the `file://` check reads a 16-byte window. The test pins
 adversarial inputs (thousands of near-canaries, unclosed `{{`, `//etc/passwd`
 runs) to well under a second for five rounds.
 
-**Mode.** Both `logonly`, in new families with no block rule: they record and
-arm nothing. These are scanners, not people, so they are the natural next
-promotions after a burn-in read of `WAF_PROBE` / `WAF_SCANNER_UA` on all
-nodes: 336 and 335 `VITE_FS` / `OAST` first. Decide the autoblock intent in
-the promoting change (CLAUDE.md §6); the `Mozlila/` and `nemesiis` sources
-are datacenter scanners, the SSTI and OAST probes partly come through the
+**Mode.** 336 and 335's `VITE_FS` / `LFI_ABS` are `challenge_v2` since
+2026-12-22 (operator decision), after 24 h logonly on the 8 nodes with 0
+legitimate hits: `VITE_FS` 566, `LFI_ABS` 31, `Mozlila/` 1 924, `nemesiis` 83
+(`PhpRegexScanner` 12, all behind 334). 335's `OAST` (369 hits) and
+`SSTI_ARITH` (137) stay `logonly` at ANY mode (`PROBE_LOGONLY_TAGS` in
+`cfm_waf.lua`): a scanner leaves those markers in links (a filter, a
+`prev_url`) that a real crawler then follows, and 136 of the 137
+`SSTI_ARITH` hits were Meta's crawler on one shop. `LFI_ABS` is read before
+them, so a marker next to a file read does not take its challenge away. The
+families have no block rule, so nothing autoblocks. If one is ever promoted
+to `block`, decide the ban in that change (CLAUDE.md §6): the `Mozlila/`,
+`nemesiis` and `/@fs/` sources are scanners; the rest partly comes through the
 same residential-proxy pool as the SQLi of rule 334.
+
+**Where 334, 335 and 336 run.** At `::done::`, after every other rule. The
+first hit of a tier owns the headline, and for a client that already solved a
+challenge the headline's family decides: a high-risk one (`WAF_WEBSHELL`,
+`WAF_BACKDOOR`, …) is refused, the rest is only logged. These three families
+are not high-risk, so recorded earlier they would have turned a webshell-path
+hit on the same request from a refusal into a log line. Behind a block they
+are listed in `also_rule_ids`.
 
 **Not covered:** a canary host written as an IP or a private OAST server, a
 template expression that is not a product of two numbers, an absolute file

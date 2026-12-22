@@ -21,6 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Security
+- **WAF rules 334, 336 and part of 335 now challenge** (`challenge_v2`)
+  instead of only logging: SQL injection shapes the block rules missed (334),
+  scanner User-Agents such as `Mozlila/` and `nemesiis` (336), and requests
+  for `/@fs/…` or for an absolute system file such as `?file=/etc/passwd`
+  (335). A day of logging on the 8 edge nodes showed no legitimate request in
+  any of them. 335's other two markers (out-of-band scanner hosts, template
+  arithmetic) stay log-only, because real crawlers follow links a scanner left
+  them in. None of the three can ban an address. To take one back on a node:
+  `rule_sqli_shape`, `rule_probe_marker` or `rule_scanner_ua = "logonly"` in
+  `/etc/cfm/cfm_waf_config.lua`.
 - **Rule 416 blocks a body that is a PHP file under a multipart label**
   (`multipart/mixed`, `multipart/related`, or a PUT / PATCH as
   `multipart/form-data`), and bans the client like the rest of the rule. It

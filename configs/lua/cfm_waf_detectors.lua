@@ -2113,7 +2113,7 @@ function _M.detect_sqli_union_variant(sc, scw)
 end
 
 do -- own scope: the main chunk is at LuaJIT's 200-local limit
--- detect_sqli_shape (rule 334, logonly): sqlmap / scanner shapes that reached
+-- detect_sqli_shape (rule 334, challenge_v2): sqlmap / scanner shapes that reached
 -- the origin past 301 / 309 / 319, measured on the fleet's access logs
 -- (2026-12-21, 8 nodes, every kept rotation, path + query): 9 597 matches,
 -- 231 of them passed to the origin, and every one was an attack (sqlmap from
@@ -2227,10 +2227,11 @@ end
 end
 
 do -- own scope: the main chunk is at LuaJIT's 200-local limit
--- detect_probe_marker (rule 335, logonly): the markers a scanner leaves in a
--- request to see whether a hole answers, measured on the fleet's access logs
--- (2026-12-21, 8 nodes, every kept rotation): none of them matched a
--- legitimate request, and before this rule nothing caught them.
+-- detect_probe_marker (rule 335: VITE_FS and LFI_ABS challenge_v2, OAST and
+-- SSTI_ARITH logonly): the markers a scanner leaves in a request to see
+-- whether a hole answers, measured on the fleet's access logs (2026-12-21,
+-- 8 nodes, every kept rotation): none of them matched a legitimate request,
+-- and before this rule nothing caught them.
 -- docs/waf.md "Probe markers (335) and scanner User-Agents (336)".
 --   OAST        an out-of-band canary host (Acunetix bxss.me, interactsh,
 --               Burp Collaborator, …) anywhere in the path or query: the
@@ -2338,13 +2339,15 @@ function _M.detect_probe_marker(path, scan, args_n)
                           or path:sub(1, 11) == "/@id/__vite") then
     return "VITE_FS"
   end
+  -- Before OAST / SSTI_ARITH, which the caller never enforces: one of those
+  -- next to the file read would take its challenge away.
+  if args_n ~= "" and lfi_abs(args_n) then return "LFI_ABS" end
   if oast_host(scan) then return "OAST" end
   if ssti_arith(scan) then return "SSTI_ARITH" end
-  if args_n ~= "" and lfi_abs(args_n) then return "LFI_ABS" end
   return nil
 end
 
--- detect_scanner_ua (rule 336, logonly): User-Agents that name a scanner or
+-- detect_scanner_ua (rule 336, challenge_v2): User-Agents that name a scanner or
 -- misspell a browser on purpose, measured on the same logs. None loaded a
 -- page's assets like a browser.
 --   UA_MOZLILA          `Mozlila/5.0 (… Bulid/NRD90M …) … Moblie Safari`:

@@ -1,4 +1,5 @@
--- Rules 335 (rule_probe_marker) and 336 (rule_scanner_ua), both logonly:
+-- Rules 335 (rule_probe_marker) and 336 (rule_scanner_ua), challenge_v2 but
+-- for 335's OAST and SSTI_ARITH, which stay logonly at any mode:
 -- scanner probe markers and scanner User-Agents nothing else caught. Every
 -- positive below is a request taken from the fleet's access logs (2026-12-21
 -- sweep, hosts and random markers shortened); the negatives are app traffic
@@ -82,12 +83,14 @@ local pos = {
   { "LFI_ABS", "/cgi-bin/cgiServer.exx", "download=/etc/shadow" },
   { "LFI_ABS", "/x.php", "f=/proc/self/environ" },
 }
+local LOGONLY = { OAST = true, SSTI_ARITH = true }
 for _, c in ipairs(pos) do
+  local want = LOGONLY[c[1]] and "logonly" or "challenge_v2"
   local reason, action = hit(335, c[2], c[3])
   check(reason == "WAF_PROBE:" .. c[1],
         "335 should tag " .. c[1] .. " on " .. c[2] .. "?" .. c[3] .. " (got " .. tostring(reason) .. ")")
-  check(reason == nil or action == "logonly",
-        "335 ships logonly, got action " .. tostring(action) .. " for " .. c[2] .. "?" .. c[3])
+  check(reason == nil or action == want,
+        "335 " .. c[1] .. " ships " .. want .. ", got action " .. tostring(action) .. " for " .. c[2] .. "?" .. c[3])
 end
 
 -- ── 335 negatives ───────────────────────────────────────────────────────────
@@ -131,7 +134,7 @@ local uas = {
 for _, c in ipairs(uas) do
   local reason, action = hit(336, "/", "", c[2])
   check(reason == "WAF_SCANNER_UA:" .. c[1], "336 should tag " .. c[2] .. " (got " .. tostring(reason) .. ")")
-  check(reason == nil or action == "logonly", "336 ships logonly, got " .. tostring(action))
+  check(reason == nil or action == "challenge_v2", "336 ships challenge_v2, got " .. tostring(action))
 end
 local clean_uas = {
   CHROME,
@@ -144,6 +147,52 @@ for _, ua in ipairs(clean_uas) do
 end
 check(det.detect_scanner_ua(nil) == nil, "no headers is clean")
 check(det.detect_scanner_ua({}) == nil, "no User-Agent is clean")
+
+-- ── Tiers and headline ──────────────────────────────────────────────────────
+-- The whole verdict of one request: headline reason, action, id, every hit.
+local function verdict(uri, args, ua)
+  n = n + 1
+  local _, reason, _, action, hits, id = waf.check({
+    uri = uri, args = args, method = "GET", ip = "203.0.114." .. (n % 250 + 1),
+    headers = h(ua), body = "", raw_uri = uri .. (args ~= "" and ("?" .. args) or ""),
+    host = "example.gr",
+  })
+  local ids = {}
+  for _, x in ipairs(hits or {}) do ids[x.waf_rule_id] = x.action end
+  return reason, action, id, ids
+end
+do
+  -- An OAST / SSTI marker next to a file read must not take its challenge away.
+  local reason, action = hit(335, "/s", "u=x.bxss.me&f=/etc/passwd")
+  check(reason == "WAF_PROBE:LFI_ABS" and action == "challenge_v2",
+        "LFI_ABS wins over OAST (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  reason = hit(335, "/s", "q=%7B%7B7*7%7D%7D&f=/etc/passwd")
+  check(reason == "WAF_PROBE:LFI_ABS", "LFI_ABS wins over SSTI_ARITH (got " .. tostring(reason) .. ")")
+
+  -- A high-risk challenge-tier rule keeps the headline: a cleared client is
+  -- refused by it, and would only be logged by 334 / 335 / 336.
+  local MOZLILA = uas[1][2]
+  local r, a, id, ids = verdict("/shell.php", "", MOZLILA)
+  check(waf.is_high_risk_reason(r) and id ~= 336,
+        "the webshell path keeps the headline over 336 (got " .. tostring(r) .. " " .. tostring(id) .. ")")
+  check(a == "challenge_v2" and ids[336] == "challenge_v2", "336 rides along behind it")
+  r, _, id, ids = verdict("/shell.php", "f=/etc/passwd")
+  check(waf.is_high_risk_reason(r) and id ~= 335 and ids[335] == "challenge_v2",
+        "the webshell path keeps the headline over 335 (got " .. tostring(r) .. ")")
+  r, _, id, ids = verdict("/shell.php", "a=viewCat%20UNION%20ALL%20SELECT%20NULL%2C%27xbsgralu%27--%20x")
+  check(waf.is_high_risk_reason(r) and id ~= 334 and ids[334] == "challenge_v2",
+        "the webshell path keeps the headline over 334 (got " .. tostring(r) .. ")")
+
+  -- Behind a block that ended the check they are still recorded.
+  _, a, id, ids = verdict("/.git/config", "", MOZLILA)
+  check(a == "block" and id ~= 336 and ids[336] == "challenge_v2", "336 is recorded behind a block")
+
+  -- A clean scanner UA is challenged by 336 itself; an OAST link alone is not.
+  _, a, id = verdict("/images/images/cache.php", "", MOZLILA)
+  check(a == "challenge_v2", "a Mozlila request is challenged (got " .. tostring(a) .. " by " .. tostring(id) .. ")")
+  _, a = verdict("/s", "u=x.bxss.me")
+  check(a == "logonly", "an OAST link is only logged (got " .. tostring(a) .. ")")
+end
 
 -- ── Detector edge cases ─────────────────────────────────────────────────────
 check(det.detect_probe_marker(nil, nil, nil) == nil, "nil inputs are clean")
