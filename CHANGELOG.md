@@ -20,25 +20,26 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
-
-## 2026.12.22
-
 ### Added
 - **The group challenge (`CHALLENGE_GROUP_ARM`, off by default).** A client
   that matches a known farm (one of the reject groups: its fingerprint,
   device, site and pages) and whose connection shows both of the farms' tells
   (it is relayed, and it does not come from the OS its browser claims) gets
   the challenge on the pages it asks for, on any site, even one that is not
-  under challenge. Never a block. On 2026-12-22, on 6 nodes, 33,252 such clients had
-  met no challenge; of those that did, 10,048 were farm and 2 were people.
-  A solve, a verified crawler, an Access-Control entry or the exclude file
-  lifts it as it lifts a site's challenge. Left alone: sites in the Challenge
-  excludes, form posts, the known background requests of a page (WordPress,
-  WooCommerce, `ajax`, `api`), `robots.txt` and sitemaps, and
-  the networks that carry real visitors through a relay (Google, through which
-  Chrome loads search results ahead, Cloudflare WARP, iCloud Private Relay). The challenges log shows
-  `group_challenge=` / `group_spared=` lines and `src=group:<id>`.
+  under challenge. Never a block. On 2026-12-22, on 6 nodes, 33,252 such
+  clients had met no challenge; of those that did, 10,048 were farm and 2 were
+  people. A solve, a verified crawler, an Access-Control entry or the exclude
+  file lifts it as it lifts a site's challenge. Left alone: sites in the
+  Challenge excludes, form posts, the known background requests of a page
+  (WordPress, WooCommerce, `ajax`, `api`), `robots.txt` and sitemaps, and the
+  networks that carry real visitors through a relay (Google, through which
+  Chrome loads search results ahead, Cloudflare WARP, iCloud Private Relay).
+  The challenges log shows `group_challenge=` / `group_spared=` lines and
+  `src=group:<id>`.
+
+## 2026.12.22
+
+### Added
 - **`cfm edge certs native on|off`: cfm-edge's certificate store can answer
   TLS handshakes before the Lua** (phase 4a; off by default, needs a cfm-edge
   with `callback=`, #105). The Lua store stays loaded and answers what the
