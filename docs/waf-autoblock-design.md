@@ -189,6 +189,7 @@ The registry today:
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
 | `PHP_WEBSHELL_BODY` | 416, 417, 418 | `RULE_416`, `RULE_417`, `RULE_418` | 1 |
+| `CT_ANOMALY` | 613 | `RULE_613` | 1 |
 | `TRAVERSAL` | 101, 103 | the family (`heldAutoblockFamilies`) | **0** |
 
 Every other family has no block rule, defaults to `0` and is inert in

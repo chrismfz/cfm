@@ -311,6 +311,10 @@ var wafRuleIDs = []WAFRule{
 	// Stage 1b. logonly SHADOW: no edge-block rule, so its WAF_FETCH_METADATA
 	// family stays un-armed in waf_security (WAFFamilyHasBlockRule == false).
 	{ID: 612, Name: "rule_fetch_metadata_missing", ReasonFamily: "WAF_FETCH_METADATA", DefaultMode: "logonly"},
+	// 613: more than one Content-Type line (block since 2026-12-22). Edge 403
+	// only: the ban is held, no attack is proven by the header alone. 604 stays
+	// a challenge, so it feeds no ban although the family now has a block rule.
+	{ID: 613, Name: "rule_content_type_repeated", ReasonFamily: "WAF_CT_ANOMALY", DefaultMode: "block", HoldAutoblock: true},
 
 	// 7xx SSRF
 	{ID: 701, Name: "rule_ssrf", ReasonFamily: "WAF_SSRF", DefaultMode: "challenge_v2"},

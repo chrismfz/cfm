@@ -226,6 +226,7 @@ local CFG = {
   rule_content_type_anomaly = "challenge_v2",  -- non-standard charset bypass; malformed multipart boundary
                                             -- (all observed hits POST `/` against webmail / MX hosts
                                             --  with non-string CT — never legitimate browser traffic)
+  rule_content_type_repeated = "block", -- rule 613 (WAF_CT_ANOMALY:CT_REPEATED): more than one Content-Type line, any method. Apache joins the lines for PHP, others keep one, so what each reader takes the body for differs: a WAF evasion, not a client. 604 also reports it (CT_NON_STRING) and only challenges, and a client holding a clearance cookie got logonly there. Block since 2026-12-22, edge 403 only (HoldAutoblock, RULE_613 = 0), so it runs late with the held rules: 46 days of cfm.waf.log on 8 nodes held our own tests and one scanner. Also denied on the panel ports.
 
   -- Fetch-metadata missing (headless / automation tell) — logonly SHADOW.
   -- Fires ONLY when a UA CLAIMS a Sec-Fetch-capable browser (Chrome >= 76 /
@@ -800,6 +801,7 @@ local RULE_IDS = {
   rule_range_abuse             = 610,
   rule_bad_utf8                = 611,
   rule_fetch_metadata_missing  = 612,
+  rule_content_type_repeated   = 613,
 
   -- 7xx SSRF
   rule_ssrf                    = 701,
@@ -3663,6 +3665,18 @@ local function check_impl(ctx, st)
       local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
       ttl, mode = mode_ttl_action(mode, ttl)
       if record("WAF_TRAVERSAL:RAW_PATH", ttl, mode, RULE_IDS.rule_traversal_raw_path) then goto done end
+    end
+  end
+
+  -- ── A repeated Content-Type header (rule 613) ─────────────────────────────
+  -- Block, ban held per rule (HoldAutoblock, RULE_613 = 0): here, after every
+  -- armed block rule, so an exploit sent with two Content-Type lines keeps its
+  -- own headline and ban.
+  do
+    local mode = rule_mode(CFG.rule_content_type_repeated, "block")
+    if mode ~= "disabled" and det.detect_content_type_repeated(headers) then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
     end
   end
 

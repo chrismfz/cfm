@@ -33,6 +33,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   Cloudflare are left out.
 
 ### Security
+- **WAF rule 613: a request with more than one Content-Type header is refused
+  (403).** Apache joins the lines before PHP reads them, so the WAF and the
+  application could take the same body for different things. Rule 604 only
+  challenged it, and a client that had already solved a challenge passed. In
+  46 days on 8 nodes only our own tests and one scanner sent such a request.
+  No nft ban (`RULE_613 = 1` in `[waf_security]` arms it); also on the panel
+  ports (docs/waf.md, "Rule 613").
 - **The WAF now decides on every POST body the edge reads, large and
   chunked ones included.** A POST without a Content-Length, or over 1 MB, to
   a clean-URL route (`/checkout`, `/`, a product page) was only logged for

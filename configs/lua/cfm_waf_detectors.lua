@@ -4205,6 +4205,14 @@ function _M.detect_content_type_anomaly(headers)
   return nil
 end
 
+-- Rule 613: more than one Content-Type line. ngx.req.get_headers() returns a
+-- table only for a repeated header, so equal lines and an empty one count too:
+-- PHP then reads the joined value ("a, a", ", a").
+function _M.detect_content_type_repeated(headers)
+  local ct = headers and (headers["content-type"] or headers["Content-Type"])
+  return type(ct) == "table" and #ct > 1
+end
+
 -- ua_is_declared_crawler: true when the UA self-identifies as a known crawler /
 -- link-preview / AI bot. These legitimately ship sparse headers (no Sec-Fetch,
 -- often no Accept-Language) yet also carry a `Chrome/` token for render-compat,
