@@ -229,6 +229,7 @@ func (c *Collector) writePayloadKeep(w io.Writer, at io.WriterAt, blob *certBlob
 	sort.Strings(wildKeys)
 	indexExact, indexWild := len(exactKeys), len(wildKeys)
 	if keep != nil {
+		keep.wild = wild
 		exactKeys = keep.union(exactKeys, exact, false)
 		wildKeys = keep.union(wildKeys, wild, true)
 	}

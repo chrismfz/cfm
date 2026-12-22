@@ -22,7 +22,9 @@ package apiserver
 //   - snapshot held (a "held-" version): the daemon's shrink guard keeps
 //     the names a large loss would drop for a while, next to the index's own
 //     (sslcollector's snapshot_hold.go), so the version is the file's own:
-//     ok when the store holds it, reported and not judged otherwise;
+//     warn, since a scan that lost that many names is a lost mount or a
+//     bulk removal, and warn as behind when the store does not hold it
+//     edgeHealthCertBehind after it was written;
 //   - snapshot != index: the daemon has not written the index's version (a
 //     write failed, or is on its way): not the store's to hold, reported,
 //     not judged.
@@ -57,6 +59,7 @@ var (
 	edgeHealthEdgeNativeCert = readEdgeNativeCertState
 	// edgeHealthSnapshotVersion reads the on-disk snapshot's header.
 	edgeHealthSnapshotVersion = sslcollector.SnapshotVersion
+	edgeHealthSnapshotWritten = sslcollector.SnapshotWritten
 	// edgeHealthCertsDropIn says whether the native store's drop-in exists.
 	edgeHealthCertsDropIn = func() bool {
 		var s edgecerts.State
@@ -163,10 +166,14 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	case sslcollector.IsHeldVersion(snapVer):
 		ev["snapshot_held"] = true
 		if nat.version == snapVer {
-			return sev.add(check, "ok", "the native store holds the daemon's snapshot ("+snapVer+"): the last scan lost many names, and the snapshot keeps their previous certificates for a while next to everything the scan found", ev, "if those sites were not removed on purpose, look for a lost mount; cfm_log_tail with `shrink guard` says how many names")
+			return sev.add(check, "warn", "the last certificate scan lost many names: the daemon's snapshot ("+snapVer+") keeps their previous certificates for about an hour or two, next to everything the scan found, and the native store holds it", ev, "if those sites were not removed on purpose, look for a lost mount; cfm_log_tail with `shrink guard` says how many names")
+		}
+		if w := edgeHealthSnapshotWritten(); w.IsZero() || now.Sub(w) >= edgeHealthCertBehind {
+			ev["native_behind"] = true
+			return sev.add(check, "warn", "the native certificate store holds version "+nat.version+" while the daemon's snapshot has been "+snapVer+" for over "+edgeHealthCertBehind.String()+" (the last scan lost many names, whose previous certificates it keeps): the store's loads are failing or refused", ev, "edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
 		}
 		ev["measured"] = false
-		return sev.add(check, "ok", "not compared: the last scan lost many names, the daemon's snapshot ("+snapVer+") keeps their previous certificates for a while, and the native store holds "+nat.version+" (it loads a new snapshot within seconds)", ev, "run it again in a minute; edge_error_tail with `cfm_certs_shadow` if it stays so")
+		return sev.add(check, "warn", "the last scan lost many names, the daemon's snapshot ("+snapVer+") keeps their previous certificates for a while, and the native store still holds "+nat.version+" (it loads a new snapshot within seconds)", ev, "run it again in a minute; edge_error_tail with `cfm_certs_shadow` if it stays so")
 	case snapVer != idx.Version:
 		ev["measured"] = false
 		text := "not compared: the daemon has not written its index's version " + idx.Version + " to its snapshot (which holds " + snapVer + "; a write is on its way, or failed), so the native store cannot hold it"

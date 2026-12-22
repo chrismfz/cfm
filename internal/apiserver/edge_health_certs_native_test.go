@@ -82,15 +82,23 @@ func TestNativeFresh_AnUnwrittenVersionIsNotTheStores(t *testing.T) {
 	if !strings.Contains(f["summary"].(string), "has not written") {
 		t.Fatalf("summary: %v", f["summary"])
 	}
-	// a held snapshot has a version of its own: ok when the store holds it
+	// a held snapshot has a version of its own: warn (many names were lost),
+	// and behind when the store does not take it
 	held := "held-" + strings.Repeat("0a", 32)
 	nat.version, snap[0] = held, held
-	if f := runL(now); f["severity"] != "ok" || !strings.Contains(f["summary"].(string), "lost many names") || f["evidence"].(map[string]any)["measured"] != nil {
+	oW := edgeHealthSnapshotWritten
+	defer func() { edgeHealthSnapshotWritten = oW }()
+	edgeHealthSnapshotWritten = func() time.Time { return now.Add(-time.Minute) }
+	if f := runL(now); f["severity"] != "warn" || !strings.Contains(f["summary"].(string), "lost many names") || f["evidence"].(map[string]any)["measured"] != nil {
 		t.Fatalf("held: %v", f)
 	}
 	nat.version = "v0"
-	if f := runL(now); f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
+	if f := runL(now); f["evidence"].(map[string]any)["measured"] != false || f["evidence"].(map[string]any)["native_behind"] != nil {
 		t.Fatalf("held, store on another: %v", f)
+	}
+	edgeHealthSnapshotWritten = func() time.Time { return now.Add(-edgeHealthCertBehind) }
+	if f := runL(now); f["severity"] != "warn" || f["evidence"].(map[string]any)["native_behind"] != true {
+		t.Fatalf("held, store behind: %v", f)
 	}
 	// an unreadable snapshot is unknown, never ok
 	snap[2] = false

@@ -250,6 +250,55 @@ func TestSnapshotHold_APartialReturnKeepsTheRest(t *testing.T) {
 	w.want("the rest is due", 8, false)
 }
 
+// A restart while few names are still missing: the file says a hold runs.
+func TestSnapshotHold_ARestartKeepsASmallRemainder(t *testing.T) {
+	w := newHoldWorld(t, 10)
+	w.scan(0, 10)
+	w.scan(0, 5)
+	w.scan(0, 8)
+	snapshotHold = snapshotHoldState{}
+	w.now = w.now.Add(5 * time.Minute)
+	w.scan(0, 8)
+	w.want("restarted", 10, true)
+	w.now = w.now.Add(61 * time.Minute)
+	w.scan(0, 8)
+	w.want("due", 8, false)
+}
+
+// Names gained do not hide names lost.
+func TestSnapshotHold_CountsNamesLostNotTheTotal(t *testing.T) {
+	w := newHoldWorld(t, 20)
+	w.scan(0, 10)
+	w.scan(10, 20)
+	w.want("ten lost, ten gained", 20, true)
+}
+
+// A site moved under a wildcard, or whose old pair is expired, is not held:
+// the edge looks the exact name up first.
+func TestSnapshotHold_NotOverAValidWildcardNorExpired(t *testing.T) {
+	w := newHoldWorld(t, 6)
+	w.all[name(4)].NotAfter = w.now.Add(time.Minute)
+	w.scan(0, 5)
+	w.now = w.now.Add(2 * time.Minute)
+	star := w.all[name(5)]
+	w.set(map[string]*Entry{name(0): w.all[name(0)]}, map[string]*Entry{"example": star})
+	if _, got := w.read(); len(got) != 2 {
+		t.Fatalf("held under a valid wildcard: %v", got)
+	}
+	for _, bad := range []func(){func() { star.SelfSigned = true }, func() { star.SelfSigned = false; star.NotAfter = w.now }} {
+		star.NotAfter = w.now.Add(time.Hour)
+		bad()
+		snapshotHold = snapshotHoldState{}
+		_ = os.Remove(snapshotPathForTests)
+		w.scan(0, 5)
+		w.set(map[string]*Entry{name(0): w.all[name(0)]}, map[string]*Entry{"example": star})
+		_, got := w.read()
+		if len(got) != 5 || got[name(3)] == "" || got[name(4)] != "" {
+			t.Fatalf("a wildcard no visitor can use let names go, or an expired pair was held: %v", got)
+		}
+	}
+}
+
 func TestSnapshotHold_SmallLossIsWrittenAtOnce(t *testing.T) {
 	w := newHoldWorld(t, 9)
 	w.scan(0, 9)

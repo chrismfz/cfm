@@ -99,6 +99,14 @@ func (c *Collector) WriteSnapshot() {
 		_ = f.Close()
 	}
 
+	c.mu.RLock()
+	empty := len(c.exact)+len(c.wildSuffix) == 0
+	c.mu.RUnlock()
+	if empty {
+		logging.Logf("[sslcollector] snapshot: skip write (zero entries; keeping existing on-disk snapshot if any)")
+		return
+	}
+
 	// Written straight to the temp file (the payload is never whole in
 	// memory), with the names a large loss would drop held (buildSnapshot).
 	tmp, blob, res, keep, err := c.buildSnapshot(path)
@@ -123,12 +131,16 @@ func (c *Collector) WriteSnapshot() {
 	syncDir(filepath.Dir(path))
 	// only now: a failed write leaves the clocks as they were
 	snapshotHold = snapshotHoldState{}
-	if keep != nil {
+	if keep != nil && keep.holding {
 		if res.Held > 0 {
 			snapshotHold = snapshotHoldState{missing: keep.missing, file: res.Version, index: res.index, until: keep.until()}
 		}
-		logging.Logf("[sslcollector] snapshot: shrink guard: %d of the %d names written are missing from the scan and kept from the previous snapshot (each until it has been missing for %s); %d dropped after that. CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1 drops them all at once.",
-			res.Held, exactN+wildN, snapshotHoldFor, keep.dropped)
+		if res.Held > 0 {
+			logging.Logf("[sslcollector] snapshot: shrink guard: %d of the %d names written are missing from the scan and kept from the previous snapshot (each until it has been missing for %s); %d let go (that long, expired, or under a valid wildcard). CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1 drops them all at once.",
+				res.Held, exactN+wildN, snapshotHoldFor, keep.dropped)
+		} else {
+			logging.Logf("[sslcollector] snapshot: shrink guard: no name is held any more (%d let go now)", keep.dropped)
+		}
 	}
 	if res.Changed > 0 {
 		logging.Logf("[sslcollector] snapshot: wrote %d exact + %d wild entries to %s (not complete: %d pair(s) changed since the scan, left out until the rescan; %s)",
@@ -170,6 +182,16 @@ func readSnapshotHeader(path string, needCounts bool) (snapshotHeader, bool) {
 	}
 	defer f.Close()
 	return readSnapshotHeaderFrom(f, needCounts)
+}
+
+// SnapshotWritten is when the on-disk snapshot was last written (a write
+// that finds it current stamps it too); zero when it cannot be told.
+func SnapshotWritten() time.Time {
+	st, err := os.Lstat(snapshotPath())
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
 }
 
 // SnapshotVersion is the version and completeness the on-disk snapshot

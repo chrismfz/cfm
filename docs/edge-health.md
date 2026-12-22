@@ -508,9 +508,10 @@ the `dump.json` header, and the store's.
   fail or are refused: `edge_error_tail` with `cfm_certs_shadow`); within
   those 10 min, `ok` and not compared;
 - `dump.json` has a `held-` version: the last scan lost many names, and the
-  daemon keeps their previous pairs in the file for a while
-  (`docs/ssl-collector.md`). `ok` when the store holds that version;
-  otherwise `ok`, not compared (`snapshot_held` in the evidence);
+  daemon keeps their previous pairs in the file for an hour or two
+  (`docs/ssl-collector.md`). `warn` (a lost mount, or a bulk removal), with
+  `snapshot_held` in the evidence; `native_behind` too when the store does
+  not hold that version 10 min after the file was written;
 - `dump.json` holds any other version than the index: the daemon has not
   written it (a write on its way, or failed), so the store cannot hold it:
   `ok`, not compared, and the text says which versions; an unreadable

@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
+
+	"cfm/internal/logging"
 )
 
 // The snapshot's shrink guard: a dump that would lose more than a third of
-// the names of the one on disk is not written as it is. It is written with
+// the names in the one on disk (names lost, whatever it gains) is not
+// written as it is. It is written with
 // the lost names' pairs kept from the file on disk, each for
 // snapshotHoldFor after this daemon first missed it, so a scan that lost a
 // mount takes no site's certificate away, and every renewal and new site
@@ -23,11 +27,13 @@ import (
 //     bulk removal's hour still gets its whole hour. Once a hold runs, any
 //     name lost joins it, whatever the size of that loss, and it ends when
 //     every missing name is back or has been missing long enough.
+//   - A name is not held on an expired pair, nor when the index has a valid
+//     wildcard for it (covered).
 //   - The clocks are this daemon's own, never the file's age: after a boot
 //     that followed downtime the file is always old, and a scan that lost a
 //     mount was written at once. They are in memory, so a daemon restart
-//     starts them again. That keeps removed names longer; it holds nothing
-//     else back.
+//     starts them again (the file's version says a hold is running). That
+//     keeps removed names longer; it holds nothing else back.
 //   - A loss of a third or less, with no hold running, is written at once:
 //     an ordinary removal and a small lost mount look the same from here.
 //
@@ -80,6 +86,10 @@ type snapshotKeep struct {
 	missing map[certName]time.Time // the clocks after it, only names still kept
 	held    []certName
 	dropped int
+	// holding: the names are held; false: only counted (lost)
+	holding bool
+	lost    int
+	wild    map[string]*Entry // the index's wildcards (covered)
 }
 
 // loadSnapshotKeep reads every pair of the snapshot at path. Pairs are
@@ -181,6 +191,14 @@ func (k *snapshotKeep) take(wild bool, name string) (*Entry, string, string, boo
 	if p == nil {
 		return nil, "", "", false
 	}
+	if !k.holding {
+		k.lost++
+		return nil, "", "", false
+	}
+	if k.covered(n, p) {
+		k.dropped++
+		return nil, "", "", false
+	}
 	first, ok := k.since[n]
 	if !ok {
 		first = k.now
@@ -229,54 +247,75 @@ func (k *snapshotKeep) until() time.Time {
 }
 
 // buildSnapshot writes the payload to a new temp file for path, holding the
-// names a large loss would drop. keep is nil when nothing is held back (no
-// large loss, no hold running, a forced write, or no readable file to keep
-// from).
+// names a large loss would drop (more than a third of the file's names, a
+// strict third avoiding integer-division asymmetry at small counts). A file
+// that already holds names is a hold still running, though this daemon has
+// just started: what is missing may be few by now. keep is nil when there is
+// no file to keep from, or the write is forced.
 func (c *Collector) buildSnapshot(path string) (tmp *os.File, blob *certBlob, res payloadResult, keep *snapshotKeep, err error) {
-	build := func(k *snapshotKeep) error {
+	if !forceSnapshot() {
+		if prev, ok := readSnapshotHeader(path, false); ok {
+			keep, err = loadSnapshotKeep(path, snapshotHold.missing, snapshotNow())
+			if err != nil {
+				// cut off or not JSON: the edge cannot read it either
+				logging.Logf("[sslcollector] snapshot: shrink guard: the previous snapshot cannot be read, nothing is kept from it: %v", err)
+				keep = nil
+			} else {
+				keep.holding = len(snapshotHold.missing) > 0 || IsHeldVersion(prev.Version) || keep.large(c.absent(keep))
+			}
+		}
+	}
+	for {
 		if tmp, err = openSnapshotTmp(path); err != nil {
-			return err
-		}
-		blob = newCertBlob()
-		if res, err = c.writePayloadKeep(tmp, tmp, blob, k); err != nil {
-			discardSnapshotTmp(tmp)
-			err = fmt.Errorf("build payload: %w", err)
-		}
-		return err
-	}
-	prevExact, prevWild, ok := readSnapshotCounts(path)
-	prev := prevExact + prevWild
-	// next*3 < prev*2 (a strict third) avoids integer-division asymmetry at
-	// small counts
-	shrinks := func(next int) bool { return ok && next*3 < prev*2 }
-
-	hold := ok && len(snapshotHold.missing) > 0
-	if !hold && !forceSnapshot() {
-		// the index alone usually says it, before the first build
-		c.mu.RLock()
-		hold = shrinks(len(c.exact) + len(c.wildSuffix))
-		c.mu.RUnlock()
-	}
-	if !hold || forceSnapshot() {
-		if err = build(nil); err != nil {
 			return nil, nil, res, nil, err
 		}
-		n := res.ExactN + res.WildN
-		if n == 0 || forceSnapshot() || !shrinks(n) {
-			return tmp, blob, res, nil, nil
+		blob = newCertBlob()
+		if res, err = c.writePayloadKeep(tmp, tmp, blob, keep); err != nil {
+			discardSnapshotTmp(tmp)
+			return nil, nil, res, nil, fmt.Errorf("build payload: %w", err)
 		}
-		discardSnapshotTmp(tmp) // files the scan saw do not read now
+		if keep == nil || keep.holding || !keep.large(keep.lost) {
+			return tmp, blob, res, keep, nil
+		}
+		// files the scan saw do not read now: once more, holding
+		discardSnapshotTmp(tmp)
+		keep.holding = true
 	}
-	keep, kerr := loadSnapshotKeep(path, snapshotHold.missing, snapshotNow())
-	if kerr != nil {
-		// the edge cannot parse it either: nothing there to protect
-		keep = nil
+}
+
+// absent counts the previous snapshot's names the index lacks.
+func (c *Collector) absent(k *snapshotKeep) int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	n := 0
+	for name := range k.old {
+		m := c.exact
+		if name.wild {
+			m = c.wildSuffix
+		}
+		if m[name.name] == nil {
+			n++
+		}
 	}
-	if err = build(keep); err != nil {
-		return nil, nil, res, nil, err
+	return n
+}
+
+func (k *snapshotKeep) large(lost int) bool { return lost*3 > len(k.old) }
+
+// covered: the index has a valid wildcard for this exact name's parent, or
+// the pair is expired. Such a pair is not held: the edge looks an exact name
+// up first, so it would hide the certificate a visitor can use.
+func (k *snapshotKeep) covered(n certName, p *keptPair) bool {
+	if !p.notAfter.IsZero() && !k.now.Before(p.notAfter) {
+		return true
 	}
-	if kerr != nil {
-		return tmp, blob, res, nil, nil
+	if n.wild {
+		return false
 	}
-	return tmp, blob, res, keep, nil
+	_, parent, ok := strings.Cut(n.name, ".")
+	if !ok {
+		return false
+	}
+	e := k.wild[parent]
+	return e != nil && !e.SelfSigned && k.now.Before(e.NotAfter) && !k.now.Before(e.NotBefore)
 }
