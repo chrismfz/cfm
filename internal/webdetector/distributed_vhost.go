@@ -38,7 +38,10 @@ import (
 // over buckets that did not all keep them, and read ordinary visitors of a
 // busy site as a population. No episode opens on a vhost in the first window
 // it is seen (dvWarm: after a start, or a silence as long as the window):
-// with no history a visitor's first page looks the same.
+// with no history a visitor's first page looks the same. So a burst shorter
+// than that window on a vhost with no other counted traffic is not read, and
+// no line says so; after a silence of 10 to 15 minutes the history can be
+// empty and the vhost still counts as warm.
 //
 // The bar, from a replay of the edge logs (2026-12-22, 8 nodes, 3 to 22 h
 // each; 10 / 15 / 30 min by 20 / 30 / 50 clients): at 15 min and 30 clients it
@@ -46,7 +49,8 @@ import (
 // seven nodes 6 of them browsed; on the eighth 346 did: Google's and Baidu's
 // machines on one shop, and about 140 on another where Greek visitors wear
 // the same Chrome as a crowd of scrapers. That last case is what a week of
-// browse= has to size before anything acts.
+// browse= has to size before anything acts. The replay had no dvWarm, so the
+// live totals read lower than its.
 //
 // Left out, neither counted nor hit: a request relayed by a trusted proxy
 // (Cloudflare serves its visitors' static files, so people read no evidence
@@ -101,8 +105,15 @@ import (
 // fewest clients and then the longest unseen first: one client rotating its
 // UA or Host makes pairs of one client that never return, a real crowd's
 // pair gains a second one. What still finds no room is requests_uncounted.
-// top= sums both per vhost (an estimate past dvMaxRefused vhosts): there a
-// missing episode is unknown, not quiet.
+// top= names the five vhosts with the most of both (an estimate past
+// dvMaxRefused vhosts). How to read it:
+//   - requests_uncounted > 0: on those vhosts a missing episode is unknown,
+//     not quiet.
+//   - only pairs_evicted: ordinary on a busy shop (in-app browsers' UAs are
+//     near unique); at most the start of a slow crowd was lost there.
+//   - a large pairs_evicted over names nobody knows: rotated Hosts filled the
+//     node-wide cap, and a slow crowd on ANY vhost, named or not, can be
+//     missing.
 //
 // [webdetector] DISTRIBUTED_VHOST_SHADOW (default 1) switches it off;
 // ABUSE_SHADOW off switches it off too.
@@ -537,7 +548,7 @@ func (d *distributedVhostT) flush(now time.Time) []string {
 	return out
 }
 
-// capsLine names what the caps refused, the five most refused vhosts first.
+// capsLine says what the caps refused and evicted (the file header).
 func (d *distributedVhostT) capsLine() string {
 	hosts := make([]string, 0, len(d.refusedBy))
 	for h := range d.refusedBy {
@@ -641,9 +652,6 @@ func (d *distributedVhostT) evict(host string, at time.Time) {
 func (d *distributedVhostT) reset() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.entries) == 0 && len(d.hosts) == 0 && len(d.pending) == 0 {
-		return
-	}
 	d.entries, d.hosts, d.refusedBy = map[dvKey]*dvEntry{}, map[string]*dvHost{}, map[string]int{}
 	d.evicted, d.capsAt = time.Time{}, time.Time{}
 	d.kept, d.dropped, d.refused, d.evictions, d.pending = 0, 0, 0, 0, nil

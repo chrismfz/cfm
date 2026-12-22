@@ -563,6 +563,17 @@ func TestDistributedVhost_CapsLineNamesTheWorst(t *testing.T) {
 	}
 }
 
+// A switch off leaves nothing for the caps line of the next switch on.
+func TestDistributedVhost_ResetForgetsTheCounters(t *testing.T) {
+	d := dvWarmed()
+	d.refuse("shop.gr")
+	d.evictions, d.dropped = 7, 1
+	d.reset()
+	if out := d.flush(dvBase()); len(out) != 0 {
+		t.Errorf("%q", out)
+	}
+}
+
 // Times out of line: a late record counts for nothing it could spoil, one
 // ahead of the clock is read as now, and a clock that came back frees what
 // it held.
