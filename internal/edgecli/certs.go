@@ -342,7 +342,8 @@ func setServe(d deps, on bool) int {
 		return 0
 	}
 
-	logAt := certsLogSize()
+	tail := certsLogTail()
+	defer tail.close()
 	before := certsOldWorkers(s.MasterPID)
 	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
 		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
@@ -360,7 +361,7 @@ func setServe(d deps, on bool) int {
 		fmt.Fprintln(d.out, "Native certificates: shadow (serve= removed, edge reloaded); the new workers serve their own pairs")
 		return 0
 	}
-	switch r := certsConfirm(d, logAt, s.MasterPID, before, s.Parsed.CallbackOn()); r {
+	switch r := certsConfirm(d, tail, s.MasterPID, before, s.Parsed.CallbackOn()); r {
 	case confirmCrash:
 		// a new worker died: off again, at once
 		certsWayBack(d, restore, "serving")
@@ -508,6 +509,11 @@ func setParam(d deps, param string, on bool) int {
 	}
 	if !on && !s.UsesOf(param).Has {
 		fmt.Fprintf(d.out, "Native certificates: %s= already off (%s)\n", param, words.already)
+		if param == edgecerts.ParamCallback && s.active {
+			// the file is all this read: after a failed reload the workers
+			// may still run with callback=on
+			fmt.Fprintf(d.out, "Native certificates: that is the drop-in; if an earlier reload failed, the running workers may still answer natively (/__ssl_debug says native_callback=on): systemctl reload %s\n", certsUnit)
+		}
 		return 0
 	}
 	if on {
@@ -566,7 +572,8 @@ func setParam(d deps, param string, on bool) int {
 		fmt.Fprintf(d.out, "Native certificates: %s= removed; %s is not running: nothing reloaded\n", param, certsUnit)
 		return 0
 	}
-	logAt := certsLogSize()
+	tail := certsLogTail()
+	defer tail.close()
 	before := certsOldWorkers(s.MasterPID)
 	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
 		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
@@ -577,7 +584,7 @@ func setParam(d deps, param string, on bool) int {
 		return 1
 	}
 	if on && param == edgecerts.ParamCallback {
-		switch nativeConfirm(d, logAt, s.MasterPID, before) {
+		switch nativeConfirm(d, tail, s.MasterPID, before) {
 		case confirmCrash:
 			certsWayBack(d, restore, "native answering")
 			return 1
@@ -606,7 +613,7 @@ func setParam(d deps, param string, on bool) int {
 	// Not when the mode does not change (an explicit parse=off removed):
 	// nothing is re-read then
 	if param == edgecerts.ParamParse && (on || s.Parsed.ParseOn()) {
-		parseConfirm(d, logAt, s.MasterPID, on)
+		parseConfirm(d, tail, s.MasterPID, on)
 	}
 	return 0
 }
@@ -622,10 +629,10 @@ var certsLoadedMsg = regexp.MustCompile(`^ngx_cfm: cfm_certs_shadow: loaded ver=
 // line feed inside some logged message could, and that would only print a
 // wrong "confirmed" to the operator; it enforces nothing). Nothing seen in certsConfirmWait
 // is said, not failed: a node whose dump.json is unreadable loads nothing.
-func parseConfirm(d deps, at int64, master int, on bool) {
+func parseConfirm(d deps, tail *certsTail, master int, on bool) {
 	deadline := time.Now().Add(certsConfirmWait)
 	for {
-		b, err := certsNewLog(at)
+		b, err := tail.read()
 		if err != nil {
 			fmt.Fprintf(d.out, "Native certificates: cannot read %s to confirm (%v)\n", certsErrorLog, err)
 			return
@@ -657,20 +664,64 @@ func parseConfirm(d deps, at int64, master int, on bool) {
 	}
 }
 
-// certsLogSize is the error log's size now (where to read new lines from).
-func certsLogSize() int64 {
-	fi, err := os.Stat(certsErrorLog)
-	if err != nil {
-		return 0
-	}
-	return fi.Size()
+// certsLogReadMax is the most read of one log file at a time.
+const certsLogReadMax = 4 << 20
+
+// certsTail is the error log from one moment on. It keeps the file it
+// started with open: logrotate renames it, the edge goes on writing to it
+// until it reopens its logs, and only then writes to the new one, so a line
+// (a worker's death among them) may be in either.
+type certsTail struct {
+	f  *os.File // nil: there was no log then, or it could not be read
+	at int64    // its size then
 }
 
-// certsNewLog reads what the error log gained since at (from 0 when it was
-// rotated meanwhile), at most 4 MiB.
-func certsNewLog(at int64) ([]byte, error) {
+// certsLogTail starts one, now; close it.
+func certsLogTail() *certsTail {
 	f, err := os.Open(certsErrorLog)
 	if err != nil {
+		return &certsTail{}
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return &certsTail{}
+	}
+	return &certsTail{f: f, at: fi.Size()}
+}
+
+func (t *certsTail) close() {
+	if t.f != nil {
+		t.f.Close()
+	}
+}
+
+// read is everything the log gained since the tail began: the rest of the
+// file it began with (from 0 when that was truncated), then, once the log
+// was rotated, the new file, at most certsLogReadMax of each. With the first
+// file in hand, a log that is not there (between the two steps of a
+// rotation) is no error.
+func (t *certsTail) read() ([]byte, error) {
+	var b []byte
+	var first os.FileInfo
+	if t.f != nil {
+		fi, err := t.f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if fi.Size() < t.at {
+			t.at = 0
+		}
+		if b, err = io.ReadAll(io.NewSectionReader(t.f, t.at, certsLogReadMax)); err != nil {
+			return nil, err
+		}
+		first = fi
+	}
+	f, err := os.Open(certsErrorLog)
+	if err != nil {
+		if first != nil && errors.Is(err, os.ErrNotExist) {
+			return b, nil
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -678,17 +729,17 @@ func certsNewLog(at int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fi.Size() < at {
-		at = 0
+	if first != nil && os.SameFile(first, fi) {
+		return b, nil
 	}
-	if _, err := f.Seek(at, io.SeekStart); err != nil {
+	n, err := io.ReadAll(io.LimitReader(f, certsLogReadMax))
+	if err != nil {
 		return nil, err
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 4<<20))
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		b = append(b, '\n')
 	}
-	return b, nil
+	return append(b, n...), nil
 }
 
 type confirmResult int
@@ -746,10 +797,10 @@ const (
 // [emerg] (the master refusing the new configuration), ends the wait at once;
 // a verdictBad does not, or a death after it would not be put back. good is how many lines were verdictGood; bad the
 // lines (3 at most) behind a result other than confirmOK.
-func certsWatch(at int64, master int, before map[int]bool, judge func(level, msg string) certsVerdict) (res confirmResult, good int, bad []string, err error) {
+func certsWatch(tail *certsTail, master int, before map[int]bool, judge func(level, msg string) certsVerdict) (res confirmResult, good int, bad []string, err error) {
 	deadline := time.Now().Add(certsConfirmWait)
 	for {
-		b, err := certsNewLog(at)
+		b, err := tail.read()
 		if err != nil {
 			return confirmOK, 0, nil, err
 		}
@@ -809,8 +860,8 @@ func certsWatch(at int64, master int, before map[int]bool, judge func(level, msg
 // certsConfirm watches the reload that turned serve= on. Each new worker says
 // `native serving on` at its first handshake; one that turns it off says so
 // on an ERR line.
-func certsConfirm(d deps, at int64, master int, before map[int]bool, callback bool) confirmResult {
-	res, on, bad, err := certsWatch(at, master, before, func(level, msg string) certsVerdict {
+func certsConfirm(d deps, tail *certsTail, master int, before map[int]bool, callback bool) confirmResult {
+	res, on, bad, err := certsWatch(tail, master, before, func(level, msg string) certsVerdict {
 		switch {
 		case level == "warn" && certsLuaIs(msg, certsLineOn):
 			return verdictGood
@@ -855,8 +906,8 @@ const certsCallbackHead = "ngx_cfm: cfm_certs_callback: "
 // load mode of its own (it also checks each key against its certificate), so
 // the first new worker re-reads dump.json: its loaded line says the edge took
 // the new configuration. What it answers is in its summary, every 10 min.
-func nativeConfirm(d deps, at int64, master int, before map[int]bool) confirmResult {
-	res, loaded, bad, err := certsWatch(at, master, before, func(level, msg string) certsVerdict {
+func nativeConfirm(d deps, tail *certsTail, master int, before map[int]bool) confirmResult {
+	res, loaded, bad, err := certsWatch(tail, master, before, func(level, msg string) certsVerdict {
 		msg = strings.TrimRight(msg, "\r")
 		if level == "warn" {
 			if m := certsLoadedMsg.FindStringSubmatch(msg); m != nil && m[1] != "-" {

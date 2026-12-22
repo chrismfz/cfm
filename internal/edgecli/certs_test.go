@@ -803,6 +803,12 @@ func TestCertsNativeOnOff(t *testing.T) {
 	if rc := run([]string{"certs", "native", "off"}, d); rc != 0 || dropText(t) != canaryDropIn || !strings.Contains(out.String(), "the Lua answers every handshake again") {
 		t.Fatalf("off: %q %s", dropText(t), out)
 	}
+	// off again says what it did not look at: workers a failed reload left on
+	out.Reset()
+	f.calls = nil
+	if rc := run([]string{"certs", "native", "off"}, d); rc != 0 || len(f.calls) != 0 || !strings.Contains(out.String(), "systemctl reload cfm-edge") {
+		t.Fatalf("off again: %v %s", f.calls, out)
+	}
 }
 
 func TestCertsNativeOnRefusedOrPutBack(t *testing.T) {
@@ -880,5 +886,52 @@ func TestCertsParseUnderNative(t *testing.T) {
 	}
 	if dropText(t) != start {
 		t.Errorf("%q", dropText(t))
+	}
+}
+
+// The log rotated during the watch: what the edge wrote to the old file, also
+// after the rename (it reopens its logs later), is still judged.
+func TestCertsWatchSurvivesARotation(t *testing.T) {
+	const died = "2026/12/22 10:00:00 [alert] 42#42: worker process 9 exited on signal 11 (core dumped)"
+	errLine := "2026/12/22 10:00:00 [error] 9#9: ngx_cfm: cfm_certs_callback: OpenSSL refuses a pair: passed to the Lua (sni=a.example)"
+	for name, c := range map[string]struct {
+		line, renamed string // before the rename, and to the old file after it
+		create        bool   // the new file appears
+		back          bool
+		want          string
+	}{
+		"an error, then a new file":           {errLine, "", true, false, "cfm edge certs native off"},
+		"an error, then no file":              {errLine, "", false, false, "cfm edge certs native off"},
+		"a death written to the renamed file": {"", died, true, true, "native answering turned off again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := nativeCerts()
+			if c.line != "" {
+				f.logLines = append(f.logLines, c.line)
+			}
+			d, out, errOut := setupCerts(t, f, canaryDropIn)
+			log, done := certsErrorLog, make(chan struct{})
+			time.AfterFunc(100*time.Millisecond, func() {
+				defer close(done)
+				_ = os.Rename(log, log+".1")
+				if c.create {
+					_ = os.WriteFile(log, []byte("2026/12/22 10:00:01 [notice] 42#42: reopening logs\n"), 0o644)
+				}
+				if c.renamed != "" {
+					if lf, err := os.OpenFile(log+".1", os.O_APPEND|os.O_WRONLY, 0); err == nil {
+						_, _ = lf.WriteString(c.renamed + "\n")
+						_ = lf.Close()
+					}
+				}
+			})
+			rc := run([]string{"certs", "native", "on"}, d)
+			<-done
+			if rc != 1 || !strings.Contains(errOut.String(), c.want) {
+				t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+			}
+			if (dropText(t) == canaryDropIn) != c.back {
+				t.Errorf("drop-in %q", dropText(t))
+			}
+		})
 	}
 }
