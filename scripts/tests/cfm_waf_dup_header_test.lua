@@ -162,7 +162,8 @@ end
 -- nginx keeps a tab around a header value (and in HTTP/2 / 3 a space); Apache
 -- trims both before PHP reads it. Each form below is one PHP parses (Apache
 -- 2.4 with mod_php and PHP-FPM, 2026-12-22): the readers must see the fields
--- and the files.
+-- and the files. (The 9000-tab pad is for length: Apache's own line limit is
+-- 8190 by default.)
 local FORM  = "application/x-www-form-urlencoded"
 local MULTI = "--XB\r\nContent-Disposition: form-data; name=\"action\"\r\n\r\nx\r\n" ..
               "--XB\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.php\"\r\n\r\n" ..
