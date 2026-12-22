@@ -315,6 +315,16 @@ func TestGroupArmPage(t *testing.T) {
 		{"GET", "/wp-json/wp/v2/posts", "", false},
 		{"GET", "/style.css", "ver=1", false},
 		{"GET", "/robots.txt", "", false},
+		{"GET", "/wp-json", "", false},
+		{"GET", "/index.php", "route=common/cart/info", false},
+		{"GET", "/index.php", "option=com_ajax&format=json", false},
+		{"GET", "/module/cart/ajax", "", false},
+		{"GET", "/graphql", "query=x", false},
+		{"GET", "/api/v1/items", "", false},
+		{"GET", "/feed/", "", false},
+		{"GET", "/img/A.JPG", "", false},
+		{"GET", "/img/a.avif", "", false},
+		{"GET", "/apiary/feedback", "", true},
 		{"GET", "/sitemap.xml", "", false},
 	} {
 		if got := groupArmPage(c.method, c.uri, c.qs); got != c.want {
@@ -418,6 +428,12 @@ func TestGroupArmLines(t *testing.T) {
 	}
 	if got := r.with("group_challenge_suppressed"); len(got) != 1 || !strings.Contains(got[0], "_suppressed=7 ") {
 		t.Errorf("suppressed %q", got)
+	}
+	if challengeGroupNotes.maxKeys < 50000 {
+		t.Errorf("note cap %d: a flood would turn its rejects into unsolicited withholds", challengeGroupNotes.maxKeys)
+	}
+	if (ChallengeSolve{Scope: "panel:2083", Src: []string{"group:a"}}).onlyGroupSrc() {
+		t.Error("a panel solve read as the group challenge's")
 	}
 	if got := sortedIDs([]string{"b", "a"}); got[0] != "a" {
 		t.Errorf("ids %q", got)

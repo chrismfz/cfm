@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,8 +29,8 @@ import (
 // challenges, and it is not a knob. People outside GR/CY who read one page
 // are not known.
 //
-// Pages only (groupArmPage): a GET or HEAD that is no static file, no XHR
-// endpoint and no crawler file (robots.txt, a sitemap). A group's paths can
+// Pages only (groupArmPage): a GET or HEAD that is no static file, no known
+// background endpoint and no crawler file (robots.txt, a sitemap). A group's paths can
 // start in the middle of a visit; a challenge there on a form POST or a cart
 // XHR would break it with no page to solve. The POST a scraper sends goes
 // through, as it did before; the WAF still reads it.
@@ -87,11 +88,21 @@ var groupRelayNets = map[uint32]bool{
 }
 
 // groupArmPage reports whether a request is a page the group challenge may
-// answer.
+// answer: by its method and target only (the decision carries no Sec-Fetch), so
+// an endpoint of an app it does not name still reads as a page.
 func groupArmPage(method, uri, qs string) bool {
-	return (method == "GET" || method == "HEAD") &&
-		!tmHumanEvidence(method, uri+"?"+qs) && !isCrawlerFileRequest(method, uri, qs)
+	if (method != "GET" && method != "HEAD") || isCrawlerFileRequest(method, uri, qs) {
+		return false
+	}
+	target := strings.ToLower(uri + "?" + qs)
+	path, _, _ := strings.Cut(target, "?")
+	return !tmHumanEvidence(method, target) && !strings.HasSuffix(path, ".avif") &&
+		!strings.Contains(target, "ajax") && !strings.Contains(target, "common/cart/info") &&
+		!groupArmAPIPath.MatchString(path)
 }
+
+// groupArmAPIPath: a script's endpoint or a feed, by a whole path segment.
+var groupArmAPIPath = regexp.MustCompile(`/(api|graphql|wp-json|feed)(/|$)`)
 
 var groupArmLog = newPreLogLimiter("group_challenge")
 
@@ -118,14 +129,15 @@ func noteGroupChallenge(ids []string, ip, host, uri, qs, cc string, asn uint32, 
 	logGroupArm("group_challenge", ids, ip, host, uri, qs, cc, asn, "", now)
 }
 
-// onlyGroupSrc reports a solve that the group challenge alone covered.
+// onlyGroupSrc reports a web solve that the group challenge alone covered (the
+// note knows no scope: a panel port's own challenge is never this one).
 func (s ChallengeSolve) onlyGroupSrc() bool {
 	for _, src := range s.Src {
 		if !strings.HasPrefix(src, srcGroup+":") {
 			return false
 		}
 	}
-	return len(s.Src) > 0
+	return s.Scope == "web" && len(s.Src) > 0
 }
 
 func logGroupArm(field string, ids []string, ip, host, uri, qs, cc string, asn uint32, tail string, now time.Time) {

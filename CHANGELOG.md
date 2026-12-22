@@ -34,7 +34,8 @@ _Nothing yet._
   met no challenge; of those that did, 10,048 were farm and 2 were people.
   A solve, a verified crawler, an Access-Control entry or the exclude file
   lifts it as it lifts a site's challenge. Left alone: sites in the Challenge
-  excludes, form posts, background requests, `robots.txt` and sitemaps, and
+  excludes, form posts, the known background requests of a page (WordPress,
+  WooCommerce, `ajax`, `api`), `robots.txt` and sitemaps, and
   the networks that carry real visitors through a relay (Google, through which
   Chrome loads search results ahead, Cloudflare WARP, iCloud Private Relay). The challenges log shows
   `group_challenge=` / `group_spared=` lines and `src=group:<id>`.

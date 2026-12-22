@@ -809,8 +809,8 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   `challenge_group_gate.go`):** the group challenge. A client of a live
   group whose stack tell it shows, itself showing BOTH tells (`c_relay=1`
   and `c_syn_mis=1`), is challenged on any vhost, armed or not, when it asks
-  for a page of the group (a GET that is no static file, XHR or crawler
-  file: a challenge in the middle of a visit would break a form POST or a
+  for a page of the group (a GET that is no static file, known XHR endpoint or
+  crawler file: a challenge in the middle of a visit would break a form POST or a
   cart XHR). Challenge only.
   - **Wider than planned** (operator, 2026-12-22): the plan was to challenge
     the group instead of every visitor, on an armed vhost only. The read
@@ -828,7 +828,7 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
     which could be one of them.
   - **It feeds its group, not the ASN reputation:** a group lives as long as
     its farm keeps coming. An outcome only this challenge covers is not
-    booked in `asn_rep`: it samples farm-like clients only, and would turn a
+    booked in `asn_rep` (its verify_rejects are): it samples farm-like clients only, and would turn a
     clean ISP mixed for the segment arm.
   - **Lines:** `group_challenge=<ids>` / `group_spared=<ids> … why=`, and
     `src=group:<id>` on the outcome.
