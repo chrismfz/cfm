@@ -88,8 +88,14 @@ func (c *Collector) Refresh(ctx context.Context) error {
 	for _, p := range pairs {
 		k := pairKeyOf(p.CertPath, p.KeyPath)
 		seen[k] = true
-		e, err := buildEntry(p, now)
+		e, err := c.buildPair(k, p, now)
 		if err != nil {
+			if errors.Is(err, errKeyMismatch) {
+				// watched like an indexed pair's, so the write that makes
+				// the pair whole is seen by the stat loop
+				nextFiles[absClean(p.CertPath)] = struct{}{}
+				nextFiles[absClean(p.KeyPath)] = struct{}{}
+			}
 			// A pair indexed before that fails now keeps its entry for a
 			// while: see buildFailCarry.
 			failed[k] = true
@@ -131,6 +137,7 @@ func (c *Collector) Refresh(ctx context.Context) error {
 	c.mu.Unlock()
 	c.forgetStats() // the old maps go now, not at the next /stats
 	c.forgetBuildFailures(failed)
+	c.forgetKeyChecks(seen)
 
 	c.filesMu.Lock()
 	c.knownFiles = nextFiles
@@ -219,6 +226,12 @@ func (c *Collector) forgetBuildFailures(failed map[pairKey]bool) {
 }
 
 func buildEntry(p Pair, now time.Time) (*Entry, error) {
+	e, _, err := buildEntryCert(p, now)
+	return e, err
+}
+
+// buildEntryCert is buildEntry that also returns the leaf it parsed.
+func buildEntryCert(p Pair, now time.Time) (*Entry, *x509.Certificate, error) {
 	// The key must be there too. Not every scanner checks it (the Virtualmin
 	// ones glob for it, so a dangling ssl.key symlink matched), and an entry
 	// whose key cannot be read is left out of every /dumpall payload, which
@@ -226,7 +239,7 @@ func buildEntry(p Pair, now time.Time) (*Entry, error) {
 	// of replacing its store, so one such key stopped every worker on the
 	// node from dropping a stale name (sslcollector.lua ingest_dumpall).
 	if !fileOK(p.KeyPath) {
-		return nil, errKeyUnusable
+		return nil, nil, errKeyUnusable
 	}
 	// The cert is stat'ed on the descriptor it is read from, before the
 	// read: a stat after it could record a renewal's mtime next to the old
@@ -234,13 +247,13 @@ func buildEntry(p Pair, now time.Time) (*Entry, error) {
 	// (unchangedSinceScan) would then pass the new bytes under them.
 	cf, err := os.Open(p.CertPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	stC, serr := cf.Stat()
 	b, err := io.ReadAll(cf)
 	_ = cf.Close()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if serr != nil {
 		stC = nil
@@ -249,11 +262,11 @@ func buildEntry(p Pair, now time.Time) (*Entry, error) {
 	if block == nil {
 		// err is nil here (the read succeeded): returning it made Refresh
 		// read Names off a nil entry and panic on any non-PEM cert file.
-		return nil, errNoPEMBlock
+		return nil, nil, errNoPEMBlock
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	names := []string{}
@@ -295,7 +308,7 @@ func buildEntry(p Pair, now time.Time) (*Entry, error) {
 		e.ChainMTime = stChain.ModTime()
 		e.ChainSize = stChain.Size()
 	}
-	return e, nil
+	return e, cert, nil
 }
 
 func uniqNamesKeepWild(in []string) []string {

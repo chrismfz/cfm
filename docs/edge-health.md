@@ -438,7 +438,7 @@ control characters from what it prints. `next`
 points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 `sslcollector` (the edge's ingest lines).
 
-### K. A `serve=`, `blob=` or `parse=` a binary cannot read (`certs-serve`)
+### K. A `serve=`, `blob=`, `parse=` or `callback=` a binary cannot read (`certs-serve`)
 
 `cfm edge certs serve on` adds `serve=on` to the `cfm_certs_shadow` line of
 `/etc/cfm-edge/cfm-certs.conf` (`docs/ssl-collector.md`, "Phase 3b"). Only a
@@ -471,9 +471,14 @@ is judged the same way on `cfm_certs_parse_v1`; its `next` names `cfm edge
 certs parse off`, and the evidence adds `parse`, `installed_has_parse_symbol`
 and `master_has_parse_symbol`.
 
-Each one `warn`s, `next` naming `cfm edge certs <param> off` for every
+`callback=` (`cfm edge certs native on`, "Phase 4a" in
+`docs/ssl-collector.md`) is judged the same way on `cfm_certs_callback_v1`;
+its `next` names `cfm edge certs native off`, and the evidence adds
+`callback`, `installed_has_callback_symbol` and `master_has_callback_symbol`.
+
+Each one `warn`s, `next` naming the command that removes it for every
 parameter a binary cannot read. A binary that cannot be read is `unknown`.
-Without a `serve=`, `blob=` or `parse=` outside a comment (no store, or
+Without a `serve=`, `blob=`, `parse=` or `callback=` outside a comment (no store, or
 shadow) the check is `ok` and reads no binary. A drop-in of a shape `cfm edge
 certs` does not edit is `unknown`, unless it has one of them that a binary
 cannot read (then `warn`).
@@ -490,17 +495,20 @@ them: `package_guard`, `installed_binary`, `installed_has_symbol`,
 
 cfm-edge's native certificate store (`cfm_certs_shadow`, the drop-in
 `/etc/cfm-edge/cfm-certs.conf`, `docs/ssl-collector.md`) loads `dump.json`
-on its own. Phase 3b serves from it only when its version is the Lua's, so
-a store left behind costs nothing today: the Lua serves. In phase 4 the
-native store is the certificate callback with no Lua store behind it, and a
-store that stopped loading would serve old certificates on every handshake.
-This is 3b's freshness gate kept as an alert.
+on its own. Phase 3b serves from it only when its version is the Lua's, and
+phase 4a (`callback=on`) passes everything to the Lua after 5 minutes behind,
+so a store left behind costs its certificates at most that long. In phase 4b
+no Lua store stands behind it. This is 3b's freshness gate kept as an alert.
 
 The edge's `/__ssl_debug` reports the store (`sslcollector.lua`
 `native_state`: one lookup with no PEM): `native=ok`, `native_version=`,
 `native_gen=`, or `native=none` (no lookup in this cfm-edge), `notconf`
 (the running workers have no store), `empty`, `busy`, `bad` (its current
-blob failed its checks), `error`. Three versions are compared: the index,
+blob failed its checks), `error`; and, from a cfm-edge that knows
+`callback=`, `native_callback=on|off|open` (evidence `native_callback`).
+`open` is the callback's breaker: two workers died in it within 10 minutes
+and the Lua serves everything. It is a `warn` whatever the versions say;
+`next` names `cfm edge certs native off`. Three versions are compared: the index,
 the `dump.json` header, and the store's.
 - the store holds the index's version: `ok`;
 - `dump.json` holds the index's version and the store another one,

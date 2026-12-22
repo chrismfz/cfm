@@ -489,8 +489,19 @@ check(b3st.served_native == 3 and reg_n == objs_before, "another name of the sam
 -- the native pair differs from the Lua's: the Lua serves (decision 2)
 native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-OTHER" }
 sslmock._sni = "b.example"
+lines[1] = {}
+nat.log_at = 0
 M.set_cert()
 check(sslmock._served == "PEM-B" and b3st.why.disagree == 1, "a different native pair: the Lua's served")
+check(#lines[1] == 1 and lines[1][1]:find("native disagrees sni=b.example", 1, true) ~= nil,
+  "and a line says so at once, not one handshake in 64 (got " .. #lines[1] .. ")")
+do
+  local compared = nat.st.compared
+  M.set_cert()
+  check(b3st.why.disagree == 2 and #lines[1] == 1 and nat.st.compared == compared,
+    "within a minute of that line: counted, not compared again")
+  b3st.why.disagree = 1
+end
 native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-B" }
 -- a Lua miss: never asked to serve
 sslmock._sni = "nope.example"
@@ -926,6 +937,75 @@ do
   nat.lookup = nil
   nat.fn = saved_fn
   nat_ver = "v1"
+end
+
+-- ── phase 4a: the native callback answers first, this module what it passes ──
+do
+  enable()
+  nat.b3, nat.md5, nat.md5_out = nil, nil, nil
+  nat_ver, nat_flags, rc_override = "v1", 0, nil
+  no_pem_supported, short_always, moved_on_fill = true, nil, nil
+  -- as many names as the last payload: a smaller one is merged (the shrink
+  -- hold), and nothing is compared after a merge
+  local names = { { "a.example", "PEM-A" }, { "b.example", "PEM-B" } }
+  for i = 1, 10 do names[#names + 1] = { "fill" .. i .. ".example", "PEM-A" } end
+  ingest(payload("v1", true, names), "test")
+  native["a.example"] = { kind = 1, name = "a.example", cert = "PEM-A" }
+  native["b.example"] = { kind = 1, name = "b.example", cert = "PEM-Z" }
+  local state = 1
+  nat.cb = { state = function() return state end, current = function() return 1 end }
+
+  check(sample("a.example") == SAMPLE, "callback on: every handshake it is passed is compared")
+  check(nat.st.agree == SAMPLE, "and they agree")
+  sslmock._sni = "nope.example"
+  local before = #asked
+  M.set_cert()
+  check(#asked == before + 1, "a miss is compared too")
+  lines[1] = {}
+  sslmock._sni = "b.example"
+  M.set_cert()
+  check(#lines[1] == 1 and lines[1][1]:find("native disagrees sni=b.example", 1, true) ~= nil,
+    "one passed handshake that differs writes the line")
+  check(sslmock._served == "PEM-B", "and the Lua's pair is served")
+
+  -- its breaker open passes everything: back to one in NATIVE_SAMPLE
+  state = 2
+  nat.n = 0
+  check(sample("a.example") == 1, "breaker open: sampled again")
+  state = 0
+  nat.n = 0
+  check(sample("a.example") == 1, "callback off: sampled")
+
+  -- the state for /__ssl_debug
+  nat_ver, nat_gen = "abc", 3
+  for v, w in pairs({ [0] = "off", [1] = "on", [2] = "open" }) do
+    state = v
+    check(M.native_state() == "native=ok\nnative_version=abc\nnative_gen=3\nnative_callback=" .. w,
+      "native_state says " .. w .. ": " .. M.native_state())
+  end
+  nat_ver, nat_gen = "v1", 7
+  rc_override = -3
+  check(M.native_state() == "native=empty\nnative_callback=open" or M.native_state():find("^native=empty\nnative_callback="),
+    "with no version too")
+  rc_override = nil
+
+  -- a throwing symbol turns itself off, never the serve
+  nat.cb.state = function() error("boom") end
+  sslmock._sni = "a.example"
+  local ok = pcall(M.set_cert)
+  check(ok and sslmock._served == "PEM-A" and nat.cb == nil, "a throwing state: served, not asked again")
+  check(M.native_state() == "native=ok\nnative_version=v1\nnative_gen=7", "and no callback line")
+
+  -- the summary says the sample and the state
+  local summary = find_upvalue(M.set_cert, "native_summary")
+  nat.cb = { state = function() return 1 end }
+  lines[1] = {}
+  summary(_now)
+  check(lines[1][1] and lines[1][1]:find(" sample=1/1 callback=on ", 1, true) ~= nil, "summary: " .. tostring(lines[1][1]))
+  nat.cb = nil
+  lines[1] = {}
+  summary(_now)
+  check(lines[1][1]:find(" sample=1/" .. SAMPLE .. " callback=off ", 1, true) ~= nil, "summary without it: " .. lines[1][1])
 end
 
 if fails > 0 then

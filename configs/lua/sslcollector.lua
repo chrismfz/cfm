@@ -311,6 +311,21 @@ local M = {}
 -- buffer, so the key never becomes a Lua string, and the buffer is zeroed
 -- after every call. This module's own digest is of the key_pem string the
 -- payload already holds.
+--
+-- NATIVE: this module's certificate callback is moving into cfm-edge
+-- (ngx_cfm, cfm-edge NATIVE-CERTS.md; docs/ssl-collector.md "Phase 4a").
+-- Stage 3 where the drop-in says `callback=on` (`cfm edge certs native on`,
+-- off by default): the native store answers a handshake first and set_cert
+-- below runs only for what it passes (a miss, 1 in 64 on purpose, a store
+-- behind, its breaker). This worker's store stays loaded and polled as
+-- before, it is the fallback, and two things of phase 4a are its part:
+--   * at EVERY poll that finds this worker at the daemon's version it says so
+--     (native_current): that is how a store whose file the daemon cannot write
+--     is known to be old. A report counts for 60 s;
+--   * every handshake it is passed is compared, not one in NATIVE_SAMPLE: they
+--     are one in 64 already.
+-- In phase 4b the store below is not loaded where callback= is on; in 4c it
+-- goes, to edge-native/.
 local NATIVE_SAMPLE        = 64      -- one handshake in this many is compared
 local NATIVE_LOG_INTERVAL  = 60      -- disagreement lines: at most one a minute
 local NATIVE_SUMMARY_SECS  = 600     -- one summary line per worker this often
@@ -388,6 +403,19 @@ do
         _native.b3 = fns
         _native.errp = ffi.new("char *[1]")
       end
+      -- Phase 4a: the native callback's state (0 off, 1 on, 2 its breaker
+      -- open) and the version report. An older cfm-edge has neither.
+      pcall(ffi.cdef, [[
+        int cfm_certs_callback_v1(void);
+        int cfm_certs_callback_current_v1(const char *ver, size_t n);
+      ]])
+      local ok4a, cb = pcall(function()
+        return { state = ffi.C.cfm_certs_callback_v1,
+                 current = ffi.C.cfm_certs_callback_current_v1 }
+      end)
+      if ok4a then
+        _native.cb = cb
+      end
       -- The clock for 3b's timings, under a name of our own (__asm__), as
       -- cfm_body_facts.lua has it: LuaJIT keeps the FIRST declaration of a
       -- name, so a plain clock_gettime declared another way by any module
@@ -410,6 +438,33 @@ do
     end
   else
     _native.off = "no ffi"
+  end
+end
+
+-- Phase 4a: 0 off (or a cfm-edge without callback=), 1 on, 2 on with its
+-- breaker open. Asked each time: the breaker opens at any moment. Never throws.
+local function native_callback()
+  local cb = _native.cb
+  if not cb then return 0 end
+  local ok, v = pcall(cb.state)
+  if not ok then
+    _native.cb = nil
+    ngx.log(ngx.ERR, "[sslcollector] native callback state off after an error: ", tostring(v))
+    return 0
+  end
+  return tonumber(v) or 0
+end
+
+-- Phase 4a: this worker holds ver, the daemon's current version (poll_stats).
+-- With callback= off the call does nothing (0). Never throws: poll_stats would
+-- end before it rescheduled itself.
+local function native_current(ver)
+  local cb = _native.cb
+  if not cb then return end
+  local ok, e = pcall(cb.current, ver, #ver)
+  if not ok then
+    _native.cb = nil
+    ngx.log(ngx.ERR, "[sslcollector] native version report off after an error: ", tostring(e))
   end
 end
 
@@ -1094,6 +1149,9 @@ local function poll_stats(premature)
         -- mismatch again and retries once DUMPALL_MIN_GAP_SECS has passed
         -- (a scheduled or running fetch is not doubled).
         _wanted_version = newv
+        -- Phase 4a: at every poll, not only for a new version (a report
+        -- counts for 60 s in the native store)
+        if newv == _worker_version then native_current(newv) end
         if newv ~= _worker_version then
           ngx.log(ngx.NOTICE,
             "[sslcollector] worker version change ", _worker_version, " -> ", newv,
@@ -1206,7 +1264,10 @@ local function counts(t)
   return #r > 0 and table.concat(r, ",") or "-"
 end
 
+local CALLBACK_WORD = { [0] = "off", [1] = "on", [2] = "open" }
 local function native_summary(now)
+  local cb = native_callback()
+  local nat_all = cb == 1
   local st = _native.st
   local b3 = ""
   if _native.b3 then
@@ -1221,7 +1282,8 @@ local function native_summary(now)
   ngx.log(ngx.WARN, "[sslcollector] native compare: compared=", st.compared,
     " agree=", st.agree, " disagree=", st.disagree, " skipped=", st.skipped,
     " busy=", st.busy, " empty=", st.empty, " short=", st.short, " bad=", st.bad,
-    " sample=1/", NATIVE_SAMPLE, " ver=", (_worker_version ~= "" and _worker_version:sub(1, 12) or "-"),
+    " sample=1/", nat_all and 1 or NATIVE_SAMPLE,
+    " callback=", CALLBACK_WORD[cb] or tostring(cb), " ver=", (_worker_version ~= "" and _worker_version:sub(1, 12) or "-"),
     b3)
   _native.sum_at = now
 end
@@ -1570,11 +1632,18 @@ local function native_shadow(raw, lua_key, lua_entry)
 end
 
 -- From set_cert, once its own choice is made and set: one handshake in
--- NATIVE_SAMPLE asks the native store. Never throws, never changes the choice.
-local function native_sample(raw, lua_key, lua_entry)
+-- NATIVE_SAMPLE asks the native store; with callback=on every one, as the
+-- native store has passed only a few (with its breaker open it passes all of
+-- them: one in NATIVE_SAMPLE again). force: serve=on just found the two
+-- stores apart (why=disagree), which must say so in a line and not only in a
+-- counter; asked at most as often as that line may be written. Never throws,
+-- never changes the choice.
+local function native_sample(raw, lua_key, lua_entry, force)
   if not _native.fn then return end
   _native.n = _native.n + 1
-  if _native.n % NATIVE_SAMPLE ~= 0 then return end
+  if _native.n % NATIVE_SAMPLE ~= 0
+     and not (force and ngx.now() - _native.log_at >= NATIVE_LOG_INTERVAL)
+     and native_callback() ~= 1 then return end
   local ok, err = pcall(native_compare, raw, lua_key, lua_entry)
   -- 3b's shadow while the switch is off: the serving path, never set
   if ok and _native.fn and _native.b3 and not _native.shadow_off and not serve_on() then
@@ -1688,7 +1757,7 @@ function M.set_cert()
   end
 
   local t0 = _native.b3 and now_us() or nil
-  local tried = false
+  local tried, apart = false, false
 
   -- Phase 3b: the native store's objects for the SAME pair, when the switch
   -- is on (see "Phase 3b" above). Everything under pcall, and the objects
@@ -1731,6 +1800,7 @@ function M.set_cert()
         ": the Lua's pair served, native serving off in this worker")
     else
       bump(_b3st.why, k or "?")
+      apart = k == "disagree"
     end
     _b3st.served_lua = _b3st.served_lua + 1
   end
@@ -1758,7 +1828,7 @@ function M.set_cert()
     if t1 then keep_us(_b3st.us_lua, t1 - t0) end
   end
   -- Phase 3a: after this worker's own certificate is set
-  native_sample(raw, key, entry)
+  native_sample(raw, key, entry, apart)
 end
 
 -- Returns exact-host and wildcard counts from the worker-local store.
@@ -1777,7 +1847,9 @@ end
 
 -- The native store's state for /__ssl_debug (edge_health's
 -- certs-native-fresh, docs/edge-health.md): "native=<word>" and, when it
--- holds a version, "native_version=<v>" and "native_gen=<n>". One lookup
+-- holds a version, "native_version=<v>" and "native_gen=<n>"; after them,
+-- where this cfm-edge knows callback= (phase 4a), "native_callback=" off, on
+-- or open (its breaker). One lookup
 -- with no PEM and an empty SNI (a miss that still copies the version),
 -- into a buffer of its own: the handshakes' buffer may hold a key. Never
 -- throws: the endpoint is also the DNAT health probe.
@@ -1807,7 +1879,11 @@ function M.native_state()
            "\nnative_gen=" .. tostring(tonumber(_dbg.out.generation))
   end)
   if not ok then
-    return "native=error"
+    line = "native=error"
+  end
+  if nat.cb then
+    local cb = native_callback()
+    line = line .. "\nnative_callback=" .. (CALLBACK_WORD[cb] or tostring(cb))
   end
   return line
 end
