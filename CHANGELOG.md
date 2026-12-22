@@ -46,6 +46,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `docs/account-takeover.md`.
 
 ### Fixed
+- **The segment arm no longer takes a farm's token input for people**
+  (`CHALLENGE_VHOST_SEGMENT`, off by default). It spares the clients of a
+  network whose own clients solved challenges like people, but one pointer
+  event with no movement was enough to count. On one node a farm of about
+  1,800 addresses made 80 foreign networks read clean that way. Now only
+  movement, or repeated touches or keys, counts (`people_strong` in
+  `asn_reputation`). No solve that passed before is refused: one event still
+  passes. On a node with the arm on, fewer clients are spared for up to a week
+  after the upgrade: older days carry their farm but no strong people, so a
+  network needs 5 new ones and more than its farm.
 - **A detector reading the journal no longer misses lines.** Each run asked
   for the entries from the second after the last one read, so a line logged
   later in that same second was never seen: a failed login in the middle of a

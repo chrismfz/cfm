@@ -662,6 +662,9 @@ type ChallengeSolve struct {
 	// HumanityInput is core.Humanity.Input for this solve (inputReading):
 	// evidence for the solver-farm finding only, never scored.
 	HumanityInput int8
+	// StrongInput: the input was more than a token event (strongInput). Read
+	// by asn_rep's clean count only; written on no line.
+	StrongInput bool
 	// sig holds the retained Rung-1 readings, already rounded — resolved ONCE
 	// at verify (humanitySignals.sigFields) so the solve line and the history
 	// row render the same numbers from one slice rather than each rebuilding
@@ -1345,6 +1348,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			HumanityTells:     hsTells,
 			HumanityNoPayload: hsNoPayload,
 			HumanityInput:     inputReading(hsSig),
+			StrongInput:       strongInput(hsSig),
 			sig:               hsSig.sigFields(),
 			V2Grain:           v2Grain,
 			V2Via:             v2Via,
@@ -1756,6 +1760,9 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		solve.Seg = solve.segReading(verifyAt) // P10 shadow (challenge_seg_shadow.go)
 		if solve.HasRealInput() {
 			asnRep.note(solve.ASN, solve.ASNName, ipStr, asnPeople, verifyAt) // ASN reputation (asn_rep.go)
+			if solve.StrongInput {
+				asnRep.note(solve.ASN, solve.ASNName, ipStr, asnStrong, verifyAt)
+			}
 		}
 		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
 		publishChallengeSolveEvent(solve)
