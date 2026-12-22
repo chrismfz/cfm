@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **WAF: a tab around a header no longer hides it from the rules.** nginx
+  passes a tab around a header's value on, and Apache trims it before PHP
+  reads it. With one tab in the Content-Type, PHP parsed the POST while rule
+  415 and every rule that reads form fields (most CVE rules on a POST) saw no
+  field and no file. A tab in `X-HTTP-Method-Override` hid wp2shell from rules
+  10011 and 10042, and one in the Referer hid 10026's markup. The WAF now
+  trims every request header as Apache does, but Content-Length and
+  Transfer-Encoding, whose exact shape the smuggling rules read. The body
+  facts (rules 418 and 419) had the Content-Type gap too; that half is in
+  cfm-edge's next build.
 
 ## 2026.12.21
 

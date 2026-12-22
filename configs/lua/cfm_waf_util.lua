@@ -730,6 +730,47 @@ _M.strip_host_port                    = strip_host_port
 _M.is_ipv4_literal                    = is_ipv4_literal
 _M.is_ipv6_literal                    = is_ipv6_literal
 
+-- s without the spaces and tabs around it (HTTP's optional white space). Byte
+-- loops, not a pattern: on tens of KB of tabs find() costs seven times more.
+local function trim_ows(s)
+  local i, j = 1, #s
+  while i <= j do
+    local c = s:byte(i)
+    if c ~= 32 and c ~= 9 then break end
+    i = i + 1
+  end
+  while j >= i do
+    local c = s:byte(j)
+    if c ~= 32 and c ~= 9 then break end
+    j = j - 1
+  end
+  if i == 1 and j == #s then return s end
+  return s:sub(i, j)
+end
+_M.trim_ows = trim_ows
+
+-- Trims every value of a get_headers() table in place, as Apache does before
+-- PHP reads a header (measured 2026-12-22: any header, mod_php and PHP-FPM),
+-- while nginx hands Lua and the origin the tab, and in HTTP/2 / 3 the space.
+-- Untrimmed, `X-HTTP-Method-Override: POST<TAB>` was POST to WordPress and
+-- nothing to rules 10011 / 10042. Content-Length and Transfer-Encoding stay as
+-- sent: the smuggling rules read their shape.
+local function trim_headers(h)
+  for k, v in pairs(h) do
+    local lk = type(k) == "string" and k:lower()
+    if lk ~= "content-length" and lk ~= "transfer-encoding" then
+      if type(v) == "string" then
+        h[k] = trim_ows(v)
+      elseif type(v) == "table" then
+        for i = 1, #v do
+          if type(v[i]) == "string" then v[i] = trim_ows(v[i]) end
+        end
+      end
+    end
+  end
+  return h
+end
+
 -- The request headers for the WAF, complete. ngx.req.get_headers() alone
 -- returns the first 100 header lines (err "truncated"), while nginx forwards
 -- every line to the origin: a request padded past line 100 hid every later
@@ -739,8 +780,8 @@ _M.is_ipv6_literal                    = is_ipv6_literal
 -- 100) in one call, and a request with more is reported as too_many; the
 -- callers log or refuse it per CFG.max_header_lines_mode (reading them all
 -- would let one request build a table of thousands). max_header_lines = 0:
--- 1000 lines are read and too_many is never reported. Returns headers,
--- too_many, block (too_many under max_header_lines_mode = "block").
+-- 1000 lines are read and too_many is never reported. Every value is trimmed
+-- (trim_headers). Returns headers, too_many, block (too_many under max_header_lines_mode = "block").
 function _M.waf_request_headers(req)
   req = req or ngx.req
   local max = tonumber(CFG and CFG.max_header_lines) or 1000
@@ -749,6 +790,7 @@ function _M.waf_request_headers(req)
   if max < 100 then max = 100 end
   local h, err = req.get_headers(max)
   local too_many = refuse and err == "truncated"
+  if type(h) == "table" then trim_headers(h) end
   return h, too_many, too_many and CFG ~= nil and CFG.max_header_lines_mode == "block"
 end
 
