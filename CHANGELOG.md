@@ -21,6 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`cfm edge certs native on|off`: cfm-edge's certificate store can answer
+  TLS handshakes before the Lua** (phase 4a; off by default, needs a cfm-edge
+  with `callback=`, #105). The Lua store stays loaded and answers what the
+  native store passes: a name it lacks, a store behind the daemon, one
+  handshake in 64 on purpose, and everything once two workers have died in
+  the native code. `on` is refused when the installed or the running edge
+  cannot read it, and is undone at once if a new worker crashes in the first
+  20 s. The start guard and `edge_health` check K know `callback=`; check L
+  warns when the native callback has switched itself off. Canary first:
+  `docs/ssl-collector.md`, "Phase 4a".
 - **A shadow for scrapers spread over many addresses
   (`signal=distributed_vhost`, `DISTRIBUTED_VHOST_SHADOW`, on by default).**
   They wear one exact browser UA and send a request or two from each address,
@@ -31,6 +41,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   served, and how many went on to browse like a person. The client ledger
   marks each such client (`dv`). Nothing is challenged. Sites behind
   Cloudflare are left out.
+
+### Changed
+- **Under `serve=on`, a certificate that differs between the Lua and the
+  native store writes a `native disagrees` line** (at most one a minute per
+  worker). It was only a counter unless the 1-in-64 sample met it. With
+  `callback=on` the Lua compares every handshake it is passed.
+
+### Fixed
+- **A certificate whose key file belongs to another certificate is no longer
+  given to the edge.** Every handshake for its names failed; now another valid
+  certificate for the name is used if there is one, and a renewal caught
+  between its two writes keeps the current pair for up to 10 minutes. The
+  daemon logs `pair refused` with both paths.
 
 ### Security
 - **The WAF now decides on every POST body the edge reads, large and

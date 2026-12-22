@@ -21,16 +21,19 @@ type certsFake struct {
 	bin       bool  // the installed binary exports the symbol
 	blob      bool  // ... and cfm_certs_blob_v1 (blob=)
 	parse     bool  // ... and cfm_certs_parse_v1 (parse=)
+	native    bool  // ... and cfm_certs_callback_v1 (callback=)
 	noGuard   bool  // the installed cfm-edge has no downgrade guard
 	binErr    error // it could not be read
 	pid       int
 	master    bool // the running master exports the symbol
 	mblob     bool // ... and cfm_certs_blob_v1
 	mparse    bool // ... and cfm_certs_parse_v1
+	mnative   bool // ... and cfm_certs_callback_v1
 	masterErr error
 	tErr      bool
 	reloadOK  bool
 	logLines  []string // appended to the error log by a successful reload
+	later     string   // appended a few polls after the reload
 	kids      []int    // the master's children before the reload (old workers)
 	calls     []string
 }
@@ -88,6 +91,16 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 				_, _ = lf.WriteString(l + "\n")
 			}
 			_ = lf.Close()
+			if later := f.later; later != "" {
+				f.later = ""
+				log := certsErrorLog
+				time.AfterFunc(100*time.Millisecond, func() {
+					if lf, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0); err == nil {
+						_, _ = lf.WriteString(later + "\n")
+						_ = lf.Close()
+					}
+				})
+			}
 			f.logLines = nil // a second reload (the way back) writes nothing
 			return nil, nil
 		}
@@ -103,12 +116,14 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 		s.BinServe, s.BinErr = f.bin, f.binErr
 		s.BinBlob = f.blob
 		s.BinParse = f.parse
+		s.BinCallback = f.native
 		s.PkgGuard = !f.noGuard
 		if f.active {
 			s.MasterPID = f.pid
 			s.MasterServe, s.MasterExErr = f.master, f.masterErr
 			s.MasterBlob = f.mblob
 			s.MasterParse = f.mparse
+			s.MasterCallback = f.mnative
 			s.MasterExe = "/usr/sbin/cfm-edge"
 		}
 		return s
@@ -116,6 +131,7 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 	d.setServe = func(on bool) int { return setServe(d, on) }
 	d.setBlob = func(on bool) int { return setBlob(d, on) }
 	d.setParse = func(on bool) int { return setParse(d, on) }
+	d.setNative = func(on bool) int { return setNative(d, on) }
 	return d, &out, &errOut
 }
 
@@ -750,5 +766,172 @@ func TestCertsParseOffOverOffNoConfirm(t *testing.T) {
 	}
 	if dropText(t) != canaryDropIn {
 		t.Fatalf("drop=%q", dropText(t))
+	}
+}
+
+func nativeCerts() *certsFake {
+	f := parseCerts()
+	f.native, f.mnative = true, true
+	f.logLines = []string{loadedLine(9, "12")}
+	return f
+}
+
+// native on|off (phase 4a): callback= goes in and out, and `on` is confirmed
+// by a new worker's load of dump.json in the callback's mode.
+func TestCertsNativeOnOff(t *testing.T) {
+	f := nativeCerts()
+	d, out, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "native", "on"}, d); rc != 0 {
+		t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+	}
+	want := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on;", 1)
+	if dropText(t) != want || !strings.Contains(out.String(), "NATIVE FIRST (callback=on, edge reloaded)") {
+		t.Fatalf("%q\n%s", dropText(t), out)
+	}
+	out.Reset()
+	if rc := run([]string{"certs"}, d); rc != 0 || !strings.Contains(out.String(), "NATIVE FIRST (callback=on") || strings.Contains(out.String(), "shadow (serves nothing)") {
+		t.Fatalf("status: %s", out)
+	}
+	out.Reset()
+	f.calls = nil
+	if rc := run([]string{"certs", "native", "on"}, d); rc != 0 || len(f.calls) != 0 || !strings.Contains(out.String(), "closes it") {
+		t.Fatalf("again: %v %s", f.calls, out)
+	}
+	// off works with a binary that has no such parameter
+	f.native, f.mnative = false, false
+	out.Reset()
+	if rc := run([]string{"certs", "native", "off"}, d); rc != 0 || dropText(t) != canaryDropIn || !strings.Contains(out.String(), "the Lua answers every handshake again") {
+		t.Fatalf("off: %q %s", dropText(t), out)
+	}
+	// off again says what it did not look at: workers a failed reload left on
+	out.Reset()
+	f.calls = nil
+	if rc := run([]string{"certs", "native", "off"}, d); rc != 0 || len(f.calls) != 0 || !strings.Contains(out.String(), "systemctl reload cfm-edge") {
+		t.Fatalf("off again: %v %s", f.calls, out)
+	}
+}
+
+func TestCertsNativeOnRefusedOrPutBack(t *testing.T) {
+	const died = "2026/12/22 10:00:00 [alert] 42#42: worker process 9 exited on signal 11 (core dumped)"
+	const oldDied = "2026/12/22 10:00:00 [alert] 42#42: worker process 7 exited on signal 11 (core dumped)"
+	errLine := "2026/12/22 10:00:00 [error] 9#9: ngx_cfm: cfm_certs_callback: OpenSSL refuses a pair: passed to the Lua (sni=a.example)"
+	for name, c := range map[string]struct {
+		mod    func(*certsFake)
+		rc     int
+		back   bool // the drop-in is as it was
+		reload int
+		want   string
+	}{
+		"installed lacks it": {func(f *certsFake) { f.native = false }, 1, true, 0, "lacks cfm_certs_callback_v1"},
+		"master lacks it":    {func(f *certsFake) { f.mnative = false }, 1, true, 0, "restart the edge into the new binary"},
+		"-t refuses":         {func(f *certsFake) { f.tErr = true }, 1, true, 0, "back as it was"},
+		"a new worker dies":  {func(f *certsFake) { f.logLines = append(f.logLines, died) }, 1, true, 2, "native answering turned off again"},
+		"an old worker dies": {func(f *certsFake) { f.kids = []int{7}; f.logLines = append(f.logLines, oldDied) }, 0, false, 1, ""},
+		"it complains, then a new worker dies": {func(f *certsFake) { f.logLines, f.later = append(f.logLines, errLine), died }, 1, true, 2,
+			"native answering turned off again"},
+		"the callback complains": {func(f *certsFake) { f.logLines = append(f.logLines, errLine) }, 1, false, 1,
+			"cfm edge certs native off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := nativeCerts()
+			c.mod(f)
+			d, out, errOut := setupCerts(t, f, canaryDropIn)
+			if rc := run([]string{"certs", "native", "on"}, d); rc != c.rc || !strings.Contains(errOut.String(), c.want) {
+				t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+			}
+			if (dropText(t) == canaryDropIn) != c.back {
+				t.Errorf("drop-in %q", dropText(t))
+			}
+			n := 0
+			for _, call := range f.calls {
+				if strings.HasPrefix(call, "systemctl reload") {
+					n++
+				}
+			}
+			if n != c.reload {
+				t.Errorf("%d reloads: %v", n, f.calls)
+			}
+		})
+	}
+}
+
+func TestCertsNativeNotConfirmedAndUsage(t *testing.T) {
+	f := nativeCerts()
+	f.logLines = nil
+	d, out, errOut := setupCerts(t, f, canaryDropIn)
+	if rc := run([]string{"certs", "native", "on"}, d); rc != 0 || !strings.Contains(out.String(), "NOT CONFIRMED") {
+		t.Fatalf("%s", out)
+	}
+	for _, a := range [][]string{{"certs", "native"}, {"certs", "native", "yes"}, {"certs", "native", "on", "x"}} {
+		errOut.Reset()
+		if rc := run(a, d); rc != 2 || !strings.Contains(errOut.String(), "native takes on or off") {
+			t.Errorf("%v: rc=%d %q", a, rc, errOut)
+		}
+	}
+	f.calls = nil
+	if rc := run([]string{"certs", "native", "--help"}, d); rc != 0 || len(f.calls) != 0 {
+		t.Errorf("help ran something: %v", f.calls)
+	}
+}
+
+// parse= changes no load mode under callback=: said, and nothing waited for.
+func TestCertsParseUnderNative(t *testing.T) {
+	start := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on;", 1)
+	d, out, _ := setupCerts(t, nativeCerts(), start)
+	for _, w := range []string{"on", "off"} {
+		out.Reset()
+		if rc := run([]string{"certs", "parse", w}, d); rc != 0 || !strings.Contains(out.String(), "changes nothing while callback=on") || strings.Contains(out.String(), "CONFIRMED") {
+			t.Errorf("%s: %d %s", w, rc, out)
+		}
+	}
+	if dropText(t) != start {
+		t.Errorf("%q", dropText(t))
+	}
+}
+
+// The log rotated during the watch: what the edge wrote to the old file, also
+// after the rename (it reopens its logs later), is still judged.
+func TestCertsWatchSurvivesARotation(t *testing.T) {
+	const died = "2026/12/22 10:00:00 [alert] 42#42: worker process 9 exited on signal 11 (core dumped)"
+	errLine := "2026/12/22 10:00:00 [error] 9#9: ngx_cfm: cfm_certs_callback: OpenSSL refuses a pair: passed to the Lua (sni=a.example)"
+	for name, c := range map[string]struct {
+		line, renamed string // before the rename, and to the old file after it
+		create        bool   // the new file appears
+		back          bool
+		want          string
+	}{
+		"an error, then a new file":           {errLine, "", true, false, "cfm edge certs native off"},
+		"an error, then no file":              {errLine, "", false, false, "cfm edge certs native off"},
+		"a death written to the renamed file": {"", died, true, true, "native answering turned off again"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := nativeCerts()
+			if c.line != "" {
+				f.logLines = append(f.logLines, c.line)
+			}
+			d, out, errOut := setupCerts(t, f, canaryDropIn)
+			log, done := certsErrorLog, make(chan struct{})
+			time.AfterFunc(100*time.Millisecond, func() {
+				defer close(done)
+				_ = os.Rename(log, log+".1")
+				if c.create {
+					_ = os.WriteFile(log, []byte("2026/12/22 10:00:01 [notice] 42#42: reopening logs\n"), 0o644)
+				}
+				if c.renamed != "" {
+					if lf, err := os.OpenFile(log+".1", os.O_APPEND|os.O_WRONLY, 0); err == nil {
+						_, _ = lf.WriteString(c.renamed + "\n")
+						_ = lf.Close()
+					}
+				}
+			})
+			rc := run([]string{"certs", "native", "on"}, d)
+			<-done
+			if rc != 1 || !strings.Contains(errOut.String(), c.want) {
+				t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+			}
+			if (dropText(t) == canaryDropIn) != c.back {
+				t.Errorf("drop-in %q", dropText(t))
+			}
+		})
 	}
 }

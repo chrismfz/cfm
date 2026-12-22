@@ -1,21 +1,22 @@
 // Package edgecerts reads and edits the drop-in of cfm-edge's native
 // certificate store (`cfm_certs_shadow`, cfm-edge ROADMAP §4) and tells
 // whether a cfm-edge binary can read its `serve=` parameter (phase 3b,
-// docs/ssl-collector.md "Phase 3b"), its `blob=` (phase 3c step 3) and its
-// `parse=` (every pair parsed with OpenSSL at load, a phase 4 prerequisite).
+// docs/ssl-collector.md "Phase 3b"), its `blob=` (phase 3c step 3), its
+// `parse=` (every pair parsed with OpenSSL at load, a phase 4 prerequisite)
+// and its `callback=` (phase 4a: the native store answers a handshake first).
 //
 // The drop-in is the state: cfm-edge.conf includes it as
 // /etc/cfm-edge/cfm-certs.con[f]. On the canaries it is the operator's own
 // file (one directive line and comments), so it is edited in place, never
 // rewritten from a template: only the one parameter asked for (serve=,
-// blob=, parse=) changes. `<param>=off` is never written: a cfm-edge that
+// blob=, parse=, callback=) changes. `<param>=off` is never written: a cfm-edge that
 // does not know the parameter refuses `=off` as much as `=on`, so off
 // removes it.
 //
 // scripts/cfm-edge-certs-guard.sh removes each of them before an edge start
 // when the binary lacks its symbol (a downgrade); its awk and StripParam make
 // the same file, byte for byte (TestGuardScriptMatchesStripServe, ...Blob,
-// ...Parse).
+// ...Parse, ...Callback).
 package edgecerts
 
 import (
@@ -95,22 +96,40 @@ const BlobSymbol = "cfm_certs_blob_v1"
 // every pair parsed with OpenSSL at load, as the Lua's store_pair).
 const ParseSymbol = "cfm_certs_parse_v1"
 
+// CallbackSymbol is what a cfm-edge that reads `callback=` exports (phase
+// 4a, cfm-edge #105: the native store answers a handshake before the Lua).
+const CallbackSymbol = "cfm_certs_callback_v1"
+
 // The drop-in's parameters this package edits, each with the symbol that
 // says a binary reads it. The guard (scripts/cfm-edge-certs-guard.sh) knows
-// the same three.
+// the same four.
 const (
-	ParamServe = "serve"
-	ParamBlob  = "blob"
-	ParamParse = "parse"
+	ParamServe    = "serve"
+	ParamBlob     = "blob"
+	ParamParse    = "parse"
+	ParamCallback = "callback"
 )
 
 // Params is every parameter this package edits, in the order they are
 // judged and named, with its symbol: the one list (SymbolOf, Parse, the
 // regexps, State, Mismatch all read it).
-var Params = []struct{ Name, Symbol string }{
-	{ParamServe, ServeSymbol},
-	{ParamBlob, BlobSymbol},
-	{ParamParse, ParseSymbol},
+//
+// Command is the word of `cfm edge certs <word> on|off` that switches it.
+var Params = []struct{ Name, Symbol, Command string }{
+	{ParamServe, ServeSymbol, "serve"},
+	{ParamBlob, BlobSymbol, "blob"},
+	{ParamParse, ParseSymbol, "parse"},
+	{ParamCallback, CallbackSymbol, "native"},
+}
+
+// OffCommand is the command that removes param from the drop-in.
+func OffCommand(param string) string {
+	for _, p := range Params {
+		if p.Name == param {
+			return "cfm edge certs " + p.Command + " off"
+		}
+	}
+	return ""
 }
 
 // SymbolOf is the exported name that says a binary reads param, "" for a
@@ -134,6 +153,7 @@ type Parsed struct {
 	Serve    string   // "on", "off" or "" (no serve=)
 	Blob     string   // "on", "off" or "" (no blob=)
 	ParseOpt string   // "on", "off" or "" (no parse=)
+	Callback string   // "on", "off" or "" (no callback=)
 }
 
 // ServeOn: the drop-in asks the store to serve.
@@ -144,6 +164,9 @@ func (p Parsed) BlobOn() bool { return p.Blob == "on" }
 
 // ParseOn: the drop-in asks the store to parse every pair at load.
 func (p Parsed) ParseOn() bool { return p.ParseOpt == "on" }
+
+// CallbackOn: the drop-in asks the store to answer handshakes first.
+func (p Parsed) CallbackOn() bool { return p.Callback == "on" }
 
 // Value is param's value ("on", "off" or "").
 func (p Parsed) Value(param string) string {
@@ -162,6 +185,8 @@ func (p *Parsed) field(param string) *string {
 		return &p.Blob
 	case ParamParse:
 		return &p.ParseOpt
+	case ParamCallback:
+		return &p.Callback
 	}
 	return nil
 }
@@ -368,6 +393,9 @@ func HasBlob(path string) (bool, error) { return HasSymbol(path, BlobSymbol) }
 // HasParse reports whether the ELF file at path exports ParseSymbol.
 func HasParse(path string) (bool, error) { return HasSymbol(path, ParseSymbol) }
 
+// HasCallback reports whether the ELF file at path exports CallbackSymbol.
+func HasCallback(path string) (bool, error) { return HasSymbol(path, CallbackSymbol) }
+
 // HasSymbol reports whether the ELF file at path exports sym.
 func HasSymbol(path, sym string) (bool, error) {
 	f, err := elf.Open(path)
@@ -396,20 +424,27 @@ type State struct {
 	ServeParam bool  // a serve= outside a comment (HasServeParam), whatever the shape
 	BlobParam  bool  // a blob= outside a comment (HasParam), whatever the shape
 	ParseParam bool  // a parse= outside a comment (HasParam), whatever the shape
+	// CallbackParam: a callback= outside a comment (HasParam), whatever the
+	// shape
+	CallbackParam bool
 
 	BinServe bool // the installed binary exports ServeSymbol
 	BinBlob  bool // the installed binary exports BlobSymbol
 	BinParse bool // the installed binary exports ParseSymbol
-	BinErr   error
-	PkgGuard bool // the installed cfm-edge carries its downgrade guard (HasPackageGuard)
+	// BinCallback: the installed binary exports CallbackSymbol
+	BinCallback bool
+	BinErr      error
+	PkgGuard    bool // the installed cfm-edge carries its downgrade guard (HasPackageGuard)
 
 	MasterPID   int // 0: no running master (or unknown: MasterErr)
 	MasterErr   error
 	MasterServe bool // the running master's binary exports ServeSymbol
 	MasterBlob  bool // the running master's binary exports BlobSymbol
 	MasterParse bool // the running master's binary exports ParseSymbol
-	MasterExe   string
-	MasterExErr error
+	// MasterCallback: the running master's binary exports CallbackSymbol
+	MasterCallback bool
+	MasterExe      string
+	MasterExErr    error
 }
 
 // ReadFile reads the drop-in into s.
@@ -426,6 +461,7 @@ func (s *State) ReadFile() {
 	s.ServeParam = HasServeParam(string(b))
 	s.BlobParam = HasParam(string(b), ParamBlob)
 	s.ParseParam = HasParam(string(b), ParamParse)
+	s.CallbackParam = HasParam(string(b), ParamCallback)
 	s.Parsed, s.FileErr = Parse(string(b))
 }
 
@@ -441,6 +477,9 @@ func (s *State) ReadBinaries(pid int) {
 		}
 		if s.BinErr == nil {
 			s.BinParse, s.BinErr = HasParse(EdgeBin)
+		}
+		if s.BinErr == nil {
+			s.BinCallback, s.BinErr = HasCallback(EdgeBin)
 		}
 	}
 	s.PkgGuard = HasPackageGuard()
@@ -459,57 +498,89 @@ func (s *State) ReadBinaries(pid int) {
 	if s.MasterExErr == nil {
 		s.MasterParse, s.MasterExErr = HasParse(exe)
 	}
+	if s.MasterExErr == nil {
+		s.MasterCallback, s.MasterExErr = HasCallback(exe)
+	}
 }
 
 // procRoot is /proc (a seam for tests).
 var procRoot = "/proc"
 
-// Mismatch says why a drop-in with serve=, blob= or parse= cannot be read by a binary that
-// would load it (the installed one at the next start or test, the running
-// master at the next reload), or "" when there is none or it is unknown.
+// Uses is one parameter of the drop-in and who reads it.
+type Uses struct {
+	Param  string
+	Has    bool // in the drop-in, outside a comment, whatever its shape
+	Bin    bool // the installed binary exports its symbol
+	Master bool // the running master's binary exports it
+}
+
+// Uses is every parameter of Params, in that order: the one place that maps
+// a parameter to State's fields.
+func (s State) Uses() []Uses {
+	return []Uses{
+		{ParamServe, s.ServeParam, s.BinServe, s.MasterServe},
+		{ParamBlob, s.BlobParam, s.BinBlob, s.MasterBlob},
+		{ParamParse, s.ParseParam, s.BinParse, s.MasterParse},
+		{ParamCallback, s.CallbackParam, s.BinCallback, s.MasterCallback},
+	}
+}
+
+// UsesOf is Uses' row for param (a zero row for an unknown one).
+func (s State) UsesOf(param string) Uses {
+	for _, u := range s.Uses() {
+		if u.Param == param {
+			return u
+		}
+	}
+	return Uses{}
+}
+
+// Present are the parameters the drop-in has outside a comment.
+func (s State) Present() []string {
+	var ps []string
+	for _, u := range s.Uses() {
+		if u.Has {
+			ps = append(ps, u.Param)
+		}
+	}
+	return ps
+}
+
+// Mismatch says why a drop-in with one of Params cannot be read by a binary
+// that would load it (the installed one at the next start or test, the
+// running master at the next reload), or "" when there is none or it is
+// unknown.
 func (s State) Mismatch() string {
 	if !s.Exists {
 		return ""
 	}
 	var why []string
-	for _, c := range []struct {
-		param       string
-		has         bool
-		bin, master bool
-	}{
-		{ParamServe, s.ServeParam, s.BinServe, s.MasterServe},
-		{ParamBlob, s.BlobParam, s.BinBlob, s.MasterBlob},
-		{ParamParse, s.ParseParam, s.BinParse, s.MasterParse},
-	} {
-		if !c.has {
+	for _, c := range s.Uses() {
+		if !c.Has {
 			continue
 		}
-		sym := SymbolOf(c.param)
-		if s.BinErr == nil && !c.bin {
-			why = append(why, "the installed "+EdgeBin+" lacks "+sym+" (every config test fails, so every reload and the next start, until "+c.param+"= goes)")
+		sym := SymbolOf(c.Param)
+		if s.BinErr == nil && !c.Bin {
+			why = append(why, "the installed "+EdgeBin+" lacks "+sym+" (every config test fails, so every reload and the next start, until "+c.Param+"= goes)")
 		}
-		if s.MasterPID > 0 && s.MasterExErr == nil && !c.master {
+		if s.MasterPID > 0 && s.MasterExErr == nil && !c.Master {
 			why = append(why, fmt.Sprintf("the running master (pid %d) lacks %s (a reload does not take: it refuses the config and keeps its old one)", s.MasterPID, sym))
 		}
 	}
 	return strings.Join(why, "; ")
 }
 
-// MismatchParams are the parameters Mismatch is about ("serve", "blob",
-// "parse"), in that order, for the way out it names (every one must go).
+// MismatchParams are the parameters Mismatch is about, in Params' order, for
+// the way out it names (every one must go).
 func (s State) MismatchParams() []string {
 	if !s.Exists {
 		return nil
 	}
 	var ps []string
-	if s.ServeParam && ((s.BinErr == nil && !s.BinServe) || (s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterServe)) {
-		ps = append(ps, ParamServe)
-	}
-	if s.BlobParam && ((s.BinErr == nil && !s.BinBlob) || (s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterBlob)) {
-		ps = append(ps, ParamBlob)
-	}
-	if s.ParseParam && ((s.BinErr == nil && !s.BinParse) || (s.MasterPID > 0 && s.MasterExErr == nil && !s.MasterParse)) {
-		ps = append(ps, ParamParse)
+	for _, c := range s.Uses() {
+		if c.Has && ((s.BinErr == nil && !c.Bin) || (s.MasterPID > 0 && s.MasterExErr == nil && !c.Master)) {
+			ps = append(ps, c.Param)
+		}
 	}
 	return ps
 }
@@ -523,11 +594,11 @@ func (s State) MismatchParam() string {
 }
 
 // WayOut is the command(s) that remove what Mismatch is about: "cfm edge
-// certs serve off", "... blob off", or both joined by " and ".
+// certs serve off", "... blob off", or all of them joined by " and ".
 func (s State) WayOut() string {
 	var w []string
 	for _, p := range s.MismatchParams() {
-		w = append(w, "cfm edge certs "+p+" off")
+		w = append(w, OffCommand(p))
 	}
 	return strings.Join(w, " and ")
 }

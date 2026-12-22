@@ -145,6 +145,19 @@ environment) disables it.
 
 ---
 
+**A pair whose key is another certificate's is refused at the scan** (since
+2026-12-22, `keycheck.go`), as a certificate that does not parse is: OpenSSL
+cannot serve it. It never enters the index, so another pair for the name can
+win; a pair indexed before keeps its entry for `buildFailCarry` (10 min),
+which covers a renewal caught between writing the certificate and the key. It
+is refused here and not when the payload is written: a pair left out there
+makes every payload incomplete (the edge then merges, and stops comparing and
+serving natively, for the whole node). Only a proven mismatch is refused: a
+key Go cannot parse (encrypted, a curve it lacks) passes as before. A pair is
+checked again only when its certificate or its key file changes. The daemon's
+log says `pair refused: the key … is not the key of the certificate …`, once
+per change.
+
 ## How an ingest updates the worker store
 
 Each `/dumpall` or snapshot ingest builds a new table and, when it may,
@@ -462,7 +475,7 @@ store; the comparison runs under `pcall` and only reads.
 
 Read (warn):
 
-- `[sslcollector] native compare: compared=… agree=… disagree=… skipped=… busy=… empty=… short=… bad=… sample=1/64 ver=…`
+- `[sslcollector] native compare: compared=… agree=… disagree=… skipped=… busy=… empty=… short=… bad=… sample=1/64 callback=off ver=…`
   every 10 min per worker that compared: `disagree=0` is the expected
   reading; `busy` should stay a small share (a publish, or another worker's
   lookup, holds the lock for moments);
@@ -475,7 +488,9 @@ Read (warn):
   the PEM bytes, and each payload build reads the files again, so a file
   rewritten between the scan and a build gave the same version two
   different PEMs. A build now leaves such a pair out (above), so any
-  disagreement is worth reading.
+  disagreement is worth reading. Under `serve=on` a handshake whose two
+  pairs differ (`why=disagree`) writes this line too, sampled or not, at the
+  same rate limit (since 2026-12-22).
 
 Off: remove the drop-in (above); the Lua alone then serves and compares
 nothing.
@@ -663,6 +678,59 @@ one).
   packages, cfm-edge goes first, or `parse off` first: CFM's start guard
   knows `parse=` only from this version on, so an older CFM next to a
   cfm-edge downgraded without its scripts would leave `parse=` in place.
+
+### Phase 4a: `callback=on`, the native store answers first
+
+With `callback=on` in the drop-in (cfm-edge #105, its `NATIVE-CERTS.md`),
+cfm-edge answers the certificate callback itself, before this Lua runs. The
+Lua's `set_cert` then sees only what the native store passes: a name it does
+not hold, no SNI, a store busy or empty, a pair it cannot use, one handshake
+in 64 on purpose, and everything when the store is behind the daemon or its
+breaker is open. The Lua's own store stays loaded and polled, so a passed
+handshake is served as before. Off by default; canary first (titan, then
+virgo and earth, then the rest).
+
+- **Turning it on and off:** `cfm edge certs native on` / `off`; `cfm edge
+  certs` says `NATIVE FIRST`. `on` is refused on the same terms as `serve
+  on`, the symbol being `cfm_certs_callback_v1`. It adds `callback=on`, tests
+  and reloads, then watches the error log for 20 s: a new worker dying on a
+  signal puts the old file back and reloads; an error line of the callback
+  is reported when the 20 s end (exit 1) and left on, because the Lua answers
+  those. It needs
+  neither `serve=` nor `parse=`: it parses every pair at load by itself, and
+  also refuses one whose key is not its certificate's.
+- **What the Lua does for it** (`sslcollector.lua`, the `NATIVE:` note):
+  - at every poll (10 s) that finds a worker at the daemon's version it says
+    so (`cfm_certs_callback_current_v1`). A store at another version for
+    30 `interval=`s (5 min at the default 10 s) passes everything to the Lua: this is how a `dump.json` the daemon
+    cannot write is noticed. A report counts for 60 s, so with the daemon
+    stopped the store goes on answering with what it holds, as the Lua does;
+  - it compares every handshake it is passed, not one in 64 (`sample=1/1
+    callback=on` on its summary line). With the breaker open it samples
+    again, as it then serves all of them, and while the store is empty or at
+    another version (nothing to compare) it asks once in 10 s and one in 64.
+- **Counting what the Lua still did:** each worker writes, every 10 min,
+  `ngx_cfm: cfm_certs_callback: since start set=… sample=… miss=… nosni=…
+  busy=… empty=… bad=… pair=… set_fail=… behind=… off=… expired=…
+  us=<p50>/<p99> cache=…`. `set` is what the native store answered; the rest
+  went to the Lua, by reason. `sample` is about one in 64 of the total and
+  `miss` as high as before the switch; any other steady count is a finding.
+  The counts are cumulative: read a worker's last line, never add lines up.
+- **Stop and turn it off** on: any `native disagrees` line, a worker exiting
+  on a signal, `pair` / `set_fail` / `bad` / `behind` / `off` counting,
+  `edge_health` check J or L not ok, or misses above the node's baseline.
+- **The breaker:** two workers dying inside the callback within 10 min turn
+  it off on the node (`cfm_certs_callback: OFF`), and the Lua serves
+  everything. It stays open over a reload; `native off` and then `on` (or an
+  edge restart, or a hot upgrade) closes it. `edge_health` check L warns
+  (`native_callback=open`).
+- **The guards:** `scripts/cfm-edge-certs-guard.sh` and cfm-edge's package
+  guard remove `callback=` when the installed binary lacks its symbol;
+  `edge_health` check K warns the same way.
+- **Before a downgrade:** `cfm edge certs native off`. An older CFM's start
+  guard does not know `callback=`, so `native off` comes first when both
+  packages go back. With an older CFM and `callback=on` left on, the Lua does
+  not report versions: only a file the store cannot take is then noticed.
 
 ## Configuration reference (`cfm.conf`)
 

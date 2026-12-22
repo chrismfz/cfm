@@ -347,6 +347,33 @@ if poll_stats then
   check(again, "poll_stats rescheduled itself after a non-table /stats body")
 end
 
+-- Phase 4a: EVERY poll that finds this worker at the daemon's version says so
+-- to the native store (its report counts for 60 s), and no other poll does.
+if poll_stats then
+  local nat = upvalue(upvalue(poll_stats, "native_current"), "_native")
+  local held = upvalue(poll_stats, "_worker_version")
+  local said = {}
+  nat.cb = { state = function() return 1 end,
+             current = function(v, n) said[#said + 1] = v .. "/" .. n; return 1 end }
+  stats_version = held
+  dict_data["meta:last_dumpall_attempt_at"] = 1000
+  poll_stats(false)
+  poll_stats(false)
+  check(held ~= "" and #said == 2 and said[1] == held .. "/" .. #held,
+        "two polls at the held version, two reports (got " .. table.concat(said, ",") .. ")")
+  stats_version = "another"
+  poll_stats(false)
+  check(#said == 2, "a version this worker does not hold is not reported")
+  -- a throwing symbol must not end the poll chain
+  stats_version = held
+  nat.cb.current = function() error("boom") end
+  timers = {}
+  local ok = pcall(poll_stats, false)
+  local again = false
+  for _, t in ipairs(timers) do if t.fn == poll_stats then again = true end end
+  check(ok and again and nat.cb == nil, "a throwing report: rescheduled, not asked again")
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)
