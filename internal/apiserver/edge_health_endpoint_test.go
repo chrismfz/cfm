@@ -548,6 +548,9 @@ func stubEdgeHealth(t *testing.T) func() {
 	// Check K: no native certificate store.
 	oServe := edgeHealthCertsServe
 	edgeHealthCertsServe = func(context.Context, string) edgecerts.State { return edgecerts.State{} }
+	// Check M: the native WAF engine is off.
+	oWAFDrop := edgeHealthWAFDropIn
+	edgeHealthWAFDropIn = filepath.Join(t.TempDir(), "absent-cfm-waf.conf")
 	oRealIP := edgeHealthOriginRealIP
 	edgeHealthOriginRealIP = func() (originrealip.Probe, bool) {
 		return originrealip.Probe{Panel: "cpanel", Stack: "apache", Trusted: true, Directive: "RemoteIP{Internal,Trusted}Proxy 127.0.0.1", Source: "/etc/apache2/conf.d/i360.remoteip.conf", Header: "X-Forwarded-For"}, true
@@ -555,6 +558,7 @@ func stubEdgeHealth(t *testing.T) func() {
 	return func() {
 		restoreCerts()
 		edgeHealthCertsServe = oServe
+		edgeHealthWAFDropIn = oWAFDrop
 		edgeHealthNATReport, edgeHealthWebShieldLog = oNAT, oWSLog
 		edgeHealthOriginRealIP = oRealIP
 		edgeHealthReloadProbe = oReload

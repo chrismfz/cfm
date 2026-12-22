@@ -32,6 +32,9 @@ package apiserver
 //      traffic ahead of CFM's redirect (edge_health_webshield.go).
 //   I. a reload that did not take: the edge's workers older than CFM's Lua, or
 //      the unit's last reload failed (edge_health_reload.go).
+//   J. K. L. the edge's certificates (edge_health_certs*.go).
+//   M. the workers run the native WAF rules CFM ships
+//      (edge_health_waf_native.go).
 // See docs/edge-health.md for every check and what is not checked yet.
 //
 // Check E was added after a 2026-09 incident on an Angie→Apache node where
@@ -745,6 +748,9 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 
 	// ── Check L: the native store holds the daemon's version (edge_health_certs_native.go) ─
 	findings = append(findings, nativeCertFreshFinding(ctx, engine, time.Unix(now, 0), &sev))
+
+	// ── Check M: the workers run the native WAF rules (edge_health_waf_native.go) ─
+	findings = append(findings, nativeWAFRulesFinding(ctx, engine, time.Unix(now, 0), &sev))
 
 	sort.SliceStable(findings, func(i, j int) bool {
 		return sevRank(findings[i]["severity"].(string)) > sevRank(findings[j]["severity"].(string))

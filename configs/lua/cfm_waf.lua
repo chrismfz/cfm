@@ -991,7 +991,12 @@ end
 -- THE NATIVE ENGINE'S HITS ($cfm_waf_hits, cfm-edge NATIVE-WAF.md)
 -- ─────────────────────────────────────────────────────────────────────────────
 -- cfm-edge's ngx_cfm writes one line per request whose body it read whole:
---   v=1 set=<12 hex> done=1 <id>:<tag>;t=<target>[;k=<name>];o=<n>;past=<0|1> …
+--   v=1 set=<12 hex> done=1 [nr=<id>,…] <id>:<tag>;t=<target>[;k=<name>];o=<n>;past=<0|1> …
+-- nr= (engine 2) names the rules whose input the engine did not have on this
+-- request (cfm_body off, its budget spent): not reported, the Lua twin
+-- decides those, and only those. past=1 is a match past the window the Lua
+-- reads: another answer than the rule's own, so it is counted and never taken
+-- for a hit of the rule (its ban would be armed by bytes its twin never saw).
 -- No line (an older cfm-edge, no cfm_waf_rules drop-in, a body not read or
 -- cut short) is "not reported", never clean. A hit counts only for a rule
 -- this worker's own set loaded (cfm_waf_loaded_v1 with the line's set=), and
@@ -1004,7 +1009,7 @@ end
 -- PARITY_WINDOW seconds in which it compared or skipped anything. Zero
 -- disagreement lines with zero `compared` is no evidence (NATIVE-WAF.md).
 
-local native = { tried = false, loaded = nil }
+local native = { tried = false, loaded = nil, version = nil }
 
 local function native_ffi()
   if native.tried then return native.loaded end
@@ -1014,36 +1019,56 @@ local function native_ffi()
   -- pcall: a second cdef of the same type in this VM throws
   pcall(ffi.cdef, [[
     int cfm_waf_loaded_v1(const unsigned char *set, size_t len, unsigned int id);
+    int cfm_waf_v1(void);
   ]])
   -- an older cfm-edge has no such symbol: indexing ffi.C throws
   local ok_sym, fn = pcall(function() return ffi.C.cfm_waf_loaded_v1 end)
   if ok_sym and fn then native.loaded = fn end
+  local ok_v, v = pcall(function() return ffi.C.cfm_waf_v1 end)
+  if ok_v and v then native.version = v end
   return native.loaded
 end
 
--- The line parsed: { set = "…", hits = { [id] = { tag =, t =, past = } } }, or
--- nil, why. Strict: a token after `done=1` that is not a hit of the module's
--- grammar makes the whole line "malformed" (a newer format this reader does
--- not know is not reported, never a miss). Exposed for the tests.
+-- The line parsed: { set = "…", hits = { [id] = { tag =, t = } }, past = {the
+-- same, for past=1}, nr = { [id] = true } }, or nil, why. Strict: a token
+-- after `done=1` that is not the module's grammar makes the whole line
+-- "malformed" (a newer format this reader does not know is not reported,
+-- never a miss). So does an id twice on the same side of the window, an nr=
+-- that is not the first token or repeats an id, and an id both in nr= and a
+-- hit (a past=1 one may stand next to nr=: the window's part was not read, a
+-- match past it was). Exposed for the tests.
 local function native_parse(line)
   if type(line) ~= "string" or line == "" then return nil, "no_line" end
   local set, rest = line:match("^v=1 set=(%x%x%x%x%x%x%x%x%x%x%x%x) done=1(.*)$")
   if not set then return nil, "not_done" end
-  local hits = {}
+  local hits, past, nr = {}, {}, {}
+  local first = true
   for tok in rest:gmatch("%S+") do
-    local id, tag, t, kv = tok:match("^(%d+):([%u%d_]+);t=([%l_]+);(.*)$")
-    if not id or not kv:match("o=%d+;past=[01]$") then return nil, "malformed" end
-    local n = tonumber(id)
-    -- one hit per rule id: a repeat is not this module's line
-    if hits[n] then return nil, "malformed" end
-    hits[n] = { tag = tag, t = t, past = kv:sub(-1) == "1" }
+    local list = first and tok:match("^nr=(%d[%d,]*)$")
+    first = false
+    if list then
+      -- every item a number: no empty one (",,", a trailing ",")
+      for item in (list .. ","):gmatch("([^,]*),") do
+        local n = tonumber(item)
+        if not n or nr[n] then return nil, "malformed" end
+        nr[n] = true
+      end
+    else
+      local id, tag, t, kv = tok:match("^(%d+):([%u%d_]+);t=([%l%d_]+);(.*)$")
+      if not id or not kv:match("o=%d+;past=[01]$") then return nil, "malformed" end
+      local n = tonumber(id)
+      local side = kv:sub(-1) == "1" and past or hits
+      if side[n] or (side == hits and nr[n]) then return nil, "malformed" end
+      side[n] = { tag = tag, t = t }
+    end
   end
-  return { set = set, hits = hits }
+  return { set = set, hits = hits, past = past, nr = nr }
 end
 _M.native_parse = native_parse
 
--- What the engine says of rule `id` on this request: "hit", tag | "miss" |
--- nil, why (the Lua twin decides). `line` and `loaded` are seams for tests.
+-- What the engine says of rule `id` on this request: "hit", tag | "miss", nil |
+-- nil, why (the Lua twin decides); a third value, the tag of a match past the
+-- window (past=1), which is neither. `line` and `loaded` are seams for tests.
 local function native_verdict(id, line, loaded)
   if ngx and ngx.ctx and ngx.ctx.cfm_resumed_post then return nil, "resumed" end
   if line == nil and ngx and ngx.var then
@@ -1055,9 +1080,10 @@ local function native_verdict(id, line, loaded)
   loaded = loaded or native_ffi()
   if not loaded then return nil, "no_ffi" end
   if loaded(p.set, #p.set, id) ~= 1 then return nil, "not_loaded" end
-  local h = p.hits[id]
-  if h then return "hit", h.tag end
-  return "miss"
+  local h, far = p.hits[id], p.past[id] and p.past[id].tag
+  if p.nr[id] then return nil, "nr", far end
+  if h then return "hit", h.tag, far end
+  return "miss", nil, far
 end
 _M.native_verdict = native_verdict
 
@@ -1089,8 +1115,13 @@ end
 
 -- Per worker, per rule: what shadow compared in the current window.
 local summary = { window = -1, by_id = {} }
+-- agree + differ = compared; both_hit + lua_only + native_only are its
+-- requests with a hit on either side (two misses agree too, and say nothing of
+-- a hit). nr: the engine did not have the rule's input. past: matches past the
+-- window, never compared. A new key goes last (readers grep the line).
 local SUMMARY_KEYS = { "compared", "agree", "differ", "no_line", "not_done", "not_loaded",
-                       "no_ffi", "resumed", "malformed" }
+                       "no_ffi", "resumed", "malformed", "nr", "both_hit", "lua_only",
+                       "native_only", "past" }
 local function native_flush(w)
   for id, c in pairs(summary.by_id) do
     local parts = {}
@@ -1120,7 +1151,8 @@ local function native_decide(id, lua_tag, to_tag, arg, host, uri, skipped)
   local src = type(CFG.native_source) == "table" and CFG.native_source[id] or "lua"
   if src ~= "shadow" and src ~= "native" then return lua_tag end
   if skipped then return lua_tag end
-  local v, tag = native_verdict(id)
+  local v, tag, far = native_verdict(id)
+  if far then native_count(id, "past") end
   if v == nil then
     native_count(id, tag)
     return lua_tag
@@ -1128,6 +1160,9 @@ local function native_decide(id, lua_tag, to_tag, arg, host, uri, skipped)
   local ntag = (v == "hit") and to_tag(tag, arg) or nil
   native_count(id, "compared")
   native_count(id, ntag == lua_tag and "agree" or "differ")
+  if ntag or lua_tag then
+    native_count(id, (ntag and lua_tag) and "both_hit" or (lua_tag and "lua_only" or "native_only"))
+  end
   if src == "native" then return ntag end
   if ntag ~= lua_tag then native_parity(id, lua_tag, ntag, host, uri) end
   return lua_tag
@@ -1139,9 +1174,28 @@ local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
 
--- tests only: stand in for the FFI (`fn(set, len, id)` -> 1 / 0, or nil)
-function _M._native_set_loaded(fn)
-  native.tried, native.loaded = true, fn
+-- What this worker runs, for edge_health's waf-native-rules (the edge's
+-- /__ssl_debug?waf_set=<12 hex>&waf_ids=<id>,…, loopback only): the engine's
+-- version and which of `ids` this worker's own set loaded, when that set is
+-- `set` (the rules file's sha256, first 12 hex). The worker is asked, not the
+-- log: a log line says what a load printed, not what serves now. nil without
+-- a well-formed question, so the DNAT health probe's answer is unchanged.
+function _M.native_state(set, ids)
+  if type(set) ~= "string" or not set:match("^%x%x%x%x%x%x%x%x%x%x%x%x$") then return nil end
+  if type(ids) ~= "string" or #ids > 4096 or not ids:match("^[%d,]+$") then return nil end
+  local loaded = native_ffi()
+  if not loaded or not native.version then return "waf=none" end
+  local have = {}
+  for id in ids:gmatch("%d+") do
+    if #id <= 9 and loaded(set, #set, tonumber(id)) == 1 then have[#have + 1] = id end
+  end
+  return "waf=ok\nwaf_engine=" .. tonumber(native.version()) .. "\nwaf_loaded=" .. table.concat(have, ",")
+end
+
+-- tests only: stand in for the FFI (`fn(set, len, id)` -> 1 / 0, or nil;
+-- `version()` -> the engine's number)
+function _M._native_set_loaded(fn, version)
+  native.tried, native.loaded, native.version = true, fn, version
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
