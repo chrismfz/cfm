@@ -82,6 +82,16 @@ func TestNativeFresh_AnUnwrittenVersionIsNotTheStores(t *testing.T) {
 	if !strings.Contains(f["summary"].(string), "has not written") {
 		t.Fatalf("summary: %v", f["summary"])
 	}
+	// a held snapshot has a version of its own: ok when the store holds it
+	held := "held-" + strings.Repeat("0a", 32)
+	nat.version, snap[0] = held, held
+	if f := runL(now); f["severity"] != "ok" || !strings.Contains(f["summary"].(string), "lost many names") || f["evidence"].(map[string]any)["measured"] != nil {
+		t.Fatalf("held: %v", f)
+	}
+	nat.version = "v0"
+	if f := runL(now); f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
+		t.Fatalf("held, store on another: %v", f)
+	}
 	// an unreadable snapshot is unknown, never ok
 	snap[2] = false
 	if f := runL(now); f["severity"] != "unknown" {

@@ -131,6 +131,13 @@ type payloadResult struct {
 	// the index unchanged meanwhile): dumpAllBuilt shares such a build for
 	// its version, as a rescan is already asked for.
 	onlyChanged bool
+	// Held: names written from the previous snapshot (snapshotKeep), counted
+	// in ExactN / WildN too. With any, Version is the held one
+	// (heldVersion), never the index's: the content is not the index's.
+	Held int
+	// index is the index version the payload was made from (Version, unless
+	// names are held)
+	index string
 }
 
 // unchangedSinceScan reports whether e's cert, key and chain files still
@@ -184,8 +191,16 @@ func (c *Collector) writePayload(w io.Writer, at io.WriterAt) (payloadResult, er
 // writePayloadBlob is writePayload that also hands every entry it writes,
 // in the JSON's order, to blob (the snapshot's dump.blob; nil for none).
 func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob) (payloadResult, error) {
+	return c.writePayloadKeep(w, at, blob, nil)
+}
+
+// writePayloadKeep is writePayloadBlob that also writes, for every name the
+// index does not give a pair for, the pair keep still holds from the
+// previous snapshot (snapshot_hold.go; nil for none). It needs at, to fill
+// in the held version once the names are known.
+func (c *Collector) writePayloadKeep(w io.Writer, at io.WriterAt, blob *certBlob, keep *snapshotKeep) (payloadResult, error) {
 	st := c.Stats()
-	res := payloadResult{Version: st.Version}
+	res := payloadResult{Version: st.Version, index: st.Version}
 	if dumpAllAfterStatsHook != nil {
 		dumpAllAfterStatsHook()
 	}
@@ -212,6 +227,11 @@ func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob
 		wildKeys = append(wildKeys, k)
 	}
 	sort.Strings(wildKeys)
+	indexExact, indexWild := len(exactKeys), len(wildKeys)
+	if keep != nil {
+		exactKeys = keep.union(exactKeys, exact, false)
+		wildKeys = keep.union(wildKeys, wild, true)
+	}
 
 	// PEM bytes are read once per pair of files: one (cert,key) commonly
 	// covers several names (domain, www., mail., …). Keyed by the files, not
@@ -296,7 +316,13 @@ func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob
 	countSlot := fmt.Sprintf("%-*d", payloadCountWidth, 0)
 	var head strings.Builder
 	head.WriteString(`{"version":`)
+	verAt := head.Len()
 	head.Write(ver)
+	if keep != nil {
+		// room for the held version, filled in below
+		head.WriteString(strings.Repeat(" ", max(0, heldVersionLen+2-len(ver))))
+	}
+	verSlot := head.Len() - verAt
 	head.WriteString(`,"generated_at":`)
 	head.Write(gen)
 	head.WriteString(`,"exact_n":`)
@@ -344,11 +370,16 @@ func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob
 		blob.setHeader(st.Version, "")
 	}
 	bw.WriteString(head.String())
+	heldExact, heldWild := 0, 0
 	for _, host := range exactKeys {
 		e := exact[host]
 		certPEM, keyPEM, ok := getPEM(e)
 		if !ok {
-			continue
+			if e, certPEM, keyPEM, ok = keep.take(false, host); !ok {
+				continue
+			}
+			res.Held++
+			heldExact++
 		}
 		if res.ExactN > 0 {
 			bw.WriteByte(',')
@@ -361,7 +392,11 @@ func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob
 		e := wild[suf]
 		certPEM, keyPEM, ok := getPEM(e)
 		if !ok {
-			continue
+			if e, certPEM, keyPEM, ok = keep.take(true, suf); !ok {
+				continue
+			}
+			res.Held++
+			heldWild++
 		}
 		if res.WildN > 0 {
 			bw.WriteByte(',')
@@ -380,9 +415,10 @@ func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob
 	// current at that label would never be rewritten (an unchanged version
 	// is skipped).
 	sameIndex := c.Stats().Version == st.Version
-	res.Complete = res.ExactN == len(exactKeys) && res.WildN == len(wildKeys) && sameIndex
+	ownExact, ownWild := res.ExactN-heldExact, res.WildN-heldWild
+	res.Complete = ownExact == indexExact && ownWild == indexWild && sameIndex
 	res.onlyChanged = res.Changed > 0 && sameIndex &&
-		res.ExactN+res.WildN+changedNames == len(exactKeys)+len(wildKeys)
+		ownExact+ownWild+changedNames == indexExact+indexWild
 	// a build across an index swap needs no rescan: the index moved
 	if res.Changed > 0 && sameIndex {
 		c.askRescan(st.Version)
@@ -399,6 +435,17 @@ func (c *Collector) writePayloadBlob(w io.Writer, at io.WriterAt, blob *certBlob
 			off int
 			b   string
 		}{completeAt, "true "})
+	}
+	if res.Held > 0 {
+		res.Version = keep.version(st.Version)
+		if blob != nil {
+			blob.setHeader(res.Version, "")
+		}
+		// a held version is hex and a dash: nothing to escape
+		patches = append(patches, struct {
+			off int
+			b   string
+		}{verAt, fmt.Sprintf("%-*s", verSlot, `"`+res.Version+`"`)})
 	}
 	if at == nil {
 		return res, nil // streamed: complete stays false, and the edge merges it

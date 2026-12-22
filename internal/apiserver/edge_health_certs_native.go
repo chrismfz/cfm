@@ -19,9 +19,13 @@ package apiserver
 //   - snapshot == index, native another one for edgeHealthCertBehind after
 //     the index changed: warn (the store's loads fail or are refused:
 //     `edge_error_tail cfm_certs_shadow` says which);
-//   - snapshot != index: the daemon has not written the index's version (its
-//     shrink guard holds a large drop back for an hour, or a write failed):
-//     not the store's to hold, reported, not judged.
+//   - snapshot held (a "held-" version): the daemon's shrink guard keeps
+//     the names a large loss would drop for a while, next to the index's own
+//     (sslcollector's snapshot_hold.go), so the version is the file's own:
+//     ok when the store holds it, reported and not judged otherwise;
+//   - snapshot != index: the daemon has not written the index's version (a
+//     write failed, or is on its way): not the store's to hold, reported,
+//     not judged.
 // A store that answers nothing (no symbol, not configured, empty, busy) is
 // `unknown` or explained, never `ok` on a comparison that did not happen.
 
@@ -156,9 +160,16 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	case !snapOK:
 		return sev.add(check, "unknown", "the daemon's snapshot (dump.json) cannot be read: the native store loads nothing new until it can", ev,
 			"cfm_log_tail with `snapshot` shows the daemon's last write")
+	case sslcollector.IsHeldVersion(snapVer):
+		ev["snapshot_held"] = true
+		if nat.version == snapVer {
+			return sev.add(check, "ok", "the native store holds the daemon's snapshot ("+snapVer+"): the last scan lost many names, and the snapshot keeps their previous certificates for a while next to everything the scan found", ev, "if those sites were not removed on purpose, look for a lost mount; cfm_log_tail with `shrink guard` says how many names")
+		}
+		ev["measured"] = false
+		return sev.add(check, "ok", "not compared: the last scan lost many names, the daemon's snapshot ("+snapVer+") keeps their previous certificates for a while, and the native store holds "+nat.version+" (it loads a new snapshot within seconds)", ev, "run it again in a minute; edge_error_tail with `cfm_certs_shadow` if it stays so")
 	case snapVer != idx.Version:
 		ev["measured"] = false
-		text := "not compared: the daemon has not written its index's version " + idx.Version + " to its snapshot (which holds " + snapVer + "; its shrink guard holds a large drop back for an hour, or the write failed), so the native store cannot hold it"
+		text := "not compared: the daemon has not written its index's version " + idx.Version + " to its snapshot (which holds " + snapVer + "; a write is on its way, or failed), so the native store cannot hold it"
 		if nat.version != snapVer {
 			text += "; the store holds " + nat.version
 		}
