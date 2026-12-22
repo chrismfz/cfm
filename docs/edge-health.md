@@ -27,6 +27,9 @@ Code: `internal/apiserver/edge_health_endpoint.go` (checks A–G),
 `internal/apiserver/edge_health_webshield.go` (check H),
 `internal/apiserver/edge_health_reload.go` (check I),
 `internal/apiserver/edge_health_certs.go` (check J),
+`internal/apiserver/edge_health_certs_serve.go` (check K),
+`internal/apiserver/edge_health_certs_native.go` (check L),
+`internal/apiserver/edge_health_waf_native.go` and `internal/edgewaf` (check M),
 `internal/mcpserver/edge_health.go` (the tool),
 `internal/mcpserver/whats_wrong_edge_health.go` (the `whats_wrong` mapping).
 
@@ -60,6 +63,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | J | `served-cert` | the daemon's certificate index, the edge's `/__ssl_debug`, TLS handshakes with the edge |
 | K | `certs-serve` | `/etc/cfm-edge/cfm-certs.conf`, the installed `cfm-edge` and the running master's binary (`/proc/<pid>/exe`) |
 | L | `certs-native-fresh` | the daemon's certificate index, its `dump.json` header, the edge's `/__ssl_debug` (`native=`) |
+| M | `waf-native-rules` | `/etc/cfm-edge/cfm-waf.conf`, the rules file it names, the edge's `/__ssl_debug?waf_set=…&waf_ids=…` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -534,6 +538,33 @@ Evidence: `drop_in`, `behind_after_sec`, `index_version`,
 `snapshot_version`, `snapshot_complete`, `snapshot_readable`, and
 `native_behind` when it warns.
 
+### M. The workers run the native WAF rules (`waf-native-rules`)
+
+`cfm edge waf on` refuses when the native WAF engine leaves out a rule it
+should run. A CFM upgrade brings a new `cfm-waf.rules` through the deploy's
+reload, not through `waf on`, so this check asks again.
+
+CFM reads the rules file itself (`internal/edgewaf`) and asks one running
+worker (`/__ssl_debug?waf_set=<the file's sha256, first 12 hex>&waf_ids=<its
+ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
+`waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
+`waf_engine` must be there. A rule that is not costs nothing at the edge (its
+Lua twin decides), but its shadow compares nothing.
+- all of them loaded: `ok`; the rules for a newer cfm-edge are named
+  (evidence `needs_newer_engine`), they are no fault;
+- one missing: `warn` (the load line's `not_loaded=` says why);
+- none loaded: the workers hold another version of the file, or none. `ok`
+  with `measured: false` within 15 min of the file's install
+  (`edgeHealthReloadGrace`), then `warn` (a reload pending or failed, or a
+  file the engine refused);
+- the file missing, unreadable as rules or empty, no rule in it for this
+  engine, or a running cfm-edge without the engine: `warn`;
+- no `cfm_waf_rules` in the drop-in: `ok` (`measured: false`), the engine is
+  off;
+- the drop-in or the edge unreadable, a drop-in that only includes another
+  file, or an edge config or Lua that does not
+  report the rules yet: `unknown`.
+
 ## Output
 
 ```jsonc
@@ -553,7 +584,7 @@ Evidence: `drop_in`, `behind_after_sec`, `index_version`,
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–J, most severe first
+    // one finding per check A–C, E–M, most severe first
   ]
 }
 ```

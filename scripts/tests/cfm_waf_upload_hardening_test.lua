@@ -205,6 +205,15 @@ do
   end
 end
 
+-- ── 402's ImageMagick leg: the MVG marker, never an ordinary SVG ─────────────
+do
+  local svg = '<svg><defs><linearGradient id="g"/></defs><image href="a.png"/><rect fill="url(#g)"/></svg>'
+  local r = run(body(part('name="f"; filename="logo.svg"', svg, "image/svg+xml")))
+  check(not r.ids:find(",402=", 1, true), "an SVG with <image> and url(#…) is clean: " .. show(r))
+  r = run(body(part('name="f"; filename="a.mvg"', "push graphic-context\nviewbox 0 0 640 480\n", "image/png")))
+  check(r.ids:find(",402=block,", 1, true), "402 reads the MVG marker: " .. show(r))
+end
+
 -- ── Cost: the short-echo parser stays linear on runs of openers ─────────────
 do
   local src = io.open("configs/lua/cfm_waf_detectors.lua"):read("*a")

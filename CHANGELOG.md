@@ -36,6 +36,33 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   Chrome loads search results ahead, Cloudflare WARP, iCloud Private Relay).
   The challenges log shows `group_challenge=` / `group_spared=` lines and
   `src=group:<id>`.
+- **`edge_health` check M (`waf-native-rules`): does the edge run the native
+  WAF rules CFM ships?** An upgrade brings a new rules file through the
+  deploy's reload, which nothing checked. The check asks a running worker
+  (`/__ssl_debug`) and warns when a rule meant for its engine is not loaded,
+  or when the workers still hold another version of the file 15 minutes after
+  it was installed. A missing rule costs nothing at the edge: its Lua twin
+  decides.
+
+### Changed
+- **`cfm edge waf on` accepts a rule written for a newer cfm-edge.** It used
+  to refuse on any rule the engine left out, so the first rule for engine 2
+  would have blocked the command on every node still on engine 1. It now
+  decides from CFM's own rules file: each rule for the node's engine must be
+  loaded (counted, so a load line nginx cut short hides nothing), and the ones
+  for a newer engine are named and left to the Lua.
+- **The WAF reads two tokens the next native engine will write** (`nr=`, the
+  rules whose input it did not have, and `past=1`, a match past the 32 KB the
+  Lua reads), and its parity summary counts them, along with which side hit
+  (`both_hit=`, `lua_only=`, `native_only=`). A `past=1` match is only
+  counted, never taken for the rule's own hit. The Lua still decides every
+  rule.
+
+### Removed
+- **The `UPLOAD_IMAGEMAGICK_URL` leg of rule 402**, which matched only
+  the literal text `url%(`, never the `url(` it was written for. Repaired, it would
+  block and ban uploads of ordinary SVG files (`<image>` next to
+  `fill="url(#…)"`). `push graphic-context`, the MVG marker, stays.
 
 ## 2026.12.22
 

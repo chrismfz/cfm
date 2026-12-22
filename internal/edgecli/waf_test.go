@@ -2,7 +2,9 @@ package edgecli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,8 +24,13 @@ type wafFake struct {
 	calls     []string
 }
 
-const wafLoadOK = "nginx: [notice] 1#1: ngx_cfm: cfm_waf_rules /usr/share/cfm/configs/cfm-waf.rules: engine=1 sha256=" +
-	"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef set=0123456789ab window=32768 loaded=1\n" +
+// wafTestRules: a rule for engine 1 and one for engine 2.
+const wafTestRules = `{"version":1,"rules":[{"id":416},{"id":402,"engine_min":2}]}`
+
+var wafTestSHA = fmt.Sprintf("%x", sha256.Sum256([]byte(wafTestRules)))
+
+var wafLoadOK = "nginx: [warn] 1#1: ngx_cfm: cfm_waf_rules /usr/share/cfm/configs/cfm-waf.rules: engine=2 sha256=" +
+	wafTestSHA + " set=" + wafTestSHA[:12] + " window=32768 loaded=2\n" +
 	"nginx: configuration file /etc/cfm-edge/nginx.conf test is successful\n"
 
 func setupWaf(t *testing.T, f *wafFake) string {
@@ -46,7 +53,7 @@ func setupWaf(t *testing.T, f *wafFake) string {
 	wafProcRoot = filepath.Join(dir, "proc")
 	wafDropIn = filepath.Join(dir, "cfm-waf.conf")
 	wafRulesFile = filepath.Join(dir, "cfm-waf.rules")
-	if err := os.WriteFile(wafRulesFile, []byte(`{"version":1,"rules":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(wafRulesFile, []byte(wafTestRules), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	bodyEdgeBin = filepath.Join(dir, "cfm-edge")
@@ -136,6 +143,33 @@ func TestWafOnWritesTestsReloads(t *testing.T) {
 	}
 }
 
+// A rule for a newer engine is left out as expected: `on` goes through and
+// names it, whatever reason the engine printed.
+func TestWafOnAnOlderEngine(t *testing.T) {
+	f := &wafFake{engine: true, active: "active", reloadOK: true,
+		tOut: strings.NewReplacer("engine=2", "engine=1", "loaded=2", "loaded=1 not_loaded=402:rule%3A%20unknown%20field%20legs").Replace(wafLoadOK)}
+	setupWaf(t, f)
+	d, out, errOut := wafDeps()
+	if rc := runWaf([]string{"on"}, d); rc != 0 {
+		t.Fatalf("rc=%d err=%s", rc, errOut)
+	}
+	if !strings.Contains(out.String(), "left out, for a newer cfm-edge: 402") {
+		t.Errorf("out %q", out)
+	}
+	// a rules file CFM cannot read: refused before anything is written
+	setupWaf(t, f)
+	f.calls = nil
+	if err := os.WriteFile(wafRulesFile, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := runWaf([]string{"on"}, d); rc != 1 || !strings.Contains(errOut.String(), "cannot use the rules file") {
+		t.Errorf("a broken file: rc=%d err=%q", rc, errOut)
+	}
+	if _, ok := wafDrop(t); ok || strings.Contains(strings.Join(f.calls, "|"), "reload") {
+		t.Errorf("a broken file: a drop-in or a reload (%v)", f.calls)
+	}
+}
+
 func TestWafOnRefusals(t *testing.T) {
 	cases := []struct {
 		name string
@@ -172,9 +206,12 @@ func TestWafOnPutsBackOnAProblem(t *testing.T) {
 		tErr       bool
 		want       string
 	}{
-		{"not_loaded", strings.Replace(wafLoadOK, "loaded=1", "loaded=1 not_loaded=9:where.t%20args", 1), false, "left rules out"},
-		{"error", strings.Replace(wafLoadOK, "loaded=1", "loaded=0 error=not%20JSON", 1), false, "loaded no rule"},
-		{"none", strings.Replace(wafLoadOK, "loaded=1", "loaded=0", 1), false, "loaded no rule"},
+		{"not_loaded", strings.Replace(wafLoadOK, "loaded=2", "loaded=1 not_loaded=416:where.t%20args", 1), false, "left rules out"},
+		// an engine 1 that lost 416 as well as the rule that is not for it
+		{"engine 1, 416 lost", strings.NewReplacer("engine=2", "engine=1", "loaded=2", "loaded=0 not_loaded=402:x").Replace(wafLoadOK), false, "engine 1 loaded 0 rules, and 1 of"},
+		{"another file", strings.Replace(wafLoadOK, wafTestSHA, strings.Repeat("0", 64), 1), false, "another rules file"},
+		{"error", strings.Replace(wafLoadOK, "loaded=2", "loaded=0 error=not%20JSON", 1), false, "loaded no rule"},
+		{"none", strings.Replace(wafLoadOK, "loaded=2", "loaded=0", 1), false, "engine 2 loaded 0 rules, and 2 of"},
 		{"no load line", "nginx: configuration file /etc/cfm-edge/nginx.conf test is successful\n", false, "no cfm_waf_rules load line"},
 		{"-t fails", "", true, "-t failed"},
 	} {
@@ -194,7 +231,7 @@ func TestWafOnPutsBackOnAProblem(t *testing.T) {
 		}
 	}
 	// the operator's own file is put back as it was
-	f := &wafFake{engine: true, tOut: strings.Replace(wafLoadOK, "loaded=1", "loaded=0", 1), active: "active"}
+	f := &wafFake{engine: true, tOut: strings.Replace(wafLoadOK, "loaded=2", "loaded=0", 1), active: "active"}
 	setupWaf(t, f)
 	own := "cfm_waf_rules /etc/my.rules;\n"
 	if err := os.WriteFile(wafDropIn, []byte(own), 0o644); err != nil {

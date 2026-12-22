@@ -6551,7 +6551,6 @@ function _M.detect_upload_content(body, headers)
 
   -- ImageMagick MVG / SVG command injection (ImageTragick)
   if has(b, "push graphic-context") then return "UPLOAD_IMAGEMAGICK_MVG" end
-  if b:find("<image%s") and has(b, "url%(") then return "UPLOAD_IMAGEMAGICK_URL" end
 
   return nil
 end

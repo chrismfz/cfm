@@ -37,9 +37,17 @@ do
   local p = waf.native_parse(LINE)
   check(p and p.set == SET, "set parsed")
   check(p and p.hits[416] and p.hits[416].tag == "PHP_FILE" and p.hits[416].t == "raw_head"
-        and p.hits[416].past == false, "416 hit parsed")
+        and next(p.past) == nil and next(p.nr) == nil, "416 hit parsed")
   local q = waf.native_parse("v=1 set=" .. SET .. " done=1 9:X;t=header;k=x-a;o=3;past=1")
-  check(q and q.hits[9].past == true and q.hits[9].t == "header", "past=1 and a key")
+  check(q and q.past[9] and q.past[9].t == "header" and q.hits[9] == nil, "past=1 and a key: not a hit of the rule")
+  -- an id may stand once on each side of the window
+  q = waf.native_parse(NONE .. " 9:IN;t=raw;o=3;past=0 9:FAR;t=raw;o=40000;past=1")
+  check(q and q.hits[9].tag == "IN" and q.past[9].tag == "FAR", "one hit inside, one past")
+  -- nr=: the rules not reported, first after done=1
+  q = waf.native_parse(NONE .. " nr=402")
+  check(q and q.nr[402] and not q.nr[416] and next(q.hits) == nil, "nr= alone")
+  q = waf.native_parse(NONE .. " nr=402,10044 416:PHP_FILE;t=raw_head;o=0;past=0")
+  check(q and q.nr[402] and q.nr[10044] and q.hits[416].tag == "PHP_FILE", "nr= and a hit")
   check(waf.native_parse(NONE).hits[416] == nil, "a done line without hits")
   for _, bad in ipairs({ "", "v=1 set=" .. SET, "v=1 set=zz done=1", "v=2 set=" .. SET .. " done=1" }) do
     check(waf.native_parse(bad) == nil, "refused: " .. bad)
@@ -47,7 +55,11 @@ do
   -- strict: anything after done=1 that is not a hit is malformed, never a miss
   for _, bad in ipairs({ LINE .. " 416:PHP_FILE;t=raw_head;o=0;past=0", NONE .. " budget=1",
                          NONE .. " 416:php_file;t=raw_head;o=0;past=0", NONE .. " 416:PHP_FILE;o=0;past=0",
-                         NONE .. " 416:PHP_FILE;t=raw_head", NONE .. " 416:PHP_FILE;t=raw_head;o=0;past=2" }) do
+                         NONE .. " 416:PHP_FILE;t=raw_head", NONE .. " 416:PHP_FILE;t=raw_head;o=0;past=2",
+                         NONE .. " 9:A;t=raw;o=1;past=1 9:B;t=raw;o=2;past=1",
+                         NONE .. " nr=", NONE .. " nr=,402", NONE .. " nr=402,", NONE .. " nr=402,,416",
+                         NONE .. " nr=402,402", NONE .. " nr=x", NONE .. " nr=402;416", NONE .. " nr=402 nr=416",
+                         LINE .. " nr=402", NONE .. " nr=416 416:PHP_FILE;t=raw_head;o=0;past=0" }) do
     local q, why = waf.native_parse(bad)
     check(q == nil and why == "malformed", "malformed: " .. bad .. " (" .. tostring(why) .. ")")
   end
@@ -67,6 +79,23 @@ do
   check(why == "no_line", "no line")
   _, why = waf.native_verdict(416, "v=1 set=" .. SET, yes)
   check(why == "not_done", "not done")
+  local q = waf.native_parse(NONE .. " 7:A;t=file_sha256;o=0;past=0")
+  check(q and q.hits[7].t == "file_sha256", "a digit in a target's name")
+  -- nr=: only the rules it names go to the Lua
+  v, why = waf.native_verdict(416, NONE .. " nr=402,416", yes)
+  check(v == nil and why == "nr", "a rule in nr=: the Lua decides")
+  check(waf.native_verdict(416, NONE .. " nr=402", yes) == "miss", "another rule's nr=: this one's miss stands")
+  _, why = waf.native_verdict(416, NONE .. " nr=416", no)
+  check(why == "not_loaded", "not loaded comes before nr=")
+  -- a match past the window is not the rule's hit
+  local far
+  v, t, far = waf.native_verdict(416, NONE .. " 416:PHP_FILE;t=raw;o=40000;past=1", yes)
+  check(v == "miss" and t == nil and far == "PHP_FILE", "past=1 alone: a miss, its tag apart")
+  v, t, far = waf.native_verdict(416, LINE .. " 416:FAR;t=raw;o=40000;past=1", yes)
+  check(v == "hit" and t == "PHP_FILE" and far == "FAR", "a hit inside and one past")
+  -- the window's part not read, a match past it found
+  v, why, far = waf.native_verdict(416, NONE .. " nr=416 416:FAR;t=raw;o=40000;past=1", yes)
+  check(v == nil and why == "nr" and far == "FAR", "nr= and past=1: the Lua decides, the past one is told")
   ngx.ctx.cfm_resumed_post = true
   _, why = waf.native_verdict(416, LINE, yes)
   check(why == "resumed", "a challenge-resumed POST: the line describes nothing")
@@ -152,6 +181,15 @@ _, reason = waf.check(upload("application/octet-stream", SHELL))
 check(reason == B .. "PHP_FILE_OCTET", "native, resumed POST: the Lua twin")
 ngx.ctx.cfm_resumed_post = nil
 
+-- native, a match past the window only: never 416's block, and nr= is the
+-- Lua twin's
+ngx.var.cfm_waf_hits = NONE .. " 416:PHP_FILE;t=raw;o=40000;past=1"
+hit = waf.check(upload("text/plain", "hello"))
+check(hit ~= true, "native, past=1 only: not the rule's hit")
+ngx.var.cfm_waf_hits = NONE .. " nr=416 416:PHP_FILE;t=raw;o=40000;past=1"
+_, reason = waf.check(upload("application/octet-stream", SHELL))
+check(reason == B .. "PHP_FILE_OCTET", "native, nr=416: the Lua twin")
+
 -- a vhost that excludes 416 (or runs critical_only): nothing compared
 do
   local before = parity_lines()
@@ -193,6 +231,11 @@ do
   local c = S.by_id[416] or {}
   check((c.compared or 0) >= 4 and (c.differ or 0) >= 2 and (c.agree or 0) >= 1,
         "counted: compared " .. tostring(c.compared) .. " agree " .. tostring(c.agree) .. " differ " .. tostring(c.differ))
+  -- exact: the comparisons above, by side (a case added there moves these)
+  check(c.agree + c.differ == c.compared and c.both_hit == 2 and c.lua_only == 4 and c.native_only == 2,
+        "hits by side: both " .. tostring(c.both_hit) .. " lua " .. tostring(c.lua_only) ..
+        " native " .. tostring(c.native_only))
+  check(c.nr == 1 and c.past == 2, "nr and past counted: " .. tostring(c.nr) .. " " .. tostring(c.past))
   check((c.no_line or 0) >= 1 and (c.not_loaded or 0) >= 1 and (c.resumed or 0) >= 1, "the reasons counted")
   ngx.now = function() return 1000 + 300 end
   ngx.var.cfm_waf_hits = LINE
@@ -202,9 +245,33 @@ do
   for _, l in ipairs(logged) do
     if l:find("kind=waf_parity_summary v=1 rule=416 window=300 start=900 compared=", 1, true) then found = l end
   end
-  check(found ~= nil and found:find(" no_line=%d+ not_done=0 not_loaded=%d+ no_ffi=0 resumed=%d+ malformed=0$") ~= nil,
+  check(found ~= nil and found:find(" no_line=%d+ not_done=0 not_loaded=%d+ no_ffi=0 resumed=%d+ malformed=0 nr=1 both_hit=%d+ lua_only=%d+ native_only=%d+ past=2$") ~= nil,
         "the summary line: " .. tostring(found))
   check((S.by_id[416] or {}).compared == 1, "a new window starts from zero")
+end
+
+-- ── native_state: this worker's rules for /__ssl_debug ──────────────────────
+do
+  local v1 = function() return 1 end
+  -- the FFI takes an unsigned int: a longer id never reaches it
+  waf._native_set_loaded(function(s, n, id)
+    assert(id < 2 ^ 32, "an id past unsigned int")
+    return yes(s, n, id)
+  end, v1)
+  check(waf.native_state(SET, "4294967296") == "waf=ok\nwaf_engine=1\nwaf_loaded=", "an id past 9 digits")
+  waf._native_set_loaded(yes, v1)
+  check(waf.native_state(SET, "416,402") == "waf=ok\nwaf_engine=1\nwaf_loaded=416", "the loaded ids")
+  check(waf.native_state("ffffffffffff", "416") == "waf=ok\nwaf_engine=1\nwaf_loaded=", "another set: none")
+  waf._native_set_loaded(nil)
+  check(waf.native_state(SET, "416") == "waf=none", "no engine")
+  waf._native_set_loaded(yes)
+  check(waf.native_state(SET, "416") == "waf=none", "no version symbol")
+  waf._native_set_loaded(yes, v1)
+  for _, q in ipairs({ { nil, nil }, { SET, nil }, { "zz", "416" }, { SET .. "0", "416" }, { SET, "" },
+                       { SET, "416;x" }, { SET, ("1,"):rep(2100) } }) do
+    check(waf.native_state(q[1], q[2]) == nil, "not asked: " .. tostring(q[1]) .. " " .. tostring(q[2]):sub(1, 20))
+  end
+  check(waf.native_state(SET, "99999999999999999999") == "waf=ok\nwaf_engine=1\nwaf_loaded=", "an id out of range")
 end
 
 if fails > 0 then

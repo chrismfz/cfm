@@ -1,0 +1,130 @@
+package edgewaf
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const file = `{"version":1,"engine_min":1,"window":32768,"rules":[
+ {"id":416,"engine_min":1},{"id":10044},{"id":402,"engine_min":2,"legs":[]}]}`
+
+func parsed(t *testing.T) Rules {
+	t.Helper()
+	r, err := Parse([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func line(r Rules, engine, rest string) string {
+	return "nginx: [warn] 1#1: ngx_cfm: cfm_waf_rules /usr/share/cfm/configs/cfm-waf.rules: engine=" + engine +
+		" sha256=" + r.SHA256 + " set=" + r.Set() + " window=32768 " + rest + "\nnginx: configuration file test is successful\n"
+}
+
+func TestParse(t *testing.T) {
+	r := parsed(t)
+	if len(r.SHA256) != 64 || r.Set() != r.SHA256[:12] {
+		t.Errorf("sha %q set %q", r.SHA256, r.Set())
+	}
+	must, newer := r.For(1)
+	if IDs(must) != "416,10044" || IDs(newer) != "402" {
+		t.Errorf("engine 1: must %v newer %v", must, newer)
+	}
+	if must, newer = r.For(2); IDs(must) != "416,10044,402" || len(newer) != 0 {
+		t.Errorf("engine 2: must %v newer %v", must, newer)
+	}
+	// a file for a newer engine: that engine loads nothing of it
+	f, err := Parse([]byte(`{"engine_min":2,"rules":[{"id":1}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if must, newer = f.For(1); len(must) != 0 || IDs(newer) != "1" {
+		t.Errorf("file engine_min: must %v newer %v", must, newer)
+	}
+	for _, bad := range []string{"", "x", "[]", `{"rules":[{}]}`, `{"rules":[{"id":"416"}]}`, `{"rules":[{"id":1,"engine_min":"2"}]}`, `{"rules":[{"id":416},{"id":416}]}`} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
+
+func TestLoadProblem(t *testing.T) {
+	r := parsed(t)
+	other, _ := Parse([]byte(`{"rules":[{"id":416}]}`))
+	for _, c := range []struct {
+		name, out, want, newer string
+	}{
+		{"engine 2, all", line(r, "2", "loaded=3"), "", ""},
+		// engine 1 names the wrong reason: the file decides, not the text
+		{"engine 1, 402 left out", line(r, "1", "loaded=2 not_loaded=402:rule%3A%20unknown%20field%20legs"), "", "402"},
+		{"engine 1, line cut before 402's reason", line(r, "1", "loaded=2 not_loaded=402:ru..."), "", "402"},
+		{"engine 1, line cut after loaded=", line(r, "1", "loaded=2 not_loa"), "", "402"},
+		{"engine 1, another rule out too", line(r, "1", "loaded=1 not_loaded=402:x,416:where.t%20args"), "left rules out: not_loaded=416:where.t%20args", "402"},
+		// cut before 416 is named: the count says it
+		{"engine 1, 416 out, cut", line(r, "1", "loaded=1 not_loaded=402:x"), "engine 1 loaded 1 rules, and 2 of the file's are for it", "402"},
+		{"engine 2, 402 out", line(r, "2", "loaded=2 not_loaded=402:engine_min%203"), "left rules out: not_loaded=402", ""},
+		{"a rule without an id", line(r, "2", "loaded=3 not_loaded=#3:no%20id"), "left rules out: not_loaded=#3", ""},
+		{"an id that only starts alike", line(r, "1", "loaded=2 not_loaded=4160:x"), "", "402"},
+		{"engine 1, an id cut short", line(r, "1", "loaded=2 not_loaded=402:x,416"), "", "402"},
+		{"error", line(r, "1", "loaded=0 error=not%20JSON"), "loaded no rule: error=not%20JSON", ""},
+		{"no count", line(r, "1", ""), "no loaded= count", ""},
+		{"another file", line(other, "1", "loaded=2"), "read another rules file", ""},
+		{"no line", "nginx: configuration file test is successful\n", "no cfm_waf_rules load line", ""},
+		{"the last line counts", line(r, "2", "loaded=1") + line(r, "2", "loaded=3"), "", ""},
+	} {
+		got, newer := r.LoadProblem([]byte(c.out))
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) || IDs(newer) != c.newer {
+			t.Errorf("%s: %q newer %v, want %q newer %s", c.name, got, newer, c.want, c.newer)
+		}
+	}
+	// nothing for this engine: `on` would switch nothing on
+	only2, _ := Parse([]byte(`{"rules":[{"id":402,"engine_min":2}]}`))
+	if got, _ := only2.LoadProblem([]byte(line(only2, "1", "loaded=0 not_loaded=402:x"))); !strings.Contains(got, "loaded no rule") {
+		t.Errorf("no rule for the engine: %q", got)
+	}
+}
+
+func TestDirectivePath(t *testing.T) {
+	for _, c := range []struct{ conf, want string }{
+		{"cfm_waf_rules /a/b.rules;\n", "/a/b.rules"},
+		{"# cfm_waf_rules /no;\ncfm_waf_rules\n  \"/a b\";", "/a b"},
+		{"cfm_waf_rules /a /b;", "unread"},
+		{"cfm_waf_rules /a", "unread"},
+		{"include other.conf;", "unread"},
+		{"# include other.conf;\n", ""},
+		{"# x\n  cfm_waf_rules   '/a/b';", "/a/b"},
+		{"#cfm_waf_rules /a;\n", ""},
+		{"cfm_waf_rules /a#b;", "/a#b"},
+		{"other on; cfm_waf_rules /a;", "/a"},
+		{"xcfm_waf_rules /a;", ""},
+		{"", ""},
+	} {
+		got, on := DirectivePath([]byte(c.conf))
+		if on && got == "" {
+			got = "unread"
+		}
+		if got != c.want {
+			t.Errorf("%q: %q, want %q", c.conf, got, c.want)
+		}
+	}
+}
+
+func TestReadTheShippedFile(t *testing.T) {
+	r, err := Read("../../configs/cfm-waf.rules")
+	if err != nil || len(r.Rules) == 0 {
+		t.Fatalf("%v %v", r, err)
+	}
+	big := filepath.Join(t.TempDir(), "big")
+	if err := os.WriteFile(big, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, maxFile+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("a file past the engine's limit: %v", err)
+	}
+}
