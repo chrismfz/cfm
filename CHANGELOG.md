@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.22
+
 ### Added
 - **Account takeover detector (`account_takeover`, shadow: alerts only).** It
   flags a login from a country that login was not used from in a year,
