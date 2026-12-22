@@ -2167,8 +2167,13 @@ catch-all page), although such files do sit in docroots (a WordPress plugin's
 static-asset locations of `cfm-edge.conf` (css, js, fonts, images, maps) skip
 cfm.lua. Their regex now leaves these names to cfm.lua with a negative
 lookahead built from the detector's `SECRET_BUILD_CONFIG_STEMS`, and
-`cfm_waf_secret_file_test.lua` fails when the two lists differ. Every other
-`.js` stays on the static path, out of every rule's reach.
+`cfm_waf_secret_file_test.lua` fails when the two lists differ. A read
+(GET / HEAD / OPTIONS) of every other `.js` stays on the static path, out of
+every rule's reach. Any other method does not (2026-12-22): a site that
+rewrites unknown files to index.php runs PHP for `POST /x.js`, so the static
+locations hand it to `@cfm_static_write`, which is `location /` with cfm.lua
+(`cfm_static_write_test.lua`). What is left there is a GET whose query attacks
+such a site.
 
 Every exact name in the table (`.env`, `.git`, `.git-credentials`, `.htpasswd`,
 the SSH keys, the histories) also matches its editor copy `name~`.

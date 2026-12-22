@@ -413,8 +413,10 @@ HTTPS only (the micro locations live in the HTTPS server), only from the
 redirect, and only while `MICRO_CACHE_ENFORCE = 1`.
 
 Static (Tier A) is decided in the static-asset location, which skips all of
-`cfm.lua`. Its `access_by_lua_block` calls only `cfm_cache.static_gate()` — no
-WAF, no decision RPC, one table lookup; it returns at once when
+`cfm.lua` for a read (any method but GET / HEAD / OPTIONS leaves for
+`@cfm_static_write`, uncached, through `cfm.lua`). Its `access_by_lua_block`
+calls only the edge-ban check and `cfm_cache.static_gate()` — no WAF, no
+decision RPC, one table lookup; the latter returns at once when
 `SITE_CACHE = 0`. For an armed static tier (not a panel host) it sets
 `$cfm_cache_skip = "0"` and `$cfm_cache_gen`.
 
