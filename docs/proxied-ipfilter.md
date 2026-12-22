@@ -73,8 +73,8 @@ the edge reports to the daemon), and 268 k there is the regression ruled out. So
   challenge / throttle only), so every request is decided and counted, as
   enforce would see them. An address an allow cancels gets a plain, cacheable
   allow.
-- **Not covered:** the static-asset locations (css/js/images, which check only
-  the edge copy of `edgeban`), URLs a client warmed with a clean allow in
+- **Not covered:** a read of a static asset (css/js/images, whose locations check
+  only the edge copy of `edgeban`), URLs a client warmed with a clean allow in
   the 90 s (`decision_cache_ttl_ms`) before it was listed, and a client
   holding a valid clearance cookie (cfm.lua Step 2b returns before the
   decision). The challenge page (`/__cfm_challenge`, reached directly) and

@@ -28,6 +28,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   nodes had no hit on customer traffic. To take only this part back on a node:
   `php_file_body_multipart_mode = "logonly"` in
   `/etc/cfm/cfm_waf_config.lua`.
+- **A POST to a static-looking address no longer skips the WAF.** Requests for
+  css, js, fonts and images go straight to the origin, whatever their method.
+  On a site that sends unknown files to `index.php` (WordPress, vBulletin and
+  most frameworks), `POST /x.js` therefore reached PHP with no WAF rule, no
+  challenge and no traffic rule applied. Only GET, HEAD and OPTIONS take the
+  short path now; every other method goes through the full checks. The change
+  is in the edge config, so it takes effect with the edge reload.
 
 ### Removed
 - **The log module's cost measurement** (`[cfm_log_cost]` lines in the edge's
