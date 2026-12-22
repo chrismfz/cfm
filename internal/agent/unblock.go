@@ -80,6 +80,11 @@ func (c *APIClient) processUnblockPart(ctx context.Context, be firewall.Backend,
 // confirmUnblock logs the unblock's steps, folds its WAF-plane findings into
 // the request's locate result and confirms the request to the API.
 func (c *APIClient) confirmUnblock(id int, ipStr string, found *locate.Result, res *unblock.Result) {
+	if found == nil {
+		// Kept through the WAF findings below: a search that never ran must
+		// not read as one that found nothing (locate.Result.Incomplete).
+		found = &locate.Result{Query: ipStr, Skipped: map[string]string{"search": "did not run"}}
+	}
 	if res != nil {
 		// Each step with its time (one batch step's time is the batch's, on
 		// every IP of it): the line that says where an unblock spent 28 s.
@@ -103,9 +108,6 @@ func (c *APIClient) confirmUnblock(id int, ipStr string, found *locate.Result, r
 		// so cfm-web can label it correctly rather than assuming every finding
 		// is a block.
 		if res.WAF != nil && len(res.WAF.Cleared) > 0 {
-			if found == nil {
-				found = &locate.Result{Query: ipStr}
-			}
 			for _, f := range res.WAF.Cleared {
 				action := locate.ActionMatch
 				switch f.Plane {

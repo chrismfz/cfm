@@ -52,6 +52,18 @@ dryrun; before 2026-11-06 only `mode` was read, so sink rows had none),
 `ttl_sec`, `count`, `section`, `delivery`, `event_id`, up to 5
 sample lines (2 KB each) and the detector's extra fields (JSON).
 
+## Who reads it besides the API
+
+A cfm-web unblock (`internal/agent/ban_reason.go`): `Store.BansOf` gives the
+bans recorded for the address (an IPv6 client: its /64, from `block_net`), and
+the `kind | section` of the one that ends when the live nft element does goes
+out as the reason of the node's own nft ban, which carries none itself. The log
+does not record an unblock, nor a manual ban, so a row alone proves nothing.
+Left over: a permanent element matches any permanent row, so a permanent
+admin-login autoblock or API block (no alert row) after an unblocked permanent
+detector ban reads as the older one. `cfm block` without a TTL does not: it writes
+`cfm.deny`, whose own reason is used.
+
 ## Storage
 
 - `/var/lib/cfm/alerts.db` (SQLite, WAL), `alerts.DefaultPath`. Created 0600

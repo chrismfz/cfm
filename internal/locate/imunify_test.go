@@ -22,8 +22,8 @@ func fakeImunify(t *testing.T, files map[string]string) {
 	agent := fmt.Sprintf(`#!/bin/sh
 d=%q
 case "$*" in
-*--by-ip*) ip=$(echo "$*" | sed 's/.*--by-ip \([^ ]*\).*/\1/'); f="$d/byip-$ip.out"; [ -f "$f" ] && cat "$f" || echo '{"items":[]}';;
-*--limit*) cat "$d/list.out";;
+*--by-ip*) ip=$(echo "$*" | sed 's/.*--by-ip \([^ ]*\).*/\1/'); case "$ip" in *:*/64) ip=$(echo "$ip" | tr / _);; *:*) echo '{"warnings":["Supported only ipv6 /64 networks"]}'; exit 3;; esac; f="$d/byip-$ip.out"; [ -f "$f" ] && cat "$f" || echo '{"items":[]}';;
+*--limit*) [ -f "$d/list.out" ] || exit 1; cat "$d/list.out";;
 esac
 `, dir)
 	for name, body := range map[string]string{"imunify360-agent": agent, "systemctl": "#!/bin/sh\nexit 0\n"} {
@@ -48,6 +48,30 @@ func TestSearchImunify_UnreadableByIPFallsBackToList(t *testing.T) {
 	locs, _, why := searchImunify(context.Background(), []*query{mustQuery(t, "1.2.3.4")})
 	if why != "" || len(locs) != 1 || len(locs[0]) != 1 || locs[0][0].Match != "1.2.3.0/24" {
 		t.Fatalf("locs %+v why %q", locs, why)
+	}
+}
+
+// imunify takes an IPv6 address only as its /64 (exit 3 for the address), and
+// the answer is matched against the address.
+func TestSearchImunify_IPv6AsksForThe64(t *testing.T) {
+	fakeImunify(t, map[string]string{
+		"byip-2001:db8:1:2::_64.out": `{"items":[` + item("2001:db8:1:2::/64", "captcha") + `]}`,
+		"list.out":                   `{"items":[]}`,
+	})
+	for ip, want := range map[string]int{"2001:db8:1:2::7": 1, "2001:db8:1:3::7": 0} {
+		locs, _, why := searchImunify(context.Background(), []*query{mustQuery(t, ip)})
+		if why != "" || len(locs) != 1 || len(locs[0]) != want {
+			t.Errorf("%s: locs %+v why %q, want %d", ip, locs, why, want)
+		}
+	}
+}
+
+// One query whose list cannot be read says so: a covering subnet that
+// --by-ip does not show would read as not listed.
+func TestSearchImunify_SingleQueryNamesAnUnreadList(t *testing.T) {
+	fakeImunify(t, nil)
+	if _, _, why := searchImunify(context.Background(), []*query{mustQuery(t, "1.2.3.4")}); why == "" {
+		t.Error("an unread list was reported as a clean miss")
 	}
 }
 

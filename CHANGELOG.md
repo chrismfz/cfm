@@ -36,6 +36,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   writer into cfm-edge is no CPU win and comes last, after the readings.
   The numbers are in `docs/ROADMAP.md` §9f job 9.
 
+### Changed
+- **An unblock now says why the address was banned.** The nodes told cfm-web
+  where they found an address ("blocked in nft block_v4") and never the
+  reason, because an nft element carries none. The daemon now adds it for its
+  own detectors' bans from the alert log (`WEB/BOT | webdetector`), so it
+  shows in cfm-web's "Found On" and, as a general cause, on the unblock page.
+  A recorded ban counts only when the live element ends when it should, so an
+  earlier ban's reason is never shown for a later one; an IPv6 client is
+  looked up as its /64. A manual or fleet-feed ban goes out without one, as
+  before.
+- **An unblock confirmation says when the search had a gap.** The confirm is
+  always "success", so a node whose nft or imunify read failed looked like one
+  that found nothing. It now sends `incomplete` with the reason, and cfm-web
+  no longer tells the customer "not blocked" from it.
+- **An IPv6 address is found in imunify's lists.** `cfm which`, `cfm unblock`
+  and the unblock search asked `--by-ip` for the full address, which imunify
+  refuses (it takes a /64 only), so for a single IPv6 address its lists were
+  never read.
+
 ## 2026.12.22
 
 ### Added

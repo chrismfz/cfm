@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cfm/internal/alerts"
 	"cfm/internal/edgeengine"
 	"cfm/internal/firewall"
 	"cfm/internal/locate"
@@ -168,7 +169,14 @@ func locateUnblocks(ctx context.Context, reqs []PendingUnblock, opts locate.Opti
 			c.Skipped[k] = v
 		}
 		found[it.ID] = &c
-		for _, l := range c.Locations {
+	}
+	banReasons{store: alerts.Default(), left: banLeft(opts.BE)}.nameBans(ctx, reqs, found)
+	for _, it := range reqs {
+		r := found[it.ID]
+		if r == nil {
+			continue
+		}
+		for _, l := range r.Locations {
 			logging.LogfAPI("[unblock.found] ip=%s source=%s list=%s action=%s match=%s reason=%q",
 				it.IP, l.Source, l.List, l.Action, l.Match, l.Reason)
 		}

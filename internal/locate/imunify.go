@@ -21,6 +21,7 @@ import (
 	"math"
 	"math/bits"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -50,16 +51,16 @@ const imunifyListCap = 10000
 // lists approach it.
 func searchImunify(ctx context.Context, qs []*query) (locs [][]Location, skip []string, why string) {
 	if !binaryExists("imunify360-agent") {
-		return nil, nil, "not installed"
+		return nil, nil, whyNotInstalled
 	}
 	if !imunifyUnitActive() {
-		return nil, nil, "service not active"
+		return nil, nil, whyNotActive
 	}
 
 	// byIP asks --by-ip; unreadable reports output that isn't JSON (runOut
 	// returns stderr with stdout, so a warning on stderr is enough).
 	byIP := func(q *query) (l []Location, why string, unreadable bool) {
-		out, err := runOut(ctx, "imunify360-agent", "ip-list", "local", "list", "--by-ip", q.raw, "--json")
+		out, err := runOut(ctx, "imunify360-agent", "ip-list", "local", "list", "--by-ip", imunifyByIPArg(q), "--json")
 		switch {
 		case ctx.Err() != nil:
 			return nil, "no time left to ask --by-ip", false
@@ -90,11 +91,16 @@ func searchImunify(ctx context.Context, qs []*query) (locs [][]Location, skip []
 
 	out, err := runOut(ctx, "imunify360-agent", "ip-list", "local", "list", "--limit", strconv.Itoa(imunifyListCap), "--json")
 	if len(qs) == 1 {
-		// As before: the --by-ip miss stands unless the list shows more.
+		// The --by-ip miss stands unless the list shows more; without the list
+		// a covering subnet may be missed, so say so.
 		if err != nil {
-			return [][]Location{nil}, nil, ""
+			return nil, nil, "list query failed: " + trimOut(out)
 		}
-		return matchImunifyItems(parseImunifyList(out), qs), nil, ""
+		items := parseImunifyList(out)
+		if items == nil {
+			return nil, nil, "unreadable list: " + trimOut(out)
+		}
+		return matchImunifyItems(items, qs), nil, ""
 	}
 	if err != nil {
 		return nil, nil, "query failed: " + trimOut(out)
@@ -130,6 +136,18 @@ func searchImunify(ctx context.Context, qs []*query) (locs [][]Location, skip []
 		}
 	}
 	return listed, skip, ""
+}
+
+// imunifyByIPArg is what --by-ip is asked for q: an IPv6 address as its /64,
+// the only IPv6 form imunify stores or accepts ("Supported only ipv6 /64
+// networks", exit 3; 8.17.2 on orion, 2026-12-22). The answer is matched
+// against the address itself.
+func imunifyByIPArg(q *query) string {
+	a, err := netip.ParseAddr(strings.TrimSpace(q.raw))
+	if err != nil || !a.Is6() || a.Is4In6() {
+		return q.raw
+	}
+	return netip.PrefixFrom(a.WithZone(""), 64).Masked().String()
 }
 
 // imunifyArray is the list's entries: the "items" array (any key case) or a

@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -446,4 +447,54 @@ func (s *Store) Overview(f Filter) (Overview, error) {
 	}
 	ov.Categories = cats
 	return ov, nil
+}
+
+// banCandidates is how many rows BansOf reads: a repeat offender's bans in
+// force at once are a handful.
+const banCandidates = 50
+
+// BansOf returns, newest first, the bans recorded for a banned element that
+// would still be in force at now: permanent, or a TTL that has not run out.
+// elem is an address, or the /64 an IPv6 client was banned as
+// (firewall.ClientNet). Dry runs and alert-only events are not bans, and
+// neither is a row whose ban was refused because a longer one held
+// (block_kept).
+//
+// The log knows when a ban was made, never that it was lifted: the caller
+// checks a row against the live element (Until) before it trusts one.
+func (s *Store) BansOf(ctx context.Context, elem string, now time.Time) ([]Record, error) {
+	where, args := "ip = ? AND extra NOT LIKE '%\"block_net\":%'", []any{elem}
+	if strings.Contains(elem, "/") {
+		// The row holds the address that triggered the ban. The first group
+		// bounds the index range: extra has no index.
+		first, _, _ := strings.Cut(elem, ":")
+		where, args = "ip >= ? AND ip < ? AND extra LIKE ?", []any{first + ":", first + ";", `%"block_net":"` + elem + `"%`}
+	}
+	args = append(args, now.Unix(), now.Unix(), banCandidates)
+	rows, err := s.ro.QueryContext(ctx, `
+SELECT ts_unix, ip, kind, section, mode, ttl_sec FROM alerts
+WHERE `+where+` AND extra NOT LIKE '%"block_kept":%' AND ts_unix <= ?
+  AND (mode = 'permanent' OR (mode = 'ttl' AND ts_unix + ttl_sec > ?))
+ORDER BY ts_unix DESC, id DESC LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Record
+	for rows.Next() {
+		var r Record
+		if err := rows.Scan(&r.TsUnix, &r.IP, &r.Kind, &r.Section, &r.Mode, &r.TTLSec); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Until is when a TTL ban's row says the ban ends; zero for a permanent one.
+func (r Record) Until() time.Time {
+	if r.Mode == "permanent" {
+		return time.Time{}
+	}
+	return time.Unix(r.TsUnix+r.TTLSec, 0)
 }

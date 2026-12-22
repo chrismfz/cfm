@@ -183,6 +183,11 @@ func (c *APIClient) ConfirmUnblock(id int, ip string, success bool, found *locat
 	if found != nil && len(found.Locations) > 0 {
 		body["found_on"] = found.Locations
 	}
+	// success is always true (it takes the request off the queue), so say when
+	// "found nothing" is not known: cfm-web must not read it as "not blocked".
+	if why := found.Incomplete(); why != "" {
+		body["incomplete"] = why
+	}
 	bodyBytes, _ := json.Marshal(body)
 	req, err := http.NewRequest("POST", u, bytes.NewReader(bodyBytes))
 	if err != nil {
