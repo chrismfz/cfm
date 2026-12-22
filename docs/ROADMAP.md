@@ -54,6 +54,18 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
     Joomla-style boolean probes, in any parameter;
   - XSS per value added almost nothing (3 attacks of 13 hits): leave it out.
 
+  The 261 predate rule 334 (2026-12-21), which catches most of that shape:
+  measured again on 2026-12-22 against the rules as they are now, libinjection
+  adds 13 attack requests and 10 ordinary ones in 3 to 7 days of logs on 8
+  nodes (`docs/waf.md` "libinjection, replayed against today's rules"). Below
+  the bar the plan set (5 to 1), so the shadow is not worth its C dependency;
+  the shapes it adds would fit rule 334. The plan stays in cfm-edge
+  `NATIVE-WAF.md` "libinjection in shadow". Whether to build that shadow
+  awaits the operator's decision.
+  [decided 2026-12-22] Those shapes are not added to rule 334 (operator): 0
+  false positives measured, but only 9 requests that reached a site in 3 to 7
+  days. Reopen if new logs show more of them.
+
   Next, if the operator agrees:
   - a `logonly` family of its own, query arguments first, then body fields
     through `cfm_body`, held from autoblock;

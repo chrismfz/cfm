@@ -27,7 +27,7 @@ date -u +start=%FT%TZ > "$W/totals.txt"
 for f in $(ls -tr $D/access.log-* 2>/dev/null) $D/access.log; do
   case $f in *.gz) c="zcat $f";; *) c="cat $f";; esac
   echo "file $f" >> "$W/totals.txt"
-  $c | LC_ALL=C grep -F ' uri=' | LC_ALL=C grep -F '?' \
+  $c | LC_ALL=C grep -aF ' uri=' | LC_ALL=C grep -aF '?' \
      | LC_ALL=C awk -f "$W/extract.awk" 2>>"$W/totals.txt" \
      | "$W/qscan" >> "$W/hits.tsv" 2>>"$W/totals.txt"
 done

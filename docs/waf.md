@@ -3670,6 +3670,53 @@ so the excludes lost no attack the edge already saw.
 
 What it changes: `docs/ROADMAP.md` §1.
 
+### libinjection, replayed against today's rules (2026-12-22)
+
+**Why.** The 261 missed attacks above were counted before rule 334, which was
+written for their most common shape. `scripts/waf_corpus/libinjection_scan/replay.sh`
+scans a node's kept access logs (SQLi, per value) and sends every flagged
+request that had reached the origin through the Lua WAF the node runs now, so
+a rule added since counts.
+
+**Result.** 8 nodes, 3 to 7 days of logs each, 49.4 M requests with a query,
+75.7 M values: 12,785 flagged, 612 of them at the origin, 391 after the four
+excludes above. Today's rules challenge or block 348. The 43 left:
+
+| | values | requests |
+|---|---|---|
+| attacks (7 clients, 8 client and path pairs) | 20 | 13 |
+| ordinary (a WooCommerce `_category`, a booking form, a media link) | 10 | 10 |
+| one client, the same `and sleep (…)` query on all 8 node hostnames (most likely a test of rule 334) | 13 | 13 |
+
+So libinjection would add little now, at nearly one ordinary request per
+attack. What it would add, as candidate shapes for rule 334, measured for
+false positives the same day with `scripts/waf_corpus/sqli_shape_candidates.lua`
+on the same nodes' logs and on 27,877 ordinary corpus values. Every hit no SQLi
+rule catches today was read (values masked): all were attacks, and none of the
+ordinary values matched.
+
+| shape | not caught today: at the origin / already a 403 | |
+|---|---|---|
+| `(case when (9=9)` | 4 / 55 | candidate |
+| `concat(0x…` | 3 / 1 | candidate |
+| `union select 'a'\|\|…`, `union select concat(0x..,(9*9),..)` | 2 / 0 | candidate: rule 334 left it out by omission (its operand closers have no `\|\|`, no nested parentheses) |
+| `(select 9*9)` | 1 / 0 | candidate |
+| `; and 9=9` | 3 / 0 | left out on purpose: `;` is no value break |
+| `order by 9--` | 2 / 130 | left out on purpose: SQL typed in a search box looks the same (`?s=top 10 order by 2--`) |
+
+**Decision (operator, 2026-12-22): rule 334 stays as it is**, the four
+candidates included. They would have caught 9 requests that reached a site.
+
+One request can hit two shapes. The looser forms do hit ordinary text ("in
+which case when", "credit union selected", a crawler's `'.concat(x,'` from a
+page's JS), so the closed forms matter. Not measured: request bodies, and
+anything older than the logs kept.
+
+**Not covered.** The replay has no per-vhost excludes, headers or bodies: 84 of
+the 348 are blocks on one vhost whose WAF is excluded, so there they still
+pass. One node's log held NUL bytes; the scan now reads such a file whole
+(`grep -a`), where `run.sh` stopped at the first one and reported no error.
+
 ### FP review — rule 101 (`WAF_TRAVERSAL`), 2026-09-05
 
 Six servers, 7 days: **11 507 hits**, ~2 300 IPs, **0 from Greece**, >95 %
@@ -3716,9 +3763,9 @@ only on a clean window.
 - **Tokenizer-level SQLi / XSS evasions** (HTML5 mutation XSS, SQLi with no
   fixed token) slip past the substring detectors. libinjection, checked per
   value, catches some of them: 261 SQLi attack hits the edge let through in
-  2.5 days against 17 legitimate requests ("libinjection, re-measured 2026-12-19";
-  `docs/ROADMAP.md` §1, reopened as a logonly candidate). Until then a shape
-  that passes gets its own measured rule.
+  2.5 days against 17 legitimate requests before rule 334, 13 attack requests
+  against 10 with it ("libinjection, replayed against today's rules";
+  `docs/ROADMAP.md` §1). So a shape that passes gets its own measured rule.
 - **A rule after a short-circuiting `block`** is never evaluated on that
   request, so it never appears in `also_rule_ids` (cost design; see the
   autoblock decision record).
