@@ -31,6 +31,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   20 s. The start guard and `edge_health` check K know `callback=`; check L
   warns when the native callback has switched itself off. Canary first:
   `docs/ssl-collector.md`, "Phase 4a".
+- **A shadow for scrapers spread over many addresses
+  (`signal=distributed_vhost`, `DISTRIBUTED_VHOST_SHADOW`, on by default).**
+  They wear one exact browser UA and send a request or two from each address,
+  so no per-IP limit and often no vhost challenge meets them. While 30 or
+  more clients do that on one vhost within 15 minutes, with almost no image,
+  form or XHR, lines in `cfm.abuse_shadow.log` say how many clients a
+  challenge on that UA on that vhost would meet, how many of them the site
+  served, and how many went on to browse like a person. The client ledger
+  marks each such client (`dv`). Nothing is challenged. Sites behind
+  Cloudflare are left out.
 
 ### Changed
 - **Under `serve=on`, a certificate that differs between the Lua and the

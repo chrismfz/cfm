@@ -417,6 +417,7 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   - `distributed`: **feed a would-challenge shadow.** Key: the exact UA on one vhost, decided over the last minutes and not the closed hour, for a limited time, never the UA node-wide (a UA is a population) and not on a vhost behind a caching CDN. A line per client it would challenge, and the people among them. Challenge only.
   - Groups: G1c is much better than G1b, but G3 waits for who the 1,098 are.
   - The cfm-web list waits for strong input there.
+- **Operator (same day):** yes to the `distributed` shadow. Built as `signal=distributed_vhost` (`challenge-arming.md` §5.3), its bar taken from a replay of the edge logs. The replay already names its people cost: on ekalogeropoulos.gr about 140 clients, mostly Greek visitors by the ledger, wear the same Chrome as a crowd that scrapes the shop.
 
 ### 2026-12-22 — the segment arm's first night: it works, and one node's "clean" networks were a farm's (read-only)
 

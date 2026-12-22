@@ -1147,6 +1147,9 @@ func init() {
 		// The client ledger (client_ledger.go, shadow): one JSON line per
 		// (vhost, client) visit in cfm.clients.log, the replay's corpus.
 		webdet.ConfigureClientLedger(kvBool(kv, "CLIENT_LEDGER", true))
+		// distributed_vhost.go, shadow: the clients a challenge keyed on one
+		// exact browser UA on one vhost would meet.
+		webdet.ConfigureDistributedVhostShadow(kvBool(kv, "DISTRIBUTED_VHOST_SHADOW", true))
 		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", false), kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
