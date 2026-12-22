@@ -800,6 +800,10 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   to their outcome as in G1. Not yet in the key: the header order (needs
   1–2 days of `hdr_order_sample` corpus first: each browser's real order,
   never from memory) and the client's `ck` / `noreuse`.
+  *Read 2026-12-22 night (journal):* one tell matches Greek customers (95
+  browsing clients unchallenged), both tells 1 (a VPN) and 53 % of the farm.
+  Chrome's prefetch proxy (`*.fetch.tunnel.googlezip.net`) shows both and
+  carries real searchers: a rule must leave it out.
 - **G3 (only if G1c reads "few" people):** the segment challenge, P8 with
   the group as segment: on an armed vhost, challenge the clients G1c
   matches instead of every visitor; the aim of §4, fewer people under arms
