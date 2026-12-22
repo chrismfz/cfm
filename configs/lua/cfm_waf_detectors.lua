@@ -8024,7 +8024,10 @@ do -- own scope: the main chunk is at LuaJIT's 200-local limit
 --   OVERSIZE    a POST on the route whose body the edge did not hold whole:
 --               padding would hide the payload.
 -- Keyed on the route, so a post or a search is never read by it: the path or
--- the `routestring` field the site's rewrite fills. That rewrite
+-- the `routestring` field the site's rewrite fills, as vBulletin's router
+-- reads it (it starts with `ajax/render`, whatever ends that segment, and a
+-- template name follows), so another application's `/ajax/renderForm` is not
+-- it. That rewrite
 -- (`^(.*)$ index.php?routestring=$1 [QSA]`) pastes the decoded path into the
 -- query string, so a `%26` in the path starts a new field and a `%252F` is
 -- still a slash (both checked on a live vBulletin 5.7.0). Residual: padding
@@ -8038,13 +8041,16 @@ for f in ([[pagenum pagenumber currentpage currentpagenumber totalpages
   loopiteration resultsperpage screennameindex subchannelsperrow cols monthnum
   timenow eventstartdate]]):gmatch("%S+") do RM_FIELDS[f] = true end
 
--- A PHP comment is made of characters the sink keeps, and `f/**/()` is a call.
+-- A PHP comment is made of characters the sink keeps: `f/**/()` is a call, and
+-- `(1)./**/1` joins two strings where `(1).1` would be a decimal. So a comment
+-- goes, and one right after a dot leaves a second dot, which reads as a join.
 local function strip_comments(p)
   local i = p:find("/*", 1, true)
   if not i then return p end
   local out, from = {}, 1
   while i do
     out[#out + 1] = p:sub(from, i - 1)
+    if i > 1 and p:byte(i - 1) == 46 then out[#out + 1] = "." end
     local _, e = p:find("*/", i + 2, true)
     if not e then return table.concat(out) end
     from = e + 1
@@ -8106,14 +8112,15 @@ function _M.detect_cve_vbulletin_runmaths(uri, method, args, body, headers, _nab
   uri = uri or ""
   local lpath = lower(uri)
   if lpath:find("%", 1, true) then lpath = lower(url_decode_once(lpath)) end
-  local route = has(lpath, "ajax/render")
-  if not route and not field_gate_open(method, args, body, headers, _nab, "ajax/render", true) then
+  local route = lpath:find("/ajax/render[^/]*/[^/]") ~= nil
+  if not route and not has(lpath, "ajax/render")
+     and not field_gate_open(method, args, body, headers, _nab, "ajax/render", true) then
     return nil
   end
   local tag
   local function field(k, v, _, enc)
     if enc and v:find("[%%+]") then v = _form_unescape(v) end
-    if not route and lower(v):find("ajax/render", 1, true) and php_var_name(k) == "routestring" then
+    if not route and lower(v):find("^ajax/render[^/]*/[^/]") and php_var_name(k) == "routestring" then
       route = true
       return
     end

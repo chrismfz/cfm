@@ -80,6 +80,11 @@ fires({ uri = "/ajax/render/some_template", body = "unknown=" .. urlenc((COMPACT
 fires({ uri = "/ajax/render/some_template", body = "unknown=" .. urlenc((COMPACT:gsub("%)%.%(", ")./**/("))) }, "PAYLOAD", "comments in the joins")
 fires({ uri = "/ajax/render/some_template", body = "unknown=" .. urlenc("(((1).-1)^((2).-3))()") }, "PAYLOAD", "joined with a sign, no .(")
 fires({ uri = "/ajax/render/some_template", body = "unknown=" .. urlenc("(((1)..1)^((2)..3))()") }, "PAYLOAD", "joined with a leading-dot number")
+-- a comment between the dot and a digit makes it a join (checked in PHP)
+fires({ uri = "/ajax/render/some_template", body = "unknown=" .. urlenc("(((1)./**/1)^((2)./**/3)^((9**999)./**/9))()") }, "PAYLOAD", "a comment after every dot")
+fires({ uri = "/ajax/render/some_template", body = "unknown=" .. urlenc("(((1)./*9*//**/1)^((2)./*(*/3))/**/()") }, "PAYLOAD", "two comments, and one before the call")
+fires({ uri = "/ajax/renderx/pagenav", body = "pagenum=5%5E3" }, "PAGE_FIELD", "the router matches a prefix")
+fires({ body = "routestring=ajax/renderx/pagenav&pagenum=5%5E3" }, "PAGE_FIELD", "a prefix in routestring")
 -- the route, the ways vBulletin's router and rewrite read it
 fires({ body = "routestring=ajax/render/pagenav/" .. string.rep("a", 600) .. "&pagenum=5%5E3" }, "PAGE_FIELD", "a long routestring")
 fires({ uri = "/forum/ajax/render/pagenav&pagenav[pagenumber]=5^3", body = "x=1" }, "PAGE_FIELD", "a field in the path (%26)")
@@ -111,6 +116,14 @@ clean({ uri = "/forum/index.php", body = ("q=" .. string.rep("a", 60000)):sub(1,
 clean({ uri = "/ajax/render/preview", body = "rawtext=" .. urlenc("$a = f(1).(2); if ($x & (1 << 3)) { return ($a ^ $b); }") }, "code")
 clean({ uri = "/forum/index.php", body = "routestring=ajax/api/content_text&pagenum=" .. urlenc(PF) }, "another route")
 clean({ uri = "/forum/index.php", body = "q=see+ajax/render/pagenav&pagenum=5%5E3" }, "the route named in another field")
+-- another application's own ajax/render* endpoint
+local PAD = ("x=" .. string.rep("a", 60000)):sub(1, 32768)
+clean({ uri = "/module/shop/ajax/renderForm", body = PAD }, "a large form to /ajax/renderForm")
+clean({ uri = "/module/shop/ajax/renderForm", body = "total=1%262" }, "a field of /ajax/renderForm")
+clean({ uri = "/index.php/ajax/render", body = PAD }, "/ajax/render with no template")
+clean({ uri = "/myajax/rendering/preview", body = PAD }, "/myajax/rendering/preview")
+clean({ uri = "/forum/index.php", body = "routestring=x/ajax/render/pagenav&pagenum=5%5E3" }, "ajax/render inside another route")
+clean({ uri = "/ajax/render/preview", body = "rawtext=" .. urlenc("(1.5/*a*/)^2 + (2./*b*/5)^2 (see) /* note */ (x)") }, "mathematics with comments")
 clean({ uri = "/shop/", body = "count=(1)(2)&index=5%5E3" }, "another application")
 
 -- ── Next to an armed block, the held rule does not take the headline ────────
@@ -131,6 +144,7 @@ do
     "routestring=" .. string.rep("ajax/render", 20000),
     "a=" .. string.rep("(", 80000) .. "^.(" .. string.rep(")", 80000) .. "(",
     "a=" .. string.rep("(9.(1)^", 30000) .. ")(",
+    "a=^)(" .. string.rep("./**/", 25000),
     "a=^" .. string.rep("/*", 60000) .. ")(.(",
     string.rep("[", 100000) .. "=(",
     string.rep("a[", 50000) .. "]=(^",

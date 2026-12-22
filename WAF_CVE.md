@@ -755,9 +755,11 @@ the payload and nothing stopped it. 10043 is not 10015 again:
   `(1.5)^2 + (2.5)^2 + …`, calls nothing.
 - `OVERSIZE` refuses a POST on the route that is larger than the 32 KB the
   edge holds, since padding would hide the payload.
-- The route is read in the path (`%26` and `%252F` included: vBulletin's
-  rewrite pastes the decoded path into the query string) and in
-  `routestring`.
+- The route is what vBulletin's router accepts: `ajax/render`, whatever ends
+  that segment, and a template name after it, so another application's
+  `/ajax/renderForm` is not read. It is read in the path (`%26` and `%252F`
+  included: vBulletin's rewrite pastes the decoded path into the query
+  string) and in `routestring`.
 - Its ban is held, so a wrong hit costs one refused preview, not a banned
   user.
 
