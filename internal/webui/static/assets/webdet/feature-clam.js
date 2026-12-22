@@ -14,7 +14,7 @@
 import { initChart, chartColors, onThemeChange } from "../shared/chart-theme.js";
 import {
   WINDOWS, DEFAULT_WINDOW, PAGE_LIMIT, AUTO_FETCH_ROWS, TABLE_PAGE, OUTCOMES,
-  windowOf, windowStart, windowDays, needMore, inWindow, outcomeOf, modeText, geoLabel,
+  windowOf, windowStart, windowDays, needMore, inWindow, outcomeOf, modeText, wafText, geoLabel,
   requestLine, filterRows, aggregate, sameIP, summarize, perDay, fmtWhen, relTime, fmtInt,
   buildCSV, isIgnored, signatureOf,
 } from "./clam-model.js";
@@ -379,6 +379,7 @@ export const clamMixin = {
     // ── table helpers ────────────────────────────────────────────────────
     clamOutcome(row) { return outcomeOf(row); },
     clamModeText(row) { return modeText(row); },
+    clamWAFText(row) { return wafText(row); },
     clamGeo(row) { return geoLabel(row); },
     clamRequest(row) { return requestLine(row); },
     clamWhen(ts) { return fmtWhen(ts); },

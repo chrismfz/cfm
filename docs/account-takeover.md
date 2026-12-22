@@ -16,13 +16,17 @@ section's `BLOCK` policy, whatever that says.
 | cPanel | a risky action within 15 minutes | nodes with cPanel's `access_log` |
 | ssh | a password, or a key that login never used | any host |
 | FTP | an executable file uploaded | any host with pure-ftpd |
+| WordPress | code put on the site, a plugin installed or a user added, within an hour of the login | sites behind the edge |
 | mail | nothing here: `mail_hijack` judges it (`docs/mail-abuse.md`) | |
 
 Code:
 - `internal/detectors/takeover`: the parsers of cPanel's logs, the history,
   the engine, the detector; `internal/detectors/account_takeover_register.go`:
   the section.
-- `internal/logins`: the feed of successful ssh, FTP and mail logins.
+- `internal/logins`: the feed of successful ssh, FTP, mail and WordPress
+  logins.
+- `internal/webdetector/wp_admin_feed.go`: what reports the WordPress ones;
+  `internal/detectors/takeover/wordpress.go`: their judgment.
 - `internal/logingeo`: the geo lookup and the corporate-gateway list, shared
   with the mail hijack check.
 
@@ -126,6 +130,7 @@ which is the thief's.
 | calls with no session | their own places |
 | FTP virtual user | its own places, never its owner's |
 | webmail, IMAP, POP3, SMTP | nothing: a thief opens webmail too, as in the incident, and a mailbox's user abroad is not the account's owner |
+| WordPress login that got an admin page | the site's places |
 | `ALLOW_NETS`, root's own WHM transfer, the host itself | nothing, and is not judged |
 
 - A session from a known place is learned when it starts, and on each further
@@ -219,6 +224,67 @@ logged.
 A `POST /json-api/cpanel` whose module and function sit in the body cannot be
 told apart and is not counted. Add a request here only from a log line.
 
+## WordPress
+
+In December 2026 stolen WordPress passwords were used on about ten hosted
+sites. The login is valid, so the WAF has nothing to refuse. Then came a
+plugin upload, or WPCode installed through the REST API with a snippet that
+wrote a PHP file. The second kind uploads nothing, so ClamAV has nothing to
+scan either.
+
+**What is read.** The edge's lines, in the webdetector: a `wp-login.php` POST
+the site answered with its real logged-in cookie (`authOutcome` = ok), and for
+an hour after it what the same client was answered on the same host. Without
+a login seen the same requests prove nothing: a stranger's POST to
+`user-new.php` is answered 302 too, to the login page.
+
+| kind | requests (answered by the site) |
+|---|---|
+| plugin or theme uploaded | `POST …/wp-admin/update.php?action=upload-plugin` or `upload-theme`, 200 |
+| plugin or theme installed | `update.php?action=install-plugin` or `install-theme`, 200; `POST /wp/v2/plugins` (REST, `/wp-json/` or `rest_route=`), 2xx |
+| WPCode snippet saved | `POST …/wp-admin/admin.php?page=wpcode…` |
+| file editor | `POST …/plugin-editor.php`, `theme-editor.php` |
+| user added | `POST …/user-new.php`, 302; `POST /wp/v2/users`, 2xx |
+
+**The history is the site's** (`wp:<host>`): the edge sees no user name. Only
+a login that then got a staff page teaches a place: one of the wp-admin pages
+WordPress refuses to a customer (`edit.php`, `plugins.php`, `users.php`,
+`options-*.php` and so on, `wpStaffPages`). The dashboard, the profile page and
+a plugin's own page (`admin.php?page=`) do not count, since a registered user
+can open them: a shop's customers log in at the same form. The cPanel
+account's own history is not used: that is another password.
+
+**Judging.** New is a country none of the site's staff logged in from, except
+`WORDPRESS_HOME` (GR, CY: the owners, their developers and the host).
+`MIN_HISTORY_DAYS` does not apply: two of the sites abused in December had one
+day of history. A login that is new and
+
+- put code on the site (upload, snippet, editor): **critical** when the site
+  has earlier admin logins, a warning when it has none. Published at once,
+  also after a warning for the same login (WPCode installed, then a snippet);
+- installed a plugin or added a user: a warning, once the client was quiet for
+  `WINDOW`.
+
+One account and country is one incident (`takeover:<account>:<CC>:wordpress`),
+whichever of its sites: an owner of many sites logs in to all of them from the
+same VPN. The alert names the first; look at the account's other sites too.
+
+**Measured** on the origin logs (about six weeks to 2026-12-22; the sample
+script counted a served admin page as history, not a login):
+
+- rigel: ten site and country pairs, all ten thieves, on three sites; nine
+  within an hour of a login.
+- virgo: seven pairs after a login. Six are thieves, on three sites (four of
+  the six with no history: warnings); one is a developer's test site.
+- mars: one owner of a group of sites, travelling or on a VPN (four
+  countries in a week): not a thief, and what a false alert will look like.
+- orion: one developer's test site. titan, earth: none after a login.
+
+**Not alerted: posts created through the REST API.** The same campaign wrote
+spam posts that way on two sites, but so does a reseller's own publishing
+tool, from a VPN, on ten of its sites. What tells them apart is the number of
+countries (one, against more than fifty), not the request.
+
 ## The finding
 
 **One account and one new country is one incident**, whichever services and
@@ -232,7 +298,7 @@ learned, so without this an owner behind a foreign VPN
 would alert at every address it gives them (earth: 7 times in 4 weeks).
 
 - `detection_history`: type `account_takeover`, key
-  `takeover:<account>:<country>[:<ssh key>|:ftp:<user>|:api]`, or
+  `takeover:<account>:<country>[:<ssh key>|:ftp:<user>|:api|:wordpress]`, or
   `takeover:<account>:AS<n>` for a new network; severity, the message.
 - Notifier: kind `ACCOUNT/TAKEOVER` (category ACCOUNT in the alert log),
   section `account_takeover` (a `notify.conf` override on it mutes or routes
@@ -263,6 +329,8 @@ the same client also: webmail <mailbox> — a likely account takeover (shadow: n
 | `EVERY` | `10s` | |
 | `WINDOW` | `15m` | risky actions this long after the session's start count |
 | `WATCH_SSH` / `WATCH_FTP` / `WATCH_MAIL` | `1` | take that service's logins |
+| `WATCH_WORDPRESS` | `1` | take the WordPress sites' logins |
+| `WORDPRESS_HOME` | `GR, CY` | countries a WordPress login is never new from; `none` = no such country |
 | `LEARN_DAYS` | `14` | ssh keys are only learned this long after the first one seen |
 | `ACCESS_LOG` | `/usr/local/cpanel/logs/access_log` | `none`, or absent, = no cPanel part |
 | `SESSION_LOG` | `/usr/local/cpanel/logs/session_log` | `none` = not read (WHM transfers read as `session_link`, so root's own are judged) |
@@ -295,6 +363,15 @@ login feed and one store.
   with nothing risky makes its place known the day after.
 - **Under `MIN_HISTORY_DAYS` nothing is judged**, risky or not, and what was
   used from is learned.
+- **WordPress: what the edge cannot see.** An action named only in the POST
+  body (`admin-ajax.php`: a plugin installed from the plugins page, the newer
+  file editor), another snippet plugin, a login page that does not answer at
+  `wp-login.php`, a login that reached the site around the edge or through a
+  client on the bypass list (QUIC.cloud). A thief in `WORDPRESS_HOME` is not
+  seen. A restart of the daemon forgets who is logged in, so what they do next
+  is not seen until their next login (a detector reload forgets nothing).
+- **WordPress starts with no history.** For the first weeks after the upgrade
+  a developer abroad is a warning the first time they change code on a site.
 - **Same country, no finding.** A thief in the owner's country is not seen,
   but for the cPanel new-network case.
 - **A stolen ssh key** used from a new country is a finding for root only.

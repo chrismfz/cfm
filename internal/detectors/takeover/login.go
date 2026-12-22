@@ -25,8 +25,13 @@ func (e *Engine) OnLogins(evs []logins.Event) {
 	var ask []string
 	seen := map[string]bool{}
 	for _, ev := range evs {
-		if i := strings.LastIndexByte(ev.User, '@'); i >= 0 {
-			d := strings.ToLower(ev.User[i+1:])
+		d := ""
+		if ev.Service == logins.WordPress {
+			d = wpSiteOf(ev.User)
+		} else if i := strings.LastIndexByte(ev.User, '@'); i >= 0 {
+			d = strings.ToLower(ev.User[i+1:])
+		}
+		if d != "" {
 			if _, ok := e.owners[d]; !ok && !seen[d] {
 				seen[d] = true
 				ask = append(ask, d)
@@ -50,6 +55,12 @@ func (e *Engine) onLogin(ev logins.Event) {
 		return // the host itself: webmail, a local relay, a panel's own client
 	}
 	ck := ipkey.Client(ev.IP)
+	if ev.Service == logins.WordPress {
+		if e.cfg.WordPress {
+			e.onWordPress(ev, ck)
+		}
+		return
+	}
 	account, virtual := ev.User, false
 	if i := strings.LastIndexByte(ev.User, '@'); i >= 0 {
 		account, virtual = e.ownerOf(strings.ToLower(ev.User[i+1:]), ev.At), true

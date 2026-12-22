@@ -41,6 +41,31 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   served, and how many went on to browse like a person. The client ledger
   marks each such client (`dv`). Nothing is challenged. Sites behind
   Cloudflare are left out.
+- **The ClamAV alert says what the WAF did with the same upload.** The edge
+  scans an upload only when the WAF did not block it, but the alert, the log,
+  the history row and the ClamAV page did not say whether the WAF had logged
+  it, challenged it, found nothing or not looked at all. They do now
+  (`waf=none | partial | logonly:<rule> | challenge:<rule> | off`;
+  `partial` = the site's own WAF excludes were on; `docs/clamav.md`). It needs
+  the new edge Lua: until the edge is reloaded it reads "not reported".
+- **An alert when a stolen WordPress login is used
+  (`account_takeover`, shadow).** A login to a site's `wp-login.php` from a
+  country none of its admins logged in from, followed within an hour by a
+  plugin upload, a WPCode snippet, an edited plugin or theme file (critical),
+  a plugin install or a new user (warning), is an ACCOUNT/TAKEOVER alert and
+  an `account_takeover` history event. In December this pattern was seen on
+  several hosted sites, where neither the WAF nor ClamAV could see an attack.
+  Greece and Cyprus are never new (`WORDPRESS_HOME`); `WATCH_WORDPRESS = 0`
+  turns it off. Nothing is blocked. Expect a few warnings in the first weeks,
+  while the sites have no login history (`docs/account-takeover.md`).
+
+### Security
+- **New WAF rule 10044 blocks the Tatsu Builder / Typehub font upload**
+  (CVE-2021-25094, Tatsu before 3.3.12), which unpacks a zip with a PHP file
+  under `wp-content/uploads` for anyone, without a login. It was tried against
+  a hosted site on 2026-12-03 and only ClamAV noticed. The rule refuses a zip
+  with a PHP name, and any such upload without a WordPress login. It answers
+  403 and does not ban (`RULE_10044 = 1` in `[waf_security]` arms the ban).
 
 ### Changed
 - **Under `serve=on`, a certificate that differs between the Lua and the

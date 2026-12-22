@@ -229,7 +229,7 @@ do
   for id in (src:match("local BURNIN_ENFORCE_IDS = (%b{})") or ""):gmatch('%["(%d+)"%] = true') do ids[#ids + 1] = id end
   table.sort(ids)
   local got = table.concat(ids, " ")
-  check(got == "10011 10021 10024 10027 10028 10030 10031 10033 10034 10039 10040 10041 10042 10043",
+  check(got == "10011 10021 10024 10027 10028 10030 10031 10033 10034 10039 10040 10041 10042 10043 10044",
         "BURNIN_ENFORCE_IDS changed (got " .. got .. "): WAF_CVE.md §1.5 lists it too")
 end
 

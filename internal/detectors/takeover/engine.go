@@ -46,6 +46,11 @@ type Config struct {
 	SkipRootTransfer bool           // a session root opened from WHM (xfercpanel) is the operator's own
 	LearnDays        int            // ssh keys are only learned this long after the first one seen
 	SSH, FTP, Mail   bool           // take these services' logins (internal/logins)
+	WordPress        bool           // the same for WordPress sites' logins
+	// WPHome: countries (ISO codes) a WordPress login is never new from: the
+	// site's owner, its developers and the host are there, and the edge knows
+	// no user name to tell them apart by.
+	WPHome map[string]bool
 }
 
 func (c *Config) defaults() {
@@ -115,7 +120,7 @@ type action struct {
 // session is one login of one client. The exported fields are what a restart
 // keeps of an open one from a new place (history.Open).
 type session struct {
-	Service string `json:"service"` // svcCPanel, logins.SSH, logins.FTP
+	Service string `json:"service"` // svcCPanel, logins.SSH, logins.FTP, logins.WordPress
 	// Account is who the finding is about: the cPanel account or system
 	// user, an FTP virtual user's owner when known. Principal is whose
 	// history the login is judged against and teaches.
@@ -144,6 +149,9 @@ type session struct {
 	// Files are the executable files it uploaded: over FTP, or to cPanel when
 	// a body fact matched an answered upload (pair)
 	Files []filePart `json:"files,omitempty"`
+	// Admin: WordPress served it an admin page. Only such a login teaches a
+	// place: a shop's customers log in at the same form.
+	Admin bool `json:"admin,omitempty"`
 	// Answered: the uploads cPanel answered, no body fact matched yet
 	Answered  []time.Time `json:"answered,omitempty"`
 	Done      bool        `json:"done,omitempty"`       // published, or part of a published incident
@@ -163,7 +171,7 @@ type Finding struct {
 	ClientKey string
 	Country   string
 	ASN       uint
-	Service   string // cpanel, ssh, ftp
+	Service   string // cpanel, ssh, ftp, wordpress
 	User      string // the login name (an FTP virtual user differs from Account)
 	Origin    string
 	Creator   string
@@ -490,17 +498,19 @@ func (e *Engine) begin(s *session) {
 		s.Novelty = ""
 	}
 	if s.NewPlace {
-		e.unsaved = true
+		// a shop's customer from abroad is not worth a save: sawAdmin and
+		// act ask for one
+		e.unsaved = e.unsaved || s.Service != logins.WordPress
 	} else {
 		e.learn(s, s.Start)
 	}
 }
 
 // viewFor is the history a session is judged against: an FTP virtual user's
-// own and its owner's.
+// own and its owner's; a WordPress site's only its own (another password).
 func (e *Engine) viewFor(s *session) view {
 	v := e.hist.view(s.Principal, s.Start)
-	if s.Principal != s.Account {
+	if s.Principal != s.Account && s.Service != logins.WordPress {
 		v = v.merge(e.hist.view(s.Account, s.Start))
 	}
 	return v
@@ -547,6 +557,9 @@ func (e *Engine) setLinkOrigin(s *session, l loginLink) {
 // novelty judges a session's place against the login's history.
 func (e *Engine) novelty(s *session) string {
 	cpanel, minDays := s.Service == svcCPanel, e.cfg.MinHistoryDays
+	if s.Service == logins.WordPress {
+		return e.noveltyWP(s)
+	}
 	if s.CC == "" || s.hist.days(s.Cred, cpanel, minDays) < minDays {
 		return ""
 	}
@@ -563,7 +576,7 @@ func (e *Engine) novelty(s *session) string {
 
 // learn records the session's day and place in the login's history.
 func (e *Engine) learn(s *session, at time.Time) {
-	if s.exempt != "" || s.Done {
+	if s.exempt != "" || s.Done || !s.teaches() {
 		return
 	}
 	if s.CC == "" && s.Cred != "" {
@@ -575,9 +588,10 @@ func (e *Engine) learn(s *session, at time.Time) {
 
 // closeAt is when a session's window has closed. An FTP session's runs from
 // its last activity (a client logs in again for every few files), for a day
-// at most: one that syncs all day is learned too.
+// at most: one that syncs all day is learned too. A WordPress session's does
+// the same: its actions are read for an hour after each login.
 func (e *Engine) closeAt(s *session) time.Time {
-	if s.Service != logins.FTP {
+	if s.Service != logins.FTP && s.Service != logins.WordPress {
 		return s.Start.Add(e.cfg.Window + grace)
 	}
 	at, most := s.Last.Add(e.cfg.Window+grace), s.Start.Add(24*time.Hour)
@@ -595,6 +609,9 @@ func (e *Engine) Tick(now time.Time) {
 	e.sendRows()
 	for _, s := range e.sessions {
 		if s.Done {
+			if e.worse(s) {
+				e.publishIncident(s, severityWP(s), now)
+			}
 			e.stillSeen(s)
 			continue
 		}
@@ -609,12 +626,12 @@ func (e *Engine) Tick(now time.Time) {
 		if s.Origin == originLink && now.Before(s.Start.Add(grace)) {
 			continue // session_log may still say it was root's
 		}
-		if sev == "critical" || s.Service == logins.SSH || !now.Before(e.closeAt(s)) {
+		if sev == "critical" || s.Service == logins.SSH || s.ranCode() || !now.Before(e.closeAt(s)) {
 			e.publishIncident(s, sev, now)
 		}
 	}
 	for key, s := range e.sessions {
-		if s.NewPlace && !s.Done && s.LearnedOn == 0 && s.exempt == "" && !now.Before(e.closeAt(s)) &&
+		if s.NewPlace && !s.Done && s.LearnedOn == 0 && s.exempt == "" && s.teaches() && !now.Before(e.closeAt(s)) &&
 			!e.incidentIn(s.Account, s.CC, now) {
 			e.learn(s, s.Start) // a new place, nothing risky: the owner abroad
 			e.unsaved = true
@@ -723,6 +740,11 @@ func incidentKey(s *session) string {
 	if s.Cred != "" {
 		return "takeover:" + s.Account + ":" + s.CC + ":" + s.Cred
 	}
+	if s.Service == logins.WordPress {
+		// one per account, not per site: the owner of four sites who logs in
+		// to all of them from abroad is one incident (mars, Nov 2026)
+		return "takeover:" + s.Account + ":" + s.CC + ":wordpress"
+	}
 	if s.Principal != s.Account { // an FTP virtual user: a password of its own
 		return "takeover:" + s.Account + ":" + s.CC + ":" + s.Principal
 	}
@@ -766,6 +788,7 @@ func sevRank(sev string) int {
 //     keys, one known key.)
 //   - FTP: critical for an executable file uploaded from a new country,
 //     nothing otherwise.
+//   - WordPress: severityWP.
 func (e *Engine) severity(s *session) string {
 	switch s.Service {
 	case logins.SSH:
@@ -782,6 +805,8 @@ func (e *Engine) severity(s *session) string {
 			return "critical"
 		}
 		return ""
+	case logins.WordPress:
+		return severityWP(s)
 	}
 	exec := len(s.Files) > 0
 	switch {
@@ -843,7 +868,7 @@ func (e *Engine) snapshot() {
 	h := e.hist
 	h.Open, h.Uploads, h.Links = nil, map[string][]upload{}, nil
 	for _, s := range e.sessions {
-		if s.exempt == "" && s.NewPlace && s.LearnedOn == 0 {
+		if s.exempt == "" && s.NewPlace && s.LearnedOn == 0 && (s.teaches() || len(s.Actions) > 0) {
 			h.Open = append(h.Open, s)
 		}
 	}
@@ -860,10 +885,13 @@ func (e *Engine) resume() {
 	h := e.hist
 	for _, s := range h.Open {
 		e.exemptByAddress(s) // ALLOW_NETS may be what changed
-		if s.exempt != "" {
+		if s.exempt != "" || (s.Service == logins.WordPress && !e.cfg.WordPress) {
 			continue
 		}
 		s.hist = e.viewFor(s)
+		if s.Service == logins.WordPress { // WORDPRESS_HOME too
+			s.Novelty = e.noveltyWP(s)
+		}
 		e.sessions[s.ID] = s
 		if s.Origin == originLink {
 			e.waiting[s.LinkID] = s.ID

@@ -489,6 +489,13 @@ var wafRuleIDs = []WAFRule{
 	// held per rule (its predecessor 10015 was removed for a ban on forum
 	// mathematics). Late, with the held rules; in BURNIN_ENFORCE_IDS.
 	{ID: 10043, Name: "rule_cve_vbulletin_runmaths", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	// 10044: Tatsu Builder / Typehub unauthenticated font-zip upload to RCE
+	// (CVE-2021-25094): admin-ajax.php action=add_custom_font with a PHP
+	// name in the zip (PHP_IN_ZIP), or without a WordPress login cookie
+	// (ANON). Edge 403 only: the ban is held per rule (an editor whose login
+	// expired sends the ANON shape). Late, with the held rules; in
+	// BURNIN_ENFORCE_IDS.
+	{ID: 10044, Name: "rule_cve_tatsu_font_upload", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

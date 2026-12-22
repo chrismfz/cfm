@@ -1883,11 +1883,14 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- OVERSIZE without a login, ban held) are enforced there too.
 -- 10043 (vBulletin runMaths, CVE-2026-61511) is a POST to index.php, which
 -- can come chunked.
--- check() runs the held ones (10028, 10040, 10041, 10042, 10034, 10043,
+-- 10044 (Tatsu font upload, CVE-2021-25094) is an admin-ajax.php upload; a
+-- chunked or large one is in burn-in.
+-- check() runs the held ones (10028, 10040, 10041, 10042, 10034, 10043, 10044,
 -- 10031 / 10033) early in the burn-in second pass only.
 local BURNIN_ENFORCE_IDS = { ["10011"] = true, ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
                              ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
-                             ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true }
+                             ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true,
+                             ["10044"] = true }
 
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
 -- Steps 2b-4 like a clean request (it used to route to the origin there and
@@ -2163,7 +2166,7 @@ if waf_runs then
         -- notify() returns non-nil ONLY when the vhost runs in inline mode and
         -- the bridge answered block=true (infected, not sig-ignored, not
         -- dry-run). Every failure inside is fail-open (nil) by contract.
-        local cv = clamav.notify(ip, reason)
+        local cv = clamav.notify(ip, reason, waf_action, waf_rule_id)
         if cv and cv.block then
           ngx.header["X-CFM-Action"] = "clam_block"
           log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..
@@ -2389,7 +2392,7 @@ if waf_runs then
       -- No WAF rule fired (or the WAF raised under fail_open and inspected
       -- nothing): scan the upload.
       if clamav_ok then
-        local cv = clamav.notify(ip, nil)
+        local cv = clamav.notify(ip, nil, not waf_ran and "off" or (waf_critical_only or skip_rule_ids) and "partial" or "none")
         if cv and cv.block then
           ngx.header["X-CFM-Action"] = "clam_block"
           log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..
@@ -2401,7 +2404,7 @@ if waf_runs then
   end
 end
 if not waf_ok and clamav_ok then
-  local cv = clamav.notify(ip, nil)
+  local cv = clamav.notify(ip, nil, "off")
   if cv and cv.block then
     ngx.header["X-CFM-Action"] = "clam_block"
     log_route(ngx.WARN, "clam_block ip=" .. ip .. " host=" .. host ..

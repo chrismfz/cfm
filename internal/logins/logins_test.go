@@ -49,3 +49,19 @@ func TestMailHasItsOwnBound(t *testing.T) {
 		t.Fatalf("%d events, %d lost, last %+v", len(ev), lost, ev[len(ev)-1])
 	}
 }
+
+// WordPress logins (a busy shop's customers) never push out an ssh one.
+func TestWordPressHasItsOwnBound(t *testing.T) {
+	Take()
+	Report(Event{Service: SSH, User: "deploy", IP: "203.0.113.5"})
+	for i := 0; i < maxPendingW+10; i++ {
+		Report(Event{Service: WordPress, User: "shop.example.gr", IP: "203.0.113.5"})
+	}
+	ev, lost := Take()
+	if lost != 0 || len(ev) > maxPendingW+1 || ev[len(ev)-1].User != "deploy" {
+		t.Fatalf("%d events, %d lost", len(ev), lost)
+	}
+	if ev, _ := Take(); len(ev) != 0 {
+		t.Fatal("taken twice")
+	}
+}

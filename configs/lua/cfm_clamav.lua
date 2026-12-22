@@ -347,7 +347,13 @@ end
 -- { block = true, signature = "<sig>" } and the caller (cfm.lua) serves the
 -- 403. Async mode never returns a value; every inline failure is fail-open
 -- (nil).
-local function notify_impl(ip, waf_tag)
+--
+-- waf_action / waf_rule: what the WAF did with this upload, for the report
+-- only (docs/clamav.md "What the WAF did"): "none" (it ran, no rule matched),
+-- "partial" (the same, with some of its rules off for this site),
+-- "logonly" / "challenge" / "challenge_v2" with the rule id, or "off" (it did
+-- not inspect the request). A block never gets here.
+local function notify_impl(ip, waf_tag, waf_action, waf_rule)
     if not CFG.enabled then return nil end
 
     local method = ngx.req.get_method()
@@ -410,6 +416,8 @@ local function notify_impl(ip, waf_tag)
         filename       = extract_filename(),
         body_file      = scan_path,
         reason         = waf_tag or "",
+        waf            = waf_action and tostring(waf_action) or nil,
+        waf_rule_id    = waf_rule and tostring(waf_rule) or nil,
         already_copied = already_copied,
     })
 
@@ -428,8 +436,8 @@ local function notify_impl(ip, waf_tag)
     return nil
 end
 
-function _M.notify(ip, waf_tag)
-    local ok, res = pcall(notify_impl, ip, waf_tag)
+function _M.notify(ip, waf_tag, waf_action, waf_rule)
+    local ok, res = pcall(notify_impl, ip, waf_tag, waf_action, waf_rule)
     if not ok then
         ngx.log(ngx.ERR, "[cfm_clamav] unexpected error: ", res)
         return nil

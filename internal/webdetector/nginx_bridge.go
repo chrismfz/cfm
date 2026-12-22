@@ -871,6 +871,8 @@ type nginxUploadMsg struct {
 	Filename      string `json:"filename,omitempty"`
 	BodyFile      string `json:"body_file"`
 	Reason        string `json:"reason,omitempty"`
+	WAF           string `json:"waf,omitempty"`         // clam.WAFOutcome.Action; absent from an older edge
+	WAFRuleID     string `json:"waf_rule_id,omitempty"` // the rule behind it
 	AlreadyCopied bool   `json:"already_copied,omitempty"`
 }
 
@@ -898,8 +900,10 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 	reason := strings.TrimSpace(msg.Reason)
 	filename := strings.TrimSpace(msg.Filename)
 
-	logging.LogfCLAM("[upload] ip=%s host=%s uri=%s filename=%q reason=%s",
-		ip, host, uri, filename, reason)
+	waf := clam.NewWAFOutcome(msg.WAF, msg.WAFRuleID, reason)
+
+	logging.LogfCLAM("[upload] ip=%s host=%s uri=%s filename=%q reason=%s waf=%s",
+		ip, host, uri, filename, reason, waf.Token())
 
 	cw := b.clamWired()
 	if bodyFile == "" || cw.mgr == nil || !cw.mgr.Enabled() {
@@ -956,6 +960,7 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		URI:         uri,
 		FileName:    filename,
 		Reason:      label,
+		WAF:         waf,
 		TempCopy:    true,
 		InfectedDir: cw.infected,
 	})
@@ -1059,6 +1064,7 @@ func (b *NginxBridge) handleUploadScanSync(w http.ResponseWriter, r *http.Reques
 		URI:         uri,
 		FileName:    filename,
 		Reason:      "UPLOAD:inline",
+		WAF:         clam.NewWAFOutcome(msg.WAF, msg.WAFRuleID, msg.Reason),
 		InfectedDir: cw.infected,
 	})
 	logging.LogfCLAM("[upload_sync] ip=%s host=%s uri=%s verdict=%s block=%v sig=%q",

@@ -105,6 +105,22 @@ export function modeText(row) {
   return p.sig_ignored ? `${base.split(" (")[0]} · signature ignored, log-only` : base;
 }
 
+// wafText: what the edge WAF did with the same request (payload.waf; the
+// twin of clam.WAFOutcome.Text). A row without it was not reported.
+export function wafText(row) {
+  const p = row?.payload || {};
+  const rule = p.waf_rule_id ? ` (rule ${p.waf_rule_id}${p.waf_reason ? `, ${p.waf_reason}` : ""})` : "";
+  switch (p.waf) {
+    case "none": return "not stopped: no rule matched";
+    case "partial": return "not stopped: no active rule matched (this site has WAF excludes)";
+    case "logonly": return `not stopped: only logged${rule}`;
+    case "challenge":
+    case "challenge_v2": return `challenged: the site gets the upload only if the visitor passes${rule}`;
+    case "off": return "not checked: the WAF did not inspect this request";
+    default: return "not reported";
+  }
+}
+
 export function geoLabel(row) {
   const parts = [];
   if (row?.country) parts.push(String(row.country));
@@ -320,6 +336,7 @@ const CSV_COLUMNS = [
   ["outcome", (r) => outcomeOf(r).label],
   ["mode", (r) => r?.payload?.mode || "async"],
   ["ignored_by", (r) => r?.payload?.ignored_by],
+  ["waf", (r) => (r?.payload?.waf ? wafText(r) : "")],
 ];
 
 // buildCSV: one header line + one line per row, CRLF-separated. The evidence

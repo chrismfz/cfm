@@ -42,9 +42,13 @@ func (e *Engine) finding(s *session, sev string) Finding {
 		if s.User != s.Account {
 			what += " as " + s.User
 		}
+	case logins.WordPress:
+		what, login = "WordPress login on "+s.User, "this site"
 	}
 	var why string
-	if s.Novelty == "country" {
+	if s.Service == logins.WordPress && len(places) == 0 {
+		why = fmt.Sprintf("a foreign country, and no earlier admin login is known here (in %d days)", e.cfg.HistoryDays)
+	} else if s.Novelty == "country" {
 		why = fmt.Sprintf("a country %s was not used from in %d days (it was from %s)",
 			login, e.cfg.HistoryDays, placesText(places))
 	} else {
@@ -80,7 +84,7 @@ func (e *Engine) finding(s *session, sev string) Finding {
 			did = append(did, t)
 		}
 		when := "within " + durText(e.cfg.Window) + " it"
-		if s.Service == logins.FTP {
+		if s.Service == logins.FTP || s.Service == logins.WordPress {
 			when = "it"
 		}
 		msg += "; " + when + " " + strings.Join(did, ", ")
@@ -126,7 +130,7 @@ func openedText(s *session) string {
 		return "with a key it used before (" + s.Cred + ")"
 	case s.Service == logins.SSH:
 		return "with " + s.Method + " authentication"
-	case s.Service == logins.FTP:
+	case s.Service == logins.FTP, s.Service == logins.WordPress:
 		return "logged in"
 	}
 	return originText(s)

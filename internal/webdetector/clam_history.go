@@ -39,6 +39,17 @@ func (e *Engine) RecordClamScanEvent(ev clam.ScanEvent) {
 		payload["sig_ignored"] = true
 		payload["ignored_by"] = ev.IgnoredBy
 	}
+	// What the edge WAF did with the same request. Absent = not reported (an
+	// edge older than the field), never "it passed".
+	if ev.WAF.Action != "" {
+		payload["waf"] = ev.WAF.Action
+		if ev.WAF.RuleID != "" {
+			payload["waf_rule_id"] = ev.WAF.RuleID
+		}
+		if ev.WAF.Reason != "" {
+			payload["waf_reason"] = ev.WAF.Reason
+		}
+	}
 	if ev.Mode != "" {
 		payload["mode"] = ev.Mode
 	}

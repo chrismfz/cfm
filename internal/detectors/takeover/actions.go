@@ -13,6 +13,8 @@ package takeover
 import (
 	"net/url"
 	"strings"
+
+	"cfm/internal/logins"
 )
 
 // Action kinds.
@@ -29,6 +31,9 @@ const (
 	actFTPUpload  = "ftp_upload"  // an executable file uploaded over FTP
 )
 
+// WordPress's kinds are internal/logins' (WPUpload …): the webdetector reads
+// them off the edge's lines (wp_admin_feed.go).
+
 // actionLabels name each kind in a finding ("then: …").
 var actionLabels = map[string]string{
 	actUpload:     "uploaded a file",
@@ -41,6 +46,12 @@ var actionLabels = map[string]string{
 	actTerminal:   "opened a terminal",
 	actSSHLogin:   "logged in over ssh",
 	actFTPUpload:  "uploaded a file over FTP",
+
+	logins.WPUpload:  "uploaded a plugin or theme",
+	logins.WPInstall: "installed a plugin or theme",
+	logins.WPSnippet: "saved a WPCode snippet",
+	logins.WPEditor:  "saved a file in the plugin or theme editor",
+	logins.WPNewUser: "added a user",
 }
 
 // uapiActions: UAPI, /execute/<Module>/<function>.
