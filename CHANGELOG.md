@@ -21,6 +21,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`cfm edge certs native on|off`: cfm-edge's certificate store can answer
+  TLS handshakes before the Lua** (phase 4a; off by default, needs a cfm-edge
+  with `callback=`, #105). The Lua store stays loaded and answers what the
+  native store passes: a name it lacks, a store behind the daemon, one
+  handshake in 64 on purpose, and everything once two workers have died in
+  the native code. `on` is refused when the installed or the running edge
+  cannot read it, and is undone at once if a new worker crashes in the first
+  20 s. The start guard and `edge_health` check K know `callback=`; check L
+  warns when the native callback has switched itself off. Canary first:
+  `docs/ssl-collector.md`, "Phase 4a".
 - **A shadow for scrapers spread over many addresses
   (`signal=distributed_vhost`, `DISTRIBUTED_VHOST_SHADOW`, on by default).**
   They wear one exact browser UA and send a request or two from each address,
@@ -56,6 +66,40 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   a hosted site on 2026-12-03 and only ClamAV noticed. The rule refuses a zip
   with a PHP name, and any such upload without a WordPress login. It answers
   403 and does not ban (`RULE_10044 = 1` in `[waf_security]` arms the ban).
+
+### Changed
+- **Under `serve=on`, a certificate that differs between the Lua and the
+  native store writes a `native disagrees` line** (at most one a minute per
+  worker). It was only a counter unless the 1-in-64 sample met it. With
+  `callback=on` the Lua compares every handshake it is passed.
+
+### Fixed
+- **A certificate whose key file belongs to another certificate is no longer
+  given to the edge.** Every handshake for its names failed; now another valid
+  certificate for the name is used if there is one, and a renewal caught
+  between its two writes keeps the current pair for up to 10 minutes. The
+  daemon logs `pair refused` with both paths.
+
+### Security
+- **WAF rule 613: a request with more than one Content-Type header is refused
+  (403).** Apache joins the lines before PHP reads them, so the WAF and the
+  application could take the same body for different things. Rule 604 only
+  challenged it, and a client that had already solved a challenge passed. In
+  46 days on 8 nodes only our own tests and one scanner sent such a request.
+  No nft ban (`RULE_613 = 1` in `[waf_security]` arms it); also on the panel
+  ports (docs/waf.md, "Rule 613").
+- **The WAF now decides on every POST body the edge reads, large and
+  chunked ones included.** A POST without a Content-Length, or over 1 MB, to
+  a clean-URL route (`/checkout`, `/`, a product page) was only logged for
+  most rules, so a webshell or SQL injection padded past 1 MB passed there
+  while the same body to a `.php` was blocked. Every rule now acts at its own
+  mode there, bans included. Measured first, 8 days on the 8 nodes: 365 such
+  bodies of 12.9 million, none would have been blocked or challenged. The WAF
+  still sees a body's first 32 KB. To go back on one node, put
+  `return { body_buffered_enforce = false }` in
+  `/etc/cfm/cfm_waf_config.lua`, wait about 5 seconds for the daemon to copy
+  it, and reload the edge (docs/waf.md, "Which request bodies the WAF
+  reads"). A rule that raises no longer loses rule 10042's pending block.
 
 ## 2026.12.22
 

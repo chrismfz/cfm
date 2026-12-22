@@ -147,7 +147,7 @@ func TestReadEdgeNativeCertState_ParsesTheEndpoint(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprint(w, "ready=1\nversion=abc\nnative=ok\nnative_version=abc\nnative_gen=42\n")
+		fmt.Fprint(w, "ready=1\nversion=abc\nnative=ok\nnative_version=abc\nnative_gen=42\nnative_callback=open\n")
 	}))
 	defer srv.Close()
 	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
@@ -173,5 +173,22 @@ func TestReadEdgeNativeCertState_ParsesTheEndpoint(t *testing.T) {
 	port3, _ := strconv.Atoi(srv3.URL[strings.LastIndex(srv3.URL, ":")+1:])
 	if st, _ := readEdgeNativeCertState(context.Background(), port3); st.version != "-" {
 		t.Fatalf("hostile version kept: %q", st.version)
+	}
+}
+
+// phase 4a: an open breaker is a warn with every version equal; on and off
+// are evidence only.
+func TestNativeFresh_TheCallbacksBreaker(t *testing.T) {
+	now := time.Now()
+	nat, _, _ := nativeWorld(t, now)
+	for _, c := range []struct{ state, sev string }{{"on", "ok"}, {"off", "ok"}, {"open", "warn"}} {
+		nat.callback = c.state
+		f := runL(now)
+		if f["severity"] != c.sev || f["evidence"].(map[string]any)["native_callback"] != c.state {
+			t.Errorf("%s: %v", c.state, f)
+		}
+		if c.sev == "warn" && !strings.Contains(f["next"].(string), "cfm edge certs native off") {
+			t.Errorf("next: %v", f["next"])
+		}
 	}
 }

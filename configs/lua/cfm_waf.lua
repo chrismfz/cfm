@@ -159,6 +159,13 @@ local CFG = {
   -- measurement"). false turns it off. Read by cfm.lua through
   -- body_markers_enabled() below.
   body_markers = true,
+  -- A POST body the edge reads only because the location buffers it (no
+  -- Content-Length, or over 1 MB, off cfm.lua's path allowlist) decides like
+  -- any other body. false puts such bodies back in burn-in: only cfm.lua's
+  -- BURNIN_ENFORCE_IDS block, every other hit is logged as logonly
+  -- (docs/waf.md "Which request bodies the WAF reads"). Read by cfm.lua
+  -- through body_buffered_enforced() below.
+  body_buffered_enforce = true,
   rule_xmlrpc_multicall   = "block", -- system.multicall in XML-RPC body
   rule_xmlrpc_pingback    = "block", -- pingback.ping in XML-RPC body. Edge 403 only: autoblock held in code (RULE_511 = 0), WordPress's own pingback client sends it. Recorded late, after the armed families.
   rule_xmlrpc_post_burst  = "block", -- generic repeated POST /xmlrpc.php
@@ -219,6 +226,7 @@ local CFG = {
   rule_content_type_anomaly = "challenge_v2",  -- non-standard charset bypass; malformed multipart boundary
                                             -- (all observed hits POST `/` against webmail / MX hosts
                                             --  with non-string CT — never legitimate browser traffic)
+  rule_content_type_repeated = "block", -- rule 613 (WAF_CT_ANOMALY:CT_REPEATED): more than one Content-Type line, any method. Apache joins the lines for PHP, others keep one, so what each reader takes the body for differs: a WAF evasion, not a client. 604 also reports it (CT_NON_STRING) and only challenges, and a client holding a clearance cookie got logonly there. Block since 2026-12-22, edge 403 only (HoldAutoblock, RULE_613 = 0), so it runs last of the block rules; stands down where 604 is disabled or excluded. 46 days of cfm.waf.log on 8 nodes held our own tests and one scanner. Also denied on the panel ports.
 
   -- Fetch-metadata missing (headless / automation tell) — logonly SHADOW.
   -- Fires ONLY when a UA CLAIMS a Sec-Fetch-capable browser (Chrome >= 76 /
@@ -794,6 +802,7 @@ local RULE_IDS = {
   rule_range_abuse             = 610,
   rule_bad_utf8                = 611,
   rule_fetch_metadata_missing  = 612,
+  rule_content_type_repeated   = 613,
 
   -- 7xx SSRF
   rule_ssrf                    = 701,
@@ -3786,6 +3795,24 @@ local function check_impl(ctx, st)
     end
   end
 
+  -- ── A repeated Content-Type header (613, block, ban held) ──────────────
+  -- The last block rule: the shape says nothing about the payload, so any
+  -- rule that names one (331, 10032 and 104 included, an operator may have
+  -- armed them) keeps the headline and its ban. 604 switched off or excluded
+  -- on the vhost stands 613 down too: that let such a client through before
+  -- 613 existed, and must still.
+  do
+    local mode = rule_mode(CFG.rule_content_type_repeated, "block")
+    if rule_mode(CFG.rule_content_type_anomaly, "logonly") == "disabled"
+       or (ctx.skip_rule_ids and ctx.skip_rule_ids[RULE_IDS.rule_content_type_anomaly]) then
+      mode = "disabled"
+    end
+    if mode ~= "disabled" and det.detect_content_type_repeated(headers) then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
+    end
+  end
+
   -- ── Fetch-metadata missing (headless / automation tell) — logonly ───────
   -- (Last but 530, which is no security finding at all.)
   -- Track-2 Stage 1b, the edge-only "Sec-Fetch tell": a UA that CLAIMS a modern
@@ -3945,7 +3972,7 @@ end
 -- them all first (see "Bad UA block, deferred" and "XML-RPC pingback block,
 -- deferred"), and under fail_open a rule that raised would let the request
 -- through uninspected (cfm.lua's waf_error) where it used to be blocked.
--- Blocked as the deferred rule here instead (511, then 10041, 333, 201, the
+-- Blocked as the deferred rule here instead (511, then 10042, 10041, 333, 201, the
 -- first one pending; the request blocks either way); with no deferred block
 -- the error goes up as before. A deferred 511 is stored only when 511 is not excluded for the
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
@@ -3959,8 +3986,10 @@ function _M.check(ctx)
   -- Under critical_only neither deferred block is of a kept family (201 is
   -- WAF_BAD_UA; a deferred 511 is not stored at all).
   if c.critical_only == true then ua = nil end
-  -- The held CVE / RCE blocks deferred to the late group (10041, 333) too,
+  -- The held CVE / RCE blocks deferred to the late group (10042, 10041, 333) too,
   -- honouring the vhost's rule excludes and critical_only as record() does.
+  local ov = st.wp2shell_oversize
+  if ov and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_cve_wp2shell_oversize] then ov = nil end
   local sr = st.sessionreaper_held
   if sr and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_cve_magento_sessionreaper_held] then sr = nil end
   local oc = st.php_obj_cookie
@@ -3968,6 +3997,7 @@ function _M.check(ctx)
   if oc and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_php_object_injection_wp_cookie] then oc = nil end
   if oc and c.critical_only == true then oc = nil end  -- WAF_RCE is not a kept family
   local b, rid = st.xmlrpc_pingback, RULE_IDS.rule_xmlrpc_pingback
+  if not b and ov then b, rid = ov, RULE_IDS.rule_cve_wp2shell_oversize end
   if not b and sr then b, rid = sr, RULE_IDS.rule_cve_magento_sessionreaper_held end
   if not b and oc then b, rid = oc, RULE_IDS.rule_php_object_injection_wp_cookie end
   if not b then b, rid = ua, RULE_IDS.rule_bad_ua end
@@ -4253,6 +4283,13 @@ end
 -- cfm_waf_config.lua.
 function _M.body_markers_enabled()
   return CFG.body_markers ~= false
+end
+
+-- cfm.lua's question before a check: does a body read only because the
+-- location buffers it decide the request? Not with body_buffered_enforce =
+-- false in cfm_waf_config.lua (then it is in burn-in).
+function _M.body_buffered_enforced()
+  return CFG.body_buffered_enforce ~= false
 end
 
 -- cfm.lua's reader of cfm-edge's body facts: the parsed $cfm_body_facts, or

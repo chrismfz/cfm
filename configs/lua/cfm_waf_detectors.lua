@@ -4205,6 +4205,13 @@ function _M.detect_content_type_anomaly(headers)
   return nil
 end
 
+-- Rule 613: more than one Content-Type line. ngx.req.get_headers() returns a
+-- table only for a repeated header, so equal lines and an empty one count too.
+function _M.detect_content_type_repeated(headers)
+  local ct = headers and (headers["content-type"] or headers["Content-Type"])
+  return type(ct) == "table" and #ct > 1
+end
+
 -- ua_is_declared_crawler: true when the UA self-identifies as a known crawler /
 -- link-preview / AI bot. These legitimately ship sparse headers (no Sec-Fetch,
 -- often no Accept-Language) yet also carry a `Chrome/` token for render-compat,
@@ -8393,8 +8400,8 @@ end
 -- read as PHP registers them ($_GET, and $_POST for a form body: a backdoor
 -- reads $_REQUEST as often as $_GET), every value tested, case and blanks
 -- ignored (the safe side). PATH_INFO after the .php still runs that file.
--- A form body padded past waf_body_max_len is not read whole, and one read
--- in the body burn-in is logged, not enforced, so only the query is certain
+-- A form body padded past waf_body_max_len is not read whole, so only the
+-- query is certain
 -- (docs/waf.md, rule 440 "Not covered").
 do
   local DROPPER_FIELDS = { task = true, url = true }

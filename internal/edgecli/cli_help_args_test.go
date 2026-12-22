@@ -14,26 +14,27 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 	var out, errOut bytes.Buffer
 	fail := func(what string) { t.Errorf("%s called on a help word", what) }
 	d := deps{
-		out:      &out,
-		errOut:   &errOut,
-		summary:  func() dnat.Summary { fail("summary"); return dnat.Summary{} },
-		dnat:     func([]string) int { fail("dnat"); return 0 },
-		realip:   func([]string) int { fail("realip"); return 0 },
-		verdict:  func(bool) (bool, string) { fail("verdict"); return true, "" },
-		ipv6:     func() ([]string, error) { fail("ipv6"); return nil, nil },
-		check:    func(int) ([]byte, error) { fail("check"); return nil, nil },
-		setIPv6:  func(string, []string) int { fail("setIPv6"); return 0 },
-		body:     func() bodyState { fail("body"); return bodyState{} },
-		setBody:  func(bool) int { fail("setBody"); return 0 },
-		certs:    func() certsState { fail("certs"); return certsState{} },
-		setServe: func(bool) int { fail("setServe"); return 0 },
-		setBlob:  func(bool) int { fail("setBlob"); return 0 },
-		setParse: func(bool) int { fail("setParse"); return 0 },
-		waf:      func() wafState { fail("waf"); return wafState{} },
-		setWaf:   func(bool) int { fail("setWaf"); return 0 },
+		out:       &out,
+		errOut:    &errOut,
+		summary:   func() dnat.Summary { fail("summary"); return dnat.Summary{} },
+		dnat:      func([]string) int { fail("dnat"); return 0 },
+		realip:    func([]string) int { fail("realip"); return 0 },
+		verdict:   func(bool) (bool, string) { fail("verdict"); return true, "" },
+		ipv6:      func() ([]string, error) { fail("ipv6"); return nil, nil },
+		check:     func(int) ([]byte, error) { fail("check"); return nil, nil },
+		setIPv6:   func(string, []string) int { fail("setIPv6"); return 0 },
+		body:      func() bodyState { fail("body"); return bodyState{} },
+		setBody:   func(bool) int { fail("setBody"); return 0 },
+		certs:     func() certsState { fail("certs"); return certsState{} },
+		setServe:  func(bool) int { fail("setServe"); return 0 },
+		setBlob:   func(bool) int { fail("setBlob"); return 0 },
+		setParse:  func(bool) int { fail("setParse"); return 0 },
+		setNative: func(bool) int { fail("setNative"); return 0 },
+		waf:       func() wafState { fail("waf"); return wafState{} },
+		setWaf:    func(bool) int { fail("setWaf"); return 0 },
 	}
 	for _, h := range []string{"-h", "--help", "help"} {
-		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "serve"}, {"certs", "serve", "on"}, {"certs", "serve", "off"}, {"certs", "blob"}, {"certs", "blob", "on"}, {"certs", "blob", "off"}, {"certs", "parse"}, {"certs", "parse", "on"}, {"certs", "parse", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}} {
+		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "serve"}, {"certs", "serve", "on"}, {"certs", "serve", "off"}, {"certs", "blob"}, {"certs", "blob", "on"}, {"certs", "blob", "off"}, {"certs", "parse"}, {"certs", "parse", "on"}, {"certs", "parse", "off"}, {"certs", "native"}, {"certs", "native", "on"}, {"certs", "native", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}} {
 			out.Reset()
 			args := append(append([]string{}, pre...), h)
 			want := "cfm edge [status]"

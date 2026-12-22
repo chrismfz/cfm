@@ -6,11 +6,16 @@ package apiserver
 // The native store (cfm-edge's cfm_certs_shadow, the drop-in
 // /etc/cfm-edge/cfm-certs.conf) loads the daemon's snapshot (dump.json, and
 // its blob) on its own, every 10 s. Phase 3b serves from it only when its
-// version is the Lua's (sslcollector.lua), so today a store left behind
-// costs nothing: the Lua serves. In phase 4 (cfm-edge ROADMAP.md §4) the
-// native store is the certificate callback and there is no Lua store to fall
-// back to, so a store that stopped loading would serve old certificates on
-// every handshake. This is 3b's freshness gate kept as an alert.
+// version is the Lua's (sslcollector.lua), and phase 4a (`callback=on`: the
+// native store answers a handshake first) passes everything to the Lua once
+// the store has been behind for 5 minutes, so a store left behind costs its
+// certificates at most that long. In phase 4b there is no Lua store to fall
+// back to. This is 3b's freshness gate kept as an alert.
+//
+// It also reports the native callback of the worker that answered
+// (`native_callback=`): `open` is its breaker (two workers died in it, the
+// Lua serves everything on this node until it is turned off and on again), a
+// warn whatever the versions say.
 //
 // Three versions: the daemon's index, the snapshot on disk, and the native
 // store's (the edge's /__ssl_debug, `native_version=`, cfm-edge's
@@ -52,6 +57,9 @@ type edgeNativeCertState struct {
 	state      string
 	version    string
 	generation uint64
+	// callback: on, off, open (its breaker), or "" (a cfm-edge without
+	// callback=, or an edge Lua too old to say)
+	callback string
 }
 
 var (
@@ -100,6 +108,8 @@ func readEdgeNativeCertState(ctx context.Context, httpPort int) (edgeNativeCertS
 			st.state = safeToken(v, 32)
 		case "native_version":
 			st.version = safeToken(v, 128)
+		case "native_callback":
+			st.callback = safeToken(v, 32)
 		case "native_gen":
 			st.generation, _ = strconv.ParseUint(v, 10, 64)
 		}
@@ -135,6 +145,13 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 			"check that the edge answers on 127.0.0.1:"+itoa(httpPort))
 	}
 	ev["native"], ev["native_version"], ev["native_generation"] = nat.state, nat.version, nat.generation
+	if nat.callback != "" {
+		ev["native_callback"] = nat.callback
+	}
+	if nat.callback == "open" {
+		return sev.add(check, "warn", "the native certificate callback is OFF on this node: two workers died in it within 10 minutes, and its breaker passes every handshake to the Lua (which serves as before phase 4a)", ev,
+			"edge_error_tail with `cfm_certs_callback` and `exited on signal` shows the deaths; `cfm edge certs native off` until it is understood (off, then on, closes the breaker)")
+	}
 	switch nat.state {
 	case "ok":
 	case "":
@@ -189,6 +206,6 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	}
 	ev["native_behind"] = true
 	return sev.add(check, "warn",
-		"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. Today the Lua serves those handshakes (3b serves natively only the Lua's own version); in phase 4 the store would serve its old certificates",
+		"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua serves those handshakes (3b serves natively only the Lua's own version, and callback=on passes everything to it after 30 load intervals behind, 5 minutes by default)",
 		ev, "edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
 }

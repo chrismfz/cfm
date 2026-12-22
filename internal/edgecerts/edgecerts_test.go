@@ -574,3 +574,90 @@ func TestStateMismatchParse(t *testing.T) {
 		t.Fatalf("both read it: %q", m)
 	}
 }
+
+// callback= (phase 4a) goes through the same table: parsed, set, removed,
+// judged on its own symbol, and its command's word is not its name.
+func TestCallbackParam(t *testing.T) {
+	const full = "cfm_certs_shadow /d.json serve=on blob=on parse=on callback=on;\n"
+	p, err := Parse(full)
+	if err != nil || !p.CallbackOn() || !p.ServeOn() || p.Value(ParamCallback) != "on" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	for _, bad := range []string{"cfm_certs_shadow /d.json callback=yes;", "cfm_certs_shadow /d.json callback=on callback=on;"} {
+		if _, err := Parse(bad); !errors.Is(err, ErrShape) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	off, err := SetParam(full, ParamCallback, false)
+	if err != nil || off != "cfm_certs_shadow /d.json serve=on blob=on parse=on;\n" {
+		t.Fatalf("off: %q %v", off, err)
+	}
+	if on, err := SetParam(off, ParamCallback, true); err != nil || on != full {
+		t.Fatalf("on: %q %v", on, err)
+	}
+	s := State{Exists: true, CallbackParam: true, BinCallback: true, MasterPID: 9}
+	if m := s.Mismatch(); !strings.Contains(m, "lacks cfm_certs_callback_v1") || s.WayOut() != "cfm edge certs native off" {
+		t.Errorf("%q, way out %q", m, s.WayOut())
+	}
+	s.MasterCallback = true
+	if m := s.Mismatch(); m != "" {
+		t.Errorf("both read it: %q", m)
+	}
+}
+
+// Every parameter has a row in Uses, a value in Parsed and a guard line: one
+// added to Params alone would be read as absent.
+func TestEveryParamIsWired(t *testing.T) {
+	guard, err := os.ReadFile("../../scripts/cfm-edge-certs-guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uses := State{}.Uses()
+	if len(uses) != len(Params) {
+		t.Fatalf("%d uses, %d params", len(uses), len(Params))
+	}
+	for i, p := range Params {
+		if uses[i].Param != p.Name {
+			t.Errorf("Uses[%d] = %s, Params has %s", i, uses[i].Param, p.Name)
+		}
+		if got, err := Parse("cfm_certs_shadow /d.json " + p.Name + "=on;"); err != nil || got.Value(p.Name) != "on" {
+			t.Errorf("%s: %+v %v", p.Name, got, err)
+		}
+		if !strings.Contains(string(guard), "\nguard_one "+p.Name+" "+p.Symbol+" ") {
+			t.Errorf("the start guard has no line for %s", p.Name)
+		}
+		if OffCommand(p.Name) == "" {
+			t.Errorf("no command for %s", p.Name)
+		}
+	}
+}
+
+func TestGuardScriptRemovesCallbackAlone(t *testing.T) {
+	script, err := filepath.Abs("../../scripts/cfm-edge-certs-guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	dropIn, bin := filepath.Join(dir, "cfm-certs.conf"), filepath.Join(dir, "cfm-edge")
+	const text = "cfm_certs_shadow /d.json serve=on callback=on parse=on; # callback=on\n"
+	for _, c := range []struct{ syms, want string }{
+		{"cfm_certs_serve_v1 cfm_certs_blob_v1 cfm_certs_parse_v1", StripParam(text, ParamCallback)},
+		{"cfm_certs_serve_v1 cfm_certs_blob_v1 cfm_certs_parse_v1 cfm_certs_callback_v1", text},
+	} {
+		if err := os.WriteFile(bin, []byte("\x7fELF "+c.syms), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dropIn, []byte(text), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", script, "prestart")
+		cmd.Env = append(os.Environ(), "CFM_CERTS_DROPIN="+dropIn, "CFM_EDGE_BIN="+bin)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("guard: %v %s", err, out)
+		}
+		if b, _ := os.ReadFile(dropIn); string(b) != c.want {
+			t.Errorf("%s: got %q want %q (%s)", c.syms, b, c.want, out)
+		}
+	}
+}

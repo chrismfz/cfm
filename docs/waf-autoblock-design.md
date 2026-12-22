@@ -189,6 +189,7 @@ The registry today:
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
 | `PHP_WEBSHELL_BODY` | 416, 417, 418 | `RULE_416`, `RULE_417`, `RULE_418` | 1 |
+| `CT_ANOMALY` | 613 | `RULE_613` | 1 |
 | `TRAVERSAL` | 101, 103 | the family (`heldAutoblockFamilies`) | **0** |
 
 Every other family has no block rule, defaults to `0` and is inert in
@@ -322,7 +323,8 @@ PolyShell / PixelYourSite / vBulletin / Tatsu CVE legs (10018-10020, 10037, 1004
 10034, 10043, 10044, 10031, 10033, 10028, 10026), then the deferred 10042 (wp2shell's
 OVERSIZE), 10041 (SessionReaper's SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
 `wordpress_logged_in_` cookie), then 511, 201, 440, 319, 303, 415,
-then traversal 101 / 103 (and the held 331, 417 and 10032 after them). A held
+419, 418, then traversal 101 / 103 (and the held 331, 417, 10032, 104 and,
+last, 613 after them). A held
 block rule must go there; an armed rule there is merely late.
 
 **Rule 201's block joins the late group (2026-10-09).** `WAF_BAD_UA` has no

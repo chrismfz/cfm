@@ -43,6 +43,15 @@ import (
 // terms, with cfm_certs_parse_v1; the reload re-reads the file (the mode is
 // part of a load), so the confirmation is that load's line.
 //
+// `native on|off` (phase 4a, docs/ssl-collector.md "Phase 4a") adds or
+// removes `callback=on`: the native store answers a handshake first and the
+// Lua answers what it passes. Refused on the same terms, with
+// cfm_certs_callback_v1; after the reload it watches the error log for
+// certsConfirmWait as `serve on` does: a new worker dying on a signal puts the
+// old file back at once. It never needs serve= or parse=: callback= parses
+// (and checks) every pair by itself, and serve= is about what the Lua does with a
+// handshake it gets.
+//
 // The drop-in itself (the store on or off) stays the operator's: this
 // command never creates or removes it.
 
@@ -118,8 +127,16 @@ func certsSummary(s certsState) (line string, bad bool) {
 		return line, true
 	}
 	mode := "shadow (serves nothing)"
+	if s.Parsed.CallbackOn() {
+		mode = "NATIVE FIRST (callback=on: the native store answers a handshake, the Lua what it passes; its line every 10 min says since start set=…)"
+	}
 	if s.Parsed.ServeOn() {
-		mode = "SERVING (serve=on: the Lua serves the native pair when it is its own)"
+		serving := "SERVING (serve=on: the Lua serves the native pair when it is its own)"
+		if s.Parsed.CallbackOn() {
+			mode += "; " + serving
+		} else {
+			mode = serving
+		}
 	}
 	if s.Parsed.BlobOn() {
 		mode += "; blob=on (a load for a new dump.json takes the daemon's dump.blob; its line says blob=used)"
@@ -131,7 +148,7 @@ func certsSummary(s certsState) (line string, bad bool) {
 		return mode + "; BROKEN: " + m + ": run " + s.WayOut(), true
 	}
 	var unk []string
-	if s.Parsed.Serve != "" || s.Parsed.Blob != "" || s.Parsed.ParseOpt != "" {
+	if len(s.Present()) > 0 {
 		if s.BinErr != nil {
 			unk = append(unk, fmt.Sprintf("the installed binary is UNKNOWN (%v)", s.BinErr))
 		}
@@ -151,6 +168,7 @@ const certsUsage = `Usage: cfm edge certs [status]
        cfm edge certs serve on|off
        cfm edge certs blob on|off
        cfm edge certs parse on|off
+       cfm edge certs native on|off
   status      the native certificate store: off, shadow or serving (changes nothing)
   serve on    let the edge serve the native store's certificates, only the pair
               the worker's own store would serve: adds serve=on to the
@@ -171,8 +189,19 @@ const certsUsage = `Usage: cfm edge certs [status]
               re-reads dump.json; its loaded line says parse_ms=). Refused
               on the same terms, the symbol being cfm_certs_parse_v1
   parse off   remove parse= (loads check a PEM's shape only), test and RELOAD
+  native on   the native store answers a handshake first, and passes it to the
+              edge's Lua when it cannot or should not (a name it lacks, a store
+              behind the daemon, 1 in 64 on purpose): adds callback=on, tests
+              and RELOADS, then watches the new workers for 20 s; one that dies
+              puts the old file back. It parses every pair at load, like parse
+              on, and refuses one whose key is not its certificate's. Refused
+              on the same terms, the symbol being cfm_certs_callback_v1
+  native off  remove callback= (the Lua answers every handshake), test and
+              RELOAD; off and then on again also closes the breaker, which two
+              workers dying in the native callback open
 The drop-in itself is the operator's: this never creates or removes it.
-Turning serving on is a canary decision (docs/ssl-collector.md, "Phase 3b").
+Turning serving or native on is a canary decision (docs/ssl-collector.md,
+"Phase 3b", "Phase 4a").
 `
 
 func runCerts(args []string, d deps) int {
@@ -214,6 +243,12 @@ func runCerts(args []string, d deps) int {
 			return 2
 		}
 		return d.setParse(args[1] == "on")
+	case "native":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			fmt.Fprintf(d.errOut, "edge certs: native takes on or off\n\n%s", certsUsage)
+			return 2
+		}
+		return d.setNative(args[1] == "on")
 	default:
 		fmt.Fprintf(d.errOut, "edge certs: unknown subcommand %q\n\n%s", sub, certsUsage)
 		return 2
@@ -307,15 +342,9 @@ func setServe(d deps, on bool) int {
 		return 0
 	}
 
-	logAt := certsLogSize()
-	before := map[int]bool{}
-	if s.MasterPID > 0 {
-		if kids, kerr := certsChildren(s.MasterPID); kerr == nil {
-			for _, k := range kids {
-				before[k] = true
-			}
-		}
-	}
+	tail := certsLogTail()
+	defer tail.close()
+	before := certsOldWorkers(s.MasterPID)
 	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
 		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
 		if on && restore() {
@@ -332,16 +361,10 @@ func setServe(d deps, on bool) int {
 		fmt.Fprintln(d.out, "Native certificates: shadow (serve= removed, edge reloaded); the new workers serve their own pairs")
 		return 0
 	}
-	switch r := certsConfirm(d, logAt, s.MasterPID, before); r {
+	switch r := certsConfirm(d, tail, s.MasterPID, before, s.Parsed.CallbackOn()); r {
 	case confirmCrash:
 		// a new worker died: off again, at once
-		if restore() {
-			if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
-				fmt.Fprintf(d.errOut, "edge certs: the reload that turns serving off again FAILED: %v\n%s", rerr, out)
-			} else {
-				fmt.Fprintln(d.errOut, "edge certs: serving turned off again (file put back, edge reloaded)")
-			}
-		}
+		certsWayBack(d, restore, "serving")
 		return 1
 	case confirmRejected:
 		// the master refused the new config and runs the old one: the file
@@ -354,6 +377,31 @@ func setServe(d deps, on bool) int {
 	return 0
 }
 
+// certsOldWorkers are the master's children now, before a reload.
+func certsOldWorkers(master int) map[int]bool {
+	before := map[int]bool{}
+	if master > 0 {
+		if kids, err := certsChildren(master); err == nil {
+			for _, k := range kids {
+				before[k] = true
+			}
+		}
+	}
+	return before
+}
+
+// certsWayBack puts the old file back and reloads, after a new worker died.
+func certsWayBack(d deps, restore func() bool, what string) {
+	if !restore() {
+		return
+	}
+	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
+		fmt.Fprintf(d.errOut, "edge certs: the reload that turns %s off again FAILED: %v\n%s", what, rerr, out)
+	} else {
+		fmt.Fprintf(d.errOut, "edge certs: %s turned off again (file put back, edge reloaded)\n", what)
+	}
+}
+
 // certsServeRefusal says why serve on must not go ahead, or "".
 func certsServeRefusal(s certsState) string {
 	return certsRefusal(s, edgecerts.ParamServe)
@@ -362,24 +410,25 @@ func certsServeRefusal(s certsState) string {
 // certsRefusal says why `<param> on` must not go ahead, or "": the
 // installed binary and the running master must export param's symbol, and
 // the installed cfm-edge carry its downgrade guard (every build that
-// exports cfm_certs_blob_v1 ships a guard that knows blob=, and every one
-// that exports cfm_certs_parse_v1 one that knows parse=).
+// exports cfm_certs_blob_v1 ships a guard that knows blob=, every one that
+// exports cfm_certs_parse_v1 one that knows parse=, and every one that
+// exports cfm_certs_callback_v1 one that knows callback=).
 func certsRefusal(s certsState, param string) string {
 	sym := edgecerts.SymbolOf(param)
-	bin, master := s.BinServe, s.MasterServe
+	u := s.UsesOf(param)
 	older := "a cfm-edge older than 2026-12-18"
 	switch param {
 	case edgecerts.ParamBlob:
-		bin, master = s.BinBlob, s.MasterBlob
 		older = "a cfm-edge without phase 3c step 3"
 	case edgecerts.ParamParse:
-		bin, master = s.BinParse, s.MasterParse
 		older = "a cfm-edge without parse= (cfm-edge #96)"
+	case edgecerts.ParamCallback:
+		older = "a cfm-edge without callback= (cfm-edge #105)"
 	}
 	switch {
 	case s.BinErr != nil:
 		return fmt.Sprintf("cannot tell whether %s exports %s (%v)", edgecerts.EdgeBin, sym, s.BinErr)
-	case !bin:
+	case !u.Bin:
 		return fmt.Sprintf("the installed %s lacks %s (%s): upgrade cfm-edge first", edgecerts.EdgeBin, sym, older)
 	case !s.PkgGuard:
 		return fmt.Sprintf("the installed cfm-edge has no downgrade guard (%s): a later downgrade would leave %s= next to a binary that refuses it; upgrade cfm-edge first", edgecerts.PackageGuardGlob, param)
@@ -389,7 +438,7 @@ func certsRefusal(s certsState, param string) string {
 		return certsUnit + " has no main process"
 	case s.MasterExErr != nil:
 		return fmt.Sprintf("cannot read the running master's binary (pid %d): %v", s.MasterPID, s.MasterExErr)
-	case !master:
+	case !u.Master:
 		return fmt.Sprintf("the running master (pid %d, %s) lacks %s: it runs an older cfm-edge than the installed one; restart the edge into the new binary first (out of the path: cfm edge off, restart, cfm edge on)", s.MasterPID, s.MasterExe, sym)
 	}
 	return ""
@@ -404,6 +453,10 @@ func setBlob(d deps, on bool) int { return setParam(d, edgecerts.ParamBlob, on) 
 // setParse edits the drop-in's parse= the same way (cfm-edge #96).
 func setParse(d deps, on bool) int { return setParam(d, edgecerts.ParamParse, on) }
 
+// setNative edits the drop-in's callback= the same way (phase 4a), and
+// watches the new workers (nativeConfirm).
+func setNative(d deps, on bool) int { return setParam(d, edgecerts.ParamCallback, on) }
+
 // paramWords are setParam's messages for a parameter: what on and off say
 // once done, and what "already off" means.
 var paramWords = map[string]struct{ already, on, off string }{
@@ -417,25 +470,22 @@ var paramWords = map[string]struct{ already, on, off string }{
 		on:      "Native certificates: parse=on (edge reloaded). The reload re-reads dump.json and parses every pair (the mode is part of a load): that load's line in " + certsErrorLog + " says parse_ms=, and a pair that does not parse is named on a warn line (\"entries refused\"); its name keeps its current pair",
 		off:     "Native certificates: parse= removed (edge reloaded); the reload re-reads dump.json, checking a PEM's shape only",
 	},
+	edgecerts.ParamCallback: {
+		already: "the Lua answers every handshake",
+		// on: nativeConfirm says it, once the new workers were watched
+		off: "Native certificates: callback= removed (edge reloaded); the Lua answers every handshake again",
+	},
 }
 
 // setParam edits one of the drop-in's switches other than serve= (blob=,
-// parse=), tests and reloads; a refused config puts the old file back.
+// parse=, callback=), tests and reloads; a refused config puts the old file
+// back.
 func setParam(d deps, param string, on bool) int {
 	words, ok := paramWords[param]
 	if !ok {
 		// serve= has its own path (setServe, with the Lua's confirmation)
 		fmt.Fprintf(d.errOut, "edge certs: %s= is not switched here\n", param)
 		return 2
-	}
-	has := func(s certsState) bool {
-		switch param {
-		case edgecerts.ParamParse:
-			return s.ParseParam
-		case edgecerts.ParamBlob:
-			return s.BlobParam
-		}
-		return false
 	}
 	s := d.certs()
 	switch {
@@ -452,10 +502,18 @@ func setParam(d deps, param string, on bool) int {
 	}
 	if on && s.Parsed.Value(param) == "on" {
 		fmt.Fprintf(d.out, "Native certificates: already %s=on\n", param)
+		if param == edgecerts.ParamCallback {
+			fmt.Fprintln(d.out, "Native certificates: if the breaker is open (cfm edge check, certs-native-fresh), native off and then on closes it")
+		}
 		return 0
 	}
-	if !on && !has(s) {
+	if !on && !s.UsesOf(param).Has {
 		fmt.Fprintf(d.out, "Native certificates: %s= already off (%s)\n", param, words.already)
+		if param == edgecerts.ParamCallback && s.active {
+			// the file is all this read: after a failed reload the workers
+			// may still run with callback=on
+			fmt.Fprintf(d.out, "Native certificates: that is the drop-in; if an earlier reload failed, the running workers may still answer natively (/__ssl_debug says native_callback=on): systemctl reload %s\n", certsUnit)
+		}
 		return 0
 	}
 	if on {
@@ -491,12 +549,13 @@ func setParam(d deps, param string, on bool) int {
 		fmt.Fprintf(d.errOut, "edge certs: %v\n", err)
 		return 1
 	}
-	restore := func() {
+	restore := func() bool {
 		if rerr := writeFileAtomic(path, old, perm); rerr != nil {
 			fmt.Fprintf(d.errOut, "edge certs: COULD NOT PUT BACK %s: %v; check it by hand before the next reload\n", path, rerr)
-			return
+			return false
 		}
 		fmt.Fprintf(d.errOut, "edge certs: put %s back as it was\n", path)
+		return true
 	}
 	if _, statErr := os.Stat(bodyEdgeBin); statErr == nil {
 		if out, terr := bodyRun(bodyEdgeBin, "-t"); terr != nil {
@@ -513,7 +572,9 @@ func setParam(d deps, param string, on bool) int {
 		fmt.Fprintf(d.out, "Native certificates: %s= removed; %s is not running: nothing reloaded\n", param, certsUnit)
 		return 0
 	}
-	logAt := certsLogSize()
+	tail := certsLogTail()
+	defer tail.close()
+	before := certsOldWorkers(s.MasterPID)
 	if out, rerr := bodyRun("systemctl", "reload", certsUnit); rerr != nil {
 		fmt.Fprintf(d.errOut, "edge certs: systemctl reload %s did not complete: %v\n%s", certsUnit, rerr, out)
 		if on {
@@ -521,6 +582,26 @@ func setParam(d deps, param string, on bool) int {
 			fmt.Fprintf(d.errOut, "edge certs: the edge may or may not have taken %s=on: run systemctl reload %s once the unit can reload again (journalctl -u %s)\n", param, certsUnit, certsUnit)
 		}
 		return 1
+	}
+	if on && param == edgecerts.ParamCallback {
+		switch nativeConfirm(d, tail, s.MasterPID, before) {
+		case confirmCrash:
+			certsWayBack(d, restore, "native answering")
+			return 1
+		case confirmRejected:
+			// the master runs the old config: the file must say so
+			restore()
+			return 1
+		case confirmOff:
+			return 1
+		}
+		return 0
+	}
+	if param == edgecerts.ParamParse && s.Parsed.CallbackOn() {
+		// callback= parses (and checks) every pair whatever parse= says: the
+		// load mode does not change, and nothing is re-read
+		fmt.Fprintf(d.out, "Native certificates: parse=%s, edge reloaded; it changes nothing while callback=on, which parses and checks every pair itself\n", map[bool]string{true: "on", false: " removed"}[on])
+		return 0
 	}
 	if on {
 		fmt.Fprintln(d.out, words.on)
@@ -532,7 +613,7 @@ func setParam(d deps, param string, on bool) int {
 	// Not when the mode does not change (an explicit parse=off removed):
 	// nothing is re-read then
 	if param == edgecerts.ParamParse && (on || s.Parsed.ParseOn()) {
-		parseConfirm(d, logAt, s.MasterPID, on)
+		parseConfirm(d, tail, s.MasterPID, on)
 	}
 	return 0
 }
@@ -548,10 +629,10 @@ var certsLoadedMsg = regexp.MustCompile(`^ngx_cfm: cfm_certs_shadow: loaded ver=
 // line feed inside some logged message could, and that would only print a
 // wrong "confirmed" to the operator; it enforces nothing). Nothing seen in certsConfirmWait
 // is said, not failed: a node whose dump.json is unreadable loads nothing.
-func parseConfirm(d deps, at int64, master int, on bool) {
+func parseConfirm(d deps, tail *certsTail, master int, on bool) {
 	deadline := time.Now().Add(certsConfirmWait)
 	for {
-		b, err := certsNewLog(at)
+		b, err := tail.read()
 		if err != nil {
 			fmt.Fprintf(d.out, "Native certificates: cannot read %s to confirm (%v)\n", certsErrorLog, err)
 			return
@@ -583,20 +664,64 @@ func parseConfirm(d deps, at int64, master int, on bool) {
 	}
 }
 
-// certsLogSize is the error log's size now (where to read new lines from).
-func certsLogSize() int64 {
-	fi, err := os.Stat(certsErrorLog)
-	if err != nil {
-		return 0
-	}
-	return fi.Size()
+// certsLogReadMax is the most read of one log file at a time.
+const certsLogReadMax = 4 << 20
+
+// certsTail is the error log from one moment on. It keeps the file it
+// started with open: logrotate renames it, the edge goes on writing to it
+// until it reopens its logs, and only then writes to the new one, so a line
+// (a worker's death among them) may be in either.
+type certsTail struct {
+	f  *os.File // nil: there was no log then, or it could not be read
+	at int64    // its size then
 }
 
-// certsNewLog reads what the error log gained since at (from 0 when it was
-// rotated meanwhile), at most 4 MiB.
-func certsNewLog(at int64) ([]byte, error) {
+// certsLogTail starts one, now; close it.
+func certsLogTail() *certsTail {
 	f, err := os.Open(certsErrorLog)
 	if err != nil {
+		return &certsTail{}
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return &certsTail{}
+	}
+	return &certsTail{f: f, at: fi.Size()}
+}
+
+func (t *certsTail) close() {
+	if t.f != nil {
+		t.f.Close()
+	}
+}
+
+// read is everything the log gained since the tail began: the rest of the
+// file it began with (from 0 when that was truncated), then, once the log
+// was rotated, the new file, at most certsLogReadMax of each. With the first
+// file in hand, a log that is not there (between the two steps of a
+// rotation) is no error.
+func (t *certsTail) read() ([]byte, error) {
+	var b []byte
+	var first os.FileInfo
+	if t.f != nil {
+		fi, err := t.f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if fi.Size() < t.at {
+			t.at = 0
+		}
+		if b, err = io.ReadAll(io.NewSectionReader(t.f, t.at, certsLogReadMax)); err != nil {
+			return nil, err
+		}
+		first = fi
+	}
+	f, err := os.Open(certsErrorLog)
+	if err != nil {
+		if first != nil && errors.Is(err, os.ErrNotExist) {
+			return b, nil
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -604,17 +729,17 @@ func certsNewLog(at int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if fi.Size() < at {
-		at = 0
+	if first != nil && os.SameFile(first, fi) {
+		return b, nil
 	}
-	if _, err := f.Seek(at, io.SeekStart); err != nil {
+	n, err := io.ReadAll(io.LimitReader(f, certsLogReadMax))
+	if err != nil {
 		return nil, err
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 4<<20))
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		b = append(b, '\n')
 	}
-	return b, nil
+	return append(b, n...), nil
 }
 
 type confirmResult int
@@ -656,24 +781,31 @@ func certsLuaIs(msg, marker string) bool {
 	return m != nil && strings.HasPrefix(msg[m[1]:], marker)
 }
 
-// certsConfirm watches the error log after the reload. Lines from workers
-// that ran BEFORE the reload (in before: they drain with the old
-// configuration) are not counted. Each new worker says `native serving on`
-// at its first handshake; a new worker that turns it off says so on an ERR
-// line; a new worker dying on a signal, or an [emerg] (the master refusing
-// the new configuration), ends the wait at once.
-func certsConfirm(d deps, at int64, master int, before map[int]bool) confirmResult {
+// certsVerdict is what a new worker's own line says.
+type certsVerdict int
+
+const (
+	verdictNone certsVerdict = iota
+	verdictGood              // it does what was asked
+	verdictBad               // it turned it off, or a pair failed
+)
+
+// certsWatch reads the error log for certsConfirmWait after the reload and
+// judges the new workers' lines: judge says what one of them means. Lines
+// from workers that ran BEFORE the reload (in before: they drain with the old
+// configuration) are not counted. A new worker dying on a signal, or an
+// [emerg] (the master refusing the new configuration), ends the wait at once;
+// a verdictBad does not, or a death after it would not be put back. good is how many lines were verdictGood; bad the
+// lines (3 at most) behind a result other than confirmOK.
+func certsWatch(tail *certsTail, master int, before map[int]bool, judge func(level, msg string) certsVerdict) (res confirmResult, good int, bad []string, err error) {
 	deadline := time.Now().Add(certsConfirmWait)
-	var on int
-	var bad []string
-	res := confirmOK
 	for {
-		b, err := certsNewLog(at)
+		b, err := tail.read()
 		if err != nil {
-			fmt.Fprintf(d.out, "Native certificates: serve=on, edge reloaded; cannot read %s to confirm (%v)\n", certsErrorLog, err)
-			return confirmOK
+			return confirmOK, 0, nil, err
 		}
-		on, bad, res = 0, bad[:0], confirmOK
+		var fatal []string // the lines behind a crash or a refusal: first
+		good, bad, res = 0, bad[:0], confirmOK
 		for _, l := range bytes.Split(b, []byte("\n")) {
 			line := string(l)
 			level, pid, msg, ok := certsParse(line)
@@ -683,41 +815,64 @@ func certsConfirm(d deps, at int64, master int, before map[int]bool) confirmResu
 			if pid == master {
 				// the master's own lines: a worker's death, or the
 				// configuration refused
-				switch {
-				case level == "alert":
+				switch level {
+				case "alert":
 					if m := certsSignalMsg.FindStringSubmatch(msg); m != nil {
 						if w, _ := strconv.Atoi(m[1]); !before[w] {
-							res, bad = confirmCrash, append(bad, line)
+							res, fatal = confirmCrash, append(fatal, line)
 						}
 					}
-				case level == "emerg":
+				case "emerg":
 					if res != confirmCrash {
 						res = confirmRejected
 					}
-					bad = append(bad, line)
+					fatal = append(fatal, line)
 				}
 				continue
 			}
 			if before[pid] {
 				continue
 			}
-			switch {
-			case level == "warn" && certsLuaIs(msg, certsLineOn):
-				on++
-			case level == "error" && (certsLuaIs(msg, certsLineOffErr) || certsLuaIs(msg, certsLineSetFail)):
+			switch judge(level, msg) {
+			case verdictGood:
+				good++
+			case verdictBad:
 				if res == confirmOK {
 					res = confirmOff
 				}
 				bad = append(bad, line)
 			}
 		}
-		if res != confirmOK || !time.Now().Before(deadline) {
+		if len(fatal) > 0 {
+			bad = fatal
+		}
+		if res == confirmCrash || res == confirmRejected || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(certsPoll)
 	}
 	if len(bad) > 3 {
 		bad = bad[:3]
+	}
+	return res, good, bad, nil
+}
+
+// certsConfirm watches the reload that turned serve= on. Each new worker says
+// `native serving on` at its first handshake; one that turns it off says so
+// on an ERR line.
+func certsConfirm(d deps, tail *certsTail, master int, before map[int]bool, callback bool) confirmResult {
+	res, on, bad, err := certsWatch(tail, master, before, func(level, msg string) certsVerdict {
+		switch {
+		case level == "warn" && certsLuaIs(msg, certsLineOn):
+			return verdictGood
+		case level == "error" && (certsLuaIs(msg, certsLineOffErr) || certsLuaIs(msg, certsLineSetFail)):
+			return verdictBad
+		}
+		return verdictNone
+	})
+	if err != nil {
+		fmt.Fprintf(d.out, "Native certificates: serve=on, edge reloaded; cannot read %s to confirm (%v)\n", certsErrorLog, err)
+		return confirmOK
 	}
 	switch res {
 	case confirmCrash:
@@ -728,12 +883,62 @@ func certsConfirm(d deps, at int64, master int, before map[int]bool) confirmResu
 		fmt.Fprintf(d.errOut, "edge certs: serve=on, but a new worker says native serving went off or a set failed (it serves its own pairs):\n%s\n", strings.Join(bad, "\n"))
 		fmt.Fprintln(d.errOut, "edge certs: look at the error log, and turn it off with cfm edge certs serve off")
 	case confirmOK:
-		if on == 0 {
+		if on == 0 && callback {
+			fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); no handshake was passed to the Lua in %s (callback=on answers most of them first): each new worker says %q at its first\n",
+				certsConfirmWait, certsLineOn)
+		} else if on == 0 {
 			fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); no new worker has had a handshake yet in %s: each says %q at its first\n",
 				certsConfirmWait, certsLineOn)
 		} else {
 			fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); %d new worker(s) confirmed in %s; the summary line every 10 min says how many handshakes each served (| 3b serve=on native=…)\n",
 				on, certsErrorLog)
+		}
+	}
+	return res
+}
+
+// certsCallbackHead starts every line of cfm-edge's native callback (ngx_cfm,
+// certs/callback.rs). At error level each one is a stop signal: the breaker,
+// a worker dead in it, a pair OpenSSL refuses, a store behind.
+const certsCallbackHead = "ngx_cfm: cfm_certs_callback: "
+
+// nativeConfirm watches the reload that turned callback= on. callback= is a
+// load mode of its own (it also checks each key against its certificate), so
+// the first new worker re-reads dump.json: its loaded line says the edge took
+// the new configuration. What it answers is in its summary, every 10 min.
+func nativeConfirm(d deps, tail *certsTail, master int, before map[int]bool) confirmResult {
+	res, loaded, bad, err := certsWatch(tail, master, before, func(level, msg string) certsVerdict {
+		msg = strings.TrimRight(msg, "\r")
+		if level == "warn" {
+			if m := certsLoadedMsg.FindStringSubmatch(msg); m != nil && m[1] != "-" {
+				return verdictGood
+			}
+		}
+		if level == "error" && strings.HasPrefix(msg, certsCallbackHead) {
+			return verdictBad
+		}
+		return verdictNone
+	})
+	if err != nil {
+		fmt.Fprintf(d.out, "Native certificates: callback=on, edge reloaded; cannot read %s to confirm (%v)\n", certsErrorLog, err)
+		return confirmOK
+	}
+	lines := strings.Join(bad, "\n")
+	switch res {
+	case confirmCrash:
+		fmt.Fprintf(d.errOut, "edge certs: callback=on, and a NEW worker died on a signal:\n%s\n", lines)
+	case confirmRejected:
+		fmt.Fprintf(d.errOut, "edge certs: the edge refused the new configuration after the reload (it runs the old one):\n%s\n", lines)
+	case confirmOff:
+		fmt.Fprintf(d.errOut, "edge certs: callback=on, but the native callback reports a problem (the Lua answers those handshakes):\n%s\n", lines)
+		fmt.Fprintln(d.errOut, "edge certs: look at the error log, and turn it off with cfm edge certs native off")
+	case confirmOK:
+		if loaded == 0 {
+			fmt.Fprintf(d.out, "Native certificates: callback=on (edge reloaded), NOT CONFIRMED in %s: no load of dump.json by a new worker in %s yet; look there (and at journalctl -u %s) before relying on it. Right after a native off nothing may have to be loaded again: then %q says native_callback=on\n",
+				certsConfirmWait, certsErrorLog, certsUnit, "/__ssl_debug")
+		} else {
+			fmt.Fprintf(d.out, "Native certificates: NATIVE FIRST (callback=on, edge reloaded): a new worker re-read dump.json for it, and no worker died in %s. Every 10 min each worker says `%ssince start set=… …` in %s: set is what the native store answered, the rest what it passed to the Lua and why\n",
+				certsConfirmWait, certsCallbackHead, certsErrorLog)
 		}
 	}
 	return res

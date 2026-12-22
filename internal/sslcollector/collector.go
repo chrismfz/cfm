@@ -71,6 +71,10 @@ type Collector struct {
 	cacheMu   sync.Mutex
 	certCache map[string]cachedCert // normalized host -> cached cert
 
+	// keyChecks: each pair's last key-against-certificate check (keycheck.go)
+	keyMu     sync.Mutex
+	keyChecks map[pairKey]keyCheck
+
 	// buildFailSince: when an indexed pair first failed to build (a cert or
 	// key caught mid-rewrite), for the carry-over in Refresh. Refresh is not
 	// serialised, hence its own lock.

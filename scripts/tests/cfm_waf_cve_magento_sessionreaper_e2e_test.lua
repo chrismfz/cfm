@@ -21,7 +21,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
+  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 
@@ -42,6 +42,8 @@ local function post(t)
                 body = t.body or SESS, headers = headers, vars = vars }
 end
 
+-- Run twice (below): buffered bodies enforced, and in the body burn-in.
+local function cases()
 do
   local r = post{ cl = tostring(#SESS) }
   check(r.ok and r.exited == 403 and r.action == "block", "sess_ upload: blocked (" .. desc(r) .. ")")
@@ -52,7 +54,8 @@ do
   -- clean URL off the read list
   local other = multipart("sess_e2e2", '_|O:8:"stdClass":0:{}')
   r = post{ buffered = true, uri = "/checkout/x", body = other }
-  check(r.ok and r.exited == 403 and r.action == "block" and has_log(r, "waf_body_burnin"),
+  check(r.ok and r.exited == 403 and r.action == "block"
+    and has_log(r, "waf_body_burnin") == (H.mode == "burn-in"),
     "sess_ + object off the route, chunked (burn-in): blocked (" .. desc(r) .. ")")
   r = post{ buffered = true, args = "wc-ajax=1", uri = "/media/upload", body = other }
   check(r.ok and r.exited == 403 and r.action == "block",
@@ -63,6 +66,8 @@ do
   r = post{ cl = tostring(#img), body = img }
   check(r.ok and r.exited == nil, "an image upload: allowed (" .. desc(r) .. ")")
 end
+end
+H.both_body_modes(cases)
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

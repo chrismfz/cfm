@@ -381,7 +381,7 @@ request takes no shared-dict lock and a quiet node still writes its windows:
   `client_body_buffer_size`, 1 MB). `burnin`: bodies read only because the
   location buffers them.
 - `kind=timing`: the time of `waf.check()` alone (both passes when there is
-  a burn-in pass), on the monotonic clock, in microseconds. Unlike `luams=`,
+  a burn-in pass; "Which request bodies the WAF reads"), on the monotonic clock, in microseconds. Unlike `luams=`,
   it does not include the client's upload. Three classes:
   - `nb`: no body inspected;
   - `sm`: a body seen whole;
@@ -1402,9 +1402,7 @@ to a PHP file under those directories carried `task` outside these attacks.
 (`/wp-content/plugins/x/?task=run`); another field name; a `url` without a
 scheme (`151.245.195.51/bog`, `//host/x`) or no `url` (the URL inside the
 dropper); a command in a header or cookie; a form body padded past
-`waf_body_max_len` (32 KB), or read only in the body burn-in (chunked, no
-Content-Length, over the read limit), where 440 is not enforced
-(`BURNIN_ENFORCE_IDS`) and only logged: only the query is certain. The upload
+`waf_body_max_len` (32 KB): only the query is certain. The upload
 itself is not refused: a logged-in upload is the administrator's own action,
 as far as the edge can tell.
 
@@ -1452,10 +1450,7 @@ blocks since 2026-12-06 with the ban held per rule (`HoldAutoblock`;
 it runs in the late group (after traversal, before 417), not beside 330 at
 step 60c; the logonly dropper / backdoor scanners still run before it. Block
 tier also applies on the panel ports, where only the query is read (0 panel
-hits fleet-wide in the 7 days before). Residual: 331 is not in cfm.lua's
-`BURNIN_ENFORCE_IDS`, so a terminal post whose body is read only in the
-burn-in pass (chunked, past the first-pass read limit, or a path off the
-read list) records a logonly 331 and is not stopped.
+hits fleet-wide in the 7 days before).
 
 **Cost.** Plain finds, judged by the byte before; linear in the body. A body
 naming no executable file reads `touch` only. Bounds: per command 4 KB, 32
@@ -1588,9 +1583,7 @@ body that IS a PHP file has no ordinary sender. 404 does not read
 `application/octet-stream` and scores only 2 KB (yavuzshell.php's first
 `eval` is at byte 4 077).
 
-**Scope.** A POST read only in the body burn-in (chunked or over 1 MB, off
-cfm.lua's path allowlist) is logged, not blocked, as for every rule outside
-`BURNIN_ENFORCE_IDS`. Bodies are read where cfm.lua reads them (a POST to any `*.php`; a
+**Scope.** Bodies are read where cfm.lua reads them (a POST to any `*.php`; a
 PUT / PATCH under the size and type gate). Skipped: a PUT / PATCH under
 `/remote.php/` (Nextcloud / ownCloud sync uploads `.php` files raw), and a PUT
 / PATCH on a cPanel Web Disk host (`webdisk.<domain>`), only under Step 0d's
@@ -1741,9 +1734,8 @@ plugin installer under a WordPress prefix", for why a prefixed exemption
 needs care). Without `pm=1` (an older cfm-edge) the body-wide `past=1` stands
 for every marker, as before. Held, both run late, 419 first, right after
 415, so an armed block family that also sees the request keeps the headline
-and the ban. A body the edge does not read for the WAF (a
-clean-URL POST over `waf_body_read_max_cl` or a chunked one, read only by the
-burn-in pass, where 419 only logs) has no facts there, and 419 stands down.
+and the ban. A body the edge does not read for the WAF has no facts there, and
+419 stands down.
 What it can wrongly stop: a script-named file whose bytes are not text (a
 zip or tar `.phar`, a UTF-16 `.php`) is a `DISGUISE`; a per-vhost exclude of
 419 is the remedy. In a binary part a call alone (`eval(` in a PDF's own
@@ -2275,6 +2267,40 @@ visitor's. **Push key:** 201 and 202 share the family, and pushes de-dup on
 (IP, family, tier): at `challenge_v2` both, a 202 push in the 60 s window
 hides a 201 one for that IP. Give 202 its own family at the promotion if
 201's tags matter there.
+
+## Rule 613 — `rule_content_type_repeated` (more than one Content-Type line)
+
+`WAF_CT_ANOMALY:CT_REPEATED`, `block` since 2026-12-22, any method, edge 403
+only (`HoldAutoblock`, `RULE_613 = 0`). It is the last block rule to run, so
+an exploit on the same request keeps its own rule's headline and ban. (On a node
+switched back to the body burn-in, `body_buffered_enforce = false`, a POST read
+only there is refused by 613 before its body is judged: still a 403, without the
+ban a body rule would give.)
+
+HTTP allows one Content-Type. When a request has two, Apache joins them
+(`a, b`) before PHP reads them and another reader may take the first or the
+last, so the WAF, the body facts and the application can each see a different
+kind of body. No browser or HTTP library sends two.
+
+Rule 604 also reports the shape (`CT_NON_STRING`) and only challenges it. A
+client holding a clearance cookie passed there: a challenge-tier hit of a family
+that is not high-risk is `logonly` after clearance. 604 is unchanged.
+For a client that needs two lines, exclude 604 on the vhost: 613 stands down
+with it (as it does where 604 is disabled). Excluding 613 alone leaves 604's
+challenge. The panel ports read no per-vhost exclude. 613 arms the
+`CT_ANOMALY` family, so an operator who sets 604 to `block` also gets its ban
+(`RULE_604 = 0` holds it).
+
+Measured before the block (2026-12-22, read only): `cfm.waf.log` of the 8 nodes
+from 11-06 (one node from 12-08) held 5 such requests, 4 of them our own tests
+and 1 a `POST /` to a server's bare address from a datacenter without a
+User-Agent; the panel ports' log (12-16 to 12-22) held none. The log keeps one
+line per IP a minute, and clients the WAF skips are not in it (the rule does
+not see those either); a request an early block rule ended first is not counted.
+Block tier also denies the request on the panel ports.
+
+Not covered: one line holding a comma-joined value (`a, b`), which is what PHP
+sees anyway and what the field reader reads.
 
 ## Rule 530 — `rule_wc_cart_get_crawl` (WooCommerce add-to-cart crawling)
 
@@ -3002,15 +3028,23 @@ Key invariants:
   2026-10-09): read too, because nginx buffers that location's bodies anyway (the conf sets
   `$cfm_body_buffered`). Only the first `CFM_WAF_BODY_MAX_LEN` (32 KB) is ever scanned.
   These bodies (and a `/?wc-ajax=` body the size / Content-Type rule would not have read, on a
-  path off the allowlist: the query never puts an allowlisted path's body in burn-in, since
-  2026-12-05) are in **burn-in**: the request is decided without them, as before. When that check made no hit,
-  a hit the body produces is pushed as logonly; with no hit or a logonly one, the strongest
-  hit only the body produces (a rule the body-free check did not) is logged as
-  `waf_body_burnin would=<action> … waf_rule_id=<id>` (one line a minute per IP). The burn-in corpus is those error-log lines (CFM MCP `edge_error_tail`,
-  `node="all"`, text `waf_body_burnin`): the pushed record reads like any logonly hit. After a
-  clean burn-in, `CFM_WAF_BODY_BUFFERED_ENFORCE=1` (declared with `env` in the edge conf; read
-  at worker start) enforces them. Cost: the WAF runs twice on these requests during burn-in,
-  about 6-10 ms of worker CPU for a 32 KB body, what an allowlisted POST already pays once.
+  path off the allowlist, and a Magento SOAP body whose Content-Type is not inspectable) are
+  **enforced like any other since 2026-12-22**: every rule acts at its own mode, bans included.
+  Until then they were in burn-in. Read over 8 days on the 8 nodes (2026-12-15..22): 365 such
+  bodies of 12.9 M, 0 would have been blocked or challenged, 1 logonly hit (418, a scanner's
+  `POST /phpinfo`); the sampled ones were webmail attachments and customers' photo uploads to
+  shops. A challenged body over the replay limit (512 KB) is lost, as on any other path.
+- **The way back, per node:** put `return { body_buffered_enforce = false }` in
+  `/etc/cfm/cfm_waf_config.lua` (or add the key to the table the file already returns), wait for
+  the daemon's `[wafconfig] … copied` log line (~5 s), then reload the edge: a reload before the
+  copy keeps the old setting. `CFM_WAF_BODY_BUFFERED_ENFORCE=0` in the edge's environment does the
+  same, at the next restart. Either one switches enforcement off; the other cannot switch it back
+  on. These bodies are then in **burn-in**: the request is decided
+  without them, except that a block by a rule in `BURNIN_ENFORCE_IDS` (`cfm.lua`) is enforced.
+  When the body-free check made no hit, a hit the body produces is pushed as logonly; with no
+  hit or a logonly one, the strongest hit only the body produces is logged in the edge error log
+  as `waf_body_burnin would=<action> … waf_rule_id=<id>` (one line a minute per IP; the pushed
+  record reads like any logonly hit). The WAF then runs twice on these requests.
 - A body the module cannot read (an HTTP/3 POST without Content-Length, and HTTP/2 on older
   lua-nginx-module builds) is left unread and logged as `waf_body_unread` (one a minute per
   IP); the request goes on through the other checks. Under `CFM_FAIL_OPEN=0` it gets a 500

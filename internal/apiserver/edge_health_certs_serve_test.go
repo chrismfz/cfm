@@ -136,3 +136,33 @@ func TestCertsServeFindingParse(t *testing.T) {
 		}
 	}
 }
+
+func TestCertsServeFindingCallback(t *testing.T) {
+	all := edgecerts.State{Exists: true, CallbackParam: true, Parsed: edgecerts.Parsed{Callback: "on"}, BinCallback: true, MasterPID: 9, MasterCallback: true, PkgGuard: true}
+	for _, c := range []struct {
+		name, engine string
+		mod          func(*edgecerts.State)
+		sev, want    string
+		next         string
+	}{
+		{"both read it", "cfm-edge", nil, "ok", "answers handshakes first", ""},
+		{"with serve=", "cfm-edge", func(s *edgecerts.State) {
+			s.ServeParam, s.BinServe, s.MasterServe, s.Parsed.Serve = true, true, true, "on"
+		}, "ok", "the installed and running binaries both read serve= and callback=", ""},
+		{"master lacks it", "cfm-edge", func(s *edgecerts.State) { s.MasterCallback = false }, "warn", "lacks cfm_certs_callback_v1", "cfm edge certs native off"},
+		{"no edge active", "", func(s *edgecerts.State) { s.BinCallback = false }, "warn", "cannot start", "cfm edge certs native off"},
+	} {
+		s := all
+		if c.mod != nil {
+			c.mod(&s)
+		}
+		var sev severityTracker
+		f := certsServeFinding(c.engine, s, &sev)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
+			t.Errorf("%s: %v %q", c.name, f["severity"], f["summary"])
+		}
+		if c.next != "" && !strings.Contains(f["next"].(string), c.next) {
+			t.Errorf("%s: next %q", c.name, f["next"])
+		}
+	}
+}

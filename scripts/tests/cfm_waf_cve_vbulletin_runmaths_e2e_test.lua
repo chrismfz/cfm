@@ -1,6 +1,7 @@
 -- Rule 10043 (vBulletin runMaths, CVE-2026-61511) through cfm.lua: the exploit
 -- is a POST to the forum's index.php, sent with a length or chunked, and is
--- refused either way (BURNIN_ENFORCE_IDS); a normal page change is not.
+-- refused either way (a .php path is always read and enforced); a normal page
+-- change is not. The burn-in list is pinned in cfm_waf_chunked_body_test.lua.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
 local fails = 0
