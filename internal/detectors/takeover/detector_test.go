@@ -1,4 +1,4 @@
-package paneltakeover
+package takeover
 
 import (
 	"compress/gzip"
@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"cfm/internal/logins"
 )
 
 // The live detector end to end, on temp logs: the first run reads the whole
@@ -57,7 +59,7 @@ func TestDetectorEndToEnd(t *testing.T) {
 	if err := d.RunOnce(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if v := d.hist.view("shopacct"); v.Days != 10 || v.CCDays["GR"] != 10 {
+	if v := d.hist.view("shopacct"); v.PwDays != 10 || v.CCDays["GR"] != 10 {
 		t.Fatalf("history not built from the old log: %+v", v)
 	}
 	if _, err := os.Stat(HistoryPath); err != nil {
@@ -76,7 +78,7 @@ func TestDetectorEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	if len(rows) != 1 || rows[0] != "panel_takeover|critical|panel:takeover:shopacct:"+tok || len(alerts) != 1 {
+	if len(rows) != 1 || rows[0] != "account_takeover|critical|takeover:shopacct:US" || len(alerts) != 1 {
 		t.Fatalf("rows %v alerts %v", rows, alerts)
 	}
 	mu.Unlock()
@@ -101,19 +103,27 @@ func TestDetectorEndToEnd(t *testing.T) {
 	_ = d2.Shutdown()
 }
 
-// No access_log (not a cPanel node): the run does nothing, and writes no
-// store.
+// No access_log (not a cPanel node): the ssh and FTP logins still count.
 func TestDetectorNoCPanel(t *testing.T) {
 	os.Remove(HistoryPath)
-	d := New(DetectorConfig{AccessLog: filepath.Join(t.TempDir(), "absent")})
+	t.Cleanup(func() { os.Remove(HistoryPath) })
+	logins.Take()
+	origGeo := defaultGeo
+	defaultGeo = func(ip string) (string, uint) { g := testGeo[ip]; return g.cc, g.asn }
+	t.Cleanup(func() { defaultGeo = origGeo })
+	d := New(DetectorConfig{AccessLog: filepath.Join(t.TempDir(), "absent"), Engine: Config{SSH: true}})
+	logins.Report(logins.Event{At: time.Now().Add(-20 * time.Minute), Service: logins.SSH, User: "deploy", IP: ipHome, Method: "password"})
 	if err := d.RunOnce(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(HistoryPath); !os.IsNotExist(err) {
-		t.Fatalf("a store was written: %v", err)
+	if d.hist.view("deploy").CCDays["GR"] != 1 {
+		t.Fatalf("not learned: %+v", d.hist.Accounts)
 	}
 	if err := d.Shutdown(); err != nil {
 		t.Fatal(err)
+	}
+	if h, ok := loadHistory(HistoryPath, time.Now()); !ok || h.Accounts["deploy"] == nil {
+		t.Fatalf("not saved: %+v %v", h, ok)
 	}
 }
 
@@ -194,7 +204,7 @@ func TestDetectorSeedsFromArchives(t *testing.T) {
 		t.Fatal("still seeding after 20 runs")
 	}
 	v := d.hist.view("shopacct")
-	if v.Days != 6 || v.CCDays["GR"] != 6 || v.CCDays["US"] != 0 {
+	if v.PwDays != 6 || v.CCDays["GR"] != 6 || v.CCDays["US"] != 0 {
 		t.Fatalf("history: %+v", v)
 	}
 	if _, err := os.Stat(HistoryPath); err != nil {

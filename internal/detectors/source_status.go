@@ -39,6 +39,7 @@ var sourcelessTypes = map[string]string{
 	"challenge_cookie_discard": "no log source: in-process challenge events (web detector)",
 	"challenge_solver_farm":    "no log source: in-process challenge events (web detector)",
 	"waf_security":             "no log source: in-process WAF hit events",
+	accountTakeoverType:        "no log source of its own: ssh, FTP and mail logins from their readers, and cPanel's access_log where there is one",
 	"health":                   "no log source: host checks (services, ports, disks, backups)",
 	"mysql_governor":           "no log source: config-only section (the governor runs on its own)",
 	"exim_queues":              "no log source: queue commands (exim -bpc / exim -bp)",

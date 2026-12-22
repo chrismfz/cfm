@@ -20,7 +20,30 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Account takeover detector (`account_takeover`, shadow: alerts only).** It
+  flags a login from a country that login was not used from in a year,
+  together with what a thief does next:
+  - **cPanel:** a session followed within 15 minutes by a File Manager upload
+    or save, a mailbox password change, a new mailbox, FTP account, SSH key
+    or cron job, or a terminal. Critical when the edge's body facts saw an
+    executable upload (PHP).
+  - **ssh:** a password, or a key that login never used. Critical for root.
+  - **FTP:** an executable file uploaded (pure-ftpd only; ProFTPD logs no
+    upload).
+
+  A new country alone is no alert. The finding is a `detection_history` event
+  (`account_takeover`) and a notifier alert (`ACCOUNT/TAKEOVER`); it names
+  how the login was made and what else the same client did on the account
+  (webmail, mail, ssh, FTP). It never blocks. ssh and FTP are watched on any
+  host, cPanel or not, from the lines the `ssh_auth` and `ftpd` detectors
+  already read; ssh keys are only learned for the first 14 days. The first run
+  builds each cPanel account's history from cPanel's monthly archives. Every
+  node runs it, also without an `[account_takeover]` section. Replayed on
+  four weeks of logs of six nodes it flags the 2026-12-21 takeover on orion
+  (a WHMCS login without 2FA used from the US, a PHP mailer uploaded) and
+  four more logins, all warnings.
+  `docs/account-takeover.md`.
 
 ## 2026.12.21
 
@@ -39,24 +62,6 @@ _Nothing yet._
   engine's 416 (`configs/cfm-waf.rules`, rev 2) drops its multipart gate too.
 
 ### Added
-- **cPanel account takeover detector (`panel_takeover`, shadow: alerts
-  only).** A cPanel session from a country the account has not logged in
-  from in a year (or, for an account always on one network, another network),
-  followed within 15 minutes by a risky action: a file uploaded or saved
-  through the File Manager, a mailbox password changed, a mailbox, FTP
-  account, SSH key or cron job added. A new country alone is no alert.
-  Critical when the edge's body facts saw an executable upload (PHP). The
-  finding is a `detection_history` event (`panel_takeover`) and a notifier
-  alert (`PANEL/TAKEOVER`) naming how the session was opened (password,
-  WHM's `create_user_session` as a billing panel's SSO uses it, a WHM
-  transfer); it never blocks. It reads cPanel's `access_log` and
-  `session_log` and the edge's body facts; the first run builds each
-  account's history from cPanel's monthly archives. Root's own "log in to
-  cPanel" from WHM and `ALLOW_NETS` are neither judged nor learned. Runs on
-  every cPanel node, also without a `[panel_takeover]` section. Replayed on
-  orion's December logs it flags the 2026-12-21 takeover (a WHMCS login
-  without 2FA used from the US, a PHP mailer uploaded) and nothing else.
-  `docs/panel-takeover.md`.
 - **`edge_health` check L, `certs-native-fresh`: does cfm-edge's native
   certificate store hold the version the daemon wrote?** The edge's
   `/__ssl_debug` now also reports the native store (`native=`,

@@ -1,4 +1,4 @@
-package paneltakeover
+package takeover
 
 import (
 	"fmt"
@@ -11,13 +11,14 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "cfm-panel-takeover-test")
+	dir, err := os.MkdirTemp("", "cfm-account-takeover-test")
 	if err != nil {
 		panic(err)
 	}
-	HistoryPath = filepath.Join(dir, "panel_takeover.json")
+	HistoryPath = filepath.Join(dir, "account_takeover.json")
 	defaultGeo = func(string) (string, uint) { return "", 0 }
 	defaultOwners = func([]string) map[string]string { return nil }
+	defaultHijacked = func() []string { return nil }
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -130,10 +131,10 @@ func TestIncidentShape(t *testing.T) {
 	if len(rec.got) != 0 {
 		t.Fatalf("history days published: %+v", rec.got)
 	}
-	tok := "cpsess8521180419"
+	tok := "cpsess1234567890"
 	at := day0.Add(6 * time.Second) // 19:31:57
-	e.OnSessionLine(sessionLine(at, "shopacct:gAY5gmXxv09VUlYX:create_user_session address=127.0.0.1,app=Whostmgr::API::1::Session,creator=root,method=create_user_session"))
-	e.OnAccessLine(edge(at.Add(time.Second), ipThief, "shopacct", "GET", "/"+tok+"/login/?goto_uri=frontend%2fjupiter%2ffilemanager%2findex.html&session=shopacct%3agAY5gmXxv09VUlYX%3acreate_user_session%2c31e73e0e09aed494c898bbc7c4054d56"))
+	e.OnSessionLine(sessionLine(at, "shopacct:AbCdEfGh12345671:create_user_session address=127.0.0.1,app=Whostmgr::API::1::Session,creator=root,method=create_user_session"))
+	e.OnAccessLine(edge(at.Add(time.Second), ipThief, "shopacct", "GET", "/"+tok+"/login/?goto_uri=frontend%2fjupiter%2ffilemanager%2findex.html&session=shopacct%3aAbCdEfGh12345671%3acreate_user_session%2c00000000000000000000000000000000"))
 	e.OnAccessLine(edge(at.Add(2*time.Second), ipThief, "shopacct", "GET", "/"+tok+"/frontend/jupiter/filemanager/index.html?login=1&post_login=1"))
 	e.OnAccessLine(edge(at.Add(25*time.Second), ipThief, "shopacct", "POST", "/"+tok+"/execute/Email/passwd_pop"))
 	e.Tick(at.Add(30 * time.Second))
@@ -142,7 +143,7 @@ func TestIncidentShape(t *testing.T) {
 	}
 	e.OnAccessLine(edge(at.Add(3*time.Minute+18*time.Second), ipThief, "shopacct", "POST", "/"+tok+"/execute/Email/passwd_pop"))
 	// the mailbox's webmail session: learned for the account, never judged
-	e.OnAccessLine(accessLine(at.Add(3*time.Minute+20*time.Second), "127.0.0.1", "info@shop.example.gr", "POST", "/cpsess4896016722/login/", 307, ipThief, 2096))
+	e.OnAccessLine(accessLine(at.Add(3*time.Minute+20*time.Second), "127.0.0.1", "info@shop.example.gr", "POST", "/cpsess1234567899/login/", 307, ipThief, 2096))
 	up1 := at.Add(4*time.Minute + 40*time.Second) // 19:36:37
 	e.OnAccessLine(edge(up1, ipThief, "shopacct", "POST", "/"+tok+"/execute/Fileman/upload_files"))
 	e.OnBodyLine(bodyLine(up1, ipThief, tok, phpPart))
@@ -154,7 +155,7 @@ func TestIncidentShape(t *testing.T) {
 	if f.Severity != "critical" || f.Novelty != "country" || f.Origin != originAPI || f.Creator != "root" || f.Country != "US" || f.Account != "shopacct" {
 		t.Fatalf("finding: %+v", f)
 	}
-	if f.Key != "panel:takeover:shopacct:"+tok {
+	if f.Key != "takeover:shopacct:US" {
 		t.Fatalf("key %q", f.Key)
 	}
 	for _, want := range []string{"203.0.113.106", "US, AS20001", "GR 24d", "create_user_session", "changed a mailbox password (2×)", "uploaded a file", ".php php", "php_tag", "shadow"} {
@@ -235,13 +236,13 @@ func TestOperatorLoginAsUserIsQuiet(t *testing.T) {
 	}{
 		{
 			name: "root transfer", cfg: Config{SkipRootTransfer: true}, client: ipThief,
-			link: "shopacct:lCYfr7YJpZQBSyss address=127.0.0.1,app=cpaneld,creator=root,method=handle_auth_transfer,path=xfercpanel",
-			uri:  "/login/?session=shopacct:lCYfr7YJpZQBSyss,fe0c2d",
+			link: "shopacct:AbCdEfGh12345672 address=127.0.0.1,app=cpaneld,creator=root,method=handle_auth_transfer,path=xfercpanel",
+			uri:  "/login/?session=shopacct:AbCdEfGh12345672,fe0c2d",
 		},
 		{
 			name: "office net", cfg: Config{AllowNets: []netip.Prefix{office}}, client: ipOffice,
-			link: "shopacct:zZPJ8eCnMw_li5uZ:create_user_session address=127.0.0.1,app=Whostmgr::API::1::Session,creator=root,method=create_user_session",
-			uri:  "/login/?session=shopacct%3azZPJ8eCnMw_li5uZ%3acreate_user_session%2cabc",
+			link: "shopacct:AbCdEfGh12345673:create_user_session address=127.0.0.1,app=Whostmgr::API::1::Session,creator=root,method=create_user_session",
+			uri:  "/login/?session=shopacct%3aAbCdEfGh12345673%3acreate_user_session%2cabc",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -280,8 +281,8 @@ func TestResellerTransferIsJudged(t *testing.T) {
 	e, rec := testEngine(t, Config{SkipRootTransfer: true}, day0.Add(-time.Hour))
 	homeDays(e, "shopacct", day0.Add(-2*time.Hour), 10)
 	tok := "cpsess4444444444"
-	e.OnSessionLine(sessionLine(day0, "shopacct:Binp6yj6hSiYi9mh address=127.0.0.1,app=cpaneld,creator=resell1,method=handle_auth_transfer,path=xfercpanel"))
-	e.OnAccessLine(edge(day0.Add(time.Second), ipThief, "shopacct", "GET", "/"+tok+"/login/?session=shopacct:Binp6yj6hSiYi9mh,2c"))
+	e.OnSessionLine(sessionLine(day0, "shopacct:AbCdEfGh12345674 address=127.0.0.1,app=cpaneld,creator=resell1,method=handle_auth_transfer,path=xfercpanel"))
+	e.OnAccessLine(edge(day0.Add(time.Second), ipThief, "shopacct", "GET", "/"+tok+"/login/?session=shopacct:AbCdEfGh12345674,2c"))
 	e.OnAccessLine(edge(day0.Add(time.Minute), ipThief, "shopacct", "GET", "/"+tok+"/json-api/cpanel?cpanel_jsonapi_version=2&cpanel_jsonapi_module=SSH&cpanel_jsonapi_func=importkey&name=x"))
 	e.Tick(day0.Add(time.Hour))
 	if len(rec.got) != 1 || rec.got[0].Severity != "warning" || rec.got[0].Origin != originTransfer || rec.got[0].Creator != "resell1" {
@@ -424,9 +425,9 @@ func TestParseAccess(t *testing.T) {
 		name, line, client, user, token, path string
 		port                                  int
 	}{
-		{"edge", edge(at, ipThief, "shopacct", "GET", "/cpsess8521180419/frontend/jupiter/index.html?x=1"), ipThief, "shopacct", "cpsess8521180419", "/frontend/jupiter/index.html", 2083},
+		{"edge", edge(at, ipThief, "shopacct", "GET", "/cpsess1234567890/frontend/jupiter/index.html?x=1"), ipThief, "shopacct", "cpsess1234567890", "/frontend/jupiter/index.html", 2083},
 		// a client's own X-Forwarded-For entries come before the edge's
-		{"spoofed xff", accessLine(at, "127.0.0.1", "shopacct", "GET", "/cpsess8521180419/", 200, "192.0.2.1, "+ipThief, 2083), ipThief, "shopacct", "cpsess8521180419", "/", 2083},
+		{"spoofed xff", accessLine(at, "127.0.0.1", "shopacct", "GET", "/cpsess1234567890/", 200, "192.0.2.1, "+ipThief, 2083), ipThief, "shopacct", "cpsess1234567890", "/", 2083},
 		{"proxy subdomain", accessLine(at, ipHome, "info@shop.example.gr", "POST", "/login/?login_only=1", 200, ipHome, 443), ipHome, "info@shop.example.gr", "", "/login/", 443},
 		{"direct ignores xff", accessLine(at, ipHome, "shopacct", "GET", "/cpsess1/", 200, ipThief, 2083), ipHome, "shopacct", "", "/cpsess1/", 2083},
 		{"local", accessLine(at, "127.0.0.1", "", "GET", "/.__cpanel__service__check__./serviceauth", 200, "-", 2086), "", "", "", "/.__cpanel__service__check__./serviceauth", 2086},
@@ -447,8 +448,8 @@ func TestParseAccess(t *testing.T) {
 }
 
 func TestParseSessionNew(t *testing.T) {
-	s, ok := parseSessionNew("[2026-12-21 16:39:00 +0200] info [cpaneld] 127.0.0.1 NEW shopacct:lCYfr7YJpZQBSyss address=127.0.0.1,app=cpaneld,creator=resell1,method=handle_auth_transfer,path=xfercpanel")
-	if !ok || s.User != "shopacct" || s.ID != "lCYfr7YJpZQBSyss" || s.Creator != "resell1" || s.Method != "handle_auth_transfer" || s.Path != "xfercpanel" || s.At.Hour() != 14 {
+	s, ok := parseSessionNew("[2026-12-21 16:39:00 +0200] info [cpaneld] 127.0.0.1 NEW shopacct:AbCdEfGh12345672 address=127.0.0.1,app=cpaneld,creator=resell1,method=handle_auth_transfer,path=xfercpanel")
+	if !ok || s.User != "shopacct" || s.ID != "AbCdEfGh12345672" || s.Creator != "resell1" || s.Method != "handle_auth_transfer" || s.Path != "xfercpanel" || s.At.Hour() != 14 {
 		t.Fatalf("%+v %v", s, ok)
 	}
 	if _, ok := parseSessionNew("[2026-12-21 19:31:58 +0200] info [cpaneld] 127.0.0.1 PURGE shopacct:x:create_user_session loadsession"); ok {
@@ -457,8 +458,8 @@ func TestParseSessionNew(t *testing.T) {
 }
 
 func TestParseBodyFacts(t *testing.T) {
-	u, ok := parseBodyFacts(bodyLine(day0, ipThief, "cpsess8521180419", phpPart+" F:file-1:.jpg:image/jpeg:image:100 F:file-2:-:-:text:3!name:php_tag"))
-	if !ok || u.Token != "cpsess8521180419" || len(u.Files) != 3 {
+	u, ok := parseBodyFacts(bodyLine(day0, ipThief, "cpsess1234567890", phpPart+" F:file-1:.jpg:image/jpeg:image:100 F:file-2:-:-:text:3!name:php_tag"))
+	if !ok || u.Token != "cpsess1234567890" || len(u.Files) != 3 {
 		t.Fatalf("%+v", u)
 	}
 	if f := u.Files[0]; f.Ext != "php" || f.Class != "php" || !f.executable() || strings.Join(f.Markers, " ") != "php_tag sg_server sg_get b64_decode fput_contents" {
@@ -477,6 +478,7 @@ func TestClassify(t *testing.T) {
 		"/execute/Email/add_pop":        actMailAdd,
 		"/execute/Ftp/add_ftp":          actFTPAdd,
 		"/execute/SSH/import_key":       actSSHKey,
+		"/websocket/Shell":              actTerminal,
 		"/json-api/cpanel?cpanel_jsonapi_version=2&cpanel_jsonapi_module=Cron&cpanel_jsonapi_func=add_line&command=x": actCron,
 		"/json-api/cpanel?cpanel_jsonapi_version=2&cpanel_jsonapi_module=Cron&cpanel_jsonapi_func=remove_line&line=1": "",
 		"/json-api/cpanel": "",
@@ -498,10 +500,10 @@ func TestClassify(t *testing.T) {
 func TestHistorySaveLoad(t *testing.T) {
 	now := day0
 	h := newHistory(now.AddDate(0, 0, -10))
-	h.learn("shopacct", "GR", 6799, now.AddDate(0, 0, -2))
-	h.learn("shopacct", "GR", 6799, now.AddDate(0, 0, -2))
-	h.learn("shopacct", "GR", 6799, now.AddDate(0, 0, -1))
-	h.learn("old", "DE", 3320, now.AddDate(0, 0, -100))
+	h.learn("shopacct", "", "GR", 6799, now.AddDate(0, 0, -2))
+	h.learn("shopacct", "", "GR", 6799, now.AddDate(0, 0, -2))
+	h.learn("shopacct", "", "GR", 6799, now.AddDate(0, 0, -1))
+	h.learn("old", "", "DE", 3320, now.AddDate(0, 0, -100))
 	h.Pos["/x"] = filePos{Inode: 7, Offset: 99}
 	h.prune(now, 90)
 	if err := h.save(HistoryPath, now); err != nil {
@@ -516,7 +518,7 @@ func TestHistorySaveLoad(t *testing.T) {
 		t.Fatalf("%+v %v", g, ok)
 	}
 	v := g.view("shopacct")
-	if v.Days != 2 || v.CCDays["GR"] != 2 || v.ASNs["AS6799"] != 2 || v.singleASN(2) != "AS6799" || v.singleASN(3) != "" {
+	if v.PwDays != 2 || v.CCDays["GR"] != 2 || v.ASNs["AS6799"] != 2 || v.singleASN(2) != "AS6799" || v.singleASN(3) != "" {
 		t.Fatalf("%+v", v)
 	}
 	if err := os.WriteFile(HistoryPath, []byte("{"), 0o600); err != nil {

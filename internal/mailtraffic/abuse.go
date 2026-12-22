@@ -51,6 +51,7 @@ import (
 
 	"cfm/internal/logging"
 	"cfm/internal/logingeo"
+	"cfm/internal/logins"
 	"cfm/internal/mailmeter"
 
 	"golang.org/x/text/encoding/htmlindex"
@@ -311,27 +312,6 @@ var (
 	reEximID = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: [-+]\d{4})? (?:\[\d+\] )?([0-9A-Za-z]{6}-[0-9A-Za-z]{6,11}-[0-9A-Za-z]{2,4}) (<=|=>|->|\*\*|==) `)
 )
 
-// syslogTime is a syslog line's own time: `Dec 19 18:16:43 host …` (the
-// year is now's, or the one before for a December line read in January) or
-// RFC 3339 (`2026-12-19T18:16:43.123+02:00 host …`); now when neither.
-func syslogTime(line string, now time.Time) time.Time {
-	if len(line) >= 15 && line[3] == ' ' && line[6] == ' ' {
-		if t, err := time.ParseInLocation("Jan _2 15:04:05", line[:15], time.Local); err == nil {
-			t = t.AddDate(now.Year()-t.Year(), 0, 0)
-			if t.After(now.Add(24 * time.Hour)) {
-				t = t.AddDate(-1, 0, 0)
-			}
-			return t
-		}
-	}
-	if i := strings.IndexByte(line, ' '); i >= 19 {
-		if t, err := time.Parse(time.RFC3339Nano, line[:i]); err == nil {
-			return t
-		}
-	}
-	return now
-}
-
 func logTime(line string, now time.Time) time.Time {
 	if m := reLogTime.FindStringSubmatch(line); m != nil {
 		if t, err := time.ParseInLocation("2006-01-02 15:04:05", m[1], time.Local); err == nil {
@@ -455,12 +435,12 @@ func (t *tracker) observeMaillog(line string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if m := reDovecotLogin.FindStringSubmatch(line); m != nil {
-		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now, syslogTime(line, now))
+		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now, logins.SyslogTime(line, now))
 		return
 	}
 	if m := rePostfixAuth.FindStringSubmatch(line); m != nil {
 		user := strings.ToLower(m[3])
-		t.addAuth(user, m[2], "smtp", now, syslogTime(line, now))
+		t.addAuth(user, m[2], "smtp", now, logins.SyslogTime(line, now))
 		if m[1] != "" {
 			t.addOwner(m[1], "auth:"+user, now)
 		}
@@ -521,6 +501,9 @@ func (t *tracker) addSample(key string, s sample) {
 func (t *tracker) addAuth(user, ip, via string, at, logged time.Time) {
 	if src, cc := authSource(ip); src != "" {
 		t.src.add(user, src, cc, via, logged)
+		if cc != "" { // a person's client, not a provider fetching the mail
+			logins.Report(logins.Event{At: logged, Service: logins.Mail, User: user, IP: ip, Method: via})
+		}
 	}
 	ips := t.authIPs[user]
 	if ips == nil {

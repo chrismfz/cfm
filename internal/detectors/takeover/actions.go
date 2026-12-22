@@ -1,7 +1,7 @@
-package paneltakeover
+package takeover
 
 // actions.go — the panel requests that count as "risky": what a thief does
-// first with a stolen cPanel login (docs/panel-takeover.md "Risky actions").
+// first with a stolen cPanel login (docs/account-takeover.md "Risky actions").
 // Each is matched on the request's path and, for cPanel's API 2 over
 // json-api, on the module and function in its query, exactly as cPanel's own
 // access_log shows them (orion, Nov–Dec 2026; SSH/import_key as named in
@@ -24,6 +24,9 @@ const (
 	actFTPAdd     = "ftp_add"     // an FTP account created
 	actSSHKey     = "ssh_key"     // an SSH key imported or authorized
 	actCron       = "cron"        // a cron line added or edited
+	actTerminal   = "terminal"    // cPanel's Terminal opened: a shell in the browser
+	actSSHLogin   = "ssh_login"   // an ssh login: the shell itself
+	actFTPUpload  = "ftp_upload"  // an executable file uploaded over FTP
 )
 
 // actionLabels name each kind in a finding ("then: …").
@@ -35,6 +38,9 @@ var actionLabels = map[string]string{
 	actFTPAdd:     "created an FTP account",
 	actSSHKey:     "imported or authorized an SSH key",
 	actCron:       "added or edited a cron job",
+	actTerminal:   "opened a terminal",
+	actSSHLogin:   "logged in over ssh",
+	actFTPUpload:  "uploaded a file over FTP",
 }
 
 // uapiActions: UAPI, /execute/<Module>/<function>.
@@ -64,6 +70,9 @@ func classify(r request) string {
 	p := r.Path
 	if i := strings.Index(p, "/execute/"); i >= 0 {
 		return uapiActions[strings.TrimSuffix(p[i+len("/execute/"):], "/")]
+	}
+	if p == "/websocket/Shell" {
+		return actTerminal
 	}
 	if strings.HasSuffix(p, "/json-api/cpanel") && r.Query != "" {
 		v, err := url.ParseQuery(r.Query)

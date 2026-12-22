@@ -1,4 +1,4 @@
-package paneltakeover
+package takeover
 
 // archive.go — cPanel's monthly access_log archives
 // (/usr/local/cpanel/logs/archive/access_log-MM-YYYY.gz, cpanellogd). The
@@ -94,7 +94,7 @@ func (d *Detector) readArchive(ctx context.Context, max int) {
 	if d.arch == nil {
 		a, err := openArchive(d.archives[0])
 		if err != nil {
-			logging.Logf("[panel_takeover] archive %s: %v; skipped", d.archives[0], err)
+			logging.Logf("[account_takeover] archive %s: %v; skipped", d.archives[0], err)
 			d.archives = d.archives[1:]
 			return
 		}
@@ -113,7 +113,7 @@ func (d *Detector) readArchive(ctx context.Context, max int) {
 		}
 		if err != nil {
 			if err != io.EOF {
-				logging.Logf("[panel_takeover] archive %s: %v; the rest is skipped", d.arch.path, err)
+				logging.Logf("[account_takeover] archive %s: %v; the rest is skipped", d.arch.path, err)
 			}
 			d.arch.close()
 			d.arch = nil

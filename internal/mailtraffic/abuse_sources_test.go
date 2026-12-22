@@ -1,6 +1,7 @@
 package mailtraffic
 
 import (
+	"cfm/internal/logins"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -175,12 +176,12 @@ func TestSyslogTime(t *testing.T) {
 		"garbage": now,
 	}
 	for line, want := range cases {
-		if got := syslogTime(line, now); !got.Equal(want) {
+		if got := logins.SyslogTime(line, now); !got.Equal(want) {
 			t.Errorf("%q: got %v want %v", line, got, want)
 		}
 	}
 	jan := time.Date(2027, 1, 1, 0, 5, 0, 0, time.Local)
-	if got := syslogTime("Dec 31 23:59:00 h x", jan); got.Year() != 2026 {
+	if got := logins.SyslogTime("Dec 31 23:59:00 h x", jan); got.Year() != 2026 {
 		t.Errorf("a December line read in January is last year's: %v", got)
 	}
 }

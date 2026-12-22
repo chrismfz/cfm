@@ -1,4 +1,4 @@
-package paneltakeover
+package takeover
 
 // parse.go — the three logs the detector reads, one parser each. Every
 // parser answers ok=false for a line it cannot read whole: an unreadable line
@@ -16,7 +16,7 @@ import (
 // request is one line of cPanel's access_log
 // (/usr/local/cpanel/logs/access_log), as cpsrvd writes it:
 //
-//	127.0.0.1 - shopacct [12/21/2026:17:31:58 -0000] "GET /cpsess8521180419/login/?… HTTP/1.1" 307 0 "<referer>" "<ua>" "s" "X-Forwarded-For: 203.0.113.106" 2083
+//	127.0.0.1 - shopacct [12/21/2026:17:31:58 -0000] "GET /cpsess1234567890/login/?… HTTP/1.1" 307 0 "<referer>" "<ua>" "s" "X-Forwarded-For: 203.0.113.106" 2083
 //
 // The first field is the connecting peer: 127.0.0.1 behind the edge (and
 // the address the edge passed on in X-Forwarded-For), the client itself when
@@ -30,7 +30,7 @@ type request struct {
 	Method string
 	Path   string // the URI path without the /cpsessN prefix and query
 	Query  string // the raw query (never logged: it can carry a password)
-	Token  string // "cpsess8521180419" ("" when the URI has none)
+	Token  string // "cpsess1234567890" ("" when the URI has none)
 	Status int
 	Port   int // the cpsrvd port the request reached (2083, 2096, 443 for a proxy subdomain …)
 }
@@ -185,7 +185,7 @@ func isPasswordLogin(r request) bool {
 // sessionNew is one NEW line of cPanel's session_log
 // (/usr/local/cpanel/logs/session_log):
 //
-//	[2026-12-21 16:39:00 +0200] info [cpaneld] 127.0.0.1 NEW varanou:lCYfr7YJpZQBSyss address=127.0.0.1,app=cpaneld,creator=organotg,method=handle_auth_transfer,path=xfercpanel
+//	[2026-12-21 16:39:00 +0200] info [cpaneld] 127.0.0.1 NEW shopacct:AbCdEfGh12345678 address=127.0.0.1,app=cpaneld,creator=reseller1,method=handle_auth_transfer,path=xfercpanel
 type sessionNew struct {
 	At      time.Time
 	User    string
@@ -236,7 +236,7 @@ func parseSessionNew(line string) (sessionNew, bool) {
 // upload is one request body cfm-edge's body facts described
 // (/var/log/cfm-edge/body_facts.log, docs/edge-body-facts.md):
 //
-//	2026-12-21T19:36:37+02:00 203.0.113.106 orion.myip.gr POST /cpsess8521180419/execute/Fileman/upload_files enc=mp … F:file-0:.php:application/octet-stream:php:23269~av!php_tag+sg_server … us=223
+//	2026-12-21T19:36:37+02:00 203.0.113.106 host.example.net POST /cpsess1234567890/execute/Fileman/upload_files enc=mp … F:file-0:.php:application/octet-stream:php:23269~av!php_tag+sg_server … us=223
 type upload struct {
 	At     time.Time
 	Client string

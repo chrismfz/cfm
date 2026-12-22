@@ -312,14 +312,13 @@ var sourceConfiguredKeys = []string{
 // them here keeps the preview honest (they tail a file/journal), rather than
 // mislabelling them "n/a — command/API/collector-based".
 var legacyAutoTypes = map[string]string{
-	"ftpd":           "own autodetect (journal probe + file scoring); resolution in its startup log",
-	"mysql":          "own autodetect (LOG_PATH=auto error-log discovery); resolution in its startup log",
-	"webdetector":    "edge log configured/derived (MODE=file|folder); see its startup log",
-	"custom":         "own MODE/LOG_PATH/JOURNAL_UNIT resolution (per-section); see its startup log",
-	"proxmox_auth":   "own journal/file tailer; resolution in its startup log",
-	"cpanel":         "tails LOG_PATH (default /usr/local/cpanel/logs/login_log)",
-	"ngm_auth":       "tails LOG_PATH (default /var/log/ngm/auth.log)",
-	"panel_takeover": "tails ACCESS_LOG (default /usr/local/cpanel/logs/access_log), SESSION_LOG and BODY_FACTS_LOG",
+	"ftpd":         "own autodetect (journal probe + file scoring); resolution in its startup log",
+	"mysql":        "own autodetect (LOG_PATH=auto error-log discovery); resolution in its startup log",
+	"webdetector":  "edge log configured/derived (MODE=file|folder); see its startup log",
+	"custom":       "own MODE/LOG_PATH/JOURNAL_UNIT resolution (per-section); see its startup log",
+	"proxmox_auth": "own journal/file tailer; resolution in its startup log",
+	"cpanel":       "tails LOG_PATH (default /usr/local/cpanel/logs/login_log)",
+	"ngm_auth":     "tails LOG_PATH (default /var/log/ngm/auth.log)",
 }
 
 // SourceReport answers "which log source would every section in cfgPath use

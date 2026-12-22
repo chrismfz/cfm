@@ -1,7 +1,7 @@
 // Package logingeo answers "where did this login come from?" for the
 // detectors that keep a per-principal login history: the mail hijack check
-// (internal/mailtraffic, per mailbox) and the panel takeover detector
-// (internal/detectors/paneltakeover, per cPanel account). One lookup and one
+// (internal/mailtraffic, per mailbox) and the account takeover detector
+// (internal/detectors/takeover, per cPanel account). One lookup and one
 // list of corporate gateways, so the two never place the same address in two
 // different countries.
 package logingeo

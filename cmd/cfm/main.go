@@ -7,7 +7,7 @@ import (
 	"cfm/internal/blocklists"
 	cfgpkg "cfm/internal/config"
 	detpkg "cfm/internal/detectors"
-	"cfm/internal/detectors/paneltakeover"
+	"cfm/internal/detectors/takeover"
 	"cfm/internal/edgeban"
 	"cfm/internal/enrich"
 	"cfm/internal/firewall"
@@ -840,21 +840,27 @@ func runDaemon(args []string) {
 	})
 	defer persistaudit.Shutdown()
 
-	// cPanel account takeover (shadow, docs/panel-takeover.md): a finding is
+	// Account takeover (shadow, docs/account-takeover.md): a finding is
 	// a notifier alert; its detection_history row is wired with the
-	// webdetector, and the detector itself runs as the [panel_takeover]
+	// webdetector, and the detector itself runs as the [account_takeover]
 	// section.
-	paneltakeover.SetNotifySink(func(f paneltakeover.Finding) {
+	takeover.SetNotifySink(func(f takeover.Finding) {
 		extra := map[string]string{
-			"account": f.Account, "client": f.ClientKey, "origin": f.Origin,
+			"account": f.Account, "client": f.ClientKey, "service": f.Service, "user": f.User,
 			"novelty": f.Novelty, "known_countries": strings.Join(f.Known, ","),
+		}
+		if f.Origin != "" {
+			extra["origin"] = f.Origin
+		}
+		if len(f.Also) > 0 {
+			extra["also"] = strings.Join(f.Also, ", ")
 		}
 		if f.Creator != "" {
 			extra["creator"] = f.Creator
 		}
 		notify.Enqueue(notify.Event{
-			Kind:     paneltakeover.AlertKind,
-			Section:  paneltakeover.AlertSection,
+			Kind:     takeover.AlertKind,
+			Section:  takeover.AlertSection,
 			When:     f.When,
 			SrcIP:    f.Client,
 			Reason:   f.Message,

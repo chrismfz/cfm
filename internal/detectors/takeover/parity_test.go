@@ -1,4 +1,4 @@
-package paneltakeover
+package takeover
 
 import (
 	"os"

@@ -1,8 +1,16 @@
-// Package paneltakeover is the panel_takeover detector: a cPanel session from
-// a country (or network) the account has not used before, followed within a
-// short window by risky actions — a PHP file uploaded through the File
-// Manager, a mailbox password changed, a mailbox, FTP account, SSH key or
-// cron job added (docs/panel-takeover.md).
+// Package takeover is the account_takeover detector: a login from a country
+// that login was never used from, and what a thief does next
+// (docs/account-takeover.md):
+//
+//   - cPanel: a session followed within a short window by a PHP upload, a
+//     mailbox password change, a mailbox, FTP account, SSH key or cron job
+//     added, or a terminal;
+//   - ssh: a password, or a key never seen on that login;
+//   - FTP: an executable file uploaded.
+//
+// ssh and FTP work on any host; cPanel's part runs where its access_log is.
+// The logins come from internal/logins, reported by the readers that
+// already parse those logs (ssh_auth, ftpd, mailtraffic).
 //
 // It is SHADOW only: a finding is a detection_history event and a notifier
 // alert, never a block. The detector sends no core.Alert, so the section's
@@ -11,7 +19,7 @@
 // The sinks follow persistaudit's shape: the daemon registers them
 // (SetHistorySink with the webdetector's history store, SetNotifySink in
 // main), so a test never writes a live store or mails anyone.
-package paneltakeover
+package takeover
 
 import (
 	"context"
@@ -22,13 +30,14 @@ import (
 
 	core "cfm/internal/detectors/core"
 	"cfm/internal/logging"
+	"cfm/internal/logins"
 )
 
-// AlertKind / AlertSection: the notifier kind (category PANEL in the alert
+// AlertKind / AlertSection: the notifier kind (category ACCOUNT in the alert
 // log) and the section a notify.conf override names to mute or route it.
 const (
-	AlertKind    = "PANEL/TAKEOVER"
-	AlertSection = "panel_takeover"
+	AlertKind    = "ACCOUNT/TAKEOVER"
+	AlertSection = "account_takeover"
 )
 
 // HistorySink writes one detection_history event; false when it was not
@@ -73,7 +82,7 @@ func sinks() (HistorySink, NotifySink) {
 func deliver(f Finding) bool {
 	hs, ns := sinks()
 	if !f.Retry {
-		logging.Logf("[panel_takeover] %s %s", f.Severity, f.Message)
+		logging.Logf("[account_takeover] %s %s", f.Severity, f.Message)
 		if ns != nil {
 			ns(f)
 		}
@@ -84,10 +93,10 @@ func deliver(f Finding) bool {
 	return hs(Type, f.Severity, f.Key, f.Message, f.When)
 }
 
-// DetectorConfig is the [panel_takeover] section.
+// DetectorConfig is the [account_takeover] section.
 type DetectorConfig struct {
 	Every        time.Duration
-	AccessLog    string // cPanel's access_log
+	AccessLog    string // cPanel's access_log ("" or absent = no cPanel here)
 	SessionLog   string // cPanel's session_log ("" = not read)
 	BodyFactsLog string // cfm-edge's body facts ("" = not read)
 	// ArchiveDir holds cPanel's monthly access_log archives
@@ -113,6 +122,7 @@ type Detector struct {
 	sess     *core.FileTailer
 	body     *core.FileTailer
 	loaded   bool
+	cpanel   bool // cPanel's access_log is here
 	lastSave time.Time
 	// seeding: the history is being built (archives, then the access_log
 	// from its start); nothing is saved until it is, so a restart midway
@@ -143,7 +153,7 @@ func (d *Detector) Name() string {
 	if d.name != "" {
 		return d.name
 	}
-	return "panel_takeover"
+	return "account_takeover"
 }
 
 func (d *Detector) Every() time.Duration { return d.cfg.Every }
@@ -154,29 +164,38 @@ func (d *Detector) Every() time.Duration { return d.cfg.Every }
 func (d *Detector) load(now time.Time) {
 	h, ok := loadHistory(HistoryPath, now)
 	d.hist = h
-	judgeFrom := now
+	judgeFrom := now // building the history: what came before only teaches
 	if ok {
-		// a session started before the last save was judged, or will be
-		// missed: never published twice (a publish saves at once)
-		judgeFrom = h.SavedAt
+		// the logs go on where the store left off, and so do its open
+		// sessions: all of it is judged, however long the daemon was down
+		judgeFrom = time.Time{}
 	}
 	// the logs' times are whole seconds
 	d.eng = newEngine(d.cfg.Engine, h, judgeFrom.Truncate(time.Second))
 	d.eng.geo, d.eng.gateway, d.eng.self, d.eng.ownersOf = defaultGeo, defaultGateway, core.IsSelfIP, defaultOwners
+	d.eng.hijacked = defaultHijacked
 	d.eng.publish = deliver
-	d.access = d.tailer(d.cfg.AccessLog, !ok)
-	d.sess = d.tailer(d.cfg.SessionLog, false)
-	d.body = d.tailer(d.cfg.BodyFactsLog, false)
-	d.seeding = !ok
-	if !ok {
+	d.eng.resume()
+	d.cpanel = false
+	if _, err := os.Stat(d.cfg.AccessLog); err == nil {
+		d.cpanel = true
+		d.access = d.tailer(d.cfg.AccessLog, !ok)
+		d.sess = d.tailer(d.cfg.SessionLog, false)
+		d.body = d.tailer(d.cfg.BodyFactsLog, false)
+	}
+	d.seeding = !ok && d.cpanel
+	if d.seeding {
 		d.archives = archivesWithin(d.cfg.ArchiveDir, now, d.eng.cfg.HistoryDays)
 	}
 	d.lastSave = now
 	d.loaded = true
-	if ok {
-		logging.Logf("[panel_takeover] history of %d accounts since %s", len(h.Accounts), h.Since.UTC().Format(time.RFC3339))
-	} else {
-		logging.Logf("[panel_takeover] no history yet: reading %d archive(s) of %s and %s from its start to build it (learn only)",
+	switch {
+	case ok:
+		logging.Logf("[account_takeover] history of %d accounts since %s", len(h.Accounts), h.Since.UTC().Format(time.RFC3339))
+	case !d.cpanel:
+		logging.Logf("[account_takeover] no history yet and no cPanel here: learning from the ssh and FTP logins")
+	default:
+		logging.Logf("[account_takeover] no history yet: reading %d archive(s) of %s and %s from its start to build it (learn only)",
 			len(d.archives), d.cfg.ArchiveDir, d.cfg.AccessLog)
 	}
 }
@@ -201,12 +220,19 @@ func (d *Detector) RunOnce(ctx context.Context, _ chan<- core.Alert) error {
 	defer d.mu.Unlock()
 	now := time.Now()
 	if !d.loaded {
-		if _, err := os.Stat(d.cfg.AccessLog); err != nil {
-			return nil // no cPanel here (yet)
-		}
 		d.load(now)
 	}
 	saveNow := false
+	// the reported logins wait until the history is built: judged against
+	// half of it, a usual place would look new
+	if !d.seeding {
+		if evs, lost := logins.Take(); len(evs) > 0 {
+			if lost > 0 {
+				logging.Logf("[account_takeover] %d logins were lost before they were read (more than the feed holds)", lost)
+			}
+			d.eng.OnLogins(evs)
+		}
+	}
 	budget := d.cfg.MaxLinesPerRun
 	budget -= d.read(ctx, d.sess, budget, d.eng.OnSessionLine)
 	budget -= d.read(ctx, d.body, budget, d.eng.OnBodyLine)
@@ -216,27 +242,19 @@ func (d *Detector) RunOnce(ctx context.Context, _ chan<- core.Alert) error {
 		n := d.read(ctx, d.access, budget, d.eng.OnAccessLine)
 		if d.seeding && n < budget && ctx.Err() == nil {
 			d.seeding = false
-			logging.Logf("[panel_takeover] history built: %d accounts", len(d.hist.Accounts))
+			d.eng.seedSkip = map[string]bool{}
+			logging.Logf("[account_takeover] history built: %d accounts", len(d.hist.Accounts))
 			saveNow = true
 		}
 	}
 	d.eng.Tick(now)
 	// the positions move on every run: save every SaveEvery, and at once
-	// after a publish (a restart judges only what came after the last save)
-	if saveNow || (!d.seeding && (now.Sub(d.lastSave) >= d.cfg.SaveEvery || d.published())) {
+	// when a restart would lose or repeat something (a publish, a session
+	// from a new place)
+	if saveNow || (!d.seeding && (now.Sub(d.lastSave) >= d.cfg.SaveEvery || d.eng.unsaved)) {
 		d.save(now)
 	}
 	return nil
-}
-
-// published reports a finding delivered since the last save.
-func (d *Detector) published() bool {
-	for _, s := range d.eng.sessions {
-		if s.done && !s.saved {
-			return true
-		}
-	}
-	return false
 }
 
 // read feeds up to max lines of one log to fn and returns how many it read.
@@ -271,15 +289,12 @@ func (d *Detector) save(now time.Time) {
 			d.hist.Pos[t.Path] = filePos{Inode: ino, Offset: off}
 		}
 	}
+	d.eng.snapshot()
 	if err := d.hist.save(HistoryPath, now); err != nil {
-		logging.Logf("[panel_takeover] save %s: %v", HistoryPath, err)
+		logging.Logf("[account_takeover] save %s: %v", HistoryPath, err)
 		return
 	}
-	for _, s := range d.eng.sessions {
-		if s.done {
-			s.saved = true
-		}
-	}
+	d.eng.unsaved = false
 	d.lastSave = now
 }
 
@@ -290,7 +305,7 @@ func (d *Detector) Shutdown() error {
 	if !d.loaded {
 		return nil
 	}
-	if d.hist.dirty && !d.seeding {
+	if !d.seeding {
 		d.save(time.Now())
 	}
 	if d.arch != nil {
