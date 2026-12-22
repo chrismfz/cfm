@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.22
+
 ### Security
 - **New WAF rule 10043 blocks the vBulletin `runMaths()` takeover**
   (CVE-2026-61511, vBulletin 5.x and 6.x before 6.2.2), which was used to
@@ -86,8 +90,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   go to `build/checksums.txt` (`make sync` uploads them under the same name),
   and the committed BPF objects are put back after the packages are built
   (kept when the BPF sources differ from HEAD).
-
-## 2026.12.22
 
 ### Added
 - **Account takeover detector (`account_takeover`, shadow: alerts only).** It
