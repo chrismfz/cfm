@@ -28,10 +28,10 @@ func dvCrowd(d *distributedVhostT, from, n int, ua string, at time.Time) (hits i
 	return hits
 }
 
-// dvWarmed is a store whose first window has passed by dvBase.
+// dvWarmed is a store with no warm-up (TestDistributedVhost_WarmUp has it).
 func dvWarmed() *distributedVhostT {
 	d := newDistributedVhost()
-	d.first = dvBase().Add(-time.Hour)
+	d.warm = 0
 	return d
 }
 
@@ -255,7 +255,7 @@ func TestDistributedVhost_Bounds(t *testing.T) {
 		t.Errorf("%d refused vhosts kept", len(d.refusedBy))
 	}
 	l := d.flush(t0)
-	if len(l) != 1 || !strings.HasPrefix(l[0], "[abuse-shadow] signal=distributed_vhost_caps lines_dropped=0 requests_uncounted=") || !strings.Contains(l[0], " top=shop.gr:50") {
+	if len(l) != 1 || !strings.HasPrefix(l[0], "[abuse-shadow] signal=distributed_vhost_caps lines_dropped=0 requests_uncounted=") || !strings.Contains(l[0], " top=shop.gr:") {
 		t.Errorf("caps line %q", l)
 	}
 	d.refuse("shop.gr")
@@ -285,6 +285,28 @@ func TestDistributedVhost_Bounds(t *testing.T) {
 	}
 }
 
+// dv names a page or a POST: a hit of another method is not one.
+func TestClientLedger_DVCountsPages(t *testing.T) {
+	oldLine := clientLedgerLine
+	t.Cleanup(func() { clientLedgerLine = oldLine })
+	var out string
+	clientLedgerLine = func(l string) { out = l }
+	l := newClientLedger()
+	now := time.Now()
+	for _, c := range []struct {
+		method string
+		hit    bool
+	}{{"get", false}, {"options", true}, {"get", true}} {
+		r := dvRec("192.0.2.1", "/", dvUA)
+		r.Method, r.distVhost = c.method, c.hit
+		l.observe(r, "shop.gr", now)
+	}
+	l.flush(now.Add(time.Hour), nil)
+	if !strings.Contains(out, `"dv":2,`) {
+		t.Errorf("%s", out)
+	}
+}
+
 // Through ingest: the ledger marks the client, the switches hold.
 func TestIngest_DistributedVhostReachesTheLedger(t *testing.T) {
 	oldD, oldL, oldLine := distributedVhost, clientLedger, clientLedgerLine
@@ -297,7 +319,6 @@ func TestIngest_DistributedVhostReachesTheLedger(t *testing.T) {
 	run := func(shadow, on bool) map[string]int32 {
 		t.Helper()
 		distributedVhost, clientLedger, out = dvWarmed(), newClientLedger(), nil
-		distributedVhost.first = time.Now().Add(-time.Hour)
 		ConfigureDistributedVhostShadow(on)
 		e := NewEngine(Config{Every: time.Second, Window: 2 * time.Minute, AbuseShadow: shadow})
 		t0 := time.Now().Add(-time.Minute)
@@ -343,7 +364,7 @@ func TestIngest_DistributedVhostReachesTheLedger(t *testing.T) {
 		t.Fatal("nothing to forget")
 	}
 	(&Engine{cfg: Config{AbuseShadow: false}}).flushDistributedVhost(time.Now())
-	if len(distributedVhost.entries) != 0 || distributedVhost.kept != 0 || !distributedVhost.first.IsZero() {
+	if len(distributedVhost.entries) != 0 || distributedVhost.kept != 0 {
 		t.Error("switched off, the state stays")
 	}
 }
@@ -416,39 +437,129 @@ func TestDistributedVhost_SamplingKeepsVisitorsWhole(t *testing.T) {
 	}
 }
 
-// With no history a visitor's first page looks like a scraper's only one.
+// With no history a visitor's first page looks like a scraper's only one:
+// after a start, on a new vhost, and after a silence as long as the window.
 func TestDistributedVhost_WarmUp(t *testing.T) {
 	d := newDistributedVhost()
 	t0 := dvBase()
 	if n := dvCrowd(d, 0, 600, dvUA, t0); n != 0 {
 		t.Errorf("%d hits in the first window", n)
 	}
-	if n := dvCrowd(d, 1000, 100, dvUA, t0.Add(dvWarm)); n < 90 {
+	// a late record does not end it early
+	d.observe(dvRec("192.0.2.1", "/", dvUA), "shop.gr", true, t0.Add(-time.Hour))
+	if n := dvCrowd(d, 1000, 200, dvUA, t0.Add(600*time.Second)); n != 0 {
+		t.Errorf("%d hits before the window passed", n)
+	}
+	if n := dvCrowd(d, 2000, 100, dvUA, t0.Add(dvWarm)); n < 90 {
 		t.Errorf("%d hits after it", n)
+	}
+	if n := dvCrowd(d, 3000, 100, dvUA, t0.Add(3*dvWarm)); n != 0 {
+		t.Errorf("%d hits right after a silence", n)
 	}
 }
 
-// A client rotating its UA or Host does not hold the caps against a crowd.
+// One client rotating its UA or its Host, all the while a crowd arrives, does
+// not hide the crowd. At a rate that refills the cap between two evictions it
+// can (hidden), and then the caps line says so.
 func TestDistributedVhost_RotationDoesNotBlind(t *testing.T) {
-	d := dvWarmed()
-	t0 := dvBase()
-	for i := 0; i < 5000; i++ {
-		d.observe(dvRec("192.0.2.1", "/", fmt.Sprintf("mozilla/5.0 (x%d)", i)), "shop.gr", true, t0)
-		d.observe(dvRec("192.0.2.1", "/", dvUA2), fmt.Sprintf("h%d.gr", i*2), true, t0)
-		d.observe(dvRec("192.0.2.1", "/", dvUA2), fmt.Sprintf("h%d.gr", i*2+1), true, t0)
-	}
-	if n := dvCrowd(d, 0, 200, dvUA, t0.Add(dvEvictEvery)); n < 140 {
-		t.Errorf("%d of 200 hit behind the rotation", n)
-	}
-	if n := 0; true {
-		for i := 0; i < 200; i++ {
-			if d.observe(dvRec(dvIP(i), "/", dvUA), "new.gr", true, t0.Add(10*time.Second+time.Duration(i)*time.Second)) {
-				n++
+	for _, c := range []struct {
+		name        string
+		junk, every int // junk pairs a second; a crowd client every n seconds
+		hosts       bool
+		hidden      bool
+	}{
+		{"UAs, slow", 10, 20, false, false}, {"UAs", 50, 5, false, false}, {"UAs, fast", 400, 1, false, true},
+		{"Hosts", 300, 10, true, false},
+	} {
+		d := dvWarmed()
+		t0 := dvBase()
+		hits, crowd, j := 0, 0, 0
+		var lines []string
+		for s := 0; s < 1500; s++ {
+			at := t0.Add(time.Duration(s) * time.Second)
+			for i := 0; i < c.junk; i++ {
+				j++
+				if c.hosts {
+					d.observe(dvRec("192.0.2.1", "/", dvUA2), fmt.Sprintf("h%d.gr", j), true, at)
+				} else {
+					d.observe(dvRec("192.0.2.1", "/", fmt.Sprintf("mozilla/5.0 (x%d)", j)), "shop.gr", true, at)
+				}
+			}
+			if s%c.every == 0 {
+				crowd++
+				if d.observe(dvRec(dvIP(crowd), "/", dvUA), "shop.gr", true, at) {
+					hits++
+				}
+			}
+			if s%5 == 0 {
+				lines = append(lines, d.flush(at)...)
 			}
 		}
-		if n < 140 {
-			t.Errorf("%d of 200 hit on a new vhost", n)
+		if !c.hidden && hits < crowd/3 {
+			t.Errorf("%s: %d hits on a crowd of %d", c.name, hits, crowd)
 		}
+		caps := 0
+		for _, l := range lines {
+			if strings.Contains(l, "signal=distributed_vhost_caps") {
+				caps++
+				if dvField(t, l, "pairs_evicted") == "0" || !c.hosts && !strings.HasPrefix(dvField(t, l, "top"), "shop.gr:") {
+					t.Errorf("%s: %q", c.name, l)
+				}
+			}
+		}
+		if caps != 1 {
+			t.Errorf("%s: %d caps lines in 25 minutes", c.name, caps)
+		}
+		if d.kept < 0 || len(d.entries) > dvMaxKeys || len(d.hosts) > dvMaxHosts {
+			t.Errorf("%s: kept=%d pairs=%d hosts=%d", c.name, d.kept, len(d.entries), len(d.hosts))
+		}
+		n := 0
+		for _, h := range d.hosts {
+			n += h.keys
+		}
+		if n != len(d.entries) {
+			t.Errorf("%s: vhosts count %d pairs of %d", c.name, n, len(d.entries))
+		}
+	}
+}
+
+// An eviction never takes an open episode or a pair of dvSmall clients, and a
+// dropped episode gives its clients back to the budget.
+func TestDistributedVhost_EvictSparesAndDropPays(t *testing.T) {
+	d := dvWarmed()
+	t0 := dvBase()
+	dvCrowd(d, 0, 60, dvUA, t0)
+	open, big, one := dvKey{"shop.gr", dvUA}, dvKey{"shop.gr", "big"}, dvKey{"shop.gr", "one"}
+	for i := 0; i < dvSmall; i++ {
+		d.observe(dvRec(dvIP(i), "/", "big"), "shop.gr", true, t0)
+	}
+	d.observe(dvRec(dvIP(1), "/", "one"), "shop.gr", true, t0)
+	d.entries[open].buckets = [dvBuckets]dvBucket{} // a quiet window inside its hold
+	d.evict("shop.gr", t0.Add(time.Minute))
+	d.evict("", t0.Add(time.Minute))
+	if d.entries[open] == nil || d.entries[big] == nil || d.entries[one] != nil {
+		t.Errorf("open=%v big=%v one=%v", d.entries[open] != nil, d.entries[big] != nil, d.entries[one] != nil)
+	}
+	if d.kept == 0 {
+		t.Fatal("no clients held")
+	}
+	d.drop(open)
+	if d.kept != 0 {
+		t.Errorf("%d clients still on the budget", d.kept)
+	}
+}
+
+// 64 rotated Hosts do not keep the most refused vhost out of top=.
+func TestDistributedVhost_CapsLineNamesTheWorst(t *testing.T) {
+	d := dvWarmed()
+	for i := 0; i < 500; i++ {
+		d.refuse(fmt.Sprintf("h%d.gr", i))
+		if i > 100 {
+			d.refuse("shop.gr")
+		}
+	}
+	if l := d.capsLine(); !strings.HasPrefix(dvField(t, l, "top"), "shop.gr:") || len(d.refusedBy) > dvMaxRefused {
+		t.Errorf("%q (%d names)", l, len(d.refusedBy))
 	}
 }
 
@@ -470,10 +581,10 @@ func TestDistributedVhost_Clock(t *testing.T) {
 	}
 	// The clock was two days ahead while the pair was written.
 	d.entries[k].seen, d.entries[k].nextEval, d.hosts["shop.gr"].seen = now.Add(48*time.Hour), now.Add(48*time.Hour), now.Add(48*time.Hour)
-	d.evicted, d.capsAt, d.first = now.Add(48*time.Hour), now.Add(48*time.Hour), now.Add(48*time.Hour)
+	d.evicted, d.capsAt = now.Add(48*time.Hour), now.Add(48*time.Hour)
 	d.flush(now)
 	d.flush(now)
-	if d.entries[k] != nil || d.hosts["shop.gr"] != nil || d.first.After(now) || d.evicted.After(now) {
+	if d.entries[k] != nil || d.hosts["shop.gr"] != nil || d.evicted.After(now) {
 		t.Error("the pair is held until the clock gets there")
 	}
 

@@ -36,8 +36,9 @@ import (
 // to keep is sampled by the client's hash, the same clients in every bucket:
 // keeping whoever came first in each would split a steady visitor's requests
 // over buckets that did not all keep them, and read ordinary visitors of a
-// busy site as a population. No episode opens in the first window after a
-// start (dvWarm): with no history a visitor's first page looks the same.
+// busy site as a population. No episode opens on a vhost in the first window
+// it is seen (dvWarm: after a start, or a silence as long as the window):
+// with no history a visitor's first page looks the same.
 //
 // The bar, from a replay of the edge logs (2026-12-22, 8 nodes, 3 to 22 h
 // each; 10 / 15 / 30 min by 20 / 30 / 50 clients): at 15 min and 30 clients it
@@ -73,7 +74,7 @@ import (
 //	             ips is an estimate and req_per_ip the sample's
 //	host_ev      "-" with no other browser traffic in the window
 //	hit          the clients a challenge would have met since the last line
-//	             ("+" past dvMaxClients); met: of them, answered by a
+//	             ("+" past dvMaxClients or dvClientBudget); met: of them, answered by a
 //	             challenge anyway; reached: of them, answered by the origin
 //	             at least once; browse: see above. The rest were answered
 //	             by the edge in another way (a block, a 429, a redirect)
@@ -89,15 +90,19 @@ import (
 // joined with the client's outcome.
 //
 // A new daemon starts with no windows and writes no "off" for the episodes
-// the old one had open; the same after a switch off, which forgets them.
+// the old one had open; the same after a switch off, which forgets them, and
+// for a pair whose times are ahead of a clock that came back.
 //
 //	[abuse-shadow] signal=distributed_vhost_caps lines_dropped=
-//	  requests_uncounted= top=<host>:<n>,…
+//	  requests_uncounted= pairs_evicted= top=<host>:<n>,…
 //
-// At most once an hour, when a cap refused something: on a vhost in top= a
-// missing episode is unknown, not quiet. Before a pair is refused, the small
-// pairs (under dvSmall clients, no episode) are evicted, so one client
-// rotating its UA or Host cannot hold the caps.
+// At most once an hour, when a cap was reached. A full cap first evicts half
+// of its small pairs (under dvSmall clients, no episode), those with the
+// fewest clients and then the longest unseen first: one client rotating its
+// UA or Host makes pairs of one client that never return, a real crowd's
+// pair gains a second one. What still finds no room is requests_uncounted.
+// top= sums both per vhost (an estimate past dvMaxRefused vhosts): there a
+// missing episode is unknown, not quiet.
 //
 // [webdetector] DISTRIBUTED_VHOST_SHADOW (default 1) switches it off;
 // ABUSE_SHADOW off switches it off too.
@@ -200,6 +205,7 @@ type dvEntry struct {
 type dvHost struct {
 	keys    int
 	buckets [dvBuckets]dvCount
+	first   time.Time // the start of its history (dvWarm)
 	seen    time.Time
 	evicted time.Time
 }
@@ -209,20 +215,21 @@ type distributedVhostT struct {
 	seed    maphash.Seed
 	entries map[dvKey]*dvEntry
 	hosts   map[string]*dvHost
-	first   time.Time // the first request seen (dvWarm)
-	kept    int       // hit clients held by every entry (dvClientBudget)
+	warm    time.Duration // dvWarm (the tests shorten it)
+	kept    int           // hit clients held by every entry (dvClientBudget)
 	evicted time.Time
 	pending []string // lines written by the next flush (never under mu)
 
-	dropped, refused int            // since the last caps line
-	refusedBy        map[string]int // per vhost, at most dvMaxRefused
-	capsAt           time.Time
+	// since the last caps line
+	dropped, refused, evictions int
+	refusedBy                   map[string]int // per vhost, at most dvMaxRefused
+	capsAt                      time.Time
 }
 
 var distributedVhost = newDistributedVhost()
 
 func newDistributedVhost() *distributedVhostT {
-	return &distributedVhostT{seed: maphash.MakeSeed(), entries: map[dvKey]*dvEntry{},
+	return &distributedVhostT{seed: maphash.MakeSeed(), warm: dvWarm, entries: map[dvKey]*dvEntry{},
 		hosts: map[string]*dvHost{}, refusedBy: map[string]int{}}
 }
 
@@ -251,9 +258,6 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.first.IsZero() || at.Before(d.first) {
-		d.first = at
-	}
 	h := d.hosts[host]
 	if h == nil {
 		if len(d.hosts) >= dvMaxHosts {
@@ -263,8 +267,10 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 			d.refuse(host)
 			return false
 		}
-		h = &dvHost{}
+		h = &dvHost{first: at}
 		d.hosts[strings.Clone(host)] = h
+	} else if at.Sub(h.seen) >= dvWarm {
+		h.first = at
 	}
 	if at.After(h.seen) {
 		h.seen = at
@@ -315,7 +321,7 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 		}
 		b.add(client)
 	}
-	if !at.Before(e.nextEval) && at.Sub(d.first) >= dvWarm {
+	if !at.Before(e.nextEval) && at.Sub(h.first) >= d.warm {
 		e.nextEval = at.Add(dvEvalEvery)
 		if r, ok := d.read(e, h, id); ok {
 			e.last = r
@@ -516,20 +522,17 @@ func (d *distributedVhostT) flush(now time.Time) []string {
 		if v.keys == 0 && (v.seen.Before(idle) || v.seen.After(ahead)) {
 			delete(d.hosts, h)
 		} else if v.seen.After(ahead) {
-			v.seen, v.evicted, v.buckets = now, time.Time{}, [dvBuckets]dvCount{}
+			v.first, v.seen, v.evicted, v.buckets = now, now, time.Time{}, [dvBuckets]dvCount{}
 		}
-	}
-	if d.first.After(ahead) {
-		d.first = now
 	}
 	if d.evicted.After(ahead) {
 		d.evicted = time.Time{}
 	}
 	out := d.pending
 	d.pending = nil
-	if (d.dropped > 0 || d.refused > 0) && (now.Sub(d.capsAt) >= dvReport || d.capsAt.After(ahead)) {
+	if (d.dropped > 0 || d.refused > 0 || d.evictions > 0) && (now.Sub(d.capsAt) >= dvReport || d.capsAt.After(ahead)) {
 		out = append(out, d.capsLine())
-		d.dropped, d.refused, d.refusedBy, d.capsAt = 0, 0, map[string]int{}, now
+		d.dropped, d.refused, d.evictions, d.refusedBy, d.capsAt = 0, 0, 0, map[string]int{}, now
 	}
 	return out
 }
@@ -554,23 +557,39 @@ func (d *distributedVhostT) capsLine() string {
 		top = append(top, "-")
 	}
 	return "[abuse-shadow] signal=distributed_vhost_caps lines_dropped=" + strconv.Itoa(d.dropped) +
-		" requests_uncounted=" + strconv.Itoa(d.refused) + " top=" + strings.Join(top, ",")
+		" requests_uncounted=" + strconv.Itoa(d.refused) + " pairs_evicted=" + strconv.Itoa(d.evictions) + " top=" + strings.Join(top, ",")
 }
 
 // refuse counts a request no cap had room for. Caller holds mu.
 func (d *distributedVhostT) refuse(host string) {
 	d.refused++
+	d.blame(host)
+}
+
+// blame counts host for the caps line. With the names full, the least
+// counted one gives its place and its count, so 64 rotated Hosts do not keep
+// a real vhost out. Caller holds mu.
+func (d *distributedVhostT) blame(host string) {
 	if !distributedHostOK(host) {
 		return
 	}
-	if _, ok := d.refusedBy[host]; ok || len(d.refusedBy) < dvMaxRefused {
-		d.refusedBy[strings.Clone(host)]++
+	if _, ok := d.refusedBy[host]; !ok && len(d.refusedBy) >= dvMaxRefused {
+		low, n := "", 0
+		for h, c := range d.refusedBy {
+			if low == "" || c < n {
+				low, n = h, c
+			}
+		}
+		delete(d.refusedBy, low)
+		d.refusedBy[strings.Clone(host)] = n + 1
+		return
 	}
+	d.refusedBy[strings.Clone(host)]++
 }
 
-// evict drops the small pairs of host, or of every vhost with host "" (then
-// also the vhosts left with none), at most every dvEvictEvery. Caller holds
-// mu.
+// evict drops half of the small pairs of host, or of every vhost with host
+// "" (then also the vhosts left with none), at most every dvEvictEvery; which
+// ones: the file header. Caller holds mu.
 func (d *distributedVhostT) evict(host string, at time.Time) {
 	last := &d.evicted
 	if host != "" {
@@ -580,17 +599,34 @@ func (d *distributedVhostT) evict(host string, at time.Time) {
 		return
 	}
 	*last = at
+	type small struct {
+		k       dvKey
+		clients int
+		seen    time.Time
+	}
+	var pairs []small
 	for k, e := range d.entries {
 		if host != "" && k.host != host || !e.since.IsZero() {
 			continue
 		}
-		clients := 0
+		n := 0
 		for i := range e.buckets {
-			clients += len(e.buckets[i].ips)
+			n = max(n, len(e.buckets[i].ips))
 		}
-		if clients < dvSmall {
-			d.drop(k)
+		if n < dvSmall {
+			pairs = append(pairs, small{k, n, e.seen})
 		}
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].clients != pairs[j].clients {
+			return pairs[i].clients < pairs[j].clients
+		}
+		return pairs[i].seen.Before(pairs[j].seen)
+	})
+	for _, p := range pairs[:(len(pairs)+1)/2] {
+		d.drop(p.k)
+		d.evictions++
+		d.blame(p.k.host)
 	}
 	if host == "" {
 		for h, v := range d.hosts {
@@ -605,12 +641,12 @@ func (d *distributedVhostT) evict(host string, at time.Time) {
 func (d *distributedVhostT) reset() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.entries) == 0 && len(d.hosts) == 0 && d.first.IsZero() {
+	if len(d.entries) == 0 && len(d.hosts) == 0 && len(d.pending) == 0 {
 		return
 	}
 	d.entries, d.hosts, d.refusedBy = map[dvKey]*dvEntry{}, map[string]*dvHost{}, map[string]int{}
-	d.first, d.evicted, d.capsAt = time.Time{}, time.Time{}, time.Time{}
-	d.kept, d.dropped, d.refused, d.pending = 0, 0, 0, nil
+	d.evicted, d.capsAt = time.Time{}, time.Time{}
+	d.kept, d.dropped, d.refused, d.evictions, d.pending = 0, 0, 0, 0, nil
 }
 
 // drop forgets a pair. Caller holds mu.
