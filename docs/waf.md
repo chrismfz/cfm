@@ -2119,9 +2119,9 @@ entry): find and clean it, as was done for PixelYourSite's `pys_enrich_data`.
 ## Rule 104 — `rule_secret_file_path` (a secret file asked for by name)
 
 Family **`WAF_SECRET_FILE`**, reason `WAF_SECRET_FILE:<tag>`, `logonly` from
-2026-12-13, **`block` (an edge 403) since 2026-12-20, its ban held**
-(`HoldAutoblock`, `RULE_104 = 0`; see Tiers). Fires on a GET, HEAD or POST
-(Apache's default handler serves a static file to a POST too) whose path names
+2026-12-13, **`block` (an edge 403) since 2026-12-20, its ban armed
+since 2026-12-22** (6 h at most, no notification; `RULE_104 = 0` holds it; see
+Tiers). Fires on a GET, HEAD or POST (Apache's default handler serves a static file to a POST too) whose path names
 a file that holds secrets:
 
 | Tag | Match (lowercased decoded path) |
@@ -2218,16 +2218,27 @@ person reading their own `wp-config.php.bak-…` with curl (a 403 is right
 there too). That day a GCP sweep reached PHP with thousands of these names
 on every node, the first request per address served by the origin.
 
-`block` since 2026-12-20: an edge 403 for that request only, with the ban
-held per rule (`HoldAutoblock: true` on the Go entry, `RULE_104 = 0`): the
-sweeps rotate addresses, and the malpath challenge and its escalation stay
-what bans. `RULE_104 = 1` arms the 6h nft ban. Measured since (2026-12-22,
-`docs/waf-autoblock-design.md` "Phase 3"): each sweep address sends ~100
-requests around its one or two 104 hits, so a ban per address would help.
-Arming it is open (`docs/ROADMAP.md` §1). A node with `IP403WAF_COUNT` set
+`block` since 2026-12-20: an edge 403 for that request, with the ban held for
+two days. The ban per address is armed since 2026-12-22 (operator): each sweep
+address sends ~100 requests around its one or two 104 hits
+(`docs/waf-autoblock-design.md` "Phase 3"). It is softer than the section's:
+at most 6 h whatever `BLOCK` says (`AutoblockMaxTTL`; the nodes run `7d`) and
+no notification (`AutoblockQuiet`; the alert log keeps it as muted). It feeds
+the fleet blocklist like any `waf_security` ban. A GR/CY address gets the
+leniency TTL (5 minutes on the nodes, 15 in the shipped file) and is only
+recorded centrally. `RULE_104 = 0` holds the ban.
+
+GR/CY addresses since 2026-12-13, 8 nodes: 33. 24 were one scan of one mars
+site through home connections (one name per address, one User-Agent, 40
+minutes), at least three more were scanners, and two were people reading their
+own site's file (a `wp-config.php.bak-…` with curl, a `debug.log`).
+
+A node with `IP403WAF_COUNT` set
 already bans on 104's 403s, hold or no hold: orion, at 5, banned 1 021 of the
 3 697 addresses 104 blocked on 2026-12-21, half of them within 9 seconds.
-104 runs late, after the held rules, so the promotion moved nothing else.
+104 runs after every other armed block family and, since its ban is armed, just
+before the held traversal rules, which would otherwise take its headline and
+its ban.
 The promotion arms the rule on the panel ports too (CLAUDE.md §6); both edges
 pass the decoded `ngx.var.uri`, query excluded, and a `/cpsess<N>/` path
 (File Manager, the database backup download) never matches.

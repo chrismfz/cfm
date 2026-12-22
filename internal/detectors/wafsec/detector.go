@@ -38,6 +38,9 @@ type Config struct {
 	// threshold that WINS over the family default — including 0, which disables
 	// autoblock for that specific rule while its family stays active.
 	RuleOverrides map[string]int
+	// RuleBans softens the ban of single rules (key: rule id as string). A
+	// rule that is not listed bans and notifies as the section says.
+	RuleBans map[string]RuleBan
 
 	// DryRun marks every alert enforcement=dryrun: the sink logs "would block"
 	// to cfm.detectors.log and reports, but raises no real nft ban. Used for the
@@ -48,6 +51,12 @@ type Config struct {
 	AllowNets       []string
 	AllowUAContains []string
 	PathExceptions  []string
+}
+
+// RuleBan is how one rule's ban differs from its section's.
+type RuleBan struct {
+	MaxTTL time.Duration // cap on the ban (core.ExtraMaxBlockTTL); 0 = none
+	Quiet  bool          // no notification (core.ExtraNotify)
 }
 
 type Detector struct {
@@ -291,6 +300,15 @@ func (d *Detector) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 			"method":  ev.Method,
 		}
 		core.TagClient(extra, addr)
+		// The rule that fired: one alert covers the family for the window.
+		if rb, ok := d.cfg.RuleBans[ev.Signal]; ok {
+			if rb.MaxTTL > 0 {
+				extra[core.ExtraMaxBlockTTL] = rb.MaxTTL.String()
+			}
+			if rb.Quiet {
+				extra[core.ExtraNotify] = core.NotifyNo
+			}
+		}
 		if family == "WAF_CVE" {
 			if cve := cveFromReason(ev.Reason); cve != "" {
 				kindStr = "WAF/" + cve

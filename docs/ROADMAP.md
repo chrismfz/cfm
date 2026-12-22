@@ -34,16 +34,11 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   controller in the subdirectory never gets the exemption. Code keyed on the
   path alone was rejected in review (`docs/waf.md` FP case 14); until then a
   site under `/wp/` gets a rule-scoped exclude.
-- **`waf_security`: arm rule 104's ban per address (`RULE_104`)** — [next,
-  operator's decision]. The 2026-12-22 replay (`docs/waf-autoblock-design.md`
-  "Phase 3"): a 6 h ban on an address's first secret-file hit would have
-  saved ~6 M requests on six nodes in ~3 days, ~3.7 M of them to the origin.
-  About 1 900 new addresses a day per node, so mute its mail first
-  (`core.ExtraNotify`); the alert log and the blocklist report stay.
 - **`waf_security` Phase 3: escalation per network (/24, /16, ASN)** —
-  [replayed 2026-12-22, recommended against]. On top of the ban per address a
-  /16 rule adds ~2 % and also bans addresses that did nothing. Reopen it if
-  the sweeps drop to a few requests per address.
+  [replayed 2026-12-22, recommended against]. On top of the ban per address
+  (rule 104, armed 2026-12-22, `docs/waf-autoblock-design.md`) a /16 rule
+  adds ~2 % and also bans addresses that did nothing. Reopen it if the sweeps
+  drop to a few requests per address.
 - **WAF CVE detectors (`WAF_CVE`)** — [track]. Per-CVE rules in the `10000+`
   band. Never write a signature from memory.
 - **libinjection SQLi tokenizer** — [reopened 2026-12-19, logonly

@@ -168,8 +168,11 @@ The default threshold of a family is `1` iff it has an edge-`block` rule
 `internal/webdetector/waf_rule_ids.go`), except a family in
 `heldAutoblockFamilies`, which defaults to `0`. A rule with
 `HoldAutoblock: true` defaults its `RULE_<id>` to `0` while its family stays
-armed. An operator's family key or `RULE_<id>` in `detectors.conf` wins over
-both (`RULE_<id>` also wins over the family).
+armed. `AutoblockMaxTTL` and `AutoblockQuiet` on a rule soften an armed ban: a
+cap on its length whatever `BLOCK` says, and no notification (the alert log
+keeps it as muted). Only 104 uses them. An operator's family key or
+`RULE_<id>` in `detectors.conf` wins over both holds (`RULE_<id>` also wins
+over the family).
 
 The registry today:
 
@@ -189,6 +192,7 @@ The registry today:
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
 | `PHP_WEBSHELL_BODY` | 416, 417, 418 | `RULE_416`, `RULE_417`, `RULE_418` | 1 |
+| `SECRET_FILE` | 104 (6 h at most, no notification) | — | 1 |
 | `TRAVERSAL` | 101, 103 | the family (`heldAutoblockFamilies`) | **0** |
 
 Every other family has no block rule, defaults to `0` and is inert in
@@ -280,8 +284,8 @@ in through the family threshold.
 
 **Phase 3:** distributed-campaign escalation: per-/24, /16 or per-ASN
 counters, so a rotating swarm (~180 IPs, 1-2 hits each) escalates to a range
-or ASN block. **Replayed 2026-12-22; recommended against, the operator's
-decision is open.** The ban per address is the lever, not the network.
+or ASN block. **Replayed 2026-12-22; not built.** The ban per address is
+the lever, not the network; it is armed on rule 104 since that day.
 
 *The replay.* Six edge nodes (orion, earth, titan, mars, virgo, rigel), the
 61-86 h up to 2026-12-22 02:00 that their access logs still covered, the
@@ -307,8 +311,8 @@ request the banned address or network sent while its ban ran.
   input fell inside a ban (5 nodes). The GR/CY addresses were scanners,
   residential-proxy exits asking for one name each (mars), and one person
   reading their own site's `debug.log` (orion); the leniency tier gives those
-  15 minutes. Tens of addresses per node are Cloudflare WARP exits (104.28/16),
-  which people share.
+  5 minutes on the nodes (15 in the shipped file). Tens of addresses
+  per node are Cloudflare WARP exits (104.28/16), which people share.
 - Cost of a /16 (N=10) ban: 2 714 further addresses (counted per node) that
   had no hit, 32 162 requests, three of them people by their challenge input,
   two on orion and one on mars. How many of the rest are people is not known:
@@ -319,6 +323,10 @@ request the banned address or network sent while its ban ran.
   addresses, 80-93 % were seen on another of the three, and 25-46 % at least
   ten minutes earlier there. The fleet blocklist a ban feeds may stop some of
   them before their first request; not measured.
+
+- A ban on one node reaches the others through the blocklist. None of the ~290
+  non-GR/CY addresses that solved a challenge with real input on one of the six
+  nodes (2026-12-19 to 12-22) had a 104 hit on another.
 
 ## Decision record — held block families and evaluation order (2026-09-05)
 
@@ -359,7 +367,8 @@ PolyShell / PixelYourSite CVE legs (10018-10020, 10037, 10040, 10036, 10022,
 10034, 10031, 10033, 10028, 10026), then the deferred 10042 (wp2shell's
 OVERSIZE), 10041 (SessionReaper's SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
 `wordpress_logged_in_` cookie), then 511, 201, 440, 319, 303, 415,
-then traversal 101 / 103 (and the held 331, 417 and 10032 after them). A held
+then the armed 104 (2026-12-22, ahead of the held
+traversal so it keeps its headline), then traversal 101 / 103 (and the held 331, 417 and 10032 after them). A held
 block rule must go there; an armed rule there is merely late.
 
 **Rule 201's block joins the late group (2026-10-09).** `WAF_BAD_UA` has no

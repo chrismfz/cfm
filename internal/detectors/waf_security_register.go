@@ -96,6 +96,18 @@ func wafSecurityRuleOverrides(kv KV) map[string]int {
 	return overrides
 }
 
+// wafSecurityRuleBans: the rules whose ban is shorter or quieter than the
+// section's, from the WAF registry (AutoblockMaxTTL / AutoblockQuiet).
+func wafSecurityRuleBans() map[string]wafsec.RuleBan {
+	bans := map[string]wafsec.RuleBan{}
+	for _, r := range webdetector.WAFRules() {
+		if r.AutoblockMaxTTL > 0 || r.AutoblockQuiet {
+			bans[strconv.Itoa(r.ID)] = wafsec.RuleBan{MaxTTL: r.AutoblockMaxTTL, Quiet: r.AutoblockQuiet}
+		}
+	}
+	return bans
+}
+
 func wafSecurityFamilies(kv KV) map[string]int {
 	families := map[string]int{}
 	for _, fam := range webdetector.WAFReasonFamilies() {
@@ -156,6 +168,7 @@ func init() {
 			SampleLimit:     kvInt(kv, "SAMPLE_LIMIT", 10),
 			Families:        families,
 			RuleOverrides:   overrides,
+			RuleBans:        wafSecurityRuleBans(),
 			DryRun:          kvBool(kv, "DRY_RUN", false), // observe-only override; the shipped config uses a soft TTL block instead
 			AllowIPs:        csvKV(kv, "ALLOW_IPS"),
 			AllowNets:       csvKV(kv, "ALLOW_NETS"),

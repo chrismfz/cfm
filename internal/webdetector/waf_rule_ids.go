@@ -27,7 +27,10 @@
 
 package webdetector
 
-import "sort"
+import (
+	"sort"
+	"time"
+)
 
 // WAFRule describes one cfm_waf rule entry exposed to operators.
 type WAFRule struct {
@@ -45,6 +48,14 @@ type WAFRule struct {
 	// Not in the API JSON: it is only the code default (an operator's RULE_<id>
 	// decides), and scoped callers read this registry too.
 	HoldAutoblock bool `json:"-"`
+	// AutoblockMaxTTL caps how long this rule's waf_security ban lasts,
+	// whatever the section's BLOCK (0 = no cap). It never lengthens a ban: a
+	// shorter BLOCK or leniency TTL stands. For a rule that bans a large
+	// rotating population, where a node's 7d would only pile up addresses.
+	AutoblockMaxTTL time.Duration `json:"-"`
+	// AutoblockQuiet: this rule's ban sends no notification. The ban, the
+	// detector log, the blocklist report and the alert log (as muted) stay.
+	AutoblockQuiet bool `json:"-"`
 }
 
 // wafRuleIDs is the in-process registry. Keep entries sorted by ID — the
@@ -75,12 +86,12 @@ var wafRuleIDs = []WAFRule{
 	// the malpath list, which acts only after the access log line, so the
 	// first request is served. Logonly burn-in from 2026-12-13; block (an edge
 	// 403) since 2026-12-20 after a clean 7-day fleet read (~136k hits on 6
-	// nodes, no visitor's request), with its ban HELD: the scanners it meets
-	// rotate thousands of addresses (a GCP sweep on 2026-12-20), and the
-	// malpath challenge and its escalation stay what bans. The hold also keeps
-	// WAF_SECRET_FILE (key SECRET_FILE), armed by this block rule, from
-	// banning: RULE_104 = 1 arms it.
-	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE", DefaultMode: "block", HoldAutoblock: true},
+	// nodes, no visitor's request). Its ban was held until 2026-12-22 and is
+	// armed since: a sweep address sends ~100 requests around its one or two
+	// 104 hits (docs/waf-autoblock-design.md "Phase 3"). Capped at 6h and
+	// without a notification: ~1,900 new addresses a day per node.
+	// RULE_104 = 0 holds it again.
+	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE", DefaultMode: "block", AutoblockMaxTTL: 6 * time.Hour, AutoblockQuiet: true},
 
 	// 2xx client identity
 	// Mixed-mode: challenge is the parent default; score >= 99 is hard-blocked in Lua.

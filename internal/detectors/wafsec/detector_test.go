@@ -347,3 +347,34 @@ func TestGuardedSlash64CountsPerAddress(t *testing.T) {
 		t.Fatalf("a guarded address tagged with a /64: %v", got[0].Extra)
 	}
 }
+
+// RuleBans caps and mutes only the rule it names: the sink reads both keys.
+func TestRuleBanCapsAndMutesOnlyItsRule(t *testing.T) {
+	d := New(Config{
+		Families: map[string]int{"WAF_SECRET_FILE": 1, "WAF_SQLI": 1},
+		RuleBans: map[string]RuleBan{"104": {MaxTTL: 6 * time.Hour, Quiet: true}},
+	})
+	d.Enqueue(ev("203.0.113.50", "WAF_SECRET_FILE:ENV", "104"))
+	got := drain(t, d)
+	if len(got) != 1 {
+		t.Fatalf("want 1 alert, got %d", len(got))
+	}
+	if v := got[0].Extra[core.ExtraMaxBlockTTL]; v != "6h0m0s" {
+		t.Errorf("max_block_ttl = %q, want 6h0m0s", v)
+	}
+	if v := got[0].Extra[core.ExtraNotify]; v != core.NotifyNo {
+		t.Errorf("notify = %q, want %q", v, core.NotifyNo)
+	}
+
+	// The same address on another family: its own full, notified ban.
+	d.Enqueue(ev("203.0.113.50", "WAF_SQLI:UNION_SELECT", "301"))
+	got = drain(t, d)
+	if len(got) != 1 {
+		t.Fatalf("want 1 SQLI alert after the 104 one, got %d", len(got))
+	}
+	for _, k := range []string{core.ExtraMaxBlockTTL, core.ExtraNotify} {
+		if v, ok := got[0].Extra[k]; ok {
+			t.Errorf("%s = %q on a rule with no RuleBan", k, v)
+		}
+	}
+}

@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **A request for a secret file by name (WAF rule 104: `.env`, `.git/`,
+  `wp-config.*` copies, database dumps) now bans its address, for at most
+  6 hours.** It was a 403 only. In a three-day replay on six nodes such an
+  address sent ~100 other requests around it, ~3.7 M of them to the origin. The
+  6 h holds whatever `BLOCK` says in `[waf_security]`; GR/CY addresses get the
+  leniency tier. The ban sends no mail or Slack message (about 1,900 new
+  addresses a day per node): it is in the alert log, muted. It is reported to
+  the fleet blocklist. `RULE_104 = 0` in `[waf_security]` turns the ban off.
 
 ## 2026.12.21
 

@@ -3612,6 +3612,23 @@ local function check_impl(ctx, st)
     end
   end
 
+  -- ── Secret file by name (104, block) ───────────────────────────────────
+  -- After the other armed block families: its ban is the shortest one
+  -- (AutoblockMaxTTL, 6h, no mail) and must not shadow a full one. Before the
+  -- held steps below (101, 103, 331, 417, 10032): a held block owning the
+  -- headline would cost 104 its ban (CLAUDE.md §6). RULE_104 = 0 makes it a
+  -- held rule ahead of held rules only, which costs nothing.
+  do
+    local mode = rule_mode(CFG.rule_secret_file_path, "block")
+    if mode ~= "disabled" then
+      local tag = det.detect_secret_file_path(m_lower, uri, ctx.host)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
+      end
+    end
+  end
+
   -- ── Traversal (rule 101) — AFTER every armed block-tier family on purpose ──
   -- rule_traversal is block-tier since 2026-09-05, but its autoblock family
   -- (WAF_TRAVERSAL) is HELD un-armed for burn-in (waf_security_register.go).
@@ -3743,20 +3760,6 @@ local function check_impl(ctx, st)
         if tag:sub(1, 8) == "OVERSIZE" then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_129496:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_oversized_auth) then goto done end
-      end
-    end
-  end
-  -- ── Secret file by name (104, block, ban held) ─────────────────────────
-  -- Late, after every armed block family and the held rules: a block
-  -- promotion holds its ban (HoldAutoblock), and a held block must not shadow
-  -- an armed one (CLAUDE.md §6). Before 612 and 530, which are weaker tells.
-  do
-    local mode = rule_mode(CFG.rule_secret_file_path, "block")
-    if mode ~= "disabled" then
-      local tag = det.detect_secret_file_path(m_lower, uri, ctx.host)
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
       end
     end
   end

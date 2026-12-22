@@ -1,5 +1,5 @@
 -- Tests for rule 104 (rule_secret_file_path, WAF_SECRET_FILE, block since
--- 2026-12-20, its ban held in Go): a GET / HEAD / POST for a secret file by
+-- 2026-12-20, its ban capped in Go): a GET / HEAD / POST for a secret file by
 -- name.
 --
 -- The positives are paths from the fleet's edge logs (2026-12-12/13, the
@@ -345,6 +345,27 @@ do
   local hit, reason, _, action, _, rid = waf.check(req("/.env"))
   check(hit == true and rid == 104 and action == "block" and reason == "WAF_SECRET_FILE:ENV",
         "block mode — 403 as rule 104 (got " .. tostring(action) .. " " .. tostring(reason) .. ")")
+end
+
+-- ── 104 is armed: a held rule on the same request must not take its headline ─
+-- (wafsec sees only the headline, and 101 / 103 ban nobody).
+set_only({ rule_secret_file_path = "block", rule_traversal = "block", rule_traversal_raw_path = "block" })
+do
+  local r = req("/.env")
+  r.raw_uri = "/x/%2e%2e/.env"
+  local hit, reason, _, action, _, rid = waf.check(r)
+  check(hit == true and rid == 104 and action == "block",
+        "104 owns the headline over 103 (got " .. tostring(rid) .. " " .. tostring(reason) .. ")")
+  r = req("/.env")
+  r.args = "f=../../../../etc/passwd"
+  hit, reason, _, action, _, rid = waf.check(r)
+  check(hit == true and rid == 104 and action == "block",
+        "104 owns the headline over 101 (got " .. tostring(rid) .. " " .. tostring(reason) .. ")")
+  -- Alone, the traversal rules still block.
+  r = req("/x")
+  r.raw_uri = "/a/%2e%2e/x"
+  hit, _, _, _, _, rid = waf.check(r)
+  check(hit == true and rid == 103, "103 alone still blocks (got " .. tostring(rid) .. ")")
 end
 
 if fails > 0 then

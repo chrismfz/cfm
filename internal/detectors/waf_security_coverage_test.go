@@ -3,7 +3,9 @@ package detectors
 import (
 	"strings"
 	"testing"
+	"time"
 
+	"cfm/internal/detectors/wafsec"
 	"cfm/internal/webdetector"
 )
 
@@ -157,6 +159,21 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 		if _, ok := wafSecurityRuleOverrides(KV{})[id]; ok {
 			t.Errorf("RULE_%s is armed: it must carry no code hold", id)
 		}
+	}
+	// 104 (secret files) is armed since 2026-12-22, its ban capped at 6h
+	// (nodes run BLOCK = 7d) and without a mail; RULE_104 = 0 holds it again.
+	if _, ok := wafSecurityRuleOverrides(KV{})["104"]; ok {
+		t.Errorf("RULE_104 is armed: it must carry no code hold")
+	}
+	if got, ok := wafSecurityRuleOverrides(KV{"RULE_104": "0"})["104"]; !ok || got != 0 {
+		t.Errorf("RULE_104 = 0 must hold it, got %d (present=%v)", got, ok)
+	}
+	bans := wafSecurityRuleBans()
+	if got := bans["104"]; got != (wafsec.RuleBan{MaxTTL: 6 * time.Hour, Quiet: true}) {
+		t.Errorf("RULE_104 ban = %+v, want a 6h cap and no mail", got)
+	}
+	if len(bans) != 1 {
+		t.Errorf("only 104 softens its ban today, got %v", bans)
 	}
 	if got := wafSecurityRuleOverrides(KV{})["10020"]; got != 0 {
 		t.Errorf("RULE_10020 should default to the code hold 0, got %d", got)
