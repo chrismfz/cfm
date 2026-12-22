@@ -752,7 +752,7 @@ var mailAbuseTitles = map[string]string{
 	"mail_rbl_listed":     "server IP on a mail blocklist (RBL)",
 	// docs/mail-deliverability.md
 	"mail_provider_blocked":   "a mail provider refuses this server (block list)",
-	"mail_provider_throttled": "a mail provider is rate-limiting this server (reputation)",
+	"mail_provider_throttled": "a mail provider holds back this server's mail (rate limit, or a sender's wrong From / SPF / DKIM)",
 	"mail_backscatter":        "bounces to forged senders piling up in the queue (backscatter)",
 }
 
@@ -771,6 +771,9 @@ func evalMailAbuse(views []mailAbuseView) []finding {
 			// logins from many places with nothing done through them
 			// (mailtraffic/abuse_hijack.go): a question for the owner
 			title = "mailbox logged in from many places, its password not seen in use (travel / VPN, or a stolen password)"
+		}
+		if v.Type == "mail_script_spike" && v.Severity == "info" {
+			title = "site sending more mail than usual (volume only, nothing abusive about it)"
 		}
 		if title == "" {
 			title = v.Type

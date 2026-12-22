@@ -512,12 +512,10 @@ func TestSpikeAlertFloor(t *testing.T) {
 			if err := st.AddReport(T.Add(-30*time.Minute), kind.r(30)); err != nil {
 				t.Fatal(err)
 			}
-			// 67 is past the floor: a script spike warns; a mailbox's, with no
-			// tell of abuse, is volume only (info, never paged)
-			want := "warning"
-			if kind.name == "mailbox" {
-				want = "info"
-			}
+			// 67 at 8× is past the floor: with no tell of abuse, volume only
+			// (info, never paged)
+			want := "info"
+			seeLocal(tr, T, "shop", "shop@shop.gr", 40)
 			if fs, _, _, _ := tr.evaluateWith(st, T, nil, nil); len(fs) != 1 || fs[0].Severity != want {
 				t.Fatalf("67 messages is a (%s) finding: %+v", want, fs)
 			}

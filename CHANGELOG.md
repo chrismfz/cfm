@@ -76,6 +76,31 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   it, and reload the edge (docs/waf.md, "Which request bodies the WAF
   reads"). A rule that raises no longer loses rule 10042's pending block.
 
+### Changed
+- **Fewer mail alerts for nothing (`docs/mail-abuse.md`).** A mailbox sending
+  as itself is no longer "not a domain here" when its domain receives mail
+  elsewhere (`/etc/remotedomains`, `/etc/userdomains` are read too); read
+  receipts (the empty sender) and another domain or subdomain of the same
+  account are no longer "another domain". A site with a history sending under
+  10× its usual and under 200 messages in 2 h, with nothing abusive about it
+  (its messages read, not lost to a restart), is info ("volume only"), as mailboxes already were; quiet sites that suddenly
+  send still warn. A mailbox that rarely sends is info when every message came
+  from one address in Greece or Cyprus, as its own domain, with at most 5 %
+  bounced and under 200 messages.
+- **A mail client's HELO is no longer read as its address.** One that says
+  `HELO [192.168.1.5]` was counted under that address instead of its real one in
+  the mail-abuse checks (hijack, "sent from N IPs"), and a stolen mailbox could
+  name any address it liked.
+- **The "provider is rate-limiting this server" alert counts messages and says
+  why and who (`docs/mail-deliverability.md`).** One message retried 88 times is
+  one. It splits a sender's wrong From / SPF / DKIM (Gmail 4.7.32, named as
+  `account as address`) from a real rate limit, lists the forwarders and
+  senders held back and who sends most to that provider, and remembers them
+  across a restart (no more "(unknown)"). It opens at 20 messages in 24 h
+  (`MAIL_REP_THROTTLE_MSGS_24H`, was 50) or 10 new ones in 2 h.
+  **`MAIL_REP_THROTTLE_PER_HOUR` now counts messages, not attempts: a node that
+  sets it should review the value.**
+
 ## 2026.12.22
 
 ### Security

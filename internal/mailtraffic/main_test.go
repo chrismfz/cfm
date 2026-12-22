@@ -18,6 +18,8 @@ func TestMain(m *testing.M) {
 	cpanelEtc = "/nonexistent/cfm-test-etc"
 	panelmap.UserDataDomainsPath = "/nonexistent/cfm-test-etc/userdatadomains"
 	panelmap.UserDomainsPath = "/nonexistent/cfm-test-etc/userdomains"
+	localDomainFiles, domainOwnerFiles = nil, nil
+	eximSpoolInput = "/nonexistent/cfm-test-spool"
 	mailboxHome = func(string) string { return "" }
 	os.Exit(m.Run())
 }

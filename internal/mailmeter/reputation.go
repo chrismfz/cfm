@@ -121,12 +121,18 @@ var reasonTable = []struct {
 		"s3150", "s3140", "5.7.511", "banned sending ip", "is blacklisted", "blocked using",
 		"block list", "blocklist", "spamhaus", "barracuda", "poor reputation", "ib115",
 	), reasonPattern{re: regexp.MustCompile(`\blisted (at|in|on|by)\b`)})},
+	// Gmail's sender requirements, before the throttle row: "421-4.7.32 Your
+	// email has been rate limited because the From: header isn't aligned" is
+	// one sender's wrong identity, not a limit on this server (rigel, Dec
+	// 2026: a shop's form sending as a gmail address read as "Gmail is
+	// rate-limiting this server"). 26/27 SPF, 30 DKIM, 32 From:, 40 DMARC.
+	{ClassAuth, []reasonPattern{{re: regexp.MustCompile(`\b[45]\.7\.(26|27|30|32|40)\b`)}}},
 	{ClassThrottle, subs(
 		"4.7.28", "tss04", "tss09", "4.7.650", "4.7.500", "unusual rate", "unexpected volume",
 		"user complaints", "rate limited", "rate-limited",
 	)},
 	{ClassAuth, append(subs(
-		"5.7.26", "5.7.27", "4.7.26", "4.7.27", "not authorized to send",
+		"not authorized to send",
 	), reasonPattern{re: regexp.MustCompile(`5\.7\.1\b.*\bdmarc\b`)})},
 	{ClassRecipient, subs(
 		"5.1.1", "user unknown", "mailbox not found", "no such user", "does not exist",

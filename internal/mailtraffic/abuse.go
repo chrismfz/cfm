@@ -129,7 +129,14 @@ var (
 	// localDomainFiles list the domains this host serves (cPanel, then
 	// DirectAdmin): an envelope sender outside them is noted, since a
 	// contact form sending "from" someone's gmail address is forging it.
-	localDomainFiles = []string{"/etc/localdomains", "/etc/virtualdomains", "/etc/virtual/domains"}
+	// remotedomains and userdomains hold the customers' domains whose mail is
+	// received elsewhere (Google Workspace, M365): sending as one of those
+	// from here is not forging, and 15 of 23 "not a domain here" warnings in
+	// two weeks (Dec 2026) were a mailbox sending as itself.
+	localDomainFiles = []string{"/etc/localdomains", "/etc/remotedomains", "/etc/userdomains", "/etc/virtualdomains", "/etc/virtual/domains"}
+	// domainOwnerFiles map a domain to the account it belongs to
+	// ("dom: user"; cPanel, DirectAdmin).
+	domainOwnerFiles = []string{"/etc/userdomains", "/etc/virtual/domainowners"}
 
 	// geoOf resolves an IP to its ISO country ("" when unknown) and ASN (0
 	// when unknown). A var so tests stub it; the default is the shared
@@ -230,6 +237,7 @@ type sample struct {
 	from    string // envelope sender
 	subject string
 	rcpts   []string
+	ip      string // authenticated submissions: the client's address
 }
 
 type tracker struct {
@@ -298,7 +306,10 @@ var (
 	reCwdLine = regexp.MustCompile(`\scwd=(\S+)\s+\d+\s+args:`)
 	reLogTime = regexp.MustCompile(`^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)`)
 	reFrom    = regexp.MustCompile(`\s<=\s(\S+)`)
-	reHostIP  = regexp.MustCompile(`\bH=[^\[]*\[([0-9a-fA-F:.]+)\]`)
+	// the connecting address: `H=name (helo) [ip]:port`, each part before it
+	// optional. The HELO is the client's own words and may itself be an
+	// address, `H=([192.168.1.5]) [1.2.3.4]`: never taken for the real one
+	reHostIP = regexp.MustCompile(`\sH=(?:[^\s\[(]\S*\s+)?(?:\([^)]*\)\s+)?\[([0-9a-fA-F:.]+)\]`)
 	// T="subject" (exim log_selector +subject; `\"` escapes a quote)
 	reSubject = regexp.MustCompile(`\sT="((?:[^"\\]|\\.)*)"`)
 	// Postfix submission: `QID: client=host[ip], sasl_method=PLAIN, sasl_username=user`
@@ -419,12 +430,15 @@ func (t *tracker) observeExim(line string, now time.Time) {
 	}
 	if m := reEximAuthed.FindStringSubmatch(line); m != nil {
 		user := strings.ToLower(m[1])
+		if ip := reHostIP.FindStringSubmatch(line); ip != nil {
+			s.ip = ip[1]
+		}
 		t.addSample("auth:"+user, s)
 		if id != nil {
 			t.addOwner(id[1], "auth:"+user, s.at)
 		}
-		if ip := reHostIP.FindStringSubmatch(line); ip != nil {
-			t.addAuth(user, ip[1], "smtp", s.at, s.at)
+		if s.ip != "" {
+			t.addAuth(user, s.ip, "smtp", s.at, s.at)
 		}
 	}
 }
@@ -582,7 +596,8 @@ type Context struct {
 	From        string   `json:"from,omitempty"`
 	ForeignFrom bool     `json:"foreign_from,omitempty"` // the envelope sender's domain is not on this host
 	OtherFrom   bool     `json:"other_from,omitempty"`   // a mailbox sending as an address of ANOTHER domain
-	Alias       bool     `json:"alias,omitempty"`        // a mailbox sending as another address of its own domain (claim@ through mail@): shown, not a tell
+	Alias       bool     `json:"alias,omitempty"`        // a mailbox sending as another address of its own domain, a subdomain of it or a domain of the same account (claim@ through mail@): shown, not a tell
+	NullFrom    bool     `json:"null_from,omitempty"`    // mostly the empty sender <>: read receipts, auto-replies. Shown, not a tell
 	Subjects    []string `json:"subjects,omitempty"`     // the most common, up to 3
 	Recipients  int      `json:"recipients"`             // distinct
 	RcptDomains []string `json:"rcpt_domains,omitempty"` // "gmail.com×812", top 5
@@ -621,17 +636,21 @@ func (t *tracker) context(key, self string) Context {
 		others += len(s.rcpts)
 	}
 	c.Cwd, c.From, c.Recipients = topKey(cwds), topKey(froms), len(rcpts)
-	if c.From != "" {
-		c.ForeignFrom = foreignSender(c.From)
-		if self != "" && strings.Contains(self, "@") && c.From != self {
-			// another address of the mailbox's own domain is the same owner
-			// (titan: mail@pantelos.gr sending its claim@ notices); another
-			// domain is the spoofing tell
-			if domainOf(c.From) == domainOf(self) {
-				c.Alias = true
-			} else {
-				c.OtherFrom = true
-			}
+	if c.From == "<>" {
+		// the empty sender names nobody: a mail client's read receipts
+		// ("another domain", 4 warnings in Dec 2026)
+		c.From, c.NullFrom = "", true
+	}
+	if c.From != "" && c.From != self { // a mailbox sending as itself is never a tell
+		switch {
+		case !strings.Contains(self, "@"):
+			c.ForeignFrom = foreignSender(c.From)
+		case sameOwner(domainOf(c.From), domainOf(self)):
+			// another address of the same owner (titan: mail@pantelos.gr
+			// sending its claim@ notices); another domain is the spoofing tell
+			c.Alias = true
+		default:
+			c.ForeignFrom, c.OtherFrom = foreignSender(c.From), true
 		}
 	}
 	for _, kv := range topN(subjects, 3) {
@@ -695,6 +714,9 @@ func (c Context) describe(msg string) string {
 		case c.Alias:
 			msg += " · as " + c.From
 		}
+	}
+	if c.NullFrom {
+		msg += " · empty sender (read receipts, auto-replies)"
 	}
 	if c.CopiedTo != "" {
 		msg += fmt.Sprintf(" · contact-form pattern: %s + a new address each", c.CopiedTo)
@@ -796,8 +818,13 @@ func (t *tracker) evaluateWith(st *Store, now time.Time, open map[string]bool, r
 		if (!tell && t.doneBefore(a, key, open[key])) || belowAlertFloor(a, tell, open[key]) {
 			continue
 		}
-		msg := clip(c.describe(fmt.Sprintf("%s: %d messages sent by scripts in %dh (%s)", a.Addr, a.Recent, anomalyRecentHours, usual(a))))
-		f := abuseFinding{Type: TypeScriptSpike, Severity: spikeSeverity(a), Key: "mail:script:" + a.Addr, Message: msg, Expected: expectedOf(a)}
+		head, sev := fmt.Sprintf("%s: %d messages sent by scripts in %dh (%s)", a.Addr, a.Recent, anomalyRecentHours, usual(a)), spikeSeverity(a)
+		if !tell && mildScriptSpike(a) && t.seenEnough(c, a, open[key], now) {
+			sev = volumeOnly(sev)
+			head += " · volume only"
+		}
+		msg := clip(c.describe(head))
+		f := abuseFinding{Type: TypeScriptSpike, Severity: sev, Key: "mail:script:" + a.Addr, Message: msg, Expected: expectedOf(a)}
 		fs = append(fs, f)
 		views = append(views, AbuseView{Type: f.Type, Severity: f.Severity, Key: f.Key, Message: msg, Subject: a.Addr, Recent: a.Recent, Context: &c})
 	}
@@ -842,10 +869,25 @@ func (t *tracker) evaluateWith(st *Store, now time.Time, open map[string]bool, r
 			// volume alone (docs/mail-abuse.md "Volume alone"): a shop's
 			// orders, a payroll run — one step down: info is listed and
 			// logged, below every warning route; only an extreme one still
-			// warns. A new sender (no history at all) is not stepped down:
-			// a dormant mailbox suddenly sending is the strongest signal.
+			// warns. A new sender (no history at all) is not stepped down
+			// for its volume: a dormant mailbox suddenly sending is the
+			// strongest signal, except as homeRun has it, below.
 			sev = volumeOnly(sev)
 			head += " · volume only"
+		} else if !tell && !hijacked[a.Addr] && a.Kind == "new-sender" && a.Recent < abuseNewCritFloor {
+			// after a restart the messages in memory are not the whole run: an
+			// address seen before it is unknown, never "the only one"
+			whole := open[key] || now.Sub(t.started) >= contextWindow
+			if cc := t.homeRun("auth:"+a.Addr, c); cc != "" && whole {
+				// season's greetings from the office PC, not a stolen password
+				sev = "info"
+				head += " · volume only · from one address in " + cc
+			} else if c.Messages == 0 && open[key] {
+				// its messages have left the context window while the hourly
+				// counters still hold them: nothing new to judge. An open
+				// finding keeps the severity it was published with.
+				sev = "info"
+			}
 		}
 		msg := clip(c.describe(head))
 		f := abuseFinding{Type: TypeOutboundSpike, Severity: sev, Key: "mail:out:" + a.Addr, Message: msg, Expected: expectedOf(a)}
@@ -1007,6 +1049,69 @@ func volumeOnly(sev string) string {
 	return "info"
 }
 
+// mildScriptSpike: a site with a history of its own sending a few times more
+// than usual (an e-shop's busy day: 50–121 messages at 3–4×, 15 warnings in two
+// weeks, Dec 2026). Volume alone never clears a quiet site: a hacked one sends
+// as its own domain and shows no tell, so from abuseCritRatio× (the real ones
+// ran at 11–45×) or abuseNewCritFloor messages it warns as before.
+func mildScriptSpike(a Anomaly) bool {
+	return a.Kind == "spike" && a.Ratio < abuseCritRatio && a.Recent < abuseNewCritFloor
+}
+
+// seenEnough: whether "nothing looks abusive" about a spike rests on its own
+// messages. The counters survive a restart, the messages behind the tells do
+// not: a spike hardly any of which was read is unknown, not harmless. An open
+// finding was judged when it opened.
+func (t *tracker) seenEnough(c Context, a Anomaly, open bool, now time.Time) bool {
+	if open {
+		return true
+	}
+	return c.Messages > 0 && (now.Sub(t.started) >= contextWindow || int64(c.Messages)*2 >= a.Recent)
+}
+
+// homeCountries are the fleet's customers' own (the leniency list's: GR, CY).
+var homeCountries = map[string]bool{"GR": true, "CY": true}
+
+// homeRunMaxBounce: the share of bounced deliveries an owner's own mailing
+// stays under; harvested addresses bounce far more.
+const homeRunMaxBounce = 0.05
+
+// homeRun reports the country when every message of a rarely sending mailbox
+// in the window came from ONE address in a home country and (nearly) none
+// bounced: its owner writing to their contacts (79 greetings from an office in
+// 28 minutes, Dec 2026, was paged as a stolen mailbox). "" when anything is
+// unknown. The caller has checked the sender (no tell) and the volume. What
+// this misses: a stolen password used from one Greek or Cypriot address, under
+// abuseNewCritFloor messages, to addresses that exist.
+func (t *tracker) homeRun(key string, c Context) string {
+	if c.From == "" { // the empty sender or none logged: not known to be the owner
+		return ""
+	}
+	src, country, self := "", "", strings.TrimPrefix(key, "auth:")
+	for _, s := range t.samples[key] {
+		// every sender, not the most common one: some of the run going out as
+		// somebody else is no owner writing to their contacts
+		if s.from != "<>" && s.from != self && !sameOwner(domainOf(s.from), domainOf(self)) {
+			return ""
+		}
+		one, cc := authSource(s.ip)
+		if one == "" || !homeCountries[cc] || (src != "" && one != src) {
+			return ""
+		}
+		src, country = one, cc
+	}
+	bounced := 0
+	for _, o := range t.outcomes[key] {
+		if o.bounced {
+			bounced++
+		}
+	}
+	if n := len(t.outcomes[key]); n == 0 || float64(bounced) > homeRunMaxBounce*float64(n) {
+		return ""
+	}
+	return country
+}
+
 func usual(a Anomaly) string {
 	if a.Kind == "new-sender" {
 		return "it rarely sends mail"
@@ -1059,12 +1164,32 @@ func sortedKeys(m map[string]bool) []string {
 
 var (
 	localDomMu   sync.Mutex
-	localDoms    map[string]bool
+	localDoms    map[string]bool   // the domains served here
+	domOwners    map[string]string // domain → its account
 	localDomRead time.Time
 )
 
+// loadDomainsLocked refreshes the host's domain lists every 10 minutes.
+func loadDomainsLocked() {
+	if localDoms != nil && time.Since(localDomRead) <= 10*time.Minute {
+		return
+	}
+	localDoms, domOwners, localDomRead = map[string]bool{}, map[string]string{}, time.Now()
+	for _, p := range localDomainFiles {
+		readDomainFile(p, func(dom, _ string) { localDoms[dom] = true })
+	}
+	for _, p := range domainOwnerFiles {
+		readDomainFile(p, func(dom, owner string) {
+			if owner != "" && owner != "nobody" { // "*: nobody"
+				domOwners[dom] = owner
+			}
+		})
+	}
+}
+
 // foreignSender reports whether an envelope sender's domain is not one this
-// host serves. Unknown (no domain list at all) is never foreign.
+// host serves (a subdomain of a served one is). Unknown (no domain list at
+// all) is never foreign.
 func foreignSender(from string) bool {
 	i := strings.LastIndex(from, "@")
 	if i < 0 {
@@ -1073,36 +1198,54 @@ func foreignSender(from string) bool {
 	dom := strings.TrimSuffix(from[i+1:], ">")
 	localDomMu.Lock()
 	defer localDomMu.Unlock()
-	if localDoms == nil || time.Since(localDomRead) > 10*time.Minute {
-		localDoms, localDomRead = readLocalDomains(), time.Now()
-	}
+	loadDomainsLocked()
 	if len(localDoms) == 0 {
 		return false
 	}
-	return !localDoms[dom]
+	for ; strings.Contains(dom, "."); dom = dom[strings.IndexByte(dom, '.')+1:] {
+		if localDoms[dom] {
+			return false
+		}
+	}
+	return true
 }
 
-func readLocalDomains() map[string]bool {
-	m := map[string]bool{}
-	for _, p := range localDomainFiles {
-		f, err := os.Open(p)
-		if err != nil {
+// sameOwner reports whether a mailbox of domain self sending as domain from
+// is the same customer: the same domain, two domains of one account, or (when
+// the panel does not say whose they are) a subdomain of its own. Never the
+// parent domain on the name alone: a tenant's customer.host.gr is not host.gr.
+func sameOwner(from, self string) bool {
+	if from == self {
+		return true
+	}
+	localDomMu.Lock()
+	defer localDomMu.Unlock()
+	loadDomainsLocked()
+	a, b := domOwners[from], domOwners[self]
+	if a != "" && b != "" {
+		return a == b
+	}
+	return self != "" && strings.HasSuffix(from, "."+self)
+}
+
+// readDomainFile calls fn for each "dom" or "dom: user" line.
+func readDomainFile(p string, fn func(dom, owner string)) {
+	f, err := os.Open(p)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		l := strings.TrimSpace(sc.Text())
+		if l == "" || strings.HasPrefix(l, "#") {
 			continue
 		}
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			l := strings.TrimSpace(sc.Text())
-			if l == "" || strings.HasPrefix(l, "#") {
-				continue
-			}
-			if i := strings.IndexByte(l, ':'); i >= 0 { // virtualdomains: "dom: user"
-				l = strings.TrimSpace(l[:i])
-			}
-			m[strings.ToLower(l)] = true
+		dom, owner, _ := strings.Cut(l, ":")
+		if dom = strings.ToLower(strings.TrimSpace(dom)); dom != "" {
+			fn(dom, strings.TrimSpace(owner))
 		}
-		_ = f.Close()
 	}
-	return m
 }
 
 // ---- edge-triggered publishing ----
