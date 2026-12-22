@@ -25,6 +25,17 @@ _Nothing yet._
 ## 2026.12.22
 
 ### Added
+- **The group challenge (`CHALLENGE_GROUP_ARM`, off by default).** A client
+  that matches a known farm (one of the reject groups: its fingerprint,
+  device, site and pages) and whose connection shows both of the farms' tells
+  (it is relayed, and it does not come from the OS its browser claims) gets
+  the challenge at its first request, on any site, even one that is not under
+  challenge. Never a block. On 2026-12-22, on 6 nodes, 33,252 such clients had
+  met no challenge; of those that did, 10,048 were farm and 2 were people.
+  Whatever lifts a site's challenge lifts it, a site in the Challenge excludes
+  is left alone, and so is Google's own network, through which Chrome loads
+  search results ahead for real visitors. The challenges log shows
+  `group_challenge=` / `group_spared=` lines and `src=group:<id>`.
 - **`cfm edge certs native on|off`: cfm-edge's certificate store can answer
   TLS handshakes before the Lua** (phase 4a; off by default, needs a cfm-edge
   with `callback=`, #105). The Lua store stays loaded and answers what the

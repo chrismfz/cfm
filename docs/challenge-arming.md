@@ -699,7 +699,8 @@ was this challenged" with a name and a cost instead of a count.
   decide.
 
 **G1 as built (2026-12-09, shadow; `challenge_groups_shadow.go`,
-`CHALLENGE_GROUP_SHADOW`, default on). Log only: nothing decides from it.**
+`CHALLENGE_GROUP_SHADOW`, default on). The lines are log only; G2 and G3
+below decide from the same matches.**
 
 - **After the challenge (G1a):** every solved / reject / confirm line whose
   key is a live group carries `would_group=<id>`. A people count is a read of
@@ -803,11 +804,33 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   *Read 2026-12-22 night (journal):* one tell matches Greek customers (95
   browsing clients unchallenged), both tells 1 (a VPN) and 53 % of the farm.
   Chrome's prefetch proxy (`*.fetch.tunnel.googlezip.net`) shows both and
-  carries real searchers: a rule must leave it out.
-- **G3 (only if G1c reads "few" people):** the segment challenge, P8 with
-  the group as segment: on an armed vhost, challenge the clients G1c
-  matches instead of every visitor; the aim of §4, fewer people under arms
-  and `UNIQIP_ON` past ~250.
+  carries real searchers: a rule must leave it out. G3 does.
+- **G3 (built 2026-12-23, `CHALLENGE_GROUP_ARM`, default off;
+  `challenge_group_gate.go`):** the group challenge. A client of a live
+  group whose stack tell it shows, itself showing BOTH tells (`c_relay=1`
+  and `c_syn_mis=1`), is challenged at its first request on any vhost, armed
+  or not. Challenge only.
+  - **Wider than planned** (operator, 2026-12-22): the plan was to challenge
+    the group instead of every visitor, on an armed vhost only. The read
+    showed where the farm is: 33,252 both-tells clients met no challenge at
+    all. It is the one arm here that widens (§5.1); it holds because the key
+    is the client's own combination, not one reading.
+  - **It acts as a vhost challenge for that client** (`vhost_action`), so
+    what lifts one lifts it: the host bypass, a solve, a machine endpoint, a
+    verified crawler, an Access-Control entry, the exclude file. The segment
+    arm never spares it. A vhost in the Challenge excludes is left alone.
+  - **Left out:** AS15169, Google's own network (Chrome's prefetch proxy, a
+    relay by design with a real searcher behind it), and a client with no
+    ASN, which could be that proxy.
+  - **Lines:** `group_challenge=<ids>` / `group_spared=<ids> … why=`, and
+    `src=group:<id>` on the outcome.
+  - **Known limit:** the match keeps about half of the farm the wider match
+    finds, and a farm that fixes either tell leaves it.
+  - **Exit contract (D3, the bar proposed):** after 2 days on all 8 nodes: people = strong-input
+    solves under `src=group:` with no other source, and GR/CY clients that
+    met it and never solved. Few people and a farm that stops reaching the
+    origin: it stays. People above 1 % of the outcomes: off, and the split
+    read again.
 
 *Decision (2026-12-09, operator):* the bar is "few", not "none". A group
 challenge that also catches a small share of people is accepted, because
@@ -1581,6 +1604,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |
 | ~~2026-12-19~~ | ~~`vol_z=` / `ref_ext=`~~ read 12-19 (journal): `vol_z` AUC 0.68, a reading only; `ref_ext` 0.96, an annotation; `nodewide` not built. P10 read the same day: `seg=in` 81 % of farm at 0.9 % of people; the segment arm is the operator's call | operator |
+| 2 days after its deploy | **G3** (`CHALLENGE_GROUP_ARM`, §4.4): the exit read, all 8 nodes on | operator |
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |

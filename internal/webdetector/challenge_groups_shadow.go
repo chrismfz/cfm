@@ -228,9 +228,14 @@ type preLogLimiter struct {
 	// the node-wide line budget (budget)
 	minute            time.Time
 	spent, suppressed int
+	field             string // the lines' key, for <field>_suppressed=
 }
 
-var preLog = &preLogLimiter{last: map[string]time.Time{}}
+var preLog = newPreLogLimiter("would_group_pre")
+
+func newPreLogLimiter(field string) *preLogLimiter {
+	return &preLogLimiter{last: map[string]time.Time{}, field: field}
+}
 
 // fresh returns the ids this client has not appeared under within
 // groupPreLogEvery; nothing is recorded (record does, once the line is
@@ -317,7 +322,11 @@ func stackToken(v int8) string {
 // noteGroupPreStack is the bridge decision's G1b / G1c hook: fpRaw is the
 // edge's cfm_tlsfp tuple (fp=), uri the decoded path, qs the raw query, rtt
 // and tcp the connection's tls_rtt and tcpfp (rtt=, tcp=; "" not reported).
-func noteGroupPreStack(ip, host, uri, qs, ua, fpRaw, rtt, tcp string, now time.Time) {
+//
+// It returns the matched groups whose stack tell the client shows (the line's
+// would_group_pre_stack=, whether or not a line is due) when the client shows
+// BOTH tells, else nil: what the group challenge reads (challenge_group_gate.go).
+func noteGroupPreStack(ip, host, uri, qs, ua, fpRaw, rtt, tcp string, now time.Time) (both []string) {
 	if !challengeGroupShadowOn.Load() || fpRaw == "" || ip == "" {
 		return
 	}
@@ -354,12 +363,16 @@ func noteGroupPreStack(ip, host, uri, qs, ua, fpRaw, rtt, tcp string, now time.T
 			}
 			if (g.relay && relay == 1) || (g.synMis && synMis == 1) {
 				stackOf[g.id] = true
+				if relay == 1 && synMis == 1 {
+					both = append(both, g.id)
+				}
 			}
 		}
 	}
 	if len(ids) == 0 {
 		return
 	}
+	both = sortedIDs(both)
 	// each group at most once per client per groupPreLogEvery (the groups
 	// not yet logged, joined by "+"), at most groupPreLogPerMin lines a
 	// minute node-wide
@@ -395,10 +408,11 @@ func noteGroupPreStack(ip, host, uri, qs, ua, fpRaw, rtt, tcp string, now time.T
 		line += " would_group_pre_stack=" + strings.Join(sids, "+")
 	}
 	preLogLine(line)
+	return
 }
 
 // budget spends one of the minute's groupPreLogPerMin lines; a minute that
-// ran out writes one would_group_pre_suppressed=<n> line with the first
+// ran out writes one <field>_suppressed=<n> line with the first
 // match of a later minute (a flood is never silent; a burst with no match
 // behind it, or a restart, leaves its last count unwritten — documented).
 func (l *preLogLimiter) budget(now time.Time) bool {
@@ -418,7 +432,7 @@ func (l *preLogLimiter) budget(now time.Time) bool {
 	}
 	l.mu.Unlock()
 	if suppressed > 0 {
-		preLogLine("[challenge] would_group_pre_suppressed=" + strconv.Itoa(suppressed) + " per_min=" + strconv.Itoa(groupPreLogPerMin) +
+		preLogLine("[challenge] " + l.field + "_suppressed=" + strconv.Itoa(suppressed) + " per_min=" + strconv.Itoa(groupPreLogPerMin) +
 			" min=" + overMinute.UTC().Format(time.RFC3339)) // the minute it counts, not the line's
 	}
 	return ok

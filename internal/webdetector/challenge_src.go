@@ -23,6 +23,8 @@ package webdetector
 //	                uniqpaths_short ("vhost" alone for an edge-pushed entry)
 //	rule:<id>       a traffic rule answered challenge/challenge_v2 for this
 //	                (ip, host) recently (noteRuleChallenge, below)
+//	group:<id>      the group challenge covered this (ip, host) recently
+//	                (challenge_group_gate.go)
 //	fp              the client's TLS fingerprint has a challenge-tier policy
 //	geo             a country/ASN challenge-tier policy covers the client IP
 //	list            a CHALLENGE feed of cfm.blocklists lists the client IP
@@ -51,6 +53,7 @@ const (
 	srcIP    = "ip"
 	srcVhost = "vhost"
 	srcRule  = "rule"
+	srcGroup = "group"
 	srcFP    = "fp"
 	srcGeo   = "geo"
 	srcList  = "list"
@@ -125,7 +128,7 @@ func ruleChallengeNote(ip, host string) string {
 // ── The snapshot ────────────────────────────────────────────────────────────
 
 // challengeSources lists the challenge sources covering (ip, host) right now,
-// in a fixed order (per-IP, vhost, rule, fp, geo) so equal situations always
+// in a fixed order (per-IP, vhost, rule, group, fp, geo, list) so equal situations always
 // render the same string. See the file header for the vocabulary. Read-only:
 // it takes the bridge's RLock once and never mutates any store.
 //
@@ -160,6 +163,9 @@ func (b *NginxBridge) challengeSources(fpID, ip, host, country string, asn uint)
 	}
 	if id := ruleChallengeNote(ip, host); id != "" {
 		out = append(out, srcRule+":"+srcReasonToken(id))
+	}
+	if id, ok := challengeGroupNotes.get(challengeV2MarkKey(ip, host), now); ok {
+		out = append(out, srcGroup+":"+srcReasonToken(id))
 	}
 	if a := FingerprintPolicyForID(fpID); a == "challenge" || a == "challenge_v2" {
 		out = append(out, srcFP)

@@ -397,6 +397,7 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 - **What the browse bar hid: Chrome's prefetch proxy.** A GR/CY read without the bar gives 423 `both` ledger lines that met no challenge. In a sample of up to 14 lines a node they are HostRoyale proxies, one-page Mac UAs on home lines, and Google's `*.fetch.tunnel.googlezip.net` (162.120.187–188.x, 72.14.201.x): Chrome fetching a Google result ahead for a real searcher (`ref` search, `el`). It relays by design, so it shows both tells. **Any rule on this must leave it out**, by verified PTR. One real phone with both tells was in the sample too (somabed.gr, 72 assets; it met a challenge).
 - **Not known:** how many of the 33,252 reached the origin, and how many people one page long are among them outside GR/CY.
 - **Proposal for the operator (G3):** challenge a client that matches a group AND shows both tells, on any vhost, Google's prefetch proxy left out; a switch, default off, a canary first.
+- **Operator (same night):** yes, default off in the package and switched on on all 8 nodes at once. Built as `CHALLENGE_GROUP_ARM` (`challenge-arming.md` §4.4 G3). Google is left out by ASN (AS15169), not by PTR: a new address has no known PTR at its first request.
 
 ### 2026-12-22 midday — the D3 review: `signal=distributed` separates, `automation` is a label, the groups before the challenge again (8 nodes, read-only)
 

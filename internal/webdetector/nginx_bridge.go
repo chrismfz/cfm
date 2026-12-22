@@ -237,6 +237,9 @@ type NginxBridge struct {
 	// alone, from the engine's state (crawlerFileLiftOK): the segment arm
 	// (vhost_segment.go) may narrow only that one. Nil = never.
 	AutoArmOnly func(host string) bool
+	// HostChallengeExcluded reports whether host is in the Challenge excludes:
+	// the group challenge (challenge_group_gate.go) leaves it alone. Nil = never.
+	HostChallengeExcluded func(host string) bool
 	// ChallengeAccessNeedsVerifiedBot reports whether an enabled challenge-access
 	// entry scoped to host uses verified_bot, so the FCrDNS good-bot cache is
 	// consulted only when an entry for THIS host can use it (same gate as
@@ -2488,7 +2491,17 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// have caught this client before its challenge? Log only, rate-limited,
 	// from a read-only snapshot; fp is the edge's cfm_tlsfp tuple, rtt / tcp
 	// the connection's tls_rtt / tcpfp (G1c; sent only with fp).
-	noteGroupPreStack(ip, host, uri, qs, ua, q.Get("fp"), q.Get("rtt"), q.Get("tcp"), now)
+	groupIDs := noteGroupPreStack(ip, host, uri, qs, ua, q.Get("fp"), q.Get("rtt"), q.Get("tcp"), now)
+	// The group challenge (CHALLENGE_GROUP_ARM, default off;
+	// challenge_group_gate.go): such a client showing both stack tells meets
+	// this vhost as challenged, armed or not. Web scope only.
+	var groupArmASN uint32
+	if sc := strings.TrimSpace(q.Get("scope")); len(groupIDs) > 0 && groupArmOn.Load() && (sc == "" || sc == "web") {
+		groupArmASN = segmentASN(geoLoaded, geoResult, b, ip)
+		groupIDs = b.groupArmMatch(groupIDs, ip, host, uri, qs, groupArmASN, now)
+	} else {
+		groupIDs = nil
+	}
 
 	ipAction := "allow"
 	vhAction := "allow"
@@ -2557,6 +2570,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	if h, ok := b.vhostEntryLocked(host, now); ok {
 		vhAction = h.Action
 		vhReason = h.Reason
+	}
+	if len(groupIDs) > 0 && vhAction == "allow" {
+		vhAction = "challenge"
 	}
 
 	scope := strings.TrimSpace(q.Get("scope"))
@@ -2762,8 +2778,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// enrich: a cache miss there reads no ASN, and a new client would meet the
 	// challenge on its first page.
 	// Cheapest test first: the ASN reading before the engine-state read
-	// (AutoArmOnly copies the manual-arm table).
-	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() &&
+	// (AutoArmOnly copies the manual-arm table). A client the group challenge
+	// covers is never spared.
+	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() && len(groupIDs) == 0 &&
 		automaticVhostArmReason(vhReason) &&
 		segmentSpares(uint(segmentASN(geoLoaded, geoResult, b, ip)), now) &&
 		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
@@ -2773,6 +2790,10 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		if ipAction == "allow" {
 			vhostArms.noteSegSpared(host, ip)
 		}
+	}
+
+	if len(groupIDs) > 0 && vhAction == "challenge" && ipAction != "block" {
+		noteGroupChallenge(groupIDs, ip, host, uri, qs, groupArmASN, now)
 	}
 
 	okStateProbe(ip, host, scope, ua, preOKVh, preOKIP, vhAction, ipAction, okOverrode, now)
