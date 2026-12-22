@@ -51,6 +51,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   later in that same second was never seen: a failed login in the middle of a
   burst, or a successful one next to it. The next run now takes up at the
   exact line. (After a daemon restart it is still the whole second.)
+- **The certificate snapshot's shrink guard keeps the lost names and lets
+  everything else through.** A scan that lost more than a third of the names
+  (a lost mount) was refused a write of `dump.json` until the file was an
+  hour old. That blocked every renewal and new site too, and after a boot
+  that followed downtime the file was always "old", so the loss was written
+  at once. Now the file is written with the lost names' previous pairs kept,
+  each until this daemon has missed it for an hour, and with a version of
+  its own (`held-…`). A site removed for real leaves the file within about
+  two hours; `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1` drops it at once. This is
+  what cfm-edge's native store loads (cfm-edge ROADMAP §4, phase 4
+  decision, 2026-12-22). edge_health check L warns on a held snapshot.
 
 ### Security
 - **WAF: a tab around a header no longer hides it from the rules.** nginx

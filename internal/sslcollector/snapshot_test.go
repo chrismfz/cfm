@@ -143,50 +143,6 @@ func TestForceSnapshotEnv(t *testing.T) {
 	}
 }
 
-// TestRegressionGuard_ReleasesOnStaleness verifies that when the
-// existing snapshot is older than regressionGuardMaxStale, the guard
-// releases and the new (smaller) write is accepted. This is the
-// release valve for legitimate bulk cert deletions.
-func TestRegressionGuard_ReleasesOnStaleness(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "dump.json")
-	if err := os.WriteFile(path, []byte(`{"version":"old","exact":[1,2,3,4,5,6,7,8,9,10],"wild":[]}`), 0o640); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	// Make the existing snapshot look 2h old.
-	old := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatalf("chtimes: %v", err)
-	}
-
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if time.Since(st.ModTime()) < regressionGuardMaxStale {
-		t.Fatalf("setup error: chtimes did not stick (age %v < %v)", time.Since(st.ModTime()), regressionGuardMaxStale)
-	}
-
-	// A real WriteSnapshot run with these conditions would log
-	// "released by staleness" and overwrite. Verify the decision logic
-	// in isolation: prev=10, next=2 (80% drop), staleness > 1h, so
-	// the staleness branch must take precedence over the shrink block.
-	prev := 10
-	next := 2
-	shrunkTooFar := next*3 < prev*2
-	if !shrunkTooFar {
-		t.Fatalf("setup error: math regression — expected shrunkTooFar=true")
-	}
-	stale := time.Since(st.ModTime()) > regressionGuardMaxStale
-	if !stale {
-		t.Fatalf("setup error: expected stale=true")
-	}
-	// Combined gate inside WriteSnapshot: bypass when forceSnapshot() OR stale.
-	if !(forceSnapshot() || stale) {
-		t.Fatalf("release valve did not engage")
-	}
-}
-
 // TestCollectorWriteSnapshot_EndToEnd seeds a Collector with synthetic
 // cert/key files on disk, points snapshotPath at a temp dir via a
 // package-level shim, runs WriteSnapshot, and asserts dump.json
