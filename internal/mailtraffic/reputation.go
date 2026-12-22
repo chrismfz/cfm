@@ -456,7 +456,7 @@ CREATE TABLE IF NOT EXISTS mail_rep_ident (
 	bucket   INTEGER NOT NULL,
 	grp      TEXT    NOT NULL,
 	class    TEXT    NOT NULL,
-	kind     TEXT    NOT NULL,  -- forwarder | sender | bounce | dkim_domain
+	kind     TEXT    NOT NULL,  -- forwarder | sender | bounce | dkim_domain | header_from
 	ident    TEXT    NOT NULL,
 	usr      TEXT    NOT NULL DEFAULT '',  -- cPanel / unix account when known
 	score    REAL    NOT NULL DEFAULT 0,   -- highest SpamAssassin score seen
@@ -492,7 +492,8 @@ func migrateRep(db *sql.DB) error {
 
 // loadRepMsgs restores the tracker's memory of refused messages.
 func (s *Store) loadRepMsgs(r *repTracker, now time.Time) error {
-	rows, err := s.db.Query(`SELECT msgid, grp, class, sender, usr, bounce, score, at FROM mail_rep_msg WHERE at>=?`, now.Add(-repOriginKeep).Unix())
+	rows, err := s.db.Query(`SELECT msgid, grp, class, sender, usr, bounce, score, at FROM mail_rep_msg WHERE at>=?
+		ORDER BY at DESC LIMIT ?`, now.Add(-repOriginKeep).Unix(), repMaxOrigins)
 	if err != nil {
 		return err
 	}

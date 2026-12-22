@@ -872,7 +872,10 @@ func (t *tracker) evaluateWith(st *Store, now time.Time, open map[string]bool, r
 			sev = volumeOnly(sev)
 			head += " · volume only"
 		} else if !tell && !hijacked[a.Addr] && a.Kind == "new-sender" && a.Recent < abuseNewCritFloor {
-			if cc := t.homeRun("auth:"+a.Addr, c); cc != "" {
+			// after a restart the messages in memory are not the whole run: an
+			// address seen before it is unknown, never "the only one"
+			whole := open[key] || now.Sub(t.started) >= contextWindow
+			if cc := t.homeRun("auth:"+a.Addr, c); cc != "" && whole {
 				// season's greetings from the office PC, not a stolen password
 				sev = "info"
 				head += " · volume only · from one address in " + cc

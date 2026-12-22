@@ -509,6 +509,7 @@ func TestGreetingsFromHomeAreNotAnAlert(t *testing.T) {
 		st := openTemp(t)
 		addOut(t, st, "info@oio.gr", spikeT.Add(-time.Hour), n)
 		tr := newTracker()
+		tr.started = spikeT.Add(-3 * time.Hour)
 		ts := spikeT.Add(-30 * time.Minute).Format("2006-01-02 15:04:05")
 		for i := 0; i < 40; i++ {
 			tr.observeExim(fmt.Sprintf("%s 1abc <= %s H=(x) [%s]:1 P=esmtpsa A=dovecot_login:info@oio.gr S=1 for c%d@gmail.com", ts, from, ip(i), i), spikeT)
@@ -528,6 +529,11 @@ func TestGreetingsFromHomeAreNotAnAlert(t *testing.T) {
 	fs, _, _, _ = tr.evaluateWith(st, later, map[string]bool{"mail:out:info@oio.gr": true}, nil)
 	if f := outFinding(t, fs); f != nil && f.Severity != "info" {
 		t.Fatalf("no new evidence, no rise: %+v", f)
+	}
+	tr.started = spikeT.Add(-time.Hour) // restarted mid-run: part of it was never seen
+	fs, _, _, _ = tr.evaluateWith(st, spikeT, nil, nil)
+	if f := outFinding(t, fs); f == nil || f.Severity != "warning" {
+		t.Fatalf("a run only partly seen is not judged: %+v", fs)
 	}
 	for name, tc := range map[string]struct {
 		n, bounced int
