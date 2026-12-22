@@ -20,6 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Security
+- **Rule 416 blocks a body that is a PHP file under a multipart label**
+  (`multipart/mixed`, `multipart/related`, or a PUT / PATCH as
+  `multipart/form-data`), and bans the client like the rest of the rule. It
+  only logged since 2026.12.21; about 20 hours on the 8 edge
+  nodes had no hit on customer traffic. To take only this part back on a node:
+  `php_file_body_multipart_mode = "logonly"` in
+  `/etc/cfm/cfm_waf_config.lua`.
+
 ### Removed
 - **The log module's cost measurement** (`[cfm_log_cost]` lines in the edge's
   error log, added 2026.12.21). It answered its question: `log-cfm.lua`

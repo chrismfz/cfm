@@ -206,8 +206,9 @@ clean(req({ method = "GET", uri = "/up.php", body = "" }), "GET")
 check(det.detect_php_file_body(nil, {}) == nil, "416 nil")
 check(det.detect_php_file_body("", {}) == nil, "416 empty")
 
--- the multipart leg runs logonly while the rule blocks (its burn-in); a
--- multipart PARAMETER on another media type is not the multipart leg
+-- the multipart leg blocks like the rule (its shipped default since
+-- 2026-12-22); a multipart PARAMETER on another media type is not the
+-- multipart leg
 set_only({ rule_php_file_body = "block" })
 do
   local hit, reason, _, action = waf.check(upload("application/octet-stream; x=multipart/", SHELL))
@@ -217,18 +218,23 @@ do
   check(reason == B .. "PHP_FILE_MULTIPART", "the media type, any case, blanks before it")
 end
 do
-  local hit, reason, _, action, _, rid = waf.check(upload("multipart/mixed; boundary=x", SHELL))
-  check(hit == true and reason == B .. "PHP_FILE_MULTIPART" and rid == 416 and action == "logonly",
-        "416 block: the multipart leg is logonly (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+  check(waf.get_config().php_file_body_multipart_mode == "block", "the multipart leg ships at block")
+  local hit, reason, ttl, action, _, rid = waf.check(upload("multipart/mixed; boundary=x", SHELL))
+  check(hit == true and reason == B .. "PHP_FILE_MULTIPART" and rid == 416 and action == "block"
+        and ttl == waf.get_config().block_ttl_sec,
+        "416 block: the multipart leg blocks (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
   hit, reason, _, action = waf.check(upload("application/octet-stream", SHELL))
   check(hit == true and reason == B .. "PHP_FILE_OCTET" and action == "block", "416 block: octet-stream blocks")
 end
 
--- never above the rule's own mode; the leg's own switch
+-- never above the rule's own mode (the leg's own switch:
+-- cfm_waf_416_multipart_test.lua)
 do
-  set_only({ rule_php_file_body = "challenge" })
-  local _, _, _, action = waf.check(upload("multipart/mixed; boundary=x", SHELL))
-  check(action == "logonly", "416 at challenge: the multipart leg is still logonly (got " .. tostring(action) .. ")")
+  for _, m in ipairs({ "challenge", "logonly" }) do
+    set_only({ rule_php_file_body = m })
+    local _, _, _, action = waf.check(upload("multipart/mixed; boundary=x", SHELL))
+    check(action == m, "416 at " .. m .. ": the multipart leg never above it (got " .. tostring(action) .. ")")
+  end
   set_only({ rule_php_file_body = "block" })
 end
 set_only({ rule_php_file_body = "disabled" })

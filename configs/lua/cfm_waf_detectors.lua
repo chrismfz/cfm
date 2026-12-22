@@ -11127,7 +11127,7 @@ end
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Rule 416 — a PHP file posted as the raw body
--- (WAF_PHP_WEBSHELL_BODY:BODY_IS_<KIND>_<CT>, logonly)
+-- (WAF_PHP_WEBSHELL_BODY:BODY_IS_<KIND>_<CT>, block)
 -- ─────────────────────────────────────────────────────────────────────────────
 -- A dropper that writes php://input to the path in its query (dmkomotinis.gr's
 -- `up.php`: `fwrite(fopen($_GET['f'],'w'),file_get_contents('php://input'))`)
@@ -11136,7 +11136,7 @@ end
 -- textual (`application/octet-stream`). The 58 KB yavuzshell.php went to six
 -- paths that way, and nothing at the edge saw it.
 --
--- Fires on a non-multipart POST / PUT / PATCH body that opens with a PHP
+-- Fires on a POST / PUT / PATCH body that opens with a PHP
 -- tag (`<?php`, `<?=`; after an optional UTF-8 BOM and blanks), or with a GIF
 -- header followed by one in its first 256 bytes. Whatever the Content-Type says:
 -- a real form body opens with a field name, JSON with `{` / `[`, XML with
@@ -11153,10 +11153,10 @@ end
 -- `multipart/related` (no other rule matched either), an empty Content-Type
 -- line before `multipart/form-data` (PHP sees ", multipart/…") and
 -- `multipart/form-data` without a boundary (402 caught those two, inside its
--- 32 KB window) all left the raw body in php://input, and the old exclusion
+-- first 2 KB, max_scan_len) all left the raw body in php://input, and the old exclusion
 -- skipped every one. Such
 -- a hit is tagged _MULTIPART and runs at CFG.php_file_body_multipart_mode
--- (logonly) until its burn-in is read (docs/waf.md "Rule 416").
+-- (block since 2026-12-22; docs/waf.md "Rule 416").
 -- The tag names the Content-Type class (NONE, OCTET, TEXT, FORM, JSON, XML,
 -- MULTIPART, OTHER), which the burn-in review reads.
 -- Bodies are read on the routes cfm.lua reads them (every *.php path; an
@@ -11185,8 +11185,9 @@ function _M.php_file_body_class(headers)
   local ct = lower(header_string(headers["content-type"] or headers["Content-Type"]))
   -- MULTIPART only when the media type itself is multipart/* (PHP decides on
   -- it, cut at the first `;`, `,` or blank): a parameter such as
-  -- `application/octet-stream; x=multipart/` must not move a body into the
-  -- multipart leg's burn-in mode (review, 2026-12-21)
+  -- `application/octet-stream; x=multipart/` must not move a body to the
+  -- multipart leg's own mode, which may be below the rule's (review,
+  -- 2026-12-21)
   local media = ct:match("^%s*([^;,%s]*)") or ""
   if ct == "" then return "NONE"
   elseif media:sub(1, 10) == "multipart/" then return "MULTIPART"

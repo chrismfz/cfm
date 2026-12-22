@@ -74,7 +74,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| Rule 416 (a body that IS a PHP file, `rule_php_file_body`) | `cfm_waf_detectors.lua`: `detect_php_file_body`'s kind (the first 256 bytes: BOM, blanks, `<?php` / `<?=`, the GIF polyglot). Its gates (method, WebDAV), the CT class and the multipart leg's burn-in mode (`php_file_body_class`), the mode and `record()` stay in Lua | cfm-edge's native WAF engine (`cfm_waf_rules`, `NATIVE-WAF.md`): rule 416 of `configs/cfm-waf.rules`, its `php_file_start` check, `$cfm_waf_hits` | 1: shadow. The Lua decides; `cfm_waf.lua` `native_decide` logs a disagreement (`[cfm_waf] kind=waf_parity`); `CFG.native_source[416]`. Only where `cfm edge waf on` (off by default, a canary first) | 2026-12-21 |
+| Rule 416 (a body that IS a PHP file, `rule_php_file_body`) | `cfm_waf_detectors.lua`: `detect_php_file_body`'s kind (the first 256 bytes: BOM, blanks, `<?php` / `<?=`, the GIF polyglot). Its gates (method, WebDAV), the CT class and the multipart leg's own mode (`php_file_body_class`; `block` since 2026-12-22), the mode and `record()` stay in Lua | cfm-edge's native WAF engine (`cfm_waf_rules`, `NATIVE-WAF.md`): rule 416 of `configs/cfm-waf.rules`, its `php_file_start` check, `$cfm_waf_hits` | 1: shadow. The Lua decides; `cfm_waf.lua` `native_decide` logs a disagreement (`[cfm_waf] kind=waf_parity`); `CFG.native_source[416]`. Only where `cfm edge waf on` (off by default, a canary first) | 2026-12-21 |
 
 ## Entries
 
