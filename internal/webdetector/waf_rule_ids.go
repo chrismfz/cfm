@@ -207,7 +207,7 @@ var wafRuleIDs = []WAFRule{
 	// (7-day burn-in: one hit, a .png carrying <?php through Bricksforge's
 	// upload; 0 FP), ban held: WAF_UPLOAD_CONTENT is armed by 402.
 	{ID: 415, Name: "rule_upload_content_deep", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
-	// A non-multipart POST / PUT / PATCH body that is a PHP file (opens with
+	// A POST / PUT / PATCH body that is a PHP file (opens with
 	// <?php / <?=, or a GIF header and one), whatever its Content-Type
 	// says. A php://input dropper's upload (dmkomotinis.gr's up.php took
 	// yavuzshell.php as application/octet-stream), which 402 (multipart)

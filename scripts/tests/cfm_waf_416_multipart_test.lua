@@ -50,6 +50,13 @@ _, reason, _, _, _, rid = waf.check(upload("multipart/form-data"))
 check(rid == 402, "multipart/form-data without a boundary is 402's (got " .. tostring(reason) .. ")")
 _, reason, _, action, _, rid = waf.check(upload("application/octet-stream"))
 check(rid == 416 and reason == "WAF_PHP_WEBSHELL_BODY:BODY_IS_PHP_FILE_OCTET" and action == "block", "octet-stream: 416")
+for _, m in ipairs({ "PUT", "PATCH" }) do
+  local c = upload("multipart/form-data; boundary=x")
+  c.method = m
+  _, reason, _, action, _, rid = waf.check(c)
+  check(rid == 416 and action == "block", m .. " multipart/form-data: 416's leg, 402 reads POST only (got "
+        .. tostring(reason) .. ")")
+end
 
 waf = load_waf({ php_file_body_multipart_mode = "logonly" })
 _, reason, _, action, _, rid = waf.check(upload("multipart/mixed; boundary=x"))

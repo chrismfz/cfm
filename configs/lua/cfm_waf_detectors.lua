@@ -11127,7 +11127,7 @@ end
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Rule 416 — a PHP file posted as the raw body
--- (WAF_PHP_WEBSHELL_BODY:BODY_IS_<KIND>_<CT>, logonly)
+-- (WAF_PHP_WEBSHELL_BODY:BODY_IS_<KIND>_<CT>, block)
 -- ─────────────────────────────────────────────────────────────────────────────
 -- A dropper that writes php://input to the path in its query (dmkomotinis.gr's
 -- `up.php`: `fwrite(fopen($_GET['f'],'w'),file_get_contents('php://input'))`)
@@ -11136,7 +11136,7 @@ end
 -- textual (`application/octet-stream`). The 58 KB yavuzshell.php went to six
 -- paths that way, and nothing at the edge saw it.
 --
--- Fires on a non-multipart POST / PUT / PATCH body that opens with a PHP
+-- Fires on a POST / PUT / PATCH body that opens with a PHP
 -- tag (`<?php`, `<?=`; after an optional UTF-8 BOM and blanks), or with a GIF
 -- header followed by one in its first 256 bytes. Whatever the Content-Type says:
 -- a real form body opens with a field name, JSON with `{` / `[`, XML with
@@ -11153,7 +11153,7 @@ end
 -- `multipart/related` (no other rule matched either), an empty Content-Type
 -- line before `multipart/form-data` (PHP sees ", multipart/…") and
 -- `multipart/form-data` without a boundary (402 caught those two, inside its
--- 32 KB window) all left the raw body in php://input, and the old exclusion
+-- first 2 KB, max_scan_len) all left the raw body in php://input, and the old exclusion
 -- skipped every one. Such
 -- a hit is tagged _MULTIPART and runs at CFG.php_file_body_multipart_mode
 -- (block since 2026-12-22; docs/waf.md "Rule 416").

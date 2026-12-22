@@ -1558,7 +1558,8 @@ PHP file there while the old exclusion skipped it:
 - an empty `Content-Type:` line before `multipart/form-data` (Apache merges
   them, PHP sees `, multipart/…`), and `multipart/form-data` without a
   `boundary`: 402 blocked these already (`UPLOAD_PHP_TAG`, it reads the
-  first non-empty label), but only inside its 32 KB window.
+  first non-empty label), but only inside the first 2 KB of the
+  body (`max_scan_len`).
 
 A real multipart body opens with its boundary, never with a PHP tag, so the
 check now runs on every body. Such a hit is tagged `_MULTIPART`
@@ -1566,9 +1567,13 @@ check now runs on every body. Such a hit is tagged `_MULTIPART`
 `block` since 2026-12-22, never above the rule's own mode (`logonly` in
 `/etc/cfm/cfm_waf_config.lua` takes the leg alone back, `disabled` turns it
 off). Its burn-in, 2026-12-22 01:13 to 21:00 on the 8 edge nodes: no hit on
-customer traffic in 1.09 M checked bodies, and a test request showed the leg
-matching and logging. Zero hits also means no attack was seen: it is promoted
-for the bypass it closes, and because no real multipart body can open with a
+customer traffic (1.09 M bodies of every Content-Type went through 416; how
+many were multipart is not counted), and a test request showed the leg
+matching and logging. Besides `mixed` / `related` it is what blocks a PHP file
+sent by PUT / PATCH as `multipart/form-data` (402 reads POST only), or where
+402 stands down or is excluded. `RULE_416 = 0` holds the ban of the whole
+rule; the leg has no ban switch of its own. Zero hits also means no attack was seen: it is promoted
+for the raw PHP file it stops, and because no real multipart body can open with a
 PHP tag. MULTIPART is the media type itself (`multipart/*`, as PHP cuts
 it at `;`, `,` or a blank), never a parameter: `application/octet-stream;
 x=multipart/` stays OCTET and blocks. The native engine's
@@ -1583,7 +1588,9 @@ body that IS a PHP file has no ordinary sender. 404 does not read
 `application/octet-stream` and scores only 2 KB (yavuzshell.php's first
 `eval` is at byte 4 077).
 
-**Scope.** Bodies are read where cfm.lua reads them (a POST to any `*.php`; a
+**Scope.** A POST read only in the body burn-in (chunked or over 1 MB, off
+cfm.lua's path allowlist) is logged, not blocked, as for every rule outside
+`BURNIN_ENFORCE_IDS`. Bodies are read where cfm.lua reads them (a POST to any `*.php`; a
 PUT / PATCH under the size and type gate). Skipped: a PUT / PATCH under
 `/remote.php/` (Nextcloud / ownCloud sync uploads `.php` files raw), and a PUT
 / PATCH on a cPanel Web Disk host (`webdisk.<domain>`), only under Step 0d's
