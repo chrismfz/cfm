@@ -14,8 +14,8 @@ import (
 	"cfm/internal/ipquery"
 )
 
-// searchFail2Ban returns (locations, "") on success or (nil, why) when
-// fail2ban isn't available.
+// searchFail2Ban returns (locations, "") on success, (nil, why) when fail2ban
+// isn't available, or the locations with a why when a jail couldn't be read.
 func searchFail2Ban(ctx context.Context, qs []*query) ([][]Location, string) {
 	if !binaryExists("fail2ban-client") {
 		return nil, whyNotInstalled
@@ -35,15 +35,16 @@ func searchFail2Ban(ctx context.Context, qs []*query) ([][]Location, string) {
 	if err != nil {
 		return nil, "query failed: " + trimOut(out)
 	}
-	jails := map[string][]string{}
+	jails, unread := map[string][]string{}, ""
 	for _, jail := range parseF2BJailList(string(out)) {
 		jout, jerr := runOut(ctx, "fail2ban-client", "status", jail)
 		if jerr != nil {
+			unread = "incomplete: jail " + jail + " unread: " + trimOut(jout)
 			continue
 		}
 		jails[jail] = parseF2BBannedLine(string(jout))
 	}
-	return matchF2BJails(jails, qs), ""
+	return matchF2BJails(jails, qs), unread
 }
 
 func matchF2BJails(jails map[string][]string, qs []*query) [][]Location {

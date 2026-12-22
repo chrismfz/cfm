@@ -50,6 +50,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   always "success", so a node whose nft or imunify read failed looked like one
   that found nothing. It now sends `incomplete` with the reason, and cfm-web
   no longer tells the customer "not blocked" from it.
+- **An IPv6 address is found in imunify's lists.** `cfm which`, `cfm unblock`
+  and the unblock search asked `--by-ip` for the full address, which imunify
+  refuses (it takes a /64 only), so for a single IPv6 address its lists were
+  never read.
 
 ## 2026.12.22
 

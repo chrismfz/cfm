@@ -18,7 +18,8 @@ import (
 
 // banReasonTimeout bounds the reasons of one batch of unblock requests. It is
 // apart from the search's own budget, which a slow imunify can use up, and
-// short: the unblock itself waits for it.
+// short: the unblock itself waits for it. A read already running ends on its
+// own timeout (setprobe.Timeout, or the engine's), so one can overrun it.
 const banReasonTimeout = 2 * time.Second
 
 // banExpiryTolerance is how far a live ban's end may be from the one its
