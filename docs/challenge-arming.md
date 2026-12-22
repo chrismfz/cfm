@@ -808,8 +808,10 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
 - **G3 (built 2026-12-23, `CHALLENGE_GROUP_ARM`, default off;
   `challenge_group_gate.go`):** the group challenge. A client of a live
   group whose stack tell it shows, itself showing BOTH tells (`c_relay=1`
-  and `c_syn_mis=1`), is challenged at its first request on any vhost, armed
-  or not. Challenge only.
+  and `c_syn_mis=1`), is challenged on any vhost, armed or not, when it asks
+  for a page of the group (a GET that is no static file, XHR or crawler
+  file: a challenge in the middle of a visit would break a form POST or a
+  cart XHR). Challenge only.
   - **Wider than planned** (operator, 2026-12-22): the plan was to challenge
     the group instead of every visitor, on an armed vhost only. The read
     showed where the farm is: 33,252 both-tells clients met no challenge at
@@ -819,16 +821,22 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
     what lifts one lifts it: the host bypass, a solve, a machine endpoint, a
     verified crawler, an Access-Control entry, the exclude file. The segment
     arm never spares it. A vhost in the Challenge excludes is left alone.
-  - **Left out:** AS15169, Google's own network (Chrome's prefetch proxy, a
-    relay by design with a real searcher behind it), and a client with no
-    ASN, which could be that proxy.
+  - **Left out:** the networks that relay real visitors by design: Google's
+    own (AS15169, Chrome's prefetch proxy) and those behind Cloudflare WARP
+    and iCloud Private Relay (AS13335, 36183, 54113). Of 53,521 both-tells
+    clients on 12-22 they held 134, 4, 0 and 0. And a client with no ASN,
+    which could be one of them.
+  - **It feeds its group, not the ASN reputation:** a group lives as long as
+    its farm keeps coming. An outcome only this challenge covers is not
+    booked in `asn_rep`: it samples farm-like clients only, and would turn a
+    clean ISP mixed for the segment arm.
   - **Lines:** `group_challenge=<ids>` / `group_spared=<ids> … why=`, and
     `src=group:<id>` on the outcome.
   - **Known limit:** the match keeps about half of the farm the wider match
     finds, and a farm that fixes either tell leaves it.
   - **Exit contract (D3, the bar proposed):** after 2 days on all 8 nodes: people = strong-input
-    solves under `src=group:` with no other source, and GR/CY clients that
-    met it and never solved. Few people and a farm that stops reaching the
+    solves whose only source is `src=group:`, and GR/CY clients that met it
+    (`group_challenge= … cc=`) and never solved. Few people and a farm that stops reaching the
     origin: it stays. People above 1 % of the outcomes: off, and the split
     read again.
 

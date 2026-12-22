@@ -2494,13 +2494,14 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	groupIDs := noteGroupPreStack(ip, host, uri, qs, ua, q.Get("fp"), q.Get("rtt"), q.Get("tcp"), now)
 	// The group challenge (CHALLENGE_GROUP_ARM, default off;
 	// challenge_group_gate.go): such a client showing both stack tells meets
-	// this vhost as challenged, armed or not. Web scope only.
-	var groupArmASN uint32
-	if sc := strings.TrimSpace(q.Get("scope")); len(groupIDs) > 0 && groupArmOn.Load() && (sc == "" || sc == "web") {
-		groupArmASN = segmentASN(geoLoaded, geoResult, b, ip)
-		groupIDs = b.groupArmMatch(groupIDs, ip, host, uri, qs, groupArmASN, now)
-	} else {
-		groupIDs = nil
+	// this vhost as challenged when it asks for a page, armed or not. Web
+	// scope only.
+	groupArm, groupSpared, groupASN := false, "", uint32(0)
+	if sc := strings.TrimSpace(q.Get("scope")); len(groupIDs) > 0 && groupArmOn.Load() && (sc == "" || sc == "web") &&
+		groupArmPage(method, uri, qs) {
+		groupASN = segmentASN(geoLoaded, geoResult, b, ip)
+		groupSpared = b.groupArmSpares(host, groupASN)
+		groupArm = groupSpared == ""
 	}
 
 	ipAction := "allow"
@@ -2571,7 +2572,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		vhAction = h.Action
 		vhReason = h.Reason
 	}
-	if len(groupIDs) > 0 && vhAction == "allow" {
+	if groupArm && vhAction == "allow" {
 		vhAction = "challenge"
 	}
 
@@ -2590,10 +2591,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// malpath challenge revokes the IP's (web) clearance: the solved-ok state
 	// predates it and answered "allow" over that challenge (clearance_revoke.go).
 	// The okstate probe (okstate_probe.go) reads what okState overrode.
-	preOKVh, preOKIP, okOverrode := vhAction, ipAction, false
+	preOKVh, preOKIP, okOverrode, solvedOK := vhAction, ipAction, false, false
 	if b.cfg.OkIPTTL > 0 && clrRevoked == 0 {
 		k := okStateKey{IP: ip, Host: host, Scope: scope}
 		if exp, ok := b.okState[k]; ok && exp.After(now) {
+			solvedOK = true
 			okOverrode = vhAction != "allow" || ipAction != "allow"
 			vhAction = "allow"
 			ipAction = "allow"
@@ -2780,7 +2782,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// Cheapest test first: the ASN reading before the engine-state read
 	// (AutoArmOnly copies the manual-arm table). A client the group challenge
 	// covers is never spared.
-	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() && len(groupIDs) == 0 &&
+	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() && !groupArm &&
 		automaticVhostArmReason(vhReason) &&
 		segmentSpares(uint(segmentASN(geoLoaded, geoResult, b, ip)), now) &&
 		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
@@ -2792,8 +2794,12 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if len(groupIDs) > 0 && vhAction == "challenge" && ipAction != "block" {
-		noteGroupChallenge(groupIDs, ip, host, uri, qs, groupArmASN, now)
+	switch {
+	case ipAction == "block" || solvedOK:
+	case groupArm && vhAction == "challenge":
+		noteGroupChallenge(groupIDs, ip, host, uri, qs, country, groupASN, now)
+	case groupSpared != "":
+		logGroupArm("group_spared", groupIDs, ip, host, uri, qs, country, groupASN, " why="+groupSpared, now)
 	}
 
 	okStateProbe(ip, host, scope, ua, preOKVh, preOKIP, vhAction, ipAction, okOverrode, now)

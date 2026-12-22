@@ -29,12 +29,14 @@ _Nothing yet._
   that matches a known farm (one of the reject groups: its fingerprint,
   device, site and pages) and whose connection shows both of the farms' tells
   (it is relayed, and it does not come from the OS its browser claims) gets
-  the challenge at its first request, on any site, even one that is not under
-  challenge. Never a block. On 2026-12-22, on 6 nodes, 33,252 such clients had
+  the challenge on the pages it asks for, on any site, even one that is not
+  under challenge. Never a block. On 2026-12-22, on 6 nodes, 33,252 such clients had
   met no challenge; of those that did, 10,048 were farm and 2 were people.
-  Whatever lifts a site's challenge lifts it, a site in the Challenge excludes
-  is left alone, and so is Google's own network, through which Chrome loads
-  search results ahead for real visitors. The challenges log shows
+  A solve, a verified crawler, an Access-Control entry or the exclude file
+  lifts it as it lifts a site's challenge. Left alone: sites in the Challenge
+  excludes, form posts, background requests, `robots.txt` and sitemaps, and
+  the networks that carry real visitors through a relay (Google, through which
+  Chrome loads search results ahead, Cloudflare WARP, iCloud Private Relay). The challenges log shows
   `group_challenge=` / `group_spared=` lines and `src=group:<id>`.
 - **`cfm edge certs native on|off`: cfm-edge's certificate store can answer
   TLS handshakes before the Lua** (phase 4a; off by default, needs a cfm-edge

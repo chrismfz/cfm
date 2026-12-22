@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"cfm/internal/enrich"
 	"cfm/internal/tlsfp"
 )
 
@@ -120,7 +121,7 @@ func TestGroupChallenge_BothTellsOnly(t *testing.T) {
 	}
 	got := r.with("group_challenge")
 	if len(got) != 2 || !strings.Contains(got[0], "group_challenge="+r.id+" ip=203.0.113.1 host="+gateHost+" path=") ||
-		!strings.HasSuffix(got[0], " asn=64500") {
+		!strings.HasSuffix(got[0], " cc=US asn=64500") {
 		t.Errorf("lines %q", got)
 	}
 	ConfigureChallengeGroupArm(false)
@@ -147,10 +148,10 @@ func TestGroupChallenge_TheGroupNeedsATell(t *testing.T) {
 	}
 }
 
-// Google's network, no ASN and an excluded vhost are left out, and say so.
+// A relay network, no ASN and an excluded vhost are left out, and say so.
 func TestGroupChallenge_Spared(t *testing.T) {
 	r := newGateRig(t, gateRelay, gateWinSYN)
-	asn := uint32(asnGoogle)
+	asn := uint32(15169)
 	r.b.chalExcludeASNFn = func(string) uint32 { return asn }
 	excluded := false
 	r.b.HostChallengeExcluded = func(h string) bool { return excluded && h == gateHost }
@@ -174,7 +175,13 @@ func TestGroupChallenge_Spared(t *testing.T) {
 			t.Errorf("%s: a spared client is noted as challenged", why)
 		}
 	}
-	step("203.0.113.1", "allow", "google")
+	step("203.0.113.1", "allow", "relay_net")
+	for i, n := range []uint32{13335, 36183, 54113} {
+		asn = n
+		step(fmt.Sprintf("203.0.113.%d", 11+i), "allow", "relay_net")
+	}
+	asn = 396982 // Google's cloud is anyone's
+	step("203.0.113.15", "challenge", "")
 	asn = 0
 	step("203.0.113.2", "allow", "no_asn")
 	asn, excluded = 64500, true
@@ -182,11 +189,23 @@ func TestGroupChallenge_Spared(t *testing.T) {
 	excluded = false
 	step("203.0.113.3", "challenge", "") // the same client, once it is not
 	// the vhost's own challenge is not lifted for a spared client
-	asn = asnGoogle
+	asn = 15169
 	r.b.mu.Lock()
 	r.b.vhState[gateHost] = bridgeVhostEntry{Action: "challenge", Expires: time.Now().Add(time.Minute), Reason: "manual"}
 	r.b.mu.Unlock()
-	step("203.0.113.4", "challenge", "google")
+	step("203.0.113.4", "challenge", "relay_net")
+	// a solved or a blocked client writes no spared line
+	r.b.cfg.OkIPTTL = time.Minute
+	r.b.mu.Lock()
+	r.b.okState[okStateKey{IP: "203.0.113.5", Host: gateHost, Scope: "web"}] = time.Now().Add(time.Minute)
+	r.b.ipState["203.0.113.6"] = bridgeIPEntry{Action: "block", Expires: time.Now().Add(time.Minute)}
+	r.b.mu.Unlock()
+	*r.lines = nil
+	r.decide("203.0.113.5", gateRelay, gateWinSYN)
+	r.decide("203.0.113.6", gateRelay, gateWinSYN)
+	if got := r.with("group_spared"); len(got) != 0 {
+		t.Errorf("solved / blocked: %q", got)
+	}
 }
 
 // What lifts a vhost challenge lifts it; a lifted request writes no line and
@@ -274,5 +293,133 @@ func TestGroupChallenge_SrcAndThrottle(t *testing.T) {
 	}
 	if src := r.b.challengeSources("", "203.0.113.2", gateHost, "US", 64500); len(src) != 0 {
 		t.Errorf("another client: src %q", src)
+	}
+}
+
+// Pages only: a POST, an XHR endpoint, a static file and a crawler file of a
+// path-rotating group are left alone.
+func TestGroupArmPage(t *testing.T) {
+	for _, c := range []struct {
+		method, uri, qs string
+		want            bool
+	}{
+		{"GET", "/shop/", "", true},
+		{"GET", "/shop/", "filter=1", true},
+		{"HEAD", "/", "", true},
+		{"GET", "/index.php", "route=product", true},
+		{"POST", "/shop/", "", false},
+		{"PUT", "/shop/", "", false},
+		{"", "/shop/", "", false},
+		{"GET", "/", "wc-ajax=get_refreshed_fragments", false},
+		{"GET", "/wp-admin/admin-ajax.php", "action=x", false},
+		{"GET", "/wp-json/wp/v2/posts", "", false},
+		{"GET", "/style.css", "ver=1", false},
+		{"GET", "/robots.txt", "", false},
+		{"GET", "/sitemap.xml", "", false},
+	} {
+		if got := groupArmPage(c.method, c.uri, c.qs); got != c.want {
+			t.Errorf("%s %s?%s = %v", c.method, c.uri, c.qs, got)
+		}
+	}
+	r := newGateRig(t, gateRelay, gateWinSYN)
+	if _, vhA := r.decide("203.0.113.1", gateRelay, gateWinSYN, "method", "POST"); vhA != "allow" || len(r.with("group_challenge")) != 0 {
+		t.Error("a POST on the group's path was challenged")
+	}
+}
+
+// The other lifts of a vhost challenge: a verified crawler, whose lift a
+// lockdown withdraws.
+func TestGroupChallenge_GoodBotAndLockdown(t *testing.T) {
+	r := newGateRig(t, gateRelay, gateWinSYN)
+	const bot = "203.0.113.1"
+	r.b.enr = stubPageEnricher{bot: enrich.Result{ASN: 64500, PTR: "crawl-1.googlebot.com"}}
+	r.b.goodBotExempt = true
+	r.b.goodBot.mu.Lock()
+	r.b.goodBot.cache[bot] = goodBotIPVerdict{name: "google", until: time.Now().Add(time.Hour)}
+	r.b.goodBot.mu.Unlock()
+	if _, vhA := r.decide(bot, gateRelay, gateWinSYN); vhA != "allow" {
+		t.Error("a verified crawler was challenged")
+	}
+	r.b.setVhostLockdowns(map[string]time.Time{gateHost: time.Now().Add(time.Minute)})
+	if _, vhA := r.decide(bot, gateRelay, gateWinSYN); vhA != "challenge" {
+		t.Error("a lockdown kept the crawler's lift")
+	}
+}
+
+// The engine wires the Challenge excludes.
+func TestGroupChallenge_EngineWiresTheExcludes(t *testing.T) {
+	e := NewEngine(Config{Every: 5 * time.Second, Window: 2 * time.Minute})
+	if e.nginxBridge == nil || e.nginxBridge.HostChallengeExcluded == nil {
+		t.Fatal("HostChallengeExcluded is not wired")
+	}
+	if e.nginxBridge.HostChallengeExcluded("shop.gr") {
+		t.Fatal("excluded before it was")
+	}
+	if !e.challengeExcludes.Add("host", "shop.gr", map[string]struct{}{"shop.gr": {}}) {
+		t.Fatal("exclude not added")
+	}
+	if !e.nginxBridge.HostChallengeExcluded("shop.gr") {
+		t.Error("the hook does not read the Challenge excludes")
+	}
+}
+
+// End to end: a failing solve of a client only the group challenge covered is
+// a reject under the all grain (backoff, the button), never the unsolicited
+// withhold, and its note lives as long as a rung mark; neither it nor a clean one is booked
+// in the ASN reputation. With another source it is.
+func TestGroupChallenge_Verify(t *testing.T) {
+	r := newGateRig(t, gateRelay, gateWinSYN)
+	oldRep := asnRep
+	t.Cleanup(func() { asnRep = oldRep })
+	asnRep = newAsnRepStore()
+	base, capt := startVerifyServerWithBridge(t, r.b)
+	r.decide("203.0.113.50", gateRelay, gateWinSYN)
+	r.decide("203.0.113.51", gateRelay, gateWinSYN)
+	exp := challengeGroupNotes.m[challengeV2MarkKey("203.0.113.50", gateHost)]
+	if left := time.Until(exp); left < challengeV2MarkTTL-time.Minute {
+		t.Errorf("the note lives %v", left)
+	}
+	resp := postVerify(t, base, "203.0.113.50", gateHost, unsolUA, unsolFailing)
+	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("X-CFM-V2") != "reject" {
+		t.Errorf("status %d v2 %q, want a reject", resp.StatusCode, resp.Header.Get("X-CFM-V2"))
+	}
+	if resp = postVerify(t, base, "203.0.113.51", gateHost, unsolUA, unsolClean); !hasClearanceCookie(resp) {
+		t.Errorf("status %d: a clean solve got no cookie", resp.StatusCode)
+	}
+	if _, rejects := capt.counts(); rejects != 1 || capt.rejects[0].V2Grain != v2GrainAll || capt.rejects[0].SrcValue() != "group:"+r.id {
+		t.Fatalf("rejects %+v", capt.rejects)
+	}
+	if n := len(asnRep.asns); n != 0 {
+		t.Errorf("%d ASNs booked from the group challenge alone", n)
+	}
+	r.b.ChallengeVhostWithReason(gateHost, time.Hour, "manual")
+	postVerify(t, base, "203.0.113.50", gateHost, unsolUA, unsolFailing)
+	if n := len(asnRep.asns); n != 1 {
+		t.Errorf("%d ASNs booked with the vhost armed too, want 1", n)
+	}
+}
+
+// The line's cap, its throttle per vhost, and the first of several groups.
+func TestGroupArmLines(t *testing.T) {
+	r := newGateRig(t, gateRelay, gateWinSYN)
+	now := time.Now().Truncate(time.Minute)
+	for i := 0; i < groupPreLogPerMin+7; i++ {
+		logGroupArm("group_challenge", []string{"a"}, fmt.Sprintf("10.0.%d.%d", i/250, i%250), gateHost, "/", "", "", 1, "", now)
+	}
+	if got := len(r.with("group_challenge")); got != groupPreLogPerMin {
+		t.Errorf("%d lines in a minute, want %d", got, groupPreLogPerMin)
+	}
+	now = now.Add(time.Minute)
+	logGroupArm("group_challenge", []string{"a"}, "10.9.0.1", "a.gr", "/", "", "", 1, "", now)
+	logGroupArm("group_challenge", []string{"a"}, "10.9.0.1", "b.gr", "/", "", "", 1, "", now)
+	logGroupArm("group_challenge", []string{"a"}, "10.9.0.1", "a.gr", "/", "", "", 1, "", now)
+	if got := len(r.with("group_challenge")) - groupPreLogPerMin; got != 2 {
+		t.Errorf("%d lines for one client on two vhosts, want 2", got)
+	}
+	if got := r.with("group_challenge_suppressed"); len(got) != 1 || !strings.Contains(got[0], "_suppressed=7 ") {
+		t.Errorf("suppressed %q", got)
+	}
+	if got := sortedIDs([]string{"b", "a"}); got[0] != "a" {
+		t.Errorf("ids %q", got)
 	}
 }

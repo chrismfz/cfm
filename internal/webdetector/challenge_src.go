@@ -37,7 +37,8 @@ package webdetector
 // grain stays the one answer to "did the teeth cover this solve" — with ONE
 // reading that decides: a resolved, EMPTY snapshot on a web solve arms the
 // unsolicited grain (challengeV2UnsolicitedArms, since 2026-11-18), the
-// farms' pre-solve for a cookie.
+// farms' pre-solve for a cookie. And an outcome whose only source is the group
+// challenge is not booked in the ASN reputation (onlyGroupSrc).
 
 import (
 	"strconv"
