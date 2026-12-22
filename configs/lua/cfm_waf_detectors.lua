@@ -627,16 +627,36 @@ end
 -- The Content-Type PHP sees: Apache joins a repeated request header with ", "
 -- before handing it to PHP, so a second Content-Type line can carry the
 -- boundary (header_string would read the first only).
-local function php_content_type(headers)
+-- Apache also trims the spaces and tabs around each line (mod_php and PHP-FPM,
+-- measured 2026-12-22), while nginx keeps a tab, and in HTTP/2 / 3 a space:
+-- untrimmed, one tab after the boundary or the media type and no rule here
+-- read a file or a field of a body PHP parsed. trim_ows is linear on a value of
+-- thousands of blanks.
+local php_content_type
+do -- a block: the chunk is at Lua's 200 locals
+local function trim_ows(s)
+  local i = s:find("[^ \t]")
+  if not i then return "" end
+  local j = #s
+  while j > i do
+    local c = s:byte(j)
+    if c ~= 32 and c ~= 9 then break end
+    j = j - 1
+  end
+  return s:sub(i, j)
+end
+function php_content_type(headers)
   local v = headers and (headers["Content-Type"] or headers["content-type"])
   if type(v) == "table" then
     local parts = {}
     for _, s in ipairs(v) do
-      if type(s) == "string" and s ~= "" then parts[#parts + 1] = s end
+      s = type(s) == "string" and trim_ows(s) or ""
+      if s ~= "" then parts[#parts + 1] = s end
     end
     return table.concat(parts, ", ")
   end
-  return v or ""
+  return type(v) == "string" and trim_ows(v) or ""
+end
 end
 
 -- The file parts PHP registers in a multipart body, as { filename, s, e }

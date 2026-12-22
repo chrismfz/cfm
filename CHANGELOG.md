@@ -20,7 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **WAF: a tab around the Content-Type no longer hides a POST's fields and
+  files.** nginx passes the tab on and Apache trims it, so PHP parsed the body
+  while the rules' PHP reader did not know its type: rule 415 and every rule
+  that reads form fields (most CVE rules on a POST) saw nothing. The reader
+  now trims each Content-Type line as Apache does. The body facts (rules 418
+  and 419) had the same gap; that half is in cfm-edge's next build.
 
 ## 2026.12.21
 
