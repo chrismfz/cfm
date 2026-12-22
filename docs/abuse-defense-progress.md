@@ -313,7 +313,6 @@ Kept here so a later session finds them; strike one when it is done or decided.
 The rest of that sweep was fixed or folded into `docs/challenge.md` /
 `docs/challenge-arming.md` (2026-12-08 consolidation; the full list is in git history).
 
-- **Missed reads**: the distributed tell is logged hourly since 2026-12-07 (`signal=distributed`); its first week's read follows a week after the deploy.
 - **The score's known weaknesses** (backlog #62: 499 in `err_ratio`, windowed-MAX ratios, the saturated `ua_diversity` reference; `docs/challenge-arming.md` §1.2) are still in the code and feed `score_on` (see `docs/challenge-arming.md` P2).
 - **Challenge Access-Control entries are not mirrored into the vhost uniqIP count** (`challenge-access-control.md` §2.4 B deferred).
 
@@ -380,6 +379,44 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   `hc` before calling a reject human.
 
 ## 6. Entries
+
+### 2026-12-22 midday — the D3 review: `signal=distributed` separates, `automation` is a label, the groups before the challenge again (8 nodes, read-only)
+
+- **How it was read.**
+  - **Outcomes:** the challenges log (rotated files, ~8 days; orion ~4), one label per host × address. people = solved with **strong** input (`strongInput`, since today), then token input, then farm (a reject, or an ask, and no solve with input), then no input.
+  - **Behaviour:** today's client ledger and shadow logs. "Browses" = 3+ static files and a cookie, on a client no challenge met. It is a proxy for a person: a headless browser that keeps cookies passes it, a visitor behind a caching CDN may not.
+  - Both signals emitted on every node (~215 hourly summaries, 8 to 2,252 population lines a node).
+- **`signal=distributed`** (one exact browser UA from 50+ addresses at < 3 requests each, on the vhosts its line names, in that hour):
+
+  | | farm | people | token | no input |
+  |---|---|---|---|---|
+  | flagged clients that met a challenge | **9,202** | **1** | 22 | 276 |
+  | every other client | 155,327 | 2,767 | 2,574 | 24,324 |
+
+  - Today (~10 h) it covers 297,230 clients. **127,974 (43 %) reached the site with no challenge**, 168,318 requests. Of those, 20 browse. All 8 nodes have 27,220 such browsing clients in the same hours, so a challenge on what it flags would meet under 0.1 % of them.
+  - It costs 3.4 M origin seconds over ~9 days on the seven nodes other than orion, about 8 % of what the browser class costs there.
+  - Its limits: hourly and after the fact; at most 20 lines an hour and five named vhosts a line; a farm that rotates its UA per client is not in it.
+- **`automation`** (24 h, `traffic_mix`):
+  - 379,506 requests and 20,451 origin seconds, against 5.67 M for the browser class (0.4 %).
+  - The edge already challenges or blocks most of it, except on qualityweb: 98,313 of its 98,507 requests there reached the origin, nearly all one address (205.164.33.233, AS402944, a filter crawl of www.charakidas-store.gr at ~1.6 pages/s, no static file, a Windows UA over a SYN that is not Windows').
+  - Its clients include visitors: a dozen or more Greek phones with cookies on anefani.gr, a client of clients.myip.gr.
+- **Groups.**
+  - **G0:** 39 live groups on 7 nodes (speedhost has candidates only), all with 0 people-like solvers. Three signatures cover most rejects: `678ed32141` (orion, earth, titan, virgo), `0a0504d1d1` and `c85ad2667a` (earth, rigel, mars, titan, qualityweb).
+  - **G1b / G1c, joined to outcomes:**
+
+  | pre-challenge match | farm | people (GR/CY) |
+  |---|---|---|
+  | `would_group_pre` | 62,542 | 597 (551) |
+  | `would_group_pre_ja4n` | 36,367 | 152 (130) |
+  | `would_group_pre_stack` | 40,774 | 45 (31) |
+
+  - **The outcome join alone flatters it.** Of the `_stack` matches no challenge met today (38,411 clients), 1,098 browse (33 GR/CY), on techking.gr 239, whitedecor.gr 147, solv.gr 140, ioannidis-bros.gr 129. Whether they are visitors or browsers that load assets is not known.
+- **cfm-web's ASN list** (its #222 is merged, `GET /api/asn-reputation/fetch` serves it): not pulled into `seg=`. It lost to the node's own reading on 12-21, and its "people" are any input, the definition fixed on the node today (#2186). It needs strong input first, and for that the nodes' `people_strong`.
+- **Proposal for the operator:**
+  - `automation`: **keep as a label.** Too little cost to act on, and it holds visitors. It is how a single heavy scraper is found.
+  - `distributed`: **feed a would-challenge shadow.** Key: the exact UA on one vhost, decided over the last minutes and not the closed hour, for a limited time, never the UA node-wide (a UA is a population) and not on a vhost behind a caching CDN. A line per client it would challenge, and the people among them. Challenge only.
+  - Groups: G1c is much better than G1b, but G3 waits for who the 1,098 are.
+  - The cfm-web list waits for strong input there.
 
 ### 2026-12-22 — the segment arm's first night: it works, and one node's "clean" networks were a farm's (read-only)
 
