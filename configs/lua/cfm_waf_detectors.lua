@@ -11156,7 +11156,7 @@ end
 -- 32 KB window) all left the raw body in php://input, and the old exclusion
 -- skipped every one. Such
 -- a hit is tagged _MULTIPART and runs at CFG.php_file_body_multipart_mode
--- (logonly) until its burn-in is read (docs/waf.md "Rule 416").
+-- (block since 2026-12-22; docs/waf.md "Rule 416").
 -- The tag names the Content-Type class (NONE, OCTET, TEXT, FORM, JSON, XML,
 -- MULTIPART, OTHER), which the burn-in review reads.
 -- Bodies are read on the routes cfm.lua reads them (every *.php path; an
@@ -11185,8 +11185,9 @@ function _M.php_file_body_class(headers)
   local ct = lower(header_string(headers["content-type"] or headers["Content-Type"]))
   -- MULTIPART only when the media type itself is multipart/* (PHP decides on
   -- it, cut at the first `;`, `,` or blank): a parameter such as
-  -- `application/octet-stream; x=multipart/` must not move a body into the
-  -- multipart leg's burn-in mode (review, 2026-12-21)
+  -- `application/octet-stream; x=multipart/` must not move a body to the
+  -- multipart leg's own mode, which may be below the rule's (review,
+  -- 2026-12-21)
   local media = ct:match("^%s*([^;,%s]*)") or ""
   if ct == "" then return "NONE"
   elseif media:sub(1, 10) == "multipart/" then return "MULTIPART"

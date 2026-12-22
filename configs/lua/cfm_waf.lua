@@ -623,9 +623,12 @@ local CFG = {
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
   -- Content-Type line, multipart/mixed or /related, no boundary), which the
-  -- old multipart exclusion let through to php://input (2026-12-21). Its own
-  -- mode while its burn-in runs; never above the rule's own mode.
-  php_file_body_multipart_mode = "logonly",
+  -- old multipart exclusion let through to php://input (2026-12-21). Block
+  -- since 2026-12-22, ban included (416 is armed): no hit on customer traffic
+  -- in ~20 h on 8 nodes, 1.09 M bodies checked. Its own switch, never above
+  -- the rule's own mode: "logonly" takes it back to its burn-in, "disabled"
+  -- turns the leg off.
+  php_file_body_multipart_mode = "block",
 }
 
 -- Optional operator overrides. The operator edits /etc/cfm/cfm_waf_config.lua;
@@ -3204,8 +3207,8 @@ local function check_impl(ctx, st)
       tag = native_decide(rid416, tag, native_tag_416, headers, ctx.host, uri,
         critical_only or (skip_rule_ids and skip_rule_ids[rid416]) or false)
       if tag then
-        -- the multipart leg runs at its own mode during its burn-in, and
-        -- never above the rule's (a 416 the operator set to logonly stays so)
+        -- the multipart leg has its own mode (block since 2026-12-22), never
+        -- above the rule's (a 416 the operator set to logonly stays so)
         local m = mode
         if tag:sub(-10) == "_MULTIPART" then
           local mm = rule_mode(CFG.php_file_body_multipart_mode, "logonly")
