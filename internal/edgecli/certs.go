@@ -360,7 +360,7 @@ func setServe(d deps, on bool) int {
 		fmt.Fprintln(d.out, "Native certificates: shadow (serve= removed, edge reloaded); the new workers serve their own pairs")
 		return 0
 	}
-	switch r := certsConfirm(d, logAt, s.MasterPID, before); r {
+	switch r := certsConfirm(d, logAt, s.MasterPID, before, s.Parsed.CallbackOn()); r {
 	case confirmCrash:
 		// a new worker died: off again, at once
 		certsWayBack(d, restore, "serving")
@@ -590,6 +590,12 @@ func setParam(d deps, param string, on bool) int {
 		}
 		return 0
 	}
+	if param == edgecerts.ParamParse && s.Parsed.CallbackOn() {
+		// callback= parses (and checks) every pair whatever parse= says: the
+		// load mode does not change, and nothing is re-read
+		fmt.Fprintf(d.out, "Native certificates: parse=%s, edge reloaded; it changes nothing while callback=on, which parses and checks every pair itself\n", map[bool]string{true: "on", false: " removed"}[on])
+		return 0
+	}
 	if on {
 		fmt.Fprintln(d.out, words.on)
 	} else {
@@ -737,8 +743,8 @@ const (
 // judges the new workers' lines: judge says what one of them means. Lines
 // from workers that ran BEFORE the reload (in before: they drain with the old
 // configuration) are not counted. A new worker dying on a signal, or an
-// [emerg] (the master refusing the new configuration), ends the wait at once,
-// and so does a verdictBad. good is how many lines were verdictGood; bad the
+// [emerg] (the master refusing the new configuration), ends the wait at once;
+// a verdictBad does not, or a death after it would not be put back. good is how many lines were verdictGood; bad the
 // lines (3 at most) behind a result other than confirmOK.
 func certsWatch(at int64, master int, before map[int]bool, judge func(level, msg string) certsVerdict) (res confirmResult, good int, bad []string, err error) {
 	deadline := time.Now().Add(certsConfirmWait)
@@ -747,6 +753,7 @@ func certsWatch(at int64, master int, before map[int]bool, judge func(level, msg
 		if err != nil {
 			return confirmOK, 0, nil, err
 		}
+		var fatal []string // the lines behind a crash or a refusal: first
 		good, bad, res = 0, bad[:0], confirmOK
 		for _, l := range bytes.Split(b, []byte("\n")) {
 			line := string(l)
@@ -761,14 +768,14 @@ func certsWatch(at int64, master int, before map[int]bool, judge func(level, msg
 				case "alert":
 					if m := certsSignalMsg.FindStringSubmatch(msg); m != nil {
 						if w, _ := strconv.Atoi(m[1]); !before[w] {
-							res, bad = confirmCrash, append(bad, line)
+							res, fatal = confirmCrash, append(fatal, line)
 						}
 					}
 				case "emerg":
 					if res != confirmCrash {
 						res = confirmRejected
 					}
-					bad = append(bad, line)
+					fatal = append(fatal, line)
 				}
 				continue
 			}
@@ -785,7 +792,10 @@ func certsWatch(at int64, master int, before map[int]bool, judge func(level, msg
 				bad = append(bad, line)
 			}
 		}
-		if res != confirmOK || !time.Now().Before(deadline) {
+		if len(fatal) > 0 {
+			bad = fatal
+		}
+		if res == confirmCrash || res == confirmRejected || !time.Now().Before(deadline) {
 			break
 		}
 		time.Sleep(certsPoll)
@@ -799,7 +809,7 @@ func certsWatch(at int64, master int, before map[int]bool, judge func(level, msg
 // certsConfirm watches the reload that turned serve= on. Each new worker says
 // `native serving on` at its first handshake; one that turns it off says so
 // on an ERR line.
-func certsConfirm(d deps, at int64, master int, before map[int]bool) confirmResult {
+func certsConfirm(d deps, at int64, master int, before map[int]bool, callback bool) confirmResult {
 	res, on, bad, err := certsWatch(at, master, before, func(level, msg string) certsVerdict {
 		switch {
 		case level == "warn" && certsLuaIs(msg, certsLineOn):
@@ -822,7 +832,10 @@ func certsConfirm(d deps, at int64, master int, before map[int]bool) confirmResu
 		fmt.Fprintf(d.errOut, "edge certs: serve=on, but a new worker says native serving went off or a set failed (it serves its own pairs):\n%s\n", strings.Join(bad, "\n"))
 		fmt.Fprintln(d.errOut, "edge certs: look at the error log, and turn it off with cfm edge certs serve off")
 	case confirmOK:
-		if on == 0 {
+		if on == 0 && callback {
+			fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); no handshake was passed to the Lua in %s (callback=on answers most of them first): each new worker says %q at its first\n",
+				certsConfirmWait, certsLineOn)
+		} else if on == 0 {
 			fmt.Fprintf(d.out, "Native certificates: SERVING (serve=on, edge reloaded); no new worker has had a handshake yet in %s: each says %q at its first\n",
 				certsConfirmWait, certsLineOn)
 		} else {
@@ -870,8 +883,8 @@ func nativeConfirm(d deps, at int64, master int, before map[int]bool) confirmRes
 		fmt.Fprintln(d.errOut, "edge certs: look at the error log, and turn it off with cfm edge certs native off")
 	case confirmOK:
 		if loaded == 0 {
-			fmt.Fprintf(d.out, "Native certificates: callback=on (edge reloaded), NOT CONFIRMED in %s: no load of dump.json by a new worker in %s yet; look there (and at journalctl -u %s) before relying on it\n",
-				certsConfirmWait, certsErrorLog, certsUnit)
+			fmt.Fprintf(d.out, "Native certificates: callback=on (edge reloaded), NOT CONFIRMED in %s: no load of dump.json by a new worker in %s yet; look there (and at journalctl -u %s) before relying on it. Right after a native off nothing may have to be loaded again: then %q says native_callback=on\n",
+				certsConfirmWait, certsErrorLog, certsUnit, "/__ssl_debug")
 		} else {
 			fmt.Fprintf(d.out, "Native certificates: NATIVE FIRST (callback=on, edge reloaded): a new worker re-read dump.json for it, and no worker died in %s. Every 10 min each worker says `%ssince start set=… …` in %s: set is what the native store answered, the rest what it passed to the Lua and why\n",
 				certsConfirmWait, certsCallbackHead, certsErrorLog)

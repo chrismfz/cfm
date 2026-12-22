@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -95,6 +96,11 @@ func TestRefreshRefusesAMismatchedPair(t *testing.T) {
 			t.Fatalf("scan %d: %+v", i, e)
 		}
 	}
+	// what the second scan answered from
+	k := pairKeyOf(f("b.crt"), f("b.key"))
+	if kc := c.keyChecks[k]; !kc.mismatch || kc.keyMTime.IsZero() {
+		t.Errorf("memo: %+v", kc)
+	}
 	if _, ok := c.knownFiles[absClean(f("b.key"))]; !ok {
 		t.Error("the refused pair's key is not watched")
 	}
@@ -107,12 +113,11 @@ func TestRefreshRefusesAMismatchedPair(t *testing.T) {
 	if err := os.Remove(f("g.key")); err != nil {
 		t.Fatal(err)
 	}
-	c2 := c.EntryForHost("a.example.gr")
-	if e := refresh(); e == nil || c2 == nil {
-		t.Fatal("no entry after the repair")
+	if err := os.Remove(f("g.crt")); err != nil { // gone, so not carried
+		t.Fatal(err)
 	}
-	if _, err := c.buildPair(pairKeyOf(f("b.crt"), f("b.key")), Pair{CertPath: f("b.crt"), KeyPath: f("b.key")}, time.Now()); err != nil {
-		t.Fatalf("the repaired pair: %v", err)
+	if e := refresh(); e == nil || e.CertPath != f("b.crt") {
+		t.Fatalf("after the repair: %+v", e)
 	}
 	if len(c.keyChecks) != 2 {
 		t.Errorf("%d checks kept", len(c.keyChecks))
@@ -157,5 +162,43 @@ func TestRefreshCarriesAPairBetweenItsTwoWrites(t *testing.T) {
 	}
 	if got := fp(); got == first || got == "" {
 		t.Fatalf("after both: %q", got)
+	}
+}
+
+// `cfm ssl … --json` scans in its own process, where a log line goes to
+// stdout ahead of the JSON: a ReadOnly collector refuses without a word.
+func TestReadOnlyRefusesInSilence(t *testing.T) {
+	dir := t.TempDir()
+	cert, key := filepath.Join(dir, "c"), filepath.Join(dir, "k")
+	_, _, c1, _ := genTestCert(t, "q.example.gr", nil, nil)
+	_, _, _, k2 := genTestCert(t, "q.example.gr", nil, nil)
+	writeFiles(t, map[string][]byte{cert: c1, key: k2})
+	discoverPairsHook = func() []Pair { return []Pair{{Source: SrcGeneric, CertPath: cert, KeyPath: key}} }
+	t.Cleanup(func() { discoverPairsHook = nil })
+	printed := func(readOnly bool) string {
+		t.Helper()
+		out, err := os.Create(filepath.Join(dir, "out"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+		old := os.Stdout
+		os.Stdout = out
+		defer func() { os.Stdout = old }()
+		c := New(Config{ReadOnly: readOnly, CacheDir: dir})
+		if err := c.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if c.EntryForHost("q.example.gr") != nil {
+			t.Error("indexed")
+		}
+		b, _ := os.ReadFile(out.Name())
+		return string(b)
+	}
+	if got := printed(true); got != "" {
+		t.Errorf("ReadOnly printed %q", got)
+	}
+	if got := printed(false); !strings.Contains(got, "pair refused") {
+		t.Errorf("the daemon's scan said %q", got)
 	}
 }

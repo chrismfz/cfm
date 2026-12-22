@@ -496,7 +496,8 @@ them: `package_guard`, `installed_binary`, `installed_has_symbol`,
 cfm-edge's native certificate store (`cfm_certs_shadow`, the drop-in
 `/etc/cfm-edge/cfm-certs.conf`, `docs/ssl-collector.md`) loads `dump.json`
 on its own. Phase 3b serves from it only when its version is the Lua's, and
-phase 4a (`callback=on`) passes everything to the Lua after 5 minutes behind,
+phase 4a (`callback=on`) passes everything to the Lua after 30 `interval=`s behind
+(5 minutes at the default),
 so a store left behind costs its certificates at most that long. In phase 4b
 no Lua store stands behind it. This is 3b's freshness gate kept as an alert.
 

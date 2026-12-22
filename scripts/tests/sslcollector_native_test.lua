@@ -645,6 +645,10 @@ M.set_cert()
 local real_timer = ngx.timer.at
 local ran = 0
 ngx.timer.at = function(_, f) ran = ran + 1; f(false); return true end
+-- what earlier cases dropped is finalised now, not inside the count (the
+-- timer steps the GC, and those finalizers count in freed too)
+collectgarbage()
+collectgarbage()
 freed = 0
 nat_gen = nat_gen + 1
 M.set_cert()
@@ -967,6 +971,21 @@ do
   check(#lines[1] == 1 and lines[1][1]:find("native disagrees sni=b.example", 1, true) ~= nil,
     "one passed handshake that differs writes the line")
   check(sslmock._served == "PEM-B", "and the Lua's pair is served")
+
+  -- a store at another version passes everything too: one comparison per
+  -- NATIVE_THIN_SECS until one finds it at this worker's version
+  nat_ver = "v0"
+  _now = _now + 100
+  sslmock._sni = "a.example"
+  nat.n = 0
+  before = #asked
+  for _ = 1, 10 do M.set_cert() end
+  check(#asked == before + 1, "another version: compared once (got " .. (#asked - before) .. ")")
+  _now = _now + 11
+  nat_ver = "v1"
+  before = #asked
+  for _ = 1, 10 do M.set_cert() end
+  check(#asked == before + 10, "11 s later, the version is back: every one again (got " .. (#asked - before) .. ")")
 
   -- its breaker open passes everything: back to one in NATIVE_SAMPLE
   state = 2

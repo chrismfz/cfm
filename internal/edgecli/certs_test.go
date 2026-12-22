@@ -33,6 +33,7 @@ type certsFake struct {
 	tErr      bool
 	reloadOK  bool
 	logLines  []string // appended to the error log by a successful reload
+	later     string   // appended a few polls after the reload
 	kids      []int    // the master's children before the reload (old workers)
 	calls     []string
 }
@@ -90,6 +91,16 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 				_, _ = lf.WriteString(l + "\n")
 			}
 			_ = lf.Close()
+			if later := f.later; later != "" {
+				f.later = ""
+				log := certsErrorLog
+				time.AfterFunc(100*time.Millisecond, func() {
+					if lf, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0); err == nil {
+						_, _ = lf.WriteString(later + "\n")
+						_ = lf.Close()
+					}
+				})
+			}
 			f.logLines = nil // a second reload (the way back) writes nothing
 			return nil, nil
 		}
@@ -797,7 +808,7 @@ func TestCertsNativeOnOff(t *testing.T) {
 func TestCertsNativeOnRefusedOrPutBack(t *testing.T) {
 	const died = "2026/12/22 10:00:00 [alert] 42#42: worker process 9 exited on signal 11 (core dumped)"
 	const oldDied = "2026/12/22 10:00:00 [alert] 42#42: worker process 7 exited on signal 11 (core dumped)"
-	errLine := "2026/12/22 10:00:00 [error] 9#9: ngx_cfm: cfm_certs_callback: OpenSSL refuses the pair of a.example"
+	errLine := "2026/12/22 10:00:00 [error] 9#9: ngx_cfm: cfm_certs_callback: OpenSSL refuses a pair: passed to the Lua (sni=a.example)"
 	for name, c := range map[string]struct {
 		mod    func(*certsFake)
 		rc     int
@@ -810,6 +821,8 @@ func TestCertsNativeOnRefusedOrPutBack(t *testing.T) {
 		"-t refuses":         {func(f *certsFake) { f.tErr = true }, 1, true, 0, "back as it was"},
 		"a new worker dies":  {func(f *certsFake) { f.logLines = append(f.logLines, died) }, 1, true, 2, "native answering turned off again"},
 		"an old worker dies": {func(f *certsFake) { f.kids = []int{7}; f.logLines = append(f.logLines, oldDied) }, 0, false, 1, ""},
+		"it complains, then a new worker dies": {func(f *certsFake) { f.logLines, f.later = append(f.logLines, errLine), died }, 1, true, 2,
+			"native answering turned off again"},
 		"the callback complains": {func(f *certsFake) { f.logLines = append(f.logLines, errLine) }, 1, false, 1,
 			"cfm edge certs native off"},
 	} {
@@ -852,5 +865,20 @@ func TestCertsNativeNotConfirmedAndUsage(t *testing.T) {
 	f.calls = nil
 	if rc := run([]string{"certs", "native", "--help"}, d); rc != 0 || len(f.calls) != 0 {
 		t.Errorf("help ran something: %v", f.calls)
+	}
+}
+
+// parse= changes no load mode under callback=: said, and nothing waited for.
+func TestCertsParseUnderNative(t *testing.T) {
+	start := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on;", 1)
+	d, out, _ := setupCerts(t, nativeCerts(), start)
+	for _, w := range []string{"on", "off"} {
+		out.Reset()
+		if rc := run([]string{"certs", "parse", w}, d); rc != 0 || !strings.Contains(out.String(), "changes nothing while callback=on") || strings.Contains(out.String(), "CONFIRMED") {
+			t.Errorf("%s: %d %s", w, rc, out)
+		}
+	}
+	if dropText(t) != start {
+		t.Errorf("%q", dropText(t))
 	}
 }

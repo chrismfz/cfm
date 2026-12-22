@@ -695,18 +695,20 @@ virgo and earth, then the rest).
   on`, the symbol being `cfm_certs_callback_v1`. It adds `callback=on`, tests
   and reloads, then watches the error log for 20 s: a new worker dying on a
   signal puts the old file back and reloads; an error line of the callback
-  is reported (exit 1) and left on, because the Lua answers those. It needs
+  is reported when the 20 s end (exit 1) and left on, because the Lua answers
+  those. It needs
   neither `serve=` nor `parse=`: it parses every pair at load by itself, and
   also refuses one whose key is not its certificate's.
 - **What the Lua does for it** (`sslcollector.lua`, the `NATIVE:` note):
   - at every poll (10 s) that finds a worker at the daemon's version it says
     so (`cfm_certs_callback_current_v1`). A store at another version for
-    5 min passes everything to the Lua: this is how a `dump.json` the daemon
+    30 `interval=`s (5 min at the default 10 s) passes everything to the Lua: this is how a `dump.json` the daemon
     cannot write is noticed. A report counts for 60 s, so with the daemon
     stopped the store goes on answering with what it holds, as the Lua does;
   - it compares every handshake it is passed, not one in 64 (`sample=1/1
     callback=on` on its summary line). With the breaker open it samples
-    again, as it then serves all of them.
+    again, as it then serves all of them, and while the store is empty or at
+    another version (nothing to compare) it asks once in 10 s and one in 64.
 - **Counting what the Lua still did:** each worker writes, every 10 min,
   `ngx_cfm: cfm_certs_callback: since start set=… sample=… miss=… nosni=…
   busy=… empty=… bad=… pair=… set_fail=… behind=… off=… expired=…

@@ -323,10 +323,12 @@ local M = {}
 --     (native_current): that is how a store whose file the daemon cannot write
 --     is known to be old. A report counts for 60 s;
 --   * every handshake it is passed is compared, not one in NATIVE_SAMPLE: they
---     are one in 64 already.
+--     are one in 64 already (all of them while the store is behind or empty:
+--     then one per NATIVE_THIN_SECS and the usual sample).
 -- In phase 4b the store below is not loaded where callback= is on; in 4c it
 -- goes, to edge-native/.
 local NATIVE_SAMPLE        = 64      -- one handshake in this many is compared
+local NATIVE_THIN_SECS     = 10      -- callback=on, the store not at our version
 local NATIVE_LOG_INTERVAL  = 60      -- disagreement lines: at most one a minute
 local NATIVE_SUMMARY_SECS  = 600     -- one summary line per worker this often
 local NATIVE_BUF_START     = 16384   -- version + name + a certificate with its chain
@@ -1341,7 +1343,10 @@ local function native_compare(raw, lua_key, lua_entry)
     end
     return
   elseif rc == LOOKUP_BUSY then st.busy = st.busy + 1; return
-  elseif rc == LOOKUP_EMPTY then st.empty = st.empty + 1; return
+  elseif rc == LOOKUP_EMPTY then
+    st.empty = st.empty + 1
+    nat.thin_until = ngx.now() + NATIVE_THIN_SECS
+    return
   elseif rc == LOOKUP_SHORT then st.short = st.short + 1; return
   elseif rc ~= LOOKUP_HIT and rc ~= LOOKUP_MISS then st.bad = st.bad + 1; return
   end
@@ -1349,6 +1354,7 @@ local function native_compare(raw, lua_key, lua_entry)
   local vl, nl = tonumber(out.version_len), tonumber(out.name_len)
   local cl = tonumber(out.cert_len)
   local ver = ffi.string(nat.buf, vl)
+  if ver ~= _worker_version then nat.thin_until = ngx.now() + NATIVE_THIN_SECS end
   -- both stores should hold the same only on these terms
   -- flags: any bit is a "do not compare" from the native side (1: its blob
   -- came from a merge; a later cfm-edge may add more, all honoured here)
@@ -1633,8 +1639,9 @@ end
 
 -- From set_cert, once its own choice is made and set: one handshake in
 -- NATIVE_SAMPLE asks the native store; with callback=on every one, as the
--- native store has passed only a few (with its breaker open it passes all of
--- them: one in NATIVE_SAMPLE again). force: serve=on just found the two
+-- native store has passed only a few. It passes all of them with its breaker
+-- open (one in NATIVE_SAMPLE again) and while it is empty or at another
+-- version (thin_until: nothing can be compared then). force: serve=on just found the two
 -- stores apart (why=disagree), which must say so in a line and not only in a
 -- counter; asked at most as often as that line may be written. Never throws,
 -- never changes the choice.
@@ -1643,7 +1650,7 @@ local function native_sample(raw, lua_key, lua_entry, force)
   _native.n = _native.n + 1
   if _native.n % NATIVE_SAMPLE ~= 0
      and not (force and ngx.now() - _native.log_at >= NATIVE_LOG_INTERVAL)
-     and native_callback() ~= 1 then return end
+     and (ngx.now() < (_native.thin_until or 0) or native_callback() ~= 1) then return end
   local ok, err = pcall(native_compare, raw, lua_key, lua_entry)
   -- 3b's shadow while the switch is off: the serving path, never set
   if ok and _native.fn and _native.b3 and not _native.shadow_off and not serve_on() then

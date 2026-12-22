@@ -206,6 +206,6 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	}
 	ev["native_behind"] = true
 	return sev.add(check, "warn",
-		"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua serves those handshakes (3b serves natively only the Lua's own version, and callback=on passes everything to it after 5 minutes behind)",
+		"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua serves those handshakes (3b serves natively only the Lua's own version, and callback=on passes everything to it after 30 load intervals behind, 5 minutes by default)",
 		ev, "edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
 }

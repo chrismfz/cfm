@@ -65,8 +65,10 @@ func (c *Collector) buildPair(k pairKey, p Pair, now time.Time) (*Entry, error) 
 		}
 		c.keyChecks[k] = kc
 		c.keyMu.Unlock()
-		if mismatch {
-			logging.Logf("[sslcollector] pair refused: the key %s is not the key of the certificate %s (%s): its names keep their current pair for %s, then use another certificate or none", p.KeyPath, p.CertPath, strings.Join(firstNames(e.Names, 3), ", "), buildFailCarry)
+		// not from the `cfm ssl` CLI: unlogged-to-file lines go to stdout,
+		// ahead of its --json
+		if mismatch && !c.cfg.ReadOnly {
+			logging.Logf("[sslcollector] pair refused: the key %s is not the key of the certificate %s (%s): a pair already in use is kept for %s; then its names use another certificate, or none", p.KeyPath, p.CertPath, strings.Join(firstNames(e.Names, 3), ", "), buildFailCarry)
 		}
 	}
 	if kc.mismatch {
