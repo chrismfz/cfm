@@ -79,6 +79,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   refuses (it takes a /64 only), so for a single IPv6 address its lists were
   never read.
 
+### Fixed
+- **`make release` leaves a clean git tree**, so the next `git pull` on the
+  build host no longer needs a `git stash`. The rpm version and release are
+  passed to rpmbuild instead of being written into `cfm.spec`, the checksums
+  go to `build/checksums.txt` (`make sync` uploads them under the same name),
+  and the committed BPF objects are put back after the packages are built
+  (kept when the BPF sources differ from HEAD).
+
 ## 2026.12.22
 
 ### Added

@@ -8,10 +8,14 @@
 # date.) That entry must stay FIRST: add hand-written entries below it, never
 # above — check_rpm_spec_macros.sh enforces it.
 %{!?cfm_changelog_date:%global cfm_changelog_date %(LC_ALL=C date -u +"%%a %%b %%d %%Y")}
+# Version and Release come from `make rpm` the same way, so a build never edits
+# this tracked file; a bare rpmbuild gets today and release 1.
+%{!?cfm_version:%global cfm_version %(date -u +"%%Y.%%m.%%d")}
+%{!?cfm_release:%global cfm_release 1}
 
 Name:           cfm
-Version:        2026.11.18
-Release:        1.185850%{?dist}
+Version:        %{cfm_version}
+Release:        %{cfm_release}%{?dist}
 Summary:        Local nftables manager (block/allow with TTL), plus simple list/unlist/flush
 License:        FSL-1.1-ALv2 AND GPL-2.0-only AND Unicode-3.0
 URL:            https://nixpal.com
