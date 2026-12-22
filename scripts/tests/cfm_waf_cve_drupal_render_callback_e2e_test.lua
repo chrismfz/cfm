@@ -12,7 +12,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
+  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 
@@ -29,6 +29,8 @@ local function post(t)
                 body = t.body or D8, headers = headers, vars = vars }
 end
 
+-- Run twice (below): buffered bodies enforced, and in the body burn-in.
+local function cases()
 do
   local r = post{ buffered = true }
   check(r.ok and r.exited == 403 and r.action == "block", "Drupalgeddon2, chunked body in burn-in: blocked (" .. desc(r) .. ")")
@@ -40,6 +42,8 @@ do
   r = post{ buffered = true, body = "form_id=user_register_form&mail=a%40b.gr&name=anna" }
   check(r.ok and r.exited == nil, "plain registration in burn-in: allowed (" .. desc(r) .. ")")
 end
+end
+H.both_body_modes(cases)
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

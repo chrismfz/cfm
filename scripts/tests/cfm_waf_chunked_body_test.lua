@@ -37,7 +37,8 @@ local function post(t)
 end
 
 -- ── cfm.lua end to end ──────────────────────────────────────────────────────
-local ENFORCE = { CFM_WAF_BODY_BUFFERED_ENFORCE = "1" }
+-- Enforced is the default since 2026-12-22; "0" is the way back to burn-in.
+local BURNIN = { CFM_WAF_BODY_BUFFERED_ENFORCE = "0" }
 local function has_log(r, word)
   for _, l in ipairs(r.logs) do if l:find(word, 1, true) then return true end end
   return false
@@ -46,22 +47,31 @@ do
   local r = post{ cl = tostring(#SQLI) }
   check(r.ok and r.exited == 403, "measured POST to a clean route: inspected, blocked (" .. desc(r) .. ")")
 
-  -- A chunked body on `location /`, newly read: in burn-in by default. The
-  -- request is decided without it (allowed); its hit is pushed and logged as
-  -- logonly, with the action it would have taken.
+  -- A chunked body on `location /`: blocked like any other hit.
   r = post{ buffered = true }
+  check(r.ok and r.exited == 403 and r.reads == 1 and not has_log(r, "waf_body_burnin"),
+        "chunked POST on `location /`: inspected, blocked (" .. desc(r) .. ")")
+  -- Rules outside BURNIN_ENFORCE_IDS that only logged on such a body before.
+  r = post{ buffered = true, ct = "text/plain", body = "<?php system($_GET['c']); ?>" }
+  check(r.ok and r.exited == 403, "chunked PHP file body on `location /`: blocked (" .. desc(r) .. ")")
+  r = post{ buffered = true, ct = "text/plain", body = "<?php system($_GET['c']); ?>", env = BURNIN }
+  check(r.ok and r.exited == nil and r.action == "logonly", "the same in burn-in: logonly (" .. desc(r) .. ")")
+  -- The old "enforce" value still means enforced.
+  r = post{ buffered = true, env = { CFM_WAF_BODY_BUFFERED_ENFORCE = "1" } }
+  check(r.ok and r.exited == 403, "CFM_WAF_BODY_BUFFERED_ENFORCE=1: blocked (" .. desc(r) .. ")")
+  -- Switched back to burn-in, the request is decided without the body
+  -- (allowed); its hit is pushed and logged as logonly, with the action it
+  -- would have taken.
+  r = post{ buffered = true, env = BURNIN }
   check(r.ok and r.exited == nil and r.action == "logonly" and r.reads == 1,
         "chunked POST on `location /`, burn-in: read, logonly (" .. desc(r) .. ")")
   check(r.rpcs:find("ip_push", 1, true) ~= nil, "the burn-in hit is pushed (" .. r.rpcs .. ")")
   check(has_log(r, "waf_body_burnin would=block"), "the burn-in hit is logged with its would-be action")
-  -- Enforced: blocked like any other hit.
-  r = post{ buffered = true, env = ENFORCE }
-  check(r.ok and r.exited == 403, "chunked POST on `location /`, enforced: inspected, blocked (" .. desc(r) .. ")")
-  -- A hit the request makes without its body still decides it, burn-in or not.
-  r = post{ buffered = true, args = "id=1' UNION SELECT user_pass FROM wp_users-- -" }
+  -- A hit the request makes without its body still decides it in burn-in.
+  r = post{ buffered = true, env = BURNIN, args = "id=1' UNION SELECT user_pass FROM wp_users-- -" }
   check(r.ok and r.exited == 403, "burn-in body + a SQLi in the query: blocked by the query (" .. desc(r) .. ")")
   -- The later steps still apply to a burn-in hit (logonly falls through).
-  r = post{ buffered = true, verdict = { ip_action = "block" } }
+  r = post{ buffered = true, env = BURNIN, verdict = { ip_action = "block" } }
   check(r.ok and r.exited == 403 and r.action == "block", "burn-in hit + IP block → 403 (" .. desc(r) .. ")")
 
   r = post{}
@@ -72,19 +82,22 @@ do
   check(r.ok and r.exited == nil and r.reads == 0, "chunked binary body: never read (" .. desc(r) .. ")")
 
   r = post{ buffered = true, body = "q=hello world&email=a@b.example" }
+  check(r.ok and r.exited == nil and r.action == "allow" and r.reads == 1,
+        "chunked clean form on `location /`: read, allowed (" .. desc(r) .. ")")
+  r = post{ buffered = true, env = BURNIN, body = "q=hello world&email=a@b.example" }
   check(r.ok and r.exited == nil and r.action == "allow" and not has_log(r, "waf_body_burnin"),
-        "chunked clean form on `location /`: allowed, nothing logged (" .. desc(r) .. ")")
+        "chunked clean form on `location /`, burn-in: allowed, nothing logged (" .. desc(r) .. ")")
 
   -- A body padded past waf_body_read_max_cl (1 MiB): read on `location /`
   -- (burn-in, then enforced), unread where the location streams.
-  r = post{ buffered = true, cl = "2000000" }
+  r = post{ buffered = true, cl = "2000000", env = BURNIN }
   check(r.ok and r.action == "logonly" and r.reads == 1, "padded POST on `location /`, burn-in: logonly (" .. desc(r) .. ")")
-  r = post{ buffered = true, cl = "2000000", env = ENFORCE }
+  r = post{ buffered = true, cl = "2000000" }
   check(r.ok and r.exited == 403, "padded POST on `location /`, enforced: blocked (" .. desc(r) .. ")")
   r = post{ cl = "2000000" }
   check(r.ok and r.exited == nil and r.reads == 0, "padded POST where the location streams: unread, as before (" .. desc(r) .. ")")
   -- A measured body under the cap on `location /` was read before: not burn-in.
-  r = post{ buffered = true, cl = tostring(#SQLI) }
+  r = post{ buffered = true, cl = tostring(#SQLI), env = BURNIN }
   check(r.ok and r.exited == 403, "measured POST on `location /`: enforced as before, no burn-in (" .. desc(r) .. ")")
 
   -- POST only: a chunked PUT / PATCH is not read, as before.
@@ -93,20 +106,20 @@ do
 
   -- wc-ajax rides in the query string, matched by argument name. A body the
   -- size / CT gate read before (measured, under the cap) is enforced as
-  -- before; one only the revived entry reads (chunked here) is in burn-in.
-  r = post{ uri = "/", args = "wc-ajax=checkout", cl = tostring(#SQLI) }
+  -- before; one only the revived entry reads (chunked here) can be put in burn-in.
+  r = post{ uri = "/", args = "wc-ajax=checkout", cl = tostring(#SQLI), env = BURNIN }
   check(r.ok and r.exited == 403, "POST /?wc-ajax=… measured: enforced, as before (" .. desc(r) .. ")")
-  r = post{ uri = "/", args = "wc-ajax=checkout" }
+  r = post{ uri = "/", args = "wc-ajax=checkout", env = BURNIN }
   check(r.ok and r.reads == 1 and r.action == "logonly" and has_log(r, "waf_body_burnin would=block"),
         "POST /?wc-ajax=… chunked: read via the allowlist, burn-in (" .. desc(r) .. ")")
-  r = post{ uri = "/", args = "x=1&WC-AJAX=checkout", env = ENFORCE }
+  r = post{ uri = "/", args = "x=1&WC-AJAX=checkout" }
   check(r.ok and r.exited == 403, "wc-ajax matched case-insensitively, after other args; enforced (" .. desc(r) .. ")")
   -- An allowlisted path keeps its read AND its enforcement whatever the
   -- query: `wc-ajax=` appended to it used to put a chunked body in burn-in.
-  r = post{ uri = "/administrator/index.php", args = "wc-ajax=1" }
+  r = post{ uri = "/administrator/index.php", args = "wc-ajax=1", env = BURNIN }
   check(r.ok and r.exited == 403 and not has_log(r, "waf_body_burnin"),
         "chunked POST to an allowlisted path + ?wc-ajax=: enforced, no burn-in (" .. desc(r) .. ")")
-  r = post{ uri = "/shop/index.php", args = "wc-ajax=1", cl = "9999999" }
+  r = post{ uri = "/shop/index.php", args = "wc-ajax=1", cl = "9999999", env = BURNIN }
   check(r.ok and r.exited == 403 and not has_log(r, "waf_body_burnin"),
         "large POST to an allowlisted path + ?wc-ajax=: enforced, no burn-in (" .. desc(r) .. ")")
   r = post{ uri = "/", args = "zwc-ajax=1" }
@@ -137,14 +150,16 @@ do
 
   -- A logonly hit without the body and a clean body: the re-check fires the
   -- same header rule again, which is not the body's, so nothing is logged.
-  r = post{ buffered = true, headers_extra = true, body = "q=hello world&email=a@b.example" }
+  r = post{ buffered = true, env = BURNIN, headers_extra = true, body = "q=hello world&email=a@b.example" }
   check(r.ok and r.action == "logonly" and not has_log(r, "waf_body_burnin"),
         "logonly header hit + clean burn-in body: no burn-in record (" .. desc(r) .. ")")
   -- A logonly hit without the body still lets the body's would-be block be
   -- logged for burn-in (the request stays logonly).
-  r = post{ buffered = true, headers_extra = true }
+  r = post{ buffered = true, env = BURNIN, headers_extra = true }
   check(r.ok and r.action == "logonly" and has_log(r, "waf_body_burnin would=block"),
         "logonly header hit + burn-in body: the body's block is still logged (" .. desc(r) .. ")")
+  r = post{ buffered = true, headers_extra = true }
+  check(r.ok and r.exited == 403, "logonly header hit + enforced body: the body blocks (" .. desc(r) .. ")")
 end
 
 -- A burn-in check that raises is logged, never fatal.
@@ -161,10 +176,61 @@ do
     also_rule_ids = function() return {} end,
     post_clearance_action = function(a) return a, false end,
   }
-  local r = H.run{ method = "POST", uri = "/checkout", body = SQLI, waf_fake = fake,
+  local r = H.run{ method = "POST", uri = "/checkout", body = SQLI, waf_fake = fake, env = BURNIN,
                    headers = { ["content-type"] = FORM }, vars = { http_content_type = FORM, cfm_body_buffered = "1" } }
   check(r.ok and r.action == "allow" and has_log(r, "waf_body_burnin error"),
         "a raising burn-in check: logged, request allowed (" .. desc(r) .. ")")
+end
+
+-- body_buffered_enforce = false in cfm_waf_config.lua: the way back a reload
+-- applies. Any other value, and a cfm_waf without the function (a node whose
+-- modules are of two versions), is enforced.
+do
+  local function fake(enforced)
+    return {
+      enabled = function() return true end,
+      check = function(ctx)
+        if ctx.body == "" then return false end
+        local h = { { waf_rule_id = 1, action = "block", reason = "WAF_T:B" } }
+        return true, "WAF_T:B", 60, "block", h, 1
+      end,
+      should_push = function() return true end,
+      also_rule_ids = function() return {} end,
+      post_clearance_action = function(a) return a, false end,
+      body_buffered_enforced = enforced,
+    }
+  end
+  local function run(waf)
+    return H.run{ method = "POST", uri = "/checkout", body = SQLI, waf_fake = waf,
+                  headers = { ["content-type"] = FORM }, vars = { http_content_type = FORM, cfm_body_buffered = "1" } }
+  end
+  local r = run(fake(function() return false end))
+  check(r.ok and r.exited == nil and r.action == "logonly" and has_log(r, "waf_body_burnin would=block"),
+        "body_buffered_enforce = false: burn-in (" .. desc(r) .. ")")
+  r = run(fake(function() return true end))
+  check(r.ok and r.exited == 403, "body_buffered_enforced() true: blocked (" .. desc(r) .. ")")
+  r = run(fake(nil))
+  check(r.ok and r.exited == 403, "a cfm_waf without body_buffered_enforced: blocked (" .. desc(r) .. ")")
+
+  local saved_waf, saved_cfg = package.loaded["cfm_waf"], package.loaded["cfm_waf_config"]
+  for _, c in ipairs({ { {}, true }, { { body_buffered_enforce = false }, false }, { { body_buffered_enforce = true }, true } }) do
+    package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = nil, c[1]
+    check(require("cfm_waf").body_buffered_enforced() == c[2],
+          "cfm_waf_config body_buffered_enforce = " .. tostring(c[1].body_buffered_enforce) .. " is read")
+  end
+  package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = saved_waf, saved_cfg
+end
+
+-- BURNIN_ENFORCE_IDS, exactly: it acts only on a node switched back to the
+-- burn-in, so a lost entry would show nowhere else.
+do
+  local f = assert(io.open("configs/lua/cfm.lua")); local src = f:read("*a"); f:close()
+  local ids = {}
+  for id in (src:match("local BURNIN_ENFORCE_IDS = (%b{})") or ""):gmatch('%["(%d+)"%] = true') do ids[#ids + 1] = id end
+  table.sort(ids)
+  local got = table.concat(ids, " ")
+  check(got == "10011 10021 10024 10027 10028 10030 10031 10033 10034 10039 10040 10041 10042 10043",
+        "BURNIN_ENFORCE_IDS changed (got " .. got .. "): WAF_CVE.md §1.5 lists it too")
 end
 
 -- ── waf_body_gate's `buffered` argument ─────────────────────────────────────

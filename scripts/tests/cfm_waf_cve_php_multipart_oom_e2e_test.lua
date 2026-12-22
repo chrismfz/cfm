@@ -16,7 +16,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
+  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 local function has_log(r, word)
@@ -44,6 +44,8 @@ local function post(t)
                 read_body_error = t.read_body_error }
 end
 
+-- Run twice (below): buffered bodies enforced, and in the body burn-in.
+local function cases()
 -- 10021, enforced.
 do
   local r = post{ cl = tostring(#OOM), uri = "/wp-admin/async-upload.php" }
@@ -95,6 +97,8 @@ do
   r = post{ uri = "/sysadmin/", body = CLEAN, cl = tostring(#CLEAN) }
   check(r.ok and r.exited == nil, "measured multipart on the same path: allowed (" .. desc(r) .. ")")
 end
+end
+H.both_body_modes(cases)
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
