@@ -25,12 +25,19 @@ import (
 // with no challenge. It speaks after the hour closed and for the UA
 // node-wide, so it cannot say what acting on it would do. This does.
 //
-// The rule, per (vhost, UA) over the last dvBuckets*dvBucketSec: dvMinIPs+
+// The rule, per (vhost, UA) over the last dvBuckets buckets of dvBucketSec
+// (10 to 15 minutes, the newest bucket being partial): dvMinIPs+
 // clients (ipkey.Client: an IPv6 /64 is one), under dvMaxReqPerIP requests
 // each, under dvMaxEvidence of what a person's browser sends (static, POST,
 // XHR: tmHumanEvidence). While it holds, and dvHold after it last did, every
 // dynamic request of that UA on that vhost is one the challenge would meet.
 // The clients seen before the rule fired are not counted: they got through.
+// "Exact" is the lower-cased UA's first tmMaxClientLen bytes. A pair too big
+// to keep is sampled by the client's hash, the same clients in every bucket:
+// keeping whoever came first in each would split a steady visitor's requests
+// over buckets that did not all keep them, and read ordinary visitors of a
+// busy site as a population. No episode opens in the first window after a
+// start (dvWarm): with no history a visitor's first page looks the same.
 //
 // The bar, from a replay of the edge logs (2026-12-22, 8 nodes, 3 to 22 h
 // each; 10 / 15 / 30 min by 20 / 30 / 50 clients): at 15 min and 30 clients it
@@ -62,25 +69,38 @@ import (
 //	             off: dvHold passed without it.
 //	ua           query-escaped (url.QueryUnescape reads it back)
 //	for          minutes since state=on
-//	ips … evidence  the window the rule last held on; capped=1 when a
-//	             bucket was full, so ips is a sample and req_per_ip its own
+//	ips … evidence  the window the rule last held on; capped=1: sampled,
+//	             ips is an estimate and req_per_ip the sample's
 //	host_ev      "-" with no other browser traffic in the window
 //	hit          the clients a challenge would have met since the last line
 //	             ("+" past dvMaxClients); met: of them, answered by a
 //	             challenge anyway; reached: of them, answered by the origin
-//	             at least once; browse: see above
+//	             at least once; browse: see above. The rest were answered
+//	             by the edge in another way (a block, a 429, a redirect)
 //	hit_req reached_req origin_s  their dynamic requests, of them the ones
 //	             the origin answered, and its seconds
 //
 // hit … origin_s count since the previous line of the episode, so an
-// episode's totals are the sum of its lines, a client seen in two periods
-// counting twice. Per client, the client ledger's line carries dv= (the
+// episode's totals are the sum of its lines. A client seen in two periods
+// counts twice, and one hit just before a line whose files come after it is
+// missed by browse= (it reads low, once an hour). A line past dvMaxLines is
+// lost with its counts (lines_dropped). Per client, the client ledger's line carries dv= (the
 // dynamic request, counted from 1, that would have met the challenge), to be
 // joined with the client's outcome.
 //
 // A new daemon starts with no windows and writes no "off" for the episodes
-// the old one had open. [webdetector] DISTRIBUTED_VHOST_SHADOW (default 1)
-// switches it off; ABUSE_SHADOW off switches it off too.
+// the old one had open; the same after a switch off, which forgets them.
+//
+//	[abuse-shadow] signal=distributed_vhost_caps lines_dropped=
+//	  requests_uncounted= top=<host>:<n>,…
+//
+// At most once an hour, when a cap refused something: on a vhost in top= a
+// missing episode is unknown, not quiet. Before a pair is refused, the small
+// pairs (under dvSmall clients, no episode) are evicted, so one client
+// rotating its UA or Host cannot hold the caps.
+//
+// [webdetector] DISTRIBUTED_VHOST_SHADOW (default 1) switches it off;
+// ABUSE_SHADOW off switches it off too.
 const (
 	dvBucketSec   = 300
 	dvBuckets     = 3
@@ -90,6 +110,9 @@ const (
 	dvHold        = 15 * time.Minute
 	dvEvalEvery   = 10 * time.Second
 	dvReport      = time.Hour
+	dvWarm        = dvBuckets * dvBucketSec * time.Second
+	// dvSkew: how far ahead of the wall clock a record may be.
+	dvSkew = time.Minute
 
 	// Bounds. Host and UA are the client's, so every map is capped.
 	dvMaxIPsPerBucket = 512   // clients kept per (vhost, UA) and bucket
@@ -98,6 +121,12 @@ const (
 	dvMaxHosts        = 8192
 	dvMaxClients      = 5000 // hit clients kept per period
 	dvMaxLines        = 300  // lines per flush
+	// dvClientBudget bounds the hit clients kept node-wide (~50 bytes each).
+	dvClientBudget = 200000
+	dvSmall        = 5               // clients under which a pair may be evicted
+	dvEvictEvery   = 2 * time.Second // per vhost, and node-wide
+	dvMaxHostLen   = 253
+	dvMaxRefused   = 64 // vhosts named by the caps line's counts
 )
 
 var distributedVhostOn atomic.Bool
@@ -113,9 +142,26 @@ type dvKey struct{ host, ua string }
 type dvBucket struct {
 	id      int64
 	req, ev int64
-	sampled int64            // requests of the clients kept in ips
 	ips     map[uint64]int32 // client hash -> requests
-	full    bool
+	level   uint8            // kept: the clients whose hash ends in level zero bits
+}
+
+// dvKept reports whether a client is in the sample of a level.
+func dvKept(client uint64, level uint8) bool { return client&(1<<level-1) == 0 }
+
+func (b *dvBucket) add(client uint64) {
+	if !dvKept(client, b.level) {
+		return
+	}
+	b.ips[client]++
+	for len(b.ips) > dvMaxIPsPerBucket {
+		b.level++
+		for c := range b.ips {
+			if !dvKept(c, b.level) {
+				delete(b.ips, c)
+			}
+		}
+	}
 }
 
 // dvCount is a vhost's browser traffic per bucket, every UA.
@@ -146,7 +192,7 @@ type dvEntry struct {
 	since, until, reported time.Time // since zero: no episode open
 
 	// the period since the last line
-	clients                      map[uint64]*dvClient
+	clients                      map[uint64]dvClient
 	clientsCapped                bool
 	hitReq, reachedReq, originMs int64
 }
@@ -155,6 +201,7 @@ type dvHost struct {
 	keys    int
 	buckets [dvBuckets]dvCount
 	seen    time.Time
+	evicted time.Time
 }
 
 type distributedVhostT struct {
@@ -162,15 +209,21 @@ type distributedVhostT struct {
 	seed    maphash.Seed
 	entries map[dvKey]*dvEntry
 	hosts   map[string]*dvHost
+	first   time.Time // the first request seen (dvWarm)
+	kept    int       // hit clients held by every entry (dvClientBudget)
+	evicted time.Time
 	pending []string // lines written by the next flush (never under mu)
-	dropped int      // lines past dvMaxLines, and new pairs past a cap
-	refused int
+
+	dropped, refused int            // since the last caps line
+	refusedBy        map[string]int // per vhost, at most dvMaxRefused
+	capsAt           time.Time
 }
 
 var distributedVhost = newDistributedVhost()
 
 func newDistributedVhost() *distributedVhostT {
-	return &distributedVhostT{seed: maphash.MakeSeed(), entries: map[dvKey]*dvEntry{}, hosts: map[string]*dvHost{}}
+	return &distributedVhostT{seed: maphash.MakeSeed(), entries: map[dvKey]*dvEntry{},
+		hosts: map[string]*dvHost{}, refusedBy: map[string]int{}}
 }
 
 // distributedVhostLog writes a line (a var so tests read it).
@@ -181,8 +234,12 @@ var distributedVhostLog = func(line string) { logging.LogfABUSESHADOW("%s", line
 // class ("mozilla").
 func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at time.Time) bool {
 	if !browser || !distributedVhostOn.Load() || rec.IP == "" || host == "" || rec.UA == "" ||
+		len(host) > dvMaxHostLen || at.Unix() <= 0 ||
 		rec.Pixel || rec.Proxied || rec.Bypass || isEdgeOwnEndpoint(rec.URI) || isBotUA(rec.UA) {
 		return false
+	}
+	if now := time.Now(); at.After(now.Add(dvSkew)) {
+		at = now
 	}
 	path, _, _ := strings.Cut(rec.URI, "?")
 	static := isStaticAssetPath(path)
@@ -194,10 +251,16 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.first.IsZero() || at.Before(d.first) {
+		d.first = at
+	}
 	h := d.hosts[host]
 	if h == nil {
 		if len(d.hosts) >= dvMaxHosts {
-			d.refused++
+			d.evict("", at)
+		}
+		if len(d.hosts) >= dvMaxHosts {
+			d.refuse(host)
 			return false
 		}
 		h = &dvHost{}
@@ -217,9 +280,18 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 	}
 	e := d.entries[key]
 	if e == nil {
-		if len(d.entries) >= dvMaxKeys || h.keys >= dvMaxKeysPerHost {
-			d.refused++
+		if h.keys >= dvMaxKeysPerHost {
+			d.evict(host, at)
+		}
+		if len(d.entries) >= dvMaxKeys {
+			d.evict("", at)
+		}
+		if h.keys >= dvMaxKeysPerHost || len(d.entries) >= dvMaxKeys {
+			d.refuse(host)
 			return false
+		}
+		if d.hosts[host] == nil { // the node-wide eviction took it
+			d.hosts[strings.Clone(host)] = h
 		}
 		e = &dvEntry{}
 		d.entries[dvKey{strings.Clone(host), strings.Clone(key.ua)}] = e
@@ -241,20 +313,14 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 		if ev {
 			b.ev++
 		}
-		if _, ok := b.ips[client]; ok || len(b.ips) < dvMaxIPsPerBucket {
-			b.ips[client]++
-			b.sampled++
-		} else {
-			b.full = true
-		}
+		b.add(client)
 	}
-	if !at.Before(e.nextEval) {
+	if !at.Before(e.nextEval) && at.Sub(d.first) >= dvWarm {
 		e.nextEval = at.Add(dvEvalEvery)
 		if r, ok := d.read(e, h, id); ok {
 			e.last = r
 			if e.since.IsZero() {
 				e.since, e.reported = at, at
-				e.clients = map[uint64]*dvClient{}
 				d.line("on", key, e, at)
 			}
 			if u := at.Add(dvHold); u.After(e.until) {
@@ -271,7 +337,7 @@ func (d *distributedVhostT) book(e *dvEntry, rec LogRec, client uint64, static, 
 	if e.since.IsZero() {
 		return
 	}
-	c := e.clients[client]
+	c, known := e.clients[client]
 	if hit {
 		e.hitReq++
 		ms := tmOriginMs(rec)
@@ -279,13 +345,12 @@ func (d *distributedVhostT) book(e *dvEntry, rec LogRec, client uint64, static, 
 			e.reachedReq++
 			e.originMs += ms
 		}
-		if c == nil {
-			if len(e.clients) >= dvMaxClients {
+		if !known {
+			if len(e.clients) >= dvMaxClients || d.kept >= dvClientBudget {
 				e.clientsCapped = true
 				return
 			}
-			c = &dvClient{}
-			e.clients[client] = c
+			d.kept++
 		}
 		if c.dyn < 255 {
 			c.dyn++
@@ -296,10 +361,12 @@ func (d *distributedVhostT) book(e *dvEntry, rec LogRec, client uint64, static, 
 		if strings.HasPrefix(rec.UpstreamName, "cfm_challenge") {
 			c.met = true
 		}
+		e.clients[client] = c
 		return
 	}
-	if c != nil && static && c.static < 255 {
+	if known && static && c.static < 255 {
 		c.static++
+		e.clients[client] = c
 	}
 }
 
@@ -307,14 +374,14 @@ func (d *distributedVhostT) book(e *dvEntry, rec LogRec, client uint64, static, 
 func (d *distributedVhostT) read(e *dvEntry, h *dvHost, id int64) (dvReading, bool) {
 	var r dvReading
 	var ev, sampled, hReq, hEv int64
+	var level uint8
 	n := 0
 	for i := range e.buckets {
 		if b := &e.buckets[i]; b.id > id-dvBuckets && b.id <= id {
 			n += len(b.ips)
 			r.req += b.req
 			ev += b.ev
-			sampled += b.sampled
-			r.capped = r.capped || b.full
+			level = max(level, b.level)
 		}
 		if hb := &h.buckets[i]; hb.id > id-dvBuckets && hb.id <= id {
 			hReq += hb.req
@@ -329,19 +396,25 @@ func (d *distributedVhostT) read(e *dvEntry, h *dvHost, id int64) (dvReading, bo
 	union := make(map[uint64]struct{}, n)
 	for i := range e.buckets {
 		if b := &e.buckets[i]; b.id > id-dvBuckets && b.id <= id {
-			for c := range b.ips {
-				union[c] = struct{}{}
+			for c, n := range b.ips {
+				if dvKept(c, level) {
+					union[c] = struct{}{}
+					sampled += int64(n)
+				}
 			}
 		}
 	}
-	r.ips = len(union)
-	r.perIP = float64(sampled) / float64(r.ips)
+	if len(union) < dvMinIPs {
+		return r, false
+	}
+	r.perIP = float64(sampled) / float64(len(union))
+	r.ips, r.capped = len(union)<<level, level > 0
 	r.evidence = float64(ev) / float64(r.req)
 	r.hostEv = -1
 	if rest := hReq - r.req; rest > 0 {
 		r.hostEv = float64(hEv-ev) / float64(rest)
 	}
-	return r, r.ips >= dvMinIPs && r.perIP < dvMaxReqPerIP
+	return r, r.perIP < dvMaxReqPerIP
 }
 
 // line queues a line for the next flush and starts a new period. Caller
@@ -398,7 +471,8 @@ func (d *distributedVhostT) line(state string, k dvKey, e *dvEntry, at time.Time
 		d.dropped++
 	}
 	e.reported = at
-	e.clients = map[uint64]*dvClient{}
+	d.kept -= len(e.clients)
+	e.clients = map[uint64]dvClient{}
 	e.clientsCapped = false
 	e.hitReq, e.reachedReq, e.originMs = 0, 0, 0
 }
@@ -406,12 +480,17 @@ func (d *distributedVhostT) line(state string, k dvKey, e *dvEntry, at time.Time
 // flush closes the episodes the rule left dvHold ago, reports the long ones,
 // drops the idle pairs and returns the lines to write.
 func (d *distributedVhostT) flush(now time.Time) []string {
-	idle := now.Add(-dvBuckets * dvBucketSec * time.Second)
+	idle := now.Add(-dvWarm)
+	ahead := now.Add(dvSkew + dvEvalEvery)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var due []dvKey
 	for k, e := range d.entries {
 		switch {
+		case e.seen.After(ahead) || e.nextEval.After(ahead):
+			// The clock was ahead and came back: these times would hold the
+			// pair until it gets there again.
+			d.drop(k)
 		case !e.since.IsZero() && (now.After(e.until) || now.Sub(e.reported) >= dvReport):
 			due = append(due, k)
 		case e.since.IsZero() && e.seen.Before(idle):
@@ -428,28 +507,117 @@ func (d *distributedVhostT) flush(now time.Time) []string {
 		e := d.entries[k]
 		if now.After(e.until) {
 			d.line("off", k, e, now)
-			e.since, e.until, e.reported, e.clients = time.Time{}, time.Time{}, time.Time{}, nil
+			e.since, e.until, e.reported, e.clients = time.Time{}, time.Time{}, time.Time{}, nil // line emptied clients
 			continue
 		}
 		d.line("run", k, e, now)
 	}
 	for h, v := range d.hosts {
-		if v.keys == 0 && v.seen.Before(idle) {
+		if v.keys == 0 && (v.seen.Before(idle) || v.seen.After(ahead)) {
 			delete(d.hosts, h)
+		} else if v.seen.After(ahead) {
+			v.seen, v.evicted, v.buckets = now, time.Time{}, [dvBuckets]dvCount{}
 		}
+	}
+	if d.first.After(ahead) {
+		d.first = now
+	}
+	if d.evicted.After(ahead) {
+		d.evicted = time.Time{}
 	}
 	out := d.pending
 	d.pending = nil
-	if d.dropped > 0 || d.refused > 0 {
-		out = append(out, "[abuse-shadow] signal=distributed_vhost_caps lines_dropped="+strconv.Itoa(d.dropped)+
-			" requests_uncounted="+strconv.Itoa(d.refused))
-		d.dropped, d.refused = 0, 0
+	if (d.dropped > 0 || d.refused > 0) && (now.Sub(d.capsAt) >= dvReport || d.capsAt.After(ahead)) {
+		out = append(out, d.capsLine())
+		d.dropped, d.refused, d.refusedBy, d.capsAt = 0, 0, map[string]int{}, now
 	}
 	return out
 }
 
+// capsLine names what the caps refused, the five most refused vhosts first.
+func (d *distributedVhostT) capsLine() string {
+	hosts := make([]string, 0, len(d.refusedBy))
+	for h := range d.refusedBy {
+		hosts = append(hosts, h)
+	}
+	sort.Slice(hosts, func(i, j int) bool {
+		if a, b := d.refusedBy[hosts[i]], d.refusedBy[hosts[j]]; a != b {
+			return a > b
+		}
+		return hosts[i] < hosts[j]
+	})
+	top := make([]string, 0, 5)
+	for _, h := range hosts[:min(5, len(hosts))] {
+		top = append(top, h+":"+strconv.Itoa(d.refusedBy[h]))
+	}
+	if len(top) == 0 {
+		top = append(top, "-")
+	}
+	return "[abuse-shadow] signal=distributed_vhost_caps lines_dropped=" + strconv.Itoa(d.dropped) +
+		" requests_uncounted=" + strconv.Itoa(d.refused) + " top=" + strings.Join(top, ",")
+}
+
+// refuse counts a request no cap had room for. Caller holds mu.
+func (d *distributedVhostT) refuse(host string) {
+	d.refused++
+	if !distributedHostOK(host) {
+		return
+	}
+	if _, ok := d.refusedBy[host]; ok || len(d.refusedBy) < dvMaxRefused {
+		d.refusedBy[strings.Clone(host)]++
+	}
+}
+
+// evict drops the small pairs of host, or of every vhost with host "" (then
+// also the vhosts left with none), at most every dvEvictEvery. Caller holds
+// mu.
+func (d *distributedVhostT) evict(host string, at time.Time) {
+	last := &d.evicted
+	if host != "" {
+		last = &d.hosts[host].evicted
+	}
+	if at.Sub(*last) < dvEvictEvery {
+		return
+	}
+	*last = at
+	for k, e := range d.entries {
+		if host != "" && k.host != host || !e.since.IsZero() {
+			continue
+		}
+		clients := 0
+		for i := range e.buckets {
+			clients += len(e.buckets[i].ips)
+		}
+		if clients < dvSmall {
+			d.drop(k)
+		}
+	}
+	if host == "" {
+		for h, v := range d.hosts {
+			if v.keys == 0 {
+				delete(d.hosts, h)
+			}
+		}
+	}
+}
+
+// reset forgets everything (the shadow switched off).
+func (d *distributedVhostT) reset() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.entries) == 0 && len(d.hosts) == 0 && d.first.IsZero() {
+		return
+	}
+	d.entries, d.hosts, d.refusedBy = map[dvKey]*dvEntry{}, map[string]*dvHost{}, map[string]int{}
+	d.first, d.evicted, d.capsAt = time.Time{}, time.Time{}, time.Time{}
+	d.kept, d.dropped, d.refused, d.pending = 0, 0, 0, nil
+}
+
 // drop forgets a pair. Caller holds mu.
 func (d *distributedVhostT) drop(k dvKey) {
+	if e := d.entries[k]; e != nil {
+		d.kept -= len(e.clients)
+	}
 	delete(d.entries, k)
 	if h := d.hosts[k.host]; h != nil {
 		h.keys--
@@ -460,6 +628,7 @@ func (d *distributedVhostT) drop(k dvKey) {
 // client ledger's flush).
 func (e *Engine) flushDistributedVhost(now time.Time) {
 	if !e.cfg.AbuseShadow || !distributedVhostOn.Load() {
+		distributedVhost.reset()
 		return
 	}
 	for _, l := range distributedVhost.flush(now) {

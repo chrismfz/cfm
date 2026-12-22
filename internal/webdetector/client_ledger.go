@@ -348,7 +348,7 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			}
 		}
 	}
-	if rec.distVhost && v.dv == 0 {
+	if rec.distVhost && v.dv == 0 && (rec.Method == "get" || rec.Method == "head" || rec.Method == "post") {
 		v.dv = v.pages + v.posts
 	}
 	if rec.HdrKnown && rec.Hdr&hdrTLS != 0 && !own {

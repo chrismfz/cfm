@@ -677,7 +677,8 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
         // tick, before any early return, ABUSE_SHADOW or not: switched off,
         // the open visits still go out (cheap when there are none).
         e.flushClientLedger(now)
-        // distributed_vhost (distributed_vhost.go, shadow): the same way.
+        // distributed_vhost (distributed_vhost.go, shadow): its lines;
+        // switched off, it forgets what it held.
         e.flushDistributedVhost(now)
         if !havePaths && !haveThr && !haveUniqUA && !haveUniqPathsIP && !haveUniqHostsIP && !haveUniqPathsVhost && !haveSubnet && !haveVhostManual && !haveVhostAuto && !e.cfg.AbuseShadow { return }
 
