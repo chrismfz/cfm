@@ -236,9 +236,27 @@ write:
   and the manifest below is bound to it with its blob there (its mtime is
   re-stamped instead);
 - is refused for an empty index;
-- is refused when it would shrink the file by more than a third, unless the
-  file is over an hour old or the daemon runs with
-  `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1`.
+- never loses more than a third of the file's names at once (names lost,
+  whatever the scan gained). The names the scan lost keep their previous pairs in the file, each until this daemon
+  has missed it for an hour, next to everything the scan did find, so
+  renewals and new sites still go through (`snapshot_hold.go`; log line
+  `shrink guard`). A write comes only with a Refresh, so a removed site
+  goes within about two hours. A name is not held on an expired pair, nor
+  when the scan has a valid wildcard for it: the edge looks an exact name up
+  first, so the old pair would hide the good one. Names lost while a hold runs join it,
+  however few, each with its own hour. The clocks are the daemon's own: the
+  file's age does not count (a mount lost at boot after days of downtime is
+  held too), and a daemon restart starts them again (the file's version says
+  a hold runs), which keeps removed
+  names longer and holds nothing else back. A loss of a third or less, with
+  no hold running, is written at once, and a name whose files are lost but
+  that another source still covers with a worse pair is not missing, so not
+  held. `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1`
+  drops the missing names at once. A file with held names has a version of
+  its own (`held-…`), never the index's: `/dumpall` does not stream it, and
+  3b does not serve natively from it against the Lua's store. Until
+  2026-12-22 such a write was refused whole, renewals included, until the
+  file was an hour old.
 
 With every write it also writes, for cfm-edge's native certificate store
 (cfm-edge ROADMAP.md §4, phase 3c), in this order and with the same mode:

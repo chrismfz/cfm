@@ -507,11 +507,15 @@ the `dump.json` header, and the store's.
   `edgeHealthCertBehind` (10 min) after the index changed: `warn` (its loads
   fail or are refused: `edge_error_tail` with `cfm_certs_shadow`); within
   those 10 min, `ok` and not compared;
-- `dump.json` holds another version than the index: the daemon has not
-  written it (the snapshot's shrink guard holds a large drop back for an
-  hour, or a write failed), so the store cannot hold it: `ok`, not
-  compared, and the text says which versions; an unreadable `dump.json` is
-  `unknown`;
+- `dump.json` has a `held-` version: the last scan lost many names, and the
+  daemon keeps their previous pairs in the file for an hour or two
+  (`docs/ssl-collector.md`). `warn` (a lost mount, or a bulk removal), with
+  `snapshot_held` in the evidence; `native_behind` too when the store does
+  not hold that version 10 min after the file was written;
+- `dump.json` holds any other version than the index: the daemon has not
+  written it (a write on its way, or failed), so the store cannot hold it:
+  `ok`, not compared, and the text says which versions; an unreadable
+  `dump.json` is `unknown`;
 - `notconf` with the drop-in present and `bad`: `warn`; an edge config too
   old to report (`native=` absent), `none`, `empty`, `busy`: `unknown`;
 - no drop-in, or no cfm-edge active: `ok`, not measured.
