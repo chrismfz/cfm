@@ -3,11 +3,11 @@ package edgecli
 import (
 	"cfm/internal/clihelp"
 	"cfm/internal/edgecerts"
+	"cfm/internal/edgewaf"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"regexp"
 	"strings"
 )
 
@@ -27,10 +27,10 @@ import (
 // removes CFM's drop-in before an edge start or a deploy on such a binary.
 
 // wafDropIn is the drop-in cfm-edge.conf includes (a glob: absent = off).
-var wafDropIn = "/etc/cfm-edge/cfm-waf.conf"
+var wafDropIn = edgewaf.DropIn
 
 // wafRulesFile is the rules file the package ships (configs/cfm-waf.rules).
-var wafRulesFile = "/usr/share/cfm/configs/cfm-waf.rules"
+var wafRulesFile = edgewaf.RulesFile
 
 // wafSymbol is the export a cfm-edge with the engine has (its engine version).
 const wafSymbol = "cfm_waf_v1"
@@ -163,8 +163,9 @@ const wafUsage = `Usage: cfm edge waf [status]
   on        write /etc/cfm-edge/cfm-waf.conf (cfm_waf_rules with the rules this
             package ships), test the config and RELOAD the running edge;
             refused without the engine in cfm-edge, with cfm-edge not
-            running, or when the engine leaves a rule out (not_loaded=). A
-            failed test puts the old file back.
+            running, or when the engine leaves out a rule that is for it (one
+            whose engine_min is above the engine's is expected to be left out:
+            its Lua twin decides). A failed test puts the old file back.
   off       remove it, test the config and RELOAD the running edge
 The engine decides nothing: cfm_waf.lua's native_source says who decides
 per rule (phase 1: rule 416 in shadow, cfm-edge NATIVE-WAF.md).
@@ -199,32 +200,9 @@ func runWaf(args []string, d deps) int {
 	}
 }
 
-// wafLoadLineRE finds the engine's load line in `cfm-edge -t`'s output.
-var wafLoadLineRE = regexp.MustCompile(`ngx_cfm: cfm_waf_rules \S+: engine=\d+ [^\n]*`)
-
-// wafLoadProblem: what in the load line keeps `on` from going through (a
-// rule left out, or no rule loaded), or "" when every rule loaded. No load
-// line at all is a problem too: the test did not read the file.
-func wafLoadProblem(out []byte) string {
-	l := wafLoadLineRE.Find(out)
-	if l == nil {
-		return "the config test printed no cfm_waf_rules load line"
-	}
-	s := string(l)
-	if i := strings.Index(s, " error="); i >= 0 {
-		return "the engine loaded no rule:" + s[i:]
-	}
-	if i := strings.Index(s, " not_loaded="); i >= 0 {
-		return "the engine left rules out:" + s[i:]
-	}
-	if strings.Contains(s, " loaded=0") {
-		return "the engine loaded no rule"
-	}
-	return ""
-}
-
 // setWaf writes or removes the drop-in, tests the config (putting the old
-// file back when `on`'s test fails or leaves a rule out) and reloads a
+// file back when `on`'s test fails or leaves out a rule it should have
+// loaded: edgewaf.Rules.LoadProblem) and reloads a
 // running edge.
 func setWaf(d deps, on bool) int {
 	s := d.waf()
@@ -232,6 +210,7 @@ func setWaf(d deps, on bool) int {
 		fmt.Fprintf(d.errOut, "edge waf: cannot read %s: %v\n", wafDropIn, s.fileErr)
 		return 1
 	}
+	var rules edgewaf.Rules
 	if on {
 		switch s.engine {
 		case wafEngineNo:
@@ -256,8 +235,9 @@ func setWaf(d deps, on bool) int {
 			fmt.Fprintf(d.errOut, "edge waf: the running master (pid %d) lacks %s: it runs an older cfm-edge than the installed one; restart the edge into the new binary first (out of the path: cfm edge off, restart, cfm edge on)\n", s.masterPID, wafSymbol)
 			return 1
 		}
-		if _, err := os.Stat(wafRulesFile); err != nil {
-			fmt.Fprintf(d.errOut, "edge waf: no rules file: %v\n", err)
+		var err error
+		if rules, err = edgewaf.Read(wafRulesFile); err != nil {
+			fmt.Fprintf(d.errOut, "edge waf: cannot use the rules file: %v\n", err)
 			return 1
 		}
 		// already CFM's text: tested and reloaded again all the same, so a
@@ -300,6 +280,7 @@ func setWaf(d deps, on bool) int {
 		}
 	}
 
+	var newer []int
 	if _, statErr := os.Stat(bodyEdgeBin); statErr == nil {
 		out, terr := bodyRun(bodyEdgeBin, "-t")
 		if terr != nil {
@@ -312,7 +293,8 @@ func setWaf(d deps, on bool) int {
 			return 1
 		}
 		if on {
-			if p := wafLoadProblem(out); p != "" {
+			var p string
+			if p, newer = rules.LoadProblem(out); p != "" {
 				fmt.Fprintf(d.errOut, "edge waf: %s\n", p)
 				restore()
 				return 1
@@ -328,6 +310,9 @@ func setWaf(d deps, on bool) int {
 	}
 	line, bad := wafSummary(d.waf())
 	fmt.Fprintln(d.out, "Native WAF: "+line)
+	if len(newer) > 0 {
+		fmt.Fprintf(d.out, "(left out, for a newer cfm-edge: %s; the Lua decides them)\n", edgewaf.IDs(newer))
+	}
 	if !s.active {
 		fmt.Fprintf(d.out, "(%s is not running: nothing reloaded)\n", bodyUnit)
 	}

@@ -1603,12 +1603,28 @@ kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
 error log (at most 30 a minute per worker, with its `request_id`), and every
 comparison is counted: one `[cfm_waf] kind=waf_parity_summary v=1 rule=416
 window=300 … compared= agree= differ= no_line= not_done= not_loaded= no_ffi=
-resumed= malformed=` line per worker per 5 minutes it saw any (zero
-disagreements with zero `compared` is no evidence). A vhost that excludes 416
-or runs `critical_only` compares nothing. `CFG.native_source[416]` is the
-switch (`lua` / `shadow` / `native`); a hit counts only for a rule the
-worker's own set loaded (`cfm_waf_loaded_v1`), never on a challenge-resumed
-POST, and no line means the Lua's answer alone.
+resumed= malformed= nr= both_hit= lua_only= native_only= past=` line per
+worker per 5 minutes it saw any (zero disagreements with zero `compared` is no
+evidence, and neither is `agree` without `both_hit`: two misses agree too). A
+vhost that excludes 416 or runs `critical_only` compares nothing.
+`CFG.native_source[416]` is the switch (`lua` / `shadow` / `native`); a hit
+counts only for a rule the worker's own set loaded (`cfm_waf_loaded_v1`),
+never on a challenge-resumed POST, and no line means the Lua's answer alone.
+
+Two tokens an engine 2 will write are read already, so CFM can go out first:
+
+- `nr=<id>,…` names the rules whose input the engine did not have on this
+  request. The Lua decides those, and only those (`nr=` in the summary).
+- `past=1` marks a match past the 32 KB the Lua reads. It is counted
+  (`past=`) and never taken for a hit of the rule: the rule's ban would be
+  armed by bytes its Lua twin never saw.
+
+**A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
+carry a rule whose `engine_min` is above the node's engine; the engine leaves
+it out and the Lua decides it. `cfm edge waf on` and `edge_health` check M
+(`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
+(`internal/edgewaf`), never from the reason the engine prints: every rule with
+`engine_min` at most the engine's must be loaded, any other may be missing.
 
 ### Rule 417 — `rule_php_webshell_body_deep`
 

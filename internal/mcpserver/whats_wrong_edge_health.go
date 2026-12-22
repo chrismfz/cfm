@@ -83,6 +83,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"edge-reload-stale":      "edge reload did not take (old Lua, or the unit cannot reload)",
 	"served-cert":            "edge serves another certificate than the daemon's index",
 	"certs-serve":            "native certificate serve= next to a cfm-edge that cannot read it",
+	"waf-native-rules":       "native WAF rules the edge does not run",
 }
 
 func edgeHealthTitle(check string) string {
