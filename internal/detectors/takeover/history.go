@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"cfm/internal/logging"
 )
 
 // HistoryPath is the store's file. A var so tests point it at a temp dir
@@ -49,7 +51,17 @@ func dayNum(t time.Time) int32 { return int32(t.UTC().Unix() / 86400) }
 // them (prune drops the older).
 type seen struct {
 	Days []int32 `json:"d"`
+	// Since: when it was first learned (unix); a place is known only once it
+	// is settle old (ripe)
+	Since int64 `json:"s,omitempty"`
 }
+
+// settle: a place learned this recently is not known yet. A thief's first
+// session may well be a quiet one: it must not make the next, an hour later,
+// come from a usual place. By the next day an owner's trip is known.
+const settle = 24 * time.Hour
+
+func (s *seen) ripe(at time.Time) bool { return at.Sub(time.Unix(s.Since, 0)) >= settle }
 
 func (s *seen) last() int32 {
 	if len(s.Days) == 0 {
@@ -102,6 +114,14 @@ type keyUse struct {
 	CC map[string]*seen `json:"cc,omitempty"`
 }
 
+// row is one detection_history row.
+type row struct {
+	Severity string    `json:"sev"`
+	Key      string    `json:"key"`
+	Message  string    `json:"msg"`
+	When     time.Time `json:"when"`
+}
+
 // incident is a published finding: one per account and place, so a thief
 // seen on cPanel, webmail and ssh, from however many addresses, is one alert,
 // sent again only when worse. A place that became a finding is never learned,
@@ -151,25 +171,43 @@ type history struct {
 	// Exempt: "token|user" of the sessions root opened from WHM, with their
 	// last use: a session outlives its place in memory
 	Exempt map[string]int64 `json:"exempt,omitempty"`
-	// Open: the sessions from a new place still open at the save
-	Open  []*session `json:"open,omitempty"`
-	dirty bool
+	// Open: the sessions from a new place still open at the save, and what a
+	// restart needs to go on with them: the uploads' facts not matched yet,
+	// and who opened the sessions WHM handed over
+	Open    []*session          `json:"open,omitempty"`
+	Uploads map[string][]upload `json:"uploads,omitempty"`
+	Links   []sessionNew        `json:"links,omitempty"`
+	// Rows: detection_history rows the store has not taken yet
+	Rows []row `json:"rows,omitempty"`
+	// CPanel: cPanel's history was built (its archives and access_log read)
+	CPanel bool `json:"cpanel,omitempty"`
+	dirty  bool
 }
 
 func newHistory(now time.Time) *history {
 	return &history{Version: historyVersion, Since: now, Accounts: map[string]*account{}, Pos: map[string]filePos{}, Published: map[string]incident{}, Exempt: map[string]int64{}}
 }
 
-// loadHistory reads the store; ok=false when there is none or it cannot be
-// read (a new store then covers nothing yet).
-func loadHistory(path string, now time.Time) (*history, bool) {
+// loadHistory reads the store. ok=false is a node without one: a new store,
+// covering nothing yet. An error is a store that is there and could not be
+// read (try again later); one that does not parse is moved aside, never
+// overwritten: the ssh and FTP history cannot be built again.
+func loadHistory(path string, now time.Time) (h *history, ok bool, err error) {
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		return newHistory(now), false
+	if os.IsNotExist(err) {
+		return newHistory(now), false, nil
 	}
-	var h history
-	if json.Unmarshal(raw, &h) != nil || h.Version != historyVersion || h.Accounts == nil || h.Since.IsZero() || h.Since.After(now.Add(time.Hour)) {
-		return newHistory(now), false
+	if err != nil {
+		return nil, false, err
+	}
+	h = &history{}
+	if uerr := json.Unmarshal(raw, h); uerr != nil || h.Version != historyVersion || h.Accounts == nil {
+		aside := fmt.Sprintf("%s.bad-%d", path, now.Unix())
+		if err := os.Rename(path, aside); err != nil {
+			return nil, false, fmt.Errorf("unreadable, and not moved aside: %w", err)
+		}
+		logging.Logf("[account_takeover] %s cannot be read (%v, version %d): kept as %s, starting over", path, uerr, h.Version, aside)
+		return newHistory(now), false, nil
 	}
 	if h.Pos == nil {
 		h.Pos = map[string]filePos{}
@@ -193,7 +231,7 @@ func loadHistory(path string, now time.Time) (*history, bool) {
 			}
 		}
 	}
-	return &h, true
+	return h, true, nil
 }
 
 // save writes the store atomically (0600: it says where every account logs
@@ -218,6 +256,10 @@ func (h *history) save(path string, now time.Time) error {
 		return err
 	}
 	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil { // a power cut must not leave an empty store
 		tmp.Close()
 		return err
 	}
@@ -265,19 +307,19 @@ func (h *history) learn(acct, key, cc string, asn uint, at time.Time) {
 				}
 				delete(a.Keys, oldest)
 			}
-			k = &keyUse{CC: map[string]*seen{}}
+			k = &keyUse{seen: seen{Since: at.Unix()}, CC: map[string]*seen{}}
 			a.Keys[key] = k
 		}
 		changed = k.add(day) || changed
 		if cc != "" {
-			changed = touch(k.CC, cc, day, maxCountriesPerAc) || changed
+			changed = touch(k.CC, cc, at, maxCountriesPerAc) || changed
 		}
 	} else {
 		if cc != "" {
-			changed = touch(a.CC, cc, day, maxCountriesPerAc) || changed
+			changed = touch(a.CC, cc, at, maxCountriesPerAc) || changed
 		}
 		if asn != 0 {
-			changed = touch(a.ASN, asnKey(asn), day, maxASNsPerAc) || changed
+			changed = touch(a.ASN, asnKey(asn), at, maxASNsPerAc) || changed
 		}
 	}
 	if changed {
@@ -285,7 +327,7 @@ func (h *history) learn(acct, key, cc string, asn uint, at time.Time) {
 	}
 }
 
-func touch(m map[string]*seen, k string, day int32, max int) bool {
+func touch(m map[string]*seen, k string, at time.Time, max int) bool {
 	s := m[k]
 	if s == nil {
 		if len(m) >= max {
@@ -297,10 +339,31 @@ func touch(m map[string]*seen, k string, day int32, max int) bool {
 			}
 			delete(m, oldest)
 		}
-		s = &seen{}
+		s = &seen{Since: at.Unix()}
 		m[k] = s
 	}
-	return s.add(day)
+	if t := at.Unix(); t < s.Since {
+		s.Since = t
+	}
+	return s.add(dayNum(at))
+}
+
+// forget takes back what a finding's country was learned from: at the
+// session's start it was not known, so all of it came since.
+func (h *history) forget(acct, key, cc string) {
+	a := h.Accounts[acct]
+	if a == nil {
+		return
+	}
+	if key == "" {
+		delete(a.CC, cc)
+	} else if k := a.Keys[key]; k != nil {
+		delete(k.CC, cc)
+		if len(k.CC) == 0 {
+			delete(a.Keys, key)
+		}
+	}
+	h.dirty = true
 }
 
 func (h *history) evictAccount() {
@@ -329,6 +392,15 @@ func (h *history) prune(now time.Time, keepDays int) {
 			delete(h.Exempt, k)
 			h.dirty = true
 		}
+	}
+	// Nothing seen for a month before now: the node was off that long, or
+	// its clock is wrong. Forgetting can wait until logins come again.
+	newest := int32(0)
+	for _, a := range h.Accounts {
+		newest = max(newest, a.last())
+	}
+	if dayNum(now)-newest > 31 {
+		return
 	}
 	cut := dayNum(now) - int32(keepDays)
 	for k, a := range h.Accounts {
@@ -372,7 +444,9 @@ type view struct {
 	Keys    map[string]bool
 }
 
-func (h *history) view(acct string) view {
+// view is acct's history as known at at: what was learned within settle of it
+// does not count yet.
+func (h *history) view(acct string, at time.Time) view {
 	v := view{CCDays: map[string]int{}, ASNs: map[string]int{}, KeyCC: map[string]int{}, Keys: map[string]bool{}}
 	a := h.Accounts[acct]
 	if a == nil {
@@ -380,6 +454,9 @@ func (h *history) view(acct string) view {
 	}
 	days := map[int32]bool{}
 	for cc, s := range a.CC {
+		if !s.ripe(at) {
+			continue
+		}
 		v.CCDays[cc] = len(s.Days)
 		for _, d := range s.Days {
 			days[d] = true
@@ -387,11 +464,18 @@ func (h *history) view(acct string) view {
 	}
 	v.PwDays = len(days)
 	for k, s := range a.ASN {
-		v.ASNs[k] = len(s.Days)
+		if s.ripe(at) {
+			v.ASNs[k] = len(s.Days)
+		}
 	}
 	for f, k := range a.Keys {
-		v.Keys[f] = true
+		if k.ripe(at) {
+			v.Keys[f] = true
+		}
 		for cc, s := range k.CC {
+			if !s.ripe(at) {
+				continue
+			}
 			v.KeyCC[cc] = max(v.KeyCC[cc], len(s.Days))
 			for _, d := range s.Days {
 				days[d] = true
@@ -415,11 +499,18 @@ func (v view) merge(o view) view {
 	return v
 }
 
-// places are the countries a login with cred is judged against: a key's, the
-// password's and any key's; the password's, its own, and the keys' only when
-// the password was never seen in use.
-func (v view) places(cred string, cpanel bool) map[string]int {
-	if cred == "" && (cpanel || len(v.CCDays) > 0) {
+// ownPlaces reports a login judged against the password's places alone: any
+// cPanel session, and an ssh or FTP password used on minDays days or more.
+// One used less (root, who logs in with keys, and once with a password) has
+// no usual place of its own: the keys' count too, or it would not be judged.
+func (v view) ownPlaces(cred string, cpanel bool, minDays int) bool {
+	return cred == "" && (cpanel || v.PwDays >= minDays)
+}
+
+// places are the countries a login with cred is judged against: the
+// password's (ownPlaces), else the password's and any key's.
+func (v view) places(cred string, cpanel bool, minDays int) map[string]int {
+	if v.ownPlaces(cred, cpanel, minDays) {
 		return v.CCDays
 	}
 	out := map[string]int{}
@@ -434,8 +525,8 @@ func (v view) places(cred string, cpanel bool) map[string]int {
 
 // days are the login days behind places: a login used on fewer than
 // MIN_HISTORY_DAYS of them has no usual place yet.
-func (v view) days(cred string, cpanel bool) int {
-	if cred == "" && (cpanel || len(v.CCDays) > 0) {
+func (v view) days(cred string, cpanel bool, minDays int) int {
+	if v.ownPlaces(cred, cpanel, minDays) {
 		return v.PwDays
 	}
 	return v.AnyDays

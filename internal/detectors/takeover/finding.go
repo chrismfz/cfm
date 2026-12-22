@@ -12,7 +12,7 @@ import (
 )
 
 func (e *Engine) finding(s *session, sev string) Finding {
-	places := s.hist.places(s.Cred, s.Service == svcCPanel)
+	places := s.hist.places(s.Cred, s.Service == svcCPanel, e.cfg.MinHistoryDays)
 	f := Finding{
 		Severity: sev, Key: incidentKey(s), Account: s.Account, Service: s.Service, User: s.User,
 		Client: s.Client, ClientKey: s.Key, Country: s.CC, ASN: s.ASN,
@@ -71,9 +71,7 @@ func (e *Engine) finding(s *session, sev string) Finding {
 			}
 			var ex []filePart
 			switch k {
-			case actUpload:
-				ex = e.execUploads(s)
-			case actFTPUpload:
+			case actUpload, actFTPUpload:
 				ex = s.Files
 			}
 			if len(ex) > 0 {
@@ -146,6 +144,8 @@ func originText(s *session) string {
 		return "opened through WHM's create_user_session API" + by + " (a billing panel's or WHM's \"log in to cPanel\")"
 	case originTransfer:
 		return "opened from WHM" + by
+	case originCall:
+		return "calls with no session (the password sent along, or an API token)"
 	case originLink:
 		return "opened from a session link"
 	}

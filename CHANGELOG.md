@@ -40,10 +40,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   already read; ssh keys are only learned for the first 14 days. The first run
   builds each cPanel account's history from cPanel's monthly archives. Every
   node runs it, also without an `[account_takeover]` section. Replayed on
-  four weeks of logs of six nodes it flags the 2026-12-21 takeover on orion
-  (a WHMCS login without 2FA used from the US, a PHP mailer uploaded) and
-  four more logins, all warnings.
+  four weeks of logs of six nodes it flags the takeover it was written for (a
+  WHMCS login without 2FA, a PHP mailer uploaded) and five more logins, all
+  warnings.
   `docs/account-takeover.md`.
+
+### Fixed
+- **A detector reading the journal no longer misses lines.** Each run asked
+  for the entries from the second after the last one read, so a line logged
+  later in that same second was never seen: a failed login in the middle of a
+  burst, or a successful one next to it. The next run now takes up at the
+  exact line. (After a daemon restart it is still the whole second.)
 
 ## 2026.12.21
 

@@ -85,3 +85,11 @@ func TestOptionalLog(t *testing.T) {
 		}
 	}
 }
+
+// One login feed and one store: a second section is refused.
+func TestAccountTakeoverHasOneInstance(t *testing.T) {
+	f, _ := getFactory(accountTakeoverType)
+	if d, err := f(accountTakeoverType+":two", accountTakeoverDefaults(), KV{}); err == nil || d != nil {
+		t.Fatalf("a second instance was built: %v %v", d, err)
+	}
+}

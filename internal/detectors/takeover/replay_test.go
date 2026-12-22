@@ -129,7 +129,7 @@ func TestReplayDir(t *testing.T) {
 		return out
 	}
 	var got []Finding
-	e.publish = func(f Finding) bool { got = append(got, f); return true }
+	e.publish = func(f Finding) { got = append(got, f) }
 	var last time.Time
 	judged, novel := map[string]map[string]bool{}, map[string]string{}
 	for _, x := range evs {

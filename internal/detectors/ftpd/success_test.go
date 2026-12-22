@@ -23,6 +23,8 @@ func TestParseSuccess(t *testing.T) {
 			logins.Event{At: now, User: "dev@shop.example.gr", IP: "203.0.113.5", Upload: true, Ext: "php"}},
 		{`srv pure-ftpd[3]: (shop@2001:db8::5) [NOTICE] /home/shop/www.d/README uploaded  (7 bytes, 1.19KB/sec)`,
 			logins.Event{At: now, User: "shop", IP: "2001:db8::5", Upload: true}},
+		{`Dec  2 01:45:14 srv pure-ftpd: (?@203.0.113.5) [INFO] shop is now logged in`,
+			logins.Event{At: time.Date(2026, 12, 2, 1, 45, 14, 0, time.Local), User: "shop", IP: "203.0.113.5"}},
 		// a path holding another line's words is still an upload
 		{`srv pure-ftpd[3]: (shop@203.0.113.5) [NOTICE] /home/shop/a is now logged in/x.php uploaded  (7 bytes, 1KB/sec)`,
 			logins.Event{At: now, User: "shop", IP: "203.0.113.5", Upload: true, Ext: "php"}},

@@ -59,7 +59,7 @@ func TestDetectorEndToEnd(t *testing.T) {
 	if err := d.RunOnce(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
-	if v := d.hist.view("shopacct"); v.PwDays != 10 || v.CCDays["GR"] != 10 {
+	if v := d.hist.all("shopacct"); v.PwDays != 10 || v.CCDays["GR"] != 10 {
 		t.Fatalf("history not built from the old log: %+v", v)
 	}
 	if _, err := os.Stat(HistoryPath); err != nil {
@@ -82,7 +82,7 @@ func TestDetectorEndToEnd(t *testing.T) {
 		t.Fatalf("rows %v alerts %v", rows, alerts)
 	}
 	mu.Unlock()
-	saved, ok := loadHistory(HistoryPath, time.Now())
+	saved, ok, _ := loadHistory(HistoryPath, time.Now())
 	if !ok || saved.Pos[acc].Offset == 0 || saved.SavedAt.Before(at.Add(-time.Second)) {
 		t.Fatalf("not saved at once after the publish: %+v", saved)
 	}
@@ -116,13 +116,13 @@ func TestDetectorNoCPanel(t *testing.T) {
 	if err := d.RunOnce(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if d.hist.view("deploy").CCDays["GR"] != 1 {
+	if d.hist.all("deploy").CCDays["GR"] != 1 {
 		t.Fatalf("not learned: %+v", d.hist.Accounts)
 	}
 	if err := d.Shutdown(); err != nil {
 		t.Fatal(err)
 	}
-	if h, ok := loadHistory(HistoryPath, time.Now()); !ok || h.Accounts["deploy"] == nil {
+	if h, ok, _ := loadHistory(HistoryPath, time.Now()); !ok || h.Accounts["deploy"] == nil {
 		t.Fatalf("not saved: %+v %v", h, ok)
 	}
 }
@@ -203,7 +203,7 @@ func TestDetectorSeedsFromArchives(t *testing.T) {
 	if d.seeding {
 		t.Fatal("still seeding after 20 runs")
 	}
-	v := d.hist.view("shopacct")
+	v := d.hist.all("shopacct")
 	if v.PwDays != 6 || v.CCDays["GR"] != 6 || v.CCDays["US"] != 0 {
 		t.Fatalf("history: %+v", v)
 	}

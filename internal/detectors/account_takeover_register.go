@@ -1,6 +1,7 @@
 package detectors
 
 import (
+	"fmt"
 	"net/netip"
 	"strings"
 	"time"
@@ -103,6 +104,10 @@ func init() {
 		DefaultsTemplate: map[string]string(def),
 	})
 	Register(accountTakeoverType, func(section string, kv KV, global KV) (core.PeriodicDetector, error) {
+		if section != accountTakeoverType {
+			// one login feed, one store: two would each see half of it
+			return nil, fmt.Errorf("only one [%s] section can run; [%s] is not started", accountTakeoverType, section)
+		}
 		cfg := takeover.DetectorConfig{
 			Every:        kvDur(kv, "EVERY", 10*time.Second),
 			AccessLog:    optionalLog(kv, "ACCESS_LOG", def["ACCESS_LOG"]),

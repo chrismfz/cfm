@@ -75,22 +75,20 @@ func sinks() (HistorySink, NotifySink) {
 	return historySink, notifySink
 }
 
-// deliver publishes one finding: the daemon log always, the notifier once,
-// the history row until it is written. With no history sink (the
-// webdetector off) the finding counts as delivered: there is nowhere to
-// retry to.
-func deliver(f Finding) bool {
-	hs, ns := sinks()
-	if !f.Retry {
-		logging.Logf("[account_takeover] %s %s", f.Severity, f.Message)
-		if ns != nil {
-			ns(f)
-		}
+// notifyFinding is a finding's one alert: the daemon log and the notifier.
+func notifyFinding(f Finding) {
+	logging.Logf("[account_takeover] %s %s", f.Severity, f.Message)
+	if _, ns := sinks(); ns != nil {
+		ns(f)
 	}
-	if hs == nil {
-		return true
-	}
-	return hs(Type, f.Severity, f.Key, f.Message, f.When)
+}
+
+// recordRow writes one detection_history row; false keeps it for the next
+// run. No sink yet is no answer either: at the daemon's start this detector
+// may run before the webdetector has registered it.
+func recordRow(r row) bool {
+	hs, _ := sinks()
+	return hs != nil && hs(Type, r.Severity, r.Key, r.Message, r.When)
 }
 
 // DetectorConfig is the [account_takeover] section.
@@ -124,6 +122,7 @@ type Detector struct {
 	loaded   bool
 	cpanel   bool // cPanel's access_log is here
 	lastSave time.Time
+	loadErr  string // the last load error logged
 	// seeding: the history is being built (archives, then the access_log
 	// from its start); nothing is saved until it is, so a restart midway
 	// starts over rather than keep half a history
@@ -158,46 +157,64 @@ func (d *Detector) Name() string {
 
 func (d *Detector) Every() time.Duration { return d.cfg.Every }
 
-// load reads the store and opens the logs at their saved positions. With no
-// store, the access_log is read from its start to build the history (learn
-// only: nothing before now is judged), the other logs from their end.
-func (d *Detector) load(now time.Time) {
-	h, ok := loadHistory(HistoryPath, now)
-	d.hist = h
-	judgeFrom := now // building the history: what came before only teaches
-	if ok {
-		// the logs go on where the store left off, and so do its open
-		// sessions: all of it is judged, however long the daemon was down
-		judgeFrom = time.Time{}
+// load reads the store and opens the logs at their saved positions; false
+// when the store is there and could not be read (tried again next run). With
+// cPanel's history not built yet, its archives and access_log are read from
+// their start (learn only: nothing before now is judged).
+func (d *Detector) load(now time.Time) bool {
+	h, ok, err := loadHistory(HistoryPath, now)
+	if err != nil {
+		if d.loadErr != err.Error() {
+			d.loadErr = err.Error()
+			logging.Logf("[account_takeover] %v: not judging until it can be read", err)
+		}
+		return false
 	}
-	// the logs' times are whole seconds
-	d.eng = newEngine(d.cfg.Engine, h, judgeFrom.Truncate(time.Second))
+	d.loadErr = ""
+	d.hist = h
+	d.cpanel = d.accessLogPresent()
+	d.seeding = d.cpanel && !h.CPanel
+	// Judged is everything after the store's own positions, however long the
+	// daemon was down; only what builds cPanel's history is not.
+	judgeFrom := time.Time{}
+	if d.seeding {
+		judgeFrom = now.Truncate(time.Second) // the logs' times are whole seconds
+	}
+	d.eng = newEngine(d.cfg.Engine, h, judgeFrom)
 	d.eng.geo, d.eng.gateway, d.eng.self, d.eng.ownersOf = defaultGeo, defaultGateway, core.IsSelfIP, defaultOwners
 	d.eng.hijacked = defaultHijacked
-	d.eng.publish = deliver
+	d.eng.publish, d.eng.record = notifyFinding, recordRow
 	d.eng.resume()
-	d.cpanel = false
-	if _, err := os.Stat(d.cfg.AccessLog); err == nil {
-		d.cpanel = true
-		d.access = d.tailer(d.cfg.AccessLog, !ok)
+	d.access, d.sess, d.body = nil, nil, nil
+	if d.cpanel {
+		d.access = d.tailer(d.cfg.AccessLog, d.seeding)
 		d.sess = d.tailer(d.cfg.SessionLog, false)
 		d.body = d.tailer(d.cfg.BodyFactsLog, false)
 	}
-	d.seeding = !ok && d.cpanel
 	if d.seeding {
 		d.archives = archivesWithin(d.cfg.ArchiveDir, now, d.eng.cfg.HistoryDays)
 	}
 	d.lastSave = now
 	d.loaded = true
-	switch {
-	case ok:
-		logging.Logf("[account_takeover] history of %d accounts since %s", len(h.Accounts), h.Since.UTC().Format(time.RFC3339))
-	case !d.cpanel:
-		logging.Logf("[account_takeover] no history yet and no cPanel here: learning from the ssh and FTP logins")
-	default:
-		logging.Logf("[account_takeover] no history yet: reading %d archive(s) of %s and %s from its start to build it (learn only)",
-			len(d.archives), d.cfg.ArchiveDir, d.cfg.AccessLog)
+	if ok {
+		logging.Logf("[account_takeover] history of %d logins since %s", len(h.Accounts), h.Since.UTC().Format(time.RFC3339))
 	}
+	switch {
+	case d.seeding:
+		logging.Logf("[account_takeover] building cPanel's history from %d archive(s) of %s and %s (learn only)",
+			len(d.archives), d.cfg.ArchiveDir, d.cfg.AccessLog)
+	case !d.cpanel && !ok:
+		logging.Logf("[account_takeover] no cPanel here: learning from the ssh and FTP logins")
+	}
+	return true
+}
+
+func (d *Detector) accessLogPresent() bool {
+	if d.cfg.AccessLog == "" {
+		return false
+	}
+	_, err := os.Stat(d.cfg.AccessLog)
+	return err == nil
 }
 
 func (d *Detector) tailer(path string, fromStart bool) *core.FileTailer {
@@ -205,10 +222,10 @@ func (d *Detector) tailer(path string, fromStart bool) *core.FileTailer {
 		return nil
 	}
 	t := core.NewFileTailer(path)
-	if p, ok := d.hist.Pos[path]; ok {
-		t.ApplyResume(p.Inode, p.Offset)
-	} else if fromStart {
+	if fromStart {
 		t.StartAtEnd = false
+	} else if p, ok := d.hist.Pos[path]; ok {
+		t.ApplyResume(p.Inode, p.Offset)
 	}
 	return t
 }
@@ -219,8 +236,14 @@ func (d *Detector) RunOnce(ctx context.Context, _ chan<- core.Alert) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
-	if !d.loaded {
-		d.load(now)
+	if d.loaded && !d.cpanel && d.accessLogPresent() {
+		// cPanel's log came up after the first run: its history is still to
+		// be built
+		d.save(now)
+		d.loaded = false
+	}
+	if !d.loaded && !d.load(now) {
+		return nil
 	}
 	saveNow := false
 	// the reported logins wait until the history is built: judged against
@@ -236,18 +259,28 @@ func (d *Detector) RunOnce(ctx context.Context, _ chan<- core.Alert) error {
 	budget := d.cfg.MaxLinesPerRun
 	budget -= d.read(ctx, d.sess, budget, d.eng.OnSessionLine)
 	budget -= d.read(ctx, d.body, budget, d.eng.OnBodyLine)
+	behind := false // more of the access_log is waiting
 	if len(d.archives) > 0 {
+		behind = true
 		d.readArchive(ctx, budget)
 	} else {
 		n := d.read(ctx, d.access, budget, d.eng.OnAccessLine)
-		if d.seeding && n < budget && ctx.Err() == nil {
+		behind = d.access != nil && (n >= budget || ctx.Err() != nil)
+		if d.seeding && !behind && d.opened(d.access) {
 			d.seeding = false
 			d.eng.seedSkip = map[string]bool{}
+			d.hist.CPanel = true
 			logging.Logf("[account_takeover] history built: %d accounts", len(d.hist.Accounts))
 			saveNow = true
 		}
 	}
-	d.eng.Tick(now)
+	// While a backlog is read, the logs' clock is behind the wall's: a
+	// session half read would look long closed.
+	at := now
+	if behind && !d.eng.lastLine.IsZero() && d.eng.lastLine.Before(now) {
+		at = d.eng.lastLine
+	}
+	d.eng.Tick(at)
 	// the positions move on every run: save every SaveEvery, and at once
 	// when a restart would lose or repeat something (a publish, a session
 	// from a new place)
@@ -277,6 +310,13 @@ func (d *Detector) read(ctx context.Context, t *core.FileTailer, max int, fn fun
 		}
 	}
 	return n
+}
+
+// opened reports a log that was open at least once: one that could not be
+// (rotated this moment) has not been read to its end.
+func (d *Detector) opened(t *core.FileTailer) bool {
+	_, ino, _ := t.Position()
+	return ino != 0
 }
 
 func (d *Detector) save(now time.Time) {

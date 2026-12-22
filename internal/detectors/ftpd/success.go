@@ -20,13 +20,15 @@ import (
 //
 //	pure-ftpd[1]: (dev@example.gr@203.0.113.5) [NOTICE] /home/shop/www/x.php uploaded  (762 bytes, 136.19KB/sec)
 //
+// (the PID may be missing: a daemon can log without one).
+//
 // Each is anchored where the client's own text (a user name it tried, a file
 // name) cannot stand in for it.
 var (
-	rePureLogin  = regexp.MustCompile(logins.LinePrefix + `pure-?ftpd\[\d+\]: \([^()\s]*@([0-9a-fA-F:.]+)\) \[INFO\] (\S+) is now logged in\s*$`)
-	rePureUpload = regexp.MustCompile(logins.LinePrefix + `pure-?ftpd\[\d+\]: \(([^()\s]+)@([0-9a-fA-F:.]+)\) \[NOTICE\] (.*) uploaded  ?\(\d+ bytes`)
+	rePureLogin  = regexp.MustCompile(logins.LinePrefix + `pure-?ftpd(?:\[\d+\])?: \([^()\s]*@([0-9a-fA-F:.]+)\) \[INFO\] (\S+) is now logged in\s*$`)
+	rePureUpload = regexp.MustCompile(logins.LinePrefix + `pure-?ftpd(?:\[\d+\])?: \(([^()\s]+)@([0-9a-fA-F:.]+)\) \[NOTICE\] (.*) uploaded  ?\(\d+ bytes`)
 	reProLogin   = regexp.MustCompile(logins.LinePrefix + `proftpd\[\d+\]:? [^()]*\([^()\[\]\s]*\[([0-9a-fA-F:.]+)\]\): USER (\S+): Login successful\.?\s*$`)
-	reVsLogin    = regexp.MustCompile(logins.LinePrefix + `vsftpd\[\d+\]: (?:\[pid \d+\] )?\[([^\[\]\s]+)\] OK LOGIN: Client "([0-9a-fA-F:.]+)"\s*$`)
+	reVsLogin    = regexp.MustCompile(logins.LinePrefix + `vsftpd(?:\[\d+\])?: (?:\[pid \d+\] )?\[([^\[\]\s]+)\] OK LOGIN: Client "([0-9a-fA-F:.]+)"\s*$`)
 )
 
 // ParseSuccess reads a successful FTP login or a finished upload; ok=false

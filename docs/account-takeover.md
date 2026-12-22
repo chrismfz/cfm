@@ -26,24 +26,22 @@ Code:
 - `internal/logingeo`: the geo lookup and the corporate-gateway list, shared
   with the mail hijack check.
 
-## The incident behind it (2026-12-21, orion)
+## The incident behind it (December 2026)
 
-A customer's billing-panel (WHMCS) login, with no 2FA, was used from a US
-residential address:
+A customer's billing-panel (WHMCS) login, with no 2FA, was used from a country
+the account had never been used from:
 
-1. 19:31:51 EET: logged into the client area.
-2. "Login to cPanel": WHMCS called WHM's `create_user_session`, and the
-   visitor used the one-time
+1. "Login to cPanel" in the client area: WHMCS called WHM's
+   `create_user_session`, and the visitor used the one-time
    `/cpsessN/login/?session=<user>:<id>:create_user_session,…` link a second
    later.
-3. Changed a mailbox's password twice and opened its webmail.
-4. 19:36 and 19:38: uploaded a PHP mass mailer through
+2. A mailbox's password was changed twice and its webmail opened.
+3. Within 7 minutes a PHP mass mailer was uploaded through
    `POST /cpsessN/execute/Fileman/upload_files`.
 
-Imunify found the files afterwards. CFM saw nothing: `cfm_panel.lua` reads no
-bodies on the panel ports, and an owner's session is not an attack. The
-account had logged in to cPanel on 9 days in the year before, all from a
-Greek ISP.
+Another product found the files afterwards. CFM saw nothing: `cfm_panel.lua`
+reads no bodies on the panel ports, and an owner's session is not an attack.
+The account had logged in to cPanel on 9 days in the year before.
 
 ## Where the logins come from
 
@@ -60,7 +58,8 @@ logs, through `internal/logins`. No log is read a second time.
 So a service is watched only while its reader runs: with `[ssh_auth]` or
 `[ftpd]` off, its logins are not seen. Each line is matched from its start, so
 a user name an attacker tried ("Invalid user Accepted password for root …")
-never reads as a login. The host's own logins (loopback, its own addresses)
+never reads as a login. A line read from the journal keeps the journal's
+time. The host's own logins (loopback, its own addresses)
 are not taken.
 
 **cPanel's sessions** are read here:
@@ -76,7 +75,9 @@ WHM requests (ports 2086/2087: a reseller's or root's own session) are not
 read.
 
 A cPanel session is one `/cpsessN/` token. Its client and its place are its
-first request's. How it was opened is its **origin**, part of the finding:
+first request's; a refused request (4xx/5xx) opens none. Calls with no token
+(`/execute/…`, `/json-api/cpanel` with the password sent along, or a cPanel
+API token) are one session per user and client. How it was opened is its **origin**, part of the finding:
 
 | origin | seen as |
 |---|---|
@@ -84,7 +85,13 @@ first request's. How it was opened is its **origin**, part of the finding:
 | `api_session` | a `session=<user>:<id>:create_user_session` link: a session made through WHM's API. A billing panel's "Login to cPanel" (WHMCS), or any caller with a WHM API token; the creator is the token's owner (`root` for WHMCS) |
 | `whm_transfer` | a `session=<user>:<id>,…` link whose `session_log` line says `handle_auth_transfer`, `xfercpanel`: opened from WHM by root or a reseller |
 | `session_link` | a session link `session_log` did not explain |
+| `api_call` | calls with no session. The log does not say whether a password or an API token was sent, so they are kept apart from the password's places, as an ssh key's are |
 | `unknown` | the token was already open when the detector first saw it |
+
+`session_log` may be read after the login line: a session link not explained
+yet is explained when its line comes, and a finding on it waits up to a
+minute for that. Once root's, a session stays root's, also after a pause or a
+restart.
 
 ## The history
 
@@ -99,7 +106,11 @@ against its owner's places too.
 An entry holds, per country (and, for the password, per ASN), the days it was
 used from there, over `HISTORY_DAYS` (365). Countries and networks are kept,
 never addresses. It is stored in `/var/lib/cfm/account_takeover.json` (0600),
-with the logs' read positions and the sessions from a new place still open.
+with the logs' read positions, the sessions from a new place still open, and
+the history rows not written yet. A store that does not parse is moved aside
+(`….bad-<time>`) and said in the log, never overwritten; one that cannot be
+read stops the judging until it can. Nothing is forgotten when the clock is
+more than a month past the last login seen.
 
 **Places are kept per credential.** What the password was used from and what
 each ssh key was used from are apart. A deploy key run from a US build
@@ -111,18 +122,23 @@ which is the thief's.
 | login | teaches |
 |---|---|
 | cPanel session, ssh password, FTP as the account | the password's places |
-| ssh key | that key's places |
+| ssh key | that key's places (a login from an address with no country teaches it nothing) |
+| calls with no session | their own places |
 | FTP virtual user | its own places, never its owner's |
-| webmail, IMAP, POP3, SMTP | nothing: a thief opens webmail too (2026-12-21), and a mailbox's user abroad is not the account's owner |
+| webmail, IMAP, POP3, SMTP | nothing: a thief opens webmail too, as in the incident, and a mailbox's user abroad is not the account's owner |
 | `ALLOW_NETS`, root's own WHM transfer, the host itself | nothing, and is not judged |
 
 - A session from a known place is learned when it starts, and on each further
   day it is used.
-- One from a new place is learned only once its window closed with no finding
-  (the owner abroad), and never while a finding about that account and
-  country is fresh or on its way in another session.
-- One that became a finding is **never** learned, so a thief who comes back is
-  still somewhere new.
+- One from a new place is learned once its window closed with no finding (the
+  owner abroad), and is **known a day later**. A thief's first session may
+  well be a quiet one: it must not make the next, an hour later, come from a
+  usual place.
+- A finding **takes its country back**: whatever a quiet session taught since
+  it began is forgotten, and nothing is learned from there while the finding
+  is fresh. A thief who comes back is still somewhere new.
+- A new network in a known country is learned with its first finding: an owner
+  who changes provider is told of once.
 - An open session from a new place survives a restart, with what it did and
   its body facts: a config change or a log rotation rebuilds the detector.
 
@@ -130,10 +146,10 @@ which is the thief's.
 archives modified within `HISTORY_DAYS`, oldest first, then the live
 `access_log` from its start, learning only. Nothing is saved until it is
 built, so a restart midway starts over, and the ssh and FTP logins wait for
-it. The old logs do not say who opened a session WHM handed over, so those
+it. An `access_log` that comes up only later is built from then. The old logs do not say who opened a session WHM handed over, so those
 teach nothing (root's own transfers would make the operator's country every
 account's usual place). A year is the default because a takeover's victim is
-typically a rarely used account: the 2026-12-21 one had logged in on 2 days in
+typically a rarely used account: the incident's had logged in on 2 days in
 the last 90, 9 in the year.
 
 **ssh keys** have no such archive: a key from a new country is only learned
@@ -148,12 +164,13 @@ With fewer than `MIN_HISTORY_DAYS` (3) days of use from known places it is not
 judged: there is no "usual" place yet. A **new country** is one the credential was not used
 from within `HISTORY_DAYS`:
 
-- the password: its own countries (the keys' only when the password was never
-  seen in use, and never for cPanel);
-- an ssh key: the password's and any key's.
+- the password: its own countries. An ssh or FTP password used on fewer than
+  `MIN_HISTORY_DAYS` days (root, who logs in with keys) is judged against the
+  keys' too, or it would not be judged at all;
+- an ssh key, and calls with no session: the password's and any key's.
 
 An address with no country (unknown to the database, or a corporate security
-gateway, `logingeo.GatewayASN`) has none to judge. For cPanel there is also
+gateway, `logingeo.GatewayASN`) has none to judge, and no network either. For cPanel there is also
 the **new network**: every remembered login came from one ASN, on
 `ASN_MIN_DAYS` (14) days or more, and this one's is another.
 
@@ -174,8 +191,8 @@ A new place alone is **no finding** (travel, a VPN).
   (`scriptExt`, the same list as the WAF's `BF_SCRIPT_EXT`, pinned by
   `TestScriptExtLuaParity`) or, for cPanel, whose bytes the edge classed
   `php`.
-  A cPanel upload counts only when cPanel answered it (its `access_log` line
-  is within 2 minutes of the body facts).
+  cPanel's uploads and the edge's body facts are matched one to one, nearest
+  in time first (within 2 minutes), so a refused upload counts for nothing.
 - A critical finding and an ssh one are published at once; any other when the
   session's window has closed (plus a minute, for the body facts). An FTP
   session's window runs from its last activity (a client logs in again for
@@ -205,14 +222,18 @@ told apart and is not counted. Add a request here only from a log line.
 ## The finding
 
 **One account and one new country is one incident**, whichever services and
-however many addresses it is seen from (an ssh key's is its own). It is
+however many addresses it is seen from. What has a secret of its own has its
+own: an ssh key, an FTP virtual user, calls with no session. It is
 published again only when it is worse (a warning, then a PHP upload), or
-after 7 days without it, or 30 days after it was first published. The place
-of a finding is never learned, so without this an owner behind a foreign VPN
+after 7 days without it, or 30 days after it was first published. The alert is
+sent once whether or not the history row could be written; the row waits (100
+at most) until the history store takes it. The place of a finding is never
+learned, so without this an owner behind a foreign VPN
 would alert at every address it gives them (earth: 7 times in 4 weeks).
 
 - `detection_history`: type `account_takeover`, key
-  `takeover:<account>:<country>[:<ssh key>]`, severity, the message.
+  `takeover:<account>:<country>[:<ssh key>|:ftp:<user>|:api]`, or
+  `takeover:<account>:AS<n>` for a new network; severity, the message.
 - Notifier: kind `ACCOUNT/TAKEOVER` (category ACCOUNT in the alert log),
   section `account_takeover` (a `notify.conf` override on it mutes or routes
   it), the client as `SrcIP`, the actions as samples; `account`, `service`,
@@ -222,13 +243,14 @@ would alert at every address it gives them (earth: 7 times in 4 weeks).
 
 `also` is what else the same client did on the account in the last two hours
 (`webmail info@…`, `ssh shop`), and the message names an open `mail_hijack`
-on one of the account's mailboxes. The 2026-12-21 session, replayed (its address replaced):
+on one of the account's mailboxes. The incident's session, replayed (its
+address replaced):
 
 ```
-critical <account>: cPanel session from 203.0.113.106 (US, AS20001), a country this account
+critical <account>: cPanel session from 203.0.113.106 (US, AS64500), a country this account
 was not used from in 365 days (it was from GR 9d); opened through WHM's
 create_user_session API by root (a billing panel's or WHM's "log in to cPanel") at
-2026-12-21 17:31:58 UTC; within 15 min it changed a mailbox password (2×), uploaded a file
+<time> UTC; within 15 min it changed a mailbox password (2×), uploaded a file
 (2×) — 1 executable file(s): .php php [b64_decode fput_contents php_tag sg_get sg_server];
 the same client also: webmail <mailbox> — a likely account takeover (shadow: nothing was blocked)
 ```
@@ -255,7 +277,9 @@ the same client also: webmail <mailbox> — a likely account takeover (shadow: n
 Every node runs the section, also when its `detectors.conf` has none
 (`applyBuiltinAccountTakeover`, the same defaults, pinned to the reference
 config by `TestAccountTakeoverDefaultsMatchReferenceConfig`); a written
-section, `ENABLED = 0` included, is kept as written.
+section, `ENABLED = 0` included, is kept as written. There is one section: a
+second one (`[account_takeover:x]`) is refused, since they would share one
+login feed and one store.
 
 ## Limits
 
@@ -267,14 +291,16 @@ section, `ENABLED = 0` included, is kept as written.
   tenant's script calling `127.0.0.1:2083` can write an `X-Forwarded-For`. It
   can forge a finding, or teach an account a place. Nothing is enforced on it;
   that must be closed before anything is.
-- **A thief who browses first is learned.** A novel session with nothing risky
-  in its window is learned; a thief who comes back the next day and uploads
-  then is from a known country.
+- **A thief who browses, and comes back days later, is known.** A session
+  with nothing risky makes its place known the day after.
+- **Under `MIN_HISTORY_DAYS` nothing is judged**, risky or not, and what was
+  used from is learned.
 - **Same country, no finding.** A thief in the owner's country is not seen,
   but for the cPanel new-network case.
 - **A stolen ssh key** used from a new country is a finding for root only.
 - **FTP uploads are pure-ftpd's.** ProFTPD (orion) logs none to syslog, so FTP
-  is never a finding there.
+  is never a finding there. A file uploaded under another name and renamed to
+  `.php` is not seen: the fleet's logs hold no rename to match.
 - **No body facts, no "PHP"** in a cPanel upload: a warning, never critical.
 - **A stop loses a little.** The store is saved every 5 minutes, and at once
   for a finding or a login from a new place. The daemon's stop does not run
@@ -303,17 +329,18 @@ a filtered copy is enough: the first line of each token per user per day, the
 
 Measured, December 2026:
 
-- **orion, all services** (cPanel's archives from January plus the live
-  logs): from 2026-11-25 to 12-21, 615 cPanel, 181 ssh and 104 FTP sessions
-  judged, three findings. The incident's, critical. Two warnings: a file
-  uploaded from Germany on 11-25 by an account used from Greece on 29 days;
-  an ssh password login on 12-08 from a rented server in France, one 11 s
-  session with nothing else from that address. With a 90 day history the
-  incident's account had 2 login days and was not judged.
+- **orion, all services** (cPanel's archives from January plus four weeks of
+  ssh and FTP; cPanel judged from 2026-11-25 to 12-21: 615 sessions): four
+  findings. The incident's, critical. Three warnings: a file uploaded from
+  Germany by an account used from Greece on 29 days, and two ssh password
+  logins of one account, 16 days apart, from rented servers in two countries.
+  With a 90 day history the incident's account had 2 login days and was not
+  judged.
 - **ssh and FTP alone, six nodes** (orion, earth, mars, rigel, titan, virgo,
-  the four weeks to 12-21; 1 138 ssh and 755 FTP sessions): two warnings, one
-  customer's ssh password from a VPN's Albanian exits, 16 days apart. Without
-  `LEARN_DAYS`, three more: keys first seen from Cyprus and Germany.
+  the same four weeks; 1 138 ssh and 755 FTP sessions): two warnings, one
+  customer's ssh password from a VPN's exits, 16 days apart. Without
+  `LEARN_DAYS`, three more: keys first seen from two other countries.
 - **Not measured:** ssh and FTP against cPanel's history anywhere but orion;
   the terminal action before 12-21 (the replayed copy of the older logs did
-  not keep those lines); vsftpd.
+  not keep those lines); calls with no session (orion's log holds none);
+  vsftpd.

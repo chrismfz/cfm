@@ -221,7 +221,7 @@ func (a *Auth) consume(now time.Time, line string) {
 	// A successful login, or a file a logged-in user uploaded, goes to the
 	// shared login feed (success.go), which the account_takeover detector
 	// judges.
-	if ev, ok := ParseSuccess(line, now); ok {
+	if ev, ok := ParseSuccess(line, core.LineTime(a.src, now)); ok {
 		logins.Report(ev)
 		return
 	}

@@ -31,7 +31,7 @@ const (
 	ipHome2  = "198.51.100.11"  // GR, AS6799 (another address of the same line)
 	ipOtherG = "198.51.100.200" // GR, AS3329 (another Greek network)
 	ipThief  = "203.0.113.106"  // US, AS20001
-	ipOffice = "192.0.2.149"    // GR, AS8581 (the operator's office)
+	ipOffice = "192.0.2.149"    // GR, AS64500 (the operator's office)
 	ipThief6 = "2001:db8:1:2::abcd"
 )
 
@@ -40,22 +40,27 @@ var testGeo = map[string]struct {
 	asn uint
 }{
 	ipHome: {"GR", 6799}, ipHome2: {"GR", 6799}, ipOtherG: {"GR", 3329},
-	ipThief: {"US", 20001}, ipOffice: {"GR", 8581}, ipThief6: {"US", 20001},
+	ipThief: {"US", 20001}, ipOffice: {"GR", 64500}, ipThief6: {"US", 20001},
 }
 
 type recorder struct {
-	got  []Finding
-	fail int // fail this many publishes first
+	got  []Finding // the alerts
+	rows []row
+	fail bool // the history store takes nothing
 }
 
-func (r *recorder) publish(f Finding) bool {
-	if r.fail > 0 {
-		r.fail--
+func (r *recorder) publish(f Finding) { r.got = append(r.got, f) }
+
+func (r *recorder) record(x row) bool {
+	if r.fail {
 		return false
 	}
-	r.got = append(r.got, f)
+	r.rows = append(r.rows, x)
 	return true
 }
+
+// all is what a login's history holds, places not settled yet included.
+func (h *history) all(acct string) view { return h.view(acct, day0.AddDate(20, 0, 0)) }
 
 func testEngine(t *testing.T, cfg Config, judgeFrom time.Time) (*Engine, *recorder) {
 	t.Helper()
@@ -71,7 +76,7 @@ func testEngine(t *testing.T, cfg Config, judgeFrom time.Time) (*Engine, *record
 		return out
 	}
 	rec := &recorder{}
-	e.publish = rec.publish
+	e.publish, e.record = rec.publish, rec.record
 	return e, rec
 }
 
@@ -172,7 +177,7 @@ func TestIncidentShape(t *testing.T) {
 		t.Fatalf("published again: %+v", rec.got)
 	}
 	// a finding is never learned: the US is still new for the account
-	if v := e.hist.view("shopacct"); v.CCDays["US"] != 0 {
+	if v := e.hist.all("shopacct"); v.CCDays["US"] != 0 {
 		t.Fatalf("the thief's country was learned: %+v", v)
 	}
 }
@@ -208,8 +213,8 @@ func TestNewCountryWithoutRiskyActionIsLearned(t *testing.T) {
 	if len(rec.got) != 0 {
 		t.Fatalf("published: %+v", rec.got)
 	}
-	if e.hist.view("shopacct").CCDays["US"] != 1 {
-		t.Fatalf("the quiet new country was not learned: %+v", e.hist.view("shopacct"))
+	if e.hist.all("shopacct").CCDays["US"] != 1 {
+		t.Fatalf("the quiet new country was not learned: %+v", e.hist.all("shopacct"))
 	}
 	next := day0.Add(24 * time.Hour)
 	tok2 := "cpsess2222222223"
@@ -256,7 +261,7 @@ func TestOperatorLoginAsUserIsQuiet(t *testing.T) {
 				testGeo[ipOffice] = struct {
 					cc  string
 					asn uint
-				}{"GR", 8581}
+				}{"GR", 64500}
 			})
 			homeDays(e, "shopacct", day0.Add(-2*time.Hour), 10)
 			tok := "cpsess3333333333"
@@ -268,7 +273,7 @@ func TestOperatorLoginAsUserIsQuiet(t *testing.T) {
 			if len(rec.got) != 0 {
 				t.Fatalf("the operator's session was published: %+v", rec.got)
 			}
-			v := e.hist.view("shopacct")
+			v := e.hist.all("shopacct")
 			if v.CCDays["US"] != 0 || v.CCDays["CY"] != 0 {
 				t.Fatalf("the operator's session was learned: %+v", v)
 			}
@@ -333,8 +338,8 @@ func TestNewNetwork(t *testing.T) {
 		case tc.want != "" && (len(rec.got) != 1 || rec.got[0].Severity != tc.want || rec.got[0].Novelty != "asn"):
 			t.Fatalf("%+v: want one %s ASN finding, got %+v", tc, tc.want, rec.got)
 		}
-		if tc.minDays > 0 && !tc.php && e.hist.view("shopacct").ASNs["AS3329"] != 1 {
-			t.Fatalf("the quiet new network was not learned: %+v", e.hist.view("shopacct"))
+		if tc.minDays > 0 && !tc.php && e.hist.all("shopacct").ASNs["AS3329"] != 1 {
+			t.Fatalf("the quiet new network was not learned: %+v", e.hist.all("shopacct"))
 		}
 	}
 }
@@ -361,21 +366,29 @@ func TestIPv6ClientIsItsSlash64(t *testing.T) {
 	}
 }
 
-// A publish the history store refuses is retried, flagged Retry.
-func TestPublishRetry(t *testing.T) {
+// The history store being off or failing never repeats an alert, and never
+// teaches the thief's country: the row waits, the incident stands.
+func TestHistoryStoreFailing(t *testing.T) {
 	e, rec := testEngine(t, Config{}, day0.Add(-time.Hour))
-	rec.fail = 1
+	rec.fail = true
 	homeDays(e, "shopacct", day0.Add(-2*time.Hour), 10)
-	tok := "cpsess8888888888"
-	e.OnAccessLine(edge(day0, ipThief, "shopacct", "GET", "/"+tok+"/frontend/jupiter/index.html"))
-	e.OnAccessLine(edge(day0.Add(time.Minute), ipThief, "shopacct", "POST", "/"+tok+"/execute/Email/passwd_pop"))
-	e.Tick(day0.Add(20 * time.Minute))
-	if len(rec.got) != 0 {
-		t.Fatal("first publish should have failed")
+	for i := 0; i < 6; i++ {
+		at := day0.Add(time.Duration(i) * 3 * time.Hour)
+		tok := fmt.Sprintf("cpsess88888888%02d", i)
+		e.OnAccessLine(edge(at, ipThief, "shopacct", "GET", "/"+tok+"/frontend/jupiter/index.html"))
+		e.OnAccessLine(edge(at.Add(time.Minute), ipThief, "shopacct", "POST", "/"+tok+"/execute/Email/passwd_pop"))
+		e.Tick(at.Add(20 * time.Minute))
 	}
-	e.Tick(day0.Add(21 * time.Minute))
-	if len(rec.got) != 1 || !rec.got[0].Retry {
-		t.Fatalf("want one retried finding, got %+v", rec.got)
+	if len(rec.got) != 1 || len(rec.rows) != 0 || len(e.hist.Rows) != 1 {
+		t.Fatalf("alerts %d, rows %d, waiting %d", len(rec.got), len(rec.rows), len(e.hist.Rows))
+	}
+	rec.fail = false
+	e.Tick(day0.Add(48 * time.Hour))
+	if len(rec.rows) != 1 || len(e.hist.Rows) != 0 || rec.rows[0].Key != "takeover:shopacct:US" {
+		t.Fatalf("the waiting row: %+v", rec.rows)
+	}
+	if e.hist.all("shopacct").CCDays["US"] != 0 {
+		t.Fatal("the thief's country was learned")
 	}
 }
 
@@ -393,13 +406,13 @@ func TestPublishedSurvivesARestart(t *testing.T) {
 		t.Fatalf("want 1 finding, got %+v", rec.got)
 	}
 	e2 := newEngine(Config{}, e.hist, day0.Add(3*time.Minute))
-	e2.geo, e2.publish = e.geo, rec.publish
+	e2.geo, e2.publish, e2.record = e.geo, rec.publish, rec.record
 	e2.OnAccessLine(edge(day0.Add(4*time.Minute), ipThief, "shopacct", "POST", "/"+tok+"/execute/Email/passwd_pop"))
 	e2.Tick(day0.Add(time.Hour))
 	if len(rec.got) != 1 {
 		t.Fatalf("published again after a restart: %+v", rec.got)
 	}
-	if e.hist.view("shopacct").CCDays["US"] != 0 {
+	if e.hist.all("shopacct").CCDays["US"] != 0 {
 		t.Fatal("the published session was learned after the restart")
 	}
 }
@@ -513,18 +526,35 @@ func TestHistorySaveLoad(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v %v", fi, err)
 	}
-	g, ok := loadHistory(HistoryPath, now)
+	g, ok, _ := loadHistory(HistoryPath, now)
 	if !ok || g.Accounts["old"] != nil || g.Pos["/x"].Offset != 99 || !g.SavedAt.Equal(now) {
 		t.Fatalf("%+v %v", g, ok)
 	}
-	v := g.view("shopacct")
+	v := g.all("shopacct")
 	if v.PwDays != 2 || v.CCDays["GR"] != 2 || v.ASNs["AS6799"] != 2 || v.singleASN(2) != "AS6799" || v.singleASN(3) != "" {
 		t.Fatalf("%+v", v)
 	}
-	if err := os.WriteFile(HistoryPath, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
+	// a store that does not parse is kept aside, never overwritten; one that
+	// cannot be read is an error, not a first run
+	for _, bad := range []string{"", "{"} {
+		if err := os.WriteFile(HistoryPath, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := loadHistory(HistoryPath, now); ok || err != nil {
+			t.Fatalf("%q: ok=%v err=%v", bad, ok, err)
+		}
+		aside := fmt.Sprintf("%s.bad-%d", HistoryPath, now.Unix())
+		if raw, err := os.ReadFile(aside); err != nil || string(raw) != bad {
+			t.Fatalf("%q not kept: %q %v", bad, raw, err)
+		}
+		os.Remove(aside)
 	}
-	if _, ok := loadHistory(HistoryPath, now); ok {
-		t.Fatal("an unreadable store loaded")
+	if _, ok, err := loadHistory(t.TempDir(), now); ok || err == nil {
+		t.Fatalf("an unreadable store read as none: ok=%v err=%v", ok, err)
+	}
+	// a clock far ahead forgets nothing
+	g.prune(now.AddDate(2, 0, 0), 90)
+	if g.Accounts["shopacct"] == nil {
+		t.Fatal("a wrong clock emptied the history")
 	}
 }

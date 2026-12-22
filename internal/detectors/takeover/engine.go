@@ -74,15 +74,17 @@ const (
 	// answered this close to them (two logs, two programs' clocks; a slow
 	// upload). A refused one has no such line.
 	uploadMatch = 2 * time.Minute
+	uploadNear  = 5 * time.Second // as good as sure: matched at once
 	// linkKeep / pwKeep / uploadKeep: how long the join tables keep a line.
 	linkKeep   = 10 * time.Minute
 	pwKeep     = 2 * time.Minute
-	uploadKeep = sessionIdle
+	uploadKeep = 10 * time.Minute
 	// bounds on the in-memory tables (a flood must not grow memory)
 	maxSessions = 20000
 	maxLinks    = 5000
 	maxPw       = 5000
 	maxUploads  = 5000
+	maxFacts    = 1000 // per token
 	// maxActions per session kept for the finding
 	maxActions = 50
 	// Type is the detection_history event type (at most 32 characters:
@@ -97,7 +99,13 @@ const (
 	originTransfer = "whm_transfer" // opened from WHM (xfercpanel) by root or a reseller
 	originLink     = "session_link" // a session=… link session_log did not explain
 	originUnknown  = "unknown"      // already open when first seen
+	originCall     = "api_call"     // calls with no session: the password sent along, or a cPanel API token
 )
+
+// credAPI is the credential of calls with no session. The log does not say
+// which it was, so they are kept apart from the password's places, as an
+// automation's ssh key is.
+const credAPI = "api"
 
 type action struct {
 	At   time.Time `json:"at"`
@@ -126,18 +134,23 @@ type session struct {
 	Origin    string    `json:"origin,omitempty"`
 	Creator   string    `json:"creator,omitempty"`
 
-	NewPlace bool       `json:"new_place,omitempty"` // not one the login is known from: learned only once quiet
-	Novelty  string     `json:"novelty,omitempty"`   // "country" | "asn" | "": judged
-	NewKey   bool       `json:"new_key,omitempty"`   // ssh: a key this login never used
-	Actions  []action   `json:"actions,omitempty"`
-	Files    []filePart `json:"files,omitempty"`   // executable files uploaded over FTP
-	Uploads  []upload   `json:"uploads,omitempty"` // saved only: the token's body facts
-	Done     bool       `json:"done,omitempty"`    // published, or part of a published incident
+	ID     string `json:"id"`                // its key in Engine.sessions
+	LinkID string `json:"link_id,omitempty"` // the session= link it was opened with
 
-	exempt    string // why it is never judged nor learned
-	hist      view   // the history at the start
-	learnedOn int32  // the last day learned (0 = not learned)
-	tried     bool   // a publish was attempted (and failed)
+	NewPlace bool     `json:"new_place,omitempty"` // not one the login is known from: learned only once quiet
+	Novelty  string   `json:"novelty,omitempty"`   // "country" | "asn" | "": judged
+	NewKey   bool     `json:"new_key,omitempty"`   // ssh: a key this login never used
+	Actions  []action `json:"actions,omitempty"`
+	// Files are the executable files it uploaded: over FTP, or to cPanel when
+	// a body fact matched an answered upload (pair)
+	Files []filePart `json:"files,omitempty"`
+	// Answered: the uploads cPanel answered, no body fact matched yet
+	Answered  []time.Time `json:"answered,omitempty"`
+	Done      bool        `json:"done,omitempty"`       // published, or part of a published incident
+	LearnedOn int32       `json:"learned_on,omitempty"` // the last day learned (0 = not learned)
+
+	exempt string // why it is never judged nor learned
+	hist   view   // the history at the start
 }
 
 // Finding is one likely takeover.
@@ -159,9 +172,6 @@ type Finding struct {
 	Also      []string // what else the client did on the account ("webmail info@…")
 	Samples   []string // the risky actions, one line each
 	When      time.Time
-	// Retry: an earlier publish of this finding failed (the history store
-	// did not take it); the notifier already has it.
-	Retry bool
 }
 
 // Engine judges sessions. Not safe for concurrent use: the detector calls it
@@ -194,8 +204,16 @@ type Engine struct {
 	ownersOf func([]string) map[string]string
 	// hijacked lists the mailboxes with an open mail_hijack finding.
 	hijacked func() []string
-	// publish delivers a finding; false = retry at the next tick.
-	publish func(Finding) bool
+	// publish hands a finding to the notifier and the log, once.
+	publish func(Finding)
+	// record writes a detection_history row; false = not taken, tried again
+	// (history.Rows).
+	record func(row) bool
+	// waiting: session= links session_log has not explained yet → session ID
+	waiting map[string]string
+	// lastLine is the time of the last access_log line read: the engine's
+	// clock while a backlog is read (detector.go)
+	lastLine time.Time
 }
 
 type ownerSeen struct {
@@ -203,7 +221,10 @@ type ownerSeen struct {
 	at    time.Time
 }
 
-const ownerKeep = time.Hour
+const (
+	ownerKeep     = time.Hour
+	ownerMissKeep = time.Minute
+)
 
 func newEngine(cfg Config, h *history, judgeFrom time.Time) *Engine {
 	cfg.defaults()
@@ -216,7 +237,9 @@ func newEngine(cfg Config, h *history, judgeFrom time.Time) *Engine {
 		recent:   map[string]map[string]time.Time{},
 		seedSkip: map[string]bool{},
 		hijacked: func() []string { return nil },
-		publish:  func(Finding) bool { return true },
+		publish:  func(Finding) {},
+		record:   func(row) bool { return true },
+		waiting:  map[string]string{},
 	}
 }
 
@@ -227,36 +250,79 @@ func (e *Engine) OnSessionLine(line string) {
 		return
 	}
 	if len(e.links) >= maxLinks {
-		e.pruneLinks(s.At, true)
+		e.evictLinks()
 	}
 	e.links[s.ID] = s
+	// the login line may have been read first: two logs
+	if id, ok := e.waiting[s.ID]; ok {
+		if w := e.sessions[id]; w != nil && w.Origin == originLink {
+			e.setLinkOrigin(w, loginLink{User: w.User, ID: s.ID})
+		}
+	}
 }
 
 // OnBodyLine takes one body facts line.
 func (e *Engine) OnBodyLine(line string) {
-	if !strings.Contains(line, "/cpsess") {
+	if !strings.Contains(line, " F:") { // no file in it
 		return
 	}
 	u, ok := parseBodyFacts(line)
 	if !ok || len(u.Files) == 0 {
 		return
 	}
-	if len(e.uploads) >= maxUploads {
-		e.pruneUploads(u.At, true)
+	key := u.Token
+	if key == "" {
+		key = apiPrefix + ipkey.Client(u.Client)
 	}
-	if l := e.uploads[u.Token]; len(l) < maxActions {
-		e.uploads[u.Token] = append(l, u)
+	l, known := e.uploads[key]
+	if !known && len(e.uploads) >= maxUploads {
+		// anyone can post to an invented token: what no open session is
+		// behind goes first, and nothing else
+		open := map[string]bool{}
+		for _, s := range e.sessions {
+			open[factsKey(s)] = true
+		}
+		for k := range e.uploads {
+			if !open[k] {
+				delete(e.uploads, k)
+			}
+		}
+		if len(e.uploads) >= maxUploads {
+			return
+		}
 	}
+	if len(l) >= maxFacts {
+		l = append(l[:0], l[1:]...)
+	}
+	e.uploads[key] = append(l, u)
+}
+
+// apiPrefix marks a client's calls without a session token.
+const apiPrefix = "api|"
+
+// factsKey is where the body facts of a session's uploads wait.
+func factsKey(s *session) string {
+	if s.Token == "" {
+		return apiPrefix + s.Key
+	}
+	return s.Token
 }
 
 // OnAccessLine takes one access_log line.
 func (e *Engine) OnAccessLine(line string) {
-	// most lines are a session's static assets: no token, no login
-	if !strings.Contains(line, "/cpsess") && !strings.Contains(line, "/login/") {
+	// most lines are a session's static assets: no token, no login, no call
+	if !strings.Contains(line, "/cpsess") && !strings.Contains(line, "/login/") &&
+		!strings.Contains(line, "execute/") && !strings.Contains(line, "json-api/") {
 		return
 	}
 	r, ok := parseAccess(line)
-	if !ok || r.Client == "" || r.User == "" {
+	if !ok {
+		return
+	}
+	if r.At.After(e.lastLine) {
+		e.lastLine = r.At
+	}
+	if r.Client == "" || r.User == "" {
 		return
 	}
 	if r.Port == 2086 || r.Port == 2087 {
@@ -269,8 +335,13 @@ func (e *Engine) OnAccessLine(line string) {
 				e.prunePw(r.At, true)
 			}
 			e.pw[r.User+"|"+ck] = r.At
+			return
 		}
-		return
+		// a call with no session: the password sent with it (Basic), or a
+		// cPanel API token
+		if !strings.HasPrefix(r.Path, "/execute/") && r.Path != "/json-api/cpanel" {
+			return
+		}
 	}
 	if i := strings.LastIndexByte(r.User, '@'); i >= 0 {
 		// webmail: what a client did, never a place (a thief opens webmail
@@ -287,6 +358,9 @@ func (e *Engine) OnAccessLine(line string) {
 		return // WHM through its proxy subdomain: root has no cPanel
 	}
 	key := r.Token + "|" + r.User
+	if r.Token == "" {
+		key = apiPrefix + r.User + "|" + ck
+	}
 	s := e.sessions[key]
 	if s == nil {
 		if r.Status >= 400 {
@@ -301,6 +375,12 @@ func (e *Engine) OnAccessLine(line string) {
 	e.note(s.Account, svcCPanel, s.User, s.Key, r.At)
 	if k := classify(r); k != "" && !r.At.Before(s.Start) && r.At.Sub(s.Start) <= e.cfg.Window {
 		e.act(s, action{At: r.At, Kind: k})
+		if k == actUpload && s.Novelty != "" && !s.Done {
+			if len(s.Answered) >= maxFacts {
+				s.Answered = append(s.Answered[:0], s.Answered[1:]...)
+			}
+			s.Answered = append(s.Answered, r.At)
+		}
 	}
 }
 
@@ -310,17 +390,23 @@ func (e *Engine) used(s *session, at time.Time) {
 	if at.After(s.Last) {
 		s.Last = at
 	}
-	if s.learnedOn != 0 && dayNum(at) > s.learnedOn {
+	if s.LearnedOn != 0 && dayNum(at) > s.LearnedOn {
 		e.learn(s, at)
 	}
 	if s.exempt == exemptRoot {
-		e.hist.Exempt[s.Token+"|"+s.User] = s.Last.Unix()
+		e.hist.Exempt[s.ID] = s.Last.Unix()
 	}
 }
 
+// act records what a session did: the first maxActions, and past them the
+// first of each kind (50 images must not hide what came after).
 func (e *Engine) act(s *session, a action) {
 	if len(s.Actions) >= maxActions {
-		return
+		for _, old := range s.Actions {
+			if old.Kind == a.Kind {
+				return
+			}
+		}
 	}
 	s.Actions = append(s.Actions, a)
 	if s.Novelty != "" && !s.Done {
@@ -337,8 +423,11 @@ const (
 )
 
 func (e *Engine) startSession(r request, ck, key string) *session {
-	s := &session{Service: svcCPanel, User: r.User, Account: r.User, Principal: r.User, Token: r.Token,
+	s := &session{ID: key, Service: svcCPanel, User: r.User, Account: r.User, Principal: r.User, Token: r.Token,
 		Client: r.Client, Key: ck, Start: r.At, Last: r.At, Origin: originUnknown}
+	if r.Token == "" {
+		s.Origin, s.Cred = originCall, credAPI
+	}
 	e.locate(s)
 	if l, ok := parseLoginLink(r); ok {
 		e.setLinkOrigin(s, l)
@@ -360,6 +449,14 @@ func (e *Engine) startSession(r request, ck, key string) *session {
 
 // locate finds where a session's client is, and whether it is exempt.
 func (e *Engine) locate(s *session) {
+	e.exemptByAddress(s)
+	s.CC, s.ASN = e.geo(s.Client)
+	if e.gateway(s.ASN) {
+		s.CC, s.ASN = "", 0 // a corporate gateway's exit: no place, no network
+	}
+}
+
+func (e *Engine) exemptByAddress(s *session) {
 	if e.self(s.Client) {
 		s.exempt = exemptSelf
 	} else if a, err := netip.ParseAddr(s.Client); err == nil {
@@ -369,10 +466,6 @@ func (e *Engine) locate(s *session) {
 				break
 			}
 		}
-	}
-	s.CC, s.ASN = e.geo(s.Client)
-	if e.gateway(s.ASN) {
-		s.CC = "" // a corporate gateway's exit: no place
 	}
 }
 
@@ -386,13 +479,13 @@ func (e *Engine) begin(s *session) {
 		return
 	}
 	s.hist = e.viewFor(s)
-	if s.Start.Before(e.judgeFrom) { // the history being built from the old logs
+	if s.Service == svcCPanel && s.Start.Before(e.judgeFrom) { // the history being built from the old logs
 		e.learn(s, s.Start)
 		return
 	}
-	s.NewKey = s.Cred != "" && !s.hist.Keys[s.Cred]
+	s.NewKey = s.Service == logins.SSH && s.Cred != "" && !s.hist.Keys[s.Cred]
 	s.Novelty = e.novelty(s)
-	s.NewPlace = s.Novelty != "" || (s.CC != "" && s.hist.places(s.Cred, s.Service == svcCPanel)[s.CC] == 0)
+	s.NewPlace = s.Novelty != "" || (s.CC != "" && s.hist.places(s.Cred, s.Service == svcCPanel, e.cfg.MinHistoryDays)[s.CC] == 0)
 	if s.NewKey && e.learningKeys(s) {
 		s.Novelty = ""
 	}
@@ -406,9 +499,9 @@ func (e *Engine) begin(s *session) {
 // viewFor is the history a session is judged against: an FTP virtual user's
 // own and its owner's.
 func (e *Engine) viewFor(s *session) view {
-	v := e.hist.view(s.Principal)
+	v := e.hist.view(s.Principal, s.Start)
 	if s.Principal != s.Account {
-		v = v.merge(e.hist.view(s.Account))
+		v = v.merge(e.hist.view(s.Account, s.Start))
 	}
 	return v
 }
@@ -425,7 +518,7 @@ func (e *Engine) learningKeys(s *session) bool {
 // setLinkOrigin explains a session=… login link: session_log's NEW line for
 // the session id says who made it and how.
 func (e *Engine) setLinkOrigin(s *session, l loginLink) {
-	s.Origin = originLink
+	s.Origin, s.LinkID = originLink, l.ID
 	if l.APICreate {
 		s.Origin = originAPI
 	}
@@ -441,20 +534,26 @@ func (e *Engine) setLinkOrigin(s *session, l loginLink) {
 	if s.Origin == originTransfer && s.Creator == "root" && e.cfg.SkipRootTransfer {
 		s.exempt = exemptRoot
 		s.Novelty, s.NewPlace = "", false
+		e.hist.Exempt[s.ID] = s.Last.Unix()
 		e.unsaved = true
+	}
+	if s.Origin == originLink && !s.Start.Before(e.judgeFrom) {
+		e.waiting[l.ID] = s.ID
+	} else {
+		delete(e.waiting, l.ID)
 	}
 }
 
 // novelty judges a session's place against the login's history.
 func (e *Engine) novelty(s *session) string {
-	known := s.hist.places(s.Cred, s.Service == svcCPanel)
-	if s.hist.days(s.Cred, s.Service == svcCPanel) < e.cfg.MinHistoryDays {
+	cpanel, minDays := s.Service == svcCPanel, e.cfg.MinHistoryDays
+	if s.CC == "" || s.hist.days(s.Cred, cpanel, minDays) < minDays {
 		return ""
 	}
-	if s.CC != "" && known[s.CC] == 0 {
+	if s.hist.places(s.Cred, cpanel, minDays)[s.CC] == 0 {
 		return "country"
 	}
-	if s.Service == svcCPanel && s.ASN != 0 {
+	if cpanel && s.Cred == "" && s.ASN != 0 {
 		if one := s.hist.singleASN(e.cfg.ASNMinDays); one != "" && one != asnKey(s.ASN) {
 			return "asn"
 		}
@@ -467,8 +566,11 @@ func (e *Engine) learn(s *session, at time.Time) {
 	if s.exempt != "" || s.Done {
 		return
 	}
+	if s.CC == "" && s.Cred != "" {
+		return // a key seen nowhere in particular is not a known key
+	}
 	e.hist.learn(s.Principal, s.Cred, s.CC, s.ASN, at)
-	s.learnedOn = dayNum(at)
+	s.LearnedOn = dayNum(at)
 }
 
 // closeAt is when a session's window has closed. An FTP session's runs from
@@ -488,9 +590,9 @@ func (e *Engine) closeAt(s *session) time.Time {
 // Tick judges the open sessions at now, publishes what is due and forgets
 // what is old.
 func (e *Engine) Tick(now time.Time) {
-	// first the findings, then the learning: a quiet session must not teach
-	// the place another open one is about to be flagged for
-	suspect := map[string]bool{} // account|country with a finding on its way
+	// first the findings, then the learning: a finding takes back what a quiet
+	// session taught (settleAs), and nothing is learned from its place after
+	e.sendRows()
 	for _, s := range e.sessions {
 		if s.Done {
 			e.stillSeen(s)
@@ -499,32 +601,36 @@ func (e *Engine) Tick(now time.Time) {
 		if s.Novelty == "" || len(s.Actions) == 0 {
 			continue
 		}
+		e.pair(s, now)
 		sev := e.severity(s)
 		if sev == "" {
 			continue
 		}
-		suspect[s.Account+"|"+s.CC] = true
+		if s.Origin == originLink && now.Before(s.Start.Add(grace)) {
+			continue // session_log may still say it was root's
+		}
 		if sev == "critical" || s.Service == logins.SSH || !now.Before(e.closeAt(s)) {
 			e.publishIncident(s, sev, now)
 		}
 	}
 	for key, s := range e.sessions {
-		if s.NewPlace && !s.Done && s.learnedOn == 0 && s.exempt == "" && !now.Before(e.closeAt(s)) &&
-			!suspect[s.Account+"|"+s.CC] && !e.incidentIn(s.Account, s.CC, now) {
+		if s.NewPlace && !s.Done && s.LearnedOn == 0 && s.exempt == "" && !now.Before(e.closeAt(s)) &&
+			!e.incidentIn(s.Account, s.CC, now) {
 			e.learn(s, s.Start) // a new place, nothing risky: the owner abroad
 			e.unsaved = true
 		}
 		if now.Sub(s.Last) > sessionIdle {
 			delete(e.sessions, key)
+			delete(e.waiting, s.LinkID)
 		}
 	}
 	if d := dayNum(now); d != e.prunedDay {
 		e.hist.prune(now, e.cfg.HistoryDays)
 		e.prunedDay = d
 	}
-	e.pruneLinks(now, false)
+	e.pruneLinks(now)
 	e.prunePw(now, false)
-	e.pruneUploads(now, false)
+	e.pruneUploads(now)
 	for a, m := range e.recent {
 		for k, at := range m {
 			if now.Sub(at) > sessionIdle {
@@ -536,7 +642,11 @@ func (e *Engine) Tick(now time.Time) {
 		}
 	}
 	for d, o := range e.owners {
-		if now.Sub(o.at) > ownerKeep || o.at.After(now.Add(ownerKeep)) {
+		keep := ownerKeep
+		if o.owner == "" {
+			keep = ownerMissKeep // a domain just added, or a map that could not be read
+		}
+		if now.Sub(o.at) > keep || o.at.After(now.Add(ownerKeep)) {
 			delete(e.owners, d)
 		}
 	}
@@ -558,27 +668,63 @@ func (e *Engine) publishIncident(s *session, sev string, now time.Time) {
 	key := incidentKey(s)
 	in, ok := e.hist.Published[key]
 	if ok && in.fresh(s.Start) && sevRank(sev) <= sevRank(in.Sev) {
-		s.Done = true
+		e.settleAs(s)
 		e.stillSeen(s)
-		e.unsaved = true
 		return
 	}
 	f := e.finding(s, sev)
-	f.Retry = s.tried
-	s.tried = true
-	if e.publish(f) {
-		s.Done = true
-		e.hist.Published[key] = incident{First: now.Unix(), At: s.Last.Unix(), Sev: sev, Account: s.Account, CC: s.CC}
-		e.unsaved = true // save at once: a restart must not publish it again
+	e.publish(f)
+	if len(e.hist.Rows) >= maxRows {
+		e.hist.Rows = append(e.hist.Rows[:0], e.hist.Rows[1:]...)
+	}
+	e.hist.Rows = append(e.hist.Rows, row{Severity: f.Severity, Key: f.Key, Message: f.Message, When: f.When})
+	e.sendRows()
+	// The alert is out: it is an incident from here on, whatever becomes of
+	// its history row.
+	e.hist.Published[key] = incident{First: now.Unix(), At: s.Last.Unix(), Sev: sev, Account: s.Account, CC: s.CC}
+	e.settleAs(s)
+}
+
+// settleAs closes a session as part of a published incident. Its country is
+// not known, whatever a quiet session taught since it began; a new network
+// in a known country is learned now that it was said (the owner changed
+// provider), or it would be news every week.
+func (e *Engine) settleAs(s *session) {
+	if s.Novelty == "asn" {
+		e.learn(s, s.Start)
+	} else {
+		e.hist.forget(s.Principal, s.Cred, s.CC)
+		s.LearnedOn = 0
+	}
+	s.Done = true
+	e.unsaved = true // save at once: a restart must not publish it again
+}
+
+// maxRows bounds the history rows waiting for a store that takes none.
+const maxRows = 100
+
+// sendRows hands the waiting rows to the history store, in order.
+func (e *Engine) sendRows() {
+	n := 0
+	for n < len(e.hist.Rows) && e.record(e.hist.Rows[n]) {
+		n++
+	}
+	if n > 0 {
+		e.hist.Rows = append(e.hist.Rows[:0], e.hist.Rows[n:]...)
+		e.unsaved = true
 	}
 }
 
-// incidentKey is the account and the place that was new; an ssh key's
-// finding is its own, or a build key flagged from the US would silence the
-// stolen password used from there.
+// incidentKey is the account and the place that was new. What has its own
+// secret has its own incident (an ssh key, calls with no session, an FTP
+// virtual user), or a build key flagged from the US would silence the stolen
+// password used from there.
 func incidentKey(s *session) string {
 	if s.Cred != "" {
 		return "takeover:" + s.Account + ":" + s.CC + ":" + s.Cred
+	}
+	if s.Principal != s.Account { // an FTP virtual user: a password of its own
+		return "takeover:" + s.Account + ":" + s.CC + ":" + s.Principal
 	}
 	if s.Novelty == "asn" {
 		return "takeover:" + s.Account + ":" + asnKey(s.ASN)
@@ -637,7 +783,7 @@ func (e *Engine) severity(s *session) string {
 		}
 		return ""
 	}
-	exec := len(e.execUploads(s)) > 0
+	exec := len(s.Files) > 0
 	switch {
 	case s.Novelty == "country" && exec:
 		return "critical"
@@ -647,60 +793,89 @@ func (e *Engine) severity(s *session) string {
 	return ""
 }
 
-// execUploads lists the executable files the session's uploads carried: the
-// body facts of its token next to an upload cPanel answered (a refused one
-// is no action, so its facts count for nothing). The token is the session;
-// the client's address may change within it.
-func (e *Engine) execUploads(s *session) []filePart {
-	var out []filePart
-	for _, u := range e.uploads[s.Token] {
-		answered := false
-		for _, a := range s.Actions {
-			if a.Kind == actUpload && u.At.Sub(a.At).Abs() <= uploadMatch {
-				answered = true
-				break
+// pair matches the uploads cPanel answered with the body facts the edge
+// wrote, one to one and nearest first, and keeps the executable files among
+// them. A refused upload has facts and no answer, so it matches nothing, and
+// cannot borrow another's.
+func (e *Engine) pair(s *session, now time.Time) {
+	key := factsKey(s)
+	facts := e.uploads[key]
+	if len(s.Answered) == 0 || len(facts) == 0 {
+		return
+	}
+	left := s.Answered[:0:0]
+	for _, at := range s.Answered {
+		best, dist := -1, uploadNear
+		if now.Sub(at) >= uploadMatch { // every nearer one is in by now
+			dist = uploadMatch
+		}
+		for i, u := range facts {
+			if d := u.At.Sub(at).Abs(); d <= dist && (best < 0 || d < facts[best].At.Sub(at).Abs()) {
+				best = i
 			}
 		}
-		if !answered {
+		if best < 0 {
+			if now.Sub(at) <= uploadKeep {
+				left = append(left, at)
+			}
 			continue
 		}
-		for _, f := range u.Files {
-			if f.executable() {
-				out = append(out, f)
+		for _, f := range facts[best].Files {
+			if f.executable() && len(s.Files) < maxActions {
+				s.Files = append(s.Files, f)
 			}
 		}
+		facts = append(facts[:best:best], facts[best+1:]...)
 	}
-	return out
+	s.Answered = left
+	if len(facts) == 0 {
+		delete(e.uploads, key)
+	} else {
+		e.uploads[key] = facts
+	}
 }
 
-// snapshot puts what a restart needs of the open sessions into the store:
-// those from a new place not yet learned, with their uploads.
+// snapshot puts what a restart needs into the store: the open sessions from a
+// new place, the body facts not matched and the links. One learned meanwhile
+// needs no keeping: its place is not known for a day, so what it does next
+// is judged as a new session's.
 func (e *Engine) snapshot() {
-	e.hist.Open = e.hist.Open[:0]
+	h := e.hist
+	h.Open, h.Uploads, h.Links = nil, map[string][]upload{}, nil
 	for _, s := range e.sessions {
-		if s.NewPlace && s.learnedOn == 0 && s.exempt == "" {
-			c := *s
-			c.Uploads = e.uploads[s.Token]
-			e.hist.Open = append(e.hist.Open, &c)
+		if s.exempt == "" && s.NewPlace && s.LearnedOn == 0 {
+			h.Open = append(h.Open, s)
 		}
+	}
+	for k, l := range e.uploads {
+		h.Uploads[k] = l
+	}
+	for _, l := range e.links {
+		h.Links = append(h.Links, l)
 	}
 }
 
-// resume takes up the open sessions a saved store holds.
+// resume takes up what a saved store holds.
 func (e *Engine) resume() {
-	for _, s := range e.hist.Open {
-		if s.Token != "" {
-			if len(s.Uploads) > 0 {
-				e.uploads[s.Token] = s.Uploads
-				s.Uploads = nil
-			}
-			e.sessions[s.Token+"|"+s.User] = s
-		} else {
-			e.sessions[loginKey(s)] = s
+	h := e.hist
+	for _, s := range h.Open {
+		e.exemptByAddress(s) // ALLOW_NETS may be what changed
+		if s.exempt != "" {
+			continue
 		}
-		s.hist = e.viewFor(s) // its place was not learned: the history is as it was
+		s.hist = e.viewFor(s)
+		e.sessions[s.ID] = s
+		if s.Origin == originLink {
+			e.waiting[s.LinkID] = s.ID
+		}
 	}
-	e.hist.Open = nil
+	for k, l := range h.Uploads {
+		e.uploads[k] = l
+	}
+	for _, l := range h.Links {
+		e.links[l.ID] = l
+	}
+	h.Open, h.Uploads, h.Links = nil, nil, nil
 }
 
 // ownerOf is the cPanel account owning a mailbox's domain ("" for none),
@@ -722,15 +897,28 @@ func (e *Engine) evictSessions() {
 	}
 	sort.Slice(keys, func(i, j int) bool { return e.sessions[keys[i]].Last.Before(e.sessions[keys[j]].Last) })
 	for _, k := range keys[:len(keys)/10+1] {
+		delete(e.waiting, e.sessions[k].LinkID)
 		delete(e.sessions, k)
 	}
 }
 
-func (e *Engine) pruneLinks(now time.Time, all bool) {
+func (e *Engine) pruneLinks(now time.Time) {
 	for k, s := range e.links {
-		if all || now.Sub(s.At) > linkKeep {
+		if now.Sub(s.At) > linkKeep {
 			delete(e.links, k)
 		}
+	}
+}
+
+// evictLinks drops the oldest tenth.
+func (e *Engine) evictLinks() {
+	ids := make([]string, 0, len(e.links))
+	for id := range e.links {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return e.links[ids[i]].At.Before(e.links[ids[j]].At) })
+	for _, id := range ids[:len(ids)/10+1] {
+		delete(e.links, id)
 	}
 }
 
@@ -742,9 +930,9 @@ func (e *Engine) prunePw(now time.Time, all bool) {
 	}
 }
 
-func (e *Engine) pruneUploads(now time.Time, all bool) {
+func (e *Engine) pruneUploads(now time.Time) {
 	for k, l := range e.uploads {
-		if all || (len(l) > 0 && now.Sub(l[len(l)-1].At) > uploadKeep) {
+		if len(l) == 0 || now.Sub(l[len(l)-1].At) > uploadKeep {
 			delete(e.uploads, k)
 		}
 	}

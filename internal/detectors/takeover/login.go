@@ -73,12 +73,11 @@ func (e *Engine) onLogin(ev logins.Event) {
 	}
 	s := &session{Service: ev.Service, User: ev.User, Account: account, Principal: account,
 		Client: ev.IP, Key: ck, Method: ev.Method, Start: ev.At, Last: ev.At}
-	if virtual && ev.Service == logins.FTP {
-		s.Principal = "ftp:" + strings.ToLower(ev.User)
-	}
 	if s.Account == "" { // a virtual user of a domain no account owns here
-		s.Account = ev.User
-		s.Principal = s.Account
+		s.Account, s.Principal = ev.User, ev.User
+	}
+	if virtual && ev.Service == logins.FTP { // whether its owner is known or not
+		s.Principal = "ftp:" + strings.ToLower(ev.User)
 	}
 	if ev.Service == logins.SSH && (ev.Key != "" || ev.Method == "publickey") {
 		if s.Cred = ev.Key; s.Cred == "" {
@@ -89,6 +88,7 @@ func (e *Engine) onLogin(ev logins.Event) {
 	if old := e.sessions[key]; old != nil {
 		s = old
 	} else {
+		s.ID = key
 		e.locate(s)
 		e.begin(s)
 		e.sessions[key] = s

@@ -37,6 +37,20 @@ type request struct {
 
 var reToken = regexp.MustCompile(`^/(cpsess[0-9]{6,12})(/.*)?$`)
 
+// cleanPath is a request's path as the server resolves it: an encoded letter
+// or a doubled slash must not hide what a request is.
+func cleanPath(uri string) string {
+	if strings.Contains(uri, "%") {
+		if u, err := url.PathUnescape(uri); err == nil {
+			uri = u
+		}
+	}
+	for strings.Contains(uri, "//") {
+		uri = strings.ReplaceAll(uri, "//", "/")
+	}
+	return uri
+}
+
 // parseAccess reads one access_log line.
 func parseAccess(line string) (request, bool) {
 	var r request
@@ -62,7 +76,14 @@ func parseAccess(line string) (request, bool) {
 	if q1 < 0 {
 		return r, false
 	}
+	// the request ends at its protocol, not at the first quote: a client can
+	// put a quote in the URI
 	q2 := strings.IndexByte(rest[q1+1:], '"')
+	if i := strings.Index(rest[q1+1:], " HTTP/"); i > q2 {
+		if q := strings.IndexByte(rest[q1+1+i:], '"'); q >= 0 {
+			q2 = i + q
+		}
+	}
 	if q2 < 0 {
 		return r, false
 	}
@@ -77,6 +98,7 @@ func parseAccess(line string) (request, bool) {
 	if i := strings.IndexByte(uri, '?'); i >= 0 {
 		uri, r.Query = uri[:i], uri[i+1:]
 	}
+	uri = cleanPath(uri)
 	r.Path = uri
 	if m := reToken.FindStringSubmatch(uri); m != nil {
 		r.Token, r.Path = m[1], m[2]
@@ -115,21 +137,17 @@ func clientOf(peer, tail string) string {
 	if !ip.IsLoopback() {
 		return ip.String()
 	}
-	const h = `"X-Forwarded-For: `
-	i := strings.LastIndex(tail, h)
+	// The line ends `…, <address>" <port>`. Read from its end: what a client
+	// put in its own header stands before what the proxy appended.
+	if !strings.Contains(tail, `"X-Forwarded-For: `) {
+		return ""
+	}
+	i := strings.LastIndex(tail, `" `)
 	if i < 0 {
 		return ""
 	}
-	v := tail[i+len(h):]
-	j := strings.IndexByte(v, '"')
-	if j < 0 {
-		return ""
-	}
-	v = v[:j]
-	if k := strings.LastIndexByte(v, ','); k >= 0 {
-		v = v[k+1:]
-	}
-	c := net.ParseIP(strings.TrimSpace(v))
+	last := tail[:i]
+	c := net.ParseIP(last[strings.LastIndexAny(last, " ,")+1:])
 	if c == nil || c.IsLoopback() {
 		return ""
 	}
@@ -258,6 +276,9 @@ func (p filePart) executable() bool {
 	return scriptExt[p.Ext] || p.Class == "php"
 }
 
+// uploadCall is File Manager's upload, the one body worth reading.
+const uploadCall = "/execute/Fileman/upload_files"
+
 // parseBodyFacts reads one body facts line of a panel request with a token;
 // ok=false for any other line.
 func parseBodyFacts(line string) (upload, bool) {
@@ -270,15 +291,20 @@ func parseBodyFacts(line string) (upload, bool) {
 	if err != nil {
 		return u, false
 	}
-	m := reToken.FindStringSubmatch(strings.SplitN(f[4], "?", 2)[0])
-	if m == nil {
+	path, token := cleanPath(strings.SplitN(f[4], "?", 2)[0]), ""
+	if !strings.HasSuffix(path, uploadCall) {
+		return u, false
+	}
+	if m := reToken.FindStringSubmatch(path); m != nil {
+		token = m[1]
+	} else if path != uploadCall {
 		return u, false
 	}
 	ip := net.ParseIP(f[1])
 	if ip == nil {
 		return u, false
 	}
-	u.At, u.Client, u.Token = at.UTC(), ip.String(), m[1]
+	u.At, u.Client, u.Token = at.UTC(), ip.String(), token
 	for _, t := range f[5:] {
 		if !strings.HasPrefix(t, "F:") {
 			continue

@@ -94,7 +94,7 @@ func TestKeyPlacesAreNotThePasswords(t *testing.T) {
 	if n := len(rec.got); n != 1 { // the key's first use, from a new country
 		t.Fatalf("the build key's first days: %d findings %+v", n, rec.got)
 	}
-	v := e.hist.view("shopacct")
+	v := e.hist.all("shopacct")
 	if v.CCDays["US"] != 0 {
 		t.Fatalf("the key taught the password a country: %+v", v)
 	}
@@ -133,7 +133,7 @@ func TestOneIncidentPerAccountAndPlace(t *testing.T) {
 	if len(rec.got) != 1 {
 		t.Fatalf("want one alert in 21 days, got %d", len(rec.got))
 	}
-	if e.hist.view("deploy").CCDays["AL"] != 0 {
+	if e.hist.all("deploy").CCDays["AL"] != 0 {
 		t.Fatal("the place of a finding was learned")
 	}
 	for i := 8; i <= 11; i++ {
@@ -180,11 +180,11 @@ func TestFTP(t *testing.T) {
 				if f.Severity != "critical" || f.Account != "shopacct" || f.User != dev || !strings.Contains(f.Message, "FTP login as "+dev) || !strings.Contains(f.Message, "1 executable file(s): .php") {
 					t.Fatalf("%+v", f)
 				}
-			} else if tc.ip == ipThief && e.hist.view("ftp:" + dev).CCDays["US"] != 1 {
+			} else if tc.ip == ipThief && e.hist.all("ftp:" + dev).CCDays["US"] != 1 {
 				t.Fatal("a quiet new place was not learned")
 			}
 			// a virtual user never teaches its owner's account a place
-			if v := e.hist.view("shopacct"); len(v.CCDays) != 0 {
+			if v := e.hist.all("shopacct"); len(v.CCDays) != 0 {
 				t.Fatalf("the owner's history: %+v", v)
 			}
 		})
@@ -203,7 +203,7 @@ func TestMailIsCorrelatedNotTaught(t *testing.T) {
 		one(e, logins.Event{At: day0.AddDate(0, 0, -i), Service: logins.Mail, User: box, IP: ipHome, Method: "imap"})
 	}
 	one(e, logins.Event{At: day0.Add(-time.Minute), Service: logins.Mail, User: box, IP: ipThief, Method: "smtp"})
-	if v := e.hist.view("shopacct"); v.CCDays["US"] != 0 || v.PwDays != 1 {
+	if v := e.hist.all("shopacct"); v.CCDays["US"] != 0 || v.PwDays != 1 {
 		t.Fatalf("mail and the history: %+v", v)
 	}
 	one(e, sshIn(day0.Add(-30*time.Second), "shopacct", ipVPN, ""))
@@ -274,7 +274,7 @@ func homeEngine(t *testing.T) (*Engine, *recorder) {
 
 func wantUSUnknown(t *testing.T, e *Engine) {
 	t.Helper()
-	if e.hist.view("shopacct").CCDays["US"] != 0 {
+	if e.hist.all("shopacct").CCDays["US"] != 0 {
 		t.Fatal("the thief's country was learned")
 	}
 }
@@ -322,12 +322,12 @@ func reload(t *testing.T, e *Engine, rec *recorder, now time.Time) *Engine {
 	if err := e.hist.save(HistoryPath, now); err != nil {
 		t.Fatal(err)
 	}
-	h, ok := loadHistory(HistoryPath, now)
-	if !ok {
+	h, ok, err := loadHistory(HistoryPath, now)
+	if !ok || err != nil {
 		t.Fatal("not loaded")
 	}
 	n := newEngine(e.cfg, h, time.Time{})
-	n.geo, n.ownersOf, n.publish = e.geo, e.ownersOf, rec.publish
+	n.geo, n.ownersOf, n.publish, n.record = e.geo, e.ownersOf, rec.publish, rec.record
 	n.resume()
 	return n
 }
@@ -391,12 +391,12 @@ func TestSeedDoesNotLearnTransfers(t *testing.T) {
 		e.OnAccessLine(page(at.Add(4*time.Hour), ipHome, tok, "/frontend/jupiter/index.html"))
 		e.Tick(at.Add(8 * time.Hour))
 	}
-	if v := e.hist.view("shopacct"); len(v.CCDays) != 0 {
+	if v := e.hist.all("shopacct"); len(v.CCDays) != 0 {
 		t.Fatalf("learned from transfers: %+v", v)
 	}
 	// a billing panel's link is the owner's
 	e.OnAccessLine(page(day0.AddDate(0, 0, -1), ipHome, "cpsess5500000009", "/login/?session=shopacct:AbCdEfGh12345679:create_user_session,ff"))
-	if v := e.hist.view("shopacct"); v.CCDays["GR"] != 1 || len(rec.got) != 0 {
+	if v := e.hist.all("shopacct"); v.CCDays["GR"] != 1 || len(rec.got) != 0 {
 		t.Fatalf("%+v", v)
 	}
 }
@@ -421,8 +421,8 @@ func TestBusyFTPClientIsLearned(t *testing.T) {
 	for m := 0; m < 25*60; m += 10 {
 		one(e, ftpIn(day0.Add(time.Duration(m)*time.Minute), "shopacct", ipVPN))
 	}
-	if e.hist.view("shopacct").CCDays["AL"] == 0 || len(rec.got) != 0 {
-		t.Fatalf("%+v %+v", e.hist.view("shopacct"), rec.got)
+	if e.hist.all("shopacct").CCDays["AL"] == 0 || len(rec.got) != 0 {
+		t.Fatalf("%+v %+v", e.hist.all("shopacct"), rec.got)
 	}
 }
 
