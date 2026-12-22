@@ -89,7 +89,10 @@ type snapshotKeep struct {
 	// holding: the names are held; false: only counted (lost)
 	holding bool
 	lost    int
-	wild    map[string]*Entry // the index's wildcards (covered)
+	// the index's wildcards, and whether an entry's pair goes into this
+	// build (covered)
+	wild  map[string]*Entry
+	reads func(*Entry) bool
 }
 
 // loadSnapshotKeep reads every pair of the snapshot at path. Pairs are
@@ -302,8 +305,9 @@ func (c *Collector) absent(k *snapshotKeep) int {
 
 func (k *snapshotKeep) large(lost int) bool { return lost*3 > len(k.old) }
 
-// covered: the index has a valid wildcard for this exact name's parent, or
-// the pair is expired. Such a pair is not held: the edge looks an exact name
+// covered: this file gets a valid wildcard for this exact name's parent (its
+// files read in this build, and the edge looks it up: a parent of one label
+// never is), or the pair is expired. Such a pair is not held: the edge looks an exact name
 // up first, so it would hide the certificate a visitor can use.
 func (k *snapshotKeep) covered(n certName, p *keptPair) bool {
 	if !p.notAfter.IsZero() && !k.now.Before(p.notAfter) {
@@ -313,9 +317,9 @@ func (k *snapshotKeep) covered(n certName, p *keptPair) bool {
 		return false
 	}
 	_, parent, ok := strings.Cut(n.name, ".")
-	if !ok {
+	if !ok || !strings.Contains(parent, ".") {
 		return false
 	}
 	e := k.wild[parent]
-	return e != nil && !e.SelfSigned && k.now.Before(e.NotAfter) && !k.now.Before(e.NotBefore)
+	return e != nil && !e.SelfSigned && k.now.Before(e.NotAfter) && !k.now.Before(e.NotBefore) && k.reads(e)
 }

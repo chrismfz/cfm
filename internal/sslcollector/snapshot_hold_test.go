@@ -35,7 +35,7 @@ func newHoldWorld(t *testing.T, n int) *holdWorld {
 	return w
 }
 
-func name(i int) string { return fmt.Sprintf("s%02d.example", i) }
+func name(i int) string { return fmt.Sprintf("s%02d.example.gr", i) }
 
 // issue makes (or renews) a site's pair.
 func (w *holdWorld) issue(host, gen string) {
@@ -281,7 +281,7 @@ func TestSnapshotHold_NotOverAValidWildcardNorExpired(t *testing.T) {
 	w.scan(0, 5)
 	w.now = w.now.Add(2 * time.Minute)
 	star := w.all[name(5)]
-	w.set(map[string]*Entry{name(0): w.all[name(0)]}, map[string]*Entry{"example": star})
+	w.set(map[string]*Entry{name(0): w.all[name(0)]}, map[string]*Entry{"example.gr": star})
 	if _, got := w.read(); len(got) != 2 {
 		t.Fatalf("held under a valid wildcard: %v", got)
 	}
@@ -291,11 +291,33 @@ func TestSnapshotHold_NotOverAValidWildcardNorExpired(t *testing.T) {
 		snapshotHold = snapshotHoldState{}
 		_ = os.Remove(snapshotPathForTests)
 		w.scan(0, 5)
-		w.set(map[string]*Entry{name(0): w.all[name(0)]}, map[string]*Entry{"example": star})
+		w.set(map[string]*Entry{name(0): w.all[name(0)]}, map[string]*Entry{"example.gr": star})
 		_, got := w.read()
 		if len(got) != 5 || got[name(3)] == "" || got[name(4)] != "" {
 			t.Fatalf("a wildcard no visitor can use let names go, or an expired pair was held: %v", got)
 		}
+	}
+}
+
+// Only a wildcard that is in the file, and that the edge looks up, covers a
+// name.
+func TestSnapshotHold_AWildcardThatIsNotInTheFileCoversNothing(t *testing.T) {
+	w := newHoldWorld(t, 6)
+	star := w.all[name(5)]
+	w.scan(0, 5)
+	if err := os.Remove(star.KeyPath); err != nil {
+		t.Fatal(err)
+	}
+	w.set(map[string]*Entry{name(0): w.all[name(0)]}, map[string]*Entry{"example.gr": star})
+	if _, got := w.read(); len(got) != 5 {
+		t.Fatalf("let go for a wildcard whose key does not read: %v", got)
+	}
+
+	w = newHoldWorld(t, 3)
+	w.set(map[string]*Entry{"a.local": w.all[name(0)], "b.local": w.all[name(1)]}, nil)
+	w.set(map[string]*Entry{"c.gr": w.all[name(0)]}, map[string]*Entry{"local": w.all[name(2)]})
+	if _, got := w.read(); got["a.local"] == "" || got["b.local"] == "" {
+		t.Fatalf("let go for *.local, which the edge never looks up: %v", got)
 	}
 }
 

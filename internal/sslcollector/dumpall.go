@@ -306,6 +306,13 @@ func (c *Collector) writePayloadKeep(w io.Writer, at io.WriterAt, blob *certBlob
 		return cert, key, true
 	}
 
+	if keep != nil {
+		keep.reads = func(e *Entry) bool {
+			_, _, ok := getPEM(e)
+			return ok
+		}
+	}
+
 	ver, err := json.Marshal(st.Version)
 	if err != nil {
 		return res, fmt.Errorf("encode dumpall: %w", err)
