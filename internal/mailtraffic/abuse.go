@@ -49,8 +49,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"cfm/internal/enrich"
 	"cfm/internal/logging"
+	"cfm/internal/logingeo"
+	"cfm/internal/logins"
 	"cfm/internal/mailmeter"
 
 	"golang.org/x/text/encoding/htmlindex"
@@ -131,9 +132,9 @@ var (
 	localDomainFiles = []string{"/etc/localdomains", "/etc/virtualdomains", "/etc/virtual/domains"}
 
 	// geoOf resolves an IP to its ISO country ("" when unknown) and ASN (0
-	// when unknown). A var so tests stub it; the default opens the node's
-	// GeoIP databases lazily.
-	geoOf = defaultGeoOf
+	// when unknown). A var so tests stub it; the default is the shared
+	// lookup (internal/logingeo), which opens the GeoIP databases lazily.
+	geoOf = logingeo.Lookup
 )
 
 func init() { abuseOn.Store(true) }
@@ -174,20 +175,6 @@ func keySubject(key string) string {
 	return key
 }
 
-var (
-	geoOnce sync.Once
-	geoEnr  *enrich.Enricher
-)
-
-func defaultGeoOf(ip string) (string, uint) {
-	geoOnce.Do(func() { geoEnr, _ = enrich.New("/etc/cfm", "/var/lib/cfm/maxmind") })
-	if geoEnr == nil {
-		return "", 0
-	}
-	r := geoEnr.LookupGeoFast(ip)
-	return r.CountryISO, r.ASN
-}
-
 // fetcherASNs are the networks whose servers log in to a mailbox on its owner's
 // behalf: Gmail fetching over POP3 or sending "as" the address, Outlook.com,
 // Yahoo, iCloud, Mail.ru / VK's mail collector (rimap*.m.smailru.net — the
@@ -207,19 +194,6 @@ var fetcherASNs = map[uint]bool{
 	47764: true, // Mail.ru / VK
 }
 
-// proxyASNs are corporate security gateways (SASE / secure web gateways): a
-// company sends its staff's traffic out through the vendor's nearest point of
-// presence, which geolocates anywhere (orion, Oct 2026:
-// larrynail@aspirephysiciansolutions.com read from a US phone, the French
-// office and Netskope exits in IN and UG — paged as a hijack every few hours).
-// A paid enterprise tenant, not a VPN anyone can buy: they count as one source
-// with no country, like the fetchers. ASNs checked on RIPEstat (Oct 2026).
-var proxyASNs = map[uint]bool{
-	55256: true,                           // Netskope
-	53813: true, 62044: true, 22616: true, // Zscaler
-	36692: true, // Cisco Umbrella
-}
-
 // authSource normalises a login's source address: "" for an address that is not
 // a remote client (loopback, private: webmail, a local relay), the network for
 // a provider fetching mail, the /64 for IPv6 (one device rotates privacy
@@ -237,7 +211,7 @@ func authSource(ip string) (src, country string) {
 		return "", ""
 	}
 	cc, asn := geoOf(ip)
-	if fetcherASNs[asn] || proxyASNs[asn] {
+	if fetcherASNs[asn] || logingeo.GatewayASN(asn) {
 		return fmt.Sprintf("AS%d", asn), ""
 	}
 	if v4 := pip.To4(); v4 != nil {
@@ -337,27 +311,6 @@ var (
 	// an exim mainlog line's message id and flag: `<date> <time> [pid] <id> <flag> `
 	reEximID = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?(?: [-+]\d{4})? (?:\[\d+\] )?([0-9A-Za-z]{6}-[0-9A-Za-z]{6,11}-[0-9A-Za-z]{2,4}) (<=|=>|->|\*\*|==) `)
 )
-
-// syslogTime is a syslog line's own time: `Dec 19 18:16:43 host …` (the
-// year is now's, or the one before for a December line read in January) or
-// RFC 3339 (`2026-12-19T18:16:43.123+02:00 host …`); now when neither.
-func syslogTime(line string, now time.Time) time.Time {
-	if len(line) >= 15 && line[3] == ' ' && line[6] == ' ' {
-		if t, err := time.ParseInLocation("Jan _2 15:04:05", line[:15], time.Local); err == nil {
-			t = t.AddDate(now.Year()-t.Year(), 0, 0)
-			if t.After(now.Add(24 * time.Hour)) {
-				t = t.AddDate(-1, 0, 0)
-			}
-			return t
-		}
-	}
-	if i := strings.IndexByte(line, ' '); i >= 19 {
-		if t, err := time.Parse(time.RFC3339Nano, line[:i]); err == nil {
-			return t
-		}
-	}
-	return now
-}
 
 func logTime(line string, now time.Time) time.Time {
 	if m := reLogTime.FindStringSubmatch(line); m != nil {
@@ -482,12 +435,12 @@ func (t *tracker) observeMaillog(line string, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if m := reDovecotLogin.FindStringSubmatch(line); m != nil {
-		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now, syslogTime(line, now))
+		t.addAuth(strings.ToLower(m[2]), m[3], m[1], now, logins.SyslogTime(line, now))
 		return
 	}
 	if m := rePostfixAuth.FindStringSubmatch(line); m != nil {
 		user := strings.ToLower(m[3])
-		t.addAuth(user, m[2], "smtp", now, syslogTime(line, now))
+		t.addAuth(user, m[2], "smtp", now, logins.SyslogTime(line, now))
 		if m[1] != "" {
 			t.addOwner(m[1], "auth:"+user, now)
 		}
@@ -548,6 +501,9 @@ func (t *tracker) addSample(key string, s sample) {
 func (t *tracker) addAuth(user, ip, via string, at, logged time.Time) {
 	if src, cc := authSource(ip); src != "" {
 		t.src.add(user, src, cc, via, logged)
+		if cc != "" { // a person's client, not a provider fetching the mail
+			logins.Report(logins.Event{At: logged, Service: logins.Mail, User: user, IP: ip, Method: via})
+		}
 	}
 	ips := t.authIPs[user]
 	if ips == nil {

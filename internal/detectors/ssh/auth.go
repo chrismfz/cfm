@@ -13,6 +13,7 @@ import (
 	core "cfm/internal/detectors/core"
 	"cfm/internal/enrich"
 	"cfm/internal/logging"
+	"cfm/internal/logins"
 )
 
 type AuthConfig struct {
@@ -203,6 +204,12 @@ func (a *Auth) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 // -------- parsing & aggregation --------
 
 func (a *Auth) processLine(now time.Time, line string) {
+	// A successful login is no failure to count: it goes to the shared login
+	// feed (accepted.go), which the account_takeover detector judges.
+	if ev, ok := ParseAccepted(line, core.LineTime(a.src, now)); ok {
+		logins.Report(ev)
+		return
+	}
 
 	// CHEAP ASCII GATES: lowercase once, then contains checks, then regex.
 	l := strings.ToLower(line)

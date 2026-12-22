@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // JournalTailer implements LineSource by invoking `journalctl`.
@@ -24,6 +25,15 @@ type JournalTailer struct {
 	reader  *bufio.Reader
 	lastTS  int64
 	startTS int64
+	// lastUS is the last line's time in microseconds and atUS how many lines
+	// were read at it: the next run asks for that second again and skips what
+	// it has read. Asking from the next second on (all a saved position, in
+	// seconds, allows) lost every line logged later in the same one, a login
+	// next to a burst of failures among them.
+	lastUS int64
+	atUS   int
+	skipUS int64 // this run: skip up to here
+	skipN  int   // and this many lines at it
 }
 
 func NewJournalTailer(unit string) *JournalTailer {
@@ -47,7 +57,10 @@ func (j *JournalTailer) Open() error {
 	}
 	// journalctl --since is inclusive; bump by +1s to avoid replaying the
 	// last seen entry on the next tick.
-	if since > 0 {
+	j.skipUS, j.skipN = 0, 0
+	if j.startTS == 0 && j.lastUS > 0 && j.lastUS/1e6 == since {
+		j.skipUS, j.skipN = j.lastUS, j.atUS
+	} else if since > 0 {
 		since++
 	}
 	if since <= 1 {
@@ -119,6 +132,57 @@ func (j *JournalTailer) ReadNext(ctx context.Context) (string, error) {
 		return "", io.EOF
 	}
 
+	for {
+		line, us, err := j.next(ctx)
+		if err != nil {
+			return "", err
+		}
+		if us > 0 && j.skipUS > 0 {
+			if us < j.skipUS {
+				continue
+			}
+			if us == j.skipUS && j.skipN > 0 {
+				j.skipN--
+				continue
+			}
+		}
+		if us > 0 {
+			if us == j.lastUS {
+				j.atUS++
+			} else {
+				j.lastUS, j.atUS = us, 1
+			}
+			if sec := us / 1e6; sec > j.lastTS {
+				j.lastTS = sec
+			}
+		}
+		return line, nil
+	}
+}
+
+// LineTime is when the last line read was logged; zero when unknown.
+func (j *JournalTailer) LineTime() time.Time {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.lastUS == 0 {
+		return time.Time{}
+	}
+	return time.UnixMicro(j.lastUS)
+}
+
+// LineTime is the time of the line src read last, for a source whose lines
+// carry none (the journal's); now for any other.
+func LineTime(src LineSource, now time.Time) time.Time {
+	if j, ok := src.(*JournalTailer); ok {
+		if t := j.LineTime(); !t.IsZero() {
+			return t
+		}
+	}
+	return now
+}
+
+// next reads one line and its time in microseconds (0 when it has none).
+func (j *JournalTailer) next(ctx context.Context) (string, int64, error) {
 	type res struct {
 		line string
 		err  error
@@ -133,30 +197,31 @@ func (j *JournalTailer) ReadNext(ctx context.Context) (string, error) {
 
 	select {
 	case <-ctx.Done():
-		return "", io.EOF
+		return "", 0, io.EOF
 	case out := <-ch:
 		if out.err != nil {
 			// errOversizedLine (a never-terminated record past the drain cap) ends
 			// this tick; the next tick respawns journalctl. Bounded to ~8 MB and
 			// tick-paced — far better than the pre-fix unbounded accumulation.
 			if out.err == io.EOF {
-				return "", io.EOF
+				return "", 0, io.EOF
 			}
-			return "", out.err
+			return "", 0, out.err
 		}
 		line := strings.TrimRight(out.line, "\r\n")
 		// Format: "<secs>.<usec> <rest>"
+		var us int64
 		if i := strings.IndexByte(line, ' '); i > 0 {
-			tsStr := line[:i]
-			if dot := strings.IndexByte(tsStr, '.'); dot > 0 {
-				tsStr = tsStr[:dot]
-			}
-			if sec, err := strconv.ParseInt(tsStr, 10, 64); err == nil && sec > j.lastTS {
-				j.lastTS = sec
+			secs, frac, _ := strings.Cut(line[:i], ".")
+			if sec, err := strconv.ParseInt(secs, 10, 64); err == nil {
+				us = sec * 1e6
+				if f, err := strconv.ParseInt((frac + "000000")[:6], 10, 64); err == nil {
+					us += f
+				}
 			}
 			line = line[i+1:]
 		}
-		return line, nil
+		return line, us, nil
 	}
 }
 

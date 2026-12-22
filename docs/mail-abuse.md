@@ -203,7 +203,9 @@ person, or a service acting for them:
   larrynail@aspirephysiciansolutions.com was read from a US phone, the French
   office and Netskope exits in IN and UG, and paged as a hijack every few
   hours. They are paid enterprise tenants, not a VPN anyone can buy (Cloudflare
-  WARP or a consumer VPN still count by country);
+  WARP or a consumer VPN still count by country). The list and the geo
+  lookup are `internal/logingeo`'s, shared with the account takeover detector
+  (`docs/account-takeover.md`);
 - `::ffff:1.2.3.4` is `1.2.3.4`.
 
 So "many IPs" needs ≥ 5 of them outside the mailbox's main country: a home,

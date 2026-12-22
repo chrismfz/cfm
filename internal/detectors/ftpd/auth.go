@@ -12,6 +12,7 @@ import (
 	core "cfm/internal/detectors/core"
 	"cfm/internal/enrich"
 	"cfm/internal/logging"
+	"cfm/internal/logins"
 )
 
 type Config struct {
@@ -217,6 +218,13 @@ func (a *Auth) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 
 
 func (a *Auth) consume(now time.Time, line string) {
+	// A successful login, or a file a logged-in user uploaded, goes to the
+	// shared login feed (success.go), which the account_takeover detector
+	// judges.
+	if ev, ok := ParseSuccess(line, core.LineTime(a.src, now)); ok {
+		logins.Report(ev)
+		return
+	}
 	// (2) CHEAP CONTAINS GATES + DAEMON HINT (no Unicode SimpleFold)
 	ll := strings.ToLower(line)
 

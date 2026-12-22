@@ -500,6 +500,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     the same way);
   - the `webdetector` `AsnRepPath` (`/var/lib/cfm/asn_rep.json`, the same
     way).
+  - the `takeover` `HistoryPath` (`/var/lib/cfm/account_takeover.json`, set by
+    its own and the detectors `TestMain`: the section is built in, so a
+    manager test runs it).
 
   A new default path goes through the same kind of var
   (`TestFillDefaultsPathsFollowTheRedirectableDirs` fails a webdetector store
@@ -526,6 +529,10 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   alert carries a real address (`Extra["ip"]`), which the sink's checks read
   and `firewall.ExtendClientBlock` widens itself; the kernel nft meters stay
   per address (spoofable sources).
+- **A successful login is reported once, by the reader that already parses its
+  log** (`internal/logins.Report`: `ssh_auth`, `ftpd`, `mailtraffic`); a
+  detector that needs logins takes them from there and never tails a second
+  copy. Where a login came from is `internal/logingeo`, not another lookup.
 - **`detectors.conf` readers tolerate an inline `;`/`#` comment — don't
   regress it.** `kvInt`/`kvBool`/`kvDur` (`internal/detectors/registry.go`)
   strip it via `cleanScalar`; before that, `KEY = 5 ; note` failed to parse and
@@ -1086,6 +1093,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Backup check (JetBackup / Virtualmin / Proxmox → detection_history) | `docs/backup-check.md` |
 | Account forensics (one cPanel account's WordPress compromise triage, MCP `account_forensics`; core/plugin files against wordpress.org's checksums, MCP `wp_checksums`; read-only phase of the account IR plan) | `docs/account-forensics.md` |
 | Persistence audit (SSH keys in every authorized_keys, every crontab line: inventory + change log, `cfm audit`, record only; cfm-admin Audit; a flagged change is a `persist_*` detection_history event + a PERSIST/CHANGE alert; MCP `persistence_audit`) | `docs/persistence-audit.md` |
+| Account takeover (shadow: a cPanel, ssh or FTP login from a country that login was never used from, with what it did; one login history fed by `internal/logins`; an `account_takeover` detection_history event + an ACCOUNT/TAKEOVER alert, never a block; replaying a node's logs) | `docs/account-takeover.md` |
 | Mail abuse findings (hacked site / contact form, mailbox spike, hijacked mailbox → detection_history) | `docs/mail-abuse.md` |
 | Mail deliverability findings (a provider blocking / throttling this server, per forwarder / sender; backscatter in the queue; monitoring only) | `docs/mail-deliverability.md` |
 | Alert log (every notifier event + its delivery outcome → `/var/lib/cfm/alerts.db`, `/api/v1/alerts`, cfm-admin Alerts, MCP `alerts`) | `docs/alerts.md` |

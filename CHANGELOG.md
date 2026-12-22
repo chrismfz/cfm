@@ -20,7 +20,37 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Account takeover detector (`account_takeover`, shadow: alerts only).** It
+  flags a login from a country that login was not used from in a year,
+  together with what a thief does next:
+  - **cPanel:** a session followed within 15 minutes by a File Manager upload
+    or save, a mailbox password change, a new mailbox, FTP account, SSH key
+    or cron job, or a terminal. Critical when the edge's body facts saw an
+    executable upload (PHP).
+  - **ssh:** a password, or a key that login never used. Critical for root.
+  - **FTP:** an executable file uploaded (pure-ftpd only; ProFTPD logs no
+    upload).
+
+  A new country alone is no alert. The finding is a `detection_history` event
+  (`account_takeover`) and a notifier alert (`ACCOUNT/TAKEOVER`); it names
+  how the login was made and what else the same client did on the account
+  (webmail, mail, ssh, FTP). It never blocks. ssh and FTP are watched on any
+  host, cPanel or not, from the lines the `ssh_auth` and `ftpd` detectors
+  already read; ssh keys are only learned for the first 14 days. The first run
+  builds each cPanel account's history from cPanel's monthly archives. Every
+  node runs it, also without an `[account_takeover]` section. Replayed on
+  four weeks of logs of six nodes it flags the takeover it was written for (a
+  WHMCS login without 2FA, a PHP mailer uploaded) and five more logins, all
+  warnings.
+  `docs/account-takeover.md`.
+
 ### Fixed
+- **A detector reading the journal no longer misses lines.** Each run asked
+  for the entries from the second after the last one read, so a line logged
+  later in that same second was never seen: a failed login in the middle of a
+  burst, or a successful one next to it. The next run now takes up at the
+  exact line. (After a daemon restart it is still the whole second.)
 - **The certificate snapshot's shrink guard keeps the lost names and lets
   everything else through.** A scan that lost more than a third of the names
   (a lost mount) was refused a write of `dump.json` until the file was an
