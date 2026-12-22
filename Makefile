@@ -343,11 +343,6 @@ stage-pkgroot: build
 rpm_prep_dirs:
 	@mkdir -p $(RPMTOP)/{BUILD,BUILDROOT,RPMS,SRPMS,SPECS,SOURCES}
 
-rpm_spec_version:
-	@sed -i 's/^Version:.*/Version:        $(RPM_VERSION)/' $(SPECFILE)
-	@sed -i 's/^Release:.*/Release:        $(RPM_RELEASE)%{?dist}/' $(SPECFILE)
-
-
 .PHONY: stage-rpm
 stage-rpm: stage-pkgroot
 	@echo "→ Staging RPM systemd unit"
@@ -357,7 +352,7 @@ stage-rpm: stage-pkgroot
 
 
 # --- RPM (.rpm) --- (μόνο η τελευταία γραμμή αλλάζει)
-rpm: rpm_prep_dirs rpm_spec_version stage-rpm ## Δημιουργεί .rpm
+rpm: rpm_prep_dirs stage-rpm ## Δημιουργεί .rpm
 	@# The spec-comment macro trap only bites on EL, i.e. here at release time
 	@# and not on ubuntu CI — so check it on the build host too, not just in CI.
 	@./scripts/tests/check_rpm_spec_macros.sh
@@ -370,6 +365,8 @@ rpm: rpm_prep_dirs rpm_spec_version stage-rpm ## Δημιουργεί .rpm
 	@# clamp).
 	@SOURCE_DATE_EPOCH="$${SOURCE_DATE_EPOCH:-$$(date -u +%s)}" rpmbuild \
 	  --define "_topdir $(CURDIR)/$(RPMTOP)" \
+	  --define "cfm_version $(RPM_VERSION)" \
+	  --define "cfm_release $(RPM_RELEASE)" \
 	  $(if $(RPM_CHANGELOG_DATE),--define "cfm_changelog_date $(RPM_CHANGELOG_DATE)") \
 	  --define "_binary_payload w9.gzdio" \
 	  --define "debug_package %{nil}" \
@@ -398,8 +395,8 @@ sync:
 	echo "→ Upload: $$RPM_FILE -> $(REMOTE_DIR)/rpm/"; \
 	rsync $(RSYNC_FLAGS) -e "$(SSH_CMD)" "$$RPM_FILE" "$(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/rpm/"; \
 	echo "→ Upload: checksums.txt -> $(REMOTE_DIR)/"; \
-	if [ -f checksums.txt ]; then \
-	  rsync $(RSYNC_FLAGS) -e "$(SSH_CMD)" checksums.txt "$(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/"; \
+	if [ -f build/checksums.txt ]; then \
+	  rsync $(RSYNC_FLAGS) -e "$(SSH_CMD)" build/checksums.txt "$(REMOTE_USER)@$(REMOTE_HOST):$(REMOTE_DIR)/"; \
 	fi; \
 	echo "✅ Remote sync complete."
 
@@ -538,6 +535,26 @@ ai-fetchers: ## Refresh challenge_exclude_ai.txt from the AI operators' publishe
 	rm -f configs/.challenge_exclude_ai.*.tmp; rm -rf scripts/__pycache__ scripts/tests/__pycache__; \
 	vout="$$(BYPASS_PYTHON="$$PY" ./scripts/tests/check_bypass_list.sh 2>&1)" || { printf '%s\n' "$$vout"; echo "❌ challenge_exclude_ai.txt / bypass list failed validation — not packaging them"; exit 1; }
 
+# `make release` recompiles the BPF objects, and the release host's clang does
+# not write the committed bytes, so every release left the tree dirty and the
+# next `git pull` refused to run. Put the committed objects back once the
+# packages are built, but only while the BPF sources and Go bindings match
+# HEAD: then the .o differ by compiler alone. Otherwise they are kept.
+BPF_OBJS := internal/lsm/cfmlsm_x86_bpfel.o internal/lsm/cfmlsm_arm64_bpfel.o
+BPF_SRCS := internal/lsm/bpf internal/lsm/bpf_generate.go internal/lsm/cfmlsm_x86_bpfel.go internal/lsm/cfmlsm_arm64_bpfel.go
+.PHONY: restore-bpf-objs
+restore-bpf-objs:
+	@git rev-parse --git-dir >/dev/null 2>&1 || exit 0; \
+	if git diff --quiet HEAD -- $(BPF_OBJS); then exit 0; fi; \
+	src="$$(git status --porcelain -- $(BPF_SRCS))" || { echo "⚠️  git status failed — recompiled BPF objects left in the tree."; exit 0; }; \
+	if [ -n "$$src" ]; then \
+	  echo "⚠️  BPF sources or bindings differ from HEAD — recompiled objects kept; commit them together:"; echo "$$src"; \
+	elif git checkout -q HEAD -- $(BPF_OBJS); then \
+	  echo "🧹 Committed BPF objects restored (the packages carry the recompiled ones)."; \
+	else \
+	  echo "⚠️  could not restore $(BPF_OBJS) — git pull will ask for a stash."; \
+	fi
+
 # release flow: (0) `bypass-list`, `trusted-proxies` and `ai-fetchers` refresh
 # configs/challenge_waf_bypass.conf, configs/trusted_proxies.conf and
 # configs/challenge_exclude_ai.txt before
@@ -551,6 +568,7 @@ ai-fetchers: ## Refresh challenge_exclude_ai.txt from the AI operators' publishe
 # shell vars (DEB_FILE/RPM_FILE/REPO/NOTES_FILE) set above it silently vanish and the rest
 # runs without `set -e`. (That exact trap masked a broken gh-release publish.)
 release: bypass-list trusted-proxies ai-fetchers bpf deb rpm
+	@$(MAKE) --no-print-directory restore-bpf-objs
 	@scripts/stamp-changelog.sh $(REL_DATE)
 	@set -uo pipefail; \
 	REL_FILES="CHANGELOG.md"; \
@@ -584,7 +602,7 @@ release: bypass-list trusted-proxies ai-fetchers bpf deb rpm
 	[ -n "$$DEB_FILE" ] || { echo "No .deb package found in build/deb"; exit 1; }; \
 	[ -n "$$RPM_FILE" ] || { echo "No .rpm package found in packaging/rpm/RPMS"; exit 1; }; \
 	echo "📦 DEB=$$DEB_FILE"; echo "📦 RPM=$$RPM_FILE"; \
-	sha256sum "$$DEB_FILE" "$$RPM_FILE" > checksums.txt; \
+	sha256sum "$$DEB_FILE" "$$RPM_FILE" > build/checksums.txt; \
 	REPO="chrismfz/cfm"; \
 	NOTES_FILE="$$(mktemp)"; \
 	scripts/release-notes.sh $(REL_DATE) > "$$NOTES_FILE"; \

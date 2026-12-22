@@ -1168,6 +1168,12 @@ make sync       # rsyncs today's .deb/.rpm (+ checksums) to the remote repo
   `.deb`/`.rpm` attached**; `make sync` is what ships the binaries
   (+ `checksums.txt`) to the apt/yum repo.
 
+- **`make release` must leave the tracked tree clean**, or the next `git pull`
+  needs a stash (597 had piled up by 2026-12-22). A build never writes a
+  tracked file it does not commit: the rpm version goes in through
+  `--define cfm_version` / `cfm_release`, the checksums go to
+  `build/checksums.txt`, and `restore-bpf-objs` puts the committed `.o` back.
+
 ### CHANGELOG discipline (dating is now automated)
 
 1. **While working (the only manual step):** add a bullet under
