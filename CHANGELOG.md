@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.22
+
 ### Added
 - **The group challenge (`CHALLENGE_GROUP_ARM`, off by default).** A client
   that matches a known farm (one of the reject groups: its fingerprint,
@@ -63,8 +67,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the literal text `url%(`, never the `url(` it was written for. Repaired, it would
   block and ban uploads of ordinary SVG files (`<image>` next to
   `fill="url(#…)"`). `push graphic-context`, the MVG marker, stays.
-
-## 2026.12.22
 
 ### Added
 - **`cfm edge certs native on|off`: cfm-edge's certificate store can answer
