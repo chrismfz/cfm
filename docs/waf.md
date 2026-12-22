@@ -2220,9 +2220,13 @@ on every node, the first request per address served by the origin.
 
 `block` since 2026-12-20: an edge 403 for that request only, with the ban
 held per rule (`HoldAutoblock: true` on the Go entry, `RULE_104 = 0`): the
-sweeps rotate addresses faster than a per-address ban helps, and the malpath
-challenge and its escalation stay what bans. `RULE_104 = 1` arms the 6h nft
-ban. It runs late, after the held rules, so the promotion moved nothing else.
+sweeps rotate addresses, and the malpath challenge and its escalation stay
+what bans. `RULE_104 = 1` arms the 6h nft ban. Measured since (2026-12-22,
+`docs/waf-autoblock-design.md` "Phase 3"): each sweep address sends ~100
+requests around its one or two 104 hits, so a ban per address would help.
+Arming it is open (`docs/ROADMAP.md` §1). A node with `IP403WAF_COUNT` set
+already bans on 104's 403s, hold or no hold: orion, at 5, banned 1 021 of the
+3 697 addresses 104 blocked on 2026-12-21, half of them within 9 seconds. It runs late, after the held rules, so the promotion moved nothing else.
 The promotion arms the rule on the panel ports too (CLAUDE.md §6); both edges
 pass the decoded `ngx.var.uri`, query excluded, and a `/cpsess<N>/` path
 (File Manager, the database backup download) never matches.
@@ -3429,6 +3433,11 @@ report to Cloudflare names.
 **Reading it.** `waf_rule_detail` 337 / `security_activity rule=337`
 (headline) and `also_matches` (behind 104 and others); the access log for
 the whole volume (`peer=` Cloudflare, `cf=""` or the placeholder, `cfw=`).
+First read (2026-12-22, ~8 h on earth, up to ~26 h on orion): every rule 104
+hit that carried a `cf_worker` came from ONE `workers.dev` zone (earth 2 587,
+orion 1 092), asking only for `/.git/HEAD` and `/.git/config`, each refused
+with a 403 at the edge. Nothing more is worth building for it: the remedy is
+an abuse report to Cloudflare naming that zone (`cf_worker` in `cfm.waf.log`).
 Before anything stricter (a challenge on `NOCLIENT` for HTML pages would hit
 the Worker-hosted feed readers and monitors), measure which `cfw=` zones and
 paths the legitimate share uses.

@@ -278,10 +278,47 @@ human solves the challenge in the browser. The family itself is armed today
 for its block rules 510-512, so relaxing the gate must not let 501 / 502
 in through the family threshold.
 
-**Phase 3:** distributed-campaign escalation — per-/24 or per-ASN counters,
-so a rotating swarm (~180 IPs, 1-2 hits each) escalates to a range / ASN
-block. Per-IP instant blocking already bans each swarm IP on its first hit;
-this is an optimisation.
+**Phase 3:** distributed-campaign escalation: per-/24, /16 or per-ASN
+counters, so a rotating swarm (~180 IPs, 1-2 hits each) escalates to a range
+or ASN block. **Replayed 2026-12-22; recommended against, the operator's
+decision is open.** The ban per address is the lever, not the network.
+
+*The replay.* Six edge nodes (orion, earth, titan, mars, virgo, rigel), the
+61-86 h up to 2026-12-22 02:00 that their access logs still covered, the
+2026-12-20 Google sweep included. A hit is an edge `block`, or rule 104 at any
+tier; trusted proxies and the bypass list are left out by the shipped files.
+IPv4 only. What a ban would have saved is counted in the **access log**: every
+request the banned address or network sent while its ban ran.
+
+| rule | requests saved | of them to the origin |
+|---|---|---|
+| per address, first 104 hit, 6 h (6 nodes) | 6 017 711 | 3 733 755 (~415 h of backend time) |
+| the same, 5 nodes (without rigel) | 5 302 944 | 3 251 493 |
+| /16, N=10 in 10 min, 2+ vhosts, 1 h, alone (5 nodes) | 3 812 529 | 2 597 474 |
+| /16 N=10, ON TOP of the ban per address (5 nodes) | 94 775 (+1.8 %) | 72 166 (+2.2 %) |
+| /16 N=5, on top (5 nodes) | 136 884 (+2.6 %) | 94 207 (+2.9 %) |
+
+- "One hit per address" is not "one request per address": a sweep address
+  sends 82-155 requests at the median (90th percentile 279-437), of which one
+  or two name a secret file. Counting WAF hits hid the other ~100.
+- About 26 % of the requests came through Cloudflare; the edge ban store
+  covers those, nft does not.
+- Cost of the ban per address: no address that solved a challenge with real
+  input fell inside a ban (5 nodes). The GR/CY addresses were scanners,
+  residential-proxy exits asking for one name each (mars), and one person
+  reading their own site's `debug.log` (orion); the leniency tier gives those
+  15 minutes. Tens of addresses per node are Cloudflare WARP exits (104.28/16),
+  which people share.
+- Cost of a /16 (N=10) ban: 2 714 further addresses (counted per node) that
+  had no hit, 32 162 requests, three of them people by their challenge input,
+  two on orion and one on mars. How many of the rest are people is not known:
+  the sweep's headless browsers load assets like a visitor.
+- The numbers are upper bounds: a banned scanner may move its work to another
+  address.
+- The same addresses sweep every node: in a 1/64 sample of three nodes' 104
+  addresses, 80-93 % were seen on another of the three, and 25-46 % at least
+  ten minutes earlier there. The fleet blocklist a ban feeds may stop some of
+  them before their first request; not measured.
 
 ## Decision record — held block families and evaluation order (2026-09-05)
 
