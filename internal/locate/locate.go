@@ -20,6 +20,7 @@ package locate
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,29 @@ type Result struct {
 	// in parallel, so the slowest one is the lookup's time). One batch's
 	// sources are shared by all of its results.
 	TookMS map[string]int64 `json:"took_ms,omitempty"`
+}
+
+// Why a source has nothing to answer: this server does not run it.
+const (
+	whyNotInstalled = "not installed"
+	whyNotActive    = "service not active"
+)
+
+// Incomplete names the sources that should have been read and were not (or
+// not fully), or "": then "no location" does mean not blocked. A source this
+// server does not run is no gap. A nil result is a search that never ran.
+func (r *Result) Incomplete() string {
+	if r == nil {
+		return "the search did not run"
+	}
+	var out []string
+	for src, why := range r.Skipped {
+		if why != whyNotInstalled && why != whyNotActive {
+			out = append(out, src+": "+why)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, "; ")
 }
 
 // Options configures which sources Find can reach.

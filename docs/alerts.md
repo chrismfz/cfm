@@ -54,9 +54,15 @@ sample lines (2 KB each) and the detector's extra fields (JSON).
 
 ## Who reads it besides the API
 
-A cfm-web unblock (`internal/agent/ban_reason.go`): `Store.LastBan` gives the
-newest ban of the address still in force, and its `kind | section` goes out as
-the reason of the node's own nft bans, which carry none themselves.
+A cfm-web unblock (`internal/agent/ban_reason.go`): `Store.BansOf` gives the
+bans recorded for the address (an IPv6 client: its /64, from `block_net`), and
+the `kind | section` of the one that ends when the live nft element does goes
+out as the reason of the node's own nft ban, which carries none itself. The log
+does not record an unblock, nor a manual ban, so a row alone proves nothing.
+Left over: a permanent element matches any permanent row, so a permanent
+admin-login autoblock (no alert row) after an unblocked permanent detector ban
+reads as the older one. `cfm block` without a TTL does not: it writes
+`cfm.deny`, whose own reason is used.
 
 ## Storage
 

@@ -50,10 +50,10 @@ const imunifyListCap = 10000
 // lists approach it.
 func searchImunify(ctx context.Context, qs []*query) (locs [][]Location, skip []string, why string) {
 	if !binaryExists("imunify360-agent") {
-		return nil, nil, "not installed"
+		return nil, nil, whyNotInstalled
 	}
 	if !imunifyUnitActive() {
-		return nil, nil, "service not active"
+		return nil, nil, whyNotActive
 	}
 
 	// byIP asks --by-ip; unreadable reports output that isn't JSON (runOut

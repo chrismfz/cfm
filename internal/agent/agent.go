@@ -157,7 +157,6 @@ func locateUnblocks(ctx context.Context, reqs []PendingUnblock, opts locate.Opti
 		break
 	}
 	logging.LogfAPI("[unblock] located %d IPs in %s%s", len(ips), time.Since(start).Round(time.Millisecond), formatSourceTimes(took))
-	banLog := alerts.Default()
 	for _, it := range reqs {
 		r := res[it.IP]
 		if r == nil {
@@ -169,11 +168,15 @@ func locateUnblocks(ctx context.Context, reqs []PendingUnblock, opts locate.Opti
 		for k, v := range r.Skipped {
 			c.Skipped[k] = v
 		}
-		if !nameOwnBans(lctx, banLog, it.IP, c.Locations, time.Now()) {
-			banLog = nil // unreadable: the rest of the batch goes without
-		}
 		found[it.ID] = &c
-		for _, l := range c.Locations {
+	}
+	banReasons{store: alerts.Default(), left: banLeft(opts.BE)}.nameBans(ctx, reqs, found)
+	for _, it := range reqs {
+		r := found[it.ID]
+		if r == nil {
+			continue
+		}
+		for _, l := range r.Locations {
 			logging.LogfAPI("[unblock.found] ip=%s source=%s list=%s action=%s match=%s reason=%q",
 				it.IP, l.Source, l.List, l.Action, l.Match, l.Reason)
 		}

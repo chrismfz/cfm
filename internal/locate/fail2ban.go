@@ -18,10 +18,10 @@ import (
 // fail2ban isn't available.
 func searchFail2Ban(ctx context.Context, qs []*query) ([][]Location, string) {
 	if !binaryExists("fail2ban-client") {
-		return nil, "not installed"
+		return nil, whyNotInstalled
 	}
 	if !unitActive("fail2ban") {
-		return nil, "service not active"
+		return nil, whyNotActive
 	}
 
 	if out, err := runOut(ctx, "fail2ban-client", "banned"); err == nil {
