@@ -66,8 +66,8 @@ import (
 // ignored address, whose verify is waved through. A verified good bot that
 // is waived is no person: it has no outcome either.
 //
-// Bounds, an hour: a row budget for each dimension (flowRowCap), past which
-// a new vhost, country or ASN is counted under flowOther ("folded" says how
+// Bounds, an hour: a row budget (flowRowCap), past which a new vhost or ASN
+// is counted under flowOther ("folded" says how
 // many times); flowMaxHosts vhosts of one client, the rest under flowOther
 // (a client writes its own Host header, and a challenge on its address covers
 // every one it invents); flowMaxSeen dedupe entries, the last fifth of them
@@ -82,7 +82,7 @@ const (
 	flowHours    = 26
 	flowMaxSeen  = 150000
 	flowMetSeen  = flowMaxSeen / 5 * 4
-	flowMaxHosts = 32
+	flowMaxHosts = 16
 	flowRecent   = 50000 // clients a minute whose sources are not read again
 	flowSaveVers = 1
 	flowOther    = "(other)"
@@ -96,9 +96,29 @@ const (
 	flowForm        = "form"
 )
 
-// flowRowCap is each dimension's rows an hour, so invented vhosts or a farm's
-// thousand networks never push out the other two.
-var flowRowCap = map[string]int{"host": 1200, "cc": 600, "asn": 1400}
+// flowRowCap is the rows an hour of each budget (flowBudget), so invented
+// vhosts or a farm's thousand networks never push out another dimension, nor
+// the many rows of the mechanisms those of "all". Countries need none: there
+// are only so many.
+var flowRowCap = map[string]int{
+	"all/host": 800, "family/host": 800, "id/host": 600,
+	"all/asn": 1000, "family/asn": 1000,
+}
+
+// flowBudget names the budget a row is paid from ("" = none needed).
+func flowBudget(m, d string) string {
+	class := "family"
+	switch {
+	case m == flowAll:
+		class = "all"
+	case strings.Contains(m, ":"):
+		class = "id"
+	}
+	if b := class + "/" + d; flowRowCap[b] > 0 {
+		return b
+	}
+	return ""
+}
 
 // ChallengeFlowPath is the store (a var so the tests point it at a temp dir;
 // set by the webdetector TestMain).
@@ -152,7 +172,7 @@ type flowKey struct{ m, d, v string }
 
 type flowHour struct {
 	rows    map[flowKey]*FlowRow
-	dims    map[string]int      // rows of each dimension
+	spent   map[string]int      // rows of each budget (flowRowCap)
 	seen    map[uint64]struct{} // nil once the hour is closed
 	hosts   map[uint64]uint8    // client → its vhosts so far
 	folded  uint64
@@ -162,7 +182,7 @@ type flowHour struct {
 }
 
 func newFlowHour(partial bool) *flowHour {
-	return &flowHour{rows: map[flowKey]*FlowRow{}, dims: map[string]int{}, partial: partial}
+	return &flowHour{rows: map[flowKey]*FlowRow{}, spent: map[string]int{}, partial: partial}
 }
 
 type flowStore struct {
@@ -211,6 +231,7 @@ func (s *flowStore) hourLocked(at time.Time) (int64, *flowHour) {
 		s.hours[h] = fh
 	}
 	if fh.closed {
+		fh.partial = true // a count is lost here: not a whole hour
 		return 0, nil
 	}
 	if fh.seen == nil {
@@ -330,11 +351,11 @@ func (s *flowStore) note(ms []string, o flowOutcome, c flowClient, at time.Time)
 }
 
 // bump adds one to a row, folding a new value into flowOther once its
-// dimension is full. A total row and the fold rows themselves always fit.
+// budget is spent. A total row and the fold rows themselves always fit.
 func (fh *flowHour) bump(m, d, v, n string, o flowOutcome) {
 	r := fh.rows[flowKey{m, d, v}]
 	if r == nil {
-		if most, ok := flowRowCap[d]; ok && fh.dims[d] >= most {
+		if b := flowBudget(m, d); b != "" && fh.spent[b] >= flowRowCap[b] {
 			fh.folded++
 			if strings.Contains(m, ":") {
 				return // the family's own rows hold it
@@ -347,7 +368,7 @@ func (fh *flowHour) bump(m, d, v, n string, o flowOutcome) {
 			m, v = strings.Clone(m), strings.Clone(cutUTF8(v, flowValMax))
 			r = &FlowRow{M: m, D: d, V: v}
 			fh.rows[flowKey{m, d, v}] = r
-			fh.dims[d]++
+			fh.spent[flowBudget(m, d)]++
 		}
 	}
 	if n != "" && r.N == "" {
@@ -441,7 +462,7 @@ func (s *flowStore) readSources(host, ip string, at time.Time) bool {
 		fh.dropped++
 		return false
 	}
-	if minute != s.recentAt {
+	if minute > s.recentAt || minute < s.recentAt-60 { // not for a line a little late
 		s.recent, s.recentAt = map[uint64]struct{}{}, minute
 	}
 	if _, ok := s.recent[k]; ok {
@@ -456,8 +477,9 @@ func (s *flowStore) readSources(host, ip string, at time.Time) bool {
 	return !met
 }
 
-// flowAsks remembers which rule asked a client on a vhost, for as long as its
-// click can come, so the click is counted under the same rule.
+// flowAsks remembers which rule last asked a client on a vhost, for as long as
+// its click can come, so the click is counted under the same rule (of two
+// tabs asked by two rules, under the later one).
 var flowAsks = pairTTLStore[string]{
 	m:          map[string]time.Time{},
 	vals:       map[string]string{},
@@ -546,7 +568,7 @@ type FlowMechanism struct {
 	Label string `json:"label"`
 	What  string `json:"what"`
 	State string `json:"state"`
-	Key   string `json:"key,omitempty"` // the [webdetector] key that switches it
+	Key   string `json:"key,omitempty"` // the [webdetector] keys that switch it
 	// What is not counted for it, so an absent count is unknown, not 0:
 	// NoMet, how many met it; NoWould, what its shadow or its off switch
 	// would have caught.
@@ -569,7 +591,8 @@ func flowMechanisms() []FlowMechanism {
 	v2, unsolicited := challengeV2.enabled, challengeV2.unsolicited
 	challengeV2.mu.RUnlock()
 	// The button has three switches: the would_ask rules, the fallback of a
-	// reject and the under-attack step.
+	// reject and the under-attack step. (A cfm-web "Challenge + click" policy
+	// asks with all three off; it is the operator's own, and counted.)
 	challengeV2Fallback.mu.RLock()
 	ask := challengeV2Fallback.mode != fallbackOff
 	challengeV2Fallback.mu.RUnlock()
@@ -588,7 +611,7 @@ func flowMechanisms() []FlowMechanism {
 		{srcGroup, "Group challenge (G3)", "A client that matches a live farm group and shows both connection signs.", flowState(groups && groupArmOn.Load(), groups), "CHALLENGE_GROUP_ARM", false, false},
 		{tellNameOSLie, "False system (os_lie)", "The browser names a system that its fonts, voices, connection and clock contradict.", flowState(v2 && osLieOn.Load(), v2), "CHALLENGE_V2_OS_LIE", true, false},
 		{flowSegment, "Segment arm", "Under an automatic vhost challenge, networks with real customers are spared.", flowState(armSegmentOn.Load(), false), "CHALLENGE_VHOST_SEGMENT", true, false},
-		{flowAsk, "Continue button", "A solve that looks unsure is asked for one click.", flowState(ask, false), "CHALLENGE_V2_CONFIRM_ASK", true, false},
+		{flowAsk, "Continue button", "A solve that looks unsure is asked for one click.", flowState(ask, false), "CHALLENGE_V2_CONFIRM_ASK, CHALLENGE_V2_FALLBACK, CHALLENGE_V2_CONFIRM", true, false},
 		{flowForm, "Form arm", "An abused form's POSTs are challenged for a day.", flowState(formArmOn.Load(), false), "CHALLENGE_V2_AUTO_FORM", false, false},
 		{srcRule, "Traffic rule", "An operator's rule with a challenge action.", "on", "", false, false},
 		{srcWAF, "WAF rule", "A WAF rule answered with the challenge.", "on", "", false, false},
@@ -779,9 +802,9 @@ func (s *flowStore) restore(hours []FlowHour, saved time.Time) (n int) {
 				for o := flowOutcome(0); o < flowOutcomes; o++ {
 					*old.at(o) += *r.at(o)
 				}
-			} else if most, ok := flowRowCap[r.D]; !ok || fh.dims[r.D] < 2*most {
+			} else if b := flowBudget(r.M, r.D); b == "" || fh.spent[b] < 2*flowRowCap[b] {
 				fh.rows[key] = &r
-				fh.dims[r.D]++
+				fh.spent[b]++
 			}
 		}
 		n++

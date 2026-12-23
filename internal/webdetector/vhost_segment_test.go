@@ -17,6 +17,7 @@ import (
 // is counted on the arm.
 func TestHandleDecision_SegmentArm(t *testing.T) {
 	resetFPPolicies(t)
+	flow := withFlow(t)
 	oldRep := asnRep
 	asnRep = newAsnRepStore()
 	t.Cleanup(func() {
@@ -78,6 +79,9 @@ func TestHandleDecision_SegmentArm(t *testing.T) {
 	ConfigureChallengeVhostSegment(true)
 	want("suspect ASN", "198.51.100.1", "allow", "challenge")
 	want("not suspect ASN", "198.51.100.2", "allow", "allow")
+	if n := flowAt(flow, "segment", "host", host).Spared; n != 1 {
+		t.Errorf("the challenge flow counts %d spared, want 1", n)
+	}
 	want("an ASN never seen: unknown, challenged", "198.51.100.4", "allow", "challenge")
 	want("an ASN with too few people: challenged", "198.51.100.5", "allow", "challenge")
 	want("no ASN: unknown, challenged", "198.51.100.3", "allow", "challenge")

@@ -1160,9 +1160,12 @@ flow counts all of them the same way, per hour:
   started in says `partial`. A mechanism with `no_met` / `no_would` does not
   count that, so its absent count is unknown (`would` is booked for `os_lie`
   only).
-- **Bounds, an hour:** 1,200 vhost, 600 country and 1,400 ASN rows, then
-  `(other)`; 32 vhosts of one client, then `(other)` (it writes its own Host
-  header); 150,000 dedupe entries, a fifth of them kept for the outcomes,
+- **Bounds, an hour:** 800 vhost and 1,000 ASN rows for `all`, as many again
+  for the other mechanisms together, 600 vhost rows for the `family:id` ones;
+  past them a new value goes under `(other)`, and a `family:id` one is left to
+  its family. 16 vhosts of one client, then `(other)` (it writes its own Host
+  header, so a few dozen clients that invent them can still fill the vhost
+  rows: `folded` says so); 150,000 dedupe entries, a fifth of them kept for the outcomes,
   then `dropped`.
 - **Kept** 26 hours in `/var/lib/cfm/challenge_flow.json`, saved every 5 min
   and on stop; cfm-web keeps the longer history.

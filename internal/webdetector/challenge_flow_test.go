@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,7 +102,7 @@ func TestFlow_Hours(t *testing.T) {
 // right, and the other dimensions keep their own rows.
 func TestFlow_FoldsPastTheCap(t *testing.T) {
 	s := withFlow(t)
-	now, n := time.Now(), flowRowCap["host"]+500
+	now, n := time.Now(), flowRowCap["all/host"]+500
 	for i := 0; i < n; i++ {
 		s.note([]string{flowAll, "waf:401"}, flowMet, flowC(fmt.Sprintf("h%d.gr", i), fmt.Sprintf("10.0.%d.%d", i>>8, i&255)), now)
 	}
@@ -115,7 +116,7 @@ func TestFlow_FoldsPastTheCap(t *testing.T) {
 			t.Error("a family:id has an (other) row")
 		}
 	}
-	if len(h.Rows) > flowRowCap["host"]+20 || h.Folded == 0 || hosts != uint32(n+1) || flowAt(s, "all", "total", "").Met != uint32(n+1) {
+	if len(h.Rows) > 800+800+600+20 || h.Folded == 0 || hosts != uint32(n+1) || flowAt(s, "all", "total", "").Met != uint32(n+1) {
 		t.Fatalf("rows=%d folded=%d hosts=%d total=%d, want %d clients in both", len(h.Rows), h.Folded, hosts, flowAt(s, "all", "total", "").Met, n+1)
 	}
 	if flowAt(s, "all", "cc", "GR").Met != 1 || flowAt(s, "all", "asn", "6799").Met != 1 {
@@ -140,6 +141,27 @@ func TestFlow_InventedHosts(t *testing.T) {
 	s.note([]string{flowAll}, flowMet, flowC("x3.gr", "192.0.2.1"), now)
 	if flowAt(s, "all", "host", "x3.gr").Met != 1 {
 		t.Error("a vhost it already had was counted again")
+	}
+}
+
+// An hour that is over is never written again, whatever the clock does: its
+// rows are read outside the lock.
+func TestFlow_ClosedHours(t *testing.T) {
+	s := withFlow(t)
+	base := time.Now().Truncate(time.Hour).Add(time.Minute)
+	now := base
+	s.clock = func() time.Time { return now }
+	s.note([]string{flowAll}, flowMet, flowC("a.gr", "192.0.2.1"), now)
+	now = base.Add(time.Hour)
+	s.note([]string{flowAll}, flowMet, flowC("a.gr", "192.0.2.1"), now)
+	now = base.Add(3 * time.Hour)
+	s.snapshot(flowHours)
+	now = base.Add(time.Hour) // set back
+	s.note([]string{flowAll}, flowMet, flowC("a.gr", "192.0.2.2"), now)
+	s.restore([]FlowHour{{Hour: base.Truncate(time.Hour), Rows: []FlowRow{{M: "all", D: "total", Met: 9}}}}, base)
+	h := s.snapshot(flowHours)
+	if len(h) != 2 || flowAt(s, "all", "total", "").Met != 2 || !h[1].Partial {
+		t.Fatalf("closed hours changed, or the lost count is not said: %+v", h)
 	}
 }
 
@@ -296,6 +318,7 @@ func TestFlow_Spared(t *testing.T) {
 	if n := flowAt(s, "group", "host", gateHost).Spared; n != 1 {
 		t.Errorf("group spared = %d, want 1", n)
 	}
+	// the segment's own hook is in TestHandleDecision_SegmentArm
 	noteFlowSpared(flowSegment, "a.gr", "203.0.113.6", time.Now())
 	if flowAt(s, "segment", "total", "").Spared != 1 || flowAt(s, "all", "total", "").Spared != 0 {
 		t.Error("segment spared")
@@ -404,8 +427,19 @@ func TestFlow_FormArmIsNotARule(t *testing.T) {
 	auto.Action.Type = TrafficActionChallengeV2
 	mine := auto
 	mine.ID, mine.Note = "r_mine", "my rule"
-	noteFlowRule(&auto)
-	noteFlowRule(&mine)
+	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
+	b.RuleDecision = func(in TrafficRuleEvalInput) TrafficRuleEvalResult {
+		r := mine
+		if in.Path == "/c" {
+			r = auto
+		}
+		return TrafficRuleEvalResult{Matched: true, Action: r.Action.Type, Rule: r}
+	}
+	for i, uri := range []string{"/c", "/mine"} {
+		hr := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/nginx/decision?ip=203.0.113.%d&host=a.gr&method=POST&uri=%s", 60+i, uri), nil)
+		hr.Header.Set("X-CFM-Token", "tok")
+		b.handleDecision(httptest.NewRecorder(), hr)
+	}
 	t.Cleanup(func() { flowFormRules.mu.Lock(); clear(flowFormRules.ids); flowFormRules.mu.Unlock() })
 	if got := strings.Join(flowSources([]string{"rule:r_auto", "rule:r_mine", "vhost:manual"}, true), " "); got != "all form:r_auto rule:r_mine vhost:manual" {
 		t.Errorf("sources = %s", got)
@@ -432,6 +466,9 @@ func TestFlow_AdminOnly(t *testing.T) {
 	known := map[string]bool{}
 	for _, m := range got.Mechanisms {
 		known[m.ID] = true
+		if m.NoWould != (m.ID != tellNameOSLie) {
+			t.Errorf("%s: no_would = %v", m.ID, m.NoWould)
+		}
 		if m.State != "on" && m.State != "log" && m.State != "off" || m.Label == "" || m.What == "" {
 			t.Errorf("mechanism %+v", m)
 		}
