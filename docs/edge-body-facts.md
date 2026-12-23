@@ -10,9 +10,10 @@ the Lua WAF reads). The format and the rules are cfm-edge's
 
 **Who reads them.** WAF rules 419 (a disguised or polyglot upload) and 418
 (PHP past the 32 KB the Lua reads; files block, fields log only) read the
-facts, both at block with the ban held (`docs/waf.md`). No facts (an edge
-without the module, body facts off) is "not reported": both rules stand
-down. Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The
+facts, both at block with the ban held (`docs/waf.md`). Rule 420 blocks a body
+whose facts say `glued=1`: PHP may read other parts from it than the ones
+listed. No facts (an edge without the module, body facts off) is "not
+reported": the rules stand down. Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The
 WAF's body parsing and the 32 KB window".
 
 ## On and off
@@ -93,7 +94,8 @@ case and it was dropped.)
 cfm.lua reads the facts of every body it reads for the WAF and passes them to
 the rules (`waf_ctx.body_facts`). Rules 419 (block since 2026-12-18) and 418
 (block since 2026-12-19, PHP context in a file only), both with their ban held,
-read them (`docs/waf.md` "Rules 418 and 419"), and cfm.lua logs
+read them (`docs/waf.md` "Rules 418 and 419"), and so does 420 (block since
+2026-12-23, ban held, "Rule 420"); cfm.lua logs
 `body_facts_prefilter_miss` when a body-PHP rule hits a body whose facts hold
 no marker. A body the WAF does not read has no facts at that point, and an
 edge without the module reports none: both are "not reported".

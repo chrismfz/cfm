@@ -1953,7 +1953,7 @@ if waf_runs then
     -- cfm-edge's body facts ($cfm_body_facts, ngx_cfm): complete once the body
     -- is read, since the module finishes the line at the body's last buffer.
     -- nil = not reported (an edge without ngx_cfm, cfm_body off, no body read):
-    -- rules 418 / 419 then stand down. pcall: an edge without the variable.
+    -- rules 418 / 419 / 420 then stand down. pcall: an edge without the variable.
     local body_facts
     if req_body ~= "" and waf.parse_body_facts then
       local okf, line = pcall(function() return ngx.var.cfm_body_facts end)

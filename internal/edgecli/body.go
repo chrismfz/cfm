@@ -209,7 +209,7 @@ const bodyUsage = `Usage: cfm edge body [status]
   default   what the package deploy runs: turn it on only where nothing was
             decided (no file), cfm-edge has ngx_cfm and runs; test the config,
             never reload (the package reloads the edge after the deploy)
-Rules 418 / 419 read the facts (docs/edge-body-facts.md).
+Rules 418 / 419 / 420 read the facts (docs/edge-body-facts.md).
 Before installing a cfm-edge older than 2026-12-15 (no ngx_cfm), run off.
 `
 

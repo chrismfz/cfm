@@ -180,7 +180,7 @@ The registry today:
 | `SQLI_UNION_VARIANT` | 319 | `RULE_319` | 1 |
 | `RCE` | 320, 329, 331, 332, 333 | `RULE_331`, `RULE_333` | 1 |
 | `UPLOAD_FNAME` | 401, 414 | — | 1 |
-| `UPLOAD_CONTENT` | 402, 415, 419 | `RULE_415`, `RULE_419` | 1 |
+| `UPLOAD_CONTENT` | 402, 415, 419, 420 | `RULE_415`, `RULE_419`, `RULE_420` | 1 |
 | `WEBSHELL` | 413 | — | 1 |
 | `BACKDOOR` | 438, 440 | `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |
@@ -323,8 +323,8 @@ PolyShell / PixelYourSite / vBulletin / Tatsu CVE legs (10018-10020, 10037, 1004
 10034, 10043, 10044, 10031, 10033, 10028, 10026), then the deferred 10042 (wp2shell's
 OVERSIZE), 10041 (SessionReaper's SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
 `wordpress_logged_in_` cookie), then 511, 201, 440, 319, 303, 415,
-419, 418, then traversal 101 / 103 (and the held 331, 417, 10032, 104 and,
-last, 613 after them). A held
+419, 418, then traversal 101 / 103 (and the held 331, 417, 10032, 104, 420
+and, last, 613 after them). A held
 block rule must go there; an armed rule there is merely late.
 
 **Rule 201's block joins the late group (2026-10-09).** `WAF_BAD_UA` has no
