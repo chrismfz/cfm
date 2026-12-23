@@ -29,6 +29,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`glued=1` in the body facts, from 2026-12-23); on an older one the rule
   stands down.
 
+### Fixed
+- **The daemon held whole request lines in memory next to each address it
+  remembered.** The country / ASN / PTR cache, the traffic mix and the list of
+  recent challenges kept an address, a site or a browser name as a piece of
+  the line it came in, and with it the line: for a day in the country cache, a
+  month for a PTR. On orion the edge's request lines alone were 165 MB of a
+  510 MB heap (2026-12-23), and the process takes about twice its heap. They
+  now keep only that piece; what they remember, and for how long, is
+  unchanged.
+- `cfm debug`'s help names the folder it writes to, `/var/lib/cfm/debug/`.
+
 ## 2026.12.22
 
 ### Added
