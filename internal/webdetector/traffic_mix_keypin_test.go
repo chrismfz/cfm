@@ -96,5 +96,10 @@ func TestChallengeAPIStore_DoesNotPinTheLogLine(t *testing.T) {
 			t.Errorf("%s pins the line", what)
 		}
 	}
+	// every other writer of the ring, whose strings it does not copy itself
+	s.addEvent(ChallengeEvent{Type: "auto_on", Host: f[1], IP: f[0]})
+	if ev := s.events[2]; ev.Host != "shop.gr" || ev.IP != "203.0.113.7" || pieceOf(ev.Host, line) || pieceOf(ev.IP, line) {
+		t.Errorf("addEvent keeps the caller's strings: %+v", ev)
+	}
 	runtime.KeepAlive(line)
 }
