@@ -58,6 +58,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`glued=1` in the body facts, from 2026-12-23); on an older one the rule
   stands down.
 
+## 2026.12.23
+
 ### Fixed
 - **The daemon held whole request lines in memory next to each address it
   remembered.** The country / ASN / PTR cache, the traffic mix and the list of
