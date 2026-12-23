@@ -1144,20 +1144,26 @@ flow counts all of them the same way, per hour:
   `unsolicited`, `os_lie`, `ask`, `segment`. `family:id` is one member, with
   `total` and `host` rows only.
 - **It counts clients** (`ipkey.Client`), once per hour, vhost, mechanism and
-  outcome: `met`, `rejected`, `strong` / `weak` (solved with more than a
+  outcome: `met`, `rejected` (refused, or sent on with no clearance), `strong` / `weak` (solved with more than a
   token input, or not), `asked`, `clicked`, `spared`, `would` (what a
   mechanism that is off would have caught). Mechanisms overlap, so only
   `all` adds up, and hours added up are client-hours.
 - **Where:** `met` at the ingest of a line the edge answered with the
   challenge; the rest at the verify, web scope. `fp`, `os_lie`, `ask`,
   `segment` and `unsolicited` have no `met`. A verify that never ran the
-  page's script is not in it (`asn_rep` counts it as farm).
+  page's script is not in it (`asn_rep` counts it as farm), nor is a waived
+  good bot's.
 - **Read it:** `GET /api/v1/webdet/challenge_flow[?hours=N][&sum=1&top=N]`
   (admin), MCP `challenge_flow`. The answer lists every mechanism with its
   state now: `on`, `log` or `off`.
 - **Unknown is not zero:** an hour the daemon did not count is absent, one it
-  started in says `partial`. Past 3,000 rows an hour, a new value goes under
-  `(other)`; past 150,000 dedupe entries a client is `dropped`.
+  started in says `partial`. A mechanism with `no_met` / `no_would` does not
+  count that, so its absent count is unknown (`would` is booked for `os_lie`
+  only).
+- **Bounds, an hour:** 1,200 vhost, 600 country and 1,400 ASN rows, then
+  `(other)`; 32 vhosts of one client, then `(other)` (it writes its own Host
+  header); 150,000 dedupe entries, a fifth of them kept for the outcomes,
+  then `dropped`.
 - **Kept** 26 hours in `/var/lib/cfm/challenge_flow.json`, saved every 5 min
   and on stop; cfm-web keeps the longer history.
 

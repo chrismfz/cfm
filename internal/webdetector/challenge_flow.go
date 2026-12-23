@@ -6,7 +6,6 @@ import (
 	"hash/maphash"
 	"net/http"
 	"os"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,12 +42,14 @@ import (
 // outcome:
 //
 //	met       got the challenge instead of the page (the edge's own log line)
-//	rejected  refused at the ChallengeV2 gate
+//	rejected  failed the ChallengeV2 gate: refused, or under the unsolicited
+//	          grain sent on with no clearance
 //	strong    solved, with more than a token input (strongInput): people,
 //	          an upper bound, since a farm can send input
 //	weak      solved with no input or a token one: unknown, people do too
 //	asked     shown the Continue button
-//	clicked   solved with it (also strong or weak)
+//	clicked   passed on the re-post after it, nearly always by the button
+//	          (also strong or weak)
 //	spared    left out by the mechanism's own rule
 //	would     what a mechanism that is off would have caught (its shadow)
 //
@@ -57,22 +58,32 @@ import (
 // cover one client: rows of different mechanisms never add up.
 //
 // Where it is booked: met at the ingest of a line the edge answered with the
-// challenge (with the sources that cover the client then; a client met with
-// none known, a WAF challenge whose push has not arrived, is tried again on
-// its next request and is in "all" meanwhile; fp needs the handshake, so it
-// has no met); every other outcome at the verify, web scope only.
+// challenge, with the sources that cover the client then (read again each
+// minute, so one that starts later in the hour is met too; a WAF challenge
+// whose push has not arrived is in "all" meanwhile; fp needs the handshake,
+// so it has no met); every other outcome at the verify, web scope only. Met
+// with no outcome: a client that never ran the page's script or left, and an
+// ignored address, whose verify is waved through. A verified good bot that
+// is waived is no person: it has no outcome either.
 //
-// Bounds: flowHours hours; flowMaxRows rows an hour, past which a new vhost,
-// country or ASN is counted under flowOther (nothing is lost, "folded" says
-// how many times); flowMaxSeen dedupe entries an hour, past which a new
-// client is not counted ("dropped"). Saved every ChallengeFlowSaveEvery and
-// on stop; the dedupe is not, so an hour with a restart in it can count a
-// client twice, misses what came while the daemon was down, and says
-// "partial".
+// Bounds, an hour: a row budget for each dimension (flowRowCap), past which
+// a new vhost, country or ASN is counted under flowOther ("folded" says how
+// many times); flowMaxHosts vhosts of one client, the rest under flowOther
+// (a client writes its own Host header, and a challenge on its address covers
+// every one it invents); flowMaxSeen dedupe entries, the last fifth of them
+// not for met, past which nothing new is counted ("dropped" is how many
+// times, a client's repeats included). flowHours hours are kept.
+//
+// Saved every ChallengeFlowSaveEvery and on stop; the dedupe is not, so an
+// hour with a restart in it can count a client twice, misses what came while
+// the daemon was down, and says "partial". An hour in which the daemon ran
+// but the edge's log did not reach it reads as quiet: edge_health names that.
 const (
 	flowHours    = 26
-	flowMaxRows  = 3000
 	flowMaxSeen  = 150000
+	flowMetSeen  = flowMaxSeen / 5 * 4
+	flowMaxHosts = 32
+	flowRecent   = 50000 // clients a minute whose sources are not read again
 	flowSaveVers = 1
 	flowOther    = "(other)"
 	flowNameMax  = 40
@@ -84,6 +95,10 @@ const (
 	flowSegment     = "segment"
 	flowForm        = "form"
 )
+
+// flowRowCap is each dimension's rows an hour, so invented vhosts or a farm's
+// thousand networks never push out the other two.
+var flowRowCap = map[string]int{"host": 1200, "cc": 600, "asn": 1400}
 
 // ChallengeFlowPath is the store (a var so the tests point it at a temp dir;
 // set by the webdetector TestMain).
@@ -137,19 +152,29 @@ type flowKey struct{ m, d, v string }
 
 type flowHour struct {
 	rows    map[flowKey]*FlowRow
-	seen    map[uint64]struct{} // nil once the hour is over
+	dims    map[string]int      // rows of each dimension
+	seen    map[uint64]struct{} // nil once the hour is closed
+	hosts   map[uint64]uint8    // client → its vhosts so far
 	folded  uint64
 	dropped uint64
 	partial bool
+	closed  bool // no count reaches it any more: its rows are read unlocked
+}
+
+func newFlowHour(partial bool) *flowHour {
+	return &flowHour{rows: map[flowKey]*FlowRow{}, dims: map[string]int{}, partial: partial}
 }
 
 type flowStore struct {
-	mu     sync.Mutex
-	hours  map[int64]*flowHour
-	first  int64 // the hour this process started counting (0 = not yet)
-	seed   maphash.Seed
-	clock  func() time.Time
-	loaded atomic.Bool
+	mu    sync.Mutex
+	hours map[int64]*flowHour
+	first int64 // the hour this process started counting (0 = not yet)
+	// recent: the clients whose sources were read in minute recentAt
+	recent   map[uint64]struct{}
+	recentAt int64
+	seed     maphash.Seed
+	clock    func() time.Time
+	loaded   atomic.Bool
 }
 
 var challengeFlow = newFlowStore()
@@ -159,7 +184,8 @@ func newFlowStore() *flowStore {
 }
 
 // hourLocked is at's hour, created when it is this one or the last; nil for
-// any other (a backlog line, a clock jump).
+// any other (a backlog line, a clock jump) and for a closed one (a clock set
+// back).
 func (s *flowStore) hourLocked(at time.Time) (int64, *flowHour) {
 	cur := s.clock().Unix() / 3600
 	h := at.Unix() / 3600
@@ -176,19 +202,24 @@ func (s *flowStore) hourLocked(at time.Time) (int64, *flowHour) {
 				if k <= cur-flowHours || k > cur {
 					delete(s.hours, k)
 				} else if k < cur-1 {
-					old.seen = nil
+					old.close()
 				}
 			}
 		}
 		// the hour this process started in is not a whole one
-		fh = &flowHour{rows: map[flowKey]*FlowRow{}, partial: h <= s.first}
+		fh = newFlowHour(h <= s.first)
 		s.hours[h] = fh
 	}
+	if fh.closed {
+		return 0, nil
+	}
 	if fh.seen == nil {
-		fh.seen = map[uint64]struct{}{}
+		fh.seen, fh.hosts = map[uint64]struct{}{}, map[uint64]uint8{}
 	}
 	return h, fh
 }
+
+func (fh *flowHour) close() { fh.closed, fh.seen, fh.hosts = true, nil, nil }
 
 func (s *flowStore) key(parts ...string) uint64 {
 	var h maphash.Hash
@@ -210,15 +241,29 @@ type flowClient struct {
 // booked reports whether this client's outcome o was already counted under m
 // this hour: the cheap test before anything is resolved.
 func (s *flowStore) booked(m string, o flowOutcome, host, ip string, at time.Time) bool {
-	k := s.key(m, strconv.Itoa(int(o)), host, ipkey.Client(ip))
+	client := ipkey.Client(ip)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, fh := s.hourLocked(at)
 	if fh == nil {
 		return true // not an hour that is counted
 	}
-	_, ok := fh.seen[k]
+	host, _ = s.hostLocked(fh, host, client)
+	_, ok := fh.seen[s.key(m, strconv.Itoa(int(o)), host, client)]
 	return ok
+}
+
+// hostLocked is the vhost a client's count goes under: its own, or flowOther
+// for one past the client's first flowMaxHosts; add says it is not one of
+// them yet.
+func (s *flowStore) hostLocked(fh *flowHour, host, client string) (_ string, add bool) {
+	if _, ok := fh.seen[s.key("?host", host, client)]; ok {
+		return host, false
+	}
+	if fh.hosts[s.key(client)] >= flowMaxHosts {
+		return flowOther, false
+	}
+	return host, true
 }
 
 // note counts outcome o of client c under every mechanism in ms (and the
@@ -234,6 +279,15 @@ func (s *flowStore) note(ms []string, o flowOutcome, c flowClient, at time.Time)
 	if fh == nil {
 		return
 	}
+	limit := flowMaxSeen
+	if o == flowMet {
+		limit = flowMetSeen // a crowd's pages leave room for the outcomes
+	}
+	host, add := s.hostLocked(fh, c.host, client)
+	if host != c.host {
+		fh.folded++
+	}
+	c.host = host
 	one := func(m string) {
 		if m == "" {
 			return
@@ -242,9 +296,14 @@ func (s *flowStore) note(ms []string, o flowOutcome, c flowClient, at time.Time)
 		if _, dup := fh.seen[k]; dup {
 			return
 		}
-		if len(fh.seen) >= flowMaxSeen {
+		if len(fh.seen) >= limit {
 			fh.dropped++
 			return
+		}
+		if add {
+			add = false
+			fh.seen[s.key("?host", c.host, client)] = struct{}{}
+			fh.hosts[s.key(client)]++
 		}
 		fh.seen[k] = struct{}{}
 		fh.bump(m, "total", "", "", o)
@@ -270,12 +329,12 @@ func (s *flowStore) note(ms []string, o flowOutcome, c flowClient, at time.Time)
 	}
 }
 
-// bump adds one to a row, folding a new value into flowOther once the hour
-// is full. A total row and the fold rows themselves always fit.
+// bump adds one to a row, folding a new value into flowOther once its
+// dimension is full. A total row and the fold rows themselves always fit.
 func (fh *flowHour) bump(m, d, v, n string, o flowOutcome) {
 	r := fh.rows[flowKey{m, d, v}]
 	if r == nil {
-		if d != "total" && len(fh.rows) >= flowMaxRows {
+		if most, ok := flowRowCap[d]; ok && fh.dims[d] >= most {
 			fh.folded++
 			if strings.Contains(m, ":") {
 				return // the family's own rows hold it
@@ -288,6 +347,7 @@ func (fh *flowHour) bump(m, d, v, n string, o flowOutcome) {
 			m, v = strings.Clone(m), strings.Clone(cutUTF8(v, flowValMax))
 			r = &FlowRow{M: m, D: d, V: v}
 			fh.rows[flowKey{m, d, v}] = r
+			fh.dims[d]++
 		}
 	}
 	if n != "" && r.N == "" {
@@ -314,7 +374,7 @@ func flowSources(src []string, resolved bool) []string {
 		return append(out, flowUnsolicited)
 	}
 	for _, x := range src {
-		if id, ok := strings.CutPrefix(x, srcRule+":"); ok && formArms.isAuto(id) {
+		if id, ok := strings.CutPrefix(x, srcRule+":"); ok && isFlowFormRule(id) {
 			x = flowForm + ":" + id
 		}
 		out = append(out, x)
@@ -322,11 +382,31 @@ func flowSources(src []string, resolved bool) []string {
 	return out
 }
 
-// isAuto reports whether a traffic rule id is a live automatic form arm.
-func (fa *formArmState) isAuto(id string) bool {
-	fa.outMu.Lock()
-	defer fa.outMu.Unlock()
-	return fa.out[id] != nil
+// flowFormRules holds the ids of the automatic form arms' rules that
+// challenged someone in this process: a solve can come after its arm ended,
+// when no live arm names the rule any more. At most formArm's caps a day.
+var flowFormRules = struct {
+	mu  sync.Mutex
+	ids map[string]struct{}
+}{ids: map[string]struct{}{}}
+
+func noteFlowRule(r *TrafficRule) {
+	if !isFormArmRule(*r) {
+		return
+	}
+	flowFormRules.mu.Lock()
+	defer flowFormRules.mu.Unlock()
+	if len(flowFormRules.ids) >= 4096 {
+		clear(flowFormRules.ids)
+	}
+	flowFormRules.ids[r.ID] = struct{}{}
+}
+
+func isFlowFormRule(id string) bool {
+	flowFormRules.mu.Lock()
+	defer flowFormRules.mu.Unlock()
+	_, ok := flowFormRules.ids[id]
+	return ok
 }
 
 // noteFlowMet books a request the edge answered with the challenge.
@@ -335,35 +415,62 @@ func (e *Engine) noteFlowMet(host, ip string, at time.Time) {
 	if host == "" || ip == "" {
 		return
 	}
-	// flowSrcKnown marks a client whose sources were read this hour: the
-	// repeats of a crowd cost one hash and one lock.
-	const flowSrcKnown = "?src"
-	if challengeFlow.booked(flowSrcKnown, flowMet, host, ip, at) {
+	// The repeats of a crowd within a minute cost one hash and one lock.
+	if !challengeFlow.readSources(host, ip, at) {
 		return
 	}
 	id := verifyRejectIdentity(ip) // country and ASN, no PTR
 	src := e.nginxBridge.challengeSources("", ip, host, id.CountryISO, id.ASN)
 	c := flowClient{host: host, ip: ip, cc: id.CountryISO, asn: id.ASN, asnName: id.ASNName}
 	challengeFlow.note(flowSources(src, false), flowMet, c, at)
-	if len(src) > 0 {
-		challengeFlow.mark(flowSrcKnown, flowMet, host, ip, at)
-	}
 }
 
-// mark records a dedupe entry with no row.
-func (s *flowStore) mark(m string, o flowOutcome, host, ip string, at time.Time) {
-	k := s.key(m, strconv.Itoa(int(o)), host, ipkey.Client(ip))
+// readSources reports whether a challenged client's sources are due: once a
+// minute on a vhost, at most flowRecent clients a minute (past it a client
+// already met this hour is left as it is), and never while met has no room.
+func (s *flowStore) readSources(host, ip string, at time.Time) bool {
+	client := ipkey.Client(ip)
+	k, minute := s.key(host, client), at.Unix()/60
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, fh := s.hourLocked(at); fh != nil && len(fh.seen) < flowMaxSeen {
-		fh.seen[k] = struct{}{}
+	_, fh := s.hourLocked(at)
+	if fh == nil {
+		return false
 	}
+	if len(fh.seen) >= flowMetSeen {
+		fh.dropped++
+		return false
+	}
+	if minute != s.recentAt {
+		s.recent, s.recentAt = map[uint64]struct{}{}, minute
+	}
+	if _, ok := s.recent[k]; ok {
+		return false
+	}
+	if len(s.recent) < flowRecent {
+		s.recent[k] = struct{}{}
+		return true
+	}
+	h, _ := s.hostLocked(fh, host, client)
+	_, met := fh.seen[s.key(flowAll, strconv.Itoa(int(flowMet)), h, client)]
+	return !met
+}
+
+// flowAsks remembers which rule asked a client on a vhost, for as long as its
+// click can come, so the click is counted under the same rule.
+var flowAsks = pairTTLStore[string]{
+	m:          map[string]time.Time{},
+	vals:       map[string]string{},
+	ttl:        confirmTokenTTL + confirmAskPowSlack,
+	maxKeys:    50000,
+	sweepEvery: 5 * time.Second,
+	fullMsg:    "[challenge_flow] ask store full (%d): a click is counted under ask, not under the rule that asked",
 }
 
 // noteFlowVerify books a verify outcome (web scope): a reject, a solve or an
 // ask, under what covered the client and what decided.
 func noteFlowVerify(s *ChallengeSolve, o flowOutcome, at time.Time) {
-	if s.Scope != "web" {
+	if s.Scope != "web" || s.V2Waived != "" {
 		return
 	}
 	c := flowClient{host: flowHost(s.Host), ip: s.IP, cc: s.CountryISO, asn: s.ASN, asnName: s.ASNName}
@@ -373,10 +480,17 @@ func noteFlowVerify(s *ChallengeSolve, o flowOutcome, at time.Time) {
 	}
 	switch o {
 	case flowAsked:
-		ms = append(ms, flowAskOf(s))
+		by := flowAskOf(s)
+		flowAsks.put(challengeV2MarkKey(s.IP, s.Host), by, at)
+		ms = append(ms, by)
 	case flowStrong, flowWeak:
 		if s.V2Confirm == confirmClicked {
-			challengeFlow.note(append(slices.Clone(ms), flowAsk), flowClicked, c, at)
+			by, ok := flowAsks.get(challengeV2MarkKey(s.IP, s.Host), at)
+			if !ok {
+				by = flowAsk // asked before a restart
+			}
+			ms = append(ms, by)
+			challengeFlow.note(ms, flowClicked, c, at)
 		}
 	}
 	challengeFlow.note(ms, o, c, at)
@@ -433,7 +547,11 @@ type FlowMechanism struct {
 	What  string `json:"what"`
 	State string `json:"state"`
 	Key   string `json:"key,omitempty"` // the [webdetector] key that switches it
-	NoMet bool   `json:"no_met,omitempty"`
+	// What is not counted for it, so an absent count is unknown, not 0:
+	// NoMet, how many met it; NoWould, what its shadow or its off switch
+	// would have caught.
+	NoMet   bool `json:"no_met,omitempty"`
+	NoWould bool `json:"no_would,omitempty"`
 }
 
 func flowState(on, shadow bool) string {
@@ -447,28 +565,43 @@ func flowState(on, shadow bool) string {
 }
 
 func flowMechanisms() []FlowMechanism {
-	v2, _, _, _ := challengeV2Settings()
+	challengeV2.mu.RLock()
+	v2, unsolicited := challengeV2.enabled, challengeV2.unsolicited
+	challengeV2.mu.RUnlock()
+	// The button has three switches: the would_ask rules, the fallback of a
+	// reject and the under-attack step.
+	challengeV2Fallback.mu.RLock()
+	ask := challengeV2Fallback.mode != fallbackOff
+	challengeV2Fallback.mu.RUnlock()
+	challengeConfirm.mu.RLock()
+	ask = ask || challengeConfirm.mode != confirmModeOff
+	challengeConfirm.mu.RUnlock()
+	ask = v2 && (ask || confirmAskOn.Load())
 	fpPolicies.mu.RLock()
 	fp := fpPolicies.enabled
 	fpPolicies.mu.RUnlock()
 	list := proxyipfilter.ChallengeMode()
 	groups := challengeGroupShadowOn.Load()
-	return []FlowMechanism{
-		{flowAll, "All challenges", "Every challenge, each client once.", "on", "", false},
-		{srcVhost, "Vhost challenge", "The whole vhost is challenged: automatic, manual or configured.", "on", "", false},
-		{srcGroup, "Group challenge (G3)", "A client that matches a live farm group and shows both connection signs.", flowState(groups && groupArmOn.Load(), groups), "CHALLENGE_GROUP_ARM", false},
-		{tellNameOSLie, "False system (os_lie)", "The browser names a system that its fonts, voices, connection and clock contradict.", flowState(v2 && osLieOn.Load(), v2), "CHALLENGE_V2_OS_LIE", true},
-		{flowSegment, "Segment arm", "Under an automatic vhost challenge, networks with real customers are spared.", flowState(armSegmentOn.Load(), false), "CHALLENGE_VHOST_SEGMENT", true},
-		{flowAsk, "Continue button", "A solve that looks unsure is asked for one click.", flowState(v2 && confirmAskOn.Load(), v2), "CHALLENGE_V2_CONFIRM_ASK", true},
-		{flowForm, "Form arm", "An abused form's POSTs are challenged for a day.", flowState(formArmOn.Load(), false), "CHALLENGE_V2_AUTO_FORM", false},
-		{srcRule, "Traffic rule", "An operator's rule with a challenge action.", "on", "", false},
-		{srcWAF, "WAF rule", "A WAF rule answered with the challenge.", "on", "", false},
-		{srcIP, "Address challenge", "A detector challenged the address.", "on", "", false},
-		{srcFP, "Fingerprint policy", "An operator's policy on a TLS fingerprint.", flowState(fp, false), "FP_POLICY", true},
-		{srcGeo, "Country / network policy", "An operator's policy on a country, ASN or address.", flowState(fp, false), "FP_POLICY", false},
-		{srcList, "Challenge list", "A blocklist feed marked challenge (Tor exits).", flowState(list == "enforce", list == "log"), "LIST_CHALLENGE", false},
-		{flowUnsolicited, "Unsolicited solve", "A solve no challenge covered: a farm collecting cookies, or an expired page.", "on", "CHALLENGE_V2_UNSOLICITED", true},
+	out := []FlowMechanism{
+		{flowAll, "All challenges", "Every challenge, each client once.", "on", "", false, false},
+		{srcVhost, "Vhost challenge", "The whole vhost is challenged: automatic, manual or configured.", "on", "", false, false},
+		{srcGroup, "Group challenge (G3)", "A client that matches a live farm group and shows both connection signs.", flowState(groups && groupArmOn.Load(), groups), "CHALLENGE_GROUP_ARM", false, false},
+		{tellNameOSLie, "False system (os_lie)", "The browser names a system that its fonts, voices, connection and clock contradict.", flowState(v2 && osLieOn.Load(), v2), "CHALLENGE_V2_OS_LIE", true, false},
+		{flowSegment, "Segment arm", "Under an automatic vhost challenge, networks with real customers are spared.", flowState(armSegmentOn.Load(), false), "CHALLENGE_VHOST_SEGMENT", true, false},
+		{flowAsk, "Continue button", "A solve that looks unsure is asked for one click.", flowState(ask, false), "CHALLENGE_V2_CONFIRM_ASK", true, false},
+		{flowForm, "Form arm", "An abused form's POSTs are challenged for a day.", flowState(formArmOn.Load(), false), "CHALLENGE_V2_AUTO_FORM", false, false},
+		{srcRule, "Traffic rule", "An operator's rule with a challenge action.", "on", "", false, false},
+		{srcWAF, "WAF rule", "A WAF rule answered with the challenge.", "on", "", false, false},
+		{srcIP, "Address challenge", "A detector challenged the address.", "on", "", false, false},
+		{srcFP, "Fingerprint policy", "An operator's policy on a TLS fingerprint.", flowState(fp, false), "FP_POLICY", true, false},
+		{srcGeo, "Country / network policy", "An operator's policy on a country, ASN or address.", flowState(fp, false), "FP_POLICY", false, false},
+		{srcList, "Challenge list", "A blocklist feed marked challenge (Tor exits).", flowState(list == "enforce", list == "log"), "LIST_CHALLENGE", false, false},
+		{flowUnsolicited, "Unsolicited solve", "A solve no challenge covered: a farm collecting cookies, or an expired page.", flowState(v2 && unsolicited, false), "CHALLENGE_V2_UNSOLICITED", true, false},
 	}
+	for i := range out {
+		out[i].NoWould = out[i].ID != tellNameOSLie // the only one that books would
+	}
+	return out
 }
 
 // ── API and file ────────────────────────────────────────────────────────────
@@ -480,7 +613,7 @@ type FlowHour struct {
 	Open    bool      `json:"open,omitempty"`    // still being counted
 	Partial bool      `json:"partial,omitempty"` // the daemon started in it
 	Folded  uint64    `json:"folded,omitempty"`  // counts put under (other)
-	Dropped uint64    `json:"dropped,omitempty"` // counts lost to the dedupe cap
+	Dropped uint64    `json:"dropped,omitempty"` // times nothing was counted: the dedupe was full
 	Rows    []FlowRow `json:"rows"`
 }
 
@@ -488,19 +621,33 @@ type FlowHour struct {
 func (s *flowStore) snapshot(n int) []FlowHour {
 	s.mu.Lock()
 	now := s.clock()
-	cur, _ := s.hourLocked(now) // a quiet hour is counted too: present, empty
+	cur := now.Unix() / 3600
+	s.hourLocked(now) // a quiet hour is counted too: present, empty
 	out := make([]FlowHour, 0, len(s.hours))
+	closed := map[int]map[flowKey]*FlowRow{}
 	for h, fh := range s.hours {
 		if h <= cur-int64(n) || h > cur {
 			continue
 		}
+		if h < cur-1 {
+			fh.close()
+		}
 		o := FlowHour{Hour: time.Unix(h*3600, 0).UTC(), Open: h == cur, Partial: fh.partial, Folded: fh.folded, Dropped: fh.dropped, Rows: make([]FlowRow, 0, len(fh.rows))}
-		for _, r := range fh.rows {
-			o.Rows = append(o.Rows, *r)
+		if fh.closed {
+			closed[len(out)] = fh.rows // copied below, outside the lock the ingest waits on
+		} else {
+			for _, r := range fh.rows {
+				o.Rows = append(o.Rows, *r)
+			}
 		}
 		out = append(out, o)
 	}
 	s.mu.Unlock()
+	for i, rows := range closed {
+		for _, r := range rows {
+			out[i].Rows = append(out[i].Rows, *r)
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Hour.Before(out[j].Hour) })
 	for i := range out {
 		sortFlowRows(out[i].Rows)
@@ -618,8 +765,10 @@ func (s *flowStore) restore(hours []FlowHour, saved time.Time) (n int) {
 		}
 		fh := s.hours[k]
 		if fh == nil {
-			fh = &flowHour{rows: map[flowKey]*FlowRow{}}
+			fh = newFlowHour(false)
 			s.hours[k] = fh
+		} else if fh.closed {
+			continue // never written again
 		}
 		fh.partial = fh.partial || h.Partial || k >= saved.Unix()/3600
 		fh.folded += h.Folded
@@ -630,8 +779,9 @@ func (s *flowStore) restore(hours []FlowHour, saved time.Time) (n int) {
 				for o := flowOutcome(0); o < flowOutcomes; o++ {
 					*old.at(o) += *r.at(o)
 				}
-			} else if len(fh.rows) < 2*flowMaxRows {
+			} else if most, ok := flowRowCap[r.D]; !ok || fh.dims[r.D] < 2*most {
 				fh.rows[key] = &r
+				fh.dims[r.D]++
 			}
 		}
 		n++
@@ -659,7 +809,7 @@ func (e *Engine) handleChallengeFlow(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{
 		"mechanisms": flowMechanisms(),
 		"loaded":     challengeFlow.loaded.Load(),
-		"unit":       "a client (ipkey.Client) once per hour, vhost, mechanism and outcome; rows of different mechanisms never add up; an absent count is 0, an absent hour was not counted",
+		"unit":       "a client (ipkey.Client) once per hour, vhost, mechanism and outcome; rows of different mechanisms never add up; an absent count is 0 (met where no_met, would where no_would: not counted), an absent hour was not counted",
 	}
 	if q.Get("sum") == "1" {
 		resp["rows"] = sumFlow(snap, top)

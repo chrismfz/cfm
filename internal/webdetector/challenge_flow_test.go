@@ -97,22 +97,74 @@ func TestFlow_Hours(t *testing.T) {
 	}
 }
 
-// Past the row cap a new value goes under (other): the totals stay right.
+// Past a dimension's row cap a new value goes under (other), the totals stay
+// right, and the other dimensions keep their own rows.
 func TestFlow_FoldsPastTheCap(t *testing.T) {
 	s := withFlow(t)
-	now, n := time.Now(), flowMaxRows+500
+	now, n := time.Now(), flowRowCap["host"]+500
 	for i := 0; i < n; i++ {
-		s.note([]string{flowAll}, flowMet, flowC(fmt.Sprintf("h%d.gr", i), "192.0.2.1"), now)
+		s.note([]string{flowAll, "waf:401"}, flowMet, flowC(fmt.Sprintf("h%d.gr", i), fmt.Sprintf("10.0.%d.%d", i>>8, i&255)), now)
 	}
-	h := s.snapshot(1)[0]
-	var hosts uint32
+	s.note([]string{flowAll}, flowMet, flowClient{host: "late.gr", ip: "192.0.2.1", cc: "GR", asn: 6799}, now)
+	h, hosts := s.snapshot(1)[0], uint32(0)
 	for _, r := range h.Rows {
 		if r.M == "all" && r.D == "host" {
 			hosts += r.Met
 		}
+		if r.M == "waf:401" && r.V == flowOther {
+			t.Error("a family:id has an (other) row")
+		}
 	}
-	if len(h.Rows) > flowMaxRows+4 || h.Folded == 0 || flowAt(s, "all", "total", "").Met != uint32(n) || hosts != uint32(n) {
-		t.Fatalf("rows=%d folded=%d total=%d hosts=%d, want at most %d rows and %d clients in both", len(h.Rows), h.Folded, flowAt(s, "all", "total", "").Met, hosts, flowMaxRows+4, n)
+	if len(h.Rows) > flowRowCap["host"]+20 || h.Folded == 0 || hosts != uint32(n+1) || flowAt(s, "all", "total", "").Met != uint32(n+1) {
+		t.Fatalf("rows=%d folded=%d hosts=%d total=%d, want %d clients in both", len(h.Rows), h.Folded, hosts, flowAt(s, "all", "total", "").Met, n+1)
+	}
+	if flowAt(s, "all", "cc", "GR").Met != 1 || flowAt(s, "all", "asn", "6799").Met != 1 {
+		t.Error("the vhosts pushed a country or an ASN out")
+	}
+}
+
+// One client that invents Host headers takes flowMaxHosts of them, once each,
+// then one (other): it fills neither the rows nor the dedupe.
+func TestFlow_InventedHosts(t *testing.T) {
+	s := withFlow(t)
+	now := time.Now()
+	for i := 0; i < 5000; i++ {
+		s.note([]string{flowAll}, flowMet, flowC(fmt.Sprintf("x%d.gr", i), "192.0.2.1"), now)
+	}
+	if n := flowAt(s, "all", "total", "").Met; n != flowMaxHosts+1 || len(s.hours[now.Unix()/3600].seen) > 3*flowMaxHosts {
+		t.Fatalf("met=%d dedupe=%d", n, len(s.hours[now.Unix()/3600].seen))
+	}
+	if flowAt(s, "all", "host", flowOther).Met != 1 || !s.booked(flowAll, flowMet, "x4999.gr", "192.0.2.1", now) || s.booked(flowAll, flowMet, "x4999.gr", "192.0.2.2", now) {
+		t.Error("the rest of its vhosts are not one (other)")
+	}
+	s.note([]string{flowAll}, flowMet, flowC("x3.gr", "192.0.2.1"), now)
+	if flowAt(s, "all", "host", "x3.gr").Met != 1 {
+		t.Error("a vhost it already had was counted again")
+	}
+}
+
+// The dedupe full of met still counts outcomes; full, it counts nothing new
+// and says so.
+func TestFlow_DedupeCap(t *testing.T) {
+	s := withFlow(t)
+	now := time.Now()
+	s.note([]string{flowAll}, flowMet, flowC("a.gr", "192.0.2.1"), now)
+	fh := s.hours[now.Unix()/3600]
+	fill := func(n int) {
+		for i := uint64(0); len(fh.seen) < n; i++ {
+			fh.seen[i] = struct{}{}
+		}
+	}
+	fill(flowMetSeen)
+	s.note([]string{flowAll}, flowMet, flowC("a.gr", "192.0.2.2"), now)
+	s.note([]string{flowAll}, flowRejected, flowC("a.gr", "192.0.2.2"), now)
+	if r := flowAt(s, "all", "total", ""); r.Met != 1 || r.Rejected != 1 || fh.dropped != 1 || s.readSources("a.gr", "192.0.2.3", now) {
+		t.Fatalf("met=%d rejected=%d dropped=%d", r.Met, r.Rejected, fh.dropped)
+	}
+	fill(flowMaxSeen)
+	s.note([]string{flowAll}, flowRejected, flowC("a.gr", "192.0.2.4"), now)
+	if r := flowAt(s, "all", "total", ""); r.Rejected != 1 || fh.dropped != 3 {
+		t.Fatalf("past the cap: rejected=%d dropped=%d", r.Rejected, fh.dropped)
 	}
 }
 
@@ -147,6 +199,12 @@ func TestFlow_SaveRestore(t *testing.T) {
 	if h := challengeFlow.snapshot(flowHours); !h[len(h)-1].Partial {
 		t.Error("the hour of the restart is not partial")
 	}
+	// a crash: the hour of the last save is cut, whole hours are not
+	challengeFlow = newFlowStore()
+	challengeFlow.restore([]FlowHour{{Hour: base.Add(-5 * time.Hour)}, {Hour: base.Add(-4 * time.Hour)}}, base.Add(-4*time.Hour))
+	if h := challengeFlow.snapshot(flowHours); len(h) != 3 || h[0].Partial || !h[1].Partial {
+		t.Errorf("after a crash: %+v", h)
+	}
 	_ = os.WriteFile(ChallengeFlowPath, []byte("{"), 0o600)
 	challengeFlow = newFlowStore()
 	if _, err := LoadChallengeFlow(); err == nil || !challengeFlow.loaded.Load() {
@@ -154,8 +212,8 @@ func TestFlow_SaveRestore(t *testing.T) {
 	}
 }
 
-// Through the real verify: a reject, a solve and an ask land under what
-// covered the client and what decided; a panel port is not counted.
+// Through the real verify: a reject and a solve land under what covered the
+// client and what decided; a panel port and a waived bot are not counted.
 func TestFlow_Verify(t *testing.T) {
 	s := withFlow(t)
 	bridge := NewNginxBridge("", "", time.Hour, time.Minute)
@@ -195,6 +253,98 @@ func TestFlow_Verify(t *testing.T) {
 	if flowAt(s, "all", "total", "").Rejected != 1 {
 		t.Error("a panel port's verify was counted")
 	}
+	p.Scope, p.V2Waived = "web", "googlebot"
+	noteFlowVerify(&p, flowWeak, time.Now())
+	if flowAt(s, "all", "total", "").Weak != 0 {
+		t.Error("a waived good bot was counted as a solve")
+	}
+}
+
+// An ask and its click, through the real verify: both under the rule that
+// asked, the solve too; a solve with no input is weak.
+func TestFlow_AskAndClick(t *testing.T) {
+	s := withFlow(t)
+	flowAsks.resetForTest()
+	base, _ := startVerifyServer(t)
+	fallbackGeo(t, "GR", 6799, "OTEnet S.A.")
+	post := verifyPoster(t, base, "198.51.100.90", "shop.example.gr", linuxChromeUA, time.Now().UTC())
+	tok := post(fallbackFailing, nil).Header.Get(confirmHeader)
+	post(fallbackFailing, map[string]string{confirmHeader: tok}) // asked again: once
+	if r := flowAt(s, "ask:fallback", "total", ""); r.Asked != 1 || r.Clicked != 0 {
+		t.Fatalf("asked=%d clicked=%d before the click", r.Asked, r.Clicked)
+	}
+	post(fallbackFailing, map[string]string{confirmHeader: tok, clickHeader: "1"})
+	for _, m := range []string{"all", "ask", "ask:fallback"} {
+		if r := flowAt(s, m, "total", ""); r.Asked != 1 || r.Clicked != 1 || r.Weak != 1 || r.Strong != 0 || r.Rejected != 0 {
+			t.Errorf("%s: %+v, want one ask, one click, one weak solve", m, r)
+		}
+	}
+	// the under-attack and would_ask asks go through recordConfirmAsked
+	recordConfirmAsked(ChallengeSolve{Host: "b.gr", IP: "198.51.100.91", Scope: "web", ConfirmByAsk: true, AskBy: "group"})
+	if flowAt(s, "ask:group", "host", "b.gr").Asked != 1 {
+		t.Error("a would_ask ask is not counted")
+	}
+}
+
+// The decision path: a client a mechanism's own rule leaves out is spared.
+func TestFlow_Spared(t *testing.T) {
+	s := withFlow(t)
+	r := newGateRig(t, gateRelay, gateWinSYN)
+	r.b.chalExcludeASNFn = func(string) uint32 { return 15169 }
+	r.decide("203.0.113.5", gateRelay, gateWinSYN)
+	r.decide("203.0.113.5", gateRelay, gateWinSYN)
+	if n := flowAt(s, "group", "host", gateHost).Spared; n != 1 {
+		t.Errorf("group spared = %d, want 1", n)
+	}
+	noteFlowSpared(flowSegment, "a.gr", "203.0.113.6", time.Now())
+	if flowAt(s, "segment", "total", "").Spared != 1 || flowAt(s, "all", "total", "").Spared != 0 {
+		t.Error("segment spared")
+	}
+}
+
+// Each switch shows in its mechanism's state.
+func TestFlow_States(t *testing.T) {
+	state := func(id string) string {
+		for _, m := range flowMechanisms() {
+			if m.ID == id {
+				return m.State
+			}
+		}
+		return "?"
+	}
+	check := func(when string, want map[string]string) {
+		t.Helper()
+		for id, w := range want {
+			if got := state(id); got != w {
+				t.Errorf("%s: %s = %s, want %s", when, id, got, w)
+			}
+		}
+	}
+	on, fail, debug, shadow := challengeV2Settings()
+	oldAsk, oldGroup := confirmAskOn.Load(), groupArmOn.Load()
+	t.Cleanup(func() {
+		ConfigureChallengeV2(on, fail, debug, shadow)
+		ConfigureChallengeV2ConfirmAsk(oldAsk)
+		ConfigureChallengeGroupArm(oldGroup)
+		ConfigureChallengeV2Unsolicited(true)
+		ConfigureChallengeV2Fallback(fallbackAudience)
+		ConfigureChallengeV2Confirm(confirmModeManual, "")
+	})
+	withOSLie(t, true)
+	ConfigureChallengeV2(true, 100, false, false)
+	ConfigureChallengeV2ConfirmAsk(false)
+	ConfigureChallengeGroupArm(true)
+	check("ask rules off, fallback on", map[string]string{"os_lie": "on", "group": "on", "ask": "on", "unsolicited": "on"})
+	ConfigureChallengeV2Fallback(fallbackOff)
+	ConfigureChallengeV2Confirm(confirmModeOff, "")
+	ConfigureChallengeV2Unsolicited(false)
+	ConfigureChallengeV2OSLie(false)
+	ConfigureChallengeGroupArm(false)
+	check("switched off", map[string]string{"os_lie": "log", "group": "log", "ask": "off", "unsolicited": "off"})
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2Unsolicited(true)
+	ConfigureChallengeV2(false, 100, false, false)
+	check("v2 off", map[string]string{"os_lie": "off", "ask": "off", "unsolicited": "off"})
 }
 
 func TestFlow_AskNames(t *testing.T) {
@@ -212,13 +362,15 @@ func TestFlow_AskNames(t *testing.T) {
 }
 
 // The ingest: a request the edge answered with the challenge is met under the
-// sources that cover the client; one with none known is tried again.
+// sources that cover the client, read again each minute.
 func TestFlow_MetFromTheIngest(t *testing.T) {
 	s := withFlow(t)
 	e, _ := newStep3Engine(t)
 	resetChallengeV2Marks(t)
+	at := time.Now().Truncate(time.Hour).Add(10 * time.Minute)
+	s.clock = func() time.Time { return at }
 	line := func(up string) {
-		e.ingest(LogRec{TS: float64(time.Now().Unix()), IP: "198.51.100.80", Host: "Shop.Example.gr", Method: "GET", URI: "/", Status: 302, UpstreamName: up}, "")
+		e.ingest(LogRec{TS: float64(at.Unix()), IP: "198.51.100.80", Host: "Shop.Example.gr", Method: "GET", URI: "/", Status: 302, UpstreamName: up}, "")
 	}
 	line("cfm_apache")
 	if r := flowAt(s, "all", "total", ""); r.Met != 0 {
@@ -235,17 +387,26 @@ func TestFlow_MetFromTheIngest(t *testing.T) {
 		challengeRuleNotes.mu.Unlock()
 	})
 	line("cfm_challenge")
+	if g := flowAt(s, "rule", "total", ""); g.Met != 0 {
+		t.Fatal("the sources were read twice in a minute")
+	}
+	at = at.Add(time.Minute) // a mechanism that starts later in the hour is met too
 	line("cfm_challenge_resume")
+	line("cfm_challenge")
 	if a, g := flowAt(s, "all", "total", ""), flowAt(s, "rule:r_flow", "host", "shop.example.gr"); a.Met != 1 || g.Met != 1 {
 		t.Fatalf("all=%d rule:r_flow=%d, want 1/1", a.Met, g.Met)
 	}
 }
 
 func TestFlow_FormArmIsNotARule(t *testing.T) {
-	formArms.outMu.Lock()
-	formArms.out["r_auto"] = newFormArmOut("x", time.Now(), 0, false)
-	formArms.outMu.Unlock()
-	t.Cleanup(func() { formArms.outMu.Lock(); delete(formArms.out, "r_auto"); formArms.outMu.Unlock() })
+	auto := TrafficRule{ID: "r_auto", Note: formArmNotePrefix + " x", Priority: formArmPriority}
+	auto.Scope.Vhosts, auto.Match.PathAny, auto.Match.Methods = []string{"a.gr"}, []string{"/c"}, []string{"POST"}
+	auto.Action.Type = TrafficActionChallengeV2
+	mine := auto
+	mine.ID, mine.Note = "r_mine", "my rule"
+	noteFlowRule(&auto)
+	noteFlowRule(&mine)
+	t.Cleanup(func() { flowFormRules.mu.Lock(); clear(flowFormRules.ids); flowFormRules.mu.Unlock() })
 	if got := strings.Join(flowSources([]string{"rule:r_auto", "rule:r_mine", "vhost:manual"}, true), " "); got != "all form:r_auto rule:r_mine vhost:manual" {
 		t.Errorf("sources = %s", got)
 	}
