@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.23
+
 ### Added
 - **What every challenge does, counted the same way.** The group challenge,
   `os_lie`, the Continue button and the segment arm act on single visitors, so
@@ -29,8 +33,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   which mechanisms are on, log-only or off. Read it with the MCP tool
   `challenge_flow` or `GET /api/v1/webdet/challenge_flow` (admin only); it is
   what cfm-web will show. Counts only: nothing decides from them.
-
-## 2026.12.23
 
 ### Changed
 - **The group challenge is on by default** (`CHALLENGE_GROUP_ARM`, was off).
