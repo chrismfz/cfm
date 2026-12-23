@@ -72,7 +72,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   - a week of hits read against the estimate (about 7 legitimate requests
     a day, fleet-wide) before any `challenge`;
   - where it runs: §9f "More ideas" job 3 (the request reader in
-    `ngx_cfm`: the C library or a Rust port, fuzzed and under ASan), or
+    `ngx_cfm`: the C library, fuzzed and under ASan), or
     an FFI binding in cfm-edge as a first step. The edge's Lua cannot
     tokenize as well itself;
   - maintenance: BSD-3, upstream active (v4.0.3 fixed an XSS bypass,
@@ -82,8 +82,8 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
     and is ~4x slower (`scripts/waf_corpus/libinjection_bench/README.md`).
 
   The other half of the 2026-11-18 decision stands: a shape the rules miss
-  can still get its own measured rule. Rule 301's bareword gap is one
-  candidate, if libinjection stays out.
+  can still get its own measured rule. Rule 301's bareword gap got one: rule
+  334 (2026-12-21).
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
   `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
@@ -891,8 +891,8 @@ carries it, then removed with its `edge-native/` record:
     bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
     or absent clamd (`docs/clamav.md`) decide it.
 11. **libinjection**: [reopened 2026-12-19], §1's entry (per value, SQLi
-    only, 261 missed attack hits against 17 legitimate requests in 2.5
-    days).
+    only). Since rule 334 it would add 13 attack requests against 10
+    ordinary ones (2026-12-22), so it is likely not worth building.
     It is a rule type in job 3's reader or the body rules, not a job of its
     own.
 

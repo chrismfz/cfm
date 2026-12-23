@@ -3691,11 +3691,12 @@ excludes above. Today's rules challenge or block 348. The 43 left:
 So libinjection would add little now, at nearly one ordinary request per
 attack. What it would add, as candidate shapes for rule 334, measured for
 false positives the same day with `scripts/waf_corpus/sqli_shape_candidates.lua`
-on the same nodes' logs and on 27,877 ordinary corpus values. Every hit no SQLi
-rule catches today was read (values masked): all were attacks, and none of the
-ordinary values matched.
+on the same nodes' logs and on 27,877 ordinary corpus values (under 6 KB).
+Every hit that rules 301, 309, 319 and 334 miss was read (values masked): all
+were attacks, and none of the ordinary values matched. One request of each
+shape also passes the whole WAF as of 2026-12-22, 335, 336 and 10043 included.
 
-| shape | not caught today: at the origin / already a 403 | |
+| shape | missed by those rules: at the origin / a 403 for another reason | |
 |---|---|---|
 | `(case when (9=9)` | 4 / 55 | candidate |
 | `concat(0x…` | 3 / 1 | candidate |
