@@ -221,7 +221,10 @@ func (s *ChallengeAPIStore) addEvent(e ChallengeEvent) {
 	// Store the host canonically (trim+lower+strip :port) so a normalized
 	// ?host= event filter matches regardless of the writer's casing. Idempotent
 	// for the manual path, which already passes normalized variants.
-	e.Host = normalizeHost(e.Host)
+	//
+	// Cloned: the ring keeps an event until 50,000 later ones pushed it out,
+	// and both strings are usually pieces of an ingest log line it would pin.
+	e.Host, e.IP = strings.Clone(normalizeHost(e.Host)), strings.Clone(e.IP)
 	s.events[s.head] = e
 	s.head = (s.head + 1) % len(s.events)
 	if s.size < len(s.events) {
@@ -376,6 +379,8 @@ func (s *ChallengeAPIStore) recordVhostManual(host string, active bool, window, 
 // live challenge return false — letting callers log the issuance once per window
 // instead of once per tick.
 func (s *ChallengeAPIStore) RecordIPChallenge(ip, host, rule, uri, method string, status int, ttl time.Duration) bool {
+	// The row outlives the log line these are cut from.
+	ip, host, uri = strings.Clone(ip), strings.Clone(host), strings.Clone(uri)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock()

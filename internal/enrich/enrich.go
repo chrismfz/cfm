@@ -106,7 +106,7 @@ type Enricher struct {
 	// cache is a size-bounded TTL-expiring LRU. Eviction policy:
 	//   - entry expires after cacheTTL → auto-removed on next Get/Add
 	//   - cache full → coldest entry evicted on Add
-	// This bounds memory at cacheCap entries (~50 MB worst case per worker)
+	// This bounds memory at cacheCap entries (~100 MB worst case per Enricher, ptrCache apart)
 	// regardless of how many unique IPs have been seen since worker start.
 	cache *lruexp.LRU[string, Result]
 	// ptrCache holds resolved PTRs alone, on the much longer ptrCacheTTL, so a
@@ -267,6 +267,11 @@ func (e *Enricher) Lookup(ipStr string) Result {
 	if ip == nil {
 		return r
 	}
+	// Both caches keep their key for a day or more, and a caller's ipStr is
+	// usually a piece of a longer string (the bridge's request line, an ingest
+	// log line) that the key would keep alive whole. orion, 2026-12-23: 165 MB
+	// of request lines in a 510 MB heap.
+	ipStr = strings.Clone(ipStr)
 
 	// PTR (reverse DNS) με timeout
 

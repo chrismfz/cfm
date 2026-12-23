@@ -613,7 +613,7 @@ Usage:
   cfm clam version
   cfm clam scan <file-or-dir>
 
-  cfm debug                          -- one-shot diagnostic bundle (pprof + /proc + logs + WAF state) → /tmp/cfm-debug/<ts>/
+  cfm debug                          -- one-shot diagnostic bundle (pprof + /proc + logs + WAF state) → /var/lib/cfm/debug/<ts>/
   cfm debug --duration 5m            -- extend the trace window
   cfm debug --quick                  -- short capture, skip log tails
   cfm debug --no-pprof               -- skip pprof (apiserver down)
