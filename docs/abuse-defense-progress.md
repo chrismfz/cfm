@@ -380,6 +380,23 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-23 — G3's first 13 hours, and the farm that clicks (8 nodes, read-only)
+
+- **G3** (01:41 to 14:40 EET): 25,395 clients challenged, 6,230 rejected, 156 passed with no or token input, 24 with strong input: 23 one Alibaba device on techking.gr, 1 Datacamp. Clients with both tells that met a challenge: 45 % before, 95 % after. The rate, the 34 on Greek or Cypriot ISPs and the default: `challenge-arming.md` §4.4 G3.
+- **The techking.gr farm:** Alibaba SG, Chrome 158 on Windows, `cvh=803839b8`, tz America/New_York, `ptr` 2–3 and `mv` 3–25, and it **clicks the confirm button** (29 of 29). `hs` 0: hardware renderer, a window, input. Only `hs_add` saw it (30).
+- **Small movement is no tell.** GR/CY desktop solves with `mv` 1–5: 245; everyone else's: 38. So `strongInput` stays as it is.
+- **What separates:** fonts, voices and the SYN all contradict the claimed OS, and the zone the address. Desktop web solves, one per host × address, 14 days (12-09 to 12-23):
+
+  | Readings at once | GR/CY solves (of 8,296) | Other solves (of 14,858) |
+  |---|---|---|
+  | `fnt_os` + `voices_os` | 22 | 4,004 |
+  | + a Linux SYN | 16 | 2,177 |
+  | + `tz_cc=mismatch` | 0 | 850 |
+
+  The 16: nearly all webmail hosts, no input, `dejavu` fonts: one automated reader, not customers. The time zone also leaves Meta's page checks out (their zone matches their address).
+- **The 850:** all Chrome claims, almost all Alibaba, Tencent, Byteplus and DigitalOcean, zone Asia/Shanghai; 660 or so passed at hs 90 (`sw_renderer,no_input` under a Windows UA) after a WAF-rule challenge. None would be rescued by input.
+- **Built:** the tell `os_lie` (`challenge.md` §4), default off. Next: on on the 8 nodes, then a read of who it rejects.
+
 ### 2026-12-22 night — who the browsing group matches are: proxies that load images; with BOTH stack tells almost no person is left (read-only)
 
 - **The question** (from the midday entry): `would_group_pre_stack` clients that met no challenge and still browse (3+ assets and a cookie). 1,098 then, 1,422 now. virgo and speedhost have none: no group there carries a stack tell.

@@ -126,6 +126,7 @@ var KeyTypes = map[string]KeyType{
 	"CHALLENGE_V2_FAIL_SCORE":                    KeyInt,
 	"CHALLENGE_V2_HW_TELLS":                      KeyBool,
 	"CHALLENGE_V2_INPUT_RESCUE":                  KeyBool,
+	"CHALLENGE_V2_OS_LIE":                        KeyBool,
 	"CHALLENGE_V2_PASSIVE":                       KeyBool,
 	"CHALLENGE_V2_PATHS":                         KeyBool,
 	"CHALLENGE_V2_PATHS_REJECT_BAN":              KeyInt,

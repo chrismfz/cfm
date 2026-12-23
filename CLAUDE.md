@@ -954,7 +954,7 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   would-be reject with no certain tell, from the audience (GR/CY, not a
   datacenter ASN), under a geo / vhost / all grain, into the confirm step's
   Continue button; its click passes (`v2_rescued=confirm`), corpus-only.
-  Kill switches: `CHALLENGE_V2_HW_TELLS`, `CHALLENGE_V2_FALLBACK`,
+  Kill switches: `CHALLENGE_V2_HW_TELLS`, `CHALLENGE_V2_OS_LIE` (default off), `CHALLENGE_V2_FALLBACK`,
   `CHALLENGE_V2_INPUT_RESCUE`, `CHALLENGE_V2_UNSOLICITED`,
   `CHALLENGE_V2_PATHS`, `CHALLENGE_PATHS_REVOKE`,
   `CHALLENGE_V2_PATHS_REJECT_BAN`; the automatic would_ask ask

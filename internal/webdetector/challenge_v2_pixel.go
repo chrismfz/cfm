@@ -524,21 +524,27 @@ func (s *ChallengeSolve) observePixelVoices(sig *humanitySignals, now time.Time)
 		if *sig.VC > 0 || (sig.VL != nil && *sig.VL == 1) {
 			s.Voices = strconv.Itoa(*sig.VC)
 		}
-		if uaClaimsWindows(s.UA) || uaClaimsDesktopMac(s.UA) {
-			switch {
-			case *sig.VC > 0:
-				s.VoicesOS = "match"
-			case sig.VL != nil && *sig.VL == 1:
-				// The list finished loading (voiceschanged fired) and is
-				// empty: a Windows / Mac browser always has OS voices.
-				s.VoicesOS = "mismatch"
-			default:
-				// Empty, and the page never saw the list load: Chrome
-				// fills it asynchronously, so a fast POST reads 0 too.
-				s.VoicesOS = "unknown"
-			}
-		}
+		s.VoicesOS = voicesOS(s.UA, sig)
 	}
+}
+
+// voicesOS is voices_os's value: whether a Windows / desktop-Mac claim has
+// speech voices. "" for any other claim, or no count.
+func voicesOS(ua string, sig *humanitySignals) string {
+	if sig == nil || sig.VC == nil || (!uaClaimsWindows(ua) && !uaClaimsDesktopMac(ua)) {
+		return ""
+	}
+	switch {
+	case *sig.VC > 0:
+		return "match"
+	case sig.VL != nil && *sig.VL == 1:
+		// The list finished loading (voiceschanged fired) and is
+		// empty: a Windows / Mac browser always has OS voices.
+		return "mismatch"
+	}
+	// Empty, and the page never saw the list load: Chrome fills it
+	// asynchronously, so a fast POST reads 0 too.
+	return "unknown"
 }
 
 // PixelSuffix renders " px= px_end= voices= voices_os=", each when

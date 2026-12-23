@@ -2492,7 +2492,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// from a read-only snapshot; fp is the edge's cfm_tlsfp tuple, rtt / tcp
 	// the connection's tls_rtt / tcpfp (G1c; sent only with fp).
 	groupIDs := noteGroupPreStack(ip, host, uri, qs, ua, q.Get("fp"), q.Get("rtt"), q.Get("tcp"), now)
-	// The group challenge (CHALLENGE_GROUP_ARM, default off;
+	// The group challenge (CHALLENGE_GROUP_ARM, default on;
 	// challenge_group_gate.go): such a client showing both stack tells meets
 	// this vhost as challenged when it asks for a page, armed or not. Web
 	// scope only.

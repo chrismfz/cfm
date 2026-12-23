@@ -20,6 +20,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **The group challenge is on by default** (`CHALLENGE_GROUP_ARM`, was off).
+  A visitor whose page request matches a live reject group and whose
+  connection shows both farm signs (relayed, and not from the system its
+  browser names) is challenged on any vhost. Never a block. In its first 13
+  hours on 8 nodes it challenged 25,395 clients, 6,230 were rejected as farm,
+  and none of the 24 that passed with real input looked like a visitor.
+  `CHALLENGE_GROUP_ARM = 0` in `[webdetector]` turns it off; no restart.
+
+### Added
+- **A challenge sign for farms that click the button** (`CHALLENGE_V2_OS_LIE`,
+  default off). A farm on techking.gr moves the pointer a few pixels and
+  presses Continue. It says Windows, but has no Windows fonts, no speech
+  voices, a connection opened by a Linux machine and a clock of another country.
+  All four at once fail the challenge; one alone never counts. In 14
+  days on 8 nodes 850 foreign solves had all four, nearly all from clouds, and
+  none of about 8,300 from Greece and Cyprus. Off, the solve line says
+  `os_lie=would`; `CHALLENGE_V2_OS_LIE = 1` in `[webdetector]` turns it on.
+
 ### Security
 - **WAF rule 420: an upload whose files hold the body's own multipart
   delimiter is refused.** PHP may read such a body differently from the edge,
