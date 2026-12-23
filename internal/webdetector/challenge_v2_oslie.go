@@ -22,7 +22,9 @@ import (
 // tcpfp; no country) never fires it. The people who could show all four: a
 // Linux desktop whose browser claims Windows, behind a VPN abroad, and an
 // Android phone in "desktop site" mode, roaming; a touch on a touch screen
-// leaves the second out. The first passes by moving the pointer (below).
+// leaves the second out (and writes no os_lie=would, so a farm that learns to
+// report one leaves the count: a read must look for the four with a touch).
+// The first passes by moving the pointer (below).
 //
 // The farm it is for (techking.gr, Alibaba in Singapore) moves the pointer a
 // few pixels and clicks the confirm button, so neither the score nor the ask
@@ -38,7 +40,8 @@ import (
 // already keeps its score and its tells, which the reject groups are keyed on.
 // Its weight is the default fail score, so it fails a solve by itself. Real
 // pointer input still clears it: its weight does not count against the
-// rescue's cap (osLieShare), so a solve that passed without it passes with it.
+// rescue's cap (osLieShare), so at the default fail score a solve that passed
+// without it and shows that input passes with it.
 // The good-bot waiver and the confirm fallback apply as to any reject. The
 // no_input amplifier is not re-run: such a solve reads tells=os_lie alone.
 //

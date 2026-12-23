@@ -973,7 +973,8 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // decides a reject alone. It costs no catch: a farm that fakes input
 // to reach the rescue loses no_input and scores 80, a pass, anyway.
 // os_lie's weight does not count either (osLieShare, 2026-12-23): it is scored
-// only on a solve that would pass, and real input must keep it passing.
+// only on a solve that would pass, and real input must keep it passing (at the
+// default fail score it always does).
 // The cap is that class's score, NOT CHALLENGE_V2_FAIL_SCORE: the gate asks
 // only when hs >= the fail score, so a cap that followed it would rescue one
 // score and no other — a fail score of 90 would lose the 100 class, one of
