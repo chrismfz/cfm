@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.23
+
 ### Changed
 - **The group challenge is on by default** (`CHALLENGE_GROUP_ARM`, was off).
   A visitor whose page request matches a live reject group and whose
@@ -57,8 +61,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   1` in `[waf_security]` arms it). Needs a cfm-edge that reports it
   (`glued=1` in the body facts, from 2026-12-23); on an older one the rule
   stands down.
-
-## 2026.12.23
 
 ### Fixed
 - **The daemon held whole request lines in memory next to each address it
