@@ -106,7 +106,7 @@ type Enricher struct {
 	// cache is a size-bounded TTL-expiring LRU. Eviction policy:
 	//   - entry expires after cacheTTL → auto-removed on next Get/Add
 	//   - cache full → coldest entry evicted on Add
-	// This bounds memory at cacheCap entries (~50 MB worst case per worker)
+	// This bounds memory at cacheCap entries (~100 MB worst case per Enricher, ptrCache apart)
 	// regardless of how many unique IPs have been seen since worker start.
 	cache *lruexp.LRU[string, Result]
 	// ptrCache holds resolved PTRs alone, on the much longer ptrCacheTTL, so a
