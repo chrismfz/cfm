@@ -30,6 +30,7 @@ type certsFake struct {
 	mparse    bool   // ... and cfm_certs_parse_v1
 	mnative   bool   // ... and cfm_certs_callback_v1
 	alone     bool   // the installed binary and the master export cfm_certs_alone_v1
+	onReload  func() // called once, after the reload wrote its log lines
 	health    string // the daemon's edge-health report, "" = it does not answer
 	masterErr error
 	tErr      bool
@@ -104,6 +105,10 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 				})
 			}
 			f.logLines = nil // a second reload (the way back) writes nothing
+			if hook := f.onReload; hook != nil {
+				f.onReload = nil
+				hook()
+			}
 			return nil, nil
 		}
 		t.Fatalf("unexpected command %q", call)
@@ -922,20 +927,26 @@ func TestCertsWatchSurvivesARotation(t *testing.T) {
 			}
 			d, out, errOut := setupCerts(t, f, canaryDropIn)
 			log, done := certsErrorLog, make(chan struct{})
-			time.AfterFunc(100*time.Millisecond, func() {
-				defer close(done)
-				_ = os.Rename(log, log+".1")
-				if c.create {
-					_ = os.WriteFile(log, []byte("2026/12/22 10:00:01 [notice] 42#42: reopening logs\n"), 0o644)
-				}
-				if c.renamed != "" {
-					if lf, err := os.OpenFile(log+".1", os.O_APPEND|os.O_WRONLY, 0); err == nil {
-						_, _ = lf.WriteString(c.renamed + "\n")
-						_ = lf.Close()
+			// from the reload on: a slow run must not rotate before it
+			f.onReload = func() {
+				time.AfterFunc(100*time.Millisecond, func() {
+					defer close(done)
+					_ = os.Rename(log, log+".1")
+					if c.create {
+						_ = os.WriteFile(log, []byte("2026/12/22 10:00:01 [notice] 42#42: reopening logs\n"), 0o644)
 					}
-				}
-			})
+					if c.renamed != "" {
+						if lf, err := os.OpenFile(log+".1", os.O_APPEND|os.O_WRONLY, 0); err == nil {
+							_, _ = lf.WriteString(c.renamed + "\n")
+							_ = lf.Close()
+						}
+					}
+				})
+			}
 			rc := run([]string{"certs", "native", "on"}, d)
+			if f.onReload != nil {
+				t.Fatalf("no reload: rc=%d out=%q err=%q", rc, out, errOut)
+			}
 			<-done
 			if rc != 1 || !strings.Contains(errOut.String(), c.want) {
 				t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
