@@ -267,6 +267,11 @@ func (e *Enricher) Lookup(ipStr string) Result {
 	if ip == nil {
 		return r
 	}
+	// Both caches keep their key for a day or more, and a caller's ipStr is
+	// usually a piece of a longer string (the bridge's request line, an ingest
+	// log line) that the key would keep alive whole. orion, 2026-12-23: 165 MB
+	// of request lines in a 510 MB heap.
+	ipStr = strings.Clone(ipStr)
 
 	// PTR (reverse DNS) με timeout
 

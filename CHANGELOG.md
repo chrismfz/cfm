@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **The daemon held whole request lines in memory next to each address it
+  remembers.** The country / ASN / PTR cache and the traffic mix kept the
+  address as a piece of the line it came in, and with it the line, for up to
+  a day. On orion that was at least 165 MB of a 510 MB heap (2026-12-23), and
+  the process takes about twice its heap. They now keep the address alone;
+  what they remember, and for how long, is unchanged.
+- `cfm debug`'s help names the folder it writes to, `/var/lib/cfm/debug/`.
 
 ## 2026.12.22
 

@@ -487,7 +487,7 @@ func (s *trafficMixStore) observe(rec LogRec, host, nu string, now time.Time) {
 	h := b.hosts[hk]
 	if h == nil {
 		h = &[tmClasses]tmSmall{}
-		b.hosts[hk] = h
+		b.hosts[strings.Clone(hk)] = h // a key must not pin the log line
 	}
 	one := tmSmall{Req: 1, OriginMs: c.OriginMs, Bytes: c.Bytes}
 	if c.Out != (tmOut{}) {
@@ -510,7 +510,7 @@ func (s *trafficMixStore) observe(rec LogRec, host, nu string, now time.Time) {
 		if cls == tmAutomation || cls == tmBot || cls == tmHuman {
 			cl.ips = make(map[string]int64)
 		}
-		cm[ck] = cl
+		cm[strings.Clone(ck)] = cl
 	}
 	cl.addSmall(one)
 	if tmHumanEvidence(rec.Method, rec.URI) {
@@ -523,7 +523,10 @@ func (s *trafficMixStore) observe(rec LogRec, host, nu string, now time.Time) {
 	}
 	if cl.ips != nil && rec.IP != "" {
 		if _, ok := cl.ips[rec.IP]; ok || len(cl.ips) < tmClientIPCap(cls) {
-			cl.ips[rec.IP]++
+			// Cloned on a known address too: a map write replaces a string
+			// key with the one written, so a plain ++ would pin this
+			// request's log line for as long as the bucket lives.
+			cl.ips[strings.Clone(rec.IP)]++
 		}
 	}
 	if cls == tmHuman {
@@ -548,7 +551,7 @@ func tmCountHost(m map[string]int64, host string, n int64) {
 			host = tmOtherKey
 		}
 	}
-	m[host] += n
+	m[strings.Clone(host)] += n // cloned on a known host too, see observe
 }
 
 // The distributed tell (a READING, never an enforcement decision): one exact
@@ -698,7 +701,7 @@ func (s *trafficMixStore) browserClassLocked(ipKey string, rec LogRec, now time.
 			return tmHuman // full: no behaviour state, benefit of the doubt
 		}
 		st = &tmIPState{}
-		s.ipState[ipKey] = st
+		s.ipState[strings.Clone(ipKey)] = st
 	}
 	st.seen = now
 	if tmHumanEvidence(rec.Method, rec.URI) {
