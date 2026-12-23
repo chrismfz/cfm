@@ -393,6 +393,9 @@ holds it. That is what the sampled handshakes check, as far as they reach:
 the edge's 9043 listener has no `reuseport`, so 50 loopback handshakes may
 land on a few workers, and one stale worker can go unsampled. Each worker
 fetches the dump itself within ~20 s of its poll, hence the 2 min.
+Where the Lua's store sleeps (`alone=on`) the version is the native store's.
+A `held-` one (the shrink guard's file, which keeps every name of the index)
+counts as the index's when `dump.json` has it (`edge_version_held`).
 
 Severities:
 
@@ -480,9 +483,14 @@ and `master_has_parse_symbol`.
 its `next` names `cfm edge certs native off`, and the evidence adds
 `callback`, `installed_has_callback_symbol` and `master_has_callback_symbol`.
 
+`alone=` (`cfm edge certs alone on`, "Phase 4b" there) is judged the same way
+on `cfm_certs_alone_v1`; its `next` names `cfm edge certs alone off`, and the
+evidence adds `alone`, `installed_has_alone_symbol` and
+`master_has_alone_symbol`.
+
 Each one `warn`s, `next` naming the command that removes it for every
 parameter a binary cannot read. A binary that cannot be read is `unknown`.
-Without a `serve=`, `blob=`, `parse=` or `callback=` outside a comment (no store, or
+Without a `serve=`, `blob=`, `parse=`, `callback=` or `alone=` outside a comment (no store, or
 shadow) the check is `ok` and reads no binary. A drop-in of a shape `cfm edge
 certs` does not edit is `unknown`, unless it has one of them that a binary
 cannot read (then `warn`).
@@ -503,7 +511,7 @@ on its own. Phase 3b serves from it only when its version is the Lua's, and
 phase 4a (`callback=on`) passes everything to the Lua after 30 `interval=`s behind
 (5 minutes at the default),
 so a store left behind costs its certificates at most that long. In phase 4b
-no Lua store stands behind it. This is 3b's freshness gate kept as an alert.
+(`alone=on`) the Lua's store sleeps behind it (below). This is 3b's freshness gate kept as an alert.
 
 The edge's `/__ssl_debug` reports the store (`sslcollector.lua`
 `native_state`: one lookup with no PEM): `native=ok`, `native_version=`,
@@ -532,6 +540,17 @@ the `dump.json` header, and the store's.
 - `notconf` with the drop-in present and `bad`: `warn`; an edge config too
   old to report (`native=` absent), `none`, `empty`, `busy`: `unknown`;
 - no drop-in, or no cfm-edge active: `ok`, not measured.
+
+With `alone=on` `/__ssl_debug` adds `lua_store=asleep`, or `woken:<why>`
+(`breaker`, `empty`, `damaged`, `no_slot`) for the worker that answered
+(evidence `lua_store`), and the same findings weigh more:
+- a store behind `dump.json` is `critical`: new sites and renewals are not
+  served until it takes the file (`cfm edge certs alone off` brings the Lua
+  back);
+- a daemon that has not written its index's version for 10 min is a `warn`
+  (without `alone=on` the Lua reads it from the socket);
+- `empty` is a `warn`, and so is a woken Lua store while the versions match: it
+  stays loaded until the next reload.
 
 Evidence: `drop_in`, `behind_after_sec`, `index_version`,
 `index_version_since`, `native`, `native_version`, `native_generation`,

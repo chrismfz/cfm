@@ -5,6 +5,8 @@ import (
 	"cfm/internal/clihelp"
 	"cfm/internal/edgecerts"
 	"cfm/internal/procstart"
+	"cfm/internal/sslcollector"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +54,13 @@ import (
 // (and checks) every pair by itself, and serve= is about what the Lua does with a
 // handshake it gets.
 //
+// `alone on|off` (phase 4b, docs/ssl-collector.md "Phase 4b") adds or removes
+// `alone=on`: the Lua's own store is not loaded while the native one answers.
+// Refused on the same terms with cfm_certs_alone_v1, and unless callback=on
+// runs with its breaker closed and the store holds the daemon's version (the
+// daemon's edge-health report, certs-native-fresh). `native off` removes
+// alone= with callback=.
+//
 // The drop-in itself (the store on or off) stays the operator's: this
 // command never creates or removes it.
 
@@ -73,6 +82,8 @@ const (
 	certsLineOn      = "[sslcollector] native serving on in this worker"
 	certsLineOffErr  = "[sslcollector] native serving off in this worker"
 	certsLineSetFail = "[sslcollector] native set failed"
+	certsLineSleeps  = "[sslcollector] alone=on: this worker's store sleeps"
+	certsLineWakes   = "[sslcollector] alone=on: this worker's store wakes"
 )
 
 // certsChildren lists a process's children (a seam for tests): the workers
@@ -130,6 +141,13 @@ func certsSummary(s certsState) (line string, bad bool) {
 	if s.Parsed.CallbackOn() {
 		mode = "NATIVE FIRST (callback=on: the native store answers a handshake, the Lua what it passes; its line every 10 min says since start set=…)"
 	}
+	if s.Parsed.AloneOn() {
+		if s.Parsed.CallbackOn() {
+			mode += "; alone=on (the Lua's own store sleeps, and wakes by itself when the native one cannot answer)"
+		} else {
+			mode += "; alone=on does nothing without callback=on"
+		}
+	}
 	if s.Parsed.ServeOn() {
 		serving := "SERVING (serve=on: the Lua serves the native pair when it is its own)"
 		if s.Parsed.CallbackOn() {
@@ -169,6 +187,7 @@ const certsUsage = `Usage: cfm edge certs [status]
        cfm edge certs blob on|off
        cfm edge certs parse on|off
        cfm edge certs native on|off
+       cfm edge certs alone on|off
   status      the native certificate store: off, shadow or serving (changes nothing)
   serve on    let the edge serve the native store's certificates, only the pair
               the worker's own store would serve: adds serve=on to the
@@ -196,12 +215,22 @@ const certsUsage = `Usage: cfm edge certs [status]
               puts the old file back. It parses every pair at load, like parse
               on, and refuses one whose key is not its certificate's. Refused
               on the same terms, the symbol being cfm_certs_callback_v1
-  native off  remove callback= (the Lua answers every handshake), test and
-              RELOAD; off and then on again also closes the breaker, which two
+  native off  remove callback=, and alone= with it (the Lua answers every
+              handshake), test and RELOAD; off and then on again also closes the breaker, which two
               workers dying in the native callback open
+  alone on    the edge's Lua no longer loads the certificates a second time: its
+              store sleeps while the native one answers, and wakes by itself
+              if that one is empty, damaged or shut off by its breaker (that
+              worker serves the self-signed certificate until it has loaded,
+              usually a few seconds). Adds alone=on, tests and RELOADS, then watches
+              the new workers as native on does. Refused unless native is on,
+              its breaker is closed and the store holds the daemon's version;
+              the symbol is cfm_certs_alone_v1
+  alone off   remove alone= (every worker loads the Lua's store again), test
+              and RELOAD
 The drop-in itself is the operator's: this never creates or removes it.
 Turning serving or native on is a canary decision (docs/ssl-collector.md,
-"Phase 3b", "Phase 4a").
+"Phase 3b", "Phase 4a", "Phase 4b").
 `
 
 func runCerts(args []string, d deps) int {
@@ -249,6 +278,12 @@ func runCerts(args []string, d deps) int {
 			return 2
 		}
 		return d.setNative(args[1] == "on")
+	case "alone":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			fmt.Fprintf(d.errOut, "edge certs: alone takes on or off\n\n%s", certsUsage)
+			return 2
+		}
+		return d.setAlone(args[1] == "on")
 	default:
 		fmt.Fprintf(d.errOut, "edge certs: unknown subcommand %q\n\n%s", sub, certsUsage)
 		return 2
@@ -424,6 +459,8 @@ func certsRefusal(s certsState, param string) string {
 		older = "a cfm-edge without parse= (cfm-edge #96)"
 	case edgecerts.ParamCallback:
 		older = "a cfm-edge without callback= (cfm-edge #105)"
+	case edgecerts.ParamAlone:
+		older = "a cfm-edge without alone= (its phase 4b)"
 	}
 	switch {
 	case s.BinErr != nil:
@@ -457,6 +494,70 @@ func setParse(d deps, on bool) int { return setParam(d, edgecerts.ParamParse, on
 // watches the new workers (nativeConfirm).
 func setNative(d deps, on bool) int { return setParam(d, edgecerts.ParamCallback, on) }
 
+// setAlone edits the drop-in's alone= the same way (phase 4b). `on` first
+// asks the daemon whether the native store is fit to answer alone.
+func setAlone(d deps, on bool) int {
+	if on {
+		s := d.certs()
+		if s.Exists && s.FileErr == nil && !s.Parsed.AloneOn() {
+			if !s.Parsed.CallbackOn() {
+				fmt.Fprintln(d.errOut, "edge certs: the native store does not answer handshakes (no callback=on): cfm edge certs native on comes first, and a day of it clean")
+				return 1
+			}
+			// what the binaries lack is said first (setParam says it again)
+			if s.active && certsRefusal(s, edgecerts.ParamAlone) == "" {
+				if msg := aloneRefusal(d); msg != "" {
+					fmt.Fprintln(d.errOut, "edge certs: "+msg)
+					return 1
+				}
+			}
+		}
+	}
+	return setParam(d, edgecerts.ParamAlone, on)
+}
+
+// aloneRefusal says why the native store must not answer alone now, or "":
+// from the daemon's own report (edge_health's certs-native-fresh), which
+// holds the index it is compared with. Anything it cannot tell refuses.
+func aloneRefusal(d deps) string {
+	const check = "certs-native-fresh"
+	b, err := d.check(0)
+	if err != nil {
+		return fmt.Sprintf("cannot ask the daemon whether the native store holds its certificates (%v)", err)
+	}
+	var rep struct {
+		Findings []struct {
+			Check    string `json:"check"`
+			Summary  string `json:"summary"`
+			Evidence struct {
+				Native   string `json:"native"`
+				Version  string `json:"native_version"`
+				Index    string `json:"index_version"`
+				Callback string `json:"native_callback"`
+			} `json:"evidence"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(b, &rep); err != nil {
+		return fmt.Sprintf("cannot read the daemon's edge-health report (%v)", err)
+	}
+	for _, f := range rep.Findings {
+		if f.Check != check {
+			continue
+		}
+		e := f.Evidence
+		switch {
+		case sslcollector.IsHeldVersion(e.Version):
+			return "the last certificate scan lost many names, whose previous certificates the daemon keeps for an hour or two (cfm edge check, certs-native-fresh): wait until that is over"
+		case e.Callback != "on":
+			return fmt.Sprintf("the running workers' native callback is %q, not on: %s", e.Callback, f.Summary)
+		case e.Native != "ok" || e.Version == "" || e.Version != e.Index:
+			return "the native store does not hold the daemon's version now, and nothing would stand behind it: " + f.Summary + " (cfm edge check; if a scan has just changed the certificates, try again in a minute)"
+		}
+		return ""
+	}
+	return "the daemon's edge-health report has no " + check + " check"
+}
+
 // paramWords are setParam's messages for a parameter: what on and off say
 // once done, and what "already off" means.
 var paramWords = map[string]struct{ already, on, off string }{
@@ -475,10 +576,15 @@ var paramWords = map[string]struct{ already, on, off string }{
 		// on: nativeConfirm says it, once the new workers were watched
 		off: "Native certificates: callback= removed (edge reloaded); the Lua answers every handshake again",
 	},
+	edgecerts.ParamAlone: {
+		already: "every worker keeps the Lua's store loaded",
+		// on: aloneConfirm says it
+		off: "Native certificates: alone= removed (edge reloaded); every worker loads the Lua's store again",
+	},
 }
 
 // setParam edits one of the drop-in's switches other than serve= (blob=,
-// parse=, callback=), tests and reloads; a refused config puts the old file
+// parse=, callback=, alone=), tests and reloads; a refused config puts the old file
 // back.
 func setParam(d deps, param string, on bool) int {
 	words, ok := paramWords[param]
@@ -507,7 +613,10 @@ func setParam(d deps, param string, on bool) int {
 		}
 		return 0
 	}
-	if !on && !s.UsesOf(param).Has {
+	// an alone= left without callback= (a hand edit, an older CFM's native off)
+	// goes with native off too
+	aloneLeft := param == edgecerts.ParamCallback && s.AloneParam
+	if !on && !s.UsesOf(param).Has && !aloneLeft {
 		fmt.Fprintf(d.out, "Native certificates: %s= already off (%s)\n", param, words.already)
 		if param == edgecerts.ParamCallback && s.active {
 			// the file is all this read: after a failed reload the workers
@@ -540,6 +649,12 @@ func setParam(d deps, param string, on bool) int {
 	if err != nil {
 		fmt.Fprintf(d.errOut, "edge certs: %s: %v; edit it by hand\n", path, err)
 		return 1
+	}
+	if aloneLeft {
+		// alone= does nothing without callback=, and must not come back by
+		// itself with a native on, which checks nothing of what alone on does
+		fmt.Fprintln(d.out, "Native certificates: alone= removed with it; cfm edge certs alone on brings it back")
+		text = edgecerts.StripParam(text, edgecerts.ParamAlone)
 	}
 	perm := os.FileMode(0o644)
 	if fi, serr := os.Stat(path); serr == nil {
@@ -583,10 +698,14 @@ func setParam(d deps, param string, on bool) int {
 		}
 		return 1
 	}
-	if on && param == edgecerts.ParamCallback {
-		switch nativeConfirm(d, tail, s.MasterPID, before) {
+	if on && (param == edgecerts.ParamCallback || param == edgecerts.ParamAlone) {
+		confirm, what := nativeConfirm, "native answering"
+		if param == edgecerts.ParamAlone {
+			confirm, what = aloneConfirm, "alone="
+		}
+		switch confirm(d, tail, s.MasterPID, before) {
 		case confirmCrash:
-			certsWayBack(d, restore, "native answering")
+			certsWayBack(d, restore, what)
 			return 1
 		case confirmRejected:
 			// the master runs the old config: the file must say so
@@ -939,6 +1058,43 @@ func nativeConfirm(d deps, tail *certsTail, master int, before map[int]bool) con
 		} else {
 			fmt.Fprintf(d.out, "Native certificates: NATIVE FIRST (callback=on, edge reloaded): a new worker re-read dump.json for it, and no worker died in %s. Every 10 min each worker says `%ssince start set=… …` in %s: set is what the native store answered, the rest what it passed to the Lua and why\n",
 				certsConfirmWait, certsCallbackHead, certsErrorLog)
+		}
+	}
+	return res
+}
+
+// aloneConfirm watches the reload that turned alone= on: each new worker's
+// Lua says its store sleeps, or that it had to wake and why.
+func aloneConfirm(d deps, tail *certsTail, master int, before map[int]bool) confirmResult {
+	res, asleep, bad, err := certsWatch(tail, master, before, func(level, msg string) certsVerdict {
+		switch {
+		case level == "warn" && certsLuaIs(msg, certsLineSleeps):
+			return verdictGood
+		case level == "error" && (certsLuaIs(msg, certsLineWakes) || strings.HasPrefix(msg, certsCallbackHead)):
+			return verdictBad
+		}
+		return verdictNone
+	})
+	if err != nil {
+		fmt.Fprintf(d.out, "Native certificates: alone=on, edge reloaded; cannot read %s to confirm (%v)\n", certsErrorLog, err)
+		return confirmOK
+	}
+	lines := strings.Join(bad, "\n")
+	switch res {
+	case confirmCrash:
+		fmt.Fprintf(d.errOut, "edge certs: alone=on, and a NEW worker died on a signal:\n%s\n", lines)
+	case confirmRejected:
+		fmt.Fprintf(d.errOut, "edge certs: the edge refused the new configuration after the reload (it runs the old one):\n%s\n", lines)
+	case confirmOff:
+		fmt.Fprintf(d.errOut, "edge certs: alone=on, but a new worker's Lua store had to wake, or the native callback reports a problem:\n%s\n", lines)
+		fmt.Fprintln(d.errOut, "edge certs: look at the error log, and turn it off with cfm edge certs alone off")
+	case confirmOK:
+		if asleep == 0 {
+			fmt.Fprintf(d.out, "Native certificates: alone=on (edge reloaded), NOT CONFIRMED in %s: no new worker says its Lua store sleeps in %s; the edge's Lua may be older than this command\n",
+				certsConfirmWait, certsErrorLog)
+		} else {
+			fmt.Fprintf(d.out, "Native certificates: NATIVE ALONE (alone=on, edge reloaded): the Lua's store sleeps in %d new worker(s), and none died in %s. cfm edge check (certs-native-fresh) says if one wakes or the store falls behind; a memory comparison needs the old workers gone and the same age\n",
+				asleep, certsConfirmWait)
 		}
 	}
 	return res

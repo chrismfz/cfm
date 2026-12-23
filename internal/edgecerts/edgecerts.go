@@ -100,14 +100,19 @@ const ParseSymbol = "cfm_certs_parse_v1"
 // 4a, cfm-edge #105: the native store answers a handshake before the Lua).
 const CallbackSymbol = "cfm_certs_callback_v1"
 
+// AloneSymbol is what a cfm-edge that reads `alone=` exports (phase 4b: the
+// Lua's certificate store sleeps while the native one answers).
+const AloneSymbol = "cfm_certs_alone_v1"
+
 // The drop-in's parameters this package edits, each with the symbol that
 // says a binary reads it. The guard (scripts/cfm-edge-certs-guard.sh) knows
-// the same four.
+// the same five.
 const (
 	ParamServe    = "serve"
 	ParamBlob     = "blob"
 	ParamParse    = "parse"
 	ParamCallback = "callback"
+	ParamAlone    = "alone"
 )
 
 // Params is every parameter this package edits, in the order they are
@@ -120,6 +125,7 @@ var Params = []struct{ Name, Symbol, Command string }{
 	{ParamBlob, BlobSymbol, "blob"},
 	{ParamParse, ParseSymbol, "parse"},
 	{ParamCallback, CallbackSymbol, "native"},
+	{ParamAlone, AloneSymbol, "alone"},
 }
 
 // OffCommand is the command that removes param from the drop-in.
@@ -154,6 +160,7 @@ type Parsed struct {
 	Blob     string   // "on", "off" or "" (no blob=)
 	ParseOpt string   // "on", "off" or "" (no parse=)
 	Callback string   // "on", "off" or "" (no callback=)
+	Alone    string   // "on", "off" or "" (no alone=)
 }
 
 // ServeOn: the drop-in asks the store to serve.
@@ -167,6 +174,9 @@ func (p Parsed) ParseOn() bool { return p.ParseOpt == "on" }
 
 // CallbackOn: the drop-in asks the store to answer handshakes first.
 func (p Parsed) CallbackOn() bool { return p.Callback == "on" }
+
+// AloneOn: the drop-in lets the Lua's store sleep (only with CallbackOn).
+func (p Parsed) AloneOn() bool { return p.Alone == "on" }
 
 // Value is param's value ("on", "off" or "").
 func (p Parsed) Value(param string) string {
@@ -187,6 +197,8 @@ func (p *Parsed) field(param string) *string {
 		return &p.ParseOpt
 	case ParamCallback:
 		return &p.Callback
+	case ParamAlone:
+		return &p.Alone
 	}
 	return nil
 }
@@ -396,6 +408,9 @@ func HasParse(path string) (bool, error) { return HasSymbol(path, ParseSymbol) }
 // HasCallback reports whether the ELF file at path exports CallbackSymbol.
 func HasCallback(path string) (bool, error) { return HasSymbol(path, CallbackSymbol) }
 
+// HasAlone reports whether the ELF file at path exports AloneSymbol.
+func HasAlone(path string) (bool, error) { return HasSymbol(path, AloneSymbol) }
+
 // HasSymbol reports whether the ELF file at path exports sym.
 func HasSymbol(path, sym string) (bool, error) {
 	f, err := elf.Open(path)
@@ -427,12 +442,14 @@ type State struct {
 	// CallbackParam: a callback= outside a comment (HasParam), whatever the
 	// shape
 	CallbackParam bool
+	AloneParam    bool // an alone= outside a comment (HasParam), whatever the shape
 
 	BinServe bool // the installed binary exports ServeSymbol
 	BinBlob  bool // the installed binary exports BlobSymbol
 	BinParse bool // the installed binary exports ParseSymbol
 	// BinCallback: the installed binary exports CallbackSymbol
 	BinCallback bool
+	BinAlone    bool // the installed binary exports AloneSymbol
 	BinErr      error
 	PkgGuard    bool // the installed cfm-edge carries its downgrade guard (HasPackageGuard)
 
@@ -443,6 +460,7 @@ type State struct {
 	MasterParse bool // the running master's binary exports ParseSymbol
 	// MasterCallback: the running master's binary exports CallbackSymbol
 	MasterCallback bool
+	MasterAlone    bool // the running master's binary exports AloneSymbol
 	MasterExe      string
 	MasterExErr    error
 }
@@ -462,6 +480,7 @@ func (s *State) ReadFile() {
 	s.BlobParam = HasParam(string(b), ParamBlob)
 	s.ParseParam = HasParam(string(b), ParamParse)
 	s.CallbackParam = HasParam(string(b), ParamCallback)
+	s.AloneParam = HasParam(string(b), ParamAlone)
 	s.Parsed, s.FileErr = Parse(string(b))
 }
 
@@ -480,6 +499,9 @@ func (s *State) ReadBinaries(pid int) {
 		}
 		if s.BinErr == nil {
 			s.BinCallback, s.BinErr = HasCallback(EdgeBin)
+		}
+		if s.BinErr == nil {
+			s.BinAlone, s.BinErr = HasAlone(EdgeBin)
 		}
 	}
 	s.PkgGuard = HasPackageGuard()
@@ -500,6 +522,9 @@ func (s *State) ReadBinaries(pid int) {
 	}
 	if s.MasterExErr == nil {
 		s.MasterCallback, s.MasterExErr = HasCallback(exe)
+	}
+	if s.MasterExErr == nil {
+		s.MasterAlone, s.MasterExErr = HasAlone(exe)
 	}
 }
 
@@ -522,6 +547,7 @@ func (s State) Uses() []Uses {
 		{ParamBlob, s.BlobParam, s.BinBlob, s.MasterBlob},
 		{ParamParse, s.ParseParam, s.BinParse, s.MasterParse},
 		{ParamCallback, s.CallbackParam, s.BinCallback, s.MasterCallback},
+		{ParamAlone, s.AloneParam, s.BinAlone, s.MasterAlone},
 	}
 }
 

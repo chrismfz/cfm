@@ -578,8 +578,8 @@ const dictSection = `
           ${miniCard('status', readyBadge, '', null)}
           ${miniCard('exact certs', escapeHTML(String(ssl.exact_hosts ?? '-')), 'hostnames', null)}
           ${miniCard('wildcard certs', escapeHTML(String(ssl.wild_hosts ?? '-')), 'suffixes', null)}
-          ${miniCard('last dumpall', escapeHTML(fmtAge(ssl.last_dumpall_age_s)), escapeHTML(ssl.last_dumpall_src ? `(${ssl.last_dumpall_src})` : ''), null)}
-          ${miniCard('last /stats poll', escapeHTML(fmtAge(ssl.last_stats_age_s)), '', null)}
+          ${miniCard('last dumpall', escapeHTML(ssl.last_dumpall_src === 'native' ? '—' : fmtAge(ssl.last_dumpall_age_s)), escapeHTML(ssl.last_dumpall_src ? `(${ssl.last_dumpall_src})` : ''), null)}
+          ${miniCard('last /stats poll', escapeHTML(ssl.last_dumpall_src === 'native' ? '—' : fmtAge(ssl.last_stats_age_s)), '', null)}
           ${ssl.ingest_lock ? miniCard('ingest lock', '<span class="warn-text">active</span>', 'ingesting now', null) : ''}
         </div>
       </div>`;

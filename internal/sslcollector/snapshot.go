@@ -129,6 +129,7 @@ func (c *Collector) WriteSnapshot() {
 		return
 	}
 	syncDir(filepath.Dir(path))
+	noteSnapshotReplaced(res.Version, time.Now())
 	// only now: a failed write leaves the clocks as they were
 	snapshotHold = snapshotHoldState{}
 	if keep != nil && keep.holding {
@@ -182,6 +183,31 @@ func readSnapshotHeader(path string, needCounts bool) (snapshotHeader, bool) {
 	}
 	defer f.Close()
 	return readSnapshotHeaderFrom(f, needCounts)
+}
+
+// snapshotReplaced is when this process last put another version on disk.
+var snapshotReplaced struct {
+	sync.Mutex
+	version string
+	at      time.Time
+}
+
+func noteSnapshotReplaced(version string, now time.Time) {
+	r := &snapshotReplaced
+	r.Lock()
+	defer r.Unlock()
+	if version != r.version {
+		r.version, r.at = version, now
+	}
+}
+
+// SnapshotReplaced is when this process last wrote a snapshot of another
+// version than its write before (or its first one); zero when it wrote none.
+// Unlike SnapshotWritten it does not move when a scan finds the file current.
+func SnapshotReplaced() time.Time {
+	snapshotReplaced.Lock()
+	defer snapshotReplaced.Unlock()
+	return snapshotReplaced.at
 }
 
 // SnapshotWritten is when the on-disk snapshot was last written (a write

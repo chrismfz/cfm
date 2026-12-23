@@ -426,3 +426,22 @@ func TestSnapshotHold_NotStreamedAsTheIndex(t *testing.T) {
 		t.Fatal("a held snapshot passed for the index's")
 	}
 }
+
+// SnapshotReplaced moves with the file's version only.
+func TestSnapshotReplaced(t *testing.T) {
+	was := struct {
+		v  string
+		at time.Time
+	}{snapshotReplaced.version, snapshotReplaced.at}
+	t.Cleanup(func() { snapshotReplaced.version, snapshotReplaced.at = was.v, was.at })
+	a, b := time.Unix(1000, 0), time.Unix(2000, 0)
+	noteSnapshotReplaced("replaced-test-1", a)
+	noteSnapshotReplaced("replaced-test-1", b)
+	if !SnapshotReplaced().Equal(a) {
+		t.Fatalf("moved without a new version: %v", SnapshotReplaced())
+	}
+	noteSnapshotReplaced("replaced-test-2", b)
+	if !SnapshotReplaced().Equal(b) {
+		t.Fatalf("did not move: %v", SnapshotReplaced())
+	}
+}

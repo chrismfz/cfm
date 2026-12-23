@@ -661,3 +661,42 @@ func TestGuardScriptRemovesCallbackAlone(t *testing.T) {
 		}
 	}
 }
+
+// alone= (phase 4b): judged on its own symbol, so a downgrade to a cfm-edge
+// with callback= only takes alone= away and leaves the rest.
+func TestAloneParam(t *testing.T) {
+	const full = "cfm_certs_shadow /d.json callback=on alone=on;\n"
+	p, err := Parse(full)
+	if err != nil || !p.AloneOn() || !p.CallbackOn() {
+		t.Fatalf("%+v %v", p, err)
+	}
+	s := State{Exists: true, CallbackParam: true, AloneParam: true, BinCallback: true, MasterPID: 9, MasterCallback: true, MasterAlone: true}
+	if m := s.Mismatch(); !strings.Contains(m, "lacks cfm_certs_alone_v1") || s.WayOut() != "cfm edge certs alone off" {
+		t.Errorf("%q, way out %q", m, s.WayOut())
+	}
+	script, err := filepath.Abs("../../scripts/cfm-edge-certs-guard.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	dropIn, bin := filepath.Join(dir, "cfm-certs.conf"), filepath.Join(dir, "cfm-edge")
+	for _, c := range []struct{ syms, want string }{
+		{"cfm_certs_callback_v1", "cfm_certs_shadow /d.json callback=on;\n"},
+		{"cfm_certs_callback_v1 cfm_certs_alone_v1", full},
+	} {
+		if err := os.WriteFile(bin, []byte("\x7fELF "+c.syms), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dropIn, []byte(full), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", script, "prestart")
+		cmd.Env = append(os.Environ(), "CFM_CERTS_DROPIN="+dropIn, "CFM_EDGE_BIN="+bin)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("guard: %v %s", err, out)
+		}
+		if b, _ := os.ReadFile(dropIn); string(b) != c.want {
+			t.Errorf("%s: got %q", c.syms, b)
+		}
+	}
+}
