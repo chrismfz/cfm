@@ -186,6 +186,7 @@ func SetUnderAttackConfirmState(attack func(host string) (manual, auto bool), re
 func recordConfirmAsked(s ChallengeSolve) {
 	if s.Scope == "web" {
 		vhostArms.noteVerify(s.Host, s.IP, armVerifyAsk) // arm ledger, log only
+		noteFlowVerify(&s, flowAsked, time.Now())        // challenge_flow.go, counts only
 	}
 	challengeConfirm.mu.RLock()
 	fn := challengeConfirm.record

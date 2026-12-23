@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **What every challenge does, counted the same way.** The group challenge,
+  `os_lie`, the Continue button and the segment arm act on single visitors, so
+  their numbers were only in each server's log. The daemon now counts, hour by
+  hour, every challenge mechanism: how many clients met it, were rejected or
+  passed, on which vhosts, and from which countries and networks. It also says
+  which mechanisms are on, log-only or off. Read it with the MCP tool
+  `challenge_flow` or `GET /api/v1/webdet/challenge_flow` (admin only); it is
+  what cfm-web will show. Counts only: nothing decides from them.
 
 ## 2026.12.23
 

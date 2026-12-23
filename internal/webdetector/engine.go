@@ -1981,6 +1981,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		// booked to the host's open automatic arm (vhost_arm_ledger.go).
 		if strings.HasPrefix(rec.UpstreamName, "cfm_challenge") {
 			vhostArms.noteChallenged(normalizeHost(host), rec.IP, rec.UA)
+			e.noteFlowMet(host, rec.IP, at) // challenge_flow.go, counts only
 		}
 		// Signal P: a request from a client that just solved here (own lock).
 		if e.cfg.AbuseShadow && e.cfg.AbuseShadowPostSolve {

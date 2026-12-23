@@ -1129,6 +1129,50 @@ a thin vhost; never on a vhost that is always armed or always badged).
 
 ---
 
+### 5.7 The challenge flow: every mechanism, counted the same way
+
+*Built 2026-12-23 (operator: cfm-web must show today's and future targeted
+arms, where they hit and from where). `challenge_flow.go`; counts only.*
+
+The arm ledger describes a vhost arm. What challenges a client (the group
+challenge, `os_lie`, an ask, the segment arm) was only in the node's log. The
+flow counts all of them the same way, per hour:
+
+- **A row** is a mechanism × `total` / `host` / `cc` / `asn` × a value.
+  Mechanisms: `all` (each client once), the source families of `src=`
+  (`vhost`, `group`, `rule`, `form`, `waf`, `ip`, `fp`, `geo`, `list`),
+  `unsolicited`, `os_lie`, `ask`, `segment`. `family:id` is one member, with
+  `total` and `host` rows only.
+- **It counts clients** (`ipkey.Client`), once per hour, vhost, mechanism and
+  outcome: `met`, `rejected` (refused, or sent on with no clearance), `strong` / `weak` (solved with more than a
+  token input, or not), `asked`, `clicked`, `spared`, `would` (what a
+  mechanism that is off would have caught). Mechanisms overlap, so only
+  `all` adds up, and hours added up are client-hours.
+- **Where:** `met` at the ingest of a line the edge answered with the
+  challenge; the rest at the verify, web scope. `fp`, `os_lie`, `ask`,
+  `segment` and `unsolicited` have no `met`. A verify that never ran the
+  page's script is not in it (`asn_rep` counts it as farm), nor is a waived
+  good bot's.
+- **Read it:** `GET /api/v1/webdet/challenge_flow[?hours=N][&sum=1&top=N]`
+  (admin), MCP `challenge_flow`. The answer lists every mechanism with its
+  state now: `on`, `log` or `off`.
+- **Unknown is not zero:** an hour the daemon did not count is absent, one it
+  started in says `partial`. A mechanism with `no_met` / `no_would` does not
+  count that, so its absent count is unknown (`would` is booked for `os_lie`
+  only).
+- **Bounds, an hour:** 800 vhost and 1,000 ASN rows for `all`, as many again
+  for the other mechanisms together, 600 vhost rows for the `family:id` ones;
+  past them a new value goes under `(other)`, and a `family:id` one is left to
+  its family. 16 vhosts of one client, then `(other)` (it writes its own Host
+  header, so a few dozen clients that invent them can still fill the vhost
+  rows: `folded` says so); 150,000 dedupe entries, a fifth of them kept for the outcomes,
+  then `dropped`.
+- **Kept** 26 hours in `/var/lib/cfm/challenge_flow.json`, saved every 5 min
+  and on stop; cfm-web keeps the longer history.
+
+A new mechanism is one call where it acts (`noteFlowVerify` / `noteFlowSpared`)
+and one row in `flowMechanisms`.
+
 ## 6. P6 / P8 / P10 status and the replay plan
 
 ### 6.0 The client ledger: the replay's corpus (2026-12-14, shadow)
