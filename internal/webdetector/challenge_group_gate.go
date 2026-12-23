@@ -12,7 +12,7 @@ import (
 )
 
 // The group challenge (G3, 2026-12-23; docs/challenge-arming.md §4.4),
-// CHALLENGE_GROUP_ARM, default OFF: a client is challenged on ANY vhost,
+// CHALLENGE_GROUP_ARM, default on: a client is challenged on ANY vhost,
 // armed or not, when
 //   - it asks for a page matching a live reject group's pre-challenge key
 //     (tls_fp, device, host, path family: challenge_groups_shadow.go),
@@ -74,7 +74,7 @@ import (
 var groupArmOn atomic.Bool
 
 // ConfigureChallengeGroupArm applies CHALLENGE_GROUP_ARM (every reload;
-// default off).
+// the key's default is on, webdetector_register.go).
 func ConfigureChallengeGroupArm(on bool) { groupArmOn.Store(on) }
 
 // groupRelayNets relay real visitors by design. 2026-12-22, of 53,521

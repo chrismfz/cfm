@@ -66,6 +66,7 @@ package webdetector
 //   CHALLENGE_V2_DEBUG      (default 0) X-CFM-HS response header
 //   CHALLENGE_V2_HW_TELLS   (default 1) kill switch for mobile_hw_lie / mac_hw_lie /
 //                           linux_sw / mac_sw (ConfigureChallengeV2HWTells)
+//   CHALLENGE_V2_OS_LIE     (default 0) the os_lie tell (challenge_v2_oslie.go)
 //   CHALLENGE_V2_INPUT_RESCUE (default 1) kill switch for the real-input
 //                           rescue (ConfigureChallengeV2InputRescue)
 //   CHALLENGE_V2_AUTO_VHOST (default suspicious_vhost,uniqpaths_short,under_attack,vhost_config)
@@ -141,7 +142,7 @@ package webdetector
 //     crawler says why with v2_waiver_miss=<reason> (v2Waiver*).
 //   - Real pointer input RESCUES a failing score with no certain tell and
 //     a score of at most 100, not counting linux_sw's / mac_sw's share (so at
-//     most 120 for a desktop Linux or Mac solve) (v2_rescued=input, challengeV2InputRescue;
+//     most 120 for a desktop Linux or Mac solve) nor os_lie's (v2_rescued=input, challengeV2InputRescue;
 //     the cap is rescueMaxScore), under every grain — unlike
 //     the good-bot waiver, whose question (is this a verified crawler?) the
 //     decision path answers per grain, this one (is a person at the
@@ -939,7 +940,7 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // fingerprint policy included — when the payload reports real pointer input,
 // no CERTAIN tell fired, and it has a score of at most rescueMaxScore (100),
 // not counting linux_sw's / mac_sw's share (so at most 120 for a desktop
-// Linux or Mac solve) (the cap, below). The first E4 read
+// Linux or Mac solve) nor os_lie's (the cap, below). The first E4 read
 // (E4, docs/challenge.md §16) found who the automatic v2 arm
 // would reject: Windows Chrome/109 (the last Chrome for Windows 7/8.1) on old
 // hardware, reporting a software renderer AND no window size — exactly the
@@ -971,6 +972,9 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // mac_sw) never
 // decides a reject alone. It costs no catch: a farm that fakes input
 // to reach the rescue loses no_input and scores 80, a pass, anyway.
+// os_lie's weight does not count either (osLieShare, 2026-12-23): it is scored
+// only on a solve that would pass, and real input must keep it passing (at the
+// default fail score it always does).
 // The cap is that class's score, NOT CHALLENGE_V2_FAIL_SCORE: the gate asks
 // only when hs >= the fail score, so a cap that followed it would rescue one
 // score and no other — a fail score of 90 would lose the 100 class, one of
@@ -998,10 +1002,10 @@ const (
 // pointer input: at least rescueMinPointerEvents events covering
 // rescueMinMovePx, none of the certain tells in tells (the solve's
 // comma-joined list), and a score hs no higher than rescueMaxScore (the cap,
-// see above) once linux_sw's / mac_sw's share is taken off. An absent reading never
+// see above) once linux_sw's / mac_sw's share and os_lie's are taken off. An absent reading never
 // rescues.
 func challengeV2InputRescue(sig *humanitySignals, tells string, hs int) bool {
-	if sig == nil || sig.PTR == nil || sig.MV == nil || hs-osSWShare(tells) > rescueMaxScore {
+	if sig == nil || sig.PTR == nil || sig.MV == nil || hs-osSWShare(tells)-osLieShare(tells) > rescueMaxScore {
 		return false
 	}
 	for _, t := range strings.Split(tells, ",") {

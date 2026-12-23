@@ -347,6 +347,7 @@ readings ride on that page.
 | `ua_lie` | 50, group | `Edge/12`–`18` beside Chrome/80+, a pair no browser ever shipped. In ~590 000 challenge lines it was one Google Cloud scanner. Scored without a payload too | ENFORCING | 2026-09-29 (#1523) | none |
 | `linux_sw` | 20, group | A desktop X11 Linux UA on a software renderer (never Android, ChromeOS, Mobile, TV, cast, Tesla or Puffin). Read 6: 85 684 farm passes against 23 GR solves; the catch went from 14 % to 52 % | ENFORCING | 2026-11-10 (#1652) | `CHALLENGE_V2_HW_TELLS` |
 | `mac_sw` | 20, group | A desktop Mac UA on a software renderer. ~2 600 farm passes at hs 90 against 1 GR solve | ENFORCING | 2026-11-29 (#1857) | `CHALLENGE_V2_HW_TELLS` |
+| `os_lie` | 100, scored last | A Windows / desktop-Mac UA with none of that OS's fonts (`fnt_os`), an empty voice list (`voices_os`), a Linux SYN (`tcpfp`) and a time zone of another country (`tz_cc=mismatch`), all four known and at once; web scope. Only on a solve that would pass, so a failing one keeps its tells (the groups' key); never with a touch on a touch screen. Real pointer input still rescues it (its weight does not count against the cap). 14 days to 2026-12-23, 8 nodes, desktop solves: 850 of ~14,900 non-GR/CY, all Chrome claims and nearly all from clouds, none with the rescue's input; 0 of ~8,300 GR/CY | SHADOW (`os_lie=would`), 2026-12-23 | `CHALLENGE_V2_OS_LIE` (default 0) |
 
 **Reference scores at a fail score of 100.**
 
@@ -365,6 +366,10 @@ readings ride on that page.
   decided no more score tells for this farm. On 2026-11-29: no heavier weights
   either. The Windows-UA move sits at the RDP person's 90; consistency readings
   and the confirm step answer it, not weights.
+  *Amended 2026-12-23 (operator, techking.gr):* a farm now moves the pointer
+  2–25 px and clicks the button, so the confirm step no longer answers it. `os_lie` is
+  a new tell, not a heavier weight: four readings from three places at once. An RDP / VDI
+  person has Windows fonts and a Windows connection and stays at 90.
 
 ---
 
@@ -441,7 +446,7 @@ store full` shows up live.
 
 | Mechanism | State | Meaning | Since / evidence | Knob |
 |---|---|---|---|---|
-| Real-input rescue (`v2_rescued=input`) | ENFORCING | A failing score passes when it has ≥ 5 trusted pointer events covering ≥ 100 px, no certain tell, and a score ≤ 100 (`rescueMaxScore` = `sw_renderer` + `outer_zero`, not counting the `linux_sw` / `mac_sw` share). Applies under every grain, the fingerprint policy included | 2026-09-29 (#1528); capped 2026-10-20 (#1605). Fired 0 times in three reads. The cap keeps the 110–150 device-claim farm family rejected if a farm fakes input | `CHALLENGE_V2_INPUT_RESCUE` |
+| Real-input rescue (`v2_rescued=input`) | ENFORCING | A failing score passes when it has ≥ 5 trusted pointer events covering ≥ 100 px, no certain tell, and a score ≤ 100 (`rescueMaxScore` = `sw_renderer` + `outer_zero`, not counting the `linux_sw` / `mac_sw` share nor `os_lie`'s). Applies under every grain, the fingerprint policy included | 2026-09-29 (#1528); capped 2026-10-20 (#1605). Fired 0 times in three reads. The cap keeps the 110–150 device-claim farm family rejected if a farm fakes input | `CHALLENGE_V2_INPUT_RESCUE` |
 | Good-bot waiver (`v2_waived=<bot>`) | ENFORCING | An FCrDNS-verified crawler is waived under `geo`, `vhost`, `unsolicited` and `all`. Never under `fp` or a mark, never in a lockdown. An inline, bounded forward-confirm runs only on the about-to-reject path and only for a PTR already known | 2026-09-23 | `CHALLENGE_GOODBOT_EXEMPT` |
 | `v2_waiver_miss=` | SHADOW | Why a crawler-looking PTR was not waived: `grain`, `mark`, `lockdown`, `off`, `spoofed`, `timeout` or `transient`. PTR-based only: it never covers a crawler claimed by UA alone | 2026-09-23 | — |
 | Google user-triggered fetchers (`google-proxy-*`) as a good bot | RETIRED | They fetch any URL a user hands Google. ~440 IPs walked mathematica.gr's forum (~2 M requests). Out of the bypass list, `internal/goodbot` (under `.google.com` only `rate-limited-proxy-*` verifies, `onlyPrefixes`) and the exclude file (`goodbot.NotGoodBotPTR`) | 2026-11-24 | never re-add |
@@ -718,6 +723,7 @@ among people with real input):
 | `CHALLENGE_V2_AUTO_VHOST` | `suspicious_vhost,uniqpaths_short,under_attack,vhost_config` | Automatic vhost sources at v2; `off` = none |
 | `CHALLENGE_V2_UNSOLICITED` | 1 | The `unsolicited` grain |
 | `CHALLENGE_V2_HW_TELLS` | 1 | `mobile_hw_lie`, `mac_hw_lie`, `linux_sw`, `mac_sw` |
+| `CHALLENGE_V2_OS_LIE` | 0 | The `os_lie` tell (§4). 0 = `os_lie=would` on the solve line only |
 | `CHALLENGE_V2_INPUT_RESCUE` | 1 | The real-input rescue |
 | `CHALLENGE_GOODBOT_EXEMPT` | 1 | The good-bot waiver (and the decision-time downgrade) |
 | `CHALLENGE_CRAWLER_FILES` | 1 | `robots.txt`, `llms.txt`, `ads.txt`, `humans.txt` and root sitemaps pass an automatic vhost arm or a population floor for a plain target and a clean client ([`challenge-arming.md`](challenge-arming.md) §1.5); 0 = challenged like any page |
@@ -952,7 +958,7 @@ The humanity suffix, in order:
    - `px px_end voices voices_os`;
    - `hs_add hs_add_by would_confirm would_ask would_ask_in ask_ctx would_ask_weak`;
    - `res res_pg re_solve re_solve_same ask_skip ask_noctx would_group`;
-   - `sf_pg sf_v seg`.
+   - `sf_pg sf_v seg os_lie`.
 
 ### 15.2 Keys
 
@@ -983,6 +989,7 @@ The humanity suffix, in order:
 | `would_group` | The live reject group (§4.4 of challenge-arming.md, G1a) this solve's key belongs to; shadow, nothing decides from it | solved, reject, confirm |
 | `seg` | `in` / `out_el` / `out_asn` / `out_new`: the client's segment under an automatic vhost arm, by the node's `asn_rep` counts. `in`: its ASN reads suspect and its browser does not ask for Greek first. `out_el`: suspect, Greek first. `out_asn`: its ASN reads clean (5+ people with strong input, fewer farm than such people, since 2026-12-22; any input before; spared by the segment arm). `out_new`: neither, so challenged (since 2026-12-19; `out_asn` before). Web scope; read by the segment arm `CHALLENGE_VHOST_SEGMENT` only through the same counts (challenge-arming.md §6.6) | solved, reject |
 | `sf_pg` / `sf_v` | `ok` / `miss`: Sec-Fetch-Mode on the visit's requests up to its first challenge (the client ledger) / on the verify POST itself; web scope, a Chromium 80+ / Firefox 90+ UA, absent when not read (challenge-arming.md §5.3); shadow, nothing decides from them | solved, reject, confirm |
+| `os_lie` | `would`: the `os_lie` tell (§4) would have failed this solve or ask; its switch is off (on, it is in `tells`) | solved, confirm |
 | `tls_fp`, `ua_family`, `ua` | Fingerprint id (`-` behind a trusted proxy), UA family, raw UA | all |
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |
 | `ms`, `solve_ms`, `diff` | Verify ms, client solve ms (`-` unknown), PoW difficulty | solved |

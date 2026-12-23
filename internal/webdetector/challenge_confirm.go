@@ -413,7 +413,8 @@ func (s ChallengeSolve) ConfirmLine() string {
 		why += " would_group=" + s.WouldGroup // G1 shadow (CorpusSuffix carries it on an ask)
 	}
 	if !s.ConfirmByAsk && s.HumanityScored {
-		why += s.SFSuffix() // challenge_sf_shadow.go (CorpusSuffix carries it on an ask)
+		why += s.SFSuffix()    // challenge_sf_shadow.go (CorpusSuffix carries it on an ask)
+		why += s.OSLieSuffix() // challenge_v2_oslie.go, likewise
 	}
 	// seg= (challenge_seg_shadow.go): CorpusSuffix carries it on a scored
 	// ask; every other ask writes it here, so an ask nobody clicks (the

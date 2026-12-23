@@ -711,7 +711,7 @@ type ChallengeSolve struct {
 	// V2Rescued names what rescues a FAILING score ("" = nothing): today only
 	// "input" — real pointer input, no certain tell and a score of at most
 	// 100, not counting linux_sw's / mac_sw's share (so at most 120 for a
-	// desktop Linux or Mac solve) (challengeV2InputRescue). Set for armed and unarmed solves alike, but
+	// desktop Linux or Mac solve) nor os_lie's (challengeV2InputRescue). Set for armed and unarmed solves alike, but
 	// rendered as v2_rescued=<what> only where it means something: under an
 	// arm (V2Grain set) on the solve line and history row — the solve took
 	// the solved path instead of a reject — and on the unarmed would_v2
@@ -798,6 +798,9 @@ type ChallengeSolve struct {
 	pxBrowserOK                 bool
 	chHdrMajor                  int
 	acceptLang                  string
+	// OSLie is os_lie=would: the os_lie tell, while its switch is off
+	// (challenge_v2_oslie.go).
+	OSLie string
 	// HSAdd / HSAddBy, WouldConfirm (and WouldAsk below) are the shadow
 	// score and shadow confirm readings (challenge_v2_shadowscore.go), rendered by
 	// CorpusSuffix after the pixel readings; they decide nothing. Log lines
@@ -1310,9 +1313,6 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			hsSig = sig
 			score, tells := scoreHumanityOpts(sig, ua, v2HW)
 			hs, hsTells = score, strings.Join(tells, ",")
-			if v2Debug {
-				w.Header().Set("X-CFM-HS", strconv.Itoa(score))
-			}
 			// Resolve the D5a arm ONCE, for every scored solve — the gate
 			// below consumes this same answer, and the solve line renders it,
 			// so "did the teeth cover this solve" cannot be read two ways.
@@ -1377,6 +1377,15 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// carries it too. Never blocks verify: country/ASN are a live mmdb
 		// read, only the PTR is cached-or-async.
 		solve.resolveGeo()
+		// The os_lie tell (challenge_v2_oslie.go) needs the country, so it is
+		// scored here, last, and before anything reads the score.
+		if v2On {
+			solve.applyOSLie(hsSig, v2Fail)
+			hs, hsTells = solve.HumanityScore, solve.HumanityTells
+			if v2Debug {
+				w.Header().Set("X-CFM-HS", strconv.Itoa(hs))
+			}
+		}
 		// Provenance, once, BEFORE the gate and before releaseSolvedIP clears
 		// the per-IP entry it reads — so a reject carries it too.
 		if s.bridge != nil {
@@ -1456,7 +1465,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// Real input rescues a failing score that has no certain tell
 			// and has a score of at most rescueMaxScore, 100, not counting
 			// linux_sw's / mac_sw's share (so at most 120 for a desktop
-			// Linux or Mac solve)
+			// Linux or Mac solve) nor os_lie's
 			// (challengeV2InputRescue,
 			// operator decisions 2026-09-29 and 2026-10-20; kill switch
 			// CHALLENGE_V2_INPUT_RESCUE). Decided before the waiver

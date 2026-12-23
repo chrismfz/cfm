@@ -230,7 +230,7 @@ func (s ChallengeSolve) SrcSuffix() string {
 // the same substring test the vhost bot_ratio uses. v2_rescued=input says an
 // arm would NOT have rejected this failing score after all (real pointer
 // input, no certain tell, a score of at most 100, not counting linux_sw's / mac_sw's
-// share (so at most 120 for a desktop Linux or Mac solve) — challengeV2InputRescue). Each key is emitted only
+// share (so at most 120 for a desktop Linux or Mac solve) nor os_lie's — challengeV2InputRescue). Each key is emitted only
 // when known (absent never zero, as on the solve line); src, then scope, are
 // last.
 func (s ChallengeSolve) ShadowContextSuffix() string {

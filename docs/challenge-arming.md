@@ -805,7 +805,7 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
   browsing clients unchallenged), both tells 1 (a VPN) and 53 % of the farm.
   Chrome's prefetch proxy (`*.fetch.tunnel.googlezip.net`) shows both and
   carries real searchers: a rule must leave it out. G3 does.
-- **G3 (built 2026-12-23, `CHALLENGE_GROUP_ARM`, default off;
+- **G3 (built 2026-12-23, `CHALLENGE_GROUP_ARM`, default on since the same day;
   `challenge_group_gate.go`):** the group challenge. A client of a live
   group whose stack tell it shows, itself showing BOTH tells (`c_relay=1`
   and `c_syn_mis=1`), is challenged on any vhost, armed or not, when it asks
@@ -839,6 +839,13 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
     (`group_challenge= … cc=`) and never solved. Few people and a farm that stops reaching the
     origin: it stays. People above 1 % of the outcomes: off, and the split
     read again.
+  - **First 13 hours** (8 nodes, 2026-12-23 01:41 to 14:40): 25,395 clients
+    challenged, 6,230 rejected, 156 passed with no or token input, 24 with
+    strong input, all 24 datacenter addresses (23 one device on techking.gr). Of
+    the clients with both tells, 95 % met a challenge (45 % before). 34 were
+    on Greek or Cypriot ISPs; the six most visitor-like read as bots, and for
+    the other 28 a visitor who left cannot be ruled out. The operator put the
+    default on that day; the 2-day read still runs, on the same bar.
 
 *Decision (2026-12-09, operator):* the bar is "few", not "none". A group
 challenge that also catches a small share of people is accepted, because

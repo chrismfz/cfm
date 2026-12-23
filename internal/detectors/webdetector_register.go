@@ -1113,6 +1113,9 @@ func init() {
 		// Kill switch for the corpus-measured device-claim tells
 		// (mobile_hw_lie / mac_hw_lie / linux_sw / mac_sw); default on.
 		webdet.ConfigureChallengeV2HWTells(kvBool(kv, "CHALLENGE_V2_HW_TELLS", true))
+		// The os_lie tell: a Windows / Mac claim that four readings
+		// contradict (challenge_v2_oslie.go); default off, os_lie=would.
+		webdet.ConfigureChallengeV2OSLie(kvBool(kv, "CHALLENGE_V2_OS_LIE", false))
 		// Kill switch for the real-input rescue of a failing armed solve;
 		// default on.
 		webdet.ConfigureChallengeV2InputRescue(kvBool(kv, "CHALLENGE_V2_INPUT_RESCUE", true))
@@ -1145,9 +1148,9 @@ func init() {
 		// lines, log only (default on).
 		webdet.ConfigureChallengeGroupShadow(kvBool(kv, "CHALLENGE_GROUP_SHADOW", true))
 		// G3 (2026-12-23): a client matching a live group and showing both
-		// stack tells is challenged on any vhost. Default off; needs
+		// stack tells is challenged on any vhost. Default on; needs
 		// CHALLENGE_GROUP_SHADOW.
-		webdet.ConfigureChallengeGroupArm(kvBool(kv, "CHALLENGE_GROUP_ARM", false))
+		webdet.ConfigureChallengeGroupArm(kvBool(kv, "CHALLENGE_GROUP_ARM", true))
 		// The client ledger (client_ledger.go, shadow): one JSON line per
 		// (vhost, client) visit in cfm.clients.log, the replay's corpus.
 		webdet.ConfigureClientLedger(kvBool(kv, "CLIENT_LEDGER", true))
