@@ -499,7 +499,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `webdetector` `VhostVolumePath` (`/var/lib/cfm/vhost_volume.json.gz`,
     the same way);
   - the `webdetector` `AsnRepPath` (`/var/lib/cfm/asn_rep.json`, the same
-    way).
+    way);
+  - the `webdetector` `ChallengeFlowPath` (`/var/lib/cfm/challenge_flow.json`,
+    the same way).
   - the `takeover` `HistoryPath` (`/var/lib/cfm/account_takeover.json`, set by
     its own and the detectors `TestMain`: the section is built in, so a
     manager test runs it).
@@ -936,6 +938,10 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   failed visits hold, then ban — malpath-marked IPs only: other grains'
   rejects are site owners' own bots and arm-held farms. Detail:
   `docs/challenge.md`, the per-IP challenges.
+- **A new challenge mechanism is counted in the challenge flow**
+  (`challenge_flow.go`, `docs/challenge-arming.md` §5.7): book it there and
+  give it a row in `flowMechanisms`, and cfm-web shows it with no change of
+  its own. Counts only: nothing decides from it.
 - **A reject writes its own `challenge_v2_reject` history row, never
   `challenge_solved`** (`detection_history type=challenge_v2_reject
   node="all"` is the FP-hunting query).

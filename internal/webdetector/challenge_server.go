@@ -1539,6 +1539,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 						// the solve) never outnumbers the asks.
 						if scope == "web" {
 							vhostArms.noteVerify(host, ipStr, armVerifyAsk)
+							noteFlowVerify(&solve, flowAsked, verifyAt)
 						}
 					}
 					setNoStore(w.Header())
@@ -1564,6 +1565,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 						asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
 					}
 					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups, display only
+					noteFlowVerify(&solve, flowRejected, verifyAt)   // challenge_flow.go, counts only
 					if solve.Scope == "web" {
 						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
 						noteFormArmVerify(ipStr, host, formArmRejected)    // form arm outcome, log only
@@ -1777,7 +1779,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
 		publishChallengeSolveEvent(solve)
-		noteChallengeGroupSolve(solve, hsSig, verifyAt) // G0 groups, display only
+		noteChallengeGroupSolve(solve, hsSig, verifyAt)      // G0 groups, display only
+		noteFlowVerify(&solve, flowSolved(&solve), verifyAt) // challenge_flow.go, counts only
 
 		if challengeSolvedHook != nil {
 			challengeSolvedHook(solve)

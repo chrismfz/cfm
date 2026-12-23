@@ -45,6 +45,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerChallengeEvents(srv, d)
 	registerChallengeGroups(srv, d)
 	registerAsnReputation(srv, d)
+	registerChallengeFlow(srv, d)
 	registerSuspiciousHosts(srv, d)
 	registerTopTalkers(srv, d)
 	registerHotIPs(srv, d)
@@ -359,6 +360,34 @@ func registerAsnReputation(srv *mcp.Server, d Deps) {
 		}
 		setInt(q, "limit", limit)
 		return dispatchJSON(ctx, d, "/api/v1/webdet/asn_rep", q)
+	})
+}
+
+type challengeFlowInput struct {
+	Hours  int  `json:"hours,omitempty" jsonschema:"how many hours back, the current one included; default 24, max 26"`
+	Top    int  `json:"top,omitempty" jsonschema:"rows kept per mechanism and dimension when added up; default 10, max 500"`
+	Hourly bool `json:"hourly,omitempty" jsonschema:"hour by hour instead of added up (large)"`
+}
+
+func registerChallengeFlow(srv *mcp.Server, d Deps) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Annotations: readOnly,
+		Name:        "challenge_flow",
+		Description: "What each challenge mechanism did on this node, on which vhosts and from which countries and networks (challenge_flow.go; for reading only, nothing decides from it). mechanisms lists each one with its state now: on, log (only its shadow runs) or off, and the [webdetector] key that switches it. rows are mechanism (m) x dimension (d: total, host, cc, asn) x value (v): m is \"all\" (every challenge, once), vhost, group (the group challenge G3), os_lie, segment, ask (the Continue button), form, rule, waf, ip, fp, geo, list, unsolicited; \"family:id\" (group:0a0504d1d1, waf:401) is one member of its family, with total and host rows only. Counts are CLIENTS, once per hour, vhost, mechanism and outcome: met (got the challenge), rejected (refused as a bot), strong (solved with real input: people, an upper bound), weak (solved with none or a token input: unknown), asked / clicked (the button), spared (left out by its own rule), would (what an off mechanism would have caught). Added up over hours they are client-hours, and rows of different mechanisms overlap, so never add them. An absent count is 0; an hour absent from hours was NOT counted (unknown, never zero); partial = the daemon started in it. Answers \"what is each challenge catching, where, and is it hitting people?\"",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in challengeFlowInput) (*mcp.CallToolResult, any, error) {
+		q := url.Values{}
+		if in.Hours <= 0 {
+			in.Hours = 24
+		}
+		if in.Top <= 0 {
+			in.Top = 10
+		}
+		setInt(q, "hours", in.Hours)
+		if !in.Hourly {
+			q.Set("sum", "1")
+			setInt(q, "top", in.Top)
+		}
+		return dispatchJSON(ctx, d, "/api/v1/webdet/challenge_flow", q)
 	})
 }
 

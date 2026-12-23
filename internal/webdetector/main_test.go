@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 	FormAbusePath = dir + "/form_abuse.json"
 	VhostArmsPath = dir + "/vhost_arms.json"
 	AsnRepPath = dir + "/asn_rep.json"
+	ChallengeFlowPath = dir + "/challenge_flow.json"
 	VhostVolumePath = dir + "/vhost_volume.json.gz"
 	// A poll's rebuild of the edge ban list runs in the poll in the tests
 	// (TestEdgeBanRebuildBesideThePoll covers the production path).

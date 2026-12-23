@@ -1030,6 +1030,8 @@ func runDaemon(args []string) {
 	startFormAbusePersist(ctx)
 	// The per-ASN outcome counts (asn_rep.go, 7 days) the same way.
 	startAsnRepPersist(ctx)
+	// What each challenge mechanism did, by hour (challenge_flow.go).
+	startChallengeFlowPersist(ctx)
 	// The open automatic vhost arms (P5b): read for the first evaluation to
 	// adopt, saved every 30 s and on shutdown.
 	startVhostArmsPersist(ctx)

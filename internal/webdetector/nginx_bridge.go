@@ -2791,6 +2791,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		// or block still meets it)
 		if ipAction == "allow" {
 			vhostArms.noteSegSpared(host, ip)
+			noteFlowSpared(flowSegment, host, ip, now)
 		}
 	}
 
@@ -2800,6 +2801,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		noteGroupChallenge(groupIDs, ip, host, uri, qs, country, groupASN, now)
 	case groupSpared != "":
 		logGroupArm("group_spared", groupIDs, ip, host, uri, qs, country, groupASN, " why="+groupSpared, now)
+		noteFlowSpared(srcGroup, host, ip, now)
 	}
 
 	okStateProbe(ip, host, scope, ua, preOKVh, preOKIP, vhAction, ipAction, okOverrode, now)
