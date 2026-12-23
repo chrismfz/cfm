@@ -711,7 +711,7 @@ type ChallengeSolve struct {
 	// V2Rescued names what rescues a FAILING score ("" = nothing): today only
 	// "input" — real pointer input, no certain tell and a score of at most
 	// 100, not counting linux_sw's / mac_sw's share (so at most 120 for a
-	// desktop Linux or Mac solve) (challengeV2InputRescue). Set for armed and unarmed solves alike, but
+	// desktop Linux or Mac solve) nor os_lie's (challengeV2InputRescue). Set for armed and unarmed solves alike, but
 	// rendered as v2_rescued=<what> only where it means something: under an
 	// arm (V2Grain set) on the solve line and history row — the solve took
 	// the solved path instead of a reject — and on the unarmed would_v2
@@ -1465,7 +1465,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// Real input rescues a failing score that has no certain tell
 			// and has a score of at most rescueMaxScore, 100, not counting
 			// linux_sw's / mac_sw's share (so at most 120 for a desktop
-			// Linux or Mac solve)
+			// Linux or Mac solve) nor os_lie's
 			// (challengeV2InputRescue,
 			// operator decisions 2026-09-29 and 2026-10-20; kill switch
 			// CHALLENGE_V2_INPUT_RESCUE). Decided before the waiver

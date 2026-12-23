@@ -940,7 +940,7 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // fingerprint policy included — when the payload reports real pointer input,
 // no CERTAIN tell fired, and it has a score of at most rescueMaxScore (100),
 // not counting linux_sw's / mac_sw's share (so at most 120 for a desktop
-// Linux or Mac solve) (the cap, below). The first E4 read
+// Linux or Mac solve) nor os_lie's (the cap, below). The first E4 read
 // (E4, docs/challenge.md §16) found who the automatic v2 arm
 // would reject: Windows Chrome/109 (the last Chrome for Windows 7/8.1) on old
 // hardware, reporting a software renderer AND no window size — exactly the
