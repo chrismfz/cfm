@@ -11829,7 +11829,7 @@ function _M.parse_body_facts(line)
   for i = 1, #toks do
     local t = toks[i]
     local k, v = t:match("^(%a+)=(%S*)$")
-    if k and (k == "enc" or k == "bytes" or k == "n" or k == "closed" or k == "past" or k == "pm"
+    if k and (k == "enc" or k == "bytes" or k == "n" or k == "closed" or k == "past" or k == "pm" or k == "glued"
               or k == "partial" or k == "cut" or k == "us" or k == "drop" or k == "hidden") then
       -- the token just before cut=1 may be a part cut mid-token (its size
       -- or its markers lost): never read half a part
@@ -11867,6 +11867,10 @@ function _M.parse_body_facts(line)
   -- has none past. Without it (an older cfm-edge) only the body-wide
   -- past=1 is known.
   f.pm = (f.pm == "1")
+  -- glued=1 (cfm-edge from 2026-12-23): the body's own delimiter stands
+  -- inside a file, so PHP may read other parts than the ones listed (rule
+  -- 420). An older cfm-edge does not say.
+  f.glued = (f.glued == "1")
   return f
 end
 

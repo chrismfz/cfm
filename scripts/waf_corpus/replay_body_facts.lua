@@ -1,5 +1,5 @@
 -- scripts/waf_corpus/replay_body_facts.lua — run the WAF's body-facts rules
--- (418, 419) over cfm-edge's body_facts.log, to measure a rule change on
+-- (418, 419, 420) over cfm-edge's body_facts.log, to measure a rule change on
 -- every body a node has seen instead of waiting days for live hits
 -- (docs/waf.md "Replaying the body facts").
 --
@@ -7,7 +7,7 @@
 -- and runs cfm_waf.check() on each line's parsed facts, with the line's method
 -- and URI and a placeholder body, so every rule that reads the facts and the
 -- request line decides as it would at the edge. Prints one TSV line per 418 /
--- 419 hit (rule, reason, method, path, timestamp, facts) on stdout and a
+-- 419 / 420 hit (rule, reason, method, path, timestamp, facts) on stdout and a
 -- summary on stderr.
 --
 --   zcat -f /var/log/cfm-edge/body_facts.log* | \
@@ -24,7 +24,7 @@
 -- it skips /cpsess URIs on every host, not only the cPanel proxy subdomains
 -- (Step 0d); it passes the logged URI as written, where the edge passes the
 -- normalised one; and, as at the edge, a rule that blocks first ends the
--- check, so a body another rule already blocks is not among 418 / 419's hits.
+-- check, so a body another rule already blocks is not among their hits.
 -- Read-only: it writes nothing but its output.
 
 local lua_dir, since, skip = "/var/lib/cfm/lua", nil, {}
@@ -62,7 +62,8 @@ for line in io.lines() do
     if hid and hid ~= "0" then hidden_lines = hidden_lines + 1 end
   end
   if ts and (not since or ts >= since) and not skip[ip] and not uri:find("^/cpsess")
-     and (facts:find("!", 1, true) or facts:find("~mm", 1, true) or (hid and hid ~= "0")) then
+     and (facts:find("!", 1, true) or facts:find("~mm", 1, true)
+          or facts:find(" glued=1", 1, true) or (hid and hid ~= "0")) then
     read = read + 1
     local okp, f = pcall(waf.parse_body_facts, facts)
     if not (okp and f) then unparsed = unparsed + 1 end
@@ -78,7 +79,7 @@ for line in io.lines() do
       elseif type(list) == "table" then
         for _, h in ipairs(list) do
           local rid = h.waf_rule_id
-          if rid == 418 or rid == 419 then
+          if rid == 418 or rid == 419 or rid == 420 then
             hits = hits + 1
             local reason = tostring(h.reason)
             by[reason] = (by[reason] or 0) + 1

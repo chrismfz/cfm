@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Security
+- **WAF rule 420: an upload whose files hold the body's own multipart
+  delimiter is refused.** PHP may read such a body differently from the edge,
+  so the rules that check uploaded files whole (418, 419) could not vouch for
+  it. No browser or HTTP library sends one. A 403 at the edge, no ban (`RULE_420 =
+  1` in `[waf_security]` arms it). Needs a cfm-edge that reports it
+  (`glued=1` in the body facts, from 2026-12-23); on an older one the rule
+  stands down.
 
 ## 2026.12.22
 

@@ -1941,6 +1941,27 @@ PHP instead.
   wp-file-manager, and `.php` / `.php5` / `.phtml` as JPEG with
   `base64_decode` and `file_put_contents`.
 
+### Rule 420 — the body's own delimiter inside a file (`rule_body_facts_glued`)
+
+`WAF_UPLOAD_CONTENT:FACTS_GLUED`, **block since 2026-12-23**, an edge 403 with
+its ban held (`HoldAutoblock`, `RULE_420 = 0`). cfm-edge's body facts say
+`glued=1` when the multipart delimiter of the body itself (`--` and the
+boundary, the rest of the line empty) stands inside an uploaded file and not at
+the start of a line. PHP may then read other parts from the body than the ones
+the facts list, and 418 / 419 judge the listed ones; so the body is refused.
+
+- **What it can wrongly stop:** nothing seen. Browsers and HTTP libraries pick
+  a random boundary, which no file holds. A home-made client with a fixed one
+  (of any length, such as one copied from an example) that uploads a text
+  quoting its own requests, indented or as a patch, would hit it; an exclude of
+  420 on that path is the remedy.
+- It blocks without a burn-in (CLAUDE.md §6): the marker is the evasion
+  itself, not a shape ordinary requests share. Read its hits after the first
+  days all the same (`cfm.waf.log`, rule 420).
+- It runs last but for 613, so any rule that names a payload in the same
+  request keeps the headline, and the ban an operator may have armed for it. The code-editor and installer endpoints are not exempt.
+- An older cfm-edge does not write `glued`: the rule stands down.
+
 ### Replaying the body facts
 
 To measure a body-facts rule change on everything a node has seen, run the
@@ -1955,7 +1976,7 @@ zcat -f /var/log/cfm-edge/body_facts.log* | \
 On a node without `luajit` use cfm-edge's own build of it:
 `/usr/lib/cfm-edge/luajit/bin/luajit-2.1.*`. To try a change before it ships,
 point `--lua` at a checkout's `configs/lua`. The tool prints one TSV line per
-418 / 419 hit (rule, reason, method, path, time, facts) and a summary on
+418 / 419 / 420 hit (rule, reason, method, path, time, facts) and a summary on
 stderr.
 
 It differs from the live WAF:

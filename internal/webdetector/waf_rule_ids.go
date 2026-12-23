@@ -243,6 +243,11 @@ var wafRuleIDs = []WAFRule{
 	// 416.
 	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 419, Name: "rule_body_facts_disguise", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
+	// 420: the facts' glued=1 (cfm-edge from 2026-12-23), the body's own
+	// multipart delimiter inside an uploaded file: PHP may read other parts
+	// than the ones 418 / 419 judged. No sender's own delimiter stands there,
+	// so it blocks from the start; ban held, as 419's.
+	{ID: 420, Name: "rule_body_facts_glued", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 421, Name: "rule_php_split_string_canary", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 422, Name: "rule_php_dropper_wget_curl", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 423, Name: "rule_php_dropper_markers", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
