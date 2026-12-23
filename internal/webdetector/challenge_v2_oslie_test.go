@@ -52,6 +52,8 @@ func TestOSLie_NeedsAllFour(t *testing.T) {
 		{name: "a UTC clock", edit: func(s *humanitySignals) { s.TZ = "UTC" }},
 		{name: "no zone", edit: func(s *humanitySignals) { s.TZ = "" }},
 		{name: "no country", cc: "none"},
+		{name: "a touch on a touch screen", edit: func(s *humanitySignals) { s.TCH, s.MTP = intp(1), intp(5) }},
+		{name: "a touch with no touch screen", edit: func(s *humanitySignals) { s.TCH, s.MTP = intp(1), intp(0) }, want: true},
 	} {
 		sig, ua, tcp, cc := osLieSig(), c.ua, c.tcp, c.cc
 		if ua == "" {
@@ -97,6 +99,7 @@ func TestOSLie_ScoredOnlyWhenPassing(t *testing.T) {
 		{"clean", true, solve(0, "", "web"), 100, "os_lie", ""},
 		{"90", true, solve(90, "sw_renderer,no_input", "web"), 190, "sw_renderer,no_input,os_lie", ""},
 		{"fails already", true, solve(110, "sw_renderer,linux_sw,no_input", "web"), 110, "sw_renderer,linux_sw,no_input", ""},
+		{"at the bar already", true, solve(100, "sw_renderer,outer_zero", "web"), 100, "sw_renderer,outer_zero", ""},
 		{"a panel port", true, solve(0, "", "panel:2083"), 0, "", ""},
 		{"off", false, solve(0, "", "web"), 0, "", "would"},
 	} {
@@ -125,6 +128,7 @@ func TestVerify_OSLie(t *testing.T) {
 		{"on, the farm", osLieFarm, true, http.StatusForbidden, ""},
 		{"off, the farm", osLieFarm, false, http.StatusSeeOther, ""},
 		{"on, real movement", osLieMove, true, http.StatusSeeOther, v2RescuedInput},
+		{"on, real movement on a software renderer", strings.Replace(osLieMove, "Intel(R) UHD Graphics 630", "SwiftShader Device", 1), true, http.StatusSeeOther, v2RescuedInput},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			base, capt := startVerifyServer(t)
@@ -167,4 +171,29 @@ func osLieTuple(t *testing.T) string {
 		t.Fatalf("the tuple %q parses tcpfp=%q", raw, fp.TCPFP)
 	}
 	return raw
+}
+
+// Under a fail score it does not reach, it neither scores nor marks.
+func TestOSLie_RaisedFailScore(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		withOSLie(t, on)
+		s := ChallengeSolve{UA: winChromeUA, TCPFP: osLieLinuxSYN, CountryISO: "SG", Scope: "web", HumanityScored: true}
+		s.applyOSLie(osLieSig(), 150)
+		if s.HumanityScore != 0 || s.HumanityTells != "" || s.OSLie != "" {
+			t.Errorf("switch %v: hs=%d tells=%q mark=%q, want nothing", on, s.HumanityScore, s.HumanityTells, s.OSLie)
+		}
+	}
+}
+
+// The mark rides every kind of ask line, once.
+func TestOSLie_AskLines(t *testing.T) {
+	for _, s := range []ChallengeSolve{
+		{HumanityScored: true, OSLie: osLieWould},
+		{HumanityScored: true, OSLie: osLieWould, ConfirmFallback: true},
+		{HumanityScored: true, OSLie: osLieWould, ConfirmByAsk: true},
+	} {
+		if n := strings.Count(s.ConfirmLine(), " os_lie=would"); n != 1 {
+			t.Errorf("fallback=%v ask=%v: os_lie= %d times: %s", s.ConfirmFallback, s.ConfirmByAsk, n, s.ConfirmLine())
+		}
+	}
 }

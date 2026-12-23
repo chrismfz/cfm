@@ -142,7 +142,7 @@ package webdetector
 //     crawler says why with v2_waiver_miss=<reason> (v2Waiver*).
 //   - Real pointer input RESCUES a failing score with no certain tell and
 //     a score of at most 100, not counting linux_sw's / mac_sw's share (so at
-//     most 120 for a desktop Linux or Mac solve) (v2_rescued=input, challengeV2InputRescue;
+//     most 120 for a desktop Linux or Mac solve) nor os_lie's (v2_rescued=input, challengeV2InputRescue;
 //     the cap is rescueMaxScore), under every grain — unlike
 //     the good-bot waiver, whose question (is this a verified crawler?) the
 //     decision path answers per grain, this one (is a person at the
@@ -972,6 +972,8 @@ func challengeV2ArmGrainVia(fpID, ip, host, scope string) (grain, via string) {
 // mac_sw) never
 // decides a reject alone. It costs no catch: a farm that fakes input
 // to reach the rescue loses no_input and scores 80, a pass, anyway.
+// os_lie's weight does not count either (osLieShare, 2026-12-23): it is scored
+// only on a solve that would pass, and real input must keep it passing.
 // The cap is that class's score, NOT CHALLENGE_V2_FAIL_SCORE: the gate asks
 // only when hs >= the fail score, so a cap that followed it would rescue one
 // score and no other — a fail score of 90 would lose the 100 class, one of
@@ -999,10 +1001,10 @@ const (
 // pointer input: at least rescueMinPointerEvents events covering
 // rescueMinMovePx, none of the certain tells in tells (the solve's
 // comma-joined list), and a score hs no higher than rescueMaxScore (the cap,
-// see above) once linux_sw's / mac_sw's share is taken off. An absent reading never
+// see above) once linux_sw's / mac_sw's share and os_lie's are taken off. An absent reading never
 // rescues.
 func challengeV2InputRescue(sig *humanitySignals, tells string, hs int) bool {
-	if sig == nil || sig.PTR == nil || sig.MV == nil || hs-osSWShare(tells) > rescueMaxScore {
+	if sig == nil || sig.PTR == nil || sig.MV == nil || hs-osSWShare(tells)-osLieShare(tells) > rescueMaxScore {
 		return false
 	}
 	for _, t := range strings.Split(tells, ",") {

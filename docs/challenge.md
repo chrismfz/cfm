@@ -347,7 +347,7 @@ readings ride on that page.
 | `ua_lie` | 50, group | `Edge/12`–`18` beside Chrome/80+, a pair no browser ever shipped. In ~590 000 challenge lines it was one Google Cloud scanner. Scored without a payload too | ENFORCING | 2026-09-29 (#1523) | none |
 | `linux_sw` | 20, group | A desktop X11 Linux UA on a software renderer (never Android, ChromeOS, Mobile, TV, cast, Tesla or Puffin). Read 6: 85 684 farm passes against 23 GR solves; the catch went from 14 % to 52 % | ENFORCING | 2026-11-10 (#1652) | `CHALLENGE_V2_HW_TELLS` |
 | `mac_sw` | 20, group | A desktop Mac UA on a software renderer. ~2 600 farm passes at hs 90 against 1 GR solve | ENFORCING | 2026-11-29 (#1857) | `CHALLENGE_V2_HW_TELLS` |
-| `os_lie` | 100, scored last | A Windows / desktop-Mac UA with none of that OS's fonts (`fnt_os`), an empty voice list (`voices_os`), a Linux SYN (`tcpfp`) and a time zone of another country (`tz_cc=mismatch`), all four known and at once; web scope. Only on a solve that would pass, so a failing one keeps its tells (the groups' key). 14 days to 2026-12-23, 8 nodes, desktop solves: 850 of ~14,900 non-GR/CY, all Chrome claims and nearly all from clouds, none with the rescue's input; 0 of ~8,300 GR/CY | SHADOW (`os_lie=would`), 2026-12-23 | `CHALLENGE_V2_OS_LIE` (default 0) |
+| `os_lie` | 100, scored last | A Windows / desktop-Mac UA with none of that OS's fonts (`fnt_os`), an empty voice list (`voices_os`), a Linux SYN (`tcpfp`) and a time zone of another country (`tz_cc=mismatch`), all four known and at once; web scope. Only on a solve that would pass, so a failing one keeps its tells (the groups' key); never with a touch on a touch screen. Real pointer input still rescues it (its weight does not count against the cap). 14 days to 2026-12-23, 8 nodes, desktop solves: 850 of ~14,900 non-GR/CY, all Chrome claims and nearly all from clouds, none with the rescue's input; 0 of ~8,300 GR/CY | SHADOW (`os_lie=would`), 2026-12-23 | `CHALLENGE_V2_OS_LIE` (default 0) |
 
 **Reference scores at a fail score of 100.**
 
@@ -958,7 +958,7 @@ The humanity suffix, in order:
    - `px px_end voices voices_os`;
    - `hs_add hs_add_by would_confirm would_ask would_ask_in ask_ctx would_ask_weak`;
    - `res res_pg re_solve re_solve_same ask_skip ask_noctx would_group`;
-   - `sf_pg sf_v seg`.
+   - `sf_pg sf_v seg os_lie`.
 
 ### 15.2 Keys
 
@@ -989,7 +989,7 @@ The humanity suffix, in order:
 | `would_group` | The live reject group (§4.4 of challenge-arming.md, G1a) this solve's key belongs to; shadow, nothing decides from it | solved, reject, confirm |
 | `seg` | `in` / `out_el` / `out_asn` / `out_new`: the client's segment under an automatic vhost arm, by the node's `asn_rep` counts. `in`: its ASN reads suspect and its browser does not ask for Greek first. `out_el`: suspect, Greek first. `out_asn`: its ASN reads clean (5+ people with strong input, fewer farm than such people, since 2026-12-22; any input before; spared by the segment arm). `out_new`: neither, so challenged (since 2026-12-19; `out_asn` before). Web scope; read by the segment arm `CHALLENGE_VHOST_SEGMENT` only through the same counts (challenge-arming.md §6.6) | solved, reject |
 | `sf_pg` / `sf_v` | `ok` / `miss`: Sec-Fetch-Mode on the visit's requests up to its first challenge (the client ledger) / on the verify POST itself; web scope, a Chromium 80+ / Firefox 90+ UA, absent when not read (challenge-arming.md §5.3); shadow, nothing decides from them | solved, reject, confirm |
-| `os_lie` | `would`: the `os_lie` tell (§4) would have failed this solve; its switch is off (on, it is in `tells`) | solved, confirm |
+| `os_lie` | `would`: the `os_lie` tell (§4) would have failed this solve or ask; its switch is off (on, it is in `tells`) | solved, confirm |
 | `tls_fp`, `ua_family`, `ua` | Fingerprint id (`-` behind a trusted proxy), UA family, raw UA | all |
 | `ua_impossible` | A self-contradicting UA (`uaplausible`) | solved |
 | `ms`, `solve_ms`, `diff` | Verify ms, client solve ms (`-` unknown), PoW difficulty | solved |
