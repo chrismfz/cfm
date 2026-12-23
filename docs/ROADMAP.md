@@ -54,21 +54,36 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
     Joomla-style boolean probes, in any parameter;
   - XSS per value added almost nothing (3 attacks of 13 hits): leave it out.
 
+  The 261 predate rule 334 (2026-12-21), which catches most of that shape:
+  measured again on 2026-12-22 against the rules as they are now, libinjection
+  adds 13 attack requests and 10 ordinary ones in 3 to 7 days of logs on 8
+  nodes (`docs/waf.md` "libinjection, replayed against today's rules"). Below
+  the bar the plan set (5 to 1), so the shadow is not worth its C dependency;
+  the shapes it adds would fit rule 334. The plan stays in cfm-edge
+  `NATIVE-WAF.md` "libinjection in shadow". Whether to build that shadow
+  awaits the operator's decision.
+  [decided 2026-12-22] Those shapes are not added to rule 334 (operator): 0
+  false positives measured, but only 9 requests that reached a site in 3 to 7
+  days. Reopen if new logs show more of them.
+
   Next, if the operator agrees:
   - a `logonly` family of its own, query arguments first, then body fields
     through `cfm_body`, held from autoblock;
   - a week of hits read against the estimate (about 7 legitimate requests
     a day, fleet-wide) before any `challenge`;
   - where it runs: §9f "More ideas" job 3 (the request reader in
-    `ngx_cfm`: the C library or a Rust port, fuzzed and under ASan), or
+    `ngx_cfm`: the C library, fuzzed and under ASan), or
     an FFI binding in cfm-edge as a first step. The edge's Lua cannot
     tokenize as well itself;
   - maintenance: BSD-3, upstream active (v4.0.3 fixed an XSS bypass,
     GHSA-r97g-xfh2-h3jj).
+  - which one: the C library. Measured 2026-12-22, the Rust port
+    (`saarw/libinjectionrs`) misses 1,771 of 80,891 SQLi samples C catches
+    and is ~4x slower (`scripts/waf_corpus/libinjection_bench/README.md`).
 
   The other half of the 2026-11-18 decision stands: a shape the rules miss
-  can still get its own measured rule. Rule 301's bareword gap is one
-  candidate, if libinjection stays out.
+  can still get its own measured rule. Rule 301's bareword gap got one: rule
+  334 (2026-12-21).
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
   `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
@@ -876,8 +891,8 @@ carries it, then removed with its `edge-native/` record:
     bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
     or absent clamd (`docs/clamav.md`) decide it.
 11. **libinjection**: [reopened 2026-12-19], §1's entry (per value, SQLi
-    only, 261 missed attack hits against 17 legitimate requests in 2.5
-    days).
+    only). Since rule 334 it would add 13 attack requests against 10
+    ordinary ones (2026-12-22), so it is likely not worth building.
     It is a rule type in job 3's reader or the body rules, not a job of its
     own.
 

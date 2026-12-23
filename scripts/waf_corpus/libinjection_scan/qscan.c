@@ -3,6 +3,8 @@
  * query. Input: TSV lines  host \t path \t oflag \t status \t uacls \t ip \t rawquery
  * Output (hits only): host path oflag status uacls ip mode pname fp shape kws
  * mode: v:sqli v:xss (a value), n:sqli n:xss (a name), q:sqli q:xss (whole query)
+ * With -v: only v:sqli, and a 12th column, the raw query (replay.sh reads it;
+ * it never leaves the node).
  * Last line on stderr: totals. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,12 +65,15 @@ static void clean(char *s, size_t max) { /* a field safe for TSV, truncated */
 }
 
 static unsigned long lines, params, hits;
+static int vonly;
 
 static void emit(char **f, const char *mode, const char *pname, const char *fp, const char *v, size_t vn) {
     char sh[64], kw[512], pn[64];
     shape(v, vn, sh); kws(v, vn, kw);
     snprintf(pn, sizeof pn, "%s", pname); for (char *p = pn; *p; p++) *p = (char)tolower((unsigned char)*p); clean(pn, 40);
-    printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", f[0], f[1], f[2], f[3], f[4], f[5], mode, pn[0] ? pn : "-", fp[0] ? fp : "-", sh, kw);
+    printf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", f[0], f[1], f[2], f[3], f[4], f[5], mode, pn[0] ? pn : "-", fp[0] ? fp : "-", sh, kw);
+    if (vonly) printf("\t%s", f[6]);
+    putchar('\n');
     hits++;
 }
 
@@ -77,10 +82,11 @@ static void check(char **f, const char *kind, const char *pname, const char *v, 
     if (vn == 0) return;
     char mode[8];
     if (libinjection_sqli(v, vn, fp) == LIBINJECTION_RESULT_TRUE) { snprintf(mode, sizeof mode, "%s:sqli", kind); emit(f, mode, pname, fp, v, vn); }
-    if (libinjection_xss(v, vn) == LIBINJECTION_RESULT_TRUE) { snprintf(mode, sizeof mode, "%s:xss", kind); emit(f, mode, pname, "", v, vn); }
+    if (!vonly && libinjection_xss(v, vn) == LIBINJECTION_RESULT_TRUE) { snprintf(mode, sizeof mode, "%s:xss", kind); emit(f, mode, pname, "", v, vn); }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    vonly = argc > 1 && !strcmp(argv[1], "-v");
     static char line[65536], dv[65536], dn[8192], dq[65536];
     while (fgets(line, sizeof line, stdin)) {
         size_t L = strlen(line); while (L && (line[L-1] == '\n' || line[L-1] == '\r')) line[--L] = 0;
@@ -90,7 +96,7 @@ int main(void) {
         lines++;
         char *q = f[6]; size_t qn = strlen(q);
         /* whole query, decoded */
-        size_t dql = urldec(q, qn, dq); check(f, "q", "", dq, dql);
+        if (!vonly) { size_t dql = urldec(q, qn, dq); check(f, "q", "", dq, dql); }
         /* per parameter */
         char *s = q;
         while (s && *s) {
@@ -101,7 +107,7 @@ int main(void) {
             size_t dnl = urldec(s, nlen, dn);
             if (eq) { size_t vlen = seg - nlen - 1; if (vlen >= sizeof dv) vlen = sizeof dv - 1;
                       size_t dvl = urldec(eq + 1, vlen, dv); params++; check(f, "v", dn, dv, dvl); }
-            check(f, "n", dn, dn, dnl);
+            if (!vonly) check(f, "n", dn, dn, dnl);
             s = amp ? amp + 1 : NULL;
         }
     }

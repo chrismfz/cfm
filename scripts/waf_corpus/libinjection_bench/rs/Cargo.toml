@@ -1,0 +1,18 @@
+[package]
+name = "libinjection-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+libinjectionrs = { git = "https://github.com/saarw/libinjectionrs.git", rev = "597f581013cc52656069ca748c7f666f28fba7ac" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[workspace]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature_count)'] }
