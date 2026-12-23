@@ -25,7 +25,9 @@
 --   meta:version                last known upstream version string
 --   meta:generated_at           upstream-reported generation timestamp
 --   meta:last_dumpall_at        unix time of last SUCCESSFUL ingest
---   meta:last_dumpall_src       "dumpall" | "snapshot" | ...
+--   meta:last_dumpall_src       "dumpall" | "snapshot" | "native" (this
+--                               store sleeps, phase 4b: ready and version are
+--                               the native store's then) | ...
 --   meta:last_dumpall_attempt_at unix time of last do_dumpall() call (success or fail)
 --   meta:snapshot_written_at    unix time of last successful snapshot write
 --   meta:last_stats_at          unix time of last successful /stats response
@@ -325,8 +327,12 @@ local M = {}
 --   * every handshake it is passed is compared, not one in NATIVE_SAMPLE: they
 --     are one in 64 already (all of them while the store is behind or empty:
 --     then one per NATIVE_THIN_SECS and the usual sample).
--- In phase 4b the store below is not loaded where callback= is on; in 4c it
--- goes, to edge-native/.
+-- Phase 4b, where the drop-in also says `alone=on` (`cfm edge certs alone on`,
+-- off by default): this worker's store SLEEPS. Nothing is loaded, polled or
+-- fetched; once a second start_background's timer asks cfm-edge whether the
+-- store is needed (cfm_certs_alone_v1: the native callback's breaker, an empty
+-- or damaged native store, no reader slot), and if so starts it as ever, until
+-- the next reload. In 4c it goes, to edge-native/.
 local NATIVE_SAMPLE        = 64      -- one handshake in this many is compared
 local NATIVE_THIN_SECS     = 10      -- callback=on, the store not at our version
 local NATIVE_LOG_INTERVAL  = 60      -- disagreement lines: at most one a minute
@@ -418,6 +424,18 @@ do
       if ok4a then
         _native.cb = cb
       end
+      -- Phase 4b: may this worker's store sleep, and how many names the
+      -- native one holds. An older cfm-edge has neither: the store starts.
+      pcall(ffi.cdef, [[
+        int cfm_certs_alone_v1(void);
+        int cfm_certs_counts_v1(uint64_t *exact, uint64_t *wild);
+      ]])
+      local ok4b, alone = pcall(function()
+        return { ask = ffi.C.cfm_certs_alone_v1, counts = ffi.C.cfm_certs_counts_v1 }
+      end)
+      if ok4b then
+        _native.alone = alone
+      end
       -- The clock for 3b's timings, under a name of our own (__asm__), as
       -- cfm_body_facts.lua has it: LuaJIT keeps the FIRST declaration of a
       -- name, so a plain clock_gettime declared another way by any module
@@ -468,6 +486,20 @@ local function native_current(ver)
     _native.cb = nil
     ngx.log(ngx.ERR, "[sslcollector] native version report off after an error: ", tostring(e))
   end
+end
+
+-- Phase 4b: 0 this worker's store starts as ever (alone= off, an older
+-- cfm-edge, an error), 1 it may sleep, 2 or more it is needed. Never throws.
+local function native_alone()
+  local al = _native.alone
+  if not al then return 0 end
+  local ok, v = pcall(al.ask)
+  if not ok then
+    _native.alone = nil
+    ngx.log(ngx.ERR, "[sslcollector] native alone state off after an error: ", tostring(v))
+    return 0
+  end
+  return tonumber(v) or 0
 end
 
 -- ---------------------------------------------------------------------------
@@ -1689,20 +1721,107 @@ end
 -- Public API
 -- ---------------------------------------------------------------------------
 
+-- In a timer: loads this worker's store and keeps it fresh from then on.
+local function start_store()
+  -- 1) Warm RAM from disk snapshot.
+  safe_load_snapshot()
+
+  -- 2) Attempt live dumpall immediately.
+  --    Sets meta:last_dumpall_attempt_at + meta:last_dumpall_at (on success)
+  --    so the first maybe_force_dumpall() tick (~1s later) is correctly throttled.
+  do_dumpall(true)
+
+  -- 3) Start poll loop. Tried again when refused (too many pending timers):
+  --    without it this worker would keep what it loaded just now for good.
+  local tok, te = ngx.timer.at(1, poll_stats)
+  while not tok do
+    ngx.log(ngx.ERR, "[sslcollector] cannot start the poll loop, trying again: ", tostring(te))
+    if ngx.worker.exiting() then return end
+    ngx.sleep(5)
+    tok, te = ngx.timer.at(1, poll_stats)
+  end
+end
+
+-- Phase 4b: the sleep. `on` while this worker's store is not loaded because
+-- the native store answers alone; `why` once it had to wake (for
+-- /__ssl_debug). A woken store stays until the next reload.
+local ALONE_WHY = { [0] = "off", [2] = "breaker", [3] = "empty", [4] = "damaged", [5] = "no_slot" }
+local SLEEP_ASK_SECS = 1
+local SLEEP_PUBLISH_SECS = 10
+local _sleep = { on = false, why = nil, pub_at = 0, asked_at = 0 }
+local native_version  -- below, with /__ssl_debug's report
+
+-- The shared status keys follow the store that answers: they survive a
+-- reload, and would show the last version a Lua store had. For /__ssl_debug
+-- (edge_health check J) and cfm-admin's store panel.
+local function sleep_publish()
+  local now = ngx.now()
+  if now - _sleep.pub_at < SLEEP_PUBLISH_SECS and now >= _sleep.pub_at then return end
+  _sleep.pub_at = now
+  local ver = native_version()
+  if not ver then return end
+  dict:set("meta:ready",            "1",      META_TTL)
+  dict:set("meta:version",          ver,      META_TTL)
+  dict:set("meta:last_dumpall_src", "native", META_TTL)
+end
+
+local function sleep_wake(why)
+  if not _sleep.on then return end
+  _sleep.on = false  -- first: start_store yields, and the next tick must not
+  _sleep.why = why
+  ngx.log(ngx.ERR, "[sslcollector] alone=on: this worker's store wakes (", why,
+    "): loaded and kept until the next reload")
+  start_store()
+end
+
+-- Runs from ngx.timer.every, never a chain of timer.at: a one-shot timer that
+-- fires while the worker has lua_max_running_timers running is dropped, with
+-- no call of its function, and a chain would end there for good. A worker
+-- once awake leaves its tick running, doing nothing.
+local function sleep_watch(premature)
+  if premature or not _sleep.on then return end
+  _sleep.asked_at = ngx.now()
+  local a = native_alone()
+  if a == 1 then
+    pcall(sleep_publish)
+    return
+  end
+  sleep_wake(ALONE_WHY[a] or tostring(a))
+end
+
+-- A handshake the native store passed on, while this store sleeps: the second
+-- look, for a tick that is not running. Asks at most once a second.
+local function sleep_handshake()
+  local now = ngx.now()
+  if now - _sleep.asked_at < SLEEP_ASK_SECS and now >= _sleep.asked_at then return end
+  _sleep.asked_at = now
+  if native_alone() ~= 1 then
+    ngx.timer.at(0, sleep_watch)
+  end
+end
+
 function M.start_background()
+  -- From a timer, so after every module's process start: before the native
+  -- store's own, cfm_certs_alone_v1 says 0.
   local ok, e = ngx.timer.at(0, function(premature)
     if premature then return end
-
-    -- 1) Warm RAM from disk snapshot.
-    safe_load_snapshot()
-
-    -- 2) Attempt live dumpall immediately.
-    --    Sets meta:last_dumpall_attempt_at + meta:last_dumpall_at (on success)
-    --    so the first maybe_force_dumpall() tick (~1s later) is correctly throttled.
-    do_dumpall(true)
-
-    -- 3) Start poll loop
-    ngx.timer.at(1, poll_stats)
+    local a = native_alone()
+    if a == 0 then
+      start_store()
+      return
+    end
+    _sleep.on = true
+    local tok, te = ngx.timer.every(SLEEP_ASK_SECS, sleep_watch)
+    if not tok then
+      -- nobody would ask again: not asleep, then
+      ngx.log(ngx.ERR, "[sslcollector] alone=on: cannot ask again: ", tostring(te))
+      sleep_wake("timer")
+      return
+    end
+    if a == 1 then
+      ngx.log(ngx.WARN, "[sslcollector] alone=on: this worker's store sleeps, the native one answers alone")
+    end
+    sleep_watch(false)
   end)
 
   if not ok then
@@ -1714,6 +1833,9 @@ end
 -- QUIC-safe: no socket I/O, no yield points.
 function M.set_cert()
   local raw = ssl.server_name()
+  if _sleep.on then
+    pcall(sleep_handshake)
+  end
   if not raw or raw == "" then
     return
   end
@@ -1840,8 +1962,18 @@ end
 
 -- Returns exact-host and wildcard counts from the worker-local store.
 -- Used by cfm_stats.lua since cert keys are no longer in the shared dict.
+-- While that store sleeps (phase 4b), the native store's.
 function M.cert_counts()
   local exact, wild = 0, 0
+  if _sleep.on and _native.alone then
+    pcall(function()
+      local c = _native.ffi.new("uint64_t[2]")
+      if _native.alone.counts(c, c + 1) == 1 then
+        exact, wild = tonumber(c[0]), tonumber(c[1])
+      end
+    end)
+    return exact, wild
+  end
   for k in pairs(_store) do
     if k:sub(1, 2) == "e:" then
       exact = exact + 1
@@ -1856,7 +1988,8 @@ end
 -- certs-native-fresh, docs/edge-health.md): "native=<word>" and, when it
 -- holds a version, "native_version=<v>" and "native_gen=<n>"; after them,
 -- where this cfm-edge knows callback= (phase 4a), "native_callback=" off, on
--- or open (its breaker). One lookup
+-- or open (its breaker), and with alone=on (phase 4b) "lua_store=" asleep or
+-- "woken:<why>", this worker's own store. One lookup
 -- with no PEM and an empty SNI (a miss that still copies the version),
 -- into a buffer of its own: the handshakes' buffer may hold a key. Never
 -- throws: the endpoint is also the DNAT health probe.
@@ -1892,7 +2025,18 @@ function M.native_state()
     local cb = native_callback()
     line = line .. "\nnative_callback=" .. (CALLBACK_WORD[cb] or tostring(cb))
   end
+  if _sleep.on then
+    line = line .. "\nlua_store=asleep"
+  elseif _sleep.why then
+    line = line .. "\nlua_store=woken:" .. _sleep.why
+  end
   return line
+end
+
+-- The version the native store holds, nil when it answers none.
+native_version = function()
+  local v = M.native_state():match("^native=ok\nnative_version=([^\n]+)")
+  return v ~= "-" and v or nil
 end
 
 return M

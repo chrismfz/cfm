@@ -732,6 +732,48 @@ virgo and earth, then the rest).
   packages go back. With an older CFM and `callback=on` left on, the Lua does
   not report versions: only a file the store cannot take is then noticed.
 
+### Phase 4b: `alone=on`, the Lua's store sleeps
+
+With `callback=on alone=on` (cfm-edge's phase 4b, its `NATIVE-CERTS.md`) the
+certificates are held once per node, in the native store. Each worker's Lua
+store is not loaded, does not poll `/stats` and fetches nothing. Off by
+default, and only after a clean day of 4a on the node.
+
+- **Turning it on and off:** `cfm edge certs alone on` / `off`. `on` is
+  refused unless the binaries export `cfm_certs_alone_v1`, native is on with
+  its breaker closed, and the native store holds the daemon's version now (the
+  daemon's edge-health report). It reloads, then watches the new workers for
+  20 s as `native on` does; each says `[sslcollector] alone=on: this worker's
+  store sleeps`. `cfm edge certs native off` removes `alone=` too.
+- **Asleep:** once a second a worker asks `cfm_certs_alone_v1` (0 not alone,
+  the store starts as ever; 1 sleep; 2 or more it is needed). No symbol, an
+  error or an older cfm-edge: the store starts as ever.
+- **Woken:** the native breaker open (2), its store empty or without one name
+  (3) or damaged (4) for 3 `interval=`s (30 s at most; at once when the load
+  at the edge's start failed), or no reader slot in this worker (5). The
+  worker logs `store wakes (<why>)` at error, loads its store and keeps it
+  until the next reload. Until it has loaded (2-3 s on earth; up to about 20 s
+  for some workers when the Lua cannot read `dump.json` either and all of them
+  must fetch it from the daemon), its visitors get the self-signed certificate.
+- **Not woken** by a store that is only behind its file: it goes on serving
+  what it holds, and new sites and renewals wait. `edge_health` check L says
+  that as `critical`.
+- **With the daemon stopped** the native store serves what it holds, and after
+  an edge restart what `dump.json` / `dump.blob` hold: the workers load it
+  before they take connections.
+- **What follows the native store meanwhile:** `/__ssl_debug`'s `ready=` /
+  `version=` (written every 10 s by the sleeping workers), cfm-admin's
+  certificate counts (source `native`), and `lua_store=asleep` or
+  `lua_store=woken:<why>` on `/__ssl_debug`.
+- **Given up:** the comparison of the two stores (`native disagrees`). Check J
+  (served certificates against the daemon's index) is what is left.
+- **Before a downgrade:** nothing for cfm-edge alone (its guard and CFM's
+  remove `alone=` by its symbol, back to 4a). Before an older CFM, `cfm edge
+  certs alone off`: the native store under `alone=on` passes nothing to the
+  Lua when it is behind its file or a certificate has expired, so an older
+  CFM's Lua would hold the new certificates and never be asked, and its
+  start guard does not know `alone=`.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |

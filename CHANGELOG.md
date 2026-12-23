@@ -38,6 +38,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   days on 8 nodes 850 foreign solves had all four, nearly all from clouds, and
   none of about 8,300 from Greece and Cyprus. Off, the solve line says
   `os_lie=would`; `CHALLENGE_V2_OS_LIE = 1` in `[webdetector]` turns it on.
+- **`cfm edge certs alone on|off`: the edge's Lua stops keeping a second copy
+  of every certificate in every worker (phase 4b).** Off by default, a canary
+  first, and only where the native store already answers (`cfm edge certs
+  native on`). The Lua's store then sleeps, and wakes by itself if the native
+  one is empty, damaged or shut off by its breaker; that worker serves the
+  self-signed certificate until it has loaded, usually a few
+  seconds. `cfm edge check`
+  says when one woke, and calls a native store that falls behind critical.
+  Needs a cfm-edge with `alone=`; on an older one the command refuses and
+  nothing changes.
 
 ### Security
 - **WAF rule 420: an upload whose files hold the body's own multipart

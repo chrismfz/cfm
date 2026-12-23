@@ -428,7 +428,20 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 	// edgeHealthCertBehind. It is still probed: that is when it serves an old,
 	// maybe expired, certificate, and the probes name the hosts.
 	behind := ""
-	if edgeVer != idx.Version {
+	// With the Lua's store asleep (phase 4b) the version is the native
+	// store's, which holds the daemon's snapshot: during the shrink guard's
+	// hold that has a version of its own, and every name of the index.
+	held := false
+	if sslcollector.IsHeldVersion(edgeVer) {
+		snapVer, _, snapOK := edgeHealthSnapshotVersion()
+		held = snapOK && snapVer == edgeVer
+		ev["edge_version_held"] = held
+		// The hold has just ended (or changed): from the file's change on.
+		if r := edgeHealthSnapshotReplaced(); !held && r.After(idx.Since) {
+			age = now.Sub(r)
+		}
+	}
+	if edgeVer != idx.Version && !held {
 		// The index may have moved between the two reads (the edge ahead of
 		// the copy, not behind it).
 		if v := indexVersion(); v != idx.Version {
@@ -439,7 +452,7 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 			ev["measured"] = false
 			return sev.add(check, "ok", "not compared: the daemon's index changed "+age.Truncate(time.Second).String()+" ago and the edge still reports another version (its workers poll /stats every 10 s; a finding after "+edgeHealthCertBehind.String()+")", ev, "")
 		}
-		behind = "the edge reports certificate version " + edgeVer + " while the daemon's index has been " + idx.Version + " for " + age.Truncate(time.Minute).String() + ": no edge worker has seen the new version on the daemon's /stats, so its polling is failing and renewals and new sites since then are likely not served"
+		behind = "the edge reports certificate version " + edgeVer + " while the daemon's index has been " + idx.Version + " for " + age.Truncate(time.Minute).String() + ": no edge worker has seen the new version on the daemon's /stats, so its polling is failing and renewals and new sites since then are likely not served (where the Lua's store sleeps, alone=on: the native store has not taken the daemon's file, see certs-native-fresh)"
 		ev["edge_behind"] = true
 	} else if age < edgeHealthCertSettle {
 		ev["measured"] = false

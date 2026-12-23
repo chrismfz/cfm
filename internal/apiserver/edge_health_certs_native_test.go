@@ -147,12 +147,12 @@ func TestReadEdgeNativeCertState_ParsesTheEndpoint(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprint(w, "ready=1\nversion=abc\nnative=ok\nnative_version=abc\nnative_gen=42\nnative_callback=open\n")
+		fmt.Fprint(w, "ready=1\nversion=abc\nnative=ok\nnative_version=abc\nnative_gen=42\nnative_callback=open\nlua_store=woken:breaker\n")
 	}))
 	defer srv.Close()
 	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
 	st, err := readEdgeNativeCertState(context.Background(), port)
-	if err != nil || st.state != "ok" || st.version != "abc" || st.generation != 42 {
+	if err != nil || st.state != "ok" || st.version != "abc" || st.generation != 42 || st.luaStore != "woken:breaker" {
 		t.Fatalf("got %+v %v", st, err)
 	}
 	// an older config: no native lines at all
@@ -190,5 +190,80 @@ func TestNativeFresh_TheCallbacksBreaker(t *testing.T) {
 		if c.sev == "warn" && !strings.Contains(f["next"].(string), "cfm edge certs native off") {
 			t.Errorf("next: %v", f["next"])
 		}
+	}
+}
+
+// heldA is a version of the shrink guard's form.
+var heldA = "held-" + strings.Repeat("a", 64)
+
+// phase 4b (alone=on): the Lua's store sleeps, so a store that does not hold
+// what it should costs new certificates now.
+func TestNativeFresh_TheLuaStoreSleeps(t *testing.T) {
+	now := time.Now()
+	written, replaced := edgeHealthSnapshotWritten, edgeHealthSnapshotReplaced
+	t.Cleanup(func() { edgeHealthSnapshotWritten, edgeHealthSnapshotReplaced = written, replaced })
+	for _, c := range []struct {
+		name, lua, state, native, snap string
+		at                             time.Time
+		sev, want                      string
+	}{
+		{"holds it", "asleep", "ok", "v1", "v1", now, "ok", "holds the daemon's version"},
+		{"woken", "woken:breaker", "ok", "v1", "v1", now, "warn", "woken:breaker"},
+		{"behind", "asleep", "ok", "v0", "v1", now, "critical", "are not served"},
+		{"behind, awake Lua", "", "ok", "v0", "v1", now, "warn", "The Lua serves"},
+		{"behind, a moment", "asleep", "ok", "v0", "v1", now.Add(-time.Hour + edgeHealthCertBehind/2), "ok", "not compared yet"},
+		{"not written", "asleep", "ok", "v0", "v0", now, "warn", "not served until it is written"},
+		{"not written, a moment", "asleep", "ok", "v0", "v0", now.Add(-time.Hour + edgeHealthCertBehind/2), "ok", "not compared"},
+		{"not written, awake Lua", "", "ok", "v0", "v0", now, "ok", "not compared"},
+		{"empty", "asleep", "empty", "", "v1", now, "warn", "self-signed"},
+		{"held, not taken", "asleep", "ok", "v0", heldA, now, "critical", "over"},
+	} {
+		nat, snap, _ := nativeWorld(t, now)
+		edgeHealthSnapshotWritten = func() time.Time { return time.Time{} }
+		nat.luaStore, nat.state, nat.version, snap[0] = c.lua, c.state, c.native, c.snap
+		f := runL(c.at)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
+			t.Errorf("%s: %v", c.name, f)
+		}
+	}
+	// a hold that ended just now: an old index, a new file
+	nat, snap, _ := nativeWorld(t, now)
+	nat.luaStore, nat.version, snap[0] = "asleep", heldA, "v1"
+	edgeHealthSnapshotReplaced = func() time.Time { return now.Add(-2 * time.Second) }
+	if f := runL(now); f["severity"] != "ok" || !strings.Contains(f["summary"].(string), "wrote it 2s ago") {
+		t.Errorf("just written: %v", f)
+	}
+	edgeHealthSnapshotReplaced = func() time.Time { return now.Add(-edgeHealthCertBehind) }
+	if f := runL(now); f["severity"] != "critical" {
+		t.Errorf("written and not taken: %v", f)
+	}
+	// a worker without a reader slot
+	nat.state, nat.version, nat.luaStore = "busy", "", "woken:no_slot"
+	if f := runL(now); f["severity"] != "warn" || !strings.Contains(f["summary"].(string), "no_slot") {
+		t.Errorf("no slot: %v", f)
+	}
+}
+
+// Check J: the shrink guard's snapshot has a version of its own, which the
+// edge reports while the Lua's store sleeps. It holds every name of the index.
+func TestServedCert_AHeldSnapshotIsNotBehind(t *testing.T) {
+	now := time.Now()
+	t.Cleanup(stubServedCertHealthy(t))
+	snap := heldA
+	edgeHealthSnapshotVersion = func() (string, bool, bool) { return snap, true, true }
+	edgeHealthEdgeCertVersion = func(context.Context, int) (bool, string, error) { return true, heldA, nil }
+	if f := runJ(now); f["severity"] != "ok" || f["evidence"].(map[string]any)["edge_behind"] != nil {
+		t.Errorf("held: %v", f)
+	}
+	snap = "held-" + strings.Repeat("b", 64) // an older one than the file's: behind
+	if f := runJ(now); f["evidence"].(map[string]any)["edge_behind"] != true {
+		t.Errorf("another held one: %v", f)
+	}
+	replaced := edgeHealthSnapshotReplaced
+	t.Cleanup(func() { edgeHealthSnapshotReplaced = replaced })
+	edgeHealthSnapshotReplaced = func() time.Time { return now.Add(-2 * time.Second) }
+	snap = "v1" // the hold ended, 2 s ago
+	if f := runJ(now); f["severity"] != "ok" || f["evidence"].(map[string]any)["edge_behind"] != nil {
+		t.Errorf("the hold just ended: %v", f)
 	}
 }

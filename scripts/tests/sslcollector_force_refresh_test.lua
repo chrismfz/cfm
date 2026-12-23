@@ -125,8 +125,8 @@ local function upvalue(fn, want)
   end
 end
 
-local poll_stats = upvalue(M.start_background, "poll_stats")
-local do_dumpall = upvalue(M.start_background, "do_dumpall")
+local poll_stats = upvalue(upvalue(M.start_background, "start_store"), "poll_stats")
+local do_dumpall = upvalue(upvalue(M.start_background, "start_store"), "do_dumpall")
 check(poll_stats ~= nil and do_dumpall ~= nil, "found poll_stats and do_dumpall")
 if not (poll_stats and do_dumpall) then os.exit(1) end
 

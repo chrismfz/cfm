@@ -114,7 +114,7 @@ local function upvalue(fn, want)
   end
 end
 
-local poll_stats = upvalue(M.start_background, "poll_stats")
+local poll_stats = upvalue(upvalue(M.start_background, "start_store"), "poll_stats")
 check(poll_stats ~= nil, "found poll_stats")
 local function count(path)
   local n = 0
@@ -156,7 +156,7 @@ if poll_stats then
   check(dict_data["lock:dumpall"] == true, "the other worker's lock is left alone")
 
   -- The startup fetch still takes the shared lock: held → skipped.
-  local do_dumpall = upvalue(M.start_background, "do_dumpall")
+  local do_dumpall = upvalue(upvalue(M.start_background, "start_store"), "do_dumpall")
   check(do_dumpall ~= nil, "found do_dumpall")
   if do_dumpall then
     local before = count("/dumpall")
@@ -167,7 +167,7 @@ end
 
 -- A fetch already running in this worker blocks a second one on either path.
 if poll_stats then
-  local do_dumpall = upvalue(M.start_background, "do_dumpall")
+  local do_dumpall = upvalue(upvalue(M.start_background, "start_store"), "do_dumpall")
   local nested
   local real_request = package.loaded["resty.http"].new
   dict_data["lock:dumpall"] = nil
@@ -251,7 +251,7 @@ if poll_stats then
   timers = {}
   poll()
   f = pending()
-  local do_dumpall = upvalue(M.start_background, "do_dumpall")
+  local do_dumpall = upvalue(upvalue(M.start_background, "start_store"), "do_dumpall")
   dict_data["lock:dumpall"] = nil
   do_dumpall(true) -- e.g. the age-forced fetch, brings v11
   before = count("/dumpall")

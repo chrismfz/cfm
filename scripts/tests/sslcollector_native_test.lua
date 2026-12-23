@@ -42,7 +42,9 @@ sslmock = {
   set_priv_key = function() return true end,
 }
 package.loaded["ngx.ssl"] = sslmock
-package.loaded["resty.http"] = { new = function() return {} end }
+package.loaded["resty.http"] = { new = function()
+  return { set_timeout = function() end, connect = function() return nil, "refused" end, close = function() end }
+end }
 package.loaded["cjson.safe"] = { encode = function() return "{}" end, decode = function() return nil end }
 
 local dict_data = {}
@@ -1025,6 +1027,157 @@ do
   lines[1] = {}
   summary(_now)
   check(lines[1][1]:find(" sample=1/" .. SAMPLE .. " callback=off ", 1, true) ~= nil, "summary without it: " .. lines[1][1])
+end
+
+-- ── Phase 4b: this worker's store sleeps while the native one answers alone ──
+do
+  local timers, answer = {}, 1
+  local saved_at, saved_every = ngx.timer.at, ngx.timer.every
+  local tick  -- the every(1) the sleep runs on
+  -- a module of its own for each case: the sleep is a worker's whole life
+  local function worker(ask)
+    package.loaded["sslcollector"] = nil
+    _G.loadfile = function(path)
+      if path == "/var/lib/cfm/lua/cfm_token.lua" then
+        return function() return string.rep("a", 48) end
+      end
+      return _real_loadfile(path)
+    end
+    local M2 = require("sslcollector")
+    _G.loadfile = _real_loadfile
+    local n = find_upvalue(M2.set_cert, "_native")
+    n.ffi = ffi
+    if ask then
+      n.alone = { ask = ask, counts = function(e, w) e[0], w[0] = 12, 3; return 1 end }
+    end
+    n.lookup = function(_, _, buf, _, _, out)
+      ffi.copy(buf, "held-v7", 7)
+      out.version_len, out.generation = 7, 4
+      return 0
+    end
+    timers, tick = {}, nil
+    lines[1], lines[2] = {}, {}
+    dict_data = {}
+    M2.start_background()
+    return M2, n
+  end
+  ngx.timer.at = function(d, fn) timers[#timers + 1] = { d = d, fn = fn }; return true end
+  ngx.timer.every = function(d, fn) tick = { d = d, fn = fn }; return true end
+  local function fire()
+    if #timers == 0 then return tick.fn(false) end
+    local t = table.remove(timers, 1)
+    t.fn(false)
+    return t
+  end
+  local function started()  -- the poll loop's first timer, and a fetch tried
+    return dict_data["meta:last_dumpall_attempt_at"] ~= nil
+  end
+
+  -- no symbol, 0, an error, another answer: as ever
+  for name, ask in pairs({ off = function() return 0 end, throws = function() error("boom") end, none = false }) do
+    local M2 = worker(ask or nil)
+    check(#timers == 1 and timers[1].d == 0, name .. ": asked from a timer, not at the process start")
+    fire()
+    check(started() and #timers == 1, name .. ": the store starts as ever")
+    check(not M2.native_state():find("lua_store", 1, true), name .. ": nothing said of a sleep")
+  end
+
+  -- asleep: nothing loaded or fetched, asked again every second
+  local M2, n2 = worker(function() return answer end)
+  fire()
+  check(not started(), "asleep: nothing fetched")
+  check(#lines[1] == 1 and lines[1][1]:find("alone=on: this worker's store sleeps", 1, true) ~= nil, "it says so")
+  for _ = 1, 5 do
+    check(#timers == 0 and tick and tick.d == 1, "asked again every second, not by a chain of one-shots")
+    fire()
+  end
+  check(not started() and #lines[1] == 1, "still asleep, nothing more said")
+  check(dict_data["meta:ready"] == "1" and dict_data["meta:version"] == "held-v7" and dict_data["meta:last_dumpall_src"] == "native",
+    "the status keys are the native store's")
+  local e, w = M2.cert_counts()
+  check(e == 12 and w == 3, "and so are the counts")
+  check(M2.native_state():find("\nlua_store=asleep", 1, true) ~= nil, "native_state: " .. M2.native_state())
+  sslmock._sni, sslmock._served = "a.example", nil
+  M2.set_cert()
+  check(sslmock._served == nil, "a passed handshake: nothing to serve")
+  -- a native store that answers nothing leaves the keys alone
+  n2.lookup = function() return -2 end
+  _now = _now + 11
+  dict_data["meta:version"] = "x"
+  fire()
+  check(dict_data["meta:version"] == "x", "busy: the keys stay")
+
+  -- each reason wakes it, once, and it stays awake
+  for code, why in pairs({ [2] = "breaker", [3] = "empty", [4] = "damaged", [5] = "no_slot", [9] = "9", [0] = "off" }) do
+    answer = 1
+    M2 = worker(function() return answer end)
+    fire()
+    answer = code
+    fire()
+    check(started(), why .. ": the store starts")
+    check(#lines[2] >= 1 and lines[2][1]:find("store wakes (" .. why .. ")", 1, true) ~= nil, why .. ": said at error")
+    check(M2.native_state():find("\nlua_store=woken:" .. why, 1, true) ~= nil, why .. ": " .. M2.native_state())
+    answer = 1
+    check(#timers == 1 and timers[1].fn == find_upvalue(M2.start_background, "poll_stats"),
+      why .. ": only the poll loop's timer is left")
+    fire()
+    local slept = 0
+    for _, l in ipairs(lines[1]) do if l:find("store sleeps", 1, true) then slept = slept + 1 end end
+    check(slept == 1, why .. ": it does not go back to sleep")
+  end
+  -- needed from the start (the cold load failed)
+  M2 = worker(function() return 3 end)
+  fire()
+  check(started() and M2.native_state():find("lua_store=woken:empty", 1, true) ~= nil, "needed at once: started at once")
+  -- no timer to ask again with: awake; and a refused poll loop is tried again
+  answer = 1
+  M2 = worker(function() return answer end)
+  local first, refused, slept_s = table.remove(timers, 1), 2, 0
+  ngx.timer.every = function() return nil, "too many pending timers" end
+  ngx.timer.at = function(d, fn)
+    if refused > 0 then refused = refused - 1; return nil, "too many pending timers" end
+    timers[#timers + 1] = { d = d, fn = fn }
+    return true
+  end
+  local saved_sleep = ngx.sleep
+  ngx.sleep = function(n) slept_s = slept_s + n end
+  first.fn(false)
+  ngx.sleep = saved_sleep
+  check(started() and M2.native_state():find("lua_store=woken:timer", 1, true) ~= nil, "no timer: awake")
+  check(#timers == 1 and slept_s == 10, "the poll loop started at the third try (" .. slept_s .. " s)")
+  ngx.timer.at = function(d, fn) timers[#timers + 1] = { d = d, fn = fn }; return true end
+  ngx.timer.every = function(d, fn) tick = { d = d, fn = fn }; return true end
+  -- the tick lost: a handshake the native store passed on wakes it
+  M2 = worker(function() return answer end)
+  fire()
+  M2.set_cert()
+  check(#timers == 0, "asleep and not needed: a handshake wakes nothing")
+  answer = 2
+  M2.set_cert()
+  check(#timers == 0, "asked at most once a second")
+  _now = _now + 1
+  M2.set_cert()
+  M2.set_cert()
+  check(#timers == 1, "needed: one wake scheduled")
+  fire()
+  check(started() and M2.native_state():find("lua_store=woken:breaker", 1, true) ~= nil, "woken by a handshake")
+  -- awake: the tick left running does nothing
+  local errs = #lines[2]
+  tick.fn(false)
+  check(#lines[2] == errs and #timers == 1, "the tick after a wake does nothing")
+  -- a woken store takes the daemon's dump although the shared version is it
+  local ing = find_upvalue(M2.start_background, "ingest_dumpall")
+  dict_data["meta:version"] = "held-v7"
+  ing(payload("held-v7", true, { { "w.example", "PEM-W" } }), "test")
+  local ce = M2.cert_counts()
+  check(ce == 1, "ingested with meta:version already there (got " .. tostring(ce) .. ")")
+  -- a worker shutting down starts nothing
+  answer = 1
+  worker(function() return 1 end)
+  fire()
+  tick.fn(true)
+  check(not started() and #timers == 0, "premature: nothing started")
+  ngx.timer.at, ngx.timer.every = saved_at, saved_every
 end
 
 if fails > 0 then

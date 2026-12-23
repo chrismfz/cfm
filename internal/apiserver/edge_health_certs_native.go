@@ -9,8 +9,12 @@ package apiserver
 // version is the Lua's (sslcollector.lua), and phase 4a (`callback=on`: the
 // native store answers a handshake first) passes everything to the Lua once
 // the store has been behind for 5 minutes, so a store left behind costs its
-// certificates at most that long. In phase 4b there is no Lua store to fall
-// back to. This is 3b's freshness gate kept as an alert.
+// certificates at most that long. In phase 4b (`alone=on`) the Lua's store
+// sleeps: a store left behind goes on serving what it holds, so new sites and
+// renewals are missing until somebody acts, and that is `critical`. A daemon
+// that does not write its index's version for edgeHealthCertBehind is a
+// `warn` then (the store cannot hold it, and no Lua reads the socket). A Lua store that had to wake
+// (`lua_store=woken:<why>`) is a warn.
 //
 // It also reports the native callback of the worker that answered
 // (`native_callback=`): `open` is its breaker (two workers died in it, the
@@ -60,6 +64,9 @@ type edgeNativeCertState struct {
 	// callback: on, off, open (its breaker), or "" (a cfm-edge without
 	// callback=, or an edge Lua too old to say)
 	callback string
+	// luaStore (phase 4b, alone=on): asleep, woken:<why>, or "" (the Lua's
+	// store is loaded as ever)
+	luaStore string
 }
 
 var (
@@ -68,6 +75,8 @@ var (
 	// edgeHealthSnapshotVersion reads the on-disk snapshot's header.
 	edgeHealthSnapshotVersion = sslcollector.SnapshotVersion
 	edgeHealthSnapshotWritten = sslcollector.SnapshotWritten
+	// edgeHealthSnapshotReplaced is when it got its version.
+	edgeHealthSnapshotReplaced = sslcollector.SnapshotReplaced
 	// edgeHealthCertsDropIn says whether the native store's drop-in exists.
 	edgeHealthCertsDropIn = func() bool {
 		var s edgecerts.State
@@ -110,6 +119,8 @@ func readEdgeNativeCertState(ctx context.Context, httpPort int) (edgeNativeCertS
 			st.version = safeToken(v, 128)
 		case "native_callback":
 			st.callback = safeToken(v, 32)
+		case "lua_store":
+			st.luaStore = safeToken(v, 32)
 		case "native_gen":
 			st.generation, _ = strconv.ParseUint(v, 10, 64)
 		}
@@ -148,9 +159,19 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	if nat.callback != "" {
 		ev["native_callback"] = nat.callback
 	}
+	// alone: the Lua's store does not stand behind the native one
+	alone := nat.luaStore != ""
+	if alone {
+		ev["lua_store"] = nat.luaStore
+	}
 	if nat.callback == "open" {
 		return sev.add(check, "warn", "the native certificate callback is OFF on this node: two workers died in it within 10 minutes, and its breaker passes every handshake to the Lua (which serves as before phase 4a)", ev,
 			"edge_error_tail with `cfm_certs_callback` and `exited on signal` shows the deaths; `cfm edge certs native off` until it is understood (off, then on, closes the breaker)")
+	}
+	if nat.state == "busy" && strings.HasPrefix(nat.luaStore, "woken") {
+		// a worker with no reader slot never answers anything else
+		return sev.add(check, "warn", "the native store does not answer in the worker that was asked (busy), and the Lua's store had to wake there ("+nat.luaStore+", alone=on): that worker serves from the Lua until the next reload", ev,
+			"edge_error_tail with `alone=on` and `cfm_certs_shadow` shows when and why; once that is understood, a reload puts it back to sleep")
 	}
 	switch nat.state {
 	case "ok":
@@ -164,6 +185,10 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 		return sev.add(check, "warn", edgecerts.DropIn+" exists but the running edge's workers have no native store: the drop-in is not loaded (a reload pending, or CFM's config does not include it)", ev,
 			"`cfm-edge -t` then reload the edge; `cfm edge check` shows certs-serve")
 	case "empty":
+		if alone {
+			return sev.add(check, "warn", "the native store holds nothing and the Lua's store sleeps behind it (alone=on; "+nat.luaStore+"): it wakes by itself, and until it has loaded the worker serves the self-signed certificate", ev,
+				"edge_error_tail with `cfm_certs_shadow` shows why the file is not taken; `cfm edge certs alone off` keeps the Lua's store loaded")
+		}
 		return sev.add(check, "unknown", "the native store holds nothing yet: the edge has just started, or every load was refused", ev,
 			"run it again in a minute; if it stays so, edge_error_tail with `cfm_certs_shadow` shows why")
 	case "bad":
@@ -175,6 +200,9 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	snapVer, snapComplete, snapOK := edgeHealthSnapshotVersion()
 	ev["snapshot_version"], ev["snapshot_complete"], ev["snapshot_readable"] = snapVer, snapComplete, snapOK
 	switch {
+	case nat.version == idx.Version && strings.HasPrefix(nat.luaStore, "woken"):
+		return sev.add(check, "warn", "the native store holds the daemon's version ("+idx.Version+"), but the Lua's store had to wake in the worker that answered ("+nat.luaStore+", alone=on) and stays loaded until the next reload", ev,
+			"edge_error_tail with `alone=on` shows when and why; once that is understood, a reload puts it back to sleep")
 	case nat.version == idx.Version:
 		return sev.add(check, "ok", "the native store holds the daemon's version ("+idx.Version+")", ev, "")
 	case !snapOK:
@@ -187,24 +215,47 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 		}
 		if w := edgeHealthSnapshotWritten(); w.IsZero() || now.Sub(w) >= edgeHealthCertBehind {
 			ev["native_behind"] = true
-			return sev.add(check, "warn", "the native certificate store holds version "+nat.version+" while the daemon's snapshot has been "+snapVer+" for over "+edgeHealthCertBehind.String()+" (the last scan lost many names, whose previous certificates it keeps): the store's loads are failing or refused", ev, "edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
+			behindSev := "warn"
+			if alone {
+				behindSev = "critical"
+			}
+			return sev.add(check, behindSev, "the native certificate store holds version "+nat.version+" while the daemon's snapshot has been "+snapVer+" for over "+edgeHealthCertBehind.String()+" (the last scan lost many names, whose previous certificates it keeps): the store's loads are failing or refused", ev, "edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
 		}
 		ev["measured"] = false
 		return sev.add(check, "warn", "the last scan lost many names, the daemon's snapshot ("+snapVer+") keeps their previous certificates for a while, and the native store still holds "+nat.version+" (it loads a new snapshot within seconds)", ev, "run it again in a minute; edge_error_tail with `cfm_certs_shadow` if it stays so")
 	case snapVer != idx.Version:
 		ev["measured"] = false
+		level := "ok"
+		if alone && now.Sub(idx.Since) >= edgeHealthCertBehind {
+			// 4a's Lua reads the daemon's socket; asleep, only the file counts
+			level = "warn"
+		}
 		text := "not compared: the daemon has not written its index's version " + idx.Version + " to its snapshot (which holds " + snapVer + "; a write is on its way, or failed), so the native store cannot hold it"
 		if nat.version != snapVer {
 			text += "; the store holds " + nat.version
 		}
-		return sev.add(check, "ok", text, ev, "cfm_log_tail with `snapshot` says which")
+		if level == "warn" {
+			text += ". The Lua's store sleeps (alone=on): new sites and renewals since then are not served until it is written"
+		}
+		return sev.add(check, level, text, ev, "cfm_log_tail with `snapshot` says which")
 	}
-	age := now.Sub(idx.Since)
+	// From the file, when it came after the index: the shrink guard's hold has
+	// ended, or a write that kept failing went through.
+	since := idx.Since
+	if r := edgeHealthSnapshotReplaced(); r.After(since) {
+		since = r
+	}
+	age := now.Sub(since)
 	if age < edgeHealthCertBehind {
 		ev["measured"] = false
-		return sev.add(check, "ok", "not compared yet: the index changed "+age.Truncate(time.Second).String()+" ago and the native store loads every 10 s (a finding after "+edgeHealthCertBehind.String()+")", ev, "")
+		return sev.add(check, "ok", "not compared yet: the daemon wrote it "+age.Truncate(time.Second).String()+" ago and the native store loads every 10 s (a finding after "+edgeHealthCertBehind.String()+")", ev, "")
 	}
 	ev["native_behind"] = true
+	if alone {
+		return sev.add(check, "critical",
+			"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua's store sleeps ("+nat.luaStore+", alone=on), so new sites and renewals since then are not served",
+			ev, "`cfm edge certs alone off` brings the Lua's store back (RELOADS the edge); edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
+	}
 	return sev.add(check, "warn",
 		"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua serves those handshakes (3b serves natively only the Lua's own version, and callback=on passes everything to it after 30 load intervals behind, 5 minutes by default)",
 		ev, "edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")

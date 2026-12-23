@@ -25,10 +25,12 @@ type certsFake struct {
 	noGuard   bool  // the installed cfm-edge has no downgrade guard
 	binErr    error // it could not be read
 	pid       int
-	master    bool // the running master exports the symbol
-	mblob     bool // ... and cfm_certs_blob_v1
-	mparse    bool // ... and cfm_certs_parse_v1
-	mnative   bool // ... and cfm_certs_callback_v1
+	master    bool   // the running master exports the symbol
+	mblob     bool   // ... and cfm_certs_blob_v1
+	mparse    bool   // ... and cfm_certs_parse_v1
+	mnative   bool   // ... and cfm_certs_callback_v1
+	alone     bool   // the installed binary and the master export cfm_certs_alone_v1
+	health    string // the daemon's edge-health report, "" = it does not answer
 	masterErr error
 	tErr      bool
 	reloadOK  bool
@@ -117,6 +119,7 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 		s.BinBlob = f.blob
 		s.BinParse = f.parse
 		s.BinCallback = f.native
+		s.BinAlone = f.alone
 		s.PkgGuard = !f.noGuard
 		if f.active {
 			s.MasterPID = f.pid
@@ -124,6 +127,7 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 			s.MasterBlob = f.mblob
 			s.MasterParse = f.mparse
 			s.MasterCallback = f.mnative
+			s.MasterAlone = f.alone
 			s.MasterExe = "/usr/sbin/cfm-edge"
 		}
 		return s
@@ -132,6 +136,13 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 	d.setBlob = func(on bool) int { return setBlob(d, on) }
 	d.setParse = func(on bool) int { return setParse(d, on) }
 	d.setNative = func(on bool) int { return setNative(d, on) }
+	d.setAlone = func(on bool) int { return setAlone(d, on) }
+	d.check = func(int) ([]byte, error) {
+		if f.health == "" {
+			return nil, errors.New("connection refused")
+		}
+		return []byte(f.health), nil
+	}
 	return d, &out, &errOut
 }
 
@@ -933,5 +944,128 @@ func TestCertsWatchSurvivesARotation(t *testing.T) {
 				t.Errorf("drop-in %q", dropText(t))
 			}
 		})
+	}
+}
+
+// aloneCerts is a node where native is on and the store holds the index.
+func aloneCerts() *certsFake {
+	f := nativeCerts()
+	f.alone = true
+	f.health = aloneHealth("ok", "v1", "v1", "on")
+	f.logLines = []string{luaLine("warn", 9, certsLineSleeps+", the native one answers alone")}
+	return f
+}
+
+func aloneHealth(native, ver, index, callback string) string {
+	return `{"ok":true,"findings":[{"check":"served-cert"},{"check":"certs-native-fresh","severity":"ok","summary":"THE SUMMARY","evidence":{"native":"` +
+		native + `","native_version":"` + ver + `","index_version":"` + index + `","native_callback":"` + callback + `"}}]}`
+}
+
+// alone on|off (phase 4b): only over a native store that is on, and
+// confirmed by a new worker's Lua saying it sleeps; native off takes it along.
+func TestCertsAloneOnOff(t *testing.T) {
+	nativeOn := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on;", 1)
+	both := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on alone=on;", 1)
+	f := aloneCerts()
+	d, out, errOut := setupCerts(t, f, nativeOn)
+	if rc := run([]string{"certs", "alone", "on"}, d); rc != 0 || dropText(t) != both || !strings.Contains(out.String(), "NATIVE ALONE") {
+		t.Fatalf("rc=%d %q out=%q err=%q", rc, dropText(t), out, errOut)
+	}
+	out.Reset()
+	if rc := run([]string{"certs"}, d); rc != 0 || !strings.Contains(out.String(), "alone=on (the Lua's own store sleeps") {
+		t.Fatalf("status: %s", out)
+	}
+	f.calls = nil
+	if rc := run([]string{"certs", "alone", "on"}, d); rc != 0 || len(f.calls) != 0 {
+		t.Fatalf("again: %v", f.calls)
+	}
+	// off asks nobody: the way out works with the daemon down
+	f.health = ""
+	out.Reset()
+	if rc := run([]string{"certs", "alone", "off"}, d); rc != 0 || dropText(t) != nativeOn || !strings.Contains(out.String(), "loads the Lua's store again") {
+		t.Fatalf("off: %q %s", dropText(t), out)
+	}
+	if err := os.WriteFile(edgecerts.DropIn, []byte(both), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if rc := run([]string{"certs", "native", "off"}, d); rc != 0 || dropText(t) != canaryDropIn {
+		t.Fatalf("native off: %q %s", dropText(t), errOut)
+	}
+}
+
+// An alone= without callback= (a hand edit, an older CFM's native off) never
+// comes on with native on, and native off takes it away.
+func TestCertsNativeTakesALeftoverAloneAway(t *testing.T) {
+	left := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s alone=on;", 1)
+	for _, c := range []struct{ word, want string }{
+		{"on", strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on;", 1)},
+		{"off", canaryDropIn},
+	} {
+		d, out, errOut := setupCerts(t, nativeCerts(), left)
+		if rc := run([]string{"certs", "native", c.word}, d); rc != 0 || dropText(t) != c.want || !strings.Contains(out.String(), "alone= removed with it") {
+			t.Errorf("%s: %q out=%q err=%q", c.word, dropText(t), out, errOut)
+		}
+	}
+}
+
+func TestCertsAloneOnRefusedOrPutBack(t *testing.T) {
+	const died = "2026/12/23 10:00:00 [alert] 42#42: worker process 9 exited on signal 11 (core dumped)"
+	nativeOn := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on;", 1)
+	for name, c := range map[string]struct {
+		start  string
+		mod    func(*certsFake)
+		back   bool // the drop-in is as it was
+		reload int
+		want   string
+	}{
+		"native is off": {canaryDropIn, func(*certsFake) {}, true, 0, "native on comes first"},
+		"no symbol":     {nativeOn, func(f *certsFake) { f.alone, f.health = false, "" }, true, 0, "lacks cfm_certs_alone_v1"},
+		"no daemon":     {nativeOn, func(f *certsFake) { f.health = "" }, true, 0, "cannot ask the daemon"},
+		"not a report":  {nativeOn, func(f *certsFake) { f.health = "<html>" }, true, 0, "cannot read"},
+		"no such check": {nativeOn, func(f *certsFake) { f.health = `{"findings":[]}` }, true, 0, "has no certs-native-fresh"},
+		"breaker open":  {nativeOn, func(f *certsFake) { f.health = aloneHealth("ok", "v1", "v1", "open") }, true, 0, `"open", not on`},
+		"store behind":  {nativeOn, func(f *certsFake) { f.health = aloneHealth("ok", "v0", "v1", "on") }, true, 0, "THE SUMMARY"},
+		"a hold": {nativeOn, func(f *certsFake) {
+			h := "held-" + strings.Repeat("a", 64)
+			f.health = aloneHealth("ok", h, "v1", "on")
+		}, true, 0, "wait until that is over"},
+		"store empty":          {nativeOn, func(f *certsFake) { f.health = aloneHealth("empty", "", "", "on") }, true, 0, "THE SUMMARY"},
+		"a new worker dies":    {nativeOn, func(f *certsFake) { f.logLines = append(f.logLines, died) }, true, 2, "alone= turned off again"},
+		"a worker's Lua wakes": {nativeOn, func(f *certsFake) { f.logLines = append(f.logLines, luaLine("error", 10, certsLineWakes+" (empty)")) }, false, 1, "alone off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := aloneCerts()
+			c.mod(f)
+			d, out, errOut := setupCerts(t, f, c.start)
+			if rc := run([]string{"certs", "alone", "on"}, d); rc != 1 || !strings.Contains(errOut.String(), c.want) {
+				t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+			}
+			if (dropText(t) == c.start) != c.back {
+				t.Errorf("drop-in %q", dropText(t))
+			}
+			n := 0
+			for _, call := range f.calls {
+				if strings.HasPrefix(call, "systemctl reload") {
+					n++
+				}
+			}
+			if n != c.reload {
+				t.Errorf("%d reloads: %v", n, f.calls)
+			}
+		})
+	}
+	// an edge Lua that does not say it sleeps: not confirmed, not failed
+	f := aloneCerts()
+	f.logLines = nil
+	d, out, errOut := setupCerts(t, f, nativeOn)
+	if rc := run([]string{"certs", "alone", "on"}, d); rc != 0 || !strings.Contains(out.String(), "NOT CONFIRMED") {
+		t.Fatalf("%s", out)
+	}
+	if rc := run([]string{"certs", "alone", "yes"}, d); rc != 2 || !strings.Contains(errOut.String(), "alone takes on or off") {
+		t.Errorf("usage: %s", errOut)
+	}
+	f.calls = nil
+	if rc := run([]string{"certs", "alone", "--help"}, d); rc != 0 || len(f.calls) != 0 {
+		t.Errorf("help ran something: %v", f.calls)
 	}
 }
