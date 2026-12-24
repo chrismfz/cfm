@@ -38,6 +38,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Fixed
 - **WAF: the reader of PHP's short echo tag (rules 402, 412, 415, 432) keeps
   what it has already read of an upload.** Same answers, less work.
+- **WAF rule 10021 also refuses a multipart body whose parts lie inside one
+  another** (`OVERLAP`). No browser or upload client sends one.
+- **WAF: the reader of multipart bodies follows PHP's more closely** where a
+  body holds a file part PHP does not take.
+- **The edge's Lua reads a request in fewer steps.** Same answers, less work.
 
 ## 2026.12.23
 
