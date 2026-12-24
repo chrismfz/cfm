@@ -34,7 +34,7 @@ var (
 // the shadow holds (see the file header). fields is the row's rendered
 // short window (vhostProfileShortRender), r its readings.
 func (e *Engine) contraFarmShadow(row SuspiciousRow, chal string, r vpReadings, fields string, now time.Time) {
-	if !e.cfg.ChallengeLog || chal != "none" || row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPOn {
+	if uniq, _ := e.armReadings(row); !e.cfg.ChallengeLog || chal != "none" || uniq >= e.cfg.ChallengeSuspiciousUniqIPOn {
 		return
 	}
 	c := vhostContra(r)

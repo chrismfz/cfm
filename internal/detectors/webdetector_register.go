@@ -806,6 +806,9 @@ func init() {
 			ChallengeSuspiciousMinRPSEnforce: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS_ENFORCE", false),
 			// P2: the score alone arms nothing unless this is on (2026-12-11).
 			ChallengeSuspiciousScoreArm: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM", false),
+			// Neither CFM's own challenge requests nor the score hold an arm (2026-12-24).
+			ChallengeSuspiciousCountOwn:  kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN", false),
+			ChallengeSuspiciousScoreHold: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_SCORE_HOLD", false),
 
 			// Abuse-shadow (entity signals, log-only but for form_abuse and ref_join).
 			AbuseShadow:              kvBool(kv, "ABUSE_SHADOW", true),

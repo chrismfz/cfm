@@ -380,6 +380,27 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-24 afternoon — what keeps sites challenged, and the addresses that come back (8 nodes, read-only)
+
+- **Time under an automatic arm** (`cfm.challenges.json.log`, 12-12 00:00 to 12-24 ~15:40 EET; `uniqpaths_short` left out, its end is not logged): 3 924 arms. Of 13 days: www.naturehealth.gr 92 %, www.somabed.gr 90 %, www.e-vafeiadis.gr 66 %, www.inharmony.gr 63 %, www.mathematica.gr 51 %. Without a break: www.tzampalampa.gr since 12-17, fromjennywithlove.gr since 12-18.
+- **What held them past the holddown** (10 470 `vhost_profile` readings, one per 10 min, not cooled by the live rule):
+
+  | Held by | readings | cooled without the own requests |
+  |---|---|---|
+  | uniqIP only | 7 213 | 1 766 |
+  | uniqIP and score | 2 369 | 386 |
+  | score only | 888 | 372 |
+
+  So 24 % (2 524) went to CFM's own requests, and 516 more (5 %) to the score alone. Of the 2 524, 1 693 are on farm-labelled arms. On people's arms the score alone held 77 of 138.
+- **Arms:** 219 of 3 924 were under the bar without the own requests: 111 mid, 103 farm, 1 people, 4 lost or open.
+- **Decided (operator):** both out, on by default: `challenge-arming.md` §1.4.
+- **The rest is a farm that does not stop.** tzampalampa in 24 h: 90 315 foreign addresses, 209 GR/CY. The cost to people is highest on qualityweb: on four hosts 444 GR/CY host × address pairs met a challenge in a day and 305 solved it. That is the segment arm's case (12-30).
+- **Addresses that come back** (client ledger, last 24 h against 3 days of history on the same node; an IPv6 /64 is one address):
+  - On 183 farm arms, 72 017 of 193 363 address × arm pairs (37 %) had met a challenge there before and not solved it. By host from 1.5 % (ministryofmen.gr) to 72 % (www.inharmony.gr).
+  - Off a challenge, such foreign addresses took 854 182 of 4 673 141 pages (18 %); with 2+ unsolved episodes 641 329 (14 %).
+  - GR/CY off a challenge: 698 of 85 945 addresses had one unsolved episode, 307 had 2+; not examined. Of 1 107 that solved, 8 and 0.
+  - Limits: per node; crawlers the ledger marks `bot` are left out, other useful bots are not.
+
 ### 2026-12-24 — a week of the farm backoff and `contra_farm` shadows, and the segment canary's second read (8 nodes, read-only)
 
 `cfm.challenges.json.log` from 2026-12-17 00:00 to 2026-12-24 ~12:45 EET, plus the client ledger on orion and rigel since 12-23. In the week 2,606 automatic arms ended: 1,232 farm, 1,333 mid, 41 people.

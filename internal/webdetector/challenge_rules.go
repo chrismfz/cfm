@@ -322,30 +322,86 @@ func (e *Engine) tripReason(row SuspiciousRow) string {
     return reason
 }
 
-// vhostAutoCooled is the automatic vhost challenge's lift test: the score at
-// or under SCORE_OFF and, with the uniqIP mode, UniqueIPs at or under
-// UNIQIP_OFF. The lift and the would_lift shadow (vhost_arm_ledger.go) both
-// read it.
+// vhostAutoCooled is the automatic vhost challenge's lift test: the address
+// count (armReadings) at or under UNIQIP_OFF and, where the score has a say
+// (scoreHolds), the score at or under SCORE_OFF. The lift and the would_lift
+// shadow (vhost_arm_ledger.go) both read it.
 func (e *Engine) vhostAutoCooled(row SuspiciousRow) bool {
-    ok := row.Score <= e.cfg.ChallengeSuspiciousScoreOff
-    if e.cfg.ChallengeSuspiciousUniqIP && e.cfg.ChallengeSuspiciousUniqIPOff > 0 {
-        ok = ok && row.UniqueIPs <= e.cfg.ChallengeSuspiciousUniqIPOff
+    uniq, score := e.armReadings(row)
+    return e.cooledOn(uniq, score, e.scoreHolds())
+}
+
+func (e *Engine) cooledOn(uniq int, score float64, scoreHolds bool) bool {
+    if scoreHolds && score > e.cfg.ChallengeSuspiciousScoreOff {
+        return false
     }
-    return ok
+    if e.cfg.ChallengeSuspiciousUniqIP && e.cfg.ChallengeSuspiciousUniqIPOff > 0 {
+        return uniq <= e.cfg.ChallengeSuspiciousUniqIPOff
+    }
+    return true
+}
+
+// scoreHolds reports whether a score over SCORE_OFF keeps an armed vhost
+// armed. Not by default since 2026-12-24: the score arms nothing (P2), so it
+// holds nothing either. It still does with CHALLENGE_SUSPICIOUS_VHOST_SCORE_HOLD
+// on, where the score can arm (or a score arm would lift at once and arm
+// again), and where no uniqIP lift bar is set (the score is then the only
+// lift test).
+func (e *Engine) scoreHolds() bool {
+    return e.cfg.ChallengeSuspiciousScoreHold || e.cfg.ChallengeSuspiciousScoreArm ||
+        !e.cfg.ChallengeSuspiciousUniqIP || e.cfg.ChallengeSuspiciousUniqIPOff <= 0
+}
+
+// armReadings is the address count and the score the arm and the lift decide
+// on: the row's own ones without the edge's own endpoints (the challenge page
+// and the verify, own_score_shadow.go), so a vhost is neither armed nor held
+// by the challenge itself. CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN = 1 counts
+// them again. A horizon that held only own requests reads 0; a row that
+// cannot tell (nothing summed) keeps the full readings.
+func (e *Engine) armReadings(row SuspiciousRow) (uniq int, score float64) {
+    switch {
+    case e.cfg.ChallengeSuspiciousCountOwn:
+    case row.NoOwnKnown:
+        return row.UniqNoOwn, row.ScoreNoOwn
+    case row.OwnKnown && row.OwnFrac > 0:
+        return 0, 0
+    }
+    return row.UniqueIPs, row.Score
+}
+
+// overUniqMax reports the hard cap (UNIQIP_MAX), which arms and holds.
+func (e *Engine) overUniqMax(row SuspiciousRow) bool {
+    uniq, _ := e.armReadings(row)
+    return e.cfg.ChallengeSuspiciousUniqIP && e.cfg.ChallengeSuspiciousUniqIPMax > 0 && uniq >= e.cfg.ChallengeSuspiciousUniqIPMax
+}
+
+// oldRuleField renders old_rule= on a lift: "held" when the rule before
+// 2026-12-24 (own requests counted, the score holding) would have kept the
+// arm on this row, else "lift". What the two switches gave, read from the log.
+func (e *Engine) oldRuleField(row SuspiciousRow) string {
+    over := e.cfg.ChallengeSuspiciousUniqIP && e.cfg.ChallengeSuspiciousUniqIPMax > 0 && row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPMax
+    if over || !e.cooledOn(row.UniqueIPs, row.Score, true) {
+        return " old_rule=held"
+    }
+    return " old_rule=lift"
 }
 
 // tripReasonBase is the signal-only trip decision (uniqIP caps/hysteresis, then
 // score-with-min-uniqIP), before the RPS volume floor is applied.
 func (e *Engine) tripReasonBase(row SuspiciousRow) string {
+    return e.tripOn(e.armReadings(row))
+}
+
+func (e *Engine) tripOn(uniq int, score float64) string {
     if e.cfg.ChallengeSuspiciousUniqIP {
-        if e.cfg.ChallengeSuspiciousUniqIPMax > 0 && row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPMax {
+        if e.cfg.ChallengeSuspiciousUniqIPMax > 0 && uniq >= e.cfg.ChallengeSuspiciousUniqIPMax {
             return "uniqip_max"
         }
-        if e.cfg.ChallengeSuspiciousUniqIPOn > 0 && row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPOn {
+        if e.cfg.ChallengeSuspiciousUniqIPOn > 0 && uniq >= e.cfg.ChallengeSuspiciousUniqIPOn {
             return "uniqip_on"
         }
     }
-    if row.Score >= e.cfg.ChallengeSuspiciousScoreOn && row.UniqueIPs >= e.cfg.ChallengeSuspiciousMinUniqIP {
+    if score >= e.cfg.ChallengeSuspiciousScoreOn && uniq >= e.cfg.ChallengeSuspiciousMinUniqIP {
         return "score_on"
     }
     return ""
@@ -2060,7 +2116,6 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                 hold := e.cfg.ChallengeSuspiciousHolddown
 
 				// uniqIP-based auto mode (optional)
-				uniqEn := e.cfg.ChallengeSuspiciousUniqIP
 				uniqOn := e.cfg.ChallengeSuspiciousUniqIPOn
 				uniqOff := e.cfg.ChallengeSuspiciousUniqIPOff
 				uniqMax := e.cfg.ChallengeSuspiciousUniqIPMax
@@ -2086,7 +2141,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                     // one there) and not over the uniqIP hard cap (the cap
                     // breaks the rest and would arm it again next tick).
                     humansLift := cur && armHumansLiftOn.Load() &&
-                        !(uniqEn && uniqMax > 0 && row.UniqueIPs >= uniqMax) &&
+                        !e.overUniqMax(row) &&
                         vhostArms.humansLiftable(host, now)
                     if humansLift {
                         if covered, _ := e.manualChallengeCoversClear(host); covered {
@@ -2145,6 +2200,19 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 					"[challenge][vhost] action=would_arm_score_only host=%s score=%.2f on=%.2f uniqIP=%d rps=%.2f reasons=%s%s",
 					host, row.Score, on, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","), ownShareField(row),
 				)
+			}
+
+			// The addresses that only fetched the challenge page or posted
+			// its verify no longer arm (COUNT_OWN, armReadings): the arm they
+			// would have made, logged so its cost can be read (throttled).
+			if autoWhy == "" && e.cfg.ChallengeLog && !strings.HasPrefix(e.tripReasonBase(row), "uniqip_") {
+				if old := e.tripOn(row.UniqueIPs, row.Score); strings.HasPrefix(old, "uniqip_") &&
+					e.shouldLogVhostSuppressLocked("ownonly:"+host, now, 0) {
+					logging.LogfCHALLENGES(
+						"[challenge][vhost] action=would_arm_own_only host=%s trigger=%s score=%.2f uniqIP=%d uniq_on=%d uniq_max=%d rps=%.2f reasons=%s%s",
+						host, old, row.Score, row.UniqueIPs, uniqOn, uniqMax, row.RPS, strings.Join(row.Reasons, ","), ownShareField(row),
+					)
+				}
 			}
 
 			// P4: a host whose last arm the humans lift ended rests one
@@ -2319,13 +2387,13 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
 
                     // currently ON: keep ON while uniqIP hard cap exceeded
-                    if uniqEn && uniqMax > 0 && row.UniqueIPs >= uniqMax {
+                    if e.overUniqMax(row) {
                         return true
                     }
 
                     // currently ON: turn OFF when cooled down
-                    // - legacy: score <= off
-                    // - uniqIP mode: require BOTH score <= off AND uniqIP <= uniqOff
+                    // (vhostAutoCooled: uniqIP <= uniqOff, and score <= off
+                    // where the score has a say)
                     // or when the P4 humans lift ends it (offReason humans)
                     if humansLift || e.vhostAutoCooled(row) {
                         offReason := "cooled"
@@ -2374,8 +2442,8 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                         if e.cfg.ChallengeLog {
                             logging.LogfCHALLENGES(
-                                "[challenge][vhost] action=auto_off host=%s score=%.2f off=%.2f uniqIP=%d rps=%.2f reasons=%s reason=%s%s",
-                                host, row.Score, off, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","), offReason, ownShareField(row),
+                                "[challenge][vhost] action=auto_off host=%s score=%.2f off=%.2f uniqIP=%d rps=%.2f reasons=%s reason=%s%s%s",
+                                host, row.Score, off, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","), offReason, ownShareField(row), e.oldRuleField(row),
                             )
                         }
 
@@ -2538,7 +2606,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
             if manual {
                 rule = "CHALLENGE_VHOST"
             } else {
-                if e.cfg.ChallengeSuspiciousUniqIP && ((e.cfg.ChallengeSuspiciousUniqIPMax > 0 && row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPMax) || (e.cfg.ChallengeSuspiciousUniqIPOn > 0 && row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPOn)) {
+                if strings.HasPrefix(e.tripReasonBase(row), "uniqip_") {
                     rule = "CHALLENGE_SUSPICIOUS_VHOST_UNIQIP"
                 } else {
                     rule = "CHALLENGE_SUSPICIOUS_VHOST_SCORE"

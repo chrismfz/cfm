@@ -20,7 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **Sites leave the automatic challenge sooner.** Some sat challenged 60–90 %
+  of the time, partly because of the challenge itself. Two changes, both on by
+  default (13 days on 8 nodes: about 29 % of the readings past the 25-minute
+  hold):
+  - requests to CFM's own challenge page and verify no longer count as the
+    site's visitors, when a site is challenged or when it is released
+    (`CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN = 1` counts them again);
+  - the suspicion score, which no longer starts a challenge, no longer keeps
+    one on either; the number of visitors decides
+    (`CHALLENGE_SUSPICIOUS_VHOST_SCORE_HOLD = 1` brings it back).
+
+  A site a farm keeps hitting stays challenged. In `cfm.challenges.log`,
+  `auto_off … old_rule=held` marks a release the old rule would have refused,
+  and `action=would_arm_own_only` a challenge it would have started.
 
 ## 2026.12.24
 

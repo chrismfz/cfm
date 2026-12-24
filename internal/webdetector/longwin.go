@@ -84,23 +84,22 @@ type SuspiciousRow struct {
 	ExemptFrac float64 `json:"exempt_frac"`
 	// OwnFrac (shadow, docs/challenge-arming.md §5.3): the share of the horizon's
 	// requests that were the edge's own endpoints (isEdgeOwnEndpoint: in
-	// practice the challenge page and the verify). The scorer still counts
-	// them as the site's: an armed vhost's own challenge traffic is part of
-	// the score that keeps it armed. OwnKnown is false when the row summed
+	// practice the challenge page and the verify). Score and UniqueIPs still
+	// count them; the automatic arm and its lift do not (armReadings, which
+	// also reads a horizon of nothing but own requests from here). OwnKnown is false when the row summed
 	// no request (no long-window row, or an empty one): own= then reads "-",
 	// not a measured zero. Rendered as own= on a suspicious_vhost auto_on,
-	// auto_off / would_lift reason=cooled and vhost_profile; read by
-	// nothing that decides.
+	// auto_off / would_lift reason=cooled and vhost_profile.
 	OwnFrac    float64 `json:"own_frac"`
 	OwnKnown   bool    `json:"own_known"`
 	BotRatioNC float64 `json:"bot_ratio_nc"`
 	ScoreNC    float64 `json:"score_nc"`
 	NCKnown    bool    `json:"nc_known"`
-	// ScoreNoOwn (shadow, own_score_shadow.go): the score with the edge's own
+	// ScoreNoOwn (own_score_shadow.go): the score with the edge's own
 	// endpoints left out of every input, summed over the horizon like the
 	// live one. NoOwnKnown is false when the horizon held nothing else (or
 	// no row): score_no_own= then reads "-". Rendered beside own=; read by
-	// nothing that decides.
+	// the automatic arm and its lift (armReadings).
 	// UniqNoOwn: the address count without the addresses whose only
 	// requests were the own ones (a uniqIP arm and its cool-down read the
 	// count, not the score).
