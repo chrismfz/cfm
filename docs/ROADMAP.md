@@ -814,7 +814,7 @@ carries it, then removed with its `edge-native/` record:
      one reader of the two formats instead of two, and no mapping a worker
      can die on. Measured first: memory is already shared (one mmap'd copy)
      and the CPU is negligible, so the gain is what rules can use. Its G0
-     (three daemon readers that prefer an old `/etc/cfm` database, the
+     (daemon readers that prefer an old `/etc/cfm` database, the
      updater's leftover temporary files) stands on its own.
    - The proxied-client filter (fleet feeds, `block_v4`, the allows) lives
      in the daemon because a Lua shdict cannot hold it
