@@ -1,7 +1,8 @@
 -- The Lua functions cfm-edge's native WAF engine has twins of, against the
 -- engine's own answers (fixtures/waf_native_twins.tsv says where they are from).
--- cfm-edge's `make test-rust` compares the two on hundreds of thousands of
--- values; this is the same question in CFM's CI, so that a change to a twinned
+-- cfm-edge's `make test-rust` compares the functions the engine has a check of
+-- its own for on hundreds of thousands of values (not 437's and 438's detector,
+-- whose rules are plain needles: here only); this is the same question in CFM's CI, so that a change to a twinned
 -- function fails with the change, not when the edge's shadow disagrees later.
 _G.ngx = {
   now = function() return 1000 end, log = function() end, decode_base64 = function() return nil end,

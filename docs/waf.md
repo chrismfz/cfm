@@ -1684,7 +1684,9 @@ What differs from 402:
   an earlier block rule stops never gets this far.
 - **No disagreement is expected.** `why=` (`php_encoded_opener_why`) gives the
   body's length and where the first `b64:` / `hex:` opener stands in the 2 KB (a
-  base64 one also where it is at no boundary). Any line is a bug.
+  base64 one also where it is at no boundary). Any line is a bug, unless
+  `cfm_waf_config.lua` overrides `php_webshell_max_scan_len`: the Lua then reads
+  another length than the rule's fixed 2 KB (`head`).
 
 Tokens the engine writes since version 2:
 
@@ -1721,8 +1723,8 @@ in `configs/cfm-waf.rules`, engine 2):
   cfm-edge, or on a challenge-resumed POST, the rest of the file is not read,
   and nothing says so but the `no_line=` / `not_loaded=` / `nr=` / `resumed=`
   counts of the summary line. `native_source[426] = "lua"` switches that part
-  off (an override in `cfm_waf_config.lua` replaces the whole table: name 402,
-  415 and 416 in it too).
+  off (an override in `cfm_waf_config.lua` replaces the whole table: copy every
+  other rule of the shipped one into it, or those stop being compared).
 - A body the WAF does not read at all (a large upload on a location that
   streams it to the origin, off the script and admin paths) is not checked by
   426 either, and no count shows it.

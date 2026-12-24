@@ -13,8 +13,8 @@
 # rule_402 is the engine running the rule below (recorded 2026-12-24, engine 2):
 # each body through cfm_body's scanner and RuleSet::eval, as rule_402() in
 # modules/cfm_waf/tests/checks.rs does; nothing there writes these lines yet, so
-# print its answers. TestNativeWAFRules_TheRecordedRules fails when 402 or 415 of
-# configs/cfm-waf.rules is another rule: record the lines again with it.
+# print its answers. TestNativeWAFRules_TheRecordedRules fails when 402, 415, 437 or
+# 438 of configs/cfm-waf.rules is another rule: record the lines again with it.
 # rule_415 (a body with one file) and rule_415_files (with two or three) are the
 # same for rule 415 below (recorded 2026-12-24, engine 3).
 # rule_437 and rule_438 are the two rules below on a raw body of any type (RuleSet::eval
