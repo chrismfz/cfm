@@ -826,7 +826,7 @@ type Engine struct {
 	vhostLastChange  map[string]time.Time
 	// vhostHold: a P4 backoff hold applied at an arm (vhost_arm_p4.go),
 	// under vhostMu; absent = the plain holddown.
-	vhostHold map[string]time.Duration
+	vhostHold map[string]armHold
 	// Throttle for the "suppressed_by_exclude" audit line (once per holddown
 	// window per host), so a sustained excluded-under-attack vhost doesn't spam
 	// the challenge log every reconcile cycle. Guarded by vhostMu. Also keyed
@@ -1017,7 +1017,7 @@ func NewEngine(cfg Config) *Engine {
 
 	e.vhostUnderAttack = make(map[string]bool)
 	e.vhostLastChange = make(map[string]time.Time)
-	e.vhostHold = make(map[string]time.Duration)
+	e.vhostHold = make(map[string]armHold)
 	e.vhostSuppressLoggedAt = make(map[string]time.Time)
 
 	e.vhostUniqPathsActive = make(map[string]bool)

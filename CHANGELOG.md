@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **A farm that keeps coming back finds the site already challenged**
+  (`CHALLENGE_VHOST_FARM_BACKOFF`, off by default). A site armed again within
+  3 hours of an arm that read as a farm stays challenged longer each time (25,
+  50, 100, 200 minutes, at most 4 hours). The longer hold gives way when the
+  visitors of the last half hour are people solving the challenge.
 - **The Continue button, whatever sent the visitor to the challenge**
   (`CHALLENGE_V2_ASK_NOCTX_WIDE`, off by default, needs
   `CHALLENGE_V2_ASK_NOCTX = 1`). A pass with no real input and two independent

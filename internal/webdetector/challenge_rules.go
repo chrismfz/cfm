@@ -2096,7 +2096,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
                     // holddown keeps it ON for a minimum duration (the P4
                     // backoff's longer hold when one was applied at the arm)
-                    if hh := e.armHoldFor(host, hold); !humansLift && cur && hh > 0 && !last.IsZero() && now.Sub(last) < hh {
+                    if hh := e.armHoldFor(host, hold, now); !humansLift && cur && hh > 0 && !last.IsZero() && now.Sub(last) < hh {
                         // Shadow (P4, vhost_arm_ledger.go): the first time the
                         // scorer reads it cooled inside the holddown.
                         if e.vhostAutoCooled(row) {
@@ -2495,11 +2495,11 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                     }
                 } else if !manual && e.cfg.ChallengeSuspiciousHolddown > 0 {
                     // keep it at least holddown (+small cushion), refreshed each
-                    // cycle; the P4 backoff's longer hold when one applies
-                    e.vhostMu.Lock()
-                    h := e.armHoldFor(host, e.cfg.ChallengeSuspiciousHolddown)
-                    e.vhostMu.Unlock()
-                    vttl = h + (2 * time.Minute)
+                    // cycle (an armed host always is in candHosts). Never a P4
+                    // backoff's longer hold: the bridge only extends an entry,
+                    // and one that outlives its arm (auto_off_keep_manual)
+                    // would keep the vhost challenged for hours.
+                    vttl = e.cfg.ChallengeSuspiciousHolddown + (2 * time.Minute)
                 }
 
                 // No per-IP walk: IGNORE_IPS and the challenge-exclude file are
