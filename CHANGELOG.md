@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.24
+
 ### Added
 - **A farm that keeps coming back finds the site already challenged**
   (`CHALLENGE_VHOST_FARM_BACKOFF`, off by default). A site armed again within
@@ -50,8 +54,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   movement still passes. In its first 16 hours on the fleet it refused 9,740
   tries, none from a Greek or Cypriot address. `CHALLENGE_V2_OS_LIE = 0` goes
   back to logging only.
-
-## 2026.12.24
 
 ### Added
 - **`cfm edge certs own on|off`: certificates without the edge's Lua** (phase
