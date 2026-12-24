@@ -8,6 +8,8 @@
 --   PART_HEADERS  unlimited headers per multipart part
 --   EMPTY_FILES   empty file controls (not counted by max_file_uploads)
 --   NESTING       nested field names multiplying that work
+-- And one of our own:
+--   OVERLAP       parts inside one another, read again and again
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -173,6 +175,33 @@ fires(post(body({ B .. "\r\n" ..
 fires(post(body({ B .. "\r\n" ..
   'Content-Disposition: form-data;\r\n name="a' .. string.rep("[x]", L.field_nesting + 1) .. '"\r\n\r\nv\r\n' })),
   "nested name on the first Content-Disposition's continuation line", "NESTING")
+
+-- OVERLAP: parts inside one another. Where PHP takes a body up again is not
+-- always known (after a file that MAX_FILE_SIZE cut, say), so the reader starts
+-- from every boundary line that may open a part, and one stretch may be read
+-- once per line above it.
+do
+  local ct = "multipart/form-data; boundary=b"
+  local cut = "--b\nContent-Disposition:;name=max_file_size\n\n1\n" ..
+              "--b\nContent-Disposition:;name=f;filename=a\n\nxxxx\n"
+  local function filled(block)
+    return cut .. block:rep(math.floor((32000 - #cut) / #block))
+  end
+  -- one header, begun by each of 14 boundary lines above it
+  for _, head in ipairs({ (";name=a"):rep(80), (";name=a"):rep(700), (";a="):rep(1600) }) do
+    fires(post(filled(("--b\n"):rep(14) .. "Content-Disposition:" .. head .. "\n\n"), { ct = ct }),
+          ("a header of %d bytes begun 14 times"):format(#head), "OVERLAP")
+  end
+  -- one file, begun by every part in it
+  fires(post(cut .. (("x--b\n"):rep(14) .. "Content-Disposition:;filename=a\n\n"):rep(110) .. ("<?=a."):rep(3800),
+             { ct = ct }), "a file begun by every part in it", "OVERLAP")
+  -- one long line, begun by every NUL-cut boundary line of its 5120-byte piece
+  for _, mfs in ipairs({ "max_file_size", "zzz" }) do
+    fires(post((cut:gsub("%-%-b\n", "--\n"):gsub("max_file_size", mfs)) .. ("--\0"):rep(1500) .. ("x"):rep(5120) ..
+               "\nContent-Disposition:" .. (";name=a"):rep(3000) .. "\n\n", { ct = "multipart/form-data; boundary=" }),
+          "a line begun 1500 times, after " .. mfs, "OVERLAP")
+  end
+end
 
 -- ── Negatives ───────────────────────────────────────────────────────────────
 -- WordPress media upload (async-upload.php).
