@@ -66,7 +66,7 @@ package webdetector
 //   CHALLENGE_V2_DEBUG      (default 0) X-CFM-HS response header
 //   CHALLENGE_V2_HW_TELLS   (default 1) kill switch for mobile_hw_lie / mac_hw_lie /
 //                           linux_sw / mac_sw (ConfigureChallengeV2HWTells)
-//   CHALLENGE_V2_OS_LIE     (default 0) the os_lie tell (challenge_v2_oslie.go)
+//   CHALLENGE_V2_OS_LIE     (default 1) the os_lie tell (challenge_v2_oslie.go)
 //   CHALLENGE_V2_INPUT_RESCUE (default 1) kill switch for the real-input
 //                           rescue (ConfigureChallengeV2InputRescue)
 //   CHALLENGE_V2_AUTO_VHOST (default suspicious_vhost,uniqpaths_short,under_attack,vhost_config)

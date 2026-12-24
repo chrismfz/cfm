@@ -431,6 +431,7 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   The 16: nearly all webmail hosts, no input, `dejavu` fonts: one automated reader, not customers. The time zone also leaves Meta's page checks out (their zone matches their address).
 - **The 850:** all Chrome claims, almost all Alibaba, Tencent, Byteplus and DigitalOcean, zone Asia/Shanghai; 660 or so passed at hs 90 (`sw_renderer,no_input` under a Windows UA) after a WAF-rule challenge. None would be rescued by input.
 - **Built:** the tell `os_lie` (`challenge.md` §4), default off. Next: on on the 8 nodes, then a read of who it rejects.
+- **2026-12-24:** on on the 8 nodes since 12-23 17:20. First 16 h: 9,740 rejects, 2,597 with `os_lie` alone, 0 GR/CY, none rescued; at least 51 from home or mobile ISPs, all with no input; 3–5 may be Tor users. Default on in the repo.
 
 ### 2026-12-22 night — who the browsing group matches are: proxies that load images; with BOTH stack tells almost no person is left (read-only)
 
