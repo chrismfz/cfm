@@ -836,7 +836,8 @@ type ChallengeSolve struct {
 	// "clk" + AskClk, rendered last on the corpus readings as ask_skip=.
 	AskSkip string
 	// AskNoCtx: "would" on a pass the noctx rule (challenge_confirm_ask.go,
-	// CHALLENGE_V2_ASK_NOCTX off) would have asked; rendered after ask_skip=
+	// CHALLENGE_V2_ASK_NOCTX off) would have asked, "would_wide" where only
+	// CHALLENGE_V2_ASK_NOCTX_WIDE is missing; rendered after ask_skip=
 	// as ask_noctx=. Log only.
 	AskNoCtx string
 	// askEchoed: the click of a would_ask ask whose asked solve the
@@ -870,7 +871,7 @@ type ChallengeSolve struct {
 	// (challenge_confirm_ask.go, CHALLENGE_V2_CONFIRM_ASK): confirm=would_ask.
 	ConfirmByAsk bool
 	// AskBy names the rules that asked it (askByOf, ask_by= on the confirm
-	// line, log only): ordinary, group, ua_stack.
+	// line, log only): ordinary, noctx, noctx_wide, group, ua_stack.
 	AskBy string
 	// Ref is the page's reference (challenge_ref.go: the first refLen
 	// characters of pageSig), rendered as ref= on the solve, reject and
@@ -1702,13 +1703,14 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// C6 (CHALLENGE_V2_ASK_CLK_SKIP): no ask on a vhost whose
 			// recent asks are clicked; the solve clears, ask_skip=clk.
 			askRequired := confirmAskRequired(solve)
-			// The noctx rule's shadow (CHALLENGE_V2_ASK_NOCTX off): the pass
-			// the armed rule would have asked says so, ask_noctx=would (not
-			// where the C6 skip would spare it, nor a verified good bot).
-			if !askRequired && !askNoCtxOn.Load() && noCtxRuleFires(solve) {
+			// The noctx rule's shadow (CHALLENGE_V2_ASK_NOCTX or _WIDE off):
+			// the pass the armed rule would have asked says so,
+			// ask_noctx=would / would_wide (not where the C6 skip would
+			// spare it, nor a verified good bot).
+			if !askRequired && noCtxRuleFires(solve) {
 				_, atSkip := askClkSuffix(host, time.Now())
 				if !(atSkip && askClkSkipOn.Load()) && !confirmGoodBot(r.Context(), solve) {
-					solve.AskNoCtx = askNoCtxWould
+					solve.AskNoCtx = askNoCtxWouldOf(solve)
 				}
 			}
 			askClk, askClkAtSkip := "", false

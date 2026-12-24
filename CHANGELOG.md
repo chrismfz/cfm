@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The Continue button, whatever sent the visitor to the challenge**
+  (`CHALLENGE_V2_ASK_NOCTX_WIDE`, off by default, needs
+  `CHALLENGE_V2_ASK_NOCTX = 1`). A pass with no real input and two independent
+  suspect readings is asked for a click also after a WAF or traffic rule's
+  challenge, a manual vhost challenge or a fleet policy; until now only where
+  no such challenge covered it. Nobody is rejected. Off, the pass carries
+  `ask_noctx=would_wide`.
 
 ## 2026.12.24
 

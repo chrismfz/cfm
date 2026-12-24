@@ -1176,6 +1176,10 @@ func init() {
 		// the unsolicited or all grain. Default off (SHADOW: ask_noctx=would
 		// on the pass it would have asked).
 		webdet.ConfigureChallengeV2AskNoCtx(kvBool(kv, "CHALLENGE_V2_ASK_NOCTX", false))
+		// noctx_wide (2026-12-24): the same rule under every grain (a WAF or
+		// traffic rule's mark, a manual vhost arm, a policy). Needs
+		// CHALLENGE_V2_ASK_NOCTX. Default off (SHADOW: ask_noctx=would_wide).
+		webdet.ConfigureChallengeV2AskNoCtxWide(kvBool(kv, "CHALLENGE_V2_ASK_NOCTX_WIDE", false))
 		// P5b (2026-12-11): an open automatic vhost arm survives a config
 		// save and a restart shorter than HOLDDOWN + 2 min. Default on.
 		webdet.ConfigureChallengeVhostRehydrate(kvBool(kv, "CHALLENGE_VHOST_REHYDRATE", true))

@@ -139,11 +139,18 @@ var (
 	// noctx (2026-12-12): CHALLENGE_V2_ASK_NOCTX (default off: SHADOW). See
 	// confirmAskByNoCtx.
 	askNoCtxOn atomic.Bool
+	// noctx_wide (2026-12-24): CHALLENGE_V2_ASK_NOCTX_WIDE (default off:
+	// SHADOW). See noCtxWideOnly.
+	askNoCtxWideOn atomic.Bool
 )
 
 // ConfigureChallengeV2AskNoCtx applies CHALLENGE_V2_ASK_NOCTX (every
 // reload): the noctx rule asks (confirmAskByNoCtx).
 func ConfigureChallengeV2AskNoCtx(on bool) { askNoCtxOn.Store(on) }
+
+// ConfigureChallengeV2AskNoCtxWide applies CHALLENGE_V2_ASK_NOCTX_WIDE (every
+// reload): the noctx rule asks under every grain (noCtxWideOnly).
+func ConfigureChallengeV2AskNoCtxWide(on bool) { askNoCtxWideOn.Store(on) }
 
 // The noctx rule (2026-12-12, operator's decision; SHADOW by default).
 //
@@ -158,8 +165,8 @@ func ConfigureChallengeV2AskNoCtx(on bool) { askNoCtxOn.Store(on) }
 // on 55 of 3 382 GR/CY no-input passes (progress journal, 2026-12-12). The
 // operator chose the click for a few people over the farm passing.
 //
-// The rule: a web solve under the unsolicited or all grain, with no
-// qualifying ask_ctx, whose qualifying members (askMembersQualify's switches)
+// The rule: a web solve under the unsolicited or all grain (every grain with
+// CHALLENGE_V2_ASK_NOCTX_WIDE: noCtxWideOnly), with no qualifying ask_ctx, whose qualifying members (askMembersQualify's switches)
 // come from at least askNoCtxMinFamilies families. hs_add and hs_mid both
 // read the humanity scorer, and res_x, res_css_away, res_away and res_join all
 // read the page's resources, so each group counts once: two readings of
@@ -205,26 +212,58 @@ func askQualifyingFamilies(wouldAsk string) int {
 }
 
 // noCtxRuleFires reports whether the noctx rule's reading holds, whatever
-// CHALLENGE_V2_ASK_NOCTX says (the shadow marker reads it too).
+// CHALLENGE_V2_ASK_NOCTX and _WIDE say (the shadow marker reads it too). A
+// solve no grain covers (v2 not applied to it) is never asked.
 func noCtxRuleFires(s ChallengeSolve) bool {
-	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" &&
-		(s.V2Grain == v2GrainUnsolicited || s.V2Grain == v2GrainAll) &&
+	return confirmAskOn.Load() && s.Scope == "web" && s.V2Confirm == "" && s.V2Grain != "" &&
 		!askCtxQualifies(s.AskCtx) && askQualifyingFamilies(s.WouldAsk) >= askNoCtxMinFamilies &&
 		(!s.WouldAskKeyOnly || askKeyOn.Load()) && (!s.WouldAskPtr1 || askPtr1On.Load())
 }
 
-// confirmAskByNoCtx reports whether the noctx rule asks this solve: armed
-// (CHALLENGE_V2_ASK_NOCTX) and its reading holds (noCtxRuleFires).
-func confirmAskByNoCtx(s ChallengeSolve) bool {
-	return askNoCtxOn.Load() && noCtxRuleFires(s)
+// noCtxWideOnly reports a solve under a grain only the wide noctx rule covers
+// (CHALLENGE_V2_ASK_NOCTX_WIDE, 2026-12-24, operator's decision): any but
+// unsolicited and all, so a rung mark (a WAF or traffic rule), a vhost arm
+// with no qualifying ask_ctx (a manual one), a fingerprint or geo policy.
+//
+// Why: what sent the client to the challenge says nothing about its two
+// independent members. 2026-12-23 00:34 to 12-24 10:10, 8 nodes: of 535
+// foreign passes with no real input that read like bots, 292 came under a
+// WAF mark and 23 under a vhost arm with two families and were never asked;
+// in the same hours the wide rule would have asked 4 GR/CY passes, on
+// webmail hosts. Everything else is the noctx rule's: the C6 skip, the
+// key-only / ptr1 switches, the ask_clk ledger, never a reject (D5b).
+// HONEST LIMIT: under a rung mark, and on a vhost in lockdown, a verified
+// good bot is not spared (confirmGoodBot, as for every other ask there).
+func noCtxWideOnly(s ChallengeSolve) bool {
+	return s.V2Grain != v2GrainUnsolicited && s.V2Grain != v2GrainAll
 }
 
-// askNoCtxWould is the ask_noctx= value of a pass the noctx rule would have
-// asked with CHALLENGE_V2_ASK_NOCTX on.
-const askNoCtxWould = "would"
+// confirmAskByNoCtx reports whether the noctx rule asks this solve: armed
+// (CHALLENGE_V2_ASK_NOCTX, and _WIDE for the grains only it covers) and its
+// reading holds (noCtxRuleFires).
+func confirmAskByNoCtx(s ChallengeSolve) bool {
+	return askNoCtxOn.Load() && (askNoCtxWideOn.Load() || !noCtxWideOnly(s)) && noCtxRuleFires(s)
+}
 
-// AskNoCtxSuffix renders " ask_noctx=would" on a pass the noctx rule would
-// have asked, "" otherwise.
+// askNoCtxWould / askNoCtxWouldWide are the ask_noctx= values of a pass the
+// noctx rule would have asked: with CHALLENGE_V2_ASK_NOCTX on, or only with
+// _WIDE on too.
+const (
+	askNoCtxWould     = "would"
+	askNoCtxWouldWide = "would_wide"
+)
+
+// askNoCtxWouldOf is the ask_noctx= value for a pass noCtxRuleFires holds for
+// and the armed switches do not ask.
+func askNoCtxWouldOf(s ChallengeSolve) string {
+	if noCtxWideOnly(s) {
+		return askNoCtxWouldWide
+	}
+	return askNoCtxWould
+}
+
+// AskNoCtxSuffix renders " ask_noctx=would" (or would_wide) on a pass the
+// noctx rule would have asked, "" otherwise.
 func (s ChallengeSolve) AskNoCtxSuffix() string {
 	if s.AskNoCtx == "" {
 		return ""
@@ -252,15 +291,19 @@ func confirmAskByUAStack(s ChallengeSolve) bool {
 
 // askByOf names the rules that ask this solve, "+"-joined (ask_by=, log
 // only; the C4 read, challengeasks): ordinary (the members on a suspect
-// vhost), noctx (the members with no ask_ctx, confirmAskByNoCtx), each
-// unless the C6 skip spared it (clkSkip); group, ua_stack.
+// vhost), noctx (the members with no ask_ctx, confirmAskByNoCtx; noctx_wide
+// under a grain only the wide rule covers), each unless the C6 skip spared it (clkSkip); group, ua_stack.
 func askByOf(s ChallengeSolve, clkSkip bool) string {
 	var by []string
 	if confirmAskOrdinaryCtx(s) && !clkSkip {
 		by = append(by, "ordinary")
 	}
 	if confirmAskByNoCtx(s) && !clkSkip {
-		by = append(by, "noctx")
+		if noCtxWideOnly(s) {
+			by = append(by, "noctx_wide")
+		} else {
+			by = append(by, "noctx")
+		}
 	}
 	if confirmAskByGroup(s) {
 		by = append(by, wouldAskGroupMember)
@@ -384,7 +427,7 @@ func confirmAskRequired(s ChallengeSolve) bool {
 // confirmAskOrdinary is the would_ask rule without the group and ua_stack
 // members: the ordinary members on a suspect vhost (confirmAskOrdinaryCtx),
 // or, with CHALLENGE_V2_ASK_NOCTX, from two families with no ask_ctx under
-// the unsolicited or all grain (confirmAskByNoCtx). An ask only the group or
+// the unsolicited or all grain, or any with _WIDE (confirmAskByNoCtx). An ask only the group or
 // ua_stack member makes is not booked in the vhost's ask_clk ledger (the
 // caller): a farm group's unclicked asks on a people's vhost must not drain
 // the click share the C6 skip reads for everyone else.
