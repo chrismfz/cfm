@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.24
+
 ### Added
 - **`cfm edge certs own on|off`: certificates without the edge's Lua** (phase
   4c, step A; off by default, needs a cfm-edge with `own=`). cfm-edge's own
