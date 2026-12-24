@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.24
+
 ### Added
 - **The daemon makes a country and ASN table for the edge; nothing reads it
   yet.** On a node with cfm-edge it writes `/var/lib/cfm/edge-geo.bin` (about
@@ -59,8 +63,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Leftover GeoIP downloads are removed.** A daemon stop in the middle of a
   download left its temporary file (up to 65 MB) in `/var/lib/cfm/maxmind`
   for good; the updater now deletes those older than an hour.
-
-## 2026.12.24
 
 ### Changed
 - **Sites leave the automatic challenge sooner.** Some sat challenged 60–90 %
