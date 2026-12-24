@@ -132,7 +132,7 @@ func TestReadTheShippedFile(t *testing.T) {
 		}
 	}
 	// engine 2 (the first cfm-edge of 2026-12-24) has not 415's checks
-	if got, newer := r.LoadProblem([]byte(line(r, "2", "loaded=3 not_loaded=415:engine_min%203"))); got != "" || IDs(newer) != "415" {
+	if got, newer := r.LoadProblem([]byte(line(r, "2", "loaded=3 not_loaded=415:engine_min%203%3A%20this%20engine%20is%202"))); got != "" || IDs(newer) != "415" {
 		t.Errorf("engine 2: %q, newer %v", got, newer)
 	}
 	if got, newer := r.LoadProblem([]byte(line(r, "3", "loaded=4"))); got != "" || len(newer) != 0 {

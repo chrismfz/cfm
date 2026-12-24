@@ -631,9 +631,10 @@ local CFG = {
   -- rules configs/cfm-waf.rules carries mean anything here.
   -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rules 402 and
   -- 415 since 2026-12-24; the Lua decides all three (415 at "native" too: its
-  -- two waivers need the Lua, and that step is not built). 426 reads each uploaded file whole: in
-  -- the window the Lua decides like the others, past it only the engine reads,
-  -- and its match is 426's own hit (logonly); "lua" here switches that off.
+  -- two waivers need the Lua, and that step is not built). 426 reads each
+  -- uploaded file whole: in the window the Lua decides like the others, past it
+  -- only the engine reads, and its match is 426's own hit (logonly); "lua" here
+  -- switches that off.
   native_source = { [402] = "shadow", [415] = "shadow", [416] = "shadow", [426] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
@@ -1197,8 +1198,11 @@ local function native_tag_416(kind, headers)
 end
 -- Rule 402's engine tag is the Lua's own, and so is 426's.
 local function native_tag_same(tag) return tag end
--- Rule 415's, where the Lua blocks on a PHP opener: the engine tells a short tag
--- only chance put there apart, the Lua's tag does not.
+-- Rule 415's, where the Lua blocks on a short tag that only chance put there: the
+-- engine has a tag of its own for one. Where the Lua blocks on code, that tag is
+-- a disagreement: the engine missed the code. The other way round is an agreement
+-- and proves nothing about the chance test: the Lua stops at the first file, and
+-- the engine's code may be a later one's.
 local function native_tag_415(tag)
   return tag == "UPLOAD_PHP_TAG_CHANCE" and "UPLOAD_PHP_TAG_DEEP" or tag
 end
@@ -3697,7 +3701,7 @@ local function check_impl(ctx, st)
     if mode ~= "disabled"
        and body_inspect_ok
        and not legit_archive_upload then
-      local tag, waived = det.detect_upload_content_deep(body, headers, raw_uri, args, ctx.host)
+      local tag, chance = det.detect_upload_content_deep(body, headers, raw_uri, args, ctx.host)
       -- NATIVE: stage 1 (shadow, CFG.native_source[415]): cfm-edge's engine
       -- (engine 3) reads the same files. The Lua decides, so the answer is not
       -- taken. Compared without the file's extension, which only the Lua names,
@@ -3707,8 +3711,8 @@ local function check_impl(ctx, st)
       -- the Lua on those two endpoints.
       if det.upload_content_deep_compared(headers) then
         local rid415 = RULE_IDS.rule_upload_content_deep
-        local said = tag and tag:match("^[^:]+") or waived
-        native_decide(rid415, said, said == "UPLOAD_PHP_TAG_DEEP" and native_tag_415 or native_tag_same,
+        local said = tag and tag:match("^[^:]+") or chance
+        native_decide(rid415, said, (tag and chance) and native_tag_415 or native_tag_same,
           headers, ctx.host, uri, critical_only or (skip_rule_ids and skip_rule_ids[rid415]) or false,
           det.upload_content_deep_why, body)
       end

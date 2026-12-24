@@ -49,8 +49,9 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 	return top, rules
 }
 
-// nativeEngineReleased is the newest engine a released cfm-edge runs
-// (modules/cfm_waf/src/rules.rs ENGINE). A rule's engine_min may not pass it:
+// nativeEngineReleased is the newest engine of a cfm-edge that is released before
+// this file ships (modules/cfm_waf/src/rules.rs ENGINE). A rule's engine_min may
+// not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
 const nativeEngineReleased = 3

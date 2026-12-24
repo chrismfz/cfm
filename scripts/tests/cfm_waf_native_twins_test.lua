@@ -27,27 +27,29 @@ local binary, shell_like = inner(deep, "bf415_binary_magic"), inner(deep, "bf415
 
 local FORM = { ["content-type"] = "multipart/form-data; boundary=b" }
 -- Rule 415's answers against the engine's: on an ordinary endpoint, and as an
--- attachment in Roundcube, where the Lua lets a chance short tag go (a second
--- value then says so). Whether each hits is the same everywhere. So is the tag of
--- one file, but where a chance opener stands in front of `<jsp:`: the Lua names
--- the opener, the engine the JSP. With more files the tag may be another one's.
+-- attachment in Roundcube, where the Lua lets a chance short tag go. (The second
+-- value says that the tag was one: the engine names it apart.) Whether each hits
+-- is the same everywhere. So is the tag of one file, but where a chance opener
+-- stands in front of `<jsp:`: the Lua names the opener, the engine the JSP. With
+-- more files the tag may be another one's.
 -- Gives back the engine's answer when the two agree.
 local function rule_415(one)
   return function(s, want)
-    local tag, waived = deep(s, FORM)
+    local tag, chanced = deep(s, FORM)
     local rtag, rwaived = deep(s, FORM, "/cpsess1/3rdparty/roundcube/", "_action=upload", "webmail.a.gr")
     local chance = want == "UPLOAD_PHP_TAG_CHANCE"
     local hit = want ~= "nil"
     tag, rtag = tag and tag:match("^[^:]+"), rtag and rtag:match("^[^:]+")
-    local ok = (tag ~= nil) == hit and waived == nil
+    local ok = (tag ~= nil) == hit
       and (rtag ~= nil) == (hit and not chance)
       and (rtag ~= nil or (rwaived == "UPLOAD_PHP_TAG_CHANCE") == chance)
     if ok and one and hit then
       ok = (chance or rtag == want)
-        and (want == "UPLOAD_JSP_TAG_DEEP" or tag == (chance and "UPLOAD_PHP_TAG_DEEP" or want))
+        and (want == "UPLOAD_JSP_TAG_DEEP" and (tag == want or chanced ~= nil)
+             or tag == "UPLOAD_PHP_TAG_DEEP" and (chanced ~= nil) == chance)
     end
     return ok and want
-      or tostring(tag) .. "/" .. tostring(waived) .. ", in Roundcube " .. tostring(rtag) .. "/" .. tostring(rwaived)
+      or tostring(tag) .. "/" .. tostring(chanced) .. ", in Roundcube " .. tostring(rtag) .. "/" .. tostring(rwaived)
   end
 end
 

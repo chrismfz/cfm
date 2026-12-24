@@ -1633,31 +1633,37 @@ the promotion. 402's block and ban are unchanged.
 Lua twins are tested against, and the rules they are of.
 
 **Rule 415 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
-needs an engine 3 (the next cfm-edge); on an older one the Lua is alone and
-`edge_health` lists 415 under `needs_newer_engine`. As for 402, it needs
-`cfm_body on`: without it 415 is always `nr=415`. What differs from 402:
+needs engine 3 (the first cfm-edge after 1.31.11-20261224.031015); on an older
+one the Lua is alone and `edge_health` lists 415 under `needs_newer_engine`. As
+for 402, it needs `cfm_body on`: without it 415 is always `nr=415`. What differs
+from 402:
 
 - **The tag is compared without the extension** (`UPLOAD_PHP_TAG_DEEP:jpg` is the
   engine's `UPLOAD_PHP_TAG_DEEP`).
 - **`UPLOAD_PHP_TAG_CHANCE`** is the engine's name for a short tag that only
   chance put in a binary file. The Lua lets such a match go on Roundcube's upload
-  and WordPress's media upload ("Rule 415"), and blocks everywhere else. Where
-  it lets one go, the line and the counts say so with the same word
-  (`lua=UPLOAD_PHP_TAG_CHANCE`): `both_hit` then means that both saw it, and the
-  request goes through as before.
+  and WordPress's media upload ("Rule 415"), and blocks everywhere else, where the
+  two agree. (Where the Lua blocks on code, `_CHANCE` is a disagreement. Where it
+  blocks on chance and the engine says code, the two agree, since the code may be
+  a later file's: agreement on ordinary uploads says nothing about the chance
+  test, only the two endpoints do.) Where it lets one go, the line and the
+  counts say so with the same word (`lua=UPLOAD_PHP_TAG_CHANCE`): `both_hit` then
+  means that both saw it, and the request goes through as before.
 - **Compared only where both read 16 KB.** A Content-Type that also names another
   type with a larger budget, or an operator's `body_scan_budget.multipart`, is not
-  compared and not counted.
+  compared and not counted, nor is any request where `CFM_WAF_BODY_MAX_LEN` is
+  below 16384.
 - **415 runs late.** A request that 402 or another block rule stops first is
   never compared.
 - **`why=`** (`upload_content_deep_why`) gives, for the first file with each opener,
-  `php:` / `short:` / `jsp:` `<n>@<start>/<fn>/<name>`. Expected, beside 402's
+  `php:` / `short:` (code) / `chance:` / `jsp:` `<n>@<start>/<fn>/<name>`. Expected, beside 402's
   classes (`empty`, `bad`, `ct:other`, `ctl1:empty`, `joined:1`, a high `<n>`): two hits
   with another tag when there are two openers (the Lua goes file by file, the
   engine opener by opener). Anything else is a bug.
-- **`native_source[415] = "native"` does nothing yet:** the Lua still decides. A
-  `_CHANCE` hit names one file, and the Lua lets files go one by one, so that step
-  must keep the Lua on those two endpoints.
+- **`native_source[415] = "native"` is not for use yet:** the Lua still decides,
+  and the `kind=waf_parity` lines stop. A `_CHANCE` hit names one file, and the
+  Lua lets files go one by one, so that step must keep the Lua on those two
+  endpoints.
 
 Tokens the engine writes since version 2:
 

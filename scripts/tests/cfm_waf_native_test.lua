@@ -426,6 +426,13 @@ do
   -- and not in Roundcube: the Lua lets it go, and both saw it
   r, n = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES } })))
   check(r == nil and n == 0 and C().both_hit == 1 and C().agree == 1, "415, let go and seen by both")
+  -- the Lua blocks on code and the engine saw only chance bytes: it missed the
+  -- code, though the Lua's tag is the one a chance match gets
+  r, n, l = ask(hit415(CHANCE), form({ { FILE, JPG .. "<?$a=f();" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().differ == 1 and l:find("lua=" .. DEEP .. " native=" .. CHANCE .. " ", 1, true),
+    "415, code the engine took for chance: " .. l)
+  r, n, l = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES }, { FILE, "<?php x" } })))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().differ == 1, "415, let go, then code the engine missed: " .. l)
   -- let go by the Lua, and the engine saw nothing, or code: it says so
   r, n, l = ask(NONE, roundcube(form({ { FILE, BYTES } })))
   check(r == nil and n == 1 and C().lua_only == 1 and l:find("rule=415 lua=" .. CHANCE .. " native=- ", 1, true),
@@ -472,13 +479,24 @@ do
   r, n, l = ask(hit415(JSP), form({ { FILE, BYTES .. "<jsp:x" } }))
   check(r == W .. DEEP .. ":jpg" and n == 1 and C().both_hit == 1
         and l:find("lua=" .. DEEP .. " native=" .. JSP .. " ", 1, true)
-        and l:find(",short:1@(%d+)/set/ok,jsp:1@%1/set/ok$"), "415, chance and a JSP: " .. l)
+        and l:find(",chance:1@(%d+)/set/ok,jsp:1@%1/set/ok$"), "415, chance and a JSP: " .. l)
   r, n, l = ask(hit415(DEEP), form({ { FILE, "<jsp:x" }, { FILE, "<?php x" } }))
   check(r == W .. JSP .. ":jpg" and n == 1 and l:find(",php:2@%d+/set/ok,jsp:1@%d+/set/ok$"), "415, two files: " .. l)
   r, n, l = ask(NONE, form({ { 'name="f"; filename=""', "<?php x" } }))
   check(r == W .. DEEP .. ":none" and n == 1 and l:find(",php:1@%d+/empty/ok$"), "415, no filename: " .. l)
   r, n, l = ask(NONE, form({ { 'name="a]"; filename="a"', "x" }, { FILE, "<?=system('id')" } }))
   check(n == 1 and l:find(",short:2@%d+/set/bad$"), "415, behind a refused name: " .. l)
+  -- code and chance apart: chance let go in file 1, code in a part PHP drops
+  r, n, l = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES }, { 'name="f"; filename=""', "<?=system('id')" } })))
+  check(r == W .. DEEP .. ":none" and n == 1 and l:find(",short:2@%d+/empty/ok,chance:1@%d+/set/ok$"),
+    "415, chance, then code PHP does not store: " .. l)
+  -- the first file with each opener is the one named
+  r, n, l = ask(NONE, form({ { FILE, BYTES }, { FILE, BYTES }, { FILE, "<?php x" }, { FILE, "<?php x" } }))
+  check(n == 1 and l:find(",php:3@%d+/set/ok,chance:1@%d+/set/ok$"), "415, the first php and chance: " .. l)
+  r, n, l = ask(NONE, form({ { FILE, "<?=f();" }, { FILE, "<?=f();" }, { FILE, "<jsp:x" }, { FILE, "<jsp:x" } }))
+  check(n == 1 and l:find(",short:1@%d+/set/ok,jsp:3@%d+/set/ok$"), "415, the first short and jsp: " .. l)
+  r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(16384) .. "<?php x" } }))
+  check(r == nil and n == 1 and l:find(",files:1,joined:0$"), "415, a file that goes past 16 KB: " .. l)
   r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(16384) }, { FILE, "<?php x" } }))
   check(r == nil and n == 1 and l:find(",files:2,joined:0$"), "415, past 16 KB is not named: " .. l)
   r, n, l = ask(NONE, form({ { 'name="zzname"; filename="zzfile.zze"', "<?php zzbody" } }))
@@ -505,7 +523,16 @@ do
   r = apart(NONE, form(PHP), "an operator's budget")
   check(r == W .. DEEP .. ":jpg", "415, an operator's budget: the Lua's hit")
   cfg.body_scan_budget.multipart = budget
+  -- the most of a body cfm.lua hands over (32 KB here) is below what the engine reads
+  local bytes = det.NATIVE_415_BYTES
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = 65536, 65536
+  r = apart(NONE, form(PHP), "a lower body cap")
+  check(r == W .. DEEP .. ":jpg", "415, a lower body cap: the Lua's hit")
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = 32768, 32768
+  check(det.upload_content_deep_compared({ ["content-type"] = "multipart/form-data; boundary=b" }), "415, the cap itself")
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = bytes, budget
   check(apart(NONE, form(PHP, "text/plain"), "no multipart") == nil, "415, no multipart")
+  check(apart(NONE, form(PHP, "application/xml"), "XML, 16 KB too") == nil, "415, XML")
   local c = form(PHP); c.skip_rule_ids = { [415] = true }
   check(apart(NONE, c, "excluded") == nil, "415, excluded")
   c = form(PHP); c.critical_only = true
