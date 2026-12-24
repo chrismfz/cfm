@@ -208,10 +208,10 @@ type GeoRanges struct {
 	// ::ffff:0:0/96 is never among them: a lookup takes such an address for
 	// IPv4 before it opens the tree.
 	IPv4At []netip.Prefix
-	// Below64 counts the records longer than a /64 (IPv4's prefixes apart)
-	// that differ from the largest part of their /64, whose value V6 has for
-	// all of it. MaxMind's file of July 2018 had some, December 2026's none.
-	Below64 int
+	// Divided64 counts the /64s (IPv4's prefixes apart) with a record that
+	// differs from their largest part, whose value V6 has for all of it. Not
+	// the records: one /64 of IPLocate's can hold a hundred of them.
+	Divided64 int
 }
 
 // Ranges reads the whole database. value is called once for each distinct
@@ -387,9 +387,10 @@ func (w *geoWalk) walk6(node uint, hi uint64, depth int) error {
 			return err
 		}
 		w.put6(hi, b.value)
-		for v, n := range b.records {
+		for v := range b.records {
 			if v != b.value {
-				w.out.Below64 += n
+				w.out.Divided64++
+				break
 			}
 		}
 		return nil
@@ -402,9 +403,9 @@ func (w *geoWalk) walk6(node uint, hi uint64, depth int) error {
 
 // block64 is what one /64 holds when it is divided further.
 type block64 struct {
-	depth   int            // of its largest part, 0 = none yet
-	value   uint32         // that part's
-	records map[uint32]int // records by value
+	depth   int             // of its largest part, 0 = none yet
+	value   uint32          // that part's
+	records map[uint32]bool // the values of its records
 }
 
 // below64 reads a divided /64: it looks for IPv4's prefixes (::/96 is one)
@@ -428,9 +429,9 @@ func (w *geoWalk) below64(node uint, hi, lo uint64, depth int, b *block64) error
 		}
 		if node > w.count {
 			if b.records == nil {
-				b.records = map[uint32]int{}
+				b.records = map[uint32]bool{}
 			}
-			b.records[v]++
+			b.records[v] = true
 		}
 		return nil
 	case depth == 128:

@@ -29,7 +29,8 @@ const geoUsage = `Usage: cfm edge geo [status]
             says whether the daemon would refuse them
   build     make it again now (the daemon looks for new databases every 5
             minutes). --accept-shrink writes a table the daemon refused for
-            covering far less than the one before, or for older databases
+            covering far less than the one before, for older databases, or for
+            too many divided /64s
 Nothing at the edge reads the table yet (cfm-edge NATIVE-GEO.md, phase G1).
 `
 
@@ -132,8 +133,8 @@ func geoStatus(out io.Writer) int {
 		rc = 1
 	default:
 		fmt.Fprintf(out, "  Last build: %s, %.2f s (%.2f s CPU), %d bytes", st.At.Format(time.RFC3339), st.Seconds, st.CPU, st.Bytes)
-		if st.Below64 > 0 {
-			fmt.Fprintf(out, ", %d records longer than a /64", st.Below64)
+		if st.Divided64 > 0 {
+			fmt.Fprintf(out, ", %d /64s with one answer for several", st.Divided64)
 		}
 		fmt.Fprintln(out)
 	}
@@ -174,8 +175,8 @@ func geoCheck(out, errOut io.Writer, o geoOpts) int {
 		var size int
 		if t, size, err = edgegeo.InMemory(src); err == nil {
 			n := t.Counts()
-			fmt.Fprintf(out, "table made in %.2f s: %d bytes, %d IPv4 ranges, %d IPv6 ranges, %d countries, %d ASNs\n",
-				time.Since(t0).Seconds(), size, n.IPv4, n.IPv6, n.Countries, n.ASNs)
+			fmt.Fprintf(out, "table made in %.2f s: %d bytes, %d IPv4 ranges, %d IPv6 ranges, %d countries, %d ASNs, %d divided /64s\n",
+				time.Since(t0).Seconds(), size, n.IPv4, n.IPv6, n.Countries, n.ASNs, t.Divided64)
 		}
 	}
 	if err != nil {

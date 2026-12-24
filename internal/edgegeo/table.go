@@ -105,9 +105,9 @@ type pair struct {
 type Table struct {
 	Country, ASN DB
 	Prefixes     []Prefix
-	// Below64 is enrich.GeoRanges' count, over both databases. It is not in
+	// Divided64 is enrich.GeoRanges' count, over both databases. It is not in
 	// the file.
-	Below64    int
+	Divided64  int
 	rev        uint32
 	start6     []uint64
 	start4     []uint32

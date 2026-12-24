@@ -208,7 +208,9 @@ func TestRecordsLongerThanA64(t *testing.T) {
 	c.Nets = append(c.Nets,
 		mmdbtest.Net{CIDR: "2a02:587:5:6::1/128", Record: city("NO")},
 		mmdbtest.Net{CIDR: "2a02:587:5:7::/65", Record: city("SE")},
-		mmdbtest.Net{CIDR: "2a02:587:5:8::1/128", Record: city("GR")}) // as around it
+		mmdbtest.Net{CIDR: "2a02:587:5:8::1/128", Record: city("GR")}, // as around it
+		mmdbtest.Net{CIDR: "2a02:587:5:6::5/128", Record: city("NO")}, // the first /64 again
+		mmdbtest.Net{CIDR: "2a02:587:5:6::9/128", Record: city("FI")})
 	s := open(t, &c, nil)
 	tb, err := Build(s)
 	if err != nil {
@@ -221,8 +223,8 @@ func TestRecordsLongerThanA64(t *testing.T) {
 	if err != nil || r.Wrong != 0 || r.Below64 == 0 {
 		t.Errorf("%v %+v", err, r)
 	}
-	if tb.Below64 != 2 { // NO and one half of the other: GR is as around it
-		t.Errorf("Below64 = %d", tb.Below64)
+	if tb.Divided64 != 2 { // /64s, not records: 5:6 has three, 5:8 none that differs
+		t.Errorf("Divided64 = %d", tb.Divided64)
 	}
 	if err := tb.refuse(nil, Limits{}); err == nil {
 		t.Error("a database that divides a tenth of its /64s passed")
@@ -757,9 +759,16 @@ func TestRefuse(t *testing.T) {
 		}
 	}
 	divided := tab(KindMaxMind, 3000, 0)
-	divided.Below64 = 1
-	if divided.refuse(last, Limits{AcceptShrink: true}) == nil {
-		t.Error("a database that divides its /64s was accepted as a shrink")
+	divided.Divided64 = divided.Counts().IPv6 / 20
+	if err := divided.refuse(last, Limits{}); err != nil {
+		t.Errorf("one /64 in twenty: %v", err)
+	}
+	divided.Divided64++
+	if err := divided.refuse(last, Limits{}); err == nil || !strings.Contains(err.Error(), "--accept-shrink") {
+		t.Errorf("more than one /64 in twenty: %v", err)
+	}
+	if err := divided.refuse(last, Limits{AcceptShrink: true}); err != nil {
+		t.Errorf("accepted, and refused: %v", err)
 	}
 }
 
