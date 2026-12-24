@@ -29,6 +29,9 @@ Requires: libmaxminddb-devel
 # an older cfm-edge refuses it. The first build with own= (cfm-edge #116). Only
 # where cfm-edge is installed; dnf then upgrades both together.
 Conflicts: cfm-edge < 1.31.11-20261224.020610
+# In one transaction cfm-edge goes first: %%post's config deploy looks at the
+# installed binary, and nothing runs it again after a refusal.
+OrderWithRequires: cfm-edge
 
 %description
 cfm: local nftables manager (block/allow with optional TTL), plus simple list/unlist/flush.

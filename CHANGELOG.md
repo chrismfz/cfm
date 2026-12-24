@@ -34,8 +34,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   cfm-edge, install the older CFM first.
 - **`cfm edge on` waits for the edge to have a certificate.** With nothing to
   serve yet (a new node) it waits 10 s, leaves the redirect off and lets the
-  daemon turn it on when there is one; `cfm edge panel on` refuses. A node
-  with no certificate at all stays behind its origin.
+  daemon turn it on when there is one; `cfm edge panel on` does the same. A
+  node with no certificate at all stays behind its origin.
 - `/cfm-admin/lua-stats` reports `certs` in place of `sslcache`; the dashboard
   shows either. The daemon no longer reloads the edge at its first
   certificates: the store finds the file by itself.

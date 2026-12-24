@@ -58,7 +58,8 @@ func ShippedLine(conf string) (string, bool) {
 	return "", false
 }
 
-// Shipped reports whether the live configuration holds the directive itself.
+// Shipped reports whether the live configuration has cfm-edge's own store with
+// no Lua behind it: the directive itself, own=on.
 // An error (the file is there and cannot be read) is unknown, never "no".
 func Shipped() (bool, error) {
 	b, err := os.ReadFile(MainConf)
@@ -68,8 +69,15 @@ func Shipped() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, ok := ShippedLine(string(b))
-	return ok, nil
+	line, ok := ShippedLine(string(b))
+	if !ok {
+		return false, nil
+	}
+	p, err := Parse(line)
+	if err != nil {
+		return false, err
+	}
+	return p.OwnOn(), nil
 }
 
 // EdgeBin is the installed cfm-edge binary.

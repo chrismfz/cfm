@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"strconv"
 	"testing"
 	"time"
@@ -19,7 +20,8 @@ type onBackend struct {
 	on, panelOn int
 }
 
-func (b *onBackend) DNATOn(string, string, int, int) error { b.on++; return nil }
+func (b *onBackend) DNATOn(string, string, int, int) error   { b.on++; return nil }
+func (b *onBackend) DNATStatus(string, string) (bool, error) { return b.on > 0, nil }
 func (b *onBackend) ListChainText(string, string, string) (string, error) {
 	return "", errors.New("not in this test")
 }
@@ -60,8 +62,19 @@ func TestDNATOnWaitsForTheCertificateStore(t *testing.T) {
 	if on, present := LoadIntent(ScopeWeb); !present || !on {
 		t.Fatalf("the intent must be kept for the failsafe: on=%v present=%v", on, present)
 	}
-	if rc := RunCLI([]string{"cpanel", "on"}, be); rc != 1 || be.panelOn != 0 {
+	oPaths, oState, oDet, oExec := panelListenerChallengeConfigPaths, panelChallengeModeStatePath, panelListenerServiceDetector, execCommand
+	defer func() {
+		panelListenerChallengeConfigPaths, panelChallengeModeStatePath, panelListenerServiceDetector, execCommand = oPaths, oState, oDet, oExec
+	}()
+	panelListenerChallengeConfigPaths = nil
+	panelChallengeModeStatePath = t.TempDir() + "/panel"
+	panelListenerServiceDetector = func() string { return "cfm-edge" }
+	execCommand = func(string, ...string) *exec.Cmd { return exec.Command("true") }
+	if rc := RunCLI([]string{"cpanel", "on", "--priority", "-150"}, be); rc != 1 || be.panelOn != 0 {
 		t.Fatalf("panel: rc=%d PanelDNATOn calls=%d", rc, be.panelOn)
+	}
+	if !loadPersistedPanelChallengeEnabled() || PanelStartupPriority() != -150 {
+		t.Fatalf("panel: must be remembered with its priority, got %v %d", loadPersistedPanelChallengeEnabled(), PanelStartupPriority())
 	}
 	// loaded while it waits
 	stubEdgeStore(t, " native_own=empty", " native_own=empty", "")

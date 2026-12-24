@@ -857,7 +857,8 @@ dict. What `own=on` does is step A's text above.
   the daemon has written its first snapshot (seconds after its start), with
   no reload needed. Until then `cfm edge on` waits 10 s, then leaves the
   redirect off, remembers that you want it on (the daemon turns it on when
-  the edge can serve) and exits 1; `cfm edge panel on` refuses. **A node with
+  the edge can serve, at cfm.conf's priority) and exits 1; `cfm edge panel on`
+  does the same. **A node with
   no certificate at all never goes behind the edge.**
 - **The daemon's reload of the edge** at its first certificates is not done:
   the store finds the file by itself.

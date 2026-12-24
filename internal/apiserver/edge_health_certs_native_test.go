@@ -284,6 +284,8 @@ func TestNativeFresh_Own(t *testing.T) {
 		{"breaker", "breaker", "ok", "v1", "open", 0, "critical", "more than one pair", "own off"},
 		{"empty", "empty", "empty", "", "on", 0, "critical", "cannot serve this node (own=on, empty)", "own off"},
 		{"damaged", "damaged", "bad", "", "on", 0, "critical", "(own=on, damaged)", "own off"},
+		{"empty, not yet said", "on", "empty", "", "on", 0, "warn", "no other store stands behind it", "few seconds"},
+		{"not loaded", "on", "notconf", "", "on", 0, "warn", "workers", "reload the edge"},
 		{"a pair aside", "on", "ok", "v1", "on", 1, "critical", "1 certificate pair(s) set aside", "sni="},
 		{"no slot", "on", "busy", "", "on", 0, "warn", "without a reader slot", "each run asks one worker"},
 		{"behind", "on", "ok", "v0", "on", 0, "critical", "are not served", "own off"},

@@ -774,6 +774,11 @@ func TestShipped(t *testing.T) {
 	if on, err := Shipped(); !on || err != nil {
 		t.Fatal(on, err)
 	}
+	// a hand-made shadow line: the Lua still serves
+	write(MainConf, "http {\n    cfm_certs_shadow /d.json;\n}\n")
+	if on, err := Shipped(); on || err != nil {
+		t.Fatal(on, err)
+	}
 	// unreadable is unknown, never the drop-in's word
 	if err := os.Remove(MainConf); err != nil {
 		t.Fatal(err)

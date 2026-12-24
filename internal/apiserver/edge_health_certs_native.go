@@ -187,8 +187,12 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	// shipped: CFM's own configuration, so no switch and no Lua store
 	shipped := edgeHealthCertsShipped()
 	ownOff := "`cfm edge certs own off` brings the Lua back"
+	notLoaded := edgecerts.DropIn + " exists but the running edge's workers have no native store: the drop-in is not loaded (a reload pending, or CFM's config does not include it)"
+	noLookup := "upgrade cfm-edge, or remove " + edgecerts.DropIn
 	if shipped {
-		ev["shipped"] = true
+		ev["shipped"], ev["drop_in"] = true, edgecerts.MainConf
+		notLoaded = edgecerts.MainConf + " has the certificate store, but the running edge's workers do not: it runs an older configuration (a reload pending or refused)"
+		noLookup = "upgrade cfm-edge"
 		ownOff = edgecerts.ShippedWayBack
 	}
 	// alone: the Lua's store does not stand behind the native one
@@ -240,11 +244,15 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 			"deploy CFM's edge config (the package's deploy) and reload the edge")
 	case "none":
 		return sev.add(check, "unknown", "the running cfm-edge has no native lookup (cfm_certs_lookup_v1): nothing to compare", ev,
-			"upgrade cfm-edge, or remove "+edgecerts.DropIn)
+			noLookup)
 	case "notconf":
-		return sev.add(check, "warn", edgecerts.DropIn+" exists but the running edge's workers have no native store: the drop-in is not loaded (a reload pending, or CFM's config does not include it)", ev,
+		return sev.add(check, "warn", notLoaded, ev,
 			"`cfm-edge -t` then reload the edge; `cfm edge check` shows certs-serve")
 	case "empty":
+		if nat.own != "" {
+			return sev.add(check, "warn", "the native store holds nothing yet and no other store stands behind it (own=on): every name gets the self-signed certificate until it has loaded, and after 5 s /__ssl_debug answers 503", ev,
+				"run it again in a few seconds; edge_error_tail with `cfm_certs_shadow` shows why the file is not taken")
+		}
 		if alone {
 			return sev.add(check, "warn", "the native store holds nothing and the Lua's store sleeps behind it (alone=on; "+nat.luaStore+"): it wakes by itself, and until it has loaded the worker serves the self-signed certificate", ev,
 				"edge_error_tail with `cfm_certs_shadow` shows why the file is not taken; `cfm edge certs alone off` keeps the Lua's store loaded")
