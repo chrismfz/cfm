@@ -39,12 +39,15 @@ func TestOneshotCrowdGate(t *testing.T) {
 		t.Fatalf("live gate: %q %v", g, ok)
 	}
 	for name, mut := range map[string]func(*vpReadings){
-		"one country":        func(r *vpReadings) { r.b.ccTopN = 40 },
-		"few countries":      func(r *vpReadings) { r.b.ccN = 7 },
-		"people browse":      func(r *vpReadings) { r.b.oneshotPct = 55 },
-		"small crowd":        func(r *vpReadings) { r.b.oneshotN = 49 },
-		"mostly crawlers":    func(r *vpReadings) { r.botIPs = 40 },
-		"capped bot-UA set":  func(r *vpReadings) { r.botCapped = true },
+		"one country":       func(r *vpReadings) { r.b.ccTopN = 40 },
+		"few countries":     func(r *vpReadings) { r.b.ccN = 7 },
+		"people browse":     func(r *vpReadings) { r.b.oneshotPct = 55 },
+		"small crowd":       func(r *vpReadings) { r.b.oneshotN = 49 },
+		"mostly crawlers":   func(r *vpReadings) { r.botIPs = 40 },
+		"capped bot-UA set": func(r *vpReadings) { r.botCapped = true },
+		"no asset tell, from outside": func(r *vpReadings) {
+			r.b.oneshotPct, r.refIntPct, r.refIntN = 10, 0, 90
+		},
 		"concentration only": func(r *vpReadings) { r.b.ccTopN, r.b.uaTopPct = 40, 90 },
 	} {
 		x := farmCrowd()
@@ -102,9 +105,10 @@ func TestOneshotCrowdShadow(t *testing.T) {
 	e.cfg.ChallengeSuspiciousHolddown = 25 * time.Minute
 	e.challengeExcludes = newExcludeStore(filepath.Join(dir, "ch.json"))
 	now := time.Now()
-	v := &vhostShort{shapeOn: true,
-		ipsDyn:    map[string]int{"192.0.2.1": 1, "192.0.2.2": 1, "192.0.2.3": 4},
-		ipsStatic: map[string]int{"192.0.2.3": 9}}
+	v := &vhostShort{shapeOn: true, // one page, two assets (not enough), a person, a bot UA
+		ipsDyn:    map[string]int{"192.0.2.1": 1, "192.0.2.2": 1, "192.0.2.3": 4, "192.0.2.4": 4},
+		ipsStatic: map[string]int{"192.0.2.2": 2, "192.0.2.3": 3, "192.0.2.4": 9},
+		botIPs:    map[string]struct{}{"192.0.2.4": {}}}
 	row := func(h string, uniq int) SuspiciousRow { return SuspiciousRow{Host: h, UniqueIPs: uniq, Score: 0.5} }
 	run := func(h string, uniq int, chal string, r vpReadings, at time.Time) {
 		e.oneshotCrowdShadow(row(h, uniq), chal, v, r, " clients=52 contra=-", at)
@@ -112,7 +116,7 @@ func TestOneshotCrowdShadow(t *testing.T) {
 	quiet := vpReadings{ok: true, ips: 25, clients: 22, staticPct: 60, b: browserReadings{gateOpen: true}}
 
 	run("cold.gr", 143, "none", farmCrowd(), now) // no memory of its assets
-	for _, h := range []string{"moto.gr", "armed.gr", "bar.gr", "excl.gr"} {
+	for _, h := range []string{"moto.gr", "armed.gr", "bar.gr", "excl.gr", "byp.gr", "own.gr", "off.gr"} {
 		for i := 3; i > 0; i-- {
 			run(h, 25, "none", quiet, now.Add(-time.Duration(i)*time.Hour))
 		}
@@ -126,6 +130,15 @@ func TestOneshotCrowdShadow(t *testing.T) {
 	run("armed.gr", 143, "auto", farmCrowd(), now)
 	run("bar.gr", 150, "none", farmCrowd(), now)
 	run("excl.gr", 143, "none", farmCrowd(), now)
+	e.cfg.ChallengeHostBypass = []string{"byp.gr"}
+	run("byp.gr", 143, "none", farmCrowd(), now)
+	e.cfg.ChallengeLog = false
+	run("off.gr", 143, "none", farmCrowd(), now)
+	e.cfg.ChallengeLog = true
+	// own.gr: over the bar only by the challenge page's own addresses.
+	own := row("own.gr", 170)
+	own.OwnKnown, own.OwnFrac, own.NoOwnKnown, own.UniqNoOwn = true, 0.4, true, 120
+	e.oneshotCrowdShadow(own, "none", v, farmCrowd(), "", now)
 
 	// ad.gr: 12 of its 40 arrivals (30 %) came from a search: held, not
 	// silent. few.gr: 4 of 40, under the bar.
@@ -149,6 +162,12 @@ func TestOneshotCrowdShadow(t *testing.T) {
 			run(h, 25, "none", quiet, at.Add(-time.Duration(i)*time.Hour))
 		}
 		run(h, 143, "none", farmCrowd(), at.Add(volBin+time.Second))
+		// Two bins on nobody arrived: ad.gr writes its own would_arm line
+		// inside the held line's holddown.
+		volNow(vhostVol, at.Add(3*volBin+time.Second))
+		if h == "ad.gr" {
+			run(h, 143, "none", farmCrowd(), at.Add(3*volBin+time.Second))
+		}
 	}
 
 	b, _ := os.ReadFile(p)
@@ -156,17 +175,18 @@ func TestOneshotCrowdShadow(t *testing.T) {
 	if strings.Count(got, `"action":"would_arm_held"`) != 1 {
 		t.Fatalf("want one held line:\n%s", got)
 	}
-	for _, l := range strings.Split(got, "\n") {
-		if strings.Contains(l, `"host":"ad.gr"`) && (!strings.Contains(l, `"action":"would_arm_held"`) || !strings.Contains(l, `"held_by":"ref_ext"`)) {
-			t.Fatalf("ad.gr not held: %s", l)
-		}
-		if strings.Contains(l, `"host":"few.gr"`) && !strings.Contains(l, `"action":"would_arm"`) {
-			t.Fatalf("few.gr held: %s", l)
-		}
+	ad, few := onlyHost(got, "ad.gr"), onlyHost(got, "few.gr")
+	if len(ad) != 2 || !strings.Contains(ad[0], `"held_by":"ref_ext"`) || !strings.Contains(ad[1], `"action":"would_arm"`) {
+		t.Fatalf("ad.gr: %v", ad)
 	}
-	got = strings.Join(filterLines(got, "ad.gr", "few.gr"), "\n")
-	if n := strings.Count(got, `"action":"would_arm"`); n != 2 || strings.Count(got, `"host":"moto.gr"`) != 2 {
-		t.Fatalf("would_arm lines = %d, want moto.gr twice:\n%s", n, got)
+	if len(few) != 1 || !strings.Contains(few[0], `"action":"would_arm"`) {
+		t.Fatalf("few.gr: %v", few)
+	}
+	if len(onlyHost(got, "own.gr")) != 1 {
+		t.Fatalf("own.gr: the own endpoints' addresses counted:\n%s", got)
+	}
+	if n := strings.Count(got, `"reason":"oneshot_crowd"`); n != 6 || len(onlyHost(got, "moto.gr")) != 2 {
+		t.Fatalf("lines = %d, want 6 (moto.gr and ad.gr twice, few.gr and own.gr once):\n%s", n, got)
 	}
 	for _, want := range []string{`"reason":"oneshot_crowd"`, `"gate":"memory"`, `"people":"1/3"`, `"held_by":"-"`, `"ref_ext":"-"`, `"b_cc_top":"BR:17/52/22"`} {
 		if !strings.Contains(got, want) {
@@ -178,18 +198,38 @@ func TestOneshotCrowdShadow(t *testing.T) {
 	}
 }
 
-func filterLines(s string, drop ...string) []string {
+func onlyHost(s, host string) []string {
 	var out []string
-next:
 	for _, l := range strings.Split(s, "\n") {
-		for _, d := range drop {
-			if strings.Contains(l, `"host":"`+d+`"`) {
-				continue next
-			}
+		if strings.Contains(l, `"host":"`+host+`"`) {
+			out = append(out, l)
 		}
-		out = append(out, l)
 	}
 	return out
+}
+
+func TestRefExtHolds(t *testing.T) {
+	vr := func(ext, entries, n int) volReading {
+		return volReading{haveRef: true, ext: ext, entries: entries, n: n}
+	}
+	for _, c := range []struct {
+		name string
+		r    volReading
+		want bool
+	}{
+		{"a campaign", vr(45, 100, 150), true},
+		{"exactly 20 %", vr(20, 100, 100), true},
+		{"19 %", vr(19, 100, 100), false},
+		{"exactly 20 entries", vr(4, 20, 20), true},
+		{"19 entries", vr(19, 19, 19), false},
+		{"exactly 30 % of the bin", vr(30, 30, 100), true},
+		{"a farm on the site's own Referer", vr(29, 29, 100), false},
+		{"unread", volReading{ext: 90, entries: 100, n: 100}, false},
+	} {
+		if got := refExtHolds(c.r); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 // The vhost_features run feeds the memory: a vhost serving its own assets is
@@ -212,7 +252,11 @@ func TestVhostFeatures_FeedsAssetGate(t *testing.T) {
 		}
 	}
 	e.longwin.Tick(now, map[string]MiniMetrics{"own.gr": {RPSTotal: 1, UniqueIPs: 30}, "bare.gr": {RPSTotal: 1, UniqueIPs: 30}})
+	assetGates.note("gone.gr", now.Add(-25*time.Hour))
 	e.emitAbuseShadowVhostFeatures(now)
+	if assetGates.m["gone.gr"] != nil {
+		t.Fatal("the run did not prune")
+	}
 	if assetGates.m["own.gr"] == nil || assetGates.m["bare.gr"] != nil {
 		t.Fatalf("booked: %v", assetGates.m)
 	}

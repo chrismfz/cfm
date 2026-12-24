@@ -395,7 +395,7 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
   Of the second row's arms within 2 h: 225 farm, 188 challenged 30+ with under 5 % solving, 17 mid, 2 open, 0 people. GR/CY people in it: 4,897. One page and no asset from outside GR/CY: 343,743 (87 %).
 - **e-nautilia.gr** (orion) is why `ref_ext` is asked: its 13 heaviest episodes read 30–49 % people, `ref_ext` 22–54 %. One of its episodes had no `ref_ext` reading and passed.
 - **`vol_z` adds little:** it drops 62 % of the episodes and the people's share stays at 2.2 %.
-- **Limits:** the 1,057 have no challenge outcome, so "farm" is not confirmed there; the read used the live gate only.
+- **Limits:** the 1,057 have no challenge outcome, so "farm" is not confirmed there; the read used the live gate only, and `ref_ext` with no floor on its entries; the shadow asks 20+ entering clients that are 30 %+ of the bin's, so it holds fewer.
 - **Decided (operator):** a shadow, P11 (`challenge-arming.md` §5.3).
 
 ### 2026-12-24 afternoon — what keeps sites challenged, and the addresses that come back (8 nodes, read-only)

@@ -10,11 +10,12 @@ import (
 
 // The oneshot_crowd shadow (P11, 2026-12-24, LOG ONLY; docs/challenge-arming.md
 // P11): `[challenge][vhost] action=would_arm reason=oneshot_crowd` when an
-// unarmed vhost below the uniqIP arm bar has a crowd that is one page and no
-// asset per client (tellOneshot) AND comes from many countries
-// (tellCCSpread). motopegasus.com (2026-12-24) is why: a farm of residential
-// addresses held 85-143 addresses per 2 minutes, under the bar of 150, for
-// over three hours. The fleet read behind it (10 days, 8 nodes) is in
+// unarmed vhost below the uniqIP arm bar has a crowd that is mostly one page
+// and no asset per client (tellOneshot: 60 %+ of 50+ browser clients) AND
+// comes from many countries (tellCCSpread: 8+, the top one 50 % at most).
+// motopegasus.com (2026-12-24) is why: a farm of residential addresses read
+// uniqIP 143 at 19:07 and 80-132 on its later waves, under the bar of 150,
+// and armed only at 22:32. The fleet read behind it (10 days, 8 nodes) is in
 // docs/abuse-defense-progress.md. Country is a reading of the crowd's
 // spread, never of which country it is.
 //
@@ -27,9 +28,16 @@ import (
 //     assetGateMinHours of the last assetGateHours hours serves its own
 //     assets now too. gate=live|memory says which one opened it. A restart
 //     forgets it: until enough hours are seen again only the live gate counts.
+//     Only the run's vhosts are booked (20+ addresses, the 60 busiest): a
+//     shop below that in its quiet hours has no memory, and a farm that
+//     shuts its live gate writes no line. No line is not "no crowd".
 //   - A crowd that arrives from search, social or an ad click (ref_ext, by
-//     its entering clients) writes action=would_arm_held held_by=ref_ext
-//     instead: e-nautilia.gr's campaign days were half people. The Referer
+//     its entering clients in the last closed 5-minute bin) writes
+//     action=would_arm_held held_by=ref_ext instead: e-nautilia.gr's
+//     campaign days were up to half people. The entering clients must be
+//     a real part of the bin (oneshotCrowdRefMinEntries, _MinPct): a farm
+//     sending the site's own Referer is not among them, and one visitor
+//     from a search must not hold for it. The Referer
 //     is the client's word, so this is not an exemption: the vhost keeps the
 //     uniqIP arm it has today. An unread ref_ext does not hold; the line's
 //     ref_ext=- says so.
@@ -38,10 +46,12 @@ import (
 // host neither excluded nor bypassed, at most one line per host, action and
 // holddown. Nothing reads it.
 const (
-	oneshotCrowdRefExtPct = 20 // percent of the entering clients
-	assetGateHours        = 24
-	assetGateMinHours     = 3
-	crowdPeopleMinStatic  = anomalyGateMinStatic
+	oneshotCrowdRefExtPct     = 20 // percent of the entering clients
+	oneshotCrowdRefMinEntries = 20 // entering clients needed to hold
+	oneshotCrowdRefMinPct     = 30 // ...and their percent of the bin's clients
+	assetGateHours            = 24
+	assetGateMinHours         = 3
+	crowdPeopleMinStatic      = anomalyGateMinStatic
 )
 
 // assetGateMem remembers, per vhost, the clock hours its asset gate read open.
@@ -170,11 +180,19 @@ func (v *vhostShort) crowdPeople() (people, clients int) {
 	return people, clients
 }
 
+// refExtHolds reports whether the bin's crowd arrived from search, social or
+// an ad: enough entering clients, a real part of the bin's clients, and
+// oneshotCrowdRefExtPct of them from outside. An unread bin never holds.
+func refExtHolds(vol volReading) bool {
+	return vol.haveRef && vol.entries >= oneshotCrowdRefMinEntries &&
+		vol.entries*100 >= oneshotCrowdRefMinPct*vol.n &&
+		vol.ext*100 >= oneshotCrowdRefExtPct*vol.entries
+}
+
 // oneshotCrowdShadow feeds the gate memory from one vhost_features row and
 // writes the would_arm line when the shadow holds (see the file header).
 // fields is the row's rendered short window.
 func (e *Engine) oneshotCrowdShadow(row SuspiciousRow, chal string, v *vhostShort, r vpReadings, fields string, now time.Time) {
-	// The memory is asked before this window feeds it.
 	remembered := assetGates.open(row.Host, now)
 	if r.ok && r.b.gateOpen {
 		assetGates.note(row.Host, now)
@@ -187,7 +205,7 @@ func (e *Engine) oneshotCrowdShadow(row SuspiciousRow, chal string, v *vhostShor
 		return
 	}
 	action, held := "would_arm", "-"
-	if vol, ok := vhostVol.read(row.Host, now); ok && vol.haveRef && vol.ext*100 >= oneshotCrowdRefExtPct*vol.entries {
+	if vol, ok := vhostVol.read(row.Host, now); ok && refExtHolds(vol) {
 		action, held = "would_arm_held", "ref_ext"
 	}
 	if !oneshotCrowdSeen.first(action+" "+row.Host, e.cfg.ChallengeSuspiciousHolddown, now) {
