@@ -141,6 +141,17 @@ type Enricher struct {
 	asyncSem chan struct{}
 }
 
+// UpdaterDir is where internal/maxmindupdater keeps the databases current.
+const UpdaterDir = "/var/lib/cfm/maxmind"
+
+// DefaultDirs is the one search order for a reader with no ENRICH_DIRS of its
+// own: the updater's directory first, /etc/cfm only when it holds no
+// database. The first file found wins and is kept, so with /etc/cfm first a
+// file somebody once copied there hid every later update: on titan the
+// account takeover check and others answered from September 2025 databases
+// until December 2026. TestGeoDirOrder refuses the old order.
+func DefaultDirs() []string { return []string{UpdaterDir, "/etc/cfm"} }
+
 // New ενεργοποιεί enrichment αν βρει mmdb αρχεία σε dirs (π.χ. /etc/cfm, ./configs).
 // Αν δεν βρει κανένα, θα δίνει μόνο PTR (reverse DNS) με caching.
 
@@ -153,13 +164,8 @@ func New(dirs ...string) (*Enricher, error) {
 	}
 	var asnPath, cityPath string
 
-	// default search dirs now include maxmind updater location
 	if len(dirs) == 0 {
-		dirs = []string{
-			"/var/lib/cfm/maxmind",
-			"/etc/cfm",
-			"./configs",
-		}
+		dirs = append(DefaultDirs(), "./configs")
 	}
 	e.searchDirs = append([]string(nil), dirs...)
 	for _, d := range dirs {

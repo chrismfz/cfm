@@ -255,3 +255,45 @@ func TestDetectSource(t *testing.T) {
 		t.Errorf("absent: detectSource = %q, want empty", got)
 	}
 }
+
+func TestCheckOnce_RemovesOnlyOldLeftovers(t *testing.T) {
+	srv, _ := newFakeServer(t)
+	dir := t.TempDir()
+	old := time.Now().Add(-48 * time.Hour)
+	mk := func(name string, at time.Time) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	gone := []string{mk("GeoLite2-City.mmdb.tmp-352413617", old), mk("GeoLite2-ASN.mmdb.tmp-1", old)}
+	keep := []string{
+		mk("GeoLite2-City.mmdb.tmp-99", time.Now()), // may still be downloading
+		mk("GeoLite2-City.mmdb.tmp-mine", old),
+		mk("GeoLite2-City.mmdb.bak", old),
+		mk("GeoIP2-ISP.mmdb", old),
+	}
+	target := mk("operator.mmdb", old)
+	link := filepath.Join(dir, "x.mmdb.tmp-7")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	keep = append(keep, target, link)
+
+	newTestUpdater(t, srv, dir, true).checkOnce(t.Context(), noLog)
+
+	for _, p := range gone {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("%s is still there (err=%v)", filepath.Base(p), err)
+		}
+	}
+	for _, p := range keep {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was removed: %v", filepath.Base(p), err)
+		}
+	}
+}

@@ -1049,7 +1049,7 @@ func NewEngine(cfg Config) *Engine {
 	if cfg.UseEnrich {
 		dirs := cfg.EnrichDirs
 		if len(dirs) == 0 {
-			dirs = []string{"/var/lib/cfm/maxmind", "/etc/cfm"}
+			dirs = enrich.DefaultDirs()
 		}
 		if enr, err := enrich.New(dirs...); err == nil {
 			e.enr = enr

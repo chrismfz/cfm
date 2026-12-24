@@ -1079,7 +1079,7 @@ func runDaemon(args []string) {
 
 	// NFT backend extras
 	done = step("nft:extras")
-	be.EnableEnrichment(cfgDir, "/var/lib/cfm/maxmind", "/etc/cfm", "./configs")
+	be.EnableEnrichment(enrich.UpdaterDir, cfgDir, "/etc/cfm", "./configs")
 	be.SetConfigDir(cfgDir)
 	notify.SetEnricher(be.GetEnricher())
 	done()
