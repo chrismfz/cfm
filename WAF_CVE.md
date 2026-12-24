@@ -149,7 +149,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10018 | `rule_cve_translatepress_reset_preview` | CVE-2026-19632 | TranslatePress | `trp-edit-translation` on a password-reset POST, no login cookie | armed |
 | 10019 | `rule_cve_translatepress_id_lookup` | CVE-2026-19632 | TranslatePress | `action=trp_get_translations_regular` + non-empty `string_ids`, no login cookie | armed (since 2026-11-17) |
 | 10020 | `rule_cve_translatepress_reset_preview_authed` | CVE-2026-19632 | TranslatePress | 10018's request WITH a login cookie | **held** |
-| 10021 | `rule_cve_php_multipart_oom` | CVE-2026-109618 | PHP core | multipart body: `PART_HEADERS` / `EMPTY_FILES` / `NESTING` | armed |
+| 10021 | `rule_cve_php_multipart_oom` | CVE-2026-109618 | PHP core | multipart body: `PART_HEADERS` / `EMPTY_FILES` / `NESTING` / `OVERLAP` | armed |
 | 10022 | `rule_cve_php_multipart_no_length` | CVE-2026-109618 | PHP core | multipart POST with no Content-Length the edge never read (`NO_CL`) | **held** |
 | 10023 | `rule_cve_php2shell_tool` | CVE-2026-109619 | PHP core (PHP2Shell tool) | `php2shell-…` UA or a PoC boundary (header only) | armed |
 | 10024 | `rule_cve_php_upload_progress` | CVE-2026-109619 | PHP core | `PHP_SESSION_UPLOAD_PROGRESS` part without same-site Referer/Origin + Fetch Metadata (`SAME_SITE` is logonly) | armed |
@@ -377,6 +377,8 @@ tested in the `php_upload_progress` files, 10029 in
   - 10021: parts found by a line scan like `find_boundary` (three bypasses in
     two review rounds, checked against PHP 8.3.6). Nesting bar: a file part
     >16 levels, a plain field >32 (Drupal Paragraphs, axios/Inertia FormData).
+    `OVERLAP` is not the advisory's: parts inside one another, past the bound on
+    what the WAF reads of one body. No client sends it.
     Fastest FP lever: a per-host/path exclude for 10021.
   - 10022: `NO_CL` per cfm.lua `no_body_length` (a body read in full first
     goes upstream with a real Content-Length). Off on an edge conf without

@@ -216,6 +216,28 @@ clean(post(body({
   field("q", string.rep("[[[[", 40)),
   file("doc", "notes.txt", string.rep("X-Header: v\r\n", 50), "text/plain"),
 })), "brackets and header-like lines in values / file bytes")
+-- OVERLAP never fires on parts that follow one another, however many or small,
+-- after a MAX_FILE_SIZE the first file exceeds.
+for _, nb in ipairs({ 1, 20, 100, 200 }) do
+  for _, bytes in ipairs({ "", "x", ("img"):rep(30), ("z\r\n"):rep(60) }) do
+    local parts = { field("MAX_FILE_SIZE", "4"), file("first", "a.png", ("z"):rep(64)) }
+    for i = 1, nb do
+      parts[#parts + 1] = field("k" .. i, bytes)
+      if i <= 100 then parts[#parts + 1] = file("f" .. i, "p" .. i .. ".png", bytes) end
+    end
+    local b = body(parts)
+    check(det.php_multipart_joined(b, CT), "MAX_FILE_SIZE cut: read again")
+    clean(post(b), ("%d fields and files of %d bytes after a MAX_FILE_SIZE cut"):format(nb, #bytes))
+    clean(post(b:sub(1, 32768)), "the same, cut at the scanned window")
+  end
+end
+-- The shortest parts there are, each right after the last.
+do
+  local b = "--b\nContent-Disposition:;name=max_file_size\n\n1\n--b\nContent-Disposition:;name=f;filename=a\n\nxxx\n"
+    .. ("--b\nContent-Disposition:;name=a\n\n1\n"):rep(800)
+  check(det.php_multipart_joined(b, "multipart/form-data; boundary=b"), "short parts: read again")
+  clean(post(b, { ct = "multipart/form-data; boundary=b" }), "800 of the shortest parts")
+end
 -- Not multipart: urlencoded / JSON without a Content-Length are other rules' job.
 clean(post("a=1", { ct = "application/x-www-form-urlencoded", no_cl = true }), "urlencoded without CL")
 clean(post('{"a":1}', { ct = "application/json", no_cl = true }), "json without CL")

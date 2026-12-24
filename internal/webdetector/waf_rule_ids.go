@@ -366,7 +366,8 @@ var wafRuleIDs = []WAFRule{
 	// 10021 / 10022: CVE-2026-109618 (and the OOM producer of
 	// CVE-2026-109619), PHP core RCE via out-of-memory in the startup
 	// multipart parse. 10021 (armed) = a part with too many headers, too many
-	// empty file controls, or a too deeply nested name. 10022 = a multipart
+	// empty file controls, a too deeply nested name, or parts inside one
+	// another. 10022 = a multipart
 	// POST with no Content-Length on a streaming location: edge block with
 	// its autoblock held, since a streaming upload client sends it too.
 	{ID: 10021, Name: "rule_cve_php_multipart_oom", ReasonFamily: "WAF_CVE", DefaultMode: "block"},

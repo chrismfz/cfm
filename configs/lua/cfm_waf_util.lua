@@ -613,7 +613,7 @@ end
 
 local function strip_host_port(host)
   if not host or host == "" then return "" end
-  host = host:gsub("^%s+", ""):gsub("%s+$", "")
+  host = (host:match("^%s*(%S.*)$") or ""):match("^.*%S") or ""
 
   -- Bracketed IPv6 with or without port
   local b = host:match("^%[([^%]]+)%]:%d+$") or host:match("^%[([^%]]+)%]$")

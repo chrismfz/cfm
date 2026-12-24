@@ -344,8 +344,8 @@ end
 -- boundary line right there opens the next part. Jumping missed that part: a
 -- `shell.php` name split over a continuation line, right after an empty file
 -- part, passed rule 401 (checked against PHP 8.3.6). Such a part is now
--- followed line by line, and so is a file part whose name PHP refuses
--- (mp_upload_name_ok). max_file_uploads is a per-host setting: the parse
+-- followed line by line, and so are a file part whose name PHP refuses
+-- (mp_upload_name_ok) and every file part after it. max_file_uploads is a per-host setting: the parse
 -- assumes PHP's default (MP_MAX_FILE_UPLOADS, also cPanel's), and when a body
 -- holds more non-empty file parts than that it is read a second time as if
 -- every one were kept, the two reads joined (a field or file may then be
@@ -465,7 +465,7 @@ local function multipart_parse(b, ct_raw, fn, on_file, max_uploads, stat)
   if not bnd then return 0, false end -- an EMPTY boundary is valid to PHP: parts split on `--` lines
   local B, nextb = "--" .. bnd, "\n--" .. bnd
   local n, p = #b, 1
-  local uploads, mfs, cut_short = 0, 0, false
+  local uploads, mfs, cut_short, refused = 0, 0, false, false
   while true do
     local line
     repeat
@@ -497,8 +497,11 @@ local function multipart_parse(b, ct_raw, fn, on_file, max_uploads, stat)
       end
       local kept = true
       if filename then
-        if not mp_upload_name_ok(name) then
-          kept = false -- skip_upload: "never repair potential malicious user input"
+        -- skip_upload: "never repair potential malicious user input". PHP
+        -- never clears it: no file after that one is read either.
+        refused = refused or not mp_upload_name_ok(name)
+        if refused then
+          kept = false
         elseif filename == "" then
           kept = false
         else
@@ -549,6 +552,10 @@ end
 -- lines is left to rule 10021 (PART_HEADERS), which reads every boundary line
 -- too — so where 10021 is excluded or below block, such a part (a file for
 -- 401 / 10016, a field for 10017-10020) after a MAX_FILE_SIZE cut is missed.
+--
+-- What is read and reported here is bounded (parts that follow one another stay
+-- well under it); a body past the bound is refused by rule 10021 (OVERLAP):
+-- returns true then.
 local MP_RESCUE_MAX_LINES = 17
 local function multipart_rescue(b, ct_raw, fn, on_file)
   local bnd = php_mp_boundary(ct_raw)
@@ -567,17 +574,24 @@ local function multipart_rescue(b, ct_raw, fn, on_file)
     return nb_at
   end
   local lastlf = b:find("\n[^\n]*$") or false
+  local left, over = 3 * n + 8192, false
   mp_boundary_lines(b, bnd, function(hs)
     local p, has_cd, name, filename = mp_part_head(b, hs, n, MP_RESCUE_MAX_LINES)
+    left = left - (p - hs)
+    if left < 0 then over = true; return true end
     if not has_cd or (not name and not filename) then return false end
     local bound = next_bound(p)
+    left = left - ((bound or n + 1) - p) - 32
+    if left < 0 then over = true; return true end
     if filename and on_file then on_file(filename, name, p, (bound or n + 1) - 1) end
     if fn and name and not filename and name ~= "" then fn(name, mp_value(b, p, n, nextb, bound, lastlf)) end
     return false
   end)
+  return over
 end
 
--- Returns true when the body was read more than once (the reads joined).
+-- Returns true when the body was read more than once (the reads joined), and
+-- whether the rescue stopped at its limit (parts inside one another).
 -- The reads of the last body are kept and replayed in order: several rules
 -- walk the same multipart body (php_request_fields, 10030, 10029, the
 -- webshell field scan, the file parts), and each read of a many-part body
@@ -588,24 +602,24 @@ end
 -- the body budget bounds); values are always cut, even for a caller with no fn.
 local each_multipart_field
 do
-local MPF = {}  -- body, ct, events, again (in a block: the chunk is at Lua's 200 locals)
+local MPF = {}  -- body, ct, events, again, over (in a block: the chunk is at Lua's 200 locals)
 function each_multipart_field(b, ct_raw, fn, on_file)
   if not (b == MPF.body and ct_raw == MPF.ct) then
     local ev = {}
     local function rec_field(name, v) ev[#ev + 1] = { false, name, v } end
     local function rec_file(fname, name, s, e) ev[#ev + 1] = { true, fname, name, s, e } end
     local uploads, cut_short = multipart_parse(b, ct_raw, rec_field, rec_file, MP_MAX_FILE_UPLOADS)
-    local again = false
+    local again, over = false, false
     if uploads > MP_MAX_FILE_UPLOADS then
       local _, c2 = multipart_parse(b, ct_raw, rec_field, rec_file, math.huge)
       cut_short, again = cut_short or c2, true
     end
-    if cut_short then multipart_rescue(b, ct_raw, rec_field, rec_file); again = true end
-    MPF.body, MPF.ct, MPF.events, MPF.again = b, ct_raw, ev, again
+    if cut_short then over = multipart_rescue(b, ct_raw, rec_field, rec_file); again = true end
+    MPF.body, MPF.ct, MPF.events, MPF.again, MPF.over = b, ct_raw, ev, again, over
   end
   -- read before the replay: a callback that walked another body would
   -- replace MPF (the loop keeps its own `ev`)
-  local ev, again = MPF.events, MPF.again
+  local ev, again, over = MPF.events, MPF.again, MPF.over
   for i = 1, #ev do
     local x = ev[i]
     if x[1] then
@@ -614,7 +628,7 @@ function each_multipart_field(b, ct_raw, fn, on_file)
       fn(x[2], x[3])
     end
   end
-  return again
+  return again, over
 end
 end
 -- For the oracle test: whether each_multipart_field joins several reads of
@@ -1821,7 +1835,12 @@ end
 
 function _M.detect_xss_body(s)
   if not s or s == "" then return nil end
-  if s:find("on%a+[%s+]*=") then
+  -- Does an `on<word>=` stand in it? Each word is read once.
+  local named = false
+  for word in s:gmatch("%f[%a](%a+)[%s+]*=") do
+    if word:find("on%a") then named = true; break end
+  end
+  if named then
     -- Linear: a start is `<` + a letter, or a quote, and every run stops at
     -- the next angle bracket (or quote / line).
     for handler in s:gmatch("<%a[^<>]-[%s+/\"'](on%a+)[%s+]*=") do
@@ -2212,8 +2231,10 @@ function _M.detect_sqli_shape(raw, scw)
   raw, scw = raw or "", scw or ""
   if has(scw, "union") and union_operand(scw) then return "UNION_OPERAND" end
   if (has(raw, "chr(") or has(raw, "char("))
-     and (raw:find("%f[%w]cha?r%(%d%d?%d?%)[ +]*||[ +]*%(?[ +]*cha?r%(%d")
-          or raw:find("%f[%w]cha?r%(%d%d?%d?%)[ ]*%+[ +]*%(?[ ]*cha?r%(%d")) then
+     and (raw:find("%f[%w]cha?r%(%d%d?%d?%)[ +]*||[ +]*cha?r%(%d")
+          or raw:find("%f[%w]cha?r%(%d%d?%d?%)[ +]*||[ +]*%([ +]*cha?r%(%d")
+          or raw:find("%f[%w]cha?r%(%d%d?%d?%)[ ]*%+[ +]*cha?r%(%d")
+          or raw:find("%f[%w]cha?r%(%d%d?%d?%)[ ]*%+[ +]*%([ ]*cha?r%(%d")) then
     return "CHR_CONCAT"
   end
   if has(raw, "/*") and raw:find("/%*m?!%d*%a") then return "EXEC_COMMENT" end
@@ -4197,7 +4218,7 @@ function _M.detect_content_type_anomaly(headers)
     -- `>` `;` `"` `@` `$` `%` backtick …) — the ones that actually desync a
     -- WAF-vs-PHP multipart split — are still rejected, so the anti-evasion value
     -- is preserved; this only stops rejecting RFC-legal boundaries.
-    if bval and bval ~= "" and not bval:match("^%-*[0-9A-Za-z'()+_,./:=?%-]+$") then
+    if bval and bval ~= "" and not bval:match("^[0-9A-Za-z'()+_,./:=?%-]+$") then
       return "CT_BAD_BOUNDARY"
     end
   end
@@ -6049,7 +6070,11 @@ function _M.detect_upload_filename(body, headers)
   -- extension anchoring keeps benign values (a trailing quote, `;`, junk) from
   -- tripping. Runs only after the precise patterns miss, so normal uploads keep
   -- their clean forensic echo. `%*?` also covers a raw (un-decoded) `filename*=`.
-  for raw in body:gmatch(FN .. "%s*%*?%s*=%s*([^\r\n]+)") do
+  for raw in body:gmatch(FN .. "%s*=%s*([^\r\n]+)") do
+    local hit = bad_fname(raw)
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. raw:sub(1, 64) end
+  end
+  for raw in body:gmatch(FN .. "%s*%*%s*=%s*([^\r\n]+)") do
     local hit = bad_fname(raw)
     if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. raw:sub(1, 64) end
   end
@@ -6876,10 +6901,12 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
   local function xml_names_hit(body, seen, mark)
     mark = mark or mmark
     for tag in lower(body):gmatch("<([^<>]*)") do
-      local name = tag:match("^%s*/?%s*([%w_%.:%-]+)")
-      if name and mark(seen, name:match("([^:]*)$")) then return true end
+      local p = tag:find("%S")
+      if p and tag:byte(p) == 47 then p = tag:find("%S", p + 1) end
+      local name = p and tag:match("^[%w_%.:%-]+", p)
+      if name and mark(seen, (name:match("^.*:(.*)$") or name)) then return true end
       for attr in tag:gmatch("%s([%w_%.:%-]+)%s*=") do
-        if mark(seen, attr:match("([^:]*)$")) then return true end
+        if mark(seen, (attr:match("^.*:(.*)$") or attr)) then return true end
       end
     end
     return false
@@ -6896,7 +6923,7 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
     local hit = false
     each_request_field(method, args, body, headers, function(k)
       if hit then return end
-      for key in k:gmatch("%[([^%]]*)%]") do
+      for key in (k:match("^.*%]") or ""):gmatch("%[([^%]]*)%]") do
         if mark(seen, key) then hit = true; return end
       end
     end)
@@ -7390,7 +7417,7 @@ do
   end
 
   local function sessionreaper_stored_name(fname)
-    local b = (fname or ""):match("([^/\\]*)$") or ""
+    local b = (fname or ""):match("^.*[/\\](.*)$") or fname or ""
     return (lower(b):gsub("[^a-z0-9_%.%-]+", "_"))
   end
 
@@ -7969,7 +7996,7 @@ do
       return false
     end
     -- urlencoded: the last raw pair is results=… (its key decoded)
-    local last = body:match("([^&]*)$") or ""
+    local last = body:match("^.*&(.*)$") or body
     local key = last:match("^([^=]*)=") or ""
     if key:find("[%%+]") then key = _form_unescape(key) end
     if key:find("[%z %.%[]") then key = php_var_name(key) end
@@ -8413,7 +8440,7 @@ function _M.detect_webshell_path(uri)
   -- Strip query and fragment, isolate basename. lower() last so the table
   -- keys can be lowercase only.
   local path = uri:match("^([^?#]+)") or uri
-  local base = path:match("([^/]+)$")
+  local base = (path:match("^.*/(.*)$") or path)
   if not base or base == "" then return nil end
   base = lower(base)
 
@@ -9018,8 +9045,9 @@ function _M.detect_smuggling_cl(headers)
     if has(te_low, ",") then
       -- Allow "gzip, chunked" / "deflate, chunked" / "identity" — only
       -- flag when chunked appears but isn't the final element.
-      local last = te_low:match("([^,%s]+)%s*$")
-      if last and last ~= "chunked" and has(te_low, "chunked") then
+      local last = te_low:match("^.*%S") or ""
+      last = last:match("^.*[,%s](.*)$") or last
+      if last ~= "" and last ~= "chunked" and has(te_low, "chunked") then
         return "MULTI_TE"
       end
     end
@@ -9667,8 +9695,10 @@ function _M.detect_php_split_string_canary(body, _headers)
   if s:find("print%s+%b''%s*%.%s*%b''")       then return "PRINT_CONCAT" end
   if s:find('echo%s+%b""%s*%.%s*%b""')        then return "ECHO_CONCAT"  end
   if s:find("echo%s+%b''%s*%.%s*%b''")        then return "ECHO_CONCAT"  end
-  if s:find('die%s*%(?%s*%b""%s*%.%s*%b""')   then return "DIE_CONCAT"   end
-  if s:find("die%s*%(?%s*%b''%s*%.%s*%b''")   then return "DIE_CONCAT"   end
+  if s:find('die%s*%b""%s*%.%s*%b""')         then return "DIE_CONCAT"   end
+  if s:find('die%s*%(%s*%b""%s*%.%s*%b""')    then return "DIE_CONCAT"   end
+  if s:find("die%s*%b''%s*%.%s*%b''")         then return "DIE_CONCAT"   end
+  if s:find("die%s*%(%s*%b''%s*%.%s*%b''")    then return "DIE_CONCAT"   end
 
   return nil
 end
@@ -10008,8 +10038,8 @@ function _M.detect_php_superglobal_callable(body, _headers)
 
   -- $_SERVER['HTTP_X_*']( — header-named callable, common in
   -- magic-header-triggered shells.
-  if s:find("%$_SERVER%s*%[[^%]]-HTTP_[^%]]-%]%s*%(") then
-    return "SG_SERVER_HTTP_CALL"
+  for key in s:gmatch("%$_SERVER%s*%[([^%]]*)%]%s*%(") do
+    if has(key, "HTTP_") then return "SG_SERVER_HTTP_CALL" end
   end
   return nil
 end
@@ -10181,6 +10211,8 @@ end
 --                 plain fields are not always (Drupal Paragraphs adds 3 per
 --                 level, axios / Inertia FormData nests whole objects), and
 --                 PHP accepts up to max_input_nesting_level (64).
+--   OVERLAP       not the advisory's: parts inside one another, past the
+--                 bound here or in multipart_rescue. No client sends it.
 --
 --   10022 (edge block, ban held), from the request head:
 --   NO_CL         a multipart POST with no Content-Length that nginx streams
@@ -10217,9 +10249,12 @@ local function mp_oom_structure(b, ct_raw)
   local bnd = php_mp_boundary(ct_raw)
   if not bnd then return nil end
   local n, empty_files, tag = #b, 0, nil
+  local left = 2 * n + 8192  -- header bytes read
   mp_boundary_lines(b, bnd, function(hs)
-    local _, has_cd, name, filename, lines = mp_part_head(b, hs, n, MP_OOM_MAX_PART_HEADERS + 1)
+    local p, has_cd, name, filename, lines = mp_part_head(b, hs, n, MP_OOM_MAX_PART_HEADERS + 1)
     if lines > MP_OOM_MAX_PART_HEADERS then tag = "PART_HEADERS"; return true end
+    left = left - (p - hs)
+    if left < 0 then tag = "OVERLAP"; return true end
     if not has_cd then return false end
     local _, depth = (name or ""):gsub("%[", "")
     if depth > (filename and MP_OOM_MAX_NESTING or MP_OOM_MAX_FIELD_NESTING) then tag = "NESTING"; return true end
@@ -10236,7 +10271,10 @@ function _M.detect_cve_php_multipart_oom(method, body, headers)
   if method ~= "post" or not body or body == "" then return nil end
   local ct_raw = php_content_type(headers or {})
   if php_media_type(ct_raw) ~= "multipart/form-data" then return nil end
-  return mp_oom_structure(body, ct_raw)
+  local tag = mp_oom_structure(body, ct_raw)
+  if tag then return tag end
+  local _, over = each_multipart_field(body, ct_raw, nil, nil)
+  return over and "OVERLAP" or nil
 end
 
 -- no_length: the request declared no body length and the edge never read
@@ -10738,7 +10776,7 @@ end
 -- editor's and wc-admin's preferences store (persisted_preferences,
 -- woocommerce_meta): only a write naming an account field counts there.
 function XSC.rest_leg(route, sensitive)
-  local r = lower(route):gsub("[/\\]+$", ""):gsub("\n$", "")
+  local r = (lower(route):match("^.*[^/\\]") or ""):gsub("\n$", "")
   local L = XSC.leg
   if r:find("^/wp/v2/users/[^/]+/application%-passwords") then return L.rest_app_pw end
   if r == "/wp/v2/users" or r:find("^/wp/v2/users/%d+$") then return L.rest_users end
@@ -10946,9 +10984,9 @@ end
 -- .phtm[l], .pht, .phar), plus .inc, .htaccess and .user.ini.
 function SHW.is_exec(tok)
   if not tok or tok == "" then return false end
-  tok = tok:gsub("^[\"']+", ""):gsub("[\"';,)}%]]+$", "")
+  tok = tok:gsub("^[\"']+", ""):match("^.*[^\"';,)}%]]") or ""
   tok = tok:match("^[^?#]*") or tok          -- a URL's query / fragment
-  local base = tok:match("([^/\\]*)$") or tok
+  local base = tok:match("^.*[/\\](.*)$") or tok
   if base == ".htaccess" or base == ".user.ini" or base:find("%.inc$") then return true end
   local ext = base:match("%.[%w]+$")          -- the last one: x.php.txt is not run
   return ext ~= nil and _cve_sfl_has_exec_ext(ext)
@@ -11747,7 +11785,7 @@ _M.detect_secret_file_path = (function()
       if ends_with(p, s[1]) then return s[2] end
     end
 
-    local last = p:match("([^/]*)$") or ""
+    local last = p:match("^.*/(.*)$") or p
     if last == "" then return nil end
 
     -- An editor's `name~` copy is the same file (.env~, .htpasswd~).

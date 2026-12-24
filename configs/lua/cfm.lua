@@ -594,7 +594,8 @@ local function waf_should_read_body(uri, method)
   if has(uri, "/extension/")      then return true end
   if has(uri, "/sites/default/")  then return true end
   if uri:match("/upload[s]?/.*%.php") then return true end
-  if uri:match("/files/.*%.php")      then return true end
+  local at = uri:find("/files/", 1, true)
+  if at and uri:find(".php", at + 7, true) then return true end
   if uri:match("%.php[%?/].*")   then return true end
   if uri:match("%.phtml[%?/].*") then return true end
   if uri:match("%.php$")         then return true end
