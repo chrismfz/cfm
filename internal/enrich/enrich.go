@@ -390,24 +390,32 @@ func (e *Enricher) refreshInBackground() {
 // challenge excludes' asn_in, on the bridge's per-request path): it reads the
 // ASN database alone, not the City one as well. 0 when unknown.
 func (e *Enricher) LookupASNFast(ipStr string) (uint, string) {
+	n, org, _ := e.LookupASNBuild(ipStr)
+	return n, org
+}
+
+// LookupASNBuild is LookupASNFast with the build (Unix time) of the database
+// that answered: 0 when none is loaded or the address is not one, so an AS
+// number of 0 with a build is "looked up, no record".
+func (e *Enricher) LookupASNBuild(ipStr string) (n uint, org string, build uint64) {
 	if e == nil || ipStr == "" {
-		return 0, ""
+		return 0, "", 0
 	}
 	ip := net.ParseIP(ipStr)
 	if ip == nil {
-		return 0, ""
+		return 0, "", 0
 	}
 	e.refreshInBackground()
 	e.mu.RLock()
 	defer e.mu.RUnlock() // covers the read: the readers are mmap'd (readGeo)
 	if e.asnDB == nil {
-		return 0, ""
+		return 0, "", 0
 	}
 	n, org, ok := e.asnDB.asn(ip)
 	if !ok {
-		return 0, ""
+		n, org = 0, ""
 	}
-	return n, org
+	return n, org, e.asnDB.build()
 }
 
 // LookupCachedOrAsync returns the cached Result for ipStr if one is fresh in

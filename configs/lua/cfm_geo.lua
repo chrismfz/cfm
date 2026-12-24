@@ -37,6 +37,10 @@ local _geo_api_mode    = "disabled"
 local _geo_init_done   = false
 local _geo_warned      = false
 local _geo_init_retry_at = 0   -- ngx.now() before which we skip re-opening the DB (F46)
+local _geo_build       = nil   -- the open database's build (Unix time), nil when unknown
+local _geo_opened_at   = nil
+local _geo_error       = nil   -- the last failure, and when
+local _geo_error_at    = nil
 
 local GEO_DB_PATH = os.getenv("CFM_GEO_DB") or "/var/lib/cfm/maxmind/GeoLite2-City.mmdb"
 
@@ -77,20 +81,71 @@ local function iso_of(res)
 end
 
 local function geo_warn_once(...)
+  _geo_error, _geo_error_at = table.concat({ ... }), ngx.now()
   if _geo_warned then return end
   _geo_warned = true
-  ngx.log(ngx.WARN, ...)
+  ngx.log(ngx.WARN, _geo_error)
 end
 
--- NATIVE: this lookup is moving into cfm-edge (its NATIVE-GEO.md). Phase G1:
--- the daemon writes /var/lib/cfm/edge-geo.bin (country and ASN per range,
--- internal/edgegeo) and nothing at the edge reads it; this Lua decides alone.
--- edge-native/README.md "In flight" has the row.
+-- db_build reads a .mmdb's build_epoch from its metadata, which ends the file
+-- (at most 128 KB, after the last marker). nil when it cannot tell. Read once
+-- per open: lua-resty-maxminddb does not say it.
+local function db_build(path)
+  local f = io.open(path, "rb")
+  if not f then return nil end
+  local size = f:seek("end")
+  f:seek("set", math.max(0, (size or 0) - 131072))
+  local tail = f:read("*a") or ""
+  f:close()
+  local marker, at = "\171\205\239MaxMind.com", nil
+  local from = 1
+  while true do
+    local s, e = tail:find(marker, from, true)
+    if not s then break end
+    at, from = e + 1, e + 1
+  end
+  if not at then return nil end
+  -- the key (a string of 11 bytes: 0x40 + 11), then an unsigned integer: a
+  -- control byte with its size, and for a uint64 (an extended type) one more
+  local _, e = tail:find("\75build_epoch", at, true)
+  if not e then return nil end
+  local c, ext = tail:byte(e + 1, e + 2)
+  if not c or not ext then return nil end
+  local kind, n, p = math.floor(c / 32), c % 32, e + 2
+  if kind == 0 and ext == 2 then
+    p = p + 1
+  elseif kind ~= 5 and kind ~= 6 then
+    return nil
+  end
+  if n < 1 or n > 6 or #tail < p + n - 1 then return nil end
+  local v = 0
+  for i = p, p + n - 1 do v = v * 256 + tail:byte(i) end
+  return v
+end
+
+-- opened notes which database was just opened. The daemon renames a new one
+-- into place: `before` is the build read before the open, and only the same
+-- one after it is surely the one opened.
+local function opened(before)
+  _geo_opened_at = ngx.now()
+  _geo_build = before ~= nil and before == db_build(GEO_DB_PATH) and before or nil
+end
+
+-- not_found: the lookup ran and the database has no record of the address
+-- (lua-resty-maxminddb says it as an error).
+local function not_found(res, err) return res == nil and err == "not found" end
+
+-- NATIVE: this lookup is moving into cfm-edge (its NATIVE-GEO.md). Phase G2,
+-- shadow: cfm-edge can answer from the daemon's table (/var/lib/cfm/
+-- edge-geo.bin, internal/edgegeo; `cfm edge geo on`, off by default) in
+-- $cfm_geo_cc and $cfm_asn. This Lua decides alone; cfm_native.lua counts how
+-- often the two agree. edge-native/README.md "In flight" has the row.
 --
 -- country returns (iso_code, resolved) for ip_str.
 --
 -- `resolved` is true ONLY when an mmdb lookup actually completed — the code is a
--- real ISO country, or "" meaning this IP definitively has no country. It is
+-- real ISO country, or "" meaning this IP definitively has no country (a record
+-- without one, or no record at all). It is
 -- false when the lookup could not be performed: geo disabled, DB open/init
 -- failed, within the post-failure retry cooldown, or a per-lookup error. In
 -- every not-resolved case the code is "" as a fail-open fallback. Callers cache
@@ -116,6 +171,7 @@ function _M.country(ip_str)
         return "", false
       end
       -- pcall guards against FFI/library load errors (e.g. libmaxminddb.so missing).
+      local build = db_build(GEO_DB_PATH)
       local call_ok, ok, err = pcall(mmdb.init, GEO_DB_PATH)
       if not call_ok or not ok then
         -- Open/init failed. Do NOT permanently disable the mode (that conflates
@@ -134,8 +190,10 @@ function _M.country(ip_str)
       end
       _geo_init_done = true
       _geo_init_retry_at = 0
+      opened(build)
     end
     local call_ok, res, err = pcall(mmdb.lookup, ip_str)
+    if call_ok and not_found(res, err) then return "", true end
     if not call_ok or not res then
       if not call_ok and res then
         geo_warn_once("[cfm_geo] mmdb lookup error: ", tostring(res))
@@ -154,6 +212,7 @@ function _M.country(ip_str)
         return "", false
       end
       -- pcall guards against FFI/library load errors.
+      local build = db_build(GEO_DB_PATH)
       local call_ok, db, err = pcall(mmdb.new, GEO_DB_PATH)
       if not call_ok or not db then
         -- Open failed — retry after a cooldown rather than permanently disabling
@@ -165,8 +224,10 @@ function _M.country(ip_str)
       end
       _geo_db = db
       _geo_init_retry_at = 0
+      opened(build)
     end
     local call_ok, res, err = pcall(_geo_db.lookup, _geo_db, ip_str)
+    if call_ok and not_found(res, err) then return "", true end
     if not call_ok or not res then
       if not call_ok and res then
         geo_warn_once("[cfm_geo] mmdb lookup error: ", tostring(res))
@@ -179,6 +240,23 @@ function _M.country(ip_str)
   end
 
   return "", false
+end
+
+-- build is the open database's build (Unix time), or nil: nothing is open, or
+-- it could not be told. cfm_native.lua compares only databases of one build.
+function _M.build() return _geo_build end
+
+-- info is what this worker has, for lua-stats.
+function _M.info()
+  return {
+    mode      = _geo_api_mode,
+    path      = GEO_DB_PATH,
+    open      = _M.initialised(),
+    opened_at = _geo_opened_at,
+    build     = _geo_build,
+    error     = _geo_error,
+    error_at  = _geo_error_at,
+  }
 end
 
 -- mode returns the active backend ("init_lookup", "new_object",

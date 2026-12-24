@@ -35,6 +35,8 @@ package apiserver
 //   J. K. L. the edge's certificates (edge_health_certs*.go).
 //   M. the workers run the native WAF rules CFM ships
 //      (edge_health_waf_native.go).
+//   N. the edge's country and ASN table is loaded and answers as CFM does
+//      (edge_health_native_geo.go).
 // See docs/edge-health.md for every check and what is not checked yet.
 //
 // Check E was added after a 2026-09 incident on an Angie→Apache node where
@@ -751,6 +753,9 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 
 	// ── Check M: the workers run the native WAF rules (edge_health_waf_native.go) ─
 	findings = append(findings, nativeWAFRulesFinding(ctx, engine, time.Unix(now, 0), &sev))
+
+	// ── Check N: the edge's country and ASN table (edge_health_native_geo.go) ─
+	findings = append(findings, nativeGeoFinding(ctx, engine, time.Unix(now, 0), &sev))
 
 	sort.SliceStable(findings, func(i, j int) bool {
 		return sevRank(findings[i]["severity"].(string)) > sevRank(findings[j]["severity"].(string))

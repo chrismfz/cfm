@@ -20,6 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`cfm edge geo on` / `off`: cfm-edge answers country and ASN itself, in
+  shadow.** Off by default. On, it loads the daemon's table, and its answers
+  are compared with CFM's and counted, IPv4 and IPv6 apart: the country with
+  the Lua's, the ASN with the daemon's. Nothing decides from them, so what is
+  blocked or challenged does not change. `edge_health` has a new check,
+  `native-geo`, with the counts and which databases the edge has loaded. It
+  needs a cfm-edge that reports its native status; `on` refuses on an older
+  one, and after a downgrade the drop-in is moved aside before the edge starts
+  (cfm-edge `NATIVE-GEO.md`, phase G2).
+
+### Fixed
+- **An address without a GeoIP record is no longer looked up again on every
+  request.** The edge took "no record" for a failed lookup: it did not cache
+  the answer and logged one warning per worker. It is now cached for 90 s like
+  any other. The country stays empty, as before.
+
 ### Changed
 - **WAF rules 434 (a superglobal called as a function, `$_GET['c'](…)`), 437 and
   438 (an encoded `<?php` in a POST body) also run in cfm-edge's native engine,

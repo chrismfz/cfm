@@ -32,6 +32,7 @@ import (
 	"bytes"
 	"cfm/internal/clam"
 	"cfm/internal/edgeban"
+	"cfm/internal/edgenative"
 	"cfm/internal/enrich"
 	"cfm/internal/logging"
 	"cfm/internal/proxyipfilter"
@@ -2118,6 +2119,7 @@ func (b *NginxBridge) recordTiming(stageA, stageB, stageC, total, queueWait time
 //	GET /nginx/status
 //	→ NginxBridgeStatus
 func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
+	edgenative.SetToken(b.cfg.Token) // edge_health reads /cfm-admin/native-stats with it
 	if !b.cfg.Enabled {
 		return nil
 	}
@@ -2418,6 +2420,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	method := strings.ToUpper(strings.TrimSpace(q.Get("method")))
 	ua := strings.TrimSpace(q.Get("ua"))
 	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
+	b.seeNativeASN(ip, q.Get("asn"), q.Get("asnb"))
 
 	// Memoized enrich lookup, shared by the country fallback here and the
 	// Challenge Access-Control asn_in check further down, so a challenged fresh
@@ -2913,6 +2916,24 @@ func (b *NginxBridge) noteChalExcludeLift(host, ip, ua, rule string, now time.Ti
 	}
 	logging.LogfCHALLENGES("[challenge][vhost] action=exclude_lift host=%s ip=%s ua=%q rule=%q note=vhost_challenge_lifted_by_exclude_file (per-host, 1/min)",
 		logToken(host), ip, ua, rule)
+}
+
+// seeNativeASN compares the ASN cfm-edge's native table gave the edge with the
+// daemon's own (internal/edgenative: counted, shadow, nothing decides from
+// it). An edge without the table sends nothing.
+func (b *NginxBridge) seeNativeASN(ip, asn, build string) {
+	if build == "" || ip == "" {
+		return
+	}
+	f, ok := b.enr.(interface {
+		LookupASNBuild(string) (uint, string, uint64)
+	})
+	if !ok {
+		return
+	}
+	if d := edgenative.ASN.See(ip, asn, build, f.LookupASNBuild); d != "" {
+		logging.Logf("[nginx-bridge] kind=native_asn differs ip=%s %s (one line per 30s; the daemon's own is used)", logToken(ip), d)
+	}
 }
 
 // segmentASN is the request's ASN for the segment arm: this request's geo

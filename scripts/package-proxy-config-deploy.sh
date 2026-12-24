@@ -985,8 +985,9 @@ guard_script=${CFM_EDGE_CERTS_GUARD_SCRIPT:-/usr/share/cfm/scripts/cfm-edge-cert
 if [ -f "$guard_script" ]; then
     sh "$guard_script" deploy || true
 fi
-# The same for the native WAF engine's drop-in (cfm edge waf on): a cfm-edge
-# without the engine refuses cfm_waf_rules, so it is moved aside first.
+# The same for the native WAF engine's drop-in (cfm edge waf on) and the
+# country and ASN table's (cfm edge geo on): a cfm-edge that does not know
+# cfm_waf_rules or cfm_geo_table refuses it, so it is moved aside first.
 waf_guard_script=${CFM_EDGE_WAF_GUARD_SCRIPT:-/usr/share/cfm/scripts/cfm-edge-waf-guard.sh}
 if [ -f "$waf_guard_script" ]; then
     sh "$waf_guard_script" deploy || true

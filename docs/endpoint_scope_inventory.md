@@ -428,14 +428,14 @@ package authenticates. Mounted only when an admin token exists (the generated
 
 Present in `configs/cfm-edge.conf`
 (two server blocks). Everything else under `/cfm-admin/` is proxied to the
-daemon (`location ^~ /cfm-admin/`, `configs/cfm-edge.conf:1633`, `:3145`): one prefix rewritten away, `X-CFM-Base` /
+daemon (`location ^~ /cfm-admin/`, `configs/cfm-edge.conf:1767`, `:3389`): one prefix rewritten away, `X-CFM-Base` /
 `X-Forwarded-Prefix: /cfm-admin`, `Host $host`, and `X-Forwarded-Host
 $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
 `301` to `/cfm-admin/`; `/cfm-admin/cfm-admin/…` is `404`.
 
 ### Admin-only
 
-- `/cfm-admin/lua-stats` (`configs/cfm-edge.conf:1725`, `:3237`) — fleet-wide decision-cache / sslcache /
+- `/cfm-admin/lua-stats` (`configs/cfm-edge.conf:1859`, `:3481`) — fleet-wide decision-cache / sslcache /
   WAF-exclude / WAF-rule-mode stats, rendered inside the edge (Go cannot read
   nginx shdicts). Its admin gate is delegated to Go: `auth_request
   /__cfm_admin_auth_check` → `/api/v1/admin/authcheck` (`RequireAdmin`: `200`
@@ -445,9 +445,13 @@ $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
 
 ### Loopback + token only
 
-- `/cfm-admin/purge-ip` (`configs/cfm-edge.conf:1757`, `:3269`) — deletes one IP's keys from the edge's
+- `/cfm-admin/purge-ip` (`configs/cfm-edge.conf:1891`, `:3513`) — deletes one IP's keys from the edge's
   shared dicts during a force unblock; called by the daemon
   (`NginxBridge.purgeShared`). `allow 127.0.0.1; allow ::1; deny all;` is a
   coarse first filter; the Lua module enforces the real peer is loopback
   (`check_loopback()` on `$realip_remote_addr`) AND the bridge token
   (`check_token()`), else `403`. No browser identity is accepted.
+- `/cfm-admin/native-stats` (`configs/cfm-edge.conf:1928`, `:3550`) — what cfm-edge's native module does
+  (`cfm_native_status_v1`) and how its country compares with the Lua's; read
+  by the daemon for `edge_health` check N (`edgenative.Fetch`). The same two
+  checks as `purge-ip`. Counts, dates and file paths; no client address.

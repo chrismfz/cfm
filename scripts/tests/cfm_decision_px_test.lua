@@ -35,6 +35,14 @@ check(not path_for({ remote_addr = "203.0.113.9", realip_remote_addr = "203.0.11
       "a direct client carries no px")
 check(not path_for({ remote_addr = "203.0.113.9" }):find("px=", 1, true),
       "no realip variable: no px (fail toward the nft-only path)")
+-- The native ASN goes with it when cfm-edge reports one (cfm_native.asn_arg).
+check(not path_for({ remote_addr = "203.0.113.9" }):find("asn", 1, true), "no native ASN: no parameter")
+package.loaded["cfm_native"] = { asn_arg = function(ip) return ip == "203.0.113.9" and "&asn=6799&asnb=5" or "" end }
+package.loaded["cfm_decision"] = nil
+cfm_decision = require("cfm_decision")
+check(path_for({ remote_addr = "203.0.113.9" }):find("&asn=6799&asnb=5", 1, true), "the native ASN is sent")
+package.loaded["cfm_native"].asn_arg = function() error("x") end
+check(not path_for({ remote_addr = "203.0.113.9" }):find("asn", 1, true), "a failing cfm_native costs only the parameter")
 ngx.var = setmetatable({}, { __index = function() error("API disabled") end })
 local ok = pcall(path_for, ngx.var)
 check(ok, "an unreadable ngx.var does not raise")

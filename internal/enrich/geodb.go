@@ -25,6 +25,8 @@ type geoDB interface {
 	// ("" when the database has none); ok is false when the address has no
 	// country record.
 	country(ip net.IP) (iso, name, city string, ok bool)
+	// build is when the database was made (Unix time, its build_epoch).
+	build() uint64
 	Close() error
 }
 
@@ -130,6 +132,9 @@ type maxmindCountryFields struct {
 		Names maxmindName `maxminddb:"names"`
 	} `maxminddb:"city"`
 }
+
+func (d maxmindDB) build() uint64  { return uint64(d.r.Metadata.BuildEpoch) }
+func (d iplocateDB) build() uint64 { return uint64(d.r.Metadata.BuildEpoch) }
 
 func (d maxmindDB) asn(ip net.IP) (uint, string, bool) {
 	var rec maxmindASNFields
