@@ -3755,6 +3755,49 @@ the 348 are blocks on one vhost whose WAF is excluded, so there they still
 pass. One node's log held NUL bytes; the scan now reads such a file whole
 (`grep -a`), where `run.sh` stopped at the first one and reported no error.
 
+### libinjection, the week's end (2026-12-24)
+
+**The week.** The scan of 2026-12-19, continued to 2026-12-24 (about 8 days
+of logs, 8 nodes, SQLi per value, after the four excludes): 1,571 flagged
+values reached the origin, in 220 host, path and client triples. The edge had
+answered 29,666 others. **27 of the 1,571 look ordinary** (by shape, not by value):
+
+| parameter | fingerprint | values | what |
+|---|---|---|---|
+| `_category` | `n;En;` | 16 | WooCommerce's `;` filter |
+| `ust` | `1n(f(` | 5 | a signed media URL (`/Rets/GetRetsMedia.ashx`), new |
+| `s`, `searchstr` | `n&nkf`, `1)o1` | 4 | search boxes |
+| `katalima` | `no(no` | 2 | a booking form, new |
+
+One more is unclear (`fields`, `E1)kn`). Neither new shape needs a fifth
+exclude: nothing runs libinjection.
+
+**Against today's rules**, over the logs still kept (4 to 8 days, 53.8 M
+requests with a query), each flagged request sent through the Lua WAF its
+node runs. Requests, not values, that reached a site:
+
+| | requests |
+|---|---|
+| flagged by libinjection | 660 |
+| another rule challenges or blocks it | 442, all on titan (see below) |
+| only rule 334 does | 176 |
+| **no rule does** | **42**: 17 attacks, 13 the `and sleep (…)` test query of the last section, 11 ordinary, 1 unclear |
+| missed by libinjection, caught by rule 334 | 77 |
+
+Outside titan, no request that rule 334 matches has reached a site since
+2026-12-22, the day it went to `challenge_v2`. So the result of 2026-12-22
+stands: libinjection would add 17 attack requests and 11 ordinary ones, and
+rule 334 finds more that libinjection misses than the reverse.
+
+**The 442 are not a rule gap.** They are requests rules 301, 309 and 319
+block. One titan vhost has a whole-WAF exclude (since 2026-03-26), and of the
+SQL-shaped requests that reached a site there on 23 and 24 December, 389 of
+393 were on it. The other four were `order by 9--` in a parameter, the shape
+left out on purpose above.
+
+**Limits.** As above (no headers, bodies or per-vhost excludes in the
+replay). Rule 334's matches were counted, not read again for false positives.
+
 ### FP review — rule 101 (`WAF_TRAVERSAL`), 2026-09-05
 
 Six servers, 7 days: **11 507 hits**, ~2 300 IPs, **0 from Greece**, >95 %
