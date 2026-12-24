@@ -1326,7 +1326,8 @@ All `logonly`, all body scans.
 | 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, `pack`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
 431 / 433 cover hidden decoder names, 435 / 436 the literal, hand-rolled
-forms.
+forms. 434 also runs in cfm-edge's native engine, in shadow ("Rule 434 is in
+shadow too", under rule 416).
 
 **432 and `<?=`.** The 3-byte `<?=` collides with binary about once per ~16 MB
 of image data: it fired 432 and 402 on product photos (the same save
@@ -1668,6 +1669,17 @@ from 402:
   Lua lets files go one by one, so that step must keep the Lua on those two
   endpoints.
 
+**Rule 434 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** Its
+five forms are five legs of `configs/cfm-waf.rules`, in the Lua's order, so both
+sides name the same one of a body with several. It needs engine 2 (any cfm-edge
+from 2026-12-24) and not `cfm_body`: both read the raw body's first 2 KB. It is
+compared wherever the detector runs: not on the known archive-upload endpoints,
+nor when the rule is `disabled`, excluded on the vhost, or under
+`critical_only`. No disagreement is expected; `why=`
+(`php_superglobal_callable_why`) gives the bytes the Lua had and where the first of
+each name stands (`get:` … `server:`), called or not. The exception is 437's and
+438's below: an override of `php_webshell_max_scan_len`.
+
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
 decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector
 ("Rules 437 / 438"). They need engine 2, so any cfm-edge from 2026-12-24, and
@@ -1683,7 +1695,7 @@ What differs from 402:
   that is `disabled`, excluded on the vhost, or under `critical_only`. A request
   an earlier block rule stops never gets this far.
 - **No disagreement is expected.** `why=` (`php_encoded_opener_why`) gives the
-  body's length and where the first `b64:` / `hex:` opener stands in the 2 KB (a
+  bytes the Lua had and where the first `b64:` / `hex:` opener stands in the 2 KB (a
   base64 one also where it is at no boundary). Any line is a bug, unless
   `cfm_waf_config.lua` overrides `php_webshell_max_scan_len`: the Lua then reads
   another length than the rule's fixed 2 KB (`head`).
