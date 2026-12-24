@@ -5,7 +5,8 @@ import (
 	"strconv"
 )
 
-// score_no_own= (2026-12-11, SHADOW, docs/challenge-arming.md §5.3): the
+// score_no_own= (2026-12-11, docs/challenge-arming.md §5.3; since 2026-12-24
+// what the automatic arm and its lift decide on, armReadings): the
 // vhost scorer's score with the edge's own endpoints (isEdgeOwnEndpoint: the
 // challenge page, the verify, the admin auth check; up=cfm_own at the edge)
 // left out of every input, written beside own= and the live score. Under a
@@ -14,9 +15,9 @@ import (
 // flow adds to the rate, the address count, the POST and 4xx shares: part
 // of the score that keeps it armed. Six daily reads (12-05 → 12-11): arms at
 // >= 30 % own share re-armed 39-55 % of the time against 8-18 % at < 10 %,
-// and read cooled 47-55 % against 81-89 %. Read by nothing that decides; the
-// switch (the scorer leaving them out) waits on one read of this beside the
-// live score.
+// and read cooled 47-55 % against 81-89 %. The 12-24 read (13 days): 24 % of
+// the readings past the holddown were cooled without them. The live score and
+// count stay as they were for every other reader (the pages, Under-Attack).
 //
 // ownTally is a short-window bucket's own-endpoint requests, kept from the
 // first one (nil before): what snapshotMiniLocked subtracts to build the

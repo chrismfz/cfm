@@ -34,7 +34,7 @@ var (
 // the shadow holds (see the file header). fields is the row's rendered
 // short window (vhostProfileShortRender), r its readings.
 func (e *Engine) contraFarmShadow(row SuspiciousRow, chal string, r vpReadings, fields string, now time.Time) {
-	if !e.cfg.ChallengeLog || chal != "none" || row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPOn {
+	if uniq, _ := e.armReadings(row); !e.cfg.ChallengeLog || chal != "none" || uniq >= e.cfg.ChallengeSuspiciousUniqIPOn {
 		return
 	}
 	c := vhostContra(r)
@@ -62,6 +62,6 @@ func (e *Engine) contraFarmShadow(row SuspiciousRow, chal string, r vpReadings, 
 	contraFarmLast[row.Host] = now
 	contraFarmMu.Unlock()
 	// fields (the short window) carries contra= itself
-	logging.LogfCHALLENGES("[challenge][vhost] action=would_arm reason=contra_farm host=%s uniqIP=%d uniq_on=%d score=%s farm_ago=%s%s",
-		row.Host, row.UniqueIPs, e.cfg.ChallengeSuspiciousUniqIPOn, strconv.FormatFloat(row.Score, 'f', 2, 64), armMinutes(ago), fields)
+	logging.LogfCHALLENGES("[challenge][vhost] action=would_arm reason=contra_farm host=%s uniqIP=%d uniq_on=%d score=%s farm_ago=%s%s%s",
+		row.Host, row.UniqueIPs, e.cfg.ChallengeSuspiciousUniqIPOn, strconv.FormatFloat(row.Score, 'f', 2, 64), armMinutes(ago), ownShareField(row), fields)
 }

@@ -3096,7 +3096,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 			m.PostRatio = float64(cPOST) / float64(tot)
 		}
 
-		// score_no_own (shadow): the same inputs without the own requests;
+		// score_no_own (own_score_shadow.go): the same inputs without the own requests;
 		// with none, nil (the long window then sums the row's own metrics).
 		if noOwn && ownReq > 0 {
 			m.NoOwn = miniNoOwn(miniInputs{

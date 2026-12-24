@@ -44,7 +44,7 @@
 
 ```
 WHOLE VHOST, automatic (suspicious_vhost), every detector run, on the LONG window
-  (the last ten 2-minute snapshots = 20 min):
+  (the last ten 2-minute snapshots = 20 min; CFM's own challenge requests left out):
   uniqip_max : uniqIP >= 260                         -> arm; stays armed while >= 260
   uniqip_on  : uniqIP >= 150   (titan: 120)          -> arm
   score_on   : score >= 0.72 AND uniqIP >= 60        -> logged only (action=would_arm_score_only);
@@ -57,8 +57,8 @@ WHOLE VHOST, automatic (uniqpaths_short): >= 1500 distinct paths in the SHORT wi
 WHOLE VHOST, permanent (vhost_config): CHALLENGE_VHOST = webmail.*, whm.*, cpanel.*
 WHOLE VHOST, by hand: cfm webtop challenge add <vhost> [--ttl 30m] [--lockdown]; attack on (6 h)
 
-HOLD   : 25 min minimum (HOLDDOWN). LIFT after that when score <= 0.60 AND uniqIP <= 120
-         (every 2-minute snapshot of the last 20 min at or under 120).
+HOLD   : 25 min minimum (HOLDDOWN). LIFT after that when uniqIP <= 120
+         (the score holds nothing since 2026-12-24; every 2-minute snapshot of the last 20 min at or under 120).
          No longer hold on a re-arm unless a backoff switch is on (P4, §5.4).
 DROPPED: CHALLENGE_HOST_BYPASS / a Challenge exclude / CHALLENGE_VHOST_IGNORE on the host.
 KEPT   : across a detectors.conf save and a restart under HOLDDOWN + 2 min (P5b, auto_rehydrated),
@@ -87,11 +87,11 @@ the RPS floor and P2's gate, which keeps a `score_on` from arming unless
 `suppressed_by_exclude` audit line). Since P2 (2026-12-11) only the uniqIP
 triggers arm, so **with `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP = 0` the
 automatic arm is off**: such a node sets `…_SCORE_ARM = 1` to keep the score
-arming (every fleet node ran `UNIQIP = 1` on 2026-12-11). P2 stops the score from
-opening an arm, not from holding one: the lift still needs score ≤ OFF as
-well as uniqIP ≤ UNIQIP_OFF, so a crawler-heavy vhost armed by a crowd can
-stay challenged on its score after the crowd has gone (unchanged by P2; the
-P4 `would_lift` shadow reads it, and it is P4's to decide).
+arming (every fleet node ran `UNIQIP = 1` on 2026-12-11). Since 2026-12-24 the
+score does not hold an arm either (`…_SCORE_HOLD = 0`, §1.4), and neither the
+arm nor the lift counts requests to CFM's own challenge page and verify
+(`…_COUNT_OWN = 0`, `armReadings`): the count they compare is `uniq_no_own=`
+on the lines, beside the full `uniqIP=`.
 
 **What "uniqIP" and "score" are.** Once per `WINDOW` (120 s) the detector
 takes a snapshot of the vhost's short window (its distinct clients, its
@@ -110,7 +110,8 @@ lift needs all ten snapshots back under 120.
 | `uniqip_max` | uniqIP ≥ MAX; also keeps the arm on while it holds | `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_MAX` | 260 | 0 (off) |
 | `uniqip_on` | uniqIP ≥ ON | `…_UNIQIP_ON` | 150 | 300 |
 | `score_on` | score ≥ ON and uniqIP ≥ MIN; arms only with SCORE_ARM (P2), else `would_arm_score_only` | `…_SCORE_ON`, `…_MIN_UNIQIP`, `…_SCORE_ARM` | 0.72, 60, 0 | 0.70, 80, 0 |
-| lift: score | score ≤ OFF | `…_SCORE_OFF` | 0.60 | ON − 0.10 |
+| lift: score | score ≤ OFF, only where the score has a say (`scoreHolds`, §1.4) | `…_SCORE_OFF`, `…_SCORE_HOLD` | 0.60, 0 | ON − 0.10, 0 |
+| own requests | the challenge page and the verify count in none of the above | `…_COUNT_OWN` | 0 | 0 |
 | lift: uniqIP | uniqIP ≤ OFF | `…_UNIQIP_OFF` | 120 | 60 % of ON |
 | minimum hold | | `…_HOLDDOWN` | 25 m | 10 m |
 | volume floor (score path only) | rps under it vetoes `score_on`; moot while SCORE_ARM is 0 (no floor line then) | `…_MIN_RPS` / `_ENFORCE` | 0 (off) / 0 | 0 / 0 |
@@ -208,8 +209,24 @@ and "do not raise `UNIQIP_ON`" rest:
 - **Hold.** Once armed, the vhost stays armed for `HOLDDOWN` (25 min). The
   edge entry is pushed with holddown + 2 min and refreshed every run.
 - **Lift.** After the holddown, on the first run where the vhost is
-  *cooled* (`vhostAutoCooled`: score ≤ 0.60 **and** uniqIP ≤ 120, both the
-  maximum of the last ten 2-minute snapshots) and uniqIP is under MAX. The median arm lasts 30 minutes (holddown plus a tick).
+  *cooled* (`vhostAutoCooled`: uniqIP ≤ 120, the maximum of the last ten
+  2-minute snapshots) and uniqIP is under MAX. The median arm lasts 30 minutes (holddown plus a tick).
+  Two things stopped counting on 2026-12-24 (operator), both by default:
+  - CFM's **own** challenge page and verify requests, in the address count and
+    the score, for the arm and the lift (`CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN = 0`).
+    An address that only fetched the challenge page is not a visitor.
+  - the **score**, as a hold (`…_SCORE_HOLD = 0`). It still holds (≤ 0.60) with
+    that key at 1, where `…_SCORE_ARM = 1` (or a score arm would lift at once
+    and arm again), and where no uniqIP lift bar is set.
+
+  Read them back: `auto_off … old_rule=held` is a lift the previous rule would
+  have refused, `action=would_arm_own_only` an arm it would have made (one line
+  per host per holddown, the first only a holddown after an `old_rule=held` lift: there the
+  old rule would still be holding, not arming). On `reason=humans` only the hard
+  cap can read `held`. The history row's `thresholds` carries `count_own` and
+  `score_holds`. `would_lift reason=cooled` follows the new rule, so
+  its weeks before and after do not compare. Under-Attack still reads the full
+  count.
 - **No backoff by default.** A vhost that trips again after a lift re-arms at once, with
   a fresh 25 minutes. 37 % of re-arms came within an hour of the last lift
   (2026-12-03); the two backoffs (P4: `CHALLENGE_VHOST_BACKOFF`,
@@ -979,8 +996,8 @@ read to decide who gets challenged.
 | `sf_pg=`, `sf_v=` | SHADOW (12-15) | per verify (the solved, reject and confirm lines): `sf_pg` = the visit's requests up to and including its first challenged one carried Sec-Fetch-Mode over TLS (`ok`) or never did (`miss`), from the client ledger's pre view (web scope only; absent with no challenged request in the ledger, e.g. an unsolicited solve, or nothing over TLS); `sf_v` = the verify POST itself did or did not (web scope; absent through a trusted proxy: the edge's https is the proxy's hop). Only for a Chromium 80+ / Firefox 90+ UA (not a fork, not a bot UA) | the 12-15 client-ledger replay (8 nodes, one day): 77 % of the farm (rejected, never solved; 61 037 visits) had no Sec-Fetch-Mode before its challenge, against 0.8 % of the people (solved with input; 13 of 1 560). As a pass rule it leaks 23 % of the farm (3 % titan to 31 % earth: real-Chrome farms send it) | a week's read joined to outcomes; then, never alone, a tell under an arm (no Continue, a group member) |
 | `contra=` (P1) | SHADOW (12-04) | behaviour tell + concentration tell, ≥ 60 browser clients, static ≥ 10 % | precise, low recall: 1 of 129 closed `contra` arms was people; it misses farms that rotate UAs. **12-18 read (12-09 → 12-18, 8 nodes):** at the arm 406 farm / 80 mid / 1 people of 487; recall 406 of 1 649 farm arms (25 %); below 150, 153 unarmed hosts read it, 23 armed as a farm within 6 h, 113 never armed (polis-hammam and anastasiadi, people's vhosts, among them) | P1: keep as a reading, no arm on it alone (journal 2026-12-18) |
 | `would_arm reason=contra_farm` (P1) | SHADOW (12-18) | an unarmed vhost below `UNIQIP_ON` reads `contra` within 24 h of its last farm arm (`arm_farm`, its own or its www. / apex twin's; a restart forgets it), not excluded or bypassed; one line per host per holddown | the 12-10 → 12-18 replay (8 nodes): 646 episodes; 239 armed as a farm within 2 h (a median 3–20 min later, per node: those minutes are when the origin fills), 51 mid, 0 people, 355 not armed (tzampalampa, tokkiyo, inharmony, polykarpos-bio, armos) | read 12-24 (journal): 194 of 330 armed within 2 h, 0 people; 136 not armed. Proposed: a switch after the farm backoff's (operator) |
-| `own=` | SHADOW (12-06) | share of the vhost's requests that were CFM's own challenge page and verify, which the scorer still counts | 12-08 (353 arms): ≥ 30 % own re-armed 37 %, < 10 % re-armed 22 %; cooled read 48 % vs 81 %. 12-05 → 12-11 (six reads): ≥ 30 % re-armed 39–55 % vs 8–18 % at < 10 %; cooled 47–55 % vs 81–89 % | leave the challenge flow out of the scorer: `score_no_own=` first |
-| `score_no_own=`, `uniq_no_own=` | SHADOW (12-11) | the scorer's score, and the address count, with the own endpoints (`isEdgeOwnEndpoint`: challenge page, verify, admin auth check) left out of every input (rate, status mix, addresses and their exempt requests, UAs, paths, POSTs, bytes), summed over the horizon like the live ones; written right after `own=` wherever it is; `-` when the horizon held nothing else (or under one request after the long window's rate rounding). No rate without them is written, so a replay cannot apply the `MIN_RPS` floor to the score without them (moot while P2 has the score arm nothing). A uniqIP arm and its cool-down read the count (`uniqIP` against `uniq_on` / `uniq_off`), a score arm the score, so the read takes both. JSON `score_no_own` / `uniq_no_own` / `no_own_known` on the scorer rows | — | one read beside the live readings (how many arms, `would_lift reason=cooled` and re-arms they would have changed), then the switch: operator |
+| `own=` | reading (12-06) | share of the vhost's requests that were CFM's own challenge page and verify; `score=` and `uniqIP=` count them, the arm and the lift do not | 12-08 (353 arms): ≥ 30 % own re-armed 37 %, < 10 % re-armed 22 %; cooled read 48 % vs 81 %. 12-05 → 12-11 (six reads): ≥ 30 % re-armed 39–55 % vs 8–18 % at < 10 %; cooled 47–55 % vs 81–89 % | done 12-24 for the arm and the lift (`score_no_own=`) |
+| `score_no_own=`, `uniq_no_own=` | ENFORCING (12-24), was SHADOW (12-11) | the scorer's score, and the address count, with the own endpoints (`isEdgeOwnEndpoint`: challenge page, verify, admin auth check) left out of every input (rate, status mix, addresses and their exempt requests, UAs, paths, POSTs, bytes), summed over the horizon like the live ones; written right after `own=` wherever it is; `-` when the horizon held nothing else (or under one request after the long window's rate rounding). No rate without them is written, so a replay cannot apply the `MIN_RPS` floor to the score without them (moot while P2 has the score arm nothing). A uniqIP arm and its cool-down read the count (`uniqIP` against `uniq_on` / `uniq_off`), a score arm the score, so the read takes both. JSON `score_no_own` / `uniq_no_own` / `no_own_known` on the scorer rows | 12-24 (13 days, 3 924 arms): 219 arms would not have opened; 24 % of the readings past the holddown were cooled without them (journal) | what the arm and the lift read (`…_COUNT_OWN = 0`). Next: `old_rule=held` lifts and their re-arms within 3 h |
 | `arm_farm` | SHADOW (12-08) | f = `rejected_unsolved + asked_clients`; 1 when f ≥ 5 and f ≥ 2 × solved, on arms with ≥ 30 challenged | 0 of 34 people's arms, 229 of 370 farm-like. Median f / solved 0.22 on people's arms, 4.97 on farms. The 34 are 6 vhosts | read over the replay week. Read by the humans lift's guard and `contra_farm`; the farm backoff reads a narrower one (P4) |
 | `arm_*` on `vhost_features` | SHADOW (12-06; `arm_farm` 12-08) | the open arm's counters at each run | somabed: the farm was asked, not rejected → read asks with rejects | input |
 | `signal=vhost_profile` (V1) | SHADOW (12-04) | readings of every vhost with 50+ addresses, armed or not | — | input |
@@ -1038,10 +1055,11 @@ leave that list.
 [challenge][vhost] action=auto_on_ctx host=<h> trigger= would_skip=<score_only (only with SCORE_ARM = 1)|-> rearm_gap= streak= would_hold= backoff=<skip_humans|-> hold_applied=<m>|- farm_gap=<m>|- farm_streak= would_hold_farm=<m> farm_covered=<0|1|-> exempt= bot_nc= score_nc= ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra= anomaly= vol_z= vol_n= vol_med= vol_days= ref_ext= conn_new= tls_rs= noreuse= relay= syn_mis= ja4n_top= ch_miss= sf_miss= ck_none= px_ch_miss= px_sf_miss= px_ck_none= rtt_cc= rtt_odd= ho_div= ho_mix=   (vol_z…ho_mix with ABUSE_SHADOW)
 [challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own= score_no_own= uniq_no_own=
 [challenge][vhost] action=would_lift host=<h> reason=humans after=<m> trigger= challenged_browser= solved= solve_share= aud=<cc>:<pct>/<n> aud_ok=<0|1>
-[challenge][vhost] action=auto_off host=<h> … reason=<cooled|humans|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= on cooled / humans]   (humans: P4, CHALLENGE_VHOST_HUMANS_LIFT)
+[challenge][vhost] action=auto_off host=<h> … reason=<cooled|humans|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= old_rule=<held|lift> on cooled / humans]   (humans: P4, CHALLENGE_VHOST_HUMANS_LIFT)
+[challenge][vhost] action=would_arm_own_only host=<h> trigger=<uniqip_max|uniqip_on> score= uniqIP= uniq_on= uniq_max= rps= reasons= own= score_no_own= uniq_no_own=   (COUNT_OWN = 0: once per holddown per host)
 [challenge][vhost] action=arm_held_humans host=<h> trigger= uniqIP= score= rest_left=<m>   (P4: a host resting one holddown after a humans lift; throttled)
 [challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off)
-[challenge][vhost] action=would_arm reason=contra_farm host=<h> uniqIP= uniq_on= score= farm_ago=<m> <short-window fields, contra= among them>   (P1 shadow, 12-18: an unarmed vhost below uniq_on reads contra within 24 h of its last farm arm; one per host per holddown; with ABUSE_SHADOW, read on the vhost_features run)
+[challenge][vhost] action=would_arm reason=contra_farm host=<h> uniqIP= uniq_on= score= farm_ago=<m> own= score_no_own= uniq_no_own= <short-window fields, contra= among them>   (P1 shadow, 12-18: an unarmed vhost below uniq_on (by uniq_no_own= since 12-24) reads contra within 24 h of its last farm arm; one per host per holddown; with ABUSE_SHADOW, read on the vhost_features run)
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
 [challenge][vhost] action=auto_rehydrated host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= held_until=   (P5b)
 [challenge][vhost] action=would_target host=<h> at=<arm|run> trigger= arm_min= clients=<n>/<all>[+] normal= segs=<kind:key:share:lift,…|-> cover= excess= fallback=<-|vhost> why=<-|few_clients|no_normal|no_shift|no_set> top= ua=
@@ -1669,7 +1687,9 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
 | next (proposed) | **P9**: the #1998 recipe on 2–3 RCN victim sites (does it cut the mail?), then F0 (`signal=form_abuse`, shadow; [`form-abuse.md`](form-abuse.md)) and a week's read | operator |
-| open | Leave CFM's own challenge endpoints out of the scorer (`own=`) | `score_no_own=` shadow since 2026-12-11; switch after one read |
+| ~~open~~ | ~~Leave CFM's own challenge endpoints out of the scorer (`own=`)~~ done 2026-12-24, on by default, with the score no longer holding an arm (§1.4). Next: `old_rule=held` lifts re-armed within 3 h, `would_arm_own_only`, the origin load of those hosts | operator |
+| ~2026-12-29, with R1 | **Repeat addresses** (operator, 12-24): 2+ unsolved challenges in 3 days and no solve → a challenge with the click for that address only (R1's idea, [`challenge.md`](challenge.md) §14). Read 12-24 (journal). First a shadow | operator |
+| ~2026-12-29, with R1 | **An automatic deny** for some of them (operator, 12-24). Never on a country, an ASN or a fingerprint alone: a combination (a repeat address that also matches a farm pattern), a shadow first, always with an expiry. The hand-armed deny exists (cfm-web, §1.8) | operator |
 | open | Challenge Access-Control entries are not mirrored into the uniqIP count | deferred |
 | open (no date) | **Edge-invisible backend cost.** Some abuse barely shows at the edge but loads PHP / MySQL (`db_web_pressure` flags it as `few_hits_high_pressure`; read-only today, relying on LVE throttling and manual action). The idea: turn `few_hits_high_pressure` into an alert or enforcement path, parallel to the edge work. Lesson from e-vafeiadis (2026-08-21): drill both apex and `www.` before calling it edge-invisible (its `www.` host was the edge-visible driver) | operator |
 | open | The exclude file's UA rules match only a client's last UA (`chalLast`); matters for UNIQUA's exempt count (Meta also sends plain Chrome UAs) | before UNIQUA enforce |

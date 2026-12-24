@@ -54,6 +54,11 @@ func TestContraFarmShadow(t *testing.T) {
 	e.contraFarmShadow(row("farm.gr", 120), "auto", contra, "", now.Add(time.Hour))         // armed
 	e.contraFarmShadow(row("farm.gr", 150), "none", contra, "", now.Add(2*time.Hour))       // at the bar
 	e.contraFarmShadow(row("farm.gr", 120), "none", vpReadings{}, "", now.Add(3*time.Hour)) // no contra
+	// own.gr: over the bar only by the challenge page's own addresses: read
+	vhostArms.rememberLift("own.gr", armLift{at: now, farm: true, farmAt: now}, now)
+	own := row("own.gr", 170)
+	own.OwnKnown, own.OwnFrac, own.NoOwnKnown, own.UniqNoOwn = true, 0.4, true, 120
+	e.contraFarmShadow(own, "none", contra, "", now)
 	if !e.challengeExcludes.Add("host", "later.gr", nil) {
 		t.Fatal("exclude")
 	}
@@ -62,8 +67,8 @@ func TestContraFarmShadow(t *testing.T) {
 	e.contraFarmShadow(row("farm.gr", 120), "none", contra, "", now.Add(30*time.Minute))
 	b, _ := os.ReadFile(p)
 	got := string(b)
-	if n := strings.Count(got, `"reason":"contra_farm"`); n != 3 {
-		t.Fatalf("would_arm lines = %d, want 3 (farm.gr twice, later.gr once):\n%s", n, got)
+	if n := strings.Count(got, `"reason":"contra_farm"`); n != 4 {
+		t.Fatalf("would_arm lines = %d, want 4 (farm.gr twice, later.gr and own.gr once):\n%s", n, got)
 	}
 	for _, want := range []string{`"host":"farm.gr"`, `"host":"later.gr"`, `"farm_ago":"120.0m"`, `"contra":"oneshot+ua_top"`, `"ua_top":60`} {
 		if !strings.Contains(got, want) {
