@@ -1114,8 +1114,8 @@ func init() {
 		// (mobile_hw_lie / mac_hw_lie / linux_sw / mac_sw); default on.
 		webdet.ConfigureChallengeV2HWTells(kvBool(kv, "CHALLENGE_V2_HW_TELLS", true))
 		// The os_lie tell: a Windows / Mac claim that four readings
-		// contradict (challenge_v2_oslie.go); default off, os_lie=would.
-		webdet.ConfigureChallengeV2OSLie(kvBool(kv, "CHALLENGE_V2_OS_LIE", false))
+		// contradict (challenge_v2_oslie.go); default on, 0 = os_lie=would.
+		webdet.ConfigureChallengeV2OSLie(kvBool(kv, "CHALLENGE_V2_OS_LIE", true))
 		// Kill switch for the real-input rescue of a failing armed solve;
 		// default on.
 		webdet.ConfigureChallengeV2InputRescue(kvBool(kv, "CHALLENGE_V2_INPUT_RESCUE", true))

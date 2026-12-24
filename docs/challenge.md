@@ -347,7 +347,7 @@ readings ride on that page.
 | `ua_lie` | 50, group | `Edge/12`–`18` beside Chrome/80+, a pair no browser ever shipped. In ~590 000 challenge lines it was one Google Cloud scanner. Scored without a payload too | ENFORCING | 2026-09-29 (#1523) | none |
 | `linux_sw` | 20, group | A desktop X11 Linux UA on a software renderer (never Android, ChromeOS, Mobile, TV, cast, Tesla or Puffin). Read 6: 85 684 farm passes against 23 GR solves; the catch went from 14 % to 52 % | ENFORCING | 2026-11-10 (#1652) | `CHALLENGE_V2_HW_TELLS` |
 | `mac_sw` | 20, group | A desktop Mac UA on a software renderer. ~2 600 farm passes at hs 90 against 1 GR solve | ENFORCING | 2026-11-29 (#1857) | `CHALLENGE_V2_HW_TELLS` |
-| `os_lie` | 100, scored last | A Windows / desktop-Mac UA with none of that OS's fonts (`fnt_os`), an empty voice list (`voices_os`), a Linux SYN (`tcpfp`) and a time zone of another country (`tz_cc=mismatch`), all four known and at once; web scope. Only on a solve that would pass, so a failing one keeps its tells (the groups' key); never with a touch on a touch screen. Real pointer input still rescues it (its weight does not count against the cap). 14 days to 2026-12-23, 8 nodes, desktop solves: 850 of ~14,900 non-GR/CY, all Chrome claims and nearly all from clouds, none with the rescue's input; 0 of ~8,300 GR/CY | SHADOW (`os_lie=would`), 2026-12-23 | `CHALLENGE_V2_OS_LIE` (default 0) |
+| `os_lie` | 100, scored last | A Windows / desktop-Mac UA with none of that OS's fonts (`fnt_os`), an empty voice list (`voices_os`), a Linux SYN (`tcpfp`) and a time zone of another country (`tz_cc=mismatch`), all four known and at once; web scope. Only on a solve that would pass, so a failing one keeps its tells (the groups' key); never with a touch on a touch screen. Real pointer input still rescues it (its weight does not count against the cap). 14 days to 2026-12-23, 8 nodes, desktop solves: 850 of ~14,900 non-GR/CY, all Chrome claims and nearly all from clouds, none with the rescue's input; 0 of ~8,300 GR/CY | ENFORCING (12-23 on the 8 nodes, code default since 12-24). First 16 h: 9,740 rejects, 2,597 on it alone, 0 GR/CY, none rescued; 51+ from home / mobile ISPs, all with no input; 3–5 possible Tor users | `CHALLENGE_V2_OS_LIE` (default 1) |
 
 **Reference scores at a fail score of 100.**
 
@@ -724,7 +724,7 @@ among people with real input):
 | `CHALLENGE_V2_AUTO_VHOST` | `suspicious_vhost,uniqpaths_short,under_attack,vhost_config` | Automatic vhost sources at v2; `off` = none |
 | `CHALLENGE_V2_UNSOLICITED` | 1 | The `unsolicited` grain |
 | `CHALLENGE_V2_HW_TELLS` | 1 | `mobile_hw_lie`, `mac_hw_lie`, `linux_sw`, `mac_sw` |
-| `CHALLENGE_V2_OS_LIE` | 0 | The `os_lie` tell (§4). 0 = `os_lie=would` on the solve line only |
+| `CHALLENGE_V2_OS_LIE` | 1 | The `os_lie` tell (§4). 0 = `os_lie=would` on the solve line only |
 | `CHALLENGE_V2_INPUT_RESCUE` | 1 | The real-input rescue |
 | `CHALLENGE_GOODBOT_EXEMPT` | 1 | The good-bot waiver (and the decision-time downgrade) |
 | `CHALLENGE_CRAWLER_FILES` | 1 | `robots.txt`, `llms.txt`, `ads.txt`, `humans.txt` and root sitemaps pass an automatic vhost arm or a population floor for a plain target and a clean client ([`challenge-arming.md`](challenge-arming.md) §1.5); 0 = challenged like any page |
