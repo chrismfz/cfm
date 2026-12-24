@@ -226,7 +226,11 @@ do
                          ("<?=/*"):rep(6000) .. "*/" .. ("/**/ "):rep(6000), ("<?=#"):rep(8000) .. "\n" .. (" "):rep(32000),
                          ("<? /*"):rep(6000) .. "*/" .. (" "):rep(32000), ("<?=/*"):rep(6000) .. "*/" .. ("!"):rep(32000),
                          ("<?/*"):rep(6000) .. "*/" .. ("a"):rep(32000),
-                         ("<?=/*"):rep(4000) .. "*/" .. (("a"):rep(2000) .. "+"):rep(20) }) do
+                         ("<?=/*"):rep(4000) .. "*/" .. (("a"):rep(2000) .. "+"):rep(20),
+                         -- closing brackets, quotes and values in a "…" string that
+                         -- every opener comes to (7 to 17 s when each read them)
+                         ("<?=1/*"):rep(5400) .. "*/" .. (")"):rep(32000), ("<?=1/*"):rep(5400) .. "*/" .. ("]"):rep(32000),
+                         ("<?=!\\'"):rep(5400) .. '\\"' .. ('\\"'):rep(16000), ('<?=!\\"'):rep(5400) .. ("$"):rep(32000) .. '"' }) do
       local t0 = os.clock(); se(s, true); se(s, false)
       local ms = (os.clock() - t0) * 1000
       check(ms < 250, ("short-echo parser on 64 KB of %q… took %.1f ms"):format(s:sub(1, 8), ms))

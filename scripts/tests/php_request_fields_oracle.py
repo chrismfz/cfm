@@ -217,6 +217,12 @@ FIXED = [
              "--XB\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a.txt\"\r\n\r\n" + "A" * 12000 + "\n" +
              "B" * 5120 + "--XB\x00" + "C" * 5115 +
              "Content-Disposition: form-data; name=\"action\"\r\n\r\ntrp_x\r\n--XB--\r\n"},
+    # A file part whose name PHP refuses: no later file part is read either.
+    {"method": "POST", "query": "", "ct": "multipart/form-data; boundary=XB",
+     "body": "--XB\r\nContent-Disposition: form-data; name=\"r[\"; filename=\"r.txt\"\r\n\r\nz\r\n"
+             "--XB\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a.txt\"\r\n\r\n" +
+             "B" * 5120 + "--XB\x00" + "C" * 5115 +
+             "Content-Disposition: form-data; name=\"action\"\r\n\r\ntrp_x\r\n--XB--\r\n"},
     # The same after a CD-less part, and a value field after both.
     {"method": "POST", "query": "", "ct": "multipart/form-data; boundary=XB",
      "body": "--XB\r\nX: 1\r\n\r\n--XB\r\nContent-Disposition: form-data; name=\"e\"; filename=\"\"\r\n\r\n"
