@@ -1,5 +1,5 @@
 -- cfm_native.lua: what cfm-edge's native module says, and the comparison of
--- its country with the Lua's (NATIVE-GEO.md, G2: shadow). The FFI is a fake
+-- its country with the Lua's (NATIVE-GEO.md, G2: shadow; G3: it decides). The FFI is a fake
 -- here; the function itself is tested in cfm-edge (tests/t/cfm_geo.t).
 
 package.path = "configs/lua/?.lua;" .. package.path
@@ -197,6 +197,61 @@ do
   check(m.asn_arg(V4) == "&asn=222&asnb=0", "a request that began around the swap: no build")
   began = 1029
   check(m.asn_arg(V4) == "&asn=222&asnb=" .. (ASN + 86400), "the next request: the new build")
+end
+
+-- ── who decides (G3) ─────────────────────────────────────────────────────────
+do
+  -- shadow, in every form the variable can take
+  for _, v in ipairs({ "nil", false, "", "off" }) do
+    local m = world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = V4, cfm_geo_cc = "GR", cfm_asn = "6799" })
+    if v ~= "nil" then var.cfm_geo_native = v end
+    check(m.country(V4) == nil and m.asn_first(V4) == "", "shadow (" .. tostring(v) .. "): the Lua decides")
+    check(not m.asn_arg(V4):find("asnd", 1, true), "shadow: the ASN is only to compare")
+    check(m.stats().geo_decides.by == "lua" and m.stats().geo_decides.lua == 0, "shadow: not counted as an answer missing")
+  end
+
+  local m = world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = V4, cfm_geo_cc = "GR", cfm_asn = "6799", cfm_geo_native = "on" })
+  local checks = 0
+  for _ = 1, 32 do
+    local cc, chk = m.country(V4)
+    check(cc == "GR", "native: its country")
+    if chk then checks = checks + 1 end
+  end
+  check(checks == 2, "one answer in 16 is to be compared: " .. checks)
+  check(m.asn_arg(V4) == "&asn=6799&asnb=" .. ASN .. "&asnd=1", "asn_arg says it decides: " .. m.asn_arg(V4))
+  check(m.asn_first(V4) == "&asn=6799&asnd=1", "asn_first: " .. m.asn_first(V4))
+  local d = m.stats().geo_decides
+  check(d.by == "native" and d.native == 32 and d.lua == 0, "the answers are counted")
+
+  var.cfm_geo_cc, var.cfm_asn = "--", "0"
+  check(m.country(V4) == "", "no record is an answer, and never leaves as --")
+  check(m.asn_first(V4) == "&asn=0&asnd=1", "no ASN record is an answer")
+
+  for _, v in ipairs({ "", false, "G", "GRC", "g1", "-" }) do
+    var.cfm_geo_cc, var.cfm_asn = v, v
+    check(m.country(V4) == nil, "no country in " .. tostring(v) .. ": the Lua is asked")
+    check(m.asn_first(V4) == "" and m.asn_arg(V4) == "&asnb=0", "no ASN in " .. tostring(v) .. ": the daemon's own")
+  end
+  d = m.stats().geo_decides
+  check(d.lua == 6 and d.lua_at == 1000, "the times the Lua was asked are counted: " .. d.lua)
+
+  var.cfm_geo_cc, var.cfm_asn = "GR", "6799"
+  for _, ip in ipairs({ V6, "", "-" }) do
+    check(m.country(ip) == nil and m.asn_first(ip) == "", "another address than the client's: the Lua")
+  end
+  check(m.country(nil) == nil, "no address")
+  var.remote_addr = "unix:"
+  check(m.country("unix:") == nil and m.stats().geo_decides.lua == 6, "none of these is an answer missing")
+
+  -- a difference says who decides; nothing needs the dict
+  var.remote_addr = V4
+  m.geo_compare(V4, "DE", true, COUNTRY)
+  check(#logs == 1 and logs[1]:find("the native one decides", 1, true), "the line says who decides: " .. tostring(logs[1]))
+  ngx.shared.cfm_metrics = nil
+  local ok = true
+  for _ = 1, 17 do ok = ok and m.country(V4) == "GR" end
+  var.cfm_geo_cc = ""
+  check(ok and m.country(V4) == nil and m.stats().geo_decides.native == 0, "without the dict: the same answers")
 end
 
 -- ── stats, and no shared dict ────────────────────────────────────────────────

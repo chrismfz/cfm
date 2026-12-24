@@ -135,11 +135,14 @@ end
 -- (lua-resty-maxminddb says it as an error).
 local function not_found(res, err) return res == nil and err == "not found" end
 
--- NATIVE: this lookup is moving into cfm-edge (its NATIVE-GEO.md). Phase G2,
--- shadow: cfm-edge can answer from the daemon's table (/var/lib/cfm/
--- edge-geo.bin, internal/edgegeo; `cfm edge geo on`, off by default) in
--- $cfm_geo_cc and $cfm_asn. This Lua decides alone; cfm_native.lua counts how
--- often the two agree. edge-native/README.md "In flight" has the row.
+-- NATIVE: this lookup is moving into cfm-edge (its NATIVE-GEO.md), which can
+-- answer from the daemon's table (/var/lib/cfm/edge-geo.bin, internal/edgegeo)
+-- in $cfm_geo_cc and $cfm_asn. Off by default, two steps per node:
+--   `cfm edge geo on` (G2, shadow): this Lua decides, cfm_native.lua counts how
+--     often the two agree;
+--   `cfm edge geo native on` (G3): the native answer decides, and this Lua
+--     answers where there is none, and one request in 16 to be compared.
+-- edge-native/README.md "In flight" has the row.
 --
 -- country returns (iso_code, resolved) for ip_str.
 --

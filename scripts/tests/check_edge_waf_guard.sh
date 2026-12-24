@@ -80,6 +80,12 @@ run prestart >/dev/null
 [ -f "$tmp/cfm-waf.conf" ] && [ ! -e "$tmp/cfm-geo.conf" ] && [ -f "$tmp/cfm-geo.conf.disabled" ] \
     || fail "an engine without cfm_native_status_v1: only cfm-geo.conf moves"
 rm -f "$tmp"/cfm-geo.conf.disabled
+# with `cfm edge geo native on` the map goes aside with it
+reset "$DROP" $'\177ELF cfm_waf_v1'
+printf '%smap 1 $cfm_geo_native { default on; }\n' "$GEO" >"$tmp/cfm-geo.conf"
+run prestart >/dev/null
+[ ! -e "$tmp/cfm-geo.conf" ] && grep -q cfm_geo_native "$tmp/cfm-geo.conf.disabled" || fail "native on: the whole file moves"
+rm -f "$tmp"/cfm-geo.conf.disabled
 reset "$DROP" $'\177ELF cfm_native_status_v1'
 printf '%s' "$GEO" >"$tmp/cfm-geo.conf"
 run deploy >/dev/null

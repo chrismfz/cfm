@@ -809,7 +809,8 @@ carries it, then removed with its `edge-native/` record:
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
      `cfm edge geo`). G2 is built, off by default: `cfm edge geo on` makes the
      edge answer from it in shadow, compared and counted (`edge_health` check
-     N). Today the country is a `resty.maxminddb` lookup cached per
+     N). G3 is built, off by default: `cfm edge geo native on` lets those answers
+     decide, the Lua and the daemon behind them. Without it the country is a `resty.maxminddb` lookup cached per
      address for 90 s, known only from Step 2b on, and the edge has no ASN.
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into

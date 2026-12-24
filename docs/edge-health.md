@@ -600,10 +600,14 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
 
 `cfm edge geo on` makes cfm-edge load the daemon's table in shadow (cfm-edge
 `NATIVE-GEO.md`, phase G2): `$cfm_geo_cc` and `$cfm_asn` answer, and nothing
-decides from them. Two comparisons run, IPv4 and IPv6 apart:
+decides from them. `cfm edge geo native on` (G3) lets them decide: the Lua's
+lookup and the daemon's run only where the table has no answer, and to compare.
+`cfm edge geo native off` goes back to shadow. Two comparisons run, IPv4 and
+IPv6 apart:
 
 - the country: `cfm_native.lua` compares it with `cfm_geo.lua`'s at every real
-  lookup (a miss of the 90 s cache). Counters in `cfm_metrics`, zero after an
+  lookup (a miss of the 90 s cache); where the table decides, at one answer in
+  16 of each worker, and where it had none. Counters in `cfm_metrics`, zero after an
   edge restart; `/cfm-admin/lua-stats` shows them under `native`;
 - the ASN: the edge sends it with each decision request (`asn=`, `asnb=`) and
   the daemon compares it with its own read. Counters in memory, zero after a
@@ -620,6 +624,13 @@ decides from them. Two comparisons run, IPv4 and IPv6 apart:
 - no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), it is off;
 - the table loaded, no difference: `ok`, with the counts (`measured: false`
   until both the country and the ASN were compared at least once);
+- where the table decides, the finding says so, with how many countries came
+  from it (counted by 16 per worker) and how many times the Lua was asked. The
+  first moments after an edge restart are such times: a new table is empty until
+  it is read. `warn` when the last was within 15 min, they are at least 20 and
+  more than 1 in 100;
+- the drop-in and the running Lua disagree on who decides (no reload since, or
+  a Lua older than the drop-in): `warn`;
 - any difference: `warn`. One line per 30 s names the address:
   `kind=native_geo` in the edge's error log, `kind=native_asn` in `cfm.log`.
   One kind is by design: the table has one answer per IPv6 /64, and a database

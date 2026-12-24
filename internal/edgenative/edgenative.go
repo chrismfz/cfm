@@ -1,8 +1,8 @@
 // Package edgenative is the daemon's side of cfm-edge's native country and
-// ASN table while it runs in shadow (cfm-edge NATIVE-GEO.md, phase G2): the
-// drop-in that turns it on, what the edge says of it
+// ASN table (cfm-edge NATIVE-GEO.md): the drop-in that turns it on, in shadow
+// (phase G2) or deciding (G3), what the edge says of it
 // (/cfm-admin/native-stats, cfm_native.lua), and how often its ASN is the
-// daemon's own. Nothing decides from any of it.
+// daemon's own.
 package edgenative
 
 import (
@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -41,6 +42,29 @@ func GeoOn(conf []byte) bool {
 		}
 	}
 	return false
+}
+
+// GeoNativeVar is the variable that says the table decides: a constant of the
+// drop-in, read by cfm_native.lua. nginx alone reads it nowhere, so a CFM
+// older than phase G3 runs the same drop-in as the shadow's.
+const GeoNativeVar = "$cfm_geo_native"
+
+// GeoNativeLine is what makes the table decide, next to the directive.
+const GeoNativeLine = "map 1 " + GeoNativeVar + " { default on; }"
+
+var geoNativeRe = regexp.MustCompile(`(?s)\bmap\s+\S+\s+\$cfm_geo_native\s*\{\s*default\s+"?on"?\s*;\s*\}`)
+
+// GeoNative reports whether conf makes the table decide (GeoNativeLine,
+// outside a comment).
+func GeoNative(conf []byte) bool {
+	var b strings.Builder
+	for l := range strings.Lines(string(conf)) {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i] + "\n"
+		}
+		b.WriteString(l)
+	}
+	return geoNativeRe.MatchString(b.String())
 }
 
 // Counts is one family's comparisons. Agree has AgreeNone in it: both sides
@@ -162,6 +186,17 @@ type Geo struct {
 	} `json:"trouble"`
 }
 
+// Decides is who answers the country in the worker that was asked ("native" or
+// "lua"), and since the edge's start: the native answers (counted by 16) and
+// the times the Lua was asked because the table said nothing, the last at
+// LuaAt (Unix time).
+type Decides struct {
+	By     string `json:"by"`
+	Native int64  `json:"native"`
+	Lua    int64  `json:"lua"`
+	LuaAt  int64  `json:"lua_at"`
+}
+
 // Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge
 // does not report (NotReported says why).
 type Stats struct {
@@ -171,6 +206,7 @@ type Stats struct {
 	} `json:"native"`
 	NotReported string    `json:"not_reported"`
 	Compare     *Compared `json:"geo_compare"`
+	Decides     *Decides  `json:"geo_decides"`
 	LuaGeo      *struct {
 		Mode    string  `json:"mode"`
 		Path    string  `json:"path"`

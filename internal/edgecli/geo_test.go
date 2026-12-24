@@ -31,16 +31,21 @@ func TestGeoArguments(t *testing.T) {
 		{"geo check --accept-shrink", ""},
 		{"geo check file", ""},
 		{"geo rebuild", ""},
-		{"geo on", "set true"},
-		{"geo off", "set false"},
+		{"geo on", "set on"},
+		{"geo off", "set off"},
+		{"geo native on", "set native on"},
+		{"geo native off", "set native off"},
+		{"geo native", ""},
+		{"geo native now", ""},
+		{"geo native on now", ""},
 		{"geo on --accept-shrink", ""},
 		{"geo off now", ""},
 	} {
 		got := ""
 		var out bytes.Buffer
 		d := deps{out: &out, errOut: &out, geo: func(sub string, o geoOpts) int { got = fmt.Sprint(sub, " ", o); return 0 },
-			geoEdge: func() dropState { return dropState{engine: engineYes} },
-			setGeo:  func(on bool) int { got = fmt.Sprint("set ", on); return 0 }}
+			geoEdge: func() geoState { return geoState{dropState: dropState{engine: engineYes}} },
+			setGeo:  func(want string) int { got = "set " + want; return 0 }}
 		rc := run(strings.Fields(x.args), d)
 		if got != x.want || (x.want == "") != (rc == 2) {
 			t.Errorf("%s: rc=%d, ran %q, want %q", x.args, rc, got, x.want)

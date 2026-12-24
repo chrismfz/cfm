@@ -7,7 +7,7 @@
 -- security state.
 --
 -- cfm.lua is an access_by_lua_file; extract geo_country_cached() from source and
--- load() it with its free names (ngx, geo_country) provided as globals.
+-- load() it with its free names (ngx, geo_country, native) provided as globals.
 
 local path = "configs/lua/cfm.lua"
 local f = assert(io.open(path, "r"), "cannot open " .. path)
@@ -118,6 +118,32 @@ do
   reset(); geo_ret = "US"; geo_calls = 0
   geo_country_cached("-"); geo_country_cached(""); geo_country_cached(nil)
   check(#geo_writes == 0, "sentinel ips (-, '', nil) never write the geocache")
+end
+
+-- ── cfm-edge's own answer decides (cfm_native.country, G3) ───────────────────
+do
+  local compared, answer = {}, {}
+  _G.native_ok, _G.geo = true, { build = function() return 5 end }
+  _G.native = {
+    country = function() return answer[1], answer[2] end,
+    geo_compare = function(...) compared[#compared + 1] = { ... } end,
+  }
+  reset(); geo_ret, geo_resolved, geo_calls = "DE", true, 0
+  answer = { "GR", false }
+  check(geo_country_cached("4.4.4.4") == "GR", "the native country")
+  answer = { "", false }
+  check(geo_country_cached("4.4.4.4") == "", "native: no record")
+  check(geo_calls == 0 and #geo_writes == 0 and #compared == 0, "no lookup, no cache, no comparison")
+  answer = { "GR", true }
+  check(geo_country_cached("4.4.4.4") == "GR", "compared, and still the native country")
+  check(geo_calls == 1 and #geo_writes == 0 and #compared == 1, "one lookup beside it, not cached")
+  check(compared[1][1] == "4.4.4.4" and compared[1][2] == "DE" and compared[1][3] == true and compared[1][4] == 5, "what is compared")
+  answer = {}
+  check(geo_country_cached("4.4.4.4") == "DE" and #geo_writes == 1 and #compared == 2, "no native answer: the lookup, as before")
+  native.country = function() error("x") end
+  check(geo_country_cached("4.4.4.4") == "DE", "a failing cfm_native: the Lua's country")
+  _G.native_ok = false
+  check(geo_country_cached("4.4.4.4") == "DE", "no cfm_native: the Lua's country")
 end
 
 if fails > 0 then

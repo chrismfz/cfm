@@ -397,7 +397,8 @@ waiver and the fallback). Removing them ("PR C") was rejected on 2026-12-07.
     `[fppolicy] WARNING: …` naming the cause, once per change: look for it;
   - the decision-path floor takes the country from the edge (`cfm_geo.lua` opens
     the mmdb once per worker), so after an mmdb update the floor follows the old
-    database until the edge reloads, while verify reads the live one;
+    database until the edge reloads, while verify reads the live one (with
+    `cfm edge geo native on` the edge's table follows the update in seconds);
   - a cold IP (enrich cache miss) fails open for up to the 90 s edge
     decision-cache window; a country hit wins over an ASN hit; the machine
     endpoints (payment webhooks) clear a geo-floor-only challenge.

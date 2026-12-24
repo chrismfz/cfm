@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`cfm edge geo native on` / `off`: cfm-edge's own country and ASN decide.**
+  Off by default, and only after `cfm edge geo on`. On, the country a request
+  is judged by comes from the table in the edge's memory instead of a lookup in
+  the Lua, and the daemon takes the ASN the edge sends with the request instead
+  of looking it up: ASN policies, traffic segments, challenge access entries
+  and challenge excludes all see the same one. After a GeoIP update the edge
+  has the new country within seconds, without a reload. Where the table has no
+  answer (the first moments after a restart), the Lua and the daemon look up as
+  before. One country in 16 and
+  every ASN are still compared; `edge_health`'s `native-geo` says who decides,
+  and how often the Lua had to be asked. `off` goes back to comparing only
+  (cfm-edge `NATIVE-GEO.md`, phase G3).
 
 ## 2026.12.24
 
