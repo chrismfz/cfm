@@ -47,7 +47,7 @@ type RelaysConfig struct {
 	// enrichment flags (νέα)
 	UseEnrich  bool     // default: true
 	UsePTR     bool     // default: true (αν enrich αποτύχει)
-	EnrichDirs []string // π.χ. ["/etc/cfm", "/usr/share/GeoIP"]
+	EnrichDirs []string // π.χ. ["/var/lib/cfm/maxmind", "/etc/cfm"]
 }
 
 // ---- Alert kinds ----

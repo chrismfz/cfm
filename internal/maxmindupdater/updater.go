@@ -431,7 +431,7 @@ func extractFromTarGZ(r io.Reader, dir, outBase, outPath, edition string) error 
 	return fmt.Errorf("no .mmdb found in archive for %s", edition)
 }
 
-// tempName matches what streamToAtomicFile's os.CreateTemp makes, nothing else.
+// tempName matches the names streamToAtomicFile's os.CreateTemp makes.
 var tempName = regexp.MustCompile(`\.mmdb\.tmp-[0-9]+$`)
 
 // staleTempAge is far past any download that can still be running (each is

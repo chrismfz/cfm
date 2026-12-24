@@ -9,10 +9,21 @@ import (
 	"testing"
 )
 
-// staleFirst finds a reader that names a search order by hand with something
-// before the updater's directory.
-var staleFirst = regexp.MustCompile(
-	`(enrich(pkg)?\.New|EnableEnrichment|preferExisting)\((cfgDir|"[^"]*")|EnrichDirs\s*=\s*\[\]string\{\s*"`)
+// byHand finds a reader that writes a search order of its own; etcFirst any
+// line that names /etc/cfm before the updater's directory, whatever the shape.
+var (
+	byHand = regexp.MustCompile(
+		`(enrich(pkg)?\.New|EnableEnrichment|preferExisting)\((\w*[cC](on)?f(i)?g(\.|Dir)|"[^"]*")|EnrichDirs\s*[:=]+\s*\[\]string\{\s*"`)
+	etcFirst = regexp.MustCompile(`/etc/cfm["':,; ].*(/var/lib/cfm/maxmind|UpdaterDir)`)
+)
+
+func staleFirst(l string) bool {
+	if strings.HasPrefix(strings.TrimSpace(l), "//") {
+		return false
+	}
+	// cfg.EnrichDirs is the operator's own list (or DefaultDirs).
+	return etcFirst.MatchString(l) || byHand.MatchString(strings.ReplaceAll(l, "cfg.EnrichDirs...", ""))
+}
 
 func TestGeoDirOrder(t *testing.T) {
 	if d := DefaultDirs(); len(d) != 2 || d[0] != UpdaterDir {
@@ -22,8 +33,13 @@ func TestGeoDirOrder(t *testing.T) {
 		`enrich.New("/etc/cfm", "/var/lib/cfm/maxmind")`,
 		`be.EnableEnrichment(cfgDir, "/var/lib/cfm/maxmind")`,
 		`cfg.EnrichDirs = []string{"/etc/cfm", "/var/lib/cfm/maxmind"}`,
+		`EnrichDirs: []string{"/etc/cfm", "/var/lib/cfm/maxmind"},`,
+		`dirs = []string{"/etc/cfm", "/var/lib/cfm/maxmind"}`,
+		`kvStrClean(kv, "ENRICH_DIRS", "/etc/cfm:/var/lib/cfm/maxmind")`,
+		`enrich.New(cfg.Dir, enrich.UpdaterDir)`,
+		`enrich.New(configDir, enrich.UpdaterDir)`,
 	} {
-		if !staleFirst.MatchString(bad) {
+		if !staleFirst(bad) {
 			t.Fatalf("the matcher misses %s", bad)
 		}
 	}
@@ -39,7 +55,7 @@ func TestGeoDirOrder(t *testing.T) {
 			}
 			files++
 			for i, l := range strings.Split(string(b), "\n") {
-				if staleFirst.MatchString(l) {
+				if staleFirst(l) {
 					t.Errorf("%s:%d: use enrich.DefaultDirs() / enrich.UpdaterDir first: %s", p, i+1, strings.TrimSpace(l))
 				}
 			}
