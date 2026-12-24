@@ -183,8 +183,11 @@ const (
 // findGeoDB opens the database a reader now on curPath ("" = none) should
 // move to: the first one that opens in a directory searched before curPath's,
 // else curPath itself when it is newer than curMTime. nil: stay as you are.
-// A file that is there but does not open is passed over, so a damaged one
-// never hides a good one in a later directory.
+// A file that does not open (cut short, empty, of an unknown type) is passed
+// over for the next directory's; one damaged only inside its data still opens.
+//
+// The stat comes before the open: a file replaced in between is then recorded
+// with the older time and read once more at the next check, never missed.
 func findGeoDB(dirs []string, file, curPath string, curMTime time.Time) (geoDB, string, time.Time) {
 	for _, d := range dirs {
 		p := filepath.Join(d, file)
@@ -552,8 +555,10 @@ func (e *Enricher) RefreshNow() {
 	if e == nil {
 		return
 	}
-	e.statChk.Store(0)
-	e.refreshIfChanged()
+	// Not through refreshDue: a fast lookup could win it and hand the check to
+	// a goroutine, and this would return before the new file is in.
+	e.statChk.Store(int64(time.Since(monoStart)) + 1)
+	e.refreshFiles()
 }
 
 // monoStart anchors statChk to the monotonic clock (see refreshIfChanged).

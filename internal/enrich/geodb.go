@@ -61,7 +61,7 @@ func warnOpenOnce(path string, err error) {
 	if _, seen := openFailWarned.LoadOrStore(path+"\x00"+err.Error(), struct{}{}); seen {
 		return
 	}
-	logging.Logf("[enrich] WARNING: cannot load geo database %s: %v — its lookups (ASN or country) stay empty until it is replaced", path, err)
+	logging.Logf("[enrich] WARNING: cannot load geo database %s: %v — skipped until it is replaced; another directory's copy or the one already loaded is used, and without one its lookups (ASN or country) are empty", path, err)
 }
 
 func openGeoDBQuiet(path string) (geoDB, error) {
