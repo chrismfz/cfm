@@ -46,6 +46,9 @@ type srcSeen struct {
 	Last time.Time `json:"at"` // the latest
 	CC   string    `json:"cc"`
 	Via  uint8     `json:"via,omitempty"` // bit i: authVias[i]
+	// Roam: a satellite or travel-eSIM network. It can be a home (the owner's
+	// Starlink), never one of the foreign countries.
+	Roam bool `json:"roam,omitempty"`
 }
 
 // sourceBook is every mailbox's sources. Since: what it covers (a new book
@@ -75,9 +78,10 @@ func newSourceBook(path string, now time.Time) *sourceBook {
 	return &saved
 }
 
-// add records one login of user from a source (authSource's answer); one
-// with no country (a fetcher, a gateway) is not a place and is not kept.
-func (b *sourceBook) add(user, src, cc, via string, at time.Time) {
+// add records one login of user from a source (sourceOf's answer); one
+// with no country (a fetcher, a gateway) is not a place and is not kept. roam: a
+// satellite or travel-eSIM network (logingeo.RoamingASN).
+func (b *sourceBook) add(user, src, cc, via string, roam bool, at time.Time) {
 	if src == "" || cc == "" {
 		return
 	}
@@ -103,6 +107,7 @@ func (b *sourceBook) add(user, src, cc, via string, at time.Time) {
 		s = &srcSeen{CC: cc}
 		m[src] = s
 	}
+	s.Roam = roam
 	s.N++
 	if at.After(s.Last) {
 		s.Last = at
@@ -153,7 +158,7 @@ func (b *sourceBook) away(now time.Time) map[string]awayFrom {
 		ccs, vias := map[string]bool{}, map[string]bool{}
 		n := 0
 		for _, s := range m {
-			if s.N != 1 || home[s.CC] || now.Sub(s.Last) > awayWindow || s.Last.After(now) {
+			if s.N != 1 || s.Roam || home[s.CC] || now.Sub(s.Last) > awayWindow || s.Last.After(now) {
 				continue
 			}
 			ccs[s.CC] = true

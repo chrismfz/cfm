@@ -206,25 +206,32 @@ var fetcherASNs = map[uint]bool{
 // a provider fetching mail, the /64 for IPv6 (one device rotates privacy
 // addresses inside it), else the address itself; and the country.
 func authSource(ip string) (src, country string) {
+	src, country, _ = sourceOf(ip)
+	return src, country
+}
+
+// sourceOf is authSource with the network's ASN (the hijack rules ask it
+// whether the country says anything: logingeo.RoamingASN).
+func sourceOf(ip string) (src, country string, asn uint) {
 	pip := net.ParseIP(ip)
 	if pip == nil || pip.IsLoopback() || pip.IsPrivate() || pip.IsLinkLocalUnicast() || pip.IsUnspecified() {
-		return "", ""
+		return "", "", 0
 	}
 	// The node's own public address is not a remote login: a site's form or
 	// mailer authenticating to the server it runs on connects to its public
 	// IP (orion, Oct 2026: nothak.gr's form, 21 SMTP AUTH logins from
 	// 157.90.128.246 — orion itself — read as "DE").
 	if isSelfIP(ip) {
-		return "", ""
+		return "", "", 0
 	}
 	cc, asn := geoOf(ip)
 	if fetcherASNs[asn] || logingeo.GatewayASN(asn) {
-		return fmt.Sprintf("AS%d", asn), ""
+		return fmt.Sprintf("AS%d", asn), "", asn
 	}
 	if v4 := pip.To4(); v4 != nil {
-		return v4.String(), cc // ::ffff:1.2.3.4 is 1.2.3.4
+		return v4.String(), cc, asn // ::ffff:1.2.3.4 is 1.2.3.4
 	}
-	return ipkey.Client(pip.String()), cc // an IPv6 client is its /64
+	return ipkey.Client(pip.String()), cc, asn // an IPv6 client is its /64
 }
 
 // ---- per-line context (what the counters don't keep) ----
@@ -513,8 +520,8 @@ func (t *tracker) addSample(key string, s sample) {
 // window), logged when the line says it happened (the source book: a backlog
 // read after a downtime keeps its own times).
 func (t *tracker) addAuth(user, ip, via string, at, logged time.Time) {
-	if src, cc := authSource(ip); src != "" {
-		t.src.add(user, src, cc, via, logged)
+	if src, cc, asn := sourceOf(ip); src != "" {
+		t.src.add(user, src, cc, via, logingeo.RoamingASN(asn), logged)
 		if cc != "" { // a person's client, not a provider fetching the mail
 			logins.Report(logins.Event{At: logged, Service: logins.Mail, User: user, IP: ip, Method: via})
 		}
