@@ -1323,6 +1323,7 @@ end
 -- on virgo 2026-05-09. The require'd module's state survives across
 -- requests via package.loaded so init runs exactly once per worker.
 local geo_ok, geo = pcall(require, "cfm_geo")
+local native_ok, native = pcall(require, "cfm_native")
 -- Returns (country, resolved). `resolved` is true only when an mmdb lookup
 -- completed (a real code or a definitive ""); false when geo is unavailable or
 -- the lookup could not be performed. The module require failing is itself a
@@ -1371,6 +1372,8 @@ local function geo_country_cached(ip_str)
   if cached ~= nil then return cached end
   local cc, resolved = geo_country(ip_str)
   cc = cc or ""
+  -- the native country next to it, counted only (cfm_native.lua, shadow)
+  if native_ok then pcall(native.geo_compare, ip_str, cc, resolved, geo.build and geo.build()) end
   if resolved then
     gsh:set(k, cc, 90)   -- cache definitive answers only; aligned to the 90s decision-cache TTL
   end

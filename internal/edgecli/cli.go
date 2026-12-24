@@ -62,9 +62,13 @@ type deps struct {
 	setAlone func(on bool) int
 	// setOwn edits the drop-in's own= (phase 4c)
 	setOwn func(on bool) int
-	waf    func() wafState
+	waf    func() dropState
 	setWaf func(on bool) int
 	geo    func(sub string, o geoOpts) int
+	// geoEdge is the drop-in that makes cfm-edge read the table; setGeo
+	// writes or removes it (shadow, phase G2)
+	geoEdge func() dropState
+	setGeo  func(on bool) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -81,11 +85,12 @@ func Run(args []string, backend func() firewall.Backend) int {
 		verdict: func(edgeInFront bool) (bool, string) {
 			return originrealip.Verdict(originrealip.ProbeSystem(""), edgeInFront)
 		},
-		ipv6:  ipv6Status,
-		check: fetchEdgeHealth,
-		body:  readBodyState,
-		certs: readCertsState,
-		waf:   readWafState,
+		ipv6:    ipv6Status,
+		check:   fetchEdgeHealth,
+		body:    readBodyState,
+		certs:   readCertsState,
+		waf:     readWafState,
+		geoEdge: readGeoEdgeState,
 	}
 	d.setIPv6 = func(value string, renderArgs []string) int { return setIPv6(d, value, renderArgs) }
 	d.setBody = func(on bool) int { return setBody(d, on) }
@@ -96,6 +101,7 @@ func Run(args []string, backend func() firewall.Backend) int {
 	d.setAlone = func(on bool) int { return setAlone(d, on) }
 	d.setOwn = func(on bool) int { return setOwn(d, on) }
 	d.setWaf = func(on bool) int { return setWaf(d, on) }
+	d.setGeo = func(on bool) int { return setGeo(d, on) }
 	d.geo = func(sub string, o geoOpts) int { return geoCommand(d.out, d.errOut, sub, o) }
 	return run(args, d)
 }
@@ -172,7 +178,8 @@ const usage = `Usage:
   cfm edge certs blob|parse on|off  load the daemon's dump.blob / parse every pair at load, or not (RELOADS the edge)
   cfm edge waf [status] | on | off  cfm-edge's native WAF engine (shadow, rule by rule; RELOADS the edge)
   cfm edge geo [status] | check | build
-                                   the country and ASN table the daemon makes for cfm-edge (nothing reads it yet)
+                                   the country and ASN table the daemon makes for cfm-edge
+  cfm edge geo on | off            let the edge read it, in shadow: compared and counted (RELOADS the edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 
@@ -269,6 +276,11 @@ func printSummary(d deps) int {
 		wline, wbad := wafSummary(d.waf())
 		fmt.Fprintln(w, "  Native WAF:  "+wline)
 		if wbad {
+			rc = 1
+		}
+		gline, gbad := geoEdgeSummary(d.geoEdge())
+		fmt.Fprintln(w, "  Native geo:  "+gline)
+		if gbad {
 			rc = 1
 		}
 	}

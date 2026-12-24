@@ -64,6 +64,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | K | `certs-serve` | `/etc/cfm-edge/cfm-certs.conf`, the installed `cfm-edge` and the running master's binary (`/proc/<pid>/exe`) |
 | L | `certs-native-fresh` | the daemon's certificate index, its `dump.json` header, the edge's `/__ssl_debug` (`native=`) |
 | M | `waf-native-rules` | `/etc/cfm-edge/cfm-waf.conf`, the rules file it names, the edge's `/__ssl_debug?waf_set=…&waf_ids=…` |
+| N | `native-geo` | `/etc/cfm-edge/cfm-geo.conf`, the edge's `/cfm-admin/native-stats`, the daemon's ASN counts, `/var/lib/cfm/edge-geo.bin` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -595,6 +596,41 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
   file, or an edge config or Lua that does not
   report the rules yet: `unknown`.
 
+### N. The edge's country and ASN table (`native-geo`)
+
+`cfm edge geo on` makes cfm-edge load the daemon's table in shadow (cfm-edge
+`NATIVE-GEO.md`, phase G2): `$cfm_geo_cc` and `$cfm_asn` answer, and nothing
+decides from them. Two comparisons run, IPv4 and IPv6 apart:
+
+- the country: `cfm_native.lua` compares it with `cfm_geo.lua`'s at every real
+  lookup (a miss of the 90 s cache). Counters in `cfm_metrics`, zero after an
+  edge restart; `/cfm-admin/lua-stats` shows them under `native`;
+- the ASN: the edge sends it with each decision request (`asn=`, `asnb=`) and
+  the daemon compares it with its own read. Counters in memory, zero after a
+  daemon restart.
+
+| Count | Meaning |
+|---|---|
+| `agree`, of them `agree_none` | the same answer; both said "no record" |
+| `differ` | another answer from databases of the same build |
+| `other_version` | the two databases are of different builds, or it is not known (a table swapped in during the request). A Lua worker keeps the database it opened until a reload; the table follows the daemon's within seconds. So this grows after a database update and stops at the next reload |
+| `not_reported` | the directive is on and the table said nothing for this client |
+| `lua_failed` | CFM's own lookup failed, so there was nothing to compare with |
+
+- no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), it is off;
+- the table loaded, no difference: `ok`, with the counts (`measured: false`
+  until both the country and the ASN were compared at least once);
+- any difference: `warn`. One line per 30 s names the address:
+  `kind=native_geo` in the edge's error log, `kind=native_asn` in `cfm.log`.
+  One kind is by design: the table has one answer per IPv6 /64, and a database
+  that divides a /64 differs for its smaller parts (none in MaxMind's files,
+  some in IPLocate's; `cfm edge geo check` counts them apart);
+- a running cfm-edge without the function, a part that is off or failed,
+  nothing loaded, a refused file, a table that is not the daemon's 15 min
+  after it was written, a database missing or over 14 days old: `warn`;
+- the drop-in or the edge unreadable, or an edge config that predates
+  `/cfm-admin/native-stats`: `unknown`.
+
 ## Output
 
 ```jsonc
@@ -614,7 +650,7 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–M, most severe first
+    // one finding per check A–C, E–N, most severe first
   ]
 }
 ```

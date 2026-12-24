@@ -1,0 +1,195 @@
+package edgecli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"cfm/internal/edgegeo"
+	"cfm/internal/edgenative"
+	"cfm/internal/enrich/mmdbtest"
+)
+
+// geoFake is the outside world of `cfm edge geo on|off`.
+type geoFake struct {
+	bin, master     string // the "symbols" of the installed and the running binary
+	tErr, reloadBad bool
+	noInclude       bool // the edge config has no include of the drop-in
+	active          string
+	calls           []string
+}
+
+func setupGeoEdge(t *testing.T, f *geoFake, table bool) (deps, *bytes.Buffer) {
+	t.Helper()
+	dir := t.TempDir()
+	oDrop, oBin, oRun, oSym, oProc, oPath := geoDropIn, bodyEdgeBin, bodyRun, edgeHasSymbol, edgeProcRoot, edgegeo.Path
+	t.Cleanup(func() {
+		geoDropIn, bodyEdgeBin, bodyRun, edgeHasSymbol, edgeProcRoot, edgegeo.Path = oDrop, oBin, oRun, oSym, oProc, oPath
+	})
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edgeHasSymbol = func(path, sym string) (bool, error) {
+		b, err := os.ReadFile(path)
+		return strings.Contains(string(b), sym), err
+	}
+	geoDropIn, bodyEdgeBin, edgeProcRoot = filepath.Join(dir, "cfm-geo.conf"), filepath.Join(dir, "cfm-edge"), filepath.Join(dir, "proc")
+	edgegeo.Path = filepath.Join(dir, "edge-geo.bin")
+	write(bodyEdgeBin, f.bin)
+	write(filepath.Join(edgeProcRoot, "4242", "exe"), f.master)
+	if table {
+		db := filepath.Join(dir, "db")
+		write(filepath.Join(db, "GeoLite2-City.mmdb"), string(mmdbtest.Build("GeoLite2-City", mmdbtest.CityRecord("GR", "Greece", "Athens"))))
+		write(filepath.Join(db, "GeoLite2-ASN.mmdb"), string(mmdbtest.Build("GeoLite2-ASN", mmdbtest.ASNRecord(6799, "OTE"))))
+		if _, _, err := edgegeo.Update([]string{db}, edgegeo.Limits{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bodyRun = func(name string, args ...string) ([]byte, error) {
+		call := filepath.Base(name) + " " + strings.Join(args, " ")
+		switch call {
+		case "systemctl is-active cfm-edge.service":
+			return []byte(f.active + "\n"), nil
+		case "systemctl show -p MainPID --value cfm-edge.service":
+			return []byte("4242\n"), nil
+		case "cfm-edge -T":
+			f.calls = append(f.calls, "test")
+			if f.tErr {
+				return []byte("nginx: [emerg] unknown directive\n"), errors.New("exit status 1")
+			}
+			out := "# configuration file /etc/cfm-edge/cfm-edge.conf:\ninclude " + strings.TrimSuffix(geoDropIn, "f") + "[f];\n"
+			if _, err := os.Stat(geoDropIn); err == nil && !f.noInclude {
+				out += "# configuration file " + geoDropIn + ":\n"
+			}
+			return []byte(out), nil
+		case "systemctl reload cfm-edge.service":
+			f.calls = append(f.calls, "reload")
+			if f.reloadBad {
+				return nil, errors.New("exit status 1")
+			}
+			return nil, nil
+		}
+		t.Fatalf("unexpected command %q", call)
+		return nil, nil
+	}
+	var out bytes.Buffer
+	d := deps{out: &out, errOut: &out, geoEdge: readGeoEdgeState}
+	d.setGeo = func(on bool) int { return setGeo(d, on) }
+	d.geo = func(string, geoOpts) int { return 0 }
+	return d, &out
+}
+
+func geoDrop() string {
+	b, err := os.ReadFile(geoDropIn)
+	if err != nil {
+		return "none"
+	}
+	return string(b)
+}
+
+const geoSym = edgenative.GeoSymbol
+
+func TestGeoEdgeOnOff(t *testing.T) {
+	f := &geoFake{bin: geoSym, master: geoSym, active: "active"}
+	d, out := setupGeoEdge(t, f, true)
+	if rc := run([]string{"geo", "on"}, d); rc != 0 || strings.Join(f.calls, " ") != "test reload" {
+		t.Fatalf("on: rc=%d calls=%v %s", rc, f.calls, out)
+	}
+	if got := geoDrop(); got != geoDropInText() || !strings.Contains(got, "\ncfm_geo_table "+edgegeo.Path+";\n") || !edgenative.GeoOn([]byte(got)) {
+		t.Fatalf("drop-in %q", got)
+	}
+	out.Reset()
+	if rc := run([]string{"geo"}, d); rc != 0 || !strings.Contains(out.String(), "Edge reads it: on, shadow") {
+		t.Errorf("status: rc=%d %s", rc, out)
+	}
+	f.calls = nil
+	if rc := run([]string{"geo", "off"}, d); rc != 0 || geoDrop() != "none" || strings.Join(f.calls, " ") != "test reload" {
+		t.Errorf("off: rc=%d calls=%v drop=%q %s", rc, f.calls, geoDrop(), out)
+	}
+	f.calls = nil
+	if rc := run([]string{"geo", "off"}, d); rc != 0 || len(f.calls) != 0 {
+		t.Errorf("off again: rc=%d calls=%v", rc, f.calls)
+	}
+}
+
+// Whatever `on` cannot be sure of, it refuses before it writes.
+func TestGeoEdgeOnRefuses(t *testing.T) {
+	for name, x := range map[string]struct {
+		f     geoFake
+		table bool
+		want  string
+	}{
+		"an older cfm-edge":          {geoFake{bin: "old", master: "old", active: "active"}, true, "upgrade cfm-edge first"},
+		"an older one still running": {geoFake{bin: geoSym, master: "old", active: "active"}, true, "the running master (pid 4242) lacks"},
+		"not running":                {geoFake{bin: geoSym, master: geoSym, active: "inactive"}, true, "is not running"},
+		"no table":                   {geoFake{bin: geoSym, master: geoSym, active: "active"}, false, "cfm edge geo build"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, out := setupGeoEdge(t, &x.f, x.table)
+			if rc := run([]string{"geo", "on"}, d); rc != 1 || !strings.Contains(out.String(), x.want) {
+				t.Errorf("rc=%d %s, want %q", rc, out, x.want)
+			}
+			if geoDrop() != "none" || len(x.f.calls) != 0 {
+				t.Errorf("wrote %q, ran %v", geoDrop(), x.f.calls)
+			}
+		})
+	}
+}
+
+// A failed test puts back what was there; a failed reload is said.
+func TestGeoEdgeOnFails(t *testing.T) {
+	f := &geoFake{bin: geoSym, master: geoSym, active: "active", tErr: true}
+	d, out := setupGeoEdge(t, f, true)
+	if rc := run([]string{"geo", "on"}, d); rc != 1 || geoDrop() != "none" || strings.Join(f.calls, " ") != "test" {
+		t.Errorf("no file before: rc=%d drop=%q calls=%v %s", rc, geoDrop(), f.calls, out)
+	}
+	const own = "# mine\ncfm_geo_table /x interval=1m;\n"
+	if err := os.WriteFile(geoDropIn, []byte(own), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if line, bad := geoEdgeSummary(d.geoEdge()); bad || !strings.Contains(line, "the operator's own drop-in") {
+		t.Errorf("own drop-in: %q %v", line, bad)
+	}
+	if rc := run([]string{"geo", "on"}, d); rc != 1 || geoDrop() != own {
+		t.Errorf("the operator's file is not back: rc=%d %q", rc, geoDrop())
+	}
+	f.tErr, f.reloadBad = false, true
+	out.Reset()
+	if rc := run([]string{"geo", "on"}, d); rc != 1 || !strings.Contains(out.String(), "the running edge did not take it") {
+		t.Errorf("reload: rc=%d %s", rc, out)
+	}
+}
+
+// A config without the include would load nothing: refused, put back, no reload.
+func TestGeoEdgeOnNotIncluded(t *testing.T) {
+	f := &geoFake{bin: geoSym, master: geoSym, active: "active", noInclude: true}
+	d, out := setupGeoEdge(t, f, true)
+	if rc := run([]string{"geo", "on"}, d); rc != 1 || geoDrop() != "none" || strings.Join(f.calls, " ") != "test" ||
+		!strings.Contains(out.String(), "does not include") {
+		t.Errorf("rc=%d drop=%q calls=%v %s", rc, geoDrop(), f.calls, out)
+	}
+}
+
+// After a downgrade the drop-in breaks the config: said, and `off` still works.
+func TestGeoEdgeDowngrade(t *testing.T) {
+	f := &geoFake{bin: "old", master: "old", active: "active"}
+	d, out := setupGeoEdge(t, f, true)
+	if err := os.WriteFile(geoDropIn, []byte(geoDropInText()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rc := run([]string{"geo"}, d); rc != 1 || !strings.Contains(out.String(), "BROKEN") {
+		t.Errorf("status: rc=%d %s", rc, out)
+	}
+	if rc := run([]string{"geo", "off"}, d); rc != 0 || geoDrop() != "none" {
+		t.Errorf("off: rc=%d %q", rc, geoDrop())
+	}
+}
