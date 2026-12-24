@@ -805,13 +805,14 @@ carries it, then removed with its `edge-native/` record:
    pre-handshake reject above needs the hello-time key this gives.
 5. **Client tables in shared memory**: `cfm_geo.lua`, `cfm_edgeban.lua`,
    `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
-   - **Geo and ASN: planned 2026-12-24, cfm-edge `NATIVE-GEO.md`**, nothing
-     built. Today the country is a `resty.maxminddb` lookup cached per
+   - **Geo and ASN: planned 2026-12-24, cfm-edge `NATIVE-GEO.md`**. G0 is in
+     and G1 is built: the daemon writes the table (`internal/edgegeo`,
+     `cfm edge geo`), and nothing at the edge reads it yet. Today the country is a `resty.maxminddb` lookup cached per
      address for 90 s, known only from Step 2b on, and the edge has no ASN.
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into
      shared memory, and `$cfm_geo_cc` / `$cfm_asn` exist before the WAF. It
-     proposes to replace this entry's first idea (the `maxminddb` crate in the
+     replaces this entry's first idea (the `maxminddb` crate in the
      edge): one reader of the two formats instead of two, and no mapping a
      worker can die on. Both schemas are read and tested on the real files
      (§6), IPLocate's included. Measured first: memory is already shared (one

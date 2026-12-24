@@ -10,6 +10,7 @@
 //	cfm edge ipv6 [status]     = cfm-edge-listen-v6.sh status
 //	cfm edge body [status]     = cfm-edge's request-body facts (body.go)
 //	cfm edge certs [status]    = cfm-edge's native certificate store (certs.go)
+//	cfm edge geo [status]      = the country and ASN table made for cfm-edge (geo.go)
 //
 // and a bare `cfm edge` prints one summary of all of them, read-only. `cfm
 // dnat` and `cfm realip` stay as they are (scripts and the installers call
@@ -63,6 +64,7 @@ type deps struct {
 	setOwn func(on bool) int
 	waf    func() wafState
 	setWaf func(on bool) int
+	geo    func(sub string, o geoOpts) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -94,6 +96,7 @@ func Run(args []string, backend func() firewall.Backend) int {
 	d.setAlone = func(on bool) int { return setAlone(d, on) }
 	d.setOwn = func(on bool) int { return setOwn(d, on) }
 	d.setWaf = func(on bool) int { return setWaf(d, on) }
+	d.geo = func(sub string, o geoOpts) int { return geoCommand(d.out, d.errOut, sub, o) }
 	return run(args, d)
 }
 
@@ -138,6 +141,8 @@ func run(args []string, d deps) int {
 		return runCerts(rest, d)
 	case "waf":
 		return runWaf(rest, d)
+	case "geo":
+		return runGeo(rest, d)
 	case "help", "-h", "--help":
 		fmt.Fprint(d.out, usage)
 		return 0
@@ -166,6 +171,8 @@ const usage = `Usage:
   cfm edge certs alone on | off    let the Lua's certificate store sleep while the native one answers, or not (RELOADS the edge)
   cfm edge certs blob|parse on|off  load the daemon's dump.blob / parse every pair at load, or not (RELOADS the edge)
   cfm edge waf [status] | on | off  cfm-edge's native WAF engine (shadow, rule by rule; RELOADS the edge)
+  cfm edge geo [status] | check | build
+                                   the country and ASN table the daemon makes for cfm-edge (nothing reads it yet)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 
@@ -322,7 +329,7 @@ func printSummary(d deps) int {
 		}
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge body | cfm edge certs | cfm edge waf | cfm edge realip | cfm edge help")
+	fmt.Fprintln(w, "More: cfm edge check | cfm edge web | cfm edge panel | cfm edge ipv6 | cfm edge body | cfm edge certs | cfm edge waf | cfm edge geo | cfm edge realip | cfm edge help")
 	return rc
 }
 

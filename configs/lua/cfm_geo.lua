@@ -82,6 +82,11 @@ local function geo_warn_once(...)
   ngx.log(ngx.WARN, ...)
 end
 
+-- NATIVE: this lookup is moving into cfm-edge (its NATIVE-GEO.md). Phase G1:
+-- the daemon writes /var/lib/cfm/edge-geo.bin (country and ASN per range,
+-- internal/edgegeo) and nothing at the edge reads it; this Lua decides alone.
+-- edge-native/README.md "In flight" has the row.
+--
 -- country returns (iso_code, resolved) for ip_str.
 --
 -- `resolved` is true ONLY when an mmdb lookup actually completed — the code is a
