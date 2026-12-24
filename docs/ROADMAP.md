@@ -38,7 +38,8 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   band. Never write a signature from memory.
 - **libinjection SQLi tokenizer** — [decided 2026-12-24] not built
   (operator). Reopen only if new logs pass the plan's bar: attacks our rules
-  miss, at least 5 to 1 over ordinary requests. The record: decided "no" on
+  miss, at least 5 to 1 over ordinary requests and from 10 client and path
+  pairs a week. The record: decided "no" on
   2026-11-18 on ~170 legitimate requests it would have broken, which were
   counted, not read. Re-measured 2026-12-19
   on all 8 nodes over 2.5 days (49 M requests with a query; `docs/waf.md`
@@ -810,11 +811,12 @@ carries it, then removed with its `edge-native/` record:
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into
      shared memory, and `$cfm_geo_cc` / `$cfm_asn` exist before the WAF. It
-     replaces this entry's first idea (the `maxminddb` crate in the edge):
-     one reader of the two formats instead of two, and no mapping a worker
-     can die on. Measured first: memory is already shared (one mmap'd copy)
-     and the CPU is negligible, so the gain is what rules can use. Its G0
-     (daemon readers that prefer an old `/etc/cfm` database, the
+     proposes to replace this entry's first idea (the `maxminddb` crate in the
+     edge): one reader of the two formats instead of two, and no mapping a
+     worker can die on. Both schemas are read and tested on the real files
+     (§6), IPLocate's included. Measured first: memory is already shared (one
+     mmap'd copy) and the CPU is negligible, so the gain is what rules can
+     use. Its G0 (readers that prefer an old `/etc/cfm` database, the
      updater's leftover temporary files) stands on its own.
    - The proxied-client filter (fleet feeds, `block_v4`, the allows) lives
      in the daemon because a Lua shdict cannot hold it
