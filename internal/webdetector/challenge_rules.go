@@ -378,9 +378,10 @@ func (e *Engine) overUniqMax(row SuspiciousRow) bool {
 // oldRuleField renders old_rule= on a lift: "held" when the rule before
 // 2026-12-24 (own requests counted, the score holding) would have kept the
 // arm on this row, else "lift". What the two switches gave, read from the log.
-func (e *Engine) oldRuleField(row SuspiciousRow) string {
+// A humans lift asks no cool-down, only the hard cap, then as now.
+func (e *Engine) oldRuleField(row SuspiciousRow, humans bool) string {
     over := e.cfg.ChallengeSuspiciousUniqIP && e.cfg.ChallengeSuspiciousUniqIPMax > 0 && row.UniqueIPs >= e.cfg.ChallengeSuspiciousUniqIPMax
-    if over || !e.cooledOn(row.UniqueIPs, row.Score, true) {
+    if over || (!humans && !e.cooledOn(row.UniqueIPs, row.Score, true)) {
         return " old_rule=held"
     }
     return " old_rule=lift"
@@ -2440,10 +2441,16 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                             e.nginxBridge.ClearVhost(host, "auto_off")
                         }
 
+                        oldRule := e.oldRuleField(row, humansLift)
+                        if strings.HasSuffix(oldRule, "held") {
+                            // the old rule would not arm here, it would still
+                            // hold: no would_arm_own_only for one holddown
+                            e.shouldLogVhostSuppressLocked("ownonly:"+host, now, 0)
+                        }
                         if e.cfg.ChallengeLog {
                             logging.LogfCHALLENGES(
                                 "[challenge][vhost] action=auto_off host=%s score=%.2f off=%.2f uniqIP=%d rps=%.2f reasons=%s reason=%s%s%s",
-                                host, row.Score, off, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","), offReason, ownShareField(row), e.oldRuleField(row),
+                                host, row.Score, off, row.UniqueIPs, row.RPS, strings.Join(row.Reasons, ","), offReason, ownShareField(row), oldRule,
                             )
                         }
 
@@ -2452,6 +2459,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                         e.armClosed(host, offReason, now)
 
                         if e.cfg.ChallengeNotify {
+                            counted, _ := e.armReadings(row)
                             a := core.Alert{
                                 When:  now,
                                 Kind:  core.AlertKind("WEB/VHOST_CHALLENGE_OFF"),
@@ -2461,6 +2469,7 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                                     "host":      host,
                                     "action":    "auto_off",
                                     "reason":    offReason,
+                                    "uniqIP_counted": fmt.Sprintf("%d", counted),
                                     "score":     fmt.Sprintf("%.2f", row.Score),
                                     "score_off": fmt.Sprintf("%.2f", off),
                                     "uniqIP":    fmt.Sprintf("%d", row.UniqueIPs),

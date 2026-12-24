@@ -2,13 +2,11 @@ package webdetector
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	core "cfm/internal/detectors/core"
-	"cfm/internal/logging"
 )
 
 func ownHoldEngine() *Engine {
@@ -51,7 +49,7 @@ func TestArmReadings(t *testing.T) {
 	if why := e.tripReason(row); why != "" || e.overUniqMax(row) || !e.vhostAutoCooled(row) {
 		t.Errorf("own left out: trip %q over %v cooled %v", why, e.overUniqMax(row), e.vhostAutoCooled(row))
 	}
-	if got := e.oldRuleField(row); got != " old_rule=held" {
+	if got := e.oldRuleField(row, false); got != " old_rule=held" {
 		t.Errorf("old rule: %q", got)
 	}
 	e.cfg.ChallengeSuspiciousCountOwn = true
@@ -86,50 +84,89 @@ func TestVhostAutoCooled_ScoreHold(t *testing.T) {
 	if e.vhostAutoCooled(crowd) {
 		t.Error("a crowd over UNIQIP_OFF holds whatever the score")
 	}
-	if got := e.oldRuleField(SuspiciousRow{UniqueIPs: 40, Score: 0.2}); got != " old_rule=lift" {
+	if got := e.oldRuleField(SuspiciousRow{UniqueIPs: 40, Score: 0.2}, false); got != " old_rule=lift" {
 		t.Errorf("old rule on a cold row: %q", got)
 	}
 }
 
-// The real tick: an armed vhost whose visitors have gone and whose count is
-// the challenge page's own lifts after the holddown (old_rule=held) and does
-// not arm again on them (one would_arm_own_only); with both switches back on
-// it stays armed.
+// The real tick, three hosts whose count is mostly the challenge page's own
+// (full 300, over the hard cap; 50 without): an armed one past its holddown
+// lifts (old_rule=held, and no own-only line right after), one a humans lift
+// ends reads held for the cap alone, one never armed does not arm (one
+// would_arm_own_only). With both switches back on all three are armed.
 func TestEmitIPChallenges_OwnRequestsNeitherHoldNorArm(t *testing.T) {
 	for _, old := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "old_rule"}[old], func(t *testing.T) {
-			p := filepath.Join(t.TempDir(), "cfm.challenges.json.log")
-			logging.SetChallengeJSONPathForTest(p)
-			logging.ConfigureChallengeLogs(true, true)
-			t.Cleanup(func() { logging.ConfigureChallengeLogs(true, false); logging.SetChallengeJSONPathForTest("") })
-
-			e := newTickTestEngine(t)
+			e, p := p4TickEngine(t)
 			c := ownHoldEngine().cfg
-			e.cfg.ChallengeLog = true
-			e.cfg.ChallengeSuspiciousUniqIP = true
 			e.cfg.ChallengeSuspiciousUniqIPOn, e.cfg.ChallengeSuspiciousUniqIPOff, e.cfg.ChallengeSuspiciousUniqIPMax = c.ChallengeSuspiciousUniqIPOn, c.ChallengeSuspiciousUniqIPOff, c.ChallengeSuspiciousUniqIPMax
 			e.cfg.ChallengeSuspiciousScoreOn, e.cfg.ChallengeSuspiciousScoreOff = c.ChallengeSuspiciousScoreOn, c.ChallengeSuspiciousScoreOff
 			e.cfg.ChallengeSuspiciousMinUniqIP = c.ChallengeSuspiciousMinUniqIP
 			e.cfg.ChallengeSuspiciousHolddown = 10 * time.Minute
 			e.cfg.ChallengeSuspiciousCountOwn, e.cfg.ChallengeSuspiciousScoreHold = old, old
 
-			host, now := "ownhold.gr", time.Now()
+			now := time.Now()
+			row := MiniMetrics{RPSTotal: 10, UniqueIPs: 300, OwnFrac: 0.5, NoOwn: &MiniMetrics{RPSTotal: 5, UniqueIPs: 50}}
 			e.longwin = NewLongWindow(10*time.Minute, time.Minute, fixedScorer{0.9})
-			e.longwin.Tick(now, map[string]MiniMetrics{host: {RPSTotal: 10, UniqueIPs: 200, OwnFrac: 0.5,
-				NoOwn: &MiniMetrics{RPSTotal: 5, UniqueIPs: 50}}})
-			e.vhostUnderAttack[host] = true
-			e.vhostLastChange[host] = now.Add(-11 * time.Minute)
+			e.longwin.Tick(now, map[string]MiniMetrics{"held.gr": row, "cold.gr": row})
+			e.vhostUnderAttack["held.gr"] = true
+			e.vhostLastChange["held.gr"] = now.Add(-11 * time.Minute)
 			for i := 0; i < 3; i++ {
 				e.emitIPChallenges(now.Add(time.Duration(i)*time.Second), make(chan core.Alert, 256))
 			}
-			if e.vhostUnderAttack[host] != old {
-				t.Fatalf("armed=%v, want %v", e.vhostUnderAttack[host], old)
+			if e.vhostUnderAttack["held.gr"] != old || e.vhostUnderAttack["cold.gr"] != old {
+				t.Fatalf("armed held=%v cold=%v, want %v", e.vhostUnderAttack["held.gr"], e.vhostUnderAttack["cold.gr"], old)
 			}
 			b, _ := os.ReadFile(p)
-			off, own := strings.Count(string(b), `"old_rule":"held"`), strings.Count(string(b), `"would_arm_own_only"`)
+			var off, own int
+			for _, l := range strings.Split(string(b), "\n") {
+				if strings.Contains(l, `"old_rule":"held"`) && strings.Contains(l, `"held.gr"`) {
+					off++
+				}
+				if strings.Contains(l, `"would_arm_own_only"`) {
+					own++
+					if !strings.Contains(l, `"cold.gr"`) {
+						t.Errorf("own-only line on a host the old rule would still hold: %s", l)
+					}
+				}
+			}
 			if want := map[bool]int{false: 1, true: 0}[old]; off != want || own != want {
 				t.Fatalf("old_rule=held lines %d, would_arm_own_only %d, want %d each\n%s", off, own, want, b)
 			}
 		})
+	}
+}
+
+// old_rule on a humans lift: the crowd is still there, so only the hard cap
+// would have refused it; and the lift's own cap guard reads the count without
+// the own requests.
+func TestOwnRequests_HumansLift(t *testing.T) {
+	e := ownHoldEngine()
+	if got := e.oldRuleField(SuspiciousRow{UniqueIPs: 200, Score: 0.9}, true); got != " old_rule=lift" {
+		t.Errorf("under the cap: %q", got)
+	}
+	if got := e.oldRuleField(SuspiciousRow{UniqueIPs: 300, Score: 0.9}, true); got != " old_rule=held" {
+		t.Errorf("over the cap: %q", got)
+	}
+
+	e, p := p4TickEngine(t)
+	ConfigureChallengeVhostHumansLift(true)
+	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
+	e.cfg.ChallengeSuspiciousUniqIPOn, e.cfg.ChallengeSuspiciousUniqIPOff, e.cfg.ChallengeSuspiciousUniqIPMax = 150, 120, 260
+	host, now := "people.gr", time.Now()
+	tick := func(at time.Time, full, noOwn int) bool {
+		e.longwin = NewLongWindow(10*time.Minute, time.Minute, fixedScorer{0.1})
+		e.longwin.Tick(at, map[string]MiniMetrics{host: {RPSTotal: 10, UniqueIPs: full, OwnFrac: 0.3,
+			NoOwn: &MiniMetrics{RPSTotal: 7, UniqueIPs: noOwn}}})
+		e.emitIPChallenges(at, make(chan core.Alert, 256))
+		return e.vhostUnderAttack[host]
+	}
+	if !tick(now, 300, 200) {
+		t.Fatal("precondition: 200 site addresses arm")
+	}
+	markPeople(t, host, true)
+	if tick(now.Add(time.Minute), 300, 200) {
+		b, _ := os.ReadFile(p)
+		t.Fatalf("the cap counted the own requests: no humans lift\n%s", b)
 	}
 }

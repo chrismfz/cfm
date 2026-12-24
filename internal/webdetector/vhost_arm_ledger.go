@@ -927,6 +927,9 @@ func (e *Engine) armOnPayload(trigger string, info armOpenInfo, hold time.Durati
 			"uniq_off":  e.cfg.ChallengeSuspiciousUniqIPOff,
 			"uniq_max":  e.cfg.ChallengeSuspiciousUniqIPMax,
 			"hold_sec":  int(hold.Seconds()),
+			// what the count and the lift read (armReadings, scoreHolds)
+			"count_own":   e.cfg.ChallengeSuspiciousCountOwn,
+			"score_holds": e.scoreHolds(),
 		},
 		"shadow": shadow,
 	}

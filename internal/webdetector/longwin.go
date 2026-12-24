@@ -40,11 +40,10 @@ type MiniMetrics struct {
 	// ExemptFrac (P3 shadow): the share of the window's requests from those
 	// exempt clients.
 	ExemptFrac float64
-	// OwnFrac (shadow): the share of the window's requests that were the
-	// edge's own endpoints (isEdgeOwnEndpoint), which the scorer still
-	// counts as the site's traffic.
+	// OwnFrac: the share of the window's requests that were the edge's own
+	// endpoints (isEdgeOwnEndpoint). These metrics count them; NoOwn does not.
 	OwnFrac float64
-	// NoOwn (shadow, own_score_shadow.go): these metrics with the own
+	// NoOwn (own_score_shadow.go): these metrics with the own
 	// requests left out (nil when there were none: the long window then
 	// sums these metrics; nil too when nothing else was left, OwnFrac 1).
 	// Built only for the long-window feed (snapshotMiniLocked's noOwn).

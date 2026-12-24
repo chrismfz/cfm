@@ -221,7 +221,10 @@ and "do not raise `UNIQIP_ON`" rest:
 
   Read them back: `auto_off … old_rule=held` is a lift the previous rule would
   have refused, `action=would_arm_own_only` an arm it would have made (one line
-  per host per holddown). `would_lift reason=cooled` follows the new rule, so
+  per host per holddown, the first only a holddown after an `old_rule=held` lift: there the
+  old rule would still be holding, not arming). On `reason=humans` only the hard
+  cap can read `held`. The history row's `thresholds` carries `count_own` and
+  `score_holds`. `would_lift reason=cooled` follows the new rule, so
   its weeks before and after do not compare. Under-Attack still reads the full
   count.
 - **No backoff by default.** A vhost that trips again after a lift re-arms at once, with
@@ -1056,7 +1059,7 @@ leave that list.
 [challenge][vhost] action=would_arm_own_only host=<h> trigger=<uniqip_max|uniqip_on> score= uniqIP= uniq_on= uniq_max= rps= reasons= own= score_no_own= uniq_no_own=   (COUNT_OWN = 0: once per holddown per host)
 [challenge][vhost] action=arm_held_humans host=<h> trigger= uniqIP= score= rest_left=<m>   (P4: a host resting one holddown after a humans lift; throttled)
 [challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off)
-[challenge][vhost] action=would_arm reason=contra_farm host=<h> uniqIP= uniq_on= score= farm_ago=<m> <short-window fields, contra= among them>   (P1 shadow, 12-18: an unarmed vhost below uniq_on reads contra within 24 h of its last farm arm; one per host per holddown; with ABUSE_SHADOW, read on the vhost_features run)
+[challenge][vhost] action=would_arm reason=contra_farm host=<h> uniqIP= uniq_on= score= farm_ago=<m> own= score_no_own= uniq_no_own= <short-window fields, contra= among them>   (P1 shadow, 12-18: an unarmed vhost below uniq_on (by uniq_no_own= since 12-24) reads contra within 24 h of its last farm arm; one per host per holddown; with ABUSE_SHADOW, read on the vhost_features run)
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
 [challenge][vhost] action=auto_rehydrated host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= held_until=   (P5b)
 [challenge][vhost] action=would_target host=<h> at=<arm|run> trigger= arm_min= clients=<n>/<all>[+] normal= segs=<kind:key:share:lift,…|-> cover= excess= fallback=<-|vhost> why=<-|few_clients|no_normal|no_shift|no_set> top= ua=

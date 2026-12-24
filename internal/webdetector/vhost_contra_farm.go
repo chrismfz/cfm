@@ -62,6 +62,6 @@ func (e *Engine) contraFarmShadow(row SuspiciousRow, chal string, r vpReadings, 
 	contraFarmLast[row.Host] = now
 	contraFarmMu.Unlock()
 	// fields (the short window) carries contra= itself
-	logging.LogfCHALLENGES("[challenge][vhost] action=would_arm reason=contra_farm host=%s uniqIP=%d uniq_on=%d score=%s farm_ago=%s%s",
-		row.Host, row.UniqueIPs, e.cfg.ChallengeSuspiciousUniqIPOn, strconv.FormatFloat(row.Score, 'f', 2, 64), armMinutes(ago), fields)
+	logging.LogfCHALLENGES("[challenge][vhost] action=would_arm reason=contra_farm host=%s uniqIP=%d uniq_on=%d score=%s farm_ago=%s%s%s",
+		row.Host, row.UniqueIPs, e.cfg.ChallengeSuspiciousUniqIPOn, strconv.FormatFloat(row.Score, 'f', 2, 64), armMinutes(ago), ownShareField(row), fields)
 }

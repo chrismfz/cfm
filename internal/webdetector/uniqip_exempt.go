@@ -24,7 +24,8 @@ import (
 // uniqIP= of the auto_on / auto_off lines and history rows. All of them ask
 // "how many clients could a vhost challenge act on". HotIPs, the median
 // per-IP rate and the top-IP lists still see every client, so a drilldown can
-// list exempt crawler IPs beside a lower uniqIP.
+// list exempt crawler IPs beside a lower uniqIP. The automatic arm and its
+// lift also leave out the edge's own requests (UniqNoOwn, armReadings).
 //
 // vhostChallengeExemptClient is the count-side mirror of what lifts a
 // vhost-wide challenge for one request at the edge (handleDecision), so a
