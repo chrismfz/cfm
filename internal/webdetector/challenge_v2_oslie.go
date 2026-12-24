@@ -6,7 +6,8 @@ import (
 )
 
 // The os_lie tell (2026-12-23; docs/challenge.md §4), CHALLENGE_V2_OS_LIE,
-// default off: a web page's browser says Windows or desktop Mac, and FOUR
+// default on since 2026-12-24 (operator; 0 per node is the kill switch, and the
+// package flag starts off, so a test arms it explicitly): a web page's browser says Windows or desktop Mac, and FOUR
 // readings, taken in three places, say otherwise, all at once:
 //
 //   - none of that OS's own fonts are there (fnt_os=mismatch),
@@ -45,6 +46,11 @@ import (
 // The good-bot waiver and the confirm fallback apply as to any reject. The
 // no_input amplifier is not re-run: such a solve reads tells=os_lie alone.
 //
+// Its first 16 hours on the 8 nodes (2026-12-23 17:20 to 12-24 09:40): 9,740
+// rejects, 2,597 with os_lie alone, none on a GR/CY address and none
+// rescued by input. At least 51 came from home or mobile ISPs, all with no
+// input, most with a Shanghai or Hong Kong clock; 3 to 5 may be Tor users.
+//
 // Off, the solve line carries os_lie=would, the shadow. A solve that would
 // pass even with it (a raised fail score) is left alone and unmarked.
 const (
@@ -56,7 +62,7 @@ const (
 var osLieOn atomic.Bool
 
 // ConfigureChallengeV2OSLie applies CHALLENGE_V2_OS_LIE (every reload;
-// default off).
+// the config default is on).
 func ConfigureChallengeV2OSLie(on bool) { osLieOn.Store(on) }
 
 // osLie reports the four readings, every one of them known.

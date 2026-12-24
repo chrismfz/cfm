@@ -29,6 +29,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   no such challenge covered it. Nobody is rejected. Off, the pass carries
   `ask_noctx=would_wide`.
 
+### Changed
+- **The false-system challenge sign is on by default** (`CHALLENGE_V2_OS_LIE`,
+  now 1). A browser that says Windows or Mac while its fonts, voices,
+  connection and clock all say otherwise fails the challenge; real pointer
+  movement still passes. In its first 16 hours on the fleet it refused 9,740
+  tries, none from a Greek or Cypriot address. `CHALLENGE_V2_OS_LIE = 0` goes
+  back to logging only.
+
 ## 2026.12.24
 
 ### Added
