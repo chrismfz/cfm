@@ -517,7 +517,7 @@ do
   -- first form took 100 ms here). The parse is not timed: it is warm.
   local many = {}
   for i = 1, 400 do many[i] = { FILE, "" } end
-  many[401] = { FIELD, ("<"):rep(6000) .. MVG }
+  many[401] = { FIELD, ("p"):rep(6000) .. MVG } -- its first byte: the slowest find
   local q = form(many)
   local best = 1e9
   for _ = 1, 5 do
