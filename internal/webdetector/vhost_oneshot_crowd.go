@@ -42,7 +42,8 @@ import (
 //     uniqIP arm it has today. An unread ref_ext does not hold; the line's
 //     ref_ext=- says so.
 //
-// Read on the vhost_features run (every 5 min, ABUSE_SHADOW on): chal=none,
+// Read on the vhost_features run (every 5 min, ABUSE_SHADOW on, and
+// ABUSE_SHADOW_RATE_OUTLIER for the per-address page / asset maps): chal=none,
 // host neither excluded nor bypassed, at most one line per host, action and
 // holddown. Nothing reads it.
 const (

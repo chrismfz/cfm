@@ -162,13 +162,11 @@ func TestOneshotCrowdShadow(t *testing.T) {
 			run(h, 25, "none", quiet, at.Add(-time.Duration(i)*time.Hour))
 		}
 		run(h, 143, "none", farmCrowd(), at.Add(volBin+time.Second))
-		// Two bins on nobody arrived: ad.gr writes its own would_arm line
-		// inside the held line's holddown.
-		volNow(vhostVol, at.Add(3*volBin+time.Second))
-		if h == "ad.gr" {
-			run(h, 143, "none", farmCrowd(), at.Add(3*volBin+time.Second))
-		}
 	}
+	// Two bins on nobody arrived: ad.gr writes its own would_arm line inside
+	// the held line's holddown.
+	volNow(vhostVol, at.Add(3*volBin+time.Second))
+	run("ad.gr", 143, "none", farmCrowd(), at.Add(3*volBin+time.Second))
 
 	b, _ := os.ReadFile(p)
 	got := string(b)
@@ -179,7 +177,7 @@ func TestOneshotCrowdShadow(t *testing.T) {
 	if len(ad) != 2 || !strings.Contains(ad[0], `"held_by":"ref_ext"`) || !strings.Contains(ad[1], `"action":"would_arm"`) {
 		t.Fatalf("ad.gr: %v", ad)
 	}
-	if len(few) != 1 || !strings.Contains(few[0], `"action":"would_arm"`) {
+	if len(few) != 1 || !strings.Contains(few[0], `"action":"would_arm"`) || !strings.Contains(few[0], `"ref_ext":"10/40"`) {
 		t.Fatalf("few.gr: %v", few)
 	}
 	if len(onlyHost(got, "own.gr")) != 1 {

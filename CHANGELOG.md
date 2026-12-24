@@ -30,8 +30,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   it. When the arrivals come from search, social or ads it writes
   `would_arm_held` instead. The daemon remembers which busy sites serve their
   own images and css (a restart forgets it), so a farm that is most of the
-  traffic does not hide itself. Needs `ABUSE_SHADOW`
-  (`docs/challenge-arming.md` P11).
+  traffic does not hide itself. Needs `ABUSE_SHADOW` and
+  `ABUSE_SHADOW_RATE_OUTLIER` (`docs/challenge-arming.md` P11).
 
 ## 2026.12.24
 
