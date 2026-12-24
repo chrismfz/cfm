@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.24
+
 ### Changed
 - **Sites leave the automatic challenge sooner.** Some sat challenged 60–90 %
   of the time, partly because of the challenge itself. Two changes, both on by
@@ -43,8 +47,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   body on`, cfm-edge from 2026-12-24) and the hit's tag ends with `_PAST`.
   Elsewhere the first 32 KB are read. It blocks nothing and bans nobody; an
   `evidence rule=426` line in the edge's error log says which file.
-
-## 2026.12.24
 
 ### Added
 - **A farm that keeps coming back finds the site already challenged**
