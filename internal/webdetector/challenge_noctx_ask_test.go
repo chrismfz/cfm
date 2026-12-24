@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -283,8 +284,17 @@ func TestNoCtxWideRule(t *testing.T) {
 			t.Errorf("%s: asked", name)
 		}
 	}
+	// The click ledger: every ask but a marked client's wide one.
+	for g, want := range map[string]bool{v2GrainMark: false, v2GrainVhost: true, v2GrainGeo: true, v2GrainAll: true} {
+		if got := askBooked(ChallengeSolve{Scope: "web", V2Grain: g, WouldAsk: "hw+tz_off"}); got != want {
+			t.Errorf("grain %s: booked %v", g, got)
+		}
+	}
 	// A qualifying ask_ctx stays the ordinary rule's.
 	mark.AskCtx = "auto"
+	if !askBooked(mark) {
+		t.Error("ask_ctx auto: an ordinary ask is booked")
+	}
 	if got := askByOf(mark, false); got != "ordinary" {
 		t.Errorf("ask_ctx auto: ask_by %q", got)
 	}
@@ -341,7 +351,59 @@ func TestVerify_NoCtxWideAsk(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden || tok == "" {
 		t.Fatalf("on: status %d, want 403 + a token", resp.StatusCode)
 	}
+	if _, n := askClicks.share(host, time.Now().Add(confirmTokenTTL+time.Second)); n != 0 {
+		t.Fatalf("a marked client's ask was booked in the vhost's click ledger: %d", n)
+	}
 	if resp := post(body, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("click: status %d, want 303", resp.StatusCode)
+	}
+}
+
+// A verified good bot under the vhost grain: neither asked nor marked
+// ask_noctx=, whatever the switch.
+func TestVerify_NoCtxWideGoodBot(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	resetChallengeV2Marks(t)
+	askClicks.reset()
+	reSolves.reset()
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskMembers(true, true)
+	ConfigureChallengeV2AskNoCtx(true)
+	SetChallengeV2GoodBot(func(_ context.Context, ip, _ string) (string, string) {
+		if ip == "203.0.113.195" {
+			return "google", ""
+		}
+		return "", ""
+	})
+	t.Cleanup(func() {
+		askClicks.reset()
+		reSolves.reset()
+		ConfigureChallengeV2ConfirmAsk(false)
+		ConfigureChallengeV2AskMembers(false, false)
+		ConfigureChallengeV2AskNoCtx(false)
+		ConfigureChallengeV2AskNoCtxWide(false)
+		SetChallengeV2GoodBot(nil)
+	})
+	const host = "noctx-bot.example.gr"
+	SetChallengeV2HostTier(func(h string) (bool, string) { return h == host, "manual" })
+	t.Cleanup(func() { SetChallengeV2HostTier(nil) })
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900,"tz":"America/New_York"}`
+	for _, wide := range []bool{false, true} {
+		ConfigureChallengeV2AskNoCtxWide(wide)
+		post := verifyPoster(t, base, "203.0.113.195", host, confirmUA, time.Now().UTC())
+		if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("wide %v: status %d, want 303", wide, resp.StatusCode)
+		}
+		capt.mu.Lock()
+		s := capt.solved[len(capt.solved)-1]
+		capt.mu.Unlock()
+		if s.V2Grain != v2GrainVhost || s.AskNoCtx != "" {
+			t.Fatalf("wide %v: grain %q ask_noctx %q", wide, s.V2Grain, s.AskNoCtx)
+		}
 	}
 }

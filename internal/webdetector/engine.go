@@ -1168,8 +1168,9 @@ func NewEngine(cfg Config) *Engine {
 	// and the SAME per-IP verdict cache the decision path uses to exempt it
 	// from the challenge outright. It only matters when no verdict existed
 	// when the challenge was served, so on a miss it forward-confirms a
-	// crawler-looking PTR inline (verifiedBeforeReject: bounded, reject path
-	// only, no DNS otherwise).
+	// crawler-looking PTR inline (verifiedBeforeReject: bounded; on a solve
+	// about to be rejected or asked, or that a noctx switch still off would
+	// have asked).
 	if cfg.ChallengeGoodBotExempt && e.nginxBridge != nil && e.nginxBridge.goodBot != nil {
 		gb := e.nginxBridge.goodBot
 		SetChallengeV2GoodBot(func(ctx context.Context, ip, ptr string) (string, string) {

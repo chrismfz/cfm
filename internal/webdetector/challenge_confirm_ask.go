@@ -223,7 +223,8 @@ func noCtxRuleFires(s ChallengeSolve) bool {
 // noCtxWideOnly reports a solve under a grain only the wide noctx rule covers
 // (CHALLENGE_V2_ASK_NOCTX_WIDE, 2026-12-24, operator's decision): any but
 // unsolicited and all, so a rung mark (a WAF or traffic rule), a vhost arm
-// with no qualifying ask_ctx (a manual one), a fingerprint or geo policy.
+// with no qualifying ask_ctx (a manual one, CHALLENGE_VHOST, an automatic
+// under-attack entry), a fingerprint or geo policy.
 //
 // Why: what sent the client to the challenge says nothing about its two
 // independent members. 2026-12-23 00:34 to 12-24 10:10, 8 nodes: of 535
@@ -231,7 +232,8 @@ func noCtxRuleFires(s ChallengeSolve) bool {
 // WAF mark and 23 under a vhost arm with two families and were never asked;
 // in the same hours the wide rule would have asked 4 GR/CY passes, on
 // webmail hosts. Everything else is the noctx rule's: the C6 skip, the
-// key-only / ptr1 switches, the ask_clk ledger, never a reject (D5b).
+// key-only / ptr1 switches, never a reject (D5b); its asks are booked in the
+// ask_clk ledger too, but not a marked client's (askBooked).
 // HONEST LIMIT: under a rung mark, and on a vhost in lockdown, a verified
 // good bot is not spared (confirmGoodBot, as for every other ask there).
 func noCtxWideOnly(s ChallengeSolve) bool {
@@ -245,9 +247,17 @@ func confirmAskByNoCtx(s ChallengeSolve) bool {
 	return askNoCtxOn.Load() && (askNoCtxWideOn.Load() || !noCtxWideOnly(s)) && noCtxRuleFires(s)
 }
 
+// askBooked reports whether an ordinary or noctx ask counts in the vhost's
+// ask_clk ledger. A wide ask under a rung mark does not: a WAF or traffic rule
+// marked that client, not the vhost, and its unclicked asks must not drain
+// the click share the C6 skip reads for the vhost's visitors.
+func askBooked(s ChallengeSolve) bool {
+	return confirmAskOrdinaryCtx(s) || (confirmAskByNoCtx(s) && s.V2Grain != v2GrainMark)
+}
+
 // askNoCtxWould / askNoCtxWouldWide are the ask_noctx= values of a pass the
-// noctx rule would have asked: with CHALLENGE_V2_ASK_NOCTX on, or only with
-// _WIDE on too.
+// noctx rule would have asked: under the grains CHALLENGE_V2_ASK_NOCTX covers,
+// or under one that needs _WIDE on beside it.
 const (
 	askNoCtxWould     = "would"
 	askNoCtxWouldWide = "would_wide"

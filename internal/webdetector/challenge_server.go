@@ -836,8 +836,8 @@ type ChallengeSolve struct {
 	// "clk" + AskClk, rendered last on the corpus readings as ask_skip=.
 	AskSkip string
 	// AskNoCtx: "would" on a pass the noctx rule (challenge_confirm_ask.go,
-	// CHALLENGE_V2_ASK_NOCTX off) would have asked, "would_wide" where only
-	// CHALLENGE_V2_ASK_NOCTX_WIDE is missing; rendered after ask_skip=
+	// CHALLENGE_V2_ASK_NOCTX off) would have asked, "would_wide" under a grain only
+	// CHALLENGE_V2_ASK_NOCTX_WIDE covers (both switches needed); rendered after ask_skip=
 	// as ask_noctx=. Log only.
 	AskNoCtx string
 	// askEchoed: the click of a would_ask ask whose asked solve the
@@ -1706,7 +1706,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			// The noctx rule's shadow (CHALLENGE_V2_ASK_NOCTX or _WIDE off):
 			// the pass the armed rule would have asked says so,
 			// ask_noctx=would / would_wide (not where the C6 skip would
-			// spare it, nor a verified good bot).
+			// spare it, nor a good bot the ask itself would spare).
 			if !askRequired && noCtxRuleFires(solve) {
 				_, atSkip := askClkSuffix(host, time.Now())
 				if !(atSkip && askClkSkipOn.Load()) && !confirmGoodBot(r.Context(), solve) {
@@ -1729,9 +1729,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// An ask the ordinary members would not have made here (none
 				// fired on a suspect vhost, or the C6 skip would have spared
 				// it) stays out of the vhost's ask_clk ledger: only the group
-				// or ua_stack member asked it. Its re-post needs the click
+				// or ua_stack member asked it. So does a wide noctx ask of a
+				// marked client (askBooked). Its re-post needs the click
 				// (groupAsked, uaStackAsked).
-				if confirmAskOrdinary(solve) && !(askClkAtSkip && askClkSkipOn.Load()) {
+				if askBooked(solve) && !(askClkAtSkip && askClkSkipOn.Load()) {
 					askClicks.noteAskWith(host, ipStr, solve.AskCtx, solve.WouldAsk, time.Now())
 				}
 				if confirmAskByGroup(solve) {
