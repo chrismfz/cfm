@@ -1,8 +1,8 @@
 -- The Lua functions cfm-edge's native WAF engine has twins of, against the
 -- engine's own answers (fixtures/waf_native_twins.tsv says where they are from).
 -- cfm-edge's `make test-rust` compares the functions the engine has a check of
--- its own for on hundreds of thousands of values (not 437's and 438's detector,
--- whose rules are plain needles: here only); this is the same question in CFM's CI, so that a change to a twinned
+-- its own for on hundreds of thousands of values (not 434's, 437's and
+-- 438's detectors, whose rules are needles and patterns: here only); this is the same question in CFM's CI, so that a change to a twinned
 -- function fails with the change, not when the edge's shadow disagrees later.
 _G.ngx = {
   now = function() return 1000 end, log = function() end, decode_base64 = function() return nil end,
@@ -75,6 +75,7 @@ local ask = {
   end,
   rule_415 = rule_415(true),
   rule_415_files = rule_415(false),
+  rule_434 = function(s) return det.detect_php_superglobal_callable(s, {}) or "nil" end,
   -- one detector, each rule its own answer
   rule_437 = function(s) return select(2, det.detect_php_encoded_opener(s, {})) or "nil" end,
   rule_438 = function(s)
@@ -116,7 +117,7 @@ f:close()
 -- positive evidence: every twin was asked, with every kind of answer
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }
-  local kinds = name == "rule_402" and 5 or name:sub(1, 8) == "rule_415" and 4 or 2
+  local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name:sub(1, 8) == "rule_415" and 4 or 2
   if s.n < 80 or s.kinds < kinds then
     fails = fails + 1
     io.stderr:write(("FAIL: %s: %d lines, %d answers in the fixture\n"):format(name, s.n, s.kinds))

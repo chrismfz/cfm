@@ -10228,6 +10228,18 @@ function _M.detect_php_superglobal_callable(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 434 (why=): where the first of each name stands, called
+-- or not, and how many bytes the Lua had. Numbers and fixed words.
+function _M.php_superglobal_callable_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  for _, name in ipairs({ "GET", "POST", "REQUEST", "COOKIE", "SERVER" }) do
+    local at = s:find("$_" .. name, 1, true)
+    if at then out = out .. "," .. lower(name) .. ":" .. at end
+  end
+  return out
+end
+
 -- 435 — concatenated function-name eval.
 -- The function-name version of canary 421's split-string trick:
 --   $a = "sys" . "tem"; $a($_GET['c']);

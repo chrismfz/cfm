@@ -55,5 +55,20 @@
   "rev": 1, "tag": "JS_HEX_OPENER", "tags": ["WAF_BACKDOOR"], "engine_min": 2, "phase": "body",
   "when": {"method": ["POST"]},
   "where": [{"t": "raw"}], "head": 2048, "tf": ["lowercase"],
-  "match": [{"op": "pm", "v": ["\\x3c\\x3fphp"]}]}
+  "match": [{"op": "pm", "v": ["\\x3c\\x3fphp"]}]},
+ {"id": 434, "name": "rule_php_superglobal_callable",
+  "description": "PHP code that calls what the request names ($_GET[..](), $_SERVER[..HTTP_..]()), in the first 2 KB of a POST body",
+  "rev": 1, "tags": ["WAF_BACKDOOR"], "engine_min": 2, "phase": "body",
+  "when": {"method": ["POST"]},
+  "legs": [
+   {"tag": "SG_GET_CALL", "where": [{"t": "raw"}], "head": 2048, "tf": [],
+    "match": [{"op": "pm", "v": ["$_GET"]}, {"op": "rx", "v": "\\$_GET\\s*\\[[^\\]]+\\]\\s*\\("}]},
+   {"tag": "SG_POST_CALL", "where": [{"t": "raw"}], "head": 2048, "tf": [],
+    "match": [{"op": "pm", "v": ["$_POST"]}, {"op": "rx", "v": "\\$_POST\\s*\\[[^\\]]+\\]\\s*\\("}]},
+   {"tag": "SG_REQUEST_CALL", "where": [{"t": "raw"}], "head": 2048, "tf": [],
+    "match": [{"op": "pm", "v": ["$_REQUEST"]}, {"op": "rx", "v": "\\$_REQUEST\\s*\\[[^\\]]+\\]\\s*\\("}]},
+   {"tag": "SG_COOKIE_CALL", "where": [{"t": "raw"}], "head": 2048, "tf": [],
+    "match": [{"op": "pm", "v": ["$_COOKIE"]}, {"op": "rx", "v": "\\$_COOKIE\\s*\\[[^\\]]+\\]\\s*\\("}]},
+   {"tag": "SG_SERVER_HTTP_CALL", "where": [{"t": "raw"}], "head": 2048, "tf": [],
+    "match": [{"op": "pm", "v": ["$_SERVER"]}, {"op": "rx", "v": "\\$_SERVER\\s*\\[[^\\]]*HTTP_[^\\]]*\\]\\s*\\("}]}]}
 ]}

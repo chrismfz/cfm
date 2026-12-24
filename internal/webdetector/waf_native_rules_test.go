@@ -345,7 +345,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 var nativeDeepRules = map[int]bool{415: true}
 
 // nativeWebshellRules: those whose twin reads php_webshell_max_scan_len.
-var nativeWebshellRules = map[int]bool{437: true, 438: true}
+var nativeWebshellRules = map[int]bool{434: true, 437: true, 438: true}
 
 var nativeMultipartRE = regexp.MustCompile(`(?m)^\s*multipart\s*=\s*(\d+),`)
 var nativeDeepRE = regexp.MustCompile(`(?m)^_M\.NATIVE_415_BYTES = (\d+)$`)
@@ -661,7 +661,7 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 	}
 }
 
-// The engine's answers for rules 402, 415, 437 and 438 in waf_native_twins.tsv (what the
+// The engine's answers for rules 402, 415, 434, 437 and 438 in waf_native_twins.tsv (what the
 // Lua is tested against) are of the rules the fixture names. The rules that ship
 // must be those: otherwise a leg dropped, moved or retagged passes every test
 // here, and only the edge's shadow would say so.
@@ -678,8 +678,11 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	if len(recorded) != 4 || recorded["402"] == nil || recorded["415"] == nil || recorded["437"] == nil || recorded["438"] == nil {
-		t.Fatalf("`# rule:` lines in the fixture for %d rules, want 402, 415, 437 and 438", len(recorded))
+	want := []string{"402", "415", "434", "437", "438"}
+	for _, id := range want {
+		if recorded[id] == nil || len(recorded) != len(want) {
+			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)
+		}
 	}
 	shipped := map[string]any{}
 	_, rules := readNativeRules(t)

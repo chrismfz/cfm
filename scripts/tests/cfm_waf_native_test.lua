@@ -7,7 +7,7 @@
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
 -- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
 -- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
--- two answers, last.
+-- two answers, and rule 434 last.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -807,6 +807,74 @@ do
   r, a, id = ask(hits(438), "hello", "/wp-admin/admin-ajax.php")
   check(id == 438 and a == "logonly", "source native, admin-ajax")
   cfg.native_source[437], cfg.native_source[438] = "shadow", "shadow"
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rule 434 in shadow ───────────────────────────────────────────────────────
+do
+  check(cfg.native_source[434] == "shadow", "434 ships in shadow")
+  set_only({ rule_php_superglobal_callable = "logonly" })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local function hit(tag) return NONE .. " 434:" .. tag .. ";t=raw;o=0;past=0" end
+  local function N() return waf._native_summary.by_id[434] or {} end
+  local W, minute = "WAF_BACKDOOR:", 8000
+  local function ask(line, body, uri, args, f)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[434] = nil
+    ngx.var.cfm_waf_hits = line
+    local c = upload("text/plain", body)
+    if uri then c.uri, c.args = uri, args or "" end
+    if f then f(c) end
+    local n = parity_lines()
+    local _, r, _, a, _, id = waf.check(c)
+    return r, a, id, parity_lines() - n, logged[#logged] or ""
+  end
+  local GET, SRV = "x $_GET['c']($_GET['p']);", "$_SERVER['HTTP_X_A'] (1)"
+  local r, a, id, n, l = ask(hit("SG_GET_CALL"), GET)
+  check(r == W .. "SG_GET_CALL" and a == "logonly" and id == 434 and n == 0 and N().both_hit == 1, "434, both hit: " .. tostring(r))
+  r, a, id, n = ask(hit("SG_SERVER_HTTP_CALL"), SRV)
+  check(r == W .. "SG_SERVER_HTTP_CALL" and n == 0 and N().both_hit == 1, "434, the last leg: " .. tostring(r))
+  r, a, id, n = ask(NONE, "$_GET['c'];")
+  check(r == nil and n == 0 and N().agree == 1 and N().both_hit == nil, "434, both miss")
+
+  -- a disagreement: the Lua decides, why= has positions and no byte of the body
+  r, a, id, n, l = ask(NONE, GET)
+  check(id == 434 and n == 1 and N().lua_only == 1 and l:find("rule=434 lua=SG_GET_CALL native=- ", 1, true)
+    and l:sub(-17) == " why=len:25,get:3", "434, Lua only: " .. l)
+  r, a, id, n, l = ask(hit("SG_POST_CALL"), "$_POST[a]; $_COOKIE $_SERVER $_REQUEST $_GET")
+  check(r == nil and n == 1 and N().native_only == 1
+    and l:sub(-56) == " why=len:44,get:40,post:1,request:30,cookie:12,server:21", "434, native only: " .. l)
+  r, a, id, n, l = ask(hit("SG_GET_CALL"), SRV)
+  check(r == W .. "SG_SERVER_HTTP_CALL" and n == 1 and N().both_hit == 1 and N().differ == 1, "434, another leg: " .. l)
+  r, a, id, n, l = ask(hit("SG_GET_CALL"), ("."):rep(2048) .. GET)
+  check(r == nil and n == 1 and l:sub(-13) == " why=len:2073", "434: past the 2 KB is not named: " .. l)
+
+  -- the engine cannot say: the Lua alone
+  r, a, id, n = ask(NONE .. " nr=434", GET)
+  check(id == 434 and n == 0 and N().nr == 1 and N().compared == nil, "434, nr=434")
+  r, a, id, n = ask(nil, GET)
+  check(id == 434 and n == 0 and N().no_line == 1, "434, no line")
+  -- not compared: excluded, critical_only, a known archive upload, disabled
+  r, a, id, n = ask(NONE, GET, nil, nil, function(c) c.skip_rule_ids = { [434] = true } end)
+  check(r == nil and n == 0 and next(N()) == nil, "434 excluded")
+  r, a, id, n = ask(NONE, GET, nil, nil, function(c) c.critical_only = true end)
+  check(r == nil and n == 0 and next(N()) == nil, "434, critical_only")
+  r, a, id, n = ask(NONE, GET, "/wp-admin/update.php", "action=upload-plugin")
+  check(r == nil and n == 0 and next(N()) == nil, "434, a plugin upload")
+  waf.set_rule("rule_php_superglobal_callable", "disabled")
+  r, a, id, n = ask(hit("SG_GET_CALL"), GET)
+  check(r == nil and n == 0 and next(N()) == nil, "434 disabled")
+  waf.set_rule("rule_php_superglobal_callable", "logonly")
+
+  -- native (a later step): the engine's tag is the hit
+  cfg.native_source[434] = "native"
+  r, a, id, n = ask(hit("SG_COOKIE_CALL"), "hello")
+  check(r == W .. "SG_COOKIE_CALL" and a == "logonly" and id == 434 and n == 0, "434, source native: " .. tostring(r))
+  check(ask(NONE, GET) == nil, "434, source native, the engine clean")
+  r, a, id = ask(nil, GET)
+  check(id == 434, "434, source native, no line: the Lua twin")
+  cfg.native_source[434] = "shadow"
   set_only({ rule_php_file_body = "logonly" })
 end
 
