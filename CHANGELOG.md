@@ -20,6 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **WAF rule 415 (PHP or JSP code in an uploaded file) also runs in cfm-edge's
+  native engine, in shadow.** The Lua still decides, so what is blocked does not
+  change. Only where `cfm edge waf on`, and only on a cfm-edge with engine 3; an
+  older one leaves the rule out, and `edge_health` names it under
+  `needs_newer_engine`, which is no fault. The edge log compares the two as for
+  402 (`kind=waf_parity_summary … rule=415`, and a `kind=waf_parity` line with
+  `why=` for a disagreement; `docs/waf.md`).
+
 ### Fixed
 - **An old GeoIP database in `/etc/cfm` no longer hides the current one.**
   Several readers looked there before `/var/lib/cfm/maxmind`, which the

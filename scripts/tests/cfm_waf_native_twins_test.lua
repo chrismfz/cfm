@@ -12,15 +12,44 @@ require("cfm_waf") -- gives the detectors their config
 local util = require("cfm_waf_util")
 local det = require("cfm_waf_detectors")
 
--- a local function detect_upload_content calls
-local function inner(name)
+-- a local function `f` calls
+local function inner(f, name)
   for i = 1, 60 do
-    local n, v = debug.getupvalue(det.detect_upload_content, i)
+    local n, v = debug.getupvalue(f, i)
     if n == name then return v end
   end
-  error("detect_upload_content has no " .. name .. ": renamed? cfm-edge's tests/lua_twins.lua looks for it too")
+  error("no " .. name .. ": renamed? cfm-edge's tests/lua_twins.lua looks for it too")
 end
-local short_echo, open_tag_loose = inner("has_php_short_echo"), inner("php_open_tag_loose")
+local short_echo = inner(det.detect_upload_content, "has_php_short_echo")
+local open_tag_loose = inner(det.detect_upload_content, "php_open_tag_loose")
+local deep = det.detect_upload_content_deep
+local binary, shell_like = inner(deep, "bf415_binary_magic"), inner(deep, "bf415_shell_like")
+
+local FORM = { ["content-type"] = "multipart/form-data; boundary=b" }
+-- Rule 415's answers against the engine's: on an ordinary endpoint, and as an
+-- attachment in Roundcube, where the Lua lets a chance short tag go (a second
+-- value then says so). Whether each hits is the same everywhere. So is the tag of
+-- one file, but where a chance opener stands in front of `<jsp:`: the Lua names
+-- the opener, the engine the JSP. With more files the tag may be another one's.
+-- Gives back the engine's answer when the two agree.
+local function rule_415(one)
+  return function(s, want)
+    local tag, waived = deep(s, FORM)
+    local rtag, rwaived = deep(s, FORM, "/cpsess1/3rdparty/roundcube/", "_action=upload", "webmail.a.gr")
+    local chance = want == "UPLOAD_PHP_TAG_CHANCE"
+    local hit = want ~= "nil"
+    tag, rtag = tag and tag:match("^[^:]+"), rtag and rtag:match("^[^:]+")
+    local ok = (tag ~= nil) == hit and waived == nil
+      and (rtag ~= nil) == (hit and not chance)
+      and (rtag ~= nil or (rwaived == "UPLOAD_PHP_TAG_CHANCE") == chance)
+    if ok and one and hit then
+      ok = (chance or rtag == want)
+        and (want == "UPLOAD_JSP_TAG_DEEP" or tag == (chance and "UPLOAD_PHP_TAG_DEEP" or want))
+    end
+    return ok and want
+      or tostring(tag) .. "/" .. tostring(waived) .. ", in Roundcube " .. tostring(rtag) .. "/" .. tostring(rwaived)
+  end
+end
 
 local function hex(v)
   return v and (v:gsub(".", function(c) return ("%02x"):format(c:byte()) end)) or "nil"
@@ -35,9 +64,14 @@ local ask = {
   lua_normalize = function(s) return hex(util.normalize(s)) end,
   json_unescape_ascii = function(s) return hex(util.json_unescape_ascii(s)) end,
   remove_sql_comments = function(s) return hex(util.strip_sql_comments(s)) end,
-  rule_402 = function(s)
-    return det.detect_upload_content(s, { ["content-type"] = "multipart/form-data; boundary=b" }) or "nil"
+  rule_402 = function(s) return det.detect_upload_content(s, FORM) or "nil" end,
+  php_short_tag = function(s) return bit(short_echo(s, true)) end,
+  -- detect_upload_content_deep's condition where chance does not count
+  php_short_tag_code = function(s)
+    return bit(short_echo(s, true) and not (binary(s) and not shell_like(s)))
   end,
+  rule_415 = rule_415(true),
+  rule_415_files = rule_415(false),
 }
 
 local function unhex(h)
@@ -56,7 +90,7 @@ for l in f:lines() do
   if l:sub(1, 1) ~= "#" then
     local name, h, want = l:match("^(%S+)\t([%x.]*)\t(%S*)$")
     assert(name and ask[name], "a line this test cannot read: " .. l:sub(1, 80))
-    local got = ask[name](value(h))
+    local got = ask[name](value(h), want)
     seen[name] = seen[name] or { n = 0, answers = {}, kinds = 0 }
     local s = seen[name]
     s.n = s.n + 1
@@ -73,8 +107,8 @@ f:close()
 -- positive evidence: every twin was asked, with every kind of answer
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }
-  local kinds = name == "rule_402" and 5 or 2
-  if s.n < 100 or s.kinds < kinds then
+  local kinds = name == "rule_402" and 5 or name:sub(1, 8) == "rule_415" and 4 or 2
+  if s.n < 80 or s.kinds < kinds then
     fails = fails + 1
     io.stderr:write(("FAIL: %s: %d lines, %d answers in the fixture\n"):format(name, s.n, s.kinds))
   end

@@ -6880,6 +6880,9 @@ local function bf415_shell_like(part)
   end
 end
 
+-- The tag of the first file that counts, or nil. After a nil, a second value:
+-- UPLOAD_PHP_TAG_CHANCE when a file's short tag was let go by the exception
+-- above (the native engine's word for such a match, wherever it stands).
 function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not body or body == "" then return nil end
   headers = headers or {}
@@ -6888,6 +6891,7 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   local limit = body_budget(headers)
   local webmail = bf415_webmail_upload(raw_uri, args, host)
   local wpmedia = not webmail and bf415_wp_media_upload(raw_uri, body, ct, headers)
+  local waived
   for _, f in ipairs(php_file_parts(body, ct)) do
     local s, e = f[2], f[3]
     if s > limit then break end
@@ -6902,14 +6906,55 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
     local ext = lower(f[1] or ""):match("%.([%w]+)$")
     ext = ext and ext:sub(1, 8) or "none"
     if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
-    if has_php_short_echo(part, true)
-       and not ((webmail or (wpmedia and BF415_WP_MEDIA_EXT[ext]))
-                and bf415_binary_magic(part) and not bf415_shell_like(part)) then
-      return "UPLOAD_PHP_TAG_DEEP:" .. ext
+    if has_php_short_echo(part, true) then
+      if not ((webmail or (wpmedia and BF415_WP_MEDIA_EXT[ext]))
+              and bf415_binary_magic(part) and not bf415_shell_like(part)) then
+        return "UPLOAD_PHP_TAG_DEEP:" .. ext
+      end
+      waived = "UPLOAD_PHP_TAG_CHANCE"
     end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end
   end
-  return nil
+  return nil, waived
+end
+
+-- Is the native engine's answer for 415 the answer to the same question? Its
+-- rule reads the files in the body's first 16 KB (raw_max in
+-- configs/cfm-waf.rules), always; the Lua as many as body_budget says, which
+-- another type named in the Content-Type or an operator's body_scan_budget
+-- changes. Any other request is not compared: two reaches, no evidence.
+_M.NATIVE_415_BYTES = 16384
+function _M.upload_content_deep_compared(headers)
+  headers = headers or {}
+  return has(lower(php_content_type(headers)), "multipart/form-data")
+     and body_budget(headers) == _M.NATIVE_415_BYTES
+end
+
+-- How rule 415 read a request, for its kind=waf_parity lines: the head is
+-- upload_content_why's, then for the first file part holding each opener
+-- php (`<?php`), short (a `<?` / `<?=` that code follows) and jsp:
+-- <n>@<start>/<fn>/<name>, as upload_content_whole_why's. empty and bad are
+-- parts PHP does not store. Two of them say which tag each side names: the Lua
+-- goes file by file (in a file php, short, jsp), the engine opener by opener.
+function _M.upload_content_deep_why(body, headers)
+  headers = headers or {}
+  local limit = body_budget(headers)
+  local files, refused, php, short, jsp = 0, false, nil, nil, nil
+  local joined = each_multipart_field(body, php_content_type(headers), nil, function(fname, name, s, e)
+    files = files + 1
+    refused = refused or not mp_upload_name_ok(name)
+    if s > limit or (php and short and jsp) then return end
+    local part = lower(body:sub(s, math.min(e, limit)))
+    local at = files .. "@" .. s .. "/" .. (fname == "" and "empty" or "set") .. "/" .. (refused and "bad" or "ok")
+    if not php and has(part, "<?php") then php = at end
+    if not short and has_php_short_echo(part, true) then short = at end
+    if not jsp and has(part, "<jsp:") then jsp = at end
+  end)
+  local out = _M.upload_why_head(body, headers, files, joined)
+  if php then out[#out + 1] = "php:" .. php end
+  if short then out[#out + 1] = "short:" .. short end
+  if jsp then out[#out + 1] = "jsp:" .. jsp end
+  return table.concat(out, ",")
 end
 end
 
