@@ -879,3 +879,139 @@ func TestCheckOfATreeThatBreaks(t *testing.T) {
 		t.Error("no error")
 	}
 }
+
+// What must not take a good table's place although it is well formed.
+func TestAGoodTableStays(t *testing.T) {
+	lim := Limits{Countries: 10, ASNs: 10}
+	c, a := many(90)
+	older := func(x mmdbtest.Tree) []byte { // the same, built an hour before
+		b := x.Bytes()
+		i := bytes.Index(b, []byte("build_epoch")) + len("build_epoch")
+		n := 2 // the two control bytes of a uint64 of 4 to 8 bytes
+		for ; b[i+n] == 0; n++ {
+		}
+		binary.BigEndian.PutUint32(b[i+n:], uint32(time.Now().Add(-time.Hour).Unix()))
+		return b
+	}
+	t.Run("the old copy of /etc/cfm", func(t *testing.T) {
+		dir, put := setup(t)
+		etc := t.TempDir()
+		put(enrich.CountryFileName, c)
+		put(enrich.ASNFileName, a)
+		dirs := []string{dir, etc}
+		if wrote, _, err := Update(dirs, lim); !wrote || err != nil {
+			t.Fatal(wrote, err)
+		}
+		if err := os.WriteFile(filepath.Join(etc, enrich.CountryFileName), older(c), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cur := filepath.Join(dir, enrich.CountryFileName)
+		if err := os.WriteFile(cur, []byte("<html>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if wrote, _, err := Update(dirs, lim); wrote || err == nil || !strings.Contains(err.Error(), cur) {
+			t.Errorf("behind a damaged file: %v %v", wrote, err)
+		}
+		if err := os.Remove(cur); err != nil {
+			t.Fatal(err)
+		}
+		if wrote, _, err := Update(dirs, lim); wrote || err == nil || !strings.Contains(err.Error(), "the last table's of") {
+			t.Errorf("behind a missing file: %v %v", wrote, err)
+		}
+		accept := lim
+		accept.AcceptShrink = true
+		if wrote, _, err := Update(dirs, accept); !wrote || err != nil {
+			t.Errorf("accepted: %v %v", wrote, err)
+		}
+	})
+	t.Run("an empty database that comes second", func(t *testing.T) {
+		one, _ := many(1)
+		_, oneAS := many(1)
+		for _, x := range []struct {
+			first, second string
+			good, empty   mmdbtest.Tree
+		}{{enrich.CountryFileName, enrich.ASNFileName, c, oneAS}, {enrich.ASNFileName, enrich.CountryFileName, a, one}} {
+			dir, put := setup(t)
+			put(x.first, x.good)
+			if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil {
+				t.Fatal(wrote, err)
+			}
+			put(x.second, x.empty)
+			if wrote, _, err := Update([]string{dir}, lim); wrote || err == nil || !strings.Contains(err.Error(), "only 1 ") {
+				t.Errorf("%s: %v %v", x.second, wrote, err)
+			}
+		}
+	})
+	t.Run("a table that cannot be read", func(t *testing.T) {
+		dir, put := setup(t)
+		put(enrich.CountryFileName, c)
+		if err := os.Symlink(Path, Path); err != nil { // ELOOP
+			t.Fatal(err)
+		}
+		if wrote, _, err := Update([]string{dir}, lim); wrote || err == nil {
+			t.Errorf("%v %v", wrote, err)
+		}
+	})
+	t.Run("a refusal next to somebody else's table", func(t *testing.T) {
+		dir, put := setup(t)
+		put(enrich.CountryFileName, c)
+		if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil {
+			t.Fatal(wrote, err)
+		}
+		small, _ := many(20)
+		put(enrich.CountryFileName, small)
+		t.Cleanup(func() { buildTable = Build })
+		buildTable = func(s *Sources) (*Table, error) {
+			buildTable = Build
+			accept := lim
+			accept.AcceptShrink = true
+			if wrote, _, err := Update([]string{dir}, accept); !wrote || err != nil {
+				t.Error(wrote, err)
+			}
+			return Build(s)
+		}
+		if wrote, _, err := Update([]string{dir}, lim); wrote || err == nil {
+			t.Fatal(wrote, err)
+		}
+		if st, err := LoadStatus(); err != nil || st.Error != "" {
+			t.Errorf("the status says %q (%v)", st.Error, err)
+		}
+	})
+}
+
+// The good copy of a damaged database can have its version and size: a
+// changed file is built from again.
+func TestLookRebuildsFromAChangedFile(t *testing.T) {
+	dir, put := setup(t)
+	limits := DefaultLimits
+	DefaultLimits = Limits{Countries: 10, ASNs: 10}
+	t.Cleanup(func() { DefaultLimits = limits })
+	c, _ := many(90)
+	put(enrich.CountryFileName, c)
+	var seen looked
+	look([]string{dir}, &seen)
+	x, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := slices.Clone(x.val4)
+	x.val4[3] = x.val4[4]
+	x.start4, x.val4 = slices.Delete(x.start4, 4, 5), slices.Delete(x.val4, 4, 5)
+	b, _ := x.Encode()
+	if err := writeAtomic(Path, b); err != nil {
+		t.Fatal(err)
+	}
+	seen.table = stamp(Path) // as if the damaged copy had been built from
+	look([]string{dir}, &seen)
+	if x, _ = Load(); slices.Equal(x.val4, good) {
+		t.Fatal("built with nothing changed")
+	}
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(dir, enrich.CountryFileName), now, now); err != nil {
+		t.Fatal(err)
+	}
+	look([]string{dir}, &seen)
+	if x, _ = Load(); !slices.Equal(x.val4, good) {
+		t.Error("not built from the good copy")
+	}
+}

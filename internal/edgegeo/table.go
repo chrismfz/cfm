@@ -39,13 +39,16 @@ import (
 //	     pairs: country (2 bytes, 0 0 for none), u16 flags (0), u32 ASN
 //
 // Everything not named is 0, an absent database's 80 bytes too, and at least
-// one database is there. Both range lists start at 0 and ascend strictly; a range ends where the next
+// one database is there. The first three counts are above 0. A country is two
+// letters A-Z. A prefix's fields and a pair's values are only of databases that
+// are there. The field of an absent database is "not reported" for every
+// address, which is not the same as "no record". Both range lists start at 0 and ascend strictly; a range ends where the next
 // one starts.
 //
 // A lookup: an IPv4 address, or one in ::ffff:0:0/96, is found in the IPv4
 // list. Any other is found in the IPv6 list by its upper half; then, for every
 // IPv4 prefix it is in, the fields named there (1 country, 2 ASN) are taken
-// from the IPv4 list instead, with the 4 bytes after the prefix. The two
+// from the IPv4 list instead, with the 32 bits after the prefix (which need not begin at a byte). The two
 // databases need not have the same prefixes, hence the fields.
 const (
 	Magic     = "CFMGEO01"

@@ -28,9 +28,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (cfm-edge `NATIVE-GEO.md`, phase G1), and it changes no decision. `cfm edge
   geo` shows the table and its last build. `cfm edge geo check` compares it
   with the databases, wherever either changes its answer. A database that does
-  not open, or lost over a third of its content, is refused and the last table
-  stays; `cfm edge geo build
-  --accept-shrink` takes a real shrink.
+  not open, lost over a third of its content, or is older than the last one is
+  refused and the last table stays; `cfm edge geo build --accept-shrink` takes
+  one that is right.
 
 ### Fixed
 - **An old GeoIP database in `/etc/cfm` no longer hides the current one.**

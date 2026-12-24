@@ -37,28 +37,27 @@ const (
 	CountryFileName = cityFile
 )
 
-// FindGeoFile returns the path a reader that searches dirs would open: the
-// first file there that opens. "" when there is no file; an error when there
-// is one and none opens, which is not the same as having none.
+// FindGeoFile returns the first file of that name in dirs, "" when there is
+// none. One that does not open is an error, and the next directory is not
+// tried: a reader that starts now would go on to it, but one that runs keeps
+// what it has loaded, and the next directory's copy can be a year old
+// (/etc/cfm on titan).
 func FindGeoFile(dirs []string, name string) (string, error) {
-	var bad error
 	for _, d := range dirs {
 		p := filepath.Join(d, name)
 		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
-			bad = errors.Join(bad, err)
-			continue
+			return "", err
 		}
 		db, err := openGeoDBQuiet(p)
 		if err != nil {
-			bad = errors.Join(bad, fmt.Errorf("%s: %w", p, err))
-			continue
+			return "", fmt.Errorf("%s: %w", p, err)
 		}
 		_ = db.Close()
 		return p, nil
 	}
-	return "", bad
+	return "", nil
 }
 
 // OpenGeoFile opens a database of either schema.

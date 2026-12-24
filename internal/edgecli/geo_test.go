@@ -69,10 +69,13 @@ func TestGeoCommand(t *testing.T) {
 	do(1, "", "check", geoOpts{})
 	put(9)
 	do(0, "wrote", "build", geoOpts{})
-	do(0, "nothing to do", "build", geoOpts{})
+	do(0, "wrote", "build", geoOpts{}) // asked for, so always
 	do(0, "the ones on disk now", "status", geoOpts{})
 	do(0, " 0 differ", "check", geoOpts{})
 	do(0, "table made", "check", geoOpts{country: filepath.Join(dir, enrich.CountryFileName)})
+	edgegeo.DefaultLimits.Countries = 10
+	do(1, "would refuse these databases: only 9 countries", "check", geoOpts{country: filepath.Join(dir, enrich.CountryFileName)})
+	edgegeo.DefaultLimits.Countries = 3
 	put(0)
 	do(1, "nothing was compared", "check", geoOpts{country: filepath.Join(dir, enrich.CountryFileName)})
 	put(4)

@@ -44,14 +44,15 @@ func TestFindGeoFile(t *testing.T) {
 	if err := os.WriteFile(want, x.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := FindGeoFile([]string{none, bad, good}, ASNFileName); p != want || err != nil {
+	if p, err := FindGeoFile([]string{none, good, bad}, ASNFileName); p != want || err != nil {
 		t.Errorf("%q %v", p, err)
+	}
+	// not the next directory's: it may be far older
+	if p, err := FindGeoFile([]string{none, bad, good}, ASNFileName); p != "" || err == nil {
+		t.Errorf("behind a file that does not open: %q %v", p, err)
 	}
 	if p, err := FindGeoFile([]string{none}, ASNFileName); p != "" || err != nil {
 		t.Errorf("no file: %q %v", p, err)
-	}
-	if p, err := FindGeoFile([]string{none, bad}, ASNFileName); p != "" || err == nil {
-		t.Errorf("a file that does not open: %q %v", p, err)
 	}
 }
 

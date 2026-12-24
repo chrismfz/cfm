@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"sort"
+	"time"
 
 	"cfm/internal/enrich"
 )
@@ -80,6 +81,9 @@ func InMemory(s *Sources) (t *Table, size int, err error) {
 		}
 		t, err = Decode(b)
 		size = len(b)
+		if err == nil {
+			t.Below64 = x.Below64 // not in the file
+		}
 		return err
 	})
 	return t, size, err
@@ -200,15 +204,22 @@ func Build(s *Sources) (*Table, error) {
 
 // Limits are what a table must have to be written.
 type Limits struct {
-	// Countries and ASNs at least, where the database is there: with no
-	// table before it, nothing else tells an emptied database.
+	// Countries and ASNs at least, for a database the last table did not
+	// have: nothing else tells an emptied one.
 	Countries, ASNs int
-	// AcceptShrink writes it all the same: the operator's word.
+	// AcceptShrink writes a smaller or older one all the same: the
+	// operator's word.
 	AcceptShrink bool
+	// Rebuild makes the table again from the databases it was made from.
+	Rebuild bool
 }
 
 // DefaultLimits are far under any real database (about 250 and 80,000).
 var DefaultLimits = Limits{Countries: 100, ASNs: 10_000}
+
+// Refused says why the daemon would not write t as a node's first table, nil
+// when it would.
+func (t *Table) Refused() error { return t.refuse(nil, DefaultLimits) }
 
 // refuse says why t must not replace last (nil = there is none). A database
 // that lost its content still gives a well-formed table, which would put
@@ -223,13 +234,29 @@ func (t *Table) refuse(last *Table, lim Limits) error {
 	if lim.AcceptShrink {
 		return nil
 	}
+	for _, f := range []struct {
+		what   string
+		db     DB
+		n, min int
+	}{{"countries", t.Country, n.Countries, lim.Countries}, {"ASNs", t.ASN, n.ASNs, lim.ASNs}} {
+		var had DB
+		if last != nil {
+			if had = last.Country; f.what == "ASNs" {
+				had = last.ASN
+			}
+		}
+		switch {
+		case f.db.Kind == KindAbsent:
+		case had.Kind == KindAbsent && f.n < f.min:
+			return fmt.Errorf("only %d %s", f.n, f.what)
+		case had.Kind == f.db.Kind && f.db.Build < had.Build:
+			// the current file is gone and an old copy in the next directory
+			// took its place
+			return fmt.Errorf("the database with the %s is of %s, the last table's of %s", f.what,
+				time.Unix(int64(f.db.Build), 0).UTC().Format(time.DateOnly), time.Unix(int64(had.Build), 0).UTC().Format(time.DateOnly))
+		}
+	}
 	if last == nil {
-		if t.Country.Kind != KindAbsent && n.Countries < lim.Countries {
-			return fmt.Errorf("only %d countries", n.Countries)
-		}
-		if t.ASN.Kind != KindAbsent && n.ASNs < lim.ASNs {
-			return fmt.Errorf("only %d ASNs", n.ASNs)
-		}
 		return nil
 	}
 	was := last.Counts()

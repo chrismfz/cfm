@@ -65,11 +65,11 @@ func LoadStatus() (Status, error) {
 }
 
 // Update writes a new table when the databases in dirs are not the ones Path
-// was built from. wrote says whether it did; an error leaves Path as it is
+// was built from, or lim.Rebuild says so. wrote says whether it did; an error leaves Path as it is
 // and is in the status.
 func Update(dirs []string, lim Limits) (wrote bool, st Status, err error) {
 	st.At = time.Now().UTC().Truncate(time.Second)
-	current := false
+	current, before := false, stamp(Path)
 	err = guarded(func() (err error) {
 		current, err = update(dirs, lim, &st)
 		return err
@@ -88,7 +88,11 @@ func Update(dirs []string, lim Limits) (wrote bool, st Status, err error) {
 		}
 		return false, st, nil
 	}
-	saveStatus(st)
+	// a refusal says nothing of a table somebody else wrote meanwhile
+	// (cfm edge geo build --accept-shrink next to the daemon's retry)
+	if err == nil || stamp(Path) == before {
+		saveStatus(st)
+	}
 	return err == nil, st, err
 }
 
@@ -106,12 +110,19 @@ func update(dirs []string, lim Limits, st *Status) (current bool, err error) {
 	}
 	defer src.Close()
 
-	last, lerr := Load()
+	var last *Table
+	old, err := os.ReadFile(Path)
 	switch {
-	case lerr == nil && last.MadeFrom(src):
-		return true, nil
-	case lerr != nil && !errors.Is(lerr, fs.ErrNotExist):
-		logging.Logf("[edge-geo] the table there is not usable and is built again: %v", lerr)
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		// not "no table": there would be nothing to compare the new one with
+		return false, err
+	default:
+		if last, err = Decode(old); err != nil {
+			logging.Logf("[edge-geo] the table there is not usable and is built again: %v", err)
+		} else if last.MadeFrom(src) && !lim.Rebuild {
+			return true, nil
+		}
 	}
 
 	runtime.LockOSThread()
@@ -207,7 +218,7 @@ func writeAtomic(path string, b []byte) error {
 }
 
 // The daemon's pace. The first look waits for the start's own work; after
-// that a look is four stats, and a build follows only a changed file.
+// that a look is a few stats, and a build follows only a changed file.
 const (
 	firstLook = time.Minute
 	lookEvery = 5 * time.Minute
@@ -237,6 +248,7 @@ func Run(ctx context.Context, dirs []string) {
 type looked struct {
 	dbs, table string
 	retry      time.Time
+	err        string // logged once, not at every retry
 }
 
 // look updates the table when a file of the last look changed, or the table
@@ -252,14 +264,20 @@ func look(dirs []string, seen *looked) {
 	if seen.dbs == dbs && seen.table == stamp(Path) && (seen.retry.IsZero() || time.Now().Before(seen.retry)) {
 		return
 	}
-	wrote, st, err := Update(dirs, DefaultLimits)
+	lim := DefaultLimits
+	// A database that was replaced under the same version and size may be the
+	// good copy of a damaged one.
+	lim.Rebuild = seen.dbs != "" && seen.dbs != dbs
+	wrote, st, err := Update(dirs, lim)
+	said := seen.err
 	// The databases as they were before the build, the table as it is after
 	// it: a database replaced meanwhile is seen at the next look.
 	*seen = looked{dbs: dbs, table: stamp(Path)}
 	if err != nil {
-		seen.retry = time.Now().Add(retryAfter)
+		seen.retry, seen.err = time.Now().Add(retryAfter), err.Error()
 	}
 	switch {
+	case err != nil && err.Error() == said:
 	case err != nil:
 		logging.Logf("[edge-geo] no new table: %v (country %q, ASN %q)", err, st.Country, st.ASN)
 	case wrote:

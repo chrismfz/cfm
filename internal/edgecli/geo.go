@@ -26,9 +26,9 @@ const geoUsage = `Usage: cfm edge geo [status]
             answer: up to a minute or two on half the cores (eight at most),
             changes nothing. With files, a table is made of them in memory and
             compared: any GeoLite2 or IPLocate .mmdb, on any machine
-  build     make it now if the databases changed (the daemon looks every 5
+  build     make it again now (the daemon looks for new databases every 5
             minutes). --accept-shrink writes a table the daemon refused for
-            covering far less than the one before
+            covering far less than the one before, or for older databases
 Nothing at the edge reads the table yet (cfm-edge NATIVE-GEO.md, phase G1).
 `
 
@@ -210,24 +210,28 @@ func geoCheck(out, errOut io.Writer, o geoOpts) int {
 		fmt.Fprintln(errOut, "edge geo check: the databases have no network: nothing was compared")
 		return 1
 	}
-	if r.Wrong > 0 {
-		return 1
+	rc := 0
+	if o.country != "" || o.asn != "" {
+		// the comparison can be right about databases the daemon would not take
+		if err := t.Refused(); err != nil {
+			fmt.Fprintf(errOut, "edge geo check: the daemon would refuse these databases: %v\n", err)
+			rc = 1
+		}
 	}
-	return 0
+	if r.Wrong > 0 {
+		rc = 1
+	}
+	return rc
 }
 
 func geoBuild(out, errOut io.Writer, o geoOpts) int {
 	lim := edgegeo.DefaultLimits
-	lim.AcceptShrink = o.acceptShrink
-	wrote, st, err := edgegeo.Update(geoDirs(), lim)
-	switch {
-	case err != nil:
+	lim.AcceptShrink, lim.Rebuild = o.acceptShrink, true
+	_, st, err := edgegeo.Update(geoDirs(), lim)
+	if err != nil {
 		fmt.Fprintf(errOut, "edge geo build: %v\n", err)
 		return 1
-	case !wrote:
-		fmt.Fprintln(out, "nothing to do: the table is made from the databases on disk")
-	default:
-		fmt.Fprintf(out, "wrote %s: %d bytes in %.2f s (%.2f s CPU)\n", edgegeo.Path, st.Bytes, st.Seconds, st.CPU)
 	}
+	fmt.Fprintf(out, "wrote %s: %d bytes in %.2f s (%.2f s CPU)\n", edgegeo.Path, st.Bytes, st.Seconds, st.CPU)
 	return 0
 }
