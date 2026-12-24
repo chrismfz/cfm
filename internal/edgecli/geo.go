@@ -25,7 +25,8 @@ const geoUsage = `Usage: cfm edge geo [status]
   check     compare the table with the databases, wherever either changes its
             answer: up to a minute or two on half the cores (eight at most),
             changes nothing. With files, a table is made of them in memory and
-            compared: any GeoLite2 or IPLocate .mmdb, on any machine
+            compared (any GeoLite2 or IPLocate .mmdb, on any machine), and it
+            says whether the daemon would refuse them
   build     make it again now (the daemon looks for new databases every 5
             minutes). --accept-shrink writes a table the daemon refused for
             covering far less than the one before, or for older databases

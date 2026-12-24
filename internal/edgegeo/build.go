@@ -217,6 +217,12 @@ type Limits struct {
 // DefaultLimits are far under any real database (about 250 and 80,000).
 var DefaultLimits = Limits{Countries: 100, ASNs: 10_000}
 
+// otherSource is how much older, in seconds, a database may be than the last
+// table's from the other source: the two are not published on the same day.
+const otherSource = 60 * 86400
+
+const wayOut = " (if that is right: cfm edge geo build --accept-shrink)"
+
 // Refused says why the daemon would not write t as a node's first table, nil
 // when it would.
 func (t *Table) Refused() error { return t.refuse(nil, DefaultLimits) }
@@ -248,11 +254,12 @@ func (t *Table) refuse(last *Table, lim Limits) error {
 		switch {
 		case f.db.Kind == KindAbsent:
 		case had.Kind == KindAbsent && f.n < f.min:
-			return fmt.Errorf("only %d %s", f.n, f.what)
-		case had.Kind == f.db.Kind && f.db.Build < had.Build:
+			return fmt.Errorf("only %d %s%s", f.n, f.what, wayOut)
+		case had.Build > uint64(time.Now().Unix()): // a wrong date, no reason
+		case had.Kind == f.db.Kind && f.db.Build < had.Build, f.db.Build+otherSource < had.Build:
 			// the current file is gone and an old copy in the next directory
 			// took its place
-			return fmt.Errorf("the database with the %s is of %s, the last table's of %s", f.what,
+			return fmt.Errorf("the database with the %s is of %s, the last table's of %s"+wayOut, f.what,
 				time.Unix(int64(f.db.Build), 0).UTC().Format(time.DateOnly), time.Unix(int64(had.Build), 0).UTC().Format(time.DateOnly))
 		}
 	}
@@ -281,7 +288,7 @@ func (t *Table) refuse(last *Table, lim Limits) error {
 	}
 	for _, c := range list {
 		if 3*c.now < 2*c.was {
-			return fmt.Errorf("%d %s, the last table had %d", c.now, c.what, c.was)
+			return fmt.Errorf("%d %s, the last table had %d%s", c.now, c.what, c.was, wayOut)
 		}
 	}
 	return nil

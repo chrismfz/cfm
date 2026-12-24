@@ -736,6 +736,26 @@ func TestRefuse(t *testing.T) {
 			}
 		}
 	}
+	day := uint64(86400)
+	now := uint64(time.Now().Unix())
+	for _, x := range []struct {
+		name      string
+		kind      uint8
+		last, now uint64
+		ok        bool
+	}{
+		{"newer", KindMaxMind, now - 9*day, now - 2*day, true},
+		{"older", KindMaxMind, now - 2*day, now - 9*day, false},
+		{"a little older, another source", KindIPLocate, now - 2*day, now - 32*day, true},
+		{"much older, another source", KindIPLocate, now - 2*day, now - 90*day, false},
+		{"after one of the future", KindMaxMind, now + 900*day, now, true},
+	} {
+		l, n := tab(KindMaxMind, 3000, 0), tab(x.kind, 3000, 0)
+		l.Country.Build, l.ASN.Build, n.Country.Build, n.ASN.Build = x.last, x.last, x.now, x.now
+		if err := n.refuse(l, Limits{}); (err == nil) != x.ok {
+			t.Errorf("%s: %v", x.name, err)
+		}
+	}
 	divided := tab(KindMaxMind, 3000, 0)
 	divided.Below64 = 1
 	if divided.refuse(last, Limits{AcceptShrink: true}) == nil {
@@ -1010,6 +1030,12 @@ func TestLookRebuildsFromAChangedFile(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(dir, enrich.CountryFileName), now, now); err != nil {
 		t.Fatal(err)
 	}
+	// a first try that fails does not lose it
+	t.Cleanup(func() { buildTable = Build })
+	buildTable = func(*Sources) (*Table, error) { return nil, errors.New("disk full") }
+	look([]string{dir}, &seen)
+	buildTable = Build
+	seen.retry = time.Now().Add(-time.Second)
 	look([]string{dir}, &seen)
 	if x, _ = Load(); !slices.Equal(x.val4, good) {
 		t.Error("not built from the good copy")

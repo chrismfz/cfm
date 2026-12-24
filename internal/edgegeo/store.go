@@ -248,6 +248,7 @@ func Run(ctx context.Context, dirs []string) {
 type looked struct {
 	dbs, table string
 	retry      time.Time
+	rebuild    bool   // a changed file's build is still due
 	err        string // logged once, not at every retry
 }
 
@@ -267,14 +268,14 @@ func look(dirs []string, seen *looked) {
 	lim := DefaultLimits
 	// A database that was replaced under the same version and size may be the
 	// good copy of a damaged one.
-	lim.Rebuild = seen.dbs != "" && seen.dbs != dbs
+	lim.Rebuild = seen.rebuild || seen.dbs != "" && seen.dbs != dbs
 	wrote, st, err := Update(dirs, lim)
 	said := seen.err
 	// The databases as they were before the build, the table as it is after
 	// it: a database replaced meanwhile is seen at the next look.
 	*seen = looked{dbs: dbs, table: stamp(Path)}
 	if err != nil {
-		seen.retry, seen.err = time.Now().Add(retryAfter), err.Error()
+		seen.retry, seen.rebuild, seen.err = time.Now().Add(retryAfter), lim.Rebuild, err.Error()
 	}
 	switch {
 	case err != nil && err.Error() == said:
