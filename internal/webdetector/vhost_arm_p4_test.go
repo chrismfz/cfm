@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -264,13 +265,13 @@ func TestP4_BackoffEndToEnd(t *testing.T) {
 // hold survives the rebuild.
 func TestP4_RehydrateDropsTheBackoffHold(t *testing.T) {
 	e := rehydrateEngine(t, nil)
-	e.vhostHold = map[string]time.Duration{"x.gr": time.Hour}
+	e.vhostHold = map[string]armHold{"x.gr": {farm: time.Hour}}
 	now := time.Now()
 	e.rehydrateArm(vhostArmSnap{Host: "x.gr", Trigger: "uniqip_on", On: now}, "engine_rebuilt", now.Add(25*time.Minute))
 	if _, ok := e.vhostHold["x.gr"]; ok {
 		t.Fatal("the backoff hold survived the rebuild")
 	}
-	if got := e.armHoldFor("x.gr", 25*time.Minute); got != 25*time.Minute {
+	if got := e.armHoldFor("x.gr", 25*time.Minute, now); got != 25*time.Minute {
 		t.Fatalf("hold %v", got)
 	}
 }
@@ -364,7 +365,7 @@ func TestP4_HourGuardSurvivesALaterLift(t *testing.T) {
 	}
 }
 
-// The farm backoff shadow decides nothing: a re-arm 100 min after a farm
+// With CHALLENGE_VHOST_FARM_BACKOFF off the farm backoff decides nothing: a re-arm 100 min after a farm
 // arm's lift (outside the 60 min backoff) is lifted on the plain holddown,
 // switch on or off, and its auto_on_ctx and arm_outcome lines carry the
 // would-be farm hold.
@@ -377,7 +378,7 @@ func TestP4_FarmBackoffShadowIsLogOnly(t *testing.T) {
 			host := "farmwave.gr"
 			now := time.Now()
 			e, p := p4TickEngine(t)
-			vhostArms.rememberLift(host, armLift{at: now.Add(-100 * time.Minute), farm: true,
+			vhostArms.rememberLift(host, armLift{at: now.Add(-100 * time.Minute), farm: true, farmHolds: true,
 				armOn: now.Add(-126 * time.Minute), farmHold: 25 * time.Minute, farmKnown: true}, now)
 			if !p4Tick(t, e, host, 10, now) {
 				t.Fatal("precondition: the re-arm")
@@ -395,5 +396,314 @@ func TestP4_FarmBackoffShadowIsLogOnly(t *testing.T) {
 				t.Fatalf("arm_outcome should carry would_hold_farm=50.0m:\n%s", b)
 			}
 		})
+	}
+}
+
+// CHALLENGE_VHOST_FARM_BACKOFF, end to end: a re-arm 100 min after a farm
+// arm's lift (outside the 60 min backoff's window) is held for
+// would_hold_farm; an arm after one that was not a farm, or past 3 h, is not;
+// an arm that reads people falls back to the plain holddown.
+func TestP4_FarmBackoffEndToEnd(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostFarmBackoff(false) })
+	for _, tc := range []struct {
+		name   string
+		on     bool
+		farm   bool
+		ago    time.Duration
+		people bool
+		held   bool
+	}{
+		{"off", false, true, 100 * time.Minute, false, false},
+		{"on", true, true, 100 * time.Minute, false, true},
+		{"on, last arm not a farm", true, false, 100 * time.Minute, false, false},
+		{"on, past 3 h", true, true, 181 * time.Minute, false, false},
+		{"on, people solve", true, true, 100 * time.Minute, true, false},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			ConfigureChallengeVhostFarmBackoff(tc.on)
+			host := "farmhold.gr"
+			now := time.Now()
+			e, p := p4TickEngine(t)
+			vhostArms.rememberLift(host, armLift{at: now.Add(-tc.ago), farm: tc.farm, farmHolds: tc.farm,
+				armOn: now.Add(-tc.ago - 26*time.Minute), farmHold: 25 * time.Minute, farmKnown: true}, now)
+			if !p4Tick(t, e, host, 10, now) {
+				t.Fatal("precondition: the re-arm")
+			}
+			// The wave that armed it, and (people) readers who come after it:
+			// far under 30 % of the whole arm.
+			noteCrowd(host, 0, 200, 0, "", now)
+			if tc.people {
+				noteCrowd(host, 1, 12, 9, "GR", now.Add(20*time.Minute))
+			}
+			if held := p4Tick(t, e, host, 0, now.Add(30*time.Minute)); held != tc.held {
+				t.Fatalf("at +30 min armed=%v, want %v", held, tc.held)
+			}
+			if p4Tick(t, e, host, 0, now.Add(51*time.Minute)) {
+				t.Fatal("past would_hold_farm the cool-down lifts it")
+			}
+			b, _ := os.ReadFile(p)
+			want := `"hold_applied":"-"`
+			if tc.on {
+				want = `"hold_applied":"25.0m"`
+			}
+			if tc.held || tc.people {
+				want = `"hold_applied":"50.0m"`
+			}
+			if !strings.Contains(string(b), want) {
+				t.Fatalf("auto_on_ctx: want %s in\n%s", want, b)
+			}
+		})
+	}
+}
+
+// Which hold applies: the longer of the two backoffs, each only with its own
+// switch; a people reading takes away only the farm's.
+func TestP4_BackoffHolds(t *testing.T) {
+	t.Cleanup(func() {
+		ConfigureChallengeVhostBackoff(false)
+		ConfigureChallengeVhostFarmBackoff(false)
+	})
+	const m = time.Minute
+	for _, tc := range []struct {
+		rearmOn, farmOn       bool
+		rearm, farm           time.Duration
+		applied, held, people time.Duration
+	}{
+		{false, false, 100 * m, 200 * m, 0, 25 * m, 25 * m},
+		{true, false, 100 * m, 200 * m, 100 * m, 100 * m, 100 * m},
+		{false, true, 100 * m, 200 * m, 200 * m, 200 * m, 25 * m},
+		{true, true, 100 * m, 200 * m, 200 * m, 200 * m, 100 * m},
+		{true, true, 100 * m, 50 * m, 100 * m, 100 * m, 100 * m},
+		{true, true, 25 * m, 25 * m, 25 * m, 25 * m, 25 * m},
+	} {
+		ConfigureChallengeVhostBackoff(tc.rearmOn)
+		ConfigureChallengeVhostFarmBackoff(tc.farmOn)
+		e, _ := p4TickEngine(t)
+		now := time.Now()
+		vhostArms.openArm("h.gr", "uniqip_on", SuspiciousRow{UniqueIPs: 200}, 25*m, 1, now)
+		if got := e.armApplyBackoff("h.gr", armOpenInfo{wouldHold: tc.rearm, wouldHoldFarm: tc.farm}, 25*m); got != tc.applied {
+			t.Errorf("%+v: applied %v", tc, got)
+		}
+		if got := e.armHoldFor("h.gr", 25*m, now); got != tc.held {
+			t.Errorf("%+v: held %v", tc, got)
+		}
+		vhostArms.open["h.gr"].farmSteps = 3
+		noteCrowd("h.gr", 1, 20, 10, "GR", now)
+		if got := e.armHoldFor("h.gr", 25*m, now); got != tc.people {
+			t.Errorf("%+v: under people %v", tc, got)
+		}
+		if got := e.armHoldFor("h.gr", 25*m, now.Add(armPeopleWindow)); got != tc.held {
+			t.Errorf("%+v: the people left, held %v", tc, got)
+		}
+	}
+}
+
+// noteCrowd books n browser clients challenged on host's arm at at (block
+// numbers their addresses), the first solved of them solving from cc.
+func noteCrowd(host string, block, n, solved int, cc string, at time.Time) {
+	for i := 0; i < n; i++ {
+		ip := fmt.Sprintf("10.%d.%d.%d", block, i/250, i%250+1)
+		vhostArms.noteChallengedAt(host, ip, confirmUA, at)
+		if i < solved {
+			vhostArms.noteVerifyAt(host, ip, armVerifySolved, cc, at)
+		}
+	}
+}
+
+// The people reading of a farm-backoff arm: its newcomers, live.
+func TestP4_PeopleReading(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostFarmBackoff(false) })
+	ConfigureChallengeVhostFarmBackoff(true)
+	const h = "f.gr"
+	now := time.Now()
+	for _, tc := range []struct {
+		name  string
+		steps int
+		crowd func()
+		want  bool
+	}{
+		{"no one", 1, func() {}, false},
+		{"people after a wave", 1, func() {
+			noteCrowd(h, 0, 200, 0, "", now.Add(-31*time.Minute))
+			noteCrowd(h, 1, 12, 9, "GR", now)
+		}, true},
+		{"the wave is still coming", 1, func() {
+			noteCrowd(h, 0, 200, 0, "", now)
+			noteCrowd(h, 1, 12, 9, "GR", now)
+		}, false},
+		{"a mixed audience first, one audience now", 1, func() {
+			noteCrowd(h, 1, 30, 10, "DE", now.Add(-40*time.Minute))
+			noteCrowd(h, 2, 30, 10, "GR", now.Add(-40*time.Minute))
+			noteCrowd(h, 3, 20, 12, "GR", now)
+		}, true},
+		{"no one audience", 1, func() {
+			noteCrowd(h, 1, 10, 5, "DE", now)
+			noteCrowd(h, 2, 10, 5, "GR", now)
+		}, false},
+		{"too few", 1, func() { noteCrowd(h, 1, 9, 9, "GR", now) }, false},
+		{"solve booked before the log line", 1, func() {
+			for i := 0; i < 12; i++ {
+				ip := fmt.Sprintf("10.9.0.%d", i+1)
+				vhostArms.noteVerifyAt(h, ip, armVerifySolved, "GR", now)
+				vhostArms.noteChallengedAt(h, ip, confirmUA, now)
+			}
+		}, true},
+		{"bots", 1, func() {
+			for i := 0; i < 12; i++ {
+				ip := fmt.Sprintf("10.9.0.%d", i+1)
+				vhostArms.noteChallengedAt(h, ip, "curl/8.0", now)
+				vhostArms.noteVerifyAt(h, ip, armVerifySolved, "GR", now)
+			}
+		}, false},
+		{"turned out bots", 1, func() {
+			noteCrowd(h, 1, 12, 9, "GR", now)
+			for i := 0; i < 12; i++ {
+				vhostArms.noteChallengedAt(h, fmt.Sprintf("10.1.0.%d", i+1), "curl/8.0", now)
+			}
+		}, false},
+		{"solves never challenged here", 1, func() {
+			for i := 0; i < 20; i++ {
+				vhostArms.noteVerifyAt(h, fmt.Sprintf("10.9.0.%d", i+1), armVerifySolved, "GR", now)
+			}
+		}, false},
+		{"past the cap of challenged clients", 1, func() {
+			a := vhostArms.open[h]
+			for i := 0; i < armLedgerMaxClients; i++ {
+				a.chal["x"+strconv.Itoa(i)] = false
+			}
+			noteCrowd(h, 1, 20, 12, "GR", now)
+		}, true},
+		{"not a farm re-arm: not kept", 0, func() { noteCrowd(h, 1, 20, 20, "GR", now) }, false},
+	} {
+		p4TickEngine(t)
+		vhostArms.openArm(h, "uniqip_on", SuspiciousRow{UniqueIPs: 200}, 25*time.Minute, 1, now)
+		vhostArms.open[h].farmSteps = tc.steps
+		tc.crowd()
+		if got := vhostArms.peopleReading(h, now); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+		if tc.steps == 0 && len(vhostArms.open[h].recent) != 0 {
+			t.Errorf("%s: the recent clients are kept", tc.name)
+		}
+	}
+	if vhostArms.peopleReading("absent.gr", now) {
+		t.Error("no arm")
+	}
+	// Switch off: nothing reads the newcomers, none are kept.
+	ConfigureChallengeVhostFarmBackoff(false)
+	p4TickEngine(t)
+	vhostArms.openArm(h, "uniqip_on", SuspiciousRow{UniqueIPs: 200}, 25*time.Minute, 1, now)
+	vhostArms.open[h].farmSteps = 1
+	noteCrowd(h, 1, 20, 20, "GR", now)
+	if n := len(vhostArms.open[h].recent); n != 0 {
+		t.Errorf("switch off: %d recent clients kept", n)
+	}
+}
+
+// The backoff counts a farm arm by its clients who never solved: people who
+// were asked for the click and passed, or a crowd that solves at the people's
+// rate, start no longer hold, whatever arm_farm reads.
+func TestP4_FarmHoldsReading(t *testing.T) {
+	const h = "f.gr"
+	now := time.Now()
+	for _, tc := range []struct {
+		name                  string
+		chal, solved          int
+		rejected, asked, both int // of the unsolved ones; asked also covers the solved when askSolved
+		askSolved             bool
+		farm, holds           bool
+	}{
+		{"rejects", 40, 0, 20, 0, 0, false, true, true},
+		{"unclicked asks", 40, 2, 0, 20, 0, false, true, true},
+		{"rejected and asked count once", 40, 5, 0, 0, 9, false, true, false},
+		{"clicked asks", 100, 5, 0, 5, 0, true, true, false},
+		{"a third solve", 30, 10, 0, 20, 0, false, true, false},
+	} {
+		p4TickEngine(t)
+		vhostArms.openArm(h, "uniqip_on", SuspiciousRow{UniqueIPs: 200}, 25*time.Minute, 1, now)
+		noteCrowd(h, 1, tc.chal, tc.solved, "GR", now)
+		ip := func(i int) string { return fmt.Sprintf("10.1.0.%d", i+1) }
+		n := tc.solved
+		for i := 0; i < tc.rejected; i, n = i+1, n+1 {
+			vhostArms.noteVerify(h, ip(n), armVerifyReject)
+		}
+		for i := 0; i < tc.asked; i, n = i+1, n+1 {
+			vhostArms.noteVerify(h, ip(n), armVerifyAsk)
+		}
+		for i := 0; i < tc.both; i, n = i+1, n+1 {
+			vhostArms.noteVerify(h, ip(n), armVerifyReject)
+			vhostArms.noteVerify(h, ip(n), armVerifyAsk)
+		}
+		for i := 0; tc.askSolved && i < tc.solved; i++ {
+			vhostArms.noteVerify(h, ip(i), armVerifyAsk)
+		}
+		x := vhostArms.open[h].lift(now)
+		if x.farm != tc.farm || x.farmHolds != tc.holds {
+			t.Errorf("%s: farm %v holds %v, want %v %v", tc.name, x.farm, x.farmHolds, tc.farm, tc.holds)
+		}
+		// The next arm reads farmHolds, not farm.
+		vhostArms.closeArm(h, now)
+		if got := vhostArms.openArm(h, "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now.Add(time.Hour)).farmSteps; (got == 1) != tc.holds {
+			t.Errorf("%s: farm steps %d after it", tc.name, got)
+		}
+	}
+}
+
+// Bot UAs only (no browser client): a farm arm still counts.
+func TestP4_FarmHoldsBotUAs(t *testing.T) {
+	p4TickEngine(t)
+	now := time.Now()
+	vhostArms.openArm("f.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now)
+	for i := 0; i < 40; i++ {
+		ip := fmt.Sprintf("10.1.0.%d", i+1)
+		vhostArms.noteChallengedAt("f.gr", ip, "curl/8.0", now)
+		if i < 20 {
+			vhostArms.noteVerify("f.gr", ip, armVerifyReject)
+		}
+	}
+	if x := vhostArms.open["f.gr"].lift(now); !x.farmHolds {
+		t.Fatal("40 bot UAs, 20 rejected: a farm")
+	}
+}
+
+// With no room for a record nothing could read people: no farm hold.
+func TestP4_NoFarmHoldWithoutARecord(t *testing.T) {
+	p4TickEngine(t)
+	now := time.Now()
+	vhostArms.rememberLift("f.gr", armLift{at: now.Add(-time.Hour), farm: true, farmHolds: true}, now)
+	for i := 0; i < armLedgerMaxOpen; i++ {
+		vhostArms.openArm("h"+strconv.Itoa(i)+".gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now)
+	}
+	if got := vhostArms.openArm("f.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now).wouldHoldFarm; got != 25*time.Minute {
+		t.Fatalf("would_hold_farm %v with the ledger full", got)
+	}
+}
+
+// The bridge entry of a held arm lives one plain holddown past the last tick,
+// not the farm hold: it only ever extends, so one that outlives its arm
+// (auto_off_keep_manual) would keep the vhost challenged for hours.
+func TestP4_FarmHoldBridgeTTL(t *testing.T) {
+	t.Cleanup(func() { ConfigureChallengeVhostFarmBackoff(false) })
+	ConfigureChallengeVhostFarmBackoff(true)
+	const h = "ttl.gr"
+	now := time.Now()
+	e, _ := p4TickEngine(t)
+	e.nginxBridge = NewNginxBridge(filepath.Join(t.TempDir(), "b.sock"), "tok", time.Minute, time.Minute)
+	vhostArms.rememberLift(h, armLift{at: now.Add(-time.Hour), farm: true, farmHolds: true, farmSteps: 3}, now)
+	if !p4Tick(t, e, h, 10, now) {
+		t.Fatal("precondition: arms")
+	}
+	if got := e.armHoldFor(h, 25*time.Minute, now); got != armWouldHoldMax {
+		t.Fatalf("precondition: hold %v", got)
+	}
+	e.nginxBridge.mu.Lock()
+	ent, ok := e.nginxBridge.vhostEntryLocked(h, now)
+	e.nginxBridge.mu.Unlock()
+	if !ok {
+		t.Fatal("the vhost is not challenged at the bridge")
+	}
+	if left := ent.Expires.Sub(now); left > 28*time.Minute {
+		t.Fatalf("the bridge entry lives %v", left)
 	}
 }

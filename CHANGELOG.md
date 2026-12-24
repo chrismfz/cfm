@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **A farm that keeps coming back finds the site already challenged**
+  (`CHALLENGE_VHOST_FARM_BACKOFF`, off by default). A site armed again within
+  3 hours of an arm that read as a farm stays challenged longer each time (25,
+  50, 100, 200 minutes, at most 4 hours). The longer hold gives way when the
+  visitors of the last half hour are people solving the challenge.
 - **WAF rule 402 runs in cfm-edge's native engine too, in shadow** (where
   `cfm edge waf on`, cfm-edge from 2026-12-24). Nothing changes in what 402
   blocks: the Lua decides, the engine's answer is compared and counted
@@ -28,7 +33,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   line ends with `why=`, how the Lua read the upload. An older cfm-edge leaves
   the rule out, which `cfm edge waf on` and `edge_health` read as expected. A
   node with the engine off writes the rule's summary line too, with `no_line=`
-  only, as it does for 416.
+  only, as it does for 416. Disagreement lines are now limited per rule (30 a
+  minute per worker), so one noisy rule no longer hides another's.
 - **The Continue button, whatever sent the visitor to the challenge**
   (`CHALLENGE_V2_ASK_NOCTX_WIDE`, off by default, needs
   `CHALLENGE_V2_ASK_NOCTX = 1`). A pass with no real input and two independent
@@ -38,8 +44,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `ask_noctx=would_wide`.
 
 ### Changed
-- The native engine's disagreement lines are limited per rule (30 a minute per
-  worker), so one noisy rule no longer hides another's.
 - **The false-system challenge sign is on by default** (`CHALLENGE_V2_OS_LIE`,
   now 1). A browser that says Windows or Mac while its fonts, voices,
   connection and clock all say otherwise fails the challenge; real pointer

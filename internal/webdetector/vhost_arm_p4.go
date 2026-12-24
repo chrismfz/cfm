@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-// P4 (2026-12-13, docs/challenge-arming.md §5.4): two switches over the arm
-// ledger's shadow readings, both default OFF. The 12-12 read (12-05 →
+// P4 (2026-12-13, docs/challenge-arming.md §5.4): three switches over the arm
+// ledger's shadow readings, all default OFF. The 12-12 read (12-05 →
 // 12-12, 8 nodes, progress journal "2026-12-12 late") is what they rest on.
 //
 //   - CHALLENGE_VHOST_HUMANS_LIFT: an automatic arm whose challenged browser
@@ -41,6 +41,18 @@ import (
 //     spared by skip_humans, 8 held longer (the cost). auto_on_ctx carries
 //     hold_applied=. A rebuilt Engine or a restart re-imposes the arm with
 //     the plain holddown (P5b keeps no per-arm hold): accepted.
+//   - CHALLENGE_VHOST_FARM_BACKOFF (2026-12-24): a re-arm within
+//     armFarmRearmWindow (3 h) of the lift of an arm that read as a farm (armFarmHolds) is
+//     held for would_hold_farm (the holddown doubled per farm arm in a row,
+//     at most armWouldHoldMax). It is keyed on the farm reading, so it
+//     reaches the waves an hour or two apart that the 60 min window never
+//     sees. The read (12-17 → 12-24, 8 nodes): 857 such re-arms, 348 of them
+//     inside the longer hold, none read people. Its guard: while the
+//     clients new to the arm in the last half hour are people solving from
+//     one audience (peopleReading), the longer hold does not apply and the
+//     arm ends on the hold it would have had without this switch. The doubling starts
+//     over after an arm that is not a farm. With both backoffs on, the longer
+//     hold wins. A rebuild or restart drops it, as above.
 //
 // The early lift on cooled (would_lift reason=cooled) is NOT built: it fired
 // on farm and people's arms alike and saved a median 5 minutes.
@@ -48,6 +60,7 @@ import (
 var (
 	armHumansLiftOn atomic.Bool
 	armBackoffOn    atomic.Bool
+	armFarmHoldOn   atomic.Bool
 )
 
 // ConfigureChallengeVhostHumansLift applies CHALLENGE_VHOST_HUMANS_LIFT
@@ -57,6 +70,78 @@ func ConfigureChallengeVhostHumansLift(on bool) { armHumansLiftOn.Store(on) }
 // ConfigureChallengeVhostBackoff applies CHALLENGE_VHOST_BACKOFF (every
 // reload; default off).
 func ConfigureChallengeVhostBackoff(on bool) { armBackoffOn.Store(on) }
+
+// ConfigureChallengeVhostFarmBackoff applies CHALLENGE_VHOST_FARM_BACKOFF
+// (every reload; default off).
+func ConfigureChallengeVhostFarmBackoff(on bool) { armFarmHoldOn.Store(on) }
+
+// armPeopleWindow / armPeopleMinChallenged: the farm backoff's people reading
+// looks at the clients first challenged in the last half hour, and needs this
+// many of them.
+const (
+	armPeopleWindow        = 30 * time.Minute
+	armPeopleMinChallenged = 10
+)
+
+// armRecent is one client of armRecord.recent.
+type armRecent struct {
+	at         time.Time
+	challenged bool
+	solved     bool
+	cc         string
+}
+
+// keepsRecent: a farm re-arm, with the switch on (off, nothing reads recent).
+func (a *armRecord) keepsRecent() bool { return a.farmSteps > 0 && armFarmHoldOn.Load() }
+
+// putRecent stores one client, at most armLedgerMaxClients of them.
+func (a *armRecord) putRecent(k string, r armRecent) {
+	if a.recent == nil {
+		a.recent = map[string]armRecent{}
+	}
+	if _, ok := a.recent[k]; ok || len(a.recent) < armLedgerMaxClients {
+		a.recent[k] = r
+	}
+}
+
+// peopleReading reports an open farm-backoff arm whose newcomers are people:
+// of the browser clients first challenged in the last armPeopleWindow,
+// armPeopleMinChallenged or more, 30 %+ solved, from one audience (armAud: 8+
+// solvers of a known country, 60 %+ from one).
+// Read live and over the newcomers only: the wave that armed the host is in
+// the arm's own totals to the end, so readers coming after it would never
+// reach the share there (would_lift humans), and that reading's audience is
+// fixed when it first fires.
+func (l *armLedger) peopleReading(host string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	a := l.open[host]
+	if a == nil {
+		return false
+	}
+	n, solved, cc := 0, 0, map[string]int{}
+	for k, r := range a.recent {
+		if now.Sub(r.at) >= armPeopleWindow {
+			delete(a.recent, k)
+			continue
+		}
+		if !r.challenged {
+			continue
+		}
+		n++
+		if r.solved {
+			solved++
+			if r.cc != "" {
+				cc[r.cc]++
+			}
+		}
+	}
+	if n < armPeopleMinChallenged || solved*100 < armHumansMinSharePct*n {
+		return false
+	}
+	_, ok := armAud(cc)
+	return ok
+}
 
 // humansLiftable reports an open arm the humans lift would end: would_lift
 // reason=humans read with aud_ok, no farm reading now, and no humans lift of
@@ -125,30 +210,52 @@ func (l *armLedger) humansResting(host string, now time.Time, rest time.Duration
 	return 0
 }
 
-// armHoldFor is the holddown in force for host: the backoff's hold when
-// one was applied at its arm, else hold. The caller holds e.vhostMu.
-func (e *Engine) armHoldFor(host string, hold time.Duration) time.Duration {
-	if h, ok := e.vhostHold[host]; ok && h > hold {
-		return h
+// armHold is a backoff hold applied at an arm. farm is the hold when the farm
+// backoff's is the longer one, else 0; rearm the 60 min backoff's, 0 when its
+// switch is off or it did not double.
+type armHold struct {
+	rearm time.Duration
+	farm  time.Duration
+}
+
+// armHoldFor is the holddown in force for host: the longest hold a backoff
+// applied at its arm, else hold. The farm backoff's gives way while the
+// newcomers are people (peopleReading). The caller holds e.vhostMu.
+func (e *Engine) armHoldFor(host string, hold time.Duration, now time.Time) time.Duration {
+	h, ok := e.vhostHold[host]
+	if !ok {
+		return hold
+	}
+	if h.rearm > hold {
+		hold = h.rearm
+	}
+	if h.farm > hold && !vhostArms.peopleReading(host, now) {
+		return h.farm
 	}
 	return hold
 }
 
 // armApplyBackoff sets (or clears) host's backoff hold at an arm. The
-// caller holds e.vhostMu. It returns the hold applied, 0 with the switch
+// caller holds e.vhostMu. It returns the hold applied, 0 with both switches
 // off (hold_applied=- on the line, absent from the payload).
 func (e *Engine) armApplyBackoff(host string, info armOpenInfo, hold time.Duration) time.Duration {
 	if e.vhostHold == nil {
-		e.vhostHold = map[string]time.Duration{}
-	}
-	if !armBackoffOn.Load() {
-		delete(e.vhostHold, host)
-		return 0 // not reported: the switch is off
-	}
-	if info.wouldHold > hold {
-		e.vhostHold[host] = info.wouldHold
-		return info.wouldHold
+		e.vhostHold = map[string]armHold{}
 	}
 	delete(e.vhostHold, host)
-	return hold
+	rearmOn, farmOn := armBackoffOn.Load(), armFarmHoldOn.Load()
+	if !rearmOn && !farmOn {
+		return 0 // not reported: the switches are off
+	}
+	applied, h := hold, armHold{}
+	if rearmOn && info.wouldHold > applied {
+		h.rearm, applied = info.wouldHold, info.wouldHold
+	}
+	if farmOn && info.wouldHoldFarm > applied {
+		h.farm, applied = info.wouldHoldFarm, info.wouldHoldFarm
+	}
+	if h != (armHold{}) {
+		e.vhostHold[host] = h
+	}
+	return applied
 }

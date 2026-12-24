@@ -1185,9 +1185,11 @@ func init() {
 		webdet.ConfigureChallengeVhostRehydrate(kvBool(kv, "CHALLENGE_VHOST_REHYDRATE", true))
 		// P4 (2026-12-13): the humans lift (an arm people solve from one
 		// audience is lifted at once, then the host rests one holddown) and
-		// the re-arm backoff (would_hold applied). Both default off.
+		// the two re-arm backoffs (would_hold; would_hold_farm after a farm
+		// arm). All default off.
 		webdet.ConfigureChallengeVhostHumansLift(kvBool(kv, "CHALLENGE_VHOST_HUMANS_LIFT", false))
 		webdet.ConfigureChallengeVhostBackoff(kvBool(kv, "CHALLENGE_VHOST_BACKOFF", false))
+		webdet.ConfigureChallengeVhostFarmBackoff(kvBool(kv, "CHALLENGE_VHOST_FARM_BACKOFF", false))
 		// P10 (2026-12-19): the segment arm. Under an automatic vhost arm
 		// the clients of a clean ASN (the node's asn_rep: 5+ people with
 		// strong input, less farm) are spared; everyone else is challenged.
