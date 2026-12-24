@@ -2,7 +2,6 @@ package webdetector
 
 import (
 	"strconv"
-	"sync"
 	"time"
 
 	"cfm/internal/logging"
@@ -25,10 +24,7 @@ import (
 // (an episode). A farm arm on the www. or apex twin counts (an apex arm
 // covers its www. host). Nothing reads it.
 
-var (
-	contraFarmMu   sync.Mutex
-	contraFarmLast = map[string]time.Time{}
-)
+var contraFarmSeen = &shadowEpisodes{last: map[string]time.Time{}}
 
 // contraFarmShadow writes the would_arm line for one vhost_features row when
 // the shadow holds (see the file header). fields is the row's rendered
@@ -45,22 +41,9 @@ func (e *Engine) contraFarmShadow(row SuspiciousRow, chal string, r vpReadings, 
 	if !ok || e.hostChallengeExcluded(row.Host) || e.hostBypassed(row.Host) {
 		return
 	}
-	every := e.cfg.ChallengeSuspiciousHolddown
-	if every <= 0 {
-		every = 10 * time.Minute
-	}
-	contraFarmMu.Lock()
-	for h, t := range contraFarmLast {
-		if now.Sub(t) >= every {
-			delete(contraFarmLast, h)
-		}
-	}
-	if t, seen := contraFarmLast[row.Host]; seen && now.Sub(t) < every {
-		contraFarmMu.Unlock()
+	if !contraFarmSeen.first(row.Host, e.cfg.ChallengeSuspiciousHolddown, now) {
 		return
 	}
-	contraFarmLast[row.Host] = now
-	contraFarmMu.Unlock()
 	// fields (the short window) carries contra= itself
 	logging.LogfCHALLENGES("[challenge][vhost] action=would_arm reason=contra_farm host=%s uniqIP=%d uniq_on=%d score=%s farm_ago=%s%s%s",
 		row.Host, row.UniqueIPs, e.cfg.ChallengeSuspiciousUniqIPOn, strconv.FormatFloat(row.Score, 'f', 2, 64), armMinutes(ago), ownShareField(row), fields)

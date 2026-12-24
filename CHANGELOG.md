@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **A shadow for farms that stay under the unique-IP bar.** A crowd where
+  almost every visitor opens one page, loads no asset and comes from many
+  countries now writes `[challenge][vhost] action=would_arm
+  reason=oneshot_crowd` when the site is not under a challenge, with how many
+  of the visitors looked like people. Log only: no site is challenged from
+  it. A site whose visitors arrive from search, social or ads writes
+  `would_arm_held` instead. The daemon remembers that a site serves its own
+  images and css, so a farm that is most of the traffic no longer hides
+  itself (`docs/challenge-arming.md` P11).
 
 ## 2026.12.24
 
