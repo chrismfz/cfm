@@ -18,7 +18,7 @@ import (
 // removes it. Each tests the config and reloads a running edge.
 //
 // The engine decides nothing: cfm_waf.lua reads $cfm_waf_hits and, per rule,
-// its CFG.native_source says who decides (phase 1: rule 416 in shadow, the
+// its CFG.native_source says who decides (rules 402 and 416 in shadow, the
 // Lua decides and a disagreement is logged kind=waf_parity). Off by default:
 // it goes on by hand, on a canary first.
 //
@@ -168,7 +168,7 @@ const wafUsage = `Usage: cfm edge waf [status]
             its Lua twin decides). A failed test puts the old file back.
   off       remove it, test the config and RELOAD the running edge
 The engine decides nothing: cfm_waf.lua's native_source says who decides
-per rule (phase 1: rule 416 in shadow, cfm-edge NATIVE-WAF.md).
+per rule (402 and 416 in shadow, cfm-edge NATIVE-WAF.md).
 `
 
 func runWaf(args []string, d deps) int {

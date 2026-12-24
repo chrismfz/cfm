@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -52,7 +53,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // (modules/cfm_waf/src/rules.rs ENGINE). A rule's engine_min may not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 1
+const nativeEngineReleased = 2
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -64,7 +65,8 @@ var nativeLegFields = map[string]bool{
 // but engine_min tells CFM which edges leave a rule out, so a rule that uses
 // an engine 2 name with engine_min 1 would make `cfm edge waf on` refuse on
 // every engine 1. A name outside it is refused: engine 2's others (NATIVE-WAF.md
-// "Engine 2") come in with the change that ships the engine that runs them.
+// "Engine 2") come in with the first rule that uses them, once someone has
+// checked what its twin reads.
 var nativeVocab = map[string]map[string]int{
 	"target":    {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2},
 	"transform": {"php": 1, "lowercase": 1},
@@ -346,8 +348,7 @@ func TestNativeWAFRules_Schema(t *testing.T) {
 	}
 }
 
-// native402 is 402 as cfm-edge's NATIVE-WAF.md plans it (engine 2): the check
-// takes it as soon as an engine 2 is released and 402 has its source switch.
+// native402 is a short 402 (engine 2) for the cases below.
 const native402 = `{"id": 402, "name": "rule_upload_content", "description": "x", "rev": 1, "engine_min": 2,
  "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body",
  "when": {"method": ["POST"], "ct": ["multipart/form-data"]},
@@ -367,9 +368,9 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 	}
 	twin := map[int]bool{402: true}
 	if p := problems(native402, twin, 2); p != "" {
-		t.Errorf("the planned 402: %s", p)
+		t.Errorf("the short 402: %s", p)
 	}
-	if p := problems(native402, twin, nativeEngineReleased); nativeEngineReleased < 2 && !strings.Contains(p, "the newest released engine is") {
+	if p := problems(native402, twin, 1); !strings.Contains(p, "the newest released engine is") {
 		t.Errorf("engine_min above the released engine: %q", p)
 	}
 	if p := problems(native402, nil, 2); !strings.Contains(p, "no Lua twin") {
@@ -445,6 +446,104 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 		// canary's parity log (NATIVE-WAF.md "How a rule moves").
 		if src == "native" {
 			t.Errorf("native_source[%d] = native: phase 1 ships shadow only", id)
+		}
+	}
+}
+
+// The engine's answers for rule 402 in waf_native_twins.tsv (what the Lua is
+// tested against) are of one rule, which the fixture names. The rule that ships
+// must be that one: otherwise a leg dropped, moved or retagged passes every test
+// here, and only the edge's shadow would say so.
+func TestNativeWAFRules_402IsTheRecordedRule(t *testing.T) {
+	b, err := os.ReadFile("../../scripts/tests/fixtures/waf_native_twins.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^# rule: (\{.*\})$`).FindAllSubmatch(b, -1)
+	if len(m) != 1 {
+		t.Fatalf("%d `# rule:` lines in the fixture, want 1", len(m))
+	}
+	var recorded, shipped any
+	if err := json.Unmarshal(m[0][1], &recorded); err != nil {
+		t.Fatal(err)
+	}
+	_, rules := readNativeRules(t)
+	for _, r := range rules {
+		if string(r["id"]) != "402" {
+			continue
+		}
+		// what the engine does not evaluate
+		for _, k := range []string{"name", "description", "rev"} {
+			delete(r, k)
+		}
+		j, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(j, &shipped); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(recorded, shipped) {
+		t.Errorf("configs/cfm-waf.rules' 402 is not the rule the fixture's answers are of\n shipped: %v\nrecorded: %v", shipped, recorded)
+	}
+}
+
+// The words rule 402 looks for, in the rules file and in its Lua twin
+// (detect_upload_content): a word added to one side only would show in the
+// edge's shadow days later. What the two answer on whole bodies is
+// scripts/tests/cfm_waf_native_twins_test.lua's.
+func TestNativeWAFRules_402Words(t *testing.T) {
+	_, rules := readNativeRules(t)
+	inFile := map[string]bool{}
+	for _, r := range rules {
+		if string(r["id"]) != "402" {
+			continue
+		}
+		var legs []struct {
+			Match []struct {
+				Op string          `json:"op"`
+				V  json.RawMessage `json:"v"`
+			} `json:"match"`
+		}
+		if err := json.Unmarshal(r["legs"], &legs); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range legs {
+			for _, m := range l.Match {
+				var words []string
+				if m.Op != "pm" {
+					continue
+				}
+				if err := json.Unmarshal(m.V, &words); err != nil {
+					t.Fatal(err)
+				}
+				for _, w := range words {
+					inFile[w] = true
+				}
+			}
+		}
+	}
+	b, err := os.ReadFile("../../configs/lua/cfm_waf_detectors.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := regexp.MustCompile(`(?ms)^function _M\.detect_upload_content\(.*?^end$`).Find(b)
+	inLua := map[string]bool{}
+	for _, m := range regexp.MustCompile(`has\((?:b|part),\s*"([^"]+)"\)`).FindAllSubmatch(fn, -1) {
+		inLua[string(m[1])] = true
+	}
+	if len(inLua) < 9 {
+		t.Fatalf("read %d words of detect_upload_content, want at least 9", len(inLua))
+	}
+	for w := range inLua {
+		if !inFile[w] {
+			t.Errorf("%q: the Lua looks for it, configs/cfm-waf.rules' 402 does not", w)
+		}
+	}
+	for w := range inFile {
+		if !inLua[w] {
+			t.Errorf("%q: configs/cfm-waf.rules' 402 looks for it, the Lua does not", w)
 		}
 	}
 }

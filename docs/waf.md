@@ -1600,18 +1600,37 @@ matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 (its `php_file_start` check, the KIND only; the CT class stays the Lua's),
 and `cfm_waf.lua` compares: a disagreement is one `[cfm_waf]
 kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
-error log (at most 30 a minute per worker, with its `request_id`), and every
+error log (at most 30 a minute per rule per worker, with its `request_id`), and every
 comparison is counted: one `[cfm_waf] kind=waf_parity_summary v=1 rule=416
 window=300 … compared= agree= differ= no_line= not_done= not_loaded= no_ffi=
 resumed= malformed= nr= both_hit= lua_only= native_only= past=` line per
 worker per 5 minutes it saw any (zero disagreements with zero `compared` is no
 evidence, and neither is `agree` without `both_hit`: two misses agree too). A
 vhost that excludes 416 or runs `critical_only` compares nothing.
-`CFG.native_source[416]` is the switch (`lua` / `shadow` / `native`); a hit
+`CFG.native_source` is the switch, per rule (`lua` / `shadow` / `native`); a hit
 counts only for a rule the worker's own set loaded (`cfm_waf_loaded_v1`),
 never on a challenge-resumed POST, and no line means the Lua's answer alone.
 
-Two tokens an engine 2 will write are read already, so CFM can go out first:
+**Rule 402 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
+needs an engine 2 (cfm-edge from 2026-12-24); on an older one the Lua is alone,
+as before. The leg that reads the uploaded files needs `cfm_body on`: without
+it a hit of another leg is still compared, and the rest is `nr=402`, so read
+agreement only where `cfm_body` is on. The engine reads the same 2 KB and the
+file parts its own scanner found. Only a request past 402's Content-Type gate
+counts as `compared`, and nothing is compared where 402 itself stands down
+(plugin uploads, FP case 14) or an earlier block rule ended the check. A
+disagreement line of 402 ends with `why=`, how the Lua read the request
+(numbers and fixed words, never the body; the fields are at
+`upload_content_why` in `cfm_waf_detectors.lua`), because some are expected:
+the Lua also reads file parts PHP never stores. cfm-edge's `NATIVE-WAF.md`,
+"Where the twins can disagree", lists those classes; `part:…,fn:empty` or
+`name:bad`, a part number above the host's `max_file_uploads`, `joined:1`,
+`ct:other` and `ctl1:empty` are their marks. Anything else is a bug and stops
+the promotion. 402's block and ban are unchanged.
+`scripts/tests/fixtures/waf_native_twins.tsv` holds the engine's answers the
+Lua twins are tested against, and the rule they are of.
+
+Two tokens an engine 2 writes:
 
 - `nr=<id>,…` names the rules whose input the engine did not have on this
   request. The Lua decides those, and only those (`nr=` in the summary).

@@ -4,5 +4,22 @@
   "rev": 2, "tag": "BODY_IS_", "tags": ["WAF_PHP_WEBSHELL_BODY"], "engine_min": 1, "phase": "body",
   "where": [{"t": "raw_head"}],
   "match": [{"op": "check", "v": "php_file_start"}],
-  "when": {"method": ["POST", "PUT", "PATCH"]}}
+  "when": {"method": ["POST", "PUT", "PATCH"]}},
+ {"id": 402, "name": "rule_upload_content",
+  "description": "PHP, JSP or ImageMagick MVG code in the first 2 KB of a multipart upload",
+  "rev": 1, "engine_min": 2, "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body",
+  "when": {"method": ["POST"], "ct": ["multipart/form-data"]},
+  "legs": [
+   {"tag": "UPLOAD_PHP_TAG", "where": [{"t": "raw"}], "head": 2048,
+    "tf": ["lowercase"], "match": [{"op": "pm", "v": ["<?php"]}]},
+   {"tag": "UPLOAD_PHP_TAG", "where": [{"t": "raw"}], "head": 2048,
+    "tf": ["lowercase"], "match": [{"op": "check", "v": "php_short_echo"}]},
+   {"tag": "UPLOAD_JSP_TAG", "where": [{"t": "raw"}], "head": 2048,
+    "tf": ["lowercase"], "match": [{"op": "pm", "v": ["<jsp:"]}]},
+   {"tag": "UPLOAD_PHP_SUPERGLOBAL", "where": [{"t": "file"}], "raw_max": 2048,
+    "tf": ["lowercase"],
+    "match": [{"op": "pm", "v": ["$_get", "$_post", "$_request", "$_files", "$_server", "$_cookie"]},
+              {"op": "check", "v": "php_opener_loose"}]},
+   {"tag": "UPLOAD_IMAGEMAGICK_MVG", "where": [{"t": "raw"}], "head": 2048,
+    "tf": ["lowercase"], "match": [{"op": "pm", "v": ["push graphic-context"]}]}]}
 ]}
