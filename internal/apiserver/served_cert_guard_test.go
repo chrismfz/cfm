@@ -138,6 +138,41 @@ func TestServedCertGuard(t *testing.T) {
 			t.Fatalf("%q %+v", *sets, *alerts)
 		}
 	})
+	t.Run("a scan that found nothing yet keeps the verdict", func(t *testing.T) {
+		w, _, g, sets, _ := setup(t)
+		g.wrong = true // from before a restart
+		w.view.Exact, w.view.Wild = nil, nil
+		w.view.Since = now
+		ticks(g, 3)
+		if len(*sets) != 0 {
+			t.Fatalf("taken back with no right answer: %q", *sets)
+		}
+		w.view.Since = now.Add(-time.Hour)
+		ticks(g, 1)
+		if len(*sets) != 1 || (*sets)[0] != "" {
+			t.Fatalf("a settled index with no certificate keeps it: %q", *sets)
+		}
+	})
+	t.Run("a few good names among many self-signed ones are always found", func(t *testing.T) {
+		w, _, g, sets, _ := setup(t)
+		self := testLeaf(t, now.Add(60*24*time.Hour), "self.example")
+		for i := range 300 {
+			n := fmt.Sprintf("a%d.self.example", i) // before the good ones
+			e := entryOf(self, now.Add(-time.Hour)) // and just changed
+			e.SelfSigned = true
+			w.view.Exact[n], w.served[n] = e, self
+		}
+		breakAll(w)
+		ticks(g, 3)
+		if len(*sets) != 1 {
+			t.Fatalf("sets %q", *sets)
+		}
+		for _, n := range w.probed {
+			if w.view.Exact[n].SelfSigned {
+				t.Fatalf("asked for %s", n)
+			}
+		}
+	})
 	t.Run("the switch stops the action, not the alert", func(t *testing.T) {
 		w, _, g, sets, alerts := setup(t)
 		g.act = false
@@ -217,7 +252,7 @@ func TestServedCertGuard(t *testing.T) {
 		}
 		pairs := map[string]bool{}
 		for _, n := range w.probed {
-			if e, ok := w.view.Exact[n]; ok {
+			if e, ok := w.view.Lookup(n); ok {
 				pairs[e.Fingerprint] = true
 			}
 		}

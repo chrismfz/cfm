@@ -5,8 +5,9 @@ package apiserver
 // that it cannot serve. A store that answers with another site's certificate
 // thinks it is well: this asks from outside.
 //
-// Every minute it asks the edge for a few names of the daemon's index, by
-// SNI on loopback, as check J does (edge_health_certs.go), and compares:
+// Every minute it asks the edge for a few names of the daemon's index whose
+// certificate is good, by SNI on loopback, as check J does
+// (edge_health_certs.go), and compares:
 //   - EVERY name asked is wrong (the served certificate does not cover it or
 //     has expired, or the handshake was refused, while the index holds a
 //     good one), they are of at least three certificates, and of more than
@@ -200,38 +201,12 @@ func (g *servedCertGuard) look(ctx context.Context, now time.Time) (res servedCe
 	if !settled && !g.wrong {
 		return servedUnknown, "", 0
 	}
-	// names whose own certificate is no good say nothing here
-	var probes []certProbe
-	for _, p := range edgeCertSample(idx, now) {
-		if p.expectedGood(now) {
-			probes = append(probes, p)
-		}
-	}
+	probes := servedCertProbes(idx, now)
 	if len(probes) == 0 {
-		return servedOK, "", 0 // nothing a visitor could be missing
-	}
-	// check J's sample has the last renewals first: any of it here, each
-	// certificate once before a second name of one
-	order := make([]string, len(probes))
-	byName := make(map[string]certProbe, len(probes))
-	for i, p := range probes {
-		order[i], byName[p.name] = p.name, p
-	}
-	edgeHealthCertShuffle(order)
-	seen := make(map[string]int, len(order))
-	turn := make(map[string]int, len(order))
-	for _, n := range order {
-		fp := byName[n].expected.Fingerprint
-		turn[n] = seen[fp]
-		seen[fp]++
-	}
-	sort.SliceStable(order, func(i, j int) bool { return turn[order[i]] < turn[order[j]] })
-	if len(order) > servedCertGuardNames {
-		order = order[:servedCertGuardNames]
-	}
-	probes = probes[:0]
-	for _, n := range order {
-		probes = append(probes, byName[n])
+		if !settled {
+			return servedUnknown, "", 0 // a first scan that found nothing yet
+		}
+		return servedOK, "", 0 // no name of the node has a certificate to miss
 	}
 	runCertProbes(ctx, fmt.Sprintf("127.0.0.1:%d", httpsPort), probes)
 	if after, ok := g.index(); !ok || after.Version != idx.Version {
@@ -266,4 +241,41 @@ func (g *servedCertGuard) look(ctx context.Context, now time.Time) (res servedCe
 		return servedSomeWrong, names, asked
 	}
 	return servedOK, "", asked
+}
+
+// servedCertProbes picks the names to ask for, out of every name of the index
+// whose own certificate is good (the others say nothing: no draw over all of
+// them, which on a node of mostly self-signed names holds no good one half the
+// time). Each certificate once before a second name of one, in random order.
+func servedCertProbes(idx sslcollector.IndexView, now time.Time) []certProbe {
+	names := make([]string, 0, len(idx.Exact)+len(idx.Wild))
+	for h := range idx.Exact {
+		names = append(names, h)
+	}
+	for z := range idx.Wild {
+		names = append(names, edgeHealthCertProbeLabel+"."+z)
+	}
+	sort.Strings(names)
+	edgeHealthCertShuffle(names)
+	seen := map[string]bool{}
+	var first, more []certProbe
+	for _, n := range names {
+		if !sniProbeable(n) {
+			continue
+		}
+		p := certProbe{name: n}
+		var ok bool
+		// what the edge's own lookup gives the name
+		if p.expected, ok = idx.Lookup(n); !ok || !p.expectedGood(now) {
+			continue
+		}
+		if fp := p.expected.Fingerprint; !seen[fp] {
+			seen[fp] = true
+			first = append(first, p)
+		} else if len(more) < servedCertGuardNames {
+			more = append(more, p)
+		}
+	}
+	all := append(first, more...)
+	return all[:min(len(all), servedCertGuardNames)]
 }
