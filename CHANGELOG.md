@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **`cfm edge certs own on|off`: certificates without the edge's Lua** (phase
+  4c, step A; off by default, needs a cfm-edge with `own=`). cfm-edge's own
+  callback answers every handshake and the Lua's is never asked. When its
+  store cannot serve the node (nothing loaded, damaged, or its breaker open),
+  `/__ssl_debug` answers 503 and the DNAT failsafe hands the node to the
+  origin until it serves again: the sites stay up, without WAF and challenge.
+  A single name without a certificate never does that. `cfm edge check` reports
+  the state (`certs-native-fresh`, `certs-serve`).
+- **A guard against wrong certificates where `own=on` runs.** Every minute the
+  daemon asks the edge for a few names it holds a good certificate for. All of
+  them wrong, over at least 3 certificates, three times running takes the edge
+  out of the path (`CERTS/WRONG_ALL`); fewer is an alert only (`CERTS/WRONG`).
+  `CFM_DNAT_FAILSAFE_CERTS=0` turns the action off.
 
 ## 2026.12.23
 

@@ -17,6 +17,7 @@ func TestMain(m *testing.M) {
 	}
 	panelDNATModePath = filepath.Join(dir, "dnat_panel_mode")
 	panelDNATPriorityPath = filepath.Join(dir, "dnat_panel_priority")
+	servedCertsWrongPath = filepath.Join(dir, "served_certs_wrong")
 	// No edge LuaJIT unless a test sets one: on a box with cfm-edge
 	// installed the panel Lua probe would otherwise run the real one.
 	edgeLuaJITRuntimes = func() []edgeengine.LuaJITRuntime { return nil }

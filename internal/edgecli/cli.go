@@ -59,8 +59,10 @@ type deps struct {
 	setNative func(on bool) int
 	// setAlone edits the drop-in's alone= (phase 4b)
 	setAlone func(on bool) int
-	waf      func() wafState
-	setWaf   func(on bool) int
+	// setOwn edits the drop-in's own= (phase 4c)
+	setOwn func(on bool) int
+	waf    func() wafState
+	setWaf func(on bool) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -90,6 +92,7 @@ func Run(args []string, backend func() firewall.Backend) int {
 	d.setParse = func(on bool) int { return setParse(d, on) }
 	d.setNative = func(on bool) int { return setNative(d, on) }
 	d.setAlone = func(on bool) int { return setAlone(d, on) }
+	d.setOwn = func(on bool) int { return setOwn(d, on) }
 	d.setWaf = func(on bool) int { return setWaf(d, on) }
 	return run(args, d)
 }

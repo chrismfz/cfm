@@ -22,10 +22,11 @@ package apiserver
 // daemon's dump.blob in place of parsing dump.json), `parse=` (`cfm edge
 // certs parse on`: every pair parsed with OpenSSL at load), `callback=`
 // (`cfm edge certs native on`, phase 4a: the native store answers a handshake
-// before the Lua) and `alone=` (`cfm edge certs alone on`, phase 4b: the Lua's
-// store sleeps) are judged the same way, each on its own symbol
+// before the Lua), `alone=` (`cfm edge certs alone on`, phase 4b: the Lua's
+// store sleeps) and `own=` (`cfm edge certs own on`, phase 4c: the callback
+// is cfm-edge's own, no Lua behind it) are judged the same way, each on its own symbol
 // (cfm_certs_blob_v1, cfm_certs_parse_v1, cfm_certs_callback_v1,
-// cfm_certs_alone_v1).
+// cfm_certs_alone_v1, cfm_certs_own_v1).
 
 import (
 	"context"
@@ -97,9 +98,10 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	ev["parse"] = s.Parsed.ParseOpt
 	ev["callback"] = s.Parsed.Callback
 	ev["alone"] = s.Parsed.Alone
+	ev["own"] = s.Parsed.Own
 	if !anyParam {
 		ev["store"] = "shadow"
-		return sev.add(check, "ok", "the native certificate store runs in shadow (no serve=, blob=, parse=, callback= or alone=): nothing reads a parameter an older binary could refuse", ev, "")
+		return sev.add(check, "ok", "the native certificate store runs in shadow (no serve=, blob=, parse=, callback=, alone= or own=): nothing reads a parameter an older binary could refuse", ev, "")
 	}
 	var st []string
 	for _, p := range present {
@@ -107,7 +109,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	}
 	ev["store"] = strings.Join(st, " ")
 	if s.FileErr != nil {
-		ev["store"] = "serve=/blob=/parse=/callback=/alone= (a drop-in of another shape)"
+		ev["store"] = "serve=/blob=/parse=/callback=/alone=/own= (a drop-in of another shape)"
 	}
 	ev["installed_binary"] = edgecerts.EdgeBin
 	if s.BinErr != nil {
@@ -118,6 +120,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 		ev["installed_has_parse_symbol"] = s.BinParse
 		ev["installed_has_callback_symbol"] = s.BinCallback
 		ev["installed_has_alone_symbol"] = s.BinAlone
+		ev["installed_has_own_symbol"] = s.BinOwn
 	}
 	if s.MasterErr != nil {
 		ev["master_error"] = s.MasterErr.Error()
@@ -132,6 +135,7 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 			ev["master_has_parse_symbol"] = s.MasterParse
 			ev["master_has_callback_symbol"] = s.MasterCallback
 			ev["master_has_alone_symbol"] = s.MasterAlone
+			ev["master_has_own_symbol"] = s.MasterOwn
 		}
 	}
 	if m := s.Mismatch(); m != "" {
@@ -143,16 +147,16 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	if s.FileErr != nil {
 		// a shape `cfm edge certs` does not edit: its serve= value is not
 		// read, so do not claim it serves
-		return sev.add(check, "unknown", "serve=/blob=/parse=/callback=/alone= in a drop-in of a shape `cfm edge certs` does not edit ("+s.FileErr.Error()+"); the binaries read them", ev,
+		return sev.add(check, "unknown", "serve=/blob=/parse=/callback=/alone=/own= in a drop-in of a shape `cfm edge certs` does not edit ("+s.FileErr.Error()+"); the binaries read them", ev,
 			"look at "+edgecerts.DropIn+": one `cfm_certs_shadow <path> [params];` line")
 	}
 	if s.BinErr != nil || s.MasterErr != nil || (s.MasterPID > 0 && s.MasterExErr != nil) {
-		return sev.add(check, "unknown", "serve=/blob=/parse=/callback=/alone= in "+edgecerts.DropIn+", and a binary that loads it could not be read", ev, "")
+		return sev.add(check, "unknown", "serve=/blob=/parse=/callback=/alone=/own= in "+edgecerts.DropIn+", and a binary that loads it could not be read", ev, "")
 	}
 	if !s.PkgGuard {
 		ev["package_guard"] = false
 		return sev.add(check, "warn",
-			"serve=/blob=/parse=/callback=/alone= in "+edgecerts.DropIn+", and the installed cfm-edge carries no downgrade guard ("+edgecerts.PackageGuardGlob+"): a downgrade from it would leave the parameter next to a binary that refuses it (every reload failing; only CFM's guard before a start is left)",
+			"serve=/blob=/parse=/callback=/alone=/own= in "+edgecerts.DropIn+", and the installed cfm-edge carries no downgrade guard ("+edgecerts.PackageGuardGlob+"): a downgrade from it would leave the parameter next to a binary that refuses it (every reload failing; only CFM's guard before a start is left)",
 			ev, "upgrade cfm-edge to a build that carries it, or "+offFor(s))
 	}
 	ev["package_guard"] = true
@@ -160,10 +164,15 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 	if s.Parsed.CallbackOn() {
 		what = "answers handshakes first, the Lua what it passes (callback=on; each worker's cfm_certs_callback line says how many)"
 	}
+	if s.Parsed.OwnOn() {
+		what = "answers every handshake with cfm-edge's own callback, no Lua behind it (own=on)"
+	}
 	switch s.Parsed.Serve {
 	case "on":
 		serving := "serves the native store's certificates (serve=on, only the pair each worker's own store would serve)"
-		if s.Parsed.CallbackOn() {
+		if s.Parsed.OwnOn() {
+			what += "; serve=on does nothing with it"
+		} else if s.Parsed.CallbackOn() {
 			what += "; the Lua, for those, " + serving
 		} else {
 			what = serving
@@ -189,10 +198,13 @@ func certsServeFinding(engine string, s edgecerts.State, sev *severityTracker) m
 			what += "; parse=" + s.Parsed.ParseOpt
 		}
 	}
-	if s.CallbackParam && !s.Parsed.CallbackOn() {
+	if s.CallbackParam && !s.Parsed.CallbackOn() && !s.Parsed.OwnOn() {
 		what += "; callback=" + s.Parsed.Callback
 	}
-	if s.AloneParam {
+	if s.OwnParam && !s.Parsed.OwnOn() {
+		what += "; own=" + s.Parsed.Own
+	}
+	if s.AloneParam && !s.Parsed.OwnOn() {
 		switch {
 		case s.Parsed.Alone != "on":
 			what += "; alone=" + s.Parsed.Alone

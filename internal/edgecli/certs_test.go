@@ -30,6 +30,7 @@ type certsFake struct {
 	mparse    bool   // ... and cfm_certs_parse_v1
 	mnative   bool   // ... and cfm_certs_callback_v1
 	alone     bool   // the installed binary and the master export cfm_certs_alone_v1
+	own       bool   // the installed binary and the master export cfm_certs_own_v1
 	onReload  func() // called once, after the reload wrote its log lines
 	health    string // the daemon's edge-health report, "" = it does not answer
 	masterErr error
@@ -124,7 +125,7 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 		s.BinBlob = f.blob
 		s.BinParse = f.parse
 		s.BinCallback = f.native
-		s.BinAlone = f.alone
+		s.BinAlone, s.BinOwn = f.alone, f.own
 		s.PkgGuard = !f.noGuard
 		if f.active {
 			s.MasterPID = f.pid
@@ -132,7 +133,7 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 			s.MasterBlob = f.mblob
 			s.MasterParse = f.mparse
 			s.MasterCallback = f.mnative
-			s.MasterAlone = f.alone
+			s.MasterAlone, s.MasterOwn = f.alone, f.own
 			s.MasterExe = "/usr/sbin/cfm-edge"
 		}
 		return s
@@ -142,6 +143,7 @@ func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer,
 	d.setParse = func(on bool) int { return setParse(d, on) }
 	d.setNative = func(on bool) int { return setNative(d, on) }
 	d.setAlone = func(on bool) int { return setAlone(d, on) }
+	d.setOwn = func(on bool) int { return setOwn(d, on) }
 	d.check = func(int) ([]byte, error) {
 		if f.health == "" {
 			return nil, errors.New("connection refused")
@@ -1078,5 +1080,117 @@ func TestCertsAloneOnRefusedOrPutBack(t *testing.T) {
 	f.calls = nil
 	if rc := run([]string{"certs", "alone", "--help"}, d); rc != 0 || len(f.calls) != 0 {
 		t.Errorf("help ran something: %v", f.calls)
+	}
+}
+
+// ownCerts is a node where alone is on and well.
+func ownCerts() *certsFake {
+	f := aloneCerts()
+	f.own = true
+	f.health = ownHealth("on", "asleep", true)
+	f.logLines = nil
+	return f
+}
+
+func ownHealth(own, lua string, probe bool) string {
+	return fmt.Sprintf(`{"findings":[{"check":"certs-native-fresh","summary":"THE SUMMARY","evidence":{"native":"ok","native_version":"v1","index_version":"v1","native_callback":"on","lua_store":%q,"native_own":%q,"probe_503":%t}}]}`, lua, own, probe)
+}
+
+// own on|off (phase 4c): only over alone=on running well, and alone off and
+// native off take it away.
+func TestCertsOwnOnOff(t *testing.T) {
+	with := func(p string) string {
+		return strings.Replace(canaryDropIn, "interval=5s;", "interval=5s"+p+";", 1)
+	}
+	alone, all := with(" callback=on alone=on"), with(" callback=on alone=on own=on")
+	f := ownCerts()
+	d, out, errOut := setupCerts(t, f, alone)
+	if rc := run([]string{"certs", "own", "on"}, d); rc != 0 || dropText(t) != all || !strings.Contains(out.String(), "NATIVE ONLY (own=on, edge reloaded)") {
+		t.Fatalf("on: %q out=%q err=%q", dropText(t), out, errOut)
+	}
+	out.Reset()
+	if rc := run([]string{"certs"}, d); rc != 0 || !strings.Contains(out.String(), "NATIVE ONLY (own=on") {
+		t.Errorf("status: %s", out)
+	}
+	f.calls = nil
+	for _, w := range []string{"own", "alone", "native"} {
+		if rc := run([]string{"certs", w, "on"}, d); rc != 0 || len(f.calls) != 0 || dropText(t) != all {
+			t.Errorf("%s on again: rc=%d %v %q", w, rc, f.calls, dropText(t))
+		}
+	}
+	if rc := run([]string{"certs", "own", "off"}, d); rc != 0 || dropText(t) != alone {
+		t.Fatalf("off: %q %s", dropText(t), errOut)
+	}
+	for _, c := range []struct{ start, word, want string }{
+		{all, "alone", with(" callback=on")},
+		{all, "native", canaryDropIn},
+		{with(" own=on"), "native", canaryDropIn},
+		{with(" own=on"), "alone", canaryDropIn},
+		{with(" own=on"), "own", canaryDropIn},
+	} {
+		d, out, errOut := setupCerts(t, ownCerts(), c.start)
+		if rc := run([]string{"certs", c.word, "off"}, d); rc != 0 || dropText(t) != c.want {
+			t.Errorf("%s off over %q: %q out=%q err=%q", c.word, c.start, dropText(t), out, errOut)
+		}
+	}
+	// a file with own=on by itself is complete: on adds nothing
+	d, _, _ = setupCerts(t, ownCerts(), with(" own=on"))
+	for _, w := range []string{"alone", "native", "own"} {
+		if rc := run([]string{"certs", w, "on"}, d); rc != 0 || dropText(t) != with(" own=on") {
+			t.Errorf("%s on: rc=%d %q", w, rc, dropText(t))
+		}
+	}
+}
+
+func TestCertsOwnOnRefusedOrPutBack(t *testing.T) {
+	const died = "2026/12/24 10:00:00 [alert] 42#42: worker process 9 exited on signal 11 (core dumped)"
+	alone := strings.Replace(canaryDropIn, "interval=5s;", "interval=5s callback=on alone=on;", 1)
+	for name, c := range map[string]struct {
+		start  string
+		mod    func(*certsFake)
+		back   bool
+		reload int
+		want   string
+	}{
+		"alone is off":      {strings.Replace(alone, " alone=on", "", 1), func(*certsFake) {}, true, 0, "alone on comes first"},
+		"no symbol":         {alone, func(f *certsFake) { f.own = false }, true, 0, "lacks cfm_certs_own_v1"},
+		"no daemon":         {alone, func(f *certsFake) { f.health = "" }, true, 0, "cannot ask the daemon"},
+		"a woken Lua":       {alone, func(f *certsFake) { f.health = ownHealth("", "woken:empty", true) }, true, 0, "does not sleep"},
+		"an old config":     {alone, func(f *certsFake) { f.health = ownHealth("", "asleep", false) }, true, 0, "cannot say 503"},
+		"a new worker dies": {alone, func(f *certsFake) { f.logLines = []string{died} }, true, 2, "own= turned off again"},
+		"cannot serve":      {alone, func(f *certsFake) { f.health = ownHealth("damaged", "asleep", true) }, false, 1, "own off"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := ownCerts()
+			c.mod(f)
+			d, out, errOut := setupCerts(t, f, c.start)
+			if rc := run([]string{"certs", "own", "on"}, d); rc != 1 || !strings.Contains(errOut.String(), c.want) {
+				t.Fatalf("rc=%d out=%q err=%q", rc, out, errOut)
+			}
+			if (dropText(t) == c.start) != c.back {
+				t.Errorf("drop-in %q", dropText(t))
+			}
+			n := 0
+			for _, call := range f.calls {
+				if strings.HasPrefix(call, "systemctl reload") {
+					n++
+				}
+			}
+			if n != c.reload {
+				t.Errorf("%d reloads: %v", n, f.calls)
+			}
+		})
+	}
+	f := ownCerts()
+	d, out, errOut := setupCerts(t, f, alone)
+	if rc := run([]string{"certs", "own", "yes"}, d); rc != 2 || !strings.Contains(errOut.String(), "own takes on or off") {
+		t.Errorf("usage: %s", errOut)
+	}
+	if rc := run([]string{"certs", "own", "--help"}, d); rc != 0 || len(f.calls) != 0 {
+		t.Errorf("help ran something: %v", f.calls)
+	}
+	f.health = ownHealth("", "asleep", true)
+	if rc := run([]string{"certs", "own", "on"}, d); rc != 0 || !strings.Contains(out.String(), "NOT CONFIRMED") {
+		t.Errorf("not confirmed: %s", out)
 	}
 }

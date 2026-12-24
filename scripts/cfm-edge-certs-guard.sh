@@ -1,12 +1,12 @@
 #!/bin/sh
-# cfm-edge-certs-guard.sh — keep a `serve=`, `blob=`, `parse=`, `callback=` or `alone=`
-# the edge binary cannot read out of the native certificate store's drop-in
-# (docs/ssl-collector.md, "Phase 3b", "Phase 3c", "parse=", "Phase 4a" and
-# "Phase 4b"). blob= (cfm edge certs blob on), parse= (cfm edge certs parse
-# on), callback= (cfm edge certs native on) and alone= (cfm edge certs alone
-# on) are each judged on their own symbol, cfm_certs_blob_v1,
-# cfm_certs_parse_v1, cfm_certs_callback_v1 and cfm_certs_alone_v1, the same
-# way as serve= below.
+# cfm-edge-certs-guard.sh — keep a `serve=`, `blob=`, `parse=`, `callback=`,
+# `alone=` or `own=` the edge binary cannot read out of the native certificate store's drop-in
+# (docs/ssl-collector.md, "Phase 3b", "Phase 3c", "parse=", "Phase 4a",
+# "Phase 4b" and "Phase 4c"). blob= (cfm edge certs blob on), parse= (cfm edge certs parse
+# on), callback= (cfm edge certs native on), alone= (cfm edge certs alone on)
+# and own= (cfm edge certs own on) are each judged on their own symbol,
+# cfm_certs_blob_v1, cfm_certs_parse_v1, cfm_certs_callback_v1,
+# cfm_certs_alone_v1 and cfm_certs_own_v1, the same way as serve= below.
 #
 # `cfm edge certs serve on` writes `serve=on` into the `cfm_certs_shadow` line
 # of /etc/cfm-edge/cfm-certs.conf. Only a cfm-edge that exports
@@ -25,7 +25,7 @@
 #   status    say what it would do, change nothing
 #
 # It never adds anything and never touches a drop-in without `serve=`,
-# `blob=`, `parse=`, `callback=` or `alone=`. It
+# `blob=`, `parse=`, `callback=`, `alone=` or `own=`. It
 # changes nothing when it cannot tell (no binary, an unreadable binary or
 # drop-in): an unknown is not a decision. It always exits 0.
 #
@@ -68,7 +68,7 @@ fi
 # is part of it). An option there follows a space or tab, or starts the line.
 # Bytes, not characters: LC_ALL=C (gawk in a UTF-8 locale stops a [^...] at
 # an invalid byte and rewrites one in a comment). The option (serve, blob,
-# parse, callback, alone) comes in as awk's `o`.
+# parse, callback, alone, own) comes in as awk's `o`.
 # shellcheck disable=SC2016
 AWK_SPLIT='function cut(c,   i) { if (substr(c, 1, 1) == "#") return 1
                                   i = match(c, /[ \t]#/); return i ? i + 1 : 0 }'
@@ -149,4 +149,5 @@ guard_one blob cfm_certs_blob_v1 "its phase 3c step 3" "the store loads by parsi
 guard_one parse cfm_certs_parse_v1 "2026-12-21 (parse=, cfm-edge #96)" "the store checks a PEM's shape only again"
 guard_one callback cfm_certs_callback_v1 "2026-12-22 (callback=, cfm-edge #105)" "the edge's Lua answers every handshake again"
 guard_one alone cfm_certs_alone_v1 "its phase 4b" "the edge's Lua keeps its certificate store loaded again"
+guard_one own cfm_certs_own_v1 "its phase 4c" "the edge's Lua callback answers what the native one passes again"
 exit 0

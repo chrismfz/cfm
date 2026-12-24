@@ -198,3 +198,41 @@ func mustHostPort(t *testing.T, url string) int {
 	return p
 }
 
+
+// own=on (phase 4c): the edge's 503 names why, and a wrong certificate on
+// every name fails a probe the edge itself passes.
+func TestProbeEdgeHealthy_CertificateStore(t *testing.T) {
+	status, body := 503, "ready=1\nversion=-\nprobe_503=1\nnative=empty\nnative_own=empty\nnative_aside=0\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	ports := []EdgePort{{Port: port, Healthz: true}}
+	t.Cleanup(func() { SetServedCertsWrong("") })
+	if ok, r := probeEdgeHealthy(context.Background(), ScopeWeb, ports); ok || !strings.HasSuffix(r, "status=503 native_own=empty") {
+		t.Errorf("503: %v %q", ok, r)
+	}
+	body = "native_own=\x1b[31m\n"
+	if ok, r := probeEdgeHealthy(context.Background(), ScopeWeb, ports); ok || !strings.HasSuffix(r, "status=503") {
+		t.Errorf("another body: %v %q", ok, r)
+	}
+	status = 200
+	SetServedCertsWrong("served certificates: all wrong")
+	if ok, r := probeEdgeHealthy(context.Background(), ScopeWeb, ports); ok || r != "served certificates: all wrong" {
+		t.Errorf("wrong certificates: %v %q", ok, r)
+	}
+	// a daemon restart: the memory is gone, the file is not
+	servedCertsWrong.Store(nil)
+	if r := LoadServedCertsWrong(); r != "served certificates: all wrong" || ServedCertsWrong() != r {
+		t.Errorf("after a restart: %q", r)
+	}
+	SetServedCertsWrong("")
+	if r := LoadServedCertsWrong(); r != "" {
+		t.Errorf("cleared, and still on disk: %q", r)
+	}
+	if ok, r := probeEdgeHealthy(context.Background(), ScopeWeb, ports); !ok {
+		t.Errorf("cleared: %q", r)
+	}
+}

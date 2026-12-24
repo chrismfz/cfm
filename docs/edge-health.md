@@ -488,9 +488,13 @@ on `cfm_certs_alone_v1`; its `next` names `cfm edge certs alone off`, and the
 evidence adds `alone`, `installed_has_alone_symbol` and
 `master_has_alone_symbol`.
 
+`own=` (`cfm edge certs own on`, "Phase 4c" there) likewise, on
+`cfm_certs_own_v1`: `next` names `cfm edge certs own off`, the evidence adds
+`own`, `installed_has_own_symbol` and `master_has_own_symbol`.
+
 Each one `warn`s, `next` naming the command that removes it for every
 parameter a binary cannot read. A binary that cannot be read is `unknown`.
-Without a `serve=`, `blob=`, `parse=`, `callback=` or `alone=` outside a comment (no store, or
+Without a `serve=`, `blob=`, `parse=`, `callback=`, `alone=` or `own=` outside a comment (no store, or
 shadow) the check is `ok` and reads no binary. A drop-in of a shape `cfm edge
 certs` does not edit is `unknown`, unless it has one of them that a binary
 cannot read (then `warn`).
@@ -540,6 +544,12 @@ the `dump.json` header, and the store's.
 - `notconf` with the drop-in present and `bad`: `warn`; an edge config too
   old to report (`native=` absent), `none`, `empty`, `busy`: `unknown`;
 - no drop-in, or no cfm-edge active: `ok`, not measured.
+
+With `own=on` (phase 4c) `/__ssl_debug` adds `native_own=` and
+`native_aside=`, and no Lua stands behind the store: `native_own=breaker`,
+`empty` or `damaged` (the endpoint then answers 503, which the check reads,
+and the DNAT failsafe takes the edge out of the path) and a pair set aside
+are `critical`; a worker without a reader slot (`native=busy`) is a `warn`.
 
 With `alone=on` `/__ssl_debug` adds `lua_store=asleep`, or `woken:<why>`
 (`breaker`, `empty`, `damaged`, `no_slot`) for the worker that answered

@@ -1818,6 +1818,10 @@ func runDaemon(args []string) {
 	// recovers, the failsafe self-heals back to ON because intent is sticky.
 	// RestoreOnStartup honors the persisted intent so a reboot doesn't drop
 	// DNAT silently: it waits for the edge to be ready before re-enabling.
+	// The failsafe's other half where own=on runs (phase 4c): the edge may be
+	// up and serve wrong certificates. Before the restore, which must not
+	// bring back an edge the last run found serving only wrong ones.
+	apiserver.StartServedCertGuard(ctx, sslcol)
 	go dnat.RestoreOnStartup(ctx, dnat.ScopeWeb, be)
 	go dnat.RestoreOnStartup(ctx, dnat.ScopeCPanel, be)
 	dnat.StartFailSafe(ctx, be)

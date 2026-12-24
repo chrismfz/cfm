@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cfm/internal/logging"
@@ -334,7 +335,10 @@ func CPanelEdgePorts() []EdgePort {
 
 // probeEdgeHealthy returns ok=true only when every listed port accepts a TCP
 // connection AND every port marked Healthz returns HTTP 200 for
-// /__ssl_debug. On failure it returns a single human-readable reason
+// /__ssl_debug, and the daemon's served-certificate guard has not found every
+// name wrong (SetServedCertsWrong). The edge says 503 there with own=on
+// (docs/ssl-collector.md "Phase 4c") when its native certificate store
+// cannot serve the node. On failure it returns a single human-readable reason
 // describing the first failing step (e.g. `tcp:127.0.0.1:9043 err=...`,
 // `https:9043 status=502`). The result is also stashed for status output.
 //
@@ -377,14 +381,89 @@ func probeEdgeHealthy(ctx context.Context, scope DNATScope, ports []EdgePort) (o
 			recordProbe(scope, false, r)
 			return false, r
 		}
-		_, _ = io.CopyN(io.Discard, resp.Body, 256)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			r := fmt.Sprintf("%s:%d status=%d", scheme, p.Port, resp.StatusCode)
+			if resp.StatusCode == http.StatusServiceUnavailable {
+				// own=on (phase 4c): the edge's own word that its certificate
+				// store cannot serve
+				r += nativeOwnReason(string(body))
+			}
 			recordProbe(scope, false, r)
 			return false, r
 		}
 	}
+	if r := ServedCertsWrong(); r != "" {
+		recordProbe(scope, false, r)
+		return false, r
+	}
 	recordProbe(scope, true, "")
 	return true, ""
+}
+
+// nativeOwnReason is " native_own=<word>" from /__ssl_debug's body, or "".
+func nativeOwnReason(body string) string {
+	for _, line := range strings.Split(body, "\n") {
+		switch line {
+		case "native_own=breaker", "native_own=empty", "native_own=damaged":
+			return " " + line
+		}
+	}
+	return ""
+}
+
+// servedCertsWrong is why the edge's certificates are wrong for every name
+// asked, "" while they are not known to be.
+var servedCertsWrong atomic.Pointer[string]
+
+// servedCertsWrongPath keeps it over a daemon restart: /__ssl_debug says 200
+// in this very case, so RestoreOnStartup would put the edge back in the path
+// minutes before the guard can find it wrong again.
+var servedCertsWrongPath = "/var/lib/cfm/served_certs_wrong"
+
+// SetServedCertsWrong tells the health probe of this process (the daemon's)
+// that the edge serves a wrong certificate for every name it was asked for
+// (apiserver's served-certificate guard), or, with "", that it no longer
+// does. The probe then fails, so the failsafe turns the DNAT off, and on
+// again once it is cleared.
+// It is also written to disk, for LoadServedCertsWrong.
+func SetServedCertsWrong(reason string) {
+	servedCertsWrong.Store(&reason)
+	var err error
+	if reason == "" {
+		if err = os.Remove(servedCertsWrongPath); os.IsNotExist(err) {
+			err = nil
+		}
+	} else if err = os.MkdirAll(filepath.Dir(servedCertsWrongPath), cfmStateDirMode); err == nil {
+		err = os.WriteFile(servedCertsWrongPath, []byte(reason+"\n"), 0o600)
+	}
+	if err != nil {
+		logging.Logf("[dnat] the served-certificate verdict is not kept over a restart: %v", err)
+	}
+}
+
+// LoadServedCertsWrong takes back what the daemon before this one said, and
+// returns it. Before RestoreOnStartup.
+func LoadServedCertsWrong() string {
+	b, err := os.ReadFile(servedCertsWrongPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			logging.Logf("[dnat] the served-certificate verdict of the last run cannot be read: %v", err)
+		}
+		return ""
+	}
+	reason := strings.TrimSpace(string(b))
+	if reason != "" {
+		servedCertsWrong.Store(&reason)
+	}
+	return reason
+}
+
+// ServedCertsWrong is what SetServedCertsWrong last said.
+func ServedCertsWrong() string {
+	if p := servedCertsWrong.Load(); p != nil {
+		return *p
+	}
+	return ""
 }

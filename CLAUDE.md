@@ -483,6 +483,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `notify` and `detectorscfg` `systemConfigPath` (via
     `SetSystemConfigPathForTest` from the apiserver `TestMain`; the
     detectors-config code otherwise prefers the live `/etc/cfm/detectors.conf`);
+  - the `dnat` state paths (`servedCertsWrongPath` and the panel's saved mode
+    and priority, set by its `TestMain`);
   - the `edgeban` `DefaultPath` (`/var/lib/cfm/edgeban.json`, `SetPathForTest`);
   - the `ttlban` `DefaultPath` (`/var/lib/cfm/ttlbans.json`, `SetPathForTest`);
   - the `hostsecrets` `Dir` (`/var/lib/cfm/secrets`; `SetDirForTest`, which

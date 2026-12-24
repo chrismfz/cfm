@@ -11,8 +11,11 @@
 --      genuine loopback probe must still get 200, AND a broken/absent cfm_purge
 --      must FAIL OPEN (still 200) rather than turn the probe into a false down.
 --
--- `gate()` below is a faithful copy of the content_by_lua_block in the config;
--- keep it in sync with configs/cfm-edge.conf `location = /__ssl_debug`.
+-- `gate` is the content_by_lua_block itself, read out of configs/cfm-edge.conf:
+-- every check runs over both blocks.
+--   3. phase 4c — 503 for one thing only: sslcollector's native_state says,
+--      with a true second value, that own=on runs and the native certificate
+--      store cannot serve this node. Everything else stays 200.
 -- The real matcher (check_loopback semantics) is separately locked by
 -- cfm_purge_test.lua — here we mock cfm_purge to drive the gate's control flow.
 
@@ -35,24 +38,25 @@ _G.ngx = {
   },
 }
 
--- Faithful copy of the config's content_by_lua_block. Returns nothing; effects
--- are observed via ngx.status / out.
-local function gate()
-  local ok, purge = pcall(require, "cfm_purge")
-  if ok and type(purge) == "table"
-     and type(purge.check_loopback) == "function" then
-    -- pcall the check itself so even a check_loopback that raises fails OPEN.
-    local okc, lb = pcall(purge.check_loopback)
-    if okc and lb == false then
-      ngx.status = 403
-      ngx.say("forbidden")
-      return
-    end
+-- The blocks of `location = /__ssl_debug`, compiled.
+local gates = {}
+do
+  local f = assert(io.open("configs/cfm-edge.conf"))
+  local conf = f:read("*a")
+  f:close()
+  local at = 1
+  while true do
+    local _, e = conf:find("location = /__ssl_debug {", at, true)
+    if not e then break end
+    local _, b = conf:find("content_by_lua_block {\n", e, true)
+    local z = conf:find("\n            }\n", b, true)
+    gates[#gates + 1] = assert((loadstring or load)(conf:sub(b + 1, z), "=/__ssl_debug " .. #gates + 1))
+    at = z
   end
-  local d = ngx.shared.sslcache
-  ngx.say("ready=",   d:get("meta:ready")   or "0")
-  ngx.say("version=", d:get("meta:version") or "-")
+  assert(#gates == 2, "expected 2 /__ssl_debug blocks, found " .. #gates)
 end
+ngx.var = {}
+local gate
 
 local fails = 0
 local function check(cond, msg)
@@ -69,6 +73,10 @@ local function run()
   out = {}; ngx.status = 200
   gate()
 end
+
+for _, g in ipairs(gates) do
+gate = g
+package.loaded["sslcollector"] = { native_state = function() return "native=ok" end }
 
 -- ── 1. Genuine loopback → served 200 with the debug body ─────────────────────
 set_purge(true)
@@ -112,8 +120,41 @@ check(ngx.status == 200,
 check(out[1] == "ready=1" and out[2] == "version=42",
       "F56/DNAT: raising check_loopback still serves the debug body")
 
+-- ── 6. own=on and the store cannot serve → 503, with the body ────────────────
+set_purge(true)
+local function native(...)
+  local r = { n = select("#", ...), ... }
+  package.loaded["sslcollector"] = { native_state = function() return unpack(r, 1, r.n) end }
+end
+-- the status must be set before the first ngx.say, which sends the headers
+local say, first = ngx.say, nil
+ngx.say = function(...) first = first or ngx.status; say(...) end
+local function run4c() first = nil; run() end
+native("native=empty\nnative_own=empty", true)
+run4c()
+check(ngx.status == 503 and first == 503, "own=on, store empty: 503, set before the body (got " .. tostring(first) .. ")")
+check(out[1] == "ready=1" and out[2] == "version=42" and out[3] == "probe_503=1" and out[4] == "native=empty\nnative_own=empty",
+      "503 keeps the body")
+for name, r in pairs({ no = { "native=empty", false }, older = { "native=empty" }, notbool = { "native=empty", 1 }, noline = { nil, true } }) do
+  native(r[1], r[2])
+  run4c()
+  check(ngx.status == 200, name .. ": 200 (got " .. tostring(ngx.status) .. ")")
+end
+package.loaded["sslcollector"] = { native_state = function() error("boom") end }
+run4c()
+check(ngx.status == 200 and out[1] == "ready=1", "a raising native_state: 200")
+package.loaded["sslcollector"] = {}
+run4c()
+check(ngx.status == 200, "an older sslcollector: 200")
+set_purge(false)
+native("native=empty", true)
+run4c()
+check(ngx.status == 403 and out[2] == nil, "a spoofed request gets 403, not the store's state")
+ngx.say = say
+end
+
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " test(s) failed in cfm_ssl_debug_gate_test.lua\n")
   os.exit(1)
 end
-io.stdout:write("ok: /__ssl_debug loopback gate — spoof 403, loopback+fail-open 200 (F56)\n")
+io.stdout:write("ok: /__ssl_debug loopback gate — spoof 403, loopback+fail-open 200 (F56), 503 only for own=on\n")

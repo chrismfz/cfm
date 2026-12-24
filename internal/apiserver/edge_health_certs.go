@@ -151,7 +151,7 @@ func readEdgeCertVersion(ctx context.Context, httpPort int) (ready bool, version
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode != http.StatusOK {
+	if !sslDebugAnswered(resp.StatusCode, body) {
 		return false, "", fmt.Errorf("/__ssl_debug answered %s", resp.Status)
 	}
 	version = "-"
@@ -168,6 +168,14 @@ func readEdgeCertVersion(ctx context.Context, httpPort int) (ready bool, version
 		}
 	}
 	return ready, version, nil
+}
+
+// sslDebugAnswered: the status is /__ssl_debug's own. It is 200, or, with
+// own=on (phase 4c), 503 with the same body when the native store cannot
+// serve the node.
+func sslDebugAnswered(status int, body []byte) bool {
+	return status == http.StatusOK ||
+		status == http.StatusServiceUnavailable && strings.Contains(string(body), "\nnative_own=")
 }
 
 // safeToken keeps s only when it is a short plain token ([A-Za-z0-9._:-]),
@@ -362,6 +370,48 @@ func hostLike(cn string) string {
 	return cn
 }
 
+// certVerdict is what one probe says of the served certificate.
+type certVerdict int
+
+const (
+	certUnasked certVerdict = iota // skipped: nothing is known
+	certMatch                      // the index's certificate
+	certDiffer                     // another one, valid for the name (or the index's own is not good)
+	certWrong                      // does not cover the name or has expired, and the index holds a good one
+	certRefused                    // the edge refused the handshake, and the index holds a good one
+	certNoDial                     // no TCP connection
+	certFailed                     // the handshake failed otherwise
+)
+
+// expectedGood: the index's certificate for the name is one a visitor accepts
+// as far as its own fields say.
+func (p certProbe) expectedGood(now time.Time) bool {
+	return !p.expected.SelfSigned && now.Before(p.expected.NotAfter) && !now.Before(p.expected.NotBefore)
+}
+
+func (p certProbe) verdict(now time.Time) certVerdict {
+	switch {
+	case p.skipped:
+		return certUnasked
+	case p.err != nil:
+		switch kind := probeFailure(p.err); {
+		case kind == probeDialFailed:
+			return certNoDial
+		case kind == probeRefused && p.expectedGood(now):
+			return certRefused
+		}
+		return certFailed
+	case certFP(p.served) == p.expected.Fingerprint:
+		return certMatch
+	}
+	covers := p.served.VerifyHostname(p.name) == nil
+	expired := now.After(p.served.NotAfter) || now.Before(p.served.NotBefore)
+	if (!covers || expired) && p.expectedGood(now) {
+		return certWrong
+	}
+	return certDiffer
+}
+
 func certFP(c *x509.Certificate) string {
 	s := sha256.Sum256(c.Raw)
 	return hex.EncodeToString(s[:])
@@ -471,7 +521,8 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 	matched, recentN, skipped, dialFailed := 0, 0, 0, 0
 	var wrong, differ, failed, refused []map[string]any
 	for _, p := range probes {
-		if p.skipped {
+		v := p.verdict(now)
+		if v == certUnasked {
 			skipped++
 			continue
 		}
@@ -480,16 +531,14 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 		}
 		item := map[string]any{"name": p.name, "expected_fp": shortFP(p.expected.Fingerprint),
 			"expected_not_after": ts(p.expected.NotAfter)}
-		expectedGood := !p.expected.SelfSigned && now.Before(p.expected.NotAfter) && !now.Before(p.expected.NotBefore)
 		if p.err != nil {
 			item["error"] = p.err.Error()
-			kind := probeFailure(p.err)
-			item["failure"] = kind
-			switch {
-			case kind == probeDialFailed:
+			item["failure"] = probeFailure(p.err)
+			switch v {
+			case certNoDial:
 				dialFailed++
 				failed = append(failed, item)
-			case kind == probeRefused && expectedGood:
+			case certRefused:
 				// The edge refused the handshake for a name it holds a valid
 				// certificate for: a visitor cannot connect at all.
 				refused = append(refused, item)
@@ -498,16 +547,13 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 			}
 			continue
 		}
-		fp := certFP(p.served)
-		if fp == p.expected.Fingerprint {
+		if v == certMatch {
 			matched++
 			continue
 		}
-		covers := p.served.VerifyHostname(p.name) == nil
-		expired := now.After(p.served.NotAfter) || now.Before(p.served.NotBefore)
-		item["served_fp"], item["served_not_after"] = shortFP(fp), ts(p.served.NotAfter)
-		item["served_subject"], item["served_covers_name"] = hostLike(p.served.Subject.CommonName), covers
-		if (!covers || expired) && expectedGood {
+		item["served_fp"], item["served_not_after"] = shortFP(certFP(p.served)), ts(p.served.NotAfter)
+		item["served_subject"], item["served_covers_name"] = hostLike(p.served.Subject.CommonName), p.served.VerifyHostname(p.name) == nil
+		if v == certWrong {
 			wrong = append(wrong, item)
 		} else {
 			differ = append(differ, item)

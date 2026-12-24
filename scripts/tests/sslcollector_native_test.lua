@@ -1010,6 +1010,23 @@ do
     "with no version too")
   rc_override = nil
 
+  -- phase 4c (own=on): its lines, and the second value the endpoint's 503
+  -- comes from: only the three answers that mean the store cannot serve
+  local own, aside = 0, 0
+  nat.own = { state = function() return own end, aside = function() return aside end }
+  local s0, u0 = M.native_state()
+  check(not s0:find("native_own", 1, true) and u0 == false, "own= off: no line, no 503")
+  for v, w in pairs({ [1] = "on", [2] = "breaker", [3] = "empty", [4] = "damaged", [5] = "5", [-1] = "-1" }) do
+    own, aside = v, 2
+    local s, unfit = M.native_state()
+    check(s:find("\nnative_own=" .. w .. "\nnative_aside=2", 1, true) ~= nil, "own " .. v .. ": " .. s)
+    check(unfit == (v >= 2 and v <= 4), "own " .. v .. ": unfit=" .. tostring(unfit))
+  end
+  nat.own.state = function() error("boom") end
+  local s1, u1 = M.native_state()
+  check(not s1:find("native_own", 1, true) and u1 == false, "an error in asking is no reason for a 503")
+  nat.own = nil
+
   -- a throwing symbol turns itself off, never the serve
   nat.cb.state = function() error("boom") end
   sslmock._sni = "a.example"

@@ -16,6 +16,10 @@ package apiserver
 // `warn` then (the store cannot hold it, and no Lua reads the socket). A Lua store that had to wake
 // (`lua_store=woken:<why>`) is a warn.
 //
+// In phase 4c (`own=on`) no Lua can wake: a breaker open, an empty or a
+// damaged store (`native_own=`), which also make /__ssl_debug say 503, and a
+// pair set aside (`native_aside=`) are `critical`.
+//
 // It also reports the native callback of the worker that answered
 // (`native_callback=`): `open` is its breaker (two workers died in it, the
 // Lua serves everything on this node until it is turned off and on again), a
@@ -67,6 +71,14 @@ type edgeNativeCertState struct {
 	// luaStore (phase 4b, alone=on): asleep, woken:<why>, or "" (the Lua's
 	// store is loaded as ever)
 	luaStore string
+	// own (phase 4c, own=on): on, breaker, empty or damaged (cfm-edge's own
+	// callback, no Lua behind it), or "" (own= off, or not reported)
+	own string
+	// aside is how many pairs the store set aside because two workers died on
+	// them (own=on)
+	aside int
+	// probe503: the running config's /__ssl_debug can answer 503
+	probe503 bool
 }
 
 var (
@@ -104,7 +116,7 @@ func readEdgeNativeCertState(ctx context.Context, httpPort int) (edgeNativeCertS
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode != http.StatusOK {
+	if !sslDebugAnswered(resp.StatusCode, body) {
 		return st, fmt.Errorf("/__ssl_debug answered %s", resp.Status)
 	}
 	for _, line := range strings.Split(string(body), "\n") {
@@ -121,6 +133,12 @@ func readEdgeNativeCertState(ctx context.Context, httpPort int) (edgeNativeCertS
 			st.callback = safeToken(v, 32)
 		case "lua_store":
 			st.luaStore = safeToken(v, 32)
+		case "native_own":
+			st.own = safeToken(v, 32)
+		case "native_aside":
+			st.aside, _ = strconv.Atoi(v)
+		case "probe_503":
+			st.probe503 = v == "1"
 		case "native_gen":
 			st.generation, _ = strconv.ParseUint(v, 10, 64)
 		}
@@ -163,6 +181,29 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	alone := nat.luaStore != ""
 	if alone {
 		ev["lua_store"] = nat.luaStore
+	}
+	ev["probe_503"] = nat.probe503
+	if nat.own != "" {
+		ev["native_own"], ev["native_aside"] = nat.own, nat.aside
+	}
+	// own=on: nothing stands behind the native store (its breaker included,
+	// so this comes before the callback's)
+	const ownDown = ": every name gets the self-signed certificate, /__ssl_debug answers 503 and the DNAT failsafe takes the edge out of the path (the origin serves, without WAF and challenge) until it serves again"
+	switch nat.own {
+	case "breaker":
+		return sev.add(check, "critical", "the native certificate callback is OFF on this node (own=on): workers died in it within 10 minutes, on more than one pair"+ownDown, ev,
+			"`cfm edge certs own off` brings the Lua back; edge_error_tail with `cfm_certs_callback` and `exited on signal` shows the deaths. The breaker stays open until `native off` and `native on`")
+	case "empty", "damaged":
+		return sev.add(check, "critical", "the native certificate store cannot serve this node (own=on, "+nat.own+")"+ownDown, ev,
+			"edge_error_tail with `cfm_certs_shadow` shows why the file is not taken; `cfm edge certs own off` brings the Lua back")
+	}
+	if nat.own != "" && nat.aside > 0 {
+		return sev.add(check, "critical", itoa(nat.aside)+" certificate pair(s) set aside (own=on): two workers died while answering with the same pair, so its names get the self-signed certificate; every other name is served", ev,
+			"edge_error_tail with `cfm_certs_callback` names them (`a pair two workers died on is asked for`, sni=); a new certificate for the name, or `cfm edge certs own off`, serves it again")
+	}
+	if nat.own != "" && nat.state == "busy" {
+		return sev.add(check, "warn", "the native store does not answer in the worker that was asked (busy, own=on): a worker without a reader slot serves the self-signed certificate, and tries again for a slot every minute", ev,
+			"run it again: each run asks one worker; edge_error_tail with `cfm_certs_shadow` shows a worker without a slot")
 	}
 	if nat.callback == "open" {
 		return sev.add(check, "warn", "the native certificate callback is OFF on this node: two workers died in it within 10 minutes, and its breaker passes every handshake to the Lua (which serves as before phase 4a)", ev,
@@ -254,7 +295,7 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	if alone {
 		return sev.add(check, "critical",
 			"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua's store sleeps ("+nat.luaStore+", alone=on), so new sites and renewals since then are not served",
-			ev, "`cfm edge certs alone off` brings the Lua's store back (RELOADS the edge); edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
+			ev, "`cfm edge certs "+map[bool]string{true: "own", false: "alone"}[nat.own != ""]+" off` brings the Lua's store back (RELOADS the edge); edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)")
 	}
 	return sev.add(check, "warn",
 		"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua serves those handshakes (3b serves natively only the Lua's own version, and callback=on passes everything to it after 30 load intervals behind, 5 minutes by default)",
