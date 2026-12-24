@@ -10332,6 +10332,10 @@ end
 --     normalize() does NOT unwrap \xNN — so rule 404 never sees a bare hex
 --     opener; 437 is the only coverage for a MARKERLESS hex opener (a
 --     marker-bearing one is still caught by 404), worth keeping.
+--
+-- The first value decides, base64 before hex. The second is 437's own answer, also
+-- behind a base64 opener: the native engine answers the two rules apart, and its
+-- shadow compares each (cfm_waf.lua, check 59).
 function _M.detect_php_encoded_opener(body, _headers)
   if not body or body == "" then return nil end
 
@@ -10351,7 +10355,8 @@ function _M.detect_php_encoded_opener(body, _headers)
     if raw:sub(1, #needle) == needle then return true end
     return raw:find("[^%w+/_-]" .. needle) ~= nil
   end
-  if b64_opener("PD9waHA")            then return "B64_PHP_OPENER" end  -- base64("<?php") → 438
+  local hex = has(s, "\\x3c\\x3fphp") and "JS_HEX_OPENER" or nil
+  if b64_opener("PD9waHA")            then return "B64_PHP_OPENER", hex end  -- base64("<?php") → 438
   -- base64("<?=") = "PD89" (4 chars) intentionally NOT matched: a 4-char base64
   -- prefix is too short to be reliable — it collides with legitimate base64
   -- values (Jetpack / WordPress.com xmlrpc sync, Contact Form 7 submissions).
@@ -10362,8 +10367,18 @@ function _M.detect_php_encoded_opener(body, _headers)
   -- they match the normal on-wire encoding of legit content and marker-bearing
   -- payloads in them are already caught by rule 404 (detect_php_webshell_body)
   -- on its url-decoded body (see header comment).
-  if has(s, "\\x3c\\x3fphp")          then return "JS_HEX_OPENER" end
-  return nil
+  return hex, hex
+end
+
+-- For a waf_parity line of 437 / 438 (why=): where the first of each opener stands,
+-- at a boundary or not, and how many bytes the Lua had. Numbers and fixed words.
+function _M.php_encoded_opener_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local b64, hex = s:find("PD9waHA", 1, true), lower(s):find("\\x3c\\x3fphp", 1, true)
+  if b64 then out = out .. ",b64:" .. b64 end
+  if hex then out = out .. ",hex:" .. hex end
+  return out
 end
 
 

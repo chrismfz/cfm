@@ -6,7 +6,8 @@
 -- engine's tag plus the Lua's Content-Type class; lua never asks. Then rule 402
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
 -- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
--- whose waivers stay in the Lua, before it.
+-- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
+-- two answers, last.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -699,6 +700,113 @@ do
     best = math.min(best, os.clock() - t0)
   end
   check(best < 0.004, ("twin: 400 files took %.1f ms"):format(best * 1000))
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rules 437 and 438 in shadow ─────────────────────────────────────────────
+do
+  check(cfg.native_source[437] == "shadow" and cfg.native_source[438] == "shadow", "437 and 438 ship in shadow")
+  local both_on = { rule_php_encoded_opener = "challenge_v2", rule_php_encoded_opener_b64 = "block" }
+  set_only(both_on)
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local B64, HEX = "B64_PHP_OPENER", "JS_HEX_OPENER"
+  local function hits(...)
+    local l = NONE
+    for _, id in ipairs({ ... }) do l = l .. " " .. id .. ":" .. (id == 437 and HEX or B64) .. ";t=raw;o=0;past=0" end
+    return l
+  end
+  local function N(id) return waf._native_summary.by_id[id] or {} end
+  local minute = 5000
+  -- reason, action, rule id, the parity lines written, the last one; the counts
+  -- are this check's alone
+  local function ask(line, body, uri, f)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[437], waf._native_summary.by_id[438] = nil, nil
+    ngx.var.cfm_waf_hits = line
+    local c = upload("text/xml", body)
+    if uri then c.uri = uri end
+    if f then f(c) end
+    local n = parity_lines()
+    local h, r, _, a, _, id = waf.check(c)
+    return h and r or nil, a, id, parity_lines() - n, logged[#logged] or ""
+  end
+  local b64, hex = "<v>PD9waHAg</v>", "x=\\x3C\\x3fphp"
+  local W = "WAF_BACKDOOR:"
+
+  local r, a, id, n, l = ask(hits(438), b64)
+  check(r == W .. B64 and a == "block" and id == 438 and n == 0, "438, both hit: " .. tostring(r))
+  check(N(438).both_hit == 1 and N(437).agree == 1 and N(437).both_hit == nil, "438, both hit: 437 misses on both sides")
+  r, a, id, n = ask(hits(437), hex)
+  check(r == W .. HEX and a == "challenge_v2" and id == 437 and n == 0, "437, both hit: " .. tostring(r))
+  check(N(437).both_hit == 1 and N(438).agree == 1 and N(438).both_hit == nil, "437, both hit: 438 misses on both sides")
+  r, a, id, n = ask(NONE, "hello")
+  check(r == nil and n == 0 and N(437).agree == 1 and N(438).agree == 1, "437 / 438, both miss")
+  -- both openers: 438's hit, and each rule agrees with its own answer
+  r, a, id, n = ask(hits(438, 437), hex .. " " .. b64)
+  check(r == W .. B64 and id == 438 and n == 0 and N(437).both_hit == 1 and N(438).both_hit == 1,
+    "both openers: " .. tostring(r))
+  r, a, id, n, l = ask(hits(438), hex .. " " .. b64)
+  check(id == 438 and n == 1 and N(437).lua_only == 1 and l:find("rule=437 lua=" .. HEX .. " native=- ", 1, true),
+    "both openers, 437 missed by the engine: " .. l)
+
+  -- a disagreement either way: the Lua decides, why= has positions and no byte
+  r, a, id, n, l = ask(NONE, b64)
+  check(id == 438 and n == 1 and N(438).lua_only == 1 and l:find("rule=438 lua=" .. B64 .. " native=- ", 1, true)
+    and l:sub(-17) == " why=len:15,b64:4", "438, Lua only: " .. l)
+  r, a, id, n, l = ask(hits(438), "APD9waHA " .. hex)
+  check(id == 437 and n == 2 and N(438).native_only == 1 and N(437).lua_only == 1 and l:sub(-24) == " why=len:22,b64:2,hex:12",
+    "438, native only at no boundary: " .. l)
+  r, a, id, n, l = ask(hits(437), ("."):rep(2048) .. hex)
+  check(r == nil and n == 1 and l:sub(-13) == " why=len:2061", "437, native only: past the 2 KB is not named: " .. l)
+
+  -- the engine cannot say: the Lua alone
+  r, a, id, n = ask(NONE .. " nr=438", b64)
+  check(id == 438 and n == 0 and N(438).nr == 1 and N(438).compared == nil and N(437).compared == 1, "438, nr=438")
+  r, a, id, n = ask(nil, b64)
+  check(id == 438 and n == 0 and N(438).no_line == 1 and N(437).no_line == 1, "437 / 438, no line")
+  -- a match past the window is counted, never a hit
+  r, a, id, n = ask(NONE .. " 438:" .. B64 .. ";t=raw;o=40000;past=1", "hello")
+  check(r == nil and n == 0 and N(438).past == 1 and N(438).agree == 1, "438, past=1")
+
+  -- not compared: a rule that is off, excluded or not kept; the other still is
+  local function skip(rule) return function(c) c.skip_rule_ids = { [rule] = true } end end
+  r, a, id, n = ask(NONE, hex .. " " .. b64, nil, skip(438))
+  check(n == 1 and N(438).compared == nil and N(437).lua_only == 1, "438 excluded")
+  r, a, id, n = ask(NONE, hex .. " " .. b64, nil, skip(437))
+  check(id == 438 and n == 1 and N(437).compared == nil and N(438).lua_only == 1, "437 excluded")
+  r, a, id, n = ask(NONE, hex .. " " .. b64, nil, function(c) c.critical_only = true end)
+  check(r == nil and n == 0 and next(N(437)) == nil and next(N(438)) == nil, "437 / 438, critical_only")
+  set_only({ rule_php_encoded_opener = "challenge_v2" })
+  r, a, id, n = ask(NONE, hex)
+  check(id == 437 and n == 1 and next(N(438)) == nil and N(437).lua_only == 1, "438 disabled")
+  set_only({ rule_php_encoded_opener_b64 = "block" })
+  r, a, id, n = ask(NONE, b64)
+  check(id == 438 and n == 1 and next(N(437)) == nil and N(438).lua_only == 1, "437 disabled")
+  set_only(both_on)
+
+  -- /wp-admin/: nothing; its two pre-auth pages compare, 438 logs and 437 is off
+  r, a, id, n = ask(NONE, b64, "/wp-admin/admin.php")
+  check(r == nil and n == 0 and next(N(438)) == nil, "438, /wp-admin/")
+  r, a, id, n = ask(hits(438), b64, "/wp-admin/admin-ajax.php")
+  check(id == 438 and a == "logonly" and n == 0 and N(438).both_hit == 1, "438, admin-ajax: " .. tostring(a))
+  r, a, id, n = ask(hits(437), hex, "/wp-admin/admin-post.php")
+  check(r == nil and n == 0 and N(437).both_hit == 1, "437, admin-post")
+
+  -- native (a later step): the engine's answer decides, 438 first, the modes stay
+  cfg.native_source[437], cfg.native_source[438] = "native", "native"
+  r, a, id, n = ask(hits(438, 437), "hello")
+  check(id == 438 and a == "block" and n == 0, "source native, both: " .. tostring(id))
+  r, a, id = ask(hits(437), "hello")
+  check(id == 437 and a == "challenge_v2", "source native, 437: " .. tostring(id))
+  check(ask(NONE, hex .. " " .. b64) == nil, "source native, the engine clean")
+  r, a, id = ask(nil, hex .. " " .. b64)
+  check(id == 438, "source native, no line: the Lua twin")
+  r, a, id = ask(NONE .. " nr=438", hex .. " " .. b64)
+  check(id == 438, "source native, nr=438: its Lua twin")
+  r, a, id = ask(hits(438), "hello", "/wp-admin/admin-ajax.php")
+  check(id == 438 and a == "logonly", "source native, admin-ajax")
+  cfg.native_source[437], cfg.native_source[438] = "shadow", "shadow"
   set_only({ rule_php_file_body = "logonly" })
 end
 

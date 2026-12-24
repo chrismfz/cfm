@@ -43,5 +43,17 @@
    {"tag": "WHOLE_JSP_TAG", "where": [{"t": "file"}], "scope": "whole",
     "tf": ["lowercase"], "match": [{"op": "pm", "v": ["<jsp:"]}]},
    {"tag": "WHOLE_IMAGEMAGICK_MVG", "where": [{"t": "file"}], "scope": "whole",
-    "tf": ["lowercase"], "match": [{"op": "pm", "v": ["push graphic-context"]}]}]}
+    "tf": ["lowercase"], "match": [{"op": "pm", "v": ["push graphic-context"]}]}]},
+ {"id": 438, "name": "rule_php_encoded_opener_b64",
+  "description": "A base64 <?php at the start of a value, in the first 2 KB of a POST body",
+  "rev": 1, "tag": "B64_PHP_OPENER", "tags": ["WAF_BACKDOOR"], "engine_min": 2, "phase": "body",
+  "when": {"method": ["POST"]},
+  "where": [{"t": "raw"}], "head": 2048, "tf": [],
+  "match": [{"op": "pm", "v": ["PD9waHA"]}, {"op": "rx", "v": "(?:^|[^A-Za-z0-9+/_-])PD9waHA"}]},
+ {"id": 437, "name": "rule_php_encoded_opener",
+  "description": "<?php spelled with JavaScript hex escapes, in the first 2 KB of a POST body",
+  "rev": 1, "tag": "JS_HEX_OPENER", "tags": ["WAF_BACKDOOR"], "engine_min": 2, "phase": "body",
+  "when": {"method": ["POST"]},
+  "where": [{"t": "raw"}], "head": 2048, "tf": ["lowercase"],
+  "match": [{"op": "pm", "v": ["\\x3c\\x3fphp"]}]}
 ]}

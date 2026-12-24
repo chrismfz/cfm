@@ -629,13 +629,14 @@ local CFG = {
   -- cannot speak for the body: no line, not done, a rule the worker did not
   -- load, a challenge-resumed POST). A rule not listed is "lua". Only the
   -- rules configs/cfm-waf.rules carries mean anything here.
-  -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rules 402 and
-  -- 415 since 2026-12-24; the Lua decides all three (415 at "native" too: its
+  -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rules 402, 415,
+  -- 437 and 438 since 2026-12-24; the Lua decides them all (415 at "native" too: its
   -- two waivers need the Lua, and that step is not built). 426 reads each
   -- uploaded file whole: in the window the Lua decides like the others, past it
   -- only the engine reads, and its match is 426's own hit (logonly); "lua" here
   -- switches that off.
-  native_source = { [402] = "shadow", [415] = "shadow", [416] = "shadow", [426] = "shadow" },
+  native_source = { [402] = "shadow", [415] = "shadow", [416] = "shadow", [426] = "shadow",
+                    [437] = "shadow", [438] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1196,7 +1197,7 @@ _M.native_decide = native_decide
 local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
--- Rule 402's engine tag is the Lua's own, and so is 426's.
+-- Rule 402's engine tag is the Lua's own, and so are 426's, 437's and 438's.
 local function native_tag_same(tag) return tag end
 -- Rule 415's, where the Lua blocks on a short tag that only chance put there: the
 -- engine has a tag of its own for one. Where the Lua blocks on code, that tag is
@@ -3202,7 +3203,21 @@ local function check_impl(ctx, st)
            or uri:find("admin%-post%.php", 1, false)) ~= nil
     if (mode_enc ~= "disabled" or mode_b64 ~= "disabled") and body_inspect_ok
        and (not wp_admin or wp_preauth) then
-      local tag = det.detect_php_encoded_opener(body, headers)
+      local tag, hex = det.detect_php_encoded_opener(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[437] / [438]): cfm-edge's
+      -- engine answers each rule from the same 2 KB. The Lua decides
+      -- (NATIVE-WAF.md); a body with both openers is 438's, as before.
+      do
+        local rid437, rid438 = RULE_IDS.rule_php_encoded_opener, RULE_IDS.rule_php_encoded_opener_b64
+        local b64 = tag == "B64_PHP_OPENER" and tag or nil
+        b64 = native_decide(rid438, b64, native_tag_same, headers, ctx.host, uri,
+          mode_b64 == "disabled" or critical_only or (skip_rule_ids and skip_rule_ids[rid438]) or false,
+          det.php_encoded_opener_why, body)
+        hex = native_decide(rid437, hex, native_tag_same, headers, ctx.host, uri,
+          mode_enc == "disabled" or critical_only or (skip_rule_ids and skip_rule_ids[rid437]) or false,
+          det.php_encoded_opener_why, body)
+        tag = b64 or hex
+      end
       if tag then
         local is_b64 = (tag == "B64_PHP_OPENER")
         local mode, rid
