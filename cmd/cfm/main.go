@@ -9,6 +9,7 @@ import (
 	detpkg "cfm/internal/detectors"
 	"cfm/internal/detectors/takeover"
 	"cfm/internal/edgeban"
+	"cfm/internal/edgegeo"
 	"cfm/internal/enrich"
 	"cfm/internal/firewall"
 	"cfm/internal/firewall/frag6guard"
@@ -1473,6 +1474,10 @@ func runDaemon(args []string) {
 	// ── Lifecycle managers ──────────────────────────────────────────────────────
 	mmdbLc := mmdb.NewLifecycle()
 	defer mmdbLc.Stop()
+
+	// The country and ASN table for cfm-edge (cfm-edge NATIVE-GEO.md, G1):
+	// written when a geo database changes, read by nothing yet.
+	go edgegeo.Run(ctx, enrich.DefaultDirs())
 
 	govLc := mysql.NewGovernorLifecycle()
 

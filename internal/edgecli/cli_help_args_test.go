@@ -32,9 +32,10 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 		setNative: func(bool) int { fail("setNative"); return 0 },
 		waf:       func() wafState { fail("waf"); return wafState{} },
 		setWaf:    func(bool) int { fail("setWaf"); return 0 },
+		geo:       func(string, geoOpts) int { fail("geo"); return 0 },
 	}
 	for _, h := range []string{"-h", "--help", "help"} {
-		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "serve"}, {"certs", "serve", "on"}, {"certs", "serve", "off"}, {"certs", "blob"}, {"certs", "blob", "on"}, {"certs", "blob", "off"}, {"certs", "parse"}, {"certs", "parse", "on"}, {"certs", "parse", "off"}, {"certs", "native"}, {"certs", "native", "on"}, {"certs", "native", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}} {
+		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "serve"}, {"certs", "serve", "on"}, {"certs", "serve", "off"}, {"certs", "blob"}, {"certs", "blob", "on"}, {"certs", "blob", "off"}, {"certs", "parse"}, {"certs", "parse", "on"}, {"certs", "parse", "off"}, {"certs", "native"}, {"certs", "native", "on"}, {"certs", "native", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}, {"geo"}, {"geo", "status"}, {"geo", "check"}, {"geo", "check", "--asn"}, {"geo", "build"}, {"geo", "build", "--accept-shrink"}} {
 			out.Reset()
 			args := append(append([]string{}, pre...), h)
 			want := "cfm edge [status]"
@@ -49,6 +50,9 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 			}
 			if len(pre) > 0 && pre[0] == "waf" {
 				want = "cfm edge waf"
+			}
+			if len(pre) > 0 && pre[0] == "geo" {
+				want = "cfm edge geo"
 			}
 			if rc := run(args, d); rc != 0 || !strings.Contains(out.String(), want) {
 				t.Errorf("%q: rc=%d out=%q err=%q", args, rc, out.String(), errOut.String())
