@@ -74,6 +74,12 @@ local ask = {
   end,
   rule_415 = rule_415(true),
   rule_415_files = rule_415(false),
+  -- one detector, each rule its own answer
+  rule_437 = function(s) return select(2, det.detect_php_encoded_opener(s, {})) or "nil" end,
+  rule_438 = function(s)
+    local tag = det.detect_php_encoded_opener(s, {})
+    return tag == "B64_PHP_OPENER" and tag or "nil"
+  end,
 }
 
 local function unhex(h)

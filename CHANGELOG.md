@@ -20,7 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **WAF rules 437 and 438 (an encoded `<?php` in a POST body) also run in
+  cfm-edge's native engine, in shadow.** The Lua still decides, so what is
+  blocked or challenged does not change. Only where `cfm edge waf on`; the
+  cfm-edge the nodes run since 2026-12-24 has all they need, so no new edge
+  package. The edge log compares the two as for 402 (`kind=waf_parity_summary …
+  rule=437` / `rule=438`; `docs/waf.md`).
 
 ## 2026.12.24
 
