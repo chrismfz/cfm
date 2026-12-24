@@ -478,6 +478,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     build an Engine, as apiserver does);
   - the `kernsec` rollback snapshot paths;
   - the `sslcollector` `defaultCacheDir`;
+  - the `edgegeo` `Path` (`/var/lib/cfm/edge-geo.bin` and its status file, set
+    per test; `Run` is started only by the daemon);
   - the `firewall` `SelfIPsLuaPath` (both engines' EnsureBase and self-set sync
     rewrite the edge's self-IP list; set by the nft and nftlib `TestMain`);
   - the `notify` and `detectorscfg` `systemConfigPath` (via
