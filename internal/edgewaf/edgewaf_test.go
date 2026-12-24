@@ -117,6 +117,22 @@ func TestReadTheShippedFile(t *testing.T) {
 	if err != nil || len(r.Rules) == 0 {
 		t.Fatalf("%v %v", r, err)
 	}
+	// What each released engine prints of it. Engine 1 (cfm-edge before
+	// 2026-12-24) names a field it does not know, not engine_min, and nginx may
+	// cut the line anywhere: 402 is left out as expected, and `waf on` goes on.
+	whole := line(r, "1", "loaded=1 not_loaded=402:rule%3A%20unknown%20field%20legs")
+	if got, newer := r.LoadProblem([]byte(whole)); got != "" || IDs(newer) != "402" {
+		t.Errorf("engine 1: %q, newer %v", got, newer)
+	}
+	head := whole[:strings.Index(whole, " not_loaded=")]
+	for n := len(head); n < strings.IndexByte(whole, '\n'); n++ {
+		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != "402" {
+			t.Errorf("engine 1, cut to %q: %q, newer %v", whole[len(head):n], got, newer)
+		}
+	}
+	if got, newer := r.LoadProblem([]byte(line(r, "2", "loaded=2"))); got != "" || len(newer) != 0 {
+		t.Errorf("engine 2: %q, newer %v", got, newer)
+	}
 	big := filepath.Join(t.TempDir(), "big")
 	if err := os.WriteFile(big, nil, 0o600); err != nil {
 		t.Fatal(err)

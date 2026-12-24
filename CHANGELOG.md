@@ -20,7 +20,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **WAF rule 402 runs in cfm-edge's native engine too, in shadow** (where
+  `cfm edge waf on`, cfm-edge from 2026-12-24). Nothing changes in what 402
+  blocks: the Lua decides, the engine's answer is compared and counted
+  (`kind=waf_parity_summary rule=402`), and a disagreement's `kind=waf_parity`
+  line ends with `why=`, how the Lua read the upload. An older cfm-edge leaves
+  the rule out, which `cfm edge waf on` and `edge_health` read as expected. A
+  node with the engine off writes the rule's summary line too, with `no_line=`
+  only, as it does for 416.
+
+### Changed
+- The native engine's disagreement lines are limited per rule (30 a minute per
+  worker), so one noisy rule no longer hides another's.
 
 ## 2026.12.24
 

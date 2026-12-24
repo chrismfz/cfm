@@ -6575,12 +6575,19 @@ local function php_open_tag_loose(s)
   end
 end
 
+-- Rule 402 reads only a body whose Content-Type (its first non-empty line)
+-- says multipart/form-data. Its call site asks too: the native engine's answer
+-- is compared only on these.
+function _M.upload_content_applies(headers)
+  headers = headers or {}
+  return has(lower(headers["content-type"] or headers["Content-Type"] or ""), "multipart/form-data")
+end
+
 function _M.detect_upload_content(body, headers)
   if not body or body == "" then return nil end
 
   headers = headers or {}
-  local ct = lower(headers["content-type"] or headers["Content-Type"] or "")
-  if not has(ct, "multipart/form-data") then return nil end
+  if not _M.upload_content_applies(headers) then return nil end
 
   local b = lower(cap(body, CFG.max_scan_len))
 
@@ -6618,6 +6625,60 @@ function _M.detect_upload_content(body, headers)
   if has(b, "push graphic-context") then return "UPLOAD_IMAGEMAGICK_MVG" end
 
   return nil
+end
+
+-- How rule 402 read a request, for the kind=waf_parity line of a disagreement
+-- with the native engine (cfm_waf.lua native_parity): numbers and fixed words,
+-- never the body's bytes. What tells an expected disagreement from a bug
+-- (cfm-edge NATIVE-WAF.md "Where the twins can disagree"):
+--   ct       form | other: is the media type multipart/form-data, as the Lua
+--            joins the lines (other: PHP opens no part, and the engine has no
+--            file). With ctl1:empty, PHP reads none, whatever this says.
+--   ctl      Content-Type lines; ctl1:empty when the first is empty (the Lua
+--            reads the next one, the engine the first)
+--   len      bytes of the body the Lua had
+--   files    file parts the Lua read, any reading; joined:1 when it joined
+--            several readings of one body (php_multipart_joined)
+--   php, short, jsp, mvg   where the literal stands in the first 2 KB (short:
+--            a `<?=` that is code, no place); absent = not there
+--   part     the file part whose superglobal leg hits: <n>@<start>, then what
+--            would make PHP not store it: fn:empty (no filename), name:bad (it,
+--            or a file before it, has a name PHP refuses). A part over
+--            max_file_uploads shows as a high <n>.
+function _M.upload_content_why(body, headers)
+  headers = headers or {}
+  local out = {}
+  local function add(k, v) out[#out + 1] = k .. ":" .. v end
+  local ct = php_content_type(headers)
+  add("ct", php_media_type(ct) == "multipart/form-data" and "form" or "other")
+  local lines = headers["content-type"] or headers["Content-Type"]
+  add("ctl", type(lines) == "table" and #lines or 1)
+  if type(lines) == "table" and lines[1] == "" then add("ctl1", "empty") end
+  add("len", #body)
+  local max = CFG.max_scan_len
+  local files, refused, hit = 0, false, nil
+  local joined = each_multipart_field(body, ct, nil, function(fname, name, s, e)
+    files = files + 1
+    refused = refused or not mp_upload_name_ok(name)
+    if hit or s > max then return end
+    local part = lower(body:sub(s, math.min(e, max)))
+    for _, g in ipairs({ "$_get", "$_post", "$_request", "$_files", "$_server", "$_cookie" }) do
+      if has(part, g) and (php_open_tag_loose(part) or part:find("<script%s+language%s*=%s*['\"]?php")) then
+        hit = files .. "@" .. s .. ",fn:" .. (fname == "" and "empty" or "set") .. ",name:" .. (refused and "bad" or "ok")
+        return
+      end
+    end
+  end)
+  add("files", files)
+  add("joined", joined and 1 or 0)
+  local b = lower(cap(body, max))
+  for _, w in ipairs({ { "php", "<?php" }, { "jsp", "<jsp:" }, { "mvg", "push graphic-context" } }) do
+    local at = b:find(w[2], 1, true)
+    if at then add(w[1], at) end
+  end
+  if has_php_short_echo(b) then add("short", 1) end
+  if hit then add("part", hit) end
+  return table.concat(out, ",")
 end
 
 -- Rule 415 — the PHP / JSP openers of rule 402, in the uploaded FILES past the
@@ -12128,8 +12189,9 @@ function _M.detect_body_facts_past(f, raw_uri, args)
   if tag then return tag end
   -- A marker past 32 KB, and a part with evidence the line could not list
   -- (hidden=, cfm-edge #68): the part 418 would read is not in the facts.
-  -- With #68 the files PHP reads are always listed, so this is a PHP field
-  -- or a decoy that did not fit, the shape of a body padded to hide one.
+  -- From #68 the files PHP reads are listed first (docs/edge-body-facts.md "A
+  -- long line"), so this is mostly a PHP field or a decoy that did not fit, the
+  -- shape of a body padded to hide one.
   -- Measured, logonly like 418 (2026-12-18).
   if (f.hidden or 0) > 0 then return "HIDDEN" end
   return nil

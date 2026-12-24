@@ -628,8 +628,9 @@ local CFG = {
   -- cannot speak for the body: no line, not done, a rule the worker did not
   -- load, a challenge-resumed POST). A rule not listed is "lua". Only the
   -- rules configs/cfm-waf.rules carries mean anything here.
-  -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21; the Lua decides.
-  native_source = { [416] = "shadow" },
+  -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rule 402 since
+  -- 2026-12-24; the Lua decides both.
+  native_source = { [402] = "shadow", [416] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1098,20 +1099,28 @@ local function native_clean(v, max)
 end
 
 -- kind=waf_parity: one line per disagreement in shadow, at most PARITY_MAX a
--- minute per worker (a flood of one mismatch must not flood the log).
+-- minute per rule per worker (a flood of one mismatch must not flood the log,
+-- nor hide another rule's). `why(body, headers)`, for a rule that has one, says
+-- how the Lua read this request (why=, last on the line): run only for a line
+-- that is written, and a fault in it costs the token, never the request.
 local PARITY_MAX = 30
 local PARITY_WINDOW = 300
-local parity = { minute = -1, n = 0 }
-local function native_parity(id, lua_tag, native_tag, host, uri)
+local parity = { minute = -1, n = {} }
+local function native_parity(id, lua_tag, native_tag, host, uri, why, body, headers)
   local m = math.floor((ngx and ngx.now and ngx.now() or 0) / 60)
-  if m ~= parity.minute then parity.minute, parity.n = m, 0 end
-  parity.n = parity.n + 1
-  if parity.n > PARITY_MAX then return end
+  if m ~= parity.minute then parity.minute, parity.n = m, {} end
+  parity.n[id] = (parity.n[id] or 0) + 1
+  if parity.n[id] > PARITY_MAX then return end
   if ngx and ngx.log then
     local rid = ngx.var and ngx.var.request_id
+    local tail = ""
+    if why then
+      local ok, w = pcall(why, body, headers)
+      tail = " why=" .. native_clean(ok and w or "error", 200)
+    end
     ngx.log(ngx.WARN, "[cfm_waf] kind=waf_parity rule=", id, " lua=", native_clean(lua_tag, 80),
       " native=", native_clean(native_tag, 80), " host=", native_clean(host, 128),
-      " uri=", native_clean(uri, 256), " request_id=", native_clean(rid, 64))
+      " uri=", native_clean(uri, 256), " request_id=", native_clean(rid, 64), tail)
   end
 end
 
@@ -1145,11 +1154,12 @@ end
 _M._native_summary = summary
 
 -- The rule's tag as the source switch says. `lua_tag` is the Lua twin's
--- answer (nil = no hit); `to_tag(kind, arg)` turns the engine's tag into the
+-- answer (nil = no hit); `to_tag(kind, headers)` turns the engine's tag into the
 -- same shape (a module-level function: no closure per request). `skipped`:
 -- the vhost excludes this rule or runs critical_only, so its answer is not
--- used and nothing is compared. Returns the tag that decides.
-local function native_decide(id, lua_tag, to_tag, arg, host, uri, skipped)
+-- used and nothing is compared. `why`, `body`: native_parity's. Returns the tag
+-- that decides.
+local function native_decide(id, lua_tag, to_tag, headers, host, uri, skipped, why, body)
   local src = type(CFG.native_source) == "table" and CFG.native_source[id] or "lua"
   if src ~= "shadow" and src ~= "native" then return lua_tag end
   if skipped then return lua_tag end
@@ -1159,14 +1169,14 @@ local function native_decide(id, lua_tag, to_tag, arg, host, uri, skipped)
     native_count(id, tag)
     return lua_tag
   end
-  local ntag = (v == "hit") and to_tag(tag, arg) or nil
+  local ntag = (v == "hit") and to_tag(tag, headers) or nil
   native_count(id, "compared")
   native_count(id, ntag == lua_tag and "agree" or "differ")
   if ntag or lua_tag then
     native_count(id, (ntag and lua_tag) and "both_hit" or (lua_tag and "lua_only" or "native_only"))
   end
   if src == "native" then return ntag end
-  if ntag ~= lua_tag then native_parity(id, lua_tag, ntag, host, uri) end
+  if ntag ~= lua_tag then native_parity(id, lua_tag, ntag, host, uri, why, body, headers) end
   return lua_tag
 end
 _M.native_decide = native_decide
@@ -1175,6 +1185,8 @@ _M.native_decide = native_decide
 local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
+-- Rule 402's engine tag is the Lua's own.
+local function native_tag_402(tag) return tag end
 
 -- What this worker runs, for edge_health's waf-native-rules (the edge's
 -- /__ssl_debug?waf_set=<12 hex>&waf_ids=<id>,…, loopback only): the engine's
@@ -2329,6 +2341,17 @@ local function check_impl(ctx, st)
        and body_inspect_ok
        and not legit_archive_upload then
       local tag = det.detect_upload_content(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[402]): cfm-edge's engine
+      -- (engine 2) answers the same question from the same 2 KB, and from the
+      -- file parts its own scanner found. The Lua decides (NATIVE-WAF.md). Only
+      -- a request past 402's Content-Type gate is compared: on any other both
+      -- say nothing, and that is no evidence.
+      if det.upload_content_applies(headers) then
+        local rid402 = RULE_IDS.rule_upload_content
+        tag = native_decide(rid402, tag, native_tag_402, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid402]) or false,
+          det.upload_content_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_UPLOAD_CONTENT:" .. tag, ttl, mode, RULE_IDS.rule_upload_content) then goto done end

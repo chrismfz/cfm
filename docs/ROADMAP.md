@@ -597,7 +597,8 @@ is the decision log it cites, not a chat):
        POST, or the burn-in pass. A hit past the window is recorded as
        418 / 419, with their held bans.
 
-       Phase 1 builds the engine and moves rule 416; phase 2 moves the rest
+       Phase 1 builds the engine and moves rule 416 (in shadow since
+       2026-12-21); phase 2 (402 in shadow since 2026-12-24) moves the rest
        of the body rules. The speed gain is nil (~0.04 % of a core on
        earth, `kind=prof`, 2026-12-21). The gains are the whole body and
        leaving LuaJIT.

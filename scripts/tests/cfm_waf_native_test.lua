@@ -3,7 +3,8 @@
 -- (with its fallbacks: no line, not done, a rule this worker did not load,
 -- a challenge-resumed POST), and rule 416 under the source switch: shadow
 -- logs a disagreement (kind=waf_parity) and the Lua decides; native takes the
--- engine's tag plus the Lua's Content-Type class; lua never asks.
+-- engine's tag plus the Lua's Content-Type class; lua never asks. Then rule 402
+-- in shadow, compared only past its Content-Type gate, with why= on its lines.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -126,7 +127,7 @@ check(cfg.native_source and cfg.native_source[416] == "shadow", "416 ships in sh
 waf._native_set_loaded(yes)
 local function parity_lines()
   local n = 0
-  for _, l in ipairs(logged) do if l:find("kind=waf_parity", 1, true) then n = n + 1 end end
+  for _, l in ipairs(logged) do if l:find("kind=waf_parity ", 1, true) then n = n + 1 end end
   return n
 end
 
@@ -248,6 +249,125 @@ do
   check(found ~= nil and found:find(" no_line=%d+ not_done=0 not_loaded=%d+ no_ffi=0 resumed=%d+ malformed=0 nr=1 both_hit=%d+ lua_only=%d+ native_only=%d+ past=2$") ~= nil,
         "the summary line: " .. tostring(found))
   check((S.by_id[416] or {}).compared == 1, "a new window starts from zero")
+end
+
+-- ── Rule 402 in shadow ───────────────────────────────────────────────────────
+do
+  check(cfg.native_source[402] == "shadow", "402 ships in shadow")
+  set_only({ rule_upload_content = "block" })
+  waf._native_set_loaded(function(set, _, id) return (set == SET and (id == 402 or id == 416)) and 1 or 0 end)
+  ngx.now = function() return 9000 end
+  local function hit402(tag) return NONE .. " 402:" .. tag .. ";t=raw;o=0;past=0" end
+  local function form(parts, ct)
+    local b = {}
+    for _, p in ipairs(parts) do
+      b[#b + 1] = "--b\r\nContent-Disposition: form-data; " .. p[1] .. "\r\n\r\n" .. p[2] .. "\r\n"
+    end
+    return upload(ct or "multipart/form-data; boundary=b", table.concat(b) .. "--b--\r\n")
+  end
+  local FILE = 'name="f"; filename="a.jpg"'
+  local function ask(line, c)
+    ngx.var.cfm_waf_hits = line
+    local n = parity_lines()
+    local h, r = waf.check(c)
+    local added = parity_lines() - n
+    return h and r or nil, added, added > 0 and logged[#logged] or ""
+  end
+  local C = function() return waf._native_summary.by_id[402] or {} end
+  local PHP, SG = "WAF_UPLOAD_CONTENT:UPLOAD_PHP_TAG", "WAF_UPLOAD_CONTENT:UPLOAD_PHP_SUPERGLOBAL"
+
+  local r, n = ask(hit402("UPLOAD_PHP_TAG"), form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().both_hit == 1, "402, both hit: " .. tostring(r))
+  r, n = ask(NONE, form({ { FILE, "hello" } }))
+  check(r == nil and n == 0 and C().compared == 2 and C().agree == 2, "402, both miss")
+  -- the engine alone: no hit, one line, and why= says what the Lua read
+  local l
+  r, n, l = ask(hit402("UPLOAD_PHP_TAG"), form({ { FILE, "hello" } }))
+  check(r == nil and n == 1 and C().native_only == 1, "402, native only: the Lua decides")
+  check(l:find("rule=402 lua=- native=UPLOAD_PHP_TAG ", 1, true) and
+        l:find(" request_id=%- why=ct:form,ctl:1,len:%d+,files:1,joined:0$"), "402, native only: " .. l)
+  -- the Lua alone: it decides
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 1 and l:find(",php:%d+$"), "402, Lua only: " .. l)
+  r, n, l = ask(NONE, form({ { FILE, "<?=system('id')" } }))
+  check(r == PHP and n == 1 and l:find(",short:1$"), "402, a short echo: " .. l)
+  -- the expected classes, each with its own mark: no filename, a name PHP refuses
+  r, n, l = ask(NONE, form({ { FILE, "x" }, { 'name="g"; filename=""', "<? eval($_POST[1]);" } }))
+  check(r == SG and n == 1 and l:find(",part:2@%d+,fn:empty,name:ok$"), "402, a part without a filename: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="a]"; filename="a"', "x" }, { FILE, "<? eval($_POST[1]);" } }))
+  check(r == SG and n == 1 and l:find(",part:2@%d+,fn:set,name:bad$"), "402, behind a refused name: " .. l)
+  -- another tag: two hits, and a disagreement
+  local both = C().both_hit
+  r, n, l = ask(hit402("UPLOAD_IMAGEMAGICK_MVG"), form({ { 'name="g"; filename=""', "<? $_GET push graphic-context" } }))
+  check(r == SG and n == 1 and C().both_hit == both + 1 and l:find(",mvg:%d+,part:1@"), "402, another tag: " .. l)
+  -- the media type PHP reads is not multipart, though 402's gate passes
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }, "text/plain; x=multipart/form-data; boundary=b"))
+  check(r == PHP and n == 1 and l:find("why=ct:other,", 1, true), "402, another media type: " .. l)
+  -- an empty first Content-Type line
+  local c = form({ { FILE, "<?php x" } })
+  c.headers["content-type"] = { "", "multipart/form-data; boundary=b" }
+  r, n, l = ask(NONE, c)
+  check(r == PHP and n == 1 and l:find("why=ct:form,ctl:2,ctl1:empty,", 1, true), "402, an empty first line: " .. l)
+  -- the other marks: a JSP opener; two readings joined (more files than PHP's
+  -- default limit), the part's number above it; code past the 2 KB is no part
+  r, n, l = ask(NONE, form({ { FILE, "<jsp:x" } }))
+  check(n == 1 and l:find(",joined:0,jsp:%d+$"), "402, a JSP opener: " .. l)
+  local many = {}
+  for i = 1, 21 do many[i] = { 'name="f"; filename="a"', i == 21 and "<? $_GET" or "" } end
+  r, n, l = ask(NONE, form(many))
+  check(r == SG and n == 1 and l:find(",files:42,joined:1,part:21@%d+,fn:set,name:ok$"), "402, 21 files: " .. l)
+  r, n, l = ask(hit402("UPLOAD_PHP_TAG"), form({ { FILE, ("."):rep(2048) }, { FILE, "<? $_GET" } }))
+  check(r == nil and n == 1 and l:find(",files:2,joined:0$"), "402, code past 2 KB is not named: " .. l)
+  -- why= holds numbers and fixed words only, never the body's or a name's bytes
+  r, n, l = ask(NONE, form({ { 'name="zzname"; filename="zzfile"', "<? zzbody $_GET" } }))
+  check(n == 1 and not l:find("zz", 1, true), "402, no byte of the body in the line: " .. l)
+
+  -- the engine had no parts (cfm_body off): the Lua's, counted, no line
+  local cmp = C().compared
+  r, n = ask(NONE .. " nr=402", form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().nr == 1 and C().compared == cmp, "402, nr=402")
+  -- an engine 1 (402 left out), a resumed POST, an older edge
+  waf._native_set_loaded(yes)
+  r, n = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().not_loaded == 1, "402, engine 1")
+  waf._native_set_loaded(function() return 1 end)
+  ngx.ctx.cfm_resumed_post = true
+  r, n = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().resumed == 1, "402, a resumed POST")
+  ngx.ctx.cfm_resumed_post = nil
+  r, n = ask(nil, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().no_line == 1, "402, no line")
+  -- not compared: outside the Content-Type gate, an exclude, critical_only,
+  -- a plugin upload in wp-admin (402 stands down there)
+  local before = C().compared
+  r = ask(NONE, form({ { FILE, "<?php x" } }, "application/x-www-form-urlencoded"))
+  check(r == nil and C().compared == before, "402, no multipart: not compared")
+  c = form({ { FILE, "<?php x" } }); c.skip_rule_ids = { [402] = true }
+  r, n = ask(NONE, c)
+  check(r == nil and n == 0 and C().compared == before, "402, excluded")
+  c = form({ { FILE, "<?php x" } }); c.critical_only = true
+  r, n = ask(NONE, c)
+  check(r == nil and n == 0 and C().compared == before, "402, critical_only")
+  c = form({ { FILE, "<?php x" } }); c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin"
+  r, n = ask(NONE, c)
+  check(r == nil and n == 0 and C().compared == before, "402, a plugin upload")
+
+  -- a fault in why() costs the token, never the request
+  local det = require("cfm_waf_detectors")
+  local why = det.upload_content_why
+  det.upload_content_why = function() error("x") end
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }))
+  det.upload_content_why = why
+  check(r == PHP and n == 1 and l:sub(-10) == " why=error", "402, a fault in why(): " .. l)
+
+  -- 30 lines a minute per rule: a flood of 402's hides none of 416's
+  ngx.now = function() return 9060 end
+  local total = 0
+  for _ = 1, 40 do local _, k = ask(NONE, form({ { FILE, "<?php x" } })); total = total + k end
+  check(total == 30, "402, at most 30 lines a minute: " .. total)
+  set_only({ rule_php_file_body = "logonly" })
+  _, n = ask(NONE, upload("application/octet-stream", SHELL))
+  check(n == 1, "416 still has its line")
 end
 
 -- ── native_state: this worker's rules for /__ssl_debug ──────────────────────
