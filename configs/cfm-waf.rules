@@ -21,5 +21,14 @@
     "match": [{"op": "pm", "v": ["$_get", "$_post", "$_request", "$_files", "$_server", "$_cookie"]},
               {"op": "check", "v": "php_opener_loose"}]},
    {"tag": "UPLOAD_IMAGEMAGICK_MVG", "where": [{"t": "raw"}], "head": 2048,
+    "tf": ["lowercase"], "match": [{"op": "pm", "v": ["push graphic-context"]}]}]},
+ {"id": 426, "name": "rule_upload_content_whole",
+  "description": "JSP or ImageMagick MVG code anywhere in an uploaded file, however large",
+  "rev": 1, "engine_min": 2, "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body",
+  "when": {"method": ["POST"], "ct": ["multipart/form-data"]},
+  "legs": [
+   {"tag": "WHOLE_JSP_TAG", "where": [{"t": "file"}], "scope": "whole",
+    "tf": ["lowercase"], "match": [{"op": "pm", "v": ["<jsp:"]}]},
+   {"tag": "WHOLE_IMAGEMAGICK_MVG", "where": [{"t": "file"}], "scope": "whole",
     "tf": ["lowercase"], "match": [{"op": "pm", "v": ["push graphic-context"]}]}]}
 ]}

@@ -17,10 +17,11 @@ import (
 // file this package ships (/usr/share/cfm/configs/cfm-waf.rules); `off`
 // removes it. Each tests the config and reloads a running edge.
 //
-// The engine decides nothing: cfm_waf.lua reads $cfm_waf_hits and, per rule,
-// its CFG.native_source says who decides (rules 402 and 416 in shadow, the
-// Lua decides and a disagreement is logged kind=waf_parity). Off by default:
-// it goes on by hand, on a canary first.
+// The engine blocks nothing itself: cfm_waf.lua reads $cfm_waf_hits and, per
+// rule, its CFG.native_source says who decides (rules 402, 416 and 426 in
+// shadow: the Lua decides and a disagreement is logged kind=waf_parity). What
+// 426 (logonly) says of an upload past its first 32 KB only the engine reads:
+// off, nobody does. Off by default: it goes on by hand, on a canary first.
 //
 // The drop-in is the state; there is no cfm.conf key. A cfm-edge without the
 // engine (no cfm_waf_v1) refuses the directive: scripts/cfm-edge-waf-guard.sh
@@ -167,8 +168,9 @@ const wafUsage = `Usage: cfm edge waf [status]
             whose engine_min is above the engine's is expected to be left out:
             its Lua twin decides). A failed test puts the old file back.
   off       remove it, test the config and RELOAD the running edge
-The engine decides nothing: cfm_waf.lua's native_source says who decides
-per rule (402 and 416 in shadow, cfm-edge NATIVE-WAF.md).
+The engine blocks nothing itself: cfm_waf.lua's native_source says who decides
+per rule (402, 416 and 426 in shadow, cfm-edge NATIVE-WAF.md). With it off,
+rule 426 (logonly) reads only the first 32 KB of an upload.
 `
 
 func runWaf(args []string, d deps) int {

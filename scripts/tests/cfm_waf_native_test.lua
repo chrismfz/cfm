@@ -4,7 +4,8 @@
 -- a challenge-resumed POST), and rule 416 under the source switch: shadow
 -- logs a disagreement (kind=waf_parity) and the Lua decides; native takes the
 -- engine's tag plus the Lua's Content-Type class; lua never asks. Then rule 402
--- in shadow, compared only past its Content-Type gate, with why= on its lines.
+-- in shadow, compared only past its Content-Type gate, with why= on its lines,
+-- and rule 426, whose match past the window (past=1) is its own hit.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -29,6 +30,8 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
+local SHIPPED_426 = waf.get_config().rule_upload_content_whole -- before set_only
+
 local SET = "0123456789ab"
 local LINE = "v=1 set=" .. SET .. " done=1 416:PHP_FILE;t=raw_head;o=0;past=0"
 local NONE = "v=1 set=" .. SET .. " done=1"
@@ -41,6 +44,8 @@ do
         and next(p.past) == nil and next(p.nr) == nil, "416 hit parsed")
   local q = waf.native_parse("v=1 set=" .. SET .. " done=1 9:X;t=header;k=x-a;o=3;past=1")
   check(q and q.past[9] and q.past[9].t == "header" and q.hits[9] == nil, "past=1 and a key: not a hit of the rule")
+  check(q and q.past[9].k == "x-a" and q.past[9].o == 3, "its key and offset")
+  check(p and p.hits[416].k == nil and p.hits[416].o == 0, "no key")
   -- an id may stand once on each side of the window
   q = waf.native_parse(NONE .. " 9:IN;t=raw;o=3;past=0 9:FAR;t=raw;o=40000;past=1")
   check(q and q.hits[9].tag == "IN" and q.past[9].tag == "FAR", "one hit inside, one past")
@@ -368,6 +373,160 @@ do
   set_only({ rule_php_file_body = "logonly" })
   _, n = ask(NONE, upload("application/octet-stream", SHELL))
   check(n == 1, "416 still has its line")
+end
+
+-- ── Rule 426: an uploaded file read whole ────────────────────────────────────
+do
+  local det = require("cfm_waf_detectors")
+  check(cfg.native_source[426] == "shadow", "426 ships in shadow")
+  check(SHIPPED_426 == "logonly", "426 ships logonly: " .. tostring(SHIPPED_426))
+  local W = "WAF_UPLOAD_CONTENT:WHOLE_"
+  local minute = 200
+  local function fresh() minute = minute + 1; ngx.now = function() return minute * 300 end end
+  local function form(parts, ct)
+    local b = {}
+    for _, p in ipairs(parts) do
+      b[#b + 1] = "--b\r\nContent-Disposition: form-data; " .. p[1] .. "\r\n\r\n" .. p[2] .. "\r\n"
+    end
+    return upload(ct or "multipart/form-data; boundary=b", table.concat(b) .. "--b--\r\n")
+  end
+  local FILE = 'name="f"; filename="a.PNG"'
+  local PAST = " 426:WHOLE_IMAGEMAGICK_MVG;t=file;k=f;o=40020;past=1"
+  local JSP_IN = " 426:WHOLE_JSP_TAG;t=file;k=f;o=80;past=0"
+  local function lines(what)
+    local n, last = 0, nil
+    for _, l in ipairs(logged) do if l:find(what, 1, true) then n, last = n + 1, l end end
+    return n, last
+  end
+  -- hit, action, reason, rule id of one check; how many evidence and parity lines
+  local function ask(line, c)
+    fresh()
+    ngx.var.cfm_waf_hits = line
+    local e, p = lines("evidence rule=426 "), lines("kind=waf_parity rule=426 ")
+    local hit, reason, _, action, _, rid = waf.check(c)
+    if not hit then reason, action, rid = nil, nil, nil end
+    local e2, last = lines("evidence rule=426 ")
+    return reason, action, rid, e2 - e, lines("kind=waf_parity rule=426 ") - p, last or ""
+  end
+  local C = function() return waf._native_summary.by_id[426] or {} end
+  local function forget() waf._native_summary.by_id[426] = nil end
+  local clean = form({ { FILE, "hello" } })
+  set_only({ rule_upload_content_whole = "logonly" })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+
+  -- past the window: the engine's match is 426's own hit, logonly, tagged _PAST
+  local r, a, id, ev, pa, l = ask(NONE .. PAST, clean)
+  check(r == W .. "IMAGEMAGICK_MVG_PAST" and a == "logonly" and id == 426, "426, past: " .. tostring(r) .. " " .. tostring(a) .. " " .. tostring(id))
+  check(ev == 1 and l:find('value="o=40020 part=f"', 1, true) ~= nil, "426, past: the evidence: " .. l)
+  check(pa == 0 and C().past == 1 and C().compared == 1 and C().agree == 1, "426, past: two misses in the window agree")
+  -- the engine without the window's answer (nr=): its match past it still counts
+  r = ask(NONE .. " nr=426" .. PAST, clean)
+  check(r == W .. "IMAGEMAGICK_MVG_PAST" and C().nr == 1, "426, nr= and past")
+
+  -- inside it the Lua decides, whatever the engine says
+  local jsp = form({ { FILE, "x <JSP:include" } })
+  r, a, id, ev, pa, l = ask(NONE .. JSP_IN, jsp)
+  check(r == W .. "JSP_TAG" and pa == 0 and C().both_hit == 1, "426, both hit: " .. tostring(r))
+  check(ev == 1 and l:find('value="ext=png"', 1, true) ~= nil, "426: the file's extension: " .. l)
+  r, a, id, ev, pa = ask(NONE, jsp)
+  check(r == W .. "JSP_TAG" and pa == 1 and C().lua_only == 1, "426, Lua only")
+  r, a, id, ev, pa = ask(NONE .. JSP_IN, clean)
+  check(r == nil and pa == 1 and ev == 0 and C().native_only == 1, "426, native only in the window: no hit")
+  -- both sides: one hit, the window's
+  r, a, id, ev = ask(NONE .. JSP_IN .. PAST, jsp)
+  check(r == W .. "JSP_TAG" and ev == 1 and C().past == 1, "426, in the window and past it: " .. tostring(r))
+
+  -- nobody to say it: no engine, not loaded, a resumed POST, the switch at lua
+  r = ask(nil, clean)
+  check(r == nil and C().no_line == 1, "426, no line")
+  waf._native_set_loaded(yes)
+  r = ask(NONE .. PAST, clean)
+  check(r == nil and C().not_loaded == 1, "426, not loaded: a past match is nobody's")
+  waf._native_set_loaded(function() return 1 end)
+  ngx.ctx.cfm_resumed_post = true
+  r = ask(NONE .. PAST, clean)
+  check(r == nil and C().resumed == 1, "426, a resumed POST")
+  ngx.ctx.cfm_resumed_post = nil
+  cfg.native_source[426] = "lua"
+  r = ask(NONE .. PAST, clean)
+  check(r == nil, "426, source lua: the engine is not read")
+  r = ask(NONE .. PAST, jsp)
+  check(r == W .. "JSP_TAG", "426, source lua: the window is")
+  cfg.native_source[426] = "shadow"
+
+  -- where it stands down: excludes, critical_only, installers, no multipart
+  forget()
+  local c = form({ { FILE, "hello" } }); c.skip_rule_ids = { [426] = true }
+  r, a, id, ev = ask(NONE .. PAST, c)
+  check(r == nil and ev == 0 and next(C()) == nil, "426, excluded")
+  c = form({ { FILE, "hello" } }); c.critical_only = true
+  r, a, id, ev = ask(NONE .. PAST, c)
+  check(r == nil and ev == 0 and next(C()) == nil, "426, critical_only")
+  c = form({ { FILE, "hello" } }); c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin"
+  check(ask(NONE .. PAST, c) == nil, "426, a plugin upload")
+  check(ask(NONE .. PAST, form({ { FILE, "hello" } }, "text/plain")) == nil, "426, no multipart")
+  waf.set_rule("rule_upload_content_whole", "disabled")
+  check(ask(NONE .. PAST, clean) == nil, "426, disabled")
+  waf.set_rule("rule_upload_content_whole", "logonly")
+
+  -- a past match of the rules whose twin reads the window alone is no hit
+  set_only({ rule_upload_content = "block", rule_php_file_body = "block" })
+  check(ask(NONE .. " 402:UPLOAD_JSP_TAG;t=raw;o=40000;past=1 416:PHP_FILE;t=raw;o=40000;past=1", clean) == nil,
+        "402 / 416, past=1: no hit")
+  -- logonly takes nothing from a block rule in the same request
+  set_only({ rule_upload_content = "block", rule_upload_content_whole = "logonly" })
+  r, a, id = ask(NONE .. PAST, form({ { FILE, "<?php x" } }))
+  check(id == 402 and a == "block", "402 keeps the headline: " .. tostring(id))
+
+  -- the Lua twin: files only, whole parts, any case, the legs' order
+  local function twin(parts, ct)
+    local q = form(parts, ct)
+    return det.detect_upload_content_whole(q.body, q.headers)
+  end
+  local MVG, FIELD = "push graphic-context", 'name="t"'
+  local t, ext = twin({ { FILE, ("."):rep(20000) .. "PUSH Graphic-Context" } })
+  check(t == "WHOLE_IMAGEMAGICK_MVG" and ext == "png", "twin: past 402's 2 KB")
+  check(twin({ { FIELD, MVG .. " <jsp:x" } }) == nil, "twin: a text field is no file")
+  check(twin({ { FIELD, MVG }, { FILE, "x" }, { FILE, MVG } }) == "WHOLE_IMAGEMAGICK_MVG", "twin: a later file")
+  check(twin({ { FILE, MVG }, { FILE, "<jsp:x" } }) == "WHOLE_JSP_TAG", "twin: the JSP leg first")
+  check(twin({ { FILE, "push graphic-" }, { FILE, "context" } }) == nil, "twin: not over two parts")
+  check(twin({ { FILE, MVG } }, "application/octet-stream") == nil, "twin: no multipart")
+  t, ext = twin({ { 'name="f"; filename="noext"', MVG } })
+  check(t and ext == "none", "twin: no extension")
+  check(det.detect_upload_content_whole("", {}) == nil and det.detect_upload_content_whole(nil, nil) == nil, "twin: no body")
+
+  -- why= names the classes the two may disagree on, and no byte of the body
+  set_only({ rule_upload_content_whole = "logonly" })
+  local function why(parts, ct)
+    local _, _, _, _, n = ask(NONE, form(parts, ct))
+    local _, last = lines("kind=waf_parity rule=426 ")
+    return n == 1 and last:match(" why=(.*)$") or "none"
+  end
+  local w = why({ { FILE, "x" }, { FILE, "zz <jsp:zz " .. MVG } })
+  check(w:find("^ct:form,ctl:1,len:%d+,files:2,joined:0,jsp:2@%d+/set/ok/no,mvg:2@%d+/set/ok/no$"), "426 why: " .. w)
+  w = why({ { 'name="f"; filename=""', "<jsp:x" } })
+  check(w:find(",jsp:1@%d+/empty/ok/no$"), "426 why, no filename: " .. w)
+  w = why({ { 'name="a]"; filename="a"', "x" }, { FILE, MVG } })
+  check(w:find(",mvg:2@%d+/set/bad/no$"), "426 why, behind a refused name: " .. w)
+  for _, m in ipairs({ "PK\3\4", "\31\139", "BZh9", "\253" .. "7zXZ\0", "Rar!\26", "7z\188\175\39\28" }) do
+    w = why({ { FILE, m .. " <jsp:x" } })
+    check(w:find(",jsp:1@%d+/set/ok/arc$"), "426 why, an archive: " .. w)
+  end
+
+  -- many files and the word in none of them: one pass, not one per file (the
+  -- first form took 100 ms here). The parse is not timed: it is warm.
+  local many = {}
+  for i = 1, 400 do many[i] = { FILE, "" } end
+  many[401] = { FIELD, ("p"):rep(6000) .. MVG } -- its first byte: the slowest find
+  local q = form(many)
+  local best = 1e9
+  for _ = 1, 5 do
+    local t0 = os.clock()
+    det.detect_upload_content_whole(q.body, q.headers)
+    best = math.min(best, os.clock() - t0)
+  end
+  check(best < 0.004, ("twin: 400 files took %.1f ms"):format(best * 1000))
+  set_only({ rule_php_file_body = "logonly" })
 end
 
 -- ── native_state: this worker's rules for /__ssl_debug ──────────────────────

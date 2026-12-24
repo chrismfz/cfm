@@ -597,11 +597,13 @@ is the decision log it cites, not a chat):
        Rules move one at a time, shadow → compare → native, and a rule's
        Lua goes last. The Lua twin decides whenever the hits cannot speak
        for the body: a rule not loaded, a scan not done, a challenge-resumed
-       POST, or the burn-in pass. A hit past the window is recorded as
-       418 / 419, with their held bans.
+       POST, or the burn-in pass. A hit past the window never uses the id of a
+       rule whose twin reads the window alone: it is recorded under an id of
+       its own, `logonly` first (426, since 2026-12-24).
 
        Phase 1 builds the engine and moves rule 416 (in shadow since
-       2026-12-21); phase 2 (402 in shadow since 2026-12-24) moves the rest
+       2026-12-21); phase 2 (402 in shadow, and 426, the first rule that
+       reads files whole, since 2026-12-24) moves the rest
        of the body rules. The speed gain is nil (~0.04 % of a core on
        earth, `kind=prof`, 2026-12-21). The gains are the whole body and
        leaving LuaJIT.

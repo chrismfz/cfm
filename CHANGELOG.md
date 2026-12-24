@@ -35,6 +35,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   A site a farm keeps hitting stays challenged. In `cfm.challenges.log`,
   `auto_off … old_rule=held` marks a release the old rule would have refused,
   and `action=would_arm_own_only` a challenge it would have started.
+### Added
+- **WAF rule 426, logonly: JSP or ImageMagick code anywhere in an uploaded
+  file** (`rule_upload_content_whole`), where 402 reads the first 2 KB of the
+  upload. The first rule that reads files past the 32 KB the Lua has: there
+  cfm-edge's native engine finds the match (`cfm edge waf on` and `cfm edge
+  body on`, cfm-edge from 2026-12-24) and the hit's tag ends with `_PAST`.
+  Elsewhere the first 32 KB are read. It blocks nothing and bans nobody; an
+  `evidence rule=426` line in the edge's error log says which file.
 
 ## 2026.12.24
 
