@@ -380,6 +380,41 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-24 — a week of the farm backoff and `contra_farm` shadows, and the segment canary's second read (8 nodes, read-only)
+
+`cfm.challenges.json.log` from 2026-12-17 00:00 to 2026-12-24 ~12:45 EET, plus the client ledger on orion and rigel since 12-23. In the week 2,606 automatic arms ended: 1,232 farm, 1,333 mid, 41 people.
+
+- **Farm backoff (P4, #2127): 857 re-arms within 3 h of a farm arm.**
+  - `farm_covered`: 348 `1` (41 %: the longer hold would still have been on), 425 `0`, 84 `-`.
+  - What those 348 re-arms turned out to be: 301 farm, 44 mid, 3 unread, **0 people**. No arm with `farm_streak` ≥ 1 read people on any node.
+  - `would_hold_farm` on all 857: the first step 348 times (50 min, or 70 min on titan), the 4 h cap 246 times.
+  - Covered, per host: www.inharmony.gr 132 of 203, www.vitolighting.com 63 of 107, eranistis.net 19 of 63, malamidis.gr 19 of 59, mydigit.gr 4 of 28, kyrkousis.gr 1 of 11.
+  - Limit: the label is per arm. Visitors inside a farm-labelled arm would meet the challenge for longer; this read does not count them.
+- **mydigit.gr, what the origin takes before an arm** (19 arms, 12-21 02:41 to 12-22 18:11; none since, cause not established): dynamic requests to the origin in the 10 minutes before the arm, median 427 (196–790); in the 10 minutes after it, 37–83.
+- **`contra_farm` (P1, #2139): 330 lines.**
+  - An arm followed within 2 h for 194: 132 farm, 59 mid, 3 still open, **0 people**.
+  - Median lead per node: 2 min (qualityweb, earth), 9 (rigel), 20 (orion), 26–27 (virgo, titan), 36 (mars).
+  - No arm followed for 136: gastronom.hk 35, begreen.gr 26, news1.gr 15, vagoneto.gr 10, www.mathematica.gr 9. The typical crowd of most of these hosts is one-shot at 69–95 %, but nothing confirms the label: no challenge ran.
+- **`seg=`, clients (host × address). People = strong input.**
+
+  | window | farm kept (`in` + `out_new`) | people spared (`out_asn`) | with any input as people |
+  |---|---|---|---|
+  | 12-17 to 12-22 16:10 (old clean rule) | 93.9 % of 36,696 | 92.3 % of 2,304 (90.9 % without qualityweb) | 90.9 % of 4,004 |
+  | since #2186 (12-22 16:10) | 99.9 % of 25,399 | 38.5 % of 452 | 30.5 % of 632 |
+
+  The first window overlaps the 12-21 read (89.6 % / 96.1 %, any input). The second is low as expected: the old days bring farm without strong people until 12-29.
+- **The canary (orion, rigel).**
+  - `seg_spared`: orion 778 and rigel 2,126 clients since 12-22, counted per arm.
+  - Every network that reads clean on the two is Greek. No client outside GR/CY opened a page from one during an arm. Starlink no longer reads clean on rigel (it does on qualityweb, with 6 people).
+  - Ledger, clients on those networks with a page during an arm: orion 934 (7,707 pages), rigel 1,921 (30,823). One page and no asset: 39 % on orion, 16 % on rigel; not examined.
+  - Load: orion no higher (12.7–13.8 since 12-21, 15.2 on 12-20, on the 15-minute average). rigel was higher on 12-23 (5.96 against 5.2–5.7, CPU idle 80.5 % against 84–85 %) with 65 arms against 37–47 a day before, and is at 4.6 today. The arms are a likelier cause than the switch, but this was not shown.
+  - Open: whether a clean network stops reading clean once its people are no longer challenged. New strong people still arrive on both, but on orion five of six clean networks hold 5–12. Two days cannot answer it.
+- **A new farm shape? No shift.** Foreign solves with `mv` 1–3 were 22 on 12-23 (19 on titan, where the techking.gr device is) and 1–5 on every other day; two keys or two touches: 2 in the week. One move of 0 px stays the main foreign shape (47–115 a day after 12-17).
+- **Proposed (the operator decides):**
+  1. Farm backoff: a switch, default off, then on on the nodes.
+  2. `contra_farm`: a switch too, but after the backoff has run a few days, because the two cover some of the same waves.
+  3. Segment arm: stays as it is on orion and rigel. The floor (5 or 10 people) and more nodes wait for the read on 12-30.
+
 ### 2026-12-23 — G3's first 13 hours, and the farm that clicks (8 nodes, read-only)
 
 - **G3** (01:41 to 14:40 EET): 25,395 clients challenged, 6,230 rejected, 156 passed with no or token input, 24 with strong input: 23 one Alibaba device on techking.gr, 1 Datacamp. Clients with both tells that met a challenge: 45 % before, 95 % after. The rate, the 34 on Greek or Cypriot ISPs and the default: `challenge-arming.md` §4.4 G3.
