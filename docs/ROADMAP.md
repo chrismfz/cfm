@@ -65,6 +65,9 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   [decided 2026-12-22] Those shapes are not added to rule 334 (operator): 0
   false positives measured, but only 9 requests that reached a site in 3 to 7
   days. Reopen if new logs show more of them.
+  Read again on 2026-12-24 at the end of the week: the same picture (17 attack
+  requests and 11 ordinary ones that no rule catches; `docs/waf.md`
+  "libinjection, the week's end").
 
   Next, if the operator agrees:
   - a `logonly` family of its own, query arguments first, then body fields

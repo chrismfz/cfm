@@ -201,7 +201,8 @@ func recordConfirmAsked(s ChallengeSolve) {
 // (challengeV2WaiverBar at the vhost grain: never under a rung mark, never on
 // a vhost in lockdown) and the same verdict and CHALLENGE_GOODBOT_EXEMPT knob
 // (challengeV2GoodBot, which may forward-confirm a crawler-looking PTR inline,
-// bounded; it runs only for a solve about to be asked).
+// bounded; it runs for a solve about to be asked, or that a noctx switch still
+// off would have asked).
 func confirmGoodBot(ctx context.Context, s ChallengeSolve) bool {
 	if challengeV2WaiverBar(v2GrainVhost, s.IP, s.Host, s.Scope) != "" {
 		return false

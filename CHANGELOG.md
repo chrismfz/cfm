@@ -29,6 +29,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the rule out, which `cfm edge waf on` and `edge_health` read as expected. A
   node with the engine off writes the rule's summary line too, with `no_line=`
   only, as it does for 416.
+- **The Continue button, whatever sent the visitor to the challenge**
+  (`CHALLENGE_V2_ASK_NOCTX_WIDE`, off by default, needs
+  `CHALLENGE_V2_ASK_NOCTX = 1`). A pass with no real input and two independent
+  suspect readings is asked for a click also after a WAF or traffic rule's
+  challenge, a manual vhost challenge or a fleet policy; until now only where
+  no such challenge covered it. Nobody is rejected. Off, the pass carries
+  `ask_noctx=would_wide`.
 
 ### Changed
 - The native engine's disagreement lines are limited per rule (30 a minute per
