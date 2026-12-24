@@ -1292,6 +1292,8 @@ armed by 402, and a ban for a real file that quotes PHP would be 6 h;
 (after every armed block rule), so a request 402 or an armed rule also catches
 keeps that rule's headline and ban. Exempt on the same legit-archive
 endpoints as 402. Why straight to block, and the panel ports: "Rule 417".
+cfm-edge's native engine answers it too, in shadow: "Rule 415 is in shadow too",
+under rule 416.
 
 ### Rule 430 — `rule_htaccess_poisoning`
 
@@ -1628,9 +1630,42 @@ the Lua also reads file parts PHP never stores. cfm-edge's `NATIVE-WAF.md`,
 `ct:other` and `ctl1:empty` are their marks. Anything else is a bug and stops
 the promotion. 402's block and ban are unchanged.
 `scripts/tests/fixtures/waf_native_twins.tsv` holds the engine's answers the
-Lua twins are tested against, and the rule they are of.
+Lua twins are tested against, and the rules they are of.
 
-Two tokens an engine 2 writes:
+**Rule 415 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
+needs engine 3 (the first cfm-edge after 1.31.11-20261224.031015); on an older
+one the Lua is alone and `edge_health` lists 415 under `needs_newer_engine`. As
+for 402, it needs `cfm_body on`: without it 415 is always `nr=415`. What differs
+from 402:
+
+- **The tag is compared without the extension** (`UPLOAD_PHP_TAG_DEEP:jpg` is the
+  engine's `UPLOAD_PHP_TAG_DEEP`).
+- **`UPLOAD_PHP_TAG_CHANCE`** is the engine's name for a short tag that only
+  chance put in a binary file. The Lua lets such a match go on Roundcube's upload
+  and WordPress's media upload ("Rule 415"), and blocks everywhere else, where the
+  two agree. (Where the Lua blocks on code, `_CHANCE` is a disagreement. Where it
+  blocks on chance and the engine says code, the two agree, since the code may be
+  a later file's: agreement on ordinary uploads says nothing about the chance
+  test, only the two endpoints do.) Where it lets one go, the line and the
+  counts say so with the same word (`lua=UPLOAD_PHP_TAG_CHANCE`): `both_hit` then
+  means that both saw it, and the request goes through as before.
+- **Compared only where both read 16 KB.** A Content-Type that also names another
+  type with a larger budget, or an operator's `body_scan_budget.multipart`, is not
+  compared and not counted, nor is any request where `CFM_WAF_BODY_MAX_LEN` is
+  below 16384.
+- **415 runs late.** A request that 402 or another block rule stops first is
+  never compared.
+- **`why=`** (`upload_content_deep_why`) gives, for the first file with each opener,
+  `php:` / `short:` (code) / `chance:` / `jsp:` `<n>@<start>/<fn>/<name>`. Expected, beside 402's
+  classes (`empty`, `bad`, `ct:other`, `ctl1:empty`, `joined:1`, a high `<n>`): two hits
+  with another tag when there are two openers (the Lua goes file by file, the
+  engine opener by opener). Anything else is a bug.
+- **`native_source[415] = "native"` is not for use yet:** the Lua still decides,
+  and the `kind=waf_parity` lines stop. A `_CHANCE` hit names one file, and the
+  Lua lets files go one by one, so that step must keep the Lua on those two
+  endpoints.
+
+Tokens the engine writes since version 2:
 
 - `nr=<id>,…` names the rules whose input the engine did not have on this
   request. The Lua decides those, and only those (`nr=` in the summary).
@@ -1665,8 +1700,8 @@ in `configs/cfm-waf.rules`, engine 2):
   cfm-edge, or on a challenge-resumed POST, the rest of the file is not read,
   and nothing says so but the `no_line=` / `not_loaded=` / `nr=` / `resumed=`
   counts of the summary line. `native_source[426] = "lua"` switches that part
-  off (an override in `cfm_waf_config.lua` replaces the whole table: name 402
-  and 416 in it too).
+  off (an override in `cfm_waf_config.lua` replaces the whole table: name 402,
+  415 and 416 in it too).
 - A body the WAF does not read at all (a large upload on a location that
   streams it to the origin, off the script and admin paths) is not checked by
   426 either, and no count shows it.

@@ -5,7 +5,8 @@
 -- logs a disagreement (kind=waf_parity) and the Lua decides; native takes the
 -- engine's tag plus the Lua's Content-Type class; lua never asks. Then rule 402
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
--- and rule 426, whose match past the window (past=1) is its own hit.
+-- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
+-- whose waivers stay in the Lua, before it.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -373,6 +374,178 @@ do
   set_only({ rule_php_file_body = "logonly" })
   _, n = ask(NONE, upload("application/octet-stream", SHELL))
   check(n == 1, "416 still has its line")
+end
+
+-- ── Rule 415 in shadow ───────────────────────────────────────────────────────
+do
+  local det = require("cfm_waf_detectors")
+  check(cfg.native_source[415] == "shadow", "415 ships in shadow")
+  set_only({ rule_upload_content_deep = "block" })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local minute = 100
+  local function form(parts, ct)
+    local b = {}
+    for _, p in ipairs(parts) do
+      b[#b + 1] = "--b\r\nContent-Disposition: form-data; " .. p[1] .. "\r\n\r\n" .. p[2] .. "\r\n"
+    end
+    return upload(ct or "multipart/form-data; boundary=b", table.concat(b) .. "--b--\r\n")
+  end
+  local function hit415(tag) return NONE .. " 415:" .. tag .. ";t=file;k=f;o=0;past=0" end
+  local C = function() return waf._native_summary.by_id[415] or {} end
+  -- the reason of one check, how many parity lines it wrote and the last one; the
+  -- counts C() are this check's alone
+  local function ask(line, c)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[415] = nil
+    ngx.var.cfm_waf_hits = line
+    local n = parity_lines()
+    local h, r = waf.check(c)
+    local added = parity_lines() - n
+    return h and r or nil, added, added > 0 and logged[#logged] or ""
+  end
+  local W, DEEP, CHANCE, JSP = "WAF_UPLOAD_CONTENT:", "UPLOAD_PHP_TAG_DEEP", "UPLOAD_PHP_TAG_CHANCE", "UPLOAD_JSP_TAG_DEEP"
+  local FILE = 'name="f"; filename="a.JPG"'
+  local JPG = "\255\216\255"
+  local BYTES = JPG .. "<?abc(\255" -- a call as far as the check reads, no statement
+  local function roundcube(c)
+    c.host, c.raw_uri, c.args = "webmail.example.gr", "/cpsess1/3rdparty/roundcube/?_action=upload", "_action=upload"
+    return c
+  end
+
+  -- both hit: compared without the extension, which the reason keeps
+  local r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(3000) .. "<?php x" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().both_hit == 1 and C().agree == 1, "415, both hit: " .. tostring(r))
+  r, n = ask(hit415(JSP), form({ { FILE, "<jsp:x" } }))
+  check(r == W .. JSP .. ":jpg" and n == 0 and C().agree == 1, "415, both a JSP")
+  r, n = ask(NONE, form({ { FILE, "hello" } }))
+  check(r == nil and n == 0 and C().agree == 1 and C().both_hit == nil, "415, both miss")
+  -- a short tag only chance put there blocks on an ordinary endpoint
+  r, n = ask(hit415(CHANCE), form({ { FILE, BYTES } }))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().both_hit == 1, "415, chance counts here: " .. tostring(r))
+  -- and not in Roundcube: the Lua lets it go, and both saw it
+  r, n = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES } })))
+  check(r == nil and n == 0 and C().both_hit == 1 and C().agree == 1, "415, let go and seen by both")
+  -- the Lua blocks on code and the engine saw only chance bytes: it missed the
+  -- code, though the Lua's tag is the one a chance match gets
+  r, n, l = ask(hit415(CHANCE), form({ { FILE, JPG .. "<?$a=f();" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().differ == 1 and l:find("lua=" .. DEEP .. " native=" .. CHANCE .. " ", 1, true),
+    "415, code the engine took for chance: " .. l)
+  r, n, l = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES }, { FILE, "<?php x" } })))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().differ == 1, "415, let go, then code the engine missed: " .. l)
+  -- let go by the Lua, and the engine saw nothing, or code: it says so
+  r, n, l = ask(NONE, roundcube(form({ { FILE, BYTES } })))
+  check(r == nil and n == 1 and C().lua_only == 1 and l:find("rule=415 lua=" .. CHANCE .. " native=- ", 1, true),
+    "415, let go and not seen: " .. l)
+  r, n, l = ask(hit415(DEEP), roundcube(form({ { FILE, BYTES } })))
+  check(r == nil and n == 1 and l:find("lua=" .. CHANCE .. " native=" .. DEEP .. " ", 1, true), "415, let go, code there: " .. l)
+  -- a file let go hides no other one's hit, and is no tag then
+  r, n = ask(hit415(DEEP), roundcube(form({ { FILE, BYTES }, { FILE, "<?php x" } })))
+  check(r == W .. DEEP .. ":jpg" and n == 0, "415, let go, then code")
+  r, n = ask(hit415(JSP), roundcube(form({ { FILE, BYTES .. "<jsp:x" } })))
+  check(r == W .. JSP .. ":jpg" and n == 0, "415, let go, then a JSP in the same file")
+
+  -- WordPress's media upload goes file by file: every file must have a media
+  -- extension, and the engine's _CHANCE names one file. The Lua decides.
+  local function media(second)
+    local c = form({ { 'name="_wpnonce"', "1" }, { 'name="async-upload"; filename="a.jpg"', BYTES },
+                     { 'name="g"; filename="' .. second .. '"', BYTES } })
+    c.uri, c.raw_uri = "/wp-admin/async-upload.php", "/wp-admin/async-upload.php"
+    c.headers["cookie"] = "wordpress_logged_in_x=1"
+    return c
+  end
+  r, n = ask(hit415(CHANCE), media("b.png"))
+  check(r == nil and n == 0 and C().both_hit == 1, "415, media files only: " .. tostring(r))
+  r, n = ask(hit415(CHANCE), media("b.xyz"))
+  check(r == W .. DEEP .. ":xyz" and n == 0 and C().both_hit == 1, "415, not every file a media file: " .. tostring(r))
+  cfg.native_source[415] = "native"
+  r = ask(hit415(CHANCE), media("b.xyz"))
+  check(r == W .. DEEP .. ":xyz", "415, source native: the Lua still decides")
+  r = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == W .. DEEP .. ":jpg", "415, source native, the engine clean: the Lua still decides")
+  r = ask(hit415(DEEP), form({ { FILE, "hello" } }))
+  check(r == nil, "415, source native, the engine alone: no hit")
+  cfg.native_source[415] = "shadow"
+
+  -- one side alone, with how the Lua read it
+  r, n, l = ask(hit415(CHANCE), form({ { FILE, "hello" } }))
+  check(r == nil and n == 1 and C().native_only == 1 and l:find("lua=- native=" .. CHANCE .. " ", 1, true)
+        and l:find(" why=ct:form,ctl:1,len:%d+,files:1,joined:0$"), "415, native only: " .. l)
+  r, n, l = ask(NONE, form({ { FILE, "x" }, { FILE, "<?php x" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().lua_only == 1 and l:find(",files:2,joined:0,php:2@%d+/set/ok$"),
+    "415, Lua only: " .. l)
+  -- the expected classes: a chance opener in front of a JSP, two files, a part
+  -- PHP does not store
+  r, n, l = ask(hit415(JSP), form({ { FILE, BYTES .. "<jsp:x" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().both_hit == 1
+        and l:find("lua=" .. DEEP .. " native=" .. JSP .. " ", 1, true)
+        and l:find(",chance:1@(%d+)/set/ok,jsp:1@%1/set/ok$"), "415, chance and a JSP: " .. l)
+  r, n, l = ask(hit415(DEEP), form({ { FILE, "<jsp:x" }, { FILE, "<?php x" } }))
+  check(r == W .. JSP .. ":jpg" and n == 1 and l:find(",php:2@%d+/set/ok,jsp:1@%d+/set/ok$"), "415, two files: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="f"; filename=""', "<?php x" } }))
+  check(r == W .. DEEP .. ":none" and n == 1 and l:find(",php:1@%d+/empty/ok$"), "415, no filename: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="a]"; filename="a"', "x" }, { FILE, "<?=system('id')" } }))
+  check(n == 1 and l:find(",short:2@%d+/set/bad$"), "415, behind a refused name: " .. l)
+  -- code and chance apart: chance let go in file 1, code in a part PHP drops
+  r, n, l = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES }, { 'name="f"; filename=""', "<?=system('id')" } })))
+  check(r == W .. DEEP .. ":none" and n == 1 and l:find(",short:2@%d+/empty/ok,chance:1@%d+/set/ok$"),
+    "415, chance, then code PHP does not store: " .. l)
+  -- the first file with each opener is the one named
+  r, n, l = ask(NONE, form({ { FILE, BYTES }, { FILE, BYTES }, { FILE, "<?php x" }, { FILE, "<?php x" } }))
+  check(n == 1 and l:find(",php:3@%d+/set/ok,chance:1@%d+/set/ok$"), "415, the first php and chance: " .. l)
+  r, n, l = ask(NONE, form({ { FILE, "<?=f();" }, { FILE, "<?=f();" }, { FILE, "<jsp:x" }, { FILE, "<jsp:x" } }))
+  check(n == 1 and l:find(",short:1@%d+/set/ok,jsp:3@%d+/set/ok$"), "415, the first short and jsp: " .. l)
+  r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(16384) .. "<?php x" } }))
+  check(r == nil and n == 1 and l:find(",files:1,joined:0$"), "415, a file that goes past 16 KB: " .. l)
+  r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(16384) }, { FILE, "<?php x" } }))
+  check(r == nil and n == 1 and l:find(",files:2,joined:0$"), "415, past 16 KB is not named: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="zzname"; filename="zzfile.zze"', "<?php zzbody" } }))
+  check(n == 1 and not l:find("zz", 1, true), "415, no byte of the body in the line: " .. l)
+  local why = det.upload_content_deep_why
+  det.upload_content_deep_why = function() error("x") end
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }))
+  det.upload_content_deep_why = why
+  check(r == W .. DEEP .. ":jpg" and n == 1 and l:sub(-10) == " why=error", "415, a fault in why(): " .. l)
+
+  -- not compared, and the Lua as before: another reach than the engine's 16 KB (a
+  -- type beside multipart in the Content-Type, an operator's budget)
+  local function apart(line, c, what)
+    local rr, nn = ask(line, c)
+    check(nn == 0 and next(C()) == nil, "415, not compared: " .. what)
+    return rr
+  end
+  local PHP = { { FILE, "<?php x" } }
+  check(det.upload_content_deep_compared({ ["content-type"] = "multipart/form-data; boundary=b" }), "415, 16 KB")
+  r = apart(NONE, form(PHP, "multipart/form-data; boundary=b; x=application/json"), "a JSON type too")
+  check(r == W .. DEEP .. ":jpg", "415, a JSON type too: the Lua's hit")
+  local budget = cfg.body_scan_budget.multipart
+  cfg.body_scan_budget.multipart = 8192
+  r = apart(NONE, form(PHP), "an operator's budget")
+  check(r == W .. DEEP .. ":jpg", "415, an operator's budget: the Lua's hit")
+  cfg.body_scan_budget.multipart = budget
+  -- the most of a body cfm.lua hands over (32 KB here) is below what the engine reads
+  local bytes = det.NATIVE_415_BYTES
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = 65536, 65536
+  r = apart(NONE, form(PHP), "a lower body cap")
+  check(r == W .. DEEP .. ":jpg", "415, a lower body cap: the Lua's hit")
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = 32768, 32768
+  check(det.upload_content_deep_compared({ ["content-type"] = "multipart/form-data; boundary=b" }), "415, the cap itself")
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = bytes, budget
+  check(apart(NONE, form(PHP, "text/plain"), "no multipart") == nil, "415, no multipart")
+  check(apart(NONE, form(PHP, "application/xml"), "XML, 16 KB too") == nil, "415, XML")
+  local c = form(PHP); c.skip_rule_ids = { [415] = true }
+  check(apart(NONE, c, "excluded") == nil, "415, excluded")
+  c = form(PHP); c.critical_only = true
+  check(apart(NONE, c, "critical_only") == nil, "415, critical_only")
+  c = form(PHP); c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin"
+  check(apart(NONE, c, "a plugin upload") == nil, "415, a plugin upload")
+
+  -- the engine has no answer: the Lua's, counted, no line
+  r, n = ask(NONE .. " nr=415", form(PHP))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().nr == 1 and C().compared == nil, "415, nr=415")
+  waf._native_set_loaded(function(_, _, id) return id ~= 415 and 1 or 0 end)
+  r, n = ask(NONE, form(PHP))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().not_loaded == 1, "415, engine 2")
 end
 
 -- ── Rule 426: an uploaded file read whole ────────────────────────────────────

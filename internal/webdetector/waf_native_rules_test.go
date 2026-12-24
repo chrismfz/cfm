@@ -49,11 +49,12 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 	return top, rules
 }
 
-// nativeEngineReleased is the newest engine a released cfm-edge runs
-// (modules/cfm_waf/src/rules.rs ENGINE). A rule's engine_min may not pass it:
+// nativeEngineReleased is the newest engine of a cfm-edge that is released before
+// this file ships (modules/cfm_waf/src/rules.rs ENGINE). A rule's engine_min may
+// not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 2
+const nativeEngineReleased = 3
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -71,7 +72,7 @@ var nativeVocab = map[string]map[string]int{
 	"target":    {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2},
 	"transform": {"php": 1, "lowercase": 1},
 	"operator":  {"pm": 1, "pm_all": 1, "eq": 1, "check": 1},
-	"check":     {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2},
+	"check":     {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3},
 	"when":      {"method": 1, "ct": 1},
 }
 
@@ -98,11 +99,11 @@ const nativeWholeNeedleMin, nativeWholeNeedleMax, nativeWholeNeedles = 5, 256, 1
 //   - every rule needs a Lua twin (an entry of CFG.native_source): when the
 //     engine is off, older, or did not have the input, the twin decides, and
 //     nothing yet reads a rule that has none.
-//   - `head` and `raw_max` are the Lua's max_scan_len, what the twin reads,
-//     and never above waf_body_max_len; a `raw` target needs the one, a `file`
-//     target the other.
+//   - `head` and `raw_max` are what the twin reads (`reads`: the Lua's
+//     max_scan_len, or its multipart budget for 415), and never above
+//     waf_body_max_len; a `raw` target needs the one, a `file` target the other.
 //   - every name it uses is one the engine of its engine_min runs.
-func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxScan, bodyMax, engine int) []string {
+func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads, bodyMax, engine int) []string {
 	var bad []string
 	add := func(f string, a ...any) { bad = append(bad, fmt.Sprintf(f, a...)) }
 	for k := range r {
@@ -185,8 +186,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 				add("%s%s %s: a byte count", at, k, v)
 			case n > bodyMax:
 				add("%s%s %d: above waf_body_max_len (%d)", at, k, n, bodyMax)
-			case n != maxScan:
-				add("%s%s %d: the Lua's max_scan_len is %d", at, k, n, maxScan)
+			case n != reads:
+				add("%s%s %d: the Lua reads %d bytes", at, k, n, reads)
 			}
 			return true
 		}
@@ -323,12 +324,18 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 	return bad
 }
 
+// nativeDeepRules: the rules whose twin reads each file to the multipart body
+// budget, not to max_scan_len.
+var nativeDeepRules = map[int]bool{415: true}
+
+var nativeMultipartRE = regexp.MustCompile(`(?m)^\s*multipart\s*=\s*(\d+),`)
+var nativeDeepRE = regexp.MustCompile(`(?m)^_M\.NATIVE_415_BYTES = (\d+)$`)
 var nativeMaxScanRE = regexp.MustCompile(`(?m)^\s*max_scan_len\s*=\s*(\d+)`)
 var nativeBodyMaxRE = regexp.MustCompile(`(?m)^\s*waf_body_max_len\s*=\s*tonumber\(os\.getenv\("CFM_WAF_BODY_MAX_LEN"\) or "(\d+)"\)`)
 
-// nativeLua reads what the twins read: the source switch's ids, the
-// detectors' scan length and the body window.
-func nativeLua(t *testing.T) (sources map[int]string, maxScan, bodyMax int) {
+// nativeLua reads what the twins read: the source switch's ids, the detectors'
+// scan length, the multipart budget and the body window.
+func nativeLua(t *testing.T) (sources map[int]string, maxScan, multipart, bodyMax int) {
 	t.Helper()
 	read := func(p string) []byte {
 		b, err := os.ReadFile(p)
@@ -358,7 +365,13 @@ func nativeLua(t *testing.T) (sources map[int]string, maxScan, bodyMax int) {
 	if len(sources) == 0 {
 		t.Fatal("cfm_waf.lua native_source: no entry")
 	}
-	return sources, one(waf, nativeMaxScanRE), one("../../configs/lua/cfm_cfg.lua", nativeBodyMaxRE)
+	// 415 is compared only where the Lua reads what the engine does: its
+	// constant is the shipped budget, or nothing would ever be compared
+	multipart = one(waf, nativeMultipartRE)
+	if n := one("../../configs/lua/cfm_waf_detectors.lua", nativeDeepRE); n != multipart {
+		t.Errorf("NATIVE_415_BYTES = %d, body_scan_budget.multipart = %d", n, multipart)
+	}
+	return sources, one(waf, nativeMaxScanRE), multipart, one("../../configs/lua/cfm_cfg.lua", nativeBodyMaxRE)
 }
 
 func TestNativeWAFRules_Schema(t *testing.T) {
@@ -379,7 +392,7 @@ func TestNativeWAFRules_Schema(t *testing.T) {
 	if len(rules) == 0 {
 		t.Fatal("no rules")
 	}
-	sources, maxScan, bodyMax := nativeLua(t)
+	sources, maxScan, multipart, bodyMax := nativeLua(t)
 	twins := map[int]bool{}
 	for id := range sources {
 		twins[id] = true
@@ -391,7 +404,11 @@ func TestNativeWAFRules_Schema(t *testing.T) {
 			t.Errorf("rule %s: repeated (the engine would load neither)", id)
 		}
 		seen[id] = true
-		for _, p := range nativeRuleProblems(r, twins, maxScan, bodyMax, nativeEngineReleased) {
+		reads := maxScan
+		if n, _ := strconv.Atoi(id); nativeDeepRules[n] {
+			reads = multipart
+		}
+		for _, p := range nativeRuleProblems(r, twins, reads, bodyMax, nativeEngineReleased) {
 			t.Errorf("rule #%d (%s): %s", i, id, p)
 		}
 	}
@@ -429,7 +446,7 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		{`"head": 2048,`, `"scope": "whole",`, "past the window has no reader"},
 		{`"head": 2048,`, `"head": 2048, "scope": "window",`, `only "whole"`},
 		{`"head": 2048,`, ``, "a raw target needs head"},
-		{`"head": 2048,`, `"head": 4096,`, "max_scan_len is 2048"},
+		{`"head": 2048,`, `"head": 4096,`, "the Lua reads 2048 bytes"},
 		{`"head": 2048,`, `"head": 65536,`, "above waf_body_max_len"},
 		{`"head": 2048,`, `"head": 0,`, "a byte count"},
 		{`"raw_max": 2048,`, `"raw_max": 1024,`, "raw_max 1024"},
@@ -463,6 +480,14 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		if p := problems(strings.Replace(native402, c.from, c.to, 1), twin, 2); !strings.Contains(p, c.want) {
 			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
 		}
+	}
+	// an engine 3 check in a rule for engine 2: an engine 2 would leave it out
+	deep := strings.Replace(native402, `"v": "php_opener_loose"`, `"v": "php_short_tag"`, 1)
+	if p := problems(deep, twin, 3); !strings.Contains(p, `leg #1: check "php_short_tag" needs engine_min 3`) {
+		t.Errorf("an engine 3 check at engine_min 2: %q", p)
+	}
+	if p := problems(strings.Replace(deep, `"engine_min": 2`, `"engine_min": 3`, 1), twin, 3); p != "" {
+		t.Errorf("an engine 3 check at engine_min 3: %s", p)
 	}
 	if p := problems(`{"id": 402, "engine_min": 2, "legs": []}`, twin, 2); !strings.Contains(p, "a list of legs") {
 		t.Errorf("no legs: %q", p)
@@ -590,7 +615,7 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 		_ = json.Unmarshal(r["id"], &id)
 		inFile[id] = true
 	}
-	sources, _, _ := nativeLua(t)
+	sources, _, _, _ := nativeLua(t)
 	for id, src := range sources {
 		switch src {
 		case "lua", "shadow", "native":
@@ -608,26 +633,31 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 	}
 }
 
-// The engine's answers for rule 402 in waf_native_twins.tsv (what the Lua is
-// tested against) are of one rule, which the fixture names. The rule that ships
-// must be that one: otherwise a leg dropped, moved or retagged passes every test
+// The engine's answers for rules 402 and 415 in waf_native_twins.tsv (what the
+// Lua is tested against) are of the rules the fixture names. The rules that ship
+// must be those: otherwise a leg dropped, moved or retagged passes every test
 // here, and only the edge's shadow would say so.
-func TestNativeWAFRules_402IsTheRecordedRule(t *testing.T) {
+func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 	b, err := os.ReadFile("../../scripts/tests/fixtures/waf_native_twins.tsv")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?m)^# rule: (\{.*\})$`).FindAllSubmatch(b, -1)
-	if len(m) != 1 {
-		t.Fatalf("%d `# rule:` lines in the fixture, want 1", len(m))
+	recorded := map[string]any{}
+	for _, m := range regexp.MustCompile(`(?m)^# rule: (\{.*\})$`).FindAllSubmatch(b, -1) {
+		var r map[string]any
+		if err := json.Unmarshal(m[1], &r); err != nil {
+			t.Fatal(err)
+		}
+		recorded[fmt.Sprint(r["id"])] = r
 	}
-	var recorded, shipped any
-	if err := json.Unmarshal(m[0][1], &recorded); err != nil {
-		t.Fatal(err)
+	if len(recorded) != 2 || recorded["402"] == nil || recorded["415"] == nil {
+		t.Fatalf("`# rule:` lines in the fixture for %d rules, want 402 and 415", len(recorded))
 	}
+	shipped := map[string]any{}
 	_, rules := readNativeRules(t)
 	for _, r := range rules {
-		if string(r["id"]) != "402" {
+		id := string(r["id"])
+		if recorded[id] == nil {
 			continue
 		}
 		// what the engine does not evaluate
@@ -638,12 +668,16 @@ func TestNativeWAFRules_402IsTheRecordedRule(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := json.Unmarshal(j, &shipped); err != nil {
+		var v any
+		if err := json.Unmarshal(j, &v); err != nil {
 			t.Fatal(err)
 		}
+		shipped[id] = v
 	}
-	if !reflect.DeepEqual(recorded, shipped) {
-		t.Errorf("configs/cfm-waf.rules' 402 is not the rule the fixture's answers are of\n shipped: %v\nrecorded: %v", shipped, recorded)
+	for id := range recorded {
+		if !reflect.DeepEqual(recorded[id], shipped[id]) {
+			t.Errorf("configs/cfm-waf.rules' %s is not the rule the fixture's answers are of\n shipped: %v\nrecorded: %v", id, shipped[id], recorded[id])
+		}
 	}
 }
 
