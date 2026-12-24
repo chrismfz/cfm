@@ -210,7 +210,8 @@ func TestRecordsLongerThanA64(t *testing.T) {
 		mmdbtest.Net{CIDR: "2a02:587:5:7::/65", Record: city("SE")},
 		mmdbtest.Net{CIDR: "2a02:587:5:8::1/128", Record: city("GR")}, // as around it
 		mmdbtest.Net{CIDR: "2a02:587:5:6::5/128", Record: city("NO")}, // the first /64 again
-		mmdbtest.Net{CIDR: "2a02:587:5:6::9/128", Record: city("FI")})
+		mmdbtest.Net{CIDR: "2a02:587:5:6::9/128", Record: city("FI")},
+		mmdbtest.Net{CIDR: "3fff:0:0:1::/65", Record: city("GR")}) // the other half has no record
 	s := open(t, &c, nil)
 	tb, err := Build(s)
 	if err != nil {
@@ -223,7 +224,7 @@ func TestRecordsLongerThanA64(t *testing.T) {
 	if err != nil || r.Wrong != 0 || r.Below64 == 0 {
 		t.Errorf("%v %+v", err, r)
 	}
-	if tb.Divided64 != 2 { // /64s, not records: 5:6 has three, 5:8 none that differs
+	if tb.Divided64 != 3 { // /64s, not records: 5:6 has three, 5:8 none that differs
 		t.Errorf("Divided64 = %d", tb.Divided64)
 	}
 	if err := tb.refuse(nil, Limits{}); err == nil {
@@ -300,6 +301,7 @@ func TestDecodeRefusesADamagedFile(t *testing.T) {
 		"prefix twice":    func(b []byte) { copy(b[offPrefix+prefixLen:][:prefixLen], b[offPrefix:]) },
 		"unused prefix":   func(b []byte) { b[offPrefix+7*prefixLen] = 1 },
 		"header's end":    func(b []byte) { b[headerLen-1] = 1 },
+		"after the count": func(b []byte) { b[offDiv+4] = 1 },
 		"prefix length":   func(b []byte) { b[offPrefix+16] = 97 },
 		"prefix bits":     func(b []byte) { b[offPrefix+15] = 1 },
 		"prefix fields":   func(b []byte) { b[offPrefix+17] = 0 },
@@ -758,18 +760,91 @@ func TestRefuse(t *testing.T) {
 			t.Errorf("%s: %v", x.name, err)
 		}
 	}
-	divided := tab(KindMaxMind, 3000, 0)
-	divided.Divided64 = divided.Counts().IPv6 / 20
-	if err := divided.refuse(last, Limits{}); err != nil {
-		t.Errorf("one /64 in twenty: %v", err)
+	// 400 IPv6 ranges, n /64s divided
+	div := func(n int) *Table {
+		x := tab(KindMaxMind, 3000, 0)
+		x.start6, x.val6 = nil, nil
+		for i := range 400 {
+			x.start6, x.val6 = append(x.start6, uint64(i)<<48), append(x.val6, uint32(i%30+1))
+		}
+		x.Divided64 = n
+		return x
 	}
-	divided.Divided64++
-	if err := divided.refuse(last, Limits{}); err == nil || !strings.Contains(err.Error(), "--accept-shrink") {
-		t.Errorf("more than one /64 in twenty: %v", err)
+	for _, x := range []struct {
+		last, now int
+		lim       Limits
+		ok        bool
+	}{
+		{0, 0, Limits{}, true},
+		{0, 20, Limits{}, true}, // one in twenty
+		{0, 21, Limits{}, false},
+		{0, 21, Limits{AcceptShrink: true}, true},
+		{20, 31, Limits{}, false},  // nobody accepted 20: it is under the limit
+		{100, 100, Limits{}, true}, // accepted before
+		{100, 150, Limits{}, true},
+		{100, 151, Limits{}, false},
+	} {
+		if err := div(x.now).refuse(div(x.last), x.lim); (err == nil) != x.ok || err != nil && !strings.Contains(err.Error(), "--accept-shrink") {
+			t.Errorf("%+v: %v", x, err)
+		}
 	}
-	if err := divided.refuse(last, Limits{AcceptShrink: true}); err != nil {
-		t.Errorf("accepted, and refused: %v", err)
+	if err := div(21).refuse(nil, Limits{}); err == nil {
+		t.Error("the first table: 21 of 400 passed")
 	}
+}
+
+// What the operator accepted stays accepted: the daemon's own next build of
+// the same database neither fails nor asks again.
+func TestAnAcceptedDividedDatabase(t *testing.T) {
+	dir, put := setup(t)
+	was := DefaultLimits
+	DefaultLimits = Limits{Countries: 10, ASNs: 10}
+	defer func() { DefaultLimits = was }()
+	c, a := many(90)
+	put(enrich.CountryFileName, c)
+	put(enrich.ASNFileName, a)
+	var seen looked
+	look([]string{dir}, &seen)
+	divide := func(n int) {
+		for i := range n {
+			// a half without a record divides a /64 too
+			c.Nets = append(c.Nets, mmdbtest.Net{CIDR: fmt.Sprintf("2a10:%x::/65", i), Record: city("GR")})
+			a.Nets = append(a.Nets, mmdbtest.Net{CIDR: fmt.Sprintf("2a10:%x::1/128", i), Record: as(1)})
+		}
+		put(enrich.CountryFileName, c)
+		put(enrich.ASNFileName, a)
+	}
+	divide(100)
+	look([]string{dir}, &seen)
+	if st, err := LoadStatus(); err != nil || !strings.Contains(st.Error, "200 /64s are divided") || st.Divided64 != 200 {
+		t.Fatalf("%v %+v", err, st)
+	}
+	lim := DefaultLimits
+	lim.AcceptShrink, lim.Rebuild = true, true
+	if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil {
+		t.Fatalf("accepted: wrote=%v err=%v", wrote, err)
+	}
+	look([]string{dir}, &seen) // sees the operator's table, and has a build due
+	st, err := LoadStatus()
+	if err != nil || st.Error != "" || st.Divided64 != 200 || !seen.retry.IsZero() {
+		t.Fatalf("the daemon's next look: %v %+v, retry %v", err, st, seen.retry)
+	}
+	if tb, err := Load(); err != nil || tb.Divided64 != 200 {
+		t.Fatalf("the table does not remember: %v %+v", err, tb)
+	}
+	if tb, _, err := InMemory(openAt(t, dir)); err != nil || tb.Refused() == nil {
+		t.Fatalf("a check does not say that a new node would refuse it: %v", err)
+	}
+}
+
+func openAt(t *testing.T, dir string) *Sources {
+	t.Helper()
+	s, err := OpenSources(filepath.Join(dir, enrich.CountryFileName), filepath.Join(dir, enrich.ASNFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
 }
 
 func TestUpdateFailures(t *testing.T) {

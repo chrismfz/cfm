@@ -81,9 +81,6 @@ func InMemory(s *Sources) (t *Table, size int, err error) {
 		}
 		t, err = Decode(b)
 		size = len(b)
-		if err == nil {
-			t.Divided64 = x.Divided64 // not in the file
-		}
 		return err
 	})
 	return t, size, err
@@ -235,10 +232,15 @@ func (t *Table) refuse(last *Table, lim Limits) error {
 	if lim.AcceptShrink {
 		return nil
 	}
-	if 20*t.Divided64 > n.IPv6 {
-		// a few /64s have their largest part's answer (IPLocate's file of
-		// 2026-12-24: 1.7 %); this many would mean a file that divides them
-		// as a rule
+	accepted := 0
+	if last != nil {
+		accepted = last.Divided64
+	}
+	// A few /64s have their largest part's answer (IPLocate's file of
+	// 2026-12-24: at most 1.7 %); this many would mean a file that divides
+	// them as a rule. Where the last table had many too, the operator took
+	// it: only half as many again are refused then.
+	if 20*t.Divided64 > n.IPv6 && 2*t.Divided64 > 3*accepted {
 		return fmt.Errorf("%d /64s are divided%s", t.Divided64, wayOut)
 	}
 	for _, f := range []struct {
