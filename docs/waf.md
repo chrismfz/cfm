@@ -1676,7 +1676,7 @@ from 2026-12-24) and not `cfm_body`: both read the raw body's first 2 KB. It is
 compared wherever the detector runs: not on the known archive-upload endpoints,
 nor when the rule is `disabled`, excluded on the vhost, or under
 `critical_only`. No disagreement is expected; `why=`
-(`php_superglobal_callable_why`) gives the body's length and where the first of
+(`php_superglobal_callable_why`) gives the bytes the Lua had and where the first of
 each name stands (`get:` … `server:`), called or not. The exception is 437's and
 438's below: an override of `php_webshell_max_scan_len`.
 
@@ -1695,7 +1695,7 @@ What differs from 402:
   that is `disabled`, excluded on the vhost, or under `critical_only`. A request
   an earlier block rule stops never gets this far.
 - **No disagreement is expected.** `why=` (`php_encoded_opener_why`) gives the
-  body's length and where the first `b64:` / `hex:` opener stands in the 2 KB (a
+  bytes the Lua had and where the first `b64:` / `hex:` opener stands in the 2 KB (a
   base64 one also where it is at no boundary). Any line is a bug, unless
   `cfm_waf_config.lua` overrides `php_webshell_max_scan_len`: the Lua then reads
   another length than the rule's fixed 2 KB (`head`).
