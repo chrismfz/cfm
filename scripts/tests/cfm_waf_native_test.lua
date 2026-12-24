@@ -494,6 +494,38 @@ do
   t, ext = twin({ { 'name="f"; filename="noext"', MVG } })
   check(t and ext == "none", "twin: no extension")
   check(det.detect_upload_content_whole("", {}) == nil and det.detect_upload_content_whole(nil, nil) == nil, "twin: no body")
+
+  -- why= names the classes the two may disagree on, and no byte of the body
+  set_only({ rule_upload_content_whole = "logonly" })
+  local function why(parts, ct)
+    local _, _, _, _, n = ask(NONE, form(parts, ct))
+    local _, last = lines("kind=waf_parity rule=426 ")
+    return n == 1 and last:match(" why=(.*)$") or "none"
+  end
+  local w = why({ { FILE, "x" }, { FILE, "zz <jsp:zz " .. MVG } })
+  check(w:find("^ct:form,ctl:1,len:%d+,files:2,joined:0,jsp:2@%d+/set/ok/no,mvg:2@%d+/set/ok/no$"), "426 why: " .. w)
+  w = why({ { 'name="f"; filename=""', "<jsp:x" } })
+  check(w:find(",jsp:1@%d+/empty/ok/no$"), "426 why, no filename: " .. w)
+  w = why({ { 'name="a]"; filename="a"', "x" }, { FILE, MVG } })
+  check(w:find(",mvg:2@%d+/set/bad/no$"), "426 why, behind a refused name: " .. w)
+  for _, m in ipairs({ "PK\3\4", "\31\139", "BZh9", "\253" .. "7zXZ\0", "Rar!\26", "7z\188\175\39\28" }) do
+    w = why({ { FILE, m .. " <jsp:x" } })
+    check(w:find(",jsp:1@%d+/set/ok/arc$"), "426 why, an archive: " .. w)
+  end
+
+  -- many files and the word in none of them: one pass, not one per file (the
+  -- first form took 100 ms here). The parse is not timed: it is warm.
+  local many = {}
+  for i = 1, 400 do many[i] = { FILE, "" } end
+  many[401] = { FIELD, ("<"):rep(6000) .. MVG }
+  local q = form(many)
+  local best = 1e9
+  for _ = 1, 5 do
+    local t0 = os.clock()
+    det.detect_upload_content_whole(q.body, q.headers)
+    best = math.min(best, os.clock() - t0)
+  end
+  check(best < 0.004, ("twin: 400 files took %.1f ms"):format(best * 1000))
   set_only({ rule_php_file_body = "logonly" })
 end
 

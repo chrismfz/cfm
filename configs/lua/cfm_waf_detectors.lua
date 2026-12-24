@@ -6646,8 +6646,7 @@ function _M.detect_upload_content_whole(body, headers)
     if has(lc, w[1]) then
       parts = parts or php_file_parts(body, php_content_type(headers))
       for _, f in ipairs(parts) do
-        local _, e = lc:find(w[1], f[2], true)
-        if e and e <= f[3] then
+        if has(lc:sub(f[2], f[3]), w[1]) then  -- never a find past the part: quadratic
           local ext = lower(f[1] or ""):match("%.([%w]+)$")
           return w[2], ext and ext:sub(1, 8) or "none"
         end
@@ -6655,6 +6654,37 @@ function _M.detect_upload_content_whole(body, headers)
     end
   end
   return nil
+end
+
+-- How rule 426 read a request, for its kind=waf_parity lines (as
+-- upload_content_why below, whose ct, ctl, ctl1, len, files and joined these
+-- are). Then, for the first file part holding each word: jsp / mvg
+-- <n>@<start>/<fn>/<name>/<arc>, where empty, bad and arc are the expected
+-- disagreements: a part PHP stores under no filename, one it refuses by its (or
+-- an earlier file's) name, an archive by its first bytes, which the engine skips
+-- unless its name is a script's.
+_M.ARCHIVE_MAGIC = { "pk\003\004", "pk\005\006", "pk\007\008", "\031\139", "bzh", "\253" .. "7zxz", "rar!", "7z\188\175" }
+function _M.upload_content_whole_why(body, headers)
+  local lc, at, refused, files = lower(body), {}, false, 0
+  local joined = each_multipart_field(body, php_content_type(headers), nil, function(fname, name, s, e)
+    files = files + 1
+    refused = refused or not mp_upload_name_ok(name)
+    local part
+    for i, w in ipairs(_M.WHOLE_NEEDLES) do
+      if not at[i] and has(lc, w[1]) then
+        part = part or lc:sub(s, e)
+        if has(part, w[1]) then
+          local arc = "no"
+          for _, m in ipairs(_M.ARCHIVE_MAGIC) do if part:sub(1, #m) == m then arc = "arc" end end
+          at[i] = files .. "@" .. s .. "/" .. (fname == "" and "empty" or "set") .. "/" .. (refused and "bad" or "ok") .. "/" .. arc
+        end
+      end
+    end
+  end)
+  local out = _M.upload_why_head(body, headers, files, joined)
+  if at[1] then out[#out + 1] = "jsp:" .. at[1] end
+  if at[2] then out[#out + 1] = "mvg:" .. at[2] end
+  return table.concat(out, ",")
 end
 
 -- How rule 402 read a request, for the kind=waf_parity line of a disagreement
@@ -6675,16 +6705,21 @@ end
 --            would make PHP not store it: fn:empty (no filename), name:bad (it,
 --            or a file before it, has a name PHP refuses). A part over
 --            max_file_uploads shows as a high <n>.
-function _M.upload_content_why(body, headers)
-  headers = headers or {}
+function _M.upload_why_head(body, headers, files, joined)
   local out = {}
   local function add(k, v) out[#out + 1] = k .. ":" .. v end
-  local ct = php_content_type(headers)
-  add("ct", php_media_type(ct) == "multipart/form-data" and "form" or "other")
+  add("ct", php_media_type(php_content_type(headers)) == "multipart/form-data" and "form" or "other")
   local lines = headers["content-type"] or headers["Content-Type"]
   add("ctl", type(lines) == "table" and #lines or 1)
   if type(lines) == "table" and lines[1] == "" then add("ctl1", "empty") end
   add("len", #body)
+  add("files", files)
+  add("joined", joined and 1 or 0)
+  return out
+end
+function _M.upload_content_why(body, headers)
+  headers = headers or {}
+  local ct = php_content_type(headers)
   local max = CFG.max_scan_len
   local files, refused, hit = 0, false, nil
   local joined = each_multipart_field(body, ct, nil, function(fname, name, s, e)
@@ -6699,8 +6734,8 @@ function _M.upload_content_why(body, headers)
       end
     end
   end)
-  add("files", files)
-  add("joined", joined and 1 or 0)
+  local out = _M.upload_why_head(body, headers, files, joined)
+  local function add(k, v) out[#out + 1] = k .. ":" .. v end
   local b = lower(cap(body, max))
   for _, w in ipairs({ { "php", "<?php" }, { "jsp", "<jsp:" }, { "mvg", "push graphic-context" } }) do
     local at = b:find(w[2], 1, true)

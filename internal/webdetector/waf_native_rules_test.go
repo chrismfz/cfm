@@ -77,13 +77,16 @@ var nativeVocab = map[string]map[string]int{
 
 // nativeWholeRules: the rules whose own hit a match past the window is.
 // cfm_waf.lua's call site of each takes native_decide's second answer
-// (scripts/tests/cfm_waf_native_test.lua holds it to that); for any other rule a
-// past=1 match is only counted.
+// (a new id needs its own cases in scripts/tests/cfm_waf_native_test.lua, as 426
+// has); for any other rule a past=1 match is only counted.
 var nativeWholeRules = map[int]bool{426: true}
 
-// The engine's limits on a whole-body needle and on how many one condition needs
-// together (cfm-edge modules/cfm_waf/src/whole.rs).
-const nativeWholeNeedleMin, nativeWholeTogether = 5, 64
+// What a whole-scope rule may ask for here: the engine's shortest needle, and
+// less than its other limits (cfm-edge modules/cfm_waf/src/whole.rs, rules.rs:
+// 64 needles together, 32 ending at one byte, 16 KB in all, 16 operators), so
+// that no rule this lets through is left out for one. Needles count once per
+// target.
+const nativeWholeNeedleMin, nativeWholeNeedleMax, nativeWholeNeedles = 5, 256, 16
 
 // nativeRuleProblems checks one rule: the engine's schema, the registry, and
 // what CFM's readers can take today.
@@ -169,6 +172,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 	}
 
 	// cond: where / tf / match, of the rule, a leg or an all_of entry
+	wholeNeedles := 0
 	cond := func(at string, m map[string]json.RawMessage) {
 		num := func(k string) bool {
 			v, ok := m[k]
@@ -252,12 +256,13 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 			if whole {
 				var needles []string
 				_ = json.Unmarshal(o["v"], &needles)
-				if (op != "pm" && op != "pm_all") || o["negate"] != nil || len(needles) == 0 || len(needles) > nativeWholeTogether {
-					add("%sscope whole: only pm and pm_all of 1 to %d needles, not negated", at, nativeWholeTogether)
+				if (op != "pm" && op != "pm_all") || o["negate"] != nil || len(needles) == 0 {
+					add("%sscope whole: only pm and pm_all of a list of needles, not negated", at)
 				}
+				wholeNeedles += len(needles) * len(where)
 				for _, n := range needles {
-					if len(n) < nativeWholeNeedleMin || n != strings.ToLower(n) {
-						add("%sscope whole: needle %q: at least %d bytes, lower case", at, n, nativeWholeNeedleMin)
+					if len(n) < nativeWholeNeedleMin || len(n) > nativeWholeNeedleMax || n != strings.ToLower(n) {
+						add("%sscope whole: needle %q: %d to %d bytes, lower case", at, n, nativeWholeNeedleMin, nativeWholeNeedleMax)
 					}
 				}
 			}
@@ -311,6 +316,9 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 		}
 	} else {
 		tagged("", r)
+	}
+	if wholeNeedles > nativeWholeNeedles {
+		add("scope whole: %d needles, at most %d", wholeNeedles, nativeWholeNeedles)
 	}
 	return bad
 }
@@ -486,8 +494,10 @@ func TestNativeWAFRules_ScopeWhole(t *testing.T) {
 		{`"t": "file"`, `"t": "raw_head"`, `not for target "raw_head"`},
 		{`["lowercase"]`, `[]`, "tf must be lowercase alone"},
 		{`["lowercase"]`, `["php", "lowercase"]`, "tf must be lowercase alone"},
-		{`["<jsp:"]`, `["<jsp"]`, "at least 5 bytes, lower case"},
-		{`["<jsp:"]`, `["<JSP:"]`, "at least 5 bytes, lower case"},
+		{`["<jsp:"]`, `["<jsp"]`, "5 to 256 bytes, lower case"},
+		{`["<jsp:"]`, `["<JSP:"]`, "5 to 256 bytes, lower case"},
+		{`["<jsp:"]`, `["` + strings.Repeat("a", 257) + `"]`, "5 to 256 bytes, lower case"},
+		{`["<jsp:"]`, `["<jsp:"` + strings.Repeat(`, "<jsp:"`, 16) + `]`, "17 needles, at most 16"},
 		{`["<jsp:"]`, `[]`, "only pm and pm_all"},
 		{`["<jsp:"]`, `["<jsp:"], "negate": true`, "not negated"},
 		{`"op": "pm", "v": ["<jsp:"]`, `"op": "check", "v": "php_opener_loose"`, "only pm and pm_all"},
@@ -504,7 +514,9 @@ func TestNativeWAFRules_ScopeWhole(t *testing.T) {
 
 // A rule whose match past the window is its own hit has bytes behind it that no
 // Lua reads. Block needs its ban decided apart from the family's (402 arms
-// WAF_UPLOAD_CONTENT), so it is held until someone arms it on purpose.
+// WAF_UPLOAD_CONTENT), so it is held until someone arms it on purpose. (A
+// tripwire for that promotion: while the rule is logonly only the first half of
+// this test says anything.)
 func TestNativeWAFRules_WholeRulesAreHeld(t *testing.T) {
 	_, rules := readNativeRules(t)
 	inFile := map[int]bool{}
