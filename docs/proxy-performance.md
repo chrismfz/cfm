@@ -61,8 +61,8 @@ tells you what to tune next — don't guess.
 `http {}` level of `cfm-edge.conf` (panel listeners
 inherit it). Repeat visitors and mobile clients that drop/re-open
 connections skip the full handshake. No knobs, no caveats; session
-resumption bypasses `ssl_certificate_by_lua`, so it coexists with
-sslcollector's dynamic certs.
+resumption skips the certificate callback, so it coexists with the
+certificates cfm-edge picks per SNI.
 
 ## Knob 1b (default ON, matters only for HTTP/3): the HTTP/3 stream window
 

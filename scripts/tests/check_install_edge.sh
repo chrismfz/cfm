@@ -320,6 +320,18 @@ for fn in adopt_cfm_edge ensure_edge_listen_v6 print_next_steps; do
     || fail "$SCRIPT $fn: the cfm-edge config test must sit between snapshot_edge_logs and drop_test_created_logs"
 done
 
+# 5b. A cfm-edge without own= is refused before anything is staged.
+owfn="$(awk '/^require_own_store\(\)/,/^}/' "$SCRIPT")"
+[ -n "$owfn" ] || fail "$SCRIPT has no require_own_store"
+printf 'x cfm_certs_alone_v1\n' >"$tmp/old-edge"; printf 'x cfm_certs_own_v1\n' >"$tmp/new-edge"
+ow() { bash -c 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; EDGE_CONF_DIR=/x EDGE_SRC_CONF="$1" EDGE_BIN="$2"; eval "$3"; require_own_store' sh "$1" "$2" "$owfn"; }
+if out="$(ow configs/cfm-edge.conf "$tmp/old-edge" 2>&1)"; then fail "an old cfm-edge is not refused"; fi
+grep -qF 'upgrade cfm-edge' <<<"$out" || fail "the refusal does not say what to do: $out"
+ow configs/cfm-edge.conf "$tmp/new-edge" || fail "a cfm-edge with own= is refused"
+ow configs/cfm-edge.conf "$tmp/absent" 2>/dev/null || fail "an unreadable binary must be left to the config test"
+awk '/^adopt_cfm_edge\(\)/,/^}/' "$SCRIPT" | awk '/require_own_store/{a=NR} /mkdir -p "\$EDGE_CONF_DIR"/&&!m{m=NR} END{exit !(a&&m&&a<m)}' \
+  || fail "$SCRIPT adopt_cfm_edge: require_own_store must run before anything is written"
+
 # 6. sh -> bash re-exec guard in the installer, before any step.
 guard_tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp:-}" "$guard_tmp"' EXIT   # keeps the earlier trap's cleanup

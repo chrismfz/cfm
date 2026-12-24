@@ -71,7 +71,7 @@ readonly CFM_SHARED_LUA_DIR="/var/lib/cfm/lua"
 # other two installers: a missing module either takes the edge down or
 # silently disables an armed security control, so the pre-flight dies on it.
 readonly CFM_LUA_MANIFEST=(
-    cfm.lua cfm_body_facts.lua cfm_bridge_cfg.lua cfm_cache.lua cfm_cache_log.lua cfm_cfg.lua
+    cfm.lua cfm_body_facts.lua cfm_bridge_cfg.lua cfm_cache.lua cfm_cache_log.lua cfm_certs.lua cfm_cfg.lua
     cfm_clamav.lua cfm_clearance.lua cfm_decision.lua cfm_edgeban.lua cfm_filecache.lua cfm_ja4.lua
     cfm_fppolicy.lua cfm_geo.lua cfm_h3_config.lua cfm_hostmatch.lua cfm_ipkey.lua cfm_lockdown.lua
     cfm_origin_ka.lua cfm_panel.lua cfm_panel_hosts.lua cfm_panel_tunnel.lua
@@ -400,8 +400,20 @@ edge_test() {
     fi
 }
 
+# CFM's config has cfm-edge's own certificate store and no Lua one behind it
+# (docs/ssl-collector.md "Phase 4c"): a cfm-edge without own= refuses it. Say
+# so before anything is staged. An unreadable binary is unknown: the config
+# test decides.
+require_own_store() {
+    sed 's/#.*//' "$EDGE_SRC_CONF" | grep -E '^[[:space:]]*cfm_certs_shadow[[:space:]].*[[:space:]]own=on' >/dev/null || return 0
+    local rc=0
+    grep -qaF cfm_certs_own_v1 "$EDGE_BIN" || rc=$?
+    [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no own=, cfm-edge before 2026-12-24): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
+}
+
 adopt_cfm_edge() {
     [ -x "$EDGE_BIN" ] || die "$EDGE_BIN not found"
+    require_own_store
     mkdir -p "$EDGE_CONF_DIR"
     take_deploy_lock
     # A stage an earlier run left behind (killed with SIGKILL): ours only.

@@ -789,8 +789,10 @@ The mechanism, as jobs. Each is one `ngx_cfm` piece, shadow first, with the
 Lua it replaces kept as the fallback until every node runs a cfm-edge that
 carries it, then removed with its `edge-native/` record:
 
-1. **Certificates**: `sslcollector.lua` → `cfm_certs`. In progress (phase
-   3b serving on titan, virgo and rigel since 2026-12-18).
+1. **Certificates**: `sslcollector.lua` → `cfm_certs`. The shipped edge
+   configuration has no Lua certificate code (phase 4c step B,
+   `docs/ssl-collector.md`); the module leaves the package in step C, kept
+   whole in `edge-native/`.
 2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. In progress
    (shadow on all 8; the rules as data next).
 3. **Request reading and decoding**: `php_request_fields`

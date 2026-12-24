@@ -31,6 +31,9 @@ func nativeWorld(t *testing.T, now time.Time) (nat *edgeNativeCertState, snap *[
 		return snap[0].(string), snap[1].(bool), snap[2].(bool)
 	}
 	edgeHealthCertsDropIn = func() bool { return *drop }
+	oShipped := edgeHealthCertsShipped
+	t.Cleanup(func() { edgeHealthCertsShipped = oShipped })
+	edgeHealthCertsShipped = func() bool { return false }
 	return nat, snap, drop
 }
 
@@ -293,6 +296,16 @@ func TestNativeFresh_Own(t *testing.T) {
 		}
 		if f["evidence"].(map[string]any)["native_own"] != c.own {
 			t.Errorf("%s: evidence %v", c.name, f["evidence"])
+		}
+		// step B: the same verdict, no native_lua_store line, no switch named
+		nat.luaStore = ""
+		edgeHealthCertsShipped = func() bool { return true }
+		f = runL(now)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
+			t.Errorf("%s, shipped: %v", c.name, f)
+		}
+		if next, _ := f["next"].(string); strings.Contains(next, "cfm edge certs") || strings.Contains(next, "native off") {
+			t.Errorf("%s, shipped: names a switch: %q", c.name, next)
 		}
 	}
 }

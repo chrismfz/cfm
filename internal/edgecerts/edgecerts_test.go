@@ -743,3 +743,60 @@ func TestOwnParam(t *testing.T) {
 		}
 	}
 }
+
+// Phase 4c step B: CFM's configuration holds the directive, and the drop-in
+// beside it is not read.
+func TestShipped(t *testing.T) {
+	dir := t.TempDir()
+	oM, oD := MainConf, DropIn
+	defer func() { MainConf, DropIn = oM, oD }()
+	MainConf, DropIn = filepath.Join(dir, "nginx.conf"), filepath.Join(dir, "cfm-certs.conf")
+	write := func(p, s string) {
+		if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() State { var s State; s.ReadFile(); return s }
+
+	if s := read(); s.Exists || s.Shipped || s.File() != DropIn {
+		t.Fatalf("no files: %+v", s)
+	}
+	write(DropIn, "cfm_certs_shadow /d.json serve=on;\n")
+	write(MainConf, "http {\n    # cfm_certs_shadow /d.json own=on;\n    include /etc/cfm-edge/cfm-certs.con[f];\n}\n")
+	if s := read(); !s.Exists || s.Shipped || !s.ServeParam || s.WayOut() == "" {
+		t.Fatalf("an older configuration: %+v", s)
+	}
+	write(MainConf, "http {\n    cfm_certs_shadow /d.json blob=on own=on; # x\n}\n")
+	s := read()
+	if !s.Shipped || s.ServeParam || !s.Parsed.OwnOn() || s.FileErr != nil || s.File() != MainConf || s.WayOut() != "" {
+		t.Fatalf("shipped: %+v", s)
+	}
+	if on, err := Shipped(); !on || err != nil {
+		t.Fatal(on, err)
+	}
+	// unreadable is unknown, never the drop-in's word
+	if err := os.Remove(MainConf); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(MainConf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if s := read(); !s.Exists || s.FileErr == nil {
+		t.Fatalf("unreadable: %+v", s)
+	}
+	if _, err := Shipped(); err == nil {
+		t.Fatal("unreadable: no error")
+	}
+}
+
+// The configuration CFM ships is one these readers understand.
+func TestShippedConfiguration(t *testing.T) {
+	oM := MainConf
+	defer func() { MainConf = oM }()
+	MainConf = "../../configs/cfm-edge.conf"
+	var s State
+	s.ReadFile()
+	if !s.Shipped || s.FileErr != nil || !s.Parsed.OwnOn() || s.Parsed.Path() != "/var/lib/cfm/sslcollector/dump.json" {
+		t.Fatalf("%+v", s)
+	}
+}

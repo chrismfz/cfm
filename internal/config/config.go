@@ -1076,7 +1076,7 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 				cfg.MaxMind.Permalinks = m
 			}
 
-		// SSLCollector unix socket (the edge's ssl_certificate_by_lua)
+		// SSLCollector unix socket (cfm ssl; an older edge config's Lua store)
 		case "SSLCOLLECTOR_SOCK_ENABLE":
 			cfg.SSLCollectorSock.Enabled = parseBool(val)
 		case "SSLCOLLECTOR_SOCK_PATH":

@@ -20,7 +20,25 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The edge's certificates no longer go through its Lua** (phase 4c, step B).
+  The shipped `cfm-edge.conf` has cfm-edge's own certificate store switched on
+  for every node and no Lua certificate code: no `ssl_certificate_by_lua`, no
+  worker bootstrap, no 256 MB `sslcache`. `cfm edge certs` shows it as CFM's own
+  configuration and its switches refuse; the node's
+  `/etc/cfm-edge/cfm-certs.conf` stays on the disk, unread. **Way back: the
+  previous CFM package**, which reads that file again.
+- **Needs cfm-edge 1.31.11-20261224.020610 or later** (`own=`): upgrade both
+  together. The packages refuse an older one, and the edge config deploy leaves
+  the live configuration untouched on it, with a WARNING. Before an older
+  cfm-edge, install the older CFM first.
+- **`cfm edge on` waits for the edge to have a certificate.** With nothing to
+  serve yet (a new node) it waits 10 s, leaves the redirect off and lets the
+  daemon turn it on when there is one; `cfm edge panel on` refuses. A node
+  with no certificate at all stays behind its origin.
+- `/cfm-admin/lua-stats` reports `certs` in place of `sslcache`; the dashboard
+  shows either. The daemon no longer reloads the edge at its first
+  certificates: the store finds the file by itself.
 
 ## 2026.12.24
 

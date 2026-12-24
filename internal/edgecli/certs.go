@@ -68,6 +68,9 @@ import (
 // running config is new enough): that is what takes a node whose store
 // cannot serve out of the path. `alone off` and `native off` remove own= too.
 //
+// Where CFM's configuration holds the directive itself (phase 4c step B,
+// State.Shipped) every switch is refused: there is no Lua store behind it.
+//
 // The drop-in itself (the store on or off) stays the operator's: this
 // command never creates or removes it.
 
@@ -132,15 +135,35 @@ func readCertsState() certsState {
 	return s
 }
 
+// certsBringUpToDate is the way out of a mismatch where the directive is
+// CFM's own configuration.
+const certsBringUpToDate = "upgrade cfm-edge, or restart the edge into the installed binary out of the path (cfm edge off, systemctl restart cfm-edge, cfm edge on)"
+
+// certsWayOut is what ends s's mismatch.
+func certsWayOut(s certsState) string {
+	if s.Shipped {
+		return certsBringUpToDate
+	}
+	return "run " + s.WayOut()
+}
+
 // certsSummary is the one-line state for `cfm edge` and `cfm edge certs`.
 func certsSummary(s certsState) (line string, bad bool) {
+	line, bad = certsMode(s)
+	if s.Shipped {
+		line += "; it is CFM's own configuration (" + edgecerts.MainConf + "), not switched here"
+	}
+	return line, bad
+}
+
+func certsMode(s certsState) (line string, bad bool) {
 	switch {
 	case !s.Exists:
 		return "off (no " + edgecerts.DropIn + ")", false
 	case s.FileErr != nil:
-		line := fmt.Sprintf("UNKNOWN (%s: %v)", edgecerts.DropIn, s.FileErr)
+		line := fmt.Sprintf("UNKNOWN (%s: %v)", s.File(), s.FileErr)
 		if m := s.Mismatch(); m != "" {
-			line += "; it has " + strings.Join(s.MismatchParams(), "= and ") + "=, and " + m + ": run " + s.WayOut()
+			line += "; it has " + strings.Join(s.MismatchParams(), "= and ") + "=, and " + m + ": " + certsWayOut(s)
 		}
 		return line, true
 	}
@@ -174,7 +197,7 @@ func certsSummary(s certsState) (line string, bad bool) {
 		mode += "; parse=on (every pair parsed with OpenSSL at load; its line says parse_ms=)"
 	}
 	if m := s.Mismatch(); m != "" {
-		return mode + "; BROKEN: " + m + ": run " + s.WayOut(), true
+		return mode + "; BROKEN: " + m + ": " + certsWayOut(s), true
 	}
 	var unk []string
 	if len(s.Present()) > 0 {
@@ -250,6 +273,9 @@ const certsUsage = `Usage: cfm edge certs [status]
               on and well, on the same terms as alone on; the symbol is
               cfm_certs_own_v1
   own off     remove own= (back to alone on), test and RELOAD
+Where CFM's own configuration holds the directive (own=on, since phase 4c's
+step B) only status does anything: the switches are for a node whose live
+configuration is older.
 The drop-in itself is the operator's: this never creates or removes it.
 Turning serving or native on is a canary decision (docs/ssl-collector.md,
 "Phase 3b", "Phase 4a", "Phase 4b", "Phase 4c").
@@ -263,6 +289,9 @@ func runCerts(args []string, d deps) int {
 	sub := "status"
 	if len(args) > 0 {
 		sub = args[0]
+	}
+	if sub != "status" && certsShippedRefusal(d, args) {
+		return 1
 	}
 	switch sub {
 	case "status":
@@ -316,6 +345,24 @@ func runCerts(args []string, d deps) int {
 		fmt.Fprintf(d.errOut, "edge certs: unknown subcommand %q\n\n%s", sub, certsUsage)
 		return 2
 	}
+}
+
+// certsShippedRefusal says, for a well-formed switch, that there is nothing
+// to switch: the directive is CFM's own configuration (phase 4c, step B).
+func certsShippedRefusal(d deps, args []string) bool {
+	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+		return false
+	}
+	known := false
+	for _, p := range edgecerts.Params {
+		known = known || p.Command == args[0]
+	}
+	if !known || !d.certs().Shipped {
+		return false
+	}
+	fmt.Fprintf(d.errOut, "edge certs: %s %s: nothing to switch here, nothing changed: cfm-edge's own store answers every handshake by CFM's configuration (%s) and there is no Lua store to go back to; %s\n",
+		args[0], args[1], edgecerts.MainConf, edgecerts.ShippedWayBack)
+	return true
 }
 
 // setServe edits the drop-in's serve=, tests, reloads and confirms.

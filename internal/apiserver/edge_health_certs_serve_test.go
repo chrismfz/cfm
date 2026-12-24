@@ -166,3 +166,32 @@ func TestCertsServeFindingCallback(t *testing.T) {
 		}
 	}
 }
+
+// Phase 4c step B: judged as ever, but no switch is a way out.
+func TestCertsServeFindingShipped(t *testing.T) {
+	own := edgecerts.State{Exists: true, Shipped: true, OwnParam: true, BlobParam: true, Parsed: edgecerts.Parsed{Own: "on", Blob: "on"},
+		BinServe: true, BinBlob: true, BinParse: true, BinCallback: true, BinAlone: true, BinOwn: true,
+		MasterPID: 9, MasterServe: true, MasterBlob: true, MasterParse: true, MasterCallback: true, MasterAlone: true, MasterOwn: true}
+	oldBin, oldMaster := own, own
+	oldBin.BinOwn, oldMaster.MasterOwn = false, false
+	for _, c := range []struct {
+		name, engine string
+		s            edgecerts.State
+		sev          string
+	}{
+		{"well, no package guard needed", "cfm-edge", own, "ok"},
+		{"old binary", "cfm-edge", oldBin, "warn"},
+		{"old master", "cfm-edge", oldMaster, "warn"},
+		{"edge down, old binary", "", oldBin, "warn"},
+	} {
+		var sev severityTracker
+		f := certsServeFinding(c.engine, c.s, &sev)
+		next, _ := f["next"].(string)
+		if f["severity"] != c.sev || strings.Contains(next, "certs own off") || strings.Contains(next, "``") {
+			t.Errorf("%s: %v", c.name, f)
+		}
+		if c.sev == "warn" && (!strings.Contains(next, "upgrade cfm-edge") || !strings.Contains(f["summary"].(string), edgecerts.MainConf)) {
+			t.Errorf("%s: %v", c.name, f)
+		}
+	}
+}

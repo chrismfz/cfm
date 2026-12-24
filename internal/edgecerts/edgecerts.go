@@ -5,7 +5,10 @@
 // `parse=` (every pair parsed with OpenSSL at load, a phase 4 prerequisite)
 // and its `callback=` (phase 4a: the native store answers a handshake first).
 //
-// The drop-in is the state: cfm-edge.conf includes it as
+// Since phase 4c's step B the directive is a line of CFM's own cfm-edge.conf
+// (MainConf, State.Shipped) and nothing here edits it. What follows is about
+// a node whose live configuration is older: there
+// the drop-in is the state, included as
 // /etc/cfm-edge/cfm-certs.con[f]. On the canaries it is the operator's own
 // file (one directive line and comments), so it is edited in place, never
 // rewritten from a template: only the one parameter asked for (serve=,
@@ -32,6 +35,42 @@ import (
 
 // DropIn is the drop-in cfm-edge.conf includes (a glob: absent = no store).
 var DropIn = "/etc/cfm-edge/cfm-certs.conf"
+
+// MainConf is the edge's live configuration. Since phase 4c's step B CFM's
+// own holds the directive itself (own=on, no Lua behind it) and does not
+// include DropIn, which then nobody reads: State reads the line there first.
+var MainConf = "/etc/cfm-edge/nginx.conf"
+
+// ShippedWayBack is what replaces `cfm edge certs ... off` where the
+// directive is CFM's own configuration.
+const ShippedWayBack = "the way back is the previous CFM package, whose configuration brings the edge's Lua store back"
+
+// ShippedLine is the directive's line in a main configuration (outside a
+// comment), and whether it has one.
+func ShippedLine(conf string) (string, bool) {
+	for _, raw := range strings.Split(conf, "\n") {
+		code, _ := codeAndComment(raw)
+		f := strings.Fields(code)
+		if len(f) > 0 && f[0] == Directive {
+			return code, true
+		}
+	}
+	return "", false
+}
+
+// Shipped reports whether the live configuration holds the directive itself.
+// An error (the file is there and cannot be read) is unknown, never "no".
+func Shipped() (bool, error) {
+	b, err := os.ReadFile(MainConf)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_, ok := ShippedLine(string(b))
+	return ok, nil
+}
 
 // EdgeBin is the installed cfm-edge binary.
 var EdgeBin = "/usr/sbin/cfm-edge"
@@ -451,7 +490,10 @@ func HasSymbol(path, sym string) (bool, error) {
 // State is the drop-in and the binaries, as `cfm edge certs` and
 // edge_health read them. Each Err means unknown, never "no".
 type State struct {
-	Exists     bool
+	Exists bool
+	// Shipped: the directive is in MainConf itself (CFM's configuration), so
+	// this is its line and not DropIn's, and no switch edits it
+	Shipped    bool
 	Parsed     Parsed
 	FileErr    error // unreadable, or a shape Parse refuses
 	ServeParam bool  // a serve= outside a comment (HasServeParam), whatever the shape
@@ -486,8 +528,27 @@ type State struct {
 	MasterExErr    error
 }
 
-// ReadFile reads the drop-in into s.
+// File is the file s was read from.
+func (s State) File() string {
+	if s.Shipped {
+		return MainConf
+	}
+	return DropIn
+}
+
+// ReadFile reads the directive into s: from MainConf where CFM's
+// configuration holds it, else from the drop-in.
 func (s *State) ReadFile() {
+	conf, err := os.ReadFile(MainConf)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.Exists, s.FileErr = true, err
+		return
+	}
+	if line, ok := ShippedLine(string(conf)); ok {
+		s.Shipped = true
+		s.setText(line)
+		return
+	}
 	b, err := os.ReadFile(DropIn)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -496,14 +557,18 @@ func (s *State) ReadFile() {
 		s.Exists, s.FileErr = true, err
 		return
 	}
+	s.setText(string(b))
+}
+
+func (s *State) setText(text string) {
 	s.Exists = true
-	s.ServeParam = HasServeParam(string(b))
-	s.BlobParam = HasParam(string(b), ParamBlob)
-	s.ParseParam = HasParam(string(b), ParamParse)
-	s.CallbackParam = HasParam(string(b), ParamCallback)
-	s.AloneParam = HasParam(string(b), ParamAlone)
-	s.OwnParam = HasParam(string(b), ParamOwn)
-	s.Parsed, s.FileErr = Parse(string(b))
+	s.ServeParam = HasServeParam(text)
+	s.BlobParam = HasParam(text, ParamBlob)
+	s.ParseParam = HasParam(text, ParamParse)
+	s.CallbackParam = HasParam(text, ParamCallback)
+	s.AloneParam = HasParam(text, ParamAlone)
+	s.OwnParam = HasParam(text, ParamOwn)
+	s.Parsed, s.FileErr = Parse(text)
 }
 
 // ReadBinaries reads the installed binary and, when pid > 0, the running
@@ -649,8 +714,12 @@ func (s State) MismatchParam() string {
 }
 
 // WayOut is the command(s) that remove what Mismatch is about: "cfm edge
-// certs serve off", "... blob off", or all of them joined by " and ".
+// certs serve off", "... blob off", or all of them joined by " and ". Where
+// the directive is CFM's configuration no switch removes it: "".
 func (s State) WayOut() string {
+	if s.Shipped {
+		return ""
+	}
 	var w []string
 	for _, p := range s.MismatchParams() {
 		w = append(w, OffCommand(p))

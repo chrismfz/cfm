@@ -314,8 +314,12 @@ local M = {}
 -- after every call. This module's own digest is of the key_pem string the
 -- payload already holds.
 --
--- NATIVE: this module's certificate callback is moving into cfm-edge
--- (ngx_cfm, cfm-edge NATIVE-CERTS.md; docs/ssl-collector.md "Phase 4a").
+-- NATIVE: this module's certificate callback has moved into cfm-edge
+-- (ngx_cfm, cfm-edge NATIVE-CERTS.md; docs/ssl-collector.md "Phase 4c, step
+-- B"). CFM's configuration does not use this file any more: it is shipped only
+-- for a live configuration from an older CFM (a deploy that was refused), and
+-- goes whole to edge-native/ in step C. What follows is about such a
+-- configuration.
 -- With `own=on` (phase 4c step A, `cfm edge certs own on`, off by default) the
 -- callback is cfm-edge's own: set_cert never runs and the store sleeps for good.
 -- Stage 3 where the drop-in says `callback=on` (`cfm edge certs native on`,

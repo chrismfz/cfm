@@ -388,11 +388,25 @@ local function geocache_stats(d)
   }
 end
 
+-- cfm-edge's own certificate store (cfm_certs.lua), where the configuration
+-- has no Lua store any more (no sslcache dict).
+local function certs_stats()
+  local ok, cc = pcall(require, "cfm_certs")
+  if not (ok and type(cc) == "table" and cc.stats) then
+    return { error = "cfm_certs_unavailable" }
+  end
+  local oks, st = pcall(cc.stats)
+  return oks and st or { error = "cfm_certs_failed" }
+end
+
 function _M.stats()
+  local sslcache = ngx.shared.sslcache
   return {
     ts        = ngx.now(),
     nginx     = nginx_worker_info(),
-    sslcache  = sslcache_stats(ngx.shared.sslcache),
+    -- one or the other: an older live configuration still has the Lua's store
+    sslcache  = sslcache and sslcache_stats(sslcache) or nil,
+    certs     = not sslcache and certs_stats() or nil,
     decisions = decisions_stats(ngx.shared.cfm_decisions),
     geocache  = geocache_stats(ngx.shared.cfm_geocache),
     cache     = cache_stats(ngx.shared.cfm_cache_stats),

@@ -118,6 +118,31 @@ do
   check(r2.ingest_lock == true, "F20: ingest_lock is read FRESH each call (not part of the cached scan)")
 end
 
+-- ── stats(): the Lua's store or cfm-edge's own, by the configuration ────────
+do
+  local f = assert(io.open("configs/lua/cfm_stats.lua")); local src = f:read("*a"); f:close()
+  -- the last functions of the module, with the others stubbed
+  local at = assert(src:find("local function certs_stats", 1, true))
+  local tail = src:sub(at)
+  local function stats(shared)
+    local env = setmetatable({ _M = {}, ngx = { now = function() return 1 end, shared = shared } }, { __index = _G })
+    for _, n in ipairs({ "nginx_worker_info", "decisions_stats", "geocache_stats", "cache_stats", "throttle_stats", "waf_config" }) do
+      env[n] = function() return {} end
+    end
+    env.sslcache_stats = function() return { ready = "1" } end
+    local fn = assert(loadstring(tail)); setfenv(fn, env)
+    return fn().stats()
+  end
+  package.loaded["cfm_certs"] = { stats = function() return { state = "ok" } end }
+  local s = stats({ sslcache = {} })
+  check(s.sslcache and s.sslcache.ready == "1" and s.certs == nil, "an older configuration: the Lua's store")
+  s = stats({})
+  check(s.sslcache == nil and s.certs and s.certs.state == "ok", "no sslcache dict: cfm-edge's own store")
+  package.loaded["cfm_certs"] = { stats = function() error("boom") end }
+  check(stats({}).certs.error == "cfm_certs_failed", "a raising cfm_certs")
+  package.loaded["cfm_certs"] = nil
+end
+
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " test(s) failed in cfm_stats_scan_cache_test.lua\n")
   os.exit(1)

@@ -21,6 +21,8 @@ func TestMain(m *testing.M) {
 	// No edge LuaJIT unless a test sets one: on a box with cfm-edge
 	// installed the panel Lua probe would otherwise run the real one.
 	edgeLuaJITRuntimes = func() []edgeengine.LuaJITRuntime { return nil }
+	// nor does an `on` ask a live edge on this box about its certificates
+	edgeStoreUnfit = func(int) string { return "" }
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)

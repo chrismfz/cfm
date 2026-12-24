@@ -435,7 +435,7 @@ $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
 
 ### Admin-only
 
-- `/cfm-admin/lua-stats` (`configs/cfm-edge.conf:1725`, `:3237`) — fleet-wide decision-cache / sslcache /
+- `/cfm-admin/lua-stats` (`configs/cfm-edge.conf:1725`, `:3237`) — fleet-wide decision-cache / certificate store (state and counts) /
   WAF-exclude / WAF-rule-mode stats, rendered inside the edge (Go cannot read
   nginx shdicts). Its admin gate is delegated to Go: `auth_request
   /__cfm_admin_auth_check` → `/api/v1/admin/authcheck` (`RequireAdmin`: `200`

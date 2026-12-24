@@ -411,6 +411,15 @@ func RunCLI(args []string, backend firewall.Backend) int {
 			fmt.Fprintln(os.Stderr, "dnat on failed:", err)
 			return 1
 		}
+		if why := waitEdgeStore(*httpPort); why != "" {
+			// The intent is kept: the daemon's failsafe turns the redirect on
+			// once the edge has answered well for a few seconds.
+			if err := PersistIntent(ScopeWeb, true); err != nil {
+				fmt.Fprintln(os.Stderr, "dnat on: warning: persist intent:", err)
+			}
+			fmt.Fprintf(os.Stderr, "dnat on: NOT YET: the edge has no certificate to serve (%s status=503%s), so every site would show the self-signed one. It is remembered: the cfm daemon turns the redirect on by itself once the edge can serve. Why it cannot: cfm edge check (certs-native-fresh)\n", edgeHealthPath, why)
+			return 1
+		}
 		if err := backend.DNATOn(*family, *table, *httpPort, *httpsPort); err != nil {
 			fmt.Fprintln(os.Stderr, "dnat on failed:", err)
 			dropRedirectToOtherPorts(backend, *family, *table, *httpPort, *httpsPort)
@@ -815,6 +824,10 @@ func runPanelCLI(args []string, backend firewall.Backend) int {
 		if *priority <= minNATChainPriority {
 			fmt.Fprintf(os.Stderr, "dnat cpanel on failed: priority %d is not a valid nat priority (must be above %d); nothing changed\n", *priority, minNATChainPriority)
 			return 2
+		}
+		if why := waitEdgeStore(getenvInt("HTTP_PORT", 9080)); why != "" {
+			fmt.Fprintf(os.Stderr, "dnat cpanel on refused: the edge has no certificate to serve (%s status=503%s), so the panels would show the self-signed one; nothing changed. Why: cfm edge check (certs-native-fresh)\n", edgeHealthPath, why)
+			return 1
 		}
 		// Intent is persisted only AFTER the full pipeline (listener
 		// reload, nft DNAT, allowlist accepts) succeeds. Writing it up
