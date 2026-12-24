@@ -32,7 +32,8 @@ import (
 //	152  the ASN database, the same
 //	232  8 IPv4 prefixes: 16 bytes address, u8 length (1-96), u8 fields,
 //	     6 bytes 0; ascending by address, then length; an unused one is 0
-//	424  0 up to 512
+//	424  u32 the divided /64s (Table.Divided64); a reader ignores it
+//	428  0 up to 512
 //	512  IPv6 range starts (u64, the upper half of the address)
 //	     IPv4 range starts (u32)
 //	     IPv6 pair indexes (u32), IPv4 pair indexes (u32)
@@ -57,6 +58,7 @@ const (
 	offDB     = 72
 	dbLen     = 80
 	offPrefix = 232
+	offDiv    = 424
 	prefixLen = 24
 	maxPrefix = 8
 
@@ -105,9 +107,10 @@ type pair struct {
 type Table struct {
 	Country, ASN DB
 	Prefixes     []Prefix
-	// Below64 is enrich.GeoRanges' count, over both databases. It is not in
-	// the file.
-	Below64    int
+	// Divided64 is enrich.GeoRanges' count, the two databases' added (one
+	// both divide counts twice). The file has it so that the next table is
+	// measured against what the operator accepted.
+	Divided64  int
 	rev        uint32
 	start6     []uint64
 	start4     []uint32
@@ -258,6 +261,7 @@ func (t *Table) Encode() ([]byte, error) {
 		copy(h, a[:])
 		h[16], h[17] = uint8(x.P.Bits()), x.Fields
 	}
+	le.PutUint32(b[offDiv:], uint32(t.Divided64))
 	for _, v := range t.start6 {
 		b = le.AppendUint64(b, v)
 	}
@@ -320,7 +324,8 @@ func Decode(b []byte) (*Table, error) {
 	if there == 0 {
 		return nil, errors.New("no database")
 	}
-	if !zero(b[offPrefix+nx*prefixLen : headerLen]) {
+	t.Divided64 = int(le.Uint32(b[offDiv:]))
+	if !zero(b[offPrefix+nx*prefixLen:offDiv]) || !zero(b[offDiv+4:headerLen]) {
 		return nil, errors.New("unknown data in the header")
 	}
 	for i := range nx {

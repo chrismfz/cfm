@@ -30,15 +30,15 @@ var EdgeBin = "/usr/sbin/cfm-edge"
 // Status is the last build's outcome. A refused build leaves the table as it
 // was, so Error can stand next to a good, older table.
 type Status struct {
-	At      time.Time `json:"at"`
-	Error   string    `json:"error,omitempty"`
-	Country string    `json:"country_db,omitempty"`
-	ASN     string    `json:"asn_db,omitempty"`
-	Seconds float64   `json:"seconds"`     // of the clock
-	CPU     float64   `json:"cpu_seconds"` // of the building thread
-	Bytes   int       `json:"bytes,omitempty"`
-	Counts  Counts    `json:"counts"`
-	Below64 int       `json:"records_below_64"`
+	At        time.Time `json:"at"`
+	Error     string    `json:"error,omitempty"`
+	Country   string    `json:"country_db,omitempty"`
+	ASN       string    `json:"asn_db,omitempty"`
+	Seconds   float64   `json:"seconds"`     // of the clock
+	CPU       float64   `json:"cpu_seconds"` // of the building thread
+	Bytes     int       `json:"bytes,omitempty"`
+	Counts    Counts    `json:"counts"`
+	Divided64 int       `json:"divided_64s"`
 }
 
 // Load reads and checks the table at Path.
@@ -131,7 +131,7 @@ func update(dirs []string, lim Limits, st *Status) (current bool, err error) {
 	b, t, err := makeTable(src, last, lim)
 	st.Seconds, st.CPU = time.Since(t0).Seconds(), (threadCPU() - cpu0).Seconds()
 	if t != nil {
-		st.Counts, st.Below64 = t.Counts(), t.Below64
+		st.Counts, st.Divided64 = t.Counts(), t.Divided64
 	}
 	if err != nil {
 		return false, err

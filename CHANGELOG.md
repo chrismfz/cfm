@@ -27,6 +27,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   cfm-edge the nodes run since 2026-12-24 has all they need, so no new edge
   package. The edge log compares the two as for 402 (`kind=waf_parity_summary …
   rule=437` / `rule=438`; `docs/waf.md`).
+- **The edge's country and ASN table no longer comes close to refusing
+  IPLocate's database.** The guard counted every record inside a divided /64;
+  IPLocate's country file of 2026-12-24 was at 3.6 % of a 5 % limit nobody
+  could override. It now counts the /64s (at most 1.7 % on that file), and
+  `cfm edge geo build --accept-shrink` takes one above it; the table remembers
+  what was accepted, so the daemon's next build is not refused for the same. No
+  node uses that database today, and nothing reads the table yet.
 
 ## 2026.12.24
 

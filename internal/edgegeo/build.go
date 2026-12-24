@@ -81,9 +81,6 @@ func InMemory(s *Sources) (t *Table, size int, err error) {
 		}
 		t, err = Decode(b)
 		size = len(b)
-		if err == nil {
-			t.Below64 = x.Below64 // not in the file
-		}
 		return err
 	})
 	return t, size, err
@@ -135,7 +132,7 @@ func Build(s *Sources) (*Table, error) {
 		}
 	}
 
-	t.Below64 = cc.Below64 + as.Below64
+	t.Divided64 = cc.Divided64 + as.Divided64
 	at := map[netip.Prefix]uint8{}
 	for _, p := range cc.IPv4At {
 		at[p] |= FieldCountry
@@ -207,8 +204,8 @@ type Limits struct {
 	// Countries and ASNs at least, for a database the last table did not
 	// have: nothing else tells an emptied one.
 	Countries, ASNs int
-	// AcceptShrink writes a smaller or older one all the same: the
-	// operator's word.
+	// AcceptShrink writes one that refuse would not take (smaller, older,
+	// too many divided /64s): the operator's word.
 	AcceptShrink bool
 	// Rebuild makes the table again from the databases it was made from.
 	Rebuild bool
@@ -232,13 +229,19 @@ func (t *Table) Refused() error { return t.refuse(nil, DefaultLimits) }
 // "no country" on most of the internet.
 func (t *Table) refuse(last *Table, lim Limits) error {
 	n := t.Counts()
-	if 20*t.Below64 > n.IPv6 {
-		// a few are the largest part's answer for a /64; this many would
-		// mean a file that divides them as a rule. No shrink: not accepted.
-		return fmt.Errorf("%d records longer than a /64", t.Below64)
-	}
 	if lim.AcceptShrink {
 		return nil
+	}
+	accepted := 0
+	if last != nil {
+		accepted = last.Divided64
+	}
+	// A few /64s have their largest part's answer (IPLocate's file of
+	// 2026-12-24: at most 1.7 %); this many would mean a file that divides
+	// them as a rule. Where the last table had many too, the operator took
+	// it: only half as many again are refused then.
+	if 20*t.Divided64 > n.IPv6 && 2*t.Divided64 > 3*accepted {
+		return fmt.Errorf("%d /64s are divided%s", t.Divided64, wayOut)
 	}
 	for _, f := range []struct {
 		what   string
