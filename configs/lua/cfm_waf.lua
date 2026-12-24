@@ -332,6 +332,7 @@ local CFG = {
   rule_upload_content     = "block",  -- webshell bytes / PHP tags inside uploaded file content
   rule_php_file_body = "block", -- rule 416: a POST / PUT / PATCH body that IS a PHP file (opens with <?php / <?=, or a GIF header and one), whatever its Content-Type says: 402 reads multipart, 404 reads textual types and only 2 KB, and a real form / JSON / XML body never opens with a PHP tag. A php://input dropper's upload, as dmkomotinis.gr's up.php took yavuzshell.php as application/octet-stream (2026-11-12). Promoted logonly→block 2026-11-17 (burn-in: 289 hits / 269 IPs in 7 days, the PHPUnit eval-stdin.php sweep and a PUT dropper, 0 FP); family WAF_PHP_WEBSHELL_BODY, ban held through a burn-in, armed 2026-11-24 (74 hits / 66 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_416 = 1.
   rule_upload_content_deep = "block", -- rule 415: 402's PHP/JSP openers (+ the `<?` short open tag) in each uploaded FILE, whole, where 402 reads only its head (added 2026-10-09). Promoted logonly→block 2026-11-24 (burn-in: one hit in 7 days on 8 nodes, a `.png` carrying `<?php` through Bricksforge's form_file_upload on novamotors.sa; the two admin media uploads of the first burn-in did not recur; 0 FP); ban held per rule (HoldAutoblock, RULE_415 = 0), since WAF_UPLOAD_CONTENT is armed by 402. Recorded late, with the held rules: a held block rule shadows armed ones.
+  rule_upload_content_whole = "logonly", -- rule 426 (WAF_UPLOAD_CONTENT): JSP (`<jsp:`) or ImageMagick MVG (`push graphic-context`) code anywhere in an uploaded file, where 402 reads the body's first 2 KB (added 2026-12-24). The first rule cfm-edge's native engine reads whole (scope: whole, configs/cfm-waf.rules): the Lua reads the 32 KB window it has, a match past it (tag _PAST) is the engine's alone. Without the engine (cfm edge waf / body off, an older cfm-edge) or on a challenge-resumed POST only the window is read. Logonly until its hits are read; a block promotion decides HoldAutoblock in the same change (WAF_UPLOAD_CONTENT is armed by 402). Not on is_known_legit_php_upload_endpoint.
   rule_body_facts_past     = "block", -- rule 418 (WAF_PHP_WEBSHELL_BODY): cfm-edge's body facts ($cfm_body_facts, ngx_cfm) saw PHP in a body with a marker past the 32 KB these rules read (past=1): PHP context (<?php, <?=, the verified short tag php_short, a webshell's name), or a call next to a request superglobal (sg_*; narrowed 2026-12-16, so a bare eval( in an article is not PHP). Shadow 2026-12-16..19: every hit was a code editor's save (WordPress's file editor newcontent, WPCode), which no longer counts since 2026-12-19 (cfm_waf_detectors BF_PAST_EDITOR_FIELDS: complete facts, the field once, the raw path); the replay of every node's facts (5.2 M lines) then left 0 hits, and the test address's samples answered as the container did. Block since 2026-12-19, ONLY for PHP context in an uploaded FILE (det.body_facts_past_enforced): the facts' past=1 is the body's, not the marker's, so a field whose <?php sits in the first 32 KB (a long post explaining PHP) would count once any marker ends past 32 KB (independent review); in a file that early <?php is 402's block already. A field (_FIELD), a call next to a superglobal (_SG_; the test corpus's PHP tutorial) and HIDDEN stay logonly in every mode: cfm-edge #83 reports past per marker (pm=1; a field then counts only on a marker that is itself past, a file on any PHP context once a marker of that part is past), but a second <?php block late in a post still counts, so fields wait for a burn-in; the enforced tag wins over a decoy part in front of it. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_418 = 0; WAF_PHP_WEBSHELL_BODY is armed by 416), so it runs late, with the held rules (after 419). <?= in a binary part counts only next to a call or a superglobal (bf_first_evidence). Not on is_known_legit_php_upload_endpoint. Off without the facts (an edge without ngx_cfm, cfm_body off): not reported, never "clean".
   rule_body_facts_disguise = "block", -- rule 419 (WAF_UPLOAD_CONTENT): the facts say an uploaded file is not what it claims, whole: a script name over other bytes or with another declared type (DISGUISE, `~mm`), or an image / PDF / audio file carrying a PHP marker (POLYGLOT). 402 / 412 / 415 read only what is within 32 KB. Shadow 2026-12-16..18; block since 2026-12-18: the replay of every body on 8 nodes after #2133 (3.2 M) found 12 hits, all attacks (.php as GIF / PNG with eval / system, wp-file-manager and comment-image shell uploads, the DedeCMS PNG), 0 FP. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_419 = 0), so it runs late, with the held rules (after 415). Not on is_known_legit_php_upload_endpoint. No facts (an older cfm-edge, cfm_body off): not reported, the rule stands down.
   rule_body_facts_glued    = "block", -- rule 420 (WAF_UPLOAD_CONTENT): the facts say `glued=1`: the body's own multipart delimiter stands inside an uploaded file, as a line of its own but not at a line's start (FACTS_GLUED). PHP can read other parts from such a body than the ones the facts list, so 418 / 419 cannot vouch for it. No browser or HTTP library puts its own delimiter there: they pick a random one. Block from the start (CLAUDE.md §6: the marker is the evasion itself), edge 403 only: the ban is held per rule (HoldAutoblock, RULE_420 = 0), so it runs late, last but for 613: a rule that names a payload keeps the headline. No exempt endpoint: a plugin zip or a snippet save has no such line either. An older cfm-edge does not write the key: not reported.
@@ -629,8 +630,10 @@ local CFG = {
   -- load, a challenge-resumed POST). A rule not listed is "lua". Only the
   -- rules configs/cfm-waf.rules carries mean anything here.
   -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rule 402 since
-  -- 2026-12-24; the Lua decides both.
-  native_source = { [402] = "shadow", [416] = "shadow" },
+  -- 2026-12-24; the Lua decides both. 426 reads each uploaded file whole: in
+  -- the window the Lua decides like the others, past it only the engine reads,
+  -- and its match is 426's own hit (logonly); "lua" here switches that off.
+  native_source = { [402] = "shadow", [416] = "shadow", [426] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -751,6 +754,7 @@ local RULE_IDS = {
   rule_upload_filename         = 401,
   rule_upload_content          = 402,
   rule_upload_content_deep     = 415,
+  rule_upload_content_whole    = 426,
   rule_body_facts_past         = 418,
   rule_body_facts_disguise     = 419,
   rule_body_facts_glued        = 420,
@@ -1000,6 +1004,7 @@ end
 -- decides those, and only those. past=1 is a match past the window the Lua
 -- reads: another answer than the rule's own, so it is counted and never taken
 -- for a hit of the rule (its ban would be armed by bytes its twin never saw).
+-- Rule 426 is the exception: made to read files whole, it takes both.
 -- No line (an older cfm-edge, no cfm_waf_rules drop-in, a body not read or
 -- cut short) is "not reported", never clean. A hit counts only for a rule
 -- this worker's own set loaded (cfm_waf_loaded_v1 with the line's set=), and
@@ -1032,7 +1037,8 @@ local function native_ffi()
   return native.loaded
 end
 
--- The line parsed: { set = "…", hits = { [id] = { tag =, t = } }, past = {the
+-- The line parsed: { set = "…", hits = { [id] = { tag =, t =, k = <a part's or
+-- a header's name, escaped by the module, or nil>, o = <offset> } }, past = {the
 -- same, for past=1}, nr = { [id] = true } }, or nil, why. Strict: a token
 -- after `done=1` that is not the module's grammar makes the whole line
 -- "malformed" (a newer format this reader does not know is not reported,
@@ -1062,7 +1068,7 @@ local function native_parse(line)
       local n = tonumber(id)
       local side = kv:sub(-1) == "1" and past or hits
       if side[n] or (side == hits and nr[n]) then return nil, "malformed" end
-      side[n] = { tag = tag, t = t }
+      side[n] = { tag = tag, t = t, k = kv:match("^k=([^;]*);"), o = tonumber(kv:match("o=(%d+);past=[01]$")) }
     end
   end
   return { set = set, hits = hits, past = past, nr = nr }
@@ -1071,7 +1077,8 @@ _M.native_parse = native_parse
 
 -- What the engine says of rule `id` on this request: "hit", tag | "miss", nil |
 -- nil, why (the Lua twin decides); a third value, the tag of a match past the
--- window (past=1), which is neither. `line` and `loaded` are seams for tests.
+-- window (past=1), which is neither, and a fourth, that match whole. `line` and
+-- `loaded` are seams for tests.
 local function native_verdict(id, line, loaded)
   if ngx and ngx.ctx and ngx.ctx.cfm_resumed_post then return nil, "resumed" end
   if line == nil and ngx and ngx.var then
@@ -1083,10 +1090,11 @@ local function native_verdict(id, line, loaded)
   loaded = loaded or native_ffi()
   if not loaded then return nil, "no_ffi" end
   if loaded(p.set, #p.set, id) ~= 1 then return nil, "not_loaded" end
-  local h, far = p.hits[id], p.past[id] and p.past[id].tag
-  if p.nr[id] then return nil, "nr", far end
-  if h then return "hit", h.tag, far end
-  return "miss", nil, far
+  local h, f = p.hits[id], p.past[id]
+  local far = f and f.tag
+  if p.nr[id] then return nil, "nr", far, f end
+  if h then return "hit", h.tag, far, f end
+  return "miss", nil, far, f
 end
 _M.native_verdict = native_verdict
 
@@ -1158,16 +1166,17 @@ _M._native_summary = summary
 -- same shape (a module-level function: no closure per request). `skipped`:
 -- the vhost excludes this rule or runs critical_only, so its answer is not
 -- used and nothing is compared. `why`, `body`: native_parity's. Returns the tag
--- that decides.
+-- that decides, and the engine's match past the window or nil: only a rule made
+-- for it (426) may read that one.
 local function native_decide(id, lua_tag, to_tag, headers, host, uri, skipped, why, body)
   local src = type(CFG.native_source) == "table" and CFG.native_source[id] or "lua"
   if src ~= "shadow" and src ~= "native" then return lua_tag end
   if skipped then return lua_tag end
-  local v, tag, far = native_verdict(id)
+  local v, tag, far, past = native_verdict(id)
   if far then native_count(id, "past") end
   if v == nil then
     native_count(id, tag)
-    return lua_tag
+    return lua_tag, past
   end
   local ntag = (v == "hit") and to_tag(tag, headers) or nil
   native_count(id, "compared")
@@ -1175,9 +1184,9 @@ local function native_decide(id, lua_tag, to_tag, headers, host, uri, skipped, w
   if ntag or lua_tag then
     native_count(id, (ntag and lua_tag) and "both_hit" or (lua_tag and "lua_only" or "native_only"))
   end
-  if src == "native" then return ntag end
+  if src == "native" then return ntag, past end
   if ntag ~= lua_tag then native_parity(id, lua_tag, ntag, host, uri, why, body, headers) end
-  return lua_tag
+  return lua_tag, past
 end
 _M.native_decide = native_decide
 
@@ -1185,8 +1194,8 @@ _M.native_decide = native_decide
 local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
--- Rule 402's engine tag is the Lua's own.
-local function native_tag_402(tag) return tag end
+-- Rule 402's engine tag is the Lua's own, and so is 426's.
+local function native_tag_same(tag) return tag end
 
 -- What this worker runs, for edge_health's waf-native-rules (the edge's
 -- /__ssl_debug?waf_set=<12 hex>&waf_ids=<id>,…, loopback only): the engine's
@@ -2348,7 +2357,7 @@ local function check_impl(ctx, st)
       -- say nothing, and that is no evidence.
       if det.upload_content_applies(headers) then
         local rid402 = RULE_IDS.rule_upload_content
-        tag = native_decide(rid402, tag, native_tag_402, headers, ctx.host, uri,
+        tag = native_decide(rid402, tag, native_tag_same, headers, ctx.host, uri,
           critical_only or (skip_rule_ids and skip_rule_ids[rid402]) or false,
           det.upload_content_why, body)
       end
@@ -3722,6 +3731,35 @@ local function check_impl(ctx, st)
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_PHP_WEBSHELL_BODY:FACTS_" .. tag, ttl, mode, RULE_IDS.rule_body_facts_past) then goto done end
         end
+      end
+    end
+  end
+
+  -- ── JSP / MVG code anywhere in an uploaded file (426) — logonly ───────────
+  -- In the late group already: a block promotion holds its ban first (402 arms
+  -- WAF_UPLOAD_CONTENT). A block above ends the check before it, so 402's and
+  -- 415's own hits do not show here.
+  do
+    local mode = rule_mode(CFG.rule_upload_content_whole, "logonly")
+    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload
+       and det.upload_content_applies(headers) then
+      local rid426 = RULE_IDS.rule_upload_content_whole
+      local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid426]) or false
+      local tag, ext = det.detect_upload_content_whole(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[426]) in the window: the Lua
+      -- decides. Past it nothing in Lua reads, and the engine's match is the hit.
+      local past
+      tag, past = native_decide(rid426, tag, native_tag_same, headers, ctx.host, uri, skipped)
+      local seen = tag and ("ext=" .. (ext or "-"))
+      if not tag and past then
+        tag = past.tag .. "_PAST"
+        seen = "o=" .. tostring(past.o) .. " part=" .. (past.k or "-")
+      end
+      if tag then
+        -- which file, for reading the hits: the body is logged nowhere
+        if not skipped then log_evidence(rid426, ctx.host, ip, seen) end
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_UPLOAD_CONTENT:" .. tag, ttl, mode, rid426) then goto done end
       end
     end
   end

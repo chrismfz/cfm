@@ -75,12 +75,23 @@ var nativeVocab = map[string]map[string]int{
 	"when":      {"method": 1, "ct": 1},
 }
 
+// nativeWholeRules: the rules whose own hit a match past the window is.
+// cfm_waf.lua's call site of each takes native_decide's second answer
+// (scripts/tests/cfm_waf_native_test.lua holds it to that); for any other rule a
+// past=1 match is only counted.
+var nativeWholeRules = map[int]bool{426: true}
+
+// The engine's limits on a whole-body needle and on how many one condition needs
+// together (cfm-edge modules/cfm_waf/src/whole.rs).
+const nativeWholeNeedleMin, nativeWholeTogether = 5, 64
+
 // nativeRuleProblems checks one rule: the engine's schema, the registry, and
 // what CFM's readers can take today.
 //
 //   - `scope: whole` reads past the Lua's window, so its hit is no answer of
-//     the rule's id, and cfm_waf.lua only counts a past=1 hit: refused until a
-//     rule of its own reads them.
+//     a rule whose twin reads the window alone (its ban would be armed by bytes
+//     the twin never saw): only a rule in nativeWholeRules may use it, never
+//     next to head or raw_max, with needles the engine's search takes.
 //   - every rule needs a Lua twin (an entry of CFG.native_source): when the
 //     engine is off, older, or did not have the input, the twin decides, and
 //     nothing yet reads a rule that has none.
@@ -176,8 +187,20 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 			return true
 		}
 		head, rawMax := num("head"), num("raw_max")
+		whole := false
 		if v, ok := m["scope"]; ok {
-			add("%sscope %s: nothing reads a match past the window yet", at, v)
+			whole = string(v) == `"whole"`
+			switch {
+			case !whole:
+				add("%sscope %s: only \"whole\"", at, v)
+			case !nativeWholeRules[id]:
+				add("%sscope %s: this rule's match past the window has no reader (nativeWholeRules)", at, v)
+			case engineMin < 2:
+				add("%sscope needs engine_min 2", at)
+			}
+			if whole && (head || rawMax) {
+				add("%sscope whole takes no head and no raw_max", at)
+			}
 		}
 		var where []map[string]json.RawMessage
 		if err := json.Unmarshal(m["where"], &where); err != nil || len(where) == 0 {
@@ -192,10 +215,13 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 					add("%swhere: unknown field %q", at, k)
 				}
 			}
-			if target == "raw" && !head {
+			if whole && target != "raw" && target != "file" {
+				add("%sscope whole: not for target %q", at, target)
+			}
+			if target == "raw" && !head && !whole {
 				add("%sa raw target needs head", at)
 			}
-			if target == "file" && !rawMax {
+			if target == "file" && !rawMax && !whole {
 				add("%sa file target needs raw_max", at)
 			}
 		}
@@ -208,6 +234,9 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 		for _, x := range tf {
 			vocab(at, "transform", x)
 		}
+		if whole && !reflect.DeepEqual(tf, []string{"lowercase"}) {
+			add("%sscope whole: tf must be lowercase alone", at)
+		}
 		var match []map[string]json.RawMessage
 		if err := json.Unmarshal(m["match"], &match); err != nil || len(match) == 0 {
 			add("%smatch %s: a list of operators", at, m["match"])
@@ -219,6 +248,18 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, maxSca
 			if op == "check" {
 				_ = json.Unmarshal(o["v"], &name)
 				vocab(at, "check", name)
+			}
+			if whole {
+				var needles []string
+				_ = json.Unmarshal(o["v"], &needles)
+				if (op != "pm" && op != "pm_all") || o["negate"] != nil || len(needles) == 0 || len(needles) > nativeWholeTogether {
+					add("%sscope whole: only pm and pm_all of 1 to %d needles, not negated", at, nativeWholeTogether)
+				}
+				for _, n := range needles {
+					if len(n) < nativeWholeNeedleMin || n != strings.ToLower(n) {
+						add("%sscope whole: needle %q: at least %d bytes, lower case", at, n, nativeWholeNeedleMin)
+					}
+				}
 			}
 			for k := range o {
 				if k != "op" && k != "v" && k != "negate" {
@@ -377,8 +418,8 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		t.Errorf("no twin: %q", p)
 	}
 	for _, c := range []struct{ from, to, want string }{
-		{`"head": 2048,`, `"scope": "whole",`, "nothing reads a match past the window yet"},
-		{`"head": 2048,`, `"head": 2048, "scope": "window",`, "nothing reads a match past the window yet"},
+		{`"head": 2048,`, `"scope": "whole",`, "past the window has no reader"},
+		{`"head": 2048,`, `"head": 2048, "scope": "window",`, `only "whole"`},
 		{`"head": 2048,`, ``, "a raw target needs head"},
 		{`"head": 2048,`, `"head": 4096,`, "max_scan_len is 2048"},
 		{`"head": 2048,`, `"head": 65536,`, "above waf_body_max_len"},
@@ -417,6 +458,111 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 	}
 	if p := problems(`{"id": 402, "engine_min": 2, "legs": []}`, twin, 2); !strings.Contains(p, "a list of legs") {
 		t.Errorf("no legs: %q", p)
+	}
+}
+
+// native426 is a short 426: a rule that reads files whole.
+const native426 = `{"id": 426, "name": "rule_upload_content_whole", "description": "x", "rev": 1, "engine_min": 2,
+ "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body", "when": {"method": ["POST"]},
+ "legs": [{"tag": "WHOLE_JSP_TAG", "where": [{"t": "file"}], "scope": "whole",
+   "tf": ["lowercase"], "match": [{"op": "pm", "v": ["<jsp:"]}]}]}`
+
+func TestNativeWAFRules_ScopeWhole(t *testing.T) {
+	problems := func(rule string) string {
+		var r map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(rule), &r); err != nil {
+			t.Fatalf("%v in %s", err, rule)
+		}
+		return strings.Join(nativeRuleProblems(r, map[int]bool{426: true}, 2048, 32768, 2), "\n")
+	}
+	if p := problems(native426); p != "" {
+		t.Errorf("the short 426: %s", p)
+	}
+	for _, c := range []struct{ from, to, want string }{
+		{`"scope": "whole",`, `"scope": "whole", "head": 2048,`, "no head and no raw_max"},
+		{`"scope": "whole",`, `"scope": "whole", "raw_max": 2048,`, "no head and no raw_max"},
+		{`"scope": "whole",`, `"scope": "window",`, `only "whole"`},
+		{`"scope": "whole",`, ``, "a file target needs raw_max"},
+		{`"t": "file"`, `"t": "raw_head"`, `not for target "raw_head"`},
+		{`["lowercase"]`, `[]`, "tf must be lowercase alone"},
+		{`["lowercase"]`, `["php", "lowercase"]`, "tf must be lowercase alone"},
+		{`["<jsp:"]`, `["<jsp"]`, "at least 5 bytes, lower case"},
+		{`["<jsp:"]`, `["<JSP:"]`, "at least 5 bytes, lower case"},
+		{`["<jsp:"]`, `[]`, "only pm and pm_all"},
+		{`["<jsp:"]`, `["<jsp:"], "negate": true`, "not negated"},
+		{`"op": "pm", "v": ["<jsp:"]`, `"op": "check", "v": "php_opener_loose"`, "only pm and pm_all"},
+		{`"engine_min": 2,`, `"engine_min": 1,`, "scope needs engine_min 2"},
+	} {
+		if n := strings.Count(native426, c.from); n != 1 {
+			t.Fatalf("%q stands %d times in the sample", c.from, n)
+		}
+		if p := problems(strings.Replace(native426, c.from, c.to, 1)); !strings.Contains(p, c.want) {
+			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
+		}
+	}
+}
+
+// A rule whose match past the window is its own hit has bytes behind it that no
+// Lua reads. Block needs its ban decided apart from the family's (402 arms
+// WAF_UPLOAD_CONTENT), so it is held until someone arms it on purpose.
+func TestNativeWAFRules_WholeRulesAreHeld(t *testing.T) {
+	_, rules := readNativeRules(t)
+	inFile := map[int]bool{}
+	for _, r := range rules {
+		var id int
+		_ = json.Unmarshal(r["id"], &id)
+		inFile[id] = strings.Contains(string(r["legs"])+string(r["scope"]), `"whole"`)
+	}
+	for id := range nativeWholeRules {
+		reg, ok := WAFRuleByID(id)
+		if !ok || !inFile[id] {
+			t.Errorf("rule %d: registered %v, whole in configs/cfm-waf.rules %v", id, ok, inFile[id])
+		}
+		if reg.DefaultMode == "block" && !reg.HoldAutoblock {
+			t.Errorf("rule %d blocks with its ban armed: set HoldAutoblock, or change this test on purpose", id)
+		}
+	}
+}
+
+// 426's legs, in the rules file and in its Lua twin (WHOLE_NEEDLES): the same
+// words under the same tags in the same order.
+func TestNativeWAFRules_426Words(t *testing.T) {
+	b, err := os.ReadFile("../../configs/lua/cfm_waf_detectors.lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := regexp.MustCompile(`(?ms)^_M\.WHOLE_NEEDLES = \{$.*?^\}$`).Find(b)
+	var lua, file []string
+	for _, m := range regexp.MustCompile(`\{ "([^"]+)",\s*"([A-Z0-9_]+)" \}`).FindAllSubmatch(table, -1) {
+		lua = append(lua, string(m[2])+" "+string(m[1]))
+	}
+	_, rules := readNativeRules(t)
+	for _, r := range rules {
+		if string(r["id"]) != "426" {
+			continue
+		}
+		var legs []struct {
+			Tag   string `json:"tag"`
+			Where []struct {
+				T string `json:"t"`
+			} `json:"where"`
+			Match []struct {
+				Op string   `json:"op"`
+				V  []string `json:"v"`
+			} `json:"match"`
+		}
+		if err := json.Unmarshal(r["legs"], &legs); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range legs {
+			if len(l.Where) != 1 || l.Where[0].T != "file" || len(l.Match) != 1 || l.Match[0].Op != "pm" || len(l.Match[0].V) != 1 {
+				t.Fatalf("leg %s: the twin reads one word in uploaded files", l.Tag)
+			}
+			file = append(file, l.Tag+" "+l.Match[0].V[0])
+		}
+	}
+	if len(lua) < 2 || !reflect.DeepEqual(lua, file) {
+		t.Errorf("the Lua looks for %q, configs/cfm-waf.rules for %q", lua, file)
 	}
 }
 

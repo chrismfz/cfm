@@ -1634,9 +1634,10 @@ Two tokens an engine 2 writes:
 
 - `nr=<id>,…` names the rules whose input the engine did not have on this
   request. The Lua decides those, and only those (`nr=` in the summary).
-- `past=1` marks a match past the 32 KB the Lua reads. It is counted
-  (`past=`) and never taken for a hit of the rule: the rule's ban would be
-  armed by bytes its Lua twin never saw.
+- `past=1` marks a match past the 32 KB the Lua reads. For 416 and 402 it is
+  counted (`past=`) and never taken for a hit of the rule: the rule's ban
+  would be armed by bytes its Lua twin never saw. Rule 426 is made for it: the
+  match is its own hit.
 
 **A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
 carry a rule whose `engine_min` is above the node's engine; the engine leaves
@@ -1644,6 +1645,40 @@ it out and the Lua decides it. `cfm edge waf on` and `edge_health` check M
 (`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
 (`internal/edgewaf`), never from the reason the engine prints: every rule with
 `engine_min` at most the engine's must be loaded, any other may be missing.
+
+### Rule 426 — `rule_upload_content_whole`
+
+`WAF_UPLOAD_CONTENT:WHOLE_<what>[_PAST]`, **`logonly`** since 2026-12-24. JSP
+(`<jsp:`, `WHOLE_JSP_TAG`) or ImageMagick MVG (`push graphic-context`,
+`WHOLE_IMAGEMAGICK_MVG`) code anywhere in an uploaded file, however large. 402
+blocks the same two in the first 2 KB of the body. PHP is not here: 402, 415
+and 418 read it.
+
+It is the first rule cfm-edge's native engine reads **whole** (`scope: whole`
+in `configs/cfm-waf.rules`, engine 2):
+
+- **In the first 32 KB the Lua decides** (`detect_upload_content_whole`), and
+  the engine's answer is compared as for 402 (`kind=waf_parity rule=426`).
+- **Past it only the engine reads.** Its match is the hit, tagged `_PAST`. That
+  needs `cfm edge waf on` and `cfm_body on`; without them, on an older
+  cfm-edge, or on a challenge-resumed POST, the rest of the file is not read,
+  and nothing says so but the `no_line=` / `not_loaded=` / `nr=` / `resumed=`
+  counts of the summary line. `CFG.native_source[426] = "lua"` switches that
+  part off.
+- A `[cfm_waf] evidence rule=426` line says which file: `ext=<extension>` in the
+  first 32 KB, `o=<offset> part=<field name>` past it (at most one a minute
+  per client).
+- It stands down on the installer and editor endpoints, like 402. A rule that
+  blocks first ends the check, so 402's own hits do not show here. The engine
+  skips an archive under a name that is no script's, which the Lua reads: a
+  `lua_only` disagreement on a `.zip` is expected.
+
+**Before a promotion to `block`:** read the hits, and decide the ban in the same
+change (`HoldAutoblock`; 402 arms the family,
+`TestNativeWAFRules_WholeRulesAreHeld` fails otherwise). `<jsp:` is five bytes
+in any case, so chance finds one in about 140 GB of random bytes (compressed
+images, video). A `_PAST` hit on a real photo or video is that, and at `block`
+the JSP leg needs longer words or fewer file classes.
 
 ### Rule 417 — `rule_php_webshell_body_deep`
 

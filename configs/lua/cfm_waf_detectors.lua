@@ -6627,6 +6627,36 @@ function _M.detect_upload_content(body, headers)
   return nil
 end
 
+-- Rule 426: JSP or ImageMagick MVG code anywhere in an uploaded file, in the
+-- bytes the Lua has (32 KB). The Lua twin of 426 in configs/cfm-waf.rules, whose
+-- legs run in this order; cfm-edge's engine reads the rest of the file. Returns
+-- the tag and the file's extension (a-z0-9, up to 8; "none"). PHP is 402's,
+-- 415's and 418's.
+_M.WHOLE_NEEDLES = {
+  { "<jsp:",                "WHOLE_JSP_TAG" },
+  { "push graphic-context", "WHOLE_IMAGEMAGICK_MVG" },
+}
+function _M.detect_upload_content_whole(body, headers)
+  if not body or body == "" then return nil end
+  headers = headers or {}
+  if not _M.upload_content_applies(headers) then return nil end
+  local lc = lower(body)
+  local parts
+  for _, w in ipairs(_M.WHOLE_NEEDLES) do
+    if has(lc, w[1]) then
+      parts = parts or php_file_parts(body, php_content_type(headers))
+      for _, f in ipairs(parts) do
+        local _, e = lc:find(w[1], f[2], true)
+        if e and e <= f[3] then
+          local ext = lower(f[1] or ""):match("%.([%w]+)$")
+          return w[2], ext and ext:sub(1, 8) or "none"
+        end
+      end
+    end
+  end
+  return nil
+end
+
 -- How rule 402 read a request, for the kind=waf_parity line of a disagreement
 -- with the native engine (cfm_waf.lua native_parity): numbers and fixed words,
 -- never the body's bytes. What tells an expected disagreement from a bug
