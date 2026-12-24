@@ -35,6 +35,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   out of the path (`CERTS/WRONG_ALL`); fewer is an alert only (`CERTS/WRONG`).
   `CFM_DNAT_FAILSAFE_CERTS=0` turns the action off.
 
+### Fixed
+- **WAF: the reader of PHP's short echo tag (rules 402, 412, 415, 432) keeps
+  what it has already read of an upload.** Same answers, less work.
+
 ## 2026.12.23
 
 ### Added

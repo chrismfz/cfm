@@ -6259,9 +6259,8 @@ end
 -- construct or a call `name(`): it is two bytes. PHP whitespace only (space,
 -- tab, CR, LF; not Lua's %s). The comment ends are found once per string and
 -- binary-searched (a later opener can sit inside an earlier one's comment),
--- and the skips, expression reads and short-tag reads are memoized by where
--- they land, so openers that share a long tail (comments, blanks, a long
--- name) read it once.
+-- and the skips, expression reads, short-tag reads, strings and what follows an
+-- operand are memoized by where they land.
 local SHORT_ECHO_WORDS = {
   echo = true, print = true, new = true, eval = true, include = true, include_once = true,
   require = true, require_once = true, exit = true, die = true, clone = true, throw = true,
@@ -6289,6 +6288,10 @@ local function has_php_short_echo(s, open_tag)
   local skip_memo = { {}, {} }     -- [lead and 1 or 2][landing] = result (false: to the end)
   local expr_memo = {}             -- [pos * 2 + chained] = result
   local open_memo = {}             -- [landing * 2 + glued] = result
+  local start_memo = {}            -- the same behind the empty statements
+  local behind_memo = {}           -- [landing] = operand_end's answer
+  local quote_memo = { {}, {} }    -- [' and "][quote or backslash] = the closing quote (false: none)
+  local vars                       -- where a "…" string puts a value in (lazy)
   local function ws(c) return c == " " or c == "\t" or c == "\r" or c == "\n" end
   -- Whitespace and comments from i; with `lead` (operand position), also `@`
   -- and `\`, and `#[` is an attribute, not a comment. The index after them,
@@ -6331,16 +6334,77 @@ local function has_php_short_echo(s, open_tag)
   end
   -- The closing quote of the string opening at i (escapes honoured), or nil.
   local function string_end(i)
-    local pat = (s:sub(i, i) == "'") and "['\\]" or '["\\]'
+    local single = s:sub(i, i) == "'"
+    local pat = single and "['\\]" or '["\\]'
+    local memo, landed, res = quote_memo[single and 1 or 2], {}, false
     local j = i + 1
     while true do
       local k = s:find(pat, j)
-      if not k then return nil end
-      if s:byte(k) ~= 92 then return k end
+      if not k then break end
+      if memo[k] ~= nil then res = memo[k]; break end
+      landed[#landed + 1] = k
+      if s:byte(k) ~= 92 then res = k; break end
       j = k + 2
     end
+    for _, k in ipairs(landed) do memo[k] = res end
+    return res or nil
+  end
+  -- Does the "…" string from i to its closing quote at e hold `$name`, `${`
+  -- or `{$`?
+  local function interpolates(i, e)
+    if not vars then
+      vars = {}
+      local k = s:find("$", 1, true)
+      while k do
+        if s:sub(k - 1, k - 1) == "{" then vars[#vars + 1] = k - 1 end
+        if s:find("^[%a_{]", k + 1) then vars[#vars + 1] = k end
+        k = s:find("$", k + 1, true)
+      end
+    end
+    local p = first_at_or_after(vars, i + 1)
+    return p ~= nil and p + 1 < e
   end
   local function heredoc_at(i) return s:find("^<<<[ \t]*['\"]?[%a_]", i) ~= nil end
+  -- What follows an operand that ends before j: closing brackets, then a
+  -- binary operator (up to three characters, or and / or / xor), cut before a
+  -- comment or a heredoc it ran into. An index `[` is read into; a `(` after an
+  -- operand calls it. true: code; false: the expression ends; a number: where
+  -- the next operand is to come.
+  local function operator_at(j)
+    local cj = s:sub(j, j)
+    if cj == "(" then return true end
+    if cj == "[" then return j + 1 end
+    local o = s:match(SE_OP, j)
+    if not o then
+      local w, wo = s:match("^([%a_][%w_]*)()", j)
+      return (w == "and" or w == "or" or w == "xor") and wo
+    end
+    if s:sub(j, o - 1):find("?>", 1, true) then return false end  -- the tag ends
+    for p = j, o - 1 do
+      local two = s:sub(p, p + 1)
+      if two == "/*" or two == "//" or s:sub(p, p + 2) == "<<<" then o = p; break end
+    end
+    if o == j then return heredoc_at(j) end
+    local sc = s:sub(j, o - 1):find(";", 1, true)
+    if sc then                                      -- a statement starts
+      local r = skip(j + sc, true)
+      return r ~= nil and r <= n and s:sub(r, r + 1) ~= "?>"
+    end
+    return o
+  end
+  local function operand_end(j)
+    local landed, res = {}, false
+    j = skip(j, false)
+    while j do
+      if behind_memo[j] ~= nil then res = behind_memo[j]; break end
+      landed[#landed + 1] = j
+      local c = s:sub(j, j)
+      if c ~= ")" and c ~= "]" then res = operator_at(j); break end
+      j = skip(j + 1, false)
+    end
+    for _, k in ipairs(landed) do behind_memo[k] = res end
+    return res
+  end
   local function expr_at(i)
     local chained, keys, res = false, {}, nil
     for _ = 1, SE_STEPS do
@@ -6366,10 +6430,7 @@ local function has_php_short_echo(s, open_tag)
           if not chained then res = true; break end
           local e = string_end(i)
           if not e then res = false; break end
-          if c == '"' then
-            local body = s:sub(i + 1, e - 1)
-            if body:find("%$[%a_{]") or body:find("{$", 1, true) then res = true; break end
-          end
+          if c == '"' and interpolates(i, e) then res = true; break end
           j = e + 1
         else
           -- A number, or a name: a construct, a call, `Name::`, or a constant.
@@ -6390,33 +6451,8 @@ local function has_php_short_echo(s, open_tag)
           end
         end
         if j then
-          -- Closing brackets, then a binary operator (up to three characters,
-          -- or and / or / xor), cut before a comment or a heredoc it ran into.
-          -- An index `[` is read into; a `(` after an operand calls it.
-          j = skip(j, false)
-          while j and (s:sub(j, j) == ")" or s:sub(j, j) == "]") do j = skip(j + 1, false) end
-          if not j then res = false; break end
-          local cj = s:sub(j, j)
-          if cj == "(" then res = true; break end
-          local o = (cj == "[") and j + 1 or s:match(SE_OP, j)
-          if o and cj ~= "[" then
-            if s:sub(j, o - 1):find("?>", 1, true) then res = false; break end  -- the tag ends
-            for p = j, o - 1 do
-              local two = s:sub(p, p + 1)
-              if two == "/*" or two == "//" or s:sub(p, p + 2) == "<<<" then o = p; break end
-            end
-            if o == j then res = heredoc_at(j); break end
-            local sc = s:find(";", j, true)
-            if sc and sc < o then                     -- a statement starts
-              local r = skip(sc + 1, true)
-              res = r ~= nil and r <= n and s:sub(r, r + 1) ~= "?>"
-              break
-            end
-          elseif not o then
-            local w, wo = s:match("^([%a_][%w_]*)()", j)
-            if w == "and" or w == "or" or w == "xor" then o = wo end
-          end
-          if not o then res = false; break end
+          local o = operand_end(j)
+          if o == true or o == false then res = o; break end
           i = o
         end
         chained = true
@@ -6443,21 +6479,25 @@ local function has_php_short_echo(s, open_tag)
     else
       j = i
     end
-    local res
-    if s:find(glued and "^%$[%a_][%w_=;%[%-]" or "^%$[%$%a_\128-\255]", j) then
-      res = true
-    else
-      local word, k = s:match("^([%a_][%w_]*)()", j)
-      if not word then
-        res = false
-      elseif SHORT_ECHO_WORDS[word] then
+    local start = j * 2 + (glued and 1 or 0)
+    local res = start_memo[start]
+    if res == nil then
+      if s:find(glued and "^%$[%a_][%w_=;%[%-]" or "^%$[%$%a_\128-\255]", j) then
         res = true
-      elseif glued and #word < 3 and not SHORT_OPEN_CONTROL[word] then
-        res = false
       else
-        k = skip(k, false)
-        res = k ~= nil and s:sub(k, k) == "("
+        local word, k = s:match("^([%a_][%w_]*)()", j)
+        if not word then
+          res = false
+        elseif SHORT_ECHO_WORDS[word] then
+          res = true
+        elseif glued and #word < 3 and not SHORT_OPEN_CONTROL[word] then
+          res = false
+        else
+          k = skip(k, false)
+          res = k ~= nil and s:sub(k, k) == "("
+        end
       end
+      start_memo[start] = res
     end
     open_memo[key] = res
     return res
