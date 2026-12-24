@@ -18,7 +18,8 @@ func TestWebdetectorSwitchDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	for key, on := range map[string]bool{
-		"CHALLENGE_V2_OS_LIE": true,
+		"CHALLENGE_V2_OS_LIE":          true,
+		"CHALLENGE_VHOST_FARM_BACKOFF": false,
 	} {
 		val, lit := "0", "false"
 		if on {

@@ -645,7 +645,7 @@ func TestArmLedger_FarmBackoffShadow(t *testing.T) {
 	// the streak started over (a restart forgets it) and covered is not
 	// reported
 	l2 := newArmLedger()
-	l2.lifts["r.gr"] = armLift{at: t0, farm: true, armOn: t0.Add(-30 * time.Minute)}
+	l2.lifts["r.gr"] = armLift{at: t0, farm: true, farmHolds: true, armOn: t0.Add(-30 * time.Minute)}
 	if info := l2.openArm("r.gr", "uniqip_on", row, hold, 1, t0.Add(time.Hour)); info.farmSteps != 1 || info.farmCovered != -1 || info.wouldHoldFarm != 50*time.Minute {
 		t.Fatalf("after a rehydrated farm arm: %+v", info)
 	}
