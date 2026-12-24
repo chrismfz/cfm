@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.24
+
 ### Added
 - **`cfm edge geo on` / `off`: cfm-edge answers country and ASN itself, in
   shadow.** Off by default. On, it loads the daemon's table, and its answers
@@ -52,8 +56,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `cfm edge geo build --accept-shrink` takes one above it; the table remembers
   what was accepted, so the daemon's next build is not refused for the same. No
   node uses that database today, and nothing reads the table yet.
-
-## 2026.12.24
 
 ### Added
 - **The daemon makes a country and ASN table for the edge; nothing reads it
