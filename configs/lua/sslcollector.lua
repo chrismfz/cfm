@@ -316,6 +316,8 @@ local M = {}
 --
 -- NATIVE: this module's certificate callback is moving into cfm-edge
 -- (ngx_cfm, cfm-edge NATIVE-CERTS.md; docs/ssl-collector.md "Phase 4a").
+-- With `own=on` (phase 4c step A, `cfm edge certs own on`, off by default) the
+-- callback is cfm-edge's own: set_cert never runs and the store sleeps for good.
 -- Stage 3 where the drop-in says `callback=on` (`cfm edge certs native on`,
 -- off by default): the native store answers a handshake first and set_cert
 -- below runs only for what it passes (a miss, 1 in 64 on purpose, a store
@@ -435,6 +437,19 @@ do
       end)
       if ok4b then
         _native.alone = alone
+      end
+      -- Phase 4c: with own=on the certificate callback is cfm-edge's own:
+      -- whether its store can serve this node, and how many pairs it set
+      -- aside. Only /__ssl_debug asks (native_state).
+      pcall(ffi.cdef, [[
+        int cfm_certs_own_v1(void);
+        int cfm_certs_aside_v1(void);
+      ]])
+      local ok4c, own = pcall(function()
+        return { state = ffi.C.cfm_certs_own_v1, aside = ffi.C.cfm_certs_aside_v1 }
+      end)
+      if ok4c then
+        _native.own = own
       end
       -- The clock for 3b's timings, under a name of our own (__asm__), as
       -- cfm_body_facts.lua has it: LuaJIT keeps the FIRST declaration of a
@@ -1989,11 +2004,18 @@ end
 -- holds a version, "native_version=<v>" and "native_gen=<n>"; after them,
 -- where this cfm-edge knows callback= (phase 4a), "native_callback=" off, on
 -- or open (its breaker), and with alone=on (phase 4b) "lua_store=" asleep or
--- "woken:<why>", this worker's own store. One lookup
+-- "woken:<why>", this worker's own store; with own=on (phase 4c)
+-- "native_own=" on, breaker, empty or damaged, and "native_aside=<n>", the
+-- pairs set aside because two workers died on them. The second value is true
+-- when own=on and the store cannot serve this node: the endpoint then says
+-- 503, and the DNAT failsafe takes the edge out of the path. Only for the
+-- three answers cfm-edge defines for that; an error in asking is not one. One lookup
 -- with no PEM and an empty SNI (a miss that still copies the version),
 -- into a buffer of its own: the handshakes' buffer may hold a key. Never
 -- throws: the endpoint is also the DNAT health probe.
 local _dbg = { buf = nil, out = nil }
+local OWN_WORD = { [1] = "on", [2] = "breaker", [3] = "empty", [4] = "damaged" }
+local OWN_UNFIT = { [2] = true, [3] = true, [4] = true }
 function M.native_state()
   local nat = _native
   local fn = nat.lookup or nat.fn
@@ -2030,12 +2052,23 @@ function M.native_state()
   elseif _sleep.why then
     line = line .. "\nlua_store=woken:" .. _sleep.why
   end
-  return line
+  local unfit = false
+  if nat.own then
+    local oko, own, aside = pcall(function()
+      return tonumber(nat.own.state()), tonumber(nat.own.aside())
+    end)
+    if oko and own and own ~= 0 then
+      unfit = OWN_UNFIT[own] or false
+      line = line .. "\nnative_own=" .. (OWN_WORD[own] or tostring(own)) ..
+             "\nnative_aside=" .. tostring(aside or 0)
+    end
+  end
+  return line, unfit
 end
 
 -- The version the native store holds, nil when it answers none.
 native_version = function()
-  local v = M.native_state():match("^native=ok\nnative_version=([^\n]+)")
+  local v = (M.native_state()):match("^native=ok\nnative_version=([^\n]+)")
   return v ~= "-" and v or nil
 end
 

@@ -774,6 +774,52 @@ default, and only after a clean day of 4a on the node.
   CFM's Lua would hold the new certificates and never be asked, and its
   start guard does not know `alone=`.
 
+### Phase 4c, step A: `own=on`, no Lua behind the native store
+
+With `own=on` (cfm-edge's phase 4c, its `NATIVE-CERTS.md`) the certificate
+callback is cfm-edge's own, on every TLS server. The Lua's
+`ssl_certificate_by_lua_block` stays in the configuration and is never run;
+its store sleeps and nothing wakes it. It implies `callback=on alone=on`. Off
+by default, a canary first, and only after some clean days of 4b.
+
+- **Turning it on and off:** `cfm edge certs own on` / `off`. `on` is refused
+  unless the binaries export `cfm_certs_own_v1`, `alone=on` runs with its Lua
+  asleep, the store holds the daemon's version, and the running
+  `/__ssl_debug` can say 503 (`probe_503=1`). `own off` is 4b again; `alone
+  off` and `native off` remove `own=` too.
+- **A name the store does not have** (no certificate, a site that moved away,
+  a fresh domain) gets the self-signed certificate, as ever. The handshake
+  completes, and it is never a reason to act.
+- **The store cannot serve the node** (`native_own=`): it is `empty` or
+  `damaged` for 5 s, or its `breaker` is open. `/__ssl_debug` then answers
+  **503** with the same body, and the DNAT failsafe (every 2 s, 3 in a row)
+  takes the edge out of the path, web and panel ports: the origin serves,
+  **without WAF and challenge**, until 5 good answers. A node with no
+  certificate at all is `empty` too. A store behind its file, a worker
+  without a reader slot and an error in asking stay 200.
+- **A wrong certificate**: the daemon's guard
+  (`internal/apiserver/served_cert_guard.go`) asks the edge every minute, on
+  loopback, for up to 10 random names of its index whose certificate is good
+  (not self-signed, not expired). Every one wrong, over at least 3
+  certificates (and more than are set aside), three times running: the health
+  probe fails, so the failsafe acts as above (alert `CERTS/WRONG_ALL`). One
+  right takes it back; a daemon restart does not
+  (`/var/lib/cfm/served_certs_wrong`). Some wrong, or all of one or two
+  certificates: an alert only (`CERTS/WRONG`), so a node with fewer than 3
+  certificates is never taken out for it. It counts only when the edge holds
+  the index's version and both are 2 minutes old.
+  `CFM_DNAT_FAILSAFE_CERTS=0` in the daemon's environment keeps the alerts and
+  turns the action off.
+- **The breaker** is narrower: two workers dead on the same pair within 10
+  minutes set that pair aside (`native_aside=`; its names get the self-signed
+  certificate, check L is `critical`) and the rest goes on. Deaths on
+  different pairs, or one more after that, open it.
+- **With the daemon stopped** nothing runs the failsafe: a store that then
+  cannot serve either leaves the self-signed certificate up.
+- **Before a downgrade:** cfm-edge's guard and CFM's remove `own=` by its
+  symbol, back to 4b. Before an older CFM, `cfm edge certs own off`: its
+  `/__ssl_debug` never says 503.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |

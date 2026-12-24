@@ -75,7 +75,7 @@ func readEdgeNativeWAFState(ctx context.Context, httpPort int, set string, ids [
 	if err != nil {
 		return st, err
 	}
-	if resp.StatusCode != http.StatusOK {
+	if !sslDebugAnswered(resp.StatusCode, body) {
 		return st, fmt.Errorf("/__ssl_debug answered %s", resp.Status)
 	}
 	for _, line := range strings.Split(string(body), "\n") {

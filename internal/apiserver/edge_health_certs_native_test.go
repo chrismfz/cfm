@@ -267,3 +267,57 @@ func TestServedCert_AHeldSnapshotIsNotBehind(t *testing.T) {
 		t.Errorf("the hold just ended: %v", f)
 	}
 }
+
+// phase 4c (own=on): no Lua behind the native store, so what it cannot do
+// nobody does.
+func TestNativeFresh_Own(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		name, own, state, native, callback string
+		aside                              int
+		sev, want, next                    string
+	}{
+		{"well", "on", "ok", "v1", "on", 0, "ok", "holds the daemon's version", ""},
+		{"breaker", "breaker", "ok", "v1", "open", 0, "critical", "more than one pair", "own off"},
+		{"empty", "empty", "empty", "", "on", 0, "critical", "cannot serve this node (own=on, empty)", "own off"},
+		{"damaged", "damaged", "bad", "", "on", 0, "critical", "(own=on, damaged)", "own off"},
+		{"a pair aside", "on", "ok", "v1", "on", 1, "critical", "1 certificate pair(s) set aside", "sni="},
+		{"no slot", "on", "busy", "", "on", 0, "warn", "without a reader slot", "each run asks one worker"},
+		{"behind", "on", "ok", "v0", "on", 0, "critical", "are not served", "own off"},
+	} {
+		nat, _, _ := nativeWorld(t, now)
+		nat.luaStore, nat.own, nat.state, nat.version, nat.callback, nat.aside = "asleep", c.own, c.state, c.native, c.callback, c.aside
+		f := runL(now)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) || c.next != "" && !strings.Contains(f["next"].(string), c.next) {
+			t.Errorf("%s: %v", c.name, f)
+		}
+		if f["evidence"].(map[string]any)["native_own"] != c.own {
+			t.Errorf("%s: evidence %v", c.name, f["evidence"])
+		}
+	}
+}
+
+// /__ssl_debug's 503 is an answer only with own=on's own line in it.
+func TestSslDebug503(t *testing.T) {
+	body := "ready=1\nversion=abc\nprobe_503=1\nnative=empty\nnative_own=empty\nnative_aside=2\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(503)
+		fmt.Fprint(w, body)
+	}))
+	defer srv.Close()
+	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
+	st, err := readEdgeNativeCertState(context.Background(), port)
+	if err != nil || st.own != "empty" || st.aside != 2 || !st.probe503 {
+		t.Errorf("got %+v %v", st, err)
+	}
+	if ready, ver, err := readEdgeCertVersion(context.Background(), port); err != nil || !ready || ver != "abc" {
+		t.Errorf("version: %v %q %v", ready, ver, err)
+	}
+	body = "<html>503</html>"
+	if _, err := readEdgeNativeCertState(context.Background(), port); err == nil {
+		t.Error("another 503 was read as an answer")
+	}
+	if _, _, err := readEdgeCertVersion(context.Background(), port); err == nil {
+		t.Error("another 503 was read as a version")
+	}
+}
