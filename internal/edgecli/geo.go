@@ -55,16 +55,18 @@ func geoDropInText(native bool) string {
 `
 }
 
-// geoState is the drop-in's state, and whether it lets the table decide.
+// geoState is the drop-in's state, whether it has the directive (an operator's
+// own file may not), and whether it lets the table decide.
 type geoState struct {
 	dropState
-	native bool
+	reads, native bool
 }
 
 func readGeoEdgeState() geoState {
 	b, _ := os.ReadFile(geoDropIn) // an error is readDropState's to say
-	native := edgenative.GeoOn(b) && edgenative.GeoNative(b)
-	return geoState{readDropState(geoDropIn, geoDropInText(native), geoMarker, edgenative.GeoSymbol), native}
+	reads := edgenative.GeoOn(b)
+	native := reads && edgenative.GeoNative(b)
+	return geoState{readDropState(geoDropIn, geoDropInText(native), geoMarker, edgenative.GeoSymbol), reads, native}
 }
 
 func geoEdgeSummary(s geoState) (line string, bad bool) {
@@ -77,6 +79,8 @@ func geoEdgeSummary(s geoState) (line string, bad bool) {
 		return "off (this cfm-edge cannot read the table)", false
 	case s.file == dropNone:
 		return "off (cfm edge geo on: shadow, compared and counted)", false
+	case !s.reads:
+		return "off (" + geoDropIn + " is there without cfm_geo_table: cfm edge geo on replaces it with CFM's)", false
 	}
 	where := ""
 	switch s.file {
@@ -113,12 +117,16 @@ func setGeo(d deps, want string) int {
 		return 1
 	}
 	switch {
-	case want == geoWantNative && s.file == dropNone:
+	case want == geoWantNative && !s.reads:
 		fmt.Fprintln(d.errOut, "edge geo native: the edge does not read the table yet: cfm edge geo on, then compare for a while (cfm edge check, native-geo)")
 		return 1
-	case want == geoWantNotNative && !s.native:
-		fmt.Fprintln(d.out, "The edge's table decides nothing already")
-		return 0
+	case (want == geoWantNative || want == geoWantNotNative) && s.file == dropOther && s.reads:
+		// CFM's text would lose what the operator set (max=)
+		fmt.Fprintf(d.errOut, "edge geo native: %s is the operator's own: add or remove `%s` in it by hand and reload the edge, or cfm edge geo on first, which replaces it with CFM's\n", geoDropIn, edgenative.GeoNativeLine)
+		return 1
+	case want == geoWantNotNative && !s.reads:
+		// also after a removal whose reload failed: the old workers decide on
+		return reloadGeo(d, s, "the edge does not read the table")
 	}
 	// going back to comparing asks for nothing new: the config test is enough
 	if on && want != geoWantNotNative {
@@ -141,8 +149,7 @@ func setGeo(d deps, want string) int {
 			return 1
 		}
 	} else if !on && s.file == dropNone {
-		fmt.Fprintln(d.out, "Edge reads it: already off")
-		return 0
+		return reloadGeo(d, s, "already off")
 	}
 	if rc := swapDropIn(d, dropInSwap{
 		name: "geo", path: geoDropIn, text: geoDropInText(native), on: on,
@@ -159,6 +166,25 @@ func setGeo(d deps, want string) int {
 	if bad {
 		return 1
 	}
+	return 0
+}
+
+// reloadGeo is `off` with nothing to remove. The reload after an earlier
+// removal may have failed, and then the running workers still read the table,
+// or decide from it: so a running edge is reloaded all the same.
+func reloadGeo(d deps, s geoState, says string) int {
+	if s.active {
+		if out, err := bodyRun(bodyEdgeBin, "-t"); err != nil {
+			fmt.Fprintf(d.errOut, "edge geo: %s -t failed: %v\n%sthe edge was NOT reloaded\n", bodyEdgeBin, err, out)
+			return 1
+		}
+		if out, err := bodyRun("systemctl", "reload", bodyUnit); err != nil {
+			fmt.Fprintf(d.errOut, "edge geo: systemctl reload %s FAILED: %v\n%s", bodyUnit, err, out)
+			return 1
+		}
+		says += " (reloaded the edge, in case an earlier reload failed)"
+	}
+	fmt.Fprintln(d.out, "Edge reads it: "+says)
 	return 0
 }
 

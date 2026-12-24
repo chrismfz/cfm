@@ -684,7 +684,7 @@ func clientDenyArmedLocked() bool {
 // handleIPPolicy answers the edge's clearance-path lookup (cfm.lua Step 2b,
 // cfm_fppolicy.lua lookup_ip):
 //
-//	GET /nginx/ippolicy?ip=<client address>&host=<host>&country=<edge ISO-2>[&asn=<edge ASN>&asnd=1]
+//	GET /nginx/ippolicy?ip=<client address>&host=<host>&country=<edge ISO-2>[&asn=<edge ASN>&asnb=<its database's build>&asnd=1]
 //	→ {"action":"deny"|"", "armed":true|false, "ttl":30}
 //
 // A client holding a clearance cookie never reaches the decision path, where
@@ -715,6 +715,7 @@ func (b *NginxBridge) handleIPPolicy(w http.ResponseWriter, r *http.Request) {
 		// refused with a cookie where it is allowed without one: IGNORE_IPS
 		// / IGNORE_NETS and the host bypass (CHALLENGE_HOST_BYPASS).
 		if ip != "" && !b.bypassed(ip) && (host == "" || b.hostBypassFunc == nil || !b.hostBypassFunc(host)) {
+			b.seeNativeASN(ip, q.Get("asn"), q.Get("asnb"))
 			edgeASN, edgeASNOK := decidingEdgeASN(q)
 			if clientPolicyDeny(ip, strings.TrimSpace(q.Get("country")), edgeASN, edgeASNOK) {
 				action = "deny"

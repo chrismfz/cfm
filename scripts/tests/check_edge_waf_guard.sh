@@ -83,7 +83,7 @@ rm -f "$tmp"/cfm-geo.conf.disabled
 # with `cfm edge geo native on` the map goes aside with it
 reset "$DROP" $'\177ELF cfm_waf_v1'
 printf '%smap 1 $cfm_geo_native { default on; }\n' "$GEO" >"$tmp/cfm-geo.conf"
-run prestart >/dev/null
+run prestart | grep -q 'cfm edge geo on, then cfm edge geo native on' || fail "native on: the way back is not named"
 [ ! -e "$tmp/cfm-geo.conf" ] && grep -q cfm_geo_native "$tmp/cfm-geo.conf.disabled" || fail "native on: the whole file moves"
 rm -f "$tmp"/cfm-geo.conf.disabled
 reset "$DROP" $'\177ELF cfm_native_status_v1'

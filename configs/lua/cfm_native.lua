@@ -11,7 +11,7 @@
 --   asn_arg()      the native $cfm_asn and its database's build, for the
 --                  decision RPC: the daemon compares it with its own read, and
 --                  uses it where the native one decides.
---   asn_first()    the ASN alone, where it decides, for the clearance path's
+--   asn_first()    asn_arg, only where it decides, for the clearance path's
 --                  policy question (cfm_fppolicy.lookup_ip).
 --   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
@@ -223,12 +223,10 @@ function _M.asn_arg(ip)
   return "&asn=" .. asn .. "&asnb=" .. string.format("%d", t and t.asn or 0) .. (first() and "&asnd=1" or "")
 end
 
--- "&asn=6799&asnd=1" where the native ASN decides and is reported, else "".
+-- asn_arg where the native ASN decides, else "": the clearance path asks for
+-- a policy without a comparison in shadow, as before.
 function _M.asn_first(ip)
-  if not first() then return "" end
-  local asn = native_var("cfm_asn", ip)
-  if not asn or not asn:find("^%d+$") then return "" end
-  return "&asn=" .. asn .. "&asnd=1"
+  return first() and _M.asn_arg(ip) or ""
 end
 
 local function compared()

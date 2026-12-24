@@ -58,13 +58,26 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		ev["error"] = err.Error()
 		return sev.add(check, "unknown", "cannot read the native geo table's drop-in: "+err.Error(), ev, "")
 	}
+	httpPort, _ := edgeHealthCertPorts()
 	if !edgenative.GeoOn(conf) {
 		ev["measured"] = false
+		// off, unless the reload that was to end it failed. An edge that
+		// cannot be asked has other checks.
+		if st, err := edgeHealthGeoAsk(ctx, httpPort); err == nil {
+			decides := st.Decides != nil && st.Decides.By == "native"
+			if decides || st.Native != nil && st.Native.Geo != nil && st.Native.Geo.State == "shadow" {
+				ev["edge"] = st
+				does := "still reads"
+				if decides {
+					does = "still decides by"
+				}
+				return sev.add(check, "warn", "the running edge "+does+" the country and ASN table, but there is no "+edgenative.GeoDirective+" in "+edgeHealthGeoDropIn+": it was not reloaded", ev, "`cfm edge geo off` tests and reloads")
+			}
+		}
 		return sev.add(check, "ok", "the edge does not read the country and ASN table (no "+edgenative.GeoDirective+" in "+edgeHealthGeoDropIn+"): the Lua and the daemon look both up", ev, "")
 	}
 	native := edgenative.GeoNative(conf)
 	ev["native"] = native
-	httpPort, _ := edgeHealthCertPorts()
 	st, err := edgeHealthGeoAsk(ctx, httpPort)
 	if err != nil {
 		ev["error"] = err.Error()

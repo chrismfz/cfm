@@ -630,7 +630,8 @@ IPv6 apart:
   it is read. `warn` when the last was within 15 min, they are at least 20 and
   more than 1 in 100;
 - the drop-in and the running Lua disagree on who decides (no reload since, or
-  a Lua older than the drop-in): `warn`;
+  a Lua older than the drop-in): `warn`; so is an edge that still reads the
+  table after `cfm edge geo off`;
 - any difference: `warn`. One line per 30 s names the address:
   `kind=native_geo` in the edge's error log, `kind=native_asn` in `cfm.log`.
   One kind is by design: the table has one answer per IPv6 /64, and a database

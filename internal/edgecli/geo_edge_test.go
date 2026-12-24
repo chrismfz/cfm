@@ -61,7 +61,7 @@ func setupGeoEdge(t *testing.T, f *geoFake, table bool) (deps, *bytes.Buffer) {
 			return []byte(f.active + "\n"), nil
 		case "systemctl show -p MainPID --value cfm-edge.service":
 			return []byte("4242\n"), nil
-		case "cfm-edge -T":
+		case "cfm-edge -T", "cfm-edge -t":
 			f.calls = append(f.calls, "test")
 			if f.tErr {
 				return []byte("nginx: [emerg] unknown directive\n"), errors.New("exit status 1")
@@ -116,7 +116,7 @@ func TestGeoEdgeOnOff(t *testing.T) {
 		t.Errorf("off: rc=%d calls=%v drop=%q %s", rc, f.calls, geoDrop(), out)
 	}
 	f.calls = nil
-	if rc := run([]string{"geo", "off"}, d); rc != 0 || len(f.calls) != 0 {
+	if rc := run([]string{"geo", "off"}, d); rc != 0 || strings.Join(f.calls, " ") != "test reload" { // an earlier reload may have failed
 		t.Errorf("off again: rc=%d calls=%v", rc, f.calls)
 	}
 }
@@ -212,15 +212,47 @@ func TestGeoEdgeNative(t *testing.T) {
 		t.Fatalf("the texts: %q %q", shadow, native)
 	}
 	step("geo native on", 1, "none", "", "does not read the table yet")
-	step("geo native off", 0, "none", "", "nothing already")
+	step("geo native off", 0, "none", "test reload", "does not read the table (reloaded")
 	step("geo on", 0, shadow, "test reload", "on, shadow")
-	step("geo native off", 0, shadow, "", "nothing already")
 	step("geo native on", 0, native, "test reload", "it DECIDES")
 	step("geo", 0, native, "", "it DECIDES")
 	step("geo on", 0, native, "test reload", "it DECIDES")
 	f.tErr = true
 	step("geo native off", 1, native, "test", "failed")
 	f.tErr = false
+	// a failed reload leaves the old workers deciding: asked again, each way
+	// back reloads again
+	f.reloadBad = true
+	step("geo native off", 1, shadow, "test reload", "did not take it")
+	f.reloadBad = false
+	step("geo native off", 0, shadow, "test reload", "on, shadow")
+	step("geo native on", 0, native, "test reload", "it DECIDES")
+	f.reloadBad = true
+	step("geo off", 1, "none", "test reload", "did not take it")
+	step("geo off", 1, "none", "test reload", "FAILED")
+	f.reloadBad = false
+	step("geo off", 0, "none", "test reload", "already off (reloaded")
+	f.tErr = true
+	step("geo off", 1, "none", "test", "NOT reloaded")
+	f.tErr = false
+
+	// the operator's own file: native leaves it alone, and one without the
+	// directive is not a table that is read
+	own := func(s string) {
+		if err := os.WriteFile(geoDropIn, []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const big = "cfm_geo_table /x max=64m;\n"
+	own(big)
+	step("geo native on", 1, big, "", "the operator's own")
+	own(big + edgenative.GeoNativeLine + "\n")
+	step("geo native off", 1, big+edgenative.GeoNativeLine+"\n", "", "the operator's own")
+	own("# " + big)
+	step("geo native on", 1, "# "+big, "", "does not read the table yet")
+	step("geo", 0, "# "+big, "", "without cfm_geo_table")
+	step("geo on", 0, shadow, "test reload", "on, shadow")
+	step("geo native on", 0, native, "test reload", "it DECIDES")
 	// the way back asks neither for a table nor for a running edge
 	if err := os.Remove(edgegeo.Path); err != nil {
 		t.Fatal(err)
@@ -229,4 +261,5 @@ func TestGeoEdgeNative(t *testing.T) {
 	f.active = "inactive"
 	step("geo native off", 0, shadow, "test", "on, shadow")
 	step("geo off", 0, "none", "test", "off")
+	step("geo off", 0, "none", "", "already off")
 }

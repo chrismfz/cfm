@@ -235,7 +235,7 @@ local IP_DENY_TTL = 120
 --   deps.ip       the client address
 --   deps.host     the request host (the daemon applies its host bypass)
 --   deps.country  the edge's ISO-2 for the client, if any
---   deps.asn_arg  function(ip): "&asn=…&asnd=1" where cfm-edge's own ASN
+--   deps.asn_arg  function(ip): "&asn=…&asnb=…&asnd=1" where cfm-edge's own ASN
 --                 decides (cfm_native.asn_first), else ""; may be nil
 --   deps.sh       the shared dict (nil degrades to per-request RPC)
 --   deps.rpc  function(path) -> body|nil, err

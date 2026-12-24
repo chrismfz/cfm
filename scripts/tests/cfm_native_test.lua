@@ -219,25 +219,25 @@ do
   end
   check(checks == 2, "one answer in 16 is to be compared: " .. checks)
   check(m.asn_arg(V4) == "&asn=6799&asnb=" .. ASN .. "&asnd=1", "asn_arg says it decides: " .. m.asn_arg(V4))
-  check(m.asn_first(V4) == "&asn=6799&asnd=1", "asn_first: " .. m.asn_first(V4))
+  check(m.asn_first(V4) == m.asn_arg(V4), "asn_first: " .. m.asn_first(V4))
   local d = m.stats().geo_decides
   check(d.by == "native" and d.native == 32 and d.lua == 0, "the answers are counted")
 
   var.cfm_geo_cc, var.cfm_asn = "--", "0"
   check(m.country(V4) == "", "no record is an answer, and never leaves as --")
-  check(m.asn_first(V4) == "&asn=0&asnd=1", "no ASN record is an answer")
+  check(m.asn_first(V4) == "&asn=0&asnb=" .. ASN .. "&asnd=1", "no ASN record is an answer")
 
   for _, v in ipairs({ "", false, "G", "GRC", "g1", "-" }) do
     var.cfm_geo_cc, var.cfm_asn = v, v
     check(m.country(V4) == nil, "no country in " .. tostring(v) .. ": the Lua is asked")
-    check(m.asn_first(V4) == "" and m.asn_arg(V4) == "&asnb=0", "no ASN in " .. tostring(v) .. ": the daemon's own")
+    check(m.asn_first(V4) == "&asnb=0" and m.asn_arg(V4) == "&asnb=0", "no ASN in " .. tostring(v) .. ": the daemon's own")
   end
   d = m.stats().geo_decides
   check(d.lua == 6 and d.lua_at == 1000, "the times the Lua was asked are counted: " .. d.lua)
 
   var.cfm_geo_cc, var.cfm_asn = "GR", "6799"
   for _, ip in ipairs({ V6, "", "-" }) do
-    check(m.country(ip) == nil and m.asn_first(ip) == "", "another address than the client's: the Lua")
+    check(m.country(ip) == nil and m.asn_first(ip) == "&asnb=0", "another address than the client's: the Lua")
   end
   check(m.country(nil) == nil, "no address")
   var.remote_addr = "unix:"

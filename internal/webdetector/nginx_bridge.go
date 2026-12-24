@@ -2772,7 +2772,16 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// async slots, and the rule simply does not match this request).
 	if !locked && b.ChalExcludeHot != nil && ipAction != "block" && vhAction == "challenge" {
 		asnFn := func() string {
-			if n := asnInline(); n > 0 {
+			var n uint32
+			switch {
+			case edgeASNOK:
+				n = edgeASN
+			case geoLoaded:
+				n = uint32(geoResult.ASN)
+			default:
+				n = b.chalExcludeASN(ip)
+			}
+			if n > 0 {
 				return fmt.Sprintf("AS%d", n)
 			}
 			return ""
