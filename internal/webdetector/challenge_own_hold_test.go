@@ -108,24 +108,24 @@ func TestEmitIPChallenges_OwnRequestsNeitherHoldNorArm(t *testing.T) {
 			now := time.Now()
 			row := MiniMetrics{RPSTotal: 10, UniqueIPs: 300, OwnFrac: 0.5, NoOwn: &MiniMetrics{RPSTotal: 5, UniqueIPs: 50}}
 			e.longwin = NewLongWindow(10*time.Minute, time.Minute, fixedScorer{0.9})
-			e.longwin.Tick(now, map[string]MiniMetrics{"held.gr": row, "cold.gr": row})
-			e.vhostUnderAttack["held.gr"] = true
-			e.vhostLastChange["held.gr"] = now.Add(-11 * time.Minute)
+			e.longwin.Tick(now, map[string]MiniMetrics{"ownheld.gr": row, "owncold.gr": row})
+			e.vhostUnderAttack["ownheld.gr"] = true
+			e.vhostLastChange["ownheld.gr"] = now.Add(-11 * time.Minute)
 			for i := 0; i < 3; i++ {
 				e.emitIPChallenges(now.Add(time.Duration(i)*time.Second), make(chan core.Alert, 256))
 			}
-			if e.vhostUnderAttack["held.gr"] != old || e.vhostUnderAttack["cold.gr"] != old {
-				t.Fatalf("armed held=%v cold=%v, want %v", e.vhostUnderAttack["held.gr"], e.vhostUnderAttack["cold.gr"], old)
+			if e.vhostUnderAttack["ownheld.gr"] != old || e.vhostUnderAttack["owncold.gr"] != old {
+				t.Fatalf("armed held=%v cold=%v, want %v", e.vhostUnderAttack["ownheld.gr"], e.vhostUnderAttack["owncold.gr"], old)
 			}
 			b, _ := os.ReadFile(p)
 			var off, own int
 			for _, l := range strings.Split(string(b), "\n") {
-				if strings.Contains(l, `"old_rule":"held"`) && strings.Contains(l, `"held.gr"`) {
+				if strings.Contains(l, `"old_rule":"held"`) && strings.Contains(l, `"ownheld.gr"`) {
 					off++
 				}
 				if strings.Contains(l, `"would_arm_own_only"`) {
 					own++
-					if !strings.Contains(l, `"cold.gr"`) {
+					if !strings.Contains(l, `"owncold.gr"`) {
 						t.Errorf("own-only line on a host the old rule would still hold: %s", l)
 					}
 				}
@@ -153,7 +153,7 @@ func TestOwnRequests_HumansLift(t *testing.T) {
 	ConfigureChallengeVhostHumansLift(true)
 	t.Cleanup(func() { ConfigureChallengeVhostHumansLift(false) })
 	e.cfg.ChallengeSuspiciousUniqIPOn, e.cfg.ChallengeSuspiciousUniqIPOff, e.cfg.ChallengeSuspiciousUniqIPMax = 150, 120, 260
-	host, now := "people.gr", time.Now()
+	host, now := "ownpeople.gr", time.Now()
 	tick := func(at time.Time, full, noOwn int) bool {
 		e.longwin = NewLongWindow(10*time.Minute, time.Minute, fixedScorer{0.1})
 		e.longwin.Tick(at, map[string]MiniMetrics{host: {RPSTotal: 10, UniqueIPs: full, OwnFrac: 0.3,
