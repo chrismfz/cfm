@@ -12,8 +12,9 @@ package apiserver
 // native_state), not of a log line, which says what a load printed and not
 // what serves.
 //
-// A rule that is not loaded costs nothing at the edge: its Lua twin decides.
-// It is a warn all the same, because a shadow then compares nothing, and a
+// A rule that is not loaded costs no protection within the 32 KB its Lua twin
+// reads: the twin decides. Rule 426's reading past them is lost (logonly). It is
+// a warn all the same, because a shadow then compares nothing, and a
 // rule the native side decides would run in Lua with nothing saying so.
 //
 // An answer that did not come is `unknown`, never `ok`.

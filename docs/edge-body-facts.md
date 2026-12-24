@@ -13,7 +13,9 @@ the Lua WAF reads). The format and the rules are cfm-edge's
 facts, both at block with the ban held (`docs/waf.md`). Rule 420 blocks a body
 whose facts say `glued=1`: PHP may read other parts from it than the ones
 listed. No facts (an edge without the module, body facts off) is "not
-reported": the rules stand down. Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The
+reported": the rules stand down. The native WAF engine takes the uploaded
+files from the same module, so with body facts off rule 426 (logonly) reads
+nothing past 32 KB either. Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The
 WAF's body parsing and the 32 KB window".
 
 ## On and off

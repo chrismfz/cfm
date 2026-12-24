@@ -253,6 +253,12 @@ var wafRuleIDs = []WAFRule{
 	{ID: 423, Name: "rule_php_dropper_markers", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 424, Name: "rule_php_filesize_recon", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
 	{ID: 425, Name: "rule_php_touch_antiforensic", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
+	// 426: JSP or ImageMagick MVG code anywhere in an uploaded file
+	// (2026-12-24). The first rule cfm-edge's native engine reads whole
+	// (configs/cfm-waf.rules, scope: whole); the Lua reads the 32 KB it has.
+	// A block promotion must set HoldAutoblock or arm it on purpose:
+	// WAF_UPLOAD_CONTENT is armed by 402.
+	{ID: 426, Name: "rule_upload_content_whole", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "logonly"},
 	{ID: 430, Name: "rule_htaccess_poisoning", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
 	{ID: 431, Name: "rule_php_char_pool_obfuscation", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
 	{ID: 432, Name: "rule_php_polyglot_full_body", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
