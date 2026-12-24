@@ -20,7 +20,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **An old GeoIP database in `/etc/cfm` no longer hides the current one.**
+  Several readers looked there before `/var/lib/cfm/maxmind`, which the
+  updater keeps current: the login country behind the account takeover and
+  mailbox hijack checks, alert enrichment, the outbound and SMTP collectors,
+  `cfm status`, the IP lookup, and a detector with no `ENRICH_DIRS`. On titan
+  they used databases of September 2025. Now the updater's directory is
+  always first. An `ENRICH_DIRS` you set yourself is kept as written. On a
+  node that was on old databases, an owner whose address moved country may
+  cause one account takeover alert (an alert only, never a block).
+- **The daemon takes a new GeoIP database without a restart, everywhere.** The
+  login checks kept the one of the daemon's start, or none when the first
+  login came before the first download. A daemon that started on the
+  `/etc/cfm` copy now moves to the updater's file when it arrives, and a
+  damaged file no longer hides a good one in the next directory.
+- **Leftover GeoIP downloads are removed.** A daemon stop in the middle of a
+  download left its temporary file (up to 65 MB) in `/var/lib/cfm/maxmind`
+  for good; the updater now deletes those older than an hour.
 
 ## 2026.12.24
 

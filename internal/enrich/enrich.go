@@ -141,6 +141,19 @@ type Enricher struct {
 	asyncSem chan struct{}
 }
 
+// UpdaterDir is where internal/maxmindupdater keeps the databases current,
+// unless MAXMIND_DIR moves it. The readers (and the edge's cfm_geo.lua) do not
+// follow MAXMIND_DIR: a node that sets it sets ENRICH_DIRS too.
+const UpdaterDir = "/var/lib/cfm/maxmind"
+
+// DefaultDirs is the one search order for a reader with no ENRICH_DIRS of its
+// own: the updater's directory first, /etc/cfm only when no database there
+// opens. The first one that opens wins, so with /etc/cfm first a
+// file somebody once copied there hid every later update: on titan the
+// account takeover check and others answered from September 2025 databases
+// until December 2026. TestGeoDirOrder refuses the old order.
+func DefaultDirs() []string { return []string{UpdaterDir, "/etc/cfm"} }
+
 // New ενεργοποιεί enrichment αν βρει mmdb αρχεία σε dirs (π.χ. /etc/cfm, ./configs).
 // Αν δεν βρει κανένα, θα δίνει μόνο PTR (reverse DNS) με caching.
 
@@ -151,53 +164,69 @@ func New(dirs ...string) (*Enricher, error) {
 		enablePTR: true,
 		asyncSem:  make(chan struct{}, asyncWorkerCap),
 	}
-	var asnPath, cityPath string
-
-	// default search dirs now include maxmind updater location
 	if len(dirs) == 0 {
-		dirs = []string{
-			"/var/lib/cfm/maxmind",
-			"/etc/cfm",
-			"./configs",
-		}
+		dirs = append(DefaultDirs(), "./configs")
 	}
 	e.searchDirs = append([]string(nil), dirs...)
-	for _, d := range dirs {
-		if asnPath == "" {
-			p := filepath.Join(d, "GeoLite2-ASN.mmdb")
-			if _, err := os.Stat(p); err == nil {
-				asnPath = p
-			}
-		}
-		if cityPath == "" {
-			p := filepath.Join(d, "GeoLite2-City.mmdb")
-			if _, err := os.Stat(p); err == nil {
-				cityPath = p
-			}
-		}
-	}
-
-	// Φόρτωσε τις DBs αν βρέθηκαν (δεν είναι σφάλμα αν δεν υπάρχουν).
-	if asnPath != "" {
-		if db, err := openGeoDB(asnPath); err == nil {
-			e.asnDB = db
-			e.asnPath = asnPath
-			if fi, err2 := os.Stat(asnPath); err2 == nil {
-				e.asnMTime = fi.ModTime()
-			}
-		}
-	}
-	if cityPath != "" {
-		if db, err := openGeoDB(cityPath); err == nil {
-			e.cityDB = db
-			e.cityPath = cityPath
-			if fi, err2 := os.Stat(cityPath); err2 == nil {
-				e.cityMTime = fi.ModTime()
-			}
-		}
-	}
+	// Δεν είναι σφάλμα αν δεν υπάρχουν βάσεις.
+	e.asnDB, e.asnPath, e.asnMTime = findGeoDB(e.searchDirs, asnFile, "", time.Time{})
+	e.cityDB, e.cityPath, e.cityMTime = findGeoDB(e.searchDirs, cityFile, "", time.Time{})
 
 	return e, nil
+}
+
+const (
+	asnFile  = "GeoLite2-ASN.mmdb"
+	cityFile = "GeoLite2-City.mmdb"
+)
+
+// findGeoDB opens the database a reader now on curPath ("" = none) should
+// move to: the first one that opens in a directory searched before curPath's,
+// else curPath itself when it is newer than curMTime. nil: stay as you are.
+// A file that does not open (cut short, empty, of an unknown type) is passed
+// over for the next directory's; one damaged only inside its data still opens.
+//
+// The stat comes before the open: a file replaced in between is then recorded
+// with the older time and read once more at the next check, never missed.
+func findGeoDB(dirs []string, file, curPath string, curMTime time.Time) (geoDB, string, time.Time) {
+	for _, d := range dirs {
+		p := filepath.Join(d, file)
+		fi, err := os.Stat(p)
+		if p == curPath && (err != nil || !fi.ModTime().After(curMTime)) {
+			return nil, "", time.Time{}
+		}
+		if err == nil {
+			if db, err := openGeoDB(p); err == nil {
+				return db, p, fi.ModTime()
+			}
+		}
+		if p == curPath {
+			return nil, "", time.Time{}
+		}
+	}
+	return nil, "", time.Time{}
+}
+
+// supersedes reports whether a database opened from p may replace the
+// installed one: it comes from an earlier directory, or it is a newer file at
+// the same path. Called under mu, so an overlapping check that already
+// installed something better is never undone.
+func supersedes(dirs []string, file, p string, m time.Time, curPath string, curMTime time.Time) bool {
+	if curPath == "" {
+		return true
+	}
+	if p == curPath {
+		return m.After(curMTime)
+	}
+	for _, d := range dirs {
+		switch filepath.Join(d, file) {
+		case p:
+			return true
+		case curPath:
+			return false
+		}
+	}
+	return false
 }
 
 func (e *Enricher) Close() {
@@ -340,9 +369,21 @@ func (e *Enricher) LookupGeoFast(ipStr string) Result {
 		return Result{}
 	}
 
+	e.refreshInBackground()
 	r := Result{ts: time.Now()}
 	e.readGeo(ip, &r)
 	return r
+}
+
+// refreshInBackground starts the on-disk change check when one is due (every
+// statEvery), without making the caller wait for its file I/O. The fast
+// lookups call it because some readers use nothing else: internal/logingeo's
+// kept the databases of the daemon's start until the next restart, or none at
+// all when the first login came before the first download.
+func (e *Enricher) refreshInBackground() {
+	if e.refreshDue() {
+		go e.refreshFiles()
+	}
 }
 
 // LookupASNFast is LookupGeoFast for a caller that needs the AS only (the
@@ -356,6 +397,7 @@ func (e *Enricher) LookupASNFast(ipStr string) (uint, string) {
 	if ip == nil {
 		return 0, ""
 	}
+	e.refreshInBackground()
 	e.mu.RLock()
 	defer e.mu.RUnlock() // covers the read: the readers are mmap'd (readGeo)
 	if e.asnDB == nil {
@@ -513,16 +555,17 @@ func (e *Enricher) RefreshNow() {
 	if e == nil {
 		return
 	}
-	e.statChk.Store(0)
-	e.refreshIfChanged()
+	// Not through refreshDue: a fast lookup could win it and hand the check to
+	// a goroutine, and this would return before the new file is in.
+	e.statChk.Store(int64(time.Since(monoStart)) + 1)
+	e.refreshFiles()
 }
 
 // monoStart anchors statChk to the monotonic clock (see refreshIfChanged).
 var monoStart = time.Now()
 
-// refreshIfChanged checks if files changed and safely reopens them.
-// CRITICAL: Does file I/O OUTSIDE the mutex to avoid blocking all Lookup() calls.
-func (e *Enricher) refreshIfChanged() {
+// refreshDue reports that this caller must run the on-disk check now.
+func (e *Enricher) refreshDue() bool {
 	// Monotonic, like the time.Time.Sub this replaced: a wall-clock step
 	// (NTP) must neither stall nor hasten the check. +1 keeps a real reading
 	// from ever colliding with 0, which means "never checked".
@@ -532,10 +575,19 @@ func (e *Enricher) refreshIfChanged() {
 	// recently — returns here having touched only an atomic. One caller per
 	// statEvery wins the CompareAndSwap and does the check.
 	last := e.statChk.Load()
-	if (last != 0 && now-last < int64(statEvery)) || !e.statChk.CompareAndSwap(last, now) {
-		return
-	}
+	return (last == 0 || now-last >= int64(statEvery)) && e.statChk.CompareAndSwap(last, now)
+}
 
+// refreshIfChanged runs the on-disk check when it is due.
+func (e *Enricher) refreshIfChanged() {
+	if e.refreshDue() {
+		e.refreshFiles()
+	}
+}
+
+// refreshFiles checks if files changed and safely reopens them.
+// CRITICAL: Does file I/O OUTSIDE the mutex to avoid blocking all Lookup() calls.
+func (e *Enricher) refreshFiles() {
 	// Snapshot under the read lock; these are written only by the swap below.
 	e.mu.RLock()
 	if e.closed {
@@ -549,62 +601,11 @@ func (e *Enricher) refreshIfChanged() {
 	cityMTime := e.cityMTime
 	e.mu.RUnlock()
 
-	// Do ALL file I/O outside lock (CRITICAL FIX)
-	var newASN, newCity geoDB
-	var newASNTime, newCityTime time.Time
-	var newASNPath, newCityPath string
-
-	// If ASN path is unknown, discover it first from configured search dirs.
-	if asnPath == "" {
-		for _, d := range searchDirs {
-			p := filepath.Join(d, "GeoLite2-ASN.mmdb")
-			if fi, err := os.Stat(p); err == nil {
-				if db, err := openGeoDB(p); err == nil {
-					newASN = db
-					newASNTime = fi.ModTime()
-					newASNPath = p
-				}
-				break
-			}
-		}
-	} else {
-		// Check and load ASN DB (outside lock)
-		if fi, err := os.Stat(asnPath); err == nil {
-			if fi.ModTime().After(asnMTime) {
-				if db, err := openGeoDB(asnPath); err == nil {
-					newASN = db
-					newASNTime = fi.ModTime()
-					newASNPath = asnPath
-				}
-			}
-		}
-	}
-
-	// If City path is unknown, discover it first from configured search dirs.
-	if cityPath == "" {
-		for _, d := range searchDirs {
-			p := filepath.Join(d, "GeoLite2-City.mmdb")
-			if fi, err := os.Stat(p); err == nil {
-				if db, err := openGeoDB(p); err == nil {
-					newCity = db
-					newCityTime = fi.ModTime()
-					newCityPath = p
-				}
-				break
-			}
-		}
-	} else {
-		// Check and load City DB (outside lock)
-		if fi, err := os.Stat(cityPath); err == nil {
-			if fi.ModTime().After(cityMTime) {
-				if db, err := openGeoDB(cityPath); err == nil {
-					newCity = db
-					newCityTime = fi.ModTime()
-					newCityPath = cityPath
-				}
-			}
-		}
-	}
+	// Do ALL file I/O outside lock (CRITICAL FIX). An earlier directory is
+	// looked at every time: a daemon that started on the /etc/cfm fallback
+	// moves to the updater's file once that is there.
+	newASN, newASNPath, newASNTime := findGeoDB(searchDirs, asnFile, asnPath, asnMTime)
+	newCity, newCityPath, newCityTime := findGeoDB(searchDirs, cityFile, cityPath, cityMTime)
 
 	// Swap under the write lock. Taking it waits for every in-flight read
 	// (readers hold mu.RLock for the whole read), and once the pointers are
@@ -614,32 +615,28 @@ func (e *Enricher) refreshIfChanged() {
 	//
 	// The snapshot above may be stale by now: Close may have run, or an
 	// overlapping check (one whose stat outlasted statEvery) may already have
-	// installed this file or a newer one. A reader opened here that is not
-	// newer than the installed one — or any, after Close — is closed instead
+	// installed this file or a better one. A reader opened here that does not
+	// supersede the installed one — or any, after Close — is closed instead
 	// of installed, so a swap never goes backwards and Close stays final.
 	var oldASN, oldCity geoDB
 	e.mu.Lock()
 	if newASN != nil {
-		if e.closed || !newASNTime.After(e.asnMTime) {
+		if e.closed || !supersedes(searchDirs, asnFile, newASNPath, newASNTime, e.asnPath, e.asnMTime) {
 			oldASN = newASN
 		} else {
 			oldASN = e.asnDB
 			e.asnDB = newASN
-			if newASNPath != "" {
-				e.asnPath = newASNPath
-			}
+			e.asnPath = newASNPath
 			e.asnMTime = newASNTime
 		}
 	}
 	if newCity != nil {
-		if e.closed || !newCityTime.After(e.cityMTime) {
+		if e.closed || !supersedes(searchDirs, cityFile, newCityPath, newCityTime, e.cityPath, e.cityMTime) {
 			oldCity = newCity
 		} else {
 			oldCity = e.cityDB
 			e.cityDB = newCity
-			if newCityPath != "" {
-				e.cityPath = newCityPath
-			}
+			e.cityPath = newCityPath
 			e.cityMTime = newCityTime
 		}
 	}

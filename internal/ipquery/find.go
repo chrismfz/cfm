@@ -149,14 +149,14 @@ func preferExisting(paths ...string) []string {
 	return out
 }
 
-// EnrichSuffix: προσπαθεί cfgDir (π.χ. ./configs), μετά /etc/cfm, /usr/share/GeoIP, /var/lib/GeoIP, ΚΑΙ /usr/share/cfm.
+// EnrichSuffix: ο φάκελος του updater πρώτα, μετά cfgDir (π.χ. ./configs), μετά /etc/cfm.
 func EnrichSuffix(cfgDir, ipStr string) string {
 	ip := net.ParseIP(ipStr)
 	if ip == nil {
 		return ""
 	}
 
-	paths := preferExisting(cfgDir, "/etc/cfm", "/var/lib/cfm/maxmind")
+	paths := preferExisting(enrichpkg.UpdaterDir, cfgDir, "/etc/cfm")
 	enr, err := enrichpkg.New(paths...)
 	if err != nil || enr == nil {
 		return ""

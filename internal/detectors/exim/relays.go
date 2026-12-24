@@ -47,7 +47,7 @@ type RelaysConfig struct {
 	// enrichment flags (νέα)
 	UseEnrich  bool     // default: true
 	UsePTR     bool     // default: true (αν enrich αποτύχει)
-	EnrichDirs []string // π.χ. ["/etc/cfm", "/usr/share/GeoIP"]
+	EnrichDirs []string // π.χ. ["/var/lib/cfm/maxmind", "/etc/cfm"]
 }
 
 // ---- Alert kinds ----
@@ -106,7 +106,7 @@ func NewRelays(cfg RelaysConfig) *Relays {
 		cfg.UsePTR = true
 	}
 	if cfg.UseEnrich && len(cfg.EnrichDirs) == 0 {
-		cfg.EnrichDirs = []string{"/etc/cfm", "/var/lib/cfm/maxmind"}
+		cfg.EnrichDirs = enrich.DefaultDirs()
 	}
 
 	d := &Relays{cfg: cfg}

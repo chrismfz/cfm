@@ -21,7 +21,7 @@ var (
 // unknown), from the node's GeoIP databases, opened lazily on first use.
 // Callers keep their own var pointing at it so tests stub it.
 func Lookup(ip string) (string, uint) {
-	once.Do(func() { enr, _ = enrich.New("/etc/cfm", "/var/lib/cfm/maxmind") })
+	once.Do(func() { enr, _ = enrich.New(enrich.DefaultDirs()...) })
 	if enr == nil {
 		return "", 0
 	}

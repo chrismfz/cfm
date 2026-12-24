@@ -1049,7 +1049,7 @@ func NewEngine(cfg Config) *Engine {
 	if cfg.UseEnrich {
 		dirs := cfg.EnrichDirs
 		if len(dirs) == 0 {
-			dirs = []string{"/var/lib/cfm/maxmind", "/etc/cfm"}
+			dirs = enrich.DefaultDirs()
 		}
 		if enr, err := enrich.New(dirs...); err == nil {
 			e.enr = enr
@@ -1074,8 +1074,8 @@ func NewEngine(cfg Config) *Engine {
 	// A LIVE mmdb read (LookupGeoFast: microseconds, no DNS) — the same source
 	// the solve line's cc=/asn= come from, so the gate and the line agree.
 	// "Live" = the database the enricher has loaded: a newer file is swapped
-	// in by the refresh that Lookup cache misses drive (at most statEvery,
-	// 5 min, behind on any node seeing traffic). It
+	// in by the refresh the lookups drive (at most statEvery, 5 min, behind
+	// on any node seeing traffic). It
 	// used to read through the enricher's cache, whose HITS an mmdb refresh does
 	// not purge: a record up to cacheTTL (24h) stale — a v2=geo reject of a
 	// client the current database places outside the armed set — or empty

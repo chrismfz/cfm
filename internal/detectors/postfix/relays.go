@@ -95,7 +95,7 @@ func NewRelays(cfg RelaysConfig) *Relays {
         cfg.UsePTR = true
     }
     if cfg.UseEnrich && len(cfg.EnrichDirs) == 0 {
-        cfg.EnrichDirs = []string{"/etc/cfm", "/var/lib/cfm/maxmind"}
+        cfg.EnrichDirs = enrich.DefaultDirs()
     }
 
     d := &Relays{cfg: cfg}

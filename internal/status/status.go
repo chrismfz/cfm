@@ -181,7 +181,7 @@ var (
 func Run(args []string, backend firewall.Backend) {
 
 	// optional enrich (δεν διαβάζουμε config· ψάχνει μόνο σε standard dirs)
-	en, _ := enrich.New("/etc/cfm", "./configs")
+	en, _ := enrich.New(append(enrich.DefaultDirs(), "./configs")...)
 	defer func() {
 		if en != nil {
 			en.Close()

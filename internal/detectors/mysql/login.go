@@ -114,7 +114,7 @@ func NewMySQL(cfg LoginConfig) *MySQL {
 		cfg.UsePTR = true
 	}
 	if cfg.UseEnrich && len(cfg.EnrichDirs) == 0 {
-		cfg.EnrichDirs = []string{"/etc/cfm", "/var/lib/cfm/maxmind"}
+		cfg.EnrichDirs = enrich.DefaultDirs()
 	}
 	if cfg.DnsTimeout <= 0 {
 		cfg.DnsTimeout = 600 * time.Millisecond

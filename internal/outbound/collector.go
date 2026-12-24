@@ -51,7 +51,7 @@ func Start(ctx context.Context, c CollectorConfig, alerter *Alerter) error {
 
 	var en *enrich.Enricher
 	if c.Runtime.Enrich {
-		if e, _ := enrich.New("/etc/cfm", "/var/lib/cfm/maxmind"); e != nil {
+		if e, _ := enrich.New(enrich.DefaultDirs()...); e != nil {
 			en = e
 		}
 	}
