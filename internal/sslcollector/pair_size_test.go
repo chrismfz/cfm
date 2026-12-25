@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -215,6 +216,23 @@ func TestALargeButRightPairIsServed(t *testing.T) {
 	}
 	if c.EntryForHost("n249.example.gr") == nil {
 		t.Error("250 names with a 300 KB chain are not served")
+	}
+}
+
+// A name no client can ask for is not indexed: past 1 MiB the edge would refuse
+// the list for it.
+func TestAnEndlessNameIsNotIndexed(t *testing.T) {
+	long := strings.Repeat("a", 251) + ".gr"
+	cert, key := genTestCertNames(t, []string{"ok.example.gr", long[1:], long + "x", strings.Repeat("a", 300_000)})
+	p := pairIn(t, t.TempDir(), "a", cert, key, nil)
+	discoverPairsHook = func() []Pair { return []Pair{p} }
+	defer func() { discoverPairsHook = nil }()
+	c := New(Config{ReadOnly: true})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.exact) != 3 || c.exact["ok.example.gr"] == nil {
+		t.Errorf("%d names indexed, want the 3 a client can ask for", len(c.exact))
 	}
 }
 

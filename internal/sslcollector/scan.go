@@ -80,7 +80,9 @@ func (c *Collector) Refresh(ctx context.Context) error {
 	index := func(e *Entry) {
 		for _, n := range e.Names {
 			n = strings.TrimSpace(strings.ToLower(strings.TrimSuffix(n, ".")))
-			if n == "" {
+			// no client can ask for a longer one, and a name past 1 MiB
+			// makes the edge refuse the whole list
+			if n == "" || len(n) > 255 {
 				continue
 			}
 
@@ -134,6 +136,9 @@ func (c *Collector) Refresh(ctx context.Context) error {
 				// the pair whole is seen by the stat loop
 				nextFiles[absClean(p.CertPath)] = struct{}{}
 				nextFiles[absClean(p.KeyPath)] = struct{}{}
+				if p.ChainPath != "" {
+					nextFiles[absClean(p.ChainPath)] = struct{}{}
+				}
 			}
 			// A pair indexed before that fails now keeps its entry for a
 			// while: see buildFailCarry.
@@ -287,7 +292,7 @@ func (c *Collector) tellTooBig(k pairKey, err error, now time.Time) {
 	if c.cfg.ReadOnly {
 		return // `cfm ssl`: a line would go to stdout, ahead of its --json
 	}
-	logging.Logf("[sslcollector] %v: its names are left out, the others are served", err)
+	logging.Logf("[sslcollector] %v: this pair is left out, the others are served", err)
 }
 
 // forgetBuildFailures drops the failure clock of every pair that did not fail

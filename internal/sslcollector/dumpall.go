@@ -379,6 +379,11 @@ func (c *Collector) writePayloadKeep(w io.Writer, at io.WriterAt, blob *certBlob
 			return "", "", false
 		}
 		cert, key := string(certPEM), string(privateKeyBlocksOnly(keyPEM))
+		if len(cert) > maxPairText || len(key) > maxPairText {
+			// the scan refuses it (pairCost): not the files it saw
+			pemByFiles[fk] = pemPair{}
+			return "", "", false
+		}
 		pemByFiles[fk] = pemPair{cert: cert, key: key, ok: true}
 		return cert, key, true
 	}
