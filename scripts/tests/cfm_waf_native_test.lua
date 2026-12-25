@@ -1161,6 +1161,16 @@ do
     { "polyglot_upload_why", part("; filename=\"\"", "<?php"), PARTS, "ct:form,ctl:1,len:76,files:1,joined:0,php:1@63/empty/no" },
     { "polyglot_upload_why", "x", "text/plain", "ct:other,ctl:1,len:1,files:0,joined:0" },
     { "php_numeric_xor_why", "abc", "", "len:3" },
+    -- several fields: the one that hits, not a later one, nor the first with something in it
+    { "php_webshell_deep_why", part("", "$_GET"):gsub("%-%-b%-%-\r\n$", "") .. part("", EVAL):gsub("%-%-b%-%-\r\n$", "") .. part("", "<?php system($_GET"), PARTS,
+      "ct:parts,fields:3,hit:2,len:203,php:1,post:12,eval:7" },
+    { "php_webshell_deep_why", part("", "$_GET"):gsub("%-%-b%-%-\r\n$", "") .. part("", "$_POST x"), PARTS, "ct:parts,fields:2,len:122,get:1" },
+    -- several files: the first with each opener, whole within 64 bytes
+    { "polyglot_upload_why", part(PNG, "<?php"):gsub("%-%-b%-%-\r\n$", "") .. part("; filename=\"b\"", "<?php"), PARTS,
+      "ct:form,ctl:1,len:151,files:2,joined:0,php:1@68/set/img" },
+    { "polyglot_upload_why", part(PNG, ("x"):rep(59) .. "<?php"), PARTS, "ct:form,ctl:1,len:140,files:1,joined:0,php:1@68/set/img" },
+    { "polyglot_upload_why", part(PNG, ("x"):rep(60) .. "<?php"), PARTS, "ct:form,ctl:1,len:141,files:1,joined:0" },
+    { "php_numeric_xor_why", "1^2 (3)", "", "len:7,run:3@1,xor:1" },
   }) do
     local got = det[t[1]](t[2], { ["content-type"] = t[3] })
     check(got == t[4], t[1] .. ": " .. got .. ", want " .. t[4])
