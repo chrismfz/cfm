@@ -26,6 +26,8 @@ import (
 // per-IP rate and the top-IP lists still see every client, so a drilldown can
 // list exempt crawler IPs beside a lower uniqIP. The automatic arm and its
 // lift also leave out the edge's own requests (UniqNoOwn, armReadings).
+// A client the group challenge already holds still counts; uniq_no_group=
+// (group_count_shadow.go, shadow) is the count without those.
 //
 // vhostChallengeExemptClient is the count-side mirror of what lifts a
 // vhost-wide challenge for one request at the edge (handleDecision), so a

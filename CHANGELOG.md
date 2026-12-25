@@ -28,6 +28,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   ASN / ip deny refuses a panel login at the edge, without asking the daemon;
   with `log` (default) the answers are compared, as on the web. The API, SSO and
   transfer paths are untouched.
+- **The challenge log says when an automatic site-wide challenge was opened only
+  by clients the group challenge already holds** (log only, nothing decides from
+  it). The unique-address count that arms a site still includes them, so a farm
+  that is already challenged puts every visitor of the site under a challenge.
+  `auto_on` now carries `uniq_no_group=` (the count without them) and
+  `group_rule=skip|arm`; `action=would_lift_group` names a site only they keep
+  challenged.
 
 ### Fixed
 - **A client that an armed country / ASN / ip deny refuses on a panel port no

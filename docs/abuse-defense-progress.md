@@ -392,9 +392,26 @@ The operator asked whether ASNs or groups can be told apart instead of holding t
 - **A fake iPhone** (`f011e014`, 390x844, Los_Angeles, `CriOS/144.0.7559.95`, a desktop Chrome JA4 `t13d1517h2` and a TCP stack no real iPhone in the sample sent): ~184 passes since 12-20 with real-looking touch, mostly on `cpanel.` / `webmail.` / `whm.` hosts. On speedhost, virgo and earth's log of the day it only opened front pages and their assets, no login POST: a subdomain scanner. Movement is no proof of a person.
 - **By ASN:** the farm's addresses (rejected or asked) sit in 88–883 networks a node (speedhost 13); the top 5 hold 17–36 %, the top 20 34–63 %.
 - **By group** (tells, screen, zone, canvas): the top 5 hold 62 % (titan), 86 % (rigel), 77 % (earth), 87 % (mars), 46 % (orion), 38 % (qualityweb).
-- **`seg` under automatic arms since 12-24 17:00:** 1,313 of 1,481 GR/CY pairs read `out_asn` (89 %; titan 982 of 1,050), against 6 of 7,753 foreign rejected or asked pairs (titan 0 of 2,557). The segment arm would spare them; it is on on orion and rigel only.
+- **`seg` under automatic arms since 12-24 17:00:** 1,313 of 1,481 GR/CY pairs read `out_asn` (89 %; titan 982 of 1,050), against 6 of 7,753 foreign rejected or asked pairs (titan 0 of 2,557). The segment arm would spare them; it was on on orion and rigel only.
 - **Found in the code:** a client the group challenge (G3) already holds still counts in the vhost's uniqIP (`uniqip_exempt.go`), so a farm that is already challenged can arm the whole site.
-- **Proposed:** the segment arm on titan too, next to the farm backoff; a shadow of the uniqIP count without group-challenged clients.
+- **Operator (same day):** the segment arm on titan too, since 18:31 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`; delete it to go back). And the shadow of the uniqIP count without the clients G3 holds: `uniq_no_group=` (`challenge-arming.md` §5.3).
+
+**Greek ASNs against the farm's** (cfm-web's evidence, 12-12 to 12-25; the operator's question; a client = node × vhost × client). IP Reputation holds 1,349,064 addresses: 20,204 known, 22,136 suspect.
+
+- **Farm share** = farm / (farm + people with input). OTEnet 6 % (AS6799) and 2 % (AS29247), Vodafone 8 %, Nova 6–7 %; Cyta 35 % on 46 clients, the other Cypriot ISPs too few to read. Datacamp, M247, RCN, Cox 99 %+, Comcast 98.5 %, AT&T and Verizon 98 %. On the Greek ISPs nearly all the "farm" is an unclicked ask.
+- **Does last week say this week?** Each ASN's share on 12-12..12-18, against its clients of 12-19..12-25 (ASNs with 20+ labelled clients):
+
+  | Share last week | ASNs | GR/CY people + no input | foreign farm | foreign people + no input |
+  |---|---|---|---|---|
+  | under 50 % | 12 | 12,723 (95 %) | 61 (0.05 %) | 44 |
+  | 50–90 % | 14 | 183 | 204 | 190 |
+  | 90–97 % | 208 | 182 | 6,485 | 1,151 |
+  | 97 % and over | 527 | 30 (0.2 %) | 95,738 (82 %) | 6,190 |
+  | under 20 clients, no label or new | 6,160 | 296 | 14,230 | 1,541 |
+
+- **Reading:** the score holds from week to week at the two ends. The clean end is the strong one: 12 networks hold nearly all the people. At the bad end 182 of the 212 GR/CY clients are Starlink (95 % last week), so 90 % is too low a bar.
+- **Limits:** only challenged clients count, and "farm" is our own challenge's word. cfm-web counts any input as people, and a foreign visitor who leaves an ask reads as farm: a real American on Comcast looks like this too. So no block and no arm on an ASN alone.
+- **Proposed:** the fleet's clean ASNs as a second source for the segment arm, a shadow first.
 
 ### 2026-12-25 evening — a day without the own requests and the score holding an arm (#2218), and `noctx_wide` (8 nodes, read-only)
 

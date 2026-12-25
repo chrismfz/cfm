@@ -318,6 +318,11 @@ type bucketSW struct {
 	exemptReq int
 	exemptBot int
 
+	// ipsHeld counts, per IP, the requests of a client the group challenge
+	// holds on this vhost, own and exempt ones aside (uniq_no_group=, shadow,
+	// group_count_shadow.go).
+	ipsHeld map[string]int
+
 	// ipsDyn counts DYNAMIC requests per IP only — static assets (css/js/img/
 	// fonts, isStaticAssetPath) excluded. Signal C (abuse_shadow rate outlier)
 	// reads this, NOT ips: one human pageview on an asset-heavy theme is 40-60
@@ -2089,6 +2094,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		shadowExempt = e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
 	}
 
+	// uniq_no_group= (shadow, group_count_shadow.go): own store, own lock.
+	groupHeld := !exempt && !isEdgeOwnEndpoint(rec.URI) && groupHeldRequest(rec, host, time.Now())
+
 	t := tsToTime(rec.TS)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -2217,6 +2225,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	}
 	if rec.IP != "" {
 		b.ips[rec.IP]++
+		if groupHeld {
+			b.noteHeld(rec.IP)
+		}
 		if exempt {
 			if b.ipsExempt == nil {
 				b.ipsExempt = make(map[string]int)
@@ -2950,6 +2961,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 		var exemptReq, exemptBot, ownReq int
 		var own *ownTally         // summed own tallies (score_no_own)
 		var ownUAs map[string]int // summed uasOwn
+		var held map[string]int   // summed ipsHeld (uniq_no_group)
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2983,6 +2995,14 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 			}
 			for ip, n := range b.ipsExempt {
 				exemptCounts[ip] += n
+			}
+			if noOwn {
+				for ip, n := range b.ipsHeld {
+					if held == nil {
+						held = make(map[string]int)
+					}
+					held[ip] += n
+				}
 			}
 			exemptReq += b.exemptReq
 			exemptBot += b.exemptBot
@@ -3105,6 +3125,16 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 				ipCounts: ipCounts, exemptCounts: exemptCounts, uaCounts: uaCounts,
 				uniquePaths: uniquePaths,
 			}, own, ownReq, ownUAs)
+		}
+		// uniq_no_group (group_count_shadow.go): the count above without the
+		// held clients; the same number when there are none.
+		switch {
+		case len(held) > 0:
+			m.UniqNoGroup = uniqNoGroup(ipCounts, exemptCounts, held, own)
+		case m.NoOwn != nil:
+			m.UniqNoGroup = m.NoOwn.UniqueIPs
+		case ownReq == 0:
+			m.UniqNoGroup = m.UniqueIPs
 		}
 
 		out[host] = m
@@ -4333,6 +4363,9 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 	// client count.
 	exempt := e.cfg.ChallengeSuspiciousUniqIPExempt &&
 		e.nginxBridge.vhostChallengeExemptClient(ip, host, strings.ToLower(strings.TrimSpace(ua)), false, now)
+	// A WAF hit is no visit of its own: the request's log line says whether it
+	// got through.
+	groupHeld := !exempt && groupHoldsClient(ip, host, now)
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -4390,6 +4423,9 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 		b.ips = make(map[string]int)
 	}
 	b.ips[ip]++
+	if groupHeld {
+		b.noteHeld(ip)
+	}
 	if exempt {
 		if b.ipsExempt == nil {
 			b.ipsExempt = make(map[string]int)
