@@ -600,8 +600,10 @@ is the decision log it cites, not a chat):
        first rule that reads files whole, since 2026-12-24; 421 to 425,
        430 to 433, 435 and 436, then 403 to 405, 412, 417 and 439, then 401
        and 414, since 2026-12-25) moves the rest of the
-       body rules. 440 reads the URI and the query too, which the engine does
-       not have before phase 3. The speed gain is nil (~0.04 % of a core on earth,
+       body rules. Phase 3 (cfm-edge's `NATIVE-WAF-REQUEST.md`) moves the
+       rules that read the URI, the query and the headers, the CVE rules and
+       the counters, in six steps: the first six rules (104, 336, 410, 413,
+       602, 612) are in shadow since 2026-12-26. The speed gain is nil (~0.04 % of a core on earth,
        `kind=prof`, 2026-12-21). The gains are the whole body and leaving
        LuaJIT.
 

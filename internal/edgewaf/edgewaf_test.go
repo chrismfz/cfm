@@ -128,20 +128,22 @@ func TestReadTheShippedFile(t *testing.T) {
 		"421:rule%3A%20unknown%20field%20legs,422:engine_min%202%3A%20this%20engine%20is%201,432:rule%3A%20unknown%20field%20legs,"+
 		"403:engine_min%205%3A%20this%20engine%20is%201,404:rule%3A%20unknown%20field%20legs,405:engine_min%205%3A%20this%20engine%20is%201,412:rule%3A%20unknown%20field%20legs,"+
 		"417:rule%3A%20unknown%20field%20legs,439:engine_min%205%3A%20this%20engine%20is%201,"+
-		"401:rule%3A%20unknown%20field%20legs,414:engine_min%206%3A%20this%20engine%20is%201")
-	if got, newer := r.LoadProblem([]byte(whole)); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432,403,404,405,412,417,439,401,414" {
+		"401:rule%3A%20unknown%20field%20legs,414:engine_min%206%3A%20this%20engine%20is%201,"+
+		"104:rule%3A%20unknown%20field%20legs,336:engine_min%207%3A%20this%20engine%20is%201,410:engine_min%207%3A%20this%20engine%20is%201,413:engine_min%207%3A%20this%20engine%20is%201,"+
+		"602:engine_min%207%3A%20this%20engine%20is%201,612:rule%3A%20unknown%20field%20legs")
+	if got, newer := r.LoadProblem([]byte(whole)); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432,403,404,405,412,417,439,401,414,104,336,410,413,602,612" {
 		t.Errorf("engine 1: %q, newer %v", got, newer)
 	}
 	head := whole[:strings.Index(whole, " not_loaded=")]
 	for n := len(head); n < strings.IndexByte(whole, '\n'); n++ {
-		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432,403,404,405,412,417,439,401,414" {
+		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432,403,404,405,412,417,439,401,414,104,336,410,413,602,612" {
 			t.Errorf("engine 1, cut to %q: %q, newer %v", whole[len(head):n], got, newer)
 		}
 	}
 	// engine 2 (the first cfm-edge of 2026-12-24) has not 415's checks, neither
 	// it nor engine 3 those of 431, 433, 435 and 436, and none before engine 5
 	// those of 403, 404, 405, 412, 417 and 439, or before engine 6 those of 401
-	// and 414
+	// and 414, or before engine 7 the rules on a request without its body
 	left := func(engine string, ids ...string) string {
 		for i, id := range ids {
 			min := "4"
@@ -152,17 +154,20 @@ func TestReadTheShippedFile(t *testing.T) {
 				min = "5"
 			case "401", "414":
 				min = "6"
+			case "104", "336", "410", "413", "602", "612":
+				min = "7"
 			}
 			ids[i] = id + ":engine_min%20" + min + "%3A%20this%20engine%20is%20" + engine
 		}
 		return " not_loaded=" + strings.Join(ids, ",")
 	}
 	for _, c := range []struct{ engine, tail, newer string }{
-		{"2", "loaded=13" + left("2", "415", "431", "433", "435", "436", "403", "404", "405", "412", "417", "439", "401", "414"), "415,431,433,435,436,403,404,405,412,417,439,401,414"},
-		{"3", "loaded=14" + left("3", "431", "433", "435", "436", "403", "404", "405", "412", "417", "439", "401", "414"), "431,433,435,436,403,404,405,412,417,439,401,414"},
-		{"4", "loaded=18" + left("4", "403", "404", "405", "412", "417", "439", "401", "414"), "403,404,405,412,417,439,401,414"},
-		{"5", "loaded=24" + left("5", "401", "414"), "401,414"},
-		{"6", "loaded=26", ""},
+		{"2", "loaded=13" + left("2", "415", "431", "433", "435", "436", "403", "404", "405", "412", "417", "439", "401", "414", "104", "336", "410", "413", "602", "612"), "415,431,433,435,436,403,404,405,412,417,439,401,414,104,336,410,413,602,612"},
+		{"3", "loaded=14" + left("3", "431", "433", "435", "436", "403", "404", "405", "412", "417", "439", "401", "414", "104", "336", "410", "413", "602", "612"), "431,433,435,436,403,404,405,412,417,439,401,414,104,336,410,413,602,612"},
+		{"4", "loaded=18" + left("4", "403", "404", "405", "412", "417", "439", "401", "414", "104", "336", "410", "413", "602", "612"), "403,404,405,412,417,439,401,414,104,336,410,413,602,612"},
+		{"5", "loaded=24" + left("5", "401", "414", "104", "336", "410", "413", "602", "612"), "401,414,104,336,410,413,602,612"},
+		{"6", "loaded=26" + left("6", "104", "336", "410", "413", "602", "612"), "104,336,410,413,602,612"},
+		{"7", "loaded=32", ""},
 	} {
 		if got, newer := r.LoadProblem([]byte(line(r, c.engine, c.tail))); got != "" || IDs(newer) != c.newer {
 			t.Errorf("engine %s: %q, newer %v", c.engine, got, newer)

@@ -771,6 +771,13 @@ local function trim_headers(h)
   return h
 end
 
+-- How many header lines the WAF reads, and whether a request with more is one to log
+-- or refuse (max_header_lines = 0: not).
+function _M.header_lines()
+  local max = tonumber(CFG and CFG.max_header_lines) or 1000
+  return max <= 0 and 1000 or max < 100 and 100 or max, max > 0
+end
+
 -- The request headers for the WAF, complete. ngx.req.get_headers() alone
 -- returns the first 100 header lines (err "truncated"), while nginx forwards
 -- every line to the origin: a request padded past line 100 hid every later
@@ -784,10 +791,7 @@ end
 -- (trim_headers). Returns headers, too_many, block (too_many under max_header_lines_mode = "block").
 function _M.waf_request_headers(req)
   req = req or ngx.req
-  local max = tonumber(CFG and CFG.max_header_lines) or 1000
-  local refuse = max > 0
-  if max <= 0 then max = 1000 end
-  if max < 100 then max = 100 end
+  local max, refuse = _M.header_lines()
   local h, err = req.get_headers(max)
   local too_many = refuse and err == "truncated"
   if type(h) == "table" then trim_headers(h) end

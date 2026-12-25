@@ -42,6 +42,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   its store, instead of taking that for "switched off".
 
 ### Added
+- **The first six WAF rules on the address and the headers of a request also run in
+  cfm-edge's native engine, in shadow:** 104 (secret files), 336 (scanners by User-Agent),
+  410 and 413 (webshell names), 602 (a site asked for by an IP) and 612 (a page view
+  without a browser's headers). What is blocked does not change: the Lua decides, and a
+  request where the two differ is logged (`kind=waf_parity`), with counts every 5 minutes
+  (`kind=waf_request_summary`). It needs the cfm-edge that comes with it (engine 7) and
+  `cfm edge waf on`; on an older one nothing changes. `native_source = { [104] = "lua" }`
+  in `/etc/cfm/cfm_waf_config.lua` switches a rule's comparison off.
 - **WAF rule 531 measures wishlist-link crawling (logonly).** Farms that follow
   a shop's `?add-to-cart=` links also follow its `?add_to_wishlist=` ones, which
   rule 530 does not see: one shop reached its resource limit on them (~6,800
