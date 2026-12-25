@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.25
+
 ### Added
 - **The log shows whom a fleet-wide list of clean networks would spare from a
   site-wide challenge (log only).** With the segment arm a node lets through
@@ -53,8 +57,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`needs_newer_engine`), which is no fault, so the two packages can be upgraded in
   any order. Compared only where `cfm edge waf on` (`kind=waf_parity_summary …
   rule=403` / `404` / `405` / `412` / `417` / `439`; `docs/waf.md`).
-
-## 2026.12.25
 
 ### Added
 - **The panel ports (2083 / 2087 / 2096) use cfm-edge's own country and ASN.**
