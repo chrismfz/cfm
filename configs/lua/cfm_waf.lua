@@ -21,6 +21,7 @@ local _M = {}
 -- Sub-modules. _M.init() chains init() into both.
 local util = require("cfm_waf_util")
 local det  = require("cfm_waf_detectors")
+local native_req = require("cfm_waf_native_request")
 
 -- Util helpers used inline by _M.check below.
 local lower         = util.lower
@@ -635,7 +636,9 @@ local CFG = {
   -- since 2026-12-25 (431, 433, 435 and 436 need engine 4), and rules 403, 404,
   -- 405, 412, 417 and 439 (engine 5) and 401 and 414 (engine 6) since the same
   -- day; the Lua decides
-  -- them all. At "native" (stage 3, no rule yet) the engine is asked first and the
+  -- them all. Rules 104, 336, 410, 413, 602 and 612 (engine 7, no body) since
+  -- 2026-12-26: cfm_waf_native_request.lua asks and compares them, shadow only.
+  -- At "native" (stage 3, no rule yet) the engine is asked first and the
   -- Lua runs only where it must (native_says_clean, below; 415's hits stay the Lua's
   -- to decide, for its two waivers). 426 reads each
   -- uploaded file whole: in the window the Lua decides like the others, past it
@@ -647,7 +650,9 @@ local CFG = {
                     [433] = "shadow", [434] = "shadow", [435] = "shadow", [436] = "shadow",
                     [437] = "shadow", [438] = "shadow", [403] = "shadow", [404] = "shadow",
                     [405] = "shadow", [412] = "shadow", [417] = "shadow", [439] = "shadow",
-                    [401] = "shadow", [414] = "shadow" },
+                    [401] = "shadow", [414] = "shadow",
+                    [104] = "shadow", [336] = "shadow", [410] = "shadow", [413] = "shadow",
+                    [602] = "shadow", [612] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -688,7 +693,13 @@ do
         -- by rule: `native_source = { [434] = "native" }` moves that one and leaves
         -- the others where they ship
         for id, src in pairs(v) do
-          if CFG.native_source[id] and (src == "lua" or src == "shadow" or src == "native") then
+          if src == "native" and native_req.RULES[id] then
+            CFG.native_source[id] = "shadow"
+            if ngx and ngx.log then
+              ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", id, "] = native: this rule runs in ",
+                "shadow only for now, the Lua decides")
+            end
+          elseif CFG.native_source[id] and (src == "lua" or src == "shadow" or src == "native") then
             CFG.native_source[id] = src
           elseif ngx and ngx.log then
             ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", type(id), " ", tostring(id), "] = ",
@@ -1222,6 +1233,9 @@ local function native_parity(id, lua_tag, native_tag, host, uri, why, body, head
   end
 end
 
+-- The rules on a request without its body: one call and one comparison for all.
+native_req.init(CFG, det, util, native_parity, native_clean)
+
 -- Per worker, per rule: what shadow compared in the current window.
 local summary = { window = -1, by_id = {} }
 -- agree + differ = compared; both_hit + lua_only + native_only are its
@@ -1442,6 +1456,11 @@ local function check_impl(ctx, st)
   -- site drops. None is of a kept family, so they do not count at all (no
   -- shdict, as in the body burn-in pass).
   if critical_only then shdict = nil end
+
+  -- cfm-edge's engine on the rules that need no body, in shadow: compared with the
+  -- twins' answers (st[<rule id>], st.twin_hit) once this check is over. Not in the
+  -- body burn-in's second pass, which asks the same of the same request again.
+  if not ctx.burnin_pass then st.native = native_req.ask(ctx) end
 
   -- One-shot gating bools so body/upload rules don't each lower(method) again.
   -- body_inspect_ok is the existing "POST + non-empty body" gate, hoisted.
@@ -2315,9 +2334,14 @@ local function check_impl(ctx, st)
   -- ── 11) Bare IP Host ──────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_ip_host, "logonly")
-    if mode ~= "disabled" and det.detect_ip_host(header_string(headers["Host"] or headers["host"])) then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      if record("WAF_IP_HOST", ttl, mode, RULE_IDS.rule_ip_host) then goto done end
+    if mode ~= "disabled" then
+      -- NATIVE: stage 1 (shadow, CFG.native_source[602]), cfm_waf_native_request.lua.
+      st[602] = false
+      if det.detect_ip_host(header_string(headers["Host"] or headers["host"])) then
+        st[602], st.twin_hit = "IP_HOST", true
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_IP_HOST", ttl, mode, RULE_IDS.rule_ip_host) then goto done end
+      end
     end
   end
 
@@ -3006,7 +3030,10 @@ local function check_impl(ctx, st)
     local mode_amb   = rule_mode(CFG.rule_webshell_path, "challenge")
     if mode_known ~= "disabled" or mode_amb ~= "disabled" then
       local tag, is_known = det.detect_webshell_path(uri)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[410] / [413]), cfm_waf_native_request.lua.
+      st[410], st[413] = tag and not is_known and tag or false, tag and is_known and tag or false
       if tag then
+        st.twin_hit = true
         local mode = is_known and mode_known or mode_amb
         local rid  = is_known and RULE_IDS.rule_webshell_path_known or RULE_IDS.rule_webshell_path
         if mode ~= "disabled" then
@@ -4324,7 +4351,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_secret_file_path, "block")
     if mode ~= "disabled" then
       local tag = det.detect_secret_file_path(m_lower, uri, ctx.host)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[104]), cfm_waf_native_request.lua.
+      st[104] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
       end
@@ -4386,7 +4416,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_fetch_metadata_missing, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_fetch_metadata_missing(headers, method, uri)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[612]), cfm_waf_native_request.lua.
+      st[612] = tag or false
       if tag then
+        st.twin_hit = true
         -- The in-app tag (a real person inside TikTok & co., header-poor by the
         -- app's stack) is measurement-only: the rule's mode is per-rule, so a
         -- promotion of the tell proper would otherwise enforce on that known
@@ -4473,7 +4506,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_scanner_ua, "challenge_v2")
     if mode ~= "disabled" then
       local tag = det.detect_scanner_ua(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[336]), cfm_waf_native_request.lua.
+      st[336] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         record("WAF_SCANNER_UA:" .. tag, ttl, mode, RULE_IDS.rule_scanner_ua)
       end
@@ -4542,9 +4578,16 @@ end
 -- the error goes up as before. A deferred 511 is stored only when 511 is not excluded for the
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
 function _M.check(ctx)
-  local st = {}
+  -- native_req's part, one slot per rule it compares (0: its twin did not run): a
+  -- table with its slots there costs less than one that grows on every request
+  local st = { native = false, twin_hit = false,
+               [104] = 0, [336] = 0, [410] = 0, [413] = 0, [602] = 0, [612] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
-  if ok then return hit, reason, ttl, action, hits, rule_id end
+  if ok then
+    if st.native then native_req.settle(st.native, st, ctx) end
+    return hit, reason, ttl, action, hits, rule_id
+  end
+  if st.native then native_req.raised() end
   local c = type(ctx) == "table" and ctx or {}
   local ua = st.bad_ua
   if ua and c.skip_rule_ids and c.skip_rule_ids[RULE_IDS.rule_bad_ua] then ua = nil end

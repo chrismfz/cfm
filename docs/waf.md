@@ -1880,6 +1880,44 @@ What differs from 402:
   `cfm_waf_config.lua` overrides `php_webshell_max_scan_len`: the Lua then reads
   another length than the rule's fixed 2 KB (`head`).
 
+**Rules 104, 336, 410, 413, 602 and 612 are in shadow too (stage 1, since
+2026-12-26; the Lua decides).** The first rules on a request without its body: its
+path, its Host, its other headers. They need cfm-edge's engine 7 (cfm-edge
+`NATIVE-WAF-REQUEST.md`); an older one leaves the six out, which is no fault, and a
+cfm-edge without the call is not asked. They run on every request, so they are not
+asked as the rules above:
+
+- **One call for all of them**, where `waf.check` starts (`cfm_waf_native_request.lua`),
+  and never a word in `$cfm_waf_hits`. The answer is nearly always "none of them hit".
+- **One comparison, at the check's end**, with what each Lua detector said when its turn
+  came. A detector that did not run (its rule `disabled`, or an earlier block rule ended
+  the check) is not compared: a hit of the engine is then counted under `not_run`. A
+  vhost's exclude and `critical_only` do not keep the detector from running, so those
+  are compared.
+- **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
+  (410 and 413 with the file's name) and `why=`: the User-Agent (336, 612), the
+  Host (602).
+- **The counts are one line for the six**, per worker, for each 5 minutes in which it
+  asked (written when it asks again after them, so the last one is lost at a reload):
+
+  ```
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=6 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  ```
+
+  `clean=`: no hit on either side, of any of the six. It is no count per rule: a detector
+  that did not run is in it too, and `off=` names the rules that are `disabled`. Only a
+  rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
+  `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
+  than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
+  A line `kind=waf_request_off` instead: the first build of engine 7, which cannot say
+  what it loaded. Nothing is compared until cfm-edge is updated.
+- **Not at `native` yet.** A node that sets one there gets `shadow` and a line in the
+  edge log; `lua` (or the word for all of them) switches the comparison off.
+- **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
+  files (104). Its hits by the engine are dropped before they are compared.
+
+No disagreement is expected: any line is a bug.
+
 Tokens the engine writes since version 2:
 
 - `nr=<id>,…` names the rules whose input the engine did not have on this

@@ -71,6 +71,34 @@ local function request(f)
     return f(body, { ["content-type"] = ct }) or "nil"
   end
 end
+-- a request without its body: method, path, host, then each header's name and value,
+-- each behind its length and a `:`
+local function asked(f)
+  return function(s)
+    local v, at = {}, 1
+    while at <= #s do
+      local n, e = s:match("^(%d+):()", at)
+      v[#v + 1], at = s:sub(e, e + n - 1), e + n
+    end
+    local h = {}
+    for i = 4, #v, 2 do
+      local k = v[i]:lower()
+      local old = h[k]
+      if old == nil then h[k] = v[i + 1]
+      elseif type(old) == "table" then old[#old + 1] = v[i + 1]
+      else h[k] = { old, v[i + 1] } end
+    end
+    h = util.waf_request_headers({ get_headers = function() return h end })
+    return f(v[1], v[2], v[3], h) or "nil"
+  end
+end
+local function shell(want)
+  return asked(function(_, uri)
+    local tag, known = det.detect_webshell_path(uri)
+    return tag and (known or false) == want and tag
+  end)
+end
+
 local ask = {
   rule_403 = request(det.detect_upload_obfuscation),
   rule_404 = request(det.detect_php_webshell_body),
@@ -114,6 +142,12 @@ local ask = {
     local tag = det.detect_php_encoded_opener(s, {})
     return tag == "B64_PHP_OPENER" and tag or "nil"
   end,
+  rule_104 = asked(function(m, uri, host) return det.detect_secret_file_path(m:lower(), uri, host) end),
+  rule_336 = asked(function(_, _, _, h) return det.detect_scanner_ua(h) end),
+  rule_410 = shell(false),
+  rule_413 = shell(true),
+  rule_602 = asked(function(_, _, _, h) return det.detect_ip_host(util.header_string(h.host)) and "IP_HOST" end),
+  rule_612 = asked(function(m, uri, _, h) return det.detect_fetch_metadata_missing(h, m, uri) end),
 }
 
 local function unhex(h)
@@ -152,7 +186,9 @@ for name in pairs(ask) do
   local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name == "rule_430" and 9
     or name == "rule_432" and 8 or name == "rule_421" and 4 or name == "rule_412" and 4
     or (name == "rule_404" or name == "rule_417") and 12 or (name == "rule_403" or name == "rule_405") and 20
-    or name:sub(1, 8) == "rule_415" and 4 or name == "rule_401" and 24 or name == "rule_414" and 8 or 2
+    or name:sub(1, 8) == "rule_415" and 4 or name == "rule_401" and 24 or name == "rule_414" and 8
+    or name == "rule_104" and 23 or (name == "rule_336" or name == "rule_612") and 4
+    or name == "rule_410" and 15 or name == "rule_413" and 18 or 2
   if s.n < 80 or s.kinds < kinds then
     fails = fails + 1
     io.stderr:write(("FAIL: %s: %d lines, %d answers in the fixture\n"):format(name, s.n, s.kinds))

@@ -1,0 +1,300 @@
+-- cfm_waf_native_request: cfm-edge's native WAF engine asked about a request without
+-- its body (engine 7, cfm-edge NATIVE-WAF-REQUEST.md), in shadow. The Lua decides.
+--
+-- NATIVE: rules 104, 336, 410, 413, 602 and 612 are at stage 1 (shadow) since
+-- 2026-12-26. RULES below holds them; cfm_waf.lua's CFG.native_source switches each.
+--
+-- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
+-- These would be 116 on every GET, so they go another way:
+--   ask()     one call where check() starts. 0 is "none of the rules this worker loaded
+--             hit", the answer of nearly every request;
+--   the twins run as ever, and each leaves its answer in check()'s `st`, by rule id:
+--             a tag, false for no hit, 0 where it did not run (switched off, or a
+--             block ended the check before it);
+--   settle()  one comparison at check()'s end. Nothing on either side is one counter.
+--
+-- A disagreement is one kind=waf_parity line, as of a body rule, with why= (what the
+-- twin read). Each worker writes one line for each WINDOW seconds in which it asked, once
+-- it asks again after them (so a worker's last window goes with it at a reload):
+--   [cfm_waf] kind=waf_request_summary v=1 window= start= rules=<asked> not_loaded=<ids>
+--     off=<ids> asked= clean= more_headers= no_answer= raised= error=
+--     r<id>=<agree>/<other_tag>/<lua_only>/<native_only>/<nr>/<not_run> ...
+-- off: the twin is `disabled`, so nothing is compared. clean: no hit of an asked rule on
+-- either side; also where a twin did not run, so it is no count of comparisons of one rule.
+-- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
+-- No line at all: this worker did not ask (an older cfm-edge, `cfm edge waf off`, the rules
+-- left out), which edge_health's waf-native-rules says, or its engine 7 cannot say which
+-- rules it loaded, which start() logs.
+--
+-- A bug here costs the comparison, never the request: both calls are caught, and after
+-- MAX_ERRORS a worker asks no more.
+
+local _M = {}
+
+local WINDOW = 300
+local MAX_ERRORS = 3
+
+local CFG, det, util, parity, clean
+local floor, type, pairs, ipairs = math.floor, type, pairs, ipairs
+
+-- What the engine's hit (its tag, the bytes it matched) is as the twin's answer; nil:
+-- a gate that stays in Lua says no.
+local function same(tag) return tag end
+local function path(_, value) return "PATH:" .. value end
+local RULES = {
+  -- the engine knows /remote.php/ and /cpsess<N>/; the host that is cPanel's web disk
+  -- is known here only
+  [104] = function(tag, _, ctx)
+    if det.is_webdav_target((ctx.uri or ""):lower(), ctx.host) then return nil end
+    return tag
+  end,
+  [336] = same,
+  [410] = path,
+  [413] = path,
+  [602] = same,
+  [612] = same,
+}
+_M.RULES = RULES
+
+-- the twins' modes in CFG
+local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410] = "rule_webshell_path",
+               [413] = "rule_webshell_path_known", [602] = "rule_ip_host", [612] = "rule_fetch_metadata_missing" }
+-- as cfm_waf's rule_mode: anything else is `disabled`
+local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
+
+-- why= of a rule that reads headers
+local function header(headers, name) return util.header_string(headers[name]) end
+local WHY = {
+  [336] = function(_, h) return header(h, "user-agent") end,
+  [602] = function(_, h) return header(h, "host") end,
+  [612] = function(_, h) return "accept=" .. header(h, "accept"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
+}
+
+-- cfm-edge modules/ngx_cfm/src/waf_request.rs
+local CDEF = [[
+typedef struct { const unsigned char *data; size_t len; } cfm_waf_str_t;
+typedef struct {
+  uint32_t size, max_headers;
+  cfm_waf_str_t method, uri, raw_uri, query, host, cookie;
+} cfm_waf_request_t;
+typedef struct {
+  uint32_t id, number, flags, offset;
+  cfm_waf_str_t tag, value;
+} cfm_waf_hit_t;
+typedef struct {
+  uint32_t size, hits, unread;
+  const cfm_waf_hit_t *hit;
+  const uint32_t *unread_id;
+} cfm_waf_answer_t;
+int cfm_waf_request_v1(void *r, const cfm_waf_request_t *in, cfm_waf_answer_t *out);
+]]
+
+local ids = {}          -- the rules compared in this worker
+local missing = {}      -- in shadow here, and the engine did not load them
+local started, on = false, false
+local errors = 0
+local ffi, C_ask, C_loaded, get_request, inp, out
+local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie -- inp's strings
+local sum = { window = -1 }
+_M._sum = sum -- for tests
+
+local function log(...)
+  if ngx and ngx.log then ngx.log(ngx.WARN, "[cfm_waf] ", ...) end
+end
+
+local COUNTS = { "asked", "clean", "more_headers", "no_answer", "raised", "error" }
+local SIDES = { "agree", "other_tag", "lua_only", "native_only", "nr", "not_run" }
+
+local function flush(w)
+  if sum.any then
+    local parts = {}
+    for _, k in ipairs(COUNTS) do parts[#parts + 1] = k .. "=" .. (sum[k] or 0) end
+    for _, id in ipairs(ids) do
+      local c = sum[id]
+      if c then
+        local n = {}
+        for i, k in ipairs(SIDES) do n[i] = c[k] or 0 end
+        parts[#parts + 1] = "r" .. id .. "=" .. table.concat(n, "/")
+      end
+    end
+    local off = {}
+    for _, id in ipairs(ids) do
+      if not ON[CFG[MODE[id]]] then off[#off + 1] = id end
+    end
+    log("kind=waf_request_summary v=1 window=", WINDOW, " start=", sum.window * WINDOW, " rules=", #ids,
+      " not_loaded=", missing[1] and table.concat(missing, ",") or "-",
+      " off=", off[1] and table.concat(off, ",") or "-", " ", table.concat(parts, " "))
+  end
+  for k in pairs(sum) do sum[k] = nil end
+  sum.window = w
+end
+
+local function count(key)
+  sum.any = true
+  sum[key] = (sum[key] or 0) + 1
+end
+local function side(id, key)
+  local c = sum[id]
+  if not c then c = {}; sum[id] = c end
+  c[key] = (c[key] or 0) + 1
+end
+
+-- Once per worker, at its first request: a worker's set never changes.
+local function start()
+  started = true
+  if type(CFG.native_source) ~= "table" then return end
+  if not C_ask then
+    local ok, base
+    ok, ffi = pcall(require, "ffi")
+    if not ok then return end
+    ok, base = pcall(require, "resty.core.base")
+    if not ok or type(base) ~= "table" or not base.get_request then return end
+    get_request = base.get_request
+    pcall(ffi.cdef, CDEF) -- a second cdef throws
+    pcall(ffi.cdef, "int cfm_waf_loaded_v1(const unsigned char *set, size_t len, unsigned int id);")
+    -- an older cfm-edge has no such symbol: indexing ffi.C throws
+    local ok_a, a = pcall(function() return ffi.C.cfm_waf_request_v1 end)
+    local ok_l, l = pcall(function() return ffi.C.cfm_waf_loaded_v1 end)
+    if not (ok_a and ok_l) then return end
+    C_ask, C_loaded = a, l
+  end
+  for id in pairs(RULES) do
+    if CFG.native_source[id] == "shadow" then
+      -- without a set: whichever this worker has. "None hit" is of the rules that
+      -- loaded, so one the engine left out must never be compared.
+      local to = C_loaded(nil, 0, id) == 1 and ids or missing
+      to[#to + 1] = id
+    end
+  end
+  table.sort(ids)
+  table.sort(missing)
+  if not ids[1] and not missing[1] then return end
+  inp, out = ffi.new("cfm_waf_request_t"), ffi.new("cfm_waf_answer_t")
+  inp.size, out.size = ffi.sizeof(inp), ffi.sizeof(out)
+  if not ids[1] then
+    -- None loaded, and yet the engine has some to ask (not -1): the first build of
+    -- engine 7, which cannot say which without a set. Nothing else would tell.
+    inp.max_headers = util.header_lines()
+    if C_ask(get_request(), inp, out) ~= -1 then
+      log("kind=waf_request_off not_loaded=", table.concat(missing, ","), " this cfm-edge cannot say which rules it ",
+        "loaded: nothing is compared")
+    end
+    return
+  end
+  i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie =
+    inp.method, inp.uri, inp.raw_uri, inp.query, inp.host, inp.cookie
+  on = true
+end
+
+-- A string the caller does not have is NULL: the engine's rules on it match nothing.
+local function give(to, s)
+  if type(s) == "string" then
+    to.data, to.len = s, #s
+  else
+    to.data, to.len = nil, 0
+  end
+end
+
+local function ask(ctx)
+  local w = floor(ngx.now() / WINDOW)
+  if w ~= sum.window then flush(w) end
+  inp.max_headers = util.header_lines()
+  give(i_method, ctx.method or "GET")
+  give(i_uri, ctx.uri or "")
+  give(i_raw_uri, ctx.raw_uri)
+  give(i_query, ctx.args or "")
+  give(i_host, ctx.host)
+  give(i_cookie, ctx.cookie or "")
+  local n = C_ask(get_request(), inp, out)
+  if n < 0 then
+    count(n == -3 and "more_headers" or "no_answer")
+    return nil
+  end
+  count("asked")
+  if n == 0 then return 0 end
+  -- the engine's memory, good until the next call
+  local a = { hits = {}, nr = {} }
+  for i = 0, out.hits - 1 do
+    local h = out.hit[i]
+    a.hits[h.id] = { ffi.string(h.tag.data, h.tag.len), ffi.string(h.value.data, h.value.len) }
+  end
+  for i = 0, out.unread - 1 do a.nr[out.unread_id[i]] = true end
+  return a
+end
+
+local function settle(a, st, ctx)
+  if a == 0 and not st.twin_hit then return count("clean") end
+  local any
+  for _, id in ipairs(ids) do
+    local twin = st[id]
+    local h = a ~= 0 and a.hits[id]
+    local tag = h and RULES[id](h[1], h[2], ctx) or nil
+    if a ~= 0 and a.nr[id] then
+      side(id, "nr")
+      any = true
+    elseif twin == 0 then
+      if tag then side(id, "not_run"); any = true end
+    elseif tag or twin then
+      any = true
+      twin = twin or nil
+      side(id, tag == twin and "agree" or tag and twin and "other_tag" or twin and "lua_only" or "native_only")
+      if tag ~= twin then parity(id, twin, tag, ctx.host, ctx.uri, WHY[id], nil, ctx.headers or {}) end
+    end
+  end
+  if not any then count("clean") end
+end
+
+local function failed(what, err)
+  errors = errors + 1
+  count("error")
+  if errors >= MAX_ERRORS and on then
+    on = false
+    pcall(flush, sum.window) -- no later request will write what was counted
+  end
+  log("kind=waf_request_error in=", what, on and "" or " off=1", " err=", clean(err, 300))
+end
+
+-- check()'s start: this request's answer, for settle(). nil: nothing to compare.
+function _M.ask(ctx)
+  if not started then
+    local ok, err = pcall(start)
+    if not ok then on = false; failed("start", err) end
+  end
+  if not on then return nil end
+  local ok, a = pcall(ask, ctx)
+  if ok then return a end
+  failed("ask", a)
+  return nil
+end
+
+-- check()'s end. `a`: ask()'s answer. `st`: st[<id>] is a twin's answer, st.twin_hit
+-- is set when one is a tag.
+function _M.settle(a, st, ctx)
+  local ok, err = pcall(settle, a, st, ctx)
+  if not ok then failed("settle", err) end
+end
+
+-- check() raised: which twins ran says nothing.
+function _M.raised() count("raised") end
+
+-- parity: cfm_waf's native_parity (one line, at most 30 a minute per rule and worker);
+-- clean: its native_clean (client bytes for a log line).
+function _M.init(cfg, detectors, utils, native_parity, native_clean)
+  CFG, det, util, parity, clean = cfg, detectors, utils, native_parity, native_clean
+end
+
+-- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the
+-- C functions, request_fn() the request. Starts the worker anew.
+function _M._set(ask_fn, loaded_fn, request_fn)
+  ffi = require("ffi")
+  C_ask, C_loaded, get_request = nil, nil, nil
+  started, on, errors, ids, missing = false, false, 0, {}, {}
+  for k in pairs(sum) do sum[k] = nil end
+  sum.window = -1
+  if ask_fn then
+    C_ask, C_loaded, get_request = ask_fn, loaded_fn, request_fn or function() return nil end
+    pcall(ffi.cdef, CDEF)
+  end
+end
+
+return _M
