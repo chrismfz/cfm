@@ -124,13 +124,14 @@ func TestReadTheShippedFile(t *testing.T) {
 	whole := line(r, "1", "loaded=1 not_loaded=402:rule%3A%20unknown%20field%20legs,415:rule%3A%20unknown%20field%20legs,426:rule%3A%20unknown%20field%20legs,"+
 		"438:engine_min%202%3A%20this%20engine%20is%201,437:engine_min%202%3A%20this%20engine%20is%201,434:rule%3A%20unknown%20field%20legs,"+
 		"431:engine_min%204%3A%20this%20engine%20is%201,433:engine_min%204%3A%20this%20engine%20is%201,435:engine_min%204%3A%20this%20engine%20is%201,436:engine_min%204%3A%20this%20engine%20is%201,"+
-		"423:engine_min%202%3A%20this%20engine%20is%201,424:engine_min%202%3A%20this%20engine%20is%201,425:engine_min%202%3A%20this%20engine%20is%201,430:rule%3A%20unknown%20field%20legs")
-	if got, newer := r.LoadProblem([]byte(whole)); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430" {
+		"423:engine_min%202%3A%20this%20engine%20is%201,424:engine_min%202%3A%20this%20engine%20is%201,425:engine_min%202%3A%20this%20engine%20is%201,430:rule%3A%20unknown%20field%20legs,"+
+		"421:rule%3A%20unknown%20field%20legs,422:engine_min%202%3A%20this%20engine%20is%201,432:rule%3A%20unknown%20field%20legs")
+	if got, newer := r.LoadProblem([]byte(whole)); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432" {
 		t.Errorf("engine 1: %q, newer %v", got, newer)
 	}
 	head := whole[:strings.Index(whole, " not_loaded=")]
 	for n := len(head); n < strings.IndexByte(whole, '\n'); n++ {
-		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430" {
+		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432" {
 			t.Errorf("engine 1, cut to %q: %q, newer %v", whole[len(head):n], got, newer)
 		}
 	}
@@ -147,16 +148,16 @@ func TestReadTheShippedFile(t *testing.T) {
 		return " not_loaded=" + strings.Join(ids, ",")
 	}
 	for _, c := range []struct{ engine, tail, newer string }{
-		{"2", "loaded=10" + left("2", "415", "431", "433", "435", "436"), "415,431,433,435,436"},
-		{"3", "loaded=11" + left("3", "431", "433", "435", "436"), "431,433,435,436"},
-		{"4", "loaded=15", ""},
+		{"2", "loaded=13" + left("2", "415", "431", "433", "435", "436"), "415,431,433,435,436"},
+		{"3", "loaded=14" + left("3", "431", "433", "435", "436"), "431,433,435,436"},
+		{"4", "loaded=18", ""},
 	} {
 		if got, newer := r.LoadProblem([]byte(line(r, c.engine, c.tail))); got != "" || IDs(newer) != c.newer {
 			t.Errorf("engine %s: %q, newer %v", c.engine, got, newer)
 		}
 	}
 	// an engine 4 that leaves one of its own out is a fault
-	if got, _ := r.LoadProblem([]byte(line(r, "4", "loaded=14 not_loaded=433:x"))); got == "" {
+	if got, _ := r.LoadProblem([]byte(line(r, "4", "loaded=17 not_loaded=433:x"))); got == "" {
 		t.Error("engine 4 without 433: no problem reported")
 	}
 	big := filepath.Join(t.TempDir(), "big")

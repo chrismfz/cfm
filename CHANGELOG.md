@@ -32,6 +32,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   stay as they are.
 
 ### Changed
+- **WAF rules 421, 422 (a PHP dropper's probe and downloader in a POST body) and
+  432 (PHP in a body that starts as an image, a PDF or a ZIP) also run in
+  cfm-edge's native engine, in shadow.** As the four rules below: the Lua still
+  decides, the cfm-edge of 2026-12-24 or later is enough, and every edge writes a
+  summary line for each (`rule=421` / `422` / `432`).
 - **WAF rules 423, 424, 425 (what a PHP dropper leaves in a POST body) and 430
   (`.htaccess` / `.user.ini` directives that run other files as PHP) also run in
   cfm-edge's native engine, in shadow.** The Lua still decides, so what is

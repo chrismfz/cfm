@@ -1328,9 +1328,9 @@ All `logonly`, all body scans.
 | 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
 431 / 433 cover hidden decoder names, 435 / 436 the literal, hand-rolled
-forms. All but 432 also run in cfm-edge's native engine, in shadow ("Rule 434 is
-in shadow too" and "Rules 431, 433, 435 and 436 are in shadow too", under rule
-416).
+forms. All six also run in cfm-edge's native engine, in shadow ("Rule 434 is
+in shadow too", "Rules 431, 433, 435 and 436 are in shadow too" and "Rules 421, 422
+and 432 are in shadow too", under rule 416).
 
 **432 and `<?=`.** The 3-byte `<?=` collides with binary about once per ~16 MB
 of image data: it fired 432 and 402 on product photos (the same save
@@ -1720,6 +1720,24 @@ stands:
 - 430 (`htaccess_poisoning_why`): `addtype:`, `sethandler:`, `addhandler:`, `xphp:`
   (`x-httpd-php`), `value:` (`php_value`), `admin:` (`php_admin_value`), `prepend:` /
   `append:` (`auto_…_file`), `execcgi:`, whatever is around them.
+
+**Rules 421, 422 and 432 are in shadow too (stage 1, since 2026-12-25; the Lua
+decides).** Data only, like 423 to 425, with the same engine (2), the same 2 KB
+and the same exception; 432 alone is not compared on the known archive-upload
+endpoints, where its detector does not run. 421 has a leg for each of its tags, in the
+Lua's order. 432 has two for each kind of file (one for `<?=`, one for the other openers),
+and the kind is read from the first bytes as they were sent. One case is `nr=421`: a
+longer body whose 2 KB end exactly on the `exit` or `die` the rule needs. The
+Lua takes the end for the word's, the engine does not say. `why=` as above:
+
+- 421 (`php_split_string_canary_why`): `php:` / `short:` the opener, `print:` /
+  `echo:` / `die:` the word in front of a quote, `join:` a dot between two quotes,
+  `exitw:` / `diew:` the whole word, and what keeps the rule off: `function:`,
+  `class:`, `if:`, `else:`, `for:`, `while:`, `foreach:`, `brace:`;
+- 422 (`php_dropper_wget_curl_why`): `wget:` / `wgetl:` (`-o` / `--output`), `curl:` /
+  `curll:`, `filesize:`, `touch:`, `exists:`;
+- 432 (`php_polyglot_full_body_why`): `pdf:1` … `riff:1` what the body starts as, and
+  the openers `php:`, `short:` (a `<?=`, code or not), `jsp:`, `page:`, `script:`.
 
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
 decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector

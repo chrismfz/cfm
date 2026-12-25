@@ -1,8 +1,8 @@
 -- The Lua functions cfm-edge's native WAF engine has twins of, against the
 -- engine's own answers (fixtures/waf_native_twins.tsv says where they are from).
 -- cfm-edge's `make test-rust` compares the functions the engine has a check of
--- its own for on hundreds of thousands of values (not the detectors of 423, 424,
--- 425, 430, 434, 437 and 438, whose rules are needles and patterns: here only);
+-- its own for on hundreds of thousands of values (not the detectors of 421 to
+-- 425, 430, 432, 434, 437 and 438, whose rules are needles and patterns: here only);
 -- this is the same question in CFM's CI, so that a change to a twinned function
 -- fails with the change, not when the edge's shadow disagrees later.
 _G.ngx = {
@@ -76,6 +76,9 @@ local ask = {
   end,
   rule_415 = rule_415(true),
   rule_415_files = rule_415(false),
+  rule_421 = function(s) return det.detect_php_split_string_canary(s, {}) or "nil" end,
+  rule_422 = function(s) return det.detect_php_dropper_wget_curl(s, {}) or "nil" end,
+  rule_432 = function(s) return det.detect_php_polyglot_full_body(s, {}) or "nil" end,
   rule_423 = function(s) return det.detect_php_dropper_markers(s, {}) or "nil" end,
   rule_424 = function(s) return det.detect_php_filesize_recon(s, {}) or "nil" end,
   rule_425 = function(s) return det.detect_php_touch_antiforensic(s, {}) or "nil" end,
@@ -127,6 +130,7 @@ f:close()
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }
   local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name == "rule_430" and 9
+    or name == "rule_432" and 8 or name == "rule_421" and 4
     or name:sub(1, 8) == "rule_415" and 4 or 2
   if s.n < 80 or s.kinds < kinds then
     fails = fails + 1

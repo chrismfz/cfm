@@ -71,7 +71,7 @@ var nativeLegFields = map[string]bool{
 var nativeVocab = map[string]map[string]int{
 	"target":    {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2},
 	"transform": {"php": 1, "lowercase": 1},
-	"operator":  {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2},
+	"operator":  {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2, "prefix": 2},
 	"check": {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3,
 		"php_char_pool": 4, "php_eval_loader_b64": 4, "php_concat_call": 4, "php_decode_chain": 4},
 	"when": {"method": 1, "ct": 1},
@@ -265,9 +265,11 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 					add("%srx: %v", at, err)
 				}
 				// operators run in order: a string first keeps the pattern off
-				// every body that lacks it
+				// every body that lacks it. raw_head is 256 bytes at most
 				var first string
-				if _ = json.Unmarshal(match[0]["op"], &first); (first != "pm" && first != "pm_all") || match[0]["negate"] != nil {
+				_ = json.Unmarshal(match[0]["op"], &first)
+				short := len(where) == 1 && string(where[0]["t"]) == `"raw_head"`
+				if !short && ((first != "pm" && first != "pm_all") || match[0]["negate"] != nil) {
 					add("%srx: a pm or pm_all first", at)
 				}
 			}
@@ -347,8 +349,8 @@ var nativeDeepRules = map[int]bool{415: true}
 
 // nativeWebshellRules: those whose twin reads php_webshell_max_scan_len.
 var nativeWebshellRules = map[int]bool{
-	423: true, 424: true, 425: true, 430: true, 431: true, 433: true,
-	434: true, 435: true, 436: true, 437: true, 438: true,
+	421: true, 422: true, 423: true, 424: true, 425: true, 430: true, 431: true, 432: true,
+	433: true, 434: true, 435: true, 436: true, 437: true, 438: true,
 }
 
 var nativeMultipartRE = regexp.MustCompile(`(?m)^\s*multipart\s*=\s*(\d+),`)
@@ -492,7 +494,10 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		{`[{"t": "file"}]`, `[{"t": "fiel"}]`, `leg #1: unknown target "fiel"`},
 		{`[{"t": "file"}]`, `[{"t": "file", "class": "zip"}]`, `leg #1: where: unknown field "class"`},
 		{`"ct": ["multipart/form-data"]`, `"cts": ["multipart/form-data"]`, `unknown when "cts"`},
-		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "prefix", "v": ["a"]}`, `leg #0: unknown operator "prefix"`},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "suffix", "v": ["a"]}`, `leg #0: unknown operator "suffix"`},
+		{`"engine_min": 2,`, `"engine_min": 1, "all_of": [{"where": [{"t": "raw_head"}], "match": [{"op": "prefix", "v": ["a"]}]}],`, `all_of #0: operator "prefix" needs engine_min 2`},
+		{`"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw"}], "head": 2048, "match": [{"op": "rx", "v": "^a"}]}],`, "all_of #0: rx: a pm or pm_all first"},
+		{`"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw_head"}, {"t": "raw"}], "head": 2048, "match": [{"op": "rx", "v": "^a"}]}],`, "all_of #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "rx", "v": "a"}`, "leg #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "rx", "v": "a"}, {"op": "pm", "v": ["<?php"]}`, "leg #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": ["<?php"], "negate": true}, {"op": "rx", "v": "a"}`, "leg #0: rx: a pm or pm_all first"},
@@ -512,6 +517,10 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		if p := problems(strings.Replace(native402, c.from, c.to, 1), twin, 2); !strings.Contains(p, c.want) {
 			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
 		}
+	}
+	// a pattern alone, on the first 256 bytes
+	if p := problems(strings.Replace(native402, `"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw_head"}], "match": [{"op": "rx", "v": "^a"}]}],`, 1), twin, 2); p != "" {
+		t.Errorf("rx alone on raw_head: %s", p)
 	}
 	// an engine 3 check in a rule for engine 2: an engine 2 would leave it out
 	deep := strings.Replace(native402, `"v": "php_opener_loose"`, `"v": "php_short_tag"`, 1)
@@ -682,7 +691,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"402", "415", "423", "424", "425", "430", "431", "433", "434", "435", "436", "437", "438"}
+	want := []string{"402", "415", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)
