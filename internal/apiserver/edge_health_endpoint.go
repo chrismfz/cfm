@@ -37,6 +37,8 @@ package apiserver
 //      (edge_health_waf_native.go).
 //   N. the edge's country and ASN table is loaded and answers as CFM does
 //      (edge_health_native_geo.go).
+//   O. the edge's own match of the armed client denies agrees with the
+//      daemon's (edge_health_client_deny.go).
 // See docs/edge-health.md for every check and what is not checked yet.
 //
 // Check E was added after a 2026-09 incident on an Angie→Apache node where
@@ -756,6 +758,9 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 
 	// ── Check N: the edge's country and ASN table (edge_health_native_geo.go) ─
 	findings = append(findings, nativeGeoFinding(ctx, engine, time.Unix(now, 0), &sev))
+
+	// ── Check O: the edge's own match of the client denies (edge_health_client_deny.go) ─
+	findings = append(findings, clientDenyFinding(ctx, engine, &sev))
 
 	sort.SliceStable(findings, func(i, j int) bool {
 		return sevRank(findings[i]["severity"].(string)) > sevRank(findings[j]["severity"].(string))

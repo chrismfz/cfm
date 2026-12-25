@@ -55,7 +55,7 @@ import (
 // configs/lua/*.lua (TestEdgePackagedLuaModulesMatchConfigsLua pins it).
 var edgePackagedLuaModules = []string{
 	"cfm.lua", "cfm_body_facts.lua", "cfm_bridge_cfg.lua", "cfm_cache.lua",
-	"cfm_cache_log.lua", "cfm_cfg.lua", "cfm_clamav.lua", "cfm_clearance.lua",
+	"cfm_cache_log.lua", "cfm_cfg.lua", "cfm_clamav.lua", "cfm_clearance.lua", "cfm_client_deny.lua",
 	"cfm_decision.lua", "cfm_edgeban.lua", "cfm_filecache.lua", "cfm_fppolicy.lua",
 	"cfm_geo.lua", "cfm_h3_config.lua", "cfm_hostmatch.lua", "cfm_ipkey.lua",
 	"cfm_ja4.lua", "cfm_lockdown.lua", "cfm_native.lua", "cfm_origin_ka.lua", "cfm_panel.lua",

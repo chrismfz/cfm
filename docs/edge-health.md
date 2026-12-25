@@ -65,6 +65,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | L | `certs-native-fresh` | the daemon's certificate index, its `dump.json` header, the edge's `/__ssl_debug` (`native=`) |
 | M | `waf-native-rules` | `/etc/cfm-edge/cfm-waf.conf`, the rules file it names, the edge's `/__ssl_debug?waf_set=…&waf_ids=…` |
 | N | `native-geo` | `/etc/cfm-edge/cfm-geo.conf`, the edge's `/cfm-admin/native-stats`, the daemon's ASN counts, `/var/lib/cfm/edge-geo.bin` |
+| O | `client-deny` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -642,6 +643,47 @@ IPv6 apart:
   after it was written, a database missing or over 14 days old: `warn`;
 - the drop-in or the edge unreadable, or an edge config that predates
   `/cfm-admin/native-stats`: `unknown`.
+
+### O. The edge's own match of the client denies (`client-deny`)
+
+An armed country / ASN / ip deny (cfm-web, Emergency arms) is matched by the
+daemon, which the edge asks. `cfm_client_deny.lua` matches it at the edge, from
+the daemon's own list (`GET /nginx/clientdeny`, refreshed every 5 s per worker).
+`[webdetector] EDGE_CLIENT_DENY`:
+
+- `log` (default): the daemon decides. Each decision it makes while a deny is
+  armed names the list it used (`policy_set`), and the edge counts its own
+  answer next to it when it holds the same list. Decisions served from the
+  edge's cache are not compared.
+- `enforce`: a match at the edge is the 403, for a cleared client (Step 2b) and
+  for the rest (Step 3), logged `cfm_block_policy` as the daemon's is. With no
+  match, or in doubt, the daemon is asked as before.
+- `off`: no list.
+
+A daemon that does not answer, or that restarted and has not pulled the policies
+yet, leaves the last list in use for 10 min. The list is each worker's own
+memory: a reload of the edge meanwhile starts without one. A disarm reaches a
+worker within about 5 s of the daemon (15 s at worst); the daemon hears of it
+at its next pull.
+
+| Count | Meaning |
+|---|---|
+| `agree_deny`, `agree_none` | both deny the client; neither does |
+| `edge_only`, `daemon_only` | one of them does: `warn` for 24 h after the last, one line per 30 s (`kind=client_deny` in the edge's error log) |
+| `unsure` | the edge could not tell (its country or ASN is unknown while a deny asks for one, or the deny is within 2 s of its expiry): the daemon's answer alone |
+| `denied` | refused by the edge itself (`enforce`) |
+
+The ASN is known at the edge only where `cfm edge geo native on`; elsewhere a
+client that only an ASN deny covers is the daemon's, and the finding says so.
+`warn` too when a list with denies was not confirmed for a minute; `unknown`
+when there is none and the daemon did not answer the last question. The list is that of
+the one worker that answered; the counts are the node's (`cfm_metrics`, zero
+after an edge restart).
+
+Before `enforce`, arm a deny for an address of your own and visit through the
+edge with no clearance cookie (a private window: Step 2b refuses a cleared
+client without a decision to compare): `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
+`IGNORE_IPS`, which the daemon lets through before it looks at policies.
 
 ## Output
 

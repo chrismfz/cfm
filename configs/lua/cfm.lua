@@ -1324,6 +1324,7 @@ end
 -- requests via package.loaded so init runs exactly once per worker.
 local geo_ok, geo = pcall(require, "cfm_geo")
 local native_ok, native = pcall(require, "cfm_native")
+local deny_ok, client_deny = pcall(require, "cfm_client_deny")
 -- Returns (country, resolved). `resolved` is true only when an mmdb lookup
 -- completed (a real code or a definitive ""); false when geo is unavailable or
 -- the lookup could not be performed. The module require failing is itself a
@@ -2431,6 +2432,18 @@ if not waf_ok and clamav_ok then
   end
 end
 
+-- NATIVE: an armed client deny (country / ASN / ip) is matched here, from
+-- cfm-edge's own country and ASN and the daemon's list (cfm_client_deny.lua),
+-- before the daemon is asked: at Step 2b for a cleared client, at Step 3 for
+-- the rest. [webdetector] EDGE_CLIENT_DENY = log (the default) only compares:
+-- the daemon decides. true: refuse. nil: ask as before. The daemon leaves
+-- IGNORE_IPS (Step 0a here) and the WAF test addresses out, so does this.
+local function edge_client_deny(country)
+  if not (deny_ok and CFG.fp_policy) or (_bridge_cfg.waf_test_ips or {})[ip] then return nil end
+  local ok, v = pcall(client_deny.deny, ip, country, native_ok and native.asn or nil)
+  return ok and v == true or nil
+end
+
 -- ── Step 2b: Honour clearance allow (deferred from Step 1) ──────────────────
 -- WAF either passed cleanly, only logged (a logonly hit, see
 -- waf_allow_action), or is disabled/excluded for this host. Now we
@@ -2446,10 +2459,12 @@ if clearance_allow then
   -- pcall-guarded and fail-open; gated by FP_POLICY like Step 0c.
   if CFG.fp_policy then
     local ok_ipp, ipp_act = pcall(function()
+      local cc = geo_country_cached(ip)
+      if edge_client_deny(cc) then return "deny" end
       return require("cfm_fppolicy").lookup_ip({
         ip      = ip,
         host    = host,
-        country = geo_country_cached(ip),
+        country = cc,
         asn_arg = native_ok and native.asn_first or nil,
         sh      = ngx.shared.cfm_fppolicy or SH,
         rpc     = function(path)
@@ -2542,7 +2557,18 @@ local qs_raw    = ngx.var.args or ""
 -- WordPress search (the well_known_plain lesson). It also splits the decision
 -- cache key, so a crafted target never reuses a plain request's allow.
 local plain_target = require("cfm_decision").plain_target(ngx.var.request_uri, uri, qs_raw)
+-- Refused by the edge itself: the same 403 and label the daemon's policy_deny
+-- gets below, without asking it (edge_client_deny above).
+if edge_client_deny(country) then
+  ngx.header["X-CFM-Action"] = "block"
+  ngx.var.cfm_upstream = "cfm_block_policy"; ngx.var.cfm_pass = ""
+  log_route(ngx.WARN, "block ip=" .. ip .. " host=" .. host .. " policy_deny=edge")
+  return exit_refused(CFG.block_code)
+end
 local d        = decision:get(ip, host, uri, qs_raw, method, scheme, ua_raw, country, clearance_scope, plain_target)
+if deny_ok and CFG.fp_policy then
+  pcall(client_deny.compare, ip, country, native_ok and native.asn or nil, d)
+end
 -- A revoked clearance the daemon has since ended (the client solved): drop the
 -- edge's copy now rather than on the next poll, or the fresh cookie is ignored
 -- for up to RV_POLL_SEC. Only an explicit 0 from a live (uncached) decision:

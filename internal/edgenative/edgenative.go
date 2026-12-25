@@ -197,6 +197,27 @@ type Decides struct {
 	LuaAt  int64  `json:"lua_at"`
 }
 
+// ClientDeny is the edge's own match of the armed client denies
+// (cfm_client_deny.lua): the list of the worker that was asked, and the node's
+// counts since the edge's start. Mode is "" until that worker has a list.
+type ClientDeny struct {
+	Mode       string  `json:"mode"`
+	Set        string  `json:"set"`
+	Entries    int64   `json:"entries"`
+	ASNEntries bool    `json:"asn_entries"` // an ASN is among them
+	OKAt       float64 `json:"ok_at"`       // when the daemon last confirmed the list
+	Failed     bool    `json:"failed"`
+	Waiting    bool    `json:"waiting"`   // the daemon answered that it has no policies yet
+	DifferAt   int64   `json:"differ_at"` // the last disagreement
+	Since      int64   `json:"since"`
+	Denied     int64   `json:"denied"`
+	AgreeDeny  int64   `json:"agree_deny"`
+	AgreeNone  int64   `json:"agree_none"`
+	EdgeOnly   int64   `json:"edge_only"`
+	DaemonOnly int64   `json:"daemon_only"`
+	Unsure     int64   `json:"unsure"`
+}
+
 // Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge
 // does not report (NotReported says why).
 type Stats struct {
@@ -204,9 +225,10 @@ type Stats struct {
 		V   int  `json:"v"`
 		Geo *Geo `json:"geo"`
 	} `json:"native"`
-	NotReported string    `json:"not_reported"`
-	Compare     *Compared `json:"geo_compare"`
-	Decides     *Decides  `json:"geo_decides"`
+	NotReported string      `json:"not_reported"`
+	Compare     *Compared   `json:"geo_compare"`
+	Decides     *Decides    `json:"geo_decides"`
+	ClientDeny  *ClientDeny `json:"client_deny"`
 	LuaGeo      *struct {
 		Mode    string  `json:"mode"`
 		Path    string  `json:"path"`
