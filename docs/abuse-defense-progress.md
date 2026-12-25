@@ -380,6 +380,22 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-25 night — who solves, who fakes input, and vhost against ASN / group (8 nodes, read-only)
+
+The operator asked whether ASNs or groups can be told apart instead of holding the whole vhost, and whether the farm has learnt to move a pointer or click. `solved` / `v2_reject` / `v2_confirm`, web scope, 12-18 to 12-25 ~18:10 EET; "foreign" = not GR/CY, clients per node.
+
+- **Foreign solves a day fell** from 1,872 (12-18) to 1,121 (12-24) and 673 (12-25, to 18:10). Of the 673: 551 no input, 80 one weak event, 34 strong, 8 clicked. Rejects that day: 22,465. Solves with two or more bot marks: 346 → 152 → 24.
+- **The click:** since 12-24 17:00, 6,236 foreign client × host pairs were asked and 8 clicked (5 or so persons; one looks doubtful, on AT&T with an OS and a zone mismatch). GR/CY: 24 asked, 5 clicked.
+- **One farm did learn it:** the techking.gr device (`803839b8`, 1920x1080, New_York, Alibaba) clicked with 2 pointer events and 3 px, 28 passes on 12-22/23. Since `os_lie` (12-23 17:20): 0 passes, 540 rejects, 14 of them with input.
+- **The main farm** (`bf8a2279` 375x812 Shanghai) sends one pointer event of 0 px on under 1 % of its visits: 24 passed so on 12-23, 4 on 12-24/25, 65 were rejected.
+- **Input that looks human:** `13208293` (three screens, zone UTC, many countries) passed 17 times on www.ekalogeropoulos.gr on 12-23 with `mv` up to 1,183, and 3 times on titan since. Not covered.
+- **A fake iPhone** (`f011e014`, 390x844, Los_Angeles, `CriOS/144.0.7559.95`, a desktop Chrome JA4 `t13d1517h2` and a TCP stack no real iPhone in the sample sent): ~184 passes since 12-20 with real-looking touch, mostly on `cpanel.` / `webmail.` / `whm.` hosts. On speedhost, virgo and earth's log of the day it only opened front pages and their assets, no login POST: a subdomain scanner. Movement is no proof of a person.
+- **By ASN:** the farm's addresses (rejected or asked) sit in 88–883 networks a node (speedhost 13); the top 5 hold 17–36 %, the top 20 34–63 %.
+- **By group** (tells, screen, zone, canvas): the top 5 hold 62 % (titan), 86 % (rigel), 77 % (earth), 87 % (mars), 46 % (orion), 38 % (qualityweb).
+- **`seg` under automatic arms since 12-24 17:00:** 1,313 of 1,481 GR/CY pairs read `out_asn` (89 %; titan 982 of 1,050), against 6 of 7,753 foreign rejected or asked pairs (titan 0 of 2,557). The segment arm would spare them; it is on on orion and rigel only.
+- **Found in the code:** a client the group challenge (G3) already holds still counts in the vhost's uniqIP (`uniqip_exempt.go`), so a farm that is already challenged can arm the whole site.
+- **Proposed:** the segment arm on titan too, next to the farm backoff; a shadow of the uniqIP count without group-challenged clients.
+
 ### 2026-12-25 evening — a day without the own requests and the score holding an arm (#2218), and `noctx_wide` (8 nodes, read-only)
 
 12-24 16:58 to 12-25 ~17:45 EET. `uniqpaths_short` arms left out (their end is not logged). One day, Christmas, so the change in farm traffic is mixed in.
