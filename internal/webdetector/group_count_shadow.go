@@ -20,37 +20,64 @@ import (
 // A client is left out while every request it sent in the short window, the
 // edge's own endpoints and the exempt requests aside, was held: the group challenge
 // covered the client on this vhost in the last 15 minutes
-// (challengeGroupNotes) and the request did not reach the site as a dynamic
-// one (groupHeldRequest). So a client that gets through (it solved, it was
-// never covered, or it sends what G3 lets pass, a form POST or a cart XHR)
-// counts. Every unknown counts too: a note the full store dropped, a log line
-// without the upstream name. The count can only read too high.
+// (challengeGroupNotes) and the request is one G3 or a block stopped, or a
+// static file (groupHeldRequest). So a client that gets through (it solved, it
+// was never covered) counts, and so does one that sends what G3 lets pass, a
+// form POST or a cart XHR, whoever answered it: on an armed vhost the vhost's
+// own challenge did. Every unknown counts too: a note the full store dropped,
+// a log line without the upstream name.
+//
+// Two readings are too low. The log does not say which challenge answered a
+// page, so on an armed vhost a covered client's pages outside its group's
+// paths read as held, though only the vhost arm stopped them. And a client that
+// solved and then asked only for static files stays held until its note
+// expires. So would_lift_group is an upper bound of the lifts.
 //
 // Like uniq_no_own it leaves out the own requests, so it is compared with
 // that count and not reported with CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN = 1.
 //
-//	auto_on … uniq_no_group=<n>|- group_rule=<arm|skip|->      skip: without them this arm would not have opened
+//	auto_on … uniq_no_group=<n>|- group_rule=<arm|skip|->      skip: without them this arm would not have opened (the others may be most of the count)
 //	auto_off … uniq_no_group=<n>|-                             (would_lift reason=cooled too)
-//	[challenge][vhost] action=would_lift_group host= …         past the hold, an arm only they keep on; once per host and holddown
+//	[challenge][vhost] action=would_lift_group host= …         past the hold, an arm that would lift without them; once per host and holddown
 //
 // "-" is not reported: G3 off, no reading for the vhost, COUNT_OWN = 1.
 // The reading is first-order: it does not replay what the site would have
 // seen after an arm that did not open.
 
 // groupHeldRequest reports whether the group challenge holds this request's
-// client on host and the request itself got nothing dynamic from the site.
+// client on host and the request itself got nothing dynamic: a page the group
+// challenge may answer that met a challenge, any request the edge refused, or a
+// static file (served beside any challenge, the vhost's too).
 func groupHeldRequest(rec LogRec, host string, now time.Time) bool {
 	if rec.IP == "" || !groupArmOn.Load() {
 		return false
 	}
-	switch tmOutcome(rec) {
-	case tmOutOrigin, tmOutCached:
-		// a static file is served beside any challenge, the vhost's too
-		if path, _, _ := strings.Cut(rec.URI, "?"); !isStaticAssetPath(path) {
+	if path, qs, _ := strings.Cut(rec.URI, "?"); !groupStaticFile(path) {
+		if rec.UpstreamName == "" || rec.UpstreamName == "-" {
+			return false // the edge's answer is not reported
+		}
+		switch tmOutcome(rec) {
+		case tmOutChallenge:
+			if !groupArmPage(strings.ToUpper(rec.Method), path, qs) {
+				return false
+			}
+		case tmOutBlocked, tmOutRuleBlocked, tmOutRateLimited:
+		default:
 			return false
 		}
 	}
 	return groupHoldsClient(rec.IP, host, now)
+}
+
+// groupStaticFile is isStaticAssetPath without the formats an app also answers
+// itself (a sitemap, an API's JSON).
+func groupStaticFile(path string) bool {
+	for _, ext := range []string{".json", ".xml", ".txt"} {
+		if strings.HasSuffix(path, ext) {
+			return false
+		}
+	}
+	return isStaticAssetPath(path)
 }
 
 // groupHoldsClient reports whether the group challenge covered (ip, host)
@@ -109,19 +136,21 @@ func (e *Engine) uniqNoGroupField(row SuspiciousRow) string {
 
 // groupRuleField renders uniq_no_group= and group_rule= on an auto_on.
 func (e *Engine) groupRuleField(row SuspiciousRow) string {
+	field := e.uniqNoGroupField(row)
 	n, ok := e.noGroupReading(row)
 	rule := "-"
 	if ok {
 		rule = "arm"
-		_, score := e.armReadings(row)
-		if why := e.tripOn(n, score); why == "" || (why == "score_on" && !e.cfg.ChallengeSuspiciousScoreArm) {
+		row.UniqNoOwn = n // a copy: the count armReadings hands the arm rule
+		if e.tripReason(row) == "" {
 			rule = "skip"
 		}
 	}
-	return e.uniqNoGroupField(row) + " group_rule=" + rule
+	return field + " group_rule=" + rule
 }
 
-// noteLiftGroup logs an arm past its hold that only the held clients keep on:
+// noteLiftGroup logs an arm past its hold that would lift without the held
+// clients:
 // its counts are over the bar, the count without them is not. The caller
 // holds e.vhostMu and has decided to keep the arm.
 func (e *Engine) noteLiftGroup(host string, row SuspiciousRow, now time.Time) {
