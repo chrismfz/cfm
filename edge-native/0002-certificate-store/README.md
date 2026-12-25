@@ -82,7 +82,7 @@ in the first night, no wrong certificate, no crash.
 - **A name with no certificate is counted** (`miss=`), not logged by name: the
   `cache miss sni=` line is gone.
 - **The PEM label** must be `CERTIFICATE`. The Lua also took the old `X509
-  CERTIFICATE`; no node had one.
+  CERTIFICATE`; the daemon sends it under the new one.
 
 ## Rollback
 
