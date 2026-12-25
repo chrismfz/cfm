@@ -799,6 +799,12 @@ func TestNativeWAFRules_426Words(t *testing.T) {
 var nativeSourceRE = regexp.MustCompile(`(?m)^\s*native_source\s*=\s*\{([^}]*)\}`)
 var nativeSourceEntryRE = regexp.MustCompile(`\[(\d+)\]\s*=\s*"([a-z]+)"`)
 
+// The rules that ship at "native" (stage 3), each with the parity it moved on: the
+// dates, the nodes, and how many hits both sides had. A change of its own per
+// batch (cfm-edge NATIVE-WAF.md "How a rule moves"). Until then a node tries one
+// with native_source in its cfm_waf_config.lua (docs/waf.md).
+var nativeDecides = map[int]string{}
+
 func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 	_, rules := readNativeRules(t)
 	inFile := map[int]bool{}
@@ -817,10 +823,13 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 		if src != "lua" && !inFile[id] {
 			t.Errorf("native_source[%d] = %q, but configs/cfm-waf.rules has no rule %d", id, src, id)
 		}
-		// Stage 3 (native decides) is a reviewed change of its own, after a
-		// canary's parity log (NATIVE-WAF.md "How a rule moves").
-		if src == "native" {
-			t.Errorf("native_source[%d] = native: phase 1 ships shadow only", id)
+		if (src == "native") != (nativeDecides[id] != "") {
+			t.Errorf("native_source[%d] = %q, nativeDecides says %q", id, src, nativeDecides[id])
+		}
+	}
+	for id := range nativeDecides {
+		if sources[id] == "" {
+			t.Errorf("nativeDecides: %d is not in native_source", id)
 		}
 	}
 }
