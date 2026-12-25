@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The challenge log says when an automatic site-wide challenge would not have
+  opened without the clients the group challenge already holds** (log only, nothing decides from
+  it). The unique-address count that arms a site still includes them, so a farm
+  that is already challenged puts every visitor of the site under a challenge.
+  `auto_on` now carries `uniq_no_group=` (the count without them) and
+  `group_rule=skip|arm`; `action=would_lift_group` names a site whose challenge
+  would have ended without them.
 
 ## 2026.12.25
 

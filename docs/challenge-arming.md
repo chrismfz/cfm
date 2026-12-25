@@ -863,7 +863,16 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
     the clients with both tells, 95 % met a challenge (45 % before). 34 were
     on Greek or Cypriot ISPs; the six most visitor-like read as bots, and for
     the other 28 a visitor who left cannot be ruled out. The operator put the
-    default on that day; the 2-day read still runs, on the same bar.
+    default on that day.
+  - **Exit read** (2026-12-25, 2.4 days): 5 people-like passes of about
+    15,300 clients with an outcome (0.03 %, bar 1 %), and the farm's pages
+    without a challenge down from 31,997 to 2,221 a day. 138 GR/CY ISP
+    addresses met it and none passed; 130 never ran the page's script.
+    Operator, same day: it stays on. Numbers: `abuse-defense-progress.md`.
+  - **It still counts toward the vhost's arm** (found 2026-12-25): a client
+    it already holds is an address like any other for `UNIQIP_ON` / `_MAX`,
+    so a farm that is already challenged arms the whole site.
+    `uniq_no_group=` (shadow, §5.3) is the count without them.
 
 *Decision (2026-12-09, operator):* the bar is "few", not "none". A group
 challenge that also catches a small share of people is accepted, because
@@ -999,6 +1008,7 @@ read to decide who gets challenged.
 | `would_arm reason=oneshot_crowd` (P11) | SHADOW (12-24) | an unarmed vhost below `UNIQIP_ON` whose browser crowd reads `oneshot` **and** `cc_spread` (the badge's bars, §2.5), with its asset gate open now or remembered (`gate=live\|memory`: open in 3+ of the last 24 clock hours; a restart forgets it; only the run's vhosts are booked, 20+ addresses and the 60 busiest, so a quieter shop has no memory and no line is not "no crowd"). A crowd with `ref_ext` ≥ 20 %, of 20+ entering clients that are 30 %+ of the bin's, writes `action=would_arm_held held_by=ref_ext` instead: not an exemption, the uniqIP arm still applies; an unread `ref_ext` (`-`) does not hold. `people=` = clients that fetched 3+ assets, of the window's browser clients: a floor. Not excluded or bypassed; one line per host, action and holddown | the 12-14 → 12-24 read (8 nodes, live gate only, `ref_ext` with no floor on its entries): 1 489 episodes, 1 057 not armed within 2 h, 0 followed by a people's arm; of 705 with a client ledger, 2 were 30 %+ people (journal) | 2–3 days after its deploy (§8) |
 | `own=` | reading (12-06) | share of the vhost's requests that were CFM's own challenge page and verify; `score=` and `uniqIP=` count them, the arm and the lift do not | 12-08 (353 arms): ≥ 30 % own re-armed 37 %, < 10 % re-armed 22 %; cooled read 48 % vs 81 %. 12-05 → 12-11 (six reads): ≥ 30 % re-armed 39–55 % vs 8–18 % at < 10 %; cooled 47–55 % vs 81–89 % | done 12-24 for the arm and the lift (`score_no_own=`) |
 | `score_no_own=`, `uniq_no_own=` | ENFORCING (12-24), was SHADOW (12-11) | the scorer's score, and the address count, with the own endpoints (`isEdgeOwnEndpoint`: challenge page, verify, admin auth check) left out of every input (rate, status mix, addresses and their exempt requests, UAs, paths, POSTs, bytes), summed over the horizon like the live ones; written right after `own=` wherever it is; `-` when the horizon held nothing else (or under one request after the long window's rate rounding). No rate without them is written, so a replay cannot apply the `MIN_RPS` floor to the score without them (moot while P2 has the score arm nothing). A uniqIP arm and its cool-down read the count (`uniqIP` against `uniq_on` / `uniq_off`), a score arm the score, so the read takes both. JSON `score_no_own` / `uniq_no_own` / `no_own_known` on the scorer rows | 12-24 (13 days, 3 924 arms): 219 arms would not have opened; 24 % of the readings past the holddown were cooled without them (journal) | what the arm and the lift read (`…_COUNT_OWN = 0`). Next: `old_rule=held` lifts and their re-arms within 3 h |
+| `uniq_no_group=`, `group_rule=`, `would_lift_group` | SHADOW (12-25) | `uniq_no_own=` without the clients the group challenge (G3, §4.4) holds on this vhost: covered in the last 15 min, and every request of theirs in the short window a page that met a challenge, a refusal of the edge, or a static file. One dynamic request that reached the site or the cache, or one G3 lets pass (a form POST, a cart XHR; on an armed vhost its own challenge stops them), and the client counts; so does every unknown. It reads too low in one case that matters: on an armed vhost a covered client's pages outside its group's paths read as held. `group_rule=` on `auto_on`: `arm` = it would have opened anyway, `skip` = without the held clients it would not have (they need not be most of the count). `would_lift_group`: an arm past its hold that would lift without them, an estimate (that case over-reports, an unknown hides a lift), once per host and holddown. `-` = not reported (G3 off, no reading, `COUNT_OWN = 1`) | none yet. First-order: it does not replay what the site would have seen unarmed | the share of `skip` arms by outcome label, and per `skip` arm the clients it challenged that G3 would not have (§8) |
 | `arm_farm` | SHADOW (12-08) | f = `rejected_unsolved + asked_clients`; 1 when f ≥ 5 and f ≥ 2 × solved, on arms with ≥ 30 challenged | 0 of 34 people's arms, 229 of 370 farm-like. Median f / solved 0.22 on people's arms, 4.97 on farms. The 34 are 6 vhosts | read over the replay week. Read by the humans lift's guard and `contra_farm`; the farm backoff reads a narrower one (P4) |
 | `arm_*` on `vhost_features` | SHADOW (12-06; `arm_farm` 12-08) | the open arm's counters at each run | somabed: the farm was asked, not rejected → read asks with rejects | input |
 | `signal=vhost_profile` (V1) | SHADOW (12-04) | readings of every vhost with 50+ addresses, armed or not | — | input |
@@ -1051,13 +1061,14 @@ leave that list.
 ### 5.5 The lines, short form
 
 ```
-[challenge][vhost] action=auto_on host=<h> reason=<uniqip_max|uniqip_on|score_on> score= on= off= uniqIP= [min_uniq=] uniq_on= uniq_off= uniq_max= rps= reasons= hold= own= score_no_own= uniq_no_own=
+[challenge][vhost] action=auto_on host=<h> reason=<uniqip_max|uniqip_on|score_on> score= on= off= uniqIP= [min_uniq=] uniq_on= uniq_off= uniq_max= rps= reasons= hold= own= score_no_own= uniq_no_own= uniq_no_group=<n>|- group_rule=<arm|skip|->
 [challenge][vhost] action=auto_on host=<h> reason=uniqpaths_short uniqPaths= on= off= ttl=
 [challenge][vhost] action=would_arm_score_only host=<h> score= on= uniqIP= rps= reasons= own= score_no_own= uniq_no_own=   (P2: once per holddown per host)
 [challenge][vhost] action=auto_on_ctx host=<h> trigger= would_skip=<score_only (only with SCORE_ARM = 1)|-> rearm_gap= streak= would_hold= backoff=<skip_humans|-> hold_applied=<m>|- farm_gap=<m>|- farm_streak= would_hold_farm=<m> farm_covered=<0|1|-> exempt= bot_nc= score_nc= ua_top= net_top= asn_top= dc_all= noasset= direct= head= h1= h10= origin_s= origin_nh= ips_botua= clients= oneshot= contra= anomaly= vol_z= vol_n= vol_med= vol_days= ref_ext= conn_new= tls_rs= noreuse= relay= syn_mis= ja4n_top= ch_miss= sf_miss= ck_none= px_ch_miss= px_sf_miss= px_ck_none= rtt_cc= rtt_odd= ho_div= ho_mix=   (vol_z…ho_mix with ABUSE_SHADOW)
-[challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own= score_no_own= uniq_no_own=
+[challenge][vhost] action=would_lift host=<h> reason=cooled after=<m> score= uniqIP= own= score_no_own= uniq_no_own= uniq_no_group=<n>|-
 [challenge][vhost] action=would_lift host=<h> reason=humans after=<m> trigger= challenged_browser= solved= solve_share= aud=<cc>:<pct>/<n> aud_ok=<0|1>
-[challenge][vhost] action=auto_off host=<h> … reason=<cooled|humans|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= old_rule=<held|lift> on cooled / humans]   (humans: P4, CHALLENGE_VHOST_HUMANS_LIFT)
+[challenge][vhost] action=auto_off host=<h> … reason=<cooled|humans|host_bypass|excluded|ignored> [own= score_no_own= uniq_no_own= uniq_no_group=<n>|- old_rule=<held|lift> on cooled / humans]   (humans: P4, CHALLENGE_VHOST_HUMANS_LIFT)
+[challenge][vhost] action=would_lift_group host=<h> score= uniqIP= uniq_off= uniq_max= own= score_no_own= uniq_no_own= uniq_no_group=   (shadow, 12-25: past the hold, the arm would lift without the clients the group challenge holds; once per holddown per host)
 [challenge][vhost] action=would_arm_own_only host=<h> trigger=<uniqip_max|uniqip_on> score= uniqIP= uniq_on= uniq_max= rps= reasons= own= score_no_own= uniq_no_own=   (COUNT_OWN = 0: once per holddown per host)
 [challenge][vhost] action=arm_held_humans host=<h> trigger= uniqIP= score= rest_left=<m>   (P4: a host resting one holddown after a humans lift; throttled)
 [challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off)
@@ -1574,7 +1585,13 @@ cost.
   The cost: small Greek networks with few challenged clients on one node read
   `out_new` and are challenged. Example: AS200736 Medianet on titan, with 4
   people and 0 farm on 12-19. Fleet-wide it is plainly people's, 41 vs 6.
-  cfm-web's list as a source would answer that (§6.6).
+  cfm-web's list as a source would answer that (§6.6). The 12-25 read says
+  how: not its suspect list but the **clean** side. Over two weeks 12 ASNs
+  read clean fleet-wide in the first (20+ labelled clients, farm under half);
+  in the second they held 95 % of the GR/CY people (no-input solves included) and 0.05 % of the foreign
+  farm (journal 2026-12-25). Proposed, not built; a shadow first.
+- **Where it is on:** orion and rigel since 2026-12-22, titan since
+  2026-12-25 18:31 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`).
 - **No Greek-first carve-out.** The shadow's `out_el` is not applied: the
   edge sends no `Accept-Language` on a decision, and the read found 3 people
   and no farm in it.
@@ -1682,15 +1699,18 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~2026-12-15 (proposed) | UNIQUA `would_challenge` lines, a week at bar 12: people-like shapes (`mobile_only=1`, one carrier ASN), then the guards (crawler ASN, carrier NAT) and the enforce cost (~200 ms per tick at 20 000 addresses) before any `enforce` | operator |
 | ~~2026-12-18~~ | ~~P1 `contra`: the two-week read since 12-04~~ read 12-18 (journal): precise at the arm (1 people of 487), 25 % recall, 113 of 153 unarmed hosts below 150 unlabelled. Open: the operator's call on keeping it a reading, and whether to measure `contra` + a farm arm in the last 24 h as a shadow | operator |
 | ~~2026-12-21~~ | ~~P8 `would_target` two-week read (§6.3)~~ read 12-21 (journal): P8's named segments keep 0.8 % of farm, and 83 % of the farm met an arm with no named segment, so S1 is not next and P8 stays a reading. Node `seg=in` + `out_new` keeps 89.6 % of farm and spares 96.1 % of people, but only 13 % of farm clients carry a reading (an ask line has no `seg`). Open: the operator's call on a `CHALLENGE_VHOST_SEGMENT` canary after the 12-24 read | operator |
+| 2–3 days after its deploy | **`uniq_no_group`** (§5.3): the `group_rule=skip` arms by outcome label, the people and the farm each one challenged beyond G3, and the `would_lift_group` lines → a switch or not | operator |
+| 2026-12-28 | The segment arm on titan (on since 12-25 18:31 EET), with the farm backoff canary: `seg_spared=`, people challenged, origin load | operator |
+| next (proposed 12-25) | **P10, the fleet's clean ASNs as the segment arm's second source** (§6.6): a shadow of who it would also spare | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |
 | ~~2026-12-19~~ | ~~`vol_z=` / `ref_ext=`~~ read 12-19 (journal): `vol_z` AUC 0.68, a reading only; `ref_ext` 0.96, an annotation; `nodewide` not built. P10 read the same day: `seg=in` 81 % of farm at 0.9 % of people; the segment arm is the operator's call | operator |
-| 2 days after its deploy | **G3** (`CHALLENGE_GROUP_ARM`, §4.4): the exit read, all 8 nodes on | operator |
+| read 2026-12-25 | **G3** (`CHALLENGE_GROUP_ARM`, §4.4): people 0.03 % of the outcomes, bar 1 %; the operator keeps it on, all 8 nodes | done |
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
 | next (proposed) | **P9**: the #1998 recipe on 2–3 RCN victim sites (does it cut the mail?), then F0 (`signal=form_abuse`, shadow; [`form-abuse.md`](form-abuse.md)) and a week's read | operator |
-| ~~open~~ | ~~Leave CFM's own challenge endpoints out of the scorer (`own=`)~~ done 2026-12-24, on by default, with the score no longer holding an arm (§1.4). Next: `old_rule=held` lifts re-armed within 3 h, `would_arm_own_only`, the origin load of those hosts | operator |
+| ~~open~~ | ~~Leave CFM's own challenge endpoints out of the scorer (`own=`)~~ done 2026-12-24, on by default, with the score no longer holding an arm (§1.4). Read 2026-12-25 (one day): 238 `old_rule=held` lifts, 218 re-armed within 3 h, 104 within 5 min, almost all farm. Next: `CHALLENGE_VHOST_FARM_BACKOFF`, on titan and rigel since 2026-12-25 17:51 EET, read 12-28 | operator |
 | 2–3 days after its deploy | **P11 `oneshot_crowd`** (§5.3): per line, the arm that followed within 2 h and its outcome, and the people in the next 25 min from the client ledger; `gate=memory` lines apart (the replay did not cover them), and the `ref_ext=-` ones, and the held lines whose entries are well below `vol_n` (a farm with the site's own Referer next to a few search visitors); a host's `would_arm` and `would_arm_held` lines of one wave are one episode (`ref_ext` is the last closed bin, so a wave's first line can be judged on the visitors before it) → a switch or not | operator |
 | ~2026-12-29, with R1 | **Repeat addresses** (operator, 12-24): 2+ unsolved challenges in 3 days and no solve → a challenge with the click for that address only (R1's idea, [`challenge.md`](challenge.md) §14). Read 12-24 (journal). First a shadow | operator |
 | ~2026-12-29, with R1 | **An automatic deny** for some of them (operator, 12-24). Never on a country, an ASN or a fingerprint alone: a combination (a repeat address that also matches a farm pattern), a shadow first, always with an expiry. The hand-armed deny exists (cfm-web, §1.8) | operator |

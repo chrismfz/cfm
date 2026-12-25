@@ -380,6 +380,85 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-25 night — who solves, who fakes input, and vhost against ASN / group (8 nodes, read-only)
+
+The operator asked whether ASNs or groups can be told apart instead of holding the whole vhost, and whether the farm has learnt to move a pointer or click. `solved` / `v2_reject` / `v2_confirm`, web scope, 12-18 to 12-25 ~18:10 EET; "foreign" = not GR/CY, clients per node.
+
+- **Foreign solves a day fell** from 1,872 (12-18) to 1,121 (12-24) and 673 (12-25, to 18:10). Of the 673: 551 no input, 80 one weak event, 34 strong, 8 clicked. Rejects that day: 22,465. Solves with two or more bot marks: 346 → 152 → 24.
+- **The click:** since 12-24 17:00, 6,236 foreign client × host pairs were asked and 8 clicked (5 or so persons; one looks doubtful, on AT&T with an OS and a zone mismatch). GR/CY: 24 asked, 5 clicked.
+- **One farm did learn it:** the techking.gr device (`803839b8`, 1920x1080, New_York, Alibaba) clicked with 2 pointer events and 3 px, 28 passes on 12-22/23. Since `os_lie` (12-23 17:20): 0 passes, 540 rejects, 14 of them with input.
+- **The main farm** (`bf8a2279` 375x812 Shanghai) sends one pointer event of 0 px on under 1 % of its visits: 24 passed so on 12-23, 4 on 12-24/25, 65 were rejected.
+- **Input that looks human:** `13208293` (three screens, zone UTC, many countries) passed 17 times on www.ekalogeropoulos.gr on 12-23 with `mv` up to 1,183, and 3 times on titan since. Not covered.
+- **A fake iPhone** (`f011e014`, 390x844, Los_Angeles, `CriOS/144.0.7559.95`, a desktop Chrome JA4 `t13d1517h2` and a TCP stack no real iPhone in the sample sent): ~184 passes since 12-20 with real-looking touch, mostly on `cpanel.` / `webmail.` / `whm.` hosts. On speedhost, virgo and earth's log of the day it only opened front pages and their assets, no login POST: a subdomain scanner. Movement is no proof of a person.
+- **By ASN:** the farm's addresses (rejected or asked) sit in 88–883 networks a node (speedhost 13); the top 5 hold 17–36 %, the top 20 34–63 %.
+- **By group** (tells, screen, zone, canvas): the top 5 hold 62 % (titan), 86 % (rigel), 77 % (earth), 87 % (mars), 46 % (orion), 38 % (qualityweb).
+- **`seg` under automatic arms since 12-24 17:00:** 1,313 of 1,481 GR/CY pairs read `out_asn` (89 %; titan 982 of 1,050), against 6 of 7,753 foreign rejected or asked pairs (titan 0 of 2,557). The segment arm would spare them; it was on on orion and rigel only.
+- **Found in the code:** a client the group challenge (G3) already holds still counts in the vhost's uniqIP (`uniqip_exempt.go`), so a farm that is already challenged can arm the whole site.
+- **Operator (same day):** the segment arm on titan too, since 18:31 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`; delete it to go back). And the shadow of the uniqIP count without the clients G3 holds: `uniq_no_group=` (`challenge-arming.md` §5.3).
+
+**Greek ASNs against the farm's** (cfm-web's evidence, 12-12 to 12-25; the operator's question; a client = node × vhost × client). IP Reputation holds 1,349,064 addresses: 20,204 known, 22,136 suspect.
+
+- **Farm share** = farm / (farm + people with input). OTEnet 6 % (AS6799) and 2 % (AS29247), Vodafone 8 %, Nova 6–7 %; Cyta 35 % on 46 clients, the other Cypriot ISPs too few to read. Datacamp, M247, RCN, Cox 99 %+, Comcast 98.5 %, AT&T and Verizon 98 %. On the Greek ISPs nearly all the "farm" is an unclicked ask.
+- **Does last week say this week?** Each ASN's share on 12-12..12-18, against its clients of 12-19..12-25 (ASNs with 20+ labelled clients):
+
+  | Share last week | ASNs | GR/CY people + no input | foreign farm | foreign people + no input |
+  |---|---|---|---|---|
+  | under 50 % | 12 | 12,723 (95 %) | 61 (0.05 %) | 44 |
+  | 50–90 % | 14 | 183 | 204 | 190 |
+  | 90–97 % | 208 | 182 | 6,485 | 1,151 |
+  | 97 % and over | 527 | 30 (0.2 %) | 95,738 (82 %) | 6,190 |
+  | under 20 clients, no label or new | 6,160 | 296 | 14,230 | 1,541 |
+
+- **Reading:** the score holds from week to week at the two ends. The clean end is the strong one: 12 networks hold nearly all the people. At the bad end 182 of the 212 GR/CY clients are Starlink (95 % last week), so 90 % is too low a bar.
+- **Limits:** only challenged clients count, and "farm" is our own challenge's word. cfm-web counts any input as people, and a foreign visitor who leaves an ask reads as farm: a real American on Comcast looks like this too. So no block and no arm on an ASN alone.
+- **Proposed:** the fleet's clean ASNs as a second source for the segment arm, a shadow first.
+
+### 2026-12-25 evening — a day without the own requests and the score holding an arm (#2218), and `noctx_wide` (8 nodes, read-only)
+
+12-24 16:58 to 12-25 ~17:45 EET. `uniqpaths_short` arms left out (their end is not logged). One day, Christmas, so the change in farm traffic is mixed in.
+
+- **Lifts the old rule would have refused** (`old_rule=held`): 238. Labels: farm 178, mid 58, people 2.
+
+  | Next arm of the host | lifts |
+  |---|---|
+  | within 5 min | 104 |
+  | 5–30 min | 77 |
+  | 30 min – 3 h | 37 |
+  | none in 3 h | 16 |
+  | too young to tell | 4 |
+
+  The re-arms read farm 173, mid 38, people 1, open 3 (within 3 h; the table's own count, taken minutes later, is 218).
+- **Origin in the gap:** 74 of the lifts have a `vhost_profile` reading both under the arm and in the gap: `origin_s` up in 66, median ×3.6. Worst www.arkoudis-service.gr: ~2 → 1,130–2,266 origin seconds a minute in 3 gaps. A lift re-armed before the next 10-minute reading has none.
+- **Arm hours a day, fleet:** 294 (12-12 to 12-24 average), 330 / 350 / 359 on the three days before, 316 after. **Arms a day:** 373 → 430; rigel 69 → 121, titan 37 → 103.
+- **The hosts held longest** (% of the time, 13 days → day before → after): naturehealth 92 → 92 → 80, inharmony 63 → 91 → 86, e-vafeiadis 66 → 66 → 65, mathematica 51 → 42 → 30, somabed 90 → 43 → 1 (its one lift was the old rule's too: the farm left).
+- **`would_arm_own_only`:** 34 lines. A real arm followed within 3 h on 27 (median ~6 min; farm 15, mid 11, people 1), none on 7.
+- **Reading:** the own requests and the score were not what kept these hosts armed; the farm was, and it is back in minutes. The change is right (it stops counting ourselves), but on a farm it trades one long arm for many short ones with an open gap between. `CHALLENGE_VHOST_FARM_BACKOFF` (off) is the switch for that case.
+- **Operator (same day):** `CHALLENGE_VHOST_FARM_BACKOFF = 1` on titan and rigel as a canary since 17:51 EET (`/etc/cfm/detectors.d/77-farm-backoff.conf`; delete it to go back). Read it by the origin load and the people under these arms, not by `farm_covered`.
+- **`noctx_wide`:** 328 client × host pairs asked, none GR/CY; 2 solved after it (Scaleway, Tencent), 326 did not.
+- **RSS after 4.4 h:** orion 692 MB, titan 664, earth 641, mars 582, rigel 547, virgo 460, qualityweb 418, speedhost 310. CPU over the uptime: 0.9 % (speedhost) to 6.9 % (virgo) of one core.
+
+### 2026-12-25 — G3's exit read, 2.4 days (8 nodes, read-only)
+
+12-23 01:41 to 12-25 12:10 EET. Clients are per node.
+
+- **Reach:** 105,077 clients challenged on 6 nodes. None on virgo and speedhost: no live group there has a stack tell (2 groups and 0).
+- **Outcomes** (only `src=group:`): 14,686 clients rejected; solves 533 with no input, 46 with a token one, 28 strong.
+- **People:** of the 28, 23 are the techking.gr farm device (12-23). The other 5 have real pointer movement and fonts that match the OS or no font reading: 2 with zone Europe/Athens on datacenter addresses (Greeks on a VPN, most likely), 3 on VPN or hosting networks. All passed. 5 of about 15,300 clients with an outcome: 0.03 %, the bar is 1 %.
+- **GR/CY:** 270 addresses met it, 132 of them hosting or proxy networks. Of the 138 on ISPs:
+
+  | What they did | Addresses |
+  |---|---|
+  | Asked again and again (2–8 challenges, no page asset; 12 with the same 22/8 status count) | 49 |
+  | Came within 3 minutes of another ISP address on the same site | 25 |
+  | One page, never ran the challenge page's script | 56 |
+  | Ran it, were asked for the click, did not click | 8 |
+
+  None passed under G3. A visitor's browser runs the script in about a second, so the 130 read as bots, but one who closed the tab at once cannot be told apart. One of the 8 came from a Google ad click.
+- **The farm reaching the site** (clients of a group with the tell, both tells their own, the client ledger, 6 nodes): met a challenge 45 % on 12-22, 94 % on 12-24. Pages asked by the ones that met none: 31,997 → 2,221.
+- **Not covered:** the `linux_sw` group `d8bd11a4e6` claims Linux, so it has no SYN mismatch, and reads relay on 35 %. It is on titan, mars and virgo; G3 leaves it to the other arms.
+- **Not measured:** origin time. RSS after 13 h: titan 841 MB, orion 964, earth 767, rigel 718, mars 699, virgo 548, qualityweb 510, speedhost 346.
+- **Operator (same day):** it stays on, on all 8 nodes.
+
 ### 2026-12-24 night — the farm that stayed under the bar, and the one-shot crowd from many countries (8 nodes, read-only)
 
 - **motopegasus.com (earth):** a product-filter farm on residential addresses. From 13:09 to 22:53 EET 5,429 filter requests from 5,034 addresses, 71 of which fetched an asset. uniqIP read 143 at 19:07 and 80–132 on the later waves; it armed at 22:32 on 157 and lifted at 22:57. `contra` was blind (no shared UA or network), `facet` too (132 base paths).
