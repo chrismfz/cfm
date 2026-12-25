@@ -193,9 +193,42 @@ local function panel_touch_ok(ip, host, scope, ttl_sec)
         { ip = ip, host = host })
 end
 
+-- NATIVE: cfm-edge's own country and ASN (cfm_native.lua), and an armed client
+-- deny matched from them and the daemon's list (cfm_client_deny.lua), as at
+-- cfm.lua Step 3. It refuses only under [webdetector] EDGE_CLIENT_DENY =
+-- enforce; else, and in any doubt (a country or an ASN is known here only
+-- where `cfm edge geo native on`), the daemon's decision below is the answer.
+local ok_native, native = pcall(require, "cfm_native")
+if not ok_native or type(native) ~= "table" then native = nil end
+local ok_cdeny, client_deny = pcall(require, "cfm_client_deny")
+if not ok_cdeny or type(client_deny) ~= "table" then client_deny = nil end
+
+-- The client's country as cfm-edge's table has it. "": not known here, or no
+-- record: the daemon looks it up, as it did before this. (The one answer in 16
+-- that country() asks to have compared is not: the web side's are plenty.)
+local function panel_country(ip)
+    if not native then return "" end
+    local okc, cc = pcall(native.country, ip)
+    return okc and type(cc) == "string" and cc or ""
+end
+
+-- true: an armed deny covers this client. nil: ask the daemon. It lets
+-- IGNORE_IPS / IGNORE_NETS and the WAF test addresses through before it looks
+-- at a policy, so does this; where the self check fails, it refuses nobody. (A
+-- missing ignore file reads as an empty list, as on the web: cfm_selfip.lua.)
+local function panel_client_deny(ip, country)
+    if not client_deny or panel_bridge_cfg.fp_policy == false then return nil end
+    if (panel_bridge_cfg.waf_test_ips or {})[ip] then return nil end
+    local oks, self = pcall(function() return require("cfm_selfip").is_self_origin(ip) end)
+    if not oks or self ~= false then return nil end
+    local okd, v = pcall(client_deny.deny, ip, country, native and native.asn or nil)
+    return okd and v == true or nil
+end
+
 -- panel_decision_probe fires the bridge decision on a panel human-entry request.
 -- It returns `(is_block, why)` when the verdict is the HIGH-CONFIDENCE block tier
--- (ip/vhost/rule action == "block"), so the caller can hard-deny in enforce mode;
+-- (ip/vhost/rule action == "block"), so the caller can hard-deny in enforce mode
+-- (why = "policy": only an armed client deny asked for it, here or at the daemon);
 -- it returns nil when the probe is disabled, the bridge errors (fail-open — no
 -- deny), or the verdict is anything other than block. Every non-allow verdict is
 -- LOGGED with a mode-aware marker (`enforce=block` when it will actually deny,
@@ -209,12 +242,24 @@ end
 -- the exact loop Phase 4a avoided (a solved cookie doesn't clear the verdict).
 -- throttle/other verdicts stay observe-only in Phase 4b.
 local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
+    local country = panel_country(ip)
+    -- Enforce mode only: in logonly the daemon's verdict is the one recorded.
+    if enforce and panel_client_deny(ip, country) then
+        ngx.log(ngx.WARN,
+            "[cfm_panel_decision] enforce=block scope=", tostring(scope),
+            " ip=", tostring(ip), " host=", tostring(host), " uri=", tostring(uri),
+            " ip_action=block vhost_action=allow rule_action=- cached=0 policy_deny=edge")
+        return true, "policy"
+    end
     if not panel_decision then return end
     local okd, d = pcall(function()
         return panel_decision:get(ip, host, uri, ngx.var.args or "",
-                                  method, ngx.var.scheme or "https", ua, "", scope)
+                                  method, ngx.var.scheme or "https", ua, country, scope)
     end)
     if not okd or type(d) ~= "table" then return end
+    if client_deny and panel_bridge_cfg.fp_policy ~= false then
+        pcall(client_deny.compare, ip, country, native and native.asn or nil, d)
+    end
     local ipa = d.ip_action or "allow"
     local vha = d.vhost_action or "allow"
     local ra  = d.rule_action
@@ -232,6 +277,7 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
     if is_block then
         -- Name the tier that blocked for the deny reason (ip > vhost > rule).
         local why = (ipa == "block" and "ip") or (vha == "block" and "vhost") or "rule"
+        if ipa == "block" and vha ~= "block" and d.policy_deny == true then why = "policy" end
         return true, why
     end
 end
@@ -1389,6 +1435,10 @@ if is_human_panel_entry(ngx.var.host or "", uri) then
         local dec_enforce = (dec_mode == "enforce")
         local okdp, dec_block, dec_why = pcall(panel_decision_probe, client_ip, normalized_host, uri, method, ua, panel_scope, dec_enforce)
         if okdp and dec_enforce and dec_block then
+            -- A client deny's own label, as at cfm.lua Step 3: the daemon's 403
+            -- counters skip it (isClientPolicyDeny403), or a client that keeps
+            -- trying gets a 403_flood nft ban that outlives the deny.
+            if dec_why == "policy" then ngx.var.cfm_upstream = "cfm_block_policy" end
             return deny(mode, "panel_decision_block_" .. tostring(dec_why or "-"))
         end
     end
