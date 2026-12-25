@@ -236,7 +236,7 @@ access log:
   session cookie. Three reasons come from cfm.lua, for a request allowed
   before micro is ever asked: `clearance` (a visitor holding a valid
   `cfm_clearance` cookie, on an edge conf older than 2026-11-24 only: since,
-  the fast path is a micro entry and gives micro's own reasons), `waf` (a logonly WAF hit or an uninspected request) and
+  the fast path is a micro entry and gives micro's own reasons), `waf` (a logonly WAF hit other than rule 337 or 531 alone, or an uninspected request) and
   `self-ip` (the node's own addresses), and `cdn` for a CDN of the bypass list
   (QUIC.cloud), which is never micro-cached. A crawler of the bypass list
   (Googlebot, Bingbot, Applebot, …) on a micro-armed vhost IS micro-cached,

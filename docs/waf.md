@@ -2442,7 +2442,7 @@ what follows the first `/wp-admin/`, cut at its `.php`. No Referer is no
 signal (a `no-referrer` policy); a cross-host Referer without
 `Sec-Fetch-Site` is left to the nonce.
 
-**Order.** Runs last but 612 and 530, after every armed block rule, so a held
+**Order.** Runs last but 612, 530 and 531, after every armed block rule, so a held
 block promotion cannot take the headline and end evaluation before an armed
 rule's ban. **Push window:** the leg stays in the push key
 (`PUSH_KEY_KEEPS_TAG`); a family-keyed window logged only the first leg of a
@@ -2686,7 +2686,7 @@ Referer or the cookie name is not counted. Acceptable for a cost signal, and
 why no tag may key enforcement by itself. Bypass-list crawlers skip the WAF at
 Step 0 and are not measured.
 
-**Order.** Runs after every other rule, 612 included (its residential clients
+**Order.** Runs after every rule but 531, 612 included (its residential clients
 are 612's population; ahead of it 530 took their headline and push). Count
 530 from the headline and from `also_rule_ids`. **Push window:** the tag stays
 in the push key and the window is an hour (`PUSH_COOLDOWN_FAMILY`, logonly
@@ -2797,6 +2797,49 @@ Two things to know:
   the real crawler at 429 on that node. This was already true of
   meta-externalagent. It is acceptable for a soft throttle; if it matters,
   the fix is a key gated on Meta's ASN (AS32934), not a map change.
+
+## Rule 531 — `rule_wc_wishlist_get_crawl` (wishlist-link crawling)
+
+Family **`WAF_WISHLIST_CRAWL`**, `logonly` (burn-in since 2026-12-26). Rule
+530's crawl on the wishlist link: a `GET` / `HEAD` with `add_to_wishlist=<id>`
+in the query (YITH WooCommerce Wishlist prints it on every product). Each
+request runs the shop, uncached unless the micro tier is armed. It is 530's detector on another field: the
+same tags (`CRAWLER` / `NO_REFERER` / `XSITE`), the same stand-downs (a
+same-site Referer or `Sec-Fetch-Site`, a WooCommerce session or login
+cookie), the same hourly push window and the same limits.
+
+- **Next to 530.** A link that carries both fields is 530's and is counted
+  once. 531 takes it when 530 is disabled, excluded on the vhost, or did not
+  tag it.
+- **No redirect** for `CRAWLER` (530's 301 never follows a 531 hit). On a link
+  with both fields 530's 301 drops only `add-to-cart`, so a crawler that
+  follows it arrives again as a 531 `CRAWLER`.
+- **Serves as without it.** Alone (or with 337), a logonly 531 hit leaves the
+  micro cache open, unlike 530's (`cfm.lua` `identity_only`).
+- **Why.** In the first 10-15 minutes of 2026-12-26 on the 7 WooCommerce nodes, of
+  the GETs with a browser UA ~98 % of the `add-to-cart` ones were challenged
+  and ~68 % of the `add_to_wishlist` ones reached the shop.
+  polykarpos-bio.gr (virgo) took 13,387 of them from 7,457 addresses in under
+  eight hours and answered ~6,800 requests with 508 (its resource limit), more
+  than a third of its other browser requests among them; a traffic rule on
+  `/*?add_to_wishlist` (`challenge_v2`) holds it until 2027-01-01.
+- **What the burn-in must answer.** The access log has no Referer, so how many
+  of these are a shopper's click is not known. Read the `NO_REFERER` addresses
+  in the client ledger: how many loaded the shop's assets, opened other pages
+  or ever solved a challenge with input. If it reads like 530's did, raise the
+  mode to `challenge_v2`; the clamp is in place (`NO_REFERER` outside an
+  in-app browser only). Check first whether the plugin's own guest cookie
+  should stand the rule down too (530's cookies are the cart's and the
+  login's), and that a cleared client's hit, converted to logonly, takes its
+  page out of the micro cache (as 530's does).
+- **What a hit counts.** One address per tag, hour and node, not requests and
+  not hosts: an address on two shops within the hour is logged on the first.
+  Count 531 from the headline and from `also_rule_ids` (612 owns the headline
+  when both match, the tag is then lost, and a 612 push within the hour
+  swallows it). Never subtract the hits from the access log's total to get
+  the people: the units differ.
+- Like 530 it is a cost signal on client-authored inputs: never a block rule,
+  never armed for `waf_security`.
 
 ## XML-RPC rules (510-512) and the Jetpack carve-out
 
@@ -3877,7 +3920,7 @@ hit (realip did not trust its peer).
 
 **Placement.** Recorded last, so behind a block (the `.git` probes, 104) it
 rides `also_rule_ids`, and it is the headline (and the push) only when
-nothing else hit. When it is the only rule that matched, the request is pushed and
+nothing else hit. When it is the only rule that matched (or with 531), the request is pushed and
 logged but served as a clean one (`cfm.lua`: no logonly `X-CFM-Action`, the
 Site Cache micro tier stays open): it says who sent the request, not what it
 carries, and the micro cache is what absorbs the scan's `/` fetches and the

@@ -12052,18 +12052,22 @@ end
 -- rules share (`nab`, lowercased); past it the name is read as PHP reads it
 -- (php_request_fields), case-sensitively: WooCommerce reads `add-to-cart`
 -- and PHP keys are case-sensitive, so `ADD-TO-CART` adds nothing to a cart.
+-- `field` is the query field read, "add-to-cart" by default. Rule 531 asks
+-- for "add_to_wishlist" (the YITH WooCommerce Wishlist link: the same crawl,
+-- the same stand-downs and tags; docs/waf.md "Rule 531").
 -- The tables and helpers live inside the function: the main chunk is at
 -- Lua's 200-local limit.
-function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, get_nab)
+function _M.detect_wc_cart_get_crawl(method, args, headers, cookie, req_host, get_nab, field)
+  field = field or "add-to-cart"
   if method ~= "get" and method ~= "head" then return nil end
   if not args or args == "" then return nil end
   headers = headers or {}
   -- get_nab is cfm_waf.check's memoized getter, called only now: a request
   -- that is no GET with a query never builds the surface for this rule.
   local nab = get_nab and get_nab() or nil
-  if not field_gate_open(method, args, "", headers, nab, "add-to-cart") then return nil end
+  if not field_gate_open(method, args, "", headers, nab, field) then return nil end
   -- Past the gate: only a request that names the field pays for the parse.
-  local f = _M.php_request_fields(method, args, "", headers)["add-to-cart"]
+  local f = _M.php_request_fields(method, args, "", headers)[field]
   if not f then return nil end
   local any = false
   for i = 1, #f do

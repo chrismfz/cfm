@@ -63,14 +63,14 @@ do -- 10032, a long Authorization header
   local r = run(c)
   check(r.action == "block" and r.rid == 10032, "10032 keeps the headline (got " .. d(r) .. ")")
 end
--- No block rule after it in the source: only 612 and 530, neither a block.
+-- No block rule after it in the source: only 612, 530 and 531, none a block.
 do
   local f = assert(io.open("configs/lua/cfm_waf.lua")); local src = f:read("*a"); f:close()
   local at = src:find('record("WAF_CT_ANOMALY:CT_REPEATED"', 1, true)
   local stop = src:find("\n  ::done::", 1, true)
   local after = {}
   for id in src:sub(at, stop):gmatch("record%([^\n]-RULE_IDS%.([%w_]+)") do after[#after + 1] = id end
-  check(table.concat(after, " ") == "rule_content_type_repeated rule_fetch_metadata_missing rule_wc_cart_get_crawl",
+  check(table.concat(after, " ") == "rule_content_type_repeated rule_fetch_metadata_missing rule_wc_cart_get_crawl rule_wc_wishlist_get_crawl",
     "rules from 613 to the end: " .. table.concat(after, " "))
 end
 -- Switched off or excluded: 604's challenge, as before the rule.

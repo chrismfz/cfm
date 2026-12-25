@@ -305,6 +305,10 @@ var wafRuleIDs = []WAFRule{
 	// logonly. Every tag is client-authored, so no block rule and the family
 	// is never armed for waf_security (a challenge tier never feeds it).
 	{ID: 530, Name: "rule_wc_cart_get_crawl", ReasonFamily: "WAF_CART_CRAWL", DefaultMode: "challenge_v2"},
+	// 531: the same crawl on the wishlist link (?add_to_wishlist=<id>, YITH
+	// WooCommerce Wishlist), 530's detector and tags. Logonly through burn-in;
+	// like 530, never a block rule.
+	{ID: 531, Name: "rule_wc_wishlist_get_crawl", ReasonFamily: "WAF_WISHLIST_CRAWL", DefaultMode: "logonly"},
 
 	// 6xx header / protocol anomaly
 	{ID: 601, Name: "rule_ctrl_chars", ReasonFamily: "WAF_CTRL_CHARS", DefaultMode: "challenge_v2"},
