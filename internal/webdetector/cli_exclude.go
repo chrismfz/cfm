@@ -14,6 +14,8 @@ type excludeCLIEntry struct {
 	Value      string   `json:"value"`
 	RuleIDs    []int    `json:"rule_ids,omitempty"`
 	ScopeHosts []string `json:"scope_hosts,omitempty"`
+	CountryIn  []string `json:"country_in,omitempty"`
+	ASNIn      []uint32 `json:"asn_in,omitempty"`
 	CreatedAt  string   `json:"created_at"`
 }
 
@@ -86,7 +88,7 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 				// nothing: never print it as "every site".
 				scope = "none(inert)"
 			}
-			fmt.Printf("%-8s %-40s %-16s %-24s %s\n", r.Type, r.Value, rules, scope, r.CreatedAt)
+			fmt.Printf("%-8s %-40s %-16s %-24s %s%s\n", r.Type, r.Value, rules, scope, r.CreatedAt, excludeClientsCLI(r.CountryIn, r.ASNIn))
 		}
 		return nil
 	}
@@ -99,8 +101,9 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 		return fmt.Errorf("invalid value %q: looks like a flag (the value comes first)\n%s", value, usage)
 	}
 	typ := "host"
-	var rules []string  // collected raw specifiers; sent verbatim to API for parsing
-	var scopes []string // waf / challenge: host(s) to scope the entry to
+	var rules []string           // collected raw specifiers; sent verbatim to API for parsing
+	var scopes []string          // waf / challenge: host(s) to scope the entry to
+	var countries, asns []string // waf: for these clients only
 	for i := 2; i < len(args); i++ {
 		switch {
 		case args[i] == "--type" && i+1 < len(args):
@@ -118,6 +121,16 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 			i++
 		case (prefix == "waf" || prefix == "challenge") && strings.HasPrefix(args[i], "--scope="):
 			scopes = append(scopes, strings.TrimPrefix(args[i], "--scope="))
+		case prefix == "waf" && args[i] == "--country" && i+1 < len(args):
+			countries = append(countries, args[i+1])
+			i++
+		case prefix == "waf" && strings.HasPrefix(args[i], "--country="):
+			countries = append(countries, strings.TrimPrefix(args[i], "--country="))
+		case prefix == "waf" && args[i] == "--asn" && i+1 < len(args):
+			asns = append(asns, args[i+1])
+			i++
+		case prefix == "waf" && strings.HasPrefix(args[i], "--asn="):
+			asns = append(asns, strings.TrimPrefix(args[i], "--asn="))
 		default:
 			return fmt.Errorf("unknown flag %q", args[i])
 		}
@@ -163,6 +176,18 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 		// own vhost set with it.
 		q.Set("scope_hosts", strings.Join(scopes, ","))
 	}
+	if len(countries)+len(asns) > 0 {
+		// The type of an entry for some clients: a daemon older than it
+		// refuses it, where it would ignore the two lists and add the entry
+		// for every client.
+		q.Set("type", clientExcludePrefix+typ)
+		if len(countries) > 0 {
+			q.Set("country_in", strings.Join(countries, ","))
+		}
+		if len(asns) > 0 {
+			q.Set("asn_in", strings.Join(asns, ","))
+		}
+	}
 	u := fmt.Sprintf("%s/api/v1/%s/%s/%s?%s",
 		strings.TrimRight(baseURL, "/"), prefix, resource, endpoint, q.Encode())
 	resp, err := clihttp.Post(u, "application/json", nil)
@@ -182,8 +207,30 @@ func runGenericExclude(baseURL, prefix, resource string, args []string) error {
 	if len(scopes) > 0 {
 		rulesShown += " scope=" + strings.Join(scopes, ",")
 	}
+	if len(countries) > 0 {
+		rulesShown += " country=" + strings.Join(countries, ",")
+	}
+	if len(asns) > 0 {
+		rulesShown += " asn=" + strings.Join(asns, ",")
+	}
 	fmt.Printf("✓ %s exclude %s: type=%s value=%s%s\n", strings.ToUpper(prefix), action, typ, value, rulesShown)
+	if note, ok := result["note"].(string); ok && note != "" {
+		fmt.Println("Note: " + note)
+	}
 	return nil
+}
+
+// excludeClientsCLI: whom a list row is for, after its CREATED column; "" for
+// every client.
+func excludeClientsCLI(countries []string, asns []uint32) string {
+	out := ""
+	if len(countries) > 0 {
+		out += "  only country " + strings.Join(countries, ",")
+	}
+	if len(asns) > 0 {
+		out += "  only AS" + strings.ReplaceAll(asnListKey(asns), ",", ",AS")
+	}
+	return out
 }
 
 // formatRuleIDs renders a sorted []int as a comma-joined string, collapsing
@@ -217,5 +264,5 @@ func ruleFlagUsage(prefix string) string {
 	if prefix != "waf" {
 		return ""
 	}
-	return " [--rule N|Nxx|N-M ...] [--scope host ...]"
+	return " [--rule N|Nxx|N-M ...] [--scope host ...] [--country GR ...] [--asn AS15169 ...]"
 }

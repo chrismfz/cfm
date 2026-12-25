@@ -1,0 +1,28 @@
+# Whom a WAF exclude for some clients takes (country_in, asn_in), run by both
+# sides: the in-path WAF, configs/lua/cfm_waf_excl.lua row_client
+# (scripts/tests/cfm_waf_excl_scope_test.lua), and the Go matcher,
+# excludeEntry.coversClient (TestWAFExcludeClient_EdgeParity).
+# Columns: COUNTRY_IN ASN_IN COUNTRY ASN EXPECT. "-" in a list = none; in
+# COUNTRY / ASN = not known. ASN 0 = looked up, no record.
+-      -           GR  6799   1
+-      -           -   -      1
+GR     -           GR  6799   1
+GR     -           GR  -      1
+GR     -           CY  6799   0
+GR     -           -   6799   0
+CY,GR  -           GR  -      1
+-      6799        GR  6799   1
+-      6799        -   6799   1
+-      6799        GR  3329   0
+-      6799        GR  679    0
+-      6799        GR  67990  0
+-      6799        GR  0      0
+-      6799        GR  -      0
+-      3329,6799   GR  6799   1
+-      4294967294  US  4294967294  1
+# Both lists: both must take the client.
+GR     6799        GR  6799   1
+GR     6799        CY  6799   0
+GR     6799        GR  3329   0
+GR     6799        GR  -      0
+GR     6799        -   6799   0

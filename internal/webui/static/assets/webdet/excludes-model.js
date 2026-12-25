@@ -116,6 +116,44 @@ export function wafExcludeSkips(row) {
   return { text: `rule${ids.length === 1 ? "" : "s"} ${ids.join(", ")}`, whole: false };
 }
 
+// excludeClients says whom an exclude is for: "" = every client.
+export function excludeClients(row) {
+  const cc = Array.isArray(row && row.country_in) ? row.country_in : [];
+  const asn = Array.isArray(row && row.asn_in) ? row.asn_in : [];
+  return [cc.join(", "), asn.map((a) => `AS${a}`).join(", ")].filter(Boolean).join(" and ");
+}
+
+// parseExcludeClients splits the "for clients of" box of the operator's form
+// ("GR, AS15169") into the API's two lists. error: what it could not read.
+export function parseExcludeClients(raw) {
+  const country = [];
+  const asn = [];
+  const text = String(raw ?? "").trim().replace(/\bAS\s+(?=\d)/gi, "AS");
+  for (const part of text.split(/[\s,]+/)) {
+    const v = part.trim().toUpperCase();
+    if (!v) continue;
+    if (/^[A-Z]{2}$/.test(v)) country.push(v);
+    else if (/^(AS)?[1-9]\d{0,9}$/.test(v)) asn.push(v.replace(/^AS/, ""));
+    else return { country: [], asn: [], error: `"${part}" is neither a country code (GR) nor an ASN (AS15169)` };
+  }
+  // never "everyone" from a box that holds something
+  if (text && !country.length && !asn.length) return { country, asn, error: `"${text}" names no country or ASN` };
+  return { country, asn, error: "" };
+}
+
+// excludeRequestType is the type= of an add / remove request. An exclude for
+// some clients goes as "client-host" / "client-path": a daemon older than it
+// refuses that, where it would ignore the two lists and mean every client.
+export function excludeRequestType(type, country, asn) {
+  return (excludeClientQuery(country, asn) ? "client-" : "") + type;
+}
+
+// excludeClientQuery is the clients' part of an add / remove request.
+export function excludeClientQuery(country, asn) {
+  const list = (v) => encodeURIComponent((Array.isArray(v) ? v : []).join(","));
+  return (list(country) ? `&country_in=${list(country)}` : "") + (list(asn) ? `&asn_in=${list(asn)}` : "");
+}
+
 // excludeWhere says where an exclude applies: its scope hosts, or every vhost
 // (for a host entry, the host itself is the where).
 export function excludeWhere(row) {
@@ -130,6 +168,7 @@ export function filterExcludes(rows, text) {
   const q = String(text || "").trim().toLowerCase();
   if (!q) return list;
   return list.filter((r) => r && (String(r.value || "").toLowerCase().includes(q)
+    || excludeClients(r).toLowerCase().includes(q)
     || (Array.isArray(r.scope_hosts) ? r.scope_hosts : []).some((h) => String(h).toLowerCase().includes(q))));
 }
 

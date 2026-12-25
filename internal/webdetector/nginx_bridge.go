@@ -3634,7 +3634,13 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 	}
 	items := make([]excludeEntry, 0)
 	if b.ListWAFExcludes != nil {
-		for _, e := range b.ListWAFExcludes() {
+		list := b.ListWAFExcludes()
+		if r.URL.Query().Get("client") != "1" {
+			// A Lua that does not know country_in / asn_in would apply such an
+			// entry to every client.
+			list = everyClient(list)
+		}
+		for _, e := range list {
 			if strings.TrimSpace(e.Type) == "" || strings.TrimSpace(e.Value) == "" {
 				continue
 			}
@@ -3921,7 +3927,7 @@ func (b *NginxBridge) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		resp.Rules = b.ListTrafficRules()
 	}
 	if b.ListWAFExcludes != nil {
-		resp.WAFExcludes = b.ListWAFExcludes()
+		resp.WAFExcludes = everyClient(b.ListWAFExcludes())
 	}
 	sort.Slice(resp.IPs, func(i, j int) bool {
 		if resp.IPs[i].IP != resp.IPs[j].IP {

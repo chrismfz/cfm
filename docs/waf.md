@@ -2788,6 +2788,46 @@ Rule-ID spec accepts:
   no range or group reaches that band. Operator only: a site owner's exclude
   of a `WAF_CVE` rule is refused.
 
+### For some clients only: country, ASN
+
+```
+cfm webtop waf exclude add /api/import/ --type path --rule 402 --scope shop.gr --asn AS15169
+cfm webtop waf exclude add shop.gr --rule 201 --country GR,CY
+```
+
+`--country` / `--asn` (API `country_in` / `asn_in`, the "from" box on the
+Exceptions page) let the listed rules pass only for clients of these countries
+or networks. Any value of a list matches; an entry with both lists needs both.
+At most 64 values each. The reading is `exclude_client.go`
+(`excludeEntry.coversClient`) and, at the edge, `cfm_waf_excl.lua`
+(`row_client`); both run `scripts/tests/fixtures/waf_exclude_client.txt`.
+
+A country or an ASN holds good and bad clients alike, so such an entry
+(decided 2026-12-24):
+
+- names its rules, each one the registry knows (no `4xx` or range that covers
+  a missing id): it never switches the whole WAF off;
+- never names a `WAF_CVE` or `WAF_WEBSHELL` rule;
+- names a real host name (or `*.<domain>`; not an address) or a path below the
+  root;
+- is the operator's only: a scoped token gets `403` and does not see it.
+
+**What the edge does not know matches nothing, so the rule runs.** The ASN is
+known there only where cfm-edge's own table decides (`cfm edge geo native on`);
+an add on another node answers with a `note` saying so. The country falls back
+to the Lua's GeoLite2 lookup.
+
+Remove such an entry with the same `--country` / `--asn`; without them the
+command means the entry on every client.
+
+**Older versions never widen it.** In the API send its type as `client-host` /
+`client-path` (add and remove): an older daemon refuses that, where it would
+ignore the two lists and mean every client. On disk its type is `client-host` /
+`client-path`, which an older cfm drops (after a downgrade the entry is gone at
+that cfm's next save: add it again). The daemon gives it to the edge only when
+the Lua asks with `/nginx/waf/excludes?client=1`, and the Lua keeps its
+snapshot under keys an older worker does not read (`wxsnap4_ts`).
+
 ### Worked example — desktop-client false positive
 
 A Greek clinical-software vendor's desktop activator phones home from many
@@ -2828,6 +2868,7 @@ Wrong answers, for reference:
 ```
 GET  /api/v1/waf/exclude/list
 POST /api/v1/waf/exclude/add?type=host&value=example.com[&rule_ids=320,3xx,310-317][&scope_hosts=a.com,b.com][&ttl=24h]
+POST /api/v1/waf/exclude/add?type=client-host&value=example.com&rule_ids=320&country_in=GR,CY&asn_in=15169
 POST /api/v1/waf/exclude/remove?type=path&value=/plexusnet/&rule_ids=201[&scope_hosts=a.com]
 ```
 
@@ -2846,7 +2887,7 @@ from a scoped caller is ignored (it can never widen or redirect the entry).
 Empty / missing → admin-global (all vhosts). To remove a scope-qualified
 entry, echo the same `scope_hosts` (the list response returns each entry's
 `scope_hosts`, so the UI/CLI can round-trip it) — the entry is keyed by its
-`(type, value, scope_hosts, rule_ids)` tuple.
+`(type, value, scope_hosts, rule_ids, country_in, asn_in)` tuple.
 
 `GET /api/v1/waf/exclude/list` returns each entry's `rule_ids` (sorted, deduped) and `scope_hosts` (sorted, deduped) when set; either field is omitted otherwise.
 
@@ -2898,7 +2939,7 @@ until the owner switches the WAF back on and off.
 
 ### Lua wiring
 
-cfm.lua's `waf_skip_for(host, path)` returns one of:
+cfm.lua's `waf_skip_for(host, path, client)` returns one of:
 
 ```
 nil                      -- no exclusion

@@ -1245,10 +1245,13 @@ local wx = require "cfm_waf_excl"
 -- value (cfm_waf_excl.rows_from_entries) so per-request matching honours
 -- them the way the Go matcher does.
 --
--- The shdict keys carry a "3" (wxsnap3_ts / wxsnap3_lock / wxhosts3 /
--- wxpaths3; "2" until rows gained keep_critical and the expiry, 2026-11-26:
--- a draining worker of the older Lua would rewrite the snapshot without
--- them, and an owner's switch would read as a plain whole-WAF exclude).
+-- The shdict keys carry a "4" (wxsnap4_ts / wxsnap4_lock / wxhosts4 /
+-- wxpaths4; "2" until rows gained keep_critical and the expiry, 2026-11-26,
+-- "3" until country_in / asn_in: a draining worker of the older Lua would
+-- rewrite the snapshot without them, and an owner's switch would read as a
+-- plain whole-WAF exclude; one that reads a newer row would apply an exclude
+-- for some clients to all of them). client=1 tells the daemon that this Lua
+-- knows country_in / asn_in; without it the daemon leaves those entries out.
 -- A number of their own since rows carry the scope: the shdict outlives a
 -- reload, and an
 -- old worker still draining connections after one would otherwise keep
@@ -1258,20 +1261,20 @@ local wx = require "cfm_waf_excl"
 local function refresh_waf_excludes_if_needed()
   if not SH then return end
   local now = ngx.now()
-  local last = tonumber(SH:get("wxsnap3_ts") or "0") or 0
+  local last = tonumber(SH:get("wxsnap4_ts") or "0") or 0
   if (now - last) < CFG.waf_excl_refresh_sec then return end
-  if not SH:add("wxsnap3_lock", "1", 1) then return end
-  local body, _ = decision:rpc("waf_excludes", "GET", "/nginx/waf/excludes")
+  if not SH:add("wxsnap4_lock", "1", 1) then return end
+  local body, _ = decision:rpc("waf_excludes", "GET", "/nginx/waf/excludes?client=1")
   if not body then
-    SH:set("wxsnap3_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-    SH:delete("wxsnap3_lock"); return
+    SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
+    SH:delete("wxsnap4_lock"); return
   end
   local entries = (cjson.decode(body) or {}).entries or {}
   local hosts, paths = wx.rows_from_entries(entries)
-  SH:set("wxhosts3", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxpaths3", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxsnap3_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-  SH:delete("wxsnap3_lock")
+  SH:set("wxhosts4", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
+  SH:set("wxpaths4", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
+  SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
+  SH:delete("wxsnap4_lock")
 end
 
 -- Exclude matching (scope, then value) lives in cfm_waf_excl (the excludes
@@ -1282,7 +1285,7 @@ end
 
 local function load_waf_excludes_local_cache()
   if not SH then wx.ts = 0; wx.hosts = {}; wx.paths = {}; return end
-  local ts = tonumber(SH:get("wxsnap3_ts") or "0") or 0
+  local ts = tonumber(SH:get("wxsnap4_ts") or "0") or 0
   -- This shortcut is the whole point of the cache; before the
   -- access_by_lua_file pitfall fix, wx.ts (then `wx_local_ts`) reset
   -- to 0 on every request and this comparison was always false. Now
@@ -1291,11 +1294,12 @@ local function load_waf_excludes_local_cache()
   -- short-circuit here without re-decoding the shdict snapshot.
   if ts == wx.ts then return end
   wx.ts = ts
-  wx.hosts = cjson.decode(SH:get("wxhosts3") or "[]") or {}
-  wx.paths = cjson.decode(SH:get("wxpaths3") or "[]") or {}
+  wx.hosts = cjson.decode(SH:get("wxhosts4") or "[]") or {}
+  wx.paths = cjson.decode(SH:get("wxpaths4") or "[]") or {}
 end
 
--- waf_skip_for(host, uri) returns (cfm_waf_excl.skip_for):
+-- waf_skip_for(host, uri, client) returns (cfm_waf_excl.skip_for; client: its
+-- country and ASN as functions, for an exclude on some clients only):
 --   skip_all (bool)     true if any matching exclude whose scope_hosts take
 --                        host is whole-WAF (no rule_ids)
 --   skip_ids (table)    set of waf_rule_id integers to suppress when WAF runs;
@@ -1308,9 +1312,9 @@ end
 -- other vhosts (scope_hosts) is skipped. A bare-string row (the cache shape of
 -- a Lua before rule_ids) stays a whole-WAF exclude on every host, its old
 -- meaning.
-local function waf_skip_for(host, uri)
+local function waf_skip_for(host, uri, client)
   refresh_waf_excludes_if_needed(); load_waf_excludes_local_cache()
-  return wx.skip_for(wx.hosts, wx.paths, host, uri)
+  return wx.skip_for(wx.hosts, wx.paths, host, uri, client)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -1936,7 +1940,14 @@ if not waf_runs and not lockdown_held then
   end
 end
 if waf_runs then
-  local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri)
+  local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri, {
+    country = function() return geo_country_cached(ip) end,
+    -- only where cfm-edge's own table decides: there is no other here
+    asn = function()
+      local ok, asn = pcall(function() return native.asn(ip) end)
+      return ok and asn or nil
+    end,
+  })
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
     note_body("wafoff")

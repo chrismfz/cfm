@@ -5129,7 +5129,7 @@ func (e *Engine) WAFExcludeAddEntry(typ, value string, scope map[string]struct{}
 		return false
 	}
 	ok := e.wafExcludes.AddEntry(typ, value, scope, ruleIDs, opt)
-	logExcludeChange("waf", "add", typ, value, scope, ruleIDs, ok)
+	logExcludeChange("waf", "add", typ, value+excludeClientKey(opt.CountryIn, opt.ASNIn), scope, ruleIDs, ok)
 	return ok
 }
 
@@ -5145,11 +5145,16 @@ func (e *Engine) WAFExcludeRemove(typ, value string, scope map[string]struct{}) 
 // WAFExcludeRemoveRules removes the rule-scoped entry matching (typ, value,
 // scope, ruleIDs). nil/empty ruleIDs targets the legacy whole-WAF entry.
 func (e *Engine) WAFExcludeRemoveRules(typ, value string, scope map[string]struct{}, ruleIDs []int) bool {
+	return e.WAFExcludeRemoveEntry(typ, value, scope, ruleIDs, nil, nil)
+}
+
+// WAFExcludeRemoveEntry: excludeStore.RemoveEntry.
+func (e *Engine) WAFExcludeRemoveEntry(typ, value string, scope map[string]struct{}, ruleIDs []int, countries []string, asns []uint32) bool {
 	if e == nil || e.wafExcludes == nil {
 		return false
 	}
-	ok := e.wafExcludes.RemoveWithRuleIDs(typ, value, scope, ruleIDs)
-	logExcludeChange("waf", "remove", typ, value, scope, ruleIDs, ok)
+	ok := e.wafExcludes.RemoveEntry(typ, value, scope, ruleIDs, countries, asns)
+	logExcludeChange("waf", "remove", typ, value+excludeClientKey(countries, asns), scope, ruleIDs, ok)
 	return ok
 }
 

@@ -811,7 +811,9 @@ carries it, then removed with its `edge-native/` record:
      `cfm edge geo`). G2 is built, off by default: `cfm edge geo on` makes the
      edge answer from it in shadow, compared and counted (`edge_health` check
      N). G3 is built, off by default: `cfm edge geo native on` lets those answers
-     decide, the Lua and the daemon behind them. Without it the country is a `resty.maxminddb` lookup cached per
+     decide, the Lua and the daemon behind them. G4 uses them: the edge's own
+     client denies, and WAF excludes for some countries or ASNs
+     (`docs/waf.md` "For some clients only"). Without it the country is a `resty.maxminddb` lookup cached per
      address for 90 s, known only from Step 2b on, and the edge has no ASN.
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into
