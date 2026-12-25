@@ -18,23 +18,38 @@ import (
 	"unicode/utf8"
 )
 
-// assembleCertPEM reads CertPath and, when ChainPath is set and points
-// to a different file, appends the chain bytes (with any PRIVATE KEY
-// block scrubbed first) so the result is a leaf+chain PEM blob suitable
-// for either ngx.ssl.parse_pem_cert (lua workers) or tls.X509KeyPair
-// (Go TLS path in Collector.GetCertificate).
-//
-// A failure to read the chain file is non-fatal: the leaf bytes are
-// returned and the caller continues with leaf-only behaviour. Only a
-// failure to read CertPath itself is propagated as an error, because
-// without the leaf there is nothing to serve.
 // hasPEMBlock reports whether b holds at least one complete PEM block.
 func hasPEMBlock(b []byte) bool {
 	blk, _ := pem.Decode(b)
 	return blk != nil
 }
 
+// assembleCertPEM reads CertPath and, when ChainPath is set and points
+// to a different file, appends the chain, so the result is a leaf+chain PEM
+// blob for cfm-edge's store or tls.X509KeyPair (Collector.GetCertificate).
+// The certificate file goes out as it is, so that what it serves never depends
+// on this process reading it like OpenSSL does; one too large to be only
+// certificates goes out without the rest (onlyBlocks).
+//
+// A failure to read the chain file is non-fatal: the leaf bytes are
+// returned and the caller continues with leaf-only behaviour. Only a
+// failure to read CertPath itself is propagated as an error, because
+// without the leaf there is nothing to serve.
 func assembleCertPEM(certPath, chainPath string) ([]byte, error) {
+	b, err := assembleFiles(certPath, chainPath)
+	if err != nil {
+		return nil, err
+	}
+	// the old label of the same thing, which cfm-edge's store does not know
+	b = bytes.ReplaceAll(b, []byte("-----BEGIN X509 CERTIFICATE-----"), []byte("-----BEGIN CERTIFICATE-----"))
+	b = bytes.ReplaceAll(b, []byte("-----END X509 CERTIFICATE-----"), []byte("-----END CERTIFICATE-----"))
+	if sentSize(b) > plainText {
+		b = onlyBlocks(b, func(t string) bool { return t == "CERTIFICATE" || t == "TRUSTED CERTIFICATE" })
+	}
+	return b, nil
+}
+
+func assembleFiles(certPath, chainPath string) ([]byte, error) {
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
 		return nil, err
@@ -105,8 +120,70 @@ func privateKeyBlocksOnly(pemData []byte) []byte {
 			_ = pem.Encode(&out, blk)
 		}
 	}
+	b := out.Bytes()
+	if len(b) == 0 {
+		b = pemData
+	}
+	if sentSize(b) > plainText {
+		b = onlyBlocks(pemData, func(t string) bool { return strings.Contains(t, "PRIVATE KEY") })
+	}
+	return b
+}
+
+// plainText: a file's text up to this size, as sent, goes out untouched. Over
+// ten times the fleet's largest (6919 bytes, 2026-12-25).
+const plainText = 64 << 10
+
+// sentSize is at least what b takes in the payload: JSON writes a byte that is
+// not plain text as up to six.
+func sentSize(b []byte) int {
+	n := len(b)
+	for _, c := range b {
+		switch {
+		case c == '\n' || c == '\r' || c == '\t' || c == '"' || c == '\\':
+			n++
+		case c < 0x20 || c > 0x7e:
+			n += 5
+		}
+	}
+	return n
+}
+
+// onlyBlocks returns the PEM blocks of b whose type keep takes, encoded anew,
+// and nothing else; nil when there is none. For a text past plainText: on a
+// Virtualmin node the files are the tenant's own, and a valid certificate with
+// a megabyte of text after it made cfm-edge refuse the whole node's list. The
+// bytes OpenSSL passes over at a line's end and Go does not (a byte order mark,
+// a non-breaking space, a Ctrl-Z) are blanks first, or their block would be
+// lost.
+func onlyBlocks(b []byte, keep func(string) bool) []byte {
+	rest := bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	rest = bytes.Map(func(r rune) rune {
+		if r == '\n' || r >= 0x20 && r <= 0x7e {
+			return r
+		}
+		return ' '
+	}, rest)
+	var out bytes.Buffer
+	for {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		if !keep(blk.Type) {
+			continue
+		}
+		// an encrypted key's own two, and no others
+		for h := range blk.Headers {
+			if h != "Proc-Type" && h != "DEK-Info" {
+				delete(blk.Headers, h)
+			}
+		}
+		_ = pem.Encode(&out, blk)
+	}
 	if out.Len() == 0 {
-		return pemData
+		return nil
 	}
 	return out.Bytes()
 }
@@ -302,6 +379,11 @@ func (c *Collector) writePayloadKeep(w io.Writer, at io.WriterAt, blob *certBlob
 			return "", "", false
 		}
 		cert, key := string(certPEM), string(privateKeyBlocksOnly(keyPEM))
+		if len(cert) > maxPairText || len(key) > maxPairText {
+			// the scan refuses it (pairCost): not the files it saw
+			pemByFiles[fk] = pemPair{}
+			return "", "", false
+		}
 		pemByFiles[fk] = pemPair{cert: cert, key: key, ok: true}
 		return cert, key, true
 	}

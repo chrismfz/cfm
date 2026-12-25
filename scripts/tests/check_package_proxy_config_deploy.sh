@@ -576,6 +576,34 @@ mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
 run_or "$pkg" "$live" 1 >/dev/null
 assert_untouched "$live" "$before" "failed engine test"
 
+# 2b. The config needs cfm-edge's own certificate store and the binary has no
+#     own=: refused before the engine is even asked, live dir byte-identical,
+#     and the words say what to upgrade. The symbol present: deployed.
+pkg="$tmp/pkg-own"; live="$tmp/live-own"
+mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
+printf '%s\n' '    cfm_certs_shadow /x/dump.json blob=on own=on; # c' >>"$pkg/edge2.conf"
+rm -f "$tmp/or-live-own.args"
+out=$(run_or "$pkg" "$live")
+assert_untouched "$live" "$before" "cfm-edge without own="
+printf '%s\n' "$out" | rg -q 'too old for this CFM' && printf '%s\n' "$out" | rg -q 'Upgrade cfm-edge, then run:' \
+  || { echo "FAIL: an old cfm-edge must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+[ ! -s "$tmp/or-live-own.args" ] || { echo "FAIL: an old cfm-edge: the engine was asked" >&2; exit 1; }
+cp "$bin_dir/fake-engine" "$tmp/fake-engine.keep"
+printf '%s\n' '# cfm_certs_own_v1' >>"$bin_dir/fake-engine"
+out=$(run_or "$pkg" "$live")
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+rg -q 'cfm_certs_shadow' "$live/nginx.conf" \
+  || { echo "FAIL: a cfm-edge with own= must get the config" >&2; printf '%s\n' "$out" >&2; exit 1; }
+# a commented directive asks for nothing
+pkg="$tmp/pkg-own2"; live="$tmp/live-own2"
+mk_pkg "$pkg" "$live"; seed_live "$live"
+printf '%s\n' '    # cfm_certs_shadow /x/dump.json own=on;' >>"$pkg/edge2.conf"
+run_or "$pkg" "$live" >/dev/null
+rg -q 'cfm_certs_shadow' "$live/nginx.conf" || { echo "FAIL: a commented directive was taken for one" >&2; exit 1; }
+# and the shipped config is one the helper recognises
+sh -c '. "$1"; wants_own_store "$2"' sh "$tmp/functions.sh" configs/cfm-edge.conf \
+  || { echo "FAIL: wants_own_store does not see configs/cfm-edge.conf's directive" >&2; exit 1; }
+
 # 3. A packaged sidecar missing -> live dir byte-identical.
 pkg="$tmp/pkg-missing"; live="$tmp/live-missing"
 mk_pkg "$pkg" "$live"; rm -f "$pkg/challenge_waf_bypass.conf"

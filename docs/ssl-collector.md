@@ -9,6 +9,18 @@ per-domain nginx config and no reload.
 
 ## Architecture
 
+**Since phase 4c (2026-12-25), cfm-edge's own store does this, not the Lua.**
+CFM's edge configuration has the line `cfm_certs_shadow
+/var/lib/cfm/sslcollector/dump.json blob=on own=on;` and no Lua certificate
+code: cfm-edge reads the daemon's snapshot from the disk within seconds of a
+change, keeps one copy for all workers, and answers every handshake itself
+("Phase 4c, step B" and "step C" below). The daemon's half of this page (discovery, the
+index, the snapshot) is as ever. What the page says of the workers' Lua
+(`sslcollector.lua`: the diagram, the polling, `/dumpall`, `sslcache`) is
+history: the module left the package and is kept in
+`edge-native/0002-certificate-store/`, with the steps to put it back. The same
+goes for the phase 3 and 4a / 4b sections and their switches.
+
 ```
 cfm daemon (root)
   │
@@ -820,16 +832,100 @@ by default, a canary first, and only after some clean days of 4b.
   symbol, back to 4b. Before an older CFM, `cfm edge certs own off`: its
   `/__ssl_debug` never says 503.
 
+### Phase 4c, step B: CFM's configuration, no Lua certificate code
+
+`configs/cfm-edge.conf` holds the store's line itself, `blob=on own=on`, for
+every node, a new one included. It has no `ssl_certificate_by_lua_block` (the
+panel listeners neither), no `init_worker` bootstrap and no `sslcache` shared
+dict. What `own=on` does is step A's text above.
+
+- **No switches.** `cfm edge certs` says that it is CFM's own configuration;
+  `serve`, `blob`, `parse`, `native`, `alone` and `own` refuse and change
+  nothing. The node's old drop-in (`/etc/cfm-edge/cfm-certs.conf`) stays on
+  the disk and is not read.
+- **The way back is the previous CFM package.** Its configuration includes
+  the drop-in again, so the node returns to what the drop-in says.
+- **It needs a cfm-edge with `own=`** (2026-12-24, cfm-edge
+  1.31.11-20261224.020610 or later). The packages say so (rpm `Conflicts`,
+  deb `Breaks`: only where cfm-edge is installed). The deploy looks for the
+  symbol in the installed binary first: without it the edge's configuration
+  is not deployed, the live one stays as it is, and a WARNING says to upgrade
+  cfm-edge and run the deploy again. `install-edge.sh` refuses likewise.
+- **An older cfm-edge installed afterwards** (a forced downgrade) refuses the
+  configuration: the running edge goes on, a cold start fails and the
+  failsafe leaves the origin serving. Downgrade CFM first.
+- **A new node** starts with an empty store: `/__ssl_debug` answers 503 until
+  the daemon has written its first snapshot (seconds after its start), with
+  no reload needed. Until then `cfm edge on` waits 10 s, then leaves the
+  redirect off, remembers that you want it on (the daemon turns it on when
+  the edge can serve, at cfm.conf's priority) and exits 1; `cfm edge panel on`
+  does the same. **A node with
+  no certificate at all never goes behind the edge.**
+- **The daemon's reload of the edge** at its first certificates is not done:
+  the store finds the file by itself.
+- **The breaker**, once open, is closed by a restart of the edge (out of the
+  path: `cfm edge off`, `systemctl restart cfm-edge`, `cfm edge on`); it is in
+  shared memory, which a reload keeps.
+- `/__ssl_debug`, `/cfm-admin/lua-stats` (`certs` in place of `sslcache`) and
+  the dashboard read the store through `configs/lua/cfm_certs.lua`: its state
+  and its counts, never a certificate or a key.
+- `SSLCOLLECTOR_OFFLINE_CACHE` and the socket's token concern the Lua only.
+  The daemon's socket stays, for `cfm ssl`.
+
+### Phase 4c, step C: the Lua store leaves the package
+
+`sslcollector.lua` is not shipped any more. It is kept whole, with the lines
+that called it and the way back, in `edge-native/0002-certificate-store/`.
+Steps B and C ship together.
+
+- **The package refuses a node that still needs the file.** Before it installs
+  anything (rpm `%pre`, deb `preinst`; the package manager erases the file
+  before any later script could help), it looks at the live edge
+  configuration. One that loads the Lua store passes only with `own=on` in
+  `/etc/cfm-edge/cfm-certs.conf` and a running edge that says
+  `native_own=on` (a stopped edge: the file is enough). Otherwise it prints
+  `NOT INSTALLED`, and the installed version stays. Bring the node to `cfm edge
+  certs own on` with the CFM it has, then upgrade.
+- **If the deploy then leaves the old configuration live** (it says so in a
+  WARNING), the certificates are not affected: with `own=on` the Lua's callback
+  never runs. The edge log repeats `[sslcollector-bootstrap] require failed`,
+  and `/__ssl_debug` no longer says whether the store can serve, so the
+  failsafe cannot act on it. Fix what the WARNING names and run the deploy
+  again. `cfm edge certs own off` (and `alone`, `native`, `serve`) refuses there:
+  no Lua store is left to answer.
+- **The way back** is the previous CFM package, as for step B.
+
+### What the daemon sends of a certificate file
+
+The snapshot is one file for the whole node, and cfm-edge refuses it whole past
+1 MiB in one string or 256 MiB in all. So:
+
+- **A file of a normal size goes out as it is.** Whatever OpenSSL reads in it, the
+  edge gets, as always.
+- **Of more than 64 KB, only the PEM blocks go out** (`onlyBlocks`): the
+  certificates, or the private key. A valid certificate is served whatever else
+  its file holds. The fleet's largest is 7 KB (2026-12-25).
+- **A pair is left out** when its certificates (or its key) are over 1 MiB even
+  so, or one of its files is over 4 MB.
+- **When the whole list would pass what the edge takes**, the costliest pairs are
+  left out until it fits, and their names go to the next pair that has them. It
+  counts what is sent: each certificate once for every name (up to 200 MiB) and
+  once in all (up to 80 MiB). The largest node, 7575 names, is at 59 MB.
+
+A pair left out is logged once a day (`certificate files too big to serve`). Its
+names get another pair that covers them, or the self-signed certificate; every
+other site goes on.
+
 ## Configuration reference (`cfm.conf`)
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `SSLCOLLECTOR_SOCK_ENABLE` | off when absent; the shipped `cfm.conf` sets `1` | Run the unix socket server. Without it the edge gets no certs from CFM. |
-| `SSLCOLLECTOR_SOCK_PATH` | `/var/run/sslcollector.sock` | Fixed. The edge Lua connects to this path only (`SOCKS` in `sslcollector.lua`), so the daemon and the `cfm ssl` CLI ignore any other value and log a warning; `cfm config test` lists it under "ignored values". (`cfm ssl --sock` still points one CLI run elsewhere.) |
+| `SSLCOLLECTOR_SOCK_ENABLE` | off when absent; the shipped `cfm.conf` sets `1` | Run the unix socket server (`cfm ssl`). cfm-edge's own store reads the snapshot, which the daemon writes either way. |
+| `SSLCOLLECTOR_SOCK_PATH` | `/var/run/sslcollector.sock` | Fixed. The daemon and the `cfm ssl` CLI ignore any other value and log a warning; `cfm config test` lists it under "ignored values". (`cfm ssl --sock` still points one CLI run elsewhere.) |
 | `SSLCOLLECTOR_SOCK_TOKEN` | `placeholder` | Read only to create `/var/lib/cfm/secrets/sslcollector_sock_token` when that file is missing. Keep the line with `placeholder`. |
 | `SSLCOLLECTOR_SOCK_PEM_TTL` | `10m` | `/cert` PEM cache TTL per entry. |
 | `SSLCOLLECTOR_SOCK_PEM_MAX` | `50000` | `/cert` PEM cache size; when full the whole cache is cleared. |
-| `SSLCOLLECTOR_OFFLINE_CACHE` | `1` | Workers load `dump.json` at startup. `0` stops that only (see above). |
+| `SSLCOLLECTOR_OFFLINE_CACHE` | `1` | Nothing reads it since the Lua store left (2026-12-25). |
 | `SSLCOLLECTOR_LUA_TOKEN_PATH` | — | Parsed but ignored: the token mirror is always `/var/lib/cfm/lua/cfm_token.lua`. |
 
 Daemon environment variables: `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1` (bypass the
@@ -846,9 +942,10 @@ cfm ssl refresh                 # ask the daemon to Refresh (POST /refresh)
 
 Each first asks the daemon to Refresh (skip with `--no-daemon-refresh`) and
 runs its own scan in the CLI process. That scan only reads the cert files:
-it never writes `dump.json`, which is the daemon's. On the edge, the `meta:*` keys in the
-`sslcache` shared dict (listed at the top of `sslcollector.lua`) and the
-`[sslcollector]` lines in the edge error log show each worker's state.
+it never writes `dump.json`, which is the daemon's. On the edge, `curl -s
+http://127.0.0.1:9080/__ssl_debug` shows cfm-edge's store (`native=`,
+`native_version=`, `native_own=`) and the `cfm_certs` lines in its error log
+say what it loaded or refused.
 
 ## Related files
 
@@ -860,8 +957,9 @@ it never writes `dump.json`, which is the daemon's. On the edge, the `meta:*` ke
 | `internal/sslcollector/scan.go`, `sources.go`, `watcher.go` | Refresh, scanners, fsnotify watcher |
 | `internal/sslcollector/dumpall.go`, `snapshot.go` | Payload writer, `/dumpall` build, snapshot write and guard |
 | `internal/sslcollector/reload_edge.go` | One edge reload on first ready |
-| `configs/lua/sslcollector.lua` | Edge module (background poll + handshake hook) |
-| `configs/cfm-edge.conf` | `init_worker_by_lua_block` bootstrap + `ssl_certificate_by_lua_block` wiring |
+| `configs/cfm-edge.conf` | `cfm_certs_shadow … own=on`: cfm-edge's own store |
+| `configs/lua/cfm_certs.lua` | What the store says of itself (`/__ssl_debug`, cfm-admin's counts) |
+| `edge-native/0002-certificate-store/` | The Lua store, out of the package since 2026-12-25, and how to put it back |
 | `/var/lib/cfm/lua/cfm_token.lua` | Token mirror (`0640 root:cfm`) |
 | `/var/lib/cfm/lua/cfm_sslcollector_config.lua` | Runtime flags for the workers (`offline_cache`; `0640 root:cfm`) |
 | `/var/lib/cfm/sslcollector/` | The snapshot's directory (`0750 root:cfm`: only the daemon writes there, as root; set at every daemon start, `0770` until 2026-12-17) |
@@ -880,11 +978,11 @@ deploy) each carry:
 
 - the static fallback cert `ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;`
   + `ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;`
-- the dynamic hook `ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }`
 - `ssl_protocols TLSv1.2 TLSv1.3`, as on the main HTTPS listener.
 
-Until a worker has loaded the certs (startup) a handshake gets the
-self-signed fallback; after that SNI selects the domain's certificate.
+The certificate per SNI is cfm-edge's own store's (`own=on` covers every TLS
+server); a name it does not have gets the self-signed fallback.
 `scripts/tests/check_angie_panel_ssl_hooks.sh` fails if a `listen … ssl`
-panel server block lacks either fallback directive or the hook (it is not in
-the CI gate list; run it after editing the template).
+panel server block lacks either fallback directive, has a Lua certificate
+hook, or `cfm-edge.conf` lost the store's line (`check_shared_lua_layout.sh`
+runs it).

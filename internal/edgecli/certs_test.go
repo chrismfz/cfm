@@ -49,6 +49,9 @@ cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json interval=5s;
 func setupCerts(t *testing.T, f *certsFake, dropIn string) (deps, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	dir := t.TempDir()
+	oMain := edgecerts.MainConf
+	t.Cleanup(func() { edgecerts.MainConf = oMain })
+	edgecerts.MainConf = filepath.Join(dir, "nginx.conf")
 	oDrop, oBin, oRun, oLog, oWait, oPoll, oKids := edgecerts.DropIn, bodyEdgeBin, bodyRun, certsErrorLog, certsConfirmWait, certsPoll, certsChildren
 	t.Cleanup(func() {
 		edgecerts.DropIn, bodyEdgeBin, bodyRun, certsErrorLog, certsConfirmWait, certsPoll, certsChildren = oDrop, oBin, oRun, oLog, oWait, oPoll, oKids
@@ -1192,5 +1195,68 @@ func TestCertsOwnOnRefusedOrPutBack(t *testing.T) {
 	f.health = ownHealth("", "asleep", true)
 	if rc := run([]string{"certs", "own", "on"}, d); rc != 0 || !strings.Contains(out.String(), "NOT CONFIRMED") {
 		t.Errorf("not confirmed: %s", out)
+	}
+}
+
+// Phase 4c step B: the directive is CFM's own configuration. Status judges
+// it; no switch touches the drop-in, which nobody reads any more.
+// these tests are of a node whose CFM still has the Lua store
+func init() { luaStoreGone = func() bool { return false } }
+
+// An older configuration live under a CFM without the Lua store: no off that
+// would leave every site without a certificate.
+func TestCertsOffWithoutTheLuaStore(t *testing.T) {
+	luaStoreGone = func() bool { return true }
+	defer func() { luaStoreGone = func() bool { return false } }()
+	for sub, refused := range map[string]bool{"own": true, "alone": true, "native": true, "serve": true, "blob": false} {
+		f := healthyCerts()
+		f.blob, f.mblob = true, true
+		d, _, errOut := setupCerts(t, f, canaryDropIn)
+		rc := run([]string{"certs", sub, "off"}, d)
+		got := strings.Contains(errOut.String(), "no Lua certificate store")
+		if got != refused || refused && rc != 1 {
+			t.Errorf("%s off: rc=%d %q", sub, rc, errOut)
+		}
+		if b, _ := os.ReadFile(edgecerts.DropIn); refused && (string(b) != canaryDropIn || len(f.calls) != 0) {
+			t.Errorf("%s off: drop-in %q, ran %v", sub, b, f.calls)
+		}
+	}
+}
+
+func TestCertsShipped(t *testing.T) {
+	const shipped = "http {\n    cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json blob=on own=on;\n}\n"
+	setup := func(f *certsFake) (deps, *bytes.Buffer, *bytes.Buffer) {
+		d, out, errOut := setupCerts(t, f, canaryDropIn)
+		if err := os.WriteFile(edgecerts.MainConf, []byte(shipped), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return d, out, errOut
+	}
+	fake := func() *certsFake {
+		f := healthyCerts()
+		f.blob, f.mblob, f.parse, f.mparse, f.native, f.mnative, f.alone, f.own = true, true, true, true, true, true, true, true
+		return f
+	}
+	f := fake()
+	d, out, _ := setup(f)
+	if rc := run([]string{"certs"}, d); rc != 0 || !strings.Contains(out.String(), "it is CFM's own configuration") {
+		t.Fatalf("status rc=%d %q", rc, out)
+	}
+	for _, args := range [][]string{{"serve", "on"}, {"blob", "off"}, {"parse", "off"}, {"native", "off"}, {"alone", "off"}, {"own", "off"}, {"own", "on"}} {
+		f := fake()
+		d, _, errOut := setup(f)
+		if rc := run(append([]string{"certs"}, args...), d); rc != 1 || !strings.Contains(errOut.String(), "previous CFM package") {
+			t.Errorf("%v: rc=%d %q", args, rc, errOut)
+		}
+		if b, _ := os.ReadFile(edgecerts.DropIn); string(b) != canaryDropIn || len(f.calls) != 0 {
+			t.Errorf("%v: drop-in %q, ran %v", args, b, f.calls)
+		}
+	}
+	// an edge that lacks own=: the way out is never a switch
+	f = fake()
+	f.own = false
+	d, out, _ = setup(f)
+	if rc := run([]string{"certs"}, d); rc != 1 || !strings.Contains(out.String(), "upgrade cfm-edge") || strings.Contains(out.String(), "certs own off") {
+		t.Fatalf("old edge: rc=%d %q", rc, out)
 	}
 }

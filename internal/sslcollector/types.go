@@ -40,6 +40,8 @@ type Entry struct {
 
 	LastSeen time.Time
 
+	cost int64 // bytes per name in the payload (pairCost)
+
 	// runtime-only negative cache
 	lastErr       atomic.Value // string
 	negativeUntil atomic.Int64 // unix seconds

@@ -152,6 +152,11 @@ systemctl enable cfm-edge
 cfm edge check                                  # every line ok
 ```
 
+`cfm edge on` waits for the edge's certificate store: with nothing to serve
+yet (`cfm` not started, or no certificate on the host) it says `NOT YET`, and
+the daemon turns the redirect on once there is one (`docs/ssl-collector.md`,
+"Phase 4c, step B").
+
 Check from another host: a few sites over http and https, the panel ports
 (2083/2087/2096), SSH and mail. Way back: `cfm edge panel off; cfm edge off`.
 

@@ -67,11 +67,11 @@ local function nginx_worker_info()
 end
 
 -- ── scan cache (audit F20) ──────────────────────────────────────────────────
--- decisions_stats and sslcache_stats each enumerate their dict with get_keys(N),
+-- decisions_stats enumerates its dict with get_keys(N),
 -- which LOCKS THE WHOLE DICT for the scan. cfm_decisions is read on every request
--- (decision cache) and sslcache on every TLS handshake, and /cfm-admin/lua-stats
+-- (decision cache), and /cfm-admin/lua-stats
 -- is a pollable/auto-refreshing dashboard — so scanning on every poll stalls
--- request/handshake processing box-wide. Cache the scan-derived COUNTS per worker
+-- request processing box-wide. Cache the scan-derived COUNTS per worker
 -- for a short TTL: at most one scan per SCAN_TTL per worker, while the cheap
 -- capacity/meta fields around it stay fresh (recomputed each call). Counts change
 -- slowly, so a few seconds' staleness on the dashboard is fine. (Worker-local, so
@@ -93,73 +93,6 @@ local function cached_scan(slot, d, scan_fn)
   local val = scan_fn(d)
   _scan_cache[slot] = { at = now, val = val }
   return val
-end
-
--- _sslcache_scan holds the get_keys(8000) lock; wrapped by cached_scan.
-local function _sslcache_scan(d)
-  local all_keys = d:get_keys(8000)
-  local total    = #all_keys
-  local meta_count = 0
-  for _, k in ipairs(all_keys) do
-    if k:sub(1, 5) == "meta:" then meta_count = meta_count + 1 end
-  end
-  return { total_keys = total, keys_capped = (total >= 8000), meta_count = meta_count }
-end
-
-local function sslcache_stats(d)
-  if not d then return { error = "dict_not_found" } end
-
-  local cap  = d:capacity()
-  local free = d:free_space()
-  local used = cap - free
-
-  local scan = cached_scan("sslcache", d, _sslcache_scan)
-
-  -- Cert/key material (parsed DER cdata) is stored in the worker-local _store
-  -- table inside sslcollector.lua (not in shared dict) so other Lua code cannot
-  -- enumerate it via dict:get_keys(). Ask the module directly for counts.
-  local sc_ok, sc = pcall(require, "sslcollector")
-  local exact_hosts, wild_hosts = 0, 0
-  if sc_ok and sc and sc.cert_counts then
-    exact_hosts, wild_hosts = sc.cert_counts()
-  end
-
-  local function g(k) return d:get(k) end
-
-  -- ingest_lock is read fresh (a single-key get, not part of the cached scan) so
-  -- an in-progress dumpall shows immediately rather than up to SCAN_TTL late.
-  local ingest_lock = g("lock:dumpall") ~= nil
-
-  local last_dumpall_ts = tonumber(g("meta:last_dumpall_at"))
-  local last_attempt_ts = tonumber(g("meta:last_dumpall_attempt_at"))
-  local snapshot_ts     = tonumber(g("meta:snapshot_written_at"))
-  local last_stats_ts   = tonumber(g("meta:last_stats_at"))
-  local last_error_ts   = tonumber(g("meta:last_error_at"))
-  local poll_sec        = tonumber(g("meta:poll_interval"))
-
-  return {
-    capacity_bytes    = cap,
-    free_bytes        = free,
-    used_bytes        = used,
-    used_pct          = cap > 0 and math.floor(used / cap * 1000) / 10 or 0,
-    total_keys        = scan.total_keys,
-    keys_capped       = scan.keys_capped,
-    exact_hosts       = exact_hosts,
-    wild_hosts        = wild_hosts,
-    meta_count        = scan.meta_count,
-    ingest_lock       = ingest_lock,
-    ready             = g("meta:ready"),
-    version           = g("meta:version"),
-    generated_at      = g("meta:generated_at"),
-    last_dumpall_src  = g("meta:last_dumpall_src"),
-    poll_interval_s   = poll_sec,
-    last_dumpall_age_s = age_s(last_dumpall_ts),
-    last_attempt_age_s = age_s(last_attempt_ts),
-    snapshot_age_s     = age_s(snapshot_ts),
-    last_stats_age_s   = age_s(last_stats_ts),
-    last_error         = g("meta:last_error"),
-    last_error_age_s   = age_s(last_error_ts),
-  }
 end
 
 -- _decisions_scan holds the get_keys(25000) lock; wrapped by cached_scan.
@@ -388,6 +321,16 @@ local function geocache_stats(d)
   }
 end
 
+-- cfm-edge's own certificate store (cfm_certs.lua).
+local function certs_stats()
+  local ok, cc = pcall(require, "cfm_certs")
+  if not (ok and type(cc) == "table" and cc.stats) then
+    return { error = "cfm_certs_unavailable" }
+  end
+  local oks, st = pcall(cc.stats)
+  return oks and st or { error = "cfm_certs_failed" }
+end
+
 -- What cfm-edge's native module does, and how its country compares with the
 -- Lua's (cfm_native.lua).
 local function native_stats()
@@ -400,7 +343,7 @@ function _M.stats()
   return {
     ts        = ngx.now(),
     nginx     = nginx_worker_info(),
-    sslcache  = sslcache_stats(ngx.shared.sslcache),
+    certs     = certs_stats(),
     decisions = decisions_stats(ngx.shared.cfm_decisions),
     geocache  = geocache_stats(ngx.shared.cfm_geocache),
     cache     = cache_stats(ngx.shared.cfm_cache_stats),

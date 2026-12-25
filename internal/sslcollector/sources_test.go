@@ -178,6 +178,25 @@ func TestScanDirectAdminSkipsCertCombined(t *testing.T) {
 // genTestCert returns DER + PEM (leaf cert), PEM-encoded ECDSA private
 // key, and the leaf x509.Certificate. Self-signed unless a parent is
 // supplied via parentPriv/parentCert (then signed by it).
+// genTestCertNames is a self-signed certificate for names, and its key.
+func genTestCertNames(t *testing.T, names []string) (certPEM, keyPEM []byte) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), DNSNames: names}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+}
+
 func genTestCert(t *testing.T, cn string, parentPriv *ecdsa.PrivateKey, parentCert *x509.Certificate) (*x509.Certificate, *ecdsa.PrivateKey, []byte, []byte) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)

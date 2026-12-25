@@ -59,6 +59,8 @@ func withStubs(stub *stubSystemctl, ready bool, startFn func(int) (time.Time, er
 	origNow := nowFn
 	origInterval := nudgePollInterval
 	origBudget := nudgeTotalBudget
+	origShipped := storeShipped
+	storeShipped = func() (bool, error) { return false, nil }
 	systemctlRunner = stub.run
 	socketReady = func() bool { return ready }
 	processStartTimeFn = startFn
@@ -74,6 +76,7 @@ func withStubs(stub *stubSystemctl, ready bool, startFn func(int) (time.Time, er
 		nowFn = origNow
 		nudgePollInterval = origInterval
 		nudgeTotalBudget = origBudget
+		storeShipped = origShipped
 	}
 }
 
@@ -309,6 +312,28 @@ func TestNudgeEdge_SocketNotReadyHoldsOffReload(t *testing.T) {
 	for _, c := range stub.calls {
 		if strings.HasPrefix(c, "reload ") {
 			t.Fatalf("did not expect reload when socket never came up; calls=%v", stub.calls)
+		}
+	}
+}
+
+// Phase 4c step B: the edge's own store reads the snapshot by itself.
+func TestNudgeEdge_NoReloadWhereTheStoreIsTheEdgesOwn(t *testing.T) {
+	for _, tc := range []struct {
+		shipped bool
+		err     error
+		reload  bool
+	}{{true, nil, false}, {false, nil, true}, {false, fmt.Errorf("unreadable"), true}} {
+		resetNudgeState()
+		stub := &stubSystemctl{isAct: map[string]bool{"cfm-edge": true}, mainPID: map[string]string{"cfm-edge": "1234"}}
+		restore := withStubs(stub, true, func(int) (time.Time, error) { return testBase, nil }, testReadyAt)
+		storeShipped = func() (bool, error) { return tc.shipped, tc.err }
+		col := New(Config{})
+		col.exact = map[string]*Entry{"x.example.com": {Fingerprint: "fp1"}}
+		nudgeEdge(context.Background(), col)
+		restore()
+		got := strings.Contains(strings.Join(stub.calls, "\n"), "reload cfm-edge")
+		if got != tc.reload {
+			t.Errorf("%+v: reload=%v, calls %v", tc, got, stub.calls)
 		}
 	}
 }

@@ -50,7 +50,6 @@ ALLOWED_INCLUDES = {
     "cfm-listen-v6-http.con[f]",
     "cfm-listen-v6-https.con[f]",
     "cfm-body.con[f]",
-    "cfm-certs.con[f]",
     "cfm-waf.con[f]",
     "cfm-geo.con[f]",
     "cfm-panel-listeners.conf",

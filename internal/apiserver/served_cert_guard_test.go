@@ -5,10 +5,13 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"cfm/internal/edgecerts"
 	"cfm/internal/notify"
 	"cfm/internal/sslcollector"
 )
@@ -22,6 +25,26 @@ func testGuard(w *certWorld, st *edgeNativeCertState, sets *[]string, alerts *[]
 		set:      func(r string) { *sets = append(*sets, r) },
 		alert:    func(ev notify.Event) { *alerts = append(*alerts, ev) },
 		act:      true,
+	}
+}
+
+// Under CFM's own configuration a missing native_own= is a Lua reader that did
+// not load: a standing verdict stays.
+func TestServedCertGuardMissingReportUnderTheShippedConfig(t *testing.T) {
+	old := edgecerts.MainConf
+	t.Cleanup(func() { edgecerts.MainConf = old })
+	edgecerts.MainConf = filepath.Join(t.TempDir(), "nginx.conf")
+	conf := "http {\n    cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json blob=on own=on;\n}\n"
+	if err := os.WriteFile(edgecerts.MainConf, []byte(conf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var sets []string
+	var alerts []notify.Event
+	g := testGuard(&certWorld{}, &edgeNativeCertState{}, &sets, &alerts)
+	g.wrong = true
+	g.tick(context.Background(), time.Now())
+	if !g.wrong || len(sets) != 0 {
+		t.Fatalf("the verdict was cleared: wrong=%v sets=%q", g.wrong, sets)
 	}
 }
 

@@ -95,6 +95,13 @@ var (
 		s.ReadFile()
 		return s.Exists
 	}
+	// edgeHealthCertsShipped says whether CFM's live configuration holds the
+	// store's directive itself (phase 4c step B: no Lua to go back to).
+	edgeHealthCertsShipped = func() bool {
+		var s edgecerts.State
+		s.ReadFile()
+		return s.Shipped
+	}
 )
 
 func readEdgeNativeCertState(ctx context.Context, httpPort int) (edgeNativeCertState, error) {
@@ -177,9 +184,20 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	if nat.callback != "" {
 		ev["native_callback"] = nat.callback
 	}
+	// shipped: CFM's own configuration, so no switch and no Lua store
+	shipped := edgeHealthCertsShipped()
+	ownOff := "`cfm edge certs own off` brings the Lua back"
+	notLoaded := edgecerts.DropIn + " exists but the running edge's workers have no native store: the drop-in is not loaded (a reload pending, or CFM's config does not include it)"
+	noLookup := "upgrade cfm-edge, or remove " + edgecerts.DropIn
+	if shipped {
+		ev["shipped"], ev["drop_in"] = true, edgecerts.MainConf
+		notLoaded = edgecerts.MainConf + " has the certificate store, but the running edge's workers do not: it runs an older configuration (a reload pending or refused)"
+		noLookup = "upgrade cfm-edge"
+		ownOff = edgecerts.ShippedWayBack
+	}
 	// alone: the Lua's store does not stand behind the native one
-	alone := nat.luaStore != ""
-	if alone {
+	alone := nat.luaStore != "" || nat.own != ""
+	if nat.luaStore != "" {
 		ev["lua_store"] = nat.luaStore
 	}
 	ev["probe_503"] = nat.probe503
@@ -189,17 +207,22 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	// own=on: nothing stands behind the native store (its breaker included,
 	// so this comes before the callback's)
 	const ownDown = ": every name gets the self-signed certificate, /__ssl_debug answers 503 and the DNAT failsafe takes the edge out of the path (the origin serves, without WAF and challenge) until it serves again"
+	// the breaker is in the store's shared memory, which a reload keeps
+	breakerOut := "the breaker stays open until `native off` and `native on`"
+	if shipped {
+		breakerOut = "the breaker stays open until the edge is restarted (out of the path: `cfm edge off`, `systemctl restart cfm-edge`, `cfm edge on`)"
+	}
 	switch nat.own {
 	case "breaker":
 		return sev.add(check, "critical", "the native certificate callback is OFF on this node (own=on): workers died in it within 10 minutes, on more than one pair"+ownDown, ev,
-			"`cfm edge certs own off` brings the Lua back; edge_error_tail with `cfm_certs_callback` and `exited on signal` shows the deaths. The breaker stays open until `native off` and `native on`")
+			"edge_error_tail with `cfm_certs_callback` and `exited on signal` shows the deaths; "+breakerOut+"; "+ownOff)
 	case "empty", "damaged":
 		return sev.add(check, "critical", "the native certificate store cannot serve this node (own=on, "+nat.own+")"+ownDown, ev,
-			"edge_error_tail with `cfm_certs_shadow` shows why the file is not taken; `cfm edge certs own off` brings the Lua back")
+			"edge_error_tail with `cfm_certs_shadow` shows why the file is not taken; "+ownOff)
 	}
 	if nat.own != "" && nat.aside > 0 {
 		return sev.add(check, "critical", itoa(nat.aside)+" certificate pair(s) set aside (own=on): two workers died while answering with the same pair, so its names get the self-signed certificate; every other name is served", ev,
-			"edge_error_tail with `cfm_certs_callback` names them (`a pair two workers died on is asked for`, sni=); a new certificate for the name, or `cfm edge certs own off`, serves it again")
+			"edge_error_tail with `cfm_certs_callback` names them (`a pair two workers died on is asked for`, sni=); a new certificate for the name serves it again; "+ownOff)
 	}
 	if nat.own != "" && nat.state == "busy" {
 		return sev.add(check, "warn", "the native store does not answer in the worker that was asked (busy, own=on): a worker without a reader slot serves the self-signed certificate, and tries again for a slot every minute", ev,
@@ -217,15 +240,23 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	switch nat.state {
 	case "ok":
 	case "":
+		if shipped, serr := edgecerts.Shipped(); serr == nil && shipped {
+			return sev.add(check, "unknown", "the edge's /__ssl_debug does not report the native store, although its configuration does: cfm_certs.lua did not load", ev,
+				"edge_error_tail shows why; `cfm-edge -t` and a reload")
+		}
 		return sev.add(check, "unknown", "the edge's /__ssl_debug does not report the native store (its config predates the report): nothing to compare", ev,
 			"deploy CFM's edge config (the package's deploy) and reload the edge")
 	case "none":
 		return sev.add(check, "unknown", "the running cfm-edge has no native lookup (cfm_certs_lookup_v1): nothing to compare", ev,
-			"upgrade cfm-edge, or remove "+edgecerts.DropIn)
+			noLookup)
 	case "notconf":
-		return sev.add(check, "warn", edgecerts.DropIn+" exists but the running edge's workers have no native store: the drop-in is not loaded (a reload pending, or CFM's config does not include it)", ev,
+		return sev.add(check, "warn", notLoaded, ev,
 			"`cfm-edge -t` then reload the edge; `cfm edge check` shows certs-serve")
 	case "empty":
+		if nat.own != "" {
+			return sev.add(check, "warn", "the native store holds nothing yet and no other store stands behind it (own=on): every name gets the self-signed certificate until it has loaded, and after 5 s /__ssl_debug answers 503", ev,
+				"run it again in a few seconds; edge_error_tail with `cfm_certs_shadow` shows why the file is not taken")
+		}
 		if alone {
 			return sev.add(check, "warn", "the native store holds nothing and the Lua's store sleeps behind it (alone=on; "+nat.luaStore+"): it wakes by itself, and until it has loaded the worker serves the self-signed certificate", ev,
 				"edge_error_tail with `cfm_certs_shadow` shows why the file is not taken; `cfm edge certs alone off` keeps the Lua's store loaded")
@@ -276,7 +307,7 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 			text += "; the store holds " + nat.version
 		}
 		if level == "warn" {
-			text += ". The Lua's store sleeps (alone=on): new sites and renewals since then are not served until it is written"
+			text += ". No Lua store reads the daemon's socket instead: new sites and renewals since then are not served until it is written"
 		}
 		return sev.add(check, level, text, ev, "cfm_log_tail with `snapshot` says which")
 	}
@@ -292,6 +323,12 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 		return sev.add(check, "ok", "not compared yet: the daemon wrote it "+age.Truncate(time.Second).String()+" ago and the native store loads every 10 s (a finding after "+edgeHealthCertBehind.String()+")", ev, "")
 	}
 	ev["native_behind"] = true
+	const refusals = "edge_error_tail with `cfm_certs_shadow` shows the refusals (`refused`, `not published`, `check FAILED`)"
+	if shipped {
+		return sev.add(check, "critical",
+			"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused, so new sites and renewals since then are not served (there is no other store)",
+			ev, refusals+"; "+ownOff)
+	}
 	if alone {
 		return sev.add(check, "critical",
 			"the native certificate store holds version "+nat.version+" while the daemon wrote "+idx.Version+" "+age.Truncate(time.Minute).String()+" ago: its loads are failing or refused. The Lua's store sleeps ("+nat.luaStore+", alone=on), so new sites and renewals since then are not served",

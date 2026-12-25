@@ -13,9 +13,9 @@
 --
 -- `gate` is the content_by_lua_block itself, read out of configs/cfm-edge.conf:
 -- every check runs over both blocks.
---   3. phase 4c — 503 for one thing only: sslcollector's native_state says,
---      with a true second value, that own=on runs and the native certificate
---      store cannot serve this node. Everything else stays 200.
+--   3. phase 4c — 503 for one thing only: cfm_certs.native_state says, with a
+--      true second value, that cfm-edge's certificate store cannot serve this
+--      node. Everything else stays 200.
 -- The real matcher (check_loopback semantics) is separately locked by
 -- cfm_purge_test.lua — here we mock cfm_purge to drive the gate's control flow.
 
@@ -27,15 +27,7 @@ _G.ngx = {
     for _, v in ipairs({ ... }) do parts[#parts + 1] = tostring(v) end
     out[#out + 1] = table.concat(parts)
   end,
-  shared = {
-    sslcache = {
-      get = function(_, k)
-        if k == "meta:ready"   then return "1" end
-        if k == "meta:version" then return "42" end
-        return nil
-      end,
-    },
-  },
+  shared = {},  -- no sslcache dict any more: indexing it must not be needed
 }
 
 -- The blocks of `location = /__ssl_debug`, compiled.
@@ -76,7 +68,7 @@ end
 
 for _, g in ipairs(gates) do
 gate = g
-package.loaded["sslcollector"] = { native_state = function() return "native=ok" end }
+package.loaded["cfm_certs"] = { native_state = function() return "native=ok", false, "42" end }
 
 -- ── 1. Genuine loopback → served 200 with the debug body ─────────────────────
 set_purge(true)
@@ -124,28 +116,33 @@ check(out[1] == "ready=1" and out[2] == "version=42",
 set_purge(true)
 local function native(...)
   local r = { n = select("#", ...), ... }
-  package.loaded["sslcollector"] = { native_state = function() return unpack(r, 1, r.n) end }
+  package.loaded["cfm_certs"] = { native_state = function() return unpack(r, 1, r.n) end }
 end
 -- the status must be set before the first ngx.say, which sends the headers
 local say, first = ngx.say, nil
 ngx.say = function(...) first = first or ngx.status; say(...) end
 local function run4c() first = nil; run() end
-native("native=empty\nnative_own=empty", true)
+native("native=empty\nnative_own=empty", true, nil)
 run4c()
 check(ngx.status == 503 and first == 503, "own=on, store empty: 503, set before the body (got " .. tostring(first) .. ")")
-check(out[1] == "ready=1" and out[2] == "version=42" and out[3] == "probe_503=1" and out[4] == "native=empty\nnative_own=empty",
+check(out[1] == "ready=0" and out[2] == "version=-" and out[3] == "probe_503=1" and out[4] == "native=empty\nnative_own=empty",
       "503 keeps the body")
 for name, r in pairs({ no = { "native=empty", false }, older = { "native=empty" }, notbool = { "native=empty", 1 }, noline = { nil, true } }) do
   native(r[1], r[2])
   run4c()
   check(ngx.status == 200, name .. ": 200 (got " .. tostring(ngx.status) .. ")")
 end
-package.loaded["sslcollector"] = { native_state = function() error("boom") end }
+package.loaded["cfm_certs"] = { native_state = function() error("boom") end }
 run4c()
-check(ngx.status == 200 and out[1] == "ready=1", "a raising native_state: 200")
-package.loaded["sslcollector"] = {}
+check(ngx.status == 200 and out[1] == "ready=0", "a raising native_state: 200")
+package.loaded["cfm_certs"] = {}
 run4c()
-check(ngx.status == 200, "an older sslcollector: 200")
+check(ngx.status == 200, "a cfm_certs without native_state: 200")
+package.loaded["cfm_certs"] = nil
+package.preload["cfm_certs"] = function() error("simulated broken cfm_certs") end
+run4c()
+package.preload["cfm_certs"] = nil
+check(ngx.status == 200 and out[1] == "ready=0", "a cfm_certs that does not load: 200")
 set_purge(false)
 native("native=empty", true)
 run4c()

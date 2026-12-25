@@ -1,0 +1,370 @@
+# cfm dnat cpanel listener template for @ENGINE@.
+# NOTE: generated when `cfm dnat cpanel on` is enabled; listeners run with a single human-entry challenge policy.
+# Install path: @LISTENER_DEST@
+
+# WebSocket upgrade mapping for panel passthrough (cPanel Terminal, WHM Terminal, log tails, ...).
+map $http_upgrade $cfm_connection_upgrade {
+    default upgrade;
+    ""      close;
+}
+
+# Keepalive to the challenge service (127.0.0.1:9098, `upstream cfm_challenge`
+# has `keepalive 8`): the internal /__cfm_panel_decide, /__cfm_challenge and
+# /__cfm_verify hops below proxy to that STATIC named upstream, so they carry
+# `proxy_http_version 1.1` + `Connection ""` — the exact idiom the web edge uses
+# (cfm-edge.conf `location = /__cfm_challenge`) — to actually USE the
+# pool. Without it every panel challenge decision/verify opened a fresh TCP
+# connection to 9098. The main `location /` and acctxfer hops proxy to
+# `$cfm_pass` (a VARIABLE, chosen per-request by cfm_panel.lua between the panel
+# origin and the challenge service); nginx keepalive pools do not apply to a
+# variable proxy_pass, so those keep `Connection $cfm_connection_upgrade`
+# (WebSocket-aware) unchanged — pooling the panel ORIGIN would need a static
+# upstream and is a separate, larger change.
+
+# HTTPS panel listeners
+server {
+    listen 12083 ssl;
+    server_name _;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Fallback cert (used if sslcollector has not loaded yet)
+    ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
+    ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
+
+    # Dynamic per-host certs from sslcollector (SNI-aware)
+    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
+
+    # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
+    # no includeSubDomains/preload, so operators can safely raise it later.
+    add_header Strict-Transport-Security "max-age=86400" always;
+
+    # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
+    # nginx (cfm-edge) raise 497 when plaintext HTTP is sent to an SSL listener.
+    error_page 497 = @cfm_plain_http_panel_https;
+
+    location @cfm_plain_http_panel_https {
+        access_by_lua_block { return; }
+        default_type text/html;
+        add_header Cache-Control "no-store" always;
+        add_header Refresh "3; url=https://$host:2083$request_uri" always;
+        return 200 '<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>HTTPS required</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#0b1020;color:#e8eefc;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
+    .card{width:min(520px,92vw);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+    .h{font-size:20px;font-weight:650;margin:0 0 10px}
+    .p{opacity:.9;line-height:1.45;margin:0 0 14px}
+    .muted{opacity:.7;font-size:13px}
+    .spinner{width:34px;height:34px;border-radius:999px;border:3px solid rgba(255,255,255,.18);border-top-color:#4da3ff;animation:spin 1s linear infinite;margin:14px 0}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="h">HTTPS required</div>
+    <div class="p">This control panel port accepts secure HTTPS connections only.</div>
+    <div class="spinner"></div>
+    <div class="muted">Redirecting to the secure URL in 3 seconds...</div>
+  </div>
+  <script>
+  (function(){
+    setTimeout(function(){
+      window.location.replace("https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash);
+    }, 3000);
+  })();
+  </script>
+</body>
+</html>';
+    }
+
+    set $cfm_panel_origin "https://127.0.0.1:2083";
+    set $cfm_panel_challenge_mode "forced";
+    set $cfm_pass "";
+    set $cfm_lua_ms "-";
+    set $cfm_upstream "cfm_panel_2083";
+    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
+    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }
+    location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
+    location / { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2083; proxy_set_header X-CFM-Panel-Port 2083; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_redirect ~^https://([^/:]+):2083(/xfercpanel(?:/.*|\?.*)?)$ https://$1:2087$2; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+}
+server {
+    listen 12087 ssl;
+    server_name _;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Fallback cert (used if sslcollector has not loaded yet)
+    ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
+    ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
+
+    # Dynamic per-host certs from sslcollector (SNI-aware)
+    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
+
+    # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
+    # no includeSubDomains/preload, so operators can safely raise it later.
+    add_header Strict-Transport-Security "max-age=86400" always;
+
+    # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
+    # nginx (cfm-edge) raise 497 when plaintext HTTP is sent to an SSL listener.
+    error_page 497 = @cfm_plain_http_panel_https;
+
+    location @cfm_plain_http_panel_https {
+        access_by_lua_block { return; }
+        default_type text/html;
+        add_header Cache-Control "no-store" always;
+        add_header Refresh "3; url=https://$host:2087$request_uri" always;
+        return 200 '<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>HTTPS required</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#0b1020;color:#e8eefc;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
+    .card{width:min(520px,92vw);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+    .h{font-size:20px;font-weight:650;margin:0 0 10px}
+    .p{opacity:.9;line-height:1.45;margin:0 0 14px}
+    .muted{opacity:.7;font-size:13px}
+    .spinner{width:34px;height:34px;border-radius:999px;border:3px solid rgba(255,255,255,.18);border-top-color:#4da3ff;animation:spin 1s linear infinite;margin:14px 0}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="h">HTTPS required</div>
+    <div class="p">This control panel port accepts secure HTTPS connections only.</div>
+    <div class="spinner"></div>
+    <div class="muted">Redirecting to the secure URL in 3 seconds...</div>
+  </div>
+  <script>
+  (function(){
+    setTimeout(function(){
+      window.location.replace("https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash);
+    }, 3000);
+  })();
+  </script>
+</body>
+</html>';
+    }
+
+    set $cfm_panel_origin "https://127.0.0.1:2087";
+    set $cfm_panel_challenge_mode "forced";
+    set $cfm_pass "";
+    set $cfm_lua_ms "-";
+    set $cfm_upstream "cfm_panel_2087";
+    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
+    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }
+    location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
+    location / { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2087; proxy_set_header X-CFM-Panel-Port 2087; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+}
+server {
+    listen 12096 ssl;
+    server_name _;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Fallback cert (used if sslcollector has not loaded yet)
+    ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
+    ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
+
+    # Dynamic per-host certs from sslcollector (SNI-aware)
+    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
+
+    # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
+    # no includeSubDomains/preload, so operators can safely raise it later.
+    add_header Strict-Transport-Security "max-age=86400" always;
+
+    # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
+    # nginx (cfm-edge) raise 497 when plaintext HTTP is sent to an SSL listener.
+    error_page 497 = @cfm_plain_http_panel_https;
+
+    location @cfm_plain_http_panel_https {
+        access_by_lua_block { return; }
+        default_type text/html;
+        add_header Cache-Control "no-store" always;
+        add_header Refresh "3; url=https://$host:2096$request_uri" always;
+        return 200 '<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>HTTPS required</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#0b1020;color:#e8eefc;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
+    .card{width:min(520px,92vw);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+    .h{font-size:20px;font-weight:650;margin:0 0 10px}
+    .p{opacity:.9;line-height:1.45;margin:0 0 14px}
+    .muted{opacity:.7;font-size:13px}
+    .spinner{width:34px;height:34px;border-radius:999px;border:3px solid rgba(255,255,255,.18);border-top-color:#4da3ff;animation:spin 1s linear infinite;margin:14px 0}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="h">HTTPS required</div>
+    <div class="p">This control panel port accepts secure HTTPS connections only.</div>
+    <div class="spinner"></div>
+    <div class="muted">Redirecting to the secure URL in 3 seconds...</div>
+  </div>
+  <script>
+  (function(){
+    setTimeout(function(){
+      window.location.replace("https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash);
+    }, 3000);
+  })();
+  </script>
+</body>
+</html>';
+    }
+
+    set $cfm_panel_origin "https://127.0.0.1:2096";
+    set $cfm_panel_challenge_mode "forced";
+    set $cfm_pass "";
+    set $cfm_lua_ms "-";
+    set $cfm_upstream "cfm_panel_2096";
+    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
+    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }
+    location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
+    location / { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2096; proxy_set_header X-CFM-Panel-Port 2096; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+}
+# HTTP panel listeners
+# Note: HTTP listeners terminate plain HTTP on internal ports and proxy to
+#       cpsrvd HTTP panel ports.
+server {
+    listen 12082;
+    server_name _;
+    set $cfm_panel_origin "http://127.0.0.1:2082";
+    set $cfm_panel_challenge_mode "forced";
+    set $cfm_pass "";
+    set $cfm_lua_ms "-";
+    set $cfm_upstream "cfm_panel_2082";
+    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
+
+    # Internal policy decision hop to challenge backend.
+    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }
+    location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
+    location / { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2082; proxy_set_header X-CFM-Panel-Port 2082; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+}
+
+server {
+    listen 12086;
+    server_name _;
+    set $cfm_panel_origin "http://127.0.0.1:2086";
+    set $cfm_panel_challenge_mode "forced";
+    set $cfm_pass "";
+    set $cfm_lua_ms "-";
+    set $cfm_upstream "cfm_panel_2086";
+    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
+
+    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }
+    location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
+    location / { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2086; proxy_set_header X-CFM-Panel-Port 2086; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+}
+
+server {
+    listen 12095;
+    server_name _;
+    set $cfm_panel_origin "http://127.0.0.1:2095";
+    set $cfm_panel_challenge_mode "forced";
+    set $cfm_pass "";
+    set $cfm_lua_ms "-";
+    set $cfm_upstream "cfm_panel_2095";
+    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
+
+    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location ~ ^/acctxfer(rsync|dsync)(/|$) { access_by_lua_block { return; } lingering_close off; content_by_lua_file /var/lib/cfm/lua/cfm_panel_tunnel.lua; }
+    location ~ ^/(acctxfer|cgi/live_tail_log|cgi/transfer) { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 0; client_body_timeout 24h; proxy_connect_timeout 30s; proxy_read_timeout 24h; proxy_send_timeout 24h; }
+    location / { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2095; proxy_set_header X-CFM-Panel-Port 2095; proxy_set_header X-Forwarded-Proto http; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+}
+
+# DirectAdmin listener (TLS).
+server {
+    listen 12222 ssl;
+    server_name _;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
+    ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
+    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
+
+    # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
+    # no includeSubDomains/preload, so operators can safely raise it later.
+    add_header Strict-Transport-Security "max-age=86400" always;
+
+    # Friendly handler for old bookmarks or mistyped http://host:<secure-panel-port>/ URLs.
+    # nginx (cfm-edge) raise 497 when plaintext HTTP is sent to an SSL listener.
+    error_page 497 = @cfm_plain_http_panel_https;
+
+    location @cfm_plain_http_panel_https {
+        access_by_lua_block { return; }
+        default_type text/html;
+        add_header Cache-Control "no-store" always;
+        add_header Refresh "3; url=https://$host:2222$request_uri" always;
+        return 200 '<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>HTTPS required</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:#0b1020;color:#e8eefc;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
+    .card{width:min(520px,92vw);background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+    .h{font-size:20px;font-weight:650;margin:0 0 10px}
+    .p{opacity:.9;line-height:1.45;margin:0 0 14px}
+    .muted{opacity:.7;font-size:13px}
+    .spinner{width:34px;height:34px;border-radius:999px;border:3px solid rgba(255,255,255,.18);border-top-color:#4da3ff;animation:spin 1s linear infinite;margin:14px 0}
+    @keyframes spin{to{transform:rotate(360deg)}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="h">HTTPS required</div>
+    <div class="p">This control panel port accepts secure HTTPS connections only.</div>
+    <div class="spinner"></div>
+    <div class="muted">Redirecting to the secure URL in 3 seconds...</div>
+  </div>
+  <script>
+  (function(){
+    setTimeout(function(){
+      window.location.replace("https://" + window.location.host + window.location.pathname + window.location.search + window.location.hash);
+    }, 3000);
+  })();
+  </script>
+</body>
+</html>';
+    }
+
+    set $cfm_panel_origin "https://127.0.0.1:2222";
+    set $cfm_panel_challenge_mode "forced";
+    set $cfm_pass "";
+    set $cfm_lua_ms "-";
+    set $cfm_upstream "cfm_panel_2222";
+    access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;
+
+    location = /__cfm_panel_decide { internal; proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_challenge { access_by_lua_block { return; } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location = /__cfm_verify { access_by_lua_block { ngx.req.clear_header("X-CFM-TLS") pcall(function() require("cfm_tlsfp").stamp() end) } proxy_pass http://cfm_challenge; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+    location / { proxy_pass $cfm_pass; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $cfm_connection_upgrade; proxy_bind 127.0.0.1; proxy_set_header Host $host; proxy_set_header Proxy ""; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $remote_addr; proxy_set_header X-Forwarded-Host $host; proxy_set_header X-Forwarded-Port 2222; proxy_set_header X-CFM-Panel-Port 2222; proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Server $host; proxy_set_header CF-Connecting-IP $remote_addr; proxy_request_buffering off; proxy_buffering off; client_max_body_size 8g; proxy_connect_timeout 300s; proxy_read_timeout 300s; proxy_send_timeout 300s; }
+}

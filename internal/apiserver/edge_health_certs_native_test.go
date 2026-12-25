@@ -31,6 +31,9 @@ func nativeWorld(t *testing.T, now time.Time) (nat *edgeNativeCertState, snap *[
 		return snap[0].(string), snap[1].(bool), snap[2].(bool)
 	}
 	edgeHealthCertsDropIn = func() bool { return *drop }
+	oShipped := edgeHealthCertsShipped
+	t.Cleanup(func() { edgeHealthCertsShipped = oShipped })
+	edgeHealthCertsShipped = func() bool { return false }
 	return nat, snap, drop
 }
 
@@ -281,6 +284,8 @@ func TestNativeFresh_Own(t *testing.T) {
 		{"breaker", "breaker", "ok", "v1", "open", 0, "critical", "more than one pair", "own off"},
 		{"empty", "empty", "empty", "", "on", 0, "critical", "cannot serve this node (own=on, empty)", "own off"},
 		{"damaged", "damaged", "bad", "", "on", 0, "critical", "(own=on, damaged)", "own off"},
+		{"empty, not yet said", "on", "empty", "", "on", 0, "warn", "no other store stands behind it", "few seconds"},
+		{"not loaded", "on", "notconf", "", "on", 0, "warn", "workers", "reload the edge"},
 		{"a pair aside", "on", "ok", "v1", "on", 1, "critical", "1 certificate pair(s) set aside", "sni="},
 		{"no slot", "on", "busy", "", "on", 0, "warn", "without a reader slot", "each run asks one worker"},
 		{"behind", "on", "ok", "v0", "on", 0, "critical", "are not served", "own off"},
@@ -293,6 +298,16 @@ func TestNativeFresh_Own(t *testing.T) {
 		}
 		if f["evidence"].(map[string]any)["native_own"] != c.own {
 			t.Errorf("%s: evidence %v", c.name, f["evidence"])
+		}
+		// step B: the same verdict, no native_lua_store line, no switch named
+		nat.luaStore = ""
+		edgeHealthCertsShipped = func() bool { return true }
+		f = runL(now)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
+			t.Errorf("%s, shipped: %v", c.name, f)
+		}
+		if next, _ := f["next"].(string); strings.Contains(next, "cfm edge certs") || strings.Contains(next, "native off") {
+			t.Errorf("%s, shipped: names a switch: %q", c.name, next)
 		}
 	}
 }
