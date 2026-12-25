@@ -1725,8 +1725,9 @@ stands:
 decides).** Data only, like 423 to 425, with the same engine (2), the same 2 KB
 and the same exception; 432 alone is not compared on the known archive-upload
 endpoints, where its detector does not run. 421 has a leg for each of its tags, in the
-Lua's order. 432 has two for each kind of file (one for `<?=`, one for the other openers),
-and the kind is read from the first bytes as they were sent. One case is `nr=421`: a
+Lua's order. 432 has two for each kind of file (one for `<?=`, one for the other openers);
+its last pair, JPEG, asks for no kind, since the rule's `all_of` lets only a body
+that starts as one of the seven through. One case is `nr=421`: a
 longer body whose 2 KB end exactly on the `exit` or `die` the rule needs. The
 Lua takes the end for the word's, the engine does not say. `why=` as above:
 

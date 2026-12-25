@@ -1055,6 +1055,49 @@ do
   string.gmatch = real
 end
 
+-- ── check() reads the line once, and only its own ───────────────────────────
+do
+  local det, var, reads = require("cfm_waf_detectors"), ngx.var, 0
+  local lines = {}
+  -- the coroutine that runs, or 0 for the test itself
+  local function who()
+    local co, main = coroutine.running()
+    return co and not main and co or 0
+  end
+  -- the variable of whichever request runs now
+  ngx.var = setmetatable({}, { __index = function(_, k)
+    if k ~= "cfm_waf_hits" then return var[k] end
+    reads = reads + 1
+    return lines[who()]
+  end })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  set_only({ rule_php_dropper_markers = "logonly", rule_php_filesize_recon = "logonly", rule_htaccess_poisoning = "logonly" })
+  local src = cfg.native_source
+  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "native" end
+  local function tag() return (select(2, waf.check(upload("text/plain", "hello")))) end
+  local HIT = NONE .. " 430:HTACCESS_EXEC_CGI;t=raw;o=0;past=0"
+  lines[0] = HIT
+  check(tag() == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and reads == 1, "three rules: " .. reads .. " reads")
+  -- the same table of headers again, with another line
+  local c = upload("text/plain", "hello")
+  check(select(2, waf.check(c)) == "WAF_BACKDOOR:HTACCESS_EXEC_CGI", "a hit")
+  lines[0] = NONE
+  check(select(2, waf.check(c)) == nil, "the same headers, a clean line")
+  -- two requests, each stopped between its rules while the other runs
+  local real = det.detect_php_filesize_recon
+  det.detect_php_filesize_recon = function(...) if who() ~= 0 then coroutine.yield() end; return real(...) end
+  for _, order in ipairs({ { 1, 2, 1, 2 }, { 1, 2, 2, 1 } }) do
+    local co, got = {}, {}
+    for i = 1, 2 do co[i] = coroutine.create(function() got[i] = tag() or "clean" end) end
+    lines[co[1]], lines[co[2]] = HIT, NONE
+    for _, i in ipairs(order) do assert(coroutine.resume(co[i])) end
+    check(got[1] == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and got[2] == "clean",
+      "two requests at once: " .. tostring(got[1]) .. ", " .. tostring(got[2]))
+  end
+  det.detect_php_filesize_recon, ngx.var = real, var
+  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "shadow" end
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)

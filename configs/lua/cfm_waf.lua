@@ -1098,17 +1098,11 @@ end
 -- a function of its own: no closure per rule and request
 local function native_read() return ngx.var.cfm_waf_hits end
 
--- What the engine says of rule `id` on this request: "hit", tag | "miss", nil |
--- nil, why (the Lua twin decides); a third value, the tag of a match past the
--- window (past=1), which is neither, and a fourth, that match whole. `line` and
--- `loaded` are seams for tests.
-local function native_verdict(id, line, loaded)
-  if ngx and ngx.ctx and ngx.ctx.cfm_resumed_post then return nil, "resumed" end
-  if line == nil and ngx and ngx.var then
-    local ok, v = pcall(native_read)
-    line = ok and v or nil
-  end
-  local p, why = native_line(line)
+-- What the engine says of rule `id`, of a line already read (`p`, or nil and `why`):
+-- "hit", tag | "miss", nil | nil, why (the Lua twin decides); a third value, the tag
+-- of a match past the window (past=1), which is neither, and a fourth, that match
+-- whole.
+local function native_answer(id, p, why, loaded)
   if not p then return nil, why end
   loaded = loaded or native_ffi()
   if not loaded then return nil, "no_ffi" end
@@ -1118,6 +1112,22 @@ local function native_verdict(id, line, loaded)
   if p.nr[id] then return nil, "nr", far, f end
   if h then return "hit", h.tag, far, f end
   return "miss", nil, far, f
+end
+
+-- This request's line, parsed, or nil, why. `line` is a seam for tests.
+local function native_now(line)
+  if ngx and ngx.ctx and ngx.ctx.cfm_resumed_post then return nil, "resumed" end
+  if line == nil and ngx and ngx.var then
+    local ok, v = pcall(native_read)
+    line = ok and v or nil
+  end
+  return native_line(line)
+end
+
+-- The same for one rule, read afresh; for tests, like `line` and `loaded`.
+local function native_verdict(id, line, loaded)
+  local p, why = native_now(line)
+  return native_answer(id, p, why, loaded)
 end
 _M.native_verdict = native_verdict
 
@@ -1176,13 +1186,27 @@ local function native_flush(w)
   summary.window, summary.by_id = w, {}
 end
 local function native_count(id, key)
-  local w = math.floor((ngx and ngx.now and ngx.now() or 0) / PARITY_WINDOW)
-  if w ~= summary.window then native_flush(w) end
   local c = summary.by_id[id]
   if not c then c = {}; summary.by_id[id] = c end
   c[key] = (c[key] or 0) + 1
 end
 _M._native_summary = summary
+
+-- What native_decide read last, and for whom: the check() with this table of
+-- headers. check() clears it when it starts, and another one that runs in between
+-- has a table of its own, so an answer never reaches a request it is not of.
+-- Read for each rule ($cfm_waf_hits, ngx.ctx, the clock), 18 rules cost a login
+-- about 0.02 ms more (2026-12-25).
+local current = { headers = nil, p = nil, why = nil }
+local function native_request(headers)
+  if headers == nil or headers ~= current.headers then
+    local w = math.floor((ngx and ngx.now and ngx.now() or 0) / PARITY_WINDOW)
+    if w ~= summary.window then native_flush(w) end
+    current.p, current.why = native_now()
+    current.headers = headers
+  end
+  return current.p, current.why
+end
 
 -- The rule's tag as the source switch says. `lua_tag` is the Lua twin's
 -- answer (nil = no hit); `to_tag(kind, headers)` turns the engine's tag into the
@@ -1195,7 +1219,8 @@ local function native_decide(id, lua_tag, to_tag, headers, host, uri, skipped, w
   local src = type(CFG.native_source) == "table" and CFG.native_source[id] or "lua"
   if src ~= "shadow" and src ~= "native" then return lua_tag end
   if skipped then return lua_tag end
-  local v, tag, far, past = native_verdict(id)
+  local p, unread = native_request(headers)
+  local v, tag, far, past = native_answer(id, p, unread)
   if far then native_count(id, "past") end
   if v == nil then
     native_count(id, tag)
@@ -1282,6 +1307,7 @@ local function check_impl(ctx, st)
   local ip      = ctx.ip      or ""
   local shdict  = ctx.shdict
   local headers = ctx.headers or {}
+  current.headers = nil
   local body    = ctx.body    or ""
   local cookie  = ctx.cookie  or ""
   -- The RAW $request_uri (undecoded, dot segments intact) — only rule 103
