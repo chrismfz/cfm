@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.25
+
 ### Added
 - **The panel ports (2083 / 2087 / 2096) use cfm-edge's own country and ASN.**
   Where `cfm edge geo native on`, the login page's question to the daemon
@@ -41,8 +45,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   longer collects 403s toward a `403_flood` ban.** Those refusals were logged
   under the listener's name instead of `cfm_block_policy`, so a client that kept
   trying could get an nft ban that outlived the deny.
-
-## 2026.12.25
 
 ### Added
 - **A WAF exclude can be for some countries or ASNs only** (`cfm webtop waf
