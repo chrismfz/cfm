@@ -21,6 +21,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **The log shows whom a fleet-wide list of clean networks would spare from a
+  site-wide challenge (log only).** With the segment arm a node lets through
+  only visitors of networks it has seen enough people from itself. The agent
+  now also pulls cfm-web's list of networks that read clean over the whole
+  fleet; `fleet_clean=` on the challenge lines and `seg_fleet=` on
+  `arm_outcome` say who it would have added. Nothing decides from it. It needs a
+  cfm-web that serves the list; without one both stay unreported.
 - **The challenge log says when an automatic site-wide challenge would not have
   opened without the clients the group challenge already holds** (log only, nothing decides from
   it). The unique-address count that arms a site still includes them, so a farm
@@ -38,6 +45,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   test deny on all 8 nodes had 178 answers where both refused and none where
   only one did. Nothing changes while no deny is armed. A
   `detectors.conf` without the key takes the new default; `log` goes back.
+- **WAF rules 403, 404, 405, 412, 417 and 439 (obfuscated code, PHP webshells,
+  images that open with PHP, PHP spelled with digits) also run in cfm-edge's
+  native engine, in shadow.** The Lua still decides, so what is blocked,
+  challenged or logged as a WAF hit does not change. They need the cfm-edge with
+  engine 5; an older one leaves the six out and says so in `edge_health`
+  (`needs_newer_engine`), which is no fault, so the two packages can be upgraded in
+  any order. Compared only where `cfm edge waf on` (`kind=waf_parity_summary …
+  rule=403` / `404` / `405` / `412` / `417` / `439`; `docs/waf.md`).
 
 ## 2026.12.25
 

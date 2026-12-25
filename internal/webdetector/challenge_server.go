@@ -889,8 +889,9 @@ type ChallengeSolve struct {
 	// rendered by CorpusSuffix after would_group; they decide nothing.
 	SFPg, SFV string
 	// Seg is the P10 segment reading (challenge_seg_shadow.go), rendered by
-	// CorpusSuffix after sf_v; it decides nothing.
-	Seg string
+	// CorpusSuffix after sf_v; it decides nothing. FleetClean: the fleet's
+	// clean ASN list next to it (fleet_clean.go), as little.
+	Seg, FleetClean string
 }
 
 // TLSFingerprintOrDash renders TLSFP for a log line. Empty means "not
@@ -1532,7 +1533,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
 						solve.WouldGroup = wouldGroupOf(solve)
-						solve.Seg = solve.segReading(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
+						solve.readSeg(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
 						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
 						// The arm ledger books the fallback's ask like the
@@ -1560,7 +1561,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
 					solve.WouldGroup = wouldGroupOf(solve)
-					solve.Seg = solve.segReading(verifyAt) // P10 shadow, before the count below
+					solve.readSeg(verifyAt) // P10 shadow, before the count below
 					logging.LogfCHALLENGES("%s", solve.RejectLine())
 					if !solve.onlyGroupSrc() {
 						asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
@@ -1665,7 +1666,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				(armClick == "tls" || !confirmGoodBot(r.Context(), solve)):
 				solve.ConfirmArm = armClick
 				solve.WouldGroup = wouldGroupOf(solve)
-				solve.Seg = solve.segReading(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
+				solve.readSeg(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				setNoStore(w.Header())
@@ -1742,7 +1743,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					noteUAStackAsked(ipStr, host, powTok)
 				}
 				solve.WouldGroup = wouldGroupOf(solve)
-				solve.Seg = solve.segReading(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
+				solve.readSeg(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
 				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
 				recordConfirmAsked(solve)
 				// The evidence readers (the solver-farm detector, the
@@ -1773,7 +1774,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				noteFormArmVerify(ipStr, host, formArmSolvedNoInput)
 			}
 		}
-		solve.Seg = solve.segReading(verifyAt) // P10 shadow (challenge_seg_shadow.go)
+		solve.readSeg(verifyAt) // P10 shadow (challenge_seg_shadow.go)
 		if solve.HasRealInput() && !solve.onlyGroupSrc() {
 			asnRep.note(solve.ASN, solve.ASNName, ipStr, asnPeople, verifyAt) // ASN reputation (asn_rep.go)
 			if solve.StrongInput {
