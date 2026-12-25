@@ -2369,10 +2369,13 @@ if waf_runs then
       -- served exactly as without it: no logonly X-CFM-Action, and the micro
       -- cache stays open (its legitimate share is Worker-hosted feed readers
       -- and monitors, and the scan's `/` fetches are what the cache absorbs).
+      -- Rule 531 (the wishlist link) at logonly the same: it measures what
+      -- crawling costs the shop, and sending the pages the cache already
+      -- answers to the origin would raise that cost.
       local identity_only = waf_action == "logonly" and not converted_from_challenge
       if identity_only then
         for _, h in ipairs(waf_hits or {}) do
-          if not h or h.waf_rule_id ~= 337 then identity_only = false; break end
+          if not h or (h.waf_rule_id ~= 337 and h.waf_rule_id ~= 531) then identity_only = false; break end
         end
         if not waf_hits or #waf_hits == 0 then identity_only = false end
       end

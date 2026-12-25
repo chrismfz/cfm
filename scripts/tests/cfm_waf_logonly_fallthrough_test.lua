@@ -163,6 +163,18 @@ do
   r = H.run{ micro = true, waf_fake = fake(with612) }
   check(r.ok and r.execd == nil and r.action == "logonly",
         "337 beside another logonly rule: origin, logonly as before (" .. desc(r) .. ")")
+
+  -- Rule 531 at logonly (the wishlist link) the same; 530 not.
+  local WISH = { reason = "WAF_WISHLIST_CRAWL:NO_REFERER", action = "logonly", waf_rule_id = 531 }
+  r = H.run{ micro = true, waf_fake = fake({ WISH }) }
+  check(r.ok and r.execd == "@cfm_micro_5s" and r.action ~= "logonly" and r.rpcs:find("ip_push", 1, true),
+        "531 alone with micro armed: micro cache, still pushed (" .. desc(r) .. ")")
+  r = H.run{ micro = true, waf_fake = fake({ WISH, only337[1] }) }
+  check(r.ok and r.execd == "@cfm_micro_5s", "531 and 337: micro cache (" .. desc(r) .. ")")
+  r = H.run{ micro = true, waf_fake = fake({ WISH, with612[1] }) }
+  check(r.ok and r.execd == nil and r.action == "logonly", "531 beside 612: origin (" .. desc(r) .. ")")
+  r = H.run{ micro = true, waf_fake = fake({ { reason = "WAF_CART_CRAWL:XSITE", action = "logonly", waf_rule_id = 530 } }) }
+  check(r.ok and r.execd == nil and r.action == "logonly", "530 alone: origin, as before (" .. desc(r) .. ")")
 end
 do
   local f = assert(io.open("configs/lua/cfm.lua", "r"))

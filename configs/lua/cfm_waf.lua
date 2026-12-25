@@ -4223,7 +4223,7 @@ local function check_impl(ctx, st)
 
   -- ── WordPress privileged action from another screen (503, logonly) ──────
   -- A request-context rule: the payload is the admin's own session, so
-  -- nothing earlier sees it (det.detect_wp_admin_cross_screen). Last but 612 and 530,
+  -- nothing earlier sees it (det.detect_wp_admin_cross_screen). Last but 612, 530 and 531,
   -- after every armed block-tier rule: its block promotion must hold the
   -- autoblock (the IP is the victim's), and a held block evaluated earlier
   -- would take the headline and end evaluation before an armed rule's ban.
@@ -4319,7 +4319,7 @@ local function check_impl(ctx, st)
   -- ── Secret file by name (104, block, ban held) ─────────────────────────
   -- Late, after every armed block family and the held rules: a block
   -- promotion holds its ban (HoldAutoblock), and a held block must not shadow
-  -- an armed one (CLAUDE.md §6). Before 612 and 530, which are weaker tells.
+  -- an armed one (CLAUDE.md §6). Before 612, 530 and 531, which are weaker tells.
   do
     local mode = rule_mode(CFG.rule_secret_file_path, "block")
     if mode ~= "disabled" then
@@ -4400,7 +4400,7 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── WooCommerce add-to-cart by GET from a crawler (530) ──────────────────
+  -- ── WooCommerce add-to-cart by GET from a crawler (530; 531 below) ───────
   -- Since 2026-12-15 the rule's mode (challenge_v2) applies to the NO_REFERER
   -- tag only, and not to a named in-app browser's: CRAWLER keeps its
   -- logonly verdict (cfm.lua's 301 follows a logonly verdict) and XSITE (a
@@ -4416,7 +4416,8 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_wc_cart_get_crawl, "challenge_v2")
     if mode ~= "disabled" then
       local tag, in_app = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab)
-      cart_tag = tag
+      -- 530 excluded on this vhost records nothing: 531 then takes the link.
+      cart_tag = tag and not (skip_rule_ids and skip_rule_ids[RULE_IDS.rule_wc_cart_get_crawl])
       if tag then
         local eff_mode = (tag == "NO_REFERER" and not in_app) and mode or "logonly"
         local ttl = (eff_mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
@@ -4424,7 +4425,7 @@ local function check_impl(ctx, st)
       end
     end
     -- The wishlist link (531, logonly): the same detector on another field.
-    -- Not when 530 tagged the request, so a link that carries both fields is
+    -- Not when 530 counted the request, so a link that carries both fields is
     -- counted once. The same clamp, for the day the mode is raised.
     mode = rule_mode(CFG.rule_wc_wishlist_get_crawl, "logonly")
     if mode ~= "disabled" and not cart_tag then

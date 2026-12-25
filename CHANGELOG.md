@@ -46,7 +46,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   a shop's `?add-to-cart=` links also follow its `?add_to_wishlist=` ones, which
   rule 530 does not see: one shop reached its resource limit on them (~6,800
   answers of 508 in eight hours). 531 is rule 530's detector on that link, with
-  the same tags and the same stand-downs for a shopper's click. It only logs;
+  the same tags and the same stand-downs for a shopper's click. It only logs, and the page is served as before;
   a link carrying both fields stays rule 530's. `docs/waf.md` "Rule 531".
 - **A WAF rule can now be moved from the Lua to cfm-edge's native engine, one at a
   time.** Nothing moves with this release: the 26 rules in shadow stay there, and

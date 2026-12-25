@@ -30,13 +30,15 @@ local function set_only(map)
 end
 
 local SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0.1 Safari/605.1.15"
+local CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 local META = "Mozilla/5.0 (compatible; meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))"
 local TIKTOK = "Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/154.0.0.0 Mobile Safari/537.36 musical_ly_2023909030"
 local WISH = "_wpnonce=5eb54ed5cf&add_to_wishlist=14838"
 
 local function req(o)
   local host = "shop.example.gr"
-  return { uri = "/product/tea/", args = o.args or WISH, method = o.method or "GET",
+  return { skip_rule_ids = o.skip, critical_only = o.critical,
+           uri = "/product/tea/", args = o.args or WISH, method = o.method or "GET",
            raw_uri = "/product/tea/?" .. (o.args or WISH), host = host, ip = "198.51.100.7",
            headers = { host = host, ["user-agent"] = o.ua or SAFARI, referer = o.referer,
                        ["sec-fetch-site"] = o.site, cookie = o.cookie, accept = "text/html" },
@@ -92,6 +94,12 @@ check(ids(is({ args = BOTH, ua = META }, "both fields, a crawler", "WAF_CART_CRA
 is({}, "the wishlist field alone, 530 on", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
 -- an add-to-cart that 530 does not count (no id) leaves the wishlist to 531
 is({ args = "add-to-cart=&add_to_wishlist=12470" }, "an empty add-to-cart", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
+is({ args = BOTH, skip = { [530] = true } }, "both fields, 530 excluded on the vhost", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
+is({ skip = { [531] = true } }, "531 excluded on the vhost")
+is({ critical = true }, "a tenant's whole-WAF switch")
+-- 612 runs first and owns a logonly headline; 531 rides along
+set_only({ rule_fetch_metadata_missing = "logonly", rule_wc_wishlist_get_crawl = "logonly" })
+check(ids(is({ ua = CHROME }, "612 and 531", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", 612, "logonly")) == "612,531", "612 and 531: both recorded")
 set_only({ rule_wc_wishlist_get_crawl = "logonly" })
 is({ args = BOTH }, "both fields, 530 off", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
 
