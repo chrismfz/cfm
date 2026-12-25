@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.25
+
 ### Removed
 - **The Lua certificate store (`sslcollector.lua`) is out of the package.** The
   edge's certificates come from cfm-edge's own store only (below). The file, the
@@ -109,8 +113,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the others. An entry that means nothing is ignored and logged. A file that names
   only some rules therefore puts the others back in shadow, and with them 426's
   logonly hits past an upload's first 32 KB; add `[426] = "lua"` to keep it off.
-
-## 2026.12.25
 
 ### Changed
 - **A client an armed country / ASN / ip policy already holds no longer counts
