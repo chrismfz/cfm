@@ -27,19 +27,32 @@ func hasPEMBlock(b []byte) bool {
 // assembleCertPEM reads CertPath and, when ChainPath is set and points
 // to a different file, appends the chain, so the result is a leaf+chain PEM
 // blob for cfm-edge's store or tls.X509KeyPair (Collector.GetCertificate).
-// Of both files only the certificates go out (certBlocksOnly).
+// The certificate file goes out as it is, so that what it serves never depends
+// on this process reading it like OpenSSL does; one too large to be only
+// certificates goes out without the rest (onlyBlocks).
 //
 // A failure to read the chain file is non-fatal: the leaf bytes are
 // returned and the caller continues with leaf-only behaviour. Only a
 // failure to read CertPath itself is propagated as an error, because
 // without the leaf there is nothing to serve.
 func assembleCertPEM(certPath, chainPath string) ([]byte, error) {
-	certPEM, err := os.ReadFile(certPath)
+	b, err := assembleFiles(certPath, chainPath)
 	if err != nil {
 		return nil, err
 	}
-	if certs := certBlocksOnly(certPEM); certs != nil {
-		certPEM = certs
+	// the old label of the same thing, which cfm-edge's store does not know
+	b = bytes.ReplaceAll(b, []byte("-----BEGIN X509 CERTIFICATE-----"), []byte("-----BEGIN CERTIFICATE-----"))
+	b = bytes.ReplaceAll(b, []byte("-----END X509 CERTIFICATE-----"), []byte("-----END CERTIFICATE-----"))
+	if sentSize(b) > plainText {
+		b = onlyBlocks(b, func(t string) bool { return t == "CERTIFICATE" || t == "TRUSTED CERTIFICATE" })
+	}
+	return b, nil
+}
+
+func assembleFiles(certPath, chainPath string) ([]byte, error) {
+	certPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, err
 	}
 	if chainPath == "" || chainPath == certPath {
 		return certPEM, nil
@@ -48,7 +61,7 @@ func assembleCertPEM(certPath, chainPath string) ([]byte, error) {
 	if cerr != nil || len(chainPEM) == 0 {
 		return certPEM, nil
 	}
-	scrubbed := certBlocksOnly(chainPEM)
+	scrubbed := stripPrivateKeyBlocks(chainPEM)
 	if len(scrubbed) == 0 {
 		return certPEM, nil
 	}
@@ -59,13 +72,12 @@ func assembleCertPEM(certPath, chainPath string) ([]byte, error) {
 	return certPEM, nil
 }
 
-// certBlocksOnly returns pemData's certificates, encoded anew, and nothing
-// else of the file: no private key (some panels, eg older DA
-// "<domain>.combined", write key+leaf+chain bundles, and a key never belongs in
-// cert_pem), and no text around the blocks, which on a Virtualmin node is the
-// tenant's own: a valid certificate with a megabyte of text after it made
-// cfm-edge refuse the whole node's list. nil when there is none.
-func certBlocksOnly(pemData []byte) []byte {
+// stripPrivateKeyBlocks returns pemData with any PEM block whose Type
+// contains "PRIVATE KEY" removed. Used to defensively scrub chain files
+// that some panels (eg older DA "<domain>.combined") write as
+// key+leaf+chain bundles — we never want a private key inside the
+// cert_pem field shipped to workers or persisted to disk snapshots.
+func stripPrivateKeyBlocks(pemData []byte) []byte {
 	rest := pemData
 	var out bytes.Buffer
 	for {
@@ -74,14 +86,9 @@ func certBlocksOnly(pemData []byte) []byte {
 		if blk == nil {
 			break
 		}
-		switch blk.Type {
-		case "CERTIFICATE", "TRUSTED CERTIFICATE":
-		case "X509 CERTIFICATE": // the old label of the same thing
-			blk.Type = "CERTIFICATE"
-		default:
+		if strings.Contains(blk.Type, "PRIVATE KEY") {
 			continue
 		}
-		blk.Headers = nil
 		_ = pem.Encode(&out, blk)
 	}
 	if out.Len() == 0 {
@@ -91,28 +98,80 @@ func certBlocksOnly(pemData []byte) []byte {
 }
 
 // privateKeyBlocksOnly returns the PRIVATE KEY blocks of a key file, the
-// mirror of certBlocksOnly. Panels write key files as
+// mirror of stripPrivateKeyBlocks for chain files. Panels write key files as
 // bundles too (cPanel's combined key+leaf+chain, DirectAdmin's .combined,
 // Virtualmin's ssl.combined), and the whole file used to go out as key_pem:
 // every chain twice in the payload and on disk (rigel, 2026-11-23: 1952 of the
 // snapshot's 3940 certificates sat inside key_pem), decoded again by every
 // worker on every /dumpall. Nothing reads a certificate from key_pem: the edge
 // (ngx.ssl.parse_pem_priv_key) and tls.X509KeyPair take the key from it and
-// the chain from cert_pem. Of a file with no PRIVATE KEY block, its blocks. No
-// byte outside plain text is sent (a tenant's file): JSON writes one as up to
-// six.
+// the chain from cert_pem. A file with no PRIVATE KEY block is returned as it
+// is, so what is sent never gets less parseable than the file.
 func privateKeyBlocksOnly(pemData []byte) []byte {
 	rest := pemData
-	var keys, other bytes.Buffer
+	var out bytes.Buffer
 	for {
 		var blk *pem.Block
 		blk, rest = pem.Decode(rest)
 		if blk == nil {
 			break
 		}
-		if !strings.Contains(blk.Type, "PRIVATE KEY") {
-			blk.Headers = nil
-			_ = pem.Encode(&other, blk)
+		if strings.Contains(blk.Type, "PRIVATE KEY") {
+			_ = pem.Encode(&out, blk)
+		}
+	}
+	b := out.Bytes()
+	if len(b) == 0 {
+		b = pemData
+	}
+	if sentSize(b) > plainText {
+		b = onlyBlocks(pemData, func(t string) bool { return strings.Contains(t, "PRIVATE KEY") })
+	}
+	return b
+}
+
+// plainText: a file's text up to this size, as sent, goes out untouched. Over
+// ten times the fleet's largest (6919 bytes, 2026-12-25).
+const plainText = 64 << 10
+
+// sentSize is at least what b takes in the payload: JSON writes a byte that is
+// not plain text as up to six.
+func sentSize(b []byte) int {
+	n := len(b)
+	for _, c := range b {
+		switch {
+		case c == '\n' || c == '\r' || c == '\t' || c == '"' || c == '\\':
+			n++
+		case c < 0x20 || c > 0x7e:
+			n += 5
+		}
+	}
+	return n
+}
+
+// onlyBlocks returns the PEM blocks of b whose type keep takes, encoded anew,
+// and nothing else; nil when there is none. For a text past plainText: on a
+// Virtualmin node the files are the tenant's own, and a valid certificate with
+// a megabyte of text after it made cfm-edge refuse the whole node's list. The
+// bytes OpenSSL passes over at a line's end and Go does not (a byte order mark,
+// a non-breaking space, a Ctrl-Z) are blanks first, or their block would be
+// lost.
+func onlyBlocks(b []byte, keep func(string) bool) []byte {
+	rest := bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	rest = bytes.Map(func(r rune) rune {
+		if r == '\n' || r >= 0x20 && r <= 0x7e {
+			return r
+		}
+		return ' '
+	}, rest)
+	var out bytes.Buffer
+	for {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		if !keep(blk.Type) {
 			continue
 		}
 		// an encrypted key's own two, and no others
@@ -121,18 +180,12 @@ func privateKeyBlocksOnly(pemData []byte) []byte {
 				delete(blk.Headers, h)
 			}
 		}
-		_ = pem.Encode(&keys, blk)
+		_ = pem.Encode(&out, blk)
 	}
-	out := keys.Bytes()
-	if len(out) == 0 {
-		out = other.Bytes()
+	if out.Len() == 0 {
+		return nil
 	}
-	for i, c := range out {
-		if c != '\n' && (c < 0x20 || c > 0x7e || c == '"' || c == '\\') {
-			out[i] = '?'
-		}
-	}
-	return out
+	return out.Bytes()
 }
 
 // dumpAllAfterStatsHook runs between writePayload's version read and its

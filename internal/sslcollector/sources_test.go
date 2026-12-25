@@ -286,7 +286,7 @@ func TestAssembleCertPEMAppendsChain(t *testing.T) {
 	}
 
 	// Now write a combined-style chain that ALSO contains a key block.
-	// certBlocksOnly must remove the key so cert_pem cannot leak.
+	// stripPrivateKeyBlocks must remove the key so cert_pem cannot leak.
 	combinedPath := filepath.Join(dir, "combined.cacert")
 	combined := bytes.Join([][]byte{caPEM, leafKeyPEM}, nil)
 	if err := os.WriteFile(combinedPath, combined, 0o644); err != nil {
@@ -302,7 +302,7 @@ func TestAssembleCertPEMAppendsChain(t *testing.T) {
 }
 
 // TestStripPrivateKeyBlocksCoversAllVariants asserts that the
-// "PRIVATE KEY" substring match in certBlocksOnly correctly
+// "PRIVATE KEY" substring match in stripPrivateKeyBlocks correctly
 // removes every PEM block flavour we might see.
 func TestStripPrivateKeyBlocksCoversAllVariants(t *testing.T) {
 	variants := []string{
@@ -318,7 +318,7 @@ func TestStripPrivateKeyBlocksCoversAllVariants(t *testing.T) {
 	for _, v := range variants {
 		pem.Encode(&buf, &pem.Block{Type: v, Bytes: []byte("dummy-key-bytes")})
 	}
-	out := certBlocksOnly(buf.Bytes())
+	out := stripPrivateKeyBlocks(buf.Bytes())
 	if strings.Contains(string(out), "PRIVATE KEY") {
 		t.Fatalf("PRIVATE KEY survived scrub: %s", string(out))
 	}

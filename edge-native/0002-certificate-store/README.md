@@ -77,7 +77,7 @@ in the first night, no wrong certificate, no crash.
 - **It reads the snapshot only**, never the socket. With no snapshot on the
   disk an edge that starts has no certificate until the daemon writes one.
 - **The snapshot has limits** (1 MiB for one string, 256 MiB in all). The Lua
-  had none. The daemon sends the PEM blocks only, and leaves out the costliest
+  had none. The daemon sends of a large file the PEM blocks only, and leaves out the costliest
   pairs if its list would still pass them.
 - **A name with no certificate is counted** (`miss=`), not logged by name: the
   `cache miss sni=` line is gone.

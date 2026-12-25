@@ -32,8 +32,97 @@ func pairIn(t *testing.T, dir, name string, cert, key, chain []byte) Pair {
 	return p
 }
 
-// Text around the PEM blocks, whatever its bytes, costs a pair nothing: it is
-// served, without the text.
+// A file of a normal size goes out as it is, whatever is in it: Go drops blocks
+// that OpenSSL reads (a non-breaking space or a Ctrl-Z after a line, a byte
+// order mark), and a certificate must not lose its chain or its key to that.
+func TestNormalFilesGoOutUntouched(t *testing.T) {
+	_, _, leaf, key := genTestCert(t, "a.example.gr", nil, nil)
+	_, _, ca, _ := genTestCert(t, "ca.example.gr", nil, nil)
+	j := func(bs ...[]byte) []byte { return bytes.Join(bs, nil) }
+	for name, f := range map[string]struct{ cert, key []byte }{
+		"as panels write them":  {j(leaf, ca), key},
+		"no final newline":      {bytes.TrimSpace(j(leaf, ca)), bytes.TrimSpace(key)},
+		"CRLF":                  {bytes.ReplaceAll(j(leaf, ca), []byte("\n"), []byte("\r\n")), bytes.ReplaceAll(key, []byte("\n"), []byte("\r\n"))},
+		"text around":           {j([]byte("Bag Attributes: Ελλάδα\n"), leaf, []byte("\nthe CA:\n"), ca), j([]byte("x\n"), key)},
+		"a non-breaking space":  {j(leaf, bytes.ReplaceAll(ca, []byte("\n"), []byte("\xc2\xa0\n"))), key},
+		"Ctrl-Z at the end":     {j(leaf, bytes.TrimSpace(ca), []byte{0x1a}), key},
+		"a key with a BOM":      {leaf, j([]byte("\xef\xbb\xbf"), key)},
+		"a cut-off second cert": {j(leaf, ca[:len(ca)/2]), key},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := pairIn(t, t.TempDir(), "a", f.cert, f.key, nil)
+			got, err := assembleCertPEM(p.CertPath, "")
+			if err != nil || !bytes.Equal(got, f.cert) {
+				t.Errorf("the certificate file was changed (%v): %q", err, got)
+			}
+			// a readable key goes out alone, as before; one Go cannot read
+			// goes out as the file
+			if got := privateKeyBlocksOnly(f.key); !bytes.Equal(got, key) && !bytes.Equal(got, f.key) {
+				t.Errorf("the key was changed: %q", got)
+			}
+			if _, err := buildEntry(p, time.Now()); err != nil {
+				t.Errorf("not served: %v", err)
+			}
+		})
+	}
+	// the old label, which cfm-edge's store does not know
+	p := pairIn(t, t.TempDir(), "a", bytes.ReplaceAll(leaf, []byte(" CERTIFICATE"), []byte(" X509 CERTIFICATE")), key, nil)
+	if got, _ := assembleCertPEM(p.CertPath, ""); !bytes.Equal(got, leaf) {
+		t.Errorf("X509 CERTIFICATE went out as %q", got)
+	}
+}
+
+// In a large file too, a block OpenSSL reads is not lost.
+func TestOnlyBlocksReadsWhatOpenSSLDoes(t *testing.T) {
+	_, _, leaf, key := genTestCert(t, "a.example.gr", nil, nil)
+	odd := func(b []byte) []byte {
+		return append([]byte("\xef\xbb\xbf"), bytes.ReplaceAll(b, []byte("\n"), []byte("\xa0\x1a\n"))...)
+	}
+	pad := bytes.Repeat([]byte("text\n"), plainText)
+	p := pairIn(t, t.TempDir(), "a", append(odd(leaf), pad...), nil, nil)
+	if got, _ := assembleCertPEM(p.CertPath, ""); !bytes.Equal(got, leaf) {
+		t.Errorf("certificate: %.200q", got)
+	}
+	if got := privateKeyBlocksOnly(append(odd(key), pad...)); !bytes.Equal(got, key) {
+		t.Errorf("key: %.200q", got)
+	}
+}
+
+// When the list is too much and a name's best pair goes, the next one that has
+// the name serves it.
+func TestALeftOutPairGivesItsNamesToTheNext(t *testing.T) {
+	dir := t.TempDir()
+	small := func(name string) Pair {
+		_, _, cert, key := genTestCert(t, name, nil, nil)
+		return pairIn(t, dir, "s-"+name, cert, key, nil)
+	}
+	cert, key := genTestCertNames(t, []string{"a.example.gr", "b.example.gr"})
+	big := pairIn(t, dir, "big", cert, key, bytes.Repeat(cert, (300<<10)/len(cert)))
+	discoverPairsHook = func() []Pair { return []Pair{small("a.example.gr"), big, small("c.example.gr")} }
+	defer func(n int64) { discoverPairsHook, maxListBytes = nil, n }(maxListBytes)
+	c := New(Config{ReadOnly: true})
+	winner := func() string {
+		t.Helper()
+		if err := c.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if e := c.EntryForHost("a.example.gr"); e != nil {
+			return filepath.Base(e.CertPath)
+		}
+		return ""
+	}
+	t.Log("with room:", winner())
+	maxListBytes = 100 << 10
+	if got := winner(); got != "s-a.example.gr.cert" {
+		t.Errorf("a.example.gr is served by %q", got)
+	}
+	if c.EntryForHost("c.example.gr") == nil || c.EntryForHost("b.example.gr") != nil {
+		t.Error("c.example.gr must stay, b.example.gr has no other pair")
+	}
+}
+
+// Text around the PEM blocks of a large file, whatever its bytes, costs a pair
+// nothing: it is served, without the text.
 func TestTextAroundThePEMIsNotSent(t *testing.T) {
 	_, _, cert, key := genTestCert(t, "a.example.gr", nil, nil)
 	for name, pad := range map[string][]byte{
@@ -79,9 +168,10 @@ func TestAnOversizedPairIsLeftOutAlone(t *testing.T) {
 	odd := pem.EncodeToMemory(&pem.Block{Type: "ODD", Bytes: make([]byte, 1<<20)})
 	defer func() { discoverPairsHook = nil }()
 	for name, p := range map[string]Pair{
-		"1 MiB of certificates": pairIn(t, dir, "a", cert, key, chain),
-		"1 MiB of key":          pairIn(t, dir, "b", cert, odd, nil),
-		"a 4 MiB file":          pairIn(t, dir, "c", append(bytes.Clone(cert), make([]byte, maxPairFile)...), key, nil),
+		"1 MiB of certificates":                 pairIn(t, dir, "a", cert, key, chain),
+		"1 MiB of key":                          pairIn(t, dir, "b", cert, odd, nil),
+		"no certificate label, and 900 KB more": pairIn(t, dir, "d", append(bytes.ReplaceAll(cert, []byte("CERTIFICATE"), []byte("ODD")), bytes.Repeat([]byte{0xff}, 900<<10)...), key, nil),
+		"a 4 MiB file":                          pairIn(t, dir, "c", append(bytes.Clone(cert), make([]byte, maxPairFile)...), key, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := buildEntry(p, time.Now()); !errors.Is(err, errPairTooBig) {

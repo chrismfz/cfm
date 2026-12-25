@@ -900,15 +900,17 @@ Steps B and C ship together.
 The snapshot is one file for the whole node, and cfm-edge refuses it whole past
 1 MiB in one string or 256 MiB in all. So:
 
-- **Only the PEM blocks go out**: the certificates of the certificate and chain
-  files, the private key of the key file. Text around them stays on the disk, so
-  a valid certificate is served whatever else its file holds.
-- **A pair is left out** when its certificates (or its key) are over 1 MiB as
-  sent, or one of its files is over 4 MB.
+- **A file of a normal size goes out as it is.** Whatever OpenSSL reads in it, the
+  edge gets, as always.
+- **Of more than 64 KB, only the PEM blocks go out** (`onlyBlocks`): the
+  certificates, or the private key. A valid certificate is served whatever else
+  its file holds. The fleet's largest is 7 KB (2026-12-25).
+- **A pair is left out** when its certificates (or its key) are over 1 MiB even
+  so, or one of its files is over 4 MB.
 - **When the whole list would pass what the edge takes**, the costliest pairs are
-  left out until it fits. It counts each certificate once for every name (up to
-  200 MiB) and once in all (up to 80 MiB). The largest node, 7300 names, is at
-  58 MB.
+  left out until it fits, and their names go to the next pair that has them. It
+  counts what is sent: each certificate once for every name (up to 200 MiB) and
+  once in all (up to 80 MiB). The largest node, 7575 names, is at 59 MB.
 
 A pair left out is logged once a day (`certificate files too big to serve`). Its
 names get another pair that covers them, or the self-signed certificate; every
