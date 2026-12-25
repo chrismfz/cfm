@@ -13,8 +13,9 @@ import (
 // removes it. Each tests the config and reloads a running edge.
 //
 // The engine blocks nothing itself: cfm_waf.lua reads $cfm_waf_hits and, per
-// rule, its CFG.native_source says who decides (rules 402, 415, 416, 426,
-// 431 and 433 to 438 in shadow: the Lua decides and a disagreement is logged kind=waf_parity). What
+// rule, its CFG.native_source says who decides (rules 402, 415, 416,
+// 423 to 426, 430, 431 and 433 to 438 in shadow: the Lua decides and a
+// disagreement is logged kind=waf_parity). What
 // 426 (logonly) says of an upload past its first 32 KB only the engine reads:
 // off, nobody does. Off by default: it goes on by hand, on a canary first.
 //
@@ -82,8 +83,8 @@ const wafUsage = `Usage: cfm edge waf [status]
             its Lua twin decides). A failed test puts the old file back.
   off       remove it, test the config and RELOAD the running edge
 The engine blocks nothing itself: cfm_waf.lua's native_source says who decides
-per rule (402, 415, 416, 426, 431 and 433 to 438 in shadow, cfm-edge NATIVE-WAF.md). With it off,
-rule 426 (logonly) reads only the first 32 KB of an upload.
+per rule (402, 415, 416, 423 to 426, 430, 431 and 433 to 438 in shadow, cfm-edge
+NATIVE-WAF.md). With it off, rule 426 (logonly) reads only the first 32 KB of an upload.
 `
 
 func runWaf(args []string, d deps) int {

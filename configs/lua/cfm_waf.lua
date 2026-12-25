@@ -630,13 +630,15 @@ local CFG = {
   -- load, a challenge-resumed POST). A rule not listed is "lua". Only the
   -- rules configs/cfm-waf.rules carries mean anything here.
   -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rules 402, 415,
-  -- 434, 437 and 438 since 2026-12-24, 431, 433, 435 and 436 since 2026-12-25 (they
-  -- need engine 4); the Lua decides them all (415 at "native" too: its two
-  -- waivers need the Lua, and that step is not built). 426 reads each
+  -- 434, 437 and 438 since 2026-12-24, rules 423, 424, 425, 430, 431, 433, 435 and
+  -- 436 since 2026-12-25 (431, 433, 435 and 436 need engine 4); the Lua decides
+  -- them all (415 at "native" too: its two waivers need the Lua, and that step is
+  -- not built). 426 reads each
   -- uploaded file whole: in the window the Lua decides like the others, past it
   -- only the engine reads, and its match is 426's own hit (logonly); "lua" here
   -- switches that off.
   native_source = { [402] = "shadow", [415] = "shadow", [416] = "shadow", [426] = "shadow",
+                    [423] = "shadow", [424] = "shadow", [425] = "shadow", [430] = "shadow",
                     [431] = "shadow", [433] = "shadow", [434] = "shadow", [435] = "shadow",
                     [436] = "shadow", [437] = "shadow", [438] = "shadow" },
 
@@ -1080,6 +1082,21 @@ local function native_parse(line)
 end
 _M.native_parse = native_parse
 
+-- The last line and what native_parse said of it. Every rule of a request reads
+-- the same line, and a clean request's is the same from one to the next: parsed
+-- for each rule, 15 rules cost a login about 0.02 ms more (2026-12-25), and each
+-- new rule would add to it. Nobody may write to the table it answers.
+local parsed = { line = nil, p = nil, why = nil }
+local function native_line(line)
+  if line == nil or line ~= parsed.line then
+    parsed.p, parsed.why = native_parse(line)
+    parsed.line = line
+  end
+  return parsed.p, parsed.why
+end
+-- a function of its own: no closure per rule and request
+local function native_read() return ngx.var.cfm_waf_hits end
+
 -- What the engine says of rule `id` on this request: "hit", tag | "miss", nil |
 -- nil, why (the Lua twin decides); a third value, the tag of a match past the
 -- window (past=1), which is neither, and a fourth, that match whole. `line` and
@@ -1087,10 +1104,10 @@ _M.native_parse = native_parse
 local function native_verdict(id, line, loaded)
   if ngx and ngx.ctx and ngx.ctx.cfm_resumed_post then return nil, "resumed" end
   if line == nil and ngx and ngx.var then
-    local ok, v = pcall(function() return ngx.var.cfm_waf_hits end)
+    local ok, v = pcall(native_read)
     line = ok and v or nil
   end
-  local p, why = native_parse(line)
+  local p, why = native_line(line)
   if not p then return nil, why end
   loaded = loaded or native_ffi()
   if not loaded then return nil, "no_ffi" end
@@ -1199,8 +1216,8 @@ _M.native_decide = native_decide
 local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
--- Rule 402's engine tag is the Lua's own, and so are 426's and those of 431 and
--- 433 to 438.
+-- Rule 402's engine tag is the Lua's own, and so are those of 423 to 426, 430, 431
+-- and 433 to 438.
 local function native_tag_same(tag) return tag end
 -- Rule 415's, where the Lua blocks on a short tag that only chance put there: the
 -- engine has a tag of its own for one. Where the Lua blocks on code, that tag is
@@ -3036,6 +3053,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_dropper_markers, "logonly")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_php_dropper_markers(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[423]), as 434 below.
+      do
+        local rid = RULE_IDS.rule_php_dropper_markers
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.php_dropper_markers_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_dropper_markers) then goto done end
@@ -3048,6 +3072,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_filesize_recon, "logonly")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_php_filesize_recon(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[424]), as 434 below.
+      do
+        local rid = RULE_IDS.rule_php_filesize_recon
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.php_filesize_recon_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_filesize_recon) then goto done end
@@ -3060,6 +3091,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_touch_antiforensic, "logonly")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_php_touch_antiforensic(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[425]), as 434 below.
+      do
+        local rid = RULE_IDS.rule_php_touch_antiforensic
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.php_touch_antiforensic_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_touch_antiforensic) then goto done end
@@ -3072,6 +3110,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_htaccess_poisoning, "logonly")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_htaccess_poisoning(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[430]), as 434 below.
+      do
+        local rid = RULE_IDS.rule_htaccess_poisoning
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.htaccess_poisoning_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_htaccess_poisoning) then goto done end

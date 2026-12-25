@@ -346,7 +346,10 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 var nativeDeepRules = map[int]bool{415: true}
 
 // nativeWebshellRules: those whose twin reads php_webshell_max_scan_len.
-var nativeWebshellRules = map[int]bool{431: true, 433: true, 434: true, 435: true, 436: true, 437: true, 438: true}
+var nativeWebshellRules = map[int]bool{
+	423: true, 424: true, 425: true, 430: true, 431: true, 433: true,
+	434: true, 435: true, 436: true, 437: true, 438: true,
+}
 
 var nativeMultipartRE = regexp.MustCompile(`(?m)^\s*multipart\s*=\s*(\d+),`)
 var nativeDeepRE = regexp.MustCompile(`(?m)^_M\.NATIVE_415_BYTES = (\d+)$`)
@@ -679,7 +682,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"402", "415", "431", "433", "434", "435", "436", "437", "438"}
+	want := []string{"402", "415", "423", "424", "425", "430", "431", "433", "434", "435", "436", "437", "438"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

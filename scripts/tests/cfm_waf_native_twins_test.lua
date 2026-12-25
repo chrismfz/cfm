@@ -1,9 +1,10 @@
 -- The Lua functions cfm-edge's native WAF engine has twins of, against the
 -- engine's own answers (fixtures/waf_native_twins.tsv says where they are from).
 -- cfm-edge's `make test-rust` compares the functions the engine has a check of
--- its own for on hundreds of thousands of values (not 434's, 437's and
--- 438's detectors, whose rules are needles and patterns: here only); this is the same question in CFM's CI, so that a change to a twinned
--- function fails with the change, not when the edge's shadow disagrees later.
+-- its own for on hundreds of thousands of values (not the detectors of 423, 424,
+-- 425, 430, 434, 437 and 438, whose rules are needles and patterns: here only);
+-- this is the same question in CFM's CI, so that a change to a twinned function
+-- fails with the change, not when the edge's shadow disagrees later.
 _G.ngx = {
   now = function() return 1000 end, log = function() end, decode_base64 = function() return nil end,
   ERR = 0, WARN = 1, INFO = 2, ctx = {}, var = {},
@@ -75,6 +76,10 @@ local ask = {
   end,
   rule_415 = rule_415(true),
   rule_415_files = rule_415(false),
+  rule_423 = function(s) return det.detect_php_dropper_markers(s, {}) or "nil" end,
+  rule_424 = function(s) return det.detect_php_filesize_recon(s, {}) or "nil" end,
+  rule_425 = function(s) return det.detect_php_touch_antiforensic(s, {}) or "nil" end,
+  rule_430 = function(s) return det.detect_htaccess_poisoning(s, {}) or "nil" end,
   rule_431 = function(s) return det.detect_php_char_pool_obfuscation(s, {}) or "nil" end,
   rule_433 = function(s) return det.detect_php_eval_loader_b64(s, {}) or "nil" end,
   rule_435 = function(s) return det.detect_php_concat_funcname_eval(s, {}) or "nil" end,
@@ -121,7 +126,8 @@ f:close()
 -- positive evidence: every twin was asked, with every kind of answer
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }
-  local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name:sub(1, 8) == "rule_415" and 4 or 2
+  local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name == "rule_430" and 9
+    or name:sub(1, 8) == "rule_415" and 4 or 2
   if s.n < 80 or s.kinds < kinds then
     fails = fails + 1
     io.stderr:write(("FAIL: %s: %d lines, %d answers in the fixture\n"):format(name, s.n, s.kinds))
