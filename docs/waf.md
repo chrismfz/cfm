@@ -1311,6 +1311,8 @@ branches are not prose-gated like the `.user.ini` one, so a ticket discussing
 the directive or a File Manager `.htaccess` edit matches. It is not gated by
 `legit_archive_upload` either. Promotion waits for a prose gate (a
 directive-shaped context, not the bare token) on those branches.
+cfm-edge's native engine answers it too, in shadow: "Rules 423, 424, 425 and 430
+are in shadow too", under rule 416.
 
 ### Rules 431-436 — PHP obfuscation shapes
 
@@ -1697,6 +1699,26 @@ Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
 - 435 (`php_concat_funcname_why`): `join:` the closing quote of a string
   joined to another by a dot, `call:` a `$name(`;
 - 436 (`php_decode_chain_why`): each decoder's first call, by its name.
+
+**Rules 423, 424, 425 and 430 are in shadow too (stage 1, since 2026-12-25; the
+Lua decides).** They are data only, strings and patterns, so engine 2 is enough
+(any cfm-edge from 2026-12-24), and no `cfm_body`. 430's ten forms are ten legs in
+the Lua's order, so both sides name the same one of a body with several. They
+read what 434 reads and are compared wherever their detectors run, which here
+includes the known archive-upload endpoints: not when the rule is `disabled`,
+excluded on the vhost, or under `critical_only`. No disagreement is expected, with
+434's exception. `why=` gives `len:` and, in the 2 KB, where the first of each thing
+stands:
+
+- 423 (`php_dropper_markers_why`): `success:` / `ended:` the marker in quotes, `die:`,
+  `exit:`;
+- 424 (`php_filesize_recon_why`): `fs:`, `filesize:`, `script:` (`script_filename`);
+- 425 (`php_touch_antiforensic_why`): `touch:`, `time:` ten digits after a comma, and
+  the words of which it needs one: `put:` (`file_put_contents`), `fwrite:`, `wget:`,
+  `curl:`, `exists:` (`file_exists(`), `filesize:`;
+- 430 (`htaccess_poisoning_why`): `addtype:`, `sethandler:`, `addhandler:`, `xphp:`
+  (`x-httpd-php`), `value:` (`php_value`), `admin:` (`php_admin_value`), `prepend:` /
+  `append:` (`auto_…_file`), `execcgi:`, whatever is around them.
 
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
 decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector

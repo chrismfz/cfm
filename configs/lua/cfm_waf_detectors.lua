@@ -10030,6 +10030,57 @@ function _M.detect_htaccess_poisoning(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 423, 424, 425 or 430 (why=): how many bytes the Lua had
+-- and, of what the rule looks for, where the first of each stands in the bytes it
+-- reads. Numbers and fixed words, like the other rules' below. In a block of its
+-- own: this file's main chunk has no room for another local (200 at most).
+do
+  -- `list`: pairs, a word for the line and a pattern
+  local function first_places(body, s, list)
+    local out = "len:" .. #body
+    for _, p in ipairs(list) do
+      local at = s:find(p[2])
+      if at then out = out .. "," .. p[1] .. ":" .. at end
+    end
+    return out
+  end
+  local function read(body)
+    return cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  end
+
+  -- the markers as sent, in quotes; die / exit in any case
+  function _M.php_dropper_markers_why(body)
+    return first_places(body, read(body), {
+      { "success", "['\"]!success!['\"]" }, { "ended", "['\"]!ended!['\"]" },
+      { "die", "[dD][iI][eE][( ]" }, { "exit", "[eE][xX][iI][tT][(;]" },
+    })
+  end
+
+  function _M.php_filesize_recon_why(body)
+    return first_places(body, lower(read(body)), {
+      { "fs", "<fs>" }, { "filesize", "filesize%(" }, { "script", "script_filename" },
+    })
+  end
+
+  -- `time:` ten digits after a comma, whosever argument they are
+  function _M.php_touch_antiforensic_why(body)
+    return first_places(body, lower(read(body)), {
+      { "touch", "@touch%(" }, { "time", ",%s*%d%d%d%d%d%d%d%d%d%d" },
+      { "put", "file_put_contents" }, { "fwrite", "fwrite" }, { "wget", "wget " }, { "curl", "curl " },
+      { "exists", "file_exists%(" }, { "filesize", "filesize%(" },
+    })
+  end
+
+  -- each word, whatever is around it
+  function _M.htaccess_poisoning_why(body)
+    return first_places(body, lower(read(body)), {
+      { "addtype", "addtype" }, { "sethandler", "sethandler" }, { "addhandler", "addhandler" },
+      { "xphp", "x%-httpd%-php" }, { "value", "php_value" }, { "admin", "php_admin_value" },
+      { "prepend", "auto_prepend_file" }, { "append", "auto_append_file" }, { "execcgi", "execcgi" },
+    })
+  end
+end
+
 -- 431 — character-pool function-name builder.
 -- The signature obfuscator pattern observed in 2026-05-19 wp-themes/bridge
 -- compromise sample: a variable holds a random alphanumeric pool, then

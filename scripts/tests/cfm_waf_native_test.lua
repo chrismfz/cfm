@@ -7,7 +7,7 @@
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
 -- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
 -- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
--- two answers, then rule 434, and 431, 433, 435 and 436 last.
+-- two answers, then rule 434, and 423, 424, 425, 430, 431, 433, 435 and 436 last.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -878,9 +878,9 @@ do
   set_only({ rule_php_file_body = "logonly" })
 end
 
--- ── Rules 431, 433, 435 and 436 in shadow ────────────────────────────────────
+-- ── Rules 423, 424, 425, 430, 431, 433, 435 and 436 in shadow ────────────────
 do
-  local W, minute = "WAF_BACKDOOR:", 9000
+  local minute = 9000
   waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
   local B64 = ("QUJD"):rep(50)
   for _, t in ipairs({
@@ -893,8 +893,19 @@ do
       "len:26,join:10,call:21", "len:14,join:10,call:1" },
     { 436, "rule_php_decode_chain", "DECODE_CHAIN", "gzinflate(Base64_Decode (strrev($p)))", "hex2bin( strrev strrev(",
       "len:37,base64_decode:11,gzinflate:1,strrev:26", "len:23,strrev:17,hex2bin:1" },
+    { 423, "rule_php_dropper_markers", "SUCCESS_ENDED_PAIR", "Die('!success!'); \"!ended!\" exit;", "die ('!Success!') '!ended!' EXIT(",
+      "len:33,success:5,ended:19,die:1,exit:29", "len:33,ended:19,die:1,exit:29", "WAF_DROPPER:", true },
+    { 424, "rule_php_filesize_recon", "FS_TAG_RECON", "<FS> FileSize( Script_Filename", "filesize( <fs>",
+      "len:30,fs:1,filesize:6,script:16", "len:14,fs:11,filesize:1", "WAF_DROPPER:", true },
+    { 425, "rule_php_touch_antiforensic", "FORGED_MTIME_TOUCH", "FWrite($f); @Touch($p, 1700000000);",
+      "f(1,2222222222) file_put_contents wget curl  file_exists( filesize(",
+      "len:35,touch:13,time:22,fwrite:1", "len:67,time:4,put:17,wget:35,curl:40,exists:46,filesize:59", "WAF_DROPPER:", true },
+    { 430, "rule_htaccess_poisoning", "HTACCESS_ADDTYPE_PHP", "AddType a/x-httpd-php .jpg", "auto_prepend_file auto_append_file SetHandler AddHandler php_value php_admin_value ExecCGI",
+      "len:26,addtype:1,xphp:11",
+      "len:90,sethandler:36,addhandler:47,value:58,admin:68,prepend:1,append:19,execcgi:84", "WAF_BACKDOOR:", true },
   }) do
-    local id, name, TAG, hit, miss, hit_why, miss_why = unpack(t)
+    local id, name, TAG, hit, miss, hit_why, miss_why, W, archives = unpack(t, 1, 9)
+    W = W or "WAF_BACKDOOR:"
     local s = tostring(id)
     check(cfg.native_source[id] == "shadow", s .. " ships in shadow")
     set_only({ [name] = "logonly" })
@@ -930,18 +941,23 @@ do
     check(rid == id and n == 0 and N().nr == 1 and N().compared == nil, s .. ", nr=")
     r, a, rid, n = ask(nil, hit)
     check(rid == id and n == 0 and N().no_line == 1, s .. ", no line")
-    -- an engine 3 leaves the rule out: the Lua alone, no disagreement
+    -- an older engine leaves the rule out: the Lua alone, no disagreement
     waf._native_set_loaded(function(set, _, i) return set == SET and i ~= id and 1 or 0 end)
     r, a, rid, n = ask(NONE, hit)
     check(rid == id and n == 0 and N().not_loaded == 1 and N().compared == nil, s .. ", not loaded")
     waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
-    -- not compared: excluded, critical_only, a known archive upload, disabled
+    -- not compared: excluded, critical_only, disabled, and a known archive upload
+    -- but for the rules that read those too
     r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.skip_rule_ids = { [id] = true } end)
     check(r == nil and n == 0 and next(N()) == nil, s .. " excluded")
     r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.critical_only = true end)
     check(r == nil and n == 0 and next(N()) == nil, s .. ", critical_only")
     r, a, rid, n = ask(NONE, hit, "/wp-admin/update.php", "action=upload-plugin")
-    check(r == nil and n == 0 and next(N()) == nil, s .. ", a plugin upload")
+    if archives then
+      check(rid == id and n == 1 and N().lua_only == 1, s .. ", a plugin upload is read")
+    else
+      check(r == nil and n == 0 and next(N()) == nil, s .. ", a plugin upload")
+    end
     waf.set_rule(name, "disabled")
     r, a, rid, n = ask(HIT, hit)
     check(r == nil and n == 0 and next(N()) == nil, s .. " disabled")

@@ -594,10 +594,11 @@ is the decision log it cites, not a chat):
 
        Phase 1 builds the engine and moves rule 416 (in shadow since
        2026-12-21); phase 2 (402, 415, 434, 437 and 438 in shadow, and 426, the
-       first rule that reads files whole, since 2026-12-24; 431, 433, 435
-       and 436 since 2026-12-25) moves the rest of the body rules. The speed
-       gain is nil (~0.04 % of a core on earth, `kind=prof`, 2026-12-21). The
-       gains are the whole body and leaving LuaJIT.
+       first rule that reads files whole, since 2026-12-24; 423, 424, 425,
+       430, 431, 433, 435 and 436 since 2026-12-25) moves the rest of the
+       body rules. The speed gain is nil (~0.04 % of a core on earth,
+       `kind=prof`, 2026-12-21). The gains are the whole body and leaving
+       LuaJIT.
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
