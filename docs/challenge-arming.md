@@ -127,7 +127,13 @@ lift needs all ten snapshots back under 120.
   ~1 300 addresses to one shop in 10 minutes and armed a challenge only the
   people saw): the bypass list (the edge flags it per request), a good bot
   already verified in the cache, and an exclude-file match (no PTR on this
-  side, so a `ptr=` rule never exempts here). Kill switch
+  side, so a `ptr=` rule never exempts here). **Nor does it count a client an
+  armed country / ASN / ip policy covers** (`policyHoldsClient`, operator
+  2026-12-25): the policy challenges or refuses it on every vhost already, so
+  arming the networks behind a farm lets the vhost cool down and its other
+  visitors stop meeting the challenge. The lift still waits for the 20-minute
+  horizon and the minimum hold, and comes only if the clients left are under
+  the bars. A tls policy is not read here. Kill switch for both
   `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_EXEMPT = 0`. **Not left out:**
   Challenge Access-Control entries, the machine endpoints, and every
   self-declared bot UA (P3 measures that, §5).

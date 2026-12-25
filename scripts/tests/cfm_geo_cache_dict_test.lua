@@ -47,7 +47,7 @@ _G.ngx = {
 -- once the function is load()ed out of its chunk). Returns (country, resolved) —
 -- resolved=false models a transient failure that must NOT be cached (F25 pt2).
 local geo_ret, geo_resolved, geo_calls = "US", true, 0
-_G.geo_country = function(_) geo_calls = geo_calls + 1; return geo_ret, geo_resolved end
+_G.geo_country = function(_) geo_calls = geo_calls + 1; return geo_ret, geo_resolved, 5 end
 
 local geo_country_cached = assert(load(fnsrc .. "\nreturn geo_country_cached"))()
 assert(type(geo_country_cached) == "function", "extracted geo_country_cached is not a function")
@@ -123,7 +123,7 @@ end
 -- ── cfm-edge's own answer decides (cfm_native.country, G3) ───────────────────
 do
   local compared, answer = {}, {}
-  _G.native_ok, _G.geo = true, { build = function() return 5 end }
+  _G.native_ok = true
   _G.native = {
     country = function() return answer[1], answer[2] end,
     geo_compare = function(...) compared[#compared + 1] = { ... } end,
@@ -140,10 +140,28 @@ do
   check(compared[1][1] == "4.4.4.4" and compared[1][2] == "DE" and compared[1][3] == true and compared[1][4] == 5, "what is compared")
   answer = {}
   check(geo_country_cached("4.4.4.4") == "DE" and #geo_writes == 1 and #compared == 2, "no native answer: the lookup, as before")
+  -- alone (G5's first step): never a lookup, nor an older cached answer
+  native.alone = function() return true end
+  reset(); geo_calls, compared, geo_store["geo|4.4.4.4"] = 0, {}, "DE"
+  check(geo_country_cached("4.4.4.4") == "", "alone, no native answer: not known here")
+  answer = { "GR", false }
+  check(geo_country_cached("4.4.4.4") == "GR", "alone: the native country")
+  check(geo_calls == 0 and #geo_writes == 0 and #compared == 0, "alone: no lookup, no cache, no comparison")
+  native.alone = function() return false end
   native.country = function() error("x") end
+  reset()
   check(geo_country_cached("4.4.4.4") == "DE", "a failing cfm_native: the Lua's country")
   _G.native_ok = false
   check(geo_country_cached("4.4.4.4") == "DE", "no cfm_native: the Lua's country")
+end
+
+-- ── cfm_geo is loaded by the first lookup, never by cfm.lua itself ───────────
+do
+  local at = src:find("local function geo_country(ip_str)", 1, true)
+  local _, n = src:gsub('"cfm_geo"', "")
+  local q = src:find('"cfm_geo"', 1, true)
+  check(at and n == 1 and at < q and q < start,
+    "cfm.lua requires cfm_geo in geo_country only, or `cfm edge geo alone on` would still load it")
 end
 
 if fails > 0 then

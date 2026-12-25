@@ -6033,15 +6033,15 @@ function _M.detect_upload_filename(body, headers)
   -- Match double-quoted, single-quoted, and unquoted filename= values
   for fname in body:gmatch(FN .. '%s*=%s*"([^"]+)"') do
     local hit = bad_fname(fname)
-    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. fname:sub(1, 64) end
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. fname:sub(1, 64), "quoted", fname end
   end
   for fname in body:gmatch(FN .. "%s*=%s*'([^']+)'") do
     local hit = bad_fname(fname)
-    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. fname:sub(1, 64) end
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. fname:sub(1, 64), "single", fname end
   end
   for fname in body:gmatch(FN .. "%s*=%s*([^%s;\"'][^%s;\"']*)") do
     local hit = bad_fname(fname)
-    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. fname:sub(1, 64) end
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. fname:sub(1, 64), "bare", fname end
   end
 
   -- RFC 5987 / RFC 6266 extended parameter: `filename*=charset'lang'value`,
@@ -6057,7 +6057,7 @@ function _M.detect_upload_filename(body, headers)
     local v = raw:match("^[^']*'[^']*'(.*)$") or raw
     v = url_decode_once(v)
     local hit = bad_fname(v)
-    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. v:sub(1, 64) end
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. v:sub(1, 64), "star", v end
   end
 
   -- Backstop for PHP's lenient quote parsing (php_ap_getword_conf, shared by
@@ -6072,11 +6072,11 @@ function _M.detect_upload_filename(body, headers)
   -- their clean forensic echo. `%*?` also covers a raw (un-decoded) `filename*=`.
   for raw in body:gmatch(FN .. "%s*=%s*([^\r\n]+)") do
     local hit = bad_fname(raw)
-    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. raw:sub(1, 64) end
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. raw:sub(1, 64), "line", raw end
   end
   for raw in body:gmatch(FN .. "%s*%*%s*=%s*([^\r\n]+)") do
     local hit = bad_fname(raw)
-    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. raw:sub(1, 64) end
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. raw:sub(1, 64), "starline", raw end
   end
 
   -- And every filename PHP itself registers (each_multipart_field, the
@@ -6086,9 +6086,16 @@ function _M.detect_upload_filename(body, headers)
   -- matchers above read one line at a time and saw neither.
   for _, f in ipairs(php_file_parts(body, php_content_type(headers))) do
     local hit = bad_fname(f[1])
-    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. f[1]:sub(1, 64) end
+    if hit then return "UPLOAD_FNAME:" .. hit .. ":" .. f[1]:sub(1, 64), "php", f[1] end
   end
   return nil
+end
+
+-- What cfm-edge's rule 401 says of a name is its kind: this is the Lua's own tag
+-- in the engine's words (UPLOAD_FNAME:.htaccess:<name> = UPLOAD_FNAME_HTACCESS).
+function _M.upload_filename_kind(tag)
+  local kind = tag and tag:match("^UPLOAD_FNAME:%.?([^:]+):")
+  return kind and "UPLOAD_FNAME_" .. kind:upper():gsub("%.", "_") or tag
 end
 
 -- [top-4c] Webshell PHP file hidden INSIDE an uploaded ZIP archive.
@@ -6237,6 +6244,11 @@ function _M.detect_upload_archive_php(body, headers)
   arch_body, arch_ct = body, ct
   arch_res = hit and ("ZIP_" .. hit .. ":" .. lower(name):sub(1, 64)) or nil
   return arch_res
+end
+
+-- The same for rule 414: ZIP_PHP:<name> = ZIP_PHP.
+function _M.upload_archive_kind(tag)
+  return tag and tag:match("^ZIP_%u+") or tag
 end
 
 -- A bare `<?=` PHP short-echo opener is only three bytes (`3C 3F 3D`) and
@@ -10030,7 +10042,7 @@ function _M.detect_htaccess_poisoning(body, _headers)
   return nil
 end
 
--- For a waf_parity line of 403 to 405, 412, 417, 421 to 425, 430, 432 or 439
+-- For a waf_parity line of 401, 403 to 405, 412, 414, 417, 421 to 425, 430, 432 or 439
 -- (why=): how many bytes the Lua had
 -- and, of what the rule looks for, where the first of each stands in the bytes it
 -- reads. Numbers and fixed words, like the other rules' below. In a block of its
@@ -10225,6 +10237,42 @@ do
     for i, w in ipairs({ "php", "short", "script" }) do
       if at[i] then out[#out + 1] = w .. ":" .. at[i] end
     end
+    return table.concat(out, ",")
+  end
+
+  -- 401: 402's fields, `names:` how many times the body says `filename`, then for a
+  -- hit `by:` the reading that found it (quoted, single, bare, star, line, starline,
+  -- php: detect_upload_filename's, in its order) and `slash:1` when that name has a
+  -- slash or a backslash in it. For php's, why the engine may not have the part:
+  -- `name:empty` or `name:bad` (it, or a file before it, has a name PHP refuses) and
+  -- `head:cut` (its headers go on past the bytes the Lua has)
+  function _M.upload_filename_why(body, headers)
+    headers = headers or {}
+    local _, by, name = _M.detect_upload_filename(body, headers)
+    local files, refused, part = 0, false, nil
+    local joined = each_multipart_field(body, php_content_type(headers), nil, function(fname, fld, s)
+      files = files + 1
+      refused = refused or not mp_upload_name_ok(fld)
+      if part or by ~= "php" or fname ~= name then return end
+      part = (fld == "" and ",name:empty" or refused and ",name:bad" or "") ..
+        (body:sub(math.max(1, s - 3), s - 1):find("\n\r?\n$") and "" or ",head:cut")
+    end)
+    local out = _M.upload_why_head(body, headers, files, joined)
+    out[#out + 1] = "names:" .. count_occurs(lower(body), "filename")
+    if by then
+      out[#out + 1] = "by:" .. by .. (name:find("[/\\]") and ",slash:1" or "") .. (part or "")
+    end
+    return table.concat(out, ",")
+  end
+
+  -- 414: 402's fields, and how many local and central zip headers the body holds
+  function _M.upload_archive_php_why(body, headers)
+    headers = headers or {}
+    local files = 0
+    local joined = each_multipart_field(body, php_content_type(headers), nil, function() files = files + 1 end)
+    local out = _M.upload_why_head(body, headers, files, joined)
+    out[#out + 1] = "zip:" .. count_occurs(body, "PK\3\4")
+    out[#out + 1] = "dir:" .. count_occurs(body, "PK\1\2")
     return table.concat(out, ",")
   end
 

@@ -319,3 +319,77 @@ func TestUniqIPExemptInjectObserved(t *testing.T) {
 		t.Errorf("ExemptFrac = %.2f, want 0.50", m.ExemptFrac)
 	}
 }
+
+// A client an armed country / ASN / ip policy holds is not counted: the
+// policy challenges or refuses it on every vhost, so it must not put the
+// vhost's other visitors under the vhost's own challenge.
+func TestUniqIPLeavesOutPolicyHeldClients(t *testing.T) {
+	past := time.Now().Add(-time.Minute)
+	cases := []struct {
+		name     string
+		policies []FingerprintPolicy
+		fpPolicy bool // FP_POLICY
+		exempt   bool // CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_EXEMPT
+		want     int
+	}{
+		{"nothing armed", nil, true, true, 60},
+		{"asn challenge", []FingerprintPolicy{{ID: "212238", Kind: "asn", Action: "challenge_v2"}}, true, true, 20},
+		{"asn deny", []FingerprintPolicy{{ID: "212238", Kind: "asn", Action: "deny"}}, true, true, 20},
+		{"another asn", []FingerprintPolicy{{ID: "64500", Kind: "asn", Action: "deny"}}, true, true, 60},
+		{"country", []FingerprintPolicy{{ID: "US", Kind: "country", Action: "challenge"}}, true, true, 20},
+		{"cidr", []FingerprintPolicy{{ID: "198.51.100.0/24", Kind: "ip", Action: "challenge_v2"}}, true, true, 20},
+		{"expired", []FingerprintPolicy{{ID: "212238", Kind: "asn", Action: "deny", ExpiresAt: past}}, true, true, 60},
+		{"FP_POLICY = 0", []FingerprintPolicy{{ID: "212238", Kind: "asn", Action: "deny"}}, false, true, 60},
+		{"UNIQIP_EXEMPT = 0", []FingerprintPolicy{{ID: "212238", Kind: "asn", Action: "deny"}}, true, false, 60},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			resetFPPolicies(t)
+			t.Cleanup(func() { SetFingerprintPolicyGeoResolver(nil) })
+			e := NewEngine(Config{
+				Every:                           time.Second,
+				Window:                          2 * time.Minute,
+				ChallengeSuspiciousUniqIPExempt: c.exempt,
+			})
+			SetFingerprintPolicyGeoResolver(func(ip string) (string, uint64) {
+				if strings.HasPrefix(ip, "198.51.100.") {
+					return "US", 212238
+				}
+				return "GR", 6799
+			})
+			ConfigureFingerprintPolicyEnforcement(c.fpPolicy, nil)
+			SetFingerprintPolicies(c.policies)
+
+			t0 := float64(time.Now().Add(-90 * time.Second).Unix())
+			for i := 0; i < 60; i++ {
+				ip := fmt.Sprintf("198.51.100.%d", i+1)
+				if i >= 40 {
+					ip = fmt.Sprintf("79.129.88.%d", i+1)
+				}
+				uri := "/"
+				if i%2 == 0 {
+					uri = "/__cfm_challenge?next=%2F" // an own request: the two tallies must agree
+				}
+				e.ingest(LogRec{TS: t0 + float64(i), IP: ip, Host: "shop.gr", Method: "get", URI: uri, Status: 200, UA: "mozilla/5.0"}, "raw")
+			}
+			// A WAF hit re-fed to the engine must not count a held client again.
+			e.InjectObserved("198.51.100.1", "shop.gr", "/x", "GET", 403, "WAF_TEST", 0, "ua")
+
+			e.mu.Lock()
+			m := e.snapshotMiniLocked(time.Now(), true)["shop.gr"]
+			e.mu.Unlock()
+			if m.UniqueIPs != c.want {
+				t.Errorf("UniqueIPs = %d, want %d", m.UniqueIPs, c.want)
+			}
+			// The count the arm and the lift read (no own requests): the 30
+			// odd clients, 10 of them people, and the WAF-hit client if it counts.
+			wantNoOwn := 31
+			if c.want == 20 {
+				wantNoOwn = 10
+			}
+			if m.NoOwn == nil || m.NoOwn.UniqueIPs != wantNoOwn {
+				t.Errorf("no-own reading %+v, want UniqueIPs %d", m.NoOwn, wantNoOwn)
+			}
+		})
+	}
+}

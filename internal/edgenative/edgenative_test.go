@@ -45,6 +45,25 @@ func TestGeoNative(t *testing.T) {
 	}
 }
 
+func TestGeoAlone(t *testing.T) {
+	for conf, want := range map[string]bool{
+		"":            false,
+		GeoAloneLine:  false, // the table does not decide
+		GeoNativeLine: false,
+		GeoNativeLine + "\n" + GeoAloneLine + "\n":                true,
+		GeoAloneLine + "\n" + GeoNativeLine:                       true,
+		GeoNativeLine + "\n# " + GeoAloneLine:                     false,
+		GeoNativeLine + "\nmap 1 $cfm_geo_alone { default off; }": false,
+	} {
+		if GeoAlone([]byte(conf)) != want {
+			t.Errorf("%q: want %v", conf, want)
+		}
+	}
+	if !GeoNative([]byte(GeoNativeLine + "\n" + GeoAloneLine)) {
+		t.Error("alone hides native")
+	}
+}
+
 func TestASNShadow(t *testing.T) {
 	var s ASNShadow
 	own := func(ip string) (uint, string, uint64) {

@@ -595,9 +595,10 @@ is the decision log it cites, not a chat):
        Phase 1 builds the engine and moves rule 416 (in shadow since
        2026-12-21); phase 2 (402, 415, 434, 437 and 438 in shadow, and 426, the
        first rule that reads files whole, since 2026-12-24; 421 to 425,
-       430 to 433, 435 and 436, then 403 to 405, 412, 417 and 439, since
-       2026-12-25) moves the rest of the
-       body rules. The speed gain is nil (~0.04 % of a core on earth,
+       430 to 433, 435 and 436, then 403 to 405, 412, 417 and 439, then 401
+       and 414, since 2026-12-25) moves the rest of the
+       body rules. 440 reads the URI and the query too, which the engine does
+       not have before phase 3. The speed gain is nil (~0.04 % of a core on earth,
        `kind=prof`, 2026-12-21). The gains are the whole body and leaving
        LuaJIT.
 
@@ -818,8 +819,9 @@ carries it, then removed with its `edge-native/` record:
      difference in the first readings, NATIVE-GEO.md "G3 and G4 as measured").
      G4 uses them, live the same day: the edge's own client denies, the panel
      ports, and WAF excludes for some countries or ASNs (`docs/waf.md` "For
-     some clients only"). Left: a quiet week, then G5, the Lua and
-     libmaxminddb go. Without it the country is a `resty.maxminddb` lookup cached per
+     some clients only"). Left: G5. Its first step is
+     `cfm edge geo alone on` (off by default, canaries first): the Lua's lookup
+     is not loaded. Then the Lua and libmaxminddb go. Without it the country is a `resty.maxminddb` lookup cached per
      address for 90 s, known only from Step 2b on, and the edge has no ASN.
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into

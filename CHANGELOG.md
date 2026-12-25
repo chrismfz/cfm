@@ -42,6 +42,37 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## 2026.12.25
 
+### Changed
+- **A client an armed country / ASN / ip policy already holds no longer counts
+  toward its site's automatic challenge.** Such a client is challenged or refused on every site by
+  the policy, but its address still counted in the site's unique addresses, so
+  arming a farm's networks from cfm-web left every visitor of the site under the
+  challenge. Now the site's challenge can lift once the other visitors are under
+  the thresholds (after the 20-minute window and the minimum hold). It changes nothing while no such policy
+  is armed. `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_EXEMPT = 0` counts everyone, as
+  before.
+- **WAF rules 401 and 414 (an upload with a file name a server may run, a zip with
+  PHP in it on a Joomla asset upload) also run in cfm-edge's native engine, in
+  shadow.** The Lua still decides, so what is blocked does not change. They need the
+  cfm-edge with engine 6; an older one leaves the two out and says so in
+  `edge_health` (`needs_newer_engine`), which is no fault, so the two packages can be
+  upgraded in any order. Compared only where `cfm edge waf on`
+  (`kind=waf_parity_summary … rule=401` / `414`; `docs/waf.md`).
+
+### Added
+- **`cfm edge geo alone on|off`: run an edge without the Lua's own country
+  lookup, before it is removed.** Off by default, and only after `cfm edge geo
+  native on`. The edge then never loads `cfm_geo.lua` or libmaxminddb: the
+  country comes from cfm-edge's table, and where that has no answer the daemon
+  looks it up, as it does for the ASN. The country is
+  no longer compared with the Lua's (the ASN, from the same table, still is, by
+  the daemon). Only while the table has no answer: a WAF exclude by country does
+  not match, so the rule runs, and a country deny is the daemon's alone, so it
+  waits for a daemon that is down. Not for a node with `[webdetector] ENRICH =
+  0`: its daemon looks up no country. `edge_health` (`native-geo`) says when it is on, how many
+  countries were left to the daemon, and when the edge was not reloaded into or
+  out of it. `cfm edge geo alone off` puts the Lua back.
+
 ### Added
 - **The log shows whom a fleet-wide list of clean networks would spare from a
   site-wide challenge (log only).** With the segment arm a node lets through

@@ -57,7 +57,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 5
+const nativeEngineReleased = 6
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -73,13 +73,14 @@ var nativeLegFields = map[string]bool{
 // "Engine 2") come in with the first rule that uses them, once someone has
 // checked what its twin reads.
 var nativeVocab = map[string]map[string]int{
-	"target": {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2, "field": 2},
+	"target": {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2, "field": 2, "file_name": 2},
 	"transform": {"php": 1, "lowercase": 1, "lua_normalize": 2, "json_unescape_ascii": 2,
 		"json_doc_unescape_ascii": 5, "plus_to_space": 5},
 	"operator": {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2, "prefix": 2},
 	"check": {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3,
 		"php_char_pool": 4, "php_eval_loader_b64": 4, "php_concat_call": 4, "php_decode_chain": 4,
-		"php_webshell_score": 5, "obfuscation_score": 5, "php_numeric_xor": 5},
+		"php_webshell_score": 5, "obfuscation_score": 5, "php_numeric_xor": 5,
+		"upload_filename": 6, "multipart_filenames": 6, "zip_php_entry": 6},
 	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
@@ -272,7 +273,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			if target == "raw" && !head && !whole {
 				add("%sa raw target needs head", at)
 			}
-			if (target == "file" || target == "field") && !rawMax && !whole && !(head && nativeFileHeadRules[id]) {
+			if (target == "file" || target == "field" || target == "file_name") && !rawMax && !whole && !(head && nativeFileHeadRules[id]) {
 				add("%sa %s target needs raw_max", at, target)
 			}
 		}
@@ -440,6 +441,9 @@ var nativeWebshellRules = map[int]bool{
 	433: true, 434: true, 435: true, 436: true, 437: true, 438: true, 404: true, 439: true,
 }
 
+// nativeBodyRules: those whose twin reads all the body it is given.
+var nativeBodyRules = map[int]bool{401: true, 414: true}
+
 var nativeMultipartRE = regexp.MustCompile(`(?m)^\s*multipart\s*=\s*(\d+),`)
 var nativeDeepRE = regexp.MustCompile(`(?m)^_M\.NATIVE_415_BYTES = (\d+)$`)
 var nativeMaxScanRE = regexp.MustCompile(`(?m)^\s*max_scan_len\s*=\s*(\d+)`)
@@ -495,8 +499,11 @@ func nativeLua(t *testing.T) (sources map[int]string, reads func(id int) int, bo
 		412: one(detectors, nativePolyglotRE) + 1,
 		417: one(waf, nativeDeepScanRE),
 	}
+	bodyMax = one("../../configs/lua/cfm_cfg.lua", nativeBodyMaxRE)
 	return sources, func(id int) int {
 		switch {
+		case nativeBodyRules[id]:
+			return bodyMax
 		case own[id] > 0:
 			return own[id]
 		case nativeDeepRules[id]:
@@ -505,7 +512,7 @@ func nativeLua(t *testing.T) (sources map[int]string, reads func(id int) int, bo
 			return webshell
 		}
 		return maxScan
-	}, one("../../configs/lua/cfm_cfg.lua", nativeBodyMaxRE)
+	}, bodyMax
 }
 
 func TestNativeWAFRules_Schema(t *testing.T) {
@@ -835,7 +842,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"402", "403", "404", "405", "412", "415", "417", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439"}
+	want := []string{"401", "402", "403", "404", "405", "412", "414", "415", "417", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

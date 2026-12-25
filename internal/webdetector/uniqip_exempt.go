@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Vhost uniqIP count: who a vhost-wide challenge cannot reach.
+// Vhost uniqIP count: who a vhost-wide challenge cannot reach, or need not.
 //
 // The suspicious-vhost trip (tripReasonBase) arms a vhost-wide challenge once
 // UniqueIPs crosses CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_ON / _MAX. That count
@@ -45,7 +45,15 @@ import (
 // from the bypass list / good-bot exemption it is also on) and it is both
 // challenged and counted again.
 //
-// It errs toward COUNTING wherever it cannot match the edge cheaply, never
+// Beside that mirror, a client an armed client policy covers (country / ASN /
+// ip, cfm-web's arms) is not counted either (policyHoldsClient): the policy
+// challenges or refuses it on every vhost already, so a vhost-wide challenge
+// adds nothing for it, and counting it kept a site's visitors under the
+// challenge its already challenged farm set off (www.inharmony.gr,
+// 2026-12-25). A client that solved the policy's challenge would pass the
+// vhost's too. The policy lapsing or lifted counts it again.
+//
+// The mirror errs toward COUNTING wherever it cannot match the edge cheaply, never
 // the other way, so a client the edge would challenge is always counted:
 //   - the good-bot check reads the cache only and never starts a verify: the
 //     edge verifies a crawler once a challenge is on (and Google, Bing and
@@ -110,8 +118,20 @@ func (b *NginxBridge) vhostChallengeExemptClient(ip, host, ua string, bypass boo
 	return false
 }
 
+// policyHoldsClient reports whether a live client policy (country, ASN or ip;
+// any action) covers ip, by the same store the decision reads (ClientPolicy:
+// expiry and FP_POLICY apply). A tls policy is not read here: a log line does
+// not say the edge acted on one. The country and ASN come from the daemon's
+// databases; where the edge's own table names another network for an address
+// (decidingEdgeASN), count and decision can differ on it. Costs nothing while
+// no client policy is armed, else one mmdb read per ingested request.
+func policyHoldsClient(ip string) bool {
+	return ClientPolicyForIP(ip).Action != ""
+}
+
 // countedUniqueIPs is the vhost uniqIP count: the distinct clients in counts
-// that sent at least one request vhostChallengeExemptClient did not exempt.
+// that sent at least one request neither vhostChallengeExemptClient exempted
+// nor a client policy held (policyHoldsClient).
 // An IP counts as soon as one of its requests could be challenged (a crawler
 // IP that also sends a browser UA a ua= rule does not cover). A client is its
 // address, an IPv6 one its /64 (ipkey.Client: a count, not a ban, so no

@@ -104,7 +104,7 @@ func TestGeoEdgeOnOff(t *testing.T) {
 	if rc := run([]string{"geo", "on"}, d); rc != 0 || strings.Join(f.calls, " ") != "test reload" {
 		t.Fatalf("on: rc=%d calls=%v %s", rc, f.calls, out)
 	}
-	if got := geoDrop(); got != geoDropInText(false) || !strings.Contains(got, "\ncfm_geo_table "+edgegeo.Path+";\n") || !edgenative.GeoOn([]byte(got)) {
+	if got := geoDrop(); got != geoDropInText(false, false) || !strings.Contains(got, "\ncfm_geo_table "+edgegeo.Path+";\n") || !edgenative.GeoOn([]byte(got)) {
 		t.Fatalf("drop-in %q", got)
 	}
 	out.Reset()
@@ -183,7 +183,7 @@ func TestGeoEdgeOnNotIncluded(t *testing.T) {
 func TestGeoEdgeDowngrade(t *testing.T) {
 	f := &geoFake{bin: "old", master: "old", active: "active"}
 	d, out := setupGeoEdge(t, f, true)
-	if err := os.WriteFile(geoDropIn, []byte(geoDropInText(false)), 0o644); err != nil {
+	if err := os.WriteFile(geoDropIn, []byte(geoDropInText(false, false)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if rc := run([]string{"geo"}, d); rc != 1 || !strings.Contains(out.String(), "BROKEN") {
@@ -207,7 +207,7 @@ func TestGeoEdgeNative(t *testing.T) {
 			t.Fatalf("%s: rc=%d calls=%v drop=%q\n%s", cmd, got, f.calls, geoDrop(), out)
 		}
 	}
-	shadow, native := geoDropInText(false), geoDropInText(true)
+	shadow, native := geoDropInText(false, false), geoDropInText(true, false)
 	if !edgenative.GeoOn([]byte(native)) || !edgenative.GeoNative([]byte(native)) || edgenative.GeoNative([]byte(shadow)) {
 		t.Fatalf("the texts: %q %q", shadow, native)
 	}
@@ -253,11 +253,46 @@ func TestGeoEdgeNative(t *testing.T) {
 	step("geo", 0, "# "+big, "", "without cfm_geo_table")
 	step("geo on", 0, shadow, "test reload", "on, shadow")
 	step("geo native on", 0, native, "test reload", "it DECIDES")
+
+	// alone: only over native; a step up or down leaves the other as it is
+	alone := geoDropInText(true, true)
+	if !edgenative.GeoOn([]byte(alone)) || !edgenative.GeoAlone([]byte(alone)) || edgenative.GeoAlone([]byte(native)) {
+		t.Fatalf("the texts: %q %q", native, alone)
+	}
+	step("geo alone on", 0, alone, "test reload", "ALONE")
+	step("geo", 0, alone, "", "ALONE")
+	step("geo on", 0, alone, "test reload", "ALONE")
+	step("geo native on", 0, alone, "test reload", "ALONE")
+	f.tErr = true
+	step("geo alone off", 1, alone, "test", "failed")
+	f.tErr = false
+	step("geo alone off", 0, native, "test reload", "the ASN (")
+	step("geo alone off", 0, native, "test reload", "the ASN (") // an earlier reload may have failed
+	step("geo alone on", 0, alone, "test reload", "ALONE")
+	step("geo native off", 0, shadow, "test reload", "on, shadow")
+	step("geo alone on", 1, shadow, "", "does not decide yet")
+	step("geo alone off", 0, shadow, "test reload", "on, shadow")
+	step("geo alone", 2, shadow, "", "edge geo alone: on or off")
+	step("geo off", 0, "none", "test reload", "off")
+	step("geo alone on", 1, "none", "", "does not decide yet")
+	step("geo alone off", 0, "none", "test reload", "does not read the table (reloaded")
+	own(big + edgenative.GeoNativeLine + "\n")
+	step("geo alone on", 1, big+edgenative.GeoNativeLine+"\n", "", "add or remove `"+edgenative.GeoAloneLine)
+	step("geo alone off", 1, big+edgenative.GeoNativeLine+"\n", "", "the operator's own")
+	step("geo on", 0, native, "test reload", "it DECIDES")
 	// the way back asks neither for a table nor for a running edge
 	if err := os.Remove(edgegeo.Path); err != nil {
 		t.Fatal(err)
 	}
 	step("geo native on", 1, native, "", "no table to read")
+	db := t.TempDir()
+	if err := os.WriteFile(filepath.Join(db, "GeoLite2-ASN.mmdb"), mmdbtest.Build("GeoLite2-ASN", mmdbtest.ASNRecord(6799, "OTE")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := edgegeo.Update([]string{db}, edgegeo.Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	step("geo alone on", 1, native, "", "no country database")
 	f.active = "inactive"
 	step("geo native off", 0, shadow, "test", "on, shadow")
 	step("geo off", 0, "none", "test", "off")

@@ -59,7 +59,7 @@ local function hex(v)
   return v and (v:gsub(".", function(c) return ("%02x"):format(c:byte()) end)) or "nil"
 end
 local function bit(v) return v and "1" or "0" end
--- rules 403 to 405, 412, 417 and 439 on a whole request: its Content-Type lines,
+-- rules 401, 403 to 405, 412, 414, 417 and 439 on a whole request: its Content-Type lines,
 -- each with a \n behind it, a \0, the body
 local function request(f)
   return function(s)
@@ -78,6 +78,8 @@ local ask = {
   rule_412 = request(det.detect_polyglot_upload),
   rule_417 = request(function(b, h) return det.detect_php_webshell_body(b, h, 32768) end),
   rule_439 = request(det.detect_php_numeric_xor_obfuscation),
+  rule_401 = request(function(b, h) return det.upload_filename_kind(det.detect_upload_filename(b, h)) end),
+  rule_414 = request(function(b, h) return det.upload_archive_kind(det.detect_upload_archive_php(b, h)) end),
   php_short_echo = function(s) return bit(short_echo(s)) end,
   -- detect_upload_content's own condition (rule_402 runs all of it)
   php_opener_loose = function(s)
@@ -150,7 +152,7 @@ for name in pairs(ask) do
   local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name == "rule_430" and 9
     or name == "rule_432" and 8 or name == "rule_421" and 4 or name == "rule_412" and 4
     or (name == "rule_404" or name == "rule_417") and 12 or (name == "rule_403" or name == "rule_405") and 20
-    or name:sub(1, 8) == "rule_415" and 4 or 2
+    or name:sub(1, 8) == "rule_415" and 4 or name == "rule_401" and 24 or name == "rule_414" and 8 or 2
   if s.n < 80 or s.kinds < kinds then
     fails = fails + 1
     io.stderr:write(("FAIL: %s: %d lines, %d answers in the fixture\n"):format(name, s.n, s.kinds))

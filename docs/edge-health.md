@@ -616,7 +616,14 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
 `NATIVE-GEO.md`, phase G2): `$cfm_geo_cc` and `$cfm_asn` answer, and nothing
 decides from them. `cfm edge geo native on` (G3) lets them decide: the Lua's
 lookup and the daemon's run only where the table has no answer, and to compare.
-`cfm edge geo native off` goes back to shadow. Two comparisons run, IPv4 and
+`cfm edge geo native off` goes back to shadow. `cfm edge geo alone on` (the
+first step of G5) leaves the Lua's lookup out: it is not loaded, the daemon alone
+is behind the table, and the country is compared no more. While the table has no
+answer, a WAF exclude by country then does not match, and a country deny is the
+daemon's alone: it fails open while the daemon is down, where the edge's last
+list would have covered it, and for cleared clients it is asked at most 200
+times a second per node (`IP_RPC_BUDGET`), so a large burst is refused by degrees. On a node with `[webdetector] ENRICH = 0` the
+daemon looks up no country: do not use it there. Two comparisons run, IPv4 and
 IPv6 apart:
 
 - the country: `cfm_native.lua` compares it with `cfm_geo.lua`'s at every real
@@ -637,12 +644,15 @@ IPv6 apart:
 
 - no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), it is off;
 - the table loaded, no difference: `ok`, with the counts (`measured: false`
-  until both the country and the ASN were compared at least once);
+  until both the country and the ASN were compared at least once; alone, the ASN);
 - where the table decides, the finding says so, with how many countries came
   from it (counted by 16 per worker) and how many times the Lua was asked. The
   first moments after an edge restart are such times: a new table is empty until
   it is read. `warn` when the last was within 15 min, they are at least 20 and
   more than 1 in 100;
+- alone: the finding says so, with the ASN's counts and how many countries were
+  left to the daemon (`none`, `none_at`; the same `warn` for too many). `warn`
+  when the drop-in and the running Lua disagree on it;
 - the drop-in and the running Lua disagree on who decides (no reload since, or
   a Lua older than the drop-in): `warn`; so is an edge that still reads the
   table after `cfm edge geo off`;
