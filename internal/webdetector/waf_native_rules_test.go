@@ -1,11 +1,14 @@
 package webdetector
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
 	"regexp"
+	"regexp/syntax"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,6 +92,11 @@ var nativeWholeRules = map[int]bool{426: true}
 // that no rule this lets through is left out for one. Needles count once per
 // target.
 const nativeWholeNeedleMin, nativeWholeNeedleMax, nativeWholeNeedles = 5, 256, 16
+
+// looksForTheEnd: whether a pattern holds a $, \z or (?m)$.
+func looksForTheEnd(x *syntax.Regexp) bool {
+	return x.Op == syntax.OpEndText || x.Op == syntax.OpEndLine || slices.ContainsFunc(x.Sub, looksForTheEnd)
+}
 
 // nativeRuleProblems checks one rule: the engine's schema, the registry, and
 // what CFM's readers can take today.
@@ -175,7 +183,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 
 	// cond: where / tf / match, of the rule, a leg or an all_of entry
 	wholeNeedles := 0
-	cond := func(at string, m map[string]json.RawMessage) {
+	// `guard`: an all_of entry, which the engine reads only after a hit
+	cond := func(at string, m map[string]json.RawMessage, guard bool) {
 		num := func(k string) bool {
 			v, ok := m[k]
 			if !ok {
@@ -255,20 +264,36 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				_ = json.Unmarshal(o["v"], &name)
 				vocab(at, "check", name)
 			}
+			if op == "pm" || op == "pm_all" || op == "prefix" {
+				// what the engine takes (1 to 1024), and what can match: a needle is
+				// looked for as it is written, in the value the transforms leave
+				var l []string
+				if err := json.Unmarshal(o["v"], &l); err != nil || len(l) == 0 || len(l) > 1024 || slices.Contains(l, "") {
+					add("%s%s %s: 1 to 1024 strings", at, op, o["v"])
+				}
+				for _, s := range l {
+					if slices.Contains(tf, "lowercase") && strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+						add("%s%s %q: never in a lowercased value", at, op, s)
+					}
+				}
+			}
 			if op == "rx" {
 				// Go's syntax is close to the engine's (regex-syntax): a typo shows
 				// here, the engine itself has the last word (cfm-edge's cfm-conf.sh)
 				var re string
 				if err := json.Unmarshal(o["v"], &re); err != nil || re == "" {
 					add("%srx %s: a pattern", at, o["v"])
-				} else if _, err := regexp.Compile(re); err != nil {
+				} else if x, err := syntax.Parse(re, syntax.Perl); err != nil {
 					add("%srx: %v", at, err)
+				} else if (head || bytes.Contains(m["where"], []byte(`"raw_head"`))) && looksForTheEnd(x) {
+					add("%srx: no $ with a head: the first bytes have no end", at)
 				}
 				// operators run in order: a string first keeps the pattern off
-				// every body that lacks it. raw_head is 256 bytes at most
+				// every body that lacks it. An all_of entry on raw_head (256 bytes at
+				// most) needs none: it costs a clean body nothing
 				var first string
 				_ = json.Unmarshal(match[0]["op"], &first)
-				short := len(where) == 1 && string(where[0]["t"]) == `"raw_head"`
+				short := guard && len(where) == 1 && string(where[0]["t"]) == `"raw_head"`
 				if !short && ((first != "pm" && first != "pm_all") || match[0]["negate"] != nil) {
 					add("%srx: a pm or pm_all first", at)
 				}
@@ -311,13 +336,13 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		if err := json.Unmarshal(m["tag"], &tag); err != nil || !nativeTagRE.MatchString(tag) {
 			add("%stag %s: 1 to 64 of A-Z 0-9 _", at, m["tag"])
 		}
-		cond(at, m)
+		cond(at, m, false)
 	}
 	if _, ok := r["all_of"]; ok {
 		for i, c := range list("all_of") {
 			at := fmt.Sprintf("all_of #%d: ", i)
 			fields(at, c, map[string]bool{"where": true, "tf": true, "match": true, "head": true})
-			cond(at, c)
+			cond(at, c, true)
 		}
 	}
 	if _, ok := r["legs"]; ok {
@@ -329,7 +354,11 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				add("%s next to legs: it belongs to each leg", k)
 			}
 		}
-		for i, l := range list("legs") {
+		legs := list("legs")
+		if len(legs) > 16 {
+			add("%d legs: the engine takes 16", len(legs))
+		}
+		for i, l := range legs {
 			at := fmt.Sprintf("leg #%d: ", i)
 			fields(at, l, nativeLegFields)
 			tagged(at, l)
@@ -499,6 +528,14 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		{`"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw"}], "head": 2048, "match": [{"op": "rx", "v": "^a"}]}],`, "all_of #0: rx: a pm or pm_all first"},
 		{`"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw_head"}, {"t": "raw"}], "head": 2048, "match": [{"op": "rx", "v": "^a"}]}],`, "all_of #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "rx", "v": "a"}`, "leg #0: rx: a pm or pm_all first"},
+		{`"where": [{"t": "raw"}], "head": 2048,
+   "tf": ["lowercase"], "match": [{"op": "pm", "v": ["<?php"]}]`, `"where": [{"t": "raw_head"}], "match": [{"op": "rx", "v": "^a"}]`, "leg #0: rx: a pm or pm_all first"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": ["<?php"]}, {"op": "rx", "v": "a(?:b|c$)"}`, "leg #0: rx: no $ with a head"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "prefix", "v": []}`, "leg #0: prefix []: 1 to 1024 strings"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": "<?php"}`, "leg #0: pm \"<?php\": 1 to 1024 strings"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm_all", "v": ["a", ""]}`, "leg #0: pm_all [\"a\", \"\"]: 1 to 1024 strings"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "prefix", "v": ["%PDF-"]}`, `leg #0: prefix "%PDF-": never in a lowercased value`},
+		{`"legs": [`, `"legs": [` + strings.Repeat(`{"tag": "A", "where": [{"t": "raw_head"}], "match": [{"op": "pm", "v": ["a"]}]},`, 15), "17 legs: the engine takes 16"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "rx", "v": "a"}, {"op": "pm", "v": ["<?php"]}`, "leg #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": ["<?php"], "negate": true}, {"op": "rx", "v": "a"}`, "leg #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": ["<?php"]}, {"op": "rx", "v": "(a"}`, "leg #0: rx: error parsing regexp"},
