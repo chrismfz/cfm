@@ -28,6 +28,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   fleet; `fleet_clean=` on the challenge lines and `seg_fleet=` on
   `arm_outcome` say who it would have added. Nothing decides from it. It needs a
   cfm-web that serves the list; without one both stay unreported.
+- **The challenge log says when an automatic site-wide challenge would not have
+  opened without the clients the group challenge already holds** (log only, nothing decides from
+  it). The unique-address count that arms a site still includes them, so a farm
+  that is already challenged puts every visitor of the site under a challenge.
+  `auto_on` now carries `uniq_no_group=` (the count without them) and
+  `group_rule=skip|arm`; `action=would_lift_group` names a site whose challenge
+  would have ended without them.
+
+## 2026.12.25
+
+### Added
 - **The panel ports (2083 / 2087 / 2096) use cfm-edge's own country and ASN.**
   Where `cfm edge geo native on`, the login page's question to the daemon
   carries the country, so a new address no longer passes a country deny, or a
@@ -35,21 +46,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   ASN / ip deny refuses a panel login at the edge, without asking the daemon;
   with `log` (default) the answers are compared, as on the web. The API, SSO and
   transfer paths are untouched.
-- **The challenge log says when an automatic site-wide challenge was opened only
-  by clients the group challenge already holds** (log only, nothing decides from
-  it). The unique-address count that arms a site still includes them, so a farm
-  that is already challenged puts every visitor of the site under a challenge.
-  `auto_on` now carries `uniq_no_group=` (the count without them) and
-  `group_rule=skip|arm`; `action=would_lift_group` names a site only they keep
-  challenged.
 
 ### Fixed
 - **A client that an armed country / ASN / ip deny refuses on a panel port no
   longer collects 403s toward a `403_flood` ban.** Those refusals were logged
   under the listener's name instead of `cfm_block_policy`, so a client that kept
   trying could get an nft ban that outlived the deny.
-
-## 2026.12.25
 
 ### Added
 - **A WAF exclude can be for some countries or ASNs only** (`cfm webtop waf
