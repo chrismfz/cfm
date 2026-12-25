@@ -87,7 +87,7 @@ var certsConfirmWait = 20 * time.Second
 // certsPoll is the pause between two reads of the log.
 var certsPoll = time.Second
 
-// The Lua's lines (configs/lua/sslcollector.lua, serve_on and set_cert).
+// The Lua's lines (edge-native/0002-certificate-store/original/sslcollector.lua, serve_on and set_cert).
 const (
 	certsLineOn      = "[sslcollector] native serving on in this worker"
 	certsLineOffErr  = "[sslcollector] native serving off in this worker"
@@ -290,7 +290,7 @@ func runCerts(args []string, d deps) int {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	if sub != "status" && certsShippedRefusal(d, args) {
+	if sub != "status" && (certsShippedRefusal(d, args) || luaGoneRefusal(d, args)) {
 		return 1
 	}
 	switch sub {
@@ -362,6 +362,33 @@ func certsShippedRefusal(d deps, args []string) bool {
 	}
 	fmt.Fprintf(d.errOut, "edge certs: %s %s: nothing to switch here, nothing changed: cfm-edge's own store answers every handshake by CFM's configuration (%s) and there is no Lua store to go back to; %s\n",
 		args[0], args[1], edgecerts.MainConf, edgecerts.ShippedWayBack)
+	return true
+}
+
+// luaStoreGone reports whether this CFM has no Lua certificate store (it left
+// the package on 2026-12-25). An error that is not "no such file" says nothing.
+var luaStoreGone = func() bool {
+	_, err := os.Stat("/var/lib/cfm/lua/sslcollector.lua")
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// luaGoneRefusal refuses an off that would hand handshakes to a Lua store that
+// is not there: every site would get the self-signed certificate. That is an
+// older live configuration (its deploy was refused) under a CFM without it.
+func luaGoneRefusal(d deps, args []string) bool {
+	if len(args) != 2 || args[1] != "off" {
+		return false
+	}
+	switch args[0] {
+	case "own", "alone", "native", "serve":
+	default:
+		return false
+	}
+	s := d.certs()
+	if !s.Exists || !luaStoreGone() {
+		return false
+	}
+	fmt.Fprintf(d.errOut, "edge certs: %s off: refused, nothing changed: this CFM has no Lua certificate store, so every site would lose its certificate; %s still has an older configuration: deploy CFM's (/usr/share/cfm/scripts/package-proxy-config-deploy.sh), or install the previous CFM package\n", args[0], edgecerts.MainConf)
 	return true
 }
 

@@ -127,7 +127,7 @@ grep -qF 'cfm-lua-certs-guard: begin' <<<"$pre_body" || fail "$SPEC: the cfm-lua
 G="$(mktemp -d)"; trap 'rm -rf "$G"' EXIT
 grep -v '^cfm_lua_certs_guard || exit 1$' <<<"$guard" >"$G/guard.sh"
 [ "$(grep -c '^cfm_lua_certs_guard || exit 1$' <<<"$guard")" = 1 ] || fail "the cfm-lua-certs-guard is not called"
-mkdir -p "$G/bin"; printf '#!/bin/sh\n[ -f "%s/answer" ] && cat "%s/answer"\n' "$G" "$G" >"$G/bin/curl"; chmod +x "$G/bin/curl"
+mkdir -p "$G/bin"; printf '#!/bin/sh\ncase "$*" in "-q --noproxy * "*) ;; *) echo proxy page; exit 0 ;; esac\n[ -f "%s/answer" ] && cat "%s/answer"\n' "$G" "$G" >"$G/bin/curl"; chmod +x "$G/bin/curl"
 LUA_CONF='    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }'
 OWN='cfm_certs_shadow /x/dump.json serve=on blob=on callback=on alone=on own=on;'
 # guard_case WANT(ok|refuse) WHAT MAIN PANEL DROPIN ANSWER [nolua]

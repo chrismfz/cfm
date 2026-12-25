@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,21 +23,25 @@ var errKeyUnusable = errors.New("key file missing or empty")
 // errNoPEMBlock: the cert file holds no PEM block.
 var errNoPEMBlock = errors.New("cert file has no PEM block")
 
-// errPairTooBig: a pair past maxPairFile or maxPairCost.
+// errPairTooBig: a pair the edge's list has no room for.
 var errPairTooBig = errors.New("certificate files too big to serve")
 
-// The payload repeats a pair's PEMs once per name, for every site of the node
-// in one file, and cfm-edge refuses that file whole over one string past 1 MiB
-// or 256 MiB in all: no site's renewal would reach the edge any more. On a
-// Virtualmin node the files are the tenant's own. So one pair may bring this
-// much and no more; past it its names are left out, and the rest goes on. A
-// certificate with its chain and key is under 10 KB (the fleet's largest,
-// 2026-12-25: 6865 bytes); the largest file that is not a mistake is a whole
-// system CA bundle named as the chain, some 200 KB. The cert and the chain go
-// out as one string, so two of the largest still fit in 1 MiB.
+// What cfm-edge takes. The payload repeats a pair's PEMs once per name, for
+// every site of the node in one file, and past any of these the edge refuses
+// that file WHOLE: no site's renewal reaches it any more, and an edge that
+// starts has no certificate. On a Virtualmin node the files are the tenant's
+// own. So the daemon keeps its list inside them, and leaves out what costs most
+// when it would not be: never a pair because of what else its files hold (only
+// the PEM blocks go out). A certificate with its chain and key is under 10 KB
+// (the fleet's largest, 2026-12-25: 6919 bytes), and the fleet's largest list,
+// 7300 names, 58 MB.
 const (
-	maxPairFile = 400 << 10 // each of the cert, key and chain files
-	maxPairCost = 32 << 20  // the three, times the names
+	maxPairFile = 4 << 20       // a file read at all
+	maxPairText = blobMaxString // the certificates, or the key, as sent
+	// the edge's limits are 256 MiB for the file and 96 MiB for its store
+	// (max=); the margin is for JSON's escapes, names and the index
+	maxListBytes  = 200 << 20
+	maxStoreBytes = 80 << 20
 )
 
 type Pair struct {
@@ -65,6 +70,7 @@ func (c *Collector) Refresh(ctx context.Context) error {
 	prev := c.entriesByPair()
 	seen := map[pairKey]bool{}
 	failed := map[pairKey]bool{}
+	tooBig := map[pairKey]bool{}
 
 	add := func(e *Entry) {
 		// track known files for stat loop.
@@ -110,7 +116,11 @@ func (c *Collector) Refresh(ctx context.Context) error {
 		seen[k] = true
 		e, err := c.buildPair(k, p, now)
 		if err != nil {
-			if errors.Is(err, errKeyMismatch) {
+			if errors.Is(err, errPairTooBig) {
+				tooBig[k] = true
+				c.tellTooBig(k, err, now)
+			}
+			if errors.Is(err, errKeyMismatch) || errors.Is(err, errPairTooBig) {
 				// watched like an indexed pair's, so the write that makes
 				// the pair whole is seen by the stat loop
 				nextFiles[absClean(p.CertPath)] = struct{}{}
@@ -119,9 +129,6 @@ func (c *Collector) Refresh(ctx context.Context) error {
 			// A pair indexed before that fails now keeps its entry for a
 			// while: see buildFailCarry.
 			failed[k] = true
-			if errors.Is(err, errPairTooBig) {
-				c.tellTooBig(k, err, now)
-			}
 			old := prev[k]
 			if old == nil || !c.carryOver(k, now) {
 				continue
@@ -154,12 +161,18 @@ func (c *Collector) Refresh(ctx context.Context) error {
 		}
 	}
 
+	for _, e := range leaveOutTheLargest(nextExact, nextWild, maxListBytes, maxStoreBytes) {
+		k := pairKeyOf(e.CertPath, e.KeyPath)
+		tooBig[k] = true
+		c.tellTooBig(k, fmt.Errorf("%w: %s: %d names, %d bytes each, and the whole list is over what the edge takes", errPairTooBig, e.CertPath, len(e.Names), e.cost), now)
+	}
+
 	c.mu.Lock()
 	c.exact = nextExact
 	c.wildSuffix = nextWild
 	c.mu.Unlock()
 	c.forgetStats() // the old maps go now, not at the next /stats
-	c.forgetBuildFailures(failed)
+	c.forgetBuildFailures(failed, tooBig)
 	c.forgetKeyChecks(seen)
 
 	c.filesMu.Lock()
@@ -248,12 +261,15 @@ func (c *Collector) tellTooBig(k pairKey, err error, now time.Time) {
 		c.tooBigTold = map[pairKey]time.Time{}
 	}
 	c.tooBigTold[k] = now
+	if c.cfg.ReadOnly {
+		return // `cfm ssl`: a line would go to stdout, ahead of its --json
+	}
 	logging.Logf("[sslcollector] %v: its names are left out, the others are served", err)
 }
 
 // forgetBuildFailures drops the failure clock of every pair that did not fail
 // in this Refresh (it built again, or is no longer discovered).
-func (c *Collector) forgetBuildFailures(failed map[pairKey]bool) {
+func (c *Collector) forgetBuildFailures(failed, tooBig map[pairKey]bool) {
 	c.carryMu.Lock()
 	defer c.carryMu.Unlock()
 	for k := range c.buildFailSince {
@@ -262,10 +278,103 @@ func (c *Collector) forgetBuildFailures(failed map[pairKey]bool) {
 		}
 	}
 	for k := range c.tooBigTold {
-		if !failed[k] {
+		if !tooBig[k] {
 			delete(c.tooBigTold, k)
 		}
 	}
+}
+
+// pairCost is what a pair adds to the payload per name: its files' sizes, or,
+// where one is large, what of them would be sent.
+func pairCost(p Pair, certSize int64, stK, stChain os.FileInfo) (int64, error) {
+	size, largest := certSize, certSize
+	for _, f := range []struct {
+		path string
+		st   os.FileInfo
+	}{{p.KeyPath, stK}, {p.ChainPath, stChain}} {
+		if f.st == nil {
+			continue
+		}
+		if f.st.Size() > maxPairFile {
+			return 0, fmt.Errorf("%w: %s is over %d bytes", errPairTooBig, f.path, maxPairFile)
+		}
+		size += f.st.Size()
+		largest = max(largest, f.st.Size())
+	}
+	if largest <= 64<<10 {
+		return size, nil
+	}
+	certs, err := assembleCertPEM(p.CertPath, p.ChainPath)
+	if err != nil {
+		return 0, err
+	}
+	key, err := os.ReadFile(p.KeyPath)
+	if err != nil {
+		return 0, err
+	}
+	key = privateKeyBlocksOnly(key)
+	if len(certs) > maxPairText || len(key) > maxPairText {
+		return 0, fmt.Errorf("%w: %s: %d bytes of certificates, %d of key", errPairTooBig, p.CertPath, len(certs), len(key))
+	}
+	return int64(len(certs) + len(key)), nil
+}
+
+// leaveOutTheLargest takes the costliest pairs out of the index until the list
+// fits (listBytes with a name's every copy, storeBytes with each pair once),
+// and returns them.
+func leaveOutTheLargest(exact, wild map[string]*Entry, listBytes, storeBytes int64) []*Entry {
+	names := map[*Entry]int64{}
+	for _, m := range []map[string]*Entry{exact, wild} {
+		for _, e := range m {
+			names[e]++
+		}
+	}
+	const perName = 512 // the entry around the PEMs
+	inList := func(e *Entry) int64 { return (e.cost + perName) * names[e] }
+	inStore := func(e *Entry) int64 { return e.cost }
+	var list, store int64
+	for e := range names {
+		list += inList(e)
+		store += inStore(e)
+	}
+	var out []*Entry
+	drop := func(cost func(*Entry) int64, over func() bool) {
+		if !over() {
+			return
+		}
+		es := make([]*Entry, 0, len(names))
+		for e := range names {
+			es = append(es, e)
+		}
+		sort.Slice(es, func(i, j int) bool {
+			if a, b := cost(es[i]), cost(es[j]); a != b {
+				return a > b
+			}
+			return es[i].CertPath+es[i].KeyPath < es[j].CertPath+es[j].KeyPath
+		})
+		for _, e := range es {
+			if !over() {
+				return
+			}
+			list -= inList(e)
+			store -= inStore(e)
+			delete(names, e)
+			out = append(out, e)
+		}
+	}
+	drop(inStore, func() bool { return store > storeBytes })
+	drop(inList, func() bool { return list > listBytes })
+	if len(out) == 0 {
+		return nil
+	}
+	for _, m := range []map[string]*Entry{exact, wild} {
+		for n, e := range m {
+			if _, ok := names[e]; !ok {
+				delete(m, n)
+			}
+		}
+	}
+	return out
 }
 
 func buildEntry(p Pair, now time.Time) (*Entry, error) {
@@ -328,21 +437,9 @@ func buildEntryCert(p Pair, now time.Time) (*Entry, *x509.Certificate, error) {
 		stChain, _ = os.Stat(p.ChainPath)
 	}
 
-	size := int64(len(b))
-	for _, f := range []struct {
-		path string
-		st   os.FileInfo
-	}{{p.KeyPath, stK}, {p.ChainPath, stChain}} {
-		if f.st == nil {
-			continue
-		}
-		if f.st.Size() > maxPairFile {
-			return nil, nil, fmt.Errorf("%w: %s is over %d bytes", errPairTooBig, f.path, maxPairFile)
-		}
-		size += f.st.Size()
-	}
-	if size*int64(len(names)) > maxPairCost {
-		return nil, nil, fmt.Errorf("%w: %s: %d names of %d bytes each", errPairTooBig, p.CertPath, len(names), size)
+	cost, err := pairCost(p, int64(len(b)), stK, stChain)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	fp := sha256.Sum256(cert.Raw)
@@ -358,6 +455,7 @@ func buildEntryCert(p Pair, now time.Time) (*Entry, *x509.Certificate, error) {
 		SelfSigned:  isSelfSigned(cert),
 		Fingerprint: hex.EncodeToString(fp[:]),
 		LastSeen:    now,
+		cost:        cost,
 	}
 	if stC != nil {
 		e.CertMTime = stC.ModTime()

@@ -3,6 +3,8 @@ package sslcollector
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -11,28 +13,76 @@ import (
 	"time"
 )
 
-// One tenant's oversized file must cost its own names only: cfm-edge refuses
-// the whole dump.json over one string past 1 MiB.
-func TestAnOversizedPairIsLeftOutAlone(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name string, b []byte) string {
-		p := filepath.Join(dir, name)
+// One tenant's files must never cost the node its list: cfm-edge refuses
+// dump.json whole over one string past 1 MiB, or a file past 256 MiB.
+
+func pairIn(t *testing.T, dir, name string, cert, key, chain []byte) Pair {
+	t.Helper()
+	write := func(ext string, b []byte) string {
+		p := filepath.Join(dir, name+ext)
 		if err := os.WriteFile(p, b, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
-	pad := bytes.Repeat([]byte("trailing text\n"), 100_000) // 1.4 MB
-	_, _, goodCert, goodKey := genTestCert(t, "good.example.gr", nil, nil)
-	_, _, bigCert, bigKey := genTestCert(t, "big.example.gr", nil, nil)
-	good := Pair{Source: SrcVirtualmin, CertPath: write("good.cert", goodCert), KeyPath: write("good.key", goodKey)}
-	bigs := map[string]Pair{
-		"cert":  {CertPath: write("a.cert", append(bytes.Clone(bigCert), pad...)), KeyPath: write("a.key", bigKey)},
-		"key":   {CertPath: write("b.cert", bigCert), KeyPath: write("b.key", append(bytes.Clone(bigKey), pad...))},
-		"chain": {CertPath: write("c.cert", bigCert), KeyPath: write("c.key", bigKey), ChainPath: write("c.ca", append(bytes.Clone(bigCert), pad...))},
+	p := Pair{Source: SrcVirtualmin, CertPath: write(".cert", cert), KeyPath: write(".key", key)}
+	if chain != nil {
+		p.ChainPath = write(".ca", chain)
 	}
+	return p
+}
+
+// Text around the PEM blocks, whatever its bytes, costs a pair nothing: it is
+// served, without the text.
+func TestTextAroundThePEMIsNotSent(t *testing.T) {
+	_, _, cert, key := genTestCert(t, "a.example.gr", nil, nil)
+	for name, pad := range map[string][]byte{
+		"text":         bytes.Repeat([]byte("trailing text\n"), 100_000),
+		"not UTF-8":    bytes.Repeat([]byte{0xff}, 1<<20),
+		"control byte": bytes.Repeat([]byte{1}, 1<<20),
+	} {
+		t.Run(name, func(t *testing.T) {
+			with := func(b []byte) []byte { return append(append(bytes.Clone(b), pad...), '\n') }
+			p := pairIn(t, t.TempDir(), "a", with(cert), with(key), with(cert))
+			discoverPairsHook = func() []Pair { return []Pair{p} }
+			defer func() { discoverPairsHook = nil }()
+			c := New(Config{ReadOnly: true})
+			if err := c.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			if _, err := c.writePayload(&buf, nil); err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Exact []struct {
+					Cert string `json:"cert_pem"`
+					Key  string `json:"key_pem"`
+				}
+			}
+			if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Exact) != 1 || got.Exact[0].Cert != string(cert)+string(cert) || got.Exact[0].Key != string(key) {
+				t.Fatalf("payload of %d bytes: not the certificate, its chain and its key alone", buf.Len())
+			}
+		})
+	}
+}
+
+func TestAnOversizedPairIsLeftOutAlone(t *testing.T) {
+	dir := t.TempDir()
+	_, _, goodCert, goodKey := genTestCert(t, "good.example.gr", nil, nil)
+	_, _, cert, key := genTestCert(t, "big.example.gr", nil, nil)
+	good := pairIn(t, dir, "good", goodCert, goodKey, nil)
+	chain := bytes.Repeat(cert, (1<<20)/len(cert)+1)
+	odd := pem.EncodeToMemory(&pem.Block{Type: "ODD", Bytes: make([]byte, 1<<20)})
 	defer func() { discoverPairsHook = nil }()
-	for name, p := range bigs {
+	for name, p := range map[string]Pair{
+		"1 MiB of certificates": pairIn(t, dir, "a", cert, key, chain),
+		"1 MiB of key":          pairIn(t, dir, "b", cert, odd, nil),
+		"a 4 MiB file":          pairIn(t, dir, "c", append(bytes.Clone(cert), make([]byte, maxPairFile)...), key, nil),
+	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := buildEntry(p, time.Now()); !errors.Is(err, errPairTooBig) {
 				t.Fatalf("buildEntry = %v, want errPairTooBig", err)
@@ -49,38 +99,72 @@ func TestAnOversizedPairIsLeftOutAlone(t *testing.T) {
 				t.Error("the oversized pair is served")
 			}
 			if len(c.tooBigTold) != 1 {
-				t.Errorf("logged %d pairs, want 1", len(c.tooBigTold))
+				t.Errorf("told of %d pairs, want 1", len(c.tooBigTold))
+			}
+			if _, ok := c.knownFiles[absClean(p.CertPath)]; !ok {
+				t.Error("its files are not watched: a corrected one would wait")
 			}
 		})
 	}
 }
 
-// The payload repeats the PEMs per name, so many names on a large file count.
-func TestAPairOfTooManyNamesIsLeftOut(t *testing.T) {
-	dir := t.TempDir()
-	build := func(n, pad int) error {
-		names := make([]string, n)
-		for i := range names {
-			names[i] = fmt.Sprintf("n%d.example.gr", i)
+// Large but right certificates are served: many names, and a system's whole CA
+// bundle named as the chain.
+func TestALargeButRightPairIsServed(t *testing.T) {
+	names := make([]string, 250)
+	for i := range names {
+		names[i] = fmt.Sprintf("n%d.example.gr", i)
+	}
+	cert, key := genTestCertNames(t, names)
+	p := pairIn(t, t.TempDir(), "m", cert, key, bytes.Repeat(cert, (300<<10)/len(cert)))
+	discoverPairsHook = func() []Pair { return []Pair{p} }
+	defer func() { discoverPairsHook = nil }()
+	c := New(Config{ReadOnly: true})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c.EntryForHost("n249.example.gr") == nil {
+		t.Error("250 names with a 300 KB chain are not served")
+	}
+}
+
+func TestLeaveOutTheLargest(t *testing.T) {
+	index := func() (map[string]*Entry, map[string]*Entry) {
+		exact, wild := map[string]*Entry{}, map[string]*Entry{}
+		for i := range 1000 {
+			exact[fmt.Sprintf("s%d", i)] = &Entry{CertPath: fmt.Sprint("s", i), cost: 7000}
 		}
-		certPEM, keyPEM := genTestCertNames(t, names)
-		cert, key := filepath.Join(dir, "m.cert"), filepath.Join(dir, "m.key")
-		for p, b := range map[string][]byte{cert: append(certPEM, bytes.Repeat([]byte("\n"), pad)...), key: keyPEM} {
-			if err := os.WriteFile(p, b, 0o600); err != nil {
-				t.Fatal(err)
+		many := &Entry{CertPath: "many", cost: 100_000}
+		for i := range 100 {
+			exact[fmt.Sprintf("m%d", i)] = many
+		}
+		wild["one"] = &Entry{CertPath: "one", cost: 900_000}
+		return exact, wild
+	}
+	for _, c := range []struct {
+		name        string
+		list, store int64
+		want        []string
+	}{
+		{"fits", 20 << 20, 9 << 20, nil},
+		{"the list is over: the pair repeated most", 10 << 20, 9 << 20, []string{"many"}},
+		{"the store is over: the largest pair", 20 << 20, 7_200_000, []string{"one"}},
+	} {
+		exact, wild := index()
+		var got []string
+		for _, e := range leaveOutTheLargest(exact, wild, c.list, c.store) {
+			got = append(got, e.CertPath)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: left out %v, want %v", c.name, got, c.want)
+		}
+		for i := range 1000 {
+			if exact[fmt.Sprintf("s%d", i)] == nil {
+				t.Fatalf("%s: a normal pair was left out", c.name)
 			}
 		}
-		_, err := buildEntry(Pair{Source: SrcVirtualmin, CertPath: cert, KeyPath: key}, time.Now())
-		return err
-	}
-	if err := build(100, 0); err != nil {
-		t.Errorf("a normal 100-name certificate: %v", err)
-	}
-	// a system CA bundle as the chain is this large
-	if err := build(100, 250<<10); err != nil {
-		t.Errorf("100 names of 250 KB each: %v", err)
-	}
-	if err := build(100, 390<<10); !errors.Is(err, errPairTooBig) {
-		t.Errorf("100 names of 390 KB each: %v, want errPairTooBig", err)
+		if left := exact["m1"] == nil; left != (len(c.want) == 1 && c.want[0] == "many") {
+			t.Errorf("%s: m1 left out = %v", c.name, left)
+		}
 	}
 }

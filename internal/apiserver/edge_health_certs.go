@@ -4,8 +4,7 @@ package apiserver
 // (`served-cert`)?
 //
 // The edge chooses a certificate per SNI from its own copy of the daemon's
-// index (sslcollector.lua today; cfm-edge's native store later, cfm-edge
-// ROADMAP.md §4). Nothing checked that copy against the daemon: a store left
+// index (cfm-edge's native store; sslcollector.lua before 2026-12-25). Nothing checked that copy against the daemon: a store left
 // on an old version, a pair it kept (`keep_old`, `merge_shrink`), a worker
 // that never took a new version, or no certificate at all (nginx's default)
 // went unseen until a visitor hit it. This check asks the edge itself: a TLS

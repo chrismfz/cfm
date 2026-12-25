@@ -177,7 +177,7 @@ func writeLuaFileAtomic(luaPath, content string, cfmGID int, errPrefix, logTag, 
 // WriteLuaConfig atomically writes a Lua module with sslcollector runtime flags
 // to luaPath (typically /var/lib/cfm/lua/cfm_sslcollector_config.lua).
 // The file is created 0640 (root:cfm) so edge workers can read it.
-// sslcollector.lua loads this file at init_worker time to apply per-daemon config.
+// Only the Lua store of a CFM before 2026-12-25 read it (a rollback does).
 func WriteLuaConfig(luaPath string, offlineCache bool, cfmGID int) error {
 	if !filepath.IsAbs(luaPath) {
 		return fmt.Errorf("sslcollector: luaPath must be absolute, got %q", luaPath)

@@ -28,8 +28,9 @@ cfm_lua_certs_guard() {
     lcg_why="cfm-edge's own store is not switched on"
     if grep -qE '^[^#]*cfm_certs_shadow[[:space:]][^;#]*[[:space:]]own=on[[:space:];]' "$lcg_etc/cfm-certs.conf" 2>/dev/null; then
         # on in the file: a running edge has to run it too (a stopped one
-        # reads the file when it starts)
-        lcg_out="$(curl -s -m 5 "$lcg_url" 2>/dev/null || true)"
+        # reads the file when it starts); -q and --noproxy: the edge itself
+        # answers, whatever proxy the package manager runs under
+        lcg_out="$(curl -q --noproxy '*' -s -m 5 "$lcg_url" 2>/dev/null || true)"
         case "$lcg_out" in
             "" | *native_own=on*) return 0 ;;
         esac

@@ -30,10 +30,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   normally.
 
 ### Fixed
-- **One oversized certificate file no longer stops every other site's renewals.**
-  The edge refuses the daemon's list whole when one certificate in it is over
-  1 MB. The daemon now leaves out a pair whose files are over 400 KB (or whose
-  size times its names is over 32 MB) and logs it; a normal one is under 10 KB.
+- **One odd certificate file no longer stops every other site's renewals.** The
+  edge refuses the daemon's list whole when one certificate in it is over 1 MB,
+  and the daemon sent a certificate file as it was, with any text in it. Now only
+  the certificates and the key go out, so such a site is served too. Only a pair
+  over 1 MB of real certificates is left out, or the costliest ones if the whole
+  list would be too big for the edge (200 MB; the largest node is at 58). Each is
+  logged. No node has one (the largest today is 7 KB).
 - **The wrong-certificate guard keeps its verdict** when the edge cannot report on
   its store, instead of taking that for "switched off".
 

@@ -77,7 +77,8 @@ in the first night, no wrong certificate, no crash.
 - **It reads the snapshot only**, never the socket. With no snapshot on the
   disk an edge that starts has no certificate until the daemon writes one.
 - **The snapshot has limits** (1 MiB for one string, 256 MiB in all). The Lua
-  had none. The daemon leaves out a pair that would break them.
+  had none. The daemon sends the PEM blocks only, and leaves out the costliest
+  pairs if its list would still pass them.
 - **A name with no certificate is counted** (`miss=`), not logged by name: the
   `cache miss sni=` line is gone.
 - **The PEM label** must be `CERTIFICATE`. The Lua also took the old `X509
@@ -113,6 +114,7 @@ serve), and `cfm edge certs native off` the Lua for every handshake.
 4. **The package guard:** take `cfm-lua-certs-guard` out of the spec's `%pre`,
    out of `packaging/debian/DEBIAN/preinst` and out of
    `check_package_lua_delivery.sh`: it refuses a node that uses the module.
+   `luaStoreGone` (`internal/edgecli/certs.go`) sees the file by itself.
    Take out the rpm `Conflicts` and deb `Breaks` on the older cfm-edge only if
    one has to be installed.
 5. **The readers:** `sslcache_stats` in `cfm_stats.lua` and its cards in
@@ -122,7 +124,10 @@ serve), and `cfm edge certs native off` the Lua for every handshake.
 6. **The tests:** `original/tests/` to `scripts/tests/`, and the Lua
    configuration's checks in `check_angie_panel_ssl_hooks.sh`,
    `check_shared_lua_layout.sh` and `check_package_proxy_config_deploy.sh`
-   (they now refuse it).
+   (they now refuse it). Three more expect today's configuration:
+   `internal/dnat/panel_listener_legacy_paths_test.go`,
+   `internal/edgecerts/edgecerts_test.go` and
+   `scripts/tests/cfm_ssl_debug_gate_test.lua`.
 7. **After the reload:** the error log has `[sslcollector]` lines from every
    worker, `/__ssl_debug` has `ready=1` and the daemon's version, and `cfm edge
    check` says `served-cert` ok.

@@ -891,17 +891,28 @@ Steps B and C ship together.
   never runs. The edge log repeats `[sslcollector-bootstrap] require failed`,
   and `/__ssl_debug` no longer says whether the store can serve, so the
   failsafe cannot act on it. Fix what the WARNING names and run the deploy
-  again.
+  again. `cfm edge certs own off` (and `alone`, `native`, `serve`) refuses there:
+  no Lua store is left to answer.
 - **The way back** is the previous CFM package, as for step B.
 
-### What one certificate file may cost
+### What the daemon sends of a certificate file
 
-The snapshot is one file for the whole node, and cfm-edge refuses it whole when
-one string in it is over 1 MiB. So the daemon leaves out a pair whose
-certificate, key or chain file is over 400 KB, or whose size times its names is
-over 32 MB, and logs `certificate files too big to serve` once a day. Its names
-get another pair that covers them, or the self-signed certificate; every other
-site goes on.
+The snapshot is one file for the whole node, and cfm-edge refuses it whole past
+1 MiB in one string or 256 MiB in all. So:
+
+- **Only the PEM blocks go out**: the certificates of the certificate and chain
+  files, the private key of the key file. Text around them stays on the disk, so
+  a valid certificate is served whatever else its file holds.
+- **A pair is left out** when its certificates (or its key) are over 1 MiB as
+  sent, or one of its files is over 4 MB.
+- **When the whole list would pass what the edge takes**, the costliest pairs are
+  left out until it fits. It counts each certificate once for every name (up to
+  200 MiB) and once in all (up to 80 MiB). The largest node, 7300 names, is at
+  58 MB.
+
+A pair left out is logged once a day (`certificate files too big to serve`). Its
+names get another pair that covers them, or the self-signed certificate; every
+other site goes on.
 
 ## Configuration reference (`cfm.conf`)
 

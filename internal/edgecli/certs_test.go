@@ -1200,6 +1200,29 @@ func TestCertsOwnOnRefusedOrPutBack(t *testing.T) {
 
 // Phase 4c step B: the directive is CFM's own configuration. Status judges
 // it; no switch touches the drop-in, which nobody reads any more.
+// these tests are of a node whose CFM still has the Lua store
+func init() { luaStoreGone = func() bool { return false } }
+
+// An older configuration live under a CFM without the Lua store: no off that
+// would leave every site without a certificate.
+func TestCertsOffWithoutTheLuaStore(t *testing.T) {
+	luaStoreGone = func() bool { return true }
+	defer func() { luaStoreGone = func() bool { return false } }()
+	for sub, refused := range map[string]bool{"own": true, "alone": true, "native": true, "serve": true, "blob": false} {
+		f := healthyCerts()
+		f.blob, f.mblob = true, true
+		d, _, errOut := setupCerts(t, f, canaryDropIn)
+		rc := run([]string{"certs", sub, "off"}, d)
+		got := strings.Contains(errOut.String(), "no Lua certificate store")
+		if got != refused || refused && rc != 1 {
+			t.Errorf("%s off: rc=%d %q", sub, rc, errOut)
+		}
+		if b, _ := os.ReadFile(edgecerts.DropIn); refused && (string(b) != canaryDropIn || len(f.calls) != 0) {
+			t.Errorf("%s off: drop-in %q, ran %v", sub, b, f.calls)
+		}
+	}
+}
+
 func TestCertsShipped(t *testing.T) {
 	const shipped = "http {\n    cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json blob=on own=on;\n}\n"
 	setup := func(f *certsFake) (deps, *bytes.Buffer, *bytes.Buffer) {

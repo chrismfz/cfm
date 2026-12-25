@@ -61,10 +61,10 @@ func TestPrivateKeyBlocksOnly(t *testing.T) {
 			}
 		}
 	}
-	// No key block at all: sent as it is (never less parseable than the file).
+	// No key block at all: its blocks, without the text around them.
 	noKey := bundle(leaf, []byte("trailing junk\n"))
-	if got := privateKeyBlocksOnly(noKey); !bytes.Equal(got, noKey) {
-		t.Errorf("a file with no key block was changed: %q", got)
+	if got := privateKeyBlocksOnly(noKey); !bytes.Equal(got, leaf) {
+		t.Errorf("a file with no key block: %q", got)
 	}
 }
 
