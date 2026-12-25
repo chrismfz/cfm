@@ -66,9 +66,9 @@ type deps struct {
 	setWaf func(on bool) int
 	geo    func(sub string, o geoOpts) int
 	// geoEdge is the drop-in that makes cfm-edge read the table; setGeo
-	// writes or removes it (shadow, phase G2)
-	geoEdge func() dropState
-	setGeo  func(on bool) int
+	// writes or removes it (geoWant*: shadow, or deciding)
+	geoEdge func() geoState
+	setGeo  func(want string) int
 }
 
 // Run is `cfm edge`. The firewall backend is built only for the routes that
@@ -101,7 +101,7 @@ func Run(args []string, backend func() firewall.Backend) int {
 	d.setAlone = func(on bool) int { return setAlone(d, on) }
 	d.setOwn = func(on bool) int { return setOwn(d, on) }
 	d.setWaf = func(on bool) int { return setWaf(d, on) }
-	d.setGeo = func(on bool) int { return setGeo(d, on) }
+	d.setGeo = func(want string) int { return setGeo(d, want) }
 	d.geo = func(sub string, o geoOpts) int { return geoCommand(d.out, d.errOut, sub, o) }
 	return run(args, d)
 }
@@ -180,6 +180,7 @@ const usage = `Usage:
   cfm edge geo [status] | check | build
                                    the country and ASN table the daemon makes for cfm-edge
   cfm edge geo on | off            let the edge read it, in shadow: compared and counted (RELOADS the edge)
+  cfm edge geo native on | off     let its answers decide, or go back to comparing (RELOADS the edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 

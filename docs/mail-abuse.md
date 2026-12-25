@@ -228,6 +228,25 @@ person, or a service acting for them:
   WARP or a consumer VPN still count by country). The list and the geo
   lookup are `internal/logingeo`'s, shared with the account takeover detector
   (`docs/account-takeover.md`);
+- a satellite or travel-eSIM address counts for **no foreign country**, but
+  stays an address of its own, and its country still vouches for the owner (as
+  the home, or as where the mailbox is read), so the rule only takes findings
+  away: Starlink (AS14593) and Airalo (AS209942), `logingeo.RoamingASN`.
+  They geolocate to where the network is, not the person. On titan (Dec 2026)
+  one mailbox was "in GR, IS and US" with all three on Starlink, and
+  another paged critical from AT (an Airalo eSIM),
+  GR and FR (their own app on AWS, sending one-time codes). Not ignored
+  altogether, because a thief can use them too: the pool of the
+  earth incident of 19 December logged in once from Starlink. A theft is
+  still found by its other countries, a spike or bounces. Checked on the
+  thefts of December 2026 (orion, rigel, earth): that login was the only one
+  on these networks, and no finding needed it. What is
+  missed: a thief who uses only Starlink or Airalo and sends little.
+  Most travel eSIMs leave through an ordinary operator and are not
+  recognised; add an ASN when a node has seen one. The spike rules still use
+  the address's country, and the account takeover detector does not use this
+  list: there one new country is already the finding, so "no country" would
+  exempt the login;
 - `::ffff:1.2.3.4` is `1.2.3.4`.
 
 So "many IPs" needs ≥ 5 of them outside the mailbox's main country: a home,
@@ -251,7 +270,9 @@ when, as well, within the hour:
 
   No "home country" is guessed: within an hour the majority is whoever has
   more addresses, and a thief behind a proxy pool has more than the owner.
-  Sources with no country (the fetchers and gateways above) are not judged.
+  Sources with no country (the fetchers, gateways, satellite and eSIM networks
+  above) are not judged; when one sent mail, the warning says so instead of
+  `reading only`.
   Each source keeps the time of its last login per protocol, so an address
   that sent two hours ago and only reads now has not sent within the hour.
   One gap is left: a thief who reads AND sends from one country while the
@@ -343,6 +364,8 @@ catches that one.
   known, and an unknown is no finding.
 - Each login keeps the time its log line says, not when it was read: a
   backlog read at once after a downtime does not squeeze days into one.
+- A one-shot login over Starlink or a travel eSIM never counts either; one
+  that comes back can be the home.
 - One mailbox keeps at most 256 sources, the oldest go first.
 - A one-shot login from the home country never counts (a phone on mobile
   data is a new address every time), nor a foreign address that came back

@@ -36,7 +36,7 @@
 --   wx.hosts     -- array   : decoded host-rule rows {v, rule_ids?, scope?}
 --   wx.paths     -- array   : decoded path-rule rows {v, rule_ids?, scope?}
 --   wx.rows_from_entries(entries) -> hosts, paths   (the /nginx/waf/excludes rows)
---   wx.skip_for(hosts, paths, host, uri) -> skip_all, skip_ids, critical_only
+--   wx.skip_for(hosts, paths, host, uri, client) -> skip_all, skip_ids, critical_only
 --   wx.scope_takes(host, scope) / wx.compile_scope(scope) / wx.normalize_scope(list)
 --
 -- Mutated directly by load_waf_excludes_local_cache in cfm.lua. This
@@ -47,7 +47,7 @@
 
 local _M = {}
 
--- Cache snapshot timestamp from the shdict (key `wxsnap3_ts`). 0 means
+-- Cache snapshot timestamp from the shdict (key `wxsnap4_ts`). 0 means
 -- this worker hasn't decoded any snapshot yet. Compared in
 -- load_waf_excludes_local_cache against the live shdict ts to decide
 -- whether to skip the cjson.decode.
@@ -296,8 +296,46 @@ local function row_takes(row, host)
   return takes(c, host)
 end
 
+-- ─────────────────────────────────────────────────────────────────────────────
+-- FOR SOME CLIENTS (country_in, asn_in)
+--
+-- An operator's exclude of named rules for a country or an ASN only
+-- (internal/webdetector/exclude_client.go, G4 of cfm-edge NATIVE-GEO.md).
+-- Within a list any value matches; a row with both needs both. What is not
+-- known here (no country, an ASN that does not decide on this edge) matches
+-- nothing: the rule runs. Never a whole-WAF skip. Go twin:
+-- excludeEntry.coversClient; both run
+-- scripts/tests/fixtures/waf_exclude_client.txt.
+-- ─────────────────────────────────────────────────────────────────────────────
+
+-- client_list(v, pattern): a JSON list as a set of strings (an ASN as its
+-- digits: a sparse number key does not survive cjson). nil: absent. false:
+-- there, and not readable whole.
+local function client_list(v, pattern)
+  if v == nil then return nil end
+  if type(v) ~= "table" or #v == 0 then return false end
+  local set = {}
+  for _, x in ipairs(v) do
+    local s = type(x) == "number" and string.format("%.0f", x) or x
+    if type(s) ~= "string" or not s:find(pattern) then return false end
+    set[s] = true
+  end
+  return set
+end
+
+-- row_client(row, client): does the row take this client? client has the
+-- functions country() and asn(), asked only for a row that needs them.
+local function row_client(row, client)
+  if not row.cc and not row.asn then return true end
+  if not client then return false end
+  if row.cc and not row.cc[client.country() or ""] then return false end
+  if row.asn and not row.asn[client.asn() or ""] then return false end
+  return true
+end
+
 -- rows_from_entries(entries): the `entries` array of /nginx/waf/excludes
--- (NginxBridge.handleWAFExcludes: {type, value, scope_hosts?, rule_ids?}) ->
+-- (NginxBridge.handleWAFExcludes: {type, value, scope_hosts?, rule_ids?,
+-- country_in?, asn_in?}) ->
 -- the host and path row lists cfm.lua caches in the shdict.
 function _M.rows_from_entries(entries)
   local hosts, paths = {}, {}
@@ -314,7 +352,13 @@ function _M.rows_from_entries(entries)
         -- this snapshot outlives a daemon that is down, so the edge checks too.
         local exp = tonumber(e.expires_unix)
         if exp and exp > 0 then row.exp = exp end
-        if t == "host" then hosts[#hosts+1] = row
+        -- for some clients: a row this cannot read is left out, never widened
+        row.cc = client_list(e.country_in, "^%u%u$")
+        row.asn = client_list(e.asn_in, "^[1-9]%d*$")
+        local unread = row.cc == false or row.asn == false
+          or ((row.cc or row.asn) and (not row.rule_ids or #row.rule_ids == 0))
+        if unread then -- left out
+        elseif t == "host" then hosts[#hosts+1] = row
         elseif t == "path" then paths[#paths+1] = row end
       end
     end
@@ -332,7 +376,9 @@ end
 --                         plain whole-WAF exclude matched: the WAF runs, and
 --                         only the families of cfm_waf.WAF_TENANT_KEPT_REASONS
 --                         count (cfm_waf.lua ctx.critical_only)
--- Mirrors Go excludeStore.MatchWAFDecision: the scope first, then the value
+-- client: who asks, for the rows on some clients only (row_client); without it
+-- they match nothing.
+-- Mirrors Go excludeStore.MatchWAFClient: the scope first, then the value
 -- (the host for a host row, the uri for a path row); no host, no exclude; an
 -- expired row matches nothing.
 local function now_unix()
@@ -340,7 +386,7 @@ local function now_unix()
   return os.time()
 end
 
-function _M.skip_for(hosts, paths, host, uri)
+function _M.skip_for(hosts, paths, host, uri, client)
   host = lower(tostring(host or "")); uri = lower(tostring(uri or "/"))
   if host == "" then return false, nil, false end
   local skip_ids = nil
@@ -348,7 +394,7 @@ function _M.skip_for(hosts, paths, host, uri)
   local now = nil
   local function consider(target, row, kind)
     -- Back-compat: Lua before rule_ids cached this list as bare strings. The
-    -- snapshot now lives under keys of its own (cfm.lua "wxhosts3"), so an
+    -- snapshot now lives under keys of its own (cfm.lua "wxhosts4"), so an
     -- older Lua's rows are not read, but a string row keeps its old meaning
     -- if one ever reaches here: a whole-WAF exclude on every host. A table
     -- row without `scope` is global too (an entry without scope_hosts).
@@ -362,6 +408,7 @@ function _M.skip_for(hosts, paths, host, uri)
       now = now or now_unix()
       if now >= row.exp then return false end
     end
+    if not row_client(row, client) then return false end
     if type(row.rule_ids) ~= "table" or #row.rule_ids == 0 then
       if row.kc == true then critical_only = true; return false end
       return true -- whole-WAF skip; signal caller to short-circuit

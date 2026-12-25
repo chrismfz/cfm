@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -122,4 +123,23 @@ test("who added an exclude, and when it expires", () => {
   assert.deepEqual(M.excludeExpires(at(20), now), { text: "in 1 min", soon: true });
   assert.deepEqual(M.excludeExpires(at(22 * 3600), now), { text: "in 22 h", soon: true });
   assert.deepEqual(M.excludeExpires(at(6 * 86400), now), { text: "in 6 d", soon: false });
+});
+
+test("an exclude for some clients: shown, read from the form, sent back whole", () => {
+  assert.equal(M.excludeClients({}), "");
+  assert.equal(M.excludeClients({ country_in: ["CY", "GR"], asn_in: [15169] }), "CY, GR and AS15169");
+  assert.deepEqual(M.parseExcludeClients(" gr, AS15169 6799"), { country: ["GR"], asn: ["15169", "6799"], error: "" });
+  assert.deepEqual(M.parseExcludeClients(""), { country: [], asn: [], error: "" });
+  for (const bad of ["Greece", "GR, AS0", "ASx", "1.2.3.4", ",", " , "]) assert.notEqual(M.parseExcludeClients(bad).error, "", bad);
+  assert.equal(M.excludeClientQuery(["CY", "GR"], [15169]), "&country_in=CY%2CGR&asn_in=15169");
+  assert.equal(M.excludeClientQuery(undefined, []), "");
+  assert.deepEqual(M.parseExcludeClients("as 15169, GR"), { country: ["GR"], asn: ["15169"], error: "" });
+  // an older daemon must refuse it, not add it for everyone
+  assert.equal(M.excludeRequestType("host", ["GR"], []), "client-host");
+  assert.equal(M.excludeRequestType("path", undefined, [15169]), "client-path");
+  assert.equal(M.excludeRequestType("path", undefined, undefined), "path");
+  const src = readFileSync(new URL("./feature-excludes.js", import.meta.url), "utf8");
+  assert.equal((src.match(/exclude\/(add|remove)\?type=\$\{encodeURIComponent\(excludeRequestType\(/g) || []).length, 2);
+  assert.equal((src.match(/exclude\/(add|remove)\?type=/g) || []).length, 2);
+  assert.equal(M.filterExcludes([{ value: "/a", asn_in: [15169] }, { value: "/b" }], "as15169").length, 1);
 });

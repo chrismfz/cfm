@@ -10030,6 +10030,90 @@ function _M.detect_htaccess_poisoning(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 421 to 425, 430 or 432 (why=): how many bytes the Lua had
+-- and, of what the rule looks for, where the first of each stands in the bytes it
+-- reads. Numbers and fixed words, like the other rules' below. In a block of its
+-- own: this file's main chunk has no room for another local (200 at most).
+do
+  -- `list`: a word for the line, a pattern, and the text to look in when not `s`
+  local function first_places(body, s, list)
+    local out = "len:" .. #body
+    for _, p in ipairs(list) do
+      local at = (p[3] or s):find(p[2])
+      if at then out = out .. "," .. p[1] .. ":" .. at end
+    end
+    return out
+  end
+  local function read(body)
+    return cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  end
+
+  -- `join:` a dot between two quotes, and the words that keep the rule off as it
+  -- reads them
+  function _M.php_split_string_canary_why(body)
+    local s = read(body)
+    local ls = lower(s)
+    return first_places(body, s, {
+      { "php", "<%?php" }, { "short", "<%?=" }, { "print", "print%s+[\"']" }, { "echo", "echo%s+[\"']" },
+      { "die", "die%s*%(?%s*[\"']" }, { "join", "[\"']%s*%.%s*[\"']" },
+      { "exitw", "%f[%w_]exit%f[^%w_]", ls }, { "diew", "%f[%w_]die%f[^%w_]", ls },
+      { "function", "function%s*[%(%w_]", ls }, { "class", "class%s+[%w_]", ls }, { "if", "if%s*%(", ls },
+      { "else", "else%s", ls }, { "for", "for%s*%(", ls }, { "while", "while%s*%(", ls },
+      { "foreach", "foreach", ls }, { "brace", "{", ls },
+    })
+  end
+
+  function _M.php_dropper_wget_curl_why(body)
+    return first_places(body, lower(read(body)), {
+      { "wget", "wget %-o" }, { "wgetl", "wget %-%-output" }, { "curl", "curl %-o" }, { "curll", "curl %-%-output" },
+      { "filesize", "filesize%(" }, { "touch", "@touch%(" }, { "exists", "file_exists%(" },
+    })
+  end
+
+  -- the file's first bytes as sent (`pdf:1` says that it starts as one); `short:`
+  -- a `<?=`, whatever is behind it
+  function _M.php_polyglot_full_body_why(body)
+    return first_places(body, lower(read(body)), {
+      { "pdf", "^%%PDF%-", body }, { "jpeg", "^\xff\xd8\xff", body }, { "png", "^\x89PNG\r\n\x1a\n", body },
+      { "gif", "^GIF8[79]a", body }, { "zip", "^PK\x03\x04", body }, { "bmp", "^BM", body }, { "riff", "^RIFF", body },
+      { "php", "<%?php" }, { "short", "<%?=" }, { "jsp", "<jsp:" }, { "page", "<%%@%s*page" },
+      { "script", "<script%s+language%s*=%s*['\"]?php" },
+    })
+  end
+
+  -- the markers as sent, in quotes; die / exit in any case
+  function _M.php_dropper_markers_why(body)
+    return first_places(body, read(body), {
+      { "success", "['\"]!success!['\"]" }, { "ended", "['\"]!ended!['\"]" },
+      { "die", "[dD][iI][eE][( ]" }, { "exit", "[eE][xX][iI][tT][(;]" },
+    })
+  end
+
+  function _M.php_filesize_recon_why(body)
+    return first_places(body, lower(read(body)), {
+      { "fs", "<fs>" }, { "filesize", "filesize%(" }, { "script", "script_filename" },
+    })
+  end
+
+  -- `time:` ten digits after a comma, whosever argument they are
+  function _M.php_touch_antiforensic_why(body)
+    return first_places(body, lower(read(body)), {
+      { "touch", "@touch%(" }, { "time", ",%s*%d%d%d%d%d%d%d%d%d%d" },
+      { "put", "file_put_contents" }, { "fwrite", "fwrite" }, { "wget", "wget " }, { "curl", "curl " },
+      { "exists", "file_exists%(" }, { "filesize", "filesize%(" },
+    })
+  end
+
+  -- each word, whatever is around it
+  function _M.htaccess_poisoning_why(body)
+    return first_places(body, lower(read(body)), {
+      { "addtype", "addtype" }, { "sethandler", "sethandler" }, { "addhandler", "addhandler" },
+      { "xphp", "x%-httpd%-php" }, { "value", "php_value" }, { "admin", "php_admin_value" },
+      { "prepend", "auto_prepend_file" }, { "append", "auto_append_file" }, { "execcgi", "execcgi" },
+    })
+  end
+end
+
 -- 431 — character-pool function-name builder.
 -- The signature obfuscator pattern observed in 2026-05-19 wp-themes/bridge
 -- compromise sample: a variable holds a random alphanumeric pool, then
@@ -10056,6 +10140,19 @@ function _M.detect_php_char_pool_obfuscation(body, _headers)
     return "CHAR_POOL_BUILDER"
   end
   return nil
+end
+
+-- For a waf_parity line of 431 (why=): how many bytes the Lua had, where the first
+-- `$name[digits]` stands and where the first two joined by a dot. Numbers and fixed
+-- words, like the other rules' below.
+function _M.php_char_pool_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local one = s:find("%$[%w_]+%[%d+%]")
+  local two = one and s:find("%$[%w_]+%[%d+%]%s*%.%s*%$[%w_]+%[%d+%]", one)
+  if one then out = out .. ",idx:" .. one end
+  if two then out = out .. ",join:" .. two end
+  return out
 end
 
 -- 439 — generic phpfuck / numeric-XOR obfuscation blob (logonly). Best-effort,
@@ -10197,6 +10294,28 @@ function _M.detect_php_eval_loader_b64(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 433 (why=): how many bytes the Lua had, where the first
+-- call of each name stands (whatever it is given), and the longest string between
+-- two quotes of a kind (its length @ where its first quote stands).
+function _M.php_eval_loader_b64_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local ls, out = lower(s), "len:" .. #body
+  for _, c in ipairs({ { "eval", "eval" }, { "assert", "assert" }, { "cuf", "call_user_func" },
+                       { "cufa", "call_user_func_array" } }) do
+    local at = ls:find(c[2] .. "%s*%(")
+    if at then out = out .. "," .. c[1] .. ":" .. at end
+  end
+  for _, q in ipairs({ { "dq", '"[^"]*"' }, { "sq", "'[^']*'" } }) do
+    local n, from, a, b = -1, nil, s:find(q[2])
+    while a do
+      if b - a - 1 > n then n, from = b - a - 1, a end
+      a, b = s:find(q[2], b + 1)
+    end
+    if from then out = out .. "," .. q[1] .. ":" .. n .. "@" .. from end
+  end
+  return out
+end
+
 -- 434 — superglobal-fed callable (modern minimalist webshell).
 -- The PHP-webshell shape that defeats every literal `eval(`/`system(`
 -- substring scanner because the dangerous primitive is *invoked* via a
@@ -10276,6 +10395,18 @@ function _M.detect_php_concat_funcname_eval(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 435 (why=): how many bytes the Lua had, where the first
+-- string joined to another ends (its closing quote), and the first `$name(`.
+function _M.php_concat_funcname_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local join = s:find("['\"]%s*%.%s*['\"]")
+  local call = s:find("%$[%w_]+%s*%(")
+  if join then out = out .. ",join:" .. join end
+  if call then out = out .. ",call:" .. call end
+  return out
+end
+
 -- 436 — multi-decode chain (3+ decoder primitives in proximity).
 -- The classic obfuscator-loader pattern when the decoder names ARE
 -- substrings of the source (older obfuscators, hand-rolled droppers):
@@ -10315,6 +10446,18 @@ function _M.detect_php_decode_chain(body, _headers)
     end
   end
   return nil
+end
+
+-- For a waf_parity line of 436 (why=): how many bytes the Lua had, and where the
+-- first call of each decoder stands.
+function _M.php_decode_chain_why(body)
+  local s = lower(cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len))
+  local out = "len:" .. #body
+  for _, name in ipairs(DECODE_PRIMITIVES) do
+    local at = s:find(name .. "%s*%(")
+    if at then out = out .. "," .. name .. ":" .. at end
+  end
+  return out
 end
 
 -- 437/438 — encoded `<?php` opener in a body.

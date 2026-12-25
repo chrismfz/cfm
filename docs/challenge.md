@@ -280,6 +280,11 @@ be lost.
   reaches `/json-api/*`, `/xml-api/*`, `/execute/*`, `/session*` and
   `/cpanelwebcall*`. API-credential brute force is not covered; human entry and
   plain `/login` POSTs are. Transfers and the API must never break.
+- **Country / ASN / ip policy.** Only `deny` acts, on the login pages: the
+  daemon's decision, or the edge before it with `EDGE_CLIENT_DENY = enforce`
+  (`docs/edge-health.md` check O), under `PANEL_DECISION_MODE` (default
+  `enforce`). Its 403 is logged `cfm_block_policy`, which the 403 counters skip,
+  as on the web. Same limit as above.
 - **TLS fingerprint on panel solves.** The panel's `/__cfm_verify` stamps the
   ClientHello (`X-CFM-TLS`) like the web edge, so a panel solve carries a
   `tls_fp`; before that (edge-unification Phase 2b) the panel scopes were the
@@ -397,7 +402,8 @@ waiver and the fallback). Removing them ("PR C") was rejected on 2026-12-07.
     `[fppolicy] WARNING: …` naming the cause, once per change: look for it;
   - the decision-path floor takes the country from the edge (`cfm_geo.lua` opens
     the mmdb once per worker), so after an mmdb update the floor follows the old
-    database until the edge reloads, while verify reads the live one;
+    database until the edge reloads, while verify reads the live one (with
+    `cfm edge geo native on` the edge's table follows the update in seconds);
   - a cold IP (enrich cache miss) fails open for up to the 90 s edge
     decision-cache window; a country hit wins over an ASN hit; the machine
     endpoints (payment webhooks) clear a geo-floor-only challenge.
@@ -740,6 +746,7 @@ among people with real input):
 | `CHALLENGE_V2_PATHS_REJECT_BAN` | 2 | Failed visits before a malpath ban; 0 = off |
 | `CHALLENGE_UNSOLVED_HOLD` / `_LOG_REASONS` | `enforce` / `CHALLENGE_UNIQHOSTS_IP` | The unsolved-challenge hold, and the reasons kept at log |
 | `FP_POLICY` / `FP_POLICY_ALLOW_FPS` | 1 / — | Every operator fingerprint and geo policy; 0 kills all kinds |
+| `EDGE_CLIENT_DENY` | `log` | Who matches an armed country / ASN / ip `deny`: the daemon, with the edge's own answer compared (`log`), or the edge first (`enforce`; `docs/edge-health.md` check O) |
 | `PANEL_FP_POLICY_MODE` | `enforce` | Fingerprint `deny` on the panel ports (`off` / `logonly` / `enforce`) |
 | `EDGE_OK_IP_TTL` (was `OPENRESTY_OK_IP_TTL`) | 0 | Per-IP pass after a solve. Keep at 0 |
 | `CHALLENGE_COOKIE_LIFE` / `CHALLENGE_COOKIE_REFRESH` | `CHALLENGE_COOLDOWN` / 1 | Clearance lifetime; sliding re-mint |

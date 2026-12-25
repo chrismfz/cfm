@@ -1245,10 +1245,13 @@ local wx = require "cfm_waf_excl"
 -- value (cfm_waf_excl.rows_from_entries) so per-request matching honours
 -- them the way the Go matcher does.
 --
--- The shdict keys carry a "3" (wxsnap3_ts / wxsnap3_lock / wxhosts3 /
--- wxpaths3; "2" until rows gained keep_critical and the expiry, 2026-11-26:
--- a draining worker of the older Lua would rewrite the snapshot without
--- them, and an owner's switch would read as a plain whole-WAF exclude).
+-- The shdict keys carry a "4" (wxsnap4_ts / wxsnap4_lock / wxhosts4 /
+-- wxpaths4; "2" until rows gained keep_critical and the expiry, 2026-11-26,
+-- "3" until country_in / asn_in: a draining worker of the older Lua would
+-- rewrite the snapshot without them, and an owner's switch would read as a
+-- plain whole-WAF exclude; one that reads a newer row would apply an exclude
+-- for some clients to all of them). client=1 tells the daemon that this Lua
+-- knows country_in / asn_in; without it the daemon leaves those entries out.
 -- A number of their own since rows carry the scope: the shdict outlives a
 -- reload, and an
 -- old worker still draining connections after one would otherwise keep
@@ -1258,20 +1261,20 @@ local wx = require "cfm_waf_excl"
 local function refresh_waf_excludes_if_needed()
   if not SH then return end
   local now = ngx.now()
-  local last = tonumber(SH:get("wxsnap3_ts") or "0") or 0
+  local last = tonumber(SH:get("wxsnap4_ts") or "0") or 0
   if (now - last) < CFG.waf_excl_refresh_sec then return end
-  if not SH:add("wxsnap3_lock", "1", 1) then return end
-  local body, _ = decision:rpc("waf_excludes", "GET", "/nginx/waf/excludes")
+  if not SH:add("wxsnap4_lock", "1", 1) then return end
+  local body, _ = decision:rpc("waf_excludes", "GET", "/nginx/waf/excludes?client=1")
   if not body then
-    SH:set("wxsnap3_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-    SH:delete("wxsnap3_lock"); return
+    SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
+    SH:delete("wxsnap4_lock"); return
   end
   local entries = (cjson.decode(body) or {}).entries or {}
   local hosts, paths = wx.rows_from_entries(entries)
-  SH:set("wxhosts3", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxpaths3", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
-  SH:set("wxsnap3_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
-  SH:delete("wxsnap3_lock")
+  SH:set("wxhosts4", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
+  SH:set("wxpaths4", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
+  SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
+  SH:delete("wxsnap4_lock")
 end
 
 -- Exclude matching (scope, then value) lives in cfm_waf_excl (the excludes
@@ -1282,7 +1285,7 @@ end
 
 local function load_waf_excludes_local_cache()
   if not SH then wx.ts = 0; wx.hosts = {}; wx.paths = {}; return end
-  local ts = tonumber(SH:get("wxsnap3_ts") or "0") or 0
+  local ts = tonumber(SH:get("wxsnap4_ts") or "0") or 0
   -- This shortcut is the whole point of the cache; before the
   -- access_by_lua_file pitfall fix, wx.ts (then `wx_local_ts`) reset
   -- to 0 on every request and this comparison was always false. Now
@@ -1291,11 +1294,12 @@ local function load_waf_excludes_local_cache()
   -- short-circuit here without re-decoding the shdict snapshot.
   if ts == wx.ts then return end
   wx.ts = ts
-  wx.hosts = cjson.decode(SH:get("wxhosts3") or "[]") or {}
-  wx.paths = cjson.decode(SH:get("wxpaths3") or "[]") or {}
+  wx.hosts = cjson.decode(SH:get("wxhosts4") or "[]") or {}
+  wx.paths = cjson.decode(SH:get("wxpaths4") or "[]") or {}
 end
 
--- waf_skip_for(host, uri) returns (cfm_waf_excl.skip_for):
+-- waf_skip_for(host, uri, client) returns (cfm_waf_excl.skip_for; client: its
+-- country and ASN as functions, for an exclude on some clients only):
 --   skip_all (bool)     true if any matching exclude whose scope_hosts take
 --                        host is whole-WAF (no rule_ids)
 --   skip_ids (table)    set of waf_rule_id integers to suppress when WAF runs;
@@ -1308,9 +1312,9 @@ end
 -- other vhosts (scope_hosts) is skipped. A bare-string row (the cache shape of
 -- a Lua before rule_ids) stays a whole-WAF exclude on every host, its old
 -- meaning.
-local function waf_skip_for(host, uri)
+local function waf_skip_for(host, uri, client)
   refresh_waf_excludes_if_needed(); load_waf_excludes_local_cache()
-  return wx.skip_for(wx.hosts, wx.paths, host, uri)
+  return wx.skip_for(wx.hosts, wx.paths, host, uri, client)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -1324,6 +1328,7 @@ end
 -- requests via package.loaded so init runs exactly once per worker.
 local geo_ok, geo = pcall(require, "cfm_geo")
 local native_ok, native = pcall(require, "cfm_native")
+local deny_ok, client_deny = pcall(require, "cfm_client_deny")
 -- Returns (country, resolved). `resolved` is true only when an mmdb lookup
 -- completed (a real code or a definitive ""); false when geo is unavailable or
 -- the lookup could not be performed. The module require failing is itself a
@@ -1362,7 +1367,21 @@ end
 -- the whole TTL; the next request retries (cfm_geo's cooldown bounds any storm).
 -- If the dict is absent (a conf not yet reloaded to declare it) fall back to an
 -- uncached lookup so geo still works.
+--
+-- Where cfm-edge's own table decides (`cfm edge geo native on`), it answers
+-- before all of this and needs no cache; nil from it (no table, no such
+-- cfm-edge) comes back here.
 local function geo_country_cached(ip_str)
+  if native_ok then
+    local ok, cc, check = pcall(native.country, ip_str)
+    if ok and cc then
+      if check then -- one in 16 is looked up here too, and compared
+        local lua_cc, resolved = geo_country(ip_str)
+        pcall(native.geo_compare, ip_str, lua_cc or "", resolved, geo.build and geo.build())
+      end
+      return cc
+    end
+  end
   local gsh = ngx.shared.cfm_geocache
   if not gsh or not ip_str or ip_str == "" or ip_str == "-" then
     return (geo_country(ip_str))
@@ -1372,7 +1391,7 @@ local function geo_country_cached(ip_str)
   if cached ~= nil then return cached end
   local cc, resolved = geo_country(ip_str)
   cc = cc or ""
-  -- the native country next to it, counted only (cfm_native.lua, shadow)
+  -- the native country next to it, counted (cfm_native.lua)
   if native_ok then pcall(native.geo_compare, ip_str, cc, resolved, geo.build and geo.build()) end
   if resolved then
     gsh:set(k, cc, 90)   -- cache definitive answers only; aligned to the 90s decision-cache TTL
@@ -1921,7 +1940,14 @@ if not waf_runs and not lockdown_held then
   end
 end
 if waf_runs then
-  local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri)
+  local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri, {
+    country = function() return geo_country_cached(ip) end,
+    -- only where cfm-edge's own table decides: there is no other here
+    asn = function()
+      local ok, asn = pcall(function() return native.asn(ip) end)
+      return ok and asn or nil
+    end,
+  })
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
     note_body("wafoff")
@@ -2417,6 +2443,18 @@ if not waf_ok and clamav_ok then
   end
 end
 
+-- NATIVE: an armed client deny (country / ASN / ip) is matched here, from
+-- cfm-edge's own country and ASN and the daemon's list (cfm_client_deny.lua),
+-- before the daemon is asked: at Step 2b for a cleared client, at Step 3 for
+-- the rest. [webdetector] EDGE_CLIENT_DENY = log (the default) only compares:
+-- the daemon decides. true: refuse. nil: ask as before. The daemon leaves
+-- IGNORE_IPS (Step 0a here) and the WAF test addresses out, so does this.
+local function edge_client_deny(country)
+  if not (deny_ok and CFG.fp_policy) or (_bridge_cfg.waf_test_ips or {})[ip] then return nil end
+  local ok, v = pcall(client_deny.deny, ip, country, native_ok and native.asn or nil)
+  return ok and v == true or nil
+end
+
 -- ── Step 2b: Honour clearance allow (deferred from Step 1) ──────────────────
 -- WAF either passed cleanly, only logged (a logonly hit, see
 -- waf_allow_action), or is disabled/excluded for this host. Now we
@@ -2432,10 +2470,13 @@ if clearance_allow then
   -- pcall-guarded and fail-open; gated by FP_POLICY like Step 0c.
   if CFG.fp_policy then
     local ok_ipp, ipp_act = pcall(function()
+      local cc = geo_country_cached(ip)
+      if edge_client_deny(cc) then return "deny" end
       return require("cfm_fppolicy").lookup_ip({
         ip      = ip,
         host    = host,
-        country = geo_country_cached(ip),
+        country = cc,
+        asn_arg = native_ok and native.asn_first or nil,
         sh      = ngx.shared.cfm_fppolicy or SH,
         rpc     = function(path)
           return decision:rpc("fppolicy", "GET", path, nil, { ip = ip, host = host })
@@ -2527,7 +2568,18 @@ local qs_raw    = ngx.var.args or ""
 -- WordPress search (the well_known_plain lesson). It also splits the decision
 -- cache key, so a crafted target never reuses a plain request's allow.
 local plain_target = require("cfm_decision").plain_target(ngx.var.request_uri, uri, qs_raw)
+-- Refused by the edge itself: the same 403 and label the daemon's policy_deny
+-- gets below, without asking it (edge_client_deny above).
+if edge_client_deny(country) then
+  ngx.header["X-CFM-Action"] = "block"
+  ngx.var.cfm_upstream = "cfm_block_policy"; ngx.var.cfm_pass = ""
+  log_route(ngx.WARN, "block ip=" .. ip .. " host=" .. host .. " policy_deny=edge")
+  return exit_refused(CFG.block_code)
+end
 local d        = decision:get(ip, host, uri, qs_raw, method, scheme, ua_raw, country, clearance_scope, plain_target)
+if deny_ok and CFG.fp_policy then
+  pcall(client_deny.compare, ip, country, native_ok and native.asn or nil, d)
+end
 -- A revoked clearance the daemon has since ended (the client solved): drop the
 -- edge's copy now rather than on the next poll, or the fresh cookie is ignored
 -- for up to RV_POLL_SEC. Only an explicit 0 from a live (uncached) decision:

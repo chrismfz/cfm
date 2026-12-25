@@ -21,6 +21,91 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **The panel ports (2083 / 2087 / 2096) use cfm-edge's own country and ASN.**
+  Where `cfm edge geo native on`, the login page's question to the daemon
+  carries the country, so a new address no longer passes a country deny, or a
+  country traffic rule that blocks, while the daemon looks it up. With `EDGE_CLIENT_DENY = enforce` an armed country /
+  ASN / ip deny refuses a panel login at the edge, without asking the daemon;
+  with `log` (default) the answers are compared, as on the web. The API, SSO and
+  transfer paths are untouched.
+
+### Fixed
+- **A client that an armed country / ASN / ip deny refuses on a panel port no
+  longer collects 403s toward a `403_flood` ban.** Those refusals were logged
+  under the listener's name instead of `cfm_block_policy`, so a client that kept
+  trying could get an nft ban that outlived the deny.
+
+## 2026.12.25
+
+### Added
+- **A WAF exclude can be for some countries or ASNs only** (`cfm webtop waf
+  exclude add … --rule 402 --asn AS15169`, `--country GR,CY`; the "from" box on
+  the Exceptions page). Everyone else keeps meeting the rule. The operator's
+  only; it must name its rules and a host or path, and never takes a `WAF_CVE`
+  or `WAF_WEBSHELL` rule. A client whose country or ASN is not known keeps
+  meeting the rule: an ASN needs `cfm edge geo native on`, and the add says so
+  where it is off. After a downgrade to an older cfm these entries are dropped,
+  never applied to everyone (`docs/waf.md` "For some clients only").
+- **The edge can match an armed country / ASN / ip deny itself
+  (`[webdetector] EDGE_CLIENT_DENY`), compared only by default.** Today the
+  edge asks the daemon about each new client, which is most of the work in the
+  flood a deny is armed for, and a daemon that does not answer lets it through.
+  `log` (default): the daemon decides as before and the edge counts whether its
+  own answer agrees, while a deny is armed (`edge_health` check
+  `client-deny`). `enforce`: the edge refuses the clients it is sure of and asks
+  about the rest. `off`: no list. The challenge policies and the panel ports
+  stay as they are.
+
+### Changed
+- **WAF rules 421, 422 (a PHP dropper's probe and downloader in a POST body) and
+  432 (PHP in a body that starts as an image, a PDF or a ZIP) also run in
+  cfm-edge's native engine, in shadow.** As the four rules below: the Lua still
+  decides, the cfm-edge of 2026-12-24 or later is enough, and every edge writes a
+  summary line for each (`rule=421` / `422` / `432`).
+- **WAF rules 423, 424, 425 (what a PHP dropper leaves in a POST body) and 430
+  (`.htaccess` / `.user.ini` directives that run other files as PHP) also run in
+  cfm-edge's native engine, in shadow.** The Lua still decides, so what is
+  blocked and logged as a WAF hit does not change. The cfm-edge of 2026-12-24 or later is enough. Compared only
+  where `cfm edge waf on` (`kind=waf_parity_summary … rule=423` / `424` / `425` /
+  `430`; `docs/waf.md`); every edge writes those four summary lines, as below.
+- **The Lua reads and parses the native engine's answer once per request, not
+  once per rule.** With 18 rules in shadow a login's check takes 0.03 to 0.04 ms
+  longer than without the engine; with 7 it took 0.02 to 0.04 ms (measured in a
+  container).
+- **WAF rules 431, 433, 435 and 436 (PHP that hides the names of the functions
+  it calls, in a POST body) also run in cfm-edge's native engine, in shadow.**
+  The Lua still decides, so what is logged, challenged or blocked does not
+  change. They need the cfm-edge with engine 4; on an older one the four are
+  left out, which is no fault, so the two packages can go in either order.
+  Compared only where `cfm edge waf on`, as for 434
+  (`kind=waf_parity_summary … rule=431` / `433` / `435` / `436`;
+  `docs/waf.md`). Every edge writes those four summary lines, also one that
+  compares nothing (`no_line=` / `not_loaded=`), like the other shadow rules.
+
+### Fixed
+- **A mailbox on Starlink or an Airalo travel eSIM is no longer taken for a
+  stolen password because of it.** Their addresses geolocate to the network's
+  exit, not to the person: one Starlink customer read as GR, IS and US within
+  an hour. `mail_hijack` now gives those logins no country, in the hour's rule
+  and in the "once each from many countries" rule. They still count as
+  addresses, and other countries, a sending spike or bounces still raise the
+  alert (`docs/mail-abuse.md` "Hijack sources").
+- **A `mail_hijack` warning no longer says "reading only" when mail was sent
+  through a network with no country** (a mail service, a corporate gateway,
+  Starlink, a travel eSIM); it says so instead.
+### Added
+- **`cfm edge geo native on` / `off`: cfm-edge's own country and ASN decide.**
+  Off by default, and only after `cfm edge geo on`. On, the country a request
+  is judged by comes from the table in the edge's memory instead of a lookup in
+  the Lua, and the daemon judges by the ASN the edge sends with the request
+  instead of its own (on the panel ports the ASN only): ASN policies, traffic
+  segments, challenge access entries and challenge excludes all see the same
+  one. After a GeoIP update the edge has the new country within seconds,
+  without a reload. Where the table has no answer (the first moments after a
+  restart), the Lua and the daemon look up as before. One country in 16 and
+  every ASN the edge sends are still compared; `edge_health`'s `native-geo`
+  says who decides, and how often the Lua had to be asked. `off` goes back to
+  comparing only (cfm-edge `NATIVE-GEO.md`, phase G3).
 - **A shadow for farms that stay under the unique-IP bar.** When a site is
   not under a challenge and has fewer addresses than
   `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_ON`, a crowd of 50+ browsers where most

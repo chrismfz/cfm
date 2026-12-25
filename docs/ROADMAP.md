@@ -594,10 +594,11 @@ is the decision log it cites, not a chat):
 
        Phase 1 builds the engine and moves rule 416 (in shadow since
        2026-12-21); phase 2 (402, 415, 434, 437 and 438 in shadow, and 426, the
-       first rule that reads files whole, since 2026-12-24) moves the rest
-       of the body rules. The speed gain is nil (~0.04 % of a core on
-       earth, `kind=prof`, 2026-12-21). The gains are the whole body and
-       leaving LuaJIT.
+       first rule that reads files whole, since 2026-12-24; 421 to 425,
+       430 to 433, 435 and 436 since 2026-12-25) moves the rest of the
+       body rules. The speed gain is nil (~0.04 % of a core on earth,
+       `kind=prof`, 2026-12-21). The gains are the whole body and leaving
+       LuaJIT.
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
@@ -809,7 +810,10 @@ carries it, then removed with its `edge-native/` record:
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
      `cfm edge geo`). G2 is built, off by default: `cfm edge geo on` makes the
      edge answer from it in shadow, compared and counted (`edge_health` check
-     N). Today the country is a `resty.maxminddb` lookup cached per
+     N). G3 is built, off by default: `cfm edge geo native on` lets those answers
+     decide, the Lua and the daemon behind them. G4 uses them: the edge's own
+     client denies, and WAF excludes for some countries or ASNs
+     (`docs/waf.md` "For some clients only"). Without it the country is a `resty.maxminddb` lookup cached per
      address for 90 s, known only from Step 2b on, and the edge has no ASN.
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into
@@ -839,7 +843,11 @@ carries it, then removed with its `edge-native/` record:
      wrote, and a missing table or database reads "not reported", never
      "no policy". P10's rule stands: an ASN's reputation never arms alone
      (`challenge-arming.md` §6.6). The challenge itself (page, PoW,
-     verify) stays with the daemon.
+     verify) stays with the daemon. *The Deny is built (2026-12-25,
+     `EDGE_CLIENT_DENY`, compared only by default): `cfm_client_deny.lua`
+     matches the daemon's list with the native country and ASN
+     (`docs/edge-health.md` check O), on the panel ports' login pages too.
+     The challenge tiers are not.*
 6. **Connection state**: the per-request readings (`cr`, `rs`, `trt`,
    `sf`, `ck`, `ho`), "Per-connection behaviour", "Slow clients", "HTTP/2
    abuse", plus a body's read rate and `tcp_info` (rtt, retransmits) as

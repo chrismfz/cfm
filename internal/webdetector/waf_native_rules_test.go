@@ -1,11 +1,14 @@
 package webdetector
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
 	"regexp"
+	"regexp/syntax"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,7 +57,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 3
+const nativeEngineReleased = 4
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -71,9 +74,10 @@ var nativeLegFields = map[string]bool{
 var nativeVocab = map[string]map[string]int{
 	"target":    {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2},
 	"transform": {"php": 1, "lowercase": 1},
-	"operator":  {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2},
-	"check":     {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3},
-	"when":      {"method": 1, "ct": 1},
+	"operator":  {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2, "prefix": 2},
+	"check": {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3,
+		"php_char_pool": 4, "php_eval_loader_b64": 4, "php_concat_call": 4, "php_decode_chain": 4},
+	"when": {"method": 1, "ct": 1},
 }
 
 // nativeWholeRules: the rules whose own hit a match past the window is.
@@ -88,6 +92,11 @@ var nativeWholeRules = map[int]bool{426: true}
 // that no rule this lets through is left out for one. Needles count once per
 // target.
 const nativeWholeNeedleMin, nativeWholeNeedleMax, nativeWholeNeedles = 5, 256, 16
+
+// looksForTheEnd: whether a pattern holds a $, \z or (?m)$.
+func looksForTheEnd(x *syntax.Regexp) bool {
+	return x.Op == syntax.OpEndText || x.Op == syntax.OpEndLine || slices.ContainsFunc(x.Sub, looksForTheEnd)
+}
 
 // nativeRuleProblems checks one rule: the engine's schema, the registry, and
 // what CFM's readers can take today.
@@ -174,7 +183,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 
 	// cond: where / tf / match, of the rule, a leg or an all_of entry
 	wholeNeedles := 0
-	cond := func(at string, m map[string]json.RawMessage) {
+	// `guard`: an all_of entry, which the engine reads only after a hit
+	cond := func(at string, m map[string]json.RawMessage, guard bool) {
 		num := func(k string) bool {
 			v, ok := m[k]
 			if !ok {
@@ -254,19 +264,37 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				_ = json.Unmarshal(o["v"], &name)
 				vocab(at, "check", name)
 			}
+			if op == "pm" || op == "pm_all" || op == "prefix" {
+				// what the engine takes (1 to 1024), and what can match: a needle is
+				// looked for as it is written, in the value the transforms leave
+				var l []string
+				if err := json.Unmarshal(o["v"], &l); err != nil || len(l) == 0 || len(l) > 1024 || slices.Contains(l, "") {
+					add("%s%s %s: 1 to 1024 strings", at, op, o["v"])
+				}
+				for _, s := range l {
+					if slices.Contains(tf, "lowercase") && strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+						add("%s%s %q: never in a lowercased value", at, op, s)
+					}
+				}
+			}
 			if op == "rx" {
 				// Go's syntax is close to the engine's (regex-syntax): a typo shows
 				// here, the engine itself has the last word (cfm-edge's cfm-conf.sh)
 				var re string
 				if err := json.Unmarshal(o["v"], &re); err != nil || re == "" {
 					add("%srx %s: a pattern", at, o["v"])
-				} else if _, err := regexp.Compile(re); err != nil {
+				} else if x, err := syntax.Parse(re, syntax.Perl); err != nil {
 					add("%srx: %v", at, err)
+				} else if (head || bytes.Contains(m["where"], []byte(`"raw_head"`))) && looksForTheEnd(x) {
+					add("%srx: no $ with a head: the first bytes have no end", at)
 				}
 				// operators run in order: a string first keeps the pattern off
-				// every body that lacks it
+				// every body that lacks it. An all_of entry on raw_head (256 bytes at
+				// most) needs none: it costs a clean body nothing
 				var first string
-				if _ = json.Unmarshal(match[0]["op"], &first); (first != "pm" && first != "pm_all") || match[0]["negate"] != nil {
+				_ = json.Unmarshal(match[0]["op"], &first)
+				short := guard && len(where) == 1 && string(where[0]["t"]) == `"raw_head"`
+				if !short && ((first != "pm" && first != "pm_all") || match[0]["negate"] != nil) {
 					add("%srx: a pm or pm_all first", at)
 				}
 			}
@@ -308,13 +336,13 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		if err := json.Unmarshal(m["tag"], &tag); err != nil || !nativeTagRE.MatchString(tag) {
 			add("%stag %s: 1 to 64 of A-Z 0-9 _", at, m["tag"])
 		}
-		cond(at, m)
+		cond(at, m, false)
 	}
 	if _, ok := r["all_of"]; ok {
 		for i, c := range list("all_of") {
 			at := fmt.Sprintf("all_of #%d: ", i)
 			fields(at, c, map[string]bool{"where": true, "tf": true, "match": true, "head": true})
-			cond(at, c)
+			cond(at, c, true)
 		}
 	}
 	if _, ok := r["legs"]; ok {
@@ -326,7 +354,11 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				add("%s next to legs: it belongs to each leg", k)
 			}
 		}
-		for i, l := range list("legs") {
+		legs := list("legs")
+		if len(legs) > 16 {
+			add("%d legs: the engine takes 16", len(legs))
+		}
+		for i, l := range legs {
 			at := fmt.Sprintf("leg #%d: ", i)
 			fields(at, l, nativeLegFields)
 			tagged(at, l)
@@ -345,7 +377,10 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 var nativeDeepRules = map[int]bool{415: true}
 
 // nativeWebshellRules: those whose twin reads php_webshell_max_scan_len.
-var nativeWebshellRules = map[int]bool{434: true, 437: true, 438: true}
+var nativeWebshellRules = map[int]bool{
+	421: true, 422: true, 423: true, 424: true, 425: true, 430: true, 431: true, 432: true,
+	433: true, 434: true, 435: true, 436: true, 437: true, 438: true,
+}
 
 var nativeMultipartRE = regexp.MustCompile(`(?m)^\s*multipart\s*=\s*(\d+),`)
 var nativeDeepRE = regexp.MustCompile(`(?m)^_M\.NATIVE_415_BYTES = (\d+)$`)
@@ -488,8 +523,19 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		{`[{"t": "file"}]`, `[{"t": "fiel"}]`, `leg #1: unknown target "fiel"`},
 		{`[{"t": "file"}]`, `[{"t": "file", "class": "zip"}]`, `leg #1: where: unknown field "class"`},
 		{`"ct": ["multipart/form-data"]`, `"cts": ["multipart/form-data"]`, `unknown when "cts"`},
-		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "prefix", "v": ["a"]}`, `leg #0: unknown operator "prefix"`},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "suffix", "v": ["a"]}`, `leg #0: unknown operator "suffix"`},
+		{`"engine_min": 2,`, `"engine_min": 1, "all_of": [{"where": [{"t": "raw_head"}], "match": [{"op": "prefix", "v": ["a"]}]}],`, `all_of #0: operator "prefix" needs engine_min 2`},
+		{`"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw"}], "head": 2048, "match": [{"op": "rx", "v": "^a"}]}],`, "all_of #0: rx: a pm or pm_all first"},
+		{`"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw_head"}, {"t": "raw"}], "head": 2048, "match": [{"op": "rx", "v": "^a"}]}],`, "all_of #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "rx", "v": "a"}`, "leg #0: rx: a pm or pm_all first"},
+		{`"where": [{"t": "raw"}], "head": 2048,
+   "tf": ["lowercase"], "match": [{"op": "pm", "v": ["<?php"]}]`, `"where": [{"t": "raw_head"}], "match": [{"op": "rx", "v": "^a"}]`, "leg #0: rx: a pm or pm_all first"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": ["<?php"]}, {"op": "rx", "v": "a(?:b|c$)"}`, "leg #0: rx: no $ with a head"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "prefix", "v": []}`, "leg #0: prefix []: 1 to 1024 strings"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": "<?php"}`, "leg #0: pm \"<?php\": 1 to 1024 strings"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm_all", "v": ["a", ""]}`, "leg #0: pm_all [\"a\", \"\"]: 1 to 1024 strings"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "prefix", "v": ["%PDF-"]}`, `leg #0: prefix "%PDF-": never in a lowercased value`},
+		{`"legs": [`, `"legs": [` + strings.Repeat(`{"tag": "A", "where": [{"t": "raw_head"}], "match": [{"op": "pm", "v": ["a"]}]},`, 15), "17 legs: the engine takes 16"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "rx", "v": "a"}, {"op": "pm", "v": ["<?php"]}`, "leg #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": ["<?php"], "negate": true}, {"op": "rx", "v": "a"}`, "leg #0: rx: a pm or pm_all first"},
 		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "pm", "v": ["<?php"]}, {"op": "rx", "v": "(a"}`, "leg #0: rx: error parsing regexp"},
@@ -508,6 +554,10 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		if p := problems(strings.Replace(native402, c.from, c.to, 1), twin, 2); !strings.Contains(p, c.want) {
 			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
 		}
+	}
+	// a pattern alone, on the first 256 bytes
+	if p := problems(strings.Replace(native402, `"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw_head"}], "match": [{"op": "rx", "v": "^a"}]}],`, 1), twin, 2); p != "" {
+		t.Errorf("rx alone on raw_head: %s", p)
 	}
 	// an engine 3 check in a rule for engine 2: an engine 2 would leave it out
 	deep := strings.Replace(native402, `"v": "php_opener_loose"`, `"v": "php_short_tag"`, 1)
@@ -661,7 +711,7 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 	}
 }
 
-// The engine's answers for rules 402, 415, 434, 437 and 438 in waf_native_twins.tsv (what the
+// The engine's answers for the rules in waf_native_twins.tsv (what the
 // Lua is tested against) are of the rules the fixture names. The rules that ship
 // must be those: otherwise a leg dropped, moved or retagged passes every test
 // here, and only the edge's shadow would say so.
@@ -678,7 +728,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"402", "415", "434", "437", "438"}
+	want := []string{"402", "415", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

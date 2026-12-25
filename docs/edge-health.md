@@ -65,6 +65,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | L | `certs-native-fresh` | the daemon's certificate index, its `dump.json` header, the edge's `/__ssl_debug` (`native=`) |
 | M | `waf-native-rules` | `/etc/cfm-edge/cfm-waf.conf`, the rules file it names, the edge's `/__ssl_debug?waf_set=…&waf_ids=…` |
 | N | `native-geo` | `/etc/cfm-edge/cfm-geo.conf`, the edge's `/cfm-admin/native-stats`, the daemon's ASN counts, `/var/lib/cfm/edge-geo.bin` |
+| O | `client-deny` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -600,10 +601,14 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
 
 `cfm edge geo on` makes cfm-edge load the daemon's table in shadow (cfm-edge
 `NATIVE-GEO.md`, phase G2): `$cfm_geo_cc` and `$cfm_asn` answer, and nothing
-decides from them. Two comparisons run, IPv4 and IPv6 apart:
+decides from them. `cfm edge geo native on` (G3) lets them decide: the Lua's
+lookup and the daemon's run only where the table has no answer, and to compare.
+`cfm edge geo native off` goes back to shadow. Two comparisons run, IPv4 and
+IPv6 apart:
 
 - the country: `cfm_native.lua` compares it with `cfm_geo.lua`'s at every real
-  lookup (a miss of the 90 s cache). Counters in `cfm_metrics`, zero after an
+  lookup (a miss of the 90 s cache); where the table decides, at one answer in
+  16 of each worker, and where it had none. Counters in `cfm_metrics`, zero after an
   edge restart; `/cfm-admin/lua-stats` shows them under `native`;
 - the ASN: the edge sends it with each decision request (`asn=`, `asnb=`) and
   the daemon compares it with its own read. Counters in memory, zero after a
@@ -620,6 +625,14 @@ decides from them. Two comparisons run, IPv4 and IPv6 apart:
 - no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), it is off;
 - the table loaded, no difference: `ok`, with the counts (`measured: false`
   until both the country and the ASN were compared at least once);
+- where the table decides, the finding says so, with how many countries came
+  from it (counted by 16 per worker) and how many times the Lua was asked. The
+  first moments after an edge restart are such times: a new table is empty until
+  it is read. `warn` when the last was within 15 min, they are at least 20 and
+  more than 1 in 100;
+- the drop-in and the running Lua disagree on who decides (no reload since, or
+  a Lua older than the drop-in): `warn`; so is an edge that still reads the
+  table after `cfm edge geo off`;
 - any difference: `warn`. One line per 30 s names the address:
   `kind=native_geo` in the edge's error log, `kind=native_asn` in `cfm.log`.
   One kind is by design: the table has one answer per IPv6 /64, and a database
@@ -630,6 +643,56 @@ decides from them. Two comparisons run, IPv4 and IPv6 apart:
   after it was written, a database missing or over 14 days old: `warn`;
 - the drop-in or the edge unreadable, or an edge config that predates
   `/cfm-admin/native-stats`: `unknown`.
+
+### O. The edge's own match of the client denies (`client-deny`)
+
+An armed country / ASN / ip deny (cfm-web, Emergency arms) is matched by the
+daemon, which the edge asks. `cfm_client_deny.lua` matches it at the edge, from
+the daemon's own list (`GET /nginx/clientdeny`, refreshed every 5 s per worker).
+`[webdetector] EDGE_CLIENT_DENY`:
+
+- `log` (default): the daemon decides. Each decision it makes while a deny is
+  armed names the list it used (`policy_set`), and the edge counts its own
+  answer next to it when it holds the same list. Decisions served from the
+  edge's cache are not compared.
+- `enforce`: a match at the edge is the 403, for a cleared client (Step 2b) and
+  for the rest (Step 3), logged `cfm_block_policy` as the daemon's is. With no
+  match, or in doubt, the daemon is asked as before.
+- `off`: no list.
+
+**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_panel.lua`) do the same
+where they ask the daemon for a decision, the login pages, under
+`PANEL_DECISION_MODE = enforce`; in `logonly` the daemon's verdict is only
+recorded, and the edge refuses nobody. The API / SSO / transfer paths and a page
+of an open panel session are not asked about, here or there. The panel has no
+country of its own unless `cfm edge geo native on`: without it a country deny
+is the daemon's there (`unsure`). The edge leaves `IGNORE_IPS` / `IGNORE_NETS`
+out from its own copy of the list, as on the web.
+
+A daemon that does not answer, or that restarted and has not pulled the policies
+yet, leaves the last list in use for 10 min. The list is each worker's own
+memory: a reload of the edge meanwhile starts without one. A disarm reaches a
+worker within about 5 s of the daemon (15 s at worst); the daemon hears of it
+at its next pull.
+
+| Count | Meaning |
+|---|---|
+| `agree_deny`, `agree_none` | both deny the client; neither does |
+| `edge_only`, `daemon_only` | one of them does: `warn` for 24 h after the last, one line per 30 s (`kind=client_deny` in the edge's error log) |
+| `unsure` | the edge could not tell (its country or ASN is unknown while a deny asks for one, or the deny is within 2 s of its expiry): the daemon's answer alone |
+| `denied` | refused by the edge itself (`enforce`) |
+
+The ASN is known at the edge only where `cfm edge geo native on`; elsewhere a
+client that only an ASN deny covers is the daemon's, and the finding says so.
+`warn` too when a list with denies was not confirmed for a minute; `unknown`
+when there is none and the daemon did not answer the last question. The list is that of
+the one worker that answered; the counts are the node's (`cfm_metrics`, zero
+after an edge restart).
+
+Before `enforce`, arm a deny for an address of your own and visit through the
+edge with no clearance cookie (a private window: Step 2b refuses a cleared
+client without a decision to compare): `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
+`IGNORE_IPS`, which the daemon lets through before it looks at policies.
 
 ## Output
 

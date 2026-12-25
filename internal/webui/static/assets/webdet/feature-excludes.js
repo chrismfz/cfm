@@ -10,6 +10,9 @@ import {
   formatChallengeExcludeScope,
   scopedWAFAddError,
   EXCLUDE_TTLS,
+  parseExcludeClients,
+  excludeClientQuery,
+  excludeRequestType,
   TENANT_KEPT_NOTE,
 } from "./excludes-model.js";
 
@@ -34,6 +37,9 @@ export const excludesMixin = {
       // are always pinned to their own vhost set), so the input is hidden for
       // scoped users.
       wafExcludeScope: "",
+      // "GR, AS15169": the WAF exclude is for these clients only (admin only;
+      // needs rules). Empty = every client.
+      wafExcludeClients: "",
       // Comma-separated vhost(s) a challenge PATH exclude applies to (each
       // also covers its www. alias). Required: an admin names any vhost, a
       // scoped session one or more of its own (prefilled with its first).
@@ -150,6 +156,11 @@ export const excludesMixin = {
           }
         }
       }
+      const clients = parseExcludeClients(isChallenge || this.isScoped ? "" : this.wafExcludeClients);
+      if (clients.error) {
+        this.actionMsg = `WAF exclude add failed: ${clients.error}.`;
+        return;
+      }
       try {
         // rule_ids is WAF-only and optional. When present, the server adds a
         // rule-scoped exclude (WAF still runs; only these rule IDs are
@@ -162,16 +173,18 @@ export const excludesMixin = {
         const scopeHosts = isChallenge
           ? challengeScope.join(",")
           : String(this.wafExcludeScope || "").trim();
-        let path = `v1/${scope}/exclude/add?type=${encodeURIComponent(type)}&value=${encodeURIComponent(value)}`;
+        let path = `v1/${scope}/exclude/add?type=${encodeURIComponent(excludeRequestType(type, clients.country, clients.asn))}&value=${encodeURIComponent(value)}`;
         if (rules) path += `&rule_ids=${encodeURIComponent(rules)}`;
         if (scopeHosts) path += `&scope_hosts=${encodeURIComponent(scopeHosts)}`;
         // ttl: WAF only. A site owner's rule exclude always carries one; its
         // switch (no rule) and the operator's entries only when one is chosen.
         const ttl = isChallenge || (this.isScoped && !rules) ? "" : this.wafExcludeTTLChosen;
         if (ttl) path += `&ttl=${encodeURIComponent(ttl)}`;
-        await this.postJSON(path, {});
+        path += excludeClientQuery(clients.country, clients.asn);
+        const res = await this.postJSON(path, {});
         this.actionMsg = `${scope.toUpperCase()} exclude added: ${type}=${value}${rules ? ` rules=${rules}` : ""}${scopeHosts ? ` scope=${scopeHosts}` : ""}${ttl ? ` for ${ttl}` : ""}`
-          + (!isChallenge && this.isScoped && !rules ? ` (${TENANT_KEPT_NOTE})` : "");
+          + (!isChallenge && this.isScoped && !rules ? ` (${TENANT_KEPT_NOTE})` : "")
+          + (res && res.note ? `. Note: ${res.note}` : "");
         if (isChallenge) {
           this.challengeExcludeValue = "";
           this.challengeExcludeScope = "";
@@ -181,6 +194,7 @@ export const excludesMixin = {
           this.wafExcludeValue = "";
           this.wafExcludeRules = "";
           this.wafExcludeScope = "";
+          this.wafExcludeClients = "";
         }
         await this.refreshExcludeLists();
       } catch (err) {
@@ -197,13 +211,14 @@ export const excludesMixin = {
       try {
         // A rule-scoped entry is keyed by its exact rule-id set on the server,
         // so removal must echo the row's rule_ids; a whole-WAF entry has none.
-        let path = `v1/${scope}/exclude/remove?type=${encodeURIComponent(entry.type)}&value=${encodeURIComponent(entry.value)}`;
+        let path = `v1/${scope}/exclude/remove?type=${encodeURIComponent(excludeRequestType(entry.type, entry.country_in, entry.asn_in))}&value=${encodeURIComponent(entry.value)}`;
         const ids = Array.isArray(entry.rule_ids) ? entry.rule_ids : [];
         if (ids.length) path += `&rule_ids=${encodeURIComponent(ids.join(","))}`;
         // Echo the row's scope so a scope-qualified entry (keyed by its host
         // set on the server) is the one removed, not a same-value global entry.
         const hosts = Array.isArray(entry.scope_hosts) ? entry.scope_hosts : [];
         if (hosts.length) path += `&scope_hosts=${encodeURIComponent(hosts.join(","))}`;
+        path += excludeClientQuery(entry.country_in, entry.asn_in);
         await this.postJSON(path, {});
         this.actionMsg = `${scope.toUpperCase()} exclude removed: ${entry.type}=${entry.value}`;
         await this.refreshExcludeLists();

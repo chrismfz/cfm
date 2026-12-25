@@ -1311,6 +1311,8 @@ branches are not prose-gated like the `.user.ini` one, so a ticket discussing
 the directive or a File Manager `.htaccess` edit matches. It is not gated by
 `legit_archive_upload` either. Promotion waits for a prose gate (a
 directive-shaped context, not the bare token) on those branches.
+cfm-edge's native engine answers it too, in shadow: "Rules 423, 424, 425 and 430
+are in shadow too", under rule 416.
 
 ### Rules 431-436 — PHP obfuscation shapes
 
@@ -1323,11 +1325,12 @@ All `logonly`, all body scans.
 | 433 `rule_php_eval_loader_b64` | terminal `eval` / `assert` / `call_user_func[_array]` whose first argument is a variable-fed call (`eval($a($b("…")))`) plus a quoted literal ≥ 200 chars, ≥ 90 % base64 alphabet: the loader's transport, whatever built the names | `EVAL_LOADER_B64` | a literal-name `eval(base64_decode(…))` does not match (other rules cover it) |
 | 434 `rule_php_superglobal_callable` | a superglobal invoked as the callable: `$_GET[…](`, `$_POST[…](`, `$_REQUEST[…](`, `$_COOKIE[…](`, `$_SERVER[…HTTP_…](` (the dominant post-2020 backdoor; no function is named) | `SG_<GET\|POST\|REQUEST\|COOKIE\|SERVER_HTTP>_CALL` | legit code uses superglobals as values or keys, never followed by `(` |
 | 435 `rule_php_concat_funcname_eval` | `$a = "sys"."tem"; $a(…)`: pieces of 1-6 `[a-zA-Z_]` chars, the variable later called, not after `->` | `CONCAT_FUNCNAME_CALL` | the class excludes path/version concatenations; templates use `$obj->$method()` |
-| 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, `pack`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
+| 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
 431 / 433 cover hidden decoder names, 435 / 436 the literal, hand-rolled
-forms. 434 also runs in cfm-edge's native engine, in shadow ("Rule 434 is in
-shadow too", under rule 416).
+forms. All six also run in cfm-edge's native engine, in shadow ("Rule 434 is
+in shadow too", "Rules 431, 433, 435 and 436 are in shadow too" and "Rules 421, 422
+and 432 are in shadow too", under rule 416).
 
 **432 and `<?=`.** The 3-byte `<?=` collides with binary about once per ~16 MB
 of image data: it fired 432 and 402 on product photos (the same save
@@ -1679,6 +1682,63 @@ nor when the rule is `disabled`, excluded on the vhost, or under
 (`php_superglobal_callable_why`) gives the bytes the Lua had and where the first of
 each name stands (`get:` … `server:`), called or not. The exception is 437's and
 438's below: an override of `php_webshell_max_scan_len`.
+
+**Rules 431, 433, 435 and 436 are in shadow too (stage 1, since 2026-12-25; the
+Lua decides).** Each is one check of cfm-edge's engine 4, written for it
+(`php_char_pool`, `php_eval_loader_b64`, `php_concat_call`, `php_decode_chain`):
+an older cfm-edge (the builds up to 2026-12-24) leaves the four out, which is no
+fault ("A rule for a newer engine" below). They read what 434 reads and are compared where it is. No
+disagreement is expected, with the exception it has. `why=` gives the bytes the
+Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
+
+- 431 (`php_char_pool_why`): `idx:` a `$name[digits]`, `join:` two of them with a
+  dot between;
+- 433 (`php_eval_loader_b64_why`): `eval:`, `assert:`, `cuf:` (`call_user_func`),
+  `cufa:` (`call_user_func_array`), whatever they are given; `dq:` / `sq:` the
+  longest string in double / single quotes, as `<length>@<start>`;
+- 435 (`php_concat_funcname_why`): `join:` the closing quote of a string
+  joined to another by a dot, `call:` a `$name(`;
+- 436 (`php_decode_chain_why`): each decoder's first call, by its name.
+
+**Rules 423, 424, 425 and 430 are in shadow too (stage 1, since 2026-12-25; the
+Lua decides).** They are data only, strings and patterns, so engine 2 is enough
+(any cfm-edge from 2026-12-24), and no `cfm_body`. 430's ten forms are ten legs in
+the Lua's order, so both sides name the same one of a body with several. They
+read what 434 reads and are compared wherever their detectors run, which here
+includes the known archive-upload endpoints: not when the rule is `disabled`,
+excluded on the vhost, or under `critical_only`. No disagreement is expected, with
+434's exception (and `CFM_WAF_BODY_MAX_LEN` below 2 KB, which shortens the Lua's
+body and not the engine's). `why=` gives `len:` and, in the 2 KB, where the first of each thing
+stands:
+
+- 423 (`php_dropper_markers_why`): `success:` / `ended:` the marker in quotes, `die:`,
+  `exit:`;
+- 424 (`php_filesize_recon_why`): `fs:`, `filesize:`, `script:` (`script_filename`);
+- 425 (`php_touch_antiforensic_why`): `touch:`, `time:` ten digits after a comma, and
+  the words of which it needs one: `put:` (`file_put_contents`), `fwrite:`, `wget:`,
+  `curl:`, `exists:` (`file_exists(`), `filesize:`;
+- 430 (`htaccess_poisoning_why`): `addtype:`, `sethandler:`, `addhandler:`, `xphp:`
+  (`x-httpd-php`), `value:` (`php_value`), `admin:` (`php_admin_value`), `prepend:` /
+  `append:` (`auto_…_file`), `execcgi:`, whatever is around them.
+
+**Rules 421, 422 and 432 are in shadow too (stage 1, since 2026-12-25; the Lua
+decides).** Data only, like 423 to 425, with the same engine (2), the same 2 KB
+and the same exception; 432 alone is not compared on the known archive-upload
+endpoints, where its detector does not run. 421 has a leg for each of its tags, in the
+Lua's order. 432 has two for each kind of file (one for `<?=`, one for the other openers);
+its last pair, JPEG, asks for no kind, since the rule's `all_of` lets only a body
+that starts as one of the seven through. One case is `nr=421`: a
+longer body whose 2 KB end exactly on the `exit` or `die` the rule needs. The
+Lua takes the end for the word's, the engine does not say. `why=` as above:
+
+- 421 (`php_split_string_canary_why`): `php:` / `short:` the opener, `print:` /
+  `echo:` / `die:` the word in front of a quote, `join:` a dot between two quotes,
+  `exitw:` / `diew:` the whole word, and what keeps the rule off: `function:`,
+  `class:`, `if:`, `else:`, `for:`, `while:`, `foreach:`, `brace:`;
+- 422 (`php_dropper_wget_curl_why`): `wget:` / `wgetl:` (`-o` / `--output`), `curl:` /
+  `curll:`, `filesize:`, `touch:`, `exists:`;
+- 432 (`php_polyglot_full_body_why`): `pdf:1` … `riff:1` what the body starts as, and
+  the openers `php:`, `short:` (a `<?=`, code or not), `jsp:`, `page:`, `script:`.
 
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
 decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector
@@ -2747,6 +2807,46 @@ Rule-ID spec accepts:
   no range or group reaches that band. Operator only: a site owner's exclude
   of a `WAF_CVE` rule is refused.
 
+### For some clients only: country, ASN
+
+```
+cfm webtop waf exclude add /api/import/ --type path --rule 402 --scope shop.gr --asn AS15169
+cfm webtop waf exclude add shop.gr --rule 201 --country GR,CY
+```
+
+`--country` / `--asn` (API `country_in` / `asn_in`, the "from" box on the
+Exceptions page) let the listed rules pass only for clients of these countries
+or networks. Any value of a list matches; an entry with both lists needs both.
+At most 64 values each. The reading is `exclude_client.go`
+(`excludeEntry.coversClient`) and, at the edge, `cfm_waf_excl.lua`
+(`row_client`); both run `scripts/tests/fixtures/waf_exclude_client.txt`.
+
+A country or an ASN holds good and bad clients alike, so such an entry
+(decided 2026-12-24):
+
+- names its rules, each one the registry knows (no `4xx` or range that covers
+  a missing id): it never switches the whole WAF off;
+- never names a `WAF_CVE` or `WAF_WEBSHELL` rule;
+- names a real host name (or `*.<domain>`; not an address) or a path below the
+  root;
+- is the operator's only: a scoped token gets `403` and does not see it.
+
+**What the edge does not know matches nothing, so the rule runs.** The ASN is
+known there only where cfm-edge's own table decides (`cfm edge geo native on`);
+an add on another node answers with a `note` saying so. The country falls back
+to the Lua's GeoLite2 lookup.
+
+Remove such an entry with the same `--country` / `--asn`; without them the
+command means the entry on every client.
+
+**Older versions never widen it.** In the API send its type as `client-host` /
+`client-path` (add and remove): an older daemon refuses that, where it would
+ignore the two lists and mean every client. On disk its type is `client-host` /
+`client-path`, which an older cfm drops (after a downgrade the entry is gone at
+that cfm's next save: add it again). The daemon gives it to the edge only when
+the Lua asks with `/nginx/waf/excludes?client=1`, and the Lua keeps its
+snapshot under keys an older worker does not read (`wxsnap4_ts`).
+
 ### Worked example — desktop-client false positive
 
 A Greek clinical-software vendor's desktop activator phones home from many
@@ -2787,6 +2887,7 @@ Wrong answers, for reference:
 ```
 GET  /api/v1/waf/exclude/list
 POST /api/v1/waf/exclude/add?type=host&value=example.com[&rule_ids=320,3xx,310-317][&scope_hosts=a.com,b.com][&ttl=24h]
+POST /api/v1/waf/exclude/add?type=client-host&value=example.com&rule_ids=320&country_in=GR,CY&asn_in=15169
 POST /api/v1/waf/exclude/remove?type=path&value=/plexusnet/&rule_ids=201[&scope_hosts=a.com]
 ```
 
@@ -2805,7 +2906,7 @@ from a scoped caller is ignored (it can never widen or redirect the entry).
 Empty / missing → admin-global (all vhosts). To remove a scope-qualified
 entry, echo the same `scope_hosts` (the list response returns each entry's
 `scope_hosts`, so the UI/CLI can round-trip it) — the entry is keyed by its
-`(type, value, scope_hosts, rule_ids)` tuple.
+`(type, value, scope_hosts, rule_ids, country_in, asn_in)` tuple.
 
 `GET /api/v1/waf/exclude/list` returns each entry's `rule_ids` (sorted, deduped) and `scope_hosts` (sorted, deduped) when set; either field is omitted otherwise.
 
@@ -2857,7 +2958,7 @@ until the owner switches the WAF back on and off.
 
 ### Lua wiring
 
-cfm.lua's `waf_skip_for(host, path)` returns one of:
+cfm.lua's `waf_skip_for(host, path, client)` returns one of:
 
 ```
 nil                      -- no exclusion

@@ -1,0 +1,87 @@
+# Who an armed client deny covers: internal/webdetector/client_deny_feed_test.go
+# (the daemon's answer, ClientPolicy) and scripts/tests/cfm_client_deny_test.lua
+# (the edge's, from the daemon's own feed) read the same lines.
+#   P <kind> <target> <action> <expires in seconds, 0: never>
+#   F <country|asn|net> <target> <expires in seconds, 0: never>: the daemon's feed
+#   C <ip> <country, -: unknown> <asn, 0: no record, -: unknown> <deny | no | ask>
+#   R  a new set
+# ask: the edge cannot tell and asks; the daemon's own answer is not checked.
+P ip 203.0.113.0/24 deny 0
+P ip 203.0.113.9 challenge 0
+P ip 198.51.100.7 deny 0
+P ip 192.0.2.128/25 challenge_v2 0
+P ip 100.64.0.0/10 deny 0
+P ip 2001:db8:1:2::5 deny 0
+P ip 2001:db8:8000::/33 deny 0
+P ip 2001:db8:5::/48 deny 0
+P ip 2001:db8:77:0:0:0:0:9/128 deny 0
+P ip 192.0.2.77 deny -60
+P ip 0.0.0.0/0 deny 0
+P ip 10.0.0.0/7 deny 0
+P ip ::/0 deny 0
+F net 100.64.0.0/10 0
+F net 198.51.100.7/32 0
+F net 2001:db8:1:2::/64 0
+F net 2001:db8:5::/48 0
+F net 2001:db8:77::9/128 0
+F net 2001:db8:8000::/33 0
+F net 203.0.113.0/24 0
+C 203.0.113.0 GR 1 deny
+C 203.0.113.9 GR 1 deny
+C 203.0.113.255 - - deny
+C 203.0.114.0 GR 1 no
+C 198.51.100.7 GR 1 deny
+C 198.51.100.8 GR 1 no
+C 192.0.2.200 GR 1 no
+C 192.0.2.77 GR 1 no
+C 100.127.255.255 GR 1 deny
+C 100.128.0.0 GR 1 no
+C 11.0.0.1 GR 1 no
+C ::ffff:203.0.113.4 GR 1 deny
+C ::ffff:203.0.114.4 GR 1 no
+C 2001:db8:1:2:ffff::1 GR 1 deny
+C 2001:db8:1:3::5 GR 1 no
+C 2001:db8:8000::1 GR 1 deny
+C 2001:db8:ffff:1::1 GR 1 deny
+C 2001:db8:7fff::1 GR 1 no
+C 2001:DB8:5:9::1 GR 1 deny
+C 2001:db8:6::1 GR 1 no
+C 2001:db8:77::9 GR 1 deny
+C 2001:db8:77::8 GR 1 no
+R
+P country ru deny 0
+P country GR challenge_v2 0
+P country CN deny 3600
+P country FR deny -60
+P country XYZ deny 0
+P asn 64500 deny 0
+P asn 64501 challenge 0
+P asn 64502 deny -60
+P asn 0 deny 0
+P ip 192.0.2.0/24 challenge 0
+F asn 64500 0
+F country CN 3600
+F country RU 0
+C 192.0.2.1 RU 1 deny
+C 192.0.2.1 RU - deny
+C 192.0.2.1 GR 64500 deny
+C 192.0.2.1 GR 1 no
+C 192.0.2.1 GR 0 no
+C 192.0.2.1 CN 0 deny
+C 192.0.2.1 FR 0 no
+C 192.0.2.1 GR 64501 no
+C 192.0.2.1 GR 64502 no
+C 192.0.2.1 GR - ask
+C 192.0.2.1 - 1 ask
+C 192.0.2.1 - 64500 deny
+C 2001:db8::1 RU 0 deny
+C 2001:db8::1 GR 4294967295 no
+R
+P asn 4294967295 deny 0
+F asn 4294967295 0
+C 192.0.2.1 - 4294967295 deny
+C 192.0.2.1 - 1 no
+R
+P country GR challenge 0
+C 192.0.2.1 GR 1 no
+C 192.0.2.1 - - no

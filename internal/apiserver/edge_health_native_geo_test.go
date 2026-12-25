@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +48,13 @@ func TestNativeGeoFinding(t *testing.T) {
 	asnBad := asnOK
 	asnBad.V6.Differ = 1
 
+	// where the table decides
+	const nat = "cfm_geo_table /x;\nmap 1 $cfm_geo_native { default on; }\n"
+	by := func(stats, who string, native, lua, ago int64) string {
+		return strings.TrimSuffix(stats, "}") + fmt.Sprintf(`,"geo_decides":{"by":%q,"native":%d,"lua":%d,"lua_at":%d}}`, who, native, lua, now.Unix()-ago)
+	}
+	sh := stats("shadow", good, "null", agree)
+
 	for _, x := range []struct {
 		name, engine, drop, stats string
 		askErr                    error
@@ -68,6 +76,21 @@ func TestNativeGeoFinding(t *testing.T) {
 		{name: "agrees", stats: stats("shadow", good, "null", agree), asn: asnOK, sev: "ok", text: "country IPv4 100 agree, IPv6 5 agree; ASN IPv4 40 agree, IPv6 3 agree / 1 not reported"},
 		{name: "not compared", stats: stats("shadow", good, "null", "{}"), asn: asnOK, sev: "ok", text: "not compared enough yet"},
 		{name: "a country differs", stats: stats("shadow", good, "null", `{"since":1,"v4":{"agree":100,"differ":2}}`), asn: asnOK, sev: "warn", text: "differ on 2 countries and 0 ASNs"},
+		{name: "decides", drop: nat, stats: by(sh, "native", 1600, 3, 60), asn: asnOK, sev: "ok", text: "table decides, and agrees with CFM: country IPv4 100 agree"},
+		{name: "decides: the counts", drop: nat, stats: by(sh, "native", 1600, 3, 60), asn: asnOK, sev: "ok", text: "; 1600 countries from the table, 3 asked of the Lua"},
+		{name: "decides, not compared", drop: nat, stats: by(stats("shadow", good, "null", "{}"), "native", 0, 0, 0), asn: asnOK, sev: "ok", text: "table decides, not compared enough yet"},
+		{name: "decides, and differs", drop: nat, stats: by(stats("shadow", good, "null", `{"since":1,"v6":{"agree":1,"differ":1}}`), "native", 1600, 0, 0), asn: asnOK, sev: "warn", text: "differ on 1 countries"},
+		{name: "off, not reloaded: decides", drop: "-", stats: by(sh, "native", 1600, 0, 0), sev: "warn", text: "still decides by"},
+		{name: "off, not reloaded: shadow", drop: "-", stats: sh, sev: "warn", text: "still reads"},
+		{name: "off, and so it says", drop: "-", stats: by(stats("off", "null", "null", "null"), "lua", 0, 0, 0), sev: "ok", text: "does not read"},
+		{name: "off, no answer", drop: "-", askErr: errors.New("refused"), sev: "ok", text: "does not read"},
+		{name: "often without an answer", drop: nat, stats: by(sh, "native", 1600, 20, 60), asn: asnOK, sev: "warn", text: "often has no answer"},
+		{name: "often, an hour ago", drop: nat, stats: by(sh, "native", 1600, 20, 3600), asn: asnOK, sev: "ok", text: "agrees with CFM"},
+		{name: "decides, nothing loaded", drop: nat, stats: by(stats("shadow", "null", "null", agree), "native", 0, 9, 1), sev: "warn", text: "the Lua and the daemon answer"},
+		{name: "not reloaded into it", drop: nat, stats: by(sh, "lua", 0, 0, 0), asn: asnOK, sev: "warn", text: "Lua decides itself"},
+		{name: "an older Lua", drop: nat, stats: sh, asn: asnOK, sev: "warn", text: "Lua decides itself"},
+		{name: "not reloaded out of it", stats: by(sh, "native", 1600, 0, 0), asn: asnOK, sev: "warn", text: "still decides"},
+		{name: "shadow, and says so", stats: by(sh, "lua", 0, 0, 0), asn: asnOK, sev: "ok", text: "table agrees with CFM"},
 		{name: "an ASN differs", stats: stats("shadow", good, "null", agree), asn: asnBad, sev: "warn", text: "0 countries and 1 ASNs"},
 	} {
 		if x.engine == "" {
