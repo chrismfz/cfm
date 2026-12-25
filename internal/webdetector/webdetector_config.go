@@ -321,7 +321,8 @@ type Config struct {
 
 	// CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_EXEMPT (default 1): leave the clients a
 	// vhost-wide challenge cannot reach (bypass list, verified good bot,
-	// exclude file) out of UniqueIPs — vhostChallengeExemptClient. 0 counts
+	// exclude file) and those an armed country / ASN / ip policy already holds
+	// out of UniqueIPs — vhostChallengeExemptClient, policyHoldsClient. 0 counts
 	// every client, as before 2026-10-27.
 	ChallengeSuspiciousUniqIPExempt bool
 

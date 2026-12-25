@@ -641,7 +641,9 @@ a new deferred block, must honour `critical_only` too
   Access-Control entry, exclude-file serve-time match) and sends those clients
   to `next` — except a `next` carrying a `cfm_rt` (that challenged POST would
   be lost). The vhost uniqIP count is a third mirror
-  (`vhostChallengeExemptClient`, `uniqip_exempt.go`).
+  (`vhostChallengeExemptClient`, `uniqip_exempt.go`). That count also leaves
+  out a client an armed country / ASN / ip policy holds (`policyHoldsClient`),
+  which is no exemption: the client is still challenged or refused.
 - **A vhost in LOCKDOWN withdraws every client exemption**
   (`vhost_lockdown.go`, `docs/vhost-lockdown.md`): Step 0 stops bypassing
   crawler (`1`) prefixes for that host (CDN `2` prefixes keep it; a held
