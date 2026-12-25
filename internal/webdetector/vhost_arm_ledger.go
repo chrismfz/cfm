@@ -119,8 +119,10 @@ type armRecord struct {
 	// (vhost_segment.go), at most armLedgerMaxClients; nil = none.
 	segSpared map[string]struct{}
 	// segFleet: the clients the fleet's clean list would have spared on top
-	// (fleet_clean.go, shadow), with the same cap.
-	segFleet map[string]struct{}
+	// (fleet_clean.go, shadow), with the same cap. fleetAtOn: a usable list
+	// was there when the arm opened (false on a rehydrated arm).
+	segFleet  map[string]struct{}
+	fleetAtOn bool
 	// recent: the browser clients whose first challenge in this arm came in
 	// the last armPeopleWindow, for peopleReading (vhost_arm_p4.go). Kept only
 	// on an arm the farm backoff doubles, with its switch on (keepsRecent).
@@ -319,7 +321,8 @@ func (l *armLedger) openArm(host, trigger string, row SuspiciousRow, hold time.D
 		rps: row.RPS, reasons: append([]string(nil), row.Reasons...),
 		hold: hold, streak: info.streak, steps: info.steps, engine: engine,
 		farmSteps: info.farmSteps, farmHold: info.wouldHoldFarm, farmKnown: true,
-		chal: map[string]bool{}, solved: map[string]struct{}{},
+		fleetAtOn: fleetListUsable(now),
+		chal:      map[string]bool{}, solved: map[string]struct{}{},
 	}
 	return info
 }
@@ -1123,7 +1126,7 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		shadow["seg_spared"] = len(a.segSpared)
 	}
 	if v := segFleetField(a, now); v != "-" {
-		shadow["seg_fleet"] = len(a.segFleet)
+		shadow["seg_fleet"] = v
 	}
 	// the farm backoff shadow at the arm (not known after a rehydrate)
 	if a.farmKnown {
@@ -1152,13 +1155,17 @@ func segSparedField(a *armRecord) string {
 	return strconv.Itoa(len(a.segSpared))
 }
 
-// segFleetField is seg_fleet= on the outcome line: "-" with no usable fleet
-// list and nothing booked (not reported, never a 0).
+// segFleetField is seg_fleet= on the outcome line: a plain count only when a
+// usable list was there at the arm's start and end; "<n>+" when it was there for
+// part of it; "-" otherwise (not reported, never a 0).
 func segFleetField(a *armRecord, now time.Time) string {
-	if a.segFleet == nil && !fleetListUsable(now) {
-		return "-"
+	switch n := strconv.Itoa(len(a.segFleet)); {
+	case a.fleetAtOn && fleetListUsable(now):
+		return n
+	case len(a.segFleet) > 0:
+		return n + "+"
 	}
-	return strconv.Itoa(len(a.segFleet))
+	return "-"
 }
 
 // lastFarmLift reports how long ago host's last farm arm lifted, within

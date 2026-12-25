@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,7 +34,8 @@ func TestFleetReadsClean(t *testing.T) {
 	check("on the list", 6799, now, true, true)
 	check("not on it", 3257, now, false, true)
 	check("no ASN", 0, now, false, false)
-	check("a clock behind cfm-web's", 6799, now.Add(-time.Hour), true, true)
+	check("a clock behind cfm-web's", 6799, now.Add(-30*time.Minute), true, true)
+	check("a build time far ahead of this clock", 6799, now.Add(-fleetCleanMaxSkew-time.Minute), false, false)
 	check("too old", 6799, now.Add(fleetCleanMaxAge+time.Second), false, false)
 	SetFleetCleanASNs(nil, now)
 	check("an empty list is a reading", 6799, now, false, true)
@@ -76,7 +79,10 @@ func TestHandleDecision_FleetCleanIsShadow(t *testing.T) {
 	})
 	vhostArms.reset()
 	now := time.Now()
-	const host, ownASN, fleetASN, farmASN = "shop.gr", 64501, 64502, 64500
+	const host, ownASN, fleetASN, farmASN, susASN = "shop.gr", 64501, 64502, 64500, 64503
+	for i := 0; i < 30; i++ {
+		asnRep.note(susASN, "Suspect here", "203.0.113."+strconv.Itoa(i), asnFarm, now)
+	}
 	for i := 0; i < asnCleanMinPeople; i++ {
 		asnRep.note(ownASN, "ISP", "192.0.2."+strconv.Itoa(i), asnPeople, now)
 		asnRep.note(ownASN, "ISP", "192.0.2."+strconv.Itoa(i), asnStrong, now)
@@ -92,6 +98,8 @@ func TestHandleDecision_FleetCleanIsShadow(t *testing.T) {
 			return fleetASN
 		case strings.HasPrefix(ip, "198.51.100.3"):
 			return farmASN
+		case strings.HasPrefix(ip, "198.51.100.4"):
+			return susASN
 		}
 		return 0
 	}
@@ -125,7 +133,7 @@ func TestHandleDecision_FleetCleanIsShadow(t *testing.T) {
 		}
 	}
 	step("no list", "198.51.100.20", "challenge", 0)
-	SetFleetCleanASNs([]uint{fleetASN, ownASN}, now)
+	SetFleetCleanASNs([]uint{fleetASN, ownASN, susASN}, now)
 	step("the node's own clean ASN is not counted, switch off", "198.51.100.10", "challenge", 0)
 	step("a fleet-clean ASN, switch off", "198.51.100.20", "challenge", 1)
 	ConfigureChallengeVhostSegment(true)
@@ -133,6 +141,7 @@ func TestHandleDecision_FleetCleanIsShadow(t *testing.T) {
 	step("a fleet-clean ASN, switch on: still challenged", "198.51.100.21", "challenge", 2)
 	step("the same client once", "198.51.100.21", "challenge", 2)
 	step("an ASN on no list", "198.51.100.30", "challenge", 2)
+	step("on the list, but suspect on this node", "198.51.100.40", "challenge", 2)
 	step("no ASN", "198.51.100.90", "challenge", 2)
 	reason = "manual"
 	step("a manual arm", "198.51.100.22", "challenge", 2)
@@ -154,15 +163,66 @@ func TestSegFleetField(t *testing.T) {
 	withFleetClean(t)
 	now := time.Now()
 	a := &armRecord{}
-	if got := segFleetField(a, now); got != "-" {
-		t.Errorf("no list: %q", got)
+	field := func(name string, at time.Time, want string) {
+		t.Helper()
+		if got := segFleetField(a, at); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
 	}
+	field("no list", now, "-")
 	SetFleetCleanASNs(nil, now)
-	if got := segFleetField(a, now); got != "0" {
-		t.Errorf("a list, nobody: %q", got)
-	}
+	field("the list came during the arm, nobody booked", now, "-")
+	a.fleetAtOn = true
+	field("a list all along, nobody", now, "0")
+	field("it went stale during the arm, nobody", now.Add(2*fleetCleanMaxAge), "-")
 	a.segFleet = addArmClient(nil, "192.0.2.1")
-	if got := segFleetField(a, now.Add(2*fleetCleanMaxAge)); got != "1" {
-		t.Errorf("booked before the list went stale: %q", got)
+	field("a list all along", now, "1")
+	field("it went stale during the arm", now.Add(2*fleetCleanMaxAge), "1+")
+	a.fleetAtOn = false
+	field("the list came during the arm", now, "1+")
+}
+
+// openArm notes the list, the arm_outcome row carries the count, and the log
+// line and every verify line take theirs from the readers above.
+func TestSegFleet_Wiring(t *testing.T) {
+	withFleetClean(t)
+	vhostArms.reset()
+	t.Cleanup(vhostArms.reset)
+	e := newTickTestEngine(t)
+	hs, err := NewHistoryStore(filepath.Join(t.TempDir(), "history.sqlite"), 30, time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(hs.Close)
+	e.history = hs
+	now := time.Now()
+	SetFleetCleanASNs([]uint{6799}, now)
+	vhostArms.openArm("shop.gr", "uniqip_on", SuspiciousRow{}, 25*time.Minute, 1, now)
+	vhostArms.noteSegFleet("shop.gr", "192.0.2.1")
+	vhostArms.mu.Lock()
+	a := vhostArms.open["shop.gr"]
+	vhostArms.mu.Unlock()
+	e.writeArmOutcome(a, "cooled", now)
+	rows, _ := hs.QueryEvents("shop.gr", "", "challenge_vhost_arm_outcome", 10)
+	if len(rows) != 1 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	if sh, _ := rows[0].Payload["shadow"].(map[string]any); sh["seg_fleet"] != "1" {
+		t.Errorf("the row's shadow: %+v", rows[0].Payload["shadow"])
+	}
+
+	src, err := os.ReadFile("vhost_arm_ledger.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "seg_fleet=%s\",") || !strings.Contains(string(src), "segSparedField(a), segFleetField(a, now))") {
+		t.Error("the arm_outcome line no longer ends with seg_fleet=")
+	}
+	src, err = os.ReadFile("challenge_server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(src), "solve.readSeg(verifyAt)"); n != 5 || strings.Contains(string(src), "segReading(") {
+		t.Errorf("%d verify outcomes read seg= and fleet_clean= together, want 5", n)
 	}
 }

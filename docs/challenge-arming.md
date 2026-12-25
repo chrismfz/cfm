@@ -1071,7 +1071,7 @@ leave that list.
 [challenge][vhost] action=would_lift_group host=<h> score= uniqIP= uniq_off= uniq_max= own= score_no_own= uniq_no_own= uniq_no_group=   (shadow, 12-25: past the hold, only the clients the group challenge holds keep the arm on; once per holddown per host)
 [challenge][vhost] action=would_arm_own_only host=<h> trigger=<uniqip_max|uniqip_on> score= uniqIP= uniq_on= uniq_max= rps= reasons= own= score_no_own= uniq_no_own=   (COUNT_OWN = 0: once per holddown per host)
 [challenge][vhost] action=arm_held_humans host=<h> trigger= uniqIP= score= rest_left=<m>   (P4: a host resting one holddown after a humans lift; throttled)
-[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off) seg_fleet=<n>|-   (shadow, 12-25: the clients still challenged that the fleet's clean ASN list would let through, with the switch on or off; - with no usable list)
+[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off) seg_fleet=<n>[+]|-   (shadow, 12-25: the clients of seg=out_new ASNs still challenged that the fleet's clean ASN list would let through, with the switch on or off; + = the list was there for part of the arm; - = not reported)
 [challenge][vhost] action=would_arm reason=contra_farm host=<h> uniqIP= uniq_on= score= farm_ago=<m> own= score_no_own= uniq_no_own= <short-window fields, contra= among them>   (P1 shadow, 12-18: an unarmed vhost below uniq_on (by uniq_no_own= since 12-24) reads contra within 24 h of its last farm arm; one per host per holddown; with ABUSE_SHADOW, read on the vhost_features run)
 [challenge][vhost] action=<would_arm|would_arm_held> reason=oneshot_crowd host=<h> held_by=<ref_ext|-> gate=<live|memory> people=<n>/<clients> uniqIP= uniq_on= score= own= score_no_own= uniq_no_own= <short-window fields> <b_* fields> vol_z= vol_n= vol_med= vol_days= ref_ext=   (P11 shadow, 12-24; one per host, action and holddown; with ABUSE_SHADOW, read on the vhost_features run; below uniq_on by uniq_no_own=, so uniqIP= can read above it)
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
@@ -1592,13 +1592,15 @@ cost.
   farm (journal 2026-12-25).
 - **The fleet's clean list (shadow, 2026-12-25, `fleet_clean.go`).** cfm-web
   serves `clean` in `GET /api/asn-reputation/fetch` (its
-  `docs/asn-reputation.md` §5): 10+ people in 7 days, farm at most half as
-  many, people on 3+ nodes, no node with over 60 % of them, never a crawler
-  network, never by country. The node bars answer the input-faking farm
+  `docs/asn-reputation.md` §5): 10+ people of 10+ different addresses in 7 days,
+  farm at most half as many, people on 3+ nodes, no node with over 60 % of
+  them, never a crawler network, never by country. The node bars answer the input-faking farm
   above, because cfm-web counts any input as people. The agent pulls it every
   10 min (`asn_clean_pull.go`). It logs `fleet_clean=<1|0>` next to `seg=` and
-  `seg_fleet=` on `arm_outcome`, and decides nothing. No list, one whose
-  evidence is over 24 h old, or an older cfm-web = not reported. Only the
+  `seg_fleet=` on `arm_outcome`, and decides nothing. `seg_fleet` counts only
+  ASNs this node has no word on (`seg=out_new`): a node's own suspect reading
+  stands against the list. No list, one cfm-web built over 24 h ago, or an
+  older cfm-web = not reported. Only the
   vhost-wide challenge is in question: an infected device on a clean network
   still meets the WAF, the bans and the per-IP challenges.
 - **Where it is on:** orion and rigel since 2026-12-22, titan since

@@ -16,18 +16,24 @@ import (
 //
 //	fleet_clean=<1|0>  on the solved, reject and ask lines, next to seg=:
 //	                   the client's ASN is on the list
-//	seg_fleet=<n>|-    on arm_outcome: the distinct clients of the arm the
-//	                   node's own reading challenged and the list would spare
+//	seg_fleet=<n>[+]|- on arm_outcome: the distinct clients of the arm the
+//	                   node challenged with no word of its own on their ASN
+//	                   (seg=out_new) and the list would spare. "+" = the list
+//	                   was there for part of the arm only
 //
 // Nothing decides from it. Absent / "-" is not reported: no list pulled yet,
-// one older than fleetCleanMaxAge, or a cfm-web that sends none; never "not
+// one built more than fleetCleanMaxAge ago, or a cfm-web that sends none; never "not
 // clean". A list is replaced whole by the next good answer, a failed pull
 // keeps the last one until it is too old. An ASN is a population: the list can
 // only ever narrow a vhost-wide challenge.
 
-// fleetCleanMaxAge is how old the evidence behind the list may be, by
-// cfm-web's own build time.
-const fleetCleanMaxAge = 24 * time.Hour
+// fleetCleanMaxAge is how long ago cfm-web may have built the list (it builds
+// none while no node's evidence is current). fleetCleanMaxSkew: how far ahead
+// of this clock the build time may be.
+const (
+	fleetCleanMaxAge  = 24 * time.Hour
+	fleetCleanMaxSkew = time.Hour
+)
 
 type fleetCleanList struct {
 	asns    map[uint]struct{}
@@ -47,29 +53,38 @@ func SetFleetCleanASNs(asns []uint, builtAt time.Time) {
 	fleetClean.Store(l)
 }
 
-// fleetListUsable reports a list young enough to read.
-func fleetListUsable(now time.Time) bool {
-	l := fleetClean.Load()
-	return l != nil && now.Sub(l.builtAt) <= fleetCleanMaxAge
+func (l *fleetCleanList) usable(now time.Time) bool {
+	if l == nil {
+		return false
+	}
+	age := now.Sub(l.builtAt)
+	return age <= fleetCleanMaxAge && age >= -fleetCleanMaxSkew
 }
 
+// fleetListUsable reports a list this node can read now.
+func fleetListUsable(now time.Time) bool { return fleetClean.Load().usable(now) }
+
 // fleetReadsClean reports whether asn is on the fleet's clean list; known
-// false with no ASN or no usable list. A build time ahead of this clock counts
-// as fresh (the clocks differ).
+// false with no ASN or no usable list.
 func fleetReadsClean(asn uint, now time.Time) (clean, known bool) {
 	l := fleetClean.Load()
-	if l == nil || asn == 0 || now.Sub(l.builtAt) > fleetCleanMaxAge {
+	if asn == 0 || !l.usable(now) {
 		return false, false
 	}
 	_, ok := l.asns[asn]
 	return ok, true
 }
 
-// fleetWouldSpare reports a client of asn that this node's own reading leaves
-// challenged and the fleet's list would spare.
+// fleetWouldSpare reports a client of asn that the fleet's list would spare and
+// this node has no word on (seg=out_new): its own clean reading spares already,
+// and its own suspect reading stands against the list.
 func fleetWouldSpare(asn uint, now time.Time) bool {
 	clean, _ := fleetReadsClean(asn, now)
-	return clean && !asnRep.clean(asn, now)
+	if !clean || asnRep.clean(asn, now) {
+		return false
+	}
+	suspect, known := asnRep.suspect(asn, now)
+	return known && !suspect
 }
 
 // fleetCleanReading is fleet_clean= for a verify that carries seg=.

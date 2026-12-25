@@ -22,6 +22,13 @@ import (
 // cleanASNPullEvery is the pull's interval: the list is a week's evidence.
 const cleanASNPullEvery = 10 * time.Minute
 
+// cleanASNRetry is the wait after a failed pull. cleanASNTimeout: cfm-web may
+// wait up to 30 s for another node's build of the list.
+const (
+	cleanASNRetry   = 2 * time.Minute
+	cleanASNTimeout = 60 * time.Second
+)
+
 // errNoCleanList is a cfm-web that serves the feed without the clean list (an
 // older one): not reported, never an empty list.
 var errNoCleanList = errors.New("the feed has no clean list (an older cfm-web)")
@@ -30,7 +37,8 @@ type cleanASNPullState struct {
 	mu       sync.Mutex
 	sink     func(asns []uint, builtAt time.Time)
 	running  bool
-	last     time.Time
+	next     time.Time // no pull before this
+	creds    string    // the URL and token of the last pull
 	lastErrT time.Time
 	lastN    int
 	everOK   bool
@@ -51,27 +59,33 @@ func (r *Runner) startCleanASNPull() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	cfg := r.cur()
-	if p.sink == nil || p.running || time.Since(p.last) < cleanASNPullEvery || cfg.BaseURL == "" || cfg.Token == "" {
+	creds := cfg.BaseURL + "|" + cfg.Token
+	if p.sink == nil || p.running || cfg.BaseURL == "" || cfg.Token == "" ||
+		(creds == p.creds && time.Now().Before(p.next)) {
 		return
 	}
-	p.running, p.last = true, time.Now()
-	go r.pullCleanASNs(&APIClient{BaseURL: cfg.BaseURL, Token: cfg.Token, HTTP: r.client}, p.sink)
+	p.running, p.creds = true, creds
+	// r.client gives up after 15 s; same transport, more patience
+	hc := &http.Client{Transport: r.client.Transport, Timeout: cleanASNTimeout}
+	go r.pullCleanASNs(&APIClient{BaseURL: cfg.BaseURL, Token: cfg.Token, HTTP: hc}, p.sink)
 }
 
 func (r *Runner) pullCleanASNs(api *APIClient, sink func([]uint, time.Time)) {
 	p := &r.cleanPull
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
-	asns, builtAt, err := api.FetchCleanASNs(ctx)
+	asns, builtAt, err := api.FetchCleanASNs(context.Background())
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.running = false
+	p.next = time.Now().Add(cleanASNPullEvery)
 	if err != nil {
-		// one line an hour: the last list stays until it is too old
+		if !errors.Is(err, errNoCleanList) {
+			p.next = time.Now().Add(cleanASNRetry)
+		}
+		// one line an hour: a list pulled before stays until it is too old
 		if time.Since(p.lastErrT) >= time.Hour {
 			p.lastErrT = time.Now()
-			logging.LogfAPI("[asn-clean] pull failed (keeping the last list): %v", err)
+			logging.LogfAPI("[asn-clean] pull failed (a list pulled before stays until it is a day old): %v", err)
 		}
 		return
 	}

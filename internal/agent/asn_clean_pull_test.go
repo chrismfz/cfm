@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	cfgpkg "cfm/internal/config"
 )
 
 func TestFetchCleanASNs(t *testing.T) {
@@ -92,11 +94,53 @@ func TestStartCleanASNPull(t *testing.T) {
 	}
 	fail.Store(true)
 	r.cleanPull.mu.Lock()
-	r.cleanPull.last = time.Now().Add(-cleanASNPullEvery)
+	r.cleanPull.next = time.Time{}
 	r.cleanPull.mu.Unlock()
 	r.startCleanASNPull()
 	wait()
 	if hits.Load() != 2 || sunk.Load() != 1 {
 		t.Fatalf("after a failure: hits %d sunk %d, want 2 1", hits.Load(), sunk.Load())
+	}
+	r.cleanPull.mu.Lock()
+	wait4 := time.Until(r.cleanPull.next)
+	r.cleanPull.mu.Unlock()
+	if wait4 <= 0 || wait4 > cleanASNRetry {
+		t.Errorf("after a failure the next pull is in %s, want within %s", wait4, cleanASNRetry)
+	}
+	// new credentials pull at once
+	fail.Store(false)
+	r.Update(Config{BaseURL: srv.URL, Token: "tok2"})
+	r.startCleanASNPull()
+	wait()
+	if hits.Load() != 3 || sunk.Load() != 2 {
+		t.Fatalf("after new credentials: hits %d sunk %d, want 3 2", hits.Load(), sunk.Load())
+	}
+}
+
+// The wiring: ApplyConfig hands the sink to the Runner, whose work loop pulls
+// at start.
+func TestCleanASNSinkThroughTheLifecycle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/asn-reputation/fetch" {
+			_, _ = w.Write([]byte(`{}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"built_at":"2026-12-25T18:00:00+02:00","clean":[{"asn":6799}]}`))
+	}))
+	defer srv.Close()
+	got := make(chan []uint, 1)
+	l := NewLifecycle("test", nil, t.TempDir())
+	l.SetCleanASNSink(func(a []uint, _ time.Time) { got <- a })
+	cfg := &cfgpkg.Config{}
+	cfg.API.URL, cfg.API.AuthToken = srv.URL, "tok"
+	l.ApplyConfig(cfg)
+	defer l.Stop()
+	select {
+	case a := <-got:
+		if !reflect.DeepEqual(a, []uint{6799}) {
+			t.Fatalf("sink got %v", a)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the work loop never pulled the list")
 	}
 }
