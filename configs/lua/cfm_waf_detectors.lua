@@ -10030,22 +10030,55 @@ function _M.detect_htaccess_poisoning(body, _headers)
   return nil
 end
 
--- For a waf_parity line of 423, 424, 425 or 430 (why=): how many bytes the Lua had
+-- For a waf_parity line of 421 to 425, 430 or 432 (why=): how many bytes the Lua had
 -- and, of what the rule looks for, where the first of each stands in the bytes it
 -- reads. Numbers and fixed words, like the other rules' below. In a block of its
 -- own: this file's main chunk has no room for another local (200 at most).
 do
-  -- `list`: pairs, a word for the line and a pattern
+  -- `list`: a word for the line, a pattern, and the text to look in when not `s`
   local function first_places(body, s, list)
     local out = "len:" .. #body
     for _, p in ipairs(list) do
-      local at = s:find(p[2])
+      local at = (p[3] or s):find(p[2])
       if at then out = out .. "," .. p[1] .. ":" .. at end
     end
     return out
   end
   local function read(body)
     return cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  end
+
+  -- `join:` a dot between two quotes, and the words that keep the rule off as it
+  -- reads them
+  function _M.php_split_string_canary_why(body)
+    local s = read(body)
+    local ls = lower(s)
+    return first_places(body, s, {
+      { "php", "<%?php" }, { "short", "<%?=" }, { "print", "print%s+[\"']" }, { "echo", "echo%s+[\"']" },
+      { "die", "die%s*%(?%s*[\"']" }, { "join", "[\"']%s*%.%s*[\"']" },
+      { "exitw", "%f[%w_]exit%f[^%w_]", ls }, { "diew", "%f[%w_]die%f[^%w_]", ls },
+      { "function", "function%s*[%(%w_]", ls }, { "class", "class%s+[%w_]", ls }, { "if", "if%s*%(", ls },
+      { "else", "else%s", ls }, { "for", "for%s*%(", ls }, { "while", "while%s*%(", ls },
+      { "foreach", "foreach", ls }, { "brace", "{", ls },
+    })
+  end
+
+  function _M.php_dropper_wget_curl_why(body)
+    return first_places(body, lower(read(body)), {
+      { "wget", "wget %-o" }, { "wgetl", "wget %-%-output" }, { "curl", "curl %-o" }, { "curll", "curl %-%-output" },
+      { "filesize", "filesize%(" }, { "touch", "@touch%(" }, { "exists", "file_exists%(" },
+    })
+  end
+
+  -- the file's first bytes as sent (`pdf:1` says that it starts as one); `short:`
+  -- a `<?=`, whatever is behind it
+  function _M.php_polyglot_full_body_why(body)
+    return first_places(body, lower(read(body)), {
+      { "pdf", "^%%PDF%-", body }, { "jpeg", "^\xff\xd8\xff", body }, { "png", "^\x89PNG\r\n\x1a\n", body },
+      { "gif", "^GIF8[79]a", body }, { "zip", "^PK\x03\x04", body }, { "bmp", "^BM", body }, { "riff", "^RIFF", body },
+      { "php", "<%?php" }, { "short", "<%?=" }, { "jsp", "<jsp:" }, { "page", "<%%@%s*page" },
+      { "script", "<script%s+language%s*=%s*['\"]?php" },
+    })
   end
 
   -- the markers as sent, in quotes; die / exit in any case

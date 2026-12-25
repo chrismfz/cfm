@@ -7,7 +7,7 @@
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
 -- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
 -- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
--- two answers, then rule 434, and 423, 424, 425, 430, 431, 433, 435 and 436 last.
+-- two answers, then rule 434, and 421 to 425, 430 to 433, 435 and 436 last.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -878,7 +878,7 @@ do
   set_only({ rule_php_file_body = "logonly" })
 end
 
--- ── Rules 423, 424, 425, 430, 431, 433, 435 and 436 in shadow ────────────────
+-- ── Rules 421 to 425, 430 to 433, 435 and 436 in shadow ──────────────────────
 do
   local minute = 9000
   waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
@@ -903,6 +903,14 @@ do
     { 430, "rule_htaccess_poisoning", "HTACCESS_ADDTYPE_PHP", "AddType a/x-httpd-php .jpg", "auto_prepend_file auto_append_file SetHandler AddHandler php_value php_admin_value ExecCGI",
       "len:26,addtype:1,xphp:11",
       "len:90,sethandler:36,addhandler:47,value:58,admin:68,prepend:1,append:19,execcgi:84", "WAF_BACKDOOR:", true },
+    { 421, "rule_php_split_string_canary", "PRINT_CONCAT", "<?php print 'a' . 'b'; Exit;", "<?= echo \"a\"; IF (1) { die(\"b\"); }",
+      "len:28,php:1,print:7,join:15,exitw:24",
+      "len:34,short:1,echo:5,die:24,diew:24,if:15,brace:22", "WAF_DROPPER:", true },
+    { 422, "rule_php_dropper_wget_curl", "WGET_CURL_FALLBACK", "wget -O a b; curl --Output a b; FileSize(a); file_exists(a)",
+      "wget --output curl -o @touch( filesize",
+      "len:59,wget:1,curll:14,filesize:33,exists:46", "len:38,wgetl:1,curl:15,touch:23", "WAF_DROPPER:", true },
+    { 432, "rule_php_polyglot_full_body", "POLYGLOT_DEEP_PDF", "%PDF-1.7 <?PHP 1", "GIF89a <?=) <jsp <%@ include",
+      "len:16,pdf:1,php:10", "len:28,gif:1,short:8" },
   }) do
     local id, name, TAG, hit, miss, hit_why, miss_why, W, archives = unpack(t, 1, 9)
     W = W or "WAF_BACKDOOR:"
@@ -971,6 +979,24 @@ do
     check(rid == id, s .. ", source native, no line: the Lua twin")
     cfg.native_source[id] = "shadow"
   end
+  -- every other word of 421's and 432's why=
+  local det = require("cfm_waf_detectors")
+  for _, t in ipairs({
+    { "php_split_string_canary_why", "Function _f Class a if( Else for( While ( ForEach {",
+      "len:51,function:1,class:13,if:21,else:25,for:30,while:35,foreach:43,brace:51" },
+    { "php_split_string_canary_why", "function; class; if else; xfor while", "len:36" },
+    { "php_polyglot_full_body_why", "\xff\xd8\xff <JSP: <%@ Page <Script Language='PHP",
+      "len:40,jpeg:1,jsp:5,page:11,script:20" },
+    { "php_polyglot_full_body_why", "\x89PNG\r\n\x1a\n", "len:8,png:1" },
+    { "php_polyglot_full_body_why", "GIF87a", "len:6,gif:1" },
+    { "php_polyglot_full_body_why", "PK\x03\x04", "len:4,zip:1" },
+    { "php_polyglot_full_body_why", "BM", "len:2,bmp:1" },
+    { "php_polyglot_full_body_why", "RIFF", "len:4,riff:1" },
+    { "php_polyglot_full_body_why", " BM riff %pdf- \xff\xd8\xff", "len:18" },
+  }) do
+    local got = det[t[1]](t[2])
+    check(got == t[3], t[1] .. ": " .. got .. ", want " .. t[3])
+  end
   set_only({ rule_php_file_body = "logonly" })
 end
 
@@ -1027,6 +1053,49 @@ do
   check(v == nil and tag == "resumed", "a resumed POST, the line known")
   ngx.ctx.cfm_resumed_post, ngx.var.cfm_waf_hits = nil, nil
   string.gmatch = real
+end
+
+-- ── check() reads the line once, and only its own ───────────────────────────
+do
+  local det, var, reads = require("cfm_waf_detectors"), ngx.var, 0
+  local lines = {}
+  -- the coroutine that runs, or 0 for the test itself
+  local function who()
+    local co, main = coroutine.running()
+    return co and not main and co or 0
+  end
+  -- the variable of whichever request runs now
+  ngx.var = setmetatable({}, { __index = function(_, k)
+    if k ~= "cfm_waf_hits" then return var[k] end
+    reads = reads + 1
+    return lines[who()]
+  end })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  set_only({ rule_php_dropper_markers = "logonly", rule_php_filesize_recon = "logonly", rule_htaccess_poisoning = "logonly" })
+  local src = cfg.native_source
+  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "native" end
+  local function tag() return (select(2, waf.check(upload("text/plain", "hello")))) end
+  local HIT = NONE .. " 430:HTACCESS_EXEC_CGI;t=raw;o=0;past=0"
+  lines[0] = HIT
+  check(tag() == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and reads == 1, "three rules: " .. reads .. " reads")
+  -- the same table of headers again, with another line
+  local c = upload("text/plain", "hello")
+  check(select(2, waf.check(c)) == "WAF_BACKDOOR:HTACCESS_EXEC_CGI", "a hit")
+  lines[0] = NONE
+  check(select(2, waf.check(c)) == nil, "the same headers, a clean line")
+  -- two requests, each stopped between its rules while the other runs
+  local real = det.detect_php_filesize_recon
+  det.detect_php_filesize_recon = function(...) if who() ~= 0 then coroutine.yield() end; return real(...) end
+  for _, order in ipairs({ { 1, 2, 1, 2 }, { 1, 2, 2, 1 } }) do
+    local co, got = {}, {}
+    for i = 1, 2 do co[i] = coroutine.create(function() got[i] = tag() or "clean" end) end
+    lines[co[1]], lines[co[2]] = HIT, NONE
+    for _, i in ipairs(order) do assert(coroutine.resume(co[i])) end
+    check(got[1] == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and got[2] == "clean",
+      "two requests at once: " .. tostring(got[1]) .. ", " .. tostring(got[2]))
+  end
+  det.detect_php_filesize_recon, ngx.var = real, var
+  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "shadow" end
 end
 
 if fails > 0 then
