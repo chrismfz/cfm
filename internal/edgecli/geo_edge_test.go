@@ -24,11 +24,14 @@ type geoFake struct {
 
 func setupGeoEdge(t *testing.T, f *geoFake, table bool) (deps, *bytes.Buffer) {
 	t.Helper()
-	dir := t.TempDir()
+	dir, oDirs := t.TempDir(), geoDirs
 	oDrop, oBin, oRun, oSym, oProc, oPath := geoDropIn, bodyEdgeBin, bodyRun, edgeHasSymbol, edgeProcRoot, edgegeo.Path
 	t.Cleanup(func() {
 		geoDropIn, bodyEdgeBin, bodyRun, edgeHasSymbol, edgeProcRoot, edgegeo.Path = oDrop, oBin, oRun, oSym, oProc, oPath
+		geoDirs = oDirs
 	})
+	db := filepath.Join(dir, "db")
+	geoDirs = func() []string { return []string{db} }
 	write := func(p, s string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -47,7 +50,6 @@ func setupGeoEdge(t *testing.T, f *geoFake, table bool) (deps, *bytes.Buffer) {
 	write(bodyEdgeBin, f.bin)
 	write(filepath.Join(edgeProcRoot, "4242", "exe"), f.master)
 	if table {
-		db := filepath.Join(dir, "db")
 		write(filepath.Join(db, "GeoLite2-City.mmdb"), string(mmdbtest.Build("GeoLite2-City", mmdbtest.CityRecord("GR", "Greece", "Athens"))))
 		write(filepath.Join(db, "GeoLite2-ASN.mmdb"), string(mmdbtest.Build("GeoLite2-ASN", mmdbtest.ASNRecord(6799, "OTE"))))
 		if _, _, err := edgegeo.Update([]string{db}, edgegeo.Limits{}); err != nil {
@@ -334,5 +336,43 @@ func TestGeoEdgeDefault(t *testing.T) {
 				t.Errorf("left %v", left)
 			}
 		})
+	}
+}
+
+// The Lua's lookup is not left out before the table can take its place.
+func TestGeoEdgeDefaultWithALuaDatabase(t *testing.T) {
+	lim := edgegeo.DefaultLimits
+	t.Cleanup(func() { edgegeo.DefaultLimits = lim })
+	for name, x := range map[string]struct {
+		lim  edgegeo.Limits
+		want bool
+	}{"the table is made": {edgegeo.Limits{}, true}, "it is refused": {edgegeo.Limits{Countries: 200}, false}} {
+		t.Run(name, func(t *testing.T) {
+			f := &geoFake{bin: geoSym, master: geoSym, active: "active"}
+			d, out := setupGeoEdge(t, f, true)
+			for _, p := range []string{edgegeo.Path, edgegeo.StatusPath()} {
+				if err := os.Remove(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			edgegeo.DefaultLimits = x.lim
+			rc := run([]string{"geo", "default"}, d)
+			if rc != 0 || (geoDrop() == geoDropInText(true, true)) != x.want || !x.want && (geoDrop() != "none" || !strings.Contains(out.String(), "the Lua's lookup works")) {
+				t.Errorf("rc=%d drop=%q\n%s", rc, geoDrop(), out)
+			}
+		})
+	}
+}
+
+// `off` before cfm-edge is there is kept for when it is.
+func TestGeoEdgeOffInAdvance(t *testing.T) {
+	f := &geoFake{bin: geoSym, active: "inactive"}
+	d, out := setupGeoEdge(t, f, false)
+	geoDropIn = filepath.Join(filepath.Dir(geoDropIn), "cfm-edge.d", "cfm-geo.conf")
+	if rc := run([]string{"geo", "off"}, d); rc != 0 || geoDrop() != geoOffText || len(f.calls) != 0 {
+		t.Fatalf("rc=%d drop=%q calls=%v\n%s", rc, geoDrop(), f.calls, out)
+	}
+	if rc := run([]string{"geo", "default"}, d); rc != 0 || geoDrop() != geoOffText {
+		t.Errorf("then the default: rc=%d drop=%q", rc, geoDrop())
 	}
 }

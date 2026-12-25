@@ -303,7 +303,7 @@ func TestTheLastGoodTableIsRemembered(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 2 { // a refusal keeps the memory for the next try
-			if wrote, _, err := Update([]string{dir}, lim); wrote || err == nil || !strings.Contains(err.Error(), "the last table had 90") {
+			if wrote, _, err := Update([]string{dir}, lim); wrote || err == nil || !strings.Contains(err.Error(), "the last table had 90") || !strings.Contains(err.Error(), "no usable table") {
 				t.Fatalf("%s: wrote=%v err=%v", name, wrote, err)
 			}
 		}
@@ -320,6 +320,18 @@ func TestTheLastGoodTableIsRemembered(t *testing.T) {
 		}
 		if st, err := LoadStatus(); err != nil || st.Kept == nil || st.Kept.Counts.Countries != 90 || st.Bytes == 0 {
 			t.Errorf("%s: %+v %v", name, st, err)
+		}
+		if os.Geteuid() == 0 {
+			was := stamp(Path)
+			if err := os.Chown(Path, 65534, -1); err != nil {
+				t.Fatal(err)
+			}
+			if stamp(Path) == was {
+				t.Error("another owner is not seen")
+			}
+			if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil || !readable(Path) {
+				t.Errorf("%s: another owner's table: wrote=%v err=%v", name, wrote, err)
+			}
 		}
 		if err := os.Chmod(Path, 0o600); err != nil {
 			t.Fatal(err)
@@ -352,7 +364,8 @@ func TestBehind(t *testing.T) {
 	is("current", now.Add(time.Hour), "")
 	small, _ := many(50)
 	put(enrich.CountryFileName, small)
-	if err := os.Chtimes(filepath.Join(dir, enrich.CountryFileName), now, now); err != nil {
+	// a copy that keeps its old time
+	if err := os.Chtimes(filepath.Join(dir, enrich.CountryFileName), now.Add(-48*time.Hour), now.Add(-48*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	is("a new one, just now", now, "")

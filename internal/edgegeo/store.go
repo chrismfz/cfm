@@ -127,6 +127,7 @@ func update(dirs []string, lim Limits, st *Status) (current bool, err error) {
 	}
 	defer src.Close()
 
+	usable := false
 	old, err := os.ReadFile(Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -139,7 +140,7 @@ func update(dirs []string, lim Limits, st *Status) (current bool, err error) {
 		if last, err := Decode(old); err != nil {
 			logging.Logf("[edge-geo] the table there is not usable and is built again: %v", err)
 		} else {
-			st.Kept = last.kept()
+			usable, st.Kept = true, last.kept()
 			if last.MadeFrom(src) && !lim.Rebuild && readable(Path) {
 				return true, nil
 			}
@@ -155,6 +156,9 @@ func update(dirs []string, lim Limits, st *Status) (current bool, err error) {
 		st.Counts, st.Divided64, st.Odd = t.Counts(), t.Divided64, t.Odd
 	}
 	if err != nil {
+		if !usable {
+			err = fmt.Errorf("%w; there is no usable table", err)
+		}
 		return false, err
 	}
 	if err := writeAtomic(Path, b); err != nil {
@@ -179,6 +183,21 @@ func readable(path string) bool {
 // 5 minutes, and a build of seconds.
 const behindGrace = 15 * time.Minute
 
+// arrived is when p came to be there: a copy can keep an old mtime.
+func arrived(p string) (time.Time, bool) {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return time.Time{}, false
+	}
+	at := fi.ModTime()
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		if c := time.Unix(st.Ctim.Unix()); c.After(at) {
+			at = c
+		}
+	}
+	return at, true
+}
+
 // Behind says why t, the table at Path, is not made from the databases in dirs,
 // "" when it is, or when they are too new to tell. The daemon's own lookups
 // follow the databases whatever becomes of the table, so a table that is
@@ -198,11 +217,12 @@ func Behind(t *Table, dirs []string, now time.Time) (why string) {
 			return err
 		}
 		defer src.Close()
-		if t.MadeFrom(src) {
+		// not MadeFrom: a new builder's first minute is not "behind"
+		if t.Country == dbOf(src.Country) && t.ASN == dbOf(src.ASN) {
 			return nil
 		}
 		for _, p := range []string{country, asn} {
-			if fi, err := os.Stat(p); err == nil && now.Sub(fi.ModTime()) < behindGrace {
+			if at, ok := arrived(p); ok && now.Sub(at) < behindGrace {
 				return nil
 			}
 		}
@@ -225,7 +245,7 @@ func makeTable(src *Sources, last *Kept, lim Limits) ([]byte, *Table, error) {
 		return nil, nil, err
 	}
 	if err := t.refuse(last, lim); err != nil {
-		return nil, t, fmt.Errorf("refused, the table there stays: %w", err)
+		return nil, t, fmt.Errorf("the new table is refused: %w", err)
 	}
 	b, err := t.Encode()
 	if err != nil {
@@ -372,5 +392,9 @@ func stamp(p string) string {
 	if err != nil {
 		return p + " -\n"
 	}
-	return fmt.Sprintf("%s %d %d %o\n", p, fi.Size(), fi.ModTime().UnixNano(), fi.Mode().Perm())
+	uid := -1
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		uid = int(st.Uid)
+	}
+	return fmt.Sprintf("%s %d %d %o %d\n", p, fi.Size(), fi.ModTime().UnixNano(), fi.Mode().Perm(), uid)
 }

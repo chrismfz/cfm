@@ -148,19 +148,20 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		return sev.add(check, "warn", "the edge has no country and ASN table loaded"+who+trouble, ev, "`cfm edge geo status`; edge_error_tail with `cfm_geo_table`")
 	}
 
-	// the daemon's last build: a failed one leaves an old table that the edge
-	// and the file agree on, while the daemon's own lookups use the new database
-	built, serr := edgeHealthGeoStatus()
-	if serr == nil && built.Error != "" {
+	// the daemon's last build, when it failed: the reason below, never a
+	// finding by itself, because a build by hand can fail next to a table that
+	// is still made from the databases there
+	failed := ""
+	if built, err := edgeHealthGeoStatus(); err == nil && built.Error != "" {
 		ev["build_error"] = built.Error
-		return sev.add(check, "warn", "the edge answers from an old country and ASN table: the daemon could not make a new one: "+built.Error+trouble, ev, "`cfm edge geo status`; `cfm edge geo build` tries again and says why not")
+		failed = "; the daemon's last build failed: " + built.Error
 	}
 	// the table against the daemon's file, once a new one has had time
 	tb := g.Table
 	file, ferr := edgeHealthGeoTable()
 	if ferr != nil {
 		ev["table_error"] = ferr.Error()
-		return sev.add(check, "warn", "the edge has a country and ASN table, but the daemon's file is not usable, so the edge's next restart has none: "+ferr.Error(), ev, "`cfm edge geo build`")
+		return sev.add(check, "warn", "the edge has a country and ASN table, but the daemon's file is not usable, so the edge's next restart has none: "+ferr.Error()+failed, ev, "`cfm edge geo build`")
 	}
 	if fi, serr := os.Stat(edgegeo.Path); serr == nil && now.Sub(fi.ModTime()) > edgeHealthReloadGrace &&
 		(int64(file.Country.Build) != tb.Country.Build || int64(file.ASN.Build) != tb.ASN.Build) {
@@ -171,7 +172,7 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 	}
 	if why := edgeHealthGeoBehind(file, now); why != "" {
 		ev["behind"] = why
-		return sev.add(check, "warn", "the country and ASN table is not renewed: "+why, ev, "`cfm edge geo status`; `cfm edge geo build`; CFM's MaxMind updater")
+		return sev.add(check, "warn", "the country and ASN table is not renewed, while the daemon's own lookups use the new databases: "+why+failed, ev, "`cfm edge geo status`; `cfm edge geo build`; CFM's MaxMind updater")
 	}
 	var cc edgenative.Compared
 	if st.Compare != nil {
@@ -210,7 +211,7 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 			return sev.add(check, "warn", fmt.Sprintf("the %s database behind the edge's table is %d days old (%s)", name, int(age.Hours()/24), line), ev, "check CFM's MaxMind updater")
 		}
 	}
-	if asn.Unsure >= edgeHealthGeoLuaMin && now.Sub(time.Unix(asn.UnsureSince, 0)) > edgeHealthReloadGrace {
+	if asn.Unsure >= edgeHealthGeoLuaMin && asn.UnsureLast-asn.UnsureSince > int64(edgeHealthReloadGrace/time.Second) {
 		return sev.add(check, "warn", fmt.Sprintf("the edge's ASNs are not compared any more: the last %d, since %s, met another database or none in the daemon (%s)",
 			asn.Unsure, time.Unix(asn.UnsureSince, 0).UTC().Format(time.RFC3339), line), ev, "`cfm edge geo status`; are the databases there, and does [webdetector] read them (ENRICH, ENRICH_DIRS)")
 	}

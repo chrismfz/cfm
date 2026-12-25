@@ -164,7 +164,8 @@ default: `install-edge.sh` and every package deploy run `cfm edge geo default`,
 which leaves an operator's `cfm edge geo off` alone. The daemon makes the table
 from the databases its updater downloads (MaxMind with a key, IPLocate's free
 ones without), a minute after its start or within five of the download; until
-then the daemon answers. Check: `cfm edge geo`, and `native-geo` in `cfm edge
+then the daemon answers (a WAF exclude by country or ASN does not match yet).
+Where a database is there and no table, `default` makes the table first. Check: `cfm edge geo`, and `native-geo` in `cfm edge
 check`.
 
 ## 6. Afterwards

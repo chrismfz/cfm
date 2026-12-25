@@ -39,10 +39,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   default.** Every package deploy and `install-edge.sh` turn it on where nothing was
   decided yet, so a new or rebuilt server no longer needs `cfm edge geo on`,
   `native on` and `alone on` by hand. `cfm edge geo on` now does all three.
-  `cfm edge geo off` is remembered: the next deploy leaves it off.
+  `cfm edge geo off` is remembered: the next deploy leaves it off. An `off` from
+  an earlier version left nothing behind, so repeat it where it must stay off.
 - **`edge_health` (`native-geo`) says when the table is not renewed.** It warns when
-  the daemon could not make a new one (with the reason), when the table is not
-  from the databases on disk, when its file is damaged, when ASNs have not been
+  the table is not from the databases on disk (with the reason the daemon could
+  not make a new one), when its file is damaged, when ASNs have not been
   comparable for 15 minutes, and when nothing turned the table on. Before, a
   failed build read `ok` until the databases were 14 days old.
 - **One bad record in a geo database no longer stops the whole table.** Its own

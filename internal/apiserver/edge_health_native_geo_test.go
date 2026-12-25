@@ -55,8 +55,9 @@ func TestNativeGeoFinding(t *testing.T) {
 	asnBad.V6.Differ = 1
 
 	asnUnsure, asnWaits := asnOK, asnOK
-	asnUnsure.Unsure, asnUnsure.UnsureSince = 5000, now.Unix()-3600
-	asnWaits.Unsure, asnWaits.UnsureSince = 5000, now.Unix()-60
+	asnUnsure.Unsure, asnUnsure.UnsureSince, asnUnsure.UnsureLast = 5000, now.Unix()-3600, now.Unix()-60
+	// a new database, then nobody for an hour
+	asnWaits.Unsure, asnWaits.UnsureSince, asnWaits.UnsureLast = 5000, now.Unix()-3700, now.Unix()-3600
 
 	// where the table decides
 	const nat = "cfm_geo_table /x;\nmap 1 $cfm_geo_native { default on; }\n"
@@ -77,10 +78,11 @@ func TestNativeGeoFinding(t *testing.T) {
 		buildErr, behind          string
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
-		{name: "a failed build", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, buildErr: "refused: only 10", sev: "warn", text: "could not make a new one: refused: only 10"},
-		{name: "not renewed", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, behind: "not made from", sev: "warn", text: "is not renewed: not made from"},
+		{name: "a failed build", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, buildErr: "refused: only 10", behind: "not made from", sev: "warn", text: "last build failed: refused: only 10"},
+		{name: "one that failed next to a current table", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, buildErr: "no space", sev: "ok", text: "agrees with CFM"},
+		{name: "not renewed", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, behind: "not made from", sev: "warn", text: "is not renewed, while the daemon's own lookups use the new databases: not made from"},
 		{name: "ASNs of another database for an hour", drop: natAlone, stats: alone(1600, 3, 60), asn: asnUnsure, sev: "warn", text: "not compared any more: the last 5000"},
-		{name: "for a minute", drop: natAlone, stats: alone(1600, 3, 60), asn: asnWaits, sev: "ok", text: "agrees with CFM"},
+		{name: "for a minute, an hour ago", drop: natAlone, stats: alone(1600, 3, 60), asn: asnWaits, sev: "ok", text: "agrees with CFM"},
 		{name: "nobody decided", drop: "-", stats: by(stats("off", "null", "null", "null"), "lua", 0, 0, 0), sev: "warn", text: "nothing turned it on or off"},
 		{name: "off", drop: "-", sev: "ok", text: "does not read"},
 		{name: "commented out", drop: "# cfm_geo_table /x;", sev: "ok", text: "does not read"},

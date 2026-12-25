@@ -633,12 +633,13 @@ IPv6 apart:
 - no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), the operator
   turned it off; no drop-in at all, with a cfm-edge that can read the table:
   `warn`, nobody decided and the deploy's default did not run or failed;
-- the daemon's last build failed, or the table was not made from the databases
-  on disk (15 min after they came): `warn`. The edge then answers from the old
-  table while the daemon's own lookups use the new database;
+- the table was not made from the databases on disk (15 min after they came), or
+  they are missing: `warn`, with the last build's error when it failed. The edge
+  then answers from the old table while the daemon's own lookups use the new
+  database;
 - the daemon's table file unreadable or damaged: `warn`, the running edge has its
   copy and the next restart would have none;
-- at least 20 ASNs in a row, for over 15 min, that could not be compared (another
+- at least 20 ASNs in a row, over more than 15 min, that could not be compared (another
   database, or none in the daemon): `warn`;
 - the table loaded, no difference: `ok`, with the counts (`measured: false`
   until both the country and the ASN were compared at least once; alone, the ASN);

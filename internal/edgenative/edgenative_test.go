@@ -165,7 +165,7 @@ func TestASNShadowUnsure(t *testing.T) {
 	s.See("192.0.2.1", "6799", "5", own(6)) // the daemon has another database
 	s.See("192.0.2.1", "6799", "5", own(0)) // the daemon has none
 	s.See("192.0.2.1", "", "5", own(5))     // the edge has no answer
-	if r := s.Read(); r.Unsure != 2 || r.UnsureSince == 0 {
+	if r := s.Read(); r.Unsure != 2 || r.UnsureSince == 0 || r.UnsureLast < r.UnsureSince {
 		t.Fatalf("not compared: %+v", r)
 	}
 	s.See("192.0.2.1", "1", "5", own(5)) // differs, so compared

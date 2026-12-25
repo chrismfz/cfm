@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -200,6 +201,18 @@ func setGeo(d deps, want string) int {
 			fmt.Fprintf(d.errOut, "edge geo: %s\n", problem)
 			return 1
 		}
+	} else if _, err := os.Stat(filepath.Dir(geoDropIn)); !on && errors.Is(err, fs.ErrNotExist) {
+		// decided before cfm-edge is installed: nothing to test or reload
+		err := os.MkdirAll(filepath.Dir(geoDropIn), 0o755)
+		if err == nil {
+			err = createFileExclusive(geoDropIn, []byte(geoOffText), 0o644)
+		}
+		if err != nil {
+			fmt.Fprintf(d.errOut, "edge geo: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(d.out, "Edge reads the geo table: off, also once cfm-edge is installed ("+geoDropIn+")")
+		return 0
 	} else if !on && s.off {
 		return reloadGeo(d, s, "already off")
 	}
@@ -223,11 +236,15 @@ func setGeo(d deps, want string) int {
 
 // setGeoDefault is the package deploy's step (and install-edge.sh's): on where
 // nothing was decided, that is no file at all. CFM's text at any step, the OFF
-// marker and the operator's own file are decisions and stay. It needs no
-// table: the daemon makes the first one a minute after it has a database, the
-// edge takes it by itself, and until then the daemon answers. It tests the
+// marker and the operator's own file are decisions and stay. It tests the
 // config and never reloads: the caller does. A skipped case is rc 0; rc 1 only
 // when it tried and failed.
+//
+// It leaves the Lua's lookup out, so where that has a database and the table is
+// not there yet it makes the table first (what the daemon does within a
+// minute); without one it skips, and the next deploy tries again. Where there
+// is no country database at all the Lua has no answer either: it turns on, and
+// the edge takes the first table by itself.
 func setGeoDefault(d deps) int {
 	s := d.geoEdge()
 	skip := func(why string) int {
@@ -253,6 +270,16 @@ func setGeoDefault(d deps) int {
 			return skip(p)
 		}
 	}
+	if !geoTableReady() {
+		if p, err := enrich.FindGeoFile(geoDirs(), enrich.CountryFileName); err != nil {
+			return skip("the country database: " + err.Error())
+		} else if p != "" {
+			_, _, err := edgegeo.Update(geoDirs(), edgegeo.DefaultLimits)
+			if !geoTableReady() {
+				return skip(fmt.Sprintf("there is no table with countries yet, and the Lua's lookup works: %v; the next deploy tries again, or cfm edge geo build, then on", err))
+			}
+		}
+	}
 	if err := createFileExclusive(geoDropIn, []byte(geoDropInText(true, true)), 0o644); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return skip(geoDropIn + " appeared meanwhile")
@@ -273,6 +300,12 @@ func setGeoDefault(d deps) int {
 	}
 	fmt.Fprintf(d.out, "Edge reads the geo table: turned on by default (%s; applies at the edge's next reload or start; off: cfm edge geo off)\n", geoDropIn)
 	return 0
+}
+
+// geoTableReady says that the table there reads and has countries.
+func geoTableReady() bool {
+	t, err := edgegeo.Load()
+	return err == nil && t.Country.Kind != edgegeo.KindAbsent
 }
 
 // reloadGeo is `off` with nothing to remove. The reload after an earlier
