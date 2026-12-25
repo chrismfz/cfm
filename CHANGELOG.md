@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Changed
+- **WAF rules 401 and 414 (an upload with a file name a server may run, a zip with
+  PHP in it on a Joomla asset upload) also run in cfm-edge's native engine, in
+  shadow.** The Lua still decides, so what is blocked does not change. They need the
+  cfm-edge with engine 6; an older one leaves the two out and says so in
+  `edge_health` (`needs_newer_engine`), which is no fault, so the two packages can be
+  upgraded in any order. Compared only where `cfm edge waf on`
+  (`kind=waf_parity_summary … rule=401` / `414`; `docs/waf.md`).
+
+## 2026.12.25
+
 ### Added
 - **`cfm edge geo alone on|off`: run an edge without the Lua's own country
   lookup, before it is removed.** Off by default, and only after `cfm edge geo
@@ -33,17 +44,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   0`: its daemon looks up no country. `edge_health` (`native-geo`) says when it is on, how many
   countries were left to the daemon, and when the edge was not reloaded into or
   out of it. `cfm edge geo alone off` puts the Lua back.
-
-### Changed
-- **WAF rules 401 and 414 (an upload with a file name a server may run, a zip with
-  PHP in it on a Joomla asset upload) also run in cfm-edge's native engine, in
-  shadow.** The Lua still decides, so what is blocked does not change. They need the
-  cfm-edge with engine 6; an older one leaves the two out and says so in
-  `edge_health` (`needs_newer_engine`), which is no fault, so the two packages can be
-  upgraded in any order. Compared only where `cfm edge waf on`
-  (`kind=waf_parity_summary … rule=401` / `414`; `docs/waf.md`).
-
-## 2026.12.25
 
 ### Added
 - **The log shows whom a fleet-wide list of clean networks would spare from a
