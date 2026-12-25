@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.25
+
 ### Fixed
 - **A mailbox on Starlink or an Airalo travel eSIM is no longer taken for a
   stolen password because of it.** Their addresses geolocate to the network's
