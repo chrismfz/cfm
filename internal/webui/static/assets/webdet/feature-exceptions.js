@@ -11,7 +11,7 @@
 
 import {
   EXCEPTION_TABS, exceptionTab, wafExcludeSkips, excludeWhere, filterExcludes, sortExcludes, excludeWhen,
-  excludeBy, excludeExpires, TENANT_KEPT_NOTE,
+  excludeBy, excludeExpires, excludeClients, TENANT_KEPT_NOTE,
 } from "./excludes-model.js";
 
 export const exceptionsMixin = {
@@ -45,6 +45,7 @@ export const exceptionsMixin = {
   methods: {
     exSkips: wafExcludeSkips,
     exWhere: excludeWhere,
+    exClients: excludeClients,
     exWhen: excludeWhen,
     exBy: excludeBy,
     exExpires(row) { return excludeExpires(row); },

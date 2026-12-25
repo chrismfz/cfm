@@ -161,6 +161,9 @@ func filterExcludeListForScope(entries []excludeEntry, scope map[string]struct{}
 			// Scoped users can only manage host excludes; hide global/path entries.
 			continue
 		}
+		if entry.forSomeClients() { // the operator's
+			continue
+		}
 		if !scopedExcludeHostAllowed(entry.Value, scope) {
 			continue
 		}
@@ -490,6 +493,8 @@ func expiryFromTTL(ttl time.Duration) int64 {
 // added. When present the entry only suppresses hits whose waf_rule_id is in
 // the expanded set; the WAF still runs and other rules can still fire. ttl is
 // optional for the operator (the entry then expires by itself).
+// country_in / asn_in (admin only, with rule_ids): for these clients only
+// (exclude_client.go).
 //
 // A SCOPED caller's add is scopedWAFExcludeAdd: see waf_exclude_tenant.go.
 func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
@@ -498,7 +503,16 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	typ, value := readExcludeParams(r)
 	if !IsAdminRequest(r) {
+		if asksForClients(r, typ) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the administrator can write an exclude for a country or an ASN"})
+			return
+		}
 		e.scopedWAFExcludeAdd(w, r, typ, value)
+		return
+	}
+	typ, countries, asns, err := readExcludeClient(r, typ)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	scope := effectiveExcludeScope(r)
@@ -519,11 +533,19 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ttl too long (leave it out for an exclude that does not expire)"})
 		return
 	}
-	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, excludeOpts{ExpiresUnix: expiryFromTTL(ttl)}); !ok {
+	if err := clientExcludeProblem(typ, value, ruleIDs, len(countries)+len(asns) > 0); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns}); !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to add exclude (invalid or exists)"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	resp := map[string]string{"status": "ok"}
+	if note := clientExcludeNote(asns); note != "" {
+		resp["note"] = note
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // scopedWAFExcludeAdd is a scoped token's WAF exclude add: the switch, one
@@ -647,7 +669,8 @@ func (e *Engine) scopedWAFExcludeAdd(w http.ResponseWriter, r *http.Request, typ
 //
 // rule_ids must match the entry being removed exactly. Absent/empty targets
 // the legacy whole-WAF entry; present targets the rule-scoped entry whose
-// expanded rule-id set equals this one. A scoped caller removes host entries
+// expanded rule-id set equals this one; country_in / asn_in (admin) likewise.
+// A scoped caller removes host entries
 // on its own vhosts, and takes its own hosts out of the path entries a scoped
 // token wrote (RemoveTenantPathHosts); removing only restores protection.
 func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) {
@@ -656,6 +679,15 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 	}
 	typ, value := readExcludeParams(r)
 	admin := IsAdminRequest(r)
+	if !admin && asksForClients(r, typ) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "only the administrator can remove an exclude for a country or an ASN"})
+		return
+	}
+	typ, countries, asns, err := readExcludeClient(r, typ)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	path := strings.EqualFold(strings.TrimSpace(typ), "path")
 	if !admin && path {
 		if len(vhostScopeFromContext(r.Context())) == 0 {
@@ -707,7 +739,7 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	scope := effectiveExcludeScope(r)
-	if ok := e.WAFExcludeRemoveRules(typ, value, scope, ruleIDs); !ok {
+	if ok := e.WAFExcludeRemoveEntry(typ, value, scope, ruleIDs, countries, asns); !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to remove exclude (invalid or not found)"})
 		return
 	}

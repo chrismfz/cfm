@@ -21,6 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **A WAF exclude can be for some countries or ASNs only** (`cfm webtop waf
+  exclude add … --rule 402 --asn AS15169`, `--country GR,CY`; the "from" box on
+  the Exceptions page). Everyone else keeps meeting the rule. The operator's
+  only; it must name its rules and a host or path, and never takes a `WAF_CVE`
+  or `WAF_WEBSHELL` rule. A client whose country or ASN is not known keeps
+  meeting the rule: an ASN needs `cfm edge geo native on`, and the add says so
+  where it is off. After a downgrade to an older cfm these entries are dropped,
+  never applied to everyone (`docs/waf.md` "For some clients only").
 - **The edge can match an armed country / ASN / ip deny itself
   (`[webdetector] EDGE_CLIENT_DENY`), compared only by default.** Today the
   edge asks the daemon about each new client, which is most of the work in the
