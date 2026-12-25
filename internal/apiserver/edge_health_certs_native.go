@@ -240,6 +240,10 @@ func nativeCertFreshFinding(ctx context.Context, engine string, now time.Time, s
 	switch nat.state {
 	case "ok":
 	case "":
+		if shipped, serr := edgecerts.Shipped(); serr == nil && shipped {
+			return sev.add(check, "unknown", "the edge's /__ssl_debug does not report the native store, although its configuration does: cfm_certs.lua did not load", ev,
+				"edge_error_tail shows why; `cfm-edge -t` and a reload")
+		}
 		return sev.add(check, "unknown", "the edge's /__ssl_debug does not report the native store (its config predates the report): nothing to compare", ev,
 			"deploy CFM's edge config (the package's deploy) and reload the edge")
 	case "none":

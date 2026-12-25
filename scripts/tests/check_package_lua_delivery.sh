@@ -113,4 +113,47 @@ for f in "$POSTINST" "$SPEC"; do
     && fail "$f HUPs a process: a failed reload must stay visible, never be worked around"
 done
 
+# ── 8. An edge that still needs the Lua certificate store keeps it ────────
+# sslcollector.lua left the package (edge-native/0002-certificate-store). rpm
+# erases it after %post and dpkg before postinst, so only %pre / preinst can
+# keep it on a node whose live config still loads it.
+PREINST=packaging/debian/DEBIAN/preinst
+guard_of() { sed -n '/^# cfm-lua-certs-guard: begin/,/^# cfm-lua-certs-guard: end/p' "$1"; }
+guard="$(guard_of "$SPEC")"
+[ -n "$guard" ] || fail "$SPEC has no cfm-lua-certs-guard"
+[ "$guard" = "$(guard_of "$PREINST")" ] || fail "the cfm-lua-certs-guard differs between $SPEC and $PREINST"
+pre_body="$(awk '/^%pre$/{f=1;next} /^%(prep|build|install|post|preun|files)/{f=0} f' "$SPEC")"
+grep -qF 'cfm-lua-certs-guard: begin' <<<"$pre_body" || fail "$SPEC: the cfm-lua-certs-guard is not in %pre"
+G="$(mktemp -d)"; trap 'rm -rf "$G"' EXIT
+grep -v '^cfm_lua_certs_guard || exit 1$' <<<"$guard" >"$G/guard.sh"
+[ "$(grep -c '^cfm_lua_certs_guard || exit 1$' <<<"$guard")" = 1 ] || fail "the cfm-lua-certs-guard is not called"
+mkdir -p "$G/bin"; printf '#!/bin/sh\n[ -f "%s/answer" ] && cat "%s/answer"\n' "$G" "$G" >"$G/bin/curl"; chmod +x "$G/bin/curl"
+LUA_CONF='    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }'
+OWN='cfm_certs_shadow /x/dump.json serve=on blob=on callback=on alone=on own=on;'
+# guard_case WANT(ok|refuse) WHAT MAIN PANEL DROPIN ANSWER [nolua]
+guard_case() {
+  rm -rf "$G/etc" "$G/lua" "$G/answer"; mkdir -p "$G/etc" "$G/lua"
+  [ "${7:-}" = nolua ] || : >"$G/lua/sslcollector.lua"
+  [ "$3" = - ] || printf '%s\n' "$3" >"$G/etc/nginx.conf"
+  [ "$4" = - ] || printf '%s\n' "$4" >"$G/etc/cfm-panel-listeners.conf"
+  [ "$5" = - ] || printf '%s\n' "$5" >"$G/etc/cfm-certs.conf"
+  [ "$6" = - ] || printf '%s\n' "$6" >"$G/answer"
+  local got=ok
+  PATH="$G/bin:$PATH" sh -ec ". '$G/guard.sh'; cfm_lua_certs_guard '$G/etc' '$G/lua' || exit 1" 2>"$G/err" || got=refuse
+  [ "$got" = "$1" ] || fail "cfm-lua-certs-guard: $2: got $got, want $1 ($(cat "$G/err"))"
+  [ "$got" = ok ] || grep -q 'NOT INSTALLED' "$G/err" || fail "cfm-lua-certs-guard: $2: refused without saying so"
+}
+guard_case ok     "a new node"                            - - - - nolua
+guard_case ok     "no edge config"                        - - - -
+guard_case ok     "the shipped config, no Lua in it"      '  # no "sslcollector"' '# "sslcollector"' - -
+guard_case refuse "the Lua's store alone"                 "$LUA_CONF" - - $'ready=1'
+guard_case refuse "the Lua's store in the panel file"     'x' "$LUA_CONF" - -
+guard_case refuse "alone=on, the Lua behind it"           "$LUA_CONF" - "${OWN/ own=on/}" $'native=ok'
+guard_case refuse "own=off"                               "$LUA_CONF" - "${OWN/own=on/own=off}" -
+guard_case refuse "own=on in a comment"                   "$LUA_CONF" - "# $OWN" -
+guard_case refuse "own=on not loaded yet"                 "$LUA_CONF" - "$OWN" $'ready=1\nnative=ok'
+guard_case refuse "own=on, its breaker open"              "$LUA_CONF" - "$OWN" $'ready=1\nnative_own=breaker'
+guard_case ok     "own=on serves"                         "$LUA_CONF" "$LUA_CONF" "$OWN" $'ready=1\nnative_own=on\nnative_aside=0'
+guard_case ok     "own=on, the edge stopped"              "$LUA_CONF" - "$OWN" -
+
 echo "OK: package Lua delivery invariants hold"

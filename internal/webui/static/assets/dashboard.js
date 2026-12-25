@@ -537,10 +537,7 @@ const el = {
       return;
     }
 
-    // cfm-edge's own certificate store, or (an older live edge config) the
-    // Lua's, with its shared dict
-    const certs = d.certs || null;
-    const ssl = d.sslcache || {};
+    const certs = d.certs || {}; // cfm-edge's own certificate store
     const dec = d.decisions || {};
     const waf = d.waf || {};
     const ng = d.nginx || {};
@@ -557,26 +554,14 @@ const dictSection = `
     </div>
     <div class="kpi-grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">
       ${dictCard('cfm_decisions', dec)}
-      ${certs ? '' : dictCard('sslcache', ssl)}
     </div>
   </div>`;
 
-    // Trimmed to the tiles an operator acts on; version hash / snapshot
-    // written / poll interval / last error were noise (the stats poll has
-    // something to grumble about most of the time). The last error stays
-    // reachable as a hover tooltip on the status tile, nothing visible.
-    const errTitle = ssl.last_error
-      ? ` title="${escapeHTML(`last error: ${ssl.last_error} (${fmtAge(ssl.last_error_age_s)})`)}"`
-      : '';
-    const readyBadge = ssl.ready === '1'
-      ? `<span class="ok-text"${errTitle}>✓ ready</span>`
-      : `<span class="danger-text"${errTitle}>✗ not ready</span>`;
-
-    const certsBadge = certs && certs.own === 'on' && certs.state === 'ok'
+    const certsBadge = certs.own === 'on' && certs.state === 'ok'
       ? '<span class="ok-text">✓ ready</span>'
-      : `<span class="danger-text">✗ ${escapeHTML(String((certs && (certs.own !== 'on' && certs.own || certs.state || certs.error)) || 'unknown'))}</span>`;
+      : `<span class="danger-text">✗ ${escapeHTML(String((certs.own !== 'on' && certs.own) || certs.state || certs.error || 'unknown'))}</span>`;
 
-    const sslHealthSection = certs ? `
+    const sslHealthSection = `
       <div style="grid-column:1/-1">
         <div class="muted" style="font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;margin:.6rem 0 .45rem">
           Certificate store (cfm-edge)
@@ -586,19 +571,6 @@ const dictSection = `
           ${miniCard('exact certs', escapeHTML(String(certs.exact_hosts ?? '-')), 'hostnames', null)}
           ${miniCard('wildcard certs', escapeHTML(String(certs.wild_hosts ?? '-')), 'suffixes', null)}
           ${certs.aside ? miniCard('set aside', `<span class="danger-text">${escapeHTML(String(certs.aside))}</span>`, 'pairs two workers died on', null) : ''}
-        </div>
-      </div>` : `
-      <div style="grid-column:1/-1">
-        <div class="muted" style="font-size:.75rem;text-transform:uppercase;letter-spacing:.06em;margin:.6rem 0 .45rem">
-          sslcollector health
-        </div>
-        <div class="kpi-grid" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))">
-          ${miniCard('status', readyBadge, '', null)}
-          ${miniCard('exact certs', escapeHTML(String(ssl.exact_hosts ?? '-')), 'hostnames', null)}
-          ${miniCard('wildcard certs', escapeHTML(String(ssl.wild_hosts ?? '-')), 'suffixes', null)}
-          ${miniCard('last dumpall', escapeHTML(ssl.last_dumpall_src === 'native' ? '—' : fmtAge(ssl.last_dumpall_age_s)), escapeHTML(ssl.last_dumpall_src ? `(${ssl.last_dumpall_src})` : ''), null)}
-          ${miniCard('last /stats poll', escapeHTML(ssl.last_dumpall_src === 'native' ? '—' : fmtAge(ssl.last_stats_age_s)), '', null)}
-          ${ssl.ingest_lock ? miniCard('ingest lock', '<span class="warn-text">active</span>', 'ingesting now', null) : ''}
         </div>
       </div>`;
 

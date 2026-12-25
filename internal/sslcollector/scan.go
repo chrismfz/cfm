@@ -7,10 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
+
+	"cfm/internal/logging"
 )
 
 // errKeyUnusable: buildEntry found no readable, non-empty key file.
@@ -18,6 +21,23 @@ var errKeyUnusable = errors.New("key file missing or empty")
 
 // errNoPEMBlock: the cert file holds no PEM block.
 var errNoPEMBlock = errors.New("cert file has no PEM block")
+
+// errPairTooBig: a pair past maxPairFile or maxPairCost.
+var errPairTooBig = errors.New("certificate files too big to serve")
+
+// The payload repeats a pair's PEMs once per name, for every site of the node
+// in one file, and cfm-edge refuses that file whole over one string past 1 MiB
+// or 256 MiB in all: no site's renewal would reach the edge any more. On a
+// Virtualmin node the files are the tenant's own. So one pair may bring this
+// much and no more; past it its names are left out, and the rest goes on. A
+// certificate with its chain and key is under 10 KB (the fleet's largest,
+// 2026-12-25: 6865 bytes); the largest file that is not a mistake is a whole
+// system CA bundle named as the chain, some 200 KB. The cert and the chain go
+// out as one string, so two of the largest still fit in 1 MiB.
+const (
+	maxPairFile = 400 << 10 // each of the cert, key and chain files
+	maxPairCost = 32 << 20  // the three, times the names
+)
 
 type Pair struct {
 	Source    Source
@@ -99,6 +119,9 @@ func (c *Collector) Refresh(ctx context.Context) error {
 			// A pair indexed before that fails now keeps its entry for a
 			// while: see buildFailCarry.
 			failed[k] = true
+			if errors.Is(err, errPairTooBig) {
+				c.tellTooBig(k, err, now)
+			}
 			old := prev[k]
 			if old == nil || !c.carryOver(k, now) {
 				continue
@@ -213,6 +236,21 @@ func (c *Collector) carryOver(k pairKey, now time.Time) bool {
 	return now.Sub(since) < buildFailCarry
 }
 
+// tellTooBig logs a pair left out for its size, once a day: every Refresh
+// meets it again.
+func (c *Collector) tellTooBig(k pairKey, err error, now time.Time) {
+	c.carryMu.Lock()
+	defer c.carryMu.Unlock()
+	if at, ok := c.tooBigTold[k]; ok && now.Sub(at) < 24*time.Hour {
+		return
+	}
+	if c.tooBigTold == nil {
+		c.tooBigTold = map[pairKey]time.Time{}
+	}
+	c.tooBigTold[k] = now
+	logging.Logf("[sslcollector] %v: its names are left out, the others are served", err)
+}
+
 // forgetBuildFailures drops the failure clock of every pair that did not fail
 // in this Refresh (it built again, or is no longer discovered).
 func (c *Collector) forgetBuildFailures(failed map[pairKey]bool) {
@@ -221,6 +259,11 @@ func (c *Collector) forgetBuildFailures(failed map[pairKey]bool) {
 	for k := range c.buildFailSince {
 		if !failed[k] {
 			delete(c.buildFailSince, k)
+		}
+	}
+	for k := range c.tooBigTold {
+		if !failed[k] {
+			delete(c.tooBigTold, k)
 		}
 	}
 }
@@ -250,10 +293,13 @@ func buildEntryCert(p Pair, now time.Time) (*Entry, *x509.Certificate, error) {
 		return nil, nil, err
 	}
 	stC, serr := cf.Stat()
-	b, err := io.ReadAll(cf)
+	b, err := io.ReadAll(io.LimitReader(cf, maxPairFile+1))
 	_ = cf.Close()
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(b) > maxPairFile {
+		return nil, nil, fmt.Errorf("%w: %s is over %d bytes", errPairTooBig, p.CertPath, maxPairFile)
 	}
 	if serr != nil {
 		stC = nil
@@ -280,6 +326,23 @@ func buildEntryCert(p Pair, now time.Time) (*Entry, *x509.Certificate, error) {
 	var stChain os.FileInfo
 	if p.ChainPath != "" && p.ChainPath != p.CertPath {
 		stChain, _ = os.Stat(p.ChainPath)
+	}
+
+	size := int64(len(b))
+	for _, f := range []struct {
+		path string
+		st   os.FileInfo
+	}{{p.KeyPath, stK}, {p.ChainPath, stChain}} {
+		if f.st == nil {
+			continue
+		}
+		if f.st.Size() > maxPairFile {
+			return nil, nil, fmt.Errorf("%w: %s is over %d bytes", errPairTooBig, f.path, maxPairFile)
+		}
+		size += f.st.Size()
+	}
+	if size*int64(len(names)) > maxPairCost {
+		return nil, nil, fmt.Errorf("%w: %s: %d names of %d bytes each", errPairTooBig, p.CertPath, len(names), size)
 	}
 
 	fp := sha256.Sum256(cert.Raw)

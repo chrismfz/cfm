@@ -29,7 +29,6 @@ local ffi, lookup, callback, own, aside, counts, buf, out
 pcall(function()
   local f = require "ffi"
   -- pcall each: a second cdef of the same type in this VM throws
-  -- (sslcollector.lua declares them too, where an older configuration loads it)
   pcall(f.cdef, [[
     typedef struct { uint64_t generation; uint32_t version_len, name_len,
                      cert_len, key_len, kind, flags; } cfm_certs_answer_v1_t;

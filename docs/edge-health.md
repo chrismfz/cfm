@@ -357,9 +357,8 @@ repo's canary recipe.
 ### J. The edge serves the daemon's certificates (`served-cert`)
 
 The edge picks a certificate per SNI from its own copy of the daemon's
-index: `sslcollector.lua` in each worker today, cfm-edge's native store
-later (cfm-edge `ROADMAP.md` §4, which needs this check before that store
-serves anything). Nothing compared that copy with the daemon: a worker that
+index: cfm-edge's native store (until 2026-12-25 `sslcollector.lua` in each
+worker). Nothing compared that copy with the daemon: a worker that
 never took a new version, a pair the Lua kept (`keep_old`) or held
 (`merge_shrink`), or no certificate at all (nginx's default) went unseen
 until a visitor met it.
@@ -527,8 +526,7 @@ phase 4a (`callback=on`) passes everything to the Lua after 30 `interval=`s behi
 so a store left behind costs its certificates at most that long. In phase 4b
 (`alone=on`) the Lua's store sleeps behind it (below). This is 3b's freshness gate kept as an alert.
 
-The edge's `/__ssl_debug` reports the store (`sslcollector.lua`
-`native_state`: one lookup with no PEM): `native=ok`, `native_version=`,
+The edge's `/__ssl_debug` reports the store (`cfm_certs.lua`: one lookup with no PEM): `native=ok`, `native_version=`,
 `native_gen=`, or `native=none` (no lookup in this cfm-edge), `notconf`
 (the running workers have no store), `empty`, `busy`, `bad` (its current
 blob failed its checks), `error`; and, from a cfm-edge that knows

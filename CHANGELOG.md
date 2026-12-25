@@ -20,6 +20,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Removed
+- **The Lua certificate store (`sslcollector.lua`) is out of the package.** The
+  edge's certificates come from cfm-edge's own store only (below). The file, the
+  configuration that called it and the steps to put it back are kept in the repo,
+  `edge-native/0002-certificate-store/`. **The package does not install on a node
+  whose edge still needs the file**: it says `NOT INSTALLED` and leaves the
+  installed version as it is. A node with `cfm edge certs own on` upgrades
+  normally.
+
+### Fixed
+- **One oversized certificate file no longer stops every other site's renewals.**
+  The edge refuses the daemon's list whole when one certificate in it is over
+  1 MB. The daemon now leaves out a pair whose files are over 400 KB (or whose
+  size times its names is over 32 MB) and logs it; a normal one is under 10 KB.
+- **The wrong-certificate guard keeps its verdict** when the edge cannot report on
+  its store, instead of taking that for "switched off".
+
 ### Added
 - **A WAF rule can now be moved from the Lua to cfm-edge's native engine, one at a
   time.** Nothing moves with this release: the 26 rules in shadow stay there, and

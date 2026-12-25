@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"cfm/internal/dnat"
+	"cfm/internal/edgecerts"
 	"cfm/internal/logging"
 	"cfm/internal/notify"
 	"cfm/internal/sslcollector"
@@ -188,6 +189,11 @@ func (g *servedCertGuard) look(ctx context.Context, now time.Time) (res servedCe
 	case err != nil:
 		return servedUnknown, "", 0
 	case st.own == "":
+		// CFM's own configuration always reports it: missing there means its
+		// Lua reader did not load, never that own=on is off
+		if shipped, serr := edgecerts.Shipped(); shipped || serr != nil {
+			return servedUnknown, "", 0
+		}
 		return servedNotOwn, "", 0
 	case st.own != "on":
 		return servedUnknown, "", 0 // the endpoint says 503 for it

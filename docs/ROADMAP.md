@@ -440,7 +440,7 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   `Host`, no connection or TLS session crosses hosts, zero `421`, on the
   deployed engine). ECDSA P-256 certs cut only the signature share of it.
 - **sslcollector: two old stores stay in use after an ingest** — [decided,
-  accepted as is].
+  accepted as is; moot since 2026-12-25, the Lua store is gone].
   glibc's heap holds ~3 stores, not 1 (container repro with this module, a
   fake daemon and real TLS traffic, 2026-11-24: `mallinfo` in use ~160 MB for
   a ~53 MB store, 2 stores right after boot, before any traffic; a second
@@ -793,9 +793,10 @@ Lua it replaces kept as the fallback until every node runs a cfm-edge that
 carries it, then removed with its `edge-native/` record:
 
 1. **Certificates**: `sslcollector.lua` → `cfm_certs`. The shipped edge
-   configuration has no Lua certificate code (phase 4c step B,
-   `docs/ssl-collector.md`); the module leaves the package in step C, kept
-   whole in `edge-native/`.
+   configuration has no Lua certificate code and the module left the package
+   (phase 4c, 2026-12-25; `edge-native/0002-certificate-store/`). Left: the
+   switches and guards of the phases before it (`cfm edge certs`, `edge_health`
+   K / L, `cfm-edge-certs-guard.sh`), once no node can go back to them.
 2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. In progress
    (shadow on all 8; the rules as data next).
 3. **Request reading and decoding**: `php_request_fields`

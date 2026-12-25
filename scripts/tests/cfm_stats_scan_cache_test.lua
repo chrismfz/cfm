@@ -1,6 +1,6 @@
 -- Tests for the dashboard stats scan cache (audit F20).
 --
--- decisions_stats/sslcache_stats enumerated their dict with get_keys(N), which
+-- decisions_stats enumerated its dict with get_keys(N), which
 -- LOCKS the whole dict for the scan — run on every /cfm-admin/lua-stats poll it
 -- stalls request/handshake processing. The scan-derived counts are now cached
 -- per worker for SCAN_TTL; the cheap capacity/meta fields stay fresh each call.
@@ -48,12 +48,11 @@ local dict = {
 }
 _G.ngx = { now = function() return _now end, time = function() return _now end }
 _G.cjson = { decode = function(_) return {} end }
-_G.age_s = function() return nil end   -- sslcache_stats calls age_s() on meta timestamps
-package.loaded["sslcollector"] = { cert_counts = function() return 3, 2 end }
+_G.age_s = function() return nil end
 
-local decisions_stats, sslcache_stats = assert(load(block .. "\nreturn decisions_stats, sslcache_stats"))()
-assert(type(decisions_stats) == "function" and type(sslcache_stats) == "function",
-  "extracted decisions_stats/sslcache_stats are not functions")
+local decisions_stats = assert(load(block .. "\nreturn decisions_stats"))()
+assert(type(decisions_stats) == "function",
+  "extracted decisions_stats is not a function")
 
 -- ── first call scans once; counts + capacity are correct ─────────────────────
 do
@@ -90,35 +89,7 @@ do
   check(r.key_breakdown.other == 0, "refreshed breakdown reflects the new key set")
 end
 
--- ── sslcache: scan cached, meta_count correct, but ingest_lock read FRESH ────
-do
-  local sk_calls = 0
-  local ssl_keys = { "meta:ready", "meta:version", "certhost|a.com", "certhost|b.com" }
-  local lock_present = false
-  local ssldict = {
-    capacity   = function() return 256 * 1024 * 1024 end,
-    free_space = function() return 1000 end,
-    get_keys   = function(_, _) sk_calls = sk_calls + 1; return ssl_keys end,
-    get        = function(_, k) if k == "lock:dumpall" then return lock_present or nil end return nil end,
-  }
-
-  _now = 5000
-  local r1 = sslcache_stats(ssldict)
-  check(sk_calls == 1, "sslcache: first call scans once")
-  check(r1.total_keys == #ssl_keys, "sslcache total_keys correct")
-  check(r1.meta_count == 2, "sslcache meta_count = 2 (meta:ready, meta:version), got " .. tostring(r1.meta_count))
-  check(r1.exact_hosts == 3 and r1.wild_hosts == 2, "cert counts come from the module (fresh)")
-  check(r1.ingest_lock == false, "no lock:dumpall → ingest_lock false")
-
-  -- within TTL: scan is cached, but flip lock:dumpall — ingest_lock must update
-  lock_present = true
-  local r2 = sslcache_stats(ssldict)
-  check(sk_calls == 1, "F20: sslcache scan is NOT repeated within the TTL")
-  check(r2.meta_count == 2, "sslcache meta_count served from cache")
-  check(r2.ingest_lock == true, "F20: ingest_lock is read FRESH each call (not part of the cached scan)")
-end
-
--- ── stats(): the Lua's store or cfm-edge's own, by the configuration ────────
+-- ── stats(): cfm-edge's certificate store ────────
 do
   local f = assert(io.open("configs/lua/cfm_stats.lua")); local src = f:read("*a"); f:close()
   -- the last functions of the module, with the others stubbed
@@ -129,15 +100,15 @@ do
     for _, n in ipairs({ "nginx_worker_info", "decisions_stats", "geocache_stats", "cache_stats", "throttle_stats", "waf_config" }) do
       env[n] = function() return {} end
     end
-    env.sslcache_stats = function() return { ready = "1" } end
     local fn = assert(loadstring(tail)); setfenv(fn, env)
     return fn().stats()
   end
   package.loaded["cfm_certs"] = { stats = function() return { state = "ok" } end }
-  local s = stats({ sslcache = {} })
-  check(s.sslcache and s.sslcache.ready == "1" and s.certs == nil, "an older configuration: the Lua's store")
-  s = stats({})
-  check(s.sslcache == nil and s.certs and s.certs.state == "ok", "no sslcache dict: cfm-edge's own store")
+  -- an older live configuration still has the sslcache dict: not read
+  for _, shared in ipairs({ {}, { sslcache = {} } }) do
+    local s = stats(shared)
+    check(s.sslcache == nil and s.certs and s.certs.state == "ok", "cfm-edge's own store")
+  end
   package.loaded["cfm_certs"] = { stats = function() error("boom") end }
   check(stats({}).certs.error == "cfm_certs_failed", "a raising cfm_certs")
   package.loaded["cfm_certs"] = nil

@@ -65,7 +65,7 @@ type MailRepConfig struct {
 // --- Categories ---
 
 // SSLCollectorSockPath is the sslcollector unix socket. It is fixed: the
-// edge's sslcollector.lua connects to this path only, so cfm.conf's
+// `cfm ssl` CLI connects to this path only, so cfm.conf's
 // SSLCOLLECTOR_SOCK_PATH is ignored (with a warning) when it names another.
 const SSLCollectorSockPath = "/var/run/sslcollector.sock"
 
