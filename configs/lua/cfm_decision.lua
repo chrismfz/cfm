@@ -443,7 +443,8 @@ end
 -- native_asn_arg is the client's ASN as cfm-edge's native table has it, and
 -- that database's build: "&asn=6799&asnb=…", "" when it reports nothing (off,
 -- an older cfm-edge). The daemon compares it with its own read and counts
--- (internal/edgenative); nothing decides from it (NATIVE-GEO.md, G2).
+-- (internal/edgenative). With "&asnd=1" (`cfm edge geo native on`) it also uses
+-- it in this decision instead of its own (NATIVE-GEO.md, G3).
 local native_mod -- cfm_native, false when it does not load
 local function native_asn_arg(ip)
   if native_mod == nil then

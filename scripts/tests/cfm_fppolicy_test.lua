@@ -288,6 +288,11 @@ do
   check(paths[1] == "/nginx/ippolicy?ip=192.0.2.9&host=webmail.example.com&country=GR", "path: " .. tostring(paths[1]))
   fpp.lookup_ip({ ip = "192.0.2.9", host = "shop.example.com", sh = sh, rpc = rpc })
   check(#paths == 2, "another host is asked on its own")
+  -- the edge's own ASN, where it decides (cfm_native.asn_first)
+  fpp.lookup_ip({ ip = "192.0.2.10", country = "GR", asn_arg = function(ip) return ip == "192.0.2.10" and "&asn=6799&asnd=1" or "" end, sh = sh, rpc = rpc })
+  check(paths[3] == "/nginx/ippolicy?ip=192.0.2.10&country=GR&asn=6799&asnd=1", "path with an ASN: " .. tostring(paths[3]))
+  fpp.lookup_ip({ ip = "192.0.2.11", asn_arg = function() error("x") end, sh = sh, rpc = rpc })
+  check(paths[4] == "/nginx/ippolicy?ip=192.0.2.11", "a failing asn_arg costs only the parameter: " .. tostring(paths[4]))
 end
 
 -- Fail-open: an RPC error, a garbage body, no ip.

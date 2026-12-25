@@ -1362,7 +1362,21 @@ end
 -- the whole TTL; the next request retries (cfm_geo's cooldown bounds any storm).
 -- If the dict is absent (a conf not yet reloaded to declare it) fall back to an
 -- uncached lookup so geo still works.
+--
+-- Where cfm-edge's own table decides (`cfm edge geo native on`), it answers
+-- before all of this and needs no cache; nil from it (no table, no such
+-- cfm-edge) comes back here.
 local function geo_country_cached(ip_str)
+  if native_ok then
+    local ok, cc, check = pcall(native.country, ip_str)
+    if ok and cc then
+      if check then -- one in 16 is looked up here too, and compared
+        local lua_cc, resolved = geo_country(ip_str)
+        pcall(native.geo_compare, ip_str, lua_cc or "", resolved, geo.build and geo.build())
+      end
+      return cc
+    end
+  end
   local gsh = ngx.shared.cfm_geocache
   if not gsh or not ip_str or ip_str == "" or ip_str == "-" then
     return (geo_country(ip_str))
@@ -1372,7 +1386,7 @@ local function geo_country_cached(ip_str)
   if cached ~= nil then return cached end
   local cc, resolved = geo_country(ip_str)
   cc = cc or ""
-  -- the native country next to it, counted only (cfm_native.lua, shadow)
+  -- the native country next to it, counted (cfm_native.lua)
   if native_ok then pcall(native.geo_compare, ip_str, cc, resolved, geo.build and geo.build()) end
   if resolved then
     gsh:set(k, cc, 90)   -- cache definitive answers only; aligned to the 90s decision-cache TTL
@@ -2436,6 +2450,7 @@ if clearance_allow then
         ip      = ip,
         host    = host,
         country = geo_country_cached(ip),
+        asn_arg = native_ok and native.asn_first or nil,
         sh      = ngx.shared.cfm_fppolicy or SH,
         rpc     = function(path)
           return decision:rpc("fppolicy", "GET", path, nil, { ip = ip, host = host })

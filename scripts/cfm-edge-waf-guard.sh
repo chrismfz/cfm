@@ -89,8 +89,10 @@ guard() {
         say "$EDGE_BIN lacks $symbol: prestart/deploy would move $dropin to $aside"
         return 0
     fi
+    back="$cmd on"
+    grep -q '^[[:space:]]*map .*cfm_geo_native' "$dropin" 2>/dev/null && back="$back, then $cmd native on"
     if mv -f "$dropin" "$aside" 2>/dev/null; then
-        say "WARNING: $EDGE_BIN lacks $symbol (too old for CFM's $directive): moved $dropin to $aside; the Lua does its work ($cmd on, once cfm-edge has it again)"
+        say "WARNING: $EDGE_BIN lacks $symbol (too old for CFM's $directive): moved $dropin to $aside; the Lua does its work ($back, once cfm-edge has it again)"
         command -v logger >/dev/null 2>&1 &&
             logger -t cfm "$TAG: moved $dropin aside ($EDGE_BIN lacks $symbol)" 2>/dev/null
     else

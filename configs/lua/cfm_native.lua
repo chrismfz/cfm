@@ -1,14 +1,22 @@
 -- /var/lib/cfm/lua/cfm_native.lua (CFM-managed canonical location)
 --
--- cfm-edge's native module as this Lua sees it, and the comparison of its
--- country with ours (cfm-edge NATIVE-GEO.md, phase G2: shadow).
+-- cfm-edge's native module as this Lua sees it: its country and ASN, which
+-- decide where `cfm edge geo native on` (phase G3 of cfm-edge NATIVE-GEO.md),
+-- and their comparison with ours (G2, `cfm edge geo on`: shadow).
 --
 --   status()       what cfm_native_status_v1 says (decoded), or nil and why.
---   geo_compare()  after each real country lookup: the native $cfm_geo_cc for
---                  the same client next to it, counted. It decides nothing.
+--   country()      the native country, where it decides. nil: ask cfm_geo.lua.
+--   geo_compare()  after a real country lookup: the native $cfm_geo_cc for
+--                  the same client next to it, counted.
 --   asn_arg()      the native $cfm_asn and its database's build, for the
---                  decision RPC: the daemon compares it with its own read.
---   stats()        both, for /cfm-admin/lua-stats and /cfm-admin/native-stats.
+--                  decision RPC: the daemon compares it with its own read, and
+--                  uses it where the native one decides.
+--   asn_first()    asn_arg, only where it decides, for the clearance path's
+--                  policy question (cfm_fppolicy.lookup_ip).
+--   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
+--
+-- Who decides is $cfm_geo_native, a constant of the drop-in (a map: "on"):
+-- absent, as in the shadow's drop-in, it is the Lua and the daemon.
 --
 -- "Not reported" stays apart from "looked up, no record" everywhere: an older
 -- cfm-edge has no function, one without the drop-in says "off", and an empty
@@ -30,6 +38,7 @@ local shd   = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (s
 local BUF     = 8192   -- the status is about 700 bytes
 local LOOK    = 1      -- seconds a worker keeps what the status said
 local SAY     = 30     -- seconds between two "differs" lines of a node
+local BATCH   = 16     -- native answers of a worker per count, and per one compared
 local PREFIX  = "ngeo:"
 local COUNTS  = { "agree", "agree_none", "differ", "other_version", "not_reported", "lua_failed" }
 
@@ -117,6 +126,49 @@ local function native_var(name, ip)
   return v
 end
 
+-- ── who decides ──────────────────────────────────────────────────────────────
+
+-- Set for a worker's life: a changed drop-in comes with a reload, which makes
+-- new workers.
+local _first
+
+local function first()
+  if _first == nil then
+    local ok, v = pcall(function() return ngx.var.cfm_geo_native end)
+    if not ok then return false end -- a phase without variables: ask again
+    _first = v == "on"
+  end
+  return _first
+end
+
+local _answered = 0
+
+-- The country of this request's client as cfm-edge has it, "" for "looked up,
+-- no record" (its "--" never leaves this module: every reader's unknown is
+-- ""). nil: the Lua decides, or the table said nothing, which is counted.
+-- check is true for one answer in BATCH: the caller looks the address up as
+-- before too, and hands it to geo_compare.
+function _M.country(ip)
+  if not first() then return nil end
+  if type(ip) ~= "string" or ip ~= ngx.var.remote_addr or ip:sub(1, 5) == "unix:" then return nil end
+  local d = ngx.shared.cfm_metrics
+  local v = native_var("cfm_geo_cc", ip)
+  if v ~= "--" and not (v and v:find("^%a%a$")) then
+    if d then
+      shd.incr(d, PREFIX .. "by:lua", 1)
+      d:set(PREFIX .. "by:lua_at", ngx.time())
+    end
+    return nil
+  end
+  _answered = _answered + 1
+  local check = _answered >= BATCH
+  if check then
+    if d then shd.incr(d, PREFIX .. "by:native", _answered) end
+    _answered = 0
+  end
+  return v == "--" and "" or v, check
+end
+
 -- ── the comparison ───────────────────────────────────────────────────────────
 
 local function count(fam, what)
@@ -130,7 +182,7 @@ local function say_differs(ip, cc, native, t)
   local d = ngx.shared.cfm_metrics
   if not d or not d:add(PREFIX .. "said", 1, SAY) then return end
   ngx.log(ngx.WARN, "[cfm_geo] kind=native_geo differs ip=", ip, " lua=", cc == "" and "--" or cc,
-    " native=", native, " build=", t.country, " gen=", t.gen, " (one line per ", SAY, "s; the Lua decides)")
+    " native=", native, " build=", t.country, " gen=", t.gen, " (one line per ", SAY, "s; the ", first() and "native one" or "Lua", " decides)")
 end
 
 -- cc, resolved: what cfm_geo.country said; build: its database's.
@@ -161,13 +213,20 @@ end
 -- "&asn=6799&asnb=1766620800" for the decision RPC; asn=0 is "looked up, no
 -- record"; asnb=0 next to an asn, "of a table just swapped in or out", which
 -- the daemon counts as another version; asnb=0 alone, "on, and not reported".
--- "" when it is off, or an older cfm-edge.
+-- "" when it is off, or an older cfm-edge. "&asnd=1" next to an asn: it is the
+-- answer, not only something to compare (an older daemon ignores it).
 function _M.asn_arg(ip)
   if table_now() == false then return "" end
   local asn = native_var("cfm_asn", ip)
   if not asn or not asn:find("^%d+$") then return "&asnb=0" end
   local t = table_that_answered()
-  return "&asn=" .. asn .. "&asnb=" .. string.format("%d", t and t.asn or 0)
+  return "&asn=" .. asn .. "&asnb=" .. string.format("%d", t and t.asn or 0) .. (first() and "&asnd=1" or "")
+end
+
+-- asn_arg where the native ASN decides, else "": the clearance path asks for
+-- a policy without a comparison in shadow, as before.
+function _M.asn_first(ip)
+  return first() and _M.asn_arg(ip) or ""
 end
 
 local function compared()
@@ -184,11 +243,19 @@ local function compared()
   return out
 end
 
+-- who decides in this worker, and for the node: the native answers (in whole
+-- BATCHes of each worker) and the times the Lua was asked instead.
+local function decides()
+  local d = ngx.shared.cfm_metrics
+  local function get(k) return d and tonumber(d:get(PREFIX .. k)) or 0 end
+  return { by = first() and "native" or "lua", native = get("by:native"), lua = get("by:lua"), lua_at = get("by:lua_at") }
+end
+
 -- native: the status, or not_reported and why. lua_geo: which file this
 -- worker's cfm_geo opened, its date and its last error. geo_compare: the
 -- node's counters.
 function _M.stats()
-  local out = { ts = ngx.time(), geo_compare = compared() }
+  local out = { ts = ngx.time(), geo_compare = compared(), geo_decides = decides() }
   local st, why = _M.status()
   if st then out.native = st else out.not_reported = why end
   local ok, geo = pcall(require, "cfm_geo")

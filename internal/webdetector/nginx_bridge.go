@@ -2421,6 +2421,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	ua := strings.TrimSpace(q.Get("ua"))
 	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
 	b.seeNativeASN(ip, q.Get("asn"), q.Get("asnb"))
+	// The ASN cfm-edge's own table gave, where it decides: then no check below
+	// looks another one up.
+	edgeASN, edgeASNOK := decidingEdgeASN(q)
 
 	// Memoized enrich lookup, shared by the country fallback here and the
 	// Challenge Access-Control asn_in check further down, so a challenged fresh
@@ -2437,6 +2440,19 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			geoLoaded = true
 		}
 		return geoResult
+	}
+	asnOf := func() uint32 {
+		if edgeASNOK {
+			return edgeASN
+		}
+		return uint32(lookupGeo().ASN)
+	}
+	// the same, but its own lookup starts no async enrich (segmentASN)
+	asnInline := func() uint32 {
+		if edgeASNOK {
+			return edgeASN
+		}
+		return segmentASN(geoLoaded, geoResult, b, ip)
 	}
 
 	if country == "" && ip != "" && b.enr != nil {
@@ -2502,7 +2518,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	groupArm, groupSpared, groupASN := false, "", uint32(0)
 	if sc := strings.TrimSpace(q.Get("scope")); len(groupIDs) > 0 && groupArmOn.Load() && (sc == "" || sc == "web") &&
 		groupArmPage(method, uri, qs) {
-		groupASN = segmentASN(geoLoaded, geoResult, b, ip)
+		groupASN = asnInline()
 		groupSpared = b.groupArmSpares(host, groupASN)
 		groupArm = groupSpared == ""
 	}
@@ -2535,7 +2551,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// (it is re-applied after them). The static/host bypasses above still
 	// win, as for every block here.
 	geoFloored, policyDeny := false, false
-	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(lookupGeo().ASN) }); ph.Action {
+	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(asnOf()) }); ph.Action {
 	case "":
 	case "deny":
 		ipAction = "block"
@@ -2715,7 +2731,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			b.ChallengeAccessNeedsVerifiedBot != nil && b.ChallengeAccessNeedsVerifiedBot(host) {
 			verifiedBot, verifiedBotChecked = b.goodBot.verified(ip, ptrFn, now), true
 		}
-		asnFn := func() uint32 { return uint32(lookupGeo().ASN) }
 		if b.ChallengeAccessExempt(ChallengeAccessInput{
 			Host:        host,
 			IP:          ip,
@@ -2725,7 +2740,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			Country:     country,
 			QueryString: qs,
 			VerifiedBot: verifiedBot,
-		}, asnFn) {
+		}, asnOf) {
 			if ipAction == "challenge" {
 				ipAction = "allow"
 			}
@@ -2758,9 +2773,12 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	if !locked && b.ChalExcludeHot != nil && ipAction != "block" && vhAction == "challenge" {
 		asnFn := func() string {
 			var n uint32
-			if geoLoaded {
+			switch {
+			case edgeASNOK:
+				n = edgeASN
+			case geoLoaded:
 				n = uint32(geoResult.ASN)
-			} else {
+			default:
 				n = b.chalExcludeASN(ip)
 			}
 			if n > 0 {
@@ -2787,7 +2805,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// covers is never spared.
 	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() && !groupArm &&
 		automaticVhostArmReason(vhReason) &&
-		segmentSpares(uint(segmentASN(geoLoaded, geoResult, b, ip)), now) &&
+		segmentSpares(uint(asnInline()), now) &&
 		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
 		vhAction = "allow"
 		// counted only when it lets the client through (a per-IP challenge
@@ -2918,9 +2936,21 @@ func (b *NginxBridge) noteChalExcludeLift(host, ip, ua, rule string, now time.Ti
 		logToken(host), ip, ua, rule)
 }
 
+// decidingEdgeASN is the ASN the edge sent with a request, when it says that
+// one decides (asnd=1: `cfm edge geo native on`, cfm-edge NATIVE-GEO.md G3). 0
+// with true is "looked up, no record". False: an edge that has none for this
+// client, one in shadow or an older one, and the daemon looks it up as before.
+func decidingEdgeASN(q url.Values) (uint32, bool) {
+	if q.Get("asnd") != "1" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(q.Get("asn"), 10, 32)
+	return uint32(n), err == nil
+}
+
 // seeNativeASN compares the ASN cfm-edge's native table gave the edge with the
-// daemon's own (internal/edgenative: counted, shadow, nothing decides from
-// it). An edge without the table sends nothing.
+// daemon's own (internal/edgenative: counted). An edge without the table sends
+// nothing.
 func (b *NginxBridge) seeNativeASN(ip, asn, build string) {
 	if build == "" || ip == "" {
 		return
@@ -2932,7 +2962,7 @@ func (b *NginxBridge) seeNativeASN(ip, asn, build string) {
 		return
 	}
 	if d := edgenative.ASN.See(ip, asn, build, f.LookupASNBuild); d != "" {
-		logging.Logf("[nginx-bridge] kind=native_asn differs ip=%s %s (one line per 30s; the daemon's own is used)", logToken(ip), d)
+		logging.Logf("[nginx-bridge] kind=native_asn differs ip=%s %s (one line per 30s; the edge's decides where cfm edge geo native is on)", logToken(ip), d)
 	}
 }
 
