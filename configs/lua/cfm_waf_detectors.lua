@@ -10058,6 +10058,19 @@ function _M.detect_php_char_pool_obfuscation(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 431 (why=): how many bytes the Lua had, where the first
+-- `$name[digits]` stands and where the first two joined by a dot. Numbers and fixed
+-- words, like the other rules' below.
+function _M.php_char_pool_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local one = s:find("%$[%w_]+%[%d+%]")
+  local two = one and s:find("%$[%w_]+%[%d+%]%s*%.%s*%$[%w_]+%[%d+%]", one)
+  if one then out = out .. ",idx:" .. one end
+  if two then out = out .. ",join:" .. two end
+  return out
+end
+
 -- 439 — generic phpfuck / numeric-XOR obfuscation blob (logonly). Best-effort,
 -- technique-level visibility for a phpfuck payload built against ANY restricted-
 -- charset eval() sink (vBulletin runMaths / CVE-2026-61511, custom code, another
@@ -10197,6 +10210,28 @@ function _M.detect_php_eval_loader_b64(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 433 (why=): how many bytes the Lua had, where the first
+-- call of each name stands (whatever it is given), and the longest string between
+-- two quotes of a kind (its length @ where its first quote stands).
+function _M.php_eval_loader_b64_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local ls, out = lower(s), "len:" .. #body
+  for _, c in ipairs({ { "eval", "eval" }, { "assert", "assert" }, { "cuf", "call_user_func" },
+                       { "cufa", "call_user_func_array" } }) do
+    local at = ls:find(c[2] .. "%s*%(")
+    if at then out = out .. "," .. c[1] .. ":" .. at end
+  end
+  for _, q in ipairs({ { "dq", '"[^"]*"' }, { "sq", "'[^']*'" } }) do
+    local n, from, a, b = -1, nil, s:find(q[2])
+    while a do
+      if b - a - 1 > n then n, from = b - a - 1, a end
+      a, b = s:find(q[2], b + 1)
+    end
+    if from then out = out .. "," .. q[1] .. ":" .. n .. "@" .. from end
+  end
+  return out
+end
+
 -- 434 — superglobal-fed callable (modern minimalist webshell).
 -- The PHP-webshell shape that defeats every literal `eval(`/`system(`
 -- substring scanner because the dangerous primitive is *invoked* via a
@@ -10276,6 +10311,18 @@ function _M.detect_php_concat_funcname_eval(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 435 (why=): how many bytes the Lua had, where the first
+-- string joined to another stands, and the first `$name(`.
+function _M.php_concat_funcname_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local join = s:find("['\"]%s*%.%s*['\"]")
+  local call = s:find("%$[%w_]+%s*%(")
+  if join then out = out .. ",join:" .. join end
+  if call then out = out .. ",call:" .. call end
+  return out
+end
+
 -- 436 — multi-decode chain (3+ decoder primitives in proximity).
 -- The classic obfuscator-loader pattern when the decoder names ARE
 -- substrings of the source (older obfuscators, hand-rolled droppers):
@@ -10315,6 +10362,18 @@ function _M.detect_php_decode_chain(body, _headers)
     end
   end
   return nil
+end
+
+-- For a waf_parity line of 436 (why=): how many bytes the Lua had, and where the
+-- first call of each decoder stands.
+function _M.php_decode_chain_why(body)
+  local s = lower(cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len))
+  local out = "len:" .. #body
+  for _, name in ipairs(DECODE_PRIMITIVES) do
+    local at = s:find(name .. "%s*%(")
+    if at then out = out .. "," .. name .. ":" .. at end
+  end
+  return out
 end
 
 -- 437/438 — encoded `<?php` opener in a body.

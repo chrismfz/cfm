@@ -7,7 +7,7 @@
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
 -- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
 -- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
--- two answers, and rule 434 last.
+-- two answers, then rule 434, and 431, 433, 435 and 436 last.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -875,6 +875,86 @@ do
   r, a, id = ask(nil, GET)
   check(id == 434, "434, source native, no line: the Lua twin")
   cfg.native_source[434] = "shadow"
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rules 431, 433, 435 and 436 in shadow ────────────────────────────────────
+do
+  local W, minute = "WAF_BACKDOOR:", 9000
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local B64 = ("QUJD"):rep(50)
+  for _, t in ipairs({
+    { 431, "rule_php_char_pool_obfuscation", "CHAR_POOL_BUILDER", "$f = $t[6].$t[7].$t[34];", "$t[1] $t[6].$a[7]",
+      "len:24,idx:6,join:6", "len:17,idx:1,join:7" },
+    { 433, "rule_php_eval_loader_b64", "EVAL_LOADER_B64", "Eval($a($b(\"" .. B64 .. "\")));",
+      "'x' \"\" eval (1) call_user_func_array('abc') call_user_func(\"\"",
+      "len:217,eval:1,dq:200@12", "len:61,eval:8,cuf:45,cufa:17,dq:0@5,sq:3@38" },
+    { 435, "rule_php_concat_funcname_eval", "CONCAT_FUNCNAME_CALL", "$a = 'sys' . \"tem\"; $a(1);", "$a (1) 'x'.\"y\"",
+      "len:26,join:10,call:21", "len:14,join:10,call:1" },
+    { 436, "rule_php_decode_chain", "DECODE_CHAIN", "gzinflate(Base64_Decode (strrev($p)))", "hex2bin( strrev strrev(",
+      "len:37,base64_decode:11,gzinflate:1,strrev:26", "len:23,strrev:17,hex2bin:1" },
+  }) do
+    local id, name, TAG, hit, miss, hit_why, miss_why = unpack(t)
+    local s = tostring(id)
+    check(cfg.native_source[id] == "shadow", s .. " ships in shadow")
+    set_only({ [name] = "logonly" })
+    local HIT = NONE .. " " .. s .. ":" .. TAG .. ";t=raw;o=0;past=0"
+    local function N() return waf._native_summary.by_id[id] or {} end
+    local function ask(line, body, uri, args, f)
+      minute = minute + 1
+      ngx.now = function() return minute * 300 end
+      waf._native_summary.by_id[id] = nil
+      ngx.var.cfm_waf_hits = line
+      local c = upload("text/plain", body)
+      if uri then c.uri, c.args = uri, args or "" end
+      if f then f(c) end
+      local n = parity_lines()
+      local _, r, _, a, _, rid = waf.check(c)
+      return r, a, rid, parity_lines() - n, logged[#logged] or ""
+    end
+    local function ends(l, w) return l:sub(-#w - 5) == " why=" .. w end
+    local r, a, rid, n, l = ask(HIT, hit)
+    check(r == W .. TAG and a == "logonly" and rid == id and n == 0 and N().both_hit == 1, s .. ", both hit: " .. tostring(r))
+    r, a, rid, n = ask(NONE, miss)
+    check(r == nil and n == 0 and N().agree == 1 and N().both_hit == nil, s .. ", both miss: " .. tostring(r))
+    -- a disagreement: the Lua decides, why= has positions and no byte of the body
+    r, a, rid, n, l = ask(NONE, hit)
+    check(rid == id and n == 1 and N().lua_only == 1 and l:find("rule=" .. s .. " lua=" .. TAG .. " native=- ", 1, true)
+      and ends(l, hit_why), s .. ", Lua only: " .. l)
+    r, a, rid, n, l = ask(HIT, miss)
+    check(r == nil and n == 1 and N().native_only == 1 and ends(l, miss_why), s .. ", native only: " .. l)
+    r, a, rid, n, l = ask(HIT, ("."):rep(2048) .. hit)
+    check(r == nil and n == 1 and ends(l, "len:" .. 2048 + #hit), s .. ": past the 2 KB is not named: " .. l)
+    -- the engine cannot say: the Lua alone
+    r, a, rid, n = ask(NONE .. " nr=" .. s, hit)
+    check(rid == id and n == 0 and N().nr == 1 and N().compared == nil, s .. ", nr=")
+    r, a, rid, n = ask(nil, hit)
+    check(rid == id and n == 0 and N().no_line == 1, s .. ", no line")
+    -- an engine 3 leaves the rule out: the Lua alone, no disagreement
+    waf._native_set_loaded(function(set, _, i) return set == SET and i ~= id and 1 or 0 end)
+    r, a, rid, n = ask(NONE, hit)
+    check(rid == id and n == 0 and N().not_loaded == 1 and N().compared == nil, s .. ", not loaded")
+    waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+    -- not compared: excluded, critical_only, a known archive upload, disabled
+    r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.skip_rule_ids = { [id] = true } end)
+    check(r == nil and n == 0 and next(N()) == nil, s .. " excluded")
+    r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.critical_only = true end)
+    check(r == nil and n == 0 and next(N()) == nil, s .. ", critical_only")
+    r, a, rid, n = ask(NONE, hit, "/wp-admin/update.php", "action=upload-plugin")
+    check(r == nil and n == 0 and next(N()) == nil, s .. ", a plugin upload")
+    waf.set_rule(name, "disabled")
+    r, a, rid, n = ask(HIT, hit)
+    check(r == nil and n == 0 and next(N()) == nil, s .. " disabled")
+    waf.set_rule(name, "logonly")
+    -- native (a later step): the engine's tag is the hit
+    cfg.native_source[id] = "native"
+    r, a, rid, n = ask(HIT, "hello")
+    check(r == W .. TAG and a == "logonly" and rid == id and n == 0, s .. ", source native: " .. tostring(r))
+    check(ask(NONE, hit) == nil, s .. ", source native, the engine clean")
+    r, a, rid = ask(nil, hit)
+    check(rid == id, s .. ", source native, no line: the Lua twin")
+    cfg.native_source[id] = "shadow"
+  end
   set_only({ rule_php_file_body = "logonly" })
 end
 
