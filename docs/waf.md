@@ -1707,7 +1707,8 @@ the Lua's order, so both sides name the same one of a body with several. They
 read what 434 reads and are compared wherever their detectors run, which here
 includes the known archive-upload endpoints: not when the rule is `disabled`,
 excluded on the vhost, or under `critical_only`. No disagreement is expected, with
-434's exception. `why=` gives `len:` and, in the 2 KB, where the first of each thing
+434's exception (and `CFM_WAF_BODY_MAX_LEN` below 2 KB, which shortens the Lua's
+body and not the engine's). `why=` gives `len:` and, in the 2 KB, where the first of each thing
 stands:
 
 - 423 (`php_dropper_markers_why`): `success:` / `ended:` the marker in quotes, `die:`,

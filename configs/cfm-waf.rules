@@ -110,7 +110,7 @@
   "where": [{"t": "raw"}], "head": 2048, "tf": ["lowercase"],
   "match": [{"op": "pm_all", "v": ["<fs>", "filesize(", "script_filename"]}]},
  {"id": 425, "name": "rule_php_touch_antiforensic",
-  "description": "PHP code that writes a file and sets its time to a fixed date with @touch(), in the first 2 KB of a POST body",
+  "description": "PHP code that works with a file and sets its time to a fixed date with @touch(), in the first 2 KB of a POST body",
   "rev": 1, "tag": "FORGED_MTIME_TOUCH", "tags": ["WAF_DROPPER"], "engine_min": 2, "phase": "body",
   "when": {"method": ["POST"]},
   "where": [{"t": "raw"}], "head": 2048, "tf": ["lowercase"],

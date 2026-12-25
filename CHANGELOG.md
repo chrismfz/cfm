@@ -23,10 +23,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Changed
 - **WAF rules 423, 424, 425 (what a PHP dropper leaves in a POST body) and 430
   (`.htaccess` / `.user.ini` directives that run other files as PHP) also run in
-  cfm-edge's native engine, in shadow.** The Lua still decides, so what is logged
-  does not change. The cfm-edge of 2026-12-24 or later is enough. Compared only
+  cfm-edge's native engine, in shadow.** The Lua still decides, so what is
+  blocked and logged as a WAF hit does not change. The cfm-edge of 2026-12-24 or later is enough. Compared only
   where `cfm edge waf on` (`kind=waf_parity_summary … rule=423` / `424` / `425` /
   `430`; `docs/waf.md`); every edge writes those four summary lines, as below.
+- **The Lua reads the native engine's answer once per request, not once per
+  rule.** With 15 rules in shadow the engine and the comparison added 0.04 ms to a
+  login's check of 0.14 ms, now under 0.02 ms (measured in a container).
 - **WAF rules 431, 433, 435 and 436 (PHP that hides the names of the functions
   it calls, in a POST body) also run in cfm-edge's native engine, in shadow.**
   The Lua still decides, so what is logged, challenged or blocked does not

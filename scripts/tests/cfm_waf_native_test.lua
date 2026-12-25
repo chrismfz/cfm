@@ -998,6 +998,37 @@ do
   check(waf.native_state(SET, "99999999999999999999") == "waf=ok\nwaf_engine=1\nwaf_loaded=", "an id out of range")
 end
 
+-- ── One parse per line, not one per rule ────────────────────────────────────
+do
+  local real, n = string.gmatch, 0
+  string.gmatch = function(s, p) if p == "%S+" then n = n + 1 end; return real(s, p) end
+  local all = function() return 1 end
+  local v, tag
+  for id = 1, 20 do waf.native_verdict(id, NONE .. " 7:SEVEN;t=raw;o=1;past=0 nr", all) end
+  check(n == 1, "a malformed line, 20 rules: " .. n .. " parses")
+  n = 0
+  for id = 400, 420 do
+    v, tag = waf.native_verdict(id, LINE, all)
+    check(v == (id == 416 and "hit" or "miss") and tag == (id == 416 and "PHP_FILE" or nil), "rule " .. id)
+  end
+  check(n == 1, "21 rules: " .. n .. " parses")
+  -- the next request's line is its own
+  check(waf.native_verdict(416, NONE, all) == "miss", "a clean line after a hit")
+  check(waf.native_verdict(416, LINE, all) == "hit", "a hit after a clean line")
+  v, tag = waf.native_verdict(416, NONE .. " nr=416", all)
+  check(v == nil and tag == "nr", "nr= after a hit")
+  ngx.var.cfm_waf_hits = nil
+  v, tag = waf.native_verdict(416, nil, all)
+  check(v == nil and tag == "no_line", "no line after one")
+  ngx.var.cfm_waf_hits = LINE
+  check(waf.native_verdict(416, nil, all) == "hit", "the line from the variable")
+  ngx.ctx.cfm_resumed_post = true
+  v, tag = waf.native_verdict(416, nil, all)
+  check(v == nil and tag == "resumed", "a resumed POST, the line known")
+  ngx.ctx.cfm_resumed_post, ngx.var.cfm_waf_hits = nil, nil
+  string.gmatch = real
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)

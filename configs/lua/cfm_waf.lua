@@ -1082,6 +1082,21 @@ local function native_parse(line)
 end
 _M.native_parse = native_parse
 
+-- The last line and what native_parse said of it. Every rule of a request reads
+-- the same line, and a clean request's is the same from one to the next: parsed
+-- for each rule, 15 rules cost a small POST about 0.1 ms (2026-12-25). Nobody
+-- may write to the table it answers.
+local parsed = { line = nil, p = nil, why = nil }
+local function native_line(line)
+  if line == nil or line ~= parsed.line then
+    parsed.p, parsed.why = native_parse(line)
+    parsed.line = line
+  end
+  return parsed.p, parsed.why
+end
+-- a function of its own: no closure per rule and request
+local function native_read() return ngx.var.cfm_waf_hits end
+
 -- What the engine says of rule `id` on this request: "hit", tag | "miss", nil |
 -- nil, why (the Lua twin decides); a third value, the tag of a match past the
 -- window (past=1), which is neither, and a fourth, that match whole. `line` and
@@ -1089,10 +1104,10 @@ _M.native_parse = native_parse
 local function native_verdict(id, line, loaded)
   if ngx and ngx.ctx and ngx.ctx.cfm_resumed_post then return nil, "resumed" end
   if line == nil and ngx and ngx.var then
-    local ok, v = pcall(function() return ngx.var.cfm_waf_hits end)
+    local ok, v = pcall(native_read)
     line = ok and v or nil
   end
-  local p, why = native_parse(line)
+  local p, why = native_line(line)
   if not p then return nil, why end
   loaded = loaded or native_ffi()
   if not loaded then return nil, "no_ffi" end
