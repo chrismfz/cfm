@@ -608,7 +608,8 @@ first step of G5) leaves the Lua's lookup out: it is not loaded, the daemon alon
 is behind the table, and the country is compared no more. While the table has no
 answer, a WAF exclude by country then does not match, and a country deny is the
 daemon's alone: it fails open while the daemon is down, where the edge's last
-list would have covered it. On a node with `[webdetector] ENRICH = 0` the
+list would have covered it, and for cleared clients it is asked at most 200
+times a second per node (`IP_RPC_BUDGET`), so a large burst is refused by degrees. On a node with `[webdetector] ENRICH = 0` the
 daemon looks up no country: do not use it there. Two comparisons run, IPv4 and
 IPv6 apart:
 
