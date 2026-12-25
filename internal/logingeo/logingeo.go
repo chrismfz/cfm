@@ -45,3 +45,26 @@ var gatewayASNs = map[uint]bool{
 // GatewayASN reports a corporate security gateway's network: its exits'
 // countries say nothing about where the person is.
 func GatewayASN(asn uint) bool { return gatewayASNs[asn] }
+
+// roamingASNs are access networks whose addresses geolocate to where the
+// NETWORK is, not to where the person is:
+//   - Starlink: one customer's address changes country with the ground station
+//     and the GeoIP database (titan, Dec 2026: one mailbox read as GR,
+//     IS and US in one hour, all three AS14593);
+//   - Airalo, a travel eSIM: the phone leaves through the vendor's own exit
+//     (titan, Dec 2026: a Greek customer in "AT").
+//
+// Unlike a corporate gateway anyone can buy one, and proxy pools have Starlink
+// exits (earth, 14 Dec 2026: one login of the pool behind that
+// month's stolen mailbox). So such a login is only no COUNTRY; it is still an address of its
+// own, and whoever uses this list keeps every other rule. Most travel eSIMs
+// leave through an ordinary operator's network and cannot be listed. Add one
+// when a node has seen it, with its ASN checked on RIPEstat (these: Dec 2026).
+var roamingASNs = map[uint]bool{
+	14593:  true, // Starlink
+	209942: true, // Airalo
+}
+
+// RoamingASN reports a satellite or travel-eSIM network: its country is not
+// evidence that the person is there.
+func RoamingASN(asn uint) bool { return roamingASNs[asn] }

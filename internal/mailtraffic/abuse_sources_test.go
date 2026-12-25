@@ -128,7 +128,7 @@ func TestSourceBookSurvivesARestart(t *testing.T) {
 	b := newSourceBook(path, now)
 	for i, ip := range []string{"89.109.36.193", "181.116.176.100", "73.21.27.142", "45.187.29.202"} {
 		src, cc := authSource(ip)
-		b.add("a@x.gr", src, cc, "imap", now.Add(time.Duration(i)*time.Minute))
+		b.add("a@x.gr", src, cc, "imap", false, now.Add(time.Duration(i)*time.Minute))
 	}
 	if a := b.away(now.Add(time.Hour)); len(a) != 0 {
 		t.Fatalf("a new book judges nothing: %+v", a)
@@ -153,7 +153,7 @@ func TestSourceBookIsBounded(t *testing.T) {
 	b := newSourceBook("", time.Unix(0, 0))
 	at := time.Unix(1_700_000_000, 0)
 	for i := 0; i < maxUserSources+10; i++ {
-		b.add("a@x.gr", "src"+string(rune(i)), "GR", "imap", at.Add(time.Duration(i)*time.Second))
+		b.add("a@x.gr", "src"+string(rune(i)), "GR", "imap", false, at.Add(time.Duration(i)*time.Second))
 	}
 	if n := len(b.Users["a@x.gr"]); n != maxUserSources {
 		t.Fatalf("bounded: %d", n)

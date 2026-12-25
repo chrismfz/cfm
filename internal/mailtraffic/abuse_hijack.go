@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"cfm/internal/logingeo"
 	"cfm/internal/panelmap"
 )
 
@@ -72,6 +73,10 @@ type hijackCand struct {
 	// hour the majority is whoever has more addresses, and a thief behind a
 	// proxy pool has more than the owner.
 	sentFrom, sentUnread []string
+	// sentNoPlace: it also sent mail from a source with no country (a mail
+	// service, a corporate gateway, Starlink, a travel eSIM): not judged, but
+	// the message must not say it was only read
+	sentNoPlace bool
 	// away: one-shot logins from awayMinCountries countries outside the
 	// mailbox's home within awayWindow (abuse_sources.go); nil when not
 	away *awayFrom
@@ -88,22 +93,29 @@ func (t *tracker) hijackCandidates(now time.Time) []hijackCand {
 	var out []hijackCand
 	for user, ips := range t.authIPs {
 		countries, sources, vias := map[string]bool{}, map[string]string{}, map[string]bool{}
-		sent, read := map[string]bool{}, map[string]bool{}
+		sent, read, noPlace := map[string]bool{}, map[string]bool{}, false
 		for ip, a := range ips {
-			src, cc := authSource(ip)
+			src, cc, asn := sourceOf(ip)
 			if src == "" {
 				continue
+			}
+			// a satellite or travel-eSIM address: its country is no evidence
+			// that someone else is there, but it still vouches for the owner
+			// (read), so leaving it out never makes a hijack of anything
+			seenAt := cc
+			if logingeo.RoamingASN(asn) {
+				cc = ""
 			}
 			sources[src] = cc
 			for _, v := range a.within(cutoff) {
 				vias[v] = true
-				if cc == "" {
-					continue // a fetcher or a corporate gateway: no place to judge
-				}
-				if v == "smtp" {
+				switch { // "" = no place to judge: a fetcher, a gateway, a roaming network
+				case v != "smtp":
+					read[seenAt] = true
+				case cc == "":
+					noPlace = true
+				default:
 					sent[cc] = true
-				} else {
-					read[cc] = true
 				}
 			}
 			if cc != "" {
@@ -127,7 +139,7 @@ func (t *tracker) hijackCandidates(now time.Time) []hijackCand {
 		if len(countries) < hijackMinCountries && (len(sources) < hijackMinIPs || abroad < hijackMinAbroad) {
 			continue
 		}
-		h := hijackCand{user: user, sources: len(sources), countries: sortedKeys(countries), vias: sortedKeys(vias), sentFrom: sortedKeys(sent)}
+		h := hijackCand{user: user, sources: len(sources), countries: sortedKeys(countries), vias: sortedKeys(vias), sentFrom: sortedKeys(sent), sentNoPlace: noPlace}
 		for _, cc := range h.sentFrom {
 			if !read[cc] {
 				h.sentUnread = append(h.sentUnread, cc)
@@ -206,8 +218,13 @@ func (h hijackCand) finding(found map[string]bool, rules map[string]string) abus
 		return f
 	}
 	what := "reading only"
-	if len(h.sentFrom) > 0 {
+	switch {
+	case len(h.sentFrom) > 0 && h.sentNoPlace:
+		what = "sent mail from " + h.sentFrom[0] + ", where it is also read, and from a network with no country"
+	case len(h.sentFrom) > 0:
 		what = "sent mail only from " + h.sentFrom[0] + ", where it is also read"
+	case h.sentNoPlace:
+		what = "sent mail only from a network with no country"
 	}
 	f.Severity = "warning"
 	f.Message = clip(head + " · " + what + " — ask the owner (travel, a VPN?); if not them, a stolen password")

@@ -380,6 +380,24 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-24 night — the farm that stayed under the bar, and the one-shot crowd from many countries (8 nodes, read-only)
+
+- **motopegasus.com (earth):** a product-filter farm on residential addresses. From 13:09 to 22:53 EET 5,429 filter requests from 5,034 addresses, 71 of which fetched an asset. uniqIP read 143 at 19:07 and 80–132 on the later waves; it armed at 22:32 on 157 and lifted at 22:57. `contra` was blind (no shared UA or network), `facet` too (132 base paths).
+- **The badge missed its peaks.** At 19:12 (52 clients, 100 % one page, 22 countries) and 21:35 (92, 23 countries) `anomaly=-`: the farm had pulled the static share under the asset gate. It showed first at 22:05.
+- **`oneshot` + `cc_spread` on unarmed vhosts**, `vhost_features` 12-14 to 12-24 (speedhost 7 days), an episode ends after 30 min without it. People = 3+ assets, a floor, from the client ledger over the next 25 min (it covers the last 3 to 10 days, per node):
+
+  | rule | episodes | no arm within 2 h | with a ledger | 30 %+ people | people / clients |
+  |---|---|---|---|---|---|
+  | both tells | 1,586 | 1,144 | 726 | 14 | 11,738 / 402,630 |
+  | and not `ref_ext` ≥ 20 % | 1,489 | 1,057 | 705 | 2 | 8,532 / 396,074 |
+  | and `vol_z` ≥ 5 | 565 | 388 | 243 | 0 | 3,221 / 145,467 |
+
+  Of the second row's arms within 2 h: 225 farm, 188 challenged 30+ with under 5 % solving, 17 mid, 2 open, 0 people. GR/CY people in it: 4,897. One page and no asset from outside GR/CY: 343,743 (87 %).
+- **e-nautilia.gr** (orion) is why `ref_ext` is asked: its 13 heaviest episodes read 30–49 % people, `ref_ext` 22–54 %. One of its episodes had no `ref_ext` reading and passed.
+- **`vol_z` adds little:** it drops 62 % of the episodes and the people's share stays at 2.2 %.
+- **Limits:** the 1,057 have no challenge outcome, so "farm" is not confirmed there; the read used the live gate only, and `ref_ext` with no floor on its entries; the shadow asks 20+ entering clients that are 30 %+ of the bin's, so it holds fewer.
+- **Decided (operator):** a shadow, P11 (`challenge-arming.md` §5.3).
+
 ### 2026-12-24 afternoon — what keeps sites challenged, and the addresses that come back (8 nodes, read-only)
 
 - **Time under an automatic arm** (`cfm.challenges.json.log`, 12-12 00:00 to 12-24 ~15:40 EET; `uniqpaths_short` left out, its end is not logged): 3 924 arms. Of 13 days: www.naturehealth.gr 92 %, www.somabed.gr 90 %, www.e-vafeiadis.gr 66 %, www.inharmony.gr 63 %, www.mathematica.gr 51 %. Without a break: www.tzampalampa.gr since 12-17, fromjennywithlove.gr since 12-18.
