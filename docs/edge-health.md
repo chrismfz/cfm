@@ -660,6 +660,15 @@ the daemon's own list (`GET /nginx/clientdeny`, refreshed every 5 s per worker).
   match, or in doubt, the daemon is asked as before.
 - `off`: no list.
 
+**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_panel.lua`) do the same
+where they ask the daemon for a decision, the login pages, under
+`PANEL_DECISION_MODE = enforce`; in `logonly` the daemon's verdict is only
+recorded, and the edge refuses nobody. The API / SSO / transfer paths and a page
+of an open panel session are not asked about, here or there. The panel has no
+country of its own unless `cfm edge geo native on`: without it a country deny
+is the daemon's there (`unsure`). The edge leaves `IGNORE_IPS` / `IGNORE_NETS`
+out from its own copy of the list, as on the web.
+
 A daemon that does not answer, or that restarted and has not pulled the policies
 yet, leaves the last list in use for 10 min. The list is each worker's own
 memory: a reload of the edge meanwhile starts without one. A disarm reaches a

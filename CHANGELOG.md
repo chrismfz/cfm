@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The panel ports (2083 / 2087 / 2096) use cfm-edge's own country and ASN.**
+  Where `cfm edge geo native on`, the login page's question to the daemon
+  carries the country, so a new address no longer passes a country deny, or a
+  country traffic rule that blocks, while the daemon looks it up. With `EDGE_CLIENT_DENY = enforce` an armed country /
+  ASN / ip deny refuses a panel login at the edge, without asking the daemon;
+  with `log` (default) the answers are compared, as on the web. The API, SSO and
+  transfer paths are untouched.
+
+### Fixed
+- **A client that an armed country / ASN / ip deny refuses on a panel port no
+  longer collects 403s toward a `403_flood` ban.** Those refusals were logged
+  under the listener's name instead of `cfm_block_policy`, so a client that kept
+  trying could get an nft ban that outlived the deny.
 
 ## 2026.12.25
 

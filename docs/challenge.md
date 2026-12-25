@@ -280,6 +280,11 @@ be lost.
   reaches `/json-api/*`, `/xml-api/*`, `/execute/*`, `/session*` and
   `/cpanelwebcall*`. API-credential brute force is not covered; human entry and
   plain `/login` POSTs are. Transfers and the API must never break.
+- **Country / ASN / ip policy.** Only `deny` acts, on the login pages: the
+  daemon's decision, or the edge before it with `EDGE_CLIENT_DENY = enforce`
+  (`docs/edge-health.md` check O), under `PANEL_DECISION_MODE` (default
+  `enforce`). Its 403 is logged `cfm_block_policy`, which the 403 counters skip,
+  as on the web. Same limit as above.
 - **TLS fingerprint on panel solves.** The panel's `/__cfm_verify` stamps the
   ClientHello (`X-CFM-TLS`) like the web edge, so a panel solve carries a
   `tls_fp`; before that (edge-unification Phase 2b) the panel scopes were the
