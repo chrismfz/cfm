@@ -411,7 +411,15 @@ The operator asked whether ASNs or groups can be told apart instead of holding t
 
 - **Reading:** the score holds from week to week at the two ends. The clean end is the strong one: 12 networks hold nearly all the people. At the bad end 182 of the 212 GR/CY clients are Starlink (95 % last week), so 90 % is too low a bar.
 - **Limits:** only challenged clients count, and "farm" is our own challenge's word. cfm-web counts any input as people, and a foreign visitor who leaves an ask reads as farm: a real American on Comcast looks like this too. So no block and no arm on an ASN alone.
-- **Proposed:** the fleet's clean ASNs as a second source for the segment arm, a shadow first.
+- **Replay of a fleet clean list** (built on 12-12..12-18: 10+ people, farm at most half, 3+ nodes, no node over 60 % of the people; 14 ASNs), on the `seg=` lines of 12-22 to 12-25 18:40, 8 nodes, client × host pairs:
+
+  | | GR/CY that solved (4,892) | foreign farm (39,553) |
+  |---|---|---|
+  | spared by the node's own reading (`out_asn`) | 3,361 (69 %) | 84 |
+  | the fleet list on top | +1,207 (93 % together) | +1 |
+
+  It also adds 19 GR/CY pairs that never solved and 7 foreign solves. Of the 324 still challenged most are Starlink, Cloudflare and Cyta (82 % of its people on one node). The gain is largest where a node has few counts of its own (rigel +303).
+- **Built (shadow):** `fleet_clean=` and `seg_fleet=` (`challenge-arming.md` §6.6).
 
 ### 2026-12-25 evening — a day without the own requests and the score holding an arm (#2218), and `noctx_wide` (8 nodes, read-only)
 

@@ -48,10 +48,20 @@ func (s *ChallengeSolve) segReading(now time.Time) string {
 	return "in"
 }
 
-// SegSuffix renders " seg=" when read.
+// readSeg sets seg= and, next to it, fleet_clean= (fleet_clean.go).
+func (s *ChallengeSolve) readSeg(now time.Time) {
+	s.Seg = s.segReading(now)
+	s.FleetClean = s.fleetCleanReading(now)
+}
+
+// SegSuffix renders " seg=" and " fleet_clean=" when read.
 func (s ChallengeSolve) SegSuffix() string {
 	if s.Seg == "" {
 		return ""
 	}
-	return " seg=" + s.Seg
+	out := " seg=" + s.Seg
+	if s.FleetClean != "" {
+		out += " fleet_clean=" + s.FleetClean
+	}
+	return out
 }

@@ -1071,7 +1071,7 @@ leave that list.
 [challenge][vhost] action=would_lift_group host=<h> score= uniqIP= uniq_off= uniq_max= own= score_no_own= uniq_no_own= uniq_no_group=   (shadow, 12-25: past the hold, only the clients the group challenge holds keep the arm on; once per holddown per host)
 [challenge][vhost] action=would_arm_own_only host=<h> trigger=<uniqip_max|uniqip_on> score= uniqIP= uniq_on= uniq_max= rps= reasons= own= score_no_own= uniq_no_own=   (COUNT_OWN = 0: once per holddown per host)
 [challenge][vhost] action=arm_held_humans host=<h> trigger= uniqIP= score= rest_left=<m>   (P4: a host resting one holddown after a humans lift; throttled)
-[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off)
+[challenge][vhost] action=arm_outcome host=<h> trigger= off_reason= dur= streak= challenged= challenged_bot= solved= solve_share= rejects= asks= clicks= would_lift_cooled= would_lift_humans= humans_aud= aud= capped= rejected_clients= rejected_unsolved= asked_clients= arm_farm=<0|1> rehydrated=<n> farm_streak= would_hold_farm=<m>|- seg_spared=<n>|-   (seg_spared: CHALLENGE_VHOST_SEGMENT, the clients the segment arm let through; - with it off) seg_fleet=<n>|-   (shadow, 12-25: the clients still challenged that the fleet's clean ASN list would let through, with the switch on or off; - with no usable list)
 [challenge][vhost] action=would_arm reason=contra_farm host=<h> uniqIP= uniq_on= score= farm_ago=<m> own= score_no_own= uniq_no_own= <short-window fields, contra= among them>   (P1 shadow, 12-18: an unarmed vhost below uniq_on (by uniq_no_own= since 12-24) reads contra within 24 h of its last farm arm; one per host per holddown; with ABUSE_SHADOW, read on the vhost_features run)
 [challenge][vhost] action=<would_arm|would_arm_held> reason=oneshot_crowd host=<h> held_by=<ref_ext|-> gate=<live|memory> people=<n>/<clients> uniqIP= uniq_on= score= own= score_no_own= uniq_no_own= <short-window fields> <b_* fields> vol_z= vol_n= vol_med= vol_days= ref_ext=   (P11 shadow, 12-24; one per host, action and holddown; with ABUSE_SHADOW, read on the vhost_features run; below uniq_on by uniq_no_own=, so uniqIP= can read above it)
 [challenge][vhost] action=auto_lost host=<h> reason=<engine_rebuilt|daemon_restart> trigger= on_since= note=no_auto_off_was_written
@@ -1589,7 +1589,18 @@ cost.
   how: not its suspect list but the **clean** side. Over two weeks 12 ASNs
   read clean fleet-wide in the first (20+ labelled clients, farm under half);
   in the second they held 93 % of the GR/CY people and 0.05 % of the foreign
-  farm (journal 2026-12-25). Proposed, not built; a shadow first.
+  farm (journal 2026-12-25).
+- **The fleet's clean list (shadow, 2026-12-25, `fleet_clean.go`).** cfm-web
+  serves `clean` in `GET /api/asn-reputation/fetch` (its
+  `docs/asn-reputation.md` §5): 10+ people in 7 days, farm at most half as
+  many, people on 3+ nodes, no node with over 60 % of them, never a crawler
+  network, never by country. The node bars answer the input-faking farm
+  above, because cfm-web counts any input as people. The agent pulls it every
+  10 min (`asn_clean_pull.go`). It logs `fleet_clean=<1|0>` next to `seg=` and
+  `seg_fleet=` on `arm_outcome`, and decides nothing. No list, one whose
+  evidence is over 24 h old, or an older cfm-web = not reported. Only the
+  vhost-wide challenge is in question: an infected device on a clean network
+  still meets the WAF, the bans and the per-IP challenges.
 - **Where it is on:** orion and rigel since 2026-12-22, titan since
   2026-12-25 18:31 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`).
 - **No Greek-first carve-out.** The shadow's `out_el` is not applied: the
@@ -1701,7 +1712,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~~2026-12-21~~ | ~~P8 `would_target` two-week read (§6.3)~~ read 12-21 (journal): P8's named segments keep 0.8 % of farm, and 83 % of the farm met an arm with no named segment, so S1 is not next and P8 stays a reading. Node `seg=in` + `out_new` keeps 89.6 % of farm and spares 96.1 % of people, but only 13 % of farm clients carry a reading (an ask line has no `seg`). Open: the operator's call on a `CHALLENGE_VHOST_SEGMENT` canary after the 12-24 read | operator |
 | 2–3 days after its deploy | **`uniq_no_group`** (§5.3): the `group_rule=skip` arms by outcome label, the people and the farm each one challenged beyond G3, and the `would_lift_group` lines → a switch or not | operator |
 | 2026-12-28 | The segment arm on titan (on since 12-25 18:31 EET), with the farm backoff canary: `seg_spared=`, people challenged, origin load | operator |
-| next (proposed 12-25) | **P10, the fleet's clean ASNs as the segment arm's second source** (§6.6): a shadow of who it would also spare | operator |
+| a week after the deploy (cfm-web first) | **P10, the fleet's clean ASNs as the segment arm's second source** (§6.6, shadow): `fleet_clean=1` with `seg=out_new`, people against farm, per node; bar to build the switch: 85 %+ of GR/CY solves spared by either source, under 0.5 % of the foreign farm added | operator |
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |
 | ~~2026-12-19~~ | ~~`vol_z=` / `ref_ext=`~~ read 12-19 (journal): `vol_z` AUC 0.68, a reading only; `ref_ext` 0.96, an annotation; `nodewide` not built. P10 read the same day: `seg=in` 81 % of farm at 0.9 % of people; the segment arm is the operator's call | operator |

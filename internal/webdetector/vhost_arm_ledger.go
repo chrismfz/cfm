@@ -118,6 +118,9 @@ type armRecord struct {
 	// segSpared: the clients (ipkey.Client) the segment arm let through
 	// (vhost_segment.go), at most armLedgerMaxClients; nil = none.
 	segSpared map[string]struct{}
+	// segFleet: the clients the fleet's clean list would have spared on top
+	// (fleet_clean.go, shadow), with the same cap.
+	segFleet map[string]struct{}
 	// recent: the browser clients whose first challenge in this arm came in
 	// the last armPeopleWindow, for peopleReading (vhost_arm_p4.go). Kept only
 	// on an arm the farm backoff doubles, with its switch on (keepsRecent).
@@ -427,6 +430,16 @@ func (l *armLedger) armForLocked(host string) *armRecord {
 // open arm (the decision path: ipkey.Client, never firewall.CountKey, which
 // can read nft).
 func (l *armLedger) noteSegSpared(host, ip string) {
+	l.noteSegClient(host, ip, func(a *armRecord) *map[string]struct{} { return &a.segSpared })
+}
+
+// noteSegFleet books a challenged client the fleet's clean list would have
+// spared (fleet_clean.go, shadow).
+func (l *armLedger) noteSegFleet(host, ip string) {
+	l.noteSegClient(host, ip, func(a *armRecord) *map[string]struct{} { return &a.segFleet })
+}
+
+func (l *armLedger) noteSegClient(host, ip string, set func(*armRecord) *map[string]struct{}) {
 	if host == "" || ip == "" || !l.hasArmFor(host) {
 		return
 	}
@@ -434,7 +447,8 @@ func (l *armLedger) noteSegSpared(host, ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if a := l.armForLocked(host); a != nil {
-		a.segSpared = addArmClient(a.segSpared, k)
+		p := set(a)
+		*p = addArmClient(*p, k)
 	}
 }
 
@@ -1058,10 +1072,10 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 		if a.audAtHumans != "" {
 			humansAud = a.audAtHumans
 		}
-		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d farm_streak=%d would_hold_farm=%s seg_spared=%s",
+		logging.LogfCHALLENGES("[challenge][vhost] action=arm_outcome host=%s trigger=%s off_reason=%s dur=%s streak=%d challenged=%d challenged_bot=%d solved=%d solve_share=%s rejects=%d asks=%d clicks=%d would_lift_cooled=%s would_lift_humans=%s humans_aud=%s aud=%s capped=%d rejected_clients=%d rejected_unsolved=%d asked_clients=%d arm_farm=%d rehydrated=%d farm_streak=%d would_hold_farm=%s seg_spared=%s seg_fleet=%s",
 			a.host, a.trigger, offReason, armMinutes(dur), a.streak, len(a.chal), bots, solved, share,
 			a.rejects, a.asks, a.clicks, armMinutes(a.liftCooled), armMinutes(a.liftHumans), humansAud, aud, capped,
-			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated, a.farmSteps, armFarmHoldField(a.farmHold, a.farmKnown), segSparedField(a))
+			len(a.rejected), rejUnsolved, len(a.asked), farm, a.rehydrated, a.farmSteps, armFarmHoldField(a.farmHold, a.farmKnown), segSparedField(a), segFleetField(a, now))
 	}
 	p := map[string]interface{}{
 		"trigger":        a.trigger,
@@ -1108,6 +1122,9 @@ func (e *Engine) writeArmOutcome(a *armRecord, offReason string, now time.Time) 
 	if armSegmentOn.Load() || a.segSpared != nil {
 		shadow["seg_spared"] = len(a.segSpared)
 	}
+	if v := segFleetField(a, now); v != "-" {
+		shadow["seg_fleet"] = len(a.segFleet)
+	}
 	// the farm backoff shadow at the arm (not known after a rehydrate)
 	if a.farmKnown {
 		shadow["farm_streak"] = a.farmSteps
@@ -1133,6 +1150,15 @@ func segSparedField(a *armRecord) string {
 		return "-"
 	}
 	return strconv.Itoa(len(a.segSpared))
+}
+
+// segFleetField is seg_fleet= on the outcome line: "-" with no usable fleet
+// list and nothing booked (not reported, never a 0).
+func segFleetField(a *armRecord, now time.Time) string {
+	if a.segFleet == nil && !fleetListUsable(now) {
+		return "-"
+	}
+	return strconv.Itoa(len(a.segFleet))
 }
 
 // lastFarmLift reports how long ago host's last farm arm lifted, within

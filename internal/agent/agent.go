@@ -40,6 +40,7 @@ type Runner struct {
 	cfgDir             string
 	heartbeatSuccesses uint64
 	fpPull             fpPolicyPullState
+	cleanPull          cleanASNPullState
 	dnatProbe          dnatProbeState
 	workBusySince      atomic.Int64  // unix nanos a work-loop tick started; 0 when idle
 	workStuckLogAt     atomic.Int64  // unix nanos of the last "work loop busy" line
@@ -241,6 +242,7 @@ func (r *Runner) loop() {
 	// restart, so waiting for the first 20s tick would open a window where an
 	// armed deny silently stops biting.
 	r.fetchFPPolicies(context.Background())
+	r.startCleanASNPull()
 
 	for {
 		select {
@@ -252,6 +254,7 @@ func (r *Runner) loop() {
 			r.fetchPendingUnblocks(context.Background())
 			r.startConfigSync()
 			r.fetchFPPolicies(context.Background())
+			r.startCleanASNPull()
 			r.workBusySince.Store(0)
 			// Close out a "work loop tick busy" report with how long it took.
 			if took := time.Since(tickStart); took >= workLoopStuckAfter {

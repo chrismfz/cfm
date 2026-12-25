@@ -1401,6 +1401,8 @@ func runDaemon(args []string) {
 		}
 		webdet.SetFingerprintPolicies(ps)
 	})
+	// The networks that read clean fleet-wide (shadow: fleet_clean.go).
+	agLc.SetCleanASNSink(webdet.SetFleetCleanASNs)
 
 	// (ctx, sslcol, sslSockLc moved to top of runDaemon — see the
 	// "SSL collector early-start" block right after cfm.conf is parsed.
