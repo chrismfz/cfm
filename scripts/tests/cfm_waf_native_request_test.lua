@@ -235,6 +235,8 @@ do
   local l = lines("kind=waf_request_error", n)
   check(calls == 3 and #l == 3 and l[1]:find("in=ask err=", 1, true) and l[3]:find(" off=1 err=", 1, true)
     and not l[1]:find("\n", 1, true), "three errors: " .. calls .. " calls, " .. #l .. " lines, " .. tostring(l[3]))
+  l = lines("kind=waf_request_summary", n)
+  check(#l == 1 and l[1]:find(" error=3$"), "what was counted is written before it stops: " .. tostring(l[1]))
   -- in the comparison
   fresh()
   n = #logged
@@ -253,10 +255,16 @@ do
   fresh(function(_, _, id) return id ~= 104 and 1 or 0 end)
   ask({ uri = "/.env" }, {})
   check(counts(104) == "" and req._sum.clean == 1, "not loaded: not compared")
-  -- none loaded, or none in shadow: no call
-  fresh(function() return 0 end)
-  ask({ uri = "/.env" }, {})
-  check(calls == 0, "no rule loaded: " .. calls .. " calls")
+  -- none loaded: one call to tell why. No rule to ask (`cfm edge waf off`, or all left
+  -- out) is edge_health's to say; an engine that has some and cannot name them is ours.
+  for ret, want in pairs({ [-1] = 0, [0] = 1 }) do
+    fresh(function() return 0 end)
+    local n = #logged
+    for _ = 1, 3 do ask({ uri = "/.env" }, { ret = ret }) end
+    check(calls == 1 and #logged - n == want and #lines("kind=waf_request_off not_loaded=104,336,410,413,602,612 ", n) == want,
+      "no rule loaded, answer " .. ret .. ": " .. calls .. " calls, " .. (#logged - n) .. " lines")
+  end
+  -- none in shadow: no call
   local was = cfg.native_source
   for _, src in ipairs({ "lua", {}, { [416] = "shadow", [104] = "lua" } }) do
     cfg.native_source = src
@@ -288,12 +296,17 @@ do
   ask({ uri = "/a" }, {})
   local l = lines("waf_request_summary", n)
   check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=5 not_loaded=612"
-    .. " asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
+    .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
   ask({ uri = "/a" }, {})
   l = lines("waf_request_summary", n)
   check(#l == 2 and l[2]:find("start=300300 .* asked=1 clean=1 .* error=0$"), "the next one starts anew: " .. tostring(l[2]))
+  waf.set_rule(NAME[104], "disabled")
+  now = now + 900
+  ask({ uri = "/a" }, {})
+  l = lines("waf_request_summary", n)
+  check(l[3] and l[3]:find(" not_loaded=612 off=104 asked=1 ", 1, true), "a twin switched off is named: " .. tostring(l[3]))
 end
 
 -- a parity line's why= is what the twin read, and at most 30 a minute are written

@@ -1897,15 +1897,20 @@ asked as the rules above:
 - **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
   (410 and 413 with the file's name) and `why=`: the User-Agent (336, 612), the
   Host (602).
-- **The counts are one line for the six**, per worker, for each 5 minutes in which it asked:
+- **The counts are one line for the six**, per worker, for each 5 minutes in which it
+  asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=6 not_loaded=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=6 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
   ```
 
-  `clean=`: no hit on either side. `r<id>=` only for a rule that had one:
+  `clean=`: no hit on either side, of any of the six. It is no count per rule: a detector
+  that did not run is in it too, and `off=` names the rules that are `disabled`. Only a
+  rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
   `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
   than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
+  A line `kind=waf_request_off` instead: the first build of engine 7, which cannot say
+  what it loaded. Nothing is compared until cfm-edge is updated.
 - **Not at `native` yet.** A node that sets one there gets `shadow` and a line in the
   edge log; `lua` (or the word for all of them) switches the comparison off.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own

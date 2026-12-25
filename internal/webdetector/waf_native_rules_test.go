@@ -46,6 +46,9 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 	if err := json.Unmarshal(b, &top); err != nil {
 		t.Fatalf("%s is not a JSON object: %v", nativeRulesPath, err)
 	}
+	if k := repeatedKey(b); k != "" {
+		t.Fatalf("%s: %q stands twice in one object", nativeRulesPath, k)
+	}
 	var rules []map[string]json.RawMessage
 	if err := json.Unmarshal(top["rules"], &rules); err != nil {
 		t.Fatalf("rules: %v", err)
@@ -184,6 +187,11 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			add("%s%s %q needs engine_min %d", at, kind, name, first)
 		}
 	}
+	for k, v := range r {
+		if d := repeatedKey(v); d != "" {
+			add("%s: %q stands twice in one object", k, d)
+		}
+	}
 	// the rule's `when`, or a leg's
 	when := func(at string, m map[string]json.RawMessage) {
 		var w map[string]json.RawMessage
@@ -196,8 +204,14 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			vocab(at, "when", k)
 			if k == "header_absent" {
 				var l []string
-				if err := json.Unmarshal(v, &l); err != nil || len(l) == 0 || slices.ContainsFunc(l, func(h string) bool { return !nativeHeaderRE.MatchString(h) }) {
-					add("%swhen %s %s: a list of header names", at, k, v)
+				if err := json.Unmarshal(v, &l); err != nil || len(l) == 0 || len(l) > 32 || slices.ContainsFunc(l, func(h string) bool { return !nativeHeaderRE.MatchString(h) }) {
+					add("%swhen %s %s: a list of header names, at most 32", at, k, v)
+				}
+			}
+			if k == "method" || k == "ct" {
+				var l []string
+				if err := json.Unmarshal(v, &l); err != nil || len(l) == 0 {
+					add("%swhen %s %s: a list of strings", at, k, v)
 				}
 			}
 			if k != "media" && k != "media_not" {
@@ -278,13 +292,22 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			}
 		}
 		var where []map[string]json.RawMessage
-		if err := json.Unmarshal(m["where"], &where); err != nil || len(where) == 0 {
-			add("%swhere %s: a list of targets", at, m["where"])
+		if err := json.Unmarshal(m["where"], &where); err != nil || len(where) == 0 || len(where) > 16 {
+			add("%swhere %s: a list of targets, at most 16", at, m["where"])
 		}
+		rawHead := false
 		for _, w := range where {
 			var target string
 			_ = json.Unmarshal(w["t"], &target)
 			vocab(at, "target", target)
+			rawHead = rawHead || target == "raw_head"
+			var key string
+			_ = json.Unmarshal(w["key"], &key)
+			if target == "header" && !nativeHeaderRE.MatchString(key) {
+				add("%starget header, key %s: the header's name in lower case", at, w["key"])
+			} else if target != "header" && w["key"] != nil {
+				add("%starget %q takes no key", at, target)
+			}
 			if request != nativeRequestTargets[target] && target != "header" {
 				add("%starget %q: not in phase %s", at, target, map[bool]string{true: "request", false: "body"}[request])
 			}
@@ -314,8 +337,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		}
 		var tf []string
 		if v, ok := m["tf"]; ok {
-			if err := json.Unmarshal(v, &tf); err != nil {
-				add("%stf %s: a list of transforms", at, v)
+			if err := json.Unmarshal(v, &tf); err != nil || len(tf) > 16 {
+				add("%stf %s: a list of transforms, at most 16", at, v)
 			}
 		}
 		for _, x := range tf {
@@ -325,8 +348,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			add("%sscope whole: tf must be lowercase alone", at)
 		}
 		var match []map[string]json.RawMessage
-		if err := json.Unmarshal(m["match"], &match); err != nil || len(match) == 0 {
-			add("%smatch %s: a list of operators", at, m["match"])
+		if err := json.Unmarshal(m["match"], &match); err != nil || len(match) == 0 || len(match) > 16 {
+			add("%smatch %s: a list of operators, at most 16", at, m["match"])
 		}
 		byTag := 0
 		for _, o := range match {
@@ -337,10 +360,13 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				_ = json.Unmarshal(o["v"], &name)
 				vocab(at, "check", name)
 			}
+			if v, ok := o["negate"]; ok && string(v) != "true" && string(v) != "false" {
+				add("%s%s: negate %s: true or false", at, op, v)
+			}
 			if multi && o["negate"] != nil {
 				add("%smulti: not with a negated operator", at)
 			}
-			if op == "suffix" && head {
+			if op == "suffix" && (head || rawHead) {
 				add("%ssuffix: the first bytes have no end", at)
 			}
 			if op == "pm" || op == "pm_all" || op == "prefix" || op == "suffix" || op == "eq" {
@@ -366,8 +392,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 						l = append(l, v...)
 					}
 				}
-				if err != nil || len(l) == 0 || len(l) > 1024 || slices.Contains(l, "") {
-					add("%s%s %s: 1 to 1024 strings", at, op, o["v"])
+				if err != nil || len(l) == 0 || len(l) > 1024 || slices.ContainsFunc(l, func(s string) bool { return s == "" || len(s) > 1024 }) {
+					add("%s%s %s: 1 to 1024 strings of 1 to 1024 bytes", at, op, o["v"])
 				}
 				for _, s := range l {
 					if slices.Contains(tf, "lowercase") && strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
@@ -439,6 +465,9 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		}
 	}
 	if _, ok := r["all_of"]; ok {
+		if n := len(list("all_of")); n > 8 {
+			add("all_of: %d entries, at most 8", n)
+		}
 		for i, c := range list("all_of") {
 			at := fmt.Sprintf("all_of #%d: ", i)
 			fields(at, c, map[string]bool{"where": true, "tf": true, "match": true, "head": true, "multi": true})
@@ -694,6 +723,7 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		{`"engine_min": 2,`, `"engine_min": 1,`, `check "php_opener_loose" needs engine_min 2`},
 		{`"phase": "body",`, `"phase": "headers",`, "phase"},
 		{`"phase": "body",`, `"phase": "body", "multi": true,`, "multi next to legs"},
+		{`{"op": "pm", "v": ["<?php"]}`, `{"op": "suffix", "v": ["a"]}`, "leg #0: suffix: the first bytes have no end"},
 		{`"raw_max": 2048,`, `"raw_max": 2048, "multi": true,`, "leg #1: multi true: only true, in phase request"},
 		{`[{"t": "file"}]`, `[{"t": "uri"}]`, `leg #1: target "uri" needs engine_min 7`},
 		{`"phase": "body",`, `"phase": "request",`, `phase "request" needs engine_min 7`},
@@ -751,6 +781,45 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 	}
 }
 
+// repeatedKey: a name that stands twice in one object of v. The engine refuses it, and
+// Go's maps keep the last without a word.
+func repeatedKey(v []byte) string {
+	d := json.NewDecoder(bytes.NewReader(v))
+	type level struct {
+		seen map[string]bool // nil: a list
+		name bool            // a name is next
+	}
+	var in []level
+	for {
+		tok, err := d.Token()
+		if err != nil {
+			return ""
+		}
+		switch tok {
+		case json.Delim('{'):
+			in = append(in, level{map[string]bool{}, true})
+			continue
+		case json.Delim('['):
+			in = append(in, level{})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			in = in[:len(in)-1]
+		default:
+			if n := len(in); n > 0 && in[n-1].name {
+				k := tok.(string)
+				if in[n-1].seen[k] {
+					return k
+				}
+				in[n-1].seen[k], in[n-1].name = true, false
+				continue
+			}
+		}
+		if n := len(in); n > 0 && in[n-1].seen != nil {
+			in[n-1].name = true
+		}
+	}
+}
+
 // nativeRequest is a short 104: a rule on a request without its body.
 const nativeRequest = `{"id": 104, "name": "rule_secret_file_path", "description": "x", "rev": 1, "engine_min": 7,
  "tag": "SECRET_FILE", "tags": ["WAF_SECRET_FILE"], "phase": "request", "when": {"header_absent": ["x-a"]},
@@ -791,6 +860,13 @@ func TestNativeWAFRules_Request(t *testing.T) {
 		{`"ENV": [".env"]`, `"ENV": []`, `leg #0: eq "ENV": a tag of A-Z 0-9 _`},
 		{`"ENV": [".env"]`, `"ENV": [".Env"]`, `leg #0: eq ".Env": never in a lowercased value`},
 		{`"GIT": [".git"]}}`, `"GIT": [".git"]}}, {"op": "pm", "v": {"C": ["c"]}}`, "leg #0: strings by tag in one operator, not in 2"},
+		{`"GIT": [".git"]`, `"ENV": [".git"]`, `legs: "ENV" stands twice in one object`},
+		{`"key": "x"}]`, `"key": ""}]`, `leg #1: target header, key "": the header's name`},
+		{`{"t": "header", "key": "x"}`, `{"t": "header"}`, "leg #1: target header, key : the header's name"},
+		{`{"t": "header", "key": "x"}`, `{"t": "uri", "key": "x"}`, `leg #1: target "uri" takes no key`},
+		{`["x-a"]`, `["` + strings.Repeat(`a", "`, 32) + `a"]`, "a list of header names, at most 32"},
+		{`"negate": true`, `"negate": 1`, "all_of #0: pm: negate 1: true or false"},
+		{`"v": ["a"]`, `"v": ["` + strings.Repeat("a", 1025) + `"]`, "1 to 1024 strings of 1 to 1024 bytes"},
 		{`"v": ["a"]`, `"v": []`, "leg #1: suffix []: 1 to 1024 strings"},
 	} {
 		if n := strings.Count(nativeRequest, c.from); n != 1 {

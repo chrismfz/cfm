@@ -14,13 +14,17 @@
 --   settle()  one comparison at check()'s end. Nothing on either side is one counter.
 --
 -- A disagreement is one kind=waf_parity line, as of a body rule, with why= (what the
--- twin read). Each worker writes one line for each WINDOW seconds in which it asked:
---   [cfm_waf] kind=waf_request_summary v=1 window= start= rules=<compared> not_loaded=<ids>
---     asked= clean= more_headers= no_answer= raised= error=
+-- twin read). Each worker writes one line for each WINDOW seconds in which it asked, once
+-- it asks again after them (so a worker's last window goes with it at a reload):
+--   [cfm_waf] kind=waf_request_summary v=1 window= start= rules=<asked> not_loaded=<ids>
+--     off=<ids> asked= clean= more_headers= no_answer= raised= error=
 --     r<id>=<agree>/<other_tag>/<lua_only>/<native_only>/<nr>/<not_run> ...
--- clean: no hit of a compared rule on either side. nr: the engine did not report the rule. not_run: the
--- engine hit and the twin did not run. No line at all: this worker never asked (an older
--- cfm-edge, `cfm edge waf off`, no rule loaded), which edge_health's waf-native-rules says.
+-- off: the twin is `disabled`, so nothing is compared. clean: no hit of an asked rule on
+-- either side; also where a twin did not run, so it is no count of comparisons of one rule.
+-- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
+-- No line at all: this worker did not ask (an older cfm-edge, `cfm edge waf off`, the rules
+-- left out), which edge_health's waf-native-rules says, or its engine 7 cannot say which
+-- rules it loaded, which start() logs.
 --
 -- A bug here costs the comparison, never the request: both calls are caught, and after
 -- MAX_ERRORS a worker asks no more.
@@ -51,6 +55,12 @@ local RULES = {
   [612] = same,
 }
 _M.RULES = RULES
+
+-- the twins' modes in CFG
+local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410] = "rule_webshell_path",
+               [413] = "rule_webshell_path_known", [602] = "rule_ip_host", [612] = "rule_fetch_metadata_missing" }
+-- as cfm_waf's rule_mode: anything else is `disabled`
+local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
 
 -- why= of a rule that reads headers
 local function header(headers, name) return util.header_string(headers[name]) end
@@ -107,8 +117,13 @@ local function flush(w)
         parts[#parts + 1] = "r" .. id .. "=" .. table.concat(n, "/")
       end
     end
+    local off = {}
+    for _, id in ipairs(ids) do
+      if not ON[CFG[MODE[id]]] then off[#off + 1] = id end
+    end
     log("kind=waf_request_summary v=1 window=", WINDOW, " start=", sum.window * WINDOW, " rules=", #ids,
-      " not_loaded=", missing[1] and table.concat(missing, ",") or "-", " ", table.concat(parts, " "))
+      " not_loaded=", missing[1] and table.concat(missing, ",") or "-",
+      " off=", off[1] and table.concat(off, ",") or "-", " ", table.concat(parts, " "))
   end
   for k in pairs(sum) do sum[k] = nil end
   sum.window = w
@@ -153,9 +168,19 @@ local function start()
   end
   table.sort(ids)
   table.sort(missing)
-  if not ids[1] then return end
+  if not ids[1] and not missing[1] then return end
   inp, out = ffi.new("cfm_waf_request_t"), ffi.new("cfm_waf_answer_t")
   inp.size, out.size = ffi.sizeof(inp), ffi.sizeof(out)
+  if not ids[1] then
+    -- None loaded, and yet the engine has some to ask (not -1): the first build of
+    -- engine 7, which cannot say which without a set. Nothing else would tell.
+    inp.max_headers = util.header_lines()
+    if C_ask(get_request(), inp, out) ~= -1 then
+      log("kind=waf_request_off not_loaded=", table.concat(missing, ","), " this cfm-edge cannot say which rules it ",
+        "loaded: nothing is compared")
+    end
+    return
+  end
   i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie =
     inp.method, inp.uri, inp.raw_uri, inp.query, inp.host, inp.cookie
   on = true
@@ -222,7 +247,10 @@ end
 local function failed(what, err)
   errors = errors + 1
   count("error")
-  if errors >= MAX_ERRORS then on = false end
+  if errors >= MAX_ERRORS and on then
+    on = false
+    pcall(flush, sum.window) -- no later request will write what was counted
+  end
   log("kind=waf_request_error in=", what, on and "" or " off=1", " err=", clean(err, 300))
 end
 
