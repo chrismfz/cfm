@@ -448,10 +448,100 @@ another lookup.
 - **Unknown matches nothing**, the `not` forms included.
 - **Who matches what today:** the edge matches an armed Deny itself
   (`cfm_client_deny.lua`); every challenge tier is still the daemon's decision.
-  Moving one to the edge is possible and needs its own review: the exemptions of
-  §1.5 are decided in the daemon.
+  Why that is so, and the plan for later: §1.11.
 - It makes a segment cheap to read, not safe to act on: a country or an ASN never
   arms alone (§5.1, §6.6).
+
+### 1.11 The policies' challenge tiers at the edge? Measured 2026-12-25: later
+
+The idea (`docs/ROADMAP.md` §9f item 5): the edge matches an armed Challenge or
+Challenge + click by country, ASN or address itself, as it does an armed Deny.
+Measured first, read-only. **Not now:** it would save little, and the arming
+rules it has to copy still change (§4, §6). The plan is kept here for then.
+
+**What the policies do today.** Seven ASN Challenge policies were live. Four
+nodes, `access.log` 22:24 to 22:36 (about 12 minutes); a client counts when its
+address is in one of the seven networks:
+
+| Node | Requests | Challenged, any reason | Challenged, those networks | Their addresses |
+|---|---|---|---|---|
+| orion | 69 314 | 5 718 | 1 018 | 440 |
+| titan | 57 157 | 2 745 | 232 | 205 |
+| earth | 31 866 | 1 043 | 117 | 105 |
+| virgo | 14 253 | 263 | 102 | 34 |
+| **All** | **172 590** | **9 769** | **1 469** | **784** |
+
+- 1 469 is an upper bound: a vhost arm, a group or a rule may have asked for the
+  same challenge.
+- That is about 2% of the ~73 300 requests that ended as an origin, micro cache
+  or challenge answer (those the decision can have seen). At most 11 in a
+  second, on orion.
+- Under two challenges per address: a per-client copy of the answer saves
+  almost nothing.
+- 56 requests of those networks went through `cfm.lua` to the origin (a
+  clearance, a bypass or a lift). The log does not say which.
+- In the challenge flow (§5.7; 47 hours counted per node) the policies are
+  3 655 of 1 978 494 visitor-hours that met a challenge: 0.2%.
+- The whole access phase, WAF and decision included, takes 1 to 2 ms (p50) and
+  2 to 4 ms (p95) for the requests sent to the origin. The decision is inside
+  that. A challenged request logs no `luams`.
+- Not measured: the bridge's shed count (no surface shows it), and a flood under
+  an armed policy (none ran).
+
+**Why not now:**
+
+- It removes one of three daemon calls. A challenged GET asks for the decision,
+  then the daemon answers the redirect, then it serves the page (and the
+  verify).
+- It does not help when the daemon is away. A missed decision lets the visitor
+  through; an edge that still challenges sends them to a page nobody serves.
+  A Deny has no such page, which is why it was worth moving.
+- A Deny ends the question; a Challenge is only a floor. The daemon lifts it or
+  makes it stronger, and most of what it reads is its own:
+
+| After the floor, the daemon reads | Effect | Can the edge know it? |
+|---|---|---|
+| Per-IP block | stronger | no: ask |
+| Traffic rule `block` / `throttle` | `block` is stronger; a rule challenge also marks and counts (form arms) | no: ask |
+| Edge ban, proxied-client filter, `CHALLENGE_HOST_BYPASS`, `IGNORE_IPS`, `WAF_TEST_IPS` | block, or allow | in part |
+| Solved-ok state (`EDGE_OK_IP_TTL` above 0) | lifts | no: ask |
+| Machine endpoints (`isChallengeExemptEndpoint`) | lifts | yes, with one shared fixture |
+| Crawler files (`CrawlerFileLift`, budget) | lifts | no: ask |
+| FCrDNS good bot | lifts | no: ask |
+| Challenge Access-Control | lifts | no: ask |
+| Vhost lockdown | withdraws the three lifts above | yes (`cfm_lockdown.lua`) |
+
+  A wrong answer here challenges Googlebot, a payment callback or a client the
+  operator let through. An edge that asks whenever one of them may apply asks
+  nearly always.
+
+**The plan, when it is time.** One step at a time, each off by default:
+
+1. **Count the lifts first** (daemon only, no edge change): for a request the
+   policy floor covers, which row of the table above changed the answer. That
+   says what an edge copy would get wrong, and it is useful by itself.
+2. **Shadow.** `GET /nginx/clientdeny` also carries the challenge tiers, in new
+   fields an older edge ignores. The edge matches with `cfm_native.lua`
+   `country()` / `asn()`, still asks, and compares. The rules are
+   `cfm_client_deny.lua`'s: an unknown country or ASN, an old list or an entry
+   about to expire is no answer.
+3. **Decide only what is certain.** The daemon also publishes, per vhost, that
+   nothing there can lift or outrank the floor (no rule, no Access-Control
+   entry, no solved-ok), and a client that could be a good bot is always asked
+   about. If step 1 shows that little is left after that, stop here.
+4. The page, PoW, verify and `confirm` stay in the daemon: they are decided at
+   the verify (`ClientPolicyForIP`), whoever matched the policy first. The
+   daemon must still book the challenge (§5.7), and a held client must still
+   stay out of the vhost's unique-IP count.
+
+**What would reopen it:**
+
+- the arming rules of §4 and §6 have settled;
+- policies cover a large part of the decisions (an automatic arm per segment,
+  say 20% or more), or a flood under one makes the bridge shed or miss its
+  300 ms;
+- or the edge can serve the redirect and the page without the daemon. Then a
+  challenge would hold while the daemon restarts, which is the larger gain.
 
 ---
 
