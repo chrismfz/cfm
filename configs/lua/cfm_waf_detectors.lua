@@ -10030,16 +10030,23 @@ function _M.detect_htaccess_poisoning(body, _headers)
   return nil
 end
 
--- For a waf_parity line of 421 to 425, 430 or 432 (why=): how many bytes the Lua had
+-- For a waf_parity line of 403 to 405, 412, 417, 421 to 425, 430, 432 or 439
+-- (why=): how many bytes the Lua had
 -- and, of what the rule looks for, where the first of each stands in the bytes it
 -- reads. Numbers and fixed words, like the other rules' below. In a block of its
 -- own: this file's main chunk has no room for another local (200 at most).
 do
-  -- `list`: a word for the line, a pattern, and the text to look in when not `s`
+  -- `list`: a word for the line, a pattern (or several: the first place any of them
+  -- stands), and the text to look in when not `s`. No `%s*x?%s*` in one: two runs of
+  -- white space with nothing certain between them take the square of its length
   local function first_places(body, s, list)
     local out = "len:" .. #body
     for _, p in ipairs(list) do
-      local at = (p[3] or s):find(p[2])
+      local at
+      for _, pat in ipairs(type(p[2]) == "table" and p[2] or { p[2] }) do
+        local a = (p[3] or s):find(pat)
+        if a and (not at or a < at) then at = a end
+      end
       if at then out = out .. "," .. p[1] .. ":" .. at end
     end
     return out
@@ -10055,7 +10062,7 @@ do
     local ls = lower(s)
     return first_places(body, s, {
       { "php", "<%?php" }, { "short", "<%?=" }, { "print", "print%s+[\"']" }, { "echo", "echo%s+[\"']" },
-      { "die", "die%s*%(?%s*[\"']" }, { "join", "[\"']%s*%.%s*[\"']" },
+      { "die", { "die%s*[\"']", "die%s*%(%s*[\"']" } }, { "join", "[\"']%s*%.%s*[\"']" },
       { "exitw", "%f[%w_]exit%f[^%w_]", ls }, { "diew", "%f[%w_]die%f[^%w_]", ls },
       { "function", "function%s*[%(%w_]", ls }, { "class", "class%s+[%w_]", ls }, { "if", "if%s*%(", ls },
       { "else", "else%s", ls }, { "for", "for%s*%(", ls }, { "while", "while%s*%(", ls },
@@ -10111,6 +10118,129 @@ do
       { "xphp", "x%-httpd%-php" }, { "value", "php_value" }, { "admin", "php_admin_value" },
       { "prepend", "auto_prepend_file" }, { "append", "auto_append_file" }, { "execcgi", "execcgi" },
     })
+  end
+
+  -- the type the body says it is, one word (402's `ct:form` is `parts` here)
+  local function media_word(headers)
+    local mt = php_media_type(php_content_type(headers or {}))
+    if mt == "" then return "none" end
+    if mt == "multipart/form-data" then return "parts" end
+    if mt == "application/x-www-form-urlencoded" then return "urlenc" end
+    for _, w in ipairs({ "json", "xml", "text/" }) do
+      if has(mt, w) then return w:match("%a+") end
+    end
+    return "other"
+  end
+
+  -- What 404 and 417 score. A call is named whether a method, a declaration or a
+  -- call of the function; `inc:` / `req:` with a variable, `1` the _once ones.
+  local WEBSHELL = {
+    { "php", "<%?php" }, { "short", "<%?=" }, { "get", "%$_get" }, { "post", "%$_post" },
+    { "request", "%$_request" }, { "cookie", "%$_cookie" }, { "server", "%$_server" },
+  }
+  for _, name in ipairs({ "eval", "assert", "system", "exec", "passthru", "shell_exec", "popen", "proc_open" }) do
+    WEBSHELL[#WEBSHELL + 1] = { name, "%f[%a_]" .. name .. "%s*%(" }
+  end
+  for _, i in ipairs({ { "inc", "include" }, { "inc1", "include_once" }, { "req", "require" }, { "req1", "require_once" } }) do
+    WEBSHELL[#WEBSHELL + 1] = { i[1], { "%f[%a_]" .. i[2] .. "%s*@?%$", "%f[%a_]" .. i[2] .. "%s*%(%s*@?%$" } }
+  end
+  for _, name in ipairs({ "b374k", "c99shell", "r57shell", "indoxploit", "0byt3m1n1", "weevelyshell" }) do
+    WEBSHELL[#WEBSHELL + 1] = { name, name }
+  end
+  for _, i in ipairs({ { "c99t", "<title>c99" }, { "r57t", "<title>r57" }, { "wso", "wso [245]%." } }) do
+    WEBSHELL[#WEBSHELL + 1] = i
+  end
+
+  -- places in the text 404 scores: decoded, so not the body's own
+  function _M.php_webshell_body_why(body, headers)
+    return "ct:" .. media_word(headers) .. "," .. first_places(body, normalize(read(body)), WEBSHELL)
+  end
+
+  -- 417's: of a multipart body, in the field that hits (`hit:` which one) or else the
+  -- first with something to score
+  function _M.php_webshell_deep_why(body, headers)
+    local deep = tonumber(CFG.php_webshell_deep_scan_len) or 32768
+    local raw, ct = cap(body, deep), media_word(headers)
+    local out = "ct:" .. ct .. ","
+    if ct ~= "parts" then
+      if (ct == "json" or raw:find("^%s*[%[{]")) and raw:find("\\", 1, true) then raw = util.json_unescape_ascii(raw) end
+      return out .. first_places(body, normalize(raw), WEBSHELL)
+    end
+    local n, s, hit = 0, nil, nil
+    each_multipart_field(raw, php_content_type(headers), function(_, v)
+      n = n + 1
+      if hit or not v or v == "" then return end
+      if _M.detect_php_webshell_body(v, { ["content-type"] = "text/plain" }, deep, true) then
+        hit, s = n, lower(v)
+      elseif not s and _M.php_score_marker_in(lower(v)) then
+        s = lower(v)
+      end
+    end)
+    out = out .. "fields:" .. n .. "," .. (hit and "hit:" .. hit .. "," or "")
+    return out .. first_places(body, s or "", WEBSHELL)
+  end
+
+  -- `b64:` the length of the base64 run it measures, `chr:` / `hex:` how many
+  local function obfuscation_why(body, headers, max)
+    local s = lower(cap(body, tonumber(max) or 8192))
+    local out = "ct:" .. media_word(headers) .. "," .. first_places(body, s, {
+      { "base64", "base64_decode%(" }, { "inflate", "gzinflate%(" }, { "uncompress", "gzuncompress%(" },
+      { "rot13", "str_rot13%(" }, { "hex2bin", "hex2bin%(" }, { "preg", "preg_replace" }, { "e", "/e" },
+      { "atob", "atob%(" }, { "function", "new function%(" }, { "charcode", "string%.fromcharcode%(" },
+      { "textdecoder", "textdecoder" }, { "uint8array", "uint8array%(" }, { "codeat", "charcodeat%(" },
+      { "xor", "[%w%)%]]%^[%w%(]" }, { "eval", "eval%(" },
+    })
+    local long, n = has_long_b64_blob(s, 180)
+    if long then out = out .. ",b64:" .. n end
+    for _, c in ipairs({ { "chr", "chr(" }, { "hex", "\\x" } }) do
+      n = count_occurs(s, c[2])
+      if n > 0 then out = out .. "," .. c[1] .. ":" .. n end
+    end
+    return out
+  end
+  function _M.upload_obfuscation_why(body, headers)
+    return obfuscation_why(body, headers, CFG.upload_obfuscation_max_scan_len)
+  end
+  function _M.script_obfuscation_why(body, headers)
+    return obfuscation_why(body, headers, CFG.script_obfuscation_max_scan_len)
+  end
+
+  -- 412, as 402's (upload_content_why): the file parts PHP reads, which are not
+  -- always the Lua's own; then for the first with each opener in its first 64 bytes
+  -- <n>@<start>/<fn>/<ext>, `img` when its name ends as an image's
+  function _M.polyglot_upload_why(body, headers)
+    headers = headers or {}
+    local files, at = 0, {}
+    local joined = each_multipart_field(body, php_content_type(headers), nil, function(fname, _, s, e)
+      files = files + 1
+      local open, name, ext = lower(body:sub(s, math.min(e, s + 63))), lower(fname or ""), "no"
+      for _, x in ipairs(POLYGLOT_IMAGE_EXTS) do if name:sub(-#x) == x then ext = "img" end end
+      for i, o in ipairs(POLYGLOT_OPENERS) do
+        if not at[i] and has(open, o[1]) then
+          at[i] = files .. "@" .. s .. "/" .. (name == "" and "empty" or "set") .. "/" .. ext
+        end
+      end
+    end)
+    local out = _M.upload_why_head(body, headers, files, joined)
+    for i, w in ipairs({ "php", "short", "script" }) do
+      if at[i] then out[#out + 1] = w .. ":" .. at[i] end
+    end
+    return table.concat(out, ",")
+  end
+
+  -- 439: the longest run of its characters, <length>@<start>, and what it holds
+  function _M.php_numeric_xor_why(body)
+    local run, at = "", 0
+    for a, r in normalize(read(body)):gmatch("()([0-9%(%)%.%^]+)") do
+      if #r > #run then run, at = r, a end
+    end
+    local out = "len:" .. #body
+    if at > 0 then out = out .. ",run:" .. #run .. "@" .. at end
+    for _, c in ipairs({ { "xor", "^" }, { "dot", "." }, { "open", "(" } }) do
+      local n = count_occurs(run, c[2])
+      if n > 0 then out = out .. "," .. c[1] .. ":" .. n end
+    end
+    return out
   end
 end
 

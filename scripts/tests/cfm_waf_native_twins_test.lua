@@ -59,7 +59,25 @@ local function hex(v)
   return v and (v:gsub(".", function(c) return ("%02x"):format(c:byte()) end)) or "nil"
 end
 local function bit(v) return v and "1" or "0" end
+-- rules 403 to 405, 412, 417 and 439 on a whole request: its Content-Type lines,
+-- each with a \n behind it, a \0, the body
+local function request(f)
+  return function(s)
+    local head, body = s:match("^(%Z*)%z(.*)$")
+    local lines = {}
+    for l in head:gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+    -- as ngx.req.get_headers() has them: one is a string, several a table
+    local ct = #lines < 2 and lines[1] or lines
+    return f(body, { ["content-type"] = ct }) or "nil"
+  end
+end
 local ask = {
+  rule_403 = request(det.detect_upload_obfuscation),
+  rule_404 = request(det.detect_php_webshell_body),
+  rule_405 = request(det.detect_script_obfuscation),
+  rule_412 = request(det.detect_polyglot_upload),
+  rule_417 = request(function(b, h) return det.detect_php_webshell_body(b, h, 32768) end),
+  rule_439 = request(det.detect_php_numeric_xor_obfuscation),
   php_short_echo = function(s) return bit(short_echo(s)) end,
   -- detect_upload_content's own condition (rule_402 runs all of it)
   php_opener_loose = function(s)
@@ -130,7 +148,8 @@ f:close()
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }
   local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name == "rule_430" and 9
-    or name == "rule_432" and 8 or name == "rule_421" and 4
+    or name == "rule_432" and 8 or name == "rule_421" and 4 or name == "rule_412" and 4
+    or (name == "rule_404" or name == "rule_417") and 12 or (name == "rule_403" or name == "rule_405") and 20
     or name:sub(1, 8) == "rule_415" and 4 or 2
   if s.n < 80 or s.kinds < kinds then
     fails = fails + 1

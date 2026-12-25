@@ -125,40 +125,47 @@ func TestReadTheShippedFile(t *testing.T) {
 		"438:engine_min%202%3A%20this%20engine%20is%201,437:engine_min%202%3A%20this%20engine%20is%201,434:rule%3A%20unknown%20field%20legs,"+
 		"431:engine_min%204%3A%20this%20engine%20is%201,433:engine_min%204%3A%20this%20engine%20is%201,435:engine_min%204%3A%20this%20engine%20is%201,436:engine_min%204%3A%20this%20engine%20is%201,"+
 		"423:engine_min%202%3A%20this%20engine%20is%201,424:engine_min%202%3A%20this%20engine%20is%201,425:engine_min%202%3A%20this%20engine%20is%201,430:rule%3A%20unknown%20field%20legs,"+
-		"421:rule%3A%20unknown%20field%20legs,422:engine_min%202%3A%20this%20engine%20is%201,432:rule%3A%20unknown%20field%20legs")
-	if got, newer := r.LoadProblem([]byte(whole)); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432" {
+		"421:rule%3A%20unknown%20field%20legs,422:engine_min%202%3A%20this%20engine%20is%201,432:rule%3A%20unknown%20field%20legs,"+
+		"403:engine_min%205%3A%20this%20engine%20is%201,404:rule%3A%20unknown%20field%20legs,405:engine_min%205%3A%20this%20engine%20is%201,412:rule%3A%20unknown%20field%20legs,"+
+		"417:rule%3A%20unknown%20field%20legs,439:engine_min%205%3A%20this%20engine%20is%201")
+	if got, newer := r.LoadProblem([]byte(whole)); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432,403,404,405,412,417,439" {
 		t.Errorf("engine 1: %q, newer %v", got, newer)
 	}
 	head := whole[:strings.Index(whole, " not_loaded=")]
 	for n := len(head); n < strings.IndexByte(whole, '\n'); n++ {
-		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432" {
+		if got, newer := r.LoadProblem([]byte(whole[:n] + "\n")); got != "" || IDs(newer) != "402,415,426,438,437,434,431,433,435,436,423,424,425,430,421,422,432,403,404,405,412,417,439" {
 			t.Errorf("engine 1, cut to %q: %q, newer %v", whole[len(head):n], got, newer)
 		}
 	}
-	// engine 2 (the first cfm-edge of 2026-12-24) has not 415's checks, and
-	// neither it nor engine 3 those of 431, 433, 435 and 436
+	// engine 2 (the first cfm-edge of 2026-12-24) has not 415's checks, neither
+	// it nor engine 3 those of 431, 433, 435 and 436, and none before engine 5
+	// those of 403, 404, 405, 412, 417 and 439
 	left := func(engine string, ids ...string) string {
 		for i, id := range ids {
 			min := "4"
-			if id == "415" {
+			switch id {
+			case "415":
 				min = "3"
+			case "403", "404", "405", "412", "417", "439":
+				min = "5"
 			}
 			ids[i] = id + ":engine_min%20" + min + "%3A%20this%20engine%20is%20" + engine
 		}
 		return " not_loaded=" + strings.Join(ids, ",")
 	}
 	for _, c := range []struct{ engine, tail, newer string }{
-		{"2", "loaded=13" + left("2", "415", "431", "433", "435", "436"), "415,431,433,435,436"},
-		{"3", "loaded=14" + left("3", "431", "433", "435", "436"), "431,433,435,436"},
-		{"4", "loaded=18", ""},
+		{"2", "loaded=13" + left("2", "415", "431", "433", "435", "436", "403", "404", "405", "412", "417", "439"), "415,431,433,435,436,403,404,405,412,417,439"},
+		{"3", "loaded=14" + left("3", "431", "433", "435", "436", "403", "404", "405", "412", "417", "439"), "431,433,435,436,403,404,405,412,417,439"},
+		{"4", "loaded=18" + left("4", "403", "404", "405", "412", "417", "439"), "403,404,405,412,417,439"},
+		{"5", "loaded=24", ""},
 	} {
 		if got, newer := r.LoadProblem([]byte(line(r, c.engine, c.tail))); got != "" || IDs(newer) != c.newer {
 			t.Errorf("engine %s: %q, newer %v", c.engine, got, newer)
 		}
 	}
-	// an engine 4 that leaves one of its own out is a fault
-	if got, _ := r.LoadProblem([]byte(line(r, "4", "loaded=17 not_loaded=433:x"))); got == "" {
-		t.Error("engine 4 without 433: no problem reported")
+	// an engine that leaves one of its own out is a fault
+	if got, _ := r.LoadProblem([]byte(line(r, "5", "loaded=23 not_loaded=433:x"))); got == "" {
+		t.Error("engine 5 without 433: no problem reported")
 	}
 	big := filepath.Join(t.TempDir(), "big")
 	if err := os.WriteFile(big, nil, 0o600); err != nil {

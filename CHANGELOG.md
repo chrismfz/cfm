@@ -36,6 +36,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `group_rule=skip|arm`; `action=would_lift_group` names a site whose challenge
   would have ended without them.
 
+### Changed
+- **WAF rules 403, 404, 405, 412, 417 and 439 (obfuscated code, PHP webshells,
+  images that open with PHP, PHP spelled with digits) also run in cfm-edge's
+  native engine, in shadow.** The Lua still decides, so what is blocked,
+  challenged or logged as a WAF hit does not change. They need the cfm-edge with
+  engine 5; an older one leaves the six out and says so in `edge_health`
+  (`needs_newer_engine`), which is no fault, so the two packages can be upgraded in
+  any order. Compared only where `cfm edge waf on` (`kind=waf_parity_summary …
+  rule=403` / `404` / `405` / `412` / `417` / `439`; `docs/waf.md`).
+
 ## 2026.12.25
 
 ### Added
