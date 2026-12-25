@@ -144,3 +144,39 @@ func TestCleanASNSinkThroughTheLifecycle(t *testing.T) {
 		t.Fatal("the work loop never pulled the list")
 	}
 }
+
+// The pull waits longer than cfm-web's build lock (30 s).
+func TestCleanASNClientIsPatient(t *testing.T) {
+	r := New(Config{BaseURL: "https://x.invalid", Token: "tok"})
+	if d := r.cleanASNClient(r.cur()).http().Timeout; d != cleanASNTimeout || d <= 30*time.Second {
+		t.Fatalf("timeout %s", d)
+	}
+}
+
+// The work loop's tick pulls again once the interval is over.
+func TestCleanASNPullRepeatsOnTheTick(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/asn-reputation/fetch" {
+			hits.Add(1)
+			_, _ = w.Write([]byte(`{"built_at":"2026-12-25T18:00:00+02:00","clean":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	r := New(Config{BaseURL: srv.URL, Token: "tok", Interval: 20 * time.Millisecond})
+	r.SetConfigDir(t.TempDir())
+	r.SetCleanASNSink(func([]uint, time.Time) {})
+	r.Start()
+	defer r.Stop()
+	for i := 0; i < 500 && hits.Load() < 2; i++ {
+		r.cleanPull.mu.Lock()
+		r.cleanPull.next = time.Time{}
+		r.cleanPull.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if hits.Load() < 2 {
+		t.Fatalf("%d pulls, want a second one from the tick", hits.Load())
+	}
+}

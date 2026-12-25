@@ -65,9 +65,14 @@ func (r *Runner) startCleanASNPull() {
 		return
 	}
 	p.running, p.creds = true, creds
-	// r.client gives up after 15 s; same transport, more patience
+	go r.pullCleanASNs(r.cleanASNClient(cfg), p.sink)
+}
+
+// cleanASNClient shares r.client's transport with more patience: r.client
+// gives up after 15 s.
+func (r *Runner) cleanASNClient(cfg Config) *APIClient {
 	hc := &http.Client{Transport: r.client.Transport, Timeout: cleanASNTimeout}
-	go r.pullCleanASNs(&APIClient{BaseURL: cfg.BaseURL, Token: cfg.Token, HTTP: hc}, p.sink)
+	return &APIClient{BaseURL: cfg.BaseURL, Token: cfg.Token, HTTP: hc}
 }
 
 func (r *Runner) pullCleanASNs(api *APIClient, sink func([]uint, time.Time)) {
