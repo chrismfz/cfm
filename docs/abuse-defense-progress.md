@@ -391,7 +391,7 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
   | What they did | Addresses |
   |---|---|
-  | Asked again and again (2–8 challenges, no asset, most with the same 22/8 status count) | 49 |
+  | Asked again and again (2–8 challenges, no page asset; 12 with the same 22/8 status count) | 49 |
   | Came within 3 minutes of another ISP address on the same site | 25 |
   | One page, never ran the challenge page's script | 56 |
   | Ran it, were asked for the click, did not click | 8 |
