@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"sort"
+	"strings"
 	"time"
 
 	"cfm/internal/enrich"
@@ -90,12 +91,33 @@ func InMemory(s *Sources) (t *Table, size int, err error) {
 func (s *Sources) answer(ip net.IP) Answer {
 	var a Answer
 	if s.Country != nil {
-		a.Country = s.Country.Country(ip)
+		a.Country, _ = countryOf(s.Country, ip)
 	}
 	if s.ASN != nil {
-		a.ASN = uint32(s.ASN.ASN(ip))
+		a.ASN, _ = asnOf(s.ASN, ip)
 	}
 	return a
+}
+
+// countryOf is the country the database has for ip as the table can hold it.
+// ok = false: a value that is no country code (not two letters). It is "not
+// known" then, for its own addresses: one odd record must not keep the whole
+// table, and the ASNs with it, from being renewed.
+func countryOf(g *enrich.GeoFile, ip net.IP) (iso string, ok bool) {
+	iso = strings.ToUpper(g.Country(ip))
+	if iso == "" || len(iso) == 2 && isCountry([2]byte{iso[0], iso[1]}) {
+		return iso, true
+	}
+	return "", false
+}
+
+// asnOf is the same for the ASN: one over 32 bits is not known.
+func asnOf(g *enrich.GeoFile, ip net.IP) (asn uint32, ok bool) {
+	n := g.ASN(ip)
+	if uint64(n) > 1<<32-1 {
+		return 0, false
+	}
+	return uint32(n), true
 }
 
 // Build makes the table from the open databases.
@@ -106,12 +128,12 @@ func Build(s *Sources) (*Table, error) {
 	var err error
 	if s.Country != nil {
 		cc, err = s.Country.Ranges(func(ip net.IP) (uint32, error) {
-			iso := s.Country.Country(ip)
+			iso, ok := countryOf(s.Country, ip)
+			if !ok {
+				t.Odd++
+			}
 			if iso == "" {
 				return 0, nil
-			}
-			if len(iso) != 2 || !isCountry([2]byte{iso[0], iso[1]}) {
-				return 0, fmt.Errorf("country %q", iso)
 			}
 			return uint32(iso[0])<<8 | uint32(iso[1]), nil
 		})
@@ -121,11 +143,11 @@ func Build(s *Sources) (*Table, error) {
 	}
 	if s.ASN != nil {
 		as, err = s.ASN.Ranges(func(ip net.IP) (uint32, error) {
-			n := s.ASN.ASN(ip)
-			if uint64(n) > 1<<32-1 {
-				return 0, fmt.Errorf("ASN %d", n)
+			n, ok := asnOf(s.ASN, ip)
+			if !ok {
+				t.Odd++
 			}
-			return uint32(n), nil
+			return n, nil
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", s.ASN.Path, err)
@@ -224,10 +246,26 @@ const wayOut = " (if that is right: cfm edge geo build --accept-shrink)"
 // when it would.
 func (t *Table) Refused() error { return t.refuse(nil, DefaultLimits) }
 
+// Kept is what refuse compares a new table with: the last good table's own
+// account. It stands in the status file too, for when the table itself is gone
+// or damaged: without it any small or old database would be a "first" one.
+type Kept struct {
+	Country   DB     `json:"country"`
+	ASN       DB     `json:"asn"`
+	Counts    Counts `json:"counts"`
+	Divided64 int    `json:"divided_64s"`
+}
+
+func (t *Table) kept() *Kept { return &Kept{t.Country, t.ASN, t.Counts(), t.Divided64} }
+
+// maxBytes is what the edge takes: cfm_geo_table's default max=. A larger file
+// in the good one's place would leave the edge's next start with nothing.
+const maxBytes = 32 << 20
+
 // refuse says why t must not replace last (nil = there is none). A database
 // that lost its content still gives a well-formed table, which would put
 // "no country" on most of the internet.
-func (t *Table) refuse(last *Table, lim Limits) error {
+func (t *Table) refuse(last *Kept, lim Limits) error {
 	n := t.Counts()
 	if lim.AcceptShrink {
 		return nil
@@ -269,7 +307,7 @@ func (t *Table) refuse(last *Table, lim Limits) error {
 	if last == nil {
 		return nil
 	}
-	was := last.Counts()
+	was := last.Counts
 	type cmp struct {
 		what     string
 		now, was int

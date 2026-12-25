@@ -80,16 +80,16 @@ run prestart >/dev/null
 [ -f "$tmp/cfm-waf.conf" ] && [ ! -e "$tmp/cfm-geo.conf" ] && [ -f "$tmp/cfm-geo.conf.disabled" ] \
     || fail "an engine without cfm_native_status_v1: only cfm-geo.conf moves"
 rm -f "$tmp"/cfm-geo.conf.disabled
-# with `cfm edge geo native on` the map goes aside with it
+# a file with a step back names it (`cfm edge geo on` is all of it)
 reset "$DROP" $'\177ELF cfm_waf_v1'
 printf '%smap 1 $cfm_geo_native { default on; }\n' "$GEO" >"$tmp/cfm-geo.conf"
-run prestart | grep -q 'cfm edge geo on, then cfm edge geo native on' || fail "native on: the way back is not named"
+run prestart | grep -q 'cfm edge geo on, then cfm edge geo alone off, once' || fail "alone off: the way back is not named"
 [ ! -e "$tmp/cfm-geo.conf" ] && grep -q cfm_geo_native "$tmp/cfm-geo.conf.disabled" || fail "native on: the whole file moves"
 rm -f "$tmp"/cfm-geo.conf.disabled
-# and with `alone on` its map too
+# the default's file needs none
 reset "$DROP" $'\177ELF cfm_waf_v1'
 printf '%smap 1 $cfm_geo_native { default on; }\nmap 1 $cfm_geo_alone { default on; }\n' "$GEO" >"$tmp/cfm-geo.conf"
-run prestart | grep -q 'then cfm edge geo native on, then cfm edge geo alone on' || fail "alone on: the way back is not named"
+run prestart | grep -q '(cfm edge geo on, once' || fail "the whole of it: the way back is not named"
 rm -f "$tmp"/cfm-geo.conf.disabled
 reset "$DROP" $'\177ELF cfm_native_status_v1'
 printf '%s' "$GEO" >"$tmp/cfm-geo.conf"

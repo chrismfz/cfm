@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,25 +17,37 @@ import (
 	"cfm/internal/enrich"
 )
 
-// cfm edge geo [status] | check | build | on | off | native on|off |
-// alone on|off: the country and ASN table the daemon makes for cfm-edge
-// (internal/edgegeo, cfm-edge NATIVE-GEO.md). `on` makes the edge read it, in shadow (phase G2):
-// $cfm_geo_cc and $cfm_asn answer, cfm_native.lua and the daemon compare them
-// with their own and count, and nothing decides from them. `native on` (G3)
-// lets them decide, with the Lua and the daemon behind them where the table
-// has no answer. `alone on` (the first step of G5) leaves the Lua's lookup out:
-// only the daemon is behind the table. edge_health's native-geo check says
-// what they found.
+// cfm edge geo [status] | check | build | on | off | default |
+// native on|off | alone on|off: the country and ASN table the daemon makes for cfm-edge
+// (internal/edgegeo, cfm-edge NATIVE-GEO.md). `on` makes the edge read it, and its answers
+// ($cfm_geo_cc, $cfm_asn) decide, with only the daemon behind them where the
+// table has none (G5's first step). `alone off` puts the Lua's lookup behind the
+// table too (G3); `native off` leaves the table in shadow (G2): cfm_native.lua
+// and the daemon compare with their own and count, and nothing decides from it.
+// edge_health's native-geo check says what they found.
 //
-// The drop-in is the state; there is no cfm.conf key. Off by default: a canary
-// first. A cfm-edge without the table refuses the directive, so
-// scripts/cfm-edge-waf-guard.sh moves the drop-in aside before an edge start
-// or a deploy on such a binary.
+// The drop-in is the state, the operator's "off" included; there is no cfm.conf
+// key. On by default since 2026-12-26: `default` (the package deploy and
+// install-edge.sh) writes the whole of it, native and alone, where nothing was
+// decided: no file at all. A cfm-edge without the table refuses the directive,
+// so scripts/cfm-edge-waf-guard.sh moves the drop-in aside before an edge start
+// or a deploy on such a binary, and the default puts it back once it can be read.
 
 // geoDropIn is the drop-in cfm-edge.conf includes (a seam for tests).
 var geoDropIn = edgenative.GeoDropIn
 
 const geoMarker = "# Written by `cfm edge geo on`"
+
+// geoOffMarker opens what `cfm edge geo off` writes: the operator's decision,
+// which the default keeps.
+const geoOffMarker = "# Written by `cfm edge geo off`"
+
+// geoOffText holds no directive: any cfm-edge accepts it.
+const geoOffText = geoOffMarker + ` (CFM, cfm-edge NATIVE-GEO.md).
+# The edge does not read the country and ASN table on this node, by the
+# operator's choice: the package deploy (cfm edge geo default) leaves it so.
+# On again: cfm edge geo on. This file holds no directive.
+`
 
 func geoDropInText(native, alone bool) string {
 	if native && alone {
@@ -74,6 +87,7 @@ func geoDropInText(native, alone bool) string {
 type geoState struct {
 	dropState
 	reads, native, alone bool
+	off                  bool // the OFF marker
 }
 
 func readGeoEdgeState() geoState {
@@ -81,19 +95,22 @@ func readGeoEdgeState() geoState {
 	reads := edgenative.GeoOn(b)
 	native := reads && edgenative.GeoNative(b)
 	alone := native && edgenative.GeoAlone(b)
-	return geoState{readDropState(geoDropIn, geoDropInText(native, alone), geoMarker, edgenative.GeoSymbol), reads, native, alone}
+	return geoState{readDropState(geoDropIn, geoDropInText(native, alone), geoMarker, edgenative.GeoSymbol), reads, native, alone,
+		!reads && strings.HasPrefix(string(b), geoOffMarker)}
 }
 
 func geoEdgeSummary(s geoState) (line string, bad bool) {
 	switch {
 	case s.file == dropUnreadable:
 		return fmt.Sprintf("UNKNOWN (%s: %v)", geoDropIn, s.fileErr), true
+	case s.off:
+		return "off (cfm edge geo off; the package deploy keeps it off)", false
 	case s.file != dropNone && s.engine == engineNo:
 		return "BROKEN: " + geoDropIn + " is there but this cfm-edge cannot read the table, so its config test fails: run cfm edge geo off", true
 	case s.file == dropNone && s.engine == engineNo:
 		return "off (this cfm-edge cannot read the table)", false
 	case s.file == dropNone:
-		return "off (cfm edge geo on: shadow, compared and counted)", false
+		return "off (not decided: the next cfm package deploy, or cfm edge geo on, turns it on)", false
 	case !s.reads:
 		return "off (" + geoDropIn + " is there without cfm_geo_table: cfm edge geo on replaces it with CFM's)", false
 	}
@@ -118,7 +135,7 @@ func geoEdgeSummary(s geoState) (line string, bad bool) {
 
 // What setGeo is asked for.
 const (
-	geoWantOn        = "on" // shadow, or as it is where the table decides already
+	geoWantOn        = "on" // all of it: native and alone
 	geoWantOff       = "off"
 	geoWantNative    = "native on"
 	geoWantNotNative = "native off"
@@ -131,9 +148,9 @@ const (
 func setGeo(d deps, want string) int {
 	s := d.geoEdge()
 	on := want != geoWantOff
-	// a step up or down leaves the other steps as they are
-	native := want == geoWantNative || s.native && want != geoWantNotNative
-	alone := native && (want == geoWantAlone || s.alone && want != geoWantNotAlone)
+	// `on` is all of it; a step up or down leaves the other steps as they are
+	native := want == geoWantOn || want == geoWantNative || s.native && want != geoWantNotNative
+	alone := native && (want == geoWantOn || want == geoWantAlone || s.alone && want != geoWantNotAlone)
 	cmd := "native"
 	if want == geoWantAlone || want == geoWantNotAlone {
 		cmd = "alone"
@@ -145,10 +162,10 @@ func setGeo(d deps, want string) int {
 	}
 	switch {
 	case want == geoWantNative && !s.reads:
-		fmt.Fprintln(d.errOut, "edge geo native: the edge does not read the table yet: cfm edge geo on, then compare for a while (cfm edge check, native-geo)")
+		fmt.Fprintln(d.errOut, "edge geo native: the edge does not read the table: cfm edge geo on")
 		return 1
 	case want == geoWantAlone && !s.native:
-		fmt.Fprintln(d.errOut, "edge geo alone: the table does not decide yet: cfm edge geo native on, then compare for a while (cfm edge check, native-geo)")
+		fmt.Fprintln(d.errOut, "edge geo alone: the table does not decide: cfm edge geo on")
 		return 1
 	case want != geoWantOn && want != geoWantOff && s.file == dropOther && s.reads:
 		// CFM's text would lose what the operator set (max=)
@@ -184,11 +201,23 @@ func setGeo(d deps, want string) int {
 			fmt.Fprintf(d.errOut, "edge geo: %s\n", problem)
 			return 1
 		}
-	} else if !on && s.file == dropNone {
+	} else if _, err := os.Stat(filepath.Dir(geoDropIn)); !on && errors.Is(err, fs.ErrNotExist) {
+		// decided before cfm-edge is installed: nothing to test or reload
+		err := os.MkdirAll(filepath.Dir(geoDropIn), 0o755)
+		if err == nil {
+			err = createFileExclusive(geoDropIn, []byte(geoOffText), 0o644)
+		}
+		if err != nil {
+			fmt.Fprintf(d.errOut, "edge geo: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(d.out, "Edge reads the geo table: off, also once cfm-edge is installed ("+geoDropIn+")")
+		return 0
+	} else if !on && s.off {
 		return reloadGeo(d, s, "already off")
 	}
 	if rc := swapDropIn(d, dropInSwap{
-		name: "geo", path: geoDropIn, text: geoDropInText(native, alone), on: on,
+		name: "geo", path: geoDropIn, text: geoDropInText(native, alone), offText: geoOffText, on: on,
 		had: s.file != dropNone, active: s.active,
 		test: "-T", loadProblem: geoNotIncluded,
 	}); rc != 0 {
@@ -203,6 +232,80 @@ func setGeo(d deps, want string) int {
 		return 1
 	}
 	return 0
+}
+
+// setGeoDefault is the package deploy's step (and install-edge.sh's): on where
+// nothing was decided, that is no file at all. CFM's text at any step, the OFF
+// marker and the operator's own file are decisions and stay. It tests the
+// config and never reloads: the caller does. A skipped case is rc 0; rc 1 only
+// when it tried and failed.
+//
+// It leaves the Lua's lookup out, so where that has a database and the table is
+// not there yet it makes the table first (what the daemon does within a
+// minute); without one it skips, and the next deploy tries again. Where there
+// is no country database at all the Lua has no answer either: it turns on, and
+// the edge takes the first table by itself.
+func setGeoDefault(d deps) int {
+	s := d.geoEdge()
+	skip := func(why string) int {
+		fmt.Fprintf(d.out, "Edge reads the geo table: not turned on (%s)\n", why)
+		return 0
+	}
+	switch {
+	case s.file == dropUnreadable:
+		fmt.Fprintf(d.errOut, "edge geo default: cannot read %s: %v; left as it is\n", geoDropIn, s.fileErr)
+		return 1
+	case s.file != dropNone:
+		line, _ := geoEdgeSummary(s)
+		fmt.Fprintln(d.out, "Edge reads the geo table: "+line+" (decided; the default leaves it)")
+		return 0
+	case s.engine == engineNo:
+		return skip("this cfm-edge cannot read it")
+	case s.engine != engineYes:
+		return skip(fmt.Sprintf("cannot tell whether cfm-edge can read it: %v", s.engErr))
+	}
+	if s.active {
+		// an old binary still running would refuse the reload that follows
+		if p := s.runningEdge.problem(edgenative.GeoSymbol); p != "" {
+			return skip(p)
+		}
+	}
+	if !geoTableReady() {
+		if p, err := enrich.FindGeoFile(geoDirs(), enrich.CountryFileName); err != nil {
+			return skip("the country database: " + err.Error())
+		} else if p != "" {
+			_, _, err := edgegeo.Update(geoDirs(), edgegeo.DefaultLimits)
+			if !geoTableReady() {
+				return skip(fmt.Sprintf("there is no table with countries yet, and the Lua's lookup works: %v; the next deploy tries again, or cfm edge geo build, then on", err))
+			}
+		}
+	}
+	if err := createFileExclusive(geoDropIn, []byte(geoDropInText(true, true)), 0o644); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return skip(geoDropIn + " appeared meanwhile")
+		}
+		fmt.Fprintf(d.errOut, "edge geo default: %v\n", err)
+		return 1
+	}
+	// -e: on an edge that never ran, the test's own warnings must not become
+	// the newest edge error log (install-edge.sh, edge_test)
+	if out, terr := bodyRun(bodyEdgeBin, "-e", "/dev/null", "-t"); terr != nil {
+		fmt.Fprintf(d.errOut, "WARNING: edge geo default: %s -t failed with the drop-in: %v\n%s", bodyEdgeBin, terr, out)
+		if rerr := os.Remove(geoDropIn); rerr != nil {
+			fmt.Fprintf(d.errOut, "WARNING: edge geo default: COULD NOT REMOVE %s: %v; remove it before the next reload\n", geoDropIn, rerr)
+		} else {
+			fmt.Fprintf(d.errOut, "edge geo default: took %s out again; the table stays off\n", geoDropIn)
+		}
+		return 1
+	}
+	fmt.Fprintf(d.out, "Edge reads the geo table: turned on by default (%s; applies at the edge's next reload or start; off: cfm edge geo off)\n", geoDropIn)
+	return 0
+}
+
+// geoTableReady says that the table there reads and has countries.
+func geoTableReady() bool {
+	t, err := edgegeo.Load()
+	return err == nil && t.Country.Kind != edgegeo.KindAbsent
 }
 
 // reloadGeo is `off` with nothing to remove. The reload after an earlier
@@ -237,7 +340,7 @@ func geoNotIncluded(out []byte) string {
 const geoUsage = `Usage: cfm edge geo [status]
        cfm edge geo check [--country FILE] [--asn FILE]
        cfm edge geo build [--accept-shrink]
-       cfm edge geo on|off
+       cfm edge geo on|off|default
        cfm edge geo native on|off
        cfm edge geo alone on|off
   status    the country and ASN table the daemon makes for cfm-edge: its
@@ -252,24 +355,28 @@ const geoUsage = `Usage: cfm edge geo [status]
             minutes). --accept-shrink writes a table the daemon refused for
             covering far less than the one before, for older databases, or for
             too many divided /64s
-  on        write /etc/cfm-edge/cfm-geo.conf (cfm_geo_table with this table),
-            test the config and RELOAD the running edge; refused without a
+  on        write /etc/cfm-edge/cfm-geo.conf: the edge reads the table and it
+            decides the country and the ASN, with only the daemon behind it;
+            test the config and RELOAD the running edge. Refused without a
             table, with cfm-edge not running, or with one that cannot read it.
             A failed test puts the old file back
-  off       remove it, test the config and RELOAD the running edge
-  native on   let the edge's answers decide, once it reads the table (on): the
-            Lua and the daemon look up only where the table has no answer, and
-            a few to compare. RELOADS the running edge
-  native off  back to comparing only; the table stays read
-  alone on    leave the Lua's own country lookup out, once the table decides
-            (native on): it is not loaded and no longer compared with. Where
-            the table has no answer only the daemon looks the country up (not
-            with [webdetector] ENRICH = 0), and a WAF exclude by country does
-            not match. RELOADS the running edge
-  alone off   put the Lua behind the table again (native off does too)
-On, the edge's answers are compared with the Lua's and the daemon's and
-counted (cfm edge check, native-geo). Nothing decides from them without
-native on (cfm-edge NATIVE-GEO.md, phases G2, G3 and G5).
+  off       write the OFF marker there (no directive), test the config and
+            RELOAD the running edge; the package deploy keeps it off
+  default   what the package deploy runs: on, only where nothing was decided
+            (no file) and cfm-edge can read the table; test the config, never
+            reload (the package reloads the edge after the deploy)
+Steps back, and up again; each tests the config and RELOADS the running edge:
+  alone off   put the Lua's own country lookup behind the table: asked where
+            the table has no answer, and for a few to compare
+  alone on    leave it out again: it is not loaded. Where the table has no
+            answer only the daemon looks the country up (not with
+            [webdetector] ENRICH = 0), and a WAF exclude by country does not
+            match
+  native off  shadow: the table is read, compared with the Lua's and the
+            daemon's and counted; nothing decides from it
+  native on   it decides again, with the Lua behind it
+What the edge answers, and from which databases: cfm edge check, native-geo
+(cfm-edge NATIVE-GEO.md).
 `
 
 type geoOpts struct {
@@ -298,7 +405,7 @@ func runGeo(args []string, d deps) int {
 	set.SetOutput(d.errOut)
 	set.Usage = func() { fmt.Fprint(d.errOut, geoUsage) }
 	switch sub {
-	case "status", "on", "off":
+	case "status", "on", "off", "default":
 	case "check":
 		set.StringVar(&o.country, "country", "", "")
 		set.StringVar(&o.asn, "asn", "", "")
@@ -318,6 +425,8 @@ func runGeo(args []string, d deps) int {
 	switch sub {
 	case "on", "off":
 		return d.setGeo(sub)
+	case "default":
+		return setGeoDefault(d)
 	case "status":
 		line, bad := geoEdgeSummary(d.geoEdge())
 		rc := d.geo(sub, o)
@@ -392,6 +501,9 @@ func geoStatus(out io.Writer) int {
 		fmt.Fprintf(out, "  Last build: %s, %.2f s (%.2f s CPU), %d bytes", st.At.Format(time.RFC3339), st.Seconds, st.CPU, st.Bytes)
 		if st.Divided64 > 0 {
 			fmt.Fprintf(out, ", %d /64s with one answer for several", st.Divided64)
+		}
+		if st.Odd > 0 {
+			fmt.Fprintf(out, ", %d records that are no country or ASN left out", st.Odd)
 		}
 		fmt.Fprintln(out)
 	}

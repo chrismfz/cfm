@@ -107,6 +107,12 @@ type Compared struct {
 	Since int64  `json:"since"`
 	V4    Counts `json:"v4"`
 	V6    Counts `json:"v6"`
+	// Unsure is how many in a row, from UnsureSince to UnsureLast, could not be compared
+	// (another version, not looked up): the counts above are old then. The ASN's
+	// only. An address the edge did not report is not among them.
+	Unsure      int64 `json:"unsure,omitempty"`
+	UnsureSince int64 `json:"unsure_since,omitempty"`
+	UnsureLast  int64 `json:"unsure_last,omitempty"`
 }
 
 // Differ is how many answers of the two families differed.
@@ -124,6 +130,16 @@ type ASNShadow struct {
 	since  atomic.Int64
 	v4, v6 counters
 	said   atomic.Int64
+
+	unsure, unsureSince, unsureLast atomic.Int64
+}
+
+// notCompared counts one more in a row that could not be compared.
+func (s *ASNShadow) notCompared(now int64) {
+	if s.unsure.Add(1) == 1 {
+		s.unsureSince.Store(now)
+	}
+	s.unsureLast.Store(now)
 }
 
 // ASN is the daemon's, one for its life: a config reload builds a new bridge
@@ -158,15 +174,19 @@ func (s *ASNShadow) See(ip, asn, asnb string, own func(string) (uint, string, ui
 	switch {
 	case myBuild == 0:
 		c.failed.Add(1)
+		s.notCompared(now)
 	case build != myBuild:
 		c.other.Add(1)
+		s.notCompared(now)
 	case uint64(mine) == native:
 		c.agree.Add(1)
+		s.unsure.Store(0)
 		if native == 0 {
 			c.none.Add(1)
 		}
 	default:
 		c.differ.Add(1)
+		s.unsure.Store(0)
 		if last := s.said.Load(); now-last >= 30 && s.said.CompareAndSwap(last, now) {
 			return fmt.Sprintf("daemon=%d native=%d build=%d", mine, native, build)
 		}
@@ -176,7 +196,11 @@ func (s *ASNShadow) See(ip, asn, asnb string, own func(string) (uint, string, ui
 
 // Read is the comparisons so far.
 func (s *ASNShadow) Read() Compared {
-	return Compared{Since: s.since.Load(), V4: s.v4.read(), V6: s.v6.read()}
+	r := Compared{Since: s.since.Load(), V4: s.v4.read(), V6: s.v6.read(), Unsure: s.unsure.Load()}
+	if r.Unsure > 0 {
+		r.UnsureSince, r.UnsureLast = s.unsureSince.Load(), s.unsureLast.Load()
+	}
+	return r
 }
 
 // DB is one database behind the edge's table.

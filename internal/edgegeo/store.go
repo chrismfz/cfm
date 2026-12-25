@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -39,6 +40,10 @@ type Status struct {
 	Bytes     int       `json:"bytes,omitempty"`
 	Counts    Counts    `json:"counts"`
 	Divided64 int       `json:"divided_64s"`
+	// Odd records were no country or ASN, and are "not known" in the table.
+	Odd int `json:"odd_records,omitempty"`
+	// Kept is the last good table's account, which a failed build keeps.
+	Kept *Kept `json:"kept,omitempty"`
 }
 
 // Load reads and checks the table at Path.
@@ -70,6 +75,10 @@ func LoadStatus() (Status, error) {
 func Update(dirs []string, lim Limits) (wrote bool, st Status, err error) {
 	st.At = time.Now().UTC().Truncate(time.Second)
 	current, before := false, stamp(Path)
+	old, oldErr := LoadStatus()
+	if oldErr == nil {
+		st.Kept = old.Kept
+	}
 	err = guarded(func() (err error) {
 		current, err = update(dirs, lim, &st)
 		return err
@@ -82,9 +91,17 @@ func Update(dirs []string, lim Limits) (wrote bool, st Status, err error) {
 		st.Error = err.Error()
 	}
 	if current {
-		// a refusal of other databases is over once these are back
-		if old, err := LoadStatus(); err == nil && old.Error != "" {
-			_ = os.Remove(StatusPath())
+		// a refusal of other databases is over once these are back; and a
+		// status from before there was a Kept gets one
+		if oldErr != nil || old.Error != "" || old.Kept == nil {
+			if fi, err := os.Stat(Path); err == nil {
+				st.At, st.Bytes = fi.ModTime().UTC().Truncate(time.Second), int(fi.Size())
+			}
+			if oldErr == nil && old.Error == "" {
+				st.Seconds, st.CPU, st.Odd = old.Seconds, old.CPU, old.Odd
+			}
+			st.Counts, st.Divided64 = st.Kept.Counts, st.Kept.Divided64
+			saveStatus(st)
 		}
 		return false, st, nil
 	}
@@ -110,7 +127,7 @@ func update(dirs []string, lim Limits, st *Status) (current bool, err error) {
 	}
 	defer src.Close()
 
-	var last *Table
+	usable := false
 	old, err := os.ReadFile(Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -118,26 +135,103 @@ func update(dirs []string, lim Limits, st *Status) (current bool, err error) {
 		// not "no table": there would be nothing to compare the new one with
 		return false, err
 	default:
-		if last, err = Decode(old); err != nil {
+		// a damaged or a missing table is still measured against what the
+		// status says it was
+		if last, err := Decode(old); err != nil {
 			logging.Logf("[edge-geo] the table there is not usable and is built again: %v", err)
-		} else if last.MadeFrom(src) && !lim.Rebuild {
-			return true, nil
+		} else {
+			usable, st.Kept = true, last.kept()
+			if last.MadeFrom(src) && !lim.Rebuild && readable(Path) {
+				return true, nil
+			}
 		}
 	}
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	t0, cpu0 := time.Now(), threadCPU()
-	b, t, err := makeTable(src, last, lim)
+	b, t, err := makeTable(src, st.Kept, lim)
 	st.Seconds, st.CPU = time.Since(t0).Seconds(), (threadCPU() - cpu0).Seconds()
 	if t != nil {
-		st.Counts, st.Divided64 = t.Counts(), t.Divided64
+		st.Counts, st.Divided64, st.Odd = t.Counts(), t.Divided64, t.Odd
 	}
 	if err != nil {
+		if !usable {
+			err = fmt.Errorf("%w; there is no usable table", err)
+		}
 		return false, err
 	}
-	st.Bytes = len(b)
-	return false, writeAtomic(Path, b)
+	if err := writeAtomic(Path, b); err != nil {
+		return false, err
+	}
+	st.Bytes, st.Kept = len(b), t.kept()
+	return false, nil
+}
+
+// readable says that the edge takes the file at path: the daemon's own, and
+// readable by a worker (writeAtomic's mode).
+func readable(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o644 {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return !ok || int(st.Uid) == os.Geteuid()
+}
+
+// behindGrace is how long new databases may wait for their table: a look every
+// 5 minutes, and a build of seconds.
+const behindGrace = 15 * time.Minute
+
+// arrived is when p came to be there: a copy can keep an old mtime.
+func arrived(p string) (time.Time, bool) {
+	fi, err := os.Stat(p)
+	if err != nil {
+		return time.Time{}, false
+	}
+	at := fi.ModTime()
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		if c := time.Unix(st.Ctim.Unix()); c.After(at) {
+			at = c
+		}
+	}
+	return at, true
+}
+
+// Behind says why t, the table at Path, is not made from the databases in dirs,
+// "" when it is, or when they are too new to tell. The daemon's own lookups
+// follow the databases whatever becomes of the table, so a table that is
+// behind answers other than the daemon.
+func Behind(t *Table, dirs []string, now time.Time) (why string) {
+	err := guarded(func() error {
+		country, err := enrich.FindGeoFile(dirs, enrich.CountryFileName)
+		if err != nil {
+			return err
+		}
+		asn, err := enrich.FindGeoFile(dirs, enrich.ASNFileName)
+		if err != nil {
+			return err
+		}
+		src, err := OpenSources(country, asn)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		// not MadeFrom: a new builder's first minute is not "behind"
+		if t.Country == dbOf(src.Country) && t.ASN == dbOf(src.ASN) {
+			return nil
+		}
+		for _, p := range []string{country, asn} {
+			if at, ok := arrived(p); ok && now.Sub(at) < behindGrace {
+				return nil
+			}
+		}
+		return errors.New("it was not made from the databases on disk")
+	})
+	if err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // buildTable is Build (a var for tests).
@@ -145,19 +239,22 @@ var buildTable = Build
 
 // makeTable builds, checks and encodes; the table comes back with an error
 // too, for its counts.
-func makeTable(src *Sources, last *Table, lim Limits) ([]byte, *Table, error) {
+func makeTable(src *Sources, last *Kept, lim Limits) ([]byte, *Table, error) {
 	t, err := buildTable(src)
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := t.refuse(last, lim); err != nil {
-		return nil, t, fmt.Errorf("refused, the table there stays: %w", err)
+		return nil, t, fmt.Errorf("the new table is refused: %w", err)
 	}
 	b, err := t.Encode()
 	if err != nil {
 		return nil, t, err
 	}
 	// What is checked is what is written, read back as the edge will.
+	if len(b) > maxBytes && !lim.AcceptShrink {
+		return nil, t, fmt.Errorf("the built table has %d bytes, over the %d the edge takes", len(b), maxBytes)
+	}
 	d, err := Decode(b)
 	if err != nil {
 		return nil, t, fmt.Errorf("the built table does not read back: %w", err)
@@ -284,6 +381,9 @@ func look(dirs []string, seen *looked) {
 	case wrote:
 		logging.Logf("[edge-geo] wrote %s: %d bytes, %d IPv4 and %d IPv6 ranges, %d countries, %d ASNs, %.2f s (%.2f s CPU), from %q and %q",
 			Path, st.Bytes, st.Counts.IPv4, st.Counts.IPv6, st.Counts.Countries, st.Counts.ASNs, st.Seconds, st.CPU, st.Country, st.ASN)
+		if st.Odd > 0 {
+			logging.Logf("[edge-geo] %d records were no country or ASN and are not known in the table", st.Odd)
+		}
 	}
 }
 
@@ -292,5 +392,9 @@ func stamp(p string) string {
 	if err != nil {
 		return p + " -\n"
 	}
-	return fmt.Sprintf("%s %d %d\n", p, fi.Size(), fi.ModTime().UnixNano())
+	uid := -1
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		uid = int(st.Uid)
+	}
+	return fmt.Sprintf("%s %d %d %o %d\n", p, fi.Size(), fi.ModTime().UnixNano(), fi.Mode().Perm(), uid)
 }

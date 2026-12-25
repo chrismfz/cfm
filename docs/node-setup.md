@@ -164,6 +164,15 @@ Body facts (rules 418 / 419) come on by themselves at the next CFM package
 deploy with the edge running (`cfm edge body default`); to have them now:
 `cfm edge body on` (`docs/edge-body-facts.md`).
 
+The country and the ASN at the edge come from cfm-edge's own table, on by
+default: `install-edge.sh` and every package deploy run `cfm edge geo default`,
+which leaves an operator's `cfm edge geo off` alone. The daemon makes the table
+from the databases its updater downloads (MaxMind with a key, IPLocate's free
+ones without), a minute after its start or within five of the download; until
+then the daemon answers (a WAF exclude by country or ASN does not match yet).
+Where a database is there and no table, `default` makes the table first. Check: `cfm edge geo`, and `native-geo` in `cfm edge
+check`.
+
 ## 6. Afterwards
 
 - Write the change into the host's own notes (`/root/OPS.md` on the fleet).

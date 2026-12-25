@@ -233,11 +233,6 @@ func TestRecordsLongerThanA64(t *testing.T) {
 }
 
 func TestBuildRefusesWhatItCannotRead(t *testing.T) {
-	bad := cityTree(24)
-	bad.Nets = append(bad.Nets, mmdbtest.Net{CIDR: "5.0.0.0/8", Record: city("Greece")})
-	if _, err := Build(open(t, &bad, nil)); err == nil || !strings.Contains(err.Error(), `country "Greece"`) {
-		t.Errorf("a country that is not two letters: %v", err)
-	}
 	// A tree whose node points at itself ends with an error.
 	c := cityTree(24)
 	b := c.Bytes()
@@ -254,6 +249,133 @@ func TestBuildRefusesWhatItCannotRead(t *testing.T) {
 	if _, err := Build(s); err == nil {
 		t.Error("a tree that does not end was built")
 	}
+}
+
+// A record that is no country is not known for its own addresses, and keeps
+// nothing else out; the comparison before a write reads it the same way.
+func TestAnOddRecordIsNotKnown(t *testing.T) {
+	for in, want := range map[string]string{"Greece": "", "A1": "", "-": "", "EUR": "", "gr": "GR"} {
+		dir, put := setup(t)
+		c, a := many(90)
+		c.Nets = append(c.Nets, mmdbtest.Net{CIDR: "5.0.0.0/8", Record: city(in)})
+		put(enrich.CountryFileName, c)
+		put(enrich.ASNFileName, a)
+		wrote, st, err := Update([]string{dir}, Limits{Countries: 10, ASNs: 10})
+		if !wrote || err != nil || (st.Odd > 0) != (want == "") {
+			t.Fatalf("%q: wrote=%v odd=%d err=%v", in, wrote, st.Odd, err)
+		}
+		tb, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := tb.Lookup(net.ParseIP("5.1.2.3")); got.Country != want {
+			t.Errorf("%q: %+v, want %q", in, got, want)
+		}
+		src, err := OpenSources(st.Country, st.ASN)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := Check(tb, src); err != nil || r.Wrong != 0 {
+			t.Errorf("%q: the check: %+v %v", in, r, err)
+		}
+		src.Close()
+	}
+}
+
+// The last good table is measured against also when it is damaged or gone, and
+// a table the edge cannot open is written again.
+func TestTheLastGoodTableIsRemembered(t *testing.T) {
+	lim := Limits{Countries: 10, ASNs: 10}
+	for name, harm := range map[string]func() error{
+		"damaged": func() error { return os.Truncate(Path, 100) },
+		"gone":    func() error { return os.Remove(Path) },
+	} {
+		dir, put := setup(t)
+		c, a := many(90)
+		small, _ := many(50)
+		put(enrich.CountryFileName, c)
+		put(enrich.ASNFileName, a)
+		if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil {
+			t.Fatal(wrote, err)
+		}
+		put(enrich.CountryFileName, small)
+		if err := harm(); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // a refusal keeps the memory for the next try
+			if wrote, _, err := Update([]string{dir}, lim); wrote || err == nil || !strings.Contains(err.Error(), "the last table had 90") || !strings.Contains(err.Error(), "no usable table") {
+				t.Fatalf("%s: wrote=%v err=%v", name, wrote, err)
+			}
+		}
+		put(enrich.CountryFileName, c)
+		if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil {
+			t.Fatalf("%s, the good database is back: wrote=%v err=%v", name, wrote, err)
+		}
+		// a status from before this was kept gets it from the table
+		if err := os.Remove(StatusPath()); err != nil {
+			t.Fatal(err)
+		}
+		if wrote, _, err := Update([]string{dir}, lim); wrote || err != nil {
+			t.Fatal(wrote, err)
+		}
+		if st, err := LoadStatus(); err != nil || st.Kept == nil || st.Kept.Counts.Countries != 90 || st.Bytes == 0 {
+			t.Errorf("%s: %+v %v", name, st, err)
+		}
+		if os.Geteuid() == 0 {
+			was := stamp(Path)
+			if err := os.Chown(Path, 65534, -1); err != nil {
+				t.Fatal(err)
+			}
+			if stamp(Path) == was {
+				t.Error("another owner is not seen")
+			}
+			if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil || !readable(Path) {
+				t.Errorf("%s: another owner's table: wrote=%v err=%v", name, wrote, err)
+			}
+		}
+		if err := os.Chmod(Path, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if wrote, _, err := Update([]string{dir}, lim); !wrote || err != nil || !readable(Path) {
+			t.Errorf("%s: an unreadable table: wrote=%v err=%v", name, wrote, err)
+		}
+	}
+}
+
+func TestBehind(t *testing.T) {
+	dir, put := setup(t)
+	c, a := many(90)
+	put(enrich.CountryFileName, c)
+	put(enrich.ASNFileName, a)
+	if _, _, err := Update([]string{dir}, Limits{}); err != nil {
+		t.Fatal(err)
+	}
+	tb, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	is := func(why string, at time.Time, want string) {
+		t.Helper()
+		if got := Behind(tb, []string{dir}, at); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", why, got, want)
+		}
+	}
+	is("current", now.Add(time.Hour), "")
+	small, _ := many(50)
+	put(enrich.CountryFileName, small)
+	// a copy that keeps its old time
+	if err := os.Chtimes(filepath.Join(dir, enrich.CountryFileName), now.Add(-48*time.Hour), now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	is("a new one, just now", now, "")
+	is("a new one, an hour ago", now.Add(time.Hour), "not made from")
+	for _, f := range []string{enrich.CountryFileName, enrich.ASNFileName} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	is("none", now, "no geo database")
 }
 
 func TestDecodeRefusesADamagedFile(t *testing.T) {
@@ -713,7 +835,11 @@ func TestRefuse(t *testing.T) {
 		{"half the addresses lost, another source", tab(KindIPLocate, 3000, 5), DefaultLimits, last, false},
 		{"accepted", tab(KindMaxMind, 1500, 5), Limits{AcceptShrink: true}, last, true},
 	} {
-		if err := x.now.refuse(x.last, x.lim); (err == nil) != x.ok {
+		var last *Kept
+		if x.last != nil {
+			last = x.last.kept()
+		}
+		if err := x.now.refuse(last, x.lim); (err == nil) != x.ok {
 			t.Errorf("%s: %v", x.name, err)
 		}
 	}
@@ -734,7 +860,7 @@ func TestRefuse(t *testing.T) {
 			for i := range v[:len(v)*2/3] {
 				v[i] = uint32(len(x.pairs) - 2)
 			}
-			err := x.refuse(last, Limits{})
+			err := x.refuse(last.kept(), Limits{})
 			if err == nil || !strings.Contains(err.Error(), family) || !strings.Contains(err.Error(), name) {
 				t.Errorf("two thirds of %s lost the %s: %v", family, name, err)
 			}
@@ -756,7 +882,7 @@ func TestRefuse(t *testing.T) {
 	} {
 		l, n := tab(KindMaxMind, 3000, 0), tab(x.kind, 3000, 0)
 		l.Country.Build, l.ASN.Build, n.Country.Build, n.ASN.Build = x.last, x.last, x.now, x.now
-		if err := n.refuse(l, Limits{}); (err == nil) != x.ok {
+		if err := n.refuse(l.kept(), Limits{}); (err == nil) != x.ok {
 			t.Errorf("%s: %v", x.name, err)
 		}
 	}
@@ -784,7 +910,7 @@ func TestRefuse(t *testing.T) {
 		{100, 150, Limits{}, true},
 		{100, 151, Limits{}, false},
 	} {
-		if err := div(x.now).refuse(div(x.last), x.lim); (err == nil) != x.ok || err != nil && !strings.Contains(err.Error(), "--accept-shrink") {
+		if err := div(x.now).refuse(div(x.last).kept(), x.lim); (err == nil) != x.ok || err != nil && !strings.Contains(err.Error(), "--accept-shrink") {
 			t.Errorf("%+v: %v", x, err)
 		}
 	}

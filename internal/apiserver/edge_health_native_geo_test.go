@@ -18,13 +18,19 @@ import (
 func TestNativeGeoFinding(t *testing.T) {
 	dir := t.TempDir()
 	oDrop, oAsk, oTable, oASN, oPorts, oPath := edgeHealthGeoDropIn, edgeHealthGeoAsk, edgeHealthGeoTable, edgeHealthGeoASN, edgeHealthCertPorts, edgegeo.Path
+	oStatus, oBehind := edgeHealthGeoStatus, edgeHealthGeoBehind
 	t.Cleanup(func() {
+		edgeHealthGeoStatus, edgeHealthGeoBehind = oStatus, oBehind
 		edgeHealthGeoDropIn, edgeHealthGeoAsk, edgeHealthGeoTable, edgeHealthGeoASN, edgeHealthCertPorts, edgegeo.Path = oDrop, oAsk, oTable, oASN, oPorts, oPath
 	})
 	edgeHealthGeoDropIn, edgegeo.Path = filepath.Join(dir, "cfm-geo.conf"), filepath.Join(dir, "edge-geo.bin")
 	edgeHealthCertPorts = func() (int, int) { return 9080, 9043 }
 
 	now := time.Unix(1766620800, 0)
+	var build edgegeo.Status
+	behind := ""
+	edgeHealthGeoStatus = func() (edgegeo.Status, error) { return build, nil }
+	edgeHealthGeoBehind = func(*edgegeo.Table, time.Time) string { return behind }
 	day := int64(86400)
 	old := now.Add(-time.Hour)
 	if err := os.WriteFile(edgegeo.Path, nil, 0o644); err != nil {
@@ -48,6 +54,11 @@ func TestNativeGeoFinding(t *testing.T) {
 	asnBad := asnOK
 	asnBad.V6.Differ = 1
 
+	asnUnsure, asnWaits := asnOK, asnOK
+	asnUnsure.Unsure, asnUnsure.UnsureSince, asnUnsure.UnsureLast = 5000, now.Unix()-3600, now.Unix()-60
+	// a new database, then nobody for an hour
+	asnWaits.Unsure, asnWaits.UnsureSince, asnWaits.UnsureLast = 5000, now.Unix()-3700, now.Unix()-3600
+
 	// where the table decides
 	const nat = "cfm_geo_table /x;\nmap 1 $cfm_geo_native { default on; }\n"
 	by := func(stats, who string, native, lua, ago int64) string {
@@ -64,8 +75,15 @@ func TestNativeGeoFinding(t *testing.T) {
 		askErr                    error
 		asn                       edgenative.Compared
 		sev, text                 string
+		buildErr, behind          string
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
+		{name: "a failed build", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, buildErr: "refused: only 10", behind: "not made from", sev: "warn", text: "last build failed: refused: only 10"},
+		{name: "one that failed next to a current table", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, buildErr: "no space", sev: "ok", text: "agrees with CFM"},
+		{name: "not renewed", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, behind: "not made from", sev: "warn", text: "is not renewed, while the daemon's own lookups use the new databases: not made from"},
+		{name: "ASNs of another database for an hour", drop: natAlone, stats: alone(1600, 3, 60), asn: asnUnsure, sev: "warn", text: "not compared any more: the last 5000"},
+		{name: "for a minute, an hour ago", drop: natAlone, stats: alone(1600, 3, 60), asn: asnWaits, sev: "ok", text: "agrees with CFM"},
+		{name: "nobody decided", drop: "-", stats: by(stats("off", "null", "null", "null"), "lua", 0, 0, 0), sev: "warn", text: "nothing turned it on or off"},
 		{name: "off", drop: "-", sev: "ok", text: "does not read"},
 		{name: "commented out", drop: "# cfm_geo_table /x;", sev: "ok", text: "does not read"},
 		{name: "old config", askErr: edgenative.ErrOldEdge, sev: "unknown", text: "cannot ask"},
@@ -86,7 +104,7 @@ func TestNativeGeoFinding(t *testing.T) {
 		{name: "decides, and differs", drop: nat, stats: by(stats("shadow", good, "null", `{"since":1,"v6":{"agree":1,"differ":1}}`), "native", 1600, 0, 0), asn: asnOK, sev: "warn", text: "differ on 1 countries"},
 		{name: "off, not reloaded: decides", drop: "-", stats: by(sh, "native", 1600, 0, 0), sev: "warn", text: "still decides by"},
 		{name: "off, not reloaded: shadow", drop: "-", stats: sh, sev: "warn", text: "still reads"},
-		{name: "off, and so it says", drop: "-", stats: by(stats("off", "null", "null", "null"), "lua", 0, 0, 0), sev: "ok", text: "does not read"},
+		{name: "off, and so it says", drop: "# Written by `cfm edge geo off`\n", stats: by(stats("off", "null", "null", "null"), "lua", 0, 0, 0), sev: "ok", text: "does not read"},
 		{name: "off, no answer", drop: "-", askErr: errors.New("refused"), sev: "ok", text: "does not read"},
 		{name: "often without an answer", drop: nat, stats: by(sh, "native", 1600, 20, 60), asn: asnOK, sev: "warn", text: "often has no answer"},
 		{name: "often, an hour ago", drop: nat, stats: by(sh, "native", 1600, 20, 3600), asn: asnOK, sev: "ok", text: "agrees with CFM"},
@@ -128,6 +146,7 @@ func TestNativeGeoFinding(t *testing.T) {
 			}
 			return st, errors.Join(err, x.askErr)
 		}
+		build.Error, behind = x.buildErr, x.behind
 		edgeHealthGeoTable = func() (*edgegeo.Table, error) { return file, nil }
 		edgeHealthGeoASN = func() edgenative.Compared { return x.asn }
 		f := nativeGeoFinding(context.Background(), x.engine, now, &severityTracker{})
