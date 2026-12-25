@@ -281,7 +281,7 @@ be lost.
   `/cpanelwebcall*`. API-credential brute force is not covered; human entry and
   plain `/login` POSTs are. Transfers and the API must never break.
 - **Country / ASN / ip policy.** Only `deny` acts, on the login pages: the
-  daemon's decision, or the edge before it with `EDGE_CLIENT_DENY = enforce`
+  daemon's decision, or the edge before it with `EDGE_CLIENT_DENY = enforce`, the default
   (`docs/edge-health.md` check O), under `PANEL_DECISION_MODE` (default
   `enforce`). Its 403 is logged `cfm_block_policy`, which the 403 counters skip,
   as on the web. Same limit as above.
@@ -746,7 +746,7 @@ among people with real input):
 | `CHALLENGE_V2_PATHS_REJECT_BAN` | 2 | Failed visits before a malpath ban; 0 = off |
 | `CHALLENGE_UNSOLVED_HOLD` / `_LOG_REASONS` | `enforce` / `CHALLENGE_UNIQHOSTS_IP` | The unsolved-challenge hold, and the reasons kept at log |
 | `FP_POLICY` / `FP_POLICY_ALLOW_FPS` | 1 / — | Every operator fingerprint and geo policy; 0 kills all kinds |
-| `EDGE_CLIENT_DENY` | `log` | Who matches an armed country / ASN / ip `deny`: the daemon, with the edge's own answer compared (`log`), or the edge first (`enforce`; `docs/edge-health.md` check O) |
+| `EDGE_CLIENT_DENY` | `enforce` | Who matches an armed country / ASN / ip `deny`: the daemon, with the edge's own answer compared (`log`), or the edge first (`enforce`; `docs/edge-health.md` check O) |
 | `PANEL_FP_POLICY_MODE` | `enforce` | Fingerprint `deny` on the panel ports (`off` / `logonly` / `enforce`) |
 | `EDGE_OK_IP_TTL` (was `OPENRESTY_OK_IP_TTL`) | 0 | Per-IP pass after a solve. Keep at 0 |
 | `CHALLENGE_COOKIE_LIFE` / `CHALLENGE_COOKIE_REFRESH` | `CHALLENGE_COOLDOWN` / 1 | Clearance lifetime; sliding re-mint |
@@ -869,7 +869,7 @@ tells.
 | open | **Cookie ↔ stack and in-request contradictions** (N6 step 4) | After 1–2 weeks of JA4 corpus: may a contradiction raise to a challenge (§1.2)? Name the known interceptors (`1711a4c0508c`, `2ec1d3ef0f25`, Cisco Umbrella …) so they never count |
 | open | **R1** challenge prior from IP reputation (operator-armed, default off) | R0's measured FP rate (R0 exit: 4 weeks from 2026-12-01) |
 | open | **R2** edge 403 for a corroborated datacenter key (≥ 2 nodes) | A clean month of R1 |
-| built 2026-12-15 | **C1** "Challenge + click" (`confirm` on a `challenge_v2` policy: fingerprint, ip, country, ASN; §7.1) | An emergency lever the operator arms in cfm-web with an expiry. Scope care stays: `c28caa00` is also Greek Android Chrome (3 206 e-nautilia.gr readers asked in 4 h), so a fleet-wide click on it costs people a click; per-vhost scoping is not built. A client already cleared passes a challenge or click policy until its cookie expires (60 m); a deny reaches it at once (`cfm.lua` Step 2b asks `/nginx/ippolicy` while a client deny is armed) |
+| built 2026-12-15 | **C1** "Challenge + click" (`confirm` on a `challenge_v2` policy: fingerprint, ip, country, ASN; §7.1) | An emergency lever the operator arms in cfm-web with an expiry. Scope care stays: `c28caa00` is also Greek Android Chrome (3 206 e-nautilia.gr readers asked in 4 h), so a fleet-wide click on it costs people a click; per-vhost scoping is not built. A client already cleared passes a challenge or click policy until its cookie expires (60 m); a deny reaches it at once (`cfm.lua` Step 2b matches it at the edge, or asks `/nginx/ippolicy`, while a client deny is armed) |
 | open | **C3** the click's shape (`v2_clk`) as a tell | Once farms click: farm clicks against people's; never alone |
 | open | **C5** `challenge_ask_missed` into R0 | The node side is built; the cfm-web signal type, then a read of who leaves asks unclicked on many vhosts |
 | open | **Candidate 5** `CHALLENGE_V2_ENFORCE` | A switch that turns rejects into `would_v2` and keeps the telemetry |

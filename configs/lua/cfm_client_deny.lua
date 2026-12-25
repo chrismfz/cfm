@@ -10,8 +10,8 @@
 --                              next to the daemon's, counted (the log mode).
 --   stats()                    for cfm_native.stats().
 --
--- [webdetector] EDGE_CLIENT_DENY says which: log (the default, deny() is
--- always nil), enforce, off. It comes with the list.
+-- [webdetector] EDGE_CLIENT_DENY says which: enforce (the default), log
+-- (deny() is always nil), off. It comes with the list.
 --
 -- The daemon serves the live denies at GET /nginx/clientdeny
 -- (internal/webdetector/client_deny_feed.go). Each worker keeps its own copy

@@ -1102,7 +1102,7 @@ func init() {
 			kvBool(kv, "FP_POLICY", true),
 			csvKV(kv, "FP_POLICY_ALLOW_FPS"),
 		)
-		// EDGE_CLIENT_DENY (default log): whether the edge decides a country /
+		// EDGE_CLIENT_DENY (default enforce): whether the edge decides a country /
 		// ASN / ip deny itself (webdetector/client_deny_feed.go).
 		webdet.SetEdgeClientDenyMode(cleanScalar(kv["EDGE_CLIENT_DENY"]))
 

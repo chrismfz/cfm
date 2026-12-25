@@ -848,7 +848,8 @@ carries it, then removed with its `edge-native/` record:
      "no policy". P10's rule stands: an ASN's reputation never arms alone
      (`challenge-arming.md` §6.6). The challenge itself (page, PoW,
      verify) stays with the daemon. *The Deny is built (2026-12-25,
-     `EDGE_CLIENT_DENY`, compared only by default): `cfm_client_deny.lua`
+     `EDGE_CLIENT_DENY`; on all 8 nodes and the default the same day, after
+     a test deny: 178 both deny, 0 only one): `cfm_client_deny.lua`
      matches the daemon's list with the native country and ASN
      (`docs/edge-health.md` check O), on the panel ports' login pages too.
      The challenge tiers are not.*

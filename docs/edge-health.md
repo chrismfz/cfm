@@ -646,16 +646,17 @@ IPv6 apart:
 
 ### O. The edge's own match of the client denies (`client-deny`)
 
-An armed country / ASN / ip deny (cfm-web, Emergency arms) is matched by the
-daemon, which the edge asks. `cfm_client_deny.lua` matches it at the edge, from
-the daemon's own list (`GET /nginx/clientdeny`, refreshed every 5 s per worker).
+An armed country / ASN / ip deny (cfm-web, Emergency arms) is matched at the
+edge by `cfm_client_deny.lua`, from the daemon's own list (`GET
+/nginx/clientdeny`, refreshed every 5 s per worker), and by the daemon, which
+the edge asks when it is not sure.
 `[webdetector] EDGE_CLIENT_DENY`:
 
-- `log` (default): the daemon decides. Each decision it makes while a deny is
+- `log`: the daemon decides. Each decision it makes while a deny is
   armed names the list it used (`policy_set`), and the edge counts its own
   answer next to it when it holds the same list. Decisions served from the
   edge's cache are not compared.
-- `enforce`: a match at the edge is the 403, for a cleared client (Step 2b) and
+- `enforce` (default): a match at the edge is the 403, for a cleared client (Step 2b) and
   for the rest (Step 3), logged `cfm_block_policy` as the daemon's is. With no
   match, or in doubt, the daemon is asked as before.
 - `off`: no list.
@@ -689,7 +690,10 @@ when there is none and the daemon did not answer the last question. The list is 
 the one worker that answered; the counts are the node's (`cfm_metrics`, zero
 after an edge restart).
 
-Before `enforce`, arm a deny for an address of your own and visit through the
+The comparison exists only in `log`: with `enforce` the check cannot see the
+two differ, only what the edge refused (`denied`). To compare again (a new geo
+database format, a change to the match), set `EDGE_CLIENT_DENY = log` on a
+node, arm a deny for an address of your own and visit through the
 edge with no clearance cookie (a private window: Step 2b refuses a cleared
 client without a decision to compare): `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
 `IGNORE_IPS`, which the daemon lets through before it looks at policies.

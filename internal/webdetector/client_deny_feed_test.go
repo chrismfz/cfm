@@ -130,6 +130,12 @@ func TestClientDenyFeedModes(t *testing.T) {
 		t.Fatalf("without a token: %d", rec.Code)
 	}
 
+	// Unset: the edge decides.
+	if _, d := clientDenyFeed(t, b, ""); d.Mode != "enforce" {
+		t.Errorf("the default: %+v", d)
+	}
+	SetEdgeClientDenyMode("log")
+
 	// Nothing armed: a list, empty, and no name for it.
 	if _, d := clientDenyFeed(t, b, ""); d.Mode != "log" || d.Set != "" || len(d.Country)+len(d.ASN)+len(d.Net) != 0 {
 		t.Errorf("nothing armed: %+v", d)
@@ -191,6 +197,7 @@ func TestClientDenyFeedModes(t *testing.T) {
 func TestDecisionNamesTheDenySet(t *testing.T) {
 	resetClientDeny(t)
 	b := NewNginxBridge("/tmp/clientdeny-test3.sock", "tok", time.Minute, time.Minute)
+	SetEdgeClientDenyMode("log")
 	decide := func(country string) map[string]any {
 		req := httptest.NewRequest("GET", "/nginx/decision?ip=203.0.113.77&host=shop.example.com&uri=/&method=GET&country="+country, nil)
 		req.Header.Set("X-CFM-Token", "tok")
@@ -226,7 +233,7 @@ func TestClientDenyFeedBeforeTheFirstPull(t *testing.T) {
 	fpPolicies.mu.Lock()
 	fpPolicies.lastSet = time.Time{}
 	fpPolicies.mu.Unlock()
-	for _, q := range []string{"", "?set=&mode=log"} {
+	for _, q := range []string{"", "?set=&mode=enforce"} {
 		if raw, _ := clientDenyFeed(t, b, q); raw["wait"] != true || raw["set"] != nil || raw["same"] != nil {
 			t.Errorf("before the first pull%s: %v", q, raw)
 		}
@@ -235,7 +242,7 @@ func TestClientDenyFeedBeforeTheFirstPull(t *testing.T) {
 	if raw, d := clientDenyFeed(t, b, ""); raw["wait"] != nil || d.Mode != "off" {
 		t.Errorf("off: %v", raw)
 	}
-	SetEdgeClientDenyMode("")
+	SetEdgeClientDenyMode("log")
 	ConfigureFingerprintPolicyEnforcement(false, nil)
 	if raw, _ := clientDenyFeed(t, b, ""); raw["wait"] != nil {
 		t.Errorf("FP_POLICY = 0: %v", raw)
