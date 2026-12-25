@@ -34,19 +34,36 @@ func clientDenyFinding(ctx context.Context, engine string, sev *severityTracker)
 	ev := map[string]any{"edge": d, "measured": compared > 0}
 	line := fmt.Sprintf("%d both deny / %d neither / %d only the edge / %d only the daemon / %d not known at the edge", d.AgreeDeny, d.AgreeNone, d.EdgeOnly, d.DaemonOnly, d.Unsure)
 	now := time.Now()
-	if d.EdgeOnly+d.DaemonOnly > 0 && now.Sub(time.Unix(d.DifferAt, 0)) < clientDenyDifferFor {
+	differ := d.EdgeOnly+d.DaemonOnly > 0
+	ago := now.Sub(time.Unix(d.DifferAt, 0)).Round(time.Second)
+	if differ && ago < clientDenyDifferFor {
 		return sev.add(check, "warn", "the edge and the daemon differ on who an armed client deny covers: "+line, ev,
-			"kind=client_deny in the edge's error log; keep [webdetector] EDGE_CLIENT_DENY = log")
+			"kind=client_deny in the edge's error log; [webdetector] EDGE_CLIENT_DENY = log lets the daemon decide")
 	}
-	if age := now.Sub(time.Unix(int64(d.OKAt), 0)); d.Entries > 0 && age > clientDenyStale {
-		return sev.add(check, "warn", fmt.Sprintf("the edge's list of the armed client denies was last confirmed %s ago: the daemon does not answer it, or has not read the policies since its start; the edge keeps the list 10 min",
-			age.Round(time.Second)), ev, "kind cfm_client_deny in the edge's error log")
+	confirmed := "never"
+	if d.OKAt > 0 {
+		confirmed = now.Sub(time.Unix(int64(d.OKAt), 0)).Round(time.Second).String() + " ago"
+	}
+	if stale := now.Sub(time.Unix(int64(d.OKAt), 0)) > clientDenyStale; stale && d.Entries > 0 {
+		why := "nothing refreshed it since"
+		if d.Waiting {
+			why = "the daemon has not read the policies since its start"
+		} else if d.Failed {
+			why = "the daemon does not answer"
+		}
+		return sev.add(check, "warn", fmt.Sprintf("the edge's list of the armed client denies was last confirmed %s: %s. It is used for 10 min without an answer", confirmed, why), ev,
+			"[cfm_client_deny] in the edge's error log")
+	} else if stale && d.Failed {
+		return sev.add(check, "unknown", "the edge has no list of the armed client denies: its last question to the daemon failed (last confirmed "+confirmed+")", ev,
+			"[cfm_client_deny] in the edge's error log")
 	}
 	note := ""
 	if d.ASNEntries && (st.Decides == nil || st.Decides.By != "native") {
 		note = "; an ASN deny is the daemon's alone here: the edge does not know the ASN (cfm edge geo native on)"
 	}
 	switch {
+	case d.Waiting && d.Entries == 0:
+		return sev.add(check, "ok", "the daemon decides the client denies; it has not read any policy from cfm-web since its start", ev, "")
 	case d.Mode == "enforce" && d.Entries == 0:
 		return sev.add(check, "ok", "the edge would refuse the clients of an armed deny itself: none is armed", ev, "")
 	case d.Mode == "enforce":
@@ -55,6 +72,8 @@ func clientDenyFinding(ctx context.Context, engine string, sev *severityTracker)
 		return sev.add(check, "ok", "the daemon decides the client denies; the edge has no list (EDGE_CLIENT_DENY = off, or not asked yet)", ev, "")
 	case compared == 0:
 		return sev.add(check, "ok", fmt.Sprintf("the daemon decides the client denies, nothing compared yet (%d armed, %d not known at the edge)%s", d.Entries, d.Unsure, note), ev, "")
+	case differ:
+		return sev.add(check, "ok", fmt.Sprintf("the daemon decides the client denies; the edge's answer differed, the last time %s ago: %s%s", ago, line, note), ev, "")
 	case d.AgreeDeny == 0:
 		return sev.add(check, "ok", "the daemon decides the client denies; no covered client was compared yet: "+line+note, ev, "")
 	}

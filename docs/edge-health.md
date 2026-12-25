@@ -675,12 +675,14 @@ at its next pull.
 
 The ASN is known at the edge only where `cfm edge geo native on`; elsewhere a
 client that only an ASN deny covers is the daemon's, and the finding says so.
-`warn` too when the list was not confirmed for a minute. The list is that of
+`warn` too when a list with denies was not confirmed for a minute; `unknown`
+when there is none and the daemon did not answer the last question. The list is that of
 the one worker that answered; the counts are the node's (`cfm_metrics`, zero
 after an edge restart).
 
 Before `enforce`, arm a deny for an address of your own and visit through the
-edge: `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
+edge with no clearance cookie (a private window: Step 2b refuses a cleared
+client without a decision to compare): `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
 `IGNORE_IPS`, which the daemon lets through before it looks at policies.
 
 ## Output

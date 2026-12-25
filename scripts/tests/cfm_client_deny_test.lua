@@ -189,7 +189,7 @@ do
   m = world()
   replies = { { 200, "wait" }, { 200, "ru" }, { 200, "wait" }, { 200, "none" } }
   m.deny("x"); run_timers()
-  check(#logs == 0 and not m.stats().failed and #timers == 0, "no policies yet and no list: nothing is wrong")
+  check(#logs == 0 and not m.stats().failed and m.stats().waiting and #timers == 0, "no policies yet and no list: nothing is wrong")
   now = NOW + 5
   m.deny("x"); run_timers()
   now = NOW + 10
@@ -214,6 +214,15 @@ do
   now = NOW + 605
   m.deny("x"); run_timers()
   check(m.deny("192.0.2.1", "RU") == nil, "for 10 minutes")
+  check(m.stats().failed and m.stats().entries == 0 and due() == 0 and #timers == 0, "then the list is gone, and its timer")
+  -- a clock that goes back makes no list young
+  m = world()
+  replies = { { 200, "ru" } }
+  m.deny("x"); run_timers()
+  now = NOW - 7200
+  check(m.deny("192.0.2.1", "RU") == nil, "a list from the future is not used")
+  run_timers()
+  check(m.stats().entries == 0, "nor kept when the daemon does not answer")
   -- what is not a list changes nothing
   m = world()
   replies = { { 200, "ru" }, { 200, "odd" }, { 200, "ru", 99 }, { 500, "ru" }, { 404, "gone" } }

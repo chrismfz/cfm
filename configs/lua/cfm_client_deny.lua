@@ -51,6 +51,7 @@ local _list                -- { mode =, set =, country =, asn =, v4 =, v6 =, n =
 local _ok_at               -- when the daemon last confirmed it
 local _tried_at            -- when it was last asked
 local _failed = false      -- it did not answer that time
+local _wait = false         -- it answered that it has no policies yet
 local _run = 0             -- the refresh that counts: the last one started
 local _due                 -- a request starts another from here on
 
@@ -187,6 +188,7 @@ function refresh(premature, run)
   if not ok then body, err = nil, body end
   _tried_at = ngx.now()
   local got = body and take(body)
+  _wait = got == "wait" or got == "none"
   if got == "wait" then
     got, err = false, "the daemon has no policies yet"
   elseif got == "none" then
@@ -196,13 +198,16 @@ function refresh(premature, run)
   end
   if not body and code == 404 then
     -- A daemon without the feed: it decides, and nothing is wrong.
-    _list, _ok_at, _failed, _due = nil, nil, false, _tried_at + OLD_SEC
+    _wait, _list, _ok_at, _failed, _due = false, nil, nil, false, _tried_at + OLD_SEC
     return
   end
   if not got and not _failed then
-    ngx.log(ngx.WARN, "[cfm_client_deny] refresh failed: ", tostring(err), " (the last list stays, ", KEEP_SEC, "s at most)")
+    ngx.log(ngx.WARN, "[cfm_client_deny] refresh failed: ", tostring(err),
+      _list and " (the last list stays, " .. KEEP_SEC .. "s at most)" or " (no list: the daemon decides)")
   end
   _failed = got ~= true
+  -- too old to be used, or the clock went back: no list, and no timer for it
+  if _failed and _ok_at and (_tried_at - _ok_at > KEEP_SEC or _tried_at < _ok_at - 1) then _list, _ok_at = nil, nil end
   if _list and _list.n > 0 then
     start(REFRESH_SEC)
   else
@@ -217,6 +222,7 @@ local function current()
   if not _due or now >= _due or _due - now > OLD_SEC + LOST_SEC then start(0) end
   if not _list or not _ok_at then return nil end
   local age = now - _ok_at
+  if age < -1 then return nil end -- the clock went back
   if age <= FRESH_SEC then return _list end
   if _failed and now - _tried_at <= FRESH_SEC and age <= KEEP_SEC then return _list end
   return nil
@@ -316,7 +322,7 @@ end
 -- list: this worker's; the counters: the node's, since the edge's start.
 function _M.stats()
   local out = { mode = _list and _list.mode or nil, set = _list and _list.set or nil, entries = _list and _list.n or 0,
-    asn_entries = _list and _list.has_asn or false, ok_at = _ok_at, failed = _failed }
+    asn_entries = _list and _list.has_asn or false, ok_at = _ok_at, failed = _failed, waiting = _wait }
   local d = ngx.shared.cfm_metrics
   if d then
     out.since = tonumber(d:get(PREFIX .. "since"))

@@ -207,6 +207,7 @@ type ClientDeny struct {
 	ASNEntries bool    `json:"asn_entries"` // an ASN is among them
 	OKAt       float64 `json:"ok_at"`       // when the daemon last confirmed the list
 	Failed     bool    `json:"failed"`
+	Waiting    bool    `json:"waiting"`   // the daemon answered that it has no policies yet
 	DifferAt   int64   `json:"differ_at"` // the last disagreement
 	Since      int64   `json:"since"`
 	Denied     int64   `json:"denied"`
