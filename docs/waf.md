@@ -2875,7 +2875,8 @@ A country or an ASN holds good and bad clients alike, so such an entry
 **What the edge does not know matches nothing, so the rule runs.** The ASN is
 known there only where cfm-edge's own table decides (`cfm edge geo native on`);
 an add on another node answers with a `note` saying so. The country falls back
-to the Lua's GeoLite2 lookup.
+to the Lua's GeoLite2 lookup, unless `cfm edge geo alone on`: then only the
+table knows it too.
 
 **It is the WAF's exclude only.** The same client can still be challenged by
 another part of CFM: in the test on rigel (2026-12-25) the excluded client sent

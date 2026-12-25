@@ -86,6 +86,11 @@ printf '%smap 1 $cfm_geo_native { default on; }\n' "$GEO" >"$tmp/cfm-geo.conf"
 run prestart | grep -q 'cfm edge geo on, then cfm edge geo native on' || fail "native on: the way back is not named"
 [ ! -e "$tmp/cfm-geo.conf" ] && grep -q cfm_geo_native "$tmp/cfm-geo.conf.disabled" || fail "native on: the whole file moves"
 rm -f "$tmp"/cfm-geo.conf.disabled
+# and with `alone on` its map too
+reset "$DROP" $'\177ELF cfm_waf_v1'
+printf '%smap 1 $cfm_geo_native { default on; }\nmap 1 $cfm_geo_alone { default on; }\n' "$GEO" >"$tmp/cfm-geo.conf"
+run prestart | grep -q 'then cfm edge geo native on, then cfm edge geo alone on' || fail "alone on: the way back is not named"
+rm -f "$tmp"/cfm-geo.conf.disabled
 reset "$DROP" $'\177ELF cfm_native_status_v1'
 printf '%s' "$GEO" >"$tmp/cfm-geo.conf"
 run deploy >/dev/null

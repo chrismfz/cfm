@@ -91,6 +91,7 @@ guard() {
     fi
     back="$cmd on"
     grep -q '^[[:space:]]*map .*cfm_geo_native' "$dropin" 2>/dev/null && back="$back, then $cmd native on"
+    grep -q '^[[:space:]]*map .*cfm_geo_alone' "$dropin" 2>/dev/null && back="$back, then $cmd alone on"
     if mv -f "$dropin" "$aside" 2>/dev/null; then
         say "WARNING: $EDGE_BIN lacks $symbol (too old for CFM's $directive): moved $dropin to $aside; the Lua does its work ($back, once cfm-edge has it again)"
         command -v logger >/dev/null 2>&1 &&
