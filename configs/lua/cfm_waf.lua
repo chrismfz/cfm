@@ -632,7 +632,8 @@ local CFG = {
   -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rules 402, 415,
   -- 434, 437 and 438 since 2026-12-24, rules 421 to 425, 430 to 433, 435 and 436
   -- since 2026-12-25 (431, 433, 435 and 436 need engine 4), and rules 403, 404,
-  -- 405, 412, 417 and 439 (engine 5) since the same day; the Lua decides
+  -- 405, 412, 417 and 439 (engine 5) and 401 and 414 (engine 6) since the same
+  -- day; the Lua decides
   -- them all (415 at "native" too: its two waivers need the Lua, and that step is
   -- not built). 426 reads each
   -- uploaded file whole: in the window the Lua decides like the others, past it
@@ -643,7 +644,8 @@ local CFG = {
                     [425] = "shadow", [430] = "shadow", [431] = "shadow", [432] = "shadow",
                     [433] = "shadow", [434] = "shadow", [435] = "shadow", [436] = "shadow",
                     [437] = "shadow", [438] = "shadow", [403] = "shadow", [404] = "shadow",
-                    [405] = "shadow", [412] = "shadow", [417] = "shadow", [439] = "shadow" },
+                    [405] = "shadow", [412] = "shadow", [417] = "shadow", [439] = "shadow",
+                    [401] = "shadow", [414] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1245,7 +1247,8 @@ local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
 -- Rule 402's engine tag is the Lua's own, and so are those of 404, 412, 417 (its
--- caller adds DEEP_), 421 to 426 and 430 to 439.
+-- caller adds DEEP_), 421 to 426 and 430 to 439. For 401 and 414 the caller
+-- compares the kind of name (det.upload_filename_kind, det.upload_archive_kind).
 local function native_tag_same(tag) return tag end
 -- Rule 415's, where the Lua blocks on a short tag that only chance put there: the
 -- engine has a tag of its own for one. Where the Lua blocks on code, that tag is
@@ -2409,6 +2412,17 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_upload_filename, "logonly")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag = det.detect_upload_filename(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[401]), as 402 below. The
+      -- engine says what kind of name it is, the Lua the name too: the kinds are
+      -- compared, and the hit keeps the Lua's words where both say the same.
+      if det.upload_content_applies(headers) then
+        local rid = RULE_IDS.rule_upload_filename
+        local kind = det.upload_filename_kind(tag)
+        local said = native_decide(rid, kind, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.upload_filename_why, body)
+        if said ~= kind then tag = said end
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_UPLOAD_FNAME:" .. tag, ttl, mode, RULE_IDS.rule_upload_filename) then goto done end
@@ -2429,6 +2443,16 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_upload_archive_php, "logonly")
     if mode ~= "disabled" and body_inspect_ok and php_hostile_asset_upload then
       local tag = det.detect_upload_archive_php(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[414]), as 401 above. The
+      -- engine reads every upload's zip: only here does its answer mean a webshell.
+      if det.upload_content_applies(headers) then
+        local rid = RULE_IDS.rule_upload_archive_php
+        local kind = det.upload_archive_kind(tag)
+        local said = native_decide(rid, kind, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.upload_archive_php_why, body)
+        if said ~= kind then tag = said end
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_UPLOAD_FNAME:" .. tag, ttl, mode, RULE_IDS.rule_upload_archive_php) then goto done end
