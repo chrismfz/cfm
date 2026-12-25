@@ -20,6 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **`cfm edge geo alone on|off`: run an edge without the Lua's own country
+  lookup, before it is removed.** Off by default, and only after `cfm edge geo
+  native on`. The edge then never loads `cfm_geo.lua` or libmaxminddb: the
+  country comes from cfm-edge's table, and where that has no answer the daemon
+  looks it up, as it does for the ASN. The country is
+  no longer compared with the Lua's (the ASN, from the same table, still is, by
+  the daemon). Only while the table has no answer: a WAF exclude by country does
+  not match, so the rule runs, and a country deny is the daemon's alone, so it
+  waits for a daemon that is down. Not for a node with `[webdetector] ENRICH =
+  0`: its daemon looks up no country. `edge_health` (`native-geo`) says when it is on, how many
+  countries were left to the daemon, and when the edge was not reloaded into or
+  out of it. `cfm edge geo alone off` puts the Lua back.
+
 ### Changed
 - **WAF rules 401 and 414 (an upload with a file name a server may run, a zip with
   PHP in it on a Joomla asset upload) also run in cfm-edge's native engine, in

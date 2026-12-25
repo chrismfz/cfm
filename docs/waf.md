@@ -2911,7 +2911,14 @@ A country or an ASN holds good and bad clients alike, so such an entry
 **What the edge does not know matches nothing, so the rule runs.** The ASN is
 known there only where cfm-edge's own table decides (`cfm edge geo native on`);
 an add on another node answers with a `note` saying so. The country falls back
-to the Lua's GeoLite2 lookup.
+to the Lua's GeoLite2 lookup, unless `cfm edge geo alone on`: then only the
+table knows it too.
+
+**It is the WAF's exclude only.** The same client can still be challenged by
+another part of CFM: in the test on rigel (2026-12-25) the excluded client sent
+five requests without a User-Agent and got `CHALLENGE_NO_UA`. That needs a
+challenge exclude. To try an exclude, first see the rule fire without it: 201
+scores a missing `Accept` and `Referer` on a POST, not on a plain GET.
 
 Remove such an entry with the same `--country` / `--asn`; without them the
 command means the entry on every client.

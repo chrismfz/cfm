@@ -55,6 +55,10 @@ func TestNativeGeoFinding(t *testing.T) {
 	}
 	sh := stats("shadow", good, "null", agree)
 
+	const natAlone = nat + edgenative.GeoAloneLine + "\n"
+	alone := func(native, none, ago int64) string {
+		return strings.TrimSuffix(sh, "}") + fmt.Sprintf(`,"geo_decides":{"by":"native","alone":true,"native":%d,"none":%d,"none_at":%d}}`, native, none, now.Unix()-ago)
+	}
 	for _, x := range []struct {
 		name, engine, drop, stats string
 		askErr                    error
@@ -87,6 +91,16 @@ func TestNativeGeoFinding(t *testing.T) {
 		{name: "often without an answer", drop: nat, stats: by(sh, "native", 1600, 20, 60), asn: asnOK, sev: "warn", text: "often has no answer"},
 		{name: "often, an hour ago", drop: nat, stats: by(sh, "native", 1600, 20, 3600), asn: asnOK, sev: "ok", text: "agrees with CFM"},
 		{name: "decides, nothing loaded", drop: nat, stats: by(stats("shadow", "null", "null", agree), "native", 0, 9, 1), sev: "warn", text: "the Lua and the daemon answer"},
+		{name: "alone", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, sev: "ok", text: "without the Lua's, and agrees with CFM: country not compared (the Lua's lookup is not loaded); ASN IPv4 40 agree"},
+		{name: "alone: the counts", drop: natAlone, stats: alone(1600, 3, 60), asn: asnOK, sev: "ok", text: "; 1600 countries from the table, 3 left to the daemon"},
+		{name: "alone, no ASN compared", drop: natAlone, stats: alone(1600, 0, 0), sev: "ok", text: "not compared enough yet"},
+		{name: "alone, an ASN differs", drop: natAlone, stats: alone(1600, 0, 0), asn: asnBad, sev: "warn", text: "0 countries and 1 ASNs"},
+		{name: "alone, often without an answer", drop: natAlone, stats: alone(1600, 20, 60), asn: asnOK, sev: "warn", text: "often has no answer"},
+		{name: "alone, often, an hour ago", drop: natAlone, stats: alone(1600, 20, 3600), asn: asnOK, sev: "ok", text: "agrees with CFM"},
+		{name: "alone, nothing loaded", drop: natAlone, stats: strings.Replace(alone(0, 9, 1), good, "null", 1), sev: "warn", text: "only the daemon answers"},
+		{name: "not reloaded into alone", drop: natAlone, stats: by(sh, "native", 1600, 0, 0), asn: asnOK, sev: "warn", text: "still loads it"},
+		{name: "not reloaded out of alone", drop: nat, stats: alone(1600, 0, 0), asn: asnOK, sev: "warn", text: "leaves the Lua's country lookup out, but"},
+		{name: "alone, off and not reloaded", drop: "-", stats: alone(1600, 0, 0), sev: "warn", text: "still decides by"},
 		{name: "not reloaded into it", drop: nat, stats: by(sh, "lua", 0, 0, 0), asn: asnOK, sev: "warn", text: "Lua decides itself"},
 		{name: "an older Lua", drop: nat, stats: sh, asn: asnOK, sev: "warn", text: "Lua decides itself"},
 		{name: "not reloaded out of it", stats: by(sh, "native", 1600, 0, 0), asn: asnOK, sev: "warn", text: "still decides"},

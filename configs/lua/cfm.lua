@@ -1326,18 +1326,24 @@ end
 -- per-request init was the cause of the 13 GB GeoIP mmap leak observed
 -- on virgo 2026-05-09. The require'd module's state survives across
 -- requests via package.loaded so init runs exactly once per worker.
-local geo_ok, geo = pcall(require, "cfm_geo")
 local native_ok, native = pcall(require, "cfm_native")
 local deny_ok, client_deny = pcall(require, "cfm_client_deny")
 -- Returns (country, resolved). `resolved` is true only when an mmdb lookup
 -- completed (a real code or a definitive ""); false when geo is unavailable or
 -- the lookup could not be performed. The module require failing is itself a
--- not-resolved case. See cfm_geo.country.
+-- not-resolved case. See cfm_geo.country. The third value is the build of the
+-- database that answered, for the comparison.
+--
+-- The module is loaded at the first lookup, not above: where cfm-edge's table
+-- answers alone (`cfm edge geo alone on`) nothing asks, so neither it nor
+-- libmaxminddb is ever loaded, and the edge runs the same with the file gone.
 local function geo_country(ip_str)
-  if not geo_ok or type(geo) ~= "table" or type(geo.country) ~= "function" then
+  local ok, geo = pcall(require, "cfm_geo")
+  if not ok or type(geo) ~= "table" or type(geo.country) ~= "function" then
     return "", false
   end
-  return geo.country(ip_str)
+  local cc, resolved = geo.country(ip_str)
+  return cc, resolved, geo.build and geo.build()
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -1370,17 +1376,20 @@ end
 --
 -- Where cfm-edge's own table decides (`cfm edge geo native on`), it answers
 -- before all of this and needs no cache; nil from it (no table, no such
--- cfm-edge) comes back here.
+-- cfm-edge) comes back here. Unless it answers alone: then the country is not
+-- known at the edge, "" as from a failed lookup, and the daemon looks it up.
 local function geo_country_cached(ip_str)
   if native_ok then
     local ok, cc, check = pcall(native.country, ip_str)
     if ok and cc then
       if check then -- one in 16 is looked up here too, and compared
-        local lua_cc, resolved = geo_country(ip_str)
-        pcall(native.geo_compare, ip_str, lua_cc or "", resolved, geo.build and geo.build())
+        local lua_cc, resolved, build = geo_country(ip_str)
+        pcall(native.geo_compare, ip_str, lua_cc or "", resolved, build)
       end
       return cc
     end
+    local aok, alone = pcall(native.alone)
+    if aok and alone then return "" end
   end
   local gsh = ngx.shared.cfm_geocache
   if not gsh or not ip_str or ip_str == "" or ip_str == "-" then
@@ -1389,10 +1398,10 @@ local function geo_country_cached(ip_str)
   local k      = "geo|" .. ip_str
   local cached = gsh:get(k)
   if cached ~= nil then return cached end
-  local cc, resolved = geo_country(ip_str)
+  local cc, resolved, build = geo_country(ip_str)
   cc = cc or ""
   -- the native country next to it, counted (cfm_native.lua)
-  if native_ok then pcall(native.geo_compare, ip_str, cc, resolved, geo.build and geo.build()) end
+  if native_ok then pcall(native.geo_compare, ip_str, cc, resolved, build) end
   if resolved then
     gsh:set(k, cc, 90)   -- cache definitive answers only; aligned to the 90s decision-cache TTL
   end

@@ -137,11 +137,12 @@ local function not_found(res, err) return res == nil and err == "not found" end
 
 -- NATIVE: this lookup is moving into cfm-edge (its NATIVE-GEO.md), which can
 -- answer from the daemon's table (/var/lib/cfm/edge-geo.bin, internal/edgegeo)
--- in $cfm_geo_cc and $cfm_asn. Off by default, two steps per node:
+-- in $cfm_geo_cc and $cfm_asn. Off by default, three steps per node:
 --   `cfm edge geo on` (G2, shadow): this Lua decides, cfm_native.lua counts how
 --     often the two agree;
 --   `cfm edge geo native on` (G3): the native answer decides, and this Lua
---     answers where there is none, and one request in 16 to be compared.
+--     answers where there is none, and one request in 16 to be compared;
+--   `cfm edge geo alone on` (the first step of G5): this file is not loaded.
 -- edge-native/README.md "In flight" has the row.
 --
 -- country returns (iso_code, resolved) for ip_str.

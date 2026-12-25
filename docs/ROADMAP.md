@@ -810,12 +810,16 @@ carries it, then removed with its `edge-native/` record:
    `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
    - **Geo and ASN: planned 2026-12-24, cfm-edge `NATIVE-GEO.md`**. G0 and
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
-     `cfm edge geo`). G2 is built, off by default: `cfm edge geo on` makes the
-     edge answer from it in shadow, compared and counted (`edge_health` check
-     N). G3 is built, off by default: `cfm edge geo native on` lets those answers
-     decide, the Lua and the daemon behind them. G4 uses them: the edge's own
-     client denies, and WAF excludes for some countries or ASNs
-     (`docs/waf.md` "For some clients only"). Without it the country is a `resty.maxminddb` lookup cached per
+     `cfm edge geo`). G2, `cfm edge geo on`, makes the edge answer from it in
+     shadow, compared and counted (`edge_health` check N). G3, `cfm edge geo
+     native on`, lets those answers decide, the Lua and the daemon behind
+     them. Both are off by default and on at all 8 nodes since 2026-12-25 (no
+     difference in the first readings, NATIVE-GEO.md "G3 and G4 as measured").
+     G4 uses them, live the same day: the edge's own client denies, the panel
+     ports, and WAF excludes for some countries or ASNs (`docs/waf.md` "For
+     some clients only"). Left: G5. Its first step is
+     `cfm edge geo alone on` (off by default, canaries first): the Lua's lookup
+     is not loaded. Then the Lua and libmaxminddb go. Without it the country is a `resty.maxminddb` lookup cached per
      address for 90 s, known only from Step 2b on, and the edge has no ASN.
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into

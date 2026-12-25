@@ -6,6 +6,8 @@
 --
 --   status()       what cfm_native_status_v1 says (decoded), or nil and why.
 --   country()      the native country, where it decides. nil: ask cfm_geo.lua.
+--   alone()        true: cfm_geo.lua is not to be loaded; nil from country() is
+--                  then "not known here", and the daemon looks it up.
 --   geo_compare()  after a real country lookup: the native $cfm_geo_cc for
 --                  the same client next to it, counted.
 --   asn_arg()      the native $cfm_asn and its database's build, for the
@@ -18,6 +20,9 @@
 --
 -- Who decides is $cfm_geo_native, a constant of the drop-in (a map: "on"):
 -- absent, as in the shadow's drop-in, it is the Lua and the daemon.
+-- $cfm_geo_alone, another one next to it (`cfm edge geo alone on`, the first
+-- step of G5), leaves the Lua's own lookup out: not loaded, not asked, and no
+-- longer compared with. The daemon still compares every ASN.
 --
 -- "Not reported" stays apart from "looked up, no record" everywhere: an older
 -- cfm-edge has no function, one without the drop-in says "off", and an empty
@@ -142,11 +147,26 @@ local function first()
   return _first
 end
 
+-- The same for $cfm_geo_alone. Only where the table decides: without it nobody
+-- would answer at the edge.
+local _alone
+
+function _M.alone()
+  if _alone == nil then
+    if not first() then return false end
+    local ok, v = pcall(function() return ngx.var.cfm_geo_alone end)
+    if not ok then return false end
+    _alone = v == "on"
+  end
+  return _alone
+end
+
 local _answered = 0
 
 -- The country of this request's client as cfm-edge has it, "" for "looked up,
 -- no record" (its "--" never leaves this module: every reader's unknown is
--- ""). nil: the Lua decides, or the table said nothing, which is counted.
+-- ""). nil: the Lua decides, or the table said nothing, which is counted
+-- (apart where the Lua is not there to be asked).
 -- check is true for one answer in BATCH: the caller looks the address up as
 -- before too, and hands it to geo_compare.
 function _M.country(ip)
@@ -156,8 +176,9 @@ function _M.country(ip)
   local v = native_var("cfm_geo_cc", ip)
   if v ~= "--" and not (v and v:find("^%a%a$")) then
     if d then
-      shd.incr(d, PREFIX .. "by:lua", 1)
-      d:set(PREFIX .. "by:lua_at", ngx.time())
+      local who = _M.alone() and "none" or "lua"
+      shd.incr(d, PREFIX .. "by:" .. who, 1)
+      d:set(PREFIX .. "by:" .. who .. "_at", ngx.time())
     end
     return nil
   end
@@ -167,7 +188,7 @@ function _M.country(ip)
     if d then shd.incr(d, PREFIX .. "by:native", _answered) end
     _answered = 0
   end
-  return v == "--" and "" or v, check
+  return v == "--" and "" or v, check and not _M.alone()
 end
 
 -- ── the comparison ───────────────────────────────────────────────────────────
@@ -253,21 +274,28 @@ local function compared()
 end
 
 -- who decides in this worker, and for the node: the native answers (in whole
--- BATCHes of each worker) and the times the Lua was asked instead.
+-- BATCHes of each worker), the times the Lua was asked instead, and the times
+-- nobody here was (alone).
 local function decides()
   local d = ngx.shared.cfm_metrics
   local function get(k) return d and tonumber(d:get(PREFIX .. k)) or 0 end
-  return { by = first() and "native" or "lua", native = get("by:native"), lua = get("by:lua"), lua_at = get("by:lua_at") }
+  return {
+    by = first() and "native" or "lua", alone = _M.alone(),
+    native = get("by:native"),
+    lua = get("by:lua"), lua_at = get("by:lua_at"),
+    none = get("by:none"), none_at = get("by:none_at"),
+  }
 end
 
 -- native: the status, or not_reported and why. lua_geo: which file this
--- worker's cfm_geo opened, its date and its last error. geo_compare: the
--- node's counters.
+-- worker's cfm_geo opened, its date and its last error; absent where it is
+-- not to be loaded. geo_compare: the node's counters.
 function _M.stats()
   local out = { ts = ngx.time(), geo_compare = compared(), geo_decides = decides() }
   local st, why = _M.status()
   if st then out.native = st else out.not_reported = why end
-  local ok, geo = pcall(require, "cfm_geo")
+  local ok, geo = false, nil
+  if not _M.alone() then ok, geo = pcall(require, "cfm_geo") end
   if ok and type(geo) == "table" and geo.info then out.lua_geo = geo.info() end
   local dok, deny = pcall(require, "cfm_client_deny")
   if dok and type(deny) == "table" and deny.stats then out.client_deny = deny.stats() end
