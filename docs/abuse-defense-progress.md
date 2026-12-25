@@ -380,6 +380,29 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-25 evening — a day without the own requests and the score holding an arm (#2218), and `noctx_wide` (8 nodes, read-only)
+
+12-24 16:58 to 12-25 ~17:45 EET. `uniqpaths_short` arms left out (their end is not logged). One day, Christmas, so the change in farm traffic is mixed in.
+
+- **Lifts the old rule would have refused** (`old_rule=held`): 238. Labels: farm 178, mid 58, people 2.
+
+  | Next arm of the host | lifts |
+  |---|---|
+  | within 5 min | 104 |
+  | 5–30 min | 77 |
+  | 30 min – 3 h | 37 |
+  | none in 3 h | 16 |
+  | too young to tell | 4 |
+
+  The re-arms read farm 173, mid 38, people 1, open 3 (within 3 h; the table's own count, taken minutes later, is 218).
+- **Origin in the gap:** 74 of the lifts have a `vhost_profile` reading both under the arm and in the gap: `origin_s` up in 66, median ×3.6. Worst www.arkoudis-service.gr: ~2 → 1,130–2,266 origin seconds a minute in 3 gaps. A lift re-armed before the next 10-minute reading has none.
+- **Arm hours a day, fleet:** 294 (12-12 to 12-24 average), 330 / 350 / 359 on the three days before, 316 after. **Arms a day:** 373 → 430; rigel 69 → 121, titan 37 → 103.
+- **The hosts held longest** (% of the time, 13 days → day before → after): naturehealth 92 → 92 → 80, inharmony 63 → 91 → 86, e-vafeiadis 66 → 66 → 65, mathematica 51 → 42 → 30, somabed 90 → 43 → 1 (its one lift was the old rule's too: the farm left).
+- **`would_arm_own_only`:** 34 lines. A real arm followed within 3 h on 27 (median ~6 min; farm 15, mid 11, people 1), none on 7.
+- **Reading:** the own requests and the score were not what kept these hosts armed; the farm was, and it is back in minutes. The change is right (it stops counting ourselves), but on a farm it trades one long arm for many short ones with an open gap between. `CHALLENGE_VHOST_FARM_BACKOFF` (off) is the switch for that case.
+- **`noctx_wide`:** 328 client × host pairs asked, none GR/CY; 2 solved after it (Scaleway, Tencent), 326 did not.
+- **RSS after 4.4 h:** orion 692 MB, titan 664, earth 641, mars 582, rigel 547, virgo 460, qualityweb 418, speedhost 310. CPU over the uptime: 0.9 % (speedhost) to 6.9 % (virgo) of one core.
+
 ### 2026-12-25 — G3's exit read, 2.4 days (8 nodes, read-only)
 
 12-23 01:41 to 12-25 12:10 EET. Clients are per node.
