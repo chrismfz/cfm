@@ -20,6 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **A WAF rule can now be moved from the Lua to cfm-edge's native engine, one at a
+  time.** Nothing moves with this release: the 26 rules in shadow stay there, and
+  what is blocked does not change. For a rule set to `native` the engine is asked
+  first, and where it calls a request clean the rule's Lua no longer runs, which is
+  where the time is saved. The Lua still runs on every hit, whenever the engine has
+  no answer (an older cfm-edge, a rule not loaded, a body not read), and for one
+  clean request in 64, so a disagreement still shows in the edge log
+  (`kind=waf_parity … src=native`, `lua_skipped=` in the summary line). To try one on
+  a node: `native_source = { [434] = "native" }` in `/etc/cfm/cfm_waf_config.lua`,
+  then reload the edge (`docs/waf.md`, rule 416). 437 and 438 share one detector and
+  move together. A node with its own WAF scan lengths or scores in that file keeps
+  the Lua deciding, and its edge log says so.
+
 ### Changed
 - **The edge's certificates no longer go through its Lua** (phase 4c, step B).
   The shipped `cfm-edge.conf` has cfm-edge's own certificate store switched on
@@ -39,6 +53,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - `/cfm-admin/lua-stats` reports `certs` in place of `sslcache`; the dashboard
   shows either. The daemon no longer reloads the edge at its first
   certificates: the store finds the file by itself.
+- **`native_source` in `/etc/cfm/cfm_waf_config.lua` is read rule by rule.** It
+  used to replace the whole table, so naming one rule stopped the comparison of all
+  the others. An entry that means nothing is ignored and logged. A file that names
+  only some rules therefore puts the others back in shadow, and with them 426's
+  logonly hits past an upload's first 32 KB; add `[426] = "lua"` to keep it off.
 
 ## 2026.12.25
 

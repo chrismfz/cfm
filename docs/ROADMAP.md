@@ -586,9 +586,12 @@ is the decision log it cites, not a chat):
        change still ships with the CFM package in minutes.
 
        Rules move one at a time, shadow → compare → native, and a rule's
-       Lua goes last. The Lua twin decides whenever the hits cannot speak
-       for the body: a rule not loaded, a scan not done, a challenge-resumed
-       POST, or the burn-in pass. A hit past the window never uses the id of a
+       Lua goes last. At `native` (built 2026-12-25, no rule is there yet)
+       the engine is asked first and its clean answer spares the Lua; every
+       hit, and one clean request in 64, is still compared. The Lua twin
+       decides whenever the hits cannot speak
+       for the body: a rule not loaded, a scan not done, or a
+       challenge-resumed POST. A hit past the window never uses the id of a
        rule whose twin reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
 
@@ -820,8 +823,9 @@ carries it, then removed with its `edge-native/` record:
      G4 uses them, live the same day: the edge's own client denies, the panel
      ports, and WAF excludes for some countries or ASNs (`docs/waf.md` "For
      some clients only"). Left: G5. Its first step is
-     `cfm edge geo alone on` (off by default, canaries first): the Lua's lookup
-     is not loaded. Then the Lua and libmaxminddb go. Without it the country is a `resty.maxminddb` lookup cached per
+     `cfm edge geo alone on` (off by default, on at all 8 nodes since the
+     evening of 2026-12-25): the Lua's lookup is not loaded. Then, after two
+     database changes with it on, the Lua and libmaxminddb go. Without it the country is a `resty.maxminddb` lookup cached per
      address for 90 s, known only from Step 2b on, and the edge has no ASN.
      The plan: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into
@@ -860,7 +864,10 @@ carries it, then removed with its `edge-native/` record:
      a test deny: 178 both deny, 0 only one): `cfm_client_deny.lua`
      matches the daemon's list with the native country and ASN
      (`docs/edge-health.md` check O), on the panel ports' login pages too.
-     The challenge tiers are not.*
+     The challenge tiers are not.* **[measured 2026-12-25: later]** the
+     policies are about 2% of the decisions, a challenged client needs the
+     daemon anyway (redirect, page, verify), and the exemptions live there
+     (numbers, plan and what would reopen it: `challenge-arming.md` §1.11).
 6. **Connection state**: the per-request readings (`cr`, `rs`, `trt`,
    `sf`, `ck`, `ho`), "Per-connection behaviour", "Slow clients", "HTTP/2
    abuse", plus a body's read rate and `tcp_info` (rtt, retransmits) as

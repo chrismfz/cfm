@@ -1612,13 +1612,57 @@ kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
 error log (at most 30 a minute per rule per worker, with its `request_id`), and every
 comparison is counted: one `[cfm_waf] kind=waf_parity_summary v=1 rule=416
 window=300 … compared= agree= differ= no_line= not_done= not_loaded= no_ffi=
-resumed= malformed= nr= both_hit= lua_only= native_only= past=` line per
+resumed= malformed= nr= both_hit= lua_only= native_only= past= lua_skipped=` line per
 worker per 5 minutes it saw any (zero disagreements with zero `compared` is no
 evidence, and neither is `agree` without `both_hit`: two misses agree too). A
 vhost that excludes 416 or runs `critical_only` compares nothing.
 `CFG.native_source` is the switch, per rule (`lua` / `shadow` / `native`); a hit
 counts only for a rule the worker's own set loaded (`cfm_waf_loaded_v1`),
 never on a challenge-resumed POST, and no line means the Lua's answer alone.
+
+**At `native` (stage 3) the engine is asked first.** No rule ships there yet. For a
+rule at `native`:
+
+- **The engine calls the body clean:** that is the rule's answer, and its Lua does
+  not run. This is where the time is saved. One request in 64 (per rule and
+  worker) runs the Lua as well and is compared, so a later drift shows.
+- **The engine has a hit:** the Lua runs too, always, so every hit is compared. The
+  engine's answer decides (415: the Lua's, below). 401 and 414 keep the Lua's
+  words, which name the file, where both say the same kind.
+- **The engine has no answer** (any reason above), or the vhost's exclude or
+  `critical_only` drops the rule: the Lua alone, as before.
+
+A disagreement is logged as in shadow, with ` src=native` after the `request_id`. In
+the summary line `lua_skipped=` counts the clean answers the Lua was not run for,
+and `compared=` only the rest (every hit, the sample, and a few the engine called
+clean but found a match past the window for), so its `both_hit` /
+`native_only` are complete while `lua_only` is about 1/64 of what there was.
+
+**To try a rule at `native` on one node**, or take one back, set it in
+`/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
+is read by rule: the others stay as shipped. `native_source = "lua"`
+(the word, not a table) takes every rule back to the Lua at once, and with it 426's
+reading past 32 KB. Anything it cannot use (another word, a rule without a twin)
+is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
+
+- **437 and 438 move together:** one detector serves both, so its Lua is spared
+  only while both are at `native` and neither is disabled or excluded.
+- **Only with the shipped limits.** The engine reads and scores by the numbers in
+  `configs/cfm-waf.rules`. On a node whose `cfm_waf_config.lua` sets another
+  `max_scan_len`, `php_webshell_*`, `script_obfuscation_*` or
+  `upload_obfuscation_*` length or score, or whose `CFM_WAF_BODY_MAX_LEN` is not
+  32768, every rule at `native` stays in shadow and the Lua decides by that node's
+  numbers. The edge log says so at load: `[cfm_waf] native_source: N rule(s) at
+  native kept in shadow, the Lua decides: <limit>`.
+
+```lua
+return {
+  native_source = { [434] = "native" },   -- lua | shadow | native
+}
+```
+
+For the fleet it is a code change: `CFG.native_source` and `nativeDecides`
+(`waf_native_rules_test.go`), which records the parity it moved on.
 
 **Rule 402 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
 needs an engine 2 (cfm-edge from 2026-12-24); on an older one the Lua is alone,
@@ -1667,10 +1711,10 @@ from 402:
   classes (`empty`, `bad`, `ct:other`, `ctl1:empty`, `joined:1`, a high `<n>`): two hits
   with another tag when there are two openers (the Lua goes file by file, the
   engine opener by opener). Anything else is a bug.
-- **`native_source[415] = "native"` is not for use yet:** the Lua still decides,
-  and the `kind=waf_parity` lines stop. A `_CHANCE` hit names one file, and the
-  Lua lets files go one by one, so that step must keep the Lua on those two
-  endpoints.
+- **At `native` a hit is still the Lua's to decide.** A `_CHANCE` hit names one
+  file, and the Lua lets files go one by one on those two endpoints. The
+  engine's clean answer stands: with no opener in any file there is nothing to
+  let go.
 
 **Rule 434 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** Its
 five forms are five legs of `configs/cfm-waf.rules`, in the Lua's order, so both
@@ -1871,8 +1915,7 @@ in `configs/cfm-waf.rules`, engine 2):
   cfm-edge, or on a challenge-resumed POST, the rest of the file is not read,
   and nothing says so but the `no_line=` / `not_loaded=` / `nr=` / `resumed=`
   counts of the summary line. `native_source[426] = "lua"` switches that part
-  off (an override in `cfm_waf_config.lua` replaces the whole table: copy every
-  other rule of the shipped one into it, or those stop being compared).
+  off (in `cfm_waf_config.lua`; the other rules stay as shipped).
 - A body the WAF does not read at all (a large upload on a location that
   streams it to the origin, off the script and admin paths) is not checked by
   426 either, and no count shows it.

@@ -2570,6 +2570,7 @@ end
 -- login[password] array, read only on its admin route.
 -- waf_body_max_len as cfm.lua reads it (cfm_cfg.lua), like XMLRPC_HIDDEN_LEN.
 local AUTH_BODY_CUT = tonumber(os.getenv("CFM_WAF_BODY_MAX_LEN") or "") or 32768
+_M.BODY_CUT = AUTH_BODY_CUT
 
 -- body_was_cut: did the edge see less than the whole body PHP will read? It
 -- reads the first waf_body_max_len bytes, or none of it (no Content-Length on
@@ -6941,7 +6942,9 @@ end
 _M.NATIVE_415_BYTES = 16384
 function _M.upload_content_deep_compared(headers)
   headers = headers or {}
-  return has(lower(php_content_type(headers)), "multipart/form-data")
+  -- the first non-empty Content-Type line, as the engine reads it, not a later one
+  return _M.upload_content_applies(headers)
+     and has(lower(php_content_type(headers)), "multipart/form-data")
      and body_budget(headers) == _M.NATIVE_415_BYTES
      and AUTH_BODY_CUT >= _M.NATIVE_415_BYTES
 end

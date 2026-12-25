@@ -241,7 +241,7 @@ do
   check((c.compared or 0) >= 4 and (c.differ or 0) >= 2 and (c.agree or 0) >= 1,
         "counted: compared " .. tostring(c.compared) .. " agree " .. tostring(c.agree) .. " differ " .. tostring(c.differ))
   -- exact: the comparisons above, by side (a case added there moves these)
-  check(c.agree + c.differ == c.compared and c.both_hit == 2 and c.lua_only == 4 and c.native_only == 2,
+  check(c.agree + c.differ == c.compared and c.both_hit == 2 and c.lua_only == 3 and c.native_only == 2 and c.lua_skipped == 1,
         "hits by side: both " .. tostring(c.both_hit) .. " lua " .. tostring(c.lua_only) ..
         " native " .. tostring(c.native_only))
   check(c.nr == 1 and c.past == 2, "nr and past counted: " .. tostring(c.nr) .. " " .. tostring(c.past))
@@ -254,7 +254,7 @@ do
   for _, l in ipairs(logged) do
     if l:find("kind=waf_parity_summary v=1 rule=416 window=300 start=900 compared=", 1, true) then found = l end
   end
-  check(found ~= nil and found:find(" no_line=%d+ not_done=0 not_loaded=%d+ no_ffi=0 resumed=%d+ malformed=0 nr=1 both_hit=%d+ lua_only=%d+ native_only=%d+ past=2$") ~= nil,
+  check(found ~= nil and found:find(" no_line=%d+ not_done=0 not_loaded=%d+ no_ffi=0 resumed=%d+ malformed=0 nr=1 both_hit=%d+ lua_only=%d+ native_only=%d+ past=2 lua_skipped=1$") ~= nil,
         "the summary line: " .. tostring(found))
   check((S.by_id[416] or {}).compared == 1, "a new window starts from zero")
 end
@@ -463,8 +463,8 @@ do
   cfg.native_source[415] = "native"
   r = ask(hit415(CHANCE), media("b.xyz"))
   check(r == W .. DEEP .. ":xyz", "415, source native: the Lua still decides")
-  r = ask(NONE, form({ { FILE, "<?php x" } }))
-  check(r == W .. DEEP .. ":jpg", "415, source native, the engine clean: the Lua still decides")
+  r, n = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == nil and n == 0 and C().lua_skipped == 1 and C().compared == nil, "415, source native, the engine clean: " .. tostring(r))
   r = ask(hit415(DEEP), form({ { FILE, "hello" } }))
   check(r == nil, "415, source native, the engine alone: no hit")
   cfg.native_source[415] = "shadow"
@@ -797,7 +797,7 @@ do
   -- native (a later step): the engine's answer decides, 438 first, the modes stay
   cfg.native_source[437], cfg.native_source[438] = "native", "native"
   r, a, id, n = ask(hits(438, 437), "hello")
-  check(id == 438 and a == "block" and n == 0, "source native, both: " .. tostring(id))
+  check(id == 438 and a == "block" and n == 2, "source native, both: " .. tostring(id))
   r, a, id = ask(hits(437), "hello")
   check(id == 437 and a == "challenge_v2", "source native, 437: " .. tostring(id))
   check(ask(NONE, hex .. " " .. b64) == nil, "source native, the engine clean")
@@ -871,7 +871,7 @@ do
   -- native (a later step): the engine's tag is the hit
   cfg.native_source[434] = "native"
   r, a, id, n = ask(hit("SG_COOKIE_CALL"), "hello")
-  check(r == W .. "SG_COOKIE_CALL" and a == "logonly" and id == 434 and n == 0, "434, source native: " .. tostring(r))
+  check(r == W .. "SG_COOKIE_CALL" and a == "logonly" and id == 434 and n == 1, "434, source native: " .. tostring(r))
   check(ask(NONE, GET) == nil, "434, source native, the engine clean")
   r, a, id = ask(nil, GET)
   check(id == 434, "434, source native, no line: the Lua twin")
@@ -974,7 +974,7 @@ do
     -- native (a later step): the engine's tag is the hit
     cfg.native_source[id] = "native"
     r, a, rid, n = ask(HIT, "hello")
-    check(r == W .. TAG and a == "logonly" and rid == id and n == 0, s .. ", source native: " .. tostring(r))
+    check(r == W .. TAG and a == "logonly" and rid == id and n == 1, s .. ", source native: " .. tostring(r))
     check(ask(NONE, hit) == nil, s .. ", source native, the engine clean")
     r, a, rid = ask(nil, hit)
     check(rid == id, s .. ", source native, no line: the Lua twin")
@@ -1090,7 +1090,7 @@ do
     -- native (a later step): the engine's tag is the hit
     cfg.native_source[id] = "native"
     r, a, rid, n = ask(HIT, ct, miss)
-    check(r == W .. SAID and a == mode and rid == id and n == 0, s .. ", source native: " .. tostring(r))
+    check(r == W .. SAID and a == mode and rid == id and n == 1, s .. ", source native: " .. tostring(r))
     check(ask(NONE, ct, hit) == nil, s .. ", source native, the engine clean")
     r, a, rid = ask(nil, ct, hit)
     check(rid == id, s .. ", source native, no line: the Lua twin")
@@ -1436,7 +1436,8 @@ do
   waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
   set_only({ rule_php_dropper_markers = "logonly", rule_php_filesize_recon = "logonly", rule_htaccess_poisoning = "logonly" })
   local src = cfg.native_source
-  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "native" end
+  -- 424 at shadow: its Lua, which stops one request below, runs on a clean line too
+  for _, id in ipairs({ 423, 430 }) do src[id] = "native" end
   local function tag() return (select(2, waf.check(upload("text/plain", "hello")))) end
   local HIT = NONE .. " 430:HTACCESS_EXEC_CGI;t=raw;o=0;past=0"
   lines[0] = HIT
@@ -1458,7 +1459,225 @@ do
       "two requests at once: " .. tostring(got[1]) .. ", " .. tostring(got[2]))
   end
   det.detect_php_filesize_recon, ngx.var = real, var
-  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "shadow" end
+  for _, id in ipairs({ 423, 430 }) do src[id] = "shadow" end
+end
+
+-- ── At "native": the engine first, the Lua only where it must ───────────────
+-- For every rule: on a clean line its Lua twin does not run, but for one request in
+-- waf._native_sample; it runs on a hit, without an answer, past the window, for an
+-- answer that is not used, and always in shadow.
+do
+  local det = require("cfm_waf_detectors")
+  local minute = 20000
+  local pad = ("a"):rep(3000)
+  local FILE = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n\r\nhello\r\n--B--\r\n"
+  local PARTS = "multipart/form-data; boundary=B"
+  local RULES = {
+    [401] = { "rule_upload_filename", "detect_upload_filename", PARTS, FILE },
+    [402] = { "rule_upload_content", "detect_upload_content", PARTS, FILE },
+    [403] = { "rule_upload_obfuscation", "detect_upload_obfuscation", PARTS, FILE },
+    [404] = { "rule_php_webshell_body", "detect_php_webshell_body" },
+    [405] = { "rule_script_obfuscation", "detect_script_obfuscation" },
+    [412] = { "rule_polyglot_upload", "detect_polyglot_upload", PARTS, FILE },
+    [414] = { "rule_upload_archive_php", "detect_upload_archive_php", PARTS, FILE,
+              "option=com_x&task=asset.uploadCustomIcon" },
+    [415] = { "rule_upload_content_deep", "detect_upload_content_deep", PARTS, FILE },
+    [416] = { "rule_php_file_body", "detect_php_file_body" },
+    [417] = { "rule_php_webshell_body_deep", "detect_php_webshell_body", nil, pad },
+    [421] = { "rule_php_split_string_canary", "detect_php_split_string_canary" },
+    [422] = { "rule_php_dropper_wget_curl", "detect_php_dropper_wget_curl" },
+    [423] = { "rule_php_dropper_markers", "detect_php_dropper_markers" },
+    [424] = { "rule_php_filesize_recon", "detect_php_filesize_recon" },
+    [425] = { "rule_php_touch_antiforensic", "detect_php_touch_antiforensic" },
+    [426] = { "rule_upload_content_whole", "detect_upload_content_whole", PARTS, FILE },
+    [430] = { "rule_htaccess_poisoning", "detect_htaccess_poisoning" },
+    [431] = { "rule_php_char_pool_obfuscation", "detect_php_char_pool_obfuscation" },
+    [432] = { "rule_php_polyglot_full_body", "detect_php_polyglot_full_body" },
+    [433] = { "rule_php_eval_loader_b64", "detect_php_eval_loader_b64" },
+    [434] = { "rule_php_superglobal_callable", "detect_php_superglobal_callable" },
+    [435] = { "rule_php_concat_funcname_eval", "detect_php_concat_funcname_eval" },
+    [436] = { "rule_php_decode_chain", "detect_php_decode_chain" },
+    [437] = { "rule_php_encoded_opener", "detect_php_encoded_opener" },
+    [438] = { "rule_php_encoded_opener_b64", "detect_php_encoded_opener" },
+    [439] = { "rule_php_numeric_xor_obfuscation", "detect_php_numeric_xor_obfuscation" },
+  }
+  for id in pairs(cfg.native_source) do check(RULES[id], id .. ": not in this table") end
+  local every = waf._native_sample
+  check(every == 64, "the sample is one in 64")
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+
+  for id, t in pairs(RULES) do
+    local s = "at native, " .. id
+    -- 437 and 438 are one detector's: skipped only when both are clean at native
+    local pair = (id == 437 or id == 438) and { 437, 438 } or { id }
+    local rules = {}
+    for _, i in ipairs(pair) do rules[RULES[i][1]] = "logonly" end
+    set_only(rules)
+    local real, ran = det[t[2]], 0
+    det[t[2]] = function(...) ran = ran + 1; return real(...) end
+    local function put(src) for _, i in ipairs(pair) do cfg.native_source[i] = src end end
+    local function ask(line, f)
+      minute = minute + 1
+      ngx.now = function() return minute * 300 end
+      waf._native_summary.by_id = {}
+      ngx.var.cfm_waf_hits = line
+      local c = upload(t[3] or "text/plain", t[4] or "hello")
+      c.args = t[5] or ""
+      if f then f(c) end
+      ran = 0
+      local _, r = waf.check(c)
+      return ran, waf._native_summary.by_id[id] or {}, r
+    end
+    local HIT = NONE .. " " .. id .. ":SOME_TAG;t=raw;o=0;past=0"
+    if id == 403 or id == 405 then HIT = HIT:gsub("SOME_TAG", "OBFUSCATED_0001") end
+    put("shadow")
+    local n, c = ask(NONE)
+    check(n == 1 and c.compared == 1 and c.agree == 1 and c.lua_skipped == nil, s .. ": shadow runs the Lua")
+
+    put("native")
+    for _, i in ipairs(pair) do waf._native_tick[i] = 0 end
+    n, c = ask(NONE)
+    check(n == 0 and c.lua_skipped == 1 and c.compared == nil, s .. ", clean: the Lua ran " .. n)
+    n, c = ask(HIT)
+    -- (at least: why= of the parity line calls some of them again)
+    check(n >= 1 and c.compared == 1 and c.native_only == 1 and c.lua_skipped == nil, s .. ", a hit: the Lua ran " .. n)
+    n, c = ask(nil)
+    check(n == 1 and c.no_line == 1 and c.lua_skipped == nil, s .. ", no line: the Lua ran " .. n)
+    n, c = ask(NONE .. " nr=" .. id)
+    check(n == 1 and c.nr == 1 and c.lua_skipped == nil, s .. ", nr=: the Lua ran " .. n)
+    n, c = ask(NONE .. " " .. id .. ":FAR;t=raw;o=40000;past=1")
+    check(n == 1 and c.past == 1 and c.lua_skipped == nil, s .. ", past the window: the Lua ran " .. n)
+    waf._native_set_loaded(function(_, _, i) return i ~= id and 1 or 0 end)
+    n, c = ask(NONE)
+    check(n == 1 and c.not_loaded == 1 and c.lua_skipped == nil, s .. ", not loaded: the Lua ran " .. n)
+    waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+    ngx.ctx.cfm_resumed_post = true
+    n, c = ask(NONE)
+    check(n == 1 and c.resumed == 1 and c.lua_skipped == nil, s .. ", a resumed POST: the Lua ran " .. n)
+    ngx.ctx.cfm_resumed_post = nil
+    n, c = ask(NONE, function(x) x.skip_rule_ids = { [id] = true } end)
+    check(n == 1 and next(c) == nil, s .. ", excluded: the Lua ran " .. n)
+    n, c = ask(NONE, function(x) x.critical_only = true end)
+    check(n == 1 and next(c) == nil, s .. ", critical_only: the Lua ran " .. n)
+
+    -- a request the two are not compared on: the Lua's alone. 415 on one whose
+    -- Content-Type gives the Lua more than the engine's 16 KB, too
+    if id == 401 or id == 402 or id == 414 or id == 415 then
+      for _, ct in ipairs({ "text/plain", id == 415 and "application/json, multipart/form-data; boundary=B" or nil,
+                              id == 415 and { "application/xml", PARTS } or nil }) do
+        n, c = ask(NONE, function(x) x.headers["content-type"] = ct end)
+        check(n == 1 and next(c) == nil, s .. ", " .. tostring(type(ct) == "table" and "two lines" or ct) .. ": the Lua ran " .. n)
+      end
+    end
+
+    -- one in `every`, and the count says which
+    for _, i in ipairs(pair) do waf._native_tick[i] = nil end
+    local runs, skipped, compared = 0, 0, 0
+    for _ = 1, 3 * every do
+      n, c = ask(NONE)
+      runs, skipped, compared = runs + n, skipped + (c.lua_skipped or 0), compared + (c.compared or 0)
+    end
+    check(runs == 3 and compared == 3 and skipped == 3 * every - 3,
+      s .. ", the sample: ran " .. runs .. ", compared " .. compared .. ", skipped " .. skipped)
+    -- one of a pair at shadow: the detector runs for it
+    for _, i in ipairs(pair) do
+      if #pair == 2 then
+        cfg.native_source[i] = "shadow"
+        n, c = ask(NONE)
+        check(n == 1 and c.compared == 1 and c.lua_skipped == nil, s .. ", " .. i .. " at shadow: the Lua ran " .. n)
+        cfg.native_source[i] = "native"
+      end
+    end
+    put("shadow")
+    det[t[2]] = real
+  end
+
+  -- the samples of two rules do not fall on one request
+  for i in pairs(waf._native_tick) do waf._native_tick[i] = nil end
+  set_only({ rule_php_dropper_markers = "logonly", rule_php_filesize_recon = "logonly" })
+  cfg.native_source[423], cfg.native_source[424] = "native", "native"
+  local both, each = 0, 0
+  for _ = 1, 2 * every do
+    waf._native_summary.by_id = {}
+    ngx.var.cfm_waf_hits = NONE
+    waf.check(upload("text/plain", "hello"))
+    local a, b = waf._native_summary.by_id[423].compared, waf._native_summary.by_id[424].compared
+    if a and b then both = both + 1 end
+    if a or b then each = each + 1 end
+  end
+  check(both == 0 and each == 4, "two rules' samples: " .. both .. " together of " .. each)
+
+  -- a sampled miss that the Lua disagrees with is logged, and the engine decides
+  set_only({ rule_php_dropper_markers = "logonly" })
+  waf._native_tick[423] = every - 1
+  local n = parity_lines()
+  local _, r = waf.check(upload("text/plain", "Die('!success!'); \"!ended!\" exit;"))
+  check(r == nil and parity_lines() == n + 1 and logged[#logged]:find(" src=native why=len:33,", 1, true)
+    and logged[#logged]:find("rule=423 lua=SUCCESS_ENDED_PAIR native=- ", 1, true), "a sampled miss: " .. tostring(logged[#logged]))
+  cfg.native_source[423], cfg.native_source[424] = "shadow", "shadow"
+  set_only({ rule_php_dropper_markers = "logonly" })
+  waf.check(upload("text/plain", "Die('!success!'); \"!ended!\" exit;"))
+  check(parity_lines() == n + 2 and not logged[#logged]:find("src=", 1, true), "in shadow the line has no src=")
+end
+
+-- ── The operator's native_source: by rule ───────────────────────────────────
+do
+  local function load(over, more)
+    local keep = package.loaded["cfm_waf"]
+    package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = nil, { native_source = over }
+    for k, v in pairs(more or {}) do package.loaded["cfm_waf_config"][k] = v end
+    local n = #logged
+    local c = require("cfm_waf").get_config()
+    package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = keep, nil
+    local lines = {}
+    for i = n + 1, #logged do if logged[i]:find("native_source", 1, true) then lines[#lines + 1] = logged[i] end end
+    return c.native_source, lines
+  end
+  local src, lines = load({ [434] = "native", [402] = "lua" })
+  check(src[434] == "native" and src[402] == "lua" and #lines == 0, "two rules set")
+  for id, was in pairs(cfg.native_source) do
+    check(id == 434 or id == 402 or src[id] == was, id .. " stays as shipped: " .. tostring(src[id]))
+  end
+  src, lines = load({ [434] = "nativ", [301] = "native", ["402"] = "lua" })
+  check(src[434] == "shadow" and src[301] == nil and src["402"] == nil and src[402] == "shadow" and #lines == 3,
+    "a wrong word, a rule with no twin, a string key: " .. #lines)
+  check(lines[1] and (lines[1] .. lines[2] .. lines[3]):find("native_source[string 402] = lua ignored", 1, true),
+    "a string key says so: " .. tostring(lines[1]))
+  check(load("lua") == "lua", "the word lua: every rule the Lua's")
+  for _, v in ipairs({ "native", "shadow", true, 1 }) do
+    src, lines = load(v)
+    check(type(src) == "table" and src[434] == "shadow" and #lines == 1, "native_source = " .. tostring(v) .. ": as shipped, logged")
+  end
+
+  -- another limit than the shipped one: the Lua decides, whatever the file says
+  local shipped, known = waf.get_config(), { uri_scan_len = true, bad_ua_min_score = true }
+  for _, k in ipairs(waf._native_limits) do
+    known[k] = true
+    for _, v in ipairs({ shipped[k] * 4, shipped[k] - 1, "x" }) do
+      src, lines = load({ [404] = "native", [434] = "native", [402] = "lua" }, { [k] = v })
+      check(src[404] == "shadow" and src[434] == "shadow" and src[402] == "lua" and #lines == 1
+        and lines[1]:find("2 rule(s) at native kept in shadow, the Lua decides: " .. k .. " = " .. v, 1, true),
+        k .. " = " .. v .. ": " .. tostring(lines[1]))
+    end
+    src, lines = load({ [404] = "native" }, { [k] = tostring(shipped[k]) })
+    check(src[404] == "native" and #lines == 0, k .. ", the shipped value as a string")
+    src, lines = load({ [404] = "shadow" }, { [k] = shipped[k] * 4 })
+    check(src[404] == "shadow" and #lines == 0, k .. ", nothing at native: no line")
+  end
+  -- a new length or score: a twin's goes into NATIVE_LIMITS, another's in `known`
+  for k in pairs(shipped) do
+    check(known[k] or not (k:find("scan_len$") or k:find("min_score$")), k .. ": not in NATIVE_LIMITS")
+  end
+  -- the bytes of a body the Lua gets
+  local det = require("cfm_waf_detectors")
+  local cut = det.BODY_CUT
+  check(cut == 32768, "the body the Lua gets: " .. tostring(cut))
+  for _, v in ipairs({ 65536, 16384 }) do
+    det.BODY_CUT = v
+    src, lines = load({ [401] = "native" })
+    check(src[401] == "shadow" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
+  end
+  det.BODY_CUT = cut
 end
 
 if fails > 0 then
