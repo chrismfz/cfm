@@ -2798,6 +2798,36 @@ Two things to know:
   meta-externalagent. It is acceptable for a soft throttle; if it matters,
   the fix is a key gated on Meta's ASN (AS32934), not a map change.
 
+## Rule 531 — `rule_wc_wishlist_get_crawl` (wishlist-link crawling)
+
+Family **`WAF_WISHLIST_CRAWL`**, `logonly` (burn-in since 2026-12-26). Rule
+530's crawl on the wishlist link: a `GET` / `HEAD` with `add_to_wishlist=<id>`
+in the query (YITH WooCommerce Wishlist prints it on every product). Each
+request runs the shop uncached. It is 530's detector on another field: the
+same tags (`CRAWLER` / `NO_REFERER` / `XSITE`), the same stand-downs (a
+same-site Referer or `Sec-Fetch-Site`, a WooCommerce session or login
+cookie), the same hourly push window and the same limits.
+
+- **Next to 530.** A link that carries both fields is 530's and is counted
+  once. 531 takes it only when 530 is off or did not tag it.
+- **No redirect** for `CRAWLER` (530's 301 never follows a 531 hit).
+- **Why.** In the first 10-15 minutes of 2026-12-26 on the 7 WooCommerce nodes, of
+  the GETs with a browser UA ~98 % of the `add-to-cart` ones were challenged
+  and ~68 % of the `add_to_wishlist` ones reached the shop.
+  polykarpos-bio.gr (virgo) took 13,387 of them from 7,457 addresses in under
+  eight hours and answered ~6,800 requests with 508 (its resource limit), more
+  than a third of its other browser requests among them; a traffic rule on
+  `/*?add_to_wishlist` (`challenge_v2`) holds it until 2027-01-01.
+- **What the burn-in must answer.** The access log has no Referer, so how many
+  of these are a shopper's click is not known. Read the tags per host: the
+  share of `NO_REFERER` addresses that later solved a challenge with input, or
+  that loaded the shop's assets. If it reads like 530's did, raise the mode to
+  `challenge_v2`; the clamp is in place (`NO_REFERER` outside an in-app
+  browser only). A click the rule stands down for is not logged, so the hits
+  against the access log's total give the people's share.
+- Like 530 it is a cost signal on client-authored inputs: never a block rule,
+  never armed for `waf_security`.
+
 ## XML-RPC rules (510-512) and the Jetpack carve-out
 
 Family `WAF_AUTH_BURST`, all `block`: 510 `system.multicall`, 511
