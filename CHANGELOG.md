@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Fixed
+- **A mailbox on Starlink or an Airalo travel eSIM is no longer taken for a
+  stolen password because of it.** Their addresses geolocate to the network's
+  exit, not to the person: one Starlink customer read as GR, IS and US within
+  an hour. `mail_hijack` now gives those logins no country, in the hour's rule
+  and in the "once each from many countries" rule. They still count as
+  addresses, and other countries, a sending spike or bounces still raise the
+  alert (`docs/mail-abuse.md` "Hijack sources").
+- **A `mail_hijack` warning no longer says "reading only" when mail was sent
+  through a network with no country** (a mail service, a corporate gateway,
+  Starlink, a travel eSIM); it says so instead.
 ### Added
 - **A shadow for farms that stay under the unique-IP bar.** When a site is
   not under a challenge and has fewer addresses than
