@@ -2817,6 +2817,14 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			noteFlowSpared(flowSegment, host, ip, now)
 		}
 	}
+	// seg_fleet= (shadow, fleet_clean.go): still challenged here, by a vhost
+	// arm the segment arm may narrow, and the fleet's clean list would spare it.
+	if fleetClean.Load() != nil && !locked && vhAction == "challenge" && ipAction == "allow" && scope == "web" && !groupArm &&
+		automaticVhostArmReason(vhReason) &&
+		fleetWouldSpare(uint(asnInline()), now) &&
+		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
+		vhostArms.noteSegFleet(host, ip)
+	}
 
 	switch {
 	case ipAction == "block" || solvedOK:

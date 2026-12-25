@@ -21,6 +21,7 @@ type Lifecycle struct {
 	runner  *Runner
 	lastKey string // "URL|TOKEN" — detects credential changes
 	fpSink  func([]FingerprintPolicyRow)
+	ccSink  func(asns []uint, builtAt time.Time)
 }
 
 // SetFingerprintPolicySink wires the fingerprint-policy pull's destination
@@ -30,6 +31,15 @@ func (l *Lifecycle) SetFingerprintPolicySink(fn func([]FingerprintPolicyRow)) {
 	l.fpSink = fn
 	if l.runner != nil {
 		l.runner.SetFingerprintPolicySink(fn)
+	}
+}
+
+// SetCleanASNSink wires the clean ASN pull's destination (asn_clean_pull.go),
+// as SetFingerprintPolicySink does.
+func (l *Lifecycle) SetCleanASNSink(fn func(asns []uint, builtAt time.Time)) {
+	l.ccSink = fn
+	if l.runner != nil {
+		l.runner.SetCleanASNSink(fn)
 	}
 }
 
@@ -70,6 +80,7 @@ func (l *Lifecycle) ApplyConfig(cfg *cfgpkg.Config) {
 		l.runner.SetBackend(l.be)
 		l.runner.SetConfigDir(l.cfgDir)
 		l.runner.SetFingerprintPolicySink(l.fpSink)
+		l.runner.SetCleanASNSink(l.ccSink)
 		l.runner.Start()
 	} else {
 		// credentials changed — hot-update, no restart needed
