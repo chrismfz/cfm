@@ -599,13 +599,14 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
 
 ### N. The edge's country and ASN table (`native-geo`)
 
-`cfm edge geo on` makes cfm-edge load the daemon's table in shadow (cfm-edge
-`NATIVE-GEO.md`, phase G2): `$cfm_geo_cc` and `$cfm_asn` answer, and nothing
-decides from them. `cfm edge geo native on` (G3) lets them decide: the Lua's
-lookup and the daemon's run only where the table has no answer, and to compare.
-`cfm edge geo native off` goes back to shadow. `cfm edge geo alone on` (the
-first step of G5) leaves the Lua's lookup out: it is not loaded, the daemon alone
-is behind the table, and the country is compared no more. While the table has no
+`cfm edge geo on`, which the package deploy does by itself where nothing was
+decided (`cfm edge geo default`), makes cfm-edge load the daemon's table (cfm-edge
+`NATIVE-GEO.md`), and `$cfm_geo_cc` and `$cfm_asn` decide. The daemon's lookup
+runs only where the table has no answer, and to compare the ASN. There are two
+steps back. `cfm edge geo alone off` puts the Lua's lookup behind the table too.
+`cfm edge geo native off` leaves the table in shadow: compared, deciding nothing.
+With neither, the Lua's lookup is not loaded, the daemon alone is behind the
+table, and the country is not compared. While the table has no
 answer, a WAF exclude by country then does not match, and a country deny is the
 daemon's alone: it fails open while the daemon is down, where the edge's last
 list would have covered it, and for cleared clients it is asked at most 200
@@ -629,7 +630,16 @@ IPv6 apart:
 | `not_reported` | the directive is on and the table said nothing for this client |
 | `lua_failed` | CFM's own lookup failed, so there was nothing to compare with |
 
-- no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), it is off;
+- no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), the operator
+  turned it off; no drop-in at all, with a cfm-edge that can read the table:
+  `warn`, nobody decided and the deploy's default did not run or failed;
+- the daemon's last build failed, or the table was not made from the databases
+  on disk (15 min after they came): `warn`. The edge then answers from the old
+  table while the daemon's own lookups use the new database;
+- the daemon's table file unreadable or damaged: `warn`, the running edge has its
+  copy and the next restart would have none;
+- at least 20 ASNs in a row, for over 15 min, that could not be compared (another
+  database, or none in the daemon): `warn`;
 - the table loaded, no difference: `ok`, with the counts (`measured: false`
   until both the country and the ASN were compared at least once; alone, the ASN);
 - where the table decides, the finding says so, with how many countries came

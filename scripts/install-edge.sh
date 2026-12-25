@@ -515,6 +515,22 @@ ensure_edge_listen_v6() {
     return 0
 }
 
+# The country and ASN table decides at the edge by default (cfm-edge
+# NATIVE-GEO.md): `cfm edge geo default` writes its drop-in where nothing was
+# decided and config-tests it; it never reloads, so it applies when the operator
+# starts or reloads cfm-edge. An older cfm without it is left alone. Never
+# fails the install.
+ensure_edge_geo() {
+    command_exists cfm || { warn "Geo table: cfm is not on PATH; run 'cfm edge geo default' later"; return 0; }
+    if ! cfm edge geo --help 2>/dev/null | grep -q 'on|off|default'; then
+        return 0
+    fi
+    snapshot_edge_logs
+    cfm edge geo default || warn "Geo table: not turned on (see above); check with 'cfm edge geo'"
+    drop_test_created_logs
+    return 0
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Report: the switch and the way back, for the engine running now
 # ─────────────────────────────────────────────────────────────────────────────
@@ -728,6 +744,7 @@ main() {
     adopt_cfm_edge
     ensure_origin_realip
     ensure_edge_listen_v6
+    ensure_edge_geo
 
     print_next_steps
     log "Done"

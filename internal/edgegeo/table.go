@@ -110,7 +110,10 @@ type Table struct {
 	// Divided64 is enrich.GeoRanges' count, the two databases' added (one
 	// both divide counts twice). The file has it so that the next table is
 	// measured against what the operator accepted.
-	Divided64  int
+	Divided64 int
+	// Odd is how many records Build could not read as a country or an ASN and
+	// left out. The file does not have it.
+	Odd        int
 	rev        uint32
 	start6     []uint64
 	start4     []uint32

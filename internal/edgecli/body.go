@@ -465,7 +465,7 @@ func hasDirective(text string) bool {
 // links it in as path only if path does not exist yet (fs.ErrExist then): a
 // whole file or none, and never over one written meanwhile.
 func createFileExclusive(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".cfm-body.conf.*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
@@ -492,7 +492,7 @@ func createFileExclusive(path string, data []byte, perm os.FileMode) error {
 // writer), through a rename in the same directory: a reload never reads a
 // half-written drop-in.
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".cfm-body.conf.*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}

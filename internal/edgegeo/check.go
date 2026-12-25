@@ -55,8 +55,8 @@ func (r *CheckResult) one(t *Table, s *Sources, ip net.IP) {
 	want := s.answer(ip)
 	switch {
 	case got == want:
-	case (got.Country == want.Country || r.divided[0].largest(s.Country, ip, func(at net.IP) bool { return s.Country.Country(at) == got.Country })) &&
-		(got.ASN == want.ASN || r.divided[1].largest(s.ASN, ip, func(at net.IP) bool { return uint32(s.ASN.ASN(at)) == got.ASN })):
+	case (got.Country == want.Country || r.divided[0].largest(s.Country, ip, func(at net.IP) bool { c, _ := countryOf(s.Country, at); return c == got.Country })) &&
+		(got.ASN == want.ASN || r.divided[1].largest(s.ASN, ip, func(at net.IP) bool { n, _ := asnOf(s.ASN, at); return n == got.ASN })):
 		r.Below64++
 	default:
 		r.Wrong++

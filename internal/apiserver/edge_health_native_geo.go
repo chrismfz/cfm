@@ -3,17 +3,15 @@ package apiserver
 // Check N: does the edge read the country and ASN table, and does it answer
 // as CFM does (`native-geo`)?
 //
-// `cfm edge geo on` makes cfm-edge load the daemon's table
-// (/var/lib/cfm/edge-geo.bin) in shadow (cfm-edge NATIVE-GEO.md, phase G2):
-// cfm_native.lua compares its country with the Lua's at each lookup, the
-// daemon its ASN with its own at each decision, and both only count. `cfm edge
-// geo native on` (G3) lets it decide: the Lua is asked where the table says
-// nothing, and once in 16 answers to compare. `cfm edge geo alone on` (the first
-// step of G5) leaves the Lua out: the country is compared no more, the ASN,
-// which comes from the same table, still is. This check reads the counts,
-// IPv4 and IPv6 apart, next to which databases the edge's table is from, and
-// who decides. In shadow no finding costs protection; where the table decides,
-// one without an answer falls back to the Lua and the daemon.
+// `cfm edge geo on`, and by default the package deploy, makes cfm-edge load
+// the daemon's table (/var/lib/cfm/edge-geo.bin, cfm-edge NATIVE-GEO.md) and
+// lets it decide, with only the daemon behind it: the country is not compared
+// then, the ASN, which comes from the same table, is, by the daemon at each
+// decision. `cfm edge geo alone off` puts the Lua behind the table too, asked
+// where the table says nothing and once in 16 answers to compare; `native off`
+// is shadow, compared and counted. This check reads the counts, IPv4 and IPv6
+// apart, next to which databases the edge's table is from, who decides, and
+// whether the daemon still renews the table.
 //
 // "Not reported" is never "agrees": zero comparisons is said as such, and an
 // answer that did not come is `unknown`.
@@ -28,6 +26,7 @@ import (
 
 	"cfm/internal/edgegeo"
 	"cfm/internal/edgenative"
+	"cfm/internal/enrich"
 )
 
 var (
@@ -35,6 +34,10 @@ var (
 	edgeHealthGeoAsk    = edgenative.Fetch
 	edgeHealthGeoTable  = edgegeo.Load
 	edgeHealthGeoASN    = edgenative.ASN.Read
+	edgeHealthGeoStatus = edgegeo.LoadStatus
+	edgeHealthGeoBehind = func(t *edgegeo.Table, now time.Time) string {
+		return edgegeo.Behind(t, enrich.DefaultDirs(), now)
+	}
 )
 
 // edgeHealthGeoOld is when a database is too old: MaxMind makes one twice a
@@ -55,10 +58,10 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		return sev.add(check, "ok", "no cfm-edge is active here: no native country and ASN table", map[string]any{"measured": false}, "")
 	}
 	ev := map[string]any{"drop_in": edgeHealthGeoDropIn}
-	conf, err := os.ReadFile(edgeHealthGeoDropIn)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		ev["error"] = err.Error()
-		return sev.add(check, "unknown", "cannot read the native geo table's drop-in: "+err.Error(), ev, "")
+	conf, readErr := os.ReadFile(edgeHealthGeoDropIn)
+	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
+		ev["error"] = readErr.Error()
+		return sev.add(check, "unknown", "cannot read the native geo table's drop-in: "+readErr.Error(), ev, "")
 	}
 	httpPort, _ := edgeHealthCertPorts()
 	if !edgenative.GeoOn(conf) {
@@ -74,6 +77,9 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 					does = "still decides by"
 				}
 				return sev.add(check, "warn", "the running edge "+does+" the country and ASN table, but there is no "+edgenative.GeoDirective+" in "+edgeHealthGeoDropIn+": it was not reloaded", ev, "`cfm edge geo off` tests and reloads")
+			}
+			if errors.Is(readErr, fs.ErrNotExist) && st.Native != nil && st.Native.Geo != nil {
+				return sev.add(check, "warn", "the edge can read the country and ASN table and does not: nothing turned it on or off on this node (no "+edgeHealthGeoDropIn+")", ev, "`cfm edge geo on`; the next package deploy turns it on too")
 			}
 		}
 		return sev.add(check, "ok", "the edge does not read the country and ASN table (no "+edgenative.GeoDirective+" in "+edgeHealthGeoDropIn+"): the Lua and the daemon look both up", ev, "")
@@ -136,19 +142,36 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		if alone {
 			who = ": only the daemon answers, and no WAF exclude by country or ASN matches"
 		}
+		if b, err := edgeHealthGeoStatus(); err == nil && b.Error != "" {
+			trouble += "; the daemon could not make one: " + b.Error
+		}
 		return sev.add(check, "warn", "the edge has no country and ASN table loaded"+who+trouble, ev, "`cfm edge geo status`; edge_error_tail with `cfm_geo_table`")
 	}
 
+	// the daemon's last build: a failed one leaves an old table that the edge
+	// and the file agree on, while the daemon's own lookups use the new database
+	built, serr := edgeHealthGeoStatus()
+	if serr == nil && built.Error != "" {
+		ev["build_error"] = built.Error
+		return sev.add(check, "warn", "the edge answers from an old country and ASN table: the daemon could not make a new one: "+built.Error+trouble, ev, "`cfm edge geo status`; `cfm edge geo build` tries again and says why not")
+	}
 	// the table against the daemon's file, once a new one has had time
 	tb := g.Table
-	if file, err := edgeHealthGeoTable(); err != nil {
-		ev["table_error"] = err.Error()
-	} else if fi, serr := os.Stat(edgegeo.Path); serr == nil && now.Sub(fi.ModTime()) > edgeHealthReloadGrace &&
+	file, ferr := edgeHealthGeoTable()
+	if ferr != nil {
+		ev["table_error"] = ferr.Error()
+		return sev.add(check, "warn", "the edge has a country and ASN table, but the daemon's file is not usable, so the edge's next restart has none: "+ferr.Error(), ev, "`cfm edge geo build`")
+	}
+	if fi, serr := os.Stat(edgegeo.Path); serr == nil && now.Sub(fi.ModTime()) > edgeHealthReloadGrace &&
 		(int64(file.Country.Build) != tb.Country.Build || int64(file.ASN.Build) != tb.ASN.Build) {
 		return sev.add(check, "warn", "the edge's country and ASN table is not the daemon's current one"+trouble, ev, "edge_error_tail with `cfm_geo_table`")
 	}
 	if trouble != "" {
 		return sev.add(check, "warn", "the edge answers from an earlier country and ASN table"+trouble, ev, "`cfm edge geo build`; edge_error_tail with `cfm_geo_table`")
+	}
+	if why := edgeHealthGeoBehind(file, now); why != "" {
+		ev["behind"] = why
+		return sev.add(check, "warn", "the country and ASN table is not renewed: "+why, ev, "`cfm edge geo status`; `cfm edge geo build`; CFM's MaxMind updater")
 	}
 	var cc edgenative.Compared
 	if st.Compare != nil {
@@ -186,6 +209,10 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		if age := now.Sub(time.Unix(db.Build, 0)); age > edgeHealthGeoOld {
 			return sev.add(check, "warn", fmt.Sprintf("the %s database behind the edge's table is %d days old (%s)", name, int(age.Hours()/24), line), ev, "check CFM's MaxMind updater")
 		}
+	}
+	if asn.Unsure >= edgeHealthGeoLuaMin && now.Sub(time.Unix(asn.UnsureSince, 0)) > edgeHealthReloadGrace {
+		return sev.add(check, "warn", fmt.Sprintf("the edge's ASNs are not compared any more: the last %d, since %s, met another database or none in the daemon (%s)",
+			asn.Unsure, time.Unix(asn.UnsureSince, 0).UTC().Format(time.RFC3339), line), ev, "`cfm edge geo status`; are the databases there, and does [webdetector] read them (ENRICH, ENRICH_DIRS)")
 	}
 	silent, last := int64(0), int64(0)
 	if native {

@@ -1005,6 +1005,11 @@ elif [ -n "$CFMEDGE_BIN" ]; then
     if [ -n "$body_cli" ]; then
         "$body_cli" edge body default ||
             echo "WARNING: CFM proxy config: cfm edge body default failed (see above); body facts stay as they were"
+        # The country and ASN table decides at the edge by default, on the same
+        # terms (cfm-edge NATIVE-GEO.md): no /etc/cfm-edge/cfm-geo.conf at all;
+        # `cfm edge geo off` leaves an OFF marker there.
+        "$body_cli" edge geo default ||
+            echo "WARNING: CFM proxy config: cfm edge geo default failed (see above); the geo table stays as it was"
     fi
     process_engine \
         cfm-edge \

@@ -125,7 +125,9 @@ func (r runningEdge) problem(symbol string) string {
 // dropInSwap is one change of a drop-in.
 type dropInSwap struct {
 	name, path, text string // `cfm edge <name>`, the file, what `on` writes
-	on, had, active  bool
+	// offText is what `off` writes ("" = it removes the file)
+	offText         string
+	on, had, active bool
 	// test is the config test's flag: "" is -t; -T also prints the files read
 	test string
 	// loadProblem reads what the test printed for `on`: "" is good
@@ -147,9 +149,12 @@ func swapDropIn(d deps, w dropInSwap) int {
 		old = b
 	}
 	var err error
-	if w.on {
+	switch {
+	case w.on:
 		err = writeFileAtomic(w.path, []byte(w.text), 0o644)
-	} else {
+	case w.offText != "":
+		err = writeFileAtomic(w.path, []byte(w.offText), 0o644)
+	default:
 		err = os.Remove(w.path)
 	}
 	if err != nil {
@@ -181,7 +186,7 @@ func swapDropIn(d deps, w dropInSwap) int {
 				restore()
 				return 1
 			}
-			say("the drop-in is removed; the config fails its test for another reason: the edge was NOT reloaded\n")
+			say("the drop-in is off; the config fails its test for another reason: the edge was NOT reloaded\n")
 			return 1
 		}
 		if w.on && w.loadProblem != nil {

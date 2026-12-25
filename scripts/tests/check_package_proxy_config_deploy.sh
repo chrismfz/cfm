@@ -1201,6 +1201,10 @@ el_adopt=$(printf '%s\n' "$el_main" | rg -n '^elif \[ -n "\$CFMEDGE_BIN" \]; the
   || { echo "FAIL: the deploy must run cfm edge body default in the adopted cfm-edge branch, before process_engine" >&2; exit 1; }
 printf '%s\n' "$el_main" | rg -q -A1 '"\$body_cli" edge body default \|\|$' \
   || { echo "FAIL: a failed cfm edge body default must not fail the deploy (|| WARNING)" >&2; exit 1; }
+# The geo table's default, right after it: the same two rules.
+el_geo=$(printf '%s\n' "$el_main" | rg -n '"\$body_cli" edge geo default \|\|$' | cut -d: -f1 || true)
+[ -n "$el_geo" ] && [ "$el_body" -lt "$el_geo" ] && [ "$el_geo" -lt "$el_proc" ] \
+  || { echo "FAIL: the deploy must run cfm edge geo default (|| WARNING) after body default, before process_engine" >&2; exit 1; }
 awk '/^cleanup_on_exit\(\)/,/^}/' "$tmp/functions.sh" | rg -q '^ *drop_test_created_cfmedge_logs$' \
   || { echo "FAIL: cleanup_on_exit does not drop the test-created cfm-edge logs" >&2; exit 1; }
 

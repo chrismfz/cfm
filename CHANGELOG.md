@@ -35,6 +35,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the Lua deciding, and its edge log says so.
 
 ### Changed
+- **The country and the ASN come from cfm-edge's own table on every node by
+  default.** Every package deploy and `install-edge.sh` turn it on where nothing was
+  decided yet, so a new or rebuilt server no longer needs `cfm edge geo on`,
+  `native on` and `alone on` by hand. `cfm edge geo on` now does all three.
+  `cfm edge geo off` is remembered: the next deploy leaves it off.
+- **`edge_health` (`native-geo`) says when the table is not renewed.** It warns when
+  the daemon could not make a new one (with the reason), when the table is not
+  from the databases on disk, when its file is damaged, when ASNs have not been
+  comparable for 15 minutes, and when nothing turned the table on. Before, a
+  failed build read `ok` until the databases were 14 days old.
+- **One bad record in a geo database no longer stops the whole table.** Its own
+  addresses have no known country; the rest is renewed. The last good table is
+  also remembered when its file is damaged or gone, so a much smaller or older
+  database cannot take its place then, and a table the edge has no right to read
+  is written again.
 - **`native_source` in `/etc/cfm/cfm_waf_config.lua` is read rule by rule.** It
   used to replace the whole table, so naming one rule stopped the comparison of all
   the others. An entry that means nothing is ignored and logged. A file that names
