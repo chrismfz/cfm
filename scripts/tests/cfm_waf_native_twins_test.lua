@@ -75,6 +75,10 @@ local ask = {
   end,
   rule_415 = rule_415(true),
   rule_415_files = rule_415(false),
+  rule_431 = function(s) return det.detect_php_char_pool_obfuscation(s, {}) or "nil" end,
+  rule_433 = function(s) return det.detect_php_eval_loader_b64(s, {}) or "nil" end,
+  rule_435 = function(s) return det.detect_php_concat_funcname_eval(s, {}) or "nil" end,
+  rule_436 = function(s) return det.detect_php_decode_chain(s, {}) or "nil" end,
   rule_434 = function(s) return det.detect_php_superglobal_callable(s, {}) or "nil" end,
   -- one detector, each rule its own answer
   rule_437 = function(s) return select(2, det.detect_php_encoded_opener(s, {})) or "nil" end,

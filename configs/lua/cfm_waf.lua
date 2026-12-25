@@ -630,13 +630,15 @@ local CFG = {
   -- load, a challenge-resumed POST). A rule not listed is "lua". Only the
   -- rules configs/cfm-waf.rules carries mean anything here.
   -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rules 402, 415,
-  -- 434, 437 and 438 since 2026-12-24; the Lua decides them all (415 at "native" too: its
-  -- two waivers need the Lua, and that step is not built). 426 reads each
+  -- 434, 437 and 438 since 2026-12-24, 431, 433, 435 and 436 since 2026-12-25 (they
+  -- need engine 4); the Lua decides them all (415 at "native" too: its two
+  -- waivers need the Lua, and that step is not built). 426 reads each
   -- uploaded file whole: in the window the Lua decides like the others, past it
   -- only the engine reads, and its match is 426's own hit (logonly); "lua" here
   -- switches that off.
   native_source = { [402] = "shadow", [415] = "shadow", [416] = "shadow", [426] = "shadow",
-                    [434] = "shadow", [437] = "shadow", [438] = "shadow" },
+                    [431] = "shadow", [433] = "shadow", [434] = "shadow", [435] = "shadow",
+                    [436] = "shadow", [437] = "shadow", [438] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1197,7 +1199,8 @@ _M.native_decide = native_decide
 local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
--- Rule 402's engine tag is the Lua's own, and so are 426's, 434's, 437's and 438's.
+-- Rule 402's engine tag is the Lua's own, and so are 426's and those of 431 and
+-- 433 to 438.
 local function native_tag_same(tag) return tag end
 -- Rule 415's, where the Lua blocks on a short tag that only chance put there: the
 -- engine has a tag of its own for one. Where the Lua blocks on code, that tag is
@@ -3081,6 +3084,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_char_pool_obfuscation, "logonly")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag = det.detect_php_char_pool_obfuscation(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[431]), as 434 below.
+      do
+        local rid = RULE_IDS.rule_php_char_pool_obfuscation
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.php_char_pool_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_char_pool_obfuscation) then goto done end
@@ -3105,6 +3115,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_eval_loader_b64, "logonly")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag = det.detect_php_eval_loader_b64(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[433]), as 434 below.
+      do
+        local rid = RULE_IDS.rule_php_eval_loader_b64
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.php_eval_loader_b64_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_eval_loader_b64) then goto done end
@@ -3137,6 +3154,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_concat_funcname_eval, "logonly")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag = det.detect_php_concat_funcname_eval(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[435]), as 434 above.
+      do
+        local rid = RULE_IDS.rule_php_concat_funcname_eval
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.php_concat_funcname_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_concat_funcname_eval) then goto done end
@@ -3149,6 +3173,13 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_decode_chain, "logonly")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag = det.detect_php_decode_chain(body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[436]), as 434 above.
+      do
+        local rid = RULE_IDS.rule_php_decode_chain
+        tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
+          critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false,
+          det.php_decode_chain_why, body)
+      end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_decode_chain) then goto done end

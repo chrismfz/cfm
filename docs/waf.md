@@ -1323,11 +1323,12 @@ All `logonly`, all body scans.
 | 433 `rule_php_eval_loader_b64` | terminal `eval` / `assert` / `call_user_func[_array]` whose first argument is a variable-fed call (`eval($a($b("…")))`) plus a quoted literal ≥ 200 chars, ≥ 90 % base64 alphabet: the loader's transport, whatever built the names | `EVAL_LOADER_B64` | a literal-name `eval(base64_decode(…))` does not match (other rules cover it) |
 | 434 `rule_php_superglobal_callable` | a superglobal invoked as the callable: `$_GET[…](`, `$_POST[…](`, `$_REQUEST[…](`, `$_COOKIE[…](`, `$_SERVER[…HTTP_…](` (the dominant post-2020 backdoor; no function is named) | `SG_<GET\|POST\|REQUEST\|COOKIE\|SERVER_HTTP>_CALL` | legit code uses superglobals as values or keys, never followed by `(` |
 | 435 `rule_php_concat_funcname_eval` | `$a = "sys"."tem"; $a(…)`: pieces of 1-6 `[a-zA-Z_]` chars, the variable later called, not after `->` | `CONCAT_FUNCNAME_CALL` | the class excludes path/version concatenations; templates use `$obj->$method()` |
-| 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, `pack`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
+| 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
 431 / 433 cover hidden decoder names, 435 / 436 the literal, hand-rolled
-forms. 434 also runs in cfm-edge's native engine, in shadow ("Rule 434 is in
-shadow too", under rule 416).
+forms. All but 432 also run in cfm-edge's native engine, in shadow ("Rule 434 is
+in shadow too" and "Rules 431, 433, 435 and 436 are in shadow too", under rule
+416).
 
 **432 and `<?=`.** The 3-byte `<?=` collides with binary about once per ~16 MB
 of image data: it fired 432 and 402 on product photos (the same save
@@ -1679,6 +1680,23 @@ nor when the rule is `disabled`, excluded on the vhost, or under
 (`php_superglobal_callable_why`) gives the bytes the Lua had and where the first of
 each name stands (`get:` … `server:`), called or not. The exception is 437's and
 438's below: an override of `php_webshell_max_scan_len`.
+
+**Rules 431, 433, 435 and 436 are in shadow too (stage 1, since 2026-12-25; the
+Lua decides).** Each is one check of cfm-edge's engine 4, written for it
+(`php_char_pool`, `php_eval_loader_b64`, `php_concat_call`, `php_decode_chain`):
+an older cfm-edge (the builds up to 2026-12-24) leaves the four out, which is no
+fault ("A rule for a newer engine" below). They read what 434 reads and are compared where it is. No
+disagreement is expected, with the exception it has. `why=` gives the bytes the
+Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
+
+- 431 (`php_char_pool_why`): `idx:` a `$name[digits]`, `join:` two of them with a
+  dot between;
+- 433 (`php_eval_loader_b64_why`): `eval:`, `assert:`, `cuf:` (`call_user_func`),
+  `cufa:` (`call_user_func_array`), whatever they are given; `dq:` / `sq:` the
+  longest string in double / single quotes, as `<length>@<start>`;
+- 435 (`php_concat_funcname_why`): `join:` the closing quote of a string
+  joined to another by a dot, `call:` a `$name(`;
+- 436 (`php_decode_chain_why`): each decoder's first call, by its name.
 
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
 decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector

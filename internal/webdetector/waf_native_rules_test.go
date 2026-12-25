@@ -54,7 +54,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 3
+const nativeEngineReleased = 4
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -72,8 +72,9 @@ var nativeVocab = map[string]map[string]int{
 	"target":    {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2},
 	"transform": {"php": 1, "lowercase": 1},
 	"operator":  {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2},
-	"check":     {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3},
-	"when":      {"method": 1, "ct": 1},
+	"check": {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3,
+		"php_char_pool": 4, "php_eval_loader_b64": 4, "php_concat_call": 4, "php_decode_chain": 4},
+	"when": {"method": 1, "ct": 1},
 }
 
 // nativeWholeRules: the rules whose own hit a match past the window is.
@@ -345,7 +346,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 var nativeDeepRules = map[int]bool{415: true}
 
 // nativeWebshellRules: those whose twin reads php_webshell_max_scan_len.
-var nativeWebshellRules = map[int]bool{434: true, 437: true, 438: true}
+var nativeWebshellRules = map[int]bool{431: true, 433: true, 434: true, 435: true, 436: true, 437: true, 438: true}
 
 var nativeMultipartRE = regexp.MustCompile(`(?m)^\s*multipart\s*=\s*(\d+),`)
 var nativeDeepRE = regexp.MustCompile(`(?m)^_M\.NATIVE_415_BYTES = (\d+)$`)
@@ -661,7 +662,7 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 	}
 }
 
-// The engine's answers for rules 402, 415, 434, 437 and 438 in waf_native_twins.tsv (what the
+// The engine's answers for the rules in waf_native_twins.tsv (what the
 // Lua is tested against) are of the rules the fixture names. The rules that ship
 // must be those: otherwise a leg dropped, moved or retagged passes every test
 // here, and only the edge's shadow would say so.
@@ -678,7 +679,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"402", "415", "434", "437", "438"}
+	want := []string{"402", "415", "431", "433", "434", "435", "436", "437", "438"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

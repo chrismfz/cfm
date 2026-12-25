@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **WAF rules 431, 433, 435 and 436 (PHP that hides the names of the functions
+  it calls, in a POST body) also run in cfm-edge's native engine, in shadow.**
+  The Lua still decides, so what is logged, challenged or blocked does not
+  change. They need the cfm-edge with engine 4; on an older one the four are
+  left out, which is no fault, so the two packages can go in either order.
+  Compared only where `cfm edge waf on`, as for 434
+  (`kind=waf_parity_summary … rule=431` / `433` / `435` / `436`;
+  `docs/waf.md`). Every edge writes those four summary lines, also one that
+  compares nothing (`no_line=` / `not_loaded=`), like the other shadow rules.
 
 ## 2026.12.25
 
