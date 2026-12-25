@@ -1756,7 +1756,7 @@ from the ones above:
 - **412 with several files that hit** may name another one's tag: the Lua goes file
   by file, the engine tag by tag. The Lua also cuts the body into parts with its
   own patterns, the engine as PHP does: a part with an unusual header, or very many
-  parts, can give two answers.
+  parts, can give two answers, and so can 417's text fields.
 - **An operator's own scores and lengths** (`cfm_waf_config.lua`: `php_webshell_*`,
   `script_obfuscation_*`, `upload_obfuscation_*`) or a `CFM_WAF_BODY_MAX_LEN` below
   32 KB change the Lua's reading and not the engine's, whose are fixed: expected

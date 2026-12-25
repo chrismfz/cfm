@@ -10036,11 +10036,17 @@ end
 -- reads. Numbers and fixed words, like the other rules' below. In a block of its
 -- own: this file's main chunk has no room for another local (200 at most).
 do
-  -- `list`: a word for the line, a pattern, and the text to look in when not `s`
+  -- `list`: a word for the line, a pattern (or several: the first place any of them
+  -- stands), and the text to look in when not `s`. No `%s*x?%s*` in one: two runs of
+  -- white space with nothing certain between them take the square of its length
   local function first_places(body, s, list)
     local out = "len:" .. #body
     for _, p in ipairs(list) do
-      local at = (p[3] or s):find(p[2])
+      local at
+      for _, pat in ipairs(type(p[2]) == "table" and p[2] or { p[2] }) do
+        local a = (p[3] or s):find(pat)
+        if a and (not at or a < at) then at = a end
+      end
       if at then out = out .. "," .. p[1] .. ":" .. at end
     end
     return out
@@ -10056,7 +10062,7 @@ do
     local ls = lower(s)
     return first_places(body, s, {
       { "php", "<%?php" }, { "short", "<%?=" }, { "print", "print%s+[\"']" }, { "echo", "echo%s+[\"']" },
-      { "die", "die%s*%(?%s*[\"']" }, { "join", "[\"']%s*%.%s*[\"']" },
+      { "die", { "die%s*[\"']", "die%s*%(%s*[\"']" } }, { "join", "[\"']%s*%.%s*[\"']" },
       { "exitw", "%f[%w_]exit%f[^%w_]", ls }, { "diew", "%f[%w_]die%f[^%w_]", ls },
       { "function", "function%s*[%(%w_]", ls }, { "class", "class%s+[%w_]", ls }, { "if", "if%s*%(", ls },
       { "else", "else%s", ls }, { "for", "for%s*%(", ls }, { "while", "while%s*%(", ls },
@@ -10136,7 +10142,7 @@ do
     WEBSHELL[#WEBSHELL + 1] = { name, "%f[%a_]" .. name .. "%s*%(" }
   end
   for _, i in ipairs({ { "inc", "include" }, { "inc1", "include_once" }, { "req", "require" }, { "req1", "require_once" } }) do
-    WEBSHELL[#WEBSHELL + 1] = { i[1], "%f[%a_]" .. i[2] .. "%s*%(?%s*@?%$" }
+    WEBSHELL[#WEBSHELL + 1] = { i[1], { "%f[%a_]" .. i[2] .. "%s*@?%$", "%f[%a_]" .. i[2] .. "%s*%(%s*@?%$" } }
   end
   for _, name in ipairs({ "b374k", "c99shell", "r57shell", "indoxploit", "0byt3m1n1", "weevelyshell" }) do
     WEBSHELL[#WEBSHELL + 1] = { name, name }

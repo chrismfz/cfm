@@ -190,7 +190,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				add("%swhen %s %s: a list of types", at, k, v)
 			}
 			for _, s := range l {
-				if s != strings.ToLower(s) || strings.ContainsAny(s, ";, ") {
+				text := strings.TrimSuffix(strings.TrimPrefix(s, "*"), "*")
+				if s != strings.ToLower(s) || strings.ContainsAny(s, ";, ") || strings.Contains(text, "*") || (s != "" && text == "") {
 					add("%swhen %s %q: never a media type", at, k, s)
 				}
 			}
@@ -254,6 +255,9 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			for k, v := range w {
 				if target == "file" && (k == "ct" || k == "ext") {
 					vocab(at, "file filter", k)
+					if whole {
+						add("%sscope whole takes no where.%s", at, k)
+					}
 					var l []string
 					if err := json.Unmarshal(v, &l); err != nil || len(l) == 0 || slices.Contains(l, "") {
 						add("%swhere %s %s: a list of strings", at, k, v)
@@ -395,17 +399,26 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		if len(legs) > 16 {
 			add("%d legs: the engine takes 16", len(legs))
 		}
+		untagged := false
 		for i, l := range legs {
 			at := fmt.Sprintf("leg #%d: ", i)
 			fields(at, l, nativeLegFields)
 			if _, ok := l["tag"]; ok || !shared {
 				tagged(at, l)
+			} else {
+				untagged = true
 			}
 			if _, ok := l["when"]; ok && engineMin < 5 {
 				add("%swhen needs engine_min 5", at)
 			}
+			if l["when"] != nil && l["scope"] != nil {
+				add("%sscope whole takes no when in a leg", at)
+			}
 			when(at, l)
 			cond(at, l, false)
+		}
+		if shared && !untagged {
+			add("tag next to legs that all have one")
 		}
 	} else {
 		tagged("", r)
@@ -641,6 +654,9 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		{`"tag": "T"`, `"tag": "t"`, `tag "t": 1 to 64`},
 		{`, "tag": "T"`, ``, "leg #0: tag : 1 to 64"},
 		{`"*json*"`, `"text/plain; x"`, `leg #0: when media_not "text/plain; x": never a media type`},
+		{`"*json*"`, `"*"`, `leg #0: when media_not "*": never a media type`},
+		{`"*json*"`, `"text*/x"`, `leg #0: when media_not "text*/x": never a media type`},
+		{`"when": {"media_not": ["", "*json*"]}`, `"tag": "A"`, "tag next to legs that all have one"},
 		{`"*json*"`, `"JSON"`, `leg #0: when media_not "JSON": never a media type`},
 		{`["", "*json*"]`, `[]`, "leg #0: when media_not []: a list of types"},
 		{`"media_not"`, `"medium"`, `leg #0: unknown when "medium"`},
@@ -681,6 +697,8 @@ func TestNativeWAFRules_ScopeWhole(t *testing.T) {
 	for _, c := range []struct{ from, to, want string }{
 		{`"scope": "whole",`, `"scope": "whole", "head": 2048,`, "no head and no raw_max"},
 		{`"scope": "whole",`, `"scope": "whole", "raw_max": 2048,`, "no head and no raw_max"},
+		{`"scope": "whole",`, `"scope": "whole", "when": {"media": ["a"]},`, "scope whole takes no when in a leg"},
+		{`[{"t": "file"}]`, `[{"t": "file", "ext": [".a"]}]`, "scope whole takes no where.ext"},
 		{`"scope": "whole",`, `"scope": "window",`, `only "whole"`},
 		{`"scope": "whole",`, ``, "a file target needs raw_max"},
 		{`"t": "file"`, `"t": "raw_head"`, `not for target "raw_head"`},

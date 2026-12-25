@@ -1175,6 +1175,46 @@ do
     local got = det[t[1]](t[2], { ["content-type"] = t[3] })
     check(got == t[4], t[1] .. ": " .. got .. ", want " .. t[4])
   end
+
+  -- No why= takes long, whatever the client sends: it runs in the request. Each word
+  -- they look for with a long run of white space behind it, and long runs alone; the
+  -- rules that read 2 KB are given 32 here, so a slow pattern shows. A pattern that
+  -- takes the square of the run needs seconds for these; the others a few ms
+  local live -- get_config() is a copy
+  for i = 1, 60 do
+    local k, v = debug.getupvalue(det.php_webshell_deep_why, i)
+    if k == "CFG" then live = v end
+  end
+  local keep = live.php_webshell_max_scan_len
+  live.php_webshell_max_scan_len = 32768
+  local bodies = {}
+  for w in ([[include include_once require require_once eval system die exit print echo function class if for while foreach
+    include( require( die( eval( base64_decode( new preg_replace chr( ^ < <? <?= <script <%@ options addtype sethandler auto_prepend_file
+    filesize( touch( @touch( wget curl $_get[ $a strrev( $a= " ' " . ". 1^]]):gmatch("%S+") do
+    bodies[#bodies + 1] = "<?php $_get " .. w .. (" "):rep(16000) .. "x"
+  end
+  for c in ("( . ^ 1 a $ \" ' \\ < % = \n"):gmatch("%S+") do bodies[#bodies + 1] = "<?php $_get " .. c:rep(math.floor(32000 / #c)) end
+  local n = 0
+  for name, f in pairs(det) do
+    if name:find("_why$") and name ~= "upload_why_head" then
+      n = n + 1
+      for _, b in ipairs(bodies) do
+        for ct, body in pairs({ ["text/xml"] = b, [PARTS] = part(PNG, b:sub(1, 14000)) .. part("", b:sub(1, 16000)) }) do
+          local best
+          for _ = 1, 3 do
+            local t = os.clock()
+            f(body, { ["content-type"] = ct })
+            t = os.clock() - t
+            if not best or t < best then best = t end
+            if best < 0.15 then break end
+          end
+          check(best < 0.15, ("%s takes %.2f s for %s %q"):format(name, best, ct, b:sub(1, 40)))
+        end
+      end
+    end
+  end
+  check(n >= 20, "why functions timed: " .. n)
+  live.php_webshell_max_scan_len = keep
   set_only({ rule_php_file_body = "logonly" })
 end
 
