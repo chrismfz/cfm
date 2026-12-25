@@ -48,6 +48,10 @@ type MiniMetrics struct {
 	// sums these metrics; nil too when nothing else was left, OwnFrac 1).
 	// Built only for the long-window feed (snapshotMiniLocked's noOwn).
 	NoOwn *MiniMetrics
+	// UniqNoGroup (shadow, group_count_shadow.go): NoOwn's address count
+	// without the clients the group challenge holds. Only meaningful in the
+	// long-window feed, like NoOwn.
+	UniqNoGroup int
 }
 
 // SuspiciousRow is the scored long-window output for CLI / API.
@@ -105,6 +109,9 @@ type SuspiciousRow struct {
 	ScoreNoOwn float64 `json:"score_no_own"`
 	UniqNoOwn  int     `json:"uniq_no_own"`
 	NoOwnKnown bool    `json:"no_own_known"`
+	// UniqNoGroup (shadow, group_count_shadow.go): UniqNoOwn without the
+	// clients the group challenge holds; valid with NoOwnKnown. Log lines only.
+	UniqNoGroup int `json:"-"`
 
 	// SolverFarm is true while challenge_solver_farm currently sees a
 	// distributed solver farm on this vhost. Stamped by the API handlers, not
@@ -185,6 +192,8 @@ type bucket struct {
 	// NoOwn: the same bucket built from MiniMetrics.NoOwn (score_no_own,
 	// shadow); nil while no tick carried one.
 	NoOwn *bucket
+	// UniqNoGroup: the max, like Uniq (uniq_no_group, shadow).
+	UniqNoGroup int
 }
 
 
@@ -296,6 +305,9 @@ func (b *bucket) add(m MiniMetrics, sec float64) {
     if m.UniqueIPs > b.Uniq {
         b.Uniq = m.UniqueIPs
     }
+    if m.UniqNoGroup > b.UniqNoGroup {
+        b.UniqNoGroup = m.UniqNoGroup
+    }
     if m.ErrRatio > 0 {
         b.ErrRatio = m.ErrRatio
     }
@@ -368,6 +380,9 @@ func (agg *bucket) merge(b *bucket) {
 			agg.C499+= b.C499
 			if b.Uniq > agg.Uniq {
 				agg.Uniq = b.Uniq
+			}
+			if b.UniqNoGroup > agg.UniqNoGroup {
+				agg.UniqNoGroup = b.UniqNoGroup
 			}
 			if b.ErrRatio > 0 {
 				agg.ErrRatio = b.ErrRatio
@@ -696,6 +711,7 @@ func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) Suspiciou
 		row.NoOwnKnown = true
 		row.ScoreNoOwn = lw.scorer.Score(bucketSignals(*b.NoOwn, lw.horizonSec())).Score
 		row.UniqNoOwn = b.NoOwn.Uniq
+		row.UniqNoGroup = b.UniqNoGroup
 	}
 	if b.ReqNC < ncMinReq {
 		return row
