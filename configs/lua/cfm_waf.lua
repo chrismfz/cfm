@@ -1196,7 +1196,7 @@ _M._native_summary = summary
 -- headers. check() clears it when it starts, and another one that runs in between
 -- has a table of its own, so an answer never reaches a request it is not of.
 -- Read for each rule ($cfm_waf_hits, ngx.ctx, the clock), 18 rules cost a login
--- about 0.02 ms more (2026-12-25).
+-- 0.01 to 0.02 ms more (2026-12-25).
 local current = { headers = nil, p = nil, why = nil }
 local function native_request(headers)
   if headers == nil or headers ~= current.headers then
