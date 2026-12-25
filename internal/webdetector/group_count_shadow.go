@@ -31,7 +31,8 @@ import (
 // page, so on an armed vhost a covered client's pages outside its group's
 // paths read as held, though only the vhost arm stopped them. And a client that
 // solved and then asked only for static files stays held until its note
-// expires. So would_lift_group is an upper bound of the lifts.
+// expires. So would_lift_group can over-report. The
+// unknowns err the other way, so its count is an estimate, not a bound.
 //
 // Like uniq_no_own it leaves out the own requests, so it is compared with
 // that count and not reported with CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN = 1.

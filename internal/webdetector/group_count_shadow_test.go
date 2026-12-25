@@ -48,7 +48,7 @@ func TestUniqNoGroup_WhoIsLeftOut(t *testing.T) {
 		{"got a page (solved)", true, []LogRec{chal(ip), page(ip)}, 1},
 		{"a form POST passed", true, []LogRec{chal(ip), req(ip, "post", "/contact", 200, "cfm_apache")}, 1},
 		{"a page from the cache", true, []LogRec{chal(ip), {TS: float64(now.Unix()), IP: ip, Host: host, Method: "get", URI: "/p/1", Status: 200, UA: ua, UpstreamName: "cfm_apache"}}, 1},
-		{"a real page next to its own requests", true, []LogRec{chal(ip), page(ip), req(ip, "post", "/__cfm_verify", 200, "cfm_own")}, 1},
+		{"a real page next to its own requests", true, []LogRec{chal(ip), page(ip), req(ip, "get", "/__cfm_challenge?next=%2Fp%2F1", 200, "cfm_own")}, 1},
 		{"a POST the vhost arm stopped", true, []LogRec{chal(ip), req(ip, "post", "/contact", 303, "cfm_challenge_resume")}, 1},
 		{"an XHR the vhost arm stopped", true, []LogRec{chal(ip), req(ip, "get", "/wp-json/x", 303, "cfm_challenge")}, 1},
 		{"JSON from the site", true, []LogRec{chal(ip), req(ip, "get", "/api/a.json", 200, "cfm_apache")}, 1},

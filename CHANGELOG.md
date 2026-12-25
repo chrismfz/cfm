@@ -34,7 +34,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   that is already challenged puts every visitor of the site under a challenge.
   `auto_on` now carries `uniq_no_group=` (the count without them) and
   `group_rule=skip|arm`; `action=would_lift_group` names a site whose challenge
-  would have ended without them (an upper bound).
+  would have ended without them.
 
 ### Fixed
 - **A client that an armed country / ASN / ip deny refuses on a panel port no
