@@ -31,6 +31,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A `mail_hijack` warning no longer says "reading only" when mail was sent
   through a network with no country** (a mail service, a corporate gateway,
   Starlink, a travel eSIM); it says so instead.
+### Added
+- **A shadow for farms that stay under the unique-IP bar.** When a site is
+  not under a challenge and has fewer addresses than
+  `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_ON`, a crowd of 50+ browsers where most
+  (60 %+) opened one page with no asset, from 8+ countries, writes
+  `[challenge][vhost] action=would_arm reason=oneshot_crowd`, with how many
+  of the visitors looked like people. Log only: no site is challenged from
+  it. When the arrivals come from search, social or ads it writes
+  `would_arm_held` instead. The daemon remembers which busy sites serve their
+  own images and css (a restart forgets it), so a farm that is most of the
+  traffic does not hide itself. Needs `ABUSE_SHADOW` and
+  `ABUSE_SHADOW_RATE_OUTLIER` (`docs/challenge-arming.md` P11).
 
 ## 2026.12.24
 

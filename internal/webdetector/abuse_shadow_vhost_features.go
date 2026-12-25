@@ -76,9 +76,9 @@ func resetVhostFeaturesForTest() {
 	vhostFeaturesMu.Lock()
 	vhostFeaturesLastRun = time.Time{}
 	vhostFeaturesMu.Unlock()
-	contraFarmMu.Lock()
-	contraFarmLast = map[string]time.Time{}
-	contraFarmMu.Unlock()
+	contraFarmSeen.reset()
+	oneshotCrowdSeen.reset()
+	assetGates = newAssetGateMem()
 	vhostVol = newVhostVolStore()
 }
 
@@ -141,6 +141,8 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 			shiftField(t, segNormals.snapshot(row.Host)) + vhostVol.fields(row.Host, now) + v.connFields() + v.stackFields() + v.hdrFields() + v.cookieFields() + v.pxFields() + e.rttFields(v) + v.hoFields())
 		// P1's contra_farm shadow (vhost_contra_farm.go, log only).
 		e.contraFarmShadow(row, chal, r, fields, now)
+		// P11's oneshot_crowd shadow (vhost_oneshot_crowd.go, log only).
+		e.oneshotCrowdShadow(row, chal, v, r, fields, now)
 		// The SYN-mismatch sample (diagnostic, stack_readings.go).
 		if l := e.stackSampleLine(row.Host, v); l != "" {
 			vhostFeaturesLog(l)
@@ -154,6 +156,7 @@ func (e *Engine) emitAbuseShadowVhostFeatures(now time.Time) {
 		e.targetRun(row.Host, chal, tells, v, t, &targetLines, now)
 	}
 	segNormals.prune(now)
+	assetGates.prune(now)
 }
 
 // vhostChalState is the vhost's arm state as vhost_profile reports it:
