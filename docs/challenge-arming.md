@@ -419,6 +419,34 @@ in brackets when it differs).
 - The Challenge excludes (host store) and Access-Control entries are live at
   once (state files under `/var/lib/cfm`).
 
+### 1.10 The client's country, ASN and subnet: where an arm reads them
+
+For anyone who builds a challenge per country, ASN or subnet (§4, P8, P10):
+cfm-edge has its own country and ASN table (cfm-edge `NATIVE-GEO.md`), on and
+deciding at all 8 nodes since 2026-12-25 (`cfm edge geo native on`). Do not add
+another lookup.
+
+- **In the daemon's edge decision (`handleDecision`)** both come with the request,
+  a new address's first one included. Read the ASN through `asnOf` / `asnInline`
+  there, never `LookupASNFast`: they take the edge's (`decidingEdgeASN`) and fall
+  back to the daemon's database. The client policies, the segment arm, Challenge
+  Access-Control and the exclude file already do.
+- **In the edge's Lua**: `cfm_native.lua` `country()` and `asn()`, from the first
+  step of the access phase. nil means the table does not decide there: ask the
+  daemon, never read it as "no match".
+- **Behind no edge request** (verify, the challenge page's exemptions, the uniqIP
+  count, the detectors) the daemon's own database answers. Right after a database
+  update the two can differ for an address.
+- **A subnet needs no table**: it is the address (`ipkey.Client` for the client
+  itself, an IPv6 one is its /64; the ip policies take a CIDR).
+- **Unknown matches nothing**, the `not` forms included.
+- **Who matches what today:** the edge matches an armed Deny itself
+  (`cfm_client_deny.lua`); every challenge tier is still the daemon's decision.
+  Moving one to the edge is possible and needs its own review: the exemptions of
+  §1.5 are decided in the daemon.
+- It makes a segment cheap to read, not safe to act on: a country or an ASN never
+  arms alone (§5.1, §6.6).
+
 ---
 
 ## 2. Why was this vhost / IP challenged? — and what to do
