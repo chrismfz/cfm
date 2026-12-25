@@ -400,6 +400,7 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 - **The hosts held longest** (% of the time, 13 days → day before → after): naturehealth 92 → 92 → 80, inharmony 63 → 91 → 86, e-vafeiadis 66 → 66 → 65, mathematica 51 → 42 → 30, somabed 90 → 43 → 1 (its one lift was the old rule's too: the farm left).
 - **`would_arm_own_only`:** 34 lines. A real arm followed within 3 h on 27 (median ~6 min; farm 15, mid 11, people 1), none on 7.
 - **Reading:** the own requests and the score were not what kept these hosts armed; the farm was, and it is back in minutes. The change is right (it stops counting ourselves), but on a farm it trades one long arm for many short ones with an open gap between. `CHALLENGE_VHOST_FARM_BACKOFF` (off) is the switch for that case.
+- **Operator (same day):** `CHALLENGE_VHOST_FARM_BACKOFF = 1` on titan and rigel as a canary since 17:51 EET (`/etc/cfm/detectors.d/77-farm-backoff.conf`; delete it to go back). Read it by the origin load and the people under these arms, not by `farm_covered`.
 - **`noctx_wide`:** 328 client × host pairs asked, none GR/CY; 2 solved after it (Scaleway, Tencent), 326 did not.
 - **RSS after 4.4 h:** orion 692 MB, titan 664, earth 641, mars 582, rigel 547, virgo 460, qualityweb 418, speedhost 310. CPU over the uptime: 0.9 % (speedhost) to 6.9 % (virgo) of one core.
 
