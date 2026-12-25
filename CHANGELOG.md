@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.25
+
 ### Changed
 - **A client an armed country / ASN / ip policy already holds no longer counts
   toward its site's automatic challenge.** Such a client is challenged or refused on every site by
@@ -36,8 +40,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `edge_health` (`needs_newer_engine`), which is no fault, so the two packages can be
   upgraded in any order. Compared only where `cfm edge waf on`
   (`kind=waf_parity_summary … rule=401` / `414`; `docs/waf.md`).
-
-## 2026.12.25
 
 ### Added
 - **`cfm edge geo alone on|off`: run an edge without the Lua's own country
