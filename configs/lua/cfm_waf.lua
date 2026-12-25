@@ -1084,8 +1084,8 @@ _M.native_parse = native_parse
 
 -- The last line and what native_parse said of it. Every rule of a request reads
 -- the same line, and a clean request's is the same from one to the next: parsed
--- for each rule, 15 rules cost a small POST about 0.1 ms (2026-12-25). Nobody
--- may write to the table it answers.
+-- for each rule, 15 rules cost a login about 0.02 ms more (2026-12-25), and each
+-- new rule would add to it. Nobody may write to the table it answers.
 local parsed = { line = nil, p = nil, why = nil }
 local function native_line(line)
   if line == nil or line ~= parsed.line then
