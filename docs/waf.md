@@ -1740,6 +1740,46 @@ Lua takes the end for the word's, the engine does not say. `why=` as above:
 - 432 (`php_polyglot_full_body_why`): `pdf:1` … `riff:1` what the body starts as, and
   the openers `php:`, `short:` (a `<?=`, code or not), `jsp:`, `page:`, `script:`.
 
+**Rules 403, 404, 405, 412, 417 and 439 are in shadow too (stage 1, since
+2026-12-25; the Lua decides).** The ones that score a body, or read it by the type
+it says it is. They need cfm-edge's engine 5; an older one leaves the six out,
+which is no fault ("A rule for a newer engine" below). 412 and 417's reading of a
+multipart body need `cfm_body on` (without it `nr=412` / `nr=417`). What differs
+from the ones above:
+
+- **403 and 405:** the engine's tag is a bit for each signal, and the line and the
+  hit have it spelled as the Lua's (`OBFUSCATED:<signals>:score=<n>`), so two
+  sides that saw other signals disagree even where both hit.
+- **417 is compared only where the Lua reads it:** not where 404 hit or has read the
+  whole body, nor on the known archive-upload endpoints (403 and 439 are not
+  compared there either). The tag on the lines is without `DEEP_`.
+- **412 with several files that hit** may name another one's tag: the Lua goes file
+  by file, the engine tag by tag. The Lua also cuts the body into parts with its
+  own patterns, the engine as PHP does: a part with an unusual header, or very many
+  parts, can give two answers.
+- **An operator's own scores and lengths** (`cfm_waf_config.lua`: `php_webshell_*`,
+  `script_obfuscation_*`, `upload_obfuscation_*`) or a `CFM_WAF_BODY_MAX_LEN` below
+  32 KB change the Lua's reading and not the engine's, whose are fixed: expected
+  lines.
+
+`why=` begins with `ct:`, the type the body says it is (`none`, `urlenc`, `json`, `xml`,
+`text`, `parts`, `other`; not for 412, which has 402's fields, nor 439), and `len:`.
+Then:
+
+- 404 (`php_webshell_body_why`) and 417 (`php_webshell_deep_why`): where the first of
+  each thing they score stands, in the text as decoded, so not a place in the body:
+  `php:`, `short:`, `get:` … `server:`, a call by its name (a method's or a
+  declaration's too), `inc:` / `inc1:` / `req:` / `req1:` (include and require, `1` the
+  `_once` ones, with a variable), a webshell's name. 417 on a multipart body: `fields:`
+  how many, `hit:` which one, and the places are in that field;
+- 403 (`upload_obfuscation_why`) and 405 (`script_obfuscation_why`): the first of each
+  decoder; `b64:` the length of the base64 run they measure, `chr:` / `hex:` how many;
+- 412 (`polyglot_upload_why`): 402's fields, then for the first file with each opener in
+  its first 64 bytes `php:` / `short:` / `script:` `<n>@<start>/<fn>/<ext>` (`img`: its
+  name ends as an image's);
+- 439 (`php_numeric_xor_why`): `run:` the longest run of its characters, as
+  `<length>@<start>`, and its `xor:`, `dot:`, `open:`.
+
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
 decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector
 ("Rules 437 / 438"). They need engine 2, so any cfm-edge from 2026-12-24, and
@@ -1846,7 +1886,8 @@ spelled with %-encoded letters is not read.
 The same reviews fixed 404: it reads a body's media type as PHP does (an
 urlencoded body with `multipart/form-data` in a Content-Type parameter was
 read by neither rule), and its early-out admits `assert` / `popen` /
-`proc_open`.
+`proc_open`. cfm-edge's native engine answers 404 and 417 too, in shadow: "Rules
+403, 404, 405, 412, 417 and 439 are in shadow too", under rule 416.
 
 **Order.** Runs late, after every armed block rule (a held block evaluated
 earlier would end the check before an armed rule's ban) and after the logonly
