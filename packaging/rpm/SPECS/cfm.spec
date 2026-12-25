@@ -25,11 +25,62 @@ Requires(preun): systemd
 Requires(postun): systemd
 Requires(pre): shadow-utils
 Requires: libmaxminddb-devel
+# The edge config has cfm-edge's own certificate store (own=on) and no Lua one:
+# an older cfm-edge refuses it. The first build with own= (cfm-edge #116). Only
+# where cfm-edge is installed; dnf then upgrades both together.
+Conflicts: cfm-edge < 1.31.11-20261224.020610
+# In one transaction cfm-edge goes first: %%post's config deploy looks at the
+# installed binary, and nothing runs it again after a refusal.
+OrderWithRequires: cfm-edge
 
 %description
 cfm: local nftables manager (block/allow with optional TTL), plus simple list/unlist/flush.
 
 %pre
+# cfm-lua-certs-guard: begin (the same text in the rpm's pre and the deb's
+# preinst; check_package_lua_delivery.sh pins and runs it)
+# This version has no Lua certificate store (sslcollector.lua). An edge whose
+# live config still takes its certificates from it would serve the self-signed
+# one on every site at its next reload, and the config deploy, which replaces
+# that config, can be refused. With cfm-edge's own store answering (own=on)
+# the file is needed by nobody. It has to be here: later the file is gone.
+cfm_lua_certs_guard() {
+    lcg_etc="${1:-/etc/cfm-edge}"
+    lcg_lua="${2:-/var/lib/cfm/lua}/sslcollector.lua"
+    lcg_url="${3:-http://127.0.0.1:9080/__ssl_debug}"
+    [ -e "$lcg_lua" ] && [ -f "$lcg_etc/nginx.conf" ] || return 0
+    lcg_uses=no
+    for lcg_f in "$lcg_etc/nginx.conf" "$lcg_etc/cfm-panel-listeners.conf"; do
+        [ -f "$lcg_f" ] || continue
+        lcg_rc=0
+        grep -qE '^[^#]*["'\'']sslcollector["'\'']' "$lcg_f" || lcg_rc=$?
+        case "$lcg_rc" in
+            0) lcg_uses=yes ;;
+            1) ;;
+            *) echo "cfm: cannot read $lcg_f" >&2; return 1 ;;
+        esac
+    done
+    [ "$lcg_uses" = yes ] || return 0
+    lcg_why="cfm-edge's own store is not switched on"
+    if grep -qE '^[^#]*cfm_certs_shadow[[:space:]][^;#]*[[:space:]]own=on[[:space:];]' "$lcg_etc/cfm-certs.conf" 2>/dev/null; then
+        # on in the file: a running edge has to run it too (a stopped one
+        # reads the file when it starts); -q and --noproxy: the edge itself
+        # answers, whatever proxy the package manager runs under
+        lcg_out="$(curl -q --noproxy '*' -s -m 5 "$lcg_url" 2>/dev/null || true)"
+        case "$lcg_out" in
+            "" | *native_own=on*) return 0 ;;
+        esac
+        lcg_why="cfm-edge's own store is on in the config, but the running edge does not serve from it"
+    fi
+    echo "cfm: NOT INSTALLED. This edge still takes its certificates from CFM's Lua ($lcg_why)," >&2
+    echo "cfm: and this version no longer has that. The installed version stays as it is." >&2
+    echo "cfm: See 'cfm edge certs', bring it to 'cfm edge certs own on', then upgrade again" >&2
+    echo "cfm: (docs/ssl-collector.md, \"Phase 4c, step C\")." >&2
+    return 1
+}
+cfm_lua_certs_guard || exit 1
+# cfm-lua-certs-guard: end
+
 # ---------------------------------------------------------------------------
 # cfm system user and group
 #

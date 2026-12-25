@@ -609,6 +609,12 @@ ensure_fallback_cert_if_missing() {
     return 0
 }
 
+# wants_own_store CONF: the config has cfm-edge's own certificate store with
+# no Lua behind it (`cfm_certs_shadow ... own=on`, outside a comment).
+wants_own_store() {
+    sed 's/#.*//' "$1" | grep -E '^[[:space:]]*cfm_certs_shadow[[:space:]].*[[:space:]]own=on' >/dev/null
+}
+
 process_engine() {
     pe_engine=$1
     pe_bin=$2
@@ -630,6 +636,25 @@ process_engine() {
     if [ ! -f "$pe_main_src" ]; then
         echo "WARNING: CFM proxy config: packaged $pe_engine config missing: $pe_main_src; $pe_unchanged"
         return 0
+    fi
+    # A cfm-edge without own= refuses the new config (docs/ssl-collector.md
+    # "Phase 4c"). The test below would say so too, as an "invalid parameter";
+    # say what it means and what to do instead. The exported symbol's name is
+    # in the binary's string table; grep failing to read it (2) is unknown:
+    # the test decides.
+    if wants_own_store "$pe_main_src"; then
+        pe_rc=0
+        grep -qaF cfm_certs_own_v1 "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's edge config:"
+            echo "WARNING: it cannot serve the certificates without the edge's Lua (no own=, cfm-edge before 2026-12-24)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
     fi
     # A run killed hard (SIGKILL: no trap) can leave a stage dir, .cfm-new
     # temps or .cfm-absent markers here; none holds anything but packaged

@@ -20,10 +20,8 @@ func TestPanelListenerTemplate_DoesNotUseLegacyLuaPaths(t *testing.T) {
 	if !strings.Contains(s, "access_by_lua_file /var/lib/cfm/lua/cfm_panel.lua;") {
 		t.Fatalf("template missing shared panel guard path")
 	}
-	if strings.Contains(s, "ssl_certificate_by_lua_file") {
-		t.Fatalf("template should use module-based sslcollector hook")
-	}
-	if !strings.Contains(s, `require "sslcollector"`) {
-		t.Fatalf("template missing module-based sslcollector require")
+	// the certificates are cfm-edge's own (cfm_certs_shadow, http level)
+	if strings.Contains(s, "ssl_certificate_by_lua") || strings.Contains(s, "sslcollector") {
+		t.Fatalf("template has a Lua certificate callback")
 	}
 }

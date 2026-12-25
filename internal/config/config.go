@@ -65,7 +65,7 @@ type MailRepConfig struct {
 // --- Categories ---
 
 // SSLCollectorSockPath is the sslcollector unix socket. It is fixed: the
-// edge's sslcollector.lua connects to this path only, so cfm.conf's
+// `cfm ssl` CLI connects to this path only, so cfm.conf's
 // SSLCOLLECTOR_SOCK_PATH is ignored (with a warning) when it names another.
 const SSLCollectorSockPath = "/var/run/sslcollector.sock"
 
@@ -1076,13 +1076,12 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 				cfg.MaxMind.Permalinks = m
 			}
 
-		// SSLCollector unix socket (the edge's ssl_certificate_by_lua)
+		// SSLCollector unix socket (cfm ssl)
 		case "SSLCOLLECTOR_SOCK_ENABLE":
 			cfg.SSLCollectorSock.Enabled = parseBool(val)
 		case "SSLCOLLECTOR_SOCK_PATH":
-			// The path is fixed: the edge's sslcollector.lua (and the
-			// packaging, and `cfm dnat` diagnostics) only know this one, so a
-			// moved socket silently cut certificate delivery to the edge.
+			// The path is fixed: `cfm ssl`, the packaging and
+			// `cfm dnat`'s diagnostics only know this one.
 			// Once per process: the file is parsed on every reload and by
 			// most CLI commands.
 			if note := IgnoredValueNote(key, val); note != "" {

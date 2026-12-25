@@ -55,14 +55,14 @@ import (
 // configs/lua/*.lua (TestEdgePackagedLuaModulesMatchConfigsLua pins it).
 var edgePackagedLuaModules = []string{
 	"cfm.lua", "cfm_body_facts.lua", "cfm_bridge_cfg.lua", "cfm_cache.lua",
-	"cfm_cache_log.lua", "cfm_cfg.lua", "cfm_clamav.lua", "cfm_clearance.lua", "cfm_client_deny.lua",
+	"cfm_cache_log.lua", "cfm_certs.lua", "cfm_cfg.lua", "cfm_clamav.lua", "cfm_clearance.lua", "cfm_client_deny.lua",
 	"cfm_decision.lua", "cfm_edgeban.lua", "cfm_filecache.lua", "cfm_fppolicy.lua",
 	"cfm_geo.lua", "cfm_h3_config.lua", "cfm_hostmatch.lua", "cfm_ipkey.lua",
 	"cfm_ja4.lua", "cfm_lockdown.lua", "cfm_native.lua", "cfm_origin_ka.lua", "cfm_panel.lua",
 	"cfm_panel_hosts.lua", "cfm_panel_tunnel.lua", "cfm_pcw.lua", "cfm_purge.lua",
 	"cfm_rules.lua", "cfm_selfip.lua", "cfm_shdict.lua", "cfm_stats.lua",
 	"cfm_tlsfp.lua", "cfm_ua_emergency.lua", "cfm_waf.lua", "cfm_waf_detectors.lua",
-	"cfm_waf_excl.lua", "cfm_waf_util.lua", "log-cfm.lua", "sslcollector.lua",
+	"cfm_waf_excl.lua", "cfm_waf_util.lua", "log-cfm.lua",
 }
 
 // edgeHealthReloadGrace is how long after a Lua change the edge may still run

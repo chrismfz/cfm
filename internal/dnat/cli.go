@@ -411,6 +411,23 @@ func RunCLI(args []string, backend firewall.Backend) int {
 			fmt.Fprintln(os.Stderr, "dnat on failed:", err)
 			return 1
 		}
+		if why := waitEdgeStore(*httpPort); why != "" {
+			// The intent is kept: the daemon's failsafe turns the redirect on
+			// once the edge has answered well for a few seconds.
+			if err := PersistIntent(ScopeWeb, true); err != nil {
+				fmt.Fprintln(os.Stderr, "dnat on: warning: persist intent:", err)
+			}
+			state := "NOT YET"
+			if on, err := backend.DNATStatus(*family, *table); err == nil && on {
+				state = "nothing changed, the redirect in force stays until the failsafe takes it off"
+			}
+			fmt.Fprintf(os.Stderr, "dnat on: %s: the edge has no certificate to serve (%s status=503%s), so every site shows the self-signed one behind it. The cfm daemon turns the redirect on by itself once the edge can serve, with its own ports (HTTP_PORT, HTTPS_PORT) and cfm.conf's priority. Why it cannot: cfm edge check (certs-native-fresh)\n", state, edgeHealthPath, why)
+			confPrio, confOK := configuredWebDNATPriority()
+			if w := priorityOverrideWarning(effPrio, clampNFTPriority(confPrio), confOK); w != "" {
+				fmt.Fprintln(os.Stderr, w)
+			}
+			return 1
+		}
 		if err := backend.DNATOn(*family, *table, *httpPort, *httpsPort); err != nil {
 			fmt.Fprintln(os.Stderr, "dnat on failed:", err)
 			dropRedirectToOtherPorts(backend, *family, *table, *httpPort, *httpsPort)
@@ -830,6 +847,22 @@ func runPanelCLI(args []string, backend firewall.Backend) int {
 		}
 		if err := reloadPanelListenerService(); err != nil {
 			fmt.Fprintln(os.Stderr, "dnat cpanel on failed:", err)
+			return 1
+		}
+		if why := waitEdgeStore(getenvInt("HTTP_PORT", 9080)); why != "" {
+			// As `cfm dnat on`: remembered, with the priority and mode asked
+			// for, and the panel failsafe turns it on when the edge can serve
+			// (an upgrade takes the panel off and on: it must not stay off).
+			for what, err := range map[string]error{
+				"intent":   persistPanelChallengeEnabled(true),
+				"priority": PersistPanelPriority(*priority),
+				"mode":     PersistPanelMode(*mode),
+			} {
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "dnat cpanel on: warning: persist %s: %v\n", what, err)
+				}
+			}
+			fmt.Fprintf(os.Stderr, "dnat cpanel on: NOT YET: the edge has no certificate to serve (%s status=503%s), so the panels would show the self-signed one. The cfm daemon turns it on by itself (priority %d) once the edge can serve. Why it cannot: cfm edge check (certs-native-fresh)\n", edgeHealthPath, why, *priority)
 			return 1
 		}
 		setPanelFirewallHealth("OK", "", true)

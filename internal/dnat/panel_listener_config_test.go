@@ -232,7 +232,6 @@ func TestPanelListenerConfig_DirectAdminListenerUsesTLSOriginAndHeaders(t *testi
 		"ssl_protocols TLSv1.2 TLSv1.3;",
 		"ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;",
 		"ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;",
-		`ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }`,
 		`set $cfm_panel_origin "https://127.0.0.1:2222";`,
 	} {
 		if !strings.Contains(s, tok) {

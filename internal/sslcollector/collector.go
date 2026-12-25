@@ -80,6 +80,8 @@ type Collector struct {
 	// serialised, hence its own lock.
 	carryMu        sync.Mutex
 	buildFailSince map[pairKey]time.Time
+	// tooBigTold: when a pair left out for its size was last logged. carryMu.
+	tooBigTold map[pairKey]time.Time
 }
 
 // defaultCacheDir is New's CacheDir when the Config leaves it empty (and the

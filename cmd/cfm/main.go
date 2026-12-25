@@ -1838,7 +1838,8 @@ func runDaemon(args []string) {
 	// cfm and its workers seed an empty cert store. After our sslcollector
 	// is bound and has loaded at least one cert, reload the edge once so
 	// init_worker_by_lua_block re-runs against the now-ready snapshot.
-	// No-op if disabled via env or if the edge started after us.
+	// No-op if disabled via env, if the edge started after us, or where the
+	// live configuration has cfm-edge's own store, which finds the file itself.
 	sslcollector.NudgeEdgeOnFirstReady(ctx, sslcol)
 
 	// ── Deferred deny load ───────────────────────────────────────────────────────

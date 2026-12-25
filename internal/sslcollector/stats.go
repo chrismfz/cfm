@@ -135,7 +135,7 @@ func (c *Collector) computeStats() statsCache {
 	// Without this, a chain-only change would never reach a worker that
 	// holds the version whole: since 2026-12-16 such a worker re-fetches
 	// only on a version change (or after its 24h safety net,
-	// sslcollector.lua FORCE_DUMPALL_SAME_VERSION_AFTER), not hourly.
+	// the Lua store's FORCE_DUMPALL_SAME_VERSION_AFTER), not hourly.
 	keys := make([]string, 0, len(uniq))
 	for e := range uniq {
 		keys = append(keys,

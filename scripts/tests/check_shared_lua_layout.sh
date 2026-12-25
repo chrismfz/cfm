@@ -65,3 +65,7 @@ fi
 rg -q "cfm-panel-listeners.conf.in" scripts/install-edge.sh || { echo "install-edge.sh must render canonical panel listener template" >&2; exit 1; }
 
 echo "OK: single template ownership enforced"
+
+# The panel listeners and cfm-edge.conf answer handshakes with cfm-edge's own
+# certificate store, never a Lua callback.
+bash "$(dirname "$0")/check_angie_panel_ssl_hooks.sh"

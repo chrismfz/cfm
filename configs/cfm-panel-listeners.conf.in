@@ -27,12 +27,10 @@ server {
     server_name _;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # Fallback cert (used if sslcollector has not loaded yet)
+    # Fallback cert: what a name without a certificate of its own gets
+    # (cfm-edge's store answers the rest, cfm_certs_shadow in nginx.conf)
     ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
     ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
-
-    # Dynamic per-host certs from sslcollector (SNI-aware)
-    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
 
     # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
     # no includeSubDomains/preload, so operators can safely raise it later.
@@ -100,12 +98,10 @@ server {
     server_name _;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # Fallback cert (used if sslcollector has not loaded yet)
+    # Fallback cert: what a name without a certificate of its own gets
+    # (cfm-edge's store answers the rest, cfm_certs_shadow in nginx.conf)
     ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
     ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
-
-    # Dynamic per-host certs from sslcollector (SNI-aware)
-    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
 
     # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
     # no includeSubDomains/preload, so operators can safely raise it later.
@@ -173,12 +169,10 @@ server {
     server_name _;
     ssl_protocols TLSv1.2 TLSv1.3;
 
-    # Fallback cert (used if sslcollector has not loaded yet)
+    # Fallback cert: what a name without a certificate of its own gets
+    # (cfm-edge's store answers the rest, cfm_certs_shadow in nginx.conf)
     ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
     ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
-
-    # Dynamic per-host certs from sslcollector (SNI-aware)
-    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
 
     # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
     # no includeSubDomains/preload, so operators can safely raise it later.
@@ -306,7 +300,6 @@ server {
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_certificate /var/lib/cfm/certs/selfsigned/fullchain.pem;
     ssl_certificate_key /var/lib/cfm/certs/selfsigned/privkey.pem;
-    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }
 
     # Keep HSTS conservative for panel hostnames: HTTPS-only for one day, with
     # no includeSubDomains/preload, so operators can safely raise it later.

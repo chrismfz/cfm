@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/edgecerts"
 	"cfm/internal/edgeengine"
 	"cfm/internal/logging"
 	"cfm/internal/procstart"
@@ -47,6 +48,9 @@ import (
 // the gate works on hosts running in any local timezone. An older
 // version that parsed `systemctl show ActiveEnterTimestamp` silently
 // failed on named zones like EEST/MSK.
+//
+// Not needed, and not done, where the live configuration has cfm-edge's own
+// store and no Lua one (edgecerts.Shipped).
 //
 // Disabled with CFM_SSLCOLLECTOR_RELOAD_EDGE_ON_READY=0.
 func NudgeEdgeOnFirstReady(ctx context.Context, col *Collector) {
@@ -87,6 +91,9 @@ var socketReady = func() bool {
 	return true
 }
 
+// storeShipped is replaced in tests.
+var storeShipped = edgecerts.Shipped
+
 // processStartTimeFn is replaced in tests.
 var processStartTimeFn = procstart.StartTime
 
@@ -95,6 +102,13 @@ var processStartTimeFn = procstart.StartTime
 var nowFn = time.Now
 
 func nudgeEdge(ctx context.Context, col *Collector) {
+	// cfm-edge's own store (phase 4c: CFM's configuration holds it, no Lua
+	// behind) reads the snapshot by itself within seconds of a change: there
+	// is no init_worker to re-run. Unknown goes on, as before.
+	if shipped, err := storeShipped(); err == nil && shipped {
+		logging.Logf("[sslcollector] nudge: the edge's own certificate store loads the snapshot by itself; no reload needed")
+		return
+	}
 	deadline := nowFn().Add(nudgeTotalBudget)
 
 	// Phase 1: wait for the socket to accept connections + at least one

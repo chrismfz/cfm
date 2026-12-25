@@ -357,9 +357,8 @@ repo's canary recipe.
 ### J. The edge serves the daemon's certificates (`served-cert`)
 
 The edge picks a certificate per SNI from its own copy of the daemon's
-index: `sslcollector.lua` in each worker today, cfm-edge's native store
-later (cfm-edge `ROADMAP.md` §4, which needs this check before that store
-serves anything). Nothing compared that copy with the daemon: a worker that
+index: cfm-edge's native store (until 2026-12-25 `sslcollector.lua` in each
+worker). Nothing compared that copy with the daemon: a worker that
 never took a new version, a pair the Lua kept (`keep_old`) or held
 (`merge_shrink`), or no certificate at all (nginx's default) went unseen
 until a visitor met it.
@@ -449,6 +448,14 @@ points at `cfm ssl dump <name>` (the daemon's pair) and `edge_error_tail`
 
 ### K. A `serve=`, `blob=`, `parse=` or `callback=` a binary cannot read (`certs-serve`)
 
+Since phase 4c's step B the directive is a line of CFM's own configuration
+(`own=on` in `/etc/cfm-edge/nginx.conf`; evidence `shipped`, and `drop_in`
+names that file). It is judged the same way, but no switch is a way out:
+`next` says to upgrade cfm-edge or to restart the edge into the installed
+binary, and the package's downgrade guard, which edits the drop-in, is not
+asked for. What follows is about a live configuration older than that, whose
+drop-in is read.
+
 `cfm edge certs serve on` adds `serve=on` to the `cfm_certs_shadow` line of
 `/etc/cfm-edge/cfm-certs.conf` (`docs/ssl-collector.md`, "Phase 3b"). Only a
 cfm-edge that exports `cfm_certs_serve_v1` (cfm-edge #75, 2026-12-18) knows
@@ -519,8 +526,7 @@ phase 4a (`callback=on`) passes everything to the Lua after 30 `interval=`s behi
 so a store left behind costs its certificates at most that long. In phase 4b
 (`alone=on`) the Lua's store sleeps behind it (below). This is 3b's freshness gate kept as an alert.
 
-The edge's `/__ssl_debug` reports the store (`sslcollector.lua`
-`native_state`: one lookup with no PEM): `native=ok`, `native_version=`,
+The edge's `/__ssl_debug` reports the store (`cfm_certs.lua`: one lookup with no PEM): `native=ok`, `native_version=`,
 `native_gen=`, or `native=none` (no lookup in this cfm-edge), `notconf`
 (the running workers have no store), `empty`, `busy`, `bad` (its current
 blob failed its checks), `error`; and, from a cfm-edge that knows
@@ -546,6 +552,11 @@ the `dump.json` header, and the store's.
 - `notconf` with the drop-in present and `bad`: `warn`; an edge config too
   old to report (`native=` absent), `none`, `empty`, `busy`: `unknown`;
 - no drop-in, or no cfm-edge active: `ok`, not measured.
+
+Where CFM's configuration has the store itself (step B, evidence `shipped`)
+`/__ssl_debug` reads it through `cfm_certs.lua` and has no `lua_store=` line;
+the verdicts are those of `own=on`, and `next` names the previous CFM package
+as the way back.
 
 With `own=on` (phase 4c) `/__ssl_debug` adds `native_own=` and
 `native_aside=`, and no Lua stands behind the store: `native_own=breaker`,
