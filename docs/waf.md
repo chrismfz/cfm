@@ -1684,8 +1684,8 @@ each name stands (`get:` … `server:`), called or not. The exception is 437's a
 **Rules 431, 433, 435 and 436 are in shadow too (stage 1, since 2026-12-25; the
 Lua decides).** Each is one check of cfm-edge's engine 4, written for it
 (`php_char_pool`, `php_eval_loader_b64`, `php_concat_call`, `php_decode_chain`):
-an older cfm-edge leaves the four out, which is no fault ("A rule for a newer
-engine" below). They read what 434 reads and are compared where it is. No
+an older cfm-edge (the builds up to 2026-12-24) leaves the four out, which is no
+fault ("A rule for a newer engine" below). They read what 434 reads and are compared where it is. No
 disagreement is expected, with the exception it has. `why=` gives the bytes the
 Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
 
@@ -1694,8 +1694,8 @@ Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
 - 433 (`php_eval_loader_b64_why`): `eval:`, `assert:`, `cuf:` (`call_user_func`),
   `cufa:` (`call_user_func_array`), whatever they are given; `dq:` / `sq:` the
   longest string in double / single quotes, as `<length>@<start>`;
-- 435 (`php_concat_funcname_why`): `join:` two strings with a dot between,
-  `call:` a `$name(`;
+- 435 (`php_concat_funcname_why`): `join:` the closing quote of a string
+  joined to another by a dot, `call:` a `$name(`;
 - 436 (`php_decode_chain_why`): each decoder's first call, by its name.
 
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua

@@ -10312,7 +10312,7 @@ function _M.detect_php_concat_funcname_eval(body, _headers)
 end
 
 -- For a waf_parity line of 435 (why=): how many bytes the Lua had, where the first
--- string joined to another stands, and the first `$name(`.
+-- string joined to another ends (its closing quote), and the first `$name(`.
 function _M.php_concat_funcname_why(body)
   local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
   local out = "len:" .. #body
