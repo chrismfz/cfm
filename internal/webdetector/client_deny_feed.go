@@ -11,11 +11,11 @@ package webdetector
 // them.
 //
 // [webdetector] EDGE_CLIENT_DENY:
-//   log (default)  shadow: the daemon decides, the edge counts how its own
-//                  answer compares with the decision's policy_deny.
-//   enforce        a match at the edge is the 403; without one, or in any
-//                  doubt, the daemon is asked as before.
-//   off            the edge gets no list.
+//   enforce (default)  a match at the edge is the 403; without one, or in any
+//                      doubt, the daemon is asked as before.
+//   log                shadow: the daemon decides, the edge counts how its own
+//                      answer compares with the decision's policy_deny.
+//   off                the edge gets no list.
 //
 // Only a deny is handed over. It wins over every challenge tier (policyRank),
 // so "a live deny covers this client" needs none of them.
@@ -32,18 +32,21 @@ import (
 	"cfm/internal/logging"
 )
 
+// Enforce since the fleet's comparison (2026-12-25: 178 both deny, 0 only one).
+const clientDenyModeDefault = "enforce"
+
 var clientDenyMode atomic.Pointer[string]
 
 // SetEdgeClientDenyMode applies [webdetector] EDGE_CLIENT_DENY. An empty value
-// is the default; one it does not know only compares.
+// is the default; one it does not know only compares (the daemon decides).
 func SetEdgeClientDenyMode(s string) {
 	m := strings.ToLower(strings.TrimSpace(s))
 	switch m {
 	case "log", "enforce", "off":
+	case "":
+		m = clientDenyModeDefault
 	default:
-		if m != "" {
-			logging.Logf("[fppolicy] EDGE_CLIENT_DENY = %q is none of enforce, log, off: comparing only (log)", m)
-		}
+		logging.Logf("[fppolicy] EDGE_CLIENT_DENY = %q is none of enforce, log, off: comparing only (log)", m)
 		m = "log"
 	}
 	clientDenyMode.Store(&m)
@@ -53,7 +56,7 @@ func edgeClientDenyMode() string {
 	if p := clientDenyMode.Load(); p != nil {
 		return *p
 	}
-	return "log"
+	return clientDenyModeDefault
 }
 
 // clientDenies is the feed. Every target carries its expiry (Unix seconds, 0:

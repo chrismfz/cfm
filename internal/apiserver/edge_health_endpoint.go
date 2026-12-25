@@ -37,8 +37,9 @@ package apiserver
 //      (edge_health_waf_native.go).
 //   N. the edge's country and ASN table is loaded and answers as CFM does
 //      (edge_health_native_geo.go).
-//   O. the edge's own match of the armed client denies agrees with the
-//      daemon's (edge_health_client_deny.go).
+//   O. the edge's own match of the armed client denies: its list is fresh and,
+//      with EDGE_CLIENT_DENY = log, it agrees with the daemon's
+//      (edge_health_client_deny.go).
 // See docs/edge-health.md for every check and what is not checked yet.
 //
 // Check E was added after a 2026-09 incident on an Angie→Apache node where

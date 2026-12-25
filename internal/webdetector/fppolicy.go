@@ -35,6 +35,8 @@ package webdetector
 // floor for uncleared clients, a deny (allowed on these kinds since
 // 2026-12-15, the operator's emergency lever) a block, which also reaches a
 // cleared client at cfm.lua Step 2b (GET /nginx/ippolicy, handleIPPolicy).
+// The edge matches a deny itself first and asks here in doubt
+// (client_deny_feed.go, EDGE_CLIENT_DENY).
 // Confirm ("Challenge + click") on a challenge_v2 policy of any kind asks the
 // covered solve for the confirm button's click (policyConfirmArm).
 //

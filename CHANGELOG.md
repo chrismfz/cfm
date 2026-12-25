@@ -37,6 +37,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   would have ended without them.
 
 ### Changed
+- **The edge refuses the clients of an armed country / ASN / ip deny itself, by
+  default (`[webdetector] EDGE_CLIENT_DENY = enforce`; it was `log`).** A refused
+  client costs the daemon no question, a daemon that does not answer leaves the
+  deny standing for 10 min, and an "allowed" the edge had cached (up to 90 s) no
+  longer delays it. In any doubt the edge asks the daemon as before. A
+  test deny on all 8 nodes had 178 answers where both refused and none where
+  only one did. Nothing changes while no deny is armed. A
+  `detectors.conf` without the key takes the new default; `log` goes back.
 - **WAF rules 403, 404, 405, 412, 417 and 439 (obfuscated code, PHP webshells,
   images that open with PHP, PHP spelled with digits) also run in cfm-edge's
   native engine, in shadow.** The Lua still decides, so what is blocked,

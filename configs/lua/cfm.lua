@@ -2446,8 +2446,8 @@ end
 -- NATIVE: an armed client deny (country / ASN / ip) is matched here, from
 -- cfm-edge's own country and ASN and the daemon's list (cfm_client_deny.lua),
 -- before the daemon is asked: at Step 2b for a cleared client, at Step 3 for
--- the rest. [webdetector] EDGE_CLIENT_DENY = log (the default) only compares:
--- the daemon decides. true: refuse. nil: ask as before. The daemon leaves
+-- the rest. [webdetector] EDGE_CLIENT_DENY = enforce is the default; log only
+-- compares: the daemon decides. true: refuse. nil: ask as before. The daemon leaves
 -- IGNORE_IPS (Step 0a here) and the WAF test addresses out, so does this.
 local function edge_client_deny(country)
   if not (deny_ok and CFG.fp_policy) or (_bridge_cfg.waf_test_ips or {})[ip] then return nil end
