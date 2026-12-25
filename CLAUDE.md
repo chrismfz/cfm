@@ -887,8 +887,10 @@ matched on the per-IP decision path (the strongest covering policy wins).
 Since 2026-12-15 they take `deny` too (operator decision: an EMERGENCY lever
 from cfm-web, always with an expiry; a deny is a decision-path block that no
 per-IP entry, solved-ok state or exemption softens, and a cleared client meets
-it at `cfm.lua` Step 2b through `/nginx/ippolicy`, asked per client only while
-a client deny is armed; it also refuses the panel ports' logins, and its
+it at `cfm.lua` Step 2b, only while a client deny is armed. The edge matches a
+deny itself first (`cfm_client_deny.lua`, from the daemon's list;
+`EDGE_CLIENT_DENY`, default `enforce` since 2026-12-25) and in any doubt asks
+the daemon, at Step 2b through `/nginx/ippolicy`; it also refuses the panel ports' logins, and its
 403s, logged `up=cfm_block_policy`, are skipped by the 403 counters,
 `isClientPolicyDeny403`; a bare IPv6 target is its /64), and any `challenge_v2`
 policy may carry `confirm` ("Challenge + click": the covered solve must click
