@@ -380,6 +380,28 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-25 — G3's exit read, 2.4 days (8 nodes, read-only)
+
+12-23 01:41 to 12-25 12:10 EET. Clients are per node.
+
+- **Reach:** 105,077 clients challenged on 6 nodes. None on virgo and speedhost: no live group there has a stack tell (2 groups and 0).
+- **Outcomes** (only `src=group:`): 14,686 clients rejected; solves 533 with no input, 46 with a token one, 28 strong.
+- **People:** of the 28, 23 are the techking.gr farm device (12-23). The other 5 have real pointer movement and fonts that match the OS or no font reading: 2 with zone Europe/Athens on datacenter addresses (Greeks on a VPN, most likely), 3 on VPN or hosting networks. All passed. 5 of about 15,300 clients with an outcome: 0.03 %, the bar is 1 %.
+- **GR/CY:** 270 addresses met it, 132 of them hosting or proxy networks. Of the 138 on ISPs:
+
+  | What they did | Addresses |
+  |---|---|
+  | Asked again and again (2–8 challenges, no asset, most with the same 22/8 status count) | 49 |
+  | Came within 3 minutes of another ISP address on the same site | 25 |
+  | One page, never ran the challenge page's script | 56 |
+  | Ran it, were asked for the click, did not click | 8 |
+
+  None passed under G3. A visitor's browser runs the script in about a second, so the 130 read as bots, but one who closed the tab at once cannot be told apart. One of the 8 came from a Google ad click.
+- **The farm reaching the site** (clients of a group with the tell, both tells their own, the client ledger, 6 nodes): met a challenge 45 % on 12-22, 94 % on 12-24. Pages asked by the ones that met none: 31,997 → 2,221.
+- **Not covered:** the `linux_sw` group `d8bd11a4e6` claims Linux, so it has no SYN mismatch, and reads relay on 35 %. It is on titan, mars and virgo; G3 leaves it to the other arms.
+- **Not measured:** origin time. RSS after 13 h: titan 841 MB, orion 964, earth 767, rigel 718, mars 699, virgo 548, qualityweb 510, speedhost 346.
+- **Proposal for the operator:** it stays on.
+
 ### 2026-12-24 night — the farm that stayed under the bar, and the one-shot crowd from many countries (8 nodes, read-only)
 
 - **motopegasus.com (earth):** a product-filter farm on residential addresses. From 13:09 to 22:53 EET 5,429 filter requests from 5,034 addresses, 71 of which fetched an asset. uniqIP read 143 at 19:07 and 80–132 on the later waves; it armed at 22:32 on 157 and lifted at 22:57. `contra` was blind (no shared UA or network), `facet` too (132 base paths).
