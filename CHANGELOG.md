@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.25
+
 ### Added
 - **A WAF exclude can be for some countries or ASNs only** (`cfm webtop waf
   exclude add … --rule 402 --asn AS15169`, `--country GR,CY`; the "from" box on
@@ -64,8 +68,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`kind=waf_parity_summary … rule=431` / `433` / `435` / `436`;
   `docs/waf.md`). Every edge writes those four summary lines, also one that
   compares nothing (`no_line=` / `not_loaded=`), like the other shadow rules.
-
-## 2026.12.25
 
 ### Fixed
 - **A mailbox on Starlink or an Airalo travel eSIM is no longer taken for a
