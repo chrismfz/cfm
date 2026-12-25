@@ -217,8 +217,10 @@ country and ASN table. Measured first, read-only, on the 8 nodes.
 **One week of `cfm.log` (12-19 to 12-25), the six nodes that enforce and have
 proxied traffic:** ~864 000 blocked decisions, about 1.4 a second for all six
 together. 43 GR / CY addresses, summed per node. qualityweb has no proxied
-traffic. speedhost runs both groups in `log` (~5 800 would_block decisions,
-1 585 addresses, two of them GR).
+traffic. speedhost ran both groups in `log` (~5 800 would_block decisions,
+1 585 addresses, two of them GR: a
+self-declared scraper that walked 19 sites and one `curl`), so the operator set
+it to `enforce` that evening.
 
 **What the listed clients got that day** (`access.log` from its last rotation
 to ~18:20; a client counts from its first `block` line of the previous day's
