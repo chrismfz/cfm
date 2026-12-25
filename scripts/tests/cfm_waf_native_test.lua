@@ -1560,6 +1560,16 @@ do
     n, c = ask(NONE, function(x) x.critical_only = true end)
     check(n == 1 and next(c) == nil, s .. ", critical_only: the Lua ran " .. n)
 
+    -- a request the two are not compared on: the Lua's alone. 415 on one whose
+    -- Content-Type gives the Lua more than the engine's 16 KB, too
+    if id == 401 or id == 402 or id == 414 or id == 415 then
+      for _, ct in ipairs({ "text/plain", id == 415 and "application/json, multipart/form-data; boundary=B" or nil,
+                              id == 415 and { "application/xml", PARTS } or nil }) do
+        n, c = ask(NONE, function(x) x.headers["content-type"] = ct end)
+        check(n == 1 and next(c) == nil, s .. ", " .. tostring(type(ct) == "table" and "two lines" or ct) .. ": the Lua ran " .. n)
+      end
+    end
+
     -- one in `every`, and the count says which
     for _, i in ipairs(pair) do waf._native_tick[i] = nil end
     local runs, skipped, compared = 0, 0, 0
@@ -1612,9 +1622,10 @@ end
 
 -- ── The operator's native_source: by rule ───────────────────────────────────
 do
-  local function load(over)
+  local function load(over, more)
     local keep = package.loaded["cfm_waf"]
     package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = nil, { native_source = over }
+    for k, v in pairs(more or {}) do package.loaded["cfm_waf_config"][k] = v end
     local n = #logged
     local c = require("cfm_waf").get_config()
     package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = keep, nil
@@ -1630,7 +1641,43 @@ do
   src, lines = load({ [434] = "nativ", [301] = "native", ["402"] = "lua" })
   check(src[434] == "shadow" and src[301] == nil and src["402"] == nil and src[402] == "shadow" and #lines == 3,
     "a wrong word, a rule with no twin, a string key: " .. #lines)
-  check(load("lua") == "lua", "not a table: every rule the Lua's")
+  check(lines[1] and (lines[1] .. lines[2] .. lines[3]):find("native_source[string 402] = lua ignored", 1, true),
+    "a string key says so: " .. tostring(lines[1]))
+  check(load("lua") == "lua", "the word lua: every rule the Lua's")
+  for _, v in ipairs({ "native", "shadow", true, 1 }) do
+    src, lines = load(v)
+    check(type(src) == "table" and src[434] == "shadow" and #lines == 1, "native_source = " .. tostring(v) .. ": as shipped, logged")
+  end
+
+  -- another limit than the shipped one: the Lua decides, whatever the file says
+  local shipped, known = waf.get_config(), { uri_scan_len = true, bad_ua_min_score = true }
+  for _, k in ipairs(waf._native_limits) do
+    known[k] = true
+    for _, v in ipairs({ shipped[k] * 4, shipped[k] - 1, "x" }) do
+      src, lines = load({ [404] = "native", [434] = "native", [402] = "lua" }, { [k] = v })
+      check(src[404] == "shadow" and src[434] == "shadow" and src[402] == "lua" and #lines == 1
+        and lines[1]:find("2 rule(s) at native kept in shadow, the Lua decides: " .. k .. " = " .. v, 1, true),
+        k .. " = " .. v .. ": " .. tostring(lines[1]))
+    end
+    src, lines = load({ [404] = "native" }, { [k] = tostring(shipped[k]) })
+    check(src[404] == "native" and #lines == 0, k .. ", the shipped value as a string")
+    src, lines = load({ [404] = "shadow" }, { [k] = shipped[k] * 4 })
+    check(src[404] == "shadow" and #lines == 0, k .. ", nothing at native: no line")
+  end
+  -- a new length or score: a twin's goes into NATIVE_LIMITS, another's in `known`
+  for k in pairs(shipped) do
+    check(known[k] or not (k:find("scan_len$") or k:find("min_score$")), k .. ": not in NATIVE_LIMITS")
+  end
+  -- the bytes of a body the Lua gets
+  local det = require("cfm_waf_detectors")
+  local cut = det.BODY_CUT
+  check(cut == 32768, "the body the Lua gets: " .. tostring(cut))
+  for _, v in ipairs({ 65536, 16384 }) do
+    det.BODY_CUT = v
+    src, lines = load({ [401] = "native" })
+    check(src[401] == "shadow" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
+  end
+  det.BODY_CUT = cut
 end
 
 if fails > 0 then

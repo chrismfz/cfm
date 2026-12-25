@@ -30,12 +30,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   clean request in 64, so a disagreement still shows in the edge log
   (`kind=waf_parity … src=native`, `lua_skipped=` in the summary line). To try one on
   a node: `native_source = { [434] = "native" }` in `/etc/cfm/cfm_waf_config.lua`,
-  then reload the edge (`docs/waf.md`, rule 416).
+  then reload the edge (`docs/waf.md`, rule 416). 437 and 438 share one detector and
+  move together. A node with its own WAF scan lengths or scores in that file keeps
+  the Lua deciding, and its edge log says so.
 
 ### Changed
 - **`native_source` in `/etc/cfm/cfm_waf_config.lua` is read rule by rule.** It
   used to replace the whole table, so naming one rule stopped the comparison of all
-  the others. An entry that means nothing is ignored and logged.
+  the others. An entry that means nothing is ignored and logged. A file that names
+  only some rules therefore puts the others back in shadow, and with them 426's
+  logonly hits past an upload's first 32 KB; add `[426] = "lua"` to keep it off.
 
 ## 2026.12.25
 

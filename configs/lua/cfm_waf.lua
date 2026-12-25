@@ -666,20 +666,39 @@ local CFG = {
 -- Loaded once per worker: an edit applies at the next edge reload. A file that
 -- is present but fails to load (syntax error) or returns no table used to be
 -- skipped silently, leaving the operator believing a rule was overridden.
+--
+-- NATIVE_LIMITS: what the Lua twins of configs/cfm-waf.rules read and score by. The
+-- engine has the shipped values in that file, so "native" holds only with those: on
+-- a node that sets another one, its rules at "native" are compared as in shadow and
+-- the Lua decides (else a wider window or a lower score would be lost in silence).
+-- 415's budget is upload_content_deep_compared's to check.
+local NATIVE_LIMITS = { "max_scan_len", "php_webshell_max_scan_len", "php_webshell_min_score",
+  "php_webshell_deep_scan_len", "script_obfuscation_max_scan_len", "script_obfuscation_min_score",
+  "upload_obfuscation_max_scan_len", "upload_obfuscation_min_score" }
+local NATIVE_BODY = 32768 -- and the bytes of a body the Lua gets (CFM_WAF_BODY_MAX_LEN)
+_M._native_limits = NATIVE_LIMITS -- for tests
 do
+  local shipped = {}
+  for _, k in ipairs(NATIVE_LIMITS) do shipped[k] = CFG[k] end
   local ok, usercfg = pcall(require, "cfm_waf_config")
   if ok and type(usercfg) == "table" then
     for k, v in pairs(usercfg) do
       if k == "native_source" and type(v) == "table" then
         -- by rule: `native_source = { [434] = "native" }` moves that one and leaves
-        -- the others where they ship. Not a table: no rule asks the engine.
+        -- the others where they ship
         for id, src in pairs(v) do
           if CFG.native_source[id] and (src == "lua" or src == "shadow" or src == "native") then
             CFG.native_source[id] = src
           elseif ngx and ngx.log then
-            ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", tostring(id), "] = ", tostring(src),
-              " ignored (a rule configs/cfm-waf.rules carries; lua, shadow or native)")
+            ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", type(id), " ", tostring(id), "] = ",
+              tostring(src), " ignored (the number of a rule in configs/cfm-waf.rules; lua, shadow or native)")
           end
+        end
+      elseif k == "native_source" and v ~= "lua" then
+        -- the word "lua" takes every rule back to the Lua; no other word is one
+        if ngx and ngx.log then
+          ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source = ", tostring(v),
+            " ignored (a table by rule, or \"lua\" for all of them)")
         end
       else
         CFG[k] = v
@@ -700,6 +719,23 @@ do
     end
     if why and ngx and ngx.log then
       ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua ignored, WAF overrides NOT applied: ", why)
+    end
+  end
+
+  local other
+  for _, k in ipairs(NATIVE_LIMITS) do
+    if tonumber(CFG[k]) ~= shipped[k] then other = k .. " = " .. tostring(CFG[k]) .. ", not " .. shipped[k] end
+  end
+  if det.BODY_CUT ~= NATIVE_BODY then
+    other = "CFM_WAF_BODY_MAX_LEN = " .. tostring(det.BODY_CUT) .. ", not " .. NATIVE_BODY
+  end
+  if other and type(CFG.native_source) == "table" then
+    local n = 0
+    for id, src in pairs(CFG.native_source) do
+      if src == "native" then CFG.native_source[id] = "shadow"; n = n + 1 end
+    end
+    if n > 0 and ngx and ngx.log then
+      ngx.log(ngx.ERR, "[cfm_waf] native_source: ", n, " rule(s) at native kept in shadow, the Lua decides: ", other)
     end
   end
 end

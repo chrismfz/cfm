@@ -590,8 +590,8 @@ is the decision log it cites, not a chat):
        the engine is asked first and its clean answer spares the Lua; every
        hit, and one clean request in 64, is still compared. The Lua twin
        decides whenever the hits cannot speak
-       for the body: a rule not loaded, a scan not done, a challenge-resumed
-       POST, or the burn-in pass. A hit past the window never uses the id of a
+       for the body: a rule not loaded, a scan not done, or a
+       challenge-resumed POST. A hit past the window never uses the id of a
        rule whose twin reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
 

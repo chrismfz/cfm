@@ -1634,15 +1634,26 @@ rule at `native`:
 
 A disagreement is logged as in shadow, with ` src=native` after the `request_id`. In
 the summary line `lua_skipped=` counts the clean answers the Lua was not run for,
-and `compared=` only the rest (every hit, and the sample), so its `both_hit` /
+and `compared=` only the rest (every hit, the sample, and a few the engine called
+clean but found a match past the window for), so its `both_hit` /
 `native_only` are complete while `lua_only` is about 1/64 of what there was.
 
 **To try a rule at `native` on one node**, or take one back, set it in
 `/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
 is read by rule: the others stay as shipped. `native_source = "lua"`
 (the word, not a table) takes every rule back to the Lua at once, and with it 426's
-reading past 32 KB. An entry it cannot use (another word, a rule without a twin)
-is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source[…] … ignored`.
+reading past 32 KB. Anything it cannot use (another word, a rule without a twin)
+is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
+
+- **437 and 438 move together:** one detector serves both, so its Lua is spared
+  only while both are at `native` and neither is disabled or excluded.
+- **Only with the shipped limits.** The engine reads and scores by the numbers in
+  `configs/cfm-waf.rules`. On a node whose `cfm_waf_config.lua` sets another
+  `max_scan_len`, `php_webshell_*`, `script_obfuscation_*` or
+  `upload_obfuscation_*` length or score, or whose `CFM_WAF_BODY_MAX_LEN` is not
+  32768, every rule at `native` stays in shadow and the Lua decides by that node's
+  numbers. The edge log says so at load: `[cfm_waf] native_source: N rule(s) at
+  native kept in shadow, the Lua decides: <limit>`.
 
 ```lua
 return {
