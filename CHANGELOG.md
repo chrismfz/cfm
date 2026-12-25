@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.25
+
 ### Added
 - **`cfm edge geo alone on|off`: run an edge without the Lua's own country
   lookup, before it is removed.** Off by default, and only after `cfm edge geo
@@ -33,8 +37,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   0`: its daemon looks up no country. `edge_health` (`native-geo`) says when it is on, how many
   countries were left to the daemon, and when the edge was not reloaded into or
   out of it. `cfm edge geo alone off` puts the Lua back.
-
-## 2026.12.25
 
 ### Added
 - **The log shows whom a fleet-wide list of clean networks would spare from a
