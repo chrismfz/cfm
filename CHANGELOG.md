@@ -20,6 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **The edge can match an armed country / ASN / ip deny itself
+  (`[webdetector] EDGE_CLIENT_DENY`), compared only by default.** Today the
+  edge asks the daemon about each new client, which is most of the work in the
+  flood a deny is armed for, and a daemon that does not answer lets it through.
+  `log` (default): the daemon decides as before and the edge counts whether its
+  own answer agrees, while a deny is armed (`edge_health` check
+  `client-deny`). `enforce`: the edge refuses the clients it is sure of and asks
+  about the rest. `off`: no list. The challenge policies and the panel ports
+  stay as they are.
+
 ### Changed
 - **WAF rules 431, 433, 435 and 436 (PHP that hides the names of the functions
   it calls, in a POST body) also run in cfm-edge's native engine, in shadow.**

@@ -741,6 +741,7 @@ among people with real input):
 | `CHALLENGE_V2_PATHS_REJECT_BAN` | 2 | Failed visits before a malpath ban; 0 = off |
 | `CHALLENGE_UNSOLVED_HOLD` / `_LOG_REASONS` | `enforce` / `CHALLENGE_UNIQHOSTS_IP` | The unsolved-challenge hold, and the reasons kept at log |
 | `FP_POLICY` / `FP_POLICY_ALLOW_FPS` | 1 / — | Every operator fingerprint and geo policy; 0 kills all kinds |
+| `EDGE_CLIENT_DENY` | `log` | Who matches an armed country / ASN / ip `deny`: the daemon, with the edge's own answer compared (`log`), or the edge first (`enforce`; `docs/edge-health.md` check O) |
 | `PANEL_FP_POLICY_MODE` | `enforce` | Fingerprint `deny` on the panel ports (`off` / `logonly` / `enforce`) |
 | `EDGE_OK_IP_TTL` (was `OPENRESTY_OK_IP_TTL`) | 0 | Per-IP pass after a solve. Keep at 0 |
 | `CHALLENGE_COOKIE_LIFE` / `CHALLENGE_COOKIE_REFRESH` | `CHALLENGE_COOLDOWN` / 1 | Clearance lifetime; sliding re-mint |

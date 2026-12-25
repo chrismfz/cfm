@@ -13,6 +13,7 @@
 --                  uses it where the native one decides.
 --   asn_first()    asn_arg, only where it decides, for the clearance path's
 --                  policy question (cfm_fppolicy.lookup_ip).
+--   asn()          the ASN itself, only where it decides (cfm_client_deny).
 --   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
 -- Who decides is $cfm_geo_native, a constant of the drop-in (a map: "on"):
@@ -229,6 +230,14 @@ function _M.asn_first(ip)
   return first() and _M.asn_arg(ip) or ""
 end
 
+-- The ASN itself where the native one decides, as digits; "0": looked up, no
+-- record. nil: not known here (cfm_client_deny.lua then asks the daemon).
+function _M.asn(ip)
+  if not first() then return nil end
+  local asn = native_var("cfm_asn", ip)
+  return asn and asn:match("^%d+$")
+end
+
 local function compared()
   local d = ngx.shared.cfm_metrics
   if not d then return nil end
@@ -260,6 +269,8 @@ function _M.stats()
   if st then out.native = st else out.not_reported = why end
   local ok, geo = pcall(require, "cfm_geo")
   if ok and type(geo) == "table" and geo.info then out.lua_geo = geo.info() end
+  local dok, deny = pcall(require, "cfm_client_deny")
+  if dok and type(deny) == "table" and deny.stats then out.client_deny = deny.stats() end
   return out
 end
 

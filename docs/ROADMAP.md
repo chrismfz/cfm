@@ -840,7 +840,11 @@ carries it, then removed with its `edge-native/` record:
      wrote, and a missing table or database reads "not reported", never
      "no policy". P10's rule stands: an ASN's reputation never arms alone
      (`challenge-arming.md` §6.6). The challenge itself (page, PoW,
-     verify) stays with the daemon.
+     verify) stays with the daemon. *The Deny is built (2026-12-25,
+     `EDGE_CLIENT_DENY`, compared only by default): `cfm_client_deny.lua`
+     matches the daemon's list with the native country and ASN
+     (`docs/edge-health.md` check O). The challenge tiers and the panel
+     ports are not.*
 6. **Connection state**: the per-request readings (`cr`, `rs`, `trt`,
    `sf`, `ck`, `ho`), "Per-connection behaviour", "Slow clients", "HTTP/2
    abuse", plus a body's read rate and `tcp_info` (rtt, retransmits) as

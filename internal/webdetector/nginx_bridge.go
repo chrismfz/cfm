@@ -2150,6 +2150,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/events/batch", b.instrument("/nginx/events/batch", b.handleEventsBatch))
 	mux.HandleFunc("/nginx/fppolicy", b.instrument("/nginx/fppolicy", b.handleFpPolicy))
 	mux.HandleFunc("/nginx/ippolicy", b.instrument("/nginx/ippolicy", b.handleIPPolicy))
+	mux.HandleFunc("/nginx/clientdeny", b.instrument("/nginx/clientdeny", b.handleClientDeny))
 	mux.HandleFunc("/nginx/edgeban", b.instrument("/nginx/edgeban", b.handleEdgeBan))
 	mux.HandleFunc("/nginx/lockdown", b.instrument("/nginx/lockdown", b.handleLockdownFeed))
 	mux.HandleFunc("/nginx/clearance/revoked", b.instrument("/nginx/clearance/revoked", b.handleClearanceRevoked))
@@ -2551,6 +2552,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// (it is re-applied after them). The static/host bypasses above still
 	// win, as for every block here.
 	geoFloored, policyDeny := false, false
+	denySet := clientDenySet()
 	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(asnOf()) }); ph.Action {
 	case "":
 	case "deny":
@@ -2837,6 +2839,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		// the 403 counters can skip exactly the policy's 403s
 		// (isClientPolicyDeny403) and nothing else from that client.
 		resp["policy_deny"] = true
+	}
+	if denySet != "" && denySet == clientDenySet() {
+		// The edge compares its own answer with this one
+		// (client_deny_feed.go); not when the denies changed meanwhile.
+		resp["policy_set"] = denySet
 	}
 	if pxListed {
 		resp["rule_action"] = ruleActionObserve // a matched traffic rule below replaces it

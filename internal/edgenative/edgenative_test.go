@@ -107,10 +107,10 @@ func TestFetch(t *testing.T) {
 		}
 	}
 
-	reply = native(200, `{"ts":1,"native":{"v":1,"geo":{"state":"shadow","reader_slot":true,"table":{"gen":3,"country":{"from":"MaxMind","build":5},"asn":{"from":"absent","build":0}},"trouble":null}},"lua_geo":{"mode":"init_lookup","build":5,"opened_at":1.5},"geo_compare":{"since":9,"v4":{"agree":7,"agree_none":1},"v6":{"differ":2}},"geo_decides":{"by":"native","native":32,"lua":3,"lua_at":8}}`)
+	reply = native(200, `{"ts":1,"native":{"v":1,"geo":{"state":"shadow","reader_slot":true,"table":{"gen":3,"country":{"from":"MaxMind","build":5},"asn":{"from":"absent","build":0}},"trouble":null}},"lua_geo":{"mode":"init_lookup","build":5,"opened_at":1.5},"geo_compare":{"since":9,"v4":{"agree":7,"agree_none":1},"v6":{"differ":2}},"geo_decides":{"by":"native","native":32,"lua":3,"lua_at":8},"client_deny":{"mode":"log","entries":2,"agree_none":4,"ok_at":12.5}}`)
 	st, err := Fetch(context.Background(), port)
 	if err != nil || st.Native.Geo.Table.Gen != 3 || st.Native.Geo.Table.Country.Build != 5 || st.Native.Geo.Trouble != nil ||
-		st.Compare.V4.Agree != 7 || st.Compare.Differ() != 2 || st.LuaGeo.Build != 5 || *st.Decides != (Decides{By: "native", Native: 32, Lua: 3, LuaAt: 8}) {
+		st.Compare.V4.Agree != 7 || st.Compare.Differ() != 2 || st.LuaGeo.Build != 5 || *st.Decides != (Decides{By: "native", Native: 32, Lua: 3, LuaAt: 8}) || *st.ClientDeny != (ClientDeny{Mode: "log", Entries: 2, AgreeNone: 4, OKAt: 12.5}) {
 		t.Errorf("%+v %v", st, err)
 	}
 	reply = native(200, `{"ts":1,"not_reported":"no such function"}`)

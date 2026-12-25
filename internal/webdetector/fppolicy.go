@@ -120,6 +120,7 @@ type fpPolicyState struct {
 	byIP      []ipPolicy                   // address / CIDR → policy, most specific first
 	enabled   bool
 	allow     map[string]bool // ids never enforced (operator escape hatch)
+	denies    clientDenies    // the denies among them, for the edge (client_deny_feed.go)
 	lastSet   time.Time
 	lastSize  int
 	// geoResolver maps an IP to (countryISO, asn) for the VERIFY-side v2
@@ -232,6 +233,7 @@ func SetFingerprintPolicies(ps []FingerprintPolicy) {
 	fpPolicies.byIP = byIP
 	fpPolicies.lastSet = time.Now()
 	fpPolicies.lastSize = total
+	noteClientDeniesLocked()
 	geoLine := noteGeoDegradationLocked()
 	fpPolicies.mu.Unlock()
 
@@ -264,6 +266,7 @@ func ConfigureFingerprintPolicyEnforcement(enabled bool, allowIDs []string) {
 	fpPolicies.mu.Lock()
 	fpPolicies.enabled = enabled
 	fpPolicies.allow = allow
+	noteClientDeniesLocked()
 	geoLine := noteGeoDegradationLocked()
 	fpPolicies.mu.Unlock()
 	if geoLine != "" {
