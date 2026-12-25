@@ -95,6 +95,8 @@ is({}, "the wishlist field alone, 530 on", "WAF_WISHLIST_CRAWL:NO_REFERER", 531,
 -- an add-to-cart that 530 does not count (no id) leaves the wishlist to 531
 is({ args = "add-to-cart=&add_to_wishlist=12470" }, "an empty add-to-cart", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
 is({ args = BOTH, skip = { [530] = true } }, "both fields, 530 excluded on the vhost", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
+check(ids(is({ args = BOTH, skip = { [612] = true } }, "both fields, another rule excluded", "WAF_CART_CRAWL:NO_REFERER", 530, "challenge_v2")) == "530",
+  "another rule excluded: 530 only")
 is({ skip = { [531] = true } }, "531 excluded on the vhost")
 is({ critical = true }, "a tenant's whole-WAF switch")
 -- 612 runs first and owns a logonly headline; 531 rides along

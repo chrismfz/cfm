@@ -175,6 +175,20 @@ do
   check(r.ok and r.execd == nil and r.action == "logonly", "531 beside 612: origin (" .. desc(r) .. ")")
   r = H.run{ micro = true, waf_fake = fake({ { reason = "WAF_CART_CRAWL:XSITE", action = "logonly", waf_rule_id = 530 } }) }
   check(r.ok and r.execd == nil and r.action == "logonly", "530 alone: origin, as before (" .. desc(r) .. ")")
+  -- 531 raised: a challenge is served, and a cleared client's is logonly_pc.
+  local up = { { reason = WISH.reason, action = "challenge_v2", waf_rule_id = 531 } }
+  local function raised()
+    return setmetatable({
+      enabled = function() return true end,
+      check = function() return true, WISH.reason, 600, "challenge_v2", up, 531 end,
+    }, { __index = H.real_waf() })
+  end
+  r = H.run{ micro = true, waf_fake = raised() }
+  check(r.ok and r.execd == nil and tostring(r.action):find("^challenge") and r.upstream == "cfm_challenge",
+        "531 at challenge_v2: challenged (" .. desc(r) .. ")")
+  r = H.run{ micro = true, waf_fake = raised(), clearance = true, vars = { cookie_cfm_clearance = "good" } }
+  check(r.ok and r.execd == nil and r.action == "logonly_pc" and r.upstream == "cfm_apache",
+        "531 at challenge_v2, cleared: logonly_pc, origin (" .. desc(r) .. ")")
 end
 do
   local f = assert(io.open("configs/lua/cfm.lua", "r"))

@@ -2803,7 +2803,7 @@ Two things to know:
 Family **`WAF_WISHLIST_CRAWL`**, `logonly` (burn-in since 2026-12-26). Rule
 530's crawl on the wishlist link: a `GET` / `HEAD` with `add_to_wishlist=<id>`
 in the query (YITH WooCommerce Wishlist prints it on every product). Each
-request runs the shop uncached. It is 530's detector on another field: the
+request runs the shop, uncached unless the micro tier is armed. It is 530's detector on another field: the
 same tags (`CRAWLER` / `NO_REFERER` / `XSITE`), the same stand-downs (a
 same-site Referer or `Sec-Fetch-Site`, a WooCommerce session or login
 cookie), the same hourly push window and the same limits.
@@ -2830,7 +2830,8 @@ cookie), the same hourly push window and the same limits.
   mode to `challenge_v2`; the clamp is in place (`NO_REFERER` outside an
   in-app browser only). Check first whether the plugin's own guest cookie
   should stand the rule down too (530's cookies are the cart's and the
-  login's).
+  login's), and that a cleared client's hit, converted to logonly, takes its
+  page out of the micro cache (as 530's does).
 - **What a hit counts.** One address per tag, hour and node, not requests and
   not hosts: an address on two shops within the hour is logged on the first.
   Count 531 from the headline and from `also_rule_ids` (612 owns the headline
@@ -3919,7 +3920,7 @@ hit (realip did not trust its peer).
 
 **Placement.** Recorded last, so behind a block (the `.git` probes, 104) it
 rides `also_rule_ids`, and it is the headline (and the push) only when
-nothing else hit. When it is the only rule that matched, the request is pushed and
+nothing else hit. When it is the only rule that matched (or with 531), the request is pushed and
 logged but served as a clean one (`cfm.lua`: no logonly `X-CFM-Action`, the
 Site Cache micro tier stays open): it says who sent the request, not what it
 carries, and the micro cache is what absorbs the scan's `/` fetches and the

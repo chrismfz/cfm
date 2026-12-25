@@ -291,7 +291,8 @@ local cache_ok, cfm_cache = pcall(require, "cfm_cache")
 -- never break the allow path) and return the ngx.exec target, or nil. The
 -- caller must ngx.exec the non-nil result OUTSIDE this pcall — ngx.exec never
 -- returns, so wrapping it in pcall would swallow the internal redirect.
--- A request the WAF flagged (a logonly hit) or could not inspect (waf.check
+-- A request the WAF flagged (a logonly hit, but for 337 and 531 alone: see
+-- identity_only) or could not inspect (waf.check
 -- raised) is never micro-cached (ngx.ctx.cfm_no_micro, set at Step 2): both
 -- went to the origin uncached before they went on to Step 4, and the cache
 -- must not keep a response to a payload the WAF flagged or never saw.
