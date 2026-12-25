@@ -52,11 +52,34 @@ const GeoNativeVar = "$cfm_geo_native"
 // GeoNativeLine is what makes the table decide, next to the directive.
 const GeoNativeLine = "map 1 " + GeoNativeVar + " { default on; }"
 
-var geoNativeRe = regexp.MustCompile(`(?s)\bmap\s+\S+\s+\$cfm_geo_native\s*\{\s*default\s+"?on"?\s*;\s*\}`)
+// GeoAloneVar says that the Lua's own country lookup is not loaded at all (the
+// first step of phase G5); GeoAloneLine sets it, next to GeoNativeLine. A CFM
+// older than it reads the variable nowhere and keeps its Lua behind the table.
+const (
+	GeoAloneVar  = "$cfm_geo_alone"
+	GeoAloneLine = "map 1 " + GeoAloneVar + " { default on; }"
+)
+
+var (
+	geoNativeRe = geoMapRe(GeoNativeVar)
+	geoAloneRe  = geoMapRe(GeoAloneVar)
+)
+
+func geoMapRe(name string) *regexp.Regexp {
+	return regexp.MustCompile(`(?s)\bmap\s+\S+\s+` + regexp.QuoteMeta(name) + `\s*\{\s*default\s+"?on"?\s*;\s*\}`)
+}
 
 // GeoNative reports whether conf makes the table decide (GeoNativeLine,
 // outside a comment).
-func GeoNative(conf []byte) bool {
+func GeoNative(conf []byte) bool { return geoNativeRe.MatchString(uncommented(conf)) }
+
+// GeoAlone reports whether conf leaves the Lua's lookup out (GeoAloneLine). It
+// needs GeoNative: where the table does not decide, the Lua is asked anyway.
+func GeoAlone(conf []byte) bool {
+	return GeoNative(conf) && geoAloneRe.MatchString(uncommented(conf))
+}
+
+func uncommented(conf []byte) string {
 	var b strings.Builder
 	for l := range strings.Lines(string(conf)) {
 		if i := strings.IndexByte(l, '#'); i >= 0 {
@@ -64,7 +87,7 @@ func GeoNative(conf []byte) bool {
 		}
 		b.WriteString(l)
 	}
-	return geoNativeRe.MatchString(b.String())
+	return b.String()
 }
 
 // Counts is one family's comparisons. Agree has AgreeNone in it: both sides
@@ -189,12 +212,16 @@ type Geo struct {
 // Decides is who answers the country in the worker that was asked ("native" or
 // "lua"), and since the edge's start: the native answers (counted by 16) and
 // the times the Lua was asked because the table said nothing, the last at
-// LuaAt (Unix time).
+// LuaAt (Unix time). Alone: that worker does not load the Lua's lookup; None is
+// how often the table said nothing and nobody at the edge was asked.
 type Decides struct {
 	By     string `json:"by"`
+	Alone  bool   `json:"alone"`
 	Native int64  `json:"native"`
 	Lua    int64  `json:"lua"`
 	LuaAt  int64  `json:"lua_at"`
+	None   int64  `json:"none"`
+	NoneAt int64  `json:"none_at"`
 }
 
 // ClientDeny is the edge's own match of the armed client denies

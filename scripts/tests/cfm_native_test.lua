@@ -254,6 +254,35 @@ do
   check(ok and m.country(V4) == nil and m.stats().geo_decides.native == 0, "without the dict: the same answers")
 end
 
+-- ── alone (G5's first step): the Lua's lookup is not loaded, nor compared ────
+do
+  package.loaded["cfm_geo"] = nil
+  package.preload["cfm_geo"] = function() error("cfm_geo was loaded") end
+  local m = world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = V4, cfm_geo_cc = "GR", cfm_asn = "6799", cfm_geo_alone = "on" })
+  check(m.alone() == false and m.stats().geo_decides.alone == false, "alone without native: the Lua still decides, so it is there")
+
+  for _, v in ipairs({ "nil", false, "", "off" }) do
+    m = world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = V4, cfm_geo_cc = "", cfm_geo_native = "on" })
+    if v ~= "nil" then var.cfm_geo_alone = v end
+    check(m.alone() == false and m.country(V4) == nil, "native only (" .. tostring(v) .. ")")
+    check(m.stats().geo_decides.lua == 1 and m.stats().geo_decides.none == 0, "native only: the Lua was asked")
+  end
+
+  m = world(geo("one", loaded(7, COUNTRY, ASN)), { remote_addr = V4, cfm_geo_cc = "GR", cfm_asn = "6799", cfm_geo_native = "on", cfm_geo_alone = "on" })
+  check(m.alone() == true, "alone")
+  for _ = 1, 32 do
+    local cc, chk = m.country(V4)
+    check(cc == "GR" and not chk, "alone: its country, and none to compare")
+  end
+  check(m.asn_arg(V4) == "&asn=6799&asnb=" .. ASN .. "&asnd=1", "alone: the ASN goes to the daemon to compare")
+  var.cfm_geo_cc = ""
+  check(m.country(V4) == nil, "alone, no answer")
+  local s = m.stats()
+  check(s.geo_decides.native == 32 and s.geo_decides.lua == 0 and s.geo_decides.none == 1 and s.geo_decides.none_at == 1000, "alone: counted apart")
+  check(s.geo_decides.alone == true and s.lua_geo == nil, "alone: said, and no Lua database")
+  package.preload["cfm_geo"] = nil
+end
+
 -- ── stats, and no shared dict ────────────────────────────────────────────────
 do
   package.loaded["cfm_geo"] = { info = function() return { mode = "init_lookup", build = COUNTRY } end }

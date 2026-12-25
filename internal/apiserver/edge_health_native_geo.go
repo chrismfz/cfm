@@ -8,7 +8,9 @@ package apiserver
 // cfm_native.lua compares its country with the Lua's at each lookup, the
 // daemon its ASN with its own at each decision, and both only count. `cfm edge
 // geo native on` (G3) lets it decide: the Lua is asked where the table says
-// nothing, and once in 16 answers to compare. This check reads the counts,
+// nothing, and once in 16 answers to compare. `cfm edge geo alone on` (the first
+// step of G5) leaves the Lua out: the country is compared no more, the ASN,
+// which comes from the same table, still is. This check reads the counts,
 // IPv4 and IPv6 apart, next to which databases the edge's table is from, and
 // who decides. In shadow no finding costs protection; where the table decides,
 // one without an answer falls back to the Lua and the daemon.
@@ -76,8 +78,8 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		}
 		return sev.add(check, "ok", "the edge does not read the country and ASN table (no "+edgenative.GeoDirective+" in "+edgeHealthGeoDropIn+"): the Lua and the daemon look both up", ev, "")
 	}
-	native := edgenative.GeoNative(conf)
-	ev["native"] = native
+	native, alone := edgenative.GeoNative(conf), edgenative.GeoAlone(conf)
+	ev["native"], ev["alone"] = native, alone
 	st, err := edgeHealthGeoAsk(ctx, httpPort)
 	if err != nil {
 		ev["error"] = err.Error()
@@ -113,6 +115,12 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		}
 		return sev.add(check, "warn", "the edge's country and ASN table still decides, but "+edgeHealthGeoDropIn+" no longer says so: the edge was not reloaded", ev, "`systemctl reload cfm-edge`")
 	}
+	if runs := st.Decides != nil && st.Decides.Alone; alone != runs {
+		if alone {
+			return sev.add(check, "warn", edgeHealthGeoDropIn+" leaves the Lua's country lookup out, but the running edge still loads it: it was not reloaded, or its Lua is older than the drop-in", ev, "`systemctl reload cfm-edge`")
+		}
+		return sev.add(check, "warn", "the running edge leaves the Lua's country lookup out, but "+edgeHealthGeoDropIn+" no longer says so: the edge was not reloaded", ev, "`systemctl reload cfm-edge`")
+	}
 	trouble := ""
 	if g.Trouble != nil && g.Trouble.Now {
 		trouble = "; the file on disk is not loaded: " + g.Trouble.Why
@@ -124,6 +132,9 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		who := ""
 		if native {
 			who = ": the Lua and the daemon answer"
+		}
+		if alone {
+			who = ": only the daemon answers, and no WAF exclude by country or ASN matches"
 		}
 		return sev.add(check, "warn", "the edge has no country and ASN table loaded"+who+trouble, ev, "`cfm edge geo status`; edge_error_tail with `cfm_geo_table`")
 	}
@@ -144,10 +155,21 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 		cc = *st.Compare
 	}
 	line := fmt.Sprintf("country IPv4 %s, IPv6 %s; ASN IPv4 %s, IPv6 %s", compared(cc.V4), compared(cc.V6), compared(asn.V4), compared(asn.V6))
+	if alone {
+		// what was counted before says nothing about the table in use now
+		cc = edgenative.Compared{}
+		line = fmt.Sprintf("country not compared (the Lua's lookup is not loaded); ASN IPv4 %s, IPv6 %s", compared(asn.V4), compared(asn.V6))
+	}
 	says := "the edge reads the country and ASN table"
 	if native {
 		says = "the edge's country and ASN table decides"
-		line += fmt.Sprintf("; %d countries from the table, %d asked of the Lua", st.Decides.Native, st.Decides.Lua)
+		line += fmt.Sprintf("; %d countries from the table, ", st.Decides.Native)
+		if alone {
+			says += " without the Lua's"
+			line += fmt.Sprintf("%d left to the daemon", st.Decides.None)
+		} else {
+			line += fmt.Sprintf("%d asked of the Lua", st.Decides.Lua)
+		}
 	}
 	if n, m := cc.Differ(), asn.Differ(); n+m > 0 {
 		return sev.add(check, "warn", fmt.Sprintf("the edge's table and CFM differ on %d countries and %d ASNs (%s)", n, m, line), ev,
@@ -165,10 +187,17 @@ func nativeGeoFinding(ctx context.Context, engine string, now time.Time, sev *se
 			return sev.add(check, "warn", fmt.Sprintf("the %s database behind the edge's table is %d days old (%s)", name, int(age.Hours()/24), line), ev, "check CFM's MaxMind updater")
 		}
 	}
-	if d := st.Decides; native && d.Lua >= edgeHealthGeoLuaMin && d.Lua*edgeHealthGeoLuaShare > d.Native && now.Sub(time.Unix(d.LuaAt, 0)) < edgeHealthReloadGrace {
+	silent, last := int64(0), int64(0)
+	if native {
+		silent, last = st.Decides.Lua, st.Decides.LuaAt
+		if alone {
+			silent, last = st.Decides.None, st.Decides.NoneAt
+		}
+	}
+	if silent >= edgeHealthGeoLuaMin && silent*edgeHealthGeoLuaShare > st.Decides.Native && now.Sub(time.Unix(last, 0)) < edgeHealthReloadGrace {
 		return sev.add(check, "warn", "the edge's country and ASN table decides, but often has no answer: "+line, ev, "edge_error_tail with `cfm_geo_table`; a table loaded only now passes in 15 min")
 	}
-	if cc.V4.Agree+cc.V6.Agree == 0 || asn.V4.Agree+asn.V6.Agree == 0 {
+	if !alone && cc.V4.Agree+cc.V6.Agree == 0 || asn.V4.Agree+asn.V6.Agree == 0 {
 		ev["measured"] = false
 		return sev.add(check, "ok", says+", not compared enough yet: "+line, ev, "")
 	}
