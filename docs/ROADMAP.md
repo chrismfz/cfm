@@ -828,8 +828,12 @@ carries it, then removed with its `edge-native/` record:
    - The proxied-client filter (fleet feeds, `block_v4`, the allows) lives
      in the daemon because a Lua shdict cannot hold it
      (`docs/proxied-ipfilter.md`: 64 MB is ~83k entries, the feed ~268k).
-     A blob of sorted arrays, written by CFM and loaded as `cfm_certs`
-     loads, has no such limit. The edge ban store already flips atomically
+     **[measured 2026-12-25: a native copy is not worth building now]** the
+     daemon already refuses ~96% of the listed clients' requests, and the
+     bridge was unreachable in two minutes of the day, both CFM restarts
+     (numbers and what would reopen it: that doc, "A native copy?"). If it
+     is ever built: a blob of sorted arrays, written by CFM and loaded as
+     `cfm_certs` loads, has no such limit. The edge ban store already flips atomically
      in a shdict (two slots, a change journal), so it moves last, if at
      all. The order stays Step 0e's: edge ban first, allows first within
      the filter.
