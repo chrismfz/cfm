@@ -13,7 +13,7 @@ import (
 // challenge_group_gate.go) already holds there. G3 challenges such a client
 // on any vhost, armed or not, yet the client still counts toward
 // UNIQIP_ON / _MAX (uniqip_exempt.go leaves out only who a vhost challenge
-// cannot reach), so a farm that is already challenged arms the whole site and
+// cannot reach or an operator's client policy holds), so a farm that is already challenged arms the whole site and
 // its visitors meet the challenge too. Nothing decides from this count: the
 // lines say what the arm and the lift would have done with it.
 //

@@ -395,6 +395,7 @@ The operator asked whether ASNs or groups can be told apart instead of holding t
 - **`seg` under automatic arms since 12-24 17:00:** 1,313 of 1,481 GR/CY pairs read `out_asn` (89 %; titan 982 of 1,050), against 6 of 7,753 foreign rejected or asked pairs (titan 0 of 2,557). The segment arm would spare them; it was on on orion and rigel only.
 - **Found in the code:** a client the group challenge (G3) already holds still counts in the vhost's uniqIP (`uniqip_exempt.go`), so a farm that is already challenged can arm the whole site.
 - **Operator (same day):** the segment arm on titan too, since 18:31 EET (`/etc/cfm/detectors.d/73-vhost-segment.conf`; delete it to go back). And the shadow of the uniqIP count without the clients G3 holds: `uniq_no_group=` (`challenge-arming.md` §5.3).
+- **Operator (same day):** the clients an armed country / ASN / ip policy holds leave the uniqIP count, enforcing, no shadow: nothing changes until such a policy is armed (`challenge-arming.md` §1.2). From www.inharmony.gr on qualityweb: challenged for days, most of the addresses hosting networks that never solve.
 
 **Greek ASNs against the farm's** (cfm-web's evidence, 12-12 to 12-25; the operator's question; a client = node × vhost × client). IP Reputation holds 1,349,064 addresses: 20,204 known, 22,136 suspect.
 

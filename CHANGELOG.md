@@ -21,6 +21,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **A client an armed country / ASN / ip policy already holds no longer counts
+  toward its site's automatic challenge.** Such a client is challenged or refused on every site by
+  the policy, but its address still counted in the site's unique addresses, so
+  arming a farm's networks from cfm-web left every visitor of the site under the
+  challenge. Now the site's challenge can lift once the other visitors are under
+  the thresholds (after the 20-minute window and the minimum hold). It changes nothing while no such policy
+  is armed. `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_EXEMPT = 0` counts everyone, as
+  before.
 - **WAF rules 401 and 414 (an upload with a file name a server may run, a zip with
   PHP in it on a Joomla asset upload) also run in cfm-edge's native engine, in
   shadow.** The Lua still decides, so what is blocked does not change. They need the

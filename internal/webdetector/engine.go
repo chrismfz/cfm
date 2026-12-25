@@ -304,7 +304,8 @@ type bucketSW struct {
 
 	// ipsExempt counts, per IP, the requests of a client a vhost-wide
 	// challenge cannot reach (vhostChallengeExemptClient: the bypass list, a
-	// verified good bot, the operator exclude file). An IP all of whose
+	// verified good bot, the operator exclude file), or that an armed client
+	// policy already holds (policyHoldsClient). An IP all of whose
 	// requests in the window are exempt is left out of UniqueIPs
 	// (countedUniqueIPs): it drives the vhost challenge on, yet passes it, so
 	// only humans would see the challenge it set off. Everything else keeps
@@ -2082,7 +2083,6 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// Before the engine lock: the matcher reads the bridge's own caches.
 	exempt := rec.IP != "" && e.cfg.ChallengeSuspiciousUniqIPExempt &&
 		e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
-	exemptBotUA := exempt && isBotUA(rec.UA) // P3 shadow, outside the lock
 	// The per-request edge readings (conn / stack / headers / cookies / RTT /
 	// header order, ABUSE_SHADOW) leave out a client the challenge never
 	// reaches, by the same matcher (the bypass list, a verified crawler, an
@@ -2093,6 +2093,12 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if e.cfg.AbuseShadow && !e.cfg.ChallengeSuspiciousUniqIPExempt && rec.IP != "" {
 		shadowExempt = e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
 	}
+	// A client an armed country / ASN / ip policy holds is not counted either.
+	// After shadowExempt: those readings still want such a client.
+	if !exempt && e.cfg.ChallengeSuspiciousUniqIPExempt {
+		exempt = policyHoldsClient(rec.IP)
+	}
+	exemptBotUA := exempt && isBotUA(rec.UA) // P3 shadow, outside the lock
 
 	// uniq_no_group= (shadow, group_count_shadow.go): own store, own lock.
 	groupHeld := !exempt && !isEdgeOwnEndpoint(rec.URI) && groupHeldRequest(rec, host, time.Now())
@@ -4362,7 +4368,8 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 	// bypass-listed client skips the WAF), or a WAF hit would make an exempt
 	// client count.
 	exempt := e.cfg.ChallengeSuspiciousUniqIPExempt &&
-		e.nginxBridge.vhostChallengeExemptClient(ip, host, strings.ToLower(strings.TrimSpace(ua)), false, now)
+		(e.nginxBridge.vhostChallengeExemptClient(ip, host, strings.ToLower(strings.TrimSpace(ua)), false, now) ||
+			policyHoldsClient(ip))
 	// A WAF hit is no visit of its own: the request's log line says whether it
 	// got through.
 	groupHeld := !exempt && groupHoldsClient(ip, host, now)
