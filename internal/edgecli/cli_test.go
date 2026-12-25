@@ -39,7 +39,8 @@ func testDeps(r *recorder, s dnat.Summary, v6 []string, v6err error) (deps, *byt
 		body:    func() bodyState { return bodyState{module: bodyModuleYes, active: true} },
 		setBody: func(on bool) int { r.bodySet = append(r.bodySet, on); return 0 },
 		certs:   func() certsState { return certsState{} },
-		waf:     func() wafState { return wafState{engine: wafEngineYes, active: true} },
+		waf:     func() dropState { return dropState{engine: engineYes, runningEdge: runningEdge{active: true}} },
+		geoEdge: func() geoState { return geoState{dropState: dropState{engine: engineYes}} },
 		setWaf:  func(on bool) int { r.wafSet = append(r.wafSet, on); return 0 },
 	}, &out, &errOut
 }

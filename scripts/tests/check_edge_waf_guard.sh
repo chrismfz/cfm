@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 
-run() { CFM_WAF_DROPIN="$tmp/cfm-waf.conf" CFM_EDGE_BIN="$tmp/cfm-edge" sh "$G" "$@"; }
+run() { CFM_WAF_DROPIN="$tmp/cfm-waf.conf" CFM_GEO_DROPIN="$tmp/cfm-geo.conf" CFM_EDGE_BIN="$tmp/cfm-edge" sh "$G" "$@"; }
 reset() {
     rm -f "$tmp/cfm-waf.conf" "$tmp/cfm-waf.conf.disabled" "$tmp/cfm-edge"
     printf '%s' "$1" >"$tmp/cfm-waf.conf"
@@ -72,4 +72,28 @@ if [ "$(id -u)" -ne 0 ]; then
     ok "unreadable binary: kept"
 fi
 chmod 644 "$tmp/cfm-edge"
+# The country and ASN table's drop-in, by its own symbol, each on its own.
+GEO=$'# Written by `cfm edge geo on`\ncfm_geo_table /var/lib/cfm/edge-geo.bin;\n'
+reset "$DROP" $'\177ELF cfm_waf_v1'
+printf '%s' "$GEO" >"$tmp/cfm-geo.conf"
+run prestart >/dev/null
+[ -f "$tmp/cfm-waf.conf" ] && [ ! -e "$tmp/cfm-geo.conf" ] && [ -f "$tmp/cfm-geo.conf.disabled" ] \
+    || fail "an engine without cfm_native_status_v1: only cfm-geo.conf moves"
+rm -f "$tmp"/cfm-geo.conf.disabled
+# with `cfm edge geo native on` the map goes aside with it
+reset "$DROP" $'\177ELF cfm_waf_v1'
+printf '%smap 1 $cfm_geo_native { default on; }\n' "$GEO" >"$tmp/cfm-geo.conf"
+run prestart | grep -q 'cfm edge geo on, then cfm edge geo native on' || fail "native on: the way back is not named"
+[ ! -e "$tmp/cfm-geo.conf" ] && grep -q cfm_geo_native "$tmp/cfm-geo.conf.disabled" || fail "native on: the whole file moves"
+rm -f "$tmp"/cfm-geo.conf.disabled
+reset "$DROP" $'\177ELF cfm_native_status_v1'
+printf '%s' "$GEO" >"$tmp/cfm-geo.conf"
+run deploy >/dev/null
+[ ! -e "$tmp/cfm-waf.conf" ] && [ -f "$tmp/cfm-geo.conf" ] || fail "with cfm_native_status_v1 only: cfm-geo.conf stays"
+printf '# cfm_geo_table /x;\n' >"$tmp/cfm-geo.conf"
+reset "$DROP" $'\177ELF old'
+run deploy >/dev/null
+[ -f "$tmp/cfm-geo.conf" ] || fail "a commented-out cfm_geo_table: moved"
+rm -f "$tmp/cfm-geo.conf"
+ok "cfm_geo_table: its own symbol, apart from the engine's"
 echo "check_edge_waf_guard: ok"

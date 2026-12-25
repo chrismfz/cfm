@@ -13,7 +13,9 @@ the Lua WAF reads). The format and the rules are cfm-edge's
 facts, both at block with the ban held (`docs/waf.md`). Rule 420 blocks a body
 whose facts say `glued=1`: PHP may read other parts from it than the ones
 listed. No facts (an edge without the module, body facts off) is "not
-reported": the rules stand down. Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The
+reported": the rules stand down. The native WAF engine takes the uploaded
+files from the same module, so with body facts off rule 426 (logonly) reads
+nothing past 32 KB either. Why they exist and what comes next: `docs/ROADMAP.md` §9f, "The
 WAF's body parsing and the 32 KB window".
 
 ## On and off
@@ -81,11 +83,10 @@ for its own directory: the setting is `PHP_INI_SYSTEM|PHP_INI_PERDIR`
 (php-src `main/main.c`). A file PHP saves that the module did not read has
 no facts, and rule 419 cannot see a shell there.
 
-From cfm-edge 2026-12-19 the module reads up to 1000 files of one body by
-default (`cfm_body_max_uploads`, cfm-edge `modules/ngx_cfm/README.md`;
-before, 20). CFM writes nothing for it: no host-wide reading of PHP's
-configs can bound what a directory's `.user.ini` allows, so the module reads
-the most it takes. (A first version of this change read the host's configs
+The module reads every file of a body (since cfm-edge 2026-12-23; up to 1000
+from 2026-12-19, 20 before), unless `cfm_body_max_uploads` is set (cfm-edge
+`modules/ngx_cfm/README.md`). CFM writes nothing for it: no host-wide reading
+of PHP's configs can bound what a directory's `.user.ini` allows. (A first version of this change read the host's configs
 and wrote the largest value; the independent review found the per-directory
 case and it was dropped.)
 
@@ -102,9 +103,11 @@ edge without the module reports none: both are "not reported".
 
 **A long line is incomplete, never clean.** The line is kept under 4 KB.
 From cfm-edge #68 (2026-12-18) it drops whole parts to fit, plain fields
-first and the files PHP reads with evidence last (normally always listed:
-at most 20, in a compact token if needed), and ends with `drop=<parts left
-out> hidden=<parts with evidence not listed, or never kept>`; an older
+first and the files PHP reads with evidence last, and ends with `drop=<parts left
+out> hidden=<parts with evidence not listed, or never kept>`. Twenty such
+files (PHP's default) always fit, in a compact token if needed; with more
+(a host that raised `max_file_uploads`), one file rule 419 blocks on and one
+418 blocks on go first, so each rule still finds its own. An older
 cfm-edge cut it instead (`cut=1`: 0.68% of the 8 nodes' bodies on
 2026-12-17, nearly all WordPress admin saves with 100–2000 fields, none with
 `past=1`). `parse_body_facts` reads both as `f.incomplete`: the prefilter

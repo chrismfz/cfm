@@ -12,6 +12,7 @@ package mmdbtest
 
 import (
 	"encoding/binary"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -115,19 +116,112 @@ func Build(dbType string, record Map) []byte {
 	out := append([]byte{}, tree...)
 	out = append(out, make([]byte, 16)...) // data section separator
 	out = append(out, encode(record)...)
-	out = append(out, "\xab\xcd\xefMaxMind.com"...)
-	out = append(out, encode(Map{
+	return append(out, metadata(dbType, 4, nodeCount, 24)...)
+}
+
+func metadata(dbType string, ipVersion, nodeCount, recordSize int) []byte {
+	return append([]byte("\xab\xcd\xefMaxMind.com"), encode(Map{
 		{"binary_format_major_version", Uint16(2)},
 		{"binary_format_minor_version", Uint16(0)},
 		{"build_epoch", Uint64(uint64(time.Now().Unix()))},
 		{"database_type", dbType},
 		{"description", Map{{"en", "cfm test database"}}},
-		{"ip_version", Uint16(4)},
+		{"ip_version", Uint16(uint16(ipVersion))},
 		{"languages", []string{"en"}},
-		{"node_count", Uint32(nodeCount)},
-		{"record_size", Uint16(24)},
+		{"node_count", Uint32(uint32(nodeCount))},
+		{"record_size", Uint16(uint16(recordSize))},
 	})...)
-	return out
+}
+
+// Net is one network of a Tree and its record.
+type Net struct {
+	CIDR   string
+	Record Map
+}
+
+// Tree is a database with a real search tree.
+type Tree struct {
+	Type       string
+	RecordSize int // 24, 28 or 32
+	// Nets in order: a later one replaces what it covers. An IPv4 one goes
+	// under ::/96, unless V4Only makes an IPv4 database.
+	Nets   []Net
+	V4Only bool
+	// IPv4At are prefixes pointed at the IPv4 part, as MaxMind's writer does
+	// with 2002::/16, 2001::/32 and ::ffff:0:0/96.
+	IPv4At []string
+}
+
+// Bytes builds the file.
+func (t Tree) Bytes() []byte {
+	// A child is a node (> 0), nothing (0) or record -n-1.
+	nodes := [][2]int{{}}
+	find := func(p netip.Prefix, set func(slot *int)) {
+		addr := p.Addr().AsSlice()
+		bits := p.Bits()
+		if p.Addr().Is4() && !t.V4Only {
+			addr, bits = append(make([]byte, 12), addr...), bits+96
+		}
+		n := 0
+		for i := 0; i < bits; i++ {
+			b := int(addr[i/8]>>(7-i%8)) & 1
+			if i == bits-1 {
+				set(&nodes[n][b])
+				return
+			}
+			next := nodes[n][b]
+			if next <= 0 { // split: both halves keep what was there
+				nodes = append(nodes, [2]int{next, next})
+				next = len(nodes) - 1
+				nodes[n][b] = next
+			}
+			n = next
+		}
+	}
+	data, at := []byte{}, make([]int, len(t.Nets))
+	for i, n := range t.Nets {
+		at[i] = len(data)
+		data = append(data, encode(n.Record)...)
+		find(netip.MustParsePrefix(n.CIDR), func(s *int) { *s = -i - 1 })
+	}
+	if len(t.IPv4At) > 0 {
+		var v4 int
+		find(netip.MustParsePrefix("::/96"), func(s *int) { v4 = *s })
+		for _, p := range t.IPv4At {
+			find(netip.MustParsePrefix(p), func(s *int) { *s = v4 })
+		}
+	}
+	var out []byte
+	for _, n := range nodes {
+		var r [2]uint32
+		for b, c := range n {
+			switch {
+			case c > 0:
+				r[b] = uint32(c)
+			case c == 0:
+				r[b] = uint32(len(nodes))
+			default:
+				r[b] = uint32(len(nodes) + 16 + at[-c-1])
+			}
+		}
+		switch t.RecordSize {
+		case 24:
+			out = append(out, byte(r[0]>>16), byte(r[0]>>8), byte(r[0]), byte(r[1]>>16), byte(r[1]>>8), byte(r[1]))
+		case 28:
+			out = append(out, byte(r[0]>>16), byte(r[0]>>8), byte(r[0]), byte(r[0]>>24)<<4|byte(r[1]>>24), byte(r[1]>>16), byte(r[1]>>8), byte(r[1]))
+		case 32:
+			out = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(out, r[0]), r[1])
+		default:
+			panic("mmdbtest: record size")
+		}
+	}
+	out = append(out, make([]byte, 16)...)
+	out = append(out, data...)
+	v := 6
+	if t.V4Only {
+		v = 4
+	}
+	return append(out, metadata(t.Type, v, len(nodes), t.RecordSize)...)
 }
 
 // ASNRecord is a MaxMind GeoLite2-ASN record.

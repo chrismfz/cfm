@@ -40,7 +40,267 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   shows either. The daemon no longer reloads the edge at its first
   certificates: the store finds the file by itself.
 
+## 2026.12.25
+
+### Added
+- **The log shows whom a fleet-wide list of clean networks would spare from a
+  site-wide challenge (log only).** With the segment arm a node lets through
+  only visitors of networks it has seen enough people from itself. The agent
+  now also pulls cfm-web's list of networks that read clean over the whole
+  fleet; `fleet_clean=` on the challenge lines and `seg_fleet=` on
+  `arm_outcome` say who it would have added. Nothing decides from it. It needs a
+  cfm-web that serves the list; without one both stay unreported.
+- **The challenge log says when an automatic site-wide challenge would not have
+  opened without the clients the group challenge already holds** (log only, nothing decides from
+  it). The unique-address count that arms a site still includes them, so a farm
+  that is already challenged puts every visitor of the site under a challenge.
+  `auto_on` now carries `uniq_no_group=` (the count without them) and
+  `group_rule=skip|arm`; `action=would_lift_group` names a site whose challenge
+  would have ended without them.
+
+### Changed
+- **The edge refuses the clients of an armed country / ASN / ip deny itself, by
+  default (`[webdetector] EDGE_CLIENT_DENY = enforce`; it was `log`).** A refused
+  client costs the daemon no question, a daemon that does not answer leaves the
+  deny standing for 10 min, and an "allowed" the edge had cached (up to 90 s) no
+  longer delays it. In any doubt the edge asks the daemon as before. A
+  test deny on all 8 nodes had 178 answers where both refused and none where
+  only one did. Nothing changes while no deny is armed. A
+  `detectors.conf` without the key takes the new default; `log` goes back.
+- **WAF rules 403, 404, 405, 412, 417 and 439 (obfuscated code, PHP webshells,
+  images that open with PHP, PHP spelled with digits) also run in cfm-edge's
+  native engine, in shadow.** The Lua still decides, so what is blocked,
+  challenged or logged as a WAF hit does not change. They need the cfm-edge with
+  engine 5; an older one leaves the six out and says so in `edge_health`
+  (`needs_newer_engine`), which is no fault, so the two packages can be upgraded in
+  any order. Compared only where `cfm edge waf on` (`kind=waf_parity_summary …
+  rule=403` / `404` / `405` / `412` / `417` / `439`; `docs/waf.md`).
+
+### Added
+- **The panel ports (2083 / 2087 / 2096) use cfm-edge's own country and ASN.**
+  Where `cfm edge geo native on`, the login page's question to the daemon
+  carries the country, so a new address no longer passes a country deny, or a
+  country traffic rule that blocks, while the daemon looks it up. With `EDGE_CLIENT_DENY = enforce` an armed country /
+  ASN / ip deny refuses a panel login at the edge, without asking the daemon;
+  with `log` (default) the answers are compared, as on the web. The API, SSO and
+  transfer paths are untouched.
+
+### Fixed
+- **A client that an armed country / ASN / ip deny refuses on a panel port no
+  longer collects 403s toward a `403_flood` ban.** Those refusals were logged
+  under the listener's name instead of `cfm_block_policy`, so a client that kept
+  trying could get an nft ban that outlived the deny.
+
+### Added
+- **A WAF exclude can be for some countries or ASNs only** (`cfm webtop waf
+  exclude add … --rule 402 --asn AS15169`, `--country GR,CY`; the "from" box on
+  the Exceptions page). Everyone else keeps meeting the rule. The operator's
+  only; it must name its rules and a host or path, and never takes a `WAF_CVE`
+  or `WAF_WEBSHELL` rule. A client whose country or ASN is not known keeps
+  meeting the rule: an ASN needs `cfm edge geo native on`, and the add says so
+  where it is off. After a downgrade to an older cfm these entries are dropped,
+  never applied to everyone (`docs/waf.md` "For some clients only").
+- **The edge can match an armed country / ASN / ip deny itself
+  (`[webdetector] EDGE_CLIENT_DENY`), compared only by default.** Today the
+  edge asks the daemon about each new client, which is most of the work in the
+  flood a deny is armed for, and a daemon that does not answer lets it through.
+  `log` (default): the daemon decides as before and the edge counts whether its
+  own answer agrees, while a deny is armed (`edge_health` check
+  `client-deny`). `enforce`: the edge refuses the clients it is sure of and asks
+  about the rest. `off`: no list. The challenge policies and the panel ports
+  stay as they are.
+
+### Changed
+- **WAF rules 421, 422 (a PHP dropper's probe and downloader in a POST body) and
+  432 (PHP in a body that starts as an image, a PDF or a ZIP) also run in
+  cfm-edge's native engine, in shadow.** As the four rules below: the Lua still
+  decides, the cfm-edge of 2026-12-24 or later is enough, and every edge writes a
+  summary line for each (`rule=421` / `422` / `432`).
+- **WAF rules 423, 424, 425 (what a PHP dropper leaves in a POST body) and 430
+  (`.htaccess` / `.user.ini` directives that run other files as PHP) also run in
+  cfm-edge's native engine, in shadow.** The Lua still decides, so what is
+  blocked and logged as a WAF hit does not change. The cfm-edge of 2026-12-24 or later is enough. Compared only
+  where `cfm edge waf on` (`kind=waf_parity_summary … rule=423` / `424` / `425` /
+  `430`; `docs/waf.md`); every edge writes those four summary lines, as below.
+- **The Lua reads and parses the native engine's answer once per request, not
+  once per rule.** With 18 rules in shadow a login's check takes 0.03 to 0.04 ms
+  longer than without the engine; with 7 it took 0.02 to 0.04 ms (measured in a
+  container).
+- **WAF rules 431, 433, 435 and 436 (PHP that hides the names of the functions
+  it calls, in a POST body) also run in cfm-edge's native engine, in shadow.**
+  The Lua still decides, so what is logged, challenged or blocked does not
+  change. They need the cfm-edge with engine 4; on an older one the four are
+  left out, which is no fault, so the two packages can go in either order.
+  Compared only where `cfm edge waf on`, as for 434
+  (`kind=waf_parity_summary … rule=431` / `433` / `435` / `436`;
+  `docs/waf.md`). Every edge writes those four summary lines, also one that
+  compares nothing (`no_line=` / `not_loaded=`), like the other shadow rules.
+
+### Fixed
+- **A mailbox on Starlink or an Airalo travel eSIM is no longer taken for a
+  stolen password because of it.** Their addresses geolocate to the network's
+  exit, not to the person: one Starlink customer read as GR, IS and US within
+  an hour. `mail_hijack` now gives those logins no country, in the hour's rule
+  and in the "once each from many countries" rule. They still count as
+  addresses, and other countries, a sending spike or bounces still raise the
+  alert (`docs/mail-abuse.md` "Hijack sources").
+- **A `mail_hijack` warning no longer says "reading only" when mail was sent
+  through a network with no country** (a mail service, a corporate gateway,
+  Starlink, a travel eSIM); it says so instead.
+### Added
+- **`cfm edge geo native on` / `off`: cfm-edge's own country and ASN decide.**
+  Off by default, and only after `cfm edge geo on`. On, the country a request
+  is judged by comes from the table in the edge's memory instead of a lookup in
+  the Lua, and the daemon judges by the ASN the edge sends with the request
+  instead of its own (on the panel ports the ASN only): ASN policies, traffic
+  segments, challenge access entries and challenge excludes all see the same
+  one. After a GeoIP update the edge has the new country within seconds,
+  without a reload. Where the table has no answer (the first moments after a
+  restart), the Lua and the daemon look up as before. One country in 16 and
+  every ASN the edge sends are still compared; `edge_health`'s `native-geo`
+  says who decides, and how often the Lua had to be asked. `off` goes back to
+  comparing only (cfm-edge `NATIVE-GEO.md`, phase G3).
+- **A shadow for farms that stay under the unique-IP bar.** When a site is
+  not under a challenge and has fewer addresses than
+  `CHALLENGE_SUSPICIOUS_VHOST_UNIQIP_ON`, a crowd of 50+ browsers where most
+  (60 %+) opened one page with no asset, from 8+ countries, writes
+  `[challenge][vhost] action=would_arm reason=oneshot_crowd`, with how many
+  of the visitors looked like people. Log only: no site is challenged from
+  it. When the arrivals come from search, social or ads it writes
+  `would_arm_held` instead. The daemon remembers which busy sites serve their
+  own images and css (a restart forgets it), so a farm that is most of the
+  traffic does not hide itself. Needs `ABUSE_SHADOW` and
+  `ABUSE_SHADOW_RATE_OUTLIER` (`docs/challenge-arming.md` P11).
+
 ## 2026.12.24
+
+### Added
+- **`cfm edge geo on` / `off`: cfm-edge answers country and ASN itself, in
+  shadow.** Off by default. On, it loads the daemon's table, and its answers
+  are compared with CFM's and counted, IPv4 and IPv6 apart: the country with
+  the Lua's, the ASN with the daemon's. Nothing decides from them, so what is
+  blocked or challenged does not change. `edge_health` has a new check,
+  `native-geo`, with the counts and which databases the edge has loaded. It
+  needs a cfm-edge that reports its native status; `on` refuses on an older
+  one, and after a downgrade the drop-in is moved aside before the edge starts
+  (cfm-edge `NATIVE-GEO.md`, phase G2).
+
+### Fixed
+- **An address without a GeoIP record is no longer looked up again on every
+  request.** The edge took "no record" for a failed lookup: it did not cache
+  the answer and logged one warning per worker. It is now cached for 90 s like
+  any other. The country stays empty, as before.
+
+### Changed
+- **WAF rules 434 (a superglobal called as a function, `$_GET['c'](…)`), 437 and
+  438 (an encoded `<?php` in a POST body) also run in cfm-edge's native engine,
+  in shadow.** The Lua still decides, so what is
+  blocked or challenged does not change. Only where `cfm edge waf on`; the
+  cfm-edge the nodes run since 2026-12-24 has all they need, so no new edge
+  package. The edge log compares the two as for 402 (`kind=waf_parity_summary …
+  rule=434` / `437` / `438`; `docs/waf.md`).
+- **The edge's country and ASN table no longer comes close to refusing
+  IPLocate's database.** The guard counted every record inside a divided /64;
+  IPLocate's country file of 2026-12-24 was at 3.6 % of a 5 % limit nobody
+  could override. It now counts the /64s (at most 1.7 % on that file), and
+  `cfm edge geo build --accept-shrink` takes one above it; the table remembers
+  what was accepted, so the daemon's next build is not refused for the same. No
+  node uses that database today, and nothing reads the table yet.
+
+### Added
+- **The daemon makes a country and ASN table for the edge; nothing reads it
+  yet.** On a node with cfm-edge it writes `/var/lib/cfm/edge-geo.bin` (about
+  12 MB) a minute after its start and again when a GeoIP database changes. It
+  is the first step of giving the edge its own country and ASN lookup
+  (cfm-edge `NATIVE-GEO.md`, phase G1), and it changes no decision. `cfm edge
+  geo` shows the table and its last build. `cfm edge geo check` compares it
+  with the databases, wherever either changes its answer. A database that does
+  not open, lost over a third of its content, or is older than the last one is
+  refused and the last table stays; `cfm edge geo build --accept-shrink` takes
+  one that is right.
+
+### Changed
+- **WAF rule 415 (PHP or JSP code in an uploaded file) also runs in cfm-edge's
+  native engine, in shadow.** The Lua still decides, so what is blocked does not
+  change. Only where `cfm edge waf on`, and only on a cfm-edge with engine 3; an
+  older one leaves the rule out, and `edge_health` names it under
+  `needs_newer_engine`, which is no fault. The edge log compares the two as for
+  402 (`kind=waf_parity_summary … rule=415`, and a `kind=waf_parity` line with
+  `why=` for a disagreement; `docs/waf.md`).
+
+### Fixed
+- **An old GeoIP database in `/etc/cfm` no longer hides the current one.**
+  Several readers looked there before `/var/lib/cfm/maxmind`, which the
+  updater keeps current: the login country behind the account takeover and
+  mailbox hijack checks, alert enrichment, the outbound and SMTP collectors,
+  `cfm status`, the IP lookup, and a detector with no `ENRICH_DIRS`. On titan
+  they used databases of September 2025. Now the updater's directory is
+  always first. An `ENRICH_DIRS` you set yourself is kept as written. On a
+  node that was on old databases, an owner whose address moved country may
+  cause one account takeover alert (an alert only, never a block).
+- **The daemon takes a new GeoIP database without a restart, everywhere.** The
+  login checks kept the one of the daemon's start, or none when the first
+  login came before the first download. A daemon that started on the
+  `/etc/cfm` copy now moves to the updater's file when it arrives, and a
+  damaged file no longer hides a good one in the next directory.
+- **Leftover GeoIP downloads are removed.** A daemon stop in the middle of a
+  download left its temporary file (up to 65 MB) in `/var/lib/cfm/maxmind`
+  for good; the updater now deletes those older than an hour.
+
+### Changed
+- **Sites leave the automatic challenge sooner.** Some sat challenged 60–90 %
+  of the time, partly because of the challenge itself. Two changes, both on by
+  default (13 days on 8 nodes: about 29 % of the readings past the 25-minute
+  hold):
+  - requests to CFM's own challenge page and verify no longer count as the
+    site's visitors, when a site is challenged or when it is released
+    (`CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN = 1` counts them again);
+  - the suspicion score, which no longer starts a challenge, no longer keeps
+    one on either; the number of visitors decides
+    (`CHALLENGE_SUSPICIOUS_VHOST_SCORE_HOLD = 1` brings it back).
+
+  A site a farm keeps hitting stays challenged. In `cfm.challenges.log`,
+  `auto_off … old_rule=held` marks a release the old rule would have refused,
+  and `action=would_arm_own_only` a challenge it would have started.
+### Added
+- **WAF rule 426, logonly: JSP or ImageMagick code anywhere in an uploaded
+  file** (`rule_upload_content_whole`), where 402 reads the first 2 KB of the
+  upload. The first rule that reads files past the 32 KB the Lua has: there
+  cfm-edge's native engine finds the match (`cfm edge waf on` and `cfm edge
+  body on`, cfm-edge from 2026-12-24) and the hit's tag ends with `_PAST`.
+  Elsewhere the first 32 KB are read. It blocks nothing and bans nobody; an
+  `evidence rule=426` line in the edge's error log says which file.
+
+### Added
+- **A farm that keeps coming back finds the site already challenged**
+  (`CHALLENGE_VHOST_FARM_BACKOFF`, off by default). A site armed again within
+  3 hours of an arm that read as a farm stays challenged longer each time (25,
+  50, 100, 200 minutes, at most 4 hours). The longer hold gives way when the
+  visitors of the last half hour are people solving the challenge.
+- **WAF rule 402 runs in cfm-edge's native engine too, in shadow** (where
+  `cfm edge waf on`, cfm-edge from 2026-12-24). Nothing changes in what 402
+  blocks: the Lua decides, the engine's answer is compared and counted
+  (`kind=waf_parity_summary rule=402`), and a disagreement's `kind=waf_parity`
+  line ends with `why=`, how the Lua read the upload. An older cfm-edge leaves
+  the rule out, which `cfm edge waf on` and `edge_health` read as expected. A
+  node with the engine off writes the rule's summary line too, with `no_line=`
+  only, as it does for 416. Disagreement lines are now limited per rule (30 a
+  minute per worker), so one noisy rule no longer hides another's.
+- **The Continue button, whatever sent the visitor to the challenge**
+  (`CHALLENGE_V2_ASK_NOCTX_WIDE`, off by default, needs
+  `CHALLENGE_V2_ASK_NOCTX = 1`). A pass with no real input and two independent
+  suspect readings is asked for a click also after a WAF or traffic rule's
+  challenge, a manual vhost challenge or a fleet policy; until now only where
+  no such challenge covered it. Nobody is rejected. Off, the pass carries
+  `ask_noctx=would_wide`.
+
+### Changed
+- **The false-system challenge sign is on by default** (`CHALLENGE_V2_OS_LIE`,
+  now 1). A browser that says Windows or Mac while its fonts, voices,
+  connection and clock all say otherwise fails the challenge; real pointer
+  movement still passes. In its first 16 hours on the fleet it refused 9,740
+  tries, none from a Greek or Cypriot address. `CHALLENGE_V2_OS_LIE = 0` goes
+  back to logging only.
 
 ### Added
 - **`cfm edge certs own on|off`: certificates without the edge's Lua** (phase

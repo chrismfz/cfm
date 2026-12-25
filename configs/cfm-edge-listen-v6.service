@@ -28,7 +28,8 @@ Type=oneshot
 ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-certs-guard.sh prestart
 # Then the native WAF engine's (scripts/cfm-edge-waf-guard.sh, cfm-edge
 # NATIVE-WAF.md): a cfm_waf_rules drop-in on a cfm-edge without the engine (a
-# downgrade) is moved aside before the config tests. Never fatal either.
+# downgrade) is moved aside before the config tests, and so is a cfm_geo_table
+# one (NATIVE-GEO.md) on a cfm-edge without the table. Never fatal either.
 ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-waf-guard.sh prestart
 # A hung ss / cfm realip / config test must not hold the edge's start for ever
 # (the edge starts anyway when this unit fails: Wants= and the "-").

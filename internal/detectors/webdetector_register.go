@@ -806,6 +806,9 @@ func init() {
 			ChallengeSuspiciousMinRPSEnforce: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_MIN_RPS_ENFORCE", false),
 			// P2: the score alone arms nothing unless this is on (2026-12-11).
 			ChallengeSuspiciousScoreArm: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM", false),
+			// Neither CFM's own challenge requests nor the score hold an arm (2026-12-24).
+			ChallengeSuspiciousCountOwn:  kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN", false),
+			ChallengeSuspiciousScoreHold: kvBool(kv, "CHALLENGE_SUSPICIOUS_VHOST_SCORE_HOLD", false),
 
 			// Abuse-shadow (entity signals, log-only but for form_abuse and ref_join).
 			AbuseShadow:              kvBool(kv, "ABUSE_SHADOW", true),
@@ -1099,6 +1102,9 @@ func init() {
 			kvBool(kv, "FP_POLICY", true),
 			csvKV(kv, "FP_POLICY_ALLOW_FPS"),
 		)
+		// EDGE_CLIENT_DENY (default enforce): whether the edge decides a country /
+		// ASN / ip deny itself (webdetector/client_deny_feed.go).
+		webdet.SetEdgeClientDenyMode(cleanScalar(kv["EDGE_CLIENT_DENY"]))
 
 		// ChallengeV2 Rung 1 posture (challenge_v2.go, guardrails D5 in
 		// docs/challenge.md §1.2): passive humanity scoring on every solve; teeth only for
@@ -1114,8 +1120,8 @@ func init() {
 		// (mobile_hw_lie / mac_hw_lie / linux_sw / mac_sw); default on.
 		webdet.ConfigureChallengeV2HWTells(kvBool(kv, "CHALLENGE_V2_HW_TELLS", true))
 		// The os_lie tell: a Windows / Mac claim that four readings
-		// contradict (challenge_v2_oslie.go); default off, os_lie=would.
-		webdet.ConfigureChallengeV2OSLie(kvBool(kv, "CHALLENGE_V2_OS_LIE", false))
+		// contradict (challenge_v2_oslie.go); default on, 0 = os_lie=would.
+		webdet.ConfigureChallengeV2OSLie(kvBool(kv, "CHALLENGE_V2_OS_LIE", true))
 		// Kill switch for the real-input rescue of a failing armed solve;
 		// default on.
 		webdet.ConfigureChallengeV2InputRescue(kvBool(kv, "CHALLENGE_V2_INPUT_RESCUE", true))
@@ -1176,14 +1182,20 @@ func init() {
 		// the unsolicited or all grain. Default off (SHADOW: ask_noctx=would
 		// on the pass it would have asked).
 		webdet.ConfigureChallengeV2AskNoCtx(kvBool(kv, "CHALLENGE_V2_ASK_NOCTX", false))
+		// noctx_wide (2026-12-24): the same rule under every grain (a WAF or
+		// traffic rule's mark, a manual vhost arm, a policy). Needs
+		// CHALLENGE_V2_ASK_NOCTX. Default off (SHADOW: ask_noctx=would_wide).
+		webdet.ConfigureChallengeV2AskNoCtxWide(kvBool(kv, "CHALLENGE_V2_ASK_NOCTX_WIDE", false))
 		// P5b (2026-12-11): an open automatic vhost arm survives a config
 		// save and a restart shorter than HOLDDOWN + 2 min. Default on.
 		webdet.ConfigureChallengeVhostRehydrate(kvBool(kv, "CHALLENGE_VHOST_REHYDRATE", true))
 		// P4 (2026-12-13): the humans lift (an arm people solve from one
 		// audience is lifted at once, then the host rests one holddown) and
-		// the re-arm backoff (would_hold applied). Both default off.
+		// the two re-arm backoffs (would_hold; would_hold_farm after a farm
+		// arm). All default off.
 		webdet.ConfigureChallengeVhostHumansLift(kvBool(kv, "CHALLENGE_VHOST_HUMANS_LIFT", false))
 		webdet.ConfigureChallengeVhostBackoff(kvBool(kv, "CHALLENGE_VHOST_BACKOFF", false))
+		webdet.ConfigureChallengeVhostFarmBackoff(kvBool(kv, "CHALLENGE_VHOST_FARM_BACKOFF", false))
 		// P10 (2026-12-19): the segment arm. Under an automatic vhost arm
 		// the clients of a clean ASN (the node's asn_rep: 5+ people with
 		// strong input, less farm) are spared; everyone else is challenged.

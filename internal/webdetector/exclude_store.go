@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"cfm/internal/logging"
 )
 
 type excludeEntry struct {
@@ -37,6 +39,10 @@ type excludeEntry struct {
 	// ExpiresUnix > 0: the entry stops matching at that time and is deleted
 	// by the next PurgeExpired. Zero = no expiry.
 	ExpiresUnix int64 `json:"expires_unix,omitempty"`
+	// CountryIn / ASNIn (WAF store, entries with RuleIDs): the entry is for
+	// these clients only. See exclude_client.go.
+	CountryIn []string `json:"country_in,omitempty"`
+	ASNIn     []uint32 `json:"asn_in,omitempty"`
 }
 
 // expired reports an entry past its expiry at now (unix seconds).
@@ -49,6 +55,8 @@ type excludeOpts struct {
 	By           string
 	KeepCritical bool
 	ExpiresUnix  int64
+	CountryIn    []string
+	ASNIn        []uint32
 }
 
 type excludeStore struct {
@@ -190,9 +198,13 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	}
 	scopeHosts := scopeMapToHosts(scope)
 	ruleIDs = normalizeRuleIDs(ruleIDs)
+	countries, asns, err := normalizeExcludeClient(opt.CountryIn, opt.ASNIn)
+	if err != nil || clientExcludeProblem(t, v, ruleIDs, len(countries)+len(asns) > 0) != nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := s.key(t, v, scopeHosts, ruleIDs)
+	k := s.key(t, v, scopeHosts, ruleIDs) + excludeClientKey(countries, asns)
 	now := time.Now()
 	if old, exists := s.entries[k]; exists && !old.expired(now.Unix()) {
 		renew := old.ExpiresUnix > 0 && opt.ExpiresUnix > 0 && old.By == opt.By && old.KeepCritical == opt.KeepCritical
@@ -203,6 +215,7 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	s.entries[k] = excludeEntry{
 		Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs,
 		CreatedAt: now, By: opt.By, KeepCritical: opt.KeepCritical, ExpiresUnix: opt.ExpiresUnix,
+		CountryIn: countries, ASNIn: asns,
 	}
 	s.rebuildCompiledLocked()
 	_ = s.saveLocked()
@@ -216,6 +229,16 @@ func (s *excludeStore) Remove(t, v string, scope map[string]struct{}) bool {
 // RemoveWithRuleIDs targets the entry with the matching (type, value, scope,
 // rule-id-set) tuple. nil/empty ruleIDs targets the legacy whole-WAF entry.
 func (s *excludeStore) RemoveWithRuleIDs(t, v string, scope map[string]struct{}, ruleIDs []int) bool {
+	return s.RemoveEntry(t, v, scope, ruleIDs, nil, nil)
+}
+
+// RemoveEntry is RemoveWithRuleIDs for the entry on exactly these countries
+// and ASNs (none = the entry on every client).
+func (s *excludeStore) RemoveEntry(t, v string, scope map[string]struct{}, ruleIDs []int, countries []string, asns []uint32) bool {
+	countries, asns, err := normalizeExcludeClient(countries, asns)
+	if err != nil {
+		return false
+	}
 	t, v, ok := s.normalize(t, v)
 	if !ok {
 		return false
@@ -224,10 +247,11 @@ func (s *excludeStore) RemoveWithRuleIDs(t, v string, scope map[string]struct{},
 	ruleIDs = normalizeRuleIDs(ruleIDs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := s.key(t, v, scopeHosts, ruleIDs)
+	ck := excludeClientKey(countries, asns)
+	k := s.key(t, v, scopeHosts, ruleIDs) + ck
 	if _, exists := s.entries[k]; exists {
 		delete(s.entries, k)
-	} else if !s.removeHostAnyScopeLocked(t, v, scope, ruleIDs) {
+	} else if ck != "" || !s.removeHostAnyScopeLocked(t, v, scope, ruleIDs) {
 		return false
 	}
 	s.rebuildCompiledLocked()
@@ -260,7 +284,7 @@ func (s *excludeStore) removeHostAnyScopeLocked(t, v string, scope map[string]st
 	want := ruleIDsKey(ruleIDs)
 	removed := false
 	for k, e := range s.entries {
-		if e.Type == "host" && e.Value == v && len(e.ScopeHosts) > 0 && ruleIDsKey(e.RuleIDs) == want {
+		if e.Type == "host" && e.Value == v && len(e.ScopeHosts) > 0 && !e.forSomeClients() && ruleIDsKey(e.RuleIDs) == want {
 			delete(s.entries, k)
 			removed = true
 		}
@@ -456,7 +480,10 @@ func excludeEntryLess(a, b excludeEntry) bool {
 	if a.Value != b.Value {
 		return a.Value < b.Value
 	}
-	return ruleIDsKey(a.RuleIDs) < ruleIDsKey(b.RuleIDs)
+	if ra, rb := ruleIDsKey(a.RuleIDs), ruleIDsKey(b.RuleIDs); ra != rb {
+		return ra < rb
+	}
+	return excludeClientKey(a.CountryIn, a.ASNIn) < excludeClientKey(b.CountryIn, b.ASNIn)
 }
 
 func compileScopeMatcher(scopeHosts []string) compiledScopeMatcher {
@@ -612,8 +639,15 @@ func (s *excludeStore) MatchWAFRules(host, path string) (skipAll bool, skipIDs m
 // then runs, and only the rules of wafTenantKeptFamilies count (the edge:
 // cfm_waf_excl.lua skip_for's third result, cfm_waf.lua ctx.critical_only).
 // skipAll wins over it: an operator's whole-WAF exclude switches everything
-// off, whatever a tenant also wrote. An expired entry matches nothing.
+// off, whatever a tenant also wrote. An expired entry matches nothing, and nor
+// does one for some clients: MatchWAFClient is told who asks.
 func (s *excludeStore) MatchWAFDecision(host, path string) (skipAll bool, skipIDs map[int]struct{}, criticalOnly bool) {
+	return s.MatchWAFClient(host, path, "", 0)
+}
+
+// MatchWAFClient is MatchWAFDecision for a client of this country ("" =
+// unknown) and ASN (0 = unknown).
+func (s *excludeStore) MatchWAFClient(host, path, country string, asn uint32) (skipAll bool, skipIDs map[int]struct{}, criticalOnly bool) {
 	start, profEnabled := globalExcludeProfiler.start()
 	defer globalExcludeProfiler.end("match_waf", start, profEnabled)
 	host = strings.ToLower(strings.TrimSpace(host))
@@ -625,7 +659,7 @@ func (s *excludeStore) MatchWAFDecision(host, path string) (skipAll bool, skipID
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, e := range s.wafEntries {
-		if e.expired(now) || !e.wafCovers(host, path) {
+		if e.expired(now) || !e.wafCovers(host, path) || !e.Entry.coversClient(country, asn) {
 			continue
 		}
 		if len(e.RuleIDs) == 0 {
@@ -830,13 +864,24 @@ func (s *excludeStore) load() {
 	if err != nil || len(b) == 0 {
 		return
 	}
-	var arr []excludeEntry
+	var arr []json.RawMessage
 	if err := json.Unmarshal(b, &arr); err != nil {
+		logging.Logf("[exclude] %s is not readable, no exclude loaded: %v", s.path, err)
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, e := range arr {
+	for i, raw := range arr {
+		var e excludeEntry
+		if err := json.Unmarshal(raw, &e); err != nil {
+			logging.Logf("[exclude] %s: entry %d left out, not readable: %v", s.path, i+1, err)
+			continue
+		}
+		e, known := e.loaded()
+		if !known {
+			logging.Logf("[exclude] entry for some clients left out, not applied: type=%s value=%q rule_ids=%s", e.Type, e.Value, ruleIDsKey(e.RuleIDs))
+			continue
+		}
 		t, v, ok := s.normalize(e.Type, e.Value)
 		if !ok {
 			continue
@@ -847,7 +892,7 @@ func (s *excludeStore) load() {
 		e.Type, e.Value = t, v
 		e.ScopeHosts = normalizeScopeHosts(e.ScopeHosts)
 		e.RuleIDs = normalizeRuleIDs(e.RuleIDs)
-		s.entries[s.key(t, v, e.ScopeHosts, e.RuleIDs)] = e
+		s.entries[s.key(t, v, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)] = e
 	}
 	s.rebuildCompiledLocked()
 }
@@ -972,7 +1017,7 @@ func (s *excludeStore) saveLocked() error {
 	}
 	arr := make([]excludeEntry, 0, len(s.entries))
 	for _, e := range s.entries {
-		arr = append(arr, e)
+		arr = append(arr, e.stored())
 	}
 	sort.Slice(arr, func(i, j int) bool {
 		if arr[i].Type != arr[j].Type {
@@ -981,7 +1026,10 @@ func (s *excludeStore) saveLocked() error {
 		if arr[i].Value != arr[j].Value {
 			return arr[i].Value < arr[j].Value
 		}
-		return ruleIDsKey(arr[i].RuleIDs) < ruleIDsKey(arr[j].RuleIDs)
+		if a, b := ruleIDsKey(arr[i].RuleIDs), ruleIDsKey(arr[j].RuleIDs); a != b {
+			return a < b
+		}
+		return excludeClientKey(arr[i].CountryIn, arr[i].ASNIn) < excludeClientKey(arr[j].CountryIn, arr[j].ASNIn)
 	})
 	b, err := json.MarshalIndent(arr, "", "  ")
 	if err != nil {

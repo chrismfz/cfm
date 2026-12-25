@@ -42,6 +42,10 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
       <label class="muted" for="ex-waf-scope">on</label>
       <input id="ex-waf-scope" class="input" style="width: 12rem" type="text" v-model.trim="wafExcludeScope" :placeholder="isScoped ? 'your site (all of yours if empty)' : 'every vhost (or a.gr, b.gr)'" :title="isScoped ? 'One or more of your own sites, comma-separated.' : 'Comma-separated vhosts. Empty = every vhost.'" />
     </template>
+    <template v-if="!isScoped">
+      <label class="muted" for="ex-waf-clients">from</label>
+      <input id="ex-waf-clients" class="input" style="width: 11rem" type="text" v-model.trim="wafExcludeClients" placeholder="everyone (or GR, AS15169)" title="Country codes and ASNs: only clients of these skip the rules. Needs rule IDs, never the CVE or webshell ones. With both a country and an ASN, a client must match both." />
+    </template>
     <template v-if="!isScoped || wafExcludeRules">
       <label class="muted" for="ex-waf-ttl">for</label>
       <select id="ex-waf-ttl" class="input" v-model="wafExcludeTTL" aria-label="How long the exclude lasts">
@@ -55,10 +59,10 @@ export const EXCEPTIONS_PARTIAL = `<template v-if="shouldShow('exceptions')">
     <table>
       <thead><tr><th>Lets through</th><th>Skips</th><th>Where</th><th>Added</th><th>Expires</th><th></th></tr></thead>
       <tbody>
-        <tr v-for="row in exWAFRows" :key="'w-' + row.type + '-' + row.value + '-' + (row.rule_ids || []).join('.') + '-' + (row.scope_hosts || []).join('.')">
+        <tr v-for="row in exWAFRows" :key="'w-' + row.type + '-' + row.value + '-' + (row.rule_ids || []).join('.') + '-' + (row.scope_hosts || []).join('.') + '-' + exClients(row)">
           <td><span class="muted">{{ row.type }}</span> <code>{{ row.value }}</code></td>
           <td><span class="pill" :class="exSkips(row).whole ? 'warn' : ''">{{ exSkips(row).text }}</span></td>
-          <td>{{ exWhere(row) }}</td>
+          <td>{{ exWhere(row) }} <span v-if="exClients(row)" class="pill info">only {{ exClients(row) }}</span></td>
           <td class="muted pt-nowrap" :title="row.created_at || ''">{{ exWhen(row) || '–' }} <span v-if="exBy(row)" class="pill info">{{ exBy(row) }}</span></td>
           <td class="pt-nowrap"><span v-if="exExpires(row).text" class="pill" :class="exExpires(row).soon ? 'warn' : ''">{{ exExpires(row).text }}</span><span v-else class="muted">never</span></td>
           <td class="pt-nowrap"><button type="button" class="btn-quiet btn-sm" @click="removeExclude('waf', row)">Remove</button></td>

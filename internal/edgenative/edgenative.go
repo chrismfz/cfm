@@ -1,0 +1,289 @@
+// Package edgenative is the daemon's side of cfm-edge's native country and
+// ASN table (cfm-edge NATIVE-GEO.md): the drop-in that turns it on, in shadow
+// (phase G2) or deciding (G3), what the edge says of it
+// (/cfm-admin/native-stats, cfm_native.lua), and how often its ASN is the
+// daemon's own.
+package edgenative
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// GeoDropIn is what cfm-edge.conf includes as /etc/cfm-edge/cfm-geo.con[f]
+// (a glob: absent = off).
+const GeoDropIn = "/etc/cfm-edge/cfm-geo.conf"
+
+// GeoDirective is the directive it holds.
+const GeoDirective = "cfm_geo_table"
+
+// GeoSymbol is what a cfm-edge with the directive exports. The directive came
+// one build earlier; CFM needs both.
+const GeoSymbol = "cfm_native_status_v1"
+
+// GeoOn reports whether conf holds the directive outside a comment.
+func GeoOn(conf []byte) bool {
+	for l := range strings.Lines(string(conf)) {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i]
+		}
+		for stmt := range strings.SplitSeq(l, ";") {
+			if f := strings.Fields(stmt); len(f) > 0 && f[0] == GeoDirective {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// GeoNativeVar is the variable that says the table decides: a constant of the
+// drop-in, read by cfm_native.lua. nginx alone reads it nowhere, so a CFM
+// older than phase G3 runs the same drop-in as the shadow's.
+const GeoNativeVar = "$cfm_geo_native"
+
+// GeoNativeLine is what makes the table decide, next to the directive.
+const GeoNativeLine = "map 1 " + GeoNativeVar + " { default on; }"
+
+var geoNativeRe = regexp.MustCompile(`(?s)\bmap\s+\S+\s+\$cfm_geo_native\s*\{\s*default\s+"?on"?\s*;\s*\}`)
+
+// GeoNative reports whether conf makes the table decide (GeoNativeLine,
+// outside a comment).
+func GeoNative(conf []byte) bool {
+	var b strings.Builder
+	for l := range strings.Lines(string(conf)) {
+		if i := strings.IndexByte(l, '#'); i >= 0 {
+			l = l[:i] + "\n"
+		}
+		b.WriteString(l)
+	}
+	return geoNativeRe.MatchString(b.String())
+}
+
+// Counts is one family's comparisons. Agree has AgreeNone in it: both sides
+// said "no record". OtherVersion: the two databases are not of one build, or
+// it is not known. NotReported: the edge's table said nothing.
+type Counts struct {
+	Agree        int64 `json:"agree"`
+	AgreeNone    int64 `json:"agree_none"`
+	Differ       int64 `json:"differ"`
+	OtherVersion int64 `json:"other_version"`
+	NotReported  int64 `json:"not_reported"`
+	Failed       int64 `json:"lua_failed"`
+}
+
+// Compared is a field's comparisons since Since (Unix time, 0: none yet).
+type Compared struct {
+	Since int64  `json:"since"`
+	V4    Counts `json:"v4"`
+	V6    Counts `json:"v6"`
+}
+
+// Differ is how many answers of the two families differed.
+func (c Compared) Differ() int64 { return c.V4.Differ + c.V6.Differ }
+
+type counters struct{ agree, none, differ, other, silent, failed atomic.Int64 }
+
+func (c *counters) read() Counts {
+	return Counts{c.agree.Load(), c.none.Load(), c.differ.Load(), c.other.Load(), c.silent.Load(), c.failed.Load()}
+}
+
+// ASNShadow compares the ASN the edge sends with a decision (asn=, asnb=)
+// with the daemon's own.
+type ASNShadow struct {
+	since  atomic.Int64
+	v4, v6 counters
+	said   atomic.Int64
+}
+
+// ASN is the daemon's, one for its life: a config reload builds a new bridge
+// and must not start it anew.
+var ASN ASNShadow
+
+// See counts one decision: asn and asnb as the edge sent them. An edge that
+// sends no asnb is off or an older one, and is not counted. own reads the
+// daemon's ASN and its database's build. It returns what differs, at most
+// once in 30 s, for a log line on the node.
+func (s *ASNShadow) See(ip, asn, asnb string, own func(string) (uint, string, uint64)) (differs string) {
+	if asnb == "" || own == nil {
+		return ""
+	}
+	now := time.Now().Unix()
+	s.since.CompareAndSwap(0, now)
+	c := &s.v4
+	if strings.IndexByte(ip, ':') >= 0 {
+		c = &s.v6
+	}
+	if asn == "" {
+		c.silent.Add(1)
+		return ""
+	}
+	native, err := strconv.ParseUint(asn, 10, 32)
+	build, berr := strconv.ParseUint(asnb, 10, 64)
+	if err != nil || berr != nil {
+		c.silent.Add(1)
+		return ""
+	}
+	mine, _, myBuild := own(ip)
+	switch {
+	case myBuild == 0:
+		c.failed.Add(1)
+	case build != myBuild:
+		c.other.Add(1)
+	case uint64(mine) == native:
+		c.agree.Add(1)
+		if native == 0 {
+			c.none.Add(1)
+		}
+	default:
+		c.differ.Add(1)
+		if last := s.said.Load(); now-last >= 30 && s.said.CompareAndSwap(last, now) {
+			return fmt.Sprintf("daemon=%d native=%d build=%d", mine, native, build)
+		}
+	}
+	return ""
+}
+
+// Read is the comparisons so far.
+func (s *ASNShadow) Read() Compared {
+	return Compared{Since: s.since.Load(), V4: s.v4.read(), V6: s.v6.read()}
+}
+
+// DB is one database behind the edge's table.
+type DB struct {
+	From  string `json:"from"`
+	Build int64  `json:"build"`
+}
+
+// Geo is the native module's own account of the table
+// (cfm_native_status_v1; cfm-edge modules/ngx_cfm/README.md).
+type Geo struct {
+	State  string `json:"state"`
+	Path   string `json:"path,omitempty"`
+	Zone   int64  `json:"zone_bytes,omitempty"`
+	Used   int64  `json:"used_bytes,omitempty"`
+	Reader bool   `json:"reader_slot"`
+	Table  *struct {
+		Gen      int64 `json:"gen"`
+		Bytes    int64 `json:"bytes"`
+		LoadedAt int64 `json:"loaded_at"`
+		Ms       int64 `json:"ms"`
+		Country  DB    `json:"country"`
+		ASN      DB    `json:"asn"`
+	} `json:"table"`
+	Trouble *struct {
+		At      int64  `json:"at"`
+		Refused bool   `json:"refused"`
+		Now     bool   `json:"now"`
+		Why     string `json:"why"`
+	} `json:"trouble"`
+}
+
+// Decides is who answers the country in the worker that was asked ("native" or
+// "lua"), and since the edge's start: the native answers (counted by 16) and
+// the times the Lua was asked because the table said nothing, the last at
+// LuaAt (Unix time).
+type Decides struct {
+	By     string `json:"by"`
+	Native int64  `json:"native"`
+	Lua    int64  `json:"lua"`
+	LuaAt  int64  `json:"lua_at"`
+}
+
+// ClientDeny is the edge's own match of the armed client denies
+// (cfm_client_deny.lua): the list of the worker that was asked, and the node's
+// counts since the edge's start. Mode is "" until that worker has a list.
+type ClientDeny struct {
+	Mode       string  `json:"mode"`
+	Set        string  `json:"set"`
+	Entries    int64   `json:"entries"`
+	ASNEntries bool    `json:"asn_entries"` // an ASN is among them
+	OKAt       float64 `json:"ok_at"`       // when the daemon last confirmed the list
+	Failed     bool    `json:"failed"`
+	Waiting    bool    `json:"waiting"`   // the daemon answered that it has no policies yet
+	DifferAt   int64   `json:"differ_at"` // the last disagreement
+	Since      int64   `json:"since"`
+	Denied     int64   `json:"denied"`
+	AgreeDeny  int64   `json:"agree_deny"`
+	AgreeNone  int64   `json:"agree_none"`
+	EdgeOnly   int64   `json:"edge_only"`
+	DaemonOnly int64   `json:"daemon_only"`
+	Unsure     int64   `json:"unsure"`
+}
+
+// Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge
+// does not report (NotReported says why).
+type Stats struct {
+	Native *struct {
+		V   int  `json:"v"`
+		Geo *Geo `json:"geo"`
+	} `json:"native"`
+	NotReported string      `json:"not_reported"`
+	Compare     *Compared   `json:"geo_compare"`
+	Decides     *Decides    `json:"geo_decides"`
+	ClientDeny  *ClientDeny `json:"client_deny"`
+	LuaGeo      *struct {
+		Mode    string  `json:"mode"`
+		Path    string  `json:"path"`
+		Open    bool    `json:"open"`
+		Build   int64   `json:"build"`
+		Error   string  `json:"error"`
+		ErrorAt float64 `json:"error_at"`
+	} `json:"lua_geo"`
+}
+
+var token atomic.Pointer[string]
+
+// SetToken gives Fetch the bridge's token (the edge checks it, as for
+// /cfm-admin/purge-ip).
+func SetToken(t string) { token.Store(&t) }
+
+// ErrOldEdge: the edge has no /cfm-admin/native-stats (its config or Lua
+// predates it).
+var ErrOldEdge = fmt.Errorf("the edge's config or Lua has no /cfm-admin/native-stats")
+
+// Fetch asks the edge on loopback, port the web listener's.
+func Fetch(ctx context.Context, port int) (Stats, error) {
+	var st Stats
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/cfm-admin/native-stats", port), nil)
+	if err != nil {
+		return st, err
+	}
+	if t := token.Load(); t != nil {
+		req.Header.Set("X-CFM-Token", *t)
+	}
+	client := &http.Client{
+		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return st, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return st, err
+	}
+	// The location sets it on every answer; an older config hands
+	// /cfm-admin/ to the daemon's own pages.
+	if resp.Header.Get("X-CFM-Native") == "" {
+		return st, ErrOldEdge
+	}
+	if resp.StatusCode != http.StatusOK {
+		return st, fmt.Errorf("/cfm-admin/native-stats answered %s", resp.Status)
+	}
+	if err := json.Unmarshal(body, &st); err != nil {
+		return st, fmt.Errorf("/cfm-admin/native-stats: %w", err)
+	}
+	return st, nil
+}

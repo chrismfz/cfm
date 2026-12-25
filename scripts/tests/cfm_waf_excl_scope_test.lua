@@ -189,6 +189,33 @@ do
   r, seen = run("victim.gr", "/api/x")
   check(seen.calls == 1 and seen.skip == nil, "cfm.lua: no rule skipped on another vhost")
 
+  -- For some clients: cfm.lua hands over the client's country and ASN, and
+  -- asks the daemon as a Lua that knows the two fields.
+  do
+    local src = io.open("configs/lua/cfm.lua"):read("*a")
+    check(src:find('"/nginx/waf/excludes?client=1"', 1, true) ~= nil, "cfm.lua asks with client=1")
+    local entries = excludes.entries
+    excludes.entries = {
+      { type = "path", value = "/cc/", rule_ids = { 402 }, country_in = { "GR" } },
+      { type = "path", value = "/as/", rule_ids = { 402 }, asn_in = { 6799 } },
+    }
+    local loaded, preload = package.loaded["cfm_native"], package.preload["cfm_native"]
+    local cc, asn = "GR", "6799"
+    package.loaded["cfm_native"] = { country = function() return cc, false end, asn = function() return asn end,
+      asn_first = function() return "" end, asn_arg = function() return "" end, geo_compare = function() end }
+    local _, s = run("shop.gr", "/cc/x")
+    check(s.calls == 1 and s.skip and s.skip[402], "cfm.lua: rule skipped for the country")
+    _, s = run("shop.gr", "/as/x")
+    check(s.calls == 1 and s.skip and s.skip[402], "cfm.lua: rule skipped for the ASN")
+    cc, asn = "CY", nil
+    _, s = run("shop.gr", "/cc/x")
+    check(s.calls == 1 and s.skip == nil, "cfm.lua: not for another country")
+    _, s = run("shop.gr", "/as/x")
+    check(s.calls == 1 and s.skip == nil, "cfm.lua: not where the ASN is not known")
+    package.loaded["cfm_native"], package.preload["cfm_native"] = loaded, preload
+    excludes.entries = entries
+  end
+
   -- A reload: the shdict still holds an older Lua's fresh, scope-less snapshot
   -- (and an old worker draining connections keeps rewriting it). The new code
   -- must not read it: it refreshes under its own keys.
@@ -217,6 +244,54 @@ do
     rpc_body = function(kind) if kind == "waf_excludes" then return "EXCL" end end }
   check(r.ok and calls == 1, "cfm.lua: an older Lua's scope-less snapshot is not read after a reload (calls=" .. calls .. ")")
   check(r.rpcs:find("waf_excludes", 1, true) ~= nil, "cfm.lua: refreshes under its own keys at once: " .. r.rpcs)
+end
+
+-- ── 4. excludes for some clients (country_in / asn_in) ────────────────────────
+do
+  local function split(v)
+    if v == "-" then return nil end
+    local t = {}
+    for x in v:gmatch("[^,]+") do t[#t + 1] = tonumber(x) or x end
+    return t
+  end
+  local n = 0
+  for line in io.lines("scripts/tests/fixtures/waf_exclude_client.txt") do
+    if not line:find("^#") and line:find("%S") then
+      local ccs, asns, cc, asn, want = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%S+)%s+([01])$")
+      check(want ~= nil, "bad fixture line " .. line)
+      local client = {
+        country = function() return cc ~= "-" and cc or "" end,
+        asn = function() return asn ~= "-" and asn or nil end,
+      }
+      for _, typ in ipairs({ "host", "path" }) do
+        local h, p = wx.rows_from_entries({ { type = typ, value = typ == "host" and "shop.gr" or "/x", rule_ids = { 402 },
+          country_in = split(ccs), asn_in = split(asns) } })
+        local all, ids = wx.skip_for(h, p, "shop.gr", "/x", client)
+        check(not all and ((ids and ids[402]) == true) == (want == "1"), typ .. " " .. line)
+      end
+      n = n + 1
+    end
+  end
+  check(n >= 20, "client fixture read " .. n)
+
+  -- Never for everybody: no client given, or a row this Lua cannot read whole.
+  local h = wx.rows_from_entries({ { type = "host", value = "a.gr", rule_ids = { 402 }, country_in = { "GR" } } })
+  local all, ids = wx.skip_for(h, {}, "a.gr", "/")
+  check(#h == 1 and not all and ids == nil, "no client: such a row matches nothing")
+  for i, e in ipairs({
+    { rule_ids = { 402 }, country_in = {} }, { rule_ids = { 402 }, country_in = "GR" },
+    { rule_ids = { 402 }, country_in = { "GR", 7 } }, { rule_ids = { 402 }, asn_in = { "x" } },
+    { rule_ids = { 402 }, asn_in = { 0 } }, { country_in = { "GR" } }, { asn_in = { 6799 }, rule_ids = {} },
+  }) do
+    e.type, e.value = "host", "a.gr"
+    check(#(wx.rows_from_entries({ e })) == 0, "unreadable client row " .. i .. " is left out")
+  end
+
+  -- country and ASN are asked only for a row whose host / path took the request
+  local asked = 0
+  local function ask() asked = asked + 1; return "GR" end
+  wx.skip_for(h, {}, "other.gr", "/", { country = ask, asn = ask })
+  check(asked == 0, "another host asks for nothing")
 end
 
 if fails > 0 then

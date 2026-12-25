@@ -138,6 +138,10 @@ function H.run(req)
   else
     package.preload["cfm_lockdown"] = function() error("no") end
   end
+  -- req.client_deny: a stand-in for cfm_client_deny ({ deny =, compare = });
+  -- absent = the module fails to load.
+  package.loaded["cfm_client_deny"] = req.client_deny
+  package.preload["cfm_client_deny"] = function() error("no") end
   package.preload["cfm_pcw"] = function() error("no") end
   package.loaded["cfm_cache"] = nil
   -- req.micro: true for a gate that always routes to @cfm_micro_5s, or a

@@ -101,6 +101,12 @@ func TestLookupASNFast(t *testing.T) {
 		if n, org := e.LookupASNFast("94.68.42.127"); n != 3329 || org != "Vodafone-Panafon" {
 			t.Errorf("%s: %d %q, want 3329 Vodafone-Panafon", name, n, org)
 		}
+		if n, _, build := e.LookupASNBuild("94.68.42.127"); n != 3329 || build == 0 {
+			t.Errorf("%s: LookupASNBuild %d, build %d", name, n, build)
+		}
+		if _, _, build := e.LookupASNBuild("not an ip"); build != 0 {
+			t.Errorf("%s: a bad address has a build", name)
+		}
 		if n, _ := e.LookupASNFast("not an ip"); n != 0 {
 			t.Errorf("%s: a bad address answered %d", name, n)
 		}
@@ -110,6 +116,9 @@ func TestLookupASNFast(t *testing.T) {
 	defer e.Close()
 	if n, _ := e.LookupASNFast("94.68.42.127"); n != 0 {
 		t.Errorf("no ASN database: %d", n)
+	}
+	if n, _, build := e.LookupASNBuild("94.68.42.127"); n != 0 || build != 0 {
+		t.Errorf("no ASN database: %d, build %d", n, build)
 	}
 	var nilE *Enricher
 	if n, _ := nilE.LookupASNFast("94.68.42.127"); n != 0 {

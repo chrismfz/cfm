@@ -399,6 +399,14 @@ local function certs_stats()
   return oks and st or { error = "cfm_certs_failed" }
 end
 
+-- What cfm-edge's native module does, and how its country compares with the
+-- Lua's (cfm_native.lua).
+local function native_stats()
+  local ok, native = pcall(require, "cfm_native")
+  if not ok or type(native) ~= "table" then return { error = "module_load_failed" } end
+  return native.stats()
+end
+
 function _M.stats()
   local sslcache = ngx.shared.sslcache
   return {
@@ -412,6 +420,7 @@ function _M.stats()
     cache     = cache_stats(ngx.shared.cfm_cache_stats),
     throttle  = throttle_stats(ngx.shared.cfm_cache_stats),
     waf       = waf_config(),
+    native    = native_stats(),
   }
 end
 

@@ -15,6 +15,7 @@
 import { CLASS_ORDER, BOT_CLASSES, OTHER_KEY, classMap, share } from "./traffic-model.js";
 import { describeMatch, describeAction } from "./rules-model.js";
 import { TELLS } from "./anomaly-model.js";
+import { excludeClients } from "./excludes-model.js";
 
 export const PROFILE_SCHEMA = "webdet.vhost_profile.v1";
 
@@ -306,7 +307,8 @@ export function excludeRows(p) {
     type: str(e.type),
     value: str(e.value),
     rules: arr(e.rule_ids).length ? `rules ${arr(e.rule_ids).join(", ")}` : (kind === "WAF" ? "whole WAF" : "challenge"),
-    scope: arr(e.scope_hosts).length ? arr(e.scope_hosts).join(", ") : "every vhost",
+    scope: (arr(e.scope_hosts).length ? arr(e.scope_hosts).join(", ") : "every vhost")
+      + (excludeClients(e) ? `, only ${excludeClients(e)}` : ""),
     exact: e.type === "host" && str(e.value) === host,
   });
   return [

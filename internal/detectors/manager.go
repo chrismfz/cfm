@@ -358,7 +358,7 @@ func (m *manager) maybeReload(parent context.Context) {
 	// Build a shared enricher from [global], if enabled
 	var enr *enrich.Enricher
 	if kvBool(secs.Global, "ENRICH", true) {
-		rawDirs := kvStrClean(secs.Global, "ENRICH_DIRS", "/var/lib/cfm/maxmind:/etc/cfm")
+		rawDirs := kvStrClean(secs.Global, "ENRICH_DIRS", strings.Join(enrich.DefaultDirs(), ":"))
 		// split on comma/colon/space
 		var dirs []string
 		for _, p := range strings.FieldsFunc(rawDirs, func(r rune) bool { return r == ',' || r == ':' || r == ' ' || r == '\t' }) {

@@ -1,16 +1,18 @@
 #!/bin/sh
-# cfm-edge-waf-guard.sh — keep a `cfm_waf_rules` drop-in away from a cfm-edge
-# that has no native WAF engine (cfm-edge NATIVE-WAF.md, "Compatibility").
+# cfm-edge-waf-guard.sh — keep a drop-in away from a cfm-edge that does not
+# know its directive: the native WAF engine's (`cfm_waf_rules`, cfm-edge
+# NATIVE-WAF.md) and the country and ASN table's (`cfm_geo_table`,
+# NATIVE-GEO.md). The certificate store has its own (cfm-edge-certs-guard.sh).
 #
-# `cfm edge waf on` writes /etc/cfm-edge/cfm-waf.conf, which cfm-edge.conf
-# includes as cfm-waf.con[f]. Only a cfm-edge that exports cfm_waf_v1 knows
-# the directive; an older one refuses the whole config, so a downgrade of
-# cfm-edge would leave the edge DOWN at its next cold start (and every reload
-# failing). When the installed binary lacks the symbol, this script moves the
-# drop-in aside (cfm-waf.conf.disabled, which the glob does not match), so the
-# edge starts without the engine; every rule then stays with its Lua twin, as
-# it does without the drop-in. `cfm edge waf on` puts it back once cfm-edge
-# has the engine again.
+# `cfm edge waf on` writes /etc/cfm-edge/cfm-waf.conf and `cfm edge geo on`
+# cfm-geo.conf, which cfm-edge.conf includes as cfm-waf.con[f] and
+# cfm-geo.con[f]. An older cfm-edge refuses the whole config for them, so a
+# downgrade would leave the edge DOWN at its next cold start (and every reload
+# failing). Whether a binary knows a directive is told by a symbol it exports
+# (cfm_waf_v1, cfm_native_status_v1). Without it this script moves the drop-in
+# aside (<name>.disabled, which the glob does not match), so the edge starts
+# without that part; the Lua does its work, as it does without the drop-in.
+# `cfm edge waf on` / `cfm edge geo on` puts it back once cfm-edge knows it.
 #
 # Usage: cfm-edge-waf-guard.sh prestart|deploy|status
 #   prestart  before every start of the edge (cfm-edge-listen-v6.service runs
@@ -22,14 +24,12 @@
 # It changes nothing when it cannot tell (no binary, an unreadable binary or
 # drop-in): an unknown is not a decision. It always exits 0.
 #
-# Test seams: CFM_WAF_DROPIN, CFM_EDGE_BIN.
+# Test seams: CFM_WAF_DROPIN, CFM_GEO_DROPIN, CFM_EDGE_BIN.
 
 set -u
 
-DROPIN=${CFM_WAF_DROPIN:-/etc/cfm-edge/cfm-waf.conf}
 EDGE_BIN=${CFM_EDGE_BIN:-/usr/sbin/cfm-edge}
-SYMBOL=cfm_waf_v1
-TAG="CFM edge native WAF guard"
+TAG="CFM edge drop-in guard"
 
 say() { echo "$TAG: $*"; }
 
@@ -42,54 +42,65 @@ case $mode in
         ;;
 esac
 
-[ -e "$DROPIN" ] || [ -L "$DROPIN" ] || exit 0
-if [ ! -r "$DROPIN" ]; then
-    say "WARNING: cannot read $DROPIN; changing nothing"
-    exit 0
-fi
-# The directive outside a comment (nginx's: a '#' that begins a token).
-if ! LC_ALL=C awk '{ c = $0; i = match(c, /(^|[ \t])#/); if (i) c = substr(c, 1, i - 1)
-                     if (c ~ /(^|[ \t;])cfm_waf_rules([ \t]|$)/) f = 1 }
-                   END { exit f ? 0 : 1 }' "$DROPIN"; then
-    [ "$mode" = status ] && say "no cfm_waf_rules in $DROPIN: nothing to guard"
-    exit 0
-fi
-if [ ! -e "$EDGE_BIN" ]; then
-    say "no $EDGE_BIN: nothing starts it; changing nothing"
-    exit 0
-fi
-if [ ! -r "$EDGE_BIN" ]; then
-    say "WARNING: cannot read $EDGE_BIN; changing nothing"
-    exit 0
-fi
-# The exported symbol's name is in the binary's dynamic string table; no
-# cfm-edge without the engine carries that string at all.
-grep -qaF "$SYMBOL" "$EDGE_BIN"
-rc=$?
-case $rc in
-    0)
-        [ "$mode" = status ] && say "$EDGE_BIN has $SYMBOL: $DROPIN is understood"
-        exit 0
-        ;;
-    1) ;;
-    *)
-        say "WARNING: cannot read $EDGE_BIN (grep exit $rc); changing nothing"
-        exit 0
-        ;;
-esac
+# guard DROPIN DIRECTIVE SYMBOL COMMAND
+guard() {
+    dropin=$1 directive=$2 symbol=$3 cmd=$4
+    [ -e "$dropin" ] || [ -L "$dropin" ] || return 0
+    if [ ! -r "$dropin" ]; then
+        say "WARNING: cannot read $dropin; changing nothing"
+        return 0
+    fi
+    # The directive outside a comment (nginx's: a '#' that begins a token).
+    if ! LC_ALL=C awk -v d="$directive" '
+            { c = $0; i = match(c, /(^|[ \t])#/); if (i) c = substr(c, 1, i - 1)
+              if (c ~ ("(^|[ \t;])" d "([ \t]|$)")) f = 1 }
+            END { exit f ? 0 : 1 }' "$dropin"; then
+        [ "$mode" = status ] && say "no $directive in $dropin: nothing to guard"
+        return 0
+    fi
+    if [ ! -e "$EDGE_BIN" ]; then
+        say "no $EDGE_BIN: nothing starts it; changing nothing"
+        return 0
+    fi
+    if [ ! -r "$EDGE_BIN" ]; then
+        say "WARNING: cannot read $EDGE_BIN; changing nothing"
+        return 0
+    fi
+    # The exported symbol's name is in the binary's dynamic string table; a
+    # cfm-edge that does not export it carries that string nowhere.
+    grep -qaF "$symbol" "$EDGE_BIN"
+    rc=$?
+    case $rc in
+        0)
+            [ "$mode" = status ] && say "$EDGE_BIN has $symbol: $dropin is understood"
+            return 0
+            ;;
+        1) ;;
+        *)
+            say "WARNING: cannot read $EDGE_BIN (grep exit $rc); changing nothing"
+            return 0
+            ;;
+    esac
 
-aside="$DROPIN.disabled"
-# never over an earlier one (a second downgrade keeps both)
-[ -e "$aside" ] && aside="$DROPIN.disabled.$(date +%Y%m%d%H%M%S)"
-if [ "$mode" = status ]; then
-    say "$EDGE_BIN lacks $SYMBOL: prestart/deploy would move $DROPIN to $aside"
-    exit 0
-fi
-if mv -f "$DROPIN" "$aside" 2>/dev/null; then
-    say "WARNING: $EDGE_BIN lacks $SYMBOL (a cfm-edge without the native WAF engine): moved $DROPIN to $aside; every rule stays with its Lua twin (cfm edge waf on, once cfm-edge has the engine again)"
-    command -v logger >/dev/null 2>&1 &&
-        logger -t cfm "$TAG: moved $DROPIN aside ($EDGE_BIN lacks $SYMBOL)" 2>/dev/null
-else
-    say "WARNING: $EDGE_BIN lacks $SYMBOL and $DROPIN could not be moved aside: the edge's config test will FAIL; run cfm edge waf off"
-fi
+    aside="$dropin.disabled"
+    # never over an earlier one (a second downgrade keeps both)
+    [ -e "$aside" ] && aside="$dropin.disabled.$(date +%Y%m%d%H%M%S)"
+    if [ "$mode" = status ]; then
+        say "$EDGE_BIN lacks $symbol: prestart/deploy would move $dropin to $aside"
+        return 0
+    fi
+    back="$cmd on"
+    grep -q '^[[:space:]]*map .*cfm_geo_native' "$dropin" 2>/dev/null && back="$back, then $cmd native on"
+    if mv -f "$dropin" "$aside" 2>/dev/null; then
+        say "WARNING: $EDGE_BIN lacks $symbol (too old for CFM's $directive): moved $dropin to $aside; the Lua does its work ($back, once cfm-edge has it again)"
+        command -v logger >/dev/null 2>&1 &&
+            logger -t cfm "$TAG: moved $dropin aside ($EDGE_BIN lacks $symbol)" 2>/dev/null
+    else
+        say "WARNING: $EDGE_BIN lacks $symbol and $dropin could not be moved aside: the edge's config test will FAIL; run $cmd off"
+    fi
+    return 0
+}
+
+guard "${CFM_WAF_DROPIN:-/etc/cfm-edge/cfm-waf.conf}" cfm_waf_rules cfm_waf_v1 "cfm edge waf"
+guard "${CFM_GEO_DROPIN:-/etc/cfm-edge/cfm-geo.conf}" cfm_geo_table cfm_native_status_v1 "cfm edge geo"
 exit 0

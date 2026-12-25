@@ -84,6 +84,8 @@ var edgeHealthCheckTitles = map[string]string{
 	"served-cert":            "edge serves another certificate than the daemon's index",
 	"certs-serve":            "native certificate serve= next to a cfm-edge that cannot read it",
 	"waf-native-rules":       "native WAF rules the edge does not run",
+	"native-geo":             "the edge's country and ASN table",
+	"client-deny":            "the edge and the daemon differ on an armed client deny",
 }
 
 func edgeHealthTitle(check string) string {

@@ -440,6 +440,22 @@ local function tlsfp_arg()
   return out
 end
 
+-- native_asn_arg is the client's ASN as cfm-edge's native table has it, and
+-- that database's build: "&asn=6799&asnb=…", "" when it reports nothing (off,
+-- an older cfm-edge). The daemon compares it with its own read and counts
+-- (internal/edgenative). With "&asnd=1" (`cfm edge geo native on`) it also uses
+-- it in this decision instead of its own (NATIVE-GEO.md, G3).
+local native_mod -- cfm_native, false when it does not load
+local function native_asn_arg(ip)
+  if native_mod == nil then
+    local ok, mod = pcall(require, "cfm_native")
+    native_mod = (ok and type(mod) == "table" and mod.asn_arg) and mod or false
+  end
+  if not native_mod then return "" end
+  local ok, arg = pcall(native_mod.asn_arg, ip)
+  return ok and type(arg) == "string" and arg or ""
+end
+
 function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain)
   local cfg = self.cfg
   local SH = self.sh
@@ -500,7 +516,8 @@ function Client:get(ip, host, uri, qs, method, scheme, ua, country, scope, plain
                "&scope="   .. esc(scope or "web") ..
                (plain == true and "&plain=1" or "") ..
                via_trusted_proxy() ..
-               tlsfp_arg()
+               tlsfp_arg() ..
+               native_asn_arg(ip)
 
   local body, err = self:rpc("decision", "GET", path, nil, {
     ip = ip, host = host, uri = uri, method = method,

@@ -6575,12 +6575,19 @@ local function php_open_tag_loose(s)
   end
 end
 
+-- Rule 402 reads only a body whose Content-Type (its first non-empty line)
+-- says multipart/form-data. Its call site asks too: the native engine's answer
+-- is compared only on these.
+function _M.upload_content_applies(headers)
+  headers = headers or {}
+  return has(lower(headers["content-type"] or headers["Content-Type"] or ""), "multipart/form-data")
+end
+
 function _M.detect_upload_content(body, headers)
   if not body or body == "" then return nil end
 
   headers = headers or {}
-  local ct = lower(headers["content-type"] or headers["Content-Type"] or "")
-  if not has(ct, "multipart/form-data") then return nil end
+  if not _M.upload_content_applies(headers) then return nil end
 
   local b = lower(cap(body, CFG.max_scan_len))
 
@@ -6618,6 +6625,125 @@ function _M.detect_upload_content(body, headers)
   if has(b, "push graphic-context") then return "UPLOAD_IMAGEMAGICK_MVG" end
 
   return nil
+end
+
+-- Rule 426: JSP or ImageMagick MVG code anywhere in an uploaded file, in the
+-- bytes the Lua has (32 KB). The Lua twin of 426 in configs/cfm-waf.rules, whose
+-- legs run in this order; cfm-edge's engine reads the rest of the file. Returns
+-- the tag and the file's extension (a-z0-9, up to 8; "none"). PHP is 402's,
+-- 415's and 418's.
+_M.WHOLE_NEEDLES = {
+  { "<jsp:",                "WHOLE_JSP_TAG" },
+  { "push graphic-context", "WHOLE_IMAGEMAGICK_MVG" },
+}
+function _M.detect_upload_content_whole(body, headers)
+  if not body or body == "" then return nil end
+  headers = headers or {}
+  if not _M.upload_content_applies(headers) then return nil end
+  local lc = lower(body)
+  local parts
+  for _, w in ipairs(_M.WHOLE_NEEDLES) do
+    if has(lc, w[1]) then
+      parts = parts or php_file_parts(body, php_content_type(headers))
+      for _, f in ipairs(parts) do
+        if has(lc:sub(f[2], f[3]), w[1]) then  -- never a find past the part: quadratic
+          local ext = lower(f[1] or ""):match("%.([%w]+)$")
+          return w[2], ext and ext:sub(1, 8) or "none"
+        end
+      end
+    end
+  end
+  return nil
+end
+
+-- How rule 426 read a request, for its kind=waf_parity lines (as
+-- upload_content_why below, whose ct, ctl, ctl1, len, files and joined these
+-- are). Then, for the first file part holding each word: jsp / mvg
+-- <n>@<start>/<fn>/<name>/<arc>, where empty, bad and arc are the expected
+-- disagreements: a part PHP stores under no filename, one it refuses by its (or
+-- an earlier file's) name, an archive by its first bytes, which the engine skips
+-- unless its name is a script's.
+_M.ARCHIVE_MAGIC = { "pk\003\004", "pk\005\006", "pk\007\008", "\031\139", "bzh", "\253" .. "7zxz", "rar!", "7z\188\175" }
+function _M.upload_content_whole_why(body, headers)
+  local lc, at, refused, files = lower(body), {}, false, 0
+  local joined = each_multipart_field(body, php_content_type(headers), nil, function(fname, name, s, e)
+    files = files + 1
+    refused = refused or not mp_upload_name_ok(name)
+    local part
+    for i, w in ipairs(_M.WHOLE_NEEDLES) do
+      if not at[i] and has(lc, w[1]) then
+        part = part or lc:sub(s, e)
+        if has(part, w[1]) then
+          local arc = "no"
+          for _, m in ipairs(_M.ARCHIVE_MAGIC) do if part:sub(1, #m) == m then arc = "arc" end end
+          at[i] = files .. "@" .. s .. "/" .. (fname == "" and "empty" or "set") .. "/" .. (refused and "bad" or "ok") .. "/" .. arc
+        end
+      end
+    end
+  end)
+  local out = _M.upload_why_head(body, headers, files, joined)
+  if at[1] then out[#out + 1] = "jsp:" .. at[1] end
+  if at[2] then out[#out + 1] = "mvg:" .. at[2] end
+  return table.concat(out, ",")
+end
+
+-- How rule 402 read a request, for the kind=waf_parity line of a disagreement
+-- with the native engine (cfm_waf.lua native_parity): numbers and fixed words,
+-- never the body's bytes. What tells an expected disagreement from a bug
+-- (cfm-edge NATIVE-WAF.md "Where the twins can disagree"):
+--   ct       form | other: is the media type multipart/form-data, as the Lua
+--            joins the lines (other: PHP opens no part, and the engine has no
+--            file). With ctl1:empty, PHP reads none, whatever this says.
+--   ctl      Content-Type lines; ctl1:empty when the first is empty (the Lua
+--            reads the next one, the engine the first)
+--   len      bytes of the body the Lua had
+--   files    file parts the Lua read, any reading; joined:1 when it joined
+--            several readings of one body (php_multipart_joined)
+--   php, short, jsp, mvg   where the literal stands in the first 2 KB (short:
+--            a `<?=` that is code, no place); absent = not there
+--   part     the file part whose superglobal leg hits: <n>@<start>, then what
+--            would make PHP not store it: fn:empty (no filename), name:bad (it,
+--            or a file before it, has a name PHP refuses). A part over
+--            max_file_uploads shows as a high <n>.
+function _M.upload_why_head(body, headers, files, joined)
+  local out = {}
+  local function add(k, v) out[#out + 1] = k .. ":" .. v end
+  add("ct", php_media_type(php_content_type(headers)) == "multipart/form-data" and "form" or "other")
+  local lines = headers["content-type"] or headers["Content-Type"]
+  add("ctl", type(lines) == "table" and #lines or 1)
+  if type(lines) == "table" and lines[1] == "" then add("ctl1", "empty") end
+  add("len", #body)
+  add("files", files)
+  add("joined", joined and 1 or 0)
+  return out
+end
+function _M.upload_content_why(body, headers)
+  headers = headers or {}
+  local ct = php_content_type(headers)
+  local max = CFG.max_scan_len
+  local files, refused, hit = 0, false, nil
+  local joined = each_multipart_field(body, ct, nil, function(fname, name, s, e)
+    files = files + 1
+    refused = refused or not mp_upload_name_ok(name)
+    if hit or s > max then return end
+    local part = lower(body:sub(s, math.min(e, max)))
+    for _, g in ipairs({ "$_get", "$_post", "$_request", "$_files", "$_server", "$_cookie" }) do
+      if has(part, g) and (php_open_tag_loose(part) or part:find("<script%s+language%s*=%s*['\"]?php")) then
+        hit = files .. "@" .. s .. ",fn:" .. (fname == "" and "empty" or "set") .. ",name:" .. (refused and "bad" or "ok")
+        return
+      end
+    end
+  end)
+  local out = _M.upload_why_head(body, headers, files, joined)
+  local function add(k, v) out[#out + 1] = k .. ":" .. v end
+  local b = lower(cap(body, max))
+  for _, w in ipairs({ { "php", "<?php" }, { "jsp", "<jsp:" }, { "mvg", "push graphic-context" } }) do
+    local at = b:find(w[2], 1, true)
+    if at then add(w[1], at) end
+  end
+  if has_php_short_echo(b) then add("short", 1) end
+  if hit then add("part", hit) end
+  return table.concat(out, ",")
 end
 
 -- Rule 415 — the PHP / JSP openers of rule 402, in the uploaded FILES past the
@@ -6754,6 +6880,10 @@ local function bf415_shell_like(part)
   end
 end
 
+-- The tag of the first file that counts, or nil. The second value is for the
+-- comparison with the native engine alone, in its word: UPLOAD_PHP_TAG_CHANCE
+-- when only chance put that file's short tag there (a binary file, no
+-- statement), or, after a nil, that of a file the exception above let go.
 function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   if not body or body == "" then return nil end
   headers = headers or {}
@@ -6762,6 +6892,7 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
   local limit = body_budget(headers)
   local webmail = bf415_webmail_upload(raw_uri, args, host)
   local wpmedia = not webmail and bf415_wp_media_upload(raw_uri, body, ct, headers)
+  local let_go
   for _, f in ipairs(php_file_parts(body, ct)) do
     local s, e = f[2], f[3]
     if s > limit then break end
@@ -6776,14 +6907,67 @@ function _M.detect_upload_content_deep(body, headers, raw_uri, args, host)
     local ext = lower(f[1] or ""):match("%.([%w]+)$")
     ext = ext and ext:sub(1, 8) or "none"
     if has(part, "<?php") then return "UPLOAD_PHP_TAG_DEEP:" .. ext end
-    if has_php_short_echo(part, true)
-       and not ((webmail or (wpmedia and BF415_WP_MEDIA_EXT[ext]))
-                and bf415_binary_magic(part) and not bf415_shell_like(part)) then
-      return "UPLOAD_PHP_TAG_DEEP:" .. ext
+    if has_php_short_echo(part, true) then
+      local chance = bf415_binary_magic(part) and not bf415_shell_like(part)
+                     and "UPLOAD_PHP_TAG_CHANCE" or nil
+      if not (chance and (webmail or (wpmedia and BF415_WP_MEDIA_EXT[ext]))) then
+        return "UPLOAD_PHP_TAG_DEEP:" .. ext, chance
+      end
+      let_go = chance
     end
     if has(part, "<jsp:") then return "UPLOAD_JSP_TAG_DEEP:" .. ext end
   end
-  return nil
+  return nil, let_go
+end
+
+-- Is the native engine's answer for 415 the answer to the same question? Its
+-- rule reads the files in the body's first 16 KB (raw_max in
+-- configs/cfm-waf.rules), always; the Lua as many as body_budget says, which
+-- another type named in the Content-Type or an operator's body_scan_budget
+-- changes, of a body cfm.lua cuts at waf_body_max_len. Any other request is not
+-- compared: two reaches, no evidence.
+_M.NATIVE_415_BYTES = 16384
+function _M.upload_content_deep_compared(headers)
+  headers = headers or {}
+  return has(lower(php_content_type(headers)), "multipart/form-data")
+     and body_budget(headers) == _M.NATIVE_415_BYTES
+     and AUTH_BODY_CUT >= _M.NATIVE_415_BYTES
+end
+
+-- How rule 415 read a request, for its kind=waf_parity lines: the head is
+-- upload_content_why's, then for the first file part holding each opener
+-- php (`<?php`), short (a `<?` / `<?=` that code follows), chance (one that
+-- only chance put there, as above) and jsp:
+-- <n>@<start>/<fn>/<name>, as upload_content_whole_why's. empty and bad are
+-- parts PHP does not store. Two of them say which tag each side names: the Lua
+-- goes file by file (in a file php, short or chance, jsp), the engine opener by
+-- opener.
+function _M.upload_content_deep_why(body, headers)
+  headers = headers or {}
+  local limit = body_budget(headers)
+  local files, refused, php, short, chance, jsp = 0, false, nil, nil, nil, nil
+  local joined = each_multipart_field(body, php_content_type(headers), nil, function(fname, name, s, e)
+    files = files + 1
+    refused = refused or not mp_upload_name_ok(name)
+    if s > limit or (php and short and chance and jsp) then return end
+    local part = lower(body:sub(s, math.min(e, limit)))
+    local at = files .. "@" .. s .. "/" .. (fname == "" and "empty" or "set") .. "/" .. (refused and "bad" or "ok")
+    if not php and has(part, "<?php") then php = at end
+    if not (short and chance) and has_php_short_echo(part, true) then
+      if bf415_binary_magic(part) and not bf415_shell_like(part) then
+        chance = chance or at
+      else
+        short = short or at
+      end
+    end
+    if not jsp and has(part, "<jsp:") then jsp = at end
+  end)
+  local out = _M.upload_why_head(body, headers, files, joined)
+  if php then out[#out + 1] = "php:" .. php end
+  if short then out[#out + 1] = "short:" .. short end
+  if chance then out[#out + 1] = "chance:" .. chance end
+  if jsp then out[#out + 1] = "jsp:" .. jsp end
+  return table.concat(out, ",")
 end
 end
 
@@ -9846,6 +10030,220 @@ function _M.detect_htaccess_poisoning(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 403 to 405, 412, 417, 421 to 425, 430, 432 or 439
+-- (why=): how many bytes the Lua had
+-- and, of what the rule looks for, where the first of each stands in the bytes it
+-- reads. Numbers and fixed words, like the other rules' below. In a block of its
+-- own: this file's main chunk has no room for another local (200 at most).
+do
+  -- `list`: a word for the line, a pattern (or several: the first place any of them
+  -- stands), and the text to look in when not `s`. No `%s*x?%s*` in one: two runs of
+  -- white space with nothing certain between them take the square of its length
+  local function first_places(body, s, list)
+    local out = "len:" .. #body
+    for _, p in ipairs(list) do
+      local at
+      for _, pat in ipairs(type(p[2]) == "table" and p[2] or { p[2] }) do
+        local a = (p[3] or s):find(pat)
+        if a and (not at or a < at) then at = a end
+      end
+      if at then out = out .. "," .. p[1] .. ":" .. at end
+    end
+    return out
+  end
+  local function read(body)
+    return cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  end
+
+  -- `join:` a dot between two quotes, and the words that keep the rule off as it
+  -- reads them
+  function _M.php_split_string_canary_why(body)
+    local s = read(body)
+    local ls = lower(s)
+    return first_places(body, s, {
+      { "php", "<%?php" }, { "short", "<%?=" }, { "print", "print%s+[\"']" }, { "echo", "echo%s+[\"']" },
+      { "die", { "die%s*[\"']", "die%s*%(%s*[\"']" } }, { "join", "[\"']%s*%.%s*[\"']" },
+      { "exitw", "%f[%w_]exit%f[^%w_]", ls }, { "diew", "%f[%w_]die%f[^%w_]", ls },
+      { "function", "function%s*[%(%w_]", ls }, { "class", "class%s+[%w_]", ls }, { "if", "if%s*%(", ls },
+      { "else", "else%s", ls }, { "for", "for%s*%(", ls }, { "while", "while%s*%(", ls },
+      { "foreach", "foreach", ls }, { "brace", "{", ls },
+    })
+  end
+
+  function _M.php_dropper_wget_curl_why(body)
+    return first_places(body, lower(read(body)), {
+      { "wget", "wget %-o" }, { "wgetl", "wget %-%-output" }, { "curl", "curl %-o" }, { "curll", "curl %-%-output" },
+      { "filesize", "filesize%(" }, { "touch", "@touch%(" }, { "exists", "file_exists%(" },
+    })
+  end
+
+  -- the file's first bytes as sent (`pdf:1` says that it starts as one); `short:`
+  -- a `<?=`, whatever is behind it
+  function _M.php_polyglot_full_body_why(body)
+    return first_places(body, lower(read(body)), {
+      { "pdf", "^%%PDF%-", body }, { "jpeg", "^\xff\xd8\xff", body }, { "png", "^\x89PNG\r\n\x1a\n", body },
+      { "gif", "^GIF8[79]a", body }, { "zip", "^PK\x03\x04", body }, { "bmp", "^BM", body }, { "riff", "^RIFF", body },
+      { "php", "<%?php" }, { "short", "<%?=" }, { "jsp", "<jsp:" }, { "page", "<%%@%s*page" },
+      { "script", "<script%s+language%s*=%s*['\"]?php" },
+    })
+  end
+
+  -- the markers as sent, in quotes; die / exit in any case
+  function _M.php_dropper_markers_why(body)
+    return first_places(body, read(body), {
+      { "success", "['\"]!success!['\"]" }, { "ended", "['\"]!ended!['\"]" },
+      { "die", "[dD][iI][eE][( ]" }, { "exit", "[eE][xX][iI][tT][(;]" },
+    })
+  end
+
+  function _M.php_filesize_recon_why(body)
+    return first_places(body, lower(read(body)), {
+      { "fs", "<fs>" }, { "filesize", "filesize%(" }, { "script", "script_filename" },
+    })
+  end
+
+  -- `time:` ten digits after a comma, whosever argument they are
+  function _M.php_touch_antiforensic_why(body)
+    return first_places(body, lower(read(body)), {
+      { "touch", "@touch%(" }, { "time", ",%s*%d%d%d%d%d%d%d%d%d%d" },
+      { "put", "file_put_contents" }, { "fwrite", "fwrite" }, { "wget", "wget " }, { "curl", "curl " },
+      { "exists", "file_exists%(" }, { "filesize", "filesize%(" },
+    })
+  end
+
+  -- each word, whatever is around it
+  function _M.htaccess_poisoning_why(body)
+    return first_places(body, lower(read(body)), {
+      { "addtype", "addtype" }, { "sethandler", "sethandler" }, { "addhandler", "addhandler" },
+      { "xphp", "x%-httpd%-php" }, { "value", "php_value" }, { "admin", "php_admin_value" },
+      { "prepend", "auto_prepend_file" }, { "append", "auto_append_file" }, { "execcgi", "execcgi" },
+    })
+  end
+
+  -- the type the body says it is, one word (402's `ct:form` is `parts` here)
+  local function media_word(headers)
+    local mt = php_media_type(php_content_type(headers or {}))
+    if mt == "" then return "none" end
+    if mt == "multipart/form-data" then return "parts" end
+    if mt == "application/x-www-form-urlencoded" then return "urlenc" end
+    for _, w in ipairs({ "json", "xml", "text/" }) do
+      if has(mt, w) then return w:match("%a+") end
+    end
+    return "other"
+  end
+
+  -- What 404 and 417 score. A call is named whether a method, a declaration or a
+  -- call of the function; `inc:` / `req:` with a variable, `1` the _once ones.
+  local WEBSHELL = {
+    { "php", "<%?php" }, { "short", "<%?=" }, { "get", "%$_get" }, { "post", "%$_post" },
+    { "request", "%$_request" }, { "cookie", "%$_cookie" }, { "server", "%$_server" },
+  }
+  for _, name in ipairs({ "eval", "assert", "system", "exec", "passthru", "shell_exec", "popen", "proc_open" }) do
+    WEBSHELL[#WEBSHELL + 1] = { name, "%f[%a_]" .. name .. "%s*%(" }
+  end
+  for _, i in ipairs({ { "inc", "include" }, { "inc1", "include_once" }, { "req", "require" }, { "req1", "require_once" } }) do
+    WEBSHELL[#WEBSHELL + 1] = { i[1], { "%f[%a_]" .. i[2] .. "%s*@?%$", "%f[%a_]" .. i[2] .. "%s*%(%s*@?%$" } }
+  end
+  for _, name in ipairs({ "b374k", "c99shell", "r57shell", "indoxploit", "0byt3m1n1", "weevelyshell" }) do
+    WEBSHELL[#WEBSHELL + 1] = { name, name }
+  end
+  for _, i in ipairs({ { "c99t", "<title>c99" }, { "r57t", "<title>r57" }, { "wso", "wso [245]%." } }) do
+    WEBSHELL[#WEBSHELL + 1] = i
+  end
+
+  -- places in the text 404 scores: decoded, so not the body's own
+  function _M.php_webshell_body_why(body, headers)
+    return "ct:" .. media_word(headers) .. "," .. first_places(body, normalize(read(body)), WEBSHELL)
+  end
+
+  -- 417's: of a multipart body, in the field that hits (`hit:` which one) or else the
+  -- first with something to score
+  function _M.php_webshell_deep_why(body, headers)
+    local deep = tonumber(CFG.php_webshell_deep_scan_len) or 32768
+    local raw, ct = cap(body, deep), media_word(headers)
+    local out = "ct:" .. ct .. ","
+    if ct ~= "parts" then
+      if (ct == "json" or raw:find("^%s*[%[{]")) and raw:find("\\", 1, true) then raw = util.json_unescape_ascii(raw) end
+      return out .. first_places(body, normalize(raw), WEBSHELL)
+    end
+    local n, s, hit = 0, nil, nil
+    each_multipart_field(raw, php_content_type(headers), function(_, v)
+      n = n + 1
+      if hit or not v or v == "" then return end
+      if _M.detect_php_webshell_body(v, { ["content-type"] = "text/plain" }, deep, true) then
+        hit, s = n, lower(v)
+      elseif not s and _M.php_score_marker_in(lower(v)) then
+        s = lower(v)
+      end
+    end)
+    out = out .. "fields:" .. n .. "," .. (hit and "hit:" .. hit .. "," or "")
+    return out .. first_places(body, s or "", WEBSHELL)
+  end
+
+  -- `b64:` the length of the base64 run it measures, `chr:` / `hex:` how many
+  local function obfuscation_why(body, headers, max)
+    local s = lower(cap(body, tonumber(max) or 8192))
+    local out = "ct:" .. media_word(headers) .. "," .. first_places(body, s, {
+      { "base64", "base64_decode%(" }, { "inflate", "gzinflate%(" }, { "uncompress", "gzuncompress%(" },
+      { "rot13", "str_rot13%(" }, { "hex2bin", "hex2bin%(" }, { "preg", "preg_replace" }, { "e", "/e" },
+      { "atob", "atob%(" }, { "function", "new function%(" }, { "charcode", "string%.fromcharcode%(" },
+      { "textdecoder", "textdecoder" }, { "uint8array", "uint8array%(" }, { "codeat", "charcodeat%(" },
+      { "xor", "[%w%)%]]%^[%w%(]" }, { "eval", "eval%(" },
+    })
+    local long, n = has_long_b64_blob(s, 180)
+    if long then out = out .. ",b64:" .. n end
+    for _, c in ipairs({ { "chr", "chr(" }, { "hex", "\\x" } }) do
+      n = count_occurs(s, c[2])
+      if n > 0 then out = out .. "," .. c[1] .. ":" .. n end
+    end
+    return out
+  end
+  function _M.upload_obfuscation_why(body, headers)
+    return obfuscation_why(body, headers, CFG.upload_obfuscation_max_scan_len)
+  end
+  function _M.script_obfuscation_why(body, headers)
+    return obfuscation_why(body, headers, CFG.script_obfuscation_max_scan_len)
+  end
+
+  -- 412, as 402's (upload_content_why): the file parts PHP reads, which are not
+  -- always the Lua's own; then for the first with each opener in its first 64 bytes
+  -- <n>@<start>/<fn>/<ext>, `img` when its name ends as an image's
+  function _M.polyglot_upload_why(body, headers)
+    headers = headers or {}
+    local files, at = 0, {}
+    local joined = each_multipart_field(body, php_content_type(headers), nil, function(fname, _, s, e)
+      files = files + 1
+      local open, name, ext = lower(body:sub(s, math.min(e, s + 63))), lower(fname or ""), "no"
+      for _, x in ipairs(POLYGLOT_IMAGE_EXTS) do if name:sub(-#x) == x then ext = "img" end end
+      for i, o in ipairs(POLYGLOT_OPENERS) do
+        if not at[i] and has(open, o[1]) then
+          at[i] = files .. "@" .. s .. "/" .. (name == "" and "empty" or "set") .. "/" .. ext
+        end
+      end
+    end)
+    local out = _M.upload_why_head(body, headers, files, joined)
+    for i, w in ipairs({ "php", "short", "script" }) do
+      if at[i] then out[#out + 1] = w .. ":" .. at[i] end
+    end
+    return table.concat(out, ",")
+  end
+
+  -- 439: the longest run of its characters, <length>@<start>, and what it holds
+  function _M.php_numeric_xor_why(body)
+    local run, at = "", 0
+    for a, r in normalize(read(body)):gmatch("()([0-9%(%)%.%^]+)") do
+      if #r > #run then run, at = r, a end
+    end
+    local out = "len:" .. #body
+    if at > 0 then out = out .. ",run:" .. #run .. "@" .. at end
+    for _, c in ipairs({ { "xor", "^" }, { "dot", "." }, { "open", "(" } }) do
+      local n = count_occurs(run, c[2])
+      if n > 0 then out = out .. "," .. c[1] .. ":" .. n end
+    end
+    return out
+  end
+end
+
 -- 431 — character-pool function-name builder.
 -- The signature obfuscator pattern observed in 2026-05-19 wp-themes/bridge
 -- compromise sample: a variable holds a random alphanumeric pool, then
@@ -9872,6 +10270,19 @@ function _M.detect_php_char_pool_obfuscation(body, _headers)
     return "CHAR_POOL_BUILDER"
   end
   return nil
+end
+
+-- For a waf_parity line of 431 (why=): how many bytes the Lua had, where the first
+-- `$name[digits]` stands and where the first two joined by a dot. Numbers and fixed
+-- words, like the other rules' below.
+function _M.php_char_pool_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local one = s:find("%$[%w_]+%[%d+%]")
+  local two = one and s:find("%$[%w_]+%[%d+%]%s*%.%s*%$[%w_]+%[%d+%]", one)
+  if one then out = out .. ",idx:" .. one end
+  if two then out = out .. ",join:" .. two end
+  return out
 end
 
 -- 439 — generic phpfuck / numeric-XOR obfuscation blob (logonly). Best-effort,
@@ -10013,6 +10424,28 @@ function _M.detect_php_eval_loader_b64(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 433 (why=): how many bytes the Lua had, where the first
+-- call of each name stands (whatever it is given), and the longest string between
+-- two quotes of a kind (its length @ where its first quote stands).
+function _M.php_eval_loader_b64_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local ls, out = lower(s), "len:" .. #body
+  for _, c in ipairs({ { "eval", "eval" }, { "assert", "assert" }, { "cuf", "call_user_func" },
+                       { "cufa", "call_user_func_array" } }) do
+    local at = ls:find(c[2] .. "%s*%(")
+    if at then out = out .. "," .. c[1] .. ":" .. at end
+  end
+  for _, q in ipairs({ { "dq", '"[^"]*"' }, { "sq", "'[^']*'" } }) do
+    local n, from, a, b = -1, nil, s:find(q[2])
+    while a do
+      if b - a - 1 > n then n, from = b - a - 1, a end
+      a, b = s:find(q[2], b + 1)
+    end
+    if from then out = out .. "," .. q[1] .. ":" .. n .. "@" .. from end
+  end
+  return out
+end
+
 -- 434 — superglobal-fed callable (modern minimalist webshell).
 -- The PHP-webshell shape that defeats every literal `eval(`/`system(`
 -- substring scanner because the dangerous primitive is *invoked* via a
@@ -10042,6 +10475,18 @@ function _M.detect_php_superglobal_callable(body, _headers)
     if has(key, "HTTP_") then return "SG_SERVER_HTTP_CALL" end
   end
   return nil
+end
+
+-- For a waf_parity line of 434 (why=): where the first of each name stands, called
+-- or not, and how many bytes the Lua had. Numbers and fixed words.
+function _M.php_superglobal_callable_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  for _, name in ipairs({ "GET", "POST", "REQUEST", "COOKIE", "SERVER" }) do
+    local at = s:find("$_" .. name, 1, true)
+    if at then out = out .. "," .. lower(name) .. ":" .. at end
+  end
+  return out
 end
 
 -- 435 — concatenated function-name eval.
@@ -10078,6 +10523,18 @@ function _M.detect_php_concat_funcname_eval(body, _headers)
     end
   end
   return nil
+end
+
+-- For a waf_parity line of 435 (why=): how many bytes the Lua had, where the first
+-- string joined to another ends (its closing quote), and the first `$name(`.
+function _M.php_concat_funcname_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local join = s:find("['\"]%s*%.%s*['\"]")
+  local call = s:find("%$[%w_]+%s*%(")
+  if join then out = out .. ",join:" .. join end
+  if call then out = out .. ",call:" .. call end
+  return out
 end
 
 -- 436 — multi-decode chain (3+ decoder primitives in proximity).
@@ -10121,6 +10578,18 @@ function _M.detect_php_decode_chain(body, _headers)
   return nil
 end
 
+-- For a waf_parity line of 436 (why=): how many bytes the Lua had, and where the
+-- first call of each decoder stands.
+function _M.php_decode_chain_why(body)
+  local s = lower(cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len))
+  local out = "len:" .. #body
+  for _, name in ipairs(DECODE_PRIMITIVES) do
+    local at = s:find(name .. "%s*%(")
+    if at then out = out .. "," .. name .. ":" .. at end
+  end
+  return out
+end
+
 -- 437/438 — encoded `<?php` opener in a body.
 -- An encoded PHP opener is a smuggling signal ONLY when the encoding is one a
 -- normal client does not emit for content. Audit F16 removed the URL, HTML-
@@ -10148,6 +10617,10 @@ end
 --     normalize() does NOT unwrap \xNN — so rule 404 never sees a bare hex
 --     opener; 437 is the only coverage for a MARKERLESS hex opener (a
 --     marker-bearing one is still caught by 404), worth keeping.
+--
+-- The first value decides, base64 before hex. The second is 437's own answer, also
+-- behind a base64 opener: the native engine answers the two rules apart, and its
+-- shadow compares each (cfm_waf.lua, check 59).
 function _M.detect_php_encoded_opener(body, _headers)
   if not body or body == "" then return nil end
 
@@ -10167,7 +10640,8 @@ function _M.detect_php_encoded_opener(body, _headers)
     if raw:sub(1, #needle) == needle then return true end
     return raw:find("[^%w+/_-]" .. needle) ~= nil
   end
-  if b64_opener("PD9waHA")            then return "B64_PHP_OPENER" end  -- base64("<?php") → 438
+  local hex = has(s, "\\x3c\\x3fphp") and "JS_HEX_OPENER" or nil
+  if b64_opener("PD9waHA")            then return "B64_PHP_OPENER", hex end  -- base64("<?php") → 438
   -- base64("<?=") = "PD89" (4 chars) intentionally NOT matched: a 4-char base64
   -- prefix is too short to be reliable — it collides with legitimate base64
   -- values (Jetpack / WordPress.com xmlrpc sync, Contact Form 7 submissions).
@@ -10178,8 +10652,18 @@ function _M.detect_php_encoded_opener(body, _headers)
   -- they match the normal on-wire encoding of legit content and marker-bearing
   -- payloads in them are already caught by rule 404 (detect_php_webshell_body)
   -- on its url-decoded body (see header comment).
-  if has(s, "\\x3c\\x3fphp")          then return "JS_HEX_OPENER" end
-  return nil
+  return hex, hex
+end
+
+-- For a waf_parity line of 437 / 438 (why=): where the first of each opener stands,
+-- at a boundary or not, and how many bytes the Lua had. Numbers and fixed words.
+function _M.php_encoded_opener_why(body)
+  local s = cap(body, tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len)
+  local out = "len:" .. #body
+  local b64, hex = s:find("PD9waHA", 1, true), lower(s):find("\\x3c\\x3fphp", 1, true)
+  if b64 then out = out .. ",b64:" .. b64 end
+  if hex then out = out .. ",hex:" .. hex end
+  return out
 end
 
 
@@ -12128,8 +12612,9 @@ function _M.detect_body_facts_past(f, raw_uri, args)
   if tag then return tag end
   -- A marker past 32 KB, and a part with evidence the line could not list
   -- (hidden=, cfm-edge #68): the part 418 would read is not in the facts.
-  -- With #68 the files PHP reads are always listed, so this is a PHP field
-  -- or a decoy that did not fit, the shape of a body padded to hide one.
+  -- From #68 the files PHP reads are listed first (docs/edge-body-facts.md "A
+  -- long line"), so this is mostly a PHP field or a decoy that did not fit, the
+  -- shape of a body padded to hide one.
   -- Measured, logonly like 418 (2026-12-18).
   if (f.hidden or 0) > 0 then return "HIDDEN" end
   return nil

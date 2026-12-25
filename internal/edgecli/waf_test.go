@@ -37,20 +37,20 @@ func setupWaf(t *testing.T, f *wafFake) string {
 	t.Helper()
 	dir := t.TempDir()
 	oldDrop, oldRules, oldBin, oldRun := wafDropIn, wafRulesFile, bodyEdgeBin, bodyRun
-	oldSym, oldProc := wafHasSymbol, wafProcRoot
+	oldSym, oldProc := edgeHasSymbol, edgeProcRoot
 	t.Cleanup(func() {
 		wafDropIn, wafRulesFile, bodyEdgeBin, bodyRun = oldDrop, oldRules, oldBin, oldRun
-		wafHasSymbol, wafProcRoot = oldSym, oldProc
+		edgeHasSymbol, edgeProcRoot = oldSym, oldProc
 	})
 	// the fake binaries are not ELF: their "symbols" are the words in them
-	wafHasSymbol = func(path, sym string) (bool, error) {
+	edgeHasSymbol = func(path, sym string) (bool, error) {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return false, err
 		}
 		return strings.Contains(string(b), " "+sym), nil
 	}
-	wafProcRoot = filepath.Join(dir, "proc")
+	edgeProcRoot = filepath.Join(dir, "proc")
 	wafDropIn = filepath.Join(dir, "cfm-waf.conf")
 	wafRulesFile = filepath.Join(dir, "cfm-waf.rules")
 	if err := os.WriteFile(wafRulesFile, []byte(wafTestRules), 0o644); err != nil {
@@ -68,10 +68,10 @@ func setupWaf(t *testing.T, f *wafFake) string {
 	if f.masterOld {
 		master = "\x7fELF ngx_http_cfm_module"
 	}
-	if err := os.MkdirAll(filepath.Join(wafProcRoot, "4242"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(edgeProcRoot, "4242"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(wafProcRoot, "4242", "exe"), []byte(master), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(edgeProcRoot, "4242", "exe"), []byte(master), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	bodyRun = func(name string, args ...string) ([]byte, error) {
@@ -286,17 +286,17 @@ func TestWafOff(t *testing.T) {
 
 func TestWafSummary(t *testing.T) {
 	for _, c := range []struct {
-		s    wafState
+		s    dropState
 		want string
 		bad  bool
 	}{
-		{wafState{file: wafFileNone, engine: wafEngineYes}, "off (cfm edge waf on", false},
-		{wafState{file: wafFileNone, engine: wafEngineNo}, "off (this cfm-edge has no native WAF engine)", false},
-		{wafState{file: wafFileCFM, engine: wafEngineNo}, "BROKEN", true},
-		{wafState{file: wafFileCFM, engine: wafEngineYes}, "on (", false},
-		{wafState{file: wafFileOther, engine: wafEngineYes}, "the operator's own drop-in", false},
-		{wafState{file: wafFileCFM, engine: wafEngineUnknown, engErr: errors.New("x")}, "UNKNOWN", true},
-		{wafState{file: wafFileUnreadable, fileErr: errors.New("x")}, "UNKNOWN", true},
+		{dropState{file: dropNone, engine: engineYes}, "off (cfm edge waf on", false},
+		{dropState{file: dropNone, engine: engineNo}, "off (this cfm-edge has no native WAF engine)", false},
+		{dropState{file: dropCFM, engine: engineNo}, "BROKEN", true},
+		{dropState{file: dropCFM, engine: engineYes}, "on (", false},
+		{dropState{file: dropOther, engine: engineYes}, "the operator's own drop-in", false},
+		{dropState{file: dropCFM, engine: engineUnknown, engErr: errors.New("x")}, "UNKNOWN", true},
+		{dropState{file: dropUnreadable, fileErr: errors.New("x")}, "UNKNOWN", true},
 	} {
 		got, bad := wafSummary(c.s)
 		if !strings.Contains(got, c.want) || bad != c.bad {

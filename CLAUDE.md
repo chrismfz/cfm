@@ -478,6 +478,8 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     build an Engine, as apiserver does);
   - the `kernsec` rollback snapshot paths;
   - the `sslcollector` `defaultCacheDir`;
+  - the `edgegeo` `Path` (`/var/lib/cfm/edge-geo.bin` and its status file, set
+    per test; `Run` is started only by the daemon);
   - the `firewall` `SelfIPsLuaPath` (both engines' EnsureBase and self-set sync
     rewrite the edge's self-IP list; set by the nft and nftlib `TestMain`);
   - the `notify` and `detectorscfg` `systemConfigPath` (via
@@ -863,7 +865,7 @@ measurements), then the plan of record and decision log for each side:
 **`docs/challenge.md`** for the challenge itself (doctrine, the page, PoW, the
 score, grains, confirm and ask, clearance, every tell and log key) and
 **`docs/challenge-arming.md`** for when a vhost or an IP gets challenged and
-when it lifts (the arm ledger, P1–P10).
+when it lifts (the arm ledger, P1–P11).
 
 **The invariant — do not cross it: no SIGNAL keys enforcement on a fingerprint
 automatically.** A fingerprint (TLS/JA4) is a **population, not one client**
@@ -885,8 +887,10 @@ matched on the per-IP decision path (the strongest covering policy wins).
 Since 2026-12-15 they take `deny` too (operator decision: an EMERGENCY lever
 from cfm-web, always with an expiry; a deny is a decision-path block that no
 per-IP entry, solved-ok state or exemption softens, and a cleared client meets
-it at `cfm.lua` Step 2b through `/nginx/ippolicy`, asked per client only while
-a client deny is armed; it also refuses the panel ports' logins, and its
+it at `cfm.lua` Step 2b, only while a client deny is armed. The edge matches a
+deny itself first (`cfm_client_deny.lua`, from the daemon's list;
+`EDGE_CLIENT_DENY`, default `enforce` since 2026-12-25) and in any doubt asks
+the daemon, at Step 2b through `/nginx/ippolicy`; it also refuses the panel ports' logins, and its
 403s, logged `up=cfm_block_policy`, are skipped by the 403 counters,
 `isClientPolicyDeny403`; a bare IPv6 target is its /64), and any `challenge_v2`
 policy may carry `confirm` ("Challenge + click": the covered solve must click
@@ -962,13 +966,13 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   would-be reject with no certain tell, from the audience (GR/CY, not a
   datacenter ASN), under a geo / vhost / all grain, into the confirm step's
   Continue button; its click passes (`v2_rescued=confirm`), corpus-only.
-  Kill switches: `CHALLENGE_V2_HW_TELLS`, `CHALLENGE_V2_OS_LIE` (default off), `CHALLENGE_V2_FALLBACK`,
+  Kill switches: `CHALLENGE_V2_HW_TELLS`, `CHALLENGE_V2_OS_LIE`, `CHALLENGE_V2_FALLBACK`,
   `CHALLENGE_V2_INPUT_RESCUE`, `CHALLENGE_V2_UNSOLICITED`,
   `CHALLENGE_V2_PATHS`, `CHALLENGE_PATHS_REVOKE`,
   `CHALLENGE_V2_PATHS_REJECT_BAN`; the automatic would_ask ask
   (`challenge_confirm_ask.go`): `CHALLENGE_V2_CONFIRM_ASK` (the whole ask)
   and its widenings `CHALLENGE_V2_ASK_KEY`, `_RESOLVE`, `_CLK_SKIP`, `_TZ`,
-  `_DEVNETS`, `_GROUP`, `_UA_STACK`, `_NOCTX` (each a member or rule; none acts with the ask off). The client-authored humanity report stays
+  `_DEVNETS`, `_GROUP`, `_UA_STACK`, `_NOCTX`, `_NOCTX_WIDE` (each a member or rule; none acts with the ask off). The client-authored humanity report stays
   spoofable by a signal-aware farm (the HONEST LIMITS block of `challenge_v2.go`); a farm
   running real browsers is the operator fingerprint / geo policy's job.
 
@@ -1073,7 +1077,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 | Detectors config unification (design: srcresolve / detectors.d overlays / converged defaults) | `docs/detectors-config-unification.md` |
 | `what's_wrong` root-cause engine (contract + roadmap) | `docs/whats-wrong-rootcause.md` |
 | The challenge (ChallengeV2: doctrine, page, PoW, score, grains, confirm and ask, clearance, tells, signals, log keys) — **PLAN OF RECORD** + decision log | `docs/challenge.md` · central fingerprint store in **cfm-web** (`cfm-web:docs/fingerprint-reputation.md`) |
-| Challenge arming (when a vhost or an IP gets challenged, who passes, when it lifts; the arm ledger, P1–P10, P8 = segments instead of the whole vhost, P9 = form endpoints, P10 = ASN reputation) — **PLAN OF RECORD** + decision log | `docs/challenge-arming.md` |
+| Challenge arming (when a vhost or an IP gets challenged, who passes, when it lifts; the arm ledger, P1–P11, P8 = segments instead of the whole vhost, P9 = form endpoints, P10 = ASN reputation) — **PLAN OF RECORD** + decision log | `docs/challenge-arming.md` |
 | Challenge abuse samples (form farms, solver farms, automation browsers kept unbanned on purpose to see whether the defences catch them; a ledger, read by no code) | `docs/challenge-abuse.md` |
 | Form abuse (registration / contact / newsletter forms filled with a victim's address; the `form_abuse` signal and the path-scoped arm, P9) — **PLAN** | `docs/form-abuse.md` |
 | Abuse defense — **progress journal** (start here: current picture, fleet state, weekly reads) | `docs/abuse-defense-progress.md` |

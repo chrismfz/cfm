@@ -207,3 +207,55 @@ would also go to the edge ban store (a bounded quota of its 20 k, with the feed
 entry's expiry), so the edge's own copy covers the static locations and cached
 URLs within ~5 s; the fleet unblock path would then have to `edgeban.Unban` it
 too.
+
+## A native copy in cfm-edge? Measured 2026-12-25: not now
+
+The idea (`docs/ROADMAP.md` §9f, "Client tables in shared memory"): the daemon
+writes these lists as a file and `ngx_cfm` answers from it, as it does for the
+country and ASN table. Measured first, read-only, on the 8 nodes.
+
+**One week of `cfm.log` (12-19 to 12-25), the six nodes that enforce and have
+proxied traffic:** ~864 000 blocked decisions, about 1.4 a second for all six
+together. 43 GR / CY addresses, summed per node. qualityweb has no proxied
+traffic. speedhost ran both groups in `log` (~5 800 would_block decisions,
+1 585 addresses, two of them GR: a
+self-declared scraper that walked 19 sites and one `curl`), so the operator set
+it to `enforce` that evening.
+
+**What the listed clients got that day** (`access.log` from its last rotation
+to ~18:20; a client counts from its first `block` line of the previous day's
+or that day's `cfm.log`):
+
+| Node | Requests | Refused | Origin (micro cache included) | Static locations |
+|---|---|---|---|---|
+| earth | 135 852 | 130 962 | 965 | 2 727 |
+| virgo | 102 163 | 99 078 | 629 | 1 427 |
+| rigel | 66 733 | 63 271 | 916 | 1 612 |
+| mars | 56 986 | 52 571 | 603 | 2 887 |
+| orion | 9 267 | 8 869 | 17 | 188 |
+| titan | 2 605 | 2 483 | 2 | 112 |
+| **All** | **373 606** | **95.6%** | **0.8%** | **2.4%** |
+
+The rest is the challenge page and CFM's own answers. The last two columns are
+upper bounds: they include clients whose ban had ended or was lifted. On earth
+470 of the 965 origin requests came after the client's last block line, and one
+address made 430 of them. The static answers are mostly 404, 301 and 304.
+
+**Fail-open:** that day's `error.log` names the bridge socket in two minutes
+only (13:20 and 17:50, the CFM restarts of two deploys), on all 8 nodes. On
+earth 1 origin and 26 static requests of listed clients fell in the ten
+minutes around them, and blocks were being logged again in the same minute.
+
+**Why not:**
+- it would save no round trip that matters: a clean proxied client still asks
+  the bridge for its rules and vhost challenge;
+- the 0.8% is mostly a question of order (a clearance cookie returns at Step
+  2b), and the 2.4% of the static locations asking, not of where the list
+  lives;
+- it would add a second copy to keep right: an unblock must reach it at once,
+  bans carry a time left, and every allow set must win.
+
+**What would reopen it:** a daemon that is often away or shedding while listed
+clients come in, a list the decision path cannot afford, or a consumer that
+needs the verdict before the decision. If only the static and cookie gap
+matters, "promote on hit" (above) is the smaller change.

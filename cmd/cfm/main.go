@@ -9,6 +9,7 @@ import (
 	detpkg "cfm/internal/detectors"
 	"cfm/internal/detectors/takeover"
 	"cfm/internal/edgeban"
+	"cfm/internal/edgegeo"
 	"cfm/internal/enrich"
 	"cfm/internal/firewall"
 	"cfm/internal/firewall/frag6guard"
@@ -1079,7 +1080,7 @@ func runDaemon(args []string) {
 
 	// NFT backend extras
 	done = step("nft:extras")
-	be.EnableEnrichment(cfgDir, "/var/lib/cfm/maxmind", "/etc/cfm", "./configs")
+	be.EnableEnrichment(enrich.UpdaterDir, cfgDir, "/etc/cfm", "./configs")
 	be.SetConfigDir(cfgDir)
 	notify.SetEnricher(be.GetEnricher())
 	done()
@@ -1400,6 +1401,8 @@ func runDaemon(args []string) {
 		}
 		webdet.SetFingerprintPolicies(ps)
 	})
+	// The networks that read clean fleet-wide (shadow: fleet_clean.go).
+	agLc.SetCleanASNSink(webdet.SetFleetCleanASNs)
 
 	// (ctx, sslcol, sslSockLc moved to top of runDaemon — see the
 	// "SSL collector early-start" block right after cfm.conf is parsed.
@@ -1473,6 +1476,10 @@ func runDaemon(args []string) {
 	// ── Lifecycle managers ──────────────────────────────────────────────────────
 	mmdbLc := mmdb.NewLifecycle()
 	defer mmdbLc.Stop()
+
+	// The country and ASN table for cfm-edge (cfm-edge NATIVE-GEO.md, G1):
+	// written when a geo database changes, read by nothing yet.
+	go edgegeo.Run(ctx, enrich.DefaultDirs())
 
 	govLc := mysql.NewGovernorLifecycle()
 

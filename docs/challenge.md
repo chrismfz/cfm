@@ -280,6 +280,11 @@ be lost.
   reaches `/json-api/*`, `/xml-api/*`, `/execute/*`, `/session*` and
   `/cpanelwebcall*`. API-credential brute force is not covered; human entry and
   plain `/login` POSTs are. Transfers and the API must never break.
+- **Country / ASN / ip policy.** Only `deny` acts, on the login pages: the
+  daemon's decision, or the edge before it with `EDGE_CLIENT_DENY = enforce`, the default
+  (`docs/edge-health.md` check O), under `PANEL_DECISION_MODE` (default
+  `enforce`). Its 403 is logged `cfm_block_policy`, which the 403 counters skip,
+  as on the web. Same limit as above.
 - **TLS fingerprint on panel solves.** The panel's `/__cfm_verify` stamps the
   ClientHello (`X-CFM-TLS`) like the web edge, so a panel solve carries a
   `tls_fp`; before that (edge-unification Phase 2b) the panel scopes were the
@@ -347,7 +352,7 @@ readings ride on that page.
 | `ua_lie` | 50, group | `Edge/12`–`18` beside Chrome/80+, a pair no browser ever shipped. In ~590 000 challenge lines it was one Google Cloud scanner. Scored without a payload too | ENFORCING | 2026-09-29 (#1523) | none |
 | `linux_sw` | 20, group | A desktop X11 Linux UA on a software renderer (never Android, ChromeOS, Mobile, TV, cast, Tesla or Puffin). Read 6: 85 684 farm passes against 23 GR solves; the catch went from 14 % to 52 % | ENFORCING | 2026-11-10 (#1652) | `CHALLENGE_V2_HW_TELLS` |
 | `mac_sw` | 20, group | A desktop Mac UA on a software renderer. ~2 600 farm passes at hs 90 against 1 GR solve | ENFORCING | 2026-11-29 (#1857) | `CHALLENGE_V2_HW_TELLS` |
-| `os_lie` | 100, scored last | A Windows / desktop-Mac UA with none of that OS's fonts (`fnt_os`), an empty voice list (`voices_os`), a Linux SYN (`tcpfp`) and a time zone of another country (`tz_cc=mismatch`), all four known and at once; web scope. Only on a solve that would pass, so a failing one keeps its tells (the groups' key); never with a touch on a touch screen. Real pointer input still rescues it (its weight does not count against the cap). 14 days to 2026-12-23, 8 nodes, desktop solves: 850 of ~14,900 non-GR/CY, all Chrome claims and nearly all from clouds, none with the rescue's input; 0 of ~8,300 GR/CY | SHADOW (`os_lie=would`), 2026-12-23 | `CHALLENGE_V2_OS_LIE` (default 0) |
+| `os_lie` | 100, scored last | A Windows / desktop-Mac UA with none of that OS's fonts (`fnt_os`), an empty voice list (`voices_os`), a Linux SYN (`tcpfp`) and a time zone of another country (`tz_cc=mismatch`), all four known and at once; web scope. Only on a solve that would pass, so a failing one keeps its tells (the groups' key); never with a touch on a touch screen. Real pointer input still rescues it (its weight does not count against the cap). 14 days to 2026-12-23, 8 nodes, desktop solves: 850 of ~14,900 non-GR/CY, all Chrome claims and nearly all from clouds, none with the rescue's input; 0 of ~8,300 GR/CY | ENFORCING (12-23 on the 8 nodes, code default since 12-24). First 16 h: 9,740 rejects, 2,597 on it alone, 0 GR/CY, none rescued; 51+ from home / mobile ISPs, all with no input; 3–5 possible Tor users | `CHALLENGE_V2_OS_LIE` (default 1) |
 
 **Reference scores at a fail score of 100.**
 
@@ -397,7 +402,14 @@ waiver and the fallback). Removing them ("PR C") was rejected on 2026-12-07.
     `[fppolicy] WARNING: …` naming the cause, once per change: look for it;
   - the decision-path floor takes the country from the edge (`cfm_geo.lua` opens
     the mmdb once per worker), so after an mmdb update the floor follows the old
-    database until the edge reloads, while verify reads the live one;
+    database until the edge reloads, while verify reads the live one (with
+    `cfm edge geo native on` the edge's table follows the update in seconds);
+  - with `cfm edge geo native on` (all 8 nodes since 2026-12-25) the edge sends
+    its table's country and ASN with the decision: the floor then follows the
+    table, a cold IP included, and the daemon's database only where the table has
+    no answer. Verify always reads the daemon's, so without it the first point's
+    plain challenge stays. Where to read them in new code:
+    [`challenge-arming.md`](challenge-arming.md) §1.10;
   - a cold IP (enrich cache miss) fails open for up to the 90 s edge
     decision-cache window; a country hit wins over an ASN hit; the machine
     endpoints (payment webhooks) clear a geo-floor-only challenge.
@@ -511,7 +523,7 @@ input** (an absent reading or no payload counts as none; key-only too, under
 C2; one zero-movement pointermove too, under `CHALLENGE_V2_ASK_PTR1`, off by
 default), on a **suspect vhost** (`ask_ctx` has `auto`, `farm` or `join`), with **at
 least one member**, gets the button. It never reads the country, and never asks a
-verified good bot. An asked solve goes to the withheld stream, so the solver-farm
+verified good bot (except under a rung mark or a lockdown). An asked solve goes to the withheld stream, so the solver-farm
 detector keeps hearing the farm.
 
 **Why one member, not two** (24 h read, 8 nodes):
@@ -549,6 +561,7 @@ A click costs a person little, and whether a client clicks is itself the reading
 | `would_ask_weak=` (`px_fail`, `res_part`, `lang_hdr`, `ua_ch_lie`) | The weaker members | SHADOW, 2026-12-04 | A two-of rule would ask 3.6–5.4 % of GR/CY no-input solves (`px_fail` + `res_part` are one fact read twice). Not armed. People: 0 | — |
 | `ua_stack` (`ua_stack=safari/not_apple` as a member) | A Safari / CriOS UA over `8daaf6152771`, a TCP cipher list Apple's stack never sends, whose JA4 or JA4N part c is not a known interceptor's (AdGuard: `bc9a4605e104`, resumed `0ece2fe8a3fb`; the `ua_stack=` reading stays on the line behind one). Its own rule, like `group`: no `ask_ctx` (the farm's Safari-UA passes came on people's vhosts and the `unsolicited` grain), a key-only or ptr1 solve is asked whatever C2 / ptr1 say, the C6 skip never spares it, an ask only it makes is not booked in the `ask_clk` ledger, and its re-post needs the click (remembered per PoW, `uaStackAsked`: a new connection can carry another JA4) | SHADOW, 2026-12-11 (default off): `would_ask=…ua_stack` on the line | Reads 12-07 → 12-11 (8 nodes): people with input 0 in every read; GR/CY no-input passes 0, 0, 2, 1, 0 (12-10's on part c `e5627efa2ab1`, which people also carry); farm passes on it 29 → 44 → 55 → 256. Who could carry it: Safari behind another TLS-inspecting filter, a site owner's iPhone preset in a desktop browser, a Blink-based Chrome on iOS (EU DMA): one click, never a reject. Exit: a read of `would_ask=…ua_stack` lines on GR/CY no-input passes before arming | `CHALLENGE_V2_ASK_UA_STACK` |
 | `noctx` (a rule, not a member) | The ordinary members ask only with a qualifying `ask_ctx`; this rule asks a no-input pass under the `unsolicited` or `all` grain (no vhost arm covered it) with no qualifying `ask_ctx` when its qualifying members come from **two families** (`hs_add` / `hs_mid` count once, the `res_*` members count once). Like the ordinary rule: C2 / ptr1 switches, the C6 skip, booked in the `ask_clk` ledger. `ask_by=noctx` on its asks; off, `ask_noctx=would` on the pass it would have asked (not where the C6 skip would spare it, not a verified good bot). The families are a fixed table (`askMemberFamilies`): a new member counts for none until placed | **ARMED on the fleet 2026-12-12 23:10** (operator, on the 22:00 read: `ask_noctx=would` on 242 foreign no-input passes, 0 GR/CY with or without input; `/etc/cfm/detectors.d/72-ask-noctx.conf` on the 8 nodes); the code default stays off | 12-09 12:00 → 12-12 15:30, 8 nodes: 2 626 passes of the convicted fingerprints from outside GR/CY had a member and no ask, 2 055 of them for want of `ask_ctx`, 1 889 under `unsolicited` / `all` (kialasiatrika.gr alone 845); a member fired on 3 of 1 138 GR/CY passes with real input and 55 of 3 382 GR/CY no-input passes (any count of families). Operator: a click for a few people over the farm passing. Exit: a read of `ask_noctx=would` on GR/CY no-input passes per family pair before arming (raw JSON-log scan: `challenge_asks` does not sum it), with the overlapping pairs apart (`hs_add` via `cv_nets_hi` and `dev_nets_desk` both read a shape's spread over networks; `hw` and `dev_nets_desk` both read `dm` on a desktop claim) | `CHALLENGE_V2_ASK_NOCTX` |
+| `noctx_wide` (the same rule, every grain) | `noctx` whatever sent the visitor to the challenge: also under a rung mark (a WAF or traffic rule at `challenge_v2`), a vhost arm with no qualifying `ask_ctx` (a manual one, `CHALLENGE_VHOST`, an automatic under-attack entry, there for a GR/CY client too), a fingerprint / geo policy. Everything else is `noctx`'s: two families, C2 / ptr1, the C6 skip, the `ask_clk` ledger (but not a marked client's ask: the rule marked the client, not the vhost), never a reject. A solve no grain covers is never asked. Acts only beside `CHALLENGE_V2_ASK_NOCTX`. `ask_by=noctx_wide` on its asks; off, `ask_noctx=would_wide`. Under a mark or a lockdown a verified good bot is not spared (`confirmGoodBot`) | SHADOW by default (2026-12-24) | 2026-12-23 00:34 → 12-24 10:10, 8 nodes: of 535 bot-like foreign passes with no real input, 292 came under a mark and 23 under a vhost arm with two families, never asked; 4 GR/CY passes, on webmail hosts, would be asked too. One family instead of two: 143 farm but ~700 unknown visitors, rejected | `CHALLENGE_V2_ASK_NOCTX_WIDE` |
 
 ### 7.3 Honest limits
 
@@ -638,8 +651,8 @@ corpus, never from memory.
 | `ref` | The page reference printed in the footer. A label, never authentication | log | 2026-12-01 (#1877) |
 | `re_solve`, `re_solve_same` | Clearances this client already got on the vhost in 10 min (IPv6: those to the same address) | SHADOW; member `re_solve` | 2026-12-04 |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | The vhost's clicked share of asks over 30 min; the C6 skip | ENFORCING (C6) | 2026-12-03 / 12-04 |
-| `ask_noctx` | `would` on a pass the noctx rule would have asked (`CHALLENGE_V2_ASK_NOCTX` off; absent where it is armed, as on the fleet since 2026-12-12 23:10) | SHADOW | 2026-12-12 |
-| `ask_by` | On a `confirm=would_ask` line: the rules that asked (`ordinary`: the members on a suspect vhost; `noctx`: members from two families with no `ask_ctx`, since 2026-12-12; `group`; `ua_stack`), `+`-joined. Summed with the asks' clicks, members, inputs, contexts and the shadow members by the MCP tool `challenge_asks` (C4) | log | 2026-12-11 |
+| `ask_noctx` | `would` on a pass the noctx rule would have asked (`CHALLENGE_V2_ASK_NOCTX` off; absent where it is armed, as on the fleet since 2026-12-12 23:10); `would_wide` under a grain only `CHALLENGE_V2_ASK_NOCTX_WIDE` covers, which needs both switches (2026-12-24) | SHADOW | 2026-12-12 |
+| `ask_by` | On a `confirm=would_ask` line: the rules that asked (`ordinary`: the members on a suspect vhost; `noctx`: members from two families with no `ask_ctx`, since 2026-12-12; `noctx_wide`, since 2026-12-24; `group`; `ua_stack`), `+`-joined. Summed with the asks' clicks, members, inputs, contexts and the shadow members by the MCP tool `challenge_asks` (C4) | log | 2026-12-11 |
 | `v2_clk` | The click: `t`, `mv`, `hv`, `dn`, `pt`, `dx`/`dy` from the button's centre, `sx`/`sy` | SHADOW (C3: a tell candidate once farms click) | 2026-12-01 |
 | `v2_confirm_shadow` | `key_only` / `no_click` re-posts | SHADOW (superseded for the ask by C2) | 2026-11-28 (#1855) |
 | Traps (`trap=<kind> bound=0\|1`) | `script_ignore`, `comment`, `css_hidden`, `decoy_button`, `hidden_field`: links and controls no person reaches. Each hit is signed for the browser's challenge (IP, UA, `cfm_chal`). `bound=1` is strong evidence of a bot, **never proof**: same-origin script on the vhost (a tenant page, an XSS) can sign one, and so can software in a person's browser (link scanners, prefetchers, antivirus extensions, autofill on the hidden field, text browsers) with that person's IP and cookie. `bound=0` attributes nothing and must never feed a decision. The decoy stays AFTER the real button and is never a second `<button>`: a second or first one would break Playwright strict locators and `page.click('button')`, an outcome change; only an untrusted click can reach the hidden element | SHADOW | 2026-12-01. 12-08: people 0; farm 89 lines, 50 of them from clients never asked or rejected |
@@ -723,7 +736,7 @@ among people with real input):
 | `CHALLENGE_V2_AUTO_VHOST` | `suspicious_vhost,uniqpaths_short,under_attack,vhost_config` | Automatic vhost sources at v2; `off` = none |
 | `CHALLENGE_V2_UNSOLICITED` | 1 | The `unsolicited` grain |
 | `CHALLENGE_V2_HW_TELLS` | 1 | `mobile_hw_lie`, `mac_hw_lie`, `linux_sw`, `mac_sw` |
-| `CHALLENGE_V2_OS_LIE` | 0 | The `os_lie` tell (§4). 0 = `os_lie=would` on the solve line only |
+| `CHALLENGE_V2_OS_LIE` | 1 | The `os_lie` tell (§4). 0 = `os_lie=would` on the solve line only |
 | `CHALLENGE_V2_INPUT_RESCUE` | 1 | The real-input rescue |
 | `CHALLENGE_GOODBOT_EXEMPT` | 1 | The good-bot waiver (and the decision-time downgrade) |
 | `CHALLENGE_CRAWLER_FILES` | 1 | `robots.txt`, `llms.txt`, `ads.txt`, `humans.txt` and root sitemaps pass an automatic vhost arm or a population floor for a plain target and a clean client ([`challenge-arming.md`](challenge-arming.md) §1.5); 0 = challenged like any page |
@@ -733,11 +746,13 @@ among people with real input):
 | `CHALLENGE_V2_CONFIRM_ASK` | 1 | The would_ask ask. 0 = the `would_ask` line only |
 | `CHALLENGE_V2_ASK_KEY` / `_RESOLVE` / `_CLK_SKIP` / `_TZ` / `_DEVNETS` | 1 each | C2, C7, C6, `tz_off`, `dev_nets_desk`. Each widens the ask; none acts with the ask off |
 | `CHALLENGE_V2_ASK_PTR1` | 0 | A one-pointermove, no-movement solve (`would_ask_in=ptr1`) asked like a no-input one; 0 = the line only (shadow) |
+| `CHALLENGE_V2_ASK_NOCTX` / `_NOCTX_WIDE` | 0 each | The noctx rule (§7.2): two member families with no suspect vhost, under `unsolicited` / `all`; `_WIDE`: under every grain (needs the first). 0 = `ask_noctx=would` / `would_wide` |
 | `CHALLENGE_V2_PATHS` | 1 | Malpath marks |
 | `CHALLENGE_PATHS_REVOKE` | 1 | Malpath clearance revocation |
 | `CHALLENGE_V2_PATHS_REJECT_BAN` | 2 | Failed visits before a malpath ban; 0 = off |
 | `CHALLENGE_UNSOLVED_HOLD` / `_LOG_REASONS` | `enforce` / `CHALLENGE_UNIQHOSTS_IP` | The unsolved-challenge hold, and the reasons kept at log |
 | `FP_POLICY` / `FP_POLICY_ALLOW_FPS` | 1 / — | Every operator fingerprint and geo policy; 0 kills all kinds |
+| `EDGE_CLIENT_DENY` | `enforce` | Who matches an armed country / ASN / ip `deny`: the daemon, with the edge's own answer compared (`log`), or the edge first (`enforce`; `docs/edge-health.md` check O) |
 | `PANEL_FP_POLICY_MODE` | `enforce` | Fingerprint `deny` on the panel ports (`off` / `logonly` / `enforce`) |
 | `EDGE_OK_IP_TTL` (was `OPENRESTY_OK_IP_TTL`) | 0 | Per-IP pass after a solve. Keep at 0 |
 | `CHALLENGE_COOKIE_LIFE` / `CHALLENGE_COOKIE_REFRESH` | `CHALLENGE_COOLDOWN` / 1 | Clearance lifetime; sliding re-mint |
@@ -860,7 +875,7 @@ tells.
 | open | **Cookie ↔ stack and in-request contradictions** (N6 step 4) | After 1–2 weeks of JA4 corpus: may a contradiction raise to a challenge (§1.2)? Name the known interceptors (`1711a4c0508c`, `2ec1d3ef0f25`, Cisco Umbrella …) so they never count |
 | open | **R1** challenge prior from IP reputation (operator-armed, default off) | R0's measured FP rate (R0 exit: 4 weeks from 2026-12-01) |
 | open | **R2** edge 403 for a corroborated datacenter key (≥ 2 nodes) | A clean month of R1 |
-| built 2026-12-15 | **C1** "Challenge + click" (`confirm` on a `challenge_v2` policy: fingerprint, ip, country, ASN; §7.1) | An emergency lever the operator arms in cfm-web with an expiry. Scope care stays: `c28caa00` is also Greek Android Chrome (3 206 e-nautilia.gr readers asked in 4 h), so a fleet-wide click on it costs people a click; per-vhost scoping is not built. A client already cleared passes a challenge or click policy until its cookie expires (60 m); a deny reaches it at once (`cfm.lua` Step 2b asks `/nginx/ippolicy` while a client deny is armed) |
+| built 2026-12-15 | **C1** "Challenge + click" (`confirm` on a `challenge_v2` policy: fingerprint, ip, country, ASN; §7.1) | An emergency lever the operator arms in cfm-web with an expiry. Scope care stays: `c28caa00` is also Greek Android Chrome (3 206 e-nautilia.gr readers asked in 4 h), so a fleet-wide click on it costs people a click; per-vhost scoping is not built. A client already cleared passes a challenge or click policy until its cookie expires (60 m); a deny reaches it at once (`cfm.lua` Step 2b matches it at the edge, or asks `/nginx/ippolicy`, while a client deny is armed) |
 | open | **C3** the click's shape (`v2_clk`) as a tell | Once farms click: farm clicks against people's; never alone |
 | open | **C5** `challenge_ask_missed` into R0 | The node side is built; the cfm-web signal type, then a read of who leaves asks unclicked on many vhosts |
 | open | **Candidate 5** `CHALLENGE_V2_ENFORCE` | A switch that turns rejects into `would_v2` and keeps the telemetry |
@@ -979,7 +994,7 @@ The humanity suffix, in order:
 | `would_ask`, `would_ask_in=key` / `=ptr1`, `ask_ctx`, `would_ask_weak` | Members, key-only / one-pointermove-no-movement marker, vhost context, weak members | solved, confirm |
 | `ask_clk`, `would_skip_clk`, `ask_skip` | Vhost click share; C6 skip | confirm, solved |
 | `ask_noctx` | The noctx rule would have asked (shadow) | solved |
-| `ask_by` | The rules that asked (ordinary / noctx / group / ua_stack) | confirm |
+| `ask_by` | The rules that asked (ordinary / noctx / noctx_wide / group / ua_stack) | confirm |
 | `hs_add`, `hs_add_by`, `would_confirm` | Shadow score and its members; the hw marker | corpus |
 | `dev_nets`, `cv_nets` | Networks per device reading / canvas hash (`64+` = capped) | corpus |
 | `ua_ch`, `tz`, `tz_cc`, `lang`, `lang_hdr`, `scr`, `cvh`, `fnt`, `fnt_os` | Consistency readings (§10) | corpus (node log only for `cvh` / `fnt`) |

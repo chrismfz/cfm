@@ -35,6 +35,8 @@ package webdetector
 // floor for uncleared clients, a deny (allowed on these kinds since
 // 2026-12-15, the operator's emergency lever) a block, which also reaches a
 // cleared client at cfm.lua Step 2b (GET /nginx/ippolicy, handleIPPolicy).
+// The edge matches a deny itself first and asks here in doubt
+// (client_deny_feed.go, EDGE_CLIENT_DENY).
 // Confirm ("Challenge + click") on a challenge_v2 policy of any kind asks the
 // covered solve for the confirm button's click (policyConfirmArm).
 //
@@ -120,6 +122,7 @@ type fpPolicyState struct {
 	byIP      []ipPolicy                   // address / CIDR → policy, most specific first
 	enabled   bool
 	allow     map[string]bool // ids never enforced (operator escape hatch)
+	denies    clientDenies    // the denies among them, for the edge (client_deny_feed.go)
 	lastSet   time.Time
 	lastSize  int
 	// geoResolver maps an IP to (countryISO, asn) for the VERIFY-side v2
@@ -232,6 +235,7 @@ func SetFingerprintPolicies(ps []FingerprintPolicy) {
 	fpPolicies.byIP = byIP
 	fpPolicies.lastSet = time.Now()
 	fpPolicies.lastSize = total
+	noteClientDeniesLocked()
 	geoLine := noteGeoDegradationLocked()
 	fpPolicies.mu.Unlock()
 
@@ -264,6 +268,7 @@ func ConfigureFingerprintPolicyEnforcement(enabled bool, allowIDs []string) {
 	fpPolicies.mu.Lock()
 	fpPolicies.enabled = enabled
 	fpPolicies.allow = allow
+	noteClientDeniesLocked()
 	geoLine := noteGeoDegradationLocked()
 	fpPolicies.mu.Unlock()
 	if geoLine != "" {
@@ -684,7 +689,7 @@ func clientDenyArmedLocked() bool {
 // handleIPPolicy answers the edge's clearance-path lookup (cfm.lua Step 2b,
 // cfm_fppolicy.lua lookup_ip):
 //
-//	GET /nginx/ippolicy?ip=<client address>&host=<host>&country=<edge ISO-2>
+//	GET /nginx/ippolicy?ip=<client address>&host=<host>&country=<edge ISO-2>[&asn=<edge ASN>&asnb=<its database's build>&asnd=1]
 //	→ {"action":"deny"|"", "armed":true|false, "ttl":30}
 //
 // A client holding a clearance cookie never reaches the decision path, where
@@ -715,7 +720,9 @@ func (b *NginxBridge) handleIPPolicy(w http.ResponseWriter, r *http.Request) {
 		// refused with a cookie where it is allowed without one: IGNORE_IPS
 		// / IGNORE_NETS and the host bypass (CHALLENGE_HOST_BYPASS).
 		if ip != "" && !b.bypassed(ip) && (host == "" || b.hostBypassFunc == nil || !b.hostBypassFunc(host)) {
-			if clientPolicyDeny(ip, strings.TrimSpace(q.Get("country"))) {
+			b.seeNativeASN(ip, q.Get("asn"), q.Get("asnb"))
+			edgeASN, edgeASNOK := decidingEdgeASN(q)
+			if clientPolicyDeny(ip, strings.TrimSpace(q.Get("country")), edgeASN, edgeASNOK) {
 				action = "deny"
 			}
 		}
@@ -730,8 +737,9 @@ func (b *NginxBridge) handleIPPolicy(w http.ResponseWriter, r *http.Request) {
 
 // clientPolicyDeny reports whether a live deny covers ip: the country the
 // edge resolved (the decision path's source) when it sent one, else the
-// daemon's own resolver's, and the ASN from the daemon's resolver.
-func clientPolicyDeny(ip, edgeCountry string) bool {
+// daemon's own resolver's, and the edge's ASN where that decides
+// (decidingEdgeASN), else the daemon's resolver's.
+func clientPolicyDeny(ip, edgeCountry string, edgeASN uint32, edgeASNOK bool) bool {
 	fpPolicies.mu.RLock()
 	resolver := fpPolicies.geoResolver
 	fpPolicies.mu.RUnlock()
@@ -741,6 +749,9 @@ func clientPolicyDeny(ip, edgeCountry string) bool {
 	}
 	if edgeCountry != "" {
 		country = edgeCountry
+	}
+	if edgeASNOK {
+		asn = uint64(edgeASN)
 	}
 	return ClientPolicy(ip, country, func() uint64 { return asn }).Action == "deny"
 }

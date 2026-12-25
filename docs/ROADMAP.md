@@ -36,9 +36,12 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   site under `/wp/` gets a rule-scoped exclude.
 - **WAF CVE detectors (`WAF_CVE`)** — [track]. Per-CVE rules in the `10000+`
   band. Never write a signature from memory.
-- **libinjection SQLi tokenizer** — [reopened 2026-12-19, logonly
-  candidate]. Decided "no" on 2026-11-18 on ~170 legitimate requests it
-  would have broken, which were counted, not read. Re-measured 2026-12-19
+- **libinjection SQLi tokenizer** — [decided 2026-12-24] not built
+  (operator). Reopen only if new logs pass the plan's bar: attacks our rules
+  miss, at least 5 to 1 over ordinary requests and from 10 client and path
+  pairs a week. The record: decided "no" on
+  2026-11-18 on ~170 legitimate requests it would have broken, which were
+  counted, not read. Re-measured 2026-12-19
   on all 8 nodes over 2.5 days (49 M requests with a query; `docs/waf.md`
   "libinjection, re-measured 2026-12-19"):
   - most of those false positives came from feeding it the **whole query
@@ -60,26 +63,17 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   nodes (`docs/waf.md` "libinjection, replayed against today's rules"). Below
   the bar the plan set (5 to 1), so the shadow is not worth its C dependency;
   the shapes it adds would fit rule 334. The plan stays in cfm-edge
-  `NATIVE-WAF.md` "libinjection in shadow". Whether to build that shadow
-  awaits the operator's decision.
+  `NATIVE-WAF.md` "libinjection in shadow", as a record.
   [decided 2026-12-22] Those shapes are not added to rule 334 (operator): 0
   false positives measured, but only 9 requests that reached a site in 3 to 7
   days. Reopen if new logs show more of them.
-
-  Next, if the operator agrees:
-  - a `logonly` family of its own, query arguments first, then body fields
-    through `cfm_body`, held from autoblock;
-  - a week of hits read against the estimate (about 7 legitimate requests
-    a day, fleet-wide) before any `challenge`;
-  - where it runs: §9f "More ideas" job 3 (the request reader in
-    `ngx_cfm`: the C library, fuzzed and under ASan), or
-    an FFI binding in cfm-edge as a first step. The edge's Lua cannot
-    tokenize as well itself;
-  - maintenance: BSD-3, upstream active (v4.0.3 fixed an XSS bypass,
-    GHSA-r97g-xfh2-h3jj).
-  - which one: the C library. Measured 2026-12-22, the Rust port
-    (`saarw/libinjectionrs`) misses 1,771 of 80,891 SQLi samples C catches
-    and is ~4x slower (`scripts/waf_corpus/libinjection_bench/README.md`).
+  Read again on 2026-12-24 at the end of the week: the same picture (17 attack
+  requests and 11 ordinary ones that no rule catches; `docs/waf.md`
+  "libinjection, the week's end").
+  If it is ever reopened: the C library, not the Rust port
+  (`saarw/libinjectionrs`), which misses 1,771 of 80,891 SQLi samples C
+  catches and is ~4x slower (measured 2026-12-22,
+  `scripts/waf_corpus/libinjection_bench/README.md`).
 
   The other half of the 2026-11-18 decision stands: a shape the rules miss
   can still get its own measured rule. Rule 301's bareword gap got one: rule
@@ -594,13 +588,18 @@ is the decision log it cites, not a chat):
        Rules move one at a time, shadow → compare → native, and a rule's
        Lua goes last. The Lua twin decides whenever the hits cannot speak
        for the body: a rule not loaded, a scan not done, a challenge-resumed
-       POST, or the burn-in pass. A hit past the window is recorded as
-       418 / 419, with their held bans.
+       POST, or the burn-in pass. A hit past the window never uses the id of a
+       rule whose twin reads the window alone: it is recorded under an id of
+       its own, `logonly` first (426, since 2026-12-24).
 
-       Phase 1 builds the engine and moves rule 416; phase 2 moves the rest
-       of the body rules. The speed gain is nil (~0.04 % of a core on
-       earth, `kind=prof`, 2026-12-21). The gains are the whole body and
-       leaving LuaJIT.
+       Phase 1 builds the engine and moves rule 416 (in shadow since
+       2026-12-21); phase 2 (402, 415, 434, 437 and 438 in shadow, and 426, the
+       first rule that reads files whole, since 2026-12-24; 421 to 425,
+       430 to 433, 435 and 436, then 403 to 405, 412, 417 and 439, since
+       2026-12-25) moves the rest of the
+       body rules. The speed gain is nil (~0.04 % of a core on earth,
+       `kind=prof`, 2026-12-21). The gains are the whole body and leaving
+       LuaJIT.
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
@@ -810,20 +809,37 @@ carries it, then removed with its `edge-native/` record:
    pre-handshake reject above needs the hello-time key this gives.
 5. **Client tables in shared memory**: `cfm_geo.lua`, `cfm_edgeban.lua`,
    `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
-   - Geo and ASN: today the country is a `resty.maxminddb` FFI call (the
-     `init` that never frees, both schemas to read: MaxMind's and
-     IPLocate's), cached per address for 90 s in `cfm_geocache`, and the
-     edge has no ASN at all (the daemon resolves it). The `maxminddb`
-     crate (read-only mmap) gives `$cfm_geo_cc` and `$cfm_asn` in the
-     access phase and drops libmaxminddb from the system dependencies.
-     Both schemas read and tested on the real files (§6); a database
-     refresh opens a new mapping per generation and never unmaps one under
-     a worker (§6, "mmap'd readers").
+   - **Geo and ASN: planned 2026-12-24, cfm-edge `NATIVE-GEO.md`**. G0 and
+     G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
+     `cfm edge geo`). G2, `cfm edge geo on`, makes the edge answer from it in
+     shadow, compared and counted (`edge_health` check N). G3, `cfm edge geo
+     native on`, lets those answers decide, the Lua and the daemon behind
+     them. Both are off by default and on at all 8 nodes since 2026-12-25 (no
+     difference in the first readings, NATIVE-GEO.md "G3 and G4 as measured").
+     G4 uses them, live the same day: the edge's own client denies, the panel
+     ports, and WAF excludes for some countries or ASNs (`docs/waf.md` "For
+     some clients only"). Left: a quiet week, then G5, the Lua and
+     libmaxminddb go. Without it the country is a `resty.maxminddb` lookup cached per
+     address for 90 s, known only from Step 2b on, and the edge has no ASN.
+     The plan: the daemon builds one table (country and ASN per range) from
+     the databases it already reads, `ngx_cfm` loads it once per node into
+     shared memory, and `$cfm_geo_cc` / `$cfm_asn` exist before the WAF. It
+     replaces this entry's first idea (the `maxminddb` crate in the
+     edge): one reader of the two formats instead of two, and no mapping a
+     worker can die on. Both schemas are read and tested on the real files
+     (§6), IPLocate's included. Measured first: memory is already shared (one
+     mmap'd copy) and the CPU is negligible, so the gain is what rules can
+     use. Its G0 (readers that prefer an old `/etc/cfm` database, the
+     updater's leftover temporary files) stands on its own.
    - The proxied-client filter (fleet feeds, `block_v4`, the allows) lives
      in the daemon because a Lua shdict cannot hold it
      (`docs/proxied-ipfilter.md`: 64 MB is ~83k entries, the feed ~268k).
-     A blob of sorted arrays, written by CFM and loaded as `cfm_certs`
-     loads, has no such limit. The edge ban store already flips atomically
+     **[measured 2026-12-25: a native copy is not worth building now]** the
+     daemon already refuses ~96% of the listed clients' requests, and the
+     bridge was unreachable in two minutes of the day, both CFM restarts
+     (numbers and what would reopen it: that doc, "A native copy?"). If it
+     is ever built: a blob of sorted arrays, written by CFM and loaded as
+     `cfm_certs` loads, has no such limit. The edge ban store already flips atomically
      in a shdict (two slots, a change journal), so it moves last, if at
      all. The order stays Step 0e's: edge ban first, allows first within
      the filter.
@@ -837,7 +853,12 @@ carries it, then removed with its `edge-native/` record:
      wrote, and a missing table or database reads "not reported", never
      "no policy". P10's rule stands: an ASN's reputation never arms alone
      (`challenge-arming.md` §6.6). The challenge itself (page, PoW,
-     verify) stays with the daemon.
+     verify) stays with the daemon. *The Deny is built (2026-12-25,
+     `EDGE_CLIENT_DENY`; on all 8 nodes and the default the same day, after
+     a test deny: 178 both deny, 0 only one): `cfm_client_deny.lua`
+     matches the daemon's list with the native country and ASN
+     (`docs/edge-health.md` check O), on the panel ports' login pages too.
+     The challenge tiers are not.*
 6. **Connection state**: the per-request readings (`cr`, `rs`, `trt`,
    `sf`, `ck`, `ho`), "Per-connection behaviour", "Slow clients", "HTTP/2
    abuse", plus a body's read rate and `tcp_info` (rtt, retransmits) as
@@ -892,11 +913,8 @@ carries it, then removed with its `edge-native/` record:
     temp file for the bridge; streamed instead (clamd INSTREAM) from the
     bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
     or absent clamd (`docs/clamav.md`) decide it.
-11. **libinjection**: [reopened 2026-12-19], §1's entry (per value, SQLi
-    only). Since rule 334 it would add 13 attack requests against 10
-    ordinary ones (2026-12-22), so it is likely not worth building.
-    It is a rule type in job 3's reader or the body rules, not a job of its
-    own.
+11. **libinjection**: [decided 2026-12-24] not built, §1's entry. Since rule
+    334 it would add 17 attack requests against 11 ordinary ones in a week.
 
 The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`, `cfm_ipkey`) goes with the

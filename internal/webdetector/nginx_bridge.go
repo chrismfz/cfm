@@ -32,6 +32,7 @@ import (
 	"bytes"
 	"cfm/internal/clam"
 	"cfm/internal/edgeban"
+	"cfm/internal/edgenative"
 	"cfm/internal/enrich"
 	"cfm/internal/logging"
 	"cfm/internal/proxyipfilter"
@@ -2118,6 +2119,7 @@ func (b *NginxBridge) recordTiming(stageA, stageB, stageC, total, queueWait time
 //	GET /nginx/status
 //	→ NginxBridgeStatus
 func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
+	edgenative.SetToken(b.cfg.Token) // edge_health reads /cfm-admin/native-stats with it
 	if !b.cfg.Enabled {
 		return nil
 	}
@@ -2148,6 +2150,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/events/batch", b.instrument("/nginx/events/batch", b.handleEventsBatch))
 	mux.HandleFunc("/nginx/fppolicy", b.instrument("/nginx/fppolicy", b.handleFpPolicy))
 	mux.HandleFunc("/nginx/ippolicy", b.instrument("/nginx/ippolicy", b.handleIPPolicy))
+	mux.HandleFunc("/nginx/clientdeny", b.instrument("/nginx/clientdeny", b.handleClientDeny))
 	mux.HandleFunc("/nginx/edgeban", b.instrument("/nginx/edgeban", b.handleEdgeBan))
 	mux.HandleFunc("/nginx/lockdown", b.instrument("/nginx/lockdown", b.handleLockdownFeed))
 	mux.HandleFunc("/nginx/clearance/revoked", b.instrument("/nginx/clearance/revoked", b.handleClearanceRevoked))
@@ -2418,6 +2421,10 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	method := strings.ToUpper(strings.TrimSpace(q.Get("method")))
 	ua := strings.TrimSpace(q.Get("ua"))
 	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
+	b.seeNativeASN(ip, q.Get("asn"), q.Get("asnb"))
+	// The ASN cfm-edge's own table gave, where it decides: then no check below
+	// looks another one up.
+	edgeASN, edgeASNOK := decidingEdgeASN(q)
 
 	// Memoized enrich lookup, shared by the country fallback here and the
 	// Challenge Access-Control asn_in check further down, so a challenged fresh
@@ -2434,6 +2441,19 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			geoLoaded = true
 		}
 		return geoResult
+	}
+	asnOf := func() uint32 {
+		if edgeASNOK {
+			return edgeASN
+		}
+		return uint32(lookupGeo().ASN)
+	}
+	// the same, but its own lookup starts no async enrich (segmentASN)
+	asnInline := func() uint32 {
+		if edgeASNOK {
+			return edgeASN
+		}
+		return segmentASN(geoLoaded, geoResult, b, ip)
 	}
 
 	if country == "" && ip != "" && b.enr != nil {
@@ -2499,7 +2519,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	groupArm, groupSpared, groupASN := false, "", uint32(0)
 	if sc := strings.TrimSpace(q.Get("scope")); len(groupIDs) > 0 && groupArmOn.Load() && (sc == "" || sc == "web") &&
 		groupArmPage(method, uri, qs) {
-		groupASN = segmentASN(geoLoaded, geoResult, b, ip)
+		groupASN = asnInline()
 		groupSpared = b.groupArmSpares(host, groupASN)
 		groupArm = groupSpared == ""
 	}
@@ -2532,7 +2552,8 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// (it is re-applied after them). The static/host bypasses above still
 	// win, as for every block here.
 	geoFloored, policyDeny := false, false
-	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(lookupGeo().ASN) }); ph.Action {
+	denySet := clientDenySet()
+	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(asnOf()) }); ph.Action {
 	case "":
 	case "deny":
 		ipAction = "block"
@@ -2712,7 +2733,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			b.ChallengeAccessNeedsVerifiedBot != nil && b.ChallengeAccessNeedsVerifiedBot(host) {
 			verifiedBot, verifiedBotChecked = b.goodBot.verified(ip, ptrFn, now), true
 		}
-		asnFn := func() uint32 { return uint32(lookupGeo().ASN) }
 		if b.ChallengeAccessExempt(ChallengeAccessInput{
 			Host:        host,
 			IP:          ip,
@@ -2722,7 +2742,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			Country:     country,
 			QueryString: qs,
 			VerifiedBot: verifiedBot,
-		}, asnFn) {
+		}, asnOf) {
 			if ipAction == "challenge" {
 				ipAction = "allow"
 			}
@@ -2755,9 +2775,12 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	if !locked && b.ChalExcludeHot != nil && ipAction != "block" && vhAction == "challenge" {
 		asnFn := func() string {
 			var n uint32
-			if geoLoaded {
+			switch {
+			case edgeASNOK:
+				n = edgeASN
+			case geoLoaded:
 				n = uint32(geoResult.ASN)
-			} else {
+			default:
 				n = b.chalExcludeASN(ip)
 			}
 			if n > 0 {
@@ -2784,7 +2807,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// covers is never spared.
 	if !locked && vhAction == "challenge" && scope == "web" && armSegmentOn.Load() && !groupArm &&
 		automaticVhostArmReason(vhReason) &&
-		segmentSpares(uint(segmentASN(geoLoaded, geoResult, b, ip)), now) &&
+		segmentSpares(uint(asnInline()), now) &&
 		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
 		vhAction = "allow"
 		// counted only when it lets the client through (a per-IP challenge
@@ -2793,6 +2816,14 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 			vhostArms.noteSegSpared(host, ip)
 			noteFlowSpared(flowSegment, host, ip, now)
 		}
+	}
+	// seg_fleet= (shadow, fleet_clean.go): still challenged here, by a vhost
+	// arm the segment arm may narrow, and the fleet's clean list would spare it.
+	if fleetClean.Load() != nil && !locked && vhAction == "challenge" && ipAction == "allow" && scope == "web" && !groupArm &&
+		automaticVhostArmReason(vhReason) &&
+		fleetWouldSpare(uint(asnInline()), now) &&
+		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
+		vhostArms.noteSegFleet(host, ip)
 	}
 
 	switch {
@@ -2816,6 +2847,11 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		// the 403 counters can skip exactly the policy's 403s
 		// (isClientPolicyDeny403) and nothing else from that client.
 		resp["policy_deny"] = true
+	}
+	if denySet != "" && denySet == clientDenySet() {
+		// The edge compares its own answer with this one
+		// (client_deny_feed.go); not when the denies changed meanwhile.
+		resp["policy_set"] = denySet
 	}
 	if pxListed {
 		resp["rule_action"] = ruleActionObserve // a matched traffic rule below replaces it
@@ -2913,6 +2949,36 @@ func (b *NginxBridge) noteChalExcludeLift(host, ip, ua, rule string, now time.Ti
 	}
 	logging.LogfCHALLENGES("[challenge][vhost] action=exclude_lift host=%s ip=%s ua=%q rule=%q note=vhost_challenge_lifted_by_exclude_file (per-host, 1/min)",
 		logToken(host), ip, ua, rule)
+}
+
+// decidingEdgeASN is the ASN the edge sent with a request, when it says that
+// one decides (asnd=1: `cfm edge geo native on`, cfm-edge NATIVE-GEO.md G3). 0
+// with true is "looked up, no record". False: an edge that has none for this
+// client, one in shadow or an older one, and the daemon looks it up as before.
+func decidingEdgeASN(q url.Values) (uint32, bool) {
+	if q.Get("asnd") != "1" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(q.Get("asn"), 10, 32)
+	return uint32(n), err == nil
+}
+
+// seeNativeASN compares the ASN cfm-edge's native table gave the edge with the
+// daemon's own (internal/edgenative: counted). An edge without the table sends
+// nothing.
+func (b *NginxBridge) seeNativeASN(ip, asn, build string) {
+	if build == "" || ip == "" {
+		return
+	}
+	f, ok := b.enr.(interface {
+		LookupASNBuild(string) (uint, string, uint64)
+	})
+	if !ok {
+		return
+	}
+	if d := edgenative.ASN.See(ip, asn, build, f.LookupASNBuild); d != "" {
+		logging.Logf("[nginx-bridge] kind=native_asn differs ip=%s %s (one line per 30s; the edge's decides where cfm edge geo native is on)", logToken(ip), d)
+	}
 }
 
 // segmentASN is the request's ASN for the segment arm: this request's geo
@@ -3576,7 +3642,13 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 	}
 	items := make([]excludeEntry, 0)
 	if b.ListWAFExcludes != nil {
-		for _, e := range b.ListWAFExcludes() {
+		list := b.ListWAFExcludes()
+		if r.URL.Query().Get("client") != "1" {
+			// A Lua that does not know country_in / asn_in would apply such an
+			// entry to every client.
+			list = everyClient(list)
+		}
+		for _, e := range list {
 			if strings.TrimSpace(e.Type) == "" || strings.TrimSpace(e.Value) == "" {
 				continue
 			}
@@ -3863,7 +3935,7 @@ func (b *NginxBridge) handleSnapshot(w http.ResponseWriter, r *http.Request) {
 		resp.Rules = b.ListTrafficRules()
 	}
 	if b.ListWAFExcludes != nil {
-		resp.WAFExcludes = b.ListWAFExcludes()
+		resp.WAFExcludes = everyClient(b.ListWAFExcludes())
 	}
 	sort.Slice(resp.IPs, func(i, j int) bool {
 		if resp.IPs[i].IP != resp.IPs[j].IP {

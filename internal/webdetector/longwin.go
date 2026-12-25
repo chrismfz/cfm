@@ -40,15 +40,18 @@ type MiniMetrics struct {
 	// ExemptFrac (P3 shadow): the share of the window's requests from those
 	// exempt clients.
 	ExemptFrac float64
-	// OwnFrac (shadow): the share of the window's requests that were the
-	// edge's own endpoints (isEdgeOwnEndpoint), which the scorer still
-	// counts as the site's traffic.
+	// OwnFrac: the share of the window's requests that were the edge's own
+	// endpoints (isEdgeOwnEndpoint). These metrics count them; NoOwn does not.
 	OwnFrac float64
-	// NoOwn (shadow, own_score_shadow.go): these metrics with the own
+	// NoOwn (own_score_shadow.go): these metrics with the own
 	// requests left out (nil when there were none: the long window then
 	// sums these metrics; nil too when nothing else was left, OwnFrac 1).
 	// Built only for the long-window feed (snapshotMiniLocked's noOwn).
 	NoOwn *MiniMetrics
+	// UniqNoGroup (shadow, group_count_shadow.go): NoOwn's address count
+	// without the clients the group challenge holds. Only meaningful in the
+	// long-window feed, like NoOwn.
+	UniqNoGroup int
 }
 
 // SuspiciousRow is the scored long-window output for CLI / API.
@@ -84,29 +87,31 @@ type SuspiciousRow struct {
 	ExemptFrac float64 `json:"exempt_frac"`
 	// OwnFrac (shadow, docs/challenge-arming.md §5.3): the share of the horizon's
 	// requests that were the edge's own endpoints (isEdgeOwnEndpoint: in
-	// practice the challenge page and the verify). The scorer still counts
-	// them as the site's: an armed vhost's own challenge traffic is part of
-	// the score that keeps it armed. OwnKnown is false when the row summed
+	// practice the challenge page and the verify). Score and UniqueIPs still
+	// count them; the automatic arm and its lift do not (armReadings, which
+	// also reads a horizon of nothing but own requests from here). OwnKnown is false when the row summed
 	// no request (no long-window row, or an empty one): own= then reads "-",
 	// not a measured zero. Rendered as own= on a suspicious_vhost auto_on,
-	// auto_off / would_lift reason=cooled and vhost_profile; read by
-	// nothing that decides.
+	// auto_off / would_lift reason=cooled and vhost_profile.
 	OwnFrac    float64 `json:"own_frac"`
 	OwnKnown   bool    `json:"own_known"`
 	BotRatioNC float64 `json:"bot_ratio_nc"`
 	ScoreNC    float64 `json:"score_nc"`
 	NCKnown    bool    `json:"nc_known"`
-	// ScoreNoOwn (shadow, own_score_shadow.go): the score with the edge's own
+	// ScoreNoOwn (own_score_shadow.go): the score with the edge's own
 	// endpoints left out of every input, summed over the horizon like the
 	// live one. NoOwnKnown is false when the horizon held nothing else (or
 	// no row): score_no_own= then reads "-". Rendered beside own=; read by
-	// nothing that decides.
+	// the automatic arm and its lift (armReadings).
 	// UniqNoOwn: the address count without the addresses whose only
 	// requests were the own ones (a uniqIP arm and its cool-down read the
 	// count, not the score).
 	ScoreNoOwn float64 `json:"score_no_own"`
 	UniqNoOwn  int     `json:"uniq_no_own"`
 	NoOwnKnown bool    `json:"no_own_known"`
+	// UniqNoGroup (shadow, group_count_shadow.go): UniqNoOwn without the
+	// clients the group challenge holds; valid with NoOwnKnown. Log lines only.
+	UniqNoGroup int `json:"-"`
 
 	// SolverFarm is true while challenge_solver_farm currently sees a
 	// distributed solver farm on this vhost. Stamped by the API handlers, not
@@ -187,6 +192,8 @@ type bucket struct {
 	// NoOwn: the same bucket built from MiniMetrics.NoOwn (score_no_own,
 	// shadow); nil while no tick carried one.
 	NoOwn *bucket
+	// UniqNoGroup: the max, like Uniq (uniq_no_group, shadow).
+	UniqNoGroup int
 }
 
 
@@ -298,6 +305,9 @@ func (b *bucket) add(m MiniMetrics, sec float64) {
     if m.UniqueIPs > b.Uniq {
         b.Uniq = m.UniqueIPs
     }
+    if m.UniqNoGroup > b.UniqNoGroup {
+        b.UniqNoGroup = m.UniqNoGroup
+    }
     if m.ErrRatio > 0 {
         b.ErrRatio = m.ErrRatio
     }
@@ -370,6 +380,9 @@ func (agg *bucket) merge(b *bucket) {
 			agg.C499+= b.C499
 			if b.Uniq > agg.Uniq {
 				agg.Uniq = b.Uniq
+			}
+			if b.UniqNoGroup > agg.UniqNoGroup {
+				agg.UniqNoGroup = b.UniqNoGroup
 			}
 			if b.ErrRatio > 0 {
 				agg.ErrRatio = b.ErrRatio
@@ -698,6 +711,7 @@ func (lw *LongWindow) withNC(row SuspiciousRow, sig Signals, b bucket) Suspiciou
 		row.NoOwnKnown = true
 		row.ScoreNoOwn = lw.scorer.Score(bucketSignals(*b.NoOwn, lw.horizonSec())).Score
 		row.UniqNoOwn = b.NoOwn.Uniq
+		row.UniqNoGroup = b.UniqNoGroup
 	}
 	if b.ReqNC < ncMinReq {
 		return row

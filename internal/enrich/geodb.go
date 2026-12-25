@@ -25,6 +25,8 @@ type geoDB interface {
 	// ("" when the database has none); ok is false when the address has no
 	// country record.
 	country(ip net.IP) (iso, name, city string, ok bool)
+	// build is when the database was made (Unix time, its build_epoch).
+	build() uint64
 	Close() error
 }
 
@@ -61,7 +63,7 @@ func warnOpenOnce(path string, err error) {
 	if _, seen := openFailWarned.LoadOrStore(path+"\x00"+err.Error(), struct{}{}); seen {
 		return
 	}
-	logging.Logf("[enrich] WARNING: cannot load geo database %s: %v — its lookups (ASN or country) stay empty until it is replaced", path, err)
+	logging.Logf("[enrich] WARNING: cannot load geo database %s: %v — skipped until it is replaced; another directory's copy or the one already loaded is used, and without one its lookups (ASN or country) are empty", path, err)
 }
 
 func openGeoDBQuiet(path string) (geoDB, error) {
@@ -130,6 +132,9 @@ type maxmindCountryFields struct {
 		Names maxmindName `maxminddb:"names"`
 	} `maxminddb:"city"`
 }
+
+func (d maxmindDB) build() uint64  { return uint64(d.r.Metadata.BuildEpoch) }
+func (d iplocateDB) build() uint64 { return uint64(d.r.Metadata.BuildEpoch) }
 
 func (d maxmindDB) asn(ip net.IP) (uint, string, bool) {
 	var rec maxmindASNFields

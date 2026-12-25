@@ -157,6 +157,8 @@ func (u *Updater) checkOnce(ctx context.Context, logf func(string, ...any)) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 
+	u.removeStaleTemps(time.Now(), logf)
+
 	st, _ := u.loadState()
 	if st == nil {
 		st = &state{
@@ -427,6 +429,39 @@ func extractFromTarGZ(r io.Reader, dir, outBase, outPath, edition string) error 
 		return streamToAtomicFile(tr, dir, outBase, outPath)
 	}
 	return fmt.Errorf("no .mmdb found in archive for %s", edition)
+}
+
+// tempName matches the names streamToAtomicFile's os.CreateTemp makes.
+var tempName = regexp.MustCompile(`\.mmdb\.tmp-[0-9]+$`)
+
+// staleTempAge is far past any download that can still be running (each is
+// bounded by HTTPTimeout).
+const staleTempAge = time.Hour
+
+// removeStaleTemps deletes the temporary files of downloads that a daemon
+// stop cut short. Nothing else ever removed them: seven, about 270 MB, sat on
+// four nodes in December 2026. Best effort.
+func (u *Updater) removeStaleTemps(now time.Time, logf func(string, ...any)) {
+	ents, err := os.ReadDir(u.cfg.Dir)
+	if err != nil {
+		return
+	}
+	age := max(staleTempAge, 2*u.cfg.HTTPTimeout)
+	for _, ent := range ents {
+		if !tempName.MatchString(ent.Name()) || !ent.Type().IsRegular() {
+			continue
+		}
+		fi, err := ent.Info()
+		if err != nil || now.Sub(fi.ModTime()) < age {
+			continue
+		}
+		if err := os.Remove(filepath.Join(u.cfg.Dir, ent.Name())); err != nil {
+			logf("[maxmind] cannot remove the leftover %s: %v", ent.Name(), err)
+			continue
+		}
+		logf("[maxmind] removed the leftover of an interrupted download: %s (%d bytes, %s)",
+			ent.Name(), fi.Size(), fi.ModTime().Format("2006-01-02"))
+	}
 }
 
 func streamToAtomicFile(r io.Reader, dir, outBase, outPath string) error {

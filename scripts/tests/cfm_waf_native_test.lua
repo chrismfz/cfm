@@ -3,7 +3,12 @@
 -- (with its fallbacks: no line, not done, a rule this worker did not load,
 -- a challenge-resumed POST), and rule 416 under the source switch: shadow
 -- logs a disagreement (kind=waf_parity) and the Lua decides; native takes the
--- engine's tag plus the Lua's Content-Type class; lua never asks.
+-- engine's tag plus the Lua's Content-Type class; lua never asks. Then rule 402
+-- in shadow, compared only past its Content-Type gate, with why= on its lines,
+-- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
+-- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
+-- two answers, then rule 434, and 421 to 425, 430 to 433, 435 and 436. Last the
+-- scored ones, 403 to 405, 412, 417 and 439.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -28,6 +33,8 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
+local SHIPPED_426 = waf.get_config().rule_upload_content_whole -- before set_only
+
 local SET = "0123456789ab"
 local LINE = "v=1 set=" .. SET .. " done=1 416:PHP_FILE;t=raw_head;o=0;past=0"
 local NONE = "v=1 set=" .. SET .. " done=1"
@@ -40,6 +47,8 @@ do
         and next(p.past) == nil and next(p.nr) == nil, "416 hit parsed")
   local q = waf.native_parse("v=1 set=" .. SET .. " done=1 9:X;t=header;k=x-a;o=3;past=1")
   check(q and q.past[9] and q.past[9].t == "header" and q.hits[9] == nil, "past=1 and a key: not a hit of the rule")
+  check(q and q.past[9].k == "x-a" and q.past[9].o == 3, "its key and offset")
+  check(p and p.hits[416].k == nil and p.hits[416].o == 0, "no key")
   -- an id may stand once on each side of the window
   q = waf.native_parse(NONE .. " 9:IN;t=raw;o=3;past=0 9:FAR;t=raw;o=40000;past=1")
   check(q and q.hits[9].tag == "IN" and q.past[9].tag == "FAR", "one hit inside, one past")
@@ -126,7 +135,7 @@ check(cfg.native_source and cfg.native_source[416] == "shadow", "416 ships in sh
 waf._native_set_loaded(yes)
 local function parity_lines()
   local n = 0
-  for _, l in ipairs(logged) do if l:find("kind=waf_parity", 1, true) then n = n + 1 end end
+  for _, l in ipairs(logged) do if l:find("kind=waf_parity ", 1, true) then n = n + 1 end end
   return n
 end
 
@@ -250,6 +259,965 @@ do
   check((S.by_id[416] or {}).compared == 1, "a new window starts from zero")
 end
 
+-- ── Rule 402 in shadow ───────────────────────────────────────────────────────
+do
+  check(cfg.native_source[402] == "shadow", "402 ships in shadow")
+  set_only({ rule_upload_content = "block" })
+  waf._native_set_loaded(function(set, _, id) return (set == SET and (id == 402 or id == 416)) and 1 or 0 end)
+  ngx.now = function() return 9000 end
+  local function hit402(tag) return NONE .. " 402:" .. tag .. ";t=raw;o=0;past=0" end
+  local function form(parts, ct)
+    local b = {}
+    for _, p in ipairs(parts) do
+      b[#b + 1] = "--b\r\nContent-Disposition: form-data; " .. p[1] .. "\r\n\r\n" .. p[2] .. "\r\n"
+    end
+    return upload(ct or "multipart/form-data; boundary=b", table.concat(b) .. "--b--\r\n")
+  end
+  local FILE = 'name="f"; filename="a.jpg"'
+  local function ask(line, c)
+    ngx.var.cfm_waf_hits = line
+    local n = parity_lines()
+    local h, r = waf.check(c)
+    local added = parity_lines() - n
+    return h and r or nil, added, added > 0 and logged[#logged] or ""
+  end
+  local C = function() return waf._native_summary.by_id[402] or {} end
+  local PHP, SG = "WAF_UPLOAD_CONTENT:UPLOAD_PHP_TAG", "WAF_UPLOAD_CONTENT:UPLOAD_PHP_SUPERGLOBAL"
+
+  local r, n = ask(hit402("UPLOAD_PHP_TAG"), form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().both_hit == 1, "402, both hit: " .. tostring(r))
+  r, n = ask(NONE, form({ { FILE, "hello" } }))
+  check(r == nil and n == 0 and C().compared == 2 and C().agree == 2, "402, both miss")
+  -- the engine alone: no hit, one line, and why= says what the Lua read
+  local l
+  r, n, l = ask(hit402("UPLOAD_PHP_TAG"), form({ { FILE, "hello" } }))
+  check(r == nil and n == 1 and C().native_only == 1, "402, native only: the Lua decides")
+  check(l:find("rule=402 lua=- native=UPLOAD_PHP_TAG ", 1, true) and
+        l:find(" request_id=%- why=ct:form,ctl:1,len:%d+,files:1,joined:0$"), "402, native only: " .. l)
+  -- the Lua alone: it decides
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 1 and l:find(",php:%d+$"), "402, Lua only: " .. l)
+  r, n, l = ask(NONE, form({ { FILE, "<?=system('id')" } }))
+  check(r == PHP and n == 1 and l:find(",short:1$"), "402, a short echo: " .. l)
+  -- the expected classes, each with its own mark: no filename, a name PHP refuses
+  r, n, l = ask(NONE, form({ { FILE, "x" }, { 'name="g"; filename=""', "<? eval($_POST[1]);" } }))
+  check(r == SG and n == 1 and l:find(",part:2@%d+,fn:empty,name:ok$"), "402, a part without a filename: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="a]"; filename="a"', "x" }, { FILE, "<? eval($_POST[1]);" } }))
+  check(r == SG and n == 1 and l:find(",part:2@%d+,fn:set,name:bad$"), "402, behind a refused name: " .. l)
+  -- another tag: two hits, and a disagreement
+  local both = C().both_hit
+  r, n, l = ask(hit402("UPLOAD_IMAGEMAGICK_MVG"), form({ { 'name="g"; filename=""', "<? $_GET push graphic-context" } }))
+  check(r == SG and n == 1 and C().both_hit == both + 1 and l:find(",mvg:%d+,part:1@"), "402, another tag: " .. l)
+  -- the media type PHP reads is not multipart, though 402's gate passes
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }, "text/plain; x=multipart/form-data; boundary=b"))
+  check(r == PHP and n == 1 and l:find("why=ct:other,", 1, true), "402, another media type: " .. l)
+  -- an empty first Content-Type line
+  local c = form({ { FILE, "<?php x" } })
+  c.headers["content-type"] = { "", "multipart/form-data; boundary=b" }
+  r, n, l = ask(NONE, c)
+  check(r == PHP and n == 1 and l:find("why=ct:form,ctl:2,ctl1:empty,", 1, true), "402, an empty first line: " .. l)
+  -- the other marks: a JSP opener; two readings joined (more files than PHP's
+  -- default limit), the part's number above it; code past the 2 KB is no part
+  r, n, l = ask(NONE, form({ { FILE, "<jsp:x" } }))
+  check(n == 1 and l:find(",joined:0,jsp:%d+$"), "402, a JSP opener: " .. l)
+  local many = {}
+  for i = 1, 21 do many[i] = { 'name="f"; filename="a"', i == 21 and "<? $_GET" or "" } end
+  r, n, l = ask(NONE, form(many))
+  check(r == SG and n == 1 and l:find(",files:42,joined:1,part:21@%d+,fn:set,name:ok$"), "402, 21 files: " .. l)
+  r, n, l = ask(hit402("UPLOAD_PHP_TAG"), form({ { FILE, ("."):rep(2048) }, { FILE, "<? $_GET" } }))
+  check(r == nil and n == 1 and l:find(",files:2,joined:0$"), "402, code past 2 KB is not named: " .. l)
+  -- why= holds numbers and fixed words only, never the body's or a name's bytes
+  r, n, l = ask(NONE, form({ { 'name="zzname"; filename="zzfile"', "<? zzbody $_GET" } }))
+  check(n == 1 and not l:find("zz", 1, true), "402, no byte of the body in the line: " .. l)
+
+  -- the engine had no parts (cfm_body off): the Lua's, counted, no line
+  local cmp = C().compared
+  r, n = ask(NONE .. " nr=402", form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().nr == 1 and C().compared == cmp, "402, nr=402")
+  -- an engine 1 (402 left out), a resumed POST, an older edge
+  waf._native_set_loaded(yes)
+  r, n = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().not_loaded == 1, "402, engine 1")
+  waf._native_set_loaded(function() return 1 end)
+  ngx.ctx.cfm_resumed_post = true
+  r, n = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().resumed == 1, "402, a resumed POST")
+  ngx.ctx.cfm_resumed_post = nil
+  r, n = ask(nil, form({ { FILE, "<?php x" } }))
+  check(r == PHP and n == 0 and C().no_line == 1, "402, no line")
+  -- not compared: outside the Content-Type gate, an exclude, critical_only,
+  -- a plugin upload in wp-admin (402 stands down there)
+  local before = C().compared
+  r = ask(NONE, form({ { FILE, "<?php x" } }, "application/x-www-form-urlencoded"))
+  check(r == nil and C().compared == before, "402, no multipart: not compared")
+  c = form({ { FILE, "<?php x" } }); c.skip_rule_ids = { [402] = true }
+  r, n = ask(NONE, c)
+  check(r == nil and n == 0 and C().compared == before, "402, excluded")
+  c = form({ { FILE, "<?php x" } }); c.critical_only = true
+  r, n = ask(NONE, c)
+  check(r == nil and n == 0 and C().compared == before, "402, critical_only")
+  c = form({ { FILE, "<?php x" } }); c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin"
+  r, n = ask(NONE, c)
+  check(r == nil and n == 0 and C().compared == before, "402, a plugin upload")
+
+  -- a fault in why() costs the token, never the request
+  local det = require("cfm_waf_detectors")
+  local why = det.upload_content_why
+  det.upload_content_why = function() error("x") end
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }))
+  det.upload_content_why = why
+  check(r == PHP and n == 1 and l:sub(-10) == " why=error", "402, a fault in why(): " .. l)
+
+  -- 30 lines a minute per rule: a flood of 402's hides none of 416's
+  ngx.now = function() return 9060 end
+  local total = 0
+  for _ = 1, 40 do local _, k = ask(NONE, form({ { FILE, "<?php x" } })); total = total + k end
+  check(total == 30, "402, at most 30 lines a minute: " .. total)
+  set_only({ rule_php_file_body = "logonly" })
+  _, n = ask(NONE, upload("application/octet-stream", SHELL))
+  check(n == 1, "416 still has its line")
+end
+
+-- ── Rule 415 in shadow ───────────────────────────────────────────────────────
+do
+  local det = require("cfm_waf_detectors")
+  check(cfg.native_source[415] == "shadow", "415 ships in shadow")
+  set_only({ rule_upload_content_deep = "block" })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local minute = 100
+  local function form(parts, ct)
+    local b = {}
+    for _, p in ipairs(parts) do
+      b[#b + 1] = "--b\r\nContent-Disposition: form-data; " .. p[1] .. "\r\n\r\n" .. p[2] .. "\r\n"
+    end
+    return upload(ct or "multipart/form-data; boundary=b", table.concat(b) .. "--b--\r\n")
+  end
+  local function hit415(tag) return NONE .. " 415:" .. tag .. ";t=file;k=f;o=0;past=0" end
+  local C = function() return waf._native_summary.by_id[415] or {} end
+  -- the reason of one check, how many parity lines it wrote and the last one; the
+  -- counts C() are this check's alone
+  local function ask(line, c)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[415] = nil
+    ngx.var.cfm_waf_hits = line
+    local n = parity_lines()
+    local h, r = waf.check(c)
+    local added = parity_lines() - n
+    return h and r or nil, added, added > 0 and logged[#logged] or ""
+  end
+  local W, DEEP, CHANCE, JSP = "WAF_UPLOAD_CONTENT:", "UPLOAD_PHP_TAG_DEEP", "UPLOAD_PHP_TAG_CHANCE", "UPLOAD_JSP_TAG_DEEP"
+  local FILE = 'name="f"; filename="a.JPG"'
+  local JPG = "\255\216\255"
+  local BYTES = JPG .. "<?abc(\255" -- a call as far as the check reads, no statement
+  local function roundcube(c)
+    c.host, c.raw_uri, c.args = "webmail.example.gr", "/cpsess1/3rdparty/roundcube/?_action=upload", "_action=upload"
+    return c
+  end
+
+  -- both hit: compared without the extension, which the reason keeps
+  local r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(3000) .. "<?php x" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().both_hit == 1 and C().agree == 1, "415, both hit: " .. tostring(r))
+  r, n = ask(hit415(JSP), form({ { FILE, "<jsp:x" } }))
+  check(r == W .. JSP .. ":jpg" and n == 0 and C().agree == 1, "415, both a JSP")
+  r, n = ask(NONE, form({ { FILE, "hello" } }))
+  check(r == nil and n == 0 and C().agree == 1 and C().both_hit == nil, "415, both miss")
+  -- a short tag only chance put there blocks on an ordinary endpoint
+  r, n = ask(hit415(CHANCE), form({ { FILE, BYTES } }))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().both_hit == 1, "415, chance counts here: " .. tostring(r))
+  -- and not in Roundcube: the Lua lets it go, and both saw it
+  r, n = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES } })))
+  check(r == nil and n == 0 and C().both_hit == 1 and C().agree == 1, "415, let go and seen by both")
+  -- the Lua blocks on code and the engine saw only chance bytes: it missed the
+  -- code, though the Lua's tag is the one a chance match gets
+  r, n, l = ask(hit415(CHANCE), form({ { FILE, JPG .. "<?$a=f();" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().differ == 1 and l:find("lua=" .. DEEP .. " native=" .. CHANCE .. " ", 1, true),
+    "415, code the engine took for chance: " .. l)
+  r, n, l = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES }, { FILE, "<?php x" } })))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().differ == 1, "415, let go, then code the engine missed: " .. l)
+  -- let go by the Lua, and the engine saw nothing, or code: it says so
+  r, n, l = ask(NONE, roundcube(form({ { FILE, BYTES } })))
+  check(r == nil and n == 1 and C().lua_only == 1 and l:find("rule=415 lua=" .. CHANCE .. " native=- ", 1, true),
+    "415, let go and not seen: " .. l)
+  r, n, l = ask(hit415(DEEP), roundcube(form({ { FILE, BYTES } })))
+  check(r == nil and n == 1 and l:find("lua=" .. CHANCE .. " native=" .. DEEP .. " ", 1, true), "415, let go, code there: " .. l)
+  -- a file let go hides no other one's hit, and is no tag then
+  r, n = ask(hit415(DEEP), roundcube(form({ { FILE, BYTES }, { FILE, "<?php x" } })))
+  check(r == W .. DEEP .. ":jpg" and n == 0, "415, let go, then code")
+  r, n = ask(hit415(JSP), roundcube(form({ { FILE, BYTES .. "<jsp:x" } })))
+  check(r == W .. JSP .. ":jpg" and n == 0, "415, let go, then a JSP in the same file")
+
+  -- WordPress's media upload goes file by file: every file must have a media
+  -- extension, and the engine's _CHANCE names one file. The Lua decides.
+  local function media(second)
+    local c = form({ { 'name="_wpnonce"', "1" }, { 'name="async-upload"; filename="a.jpg"', BYTES },
+                     { 'name="g"; filename="' .. second .. '"', BYTES } })
+    c.uri, c.raw_uri = "/wp-admin/async-upload.php", "/wp-admin/async-upload.php"
+    c.headers["cookie"] = "wordpress_logged_in_x=1"
+    return c
+  end
+  r, n = ask(hit415(CHANCE), media("b.png"))
+  check(r == nil and n == 0 and C().both_hit == 1, "415, media files only: " .. tostring(r))
+  r, n = ask(hit415(CHANCE), media("b.xyz"))
+  check(r == W .. DEEP .. ":xyz" and n == 0 and C().both_hit == 1, "415, not every file a media file: " .. tostring(r))
+  cfg.native_source[415] = "native"
+  r = ask(hit415(CHANCE), media("b.xyz"))
+  check(r == W .. DEEP .. ":xyz", "415, source native: the Lua still decides")
+  r = ask(NONE, form({ { FILE, "<?php x" } }))
+  check(r == W .. DEEP .. ":jpg", "415, source native, the engine clean: the Lua still decides")
+  r = ask(hit415(DEEP), form({ { FILE, "hello" } }))
+  check(r == nil, "415, source native, the engine alone: no hit")
+  cfg.native_source[415] = "shadow"
+
+  -- one side alone, with how the Lua read it
+  r, n, l = ask(hit415(CHANCE), form({ { FILE, "hello" } }))
+  check(r == nil and n == 1 and C().native_only == 1 and l:find("lua=- native=" .. CHANCE .. " ", 1, true)
+        and l:find(" why=ct:form,ctl:1,len:%d+,files:1,joined:0$"), "415, native only: " .. l)
+  r, n, l = ask(NONE, form({ { FILE, "x" }, { FILE, "<?php x" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().lua_only == 1 and l:find(",files:2,joined:0,php:2@%d+/set/ok$"),
+    "415, Lua only: " .. l)
+  -- the expected classes: a chance opener in front of a JSP, two files, a part
+  -- PHP does not store
+  r, n, l = ask(hit415(JSP), form({ { FILE, BYTES .. "<jsp:x" } }))
+  check(r == W .. DEEP .. ":jpg" and n == 1 and C().both_hit == 1
+        and l:find("lua=" .. DEEP .. " native=" .. JSP .. " ", 1, true)
+        and l:find(",chance:1@(%d+)/set/ok,jsp:1@%1/set/ok$"), "415, chance and a JSP: " .. l)
+  r, n, l = ask(hit415(DEEP), form({ { FILE, "<jsp:x" }, { FILE, "<?php x" } }))
+  check(r == W .. JSP .. ":jpg" and n == 1 and l:find(",php:2@%d+/set/ok,jsp:1@%d+/set/ok$"), "415, two files: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="f"; filename=""', "<?php x" } }))
+  check(r == W .. DEEP .. ":none" and n == 1 and l:find(",php:1@%d+/empty/ok$"), "415, no filename: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="a]"; filename="a"', "x" }, { FILE, "<?=system('id')" } }))
+  check(n == 1 and l:find(",short:2@%d+/set/bad$"), "415, behind a refused name: " .. l)
+  -- code and chance apart: chance let go in file 1, code in a part PHP drops
+  r, n, l = ask(hit415(CHANCE), roundcube(form({ { FILE, BYTES }, { 'name="f"; filename=""', "<?=system('id')" } })))
+  check(r == W .. DEEP .. ":none" and n == 1 and l:find(",short:2@%d+/empty/ok,chance:1@%d+/set/ok$"),
+    "415, chance, then code PHP does not store: " .. l)
+  -- the first file with each opener is the one named
+  r, n, l = ask(NONE, form({ { FILE, BYTES }, { FILE, BYTES }, { FILE, "<?php x" }, { FILE, "<?php x" } }))
+  check(n == 1 and l:find(",php:3@%d+/set/ok,chance:1@%d+/set/ok$"), "415, the first php and chance: " .. l)
+  r, n, l = ask(NONE, form({ { FILE, "<?=f();" }, { FILE, "<?=f();" }, { FILE, "<jsp:x" }, { FILE, "<jsp:x" } }))
+  check(n == 1 and l:find(",short:1@%d+/set/ok,jsp:3@%d+/set/ok$"), "415, the first short and jsp: " .. l)
+  r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(16384) .. "<?php x" } }))
+  check(r == nil and n == 1 and l:find(",files:1,joined:0$"), "415, a file that goes past 16 KB: " .. l)
+  r, n, l = ask(hit415(DEEP), form({ { FILE, ("."):rep(16384) }, { FILE, "<?php x" } }))
+  check(r == nil and n == 1 and l:find(",files:2,joined:0$"), "415, past 16 KB is not named: " .. l)
+  r, n, l = ask(NONE, form({ { 'name="zzname"; filename="zzfile.zze"', "<?php zzbody" } }))
+  check(n == 1 and not l:find("zz", 1, true), "415, no byte of the body in the line: " .. l)
+  local why = det.upload_content_deep_why
+  det.upload_content_deep_why = function() error("x") end
+  r, n, l = ask(NONE, form({ { FILE, "<?php x" } }))
+  det.upload_content_deep_why = why
+  check(r == W .. DEEP .. ":jpg" and n == 1 and l:sub(-10) == " why=error", "415, a fault in why(): " .. l)
+
+  -- not compared, and the Lua as before: another reach than the engine's 16 KB (a
+  -- type beside multipart in the Content-Type, an operator's budget)
+  local function apart(line, c, what)
+    local rr, nn = ask(line, c)
+    check(nn == 0 and next(C()) == nil, "415, not compared: " .. what)
+    return rr
+  end
+  local PHP = { { FILE, "<?php x" } }
+  check(det.upload_content_deep_compared({ ["content-type"] = "multipart/form-data; boundary=b" }), "415, 16 KB")
+  r = apart(NONE, form(PHP, "multipart/form-data; boundary=b; x=application/json"), "a JSON type too")
+  check(r == W .. DEEP .. ":jpg", "415, a JSON type too: the Lua's hit")
+  local budget = cfg.body_scan_budget.multipart
+  cfg.body_scan_budget.multipart = 8192
+  r = apart(NONE, form(PHP), "an operator's budget")
+  check(r == W .. DEEP .. ":jpg", "415, an operator's budget: the Lua's hit")
+  cfg.body_scan_budget.multipart = budget
+  -- the most of a body cfm.lua hands over (32 KB here) is below what the engine reads
+  local bytes = det.NATIVE_415_BYTES
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = 65536, 65536
+  r = apart(NONE, form(PHP), "a lower body cap")
+  check(r == W .. DEEP .. ":jpg", "415, a lower body cap: the Lua's hit")
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = 32768, 32768
+  check(det.upload_content_deep_compared({ ["content-type"] = "multipart/form-data; boundary=b" }), "415, the cap itself")
+  det.NATIVE_415_BYTES, cfg.body_scan_budget.multipart = bytes, budget
+  check(apart(NONE, form(PHP, "text/plain"), "no multipart") == nil, "415, no multipart")
+  check(apart(NONE, form(PHP, "application/xml"), "XML, 16 KB too") == nil, "415, XML")
+  local c = form(PHP); c.skip_rule_ids = { [415] = true }
+  check(apart(NONE, c, "excluded") == nil, "415, excluded")
+  c = form(PHP); c.critical_only = true
+  check(apart(NONE, c, "critical_only") == nil, "415, critical_only")
+  c = form(PHP); c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin"
+  check(apart(NONE, c, "a plugin upload") == nil, "415, a plugin upload")
+
+  -- the engine has no answer: the Lua's, counted, no line
+  r, n = ask(NONE .. " nr=415", form(PHP))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().nr == 1 and C().compared == nil, "415, nr=415")
+  waf._native_set_loaded(function(_, _, id) return id ~= 415 and 1 or 0 end)
+  r, n = ask(NONE, form(PHP))
+  check(r == W .. DEEP .. ":jpg" and n == 0 and C().not_loaded == 1, "415, engine 2")
+end
+
+-- ── Rule 426: an uploaded file read whole ────────────────────────────────────
+do
+  local det = require("cfm_waf_detectors")
+  check(cfg.native_source[426] == "shadow", "426 ships in shadow")
+  check(SHIPPED_426 == "logonly", "426 ships logonly: " .. tostring(SHIPPED_426))
+  local W = "WAF_UPLOAD_CONTENT:WHOLE_"
+  local minute = 200
+  local function fresh() minute = minute + 1; ngx.now = function() return minute * 300 end end
+  local function form(parts, ct)
+    local b = {}
+    for _, p in ipairs(parts) do
+      b[#b + 1] = "--b\r\nContent-Disposition: form-data; " .. p[1] .. "\r\n\r\n" .. p[2] .. "\r\n"
+    end
+    return upload(ct or "multipart/form-data; boundary=b", table.concat(b) .. "--b--\r\n")
+  end
+  local FILE = 'name="f"; filename="a.PNG"'
+  local PAST = " 426:WHOLE_IMAGEMAGICK_MVG;t=file;k=f;o=40020;past=1"
+  local JSP_IN = " 426:WHOLE_JSP_TAG;t=file;k=f;o=80;past=0"
+  local function lines(what)
+    local n, last = 0, nil
+    for _, l in ipairs(logged) do if l:find(what, 1, true) then n, last = n + 1, l end end
+    return n, last
+  end
+  -- hit, action, reason, rule id of one check; how many evidence and parity lines
+  local function ask(line, c)
+    fresh()
+    ngx.var.cfm_waf_hits = line
+    local e, p = lines("evidence rule=426 "), lines("kind=waf_parity rule=426 ")
+    local hit, reason, _, action, _, rid = waf.check(c)
+    if not hit then reason, action, rid = nil, nil, nil end
+    local e2, last = lines("evidence rule=426 ")
+    return reason, action, rid, e2 - e, lines("kind=waf_parity rule=426 ") - p, last or ""
+  end
+  local C = function() return waf._native_summary.by_id[426] or {} end
+  local function forget() waf._native_summary.by_id[426] = nil end
+  local clean = form({ { FILE, "hello" } })
+  set_only({ rule_upload_content_whole = "logonly" })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+
+  -- past the window: the engine's match is 426's own hit, logonly, tagged _PAST
+  local r, a, id, ev, pa, l = ask(NONE .. PAST, clean)
+  check(r == W .. "IMAGEMAGICK_MVG_PAST" and a == "logonly" and id == 426, "426, past: " .. tostring(r) .. " " .. tostring(a) .. " " .. tostring(id))
+  check(ev == 1 and l:find('value="o=40020 part=f"', 1, true) ~= nil, "426, past: the evidence: " .. l)
+  check(pa == 0 and C().past == 1 and C().compared == 1 and C().agree == 1, "426, past: two misses in the window agree")
+  -- the engine without the window's answer (nr=): its match past it still counts
+  r = ask(NONE .. " nr=426" .. PAST, clean)
+  check(r == W .. "IMAGEMAGICK_MVG_PAST" and C().nr == 1, "426, nr= and past")
+
+  -- inside it the Lua decides, whatever the engine says
+  local jsp = form({ { FILE, "x <JSP:include" } })
+  r, a, id, ev, pa, l = ask(NONE .. JSP_IN, jsp)
+  check(r == W .. "JSP_TAG" and pa == 0 and C().both_hit == 1, "426, both hit: " .. tostring(r))
+  check(ev == 1 and l:find('value="ext=png"', 1, true) ~= nil, "426: the file's extension: " .. l)
+  r, a, id, ev, pa = ask(NONE, jsp)
+  check(r == W .. "JSP_TAG" and pa == 1 and C().lua_only == 1, "426, Lua only")
+  r, a, id, ev, pa = ask(NONE .. JSP_IN, clean)
+  check(r == nil and pa == 1 and ev == 0 and C().native_only == 1, "426, native only in the window: no hit")
+  -- both sides: one hit, the window's
+  r, a, id, ev = ask(NONE .. JSP_IN .. PAST, jsp)
+  check(r == W .. "JSP_TAG" and ev == 1 and C().past == 1, "426, in the window and past it: " .. tostring(r))
+
+  -- nobody to say it: no engine, not loaded, a resumed POST, the switch at lua
+  r = ask(nil, clean)
+  check(r == nil and C().no_line == 1, "426, no line")
+  waf._native_set_loaded(yes)
+  r = ask(NONE .. PAST, clean)
+  check(r == nil and C().not_loaded == 1, "426, not loaded: a past match is nobody's")
+  waf._native_set_loaded(function() return 1 end)
+  ngx.ctx.cfm_resumed_post = true
+  r = ask(NONE .. PAST, clean)
+  check(r == nil and C().resumed == 1, "426, a resumed POST")
+  ngx.ctx.cfm_resumed_post = nil
+  cfg.native_source[426] = "lua"
+  r = ask(NONE .. PAST, clean)
+  check(r == nil, "426, source lua: the engine is not read")
+  r = ask(NONE .. PAST, jsp)
+  check(r == W .. "JSP_TAG", "426, source lua: the window is")
+  cfg.native_source[426] = "shadow"
+
+  -- where it stands down: excludes, critical_only, installers, no multipart
+  forget()
+  local c = form({ { FILE, "hello" } }); c.skip_rule_ids = { [426] = true }
+  r, a, id, ev = ask(NONE .. PAST, c)
+  check(r == nil and ev == 0 and next(C()) == nil, "426, excluded")
+  c = form({ { FILE, "hello" } }); c.critical_only = true
+  r, a, id, ev = ask(NONE .. PAST, c)
+  check(r == nil and ev == 0 and next(C()) == nil, "426, critical_only")
+  c = form({ { FILE, "hello" } }); c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin"
+  check(ask(NONE .. PAST, c) == nil, "426, a plugin upload")
+  check(ask(NONE .. PAST, form({ { FILE, "hello" } }, "text/plain")) == nil, "426, no multipart")
+  waf.set_rule("rule_upload_content_whole", "disabled")
+  check(ask(NONE .. PAST, clean) == nil, "426, disabled")
+  waf.set_rule("rule_upload_content_whole", "logonly")
+
+  -- a past match of the rules whose twin reads the window alone is no hit
+  set_only({ rule_upload_content = "block", rule_php_file_body = "block" })
+  check(ask(NONE .. " 402:UPLOAD_JSP_TAG;t=raw;o=40000;past=1 416:PHP_FILE;t=raw;o=40000;past=1", clean) == nil,
+        "402 / 416, past=1: no hit")
+  -- logonly takes nothing from a block rule in the same request
+  set_only({ rule_upload_content = "block", rule_upload_content_whole = "logonly" })
+  r, a, id = ask(NONE .. PAST, form({ { FILE, "<?php x" } }))
+  check(id == 402 and a == "block", "402 keeps the headline: " .. tostring(id))
+
+  -- the Lua twin: files only, whole parts, any case, the legs' order
+  local function twin(parts, ct)
+    local q = form(parts, ct)
+    return det.detect_upload_content_whole(q.body, q.headers)
+  end
+  local MVG, FIELD = "push graphic-context", 'name="t"'
+  local t, ext = twin({ { FILE, ("."):rep(20000) .. "PUSH Graphic-Context" } })
+  check(t == "WHOLE_IMAGEMAGICK_MVG" and ext == "png", "twin: past 402's 2 KB")
+  check(twin({ { FIELD, MVG .. " <jsp:x" } }) == nil, "twin: a text field is no file")
+  check(twin({ { FIELD, MVG }, { FILE, "x" }, { FILE, MVG } }) == "WHOLE_IMAGEMAGICK_MVG", "twin: a later file")
+  check(twin({ { FILE, MVG }, { FILE, "<jsp:x" } }) == "WHOLE_JSP_TAG", "twin: the JSP leg first")
+  check(twin({ { FILE, "push graphic-" }, { FILE, "context" } }) == nil, "twin: not over two parts")
+  check(twin({ { FILE, MVG } }, "application/octet-stream") == nil, "twin: no multipart")
+  t, ext = twin({ { 'name="f"; filename="noext"', MVG } })
+  check(t and ext == "none", "twin: no extension")
+  check(det.detect_upload_content_whole("", {}) == nil and det.detect_upload_content_whole(nil, nil) == nil, "twin: no body")
+
+  -- why= names the classes the two may disagree on, and no byte of the body
+  set_only({ rule_upload_content_whole = "logonly" })
+  local function why(parts, ct)
+    local _, _, _, _, n = ask(NONE, form(parts, ct))
+    local _, last = lines("kind=waf_parity rule=426 ")
+    return n == 1 and last:match(" why=(.*)$") or "none"
+  end
+  local w = why({ { FILE, "x" }, { FILE, "zz <jsp:zz " .. MVG } })
+  check(w:find("^ct:form,ctl:1,len:%d+,files:2,joined:0,jsp:2@%d+/set/ok/no,mvg:2@%d+/set/ok/no$"), "426 why: " .. w)
+  w = why({ { 'name="f"; filename=""', "<jsp:x" } })
+  check(w:find(",jsp:1@%d+/empty/ok/no$"), "426 why, no filename: " .. w)
+  w = why({ { 'name="a]"; filename="a"', "x" }, { FILE, MVG } })
+  check(w:find(",mvg:2@%d+/set/bad/no$"), "426 why, behind a refused name: " .. w)
+  for _, m in ipairs({ "PK\3\4", "\31\139", "BZh9", "\253" .. "7zXZ\0", "Rar!\26", "7z\188\175\39\28" }) do
+    w = why({ { FILE, m .. " <jsp:x" } })
+    check(w:find(",jsp:1@%d+/set/ok/arc$"), "426 why, an archive: " .. w)
+  end
+
+  -- many files and the word in none of them: one pass, not one per file (the
+  -- first form took 100 ms here). The parse is not timed: it is warm.
+  local many = {}
+  for i = 1, 400 do many[i] = { FILE, "" } end
+  many[401] = { FIELD, ("p"):rep(6000) .. MVG } -- its first byte: the slowest find
+  local q = form(many)
+  local best = 1e9
+  for _ = 1, 5 do
+    local t0 = os.clock()
+    det.detect_upload_content_whole(q.body, q.headers)
+    best = math.min(best, os.clock() - t0)
+  end
+  check(best < 0.004, ("twin: 400 files took %.1f ms"):format(best * 1000))
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rules 437 and 438 in shadow ─────────────────────────────────────────────
+do
+  check(cfg.native_source[437] == "shadow" and cfg.native_source[438] == "shadow", "437 and 438 ship in shadow")
+  local both_on = { rule_php_encoded_opener = "challenge_v2", rule_php_encoded_opener_b64 = "block" }
+  set_only(both_on)
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local B64, HEX = "B64_PHP_OPENER", "JS_HEX_OPENER"
+  local function hits(...)
+    local l = NONE
+    for _, id in ipairs({ ... }) do l = l .. " " .. id .. ":" .. (id == 437 and HEX or B64) .. ";t=raw;o=0;past=0" end
+    return l
+  end
+  local function N(id) return waf._native_summary.by_id[id] or {} end
+  local minute = 5000
+  -- reason, action, rule id, the parity lines written, the last one; the counts
+  -- are this check's alone
+  local function ask(line, body, uri, f)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[437], waf._native_summary.by_id[438] = nil, nil
+    ngx.var.cfm_waf_hits = line
+    local c = upload("text/xml", body)
+    if uri then c.uri = uri end
+    if f then f(c) end
+    local n = parity_lines()
+    local h, r, _, a, _, id = waf.check(c)
+    return h and r or nil, a, id, parity_lines() - n, logged[#logged] or ""
+  end
+  local b64, hex = "<v>PD9waHAg</v>", "x=\\x3C\\x3fphp"
+  local W = "WAF_BACKDOOR:"
+
+  local r, a, id, n, l = ask(hits(438), b64)
+  check(r == W .. B64 and a == "block" and id == 438 and n == 0, "438, both hit: " .. tostring(r))
+  check(N(438).both_hit == 1 and N(437).agree == 1 and N(437).both_hit == nil, "438, both hit: 437 misses on both sides")
+  r, a, id, n = ask(hits(437), hex)
+  check(r == W .. HEX and a == "challenge_v2" and id == 437 and n == 0, "437, both hit: " .. tostring(r))
+  check(N(437).both_hit == 1 and N(438).agree == 1 and N(438).both_hit == nil, "437, both hit: 438 misses on both sides")
+  r, a, id, n = ask(NONE, "hello")
+  check(r == nil and n == 0 and N(437).agree == 1 and N(438).agree == 1, "437 / 438, both miss")
+  -- both openers: 438's hit, and each rule agrees with its own answer
+  r, a, id, n = ask(hits(438, 437), hex .. " " .. b64)
+  check(r == W .. B64 and id == 438 and n == 0 and N(437).both_hit == 1 and N(438).both_hit == 1,
+    "both openers: " .. tostring(r))
+  r, a, id, n, l = ask(hits(438), hex .. " " .. b64)
+  check(id == 438 and n == 1 and N(437).lua_only == 1 and l:find("rule=437 lua=" .. HEX .. " native=- ", 1, true),
+    "both openers, 437 missed by the engine: " .. l)
+
+  -- a disagreement either way: the Lua decides, why= has positions and no byte
+  r, a, id, n, l = ask(NONE, b64)
+  check(id == 438 and n == 1 and N(438).lua_only == 1 and l:find("rule=438 lua=" .. B64 .. " native=- ", 1, true)
+    and l:sub(-17) == " why=len:15,b64:4", "438, Lua only: " .. l)
+  r, a, id, n, l = ask(hits(438), "APD9waHA " .. hex)
+  check(id == 437 and n == 2 and N(438).native_only == 1 and N(437).lua_only == 1 and l:sub(-24) == " why=len:22,b64:2,hex:12",
+    "438, native only at no boundary: " .. l)
+  r, a, id, n, l = ask(hits(437), ("."):rep(2048) .. hex)
+  check(r == nil and n == 1 and l:sub(-13) == " why=len:2061", "437, native only: past the 2 KB is not named: " .. l)
+
+  -- the engine cannot say: the Lua alone
+  r, a, id, n = ask(NONE .. " nr=438", b64)
+  check(id == 438 and n == 0 and N(438).nr == 1 and N(438).compared == nil and N(437).compared == 1, "438, nr=438")
+  r, a, id, n = ask(nil, b64)
+  check(id == 438 and n == 0 and N(438).no_line == 1 and N(437).no_line == 1, "437 / 438, no line")
+  -- a match past the window is counted, never a hit
+  r, a, id, n = ask(NONE .. " 438:" .. B64 .. ";t=raw;o=40000;past=1", "hello")
+  check(r == nil and n == 0 and N(438).past == 1 and N(438).agree == 1, "438, past=1")
+
+  -- not compared: a rule that is off, excluded or not kept; the other still is
+  local function skip(rule) return function(c) c.skip_rule_ids = { [rule] = true } end end
+  r, a, id, n = ask(NONE, hex .. " " .. b64, nil, skip(438))
+  check(n == 1 and N(438).compared == nil and N(437).lua_only == 1, "438 excluded")
+  r, a, id, n = ask(NONE, hex .. " " .. b64, nil, skip(437))
+  check(id == 438 and n == 1 and N(437).compared == nil and N(438).lua_only == 1, "437 excluded")
+  r, a, id, n = ask(NONE, hex .. " " .. b64, nil, function(c) c.critical_only = true end)
+  check(r == nil and n == 0 and next(N(437)) == nil and next(N(438)) == nil, "437 / 438, critical_only")
+  set_only({ rule_php_encoded_opener = "challenge_v2" })
+  r, a, id, n = ask(NONE, hex)
+  check(id == 437 and n == 1 and next(N(438)) == nil and N(437).lua_only == 1, "438 disabled")
+  set_only({ rule_php_encoded_opener_b64 = "block" })
+  r, a, id, n = ask(NONE, b64)
+  check(id == 438 and n == 1 and next(N(437)) == nil and N(438).lua_only == 1, "437 disabled")
+  set_only(both_on)
+
+  -- /wp-admin/: nothing; its two pre-auth pages compare, 438 logs and 437 is off
+  r, a, id, n = ask(NONE, b64, "/wp-admin/admin.php")
+  check(r == nil and n == 0 and next(N(438)) == nil, "438, /wp-admin/")
+  r, a, id, n = ask(hits(438), b64, "/wp-admin/admin-ajax.php")
+  check(id == 438 and a == "logonly" and n == 0 and N(438).both_hit == 1, "438, admin-ajax: " .. tostring(a))
+  r, a, id, n = ask(hits(437), hex, "/wp-admin/admin-post.php")
+  check(r == nil and n == 0 and N(437).both_hit == 1, "437, admin-post")
+
+  -- native (a later step): the engine's answer decides, 438 first, the modes stay
+  cfg.native_source[437], cfg.native_source[438] = "native", "native"
+  r, a, id, n = ask(hits(438, 437), "hello")
+  check(id == 438 and a == "block" and n == 0, "source native, both: " .. tostring(id))
+  r, a, id = ask(hits(437), "hello")
+  check(id == 437 and a == "challenge_v2", "source native, 437: " .. tostring(id))
+  check(ask(NONE, hex .. " " .. b64) == nil, "source native, the engine clean")
+  r, a, id = ask(nil, hex .. " " .. b64)
+  check(id == 438, "source native, no line: the Lua twin")
+  r, a, id = ask(NONE .. " nr=438", hex .. " " .. b64)
+  check(id == 438, "source native, nr=438: its Lua twin")
+  r, a, id = ask(hits(438), "hello", "/wp-admin/admin-ajax.php")
+  check(id == 438 and a == "logonly", "source native, admin-ajax")
+  cfg.native_source[437], cfg.native_source[438] = "shadow", "shadow"
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rule 434 in shadow ───────────────────────────────────────────────────────
+do
+  check(cfg.native_source[434] == "shadow", "434 ships in shadow")
+  set_only({ rule_php_superglobal_callable = "logonly" })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local function hit(tag) return NONE .. " 434:" .. tag .. ";t=raw;o=0;past=0" end
+  local function N() return waf._native_summary.by_id[434] or {} end
+  local W, minute = "WAF_BACKDOOR:", 8000
+  local function ask(line, body, uri, args, f)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[434] = nil
+    ngx.var.cfm_waf_hits = line
+    local c = upload("text/plain", body)
+    if uri then c.uri, c.args = uri, args or "" end
+    if f then f(c) end
+    local n = parity_lines()
+    local _, r, _, a, _, id = waf.check(c)
+    return r, a, id, parity_lines() - n, logged[#logged] or ""
+  end
+  local GET, SRV = "x $_GET['c']($_GET['p']);", "$_SERVER['HTTP_X_A'] (1)"
+  local r, a, id, n, l = ask(hit("SG_GET_CALL"), GET)
+  check(r == W .. "SG_GET_CALL" and a == "logonly" and id == 434 and n == 0 and N().both_hit == 1, "434, both hit: " .. tostring(r))
+  r, a, id, n = ask(hit("SG_SERVER_HTTP_CALL"), SRV)
+  check(r == W .. "SG_SERVER_HTTP_CALL" and n == 0 and N().both_hit == 1, "434, the last leg: " .. tostring(r))
+  r, a, id, n = ask(NONE, "$_GET['c'];")
+  check(r == nil and n == 0 and N().agree == 1 and N().both_hit == nil, "434, both miss")
+
+  -- a disagreement: the Lua decides, why= has positions and no byte of the body
+  r, a, id, n, l = ask(NONE, GET)
+  check(id == 434 and n == 1 and N().lua_only == 1 and l:find("rule=434 lua=SG_GET_CALL native=- ", 1, true)
+    and l:sub(-17) == " why=len:25,get:3", "434, Lua only: " .. l)
+  r, a, id, n, l = ask(hit("SG_POST_CALL"), "$_POST[a]; $_COOKIE $_SERVER $_REQUEST $_GET")
+  check(r == nil and n == 1 and N().native_only == 1
+    and l:sub(-56) == " why=len:44,get:40,post:1,request:30,cookie:12,server:21", "434, native only: " .. l)
+  r, a, id, n, l = ask(hit("SG_GET_CALL"), SRV)
+  check(r == W .. "SG_SERVER_HTTP_CALL" and n == 1 and N().both_hit == 1 and N().differ == 1, "434, another leg: " .. l)
+  r, a, id, n, l = ask(hit("SG_GET_CALL"), ("."):rep(2048) .. GET)
+  check(r == nil and n == 1 and l:sub(-13) == " why=len:2073", "434: past the 2 KB is not named: " .. l)
+
+  -- the engine cannot say: the Lua alone
+  r, a, id, n = ask(NONE .. " nr=434", GET)
+  check(id == 434 and n == 0 and N().nr == 1 and N().compared == nil, "434, nr=434")
+  r, a, id, n = ask(nil, GET)
+  check(id == 434 and n == 0 and N().no_line == 1, "434, no line")
+  -- not compared: excluded, critical_only, a known archive upload, disabled
+  r, a, id, n = ask(NONE, GET, nil, nil, function(c) c.skip_rule_ids = { [434] = true } end)
+  check(r == nil and n == 0 and next(N()) == nil, "434 excluded")
+  r, a, id, n = ask(NONE, GET, nil, nil, function(c) c.critical_only = true end)
+  check(r == nil and n == 0 and next(N()) == nil, "434, critical_only")
+  r, a, id, n = ask(NONE, GET, "/wp-admin/update.php", "action=upload-plugin")
+  check(r == nil and n == 0 and next(N()) == nil, "434, a plugin upload")
+  waf.set_rule("rule_php_superglobal_callable", "disabled")
+  r, a, id, n = ask(hit("SG_GET_CALL"), GET)
+  check(r == nil and n == 0 and next(N()) == nil, "434 disabled")
+  waf.set_rule("rule_php_superglobal_callable", "logonly")
+
+  -- native (a later step): the engine's tag is the hit
+  cfg.native_source[434] = "native"
+  r, a, id, n = ask(hit("SG_COOKIE_CALL"), "hello")
+  check(r == W .. "SG_COOKIE_CALL" and a == "logonly" and id == 434 and n == 0, "434, source native: " .. tostring(r))
+  check(ask(NONE, GET) == nil, "434, source native, the engine clean")
+  r, a, id = ask(nil, GET)
+  check(id == 434, "434, source native, no line: the Lua twin")
+  cfg.native_source[434] = "shadow"
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rules 421 to 425, 430 to 433, 435 and 436 in shadow ──────────────────────
+do
+  local minute = 9000
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local B64 = ("QUJD"):rep(50)
+  for _, t in ipairs({
+    { 431, "rule_php_char_pool_obfuscation", "CHAR_POOL_BUILDER", "$f = $t[6].$t[7].$t[34];", "$t[1] $t[6].$a[7]",
+      "len:24,idx:6,join:6", "len:17,idx:1,join:7" },
+    { 433, "rule_php_eval_loader_b64", "EVAL_LOADER_B64", "Eval($a($b(\"" .. B64 .. "\")));",
+      "'x' \"\" eval (1) call_user_func_array('abc') call_user_func(\"\"",
+      "len:217,eval:1,dq:200@12", "len:61,eval:8,cuf:45,cufa:17,dq:0@5,sq:3@38" },
+    { 435, "rule_php_concat_funcname_eval", "CONCAT_FUNCNAME_CALL", "$a = 'sys' . \"tem\"; $a(1);", "$a (1) 'x'.\"y\"",
+      "len:26,join:10,call:21", "len:14,join:10,call:1" },
+    { 436, "rule_php_decode_chain", "DECODE_CHAIN", "gzinflate(Base64_Decode (strrev($p)))", "hex2bin( strrev strrev(",
+      "len:37,base64_decode:11,gzinflate:1,strrev:26", "len:23,strrev:17,hex2bin:1" },
+    { 423, "rule_php_dropper_markers", "SUCCESS_ENDED_PAIR", "Die('!success!'); \"!ended!\" exit;", "die ('!Success!') '!ended!' EXIT(",
+      "len:33,success:5,ended:19,die:1,exit:29", "len:33,ended:19,die:1,exit:29", "WAF_DROPPER:", true },
+    { 424, "rule_php_filesize_recon", "FS_TAG_RECON", "<FS> FileSize( Script_Filename", "filesize( <fs>",
+      "len:30,fs:1,filesize:6,script:16", "len:14,fs:11,filesize:1", "WAF_DROPPER:", true },
+    { 425, "rule_php_touch_antiforensic", "FORGED_MTIME_TOUCH", "FWrite($f); @Touch($p, 1700000000);",
+      "f(1,2222222222) file_put_contents wget curl  file_exists( filesize(",
+      "len:35,touch:13,time:22,fwrite:1", "len:67,time:4,put:17,wget:35,curl:40,exists:46,filesize:59", "WAF_DROPPER:", true },
+    { 430, "rule_htaccess_poisoning", "HTACCESS_ADDTYPE_PHP", "AddType a/x-httpd-php .jpg", "auto_prepend_file auto_append_file SetHandler AddHandler php_value php_admin_value ExecCGI",
+      "len:26,addtype:1,xphp:11",
+      "len:90,sethandler:36,addhandler:47,value:58,admin:68,prepend:1,append:19,execcgi:84", "WAF_BACKDOOR:", true },
+    { 421, "rule_php_split_string_canary", "PRINT_CONCAT", "<?php print 'a' . 'b'; Exit;", "<?= echo \"a\"; IF (1) { die(\"b\"); }",
+      "len:28,php:1,print:7,join:15,exitw:24",
+      "len:34,short:1,echo:5,die:24,diew:24,if:15,brace:22", "WAF_DROPPER:", true },
+    { 422, "rule_php_dropper_wget_curl", "WGET_CURL_FALLBACK", "wget -O a b; curl --Output a b; FileSize(a); file_exists(a)",
+      "wget --output curl -o @touch( filesize",
+      "len:59,wget:1,curll:14,filesize:33,exists:46", "len:38,wgetl:1,curl:15,touch:23", "WAF_DROPPER:", true },
+    { 432, "rule_php_polyglot_full_body", "POLYGLOT_DEEP_PDF", "%PDF-1.7 <?PHP 1", "GIF89a <?=) <jsp <%@ include",
+      "len:16,pdf:1,php:10", "len:28,gif:1,short:8" },
+  }) do
+    local id, name, TAG, hit, miss, hit_why, miss_why, W, archives = unpack(t, 1, 9)
+    W = W or "WAF_BACKDOOR:"
+    local s = tostring(id)
+    check(cfg.native_source[id] == "shadow", s .. " ships in shadow")
+    set_only({ [name] = "logonly" })
+    local HIT = NONE .. " " .. s .. ":" .. TAG .. ";t=raw;o=0;past=0"
+    local function N() return waf._native_summary.by_id[id] or {} end
+    local function ask(line, body, uri, args, f)
+      minute = minute + 1
+      ngx.now = function() return minute * 300 end
+      waf._native_summary.by_id[id] = nil
+      ngx.var.cfm_waf_hits = line
+      local c = upload("text/plain", body)
+      if uri then c.uri, c.args = uri, args or "" end
+      if f then f(c) end
+      local n = parity_lines()
+      local _, r, _, a, _, rid = waf.check(c)
+      return r, a, rid, parity_lines() - n, logged[#logged] or ""
+    end
+    local function ends(l, w) return l:sub(-#w - 5) == " why=" .. w end
+    local r, a, rid, n, l = ask(HIT, hit)
+    check(r == W .. TAG and a == "logonly" and rid == id and n == 0 and N().both_hit == 1, s .. ", both hit: " .. tostring(r))
+    r, a, rid, n = ask(NONE, miss)
+    check(r == nil and n == 0 and N().agree == 1 and N().both_hit == nil, s .. ", both miss: " .. tostring(r))
+    -- a disagreement: the Lua decides, why= has positions and no byte of the body
+    r, a, rid, n, l = ask(NONE, hit)
+    check(rid == id and n == 1 and N().lua_only == 1 and l:find("rule=" .. s .. " lua=" .. TAG .. " native=- ", 1, true)
+      and ends(l, hit_why), s .. ", Lua only: " .. l)
+    r, a, rid, n, l = ask(HIT, miss)
+    check(r == nil and n == 1 and N().native_only == 1 and ends(l, miss_why), s .. ", native only: " .. l)
+    r, a, rid, n, l = ask(HIT, ("."):rep(2048) .. hit)
+    check(r == nil and n == 1 and ends(l, "len:" .. 2048 + #hit), s .. ": past the 2 KB is not named: " .. l)
+    -- the engine cannot say: the Lua alone
+    r, a, rid, n = ask(NONE .. " nr=" .. s, hit)
+    check(rid == id and n == 0 and N().nr == 1 and N().compared == nil, s .. ", nr=")
+    r, a, rid, n = ask(nil, hit)
+    check(rid == id and n == 0 and N().no_line == 1, s .. ", no line")
+    -- an older engine leaves the rule out: the Lua alone, no disagreement
+    waf._native_set_loaded(function(set, _, i) return set == SET and i ~= id and 1 or 0 end)
+    r, a, rid, n = ask(NONE, hit)
+    check(rid == id and n == 0 and N().not_loaded == 1 and N().compared == nil, s .. ", not loaded")
+    waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+    -- not compared: excluded, critical_only, disabled, and a known archive upload
+    -- but for the rules that read those too
+    r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.skip_rule_ids = { [id] = true } end)
+    check(r == nil and n == 0 and next(N()) == nil, s .. " excluded")
+    r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.critical_only = true end)
+    check(r == nil and n == 0 and next(N()) == nil, s .. ", critical_only")
+    r, a, rid, n = ask(NONE, hit, "/wp-admin/update.php", "action=upload-plugin")
+    if archives then
+      check(rid == id and n == 1 and N().lua_only == 1, s .. ", a plugin upload is read")
+    else
+      check(r == nil and n == 0 and next(N()) == nil, s .. ", a plugin upload")
+    end
+    waf.set_rule(name, "disabled")
+    r, a, rid, n = ask(HIT, hit)
+    check(r == nil and n == 0 and next(N()) == nil, s .. " disabled")
+    waf.set_rule(name, "logonly")
+    -- native (a later step): the engine's tag is the hit
+    cfg.native_source[id] = "native"
+    r, a, rid, n = ask(HIT, "hello")
+    check(r == W .. TAG and a == "logonly" and rid == id and n == 0, s .. ", source native: " .. tostring(r))
+    check(ask(NONE, hit) == nil, s .. ", source native, the engine clean")
+    r, a, rid = ask(nil, hit)
+    check(rid == id, s .. ", source native, no line: the Lua twin")
+    cfg.native_source[id] = "shadow"
+  end
+  -- every other word of 421's and 432's why=
+  local det = require("cfm_waf_detectors")
+  for _, t in ipairs({
+    { "php_split_string_canary_why", "Function _f Class a if( Else for( While ( ForEach {",
+      "len:51,function:1,class:13,if:21,else:25,for:30,while:35,foreach:43,brace:51" },
+    { "php_split_string_canary_why", "function; class; if else; xfor while", "len:36" },
+    { "php_polyglot_full_body_why", "\xff\xd8\xff <JSP: <%@ Page <Script Language='PHP",
+      "len:40,jpeg:1,jsp:5,page:11,script:20" },
+    { "php_polyglot_full_body_why", "\x89PNG\r\n\x1a\n", "len:8,png:1" },
+    { "php_polyglot_full_body_why", "GIF87a", "len:6,gif:1" },
+    { "php_polyglot_full_body_why", "PK\x03\x04", "len:4,zip:1" },
+    { "php_polyglot_full_body_why", "BM", "len:2,bmp:1" },
+    { "php_polyglot_full_body_why", "RIFF", "len:4,riff:1" },
+    { "php_polyglot_full_body_why", " BM riff %pdf- \xff\xd8\xff", "len:18" },
+  }) do
+    local got = det[t[1]](t[2])
+    check(got == t[3], t[1] .. ": " .. got .. ", want " .. t[3])
+  end
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rules 403, 404, 405, 412, 417 and 439 in shadow ──────────────────────────
+do
+  local minute = 12000
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local FORM, PARTS = "application/x-www-form-urlencoded", "multipart/form-data; boundary=b"
+  local function part(head, content)
+    return "--b\r\nContent-Disposition: form-data; name=\"f\"" .. head .. "\r\n\r\n" .. content .. "\r\n--b--\r\n"
+  end
+  local PNG = "; filename=\"a.png\""
+  local pad = ("x"):rep(3000)
+  local XOR = ("(7)^(8).(9)"):rep(8)
+  local cur
+  local function N() return waf._native_summary.by_id[cur] or {} end
+  local function ask(line, ct, body, f)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[cur] = nil
+    ngx.var.cfm_waf_hits = line
+    local c = upload(ct, body)
+    if f then f(c) end
+    local n = parity_lines()
+    local _, r, _, a, _, rid = waf.check(c)
+    return r, a, rid, parity_lines() - n, logged[#logged] or ""
+  end
+  local function ends(l, w) return l:sub(-#w - 5) == " why=" .. w end
+  -- id, name, the shipped mode, the reason, the engine's tag, the Lua's (as the
+  -- reason has it), the type, a body that hits and its why=, one that does not and
+  -- its why=, whether a plugin upload is read
+  for _, t in ipairs({
+    { 403, "rule_upload_obfuscation", "challenge_v2", "WAF_UPLOAD_OBFUSCATION:", "OBFUSCATED_4204", "OBFUSCATED:BASE64_DECODE+NEW_FUNCTION+EVAL:score=8",
+      PARTS, part(PNG, "Eval(base64_Decode(new Function("), nil, part(PNG, "atob( /e"), nil, false },
+    { 404, "rule_php_webshell_body", "challenge_v2", "WAF_PHP_WEBSHELL_BODY:", "RAW_EVAL_POST", "RAW_EVAL_POST",
+      FORM, "a=%3C?php+Eval($_POST[1]", "ct:urlenc,len:24,php:3,post:14,eval:9", "a=<?= $a->exec(", "ct:urlenc,len:15,short:3,exec:11", true },
+    { 405, "rule_script_obfuscation", "challenge_v2", "WAF_SCRIPT_OBFUSCATION:", "OBFUSCATED_8180", "OBFUSCATED:CHR_STORM+ATOB+HEX_STORM:score=6",
+      "text/plain", ("chr("):rep(6) .. ("\\x"):rep(8) .. "atob(", "ct:text,len:45,atob:41,chr:6,hex:8",
+      ("A"):rep(180) .. " a^b charCodeAt(", "ct:text,len:196,codeat:186,xor:182,b64:180", true },
+    { 412, "rule_polyglot_upload", "challenge_v2", "WAF_UPLOAD_CONTENT:", "POLYGLOT_PHP", "POLYGLOT_PHP",
+      PARTS, part(PNG, "GIF89a<?PHP"), "ct:form,ctl:1,len:87,files:1,joined:0,php:1@68/set/img",
+      part("; filename=\"a.txt\"", "<Script <?="), "ct:form,ctl:1,len:87,files:1,joined:0,short:1@68/set/no,script:1@68/set/no", true },
+    { 417, "rule_php_webshell_body_deep", "block", "WAF_PHP_WEBSHELL_BODY:DEEP_", "RAW_SYSTEM_GET", "RAW_SYSTEM_GET",
+      FORM, pad .. "<?php system($_GET", "ct:urlenc,len:3018,php:3001,get:3014,system:3007", pad .. "<? include_once($a", "ct:urlenc,len:3018,inc1:3004", false },
+    { 439, "rule_php_numeric_xor_obfuscation", "logonly", "WAF_BACKDOOR:", "NUMERIC_XOR_OBFUSCATION", "NUMERIC_XOR_OBFUSCATION",
+      FORM, "a=" .. XOR, "len:90,run:88@3,xor:8,dot:8,open:24", "(1.5)^2 + (2.5)", "len:15,run:7@1,xor:1,dot:1,open:1", false },
+  }) do
+    local id, name, mode, W, TAG, SAID, ct, hit, hit_why, miss, miss_why, archives = unpack(t, 1, 12)
+    cur = id
+    local s = tostring(id)
+    check(cfg.native_source[id] == "shadow", s .. " ships in shadow")
+    set_only({ [name] = mode })
+    local HIT = NONE .. " " .. s .. ":" .. TAG .. ";t=raw;o=0;past=0"
+    local r, a, rid, n, l = ask(HIT, ct, hit)
+    check(r == W .. SAID and a == mode and rid == id and n == 0 and N().both_hit == 1, s .. ", both hit: " .. tostring(r) .. " " .. l)
+    r, a, rid, n = ask(NONE, ct, miss)
+    check(r == nil and n == 0 and N().agree == 1 and N().both_hit == nil, s .. ", both miss: " .. tostring(r))
+    -- a disagreement: the Lua decides, why= has numbers and fixed words
+    r, a, rid, n, l = ask(NONE, ct, hit)
+    check(rid == id and a == mode and n == 1 and N().lua_only == 1 and l:find("rule=" .. s .. " lua=" .. SAID .. " native=- ", 1, true)
+      and (not hit_why or ends(l, hit_why)), s .. ", Lua only: " .. l)
+    r, a, rid, n, l = ask(HIT, ct, miss)
+    check(r == nil and n == 1 and N().native_only == 1 and l:find(" native=" .. SAID .. " ", 1, true)
+      and (not miss_why or ends(l, miss_why)), s .. ", native only: " .. l)
+    -- the engine cannot say, or an older one has no such rule: the Lua alone
+    r, a, rid, n = ask(NONE .. " nr=" .. s, ct, hit)
+    check(rid == id and n == 0 and N().nr == 1 and N().compared == nil, s .. ", nr=")
+    r, a, rid, n = ask(nil, ct, hit)
+    check(rid == id and n == 0 and N().no_line == 1, s .. ", no line")
+    waf._native_set_loaded(function(set, _, i) return set == SET and i ~= id and 1 or 0 end)
+    r, a, rid, n = ask(NONE, ct, hit)
+    check(rid == id and a == mode and n == 0 and N().not_loaded == 1 and N().compared == nil, s .. ", not loaded")
+    waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+    -- not compared: excluded, critical_only, disabled, and a plugin upload where
+    -- the detector does not run
+    r, a, rid, n = ask(NONE, ct, hit, function(c) c.skip_rule_ids = { [id] = true } end)
+    check(r == nil and n == 0 and next(N()) == nil, s .. " excluded")
+    r, a, rid, n = ask(NONE, ct, hit, function(c) c.critical_only = true end)
+    check(r == nil and n == 0 and next(N()) == nil, s .. ", critical_only")
+    r, a, rid, n = ask(NONE, ct, hit, function(c) c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin" end)
+    if archives then
+      check(rid == id and n == 1 and N().lua_only == 1, s .. ", a plugin upload is read")
+    else
+      check(r == nil and n == 0 and next(N()) == nil, s .. ", a plugin upload")
+    end
+    waf.set_rule(name, "disabled")
+    r, a, rid, n = ask(HIT, ct, hit)
+    check(r == nil and n == 0 and next(N()) == nil, s .. " disabled")
+    waf.set_rule(name, mode)
+    -- native (a later step): the engine's tag is the hit
+    cfg.native_source[id] = "native"
+    r, a, rid, n = ask(HIT, ct, miss)
+    check(r == W .. SAID and a == mode and rid == id and n == 0, s .. ", source native: " .. tostring(r))
+    check(ask(NONE, ct, hit) == nil, s .. ", source native, the engine clean")
+    r, a, rid = ask(nil, ct, hit)
+    check(rid == id, s .. ", source native, no line: the Lua twin")
+    cfg.native_source[id] = "shadow"
+  end
+
+  -- 417 is compared only where the Lua reads: not a body 404 has read, nor one 404
+  -- hit; a short one 404 could not read is
+  cur = 417
+  local H417 = NONE .. " 417:RAW_EVAL_POST;t=raw;o=0;past=0"
+  local EVAL = "<?php eval($_POST[1]"
+  set_only({ rule_php_webshell_body = "logonly", rule_php_webshell_body_deep = "block" })
+  local r, a, rid, n = ask(NONE .. " 404:RAW_EVAL_POST;t=raw;o=0;past=0 417:RAW_EVAL_POST;t=raw;o=0;past=0", FORM, EVAL .. pad)
+  check(rid == 404 and n == 0 and next(N()) == nil, "417: 404 hit")
+  r, a, rid, n = ask(H417, FORM, "hello")
+  check(r == nil and n == 0 and next(N()) == nil, "417: a short body")
+  r, a, rid, n = ask(H417, PARTS, part("", EVAL))
+  check(rid == 417 and a == "block" and n == 0 and N().both_hit == 1, "417: a short field: " .. tostring(r))
+  -- a hit the engine alone would give 404 leaves the Lua's order as it is
+  cfg.native_source[404] = "native"
+  r, a, rid = ask(NONE .. " 404:RAW_EVAL;t=raw;o=0;past=0", FORM, pad .. EVAL)
+  check(rid == 404 and next(N()) == nil, "404 at native: 417 stands down")
+  cfg.native_source[404] = "shadow"
+
+  -- the engine's word for each signal, alone, against the Lua's own
+  cur = 405
+  set_only({ rule_script_obfuscation = "logonly" })
+  local score = require("cfm_waf_util").score_obfuscation_blob
+  for bit, text in pairs({
+    [0] = ("a"):rep(180), [2] = "base64_decode(", [3] = "gzinflate(", [4] = "str_rot13(", [5] = "hex2bin(",
+    [6] = "preg_replace /e", [7] = ("chr("):rep(6), [8] = "atob(", [9] = "new function(", [10] = "string.fromcharcode(",
+    [11] = "textdecoder", [12] = "uint8array(", [13] = "charcodeat( a^b", [14] = "eval(", [15] = ("\\x"):rep(8),
+  }) do
+    local _, _, _, _, l = ask(NONE .. (" 405:OBFUSCATED_%04X;t=raw;o=0;past=0"):format(2 ^ bit), FORM, "hello")
+    local want = score(text, 1)
+    check(want and l:find(" native=" .. want .. " host=", 1, true), "signal " .. bit .. ": " .. tostring(want) .. ", " .. l)
+  end
+  local _, _, _, _, l = ask(NONE .. " 405:OBFUSCATED_0003;t=raw;o=0;past=0", FORM, "hello")
+  check(l:find(" native=" .. score(("a"):rep(600), 1) .. " ", 1, true), "signal 1: " .. l)
+  -- all of them: the line has room for it
+  _, _, _, _, l = ask(NONE .. " 405:OBFUSCATED_FFFF;t=raw;o=0;past=0", FORM, "hello")
+  check(l:find("+EVAL+HEX_STORM:score=32 host=", 1, true), "every signal: " .. l)
+  for _, odd in ipairs({ "OBFUSCATED", "OBFUSCATED_12345", "OBFUSCATED_12" }) do
+    _, _, _, _, l = ask(NONE .. " 405:" .. odd .. ";t=raw;o=0;past=0", FORM, "hello")
+    check(l:find(" native=" .. odd .. " ", 1, true), "a tag of another shape: " .. l)
+  end
+
+  -- the rest of why=
+  local det = require("cfm_waf_detectors")
+  for _, t in ipairs({
+    { "php_webshell_body_why", "Assert( passthru(shell_exec(popen(proc_open(", "", "ct:none,len:44,assert:1,passthru:9,shell_exec:18,popen:29,proc_open:35" },
+    { "php_webshell_body_why", "$_get $_REQUEST $_COOKIE $_SERVER include @$a require($a require_once $a", "image/png",
+      "ct:other,len:72,get:1,request:7,cookie:17,server:26,inc:35,req:47,req1:58" },
+    { "php_webshell_body_why", "b374k c99shell r57shell indoxploit 0byt3m1n1 weevelyshell <title>c99 <title>r57 wso 4.", "a/json",
+      "ct:json,len:86,b374k:1,c99shell:7,r57shell:16,indoxploit:25,0byt3m1n1:36,weevelyshell:46,c99t:59,r57t:70,wso:81" },
+    { "php_webshell_body_why", ("."):rep(2045) .. "<?php", "a/xml", "ct:xml,len:2050" },
+    { "php_webshell_deep_why", "{\"a\":\"\\u003c?php\"}", "text/plain", "ct:text,len:18,php:7" },
+    { "php_webshell_deep_why", "\\u003c?php", "text/json", "ct:json,len:10,php:1" },
+    { "php_webshell_deep_why", "\\u003c?php", "text/plain", "ct:text,len:10" },
+    { "php_webshell_deep_why", part("", EVAL), PARTS, "ct:parts,fields:1,hit:1,len:78,php:1,post:12,eval:7" },
+    { "php_webshell_deep_why", part("", "a $_GET"), PARTS, "ct:parts,fields:1,len:65,get:3" },
+    { "php_webshell_deep_why", part("", "a"), PARTS, "ct:parts,fields:1,len:59" },
+    { "script_obfuscation_why", "base64_decode( gzinflate( gzuncompress( str_rot13( hex2bin( preg_replace /e", "",
+      "ct:none,len:75,base64:1,inflate:16,uncompress:27,rot13:41,hex2bin:52,preg:61,e:74" },
+    { "script_obfuscation_why", "New Function( String.fromCharCode( TextDecoder Uint8Array( eval(", FORM,
+      "ct:urlenc,len:64,function:1,charcode:15,textdecoder:36,uint8array:48,eval:60" },
+    { "upload_obfuscation_why", ("."):rep(8190) .. "eval(", PARTS, "ct:parts,len:8195" },
+    { "polyglot_upload_why", part("; filename=\"\"", "<?php"), PARTS, "ct:form,ctl:1,len:76,files:1,joined:0,php:1@63/empty/no" },
+    { "polyglot_upload_why", "x", "text/plain", "ct:other,ctl:1,len:1,files:0,joined:0" },
+    { "php_numeric_xor_why", "abc", "", "len:3" },
+    -- several fields: the one that hits, not a later one, nor the first with something in it
+    { "php_webshell_deep_why", part("", "$_GET"):gsub("%-%-b%-%-\r\n$", "") .. part("", EVAL):gsub("%-%-b%-%-\r\n$", "") .. part("", "<?php system($_GET"), PARTS,
+      "ct:parts,fields:3,hit:2,len:203,php:1,post:12,eval:7" },
+    { "php_webshell_deep_why", part("", "$_GET"):gsub("%-%-b%-%-\r\n$", "") .. part("", "$_POST x"), PARTS, "ct:parts,fields:2,len:122,get:1" },
+    -- several files: the first with each opener, whole within 64 bytes
+    { "polyglot_upload_why", part(PNG, "<?php"):gsub("%-%-b%-%-\r\n$", "") .. part("; filename=\"b\"", "<?php"), PARTS,
+      "ct:form,ctl:1,len:151,files:2,joined:0,php:1@68/set/img" },
+    { "polyglot_upload_why", part(PNG, ("x"):rep(59) .. "<?php"), PARTS, "ct:form,ctl:1,len:140,files:1,joined:0,php:1@68/set/img" },
+    { "polyglot_upload_why", part(PNG, ("x"):rep(60) .. "<?php"), PARTS, "ct:form,ctl:1,len:141,files:1,joined:0" },
+    { "php_numeric_xor_why", "1^2 (3)", "", "len:7,run:3@1,xor:1" },
+  }) do
+    local got = det[t[1]](t[2], { ["content-type"] = t[3] })
+    check(got == t[4], t[1] .. ": " .. got .. ", want " .. t[4])
+  end
+
+  -- No why= takes long, whatever the client sends: it runs in the request. Each word
+  -- they look for with a long run of white space behind it, and long runs alone; the
+  -- rules that read 2 KB are given 32 here, so a slow pattern shows. A pattern that
+  -- takes the square of the run needs seconds for these; the others a few ms
+  local live -- get_config() is a copy
+  for i = 1, 60 do
+    local k, v = debug.getupvalue(det.php_webshell_deep_why, i)
+    if k == "CFG" then live = v end
+  end
+  local keep = live.php_webshell_max_scan_len
+  live.php_webshell_max_scan_len = 32768
+  local bodies = {}
+  for w in ([[include include_once require require_once eval system die exit print echo function class if for while foreach
+    include( require( die( eval( base64_decode( new preg_replace chr( ^ < <? <?= <script <%@ options addtype sethandler auto_prepend_file
+    filesize( touch( @touch( wget curl $_get[ $a strrev( $a= " ' " . ". 1^]]):gmatch("%S+") do
+    bodies[#bodies + 1] = "<?php $_get " .. w .. (" "):rep(16000) .. "x"
+  end
+  for c in ("( . ^ 1 a $ \" ' \\ < % = \n"):gmatch("%S+") do bodies[#bodies + 1] = "<?php $_get " .. c:rep(math.floor(32000 / #c)) end
+  local n = 0
+  for name, f in pairs(det) do
+    if name:find("_why$") and name ~= "upload_why_head" then
+      n = n + 1
+      for _, b in ipairs(bodies) do
+        for ct, body in pairs({ ["text/xml"] = b, [PARTS] = part(PNG, b:sub(1, 14000)) .. part("", b:sub(1, 16000)) }) do
+          local best
+          for _ = 1, 3 do
+            local t = os.clock()
+            f(body, { ["content-type"] = ct })
+            t = os.clock() - t
+            if not best or t < best then best = t end
+            if best < 0.15 then break end
+          end
+          check(best < 0.15, ("%s takes %.2f s for %s %q"):format(name, best, ct, b:sub(1, 40)))
+        end
+      end
+    end
+  end
+  check(n >= 20, "why functions timed: " .. n)
+  live.php_webshell_max_scan_len = keep
+  set_only({ rule_php_file_body = "logonly" })
+end
+
 -- ── native_state: this worker's rules for /__ssl_debug ──────────────────────
 do
   local v1 = function() return 1 end
@@ -272,6 +1240,80 @@ do
     check(waf.native_state(q[1], q[2]) == nil, "not asked: " .. tostring(q[1]) .. " " .. tostring(q[2]):sub(1, 20))
   end
   check(waf.native_state(SET, "99999999999999999999") == "waf=ok\nwaf_engine=1\nwaf_loaded=", "an id out of range")
+end
+
+-- ── One parse per line, not one per rule ────────────────────────────────────
+do
+  local real, n = string.gmatch, 0
+  string.gmatch = function(s, p) if p == "%S+" then n = n + 1 end; return real(s, p) end
+  local all = function() return 1 end
+  local v, tag
+  for id = 1, 20 do waf.native_verdict(id, NONE .. " 7:SEVEN;t=raw;o=1;past=0 nr", all) end
+  check(n == 1, "a malformed line, 20 rules: " .. n .. " parses")
+  n = 0
+  for id = 400, 420 do
+    v, tag = waf.native_verdict(id, LINE, all)
+    check(v == (id == 416 and "hit" or "miss") and tag == (id == 416 and "PHP_FILE" or nil), "rule " .. id)
+  end
+  check(n == 1, "21 rules: " .. n .. " parses")
+  -- the next request's line is its own
+  check(waf.native_verdict(416, NONE, all) == "miss", "a clean line after a hit")
+  check(waf.native_verdict(416, LINE, all) == "hit", "a hit after a clean line")
+  v, tag = waf.native_verdict(416, NONE .. " nr=416", all)
+  check(v == nil and tag == "nr", "nr= after a hit")
+  ngx.var.cfm_waf_hits = nil
+  v, tag = waf.native_verdict(416, nil, all)
+  check(v == nil and tag == "no_line", "no line after one")
+  ngx.var.cfm_waf_hits = LINE
+  check(waf.native_verdict(416, nil, all) == "hit", "the line from the variable")
+  ngx.ctx.cfm_resumed_post = true
+  v, tag = waf.native_verdict(416, nil, all)
+  check(v == nil and tag == "resumed", "a resumed POST, the line known")
+  ngx.ctx.cfm_resumed_post, ngx.var.cfm_waf_hits = nil, nil
+  string.gmatch = real
+end
+
+-- ── check() reads the line once, and only its own ───────────────────────────
+do
+  local det, var, reads = require("cfm_waf_detectors"), ngx.var, 0
+  local lines = {}
+  -- the coroutine that runs, or 0 for the test itself
+  local function who()
+    local co, main = coroutine.running()
+    return co and not main and co or 0
+  end
+  -- the variable of whichever request runs now
+  ngx.var = setmetatable({}, { __index = function(_, k)
+    if k ~= "cfm_waf_hits" then return var[k] end
+    reads = reads + 1
+    return lines[who()]
+  end })
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  set_only({ rule_php_dropper_markers = "logonly", rule_php_filesize_recon = "logonly", rule_htaccess_poisoning = "logonly" })
+  local src = cfg.native_source
+  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "native" end
+  local function tag() return (select(2, waf.check(upload("text/plain", "hello")))) end
+  local HIT = NONE .. " 430:HTACCESS_EXEC_CGI;t=raw;o=0;past=0"
+  lines[0] = HIT
+  check(tag() == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and reads == 1, "three rules: " .. reads .. " reads")
+  -- the same table of headers again, with another line
+  local c = upload("text/plain", "hello")
+  check(select(2, waf.check(c)) == "WAF_BACKDOOR:HTACCESS_EXEC_CGI", "a hit")
+  lines[0] = NONE
+  check(select(2, waf.check(c)) == nil, "the same headers, a clean line")
+  -- two requests, each stopped between its rules while the other runs
+  local real = det.detect_php_filesize_recon
+  det.detect_php_filesize_recon = function(...) if who() ~= 0 then coroutine.yield() end; return real(...) end
+  for _, order in ipairs({ { 1, 2, 1, 2 }, { 1, 2, 2, 1 } }) do
+    local co, got = {}, {}
+    for i = 1, 2 do co[i] = coroutine.create(function() got[i] = tag() or "clean" end) end
+    lines[co[1]], lines[co[2]] = HIT, NONE
+    for _, i in ipairs(order) do assert(coroutine.resume(co[i])) end
+    check(got[1] == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and got[2] == "clean",
+      "two requests at once: " .. tostring(got[1]) .. ", " .. tostring(got[2]))
+  end
+  det.detect_php_filesize_recon, ngx.var = real, var
+  for _, id in ipairs({ 423, 424, 430 }) do src[id] = "shadow" end
 end
 
 if fails > 0 then

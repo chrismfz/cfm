@@ -226,6 +226,16 @@ type Config struct {
 	// them. On restores the score_on arm.
 	ChallengeSuspiciousScoreArm bool // CHALLENGE_SUSPICIOUS_VHOST_SCORE_ARM (default false)
 
+	// 2026-12-24 (docs/challenge-arming.md §1.4): what keeps an automatic arm
+	// on. Both off by default. CountOwn counts the challenge page's and the
+	// verify's requests as the vhost's own traffic, as before (armReadings);
+	// ScoreHold lets a score over SCORE_OFF hold an arm whose crowd has gone
+	// (scoreHolds). Why off: 13 days on 8 nodes, of the readings past the
+	// holddown 24 % read cooled without the own requests, 5 % more were held
+	// by the score alone.
+	ChallengeSuspiciousCountOwn  bool // CHALLENGE_SUSPICIOUS_VHOST_COUNT_OWN (default false)
+	ChallengeSuspiciousScoreHold bool // CHALLENGE_SUSPICIOUS_VHOST_SCORE_HOLD (default false)
+
 	// Abuse-shadow: entity-level abuse signals (docs/challenge.md §11). They
 	// write structured lines to /var/log/cfm/cfm.abuse_shadow.log for burn-in,
 	// so thresholds can be tuned from real data before promoting to a real

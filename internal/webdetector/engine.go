@@ -318,6 +318,11 @@ type bucketSW struct {
 	exemptReq int
 	exemptBot int
 
+	// ipsHeld counts, per IP, the requests of a client the group challenge
+	// holds on this vhost, own and exempt ones aside (uniq_no_group=, shadow,
+	// group_count_shadow.go).
+	ipsHeld map[string]int
+
 	// ipsDyn counts DYNAMIC requests per IP only — static assets (css/js/img/
 	// fonts, isStaticAssetPath) excluded. Signal C (abuse_shadow rate outlier)
 	// reads this, NOT ips: one human pageview on an asset-heavy theme is 40-60
@@ -826,7 +831,7 @@ type Engine struct {
 	vhostLastChange  map[string]time.Time
 	// vhostHold: a P4 backoff hold applied at an arm (vhost_arm_p4.go),
 	// under vhostMu; absent = the plain holddown.
-	vhostHold map[string]time.Duration
+	vhostHold map[string]armHold
 	// Throttle for the "suppressed_by_exclude" audit line (once per holddown
 	// window per host), so a sustained excluded-under-attack vhost doesn't spam
 	// the challenge log every reconcile cycle. Guarded by vhostMu. Also keyed
@@ -1017,7 +1022,7 @@ func NewEngine(cfg Config) *Engine {
 
 	e.vhostUnderAttack = make(map[string]bool)
 	e.vhostLastChange = make(map[string]time.Time)
-	e.vhostHold = make(map[string]time.Duration)
+	e.vhostHold = make(map[string]armHold)
 	e.vhostSuppressLoggedAt = make(map[string]time.Time)
 
 	e.vhostUniqPathsActive = make(map[string]bool)
@@ -1049,7 +1054,7 @@ func NewEngine(cfg Config) *Engine {
 	if cfg.UseEnrich {
 		dirs := cfg.EnrichDirs
 		if len(dirs) == 0 {
-			dirs = []string{"/var/lib/cfm/maxmind", "/etc/cfm"}
+			dirs = enrich.DefaultDirs()
 		}
 		if enr, err := enrich.New(dirs...); err == nil {
 			e.enr = enr
@@ -1074,8 +1079,8 @@ func NewEngine(cfg Config) *Engine {
 	// A LIVE mmdb read (LookupGeoFast: microseconds, no DNS) — the same source
 	// the solve line's cc=/asn= come from, so the gate and the line agree.
 	// "Live" = the database the enricher has loaded: a newer file is swapped
-	// in by the refresh that Lookup cache misses drive (at most statEvery,
-	// 5 min, behind on any node seeing traffic). It
+	// in by the refresh the lookups drive (at most statEvery, 5 min, behind
+	// on any node seeing traffic). It
 	// used to read through the enricher's cache, whose HITS an mmdb refresh does
 	// not purge: a record up to cacheTTL (24h) stale — a v2=geo reject of a
 	// client the current database places outside the armed set — or empty
@@ -1168,8 +1173,9 @@ func NewEngine(cfg Config) *Engine {
 	// and the SAME per-IP verdict cache the decision path uses to exempt it
 	// from the challenge outright. It only matters when no verdict existed
 	// when the challenge was served, so on a miss it forward-confirms a
-	// crawler-looking PTR inline (verifiedBeforeReject: bounded, reject path
-	// only, no DNS otherwise).
+	// crawler-looking PTR inline (verifiedBeforeReject: bounded; on a solve
+	// about to be rejected or asked, or that a noctx switch still off would
+	// have asked).
 	if cfg.ChallengeGoodBotExempt && e.nginxBridge != nil && e.nginxBridge.goodBot != nil {
 		gb := e.nginxBridge.goodBot
 		SetChallengeV2GoodBot(func(ctx context.Context, ip, ptr string) (string, string) {
@@ -2088,6 +2094,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		shadowExempt = e.nginxBridge.vhostChallengeExemptClient(rec.IP, host, rec.UA, rec.Bypass, time.Now())
 	}
 
+	// uniq_no_group= (shadow, group_count_shadow.go): own store, own lock.
+	groupHeld := !exempt && !isEdgeOwnEndpoint(rec.URI) && groupHeldRequest(rec, host, time.Now())
+
 	t := tsToTime(rec.TS)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -2216,6 +2225,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	}
 	if rec.IP != "" {
 		b.ips[rec.IP]++
+		if groupHeld {
+			b.noteHeld(rec.IP)
+		}
 		if exempt {
 			if b.ipsExempt == nil {
 				b.ipsExempt = make(map[string]int)
@@ -2949,6 +2961,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 		var exemptReq, exemptBot, ownReq int
 		var own *ownTally         // summed own tallies (score_no_own)
 		var ownUAs map[string]int // summed uasOwn
+		var held map[string]int   // summed ipsHeld (uniq_no_group)
 
 		first := hs.buckets[0].from
 		last := hs.buckets[len(hs.buckets)-1].to
@@ -2982,6 +2995,14 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 			}
 			for ip, n := range b.ipsExempt {
 				exemptCounts[ip] += n
+			}
+			if noOwn {
+				for ip, n := range b.ipsHeld {
+					if held == nil {
+						held = make(map[string]int)
+					}
+					held[ip] += n
+				}
 			}
 			exemptReq += b.exemptReq
 			exemptBot += b.exemptBot
@@ -3095,7 +3116,7 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 			m.PostRatio = float64(cPOST) / float64(tot)
 		}
 
-		// score_no_own (shadow): the same inputs without the own requests;
+		// score_no_own (own_score_shadow.go): the same inputs without the own requests;
 		// with none, nil (the long window then sums the row's own metrics).
 		if noOwn && ownReq > 0 {
 			m.NoOwn = miniNoOwn(miniInputs{
@@ -3104,6 +3125,16 @@ func (e *Engine) snapshotMiniLocked(now time.Time, noOwn bool) map[string]MiniMe
 				ipCounts: ipCounts, exemptCounts: exemptCounts, uaCounts: uaCounts,
 				uniquePaths: uniquePaths,
 			}, own, ownReq, ownUAs)
+		}
+		// uniq_no_group (group_count_shadow.go): the count above without the
+		// held clients; the same number when there are none.
+		switch {
+		case len(held) > 0:
+			m.UniqNoGroup = uniqNoGroup(ipCounts, exemptCounts, held, own)
+		case m.NoOwn != nil:
+			m.UniqNoGroup = m.NoOwn.UniqueIPs
+		case ownReq == 0:
+			m.UniqNoGroup = m.UniqueIPs
 		}
 
 		out[host] = m
@@ -4332,6 +4363,9 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 	// client count.
 	exempt := e.cfg.ChallengeSuspiciousUniqIPExempt &&
 		e.nginxBridge.vhostChallengeExemptClient(ip, host, strings.ToLower(strings.TrimSpace(ua)), false, now)
+	// A WAF hit is no visit of its own: the request's log line says whether it
+	// got through.
+	groupHeld := !exempt && groupHoldsClient(ip, host, now)
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -4389,6 +4423,9 @@ func (e *Engine) InjectObserved(ip, host, uri, method string, status int, reason
 		b.ips = make(map[string]int)
 	}
 	b.ips[ip]++
+	if groupHeld {
+		b.noteHeld(ip)
+	}
 	if exempt {
 		if b.ipsExempt == nil {
 			b.ipsExempt = make(map[string]int)
@@ -5128,7 +5165,7 @@ func (e *Engine) WAFExcludeAddEntry(typ, value string, scope map[string]struct{}
 		return false
 	}
 	ok := e.wafExcludes.AddEntry(typ, value, scope, ruleIDs, opt)
-	logExcludeChange("waf", "add", typ, value, scope, ruleIDs, ok)
+	logExcludeChange("waf", "add", typ, value+excludeClientKey(opt.CountryIn, opt.ASNIn), scope, ruleIDs, ok)
 	return ok
 }
 
@@ -5144,11 +5181,16 @@ func (e *Engine) WAFExcludeRemove(typ, value string, scope map[string]struct{}) 
 // WAFExcludeRemoveRules removes the rule-scoped entry matching (typ, value,
 // scope, ruleIDs). nil/empty ruleIDs targets the legacy whole-WAF entry.
 func (e *Engine) WAFExcludeRemoveRules(typ, value string, scope map[string]struct{}, ruleIDs []int) bool {
+	return e.WAFExcludeRemoveEntry(typ, value, scope, ruleIDs, nil, nil)
+}
+
+// WAFExcludeRemoveEntry: excludeStore.RemoveEntry.
+func (e *Engine) WAFExcludeRemoveEntry(typ, value string, scope map[string]struct{}, ruleIDs []int, countries []string, asns []uint32) bool {
 	if e == nil || e.wafExcludes == nil {
 		return false
 	}
-	ok := e.wafExcludes.RemoveWithRuleIDs(typ, value, scope, ruleIDs)
-	logExcludeChange("waf", "remove", typ, value, scope, ruleIDs, ok)
+	ok := e.wafExcludes.RemoveEntry(typ, value, scope, ruleIDs, countries, asns)
+	logExcludeChange("waf", "remove", typ, value+excludeClientKey(countries, asns), scope, ruleIDs, ok)
 	return ok
 }
 

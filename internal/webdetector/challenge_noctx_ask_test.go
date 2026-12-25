@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,8 +45,6 @@ func TestNoCtxRule(t *testing.T) {
 		"one member":            {Scope: "web", V2Grain: v2GrainAll, WouldAsk: "hw"},
 		"one family (hs)":       {Scope: "web", V2Grain: v2GrainAll, WouldAsk: "hs_add+hs_mid"},
 		"one family (res)":      {Scope: "web", V2Grain: v2GrainAll, WouldAsk: "res_x+res_away+res_join+res_css_away"},
-		"vhost grain":           {Scope: "web", V2Grain: v2GrainVhost, WouldAsk: "hw+tz_off"},
-		"mark grain":            {Scope: "web", V2Grain: "mark", WouldAsk: "hw+tz_off"},
 		"no grain":              {Scope: "web", WouldAsk: "hw+tz_off"},
 		"panel":                 {Scope: "panel:2083", V2Grain: v2GrainAll, WouldAsk: "hw+tz_off"},
 		"clicked":               {Scope: "web", V2Grain: v2GrainAll, WouldAsk: "hw+tz_off", V2Confirm: confirmClicked},
@@ -231,5 +230,180 @@ func TestVerify_NoCtxAsk(t *testing.T) {
 	capt.mu.Unlock()
 	if last.AskNoCtx != "" {
 		t.Fatalf("C6 vhost: ask_noctx %q, want none", last.AskNoCtx)
+	}
+}
+
+// CHALLENGE_V2_ASK_NOCTX_WIDE: the same rule under every other grain, only
+// beside CHALLENGE_V2_ASK_NOCTX; a solve no grain covers is never asked.
+func TestNoCtxWideRule(t *testing.T) {
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskMembers(true, true)
+	t.Cleanup(func() {
+		ConfigureChallengeV2ConfirmAsk(false)
+		ConfigureChallengeV2AskMembers(false, false)
+		ConfigureChallengeV2AskNoCtx(false)
+		ConfigureChallengeV2AskNoCtxWide(false)
+	})
+	for _, c := range []struct {
+		noctx, wide          bool
+		wantWide, wantNarrow bool
+	}{{true, true, true, true}, {true, false, false, true}, {false, true, false, false}, {false, false, false, false}} {
+		ConfigureChallengeV2AskNoCtx(c.noctx)
+		ConfigureChallengeV2AskNoCtxWide(c.wide)
+		for _, g := range []string{v2GrainMark, v2GrainVhost, v2GrainFP, v2GrainGeo} {
+			s := ChallengeSolve{Scope: "web", V2Grain: g, WouldAsk: "hw+tz_off"}
+			if got := confirmAskRequired(s); got != c.wantWide {
+				t.Errorf("%+v grain %s: asked %v", c, g, got)
+			}
+			if !noCtxRuleFires(s) || askNoCtxWouldOf(s) != askNoCtxWouldWide {
+				t.Errorf("%+v grain %s: the shadow reading is lost", c, g)
+			}
+		}
+		n := ChallengeSolve{Scope: "web", V2Grain: v2GrainAll, WouldAsk: "hw+tz_off"}
+		if confirmAskRequired(n) != c.wantNarrow || askNoCtxWouldOf(n) != askNoCtxWould {
+			t.Errorf("%+v: the narrow rule changed", c)
+		}
+	}
+	ConfigureChallengeV2AskNoCtx(true)
+	ConfigureChallengeV2AskNoCtxWide(true)
+	mark := ChallengeSolve{Scope: "web", V2Grain: v2GrainMark, WouldAsk: "hw+tz_off"}
+	if got := askByOf(mark, false); got != "noctx_wide" {
+		t.Errorf("ask_by %q", got)
+	}
+	if got := askByOf(mark, true); got != "" {
+		t.Errorf("C6 skip: ask_by %q", got)
+	}
+	for name, s := range map[string]ChallengeSolve{
+		"one family": {Scope: "web", V2Grain: v2GrainMark, WouldAsk: "hs_add+hs_mid"},
+		"clicked":    {Scope: "web", V2Grain: v2GrainMark, WouldAsk: "hw+tz_off", V2Confirm: confirmClicked},
+		"panel":      {Scope: "panel:2083", V2Grain: v2GrainMark, WouldAsk: "hw+tz_off"},
+		"no grain":   {Scope: "web", WouldAsk: "hw+tz_off"},
+		"ptr1":       {Scope: "web", V2Grain: v2GrainMark, WouldAsk: "hw+tz_off", WouldAskPtr1: true},
+	} {
+		if confirmAskRequired(s) || noCtxRuleFires(s) {
+			t.Errorf("%s: asked", name)
+		}
+	}
+	// The click ledger: every ask but a marked client's wide one.
+	for g, want := range map[string]bool{v2GrainMark: false, v2GrainVhost: true, v2GrainGeo: true, v2GrainAll: true} {
+		if got := askBooked(ChallengeSolve{Scope: "web", V2Grain: g, WouldAsk: "hw+tz_off"}); got != want {
+			t.Errorf("grain %s: booked %v", g, got)
+		}
+	}
+	// A qualifying ask_ctx stays the ordinary rule's.
+	mark.AskCtx = "auto"
+	if !askBooked(mark) {
+		t.Error("ask_ctx auto: an ordinary ask is booked")
+	}
+	if got := askByOf(mark, false); got != "ordinary" {
+		t.Errorf("ask_ctx auto: ask_by %q", got)
+	}
+}
+
+// End to end: a client under a WAF rule's rung mark, two families, no
+// ask_ctx. Wide off: clears, ask_noctx=would_wide; on: asked, and the click
+// passes.
+func TestVerify_NoCtxWideAsk(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	ResetSolverFarmMarks()
+	ResetDCFracShadowMarks()
+	askClicks.reset()
+	reSolves.reset()
+	confirmAsked.resetForTest()
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskMembers(true, true)
+	ConfigureChallengeV2AskNoCtx(true)
+	t.Cleanup(func() {
+		askClicks.reset()
+		reSolves.reset()
+		confirmAsked.resetForTest()
+		ConfigureChallengeV2ConfirmAsk(false)
+		ConfigureChallengeV2AskMembers(false, false)
+		ConfigureChallengeV2AskNoCtx(false)
+		ConfigureChallengeV2AskNoCtxWide(false)
+	})
+	resetChallengeV2Marks(t)
+	const host = "noctx-wide.example.gr"
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900,"tz":"America/New_York"}`
+	MarkChallengeV2IP("203.0.113.190")
+	MarkChallengeV2IP("203.0.113.191")
+
+	post := verifyPoster(t, base, "203.0.113.190", host, confirmUA, time.Now().UTC())
+	if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("off: status %d, want 303", resp.StatusCode)
+	}
+	capt.mu.Lock()
+	s := capt.solved[len(capt.solved)-1]
+	capt.mu.Unlock()
+	if s.V2Grain != v2GrainMark || askCtxQualifies(s.AskCtx) || !strings.Contains(s.CorpusSuffix(), " ask_noctx=would_wide") {
+		t.Fatalf("off: grain %q ctx %q corpus %q", s.V2Grain, s.AskCtx, s.CorpusSuffix())
+	}
+
+	ConfigureChallengeV2AskNoCtxWide(true)
+	post = verifyPoster(t, base, "203.0.113.191", host, confirmUA, time.Now().UTC())
+	resp := post(body, nil)
+	tok := resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("on: status %d, want 403 + a token", resp.StatusCode)
+	}
+	if _, n := askClicks.share(host, time.Now().Add(confirmTokenTTL+time.Second)); n != 0 {
+		t.Fatalf("a marked client's ask was booked in the vhost's click ledger: %d", n)
+	}
+	if resp := post(body, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("click: status %d, want 303", resp.StatusCode)
+	}
+}
+
+// A verified good bot under the vhost grain: neither asked nor marked
+// ask_noctx=, whatever the switch.
+func TestVerify_NoCtxWideGoodBot(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	setSolveEnricher(t, func(ip string) enrich.Result {
+		return enrich.Result{Country: "Greece", CountryISO: "GR", ASN: 6799, ASNName: "OTEnet S.A."}
+	})
+	resetResourcesForTest()
+	t.Cleanup(resetResourcesForTest)
+	resetChallengeV2Marks(t)
+	askClicks.reset()
+	reSolves.reset()
+	ConfigureChallengeV2ConfirmAsk(true)
+	ConfigureChallengeV2AskMembers(true, true)
+	ConfigureChallengeV2AskNoCtx(true)
+	SetChallengeV2GoodBot(func(_ context.Context, ip, _ string) (string, string) {
+		if ip == "203.0.113.195" {
+			return "google", ""
+		}
+		return "", ""
+	})
+	t.Cleanup(func() {
+		askClicks.reset()
+		reSolves.reset()
+		ConfigureChallengeV2ConfirmAsk(false)
+		ConfigureChallengeV2AskMembers(false, false)
+		ConfigureChallengeV2AskNoCtx(false)
+		ConfigureChallengeV2AskNoCtxWide(false)
+		SetChallengeV2GoodBot(nil)
+	})
+	const host = "noctx-bot.example.gr"
+	SetChallengeV2HostTier(func(h string) (bool, string) { return h == host, "manual" })
+	t.Cleanup(func() { SetChallengeV2HostTier(nil) })
+	body := `{"v":1,"wd":false,"ptr":0,"tch":0,"key":0,"mv":0,"hc":8,"dm":32,"ow":1440,"oh":900,"tz":"America/New_York"}`
+	for _, wide := range []bool{false, true} {
+		ConfigureChallengeV2AskNoCtxWide(wide)
+		post := verifyPoster(t, base, "203.0.113.195", host, confirmUA, time.Now().UTC())
+		if resp := post(body, nil); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("wide %v: status %d, want 303", wide, resp.StatusCode)
+		}
+		capt.mu.Lock()
+		s := capt.solved[len(capt.solved)-1]
+		capt.mu.Unlock()
+		if s.V2Grain != v2GrainVhost || s.AskNoCtx != "" {
+			t.Fatalf("wide %v: grain %q ask_noctx %q", wide, s.V2Grain, s.AskNoCtx)
+		}
 	}
 }
