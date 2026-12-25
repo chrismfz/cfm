@@ -7,8 +7,8 @@
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
 -- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
 -- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
--- two answers, then rule 434, and 421 to 425, 430 to 433, 435 and 436. Last the
--- scored ones, 403 to 405, 412, 417 and 439.
+-- two answers, then rule 434, and 421 to 425, 430 to 433, 435 and 436. Then the
+-- scored ones, 403 to 405, 412, 417 and 439, and last 401 and 414, by kind of name.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
 -- RuleSet::line).
@@ -1215,6 +1215,151 @@ do
   end
   check(n >= 20, "why functions timed: " .. n)
   live.php_webshell_max_scan_len = keep
+  set_only({ rule_php_file_body = "logonly" })
+end
+
+-- ── Rules 401 and 414 in shadow: the kind of name is compared ────────────────
+do
+  local minute = 14000
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  local PARTS = "multipart/form-data; boundary=b"
+  local function part(disp, content)
+    return "--b\r\nContent-Disposition: form-data; name=\"f\"" .. disp .. "\r\n\r\n" .. content .. "\r\n--b--\r\n"
+  end
+  local function zip(name)
+    return part("; filename=\"icons.zip\"", "PK\3\4" .. ("\0"):rep(22) .. string.char(#name) .. "\0\0\0" .. name .. "data")
+  end
+  local function joomla(c) c.uri, c.args = "/index.php", "option=com_x&task=asset.uploadCustomIcon" end
+  local cur
+  local function N() return waf._native_summary.by_id[cur] or {} end
+  local function ask(line, body, f, ct)
+    minute = minute + 1
+    ngx.now = function() return minute * 300 end
+    waf._native_summary.by_id[cur] = nil
+    ngx.var.cfm_waf_hits = line
+    local c = upload(ct or PARTS, body)
+    if f then f(c) end
+    local n = parity_lines()
+    local _, r, _, a, _, rid = waf.check(c)
+    return r, a, rid, parity_lines() - n, logged[#logged] or ""
+  end
+  local function ends(l, w) return l:sub(-#w - 5) == " why=" .. w end
+  -- id, name, where, the engine's tag, another of its tags, the Lua's (with the
+  -- name), a body that hits and its why=, one that does not and its why=
+  for _, t in ipairs({
+    { 401, "rule_upload_filename", nil, "UPLOAD_FNAME_HTACCESS", "UPLOAD_FNAME_PHP", "UPLOAD_FNAME:.htaccess:x/.HTAccess",
+      part("; filename=\"x/.HTAccess\"", "a"), "ct:form,ctl:1,len:83,files:1,joined:0,names:1,by:quoted,slash:1",
+      part("; filename=\"a.png\"", "a filename"), "ct:form,ctl:1,len:86,files:1,joined:0,names:2" },
+    { 414, "rule_upload_archive_php", joomla, "ZIP_PHP", "ZIP_PHAR", "ZIP_PHP:fonts/a.php56",
+      zip("fonts/A.php56"), "ct:form,ctl:1,len:127,files:1,joined:0,zip:1,dir:0",
+      zip("fonts/a.woff"), "ct:form,ctl:1,len:126,files:1,joined:0,zip:1,dir:0" },
+  }) do
+    local id, name, at, TAG, OTHER, SAID, hit, hit_why, miss, miss_why = unpack(t, 1, 10)
+    local s, W = tostring(id), "WAF_UPLOAD_FNAME:"
+    cur = id
+    local function here(f) return function(c) if at then at(c) end; if f then f(c) end end end
+    check(cfg.native_source[id] == "shadow", s .. " ships in shadow")
+    set_only({ [name] = "block" })
+    local function H(tag) return NONE .. " " .. s .. ":" .. tag .. ";t=raw;o=0;past=0" end
+    local r, a, rid, n, l = ask(H(TAG), hit, here())
+    check(r == W .. SAID and a == "block" and rid == id and n == 0 and N().both_hit == 1 and N().agree == 1,
+      s .. ", both hit: " .. tostring(r) .. " " .. l)
+    r, a, rid, n = ask(NONE, miss, here())
+    check(r == nil and n == 0 and N().agree == 1 and N().both_hit == nil, s .. ", both miss: " .. tostring(r))
+    -- a disagreement: the Lua decides, its hit keeps the name, the line has only the kinds
+    r, a, rid, n, l = ask(H(OTHER), hit, here())
+    check(r == W .. SAID and n == 1 and N().differ == 1 and N().both_hit == 1
+      and l:find("rule=" .. s .. " lua=" .. TAG .. " native=" .. OTHER .. " ", 1, true), s .. ", another kind: " .. l)
+    r, a, rid, n, l = ask(NONE, hit, here())
+    check(r == W .. SAID and a == "block" and n == 1 and N().lua_only == 1
+      and l:find("rule=" .. s .. " lua=" .. TAG .. " native=- ", 1, true) and ends(l, hit_why), s .. ", Lua only: " .. l)
+    r, a, rid, n, l = ask(H(TAG), miss, here())
+    check(r == nil and n == 1 and N().native_only == 1 and l:find(" lua=- native=" .. TAG .. " ", 1, true)
+      and ends(l, miss_why), s .. ", native only: " .. l)
+    -- the engine cannot say, or an older one has no such rule: the Lua alone
+    r, a, rid, n = ask(NONE .. " nr=" .. s, hit, here())
+    check(r == W .. SAID and n == 0 and N().nr == 1 and N().compared == nil, s .. ", nr=")
+    r, a, rid, n = ask(nil, hit, here())
+    check(r == W .. SAID and n == 0 and N().no_line == 1, s .. ", no line")
+    waf._native_set_loaded(function(set, _, i) return set == SET and i ~= id and 1 or 0 end)
+    r, a, rid, n = ask(NONE, hit, here())
+    check(r == W .. SAID and n == 0 and N().not_loaded == 1 and N().compared == nil, s .. ", not loaded")
+    waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+    -- not compared: excluded, critical_only, disabled, another Content-Type
+    r, a, rid, n = ask(NONE, hit, here(function(c) c.skip_rule_ids = { [id] = true } end))
+    check(r == nil and n == 0 and next(N()) == nil, s .. " excluded")
+    r, a, rid, n = ask(NONE, hit, here(function(c) c.critical_only = true end))
+    check(r == nil and n == 0 and next(N()) == nil, s .. ", critical_only")
+    r, a, rid, n = ask(NONE, hit, here(), "application/octet-stream")
+    check(r == nil and n == 0 and next(N()) == nil, s .. ", not multipart")
+    waf.set_rule(name, "disabled")
+    r, a, rid, n = ask(H(TAG), hit, here())
+    check(r == nil and n == 0 and next(N()) == nil, s .. " disabled")
+    waf.set_rule(name, "block")
+    -- native (a later step): the engine decides; the hit keeps the Lua's name where
+    -- both say the same kind, and is the engine's kind where they do not
+    cfg.native_source[id] = "native"
+    r, a, rid, n = ask(H(TAG), hit, here())
+    check(r == W .. SAID and rid == id and n == 0, s .. ", source native: " .. tostring(r))
+    r, a, rid, n = ask(H(TAG), miss, here())
+    check(r == W .. TAG and a == "block" and rid == id, s .. ", source native, the engine alone: " .. tostring(r))
+    check(ask(NONE, hit, here()) == nil, s .. ", source native, the engine clean")
+    check(ask(nil, hit, here()) == W .. SAID, s .. ", source native, no line: the Lua twin")
+    cfg.native_source[id] = "shadow"
+  end
+
+  -- where the Lua does not ask, the engine's hit is nothing: 401 on a plugin upload,
+  -- 414 anywhere but a Joomla asset upload (every plugin zip has PHP in it)
+  cur = 401
+  set_only({ rule_upload_filename = "block" })
+  local BOTH = NONE .. " 401:UPLOAD_FNAME_PHP;t=raw;o=0;past=0 414:ZIP_PHP;t=raw;o=0;past=0"
+  local r, _, _, n = ask(BOTH, part("; filename=\"a.php\"", "a"), function(c) c.uri, c.args = "/wp-admin/update.php", "action=upload-plugin" end)
+  check(r == nil and n == 0 and next(N()) == nil, "401, a plugin upload: " .. tostring(r))
+  cur = 414
+  set_only({ rule_upload_archive_php = "block" })
+  for _, src in ipairs({ "shadow", "native" }) do
+    cfg.native_source[414] = src
+    r, _, _, n = ask(BOTH, zip("a/b.php"))
+    check(r == nil and n == 0 and next(N()) == nil, "414 at " .. src .. ", another endpoint: " .. tostring(r))
+  end
+  cfg.native_source[414] = "shadow"
+
+  -- every kind the Lua has, in the engine's words, and which reading found it
+  local det = require("cfm_waf_detectors")
+  local H = { ["content-type"] = PARTS }
+  for name, kind in pairs({
+    ["a.php"] = "PHP", ["a.php5.jpg"] = "PHP", ["a.phtml"] = "PHTML", ["a.pht"] = "PHT", ["a.phar"] = "PHAR",
+    [".user.ini"] = "USER_INI", ["php.ini"] = "PHP_INI", [".htaccess"] = "HTACCESS", [".htpasswd"] = "HTPASSWD",
+    [".env"] = "ENV", ["web.config"] = "WEB_CONFIG", ["a.aspx"] = "ASP", ["a.asax"] = "ASA", ["a.asmx"] = "ASMX",
+    ["a.ascx"] = "ASCX", ["a.jspx"] = "JSP", ["a.cer"] = "CER", ["a.cdx"] = "CDX", ["a.war"] = "WAR",
+    ["a.class"] = "CLASS", ["a.exe"] = "EXE", ["a.sh"] = "SH", ["a.cgi"] = "CGI", ["a.pl"] = "PL",
+  }) do
+    local got = det.upload_filename_kind(det.detect_upload_filename(part("; filename=\"" .. name .. "\"", "a"), H))
+    check(got == "UPLOAD_FNAME_" .. kind, name .. ": " .. tostring(got))
+  end
+  check(det.upload_filename_kind(nil) == nil and det.upload_archive_kind(nil) == nil, "no tag, no kind")
+  for _, t in ipairs({
+    { "; filename='a.php'", "single" }, { "; filename=a.php", "bare" }, { "; filename*=UTF-8''a%2Ephp", "star" },
+    { "; filename=a\"b.php", "line" }, { "; filename*=\"a b.php;", "starline" }, { "; filename=\"a.png\"", nil },
+    { "; filename=\"a\\b.php\"", "quoted,slash:1" },
+    -- names only PHP's reading has, and what tells why the engine may not
+    { "; filename=\"shell.p\r\nhp\"", "php" }, { "; filename=\"x/shell.p\r\nhp\"", "php,slash:1" },
+    { "; name=\"\"; filename=\"shell.p\r\nhp\"", "php,name:empty" },
+    { "; name=\"\"; filename=\"a.png\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.p\r\nhp\"", "php" },
+    { "; name=\"\"; filename=\"a.php\"", "quoted" },
+    { "; name=\"a]\"; filename=\"x/shell.p\r\nhp\"", "php,slash:1,name:bad" },
+    { "; name=\"a]\"; filename=\"a.png\"\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.p\r\nhp\"", "php,name:bad" },
+  }) do
+    local why = det.upload_filename_why(part(t[1], "a"), H)
+    check(why:match(",by:(.+)$") == t[2], t[1] .. ": " .. why)
+  end
+  -- the bytes the Lua has end in the part's headers: in a line, or behind one
+  local cut = part("; filename=\"shell.p\r\nhp\"\r\nX: a", "")
+  for _, last in ipairs({ "X: a", "X: a\r\n" }) do
+    local why = det.upload_filename_why(cut:sub(1, cut:find(last, 1, true) + #last - 1), H)
+    check(why:find(",by:php,head:cut$"), "a body that ends in the part's headers: " .. why)
+  end
+  check(det.upload_archive_php_why(part("", "PK\1\2 PK\1\2 PK\3\4"), H):find(",files:0,joined:0,zip:1,dir:2$"), "414's why=")
   set_only({ rule_php_file_body = "logonly" })
 end
 

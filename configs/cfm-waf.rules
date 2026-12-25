@@ -283,5 +283,20 @@
   "rev": 1, "tag": "NUMERIC_XOR_OBFUSCATION", "tags": ["WAF_BACKDOOR"], "engine_min": 5, "phase": "body",
   "when": {"method": ["POST"]},
   "where": [{"t": "raw"}], "head": 2048, "tf": ["lua_normalize"],
-  "match": [{"op": "check", "v": "php_numeric_xor"}]}
+  "match": [{"op": "check", "v": "php_numeric_xor"}]},
+ {"id": 401, "name": "rule_upload_filename",
+  "description": "An upload whose file name a server may run, or read its settings from",
+  "rev": 1, "tag": "UPLOAD_FNAME", "tags": ["WAF_UPLOAD_FNAME"], "engine_min": 6, "phase": "body",
+  "when": {"method": ["POST"], "ct": ["multipart/form-data"]},
+  "legs": [
+   {"where": [{"t": "raw"}], "head": 32768,
+    "match": [{"op": "check", "v": "multipart_filenames"}]},
+   {"where": [{"t": "file_name"}], "raw_max": 32768,
+    "match": [{"op": "check", "v": "upload_filename"}]}]},
+ {"id": 414, "name": "rule_upload_archive_php",
+  "description": "An uploaded zip that names a file PHP would run, or one that says what PHP runs",
+  "rev": 1, "tag": "ZIP", "tags": ["WAF_UPLOAD_FNAME"], "engine_min": 6, "phase": "body",
+  "when": {"method": ["POST"], "ct": ["multipart/form-data"]},
+  "where": [{"t": "raw"}], "head": 32768,
+  "match": [{"op": "check", "v": "zip_php_entry"}]}
 ]}

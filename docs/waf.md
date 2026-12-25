@@ -1780,6 +1780,42 @@ Then:
 - 439 (`php_numeric_xor_why`): `run:` the longest run of its characters, as
   `<length>@<start>`, and its `xor:`, `dot:`, `open:`.
 
+**Rules 401 and 414 are in shadow too (stage 1, since 2026-12-25; the Lua
+decides).** The names of an upload: a file's own (401), and those inside a zip (414).
+They need cfm-edge's engine 6; an older one leaves the two out, which is no fault.
+Without `cfm_body on` 401 has only what the raw body shows (a hit there is compared,
+the rest is `nr=401`).
+
+- **The kind of name is compared, not the name:** the engine says
+  `UPLOAD_FNAME_HTACCESS` or `ZIP_PHP`, and the line has the Lua's in the same words.
+  The hit itself (`WAF_UPLOAD_FNAME:UPLOAD_FNAME:.htaccess:<name>`) stays as it was.
+- **414 is compared only where the Lua reads it**, a Joomla asset upload. The engine
+  has no such gate and says `414:ZIP_PHP` of any plugin's zip: in `$cfm_waf_hits` that
+  alone means nothing.
+- **401 is not compared** on the known archive-upload endpoints, where the Lua does
+  not read it.
+- **What can differ:** only a name that no reading of the bytes finds and PHP's own
+  puts together (a header folded in the middle of one; `by:php` on the line). The
+  engine takes it as PHP stores the file, so the Lua alone may hit when
+  - the name has a slash (the engine has what stands behind the last one): `slash:1`;
+  - the part's name is empty, or PHP refuses it or one before it: `name:empty`,
+    `name:bad`;
+  - the part's headers go on past the first 32 KB: `head:cut`;
+  - the Content-Type only mentions `multipart/form-data`: `ct:other`.
+
+  A line inside a file that looks like the boundary, or one straight behind empty
+  content, is `nr=401`. A `CFM_WAF_BODY_MAX_LEN` other than 32 KB gives expected lines
+  for both rules.
+
+`why=` begins with 402's `ct:` to `joined:`. Then:
+
+- 401 (`upload_filename_why`): `names:` how many times the body says `filename`, and
+  for a hit `by:` which of the Lua's readings found it (`quoted`, `single`, `bare`,
+  `star`, `line`, `starline`, `php`), and the marks above. A `by:php` without one, or
+  any other `by:`, is no expected line;
+- 414 (`upload_archive_php_why`): `zip:` and `dir:`, how many local and central zip
+  headers the body has.
+
 **Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
 decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector
 ("Rules 437 / 438"). They need engine 2, so any cfm-edge from 2026-12-24, and

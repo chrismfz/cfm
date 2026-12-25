@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **WAF rules 401 and 414 (an upload with a file name a server may run, a zip with
+  PHP in it on a Joomla asset upload) also run in cfm-edge's native engine, in
+  shadow.** The Lua still decides, so what is blocked does not change. They need the
+  cfm-edge with engine 6; an older one leaves the two out and says so in
+  `edge_health` (`needs_newer_engine`), which is no fault, so the two packages can be
+  upgraded in any order. Compared only where `cfm edge waf on`
+  (`kind=waf_parity_summary … rule=401` / `414`; `docs/waf.md`).
 
 ## 2026.12.25
 
