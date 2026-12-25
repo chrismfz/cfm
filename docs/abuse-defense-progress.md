@@ -400,7 +400,7 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 - **The farm reaching the site** (clients of a group with the tell, both tells their own, the client ledger, 6 nodes): met a challenge 45 % on 12-22, 94 % on 12-24. Pages asked by the ones that met none: 31,997 → 2,221.
 - **Not covered:** the `linux_sw` group `d8bd11a4e6` claims Linux, so it has no SYN mismatch, and reads relay on 35 %. It is on titan, mars and virgo; G3 leaves it to the other arms.
 - **Not measured:** origin time. RSS after 13 h: titan 841 MB, orion 964, earth 767, rigel 718, mars 699, virgo 548, qualityweb 510, speedhost 346.
-- **Proposal for the operator:** it stays on.
+- **Operator (same day):** it stays on, on all 8 nodes.
 
 ### 2026-12-24 night — the farm that stayed under the bar, and the one-shot crowd from many countries (8 nodes, read-only)
 

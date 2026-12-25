@@ -868,7 +868,7 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
     15,300 clients with an outcome (0.03 %, bar 1 %), and the farm's pages
     without a challenge down from 31,997 to 2,221 a day. 138 GR/CY ISP
     addresses met it and none passed; 130 never ran the page's script.
-    Proposed: it stays. Numbers: `abuse-defense-progress.md`.
+    Operator, same day: it stays on. Numbers: `abuse-defense-progress.md`.
 
 *Decision (2026-12-09, operator):* the bar is "few", not "none". A group
 challenge that also catches a small share of people is accepted, because
@@ -1690,7 +1690,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | after ~12-21 | S0b and `shape=` (each a shadow first) | operator |
 | ~2026-12-19 | P10 ASN reputation: the measurement (§6.6 steps 1–3), with the `vol_z` read; then a shadow `asn_rep=` or the operator list | operator |
 | ~~2026-12-19~~ | ~~`vol_z=` / `ref_ext=`~~ read 12-19 (journal): `vol_z` AUC 0.68, a reading only; `ref_ext` 0.96, an annotation; `nodewide` not built. P10 read the same day: `seg=in` 81 % of farm at 0.9 % of people; the segment arm is the operator's call | operator |
-| read 2026-12-25 | **G3** (`CHALLENGE_GROUP_ARM`, §4.4): people 0.03 % of the outcomes, bar 1 %; proposed to stay on | operator |
+| read 2026-12-25 | **G3** (`CHALLENGE_GROUP_ARM`, §4.4): people 0.03 % of the outcomes, bar 1 %; the operator keeps it on, all 8 nodes | done |
 | next | **§4 G0** (the groups view, display only, with each group's path pattern and cost); approved 2026-12-08, picked after §3 was measured and not built | operator |
 | ~2026-12-15 | The crawler-files exemption's first week: `up=cfm_challenge` on the crawler files under automatic arms should be ~0; `crawler_files_budget` lines and who sends them | operator |
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
