@@ -30,6 +30,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `uri_scan_len` or `max_scan_len` does not compare the rules that read by it (`off=` names
   them).
 
+## 2026.12.26
+
 ### Changed
 - **`edge_health` reads the certificate store as it is now.** `certs-serve`
   warns when the edge's live configuration is older than CFM's, or when
@@ -39,8 +41,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `cfm edge certs` says the same in one line. The hints of both named "the
   previous CFM package" as the way back, which since 2026-12-26 has no Lua store
   either: they now name the right one.
+- **A challenge's outcome is recorded in one place.** An ask for the Continue button, a refusal
+  and a solve each went to several counters and logs (the arm ledger, the challenge flow, ASN
+  Reputation, the groups, the form arm's result and others), called by hand at five places in the
+  daemon. One function now does it. Nothing you see changes: the same lines, counts and history
+  rows. It is the base for one record per visitor and site.
+- **The visitor log (`/var/log/cfm/cfm.clients.log`) also says how each visitor's challenge ended.**
+  A visit that met one carries `chk`: the asks, refusals and solves, the score, the input, and what
+  the challenge page read of the browser (renderer maker, screen, time zone, language, fonts,
+  canvas), next to what was already there: address, network, pages, cookies and connection. A
+  verify with no visit on record is counted (`verifies_no_visit`). Log only: nothing decides from
+  it. Expect a larger file on nodes with many challenges; `CLIENT_LEDGER = 0` turns it off.
 
 ### Fixed
+- **The edge reads a TLS ClientHello's fingerprint only up to 8 KB.** The JA4 is computed before
+  the handshake is done, and its cost grew with whatever size the client sent. A larger hello (a
+  browser's is about 2 KB) connects as before and has no JA4. Edge Lua only: active after the
+  upgrade's reload.
 - **A visitor on a challenge list (`LIST_CHALLENGE`, such as Tor exits) who also matched a
   Challenge exclude was bounced between the site and the challenge page** when the vhost was
   challenged: the page sent them on as excluded, and the site challenged them again as listed.
@@ -73,8 +90,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/nginx/events/batch` and `/nginx/waf/excluded` with its `/meta`. No file searched on the 8
   edge nodes uses those addresses. `/nginx/status` no longer has `pushes`, `errors`,
   `last_error` and `last_push_at`.
-
-## 2026.12.26
 
 ### Added
 - **Crawls of one part of a site are recorded: product filters, brand and

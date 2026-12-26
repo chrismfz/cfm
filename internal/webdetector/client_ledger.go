@@ -10,7 +10,9 @@ package webdetector
 // candidate rule has to be measured per client, against labels (people:
 // solved with real input, a returning visitor's cookies; farm: rejects,
 // a group's members). The ledger is that corpus; the offline replay reads
-// it with the challenges log's outcomes joined by ip and host.
+// it. Since 2026-12-26 a line also carries what the visit's challenges ended
+// in and what the challenge page read ("chk", client_ledger_check.go), so the
+// labels need no join with the challenges log.
 //
 // Log only: it decides nothing. The one reader in the daemon is sfPre
 // (challenge_sf_shadow.go), for the sf_pg= reading of a solve line. Written to
@@ -28,7 +30,8 @@ package webdetector
 // Bounded per client, not per pool: ~1 900 addresses rotating Host still
 // fill the node. The per-client cap also drops the 17th+ vhost of a
 // shared address (a mobile CGNAT, an uptime monitor). A visit costs
-// ~0.8 KB at most: the caps bound the ledger to ~25 MB.
+// ~0.8 KB at most, one with a challenge outcome ~1 KB more: the caps bound
+// the ledger to ~55 MB, were every open visit a verified one.
 // [webdetector] CLIENT_LEDGER (default 1) switches it off; ABUSE_SHADOW
 // off switches it off too.
 //
@@ -101,6 +104,9 @@ package webdetector
 //	                an idle gap, has none), and on a panel listener's
 //	                challenge or an unsolicited one (no cfm_challenge*
 //	                request).
+//	chk             on a line whose visit had a challenge outcome: what it
+//	                was and what the challenge page read
+//	                (client_ledger_check.go)
 //	ref click path  the first page's Referer class (none / int / ext /
 //	                mail / search / social, by the Referer's host), a click id in
 //	                its query, its path (cut; lower-cased, as the daemon
@@ -176,6 +182,7 @@ type clientVisit struct {
 	h2                  uint32
 	h2Known             bool
 	pre                 *clientPre // at the first challenged request
+	chk                 *checkLine // the visit's challenge outcomes (client_ledger_check.go)
 }
 
 type clientKey struct{ host, ip string }
@@ -201,6 +208,9 @@ type clientLedgerT struct {
 	clientOpen map[string]int // per ipkey.Client
 	// clientCapped: requests refused by the per-client cap
 	clientCapped atomic.Int64
+	// checkNoVisit: challenge outcomes of clients with no open visit
+	// (client_ledger_check.go)
+	checkNoVisit atomic.Int64
 	// the node-wide line budget
 	mu                sync.Mutex
 	minute            time.Time
@@ -589,6 +599,9 @@ func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 			`,"max":` + strconv.Itoa(clientLedgerMax) + `,"client_capped_requests":` + strconv.FormatInt(pc, 10) +
 			`,"per_client":` + strconv.Itoa(clientLedgerPerClient) + `}`)
 	}
+	if c := l.checkNoVisit.Swap(0); c > 0 {
+		clientLedgerLine(`{"ts":"` + now.UTC().Format(time.RFC3339) + `","verifies_no_visit":` + strconv.FormatInt(c, 10) + `}`)
+	}
 	// each vhost over its cap: the requests of the clients not kept
 	l.hostMu.Lock()
 	over := l.hostOver
@@ -695,6 +708,8 @@ type clientLine struct {
 	ACHTML  *int32   `json:"ac_html,omitempty"`
 	H2      string   `json:"h2,omitempty"`
 	Pre     *preLine `json:"pre,omitempty"`
+
+	Chk *checkLine `json:"chk,omitempty"`
 }
 
 func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
@@ -704,6 +719,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 		St:   strconv.Itoa(int(v.st[0])) + "/" + strconv.Itoa(int(v.st[1])) + "/" + strconv.Itoa(int(v.st[2])) + "/" + strconv.Itoa(int(v.st[3])),
 		Chal: v.chal, Own: v.own, DV: v.dv, UC: v.uc, UCN: v.ucN, UA: v.ua, UAN: len(v.uas), Bot: v.bot, Bypass: v.bypass, PX: v.px,
 		JA4N: v.ja4n, QTP: v.qtp, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
+		Chk: v.chk,
 	}
 	if geo != nil {
 		g := geo(v.ip)

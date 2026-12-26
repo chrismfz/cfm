@@ -19,7 +19,8 @@ challenge side.
   - [`challenge-waf-release-checklist.md`](challenge-waf-release-checklist.md): every change to the page or the edge Lua goes through it;
   - in cfm-web: `cfm-web:docs/fingerprint-reputation.md` (the fingerprint ledger and the policy feed) and `cfm-web:docs/ip-reputation.md` (R0–R2).
 - **The code is the source of truth:**
-  - `internal/webdetector/challenge_server.go` (the verify);
+  - `internal/webdetector/challenge_server.go` (the verify), `challenge_outcome.go`
+    (what an ask, a reject or a solve writes and counts);
   - `challenge_v2*.go`, `challenge_confirm*.go`;
   - the knob defaults in `internal/detectors/webdetector_register.go`.
 
@@ -267,6 +268,12 @@ be lost.
    - The `cfm_clearance` cookie is set.
    - A web-scope solve releases the IP's per-IP decision.
    - The solve is published to the evidence readers.
+
+An ask, a reject and a solve are each written down in one place, `bookOutcome`
+(`challenge_outcome.go`): the log line, the arm ledger, the challenge flow, the
+ASN reputation, the groups, the form arm's outcome, the visitor's line in the
+client ledger ([`challenge-arming.md`](challenge-arming.md) §6.0), the streams
+and the hooks.
 
 ### 2.4 Panel ports (`:2083`, `:2087`, `:2096`)
 
@@ -653,7 +660,7 @@ corpus, never from memory.
 | `v2_confirm_shadow` | `key_only` / `no_click` re-posts | SHADOW (superseded for the ask by C2) | 2026-11-28 (#1855) |
 | Traps (`trap=<kind> bound=0\|1`) | `script_ignore`, `comment`, `css_hidden`, `decoy_button`, `hidden_field`: links and controls no person reaches. Each hit is signed for the browser's challenge (IP, UA, `cfm_chal`). `bound=1` is strong evidence of a bot, **never proof**: same-origin script on the vhost (a tenant page, an XSS) can sign one, and so can software in a person's browser (link scanners, prefetchers, antivirus extensions, autofill on the hidden field, text browsers) with that person's IP and cookie. `bound=0` attributes nothing and must never feed a decision. The decoy stays AFTER the real button and is never a second `<button>`: a second or first one would break Playwright strict locators and `page.click('button')`, an outcome change; only an untrusted click can reach the hidden element | SHADOW | 2026-12-01. 12-08: people 0; farm 89 lines, 50 of them from clients never asked or rejected |
 | `tls_fp`, `ua_family` | The 8-hex "poor man's JA3" (GREASE-stripped ciphers and curves in offered order, ALPN, protocol): the fingerprint-policy key. `first_seen` lines map an id to its tuple (`grease=`, `trunc=`). An id is a TLS-offer shape, not a client: it tells engine families apart (Chromium, Gecko, Apple) but not versions, one id covers the whole Chromium family, two ids can be one browser, and ids differ across nodes (§1.1). `tls_fp=-` on a vhost scope is a real signal (edge misconfiguration, or a direct hit on the challenge server); on the plain-HTTP panel ports it is normal. Readings never to build: §13 | log; policy key | 2026-07-28 / 2026-09-12 |
-| `ja4`, `ja4n` | The real JA4 (FoxIO) from `cfm_ja4.lua`; `ja4n` drops PSK (41) and early_data (42) when they differ. Needs cfm-edge's OpenSSL raw-extensions patch; without it, nothing (never a partial value). Read by the solver-farm JA4N shadow (§11), log-only | SHADOW (N6 step 1) | 2026-12-05. 98 % of solves carry it; people on a farm JA4: 12.5–15.3 %. Never compare the exact JA4 for "same stack": a browser update changes it, h2 and h3 differ, over QUIC every browser shares the cipher part, and a resumed connection adds 41 (compare `ja4n`). Reference values (tshark, 2026-12-05): Chrome desktop `t13d1518h2_8daaf6152771_a6157d7ae51a` (ALPS 17613, ECH 65037), Firefox desktop `t13d1515h2_8daaf6152771_a54fffd0eb61` (28, 34); AdGuard carries neither pair |
+| `ja4`, `ja4n` | The real JA4 (FoxIO) from `cfm_ja4.lua`; `ja4n` drops PSK (41) and early_data (42) when they differ. Needs cfm-edge's OpenSSL raw-extensions patch; without it, nothing (never a partial value); nothing either for a hello past 8 KB (since 2026-12-26). Read by the solver-farm JA4N shadow (§11), log-only | SHADOW (N6 step 1) | 2026-12-05. 98 % of solves carry it; people on a farm JA4: 12.5–15.3 %. Never compare the exact JA4 for "same stack": a browser update changes it, h2 and h3 differ, over QUIC every browser shares the cipher part, and a resumed connection adds 41 (compare `ja4n`). Reference values (tshark, 2026-12-05): Chrome desktop `t13d1518h2_8daaf6152771_a6157d7ae51a` (ALPS 17613, ECH 65037), Firefox desktop `t13d1515h2_8daaf6152771_a54fffd0eb61` (28, 34); AdGuard carries neither pair |
 | `ua_stack=safari/not_apple` | A Safari / CriOS UA over `8daaf6152771`, a TCP cipher list Apple never sends (Chrome, Firefox and AdGuard do) | SHADOW; member `ua_stack` (§7.2) | 2026-12-07. 12-05 → 12-07: 4 617 lines, all farm; 12-08: farm 758 rejected + 29 passed, people 0 |
 | `h2fp` | cfm-edge's HTTP/2 fingerprint (SETTINGS / WINDOW_UPDATE / PRIORITY / pseudo-header order / HEADERS priority) (N3) | SHADOW | 2026-12-07. Libraries stand apart; headless = headed Chrome; an interceptor replaces it; the farm's main value is people's too (12-08) |
 | `tls_rtt` | cfm-edge's `$cfm_tls_rtt` (patch 0003, `cfm_tlsfp` field 11): the handshake's round trip through TLS and through TCP, `tls_us/tcp_srtt_us/tcp_rttvar_us/retrans` (`tls_us/-/-/-` without TCP_INFO). A relay that carries TCP but not TLS (a CONNECT / SOCKS proxy, the residential pools farms rent) makes the TLS figure longer than the TCP one by the relay-to-client leg; the TLS figure includes the client's own handshake work, so a read compares the two (a ratio and a floor over `rttvar`), never the TLS figure alone; a resumed handshake (`tls=… r`) measures less, 0-RTT nothing | SHADOW | 2026-12-13, logged only. Corporate proxies and some VPNs read as relays too: never a reject tell alone; a `would_ask` member only after a read of GR/CY with input |

@@ -1080,6 +1080,8 @@ too slow per line), and the daemon reads it per client
 - **Licence.** JA4+ (JA4N, JA4T, JA4H) is under the FoxIO License 1.1; its
   FAQ counts a company serving paying customers as monetising. Step 6 was
   built as CFM's own reading; replacing JA4N / JA4T is a ROADMAP item.
+  (Corrected 2026-12-26: CFM's `ja4n` is not FoxIO's JA4N but the BSD JA4
+  without two extensions; only the JA4T layout is left, ROADMAP §8.)
 - **Cost.** Measured 40 s per node: the daemon 0.5–5 % of one core on 32–72
   cores, RSS 200–385 MB (`ps`'s `%CPU` is a lifetime average, inflated
   for minutes after a restart).

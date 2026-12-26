@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -289,38 +287,6 @@ func TestVerify_WouldGroupOnTheRejectPath(t *testing.T) {
 	}
 	if w := capt.rejects[n-1].WouldGroup; w != g[0].ID {
 		t.Errorf("reject after the group formed: would_group=%q want %q", w, g[0].ID)
-	}
-}
-
-// Every line the verify handler writes (and the solved hook it hands the
-// solve to) is preceded by the would_group assignment: a new outcome path
-// without it would silently drop G1a from its lines.
-func TestVerify_EveryOutcomeLineSetsWouldGroup(t *testing.T) {
-	src, err := os.ReadFile("challenge_server.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(string(src), "\n")
-	writer := regexp.MustCompile(`solve\.(Confirm|Reject|Solved)Line\(\)|challengeSolvedHook\(solve\)`)
-	sites := 0
-	for i, l := range lines {
-		if !writer.MatchString(l) || strings.Contains(l, "func (s ChallengeSolve)") {
-			continue
-		}
-		sites++
-		ok := false
-		for j := i - 1; j >= 0 && j >= i-8; j-- {
-			if strings.Contains(lines[j], "solve.WouldGroup = wouldGroupOf(solve)") {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			t.Errorf("challenge_server.go:%d writes an outcome without would_group set just before: %s", i+1, strings.TrimSpace(l))
-		}
-	}
-	if sites < 6 {
-		t.Fatalf("found %d outcome writers, want at least 6 (3 confirm, reject, solved line, solved hook)", sites)
 	}
 }
 

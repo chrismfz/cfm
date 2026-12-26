@@ -1330,8 +1330,9 @@ flow counts all of them the same way, per hour:
 - **Kept** 26 hours in `/var/lib/cfm/challenge_flow.json`, saved every 5 min
   and on stop; cfm-web keeps the longer history.
 
-A new mechanism is one call where it acts (`noteFlowVerify` / `noteFlowSpared`)
-and one row in `flowMechanisms`.
+A new mechanism is one row in `flowMechanisms`. Its verify outcomes come through
+`bookOutcome` (`challenge_outcome.go`), under its name in `flowSources` or
+`flowAskOf`; a client it leaves out is one `noteFlowSpared` call where it does.
 
 ## 6. P6 / P8 / P10 status and the replay plan
 
@@ -1383,11 +1384,42 @@ measures a pre-challenge rule on what the edge knew then, never on what
 the solve and the site set after it (a person's cookies and assets after
 passing made every cookie rule read better than it would run).
 
-The offline replay joins it to the challenges log's outcomes (by ip and
-host) for labels (people: solved with real input, a returning visitor's
-cookies; farm: rejects, a group's members) and measures a candidate rule
-per client — how many people it spares, how many farm clients it lets
-through — before any of it ships, even as shadow.
+**One record per visitor and site (2026-12-26, shadow).** A visit whose
+challenge ended in something also carries `chk` (`client_ledger_check.go`,
+fed by `bookOutcome`): how many asks for the Continue button, refusals and
+solves (`asks` / `rejects` / `solves`, `solves_in` with real input,
+`clicks`), the last outcome (`out`), and that last outcome's readings: the
+arm's grain and sources, the score and its tells, the input (`in`), the
+page's numbers (`sig`), the renderer's maker and a hash of its name (`gpu` /
+`gpu_h`, never the name), time zone, language, screen, canvas hash, fonts,
+voices, the TLS id, the group and the page's reference (`ref`, the same as
+on the challenges log's line). A line never mixes the readings of two
+verifies. The page readings are what the client says of itself. Panel-port
+verifies are not on it (the ledger has no port), and an outcome with no open
+visit is counted on a `verifies_no_visit` line, so what is missing is known.
+
+It decides nothing. It is measured against today's counters first, then
+replaces them one at a time. Per node, over the same hours (leave the last
+30 minutes out: those visits are still open):
+
+```bash
+# outcomes per vhost, from the visits
+jq -r 'select(.chk) | [.host, .chk.asks, .chk.rejects, .chk.solves] | @tsv' /var/log/cfm/cfm.clients.log |
+  awk -F'\t' '{a[$1]+=$2; r[$1]+=$3; s[$1]+=$4} END {for (h in a) print h, a[h], r[h], s[h]}' | sort
+# the same from the challenges log (its lines are written at once, a visit's
+# when it closes: take the hours from chk.at, not ts)
+jq -r 'select(.tag=="challenge" and .scope=="web" and (.event|IN("v2_confirm","v2_reject","solved"))) | [.host, .event] | @tsv' \
+  /var/log/cfm/cfm.challenges.json.log | sort | uniq -c
+# what was not kept: outcomes with no visit, lines and requests over a cap
+grep -E '"(verifies_no_visit|suppressed|capped_requests|overflow_requests)"' /var/log/cfm/cfm.clients.log
+```
+
+The offline replay takes its labels from `chk` (before 2026-12-26: from the
+challenges log's outcomes, joined by ip and host): people solved with real
+input or came with a returning visitor's cookies; farm: rejects, a group's
+members. It measures a candidate rule per client — how many people it spares,
+how many farm clients it lets through — before any of it ships, even as
+shadow.
 
 ### 6.1 What the first replays said (2026-12-08 night)
 
@@ -1852,6 +1884,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | after G0 | §4 G1 `would_group=` shadow: people caught, what is knowable before the challenge; G2 only if G1 catches no people | operator |
 | next (proposed) | **P9**: the #1998 recipe on 2–3 RCN victim sites (does it cut the mail?), then F0 (`signal=form_abuse`, shadow; [`form-abuse.md`](form-abuse.md)) and a week's read | operator |
 | ~~open~~ | ~~Leave CFM's own challenge endpoints out of the scorer (`own=`)~~ done 2026-12-24, on by default, with the score no longer holding an arm (§1.4). Read 2026-12-25 (one day): 238 `old_rule=held` lifts, 218 re-armed within 3 h, 104 within 5 min, almost all farm. Next: `CHALLENGE_VHOST_FARM_BACKOFF`, on titan and rigel since 2026-12-25 17:51 EET, read 12-28 | operator |
+| 2–3 days after its deploy | **The visitor record** (`chk` on the client ledger, §6.0): its asks / rejects / solves per vhost against the challenges log and the challenge flow, and what `verifies_no_visit` and the caps left out, per node; then which counter reads from it first. After that, the visitors by ASN, address, vhost and pattern (`gpu_h`, `cvh`, `ja4n`, `tcpfp`), people against farm | operator |
 | 2–3 days after its deploy | **P11 `oneshot_crowd`** (§5.3): per line, the arm that followed within 2 h and its outcome, and the people in the next 25 min from the client ledger; `gate=memory` lines apart (the replay did not cover them), and the `ref_ext=-` ones, and the held lines whose entries are well below `vol_n` (a farm with the site's own Referer next to a few search visitors); a host's `would_arm` and `would_arm_held` lines of one wave are one episode (`ref_ext` is the last closed bin, so a wave's first line can be judged on the visitors before it) → a switch or not | operator |
 | ~2026-12-29, with R1 | **Repeat addresses** (operator, 12-24): 2+ unsolved challenges in 3 days and no solve → a challenge with the click for that address only (R1's idea, [`challenge.md`](challenge.md) §14). Read 12-24 (journal). First a shadow | operator |
 | ~2026-12-29, with R1 | **An automatic deny** for some of them (operator, 12-24). Never on a country, an ASN or a fingerprint alone: a combination (a repeat address that also matches a farm pattern), a shadow first, always with an expiry. The hand-armed deny exists (cfm-web, §1.8) | operator |
