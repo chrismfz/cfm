@@ -59,14 +59,15 @@ import (
 // How to misread it: a challenged client never gets a page, so it never
 // loads a file. On a vhost already under challenge people who did not solve
 // count as crawlers, and people= is a floor: read it next to met=. A vhost
-// whose files live on another name (a CDN, a static subdomain) shows no
-// person at all: host_ev= near 0, and the rule proves nothing there. The
-// patterns overlap (a request with two key families is in both, a section's
+// whose files live on another name (a CDN, a static subdomain) never shows a
+// person: host_people=0 in every line, by day too, and the rule proves
+// nothing there. One line with 0 may as well be a crawl with no visitor
+// around. The patterns overlap (a request with two key families is in both, a section's
 // is also in "/*"): never add them up.
 //
 //	[abuse-shadow] signal=url_crawl state=<on|run|off> host= pattern=
 //	  kind=<query|section|site> for=<m> ips= req= uniq= people_req=
-//	  host_ev= capped=<0|1> shape= names= hit= people= met= reached= hit_req=
+//	  host_people= capped=<0|1> shape= names= hit= people= met= reached= hit_req=
 //	  reached_req= origin_s= s404= s429= s5xx=
 //
 //	state     on: the rule fired (shape= and names= still "-"). run: after
@@ -77,11 +78,12 @@ import (
 //	          requests, the share with a URL of their own, the share from
 //	          clients with a person's evidence. capped=1: clients or URLs
 //	          were sampled, ips, uniq and people_req are estimates (uniq
-//	          to about 3 %)
-//	host_ev   the share of the vhost's browser requests in that window that
-//	          were a person's evidence, every pattern and client
+//	          to about 3 %, one standard deviation)
+//	host_people  the vhost's clients with a person's evidence in that
+//	          window, whatever they asked for
 //	shape     the paths' common form, a varying part as "*", from the first
-//	          ucMaxPaths of the period: decoded as a traffic rule's path_any
+//	          ucMaxPaths of the period (none over ucMaxPathLen bytes or
+//	          ucMaxSegs deep): decoded as a traffic rule's path_any
 //	          takes it, but in lower case, like every logged URL, while a
 //	          rule reads the path as sent
 //	names     the exact query keys behind a ?family (lower case, as a rule
@@ -329,10 +331,11 @@ func (b *ucBucket) addURL(u uint64) {
 type ucClient struct{ people, met, reached bool }
 
 type ucReading struct {
-	ips                  int
-	req                  int64
-	uniq, people, hostEv float64
-	capped               bool
+	ips          int
+	req          int64
+	uniq, people float64
+	hostPeople   int
+	capped       bool
 }
 
 type ucEntry struct {
@@ -362,7 +365,6 @@ type ucPeople struct {
 type ucHost struct {
 	pairs   int
 	people  [ucBuckets]ucPeople
-	traffic [ucBuckets]dvCount // its browser requests, and the evidence of them
 	open    map[ucKey]*ucEntry
 	first   time.Time // the start of its history (ucWarm)
 	seen    time.Time
@@ -432,15 +434,6 @@ func (d *urlCrawlT) observe(rec LogRec, host string, browser bool, at time.Time)
 	h := d.host(host, at)
 	if h == nil {
 		return ""
-	}
-	if t := &h.traffic[id%ucBuckets]; t.id <= id {
-		if t.id != id {
-			*t = dvCount{id: id}
-		}
-		t.req++
-		if ev {
-			t.ev++
-		}
 	}
 	if ev {
 		d.addPeople(h, client, id)
@@ -582,8 +575,11 @@ func (d *urlCrawlT) book(e *ucEntry, rec LogRec, client uint64, person, met bool
 	case rec.Status >= 500 && rec.Status < 600:
 		e.s5xx++
 	}
-	if len(e.paths) < ucMaxPaths && len(path) <= ucMaxPathLen && strings.Count(path, "/") <= ucMaxSegs {
-		e.paths[strings.Clone(ucUnescape(path))] = struct{}{}
+	if len(e.paths) < ucMaxPaths && len(path) <= 3*ucMaxPathLen {
+		// Bounded as decoded: a Greek letter is six bytes escaped, %2f one more segment.
+		if p := ucUnescape(path); len(p) <= ucMaxPathLen && strings.Count(p, "/") <= ucMaxSegs {
+			e.paths[strings.Clone(p)] = struct{}{}
+		}
 	}
 	for _, n := range names {
 		if _, ok := e.names[n]; ok {
@@ -699,13 +695,15 @@ func (e *ucEntry) read(h *ucHost, id int64) (r ucReading, ok, known bool) {
 			return r, false, false
 		}
 	}
-	var req, ev int64
-	for i := range h.traffic {
-		if t := &h.traffic[i]; t.id > id-ucBuckets && t.id <= id {
-			req, ev = req+t.req, ev+t.ev
+	seen := map[uint64]struct{}{}
+	for i := range h.people {
+		if b := &h.people[i]; b.id > id-ucBuckets && b.id <= id {
+			for c := range b.ips {
+				seen[c] = struct{}{}
+			}
 		}
 	}
-	r.hostEv = float64(ev) / float64(max(req, 1))
+	r.hostPeople = len(seen)
 	return r, true, true
 }
 
@@ -744,7 +742,8 @@ func ucShape(paths map[string]struct{}) string {
 		seg := "*"
 		for _, s := range group {
 			count[s[i]]++
-			if count[s[i]]*10 >= len(group)*9 {
+			// a literal ? or * means something else in a rule
+			if count[s[i]]*10 >= len(group)*9 && !strings.ContainsAny(s[i], "?*") {
 				seg = s[i]
 			}
 		}
@@ -857,7 +856,7 @@ func (e *ucEntry) text(state string, k ucKey, at time.Time) string {
 		" req=" + i64(e.last.req) +
 		" uniq=" + share(e.last.uniq) +
 		" people_req=" + share(e.last.people) +
-		" host_ev=" + share(e.last.hostEv) +
+		" host_people=" + strconv.Itoa(e.last.hostPeople) +
 		" capped=" + capped +
 		" shape=" + ucEscape(ucShape(e.paths)) +
 		" names=" + ucTop(e.names) +
@@ -913,7 +912,7 @@ func (d *urlCrawlT) flush(now time.Time) []string {
 			d.dropHost(name)
 		} else if h.seen.After(ahead) {
 			d.forgetPeople(h)
-			h.first, h.seen, h.evicted, h.traffic = now, now, time.Time{}, [ucBuckets]dvCount{}
+			h.first, h.seen, h.evicted = now, now, time.Time{}
 		}
 	}
 	if d.evicted.After(ahead) {

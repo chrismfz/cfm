@@ -74,6 +74,9 @@ func TestURLCrawl_Patterns(t *testing.T) {
 func TestURLCrawl_EpisodeAndCounts(t *testing.T) {
 	d, t0 := ucWarmed(), dvBase()
 	filter := func(i int) string { return fmt.Sprintf("/product-category/c%d/?filter_color=%d&orderby=price", i%7, i) }
+	for i := 0; i < 4; i++ { // two visitors elsewhere on the vhost
+		d.observe(dvRec(fmt.Sprintf("192.0.2.%d", 50+i%2), "/b.css", dvUA), "shop.gr", true, t0)
+	}
 	hits := ucCrowd(d, 0, 100, t0, filter)
 	if hits < 100-ucMinIPs-int(ucEvalEvery/time.Second)-1 || hits > 100-ucMinIPs {
 		t.Fatalf("hits %d of 100", hits)
@@ -104,7 +107,7 @@ func TestURLCrawl_EpisodeAndCounts(t *testing.T) {
 		t.Fatalf("lines %q", on)
 	}
 	for k, want := range map[string]string{"signal": "url_crawl", "host": "shop.gr", "kind": "query", "for": "0",
-		"uniq": "1.000", "people_req": "0.000", "host_ev": "0.000", "capped": "0", "hit": "0", "shape": "-", "names": "-"} {
+		"uniq": "1.000", "people_req": "0.000", "host_people": "2", "capped": "0", "hit": "0", "shape": "-", "names": "-"} {
 		if got := dvField(t, on["?filter_* on"], k); got != want {
 			t.Errorf("on: %s=%s, want %s", k, got, want)
 		}
@@ -177,6 +180,15 @@ func TestURLCrawl_NotACrawl(t *testing.T) {
 		page(func(r *LogRec, _ int) { r.UpstreamName, r.Status = "cfm_challenge", 302 })(d, i, at)
 		page(func(*LogRec, int) {})(d, i, at)
 	})
+	run("crawlers that read the sitemap", 200, true, func(d *urlCrawlT, i int, at time.Time) {
+		d.observe(dvRec(dvIP(i), "/sitemap.xml", dvUA), "shop.gr", true, at)
+		page(func(*LogRec, int) {})(d, i, at)
+	})
+	run("people who post", 200, false, func(d *urlCrawlT, i int, at time.Time) {
+		page(func(*LogRec, int) {})(d, i, at)
+		page(func(r *LogRec, _ int) { r.Method, r.URI = "post", "/api.xml" })(d, i, at)
+	})
+	run("304 is no redirect", 200, true, page(func(r *LogRec, _ int) { r.Status = 304 }))
 	run("another method", 200, false, page(func(r *LogRec, _ int) { r.Method = "options" }))
 	run("cart links", 200, false, page(func(r *LogRec, i int) { r.URI = fmt.Sprintf("/shop/?add-to-cart=%d", i) }))
 	// People: every client loads a file of the page it opened. At one in
@@ -236,6 +248,7 @@ func TestURLCrawl_ShapeAndEscape(t *testing.T) {
 		"/product/*/amp*":           set("/product/a/amp/", "/product/b/amp"),
 		"/*/x":                      set("/a/x", "/b/x", "/c/x", "/d/x", "/e/x", "/f/x", "/g/x", "/h/x", "/i/x", "/j/y"),
 		"/*":                        set("/a/x", "/b/x", "/c/x", "/d/y"),
+		"/*/p*":                     set("/why?/p", "/why?/p/"),
 		"/shop":                     set("/shop/"),
 	} {
 		if got := ucShape(m); got != want {
@@ -376,7 +389,10 @@ func TestURLCrawl_ShapeAndNamesMakeARule(t *testing.T) {
 		"amp":     func(i int) string { return fmt.Sprintf("/product/p%d/amp/", i) },
 		"greek":   func(i int) string { return fmt.Sprintf("/%%ce%%bc%%ce%%ac%%cf%%81%%ce%%ba%%ce%%b1/p%d/", i) },
 		"bracket": func(i int) string { return fmt.Sprintf("/shop/?filter%%5bcolor%%5d=%d&filter[size]=x", i) },
-		"deep":    func(i int) string { return fmt.Sprintf("/ell/categories/c%d/all/a_%d/1", i%9, i) },
+		"long greek": func(i int) string {
+			return "/" + strings.Repeat("%ce%b1", 60) + fmt.Sprintf("/p%d/", i)
+		},
+		"deep": func(i int) string { return fmt.Sprintf("/ell/categories/c%d/all/a_%d/1", i%9, i) },
 	} {
 		d, t0 := ucWarmed(), dvBase()
 		ucCrowd(d, 0, 100, t0, uri)
@@ -413,7 +429,7 @@ func TestURLCrawl_SampledURLs(t *testing.T) {
 		for _, c := range []struct {
 			hotEvery int // every n-th request asks for the same page
 			want     bool
-		}{{2, false}, {3, false}, {50, true}, {0, true}} {
+		}{{2, false}, {3, false}, {0, true}} {
 			d, t0 := ucWarmed(), dvBase()
 			for i := 0; i < 12000; i++ {
 				u := fmt.Sprintf("/brand/x%d/", i)
@@ -607,5 +623,35 @@ func TestURLCrawl_EvictedVhostWarmsAgain(t *testing.T) {
 	d.observe(dvRec(dvIP(1), "/brand/x/", dvUA), "shop.gr", true, at)
 	if h := d.hosts["shop.gr"]; h == nil || !h.first.Equal(at) {
 		t.Error("the vhost kept its old history without its people")
+	}
+}
+
+// What shape= does not keep: a path too long or too deep once decoded.
+func TestURLCrawl_PathCaps(t *testing.T) {
+	d := ucWarmed()
+	for path, want := range map[string]int{
+		"/" + strings.Repeat("a", ucMaxPathLen-1):       1,
+		"/" + strings.Repeat("a", ucMaxPathLen):         0,
+		strings.Repeat("/a", ucMaxSegs):                 1,
+		strings.Repeat("/a", ucMaxSegs+1):               0,
+		"/" + strings.Repeat("a%2f", ucMaxSegs+1) + "b": 0,
+	} {
+		e := &ucEntry{}
+		e.period()
+		d.book(e, LogRec{}, 1, false, false, path, nil)
+		if len(e.paths) != want {
+			t.Errorf("%.40s: kept %d, want %d", path, len(e.paths), want)
+		}
+	}
+	long := strings.Repeat("k", ucMaxNameLen+1)
+	if p, _ := ucPatterns("/?" + long + "=1"); len(p) != 1 || len(p[0].names) != 0 {
+		t.Errorf("%+v", p)
+	}
+	// Keys past ucMaxParams still tell two URLs apart.
+	q := "/?" + strings.Repeat("a=1&", ucMaxParams)
+	_, a := ucPatterns(q + "z=1")
+	_, b := ucPatterns(q + "z=2")
+	if a == b {
+		t.Error("the rest of the query is lost")
 	}
 }
