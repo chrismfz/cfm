@@ -1330,8 +1330,9 @@ flow counts all of them the same way, per hour:
 - **Kept** 26 hours in `/var/lib/cfm/challenge_flow.json`, saved every 5 min
   and on stop; cfm-web keeps the longer history.
 
-A new mechanism is one call where it acts (`noteFlowVerify` / `noteFlowSpared`)
-and one row in `flowMechanisms`.
+A new mechanism is one row in `flowMechanisms`. Its verify outcomes come through
+`bookOutcome` (`challenge_outcome.go`), under its name in `flowSources` or
+`flowAskOf`; a client it leaves out is one `noteFlowSpared` call where it does.
 
 ## 6. P6 / P8 / P10 status and the replay plan
 
