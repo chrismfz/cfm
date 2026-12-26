@@ -196,11 +196,11 @@ func TestHandleDecision_LockdownWithdrawsLifts(t *testing.T) {
 func TestChallengePageExempt_Lockdown(t *testing.T) {
 	b := exemptPageBridge(t)
 	now := time.Now()
-	if _, ok := b.challengePageExempt(readAloudIP, "shop.gr", readAloudUA, "/", now); !ok {
+	if _, ok := b.challengePageExempt(readAloudIP, "shop.gr", readAloudUA, "GET", "/", now); !ok {
 		t.Fatal("unlocked: Read-Aloud must be exempt on the challenge page")
 	}
 	b.setVhostLockdowns(map[string]time.Time{"shop.gr": now.Add(time.Minute)})
-	if _, ok := b.challengePageExempt(readAloudIP, "shop.gr", readAloudUA, "/", now); ok {
+	if _, ok := b.challengePageExempt(readAloudIP, "shop.gr", readAloudUA, "GET", "/", now); ok {
 		t.Fatal("locked: the challenge page must exempt nobody")
 	}
 }

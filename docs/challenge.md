@@ -219,9 +219,11 @@ interceptors make such contradictions common among people.
 A challenged request is sent to **`/__cfm_challenge?next=…`**. It is the only
 URL that serves the page, because a CDN that ignores `no-store` must never cache
 challenge content at a content URL. The page re-checks the decision exemptions
-(`challengePageExempt`) and sends an exempt client to `next`. One exception: a
-`next` that carries a `cfm_rt` still gets the page, or its challenged POST would
-be lost.
+(`challengePageExempt`) and sends an exempt client to `next`. Two exceptions
+still get the page: a `next` that carries a `cfm_rt`, or its challenged POST
+would be lost, and a client a traffic rule challenged lately whose `next` a
+challenge rule matches (`ruleHoldsNext`), because no exemption lifts a rule and
+`next` would only challenge it again.
 
 ### 2.2 The page
 
