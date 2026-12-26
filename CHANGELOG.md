@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.26
+
 ### Added
 - **14 WAF rules on a request's query also run in cfm-edge's native engine, in
   shadow:** 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801. What is blocked does
@@ -38,8 +42,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   off by default, reads them, to ask for a click). Install the two in any order; there
   is nothing to turn on. To go back to the Lua's: `cfm_fp off;` in
   `/etc/cfm-edge/cfm-fp.conf`, then a reload.
-
-## 2026.12.26
 
 ### Changed
 - **`edge_health` reads the certificate store as it is now.** `certs-serve`
