@@ -21,6 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **`cfm visitors`: who shares what, people and farm side by side.** Groups the web
+  visitors of a node by one to three of: network, country, site, address, User-Agent, TLS
+  / TCP / HTTP/2 fingerprint, header order, graphics card, canvas, fonts, voices, time
+  zone, challenge group and more, with filters (`cfm visitors canvas,gpu cc=CN --last
+  1d`). Each group shows how many clients acted like people, how many like a farm, how
+  many did not solve, and how many keep coming back without solving. It only reads the
+  client ledger; nothing is challenged or blocked by it. The same over MCP:
+  `visitor_patterns`, up to 6 hours back. The graphics card, canvas and the other readings
+  of the challenge page exist from 2026-12-26 on.
 - **Addresses that keep coming back, in shadow.** Each line of the client ledger
   (`/var/log/cfm/cfm.clients.log`) now says how many challenges that address left
   unsolved on this node in the last 3 days, in how many half days, and whether it solved

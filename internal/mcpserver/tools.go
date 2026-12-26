@@ -84,6 +84,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerWAFFPHunt(srv, d)
 	registerAbuseShadow(srv, d)
 	registerChallengeAsks(srv, d)
+	registerVisitorPatterns(srv, d)
 	registerLSMDetections(srv, d)
 	registerLSMStatus(srv, d)
 	registerBackupStatus(srv, d)
