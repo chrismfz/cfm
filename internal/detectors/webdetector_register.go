@@ -1142,8 +1142,10 @@ func init() {
 		// CHALLENGE_GROUP_SHADOW.
 		webdet.ConfigureChallengeGroupArm(kvBool(kv, "CHALLENGE_GROUP_ARM", true))
 		// The client ledger (client_ledger.go, shadow): one JSON line per
-		// (vhost, client) visit in cfm.clients.log, the replay's corpus.
-		webdet.ConfigureClientLedger(kvBool(kv, "CLIENT_LEDGER", true))
+		// (vhost, client) visit in cfm.clients.log, the replay's corpus. The
+		// requests reach it only with ABUSE_SHADOW on, so without it a
+		// challenge outcome would find no visit and be counted as lost.
+		webdet.ConfigureClientLedger(kvBool(kv, "CLIENT_LEDGER", true) && kvBool(kv, "ABUSE_SHADOW", true))
 		// distributed_vhost.go, shadow: the clients a challenge keyed on one
 		// exact browser UA on one vhost would meet.
 		webdet.ConfigureDistributedVhostShadow(kvBool(kv, "DISTRIBUTED_VHOST_SHADOW", true))
