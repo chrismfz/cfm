@@ -61,7 +61,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 8
+const nativeEngineReleased = 9
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -79,7 +79,8 @@ var nativeLegFields = map[string]bool{
 // checked what its twin reads.
 var nativeVocab = map[string]map[string]int{
 	"target": {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2, "field": 2, "file_name": 2, "uri": 7,
-		"raw_uri": 7, "method": 8, "content_type": 8, "request": 8},
+		"raw_uri": 7, "method": 8, "content_type": 8, "request": 8,
+		"query": 9, "scan_query": 9, "scan_query_nodata": 9, "scan_query_plus": 9, "scan_args": 9, "scan_args_wide": 9},
 	"transform": {"php": 1, "lowercase": 1, "lua_normalize": 2, "json_unescape_ascii": 2,
 		"json_doc_unescape_ascii": 5, "plus_to_space": 5,
 		"cut_query": 7, "basename": 7, "trim_tilde": 7},
@@ -90,7 +91,10 @@ var nativeVocab = map[string]map[string]int{
 		"upload_filename": 6, "multipart_filenames": 6, "zip_php_entry": 6,
 		"ip_host": 7, "ua_fetch_metadata": 7,
 		"long_path_segment": 8, "raw_path_dotdot": 8, "range_abuse": 8, "content_type_anomaly": 8, "php2shell_boundary": 8,
-		"bad_ua_score": 8, "shellshock_header": 8, "smuggling_lengths": 8, "header_flood": 8, "oversized_auth": 8},
+		"bad_ua_score": 8, "shellshock_header": 8, "smuggling_lengths": 8, "header_flood": 8, "oversized_auth": 8,
+		"path_no_data_uri": 9, "cmd_param": 9, "cmd_payload_semi": 9, "cmd_payload_pipe_wget": 9, "cmd_payload_pipe_curl": 9,
+		"cmd_payload_pipe_bash": 9, "cmd_payload_pipe_sh": 9, "cmd_payload_backtick": 9, "php_code_args": 9, "lfi_abs": 9,
+		"oast_host": 9, "debug_toggles": 9},
 	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7, "header_present": 8},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
@@ -100,7 +104,13 @@ var nativeVocab = map[string]map[string]int{
 // NATIVE-WAF-REQUEST.md) can look at. It is asked before the body is read and has no
 // window: head, raw_max and scope are a body rule's.
 var nativeRequestTargets = map[string]bool{
-	"uri": true, "header": true, "raw_uri": true, "method": true, "content_type": true, "request": true}
+	"uri": true, "header": true, "raw_uri": true, "method": true, "content_type": true, "request": true,
+	"query": true, "scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true}
+
+// nativeTextTargets: the texts the engine makes of a path and a query as the Lua's scan_str
+// and normalize do: decoded twice, in lower case.
+var nativeTextTargets = map[string]bool{
+	"scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true}
 
 // nativeRequestChecks: the checks that read the target `request` (all the headers),
 // and nothing else reads it.
@@ -109,12 +119,17 @@ var nativeRequestChecks = map[string]bool{
 
 // nativeHeadChecks: the others that only a rule of phase `request` may ask.
 var nativeHeadChecks = map[string]bool{
-	"long_path_segment": true, "raw_path_dotdot": true, "range_abuse": true, "content_type_anomaly": true, "php2shell_boundary": true}
+	"long_path_segment": true, "raw_path_dotdot": true, "range_abuse": true, "content_type_anomaly": true, "php2shell_boundary": true,
+	"path_no_data_uri": true, "cmd_param": true, "cmd_payload_semi": true, "cmd_payload_pipe_wget": true,
+	"cmd_payload_pipe_curl": true, "cmd_payload_pipe_bash": true, "cmd_payload_pipe_sh": true, "cmd_payload_backtick": true,
+	"php_code_args": true, "lfi_abs": true, "oast_host": true, "debug_toggles": true}
 
 // nativeLists: the lists a check reads, each with whether its strings are by tag.
 var nativeLists = map[string]map[string]bool{
 	"content_type_anomaly": {"charset": false},
 	"bad_ua_score":         {"library": true, "machine": false, "secret": true},
+	"cmd_param":            {"commands": false, "elfinder": false},
+	"oast_host":            {"hosts": false},
 }
 
 // nativeFileHeadRules: the rules whose twin reads the first `head` bytes of each
@@ -396,6 +411,15 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		if target == "request" && (len(where) > 1 || m["tf"] != nil || multi) {
 			add("%starget request: alone, no tf and no multi", at)
 		}
+		text := false // the engine takes a text as it is, and makes it in lower case
+		for _, w := range where {
+			var t string
+			_ = json.Unmarshal(w["t"], &t)
+			text = text || nativeTextTargets[t]
+		}
+		if text && (m["tf"] != nil || multi) {
+			add("%starget %q: no tf and no multi", at, target)
+		}
 		byTag := 0
 		for _, o := range match {
 			var op, name string
@@ -471,7 +495,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 					}
 				}
 				for _, s := range l {
-					if slices.Contains(tf, "lowercase") && strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+					if (text || slices.Contains(tf, "lowercase")) && strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
 						add("%s%s %q: never in a lowercased value", at, op, s)
 					}
 				}
@@ -1005,6 +1029,46 @@ func TestNativeWAFRules_Heads(t *testing.T) {
 			t.Fatalf("%q stands %d times in the sample", c.from, n)
 		}
 		if p := problems(strings.Replace(nativeHeads, c.from, c.to, 1)); !strings.Contains(p, c.want) {
+			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
+		}
+	}
+}
+
+// nativeQuery is a short 335: the words of engine 9.
+const nativeQuery = `{"id": 335, "name": "rule_probe_marker", "description": "x", "rev": 1, "engine_min": 9,
+ "tag": "T", "tags": ["WAF_PROBE"], "phase": "request",
+ "legs": [
+  {"where": [{"t": "scan_query"}], "match": [{"op": "pm", "v": ["a.b"]}, {"op": "check", "v": "oast_host", "lists": {"hosts": ["a.b"]}}]},
+  {"where": [{"t": "scan_args"}], "match": [{"op": "check", "v": "cmd_param", "lists": {"commands": ["id"], "elfinder": ["open"]}}]},
+  {"where": [{"t": "query"}], "tf": ["lowercase"], "match": [{"op": "check", "v": "php_code_args"}]}]}`
+
+func TestNativeWAFRules_Query(t *testing.T) {
+	problems := func(rule string) string {
+		var r map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(rule), &r); err != nil {
+			t.Fatalf("%v in %s", err, rule)
+		}
+		return strings.Join(nativeRuleProblems(r, map[int]bool{335: true}, 2048, 32768, 9), "\n")
+	}
+	if p := problems(nativeQuery); p != "" {
+		t.Errorf("the short 335: %s", p)
+	}
+	for _, c := range []struct{ from, to, want string }{
+		{`"engine_min": 9,`, `"engine_min": 8,`, `target "scan_query" needs engine_min 9`},
+		{`"engine_min": 9,`, `"engine_min": 8,`, `target "query" needs engine_min 9`},
+		{`"engine_min": 9,`, `"engine_min": 8,`, `check "cmd_param" needs engine_min 9`},
+		{`"phase": "request"`, `"phase": "body"`, `target "scan_args": not in phase body`},
+		{`"phase": "request"`, `"phase": "body"`, `check "php_code_args": only in phase request`},
+		{`[{"t": "scan_query"}],`, `[{"t": "scan_query"}], "tf": ["lowercase"],`, `leg #0: target "scan_query": no tf and no multi`},
+		{`[{"t": "scan_args"}],`, `[{"t": "scan_args"}], "multi": true,`, `leg #1: target "scan_args": no tf and no multi`},
+		{`"v": ["a.b"]}`, `"v": ["A.b"]}`, `leg #0: pm "A.b": never in a lowercased value`},
+		{`, "lists": {"hosts": ["a.b"]}`, ``, "leg #0: lists hosts"},
+		{`, "elfinder": ["open"]`, ``, "leg #1: lists elfinder"},
+	} {
+		if n := strings.Count(nativeQuery, c.from); n != 1 {
+			t.Fatalf("%q stands %d times in the sample", c.from, n)
+		}
+		if p := problems(strings.Replace(nativeQuery, c.from, c.to, 1)); !strings.Contains(p, c.want) {
 			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
 		}
 	}
