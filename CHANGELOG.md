@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The JA4, `ja4n` and `qtp` come from cfm-edge alone.** The Lua that computed
+  them on every TLS handshake (`cfm_ja4.lua`) and its hook in `cfm-edge.conf`
+  are removed; no Lua of CFM's runs during a handshake any more. The values are
+  the same, and nothing decides from them. They need a cfm-edge from
+  2026-12-26 (`NATIVE-FP.md`): on an older one, or with `cfm_fp off`, they are
+  not reported. `edge_health`'s `native-fp` now counts the connections with and
+  without a fingerprint instead of comparing the two. The removed Lua and the
+  way back: `edge-native/0004-client-hello-fingerprints`.
 
 ## 2026.12.26
 

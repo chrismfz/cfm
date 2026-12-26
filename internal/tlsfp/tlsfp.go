@@ -91,9 +91,8 @@ type Print struct {
 	Truncated bool
 
 	// JA4 and JA4N are the connection's real JA4 (FoxIO) and the same without
-	// the session extensions 41/42, from the ClientHello: cfm-edge's own, else
-	// the Lua's (configs/lua/cfm_ja4.lua lookup, fields 8 and 9). SHADOW: logged beside the id,
-	// never part of it, and nothing decides on them (the solver-farm JA4N
+	// the session extensions 41/42, from the ClientHello (cfm-edge's $cfm_ja4
+	// and $cfm_ja4n, fields 8 and 9). SHADOW: logged beside the id, never part of it, and nothing decides on them (the solver-farm JA4N
 	// shadow groups by JA4N, log-only). Empty when the edge sent
 	// none or the value is not JA4-shaped.
 	JA4  string
@@ -145,7 +144,7 @@ func TLSRTTField(s string) string { return shaped(rttShape, s) }
 func TCPFPField(s string) string  { return shaped(tcpShape, s) }
 func JA4Field(s string) string    { return ja4Field(s) }
 
-// QTPField returns s when it is cfm_ja4.lua's qtp (the QUIC transport
+// QTPField returns s when it is cfm-edge's $cfm_qtp (the QUIC transport
 // parameters' fingerprint: NN_<12 hex>_<12 hex>), else "".
 func QTPField(s string) string { return shaped(qtpShape, s) }
 
@@ -178,7 +177,7 @@ func h2Field(s string) string {
 // then two 12-hex hashes.
 var ja4Shape = regexp.MustCompile(`^[tqd][0-9a-z]{2}[di][0-9]{4}[0-9a-zA-Z]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)
 
-// qtpShape is cfm_ja4.lua's qtp: the parameters counted (two digits), the
+// qtpShape is cfm-edge's $cfm_qtp: the parameters counted (two digits), the
 // hash of their ids, the hash of the values it reads (lower-case hex).
 var qtpShape = regexp.MustCompile(`^[0-9]{2}_[0-9a-f]{12}_[0-9a-f]{12}$`)
 

@@ -156,8 +156,7 @@ Two fingerprints exist, and they are not the same population:
   a wide bucket: on titan's challenges log of 2026-12-12, `c28caa00` held
   5 JA4s and its 228 solves came mostly from Greek home lines (OTE 95, Nova
   41, Vodafone 33): the farm and the people of one browser family.
-- **JA4 / JA4N** (`cfm_ja4.lua`, since 2026-12-05, needs cfm-edge's OpenSSL
-  patch): on every challenge outcome line (`ja4`, and `ja4n` when it
+- **JA4 / JA4N** (since 2026-12-05; cfm-edge's `$cfm_ja4` / `$cfm_ja4n`): on every challenge outcome line (`ja4`, and `ja4n` when it
   differs; the JSON log omits `ja4n` then), and read by the challenge
   groups (G1b) and the `ua_stack` member. It is SHADOW: nothing convicts,
   policies or bans on it, and the store does not record it.

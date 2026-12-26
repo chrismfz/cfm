@@ -7,7 +7,7 @@ import (
 )
 
 // End to end: the edge's X-CFM-TLS with the JA4 pair (fields 8 and 9,
-// cfm_ja4.lua) reaches the solve and its line. That the JA4 stays out of the
+// cfm-edge's $cfm_ja4 and $cfm_ja4n) reaches the solve and its line. That the JA4 stays out of the
 // id is internal/tlsfp's TestJA4FieldsAreReadAndNotInTheID.
 func TestVerify_JA4ReachesTheSolve(t *testing.T) {
 	resetCorpusTrackersForTest()

@@ -781,34 +781,38 @@ end
 -- [A-Za-z0-9_/-] only (never a client string), so it is cheap, deterministic
 -- and can never carry a TAB, ";", "=", "," or ":" inside a value. nil when
 -- there is nothing to report.
-local stack_mod -- cfm_tlsfp (nil = not resolved yet, false = unavailable)
-local ja4_mod   -- cfm_ja4 (the same)
-
+local stack_mod  -- cfm_tlsfp (nil = not resolved yet, false = unavailable)
 local native_mod -- cfm_native (the same)
--- NATIVE: what is sent is cfm-edge's $cfm_ja4n / $cfm_qtp (its NATIVE-FP.md, F3),
--- through cfm_ja4.lookup; the Lua's own is compared with it here.
-local function compare_native(var)
-  if native_mod == nil then
-    local ok, mod = pcall(require, "cfm_native")
-    native_mod = (ok and type(mod) == "table" and mod.fp_compare) and mod or false
+
+local function stack()
+  if stack_mod == nil then
+    local ok, mod = pcall(require, "cfm_tlsfp")
+    stack_mod = (ok and type(mod) == "table" and mod.rtt_field) and mod or false
   end
-  if not native_mod then return end
-  local ok, j, n, q = pcall(ja4_mod.lua_lookup)
-  if ok then pcall(native_mod.fp_compare, var, j, n, q) end
+  return stack_mod
 end
 
--- stack_ja4n is the connection's JA4N when it is known (cfm_ja4.lookup)
--- and it is JA4-shaped, else nil; and second, on HTTP/3, the connection's
--- qtp (cfm_ja4: the QUIC transport parameters) when it is qtp-shaped.
-local function stack_ja4n(var)
-  if ja4_mod == nil then
-    local ok, mod = pcall(require, "cfm_ja4")
-    ja4_mod = (ok and type(mod) == "table" and type(mod.lookup) == "function") and mod or false
+-- whether this connection has the edge's fingerprints, counted for edge_health's
+-- `native-fp`
+local function count_fp(var, j, q)
+  if native_mod == nil then
+    local ok, mod = pcall(require, "cfm_native")
+    native_mod = (ok and type(mod) == "table" and mod.fp_count) and mod or false
   end
-  if not ja4_mod then return nil end
-  if var.https == "on" then compare_native(var) end
-  local ok, _, n, q = pcall(ja4_mod.lookup)
-  if not ok or type(n) ~= "string" or #n > 40 then return nil end
+  if native_mod then pcall(native_mod.fp_count, var, j, q) end
+end
+
+-- stack_ja4n is the connection's JA4N when it is known (cfm_tlsfp.ja4: cfm-edge's
+-- $cfm_ja4n) and it is JA4-shaped, else nil; and second, on HTTP/3, the
+-- connection's qtp ($cfm_qtp: the QUIC transport parameters) when it is
+-- qtp-shaped.
+local function stack_ja4n(var)
+  local mod = stack()
+  if not mod or not mod.ja4 then return nil end
+  local ok, j, n, q = pcall(mod.ja4)
+  if not ok then return nil end
+  if var.https == "on" then count_fp(var, j, q) end
+  if type(n) ~= "string" or #n > 40 then return nil end
   -- the shape internal/tlsfp's ja4Shape checks: lower-case version / ALPN
   -- characters (the ALPN's two may be upper-case), two 12-hex hashes
   if not n:match("^[tqd][%da-z][%da-z][di]%d%d%d%d[%w][%w]_%x%x%x%x%x%x%x%x%x%x%x%x_%x%x%x%x%x%x%x%x%x%x%x%x$") then return nil end
@@ -1042,7 +1046,7 @@ local function ext_field(var)
     end
   end
   -- The stack per request (2026-12-13, SHADOW): the connection's JA4N
-  -- (cfm_ja4.lookup) and cfm-edge's $cfm_tls_rtt /
+  -- (cfm-edge's $cfm_ja4n) and its $cfm_tls_rtt /
   -- $cfm_tcpfp in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
   -- (checked here again), so the object still holds no ";", "=", ",", ":"
   -- or quote inside a value. Each is absent where unknown: the JA4N on
@@ -1051,14 +1055,10 @@ local function ext_field(var)
   local ja4n, qtp
   if first then ja4n, qtp = stack_ja4n(var) end
   if ja4n then parts[#parts + 1] = '"j":"' .. ja4n .. '"' end
-  -- qt: the QUIC transport parameters' fingerprint (cfm_ja4 qtp,
+  -- qt: the QUIC transport parameters' fingerprint ($cfm_qtp,
   -- 2026-12-15, SHADOW), on HTTP/3 only; checked above like the JA4N
   if qtp then parts[#parts + 1] = '"qt":"' .. qtp .. '"' end
-  if first and stack_mod == nil then
-    local ok, mod = pcall(require, "cfm_tlsfp")
-    stack_mod = (ok and type(mod) == "table" and mod.rtt_field) and mod or false
-  end
-  if first and stack_mod then
+  if first and stack() then
     local rtt, tcp = stack_mod.rtt_field(), stack_mod.tcp_field()
     if type(rtt) == "string" and rtt ~= "" and #rtt <= 64 and not rtt:find("[^%w_/%-]") then
       parts[#parts + 1] = '"rtt":"' .. rtt .. '"'

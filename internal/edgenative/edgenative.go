@@ -247,27 +247,18 @@ type ClientDeny struct {
 	Unsure     int64   `json:"unsure"`
 }
 
-// FP is the edge's comparison of its own ClientHello fingerprints with
-// cfm_ja4.lua's; the edge's are the ones used. Connections since the edge's
-// start, by their first request (cfm_native.lua fp_compare). Agree is counted by
-// 16 per worker. Panel: the panel ports, where the Lua computes none. Q*: qtp,
-// over HTTP/3 only. BadAt: the last Differ or LuaOnly (Unix time).
+// FP counts the TLS connections with cfm-edge's own ClientHello fingerprints and
+// without, since the edge's start, by their first request (cfm_native.lua
+// fp_count). Seen is counted by 16 per worker. Panel: the panel ports. Q: qtp,
+// over HTTP/3 only.
 type FP struct {
-	Since       int64 `json:"since"`
-	Agree       int64 `json:"agree"`
-	Differ      int64 `json:"differ"`
-	LuaOnly     int64 `json:"lua_only"`
-	NativeOnly  int64 `json:"native_only"`
-	Neither     int64 `json:"neither"`
-	Panel       int64 `json:"panel"`
-	PanelNone   int64 `json:"panel_none"`
-	Unfinished  int64 `json:"unfinished"` // requests cut off before their protocol: not compared
-	QAgree      int64 `json:"q_agree"`
-	QDiffer     int64 `json:"q_differ"`
-	QLuaOnly    int64 `json:"q_lua_only"`
-	QNativeOnly int64 `json:"q_native_only"`
-	QNeither    int64 `json:"q_neither"`
-	BadAt       int64 `json:"bad_at"`
+	Since     int64 `json:"since"`
+	Seen      int64 `json:"seen"`
+	None      int64 `json:"none"`
+	Panel     int64 `json:"panel"`
+	PanelNone int64 `json:"panel_none"`
+	QSeen     int64 `json:"q_seen"`
+	QNone     int64 `json:"q_none"`
 }
 
 // Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge
@@ -283,7 +274,7 @@ type Stats struct {
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
 	ClientDeny  *ClientDeny `json:"client_deny"`
-	FP          *FP         `json:"fp_compared"`
+	FP          *FP         `json:"fp_seen"`
 }
 
 var token atomic.Pointer[string]

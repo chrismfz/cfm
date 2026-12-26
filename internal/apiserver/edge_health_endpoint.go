@@ -763,7 +763,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	// ── Check O: the edge's own match of the client denies (edge_health_client_deny.go) ─
 	findings = append(findings, clientDenyFinding(ctx, engine, &sev))
 
-	// ── Check P: the edge's own ClientHello fingerprints against the Lua's (edge_health_native_fp.go) ─
+	// ── Check P: the edge's ClientHello fingerprints (edge_health_native_fp.go) ─
 	findings = append(findings, nativeFPFinding(ctx, engine, &sev))
 
 	sort.SliceStable(findings, func(i, j int) bool {
