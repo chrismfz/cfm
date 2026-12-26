@@ -744,7 +744,7 @@ render_engine() {
     if [ "$re_action" = prepare ] && { [ ! -f "$re_dir/$V6_HTTP_FILE" ] || [ ! -f "$re_dir/$V6_HTTPS_FILE" ]; } &&
         "$CFM_SYSTEMCTL" is-active --quiet "$(unit_of "$re_name")" 2>/dev/null; then
         # A running edge: files written without a reload would go live at
-        # the next unrelated reload (the sslcollector nudge, an operator's),
+        # the next unrelated reload (a package's, an operator's),
         # unconfirmed. Only a render turns IPv6 on for a running edge.
         if [ -f "$re_dir/$V6_HTTP_FILE" ] || [ -f "$re_dir/$V6_HTTPS_FILE" ]; then
             drop "$re_name" "$re_dir" "only one of the IPv6 listen files is there; turn it on with: cfm edge ipv6 on $re_name"

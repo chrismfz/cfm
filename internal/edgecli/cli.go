@@ -40,31 +40,21 @@ var ListenV6Script = "/usr/share/cfm/scripts/cfm-edge-listen-v6.sh"
 
 // deps are the seams the tests replace; production wires them in Run.
 type deps struct {
-	out      io.Writer
-	errOut   io.Writer
-	summary  func() dnat.Summary
-	dnat     func(args []string) int
-	realip   func(args []string) int
-	verdict  func(edgeInFront bool) (ok bool, text string)
-	ipv6     func() ([]string, error)
-	check    func(window int) ([]byte, error)
-	setIPv6  func(value string, renderArgs []string) int
-	body     func() bodyState
-	setBody  func(on bool) int
-	certs    func() certsState
-	setServe func(on bool) int
-	setBlob  func(on bool) int
-	setParse func(on bool) int
-	// setNative edits the drop-in's callback= the same way, and watches the
-	// new workers (phase 4a)
-	setNative func(on bool) int
-	// setAlone edits the drop-in's alone= (phase 4b)
-	setAlone func(on bool) int
-	// setOwn edits the drop-in's own= (phase 4c)
-	setOwn func(on bool) int
-	waf    func() dropState
-	setWaf func(on bool) int
-	geo    func(sub string, o geoOpts) int
+	out     io.Writer
+	errOut  io.Writer
+	summary func() dnat.Summary
+	dnat    func(args []string) int
+	realip  func(args []string) int
+	verdict func(edgeInFront bool) (ok bool, text string)
+	ipv6    func() ([]string, error)
+	check   func(window int) ([]byte, error)
+	setIPv6 func(value string, renderArgs []string) int
+	body    func() bodyState
+	setBody func(on bool) int
+	certs   func() certsState
+	waf     func() dropState
+	setWaf  func(on bool) int
+	geo     func(sub string, o geoOpts) int
 	// geoEdge is the drop-in that makes cfm-edge read the table; setGeo
 	// writes or removes it (geoWant*: shadow or deciding)
 	geoEdge func() geoState
@@ -94,12 +84,6 @@ func Run(args []string, backend func() firewall.Backend) int {
 	}
 	d.setIPv6 = func(value string, renderArgs []string) int { return setIPv6(d, value, renderArgs) }
 	d.setBody = func(on bool) int { return setBody(d, on) }
-	d.setServe = func(on bool) int { return setServe(d, on) }
-	d.setBlob = func(on bool) int { return setBlob(d, on) }
-	d.setParse = func(on bool) int { return setParse(d, on) }
-	d.setNative = func(on bool) int { return setNative(d, on) }
-	d.setAlone = func(on bool) int { return setAlone(d, on) }
-	d.setOwn = func(on bool) int { return setOwn(d, on) }
 	d.setWaf = func(on bool) int { return setWaf(d, on) }
 	d.setGeo = func(want string) int { return setGeo(d, want) }
 	d.geo = func(sub string, o geoOpts) int { return geoCommand(d.out, d.errOut, sub, o) }
@@ -171,11 +155,7 @@ const usage = `Usage:
   cfm edge ipv6 on [engine] | off  lift / set the EDGE_LISTEN_V6 kill switch, then render (RELOADS a running edge)
   cfm edge body [status]           cfm-edge's request-body facts: on, off or not reported (docs/edge-body-facts.md)
   cfm edge body on | off | default  write the cfm_body drop-in / its OFF marker (RELOADS a running edge); default: the package deploy's on-if-undecided
-  cfm edge certs [status]          cfm-edge's native certificate store: off, shadow or serving (docs/ssl-collector.md)
-  cfm edge certs serve on | off    let the edge serve the store's certificates, or not (RELOADS the edge)
-  cfm edge certs native on | off   let the native store answer handshakes before the Lua, or not (RELOADS the edge)
-  cfm edge certs alone on | off    let the Lua's certificate store sleep while the native one answers, or not (RELOADS the edge)
-  cfm edge certs blob|parse on|off  load the daemon's dump.blob / parse every pair at load, or not (RELOADS the edge)
+  cfm edge certs [status]          cfm-edge's own certificate store: does it answer, can the binaries read it (docs/ssl-collector.md)
   cfm edge waf [status] | on | off  cfm-edge's native WAF engine (shadow, rule by rule; RELOADS the edge)
   cfm edge geo [status] | check | build
                                    the country and ASN table the daemon makes for cfm-edge

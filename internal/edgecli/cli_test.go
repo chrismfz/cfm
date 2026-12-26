@@ -130,7 +130,7 @@ func TestSummaryOutput(t *testing.T) {
 		"Panel DNAT:  ON   priority -101\n",
 		"IPv6 listen: cfm-edge: listening on IPv6 too (ready)\n",
 		"Origin:      OK   cpanel/apache trusts the edge",
-		"  TLS certs:   off (no ",
+		"  TLS certs:   none (no ",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
@@ -144,16 +144,16 @@ func TestSummaryOutput(t *testing.T) {
 	}
 }
 
-// A serve= an edge binary cannot read flags the summary (rc 1).
+// A store line an edge binary cannot read flags the summary (rc 1).
 func TestSummaryFlagsBrokenNativeCerts(t *testing.T) {
 	s := dnat.Summary{ActiveEdge: "cfm-edge", EdgeRunning: true, LastProbe: dnat.ProbeResult{OK: true}}
 	d, out, _ := testDeps(&recorder{}, s, nil, nil)
 	d.certs = func() certsState {
 		var c certsState
-		c.Exists, c.ServeParam, c.Parsed.Serve, c.BinServe, c.MasterPID, c.MasterServe = true, true, "on", false, 7, true
+		c.Conf, c.Own, c.BinMissing, c.MasterPID = true, true, []string{"cfm_certs_own_v1"}, 7
 		return c
 	}
-	if rc := run(nil, d); rc != 1 || !strings.Contains(out.String(), "TLS certs:   SERVING") || !strings.Contains(out.String(), "BROKEN: the installed") {
+	if rc := run(nil, d); rc != 1 || !strings.Contains(out.String(), "TLS certs:   cfm-edge's own store answers") || !strings.Contains(out.String(), "BROKEN: the installed") {
 		t.Fatalf("rc=%d out:\n%s", rc, out)
 	}
 }

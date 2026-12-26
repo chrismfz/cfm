@@ -11,30 +11,25 @@ import (
 	"testing"
 	"time"
 
+	"cfm/internal/edgecerts"
 	"cfm/internal/sslcollector"
 )
 
 // nativeWorld stubs Check L's inputs: the index (v1, changed an hour ago),
 // the snapshot and the native store, all healthy unless a case changes one.
-func nativeWorld(t *testing.T, now time.Time) (nat *edgeNativeCertState, snap *[3]any, drop *bool) {
+func nativeWorld(t *testing.T, now time.Time) (nat *edgeNativeCertState, snap *[3]any) {
 	t.Helper()
 	restore := stubServedCertHealthy(t)
 	t.Cleanup(restore)
 	w := healthyCertWorld(t, now)
 	edgeHealthCertIndex = func() (sslcollector.IndexView, bool) { return w.view, true }
-	nat = &edgeNativeCertState{state: "ok", version: "v1", generation: 7}
+	nat = &edgeNativeCertState{state: "ok", version: "v1", generation: 7, own: "on"}
 	snap = &[3]any{"v1", true, true}
-	drop = new(bool)
-	*drop = true
 	edgeHealthEdgeNativeCert = func(context.Context, int) (edgeNativeCertState, error) { return *nat, nil }
 	edgeHealthSnapshotVersion = func() (string, bool, bool) {
 		return snap[0].(string), snap[1].(bool), snap[2].(bool)
 	}
-	edgeHealthCertsDropIn = func() bool { return *drop }
-	oShipped := edgeHealthCertsShipped
-	t.Cleanup(func() { edgeHealthCertsShipped = oShipped })
-	edgeHealthCertsShipped = func() bool { return false }
-	return nat, snap, drop
+	return nat, snap
 }
 
 func runL(now time.Time) map[string]any {
@@ -54,13 +49,13 @@ func TestNativeFresh_SameVersionIsOK(t *testing.T) {
 	}
 }
 
-func TestNativeFresh_BehindAWrittenVersionWarnsAfterTheThreshold(t *testing.T) {
+func TestNativeFresh_BehindAWrittenVersionIsCriticalAfterTheThreshold(t *testing.T) {
 	now := time.Now()
-	nat, _, _ := nativeWorld(t, now)
+	nat, _ := nativeWorld(t, now)
 	nat.version = "v0"
 	// the index changed an hour ago (healthyCertWorld): past the threshold
 	f := runL(now)
-	if f["severity"] != "warn" || f["evidence"].(map[string]any)["native_behind"] != true {
+	if f["severity"] != "critical" || f["evidence"].(map[string]any)["native_behind"] != true {
 		t.Fatalf("got %v", f)
 	}
 	if !strings.Contains(f["summary"].(string), "v0") {
@@ -75,15 +70,19 @@ func TestNativeFresh_BehindAWrittenVersionWarnsAfterTheThreshold(t *testing.T) {
 
 func TestNativeFresh_AnUnwrittenVersionIsNotTheStores(t *testing.T) {
 	now := time.Now()
-	nat, snap, _ := nativeWorld(t, now)
+	nat, snap := nativeWorld(t, now)
 	nat.version = "v0"
 	snap[0] = "v0"
 	f := runL(now)
-	if f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
+	if f["severity"] != "warn" || f["evidence"].(map[string]any)["measured"] != false {
 		t.Fatalf("got %v", f)
 	}
-	if !strings.Contains(f["summary"].(string), "has not written") {
+	if !strings.Contains(f["summary"].(string), "has not written") || !strings.Contains(f["summary"].(string), "not served until it is written") {
 		t.Fatalf("summary: %v", f["summary"])
+	}
+	// a moment after the index changed a write is on its way
+	if f := runL(now.Add(-time.Hour + edgeHealthCertBehind/2)); f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
+		t.Fatalf("a moment: %v", f)
 	}
 	// a held snapshot has a version of its own: warn (many names were lost),
 	// and behind when the store does not take it
@@ -100,7 +99,7 @@ func TestNativeFresh_AnUnwrittenVersionIsNotTheStores(t *testing.T) {
 		t.Fatalf("held, store on another: %v", f)
 	}
 	edgeHealthSnapshotWritten = func() time.Time { return now.Add(-edgeHealthCertBehind) }
-	if f := runL(now); f["severity"] != "warn" || f["evidence"].(map[string]any)["native_behind"] != true {
+	if f := runL(now); f["severity"] != "critical" || f["evidence"].(map[string]any)["native_behind"] != true {
 		t.Fatalf("held, store behind: %v", f)
 	}
 	// an unreadable snapshot is unknown, never ok
@@ -113,29 +112,25 @@ func TestNativeFresh_AnUnwrittenVersionIsNotTheStores(t *testing.T) {
 func TestNativeFresh_StatesThatCompareNothing(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct{ state, sev string }{
-		{"", "unknown"}, {"none", "unknown"}, {"notconf", "warn"}, {"empty", "unknown"},
-		{"bad", "warn"}, {"busy", "unknown"}, {"error", "unknown"},
+		{"", "unknown"}, {"none", "unknown"}, {"notconf", "warn"}, {"empty", "warn"},
+		{"bad", "warn"}, {"busy", "warn"}, {"error", "unknown"},
+		{"ok", "warn"}, // loaded, but it does not say own=on
 	} {
-		nat, _, _ := nativeWorld(t, now)
-		nat.state = c.state
+		nat, _ := nativeWorld(t, now)
+		nat.state, nat.own = c.state, ""
 		if f := runL(now); f["severity"] != c.sev {
 			t.Errorf("native=%q: got %v, want %s", c.state, f["severity"], c.sev)
 		}
 	}
 }
 
-func TestNativeFresh_OffOrNoEdge(t *testing.T) {
+func TestNativeFresh_NoEdge(t *testing.T) {
 	now := time.Now()
-	_, _, drop := nativeWorld(t, now)
-	*drop = false
-	if f := runL(now); f["severity"] != "ok" || f["evidence"].(map[string]any)["measured"] != false {
-		t.Fatalf("no drop-in: %v", f)
-	}
+	nativeWorld(t, now)
 	sev := severityTracker{}
 	if f := nativeCertFreshFinding(context.Background(), "", now, &sev); f["severity"] != "ok" {
 		t.Fatalf("no edge: %v", f)
 	}
-	*drop = true
 	edgeHealthEdgeNativeCert = func(context.Context, int) (edgeNativeCertState, error) {
 		return edgeNativeCertState{}, errors.New("refused")
 	}
@@ -150,12 +145,12 @@ func TestReadEdgeNativeCertState_ParsesTheEndpoint(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprint(w, "ready=1\nversion=abc\nnative=ok\nnative_version=abc\nnative_gen=42\nnative_callback=open\nlua_store=woken:breaker\n")
+		fmt.Fprint(w, "ready=1\nversion=abc\nnative=ok\nnative_version=abc\nnative_gen=42\nnative_callback=on\nnative_own=on\nnative_aside=1\n")
 	}))
 	defer srv.Close()
 	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
 	st, err := readEdgeNativeCertState(context.Background(), port)
-	if err != nil || st.state != "ok" || st.version != "abc" || st.generation != 42 || st.luaStore != "woken:breaker" {
+	if err != nil || st.state != "ok" || st.version != "abc" || st.generation != 42 || st.own != "on" || st.aside != 1 {
 		t.Fatalf("got %+v %v", st, err)
 	}
 	// an older config: no native lines at all
@@ -179,59 +174,16 @@ func TestReadEdgeNativeCertState_ParsesTheEndpoint(t *testing.T) {
 	}
 }
 
-// phase 4a: an open breaker is a warn with every version equal; on and off
-// are evidence only.
-func TestNativeFresh_TheCallbacksBreaker(t *testing.T) {
-	now := time.Now()
-	nat, _, _ := nativeWorld(t, now)
-	for _, c := range []struct{ state, sev string }{{"on", "ok"}, {"off", "ok"}, {"open", "warn"}} {
-		nat.callback = c.state
-		f := runL(now)
-		if f["severity"] != c.sev || f["evidence"].(map[string]any)["native_callback"] != c.state {
-			t.Errorf("%s: %v", c.state, f)
-		}
-		if c.sev == "warn" && !strings.Contains(f["next"].(string), "cfm edge certs native off") {
-			t.Errorf("next: %v", f["next"])
-		}
-	}
-}
-
 // heldA is a version of the shrink guard's form.
 var heldA = "held-" + strings.Repeat("a", 64)
 
-// phase 4b (alone=on): the Lua's store sleeps, so a store that does not hold
-// what it should costs new certificates now.
-func TestNativeFresh_TheLuaStoreSleeps(t *testing.T) {
+// A hold that ended just now: an old index, a new file.
+func TestNativeFresh_AFileJustReplaced(t *testing.T) {
 	now := time.Now()
-	written, replaced := edgeHealthSnapshotWritten, edgeHealthSnapshotReplaced
-	t.Cleanup(func() { edgeHealthSnapshotWritten, edgeHealthSnapshotReplaced = written, replaced })
-	for _, c := range []struct {
-		name, lua, state, native, snap string
-		at                             time.Time
-		sev, want                      string
-	}{
-		{"holds it", "asleep", "ok", "v1", "v1", now, "ok", "holds the daemon's version"},
-		{"woken", "woken:breaker", "ok", "v1", "v1", now, "warn", "woken:breaker"},
-		{"behind", "asleep", "ok", "v0", "v1", now, "critical", "are not served"},
-		{"behind, awake Lua", "", "ok", "v0", "v1", now, "warn", "The Lua serves"},
-		{"behind, a moment", "asleep", "ok", "v0", "v1", now.Add(-time.Hour + edgeHealthCertBehind/2), "ok", "not compared yet"},
-		{"not written", "asleep", "ok", "v0", "v0", now, "warn", "not served until it is written"},
-		{"not written, a moment", "asleep", "ok", "v0", "v0", now.Add(-time.Hour + edgeHealthCertBehind/2), "ok", "not compared"},
-		{"not written, awake Lua", "", "ok", "v0", "v0", now, "ok", "not compared"},
-		{"empty", "asleep", "empty", "", "v1", now, "warn", "self-signed"},
-		{"held, not taken", "asleep", "ok", "v0", heldA, now, "critical", "over"},
-	} {
-		nat, snap, _ := nativeWorld(t, now)
-		edgeHealthSnapshotWritten = func() time.Time { return time.Time{} }
-		nat.luaStore, nat.state, nat.version, snap[0] = c.lua, c.state, c.native, c.snap
-		f := runL(c.at)
-		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
-			t.Errorf("%s: %v", c.name, f)
-		}
-	}
-	// a hold that ended just now: an old index, a new file
-	nat, snap, _ := nativeWorld(t, now)
-	nat.luaStore, nat.version, snap[0] = "asleep", heldA, "v1"
+	replaced := edgeHealthSnapshotReplaced
+	t.Cleanup(func() { edgeHealthSnapshotReplaced = replaced })
+	nat, _ := nativeWorld(t, now)
+	nat.version = heldA
 	edgeHealthSnapshotReplaced = func() time.Time { return now.Add(-2 * time.Second) }
 	if f := runL(now); f["severity"] != "ok" || !strings.Contains(f["summary"].(string), "wrote it 2s ago") {
 		t.Errorf("just written: %v", f)
@@ -240,15 +192,10 @@ func TestNativeFresh_TheLuaStoreSleeps(t *testing.T) {
 	if f := runL(now); f["severity"] != "critical" {
 		t.Errorf("written and not taken: %v", f)
 	}
-	// a worker without a reader slot
-	nat.state, nat.version, nat.luaStore = "busy", "", "woken:no_slot"
-	if f := runL(now); f["severity"] != "warn" || !strings.Contains(f["summary"].(string), "no_slot") {
-		t.Errorf("no slot: %v", f)
-	}
 }
 
 // Check J: the shrink guard's snapshot has a version of its own, which the
-// edge reports while the Lua's store sleeps. It holds every name of the index.
+// edge reports. It holds every name of the index.
 func TestServedCert_AHeldSnapshotIsNotBehind(t *testing.T) {
 	now := time.Now()
 	t.Cleanup(stubServedCertHealthy(t))
@@ -271,43 +218,36 @@ func TestServedCert_AHeldSnapshotIsNotBehind(t *testing.T) {
 	}
 }
 
-// phase 4c (own=on): no Lua behind the native store, so what it cannot do
-// nobody does.
+// Nothing stands behind the store, so what it cannot do nobody does.
 func TestNativeFresh_Own(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
-		name, own, state, native, callback string
-		aside                              int
-		sev, want, next                    string
+		name, own, state, native string
+		aside                    int
+		sev, want, next          string
 	}{
-		{"well", "on", "ok", "v1", "on", 0, "ok", "holds the daemon's version", ""},
-		{"breaker", "breaker", "ok", "v1", "open", 0, "critical", "more than one pair", "own off"},
-		{"empty", "empty", "empty", "", "on", 0, "critical", "cannot serve this node (own=on, empty)", "own off"},
-		{"damaged", "damaged", "bad", "", "on", 0, "critical", "(own=on, damaged)", "own off"},
-		{"empty, not yet said", "on", "empty", "", "on", 0, "warn", "no other store stands behind it", "few seconds"},
-		{"not loaded", "on", "notconf", "", "on", 0, "warn", "workers", "reload the edge"},
-		{"a pair aside", "on", "ok", "v1", "on", 1, "critical", "1 certificate pair(s) set aside", "sni="},
-		{"no slot", "on", "busy", "", "on", 0, "warn", "without a reader slot", "each run asks one worker"},
-		{"behind", "on", "ok", "v0", "on", 0, "critical", "are not served", "own off"},
+		{"well", "on", "ok", "v1", 0, "ok", "holds the daemon's version", ""},
+		{"breaker", "breaker", "ok", "v1", 0, "critical", "more than one pair", "restart cfm-edge"},
+		{"empty", "empty", "empty", "", 0, "critical", "cannot serve this node (empty)", "2026.12.25-1.195219"},
+		{"damaged", "damaged", "bad", "", 0, "critical", "(damaged)", "2026.12.25-1.195219"},
+		{"empty, not yet said", "on", "empty", "", 0, "warn", "no other stands behind it", "few seconds"},
+		{"not loaded", "on", "notconf", "", 0, "warn", "workers", "reload the edge"},
+		{"a pair aside", "on", "ok", "v1", 1, "critical", "1 certificate pair(s) set aside", "sni="},
+		{"no slot", "on", "busy", "", 0, "warn", "without a reader slot", "each run asks one worker"},
+		{"behind", "on", "ok", "v0", 0, "critical", "are not served", "cfm_certs_shadow"},
 	} {
-		nat, _, _ := nativeWorld(t, now)
-		nat.luaStore, nat.own, nat.state, nat.version, nat.callback, nat.aside = "asleep", c.own, c.state, c.native, c.callback, c.aside
+		nat, _ := nativeWorld(t, now)
+		nat.own, nat.state, nat.version, nat.aside = c.own, c.state, c.native, c.aside
 		f := runL(now)
-		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) || c.next != "" && !strings.Contains(f["next"].(string), c.next) {
+		next, _ := f["next"].(string)
+		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) || !strings.Contains(next, c.next) {
 			t.Errorf("%s: %v", c.name, f)
 		}
 		if f["evidence"].(map[string]any)["native_own"] != c.own {
 			t.Errorf("%s: evidence %v", c.name, f["evidence"])
 		}
-		// step B: the same verdict, no native_lua_store line, no switch named
-		nat.luaStore = ""
-		edgeHealthCertsShipped = func() bool { return true }
-		f = runL(now)
-		if f["severity"] != c.sev || !strings.Contains(f["summary"].(string), c.want) {
-			t.Errorf("%s, shipped: %v", c.name, f)
-		}
-		if next, _ := f["next"].(string); strings.Contains(next, "cfm edge certs") || strings.Contains(next, "native off") {
-			t.Errorf("%s, shipped: names a switch: %q", c.name, next)
+		if strings.Contains(strings.ReplaceAll(next, edgecerts.WayBack, ""), "cfm edge certs") {
+			t.Errorf("%s: names a switch that is gone: %q", c.name, next)
 		}
 	}
 }
@@ -322,7 +262,7 @@ func TestSslDebug503(t *testing.T) {
 	defer srv.Close()
 	port, _ := strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
 	st, err := readEdgeNativeCertState(context.Background(), port)
-	if err != nil || st.own != "empty" || st.aside != 2 || !st.probe503 {
+	if err != nil || st.own != "empty" || st.aside != 2 {
 		t.Errorf("got %+v %v", st, err)
 	}
 	if ready, ver, err := readEdgeCertVersion(context.Background(), port); err != nil || !ready || ver != "abc" {

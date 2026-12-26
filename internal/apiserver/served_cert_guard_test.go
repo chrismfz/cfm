@@ -124,10 +124,10 @@ func TestServedCertGuard(t *testing.T) {
 		if len(*sets) != 1 {
 			t.Fatalf("an unknown changed the verdict: %q", *sets)
 		}
-		st.own = "" // own off: the Lua is back
+		st.own = "" // the edge does not say own=on
 		ticks(g, 1)
 		if len(*sets) != 2 || (*sets)[1] != "" {
-			t.Fatalf("own off does not clear it: %q", *sets)
+			t.Fatalf("no own=on does not clear it: %q", *sets)
 		}
 	})
 	t.Run("a right name takes it back whatever version the edge holds", func(t *testing.T) {
@@ -217,7 +217,7 @@ func TestServedCertGuard(t *testing.T) {
 				w.served[n] = expired
 			}
 		}, servedAllWrong},
-		"own off": {func(w *certWorld, st *edgeNativeCertState, _ *servedCertGuard) { breakAll(w); st.own = "" }, servedNotOwn},
+		"no own=on": {func(w *certWorld, st *edgeNativeCertState, _ *servedCertGuard) { breakAll(w); st.own = "" }, servedNotOwn},
 		"503":     {func(w *certWorld, st *edgeNativeCertState, _ *servedCertGuard) { breakAll(w); st.own = "empty" }, servedUnknown},
 		"no answer": {func(w *certWorld, _ *edgeNativeCertState, g *servedCertGuard) {
 			breakAll(w)

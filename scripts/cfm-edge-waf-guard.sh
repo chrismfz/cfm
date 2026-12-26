@@ -2,7 +2,7 @@
 # cfm-edge-waf-guard.sh — keep a drop-in away from a cfm-edge that does not
 # know its directive: the native WAF engine's (`cfm_waf_rules`, cfm-edge
 # NATIVE-WAF.md) and the country and ASN table's (`cfm_geo_table`,
-# NATIVE-GEO.md). The certificate store has its own (cfm-edge-certs-guard.sh).
+# NATIVE-GEO.md).
 #
 # `cfm edge waf on` writes /etc/cfm-edge/cfm-waf.conf and `cfm edge geo on`
 # cfm-geo.conf, which cfm-edge.conf includes as cfm-waf.con[f] and

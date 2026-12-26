@@ -4,8 +4,8 @@
 // The operator edits /etc/cfm/cfm_waf_config.lua (`return { rule_<name> =
 // "<mode>", … }`). The edge cannot read it: /etc/cfm is root-only (0700) and
 // the nginx workers run as the `cfm` user. So, like every other
-// operator-derived Lua file (cfm_ignore_nets.lua, cfm_self_ips.lua,
-// cfm_sslcollector_config.lua), the daemon copies it into /var/lib/cfm/lua/
+// operator-derived Lua file (cfm_ignore_nets.lua, cfm_self_ips.lua),
+// the daemon copies it into /var/lib/cfm/lua/
 // as root:cfm 0640, where cfm_waf.lua `require`s it. The copy starts with
 // Header; a file there without it was placed by hand and is backed up before
 // the first overwrite.

@@ -748,7 +748,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	// ── Check J: the edge serves the daemon's certificates (edge_health_certs.go) ─
 	findings = append(findings, servedCertFinding(ctx, engine, time.Unix(now, 0), &sev))
 
-	// ── Check K: the binaries read the native store's serve= (edge_health_certs_serve.go) ─
+	// ── Check K: the certificate store is on and the binaries read its line (edge_health_certs_serve.go) ─
 	findings = append(findings, certsServeFinding(engine, edgeHealthCertsServe(ctx, engine), &sev))
 
 	// ── Check L: the native store holds the daemon's version (edge_health_certs_native.go) ─

@@ -1,6 +1,7 @@
 // Package sslcollector serves TLS certificate and private-key material to
-// cfm-edge workers via an authenticated unix socket so they can perform
-// dynamic SNI-based certificate selection without the keys being world-readable.
+// CFM's own tools (`cfm ssl`) via an authenticated unix socket, without the keys
+// being world-readable. cfm-edge does not use it: its own store reads the
+// snapshot (snapshot.go; docs/ssl-collector.md).
 //
 // # Security model
 //
@@ -31,8 +32,6 @@
 //     (/var/lib/cfm/sslcollector/dump.json, mode 0640) contains cert+key pairs
 //     for all hosted domains.  Encrypting it with a key only available from the
 //     running cfm daemon would prevent exfiltration of the file in isolation.
-//     SSLCOLLECTOR_OFFLINE_CACHE = 0 does NOT keep the file off the disk: it
-//     only stops the edge workers reading it; the daemon still writes it.
 //     See: docs/ssl-collector.md
 package sslcollector
 

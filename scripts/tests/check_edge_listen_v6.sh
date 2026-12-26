@@ -1073,17 +1073,12 @@ rm -f "$tmp/edge.active"
 # The unit runs prestart, ignores failure, and the drop-in is Wants + After.
 grep -qxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-listen-v6.sh prestart' configs/cfm-edge-listen-v6.service || fail "unit ExecStart"
 grep -qxF 'Type=oneshot' configs/cfm-edge-listen-v6.service || fail "unit Type"
-# The native-certificate guard runs first: a serve= the installed cfm-edge
-# cannot read would fail prestart's config test (which then drops the IPv6
-# listen files) as well as the edge's own (scripts/cfm-edge-certs-guard.sh).
-ug=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-certs-guard.sh prestart' configs/cfm-edge-listen-v6.service | cut -d: -f1)
+# The native WAF engine's guard runs first (a cfm_waf_rules drop-in on a
+# cfm-edge without the engine would fail every config test, prestart's too,
+# which then drops the IPv6 listen files).
 uv=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-listen-v6.sh prestart' configs/cfm-edge-listen-v6.service | cut -d: -f1)
-{ [ -n "$ug" ] && [ -n "$uv" ] && [ "$ug" -lt "$uv" ]; } || fail "unit: the certs guard ExecStart must come before the IPv6 prestart"
-[ -f scripts/cfm-edge-certs-guard.sh ] || fail "scripts/cfm-edge-certs-guard.sh missing (the unit runs it)"
-# The native WAF engine's guard too (a cfm_waf_rules drop-in on a cfm-edge
-# without the engine would fail every config test), also before the prestart.
 uw=$(grep -nxF 'ExecStart=-/bin/sh /usr/share/cfm/scripts/cfm-edge-waf-guard.sh prestart' configs/cfm-edge-listen-v6.service | cut -d: -f1)
-{ [ -n "$uw" ] && [ "$uw" -lt "$uv" ]; } || fail "unit: the native WAF guard ExecStart must come before the IPv6 prestart"
+{ [ -n "$uw" ] && [ -n "$uv" ] && [ "$uw" -lt "$uv" ]; } || fail "unit: the native WAF guard ExecStart must come before the IPv6 prestart"
 [ -f scripts/cfm-edge-waf-guard.sh ] || fail "scripts/cfm-edge-waf-guard.sh missing (the unit runs it)"
 # and what it does (its own cases: moved aside only without cfm_waf_v1)
 bash scripts/tests/check_edge_waf_guard.sh >/dev/null || fail "scripts/cfm-edge-waf-guard.sh: scripts/tests/check_edge_waf_guard.sh failed"
