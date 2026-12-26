@@ -42,25 +42,31 @@ import (
 // ucBucketSec, the newest partial): ucMinIPs+ clients (ipkey.Client: an IPv6
 // /64 is one), ucMinUniq+ of the requests a URL of their own, and at most
 // ucMaxPeople of them from clients that also sent what a person's browser
-// sends on that vhost (static, POST, XHR: tmHumanEvidence) in the window. It
+// sends on that vhost in the window (ucEvidence: a page's file, a POST, an
+// XHR; not robots.txt, a sitemap or a pdf, which crawlers fetch too). It
 // holds ucHold past the last time that was true. The bar is the fleet
 // inventory's of 2026-12-25/26 (8 nodes, 99 sections flagged), there over
 // single 5-minute buckets.
 //
 // Left out, as distributed_vhost.go does: a request relayed by a trusted
 // proxy (its visitors' files are answered there), a bypass-list client, a
-// bot UA, the edge's own endpoints, anything but GET / HEAD. No episode
-// opens in the first window a vhost is seen (ucWarm).
+// bot UA, the edge's own endpoints, anything but GET / HEAD; and a request
+// the site answered with a redirect: a vhost that only sends its visitors on
+// (shop.gr to www.shop.gr) never serves them a file. No episode opens in the
+// first window a vhost is seen (ucWarm). Missed: a crawl that asks for each
+// URL again (a retry after a 429 or a 508), which reads as shared pages.
 //
 // How to misread it: a challenged client never gets a page, so it never
 // loads a file. On a vhost already under challenge people who did not solve
-// count as crawlers, and people= is a floor: read it next to met=. The
+// count as crawlers, and people= is a floor: read it next to met=. A vhost
+// whose files live on another name (a CDN, a static subdomain) shows no
+// person at all: host_ev= near 0, and the rule proves nothing there. The
 // patterns overlap (a request with two key families is in both, a section's
 // is also in "/*"): never add them up.
 //
 //	[abuse-shadow] signal=url_crawl state=<on|run|off> host= pattern=
 //	  kind=<query|section|site> for=<m> ips= req= uniq= people_req=
-//	  capped=<0|1> shape= names= hit= people= met= reached= hit_req=
+//	  host_ev= capped=<0|1> shape= names= hit= people= met= reached= hit_req=
 //	  reached_req= origin_s= s404= s429= s5xx=
 //
 //	state     on: the rule fired (shape= and names= still "-"). run: after
@@ -70,12 +76,18 @@ import (
 //	ips req uniq people_req  the window the rule last held on: clients,
 //	          requests, the share with a URL of their own, the share from
 //	          clients with a person's evidence. capped=1: clients or URLs
-//	          were sampled, ips is an estimate
+//	          were sampled, ips, uniq and people_req are estimates (uniq
+//	          to about 3 %)
+//	host_ev   the share of the vhost's browser requests in that window that
+//	          were a person's evidence, every pattern and client
 //	shape     the paths' common form, a varying part as "*", from the first
-//	          ucMaxPaths of the period: what a traffic rule's path_any takes
-//	names     the exact query keys behind a ?family and their requests, at
-//	          most ucTopNames ("-" on a path pattern): a rule names a key
-//	          exactly, it has no key wildcard
+//	          ucMaxPaths of the period: decoded as a traffic rule's path_any
+//	          takes it, but in lower case, like every logged URL, while a
+//	          rule reads the path as sent
+//	names     the exact query keys behind a ?family (lower case, as a rule
+//	          reads them) and their requests, at most ucTopNames ("-" on a
+//	          path pattern): a rule names a key exactly, it has no key
+//	          wildcard
 //	hit       the clients a challenge on the pattern would have met since the
 //	          last line ("+" past ucMaxClients or ucClientBudget); people: of
 //	          them, with a person's evidence before or after; met: answered
@@ -95,7 +107,8 @@ import (
 // At most once an hour, when a cap was reached. requests_uncounted or
 // unjudged > 0: on the vhosts named a missing episode is unknown, not quiet
 // (unjudged: more people than ucMaxPeopleIPs in five minutes, so who is one
-// is not fully known, and the rule is not read). Only pairs_evicted:
+// is not fully known: no episode opens, and an open one is held). Only
+// pairs_evicted:
 // ordinary, unless it is large over unknown names (rotated Hosts).
 //
 // [webdetector] URL_CRAWL_SHADOW (default 1) switches it off; ABUSE_SHADOW
@@ -115,7 +128,9 @@ const (
 	// Bounds. Host, path and query are the client's, so every map is capped.
 	ucMaxKeys        = 4     // query patterns per request
 	ucMaxParams      = 32    // query parameters read per request
-	ucMaxNameLen     = 48    // bytes of a key family / path segment
+	ucMaxFamLen      = 48    // bytes of a key family / path segment
+	ucMaxNameLen     = 96    // a longer query key is not named
+	ucMaxURLs        = 2048  // URLs kept per pair and bucket
 	ucMaxPairs       = 20000 // (vhost, pattern) pairs
 	ucMaxPairsHost   = 512
 	ucMaxHosts       = 8192
@@ -125,6 +140,7 @@ const (
 	ucClientBudget   = 200000 // the same node-wide
 	ucMaxPaths       = 64     // paths kept per period for shape=
 	ucMaxPathLen     = 256
+	ucMaxSegs        = 12 // a deeper path is not kept for shape=
 	ucMaxNames       = 32 // query keys counted per period
 	ucTopNames       = 5
 	ucMaxLines       = 300 // lines per flush
@@ -146,8 +162,6 @@ type ucPattern struct {
 	key   string
 	names []string
 }
-
-func (p ucPattern) query() bool { return p.key[0] == '?' }
 
 const ucSite = "/*"
 
@@ -184,9 +198,9 @@ func ucDigits(s string) string {
 // ucFamily is a query key's family: up to its first "_" or "-".
 func ucFamily(k string) string {
 	if i := strings.IndexAny(k, "_-"); i > 0 {
-		return "?" + ucDigits(cutUTF8(k[:i], ucMaxNameLen)) + k[i:i+1] + "*"
+		return "?" + ucDigits(cutUTF8(k[:i], ucMaxFamLen)) + k[i:i+1] + "*"
 	}
-	return "?" + ucDigits(cutUTF8(k, ucMaxNameLen))
+	return "?" + ucDigits(cutUTF8(k, ucMaxFamLen))
 }
 
 // ucLocale reports a path segment that only picks a language or the front
@@ -208,41 +222,69 @@ func ucLocale(s string) bool {
 	return true
 }
 
+// ucEvidence reports what a person's browser sends (evidence), and page,
+// what counts as asking for a URL. Neither: a file crawlers fetch as well.
+func ucEvidence(method, uri string) (evidence, page bool) {
+	path, _, _ := strings.Cut(uri, "?")
+	for _, ext := range []string{".txt", ".xml", ".xml.gz", ".pdf"} {
+		if strings.HasSuffix(path, ext) && !strings.EqualFold(method, "post") {
+			return false, false
+		}
+	}
+	if tmHumanEvidence(method, uri) {
+		return true, false
+	}
+	return false, strings.EqualFold(method, "get") || strings.EqualFold(method, "head")
+}
+
+// ucRedirect reports a redirect the site (or the edge for it) answered, not
+// the challenge's.
+func ucRedirect(rec LogRec) bool {
+	return rec.Status >= 301 && rec.Status <= 308 && rec.Status != 304 && !strings.HasPrefix(rec.UpstreamName, "cfm_challenge")
+}
+
 // ucPatterns returns a request's patterns, the narrower first (the file
-// header); uri is lower-cased by the parser.
-func ucPatterns(uri string) []ucPattern {
+// header), and the URL as uniq= tells URLs apart: without the keys that say
+// nothing (ucNoKey), or every visitor of one shared link has his own. uri is
+// lower-cased by the parser.
+func ucPatterns(uri string) (out []ucPattern, asked string) {
 	path, q, _ := strings.Cut(uri, "?")
-	var out []ucPattern
+	asked = path
 	for n := 0; q != "" && n < ucMaxParams; n++ {
 		var kv string
 		kv, q, _ = strings.Cut(q, "&")
 		k, _, _ := strings.Cut(kv, "=")
 		k = strings.ToLower(decodeQueryComponent(k))
+		base := k
 		if i := strings.IndexByte(k, '['); i > 0 {
-			k = k[:i]
+			base = k[:i]
 		}
-		if k == "add-to-cart" || k == "add_to_wishlist" {
-			return nil
+		if base == "add-to-cart" || base == "add_to_wishlist" {
+			return nil, ""
 		}
-		if ucNoKey(k) {
+		if ucNoKey(base) {
 			continue
 		}
-		fam := ucFamily(k)
-		k = cutUTF8(k, ucMaxNameLen)
-		if i := slices.IndexFunc(out, func(p ucPattern) bool { return p.key == fam }); i >= 0 {
-			if !slices.Contains(out[i].names, k) {
-				out[i].names = append(out[i].names, k)
+		asked += "&" + kv
+		fam := ucFamily(base)
+		i := slices.IndexFunc(out, func(p ucPattern) bool { return p.key == fam })
+		if i < 0 {
+			if len(out) >= ucMaxKeys {
+				continue
 			}
-		} else if len(out) < ucMaxKeys {
-			out = append(out, ucPattern{fam, []string{k}})
+			i = len(out)
+			out = append(out, ucPattern{key: fam})
+		}
+		if len(k) <= ucMaxNameLen && !slices.Contains(out[i].names, k) {
+			out[i].names = append(out[i].names, k)
 		}
 	}
 	if len(out) > 0 {
-		return out
+		return out, asked + q
 	}
 	path = strings.Trim(path, "/")
 	if path == "" {
-		return nil
+		return nil, ""
 	}
 	first, rest, more := strings.Cut(path, "/")
 	pre := "/"
@@ -251,11 +293,11 @@ func ucPatterns(uri string) []ucPattern {
 		first, _, more = strings.Cut(strings.TrimLeft(rest, "/"), "/")
 	}
 	if more {
-		out = append(out, ucPattern{key: pre + ucDigits(cutUTF8(ucUnescape(first), ucMaxNameLen)) + "/*"})
+		out = append(out, ucPattern{key: pre + ucDigits(cutUTF8(ucUnescape(first), ucMaxFamLen)) + "/*"})
 	} else if pre != "/" {
 		out = append(out, ucPattern{key: pre + "*"})
 	}
-	return append(out, ucPattern{key: ucSite})
+	return append(out, ucPattern{key: ucSite}), asked
 }
 
 type ucKey struct{ host, pattern string }
@@ -267,13 +309,30 @@ type ucBucket struct {
 	clients, urls dvBucket
 }
 
+// addURL books a URL; the coarser sample of a big bucket keeps ucMaxURLs/2
+// or so.
+func (b *ucBucket) addURL(u uint64) {
+	if !dvKept(u, b.urls.level) {
+		return
+	}
+	b.urls.ips[u]++
+	for len(b.urls.ips) > ucMaxURLs {
+		b.urls.level++
+		for c := range b.urls.ips {
+			if !dvKept(c, b.urls.level) {
+				delete(b.urls.ips, c)
+			}
+		}
+	}
+}
+
 type ucClient struct{ people, met, reached bool }
 
 type ucReading struct {
-	ips          int
-	req          int64
-	uniq, people float64
-	capped       bool
+	ips                  int
+	req                  int64
+	uniq, people, hostEv float64
+	capped               bool
 }
 
 type ucEntry struct {
@@ -303,6 +362,7 @@ type ucPeople struct {
 type ucHost struct {
 	pairs   int
 	people  [ucBuckets]ucPeople
+	traffic [ucBuckets]dvCount // its browser requests, and the evidence of them
 	open    map[ucKey]*ucEntry
 	first   time.Time // the start of its history (ucWarm)
 	seen    time.Time
@@ -342,22 +402,29 @@ var urlCrawlLog = func(line string) { logging.LogfABUSESHADOW("%s", line) }
 func (d *urlCrawlT) observe(rec LogRec, host string, browser bool, at time.Time) string {
 	if !browser || !urlCrawlOn.Load() || rec.IP == "" || host == "" || rec.UA == "" || rec.URI == "" ||
 		len(host) > dvMaxHostLen || at.Unix() <= 0 ||
-		rec.Pixel || rec.Proxied || rec.Bypass || strings.HasPrefix(rec.URI, "/__cfm_") || isBotUA(rec.UA) {
+		rec.Pixel || rec.Proxied || rec.Bypass || isEdgeOwnEndpoint(rec.URI) || isBotUA(rec.UA) {
 		return ""
 	}
 	if now := time.Now(); at.After(now.Add(dvSkew)) {
 		at = now
 	}
-	ev := tmHumanEvidence(rec.Method, rec.URI)
-	var pats []ucPattern
-	if !ev && (strings.EqualFold(rec.Method, "get") || strings.EqualFold(rec.Method, "head")) {
-		pats = ucPatterns(rec.URI)
-	}
-	if !ev && len(pats) == 0 {
+	ev, page := ucEvidence(rec.Method, rec.URI)
+	if !ev && (!page || ucRedirect(rec)) {
 		return ""
+	}
+	var pats []ucPattern
+	var asked string
+	if page {
+		pats, asked = ucPatterns(rec.URI)
+	}
+	challenged := strings.HasPrefix(rec.UpstreamName, "cfm_challenge")
+	if challenged {
+		// The page a solve then gets is not the same URL asked twice.
+		asked = "c " + asked
 	}
 	id := at.Unix() / ucBucketSec
 	client := maphash.String(d.seed, ipkey.Client(rec.IP))
+	url := maphash.String(d.seed, asked)
 	path, _, _ := strings.Cut(rec.URI, "?")
 
 	d.mu.Lock()
@@ -365,6 +432,15 @@ func (d *urlCrawlT) observe(rec LogRec, host string, browser bool, at time.Time)
 	h := d.host(host, at)
 	if h == nil {
 		return ""
+	}
+	if t := &h.traffic[id%ucBuckets]; t.id <= id {
+		if t.id != id {
+			*t = dvCount{id: id}
+		}
+		t.req++
+		if ev {
+			t.ev++
+		}
 	}
 	if ev {
 		d.addPeople(h, client, id)
@@ -389,7 +465,7 @@ func (d *urlCrawlT) observe(rec LogRec, host string, browser bool, at time.Time)
 			if hit == "" {
 				hit = p.key
 			}
-			d.book(e, rec, client, h.isPerson(client, id), path, p.names)
+			d.book(e, rec, client, h.isPerson(client, id), challenged, path, p.names)
 		}
 		if b := &e.buckets[id%ucBuckets]; b.id <= id {
 			if b.id != id {
@@ -397,13 +473,7 @@ func (d *urlCrawlT) observe(rec LogRec, host string, browser bool, at time.Time)
 			}
 			b.clients.req++
 			b.clients.add(client)
-			// A path pattern's URL is the path: a click id would make every
-			// visitor of one shared page a URL of its own.
-			u := path
-			if p.query() {
-				u = rec.URI
-			}
-			b.urls.add(maphash.String(d.seed, u))
+			b.addURL(url)
 		}
 		if !at.Before(e.nextEval) && at.Sub(h.first) >= d.warm {
 			e.nextEval = at.Add(ucEvalEvery)
@@ -449,7 +519,8 @@ func (d *urlCrawlT) entry(k ucKey, h *ucHost, at time.Time) *ucEntry {
 			d.refuse(k.host)
 			return nil
 		}
-		if d.hosts[k.host] == nil { // the node-wide eviction took it
+		if d.hosts[k.host] == nil { // the node-wide eviction took it, and its people
+			h.first = at
 			d.hosts[strings.Clone(k.host)] = h
 		}
 		e = &ucEntry{}
@@ -496,7 +567,7 @@ func (h *ucHost) isPerson(client uint64, id int64) bool {
 }
 
 // book counts a hit of an open episode.
-func (d *urlCrawlT) book(e *ucEntry, rec LogRec, client uint64, person bool, path string, names []string) {
+func (d *urlCrawlT) book(e *ucEntry, rec LogRec, client uint64, person, met bool, path string, names []string) {
 	e.hitReq++
 	ms := tmOriginMs(rec)
 	if ms >= 0 {
@@ -511,10 +582,8 @@ func (d *urlCrawlT) book(e *ucEntry, rec LogRec, client uint64, person bool, pat
 	case rec.Status >= 500 && rec.Status < 600:
 		e.s5xx++
 	}
-	if len(e.paths) < ucMaxPaths && len(path) <= ucMaxPathLen {
-		if _, ok := e.paths[path]; !ok {
-			e.paths[strings.Clone(path)] = struct{}{}
-		}
+	if len(e.paths) < ucMaxPaths && len(path) <= ucMaxPathLen && strings.Count(path, "/") <= ucMaxSegs {
+		e.paths[strings.Clone(ucUnescape(path))] = struct{}{}
 	}
 	for _, n := range names {
 		if _, ok := e.names[n]; ok {
@@ -533,7 +602,7 @@ func (d *urlCrawlT) book(e *ucEntry, rec LogRec, client uint64, person bool, pat
 	}
 	c.people = c.people || person
 	c.reached = c.reached || ms >= 0
-	c.met = c.met || strings.HasPrefix(rec.UpstreamName, "cfm_challenge")
+	c.met = c.met || met
 	e.clients[client] = c
 }
 
@@ -544,6 +613,11 @@ func (d *urlCrawlT) judge(k ucKey, e *ucEntry, h *ucHost, id int64, at time.Time
 	if !known {
 		d.unjudged++
 		d.blame(k.host)
+		if !e.since.IsZero() { // unknown is not over
+			if u := at.Add(ucHold); u.After(e.until) {
+				e.until = u
+			}
+		}
 	}
 	if !ok {
 		return
@@ -582,7 +656,7 @@ func ucUnion(bs []*dvBucket) (m map[uint64]int64, sum int64, level uint8) {
 // own but who is a person there is not fully kept.
 func (e *ucEntry) read(h *ucHost, id int64) (r ucReading, ok, known bool) {
 	var cl, ur []*dvBucket
-	n, u, kept := 0, 0, int64(0)
+	n, u := 0, int64(0)
 	for i := range e.buckets {
 		b := &e.buckets[i]
 		if b.id <= id-ucBuckets || b.id > id || b.clients.ips == nil {
@@ -590,26 +664,22 @@ func (e *ucEntry) read(h *ucHost, id int64) (r ucReading, ok, known bool) {
 		}
 		cl, ur = append(cl, &b.clients), append(ur, &b.urls)
 		n += len(b.clients.ips)
-		u += len(b.urls.ips)
+		u += int64(len(b.urls.ips)) << b.urls.level
 		r.req += b.clients.req
-		for _, c := range b.urls.ips {
-			kept += int64(c)
-		}
 	}
 	// n and u count a client or a URL once per bucket, so they bound the
 	// union from above: the cheap way out for nearly every pair.
-	if n < ucMinIPs || len(ur) == 1 && float64(u) < ucMinUniq*float64(kept) {
+	if n < ucMinIPs || float64(u) < ucMinUniq*float64(r.req) {
 		return r, false, true
 	}
 	clients, sum, clevel := ucUnion(cl)
 	if len(clients) < ucMinIPs {
 		return r, false, true
 	}
-	urls, usum, ulevel := ucUnion(ur)
-	if usum == 0 {
-		return r, false, true
-	}
-	r.uniq = float64(len(urls)) / float64(usum)
+	// Against every request, not the sampled URLs' own: one page half the
+	// requests ask for is in the sample or not, and either way would hide it.
+	urls, _, ulevel := ucUnion(ur)
+	r.uniq = min(1, float64(int64(len(urls))<<ulevel)/float64(r.req))
 	if r.uniq < ucMinUniq {
 		return r, false, true
 	}
@@ -629,6 +699,13 @@ func (e *ucEntry) read(h *ucHost, id int64) (r ucReading, ok, known bool) {
 			return r, false, false
 		}
 	}
+	var req, ev int64
+	for i := range h.traffic {
+		if t := &h.traffic[i]; t.id > id-ucBuckets && t.id <= id {
+			req, ev = req+t.req, ev+t.ev
+		}
+	}
+	r.hostEv = float64(ev) / float64(max(req, 1))
 	return r, true, true
 }
 
@@ -641,12 +718,17 @@ func (e *ucEntry) period() {
 
 // ucShape is the common form of paths: of those with the commonest number of
 // segments, a segment that 9 in 10 share stays, any other is "*" (a run of
-// them one "*", which matches "/" too in a traffic rule). "-" for none.
+// them one "*", which matches "/" too in a traffic rule). A closing "/" stays
+// when 9 in 10 have it, and is left open when only some do. "-" for none.
 func ucShape(paths map[string]struct{}) string {
 	byLen := map[int][][]string{}
+	slash := map[int]int{}
 	best := 0
 	for p := range paths {
 		s := strings.Split(strings.Trim(p, "/"), "/")
+		if strings.HasSuffix(p, "/") {
+			slash[len(s)]++
+		}
 		byLen[len(s)] = append(byLen[len(s)], s)
 		if c := len(byLen[len(s)]); c > len(byLen[best]) || c == len(byLen[best]) && len(s) < best {
 			best = len(s)
@@ -670,6 +752,14 @@ func ucShape(paths map[string]struct{}) string {
 			continue
 		}
 		out += "/" + seg
+	}
+	// A shape with no "*" is a prefix in a rule: it needs no closing part.
+	if strings.Contains(out, "*") && !strings.HasSuffix(out, "*") {
+		if n := slash[best]; n*10 >= len(group)*9 {
+			out += "/"
+		} else if n*10 > len(group) {
+			out += "*"
+		}
 	}
 	return out
 }
@@ -715,6 +805,17 @@ func ucTop(m map[string]int64) string {
 // line queues a line for the next flush and starts a new period. Caller
 // holds mu.
 func (d *urlCrawlT) line(state string, k ucKey, e *ucEntry, at time.Time) {
+	if len(d.pending) < ucMaxLines {
+		d.pending = append(d.pending, e.text(state, k, at))
+	} else {
+		d.dropped++ // not built either: the ingest waits on mu
+	}
+	e.reported = at
+	d.kept -= len(e.clients)
+	e.period()
+}
+
+func (e *ucEntry) text(state string, k ucKey, at time.Time) string {
 	var people, met, reached int
 	for _, c := range e.clients {
 		if c.people {
@@ -747,8 +848,8 @@ func (d *urlCrawlT) line(state string, k ucKey, e *ucEntry, at time.Time) {
 	}
 	i64 := func(n int64) string { return strconv.FormatInt(n, 10) }
 	share := func(f float64) string { return strconv.FormatFloat(f, 'f', 3, 64) }
-	l := "[abuse-shadow] signal=url_crawl state=" + state +
-		" host=" + host +
+	return "[abuse-shadow] signal=url_crawl state=" + state +
+		" host=" + ucEscape(host) +
 		" pattern=" + ucEscape(k.pattern) +
 		" kind=" + kind +
 		" for=" + strconv.Itoa(int(at.Sub(e.since)/time.Minute)) +
@@ -756,6 +857,7 @@ func (d *urlCrawlT) line(state string, k ucKey, e *ucEntry, at time.Time) {
 		" req=" + i64(e.last.req) +
 		" uniq=" + share(e.last.uniq) +
 		" people_req=" + share(e.last.people) +
+		" host_ev=" + share(e.last.hostEv) +
 		" capped=" + capped +
 		" shape=" + ucEscape(ucShape(e.paths)) +
 		" names=" + ucTop(e.names) +
@@ -767,14 +869,6 @@ func (d *urlCrawlT) line(state string, k ucKey, e *ucEntry, at time.Time) {
 		" reached_req=" + i64(e.reachedReq) +
 		" origin_s=" + strconv.FormatFloat(float64(e.originMs)/1000, 'f', 0, 64) +
 		" s404=" + i64(e.s404) + " s429=" + i64(e.s429) + " s5xx=" + i64(e.s5xx)
-	if len(d.pending) < ucMaxLines {
-		d.pending = append(d.pending, l)
-	} else {
-		d.dropped++
-	}
-	e.reported = at
-	d.kept -= len(e.clients)
-	e.period()
 }
 
 // flush closes the episodes the rule left ucHold ago, reports the long ones,
@@ -819,7 +913,7 @@ func (d *urlCrawlT) flush(now time.Time) []string {
 			d.dropHost(name)
 		} else if h.seen.After(ahead) {
 			d.forgetPeople(h)
-			h.first, h.seen, h.evicted = now, now, time.Time{}
+			h.first, h.seen, h.evicted, h.traffic = now, now, time.Time{}, [ucBuckets]dvCount{}
 		}
 	}
 	if d.evicted.After(ahead) {
