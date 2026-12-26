@@ -5,7 +5,8 @@
 -- each part's name / extension / declared type / size, a declared binary
 -- type its bytes are not (mm), an open (truncated) part, a header block that
 -- never closes, the past-window markers placed in their part or field, the
--- urlencoded largest fields, the caps and their linear cost, and the lines.
+-- urlencoded largest fields, the caps and their linear cost, what a scan over
+-- its time budget returns, and the lines.
 
 package.path = "configs/lua/?.lua;" .. package.path
 
@@ -44,7 +45,28 @@ _G.ngx = {
   log = function(_, ...) logs[#logs + 1] = table.concat({ ... }) end,
 }
 
+-- A virtual monotonic clock, as in cfm_body_facts_prof_test.lua: the module
+-- reads clock_gettime through the FFI, so the test hands it an FFI whose clock
+-- moves by step_us at each read, and by nothing else. On the real clock the
+-- 1 MB bodies below ran over the marker budget on a busy machine (half the
+-- runs beside 12 busy loops), and such a scan rightly has no mp / ue. The
+-- linear-cost checks use os.clock (CPU time), not this clock.
+local clock_us, step_us = 1000000, 0
+package.loaded["ffi"] = {
+  abi = function(what) return what == "64bit" end,
+  os = "Linux",
+  cdef = function() end,
+  new = function() return {} end,
+  C = { cfm_bf_clock_gettime = function(_, ts)
+    clock_us = clock_us + step_us
+    ts[0] = math.floor(clock_us / 1e6)
+    ts[1] = (clock_us % 1e6) * 1000
+    return 0
+  end },
+}
+
 local bf = require("cfm_body_facts")
+package.loaded["ffi"] = nil -- the rest of the run gets the real one
 local WIN = 32768
 local MP = "multipart/form-data"
 local UE = "application/x-www-form-urlencoded"
@@ -177,10 +199,38 @@ r = bf.marker_scan(part('name="f"; filename="blob"', "image/bmp", "BM" .. pad(40
 check(not r.mp.parts[1].mm, "a bmp promises nothing we check")
 r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, MP, "xyz")
 check(r.mp, "within budget the parts are scanned")
+-- What a scan over the shipped budget (30 ms) returns. The clock is read once
+-- at the start and once after each marker, so at 10 ms a read the 3rd marker
+-- ends on the budget (not over it) and the 4th, php_echo_pct, crosses it: that
+-- one is still recorded, no later one is looked for, and there is no parts
+-- scan, so no mp, no ue, no parse time and no perr.
+local past4 = pad(40000) .. "%3C%3F%3D shell_exec("
+for _, c in ipairs({ { UE, "x=<?php&y=" .. past4 }, { MP, part('name="x"', nil, "<?php") .. part('name="y"', nil, past4) .. "--xyz--" } }) do
+  local mt, b = c[1], c[2]
+  step_us = 10000
+  r = bf.marker_scan(b, nil, WIN, mt, "xyz")
+  check(r.over == true and r.us == 50000, mt .. ": over the budget after the 4th marker: " .. tostring(r.us))
+  check(r.head.php_tag and r.past.php_echo_pct and not r.past.shell_exec, mt .. ": over budget keeps the markers found so far, only those")
+  check(r.mp == nil and r.ue == nil and r.pus == nil and r.perr == nil, mt .. ": over budget: no parts scan, and no fault")
+  check(r.bytes == #b and r.trunc == false, mt .. ": over budget: the size facts stay")
+  step_us = 0
+  r = bf.marker_scan(b, nil, WIN, mt, "xyz")
+  check(not r.over and r.past.shell_exec and (r.mp or r.ue), mt .. ": the same body within budget: every marker, and the parts")
+end
+-- the budget is not checked after the last marker: nothing is left to skip
+local needles = #bf.MARK_NAMES - 2 -- less fn_php / fn_sess, which are no needles
+step_us = 1
+bf._set_mark_budget_us(needles - 1)
+r = bf.marker_scan(pad(40000), nil, WIN, UE, nil)
+check(not r.over and r.ue and r.pus == 1, "the budget reached exactly, before the last marker: not over, parts scanned and timed")
+bf._set_mark_budget_us(needles - 2)
+r = bf.marker_scan(pad(40000), nil, WIN, UE, nil)
+check(r.over and r.ue == nil, "one microsecond less: over")
 bf._set_mark_budget_us(0)
 r = bf.marker_scan(pad(40000) .. "<?php ${jndi:x}", nil, WIN, MP, "xyz")
 check(r.over and r.mp == nil and r.ue == nil, "over budget: no parts scan")
 bf._set_mark_budget_us(30000)
+step_us = 0
 
 -- second review: an empty file promises nothing; an ftyp box of 256 bytes;
 -- boundary= as a parameter only
