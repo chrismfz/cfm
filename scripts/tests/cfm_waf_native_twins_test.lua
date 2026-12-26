@@ -196,17 +196,40 @@ local function value(v)
   return unhex(v)
 end
 
+-- engine 8's: how many lines (few where one is tens of KB) and how many answers
+local HEADS = {
+  rule_102 = { 4, 3 }, rule_103 = { 50, 2 }, rule_201 = { 200, 60 }, rule_202 = { 50, 2 }, rule_308 = { 50, 6 },
+  rule_321 = { 80, 5 }, rule_411 = { 50, 2 }, rule_603 = { 50, 3 }, rule_604 = { 80, 17 }, rule_607 = { 50, 4 },
+  rule_608 = { 80, 5 }, rule_609 = { 4, 3 }, rule_610 = { 10, 7 }, rule_613 = { 50, 2 }, rule_10012 = { 50, 2 },
+  rule_10023 = { 50, 3 }, rule_10032 = { 6, 5 },
+}
+local req = require("cfm_waf_native_request")
+local RULES = req.RULES
+for i = 1, 20 do
+  local n, cfg = debug.getupvalue(req.init, i)
+  if n == "CFG" then cfg.bad_ua_min_score = 1 end -- every score of 201's
+end
 local fails, seen = 0, {}
 local f = assert(io.open("scripts/tests/fixtures/waf_native_twins.tsv", "rb"))
 for l in f:lines() do
   if l:sub(1, 1) ~= "#" then
-    local name, h, want = l:match("^(%S+)\t([%x.]*)\t(%S*)$")
+    local name, h, want, hit = l:match("^(%S+)\t([%x.]*)\t(%S*)\t?(%S*)$")
     assert(name and ask[name], "a line this test cannot read: " .. l:sub(1, 80))
     local got = ask[name](value(h), want)
     seen[name] = seen[name] or { n = 0, answers = {}, kinds = 0 }
     local s = seen[name]
     s.n = s.n + 1
     if not s.answers[want] then s.answers[want] = true; s.kinds = s.kinds + 1 end
+    -- the engine's hit, as the shadow's comparison puts it in the twin's words
+    if HEADS[name] then
+      local tag, val, num = hit:match("^([^:]+):(%x*):(%d+)$")
+      assert(tag or hit == "-", "a line without the engine's hit: " .. l:sub(1, 80))
+      local said = tag and RULES[tonumber(name:sub(6))](tag, unhex(val), {}, tonumber(num)) or "nil"
+      if said ~= want then
+        fails = fails + 1
+        io.stderr:write(("FAIL: %s: the hit %s reads as %s, the twin says %s\n"):format(name, hit:sub(1, 200), said, want))
+      end
+    end
     if got ~= want then
       fails = fails + 1
       if fails <= 20 then
@@ -217,13 +240,6 @@ for l in f:lines() do
 end
 f:close()
 -- positive evidence: every twin was asked, with every kind of answer
--- engine 8's: how many lines (few where one is tens of KB) and how many answers
-local HEADS = {
-  rule_102 = { 4, 3 }, rule_103 = { 50, 2 }, rule_201 = { 200, 60 }, rule_202 = { 50, 2 }, rule_308 = { 50, 6 },
-  rule_321 = { 80, 5 }, rule_411 = { 50, 2 }, rule_603 = { 50, 3 }, rule_604 = { 80, 17 }, rule_607 = { 50, 4 },
-  rule_608 = { 80, 5 }, rule_609 = { 4, 3 }, rule_610 = { 10, 7 }, rule_613 = { 50, 2 }, rule_10012 = { 50, 2 },
-  rule_10023 = { 50, 3 }, rule_10032 = { 6, 5 },
-}
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }
   local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name == "rule_430" and 9

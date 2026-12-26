@@ -108,12 +108,14 @@ _M.MODE = MODE
 -- as cfm_waf's rule_mode: anything else is `disabled`
 local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
 
--- why= of a rule that reads headers
+-- why= of a rule: what it read, of the path as it was sent (without the query) and the
+-- headers
 local function header(headers, name) return util.header_string(headers[name]) end
 local function ua(_, h) return header(h, "user-agent") end
 local function ct(_, h) return "ct=" .. header(h, "content-type") end
 -- never 308's or 10032's: the value is a cookie or a credential
 local WHY = {
+  [103] = function(raw) return "raw=" .. (raw or ""):match("^[^?]*") end,
   [336] = ua, [201] = ua, [202] = ua,
   [411] = function(_, h) return "cl=" .. header(h, "content-length"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
   [604] = ct, [613] = ct,
@@ -176,7 +178,8 @@ local function flush(w)
     end
     local off = {}
     for _, id in ipairs(ids) do
-      if not ON[CFG[MODE[id]]] then off[#off + 1] = id end
+      -- 604 switched off takes 613 with it (cfm_waf.lua)
+      if not ON[CFG[MODE[id]]] or id == 613 and not ON[CFG[MODE[604]]] then off[#off + 1] = id end
     end
     for _, id in ipairs(apart) do off[#off + 1] = id end
     log("kind=waf_request_summary v=1 window=", WINDOW, " start=", sum.window * WINDOW, " rules=", #ids,
@@ -298,7 +301,7 @@ local function settle(a, st, ctx)
       twin = twin or nil
       if tag and twin and ANY_NAME[id] then tag = twin end
       side(id, tag == twin and "agree" or tag and twin and "other_tag" or twin and "lua_only" or "native_only")
-      if tag ~= twin then parity(id, twin, tag, ctx.host, ctx.uri, WHY[id], nil, ctx.headers or {}) end
+      if tag ~= twin then parity(id, twin, tag, ctx.host, ctx.uri, WHY[id], ctx.raw_uri, ctx.headers or {}) end
     end
   end
   if not any then count("clean") end

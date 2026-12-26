@@ -359,6 +359,11 @@ do
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   l = lines("waf_request_summary", n)
   check(l[3] and l[3]:find(" not_loaded=612 off=104 asked=1 ", 1, true), "a twin switched off is named: " .. tostring(l[3]))
+  waf.set_rule(NAME[604], "disabled")
+  now = now + 900
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
+  l = lines("waf_request_summary", n)
+  check(l[4] and l[4]:find(" off=104,604,613 asked=1 ", 1, true), "604 off takes 613 with it: " .. tostring(l[4]))
 end
 
 -- a parity line's why= is what the twin read, and at most 30 a minute are written
@@ -372,6 +377,33 @@ do
   local l = lines("kind=waf_parity", n)
   check(#l == 3 and l[1]:find("Nemesiis/1", 1, true) and l[2]:find("192.0.2.7", 1, true) and l[3]:find("Chrome/120", 1, true),
     "why=: " .. table.concat(l, " | "))
+  -- every rule's line: what its twin read, and never a cookie or a credential
+  local WHY = {
+    [103] = "raw=/a/../b", [201] = "sqlmap/1", [202] = "Mozilla", [336] = "nemesiis", [411] = "cl=0 ua=", [602] = "192.0.2.7",
+    [604] = "ct=text/html; charset=utf-7", [608] = "cl=1 te=chunked", [610] = "range=", [612] = "accept=text/html ua=" .. BROWSER,
+    [613] = "ct=a/b", [10023] = "ua=php2shell-1 ct=",
+  }
+  for _, id in ipairs(IDS) do
+    fresh()
+    set_only(id == 613 and { 604, 613 } or { id })
+    local c = copy(HIT[id][1])
+    c.headers = copy(c.headers or {})
+    local carrier = id == 308 and "x-a" or "authorization"
+    c.headers.cookie = "sid=S3cret"
+    c.headers[carrier] = (c.headers[carrier] or "Basic") .. " S3cret"
+    if c.raw_uri then c.raw_uri = c.raw_uri .. "?token=S3cret" end
+    n = #logged
+    ask(c, {})
+    l = lines("kind=waf_parity rule=" .. id .. " ", n)
+    local why = l[1] and l[1]:match(" why=(.*)$")
+    why = why and why:gsub("\\x20", " ")
+    check(#l == 1 and (WHY[id] and why and why:find(WHY[id], 1, true) or not WHY[id] and why == nil),
+      id .. "'s why=: " .. tostring(l[1]))
+    check(#lines("S3cret", n) == 0, id .. ": a secret in the log")
+  end
+  fresh()
+  set_only(IDS)
+  n = #logged
   for _ = 1, 50 do ask({ uri = "/.env" }, {}) end
   check(#lines("rule=104", n) == 30 and counts(104) == "lua_only50", "the cap: " .. #lines("rule=104", n))
 end

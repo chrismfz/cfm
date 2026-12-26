@@ -1894,11 +1894,12 @@ asked as the rules above:
   came. A detector that did not run (its rule `disabled`, or an earlier block rule ended
   the check) is not compared: a hit of the engine is then counted under `not_run`. A
   vhost's exclude and `critical_only` do not keep the detector from running, so those
-  are compared.
+  are compared; but an exclude of 604 switches 613 off too.
 - **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
   (410 and 413 with the file's name, 201 with its score) and `why=`: the User-Agent (201,
-  202, 336, 411, 612), the Host (602), the Content-Type (604, 613), the two lengths
-  (608), the Range (610). Never the header 308 or 10032 hit, which may be a secret.
+  202, 336, 411 with the Content-Length, 612 with the Accept, 10023 with the
+  Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608), the
+  Range (610), the path as it was sent, without the query (103). Never the header 308 or 10032 hit, which may be a secret.
 - **The counts are one line for all of them**, per worker, for each 5 minutes in which it
   asked (written when it asks again after them, so the last one is lost at a reload):
 
@@ -1908,7 +1909,7 @@ asked as the rules above:
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
   that did not run is in it too, and `off=` names the rules that are not compared: they are
-  `disabled`, or (103) `uri_scan_len` is not the 8192 the engine reads. Only a
+  `disabled` (613 also where 604 is), or (103) `uri_scan_len` is not the 8192 the engine reads. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
   `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
   than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
