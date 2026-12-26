@@ -37,6 +37,10 @@ type (
 	Uint64 uint64
 )
 
+// built is every database's build time in one test run: a tree made twice is the
+// same database, also when the second turns in between.
+var built = time.Now()
+
 // ctrl encodes a control byte, then the extended-type byte (types > 7), then
 // any size-extension bytes — the order the spec lays them out in.
 func ctrl(typ int, size int) []byte {
@@ -123,7 +127,7 @@ func metadata(dbType string, ipVersion, nodeCount, recordSize int) []byte {
 	return append([]byte("\xab\xcd\xefMaxMind.com"), encode(Map{
 		{"binary_format_major_version", Uint16(2)},
 		{"binary_format_minor_version", Uint16(0)},
-		{"build_epoch", Uint64(uint64(time.Now().Unix()))},
+		{"build_epoch", Uint64(uint64(built.Unix()))},
 		{"database_type", dbType},
 		{"description", Map{{"en", "cfm test database"}}},
 		{"ip_version", Uint16(uint16(ipVersion))},
