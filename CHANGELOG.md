@@ -29,6 +29,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   this (engine 9); an older one leaves them out and compares the rest. A node with its own
   `uri_scan_len` or `max_scan_len` does not compare the rules that read by it (`off=` names
   them).
+- **The TLS fingerprints start moving from Lua into cfm-edge.** With this
+  cfm-edge and this CFM together, the edge computes `ja4`, `ja4n` and `qtp` of
+  each new connection itself, on the panel ports too, and compares them with the
+  Lua's. The Lua's are still the ones used, and nothing is blocked or
+  challenged by either. `edge_health` shows the comparison (`native-fp`). Install the
+  two in any order; there is nothing to turn on. To turn the edge's off:
+  `cfm_fp off;` in `/etc/cfm-edge/cfm-fp.conf`, then a reload.
 
 ## 2026.12.26
 

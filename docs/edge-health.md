@@ -66,6 +66,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | M | `waf-native-rules` | `/etc/cfm-edge/cfm-waf.conf`, the rules file it names, the edge's `/__ssl_debug?waf_set=…&waf_ids=…` |
 | N | `native-geo` | `/etc/cfm-edge/cfm-geo.conf`, the edge's `/cfm-admin/native-stats`, the daemon's ASN counts, `/var/lib/cfm/edge-geo.bin` |
 | O | `client-deny` | the edge's `/cfm-admin/native-stats` |
+| P | `native-fp` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -655,6 +656,29 @@ node, arm a deny for an address of your own and visit through the
 edge with no clearance cookie (a private window: Step 2b refuses a cleared
 client without a decision to compare): `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
 `IGNORE_IPS`, which the daemon lets through before it looks at policies.
+
+### P. The edge's own TLS fingerprints (`native-fp`)
+
+cfm-edge computes `ja4`, `ja4n` and `qtp` from each ClientHello itself
+(`$cfm_ja4`, `$cfm_ja4n`, `$cfm_qtp`; cfm-edge `NATIVE-FP.md`), in every build
+that has them. In phase F2 the Lua's (`cfm_ja4.lua`) are still the ones
+every reader gets; `log-cfm.lua` compares the two on a connection's first
+request, never behind a trusted proxy. Nothing decides from either side.
+
+| Count | Meaning |
+|---|---|
+| `agree` | the same `ja4` and `ja4n` (counted by 16 per worker) |
+| `differ`, `lua_only` | another value, or none from the edge: `warn` until the edge restarts, one line per 30 s with both sides' values (`kind=native_fp` in the edge's error log) |
+| `native_only` | the Lua lost its value (its store is a small one, by address): expected, a few; `warn` from 50 when they are more than 1 in 20 |
+| `neither` | no fingerprint on either side (a hello past 8 KB, a broken one) |
+| `q_*` | the same for `qtp`, over HTTP/3 only (one over TCP is a `q_differ`) |
+| `panel`, `panel_none` | the panel ports, where the Lua computes none: the edge has a value, or not (`warn` as for `native_only`) |
+| `unfinished` | a connection whose first request was cut off before its protocol was known: not compared |
+
+`ok` with `measured: false` for a cfm-edge without them, with them turned off,
+or before a comparison. To turn them off: a file `/etc/cfm-edge/cfm-fp.conf`
+with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload cfm-edge`; remove it to
+turn them on.
 
 ## Output
 
