@@ -16,7 +16,7 @@ import (
 // the nginx build's, not the client's) and "hn" = their count. A browser sends one
 // fixed order for a page; an HTTP library sends its own, short one; a
 // farm's tool may rotate it. CFM's own reading, not JA4H: JA4+ (JA4H, and
-// the JA4N / JA4T CFM already reads) is under the FoxIO License 1.1, which
+// the JA4T layout CFM already reads) is under the FoxIO License 1.1, which
 // does not cover a hosting company's paid service (docs/ROADMAP.md).
 //
 // Readings (vhost_features and auto_on_ctx, after rtt_odd), per client
