@@ -4,10 +4,12 @@
 -- (docs/challenge.md §10, the ja4 row; decided as N6).
 --
 -- NATIVE: moving to cfm-edge (its NATIVE-FP.md, `ngx_cfm`'s cfm_fp: $cfm_ja4,
--- $cfm_ja4n, $cfm_qtp). F2, shadow: this file is still the one every reader
--- gets; log-cfm.lua compares the two on a connection's first request
--- (cfm_native.fp_compare, edge_health's `native-fp`). A change to what compute()
--- answers goes to cfm-edge's modules/cfm_fp in the same step.
+-- $cfm_ja4n, $cfm_qtp). F3, the edge's decides: lookup() answers with them, and
+-- with this file's own where the edge has none (an older cfm-edge, `cfm_fp
+-- off`). hello() still computes for every handshake, for log-cfm.lua to compare
+-- the two on a connection's first request (lua_lookup, cfm_native.fp_compare,
+-- edge_health's `native-fp`); F4 deletes it. A change to what compute() answers
+-- goes to cfm-edge's modules/cfm_fp in the same step.
 --
 -- WHY
 --
@@ -35,7 +37,7 @@
 -- THE BRIDGE
 --
 -- The hello phase has no request. The value is kept in a worker-local LRU
--- keyed on the connection's SSL* address and read back by lookup() in the
+-- keyed on the connection's SSL* address and read back by lua_lookup() in the
 -- request phase (one connection is one worker, QUIC included). That address is
 -- REUSED: by the next connection after this one closes, by a connection on
 -- another listener of the same worker (the panel ports, which have no hook),
@@ -44,10 +46,10 @@
 --   * hello() writes an entry on EVERY handshake, an empty one when the JA4
 --     cannot be computed, so a stale value is always overwritten on a
 --     listener that has the hook;
---   * the entry carries the server port seen at the hello, and lookup()
+--   * the entry carries the server port seen at the hello, and lua_lookup()
 --     returns nothing on another port: a panel-port connection never reads
 --     what a 443 connection left under the same address;
---   * the entry carries the client address seen at the hello, and lookup()
+--   * the entry carries the client address seen at the hello, and lua_lookup()
 --     returns nothing when the request's address differs.
 --
 -- TWO VALUES
@@ -87,7 +89,7 @@
 --     count by their id alone;
 --   * a value is its encoding as sent (hex), never decoded: a varint can
 --     exceed a Lua number, and a stack's encoding is part of the stack.
--- Like JA4 a POPULATION. Any TCP client can send 57 too: lookup() returns qtp
+-- Like JA4 a POPULATION. Any TCP client can send 57 too: lua_lookup() returns qtp
 -- for an HTTP/3 request only.
 
 local M = {}
@@ -268,7 +270,7 @@ function M.compute(cipher_bytes, ext_block, legacy)
     i = i + 4 + l
   end
 
-  -- From the hello for compute()'s own callers (the tests). lookup() replaces
+  -- From the hello for compute()'s own callers (the tests). lua_lookup() replaces
   -- it with the transport's letter: ext 57 is something any TCP client can send.
   local proto = data[0x0039] and "q" or "t" -- quic_transport_parameters
   local ver = version(data[0x002b], legacy)
@@ -426,10 +428,10 @@ local function transport(v, quic)
   return (quic and "q" or "t") .. v:sub(2)
 end
 
--- lookup returns ja4, ja4n for the request's connection, or nil, and on an
--- HTTP/3 request the connection's qtp third (nil when the hello had none).
--- Never raises.
-function M.lookup()
+-- lua_lookup returns what hello() kept for the request's connection: ja4 and
+-- ja4n, or nil, and on an HTTP/3 request the connection's qtp third (nil when
+-- the hello had none). Never raises. For the comparison; readers use lookup().
+function M.lua_lookup()
   if not (store and ok_ssl) then return nil end
   local ok, key = pcall(conn_key)
   if not ok or not key then return nil end
@@ -444,6 +446,24 @@ function M.lookup()
   local ok_h, h = pcall(function() return ngx.var.server_protocol end)
   local quic = ok_h and h == "HTTP/3.0"
   return transport(e.ja4, quic), transport(e.ja4n, quic), (quic and e.qtp) or nil
+end
+
+-- the edge's own; on a cfm-edge without them the variables read nil
+local function native()
+  local var = ngx.var
+  local j = var.cfm_ja4
+  if j == nil or j == "" then return nil end
+  local n, q = var.cfm_ja4n, var.cfm_qtp
+  if n == nil or n == "" then return nil end
+  return j, n, q ~= "" and q or nil
+end
+
+-- lookup is what every reader calls: ja4, ja4n, qtp of the request's
+-- connection, or nil. All three from one side, never mixed. Never raises.
+function M.lookup()
+  local ok, j, n, q = pcall(native)
+  if ok and j then return j, n, q end
+  return M.lua_lookup()
 end
 
 return M

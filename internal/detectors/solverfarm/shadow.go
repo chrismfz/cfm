@@ -43,8 +43,8 @@ import (
 //
 // A JA4N is a population too (every client of one browser build): the
 // shadow measures whether it separates better, nothing more. Solves with no
-// JA4 (an edge without cfm-edge's OpenSSL patch, a panel port) never reach the
-// twin; signal=farm_ja4n_cov counts them hourly, and no_tlsfp= the part of
+// JA4 (plain HTTP, a hello the edge does not read, a panel port on a cfm-edge
+// without its own fingerprints) never reach the twin; signal=farm_ja4n_cov counts them hourly, and no_tlsfp= the part of
 // them that had no tls_fp either (mostly a trusted proxy such as Cloudflare
 // terminated the TLS, or plain HTTP; also an edge that stamped no valid
 // X-CFM-TLS header; this count does not tell which), which neither key can

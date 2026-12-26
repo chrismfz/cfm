@@ -58,7 +58,10 @@ ngx.req = {
 }
 
 -- the stack's JA4N comes from cfm_ja4 (the ssl_client_hello hook): a stub
-package.loaded.cfm_ja4 = { lookup = function() return _G.__ja4, _G.__ja4n, _G.__qtp end }
+package.loaded.cfm_ja4 = {
+  lookup = function() return _G.__ja4, _G.__ja4n, _G.__qtp end,
+  lua_lookup = function() if _G.__lua then return unpack(_G.__lua) end return _G.__ja4, _G.__ja4n, _G.__qtp end,
+}
 -- cfm_native: what log-cfm hands it to compare with cfm-edge's own
 local fp_seen = {}
 package.loaded.cfm_native = { fp_compare = function(var, j, n, q)
@@ -418,6 +421,16 @@ do
   _G.__ja4n = "t13d1516A2_8daaf6152771_bc9a4605e104"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"j":"t13d1516A2_8daaf6152771_bc9a4605e104"', 1, true), "upper-case ALPN kept (" .. tostring(c[17]) .. ")")
+  -- what is logged is lookup()'s; the Lua's own is only compared, and one that
+  -- is missing takes nothing off the line
+  _G.__ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
+  for _, own in ipairs({ { "t13d1516h2_8daaf6152771_000000000000", "t13d1516h2_8daaf6152771_111111111111" }, {} }) do
+    _G.__lua, fp_seen = own, {}
+    c = cols(line_for(v, nil, FORM, {}))
+    check(c[17]:find('"j":"t13d1516h2_8daaf6152771_bc9a4605e104"', 1, true), "lookup()'s is logged (" .. tostring(c[17]) .. ")")
+    check(#fp_seen == 1 and fp_seen[1] == tostring(own[1]) .. "," .. tostring(own[2]) .. ",nil,true", "the Lua's own is compared: " .. tostring(fp_seen[1]))
+  end
+  _G.__lua = nil
   -- the browser-header presence bits (step 3): presence only, never a value
   v.http_sec_fetch_site, v.http_sec_fetch_mode, v.http_sec_fetch_dest, v.http_sec_ch_ua = "same-origin", "navigate", "document", '"Chromium";v="131"'
   c = cols(line_for(v, nil, FORM, {}))

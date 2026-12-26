@@ -611,7 +611,7 @@ type ChallengeSolve struct {
 	// id covers many JA4s (fresh and resumed at least).
 	TLSRaw string
 	// JA4 and JA4N are the connection's real JA4 and its session-free form
-	// (tlsfp.Print, from cfm_ja4.lua), empty when the edge sent none. SHADOW:
+	// (tlsfp.Print, from cfm_ja4.lookup at the edge), empty when the edge sent none. SHADOW:
 	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix);
 	// nothing scores or decides on them (docs/challenge.md §10, the ja4 row;
 	// decided as N6). The solver-farm JA4N shadow groups by JA4N, log-only
@@ -947,7 +947,7 @@ func (s ChallengeSolve) ScopeSuffix() string {
 
 // JA4Suffix renders " ja4=<v> ja4n=<v>" for the solved, v2_reject and
 // v2_confirm lines, after the reference; "" when the edge sent no JA4 (an
-// older edge, no ssl_client_hello hook, an evicted bridge entry), so such a
+// older edge, a hello it did not read), so such a
 // line is exactly what it was before. ja4n is written only when it differs from ja4 (a
 // resumed connection): equal, it would only repeat the value. ua_stack= follows
 // only when the UA's stack and the JA4 cipher hash form a pinned pair

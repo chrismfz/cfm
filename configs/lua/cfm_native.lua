@@ -15,7 +15,7 @@
 --                  policy question (cfm_fppolicy.lookup_ip).
 --   asn()          the ASN itself, only where it decides (cfm_client_deny).
 --   fp_compare()   cfm-edge's fingerprints of the ClientHello next to
---                  cfm_ja4.lua's, which is still the one used (NATIVE-FP.md, F2).
+--                  cfm_ja4.lua's own; the edge's are the ones used (NATIVE-FP.md, F3).
 --   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
 -- Whether the native ones decide is $cfm_geo_native, a constant of the drop-in
@@ -204,7 +204,7 @@ end
 
 -- ── the fingerprints ─────────────────────────────────────────────────────────
 
--- One connection's values, from cfm_ja4.lua and from cfm-edge, on its first
+-- One connection's values, cfm_ja4.lua's own and cfm-edge's, on its first
 -- request (log-cfm.lua, never behind a trusted proxy). ja4 and ja4n are one
 -- answer; qtp, of HTTP/3 alone, has its own counts (q_*). nil is "not computed".
 --   agree, differ, lua_only, native_only, neither

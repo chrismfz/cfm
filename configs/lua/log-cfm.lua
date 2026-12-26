@@ -785,18 +785,20 @@ local stack_mod -- cfm_tlsfp (nil = not resolved yet, false = unavailable)
 local ja4_mod   -- cfm_ja4 (the same)
 
 local native_mod -- cfm_native (the same)
--- NATIVE: cfm-edge's $cfm_ja4 / $cfm_ja4n / $cfm_qtp (its NATIVE-FP.md, F2):
--- compared here with cfm_ja4's, which is still the one sent.
-local function compare_native(var, j, n, q)
+-- NATIVE: what is sent is cfm-edge's $cfm_ja4n / $cfm_qtp (its NATIVE-FP.md, F3),
+-- through cfm_ja4.lookup; the Lua's own is compared with it here.
+local function compare_native(var)
   if native_mod == nil then
     local ok, mod = pcall(require, "cfm_native")
     native_mod = (ok and type(mod) == "table" and mod.fp_compare) and mod or false
   end
-  if native_mod then pcall(native_mod.fp_compare, var, j, n, q) end
+  if not native_mod then return end
+  local ok, j, n, q = pcall(ja4_mod.lua_lookup)
+  if ok then pcall(native_mod.fp_compare, var, j, n, q) end
 end
 
--- stack_ja4n is the connection's JA4N when the ssl_client_hello hook knows
--- it and it is JA4-shaped, else nil; and second, on HTTP/3, the connection's
+-- stack_ja4n is the connection's JA4N when it is known (cfm_ja4.lookup)
+-- and it is JA4-shaped, else nil; and second, on HTTP/3, the connection's
 -- qtp (cfm_ja4: the QUIC transport parameters) when it is qtp-shaped.
 local function stack_ja4n(var)
   if ja4_mod == nil then
@@ -804,8 +806,8 @@ local function stack_ja4n(var)
     ja4_mod = (ok and type(mod) == "table" and type(mod.lookup) == "function") and mod or false
   end
   if not ja4_mod then return nil end
-  local ok, j, n, q = pcall(ja4_mod.lookup)
-  if ok and var.https == "on" then compare_native(var, j, n, q) end
+  if var.https == "on" then compare_native(var) end
+  local ok, _, n, q = pcall(ja4_mod.lookup)
   if not ok or type(n) ~= "string" or #n > 40 then return nil end
   -- the shape internal/tlsfp's ja4Shape checks: lower-case version / ALPN
   -- characters (the ALPN's two may be upper-case), two 12-hex hashes
@@ -1040,11 +1042,11 @@ local function ext_field(var)
     end
   end
   -- The stack per request (2026-12-13, SHADOW): the connection's JA4N
-  -- (cfm_ja4, the ssl_client_hello hook) and cfm-edge's $cfm_tls_rtt /
+  -- (cfm_ja4.lookup) and cfm-edge's $cfm_tls_rtt /
   -- $cfm_tcpfp in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
   -- (checked here again), so the object still holds no ";", "=", ",", ":"
-  -- or quote inside a value. Each is absent where unknown: the JA4N without
-  -- the ssl_client_hello hook or on plain HTTP (on HTTP/3 it is there, a
+  -- or quote inside a value. Each is absent where unknown: the JA4N on
+  -- plain HTTP or a hello that was not read (on HTTP/3 it is there, a
   -- "q" JA4N), rtt and tcp without the patches, on HTTP/3 and plain HTTP.
   local ja4n, qtp
   if first then ja4n, qtp = stack_ja4n(var) end
