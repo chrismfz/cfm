@@ -1414,6 +1414,36 @@ jq -r 'select(.tag=="challenge" and .scope=="web" and (.event|IN("v2_confirm","v
 grep -E '"(verifies_no_visit|suppressed|capped_requests|overflow_requests)"' /var/log/cfm/cfm.clients.log
 ```
 
+**Repeat addresses (2026-12-27, shadow).** A line of a client that met a
+challenge on this node in the last 3 days also carries `rep`
+(`client_repeat.go`): `unsolved`, its visits that were challenged and not
+solved; `half_days`, in how many 12-hour periods those fall (1 = one burst,
+2 or more = it came back); `solved`, whether it solved any, and `solved_in`,
+whether with real input. It is what was known when the visit **opened**, so a
+rule on it can be read straight off the log; the client's other visits still
+open then are not in it. No `rep` = nothing known of the client. An IPv6
+client is its /64 (`firewall.CountKey`), a window is 72 to 84 hours, and each
+node counts alone. Panel ports are not in it.
+
+The store is `/var/lib/cfm/client_repeat.bin` (saved every 30 min and on
+stop, at most 1,000,000 clients). An hourly line says how far it can be
+trusted: `rep_since` (counted without a break from then: under 3 days, the
+counts are low; a crash, a stop over 5 minutes or a time with the ledger off
+starts it anew), `rep_clients`, `rep_dropped` (visits not counted because the
+store was full) and `rep_refused` (requests of visitors the ledger's caps did
+not keep: in a flood the counts are low). A visit open when the daemon stops
+is not counted.
+
+```bash
+# who a "2+ unsolved, none solved" rule would have met: visits, pages, and of
+# the visits, those that solved with real input after all, per country
+jq -r 'select(.ip and (.bot|not) and .rep and .rep.unsolved>=2 and (.rep.solved|not)) |
+  [.cc // "?", .pages, (if (.chk.solves_in // 0)>0 then 1 else 0 end)] | @tsv' /var/log/cfm/cfm.clients.log |
+  awk -F'\t' '{v[$1]++; p[$1]+=$2; s[$1]+=$3} END {for (c in v) print v[c], c, p[c], s[c]}' | sort -rn | head -20
+# since when it counts, and what it missed in the last hour
+grep '"rep_since"' /var/log/cfm/cfm.clients.log | tail -1
+```
+
 The offline replay takes its labels from `chk` (before 2026-12-26: from the
 challenges log's outcomes, joined by ip and host): people solved with real
 input or came with a returning visitor's cookies; farm: rejects, a group's
@@ -1886,7 +1916,7 @@ rules lifting a vhost-wide challenge and Semrush / Ahrefs as good bots
 | ~~open~~ | ~~Leave CFM's own challenge endpoints out of the scorer (`own=`)~~ done 2026-12-24, on by default, with the score no longer holding an arm (§1.4). Read 2026-12-25 (one day): 238 `old_rule=held` lifts, 218 re-armed within 3 h, 104 within 5 min, almost all farm. Next: `CHALLENGE_VHOST_FARM_BACKOFF`, on titan and rigel since 2026-12-25 17:51 EET, read 12-28 | operator |
 | 2–3 days after its deploy | **The visitor record** (`chk` on the client ledger, §6.0): its asks / rejects / solves per vhost against the challenges log and the challenge flow, and what `verifies_no_visit` and the caps left out, per node; then which counter reads from it first. After that, the visitors by ASN, address, vhost and pattern (`gpu_h`, `cvh`, `ja4n`, `tcpfp`), people against farm | operator |
 | 2–3 days after its deploy | **P11 `oneshot_crowd`** (§5.3): per line, the arm that followed within 2 h and its outcome, and the people in the next 25 min from the client ledger; `gate=memory` lines apart (the replay did not cover them), and the `ref_ext=-` ones, and the held lines whose entries are well below `vol_n` (a farm with the site's own Referer next to a few search visitors); a host's `would_arm` and `would_arm_held` lines of one wave are one episode (`ref_ext` is the last closed bin, so a wave's first line can be judged on the visitors before it) → a switch or not | operator |
-| ~2026-12-29, with R1 | **Repeat addresses** (operator, 12-24): 2+ unsolved challenges in 3 days and no solve → a challenge with the click for that address only (R1's idea, [`challenge.md`](challenge.md) §14). Read 12-24 (journal). First a shadow | operator |
+| ~2026-12-29, with R1 | **Repeat addresses** (operator, 12-24): 2+ unsolved challenges in 3 days and no solve → a challenge with the click for that address only (R1's idea, [`challenge.md`](challenge.md) §14). Read 12-24 (journal). The shadow is built (12-27): `rep` on the client ledger, §6.0. Read it once `rep_since` is 3 days old, people (GR/CY, `chk.solves_in`) first; then the rule is the operator's decision | operator |
 | ~2026-12-29, with R1 | **An automatic deny** for some of them (operator, 12-24). Never on a country, an ASN or a fingerprint alone: a combination (a repeat address that also matches a farm pattern), a shadow first, always with an expiry. The hand-armed deny exists (cfm-web, §1.8) | operator |
 | open | Challenge Access-Control entries are not mirrored into the uniqIP count | deferred |
 | open (no date) | **Edge-invisible backend cost.** Some abuse barely shows at the edge but loads PHP / MySQL (`db_web_pressure` flags it as `few_hits_high_pressure`; read-only today, relying on LVE throttling and manual action). The idea: turn `few_hits_high_pressure` into an alert or enforcement path, parallel to the edge work. Lesson from e-vafeiadis (2026-08-21): drill both apex and `www.` before calling it edge-invisible (its `www.` host was the edge-visible driver) | operator |

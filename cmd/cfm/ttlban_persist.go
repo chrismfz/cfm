@@ -204,6 +204,7 @@ func watchTTLBanShutdown(s *ttlban.Store, be firewall.Backend) {
 		saveChallengeFlowOnShutdown(sig.String())
 		saveVhostArmsOnShutdown(sig.String())
 		saveVhostVolumeOnShutdown(sig.String())
+		saveClientRepeatOnShutdown(sig.String())
 		if ss, ok := sig.(syscall.Signal); ok {
 			_ = syscall.Kill(os.Getpid(), ss)
 		}
