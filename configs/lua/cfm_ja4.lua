@@ -122,9 +122,15 @@ end
 local VER = { [0x0304] = "13", [0x0303] = "12", [0x0302] = "11",
               [0x0301] = "10", [0x0300] = "s3", [0x0002] = "s2" }
 
+-- The most bytes of ciphers and extensions together that are read. A browser's
+-- hello is about 2 KB; a client may send one of 128 KB, and this runs before
+-- the handshake is done. A larger one has no JA4 (not reported), and its
+-- handshake goes on. cfm-edge's cfm_fp has the same bound.
+local MAX_HELLO = 8192
+
 -- read_hello returns the raw cipher list, the raw extensions block and the
 -- legacy_version of the hello being processed, or nil when this edge cannot
--- give them (no patched OpenSSL: the symbol is missing).
+-- give them (no patched OpenSSL: the symbol is missing) or it is past MAX_HELLO.
 local read_hello
 do
   local ok_ffi, ffi = pcall(require, "ffi")
@@ -151,8 +157,10 @@ do
         if ffi.C.SSL_client_hello_isv2(p) ~= 0 then return nil end
         local out = ffi.new("const unsigned char *[1]")
         local n = tonumber(ffi.C.SSL_client_hello_get0_ciphers(p, out))
+        if n > MAX_HELLO then return nil end
         local ciphers = (n > 0 and out[0] ~= nil) and ffi.string(out[0], n) or ""
         n = tonumber(ffi.C.cfm_SSL_client_hello_get0_extensions_raw(p, out))
+        if #ciphers + n > MAX_HELLO then return nil end
         local exts = (n > 0 and out[0] ~= nil) and ffi.string(out[0], n) or ""
         return ciphers, exts, tonumber(ffi.C.SSL_client_hello_get0_legacy_version(p))
       end
@@ -234,11 +242,12 @@ end
 -- (u16s), the extensions block (type u16, length u16, data)* exactly as sent,
 -- and the record's legacy_version, and third the qtp of its 57 (nil without
 -- one, or when it is malformed: the JA4 stands without it). nil, err on a
--- malformed block. Pure: the tests feed it bytes.
+-- malformed block, or one past MAX_HELLO. Pure: the tests feed it bytes.
 function M.compute(cipher_bytes, ext_block, legacy)
   if type(cipher_bytes) ~= "string" or type(ext_block) ~= "string" then
     return nil, "no hello"
   end
+  if #cipher_bytes + #ext_block > MAX_HELLO then return nil, "too large" end
   if #cipher_bytes == 0 or #cipher_bytes % 2 ~= 0 then return nil, "ciphers" end
   local ciphers = {}
   for i = 1, #cipher_bytes - 1, 2 do ciphers[#ciphers + 1] = u16(cipher_bytes, i) end

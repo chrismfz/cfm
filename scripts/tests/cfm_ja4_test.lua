@@ -189,6 +189,14 @@ check(ja4.compute("\19\1\19", v1_exts(), 0x0303) == nil, "an odd cipher length: 
 check(ja4.compute(CIPHERS, v1_exts() .. "\0", 0x0303) == nil, "a truncated extension header: nil")
 check(ja4.compute(CIPHERS, v1_exts() .. u16s({ 0x0017, 9 }) .. "ab", 0x0303) == nil, "an extension longer than the block: nil")
 check(ja4.compute(nil, nil, nil) == nil, "nothing to read: nil")
+do -- 8192 bytes of ciphers and extensions are read, 8193 are not
+  local room = 8192 - #CIPHERS - #v1_exts() - 4
+  local fits = v1_exts({ { 0x0015, string.rep("\0", room) } })
+  check(#CIPHERS + #fits == 8192 and ja4.compute(CIPHERS, fits, 0x0303) ~= nil, "a hello of 8192 bytes: read")
+  check(ja4.compute(CIPHERS, v1_exts({ { 0x0015, string.rep("\0", room + 1) } }), 0x0303) == nil,
+    "a hello of 8193 bytes: nil")
+  check(ja4.compute(string.rep(CIPHERS, 512), "", 0x0303) == nil, "too many ciphers: nil")
+end
 a = ja4.compute(CIPHERS, "", 0x0303)
 check(a ~= nil and a:sub(-12) == "000000000000" and a:sub(1, 10) == "t12i150000",
   "no extensions: legacy version, i, 15 ciphers, 0 extensions, ALPN 00, part c zeros: " .. tostring(a))
