@@ -1936,7 +1936,8 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		// POST, so the exemption cannot clear it. An exempt owner sent there
 		// would lose the POST (an exclude rule can cover a whole network, e.g.
 		// Apple's AS714). A fetcher sent there could not spend it: the edge
-		// consumes a cfm_rt only for its owner's ip and host.
+		// consumes a cfm_rt only for its owner's ip and host. Nor when a
+		// traffic rule would challenge next again (ruleHoldsNext).
 		if host, scope := trustedForwardedHost(r), clearanceScope(r); r.URL.Path == challengePath && host != "" {
 			now := time.Now()
 			why := ""
@@ -1949,7 +1950,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				!(scope == "web" && s.bridge.ClearanceRevoked(ip.String())) {
 				why = "cleared"
 			} else if scope == "web" && s.bridge != nil && !carriesResumeToken(next) {
-				why, _ = s.bridge.challengePageExempt(ip.String(), host, r.UserAgent(), next, now)
+				why, _ = s.bridge.challengePageExempt(ip.String(), host, r.UserAgent(), r.Method, next, now)
 			}
 			if why != "" {
 				// Keyed on next in a CANONICAL form (decoded path + sorted,

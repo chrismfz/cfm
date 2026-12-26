@@ -10,7 +10,7 @@ import (
 // pairTTLStore is the ONE bounded, TTL'd store behind the ChallengeV2 rung
 // marks (gate teeth: challengeV2Marks per (ip,host), challengeV2IPMarks and
 // challengeV2PathMarks per IP, the latter written with putFor), the
-// traffic-rule challenge notes (telemetry, challengeRuleNotes), the
+// traffic-rule challenge notes (challengeRuleNotes, never teeth), the
 // challenge server's verify_reject log throttle (verifyRejects), its
 // challenge-page redirect loop breaker (nextRedirects), its trap-line
 // throttle (trapLogOnce, challenge_v2_traps.go) and its res_orphan line

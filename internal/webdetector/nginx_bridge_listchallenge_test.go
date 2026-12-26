@@ -110,7 +110,7 @@ func TestListChallengeFloorHoldsAtTheChallengePage(t *testing.T) {
 		{"log", "185.220.101.1", true},      // the feed holds nobody
 	} {
 		proxyipfilter.SetChallengeMode(tc.mode)
-		_, ok := b.challengePageExempt(tc.ip, "example.com", "Mozilla", "/shop", time.Now())
+		_, ok := b.challengePageExempt(tc.ip, "example.com", "Mozilla", "GET", "/shop", time.Now())
 		if ok != tc.exempt {
 			t.Errorf("%s %s: page exempt = %v, want %v", tc.mode, tc.ip, ok, tc.exempt)
 		}
