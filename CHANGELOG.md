@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Crawls of one part of a site are recorded: product filters, brand and
+  category listings, products (`signal=url_crawl`, `URL_CRAWL_SHADOW`, on by
+  default).** When 30+ clients walk it within 15 minutes, a different URL each,
+  and at most one request in ten is from a client that loaded a page's file
+  (css, js, image), `cfm.abuse_shadow.log` names the site, the URL pattern (`?filter_*`,
+  `/brand/*`, `/ell/categories/*/all/*`), the clients, how many of them look
+  like people, and what the origin paid. It uses no list of filter names, so it
+  works on any CMS. Log only: nothing is challenged. The client ledger marks
+  each client (`uc`, `uc_n`). `docs/challenge-arming.md` §5.3.
 
 ## 2026.12.25
 

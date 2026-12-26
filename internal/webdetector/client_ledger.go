@@ -48,6 +48,10 @@ package webdetector
 //	                first (distributed_vhost.go, shadow; absent: none, or
 //	                DISTRIBUTED_VHOST_SHADOW off). A client holding a
 //	                clearance reads it too
+//	uc uc_n         the part of the site (url_crawl.go's pattern, shadow) a
+//	                challenge on it would have met this client under first,
+//	                and the page of the visit, counted from 1; absent: none,
+//	                or URL_CRAWL_SHADOW off
 //	ua ua_n bot bypass px  the first UA (lower-cased, cut), the distinct
 //	                non-empty UAs seen (counted to clientLedgerUAs, 8 = 8
 //	                or more),
@@ -145,6 +149,8 @@ type clientVisit struct {
 	n, pages, assets    int32
 	posts, chal, own    int32
 	dv                  int32    // the dynamic request distributed_vhost would challenge first
+	uc                  string   // url_crawl's pattern that would challenge first
+	ucN                 int32    // the page it is
 	st                  [4]int32 // 2xx 3xx 4xx 5xx
 	ua                  string
 	uas                 []uint64 // distinct UA hashes, at most clientLedgerUAs
@@ -350,6 +356,9 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 	}
 	if rec.distVhost && v.dv == 0 && (rec.Method == "get" || rec.Method == "head" || rec.Method == "post") {
 		v.dv = v.pages + v.posts
+	}
+	if rec.urlCrawl != "" && v.uc == "" {
+		v.uc, v.ucN = rec.urlCrawl, v.pages
 	}
 	if rec.HdrKnown && rec.Hdr&hdrTLS != 0 && !own {
 		v.sfN++
@@ -651,6 +660,8 @@ type clientLine struct {
 	Chal    int32    `json:"chal"`
 	Own     int32    `json:"own"`
 	DV      int32    `json:"dv,omitempty"`
+	UC      string   `json:"uc,omitempty"`
+	UCN     int32    `json:"uc_n,omitempty"`
 	UA      string   `json:"ua,omitempty"`
 	UAN     int      `json:"ua_n"`
 	Bot     bool     `json:"bot,omitempty"`
@@ -690,7 +701,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 		TS: now.UTC().Format(time.RFC3339), First: v.first.UTC().Format(time.RFC3339), Last: v.last.UTC().Format(time.RFC3339),
 		Host: v.host, IP: v.ip, N: v.n, Pages: v.pages, Assets: v.assets, Posts: v.posts,
 		St:   strconv.Itoa(int(v.st[0])) + "/" + strconv.Itoa(int(v.st[1])) + "/" + strconv.Itoa(int(v.st[2])) + "/" + strconv.Itoa(int(v.st[3])),
-		Chal: v.chal, Own: v.own, DV: v.dv, UA: v.ua, UAN: len(v.uas), Bot: v.bot, Bypass: v.bypass, PX: v.px,
+		Chal: v.chal, Own: v.own, DV: v.dv, UC: v.uc, UCN: v.ucN, UA: v.ua, UAN: len(v.uas), Bot: v.bot, Bypass: v.bypass, PX: v.px,
 		JA4N: v.ja4n, QTP: v.qtp, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
 	}
 	if geo != nil {

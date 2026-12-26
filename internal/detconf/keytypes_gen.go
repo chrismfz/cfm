@@ -277,6 +277,7 @@ var KeyTypes = map[string]KeyType{
 	"UNDER_ATTACK_OVERRIDE_TTL":                  KeyDuration,
 	"UNDER_ATTACK_RULE_TTL":                      KeyDuration,
 	"UNDER_ATTACK_SOLVES_MIN":                    KeyInt,
+	"URL_CRAWL_SHADOW":                           KeyBool,
 	"USER_DISABLED_BLOCK_TTL":                    KeyDuration,
 	"USER_DISABLED_IP":                           KeyInt,
 	"USER_DISABLED_NOTIFY":                       KeyBool,

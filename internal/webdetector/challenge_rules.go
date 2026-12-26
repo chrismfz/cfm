@@ -737,6 +737,8 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
         // distributed_vhost (distributed_vhost.go, shadow): its lines;
         // switched off, it forgets what it held.
         e.flushDistributedVhost(now)
+        // url_crawl (url_crawl.go, shadow): the same.
+        e.flushURLCrawl(now)
         if !havePaths && !haveThr && !haveUniqUA && !haveUniqPathsIP && !haveUniqHostsIP && !haveUniqPathsVhost && !haveSubnet && !haveVhostManual && !haveVhostAuto && !e.cfg.AbuseShadow { return }
 
 	const (
