@@ -71,7 +71,7 @@ package webdetector
 //	                on one
 //	ja4n tcpfp      the last JA4N and SYN (the JA4T part) seen
 //	qtp             the last QUIC transport parameters' fingerprint seen
-//	                (cfm_ja4.lua qtp; HTTP/3 connections only)
+//	                (cfm-edge's $cfm_qtp; HTTP/3 connections only)
 //	relay_n relay syn_n syn_mis  connections with a relay reading, of
 //	                them relays; with a SYN-vs-UA reading, of them
 //	                mismatches (stack_readings.go's definitions)

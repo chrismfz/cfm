@@ -1,0 +1,41 @@
+local stack_mod -- cfm_tlsfp (nil = not resolved yet, false = unavailable)
+local ja4_mod   -- cfm_ja4 (the same)
+
+local native_mod -- cfm_native (the same)
+-- NATIVE: what is sent is cfm-edge's $cfm_ja4n / $cfm_qtp (its NATIVE-FP.md, F3),
+-- through cfm_ja4.lookup; the Lua's own is compared with it here.
+local function compare_native(var)
+  if native_mod == nil then
+    local ok, mod = pcall(require, "cfm_native")
+    native_mod = (ok and type(mod) == "table" and mod.fp_compare) and mod or false
+  end
+  if not native_mod then return end
+  local ok, j, n, q = pcall(ja4_mod.lua_lookup)
+  if ok then pcall(native_mod.fp_compare, var, j, n, q) end
+end
+
+-- stack_ja4n is the connection's JA4N when it is known (cfm_ja4.lookup)
+-- and it is JA4-shaped, else nil; and second, on HTTP/3, the connection's
+-- qtp (cfm_ja4: the QUIC transport parameters) when it is qtp-shaped.
+local function stack_ja4n(var)
+  if ja4_mod == nil then
+    local ok, mod = pcall(require, "cfm_ja4")
+    ja4_mod = (ok and type(mod) == "table" and type(mod.lookup) == "function") and mod or false
+  end
+  if not ja4_mod then return nil end
+  if var.https == "on" then compare_native(var) end
+  local ok, _, n, q = pcall(ja4_mod.lookup)
+  if not ok or type(n) ~= "string" or #n > 40 then return nil end
+  -- the shape internal/tlsfp's ja4Shape checks: lower-case version / ALPN
+  -- characters (the ALPN's two may be upper-case), two 12-hex hashes
+  if not n:match("^[tqd][%da-z][%da-z][di]%d%d%d%d[%w][%w]_%x%x%x%x%x%x%x%x%x%x%x%x_%x%x%x%x%x%x%x%x%x%x%x%x$") then return nil end
+  if n:find("[A-F]", 11) then return nil end -- the hashes only (the prefix is 10)
+  -- qtp: NN_<12 hex>_<12 hex>, lower-case (internal/tlsfp's qtpShape)
+  if type(q) ~= "string" or #q ~= 28
+     or not q:match("^%d%d_%x%x%x%x%x%x%x%x%x%x%x%x_%x%x%x%x%x%x%x%x%x%x%x%x$")
+     or q:find("[A-F]") then
+    q = nil
+  end
+  return n, q
+end
+

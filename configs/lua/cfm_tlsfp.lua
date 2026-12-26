@@ -16,8 +16,8 @@
 -- and curves the client offered, the negotiated protocol and ALPN — but not the
 -- extension list or its order, which is what a real JA4 hashes. They need
 -- nothing, and they are what the fingerprint id is made of. The real JA4 rides
--- in fields 8-9 (cfm_ja4.lua) only on a cfm-edge carrying its OpenSSL patch, in
--- shadow, and is not part of the id.
+-- in fields 8-9 (M.ja4: cfm-edge computes it from the ClientHello, its
+-- NATIVE-FP.md), in shadow, and is not part of the id.
 --
 -- The STAMP itself decides nothing — it exists so the daemon can record the
 -- value beside the UA and solve latency, and so the fingerprint↔UA mapping can
@@ -140,10 +140,9 @@ end
 --                            handshake fields 3/4 can be thin, so a reader must
 --                            be able to tell that apart from a strange client
 --   8 ja4                    the real JA4 of the connection's ClientHello
---                            (cfm_ja4.lookup: cfm-edge's $cfm_ja4, else the
---                            Lua's; SHADOW); fields 8 and 9 are left out
---                            altogether when it is unknown (a hello past
---                            8 KB; on an older cfm-edge the panel ports)
+--                            ($cfm_ja4, cfm-edge's; SHADOW); fields 8 and 9
+--                            are left out altogether when it is unknown (a
+--                            hello past 8 KB, `cfm_fp off`, an older cfm-edge)
 --   9 ja4n                   the same without the session-resumption
 --                            extensions (41, 42): the value for "same stack"
 --  10 h2fp                   the client's HTTP/2 fingerprint ($cfm_h2fp,
@@ -243,6 +242,19 @@ M.tcp_field = function() local ok, v = pcall(tcp_field) return ok and v or "" en
 -- column's "h2" hash (log-cfm.lua, 2026-12-14)
 M.h2_field = function() local ok, v = pcall(h2_field) return ok and v or "" end
 
+-- ja4 returns cfm-edge's fingerprints of the connection's ClientHello
+-- ($cfm_ja4, $cfm_ja4n, $cfm_qtp; its NATIVE-FP.md): the JA4, the JA4 without the
+-- session extensions (41, 42), and the QUIC transport parameters' (nil but over
+-- HTTP/3). Nothing when they are not known. Behind a trusted proxy they are the
+-- proxy's: the callers ask only after that check.
+function M.ja4()
+  local j, n = getvar("cfm_ja4"), getvar("cfm_ja4n")
+  if type(j) ~= "string" or j == "" or type(n) ~= "string" or n == "" then return nil end
+  local q = getvar("cfm_qtp")
+  if type(q) ~= "string" or q == "" then q = nil end
+  return j, n, q
+end
+
 function M.value(with_h2)
   local proto = clean(getvar("ssl_protocol"))
   if proto == "" then return nil end
@@ -255,11 +267,8 @@ function M.value(with_h2)
   local reused  = clean(getvar("ssl_session_reused"))
   local ja4, ja4n = "", ""
   do
-    local ok, mod = pcall(require, "cfm_ja4")
-    if ok and type(mod) == "table" and mod.lookup then
-      local ok2, a, b = pcall(mod.lookup)
-      if ok2 then ja4, ja4n = clean(a), clean(b) end
-    end
+    local a, b = M.ja4()
+    if a then ja4, ja4n = clean(a), clean(b) end
   end
 
   -- MAX_FIELD bounds each list. It does NOT bound their sum, and the client

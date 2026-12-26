@@ -19,6 +19,7 @@ package.path = package.path .. ";configs/lua/?.lua;./?.lua"
 local vars = {}
 local headers = {}
 local raise_on = {}
+local edge = {} -- $cfm_ja4 and $cfm_ja4n, kept over a reset()
 
 _G.ngx = {
   req = {
@@ -32,6 +33,7 @@ setmetatable(ngx, { __index = function(_, k) return nil end })
 ngx.var = setmetatable({}, {
   __index = function(_, name)
     if raise_on[name] then error("unknown variable \"" .. name .. "\"") end
+    if vars[name] == nil then return edge[name] end
     return vars[name]
   end,
 })
@@ -237,11 +239,11 @@ vars.remote_addr = "2001:db8::7"
 vars.realip_remote_addr = "2a06:98c0::1"
 check(fp.value() == nil, "IPv6 trusted proxy: no fingerprint")
 
--- 10. JA4 (cfm_ja4, SHADOW) rides as fields 8 and 9, and only when known.
+-- 10. JA4 (cfm-edge's $cfm_ja4 and $cfm_ja4n, SHADOW) rides as fields 8 and 9, and only when known.
 local J4 = "t13d1514h2_8daaf6152771_bc9a4605e104"
 local J4R = "t13d1515h2_8daaf6152771_0ece2fe8a3fb"
-local ja4_stub = { lookup = function() return J4R, J4 end }
-package.loaded.cfm_ja4 = ja4_stub
+local PAIR = { cfm_ja4 = J4R, cfm_ja4n = J4 }
+edge = PAIR
 reset()
 vars.ssl_protocol = "TLSv1.3"
 vars.ssl_alpn_protocol = "h2"
@@ -261,9 +263,9 @@ local big4 = fp.value()
 check(#big4 <= 2048, "oversized with JA4: within the total bound: " .. #big4)
 -- fields 1-7 (and so the id and the fppolicy key) are the same with or
 -- without a JA4: the JA4 is never budgeted against them
-package.loaded.cfm_ja4 = nil
+edge = {}
 local big0 = fp.value()
-package.loaded.cfm_ja4 = ja4_stub
+edge = PAIR
 check(big4 == big0 or big4:sub(1, #big0 + 1) == big0 .. "|",
   "oversized: fields 1-7 do not move when a JA4 is present")
 package.loaded["cjson.safe"] = package.loaded["cjson.safe"] or { encode = tostring, decode = function() return nil end }
@@ -276,33 +278,48 @@ reset()
 vars.ssl_protocol = "TLSv1.3"
 vars.ssl_ciphers = "TLS_AES_128_GCM_SHA256"
 local with = fp.value()
-package.loaded.cfm_ja4 = nil
+edge = {}
 local without = fp.value()
-package.loaded.cfm_ja4 = ja4_stub
+edge = PAIR
 check(with == without .. "|" .. J4R .. "|" .. J4, "normal: the pair is appended to the unchanged tuple")
 
--- 10c. a lookup that raises, or returns nothing, leaves the tuple as before JA4
-ja4_stub.lookup = function() error("boom") end
+-- 10c. a variable that raises (an older cfm-edge), or half a pair, leaves the
+--      tuple as before JA4
 reset()
 vars.ssl_protocol = "TLSv1.3"
-check(fp.value() == "1|TLSv1.3|||||", "a raising lookup degrades to the seven-field tuple")
-ja4_stub.lookup = function() return nil end
-check(fp.value() == "1|TLSv1.3|||||", "no JA4: the seven-field tuple, byte for byte")
+raise_on.cfm_ja4, raise_on.cfm_ja4n = true, true
+check(fp.value() == "1|TLSv1.3|||||" and fp.ja4() == nil, "variables this edge does not have: the seven-field tuple")
+raise_on = {}
+for _, half in ipairs({ {}, { cfm_ja4 = J4R }, { cfm_ja4n = J4 }, { cfm_ja4 = J4R, cfm_ja4n = "" }, { cfm_ja4 = "", cfm_ja4n = J4, cfm_qtp = "Q" } }) do
+  edge = half
+  check(fp.value() == "1|TLSv1.3|||||" and select("#", fp.ja4()) == 1 and fp.ja4() == nil, "no pair: the seven-field tuple, byte for byte")
+end
+
+-- 10c'. ja4(): the three as the edge gives them, qtp nil when empty or unknown
+edge = { cfm_ja4 = J4R, cfm_ja4n = J4, cfm_qtp = "Q" }
+local a, b, q = fp.ja4()
+check(a == J4R and b == J4 and q == "Q", "ja4(): the edge's three")
+edge = { cfm_ja4 = J4R, cfm_ja4n = J4, cfm_qtp = "" }
+check(select(3, fp.ja4()) == nil, "an empty qtp is none")
+edge = PAIR
+raise_on.cfm_qtp = true
+check(fp.ja4() == J4R and select(3, fp.ja4()) == nil, "a qtp that raises takes nothing off the pair")
+raise_on = {}
 
 -- 10d. a value with a separator or a line break can never split the tuple
-ja4_stub.lookup = function() return "a|b\r\nc", "d" end
+edge = { cfm_ja4 = "a|b\r\nc", cfm_ja4n = "d" }
 local v4 = fp.value()
 check(v4 ~= nil and v4:find("[\r\n]") == nil, "no CR/LF from a JA4 value")
 check(select(2, v4:gsub("|", "")) == 8, "no extra separator from a JA4 value: " .. v4)
 
 -- 10e. a trusted proxy's connection never gets a JA4 either
-ja4_stub.lookup = function() return J4R, J4 end
+edge = PAIR
 reset()
 vars.ssl_protocol = "TLSv1.3"
 vars.remote_addr = "203.0.113.7"
 vars.realip_remote_addr = "172.70.1.1"
 check(fp.value() == nil, "proxied: no fingerprint, no JA4")
-package.loaded.cfm_ja4 = nil
+edge = {}
 
 -- 11. the HTTP/2 fingerprint ($cfm_h2fp, cfm-edge only, SHADOW) is field 10,
 --     re-encoded into clean()'s characters, and only when it has its shape.
@@ -314,10 +331,10 @@ vars.ssl_alpn_protocol = "h2"
 vars.cfm_h2fp = CHROME_H2
 check(fp.value(true) == "1|TLSv1.3|||h2|||||" .. CHROME_F10,
   "no JA4: fields 8 and 9 are written empty so the h2fp stays field 10")
-package.loaded.cfm_ja4 = ja4_stub
+edge = PAIR
 check(fp.value(true) == "1|TLSv1.3|||h2||" .. "|" .. J4R .. "|" .. J4 .. "|" .. CHROME_F10,
   "with a JA4: the h2fp follows it as field 10")
-package.loaded.cfm_ja4 = nil
+edge = {}
 
 -- 11b. truncation and unknown pseudo-header marks survive as "_" and "x"
 reset()
@@ -371,7 +388,7 @@ check(fp.value() == "1|TLSv1.3|||||", "value(): the variable is not even read")
 --      MAX_TOTAL (2048) and dropped one byte over it, never cutting 1-9 and
 --      never losing the whole value; with and without a JA4 pair
 for _, with_ja4 in ipairs({ false, true }) do
-  package.loaded.cfm_ja4 = with_ja4 and ja4_stub or nil
+  edge = with_ja4 and PAIR or {}
   local extra = 1 + #CHROME_F10 + (with_ja4 and 0 or 2) -- base0 carries the JA4 pair
   local function at_len(over)
     reset()
@@ -390,7 +407,7 @@ for _, with_ja4 in ipairs({ false, true }) do
   local base1, over = at_len(1)
   check(over ~= nil and over == base1, "2049: the h2fp is dropped, fields 1-9 kept" .. tag)
 end
-package.loaded.cfm_ja4 = nil
+edge = {}
 
 -- 11h. the shared fixture (internal/tlsfp reads the same file): every raw
 --      $cfm_h2fp nginx can render maps to the field-10 value on its line
@@ -433,10 +450,10 @@ vars.cfm_tcpfp = TCP_RAW
 check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "||" .. TCP, "tcpfp alone: field 11 empty, 12")
 vars.cfm_tls_rtt = RTT
 vars.cfm_h2fp = CHROME_H2
-package.loaded.cfm_ja4 = ja4_stub
+edge = PAIR
 check(fp.value(true) == "1|TLSv1.3|||||" .. "|" .. J4R .. "|" .. J4 .. "|" .. CHROME_F10 .. "|" .. RTT .. "|" .. TCP,
   "with a JA4 and an h2fp: 11 and 12 follow field 10")
-package.loaded.cfm_ja4 = nil
+edge = {}
 vars.cfm_h2fp = nil
 reset()
 vars.ssl_protocol = "TLSv1.3"
