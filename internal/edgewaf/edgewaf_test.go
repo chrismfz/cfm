@@ -134,7 +134,8 @@ func TestReadTheShippedFile(t *testing.T) {
 		{"602", 7, false}, {"612", 7, true}, {"102", 8, false}, {"103", 8, false}, {"201", 8, true}, {"202", 7, false},
 		{"308", 8, false}, {"321", 7, true}, {"411", 7, false}, {"603", 8, true}, {"604", 8, true}, {"607", 8, false},
 		{"608", 8, false}, {"609", 8, false}, {"610", 8, true}, {"613", 8, false}, {"10012", 8, false}, {"10023", 8, true},
-		{"10032", 8, false},
+		{"10032", 8, false}, {"101", 9, true}, {"302", 9, true}, {"306", 9, true}, {"310", 9, false}, {"312", 9, false}, {"313", 9, false},
+		{"314", 9, false}, {"315", 9, false}, {"316", 9, false}, {"317", 9, false}, {"320", 9, true}, {"332", 9, false}, {"335", 9, true}, {"801", 9, false},
 	}
 	left := func(engine int) (loaded int, reasons, ids string) {
 		var rs, is []string
@@ -162,7 +163,7 @@ func TestReadTheShippedFile(t *testing.T) {
 		}
 	}
 	// how many rules an engine loads of this file
-	for engine, want := range map[int]int{1: 1, 2: 13, 3: 14, 4: 18, 5: 24, 6: 26, 7: 35, 8: 49} {
+	for engine, want := range map[int]int{1: 1, 2: 13, 3: 14, 4: 18, 5: 24, 6: 26, 7: 35, 8: 49, 9: 63} {
 		loaded, reasons, ids := left(engine)
 		tail := fmt.Sprintf("loaded=%d", loaded)
 		if reasons != "" {

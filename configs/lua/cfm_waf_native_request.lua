@@ -2,7 +2,8 @@
 -- its body (cfm-edge NATIVE-WAF-REQUEST.md), in shadow. The Lua decides.
 --
 -- NATIVE: rules 104, 336, 410, 413, 602 and 612 (engine 7) and 102, 103, 201, 202, 308,
--- 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine 8) are at stage 1
+-- 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine 8), and 101, 302,
+-- 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9: the query) are at stage 1
 -- (shadow) since 2026-12-26. RULES below holds them; cfm_waf.lua's CFG.native_source
 -- switches each.
 --
@@ -21,8 +22,8 @@
 --   [cfm_waf] kind=waf_request_summary v=1 window= start= rules=<asked> not_loaded=<ids>
 --     off=<ids> asked= clean= more_headers= no_answer= raised= error=
 --     r<id>=<agree>/<other_tag>/<lua_only>/<native_only>/<nr>/<not_run> ...
--- off: the twin is `disabled`, or (103) runs with another limit than the engine's, so
--- nothing is compared. clean: no hit of an asked rule on
+-- off: the twin is `disabled`, or (103 and the query's rules) reads to another limit than
+-- the engine, so nothing is compared. clean: no hit of an asked rule on
 -- either side; also where a twin did not run, so it is no count of comparisons of one rule.
 -- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
 -- No line at all: this worker did not ask (an older cfm-edge, `cfm edge waf off`, the rules
@@ -86,13 +87,36 @@ local RULES = {
   [10012] = same,
   [10023] = same,
   [10032] = counted(":len="),
+  -- the query's; 312 to 317 have one twin, which runs at any mode
+  [101] = same,
+  [302] = same,
+  [306] = same,
+  [310] = same,
+  [312] = same,
+  [313] = same,
+  [314] = same,
+  [315] = same,
+  [316] = same,
+  [317] = same,
+  [320] = same,
+  [332] = same,
+  [335] = same,
+  [801] = same,
 }
 _M.RULES = RULES
 -- Their twins walk the headers in no fixed order: of two that match either may be named,
 -- so that both sides hit is all there is to compare.
 local ANY_NAME = { [308] = true, [321] = true }
--- How much of a path the engine's 103 reads. At another uri_scan_len it is not compared.
-local PATH_READ = 8192
+-- How much the engine reads of a path or a query, and (some rules) of a query. Where the
+-- twin reads another length (uri_scan_len, max_scan_len), a rule is not compared.
+local LINE_READ, ARGS_READ = 8192, 2048
+local BY_LINE = { [101] = true, [103] = true, [302] = true, [306] = true, [320] = true, [332] = true, [335] = true }
+local BY_ARGS = { [306] = true, [310] = true, [312] = true, [313] = true, [314] = true, [315] = true, [316] = true,
+                  [317] = true, [335] = true, [801] = true }
+local function other_limit(id)
+  return BY_LINE[id] and tonumber(CFG.uri_scan_len or CFG.max_scan_len) ~= LINE_READ
+    or BY_ARGS[id] and tonumber(CFG.max_scan_len) ~= ARGS_READ
+end
 
 -- the twins' modes in CFG
 local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410] = "rule_webshell_path",
@@ -103,7 +127,12 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [607] = "rule_exploit_methods", [608] = "rule_smuggling_cl", [609] = "rule_header_flood",
                [610] = "rule_range_abuse", [613] = "rule_content_type_repeated",
                [10012] = "rule_cve_woocommerce_payments", [10023] = "rule_cve_php2shell_tool",
-               [10032] = "rule_cve_php_oversized_auth" }
+               [10032] = "rule_cve_php_oversized_auth",
+               [101] = "rule_traversal", [302] = "rule_xss", [306] = "rule_serialize", [310] = "rule_cmd_params",
+               [312] = "rule_cmd_payload_semi_cmd", [313] = "rule_cmd_payload_pipe_wget",
+               [314] = "rule_cmd_payload_pipe_curl", [315] = "rule_cmd_payload_pipe_bash",
+               [316] = "rule_cmd_payload_pipe_sh", [317] = "rule_cmd_payload_backtick", [320] = "rule_rce",
+               [332] = "rule_php_code_args", [335] = "rule_probe_marker", [801] = "rule_debug_toggles" }
 _M.MODE = MODE
 -- as cfm_waf's rule_mode: anything else is `disabled`
 local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
@@ -178,8 +207,10 @@ local function flush(w)
     end
     local off = {}
     for _, id in ipairs(ids) do
-      -- 604 switched off takes 613 with it (cfm_waf.lua)
-      if not ON[CFG[MODE[id]]] or id == 613 and not ON[CFG[MODE[604]]] then off[#off + 1] = id end
+      -- 604 switched off takes 613 with it (cfm_waf.lua); 312 to 317 run at any mode
+      if (id < 312 or id > 317) and not ON[CFG[MODE[id]]] or id == 613 and not ON[CFG[MODE[604]]] then
+        off[#off + 1] = id
+      end
     end
     for _, id in ipairs(apart) do off[#off + 1] = id end
     log("kind=waf_request_summary v=1 window=", WINDOW, " start=", sum.window * WINDOW, " rules=", #ids,
@@ -224,12 +255,13 @@ local function start()
       -- without a set: whichever this worker has. "None hit" is of the rules that
       -- loaded, so one the engine left out must never be compared.
       local to = C_loaded(nil, 0, id) == 1 and ids or missing
-      if to == ids and id == 103 and tonumber(CFG.uri_scan_len or CFG.max_scan_len) ~= PATH_READ then to = apart end
+      if to == ids and other_limit(id) then to = apart end
       to[#to + 1] = id
     end
   end
   table.sort(ids)
   table.sort(missing)
+  table.sort(apart)
   if not ids[1] and not missing[1] then return end
   inp, out = ffi.new("cfm_waf_request_t"), ffi.new("cfm_waf_answer_t")
   inp.size, out.size = ffi.sizeof(inp), ffi.sizeof(out)

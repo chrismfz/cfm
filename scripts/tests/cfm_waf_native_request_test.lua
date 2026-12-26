@@ -43,8 +43,8 @@ do
     "no symbol: the Lua's answer, nothing counted or logged")
 end
 
-local IDS = { 102, 103, 104, 201, 202, 308, 321, 336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613,
-              10012, 10023, 10032 }
+local IDS = { 101, 102, 103, 104, 201, 202, 302, 306, 308, 310, 312, 313, 314, 315, 316, 317, 320, 321, 332, 335,
+              336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613, 801, 10012, 10023, 10032 }
 local NAME = req.MODE
 for _, id in ipairs(IDS) do
   check(waf.rule_id_for(NAME[id]) == id and cfg[NAME[id]] ~= nil, "rule " .. id .. "'s mode: " .. tostring(NAME[id]))
@@ -147,6 +147,13 @@ local HIT = { -- a request the twin hits, the engine's tag, value and number, th
   [10023] = { { uri = "/", headers = { ["user-agent"] = "php2shell-1" } }, "TOOL_UA", "php2shell-", "TOOL_UA" },
   [10032] = { { uri = "/", headers = { authorization = "Basic " .. ("a"):rep(9000) } }, "BASIC_OVERSIZE", "", "BASIC_OVERSIZE:len=9006", 9006 },
 }
+for id, t in pairs({ -- the query's: the engine's tag is the twin's
+  [101] = { "f=../../a", "TRAVERSAL" }, [302] = { "q=%3Cscript%3E", "XSS" }, [306] = { "a=O:8:%22stdClass%22", "SER_O_PLAIN" },
+  [310] = { "cmd=whoami", "CMD_CMD" }, [312] = { "a=1;wget+x", "PAY_SEMI_CMD" }, [313] = { "a=1|wget", "PAY_PIPE_WGET" },
+  [314] = { "a=1|curl", "PAY_PIPE_CURL" }, [315] = { "a=1|bash", "PAY_PIPE_BASH" }, [316] = { "a=1|sh%20", "PAY_PIPE_SH" },
+  [317] = { "a=`id`", "PAY_BACKTICK" }, [320] = { "a=${jndi:x}", "RCE" }, [332] = { "a=system($_GET[1])", "SUPERGLOBAL" },
+  [335] = { "f=/etc/passwd", "LFI_ABS" }, [801] = { "debug=1", "DBG_DEBUG" },
+}) do HIT[id] = { { uri = "/x", args = t[1] }, t[2], "", t[2] } end
 local function copy(t)
   local c = {}
   for k, v in pairs(t) do c[k] = v end
@@ -195,10 +202,13 @@ for id, t in pairs(HIT) do
   -- the twin switched off: it has no answer, and the engine's is no disagreement
   fresh()
   set_only({})
-  ask(copy(t[1]), { hits = { { id, t[2], t[3], t[5] } } })
-  check(counts(id) == "not_run1", s .. ", its twin off: " .. counts(id))
+  -- 312 to 317 are one function, which runs at any mode: they are compared
+  local always = id >= 312 and id <= 317
+  local _, _, _, act = ask(copy(t[1]), { hits = { { id, t[2], t[3], t[5] } } })
+  check(act == nil and counts(id) == (always and "agree1" or "not_run1"), s .. ", its twin off: " .. counts(id))
   ask(copy(t[1]), {})
-  check(counts(id) == "not_run1" and req._sum.clean == 1, s .. ", off and no hit: " .. counts(id))
+  check(always and counts(id) == "agree1 lua_only1" or counts(id) == "not_run1" and req._sum.clean == 1,
+    s .. ", off and no hit: " .. counts(id))
   -- a vhost's exclude: the twin ran, so the two are compared
   fresh()
   set_only({ id, id == 613 and 604 or nil })
@@ -220,12 +230,17 @@ do
     hit, r = ask({ uri = "/a" }, a)
     check(not hit and r == nil, "a pass stays one: " .. tostring(r))
   end
-  -- 104 blocks and the check ends: 413 has no answer on this request
+  -- 104 blocks and the check ends: 413 and the query's rules have no answer on this request
   fresh()
   waf.set_rule(NAME[602], "block")
   ask({ uri = "/c99.php", headers = { host = "192.0.2.7" } },
     { hits = { { 413, "PATH", "c99.php" }, { 602, "IP_HOST", "192.0.2.7" } } })
   check(counts(602) == "agree1" and counts(413) == "not_run1", "after a block: " .. counts(602) .. ", " .. counts(413))
+  for id = 312, 317 do
+    fresh()
+    ask({ uri = "/a", headers = { host = "192.0.2.7" } }, { hits = { { 602, "IP_HOST", "192.0.2.7" }, { id, "PAY_X", "" } } })
+    check(counts(602) == "agree1" and counts(id) == "not_run1", id .. " after a block: " .. counts(id))
+  end
 end
 
 -- ── What stays in the Lua: 201's threshold, how much of a path 103 reads ─────
@@ -248,6 +263,32 @@ do
   ask({ uri = "/b", raw_uri = "/a/../b" }, {})
   check(calls == 1 and counts(103) == "" and req._sum.clean == 1, "103 at another limit: " .. counts(103))
   cfg.uri_scan_len = len
+  -- at another limit the rules whose twin reads it are asked, not compared, and named under off=
+  local max = cfg.max_scan_len
+  set_only({ 101, 312, 602 })
+  local BY_LINE, BY_ARGS = "101,103,302,306,320,332,335", "306,310,312,313,314,315,316,317,335,801"
+  local BOTH = "101,103,302,306,310,312,313,314,315,316,317,320,332,335,801"
+  for _, c in ipairs({ { 4096, max, 30, BY_LINE, "", "lua_only1" }, { len, 1024, 27, BY_ARGS, "lua_only1", "" },
+                       { len, 4096, 27, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 22, BOTH, "", "" } }) do
+    cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
+    fresh()
+    ask({ uri = "/b", args = "f=../../a&b=1;wget x" }, {})
+    check(calls == 1 and counts(101) == c[5] and counts(312) == c[6], "at " .. c[1] .. " and " .. c[2] .. ": 101 " ..
+      counts(101) .. ", 312 " .. counts(312))
+    local n = #logged
+    now = now + 600
+    ask({ uri = "/b" }, {})
+    local l = lines("kind=waf_request_summary", n)
+    check(l[1] and l[1]:find(" rules=" .. c[3] .. " ", 1, true) and l[1]:find("[=,]" .. c[4] .. "[, ]"),
+      "off= at another limit: " .. tostring(l[1]))
+  end
+  cfg.uri_scan_len, cfg.max_scan_len = len, max
+  -- a query that is not there is one without a hit
+  fresh()
+  set_only({ 332 })
+  local n = #logged
+  ask({ uri = "/b" }, { hits = { { 332, "OPEN", "" } } })
+  check(counts(332) == "native_only1" and #lines("rule=332 lua=- native=OPEN ", n) == 1, "332 without a query: " .. counts(332))
 end
 
 -- ── What stays in the Lua: cPanel's web disk by its host ─────────────────────
@@ -347,7 +388,7 @@ do
   now = now + 1
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=22 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=36 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900

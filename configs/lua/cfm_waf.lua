@@ -638,7 +638,8 @@ local CFG = {
   -- day; the Lua decides
   -- them all. Rules 104, 336, 410, 413, 602 and 612 (engine 7, no body), and 102, 103,
   -- 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine
-  -- 8), since 2026-12-26: cfm_waf_native_request.lua asks and compares them, shadow only.
+  -- 8), and 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9, the query),
+  -- since 2026-12-26: cfm_waf_native_request.lua asks and compares them, shadow only.
   -- At "native" (stage 3, no rule yet) the engine is asked first and the
   -- Lua runs only where it must (native_says_clean, below; 415's hits stay the Lua's
   -- to decide, for its two waivers). 426 reads each
@@ -658,7 +659,11 @@ local CFG = {
                     [308] = "shadow", [321] = "shadow", [411] = "shadow", [603] = "shadow",
                     [604] = "shadow", [607] = "shadow", [608] = "shadow", [609] = "shadow",
                     [610] = "shadow", [613] = "shadow", [10012] = "shadow", [10023] = "shadow",
-                    [10032] = "shadow" },
+                    [10032] = "shadow",
+                    [101] = "shadow", [302] = "shadow", [306] = "shadow", [310] = "shadow",
+                    [312] = "shadow", [313] = "shadow", [314] = "shadow", [315] = "shadow",
+                    [316] = "shadow", [317] = "shadow", [320] = "shadow", [332] = "shadow",
+                    [335] = "shadow", [801] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -2286,7 +2291,10 @@ local function check_impl(ctx, st)
       if (args or ""):find("+", 1, true) and rce_s:find("[;|]") then
         rce_s = util.scan_str(uri, (args:gsub("%+", " ")))
       end
-      if det.detect_rce(uri, args, rce_s) then
+      -- NATIVE: stage 1 (shadow, CFG.native_source[320]), cfm_waf_native_request.lua.
+      st[320] = det.detect_rce(uri, args, rce_s) and "RCE" or false
+      if st[320] then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         ttl, mode = mode_ttl_action(mode, ttl)
         if record("WAF_RCE", ttl, mode, RULE_IDS.rule_rce) then goto done end
@@ -2675,9 +2683,14 @@ local function check_impl(ctx, st)
   -- ── 20) XSS ───────────────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_xss, "challenge")
-    if mode ~= "disabled" and det.detect_xss(uri, args, get_scan_ua_nodata()) then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      if record("WAF_XSS", ttl, mode, RULE_IDS.rule_xss) then goto done end
+    if mode ~= "disabled" then
+      -- NATIVE: stage 1 (shadow, CFG.native_source[302]), cfm_waf_native_request.lua.
+      st[302] = det.detect_xss(uri, args, get_scan_ua_nodata()) and "XSS" or false
+      if st[302] then
+        st.twin_hit = true
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_XSS", ttl, mode, RULE_IDS.rule_xss) then goto done end
+      end
     end
   end
 
@@ -2924,7 +2937,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cmd_params, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_cmd_param_key(args, get_norm_args(), uri)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[310]), cfm_waf_native_request.lua.
+      st[310] = tag or false
       if tag then
+        st.twin_hit = true
         if record("WAF_CMD_PARAM:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_cmd_params) then goto done end
       end
     end
@@ -2933,7 +2949,12 @@ local function check_impl(ctx, st)
   -- ── 30) Suspicious payload markers ───────────────────────────────────────
   do
     local tag = det.detect_cmd_payload(args, get_norm_args())
+    -- NATIVE: stage 1 (shadow, CFG.native_source[312] to [317], a rule for each tag),
+    -- cfm_waf_native_request.lua. The one function runs at any mode, so all six have an answer.
+    st[312], st[313], st[314], st[315], st[316], st[317] = false, false, false, false, false, false
     if tag then
+      st[rule_id_for_cmd_payload(tag)] = tag
+      st.twin_hit = true
       local mode = cmd_payload_mode(tag)
       if mode ~= "disabled" then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
@@ -2947,7 +2968,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_debug_toggles, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_debug_toggles(args, get_norm_args())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[801]), cfm_waf_native_request.lua.
+      st[801] = tag or false
       if tag then
+        st.twin_hit = true
         if record("WAF_DEBUG_TOGGLE:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_debug_toggles) then goto done end
       end
     end
@@ -3016,7 +3040,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_serialize, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_php_serialize(args, get_norm_args_wide())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[306]), cfm_waf_native_request.lua.
+      st[306] = tag or false
       if tag then
+        st.twin_hit = true
         if record("WAF_SERIALIZE:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_serialize) then goto done end
       end
     end
@@ -3716,9 +3743,12 @@ local function check_impl(ctx, st)
   -- a POST form is not read (docs/waf.md "Rules 332 and 416").
   do
     local mode = rule_mode(CFG.rule_php_code_args, "logonly")
-    if mode ~= "disabled" and (args or "") ~= "" then
-      local tag = det.detect_php_code_args(cap(args, util.uri_scan_cap()))
+    if mode ~= "disabled" then
+      local tag = (args or "") ~= "" and det.detect_php_code_args(cap(args, util.uri_scan_cap()))
+      -- NATIVE: stage 1 (shadow, CFG.native_source[332]), cfm_waf_native_request.lua.
+      st[332] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:PHP_ARGS_" .. tag, ttl, mode, RULE_IDS.rule_php_code_args) then goto done end
       end
@@ -4275,10 +4305,15 @@ local function check_impl(ctx, st)
   -- record() continue past a HELD family's block only.
   do
     local mode = rule_mode(CFG.rule_traversal, "block")
-    if mode ~= "disabled" and det.detect_traversal(uri, args, get_scan_ua()) then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      ttl, mode = mode_ttl_action(mode, ttl)
-      if record("WAF_TRAVERSAL", ttl, mode, RULE_IDS.rule_traversal) then goto done end
+    if mode ~= "disabled" then
+      -- NATIVE: stage 1 (shadow, CFG.native_source[101]), cfm_waf_native_request.lua.
+      st[101] = det.detect_traversal(uri, args, get_scan_ua()) and "TRAVERSAL" or false
+      if st[101] then
+        st.twin_hit = true
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        ttl, mode = mode_ttl_action(mode, ttl)
+        if record("WAF_TRAVERSAL", ttl, mode, RULE_IDS.rule_traversal) then goto done end
+      end
     end
   end
 
@@ -4556,7 +4591,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_probe_marker, "challenge_v2")
     if mode ~= "disabled" then
       local tag = det.detect_probe_marker(uri, get_scan_ua(), get_norm_args())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[335]), cfm_waf_native_request.lua.
+      st[335] = tag or false
       if tag then
+        st.twin_hit = true
         if PROBE_LOGONLY_TAGS[tag] then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         record("WAF_PROBE:" .. tag, ttl, mode, RULE_IDS.rule_probe_marker)
@@ -4644,7 +4682,9 @@ function _M.check(ctx)
   local st = { native = false, twin_hit = false,
                [102] = 0, [103] = 0, [104] = 0, [201] = 0, [202] = 0, [308] = 0, [321] = 0, [336] = 0,
                [410] = 0, [411] = 0, [413] = 0, [602] = 0, [603] = 0, [604] = 0, [607] = 0, [608] = 0,
-               [609] = 0, [610] = 0, [612] = 0, [613] = 0, [10012] = 0, [10023] = 0, [10032] = 0 }
+               [609] = 0, [610] = 0, [612] = 0, [613] = 0, [10012] = 0, [10023] = 0, [10032] = 0,
+               [101] = 0, [302] = 0, [306] = 0, [310] = 0, [312] = 0, [313] = 0, [314] = 0, [315] = 0,
+               [316] = 0, [317] = 0, [320] = 0, [332] = 0, [335] = 0, [801] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end
