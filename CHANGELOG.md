@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.26
+
 ### Added
 - **Crawls of one part of a site are recorded: product filters, brand and
   category listings, products (`signal=url_crawl`, `URL_CRAWL_SHADOW`, on by
