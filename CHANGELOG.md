@@ -30,6 +30,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   like people, and what the origin paid. It uses no list of filter names, so it
   works on any CMS. Log only: nothing is challenged. The client ledger marks
   each client (`uc`, `uc_n`). `docs/challenge-arming.md` §5.3.
+- **17 more WAF rules on a request's path and headers also run in cfm-edge's native
+  engine, in shadow:** 102, 103, 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613,
+  10012, 10023 and 10032. What is blocked does not change: the Lua decides, and a request
+  where the two differ is logged (`kind=waf_parity`), with counts every 5 minutes
+  (`kind=waf_request_summary`), as for the first six. 14 of them need the cfm-edge that
+  comes with this (engine 8); an older one leaves those out and compares the rest.
 
 ## 2026.12.25
 

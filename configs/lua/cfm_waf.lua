@@ -636,8 +636,9 @@ local CFG = {
   -- since 2026-12-25 (431, 433, 435 and 436 need engine 4), and rules 403, 404,
   -- 405, 412, 417 and 439 (engine 5) and 401 and 414 (engine 6) since the same
   -- day; the Lua decides
-  -- them all. Rules 104, 336, 410, 413, 602 and 612 (engine 7, no body) since
-  -- 2026-12-26: cfm_waf_native_request.lua asks and compares them, shadow only.
+  -- them all. Rules 104, 336, 410, 413, 602 and 612 (engine 7, no body), and 102, 103,
+  -- 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine
+  -- 8), since 2026-12-26: cfm_waf_native_request.lua asks and compares them, shadow only.
   -- At "native" (stage 3, no rule yet) the engine is asked first and the
   -- Lua runs only where it must (native_says_clean, below; 415's hits stay the Lua's
   -- to decide, for its two waivers). 426 reads each
@@ -652,7 +653,12 @@ local CFG = {
                     [405] = "shadow", [412] = "shadow", [417] = "shadow", [439] = "shadow",
                     [401] = "shadow", [414] = "shadow",
                     [104] = "shadow", [336] = "shadow", [410] = "shadow", [413] = "shadow",
-                    [602] = "shadow", [612] = "shadow" },
+                    [602] = "shadow", [612] = "shadow",
+                    [102] = "shadow", [103] = "shadow", [201] = "shadow", [202] = "shadow",
+                    [308] = "shadow", [321] = "shadow", [411] = "shadow", [603] = "shadow",
+                    [604] = "shadow", [607] = "shadow", [608] = "shadow", [609] = "shadow",
+                    [610] = "shadow", [613] = "shadow", [10012] = "shadow", [10023] = "shadow",
+                    [10032] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1970,7 +1976,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_php2shell_tool, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_php2shell_tool(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10023]), cfm_waf_native_request.lua.
+      st[10023] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_109619:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php2shell_tool) then goto done end
       end
@@ -1983,7 +1992,10 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then
       local score, tag = det.detect_bad_ua_scored(headers, uri, method, args)
       local threshold = tonumber(CFG.bad_ua_min_score) or 4
+      -- NATIVE: stage 1 (shadow, CFG.native_source[201]), cfm_waf_native_request.lua.
+      st[201] = false
       if score >= threshold then
+        st[201], st.twin_hit = tag .. ":score=" .. score, true
         -- score >= 99 is reserved by detect_bad_ua_scored() for deterministic,
         -- high-confidence scanner / synthetic-client identities. A challenge
         -- has no security value for these hits, so challenge-tier rule 201
@@ -2017,7 +2029,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_ua_quoted, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_quoted_ua(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[202]), cfm_waf_native_request.lua.
+      st[202] = tag or false
       if tag then
+        st.twin_hit = true
         if mode == "block" then mode = "challenge_v2" end
         record("WAF_BAD_UA:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_ua_quoted)
       end
@@ -2029,7 +2044,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_header_vulns, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_header_vulns(headers, uri, method)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[603]), cfm_waf_native_request.lua.
+      st[603] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_HEADER_VULN:" .. tag, ttl, mode, RULE_IDS.rule_header_vulns) then goto done end
       end
@@ -2041,7 +2059,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_proxy_header_sqli, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_proxy_header_sqli(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[321]), cfm_waf_native_request.lua.
+      st[321] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_PROXY_HDR:" .. tag, ttl, mode, RULE_IDS.rule_proxy_header_sqli) then goto done end
       end
@@ -2173,7 +2194,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_woocommerce_payments, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_woocommerce_payments(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10012]), cfm_waf_native_request.lua.
+      st[10012] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2023_28121:WOOCOMMERCE_PAYMENTS:" .. tag, ttl, mode, RULE_IDS.rule_cve_woocommerce_payments) then goto done end
       end
@@ -2231,7 +2255,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_content_type_anomaly, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_content_type_anomaly(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[604]), cfm_waf_native_request.lua.
+      st[604] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CT_ANOMALY:" .. tag, ttl, mode, RULE_IDS.rule_content_type_anomaly) then goto done end
       end
@@ -2290,7 +2317,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_shellshock, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_shellshock(headers, uri)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[308]), cfm_waf_native_request.lua.
+      st[308] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SHELLSHOCK:" .. tag, ttl, mode, RULE_IDS.rule_shellshock) then goto done end
       end
@@ -2302,6 +2332,9 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_exploit_methods, "challenge")
     if mode ~= "disabled" then
       local maction, mtag = det.detect_exploit_method(method)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[607]), cfm_waf_native_request.lua.
+      st[607] = mtag or false
+      if mtag then st.twin_hit = true end
       local reason = mtag and ("WAF_EXPLOIT_METHOD:" .. mtag) or "WAF_EXPLOIT_METHOD"
       if maction == "block" then
         local final = (mode == "logonly") and "logonly" or "block"
@@ -3068,7 +3101,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_webshell_ping, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_webshell_ping(method, headers, uri)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[411]), cfm_waf_native_request.lua.
+      st[411] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_WEBSHELL:" .. tag, ttl, mode, RULE_IDS.rule_webshell_ping) then goto done end
       end
@@ -3185,7 +3221,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_smuggling_cl, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_smuggling_cl(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[608]), cfm_waf_native_request.lua.
+      st[608] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_HTTP_SMUGGLING:" .. tag, ttl, mode, RULE_IDS.rule_smuggling_cl) then goto done end
       end
@@ -3199,7 +3238,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_long_path_segment, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_long_path_segment(uri)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[102]), cfm_waf_native_request.lua.
+      st[102] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_LONG_PATH:" .. tag, ttl, mode, RULE_IDS.rule_long_path_segment) then goto done end
       end
@@ -3214,7 +3256,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_header_flood, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_header_flood(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[609]), cfm_waf_native_request.lua.
+      st[609] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_HEADER_FLOOD:" .. tag, ttl, mode, RULE_IDS.rule_header_flood) then goto done end
       end
@@ -3231,7 +3276,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_range_abuse, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_range_abuse(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[610]), cfm_waf_native_request.lua.
+      st[610] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RANGE_ABUSE:" .. tag, ttl, mode, RULE_IDS.rule_range_abuse) then goto done end
       end
@@ -4241,10 +4289,15 @@ local function check_impl(ctx, st)
   -- reason; 101 runs first so a request both catch keeps its classic label.
   do
     local mode = rule_mode(CFG.rule_traversal_raw_path, "block")
-    if mode ~= "disabled" and det.detect_raw_path_dotdot(raw_uri) then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      ttl, mode = mode_ttl_action(mode, ttl)
-      if record("WAF_TRAVERSAL:RAW_PATH", ttl, mode, RULE_IDS.rule_traversal_raw_path) then goto done end
+    if mode ~= "disabled" then
+      -- NATIVE: stage 1 (shadow, CFG.native_source[103]), cfm_waf_native_request.lua.
+      st[103] = det.detect_raw_path_dotdot(raw_uri) and "RAW_PATH" or false
+      if st[103] then
+        st.twin_hit = true
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        ttl, mode = mode_ttl_action(mode, ttl)
+        if record("WAF_TRAVERSAL:RAW_PATH", ttl, mode, RULE_IDS.rule_traversal_raw_path) then goto done end
+      end
     end
   end
 
@@ -4336,7 +4389,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_php_oversized_auth, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_php_oversized_auth(headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10032]), cfm_waf_native_request.lua.
+      st[10032] = tag or false
       if tag then
+        st.twin_hit = true
         if tag:sub(1, 8) == "OVERSIZE" then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_129496:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_oversized_auth) then goto done end
@@ -4387,9 +4443,14 @@ local function check_impl(ctx, st)
        or (ctx.skip_rule_ids and ctx.skip_rule_ids[RULE_IDS.rule_content_type_anomaly]) then
       mode = "disabled"
     end
-    if mode ~= "disabled" and det.detect_content_type_repeated(headers) then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      if record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
+    if mode ~= "disabled" then
+      -- NATIVE: stage 1 (shadow, CFG.native_source[613]), cfm_waf_native_request.lua.
+      st[613] = det.detect_content_type_repeated(headers) and "CT_REPEATED" or false
+      if st[613] then
+        st.twin_hit = true
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
+      end
     end
   end
 
@@ -4581,7 +4642,9 @@ function _M.check(ctx)
   -- native_req's part, one slot per rule it compares (0: its twin did not run): a
   -- table with its slots there costs less than one that grows on every request
   local st = { native = false, twin_hit = false,
-               [104] = 0, [336] = 0, [410] = 0, [413] = 0, [602] = 0, [612] = 0 }
+               [102] = 0, [103] = 0, [104] = 0, [201] = 0, [202] = 0, [308] = 0, [321] = 0, [336] = 0,
+               [410] = 0, [411] = 0, [413] = 0, [602] = 0, [603] = 0, [604] = 0, [607] = 0, [608] = 0,
+               [609] = 0, [610] = 0, [612] = 0, [613] = 0, [10012] = 0, [10023] = 0, [10032] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end

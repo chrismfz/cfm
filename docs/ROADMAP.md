@@ -602,8 +602,8 @@ is the decision log it cites, not a chat):
        and 414, since 2026-12-25) moves the rest of the
        body rules. Phase 3 (cfm-edge's `NATIVE-WAF-REQUEST.md`) moves the
        rules that read the URI, the query and the headers, the CVE rules and
-       the counters, in six steps: the first six rules (104, 336, 410, 413,
-       602, 612) are in shadow since 2026-12-26. The speed gain is nil (~0.04 % of a core on earth,
+       the counters, in six steps: the first step's 23 rules (the path and
+       the headers) are in shadow since 2026-12-26. The speed gain is nil (~0.04 % of a core on earth,
        `kind=prof`, 2026-12-21). The gains are the whole body and leaving
        LuaJIT.
 

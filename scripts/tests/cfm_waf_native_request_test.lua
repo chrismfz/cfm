@@ -43,9 +43,12 @@ do
     "no symbol: the Lua's answer, nothing counted or logged")
 end
 
-local IDS = { 104, 336, 410, 413, 602, 612 }
-local NAME = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410] = "rule_webshell_path",
-               [413] = "rule_webshell_path_known", [602] = "rule_ip_host", [612] = "rule_fetch_metadata_missing" }
+local IDS = { 102, 103, 104, 201, 202, 308, 321, 336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613,
+              10012, 10023, 10032 }
+local NAME = req.MODE
+for _, id in ipairs(IDS) do
+  check(waf.rule_id_for(NAME[id]) == id and cfg[NAME[id]] ~= nil, "rule " .. id .. "'s mode: " .. tostring(NAME[id]))
+end
 local function set_only(ids)
   for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
   for _, id in ipairs(ids) do waf.set_rule(NAME[id], "logonly") end
@@ -67,6 +70,7 @@ local function engine(r, i, o)
     local c = keep.h[n - 1]
     c.id, c.tag.data, c.tag.len = h[1], h[2], #h[2]
     if h[3] then c.value.data, c.value.len = h[3], #h[3] end
+    c.number = h[4] or 0
   end
   for n, id in ipairs(nr) do keep.n[n - 1] = id end
   o.hits, o.unread, o.hit, o.unread_id = #hits, #nr, keep.h, keep.n
@@ -116,13 +120,32 @@ end
 -- ── Each rule's answer against its twin's ────────────────────────────────────
 local BROWSER = "Mozilla/5.0 (X11) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
 local VIEW = { accept = "text/html", ["user-agent"] = BROWSER }
-local HIT = { -- a request the twin hits, the engine's tag and value, the twin's tag
+local HIT = { -- a request the twin hits, the engine's tag, value and number, the twin's tag
   [104] = { { uri = "/.env" }, "ENV", ".env", "ENV" },
   [336] = { { uri = "/", headers = { ["user-agent"] = "nemesiis" } }, "UA_NEMESIIS", "nemesiis", "UA_NEMESIIS" },
   [410] = { { uri = "/x/Shell.php" }, "PATH", "shell.php", "PATH:shell.php" },
   [413] = { { uri = "/x/c99.php" }, "PATH", "c99.php", "PATH:c99.php" },
   [602] = { { uri = "/", headers = { host = "192.0.2.7" } }, "IP_HOST", "192.0.2.7", "IP_HOST" },
   [612] = { { uri = "/", headers = VIEW }, "NO_FETCH_META_NO_ACCEPT_LANG", "", "NO_FETCH_META_NO_ACCEPT_LANG" },
+  [102] = { { uri = "/" .. ("a"):rep(801) }, "SEG", "", "SEG_801", 801 },
+  [103] = { { uri = "/b", raw_uri = "/a/../b" }, "RAW_PATH", "/a/../b", "RAW_PATH" },
+  [201] = { { uri = "/x", headers = { ["user-agent"] = "sqlmap/1" } }, "UA_SQLMAP", "sqlmap", "UA_SQLMAP:score=99", 0 },
+  [202] = { { uri = "/", headers = { ["user-agent"] = '"Mozilla' } }, "QUOTED", '"', "QUOTED" },
+  [308] = { { uri = "/", headers = { ["x-a"] = "() { :; }; echo" } }, "SHELLSHOCK_HDR", "x-a", "SHELLSHOCK_HDR:x-a" },
+  [321] = { { uri = "/", headers = { ["x-real-ip"] = "1'" } }, "PROXY_HDR_SQLI_X_REAL_IP", "'", "PROXY_HDR_SQLI:x-real-ip" },
+  [411] = { { uri = "/x.php", method = "POST", headers = { ["content-length"] = "0" } }, "PING", ".php", "PING" },
+  [603] = { { uri = "/", headers = { proxy = "a" } }, "HEADER_HTTPOXY", "", "HEADER_HTTPOXY" },
+  [604] = { { uri = "/", headers = { ["content-type"] = "text/html; charset=utf-7" } }, "CT_CHARSET_BYPASS", "utf-7",
+            "CT_CHARSET_BYPASS:utf-7" },
+  [607] = { { uri = "/", method = "TRACE" }, "TRACE", "trace", "TRACE" },
+  [608] = { { uri = "/", headers = { ["content-length"] = "1", ["transfer-encoding"] = "chunked" } }, "CL_AND_TE", "", "CL_AND_TE" },
+  [609] = { { uri = "/", headers = { ["x-a"] = ("a"):rep(20000) } }, "FLOOD", "", "FLOOD:20007", 20007 },
+  [610] = { { uri = "/", headers = { ["request-range"] = "bytes=0-1" } }, "REQUEST_RANGE_HEADER", "", "REQUEST_RANGE_HEADER", 0 },
+  [613] = { { uri = "/", headers = { ["content-type"] = { "a/b", "c/d" } } }, "CT_REPEATED", "", "CT_REPEATED" },
+  [10012] = { { uri = "/", headers = { ["x-wcpay-platform-checkout-user"] = "1" } }, "PLATFORM_CHECKOUT_HDR", "",
+              "PLATFORM_CHECKOUT_HDR" },
+  [10023] = { { uri = "/", headers = { ["user-agent"] = "php2shell-1" } }, "TOOL_UA", "php2shell-", "TOOL_UA" },
+  [10032] = { { uri = "/", headers = { authorization = "Basic " .. ("a"):rep(9000) } }, "BASIC_OVERSIZE", "", "BASIC_OVERSIZE:len=9006", 9006 },
 }
 local function copy(t)
   local c = {}
@@ -138,26 +161,33 @@ local function counts(id)
 end
 for id, t in pairs(HIT) do
   local other = id == 410 and 413 or id == 413 and 410
+  -- 613 is read only where 604 runs
+  if id == 613 then other = 604 end
+  -- the engine names the header here, and any will do
+  local renamed = id == 308 or id == 321
   local clean = id == 602 and { host = "a.gr" } or {}
   local function one(c, answer)
     fresh()
     set_only({ id, other or nil })
     local n = #logged
     local _, _, _, r = ask(copy(c), answer) -- the action
-    return counts(id), #lines("kind=waf_parity", n), r, lines("kind=waf_parity", n)[1]
+    local l = lines("kind=waf_parity rule=" .. id .. " ", n)
+    return counts(id), #l, r, l[1]
   end
   local s = "rule " .. id
-  local c, n, r = one(t[1], { hits = { { id, t[2], t[3] } } })
-  check(c == "agree1" and n == 0 and r == "logonly" and req._sum.clean == nil and req._sum.asked == 1, s .. ", agree: " .. c .. " n=" .. n .. " r=" .. tostring(r) .. " clean=" .. tostring(req._sum.clean) .. " asked=" .. tostring(req._sum.asked))
+  local c, n, r = one(t[1], { hits = { { id, t[2], t[3], t[5] } } })
+  check(c == "agree1" and n == 0 and r == "logonly" and req._sum.clean == nil and req._sum.asked == 1,
+    s .. ", agree: " .. c .. ", " .. n .. " lines, " .. tostring(r))
   local line
   c, n, r, line = one(t[1], {})
   check(c == "lua_only1" and n == 1 and line:find("rule=" .. id .. " lua=" .. t[4] .. " native=- ", 1, true),
     s .. ", only the Lua: " .. c .. " " .. tostring(line))
-  c, n, r, line = one({ uri = "/a", headers = clean }, { hits = { { id, t[2], t[3] } } })
+  c, n, r, line = one({ uri = "/a", headers = clean }, { hits = { { id, t[2], t[3], t[5] } } })
   check(c == "native_only1" and n == 1 and r == nil and line:find("lua=- native=" .. t[4] .. " ", 1, true),
     s .. ", only the engine: " .. c .. " " .. tostring(line))
   c, n, r, line = one(t[1], { hits = { { id, "OTHER", "other" } } })
-  check(c == "other_tag1" and n == 1, s .. ", another tag: " .. c)
+  if renamed then check(c == "agree1" and n == 0, s .. ", another header's name: " .. c)
+  else check(c == "other_tag1" and n == 1, s .. ", another tag: " .. c) end
   c, n = one(t[1], { nr = { id } })
   check(c == "nr1" and n == 0, s .. ", not reported: " .. c)
   c, n = one({ uri = "/a", headers = clean }, {})
@@ -165,16 +195,16 @@ for id, t in pairs(HIT) do
   -- the twin switched off: it has no answer, and the engine's is no disagreement
   fresh()
   set_only({})
-  ask(copy(t[1]), { hits = { { id, t[2], t[3] } } })
+  ask(copy(t[1]), { hits = { { id, t[2], t[3], t[5] } } })
   check(counts(id) == "not_run1", s .. ", its twin off: " .. counts(id))
   ask(copy(t[1]), {})
   check(counts(id) == "not_run1" and req._sum.clean == 1, s .. ", off and no hit: " .. counts(id))
   -- a vhost's exclude: the twin ran, so the two are compared
   fresh()
-  set_only({ id })
+  set_only({ id, id == 613 and 604 or nil })
   local _, reason = ask(setmetatable({ skip_rule_ids = { [id] = true } }, { __index = copy(t[1]) }),
-    { hits = { { id, t[2], t[3] } } })
-  check(reason == nil and counts(id) == "agree1", s .. ", excluded: " .. counts(id))
+    { hits = { { id, t[2], t[3], t[5] } } })
+  check((reason == nil or id == 613) and counts(id) == "agree1", s .. ", excluded: " .. counts(id))
 end
 
 -- ── The Lua's verdict is the Lua's ───────────────────────────────────────────
@@ -196,6 +226,28 @@ do
   ask({ uri = "/c99.php", headers = { host = "192.0.2.7" } },
     { hits = { { 413, "PATH", "c99.php" }, { 602, "IP_HOST", "192.0.2.7" } } })
   check(counts(602) == "agree1" and counts(413) == "not_run1", "after a block: " .. counts(602) .. ", " .. counts(413))
+end
+
+-- ── What stays in the Lua: 201's threshold, how much of a path 103 reads ─────
+do
+  local was, len = cfg.bad_ua_min_score, cfg.uri_scan_len
+  set_only({ 201 })
+  for _, c in ipairs({ { 4, 4, "lua=- native=UA_X:score=4 " }, { 5, 4 }, { 5, 0, "native=UA_X:score=99 " }, { "x", 4, "score=4 " } }) do
+    cfg.bad_ua_min_score = c[1]
+    fresh()
+    local n = #logged
+    ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, { hits = { { 201, "UA_X", "", c[2] } } })
+    local l = lines("kind=waf_parity rule=201", n)
+    check(c[3] and l[1] and l[1]:find(c[3], 1, true) or not c[3] and #l == 0 and req._sum.clean == 1,
+      "a score of " .. c[2] .. " at " .. c[1] .. ": " .. tostring(l[1]))
+  end
+  cfg.bad_ua_min_score = was
+  set_only({ 103 })
+  cfg.uri_scan_len = 4096
+  fresh()
+  ask({ uri = "/b", raw_uri = "/a/../b" }, {})
+  check(calls == 1 and counts(103) == "" and req._sum.clean == 1, "103 at another limit: " .. counts(103))
+  cfg.uri_scan_len = len
 end
 
 -- ── What stays in the Lua: cPanel's web disk by its host ─────────────────────
@@ -253,7 +305,7 @@ do
   set_only(IDS)
   -- the engine left 104 out: its silence is no answer
   fresh(function(_, _, id) return id ~= 104 and 1 or 0 end)
-  ask({ uri = "/.env" }, {})
+  ask({ uri = "/.env", headers = { ["user-agent"] = BROWSER } }, {})
   check(counts(104) == "" and req._sum.clean == 1, "not loaded: not compared")
   -- none loaded: one call to tell why. No rule to ask (`cfm edge waf off`, or all left
   -- out) is edge_health's to say; an engine that has some and cannot name them is ours.
@@ -261,7 +313,7 @@ do
     fresh(function() return 0 end)
     local n = #logged
     for _ = 1, 3 do ask({ uri = "/.env" }, { ret = ret }) end
-    check(calls == 1 and #logged - n == want and #lines("kind=waf_request_off not_loaded=104,336,410,413,602,612 ", n) == want,
+    check(calls == 1 and #logged - n == want and #lines("kind=waf_request_off not_loaded=" .. table.concat(IDS, ",") .. " ", n) == want,
       "no rule loaded, answer " .. ret .. ": " .. calls .. " calls, " .. (#logged - n) .. " lines")
   end
   -- none in shadow: no call
@@ -285,26 +337,26 @@ do
   fresh(function(_, _, id) return id ~= 612 and 1 or 0 end)
   now = 300 * 1000
   local n = #logged
-  ask({ uri = "/a" }, {})
-  ask({ uri = "/.env" }, { hits = { { 104, "ENV", ".env" } } })
-  ask({ uri = "/.env" }, {})
-  ask({ uri = "/a" }, { ret = -3 })
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
+  ask({ uri = "/.env", headers = { ["user-agent"] = BROWSER } }, { hits = { { 104, "ENV", ".env" } } })
+  ask({ uri = "/.env", headers = { ["user-agent"] = BROWSER } }, {})
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, { ret = -3 })
   now = now + 299
-  ask({ uri = "/x.php" }, { hits = { { 410, "PATH", "x.php" } } })
+  ask({ uri = "/x.php", headers = { ["user-agent"] = BROWSER } }, { hits = { { 410, "PATH", "x.php" } } })
   check(#lines("waf_request_summary", n) == 0, "nothing before the window ends")
   now = now + 1
-  ask({ uri = "/a" }, {})
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=5 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=22 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
-  ask({ uri = "/a" }, {})
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   l = lines("waf_request_summary", n)
   check(#l == 2 and l[2]:find("start=300300 .* asked=1 clean=1 .* error=0$"), "the next one starts anew: " .. tostring(l[2]))
   waf.set_rule(NAME[104], "disabled")
   now = now + 900
-  ask({ uri = "/a" }, {})
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   l = lines("waf_request_summary", n)
   check(l[3] and l[3]:find(" not_loaded=612 off=104 asked=1 ", 1, true), "a twin switched off is named: " .. tostring(l[3]))
 end

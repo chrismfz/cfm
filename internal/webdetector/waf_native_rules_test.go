@@ -61,7 +61,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 7
+const nativeEngineReleased = 8
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -78,17 +78,20 @@ var nativeLegFields = map[string]bool{
 // "Engine 2") come in with the first rule that uses them, once someone has
 // checked what its twin reads.
 var nativeVocab = map[string]map[string]int{
-	"target": {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2, "field": 2, "file_name": 2, "uri": 7},
+	"target": {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2, "field": 2, "file_name": 2, "uri": 7,
+		"raw_uri": 7, "method": 8, "content_type": 8, "request": 8},
 	"transform": {"php": 1, "lowercase": 1, "lua_normalize": 2, "json_unescape_ascii": 2,
 		"json_doc_unescape_ascii": 5, "plus_to_space": 5,
 		"cut_query": 7, "basename": 7, "trim_tilde": 7},
-	"operator": {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2, "prefix": 2, "suffix": 2},
+	"operator": {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2, "prefix": 2, "suffix": 2, "lines": 8},
 	"check": {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3,
 		"php_char_pool": 4, "php_eval_loader_b64": 4, "php_concat_call": 4, "php_decode_chain": 4,
 		"php_webshell_score": 5, "obfuscation_score": 5, "php_numeric_xor": 5,
 		"upload_filename": 6, "multipart_filenames": 6, "zip_php_entry": 6,
-		"ip_host": 7, "ua_fetch_metadata": 7},
-	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7},
+		"ip_host": 7, "ua_fetch_metadata": 7,
+		"long_path_segment": 8, "raw_path_dotdot": 8, "range_abuse": 8, "content_type_anomaly": 8, "php2shell_boundary": 8,
+		"bad_ua_score": 8, "shellshock_header": 8, "smuggling_lengths": 8, "header_flood": 8, "oversized_auth": 8},
+	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7, "header_present": 8},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
 }
@@ -96,7 +99,23 @@ var nativeVocab = map[string]map[string]int{
 // nativeRequestTargets: what a rule of phase `request` (engine 7, cfm-edge
 // NATIVE-WAF-REQUEST.md) can look at. It is asked before the body is read and has no
 // window: head, raw_max and scope are a body rule's.
-var nativeRequestTargets = map[string]bool{"uri": true, "header": true}
+var nativeRequestTargets = map[string]bool{
+	"uri": true, "header": true, "raw_uri": true, "method": true, "content_type": true, "request": true}
+
+// nativeRequestChecks: the checks that read the target `request` (all the headers),
+// and nothing else reads it.
+var nativeRequestChecks = map[string]bool{
+	"bad_ua_score": true, "shellshock_header": true, "smuggling_lengths": true, "header_flood": true, "oversized_auth": true}
+
+// nativeHeadChecks: the others that only a rule of phase `request` may ask.
+var nativeHeadChecks = map[string]bool{
+	"long_path_segment": true, "raw_path_dotdot": true, "range_abuse": true, "content_type_anomaly": true, "php2shell_boundary": true}
+
+// nativeLists: the lists a check reads, each with whether its strings are by tag.
+var nativeLists = map[string]map[string]bool{
+	"content_type_anomaly": {"charset": false},
+	"bad_ua_score":         {"library": true, "machine": false, "secret": true},
+}
 
 // nativeFileHeadRules: the rules whose twin reads the first `head` bytes of each
 // file part, wherever in the body window it starts, so without raw_max.
@@ -202,7 +221,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		}
 		for k, v := range w {
 			vocab(at, "when", k)
-			if k == "header_absent" {
+			if k == "header_absent" || k == "header_present" {
 				var l []string
 				if err := json.Unmarshal(v, &l); err != nil || len(l) == 0 || len(l) > 32 || slices.ContainsFunc(l, func(h string) bool { return !nativeHeaderRE.MatchString(h) }) {
 					add("%swhen %s %s: a list of header names, at most 32", at, k, v)
@@ -351,6 +370,32 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		if err := json.Unmarshal(m["match"], &match); err != nil || len(match) == 0 || len(match) > 16 {
 			add("%smatch %s: a list of operators, at most 16", at, m["match"])
 		}
+		// the engine reads the strings of an operator or of a check's list: those
+		// without a tag, or by the tag that names the hit
+		texts := func(at string, v json.RawMessage) (l []string, tagged bool) {
+			var tagOf map[string][]string
+			err := json.Unmarshal(v, &l)
+			if err != nil && json.Unmarshal(v, &tagOf) == nil {
+				l, err, tagged = nil, nil, true
+				for tag, v := range tagOf {
+					if !nativeTagRE.MatchString(tag) || len(v) == 0 {
+						add("%s %q: a tag of A-Z 0-9 _ with its strings", at, tag)
+					}
+					l = append(l, v...)
+				}
+			}
+			if err != nil || len(l) == 0 || len(l) > 1024 || slices.ContainsFunc(l, func(s string) bool { return s == "" || len(s) > 1024 }) {
+				add("%s %s: 1 to 1024 strings of 1 to 1024 bytes", at, v)
+			}
+			return l, tagged
+		}
+		target := ""
+		if len(where) > 0 {
+			_ = json.Unmarshal(where[0]["t"], &target)
+		}
+		if target == "request" && (len(where) > 1 || m["tf"] != nil || multi) {
+			add("%starget request: alone, no tf and no multi", at)
+		}
 		byTag := 0
 		for _, o := range match {
 			var op, name string
@@ -359,6 +404,46 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			if op == "check" {
 				_ = json.Unmarshal(o["v"], &name)
 				vocab(at, "check", name)
+				if nativeHeadChecks[name] && !request {
+					add("%scheck %q: only in phase request", at, name)
+				}
+			}
+			if nativeRequestChecks[name] != (target == "request") {
+				add("%s%s %s: the target request is for the checks that read it, and they read no other", at, op, name)
+			}
+			if op == "lines" {
+				n := 0
+				if err := json.Unmarshal(o["v"], &n); err != nil || n < 1 || n > 1000 {
+					add("%slines %s: 1 to 1000", at, o["v"])
+				}
+				if slices.ContainsFunc(where, func(w map[string]json.RawMessage) bool { return string(w["t"]) != `"header"` }) {
+					add("%slines: only of a header", at)
+				}
+			}
+			var lists map[string]json.RawMessage
+			if v, ok := o["lists"]; ok {
+				if err := json.Unmarshal(v, &lists); err != nil {
+					add("%slists %s: an object", at, v)
+				}
+			}
+			for k := range lists {
+				if _, ok := nativeLists[name][k]; !ok {
+					add("%slists: %s is none of %s %s's", at, k, op, name)
+				}
+			}
+			for k, want := range nativeLists[name] {
+				l, tagged := texts(at+"lists "+k, lists[k])
+				if tagged != want {
+					add("%slists %s: strings by tag %v, want %v", at, k, tagged, want)
+				}
+				if tagged && o["negate"] != nil {
+					add("%slists %s: strings by tag name no tag here", at, k)
+				}
+				for _, s := range l {
+					if s != strings.ToLower(s) {
+						add("%slists %s %q: the check reads lower case", at, k, s)
+					}
+				}
 			}
 			if v, ok := o["negate"]; ok && string(v) != "true" && string(v) != "false" {
 				add("%s%s: negate %s: true or false", at, op, v)
@@ -372,28 +457,18 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 			if op == "pm" || op == "pm_all" || op == "prefix" || op == "suffix" || op == "eq" {
 				// what the engine takes (1 to 1024), and what can match: a needle is
 				// looked for as it is written, in the value the transforms leave
-				var l []string
-				var tagOf map[string][]string
-				err := json.Unmarshal(o["v"], &l)
-				if err != nil && op != "pm_all" && json.Unmarshal(o["v"], &tagOf) == nil {
-					// its strings by tag: the one that is there names the hit's
-					err = nil
+				l, tagged := texts(at+op, o["v"])
+				if tagged {
 					byTag++
+					if op == "pm_all" {
+						add("%spm_all: no strings by tag", at)
+					}
 					if engineMin < 7 {
 						add("%s%s: strings by tag need engine_min 7", at, op)
 					}
 					if o["negate"] != nil || guard || m["tag"] != nil && r["legs"] != nil {
 						add("%s%s: strings by tag name no tag here", at, op)
 					}
-					for tag, v := range tagOf {
-						if !nativeTagRE.MatchString(tag) || len(v) == 0 {
-							add("%s%s %q: a tag of A-Z 0-9 _ with its strings", at, op, tag)
-						}
-						l = append(l, v...)
-					}
-				}
-				if err != nil || len(l) == 0 || len(l) > 1024 || slices.ContainsFunc(l, func(s string) bool { return s == "" || len(s) > 1024 }) {
-					add("%s%s %s: 1 to 1024 strings of 1 to 1024 bytes", at, op, o["v"])
 				}
 				for _, s := range l {
 					if slices.Contains(tf, "lowercase") && strings.ContainsAny(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
@@ -436,7 +511,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				}
 			}
 			for k := range o {
-				if k != "op" && k != "v" && k != "negate" {
+				if k != "op" && k != "v" && k != "negate" && k != "lists" {
 					add("%smatch: unknown field %q", at, k)
 				}
 			}
@@ -878,6 +953,63 @@ func TestNativeWAFRules_Request(t *testing.T) {
 	}
 }
 
+// nativeHeads is a short 201: the words of engine 8.
+const nativeHeads = `{"id": 201, "name": "rule_bad_ua", "description": "x", "rev": 1, "engine_min": 8,
+ "tag": "UA", "tags": ["WAF_BAD_UA"], "phase": "request", "when": {"header_present": ["x-a"]},
+ "legs": [
+  {"tag": "A", "where": [{"t": "header", "key": "x"}], "match": [{"op": "lines", "v": 2}]},
+  {"where": [{"t": "content_type"}], "tf": ["lowercase"], "match": [{"op": "check", "v": "content_type_anomaly", "lists": {"charset": ["utf-8"]}}]},
+  {"tag": "C", "where": [{"t": "raw_uri"}], "match": [{"op": "check", "v": "raw_path_dotdot"}]},
+  {"where": [{"t": "method"}], "match": [{"op": "eq", "v": {"M": ["TRACE"]}}]},
+  {"where": [{"t": "request"}], "match": [{"op": "check", "v": "bad_ua_score",
+    "lists": {"library": {"LIB": ["curl"]}, "machine": ["/api"], "secret": {"KEY": ["k="]}}}]}]}`
+
+func TestNativeWAFRules_Heads(t *testing.T) {
+	problems := func(rule string) string {
+		var r map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(rule), &r); err != nil {
+			t.Fatalf("%v in %s", err, rule)
+		}
+		return strings.Join(nativeRuleProblems(r, map[int]bool{201: true}, 2048, 32768, 8), "\n")
+	}
+	if p := problems(nativeHeads); p != "" {
+		t.Errorf("the short 201: %s", p)
+	}
+	for _, c := range []struct{ from, to, want string }{
+		{`"engine_min": 8,`, `"engine_min": 7,`, `operator "lines" needs engine_min 8`},
+		{`"engine_min": 8,`, `"engine_min": 7,`, `target "method" needs engine_min 8`},
+		{`"engine_min": 8,`, `"engine_min": 7,`, `when "header_present" needs engine_min 8`},
+		{`"engine_min": 8,`, `"engine_min": 7,`, `check "bad_ua_score" needs engine_min 8`},
+		{`"phase": "request"`, `"phase": "body"`, `target "method": not in phase body`},
+		{`"phase": "request"`, `"phase": "body"`, `check "raw_path_dotdot": only in phase request`},
+		{`["x-a"]`, `["X-A"]`, "header_present [\"X-A\"]: a list of header names"},
+		{`"v": 2}`, `"v": 0}`, "leg #0: lines 0: 1 to 1000"},
+		{`"v": 2}`, `"v": "2"}`, `leg #0: lines "2": 1 to 1000`},
+		{`{"t": "header", "key": "x"}`, `{"t": "uri"}`, "leg #0: lines: only of a header"},
+		{`"v": "content_type_anomaly", "lists": {"charset": ["utf-8"]}`, `"v": "content_type_anomaly"`, "leg #1: lists charset"},
+		{`{"charset": ["utf-8"]}`, `{"charset": {"A": ["utf-8"]}}`, "leg #1: lists charset: strings by tag true, want false"},
+		{`{"charset": ["utf-8"]}`, `{"charset": ["UTF-8"]}`, "the check reads lower case"},
+		{`{"charset": ["utf-8"]}`, `{"charset": ["utf-8"], "other": ["a"]}`, "leg #1: lists: other is none of check content_type_anomaly's"},
+		{`"v": "raw_path_dotdot"`, `"v": "raw_path_dotdot", "lists": {"a": ["b"]}`, "leg #2: lists: a is none"},
+		{`{"M": ["TRACE"]}}`, `{"M": ["TRACE"]}, "lists": {"a": ["b"]}}`, "leg #3: lists: a is none"},
+		{`{"LIB": ["curl"]}`, `["curl"]`, "leg #4: lists library: strings by tag false, want true"},
+		{`{"LIB": ["curl"]}`, `{"lib": ["curl"]}`, `leg #4: lists library "lib": a tag`},
+		{`["/api"]`, `[]`, "leg #4: lists machine []: 1 to 1024 strings"},
+		{`"v": "bad_ua_score",`, `"v": "bad_ua_score", "negate": true,`, "strings by tag name no tag here"},
+		{`{"t": "request"}`, `{"t": "uri"}`, "leg #4: check bad_ua_score: the target request is for the checks"},
+		{`{"t": "raw_uri"}`, `{"t": "request"}`, "leg #2: check raw_path_dotdot: the target request is for the checks"},
+		{`[{"t": "request"}]`, `[{"t": "request"}, {"t": "uri"}]`, "leg #4: target request: alone"},
+		{`[{"t": "request"}]`, `[{"t": "request"}], "tf": ["lowercase"]`, "leg #4: target request: alone, no tf"},
+	} {
+		if n := strings.Count(nativeHeads, c.from); n != 1 {
+			t.Fatalf("%q stands %d times in the sample", c.from, n)
+		}
+		if p := problems(strings.Replace(nativeHeads, c.from, c.to, 1)); !strings.Contains(p, c.want) {
+			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
+		}
+	}
+}
+
 // native426 is a short 426: a rule that reads files whole.
 const native426 = `{"id": 426, "name": "rule_upload_content_whole", "description": "x", "rev": 1, "engine_min": 2,
  "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body", "when": {"method": ["POST"]},
@@ -1080,7 +1212,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "417", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "602", "612"}
+	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "610", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "417", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "602", "612"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)
