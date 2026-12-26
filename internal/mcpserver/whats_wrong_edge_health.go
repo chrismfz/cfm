@@ -82,7 +82,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"web-dnat-order":         "web traffic DNAT'd ahead of the edge",
 	"edge-reload-stale":      "edge reload did not take (old Lua, or the unit cannot reload)",
 	"served-cert":            "edge serves another certificate than the daemon's index",
-	"certs-serve":            "native certificate serve= next to a cfm-edge that cannot read it",
+	"certs-serve":            "the edge's certificate store is missing, or cfm-edge cannot read its line",
 	"waf-native-rules":       "native WAF rules the edge does not run",
 	"native-geo":             "the edge's country and ASN table",
 	"client-deny":            "the edge and the daemon differ on an armed client deny",

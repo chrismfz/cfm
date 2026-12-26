@@ -20,7 +20,28 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Removed
+- **The switches of the edge's move to its own certificate store.** cfm-edge's
+  store answers every handshake on all 8 nodes, and CFM's configuration has had
+  no other since 2026-12-26, so nothing is left to switch. Gone: `cfm edge
+  certs serve|blob|parse|native|alone|own` (they already refused; each now
+  answers with the usage), their start guard (`cfm-edge-certs-guard.sh`), the
+  daemon's one reload of the edge at its first certificates
+  (`CFM_SSLCOLLECTOR_RELOAD_EDGE_ON_READY`), and the file with the old Lua
+  store's settings. `SSLCOLLECTOR_OFFLINE_CACHE` in `cfm.conf` is accepted and
+  ignored. Which certificate a visitor gets does not change. The way back is the
+  package 2026.12.25-1.195219, the last with the Lua store and working
+  switches; the steps and the code are in `edge-native/0002-certificate-store`.
+
+### Changed
+- **`edge_health` reads the certificate store as it is now.** `certs-serve`
+  warns when the edge's live configuration is older than CFM's, or when
+  the installed or the running cfm-edge cannot read its line; it no longer
+  looks at `/etc/cfm-edge/cfm-certs.conf`. `certs-native-fresh` always counts a
+  store left behind the daemon as critical, since nothing stands behind it.
+  `cfm edge certs` says the same in one line. The hints of both named "the
+  previous CFM package" as the way back, which since 2026-12-26 has no Lua store
+  either: they now name the right one.
 
 ## 2026.12.26
 

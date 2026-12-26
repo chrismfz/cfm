@@ -35,6 +35,19 @@ It gave every TLS handshake its certificate, by the name the client asked for:
 Since 2026-12 it also carried the switches of the move: comparing with the
 native store (3a), serving from it (3b), and sleeping behind it (4b).
 
+**What stood around it** left one step later (2026-12-26). It is not copied
+here: read it at `496f6a8`, the last `main` that had it (`git show
+496f6a8:<path>`).
+
+| Path at `496f6a8` | What it was |
+|---|---|
+| `internal/edgecli/certs.go` | `cfm edge certs serve\|blob\|parse\|native\|alone\|own on\|off`: they edited `/etc/cfm-edge/cfm-certs.conf`, reloaded, and watched the new workers |
+| `internal/edgecerts/edgecerts.go` | the reader and editor of that drop-in |
+| `scripts/cfm-edge-certs-guard.sh` | took a parameter out of the drop-in when the installed cfm-edge did not know it: before every edge start (`configs/cfm-edge-listen-v6.service`) and in the package deploy |
+| `internal/apiserver/edge_health_certs_serve.go`, `edge_health_certs_native.go` | checks K and L for the drop-in's phases |
+| `internal/sslcollector/reload_edge.go` | one reload of the edge once the daemon had its first certificates |
+| `internal/sslcollector/token.go` (`WriteLuaConfig`) | wrote `cfm_sslcollector_config.lua` from `SSLCOLLECTOR_OFFLINE_CACHE` |
+
 ## Why it moved
 
 - **Memory.** Every worker had its own parsed copy, and LuaJIT held about three
@@ -86,9 +99,9 @@ in the first night, no wrong certificate, no crash.
 
 ## Rollback
 
-**First choice: install the previous CFM package.** The last with the Lua is
-2026.12.25-1.195219, or any later build of `f994875` or before. Its
-configuration reads `/etc/cfm-edge/cfm-certs.conf` again, which this change
+**First choice: install the last CFM package with the Lua.** That is
+2026.12.25-1.195219 (or any build of `f994875` or before); no package after it
+has the Lua. Its configuration reads `/etc/cfm-edge/cfm-certs.conf` again, which this change
 left on the node. With `own=on` in it the native store still answers: `cfm edge
 certs own off` then gives phase 4b (the Lua wakes when the native store cannot
 serve), and `cfm edge certs native off` the Lua for every handshake.
@@ -110,17 +123,19 @@ serve), and `cfm edge certs native off` the Lua for every handshake.
      and `ready=` / `version=` from `sslcache`
 3. **The native side:** nothing decides twice. With the include back, the
    node's drop-in says who answers. `cfm edge certs native off` everywhere
-   makes the Lua the only one.
+   makes the Lua the only one. That needs the switches back: the six paths
+   above, from `496f6a8`, with their tests and the guard's two callers.
 4. **The package guard:** take `cfm-lua-certs-guard` out of the spec's `%pre`,
    out of `packaging/debian/DEBIAN/preinst` and out of
    `check_package_lua_delivery.sh`: it refuses a node that uses the module.
-   `luaStoreGone` (`internal/edgecli/certs.go`) sees the file by itself.
+   `luaStoreGone` (`internal/edgecli/certs.go` at `496f6a8`) sees the file by
+   itself.
    Take out the rpm `Conflicts` and deb `Breaks` on the older cfm-edge only if
    one has to be installed.
 5. **The readers:** `sslcache_stats` in `cfm_stats.lua` and its cards in
    `dashboard.js` (`git log -p -- internal/webui/static/assets/dashboard.js`).
-   `cfm edge certs`, `edge_health` K / L and the start guard still know the
-   older configurations: `edgecerts.Shipped` reads the live one.
+   Without the paths of step 3, `cfm edge certs` and `edge_health` K / L know
+   CFM's current configuration only.
 6. **The tests:** `original/tests/` to `scripts/tests/`, and the Lua
    configuration's checks in `check_angie_panel_ssl_hooks.sh`,
    `check_shared_lua_layout.sh` and `check_package_proxy_config_deploy.sh`

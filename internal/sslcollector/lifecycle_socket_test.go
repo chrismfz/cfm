@@ -41,7 +41,6 @@ func newTestLifecycle(t *testing.T, col *Collector) *SockLifecycle {
 	lc := NewSockLifecycle(col)
 	d := t.TempDir()
 	lc.luaTokenPath = filepath.Join(d, "cfm_token.lua")
-	lc.luaConfigPath = filepath.Join(d, "cfm_sslcollector_config.lua")
 	return lc
 }
 

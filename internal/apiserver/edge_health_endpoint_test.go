@@ -545,9 +545,11 @@ func stubEdgeHealth(t *testing.T) func() {
 	}
 	// Check J: an edge that serves the index's certificate for every name.
 	restoreCerts := stubServedCertHealthy(t)
-	// Check K: no native certificate store.
+	// Check K: the store is on, and both binaries read its line.
 	oServe := edgeHealthCertsServe
-	edgeHealthCertsServe = func(context.Context, string) edgecerts.State { return edgecerts.State{} }
+	edgeHealthCertsServe = func(context.Context, string) edgecerts.State {
+		return edgecerts.State{Conf: true, Line: "cfm_certs_shadow /d own=on;", Own: true, MasterPID: 1}
+	}
 	// Check M: the native WAF engine is off.
 	oWAFDrop := edgeHealthWAFDropIn
 	edgeHealthWAFDropIn = filepath.Join(t.TempDir(), "absent-cfm-waf.conf")

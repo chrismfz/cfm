@@ -100,7 +100,6 @@ type SSLCollectorSockConfig struct {
 	LuaTokenPath string        // SSLCOLLECTOR_LUA_TOKEN_PATH (default /var/lib/cfm/lua/cfm_token.lua)
 	PEMTTL       time.Duration // SSLCOLLECTOR_SOCK_PEM_TTL (default 10m)
 	PEMMax       int           // SSLCOLLECTOR_SOCK_PEM_MAX (default 50000)
-	OfflineCache *bool         // SSLCOLLECTOR_OFFLINE_CACHE (default true — snapshot keeps certs warm across cfm-offline nginx restarts)
 }
 
 type ClamConfig struct {
@@ -1100,9 +1099,6 @@ func ParseCFMConf(r io.Reader) (*Config, error) {
 			}
 		case "SSLCOLLECTOR_SOCK_PEM_MAX":
 			cfg.SSLCollectorSock.PEMMax = parseInt(val)
-		case "SSLCOLLECTOR_OFFLINE_CACHE":
-			b := parseBool(val)
-			cfg.SSLCollectorSock.OfflineCache = &b
 
 		case "WAF_LOG_STDOUT":
 			cfg.Logging.WAFStdout = parseBool(val)

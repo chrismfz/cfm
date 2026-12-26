@@ -15,10 +15,9 @@ import (
 	"cfm/internal/logging"
 )
 
-// SharedLuaTokenPath is the edge's copy of the socket token (cfm_token.lua),
-// rewritten with the served token on every config apply.
+// SharedLuaTokenPath is the copy of the socket token CFM's own tools read
+// (cfm_token.lua; the name is from the edge's Lua store), rewritten with the served token on every config apply.
 const SharedLuaTokenPath = "/var/lib/cfm/lua/cfm_token.lua"
-const sharedLuaConfigPath = "/var/lib/cfm/lua/cfm_sslcollector_config.lua"
 
 // Respawn backoff bounds for a socket server that keeps exiting unexpectedly
 // (a persistently unbindable path: stale socket, missing parent dir, EADDRINUSE).
@@ -63,11 +62,10 @@ func sockBackoff(fail int) time.Duration {
 type SockLifecycle struct {
 	col *Collector
 
-	// Shared-Lua output paths. Default to the fixed sharedLua*Path consts in
-	// NewSockLifecycle; overridable so tests never write the LIVE token file that
-	// running edge workers read (which would break socket auth on a root host).
-	luaTokenPath  string
-	luaConfigPath string
+	// The token's copy. Defaults to SharedLuaTokenPath in NewSockLifecycle;
+	// overridable so tests never write the LIVE one that `cfm ssl`, `cfm
+	// status` and `cfm health` read.
+	luaTokenPath string
 
 	mu          sync.Mutex
 	cancel      context.CancelFunc
@@ -91,9 +89,8 @@ type SockLifecycle struct {
 // col is the shared Collector instance created once at daemon startup.
 func NewSockLifecycle(col *Collector) *SockLifecycle {
 	return &SockLifecycle{
-		col:           col,
-		luaTokenPath:  SharedLuaTokenPath,
-		luaConfigPath: sharedLuaConfigPath,
+		col:          col,
+		luaTokenPath: SharedLuaTokenPath,
 	}
 }
 
@@ -116,7 +113,8 @@ func CfmGroupID() int {
 // hostsecrets: the per-host store /var/lib/cfm/secrets/sslcollector_sock_token,
 // created once from the cfm.conf SSLCOLLECTOR_SOCK_TOKEN value (the migration)
 // or generated. cfm.conf is never written. The token is mirrored to
-// /var/lib/cfm/lua/cfm_token.lua so cfm-edge can read it.
+// /var/lib/cfm/lua/cfm_token.lua, where CFM's own tools read it (no edge
+// code has since 2026-12-25).
 func (l *SockLifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.SSLCollectorSockConfig) {
 	// Fast exit after Stop() — don't do token I/O or (re)spawn a shut-down server.
 	l.mu.Lock()
@@ -180,11 +178,6 @@ func (l *SockLifecycle) ApplyConfig(ctx context.Context, cfg *cfgpkg.SSLCollecto
 				logging.Logf("[sslcollector] failed to write lua token path=%s: %v", l.luaTokenPath, werr)
 			} else {
 				logging.Logf("[sslcollector] wrote lua token path=%s", l.luaTokenPath)
-			}
-			// Write per-daemon runtime flags so Lua workers pick them up at init.
-			offlineCache := cfg.OfflineCache == nil || *cfg.OfflineCache
-			if werr := WriteLuaConfig(l.luaConfigPath, offlineCache, gid); werr != nil {
-				logging.Logf("[sslcollector] failed to write lua config path=%s: %v", l.luaConfigPath, werr)
 			}
 		}
 	}

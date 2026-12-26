@@ -228,7 +228,7 @@ panel WAF, decision and challenge. [`docs/panel-dnat.md`](docs/panel-dnat.md)
 
 ### SSLCollector
 Finds certificates on disk (cPanel, DirectAdmin, Plesk, Let's Encrypt, …)
-and serves them to the edge over a unix socket for per-SNI loading.
+and writes them for the edge, whose own store answers every TLS handshake.
 [`docs/ssl-collector.md`](docs/ssl-collector.md)
 
 ### ClamAV upload scanning

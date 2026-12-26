@@ -4,10 +4,9 @@ package apiserver
 // (`served-cert`)?
 //
 // The edge chooses a certificate per SNI from its own copy of the daemon's
-// index (cfm-edge's native store; sslcollector.lua before 2026-12-25). Nothing checked that copy against the daemon: a store left
-// on an old version, a pair it kept (`keep_old`, `merge_shrink`), a worker
-// that never took a new version, or no certificate at all (nginx's default)
-// went unseen until a visitor hit it. This check asks the edge itself: a TLS
+// index (cfm-edge's own store). Without this check, a store left on an old
+// version, a pair it kept, or no certificate at all (nginx's default) goes
+// unseen until a visitor hits it. This check asks the edge itself: a TLS
 // handshake on the edge's HTTPS listener (127.0.0.1, the DNAT target) per
 // sampled name, the leaf's sha256 compared with the index's fingerprint.
 // Only the handshake: no request is sent, so nothing is logged or counted as
@@ -18,19 +17,17 @@ package apiserver
 // random exact names, then random wildcard zones through a made-up label.
 // The comparison waits until the index's version has been stable for
 // edgeHealthCertSettle and the edge reports that version (/__ssl_debug), so
-// a renewal the workers are still fetching is not a finding. The edge's
-// version is one shared key that the FIRST worker to poll /stats sets, before
-// any worker has taken the new dump in: a match says the edge's polling sees
-// the version, not that every worker holds it (the sampled handshakes say
-// that). A mismatch past edgeHealthCertBehind therefore means the edge's
-// /stats polling is failing (socket, token, backoff).
+// a renewal on its way to the edge is not a finding. The store is one per
+// node, so its version is every worker's. A mismatch past
+// edgeHealthCertBehind means that the store does not take the daemon's file
+// (certs-native-fresh, check L, says more).
 //
 // Severity: a served certificate that does not cover the name, has expired
 // or is not valid yet, or a handshake the edge refused with an alert, where
 // the index holds a valid one, is `critical` (visitors get a certificate
 // error or cannot connect); any other difference (a valid certificate for
 // the name, just not the index's: an older copy the edge kept) is `warn`, as
-// is a handshake that failed otherwise, and an edge whose /stats polling is
+// is a handshake that failed otherwise, and an edge whose store is
 // behind (still probed: that is when it serves an expired copy). A probe
 // that cannot be made (no TCP connection, out of time) is `unknown`, never
 // `ok`.
@@ -58,7 +55,7 @@ import (
 
 const (
 	// edgeHealthCertSettle: how long a new index version is left to the
-	// edge's workers (they poll every 10 s and fetch the dump) before served
+	// edge's store (it looks at the daemon's file every 10 s) before served
 	// certificates are compared with it.
 	edgeHealthCertSettle = 2 * time.Minute
 	// edgeHealthCertBehind: an edge that still reports another version this
@@ -465,21 +462,21 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 			ev, "check that the edge answers on 127.0.0.1:"+itoa(httpPort)+" (the DNAT health probe uses the same URL)")
 	}
 	ev["edge_ready"], ev["edge_version"] = ready, edgeVer
-	// No version or not ready: the edge has just (re)started and its workers
-	// have not seeded yet (they serve nginx's fallback until they do), or it
-	// never ingested. Not a comparison either way, and never "behind".
+	// No version or not ready: the edge has just (re)started and its store
+	// has not loaded yet (it serves nginx's fallback until it has), or it
+	// never took the file. Not a comparison either way, and never "behind".
 	if !ready || edgeVer == "-" {
-		return sev.add(check, "unknown", "the edge's certificate store reports no version yet (ready="+fmt.Sprint(ready)+"): it has just started, or its workers never took the daemon's certificates in",
-			ev, "run it again in a minute; if it stays so, edge_error_tail with `sslcollector` shows why the workers do not ingest")
+		return sev.add(check, "unknown", "the edge's certificate store reports no version yet (ready="+fmt.Sprint(ready)+"): it has just started, or its store never took the daemon's certificates in",
+			ev, "run it again in a minute; if it stays so, edge_error_tail with `cfm_certs_shadow` shows why the file is not taken")
 	}
 	age := now.Sub(idx.Since)
 	// behind: the edge has not seen the index's version for
 	// edgeHealthCertBehind. It is still probed: that is when it serves an old,
 	// maybe expired, certificate, and the probes name the hosts.
 	behind := ""
-	// With the Lua's store asleep (phase 4b) the version is the native
-	// store's, which holds the daemon's snapshot: during the shrink guard's
-	// hold that has a version of its own, and every name of the index.
+	// The version is the edge's store's, which holds the daemon's snapshot:
+	// during the shrink guard's hold that has a version of its own, and every
+	// name of the index.
 	held := false
 	if sslcollector.IsHeldVersion(edgeVer) {
 		snapVer, _, snapOK := edgeHealthSnapshotVersion()
@@ -499,13 +496,13 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 		}
 		if age < edgeHealthCertBehind {
 			ev["measured"] = false
-			return sev.add(check, "ok", "not compared: the daemon's index changed "+age.Truncate(time.Second).String()+" ago and the edge still reports another version (its workers poll /stats every 10 s; a finding after "+edgeHealthCertBehind.String()+")", ev, "")
+			return sev.add(check, "ok", "not compared: the daemon's index changed "+age.Truncate(time.Second).String()+" ago and the edge still reports another version (its store looks at the daemon's file every 10 s; a finding after "+edgeHealthCertBehind.String()+")", ev, "")
 		}
-		behind = "the edge reports certificate version " + edgeVer + " while the daemon's index has been " + idx.Version + " for " + age.Truncate(time.Minute).String() + ": no edge worker has seen the new version on the daemon's /stats, so its polling is failing and renewals and new sites since then are likely not served (where the Lua's store sleeps, alone=on: the native store has not taken the daemon's file, see certs-native-fresh)"
+		behind = "the edge reports certificate version " + edgeVer + " while the daemon's index has been " + idx.Version + " for " + age.Truncate(time.Minute).String() + ": its store has not taken the daemon's file, so renewals and new sites since then are likely not served (see certs-native-fresh)"
 		ev["edge_behind"] = true
 	} else if age < edgeHealthCertSettle {
 		ev["measured"] = false
-		return sev.add(check, "ok", "not compared yet: the index changed "+age.Truncate(time.Second).String()+" ago; each edge worker takes it on its own poll", ev, "")
+		return sev.add(check, "ok", "not compared yet: the index changed "+age.Truncate(time.Second).String()+" ago; the edge's store takes it within seconds", ev, "")
 	}
 
 	probes := edgeCertSample(idx, now)
@@ -605,12 +602,12 @@ func servedCertFinding(ctx context.Context, engine string, now time.Time, sev *s
 		parts = append(parts, itoa(len(wrong))+" name(s) served a certificate that does not cover them or has expired while the daemon holds a valid one ("+names(wrong)+"): visitors get a certificate error")
 	}
 	if len(differ) > 0 {
-		parts = append(parts, itoa(len(differ))+" name(s) served another certificate than the daemon's index names ("+names(differ)+"): an older copy the edge kept, or a worker on an old version")
+		parts = append(parts, itoa(len(differ))+" name(s) served another certificate than the daemon's index names ("+names(differ)+"): an older copy the edge kept")
 	}
 	if len(failed) > 0 {
 		parts = append(parts, itoa(len(failed))+" TLS handshake(s) with the edge failed ("+names(failed)+")")
 	}
-	next := "compare with `cfm ssl dump <name>` (the daemon's pair) and edge_error_tail `sslcollector` (the edge's ingest lines); a reload of the edge makes every worker seed its store from the daemon again"
+	next := "compare with `cfm ssl dump <name>` (the daemon's pair) and edge_error_tail `cfm_certs_shadow` (what the edge's store loaded or refused)"
 	switch {
 	case len(wrong) > 0 || len(refused) > 0:
 		return sev.add(check, "critical", strings.Join(parts, "; "), ev, next)

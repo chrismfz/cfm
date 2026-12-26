@@ -1003,16 +1003,10 @@ trap '' PIPE
 # dropped again by drop_test_created_cfmedge_logs.
 snapshot_cfmedge_logs
 CFMEDGE_BIN=$(find_first_executable cfm-edge /usr/sbin/cfm-edge || true)
-# Before any config test: a native-certificate `serve=` the installed
-# cfm-edge cannot read (a downgrade) would fail every test and reload. The
-# guard removes it then, and only then (docs/ssl-collector.md, "Phase 3b").
-guard_script=${CFM_EDGE_CERTS_GUARD_SCRIPT:-/usr/share/cfm/scripts/cfm-edge-certs-guard.sh}
-if [ -f "$guard_script" ]; then
-    sh "$guard_script" deploy || true
-fi
-# The same for the native WAF engine's drop-in (cfm edge waf on) and the
-# country and ASN table's (cfm edge geo on): a cfm-edge that does not know
-# cfm_waf_rules or cfm_geo_table refuses it, so it is moved aside first.
+# Before any config test: the native WAF engine's drop-in (cfm edge waf on) and
+# the country and ASN table's (cfm edge geo on). A cfm-edge that does not know
+# cfm_waf_rules or cfm_geo_table (a downgrade) refuses it, which would fail
+# every test and reload, so it is moved aside first.
 waf_guard_script=${CFM_EDGE_WAF_GUARD_SCRIPT:-/usr/share/cfm/scripts/cfm-edge-waf-guard.sh}
 if [ -f "$waf_guard_script" ]; then
     sh "$waf_guard_script" deploy || true

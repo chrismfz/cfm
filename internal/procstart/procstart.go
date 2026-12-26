@@ -1,11 +1,8 @@
 // Package procstart reads when a process started and which processes it
 // spawned, from /proc, timezone-free.
 //
-// It exists so the two callers that need a process's start time read it
-// the same way: the sslcollector's first-ready edge nudge (did the edge
-// start before the daemon was ready?) and edge_health's reload check (did
-// the edge's workers start before the Lua they should be running?). Both
-// once had to avoid `systemctl show ActiveEnterTimestamp`, which silently
+// edge_health's reload check needs it: did the edge's workers start before the
+// Lua they should be running? `systemctl show ActiveEnterTimestamp` silently
 // failed to parse on named zones like EEST/MSK.
 package procstart
 

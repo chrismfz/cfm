@@ -369,8 +369,8 @@ func setBodyDefault(d deps) int {
 		// CFM's drop-in on a cfm-edge without ngx_cfm (a downgrade to a build
 		// older than 2026-12-15): its config test fails, so the next reload
 		// or restart would. Take CFM's own file out (back to "not decided",
-		// on again once cfm-edge has the module), as cfm-edge-certs-guard.sh
-		// does for `serve=`; an operator's own file is left to them.
+		// on again once cfm-edge has the module), as cfm-edge-waf-guard.sh
+		// does for its directives; an operator's own file is left to them.
 		if err := os.Remove(bodyDropIn); err != nil {
 			fmt.Fprintf(d.errOut, "WARNING: edge body default: this cfm-edge has no ngx_cfm and %s could not be removed: %v; its config test fails until it goes\n", bodyDropIn, err)
 			return 1

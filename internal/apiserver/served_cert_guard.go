@@ -20,8 +20,7 @@ package apiserver
 //   - one name right takes the first back, whatever version the edge holds.
 //     A daemon restart keeps it (dnat.LoadServedCertsWrong).
 //
-// Only where own=on runs: elsewhere the Lua's store is behind the native
-// one, as before. It compares nothing, and counts nothing, unless the edge
+// Only where own=on is in the edge's configuration. It compares nothing, and counts nothing, unless the edge
 // holds the very version of the index and both have settled
 // (edgeHealthCertSettle): a renewal on its way is no wrong certificate. A
 // worker without a reader slot (native=busy) cannot say its version and is

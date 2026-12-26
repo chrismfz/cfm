@@ -446,7 +446,8 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   a ~53 MB store, 2 stores right after boot, before any traffic; a second
   collect changes nothing). Nothing in `sslcollector.lua` keeps them, so the
   references are in LuaJIT / lua-resty-core. Accepted as is (titan ~350 MB
-  PSS per worker, bounded); `docs/ssl-collector.md` has the numbers.
+  PSS per worker, bounded);
+  `edge-native/0002-certificate-store/original/ssl-collector.md` has the numbers.
   `malloc_trim` was tried (cfm#1771) and dropped: the memory is in use, not
   free.
 - **sslcollector: no hourly full re-ingest of an unchanged version** —
@@ -455,7 +456,7 @@ Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md
   forced `/dumpall`. Whole means its last ingest was a `replace` with every
   pair parsed, and `/stats` confirmed the version within 120s. After a merge
   the hourly fetch stays, and a 24h forced fetch remains the safety net
-  (`docs/ssl-collector.md`). Before: titan, 2026-12-16 12:00–18:00, 35
+  (`edge-native/0002-certificate-store/original/ssl-collector.md`). Before: titan, 2026-12-16 12:00–18:00, 35
   `/dumpall` ingests, 25 of them age-forced, for 2 versions. Read the same
   count after the deploy.
 - **sslcollector / ingest as an nginx module** — [idea, measure first].
@@ -796,9 +797,9 @@ carries it, then removed with its `edge-native/` record:
 
 1. **Certificates**: `sslcollector.lua` → `cfm_certs`. The shipped edge
    configuration has no Lua certificate code and the module left the package
-   (phase 4c, 2026-12-25; `edge-native/0002-certificate-store/`). Left: the
-   switches and guards of the phases before it (`cfm edge certs`, `edge_health`
-   K / L, `cfm-edge-certs-guard.sh`), once no node can go back to them.
+   (phase 4c, 2026-12-25; `edge-native/0002-certificate-store/`). The
+   switches and guards of the phases before it went on 2026-12-26. Left:
+   cfm-edge's side of them (its `NATIVE-CERTS.md`).
 2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. In progress
    (shadow on all 8; the rules as data next).
 3. **Request reading and decoding**: `php_request_fields`

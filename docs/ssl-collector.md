@@ -1,70 +1,41 @@
 # SSL Collector
 
 The SSL Collector (`internal/sslcollector`) finds the TLS certificates and
-keys on the host and hands them to the cfm-edge workers over a unix
-socket, so the edge selects a certificate per SNI at handshake time with no
-per-domain nginx config and no reload.
+keys on the host and writes them to one file for cfm-edge, which selects a
+certificate per SNI at handshake time with no per-domain nginx config and no
+reload.
 
 ---
 
 ## Architecture
 
-**Since phase 4c (2026-12-25), cfm-edge's own store does this, not the Lua.**
-CFM's edge configuration has the line `cfm_certs_shadow
-/var/lib/cfm/sslcollector/dump.json blob=on own=on;` and no Lua certificate
-code: cfm-edge reads the daemon's snapshot from the disk within seconds of a
-change, keeps one copy for all workers, and answers every handshake itself
-("Phase 4c, step B" and "step C" below). The daemon's half of this page (discovery, the
-index, the snapshot) is as ever. What the page says of the workers' Lua
-(`sslcollector.lua`: the diagram, the polling, `/dumpall`, `sslcache`) is
-history: the module left the package and is kept in
-`edge-native/0002-certificate-store/`, with the steps to put it back. The same
-goes for the phase 3 and 4a / 4b sections and their switches.
-
 ```
 cfm daemon (root)
-  │
-  │  unix socket 0660 root:cfm, /var/run/sslcollector.sock
-  │
+  │  scans, indexes, writes a snapshot at every change
   ▼
-cfm-edge worker (cfm user)
-  │
-  │  init_worker_by_lua_block  ← can yield / do I/O
-  │    start_background()
-  │      load_from_snapshot()  ← warms the store from dump.json (if offline cache on)
-  │      do_dumpall()          ← fetches ALL cert+key pairs via /dumpall
-  │      poll_stats()          ← background poll loop
-  │
-  │  ssl_certificate_by_lua_block  ← NO yield, NO I/O
-  │    M.set_cert()
-  │      _store["e:" .. sni], then "w:" suffixes  ← worker-local table lookup only
-  │      ssl.set_cert / ssl.set_priv_key on the pre-parsed DER
+/var/lib/cfm/sslcollector/dump.json (+ dump.blob, dump.manifest), 0640 root:cfm
+  │  looked at every 10 s by one worker
   ▼
-TLS handshake completes with the domain's certificate
+cfm-edge: `cfm_certs_shadow … blob=on own=on;` in cfm-edge.conf
+  │  one store per node, in shared memory; its own certificate callback
+  ▼
+TLS handshake (TCP, QUIC, the panel ports) with the domain's certificate:
+the exact name, else the longest wildcard, else the self-signed fallback
 ```
 
-### No I/O in the handshake path
-
-`M.set_cert()` performs no socket I/O and never yields, which is what makes
-it safe for HTTP/3 (QUIC). Every pair must already be in the worker's store
-before a handshake for that name; the background timers load it, the
-handshake only reads it. That is why `/dumpall` returns every `cert_pem` and
-`key_pem` in one payload. A name not in the store gets the static fallback
-`ssl_certificate` of the server block.
-
-### Worker-local store, not a shared dict
-
-Pairs live in a worker-local Lua table (`_store`), parsed to DER once at
-ingest. A shared dict (`ngx.shared.sslcache`, which this module uses only for
-`meta:*` health keys and locks) is enumerable by any Lua code in the process
-via `get_keys()`; a worker-local table is reachable only through this module.
+No Lua is involved. Until 2026-12-25 the edge's Lua (`sslcollector.lua`) did
+the edge's half, with a copy of every certificate in each worker, fetched over
+a unix socket. That module, this page as it was then (polling, ingests, the
+memory measurements, phases 2 to 4b of the move) and the way back are in
+`edge-native/0002-certificate-store/`. The native store's design is cfm-edge's
+`NATIVE-CERTS.md`.
 
 ---
 
 ## Discovery and freshness
 
-**1. The daemon picks up the cert** (`internal/sslcollector`, configured in
-`cmd/cfm/main.go`):
+**1. The daemon picks up the certificate** (`internal/sslcollector`, configured
+in `cmd/cfm/main.go`):
 
 | Mechanism | Cadence | Catches |
 |-----------|---------|---------|
@@ -107,53 +78,10 @@ dangles, drops the entry at once. A pair that stays broken leaves at the
 first Refresh after the 10 minutes (a watcher event, a stat-loop change or
 the hourly rescan).
 
-**2. The workers pull it** (`configs/lua/sslcollector.lua`):
-
-- Each worker polls `/stats` every 10s (`POLL_SECS_MIN`). Until the first
-  success it retries every 5s; after that failures back off by doubling up
-  to 10 minutes (`POLL_SECS_MAX`).
-- When the daemon's `Version` differs from the worker's, the worker fetches
-  `/dumpall` after `worker_id × step`, where step is
-  `min(2s, 20s / worker_count)` (`DUMPALL_STAGGER_SECS`,
-  `DUMPALL_STAGGER_WINDOW`): decoding a large list blocks a worker's event
-  loop for about a second, so the workers must not all stall at once.
-- A worker makes at most one version-triggered fetch per 30s
-  (`DUMPALL_MIN_GAP_SECS`) and none while one is scheduled or running or
-  once it holds the newest version. AutoSSL renews in bursts and the daemon
-  publishes a version per Refresh; the first change of a burst goes out on
-  the stagger alone, later ones fold into one fetch per gap.
-- The startup fetch and the age-forced fetch (a worker whose store is older
-  than 1h, `FORCE_DUMPALL_AFTER`, retried at most every 10 minutes across
-  workers) take the shared `lock:dumpall`; a version-triggered fetch does not.
-- The age-forced fetch is skipped while the worker holds, whole, the version
-  `/stats` still reports. The version hashes every pair's fingerprint, mtimes
-  and name mapping (`stats.go`), so the same version is the same store. The
-  skip needs all three of these:
-  - its last ingest was a `replace` with every pair parsed;
-  - `/stats` confirmed that version within 120s (`STATS_FRESH_SECS`);
-  - the store is under 24h old (`FORCE_DUMPALL_SAME_VERSION_AFTER`, the safety
-    net).
-
-  After a merge (an incomplete payload, a held shrink) the hourly fetch stays:
-  the same version can come complete later, and a lasting shrink is taken
-  that way. Measured before the change (titan, 2026-12-16, 12:00–18:00,
-  6 workers, 3 420 names): 35 `/dumpall` ingests, 25 of them age-forced,
-  for 2 versions.
-- A worker that has never ingested anything retries the snapshot on every poll.
-
-A new domain is live on every worker within about 30s (2s watcher debounce +
-≤10s poll + ≤20s stagger; longer for a change inside a burst, up to the 30s
-gap). The 1h fallbacks bound the worst case (24h for a worker that holds
-the reported version whole, which no later change can leave stale: a change
-is a new version).
-
-On a cold boot the edge usually starts before the daemon's socket is ready.
-Once the socket is bound and the index holds at least one entry, the daemon
-issues one `systemctl reload` of `cfm-edge` if that service started
-before that moment (`reload_edge.go`, `NudgeEdgeOnFirstReady`), so the
-workers re-run their init against a ready socket and snapshot. The
-`CFM_SSLCOLLECTOR_RELOAD_EDGE_ON_READY=0` environment variable (daemon
-environment) disables it.
+**2. The edge takes the file.** One worker looks at `dump.json` every 10 s and
+loads a new version in under a second; every worker then answers from it. A
+new domain or a renewal is live within about 15 s of its files landing on the
+disk.
 
 ---
 
@@ -162,91 +90,34 @@ environment) disables it.
 cannot serve it. It never enters the index, so another pair for the name can
 win; a pair indexed before keeps its entry for `buildFailCarry` (10 min),
 which covers a renewal caught between writing the certificate and the key. It
-is refused here and not when the payload is written: a pair left out there
-makes every payload incomplete (the edge then merges, and stops comparing and
-serving natively, for the whole node). Only a proven mismatch is refused: a
+is refused here and not when the snapshot is written: a pair left out there
+makes the file incomplete, and the edge then merges it instead of replacing
+what it holds. Only a proven mismatch is refused: a
 key Go cannot parse (encrypted, a curve it lacks) passes as before. A pair is
 checked again only when its certificate or its key file changes. The daemon's
 log says `pair refused: the key … is not the key of the certificate …`, once
 per change.
 
-## How an ingest updates the worker store
+## A complete snapshot replaces, an incomplete one is merged
 
-Each `/dumpall` or snapshot ingest builds a new table and, when it may,
-swaps it in whole, so a name the daemon dropped stops being served (an
-exact entry outranks a wildcard, so a stale exact entry would otherwise keep
-serving an old cert next to a new wildcard). Because a replace also strips
-every name the payload lacks, a payload replaces the store only when both
-hold:
+The edge replaces its whole store with a new snapshot, so a name the daemon
+dropped stops being served (an exact entry outranks a wildcard, so a stale
+exact entry would otherwise keep serving an old certificate next to a new
+wildcard). It does so only when the file says `"complete": true`. The daemon
+leaves out a name whose PEM it cannot read rather than send it empty, and
+(since 2026-12-18) a pair whose cert, key or chain file changed since the scan
+(mtime or size, read after the PEM: a renewal between the scan and the build
+would otherwise put the new PEM under the old version). Such a file is not
+complete, and the edge merges it into what it holds. A left-out changed pair
+is said on the snapshot's `wrote …` line (`not complete: N pair(s) changed
+since the scan`), and the build asks for a rescan at once (at most every 10 s,
+the gap doubling up to 5 min while the version does not move; the watcher also
+rescans a watched path within seconds), which moves the version. A file
+replaced with its mtime and size kept (`cp -p`, `rsync -a`, a restore) is not
+seen, by this check nor by the version.
 
-- **It says `"complete": true`.** The daemon leaves out a name whose PEM it
-  cannot read rather than send it empty, and (since 2026-12-18) a pair whose
-  cert, key or chain file changed since the scan (mtime or size, read after
-  the PEM: a renewal between the scan and the build would otherwise put the
-  new PEM under the old version); only this flag tells the edge that
-  something was left out. A left-out changed pair is said on the snapshot's
-  `wrote …` line (`not complete: N pair(s) changed since the scan`), and
-  the build asks for a rescan at once (at most every 10 s, the gap doubling
-  up to 5 min while the version does not move, as for a carried pair; the
-  watcher also rescans a watched path within seconds), which moves the
-  version. A file replaced with its mtime and size kept (`cp -p`, `rsync
-  -a`, a restore) is not seen, by this check nor by the version. A
-  `/dumpall` build that lacks only such pairs is shared by the workers for
-  its version (30 s), as a complete one is: during an AutoSSL run each
-  worker would otherwise build its own. The snapshot and the per-version `/dumpall` build
-  carry it; the last-resort streamed `/dumpall` (no room for a temp file)
-  never does. Every incomplete payload is merged into the store.
-- **It is not a sudden shrink.** A payload under two thirds of the last
-  payload taken is merged while the shrink is younger than an hour
-  (`SHRINK_HOLD_SECS`); a shrink that lasts is taken after that, at the next
-  version change or forced refresh. The baseline is the last payload taken
-  (a worker that has only merged so far uses its store size). The hold is
-  timed on the monotonic clock when `resty.core.time` provides it
-  (lua-resty-core 0.1.22+), else on the wall clock. Stores of fewer than 3
-  names are not guarded.
-
-A payload entry whose PEM is missing or does not parse keeps the worker's
-current pair for that name. A held shrink logs `merged, not replaced` and
-sets `meta:last_error`. Every ingest logs one line,
-`ingest src=… mode=replace|merge_shrink|merge_incomplete|none`.
-
-**A full GC after every ingest that changed the store.** Each pair is OpenSSL
-memory (the parsed X509 chain and EVP_PKEY) behind a few bytes of cdata, so
-LuaJIT's GC, which counts only those bytes, ran rarely, and the stores an
-ingest let go of piled up: titan (3513 names, 2026-11-23) had workers at
-410-530 MB PSS. In a container, 20 loads of 3000 pairs took a worker from 51
-to 238 MB RSS without it, and a late collect still left 215 MB (the freed
-memory is not returned to the OS once fragmented); with a collect right after
-each swap it stayed at 92 MB. The collect (`collect_released`) runs in the
-ingest's caller, `do_dumpall` (after the shared lock is released) or the
-snapshot load, once `ingest_dumpall` has returned: inside it the raw body
-(~20 MB on titan) and the decoded payload were still referenced and survived
-it. It runs only when the payload stored at least one pair, in a timer, but on
-the worker's own event loop: while it runs the worker serves nothing (~50 ms
-for 3000 pairs in a container; 85-300 ms on titan, 2026-11-24, on a ~500 MB
-heap, after an ingest that already blocks for about a second).
-
-**What still stays: ~3 stores in glibc's heap, not 1.** On titan (collect
-only, the night of 2026-11-23/24) a worker's RSS after each ingest rose in
-three steps (333 → 432 → 524 MB), then crept ~4 MB/h (535 → 573 MB over 9 h),
-and fell back to ~460 MB between ingests; ~290 MB of it is glibc's `[heap]`
-(the OpenSSL side). A faithful container repro (this module, a fake daemon on
-the socket, 3500 pairs, a 17.6 MB payload, real TLS traffic with ~250 open
-connections; 2026-11-24) read `mallinfo` after each ingest: **in use ~160 MB for
-a ~53 MB store**, steady from the second ingest, and 2 stores in use right after
-boot, before any traffic. A second collect changed nothing, so it is not the
-two-cycle finalizer delay. Nothing in this module keeps an old store; the
-references are outside it (LuaJIT / lua-resty-core), and finding them means
-LuaJIT internals. Accepted as is: the collect bounds it, and titan's workers
-went from 410-530 to ~350 MB PSS. `malloc_trim(0)` after the collect was tried
-(cfm#1771) and dropped: on titan and in the repro with traffic it returned
-nothing (`trim_ms` 0 at first, then ~30-40 ms for no RSS), the memory being in
-use, not free.
-
-The collect logs its own line,
-`gc src=dumpall|snapshot gc_ms= lua_kb= rss_mb=`: the wall time of the
-collect, the Lua heap after it, and the worker's resident set (from `/proc/self/status`), which is where the
-OpenSSL side shows.
+A pair the edge cannot parse keeps the name's previous pair. A large loss of
+names is held back by the daemon (the shrink guard below).
 
 ---
 
@@ -254,7 +125,7 @@ OpenSSL side shows.
 
 The daemon writes `/var/lib/cfm/sslcollector/dump.json` (mode `0640`,
 `root:cfm`) after a Refresh, through a randomly named temp file
-(`dump.json.tmp-*`, O_EXCL) renamed into place. Workers only read it. The
+(`dump.json.tmp-*`, O_EXCL) renamed into place. The edge only reads it. The
 write:
 
 - is skipped when the file on disk is already this version and complete
@@ -278,13 +149,11 @@ write:
   that another source still covers with a worse pair is not missing, so not
   held. `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1`
   drops the missing names at once. A file with held names has a version of
-  its own (`held-…`), never the index's: `/dumpall` does not stream it, and
-  3b does not serve natively from it against the Lua's store. Until
+  its own (`held-…`), never the index's: `/dumpall` does not stream it. Until
   2026-12-22 such a write was refused whole, renewals included, until the
   file was an hour old.
 
-With every write it also writes, for cfm-edge's native certificate store
-(cfm-edge ROADMAP.md §4, phase 3c), in this order and with the same mode:
+With every write it also writes, in this order and with the same mode:
 
 - `dump.blob`: the store's flat blob (`CFMCERT1`), byte for byte what
   cfm-edge's own encoder makes from this `dump.json` (`certblob.go`; its
@@ -300,15 +169,14 @@ With every write it also writes, for cfm-edge's native certificate store
 The edge takes the blob only when `dump.json`'s size and sha256 are the
 manifest's (and the blob's its own): a manifest an older daemon left
 behind names another JSON and is ignored, and the edge reads the JSON as
-before. Until cfm-edge reads it (its phase 3c steps 2 and 3), nothing
-reads either file. The Lua never does.
+before.
 
-`/dumpall` streams the snapshot when it is the current version. Otherwise
+`/dumpall` (CFM's own socket, below) streams the snapshot when it is the current version. Otherwise
 (between a Refresh's swap and its snapshot write, a write the guard
 refused, a failed write) it builds the payload once per version into an
 unlinked temp file next to the snapshot, serves it to every concurrent
 request and reuses it for 30s when complete. With no room for a temp file it
-streams the payload to the worker as it is written (never `complete`). The
+streams the payload as it is written (never `complete`). The
 payload is written entry by entry and is never whole in the daemon's memory;
 its header carries `version`, `generated_at`, `exact_n`, `wild_n` and
 `complete` ahead of the entries.
@@ -326,14 +194,14 @@ as it is.
 
 ## Socket endpoints
 
-Every endpoint requires the `X-SSLCollector-Token` header (403 without it);
+cfm-edge does not use the socket; `cfm ssl` and curl do. Every endpoint requires the `X-SSLCollector-Token` header (403 without it);
 the server refuses to start without a token.
 
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
-| `/dumpall` | GET | All cert+key pairs (exact + wildcard). Used by workers at startup, on a version change and on the age-forced refresh. |
+| `/dumpall` | GET | All cert+key pairs (exact + wildcard). |
 | `/cert?host=X` | GET | Cert+key (and metadata) for one hostname. Uses the in-process PEM cache (`SSLCOLLECTOR_SOCK_PEM_TTL` / `_MAX`). |
-| `/stats` | GET | Collector stats, including `Version`. Polled by every worker. |
+| `/stats` | GET | Collector stats, including `Version`. |
 | `/refresh` | POST | Runs a Refresh now (204). |
 | `/dump?host=X` | GET | The index entry for a host (paths, source, names, expiry; no PEM). |
 
@@ -346,25 +214,9 @@ the server refuses to start without a token.
   the daemon never writes it. To rotate: set the `cfm.conf` line to
   `placeholder`, delete the file, restart.
 - It is mirrored atomically to `/var/lib/cfm/lua/cfm_token.lua`
-  (`0640 root:cfm`) for the edge.
+  (`0640 root:cfm`), where `cfm ssl`, `cfm status` and `cfm health` read it
+  (a name from the Lua store's days: no edge code reads it).
 - It is compared in constant time (`crypto/subtle.ConstantTimeCompare`).
-
----
-
-## Offline snapshot (`SSLCOLLECTOR_OFFLINE_CACHE`)
-
-With the offline cache on (the default), a worker loads `dump.json` before
-its first `/dumpall`, so the edge serves every known certificate even when
-the daemon is down at edge start (upgrade, crash; `cfm.service` has
-`Restart=always`).
-
-`SSLCOLLECTOR_OFFLINE_CACHE = 0` only stops the **workers reading** the
-snapshot (the daemon passes it to them in
-`/var/lib/cfm/lua/cfm_sslcollector_config.lua`). Workers then serve the
-fallback cert until their first successful `/dumpall`. **The daemon still
-writes `dump.json`** (`Refresh` → `WriteSnapshot` does not read the knob) and
-`/dumpall` is served from it, so the knob does not keep key material off the
-disk.
 
 ---
 
@@ -373,29 +225,27 @@ disk.
 ### Trust boundary
 
 The `cfm` OS group is the trust boundary. The cfm daemon runs as root and
-writes the token and the socket; the cfm-edge workers run as the `cfm`
-user (`user cfm;` in the shipped conf; the CFM packages create it as a
-system user with `/sbin/nologin`) and
-read the token and connect to the socket. Nothing enforces that no other
-account joins the group; keep it that way.
+writes the snapshot, the token and the socket; the cfm-edge workers run as the
+`cfm` user (`user cfm;` in the shipped conf; the CFM packages create it as a
+system user with `/sbin/nologin`) and read the snapshot. Nothing enforces that
+no other account joins the group; keep it that way.
 
-| Scenario | Can reach socket? | Incremental risk from socket |
+| Scenario | Can reach the keys? | Incremental risk from the socket and the snapshot |
 |----------|------------------|------------------------------|
-| Remote attacker | No: the socket is local-only and no API exposes it | None |
+| Remote attacker | No: both are local-only and no API exposes them | None |
 | Local root | Yes | None: root reads the cert files directly |
-| Local account that joins the `cfm` group | Yes: can read the token and connect | Gains cert+key access |
-| nginx worker RCE | Yes | None: the worker already holds every pair in `_store` |
+| Local account that joins the `cfm` group | Yes: can read the snapshot and the token | Gains cert+key access |
+| nginx worker RCE | Yes | None: the worker already has every pair in shared memory |
 
 ### The snapshot file
 
-`dump.json` (`0640 root:cfm`) holds the cert+key pairs of every hosted
-domain. Unlike the socket it needs no token or live daemon: anything that can
-read a file as the `cfm` group gets every key. As above,
-`SSLCOLLECTOR_OFFLINE_CACHE = 0` does not remove it.
+`dump.json` and `dump.blob` (`0640 root:cfm`) hold the cert+key pairs of every
+hosted domain. Unlike the socket they need no token or live daemon: anything
+that can read a file as the `cfm` group gets every key.
 
 ### Hardening options (not implemented)
 
-Referenced from `socketapi.go` and `sslcollector.lua`:
+Referenced from `socketapi.go`:
 
 1. **SO_PEERCRED.** Verify the connecting process's UID with
    `getsockopt(SO_PEERCRED)` (in `ServeSock` / `authOK`) instead of a
@@ -403,405 +253,30 @@ Referenced from `socketapi.go` and `sslcollector.lua`:
    token" vector; does nothing against a compromised worker, which already
    holds the keys.
 2. **Encrypted snapshot.** Encrypt `dump.json` with a key only the running
-   daemon holds (e.g. generated per start under `/run`), handed to workers
-   over the socket. The file alone becomes useless; but with the daemon down
-   the workers cannot decrypt it, so the warm-restart benefit is lost exactly
-   when it matters.
+   daemon holds (e.g. generated per start under `/run`) and hands to the
+   edge. The file alone becomes useless; but with the daemon down an edge that
+   starts cannot decrypt it, and has no certificate at all.
 
 ---
 
-## Native shadow store (cfm-edge, phase 2)
+## The edge's own store (phase 4c)
 
-cfm-edge's `ngx_cfm` carries a native copy of this store (`cfm_certs_shadow`,
-cfm-edge ROADMAP §4; in every cfm-edge since 2026-12-17, off by default). In
-shadow it reads the same `dump.json` with the same rules as `sslcollector.lua`
-(names, wildcards, `complete`, `merge_incomplete`, `mode=none`), once per node,
-into shared memory, and every worker checks what it reads. **It serves
-nothing: the Lua above still chooses every certificate.** It reads only a
-regular, root-owned file writable by its owner alone (the daemon's
-`0640 root:cfm`), never through a symlink.
-
-On a canary, by hand (nothing in CFM writes this file yet):
+`configs/cfm-edge.conf` holds the line, for every node, a new one included:
 
 ```
-echo 'cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json;' > /etc/cfm-edge/cfm-certs.conf
-cfm-edge -t && systemctl reload cfm-edge
+cfm_certs_shadow /var/lib/cfm/sslcollector/dump.json blob=on own=on;
 ```
 
-Read, at every new version (all at warn, so a node's log shows them):
+`own=on`: the certificate callback is cfm-edge's own, on every TLS server.
+`blob=on`: it loads the daemon's ready-made `dump.blob` when the manifest binds
+it to the JSON just read, and parses the JSON otherwise. Either way every pair
+is parsed with OpenSSL at load. No other store stands behind it, and nothing
+switches it: `cfm edge certs` only says whether it is on and whether the
+installed and the running cfm-edge can read the line.
 
-- `ngx_cfm: cfm_certs_shadow: loaded ver=… complete=… mode=… exact=… wild=… ok=… fail=… pairs=… bytes=… gen=… ms=…`
-  next to the same version's `[sslcollector] ingest … reported_exact=… reported_wild=… ok=… fail=… mode=… ver=…`:
-  the version and the counts must agree (one `loaded` per node, one `ingest`
-  per worker); `ms=` is the load's cost in the one worker that did it;
-- no `check FAILED`, no `refused`, no `[alert]`, no worker exit by signal.
-
-Off: `rm /etc/cfm-edge/cfm-certs.conf && cfm-edge -t && systemctl reload cfm-edge`.
-A cfm-edge older than 2026-12-17 refuses the directive: remove the file
-before installing one.
-
-### Phase 3a: the Lua compares, per name, in live traffic
-
-With a cfm-edge that exports `cfm_certs_lookup_v1` (the 3a build, cfm-edge
-#67) and the drop-in above, `sslcollector.lua` asks the native store on one
-handshake in 64 (per worker), **after** it has chosen and set its own
-certificate, and compares the two answers. It still serves only from its own
-store; the comparison runs under `pcall` and only reads.
-
-- **Same pair** means the same entry (`e:<host>` or `w:<suffix>`) and the
-  same digest of the `cert_pem` string (leaf and chain, the bytes of the
-  dump). The Lua takes the digest at ingest (`ngx.md5`, once per distinct
-  PEM) and of the certificate the native lookup copies. Not the dump's
-  `fingerprint`: that is the leaf's sha256 from the daemon's scan, read at
-  another time than the PEM, and blind to a chain-only change.
-- **Compared only when both should agree:** the native answer is a hit or a
-  miss, its version is this worker's own (`_worker_version`), this worker's
-  last ingest replaced its store with a complete payload, none of the names
-  `set_cert` could reach for this SNI (its exact name, its wildcard
-  suffixes) is a pair that ingest could not take (one that did not parse,
-  or had no PEM: it kept its old pair, or none), and the native answer's
-  `flags` is 0 (any bit skips: a merge, an incomplete dump, a refused
-  pair, or a reason a later cfm-edge adds). Otherwise the handshake counts
-  as `skipped`; a busy store lock, an empty store, a short buffer (the
-  buffer starts at 16 KB and doubles, up to 64 KB, with one retry per
-  call) or a damaged blob count as `busy` / `empty` / `short` / `bad`,
-  never as a disagreement. Since 2026-12-18 a pair the Lua could not take
-  skips only the names it reaches, not the whole worker.
-- **The key is compared too** (since 2026-12-18), by a digest: the lookup
-  copies the key (`opts` 1), its md5 is taken straight from the buffer
-  with resty.core's `ngx_http_lua_ffi_md5` (no Lua string is made of the
-  native copy; the payload's own `key_pem` was a Lua string already), and
-  the buffer is zeroed after every call (and before it is
-  replaced by a larger one). The Lua's own digest is of the `key_pem`
-  string the payload already holds, taken at ingest. Without that symbol
-  only the certificate is compared.
-- **Cost:** a digest per distinct PEM at each ingest while the worker may
-  compare (earth: ~1050 distinct PEMs, some 15 ms per ingest; also on a 3a
-  cfm-edge without the drop-in, until its first sampled handshake turns the
-  comparison off), and on a sampled handshake a lookup (tens of µs under the
-  store's lock) and one digest.
-- **Without the drop-in** the lookup answers "not configured" and the worker
-  stops asking (one info line); **an older cfm-edge** has no symbol and
-  nothing is asked. An error in the comparison stops that worker asking and
-  is logged at error; the handshake is served as before.
-
-Read (warn):
-
-- `[sslcollector] native compare: compared=… agree=… disagree=… skipped=… busy=… empty=… short=… bad=… sample=1/64 callback=off ver=…`
-  every 10 min per worker that compared: `disagree=0` is the expected
-  reading; `busy` should stay a small share (a publish, or another worker's
-  lookup, holds the lock for moments);
-- `[sslcollector] native disagrees sni=… lua=<entry>/<digest> native=<entry>/<digest> key=same|differs|- ver=… gen=… (N since last line)`:
-  at most one line a minute per worker, the SNI sanitised (a miss is
-  reachable with any SNI). Each one is a name the two stores answer
-  differently while they claim the same version: compare `cfm ssl dump
-  <name>` with the native `loaded` line of that version. Until 2026-12-18
-  one benign cause was known: the version hashes the scan's metadata, not
-  the PEM bytes, and each payload build reads the files again, so a file
-  rewritten between the scan and a build gave the same version two
-  different PEMs. A build now leaves such a pair out (above), so any
-  disagreement is worth reading. Under `serve=on` a handshake whose two
-  pairs differ (`why=disagree`) writes this line too, sampled or not, at the
-  same rate limit (since 2026-12-22).
-
-Off: remove the drop-in (above); the Lua alone then serves and compares
-nothing.
-
-### Phase 3b: the native store serves (off until `serve=on`)
-
-With cfm-edge's 3b build (cfm-edge #75: `cfm_certs_serve_v1`, a lookup that
-copies no PEM) `set_cert` can serve the native store's objects. It does so
-only when the drop-in says `serve=on` (`cfm_certs_shadow ... serve=on;`, read
-once per worker on its first handshake), and then only for **the pair this
-worker's own store would serve**: the same entry, the same certificate and
-key digests (the operator's decision, cfm-edge ROADMAP §4). The design and
-the reasons are in cfm-edge's ROADMAP §4 "3b design".
-
-- **The order:** this worker's own lookup first. On a miss the native store
-  is never asked to serve. Then, under `pcall`: the 3a terms (the worker's
-  version, flags 0, a replaced store, no unclean name), one lookup without
-  PEMs, the objects from a per-worker cache, and the digests compared.
-  Only with both objects ready does it `clear_certs` and set them. Any
-  failure after the clear (a `set_cert` / `set_priv_key` that returns nil,
-  OpenSSL refusing the key) clears again and sets this worker's own pair in
-  the same handshake (`set_fail`). An error, or one failed set, turns native
-  serving off in that worker (an ERR line says so).
-- **The cache:** one native generation and one version, held as numbers and
-  strings, never as a `uint64` cdata key. It maps names to the pair's
-  digests, and digests to the objects, so one object serves every name of a
-  pair. The objects are parsed from the lookup's buffer
-  (`ngx_http_lua_ffi_parse_pem_cert` / `_priv_key`, so no Lua string is
-  made of the native key), and the buffer is zeroed after every call. The
-  cache is dropped whole when the generation or the version moves: it is
-  detached in the handshake, and the objects are freed in a timer (no
-  collect in the handshake). Over 4096 pairs (a certificate chain and a
-  key each) this worker serves its own pair (no eviction, and the name is
-  remembered, so it costs one lookup without PEMs per handshake, not a
-  fill, until the cache moves); a pair whose
-  digests are not this worker's is never parsed nor counted, and one that
-  does not parse is remembered and not parsed again for that generation;
-  so is a pair past the 64 KB buffer (`short`), which then costs one
-  lookup without PEMs per handshake, not a key copied into the buffer.
-- **Shadow while the switch is off:** on the 3a sample the same path runs
-  (the lookup without PEMs, the fill, the parse, the digests) and never sets.
-  Its results are in the summary's `shadow=`. This is how the new cfm-edge
-  paths run on the canaries before any node serves. The shadow keeps the
-  objects it built, per worker, until the generation moves: up to one more
-  parsed copy of the sampled pairs next to the worker's own store (worker
-  RSS). An error in the shadow turns the shadow off in that worker, never
-  the 3a comparison: the summary keeps its 3b part (`shadow=error:1`, an
-  ERR line says why) and the shadow's objects are released.
-- **Reading:** the 3a summary line gains
-  `| 3b serve=on|off native=N lua=M why=<reason:count,...> set_fail=N
-  us_native=p50/p99 us_lua=p50/p99 shadow=<result:count,...> cache=N`.
-  `why` is why this worker's own pair was served while the switch was on:
-  `nodigest`, `unclean`, `miss`, `busy`, `empty`, `short`, `bad`, `notconf`,
-  `args` (a cfm-edge without the no-PEM lookup), `version`, `flags`,
-  `disagree`, `moved` (the generation moved between the two asks),
-  `refill` (a name whose memo met another pair that this worker's store
-  has since taken at the same version: forgotten, filled at the next
-  handshake), `short` (a pair past the 64 KB buffer), `cap`,
-  `parse`, `error`; `moved` is any change between the two asks of a fill
-  (generation, version, flags or entry). The µs run from the end of this
-  worker's own lookup to the certificate set (the monotonic clock, through
-  FFI under a name of its own, so no other declaration of `clock_gettime`
-  can break it), a reservoir of 256 per path per window; `us_lua` counts
-  only handshakes with no native attempt before (with the switch off: every
-  one, the baseline). With the switch on, `us_lua` is therefore empty in a
-  worker that tries every handshake, and a handshake the native path
-  declined (any `why`) is timed in neither list: compare `us_native` with
-  the same node's `us_lua` from before the switch. `serve=off(set_fail)` /
-  `off(error)` names a worker that turned it off itself; from then on the
-  shadow runs in that worker as with the switch off (after `off(error)` it
-  will likely fail the same way: `shadow=error:1` next to it). Resumed
-  handshakes do not run the callback.
-- **Turning it on and off:** `cfm edge certs serve on` / `off`;
-  `cfm edge certs` says off, shadow or serving (also a line of `cfm edge`).
-  `serve on` is refused unless the drop-in is there (the store runs in
-  shadow), `cfm-edge.service` runs, and both the installed binary and the
-  running master (`/proc/<pid>/exe`) export `cfm_certs_serve_v1`, and the
-  installed cfm-edge carries its own downgrade guard
-  (`/usr/lib/cfm-edge/certs-serve-guard-<version>.sh`: its package removes
-  `serve=` when another cfm-edge replaces it with a binary that lacks the
-  symbol, and on its removal; 20261218.150211 and older do not). It edits
-  only the `serve=` of the drop-in's one `cfm_certs_shadow` line (through a
-  symlink, its target; the operator's comments and other parameters stay; a
-  drop-in of another shape is refused, to edit by hand), runs `cfm-edge -t`,
-  reloads, and watches the error log for 20 s, counting only the workers the
-  reload started:
-  - each new worker says `native serving on in this worker` at its first
-    handshake;
-  - a new worker dying on a signal puts the old file back and reloads again
-    at once (serving off), and the command fails;
-  - an `[emerg]` (the master refusing the new configuration: it runs the old
-    one) puts the old file back, so the file says what runs;
-  - a new worker turning it off itself (`native serving off`, `native set
-    failed`) fails the command; that worker serves its own pairs.
-  A failed test or reload puts the old file back. `serve off` removes every
-  `serve=` outside a comment, whatever the line's shape (it never writes
-  `serve=off`, which an older cfm-edge refuses too), tests and reloads,
-  whatever the binaries. It needs the configuration to pass its test like
-  any reload: when something else fails it, `serve=` is removed but the
-  running workers serve natively until that is fixed and the edge reloads.
-  The drop-in itself (the store on or off) stays the operator's: the command
-  never creates or removes it. Do not edit `serve=` by hand.
-- **Before a downgrade:** run `cfm edge certs serve off` before installing
-  an older cfm-edge (one without `cfm_certs_serve_v1`) or an older CFM (one
-  without this command; its Lua never serves natively anyway). Every config
-  test of an older cfm-edge fails on `serve=`: with the edge still running
-  that is every reload, and its package does not restart into it.
-- **The guard:** `scripts/cfm-edge-certs-guard.sh` runs before every start of
-  the edge (first in `cfm-edge-listen-v6.service`, before any config test)
-  and from the package deploy (before the edge config is tested). When the
-  installed binary lacks `cfm_certs_serve_v1` it removes every `serve=`
-  outside a comment, on any line, with a WARNING line, so the store goes
-  back to shadow instead of the edge failing its start. It changes nothing
-  when it cannot read the binary or the drop-in. It runs only while this
-  CFM's units are installed: an older CFM takes it away, hence the step
-  above. `edge_health` check K (`certs-serve`) warns while the drop-in has
-  `serve=` and the installed binary or the running master lacks the symbol,
-  and also when no edge runs and the installed binary lacks it (the edge
-  cannot start) (`docs/edge-health.md`).
-
-### Phase 3c: the daemon's blob (step 3: `blob=on`)
-
-The snapshot writes `dump.blob` and `dump.manifest` with `dump.json` (step 1,
-above). cfm-edge's loader compares the blob with its own reading of the JSON
-on every load (step 2: `blob=same|...` on its `loaded` line), and with
-`blob=on` in the drop-in loads it in place of the parse (step 3): a blob the
-manifest binds to the JSON just read (its size and sha256) that opens at the
-manifest's version and holds a name is published as it is (`blob=used`),
-merged into what is loaded for an incomplete dump. No manifest, an unbound
-one, or any failed check parses the JSON as before. The Lua reads the JSON
-as always; nothing here changes what it serves.
-
-- **Turning it on and off:** `cfm edge certs blob on` / `off`; `cfm edge
-  certs` shows `blob=on`. `on` is refused on the same terms as `serve on`,
-  the symbol being `cfm_certs_blob_v1`: the installed cfm-edge and the
-  running master must export it, and the installed cfm-edge must carry its
-  downgrade guard. It adds `blob=on` to the directive line, tests and
-  reloads (a refused test or reload puts the file back). The loaded blob is
-  kept over the reload; the next change of `dump.json` loads from the blob.
-  `off` removes `blob=` (never writes `blob=off`), tests and reloads.
-- **The guards:** `scripts/cfm-edge-certs-guard.sh` and cfm-edge's package
-  guard remove `blob=` when the installed binary lacks `cfm_certs_blob_v1`,
-  each parameter judged on its own symbol (a binary that reads `serve=` but
-  not `blob=` keeps the first). `edge_health` check K warns the same way for
-  `blob=`.
-- **Before a downgrade:** `cfm edge certs blob off`, as for `serve=`.
-
-### `parse=on`: every pair parsed at load (a phase 4 prerequisite)
-
-With `parse=on` in the drop-in (cfm-edge #96), cfm-edge's loader parses every
-pair with OpenSSL at load, with the calls the Lua's `store_pair` makes
-(lua-nginx-module's `parse_pem_cert`, the whole chain, and
-`parse_pem_priv_key`, no password: an encrypted key does not parse). Entry
-by entry as the Lua: a name keeps the dump's last entry that parsed; one with
-none is refused (a warn line, `entries refused`) and keeps its current pair
-(keep_old). No lookup flag is set for it: the Lua refuses the same pair per
-name (unclean), so 3a and 3b go on for every other name. The `loaded` line
-counts a refused entry in `fail=` as the Lua's ingest line does, and says
-`kept=` and `parse_ms=`. Without it the store checks a PEM's shape only.
-`parse_ms=` measures the parse check, through the cache of pairs already
-parsed (a pair unchanged since the last two loads is not parsed again), but
-not the same thing on each path: on the JSON path (`blob=` off or not used)
-it is the build plus the check, on the blob path (`blob=used`) the check of
-the blob's pairs alone (cfm-edge 20261221.150846 and later; earlier ones
-said `-` there). For a canary measurement, read the `loaded` line of the
-reload that turned it on (a cold cache) and of the next new version (a warm
-one).
-
-- **Turning it on and off:** `cfm edge certs parse on` / `off`; `cfm edge
-  certs` shows `parse=on`. Refused on the same terms as `blob on`, the
-  symbol being `cfm_certs_parse_v1`. The reload re-reads `dump.json` (the
-  mode is part of a load), so its `loaded` line says `parse_ms=` at once.
-- **The guards:** `scripts/cfm-edge-certs-guard.sh` and cfm-edge's package
-  guard remove `parse=` when the installed binary lacks `cfm_certs_parse_v1`;
-  `edge_health` check K warns the same way.
-- **Confirmation:** `parse on` / `off` reads the reload's `loaded` line
-  (`parse_ms=<ms>` under on, `-` off) and says `confirmed`, or `NOT
-  CONFIRMED` when none came in 20 s (an unreadable `dump.json` loads
-  nothing).
-- **Canary first:** measure `parse_ms=` on a large node (earth) against the
-  Lua's own ingest before more nodes. A reload that turns it on during a
-  shrink hold merges the current pairs unparsed until the next file
-  (cfm-edge ROADMAP §4); under 3b those names are the Lua's own.
-- **Before a downgrade:** `cfm edge certs parse off`. To roll back both
-  packages, cfm-edge goes first, or `parse off` first: CFM's start guard
-  knows `parse=` only from this version on, so an older CFM next to a
-  cfm-edge downgraded without its scripts would leave `parse=` in place.
-
-### Phase 4a: `callback=on`, the native store answers first
-
-With `callback=on` in the drop-in (cfm-edge #105, its `NATIVE-CERTS.md`),
-cfm-edge answers the certificate callback itself, before this Lua runs. The
-Lua's `set_cert` then sees only what the native store passes: a name it does
-not hold, no SNI, a store busy or empty, a pair it cannot use, one handshake
-in 64 on purpose, and everything when the store is behind the daemon or its
-breaker is open. The Lua's own store stays loaded and polled, so a passed
-handshake is served as before. Off by default; canary first (titan, then
-virgo and earth, then the rest).
-
-- **Turning it on and off:** `cfm edge certs native on` / `off`; `cfm edge
-  certs` says `NATIVE FIRST`. `on` is refused on the same terms as `serve
-  on`, the symbol being `cfm_certs_callback_v1`. It adds `callback=on`, tests
-  and reloads, then watches the error log for 20 s: a new worker dying on a
-  signal puts the old file back and reloads; an error line of the callback
-  is reported when the 20 s end (exit 1) and left on, because the Lua answers
-  those. It needs
-  neither `serve=` nor `parse=`: it parses every pair at load by itself, and
-  also refuses one whose key is not its certificate's.
-- **What the Lua does for it** (`sslcollector.lua`, the `NATIVE:` note):
-  - at every poll (10 s) that finds a worker at the daemon's version it says
-    so (`cfm_certs_callback_current_v1`). A store at another version for
-    30 `interval=`s (5 min at the default 10 s) passes everything to the Lua: this is how a `dump.json` the daemon
-    cannot write is noticed. A report counts for 60 s, so with the daemon
-    stopped the store goes on answering with what it holds, as the Lua does;
-  - it compares every handshake it is passed, not one in 64 (`sample=1/1
-    callback=on` on its summary line). With the breaker open it samples
-    again, as it then serves all of them, and while the store is empty or at
-    another version (nothing to compare) it asks once in 10 s and one in 64.
-- **Counting what the Lua still did:** each worker writes, every 10 min,
-  `ngx_cfm: cfm_certs_callback: since start set=… sample=… miss=… nosni=…
-  busy=… empty=… bad=… pair=… set_fail=… behind=… off=… expired=…
-  us=<p50>/<p99> cache=…`. `set` is what the native store answered; the rest
-  went to the Lua, by reason. `sample` is about one in 64 of the total and
-  `miss` as high as before the switch; any other steady count is a finding.
-  The counts are cumulative: read a worker's last line, never add lines up.
-- **Stop and turn it off** on: any `native disagrees` line, a worker exiting
-  on a signal, `pair` / `set_fail` / `bad` / `behind` / `off` counting,
-  `edge_health` check J or L not ok, or misses above the node's baseline.
-- **The breaker:** two workers dying inside the callback within 10 min turn
-  it off on the node (`cfm_certs_callback: OFF`), and the Lua serves
-  everything. It stays open over a reload; `native off` and then `on` (or an
-  edge restart, or a hot upgrade) closes it. `edge_health` check L warns
-  (`native_callback=open`).
-- **The guards:** `scripts/cfm-edge-certs-guard.sh` and cfm-edge's package
-  guard remove `callback=` when the installed binary lacks its symbol;
-  `edge_health` check K warns the same way.
-- **Before a downgrade:** `cfm edge certs native off`. An older CFM's start
-  guard does not know `callback=`, so `native off` comes first when both
-  packages go back. With an older CFM and `callback=on` left on, the Lua does
-  not report versions: only a file the store cannot take is then noticed.
-
-### Phase 4b: `alone=on`, the Lua's store sleeps
-
-With `callback=on alone=on` (cfm-edge's phase 4b, its `NATIVE-CERTS.md`) the
-certificates are held once per node, in the native store. Each worker's Lua
-store is not loaded, does not poll `/stats` and fetches nothing. Off by
-default, and only after a clean day of 4a on the node.
-
-- **Turning it on and off:** `cfm edge certs alone on` / `off`. `on` is
-  refused unless the binaries export `cfm_certs_alone_v1`, native is on with
-  its breaker closed, and the native store holds the daemon's version now (the
-  daemon's edge-health report). It reloads, then watches the new workers for
-  20 s as `native on` does; each says `[sslcollector] alone=on: this worker's
-  store sleeps`. `cfm edge certs native off` removes `alone=` too.
-- **Asleep:** once a second a worker asks `cfm_certs_alone_v1` (0 not alone,
-  the store starts as ever; 1 sleep; 2 or more it is needed). No symbol, an
-  error or an older cfm-edge: the store starts as ever.
-- **Woken:** the native breaker open (2), its store empty or without one name
-  (3) or damaged (4) for 3 `interval=`s (30 s at most; at once when the load
-  at the edge's start failed), or no reader slot in this worker (5). The
-  worker logs `store wakes (<why>)` at error, loads its store and keeps it
-  until the next reload. Until it has loaded (2-3 s on earth; up to about 20 s
-  for some workers when the Lua cannot read `dump.json` either and all of them
-  must fetch it from the daemon), its visitors get the self-signed certificate.
-- **Not woken** by a store that is only behind its file: it goes on serving
-  what it holds, and new sites and renewals wait. `edge_health` check L says
-  that as `critical`.
-- **With the daemon stopped** the native store serves what it holds, and after
-  an edge restart what `dump.json` / `dump.blob` hold: the workers load it
-  before they take connections.
-- **What follows the native store meanwhile:** `/__ssl_debug`'s `ready=` /
-  `version=` (written every 10 s by the sleeping workers), cfm-admin's
-  certificate counts (source `native`), and `lua_store=asleep` or
-  `lua_store=woken:<why>` on `/__ssl_debug`.
-- **Given up:** the comparison of the two stores (`native disagrees`). Check J
-  (served certificates against the daemon's index) is what is left.
-- **Before a downgrade:** nothing for cfm-edge alone (its guard and CFM's
-  remove `alone=` by its symbol, back to 4a). Before an older CFM, `cfm edge
-  certs alone off`: the native store under `alone=on` passes nothing to the
-  Lua when it is behind its file or a certificate has expired, so an older
-  CFM's Lua would hold the new certificates and never be asked, and its
-  start guard does not know `alone=`.
-
-### Phase 4c, step A: `own=on`, no Lua behind the native store
-
-With `own=on` (cfm-edge's phase 4c, its `NATIVE-CERTS.md`) the certificate
-callback is cfm-edge's own, on every TLS server. The Lua's
-`ssl_certificate_by_lua_block` stays in the configuration and is never run;
-its store sleeps and nothing wakes it. It implies `callback=on alone=on`. Off
-by default, a canary first, and only after some clean days of 4b.
-
-- **Turning it on and off:** `cfm edge certs own on` / `off`. `on` is refused
-  unless the binaries export `cfm_certs_own_v1`, `alone=on` runs with its Lua
-  asleep, the store holds the daemon's version, and the running
-  `/__ssl_debug` can say 503 (`probe_503=1`). `own off` is 4b again; `alone
-  off` and `native off` remove `own=` too.
 - **A name the store does not have** (no certificate, a site that moved away,
-  a fresh domain) gets the self-signed certificate, as ever. The handshake
-  completes, and it is never a reason to act.
+  a fresh domain) gets the self-signed certificate. The handshake completes,
+  and it is never a reason to act.
 - **The store cannot serve the node** (`native_own=`): it is `empty` or
   `damaged` for 5 s, or its `breaker` is open. `/__ssl_debug` then answers
   **503** with the same body, and the DNAT failsafe (every 2 s, 3 in a row)
@@ -822,29 +297,23 @@ by default, a canary first, and only after some clean days of 4b.
   the index's version and both are 2 minutes old.
   `CFM_DNAT_FAILSAFE_CERTS=0` in the daemon's environment keeps the alerts and
   turns the action off.
-- **The breaker** is narrower: two workers dead on the same pair within 10
-  minutes set that pair aside (`native_aside=`; its names get the self-signed
-  certificate, check L is `critical`) and the rest goes on. Deaths on
-  different pairs, or one more after that, open it.
-- **With the daemon stopped** nothing runs the failsafe: a store that then
-  cannot serve either leaves the self-signed certificate up.
-- **Before a downgrade:** cfm-edge's guard and CFM's remove `own=` by its
-  symbol, back to 4b. Before an older CFM, `cfm edge certs own off`: its
-  `/__ssl_debug` never says 503.
+- **The breaker**: two workers dead on the same pair within 10 minutes set
+  that pair aside (`native_aside=`; its names get the self-signed certificate,
+  check L is `critical`) and the rest goes on. Deaths on different pairs, or
+  one more after that, open it. Once open it is closed by a restart of the edge
+  (out of the path: `cfm edge off`, `systemctl restart cfm-edge`, `cfm edge
+  on`); it is in shared memory, which a reload keeps.
+- **With the daemon stopped** the store goes on with what it holds, and after
+  an edge restart with what the snapshot holds. Nothing runs the failsafe: a
+  store that then cannot serve leaves the self-signed certificate up.
+- **Behind the daemon:** the store goes on serving what it holds, and new
+  sites and renewals wait. `edge_health` check L says so after 10 minutes.
+- `/__ssl_debug`, `/cfm-admin/lua-stats` (`certs`) and the dashboard read the
+  store through `configs/lua/cfm_certs.lua`: its state and its counts, never a
+  certificate or a key.
 
 ### Phase 4c, step B: CFM's configuration, no Lua certificate code
 
-`configs/cfm-edge.conf` holds the store's line itself, `blob=on own=on`, for
-every node, a new one included. It has no `ssl_certificate_by_lua_block` (the
-panel listeners neither), no `init_worker` bootstrap and no `sslcache` shared
-dict. What `own=on` does is step A's text above.
-
-- **No switches.** `cfm edge certs` says that it is CFM's own configuration;
-  `serve`, `blob`, `parse`, `native`, `alone` and `own` refuse and change
-  nothing. The node's old drop-in (`/etc/cfm-edge/cfm-certs.conf`) stays on
-  the disk and is not read.
-- **The way back is the previous CFM package.** Its configuration includes
-  the drop-in again, so the node returns to what the drop-in says.
 - **It needs a cfm-edge with `own=`** (2026-12-24, cfm-edge
   1.31.11-20261224.020610 or later). The packages say so (rpm `Conflicts`,
   deb `Breaks`: only where cfm-edge is installed). The deploy looks for the
@@ -853,7 +322,8 @@ dict. What `own=on` does is step A's text above.
   cfm-edge and run the deploy again. `install-edge.sh` refuses likewise.
 - **An older cfm-edge installed afterwards** (a forced downgrade) refuses the
   configuration: the running edge goes on, a cold start fails and the
-  failsafe leaves the origin serving. Downgrade CFM first.
+  failsafe leaves the origin serving. Downgrade CFM first. `edge_health`
+  check K warns.
 - **A new node** starts with an empty store: `/__ssl_debug` answers 503 until
   the daemon has written its first snapshot (seconds after its start), with
   no reload needed. Until then `cfm edge on` waits 10 s, then leaves the
@@ -861,39 +331,35 @@ dict. What `own=on` does is step A's text above.
   the edge can serve, at cfm.conf's priority) and exits 1; `cfm edge panel on`
   does the same. **A node with
   no certificate at all never goes behind the edge.**
-- **The daemon's reload of the edge** at its first certificates is not done:
-  the store finds the file by itself.
-- **The breaker**, once open, is closed by a restart of the edge (out of the
-  path: `cfm edge off`, `systemctl restart cfm-edge`, `cfm edge on`); it is in
-  shared memory, which a reload keeps.
-- `/__ssl_debug`, `/cfm-admin/lua-stats` (`certs` in place of `sslcache`) and
-  the dashboard read the store through `configs/lua/cfm_certs.lua`: its state
-  and its counts, never a certificate or a key.
-- `SSLCOLLECTOR_OFFLINE_CACHE` and the socket's token concern the Lua only.
-  The daemon's socket stays, for `cfm ssl`.
+- **The way back is the CFM package 2026.12.25-1.195219**, the last with the
+  Lua store: every later one has this store only, so the package before the
+  installed one is not enough. Its configuration includes the node's old
+  drop-in (`/etc/cfm-edge/cfm-certs.conf`, which stays on the disk and is not
+  read now). That says `own=on` on the nodes that had it, so the native store
+  goes on answering until `cfm edge certs own off` there. Steps:
+  `edge-native/0002-certificate-store/README.md`.
 
 ### Phase 4c, step C: the Lua store leaves the package
 
-`sslcollector.lua` is not shipped any more. It is kept whole, with the lines
-that called it and the way back, in `edge-native/0002-certificate-store/`.
-Steps B and C ship together.
+`sslcollector.lua` is not shipped any more, and since the change after it
+neither are the switches (`cfm edge certs serve|blob|parse|native|alone|own`),
+their start guard and the workers' settings file. All of it is in
+`edge-native/0002-certificate-store/`.
 
-- **The package refuses a node that still needs the file.** Before it installs
-  anything (rpm `%pre`, deb `preinst`; the package manager erases the file
-  before any later script could help), it looks at the live edge
-  configuration. One that loads the Lua store passes only with `own=on` in
-  `/etc/cfm-edge/cfm-certs.conf` and a running edge that says
-  `native_own=on` (a stopped edge: the file is enough). Otherwise it prints
-  `NOT INSTALLED`, and the installed version stays. Bring the node to `cfm edge
-  certs own on` with the CFM it has, then upgrade.
+- **The package refuses a node that still needs the file** (an upgrade from a
+  CFM older than 2026-12-25). Before it installs anything (rpm `%pre`, deb
+  `preinst`; the package manager erases the file before any later script could
+  help), it looks at the live edge configuration. One that loads the Lua store
+  passes only with `own=on` in `/etc/cfm-edge/cfm-certs.conf` and a running
+  edge that says `native_own=on` (a stopped edge: the file is enough).
+  Otherwise it prints `NOT INSTALLED`, and the installed version stays. Bring
+  the node to `cfm edge certs own on` with the CFM it has, then upgrade.
 - **If the deploy then leaves the old configuration live** (it says so in a
   WARNING), the certificates are not affected: with `own=on` the Lua's callback
   never runs. The edge log repeats `[sslcollector-bootstrap] require failed`,
   and `/__ssl_debug` no longer says whether the store can serve, so the
   failsafe cannot act on it. Fix what the WARNING names and run the deploy
-  again. `cfm edge certs own off` (and `alone`, `native`, `serve`) refuses there:
-  no Lua store is left to answer.
-- **The way back** is the previous CFM package, as for step B.
+  again. Until then check K warns and check L says `unknown`.
 
 ### What the daemon sends of a certificate file
 
@@ -925,12 +391,11 @@ other site goes on.
 | `SSLCOLLECTOR_SOCK_TOKEN` | `placeholder` | Read only to create `/var/lib/cfm/secrets/sslcollector_sock_token` when that file is missing. Keep the line with `placeholder`. |
 | `SSLCOLLECTOR_SOCK_PEM_TTL` | `10m` | `/cert` PEM cache TTL per entry. |
 | `SSLCOLLECTOR_SOCK_PEM_MAX` | `50000` | `/cert` PEM cache size; when full the whole cache is cleared. |
-| `SSLCOLLECTOR_OFFLINE_CACHE` | `1` | Nothing reads it since the Lua store left (2026-12-25). |
+| `SSLCOLLECTOR_OFFLINE_CACHE` | — | Accepted and ignored: it was the Lua store's (until 2026-12-25). |
 | `SSLCOLLECTOR_LUA_TOKEN_PATH` | — | Parsed but ignored: the token mirror is always `/var/lib/cfm/lua/cfm_token.lua`. |
 
 Daemon environment variables: `CFM_SSLCOLLECTOR_FORCE_SNAPSHOT=1` (bypass the
-snapshot shrink guard), `CFM_SSLCOLLECTOR_RELOAD_EDGE_ON_READY=0` (no edge
-reload on first ready).
+snapshot shrink guard), `CFM_DNAT_FAILSAFE_CERTS=0` (above).
 
 ## Diagnostics
 
@@ -952,19 +417,18 @@ say what it loaded or refused.
 | Path | Purpose |
 |------|---------|
 | `internal/sslcollector/socketapi.go` | Unix socket HTTP server, endpoint handlers |
-| `internal/sslcollector/lifecycle.go` | Socket start/stop wired to config; token and Lua config mirrors |
-| `internal/sslcollector/token.go` | Lua file writers (`0640 root:cfm`) |
+| `internal/sslcollector/lifecycle.go` | Socket start/stop wired to config; the token's mirror |
+| `internal/sslcollector/token.go` | Writers of the token's mirror and ClamAV's Lua settings (`0640 root:cfm`) |
 | `internal/sslcollector/scan.go`, `sources.go`, `watcher.go` | Refresh, scanners, fsnotify watcher |
 | `internal/sslcollector/dumpall.go`, `snapshot.go` | Payload writer, `/dumpall` build, snapshot write and guard |
-| `internal/sslcollector/reload_edge.go` | One edge reload on first ready |
 | `configs/cfm-edge.conf` | `cfm_certs_shadow … own=on`: cfm-edge's own store |
 | `configs/lua/cfm_certs.lua` | What the store says of itself (`/__ssl_debug`, cfm-admin's counts) |
 | `edge-native/0002-certificate-store/` | The Lua store, out of the package since 2026-12-25, and how to put it back |
-| `/var/lib/cfm/lua/cfm_token.lua` | Token mirror (`0640 root:cfm`) |
-| `/var/lib/cfm/lua/cfm_sslcollector_config.lua` | Runtime flags for the workers (`offline_cache`; `0640 root:cfm`) |
+| `/var/lib/cfm/lua/cfm_token.lua` | Token mirror for CFM's own tools (`0640 root:cfm`) |
+| `/var/lib/cfm/lua/cfm_sslcollector_config.lua` | A leftover of the Lua store's days on an upgraded node: written and read by nothing |
 | `/var/lib/cfm/sslcollector/` | The snapshot's directory (`0750 root:cfm`: only the daemon writes there, as root; set at every daemon start, `0770` until 2026-12-17) |
 | `/var/lib/cfm/sslcollector/dump.json` | Snapshot (`0640 root:cfm`, contains key material) |
-| `/var/lib/cfm/sslcollector/dump.blob` | The snapshot as cfm-edge's native store blob (`0640 root:cfm`, contains key material) |
+| `/var/lib/cfm/sslcollector/dump.blob` | The snapshot as cfm-edge's store loads it (`0640 root:cfm`, contains key material) |
 | `/var/lib/cfm/sslcollector/dump.manifest` | Which `dump.blob` goes with which `dump.json` (`0640 root:cfm`) |
 
 ---
