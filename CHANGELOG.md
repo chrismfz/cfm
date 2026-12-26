@@ -34,6 +34,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   Reputation, the groups, the form arm's result and others), called by hand at five places in the
   daemon. One function now does it. Nothing you see changes: the same lines, counts and history
   rows. It is the base for one record per visitor and site.
+- **The visitor log (`/var/log/cfm/cfm.clients.log`) also says how each visitor's challenge ended.**
+  A visit that met one carries `chk`: the asks, refusals and solves, the score, the input, and what
+  the challenge page read of the browser (renderer maker, screen, time zone, language, fonts,
+  canvas), next to what was already there: address, network, pages, cookies and connection. A
+  verify with no visit on record is counted (`verifies_no_visit`). Log only: nothing decides from
+  it. Expect a larger file on nodes with many challenges; `CLIENT_LEDGER = 0` turns it off.
 
 ### Fixed
 - **A visitor on a challenge list (`LIST_CHALLENGE`, such as Tor exits) who also matched a

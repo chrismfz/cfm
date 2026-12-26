@@ -292,7 +292,7 @@ func TestVerifyHandler_BooksOnlyThroughBookOutcome(t *testing.T) {
 	}
 	body := code.String()
 	direct := regexp.MustCompile(`solve\.(Confirm|Reject|Solved)Line\(|challengeSolvedHook\(|challengeV2RejectHook\(|publishChallenge\w+\(|recordConfirmAsked\(|` +
-		`vhostArms\.|noteFlowVerify\(|noteChallengeGroup\w+\(|noteFormArmVerify\(|reSolves\.record\(|wouldGroupOf\(|readSeg\(|segReading\(|asnRep\.`)
+		`vhostArms\.|noteFlowVerify\(|noteChallengeGroup\w+\(|noteFormArmVerify\(|reSolves\.record\(|wouldGroupOf\(|readSeg\(|segReading\(|clientLedger\.|asnRep\.`)
 	got := direct.FindAllString(body, -1)
 	// logVerifyReject's one: a verify that failed before it was scored.
 	if len(got) != 1 || got[0] != "asnRep." {

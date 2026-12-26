@@ -271,7 +271,9 @@ be lost.
 
 An ask, a reject and a solve are each written down in one place, `bookOutcome`
 (`challenge_outcome.go`): the log line, the arm ledger, the challenge flow, the
-ASN reputation, the groups, the form arm's outcome, the streams and the hooks.
+ASN reputation, the groups, the form arm's outcome, the visitor's line in the
+client ledger ([`challenge-arming.md`](challenge-arming.md) §6.0), the streams
+and the hooks.
 
 ### 2.4 Panel ports (`:2083`, `:2087`, `:2096`)
 

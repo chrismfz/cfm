@@ -43,6 +43,8 @@ func bookOutcome(kind outcomeKind, s *ChallengeSolve, sig *humanitySignals, at t
 	s.WouldGroup = wouldGroupOf(*s) // G1 shadow
 	s.readSeg(at)                   // P10 shadow (challenge_seg_shadow.go)
 
+	clientLedger.noteOutcome(kind, s, sig, at) // the client's visit line, log only
+
 	switch kind {
 	case outcomeAsked:
 		logging.LogfCHALLENGES("%s", s.ConfirmLine())
