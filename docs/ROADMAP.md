@@ -270,18 +270,19 @@ This section is only an index.
     `oneshot` / `noasset`, so an operator sees "90 % new connections, no
     TLS resume, Linux SYN under Windows UAs" while it happens.
 - **Fingerprints that the FoxIO License does not cover** (raised
-  2026-12-13). JA4+ (JA4N, JA4T, JA4H, …) is under the FoxIO License 1.1,
-  non-commercial only; its FAQ says a company that uses JA4+ to serve paying
-  customers needs an OEM licence even when no fingerprint is shown. Only
-  the plain JA4 (TLS) is BSD. CFM reads JA4N (`ja4n`, `ja4n_top`) and JA4T
-  (inside cfm-edge's `$cfm_tcpfp`, `syn_mis`). To replace, together with
-  the move to a CFM nginx module in cfm-edge: a p0f-style SYN signature
-  (as `studio-vitalyn/ngx-tcp-fingerprint`, BSD-2) instead of JA4T, with
-  `synFamily`'s three rows rewritten in that layout; a CFM hash of the
-  ClientHello instead of JA4N. The RTT readings (`tls_rtt`,
-  `$tcpinfo_rtt`) are plain timings. Step 6 was built as CFM's own header
-  order (`ho_div` / `ho_mix`) for this reason, not as JA4H. Not legal
-  advice: confirm before any commercial use.
+  2026-12-13, corrected 2026-12-26 against FoxIO's repository). JA4+ (JA4T,
+  JA4H, …) is patent-pending under the FoxIO License 1.1: internal use is
+  permitted, but its FAQ says a company that uses JA4+ to serve paying
+  customers needs an OEM licence even when no fingerprint is shown. The
+  plain JA4 (TLS) is BSD, with no patent claim. **CFM's `ja4n` is not
+  FoxIO's JA4N** (theirs fingerprints NTP): it is the BSD JA4 without two
+  extensions, so nothing about it has to be replaced. What is left is the
+  JA4T layout inside cfm-edge's `$cfm_tcpfp`, which `synFamily` reads and
+  `os_lie` decides on: CFM's own layout of the same facts, read by the
+  daemon beside the old one first (cfm-edge `NATIVE-FP.md`, "The licence").
+  The RTT readings (`tls_rtt`, `$tcpinfo_rtt`) are plain timings. Step 6
+  was built as CFM's own header order (`ho_div` / `ho_mix`) for this
+  reason, not as JA4H. Not legal advice: confirm before any commercial use.
 - **Self-declared bots out of the uniqIP count (P3)** — [decided]
   2026-12-12, not built: on a week of 2 237 arms it would have spared 28 %
   of people's arms and 26 % of farm arms (~16 farm arms lost per people's
@@ -502,14 +503,14 @@ default; `cfm_body on` reads whole bodies into `$cfm_body_facts` (shadow).
 Ideas set aside for that reason, to re-read (the record of each refusal
 is the decision log it cites, not a chat):
 
-- **Fingerprints in the edge, CFM's own** — the move off JA4+ (§8, the FoxIO
-  licence item): a p0f-style SYN signature (as
-  `studio-vitalyn/ngx-tcp-fingerprint`, BSD-2) instead of the JA4T in
-  `$cfm_tcpfp`, a CFM hash of the ClientHello instead of JA4N, and the
-  header order as nginx variables (the header order is done: cfm-edge's
+- **Fingerprints in the edge, CFM's own** — [planned 2026-12-26, cfm-edge
+  `NATIVE-FP.md`]. The JA4, `ja4n` and `qtp` computed natively and kept on
+  the connection, then the `tls_fp` tuple; and CFM's own layout of the SYN
+  instead of the JA4T in `$cfm_tcpfp` (§8, the FoxIO licence item; the JA4
+  and `ja4n` need no replacement). The header order is done: cfm-edge's
   `$cfm_hdr_names`, patch 0007, its only source since 2026-12-21,
-  `edge-native/0001-header-order`). `challenge.md`'s 2026-09-29 row ("no module for OpenResty /
-  Angie") is the original refusal.
+  `edge-native/0001-header-order`. `challenge.md`'s 2026-09-29 row ("no
+  module for OpenResty / Angie") is the original refusal.
 - **The WAF's body parsing and the 32 KB window** — [shadow]. The rules see
   the first 32 KB of a body, so padding puts a payload past the cut
   (wp2shell, 2.7–3.1 MB of it; `docs/waf.md` "Attack markers past the
@@ -812,9 +813,13 @@ carries it, then removed with its `edge-native/` record:
    `php_request_fields` among what stays in Lua; it is a reader, not a
    decision, and moves only with the operator's yes.
 4. **Fingerprints**: `cfm_ja4.lua`, `cfm_tlsfp.lua`, the header order in
-   `log-cfm.lua`, `qtp`: computed once per connection natively, then CFM's
-   own hashes beside JA4 in shadow ("Fingerprints in the edge"). The
-   pre-handshake reject above needs the hello-time key this gives.
+   `log-cfm.lua` (done), `qtp`: computed once per connection natively.
+   **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**, nothing
+   built. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
+   second, under 2 % of one core for the fleet, so the reason is Lua out of
+   the handshake and state kept on the connection, not speed. The JA4
+   decides nothing today, so it moves first; the SYN (`os_lie`) and the
+   `tls_fp` (armed policies) decide, so they come after. The pre-handshake reject above needs the hello-time key this gives.
 5. **Client tables in shared memory**: the country (done), `cfm_edgeban.lua`,
    `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
    - **Geo and ASN: done 2026-12-26, cfm-edge `NATIVE-GEO.md`**. G0 and
