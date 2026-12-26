@@ -1501,7 +1501,7 @@ do
     [438] = { "rule_php_encoded_opener_b64", "detect_php_encoded_opener" },
     [439] = { "rule_php_numeric_xor_obfuscation", "detect_php_numeric_xor_obfuscation" },
   }
-  -- (the rules on a request without its body: cfm_waf_native_request_test.lua)
+  -- (the rules on a request: cfm_waf_native_request_test.lua)
   local request = require("cfm_waf_native_request").RULES
   for id in pairs(cfg.native_source) do check(RULES[id] or request[id], id .. ": not in this table") end
   local every = waf._native_sample
@@ -1640,13 +1640,13 @@ do
   for id, was in pairs(cfg.native_source) do
     check(id == 434 or id == 402 or src[id] == was, id .. " stays as shipped: " .. tostring(src[id]))
   end
-  src, lines = load({ [434] = "nativ", [301] = "native", ["402"] = "lua" })
-  check(src[434] == "shadow" and src[301] == nil and src["402"] == nil and src[402] == "shadow" and #lines == 3,
+  src, lines = load({ [434] = "nativ", [311] = "native", ["402"] = "lua" })
+  check(src[434] == "shadow" and src[311] == nil and src["402"] == nil and src[402] == "shadow" and #lines == 3,
     "a wrong word, a rule with no twin, a string key: " .. #lines)
   check(lines[1] and (lines[1] .. lines[2] .. lines[3]):find("native_source[string 402] = lua ignored", 1, true),
     "a string key says so: " .. tostring(lines[1]))
   check(load("lua") == "lua", "the word lua: every rule the Lua's")
-  -- a rule on a request without its body: shadow only, so far
+  -- a rule on a request: shadow only, so far
   src, lines = load({ [104] = "native", [336] = "lua" })
   check(src[104] == "shadow" and src[336] == "lua" and #lines == 1
     and lines[1]:find("native_source[104] = native: this rule runs in shadow only", 1, true), "104 at native: " .. tostring(lines[1]))

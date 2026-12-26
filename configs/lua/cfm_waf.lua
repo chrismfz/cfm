@@ -638,8 +638,10 @@ local CFG = {
   -- day; the Lua decides
   -- them all. Rules 104, 336, 410, 413, 602 and 612 (engine 7, no body), and 102, 103,
   -- 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine
-  -- 8), and 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9, the query),
-  -- since 2026-12-26: cfm_waf_native_request.lua asks and compares them, shadow only.
+  -- 8), and 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9, the query)
+  -- since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601,
+  -- 605, 606, 611, 701 and 702 (engine 10, the query and the body) since 2026-12-27:
+  -- cfm_waf_native_request.lua asks and compares them, shadow only.
   -- At "native" (stage 3, no rule yet) the engine is asked first and the
   -- Lua runs only where it must (native_says_clean, below; 415's hits stay the Lua's
   -- to decide, for its two waivers). 426 reads each
@@ -663,7 +665,13 @@ local CFG = {
                     [101] = "shadow", [302] = "shadow", [306] = "shadow", [310] = "shadow",
                     [312] = "shadow", [313] = "shadow", [314] = "shadow", [315] = "shadow",
                     [316] = "shadow", [317] = "shadow", [320] = "shadow", [332] = "shadow",
-                    [335] = "shadow", [801] = "shadow" },
+                    [335] = "shadow", [801] = "shadow",
+                    [301] = "shadow", [303] = "shadow", [304] = "shadow", [305] = "shadow",
+                    [307] = "shadow", [309] = "shadow", [318] = "shadow", [319] = "shadow",
+                    [322] = "shadow", [323] = "shadow", [324] = "shadow", [325] = "shadow",
+                    [326] = "shadow", [327] = "shadow", [328] = "shadow", [330] = "shadow",
+                    [331] = "shadow", [334] = "shadow", [601] = "shadow", [605] = "shadow",
+                    [606] = "shadow", [611] = "shadow", [701] = "shadow", [702] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1244,7 +1252,7 @@ local function native_parity(id, lua_tag, native_tag, host, uri, why, body, head
   end
 end
 
--- The rules on a request without its body: one call and one comparison for all.
+-- The rules on a request and the start of its body: one call and one comparison for all.
 native_req.init(CFG, det, util, native_parity, native_clean)
 
 -- Per worker, per rule: what shadow compared in the current window.
@@ -2309,7 +2317,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_log4shell, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_log4shell(args, body, headers, get_norm_ab())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[328]), cfm_waf_native_request.lua.
+      st[328] = tag or false
       if tag then
+        st.twin_hit = true
         -- The template-shaped tags stay logonly whatever the mode: a cleared
         -- customer's JS or template text can carry them, and WAF_CVE is
         -- high-risk and armed (a challenge-tier hit is a 403 and a ban).
@@ -2361,7 +2372,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_php_wrappers, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_php_wrappers(args, body, get_norm_ab())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[305]), cfm_waf_native_request.lua.
+      st[305] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_PHP_WRAPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_wrappers) then goto done end
       end
@@ -2389,9 +2403,14 @@ local function check_impl(ctx, st)
   -- ── 12) Control chars ─────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_ctrl_chars, "logonly")
-    if mode ~= "disabled" and det.detect_ctrl_chars(args, body, headers, uri) then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      if record("WAF_CTRL_CHARS", ttl, mode, RULE_IDS.rule_ctrl_chars) then goto done end
+    if mode ~= "disabled" then
+      -- NATIVE: stage 1 (shadow, CFG.native_source[601]), cfm_waf_native_request.lua.
+      st[601] = false
+      if det.detect_ctrl_chars(args, body, headers, uri) then
+        st[601], st.twin_hit = "CTRL_CHARS", true
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CTRL_CHARS", ttl, mode, RULE_IDS.rule_ctrl_chars) then goto done end
+      end
     end
   end
 
@@ -2400,7 +2419,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_bad_utf8, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_bad_utf8(args, body, headers, uri, get_norm_args())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[611]), cfm_waf_native_request.lua.
+      st[611] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BAD_UTF8:" .. tag, ttl, mode, RULE_IDS.rule_bad_utf8) then goto done end
       end
@@ -2424,7 +2446,10 @@ local function check_impl(ctx, st)
       if tag == "SSRF_FTP" and uri:find("^/wp%-admin/", 1, false) then
         tag = nil
       end
+      -- NATIVE: stage 1 (shadow, CFG.native_source[701]), cfm_waf_native_request.lua.
+      st[701] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SSRF:" .. tag, ttl, mode, RULE_IDS.rule_ssrf) then goto done end
       end
@@ -2711,7 +2736,10 @@ local function check_impl(ctx, st)
       if not hit and body_inspect_ok then
         hit = det.detect_sqli(get_sqli_ab())
       end
+      -- NATIVE: stage 1 (shadow, CFG.native_source[301]), cfm_waf_native_request.lua.
+      st[301] = false
       if hit then
+        st[301], st.twin_hit = "SQLI", true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SQLI", ttl, mode, RULE_IDS.rule_sqli) then goto done end
       end
@@ -2732,7 +2760,10 @@ local function check_impl(ctx, st)
       if not hit and body_inspect_ok then
         hit = det.detect_sqli_blind_lexical(get_sqli_ab())
       end
+      -- NATIVE: stage 1 (shadow, CFG.native_source[309]), cfm_waf_native_request.lua.
+      st[309] = false
       if hit then
+        st[309], st.twin_hit = "SQLI_LEXICAL", true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SQLI_LEXICAL", ttl, mode, RULE_IDS.rule_sqli_blind_lexical) then goto done end
       end
@@ -2757,7 +2788,10 @@ local function check_impl(ctx, st)
       if not tag and body_inspect_ok then
         tag = det.detect_superglobal_override(uri, args, get_norm_ab())
       end
+      -- NATIVE: stage 1 (shadow, CFG.native_source[318]), cfm_waf_native_request.lua.
+      st[318] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SUPERGLOBAL:" .. tag, ttl, mode, RULE_IDS.rule_superglobal_override) then goto done end
       end
@@ -2777,7 +2811,11 @@ local function check_impl(ctx, st)
       -- ENTITY and `public` anywhere): an Illustrator SVG's internal
       -- entities match it. A block needs an external entity declaration
       -- (`<!ENTITY x SYSTEM "…">` / `PUBLIC "…"`); the rest stays challenge_v2.
-      if tag and mode == "block" and not det.xxe_external_entity(body) then mode = "challenge_v2" end
+      local external = tag and det.xxe_external_entity(body)
+      if tag and mode == "block" and not external then mode = "challenge_v2" end
+      -- NATIVE: stage 1 (shadow, CFG.native_source[307]), cfm_waf_native_request.lua.
+      st[307] = tag and (external and tag .. "+EXTERNAL" or tag) or false
+      if tag then st.twin_hit = true end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_XXE:" .. tag, ttl, mode, RULE_IDS.rule_xxe) then goto done end
@@ -2790,7 +2828,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_crlf_injection, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_crlf_injection(args, body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[605]), cfm_waf_native_request.lua.
+      st[605] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CRLF:" .. tag, ttl, mode, RULE_IDS.rule_crlf_injection) then goto done end
       end
@@ -2802,7 +2843,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_http_smuggling, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_http_smuggling(args, body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[606]), cfm_waf_native_request.lua.
+      st[606] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_HTTP_SMUGGLING:" .. tag, ttl, mode, RULE_IDS.rule_http_smuggling) then goto done end
       end
@@ -3054,7 +3098,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_b64_injection, "logonly")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_b64_injection(body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[304]), cfm_waf_native_request.lua.
+      st[304] = tag or false
       if tag then
+        st.twin_hit = true
         -- F13: the B64_OBJ_INJECT sub-rule was dead (a Lua `%b` balanced-match
         -- typo) until this release. Reviving a previously-silent sub-rule straight
         -- into the scanner's challenge tier could FP-challenge legit apps that
@@ -3113,7 +3160,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_reverse_shell, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_reverse_shell(uri, args, body, get_scan_ua(), get_body_lc())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[322]), cfm_waf_native_request.lua.
+      st[322] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:REVERSE_SHELL:" .. tag, ttl, mode, RULE_IDS.rule_reverse_shell) then goto done end
       end
@@ -3145,7 +3195,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_persistence, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_persistence(uri, args, body, get_scan_ua(), get_body_lc())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[323]), cfm_waf_native_request.lua.
+      st[323] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:PERSISTENCE:" .. tag, ttl, mode, RULE_IDS.rule_persistence) then goto done end
       end
@@ -3158,7 +3211,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_rootkit_artifacts, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_rootkit_artifacts(uri, args, body, get_scan_ua(), get_body_lc())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[324]), cfm_waf_native_request.lua.
+      st[324] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:ROOTKIT:" .. tag, ttl, mode, RULE_IDS.rule_rootkit_artifacts) then goto done end
       end
@@ -3174,7 +3230,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_lolbin, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_lolbin(uri, args, body, get_scan_ua(), get_body_lc())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[325]), cfm_waf_native_request.lua.
+      st[325] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:LOLBIN:" .. tag, ttl, mode, RULE_IDS.rule_lolbin) then goto done end
       end
@@ -3191,7 +3250,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_java_deserialize, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_java_deserialize(headers, args, body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[326]), cfm_waf_native_request.lua.
+      st[326] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:JAVA_DESERIALIZE:" .. tag, ttl, mode, RULE_IDS.rule_java_deserialize) then goto done end
       end
@@ -3218,7 +3280,10 @@ local function check_impl(ctx, st)
         if acap > CFG.max_scan_len then na = normalize(cap(args, acap)) end
       end
       local tag = det.detect_c2_tunnel(args, body, get_norm_ab(), na)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[702]), cfm_waf_native_request.lua.
+      st[702] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_C2:TUNNEL:" .. tag, ttl, mode, RULE_IDS.rule_c2_tunnel) then goto done end
       end
@@ -3233,7 +3298,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_coinminer, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_coinminer(uri, args, body, get_scan_ua(), get_body_lc())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[327]), cfm_waf_native_request.lua.
+      st[327] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:COINMINER:" .. tag, ttl, mode, RULE_IDS.rule_coinminer) then goto done end
       end
@@ -3727,7 +3795,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_xss_body, "logonly")
     if mode ~= "disabled" and body_inspect_ok and not det.xss_body_admin_request(uri, cookie, headers, ctx.host) then
       local tag = det.detect_xss_body(get_norm_body())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[330]), cfm_waf_native_request.lua.
+      st[330] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_XSS_BODY:" .. tag, ttl, mode, RULE_IDS.rule_xss_body) then goto done end
       end
@@ -4142,7 +4213,10 @@ local function check_impl(ctx, st)
       if not hit and body_inspect_ok then
         hit = det.detect_sqli_union_variant(get_sqli_ab())
       end
+      -- NATIVE: stage 1 (shadow, CFG.native_source[319]), cfm_waf_native_request.lua.
+      st[319] = false
       if hit then
+        st[319], st.twin_hit = "SQLI_UNION_VARIANT", true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SQLI_UNION_VARIANT", ttl, mode, RULE_IDS.rule_sqli_union_variant) then goto done end
       end
@@ -4158,6 +4232,9 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_js_proto, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_js_proto(args, body, get_norm_ab())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[303]), cfm_waf_native_request.lua.
+      st[303] = tag or false
+      if tag then st.twin_hit = true end
       -- Only the __proto__ leg was measured (all 18 917 burn-in hits): the
       -- constructor + .prototype leg is ordinary JavaScript source too, so it
       -- stays at challenge_v2 under a block mode.
@@ -4363,7 +4440,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_shell_write_exec, "block")
     if mode ~= "disabled" then
       local tag = det.detect_shell_write_exec(get_norm_ab())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[331]), cfm_waf_native_request.lua.
+      st[331] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_RCE:SHELL_" .. tag, ttl, mode, RULE_IDS.rule_shell_write_exec) then goto done end
       end
@@ -4581,7 +4661,10 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then
       local _, scw = get_sqli_ua()
       local tag = det.detect_sqli_shape(get_scan_ua(), scw)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[334]), cfm_waf_native_request.lua.
+      st[334] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         record("WAF_SQLI_SHAPE:" .. tag, ttl, mode, RULE_IDS.rule_sqli_shape)
       end
@@ -4684,7 +4767,10 @@ function _M.check(ctx)
                [410] = 0, [411] = 0, [413] = 0, [602] = 0, [603] = 0, [604] = 0, [607] = 0, [608] = 0,
                [609] = 0, [610] = 0, [612] = 0, [613] = 0, [10012] = 0, [10023] = 0, [10032] = 0,
                [101] = 0, [302] = 0, [306] = 0, [310] = 0, [312] = 0, [313] = 0, [314] = 0, [315] = 0,
-               [316] = 0, [317] = 0, [320] = 0, [332] = 0, [335] = 0, [801] = 0 }
+               [316] = 0, [317] = 0, [320] = 0, [332] = 0, [335] = 0, [801] = 0,
+               [301] = 0, [303] = 0, [304] = 0, [305] = 0, [307] = 0, [309] = 0, [318] = 0, [319] = 0,
+               [322] = 0, [323] = 0, [324] = 0, [325] = 0, [326] = 0, [327] = 0, [328] = 0, [330] = 0,
+               [331] = 0, [334] = 0, [601] = 0, [605] = 0, [606] = 0, [611] = 0, [701] = 0, [702] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end
