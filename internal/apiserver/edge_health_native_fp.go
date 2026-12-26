@@ -13,8 +13,11 @@ import (
 )
 
 // fpMissing: no fingerprint for many connections (more than 1 in 20, and at least
-// 50 of them); a few are hellos past 8 KB.
-func fpMissing(missing, of int64) bool { return missing >= 50 && missing*20 > of }
+// 50 of them), or for the last 50 of them, however many came before. A few are
+// hellos past 8 KB.
+func fpMissing(missing, of, run int64) bool {
+	return missing >= 50 && (missing*20 > of || run >= 50)
+}
 
 func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) map[string]any {
 	const check = "native-fp"
@@ -44,8 +47,8 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	line := fmt.Sprintf("TLS connections with a fingerprint %d, without %d; panel ports %d, without %d; HTTP/3's qtp %d, without %d",
 		c.Seen, c.None, c.Panel, c.PanelNone, c.QSeen, c.QNone)
 	switch {
-	case fpMissing(c.None, c.Seen+c.None) || fpMissing(c.PanelNone, c.Panel+c.PanelNone) || fpMissing(c.QNone, c.QSeen+c.QNone):
-		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "cfm_fp in the edge's error log")
+	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
+		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
 	case total == 0:
 		return sev.add(check, "ok", "no connection counted yet", ev, "")
 	}

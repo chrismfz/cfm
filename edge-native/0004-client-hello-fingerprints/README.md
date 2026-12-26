@@ -66,8 +66,7 @@ proxy.
 - **They are not compared live** any more: `native-stats` has `fp_seen`, not
   `fp_compared`.
 
-Measured before it went: on all 8 nodes from 2026-12-26 22:16 (Athens), see the
-gate in cfm-edge `NATIVE-FP.md`; and 1,065,782 made-up and broken hellos through
+Measured before it went: on all 8 nodes from 2026-12-26 22:16 (Athens), 199,728 connections and 167 over HTTP/3 in the first 26 minutes without a difference (the gate in cfm-edge `NATIVE-FP.md`); and 1,065,782 made-up and broken hellos through
 both, without a difference.
 
 ## Rollback
@@ -90,7 +89,11 @@ makes the Lua's the ones used.
    and `fp_compare` / `fp_stats` of `original/cfm_native.lua` in place of
    `fp_count`, and the Go side (`git log -p --`): `FP` in `internal/edgenative`,
    `internal/apiserver/edge_health_native_fp.go`.
-5. **The tests:** `original/tests/` to `scripts/tests/`.
+5. **The tests:** `original/tests/cfm_ja4_test.lua` to `scripts/tests/`. With
+   step 4, also the fingerprint parts of the other two there, merged into the
+   live files. `cfm_tlsfp_test.lua` tests `ja4()` against the variables alone: its
+   10c and 10c' follow step 3 (before this change they stubbed
+   `cfm_ja4.lookup`, `git show a3e4b3d1:scripts/tests/cfm_tlsfp_test.lua`).
 6. **After the reload:** `cfm edge check`, `native-fp`.
 
 ## Tests

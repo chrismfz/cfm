@@ -672,9 +672,10 @@ request, never behind a trusted proxy.
 | `seen`, `none` | the web listeners: with a `ja4` (counted by 16 per worker), and without (a hello past 8 KB, a broken one) |
 | `panel`, `panel_none` | the same on the panel ports |
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
+| `*_run` | how many in a row had none, up to now |
 
-`warn` from 50 without one, when they are more than 1 in 20 of their kind, or
-when `cfm_fp` did not start. `ok` with `measured: false` for a cfm-edge without
+`warn` from 50 without one, when they are more than 1 in 20 of their kind or the
+last 50 in a row, or when `cfm_fp` did not start. `ok` with `measured: false` for a cfm-edge without
 them, with them turned off, or before a connection. To turn them off: a file
 `/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
 cfm-edge`: nothing is reported then. Remove it to turn them on.

@@ -250,7 +250,7 @@ type ClientDeny struct {
 // FP counts the TLS connections with cfm-edge's own ClientHello fingerprints and
 // without, since the edge's start, by their first request (cfm_native.lua
 // fp_count). Seen is counted by 16 per worker. Panel: the panel ports. Q: qtp,
-// over HTTP/3 only.
+// over HTTP/3 only. Run: how many in a row had none, up to now.
 type FP struct {
 	Since     int64 `json:"since"`
 	Seen      int64 `json:"seen"`
@@ -259,6 +259,10 @@ type FP struct {
 	PanelNone int64 `json:"panel_none"`
 	QSeen     int64 `json:"q_seen"`
 	QNone     int64 `json:"q_none"`
+
+	NoneRun      int64 `json:"none_run"`
+	PanelNoneRun int64 `json:"panel_none_run"`
+	QNoneRun     int64 `json:"q_none_run"`
 }
 
 // Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge

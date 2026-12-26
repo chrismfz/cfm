@@ -37,7 +37,7 @@ local BUF     = 8192   -- the status is about 700 bytes
 local LOOK    = 1      -- seconds a worker keeps what the status said
 local BATCH   = 16     -- native answers of a worker per count
 local PREFIX  = "ngeo:"
-local FP      = "nfp:"
+local FP      = "nfps:"
 
 -- ── the native status ────────────────────────────────────────────────────────
 
@@ -209,6 +209,8 @@ end
 --   seen, none               the web listeners
 --   panel, panel_none        the panel ports
 --   q_seen, q_none           qtp, over HTTP/3 only
+--   *_run                    how many in a row had none (since the last batch
+--                            seen): a loss shows at once, however many came before
 
 local _fp            -- does this worker's cfm-edge compute them?
 local _seen = 0
@@ -222,31 +224,43 @@ local function fp_on()
   return _fp
 end
 
+local function fp_one(d, k, none, has)
+  if has then
+    shd.incr(d, FP .. k, 1)
+    d:set(FP .. none .. "_run", 0)
+  else
+    shd.incr(d, FP .. none, 1)
+    shd.incr(d, FP .. none .. "_run", 1)
+  end
+end
+
 function _M.fp_count(var, ja4, qtp)
   local d = ngx.shared.cfm_metrics
   if not d or not fp_on() then return end
   d:add(FP .. "since", ngx.time())
   if var.is_panel_listener_port == "1" then
-    shd.incr(d, FP .. (ja4 and "panel" or "panel_none"), 1)
+    fp_one(d, "panel", "panel_none", ja4)
     return
   end
   if ja4 then
     _seen = _seen + 1
     if _seen >= BATCH then
       shd.incr(d, FP .. "seen", _seen)
+      d:set(FP .. "none_run", 0)
       _seen = 0
     end
   else
-    shd.incr(d, FP .. "none", 1)
+    fp_one(d, "seen", "none", false)
   end
-  if var.server_protocol == "HTTP/3.0" then shd.incr(d, FP .. (qtp and "q_seen" or "q_none"), 1) end
+  if var.server_protocol == "HTTP/3.0" then fp_one(d, "q_seen", "q_none", qtp) end
 end
 
 local function fp_stats()
   local d = ngx.shared.cfm_metrics
   if not d or not fp_on() then return nil end
   local out = {}
-  for _, k in ipairs({ "since", "seen", "none", "panel", "panel_none", "q_seen", "q_none" }) do
+  for _, k in ipairs({ "since", "seen", "none", "panel", "panel_none", "q_seen", "q_none",
+    "none_run", "panel_none_run", "q_none_run" }) do
     out[k] = tonumber(d:get(FP .. k)) or 0
   end
   return out

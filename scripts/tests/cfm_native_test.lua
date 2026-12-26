@@ -179,7 +179,7 @@ do
   local function fp(state) decoded["fp-" .. state] = { v = 1, fp = { state = state } } return "fp-" .. state end
   local function counts(m)
     local out = {}
-    for k, v in pairs(m.stats().fp_seen or {}) do if v ~= 0 and k ~= "since" then out[#out + 1] = k .. "=" .. v end end
+    for k, v in pairs(m.stats().fp_seen or {}) do if v ~= 0 and k ~= "since" and not k:find("_run$") then out[#out + 1] = k .. "=" .. v end end
     table.sort(out)
     return table.concat(out, " ")
   end
@@ -203,14 +203,23 @@ do
   see(m, {}, nil)
   check(counts(m) == "none=1 seen=16", "none: " .. counts(m))
   -- qtp, over HTTP/3 only
-  see(m, { server_protocol = "HTTP/3.0" }, J, Q)
   see(m, { server_protocol = "HTTP/3.0" }, J)
+  check(m.stats().fp_seen.q_none_run == 1, "a run of qtp none")
+  see(m, { server_protocol = "HTTP/3.0" }, J, Q)
+  see(m, { server_protocol = "HTTP/3.0" }, J, Q)
+  check(m.stats().fp_seen.q_none_run == 0, "a qtp ends the run")
   see(m, { server_protocol = "" }, J, Q) -- cut off before its protocol was known
-  check(counts(m) == "none=1 q_none=1 q_seen=1 seen=16", "qtp: " .. counts(m))
+  check(counts(m) == "none=1 q_none=1 q_seen=2 seen=16", "qtp: " .. counts(m))
+  -- the run: counted from the last batch seen
+  see(m, {}, nil)
+  check(m.stats().fp_seen.none_run == 2, "two in a row")
+  for _ = 1, 16 do see(m, {}, J) end
+  check(m.stats().fp_seen.none_run == 0 and m.stats().fp_seen.none == 2, "a batch seen ends the run")
   m = world(fp("on"))
   see(m, { is_panel_listener_port = "1" }, J)
+  see(m, { is_panel_listener_port = "1" }, J)
   see(m, { is_panel_listener_port = "1" }, nil)
-  check(counts(m) == "panel=1 panel_none=1", "the panel: " .. counts(m))
+  check(counts(m) == "panel=2 panel_none=1" and m.stats().fp_seen.panel_none_run == 1, "the panel: " .. counts(m))
   ngx.shared.cfm_metrics = nil
   see(m, {}, J)
   check(m.stats().fp_seen == nil and #logs == 0, "without the dict: nothing, and no error")
