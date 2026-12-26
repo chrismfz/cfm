@@ -66,7 +66,9 @@ proxy.
 - **They are not compared live** any more: `native-stats` has `fp_seen`, not
   `fp_compared`.
 
-Measured before it went: on all 8 nodes from 2026-12-26 22:16 (Athens), 199,728 connections and 167 over HTTP/3 in the first 26 minutes without a difference (the gate in cfm-edge `NATIVE-FP.md`); and 1,065,782 made-up and broken hellos through
+Measured before it went: on all 8 nodes from 2026-12-26 22:16 (Athens), more than
+900,000 connections and 690 over HTTP/3 by 00:30 without a difference (the gate and
+its totals are in cfm-edge `NATIVE-FP.md`, F3); and 1,065,782 made-up and broken hellos through
 both, without a difference.
 
 ## Rollback
