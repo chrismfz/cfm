@@ -29,9 +29,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `cfm edge certs` says the same in one line. The hints of both named "the
   previous CFM package" as the way back, which since 2026-12-26 has no Lua store
   either: they now name the right one.
-- `CHALLENGE_SUBNET_MIN_UNIQHOST` and `CHALLENGE_SUBNET_SAME_HOST` are marked "not checked" in
-  the reference `detectors.conf`: neither value changes anything. Whatever `SAME_HOST` says, a
-  subnet's addresses and paths are counted over every vhost, its requests per vhost.
 
 ### Fixed
 - **A visitor on a challenge list (`LIST_CHALLENGE`, such as Tor exits) who also matched a
@@ -56,6 +53,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   ignored. Which certificate a visitor gets does not change. The way back is the
   package 2026.12.25-1.195219, the last with the Lua store and working
   switches; the steps and the code are in `edge-native/0002-certificate-store`.
+- **`CHALLENGE_SUBNET_MIN_UNIQHOST` and `CHALLENGE_SUBNET_SAME_HOST`.** CFM read both and checked
+  neither, so the subnet challenge works as before: a subnet's addresses and paths are counted
+  over every vhost, its requests per vhost. A line left in your file is ignored.
 - **Settings and code in the web detector that did nothing.** `COOLDOWN` and `PTR` under
   `[webdetector]` (they still work in the other detectors; a line left in your file is ignored),
   the two web detector presets, which wrote keys CFM does not read, the empty `fails=` and

@@ -363,10 +363,8 @@ type Config struct {
 	ChallengeSubnetMinIPs        int           // CHALLENGE_SUBNET_MIN_IPS
 	ChallengeSubnetMinReq        int           // CHALLENGE_SUBNET_MIN_REQ
 	ChallengeSubnetMinUniqPath   int           // CHALLENGE_SUBNET_MIN_UNIQPATH
-	ChallengeSubnetMinUniqHost   int           // CHALLENGE_SUBNET_MIN_UNIQHOST: read, checked by nothing
 	ChallengeSubnetTTL           time.Duration // CHALLENGE_SUBNET_TTL
 	ChallengeSubnetCap           int           // CHALLENGE_SUBNET_CAP
-	ChallengeSubnetSameHost      bool          // CHALLENGE_SUBNET_SAME_HOST: read, checked by nothing
 	ChallengeSubnetGoodBotExempt bool          // CHALLENGE_SUBNET_GOODBOT_EXEMPT (default 1)
 	ChallengeGoodBotExempt       bool          // CHALLENGE_GOODBOT_EXEMPT (default 1): never serve a challenge to an FCrDNS-verified good bot
 	ChallengeCrawlerFiles        bool          // CHALLENGE_CRAWLER_FILES (default 1): robots.txt / sitemaps / llms.txt / ads.txt pass an automatic vhost arm (isCrawlerFileRequest)
@@ -668,9 +666,6 @@ func (c *Config) FillDefaults() {
 		}
 		if c.ChallengeSubnetMinUniqPath <= 0 {
 			c.ChallengeSubnetMinUniqPath = 20
-		}
-		if c.ChallengeSubnetMinUniqHost <= 0 {
-			c.ChallengeSubnetMinUniqHost = 1
 		}
 		if c.ChallengeSubnetTTL <= 0 {
 			c.ChallengeSubnetTTL = 30 * time.Minute
