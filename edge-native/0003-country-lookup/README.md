@@ -86,7 +86,8 @@ the `$cfm_geo_alone` line (every node that had `alone on` before this release:
 nothing rewrites the file); a drop-in this release wrote has none, and that CFM
 loads its Lua by itself.
 It needs a cfm-edge that still ships `lua-resty-maxminddb` and requires
-libmaxminddb: check `/usr/lib/cfm-edge` for `resty/maxminddb.lua` first. Without
+libmaxminddb: check for
+`/usr/share/cfm-edge/lualib/resty/maxminddb.lua` first. Without
 it the old Lua answers `""` and the daemon looks the country up.
 
 **To bring the Lua back in a new release:**
