@@ -1,6 +1,6 @@
 package webdetector
 
-// Challenge groups (G0.1, display only; docs/challenge-arming.md §4.4).
+// Challenge groups (G0.1; docs/challenge-arming.md §4.4).
 //
 // Every ChallengeV2 reject is filed under a group key built from what the
 // verify already read:
@@ -24,18 +24,20 @@ package webdetector
 // set capped), each with its grain and v2_rescued. The country is shown as a
 // column only, never used to decide (doctrine: GR/CY is never a criterion).
 //
-// The rejects' stack (2026-12-13, display only): relay (tls_rtt) and SYN
+// The rejects' stack (2026-12-13): relay (tls_rtt) and SYN
 // family mismatch (tcpfp against the UA's OS), the same definitions as the
 // vhost readings (stack_readings.go), as shares of the rejects that carried
 // them, and the SYN layouts (JA4T part of tcpfp) as a set. Per client they
 // separate: on the 12-13 reads people with input showed 0-5 % SYN mismatch,
 // farm passes ~50 % (the vhost-level share does not: bots fill every
-// vhost). The groups' pre-challenge key (G1c) is the next step.
+// vhost). The groups' pre-challenge key (G1c) and the group challenge read
+// them.
 //
-// It decides NOTHING: no challenge, ask, ban or score reads it. A group is a
-// population (cvh is a software renderer's hash, the tls_fp stock Chrome's);
-// G1 (would_group=, shadow) is the next step, gated on the people it would
-// catch. Bounded: groupMaxKeys keys (a full store evicts a candidate before a
+// What reads the groups, each with its own switch: the confirm ask
+// (would_ask's group member, CHALLENGE_V2_ASK_GROUP) and the group challenge
+// (challenge_group_gate.go, CHALLENGE_GROUP_ARM). Neither a score nor a ban
+// does: a group is a population (cvh is a software renderer's hash, the
+// tls_fp stock Chrome's). Bounded: groupMaxKeys keys (a full store evicts a candidate before a
 // group, then the key with the fewest networks), groupNewKeysPerNet new keys
 // per network an hour (a client field rotated per reject would open a key
 // each time), groupMaxMembers members and solvers per group, groupMaxSet
@@ -135,8 +137,7 @@ type GroupKeyParts struct {
 	TZRegion string `json:"tz_region"`
 }
 
-// groupStack counts the stack readings of a group's rejects (display only,
-// the same definitions as the vhost readings' relay / syn_mis,
+// groupStack counts the stack readings of a group's rejects (the same definitions as the vhost readings' relay / syn_mis,
 // stack_readings.go): relay and SYN family mismatch over the rejects that
 // carried them, the rejects whose tls_rtt had no TCP figure, and both at once
 // over the rejects that carried both.
@@ -652,7 +653,7 @@ type GroupShare struct {
 }
 
 // GroupStack is the stack readings of a group's rejects, as the API shows
-// them (display only).
+// them.
 type GroupStack struct {
 	Relay    GroupShare `json:"relay"`
 	RelayUnk int        `json:"relay_unk"`

@@ -319,12 +319,6 @@ func TestChallengeV2VhostTier_UnderAttackArms(t *testing.T) {
 	}
 }
 
-// tierArmedFor answers the gate question for e without touching the
-// package-level hook other tests may have installed.
-func tierArmedFor(e *Engine, host string) bool {
-	return e.challengeV2VhostTier(host).Rung == "v2"
-}
-
 // The read surfaces carry the resolved tier, so "auto · v2" is visible.
 func TestChallengeVhostStatus_ReportsAutoTier(t *testing.T) {
 	e := newAutoV2TestEngine(t, autoV2SuspiciousVhost)

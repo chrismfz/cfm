@@ -159,8 +159,8 @@ func TestChallengeServerLimitsAnIPv6ClientsSlash64(t *testing.T) {
 
 // Every per-IP challenge aggregator of emitIPChallenges groups an IPv6
 // client and judges each member through its own gates (uniq paths/hosts,
-// CHALLENGE_PATHS, the thresholds, malformed, UA churn); the unit tests drive
-// malformed and CHALLENGE_PATHS.
+// CHALLENGE_PATHS, the thresholds, UA churn); the unit tests drive
+// CHALLENGE_NO_UA and CHALLENGE_PATHS.
 func TestEveryPerIPChallengeAggregatorGroupsClients(t *testing.T) {
 	b, err := os.ReadFile("challenge_rules.go")
 	if err != nil {
@@ -221,7 +221,7 @@ func TestEmitIPBlocksOncePerClient(t *testing.T) {
 func TestChallengeMembersOwnGatesAndBudget(t *testing.T) {
 	// No-UA requests (CHALLENGE_NO_UA; the rule this test used,
 	// CHALLENGE_MALFORMED, was retired 2026-12-08).
-	malformed := func(e *Engine, ips ...string) {
+	noUA := func(e *Engine, ips ...string) {
 		now := float64(time.Now().Unix())
 		for i, ip := range ips {
 			e.ingest(LogRec{TS: now + float64(i), IP: ip, Host: "example.com", Method: "get", URI: "/x", Status: 404, UA: ""}, "raw")
@@ -245,7 +245,7 @@ func TestChallengeMembersOwnGatesAndBudget(t *testing.T) {
 	e.chalExcludeFunc = func(ip, host, ua, asn, ptr, rule string) (string, bool) {
 		return "monitor", ip == "2001:db8:1:2::b"
 	}
-	malformed(e, "2001:db8:1:2::a", "2001:db8:1:2::b", "2001:db8:1:2::b", "2001:db8:1:2::b", "2001:db8:1:2::c")
+	noUA(e, "2001:db8:1:2::a", "2001:db8:1:2::b", "2001:db8:1:2::b", "2001:db8:1:2::b", "2001:db8:1:2::c")
 	got := drain(e)
 	if _, ok := got["2001:db8:1:2::b"]; ok || got["2001:db8:1:2::a"].Key == "" || got["2001:db8:1:2::c"].Key == "" {
 		t.Fatalf("the excluded busiest address shielded its neighbours or was challenged: %v", keys(got))
@@ -261,7 +261,7 @@ func TestChallengeMembersOwnGatesAndBudget(t *testing.T) {
 			ips = append(ips, fmt.Sprintf("2001:db8:%x:1::%x", c, i+1))
 		}
 	}
-	malformed(e, ips...)
+	noUA(e, ips...)
 	if n := len(drain(e)); n != 5+maxExtraMembersPerTick {
 		t.Fatalf("challenged %d members, want %d (each client's first + the budget)", n, 5+maxExtraMembersPerTick)
 	}

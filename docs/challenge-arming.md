@@ -373,7 +373,7 @@ in brackets when it differs).
 | `CHALLENGE_POST_RATIO_MIN` | | | 0 = off |
 | `CHALLENGE_IP_UNIQPATHS_*` | ≥ 220 (120) distinct paths in WINDOW (2 min), summed across hosts | 20 m | enforce |
 | `CHALLENGE_IP_UNIQHOSTS_*` | ≥ 10 distinct vhosts in WINDOW (2 min) | 30 m | enforce |
-| `CHALLENGE_SUBNET_*` | one /24 on one vhost: ≥ 80 IPs, 120 req, 80 paths, 2 hosts (4 / 25 / 20 / 1) | 20 m (30 m) | enforce; FCrDNS-verified crawler /24s exempt |
+| `CHALLENGE_SUBNET_*` | one /24 on one vhost: ≥ 80 IPs, 120 req, 80 paths (4 / 25 / 20) | 20 m (30 m) | enforce; FCrDNS-verified crawler /24s exempt |
 | `CHALLENGE_UNIQUA_*` | ≥ 12 distinct UAs per client in WINDOW, summed across hosts | 20 m | **log only** (`would_challenge` lines); every fleet file at 12 since 2026-12-08 |
 | `IP_SCORE_RULES` | | | unset = off |
 | `CHALLENGE_MALFORMED_*` | | | retired 2026-12-08 (would have challenged ~68 shoppers a day on rigel); keys removed from the live files the same day |
