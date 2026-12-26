@@ -86,7 +86,8 @@ the `$cfm_geo_alone` line (every node that had `alone on` before this release:
 nothing rewrites the file); a drop-in this release wrote has none, and that CFM
 loads its Lua by itself.
 It needs a cfm-edge that still ships `lua-resty-maxminddb` and requires
-libmaxminddb: check for
+libmaxminddb, older than 1.31.11-20261226.115912 (the first without them, on all
+8 nodes since 2026-12-26): check for
 `/usr/share/cfm-edge/lualib/resty/maxminddb.lua` first. Without
 it the old Lua answers `""` and the daemon looks the country up.
 
@@ -107,7 +108,7 @@ it the old Lua answers `""` and the daemon looks the country up.
 4. **The native side:** `cfm edge geo native off` makes the Lua the one that
    decides.
 5. **The library:** `lua-resty-maxminddb` (its pin, its patch) and libmaxminddb
-   back in cfm-edge, if a release has dropped them.
+   back in cfm-edge, which dropped them in 1.31.11-20261226.115912.
 6. **The Go readers** (`git log -p --` on each): `internal/edgenative` (`Compare`,
    `LuaGeo`, `GeoAlone`, `Decides`' `Alone`, `Lua`, `LuaAt`),
    `internal/edgecli/geo.go` (`alone on|off`; `geoTableReady`, without which
