@@ -17,7 +17,7 @@
 --     reset on every invocation.
 --   * That defeats any "have I done this once" guard living in such a
 --     local. The original symptom that surfaced this was a 13 GB
---     mmap leak in lua-resty-maxminddb (fixed in cfm_geo.lua).
+--     mmap leak in lua-resty-maxminddb (edge-native/0003).
 --   * The same pattern affected this file's three pieces of cache state:
 --     `wx_local_ts/hosts/paths`. They didn't leak (Lua tables are
 --     properly GC'd, unlike FFI mmaps) but the timestamp comparison

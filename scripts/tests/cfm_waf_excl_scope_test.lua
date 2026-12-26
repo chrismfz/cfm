@@ -202,7 +202,7 @@ do
     local loaded, preload = package.loaded["cfm_native"], package.preload["cfm_native"]
     local cc, asn = "GR", "6799"
     package.loaded["cfm_native"] = { country = function() return cc, false end, asn = function() return asn end,
-      asn_first = function() return "" end, asn_arg = function() return "" end, geo_compare = function() end }
+      asn_first = function() return "" end, asn_arg = function() return "" end }
     local _, s = run("shop.gr", "/cc/x")
     check(s.calls == 1 and s.skip and s.skip[402], "cfm.lua: rule skipped for the country")
     _, s = run("shop.gr", "/as/x")

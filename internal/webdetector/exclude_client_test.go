@@ -230,7 +230,10 @@ func TestClientExcludeAPI(t *testing.T) {
 	}
 	const q = "type=host&value=t1.gr&rule_ids=402&country_in=gr&asn_in=AS6799"
 	if b := call(e.handleWAFExcludeAdd, admin("add", q), 200); !strings.Contains(b, "geo native on") {
-		t.Errorf("no note about the ASN: %s", b)
+		t.Errorf("no note: %s", b)
+	}
+	if clientExcludeNote(1) == "" || clientExcludeNote(0) != "" {
+		t.Error("the note is for an exclude with a country or an ASN, and only that")
 	}
 	// a scoped token: neither writes, removes nor sees it
 	call(e.handleWAFExcludeAdd, scopedReq("POST", base+"add?"+q+"&ttl=24h", "t1.gr"), 403)
@@ -252,7 +255,7 @@ func TestClientExcludeAPI(t *testing.T) {
 	if err := os.WriteFile(edgeGeoDropIn, []byte(edgenative.GeoNativeLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if n := clientExcludeNote([]uint32{1}); n != "" {
+	if n := clientExcludeNote(1); n != "" {
 		t.Errorf("the table decides here, still a note: %q", n)
 	}
 }

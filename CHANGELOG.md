@@ -37,6 +37,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`kind=waf_request_summary`), as for the first six. 14 of them need the cfm-edge that
   comes with this (engine 8); an older one leaves those out and compares the rest.
 
+### Removed
+- **The edge's Lua no longer looks up countries.** cfm-edge's own table answers them, as on
+  all 8 nodes since 2026-12-25, and the daemon where the table has no answer. Gone:
+  `cfm_geo.lua`, its 16 MB cache (`cfm_geocache`), the comparison of the two, `cfm edge geo
+  alone on|off` (it says so and changes nothing), and CFM's dependency on libmaxminddb.
+  `/etc/cfm-edge/cfm-geo.conf` files stay valid as they are. With `cfm edge geo off` or
+  `native off` the daemon looks up both, and a WAF exclude by country does not match (an add
+  says so). `edge_health`'s `native-geo` compares the ASN only; `cfm edge geo check` compares
+  both with the databases. The Lua is kept in `edge-native/0003-country-lookup`.
+
 ### Fixed
 - **A restart of CFM no longer locks the edge out of `/var/lib/cfm` for a
   moment.** systemd set the directory to 0700 at every start, until the daemon

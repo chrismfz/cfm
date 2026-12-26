@@ -11,7 +11,8 @@
 # failing). Whether a binary knows a directive is told by a symbol it exports
 # (cfm_waf_v1, cfm_native_status_v1). Without it this script moves the drop-in
 # aside (<name>.disabled, which the glob does not match), so the edge starts
-# without that part; the Lua does its work, as it does without the drop-in.
+# without that part; the Lua (the geo table: the daemon) does its work, as it
+# does without the drop-in.
 # `cfm edge waf on` / `cfm edge geo on` puts it back once cfm-edge knows it (the
 # geo table's also comes back by itself: the package deploy's default).
 #
@@ -91,16 +92,14 @@ guard() {
         return 0
     fi
     back="$cmd on"
-    # the geo table's `on` is all of it; the file had a step back
-    if [ "$directive" = cfm_geo_table ]; then
-        if ! grep -q '^[[:space:]]*map .*cfm_geo_native' "$dropin" 2>/dev/null; then
-            back="$back, then $cmd native off"
-        elif ! grep -q '^[[:space:]]*map .*cfm_geo_alone' "$dropin" 2>/dev/null; then
-            back="$back, then $cmd alone off"
-        fi
+    who="the Lua"
+    [ "$directive" = cfm_geo_table ] && who="the daemon"
+    # the geo table's `on` lets it decide too; the file had a step back
+    if [ "$directive" = cfm_geo_table ] && ! grep -q '^[[:space:]]*map .*cfm_geo_native' "$dropin" 2>/dev/null; then
+        back="$back, then $cmd native off"
     fi
     if mv -f "$dropin" "$aside" 2>/dev/null; then
-        say "WARNING: $EDGE_BIN lacks $symbol (too old for CFM's $directive): moved $dropin to $aside; the Lua does its work ($back, once cfm-edge has it again)"
+        say "WARNING: $EDGE_BIN lacks $symbol (too old for CFM's $directive): moved $dropin to $aside; $who does its work ($back, once cfm-edge has it again)"
         command -v logger >/dev/null 2>&1 &&
             logger -t cfm "$TAG: moved $dropin aside ($EDGE_BIN lacks $symbol)" 2>/dev/null
     else

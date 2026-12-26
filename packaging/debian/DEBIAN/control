@@ -3,7 +3,7 @@ Version: 2025.08.31-1
 Section: admin
 Priority: optional
 Architecture: amd64
-Depends: systemd, ca-certificates, libmaxminddb-dev
+Depends: systemd, ca-certificates
 Breaks: cfm-edge (<< 1.31.11-20261224.020610)
 Maintainer: Christos Panagiotakis <chris@nixpal.com>
 Description: CFM daemon and CLI

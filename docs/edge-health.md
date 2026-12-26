@@ -613,33 +613,30 @@ within the first 32 KB of a body nothing is lost but the comparison. Rule 426
 `cfm edge geo on`, which the package deploy does by itself where nothing was
 decided (`cfm edge geo default`), makes cfm-edge load the daemon's table (cfm-edge
 `NATIVE-GEO.md`), and `$cfm_geo_cc` and `$cfm_asn` decide. The daemon's lookup
-runs only where the table has no answer, and to compare the ASN. There are two
-steps back. `cfm edge geo alone off` puts the Lua's lookup behind the table too.
-`cfm edge geo native off` leaves the table in shadow: compared, deciding nothing.
-With neither, the Lua's lookup is not loaded, the daemon alone is behind the
-table, and the country is not compared. While the table has no
-answer, a WAF exclude by country then does not match, and a country deny is the
-daemon's alone: it fails open while the daemon is down, where the edge's last
+runs only where the table has no answer, and to compare the ASN. The step back
+is `cfm edge geo native off`: shadow, nothing at the edge decides from the
+table. The edge has no lookup of its own behind it (until 2026-12 its Lua had:
+`edge-native/0003-country-lookup`). While the table has no
+answer, a WAF exclude by country or ASN then does not match, and a country deny
+is the daemon's alone: it fails open while the daemon is down, where the edge's last
 list would have covered it, and for cleared clients it is asked at most 200
-times a second per node (`IP_RPC_BUDGET`), so a large burst is refused by degrees. On a node with `[webdetector] ENRICH = 0` the
-daemon looks up no country: do not use it there. Two comparisons run, IPv4 and
-IPv6 apart:
+times a second per node (`IP_RPC_BUDGET`), so a large burst is refused by degrees.
+On a node with `[webdetector] ENRICH = 0` the daemon looks up no country: keep
+the table on there.
 
-- the country: `cfm_native.lua` compares it with `cfm_geo.lua`'s at every real
-  lookup (a miss of the 90 s cache); where the table decides, at one answer in
-  16 of each worker, and where it had none. Counters in `cfm_metrics`, zero after an
-  edge restart; `/cfm-admin/lua-stats` shows them under `native`;
-- the ASN: the edge sends it with each decision request (`asn=`, `asnb=`) and
-  the daemon compares it with its own read. Counters in memory, zero after a
-  daemon restart.
+The ASN is compared, IPv4 and IPv6 apart: the edge sends it with each decision
+request (`asn=`, `asnb=`) and the daemon counts it against its own read, in
+memory, zero after a daemon restart. The country comes from the same table and
+is not compared live; `cfm edge geo check` compares every range of both with
+the databases.
 
 | Count | Meaning |
 |---|---|
 | `agree`, of them `agree_none` | the same answer; both said "no record" |
 | `differ` | another answer from databases of the same build |
-| `other_version` | the two databases are of different builds, or it is not known (a table swapped in during the request). A Lua worker keeps the database it opened until a reload; the table follows the daemon's within seconds. So this grows after a database update and stops at the next reload |
+| `other_version` | the two databases are of different builds, or it is not known (a table swapped in during the request) |
 | `not_reported` | the directive is on and the table said nothing for this client |
-| `lua_failed` | CFM's own lookup failed, so there was nothing to compare with |
+| `lua_failed` | the daemon's own lookup failed, so there was nothing to compare with (the name is from the Lua's days) |
 
 - no `cfm_geo_table` in the drop-in: `ok` (`measured: false`), the operator
   turned it off; no drop-in at all, with a cfm-edge that can read the table:
@@ -653,20 +650,17 @@ IPv6 apart:
 - at least 20 ASNs in a row, over more than 15 min, that could not be compared (another
   database, or none in the daemon): `warn`;
 - the table loaded, no difference: `ok`, with the counts (`measured: false`
-  until both the country and the ASN were compared at least once; alone, the ASN);
+  until an ASN was compared);
 - where the table decides, the finding says so, with how many countries came
-  from it (counted by 16 per worker) and how many times the Lua was asked. The
+  from it (counted by 16 per worker) and how many were left to the daemon. The
   first moments after an edge restart are such times: a new table is empty until
   it is read. `warn` when the last was within 15 min, they are at least 20 and
   more than 1 in 100;
-- alone: the finding says so, with the ASN's counts and how many countries were
-  left to the daemon (`none`, `none_at`; the same `warn` for too many). `warn`
-  when the drop-in and the running Lua disagree on it;
 - the drop-in and the running Lua disagree on who decides (no reload since, or
   a Lua older than the drop-in): `warn`; so is an edge that still reads the
   table after `cfm edge geo off`;
 - any difference: `warn`. One line per 30 s names the address:
-  `kind=native_geo` in the edge's error log, `kind=native_asn` in `cfm.log`.
+  `kind=native_asn` in `cfm.log`.
   One kind is by design: the table has one answer per IPv6 /64, and a database
   that divides a /64 differs for its smaller parts (none in MaxMind's files,
   some in IPLocate's; `cfm edge geo check` counts them apart);
@@ -715,8 +709,9 @@ at its next pull.
 | `unsure` | the edge could not tell (its country or ASN is unknown while a deny asks for one, or the deny is within 2 s of its expiry): the daemon's answer alone |
 | `denied` | refused by the edge itself (`enforce`) |
 
-The ASN is known at the edge only where `cfm edge geo native on`; elsewhere a
-client that only an ASN deny covers is the daemon's, and the finding says so.
+The country and the ASN are known at the edge only where `cfm edge geo native
+on`; elsewhere a client that only a deny by country or ASN covers is the
+daemon's, and the finding says so.
 `warn` too when a list with denies was not confirmed for a minute; `unknown`
 when there is none and the daemon did not answer the last question. The list is that of
 the one worker that answered; the counts are the node's (`cfm_metrics`, zero

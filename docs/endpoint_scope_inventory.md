@@ -451,7 +451,7 @@ $cfm_admin_xfh` (the browser's Host, see CSRF above). `/cfm-admin` alone is a
   coarse first filter; the Lua module enforces the real peer is loopback
   (`check_loopback()` on `$realip_remote_addr`) AND the bridge token
   (`check_token()`), else `403`. No browser identity is accepted.
-- `/cfm-admin/native-stats` (`configs/cfm-edge.conf:1928`, `:3550`) — what cfm-edge's native module does
-  (`cfm_native_status_v1`) and how its country compares with the Lua's; read
+- `/cfm-admin/native-stats` (`configs/cfm-edge.conf:1894`, `:3508`) — what cfm-edge's native module does
+  (`cfm_native_status_v1`) and whether its country and ASN decide; read
   by the daemon for `edge_health` checks N and O (`edgenative.Fetch`). The same two
   checks as `purge-ip`. Counts, dates and file paths; no client address.

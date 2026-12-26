@@ -322,7 +322,8 @@ end
 -- list: this worker's; the counters: the node's, since the edge's start.
 function _M.stats()
   local out = { mode = _list and _list.mode or nil, set = _list and _list.set or nil, entries = _list and _list.n or 0,
-    asn_entries = _list and _list.has_asn or false, ok_at = _ok_at, failed = _failed, waiting = _wait }
+    asn_entries = _list and _list.has_asn or false,
+    country_entries = _list and _list.has_country or false, ok_at = _ok_at, failed = _failed, waiting = _wait }
   local d = ngx.shared.cfm_metrics
   if d then
     out.since = tonumber(d:get(PREFIX .. "since"))

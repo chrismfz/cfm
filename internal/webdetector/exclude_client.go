@@ -10,7 +10,7 @@ package webdetector
 // host or a path, and never takes a rule of wafTenantKeptFamilies.
 //
 // The edge decides (cfm_waf_excl.lua skip_for), with its own country and ASN:
-// what it does not know matches nothing, so the rule runs. An ASN is known
+// what it does not know matches nothing, so the rule runs. Both are known
 // there only where cfm-edge's table decides (`cfm edge geo native on`).
 //
 // Whoever does not know the two fields would apply such an entry to EVERY
@@ -221,13 +221,13 @@ func asksForClients(r *http.Request, typ string) bool {
 }
 
 // clientExcludeNote warns of an entry the edge of this node cannot apply yet.
-func clientExcludeNote(asns []uint32) string {
-	if len(asns) == 0 {
+func clientExcludeNote(clients int) string {
+	if clients == 0 {
 		return ""
 	}
 	conf, err := os.ReadFile(edgeGeoDropIn)
 	if err == nil && edgenative.GeoNative(conf) {
 		return ""
 	}
-	return "this node's edge does not know a client's ASN (`cfm edge geo native on`): until it does, this exclude lets nobody through"
+	return "this node's edge does not know a client's country or ASN (`cfm edge geo native on`): until it does, this exclude lets nobody through"
 }

@@ -2,16 +2,14 @@
 --
 -- Force-unblock support for the edge Lua WAF planes.
 --
--- Deletes every per-IP key for a given IP from the nginx shared dicts — the
--- `cfm_decisions` dict (scanned), plus the `cfm_geocache` country cache (a
--- direct delete; see below). These keys are the WAF enforcement/cache state that
+-- Deletes every per-IP key for a given IP from the `cfm_decisions` shared dict
+-- (scanned). These keys are the WAF enforcement/cache state that
 -- lives entirely inside nginx and is invisible to any firewall/blocklist search:
 --
 --   tr|<profile>|<host>|<window>|<ip>          throttle window counters (cfm_rules)
 --     (legacy pre-F21: tr|<profile>|<host>|<ip>[:lock|:tok|:ts] — still matched)
 --   d|<ip>|<host>|<method>|<scheme>|<uri>      per-URL decision cache (cfm.lua)
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
---   geo|<ip>                                   country-code cache (cfm_geocache dict; direct-deleted, F25)
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
 --   clrrv|<ip>                                 clearance revoked by a malpath challenge
 --   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field)
@@ -27,7 +25,6 @@
 local _M = {}
 
 local SHNAME     = "cfm_decisions"
-local GEONAME    = "cfm_geocache"   -- geo country-code cache lives in its own dict (F25)
 
 -- load_token returns the canonical bridge token (the same one cfm.lua
 -- trusts) via the shared cached accessor (cfm_bridge_cfg → cfm_filecache,
@@ -116,27 +113,13 @@ end
 
 -- purge_ip deletes all per-IP keys for `ip` and returns per-plane counts.
 function _M.purge_ip(ip)
-  local deleted = { throttle = 0, decision_cache = 0, geo = 0, ok_touch = 0, wafpush = 0, panel = 0, clearance_revoke = 0 }
+  local deleted = { throttle = 0, decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0, clearance_revoke = 0 }
   local sh = ngx.shared[SHNAME]
   if not sh then
     return { ip = ip or "", deleted = deleted, scanned = 0, error = "shdict unavailable" }
   end
   if type(ip) ~= "string" or ip == "" then
     return { ip = "", deleted = deleted, scanned = 0, error = "bad ip" }
-  end
-
-  -- Geo country-code cache lives in its own dict (cfm_geocache, F25) and its key
-  -- is fully reconstructable, so clear it with a direct delete instead of the
-  -- full-keyspace scan below. Best-effort: the dict may be absent on a not-yet-
-  -- reloaded conf, and geo is a rule INPUT (not enforcement state), so a miss
-  -- never leaves a visitor stuck.
-  local gsh = ngx.shared[GEONAME]
-  if gsh then
-    local gk = "geo|" .. ip
-    if gsh:get(gk) ~= nil then
-      gsh:delete(gk)
-      deleted.geo = deleted.geo + 1
-    end
   end
 
   -- 0 = all keys. This holds the dict lock (process-wide across all workers)
@@ -156,9 +139,8 @@ function _M.purge_ip(ip)
   -- for a constant hot-path one), and sharing one scan's result across a burst is
   -- impractical (purgeShared uses a fresh client per call, so a burst spreads
   -- across workers). The scan cost scales with what lives in this dict, so the
-  -- real mitigation is reducing that — see F25 (per-IP geo, 300s TTL) and F22
-  -- (UA-emergency churn), which move the highest-cardinality tenants to their own
-  -- dicts. Revisit F57 once they land.
+  -- real mitigation is reducing that — see F22
+  -- (UA-emergency churn). F25 took the per-IP country out of it.
   local keys = sh:get_keys(0)
   local scanned = #keys
   local client = ip

@@ -542,7 +542,7 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]string{"status": "ok"}
-	if note := clientExcludeNote(asns); note != "" {
+	if note := clientExcludeNote(len(countries) + len(asns)); note != "" {
 		resp["note"] = note
 	}
 	writeJSON(w, http.StatusOK, resp)

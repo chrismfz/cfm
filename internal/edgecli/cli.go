@@ -66,7 +66,7 @@ type deps struct {
 	setWaf func(on bool) int
 	geo    func(sub string, o geoOpts) int
 	// geoEdge is the drop-in that makes cfm-edge read the table; setGeo
-	// writes or removes it (geoWant*: shadow, deciding, or deciding alone)
+	// writes or removes it (geoWant*: shadow or deciding)
 	geoEdge func() geoState
 	setGeo  func(want string) int
 }
@@ -180,8 +180,7 @@ const usage = `Usage:
   cfm edge geo [status] | check | build
                                    the country and ASN table the daemon makes for cfm-edge
   cfm edge geo on | off | default  let it decide the country and the ASN at the edge, or not (RELOADS the edge); default: the package deploy's on-if-undecided
-  cfm edge geo native on | off     let its answers decide, or only compare them (RELOADS the edge)
-  cfm edge geo alone on | off      without the Lua's own country lookup behind them, or with it (RELOADS the edge)
+  cfm edge geo native on | off     let its answers decide, or leave it in shadow (RELOADS the edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 

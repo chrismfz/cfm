@@ -52,32 +52,11 @@ const GeoNativeVar = "$cfm_geo_native"
 // GeoNativeLine is what makes the table decide, next to the directive.
 const GeoNativeLine = "map 1 " + GeoNativeVar + " { default on; }"
 
-// GeoAloneVar says that the Lua's own country lookup is not loaded at all (the
-// first step of phase G5); GeoAloneLine sets it, next to GeoNativeLine. A CFM
-// older than it reads the variable nowhere and keeps its Lua behind the table.
-const (
-	GeoAloneVar  = "$cfm_geo_alone"
-	GeoAloneLine = "map 1 " + GeoAloneVar + " { default on; }"
-)
-
-var (
-	geoNativeRe = geoMapRe(GeoNativeVar)
-	geoAloneRe  = geoMapRe(GeoAloneVar)
-)
-
-func geoMapRe(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?s)\bmap\s+\S+\s+` + regexp.QuoteMeta(name) + `\s*\{\s*default\s+"?on"?\s*;\s*\}`)
-}
+var geoNativeRe = regexp.MustCompile(`(?s)\bmap\s+\S+\s+` + regexp.QuoteMeta(GeoNativeVar) + `\s*\{\s*default\s+"?on"?\s*;\s*\}`)
 
 // GeoNative reports whether conf makes the table decide (GeoNativeLine,
 // outside a comment).
 func GeoNative(conf []byte) bool { return geoNativeRe.MatchString(uncommented(conf)) }
-
-// GeoAlone reports whether conf leaves the Lua's lookup out (GeoAloneLine). It
-// needs GeoNative: where the table does not decide, the Lua is asked anyway.
-func GeoAlone(conf []byte) bool {
-	return GeoNative(conf) && geoAloneRe.MatchString(uncommented(conf))
-}
 
 func uncommented(conf []byte) string {
 	var b strings.Builder
@@ -99,7 +78,7 @@ type Counts struct {
 	Differ       int64 `json:"differ"`
 	OtherVersion int64 `json:"other_version"`
 	NotReported  int64 `json:"not_reported"`
-	Failed       int64 `json:"lua_failed"`
+	Failed       int64 `json:"lua_failed"` // CFM's own lookup failed (the name is from the Lua's days)
 }
 
 // Compared is a field's comparisons since Since (Unix time, 0: none yet).
@@ -233,17 +212,14 @@ type Geo struct {
 	} `json:"trouble"`
 }
 
-// Decides is who answers the country in the worker that was asked ("native" or
-// "lua"), and since the edge's start: the native answers (counted by 16) and
-// the times the Lua was asked because the table said nothing, the last at
-// LuaAt (Unix time). Alone: that worker does not load the Lua's lookup; None is
-// how often the table said nothing and nobody at the edge was asked.
+// Decides is who answers the country in the worker that was asked: By is
+// "native", or "daemon" where the table does not decide ("lua" from the older
+// Lua, which had a lookup of its own). Since the edge's start: the native
+// answers (counted by 16) and the times the table said nothing, the last at
+// NoneAt (Unix time).
 type Decides struct {
 	By     string `json:"by"`
-	Alone  bool   `json:"alone"`
 	Native int64  `json:"native"`
-	Lua    int64  `json:"lua"`
-	LuaAt  int64  `json:"lua_at"`
 	None   int64  `json:"none"`
 	NoneAt int64  `json:"none_at"`
 }
@@ -255,8 +231,9 @@ type ClientDeny struct {
 	Mode       string  `json:"mode"`
 	Set        string  `json:"set"`
 	Entries    int64   `json:"entries"`
-	ASNEntries bool    `json:"asn_entries"` // an ASN is among them
-	OKAt       float64 `json:"ok_at"`       // when the daemon last confirmed the list
+	ASNEntries bool    `json:"asn_entries"`     // an ASN is among them
+	CCEntries  bool    `json:"country_entries"` // a country is among them
+	OKAt       float64 `json:"ok_at"`           // when the daemon last confirmed the list
 	Failed     bool    `json:"failed"`
 	Waiting    bool    `json:"waiting"`   // the daemon answered that it has no policies yet
 	DifferAt   int64   `json:"differ_at"` // the last disagreement
@@ -277,17 +254,8 @@ type Stats struct {
 		Geo *Geo `json:"geo"`
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
-	Compare     *Compared   `json:"geo_compare"`
 	Decides     *Decides    `json:"geo_decides"`
 	ClientDeny  *ClientDeny `json:"client_deny"`
-	LuaGeo      *struct {
-		Mode    string  `json:"mode"`
-		Path    string  `json:"path"`
-		Open    bool    `json:"open"`
-		Build   int64   `json:"build"`
-		Error   string  `json:"error"`
-		ErrorAt float64 `json:"error_at"`
-	} `json:"lua_geo"`
 }
 
 var token atomic.Pointer[string]

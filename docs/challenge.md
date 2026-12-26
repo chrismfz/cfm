@@ -400,18 +400,14 @@ waiver and the fallback). Removing them ("PR C") was rejected on 2026-12-07.
     or City database not loaded) an ASN policy never matches and a country
     `challenge_v2` acts as a plain challenge (fail-open). The node logs
     `[fppolicy] WARNING: …` naming the cause, once per change: look for it;
-  - the decision-path floor takes the country from the edge (`cfm_geo.lua` opens
-    the mmdb once per worker), so after an mmdb update the floor follows the old
-    database until the edge reloads, while verify reads the live one (with
-    `cfm edge geo native on` the edge's table follows the update in seconds);
-  - with `cfm edge geo native on` (all 8 nodes since 2026-12-25) the edge sends
-    its table's country and ASN with the decision: the floor then follows the
-    table, a cold IP included, and the daemon's database only where the table has
-    no answer. Verify always reads the daemon's, so without it the first point's
-    plain challenge stays. Where to read them in new code:
-    [`challenge-arming.md`](challenge-arming.md) §1.10;
-  - a cold IP (enrich cache miss) fails open for up to the 90 s edge
-    decision-cache window; a country hit wins over an ASN hit; the machine
+  - with `cfm edge geo native on` (the default) the edge sends its table's
+    country and ASN with the decision: the floor follows the table, a cold IP
+    included, and the daemon's database only where the table has no answer. The
+    table follows a database update in seconds. Verify always reads the
+    daemon's, so without it the first point's plain challenge stays. Where to
+    read them in new code: [`challenge-arming.md`](challenge-arming.md) §1.10;
+  - a cold IP is no exception: the daemon reads both databases inline at a cache
+    miss (`LookupCachedOrAsync`; only the PTR comes later); a country hit wins over an ASN hit; the machine
     endpoints (payment webhooks) clear a geo-floor-only challenge.
 - **`mark`:** within its 15 m a traffic-rule mark can be consumed by a challenge
   another source caused on the same (ip, host). Accepted: the arm is

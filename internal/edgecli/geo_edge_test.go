@@ -106,11 +106,11 @@ func TestGeoEdgeOnOff(t *testing.T) {
 	if rc := run([]string{"geo", "on"}, d); rc != 0 || strings.Join(f.calls, " ") != "test reload" {
 		t.Fatalf("on: rc=%d calls=%v %s", rc, f.calls, out)
 	}
-	if got := geoDrop(); got != geoDropInText(true, true) || !strings.Contains(got, "\ncfm_geo_table "+edgegeo.Path+";\n") || !edgenative.GeoOn([]byte(got)) {
+	if got := geoDrop(); got != geoDropInText(true) || !strings.Contains(got, "\ncfm_geo_table "+edgegeo.Path+";\n") || !edgenative.GeoOn([]byte(got)) {
 		t.Fatalf("drop-in %q", got)
 	}
 	out.Reset()
-	if rc := run([]string{"geo"}, d); rc != 0 || !strings.Contains(out.String(), "Edge reads it: on, and it DECIDES the country and the ASN ALONE") {
+	if rc := run([]string{"geo"}, d); rc != 0 || !strings.Contains(out.String(), "Edge reads it: on, and it DECIDES the country and the ASN (") {
 		t.Errorf("status: rc=%d %s", rc, out)
 	}
 	f.calls = nil
@@ -185,7 +185,7 @@ func TestGeoEdgeOnNotIncluded(t *testing.T) {
 func TestGeoEdgeDowngrade(t *testing.T) {
 	f := &geoFake{bin: "old", master: "old", active: "active"}
 	d, out := setupGeoEdge(t, f, true)
-	if err := os.WriteFile(geoDropIn, []byte(geoDropInText(false, false)), 0o644); err != nil {
+	if err := os.WriteFile(geoDropIn, []byte(geoDropInText(false)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if rc := run([]string{"geo"}, d); rc != 1 || !strings.Contains(out.String(), "BROKEN") {
@@ -209,16 +209,14 @@ func TestGeoEdgeNative(t *testing.T) {
 			t.Fatalf("%s: rc=%d calls=%v drop=%q\n%s", cmd, got, f.calls, geoDrop(), out)
 		}
 	}
-	shadow, native, alone := geoDropInText(false, false), geoDropInText(true, false), geoDropInText(true, true)
+	shadow, native := geoDropInText(false), geoDropInText(true)
 	if !edgenative.GeoOn([]byte(native)) || !edgenative.GeoNative([]byte(native)) || edgenative.GeoNative([]byte(shadow)) {
 		t.Fatalf("the texts: %q %q", shadow, native)
 	}
 	step("geo native on", 1, "none", "", "does not read the table: ")
 	step("geo native off", 0, "none", "test reload", "does not read the table (reloaded")
-	step("geo on", 0, alone, "test reload", "ALONE")
-	step("geo alone off", 0, native, "test reload", "it DECIDES")
+	step("geo on", 0, native, "test reload", "it DECIDES")
 	step("geo", 0, native, "", "it DECIDES")
-	step("geo alone off", 0, native, "test reload", "it DECIDES")
 	f.tErr = true
 	step("geo native off", 1, native, "test", "failed")
 	f.tErr = false
@@ -253,35 +251,18 @@ func TestGeoEdgeNative(t *testing.T) {
 	own("# " + big)
 	step("geo native on", 1, "# "+big, "", "does not read the table: ")
 	step("geo", 0, "# "+big, "", "without cfm_geo_table")
-	step("geo on", 0, alone, "test reload", "ALONE")
-	step("geo alone off", 0, native, "test reload", "it DECIDES")
+	step("geo on", 0, native, "test reload", "it DECIDES")
 
-	// alone: only over native; a step up or down leaves the other as it is
-	if !edgenative.GeoOn([]byte(alone)) || !edgenative.GeoAlone([]byte(alone)) || edgenative.GeoAlone([]byte(native)) {
-		t.Fatalf("the texts: %q %q", native, alone)
-	}
-	step("geo alone on", 0, alone, "test reload", "ALONE")
-	step("geo", 0, alone, "", "ALONE")
-	step("geo on", 0, alone, "test reload", "ALONE")
-	step("geo native on", 0, alone, "test reload", "ALONE")
-	f.tErr = true
-	step("geo alone off", 1, alone, "test", "failed")
-	f.tErr = false
-	step("geo alone off", 0, native, "test reload", "the ASN (")
-	step("geo alone off", 0, native, "test reload", "the ASN (") // an earlier reload may have failed
-	step("geo alone on", 0, alone, "test reload", "ALONE")
-	step("geo native off", 0, shadow, "test reload", "on, shadow")
-	step("geo alone on", 1, shadow, "", "does not decide: ")
-	step("geo alone off", 0, shadow, "test reload", "on, shadow")
-	step("geo alone", 2, shadow, "", "edge geo alone: on or off")
-	step("geo off", 0, geoOffText, "test reload", "off")
-	step("geo alone on", 1, geoOffText, "", "does not decide: ")
-	step("geo alone off", 0, geoOffText, "test reload", "does not read the table (reloaded")
-	own(big + edgenative.GeoNativeLine + "\n")
-	step("geo alone on", 1, big+edgenative.GeoNativeLine+"\n", "", "add or remove `"+edgenative.GeoAloneLine)
-	step("geo alone off", 1, big+edgenative.GeoNativeLine+"\n", "", "the operator's own")
-	step("geo on", 0, alone, "test reload", "ALONE")
-	step("geo alone off", 0, native, "test reload", "it DECIDES")
+	// the text of a node from before: it decides, and `on` rewrites it. `alone`
+	// has nothing left to say
+	was := geoMarker + " (CFM, cfm-edge NATIVE-GEO.md), native on, alone on.\n" + edgenative.GeoDirective + " " + edgegeo.Path + ";\n" +
+		edgenative.GeoNativeLine + "\nmap 1 $cfm_geo_alone { default on; }\n"
+	own(was)
+	step("geo", 0, was, "", "it DECIDES")
+	step("geo default", 0, was, "", "decided")
+	step("geo alone off", 2, was, "", "nothing was changed")
+	step("geo alone on", 2, was, "", "nothing was changed")
+	step("geo on", 0, native, "test reload", "it DECIDES")
 	// the way back asks neither for a table nor for a running edge
 	if err := os.Remove(edgegeo.Path); err != nil {
 		t.Fatal(err)
@@ -294,14 +275,14 @@ func TestGeoEdgeNative(t *testing.T) {
 	if _, _, err := edgegeo.Update([]string{db}, edgegeo.Limits{AcceptShrink: true}); err != nil {
 		t.Fatal(err)
 	}
-	step("geo alone on", 1, native, "", "no country database")
+	step("geo native on", 0, native, "test reload", "it DECIDES") // the ASN is its own; the daemon has the country
 	f.active = "inactive"
 	step("geo native off", 0, shadow, "test", "on, shadow")
 	step("geo off", 0, geoOffText, "test", "off")
 	step("geo off", 0, geoOffText, "", "already off")
 }
 
-// The deploy's default: all of it where nothing was decided, no reload, and
+// The deploy's default: on where nothing was decided, no reload, and
 // with no table yet; every decision on disk stays.
 func TestGeoEdgeDefault(t *testing.T) {
 	for name, x := range map[string]struct {
@@ -310,19 +291,19 @@ func TestGeoEdgeDefault(t *testing.T) {
 		rc                int
 		want, calls, says string
 	}{
-		"a running edge":       {f: geoFake{bin: geoSym, master: geoSym, active: "active"}, want: "alone", calls: "test", says: "turned on by default"},
-		"not running yet":      {f: geoFake{bin: geoSym, active: "inactive"}, want: "alone", calls: "test", says: "turned on by default"},
+		"a running edge":       {f: geoFake{bin: geoSym, master: geoSym, active: "active"}, want: "native", calls: "test", says: "turned on by default"},
+		"not running yet":      {f: geoFake{bin: geoSym, active: "inactive"}, want: "native", calls: "test", says: "turned on by default"},
 		"an older cfm-edge":    {f: geoFake{bin: "old", master: "old", active: "active"}, want: "none", says: "cannot read it"},
 		"an older one running": {f: geoFake{bin: geoSym, master: "old", active: "active"}, want: "none", says: "the running master"},
 		"a failed test":        {f: geoFake{bin: geoSym, master: geoSym, active: "active", tErr: true}, rc: 1, want: "none", calls: "test", says: "took"},
 		"off":                  {f: geoFake{bin: geoSym, master: geoSym, active: "active"}, had: geoOffText, want: geoOffText, says: "keeps it off"},
-		"shadow":               {f: geoFake{bin: geoSym, master: geoSym, active: "active"}, had: geoDropInText(false, false), want: geoDropInText(false, false), says: "decided"},
+		"shadow":               {f: geoFake{bin: geoSym, master: geoSym, active: "active"}, had: geoDropInText(false), want: geoDropInText(false), says: "decided"},
 		"the operator's own":   {f: geoFake{bin: geoSym, master: geoSym, active: "active"}, had: "cfm_geo_table /x max=64m;\n", want: "cfm_geo_table /x max=64m;\n", says: "decided"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, out := setupGeoEdge(t, &x.f, false)
-			if x.want == "alone" {
-				x.want = geoDropInText(true, true)
+			if x.want == "native" {
+				x.want = geoDropInText(true)
 			}
 			if x.had != "" {
 				if err := os.WriteFile(geoDropIn, []byte(x.had), 0o644); err != nil {
@@ -334,31 +315,6 @@ func TestGeoEdgeDefault(t *testing.T) {
 			}
 			if left, _ := filepath.Glob(filepath.Join(filepath.Dir(geoDropIn), ".cfm-*")); len(left) > 0 {
 				t.Errorf("left %v", left)
-			}
-		})
-	}
-}
-
-// The Lua's lookup is not left out before the table can take its place.
-func TestGeoEdgeDefaultWithALuaDatabase(t *testing.T) {
-	lim := edgegeo.DefaultLimits
-	t.Cleanup(func() { edgegeo.DefaultLimits = lim })
-	for name, x := range map[string]struct {
-		lim  edgegeo.Limits
-		want bool
-	}{"the table is made": {edgegeo.Limits{}, true}, "it is refused": {edgegeo.Limits{Countries: 200}, false}} {
-		t.Run(name, func(t *testing.T) {
-			f := &geoFake{bin: geoSym, master: geoSym, active: "active"}
-			d, out := setupGeoEdge(t, f, true)
-			for _, p := range []string{edgegeo.Path, edgegeo.StatusPath()} {
-				if err := os.Remove(p); err != nil {
-					t.Fatal(err)
-				}
-			}
-			edgegeo.DefaultLimits = x.lim
-			rc := run([]string{"geo", "default"}, d)
-			if rc != 0 || (geoDrop() == geoDropInText(true, true)) != x.want || !x.want && (geoDrop() != "none" || !strings.Contains(out.String(), "the Lua's lookup works")) {
-				t.Errorf("rc=%d drop=%q\n%s", rc, geoDrop(), out)
 			}
 		})
 	}

@@ -148,7 +148,7 @@ do
     passed_on(r, "country " .. c)
     check(r.country == "" and r.deny_cc == "", "not known here: the daemon looks it up")
   end
-  r = run({}) -- the Lua decides (cfm edge geo native off)
+  r = run({}) -- the daemon decides (cfm edge geo native off)
   passed_on(r, "no native country")
   check(r.country == "", "asked as before")
   r = run({ deny = true, country = "RU", absent = { cfm_client_deny = true } })

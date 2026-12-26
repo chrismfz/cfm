@@ -32,7 +32,7 @@ import (
 // WAFFinding describes one WAF plane that held state for the IP and was cleared.
 type WAFFinding struct {
 	// Plane is a short identifier: "challenge", "block", "throttle",
-	// "decision_cache", "geo", "ok_touch", "wafpush".
+	// "decision_cache", "ok_touch", "wafpush".
 	Plane string `json:"plane"`
 	// Detail is human-readable context, e.g. the reason a challenge/block was
 	// active ("403waf_flood") or a count ("2 bucket(s)").

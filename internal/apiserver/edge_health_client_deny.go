@@ -58,8 +58,20 @@ func clientDenyFinding(ctx context.Context, engine string, sev *severityTracker)
 			"[cfm_client_deny] in the edge's error log")
 	}
 	note := ""
-	if d.ASNEntries && (st.Decides == nil || st.Decides.By != "native") {
-		note = "; an ASN deny is the daemon's alone here: the edge does not know the ASN (cfm edge geo native on)"
+	if st.Decides == nil || st.Decides.By != "native" {
+		// neither is known at the edge without the table
+		what := ""
+		switch {
+		case d.CCEntries && d.ASNEntries:
+			what = "country or ASN"
+		case d.CCEntries:
+			what = "country"
+		case d.ASNEntries:
+			what = "ASN"
+		}
+		if what != "" {
+			note = fmt.Sprintf("; a deny by %s is the daemon's alone here: the edge does not know it (cfm edge geo native on)", what)
+		}
 	}
 	switch {
 	case d.Waiting && d.Entries == 0:

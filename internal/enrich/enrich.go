@@ -142,7 +142,7 @@ type Enricher struct {
 }
 
 // UpdaterDir is where internal/maxmindupdater keeps the databases current,
-// unless MAXMIND_DIR moves it. The readers (and the edge's cfm_geo.lua) do not
+// unless MAXMIND_DIR moves it. The readers do not
 // follow MAXMIND_DIR: a node that sets it sets ENRICH_DIRS too.
 const UpdaterDir = "/var/lib/cfm/maxmind"
 
