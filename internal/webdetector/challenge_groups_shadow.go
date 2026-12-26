@@ -1,9 +1,10 @@
 package webdetector
 
 // G1, shadow (docs/challenge-arming.md §4.4): would a live challenge group
-// (challenge_groups.go) have caught this client? Log only — nothing decides
-// from it; a group is a population, so G2 (acting on a group) waits on what
-// these lines show about the people it would catch.
+// (challenge_groups.go) have caught this client? The lines written here
+// decide nothing. The same match decides elsewhere, on what those lines
+// showed: G2, the confirm ask (challenge_confirm_ask.go), and G3, the group
+// challenge, on both stack tells (challenge_group_gate.go).
 //
 //   - after the challenge (G1a): every solved / reject / confirm line whose
 //     key is a live group carries would_group=<id> (CorpusSuffix);

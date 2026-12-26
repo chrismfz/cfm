@@ -53,12 +53,10 @@ type Config struct {
 
 	Every       time.Duration // detector tick interval
 	Window      time.Duration // short-window horizon (sliding)
-	Cooldown    time.Duration // reserved for future alert gating
 	SampleLimit int           // max sample lines per host for drilldown
 
 	// Enrichment
 	UseEnrich  bool
-	UsePTR     bool
 	EnrichDirs []string
 
 	// Long-window scoring
@@ -93,10 +91,6 @@ type Config struct {
 	ChallengeLog    bool // controls [challenge] logging
 	ChallengeNotify bool // controls Alert emissions for challenge actions
 
-	// Optional: log extremely noisy per-request suppressed entries (cooldown/excluded).
-	// Default: false.
-	ChallengeLogSuppressed bool
-
 	// In-path edge (cfm-edge) bridge
 	// OPENRESTY_MODE is deprecated and ignored: the edge decision bridge is
 	// always on (docs/edge-unification-plan.md Phase 1).
@@ -109,17 +103,6 @@ type Config struct {
 	// If 0, detector register will default it to CHALLENGE_COOLDOWN.
 	ChallengeCookieLife time.Duration // CHALLENGE_COOKIE_LIFE = 10m
 	ChallengeCooldown   time.Duration // CHALLENGE_COOLDOWN = 10m
-
-	// Sliding clearance: when true, every accepted request re-mints the
-	// cfm_clearance cookie with a fresh exp = now + ChallengeCookieLife so
-	// active users (cPanel, webmail, phpMyAdmin) don't get re-challenged
-	// mid-session. When false, the original exp baked at issuance stands.
-	// Default: true.
-	ChallengeCookieRefresh bool // CHALLENGE_COOKIE_REFRESH = 1
-
-	// Log one-line expiry when a challenged CID wasn't solved before TTL.
-	// Default: true.
-	ChallengeLogExpired bool
 
 	// IP threshold detectors
 	IP404Count int
@@ -380,10 +363,10 @@ type Config struct {
 	ChallengeSubnetMinIPs        int           // CHALLENGE_SUBNET_MIN_IPS
 	ChallengeSubnetMinReq        int           // CHALLENGE_SUBNET_MIN_REQ
 	ChallengeSubnetMinUniqPath   int           // CHALLENGE_SUBNET_MIN_UNIQPATH
-	ChallengeSubnetMinUniqHost   int           // CHALLENGE_SUBNET_MIN_UNIQHOST
+	ChallengeSubnetMinUniqHost   int           // CHALLENGE_SUBNET_MIN_UNIQHOST: read, checked by nothing
 	ChallengeSubnetTTL           time.Duration // CHALLENGE_SUBNET_TTL
 	ChallengeSubnetCap           int           // CHALLENGE_SUBNET_CAP
-	ChallengeSubnetSameHost      bool          // CHALLENGE_SUBNET_SAME_HOST
+	ChallengeSubnetSameHost      bool          // CHALLENGE_SUBNET_SAME_HOST: read, checked by nothing
 	ChallengeSubnetGoodBotExempt bool          // CHALLENGE_SUBNET_GOODBOT_EXEMPT (default 1)
 	ChallengeGoodBotExempt       bool          // CHALLENGE_GOODBOT_EXEMPT (default 1): never serve a challenge to an FCrDNS-verified good bot
 	ChallengeCrawlerFiles        bool          // CHALLENGE_CRAWLER_FILES (default 1): robots.txt / sitemaps / llms.txt / ads.txt pass an automatic vhost arm (isCrawlerFileRequest)
@@ -451,9 +434,6 @@ func (c *Config) FillDefaults() {
 	}
 	if c.Window <= 0 {
 		c.Window = 120 * time.Second
-	}
-	if c.Cooldown <= 0 {
-		c.Cooldown = 10 * time.Minute
 	}
 	if c.SampleLimit <= 0 {
 		c.SampleLimit = 20
@@ -554,16 +534,6 @@ func (c *Config) FillDefaults() {
 	}
 	if c.ChallengePathsTTL <= 0 {
 		c.ChallengePathsTTL = 30 * time.Minute
-	}
-
-	// Challenge logging defaults
-	// - Suppressed is noisy -> default off
-	// - Expired is useful -> default on
-	if !c.ChallengeLogSuppressed {
-		// keep default false
-	}
-	if !c.ChallengeLogExpired {
-		c.ChallengeLogExpired = true
 	}
 
 	// Defaults for auto suspicious vhost mode (only meaningful when enabled).

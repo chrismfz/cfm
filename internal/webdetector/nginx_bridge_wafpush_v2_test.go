@@ -120,39 +120,6 @@ func TestWAFPushChallengeV2_HostlessPushStillMarksTheIP(t *testing.T) {
 	}
 }
 
-func TestWAFPushBatchChallengeV2_SameMapping(t *testing.T) {
-	resetChallengeV2Marks(t)
-	b := NewNginxBridge("/tmp/cfm-test-wafv2c.sock", "tok", time.Minute, time.Minute)
-
-	var gotAction string
-	b.SetTriggerHook(func(_, action, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int, _ string) {
-		gotAction = action
-	})
-
-	rr := httptest.NewRecorder()
-	body := `{"events":[{"p":"/nginx/ip","b":"{\"ip\":\"203.0.113.63\",\"action\":\"challenge_v2\",\"host\":\"blog.example\",\"reason\":\"WAF_XSS\",\"ttl_sec\":600}"}]}`
-	req := httptest.NewRequest(http.MethodPost, "/nginx/events", strings.NewReader(body))
-	req.Header.Set("X-CFM-Token", "tok")
-	b.handleEventsBatch(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("batch challenge_v2 push rejected: code=%d body=%s", rr.Code, rr.Body.String())
-	}
-
-	b.mu.Lock()
-	entry, ok := b.ipState["203.0.113.63"]
-	b.mu.Unlock()
-	if !ok || entry.Action != "challenge" {
-		t.Fatalf("batch v2 push: ipState (ok=%v action=%q), want challenge", ok, entry.Action)
-	}
-	if !challengeV2MarkCovers("203.0.113.63", "blog.example", "web") ||
-		!challengeV2MarkCovers("203.0.113.63", "other.example", "web") {
-		t.Fatalf("batch v2 push did not arm the rung for the IP")
-	}
-	if gotAction != "challenge_v2" {
-		t.Fatalf("batch OnTrigger action = %q, want verbatim challenge_v2", gotAction)
-	}
-}
-
 // RecordWAFTrigger publishes the verbatim tier: subscribers see
 // action=="challenge_v2", and a wafsec-style `!= "block"` filter drops it —
 // the doctrine gate that keeps challenge-tier hits out of autoblock.

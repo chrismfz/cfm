@@ -10,13 +10,13 @@ func TestShadowMarks_MarkGetExpiry(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0)
 	m.nowFn = func() time.Time { return base }
 
-	m.mark("Example.COM", 7, time.Minute) // host is normalised (trim+lower)
+	m.markBulk(map[string]int{"Example.COM": 7}, time.Minute) // host is normalised (trim+lower)
 	if got := m.get("example.com"); got != 7 {
 		t.Fatalf("fresh mark: got %d, want 7", got)
 	}
 	// zero/negative count or ttl is a no-op.
-	m.mark("z.com", 0, time.Minute)
-	m.mark("z.com", 3, 0)
+	m.markBulk(map[string]int{"z.com": 0}, time.Minute)
+	m.markBulk(map[string]int{"z.com": 3}, 0)
 	if got := m.get("z.com"); got != 0 {
 		t.Fatalf("no-op mark left %d, want 0", got)
 	}
@@ -31,12 +31,12 @@ func TestShadowMarks_ResetAndPruneOnWrite(t *testing.T) {
 	m := newShadowMarks()
 	base := time.Unix(1_700_000_000, 0)
 	m.nowFn = func() time.Time { return base }
-	m.mark("a.com", 2, time.Minute)
-	m.mark("b.com", 4, time.Minute)
+	m.markBulk(map[string]int{"a.com": 2}, time.Minute)
+	m.markBulk(map[string]int{"b.com": 4}, time.Minute)
 
 	// A later write prunes the now-expired entries.
 	m.nowFn = func() time.Time { return base.Add(2 * time.Minute) }
-	m.mark("c.com", 5, time.Minute)
+	m.markBulk(map[string]int{"c.com": 5}, time.Minute)
 	if n := len(m.hosts); n != 1 {
 		t.Fatalf("prune-on-write left %d entries, want 1 (only c.com)", n)
 	}
@@ -55,9 +55,9 @@ func TestShadowMarks_CapBounded(t *testing.T) {
 	base := time.Unix(1_700_000_000, 0)
 	m.nowFn = func() time.Time { return base }
 	for i := 0; i < maxShadowMarks; i++ {
-		m.mark("h"+ipKeyForTest(i), 1, time.Hour) // all unexpired
+		m.markBulk(map[string]int{"h"+ipKeyForTest(i): 1}, time.Hour) // all unexpired
 	}
-	m.mark("overflow.com", 1, time.Hour) // must be rejected at cap
+	m.markBulk(map[string]int{"overflow.com": 1}, time.Hour) // must be rejected at cap
 	if _, ok := m.hosts["overflow.com"]; ok {
 		t.Fatal("mark past cap was admitted")
 	}
@@ -72,7 +72,7 @@ func TestShadowMarks_MarkBulk(t *testing.T) {
 	m := newShadowMarks()
 	base := time.Unix(1_700_000_000, 0)
 	m.nowFn = func() time.Time { return base }
-	m.mark("stale.com", 9, time.Minute) // will be pruned by the later bulk
+	m.markBulk(map[string]int{"stale.com": 9}, time.Minute) // will be pruned by the later bulk
 
 	m.nowFn = func() time.Time { return base.Add(2 * time.Minute) }
 	m.markBulk(map[string]int{"A.com": 3, "b.com": 5, "skip.com": 0, "": 1}, time.Minute)
@@ -98,7 +98,7 @@ func TestShadowMarks_MarkBulk(t *testing.T) {
 func TestDecorateShadow_StampsRows(t *testing.T) {
 	ResetAbuseShadowMarks()
 	defer ResetAbuseShadowMarks()
-	MarkAbuseShadow("shop.example", 12, time.Minute)
+	abuseShadowMarks.markBulk(map[string]int{"shop.example": 12}, time.Minute)
 
 	short := decorateShadowShort([]ShortRow{{Host: "shop.example"}, {Host: "quiet.example"}})
 	if short[0].ShadowOutliers != 12 || short[1].ShadowOutliers != 0 {

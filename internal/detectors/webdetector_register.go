@@ -651,23 +651,17 @@ func init() {
 		Title:            "Web detector",
 		Description:      "HTTP anomaly/challenge detector and bridge.",
 		DefaultsTemplate: map[string]string{"ENABLED": "1", "EVERY": "2s", "WINDOW": "2m", "BLOCK": "dryrun"},
-		ExamplePresets: []meta.Preset{
-			{ID: "generic", Title: "Generic", Description: "Generic shared web stack defaults.", Template: map[string]string{"CHALLENGE_MODE": "on"}},
-			{ID: "cpanel", Title: "cPanel", Description: "cPanel reverse-proxy style deployment.", Template: map[string]string{"CHALLENGE_MODE": "on", "TRUST_PROXY_HEADERS": "1"}},
-		},
 		LeniencySupported:   true,
 		LeniencyRecommended: true,
 	})
 	Register("webdetector", func(section string, kv, global KV) (core.PeriodicDetector, error) {
 		defEvery := kvDur(global, "DEFAULT_EVERY", 5*time.Second)
 		defWindow := kvDur(global, "DEFAULT_WINDOW", 120*time.Second)
-		defCooldown := kvDur(global, "DEFAULT_COOLDOWN", 10*time.Minute)
 		// Global cooldown used by challenge logic (can be overridden in [webdetector]).
 		defChalCooldown := kvDur(global, "CHALLENGE_COOLDOWN", 30*time.Minute)
 		chalCooldown := kvDur(kv, "CHALLENGE_COOLDOWN", defChalCooldown)
 
 		useEnrich := kvBool(kv, "ENRICH", kvBool(global, "ENRICH", true))
-		usePTR := kvBool(kv, "PTR", kvBool(global, "PTR", true))
 		rawDirs := kvStrClean(kv, "ENRICH_DIRS", kvStr(global, "ENRICH_DIRS", ""))
 
 		var dirs []string
@@ -690,11 +684,9 @@ func init() {
 			StartAtEnd:  kvBool(kv, "START_AT_END", true),
 			Every:       kvDur(kv, "EVERY", defEvery),
 			Window:      kvDur(kv, "WINDOW", defWindow),
-			Cooldown:    kvDur(kv, "COOLDOWN", defCooldown),
 			SampleLimit: kvInt(kv, "SAMPLE_LIMIT", 20),
 
 			UseEnrich:  useEnrich,
-			UsePTR:     usePTR,
 			EnrichDirs: dirs,
 
 			LongFactor: kvInt(kv, "LONG_FACTOR", 10),
@@ -730,12 +722,6 @@ func init() {
 			// How long the solved cookie should live. If unset/0 => inherit CHALLENGE_COOLDOWN.
 			ChallengeCookieLife: 0,
 			ChallengeCooldown:   chalCooldown,
-
-			// Sliding clearance: re-mint cfm_clearance on every accepted
-			// request so active panel/webmail users don't get re-challenged
-			// mid-session. Defaults to on; set CHALLENGE_COOKIE_REFRESH=0 to
-			// keep the original fixed-exp behavior.
-			ChallengeCookieRefresh: kvBool(kv, "CHALLENGE_COOKIE_REFRESH", true),
 
 			// Challenge emit controls:
 			// - CHALLENGE_LOG=0 disables [challenge] logs

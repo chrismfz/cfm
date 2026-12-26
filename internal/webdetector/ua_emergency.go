@@ -53,15 +53,15 @@ const (
 // avoid RFC3339 parsing. Go callers use the time.Time fields; the unix
 // mirrors are populated automatically by Set() and on reload from disk.
 type UAEmergencyRule struct {
-	UA             string    `json:"ua"`              // normalized UA key
-	Action         string    `json:"action"`          // throttle | block
-	CreatedAt      time.Time `json:"created_at"`      // wall clock
-	ExpiresAt      time.Time `json:"expires_at"`      // wall clock
-	CreatedAtUnix  int64     `json:"created_at_unix"` // for Lua consumers
-	ExpiresAtUnix  int64     `json:"expires_at_unix"` // for Lua consumers
-	CreatedBy      string    `json:"created_by"`      // token name / "admin" / "scoped:foo"
-	Reason         string    `json:"reason,omitempty"`
-	Hits           int64     `json:"hits"` // incremented by enforcement layer via IncHits
+	UA            string    `json:"ua"`              // normalized UA key
+	Action        string    `json:"action"`          // throttle | block
+	CreatedAt     time.Time `json:"created_at"`      // wall clock
+	ExpiresAt     time.Time `json:"expires_at"`      // wall clock
+	CreatedAtUnix int64     `json:"created_at_unix"` // for Lua consumers
+	ExpiresAtUnix int64     `json:"expires_at_unix"` // for Lua consumers
+	CreatedBy     string    `json:"created_by"`      // token name / "admin" / "scoped:foo"
+	Reason        string    `json:"reason,omitempty"`
+	Hits          int64     `json:"hits"` // incremented by enforcement layer via IncHits
 }
 
 // UAEmergencyStore holds the active rules and writes them to disk so the
@@ -229,19 +229,6 @@ func (s *UAEmergencyStore) load() {
 	// next legitimate Set/Delete naturally rewrites the snapshot.
 }
 
-// save writes the current rule set to disk atomically (write-temp + rename).
-//
-// The saveMu serialises the entire snapshot+write+rename cycle. Without
-// it, two concurrent saves would collide on the temp filename and the
-// rename(2) order would not match the in-memory mutation order — a stale
-// snapshot could win. Set/Delete/PruneExpired call saveLocked() directly
-// because they already hold saveMu for the duration of mutation+audit.
-func (s *UAEmergencyStore) save() {
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
-	s.saveLocked()
-}
-
 // saveLocked is the body of save() with the saveMu precondition. Callers
 // that need to bracket mutation, save, and audit under a single saveMu
 // hold (so the audit log line cannot reorder against another save) call
@@ -326,15 +313,6 @@ func (s *UAEmergencyStore) auditLine(event string, r *UAEmergencyRule, extra str
 		atomic.LoadInt64(&r.Hits),
 		extra,
 	)
-}
-
-// audit appends a single-line event to the lifecycle audit log.
-func (s *UAEmergencyStore) audit(event string, r *UAEmergencyRule, extra string) {
-	line := s.auditLine(event, r, extra)
-	if line == "" {
-		return
-	}
-	s.auditBatch([]string{line})
 }
 
 // auditBatch writes N pre-rendered lines to the audit log with a single

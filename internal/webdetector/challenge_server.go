@@ -1566,10 +1566,10 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					if !solve.onlyGroupSrc() {
 						asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
 					}
-					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups, display only
+					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups
 					noteFlowVerify(&solve, flowRejected, verifyAt)   // challenge_flow.go, counts only
 					if solve.Scope == "web" {
-						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger, log only
+						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger (humans lift)
 						noteFormArmVerify(ipStr, host, formArmRejected)    // form arm outcome, log only
 					}
 					if challengeV2RejectHook != nil {
@@ -1642,7 +1642,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				// same PoW into them again (confirmAskEchoed).
 				solve.askEchoed = confirmAskEchoed(ipStr, host, powTok)
 				if r.Header.Get(clickHeader) == "1" {
-					askClicks.noteClick(host, ipStr, time.Now()) // ask_clk shadow
+					askClicks.noteClick(host, ipStr, time.Now()) // ask_clk, the ask skip reads it
 				}
 				// Shadow: the page re-posts only from the button's trusted
 				// click (Enter / Space on it included), always with
@@ -1762,7 +1762,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 		if solve.Scope == "web" {
 			reSolves.record(host, ipStr, verifyAt) // re_solve: a clearance
-			// The arm ledger (vhost_arm_ledger.go, log only).
+			// The arm ledger (vhost_arm_ledger.go): its humans lift counts these.
 			vhostArms.noteSolved(host, ipStr, solve.CountryISO)
 			if solve.V2Confirm == confirmClicked {
 				vhostArms.noteVerify(host, ipStr, armVerifyClick)
@@ -1783,7 +1783,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 		}
 		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
 		publishChallengeSolveEvent(solve)
-		noteChallengeGroupSolve(solve, hsSig, verifyAt)      // G0 groups, display only
+		noteChallengeGroupSolve(solve, hsSig, verifyAt)      // G0 groups
 		noteFlowVerify(&solve, flowSolved(&solve), verifyAt) // challenge_flow.go, counts only
 
 		if challengeSolvedHook != nil {

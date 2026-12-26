@@ -443,7 +443,8 @@ type bucketSW struct {
 	uasOwn         map[string]int
 	ipsOwn         map[string]int
 	// own: the own requests' status, method, bytes, addresses and paths,
-	// which the scorer's shadow score_no_own takes out (own_score_shadow.go).
+	// which score_no_own, the automatic arm's reading, takes out
+	// (own_score_shadow.go).
 	own *ownTally
 	cDynProto   int
 	cDynH1      int
@@ -972,9 +973,7 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge = NewNginxBridge(cfg.OpenRestySock, cfg.OpenRestyToken, cfg.ChallengePathsTTL, cfg.OpenRestyOkIPTTL)
 	e.nginxBridge.cfg.Trace = cfg.OpenRestyBridgeTrace
 	e.nginxBridge.goodBotExempt = cfg.ChallengeGoodBotExempt
-	e.nginxBridge.IsWAFExcluded = e.isWAFExcluded
 	e.nginxBridge.onClearanceRevoked = e.chalAPI.RestartSolvedChallenge
-	e.nginxBridge.HasWAFExcludes = e.WAFExcludeHasAny
 	e.nginxBridge.ListWAFExcludes = e.WAFExcludeList
 	e.nginxBridge.ListClamScanOverrides = e.ClamOverrideList
 	e.nginxBridge.ListClamModeOverrides = e.ClamModeOverrideList
@@ -983,7 +982,6 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.SetCacheStatsHook(e.ingestSiteCacheStats)
 	e.nginxBridge.RuleDecision = e.TrafficRuleSimulate
 	e.nginxBridge.RuleNeedsVerifiedBot = e.trafficRules.NeedsVerifiedBotFor
-	e.nginxBridge.ListTrafficRules = e.TrafficRuleList
 	// Challenge Access-Control: operator allow-list that downgrades a would-be
 	// challenge to allow for matching requests (never a block, never the WAF).
 	e.nginxBridge.ChallengeAccessExempt = e.challengeAccess.MatchExempt
@@ -1752,8 +1750,8 @@ func (e *Engine) Position() core.Position {
 }
 
 // RunOnce reads new log lines, updates short-window state, and periodically
-// feeds the long-window ring. It does NOT currently emit Alerts (L7 autotune),
-// only maintains data for webtop/HTTP API.
+// feeds the long-window ring, then runs the per-tick evaluations, which emit
+// the block and challenge Alerts on out.
 func (e *Engine) RunOnce(ctx context.Context, out chan<- core.Alert) error {
 	runStart := time.Now()
 	var runErr error
@@ -2051,7 +2049,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 		wpFeed.observe(rec, normalizeHost(host), wpLogin, at)
 	}
-	// The form_abuse signal (form_abuse.go, shadow): a POST to a form
+	// The form_abuse signal (form_abuse.go; it feeds the form arm): a POST to a form
 	// endpoint, and a tracked vhost's document GETs. Own lock.
 	if e.cfg.AbuseShadow {
 		// no time on the line (an unparsed TS reads 0): now
@@ -5216,13 +5214,6 @@ func (e *Engine) WAFExcludeList() []excludeEntry {
 	return e.wafExcludes.List()
 }
 
-func (e *Engine) isWAFExcluded(host, path string) bool {
-	if e == nil || e.wafExcludes == nil {
-		return false
-	}
-	return e.wafExcludes.MatchWAF(host, path)
-}
-
 // wafObservationExcluded reports a WAF hit the edge observed on a request the
 // excludes cover, which is therefore not recorded: the whole WAF is excluded
 // there, or a tenant switched its site's WAF off and reason is not of a
@@ -5234,13 +5225,6 @@ func (e *Engine) wafObservationExcluded(host, path, reason string) bool {
 	}
 	skipAll, _, criticalOnly := e.wafExcludes.MatchWAFDecision(host, path)
 	return skipAll || (criticalOnly && !WAFFamilyKeptForTenant(reason))
-}
-
-func (e *Engine) WAFExcludeHasAny() bool {
-	if e == nil || e.wafExcludes == nil {
-		return false
-	}
-	return len(e.wafExcludes.List()) > 0
 }
 
 // ---------------------------------------------------------------------------

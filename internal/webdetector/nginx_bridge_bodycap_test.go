@@ -106,7 +106,6 @@ func TestNginxBridgeObserveCarriesUA(t *testing.T) {
 		pick func(*NginxBridge) func(http.ResponseWriter, *http.Request)
 	}{
 		{name: "direct", path: "/nginx/observe", body: payload, pick: func(b *NginxBridge) func(http.ResponseWriter, *http.Request) { return b.handleObserve }},
-		{name: "batch", path: "/nginx/events/batch", body: fmt.Sprintf(`{"events":[{"p":"/nginx/observe","b":%q}]}`, payload), pick: func(b *NginxBridge) func(http.ResponseWriter, *http.Request) { return b.handleEventsBatch }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

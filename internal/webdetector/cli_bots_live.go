@@ -55,18 +55,6 @@ var botsTTLPresets = []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * tim
 // unique IPs, vhosts.
 var botsSortNames = []string{"REQS", "RPS", "IPS", "VHOSTS"}
 
-// UA-top columns.
-const (
-	bcRank = iota
-	bcUA
-	bcTrend
-	bcRPS
-	bcReqs
-	bcIPs
-	bcVhosts
-	bcActive
-)
-
 type botsTickMsg time.Time
 
 type botsDataMsg struct {

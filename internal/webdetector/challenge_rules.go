@@ -415,8 +415,6 @@ func (e *Engine) belowChallengeRPSFloor(row SuspiciousRow) bool {
     return f > 0 && row.RPS < f
 }
 
-// shouldLogVhostSuppress throttles the suppressed_by_exclude audit line to at
-// most once per holddown window per host.
 // stampVhostSuppress marks key as logged at now without asking, for a caller
 // that logged under another key and must hold this one's line back too.
 func (e *Engine) stampVhostSuppress(key string, now time.Time) {
@@ -428,6 +426,8 @@ func (e *Engine) stampVhostSuppress(key string, now time.Time) {
     e.vhostSuppressLoggedAt[key] = now
 }
 
+// shouldLogVhostSuppress throttles the suppressed_by_exclude audit line to at
+// most once per holddown window per host.
 func (e *Engine) shouldLogVhostSuppress(host string, now time.Time) bool {
     win := e.cfg.ChallengeSuspiciousHolddown
     if win <= 0 {
@@ -725,7 +725,7 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 
         haveVhostManual := len(e.cfg.ChallengeVHost) > 0
         haveVhostAuto   := e.cfg.ChallengeSuspiciousVHost
-        // The arm ledger (vhost_arm_ledger.go, log only): reconcile the arms
+        // The arm ledger (vhost_arm_ledger.go): reconcile the arms
         // this Engine does not hold on every tick, before any early return,
         // so it runs with the vhost challenge switched off too; then (auto
         // on only) would_lift reason=humans.
@@ -904,9 +904,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 
                 ctx := lastCtx[ipStr]
                 if e.hostBypassed(ctx.Host) {
-                    if e.cfg.ChallengeLogSuppressed {
-                        logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=host_bypass", ipStr, ctx.Host, rule)
-                    }
                     continue
                 }
 
@@ -926,8 +923,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                     "ttl":              ttl.String(),
                     "challenge_log":    boolFlag(e.cfg.ChallengeLog),
                     "challenge_notify": boolFlag(e.cfg.ChallengeNotify),
-                    "challenge_log_suppressed": boolFlag(e.cfg.ChallengeLogSuppressed),
-                    "challenge_log_expired":    boolFlag(e.cfg.ChallengeLogExpired),
                 }
                 if ctx.Host != "" { extra["host"] = ctx.Host }
                 if ctx.URI != ""  { extra["uri"]  = ctx.URI }
@@ -945,9 +940,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
             // matching a chalExclude rule (challengeSkip).
             if why := e.challengeSkip(ipStr, ctx.Host, ctx.UA, rule); why != "" {
-                    if e.cfg.ChallengeLogSuppressed {
-                        logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=%s", ipStr, ctx.Host, rule, why)
-                    }
                     continue
                 }
                 // Past the skip gate: only a client that will be challenged counts
@@ -1143,9 +1135,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 
         // Absolute host bypass wins over per-IP challenge.
         if e.hostBypassed(c.host) {
-            if e.cfg.ChallengeLogSuppressed {
-                logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_PATHS reason=host_bypass", c.ip, c.host)
-            }
             continue
         }
  
@@ -1165,8 +1154,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                                 "ttl":              ttl.String(),
                                                 "challenge_log":    boolFlag(e.cfg.ChallengeLog),
                                                 "challenge_notify": boolFlag(e.cfg.ChallengeNotify),
-                                                "challenge_log_suppressed": boolFlag(e.cfg.ChallengeLogSuppressed),
-                                                "challenge_log_expired":    boolFlag(e.cfg.ChallengeLogExpired),
                                         }
                                         if c.host != "" {
                                                 extra["host"] = c.host
@@ -1191,9 +1178,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                                         // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
                                         // matching a chalExclude rule (challengeSkip).
                                         if why := e.challengeSkip(c.ip, c.host, ctx.UA, "CHALLENGE_PATHS"); why != "" {
-                                            if e.cfg.ChallengeLogSuppressed {
-                                                logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_PATHS reason=%s", c.ip, c.host, why)
-                                            }
                                             continue
                                         }
                                         // Past the skip gate: only a client that will be challenged counts
@@ -1383,9 +1367,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
 
     // Absolute host bypass wins over per-IP challenge.
     if e.hostBypassed(ctx.Host) {
-        if e.cfg.ChallengeLogSuppressed {
-            logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=host_bypass", ipStr, ctx.Host, rule)
-        }
         continue
     }
 
@@ -1401,8 +1382,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 "ttl":              ttl.String(),
                 "challenge_log":    boolFlag(e.cfg.ChallengeLog),
                 "challenge_notify": boolFlag(e.cfg.ChallengeNotify),
-         "challenge_log_suppressed": boolFlag(e.cfg.ChallengeLogSuppressed),
-         "challenge_log_expired":    boolFlag(e.cfg.ChallengeLogExpired),
             }
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
@@ -1422,9 +1401,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
                 // matching a chalExclude rule (challengeSkip).
                 if why := e.challengeSkip(ipStr, ctx.Host, ctx.UA, rule); why != "" {
-                if e.cfg.ChallengeLogSuppressed {
-                    logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=%s", ipStr, ctx.Host, rule, why)
-                }
                 continue
             }
             // Past the skip gate: only a client that will be challenged counts
@@ -1630,8 +1606,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
                 "ttl":              ttl.String(),
                 "challenge_log":    boolFlag(e.cfg.ChallengeLog),
                 "challenge_notify": boolFlag(e.cfg.ChallengeNotify),
-                "challenge_log_suppressed": boolFlag(e.cfg.ChallengeLogSuppressed),
-                "challenge_log_expired":    boolFlag(e.cfg.ChallengeLogExpired),
             }
             if ctx.Host != "" { extra["host"] = ctx.Host }
             if ctx.URI != ""  { extra["uri"]  = ctx.URI }
@@ -1647,9 +1621,6 @@ func (e *Engine) emitIPChallenges(now time.Time, out chan<- core.Alert) {
             // Skip IPs in IGNORE_IPS/IGNORE_NETS, on an nft allow source or
             // matching a chalExclude rule (challengeSkip).
             if why := e.challengeSkip(ipStr, ctx.Host, ctx.UA, "CHALLENGE_UNIQUA"); why != "" {
-                if e.cfg.ChallengeLogSuppressed {
-                    logging.Logf("[challenge_suppressed] ip=%s host=%s rule=CHALLENGE_UNIQUA reason=%s", ipStr, ctx.Host, why)
-                }
                 continue
             }
             // Past the skip gate: only a client that will be challenged counts
@@ -2084,7 +2055,6 @@ if doChallenge {
                     // knob uniqpaths_short is armed itself. An operator
                     // `attack off` drops the under_attack note at once
                     // regardless.
-                    // vhost-wide challenge overrides need for per-IP enumeration
                     continue
                 }
             }
@@ -2558,9 +2528,9 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
 
             // edge mode: push vhost-wide challenge to the bridge.
             // No per-IP enumeration needed — the bridge challenges the whole vhost.
-            // Exception: protect IPs that are in IGNORE_IPS/IGNORE_NETS or match a
-            // chalExclude rule — extend their okState so handleDecision returns "allow"
-            // for them even while the vhost is in challenge mode.
+            // IGNORE_IPS/IGNORE_NETS and the chalExclude rules are applied per
+            // request in handleDecision, so an exempt client is let through while
+            // the vhost is in challenge mode: nothing per IP here.
             if e.nginxBridge != nil {
                 vttl := 60 * time.Minute
                 if manualOn, mexp, _ := e.manualChallengeCovering(host); manualOn {
@@ -2659,8 +2629,6 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                     "host":             host,
                     "challenge_log":    boolFlag(e.cfg.ChallengeLog),
                     "challenge_notify": boolFlag(e.cfg.ChallengeNotify),
-	            "challenge_log_suppressed": boolFlag(e.cfg.ChallengeLogSuppressed),
-                    "challenge_log_expired":    boolFlag(e.cfg.ChallengeLogExpired),
                 }
                 if !manual {
                     extra["score"]   = fmt.Sprintf("%.2f", row.Score)
@@ -2684,9 +2652,6 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
                // (Not challengeSkip: this is a vhost challenge's fan-out, whose
                // client exemptions a lockdown withdraws; vhost_lockdown.go.)
                if e.isBypassed(ipStr) || e.isExcluded(ipStr, host, "", rule) {
-                   if e.cfg.ChallengeLogSuppressed {
-                       logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=bypass_or_exclude", ipStr, host, rule)
-                   }
                    continue
                }
                a.Samples = e.ipSamples(ipStr, maxSamples)
@@ -2746,9 +2711,9 @@ func() bool { ok, _, _ := e.manualChallengeCovering(host); return ok }()
         e.emitChallengeScoreShadow(now)
     }
     // The automatic form arm (P9, form_autoarm.go): the would_arm readings above
-    // become 24 h POST challenges on their endpoint. Run every tick, readings
-    // or not, so CHALLENGE_V2_AUTO_FORM = 0 and a new exclude take the live
-    // rules down.
+    // become 24 h POST challenges on their endpoint. Run on every tick that
+    // gets here (the early return above: every section off), readings or not,
+    // so CHALLENGE_V2_AUTO_FORM = 0 and a new exclude take the live rules down.
     e.applyFormArms(now, formArmsNow)
 
     // ---- Under-Attack Mode campaign fingerprinter (I2, shadow-only) ----
@@ -2907,9 +2872,6 @@ func (e *Engine) emitSubnetChallenges(now time.Time, out chan<- core.Alert) {
 
 		for ip := range sa.ips {
 			if why := e.challengeSkip(ip, a.host, "", rule); why != "" {
-				if e.cfg.ChallengeLogSuppressed {
-					logging.Logf("[challenge_suppressed] ip=%s host=%s rule=%s reason=%s", ip, a.host, rule, why)
-				}
 				continue
 			}
 			// The pair cooldown above re-evaluates the subnet every 10s so a NEW
@@ -2936,8 +2898,6 @@ func (e *Engine) emitSubnetChallenges(now time.Time, out chan<- core.Alert) {
 				"subnet_uniqhosts": "1",
 				"challenge_log":    boolFlag(e.cfg.ChallengeLog),
 				"challenge_notify": boolFlag(e.cfg.ChallengeNotify),
-				"challenge_log_suppressed": boolFlag(e.cfg.ChallengeLogSuppressed),
-				"challenge_log_expired":    boolFlag(e.cfg.ChallengeLogExpired),
 			}
 
 			select {

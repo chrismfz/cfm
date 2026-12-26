@@ -539,10 +539,10 @@ func TestScopedExcludes_DoNotSuppressOtherTenantRuntime(t *testing.T) {
 		t.Fatalf("tenant A challenge exclude must not match tenant B host")
 	}
 
-	if !e.isWAFExcluded(tenantA, "/wp-admin/index.php") {
+	if !e.wafExcludes.MatchWAF(tenantA, "/wp-admin/index.php") {
 		t.Fatalf("expected tenant A waf exclude to match own host/path")
 	}
-	if e.isWAFExcluded(tenantB, "/wp-admin/index.php") {
+	if e.wafExcludes.MatchWAF(tenantB, "/wp-admin/index.php") {
 		t.Fatalf("tenant A waf exclude must not match tenant B host")
 	}
 }
