@@ -19,7 +19,8 @@ challenge side.
   - [`challenge-waf-release-checklist.md`](challenge-waf-release-checklist.md): every change to the page or the edge Lua goes through it;
   - in cfm-web: `cfm-web:docs/fingerprint-reputation.md` (the fingerprint ledger and the policy feed) and `cfm-web:docs/ip-reputation.md` (R0–R2).
 - **The code is the source of truth:**
-  - `internal/webdetector/challenge_server.go` (the verify);
+  - `internal/webdetector/challenge_server.go` (the verify), `challenge_outcome.go`
+    (what an ask, a reject or a solve writes and counts);
   - `challenge_v2*.go`, `challenge_confirm*.go`;
   - the knob defaults in `internal/detectors/webdetector_register.go`.
 
@@ -267,6 +268,10 @@ be lost.
    - The `cfm_clearance` cookie is set.
    - A web-scope solve releases the IP's per-IP decision.
    - The solve is published to the evidence readers.
+
+An ask, a reject and a solve are each written down in one place, `bookOutcome`
+(`challenge_outcome.go`): the log line, the arm ledger, the challenge flow, the
+ASN reputation, the groups, the form arm's outcome, the streams and the hooks.
 
 ### 2.4 Panel ports (`:2083`, `:2087`, `:2096`)
 

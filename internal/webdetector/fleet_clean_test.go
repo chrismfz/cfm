@@ -218,11 +218,4 @@ func TestSegFleet_Wiring(t *testing.T) {
 	if !strings.Contains(string(src), "seg_fleet=%s\",") || !strings.Contains(string(src), "segSparedField(a), segFleetField(a, now))") {
 		t.Error("the arm_outcome line no longer ends with seg_fleet=")
 	}
-	src, err = os.ReadFile("challenge_server.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := strings.Count(string(src), "solve.readSeg(verifyAt)"); n != 5 || strings.Contains(string(src), "segReading(") {
-		t.Errorf("%d verify outcomes read seg= and fleet_clean= together, want 5", n)
-	}
 }

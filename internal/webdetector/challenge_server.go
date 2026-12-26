@@ -1532,54 +1532,24 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 					solve.ConfirmArm = armClick
 					tok := r.Header.Get(confirmHeader)
 					if !confirmOK {
-						solve.WouldGroup = wouldGroupOf(solve)
-						solve.readSeg(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
-						logging.LogfCHALLENGES("%s", solve.ConfirmLine())
+						bookOutcome(outcomeAsked, &solve, hsSig, verifyAt)
 						tok = issueConfirmToken(ipStr, host, scope, powTok, verifyAt)
-						// The arm ledger books the fallback's ask like the
-						// under-attack confirm's, so its click (booked at
-						// the solve) never outnumbers the asks.
-						if scope == "web" {
-							vhostArms.noteVerify(host, ipStr, armVerifyAsk)
-							noteFlowVerify(&solve, flowAsked, verifyAt)
-						}
 					}
 					setNoStore(w.Header())
 					w.Header().Set(confirmHeader, tok)
 					http.Error(w, "confirm", http.StatusForbidden)
 					return
 				default:
-					// RejectLine carries sig= and the geo fields (see there);
-					// the hook writes the durable challenge_v2_reject history
-					// row, which is what makes the rung's false-positive rate
-					// queryable at all. A client whose PTR claims a crawler
-					// also gets v2_waiver_miss=<why it was not waived>, last —
-					// or its reject would read the same as a spoof's.
+					// A client whose PTR claims a crawler also gets
+					// v2_waiver_miss=<why it was not waived>, last — or its
+					// reject would read the same as a spoof's.
 					if looksLikeGoodBotPTR(solve.PTR) {
 						solve.V2WaiverMiss = miss
 					}
 					// Corpus readings at the outcome (challenge_v2_corpus.go).
 					solve.observeCorpus(hsSig, false, verifyAt)
-					solve.WouldGroup = wouldGroupOf(solve)
-					solve.readSeg(verifyAt) // P10 shadow, before the count below
-					logging.LogfCHALLENGES("%s", solve.RejectLine())
-					if !solve.onlyGroupSrc() {
-						asnRep.note(solve.ASN, solve.ASNName, ipStr, asnFarm, verifyAt) // ASN reputation (asn_rep.go)
-					}
-					noteChallengeGroupReject(solve, hsSig, verifyAt) // G0 groups
-					noteFlowVerify(&solve, flowRejected, verifyAt)   // challenge_flow.go, counts only
-					if solve.Scope == "web" {
-						vhostArms.noteVerify(host, ipStr, armVerifyReject) // arm ledger (humans lift)
-						noteFormArmVerify(ipStr, host, formArmRejected)    // form arm outcome, log only
-					}
-					if challengeV2RejectHook != nil {
-						challengeV2RejectHook(solve)
-					}
+					bookOutcome(outcomeRejected, &solve, hsSig, verifyAt)
 					if v2Grain == v2GrainUnsolicited {
-						// Evidence readers still hear it (the solver-farm
-						// detector): a farm pre-solving on fresh IPs is what it
-						// convicts. Not the solve stream: it cleared nothing.
-						publishChallengeWithheldEvent(solve)
 						// Nothing challenges this client now, so there is
 						// nothing to retry: withhold the cookie and send it on
 						// to next, exactly as a solve would go — minus the
@@ -1665,10 +1635,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 			case (armClick != "" || confirmRequired(solve, hsSig)) &&
 				(armClick == "tls" || !confirmGoodBot(r.Context(), solve)):
 				solve.ConfirmArm = armClick
-				solve.WouldGroup = wouldGroupOf(solve)
-				solve.readSeg(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
-				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
-				recordConfirmAsked(solve)
+				bookOutcome(outcomeAsked, &solve, hsSig, verifyAt)
 				setNoStore(w.Header())
 				w.Header().Set(confirmHeader, issueConfirmToken(ipStr, host, scope, powTok, verifyAt))
 				http.Error(w, "confirm", http.StatusForbidden)
@@ -1742,16 +1709,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				if confirmAskByUAStack(solve) {
 					noteUAStackAsked(ipStr, host, powTok)
 				}
-				solve.WouldGroup = wouldGroupOf(solve)
-				solve.readSeg(verifyAt) // P10 shadow on the ask line too (challenge_seg_shadow.go)
-				logging.LogfCHALLENGES("%s", solve.ConfirmLine())
-				recordConfirmAsked(solve)
-				// The evidence readers (the solver-farm detector, the
-				// challenge score, the cluster) still hear it: the farm's
-				// asks are never clicked, and a detector that stopped
-				// hearing them would let its own farm mark, one of the
-				// contexts that asks, lapse.
-				if publishChallengeWithheldEvent(solve) {
+				if bookOutcome(outcomeAsked, &solve, hsSig, verifyAt) {
 					noteConfirmAsked(ipStr, host, powTok)
 				}
 				setNoStore(w.Header())
@@ -1760,37 +1718,7 @@ func (s *ChallengeServer) Start(ctx context.Context, httpAddr string) error {
 				return
 			}
 		}
-		if solve.Scope == "web" {
-			reSolves.record(host, ipStr, verifyAt) // re_solve: a clearance
-			// The arm ledger (vhost_arm_ledger.go): its humans lift counts these.
-			vhostArms.noteSolved(host, ipStr, solve.CountryISO)
-			if solve.V2Confirm == confirmClicked {
-				vhostArms.noteVerify(host, ipStr, armVerifyClick)
-			}
-			// The form arm's outcome (form_arm_outcome.go, log only).
-			if solve.HasRealInput() {
-				noteFormArmVerify(ipStr, host, formArmSolvedInput)
-			} else {
-				noteFormArmVerify(ipStr, host, formArmSolvedNoInput)
-			}
-		}
-		solve.readSeg(verifyAt) // P10 shadow (challenge_seg_shadow.go)
-		if solve.HasRealInput() && !solve.onlyGroupSrc() {
-			asnRep.note(solve.ASN, solve.ASNName, ipStr, asnPeople, verifyAt) // ASN reputation (asn_rep.go)
-			if solve.StrongInput {
-				asnRep.note(solve.ASN, solve.ASNName, ipStr, asnStrong, verifyAt)
-			}
-		}
-		solve.WouldGroup = wouldGroupOf(solve) // G1 shadow, before the line is written
-		publishChallengeSolveEvent(solve)
-		noteChallengeGroupSolve(solve, hsSig, verifyAt)      // G0 groups
-		noteFlowVerify(&solve, flowSolved(&solve), verifyAt) // challenge_flow.go, counts only
-
-		if challengeSolvedHook != nil {
-			challengeSolvedHook(solve)
-		} else {
-			logging.LogfCHALLENGES("%s", solve.SolvedLine())
-		}
+		bookOutcome(outcomeSolved, &solve, hsSig, verifyAt)
 
 		// Release the solved IP. In edge mode this only clears the bridge
 		// and never blocks on the firewall backend (see releaseSolvedIP) — that

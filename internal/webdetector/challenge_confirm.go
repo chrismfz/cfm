@@ -182,12 +182,9 @@ func SetUnderAttackConfirmState(attack func(host string) (manual, auto bool), re
 	challengeConfirm.mu.Unlock()
 }
 
-// recordConfirmAsked feeds a confirm-asked solve to the solve rate.
+// recordConfirmAsked feeds a confirm-asked solve to the under-attack solve
+// rate (bookOutcome calls it).
 func recordConfirmAsked(s ChallengeSolve) {
-	if s.Scope == "web" {
-		vhostArms.noteVerify(s.Host, s.IP, armVerifyAsk) // arm ledger (humans lift)
-		noteFlowVerify(&s, flowAsked, time.Now())        // challenge_flow.go, counts only
-	}
 	challengeConfirm.mu.RLock()
 	fn := challengeConfirm.record
 	challengeConfirm.mu.RUnlock()

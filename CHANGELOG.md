@@ -29,6 +29,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `cfm edge certs` says the same in one line. The hints of both named "the
   previous CFM package" as the way back, which since 2026-12-26 has no Lua store
   either: they now name the right one.
+- **A challenge's outcome is recorded in one place.** An ask for the Continue button, a refusal
+  and a solve each went to several counters and logs (the arm ledger, the challenge flow, ASN
+  Reputation, the groups, the form arm's result and others), called by hand at five places in the
+  daemon. One function now does it. Nothing you see changes: the same lines, counts and history
+  rows. It is the base for one record per visitor and site.
 
 ### Fixed
 - **A visitor on a challenge list (`LIST_CHALLENGE`, such as Tor exits) who also matched a
