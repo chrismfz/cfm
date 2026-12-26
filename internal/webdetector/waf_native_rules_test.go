@@ -61,7 +61,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 10
+const nativeEngineReleased = 11
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -100,7 +100,12 @@ var nativeVocab = map[string]map[string]int{
 		"string_tautology": 10, "number_tautology": 10, "union_operand": 10, "superglobal_key": 10, "b64_injection": 10, "xxe": 10,
 		"java_text": 10, "java_body": 10, "lookup_strong": 10, "lookup_weak": 10, "lookup_header_strong": 10, "lookup_header_weak": 10,
 		"control_query": 10, "control_body": 10, "crlf": 10, "request_line": 10, "utf8_query": 10, "utf8_body": 10,
-		"dword_address": 10, "tunnel_host": 10, "xss_body": 10, "shell_write": 10},
+		"dword_address": 10, "tunnel_host": 10, "xss_body": 10, "shell_write": 10,
+		"php_object": 11, "php_object_login": 11, "plugin_dropper": 11, "admin_action": 11, "cart_crawl": 11, "litespeed_cookie": 11,
+		"revslider": 11, "w3tc_comment": 11, "post_smtp": 11, "fusion_builder": 11, "kirki_password": 11, "gf_uploader": 11,
+		"batch_route": 11, "batch_oversize": 11, "gravity_smtp": 11, "pys_cookie": 11, "pys_session": 11, "pagename_traversal": 11,
+		"reset_preview": 11, "reset_preview_login": 11, "translation_ids": 11, "fabrik_eval": 11, "drupal_render": 11, "rocket_beacon": 11,
+		"rocket_beacon_unseen": 11, "sneeit_callback": 11, "joomla_public": 11, "vb_runmaths": 11},
 	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7, "header_present": 8},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
@@ -122,11 +127,17 @@ var nativeTextTargets = map[string]bool{
 	"scan_args_all": true, "scan_body": true, "scan_all": true, "scan_post": true, "scan_marks": true,
 	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true}
 
-// nativeRequestChecks: the checks that read the target `request` (all the headers, or for
-// crlf the query and the body), and nothing else reads it.
+// nativeRequestChecks: the checks that read the target `request` (all the headers, for
+// crlf the query and the body, for engine 11's the request as a whole), and nothing else
+// reads it.
 var nativeRequestChecks = map[string]bool{
 	"bad_ua_score": true, "shellshock_header": true, "smuggling_lengths": true, "header_flood": true, "oversized_auth": true,
-	"lookup_header_strong": true, "lookup_header_weak": true, "crlf": true}
+	"lookup_header_strong": true, "lookup_header_weak": true, "crlf": true,
+	"php_object": true, "php_object_login": true, "plugin_dropper": true, "admin_action": true, "cart_crawl": true, "litespeed_cookie": true,
+	"revslider": true, "w3tc_comment": true, "post_smtp": true, "fusion_builder": true, "kirki_password": true, "gf_uploader": true,
+	"batch_route": true, "batch_oversize": true, "gravity_smtp": true, "pys_cookie": true, "pys_session": true, "pagename_traversal": true,
+	"reset_preview": true, "reset_preview_login": true, "translation_ids": true, "fabrik_eval": true, "drupal_render": true, "rocket_beacon": true,
+	"rocket_beacon_unseen": true, "sneeit_callback": true, "joomla_public": true, "vb_runmaths": true}
 
 // nativeHeadChecks: the others that only a rule of phase `request` may ask.
 var nativeHeadChecks = map[string]bool{
@@ -147,6 +158,9 @@ var nativeLists = map[string]map[string]bool{
 	"b64_injection":        {"markers": true},
 	"tunnel_host":          {"hosts": true},
 	"xss_body":             {"handlers": false},
+	"cart_crawl":           {"crawler": false, "in_app": false, "apps": false},
+	"sneeit_callback":      {"functions": false, "hooks": false},
+	"vb_runmaths":          {"fields": false},
 }
 
 // nativeFileHeadRules: the rules whose twin reads the first `head` bytes of each

@@ -640,7 +640,9 @@ local CFG = {
   -- 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine
   -- 8), and 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9, the query)
   -- since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601,
-  -- 605, 606, 611, 701 and 702 (engine 10, the query and the body) since 2026-12-27:
+  -- 605, 606, 611, 701 and 702 (engine 10, the query and the body), and 329, 333, 440, 503,
+  -- 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037,
+  -- 10042 and 10043 (engine 11, the request as a whole) since 2026-12-27:
   -- cfm_waf_native_request.lua asks and compares them, shadow only.
   -- At "native" (stage 3, no rule yet) the engine is asked first and the
   -- Lua runs only where it must (native_says_clean, below; 415's hits stay the Lua's
@@ -671,7 +673,14 @@ local CFG = {
                     [322] = "shadow", [323] = "shadow", [324] = "shadow", [325] = "shadow",
                     [326] = "shadow", [327] = "shadow", [328] = "shadow", [330] = "shadow",
                     [331] = "shadow", [334] = "shadow", [601] = "shadow", [605] = "shadow",
-                    [606] = "shadow", [611] = "shadow", [701] = "shadow", [702] = "shadow" },
+                    [606] = "shadow", [611] = "shadow", [701] = "shadow", [702] = "shadow",
+                    [329] = "shadow", [333] = "shadow", [440] = "shadow", [503] = "shadow",
+                    [530] = "shadow", [10004] = "shadow", [10005] = "shadow", [10006] = "shadow",
+                    [10007] = "shadow", [10008] = "shadow", [10009] = "shadow", [10010] = "shadow",
+                    [10011] = "shadow", [10013] = "shadow", [10017] = "shadow", [10018] = "shadow",
+                    [10019] = "shadow", [10020] = "shadow", [10025] = "shadow", [10026] = "shadow",
+                    [10029] = "shadow", [10030] = "shadow", [10034] = "shadow", [10035] = "shadow",
+                    [10036] = "shadow", [10037] = "shadow", [10042] = "shadow", [10043] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1762,6 +1771,9 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_cve_wp2shell, "block")
     local mode_ov = rule_mode(CFG.rule_cve_wp2shell_oversize, "block")
+    -- NATIVE: stage 1 (shadow, CFG.native_source[10011] / [10042]), cfm_waf_native_request.lua.
+    if mode ~= "disabled" then st[10011] = false end
+    if mode_ov ~= "disabled" then st[10042] = false end
     if (mode ~= "disabled" or mode_ov ~= "disabled")
        and det.wp2shell_batch_request(m_lower, uri, args, body, headers, get_php_fields) then
       local nab = get_norm_ab()
@@ -1776,6 +1788,12 @@ local function check_impl(ctx, st)
         -- A marker 10011 does not block (disabled, logonly, challenge) must
         -- not hide 10042's cut body: it stands alone.
         ov = det.wp2shell_oversize(m_lower, args, body, headers, cookie, deferred, unread)
+      end
+      if tag and mode ~= "disabled" then st[10011], st.twin_hit = tag, true end
+      if ov then
+        st[10042], st.twin_hit = ov, true
+      elseif tag and core and mode == "block" then
+        st[10042] = 0 -- not asked: 10011 blocks this one
       end
       if tag and mode ~= "disabled" then
         -- Burn-in tags (PATH_CONFUSION, NESTED) are recorded, never refused.
@@ -1874,7 +1892,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_drupal_render_callback, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_drupal_render_callback(m_lower, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10030]), cfm_waf_native_request.lua.
+      st[10030] = tag or false
       if tag then
+        st.twin_hit = true
         local cve = (tag == "REGION_CALLBACK") and "CVE_2026_108097" or "CVE_2018_7600"
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:" .. cve .. ":DRUPAL:" .. tag, ttl, mode, RULE_IDS.rule_cve_drupal_render_callback) then goto done end
@@ -2087,9 +2108,13 @@ local function check_impl(ctx, st)
   -- runs here in the early header region, NOT in the POST-gated body block below.
   do
     local mode = rule_mode(CFG.rule_cve_litespeed_hash_privesc, "block")
+    if mode ~= "disabled" then st[10004] = false end
     if mode ~= "disabled" and cookie ~= "" then
       local tag = det.detect_cve_litespeed_privesc(cookie)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10004]), cfm_waf_native_request.lua.
+      st[10004] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2024_28000:LITESPEED_CACHE:" .. tag, ttl, mode, RULE_IDS.rule_cve_litespeed_hash_privesc) then goto done end
       end
@@ -2106,7 +2131,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_pixelyoursite_xss, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_pixelyoursite_xss(cookie, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10025]), cfm_waf_native_request.lua.
+      st[10025] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_1844:PIXELYOURSITE:" .. tag, ttl, mode, RULE_IDS.rule_cve_pixelyoursite_xss) then goto done end
       end
@@ -2122,7 +2150,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_revslider, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_revslider(m_lower, args, body, cookie)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10005]), cfm_waf_native_request.lua.
+      st[10005] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         local reason = (tag == "LFI")
           and "WAF_CVE:CVE_2015_1579:REVSLIDER:LFI"
@@ -2138,7 +2169,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_w3tc, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_w3tc(uri, m_lower, headers, body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10006]), cfm_waf_native_request.lua.
+      st[10006] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         local reason = (tag == "UA_TOKEN_LEAK")
           and "WAF_CVE:CVE_2026_5032:W3TC:UA_TOKEN_LEAK"
@@ -2154,7 +2188,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_post_smtp, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_post_smtp(uri, args, cookie)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10007]), cfm_waf_native_request.lua.
+      st[10007] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2025_11833:POST_SMTP:" .. tag, ttl, mode, RULE_IDS.rule_cve_post_smtp) then goto done end
       end
@@ -2164,9 +2201,13 @@ local function check_impl(ctx, st)
   -- ── 3f) Avada / Fusion Builder unauth admin-ajax (CVE-2026-6279 RCE + 8713) ─
   do
     local mode = rule_mode(CFG.rule_cve_fusion_builder, "block")
+    if mode ~= "disabled" then st[10008] = false end
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_fusion_builder(uri, m_lower, args, body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10008]), cfm_waf_native_request.lua.
+      st[10008] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         local reason = (tag == "RCE")
           and "WAF_CVE:CVE_2026_6279:FUSION_BUILDER:RCE"
@@ -2179,9 +2220,13 @@ local function check_impl(ctx, st)
   -- ── 3g) Kirki unauth account takeover via password reset (CVE-2026-8206) ────
   do
     local mode = rule_mode(CFG.rule_cve_kirki_forgot_password, "block")
+    if mode ~= "disabled" then st[10009] = false end
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_kirki_forgot_password(uri, m_lower, args, body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10009]), cfm_waf_native_request.lua.
+      st[10009] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_8206:KIRKI:" .. tag, ttl, mode, RULE_IDS.rule_cve_kirki_forgot_password) then goto done end
       end
@@ -2191,9 +2236,13 @@ local function check_impl(ctx, st)
   -- ── 3h) Multi Uploader for Gravity Forms unauth upload->RCE (CVE-2025-23921) ─
   do
     local mode = rule_mode(CFG.rule_cve_gf_multi_uploader, "block")
+    if mode ~= "disabled" then st[10010] = false end
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_gf_multi_uploader(uri, m_lower, args, body)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10010]), cfm_waf_native_request.lua.
+      st[10010] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2025_23921:GF_MULTI_UPLOADER:" .. tag, ttl, mode, RULE_IDS.rule_cve_gf_multi_uploader) then goto done end
       end
@@ -2223,7 +2272,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_gravity_smtp, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_gravity_smtp(uri, args, cookie)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10013]), cfm_waf_native_request.lua.
+      st[10013] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_4020:GRAVITY_SMTP:" .. tag, ttl, mode, RULE_IDS.rule_cve_gravity_smtp) then goto done end
       end
@@ -2566,7 +2618,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_wp_pagename_traversal, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_wp_pagename_traversal(uri, m_lower, args, body, headers, get_norm_ab(), get_php_fields)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10017]), cfm_waf_native_request.lua.
+      st[10017] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_87902:WORDPRESS:" .. tag, ttl, mode, RULE_IDS.rule_cve_wp_pagename_traversal) then goto done end
       end
@@ -2580,7 +2635,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_fabrik_listfilter_eval, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_cve_fabrik_listfilter_eval(uri, m_lower, args, body, headers, get_norm_ab())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10029]), cfm_waf_native_request.lua.
+      st[10029] = tag or false
       if tag then
+        st.twin_hit = true
         if tag == "EVAL_ZERO" then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_67282:FABRIK:" .. tag, ttl, mode, RULE_IDS.rule_cve_fabrik_listfilter_eval) then goto done end
@@ -3056,10 +3114,14 @@ local function check_impl(ctx, st)
     elseif (ACTION_SEVERITY[mode] or 0) < (ACTION_SEVERITY[mode_cookie] or 0) then
       mode_cookie = mode
     end
+    -- NATIVE: stage 1 (shadow, CFG.native_source[329] / [333]), cfm_waf_native_request.lua.
+    if mode ~= "disabled" then st[329] = false end
+    if mode_cookie ~= "disabled" then st[333] = false end
     if ((wp_cookie and mode_cookie ~= "disabled") or (not wp_cookie and mode ~= "disabled"))
        and not det.is_akeeba_restore_endpoint(uri)
        and not det.is_joomla_autoupdate_request(uri, args, body, headers) then
       local tag = det.detect_php_object_injection(get_norm_ab(), args, body)
+      if tag then st[wp_cookie and 333 or 329], st.twin_hit = tag, true end
       if tag and wp_cookie then
         -- Rule 333. A block is deferred (late group / ::done::); a logonly
         -- or challenge mode is recorded at ::done::, last: as the first
@@ -3894,6 +3956,10 @@ local function check_impl(ctx, st)
     if mode_anon ~= "disabled" or mode_auth ~= "disabled" then
       local tag, logged_in = det.detect_cve_translatepress_reset_preview(m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields)
       local mode = logged_in and mode_auth or mode_anon
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10018] / [10020]), cfm_waf_native_request.lua.
+      if mode_anon ~= "disabled" then st[10018] = not logged_in and tag or false end
+      if mode_auth ~= "disabled" then st[10020] = logged_in and tag or false end
+      if tag then st.twin_hit = true end
       if tag and mode ~= "disabled" then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         local id = logged_in and RULE_IDS.rule_cve_translatepress_reset_preview_authed
@@ -3906,7 +3972,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_translatepress_id_lookup, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_translatepress_id_lookup(m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10019]), cfm_waf_native_request.lua.
+      st[10019] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:" .. tag, ttl, mode, RULE_IDS.rule_cve_translatepress_id_lookup) then goto done end
       end
@@ -3922,7 +3991,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_joomla_api_public, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_joomla_api_public(uri, args, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10037]), cfm_waf_native_request.lua.
+      st[10037] = tag or false
       if tag then
+        st.twin_hit = true
         if tag == "SEF" then mode = "logonly" end  -- every enforcing mode, challenge included
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2023_23752:JOOMLA:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_api_public) then goto done end
@@ -3957,7 +4029,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_sneeit_callback, "block")
     if mode ~= "disabled" then
       local tag, generic, fname = det.detect_cve_sneeit_callback(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10036]), cfm_waf_native_request.lua.
+      st[10036] = tag or false
       if tag then
+        st.twin_hit = true
         -- A generic hook/render callback (`_HOOK`) stays logonly whatever the mode.
         if generic then mode = "logonly" end  -- every enforcing mode, challenge included
         local id = RULE_IDS.rule_cve_sneeit_callback
@@ -3995,7 +4070,11 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" or mode_unseen ~= "disabled" then
       local tag, kind, ev = det.detect_cve_wp_rocket_beacon(m_lower, args, body, headers, get_norm_ab(), get_php_fields,
         ctx.body_deferred == true, ctx.body_unread == true)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10034] / [10035]), cfm_waf_native_request.lua.
+      if mode ~= "disabled" then st[10034] = kind == "exploit" and tag or false end
+      if mode_unseen ~= "disabled" then st[10035] = kind ~= "exploit" and tag or false end
       if tag then
+        st.twin_hit = true
         local m = (kind == "exploit") and mode or mode_unseen
         local id = (kind == "exploit") and RULE_IDS.rule_cve_wp_rocket_beacon or RULE_IDS.rule_cve_wp_rocket_beacon_unseen
         if m ~= "disabled" then
@@ -4014,7 +4093,10 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then
       local tag = det.detect_cve_vbulletin_runmaths(uri, m_lower, args, body, headers, get_norm_ab(),
         ctx.body_deferred == true, ctx.body_unread == true)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10043]), cfm_waf_native_request.lua.
+      st[10043] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_61511:VBULLETIN:" .. tag, ttl, mode, RULE_IDS.rule_cve_vbulletin_runmaths) then goto done end
       end
@@ -4115,7 +4197,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_pixelyoursite_session_xss, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_pixelyoursite_session_xss(raw_uri, headers, args)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10026]), cfm_waf_native_request.lua.
+      st[10026] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_1844:PIXELYOURSITE:" .. tag, ttl, mode, RULE_IDS.rule_cve_pixelyoursite_session_xss) then goto done end
       end
@@ -4188,7 +4273,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_plugin_dropper_cmd, "block")
     if mode ~= "disabled" then
       local tag = det.detect_plugin_dropper_cmd(uri, method, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[440]), cfm_waf_native_request.lua.
+      st[440] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_BACKDOOR:PLUGIN_CMD:" .. tag, ttl, mode, RULE_IDS.rule_plugin_dropper_cmd) then goto done end
       end
@@ -4423,7 +4511,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_wp_admin_cross_screen, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_wp_admin_cross_screen(m_lower, uri, args, body, headers, cookie, ctx.host, get_php_fields, get_norm_ab)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[503]), cfm_waf_native_request.lua.
+      st[503] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_ADMIN_XSCREEN:" .. tag, ttl, mode, RULE_IDS.rule_wp_admin_cross_screen) then goto done end
       end
@@ -4626,6 +4717,9 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then
       local tag, in_app = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab)
       -- 530 excluded on this vhost records nothing: 531 then takes the link.
+      -- NATIVE: stage 1 (shadow, CFG.native_source[530]), cfm_waf_native_request.lua.
+      st[530] = tag and (in_app and tag .. "+IN_APP" or tag) or false
+      if tag then st.twin_hit = true end
       cart_tag = tag and not (skip_rule_ids and skip_rule_ids[RULE_IDS.rule_wc_cart_get_crawl])
       if tag then
         local eff_mode = (tag == "NO_REFERER" and not in_app) and mode or "logonly"
@@ -4770,7 +4864,11 @@ function _M.check(ctx)
                [316] = 0, [317] = 0, [320] = 0, [332] = 0, [335] = 0, [801] = 0,
                [301] = 0, [303] = 0, [304] = 0, [305] = 0, [307] = 0, [309] = 0, [318] = 0, [319] = 0,
                [322] = 0, [323] = 0, [324] = 0, [325] = 0, [326] = 0, [327] = 0, [328] = 0, [330] = 0,
-               [331] = 0, [334] = 0, [601] = 0, [605] = 0, [606] = 0, [611] = 0, [701] = 0, [702] = 0 }
+               [331] = 0, [334] = 0, [601] = 0, [605] = 0, [606] = 0, [611] = 0, [701] = 0, [702] = 0,
+               [329] = 0, [333] = 0, [440] = 0, [503] = 0, [530] = 0, [10004] = 0, [10005] = 0, [10006] = 0,
+               [10007] = 0, [10008] = 0, [10009] = 0, [10010] = 0, [10011] = 0, [10013] = 0, [10017] = 0,
+               [10018] = 0, [10019] = 0, [10020] = 0, [10025] = 0, [10026] = 0, [10029] = 0, [10030] = 0,
+               [10034] = 0, [10035] = 0, [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end

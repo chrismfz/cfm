@@ -8,7 +8,8 @@
 local logged, now = {}, 1000
 _G.ngx = {
   now           = function() return now end,
-  decode_base64 = function(s) return s:find("^PD9waHAg") and "<?php system($_GET[1]);?>" or nil end,
+  decode_base64 = function(s) return s:find("^PD9waHAg") and "<?php system($_GET[1]);?>"
+    or s:find("TzoxMjM6ImEi", 1, true) and 'O:123:"a"' or nil end,
   log           = function(_, ...) logged[#logged + 1] = table.concat({ ... }) end,
   ERR           = 0, WARN = 1, INFO = 2,
   ctx           = {},
@@ -47,7 +48,8 @@ end
 local IDS = { 101, 102, 103, 104, 201, 202, 302, 306, 308, 310, 312, 313, 314, 315, 316, 317, 320, 321, 332, 335,
               336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613, 801, 10012, 10023, 10032,
               301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605, 606, 611,
-              701, 702 }
+              701, 702, 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017,
+              10018, 10019, 10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043 }
 table.sort(IDS)
 local NAME = req.MODE
 for _, id in ipairs(IDS) do
@@ -66,7 +68,8 @@ local function engine(r, i, o)
   calls = calls + 1
   got = { r = r, size = i.size, out = o.size, max = i.max_headers, method = str(i.method), uri = str(i.uri),
           raw = str(i.raw_uri), query = str(i.query), host = str(i.host), cookie = str(i.cookie),
-          body = str(i.body), budget = tonumber(i.body_budget) }
+          body = str(i.body), budget = tonumber(i.body_budget), flags = i.body_flags, reserved = i.reserved,
+          read = tonumber(i.body_read) }
   if say.ret then return say.ret end
   if say.raise then error(say.raise) end
   local hits, nr = say.hits or {}, say.nr or {}
@@ -123,6 +126,14 @@ do
     ask({ uri = "/a", method = "POST", body = "a\0b", headers = { ["content-type"] = ct } })
     check(got.body == "a\0b" and got.budget == want and got.budget == util.body_budget({ ["content-type"] = ct }),
       "the body as " .. ct .. ": " .. got.budget)
+  end
+  -- what cfm.lua did with a body it did not give, and how much of one it reads
+  for want, c in pairs({ [0] = {}, [1] = { body_deferred = true }, [2] = { body_unread = true },
+                         [3] = { body_deferred = true, body_unread = true } }) do
+    c.uri, c.method = "/a", "POST"
+    ask(c)
+    check(got.flags == want and got.reserved == 0 and got.read == 32768 and got.read == det.BODY_CUT,
+      "the body's flags: " .. got.flags .. ", want " .. want .. "; read " .. got.read)
   end
   -- the body burn-in's second pass is the same request
   local n = calls
@@ -188,6 +199,54 @@ local function copy(t)
   for k, v in pairs(t) do c[k] = v end
   return c
 end
+
+-- the request as a whole: { request, the engine's tag, value, the twin's tag, number }
+do
+  local AJAX, LOGIN = "/wp-admin/admin-ajax.php", "wordpress_logged_in_ab=1"
+  local function get(uri, args, cookie, headers) return { uri = uri, args = args, cookie = cookie, headers = headers } end
+  local function post(uri, body, h)
+    h = h or {}
+    h["content-type"] = "application/x-www-form-urlencoded"
+    return { uri = uri, method = "POST", body = body, headers = h }
+  end
+  for id, t in pairs({
+    [329] = { get("/x.php", "a=O:4:%22a"), "PLAIN" }, [333] = { get("/x", "a=xTzoxMjM6ImEi", LOGIN), "BASE64" },
+    [440] = { get("/wp-content/plugins/q.php", "task=download&url=ftp://b/b"), "DOWNLOAD" },
+    [503] = { get("/", "rest_route=/wp/v2/users/12", LOGIN, { ["sec-fetch-site"] = "same-origin", ["sec-fetch-mode"] = "cors" }),
+              "REST_USERS_NO_REFERER", "REST_USERS:NO_REFERER" },
+    [530] = { get("/shop/", "add-to-cart=99", nil, { host = "a.gr" }), "NO_REFERER" },
+    [10004] = { get("/", "", "litespeed_role=1"), "ROLE_COOKIE" },
+    [10005] = { get(AJAX, "action=revslider_show_image&img=../x"), "LFI" },
+    [10006] = { get("/", "", nil, { ["user-agent"] = "w3 total cache" }), "UA_TOKEN_LEAK" },
+    [10007] = { get("/", "page=postman_email_log"), "EMAIL_LOG" },
+    [10008] = { post(AJAX, "action=fusion_get_widget_markup&render_logics=PD9waHAgeCgp"), "RCE" },
+    [10009] = { post("/kirki-forgot-password", "username=admin&email=a@b.gr"), "FORGOT_PASSWORD" },
+    [10010] = { post("/", "gform_unique_id=../c.pht&page=x"), "TRAVERSAL_PHTML" },
+    [10013] = { get("/", "rest_route=/gravitysmtp/v1/tests/mock-data"), "MOCK_DATA" },
+    [10017] = { get("/", "pagename=.."), "ARG" },
+    [10018] = { post("/wp-login.php", "trp-edit-translation=preview&action=retrievepassword"), "LOSTPASSWORD" },
+    [10019] = { get(AJAX, "action=trp_get_translations_regular&string_ids[]=1"), "STRING_IDS" },
+    [10025] = { get("/", "", "pys_utm_content=%3Cframe%2F%3E"), "COOKIE_MARKUP" },
+    [10026] = { { uri = "/a", raw_uri = "/a/<b/onx=>" }, "PATH_MARKUP" },
+    [10030] = { get("/user/register", "a[%23pre_render]=exec"), "PRE_RENDER" },
+    [10036] = { get(AJAX, "action=sneeit_articles_pagination&callback=fopen"), "PAGINATION" },
+    [10037] = { get("/api/v1/users", "public=true"), "SEF" },
+    [10042] = { { uri = "/", method = "POST", args = "rest_route=batch/v1", body_unread = true,
+                  headers = { ["content-type"] = "application/json", ["content-length"] = "40000" } }, "OVERSIZE" },
+  }) do HIT[id] = { t[1], t[2], "", t[3] or t[2] } end
+  HIT[503][1].method, HIT[10010][1].args = "PUT", "gf_page=upload"
+  for id, t in pairs({ -- these as cfm-edge's own cases have them (waf_native_requests.tsv)
+    [10011] = { get("/", "&_method[]=POST&rest_route=batch%2Fv1&Requests[a][path]x=%2F%2F%2f", nil,
+                    { ["content-length"] = "0" }), "DESYNC" },
+    [10029] = { get("/", "t___x[e%76%61l]=%30%3c"), "EVAL_ARG" },
+    [10034] = { post(AJAX, "action=rocket_beacon&rocket_beacon_nonce=ab&url=https://", { ["content-length"] = "200" }), "OVERSIZE" },
+    [10035] = { post(AJAX, "action=rocket_beacon&results=%7B%22lcp%22%3A%5B%7B%22type%22%3A%22img%22%7D%5",
+                     { ["content-length"] = "241" }), "OVERSIZE_RESULTS" },
+    [10043] = { get("/ajax/renderx/y", "text=1&x=((1).(2)^1)(3)"), "PAYLOAD" },
+  }) do HIT[id] = { t[1], t[2], "", t[2] } end
+  HIT[10020] = { copy(HIT[10018][1]), "LOSTPASSWORD", "", "LOSTPASSWORD" }
+  HIT[10020][1].cookie = LOGIN
+end
 local function counts(id)
   local c, out = req._sum[id] or {}, {}
   for _, k in ipairs({ "agree", "other_tag", "lua_only", "native_only", "nr", "not_run" }) do
@@ -199,6 +258,8 @@ for id, t in pairs(HIT) do
   local other = id == 410 and 413 or id == 413 and 410
   -- 613 is read only where 604 runs
   if id == 613 then other = 604 end
+  -- and 333 is never stronger than 329
+  if id == 333 then other = 329 end
   -- the engine names the header here, and any will do
   local renamed = id == 308 or id == 321
   local clean = { uri = "/a", headers = id == 602 and { host = "a.gr" } or {} }
@@ -242,7 +303,7 @@ for id, t in pairs(HIT) do
     s .. ", off and no hit: " .. counts(id))
   -- a vhost's exclude: the twin ran, so the two are compared
   fresh()
-  set_only({ id, id == 613 and 604 or nil })
+  set_only({ id, id == 613 and 604 or id == 333 and 329 or nil })
   local _, reason = ask(setmetatable({ skip_rule_ids = { [id] = true } }, { __index = copy(t[1]) }),
     { hits = { { id, t[2], t[3], t[5] } } })
   check((reason == nil or id == 613) and counts(id) == "agree1", s .. ", excluded: " .. counts(id))
@@ -298,13 +359,15 @@ do
   local max = cfg.max_scan_len
   set_only({ 101, 312, 602 })
   local BY_LINE = "101,103,301,302,303,304,305,306,307,309,318,319,320,322,323,324,"
-    .. "325,326,327,328,330,331,332,334,335,601,605,606,611,701,702"
+    .. "325,326,327,328,329,330,331,332,333,334,335,503,530,601,605,606,611,701,702,"
+    .. "10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043"
   local BY_ARGS = "301,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,322,"
-    .. "323,324,325,326,327,328,330,331,334,335,601,605,606,611,701,702,801"
+    .. "323,324,325,326,327,328,330,331,334,335,601,605,606,611,701,702,801,10005,10006,10008,10009"
   local BOTH = "101,103,301,302,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,320,"
-    .. "322,323,324,325,326,327,328,330,331,332,334,335,601,605,606,611,701,702,801"
-  for _, c in ipairs({ { 4096, max, 30, BY_LINE, "", "lua_only1" }, { len, 1024, 27, BY_ARGS, "lua_only1", "" },
-                       { len, 4096, 27, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 22, BOTH, "", "" } }) do
+    .. "322,323,324,325,326,327,328,329,330,331,332,333,334,335,503,530,601,605,606,611,701,702,801,"
+    .. "10005,10006,10008,10009,10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043"
+  for _, c in ipairs({ { 4096, max, 42, BY_LINE, "", "lua_only1" }, { len, 1024, 51, BY_ARGS, "lua_only1", "" },
+                       { len, 4096, 51, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 30, BOTH, "", "" } }) do
     cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
     fresh()
     ask({ uri = "/b", args = "f=../../a&b=1;wget x" }, {})
@@ -372,6 +435,79 @@ do
   check(one(328, weak, { hits = { { 328, "SYS:HDR:x-b", "" } } }) == "agree1", "328 of two that never do: " .. counts(328))
   check(one(328, weak, { hits = { { 328, "JNDI:HDR:x-a", "" } } }) == "other_tag1", "328, one that may: " .. counts(328))
   check(one(328, two, { hits = { { 328, "JNDI", "" } } }) == "other_tag1", "328 of the query: " .. counts(328))
+end
+
+-- ── The request as a whole: the twin's words, one twin for two rules ─────────
+do
+  local R = req.RULES
+  for _, t in ipairs({
+    { 503, "NONCE_SCRAPE", "wp_rest", 0, "NONCE_SCRAPE:wp_rest" }, { 503, "NONCE_FRAME", "x:y", 0, "NONCE_FRAME:x:y" },
+    { 503, "USER_NEW_FROM", "edit.php", 0, "USER_NEW:FROM:edit.php" }, { 503, "USER_NEW_CROSS_SITE", "", 0, "USER_NEW:CROSS_SITE" },
+    { 503, "PLUGIN_UPLOAD_NO_ACTIVATION", "", 0, "PLUGIN_UPLOAD:NO_ACTIVATION" }, { 503, "THEME_NO_REFERER", "", 0, "THEME:NO_REFERER" },
+    { 530, "NO_REFERER", "", 1, "NO_REFERER+IN_APP" }, { 530, "NO_REFERER", "", 0, "NO_REFERER" },
+    { 10042, "OVERSIZE_WP_LOGGED_IN", "", 0, "OVERSIZE:WP_LOGGED_IN" }, { 10042, "OVERSIZE", "", 0, "OVERSIZE" },
+  }) do
+    check(R[t[1]](t[2], t[3], {}, t[4], {}) == t[5], t[1] .. ": " .. t[2] .. " is " .. tostring(R[t[1]](t[2], t[3], {}, t[4], {})))
+  end
+  local function one(ids, c, answer)
+    fresh()
+    set_only(ids)
+    ask(copy(c), answer)
+    local out = {}
+    for _, id in ipairs(ids) do out[#out + 1] = id .. ":" .. counts(id) end
+    return table.concat(out, " ")
+  end
+  -- 10011's mark that the twin looks for only once 10042 has said no
+  local over = copy(HIT[10042][1])
+  local both = { hits = { { 10011, "DESYNC", "", 1 }, { 10042, "OVERSIZE", "" } } }
+  check(one({ 10011, 10042 }, over, both) == "10011: 10042:agree1", "10042's, not 10011's: " .. one({ 10011, 10042 }, over, both))
+  -- also where the engine does not say 10042: it was left out, or not reported
+  check(one({ 10011, 10042 }, over, { hits = { both.hits[1] }, nr = { 10042 } }) == "10011: 10042:nr1", "10042 not reported: "
+    .. one({ 10011, 10042 }, over, { hits = { both.hits[1] }, nr = { 10042 } }))
+  both.hits[1][4] = 0
+  check(one({ 10011, 10042 }, over, both) == "10011:native_only1 10042:agree1", "a mark it always looks for")
+  both.hits[1][4] = 1
+  check(one({ 10011 }, HIT[10011][1], both) == "10011:agree1", "10042 is off: " .. one({ 10011 }, HIT[10011][1], both))
+  -- a block of 10011 ends the question before 10042's
+  fresh()
+  set_only({ 10042 })
+  waf.set_rule(NAME[10011], "block")
+  local mark = copy(over)
+  mark.args = "rest_route=/batch/v1&requests[0][path]=///"
+  local n = #logged
+  local _, _, _, r = ask(copy(mark), { hits = { { 10011, "DESYNC", "" }, { 10042, "OVERSIZE", "" } } })
+  check(r == "block" and counts(10011) == "agree1" and counts(10042) == "not_run1" and #lines("kind=waf_parity", n) == 0,
+    "10042 after 10011's block: " .. tostring(r) .. " " .. counts(10011) .. " / " .. counts(10042))
+  -- 329 and 333: whose it is, by the cookie; an exclude of 329 silences both
+  local obj = { hits = { { 333, "BASE64", "" } } }
+  check(one({ 329, 333 }, HIT[333][1], obj) == "329: 333:agree1", "with a login cookie: " .. one({ 329, 333 }, HIT[333][1], obj))
+  fresh()
+  set_only({ 329, 333 })
+  ask(setmetatable({ skip_rule_ids = { [329] = true } }, { __index = HIT[333][1] }), obj)
+  check(counts(333) == "not_run1" and counts(329) == "", "329 excluded: " .. counts(329) .. " / " .. counts(333))
+  -- 10018 / 10020 and 10034 / 10035, the same
+  check(one({ 10018, 10020 }, HIT[10020][1], { hits = { { 10020, "LOSTPASSWORD", "" } } }) == "10018: 10020:agree1", "10020's")
+  check(one({ 10018, 10020 }, HIT[10018][1], { hits = { { 10018, "LOSTPASSWORD", "" } } }) == "10018:agree1 10020:", "10018's")
+  check(one({ 10034, 10035 }, HIT[10034][1], { hits = { { 10034, "OVERSIZE", "" } } }) == "10034:agree1 10035:", "10034's")
+  check(one({ 10034, 10035 }, HIT[10035][1], { hits = { { 10035, "OVERSIZE_RESULTS", "" } } }) == "10034: 10035:agree1", "10035's")
+  -- one of a pair is off: its half is nobody's to compare
+  for _, p in ipairs({ { 10018, 10020 }, { 10020, 10018 }, { 10034, 10035 }, { 10035, 10034 } }) do
+    local on, off = p[1], p[2]
+    fresh()
+    set_only({ on })
+    local n = #logged
+    ask(copy(HIT[off][1]), { hits = { { off, HIT[off][2], "" } } })
+    check(counts(off) == "not_run1" and counts(on) == "" and #lines("kind=waf_parity", n) == 0,
+      off .. " is off, " .. on .. " on: " .. counts(off) .. " / " .. counts(on))
+  end
+  -- 10030 reads a body that does not say it is JSON to JSON's length: another one is not compared
+  local was = cfg.body_scan_budget
+  cfg.body_scan_budget = copy(was)
+  cfg.body_scan_budget.json = 16384
+  check(one({ 10030 }, HIT[10030][1], {}) == "10030:", "10030 at another length of JSON: " .. counts(10030))
+  cfg.body_scan_budget = nil
+  check(one({ 10030 }, HIT[10030][1], {}) == "10030:", "10030 without one: " .. counts(10030))
+  cfg.body_scan_budget = was
 end
 
 -- ── An answer that is none, and errors ───────────────────────────────────────
@@ -458,7 +594,7 @@ do
   now = now + 1
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=60 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=88 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
@@ -475,6 +611,11 @@ do
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   l = lines("waf_request_summary", n)
   check(l[4] and l[4]:find(" off=104,604,613 asked=1 ", 1, true), "604 off takes 613 with it: " .. tostring(l[4]))
+  waf.set_rule(NAME[329], "disabled")
+  now = now + 900
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
+  l = lines("waf_request_summary", n)
+  check(l[5] and l[5]:find(" off=104,329,333,604,613 asked=1 ", 1, true), "329 off takes 333 with it: " .. tostring(l[5]))
 end
 
 -- a parity line's why= is what the twin read, and at most 30 a minute are written
@@ -492,11 +633,14 @@ do
   local WHY = {
     [103] = "raw=/a/../b", [201] = "sqlmap/1", [202] = "Mozilla", [336] = "nemesiis", [411] = "cl=0 ua=", [602] = "192.0.2.7",
     [604] = "ct=text/html; charset=utf-7", [608] = "cl=1 te=chunked", [610] = "range=", [612] = "accept=text/html ua=" .. BROWSER,
+    [503] = "site=same-origin mode=cors dest= ref=", [530] = "ref= ua=", [10011] = "cl=0 te= ct=",
+    [10026] = "raw=/a/<b/onx=>", [10030] = "cl= te= ct=", [10034] = "cl=200 te= ct=application/x-www-form",
+    [10035] = "cl=241 te= ct=application/x-www-form", [10042] = "cl=40000 te= ct=application/json", [10043] = "cl= te= ct=",
     [613] = "ct=a/b", [10023] = "ua=php2shell-1 ct=",
   }
   for _, id in ipairs(IDS) do
     fresh()
-    set_only(id == 613 and { 604, 613 } or { id })
+    set_only(id == 613 and { 604, 613 } or id == 333 and { 329, 333 } or { id })
     local c = copy(HIT[id][1])
     c.headers = copy(c.headers or {})
     local carrier = (id == 308 or id == 330) and "x-a" or "authorization"
