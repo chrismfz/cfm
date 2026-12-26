@@ -46,6 +46,10 @@ _Nothing yet._
   it. Expect a larger file on nodes with many challenges; `CLIENT_LEDGER = 0` turns it off.
 
 ### Fixed
+- **The edge reads a TLS ClientHello's fingerprint only up to 8 KB.** The JA4 is computed before
+  the handshake is done, and its cost grew with whatever size the client sent. A larger hello (a
+  browser's is about 2 KB) connects as before and has no JA4. Edge Lua only: active after the
+  upgrade's reload.
 - **A visitor on a challenge list (`LIST_CHALLENGE`, such as Tor exits) who also matched a
   Challenge exclude was bounced between the site and the challenge page** when the vhost was
   challenged: the page sent them on as excluded, and the site challenged them again as listed.
