@@ -2,14 +2,15 @@
 # cfm-edge-waf-guard.sh — keep a drop-in away from a cfm-edge that does not
 # know its directive: the native WAF engine's (`cfm_waf_rules`, cfm-edge
 # NATIVE-WAF.md) and the country and ASN table's (`cfm_geo_table`,
-# NATIVE-GEO.md).
+# NATIVE-GEO.md), and the fingerprints' switch (`cfm_fp off;` in
+# cfm-fp.conf, which only an operator writes; NATIVE-FP.md).
 #
 # `cfm edge waf on` writes /etc/cfm-edge/cfm-waf.conf and `cfm edge geo on`
 # cfm-geo.conf, which cfm-edge.conf includes as cfm-waf.con[f] and
 # cfm-geo.con[f]. An older cfm-edge refuses the whole config for them, so a
 # downgrade would leave the edge DOWN at its next cold start (and every reload
 # failing). Whether a binary knows a directive is told by a symbol it exports
-# (cfm_waf_v1, cfm_native_status_v1). Without it this script moves the drop-in
+# (cfm_waf_v1, cfm_native_status_v1, ngx_ssl_cfm_client_hello_hook). Without it this script moves the drop-in
 # aside (<name>.disabled, which the glob does not match), so the edge starts
 # without that part; the Lua (the geo table: the daemon) does its work, as it
 # does without the drop-in.
@@ -26,7 +27,7 @@
 # It changes nothing when it cannot tell (no binary, an unreadable binary or
 # drop-in): an unknown is not a decision. It always exits 0.
 #
-# Test seams: CFM_WAF_DROPIN, CFM_GEO_DROPIN, CFM_EDGE_BIN.
+# Test seams: CFM_WAF_DROPIN, CFM_GEO_DROPIN, CFM_FP_DROPIN, CFM_EDGE_BIN.
 
 set -u
 
@@ -91,9 +92,10 @@ guard() {
         say "$EDGE_BIN lacks $symbol: prestart/deploy would move $dropin to $aside"
         return 0
     fi
-    back="$cmd on"
+    back="$cmd on" off="$cmd off"
     who="the Lua"
     [ "$directive" = cfm_geo_table ] && who="the daemon"
+    [ "$directive" = cfm_fp ] && back="put it back" off="rm $dropin"
     # the geo table's `on` lets it decide too; the file had a step back
     if [ "$directive" = cfm_geo_table ] && ! grep -q '^[[:space:]]*map .*cfm_geo_native' "$dropin" 2>/dev/null; then
         back="$back, then $cmd native off"
@@ -103,11 +105,12 @@ guard() {
         command -v logger >/dev/null 2>&1 &&
             logger -t cfm "$TAG: moved $dropin aside ($EDGE_BIN lacks $symbol)" 2>/dev/null
     else
-        say "WARNING: $EDGE_BIN lacks $symbol and $dropin could not be moved aside: the edge's config test will FAIL; run $cmd off"
+        say "WARNING: $EDGE_BIN lacks $symbol and $dropin could not be moved aside: the edge's config test will FAIL; run $off"
     fi
     return 0
 }
 
 guard "${CFM_WAF_DROPIN:-/etc/cfm-edge/cfm-waf.conf}" cfm_waf_rules cfm_waf_v1 "cfm edge waf"
 guard "${CFM_GEO_DROPIN:-/etc/cfm-edge/cfm-geo.conf}" cfm_geo_table cfm_native_status_v1 "cfm edge geo"
+guard "${CFM_FP_DROPIN:-/etc/cfm-edge/cfm-fp.conf}" cfm_fp ngx_ssl_cfm_client_hello_hook ""
 exit 0

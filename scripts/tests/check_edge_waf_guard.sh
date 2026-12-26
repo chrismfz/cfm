@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 
-run() { CFM_WAF_DROPIN="$tmp/cfm-waf.conf" CFM_GEO_DROPIN="$tmp/cfm-geo.conf" CFM_EDGE_BIN="$tmp/cfm-edge" sh "$G" "$@"; }
+run() { CFM_WAF_DROPIN="$tmp/cfm-waf.conf" CFM_GEO_DROPIN="$tmp/cfm-geo.conf" CFM_FP_DROPIN="$tmp/cfm-fp.conf" CFM_EDGE_BIN="$tmp/cfm-edge" sh "$G" "$@"; }
 reset() {
     rm -f "$tmp/cfm-waf.conf" "$tmp/cfm-waf.conf.disabled" "$tmp/cfm-edge"
     printf '%s' "$1" >"$tmp/cfm-waf.conf"
@@ -105,4 +105,15 @@ run deploy >/dev/null
 [ -f "$tmp/cfm-geo.conf" ] || fail "a commented-out cfm_geo_table: moved"
 rm -f "$tmp/cfm-geo.conf"
 ok "cfm_geo_table: its own symbol, apart from the engine's"
+# The fingerprints' switch, which only an operator writes.
+rm -f "$tmp/cfm-waf.conf"
+printf 'cfm_fp off;\n' >"$tmp/cfm-fp.conf"
+printf 'ELF cfm_native_status_v1' >"$tmp/cfm-edge"
+run prestart | grep -q '(put it back, once' || fail "cfm_fp: the way back is not named"
+[ ! -e "$tmp/cfm-fp.conf" ] && [ -f "$tmp/cfm-fp.conf.disabled" ] || fail "cfm_fp without the hook: not moved aside"
+mv "$tmp/cfm-fp.conf.disabled" "$tmp/cfm-fp.conf"
+printf 'ELF ngx_ssl_cfm_client_hello_hook' >"$tmp/cfm-edge"
+run prestart >/dev/null
+[ -f "$tmp/cfm-fp.conf" ] || fail "cfm_fp with the hook: moved"
+ok "cfm_fp: its own symbol"
 echo "check_edge_waf_guard: ok"

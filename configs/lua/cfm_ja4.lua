@@ -3,6 +3,12 @@
 -- recorded beside cfm_tlsfp's coarse fingerprint and decides nothing
 -- (docs/challenge.md §10, the ja4 row; decided as N6).
 --
+-- NATIVE: moving to cfm-edge (its NATIVE-FP.md, `ngx_cfm`'s cfm_fp: $cfm_ja4,
+-- $cfm_ja4n, $cfm_qtp). F2, shadow: this file is still the one every reader
+-- gets; log-cfm.lua compares the two on a connection's first request
+-- (cfm_native.fp_compare, edge_health's `native-fp`). A change to what compute()
+-- answers goes to cfm-edge's modules/cfm_fp in the same step.
+--
 -- WHY
 --
 -- cfm_tlsfp sees what nginx exposes after the handshake: the offered ciphers

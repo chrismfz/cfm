@@ -1,4 +1,5 @@
-// Package edgenative is the daemon's side of cfm-edge's native country and
+// Package edgenative is the daemon's side of cfm-edge's native module: its
+// fingerprints of the ClientHello (cfm-edge NATIVE-FP.md) and its country and
 // ASN table (cfm-edge NATIVE-GEO.md): the drop-in that turns it on, in shadow
 // (phase G2) or deciding (G3), what the edge says of it
 // (/cfm-admin/native-stats, cfm_native.lua), and how often its ASN is the
@@ -246,16 +247,43 @@ type ClientDeny struct {
 	Unsure     int64   `json:"unsure"`
 }
 
+// FP is the edge's comparison of its own ClientHello fingerprints with
+// cfm_ja4.lua's, which are still the ones used: connections since the edge's
+// start, by their first request (cfm_native.lua fp_compare). Agree is counted by
+// 16 per worker. Panel: the panel ports, where the Lua computes none. Q*: qtp,
+// over HTTP/3 only. BadAt: the last Differ or LuaOnly (Unix time).
+type FP struct {
+	Since       int64 `json:"since"`
+	Agree       int64 `json:"agree"`
+	Differ      int64 `json:"differ"`
+	LuaOnly     int64 `json:"lua_only"`
+	NativeOnly  int64 `json:"native_only"`
+	Neither     int64 `json:"neither"`
+	Panel       int64 `json:"panel"`
+	PanelNone   int64 `json:"panel_none"`
+	Unfinished  int64 `json:"unfinished"` // requests cut off before their protocol: not compared
+	QAgree      int64 `json:"q_agree"`
+	QDiffer     int64 `json:"q_differ"`
+	QLuaOnly    int64 `json:"q_lua_only"`
+	QNativeOnly int64 `json:"q_native_only"`
+	QNeither    int64 `json:"q_neither"`
+	BadAt       int64 `json:"bad_at"`
+}
+
 // Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge
 // does not report (NotReported says why).
 type Stats struct {
 	Native *struct {
 		V   int  `json:"v"`
 		Geo *Geo `json:"geo"`
+		FP  *struct {
+			State string `json:"state"` // on, off, failed
+		} `json:"fp"` // nil: a cfm-edge without them
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
 	ClientDeny  *ClientDeny `json:"client_deny"`
+	FP          *FP         `json:"fp_compared"`
 }
 
 var token atomic.Pointer[string]
