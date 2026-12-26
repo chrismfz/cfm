@@ -12,7 +12,8 @@ package webdetector
 // a group's members). The ledger is that corpus; the offline replay reads
 // it with the challenges log's outcomes joined by ip and host.
 //
-// Log only: nothing reads it in the daemon. Written to
+// Log only: it decides nothing. The one reader in the daemon is sfPre
+// (challenge_sf_shadow.go), for the sf_pg= reading of a solve line. Written to
 // /var/log/cfm/cfm.clients.log (rotated by the /var/log/cfm/*.log block),
 // at most clientLedgerPerMin lines a minute node-wide (the rest counted on
 // a "suppressed" line), at most clientLedgerMax open visits node-wide and

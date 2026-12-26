@@ -13,9 +13,7 @@ func (OutcomeLoggerSink) Publish(a core.Alert) {
 	// WEB/CHALLENGE can be extremely noisy. We already log challenge activity
 	// to cfm.challenges.log, so keep cfm.detector.log focused on real outcomes.
 	//
-	// Suppress ONLY the "plain challenge" outcome (no escalation). If the
-	// challenge escalates to a block, we still log it here.
-	if a.Kind == "WEB/CHALLENGE" && a.Extra != nil && a.Extra["blocked"] == "challenge" && a.Extra["escalated"] == "" {
+	if a.Kind == "WEB/CHALLENGE" && a.Extra != nil && a.Extra["blocked"] == "challenge" {
 		return
 	}
 
@@ -67,17 +65,6 @@ func outcomeBlocked(extra map[string]string) string {
 				blocked = "Challenged (ttl=" + t + ")"
 			} else {
 				blocked = "Challenged"
-			}
-			if esc := extra["escalated"]; esc != "" {
-				if bt := extra["block_ttl"]; bt != "" {
-					blocked += " -> Escalated: " + esc + " (ttl=" + bt
-					if extra["block_kept"] == "longer" {
-						blocked += "; longer ban kept"
-					}
-					blocked += ")"
-				} else {
-					blocked += " -> Escalated: " + esc
-				}
 			}
 
 		case "yes":

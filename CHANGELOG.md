@@ -29,6 +29,27 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   this (engine 9); an older one leaves them out and compares the rest. A node with its own
   `uri_scan_len` or `max_scan_len` does not compare them (`off=` names them).
 
+### Changed
+- **`edge_health` reads the certificate store as it is now.** `certs-serve`
+  warns when the edge's live configuration is older than CFM's, or when
+  the installed or the running cfm-edge cannot read its line; it no longer
+  looks at `/etc/cfm-edge/cfm-certs.conf`. `certs-native-fresh` always counts a
+  store left behind the daemon as critical, since nothing stands behind it.
+  `cfm edge certs` says the same in one line. The hints of both named "the
+  previous CFM package" as the way back, which since 2026-12-26 has no Lua store
+  either: they now name the right one.
+
+### Fixed
+- **A visitor on a challenge list (`LIST_CHALLENGE`, such as Tor exits) who also matched a
+  Challenge exclude was bounced between the site and the challenge page** when the vhost was
+  challenged: the page sent them on as excluded, and the site challenged them again as listed.
+  They now get the challenge and can solve it. The exclude lifts the vhost's challenge only,
+  as before.
+- **A challenge is no longer written twice.** The daemon also sent each IP and vhost challenge,
+  and each vhost clear, to its own socket, and that second write landed up to 200 ms later: a
+  vhost armed again right after a clear could lose the arm, and an IP that solved at once could
+  be challenged again.
+
 ### Removed
 - **The switches of the edge's move to its own certificate store.** cfm-edge's
   store answers every handshake on all 8 nodes, and CFM's configuration has had
@@ -41,16 +62,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   ignored. Which certificate a visitor gets does not change. The way back is the
   package 2026.12.25-1.195219, the last with the Lua store and working
   switches; the steps and the code are in `edge-native/0002-certificate-store`.
-
-### Changed
-- **`edge_health` reads the certificate store as it is now.** `certs-serve`
-  warns when the edge's live configuration is older than CFM's, or when
-  the installed or the running cfm-edge cannot read its line; it no longer
-  looks at `/etc/cfm-edge/cfm-certs.conf`. `certs-native-fresh` always counts a
-  store left behind the daemon as critical, since nothing stands behind it.
-  `cfm edge certs` says the same in one line. The hints of both named "the
-  previous CFM package" as the way back, which since 2026-12-26 has no Lua store
-  either: they now name the right one.
+- **`CHALLENGE_SUBNET_MIN_UNIQHOST` and `CHALLENGE_SUBNET_SAME_HOST`.** CFM read both and checked
+  neither, so the subnet challenge works as before: a subnet's addresses and paths are counted
+  over every vhost, its requests per vhost. A line left in your file is ignored.
+- **Settings and code in the web detector that did nothing.** `COOLDOWN` and `PTR` under
+  `[webdetector]` (they still work in the other detectors; a line left in your file is ignored),
+  the two web detector presets, which wrote keys CFM does not read, the empty `fails=` and
+  `escalated=` in `cfm.challenges.log`, and the bridge addresses `/nginx/snapshot`,
+  `/nginx/events/batch` and `/nginx/waf/excluded` with its `/meta`. No file searched on the 8
+  edge nodes uses those addresses. `/nginx/status` no longer has `pushes`, `errors`,
+  `last_error` and `last_push_at`.
 
 ## 2026.12.26
 

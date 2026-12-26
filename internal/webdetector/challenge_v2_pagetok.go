@@ -16,7 +16,9 @@ import (
 )
 
 // The page token on the resources (N1) and the orphan resource requests (N2),
-// 2026-12-01, LOG-ONLY like the resources themselves: they decide nothing.
+// 2026-12-01. The score reads neither; would_ask reads both (its res_away
+// member and the orph context, challenge_v2_wouldask.go), so they can ask for
+// a click, never reject.
 // docs/challenge.md §10 (`res_pg`, `res_orphan`).
 //
 // N1, the page token. The stylesheet link carries the page's signature

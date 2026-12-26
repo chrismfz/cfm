@@ -9,7 +9,8 @@ import (
 )
 
 // A corpus reading on the ChallengeV2 solve and reject lines, measured by
-// the node and SCORED BY NOTHING (the "Report what was reported" rule): a tell
+// the node. The humanity score does not read it; would_ask does (dev_nets
+// below), which asks for a click and never rejects. A tell
 // is written from the corpus, never from memory, and it exists so the reads
 // can measure the farm that passed v2 on 2026-11-28 (a German residential
 // pool on www.mathematica.gr: tls_fp c28caa00, hs 0, no input, and the same

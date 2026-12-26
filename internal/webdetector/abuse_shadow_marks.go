@@ -49,27 +49,6 @@ var abuseShadowMarks = newShadowMarks()
 // needs that many DISTINCT vhosts carrying outliers within one TTL.
 const maxShadowMarks = 10000
 
-func (m *shadowMarks) mark(host string, count int, ttl time.Duration) {
-	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || count <= 0 || ttl <= 0 {
-		return
-	}
-	now := m.nowFn()
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	// Prune on write (rare — once per flagged vhost per eval), keeping the read
-	// path mutation-free.
-	for h, mk := range m.hosts {
-		if !mk.exp.After(now) {
-			delete(m.hosts, h)
-		}
-	}
-	if _, known := m.hosts[host]; !known && len(m.hosts) >= maxShadowMarks {
-		return
-	}
-	m.hosts[host] = shadowMark{count: count, exp: now.Add(ttl)}
-}
-
 func (m *shadowMarks) get(host string) int {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
@@ -90,17 +69,9 @@ func (m *shadowMarks) reset() {
 	m.mu.Unlock()
 }
 
-// MarkAbuseShadow records that host currently has `count` rate-outlier IPs. Call
-// it on every emit pass (not only when a line is logged) so the badge tracks the
-// live count; ttl should be a small multiple of the eval interval so the mark
-// survives jitter and clears promptly once the burst stops.
-func MarkAbuseShadow(host string, count int, ttl time.Duration) {
-	abuseShadowMarks.mark(host, count, ttl)
-}
-
 // markBulk stamps many host→count marks under a SINGLE prune pass — the per-tick
 // emit calls this once with all flagged vhosts, so a broad multi-vhost burst
-// does not re-scan the store per host. TTL/cap semantics match mark().
+// does not re-scan the store per host.
 func (m *shadowMarks) markBulk(counts map[string]int, ttl time.Duration) {
 	if len(counts) == 0 || ttl <= 0 {
 		return
@@ -131,7 +102,7 @@ func (m *shadowMarks) markBulk(counts map[string]int, ttl time.Duration) {
 func AbuseShadowOutliers(host string) int { return abuseShadowMarks.get(host) }
 
 // MarkAbuseShadowBulk stamps a whole tick's worth of vhost outlier counts at once
-// (one prune pass). Preferred over a per-host MarkAbuseShadow loop in the emit.
+// (one prune pass).
 func MarkAbuseShadowBulk(counts map[string]int, ttl time.Duration) {
 	abuseShadowMarks.markBulk(counts, ttl)
 }

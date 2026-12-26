@@ -48,16 +48,10 @@ type sectionSink struct {
 }
 
 type challengeState struct {
-	Count    int
 	LastSeen time.Time
 	// LastRule: the rule whose challenge stamped LastSeen (or, past it, the
 	// malpath decision set inside its cooldown).
 	LastRule string
-
-	// Suppressed re-triggers within cooldown (for summary only)
-	Suppressed   int
-	SuppFirstURI string
-	SuppLastURI  string
 }
 
 func newSectionSink(section string, pol blockPolicy, inner core.Sink, fw firewall.Backend, enr *enrich.Enricher, ig *IPIgnore, chalCooldown time.Duration, chalExclude *ChallengeExclude, leniency *leniencyPolicy) core.Sink {
@@ -77,10 +71,7 @@ func newSectionSink(section string, pol blockPolicy, inner core.Sink, fw firewal
 }
 
 const (
-	defaultChallengeTTL        = 30 * time.Minute
-	defaultChallengeFailWindow = 30 * time.Minute
-	defaultChallengeFailN      = 5
-	defaultChallengeEscalate   = false
+	defaultChallengeTTL = 30 * time.Minute
 )
 
 var reIP = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
@@ -290,21 +281,6 @@ func (s *sectionSink) Publish(a core.Alert) {
 					out.Extra["reason"] = "excluded"
 					out.Extra["exclude"] = why
 
-					if out.Extra["challenge_log"] != "0" && out.Extra["challenge_log_suppressed"] == "1" {
-						logging.LogfCHALLENGES(
-							"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s reason=%s exclude=%s%s",
-							ipStr,
-							firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-							webdet.LogToken(out.Extra["host"]),
-							webdet.LogURI(out.Extra["uri"]),
-							firstNonEmpty(out.Extra["ttl"], defaultChallengeTTL.String()),
-							out.Extra["enforced"],
-							out.Extra["reason"],
-							out.Extra["exclude"],
-							s.challengeEnrichSuffix(ipStr),
-						)
-					}
-
 					// Optional notify (audit) — gated by challenge_notify flag.
 					if out.Extra["challenge_notify"] != "0" {
 						smp := out.Samples
@@ -368,14 +344,6 @@ func (s *sectionSink) Publish(a core.Alert) {
 					out.Extra["ttl"] = ttl.String()
 					out.Extra["cooldown"] = s.chalCooldown.String()
 
-					// Track suppressed count for optional summary
-					st.Suppressed++
-					if st.SuppFirstURI == "" {
-						st.SuppFirstURI = out.Extra["uri"]
-					}
-					st.SuppLastURI = out.Extra["uri"]
-					s.chalState[ipStr] = st
-
 					return true
 				}
 				return false
@@ -405,52 +373,11 @@ func (s *sectionSink) Publish(a core.Alert) {
 						out.Extra["malpath_decision"] = "1"
 					}
 				}
-				if out.Extra["challenge_log"] != "0" && out.Extra["challenge_log_suppressed"] == "1" {
-					logging.LogfCHALLENGES(
-						"[challenge] ip=%s rule=%s host=%s uri=%s ttl=%s enforced=%s cooldown=%s%s%s",
-						ipStr,
-						firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-						webdet.LogToken(out.Extra["host"]),
-						webdet.LogURI(out.Extra["uri"]),
-						ttl.String(),
-						out.Extra["enforced"],
-						out.Extra["cooldown"],
-						enrSuffix,
-						malpathDecisionField(out.Extra),
-					)
-				}
 				if s.inner != nil {
 					s.inner.Publish(out)
 				}
 				return
 			}
-		}
-
-		// If we suppressed repeated triggers during cooldown, emit one summary now (optional).
-		if s.chalCooldown > 0 {
-			s.chalMu.Lock()
-			st := s.chalState[ipStr]
-			// Only log summary if enabled explicitly; otherwise just reset counters silently.
-			if st.Suppressed > 0 {
-				if out.Extra["challenge_log"] != "0" && out.Extra["challenge_log_suppressed"] == "1" {
-					logging.LogfCHALLENGES(
-						"[challenge] ip=%s rule=%s host=%s suppressed_count=%d first_uri=%s last_uri=%s window=%s%s",
-						ipStr,
-						firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
-						webdet.LogToken(out.Extra["host"]),
-						st.Suppressed,
-						webdet.LogURI(st.SuppFirstURI),
-						webdet.LogURI(st.SuppLastURI),
-						s.chalCooldown.String(),
-						enrSuffix,
-					)
-				}
-				st.Suppressed = 0
-				st.SuppFirstURI = ""
-				st.SuppLastURI = ""
-				s.chalState[ipStr] = st
-			}
-			s.chalMu.Unlock()
 		}
 
 		// Enforce challenge (no block here). Edge mode is the only mode: the
@@ -495,62 +422,6 @@ func (s *sectionSink) Publish(a core.Alert) {
 		out.Extra["ttl"] = ttl.String()
 		out.Extra["enforced"] = enforced
 
-		// --- Escalation: challenged N times within window => block ---
-		// (simple heuristic: repeated challenge alerts means they keep hitting challenge rules)
-		if defaultChallengeEscalate && enforced == "challenge" {
-			now := out.When
-			if now.IsZero() {
-				now = time.Now()
-			}
-
-			s.chalMu.Lock()
-			st := s.chalState[ipStr]
-
-			if !st.LastSeen.IsZero() && now.Sub(st.LastSeen) > defaultChallengeFailWindow {
-				st.Count = 0
-			}
-			st.Count++
-			st.LastSeen = now
-			s.chalState[ipStr] = st
-			s.chalMu.Unlock()
-
-			out.Extra["challenge_fails"] = fmt.Sprintf("%d", st.Count)
-
-			if st.Count >= defaultChallengeFailN {
-				// Escalate to normal block (TTL block)
-				bttl := s.pol.TTL
-				if bttl <= 0 {
-					bttl = time.Hour
-				}
-
-				if s.pol.Mode != "dryrun" {
-					// Never shortens a longer block; an IPv6 client is banned
-					// as its /64 (ExtendClientBlock).
-					if elem, kept, err := firewall.ExtendClientBlock(s.fw, ip, bttl); err == nil {
-						// A web challenge escalated: the edge enforces it too
-						// (a client behind a proxy never meets the nft drop).
-						if edgeban.WebSection(s.section) {
-							edgeban.BanElem(elem, &bttl, s.section)
-						}
-						if elem != ip.String() {
-							out.Extra["block_net"] = elem
-						}
-						out.Extra["escalated"] = "block"
-						out.Extra["block_ttl"] = bttl.String()
-						if kept {
-							out.Extra["block_kept"] = "longer"
-						}
-					} else {
-						out.Extra["escalated"] = "block_failed"
-						out.Extra["block_err"] = err.Error()
-					}
-				} else {
-					out.Extra["escalated"] = "block_dryrun"
-					out.Extra["block_ttl"] = bttl.String()
-				}
-			}
-		}
-
 		// Fill missing method/status/uri/host for challenge logs from first sample line (TSV):
 		// ts ip host method uri proto status bytes rt urt ref ua
 		if (out.Extra["method"] == "" || out.Extra["status"] == "" || out.Extra["uri"] == "" || out.Extra["host"] == "") && len(out.Samples) > 0 {
@@ -583,7 +454,7 @@ func (s *sectionSink) Publish(a core.Alert) {
 
 			if out.Extra["rule"] == "CHALLENGE_SUBNET" {
 				logging.LogfCHALLENGES(
-					"[challenge] ip=%s rule=%s host=%s subnet=%s subnet_ips=%s subnet_reqs=%s subnet_uniqpaths=%s subnet_uniqhosts=%s ttl=%s enforced=%s fails=%s escalated=%s%s",
+					"[challenge] ip=%s rule=%s host=%s subnet=%s subnet_ips=%s subnet_reqs=%s subnet_uniqpaths=%s subnet_uniqhosts=%s ttl=%s enforced=%s%s",
 					ipStr,
 					firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
 					webdet.LogToken(out.Extra["host"]),
@@ -594,13 +465,11 @@ func (s *sectionSink) Publish(a core.Alert) {
 					out.Extra["subnet_uniqhosts"],
 					ttl.String(),
 					out.Extra["enforced"],
-					out.Extra["challenge_fails"],
-					out.Extra["escalated"],
 					enrSuffix,
 				)
 			} else {
 				logging.LogfCHALLENGES(
-					"[challenge] ip=%s rule=%s host=%s uri=%s method=%s status=%s ttl=%s enforced=%s fails=%s escalated=%s%s",
+					"[challenge] ip=%s rule=%s host=%s uri=%s method=%s status=%s ttl=%s enforced=%s%s",
 					ipStr,
 					firstNonEmpty(out.Extra["rule"], "WEB/CHALLENGE"),
 					webdet.LogToken(out.Extra["host"]),
@@ -609,8 +478,6 @@ func (s *sectionSink) Publish(a core.Alert) {
 					out.Extra["status"],
 					ttl.String(),
 					out.Extra["enforced"],
-					out.Extra["challenge_fails"],
-					out.Extra["escalated"],
 					enrSuffix,
 				)
 			}
@@ -640,11 +507,8 @@ func (s *sectionSink) Publish(a core.Alert) {
 					"method":    out.Extra["method"],
 					"status":    out.Extra["status"],
 					"enforced":  out.Extra["enforced"],
-					"fails":     out.Extra["challenge_fails"],
-					"escalated": out.Extra["escalated"],
 					"ttl_text":  out.Extra["ttl"],
 					"key":       a.Key,
-					"block_net": out.Extra["block_net"], // an escalation ban's /64
 				},
 			})
 		}
@@ -1294,13 +1158,4 @@ func maxBlockTTL(extra map[string]string) time.Duration {
 		return 0
 	}
 	return d
-}
-
-// malpathDecisionField renders " malpath_decision=1" for a suppressed
-// malpath alert that still set the decision (the challenges log line).
-func malpathDecisionField(extra map[string]string) string {
-	if extra["malpath_decision"] == "1" {
-		return " malpath_decision=1"
-	}
-	return ""
 }

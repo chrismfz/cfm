@@ -57,16 +57,6 @@ func mature(sn segNormalSnap) segNormalSnap {
 	return sn
 }
 
-func targetLine(t *testing.T, host, at, trigger string, armMin int, v *vhostShort, lookup segLookup, snap segNormalSnap) string {
-	t.Helper()
-	p := pickTargets(segTableFrom(v, lookup), snap)
-	am := "-"
-	if armMin >= 0 {
-		am = fmt.Sprint(armMin)
-	}
-	return "host=" + host + " at=" + at + " trigger=" + trigger + " arm_min=" + am + " " + p.fields() + " ua=" + targetUA(v, p)
-}
-
 func ipN(prefix string, i int) string { return fmt.Sprintf("%s.%d.%d", prefix, i/250, i%250+1) }
 
 // 1. The table: bot-UA addresses out, an IPv6 /64 one client (attributes

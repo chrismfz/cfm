@@ -124,8 +124,7 @@ func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
 		req.Header.Set("X-CFM-Token", b.cfg.Token)
 	}
 
-	// Dedicated short-timeout TCP client; b.client dials the unix socket and
-	// must not be reused for the nginx admin port.
+	// Dedicated short-timeout TCP client for the nginx admin port.
 	hc := &http.Client{Timeout: 3 * time.Second}
 	resp, err := hc.Do(req)
 	if err != nil {

@@ -2,8 +2,8 @@
 //
 // NginxBridge is the Go side of the cfm ↔ edge (cfm-edge) integration.
 //
-// cfm pushes decisions to a small unix-socket HTTP server that the edge
-// Lua polls per-request. The bridge is always on — edge mode is the only
+// cfm keeps its decisions in memory and answers them on a small unix-socket
+// HTTP server that the edge Lua asks per request. The bridge is always on — edge mode is the only
 // mode (the old OPENRESTY_MODE toggle is deprecated and ignored).
 //
 // Two decision types:
@@ -22,14 +22,12 @@
 //   GET  /nginx/clearance/revoked?v=V → the IPs whose clearance a malpath
 //                              challenge revoked (cfm_clearance.lua; clearance_revoke.go)
 //
-// Lua polls these from the shared-dict server (cfm_decisions.lua) which
-// subscribes to the same socket.
+// The edge asks per request over the same socket (cfm_decision.lua).
 
 package webdetector
 
 import (
 	"bufio"
-	"bytes"
 	"cfm/internal/clam"
 	"cfm/internal/edgeban"
 	"cfm/internal/edgenative"
@@ -39,8 +37,6 @@ import (
 	"cfm/internal/safefs"
 	"cfm/internal/sslcollector"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -69,11 +65,11 @@ import (
 
 // ── NginxBridge ───────────────────────────────────────────────────────────────
 
-// NginxBridge is the push client that cfm uses to notify the edge.
+// NginxBridge holds the per-IP and per-vhost decisions and answers the edge's
+// requests for them.
 // It is safe for concurrent use.
 type NginxBridge struct {
-	cfg    bridgeCfg
-	client *http.Client
+	cfg bridgeCfg
 	// started bool
 
 	mu      sync.RWMutex
@@ -173,13 +169,6 @@ type NginxBridge struct {
 	// Called without b.mu held.
 	OnObserve func(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string)
 
-	// IsWAFExcluded is queried by Lua via /nginx/waf/excluded for per-request
-	// pre-WAF bypass checks based on dynamic exclude rules.
-	IsWAFExcluded func(host, uri string) bool
-
-	// HasWAFExcludes reports whether any dynamic WAF exclude rules exist.
-	HasWAFExcludes func() bool
-
 	// ListWAFExcludes returns current dynamic WAF exclude entries.
 	ListWAFExcludes func() []excludeEntry
 
@@ -217,10 +206,6 @@ type NginxBridge struct {
 	// (cache-only; see goodBot). Keeps a single verified_bot rule on one shop
 	// from costing a PTR lookup per visitor IP fleet-wide.
 	RuleNeedsVerifiedBot func(host string) bool
-
-	// ListTrafficRules returns normalized, ordered traffic rules used for
-	// local snapshot enforcement in edge Lua.
-	ListTrafficRules func() []TrafficRule
 
 	// ChallengeAccessExempt reports whether the request matches an operator
 	// Challenge Access-Control entry (allow-list, see challenge_access.go).
@@ -329,11 +314,6 @@ func (b *NginxBridge) SetEnricher(e *enrich.Enricher) {
 	}
 }
 
-// refreshSkew is the minimum remaining time before we bother to re-push
-// an already-active decision (to avoid log spam / needless socket traffic).
-// We only refresh when an entry is close to expiring.
-const refreshSkew = 30 * time.Second
-
 // nginxUploadAllowedDirs: where an upload path the edge hands over may live.
 // Decided per edge engine, never derived (CLAUDE.md §5). cfm-edge adds none:
 // nothing it needs reaches this list (CFM's conf sets the same
@@ -386,11 +366,6 @@ type bridgeVhostEntry struct {
 type bridgeStatsState struct {
 	mu sync.Mutex
 
-	pushes     int64
-	errors     int64
-	lastError  string
-	lastPushAt time.Time
-
 	totalDurations     []time.Duration
 	queueWaitDurations []time.Duration
 	stageADurations    []time.Duration
@@ -409,11 +384,6 @@ type bridgeStatsState struct {
 
 // BridgeStats is exported for cfm status / JSON API.
 type BridgeStats struct {
-	Pushes     int64     `json:"pushes"`
-	Errors     int64     `json:"errors"`
-	LastError  string    `json:"last_error,omitempty"`
-	LastPushAt time.Time `json:"last_push_at,omitempty"`
-
 	ActiveIPs    int `json:"active_ips"`
 	ActiveVhosts int `json:"active_vhosts"`
 
@@ -457,44 +427,6 @@ type NginxBridgeStatus struct {
 	ActiveVhosts []string      `json:"active_vhosts"`
 	Stats        BridgeStats   `json:"stats"`
 	EdgeBan      EdgeBanStatus `json:"edge_ban"`
-}
-
-// Snapshot payload for Lua local enforcement.
-type nginxSnapshotResp struct {
-	IPs         []nginxSnapshotIP    `json:"ips"`
-	Vhosts      []nginxSnapshotVhost `json:"vhosts"`
-	Rules       []TrafficRule        `json:"rules"`
-	WAFExcludes []excludeEntry       `json:"waf_excludes"`
-	Version     string               `json:"version"`
-	TSUnix      int64                `json:"ts_unix"`
-}
-
-type nginxSnapshotIP struct {
-	IP     string `json:"ip"`
-	Action string `json:"action"`
-}
-
-type nginxSnapshotVhost struct {
-	Host   string `json:"host"`
-	Action string `json:"action"`
-}
-
-func snapshotVersion(ips []nginxSnapshotIP, vhosts []nginxSnapshotVhost, rules []TrafficRule, wafExcludes []excludeEntry) string {
-	h := sha256.New()
-	enc := json.NewEncoder(h)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(struct {
-		IPs         []nginxSnapshotIP    `json:"ips"`
-		Vhosts      []nginxSnapshotVhost `json:"vhosts"`
-		Rules       []TrafficRule        `json:"rules"`
-		WAFExcludes []excludeEntry       `json:"waf_excludes"`
-	}{
-		IPs:         ips,
-		Vhosts:      vhosts,
-		Rules:       rules,
-		WAFExcludes: wafExcludes,
-	})
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 // ── Wire types (shared with Lua via JSON) ─────────────────────────────────────
@@ -1196,27 +1128,13 @@ func NewNginxBridge(sockPath, token string, defaultTTL, okIPTTL time.Duration) *
 		clrRevokeEpoch: newClearanceRevokeEpoch(),
 	}
 
-	if b.cfg.Enabled {
-		// Unix-socket HTTP client — no DNS, no TCP, very fast
-		b.client = &http.Client{
-			Timeout: 200 * time.Millisecond,
-			Transport: &http.Transport{
-				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-					return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
-				},
-				DisableKeepAlives: false,
-				MaxIdleConns:      4,
-			},
-		}
-	}
-
 	return b
 }
 
 // ── Public API (called from challenge_rules.go / engine.go) ──────────────────
 
-// ChallengeIP tells the edge to intercept and challenge this IP.
-// Safe to call even if the edge is not running (fails silently, logs warn).
+// ChallengeIP has the edge challenge this IP: the entry is what its next
+// decision request reads. Safe to call when the edge is not running.
 func (b *NginxBridge) ChallengeIP(ip string, ttl time.Duration) {
 	b.ChallengeIPWithReason(ip, ttl, "")
 }
@@ -1267,17 +1185,19 @@ func (b *NginxBridge) ChallengeIPWithReason(ip string, ttl time.Duration, reason
 		markChallengeV2Path(ip, ttl)
 	}
 
-	b.post("/nginx/ip", nginxIPMsg{IP: ip, Action: "challenge", TTLSec: int(ttl.Seconds())})
+	// The entry above is the whole decision. This used to POST itself to the
+	// bridge's own /nginx/ip as well (as BlockIP, ChallengeVhostWithReason and
+	// ClearVhost did), which wrote the same entry a second time, up to 200 ms
+	// later: after a solve or a re-arm in between, that second write undid it.
 }
 
 // pushedIPEntryLocked builds the ipState entry for an /nginx/ip push. A push
 // with no reason and no WAF rule id onto a live entry of the same action keeps
-// that entry's reason and rule id: ChallengeIPWithReason posts its own
-// decision to this same handler (b.post dials the bridge's own socket) with
-// no reason, and that echo erased the detector's reason (src=ip instead of
-// src=ip:CHALLENGE_PATHS, an empty reason for the solved hook). The same
-// rule ChallengeIPWithReason applies to a reason-less refresh. Caller holds
-// b.mu.
+// that entry's reason and rule id, as a reason-less refresh does in
+// ChallengeIPWithReason. A push of another action replaces the entry, a
+// challenge over a live block included: a WAF block lives block_ttl_sec (10 s)
+// and the challenge minutes, so keeping the block instead would leave the
+// client with neither once it ran out. Caller holds b.mu.
 func (b *NginxBridge) pushedIPEntryLocked(ip, action string, expires time.Time, reason string, wafRuleID int) bridgeIPEntry {
 	if reason == "" && wafRuleID == 0 {
 		if cur, ok := b.ipState[ip]; ok && cur.Action == action && cur.Expires.After(time.Now()) {
@@ -1440,8 +1360,6 @@ func (b *NginxBridge) BlockIP(ip string, ttl time.Duration) {
 	b.mu.Lock()
 	b.ipState[ip] = bridgeIPEntry{Action: "block", Expires: time.Now().Add(ttl)}
 	b.mu.Unlock()
-
-	b.post("/nginx/ip", nginxIPMsg{IP: ip, Action: "block", TTLSec: int(ttl.Seconds())})
 }
 
 // ClearIP removes any active challenge/block for this IP (e.g. after PoW solved).
@@ -1719,39 +1637,25 @@ func (b *NginxBridge) ChallengeVhostWithReason(host string, ttl time.Duration, r
 	reason = strings.TrimSpace(reason)
 
 	for _, host := range hosts {
-		needPush := false
 		logEnter := false
 		entryReason := reason
 
 		b.mu.Lock()
 		cur, ok := b.vhState[host]
-		// Only push/log on state transition, or when we're close to expiry.
+		// Log on a state transition only; a live entry is just extended.
 		if !ok || cur.Action != "challenge" || cur.Expires.Before(now) {
 			b.vhState[host] = bridgeVhostEntry{Action: "challenge", Expires: exp, Reason: entryReason}
-			needPush = true
 			logEnter = true
 		} else {
-			// Keep it sticky without spamming: extend locally, push only near expiry.
 			if exp.After(cur.Expires) {
 				if entryReason == "" {
 					entryReason = cur.Reason
 				}
 				b.vhState[host] = bridgeVhostEntry{Action: "challenge", Expires: exp, Reason: entryReason}
 			}
-			if cur.Expires.Sub(now) < refreshSkew {
-				needPush = true
-			}
 		}
 		b.mu.Unlock()
 
-		if needPush {
-			b.post("/nginx/vhost", nginxVhostMsg{
-				Host:   host,
-				Action: "challenge",
-				TTLSec: int(ttl.Seconds()),
-				Reason: entryReason,
-			})
-		}
 		if logEnter {
 			if entryReason != "" {
 				// %q: reason can be scoped-customer free text (see the
@@ -1792,7 +1696,6 @@ func (b *NginxBridge) ClearVhost(host, reason string) {
 		b.mu.Unlock()
 
 		if wasSet {
-			b.post("/nginx/vhost/clear", nginxVhostClearMsg{Host: host})
 			if reason != "" {
 				logging.Logf("[nginx_bridge] vhost_clear host=%s reason=%s", host, reason)
 			} else {
@@ -1854,10 +1757,6 @@ func (b *NginxBridge) snapshotBridgeStats(activeIPs, activeVhosts int) BridgeSta
 	lastMin := nowMin - 1
 
 	return BridgeStats{
-		Pushes:       b.stats.pushes,
-		Errors:       b.stats.errors,
-		LastError:    b.stats.lastError,
-		LastPushAt:   b.stats.lastPushAt,
 		ActiveIPs:    activeIPs,
 		ActiveVhosts: activeVhosts,
 
@@ -1965,50 +1864,6 @@ func (b *NginxBridge) RunExpireLoop(ctx context.Context) {
 }
 
 // ── Internal ──────────────────────────────────────────────────────────────────
-
-func (b *NginxBridge) post(path string, payload interface{}) {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		b.recordErr(fmt.Sprintf("marshal %s: %v", path, err))
-		return
-	}
-
-	req, err := http.NewRequest(http.MethodPost, "http://unix"+path, bytes.NewReader(body))
-	if err != nil {
-		b.recordErr(fmt.Sprintf("newreq %s: %v", path, err))
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if b.cfg.Token != "" {
-		req.Header.Set("X-CFM-Token", b.cfg.Token)
-	}
-
-	resp, err := b.client.Do(req)
-	if err != nil {
-		// Socket not yet up, or the edge restarting — warn but don't crash.
-		b.recordErr(fmt.Sprintf("post %s: %v", path, err))
-		return
-	}
-	resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		b.recordErr(fmt.Sprintf("post %s: http %d", path, resp.StatusCode))
-		return
-	}
-
-	b.stats.mu.Lock()
-	b.stats.pushes++
-	b.stats.lastPushAt = time.Now()
-	b.stats.mu.Unlock()
-}
-
-func (b *NginxBridge) recordErr(msg string) {
-	logging.Logf("[nginx_bridge] WARN: %s", msg)
-	b.stats.mu.Lock()
-	b.stats.errors++
-	b.stats.lastError = msg
-	b.stats.mu.Unlock()
-}
 
 // ── ServeHTTP: the unix-socket server that Lua reads from ─────────────────────
 //
@@ -2134,8 +1989,6 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/vhost/clear", b.instrument("/nginx/vhost/clear", b.handleVhostClear))
 	mux.HandleFunc("/nginx/ok/touch", b.instrument("/nginx/ok/touch", b.handleOKTouch))
 	mux.HandleFunc("/nginx/observe", b.instrument("/nginx/observe", b.handleObserve))
-	mux.HandleFunc("/nginx/waf/excluded", b.instrument("/nginx/waf/excluded", b.handleWAFExcluded))
-	mux.HandleFunc("/nginx/waf/excluded/meta", b.instrument("/nginx/waf/excluded/meta", b.handleWAFExcludedMeta))
 	mux.HandleFunc("/nginx/waf/excludes", b.instrument("/nginx/waf/excludes", b.handleWAFExcludes))
 	mux.HandleFunc("/nginx/clam/overrides", b.instrument("/nginx/clam/overrides", b.handleClamExcludes))
 	mux.HandleFunc("/nginx/clam/mode_overrides", b.instrument("/nginx/clam/mode_overrides", b.handleClamModeOverrides))
@@ -2143,11 +1996,9 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/cache/config", b.instrument("/nginx/cache/config", b.handleCacheConfig))
 	mux.HandleFunc("/nginx/waf/stats", b.instrument("/nginx/waf/stats", b.handleWAFStats))
 	mux.HandleFunc("/nginx/cache/stats", b.instrument("/nginx/cache/stats", b.handleCacheStats))
-	mux.HandleFunc("/nginx/snapshot", b.instrument("/nginx/snapshot", b.handleSnapshot))
 	mux.HandleFunc("/nginx/status", b.instrument("/nginx/status", b.handleStatus))
 	mux.HandleFunc("/nginx/upload", b.instrument("/nginx/upload", b.handleUpload))
 	mux.HandleFunc("/nginx/upload/scan", b.instrument("/nginx/upload/scan", b.handleUploadScanSync))
-	mux.HandleFunc("/nginx/events/batch", b.instrument("/nginx/events/batch", b.handleEventsBatch))
 	mux.HandleFunc("/nginx/fppolicy", b.instrument("/nginx/fppolicy", b.handleFpPolicy))
 	mux.HandleFunc("/nginx/ippolicy", b.instrument("/nginx/ippolicy", b.handleIPPolicy))
 	mux.HandleFunc("/nginx/clientdeny", b.instrument("/nginx/clientdeny", b.handleClientDeny))
@@ -2354,7 +2205,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	//
 	// CRITICAL: rule_action is set to "shed" in the response so cfm.lua's
 	// decision cache filter (which only caches when ip_action+vhost_action
-	// are both "allow" *and* rule_action is unset, see cfm.lua:675) skips
+	// are both "allow" *and* rule_action is unset, cfm_decision.lua) skips
 	// caching this entry. Without this, a 1-second saturation event would
 	// cache "allow/allow" per-(IP,host,URL) for the full 90s
 	// decision_cache_ttl_ms — turning a brief overload into 90 seconds of
@@ -3107,7 +2958,12 @@ func (b *NginxBridge) challengePageExempt(ip, host, ua, next string, now time.Ti
 			return "access", true
 		}
 	}
-	if b.ChalExcludeHot == nil || ipAction == "challenge" || GeoPolicyActionForIP(ip) != "" {
+	// The exclude file lifts the vhost-wide challenge only: a client a per-IP
+	// challenge, a client policy or a CHALLENGE feed (LIST_CHALLENGE) holds is
+	// challenged at next again, so sending it there bounced it between the two
+	// until the page's redirect breaker stepped in.
+	if b.ChalExcludeHot == nil || ipAction == "challenge" || GeoPolicyActionForIP(ip) != "" ||
+		proxyipfilter.CheckChallenge(ip).Enforce {
 		return "", false
 	}
 	asnFn := func() string {
@@ -3432,205 +3288,6 @@ func (b *NginxBridge) handleObserve(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 }
 
-// handleEventsBatch receives queued Lua events in a single HTTP call.
-//
-// Lua's event flusher accumulates non-critical bridge events (observe, ok/touch,
-// ip push) in a shared dict queue and flushes them as a JSON batch every
-// CFM_EVENT_FLUSH_INTERVAL_SEC (default 1s). This handler processes all events
-// in-process without N individual socket round-trips.
-//
-// Wire format:
-//
-//	POST /nginx/events/batch
-//	{
-//	  "events": [
-//	    { "p": "/nginx/observe",  "b": "{\"ip\":\"1.2.3.4\",...}", "t": 1712345678.123 },
-//	    { "p": "/nginx/ok/touch", "b": "{\"ip\":\"5.6.7.8\",\"ttl_sec\":1800}", "t": ... },
-//	    ...
-//	  ]
-//	}
-func (b *NginxBridge) handleEventsBatch(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-
-	// Generous cap: 64 events × ~512 bytes ≈ 32KB typical; allow up to 256KB.
-	r.Body = http.MaxBytesReader(w, r.Body, 256*1024)
-
-	var batch struct {
-		Events []struct {
-			P string  `json:"p"` // original path: "/nginx/observe", "/nginx/ok/touch", "/nginx/ip"
-			B string  `json:"b"` // original JSON payload (pre-encoded by Lua)
-			T float64 `json:"t"` // enqueue timestamp (informational only)
-		} `json:"events"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
-		return
-	}
-
-	processed := 0
-	now := time.Now()
-
-	for _, ev := range batch.Events {
-		path := strings.TrimSpace(ev.P)
-		body := ev.B
-		if path == "" || body == "" {
-			continue
-		}
-
-		switch path {
-
-		case "/nginx/observe":
-			var msg nginxObserveMsg
-			if err := json.Unmarshal([]byte(body), &msg); err != nil {
-				continue
-			}
-			ip := strings.TrimSpace(msg.IP)
-			host := normalizeHost(msg.Host)
-			if ip == "" {
-				continue
-			}
-			uri := strings.TrimSpace(msg.URI)
-			method := strings.ToLower(strings.TrimSpace(msg.Method))
-			status := msg.Status
-			if status < 100 || status > 599 {
-				status = 0
-			}
-			reason := strings.TrimSpace(msg.Reason)
-			wafRuleID := msg.WAFRuleID
-			ua := boundStr(strings.TrimSpace(msg.UA), accessMaxUA)
-			if onObserve := b.observeHook(); onObserve != nil {
-				b.dispatchHook(func() {
-					onObserve(ip, host, uri, method, status, reason, wafRuleID, ua)
-				})
-			}
-			processed++
-
-		case "/nginx/ok/touch":
-			if b.cfg.OkIPTTL <= 0 {
-				processed++ // disabled; no-op but count as processed
-				continue
-			}
-			var msg nginxOKTouchMsg
-			if err := json.Unmarshal([]byte(body), &msg); err != nil {
-				continue
-			}
-			ip := strings.TrimSpace(msg.IP)
-			host := normalizeHost(msg.Host)
-			scope := strings.TrimSpace(msg.Scope)
-			if ip == "" || host == "" || scope == "" {
-				continue
-			}
-			ttl := time.Duration(msg.TTLSec) * time.Second
-			if ttl <= 0 {
-				ttl = b.cfg.OkIPTTL
-			}
-			exp := now.Add(ttl)
-			b.mu.Lock()
-			if scope != "web" || !b.clearanceRevokedLocked(ip, now) { // see handleOKTouch
-				b.okState[okStateKey{IP: ip, Host: host, Scope: scope}] = exp
-			}
-			b.mu.Unlock()
-			processed++
-
-		case "/nginx/ip":
-			var msg nginxIPMsg
-			if err := json.Unmarshal([]byte(body), &msg); err != nil {
-				continue
-			}
-			if msg.IP == "" || (msg.Action != "challenge" && msg.Action != "challenge_v2" && msg.Action != "block" && msg.Action != "logonly") {
-				continue
-			}
-			ttl := time.Duration(msg.TTLSec) * time.Second
-			if ttl <= 0 {
-				ttl = b.cfg.DefaultTTL
-			}
-			reason := strings.TrimSpace(msg.Reason)
-			msg.Host = normalizeHost(msg.Host)
-			msg.URI = strings.TrimSpace(msg.URI)
-			msg.Method = strings.ToLower(strings.TrimSpace(msg.Method))
-
-			// Same challenge_v2 handling as handleIPPush: store plain
-			// "challenge", record the per-IP rung mark, keep the verbatim
-			// tier for OnTrigger.
-			storeAction := msg.Action
-			if msg.Action == "challenge_v2" {
-				storeAction = "challenge"
-				MarkChallengeV2IP(msg.IP)
-			}
-
-			if msg.Action != "logonly" {
-				b.mu.Lock()
-				b.ipState[msg.IP] = b.pushedIPEntryLocked(msg.IP, storeAction, now.Add(ttl), reason, msg.WAFRuleID)
-				b.mu.Unlock()
-			}
-			if onTrigger := b.triggerHook(); reason != "" && onTrigger != nil {
-				ip, action, host, uri, method, wafRuleID := msg.IP, msg.Action, msg.Host, msg.URI, msg.Method, msg.WAFRuleID
-				ua, referer, ct, fp := msg.UA, msg.Referer, msg.ContentType, msg.Fingerprint
-				also := sanitizeAlsoRuleIDs([]int(msg.AlsoRuleIDs), wafRuleID)
-				cfw := sanitizeCFWorker(msg.CFWorker)
-				b.dispatchHook(func() {
-					onTrigger(ip, action, reason, ttl, host, uri, method, wafRuleID, ua, referer, ct, fp, also, cfw)
-				})
-			}
-			processed++
-
-		default:
-			// Unknown event path — skip silently for forward compatibility.
-			continue
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"ok":        true,
-		"processed": processed,
-		"total":     len(batch.Events),
-	})
-}
-
-func (b *NginxBridge) handleWAFExcluded(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	host := normalizeHost(r.URL.Query().Get("host"))
-	uri := strings.TrimSpace(r.URL.Query().Get("uri"))
-	excluded := false
-	if b.IsWAFExcluded != nil {
-		excluded = b.IsWAFExcluded(host, uri)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"excluded": excluded})
-}
-
-func (b *NginxBridge) handleWAFExcludedMeta(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	hasAny := false
-	if b.HasWAFExcludes != nil {
-		hasAny = b.HasWAFExcludes()
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"has_any": hasAny})
-}
-
 func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) {
 	if !b.checkToken(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -3889,76 +3546,6 @@ func (b *NginxBridge) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(b.Status())
-}
-
-// handleSnapshot returns active ip/vhost actions and ordered traffic rules for
-// local Lua-side enforcement. Intended for periodic refresh (not per-request).
-func (b *NginxBridge) handleSnapshot(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-
-	now := time.Now()
-	resp := nginxSnapshotResp{
-		IPs:         make([]nginxSnapshotIP, 0),
-		Vhosts:      make([]nginxSnapshotVhost, 0),
-		Rules:       make([]TrafficRule, 0),
-		WAFExcludes: make([]excludeEntry, 0),
-		TSUnix:      now.Unix(),
-	}
-
-	b.mu.RLock()
-	for ip, e := range b.ipState {
-		if e.Expires.After(now) {
-			resp.IPs = append(resp.IPs, nginxSnapshotIP{
-				IP:     ip,
-				Action: e.Action,
-			})
-		}
-	}
-	for h, e := range b.vhState {
-		if e.Expires.After(now) {
-			resp.Vhosts = append(resp.Vhosts, nginxSnapshotVhost{
-				Host:   h,
-				Action: e.Action,
-			})
-		}
-	}
-	b.mu.RUnlock()
-
-	if b.ListTrafficRules != nil {
-		resp.Rules = b.ListTrafficRules()
-	}
-	if b.ListWAFExcludes != nil {
-		resp.WAFExcludes = everyClient(b.ListWAFExcludes())
-	}
-	sort.Slice(resp.IPs, func(i, j int) bool {
-		if resp.IPs[i].IP != resp.IPs[j].IP {
-			return resp.IPs[i].IP < resp.IPs[j].IP
-		}
-		return resp.IPs[i].Action < resp.IPs[j].Action
-	})
-	sort.Slice(resp.Vhosts, func(i, j int) bool {
-		if resp.Vhosts[i].Host != resp.Vhosts[j].Host {
-			return resp.Vhosts[i].Host < resp.Vhosts[j].Host
-		}
-		return resp.Vhosts[i].Action < resp.Vhosts[j].Action
-	})
-	sort.Slice(resp.WAFExcludes, func(i, j int) bool {
-		if resp.WAFExcludes[i].Type != resp.WAFExcludes[j].Type {
-			return resp.WAFExcludes[i].Type < resp.WAFExcludes[j].Type
-		}
-		return resp.WAFExcludes[i].Value < resp.WAFExcludes[j].Value
-	})
-	resp.Version = snapshotVersion(resp.IPs, resp.Vhosts, resp.Rules, resp.WAFExcludes)
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (b *NginxBridge) checkToken(r *http.Request) bool {
