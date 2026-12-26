@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.26
+
 ### Changed
 - **`edge_health` reads the certificate store as it is now.** `certs-serve`
   warns when the edge's live configuration is older than CFM's, or when
@@ -74,8 +78,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/nginx/events/batch` and `/nginx/waf/excluded` with its `/meta`. No file searched on the 8
   edge nodes uses those addresses. `/nginx/status` no longer has `pushes`, `errors`,
   `last_error` and `last_push_at`.
-
-## 2026.12.26
 
 ### Added
 - **Crawls of one part of a site are recorded: product filters, brand and
