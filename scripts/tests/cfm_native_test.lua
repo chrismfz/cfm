@@ -173,74 +173,56 @@ do
   package.preload["cfm_geo"] = nil
 end
 
--- the fingerprints (NATIVE-FP.md, F2)
+-- the fingerprints (NATIVE-FP.md)
 do
-  local J, N = "t13d1517h2_8daaf6152771_bc9a4605e104", "t13d1516h2_8daaf6152771_bc9a4605e104"
-  local Q = "09_0123456789ab_0123456789ab"
+  local J, Q = "t13d1517h2_8daaf6152771_bc9a4605e104", "09_0123456789ab_0123456789ab"
   local function fp(state) decoded["fp-" .. state] = { v = 1, fp = { state = state } } return "fp-" .. state end
   local function counts(m)
     local out = {}
-    for k, v in pairs(m.stats().fp_compared or {}) do if v ~= 0 and k ~= "since" and k ~= "bad_at" then out[#out + 1] = k .. "=" .. v end end
+    for k, v in pairs(m.stats().fp_seen or {}) do if v ~= 0 and k ~= "since" and not k:find("_run$") then out[#out + 1] = k .. "=" .. v end end
     table.sort(out)
     return table.concat(out, " ")
   end
-  local function see(m, over, j, n, q)
+  local function see(m, over, j, q)
     var.server_protocol, var.is_panel_listener_port = "HTTP/2.0", "0"
-    var.cfm_ja4, var.cfm_ja4n, var.cfm_qtp = nil, nil, nil
-    for k, v in pairs(over) do var[k] = v or nil end
-    m.fp_compare(ngx.var, j, n, q)
+    for k, v in pairs(over) do var[k] = v end
+    m.fp_count(ngx.var, j, q)
   end
   -- a cfm-edge without them, off, failed, or no function at all: nothing
   decoded.old = { v = 1, geo = { state = "off" } }
   for _, st in ipairs({ "old", fp("off"), fp("failed"), false }) do
     local m = world(st or nil)
-    see(m, {}, J, N)
-    check(m.stats().fp_compared == nil and next(dict.s) == nil, "nothing compared: " .. tostring(st))
+    see(m, {}, nil)
+    check(m.stats().fp_seen == nil and next(dict.s) == nil, "nothing counted: " .. tostring(st))
   end
   local m = world(fp("on"))
-  for _ = 1, 15 do see(m, { cfm_ja4 = J, cfm_ja4n = N }, J, N) end
-  check(counts(m) == "", "the same is counted by 16: " .. counts(m))
-  see(m, { cfm_ja4 = J, cfm_ja4n = N }, J, N)
-  check(counts(m) == "agree=16", "agree: " .. counts(m))
-  see(m, { cfm_ja4 = "", cfm_ja4n = "" }, nil, nil)
-  see(m, { cfm_ja4 = J, cfm_ja4n = N }, nil, nil)
-  check(counts(m) == "agree=16 native_only=1 neither=1" and #logs == 0, "one side or none: " .. counts(m))
-  check(m.stats().fp_compared.bad_at == 0 and m.stats().fp_compared.since == 1000, "no trouble yet")
-  -- a false of cfm_ja4's store ("not computable") is not a value
-  see(m, {}, false, false, false)
-  check(counts(m) == "agree=16 native_only=1 neither=2", "false: " .. counts(m))
-  see(m, {}, J, N)
-  check(counts(m):find("lua_only=1", 1, true) and #logs == 1, "only the Lua")
-  check(logs[1]:find("kind=native_fp lua=" .. J .. "," .. N .. ",- native=-,-,-", 1, true), "the line: " .. tostring(logs[1]))
-  -- ja4 the same and ja4n not; the line at most once in 30 s (the dict's ttl)
-  see(m, { cfm_ja4 = J, cfm_ja4n = J }, J, N)
-  check(counts(m):find("differ=1", 1, true) and #logs == 1, "ja4n alone differs")
-  check(m.stats().fp_compared.bad_at == 1000, "when")
-  -- HTTP/3: qtp apart, and its fault is one too
-  dict.s["nfp:said"] = nil
-  local h3 = { server_protocol = "HTTP/3.0", cfm_ja4 = J, cfm_ja4n = N, cfm_qtp = Q }
-  see(m, h3, J, N, Q)
-  see(m, { server_protocol = "HTTP/3.0", cfm_ja4 = J, cfm_ja4n = N }, J, N)
-  check(counts(m):find("q_agree=1 q_neither=1", 1, true) and #logs == 1, "qtp: " .. counts(m))
-  see(m, { server_protocol = "HTTP/3.0", cfm_ja4 = J, cfm_ja4n = N }, J, N, Q)
-  check(counts(m):find("q_lua_only=1", 1, true) and #logs == 2, "qtp only the Lua's")
-  -- a native qtp over TCP is a fault to be seen, not one to be missed
-  see(m, { cfm_ja4 = J, cfm_ja4n = N, cfm_qtp = Q }, J, N)
-  check(counts(m):find("q_differ=1", 1, true), "a qtp over TCP: " .. counts(m))
-  -- cut off before its protocol was known: over QUIC the Lua says t, without qtp
-  local was, lines = counts(m), #logs
-  for _, p in ipairs({ "", false }) do
-    see(m, { cfm_ja4 = "q" .. J:sub(2), cfm_ja4n = "q" .. N:sub(2), cfm_qtp = Q, server_protocol = p }, J, N)
-  end
-  check(counts(m) == was .. " unfinished=2" and #logs == lines, "an unfinished request: " .. counts(m))
-  -- the panel ports: the Lua has no hook
+  for _ = 1, 15 do see(m, {}, J) end
+  check(counts(m) == "", "counted by 16: " .. counts(m))
+  see(m, {}, J)
+  check(counts(m) == "seen=16" and m.stats().fp_seen.since == 1000, "seen: " .. counts(m))
+  see(m, {}, nil)
+  check(counts(m) == "none=1 seen=16", "none: " .. counts(m))
+  -- qtp, over HTTP/3 only
+  see(m, { server_protocol = "HTTP/3.0" }, J)
+  check(m.stats().fp_seen.q_none_run == 1, "a run of qtp none")
+  see(m, { server_protocol = "HTTP/3.0" }, J, Q)
+  see(m, { server_protocol = "HTTP/3.0" }, J, Q)
+  check(m.stats().fp_seen.q_none_run == 0, "a qtp ends the run")
+  see(m, { server_protocol = "" }, J, Q) -- cut off before its protocol was known
+  check(counts(m) == "none=1 q_none=1 q_seen=2 seen=16", "qtp: " .. counts(m))
+  -- the run: counted from the last batch seen
+  see(m, {}, nil)
+  check(m.stats().fp_seen.none_run == 2, "two in a row")
+  for _ = 1, 16 do see(m, {}, J) end
+  check(m.stats().fp_seen.none_run == 0 and m.stats().fp_seen.none == 2, "a batch seen ends the run")
   m = world(fp("on"))
-  see(m, { is_panel_listener_port = "1", cfm_ja4 = J, cfm_ja4n = N }, nil, nil)
-  see(m, { is_panel_listener_port = "1" }, nil, nil)
-  check(counts(m) == "panel=1 panel_none=1" and #logs == 0, "the panel: " .. counts(m))
+  see(m, { is_panel_listener_port = "1" }, J)
+  see(m, { is_panel_listener_port = "1" }, J)
+  see(m, { is_panel_listener_port = "1" }, nil)
+  check(counts(m) == "panel=2 panel_none=1" and m.stats().fp_seen.panel_none_run == 1, "the panel: " .. counts(m))
   ngx.shared.cfm_metrics = nil
-  see(m, { cfm_ja4 = J, cfm_ja4n = N }, J, N)
-  check(m.stats().fp_compared == nil, "without the dict: nothing, and no error")
+  see(m, {}, J)
+  check(m.stats().fp_seen == nil and #logs == 0, "without the dict: nothing, and no error")
 end
 
 if fails > 0 then

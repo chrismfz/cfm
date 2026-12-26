@@ -659,28 +659,26 @@ client without a decision to compare): `agree_deny` must grow. The address must 
 
 ### P. The edge's own TLS fingerprints (`native-fp`)
 
-cfm-edge computes `ja4`, `ja4n` and `qtp` from each ClientHello itself
+cfm-edge computes `ja4`, `ja4n` and `qtp` from each ClientHello
 (`$cfm_ja4`, `$cfm_ja4n`, `$cfm_qtp`; cfm-edge `NATIVE-FP.md`), in every build
-that has them. Every reader gets these (phase F3), and the Lua's
-(`cfm_ja4.lua`) only where the edge has none. The Lua still computes its own,
-and `log-cfm.lua` compares the two on a connection's first request, never
-behind a trusted proxy. They reach logs and counts; nothing
-decides from them, but for `CHALLENGE_V2_ASK_UA_STACK` (off by default).
+that has them, and is their only source (the Lua before it:
+`edge-native/0004-client-hello-fingerprints`). They reach logs and counts;
+nothing decides from them, but for `CHALLENGE_V2_ASK_UA_STACK` (off by default).
+`log-cfm.lua` counts the TLS connections with one and without, by their first
+request, never behind a trusted proxy.
 
 | Count | Meaning |
 |---|---|
-| `agree` | the same `ja4` and `ja4n` (counted by 16 per worker) |
-| `differ`, `lua_only` | another value, or none from the edge: `warn` until the edge restarts, one line per 30 s with both sides' values (`kind=native_fp` in the edge's error log) |
-| `native_only` | the Lua lost its value (its store is a small one, by address): expected, a few; `warn` from 50 when they are more than 1 in 20 |
-| `neither` | no fingerprint on either side (a hello past 8 KB, a broken one) |
-| `q_*` | the same for `qtp`, over HTTP/3 only (one over TCP is a `q_differ`) |
-| `panel`, `panel_none` | the panel ports, where the Lua computes none: the edge has a value, or not (`warn` as for `native_only`) |
-| `unfinished` | a connection whose first request was cut off before its protocol was known: not compared |
+| `seen`, `none` | the web listeners: with a `ja4` (counted by 16 per worker), and without (a hello past 8 KB, a broken one) |
+| `panel`, `panel_none` | the same on the panel ports |
+| `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
+| `*_run` | how many had none since the last one seen (web: since the last 16 seen by a worker) |
 
-`ok` with `measured: false` for a cfm-edge without them, with them turned off,
-or before a comparison. To turn them off: a file `/etc/cfm-edge/cfm-fp.conf`
-with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload cfm-edge`: the Lua's are
-used again. Remove it to turn them on.
+`warn` from 50 without one, when they are more than 1 in 20 of their kind or the
+run is at 50, or when `cfm_fp` did not start. `ok` with `measured: false` for a cfm-edge without
+them, with them turned off, or before a connection. To turn them off: a file
+`/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
+cfm-edge`: nothing is reported then. Remove it to turn them on.
 
 ## Output
 

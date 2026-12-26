@@ -611,7 +611,7 @@ type ChallengeSolve struct {
 	// id covers many JA4s (fresh and resumed at least).
 	TLSRaw string
 	// JA4 and JA4N are the connection's real JA4 and its session-free form
-	// (tlsfp.Print, from cfm_ja4.lookup at the edge), empty when the edge sent none. SHADOW:
+	// (tlsfp.Print, from cfm-edge's $cfm_ja4 and $cfm_ja4n), empty when the edge sent none. SHADOW:
 	// written on the solved, v2_reject and v2_confirm lines (JA4Suffix);
 	// nothing scores or decides on them (docs/challenge.md §10, the ja4 row;
 	// decided as N6). The solver-farm JA4N shadow groups by JA4N, log-only

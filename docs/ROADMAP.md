@@ -503,9 +503,10 @@ default; `cfm_body on` reads whole bodies into `$cfm_body_facts` (shadow).
 Ideas set aside for that reason, to re-read (the record of each refusal
 is the decision log it cites, not a chat):
 
-- **Fingerprints in the edge, CFM's own** — [F3 written 2026-12-26, cfm-edge
-  `NATIVE-FP.md`]. The JA4, `ja4n` and `qtp` computed natively and kept on
-  the connection, then the `tls_fp` tuple; and CFM's own layout of the SYN
+- **Fingerprints in the edge, CFM's own** — [F4 written 2026-12-26, cfm-edge
+  `NATIVE-FP.md`]. The JA4, `ja4n` and `qtp` are cfm-edge's alone, kept on
+  the connection (`edge-native/0004-client-hello-fingerprints`); then the
+  `tls_fp` tuple; and CFM's own layout of the SYN
   instead of the JA4T in `$cfm_tcpfp` (§8, the FoxIO licence item; the JA4
   and `ja4n` need no replacement). The header order is done: cfm-edge's
   `$cfm_hdr_names`, patch 0007, its only source since 2026-12-21,
@@ -665,7 +666,8 @@ A reading ships shadow first, by the rules below; the module tooling
   It needs a key known at hello time (the JA4, or a hello-only id) and a
   list pushed to the edge, and it must skip trusted-proxy peers (Cloudflare:
   no fingerprint), honour `FP_POLICY` / `FP_POLICY_ALLOW_FPS` and expiry,
-  and change `cfm_ja4.hello()`'s promise that it never fails a handshake.
+  and be allowed to fail a handshake, which cfm-edge's `cfm_fp` never does
+  (the hello Lua that was there is gone since F4).
   Operator-armed entries only. Measure the saving before claiming it.
 - **Outbound response inspection** — [idea]. A streaming filter on the
   origin's responses for signs of a compromise that worked: `id` / `uname
@@ -740,7 +742,7 @@ A reading ships shadow first, by the rules below; the module tooling
   so per-connection RST / PING / SETTINGS counting needs new hooks.
 - **QUIC fingerprint** — [shadow since 2026-12-15]. `qtp` (CFM's own hash
   of the QUIC transport parameters, ext 57, order-free because Chromium
-  shuffles it; `cfm_ja4.lua`) is on the client ledger line for HTTP/3;
+  shuffles it; cfm-edge's `$cfm_qtp`) is on the client ledger line for HTTP/3;
   nothing reads it. Next: which stacks it splits across the fleet (Safari /
   iOS not measured).
 - **How a module is built** — [decided 2026-12-14]. Rust on ngx-rust,
@@ -812,13 +814,12 @@ carries it, then removed with its `edge-native/` record:
    PHP), handed to the Lua as facts. [reopen] The body item's step 2 lists
    `php_request_fields` among what stays in Lua; it is a reader, not a
    decision, and moves only with the operator's yes.
-4. **Fingerprints**: `cfm_ja4.lua`, `cfm_tlsfp.lua`, the header order in
-   `log-cfm.lua` (done), `qtp`: computed once per connection natively.
-   **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**; the JA4,
-   `ja4n` and `qtp` are native since F3, the Lua's behind them. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
+4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), `cfm_tlsfp.lua`, the
+   header order in `log-cfm.lua` (done): computed once per connection natively.
+   **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
    second, under 2 % of one core for the fleet, so the reason is Lua out of
    the handshake and state kept on the connection, not speed. The JA4
-   decides nothing today, so it moves first; the SYN and the `tls_fp`
+   decides nothing today, so it moved first; the SYN and the `tls_fp`
    decide on every node (the group challenge, the Continue asks, `os_lie`,
    armed policies), so they come after. The pre-handshake reject above
    needs a hello-time key as this gives, and a policy kind keyed on it.

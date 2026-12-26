@@ -333,7 +333,7 @@ func TestTruncatedFieldIsFlaggedAndDistinct(t *testing.T) {
 	}
 }
 
-// Fields 8 and 9 (cfm_ja4.lua, SHADOW) carry the real JA4 and its
+// Fields 8 and 9 (cfm-edge's $cfm_ja4 and $cfm_ja4n, SHADOW) carry the real JA4 and its
 // session-free form. They are read, validated, and kept OUT of the id: the
 // same stack must keep its id whether the edge sends a JA4 or not, and a
 // resumed connection (ext 41) changes ja4 but must not change the id.
@@ -531,7 +531,7 @@ func TestTLSRTTAndTCPFPNotInTheID(t *testing.T) {
 	}
 }
 
-// QTPField is cfm_ja4.lua's qtp shape and nothing else.
+// QTPField is $cfm_qtp's shape and nothing else.
 func TestQTPField(t *testing.T) {
 	if got := QTPField("12_2334d4173f3b_0d9afe9b2f6b"); got != "12_2334d4173f3b_0d9afe9b2f6b" {
 		t.Fatalf("qtp rejected: %q", got)

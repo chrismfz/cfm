@@ -17,7 +17,7 @@ import (
 // The detector groups by the coarse TLS id (tls_fp, cfm_tlsfp.lua), and that
 // id is a population: on titan on 2026-12-12 c28caa00 held 5 JA4s, and its
 // 228 solves came mostly from Greek home lines; read as "the farm", it
-// inflated the week's farm passes about 7×. JA4N (cfm_ja4.lua, the JA4 without
+// inflated the week's farm passes about 7×. JA4N ($cfm_ja4n, the JA4 without
 // the session-resumption extensions) splits a browser family into its builds.
 //
 // The shadow is a twin Detector: the same tracks and thresholds, fed the same

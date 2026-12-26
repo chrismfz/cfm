@@ -27,7 +27,7 @@ import (
 //	    browser resumes its session; a fresh exit does not.
 //	j / rtt / tcp  the connection's JA4N, $cfm_tls_rtt, $cfm_tcpfp (cr = 1
 //	    only; stack_readings.go).
-//	qt  the QUIC transport parameters' fingerprint (cfm_ja4.lua qtp, cr = 1
+//	qt  the QUIC transport parameters' fingerprint ($cfm_qtp, cr = 1
 //	    on HTTP/3 only; 2026-12-15): kept on the client ledger line.
 //	sf  the browser-header presence bits (header_readings.go).
 //	ck  the count of site cookie names (header_readings.go).
@@ -69,7 +69,7 @@ type ingestExt struct {
 	// The stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's
 	// shapes; "" = not reported.
 	JA4N, TLSRTT, TCPFP string
-	// QTP: the QUIC transport parameters' fingerprint (cfm_ja4.lua qtp);
+	// QTP: the QUIC transport parameters' fingerprint ($cfm_qtp);
 	// "" = not reported.
 	QTP string
 	// Hdr: the browser-header presence bits (step 3, header_readings.go);

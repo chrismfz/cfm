@@ -57,15 +57,10 @@ ngx.req = {
   get_body_data = function() return ngx._body end,
 }
 
--- the stack's JA4N comes from cfm_ja4 (the ssl_client_hello hook): a stub
-package.loaded.cfm_ja4 = {
-  lookup = function() return _G.__ja4, _G.__ja4n, _G.__qtp end,
-  lua_lookup = function() if _G.__lua then return unpack(_G.__lua) end return _G.__ja4, _G.__ja4n, _G.__qtp end,
-}
--- cfm_native: what log-cfm hands it to compare with cfm-edge's own
+-- cfm_native: what log-cfm hands it to count
 local fp_seen = {}
-package.loaded.cfm_native = { fp_compare = function(var, j, n, q)
-  fp_seen[#fp_seen + 1] = tostring(j) .. "," .. tostring(n) .. "," .. tostring(q) .. "," .. tostring(var == ngx.var)
+package.loaded.cfm_native = { fp_count = function(var, j, q)
+  fp_seen[#fp_seen + 1] = tostring(j) .. "," .. tostring(q) .. "," .. tostring(var == ngx.var)
 end }
 local m = require("log-cfm")
 local gate, ff = m._form_gate, m._form_field
@@ -333,27 +328,27 @@ do
   v.ssl_session_reused = "."
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0,"al":"n","ac":"n"}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
-  -- the native fingerprints: compared on a direct connection's first request
-  -- over TLS, with the Lua's raw answer (nil is one too), and nowhere else
+  -- the edge's fingerprints: counted on a direct connection's first request
+  -- over TLS, with or without a value, and nowhere else
   local function seen(cr, https, peer, j, n, q)
     local v2 = var("GET", "/")
     v2.connection_requests, v2.https, v2.remote_addr, v2.realip_remote_addr = cr, https, "192.0.2.9", peer
-    _G.__ja4, _G.__ja4n, _G.__qtp, fp_seen = j, n, q, {}
+    v2.cfm_ja4, v2.cfm_ja4n, v2.cfm_qtp = j, n, q
+    fp_seen = {}
     line_for(v2, nil, FORM, {})
-    _G.__ja4, _G.__ja4n, _G.__qtp = nil, nil, nil
     return table.concat(fp_seen, ";")
   end
-  check(seen("1", "on", "192.0.2.9", "J", "N", "Q") == "J,N,Q,true", "compared: " .. table.concat(fp_seen, ";"))
-  check(seen("1", "on", "192.0.2.9") == "nil,nil,nil,true", "compared where the Lua has none")
-  check(seen("2", "on", "192.0.2.9", "J", "N") == "", "a later request: not compared")
-  check(seen("1", "", "192.0.2.9", "J", "N") == "", "plain HTTP: not compared")
-  check(seen("1", "on", "203.0.113.1", "J", "N") == "", "a trusted proxy's connection: not compared")
+  check(seen("1", "on", "192.0.2.9", "J", "N", "Q") == "J,Q,true", "counted: " .. table.concat(fp_seen, ";"))
+  check(seen("1", "on", "192.0.2.9") == "nil,nil,true", "counted where there is none")
+  check(seen("2", "on", "192.0.2.9", "J", "N") == "", "a later request: not counted")
+  check(seen("1", "", "192.0.2.9", "J", "N") == "", "plain HTTP: not counted")
+  check(seen("1", "on", "203.0.113.1", "J", "N") == "", "a trusted proxy's connection: not counted")
   -- a keep-alive request (cr > 1): no rs and no stack (read on cr = 1 only)
   v.connection_requests = "3"
-  _G.__ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
+  v.cfm_ja4, v.cfm_ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":3,"ck":0,"al":"n","ac":"n"}', "cr 3: no rs, no stack (" .. tostring(c[17]) .. ")")
-  _G.__ja4n = nil
+  v.cfm_ja4, v.cfm_ja4n = nil, nil
   v.connection_requests = "1"
   v.https, v.connection_requests = "", "1"
   c = cols(line_for(v, nil, FORM, {}))
@@ -382,7 +377,7 @@ do
   -- the stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's shapes
   v.remote_addr, v.realip_remote_addr = "203.0.113.9", "203.0.113.9"
   v.connection_requests, v.https, v.ssl_session_reused = "1", "on", "."
-  _G.__ja4, _G.__ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
+  v.cfm_ja4, v.cfm_ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_bc9a4605e104"
   v.cfm_tls_rtt, v.cfm_tcpfp = "4842/3953/1142/0", "64240_2-1-3-1-1-4_1452_8|123|d"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d","ck":0,"al":"n","ac":"n"}',
@@ -398,9 +393,9 @@ do
   c = cols(line_for(v, nil, FORM, {}))
   check(not c[17]:find('"h2"', 1, true), "a reused connection: no h2 (" .. tostring(c[17]) .. ")")
   v.connection_requests, v.cfm_h2fp = "1", nil
-  -- qt: the QUIC transport parameters' fingerprint (cfm_ja4 qtp), right
+  -- qt: the QUIC transport parameters' fingerprint ($cfm_qtp), right
   -- after the JA4N, on a connection's first request only, shape-checked
-  _G.__qtp = "12_2334d4173f3b_0d9afe9b2f6b"
+  v.cfm_qtp = "12_2334d4173f3b_0d9afe9b2f6b"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"j":"t13d1516h2_8daaf6152771_bc9a4605e104","qt":"12_2334d4173f3b_0d9afe9b2f6b","rtt":', 1, true), "qt after j (" .. tostring(c[17]) .. ")")
   v.connection_requests = "2"
@@ -408,29 +403,20 @@ do
   check(not c[17]:find('"qt"', 1, true), "a reused connection: no qt (" .. tostring(c[17]) .. ")")
   v.connection_requests = "1"
   for _, bad in ipairs({ "12_2334D4173F3B_0d9afe9b2f6b", "12_2334d4173f3b", "1_2334d4173f3b_0d9afe9b2f6b", '12_2334d4173f3b_0d9afe9b2f6"', 42 }) do
-    _G.__qtp = bad
+    v.cfm_qtp = bad
     c = cols(line_for(v, nil, FORM, {}))
     check(not c[17]:find('"qt"', 1, true) and c[17]:find('"j":', 1, true), "a malformed qt is dropped, the JA4N kept (" .. tostring(bad) .. ")")
   end
-  _G.__qtp = "12_2334d4173f3b_0d9afe9b2f6b"
-  _G.__ja4n = "not-a-ja4"
+  v.cfm_qtp = "12_2334d4173f3b_0d9afe9b2f6b"
+  v.cfm_ja4n = "not-a-ja4"
   c = cols(line_for(v, nil, FORM, {}))
   check(not c[17]:find('"qt"', 1, true), "no JA4N, no qt (" .. tostring(c[17]) .. ")")
-  _G.__qtp, _G.__ja4n = nil, "t13d1516h2_8daaf6152771_bc9a4605e104"
+  v.cfm_qtp, v.cfm_ja4n = nil, "t13d1516h2_8daaf6152771_bc9a4605e104"
   -- an upper-case ALPN character is JA4-shaped (Go accepts it too)
-  _G.__ja4n = "t13d1516A2_8daaf6152771_bc9a4605e104"
+  v.cfm_ja4n = "t13d1516A2_8daaf6152771_bc9a4605e104"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17]:find('"j":"t13d1516A2_8daaf6152771_bc9a4605e104"', 1, true), "upper-case ALPN kept (" .. tostring(c[17]) .. ")")
-  -- what is logged is lookup()'s; the Lua's own is only compared, and one that
-  -- is missing takes nothing off the line
-  _G.__ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
-  for _, own in ipairs({ { "t13d1516h2_8daaf6152771_000000000000", "t13d1516h2_8daaf6152771_111111111111" }, {} }) do
-    _G.__lua, fp_seen = own, {}
-    c = cols(line_for(v, nil, FORM, {}))
-    check(c[17]:find('"j":"t13d1516h2_8daaf6152771_bc9a4605e104"', 1, true), "lookup()'s is logged (" .. tostring(c[17]) .. ")")
-    check(#fp_seen == 1 and fp_seen[1] == tostring(own[1]) .. "," .. tostring(own[2]) .. ",nil,true", "the Lua's own is compared: " .. tostring(fp_seen[1]))
-  end
-  _G.__lua = nil
+  v.cfm_ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
   -- the browser-header presence bits (step 3): presence only, never a value
   v.http_sec_fetch_site, v.http_sec_fetch_mode, v.http_sec_fetch_dest, v.http_sec_ch_ua = "same-origin", "navigate", "document", '"Chromium";v="131"'
   c = cols(line_for(v, nil, FORM, {}))
@@ -458,11 +444,11 @@ do
   end
   v.http_cookie = nil
   -- malformed values are left out, never guessed
-  _G.__ja4n = "not-a-ja4"
+  v.cfm_ja4n = "not-a-ja4"
   v.cfm_tls_rtt, v.cfm_tcpfp = "1/2/3", "64240_2_1452_8|123|q"
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0,"al":"n","ac":"n"}', "malformed stack values dropped (" .. tostring(c[17]) .. ")")
-  _G.__ja4, _G.__ja4n = nil, nil
+  v.cfm_ja4, v.cfm_ja4n = nil, nil
   v.cfm_tls_rtt, v.cfm_tcpfp = nil, nil
   -- $tcpinfo_rtt (step 5): microseconds, on a connection's first request only
   v.tcpinfo_rtt = "15234"
