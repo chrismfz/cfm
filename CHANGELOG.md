@@ -20,6 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **14 WAF rules on a request's query also run in cfm-edge's native engine, in
+  shadow:** 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801. What is blocked does
+  not change: the Lua decides, and a request where the two differ is logged
+  (`kind=waf_parity`), with counts every 5 minutes (`kind=waf_request_summary`, now
+  `rules=37`), as for the 23 rules before them. They need the cfm-edge that comes with
+  this (engine 9); an older one leaves them out and compares the rest. A node with its own
+  `uri_scan_len` or `max_scan_len` does not compare them (`off=` names them).
+
 ### Removed
 - **The switches of the edge's move to its own certificate store.** cfm-edge's
   store answers every handshake on all 8 nodes, and CFM's configuration has had

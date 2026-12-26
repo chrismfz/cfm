@@ -108,6 +108,7 @@ local function any_of(f)
     return tag
   end)
 end
+local function args(q) return util.normalize(util.cap(q, 2048)) end
 local function shell(want)
   return asked(function(_, uri)
     local tag, known = det.detect_webshell_path(uri)
@@ -184,6 +185,22 @@ local ask = {
   rule_10012 = headed(det.detect_cve_woocommerce_payments),
   rule_10023 = headed(det.detect_cve_php2shell_tool),
   rule_10032 = headed(det.detect_cve_php_oversized_auth),
+  -- the query's, each called as cfm_waf.lua does; 312 is all of 312 to 317
+  rule_101 = headed(function(_, _, uri, _, q) return det.detect_traversal(uri, q, util.scan_str(uri, q)) and "TRAVERSAL" end),
+  rule_302 = headed(function(_, _, uri, _, q)
+    return det.detect_xss(uri, q, util.scan_str(util.strip_data_uri(uri), q)) and "XSS"
+  end),
+  rule_306 = headed(function(_, _, _, _, q) return det.detect_php_serialize(q, util.normalize(util.cap(q, 8192))) end),
+  rule_310 = headed(function(_, _, uri, _, q) return det.detect_cmd_param_key(q, args(q), uri) end),
+  rule_312 = headed(function(_, _, _, _, q) return det.detect_cmd_payload(q, args(q)) end),
+  rule_320 = headed(function(_, _, uri, _, q)
+    local s = util.scan_str(uri, q)
+    if q:find("+", 1, true) and s:find("[;|]") then s = util.scan_str(uri, (q:gsub("%+", " "))) end
+    return det.detect_rce(uri, q, s) and "RCE"
+  end),
+  rule_332 = headed(function(_, _, _, _, q) return q ~= "" and det.detect_php_code_args(util.cap(q, 8192)) end),
+  rule_335 = headed(function(_, _, uri, _, q) return det.detect_probe_marker(uri, util.scan_str(uri, q), args(q)) end),
+  rule_801 = headed(function(_, _, _, _, q) return det.detect_debug_toggles(q, args(q)) end),
 }
 
 local function unhex(h)
@@ -202,6 +219,11 @@ local HEADS = {
   rule_321 = { 80, 5 }, rule_411 = { 50, 2 }, rule_603 = { 50, 3 }, rule_604 = { 80, 17 }, rule_607 = { 50, 4 },
   rule_608 = { 80, 5 }, rule_609 = { 4, 3 }, rule_610 = { 10, 7 }, rule_613 = { 50, 2 }, rule_10012 = { 50, 2 },
   rule_10023 = { 50, 3 }, rule_10032 = { 6, 5 },
+}
+-- engine 9's, the same (their hits are the twins' tags as they are)
+local QUERY = {
+  rule_101 = { 60, 2 }, rule_302 = { 60, 2 }, rule_306 = { 110, 5 }, rule_310 = { 170, 9 }, rule_312 = { 140,
+  7 }, rule_320 = { 60, 2 }, rule_332 = { 210, 11 }, rule_335 = { 110, 5 }, rule_801 = { 130, 6 },
 }
 local req = require("cfm_waf_native_request")
 local RULES = req.RULES
@@ -249,7 +271,8 @@ for name in pairs(ask) do
     or name == "rule_104" and 23 or (name == "rule_336" or name == "rule_612") and 4
     or name == "rule_410" and 15 or name == "rule_413" and 18 or 2
   local least = 80
-  if HEADS[name] then least, kinds = HEADS[name][1], HEADS[name][2] end
+  local own = HEADS[name] or QUERY[name]
+  if own then least, kinds = own[1], own[2] end
   if s.n < least or s.kinds < kinds then
     fails = fails + 1
     io.stderr:write(("FAIL: %s: %d lines, %d answers in the fixture\n"):format(name, s.n, s.kinds))
