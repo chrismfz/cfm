@@ -946,6 +946,12 @@ Knobs `[webdetector] FP_POLICY` (`0` kills all kinds) / `FP_POLICY_ALLOW_FPS`.
   failed visits hold, then ban — malpath-marked IPs only: other grains'
   rejects are site owners' own bots and arm-held farms. Detail:
   `docs/challenge.md`, the per-IP challenges.
+- **A verify outcome is booked only by `bookOutcome`**
+  (`challenge_outcome.go`): the ask / reject / solve line and every store,
+  stream and hook after it. A new store is a line there, a new outcome path a
+  call to it, never a direct call from the verify handler
+  (`TestVerifyHandler_BooksOnlyThroughBookOutcome`);
+  `TestVerify_OutcomeBooking` pins what each outcome books.
 - **A new challenge mechanism is counted in the challenge flow**
   (`challenge_flow.go`, `docs/challenge-arming.md` §5.7): book it there and
   give it a row in `flowMechanisms`, and cfm-web shows it with no change of

@@ -301,8 +301,8 @@ func TestFlow_AskAndClick(t *testing.T) {
 			t.Errorf("%s: %+v, want one ask, one click, one weak solve", m, r)
 		}
 	}
-	// the under-attack and would_ask asks go through recordConfirmAsked
-	recordConfirmAsked(ChallengeSolve{Host: "b.gr", IP: "198.51.100.91", Scope: "web", ConfirmByAsk: true, AskBy: "group"})
+	// a would_ask ask, under the rule that asked
+	bookOutcome(outcomeAsked, &ChallengeSolve{Host: "b.gr", IP: "198.51.100.91", Scope: "web", ConfirmByAsk: true, AskBy: "group"}, nil, time.Now())
 	if flowAt(s, "ask:group", "host", "b.gr").Asked != 1 {
 		t.Error("a would_ask ask is not counted")
 	}
