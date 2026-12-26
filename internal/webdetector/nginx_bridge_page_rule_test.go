@@ -23,7 +23,7 @@ func TestChallengePageHoldsAnExemptClientUnderATrafficRule(t *testing.T) {
 		if _, err := store.Add(TrafficRule{
 			ID: id, Enabled: enabled, Priority: prio,
 			Scope:  TrafficRuleScope{Vhosts: []string{host}},
-			Match:  TrafficRuleMatch{PathAny: []string{path}},
+			Match:  TrafficRuleMatch{Methods: []string{"GET"}, PathAny: []string{path}},
 			Action: TrafficRuleAction{Type: action},
 		}); err != nil {
 			t.Fatalf("add rule %s: %v", id, err)
@@ -35,12 +35,14 @@ func TestChallengePageHoldsAnExemptClientUnderATrafficRule(t *testing.T) {
 		enabled bool
 		allow   bool   // an allow rule ahead of it, for the same path
 		seen    string // what the edge decided first ("" = nothing)
+		method  string // of the page request ("" = GET); the rules match GET only
 		next    string
 		exempt  bool
 	}{
 		{name: "challenge_v2", action: TrafficActionChallengeV2, enabled: true, seen: target, next: target},
 		{name: "challenge", action: TrafficActionChallenge, enabled: true, seen: target, next: target},
 		{name: "another page", action: TrafficActionChallengeV2, enabled: true, seen: target, next: "/product/", exempt: true},
+		{name: "another method", action: TrafficActionChallengeV2, enabled: true, seen: target, method: "HEAD", next: target, exempt: true},
 		{name: "disabled rule", action: TrafficActionChallengeV2, seen: target, next: target, exempt: true},
 		{name: "allow rule first", action: TrafficActionChallengeV2, enabled: true, allow: true, seen: target, next: target, exempt: true},
 		{name: "block rule", action: TrafficActionBlock, enabled: true, seen: target, next: target, exempt: true},
@@ -65,25 +67,32 @@ func TestChallengePageHoldsAnExemptClientUnderATrafficRule(t *testing.T) {
 			}
 			b.RuleDecision = store.Simulate
 
-			decide := func(target string) map[string]any {
+			method := tc.method
+			if method == "" {
+				method = "GET"
+			}
+			decide := func(method, target string) map[string]any {
 				u, err := url.ParseRequestURI(target)
 				if err != nil {
 					t.Fatal(err)
 				}
-				q := url.Values{"ip": {crawler}, "host": {host}, "uri": {u.Path}, "qs": {u.RawQuery}, "method": {"GET"}, "ua": {ua}}
+				q := url.Values{"ip": {crawler}, "host": {host}, "uri": {u.Path}, "qs": {u.RawQuery}, "method": {method}, "ua": {ua}}
 				return listChallengeDecision(t, b, q.Encode())
 			}
 			if tc.seen != "" {
-				decide(tc.seen)
+				decide("GET", tc.seen)
+				// A challenge by some other rule: the rows whose own rule does
+				// not challenge must reach the rule check, not stop at the note.
+				noteRuleChallenge(crawler, host, "r_other")
 			}
-			_, ok := b.challengePageExempt(crawler, host, ua, tc.next, time.Now())
+			_, ok := b.challengePageExempt(crawler, host, ua, method, tc.next, time.Now())
 			if ok != tc.exempt {
 				t.Fatalf("page exempt = %v, want %v", ok, tc.exempt)
 			}
 			// Whoever the page keeps would be challenged at next, and whoever
 			// it sends on after a decision is not.
 			if tc.seen != "" {
-				if held := decide(tc.next)["rule_action"] == TrafficActionChallenge; held == ok {
+				if held := decide(method, tc.next)["rule_action"] == TrafficActionChallenge; held == ok {
 					t.Errorf("page exempt = %v but the rule challenges next = %v", ok, held)
 				}
 			}

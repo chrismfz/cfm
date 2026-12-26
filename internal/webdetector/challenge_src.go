@@ -92,8 +92,9 @@ func srcReasonToken(s string) string {
 // (ip, host) whenever a rule answers challenge or challenge_v2 on the web
 // scope. Same key, TTL and cap as the v2 marks — but a SEPARATE store: the
 // marks are gate teeth, a note must never be able to arm anything. Besides
-// src=, one reader: the challenge page keeps an exempt client that a rule
-// holds (ruleHoldsNext) instead of bouncing it to next. Bounded and fail-open: over the cap a new
+// src=, it counts a form arm's outcomes (noteFormArmVerify), and the challenge
+// page keeps an exempt client that a rule holds (ruleHoldsNext) instead of
+// bouncing it to next. Bounded and fail-open: over the cap a new
 // note is dropped (the solve then simply lacks rule:<id>).
 //
 // A pairTTLStore (pair_ttl_store.go) holding the rule id. Unlike the marks it

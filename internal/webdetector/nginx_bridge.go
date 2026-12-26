@@ -2747,8 +2747,9 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if ruleAction == TrafficActionChallenge && scope == "web" {
-				// Telemetry only (challenge_src.go): lets the verify name
-				// this rule in src= — a rule challenge leaves no bridge state.
+				// A rule challenge leaves no bridge state: the note
+				// (challenge_src.go) lets the verify name this rule in src=
+				// and the challenge page keep this client (ruleHoldsNext).
 				noteFlowRule(&rr.Rule) // challenge_flow.go: a form arm's rule or an operator's
 				noteRuleChallenge(ip, host, rr.Rule.ID)
 			}
@@ -2865,7 +2866,8 @@ func (b *NginxBridge) chalExcludeASN(ip string) uint32 {
 // challengePageExempt reports whether the decision exempts this client from
 // a challenge by WHO it is, not by what challenged it, and why. It serves the
 // challenge page (/__cfm_challenge), which sends such a client to next
-// instead of serving the PoW. next is the page's sanitized target.
+// instead of serving the PoW. next is the page's sanitized target, method the
+// page request's, which the redirect keeps.
 //
 // That page's URL is what a challenged visitor's address bar shows, and
 // fetchers handed that URL by the browser (Google-Read-Aloud's "listen to
@@ -2892,9 +2894,9 @@ func (b *NginxBridge) chalExcludeASN(ip string) uint32 {
 // rule's challenge (ruleHoldsNext). Whatever else the edge decides at next (the
 // fingerprint floor, a WAF hit) still applies. The page's redirect breaker
 // serves the page if the edge sends the client straight back.
-func (b *NginxBridge) challengePageExempt(ip, host, ua, next string, now time.Time) (string, bool) {
+func (b *NginxBridge) challengePageExempt(ip, host, ua, method, next string, now time.Time) (string, bool) {
 	why, ok := b.challengePageExemptClient(ip, host, ua, next, now)
-	if ok && b.ruleHoldsNext(ip, host, ua, next, now) {
+	if ok && b.ruleHoldsNext(ip, host, ua, method, next, now) {
 		return "", false
 	}
 	return why, ok
@@ -2907,12 +2909,14 @@ func (b *NginxBridge) challengePageExempt(ip, host, ua, next string, now time.Ti
 // rule, 9 892 URLs challenged twice).
 //
 // Both must hold: the rule matches next, and a rule challenged this client on
-// this host lately (ruleChallengeNote). The second says that the edge asks the
-// rules about this client at all: a bypass-list crawler (cfm.lua Step 0) that
-// fetches the page's URL directly never reaches them, and must go on to next.
+// this host in the last 15 minutes (ruleChallengeNote). The second says that
+// the edge asked the rules about this client: a bypass-list crawler (cfm.lua
+// Step 0) that fetches the page's URL directly normally never reaches them,
+// and must go on to next. (One a vhost lockdown held does reach them, so for
+// the note's 15 minutes after the lockdown it may get the page instead.)
 // Without a note (none yet, or the store is full) the client is sent on and
-// meets the breaker, as before.
-func (b *NginxBridge) ruleHoldsNext(ip, host, ua, next string, now time.Time) bool {
+// meets the breaker.
+func (b *NginxBridge) ruleHoldsNext(ip, host, ua, method, next string, now time.Time) bool {
 	if b.RuleDecision == nil || ruleChallengeNote(ip, host) == "" {
 		return false
 	}
@@ -2930,7 +2934,7 @@ func (b *NginxBridge) ruleHoldsNext(ip, host, ua, next string, now time.Time) bo
 		IP:          ip,
 		UA:          ua,
 		Path:        u.Path,
-		Method:      http.MethodGet,
+		Method:      method,
 		QueryString: u.RawQuery,
 		VerifiedBot: verifiedBot,
 	})

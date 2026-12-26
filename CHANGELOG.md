@@ -27,9 +27,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   exemption) covers, but a traffic rule challenges, was sent back from the
   challenge page to the URL, challenged there again, and served the page only
   on the second visit: an extra round at the edge for every URL (ClaudeBot on
-  a shop with an `add_to_wishlist` rule: ~9,900 URLs in one day). The page now
-  asks the traffic rules first and is served at once. Who is challenged does
-  not change.
+  a shop with an `add_to_wishlist` rule: ~9,900 URLs in one day). Such a
+  client now gets the page on the first visit. Who is challenged does not
+  change.
 
 ## 2026.12.26
 

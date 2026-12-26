@@ -135,10 +135,10 @@ func TestChalExcludeHot_PassesTheClientIP(t *testing.T) {
 	}
 
 	now := time.Now()
-	if why, ok := b.challengePageExempt(bestPrice, "www.naturehealth.gr", safari, "/xml_bestprice.php", now); !ok || !strings.HasPrefix(why, "exclude:") {
+	if why, ok := b.challengePageExempt(bestPrice, "www.naturehealth.gr", safari, "GET", "/xml_bestprice.php", now); !ok || !strings.HasPrefix(why, "exclude:") {
 		t.Fatalf("challenge page: got (%q, %v), want an exclude redirect", why, ok)
 	}
-	if _, ok := b.challengePageExempt("139.91.201.41", "www.naturehealth.gr", safari, "/xml_bestprice.php", now); ok {
+	if _, ok := b.challengePageExempt("139.91.201.41", "www.naturehealth.gr", safari, "GET", "/xml_bestprice.php", now); ok {
 		t.Fatal("challenge page exempted a neighbour")
 	}
 	if !b.vhostChallengeExemptClient(bestPrice, "www.naturehealth.gr", safari, false, now) {
