@@ -1880,10 +1880,11 @@ What differs from 402:
   `cfm_waf_config.lua` overrides `php_webshell_max_scan_len`: the Lua then reads
   another length than the rule's fixed 2 KB (`head`).
 
-**Rules 104, 336, 410, 413, 602 and 612 are in shadow too (stage 1, since
-2026-12-26; the Lua decides).** The first rules on a request without its body: its
-path, its Host, its other headers. They need cfm-edge's engine 7 (cfm-edge
-`NATIVE-WAF-REQUEST.md`); an older one leaves the six out, which is no fault, and a
+**The rules on a request without its body are in shadow too (stage 1, since
+2026-12-26; the Lua decides).** They look at its path, its Host, its other headers:
+104, 202, 321, 336, 410, 411, 413, 602 and 612 need cfm-edge's engine 7 (cfm-edge
+`NATIVE-WAF-REQUEST.md`), 102, 103, 201, 308, 603, 604, 607 to 610, 613, 10012, 10023
+and 10032 its engine 8. An older one leaves them out, which is no fault, and a
 cfm-edge without the call is not asked. They run on every request, so they are not
 asked as the rules above:
 
@@ -1893,19 +1894,22 @@ asked as the rules above:
   came. A detector that did not run (its rule `disabled`, or an earlier block rule ended
   the check) is not compared: a hit of the engine is then counted under `not_run`. A
   vhost's exclude and `critical_only` do not keep the detector from running, so those
-  are compared.
+  are compared; but an exclude of 604 switches 613 off too.
 - **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
-  (410 and 413 with the file's name) and `why=`: the User-Agent (336, 612), the
-  Host (602).
-- **The counts are one line for the six**, per worker, for each 5 minutes in which it
+  (410 and 413 with the file's name, 201 with its score) and `why=`: the User-Agent (201,
+  202, 336, 411 with the Content-Length, 612 with the Accept, 10023 with the
+  Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608), the
+  Range (610), the path as it was sent, without the query (103). Never the header 308 or 10032 hit, which may be a secret.
+- **The counts are one line for all of them**, per worker, for each 5 minutes in which it
   asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=6 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=23 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
   ```
 
-  `clean=`: no hit on either side, of any of the six. It is no count per rule: a detector
-  that did not run is in it too, and `off=` names the rules that are `disabled`. Only a
+  `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
+  that did not run is in it too, and `off=` names the rules that are not compared: they are
+  `disabled` (613 also where 604 is), or (103) `uri_scan_len` is not the 8192 the engine reads. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
   `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
   than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
@@ -1914,7 +1918,10 @@ asked as the rules above:
 - **Not at `native` yet.** A node that sets one there gets `shadow` and a line in the
   edge log; `lua` (or the word for all of them) switches the comparison off.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
-  files (104). Its hits by the engine are dropped before they are compared.
+  files (104), and 201's threshold (`bad_ua_min_score`; the engine gives the score). Such
+  hits of the engine are dropped before they are compared. 308 and 321 go through the
+  headers in no fixed order, so of two that match the two sides may name one each: only
+  that both hit is compared.
 
 No disagreement is expected: any line is a bug.
 

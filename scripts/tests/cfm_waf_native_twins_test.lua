@@ -71,17 +71,18 @@ local function request(f)
     return f(body, { ["content-type"] = ct }) or "nil"
   end
 end
--- a request without its body: method, path, host, then each header's name and value,
--- each behind its length and a `:`
-local function asked(f)
-  return function(s)
+-- a request without its body: method, path, host (or, with `n` 4, method, path, path as
+-- sent and query), then each header's name and value, each behind its length and a `:`
+local function asked(f, n)
+  n = n or 3
+  return function(s, want)
     local v, at = {}, 1
     while at <= #s do
-      local n, e = s:match("^(%d+):()", at)
-      v[#v + 1], at = s:sub(e, e + n - 1), e + n
+      local len, e = s:match("^(%d+):()", at)
+      v[#v + 1], at = s:sub(e, e + len - 1), e + len
     end
     local h = {}
-    for i = 4, #v, 2 do
+    for i = n + 1, #v, 2 do
       local k = v[i]:lower()
       local old = h[k]
       if old == nil then h[k] = v[i + 1]
@@ -89,8 +90,23 @@ local function asked(f)
       else h[k] = { old, v[i + 1] } end
     end
     h = util.waf_request_headers({ get_headers = function() return h end })
+    if n == 4 then return f(h, v[1], v[2], v[3], v[4], want) or "nil" end
     return f(v[1], v[2], v[3], h) or "nil"
   end
+end
+local function headed(f) return asked(f, 4) end
+-- 308 and 321 walk the headers in no fixed order: of two that match, the Lua may name the
+-- other one on the next run. Then the one the engine named must be a hit on its own.
+local function any_of(f)
+  return headed(function(h, _, uri, _, _, want)
+    local tag = f(h, uri)
+    if tag and tag ~= want then
+      for k, v in pairs(h) do
+        if f({ [k] = v }, uri) == want then return want end
+      end
+    end
+    return tag
+  end)
 end
 local function shell(want)
   return asked(function(_, uri)
@@ -148,6 +164,26 @@ local ask = {
   rule_413 = shell(true),
   rule_602 = asked(function(_, _, _, h) return det.detect_ip_host(util.header_string(h.host)) and "IP_HOST" end),
   rule_612 = asked(function(m, uri, _, h) return det.detect_fetch_metadata_missing(h, m, uri) end),
+  rule_102 = headed(function(_, _, uri) return det.detect_long_path_segment(uri) end),
+  rule_103 = headed(function(_, _, _, raw) return det.detect_raw_path_dotdot(raw) end),
+  rule_201 = headed(function(h, m, uri, _, query)
+    local score, tag = det.detect_bad_ua_scored(h, uri, m, query)
+    return score > 0 and tag .. ":score=" .. score
+  end),
+  rule_202 = headed(det.detect_quoted_ua),
+  rule_308 = any_of(det.detect_shellshock),
+  rule_321 = any_of(det.detect_proxy_header_sqli),
+  rule_411 = headed(function(h, m, uri) return det.detect_webshell_ping(m, h, uri) end),
+  rule_603 = headed(function(h, m, uri) return det.detect_header_vulns(h, uri, m) end),
+  rule_604 = headed(det.detect_content_type_anomaly),
+  rule_607 = headed(function(_, m) return (select(2, det.detect_exploit_method(m))) end),
+  rule_608 = headed(det.detect_smuggling_cl),
+  rule_609 = headed(det.detect_header_flood),
+  rule_610 = headed(det.detect_range_abuse),
+  rule_613 = headed(function(h) return det.detect_content_type_repeated(h) and "CT_REPEATED" end),
+  rule_10012 = headed(det.detect_cve_woocommerce_payments),
+  rule_10023 = headed(det.detect_cve_php2shell_tool),
+  rule_10032 = headed(det.detect_cve_php_oversized_auth),
 }
 
 local function unhex(h)
@@ -160,17 +196,40 @@ local function value(v)
   return unhex(v)
 end
 
+-- engine 8's: how many lines (few where one is tens of KB) and how many answers
+local HEADS = {
+  rule_102 = { 4, 3 }, rule_103 = { 50, 2 }, rule_201 = { 200, 60 }, rule_202 = { 50, 2 }, rule_308 = { 50, 6 },
+  rule_321 = { 80, 5 }, rule_411 = { 50, 2 }, rule_603 = { 50, 3 }, rule_604 = { 80, 17 }, rule_607 = { 50, 4 },
+  rule_608 = { 80, 5 }, rule_609 = { 4, 3 }, rule_610 = { 10, 7 }, rule_613 = { 50, 2 }, rule_10012 = { 50, 2 },
+  rule_10023 = { 50, 3 }, rule_10032 = { 6, 5 },
+}
+local req = require("cfm_waf_native_request")
+local RULES = req.RULES
+for i = 1, 20 do
+  local n, cfg = debug.getupvalue(req.init, i)
+  if n == "CFG" then cfg.bad_ua_min_score = 1 end -- every score of 201's
+end
 local fails, seen = 0, {}
 local f = assert(io.open("scripts/tests/fixtures/waf_native_twins.tsv", "rb"))
 for l in f:lines() do
   if l:sub(1, 1) ~= "#" then
-    local name, h, want = l:match("^(%S+)\t([%x.]*)\t(%S*)$")
+    local name, h, want, hit = l:match("^(%S+)\t([%x.]*)\t(%S*)\t?(%S*)$")
     assert(name and ask[name], "a line this test cannot read: " .. l:sub(1, 80))
     local got = ask[name](value(h), want)
     seen[name] = seen[name] or { n = 0, answers = {}, kinds = 0 }
     local s = seen[name]
     s.n = s.n + 1
     if not s.answers[want] then s.answers[want] = true; s.kinds = s.kinds + 1 end
+    -- the engine's hit, as the shadow's comparison puts it in the twin's words
+    if HEADS[name] then
+      local tag, val, num = hit:match("^([^:]+):(%x*):(%d+)$")
+      assert(tag or hit == "-", "a line without the engine's hit: " .. l:sub(1, 80))
+      local said = tag and RULES[tonumber(name:sub(6))](tag, unhex(val), {}, tonumber(num)) or "nil"
+      if said ~= want then
+        fails = fails + 1
+        io.stderr:write(("FAIL: %s: the hit %s reads as %s, the twin says %s\n"):format(name, hit:sub(1, 200), said, want))
+      end
+    end
     if got ~= want then
       fails = fails + 1
       if fails <= 20 then
@@ -189,7 +248,9 @@ for name in pairs(ask) do
     or name:sub(1, 8) == "rule_415" and 4 or name == "rule_401" and 24 or name == "rule_414" and 8
     or name == "rule_104" and 23 or (name == "rule_336" or name == "rule_612") and 4
     or name == "rule_410" and 15 or name == "rule_413" and 18 or 2
-  if s.n < 80 or s.kinds < kinds then
+  local least = 80
+  if HEADS[name] then least, kinds = HEADS[name][1], HEADS[name][2] end
+  if s.n < least or s.kinds < kinds then
     fails = fails + 1
     io.stderr:write(("FAIL: %s: %d lines, %d answers in the fixture\n"):format(name, s.n, s.kinds))
   end
