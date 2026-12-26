@@ -640,7 +640,8 @@ a new deferred block, must honour `critical_only` too
   `handleDecision` blocks (verified good-bot downgrade, Challenge
   Access-Control entry, exclude-file serve-time match) and sends those clients
   to `next` — except a `next` carrying a `cfm_rt` (that challenged POST would
-  be lost). The vhost uniqIP count is a third mirror
+  be lost) and a `next` a traffic rule would challenge again
+  (`ruleHoldsNext`: no exemption lifts a rule). The vhost uniqIP count is a third mirror
   (`vhostChallengeExemptClient`, `uniqip_exempt.go`). That count also leaves
   out a client an armed country / ASN / ip policy holds (`policyHoldsClient`),
   which is no exemption: the client is still challenged or refused.

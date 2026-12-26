@@ -84,8 +84,9 @@ A Challenge Access-Control entry, when it matches a request, **downgrades a
 - It also applies on the **challenge page itself** (`/__cfm_challenge`, since
   2026-10-06; `challengePageExempt`). That location bypasses the decision, so
   a matching client that lands there gets a 303 to `next`, matched with
-  `next` as the request. The exception is a `next` that carries a `cfm_rt`
-  (a challenged POST waiting for its owner), which still gets the page.
+  `next` as the request. Two exceptions still get the page: a `next` that
+  carries a `cfm_rt` (a challenged POST waiting for its owner), and a `next`
+  that a traffic rule would challenge again (`ruleHoldsNext`).
 
 This is strictly narrower and safer than `IGNORE_NETS` (M1), which bypasses
 everything.

@@ -2888,11 +2888,57 @@ func (b *NginxBridge) chalExcludeASN(ip string) uint32 {
 //     country/ASN policy, read live like the verify-side geo gate): the edge
 //     would challenge next again.
 //
-// A per-IP block exempts nothing. Whatever the edge decides at next (the
-// fingerprint floor, a WAF hit, a traffic rule) still applies. The page's
-// redirect breaker serves the page if the edge sends the client straight
-// back.
+// A per-IP block exempts nothing, and none of the three lifts a traffic
+// rule's challenge (ruleHoldsNext). Whatever else the edge decides at next (the
+// fingerprint floor, a WAF hit) still applies. The page's redirect breaker
+// serves the page if the edge sends the client straight back.
 func (b *NginxBridge) challengePageExempt(ip, host, ua, next string, now time.Time) (string, bool) {
+	why, ok := b.challengePageExemptClient(ip, host, ua, next, now)
+	if ok && b.ruleHoldsNext(ip, host, ua, next, now) {
+		return "", false
+	}
+	return why, ok
+}
+
+// ruleHoldsNext reports whether a traffic rule would challenge this client at
+// next again: the exemptions above lift no rule, so sending the client there
+// bounced it once per URL before the redirect breaker served the page
+// (polykarpos-bio.gr on virgo, 2026-12-26: ClaudeBot under an add_to_wishlist
+// rule, 9 892 URLs challenged twice).
+//
+// Both must hold: the rule matches next, and a rule challenged this client on
+// this host lately (ruleChallengeNote). The second says that the edge asks the
+// rules about this client at all: a bypass-list crawler (cfm.lua Step 0) that
+// fetches the page's URL directly never reaches them, and must go on to next.
+// Without a note (none yet, or the store is full) the client is sent on and
+// meets the breaker, as before.
+func (b *NginxBridge) ruleHoldsNext(ip, host, ua, next string, now time.Time) bool {
+	if b.RuleDecision == nil || ruleChallengeNote(ip, host) == "" {
+		return false
+	}
+	u, err := url.ParseRequestURI(next)
+	if err != nil {
+		return false
+	}
+	verifiedBot := ""
+	if b.goodBot != nil && b.enr != nil && b.RuleNeedsVerifiedBot != nil && b.RuleNeedsVerifiedBot(host) {
+		verifiedBot = b.goodBot.verified(ip, func() string { return b.enr.LookupCachedOrAsync(ip).PTR }, now)
+	}
+	// Country is left empty: RuleDecision resolves it.
+	rr := b.RuleDecision(TrafficRuleEvalInput{
+		Host:        host,
+		IP:          ip,
+		UA:          ua,
+		Path:        u.Path,
+		Method:      http.MethodGet,
+		QueryString: u.RawQuery,
+		VerifiedBot: verifiedBot,
+	})
+	return rr.Matched && (rr.Action == TrafficActionChallenge || rr.Action == TrafficActionChallengeV2)
+}
+
+// challengePageExemptClient is challengePageExempt's three client exemptions.
+func (b *NginxBridge) challengePageExemptClient(ip, host, ua, next string, now time.Time) (string, bool) {
 	if b == nil || ip == "" {
 		return "", false
 	}
