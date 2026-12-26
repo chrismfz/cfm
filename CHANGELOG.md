@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The TLS fingerprints start moving from Lua into cfm-edge.** With this
+  cfm-edge and this CFM together, the edge computes `ja4`, `ja4n` and `qtp` of
+  each new connection itself, on the panel ports too, and compares them with the
+  Lua's. The Lua's are still the ones used, and nothing is blocked or
+  challenged by either. `edge_health` shows the comparison (`native-fp`). Install the
+  two in any order; there is nothing to turn on. To turn the edge's off:
+  `cfm_fp off;` in `/etc/cfm-edge/cfm-fp.conf`, then a reload.
 
 ## 2026.12.26
 

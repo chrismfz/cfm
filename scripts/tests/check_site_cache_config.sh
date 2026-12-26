@@ -626,7 +626,7 @@ for f in "$EDG"; do
   # its log_format / map / access_log only; the conf's comment above it).
   # cfm-waf.con[f]: `cfm edge waf on`'s drop-in (one cfm_waf_rules line,
   # http level; internal/edgecli/waf.go writes it, the conf's comment above).
-  want_incs="$idir/cfm-body.con[f] $idir/cfm-geo.con[f] $idir/cfm-listen-v6-http.con[f] $idir/cfm-listen-v6-https.con[f] $idir/cfm-panel-listeners.conf $idir/cfm-waf.con[f] $idir/challenge_waf_bypass.conf $idir/mime.types $idir/trusted_proxies.conf "
+  want_incs="$idir/cfm-body.con[f] $idir/cfm-fp.con[f] $idir/cfm-geo.con[f] $idir/cfm-listen-v6-http.con[f] $idir/cfm-listen-v6-https.con[f] $idir/cfm-panel-listeners.conf $idir/cfm-waf.con[f] $idir/challenge_waf_bypass.conf $idir/mime.types $idir/trusted_proxies.conf "
   [ "$incs" = "$want_incs" ] \
     || err "$f: the conf includes [$incs] — expected exactly [$want_incs]; an included file is not scanned by this guard."
   mzones_of["$f"]=$(sed -n 's/^MZONE //p' <<< "$parsed")

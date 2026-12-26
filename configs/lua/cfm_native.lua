@@ -14,6 +14,8 @@
 --   asn_first()    asn_arg, only where it decides, for the clearance path's
 --                  policy question (cfm_fppolicy.lookup_ip).
 --   asn()          the ASN itself, only where it decides (cfm_client_deny).
+--   fp_compare()   cfm-edge's fingerprints of the ClientHello next to
+--                  cfm_ja4.lua's, which is still the one used (NATIVE-FP.md, F2).
 --   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
 -- Whether the native ones decide is $cfm_geo_native, a constant of the drop-in
@@ -35,6 +37,7 @@ local BUF     = 8192   -- the status is about 700 bytes
 local LOOK    = 1      -- seconds a worker keeps what the status said
 local BATCH   = 16     -- native answers of a worker per count
 local PREFIX  = "ngeo:"
+local FP      = "nfp:"
 
 -- ── the native status ────────────────────────────────────────────────────────
 
@@ -199,9 +202,99 @@ local function decides()
   }
 end
 
--- native: the status, or not_reported and why.
+-- ── the fingerprints ─────────────────────────────────────────────────────────
+
+-- One connection's values, from cfm_ja4.lua and from cfm-edge, on its first
+-- request (log-cfm.lua, never behind a trusted proxy). ja4 and ja4n are one
+-- answer; qtp, of HTTP/3 alone, has its own counts (q_*). nil is "not computed".
+--   agree, differ, lua_only, native_only, neither
+--   panel, panel_none   the panel ports, where the Lua has no hook: the native
+--                       one has a value, or not
+--   unfinished          a request nginx never read whole (no protocol yet): not
+--                       compared. cfm_ja4.lua takes the letter t / q from the
+--                       protocol, so over QUIC its value is a wrong one there
+
+local _fp            -- does this worker's cfm-edge compute them?
+local _agreed = 0
+
+local function fp_on()
+  if _fp == nil then
+    local st, why = _M.status()
+    if not st and why == "nothing to report yet" then return false end
+    _fp = type(st) == "table" and type(st.fp) == "table" and st.fp.state == "on"
+  end
+  return _fp
+end
+
+local function val(v) return type(v) == "string" and v ~= "" and v or nil end
+
+local function class(lua, native)
+  if lua == native then return lua and "agree" or "neither" end
+  if not native then return "lua_only" end
+  if not lua then return "native_only" end
+  return "differ"
+end
+
+-- the worse of the two: a disagreement is never hidden behind the other's agree
+local RANK = { neither = 0, agree = 1, native_only = 2, lua_only = 3, differ = 4 }
+
+function _M.fp_compare(var, ja4, ja4n, qtp)
+  local d = ngx.shared.cfm_metrics
+  if not d or not fp_on() then return end
+  local nj, nn, nq = val(var.cfm_ja4), val(var.cfm_ja4n), val(var.cfm_qtp)
+  ja4, ja4n, qtp = val(ja4), val(ja4n), val(qtp)
+  d:add(FP .. "since", ngx.time())
+  if var.is_panel_listener_port == "1" then
+    shd.incr(d, FP .. (nj and nn and "panel" or "panel_none"), 1)
+    return
+  end
+  local proto = val(var.server_protocol)
+  if not proto then
+    shd.incr(d, FP .. "unfinished", 1)
+    return
+  end
+  local a, b = class(ja4, nj), class(ja4n, nn)
+  local r = RANK[a] >= RANK[b] and a or b
+  if r == "agree" then
+    _agreed = _agreed + 1
+    if _agreed >= BATCH then
+      shd.incr(d, FP .. "agree", _agreed)
+      _agreed = 0
+    end
+  else
+    shd.incr(d, FP .. r, 1)
+  end
+  local q = "neither"
+  if proto == "HTTP/3.0" or nq then
+    -- one over TCP is a fault, whatever the Lua has
+    q = proto == "HTTP/3.0" and class(qtp, nq) or "differ"
+    shd.incr(d, FP .. "q_" .. q, 1)
+  end
+  if RANK[r] < 3 and RANK[q] < 3 then return end
+  d:set(FP .. "bad_at", ngx.time())
+  -- one line in 30 s, in the node's own error log (nginx adds the client, as
+  -- to every line there)
+  if d:add(FP .. "said", 1, 30) then
+    ngx.log(ngx.WARN, "[cfm_native] kind=native_fp lua=", ja4 or "-", ",", ja4n or "-", ",", qtp or "-",
+      " native=", nj or "-", ",", nn or "-", ",", nq or "-")
+  end
+end
+
+local function fp_stats()
+  local d = ngx.shared.cfm_metrics
+  if not d or not fp_on() then return nil end
+  local out = {}
+  for _, k in ipairs({ "since", "agree", "differ", "lua_only", "native_only", "neither", "panel", "panel_none", "unfinished",
+    "q_agree", "q_differ", "q_lua_only", "q_native_only", "q_neither", "bad_at" }) do
+    out[k] = tonumber(d:get(FP .. k)) or 0
+  end
+  return out
+end
+
+-- native: the status, or not_reported and why. fp_compared: absent when this
+-- cfm-edge computes no fingerprints.
 function _M.stats()
-  local out = { ts = ngx.time(), geo_decides = decides() }
+  local out = { ts = ngx.time(), geo_decides = decides(), fp_compared = fp_stats() }
   local st, why = _M.status()
   if st then out.native = st else out.not_reported = why end
   local dok, deny = pcall(require, "cfm_client_deny")

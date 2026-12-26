@@ -59,6 +59,11 @@ ngx.req = {
 
 -- the stack's JA4N comes from cfm_ja4 (the ssl_client_hello hook): a stub
 package.loaded.cfm_ja4 = { lookup = function() return _G.__ja4, _G.__ja4n, _G.__qtp end }
+-- cfm_native: what log-cfm hands it to compare with cfm-edge's own
+local fp_seen = {}
+package.loaded.cfm_native = { fp_compare = function(var, j, n, q)
+  fp_seen[#fp_seen + 1] = tostring(j) .. "," .. tostring(n) .. "," .. tostring(q) .. "," .. tostring(var == ngx.var)
+end }
 local m = require("log-cfm")
 local gate, ff = m._form_gate, m._form_field
 
@@ -325,6 +330,21 @@ do
   v.ssl_session_reused = "."
   c = cols(line_for(v, nil, FORM, {}))
   check(c[17] == '{"sf":16,"cr":1,"rs":0,"ck":0,"al":"n","ac":"n"}', "a full handshake: rs 0 (" .. tostring(c[17]) .. ")")
+  -- the native fingerprints: compared on a direct connection's first request
+  -- over TLS, with the Lua's raw answer (nil is one too), and nowhere else
+  local function seen(cr, https, peer, j, n, q)
+    local v2 = var("GET", "/")
+    v2.connection_requests, v2.https, v2.remote_addr, v2.realip_remote_addr = cr, https, "192.0.2.9", peer
+    _G.__ja4, _G.__ja4n, _G.__qtp, fp_seen = j, n, q, {}
+    line_for(v2, nil, FORM, {})
+    _G.__ja4, _G.__ja4n, _G.__qtp = nil, nil, nil
+    return table.concat(fp_seen, ";")
+  end
+  check(seen("1", "on", "192.0.2.9", "J", "N", "Q") == "J,N,Q,true", "compared: " .. table.concat(fp_seen, ";"))
+  check(seen("1", "on", "192.0.2.9") == "nil,nil,nil,true", "compared where the Lua has none")
+  check(seen("2", "on", "192.0.2.9", "J", "N") == "", "a later request: not compared")
+  check(seen("1", "", "192.0.2.9", "J", "N") == "", "plain HTTP: not compared")
+  check(seen("1", "on", "203.0.113.1", "J", "N") == "", "a trusted proxy's connection: not compared")
   -- a keep-alive request (cr > 1): no rs and no stack (read on cr = 1 only)
   v.connection_requests = "3"
   _G.__ja4n = "t13d1516h2_8daaf6152771_bc9a4605e104"
