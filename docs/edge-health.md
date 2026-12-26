@@ -709,8 +709,9 @@ at its next pull.
 | `unsure` | the edge could not tell (its country or ASN is unknown while a deny asks for one, or the deny is within 2 s of its expiry): the daemon's answer alone |
 | `denied` | refused by the edge itself (`enforce`) |
 
-The ASN is known at the edge only where `cfm edge geo native on`; elsewhere a
-client that only an ASN deny covers is the daemon's, and the finding says so.
+The country and the ASN are known at the edge only where `cfm edge geo native
+on`; elsewhere a client that only a deny by country or ASN covers is the
+daemon's, and the finding says so.
 `warn` too when a list with denies was not confirmed for a minute; `unknown`
 when there is none and the daemon did not answer the last question. The list is that of
 the one worker that answered; the counts are the node's (`cfm_metrics`, zero

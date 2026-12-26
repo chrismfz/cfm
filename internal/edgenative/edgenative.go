@@ -231,8 +231,9 @@ type ClientDeny struct {
 	Mode       string  `json:"mode"`
 	Set        string  `json:"set"`
 	Entries    int64   `json:"entries"`
-	ASNEntries bool    `json:"asn_entries"` // an ASN is among them
-	OKAt       float64 `json:"ok_at"`       // when the daemon last confirmed the list
+	ASNEntries bool    `json:"asn_entries"`     // an ASN is among them
+	CCEntries  bool    `json:"country_entries"` // a country is among them
+	OKAt       float64 `json:"ok_at"`           // when the daemon last confirmed the list
 	Failed     bool    `json:"failed"`
 	Waiting    bool    `json:"waiting"`   // the daemon answered that it has no policies yet
 	DifferAt   int64   `json:"differ_at"` // the last disagreement

@@ -406,8 +406,8 @@ waiver and the fallback). Removing them ("PR C") was rejected on 2026-12-07.
     table follows a database update in seconds. Verify always reads the
     daemon's, so without it the first point's plain challenge stays. Where to
     read them in new code: [`challenge-arming.md`](challenge-arming.md) §1.10;
-  - a cold IP (enrich cache miss) fails open for up to the 90 s edge
-    decision-cache window; a country hit wins over an ASN hit; the machine
+  - a cold IP is no exception: the daemon reads both databases inline at a cache
+    miss (`LookupCachedOrAsync`; only the PTR comes later); a country hit wins over an ASN hit; the machine
     endpoints (payment webhooks) clear a geo-floor-only challenge.
 - **`mark`:** within its 15 m a traffic-rule mark can be consumed by a challenge
   another source caused on the same (ip, host). Accepted: the arm is

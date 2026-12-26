@@ -264,6 +264,7 @@ do
   check(logs[1] and logs[1]:find("kind=client_deny differs ip=192.0.2.1 country=RU edge=deny daemon=-", 1, true), tostring(logs[1]))
   m.compare("192.0.2.1", "", nil, yes)
   check(n("unsure") == 1, "an unknown country is no answer")
+  check(m.stats().country_entries == true, "stats: a country is among them")
   for _, d in ipairs({ { policy_set = "s2" }, {}, { policy_set = "s1", _cache = true }, { err = "timeout" } }) do
     m.compare("192.0.2.1", "RU", nil, d)
   end

@@ -73,14 +73,18 @@ table by design (none of MaxMind's files divides one).
 Measured before it went: compared at all 8 nodes on 2026-12-25 without a
 difference between databases of one date, then `alone on` at all 8 from that
 evening (4.5 million countries from the table in the 10 hours after the
-deploy of 2026-12-26, none left to the daemon).
+deploy of 2026-12-26, none left to the daemon). In that time the ASN database
+changed on five nodes (2026-12-25 23:23 to 2026-12-26 02:21): no difference.
 
 ## Rollback
 
 **First choice: install the previous CFM package**, any build of the commit
-above or before. A drop-in from this release has no `$cfm_geo_alone`, so that
-CFM loads its Lua behind the table; `cfm edge geo native off` there makes the
-Lua decide.
+above or before. There, `cfm edge geo
+alone off` puts its Lua behind the table and `cfm edge geo native off` makes it
+decide. One of them is needed on a node whose `/etc/cfm-edge/cfm-geo.conf` has
+the `$cfm_geo_alone` line (every node that had `alone on` before this release:
+nothing rewrites the file); a drop-in this release wrote has none, and that CFM
+loads its Lua by itself.
 It needs a cfm-edge that still ships `lua-resty-maxminddb` and requires
 libmaxminddb: check `/usr/lib/cfm-edge` for `resty/maxminddb.lua` first. Without
 it the old Lua answers `""` and the daemon looks the country up.
@@ -92,8 +96,11 @@ it the old Lua answers `""` and the daemon looks the country up.
    `edgePackagedLuaModules` (`internal/apiserver/edge_health_reload.go`).
 2. **`cfm.lua`:** the section of `original/cfm.lua.part` in place of
    `geo_country`, and `geo_country_cached(ip)` at its callers.
-   `cfm_native.lua`: `alone()` and `geo_compare()`, and the `check` answer of
-   `country()`.
+   `cfm_native.lua`: the whole of `original/cfm_native.lua`, if the live one has
+   not moved on. Else its parts: `alone()`, `geo_compare()`, `count`,
+   `say_differs`, `compared()`; `cc` and `gen` in `table_now`; the `check` answer
+   of `country()`; `alone`, `lua`, `lua_at` in `decides()`; `geo_compare` and
+   `lua_geo` in `stats()`.
 3. **The configuration:** `lua_shared_dict cfm_geocache  16m;` next to
    `cfm_decisions`. Without it the lookup runs uncached.
 4. **The native side:** `cfm edge geo native off` makes the Lua the one that
@@ -101,7 +108,9 @@ it the old Lua answers `""` and the daemon looks the country up.
 5. **The library:** `lua-resty-maxminddb` (its pin, its patch) and libmaxminddb
    back in cfm-edge, if a release has dropped them.
 6. **The Go readers** (`git log -p --` on each): `internal/edgenative` (`Compare`,
-   `LuaGeo`, `GeoAlone`), `internal/edgecli/geo.go` (`alone on|off`),
+   `LuaGeo`, `GeoAlone`, `Decides`' `Alone`, `Lua`, `LuaAt`),
+   `internal/edgecli/geo.go` (`alone on|off`; `geoTableReady`, without which
+   `default` turns the table on where only the Lua has an answer yet),
    `edge_health_native_geo.go`, the `geo` plane in `nginx_bridge_purge.go`,
    `geocache_stats` in `cfm_stats.lua`, the delete in `cfm_purge.lua`, and
    `clientExcludeNote`, which now warns for a country too.
