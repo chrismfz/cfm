@@ -248,7 +248,7 @@ type ClientDeny struct {
 }
 
 // FP is the edge's comparison of its own ClientHello fingerprints with
-// cfm_ja4.lua's, which are still the ones used: connections since the edge's
+// cfm_ja4.lua's; the edge's are the ones used. Connections since the edge's
 // start, by their first request (cfm_native.lua fp_compare). Agree is counted by
 // 16 per worker. Panel: the panel ports, where the Lua computes none. Q*: qtp,
 // over HTTP/3 only. BadAt: the last Differ or LuaOnly (Unix time).

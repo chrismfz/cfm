@@ -70,11 +70,13 @@ package.loaded["ngx.ssl"] = {
 local req_addr = client_addr
 local req_port = "9043"
 local req_proto = "HTTP/2.0"
+local edge = {} -- cfm-edge's own ($cfm_ja4, ...): empty as on an older one
 _G.ngx = { var = setmetatable({}, {
   __index = function(_, k)
     if k == "binary_remote_addr" then return req_addr end
     if k == "server_port" then return req_port end
     if k == "server_protocol" then return req_proto end
+    if edge[k] ~= nil then return edge[k] end
   end,
 }) }
 
@@ -227,6 +229,29 @@ la = ja4.lookup()
 check(la == "q" .. FRESH:sub(2), "HTTP/3 without ext 57: q too, got " .. la)
 req_proto = "HTTP/2.0"
 ja4.hello()
+
+-- cfm-edge's own values are the answer, all three from one side; the Lua's
+-- where the edge has none
+do
+  local function got(f) local x, y, z = f() return tostring(x) .. " " .. tostring(y) .. " " .. tostring(z) end
+  local own = FRESH .. " " .. FRESH .. " nil"
+  check(got(ja4.lookup) == own, "an older cfm-edge: the Lua's")
+  edge = { cfm_ja4 = "EJ", cfm_ja4n = "EN" }
+  check(got(ja4.lookup) == "EJ EN nil", "the edge's: " .. got(ja4.lookup))
+  check(got(ja4.lua_lookup) == own, "lua_lookup() stays the Lua's: " .. got(ja4.lua_lookup))
+  edge.cfm_qtp = "EQ"
+  check(got(ja4.lookup) == "EJ EN EQ", "the edge's qtp")
+  edge.cfm_qtp = ""
+  check(got(ja4.lookup) == "EJ EN nil", "an empty qtp is none")
+  req_port = "2083"
+  check(got(ja4.lookup) == "EJ EN nil" and ja4.lua_lookup() == nil, "a panel port: the edge's alone")
+  req_port = "9043"
+  for _, e in ipairs({ { cfm_ja4 = "", cfm_ja4n = "" }, { cfm_ja4 = "EJ" }, { cfm_ja4n = "EN", cfm_qtp = "EQ" } }) do
+    edge = e
+    check(got(ja4.lookup) == own, "not the edge's whole answer: the Lua's, nothing mixed")
+  end
+  edge = {}
+end
 
 -- a connection on another listener (a panel port, no hook) reusing the
 -- address reads nothing, even from the same client
@@ -402,6 +427,7 @@ _G.ngx.var = setmetatable({}, {
     if k == "binary_remote_addr" then return client_addr end
     if k == "server_port" then return "9043" end
     if k == "server_protocol" then return req_proto end
+    return edge[k]
   end,
 })
 hello_port = 9043
@@ -412,6 +438,12 @@ check(lq == nil, "lookup: no qtp over TCP, even with 57 in the hello")
 req_proto = "HTTP/3.0"
 local la3, _, lq3 = ja4.lookup()
 check(la3 and la3:sub(1, 1) == "q" and lq3 == QTP_CHROMIUM, "lookup: qtp over HTTP/3, got " .. tostring(lq3))
+-- the edge's JA4 without a qtp: the Lua's qtp is not mixed in
+edge = { cfm_ja4 = "EJ", cfm_ja4n = "EN" }
+local ej, en, eq = ja4.lookup()
+check(ej == "EJ" and en == "EN" and eq == nil, "HTTP/3, the edge has no qtp: none, got " .. tostring(eq))
+check(select(3, ja4.lua_lookup()) == QTP_CHROMIUM, "lua_lookup() still has its own qtp")
+edge = {}
 ja4._reader = function() return CIPHERS, v1_exts(), 0x0303 end
 ja4.hello()
 _, _, lq3 = ja4.lookup()

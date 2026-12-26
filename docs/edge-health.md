@@ -661,9 +661,11 @@ client without a decision to compare): `agree_deny` must grow. The address must 
 
 cfm-edge computes `ja4`, `ja4n` and `qtp` from each ClientHello itself
 (`$cfm_ja4`, `$cfm_ja4n`, `$cfm_qtp`; cfm-edge `NATIVE-FP.md`), in every build
-that has them. In phase F2 the Lua's (`cfm_ja4.lua`) are still the ones
-every reader gets; `log-cfm.lua` compares the two on a connection's first
-request, never behind a trusted proxy. Nothing decides from either side.
+that has them. Every reader gets these (phase F3), and the Lua's
+(`cfm_ja4.lua`) only where the edge has none. The Lua still computes its own,
+and `log-cfm.lua` compares the two on a connection's first request, never
+behind a trusted proxy. They reach logs and counts; nothing
+decides from them, but for `CHALLENGE_V2_ASK_UA_STACK` (off by default).
 
 | Count | Meaning |
 |---|---|
@@ -677,8 +679,8 @@ request, never behind a trusted proxy. Nothing decides from either side.
 
 `ok` with `measured: false` for a cfm-edge without them, with them turned off,
 or before a comparison. To turn them off: a file `/etc/cfm-edge/cfm-fp.conf`
-with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload cfm-edge`; remove it to
-turn them on.
+with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload cfm-edge`: the Lua's are
+used again. Remove it to turn them on.
 
 ## Output
 

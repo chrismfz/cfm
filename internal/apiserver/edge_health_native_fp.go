@@ -1,8 +1,8 @@
 package apiserver
 
 // Check P: are cfm-edge's own fingerprints of the ClientHello the Lua's
-// (`native-fp`; cfm-edge NATIVE-FP.md, phase F2)? cfm_ja4.lua's are the ones
-// used, and nothing decides from either. Nothing compared is not measured,
+// (`native-fp`; cfm-edge NATIVE-FP.md, phase F3)? The edge's are the ones used,
+// the Lua's where it has none, and nothing decides from either. Nothing compared is not measured,
 // never "agrees".
 
 import (
@@ -47,8 +47,8 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 		c.Agree, c.Differ, c.LuaOnly, c.NativeOnly, c.Neither, c.QAgree, c.QDiffer, c.QLuaOnly, c.QNativeOnly, c.QNeither, c.Panel, c.PanelNone)
 	switch {
 	case c.Differ+c.LuaOnly+c.QDiffer+c.QLuaOnly > 0:
-		return sev.add(check, "warn", fmt.Sprintf("the edge's own fingerprints are not always the Lua's (the last time %s ago); the Lua's are used: %s",
-			time.Since(time.Unix(c.BadAt, 0)).Round(time.Second), line), ev, "kind=native_fp in the edge's error log")
+		return sev.add(check, "warn", fmt.Sprintf("the edge's own fingerprints are not always the Lua's (the last time %s ago); the edge's are used: %s",
+			time.Since(time.Unix(c.BadAt, 0)).Round(time.Second), line), ev, "kind=native_fp in the edge's error log; `cfm_fp off;` in /etc/cfm-edge/cfm-fp.conf and a reload go back to the Lua's")
 	case fpMissing(c.NativeOnly, compared+c.NativeOnly) || fpMissing(c.QNativeOnly, c.QAgree+c.QNativeOnly):
 		return sev.add(check, "warn", "the Lua has no fingerprint for many connections the edge has one for: "+line, ev, "the Lua's hook is ssl_client_hello_by_lua_block in cfm-edge.conf (cfm_ja4.lua)")
 	case fpMissing(c.PanelNone, c.Panel+c.PanelNone):
@@ -56,5 +56,5 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	case compared == 0:
 		return sev.add(check, "ok", "nothing compared yet: "+line, ev, "")
 	}
-	return sev.add(check, "ok", "the edge's own fingerprints are the Lua's, which are used: "+line, ev, "")
+	return sev.add(check, "ok", "the edge's own fingerprints, which are used, are the Lua's: "+line, ev, "")
 }

@@ -26,8 +26,8 @@ package webdetector
 //   - G1b with the JA4 (2026-12-11, shadow): the G1 read showed the tls_fp
 //     key is the vhost's audience (5 % people), while the full JA4 split the
 //     groups in part (one farm JA4 carried 0 people). The line adds the
-//     client's JA4 and JA4N (the tuple's fields 8 and 9, from the edge's
-//     ssl_client_hello hook; "-" unknown) and would_group_pre_ja4n=, the
+//     client's JA4 and JA4N (the tuple's fields 8 and 9;
+//     "-" unknown) and would_group_pre_ja4n=, the
 //     matched groups whose reject JA4Ns (each at groupPreJA4MinPct % or more
 //     of the group's rejects with a known JA4N, among the values the group
 //     kept) hold the client's. JA4N, not JA4: one browser has two JA4s, a
@@ -123,7 +123,7 @@ type preGroup struct {
 	paths map[string]bool // nil: the group rotates paths (host alone)
 	// ja4n: the JA4Ns that carried groupPreJA4MinPct % or more of the
 	// group's rejects (G1b with the JA4, 2026-12-11, shadow). Empty: no JA4N
-	// known (an edge without the ssl_client_hello hook), never a match.
+	// known (an edge that sends none), never a match.
 	ja4n map[string]bool
 	// relay / synMis: the group's stack tells (G1c): its rejects read relay
 	// (SYN mismatch) at groupPreStackMinPct % of groupPreStackMinN or more

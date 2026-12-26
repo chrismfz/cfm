@@ -140,9 +140,10 @@ end
 --                            handshake fields 3/4 can be thin, so a reader must
 --                            be able to tell that apart from a strange client
 --   8 ja4                    the real JA4 of the connection's ClientHello
---                            (cfm_ja4.lua, SHADOW); fields 8 and 9 are left
---                            out altogether when it is unknown (no
---                            ssl_client_hello hook, an evicted entry)
+--                            (cfm_ja4.lookup: cfm-edge's $cfm_ja4, else the
+--                            Lua's; SHADOW); fields 8 and 9 are left out
+--                            altogether when it is unknown (a hello past
+--                            8 KB; on an older cfm-edge the panel ports)
 --   9 ja4n                   the same without the session-resumption
 --                            extensions (41, 42): the value for "same stack"
 --  10 h2fp                   the client's HTTP/2 fingerprint ($cfm_h2fp,

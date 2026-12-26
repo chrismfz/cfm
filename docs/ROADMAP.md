@@ -503,7 +503,7 @@ default; `cfm_body on` reads whole bodies into `$cfm_body_facts` (shadow).
 Ideas set aside for that reason, to re-read (the record of each refusal
 is the decision log it cites, not a chat):
 
-- **Fingerprints in the edge, CFM's own** — [planned 2026-12-26, cfm-edge
+- **Fingerprints in the edge, CFM's own** — [F3 written 2026-12-26, cfm-edge
   `NATIVE-FP.md`]. The JA4, `ja4n` and `qtp` computed natively and kept on
   the connection, then the `tls_fp` tuple; and CFM's own layout of the SYN
   instead of the JA4T in `$cfm_tcpfp` (§8, the FoxIO licence item; the JA4
@@ -814,8 +814,8 @@ carries it, then removed with its `edge-native/` record:
    decision, and moves only with the operator's yes.
 4. **Fingerprints**: `cfm_ja4.lua`, `cfm_tlsfp.lua`, the header order in
    `log-cfm.lua` (done), `qtp`: computed once per connection natively.
-   **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**, nothing
-   built. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
+   **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**; the JA4,
+   `ja4n` and `qtp` are native since F3, the Lua's behind them. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
    second, under 2 % of one core for the fleet, so the reason is Lua out of
    the handshake and state kept on the connection, not speed. The JA4
    decides nothing today, so it moves first; the SYN and the `tls_fp`
