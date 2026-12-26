@@ -816,7 +816,7 @@ carries it, then removed with its `edge-native/` record:
    pre-handshake reject above needs the hello-time key this gives.
 5. **Client tables in shared memory**: the country (done), `cfm_edgeban.lua`,
    `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
-   - **Geo and ASN: planned 2026-12-24, cfm-edge `NATIVE-GEO.md`**. G0 and
+   - **Geo and ASN: done 2026-12-26, cfm-edge `NATIVE-GEO.md`**. G0 and
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
      `cfm edge geo`). G2, `cfm edge geo on`, makes the edge answer from it in
      shadow, compared and counted (`edge_health` check N). G3, `cfm edge geo
@@ -828,9 +828,11 @@ carries it, then removed with its `edge-native/` record:
      some clients only"). On by default since 2026-12-26 (`cfm edge geo
      default`, run by the package deploy and `install-edge.sh`). G5 removed the
      edge's own lookup, `cfm_geo.lua` and its cache
-     (`edge-native/0003-country-lookup`). Left: `lua-resty-maxminddb` and
-     libmaxminddb out of cfm-edge, in a release after every node runs this CFM.
-     The plan: the daemon builds one table (country and ASN per range) from
+     (`edge-native/0003-country-lookup`), and cfm-edge dropped
+     `lua-resty-maxminddb` and libmaxminddb: both on all 8 nodes since
+     2026-12-26. What can follow is the challenge tiers of the client policies
+     at the edge (`docs/challenge-arming.md` §1.11).
+     How it works: the daemon builds one table (country and ASN per range) from
      the databases it already reads, `ngx_cfm` loads it once per node into
      shared memory, and `$cfm_geo_cc` / `$cfm_asn` exist before the WAF. It
      replaces this entry's first idea (the `maxminddb` crate in the
