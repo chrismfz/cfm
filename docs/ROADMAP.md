@@ -818,8 +818,10 @@ carries it, then removed with its `edge-native/` record:
    built. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
    second, under 2 % of one core for the fleet, so the reason is Lua out of
    the handshake and state kept on the connection, not speed. The JA4
-   decides nothing today, so it moves first; the SYN (`os_lie`) and the
-   `tls_fp` (armed policies) decide, so they come after. The pre-handshake reject above needs the hello-time key this gives.
+   decides nothing today, so it moves first; the SYN and the `tls_fp`
+   decide on every node (the group challenge, the Continue asks, `os_lie`,
+   armed policies), so they come after. The pre-handshake reject above
+   needs a hello-time key as this gives, and a policy kind keyed on it.
 5. **Client tables in shared memory**: the country (done), `cfm_edgeban.lua`,
    `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
    - **Geo and ASN: done 2026-12-26, cfm-edge `NATIVE-GEO.md`**. G0 and
