@@ -204,8 +204,7 @@ local ok_cdeny, client_deny = pcall(require, "cfm_client_deny")
 if not ok_cdeny or type(client_deny) ~= "table" then client_deny = nil end
 
 -- The client's country as cfm-edge's table has it. "": not known here, or no
--- record: the daemon looks it up, as it did before this. (The one answer in 16
--- that country() asks to have compared is not: the web side's are plenty.)
+-- record: the daemon looks it up, as it did before this.
 local function panel_country(ip)
     if not native then return "" end
     local okc, cc = pcall(native.country, ip)

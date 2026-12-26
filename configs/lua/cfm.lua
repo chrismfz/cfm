@@ -35,9 +35,10 @@
 --       FFI mmaps without a `__gc` metamethod, so mappings accumulated:
 --       200+ duplicate maps per worker, 13 GB virtual address space,
 --       ~10 MB/min RSS growth. Confirmed via /proc/<pid>/maps captured
---       by `cfm debug`. Fixed by extracting state to `cfm_geo.lua`
+--       by `cfm debug`. Fixed by extracting state to a module
 --       (loaded via `require`, which uses `package.loaded[name]` —
---       per-worker cache that DOES survive across requests).
+--       per-worker cache that DOES survive across requests). The module
+--       is gone since (edge-native/0003-country-lookup); the trap is not.
 --
 --   (2) WAF excludes cache miss. `local wx_local_ts = 0` reset every
 --       request. The shortcut `if ts == wx_local_ts then return end`
@@ -65,9 +66,8 @@
 --     `cfm debug` after a memory chart turns the wrong shape.
 --
 -- See:
---   * configs/lua/cfm_geo.lua  — the geo-state module (case 1 above)
 --   * configs/lua/cfm_waf_excl.lua  — the excludes-cache module (case 2)
---   * The two require sites in this file are commented to point back here.
+--   * Its require site in this file is commented to point back here.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 local cjson = require "cjson.safe"
@@ -1192,7 +1192,7 @@ end
 --   * scope IS keyed (both branches) — a scoped verdict is never reused
 --     cross-scope. (Today clearance_scope is the constant "web" at the call
 --     site, so this is defensive symmetry, not yet load-bearing.)
---   * country is ip-derived (geo_country_cached(ip)) and ip is already keyed,
+--   * country is ip-derived (geo_country(ip)) and ip is already keyed,
 --     so two key-colliding requests share a country — safe to omit.
 --   * the query string IS part of the key (the RPC carries the decoded path in
 --     "uri" and the raw query in a separate "qs" param) so traffic rules can
@@ -1319,94 +1319,17 @@ local function waf_skip_for(host, uri, client)
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- GEO LOOKUP (lazy, per-worker singleton — see cfm_geo.lua)
+-- THE CLIENT'S COUNTRY (cfm-edge's own table, through cfm_native.lua)
 --
--- This is one of the two PITFALL: access_by_lua_file fixes documented
--- at the top of this file. The geo state lives in cfm_geo.lua because
--- `mmdb.init` opens an FFI mmap that Lua's GC won't release — a
--- per-request init was the cause of the 13 GB GeoIP mmap leak observed
--- on virgo 2026-05-09. The require'd module's state survives across
--- requests via package.loaded so init runs exactly once per worker.
+-- "" is "no record" and "not known here" alike (no table, `cfm edge geo off` or
+-- `native off`): the daemon then looks it up. The Lua's own MaxMind lookup and
+-- its cache are in edge-native/0003-country-lookup.
 local native_ok, native = pcall(require, "cfm_native")
 local deny_ok, client_deny = pcall(require, "cfm_client_deny")
--- Returns (country, resolved). `resolved` is true only when an mmdb lookup
--- completed (a real code or a definitive ""); false when geo is unavailable or
--- the lookup could not be performed. The module require failing is itself a
--- not-resolved case. See cfm_geo.country. The third value is the build of the
--- database that answered, for the comparison.
---
--- The module is loaded at the first lookup, not above: where cfm-edge's table
--- answers alone (`cfm edge geo alone on`) nothing asks, so neither it nor
--- libmaxminddb is ever loaded, and the edge runs the same with the file gone.
 local function geo_country(ip_str)
-  local ok, geo = pcall(require, "cfm_geo")
-  if not ok or type(geo) ~= "table" or type(geo.country) ~= "function" then
-    return "", false
-  end
-  local cc, resolved = geo.country(ip_str)
-  return cc, resolved, geo.build and geo.build()
-end
-
--- ─────────────────────────────────────────────────────────────────────────────
--- GEO CACHE  (shared-dict layer over the per-worker mmdb lookup)
--- ─────────────────────────────────────────────────────────────────────────────
-
--- geo_country() performs a MaxMind DB lookup on every call.  Cache the result
--- per source IP so repeated lookups for the same IP (across concurrent requests
--- and across the decision-cache window) are cheap.
---
--- The cache lives in its OWN shared dict (cfm_geocache), NOT cfm_decisions
--- (audit F25): geo writes one entry per source IP, so under a high-distinct-IP
--- flood they would dominate cfm_decisions and LRU-evict the 90s decision allows
--- AND the abuse counters that also live there (cfm_rules throttle buckets,
--- ua_emergency state, waf-push dedup) — silently weakening rate/abuse protection
--- during exactly the flood the decision cache exists to shed. Isolating geo
--- keeps that eviction pressure off the security state. TTL is aligned to the 90s
--- decision-allow window (was 5 min); geo is stable per-IP, so the extra lookups
--- are a cheap mmap FFI call. gsh:get returns nil for a missing key; "" is a valid
--- cached value meaning "no country found", so nil is the cache-miss sentinel.
---
--- Only a RESOLVED lookup is cached (F25 part 2): geo_country returns a second
--- value that is true only when an mmdb lookup completed (a real code, or ""
--- meaning definitively no country). A not-resolved result — geo down, DB caught
--- mid atomic-rename, or within the retry cooldown — still returns "" fail-open
--- but is NOT cached, so a transient hiccup can't pin an IP's country as "" for
--- the whole TTL; the next request retries (cfm_geo's cooldown bounds any storm).
--- If the dict is absent (a conf not yet reloaded to declare it) fall back to an
--- uncached lookup so geo still works.
---
--- Where cfm-edge's own table decides (`cfm edge geo native on`), it answers
--- before all of this and needs no cache; nil from it (no table, no such
--- cfm-edge) comes back here. Unless it answers alone: then the country is not
--- known at the edge, "" as from a failed lookup, and the daemon looks it up.
-local function geo_country_cached(ip_str)
-  if native_ok then
-    local ok, cc, check = pcall(native.country, ip_str)
-    if ok and cc then
-      if check then -- one in 16 is looked up here too, and compared
-        local lua_cc, resolved, build = geo_country(ip_str)
-        pcall(native.geo_compare, ip_str, lua_cc or "", resolved, build)
-      end
-      return cc
-    end
-    local aok, alone = pcall(native.alone)
-    if aok and alone then return "" end
-  end
-  local gsh = ngx.shared.cfm_geocache
-  if not gsh or not ip_str or ip_str == "" or ip_str == "-" then
-    return (geo_country(ip_str))
-  end
-  local k      = "geo|" .. ip_str
-  local cached = gsh:get(k)
-  if cached ~= nil then return cached end
-  local cc, resolved, build = geo_country(ip_str)
-  cc = cc or ""
-  -- the native country next to it, counted (cfm_native.lua)
-  if native_ok then pcall(native.geo_compare, ip_str, cc, resolved, build) end
-  if resolved then
-    gsh:set(k, cc, 90)   -- cache definitive answers only; aligned to the 90s decision-cache TTL
-  end
-  return cc
+  if not native_ok then return "" end
+  local ok, cc = pcall(native.country, ip_str)
+  return ok and cc or ""
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -1951,7 +1874,7 @@ if not waf_runs and not lockdown_held then
 end
 if waf_runs then
   local skip_all, skip_rule_ids, waf_critical_only = waf_skip_for(host, uri, {
-    country = function() return geo_country_cached(ip) end,
+    country = function() return geo_country(ip) end,
     -- only where cfm-edge's own table decides: there is no other here
     asn = function()
       local ok, asn = pcall(function() return native.asn(ip) end)
@@ -2483,7 +2406,7 @@ if clearance_allow then
   -- pcall-guarded and fail-open; gated by FP_POLICY like Step 0c.
   if CFG.fp_policy then
     local ok_ipp, ipp_act = pcall(function()
-      local cc = geo_country_cached(ip)
+      local cc = geo_country(ip)
       if edge_client_deny(cc) then return "deny" end
       return require("cfm_fppolicy").lookup_ip({
         ip      = ip,
@@ -2572,7 +2495,7 @@ end
 -- percent-encoding (e.g. /wp-%6cogin.php). ngx.var.uri stays the WAF/excludes
 -- source; only the decision RPC additionally carries the query.
 local ua_raw   = ngx.var.http_user_agent or ""
-local country  = geo_country_cached(ip)
+local country  = geo_country(ip)
 local qs_raw    = ngx.var.args or ""
 -- plain: the raw request target IS the decoded path (no escapes, dot
 -- segments, `//`) and there is no query. The daemon lifts the crawler files

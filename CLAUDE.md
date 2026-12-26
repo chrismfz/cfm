@@ -855,9 +855,9 @@ decisions, the body burn-in's `BURNIN_ENFORCE_IDS`).
   `internal/enrich/mmdb_testutil_test.go` (spec-valid `.mmdb` at test time;
   `TestHotSwapNeverReadsAClosedReader`).
 - **Both geo schemas must be read everywhere**: MaxMind's and IPLocate's flat
-  one land under the GeoLite2 file names, and both readers (`geodb.go`,
-  `cfm_geo.lua`) must read both (for a long time neither read IPLocate's and
-  the node silently had no geo). Measure a third-party schema on the REAL file,
+  one land under the GeoLite2 file names, and every reader (`geodb.go`,
+  `internal/edgegeo`, which makes cfm-edge's table) must read both (for a long
+  time none read IPLocate's and the node silently had no geo). Measure a third-party schema on the REAL file,
   never from its docs (IPLocate's `asn` is a string; a typed-`uint` decode
   failed the whole record).
 

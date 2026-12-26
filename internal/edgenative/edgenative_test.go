@@ -33,34 +33,16 @@ func TestGeoNative(t *testing.T) {
 		"":                                     false,
 		GeoNativeLine:                          true,
 		"a b; # note\n" + GeoNativeLine + "\n": true,
-		"map 1 $cfm_geo_native {\n  default \"on\"; # x\n}\n": true,
-		"# " + GeoNativeLine + "\n":                           false,
-		"map 1 $cfm_geo_native { default off; }":              false,
-		"map 1 $cfm_geo_native_x { default on; }":             false,
-		"map 1 $cfm_geo_native {\n# default on;\n}\n":         false,
+		"map 1 $cfm_geo_native {\n  default \"on\"; # x\n}\n":      true,
+		"# " + GeoNativeLine + "\n":                                false,
+		"map 1 $cfm_geo_native { default off; }":                   false,
+		"map 1 $cfm_geo_native_x { default on; }":                  false,
+		GeoNativeLine + "\nmap 1 $cfm_geo_alone { default on; }\n": true, // an older drop-in
+		"map 1 $cfm_geo_native {\n# default on;\n}\n":              false,
 	} {
 		if GeoNative([]byte(conf)) != want {
 			t.Errorf("%q: want %v", conf, want)
 		}
-	}
-}
-
-func TestGeoAlone(t *testing.T) {
-	for conf, want := range map[string]bool{
-		"":            false,
-		GeoAloneLine:  false, // the table does not decide
-		GeoNativeLine: false,
-		GeoNativeLine + "\n" + GeoAloneLine + "\n":                true,
-		GeoAloneLine + "\n" + GeoNativeLine:                       true,
-		GeoNativeLine + "\n# " + GeoAloneLine:                     false,
-		GeoNativeLine + "\nmap 1 $cfm_geo_alone { default off; }": false,
-	} {
-		if GeoAlone([]byte(conf)) != want {
-			t.Errorf("%q: want %v", conf, want)
-		}
-	}
-	if !GeoNative([]byte(GeoNativeLine + "\n" + GeoAloneLine)) {
-		t.Error("alone hides native")
 	}
 }
 
@@ -126,14 +108,14 @@ func TestFetch(t *testing.T) {
 		}
 	}
 
-	reply = native(200, `{"ts":1,"native":{"v":1,"geo":{"state":"shadow","reader_slot":true,"table":{"gen":3,"country":{"from":"MaxMind","build":5},"asn":{"from":"absent","build":0}},"trouble":null}},"lua_geo":{"mode":"init_lookup","build":5,"opened_at":1.5},"geo_compare":{"since":9,"v4":{"agree":7,"agree_none":1},"v6":{"differ":2}},"geo_decides":{"by":"native","native":32,"lua":3,"lua_at":8},"client_deny":{"mode":"log","entries":2,"agree_none":4,"ok_at":12.5}}`)
+	reply = native(200, `{"ts":1,"native":{"v":1,"geo":{"state":"shadow","reader_slot":true,"table":{"gen":3,"country":{"from":"MaxMind","build":5},"asn":{"from":"absent","build":0}},"trouble":null}},"geo_decides":{"by":"native","native":32,"none":3,"none_at":8},"client_deny":{"mode":"log","entries":2,"agree_none":4,"ok_at":12.5}}`)
 	st, err := Fetch(context.Background(), port)
 	if err != nil || st.Native.Geo.Table.Gen != 3 || st.Native.Geo.Table.Country.Build != 5 || st.Native.Geo.Trouble != nil ||
-		st.Compare.V4.Agree != 7 || st.Compare.Differ() != 2 || st.LuaGeo.Build != 5 || *st.Decides != (Decides{By: "native", Native: 32, Lua: 3, LuaAt: 8}) || *st.ClientDeny != (ClientDeny{Mode: "log", Entries: 2, AgreeNone: 4, OKAt: 12.5}) {
+		*st.Decides != (Decides{By: "native", Native: 32, None: 3, NoneAt: 8}) || *st.ClientDeny != (ClientDeny{Mode: "log", Entries: 2, AgreeNone: 4, OKAt: 12.5}) {
 		t.Errorf("%+v %v", st, err)
 	}
 	reply = native(200, `{"ts":1,"not_reported":"no such function"}`)
-	if st, err = Fetch(context.Background(), port); err != nil || st.Native != nil || st.NotReported == "" || st.Compare != nil {
+	if st, err = Fetch(context.Background(), port); err != nil || st.Native != nil || st.NotReported == "" {
 		t.Errorf("not reported: %+v %v", st, err)
 	}
 	reply = native(403, `{"error":"forbidden"}`)

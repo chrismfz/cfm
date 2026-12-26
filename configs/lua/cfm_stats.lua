@@ -301,26 +301,6 @@ local function throttle_stats(d)
   }
 end
 
--- geocache_stats reports capacity pressure on the dedicated geo dict (F25).
--- It intentionally does NOT enumerate keys (no get_keys), so it never takes the
--- geo dict lock on the hot geo path — capacity()/free_space() are cheap counters.
--- Geo entries are a single namespace (geo|<ip>), so no per-plane breakdown is
--- needed. Under a high-distinct-IP flood this is the dict now under eviction
--- pressure (by design — see cfm.lua), so surfacing its used_pct alongside its
--- sibling decision dict gives the operator that visibility.
-local function geocache_stats(d)
-  if not d then return { error = "dict_not_found" } end
-  local cap  = d:capacity()
-  local free = d:free_space()
-  local used = cap - free
-  return {
-    capacity_bytes = cap,
-    free_bytes     = free,
-    used_bytes     = used,
-    used_pct       = cap > 0 and math.floor(used / cap * 1000) / 10 or 0,
-  }
-end
-
 -- cfm-edge's own certificate store (cfm_certs.lua).
 local function certs_stats()
   local ok, cc = pcall(require, "cfm_certs")
@@ -331,8 +311,8 @@ local function certs_stats()
   return oks and st or { error = "cfm_certs_failed" }
 end
 
--- What cfm-edge's native module does, and how its country compares with the
--- Lua's (cfm_native.lua).
+-- What cfm-edge's native module does, and who decides the country
+-- (cfm_native.lua).
 local function native_stats()
   local ok, native = pcall(require, "cfm_native")
   if not ok or type(native) ~= "table" then return { error = "module_load_failed" } end
@@ -345,7 +325,6 @@ function _M.stats()
     nginx     = nginx_worker_info(),
     certs     = certs_stats(),
     decisions = decisions_stats(ngx.shared.cfm_decisions),
-    geocache  = geocache_stats(ngx.shared.cfm_geocache),
     cache     = cache_stats(ngx.shared.cfm_cache_stats),
     throttle  = throttle_stats(ngx.shared.cfm_cache_stats),
     waf       = waf_config(),

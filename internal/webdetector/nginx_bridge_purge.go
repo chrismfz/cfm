@@ -5,8 +5,7 @@
 // A blocklist/firewall unblock does NOT touch the WAF enforcement state that
 // lives in the edge layer: the Go-side per-IP challenge/block map, the
 // per-IP entries in the `cfm_decisions` shared dict (throttle token buckets,
-// decision cache, solved-ok touch, waf-push cooldown), and the per-IP country
-// code in the `cfm_geocache` dict. A user can therefore stay stuck behind a
+// decision cache, solved-ok touch, waf-push cooldown). A user can therefore stay stuck behind a
 // challenge/throttle while every blocklist search for their IP comes back empty.
 //
 // ForceUnblock clears both: ClearIP() drops the Go-side challenge/block state,
@@ -101,7 +100,7 @@ type purgeSharedResponse struct {
 }
 
 // purgeShared calls the local nginx /cfm-admin/purge-ip endpoint, which deletes
-// the per-IP keys from the cfm_decisions and cfm_geocache shared dicts and
+// the per-IP keys from the cfm_decisions shared dict and
 // returns per-plane counts. Authenticated with the same bridge token nginx
 // already trusts.
 func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
@@ -150,7 +149,7 @@ func (b *NginxBridge) purgeShared(ip string) ([]unblock.WAFFinding, error) {
 	// Map non-zero per-plane counts to findings. The plane names mirror the
 	// shared-dict key namespaces in configs/lua/cfm_purge.lua.
 	findings := make([]unblock.WAFFinding, 0, len(pr.Deleted))
-	for _, plane := range []string{"throttle", "decision_cache", "geo", "ok_touch", "wafpush", "panel", "clearance_revoke"} {
+	for _, plane := range []string{"throttle", "decision_cache", "ok_touch", "wafpush", "panel", "clearance_revoke"} {
 		if n := pr.Deleted[plane]; n > 0 {
 			detail := fmt.Sprintf("%d key", n)
 			if n != 1 {

@@ -154,7 +154,6 @@ function H.run(req)
   else
     package.preload["cfm_cache"] = function() error("no") end
   end
-  package.preload["cfm_geo"] = function() error("no") end
   package.loaded["cfm_tlsfp"] = { value = function() return req.fp_action and "fpraw" or nil end }
   package.loaded["cfm_fppolicy"] = { lookup = function() return req.fp_action or "", "fp1" end }
   package.loaded["cfm_cfg"] = nil

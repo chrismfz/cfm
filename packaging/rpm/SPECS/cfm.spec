@@ -24,7 +24,6 @@ Requires(post): systemd
 Requires(preun): systemd
 Requires(postun): systemd
 Requires(pre): shadow-utils
-Requires: libmaxminddb-devel
 # The edge config has cfm-edge's own certificate store (own=on) and no Lua one:
 # an older cfm-edge refuses it. The first build with own= (cfm-edge #116). Only
 # where cfm-edge is installed; dnf then upgrades both together.

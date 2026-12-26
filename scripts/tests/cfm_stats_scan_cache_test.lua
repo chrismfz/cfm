@@ -97,7 +97,7 @@ do
   local tail = src:sub(at)
   local function stats(shared)
     local env = setmetatable({ _M = {}, ngx = { now = function() return 1 end, shared = shared } }, { __index = _G })
-    for _, n in ipairs({ "nginx_worker_info", "decisions_stats", "geocache_stats", "cache_stats", "throttle_stats", "waf_config" }) do
+    for _, n in ipairs({ "nginx_worker_info", "decisions_stats", "cache_stats", "throttle_stats", "waf_config" }) do
       env[n] = function() return {} end
     end
     local fn = assert(loadstring(tail)); setfenv(fn, env)
