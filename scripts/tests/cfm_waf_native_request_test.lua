@@ -1,4 +1,4 @@
--- Tests for cfm_waf_native_request.lua: the rules on a request without its body, one
+-- Tests for cfm_waf_native_request.lua: the rules on a request and its body's start, one
 -- call to cfm-edge's engine (cfm_waf_request_v1) at check()'s start and one comparison
 -- with the Lua's own answers at its end. The engine here is a Lua function behind the
 -- same C structs: what it is given, what each of its answers counts as, the lines, and
@@ -8,7 +8,7 @@
 local logged, now = {}, 1000
 _G.ngx = {
   now           = function() return now end,
-  decode_base64 = function(_) return nil end,
+  decode_base64 = function(s) return s:find("^PD9waHAg") and "<?php system($_GET[1]);?>" or nil end,
   log           = function(_, ...) logged[#logged + 1] = table.concat({ ... }) end,
   ERR           = 0, WARN = 1, INFO = 2,
   ctx           = {},
@@ -21,6 +21,7 @@ local ffi = require("ffi")
 local waf = require("cfm_waf")
 local req = require("cfm_waf_native_request")
 local det = require("cfm_waf_detectors")
+local util = require("cfm_waf_util")
 -- the live config: get_config() returns a copy
 local cfg
 for i = 1, 20 do
@@ -44,7 +45,10 @@ do
 end
 
 local IDS = { 101, 102, 103, 104, 201, 202, 302, 306, 308, 310, 312, 313, 314, 315, 316, 317, 320, 321, 332, 335,
-              336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613, 801, 10012, 10023, 10032 }
+              336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613, 801, 10012, 10023, 10032,
+              301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605, 606, 611,
+              701, 702 }
+table.sort(IDS)
 local NAME = req.MODE
 for _, id in ipairs(IDS) do
   check(waf.rule_id_for(NAME[id]) == id and cfg[NAME[id]] ~= nil, "rule " .. id .. "'s mode: " .. tostring(NAME[id]))
@@ -61,7 +65,8 @@ local function str(s) return s.data ~= nil and ffi.string(s.data, s.len) or nil 
 local function engine(r, i, o)
   calls = calls + 1
   got = { r = r, size = i.size, out = o.size, max = i.max_headers, method = str(i.method), uri = str(i.uri),
-          raw = str(i.raw_uri), query = str(i.query), host = str(i.host), cookie = str(i.cookie) }
+          raw = str(i.raw_uri), query = str(i.query), host = str(i.host), cookie = str(i.cookie),
+          body = str(i.body), budget = tonumber(i.body_budget) }
   if say.ret then return say.ret end
   if say.raise then error(say.raise) end
   local hits, nr = say.hits or {}, say.nr or {}
@@ -111,6 +116,14 @@ do
   end
   -- the panel's gate passes no raw_uri, and an empty value is one
   check(got.raw == nil and got.host == nil and got.query == "" and got.cookie == "", "not said is NULL, empty is empty")
+  -- the body, and as much of it as the Lua's own texts take
+  check(got.body == "" and got.budget == 2048, "no body: " .. tostring(got.body) .. ", " .. got.budget)
+  for ct, want in pairs({ ["application/json"] = 32768, ["application/x-www-form-urlencoded"] = 8192,
+                           ["text/csv"] = 2048 }) do
+    ask({ uri = "/a", method = "POST", body = "a\0b", headers = { ["content-type"] = ct } })
+    check(got.body == "a\0b" and got.budget == want and got.budget == util.body_budget({ ["content-type"] = ct }),
+      "the body as " .. ct .. ": " .. got.budget)
+  end
   -- the body burn-in's second pass is the same request
   local n = calls
   ask({ uri = "/a", burnin_pass = true })
@@ -154,6 +167,22 @@ for id, t in pairs({ -- the query's: the engine's tag is the twin's
   [317] = { "a=`id`", "PAY_BACKTICK" }, [320] = { "a=${jndi:x}", "RCE" }, [332] = { "a=system($_GET[1])", "SUPERGLOBAL" },
   [335] = { "f=/etc/passwd", "LFI_ABS" }, [801] = { "debug=1", "DBG_DEBUG" },
 }) do HIT[id] = { { uri = "/x", args = t[1] }, t[2], "", t[2] } end
+-- the query's and the body's
+local FORM = { ["content-type"] = "application/x-www-form-urlencoded" }
+for id, t in pairs({
+  [301] = { "a=1' or 1=1", "SQLI" }, [303] = { "a[__proto__]=1", "JS_PROTO_PROTO" }, [305] = { "f=php://input", "WRAP_PHP" },
+  [309] = { "a=1 and sleep(5)", "SQLI_LEXICAL" }, [318] = { "GLOBALS[a]=1", "globals" },
+  [319] = { "a=1 union all select 1", "SQLI_UNION_VARIANT" }, [322] = { "c=bash -i >& /dev/tcp/1", "BASH_TCP" },
+  [323] = { "c=crontab -e", "CRONTAB_EDIT" }, [324] = { "c=insmod /tmp/x", "INSMOD_TMP" },
+  [325] = { "c=certutil.exe -urlcache", "CERTUTIL_URLCACHE" }, [326] = { "a=rO0ABXNy", "B64_PREFIX" },
+  [327] = { "c=xmrig -o x", "XMRIG_O" }, [328] = { "a=${jndi:ldap://x", "JNDI" },
+  [331] = { "c=;echo a > x.php", "REDIRECT_TO_EXEC" }, [334] = { "a=/*!50000select", "EXEC_COMMENT" }, [601] = { "a=\1", "CTRL_CHARS" },
+  [605] = { "a=%0d%0aSet-Cookie:x", "CRLF_URL_ENCODED" }, [606] = { "a=1 GET /a HTTP/1.1", "SMUG_GET" }, [611] = { "a=%c0%af", "UTF8_OVERLONG" },
+  [701] = { "u=gopher://x", "SSRF_GOPHER" }, [702] = { "u=https://x.ngrok.io/", "NGROK" },
+}) do HIT[id] = { { uri = "/x", args = t[1] }, t[2], "", t[2] } end
+HIT[304] = { { uri = "/x", method = "POST", headers = FORM, body = "a=PD9waHAgc3lzdGVtKCRfR0VUWzFdKTs/Pg==" }, "B64_SUPERGLOBAL", "", "B64_SUPERGLOBAL" }
+HIT[307] = { { uri = "/x", method = "POST", body = '<!DOCTYPE a [<!ENTITY b SYSTEM "file:///etc/passwd">]>' }, "XXE_SYSTEM", "", "XXE_SYSTEM+EXTERNAL", 1 }
+HIT[330] = { { uri = "/x", method = "POST", headers = FORM, body = "a=<script>alert(1)</script>" }, "SCRIPT_TAG", "", "SCRIPT_TAG" }
 local function copy(t)
   local c = {}
   for k, v in pairs(t) do c[k] = v end
@@ -172,7 +201,9 @@ for id, t in pairs(HIT) do
   if id == 613 then other = 604 end
   -- the engine names the header here, and any will do
   local renamed = id == 308 or id == 321
-  local clean = id == 602 and { host = "a.gr" } or {}
+  local clean = { uri = "/a", headers = id == 602 and { host = "a.gr" } or {} }
+  -- these run on a POST with a body only
+  if id == 304 or id == 307 or id == 330 then clean.method, clean.body = "POST", "a=1" end
   local function one(c, answer)
     fresh()
     set_only({ id, other or nil })
@@ -189,7 +220,7 @@ for id, t in pairs(HIT) do
   c, n, r, line = one(t[1], {})
   check(c == "lua_only1" and n == 1 and line:find("rule=" .. id .. " lua=" .. t[4] .. " native=- ", 1, true),
     s .. ", only the Lua: " .. c .. " " .. tostring(line))
-  c, n, r, line = one({ uri = "/a", headers = clean }, { hits = { { id, t[2], t[3], t[5] } } })
+  c, n, r, line = one(clean, { hits = { { id, t[2], t[3], t[5] } } })
   check(c == "native_only1" and n == 1 and r == nil and line:find("lua=- native=" .. t[4] .. " ", 1, true),
     s .. ", only the engine: " .. c .. " " .. tostring(line))
   c, n, r, line = one(t[1], { hits = { { id, "OTHER", "other" } } })
@@ -197,7 +228,7 @@ for id, t in pairs(HIT) do
   else check(c == "other_tag1" and n == 1, s .. ", another tag: " .. c) end
   c, n = one(t[1], { nr = { id } })
   check(c == "nr1" and n == 0, s .. ", not reported: " .. c)
-  c, n = one({ uri = "/a", headers = clean }, {})
+  c, n = one(clean, {})
   check(c == "" and n == 0 and req._sum.clean == 1, s .. ", neither: " .. c)
   -- the twin switched off: it has no answer, and the engine's is no disagreement
   fresh()
@@ -266,8 +297,12 @@ do
   -- at another limit the rules whose twin reads it are asked, not compared, and named under off=
   local max = cfg.max_scan_len
   set_only({ 101, 312, 602 })
-  local BY_LINE, BY_ARGS = "101,103,302,306,320,332,335", "306,310,312,313,314,315,316,317,335,801"
-  local BOTH = "101,103,302,306,310,312,313,314,315,316,317,320,332,335,801"
+  local BY_LINE = "101,103,301,302,303,304,305,306,307,309,318,319,320,322,323,324,"
+    .. "325,326,327,328,330,331,332,334,335,601,605,606,611,701,702"
+  local BY_ARGS = "301,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,322,"
+    .. "323,324,325,326,327,328,330,331,334,335,601,605,606,611,701,702,801"
+  local BOTH = "101,103,301,302,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,320,"
+    .. "322,323,324,325,326,327,328,330,331,332,334,335,601,605,606,611,701,702,801"
   for _, c in ipairs({ { 4096, max, 30, BY_LINE, "", "lua_only1" }, { len, 1024, 27, BY_ARGS, "lua_only1", "" },
                        { len, 4096, 27, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 22, BOTH, "", "" } }) do
     cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
@@ -302,6 +337,41 @@ do
   ask({ uri = "/.env", host = host }, { hits = { { 104, "ENV", ".env" } } })
   check(counts(104) == "" and req._sum.clean == 1, "the web disk's file: " .. counts(104))
   package.loaded["cfm_panel_hosts"] = nil
+end
+
+-- ── What stays in the Lua: who posts markup, a plugin's ftp:// address; and a header's name
+do
+  local function one(id, c, answer)
+    fresh()
+    set_only({ id })
+    local n = #logged
+    ask(c, answer)
+    return counts(id), lines("kind=waf_parity rule=" .. id .. " ", n)[1]
+  end
+  local mark = { hits = { { 330, "SCRIPT_TAG", "" } } }
+  local post = { uri = "/x", method = "POST", headers = FORM, body = "a=<script>alert(1)</script>" }
+  for k, v in pairs({ cookie = "wordpress_logged_in_x=1", uri = "/administrator/index.php",
+                      headers = { authorization = "Basic x" } }) do
+    local c = copy(post)
+    c[k] = v
+    check(one(330, c, mark) == "" and req._sum.clean == 1, "330 by its " .. k .. ": " .. counts(330))
+  end
+  local ftp = { hits = { { 701, "SSRF_FTP", "" } } }
+  check(one(701, { uri = "/wp-admin/a.php", args = "u=ftp://x" }, ftp) == "" and one(701, { uri = "/a", args = "u=ftp://x" }, ftp)
+    == "agree1", "701, an ftp:// address: " .. counts(701))
+  check(one(701, { uri = "/wp-admin/a.php", args = "u=gopher://x" }, { hits = { { 701, "SSRF_GOPHER", "" } } }) == "agree1",
+    "701, another one there: " .. counts(701))
+  -- 307: where the entity is from is half of its answer (without it a block is none)
+  local c, l = one(307, copy(HIT[307][1]), { hits = { { 307, "XXE_SYSTEM", "", 0 } } })
+  check(c == "other_tag1" and l:find("lua=XXE_SYSTEM+EXTERNAL native=XXE_SYSTEM ", 1, true), "307 without its number: " .. tostring(l))
+  -- 328: of two headers the Lua names either one; a header is not the query
+  local two = { uri = "/", headers = { ["x-a"] = "${jndi:ldap://x", ["x-b"] = "${${lower:j}ndi:x" } }
+  check(one(328, two, { hits = { { 328, "LOWER:HDR:x-c", "" } } }) == "agree1", "328 of two headers: " .. counts(328))
+  check(one(328, two, { hits = { { 328, "ENV:HDR:x-a", "" } } }) == "other_tag1", "328, one that never challenges: " .. counts(328))
+  local weak = { uri = "/", headers = { ["x-a"] = "${env:a}" } }
+  check(one(328, weak, { hits = { { 328, "SYS:HDR:x-b", "" } } }) == "agree1", "328 of two that never do: " .. counts(328))
+  check(one(328, weak, { hits = { { 328, "JNDI:HDR:x-a", "" } } }) == "other_tag1", "328, one that may: " .. counts(328))
+  check(one(328, two, { hits = { { 328, "JNDI", "" } } }) == "other_tag1", "328 of the query: " .. counts(328))
 end
 
 -- ── An answer that is none, and errors ───────────────────────────────────────
@@ -388,7 +458,7 @@ do
   now = now + 1
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=36 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=60 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
@@ -429,7 +499,7 @@ do
     set_only(id == 613 and { 604, 613 } or { id })
     local c = copy(HIT[id][1])
     c.headers = copy(c.headers or {})
-    local carrier = id == 308 and "x-a" or "authorization"
+    local carrier = (id == 308 or id == 330) and "x-a" or "authorization"
     c.headers.cookie = "sid=S3cret"
     c.headers[carrier] = (c.headers[carrier] or "Basic") .. " S3cret"
     if c.raw_uri then c.raw_uri = c.raw_uri .. "?token=S3cret" end

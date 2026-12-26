@@ -5,12 +5,34 @@
 -- 425, 430, 432, 434, 437 and 438, whose rules are needles and patterns: here only);
 -- this is the same question in CFM's CI, so that a change to a twinned function
 -- fails with the change, not when the edge's shadow disagrees later.
+-- ngx.decode_base64: padding or none, nothing else than the alphabet
+local digit = {}
+for i = 1, 64 do
+  digit[("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"):byte(i)] = i - 1
+end
+local function decode_base64(s)
+  s = s:match("^[^=]*")
+  if #s % 4 == 1 then return nil end
+  local out, bits, n = {}, 0, 0
+  for i = 1, #s do
+    local d = digit[s:byte(i)]
+    if not d then return nil end
+    bits, n = bits * 64 + d, n + 6
+    if n >= 8 then
+      n = n - 8
+      local low = 2 ^ n
+      out[#out + 1] = string.char(math.floor(bits / low))
+      bits = bits % low
+    end
+  end
+  return table.concat(out)
+end
 _G.ngx = {
-  now = function() return 1000 end, log = function() end, decode_base64 = function() return nil end,
+  now = function() return 1000 end, log = function() end, decode_base64 = decode_base64,
   ERR = 0, WARN = 1, INFO = 2, ctx = {}, var = {},
 }
 package.path = "configs/lua/?.lua;" .. package.path
-require("cfm_waf") -- gives the detectors their config
+local waf = require("cfm_waf") -- gives the detectors their config
 local util = require("cfm_waf_util")
 local det = require("cfm_waf_detectors")
 
@@ -203,6 +225,34 @@ local ask = {
   rule_801 = headed(function(_, _, _, _, q) return det.detect_debug_toggles(q, args(q)) end),
 }
 
+-- The query's and the body's (engine 10) on a whole request: the body behind its length,
+-- then the request as above. All of check() with these rules alone, each at a mode that ends
+-- nothing; its answer is every hit, "<id>=<reason>" (`/1`: 307's entity is from elsewhere).
+local BODY = {}
+for _, k in ipairs({ "sqli", "js_proto", "b64_injection", "php_wrappers", "xxe", "sqli_blind_lexical", "superglobal_override",
+                     "sqli_union_variant", "reverse_shell", "persistence", "rootkit_artifacts", "lolbin",
+                     "java_deserialize", "coinminer", "log4shell", "xss_body", "shell_write_exec", "sqli_shape",
+                     "ctrl_chars", "crlf_injection", "http_smuggling", "bad_utf8", "ssrf", "c2_tunnel" }) do
+  BODY[assert(waf.rule_id_for("rule_" .. k), k)] = "rule_" .. k
+end
+local function whole(s, want)
+  local n, e = s:match("^(%d+):()")
+  local body = s:sub(e, e + n - 1)
+  return headed(function(h, method, uri, raw, query)
+    local _, _, _, _, hits = waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = body, headers = h,
+      host = "example.gr", ip = "192.0.2.1", cookie = util.header_string(h.cookie) })
+    local out = {}
+    for _, x in ipairs(hits or {}) do
+      if BODY[x.waf_rule_id] then
+        out[#out + 1] = x.waf_rule_id .. "=" .. x.reason
+          .. (x.waf_rule_id == 307 and det.xxe_external_entity(body) and "/1" or "")
+      end
+    end
+    table.sort(out)
+    return table.concat(out, " ")
+  end)(s:sub(e + n), want)
+end
+
 local function unhex(h)
   return (h:gsub("%x%x", function(b) return string.char(tonumber(b, 16)) end))
 end
@@ -261,6 +311,38 @@ for l in f:lines() do
   end
 end
 f:close()
+do
+  for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
+  for _, k in pairs(BODY) do waf.set_rule(k, "challenge_v2") end
+  local hits, n, clean = {}, 0, 0
+  for l in io.lines("scripts/tests/fixtures/waf_native_body.tsv") do
+    if l:sub(1, 1) ~= "#" then
+      local h, want = l:match("^(%x+)\t(.*)$")
+      assert(h, "a line this test cannot read: " .. l:sub(1, 80))
+      local got = whole(unhex(h), want)
+      n = n + 1
+      if want == "" then clean = clean + 1 end
+      -- two headers with a lookup: either one (as any_of above)
+      if (got:gsub(":HDR:%S+", "")) ~= (want:gsub(":HDR:%S+", "")) then
+        fails = fails + 1
+        if fails <= 20 then
+          io.stderr:write(("FAIL: request %s: the Lua says %q, the engine %q\n"):format(h:sub(1, 200), got, want))
+        end
+      end
+      for id in (" " .. want):gmatch(" (%d+)=") do hits[tonumber(id)] = (hits[tonumber(id)] or 0) + 1 end
+    end
+  end
+  if n < 1500 or clean < 200 then
+    fails = fails + 1
+    io.stderr:write(("FAIL: %d requests, %d of them clean\n"):format(n, clean))
+  end
+  for id in pairs(BODY) do
+    if (hits[id] or 0) < 16 then
+      fails = fails + 1
+      io.stderr:write(("FAIL: rule %d: %d hits in the fixture\n"):format(id, hits[id] or 0))
+    end
+  end
+end
 -- positive evidence: every twin was asked, with every kind of answer
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }

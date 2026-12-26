@@ -1,10 +1,12 @@
--- cfm_waf_native_request: cfm-edge's native WAF engine asked about a request without
--- its body (cfm-edge NATIVE-WAF-REQUEST.md), in shadow. The Lua decides.
+-- cfm_waf_native_request: cfm-edge's native WAF engine asked about a request and what
+-- the Lua holds of its body (cfm-edge NATIVE-WAF-REQUEST.md), in shadow. The Lua decides.
 --
 -- NATIVE: rules 104, 336, 410, 413, 602 and 612 (engine 7) and 102, 103, 201, 202, 308,
 -- 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine 8), and 101, 302,
 -- 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9: the query) are at stage 1
--- (shadow) since 2026-12-26. RULES below holds them; cfm_waf.lua's CFG.native_source
+-- (shadow) since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330,
+-- 331, 334, 601, 605, 606, 611, 701 and 702 (engine 10: the query and the body) since
+-- 2026-12-27. RULES below holds them; cfm_waf.lua's CFG.native_source
 -- switches each.
 --
 -- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
@@ -22,7 +24,7 @@
 --   [cfm_waf] kind=waf_request_summary v=1 window= start= rules=<asked> not_loaded=<ids>
 --     off=<ids> asked= clean= more_headers= no_answer= raised= error=
 --     r<id>=<agree>/<other_tag>/<lua_only>/<native_only>/<nr>/<not_run> ...
--- off: the twin is `disabled`, or (103 and the query's rules) reads to another limit than
+-- off: the twin is `disabled`, or (103 and the query's and the body's rules) reads to another limit than
 -- the engine, so nothing is compared. clean: no hit of an asked rule on
 -- either side; also where a twin did not run, so it is no count of comparisons of one rule.
 -- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
@@ -102,17 +104,67 @@ local RULES = {
   [332] = same,
   [335] = same,
   [801] = same,
+  -- the query's and the body's
+  [301] = same,
+  [303] = same,
+  [304] = same,
+  [305] = same,
+  -- 1: the entity is from elsewhere, without which a block is none
+  [307] = function(tag, _, _, n) return n == 1 and tag .. "+EXTERNAL" or tag end,
+  [309] = same,
+  [318] = same,
+  [319] = same,
+  [322] = same,
+  [323] = same,
+  [324] = same,
+  [325] = same,
+  [326] = same,
+  [327] = same,
+  [328] = same,
+  -- who is logged in, or in a CMS's admin pages, is known here only
+  [330] = function(tag, _, ctx)
+    if det.xss_body_admin_request(ctx.uri or "", ctx.cookie or "", ctx.headers or {}, ctx.host) then return nil end
+    return tag
+  end,
+  [331] = same,
+  [334] = same,
+  [601] = same,
+  [605] = same,
+  [606] = same,
+  [611] = same,
+  -- an ftp:// address among a WordPress plugin's own settings
+  [701] = function(tag, _, ctx)
+    if tag == "SSRF_FTP" and (ctx.uri or ""):find("^/wp%-admin/") then return nil end
+    return tag
+  end,
+  [702] = same,
 }
 _M.RULES = RULES
 -- Their twins walk the headers in no fixed order: of two that match either may be named,
 -- so that both sides hit is all there is to compare.
 local ANY_NAME = { [308] = true, [321] = true }
+-- 328 so for the headers alone: "<kind>:HDR:<name>", and two of them may differ in kind,
+-- but not in whether it is one of those that never challenge: the Lua looks for the others
+-- in all of them first.
+local WEAK_328 = { NESTED = true, ENV = true, SYS = true, MAIN = true, DATE = true, BASE64 = true }
+local function same_hit(id, a, b)
+  if a == b or ANY_NAME[id] then return true end
+  if id ~= 328 then return false end
+  local ka, kb = a:match("^(.-):HDR:"), b:match("^(.-):HDR:")
+  return ka ~= nil and kb ~= nil and WEAK_328[ka] == WEAK_328[kb]
+end
 -- How much the engine reads of a path or a query, and (some rules) of a query. Where the
 -- twin reads another length (uri_scan_len, max_scan_len), a rule is not compared.
 local LINE_READ, ARGS_READ = 8192, 2048
 local BY_LINE = { [101] = true, [103] = true, [302] = true, [306] = true, [320] = true, [332] = true, [335] = true }
 local BY_ARGS = { [306] = true, [310] = true, [312] = true, [313] = true, [314] = true, [315] = true, [316] = true,
                   [317] = true, [335] = true, [801] = true }
+-- The query's and the body's read texts made to both. (The body's own length, by its type,
+-- is given with each request: util.body_budget.)
+for _, id in ipairs({ 301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605,
+                      606, 611, 701, 702 }) do
+  BY_LINE[id], BY_ARGS[id] = true, true
+end
 local function other_limit(id)
   return BY_LINE[id] and tonumber(CFG.uri_scan_len or CFG.max_scan_len) ~= LINE_READ
     or BY_ARGS[id] and tonumber(CFG.max_scan_len) ~= ARGS_READ
@@ -132,7 +184,15 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [312] = "rule_cmd_payload_semi_cmd", [313] = "rule_cmd_payload_pipe_wget",
                [314] = "rule_cmd_payload_pipe_curl", [315] = "rule_cmd_payload_pipe_bash",
                [316] = "rule_cmd_payload_pipe_sh", [317] = "rule_cmd_payload_backtick", [320] = "rule_rce",
-               [332] = "rule_php_code_args", [335] = "rule_probe_marker", [801] = "rule_debug_toggles" }
+               [332] = "rule_php_code_args", [335] = "rule_probe_marker", [801] = "rule_debug_toggles",
+               [301] = "rule_sqli", [303] = "rule_js_proto", [304] = "rule_b64_injection",
+               [305] = "rule_php_wrappers", [307] = "rule_xxe", [309] = "rule_sqli_blind_lexical",
+               [318] = "rule_superglobal_override", [319] = "rule_sqli_union_variant",
+               [322] = "rule_reverse_shell", [323] = "rule_persistence", [324] = "rule_rootkit_artifacts",
+               [325] = "rule_lolbin", [326] = "rule_java_deserialize", [327] = "rule_coinminer",
+               [328] = "rule_log4shell", [330] = "rule_xss_body", [331] = "rule_shell_write_exec",
+               [334] = "rule_sqli_shape", [601] = "rule_ctrl_chars", [605] = "rule_crlf_injection",
+               [606] = "rule_http_smuggling", [611] = "rule_bad_utf8", [701] = "rule_ssrf", [702] = "rule_c2_tunnel" }
 _M.MODE = MODE
 -- as cfm_waf's rule_mode: anything else is `disabled`
 local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
@@ -163,6 +223,8 @@ typedef struct { const unsigned char *data; size_t len; } cfm_waf_str_t;
 typedef struct {
   uint32_t size, max_headers;
   cfm_waf_str_t method, uri, raw_uri, query, host, cookie;
+  cfm_waf_str_t body;
+  size_t body_budget;
 } cfm_waf_request_t;
 typedef struct {
   uint32_t id, number, flags, offset;
@@ -182,7 +244,7 @@ local apart = {}        -- loaded, and not compared: another limit here than the
 local started, on = false, false
 local errors = 0
 local ffi, C_ask, C_loaded, get_request, inp, out
-local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie -- inp's strings
+local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body -- inp's strings
 local sum = { window = -1 }
 _M._sum = sum -- for tests
 
@@ -275,8 +337,8 @@ local function start()
     end
     return
   end
-  i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie =
-    inp.method, inp.uri, inp.raw_uri, inp.query, inp.host, inp.cookie
+  i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body =
+    inp.method, inp.uri, inp.raw_uri, inp.query, inp.host, inp.cookie, inp.body
   on = true
 end
 
@@ -299,6 +361,9 @@ local function ask(ctx)
   give(i_query, ctx.args or "")
   give(i_host, ctx.host)
   give(i_cookie, ctx.cookie or "")
+  -- an engine before 10 does not read these two
+  give(i_body, ctx.body or "")
+  inp.body_budget = math.min(util.body_budget(ctx.headers or {}), 1e9)
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
     count(n == -3 and "more_headers" or "no_answer")
@@ -331,7 +396,7 @@ local function settle(a, st, ctx)
     elseif tag or twin then
       any = true
       twin = twin or nil
-      if tag and twin and ANY_NAME[id] then tag = twin end
+      if tag and twin and same_hit(id, tag, twin) then tag = twin end
       side(id, tag == twin and "agree" or tag and twin and "other_tag" or twin and "lua_only" or "native_only")
       if tag ~= twin then parity(id, twin, tag, ctx.host, ctx.uri, WHY[id], ctx.raw_uri, ctx.headers or {}) end
     end

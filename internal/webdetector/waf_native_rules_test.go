@@ -61,7 +61,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 9
+const nativeEngineReleased = 10
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -80,7 +80,9 @@ var nativeLegFields = map[string]bool{
 var nativeVocab = map[string]map[string]int{
 	"target": {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2, "field": 2, "file_name": 2, "uri": 7,
 		"raw_uri": 7, "method": 8, "content_type": 8, "request": 8,
-		"query": 9, "scan_query": 9, "scan_query_nodata": 9, "scan_query_plus": 9, "scan_args": 9, "scan_args_wide": 9},
+		"query": 9, "scan_query": 9, "scan_query_nodata": 9, "scan_query_plus": 9, "scan_args": 9, "scan_args_wide": 9,
+		"body": 10, "scan_args_all": 10, "scan_body": 10, "scan_all": 10, "scan_post": 10, "scan_marks": 10,
+		"sql_query": 10, "sql_query_ws": 10, "sql_post": 10, "sql_post_ws": 10},
 	"transform": {"php": 1, "lowercase": 1, "lua_normalize": 2, "json_unescape_ascii": 2,
 		"json_doc_unescape_ascii": 5, "plus_to_space": 5,
 		"cut_query": 7, "basename": 7, "trim_tilde": 7},
@@ -94,35 +96,47 @@ var nativeVocab = map[string]map[string]int{
 		"bad_ua_score": 8, "shellshock_header": 8, "smuggling_lengths": 8, "header_flood": 8, "oversized_auth": 8,
 		"path_no_data_uri": 9, "cmd_param": 9, "cmd_payload_semi": 9, "cmd_payload_pipe_wget": 9, "cmd_payload_pipe_curl": 9,
 		"cmd_payload_pipe_bash": 9, "cmd_payload_pipe_sh": 9, "cmd_payload_backtick": 9, "php_code_args": 9, "lfi_abs": 9,
-		"oast_host": 9, "debug_toggles": 9},
+		"oast_host": 9, "debug_toggles": 9,
+		"string_tautology": 10, "number_tautology": 10, "union_operand": 10, "superglobal_key": 10, "b64_injection": 10, "xxe": 10,
+		"java_text": 10, "java_body": 10, "lookup_strong": 10, "lookup_weak": 10, "lookup_header_strong": 10, "lookup_header_weak": 10,
+		"control_query": 10, "control_body": 10, "crlf": 10, "request_line": 10, "utf8_query": 10, "utf8_body": 10,
+		"dword_address": 10, "tunnel_host": 10, "xss_body": 10, "shell_write": 10},
 	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7, "header_present": 8},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
 }
 
 // nativeRequestTargets: what a rule of phase `request` (engine 7, cfm-edge
-// NATIVE-WAF-REQUEST.md) can look at. It is asked before the body is read and has no
-// window: head, raw_max and scope are a body rule's.
+// NATIVE-WAF-REQUEST.md) can look at. Of the body it has what the Lua holds (engine 10),
+// in texts of their own length: head, raw_max and scope are a body rule's.
 var nativeRequestTargets = map[string]bool{
 	"uri": true, "header": true, "raw_uri": true, "method": true, "content_type": true, "request": true,
-	"query": true, "scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true}
+	"query": true, "scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true,
+	"body": true, "scan_args_all": true, "scan_body": true, "scan_all": true, "scan_post": true, "scan_marks": true,
+	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true}
 
-// nativeTextTargets: the texts the engine makes of a path and a query as the Lua's scan_str
-// and normalize do: decoded twice, in lower case.
+// nativeTextTargets: the texts the engine makes of a path, a query and a body as the Lua
+// does: decoded twice (but scan_marks's body), in lower case, the sql_ ones without comments.
 var nativeTextTargets = map[string]bool{
-	"scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true}
+	"scan_query": true, "scan_query_nodata": true, "scan_query_plus": true, "scan_args": true, "scan_args_wide": true,
+	"scan_args_all": true, "scan_body": true, "scan_all": true, "scan_post": true, "scan_marks": true,
+	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true}
 
-// nativeRequestChecks: the checks that read the target `request` (all the headers),
-// and nothing else reads it.
+// nativeRequestChecks: the checks that read the target `request` (all the headers, or for
+// crlf the query and the body), and nothing else reads it.
 var nativeRequestChecks = map[string]bool{
-	"bad_ua_score": true, "shellshock_header": true, "smuggling_lengths": true, "header_flood": true, "oversized_auth": true}
+	"bad_ua_score": true, "shellshock_header": true, "smuggling_lengths": true, "header_flood": true, "oversized_auth": true,
+	"lookup_header_strong": true, "lookup_header_weak": true, "crlf": true}
 
 // nativeHeadChecks: the others that only a rule of phase `request` may ask.
 var nativeHeadChecks = map[string]bool{
 	"long_path_segment": true, "raw_path_dotdot": true, "range_abuse": true, "content_type_anomaly": true, "php2shell_boundary": true,
 	"path_no_data_uri": true, "cmd_param": true, "cmd_payload_semi": true, "cmd_payload_pipe_wget": true,
 	"cmd_payload_pipe_curl": true, "cmd_payload_pipe_bash": true, "cmd_payload_pipe_sh": true, "cmd_payload_backtick": true,
-	"php_code_args": true, "lfi_abs": true, "oast_host": true, "debug_toggles": true}
+	"php_code_args": true, "lfi_abs": true, "oast_host": true, "debug_toggles": true,
+	"string_tautology": true, "number_tautology": true, "union_operand": true, "superglobal_key": true, "b64_injection": true, "xxe": true,
+	"java_text": true, "java_body": true, "lookup_strong": true, "lookup_weak": true, "control_query": true, "control_body": true,
+	"request_line": true, "utf8_query": true, "utf8_body": true, "dword_address": true, "tunnel_host": true, "xss_body": true, "shell_write": true}
 
 // nativeLists: the lists a check reads, each with whether its strings are by tag.
 var nativeLists = map[string]map[string]bool{
@@ -130,6 +144,9 @@ var nativeLists = map[string]map[string]bool{
 	"bad_ua_score":         {"library": true, "machine": false, "secret": true},
 	"cmd_param":            {"commands": false, "elfinder": false},
 	"oast_host":            {"hosts": false},
+	"b64_injection":        {"markers": true},
+	"tunnel_host":          {"hosts": true},
+	"xss_body":             {"handlers": false},
 }
 
 // nativeFileHeadRules: the rules whose twin reads the first `head` bytes of each
@@ -919,7 +936,7 @@ func repeatedKey(v []byte) string {
 	}
 }
 
-// nativeRequest is a short 104: a rule on a request without its body.
+// nativeRequest is a short 104: a rule on a request.
 const nativeRequest = `{"id": 104, "name": "rule_secret_file_path", "description": "x", "rev": 1, "engine_min": 7,
  "tag": "SECRET_FILE", "tags": ["WAF_SECRET_FILE"], "phase": "request", "when": {"header_absent": ["x-a"]},
  "legs": [
@@ -1074,6 +1091,47 @@ func TestNativeWAFRules_Query(t *testing.T) {
 	}
 }
 
+// nativeBody is a short 304: the words of engine 10.
+const nativeBody = `{"id": 304, "name": "rule_b64_injection", "description": "x", "rev": 1, "engine_min": 10,
+ "tag": "T", "tags": ["WAF_B64_INJECT"], "phase": "request", "when": {"method": ["POST"]},
+ "legs": [
+  {"where": [{"t": "body"}], "match": [{"op": "check", "v": "b64_injection", "lists": {"markers": {"A": ["a("]}}}]},
+  {"where": [{"t": "scan_marks"}], "match": [{"op": "pm", "v": ["a.b"]}]},
+  {"where": [{"t": "request"}], "match": [{"op": "check", "v": "crlf"}]}]}`
+
+func TestNativeWAFRules_Body(t *testing.T) {
+	problems := func(rule string) string {
+		var r map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(rule), &r); err != nil {
+			t.Fatalf("%v in %s", err, rule)
+		}
+		return strings.Join(nativeRuleProblems(r, map[int]bool{304: true}, 2048, 32768, 10), "\n")
+	}
+	if p := problems(nativeBody); p != "" {
+		t.Errorf("the short 304: %s", p)
+	}
+	for _, c := range []struct{ from, to, want string }{
+		{`"engine_min": 10,`, `"engine_min": 9,`, `target "body" needs engine_min 10`},
+		{`"engine_min": 10,`, `"engine_min": 9,`, `target "scan_marks" needs engine_min 10`},
+		{`"engine_min": 10,`, `"engine_min": 9,`, `check "crlf" needs engine_min 10`},
+		{`"phase": "request"`, `"phase": "body"`, `target "body": not in phase body`},
+		{`"phase": "request"`, `"phase": "body"`, `check "b64_injection": only in phase request`},
+		{`[{"t": "body"}],`, `[{"t": "body"}], "head": 2048,`, `head, raw_max and scope: not in phase request`},
+		{`[{"t": "scan_marks"}],`, `[{"t": "scan_marks"}], "tf": ["lowercase"],`, `leg #1: target "scan_marks": no tf and no multi`},
+		{`["a.b"]`, `["A.b"]`, `leg #1: pm "A.b": never in a lowercased value`},
+		{`{"markers": {"A": ["a("]}}`, `{"markers": ["a("]}`, "leg #0: lists markers: strings by tag false, want true"},
+		{`{"markers": {"A": ["a("]}}`, `{"markers": {"A": ["A("]}}`, "the check reads lower case"},
+		{`[{"t": "request"}]`, `[{"t": "body"}]`, "the target request is for the checks that read it"},
+	} {
+		if n := strings.Count(nativeBody, c.from); n != 1 {
+			t.Fatalf("%q stands %d times in the sample", c.from, n)
+		}
+		if p := problems(strings.Replace(nativeBody, c.from, c.to, 1)); !strings.Contains(p, c.want) {
+			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
+		}
+	}
+}
+
 // native426 is a short 426: a rule that reads files whole.
 const native426 = `{"id": 426, "name": "rule_upload_content_whole", "description": "x", "rev": 1, "engine_min": 2,
  "tags": ["WAF_UPLOAD_CONTENT"], "phase": "body", "when": {"method": ["POST"]},
@@ -1195,7 +1253,7 @@ var nativeSourceEntryRE = regexp.MustCompile(`\[(\d+)\]\s*=\s*"([a-z]+)"`)
 // with native_source in its cfm_waf_config.lua (docs/waf.md).
 var nativeDecides = map[int]string{}
 
-// The rules on a request without its body are asked and compared by
+// The rules on a request are asked and compared by
 // cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`, and
 // none decides yet (a node's "native" for one is refused there too).
 func TestNativeWAFRules_RequestRules(t *testing.T) {
@@ -1259,8 +1317,8 @@ func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
 	}
 }
 
-// The engine's answers for the rules in waf_native_twins.tsv (what the
-// Lua is tested against) are of the rules the fixture names. The rules that ship
+// The engine's answers for the rules in waf_native_twins.tsv and waf_native_body.tsv (what
+// the Lua is tested against) are of the rules the fixtures name. The rules that ship
 // must be those: otherwise a leg dropped, moved or retagged passes every test
 // here, and only the edge's shadow would say so.
 func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
@@ -1268,15 +1326,24 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b2, err := os.ReadFile("../../scripts/tests/fixtures/waf_native_body.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(append(b, '\n'), b2...)
 	recorded := map[string]any{}
 	for _, m := range regexp.MustCompile(`(?m)^# rule: (\{.*\})$`).FindAllSubmatch(b, -1) {
 		var r map[string]any
 		if err := json.Unmarshal(m[1], &r); err != nil {
 			t.Fatal(err)
 		}
+		for _, k := range []string{"name", "description", "rev"} {
+			delete(r, k)
+		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "610", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "417", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "602", "612"}
+	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "610", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "417", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "602", "612",
+		"301", "303", "304", "305", "307", "309", "318", "319", "322", "323", "324", "325", "326", "327", "328", "330", "331", "334", "601", "605", "606", "611", "701", "702"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

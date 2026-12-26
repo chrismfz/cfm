@@ -20,6 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **24 WAF rules on a request's query and body also run in cfm-edge's native engine, in
+  shadow:** 301, 303, 304, 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601, 605,
+  606, 611, 701 and 702 (SQL injection, PHP wrappers, XXE, Log4Shell, reverse shells and
+  the like). What is blocked does not change: the Lua decides, and a request where the two
+  differ is logged (`kind=waf_parity`; nothing of a body is written). The counts are in the
+  same 5-minute line as before (`kind=waf_request_summary`, now `rules=61`). They need the
+  cfm-edge that comes with this (engine 10); an older one leaves them out and compares the
+  rest. Update the two in any order.
+
 ### Fixed
 
 - **An excluded crawler under a traffic rule is no longer challenged twice.**
