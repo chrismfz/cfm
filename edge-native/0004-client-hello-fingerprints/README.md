@@ -89,6 +89,7 @@ makes the Lua's the ones used.
    and `fp_compare` / `fp_stats` of `original/cfm_native.lua` in place of
    `fp_count`, and the Go side (`git log -p --`): `FP` in `internal/edgenative`,
    `internal/apiserver/edge_health_native_fp.go`.
+   cfm-edge's `tests/cfm-conf.sh` reads `fp_seen`: keep that count, or change it there.
 5. **The tests:** `original/tests/cfm_ja4_test.lua` to `scripts/tests/`. With
    step 4, also the fingerprint parts of the other two there, merged into the
    live files. `cfm_tlsfp_test.lua` tests `ja4()` against the variables alone: its

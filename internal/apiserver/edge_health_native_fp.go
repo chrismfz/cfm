@@ -13,7 +13,7 @@ import (
 )
 
 // fpMissing: no fingerprint for many connections (more than 1 in 20, and at least
-// 50 of them), or for the last 50 of them, however many came before. A few are
+// 50 of them), or a run of 50 (edgenative.FP), however many came before. A few are
 // hellos past 8 KB.
 func fpMissing(missing, of, run int64) bool {
 	return missing >= 50 && (missing*20 > of || run >= 50)
