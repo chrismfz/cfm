@@ -1912,8 +1912,9 @@ asked as the rules above:
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
   that did not run is in it too, and `off=` names the rules that are not compared: they are
   `disabled` (613 also where 604 is; 312 to 317 are one detector, which runs at any mode, so
-  they are always compared), or (103 and the rules on the query) `uri_scan_len` is not 8192 or
-  `max_scan_len` not 2048, the lengths the engine reads. Only a
+  they are always compared), or the node sets another `uri_scan_len` than 8192 (101, 103, 302,
+  306, 320, 332, 335) or another `max_scan_len` than 2048 (306, 310, 312 to 317, 335, 801), the
+  lengths the engine reads. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
   `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
   than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.

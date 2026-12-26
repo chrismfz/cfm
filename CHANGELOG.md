@@ -27,7 +27,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`kind=waf_parity`), with counts every 5 minutes (`kind=waf_request_summary`, now
   `rules=37`), as for the 23 rules before them. They need the cfm-edge that comes with
   this (engine 9); an older one leaves them out and compares the rest. A node with its own
-  `uri_scan_len` or `max_scan_len` does not compare them (`off=` names them).
+  `uri_scan_len` or `max_scan_len` does not compare the rules that read by it (`off=` names
+  them).
 
 ### Changed
 - **`edge_health` reads the certificate store as it is now.** `certs-serve`

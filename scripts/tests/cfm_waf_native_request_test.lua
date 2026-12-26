@@ -230,12 +230,17 @@ do
     hit, r = ask({ uri = "/a" }, a)
     check(not hit and r == nil, "a pass stays one: " .. tostring(r))
   end
-  -- 104 blocks and the check ends: 413 has no answer on this request
+  -- 104 blocks and the check ends: 413 and the query's rules have no answer on this request
   fresh()
   waf.set_rule(NAME[602], "block")
   ask({ uri = "/c99.php", headers = { host = "192.0.2.7" } },
     { hits = { { 413, "PATH", "c99.php" }, { 602, "IP_HOST", "192.0.2.7" } } })
   check(counts(602) == "agree1" and counts(413) == "not_run1", "after a block: " .. counts(602) .. ", " .. counts(413))
+  for id = 312, 317 do
+    fresh()
+    ask({ uri = "/a", headers = { host = "192.0.2.7" } }, { hits = { { 602, "IP_HOST", "192.0.2.7" }, { id, "PAY_X", "" } } })
+    check(counts(602) == "agree1" and counts(id) == "not_run1", id .. " after a block: " .. counts(id))
+  end
 end
 
 -- ── What stays in the Lua: 201's threshold, how much of a path 103 reads ─────
@@ -258,19 +263,23 @@ do
   ask({ uri = "/b", raw_uri = "/a/../b" }, {})
   check(calls == 1 and counts(103) == "" and req._sum.clean == 1, "103 at another limit: " .. counts(103))
   cfg.uri_scan_len = len
-  -- the query's rules at another limit of either kind: asked, not compared, named under off=
+  -- at another limit the rules whose twin reads it are asked, not compared, and named under off=
   local max = cfg.max_scan_len
   set_only({ 101, 312, 602 })
-  for _, c in ipairs({ { 4096, max }, { len, 1024 }, { len, 4096 } }) do
+  local BY_LINE, BY_ARGS = "101,103,302,306,320,332,335", "306,310,312,313,314,315,316,317,335,801"
+  local BOTH = "101,103,302,306,310,312,313,314,315,316,317,320,332,335,801"
+  for _, c in ipairs({ { 4096, max, 30, BY_LINE, "", "lua_only1" }, { len, 1024, 27, BY_ARGS, "lua_only1", "" },
+                       { len, 4096, 27, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 22, BOTH, "", "" } }) do
     cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
     fresh()
     ask({ uri = "/b", args = "f=../../a&b=1;wget x" }, {})
-    check(calls == 1 and counts(101) == "" and counts(312) == "" and req._sum.clean == 1, "at " .. c[1] .. " and " .. c[2])
+    check(calls == 1 and counts(101) == c[5] and counts(312) == c[6], "at " .. c[1] .. " and " .. c[2] .. ": 101 " ..
+      counts(101) .. ", 312 " .. counts(312))
     local n = #logged
     now = now + 600
     ask({ uri = "/b" }, {})
     local l = lines("kind=waf_request_summary", n)
-    check(l[1] and l[1]:find(" rules=22 ", 1, true) and l[1]:find(",101,103,302,306,310,312,313,314,315,316,317,320,332,335,801 ", 1, true),
+    check(l[1] and l[1]:find(" rules=" .. c[3] .. " ", 1, true) and l[1]:find("[=,]" .. c[4] .. "[, ]"),
       "off= at another limit: " .. tostring(l[1]))
   end
   cfg.uri_scan_len, cfg.max_scan_len = len, max

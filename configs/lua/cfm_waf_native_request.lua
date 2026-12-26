@@ -107,14 +107,15 @@ _M.RULES = RULES
 -- Their twins walk the headers in no fixed order: of two that match either may be named,
 -- so that both sides hit is all there is to compare.
 local ANY_NAME = { [308] = true, [321] = true }
--- How much the engine reads of a path or a query, and (some rules) of a query. Where
--- uri_scan_len or max_scan_len is another, 103 and the query's rules are not compared.
+-- How much the engine reads of a path or a query, and (some rules) of a query. Where the
+-- twin reads another length (uri_scan_len, max_scan_len), a rule is not compared.
 local LINE_READ, ARGS_READ = 8192, 2048
-local LIMITED = { [101] = true, [103] = true, [302] = true, [306] = true, [310] = true, [312] = true, [313] = true,
-                  [314] = true, [315] = true, [316] = true, [317] = true, [320] = true, [332] = true, [335] = true,
-                  [801] = true }
-local function other_limits()
-  return tonumber(CFG.uri_scan_len or CFG.max_scan_len) ~= LINE_READ or tonumber(CFG.max_scan_len) ~= ARGS_READ
+local BY_LINE = { [101] = true, [103] = true, [302] = true, [306] = true, [320] = true, [332] = true, [335] = true }
+local BY_ARGS = { [306] = true, [310] = true, [312] = true, [313] = true, [314] = true, [315] = true, [316] = true,
+                  [317] = true, [335] = true, [801] = true }
+local function other_limit(id)
+  return BY_LINE[id] and tonumber(CFG.uri_scan_len or CFG.max_scan_len) ~= LINE_READ
+    or BY_ARGS[id] and tonumber(CFG.max_scan_len) ~= ARGS_READ
 end
 
 -- the twins' modes in CFG
@@ -254,7 +255,7 @@ local function start()
       -- without a set: whichever this worker has. "None hit" is of the rules that
       -- loaded, so one the engine left out must never be compared.
       local to = C_loaded(nil, 0, id) == 1 and ids or missing
-      if to == ids and LIMITED[id] and other_limits() then to = apart end
+      if to == ids and other_limit(id) then to = apart end
       to[#to + 1] = id
     end
   end
