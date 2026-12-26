@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+
+- **An excluded crawler under a traffic rule is no longer challenged twice.**
+  A crawler the Challenge exclude file (or the good-bot or Access-Control
+  exemption) covers, but a traffic rule challenges, was sent back from the
+  challenge page to the URL, challenged there again, and served the page only
+  on the second visit: an extra round at the edge for every URL (ClaudeBot on
+  a shop with an `add_to_wishlist` rule: ~9,900 URLs in one day). Such a
+  client now gets the page on the first visit. Who is challenged does not
+  change.
 
 ## 2026.12.26
 
