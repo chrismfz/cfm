@@ -122,6 +122,9 @@ type LogRec struct {
 	// distVhost: set by ingest from distributedVhost.observe, read by the
 	// client ledger (dv).
 	distVhost bool
+	// urlCrawl: the pattern urlCrawl.observe returned, read by the client
+	// ledger (uc).
+	urlCrawl string
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
@@ -2061,6 +2064,9 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		// Would a challenge keyed on this exact UA on this vhost meet the
 		// request (distributed_vhost.go, shadow)? Own lock.
 		rec.distVhost = distributedVhost.observe(rec, nh, NormalizeUA(rec.UA) == "mozilla", at)
+		// Is it part of a crowd walking one part of the site, a URL each
+		// (url_crawl.go, shadow)? Own lock.
+		rec.urlCrawl = urlCrawl.observe(rec, nh, NormalizeUA(rec.UA) == "mozilla", at)
 		// The client ledger (client_ledger.go, shadow): every client's
 		// visit, challenged or not. Own sharded lock.
 		clientLedger.observe(rec, nh, at)

@@ -1163,6 +1163,9 @@ func init() {
 		// distributed_vhost.go, shadow: the clients a challenge keyed on one
 		// exact browser UA on one vhost would meet.
 		webdet.ConfigureDistributedVhostShadow(kvBool(kv, "DISTRIBUTED_VHOST_SHADOW", true))
+		// url_crawl.go, shadow: a crowd walking one part of a site (its
+		// filters, a listing), a URL each.
+		webdet.ConfigureURLCrawlShadow(kvBool(kv, "URL_CRAWL_SHADOW", true))
 		logging.ConfigureChallengeLogs(kvBool(kv, "CHALLENGE_TEXT_LOG", false), kvBool(kv, "CHALLENGE_JSON_LOG", true))
 		// Two would_ask members from the readings re-read on 2026-12-04
 		// (default on, each its own kill switch): tz_off, dev_nets_desk.
