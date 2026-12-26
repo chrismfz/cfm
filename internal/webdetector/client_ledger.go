@@ -107,6 +107,9 @@ package webdetector
 //	chk             on a line whose visit had a challenge outcome: what it
 //	                was and what the challenge page read
 //	                (client_ledger_check.go)
+//	rep             on a line of a client with a challenge in the last 3
+//	                days: how many it left unsolved, and whether it solved
+//	                any, as known when this visit opened (client_repeat.go)
 //	ref click path  the first page's Referer class (none / int / ext /
 //	                mail / search / social, by the Referer's host), a click id in
 //	                its query, its path (cut; lower-cased, as the daemon
@@ -147,7 +150,11 @@ var clientLedgerOn atomic.Bool
 func init() { clientLedgerOn.Store(true) }
 
 // ConfigureClientLedger applies CLIENT_LEDGER (every reload; default on).
-func ConfigureClientLedger(on bool) { clientLedgerOn.Store(on) }
+func ConfigureClientLedger(on bool) {
+	if was := clientLedgerOn.Swap(on); on && !was && clientRepeat.since.Load() != 0 {
+		clientRepeat.since.Store(time.Now().Unix()) // nothing was counted while off
+	}
+}
 
 // clientVisit is one (vhost, address) visit so far.
 type clientVisit struct {
@@ -181,8 +188,9 @@ type clientVisit struct {
 	acN, acHTML         int32
 	h2                  uint32
 	h2Known             bool
-	pre                 *clientPre // at the first challenged request
-	chk                 *checkLine // the visit's challenge outcomes (client_ledger_check.go)
+	pre                 *clientPre  // at the first challenged request
+	chk                 *checkLine  // the visit's challenge outcomes (client_ledger_check.go)
+	rep                 *repeatLine // the client's challenges before this visit (client_repeat.go)
 }
 
 type clientKey struct{ host, ip string }
@@ -270,18 +278,41 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 		return
 	}
 	key := clientKey{host, rec.IP}
+	opened := l.book(rec, key, at)
+	if opened == nil {
+		return
+	}
+	// outside the shard's lock: an IPv6 client's key can wait on nft once
+	rep := clientRepeat.prior(opened.ip, at)
+	if rep == nil {
+		return
+	}
+	sh := l.shard(key)
+	sh.mu.Lock()
+	if sh.visits[key] == opened { // not written meanwhile
+		opened.rep = rep
+	}
+	sh.mu.Unlock()
+}
+
+// book books one request on key's visit, and returns the visit when the
+// request opened it.
+func (l *clientLedgerT) book(rec LogRec, key clientKey, at time.Time) (opened *clientVisit) {
+	host := key.host
 	sh := l.shard(key)
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 	v := sh.visits[key]
 	if v == nil {
 		if !l.admit(host, ipkey.Client(rec.IP), rec.Bypass) {
-			return
+			clientRepeat.refused.Add(1)
+			return nil
 		}
 		v = &clientVisit{host: strings.Clone(host), ip: strings.Clone(rec.IP), first: at,
 			ua: strings.Clone(cutUTF8(rec.UA, clientLedgerUAMax))}
 		v.bot = rec.UA != "" && isBotUA(rec.UA)
 		sh.visits[clientKey{v.host, v.ip}] = v
+		opened = v
 	}
 	if len(v.uas) < clientLedgerUAs && rec.UA != "" {
 		h := maphash.String(l.seed, rec.UA)
@@ -422,6 +453,7 @@ func (l *clientLedgerT) observe(rec LogRec, host string, at time.Time) {
 			pfN: v.pfN, pfMis: v.pfMis, acN: v.acN, acHTML: v.acHTML,
 			pf: v.pf, al: v.al, ja4n: v.ja4n, qtp: v.qtp}
 	}
+	return opened
 }
 
 // clientPre is a visit's counts at its first challenged request.
@@ -587,6 +619,12 @@ func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 		l.hostMu.Unlock()
 	}
 	for _, v := range due {
+		// before the line budget: a line not written is still a visit
+		if c := v.chk; c != nil && c.Solves > 0 {
+			clientRepeat.note(v.ip, v.last, now, true, c.SolvesIn > 0)
+		} else if v.chal > 0 {
+			clientRepeat.note(v.ip, v.last, now, false, false)
+		}
 		if !l.budget(now) {
 			continue
 		}
@@ -601,6 +639,11 @@ func (l *clientLedgerT) flush(now time.Time, geo func(ip string) clientGeo) {
 	}
 	if c := l.checkNoVisit.Swap(0); c > 0 {
 		clientLedgerLine(`{"ts":"` + now.UTC().Format(time.RFC3339) + `","verifies_no_visit":` + strconv.FormatInt(c, 10) + `}`)
+	}
+	if clientLedgerOn.Load() {
+		if s := clientRepeat.status(now); s != "" {
+			clientLedgerLine(s)
+		}
 	}
 	// each vhost over its cap: the requests of the clients not kept
 	l.hostMu.Lock()
@@ -709,7 +752,8 @@ type clientLine struct {
 	H2      string   `json:"h2,omitempty"`
 	Pre     *preLine `json:"pre,omitempty"`
 
-	Chk *checkLine `json:"chk,omitempty"`
+	Chk *checkLine  `json:"chk,omitempty"`
+	Rep *repeatLine `json:"rep,omitempty"`
 }
 
 func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
@@ -719,7 +763,7 @@ func (v *clientVisit) line(now time.Time, geo func(string) clientGeo) string {
 		St:   strconv.Itoa(int(v.st[0])) + "/" + strconv.Itoa(int(v.st[1])) + "/" + strconv.Itoa(int(v.st[2])) + "/" + strconv.Itoa(int(v.st[3])),
 		Chal: v.chal, Own: v.own, DV: v.dv, UC: v.uc, UCN: v.ucN, UA: v.ua, UAN: len(v.uas), Bot: v.bot, Bypass: v.bypass, PX: v.px,
 		JA4N: v.ja4n, QTP: v.qtp, TCPFP: v.tcpfp, TRT: v.trt, Ref: v.ref, Click: v.click, Path: v.path,
-		Chk: v.chk,
+		Chk: v.chk, Rep: v.rep,
 	}
 	if geo != nil {
 		g := geo(v.ip)
