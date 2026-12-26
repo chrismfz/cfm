@@ -47,6 +47,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   says so). `edge_health`'s `native-geo` compares the ASN only; `cfm edge geo check` compares
   both with the databases. The Lua is kept in `edge-native/0003-country-lookup`.
 
+### Fixed
+- **A restart of CFM no longer locks the edge out of `/var/lib/cfm` for a
+  moment.** systemd set the directory to 0700 at every start, until the daemon
+  set its own 0701. An edge worker that looked for new certificates in that
+  moment got `Permission denied` on `dump.json` (once, on one node, during an
+  upgrade): it kept the certificates it had, but an edge starting just then
+  would have had none until its next try. The unit now says 0701 too.
+
 ## 2026.12.25
 
 ### Removed

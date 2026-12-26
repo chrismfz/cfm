@@ -732,7 +732,7 @@ func runDaemon(args []string) {
 		own      int
 		nofollow bool
 	}{
-		{"/var/lib/cfm", 0o701, ownNone, false},
+		{"/var/lib/cfm", stateDirMode, ownNone, false},
 		{"/var/lib/cfm/lua", 0o750, ownCfm, false},
 		{"/var/lib/cfm/sslcollector", 0o750, ownCfm, false},
 		// scanner: root:cfm 0750, traversable by the edge. pending:

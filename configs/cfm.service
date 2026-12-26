@@ -12,7 +12,11 @@ StateDirectory=cfm
 LogsDirectory=cfm
 RuntimeDirectory=cfm
 
-StateDirectoryMode=0700
+# 0701, the mode the daemon itself gives /var/lib/cfm (stateDirMode,
+# cmd/cfm/state_dir_mode.go): systemd applies this one before every start, and with 0700
+# the edge workers (cfm user) could not reach the certificate files or the Lua
+# in it until the daemon had set its own.
+StateDirectoryMode=0701
 LogsDirectoryMode=0700
 RuntimeDirectoryMode=0700
 
