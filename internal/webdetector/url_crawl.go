@@ -59,10 +59,10 @@ import (
 // How to misread it: a challenged client never gets a page, so it never
 // loads a file. On a vhost already under challenge people who did not solve
 // count as crawlers, and people= is a floor: read it next to met=. A vhost
-// whose files live on another name (a CDN, a static subdomain) never shows a
-// person: host_people=0 in every line, by day too, and the rule proves
-// nothing there. One line with 0 may as well be a crawl with no visitor
-// around. The patterns overlap (a request with two key families is in both, a section's
+// whose files live on another name (a CDN, a static subdomain) shows hardly
+// any person (a favicon, a form, an XHR still come here): host_people= is 0
+// or a handful in every line, by day too, and the rule proves nothing there.
+// One such line may as well be a crawl with no visitor around. The patterns overlap (a request with two key families is in both, a section's
 // is also in "/*"): never add them up.
 //
 //	[abuse-shadow] signal=url_crawl state=<on|run|off> host= pattern=

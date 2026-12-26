@@ -74,9 +74,12 @@ func TestURLCrawl_Patterns(t *testing.T) {
 func TestURLCrawl_EpisodeAndCounts(t *testing.T) {
 	d, t0 := ucWarmed(), dvBase()
 	filter := func(i int) string { return fmt.Sprintf("/product-category/c%d/?filter_color=%d&orderby=price", i%7, i) }
-	for i := 0; i < 4; i++ { // two visitors elsewhere on the vhost
-		d.observe(dvRec(fmt.Sprintf("192.0.2.%d", 50+i%2), "/b.css", dvUA), "shop.gr", true, t0)
+	// Two visitors elsewhere on the vhost, in this bucket and the one before;
+	// a third left before the window.
+	for i := 0; i < 4; i++ {
+		d.observe(dvRec(fmt.Sprintf("192.0.2.%d", 50+i%2), "/b.css", dvUA), "shop.gr", true, t0.Add(-time.Duration(i/2)*ucBucketSec*time.Second))
 	}
+	d.observe(dvRec("192.0.2.60", "/b.css", dvUA), "shop.gr", true, t0.Add(-ucBuckets*ucBucketSec*time.Second-time.Second))
 	hits := ucCrowd(d, 0, 100, t0, filter)
 	if hits < 100-ucMinIPs-int(ucEvalEvery/time.Second)-1 || hits > 100-ucMinIPs {
 		t.Fatalf("hits %d of 100", hits)
