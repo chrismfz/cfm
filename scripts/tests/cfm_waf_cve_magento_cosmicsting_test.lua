@@ -1,5 +1,5 @@
 -- Tests for the Magento "CosmicSting" XXE detector (rule 10038, WAF_CVE;
--- CVE-2024-34102, APSB24-40). Production tier: logonly (burn-in).
+-- CVE-2024-34102, APSB24-40). Production tier: block, its ban held.
 --
 -- Exploit (Assetnote / slcyber write-up; spacewasp CVE-2024-34102.md):
 --   POST /rest/all/V1/guest-carts/<any>/estimate-shipping-methods  (JSON)
@@ -31,8 +31,8 @@ local function check(cond, msg)
 end
 
 local snap = waf.get_config()
-check(snap.rule_cve_magento_cosmicsting == "logonly",
-  "rule 10038 ships at logonly (got " .. tostring(snap.rule_cve_magento_cosmicsting) .. ")")
+check(snap.rule_cve_magento_cosmicsting == "block",
+  "rule 10038 ships at block (got " .. tostring(snap.rule_cve_magento_cosmicsting) .. ")")
 for k, _ in pairs(snap) do
   if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
 end

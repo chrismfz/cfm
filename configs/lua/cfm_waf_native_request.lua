@@ -144,9 +144,10 @@ local RULES = {
   [326] = same,
   [327] = same,
   [328] = same,
-  -- who is logged in, or in a CMS's admin pages, is known here only
+  -- who is logged in, or in a CMS's admin pages, or on the site's own page, is known here only
   [330] = function(tag, _, ctx)
-    if det.xss_body_admin_request(ctx.uri or "", ctx.cookie or "", ctx.headers or {}, ctx.host) then return nil end
+    if det.xss_body_admin_request(ctx.uri or "", ctx.cookie or "", ctx.headers or {}, ctx.host)
+      or det.xss_body_own_client(ctx.uri or "", ctx.headers or {}, ctx.host) then return nil end
     return tag
   end,
   [331] = same,
@@ -164,7 +165,11 @@ local RULES = {
   -- the request as a whole; 329 and 333, 10018 and 10020, 10034 and 10035 have one twin a
   -- pair, whose answer is one of the two's
   [329] = same,
-  [333] = same,
+  -- a shop's product export, sent by WP All Import's own screen
+  [333] = function(tag, _, ctx)
+    if det.is_wp_all_import_upload(ctx.uri, ctx.method, ctx.args, ctx.body, ctx.headers or {}) then return nil end
+    return tag
+  end,
   [440] = same,
   [503] = function(tag, value)
     if tag == "NONCE_SCRAPE" or tag == "NONCE_FRAME" then return tag .. ":" .. value end

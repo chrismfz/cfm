@@ -927,6 +927,9 @@ a non-verb still fires.
 **Lesson:** a carve-out that only admits payload-free values does not need a
 trustworthy routing key.
 
+310 is a `block` since 2026-12-27 (ban held), so a verb that this carve-out does
+not know is a 403, no longer a page to solve.
+
 ### FP case 11 — cPanel File Manager save / upload on `cpanel.X:443` (404 / 402 / 401)
 
 **Shape:** a cPanel user on `cpanel.<domain>`. File Manager's **Save
@@ -1165,6 +1168,52 @@ out. A change to `ssrf_proto_tag` or `file_link_plain` needs the same one in cfm
 
 **Lesson:** a scheme in a text is not an address someone asks the server to
 fetch. Ask what else writes it: a stack trace, an editor, a phone link.
+
+### FP case 16 — `WAF_RCE:PHP_OBJECT_INJECTION` (333) on a WP All Import upload
+
+**Shape:** a shop's admin uploads a product export to WP All Import and gets a
+403, again and again: `POST /wp-admin/admin.php?page=pmxi-admin-settings&action=upload`,
+`multipart/form-data`, with a login cookie. The export's cells hold WooCommerce /
+plugin settings as PHP writes them (`O:8:"stdClass":…`), the text 329 and 333
+look for.
+
+**Fix:** `det.is_wp_all_import_upload`, asked only when 333 hits. It lets go of an
+object that stands inside an uploaded FILE of that one request:
+- `/wp-admin/admin.php` at the root or one directory below, so that the path cannot
+  be another application's route with that ending;
+- one `page` and one `action`, read as PHP reads them;
+- an object in the query, in a field or in a file's name still blocks.
+
+329 (the same object with no login cookie) is unchanged: the plugin's page asks
+for a login.
+
+**Lesson:** a file that is data to the application may hold any text. The marker
+matters in what the application unserializes, which is a field.
+
+### FP case 17 — `WAF_XSS_BODY` (330) on editors CFM does not know
+
+**Shape:** in its logonly burn-in, 330 hit HTML that a site's own staff save:
+course pages, shop descriptions, page builders outside `/wp-admin/`. The gates for
+a login CFM knows (WordPress, `Authorization`, the admin paths) do not cover every
+CMS.
+
+**What told them apart:** each of those requests came from a page of the same
+site and said so in `Referer`. The attackers' had no `Referer`, or a search
+engine's. One more kind was legitimate: a program that posts with a key of its own.
+
+**Fix:** `det.xss_body_own_client`: a same-site `Referer` or `Origin`; neither of
+them and `Sec-Fetch-Site` of the same site; a header that carries a key (a
+signature, an API key, an `X-…-Token` that is not a CSRF token); `/xmlrpc.php`. With it
+the rule went to `challenge_v2` (2026-12-27).
+
+**What it leaves:** a `Referer` can be forged, and an attacker who does passes 330.
+It was a logonly rule, so nothing is lost, and the rules for a query (302) and for
+known exploits do not use this gate. A real visitor whose browser sends no
+`Referer` solves the challenge, but the post is lost if the page cannot send it
+again.
+
+**Lesson:** when the false positives are of a kind and the attacks are not, gate on
+that; do not list sites.
 
 ### Structural anti-patterns to check during rule review
 
@@ -2046,8 +2095,9 @@ are not asked as the rules above:
   hits of the engine are dropped before they are compared. 308 and 321 go through the
   headers in no fixed order, so of two that match the two sides may name one each: only
   that both hit is compared (328's headers the same, but a tag that may challenge never
-  counts as one that stays logonly). 330's hit by someone logged in, or on
-  a CMS's admin pages, and 701's `ftp://` under `/wp-admin/` are dropped too. For 307 the
+  counts as one that stays logonly). 330's hit by someone logged in, on
+  a CMS's admin pages or from the site's own pages (`xss_body_own_client`), 333's on WP All
+  Import's upload (`is_wp_all_import_upload`) and 701's `ftp://` under `/wp-admin/` are dropped too. For 307 the
   tag ends with `+EXTERNAL` where the entity is from elsewhere, without which its block is
   a challenge: the two sides must agree on that too.
 
@@ -3479,6 +3529,8 @@ is nginx's 400) and all 141 benign.
 - **Families with no enforcing hit:** NoSQL (50), LDAP (24), mail (24),
   SSI (24) and SSTI (24) injection, CRLF (7), and the `community-*kb`
   padded bodies. Those bodies are cut at `waf_body_max_len`, as on the edge.
+- Since 2026-12-27 330 is `challenge_v2`, and a corpus request that carries no
+  Referer of its own site is challenged; this baseline predates it.
 - **The one benign hit** is 302 (`rule_xss`) on `JavaScript: Basics of
   JavaScript Language` in a URL parameter.
 

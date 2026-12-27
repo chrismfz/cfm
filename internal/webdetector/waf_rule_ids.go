@@ -107,9 +107,11 @@ var wafRuleIDs = []WAFRule{
 	// request with Authorization, /wp-admin/ (except admin-ajax / admin-post),
 	// /administrator/, LHC's /site_admin/ or a cPanel /cpsess<N>/ path on a
 	// cpanel./whm./webmail. proxy host.
-	// Logonly through burn-in: visibility for stored XSS posted in a form
-	// field, which 302 (path + query) never read.
-	{ID: 330, Name: "rule_xss_body", ReasonFamily: "WAF_XSS_BODY", DefaultMode: "logonly"},
+	// Nor for a request from the site's own pages (a same-site Referer /
+	// Origin), a program with a key header or /xmlrpc.php
+	// (det.xss_body_own_client): every legitimate hit of the logonly burn-in
+	// was one of those. challenge_v2 since 2026-12-27.
+	{ID: 330, Name: "rule_xss_body", ReasonFamily: "WAF_XSS_BODY", DefaultMode: "challenge_v2"},
 	// A shell command in the args or body that writes an executable file
 	// into the site (wget/curl -O x.php, … > x.php) or backdates one
 	// (touch -d): the webshell terminal of tophair.gr, which 310-317 (query
@@ -143,8 +145,13 @@ var wafRuleIDs = []WAFRule{
 	// armed since 2026-11-24 (220 hits / 91 IPs in 5.5 days on 8 nodes, all
 	// datacenter, 0 GR/CY).
 	{ID: 307, Name: "rule_xxe", ReasonFamily: "WAF_XXE", DefaultMode: "block"},
-	{ID: 308, Name: "rule_shellshock", ReasonFamily: "WAF_SHELLSHOCK", DefaultMode: "challenge_v2"},
-	{ID: 310, Name: "rule_cmd_params", ReasonFamily: "WAF_CMD_PARAM", DefaultMode: "challenge_v2"},
+	// 308, 310, 321 (and 328, 10038 below): challenge_v2 / logonly until
+	// 2026-12-27, then block with the ban held per rule: every kept hit was a
+	// scanner, none from GR/CY, and a 403 is enough. 308, 310 and 321 are their
+	// family's only block rule, so the hold is what keeps it from banning.
+	// cfm_waf.lua records these blocks late (hold()), after the armed families.
+	{ID: 308, Name: "rule_shellshock", ReasonFamily: "WAF_SHELLSHOCK", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 310, Name: "rule_cmd_params", ReasonFamily: "WAF_CMD_PARAM", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 311, Name: "rule_cmd_payload", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
 	{ID: 312, Name: "rule_cmd_payload_semi_cmd", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
 	{ID: 313, Name: "rule_cmd_payload_pipe_wget", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
@@ -156,18 +163,18 @@ var wafRuleIDs = []WAFRule{
 	// burn-in; as with 338, a block here arms WAF_CMD_PAYLOAD's autoblock.
 	{ID: 339, Name: "rule_cmd_payload_shell_redirect", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "logonly"},
 	{ID: 320, Name: "rule_rce", ReasonFamily: "WAF_RCE", DefaultMode: "block"},
-	{ID: 321, Name: "rule_proxy_header_sqli", ReasonFamily: "WAF_PROXY_HDR", DefaultMode: "challenge_v2"},
+	{ID: 321, Name: "rule_proxy_header_sqli", ReasonFamily: "WAF_PROXY_HDR", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 322, Name: "rule_reverse_shell", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
 	{ID: 323, Name: "rule_persistence", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
 	{ID: 324, Name: "rule_rootkit_artifacts", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
 	{ID: 325, Name: "rule_lolbin", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
 	{ID: 326, Name: "rule_java_deserialize", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
 	{ID: 327, Name: "rule_coinminer", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
-	// 328: challenge_v2 since 2026-11-01 for its Log4Shell-only tags (JNDI,
+	// 328: block since 2026-12-27 (ban held) for its Log4Shell-only tags (JNDI,
 	// DEFAULT_VAL, LOWER, UPPER, RESOLVED, DEEP); NESTED / ENV / SYS / MAIN / DATE / BASE64
 	// stay logonly at ANY mode (cfm_waf.lua LOG4SHELL_LOGONLY_TAGS): template
 	// syntax a cleared customer can send, in a high-risk armed family.
-	{ID: 328, Name: "rule_log4shell", ReasonFamily: "WAF_CVE", DefaultMode: "challenge_v2"},
+	{ID: 328, Name: "rule_log4shell", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 329, Name: "rule_php_object_injection", ReasonFamily: "WAF_RCE", DefaultMode: "block"},
 	// 333: rule 329's object with a wordpress_logged_in_ cookie (tag
 	// :WP_LOGGED_IN). The cookie used to skip 329, a free bypass (any client
@@ -354,7 +361,9 @@ var wafRuleIDs = []WAFRule{
 	{ID: 10004, Name: "rule_cve_litespeed_hash_privesc", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 	{ID: 10005, Name: "rule_cve_revslider", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 	{ID: 10006, Name: "rule_cve_w3tc", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10007, Name: "rule_cve_post_smtp", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	// 10007's ban is held since 2026-12-27 (operator: the 403 is enough for a
+	// read of the plugin's REST routes).
+	{ID: 10007, Name: "rule_cve_post_smtp", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 10008, Name: "rule_cve_fusion_builder", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 	{ID: 10009, Name: "rule_cve_kirki_forgot_password", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 	{ID: 10010, Name: "rule_cve_gf_multi_uploader", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
@@ -475,9 +484,9 @@ var wafRuleIDs = []WAFRule{
 	// XXE through nested deserialization: a `sourceData` key in a web API
 	// call's input (SOURCE_DATA), an XML entity declaration or external DTD
 	// in a REST body (XML_ENTITY / XML_DTD), or a cut body on the guest /
-	// customer cart routes (OVERSIZE). Logonly burn-in; logonly never feeds
-	// waf_security. A block promotion also adds it to BURNIN_ENFORCE_IDS.
-	{ID: 10038, Name: "rule_cve_magento_cosmicsting", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	// customer cart routes (OVERSIZE). Block since 2026-12-27 after a logonly
+	// burn-in that saw only attacks; the ban is held per rule.
+	{ID: 10038, Name: "rule_cve_magento_cosmicsting", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
 	// 10039: CVE-2025-54236 "SessionReaper", Magento unauth nested
 	// deserialization that loads an uploaded PHP session file. Stage 1 on the
 	// customer address file upload: a `sess_` file name (SESSION_FILE), a PHP

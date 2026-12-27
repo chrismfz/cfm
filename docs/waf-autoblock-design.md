@@ -185,8 +185,11 @@ The registry today:
 | `BACKDOOR` | 438, 440 | `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |
 | `AUTH_BURST` | 510, 511, 512 | `RULE_511` | 1 |
-| `CVE` | every 10xxx rule (10001-10045; 10035 and 10038 logonly, 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044` | 1 |
+| `CVE` | 328 and every 10xxx rule (10001-10045; 10035 logonly, 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_328`, `RULE_10007`, `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10038`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044` | 1 |
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
+| `SHELLSHOCK` | 308 | `RULE_308` | 1 |
+| `CMD_PARAM` | 310 | `RULE_310` | 1 |
+| `PROXY_HDR` | 321 | `RULE_321` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
 | `PHP_WEBSHELL_BODY` | 416, 417, 418 | `RULE_416`, `RULE_417`, `RULE_418` | 1 |
 | `CT_ANOMALY` | 613 | `RULE_613` | 1 |
@@ -322,7 +325,9 @@ SessionReaper / Sneeit / PHP multipart / WP Rocket / php-src / Magento
 PolyShell / PixelYourSite / vBulletin / Tatsu CVE legs (10018-10020, 10037, 10040, 10036, 10022,
 10034, 10043, 10044, 10031, 10033, 10028, 10026), then the deferred 10042 (wp2shell's
 OVERSIZE), 10041 (SessionReaper's SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
-`wordpress_logged_in_` cookie), then 511, 201, 440, 319, 303, 415,
+`wordpress_logged_in_` cookie), then 308, 310, 321, 328, 10007 and 10038 (detected at
+their own steps, their blocks kept by `hold()` and recorded here in that order of
+detection), then 511, 201, 440, 319, 303, 415,
 419, 418, then traversal 101 / 103 (and the held 331, 417, 10032, 104, 420
 and, last, 613 after them). A held
 block rule must go there; an armed rule there is merely late.

@@ -84,7 +84,7 @@ local recording_waf = setmetatable({ check = function(c)
   return unpack(res, 1, table.maxn(res))
 end }, { __index = real_waf })
 local browser = { ["user-agent"] = "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0",
-                  accept = "text/html", referer = "https://example.com/", ["accept-language"] = "en" }
+                  accept = "text/html", referer = "https://www.google.com/", ["accept-language"] = "en" }
 local function run_attack(b)
   passes = {}
   local h = {}

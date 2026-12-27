@@ -139,6 +139,43 @@ set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_coo
 clean(post('payload=O:4:"Evil":0:{}', WP_COOKIE), "333 disabled stays disabled with the cookie")
 fires(post('payload=O:4:"Evil":0:{}'), "333 disabled: no cookie still 329", PLAIN)
 
+-- ── WP All Import's upload of a product export (333 only) ──────────────────
+set_only({ rule_php_object_injection = "block", rule_php_object_injection_wp_cookie = "block" })
+do
+  local CSV = 'sku,meta\r\n1,"a:1:{i:0;O:8:""stdClass"":1:{s:1:""a"";i:1;}}"\r\n2,O:8:"stdClass":0:{}\r\n'
+  local function part(name, value, file)
+    return '--b\r\nContent-Disposition: form-data; name="' .. name .. '"'
+      .. (file and ('; filename="' .. file .. '"\r\nContent-Type: text/csv') or "") .. "\r\n\r\n" .. value .. "\r\n"
+  end
+  local function import(o)
+    o = o or {}
+    return { uri = o.uri or "/wp-admin/admin.php", method = o.method or "POST", ip = "203.0.113.210",
+             args = o.args or "page=pmxi-admin-settings&action=upload&_wpnonce=0123456789",
+             headers = { ["Content-Type"] = o.ct or "multipart/form-data; boundary=b" }, host = "shop.example",
+             body = o.body or (part("name", o.name or "export.csv") .. part("chunk", "0")
+                               .. part("async-upload", CSV, o.file or "export.csv") .. (o.tail or "--b--\r\n")),
+             cookie = o.cookie or WP_COOKIE }
+  end
+  clean(import(), "WP All Import: an export with serialized objects in its cells")
+  clean(import({ uri = "/shop/wp-admin/admin.php" }), "WordPress one directory down")
+  clean(import({ tail = "" }), "a file cut at the edge's window")
+  local hit333 = PLAIN .. ":WP_LOGGED_IN"
+  cookie_hit(import({ name = 'O:4:"Evil":0:{}' }), "an object in a field beside the file", hit333, "block")
+  cookie_hit(import({ args = "page=pmxi-admin-settings&action=upload&x=O:4:%22Evil%22:0:{}" }),
+    "an object in the query", hit333, "block")
+  cookie_hit(import({ name = B64_OBJECT }), "a base64 object in a field", hit333, "block")
+  cookie_hit(import({ body = part("x", CSV) .. "--b--\r\n" }), "no file part at all", hit333, "block")
+  cookie_hit(import({ args = "page=pmxi-admin-import&action=upload" }), "another page", hit333, "block")
+  cookie_hit(import({ args = "page=pmxi-admin-settings&action=index" }), "another action", hit333, "block")
+  cookie_hit(import({ args = "page=pmxi-admin-settings&action=upload&page=x" }), "two page values", hit333, "block")
+  cookie_hit(import({ uri = "/customer/address_file/upload/wp-admin/admin.php" }),
+    "the path behind another application's route", hit333, "block")
+  cookie_hit(import({ uri = "/index.php/wp-admin/admin.php" }), "the path behind a front controller", hit333, "block")
+  cookie_hit(import({ uri = "/wp-admin/admin-ajax.php" }), "another script", hit333, "block")
+  cookie_hit(import({ ct = "application/x-www-form-urlencoded", body = 'a=O:4:"Evil":0:{}' }), "not a multipart body", hit333, "block")
+  fires(import({ cookie = "a=1" }), "no login cookie: rule 329's, as before", PLAIN)
+end
+
 -- An armed block keeps the headline (and the ban): 333's block is deferred
 -- to the late group, so an armed block hit ends the check first. Rule 301
 -- (WAF_SQLI, armed) on the same request:

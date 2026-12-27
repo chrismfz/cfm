@@ -1717,10 +1717,10 @@ do
   -- Spot-check that representative rules did land at challenge_v2 (guards a
   -- snapshot that somehow reports nothing at "challenge" for the wrong reason).
   local must_be_challenge_v2 = {
-    "rule_xss", "rule_ip_host", "rule_proxy_header_sqli",
+    "rule_xss", "rule_xss_body", "rule_ip_host",
     "rule_debug_toggles", "rule_header_flood", "rule_ssrf",
     "rule_ctrl_chars", "rule_serialize", "rule_c2_tunnel", "rule_auth_burst",
-    "rule_php_webshell_body", "rule_cmd_params", "rule_cmd_payload", "rule_bad_ua",
+    "rule_php_webshell_body", "rule_cmd_payload", "rule_bad_ua",
     -- logonly→challenge_v2 2026-09-23 (PR3): attack-only, a human's solve passes.
     "rule_crlf_injection", "rule_superglobal_override",
     -- challenge→challenge_v2 2026-11-14: the last v1 hold.
@@ -1741,6 +1741,9 @@ do
     "rule_xmlrpc_pingback",
     "rule_xmlrpc_post_burst",
     "rule_sqli_union_variant",  -- challenge_v2→block 2026-12-01 (sqlmap UNION ALL from the residential-proxy scanner, 0 FP), ban held
+    -- →block 2026-12-27, bans held (scanners only, 0 GR/CY)
+    "rule_shellshock", "rule_cmd_params", "rule_proxy_header_sqli", "rule_log4shell",
+    "rule_cve_magento_cosmicsting",
   }
   for _, name in ipairs(must_be_block) do
     check(snap[name] == "block",

@@ -1795,12 +1795,12 @@ function _M.detect_xss(uri, args, _s)
   return false
 end
 
--- XSS in a POST body (rule 330, logonly). Rule 302 reads the path and the
+-- XSS in a POST body (rule 330, challenge_v2 since 2026-12-27). Rule 302 reads the path and the
 -- query only, so a stored-XSS payload posted in a form field passed unseen:
 -- LHC's chat-start email field took `x" onmouseover="alert(document.domain)"
 -- data-x="` on 2026-10-22 and ran in the operator's browser. Explicit markup
 -- only, on the decoded body (s: get_norm_body, lowercase). cfm.waf.log never
--- carries the body, so the tag is the burn-in's only description of a hit:
+-- carries the body, so the tag is the only description of a hit:
 --   TAG_HANDLER    a tag carrying an event handler (`<img src=x onerror=`,
 --                  `<svg/onload=`, `<a href="x" onclick=`): `<` + a letter,
 --                  then within the tag (no `<` / `>`) a blank, `+`, `/` or
@@ -1818,8 +1818,8 @@ end
 -- was 2 826 of 2 831 hits and caught no attack — TranslatePress (trp-ajax.php)
 -- and PixelYourSite post the page's own `href="javascript:void(0)"` links.
 -- The LHC-style breakout (`x" onmouseover=`) is ATTR_BREAKOUT's.
--- The handler set is 302's plus handlers that fire without a click, which a
--- log-only rule can afford (XSS_BODY_EXTRA_HANDLERS). The three loops run only
+-- The handler set is 302's plus handlers that fire without a click
+-- (XSS_BODY_EXTRA_HANDLERS). The three loops run only
 -- when the body holds an `on<word>=` at all.
 -- Returns the tag or nil.
 local XSS_BODY_EXTRA_HANDLERS = {
@@ -3783,6 +3783,42 @@ function _M.detect_php_object_injection(nab, args, body)
     end
   end
   return nil
+end
+
+-- WP All Import's own file upload, which rule 333 lets through: a POST to
+-- wp-admin/admin.php?page=pmxi-admin-settings&action=upload whose PHP object
+-- stands inside an uploaded file and nowhere else. The file is a shop's product
+-- export (a CSV / XML with serialized meta in its cells), sent by the plugin's
+-- import screen; WordPress checks the login and the nonce before the plugin
+-- sees it. 333 refused it (FP 2026-12-21, docs/waf.md FP case 16).
+-- Kept narrow, since the edge cannot check the login: the exact script, in the
+-- document root or one directory below it (a front controller that routes on
+-- path segments, Magento's, needs more of them in front to reach an upload
+-- controller; no dot in the directory, so no index.php/ either), one `page` and
+-- one `action`, and an object in the query, a field or a file NAME still hits.
+do  -- the block keeps the file under Lua's 200 locals
+local PMXI_WANT = { page = true, action = true }
+function _M.is_wp_all_import_upload(uri, method, args, body, headers)
+  if lower(method or "") ~= "post" or not has(args or "", "pmxi-admin-settings") then return false end
+  local u = uri or ""
+  if u ~= "/wp-admin/admin.php" and not u:find("^/[%w_%-]+/wp%-admin/admin%.php$") then return false end
+  local f = _M.php_request_fields("get", args, "", headers, PMXI_WANT)
+  if not (f.page and #f.page == 1 and f.page[1] == "pmxi-admin-settings"
+          and f.action and #f.action == 1 and f.action[1] == "upload") then return false end
+  local ct = php_content_type(headers)
+  if not body or php_media_type(ct) ~= "multipart/form-data" then return false end
+  local rest, from = {}, 1
+  for _, p in ipairs(php_file_parts(body, ct)) do
+    if p[2] and p[3] and p[2] >= from then
+      rest[#rest + 1] = body:sub(from, p[2] - 1)
+      from = p[3] + 1
+    end
+  end
+  if from == 1 then return false end  -- no file: nothing here is the plugin's upload
+  rest[#rest + 1] = body:sub(from)
+  local outside = table.concat(rest, "\n")
+  return _M.detect_php_object_injection(normalize(args .. "&" .. outside), args, outside) == nil
+end
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -7412,7 +7448,7 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
     return nil
   end
 
-  -- Rule 10038 (logonly burn-in) — CVE-2024-34102 "CosmicSting", Magento
+  -- Rule 10038 (block, ban held) — CVE-2024-34102 "CosmicSting", Magento
   -- Open Source / Adobe Commerce 2.3.1 .. 2.4.7 unauthenticated XXE through
   -- nested deserialization (APSB24-40, fixed 2024-06-11 in 2.4.7-p1 /
   -- 2.4.6-p6 / 2.4.5-p8 / 2.4.4-p9; 2.3.x is EOL and got nothing). 2.2.x has
@@ -7466,12 +7502,10 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
   -- The XML tags read the whole body, keys too (an entity declaration is no
   -- key). On a cart-save route 10028 also takes an XML body's entity
   -- (blocking); this rule logs it as well.
-  -- Logonly first (CLAUDE.md: never straight to block). `is_rest_path` takes
-  -- any /rest/…/v<n>/ path, Magento or not (PostgREST's /rest/v1/ too), so
-  -- the burn-in read must check each hit's host is a Magento shop. A
-  -- promotion to block must add "10038" to cfm.lua's BURNIN_ENFORCE_IDS in
-  -- the same change: unenforced in the burn-in pass, its block would end that
-  -- pass before 10030 / 10028 / 10034 / 10031 / 10033 run there.
+  -- Logonly 2026-12-05..27, block since with its ban held (every hit a
+  -- scanner's SOURCE_DATA). `is_rest_path` takes any /rest/…/v<n>/ path,
+  -- Magento or not (PostgREST's /rest/v1/ too): a hit on a host that is no
+  -- Magento shop is worth a look. In cfm.lua's BURNIN_ENFORCE_IDS.
   local function cosmic_mark(seen, name)
     if (lower(name):gsub("_", "")) == "sourcedata" then seen.sd = true; return true end
     return false
@@ -11227,6 +11261,42 @@ local function same_site(a, b)
   if a:sub(-#b - 1) == "." .. b or b:sub(-#a - 1) == "." .. a then return true end
   local pa = parent(a)
   return pa ~= nil and pa == parent(b)
+end
+
+-- Rule 330's other gate, asked only once its markup matched: did one of the
+-- site's own pages, or a program with a key of its own, send this POST? Every
+-- legitimate hit of the logonly burn-in (2026-11-06 .. 12-27, 8 nodes) was an
+-- editor or an admin screen CFM does not know (Moodle, CS-Cart, WHMCS, custom
+-- shops), and each one carried its own site's Referer; the payload scanners
+-- carried none, or a search engine's. An FP filter like xss_body_admin_request,
+-- not a control: a client that forges a Referer passes, unlogged.
+--   * a same-site Referer or Origin (same_site: www. / apex and siblings too);
+--   * neither, but a browser's own same-site Sec-Fetch-Site (a page under
+--     Referrer-Policy: no-referrer, whose Origin is then "null");
+--   * an API credential header (a webhook's X-…-Signature, X-Api-Key, a
+--     plugin's X-…-Token; not a CSRF token, which says nothing of a client);
+--   * /xmlrpc.php: a WordPress app posting an article sends its login in the
+--     body and cannot solve a challenge.
+function _M.xss_body_own_client(uri, headers, req_host)
+  if lower(uri or ""):find("/xmlrpc%.php$") then return true end
+  headers = headers or {}
+  local ref = url_host(header_string(headers["referer"] or headers["Referer"]))
+  local org = url_host(header_string(headers["origin"] or headers["Origin"]))
+  local host = request_host(headers, req_host)
+  if host ~= "" and (same_site(ref, host) or same_site(org, host)) then return true end
+  if not ref and not org then
+    local sfs = hdr_lower(headers, "sec-fetch-site", "Sec-Fetch-Site")
+    if sfs == "same-origin" or sfs == "same-site" then return true end
+  end
+  for name, v in pairs(headers) do
+    local n = lower(tostring(name))
+    if (n:find("signature", 1, true) or n:find("api%-?key$")
+        or (n:find("^x%-.*token$") and not n:find("[cx]srf")))
+       and header_string(v) ~= "" then
+      return true
+    end
+  end
+  return false
 end
 
 function _M.detect_cve_php_upload_progress(method, body, headers, req_host)

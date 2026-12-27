@@ -1837,6 +1837,8 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- (antalaktica.gr, 2026-11-15): past waf_body_read_max_cl on `location /`,
 -- read only in burn-in. Its block tags (DESYNC, SQLI) and 10042 (its
 -- OVERSIZE without a login, ban held) are enforced there too.
+-- 10038 (Magento CosmicSting, CVE-2024-34102) is a REST or SOAP body, as
+-- 10027's; its ban is held and check() records it last.
 -- 10043 (vBulletin runMaths, CVE-2026-61511) is a POST to index.php, which
 -- can come chunked.
 -- 10044 (Tatsu font upload, CVE-2021-25094) is an admin-ajax.php upload; a
@@ -1847,7 +1849,7 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- 10031 / 10033) early in the burn-in second pass only.
 local BURNIN_ENFORCE_IDS = { ["10011"] = true, ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
                              ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
-                             ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true,
+                             ["10038"] = true, ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true,
                              ["10044"] = true, ["10045"] = true }
 
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
