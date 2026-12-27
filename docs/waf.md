@@ -1888,7 +1888,12 @@ and 10032 its engine 8. The rules on its query, 101, 302, 306, 310, 312 to 317, 
 335 and 801, need its engine 9. Those on its query and its body, 301, 303, 304, 305, 307,
 309, 318, 319, 322 to 328, 330, 331, 334, 601, 605, 606, 611, 701 and 702 (since
 2026-12-27), need its engine 10: it is given the bytes of the body the Lua has (32 KB at
-most) and how many of them the Lua's shared text reads for that Content-Type. An older one leaves them out, which is no fault, and a
+most) and how many of them the Lua's shared text reads for that Content-Type. Those on the
+request as a whole (which screen, endpoint or field it is about), 329, 333, 440, 503, 530,
+10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037, 10042
+and 10043 (since 2026-12-27), need its engine 11, which reads the fields as PHP registers
+them (`php_request_fields`' twin) and is told when the body was not read, or is asked about
+later. An older one leaves them out, which is no fault, and a
 cfm-edge without the call is not asked. They run on every request, so they are not
 asked as the rules above:
 
@@ -1903,22 +1908,27 @@ asked as the rules above:
   (410 and 413 with the file's name, 201 with its score) and `why=`: the User-Agent (201,
   202, 336, 411 with the Content-Length, 612 with the Accept, 10023 with the
   Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608), the
-  Range (610), the path as it was sent, without the query (103). Never the header 308 or 10032 hit, which may be a secret.
+  Range (610), the path as it was sent, without the query (103, 10026), where the request
+  came from (503: `sec-fetch-*` and the Referer without its query; 530: the Referer and the
+  User-Agent), the body's length and type as said (10011, 10030, 10034, 10035, 10042, 10043).
+  Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
   The rules on the query have no `why=`: nginx's own error line ends with the request line.
   Nor do those on the body: nothing of a body is written.
 - **The counts are one line for all of them**, per worker, for each 5 minutes in which it
   asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=61 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=89 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
   ```
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
   that did not run is in it too, and `off=` names the rules that are not compared: they are
-  `disabled` (613 also where 604 is; 312 to 317 are one detector, which runs at any mode, so
+  `disabled` (613 also where 604 is, 333 where 329 is; 312 to 317 are one detector, which runs at any mode, so
   they are always compared), or the node sets another `uri_scan_len` than 8192 (101, 103, 302,
-  306, 320, 332, 335) or another `max_scan_len` than 2048 (306, 310, 312 to 317, 335, 801; the
-  rules on the body by either), the lengths the engine reads. Only a
+  306, 320, 332, 335, and most of those on the request as a whole) or another `max_scan_len`
+  than 2048 (306, 310, 312 to 317, 335, 801, 10005, 10006, 10008, 10009; the
+  rules on the body by either), the lengths the engine reads; for 10030 also another
+  `body_scan_budget.json` than 32768. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
   `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
   than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.

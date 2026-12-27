@@ -39,13 +39,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   kept across restarts (`/var/lib/cfm/client_repeat.bin`), and an hourly line says since
   when it counts without a break (`rep_since`): they are low for the first 3 days.
   `CLIENT_LEDGER = 0` switches it off with the ledger.
+- **28 WAF rules on a request as a whole also run in cfm-edge's native engine, in shadow:**
+  329, 333, 440, 503, 530 and 23 CVE rules (10004 to 10011, 10013, 10017 to 10020, 10025,
+  10026, 10029, 10030, 10034 to 10037, 10042, 10043). What is blocked does not change: the
+  Lua decides, and a request where the two differ is logged (`kind=waf_parity`; never a
+  cookie, a field or a body). The counts are in the 5-minute line (now `rules=89`). They
+  need the cfm-edge that comes with this (engine 11); an older one leaves them out and
+  compares the rest. Update the two in any order.
 - **24 WAF rules on a request's query and body also run in cfm-edge's native engine, in
   shadow:** 301, 303, 304, 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601, 605,
   606, 611, 701 and 702 (SQL injection, PHP wrappers, XXE, Log4Shell, reverse shells and
   the like). What is blocked does not change: the Lua decides, and a request where the two
   differ is logged (`kind=waf_parity`; nothing of a body is written). The counts are in the
-  same 5-minute line as before (`kind=waf_request_summary`, now `rules=61`). They need the
-  cfm-edge that comes with this (engine 10); an older one leaves them out and compares the
+  same 5-minute line as before (`kind=waf_request_summary`). They need the
+  cfm-edge that comes with this (engine 10 or later); an older one leaves them out and compares the
   rest. Update the two in any order.
 
 ### Changed

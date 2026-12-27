@@ -5,9 +5,11 @@
 -- 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine 8), and 101, 302,
 -- 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9: the query) are at stage 1
 -- (shadow) since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330,
--- 331, 334, 601, 605, 606, 611, 701 and 702 (engine 10: the query and the body) since
--- 2026-12-27. RULES below holds them; cfm_waf.lua's CFG.native_source
--- switches each.
+-- 331, 334, 601, 605, 606, 611, 701 and 702 (engine 10: the query and the body), and 329,
+-- 333, 440, 503, 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030,
+-- 10034 to 10037, 10042 and 10043 (engine 11: the request as a whole, its fields as PHP
+-- registers them) since 2026-12-27. RULES below holds them; cfm_waf.lua's
+-- CFG.native_source switches each.
 --
 -- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
 -- These would be 116 on every GET, so they go another way:
@@ -41,16 +43,20 @@ local WINDOW = 300
 local MAX_ERRORS = 3
 
 local CFG, det, util, parity, clean
+-- as cfm_waf's rule_mode: anything else is `disabled`
+local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
 local floor, type, pairs, ipairs = math.floor, type, pairs, ipairs
 
--- What the engine's hit (its tag, the bytes it matched, its number) is as the twin's
--- answer; nil: a gate that stays in Lua says no.
+-- What the engine's hit (its tag, the bytes it matched, its number; last, every hit of the
+-- request by rule) is as the twin's answer; nil: a gate that stays in Lua says no.
 local function same(tag) return tag end
 local function path(_, value) return "PATH:" .. value end
 -- `<tag><sep><number>`, of a hit that has one
 local function counted(sep)
   return function(tag, _, _, n) return n > 0 and tag .. sep .. n or tag end
 end
+-- 503's tag is two words: the screen or the route, and what is wrong with how it was asked
+local XSCREEN = { "CROSS_SITE", "FRAME", "FROM", "NO_ACTIVATION", "NO_REFERER", "SCRIPT" }
 local RULES = {
   -- the engine knows /remote.php/ and /cpsess<N>/; the host that is cPanel's web disk
   -- is known here only
@@ -138,6 +144,49 @@ local RULES = {
     return tag
   end,
   [702] = same,
+  -- the request as a whole; 329 and 333, 10018 and 10020, 10034 and 10035 have one twin a
+  -- pair, whose answer is one of the two's
+  [329] = same,
+  [333] = same,
+  [440] = same,
+  [503] = function(tag, value)
+    if tag == "NONCE_SCRAPE" or tag == "NONCE_FRAME" then return tag .. ":" .. value end
+    for _, how in ipairs(XSCREEN) do
+      if #tag > #how and tag:sub(-#how - 1) == "_" .. how then
+        return tag:sub(1, -#how - 2) .. ":" .. how .. (how == "FROM" and ":" .. value or "")
+      end
+    end
+    return tag
+  end,
+  -- 1: a browser inside an app, never above logonly
+  [530] = function(tag, _, _, n) return n == 1 and tag .. "+IN_APP" or tag end,
+  [10004] = same,
+  [10005] = same,
+  [10006] = same,
+  [10007] = same,
+  [10008] = same,
+  [10009] = same,
+  [10010] = same,
+  -- 1: a mark the twin looks for only once 10042 has said no
+  [10011] = function(tag, _, _, n)
+    if n == 1 and ON[CFG.rule_cve_wp2shell_oversize] then return nil end
+    return tag
+  end,
+  [10013] = same,
+  [10017] = same,
+  [10018] = same,
+  [10019] = same,
+  [10020] = same,
+  [10025] = same,
+  [10026] = same,
+  [10029] = same,
+  [10030] = same,
+  [10034] = same,
+  [10035] = same,
+  [10036] = same,
+  [10037] = same,
+  [10042] = function(tag) return tag == "OVERSIZE_WP_LOGGED_IN" and "OVERSIZE:WP_LOGGED_IN" or tag end,
+  [10043] = same,
 }
 _M.RULES = RULES
 -- Their twins walk the headers in no fixed order: of two that match either may be named,
@@ -165,7 +214,20 @@ for _, id in ipairs({ 301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325
                       606, 611, 701, 702 }) do
   BY_LINE[id], BY_ARGS[id] = true, true
 end
+-- Most of those on the request as a whole read the text made of all of it, the query to
+-- uri_scan_len; four the first max_scan_len of the query and of the body.
+for _, id in ipairs({ 329, 333, 503, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10035, 10036, 10042,
+                      10043 }) do
+  BY_LINE[id] = true
+end
+for _, id in ipairs({ 10005, 10006, 10008, 10009 }) do BY_ARGS[id] = true end
+-- 10030 reads a body that is JSON and does not say so to JSON's length (a number: the
+-- twin's body_budget() takes nothing else).
+local JSON_READ = 32768
 local function other_limit(id)
+  if id == 10030 and (type(CFG.body_scan_budget) ~= "table" or CFG.body_scan_budget.json ~= JSON_READ) then
+    return true
+  end
   return BY_LINE[id] and tonumber(CFG.uri_scan_len or CFG.max_scan_len) ~= LINE_READ
     or BY_ARGS[id] and tonumber(CFG.max_scan_len) ~= ARGS_READ
 end
@@ -192,19 +254,42 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [325] = "rule_lolbin", [326] = "rule_java_deserialize", [327] = "rule_coinminer",
                [328] = "rule_log4shell", [330] = "rule_xss_body", [331] = "rule_shell_write_exec",
                [334] = "rule_sqli_shape", [601] = "rule_ctrl_chars", [605] = "rule_crlf_injection",
-               [606] = "rule_http_smuggling", [611] = "rule_bad_utf8", [701] = "rule_ssrf", [702] = "rule_c2_tunnel" }
+               [606] = "rule_http_smuggling", [611] = "rule_bad_utf8", [701] = "rule_ssrf", [702] = "rule_c2_tunnel",
+               [329] = "rule_php_object_injection", [333] = "rule_php_object_injection_wp_cookie",
+               [440] = "rule_plugin_dropper_cmd", [503] = "rule_wp_admin_cross_screen",
+               [530] = "rule_wc_cart_get_crawl", [10004] = "rule_cve_litespeed_hash_privesc",
+               [10005] = "rule_cve_revslider", [10006] = "rule_cve_w3tc", [10007] = "rule_cve_post_smtp",
+               [10008] = "rule_cve_fusion_builder", [10009] = "rule_cve_kirki_forgot_password",
+               [10010] = "rule_cve_gf_multi_uploader", [10011] = "rule_cve_wp2shell",
+               [10013] = "rule_cve_gravity_smtp", [10017] = "rule_cve_wp_pagename_traversal",
+               [10018] = "rule_cve_translatepress_reset_preview", [10019] = "rule_cve_translatepress_id_lookup",
+               [10020] = "rule_cve_translatepress_reset_preview_authed", [10025] = "rule_cve_pixelyoursite_xss",
+               [10026] = "rule_cve_pixelyoursite_session_xss", [10029] = "rule_cve_fabrik_listfilter_eval",
+               [10030] = "rule_cve_drupal_render_callback", [10034] = "rule_cve_wp_rocket_beacon",
+               [10035] = "rule_cve_wp_rocket_beacon_unseen", [10036] = "rule_cve_sneeit_callback",
+               [10037] = "rule_cve_joomla_api_public", [10042] = "rule_cve_wp2shell_oversize",
+               [10043] = "rule_cve_vbulletin_runmaths" }
 _M.MODE = MODE
--- as cfm_waf's rule_mode: anything else is `disabled`
-local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
-
 -- why= of a rule: what it read, of the path as it was sent (without the query) and the
 -- headers
 local function header(headers, name) return util.header_string(headers[name]) end
 local function ua(_, h) return header(h, "user-agent") end
 local function ct(_, h) return "ct=" .. header(h, "content-type") end
--- never 308's or 10032's: the value is a cookie or a credential
+local function raw_path(raw) return "raw=" .. (raw or ""):match("^[^?]*") end
+local function sent(_, h)
+  return "cl=" .. header(h, "content-length"):sub(1, 20) .. " te=" .. header(h, "transfer-encoding"):sub(1, 20)
+    .. " ct=" .. header(h, "content-type")
+end
+local function fetched(_, h)
+  return "site=" .. header(h, "sec-fetch-site"):sub(1, 20) .. " mode=" .. header(h, "sec-fetch-mode"):sub(1, 20)
+    .. " dest=" .. header(h, "sec-fetch-dest"):sub(1, 20) .. " ref=" .. header(h, "referer"):match("^[^?#]*")
+end
+-- never 308's, 10004's, 10025's or 10032's: the value is a cookie or a credential
 local WHY = {
-  [103] = function(raw) return "raw=" .. (raw or ""):match("^[^?]*") end,
+  [103] = raw_path, [10026] = raw_path,
+  [503] = fetched,
+  [530] = function(_, h) return "ref=" .. header(h, "referer"):match("^[^?#]*"):sub(1, 80) .. " ua=" .. header(h, "user-agent") end,
+  [10011] = sent, [10030] = sent, [10034] = sent, [10035] = sent, [10042] = sent, [10043] = sent,
   [336] = ua, [201] = ua, [202] = ua,
   [411] = function(_, h) return "cl=" .. header(h, "content-length"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
   [604] = ct, [613] = ct,
@@ -225,6 +310,8 @@ typedef struct {
   cfm_waf_str_t method, uri, raw_uri, query, host, cookie;
   cfm_waf_str_t body;
   size_t body_budget;
+  uint32_t body_flags, reserved;
+  size_t body_read;
 } cfm_waf_request_t;
 typedef struct {
   uint32_t id, number, flags, offset;
@@ -269,8 +356,9 @@ local function flush(w)
     end
     local off = {}
     for _, id in ipairs(ids) do
-      -- 604 switched off takes 613 with it (cfm_waf.lua); 312 to 317 run at any mode
-      if (id < 312 or id > 317) and not ON[CFG[MODE[id]]] or id == 613 and not ON[CFG[MODE[604]]] then
+      -- 604 switched off takes 613 with it, 329 takes 333 (cfm_waf.lua); 312 to 317 run at any mode
+      if (id < 312 or id > 317) and not ON[CFG[MODE[id]]] or id == 613 and not ON[CFG[MODE[604]]]
+        or id == 333 and not ON[CFG[MODE[329]]] then
         off[#off + 1] = id
       end
     end
@@ -364,6 +452,10 @@ local function ask(ctx)
   -- an engine before 10 does not read these two
   give(i_body, ctx.body or "")
   inp.body_budget = math.min(util.body_budget(ctx.headers or {}), 1e9)
+  -- nor one before 11 these: 1, the body burn-in asks about it in a second pass; 2, it was
+  -- not read. And how much of a body cfm.lua reads.
+  inp.body_flags = (ctx.body_deferred == true and 1 or 0) + (ctx.body_unread == true and 2 or 0)
+  inp.body_read = det.BODY_CUT
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
     count(n == -3 and "more_headers" or "no_answer")
