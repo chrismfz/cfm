@@ -896,5 +896,17 @@
  {"id": 10044, "name": "rule_cve_tatsu_font_upload",
   "description": "Tatsu (WordPress): a font uploaded without a login, or with PHP in it (CVE-2021-25094)",
   "rev": 1, "tag": "TATSU", "tags": ["WAF_CVE", "CVE-2021-25094"], "engine_min": 12, "phase": "request",
-  "where": [{"t": "request"}], "match": [{"op": "check", "v": "tatsu_font"}]}
+  "where": [{"t": "request"}], "match": [{"op": "check", "v": "tatsu_font"}]},
+ {"id": 338, "name": "rule_b64_nested",
+  "description": "Base64 PHP, or a command that writes a file, inside another base64",
+  "rev": 1, "tag": "NESTED", "tags": ["WAF_B64_INJECT"], "engine_min": 13, "phase": "request",
+  "where": [{"t": "request"}], "match": [{"op": "check", "v": "b64_nested"}]},
+ {"id": 339, "name": "rule_cmd_payload_shell_redirect",
+  "description": "A shell's redirection in the query",
+  "rev": 1, "tag": "PAY_REDIR", "tags": ["WAF_CMD_PAYLOAD"], "engine_min": 13, "phase": "request",
+  "where": [{"t": "scan_args_wide"}], "match": [{"op": "check", "v": "query_shell_redirect"}]},
+ {"id": 10045, "name": "rule_cve_yootheme_customizer",
+  "description": "YOOtheme Pro (Joomla): a change of the customizer that calls a function or is a guest's, or its page asked for by a guest (CVE-2026-154967)",
+  "rev": 1, "tag": "YOOTHEME", "tags": ["WAF_CVE", "CVE-2026-154967"], "engine_min": 13, "phase": "request",
+  "where": [{"t": "request"}], "match": [{"op": "check", "v": "yootheme_customizer"}]}
 ]}
