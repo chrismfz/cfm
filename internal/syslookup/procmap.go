@@ -33,15 +33,7 @@ func NewProcFinder() *ProcFinder {
 
 // Lookup tries to resolve the process owning (src,sport -> dst,dport). ipver=4 or 6.
 func (pf *ProcFinder) Lookup(ipver int, src net.IP, sport uint16, dst net.IP, dport uint16) (int, string, bool) {
-	var inode string
-	switch ipver {
-	case 4:
-		inode = findInodeTCP("/proc/net/tcp", src.To4(), sport, dst.To4(), dport)
-	case 6:
-		inode = findInodeTCP6("/proc/net/tcp6", src, sport, dst, dport)
-	default:
-		return 0, "", false
-	}
+	inode := SocketInode(ipver, src, sport, dst, dport)
 	if inode == "" {
 		return 0, "", false
 	}
@@ -61,6 +53,26 @@ func (pf *ProcFinder) Lookup(ipver int, src net.IP, sport uint16, dst net.IP, dp
 		pf.mu.Unlock()
 	}
 	return pid, comm, ok
+}
+
+// SocketInode returns the inode of the local TCP socket src:sport -> dst:dport
+// ("" when it is gone or was never there). An IPv4 connection of an IPv6
+// socket is listed in tcp6 as ::ffff:a.b.c.d, so that table is asked too.
+func SocketInode(ipver int, src net.IP, sport uint16, dst net.IP, dport uint16) string {
+	switch ipver {
+	case 4:
+		s4, d4 := src.To4(), dst.To4()
+		if s4 == nil || d4 == nil {
+			return ""
+		}
+		if inode := findInodeTCP("/proc/net/tcp", s4, sport, d4, dport); inode != "" {
+			return inode
+		}
+		return findInodeTCP6("/proc/net/tcp6", src, sport, dst, dport)
+	case 6:
+		return findInodeTCP6("/proc/net/tcp6", src, sport, dst, dport)
+	}
+	return ""
 }
 
 // ---------- /proc/net/tcp (IPv4) ----------

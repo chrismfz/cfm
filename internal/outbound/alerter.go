@@ -33,32 +33,37 @@ func (a *Alerter) Emit(ctx context.Context, v Verdict, ac alertContext) {
 	// Resolve uid/gid to names.
 	uname := ac.um.User(v.UID)
 	gname := ac.um.Group(v.GID)
+	var reqs *siteRequests
+	if v.Signal == SignalHTTP || v.Signal == SignalHTTPSelf {
+		reqs = readSiteRequests(uname, v.When.Add(-v.Window), ac.isSelf)
+	}
 	if uname == "" {
 		uname = strconv.FormatUint(uint64(v.UID), 10)
 	}
 	if gname == "" {
 		gname = strconv.FormatUint(uint64(v.GID), 10)
 	}
+	c := newCause(v, reqs)
 
-	// Resolve process owning the connection (best-effort).
-	pid, comm, _ := ac.pf.Lookup(ac.ipver, ac.srcIP, ac.sport, ac.dstIP, ac.dport)
-	cwd := ""
-	cmdline := ""
-	if pid > 0 {
-		cwd = readProcLink(pid, "cwd")
-		cmdline = readProcText(pid, "cmdline")
-	}
-
-	// Optional: enrichment on the destination IP.
+	// Optional: enrichment of the destinations. The PTR (a DNS query) only
+	// for the busiest one: this runs in the collector's worker.
 	var enrInfo EnrichInfo
-	if ac.en != nil && ac.dstIP != nil {
-		info := ac.en.Lookup(ac.dstIP.String())
-		enrInfo = EnrichInfo{
-			ASN:     info.ASN,
-			ASNName: info.ASNName,
-			Country: info.Country,
-			City:    info.City,
-			PTR:     info.PTR,
+	if ac.en != nil {
+		for i, d := range v.Dsts {
+			if i == 0 {
+				info := ac.en.Lookup(d.IP.String())
+				enrInfo = EnrichInfo{
+					ASN:     info.ASN,
+					ASNName: info.ASNName,
+					Country: info.Country,
+					City:    info.City,
+					PTR:     info.PTR,
+				}
+				c.networks = append(c.networks, networkName(info.ASN, info.ASNName))
+				continue
+			}
+			info := ac.en.LookupGeoFast(d.IP.String())
+			c.networks = append(c.networks, networkName(info.ASN, info.ASNName))
 		}
 	}
 
@@ -74,22 +79,30 @@ func (a *Alerter) Emit(ctx context.Context, v Verdict, ac alertContext) {
 		v.Signal, v.UID, uname, v.GID, gname,
 		v.Count, v.Threshold, v.Window, v.UniqueDsts,
 	)
-	if pid > 0 {
-		fmt.Fprintf(&b, " proc=%s pid=%d", comm, pid)
-	}
-	if cwd != "" {
-		fmt.Fprintf(&b, " cwd=%q", cwd)
-	}
-	if cmdline != "" {
-		// Truncate cmdline aggressively — long PHP CLI invocations dominate logs.
-		if len(cmdline) > 200 {
-			cmdline = cmdline[:200] + "…"
+	if p := c.opener; p != nil {
+		fmt.Fprintf(&b, " proc=%s pid=%d", printable(p.Comm, 40), p.PID)
+		if p.CWD != "" {
+			fmt.Fprintf(&b, " cwd=%q", p.CWD)
 		}
-		fmt.Fprintf(&b, " cmd=%q", cmdline)
+		if p.Cmdline != "" {
+			// Truncate cmdline aggressively — long PHP CLI invocations dominate logs.
+			fmt.Fprintf(&b, " cmd=%q", printable(p.Cmdline, 200))
+		}
 	}
-	if len(v.SamplePeers) > 0 {
-		// Render readable peer list (raw bytes -> dotted IPs).
-		fmt.Fprintf(&b, " peers=%s", renderPeers(v.SamplePeers))
+	if c.openedBy != "" {
+		fmt.Fprintf(&b, " opened_by=%q", c.openedBy)
+	}
+	if c.running != "" {
+		fmt.Fprintf(&b, " running=%q", c.running)
+	}
+	if len(v.Dsts) > 0 {
+		fmt.Fprintf(&b, " dsts=%s", renderDsts(v.Dsts))
+	}
+	if c.requests != "" {
+		fmt.Fprintf(&b, " requests=%q", c.requests)
+	}
+	if c.ownFetches != "" {
+		fmt.Fprintf(&b, " own_fetches=%q", c.ownFetches)
 	}
 	if enrInfo.ASN != 0 || enrInfo.Country != "" || enrInfo.PTR != "" {
 		fmt.Fprintf(&b, " | dst_asn=AS%d (%s) cc=%s city=%s ptr=%s",
@@ -110,35 +123,89 @@ func (a *Alerter) Emit(ctx context.Context, v Verdict, ac alertContext) {
 	}
 	logging.LogfSMTP("%s", b.String())
 
-	// Notify channel — best-effort, never blocks.
-	dstIP := ""
-	if ac.dstIP != nil {
-		dstIP = ac.dstIP.String()
+	// Traffic that never left the server is no outbound abuse: the log line
+	// is its record.
+	if v.Signal == SignalHTTPSelf {
+		return
 	}
-	go a.dispatchNotify(v, uname, gname, comm, pid, cwd, cmdline, dstIP, ac.dport, enrInfo, queueSnap)
+
+	// Notify channel — best-effort, never blocks.
+	ev := a.buildNotifyEvent(v, uname, gname, c, enrInfo, queueSnap)
+	go func() { _ = notify.Emit(ev) }()
 }
 
-func (a *Alerter) dispatchNotify(
-	v Verdict,
-	uname, gname, comm string,
-	pid int,
-	cwd, cmdline string,
-	dstIP string,
-	dstPort uint16,
-	enrInfo EnrichInfo,
-	queueSnap EximSnap,
-) {
-	ev := a.buildNotifyEvent(v, uname, gname, comm, pid, cwd, cmdline, dstIP, dstPort, enrInfo, queueSnap)
-	_ = notify.Emit(ev)
+// cause is what the alert says about where a burst comes from.
+type cause struct {
+	opener     *procInfo // the latest process seen holding a connection
+	openedBy   string    // the processes seen holding the connections
+	by         string    // the one seen most often
+	running    string    // no such process: what ran as the user meanwhile
+	requests   string    // what the account's sites were asked meanwhile
+	ownFetches string    // http_self: what the node asked them for
+	networks   []string  // of v.Dsts, in order; "" when unknown
+}
+
+func newCause(v Verdict, reqs *siteRequests) cause {
+	var c cause
+	for _, s := range v.Procs {
+		if s.opener != nil {
+			c.opener = s.opener
+		}
+	}
+	text, by, exact := openedBy(v.Procs)
+	if exact {
+		c.openedBy, c.by = text, by
+	} else {
+		c.running = text
+	}
+	c.requests = reqs.visitors()
+	if v.Signal == SignalHTTPSelf {
+		c.ownFetches = reqs.ownFetches()
+	}
+	return c
+}
+
+// lines are the notification's detail lines.
+func (c cause) lines(dsts []DstCount) []string {
+	out := make([]string, 0, len(dsts)+2)
+	for i, d := range dsts {
+		l := fmt.Sprintf("to %s x%d", d.endpoint(), d.Count)
+		if i < len(c.networks) && c.networks[i] != "" {
+			l += " (" + c.networks[i] + ")"
+		}
+		out = append(out, l)
+	}
+	if c.openedBy != "" {
+		out = append(out, "opened by "+c.openedBy)
+	}
+	if c.running != "" {
+		out = append(out, "opener not seen; running as the user: "+c.running)
+	}
+	if c.requests != "" {
+		out = append(out, "visits to its sites meanwhile: "+c.requests)
+	}
+	for i := range out {
+		out[i] = notAVhost.Replace(out[i])
+	}
+	return out
+}
+
+// notAVhost breaks the forms the alert log reads an event's website from
+// (internal/alerts vhostOf): these lines carry visitors' URLs and tenants'
+// process titles, which could name any site.
+var notAVhost = strings.NewReplacer("host=", "host:", "[hostname ", "(hostname ")
+
+func networkName(asn uint, name string) string {
+	if asn == 0 {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprintf("AS%d %s", asn, name))
 }
 
 func (a *Alerter) buildNotifyEvent(
 	v Verdict,
-	uname, gname, comm string,
-	pid int,
-	cwd, cmdline string,
-	dstIP string,
-	dstPort uint16,
+	uname, gname string,
+	c cause,
 	enrInfo EnrichInfo,
 	queueSnap EximSnap,
 ) notify.Event {
@@ -153,27 +220,27 @@ func (a *Alerter) buildNotifyEvent(
 		"window":    v.Window.String(),
 		"uniq_dst":  strconv.Itoa(v.UniqueDsts),
 	}
-	if dstIP != "" {
-		extra["dst_ip"] = dstIP
+	if len(v.Dsts) > 0 { // the busiest
+		d := v.Dsts[0]
+		extra["dst_ip"] = d.IP.String()
+		extra["dst_port"] = strconv.Itoa(int(d.Port))
+		extra["dst_endpoint"] = d.endpoint()
+		extra["destinations"] = renderDsts(v.Dsts)
 	}
-	if dstPort > 0 {
-		extra["dst_port"] = strconv.Itoa(int(dstPort))
-	}
-	if dstIP != "" && dstPort > 0 {
-		extra["dst_endpoint"] = net.JoinHostPort(dstIP, strconv.Itoa(int(dstPort)))
-	}
-	if pid > 0 {
-		extra["proc"] = comm
-		extra["pid"] = strconv.Itoa(pid)
-	}
-	if cwd != "" {
-		extra["cwd"] = cwd
-	}
-	if cmdline != "" {
-		if len(cmdline) > 200 {
-			cmdline = cmdline[:200] + "…"
+	if p := c.opener; p != nil {
+		extra["proc"] = printable(p.Comm, 40)
+		extra["pid"] = strconv.Itoa(p.PID)
+		if p.CWD != "" {
+			extra["cwd"] = printable(p.CWD, 200)
 		}
-		extra["cmd"] = cmdline
+		if p.Cmdline != "" {
+			extra["cmd"] = printable(p.Cmdline, 200)
+		}
+	}
+	for k, s := range map[string]string{"opened_by": c.openedBy, "running": c.running, "requests": c.requests} {
+		if s != "" {
+			extra[k] = s
+		}
 	}
 	if v.Signal == SignalSMTP && queueSnap.SourceOK {
 		extra["exim_total"] = strconv.Itoa(queueSnap.Total)
@@ -194,6 +261,9 @@ func (a *Alerter) buildNotifyEvent(
 	if endpoint := extra["dst_endpoint"]; endpoint != "" {
 		reason += " outbound_dst=" + endpoint
 	}
+	if c.by != "" {
+		reason += " by=" + c.by
+	}
 	ev := notify.Event{
 		Kind:     "outbound_abuse",
 		Section:  "outbound",
@@ -203,7 +273,7 @@ func (a *Alerter) buildNotifyEvent(
 		Severity: severity,
 		Extra:    extra,
 		TTL:      a.notifyT,
-		Samples:  renderPeerSlice(v.SamplePeers),
+		Samples:  c.lines(v.Dsts),
 	}
 	if enrInfo.ASN != 0 {
 		ev.ASN = fmt.Sprintf("AS%d %s", enrInfo.ASN, enrInfo.ASNName)
@@ -213,38 +283,15 @@ func (a *Alerter) buildNotifyEvent(
 	return ev
 }
 
-// renderPeer converts one analyzer raw-byte peer key ("\x7f\x00\x00\x01:80")
-// back to printable "127.0.0.1:80" / "[::1]:80" form. Best-effort: if the key
-// length is unexpected we fall back to the raw bytes.
-func renderPeer(peer string) string {
-	// Format: <ipBytes>:<asciiPort>
-	colon := strings.LastIndexByte(peer, ':')
-	if colon < 0 {
-		return peer
-	}
-	ipPart := peer[:colon]
-	portPart := peer[colon+1:]
-	switch len(ipPart) {
-	case 4, 16:
-		return net.JoinHostPort(net.IP([]byte(ipPart)).String(), portPart)
-	default:
-		return peer
-	}
+func (d DstCount) endpoint() string {
+	return net.JoinHostPort(d.IP.String(), strconv.Itoa(int(d.Port)))
 }
 
-func renderPeerSlice(peers []string) []string {
-	if len(peers) == 0 {
-		return nil
+// renderDsts is the log form, "192.0.2.1:443*180,[2001:db8::1]:443*20".
+func renderDsts(ds []DstCount) string {
+	out := make([]string, len(ds))
+	for i, d := range ds {
+		out[i] = d.endpoint() + "*" + strconv.Itoa(d.Count)
 	}
-	rendered := make([]string, len(peers))
-	for i, p := range peers {
-		rendered[i] = renderPeer(p)
-	}
-	return rendered
-}
-
-// renderPeers converts the analyzer's raw-byte peer keys into a comma-separated
-// printable peer list for forensic logs.
-func renderPeers(peers []string) string {
-	return strings.Join(renderPeerSlice(peers), ",")
+	return strings.Join(out, ",")
 }

@@ -9,6 +9,9 @@
 package outbound
 
 import (
+	"net"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -21,19 +24,27 @@ const (
 	SignalSCAN    Signal = "scan"     // outbound 22/23/3389 (brute-force / scanner)
 	SignalHTTP    Signal = "http"     // outbound 80/443/8080/8443 (POST flood / botnet C2)
 	SignalUNIQDST Signal = "uniq_dst" // unique destination IPs across all ports (horizontal scan)
+	// SignalHTTPSelf is HTTP to one of the node's OWN addresses: a site
+	// fetching its own pages or images, wp-cron, cPanel's AutoSSL check. It
+	// never leaves the server, so it is logged with its cause and never
+	// notified (orion, Dec 2026: a third of all outbound alerts). SMTP and
+	// scans to the node itself stay SMTP and SCAN: a hacked site mailing
+	// through its own server is abuse.
+	SignalHTTPSelf Signal = "http_self"
 )
 
 // AllSignals is iteration order for analyzer ticks and reset.
-var AllSignals = []Signal{SignalSMTP, SignalSCAN, SignalHTTP, SignalUNIQDST}
+var AllSignals = []Signal{SignalSMTP, SignalSCAN, SignalHTTP, SignalUNIQDST, SignalHTTPSelf}
 
 // Thresholds returns the configured per-window threshold for a signal.
 // Returns 0 (disabled) for unknown signals.
 func Thresholds(cfg Runtime) map[Signal]int {
 	return map[Signal]int{
-		SignalSMTP:    cfg.SMTPPerWindow,
-		SignalSCAN:    cfg.UniqueDstPerWindow, // scan reuses uniq-dst threshold; flagged separately
-		SignalHTTP:    cfg.HTTPPerWindow,
-		SignalUNIQDST: cfg.UniqueDstPerWindow,
+		SignalSMTP:     cfg.SMTPPerWindow,
+		SignalSCAN:     cfg.UniqueDstPerWindow, // scan reuses uniq-dst threshold; flagged separately
+		SignalHTTP:     cfg.HTTPPerWindow,
+		SignalUNIQDST:  cfg.UniqueDstPerWindow,
+		SignalHTTPSelf: cfg.HTTPPerWindow,
 	}
 }
 
@@ -73,32 +84,59 @@ type Event struct {
 // Verdict is what the analyzer hands to the alerter when a threshold is
 // crossed and dedup permits emission. Counts are at the moment of the trip.
 type Verdict struct {
-	When        time.Time
-	UID         uint32
-	GID         uint32
-	Signal      Signal
-	Count       int
-	Threshold   int
-	Window      time.Duration
-	UniqueDsts  int      // distinct destination IPs in this window for this uid (any signal)
-	SamplePeers []string // up to 5 recent dst:port hits for forensics
-	Severity    string
+	When       time.Time
+	UID        uint32
+	GID        uint32
+	Signal     Signal
+	Count      int
+	Threshold  int
+	Window     time.Duration
+	UniqueDsts int        // distinct destination IPs in this window for this uid (any signal but http_self)
+	Dsts       []DstCount // where the window's connections went, the busiest first (at most topDsts)
+	Procs      []procSample
+	Severity   string
+}
+
+// DstCount is one destination and its connections in the window.
+type DstCount struct {
+	IP    net.IP
+	Port  uint16
+	Count int
+}
+
+const (
+	topDsts = 5
+	// Who opens the connections is looked up while the burst builds up, not
+	// once when it trips: most of them live a few milliseconds.
+	sampleFrom    = 4  // from 1/4 of the threshold
+	sampleEvery   = 20 // at least every 1/20 of the window (3 s of 60) ...
+	sampleStep    = 8  // ... or every 1/8 of the threshold, in a fast burst
+	maxProcSample = 12 // per signal and window: each one walks /proc
+)
+
+// hit is one connection in the window.
+type hit struct {
+	at   time.Time
+	dst  string // ipKey
+	port uint16
 }
 
 // uidState tracks per-uid sliding-window data for every signal.
 type uidState struct {
 	gid uint32
-	// per-signal ring of timestamps (oldest -> newest); we use a slice and
+	// per-signal ring of connections (oldest -> newest); we use a slice and
 	// expire from the head on every push. Capacity is bounded by threshold*2
 	// so a runaway abuser doesn't grow the slice unboundedly: we cap at the
 	// largest plausible threshold and drop excess from the head.
-	hits map[Signal][]time.Time
+	hits map[Signal][]hit
 
 	// distinct destination IPs in window (string keys keep IPv4/IPv6 uniform).
 	dstWindow map[string]time.Time
 
-	// ring of recent peers for forensics (most recent at end).
-	peers []string
+	// who had the connections open, looked up during the window (SampleDue).
+	procs map[Signal][]procSample
+	// connections of each signal since its last lookup
+	sinceSample map[Signal]int
 
 	// last verdict emission per signal — used for dedup.
 	lastEmit map[Signal]time.Time
@@ -106,10 +144,11 @@ type uidState struct {
 
 func newUIDState() *uidState {
 	return &uidState{
-		hits:      make(map[Signal][]time.Time, len(AllSignals)),
-		dstWindow: make(map[string]time.Time, 32),
-		peers:     make([]string, 0, 16),
-		lastEmit:  make(map[Signal]time.Time, len(AllSignals)),
+		hits:        make(map[Signal][]hit, len(AllSignals)),
+		dstWindow:   make(map[string]time.Time, 32),
+		procs:       make(map[Signal][]procSample, len(AllSignals)),
+		sinceSample: make(map[Signal]int, len(AllSignals)),
+		lastEmit:    make(map[Signal]time.Time, len(AllSignals)),
 	}
 }
 
@@ -161,8 +200,9 @@ func (a *Analyzer) Observe(ev Event) *Verdict {
 	cutoff := ev.When.Add(-a.cfg.Window)
 
 	// Append to per-signal window and drop expired entries from the head.
-	hits := append(st.hits[ev.Signal], ev.When)
-	for len(hits) > 0 && hits[0].Before(cutoff) {
+	dstKey := ipKey(ev.IPVer, ev.DstIP)
+	hits := append(st.hits[ev.Signal], hit{ev.When, dstKey, ev.DPort})
+	for len(hits) > 0 && hits[0].at.Before(cutoff) {
 		hits = hits[1:]
 	}
 	// Bound memory: keep at most 2*thr + 8 (safe slack). If we exceed, the
@@ -172,21 +212,17 @@ func (a *Analyzer) Observe(ev Event) *Verdict {
 	}
 	st.hits[ev.Signal] = hits
 
-	// Maintain per-uid distinct destination set across ALL signals.
-	dstKey := ipKey(ev.IPVer, ev.DstIP)
-	st.dstWindow[dstKey] = ev.When
+	st.sinceSample[ev.Signal]++
+
+	// Maintain per-uid distinct destination set across all signals (the node
+	// itself is no destination of a scan).
+	if ev.Signal != SignalHTTPSelf {
+		st.dstWindow[dstKey] = ev.When
+	}
 	for k, t := range st.dstWindow {
 		if t.Before(cutoff) {
 			delete(st.dstWindow, k)
 		}
-	}
-
-	// Maintain rolling peer sample (most recent N).
-	peer := dstKey + ":" + portString(ev.DPort)
-	st.peers = append(st.peers, peer)
-	const peerCap = 16
-	if len(st.peers) > peerCap {
-		st.peers = st.peers[len(st.peers)-peerCap:]
 	}
 
 	// Threshold check for this signal.
@@ -207,7 +243,7 @@ func (a *Analyzer) Observe(ev Event) *Verdict {
 		// Even if THIS signal didn't trip, a horizontal scan might still trip
 		// UNIQDST as a side effect (a SCAN/SMTP burst across many destinations).
 		// Check uniq separately — distinct dst threshold uses UNIQDST cooldown.
-		if uniq >= a.cfg.UniqueDstPerWindow && a.dedupOK(st, SignalUNIQDST, ev.When) {
+		if ev.Signal != SignalHTTPSelf && uniq >= a.cfg.UniqueDstPerWindow && a.dedupOK(st, SignalUNIQDST, ev.When) {
 			st.lastEmit[SignalUNIQDST] = ev.When
 			return a.makeVerdict(ev, SignalUNIQDST, uniq, a.cfg.UniqueDstPerWindow, st, uniq)
 		}
@@ -231,24 +267,157 @@ func (a *Analyzer) dedupOK(st *uidState, sig Signal, now time.Time) bool {
 }
 
 func (a *Analyzer) makeVerdict(ev Event, sig Signal, count, thr int, st *uidState, uniq int) *Verdict {
-	limit := a.cfg.QueueSampleLimit
-	if limit <= 0 || limit > len(st.peers) {
-		limit = len(st.peers)
-	}
-	peers := append([]string(nil), st.peers[len(st.peers)-limit:]...)
 	v := &Verdict{
-		When:        ev.When,
-		UID:         ev.UID,
-		GID:         st.gid,
-		Signal:      sig,
-		Count:       count,
-		Threshold:   thr,
-		Window:      a.cfg.Window,
-		UniqueDsts:  uniq,
-		SamplePeers: peers,
-		Severity:    a.computeSeverity(),
+		When:       ev.When,
+		UID:        ev.UID,
+		GID:        st.gid,
+		Signal:     sig,
+		Count:      count,
+		Threshold:  thr,
+		Window:     a.cfg.Window,
+		UniqueDsts: uniq,
+		Dsts:       st.topDsts(sig, ev.When.Add(-a.cfg.Window)),
+		Procs:      st.samples(sig, ev.When.Add(-a.cfg.Window)),
+		Severity:   a.computeSeverity(),
 	}
 	return v
+}
+
+// each calls fn for the signals a verdict's signal is made of: itself, or
+// every one that leaves the node for the distinct-destination count.
+func (st *uidState) each(sig Signal, fn func(Signal)) {
+	if sig != SignalUNIQDST {
+		fn(sig)
+		return
+	}
+	for _, s := range AllSignals {
+		if s != SignalHTTPSelf {
+			fn(s)
+		}
+	}
+}
+
+func (st *uidState) topDsts(sig Signal, cutoff time.Time) []DstCount {
+	type key struct {
+		dst  string
+		port uint16
+	}
+	n := map[key]int{}
+	st.each(sig, func(s Signal) {
+		for _, h := range st.hits[s] {
+			if !h.at.Before(cutoff) {
+				n[key{h.dst, h.port}]++
+			}
+		}
+	})
+	out := make([]DstCount, 0, len(n))
+	for k, c := range n {
+		out = append(out, DstCount{IP: net.IP(k.dst), Port: k.port, Count: c})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Count != b.Count {
+			return a.Count > b.Count
+		}
+		if c := strings.Compare(string(a.IP), string(b.IP)); c != 0 {
+			return c < 0
+		}
+		return a.Port < b.Port
+	})
+	if len(out) > topDsts {
+		out = out[:topDsts]
+	}
+	return out
+}
+
+func (st *uidState) samples(sig Signal, cutoff time.Time) []procSample {
+	var out []procSample
+	st.each(sig, func(s Signal) {
+		for _, p := range st.procs[s] {
+			if !p.at.Before(cutoff) {
+				out = append(out, p)
+			}
+		}
+	})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	return out
+}
+
+// SampleDue reports whether this connection's process should be looked up
+// now, before Observe takes the event: only while the uid is on its way to a
+// verdict that can be emitted, and a bounded number of times per window.
+func (a *Analyzer) SampleDue(ev Event) bool {
+	if a == nil {
+		return false
+	}
+	thr := a.thresholds[ev.Signal]
+	if thr <= 0 {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	cutoff := ev.When.Add(-a.cfg.Window)
+	n, uniq := 1, 0
+	var ps []procSample
+	st := a.uids[ev.UID]
+	if st != nil {
+		for _, h := range st.hits[ev.Signal] {
+			if !h.at.Before(cutoff) {
+				n++
+			}
+		}
+		uniq = len(st.dstWindow)
+		ps = st.procs[ev.Signal]
+	}
+	// on its way to the signal's own threshold, or to the distinct
+	// destinations' (a scan of many hosts, a few connections each)
+	far := n*sampleFrom < thr || !a.emitSoon(st, ev.Signal, ev.When)
+	farUniq := ev.Signal == SignalHTTPSelf || (uniq+1)*sampleFrom < a.cfg.UniqueDstPerWindow ||
+		!a.emitSoon(st, SignalUNIQDST, ev.When)
+	if far && farUniq {
+		return false
+	}
+	recent := 0
+	for _, p := range ps {
+		if !p.at.Before(cutoff) {
+			recent++
+		}
+	}
+	if recent == 0 {
+		return true
+	}
+	if recent >= maxProcSample {
+		return false
+	}
+	return ev.When.Sub(ps[len(ps)-1].at) >= a.cfg.Window/sampleEvery ||
+		(st.sinceSample[ev.Signal]+1)*sampleStep >= thr
+}
+
+// emitSoon: the signal's dedup lets a verdict through within one window.
+func (a *Analyzer) emitSoon(st *uidState, sig Signal, now time.Time) bool {
+	if st == nil {
+		return true
+	}
+	last, ok := st.lastEmit[sig]
+	return !ok || now.Sub(last) >= a.cfg.DedupCooldown-a.cfg.Window
+}
+
+// AddSample records what the lookup SampleDue asked for found.
+func (a *Analyzer) AddSample(ev Event, p procSample) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := a.uids[ev.UID]
+	if st == nil {
+		st = newUIDState()
+		a.uids[ev.UID] = st
+	}
+	cutoff := ev.When.Add(-a.cfg.Window)
+	ps := append(st.procs[ev.Signal], p)
+	for len(ps) > 0 && ps[0].at.Before(cutoff) {
+		ps = ps[1:]
+	}
+	st.procs[ev.Signal] = ps
+	st.sinceSample[ev.Signal] = 0
 }
 
 func (a *Analyzer) computeSeverity() string {
@@ -279,20 +448,4 @@ func ipKey(ipver int, b [16]byte) string {
 		return string(b[12:16])
 	}
 	return string(b[:])
-}
-
-func portString(p uint16) string {
-	// Tiny non-allocating-ish hot-path helper; kept here so analyzer.go has
-	// no fmt import.
-	if p == 0 {
-		return "0"
-	}
-	var buf [5]byte
-	i := len(buf)
-	for p > 0 {
-		i--
-		buf[i] = byte('0' + p%10)
-		p /= 10
-	}
-	return string(buf[i:])
 }
