@@ -27,6 +27,9 @@ import "fmt"
 //     always notifies, and so does an event carrying neither bit;
 //   - same uid: a read of another tenant's or root's process always
 //     notifies.
+//
+// A log-only event still notifies when its caller looks like an attacker's
+// (suspicion.go, detectDisposition.escalate).
 
 // logOnlyDisposition reports whether ev is logged without a notification.
 func logOnlyDisposition(ev Event) bool {
@@ -70,4 +73,19 @@ func dispositionFor(ev Event) detectDisposition {
 		logSuffix:  " disposition=log_only",
 		extraValue: "log_only",
 	}
+}
+
+// escalate turns a muted event into a notified one when its caller has a
+// suspicion; the reason goes to the log line and the alert. It counts
+// against a bucket of its own, so the account's other reads, which can fill
+// the log-only one within seconds, never hide it.
+func (d detectDisposition) escalate(suspicion string) detectDisposition {
+	if !d.mute || suspicion == "" {
+		return d
+	}
+	d.rateKey += "/suspicious"
+	d.mute = false
+	d.logSuffix = " suspicious=" + suspicion
+	d.extraValue = ""
+	return d
 }

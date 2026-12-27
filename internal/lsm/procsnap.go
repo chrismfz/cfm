@@ -196,14 +196,18 @@ var (
 // only when the pid's uid AND start time still match — so a recycled pid
 // (a new process reusing pid P under the same uid within the TTL, common
 // under fork churn) is never served the prior process's exe/sha/cmdline.
-// The current start time is a single small read; on a hit it saves the
-// expensive exe hash + readlinks. now is injected so tests stay
+// The exe must match too: a shell that forks and then execs keeps pid and
+// start time, and its snapshot would hide what it runs now (sh -> find).
+// Both checks are one small read each; on a hit they save the expensive
+// exe hash and the rest of the snapshot. now is injected so tests stay
 // deterministic.
 func cachedSnapshotProc(pid, uid, ppidHint uint32, hash bool, now time.Time) procSnapshot {
-	st := readStartTime(filepath.Join(procRoot, strconv.FormatUint(uint64(pid), 10), "stat"))
+	base := filepath.Join(procRoot, strconv.FormatUint(uint64(pid), 10))
+	st := readStartTime(filepath.Join(base, "stat"))
+	exe, _ := procReadlink(filepath.Join(base, "exe"))
 
 	snapCacheMu.Lock()
-	if c, ok := snapCache[pid]; ok && c.snap.UID == uid && c.snap.StartTime == st && st != 0 && now.Sub(c.at) < snapCacheTTL {
+	if c, ok := snapCache[pid]; ok && c.snap.UID == uid && c.snap.StartTime == st && st != 0 && c.snap.Exe == exe && now.Sub(c.at) < snapCacheTTL {
 		snapCacheMu.Unlock()
 		return c.snap
 	}

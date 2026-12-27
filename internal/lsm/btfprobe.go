@@ -218,66 +218,6 @@ func neutraliseProgramSpec(spec *ebpf.CollectionSpec, name string) error {
 	return nil
 }
 
-// credCapAmbientShape reports the layout of struct cred's
-// `cap_ambient` field in the live kernel's BTF. CFML-CRED-004's BPF
-// program copes with both known shapes via bpf_core_field_exists, so
-// this helper exists only as a defensive net: if the kernel exposes
-// some THIRD layout we haven't seen, the BPF program would emit a
-// poisoned CO-RE relocation and the kernel verifier would reject the
-// whole load with "invalid func unknown#NNN". Neutralising
-// cfm_cred004 in that case keeps the other thirteen policies
-// loadable.
-//
-// Returns one of:
-//   - "modern":  kernel_cap_t = struct { __u64 val; }     — Linux 6.3+
-//   - "legacy":  kernel_cap_t = struct kernel_cap_struct { __u32 cap[2]; }
-//     — pre-6.3 (EL9 5.14)
-//   - "unknown": neither shape matches; caller should neutralise.
-func credCapAmbientShape() (string, error) {
-	spec, err := btf.LoadKernelSpec()
-	if err != nil {
-		return "", fmt.Errorf("load kernel BTF: %w", err)
-	}
-	var credT *btf.Struct
-	if err := spec.TypeByName("cred", &credT); err != nil {
-		return "", fmt.Errorf("look up struct cred in kernel BTF: %w", err)
-	}
-	var capAmbient *btf.Member
-	for i := range credT.Members {
-		if credT.Members[i].Name == "cap_ambient" {
-			capAmbient = &credT.Members[i]
-			break
-		}
-	}
-	if capAmbient == nil {
-		return "", fmt.Errorf("struct cred has no cap_ambient member in kernel BTF")
-	}
-	// Walk through any typedef wrappers (kernel_cap_t) to the
-	// underlying struct.
-	t := btf.UnderlyingType(capAmbient.Type)
-	st, ok := t.(*btf.Struct)
-	if !ok {
-		return "unknown", nil
-	}
-	hasVal, hasCap := false, false
-	for i := range st.Members {
-		switch st.Members[i].Name {
-		case "val":
-			hasVal = true
-		case "cap":
-			hasCap = true
-		}
-	}
-	switch {
-	case hasVal:
-		return "modern", nil
-	case hasCap:
-		return "legacy", nil
-	default:
-		return "unknown", nil
-	}
-}
-
 // errMapNotInSpec is returned by downgradeTaskStorageMapSpec when the
 // map it was asked to rewrite is absent from the spec. The selector
 // treats it as non-fatal — there is nothing to downgrade.
@@ -357,9 +297,9 @@ func downgradeTaskStorageMapSpec(spec *ebpf.CollectionSpec, name string) error {
 // share one syscall result and cannot disagree on a definitive answer.
 //
 // Scope note: this downgrade only addresses the task-storage MAPS. The
-// object also embeds two fentry/commit_creds programs (cfm_cred003 —
-// neutralised here — and cfm_cred004), which LoadAndAssign still loads
-// eagerly; a kernel that supports BPF-LSM but not BPF trampolines
+// object also embeds a fentry/commit_creds program (cfm_cred003,
+// neutralised here), which LoadAndAssign still loads eagerly; a kernel
+// that supports BPF-LSM but not BPF trampolines
 // (fentry) would still fail the whole load. That is not a regression
 // (such a host previously stayed dormant and now falls back to the same
 // dormant + backoff state), and the target kernels — RHEL 8-based
@@ -400,30 +340,6 @@ func selectTaskStorageVariant(spec *ebpf.CollectionSpec) (string, error) {
 	return "downgraded", nil
 }
 
-// selectCredCapVariant neutralises cfm_cred004 if the kernel exposes
-// neither the modern nor the legacy cap_ambient layout. The BPF
-// program already handles both known shapes at load time via
-// bpf_core_field_exists; this is the third-layout safety net.
-//
-// Returns the detected shape ("modern", "legacy", "unknown",
-// "no-program") for logging.
-func selectCredCapVariant(spec *ebpf.CollectionSpec) (string, error) {
-	if _, ok := spec.Programs["cfm_cred004"]; !ok {
-		return "no-program", nil
-	}
-	shape, err := credCapAmbientShape()
-	if err != nil {
-		return "", fmt.Errorf("probe struct cred.cap_ambient shape: %w", err)
-	}
-	if shape == "unknown" {
-		if err := neutraliseProgramSpec(spec, "cfm_cred004"); err != nil &&
-			!errors.Is(err, errProgramNotInSpec) {
-			return "", fmt.Errorf("neutralise cfm_cred004: %w", err)
-		}
-	}
-	return shape, nil
-}
-
 // BTFDriftPick reports the variant the loader will pick for a single
 // drifting LSM hook, based on the kernel BTF arity. Diagnostic only —
 // does not load any BPF program. Surfaced by `cfm lsm status`,
@@ -451,17 +367,6 @@ type BTFDiagnostics struct {
 	// DriftPicks reports the picked variant for each drifting LSM
 	// hook, one entry per (hook, pickKey) pair.
 	DriftPicks []BTFDriftPick
-
-	// CredCapShape is "modern" (6.3+), "legacy" (pre-6.3),
-	// "unknown" (third layout — cfm_cred004 would be neutralised at
-	// load time), or "btf-unavailable" (kernel BTF could not be
-	// loaded; the loader would also neutralise cfm_cred004 in that
-	// case — see loader.go).
-	CredCapShape string
-
-	// CredCapShapeError, when non-empty, is the BTF-lookup error
-	// behind a CredCapShape of "btf-unavailable" or "unknown".
-	CredCapShapeError string
 }
 
 // RunBTFDiagnostics runs every BTF probe the loader would run, but
@@ -469,9 +374,9 @@ type BTFDiagnostics struct {
 // probe display: an operator can see what the loader will pick
 // before deciding to enable.
 //
-// Errors are folded into individual fields (DriftPicks[i].Reason,
-// CredCapShapeError) so a partial result is still useful — e.g. if
-// one hook is missing from BTF but the others resolve fine.
+// Errors are folded into DriftPicks[i].Reason, so a partial result is
+// still useful — e.g. if one hook is missing from BTF but the others
+// resolve fine.
 func RunBTFDiagnostics() BTFDiagnostics {
 	var diag BTFDiagnostics
 
@@ -494,14 +399,6 @@ func RunBTFDiagnostics() BTFDiagnostics {
 				v.hook, n, v.noidmapHookArgs, v.idmapHookArgs)
 		}
 		diag.DriftPicks = append(diag.DriftPicks, pick)
-	}
-
-	shape, err := credCapAmbientShape()
-	if err != nil {
-		diag.CredCapShape = "btf-unavailable"
-		diag.CredCapShapeError = err.Error()
-	} else {
-		diag.CredCapShape = shape
 	}
 
 	return diag

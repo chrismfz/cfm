@@ -46,6 +46,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   They are the rules on uploads to a plugin's endpoint, on how PHP reads a multipart body
   and on Magento. The Lua still decides; differences are `kind=waf_parity` lines, as for the
   others. 132 rules are now compared. An older cfm-edge leaves these out, which is no fault.
+- **cfm-lsm now mails when a site's user runs what an attacker runs.** CFML-OBS-004 (a
+  web user reading other processes) had logged a web shell's `find / -perm -4000` on
+  25 December without telling anyone. Three callers now send mail: a search for SUID files, a
+  PHP script with a generated name (`home-1794275434.php`, `admin_4b6168.php`), and a
+  shell started with only `-i`. The mail has the command. All other reads stay in the log.
+
+### Changed
+
+- **CFML-BPF-001 reports site (watched) users only, no longer root.** On the hosting
+  nodes every event was Imunify360 as root, about 2,170 mails a week. A BPF program loaded
+  by someone who is already root is no longer reported.
+
+### Removed
+
+- **CFML-CRED-004 (capability raise) is retired.** All 4,272 events the fleet had kept
+  were systemd starting services on two nodes, about 3,960 mails a week, and no hosting
+  node ever had one. Its section in `/etc/cfm/lsm.conf` is skipped, so nothing needs
+  editing. The LSM programs are replaced once after this upgrade, one at a time.
 
 ### Fixed
 

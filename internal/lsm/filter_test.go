@@ -8,8 +8,8 @@ import (
 // TestEventFilter_Defaults_BPF001 covers the BPF-001 container-runtime
 // allowlist. dmesg lines from a mailcow / Docker host show runc and
 // containerd-shim spamming bpf_prog_load + bpf_map_create on every
-// container start; the BPF side already suppresses systemd-class
-// agents, so the userspace filter has to cover the runtime layer.
+// container start. The BPF side reports watched uids only, so what is
+// left is a rootless runtime under a login account.
 func TestEventFilter_Defaults_BPF001(t *testing.T) {
 	f := BuildEventFilter(DefaultConf())
 	for _, comm := range []string{"runc", "containerd-shim", "dockerd", "podman", "conmon"} {
@@ -430,35 +430,6 @@ allow_exe = /usr/local/bin/some_weak_helper.sh
 	}
 }
 
-// TestEventFilter_Defaults_CRED004 covers the per-user systemd-user
-// session-setup noise. Modern systemd spawns a `systemd --user`
-// instance under every login uid; on cPanel / DA / Plesk hosts that's
-// hundreds of instances, and each one fires CRED-004 on minute-cadence
-// timer setup (cap_ambient raise for CAP_WAKE_ALARM=cap=35) plus an
-// every-fork ptrace fanout that hits OBS-004. The kernel exposes the
-// task's comm as either `systemd` (steady state) or `(systemd)`
-// (mid-exec transition); both must suppress.
-func TestEventFilter_Defaults_CRED004(t *testing.T) {
-	f := BuildEventFilter(DefaultConf())
-	for _, comm := range []string{"systemd", "(systemd)"} {
-		ev := Event{PolicyID: PolicyCapRaise, Comm: comm, Filename: "cap=35"}
-		if !f.Match(ev) {
-			t.Errorf("expected default conf to suppress CRED-004 comm=%q", comm)
-		}
-	}
-	// bwrap (bubblewrap) legitimately raises caps on sandbox setup.
-	ev := Event{PolicyID: PolicyCapRaise, Comm: "bwrap", Filename: "cap=21"}
-	if !f.Match(ev) {
-		t.Error("expected default conf to suppress CRED-004 comm=bwrap")
-	}
-	// An unknown comm raising caps must still fire — that's the
-	// post-exploit capability-hoarding signal the rule exists for.
-	ev = Event{PolicyID: PolicyCapRaise, Comm: "webshell.php", Filename: "cap=7"}
-	if f.Match(ev) {
-		t.Errorf("default conf incorrectly suppressed CRED-004 comm=%q", ev.Comm)
-	}
-}
-
 // TestEventFilter_Defaults_OBS004 covers three documented noise
 // classes for the same-uid ptrace_access_check hook:
 //
@@ -485,15 +456,12 @@ func TestEventFilter_Defaults_OBS004(t *testing.T) {
 	}
 }
 
-// TestAllowCommPolicy_CRED004_OBS004 asserts the policy-allowlist
-// surface stays open for the two new policies. A future refactor
-// that drops them from the allowCommPolicy switch would silently
-// break the default-suppression path; this guard catches it at CI.
-func TestAllowCommPolicy_CRED004_OBS004(t *testing.T) {
-	for _, id := range []PolicyID{PolicyCapRaise, PolicyPtraceAccess} {
-		if !allowCommPolicy(id) {
-			t.Errorf("allowCommPolicy(%s) = false; expected true", id)
-		}
+// TestAllowCommPolicy_OBS004 asserts the policy-allowlist surface stays
+// open for OBS-004. A refactor that drops it from the allowCommPolicy
+// switch would silently break the default-suppression path.
+func TestAllowCommPolicy_OBS004(t *testing.T) {
+	if !allowCommPolicy(PolicyPtraceAccess) {
+		t.Errorf("allowCommPolicy(%s) = false; expected true", PolicyPtraceAccess)
 	}
 }
 
@@ -503,7 +471,7 @@ func TestAllowCommPolicy_CRED004_OBS004(t *testing.T) {
 // drifts when a new policy is added to allowCommPolicy(). Same
 // rationale for allow_exe via the joinPolicyIDs path. Regression
 // guard for the bug PR #944's review caught: pre-fix, the error
-// listed five policies even after CRED-004 / OBS-004 were added
+// listed five policies even after OBS-004 was added
 // to the gate.
 func TestAllowCommError_MentionsAllConsumers(t *testing.T) {
 	// Drive the parser into the allow_comm error path by attaching
@@ -520,7 +488,7 @@ allow_comm = something
 		t.Fatal("expected parse error for allow_comm on a non-consumer policy")
 	}
 	msg := err.Error()
-	for _, id := range []PolicyID{PolicyCapRaise, PolicyPtraceAccess} {
+	for _, id := range allowCommPolicies() {
 		if !strings.Contains(msg, string(id)) {
 			t.Errorf("error message missing %s: %q", id, msg)
 		}

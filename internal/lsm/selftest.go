@@ -70,22 +70,12 @@ type selftestScenario struct {
 	Watched bool
 	// Exec: the trigger execs a file from the work directory.
 	Exec bool
-	// Ambient: capability the helper starts with (CRED-002 / CRED-004).
+	// Ambient: capability the helper starts with (CRED-002).
 	Ambient []uintptr
-	// AtStart: the event fires while the helper process starts, before
-	// it renames itself, so it carries the comm "cfm". Every other
-	// trigger runs after the rename and must carry selftestComm: the
-	// helper is the cfm binary, whose own start-up can trip a policy
-	// (a BPF feature probe reaches BPF-001), and that event must never
-	// stand in for the trigger.
-	AtStart bool
 	What    string // one line for the report
 }
 
-const (
-	capSetuid         = 7  // CAP_SETUID
-	capNetBindService = 10 // CAP_NET_BIND_SERVICE
-)
+const capSetuid = 7 // CAP_SETUID
 
 // selftestScenarios is the run order. Every policy in AllPolicies() has a
 // row (TestSelftestCoversEveryPolicy); CRED-003's is N/A.
@@ -101,23 +91,23 @@ var selftestScenarios = []selftestScenario{
 	{Policy: PolicyKernelKnobWrite, Name: "fs008", What: "write a temp file watched as a kernel knob for the run"},
 	{Policy: PolicyCredEscal, Name: "cred002", Ambient: []uintptr{capSetuid}, What: "one thread: setresuid(-1, 0, -1) with CAP_SETUID, no suid exe"},
 	{Policy: PolicyDirectCredInstall, Name: "", What: "no userland trigger (a kernel exploit's commit_creds)"},
-	{Policy: PolicyCapRaise, Name: "cred004", Watched: true, Ambient: []uintptr{capNetBindService}, AtStart: true, What: "start with ambient CAP_NET_BIND_SERVICE"},
 	{Policy: PolicyKernelModuleLoad, Name: "exec007", What: "finit_module(/dev/null), refused"},
 	{Policy: PolicyKexecLoad, Name: "exec008", What: "kexec_file_load(/dev/null), refused"},
-	{Policy: PolicyUnexpectedBPF, Name: "bpf001", What: "bpf(BPF_MAP_CREATE) of a one-entry array"},
+	{Policy: PolicyUnexpectedBPF, Name: "bpf001", Watched: true, What: "bpf(BPF_MAP_CREATE) of a one-entry array"},
 	{Policy: PolicyPtraceAccess, Name: "obs004", Watched: true, What: "PTRACE_ATTACH to the helper's own sleep child (a READ of its /proc environ where the kernel refuses the attach first)"},
 	{Policy: PolicyRawSocket, Name: "net002", Watched: true, What: "socket(AF_INET, SOCK_RAW, ICMP), refused"},
 }
 
 // selftestEventMatches reports whether a logged selftest event is the
 // trigger of the helper with pid: the policy, the helper's own process
-// and, unless the trigger fires at the helper's start, the helper's
-// renamed comm.
-func selftestEventMatches(e selftestEventRecord, policy PolicyID, pid int, atStart bool) bool {
+// and the helper's renamed comm. The helper is the cfm binary, whose own
+// start-up can trip a policy under the comm "cfm" (a BPF feature probe
+// reaches BPF-001), and that event must never stand in for the trigger.
+func selftestEventMatches(e selftestEventRecord, policy PolicyID, pid int) bool {
 	if e.Policy != policy || int(e.TGID) != pid {
 		return false
 	}
-	return atStart || e.Comm == selftestComm
+	return e.Comm == selftestComm
 }
 
 // selftestResult is one row of the report.
@@ -261,10 +251,9 @@ func RunSelftest(w io.Writer, opts SelftestOptions) int {
 
 	rep := selftestReport{Nonce: nonce, User: opts.User, UID: uid, Watched: watched, WorkDir: env.work}
 	type ran struct {
-		idx     int
-		pid     int
-		note    string
-		atStart bool
+		idx  int
+		pid  int
+		note string
 	}
 	var running []ran
 	for _, sc := range selftestScenarios {
@@ -300,7 +289,7 @@ func RunSelftest(w io.Writer, opts SelftestOptions) int {
 			continue
 		}
 		rep.Results = append(rep.Results, res)
-		running = append(running, ran{idx: len(rep.Results) - 1, pid: pid, note: note, atStart: sc.AtStart})
+		running = append(running, ran{idx: len(rep.Results) - 1, pid: pid, note: note})
 	}
 
 	// Wait for the daemon to log each trigger's event, with the marker
@@ -315,7 +304,7 @@ func RunSelftest(w io.Writer, opts SelftestOptions) int {
 			res := &rep.Results[r.idx]
 			n := 0
 			for _, e := range evs {
-				if selftestEventMatches(e, res.Policy, r.pid, r.atStart) {
+				if selftestEventMatches(e, res.Policy, r.pid) {
 					n++
 				}
 			}

@@ -176,9 +176,6 @@ func KmsgDetect(ev Event) {
 			msg += " sameuid=1"
 		}
 	}
-	if sets := ev.CapRaiseSets(); sets != "" {
-		msg += " cap_raise=" + sets
-	}
 	defaultKmsg.writeLine(kmsgPriWarning, "DETECT", msg)
 }
 

@@ -591,7 +591,7 @@ var DefaultGlobalAllowExe = []string{
 //
 // Scoped per policy on purpose: allow_comm matches the spoofable
 // task->comm (prctl PR_SET_NAME), and a global entry would also exempt
-// the name from CRED-002 / CRED-004 / EXEC-003. Here the blind spot is
+// the name from CRED-002 / EXEC-003. Here the blind spot is
 // ptrace TELEMETRY only; the block layer is kernsec yama.ptrace_scope=2.
 var DefaultPolicyAllowComm = map[PolicyID][]string{
 	// CFML-OBS-004: a web-class uid reading its OWN process tree.
@@ -633,19 +633,17 @@ var DefaultPolicyAllowComm = map[PolicyID][]string{
 //
 //   - Container runtimes (runc / crun / containerd-shim / dockerd /
 //     podman / conmon / ...) that legitimately load BPF programs on
-//     every container start. The BPF-side cfm_comm_is_trusted_bpf_agent
-//     allowlist does not cover these, so userspace has to.
+//     every container start (rootless ones under a watched uid: CFML-
+//     BPF-001 reports no other).
 //
-//   - BPF-side trusted agents (systemd / systemd-network /
-//     systemd-udevd / NetworkManager / bpftool / auditd) mirrored
-//     here for symmetry. The BPF program *bypasses* its own trust list
-//     when the calling uid is in cfm_watched_uids, on the theory that
-//     a web user shouldn't load BPF even under a trusted-looking comm.
-//     In practice a per-user systemd manager (`systemd --user`) for a
-//     panel-managed uid trips this on cgroup-v2 device-controller BPF
-//     loads, which is not an attack. We silence the web-origin variant
-//     in userspace where the trade-off is purely about noise, not
-//     enforcement.
+//   - System agents that load BPF (systemd / systemd-network /
+//     systemd-udevd / NetworkManager / bpftool / auditd). BPF-001 has no
+//     comm trust list of its own: a web user shouldn't load BPF even
+//     under a trusted-looking comm. In practice a per-user systemd
+//     manager (`systemd --user`) for a panel-managed uid trips it on
+//     cgroup-v2 device-controller BPF loads, which is not an attack.
+//     We silence that in userspace, where the trade-off is purely about
+//     noise, not enforcement.
 var DefaultGlobalAllowComm = []string{
 	// Container runtimes
 	"runc",
@@ -667,7 +665,7 @@ var DefaultGlobalAllowComm = []string{
 	"buildah",
 	"nerdctl",
 
-	// BPF-side trusted agents, mirrored for the web-origin case.
+	// System agents, for their per-user (watched uid) instances.
 	"systemd",
 	"systemd-network",
 	"systemd-udevd",
@@ -688,12 +686,9 @@ var DefaultGlobalAllowComm = []string{
 
 	// Bubblewrap sandbox runtime. Used by flatpak, snap's namespace
 	// shim, and various distro-portable apps to set up user
-	// namespaces. bwrap legitimately does ptrace + setuid + ambient
-	// cap-raise on its sandboxed children during sandbox setup —
-	// that's the entire job of the program. CRED-002 / CRED-004 /
-	// OBS-004 all fire on the same legitimate sequence; allowlist
-	// here because the alternative (per-policy entries) would
-	// duplicate the rationale four times.
+	// namespaces. bwrap legitimately does ptrace + setuid on its
+	// sandboxed children during sandbox setup — that's the entire job
+	// of the program. CRED-002 and OBS-004 both fire on that sequence.
 	"bwrap",
 
 	// /bin/readlink. The kernel routes /proc/PID/exe symlink
@@ -1064,6 +1059,7 @@ const (
 	sectionKmsg
 	sectionAllow
 	sectionEvents
+	sectionRetired // a retiredPolicies section: its keys are skipped
 )
 
 func ParseConf(r io.Reader) (*Conf, error) {
@@ -1115,6 +1111,10 @@ func ParseConf(r io.Reader) (*Conf, error) {
 			}
 			switch kind {
 			case sectionPolicy:
+				if retiredPolicies[id] {
+					current = sectionRetired
+					continue
+				}
 				if _, ok := PolicyByID(id); !ok {
 					return nil, fmt.Errorf("line %d: unknown policy ID %q (known IDs: %s)",
 						lineno, id, knownPolicyIDsList())
@@ -1160,6 +1160,8 @@ func ParseConf(r io.Reader) (*Conf, error) {
 		}
 
 		switch current {
+		case sectionRetired:
+			continue
 		case sectionTopLevel:
 			lk := strings.ToLower(key)
 			// exclude_user / exclude_uid / exclude_gid are explicitly
@@ -1758,7 +1760,7 @@ func dedupePreservingOrder(in []string) []string {
 // given allow_* key — the alternative is hardcoded lists in fmt.Errorf
 // that drift out of sync with the allowExePolicy / allowCommPolicy /
 // allowPathPolicy switches whenever a new policy is added (PR #944
-// exposed this when it extended allow_comm to CRED-004 / OBS-004 but
+// exposed this when it extended allow_comm to OBS-004 but
 // the error message kept naming the five originals).
 func joinPolicyIDs(ids []PolicyID) string {
 	parts := make([]string, len(ids))
@@ -1827,14 +1829,13 @@ func allowExePolicy(id PolicyID) bool {
 // operators can allowlist a known-good tooling comm without pinning
 // its (possibly versioned) exe path.
 //
-// CRED-004 / OBS-004 use allow_comm to suppress the per-user
+// OBS-004 uses allow_comm to suppress the per-user
 // `systemd --user` session-setup fanout. Modern systemd spawns a
 // systemd-user instance under every login uid; on cPanel / DA /
 // Plesk hosts that's hundreds of instances, each doing legitimate
-// session-init work (cap_ambient raise for CAP_WAKE_ALARM on every
-// minute-boundary timer tick, ptrace-during-fork-setup against
-// freshly-cloned children) that matches the threat patterns these
-// two rules detect. The same applies to `bwrap` (bubblewrap sandbox
+// session-init work (ptrace-during-fork-setup against freshly-cloned
+// children) that matches the threat pattern the rule detects. The same
+// applies to `bwrap` (bubblewrap sandbox
 // runtime used by flatpak / portable apps, which ptraces its own
 // sandboxed children at startup). `readlink` on /proc/PID/exe is
 // the third case — the kernel routes /proc/PID/exe symlink
@@ -1855,7 +1856,7 @@ func allowExePolicy(id PolicyID) bool {
 // half that silences the monitor-mode noise.
 func allowCommPolicy(id PolicyID) bool {
 	switch id {
-	case PolicyUnexpectedBPF, PolicyCredEscal, PolicyReverseShell, PolicyInterpreterNetStdio, PolicyEphemeralExec, PolicyCapRaise, PolicyPtraceAccess, PolicySensitiveWrite:
+	case PolicyUnexpectedBPF, PolicyCredEscal, PolicyReverseShell, PolicyInterpreterNetStdio, PolicyEphemeralExec, PolicyPtraceAccess, PolicySensitiveWrite:
 		return true
 	}
 	return false

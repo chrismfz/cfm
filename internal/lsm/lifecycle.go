@@ -847,7 +847,7 @@ func webOriginPolicy(id PolicyID) bool {
 	switch id {
 	case PolicySensitiveWrite, PolicyUnexpectedBPF, PolicyKernelModuleLoad,
 		PolicyKernelKnobWrite, PolicyKexecLoad, PolicyPtraceAccess,
-		PolicyRawSocket, PolicyCapRaise:
+		PolicyRawSocket:
 		return true
 	}
 	return false
@@ -864,7 +864,7 @@ func originTag(ev Event) string {
 }
 
 // eventCallerTags renders the per-event behaviour tags (origin / stdio /
-// primitive / ptrace mode+sameuid / cap-raise). Some of these vary per
+// primitive / ptrace mode+sameuid). Some of these vary per
 // target within one caller's burst — ptrace mode and sameuid especially
 // (a sweep touches same-uid AND cross-uid targets) — so this belongs in
 // the per-event log line and samples, NOT in the collapsed notify reason.
@@ -882,9 +882,6 @@ func eventCallerTags(ev Event) string {
 		if ev.PtraceSameUid() {
 			b.WriteString(" sameuid=1")
 		}
-	}
-	if sets := ev.CapRaiseSets(); sets != "" {
-		b.WriteString(" cap_raise=" + sets)
 	}
 	return b.String()
 }
@@ -1019,9 +1016,6 @@ func buildExtra(ev Event, enr eventEnrichment) map[string]string {
 		extra["target_pid"] = strconv.FormatUint(uint64(tpid), 10)
 		extra["target_uid"] = strconv.FormatUint(uint64(tuid), 10)
 	}
-	if sets := ev.CapRaiseSets(); sets != "" {
-		extra["cap_raise_sets"] = sets
-	}
 	enr.addExtra(extra)
 	return extra
 }
@@ -1035,9 +1029,20 @@ func emitNotify(ev Event) {
 	KmsgDetect(ev)
 
 	d := dispositionFor(ev)
+	logOnly := d.mute
+	cfg := eventSinkEnrichCfg()
+	// Before the rate cap: over it the event is gone.
+	var caller callerCmdlines
+	var why string
+	if logOnly && cfg.Enrich {
+		caller = readCallerCmdlines(ev.PID, ev.PPid)
+		why = suspicionOf(caller)
+		d = d.escalate(why)
+	}
 	allow, summary := admitDetect(d.rateKey)
 	if summary != "" {
-		emitDetectSummary(summary, d.mute)
+		// A sweep's suppressed count is no second mail.
+		emitDetectSummary(summary, logOnly)
 	}
 	if !allow {
 		return
@@ -1048,9 +1053,21 @@ func emitNotify(ev Event) {
 	// exit, so this snapshots identity, the uid swarm roster, and
 	// preserves any suspicious binary before it can be unlinked. Cached so
 	// a burst does the work once; a no-op when enrichment is disabled.
-	enr := gatherEnrichment(ev.PID, ev.UID, ev.PPid, eventSinkEnrichCfg(), time.Now())
+	enr := gatherEnrichment(ev.PID, ev.UID, ev.PPid, cfg, time.Now())
+	if why != "" {
+		// The snapshot may be a few seconds old (cached): show what matched.
+		enr.snap.Cmdline = caller.own
+	}
 	logReason, notifyReason, samples := composeReasons(ev, enr)
 	extra := buildExtra(ev, enr)
+	if why != "" {
+		extra["suspicious"] = why
+		// In the mail's subject and dedup key; the command itself is a
+		// sample line (it is per-invocation and the attacker's text).
+		notifyReason += " suspicious=" + why
+		sample := "cmdline=" + strconv.Quote(caller.own) + " parent_cmdline=" + strconv.Quote(caller.parent) + " cwd=" + enr.snap.Cwd
+		samples = append(samples, stripCtl(sample))
+	}
 	logReason += d.logSuffix
 	if d.extraValue != "" {
 		extra["disposition"] = d.extraValue

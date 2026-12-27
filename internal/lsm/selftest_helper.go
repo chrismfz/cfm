@@ -54,7 +54,7 @@ func RunSelftestHelper(args []string) int {
 		fmt.Fprintf(status, format, a...)
 	}
 	// Every trigger runs on this one OS thread, named so no comm
-	// allowlist (BPF-001's and FS-008's trust "cfm") hides it and so the
+	// allowlist (FS-008's trusts "cfm") hides it and so the
 	// log line says what it is. An exec from this thread keeps the name
 	// until the new image replaces it, which is after the exec hooks.
 	runtime.LockOSThread()
@@ -283,10 +283,6 @@ func runSelftestScenario(name, work string) (string, error) {
 			return "", fmt.Errorf("setresuid(-1, 0, -1): %w", e)
 		}
 		// This thread now has euid 0: do nothing more and exit.
-		return "", nil
-
-	case "cred004": // CFML-CRED-004: fired while the helper was started
-		// with an ambient capability; nothing left to do.
 		return "", nil
 
 	case "exec007": // CFML-EXEC-007
