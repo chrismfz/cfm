@@ -8,11 +8,13 @@
 -- 331, 334, 601, 605, 606, 611, 701 and 702 (engine 10: the query and the body), and 329,
 -- 333, 440, 503, 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030,
 -- 10034 to 10037, 10042 and 10043 (engine 11: the request as a whole, its fields as PHP
--- registers them) since 2026-12-27. RULES below holds them; cfm_waf.lua's
+-- registers them), and 10001 to 10003, 10014, 10016, 10021, 10022, 10024,
+-- 10027, 10028, 10031, 10033, 10038 to 10041 and 10044 (engine 12: uploads, PHP's multipart
+-- reader, Magento) since 2026-12-27. RULES below holds them; cfm_waf.lua's
 -- CFG.native_source switches each.
 --
 -- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
--- These would be 116 on every GET, so they go another way:
+-- These would be 106 on every GET, so they go another way:
 --   ask()     one call where check() starts. 0 is "none of the rules this worker loaded
 --             hit", the answer of nearly every request;
 --   the twins run as ever, and each leaves its answer in check()'s `st`, by rule id:
@@ -187,6 +189,28 @@ local RULES = {
   [10037] = same,
   [10042] = function(tag) return tag == "OVERSIZE_WP_LOGGED_IN" and "OVERSIZE:WP_LOGGED_IN" or tag end,
   [10043] = same,
+  -- uploads, a multipart body as PHP reads it, Magento
+  [10001] = same,
+  [10002] = same,
+  [10003] = same,
+  [10014] = same,
+  [10016] = same,
+  [10021] = same,
+  [10022] = same,
+  [10024] = same,
+  [10027] = same,
+  [10028] = same,
+  [10031] = same,
+  -- the number: how much of the body PHP leaves unread
+  [10033] = function(tag, _, _, n)
+    if tag == "GARBLED_STOP_TRUNC" then return "GARBLED_STOP:rest=trunc" end
+    return n > 0 and tag .. ":rest=" .. n or tag
+  end,
+  [10038] = same,
+  [10039] = same,
+  [10040] = same,
+  [10041] = same,
+  [10044] = same,
 }
 _M.RULES = RULES
 -- Their twins walk the headers in no fixed order: of two that match either may be named,
@@ -215,12 +239,12 @@ for _, id in ipairs({ 301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325
   BY_LINE[id], BY_ARGS[id] = true, true
 end
 -- Most of those on the request as a whole read the text made of all of it, the query to
--- uri_scan_len; four the first max_scan_len of the query and of the body.
+-- uri_scan_len; the others the first max_scan_len of the query and of the body.
 for _, id in ipairs({ 329, 333, 503, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10035, 10036, 10042,
-                      10043 }) do
+                      10043, 10044 }) do
   BY_LINE[id] = true
 end
-for _, id in ipairs({ 10005, 10006, 10008, 10009 }) do BY_ARGS[id] = true end
+for _, id in ipairs({ 10001, 10002, 10003, 10005, 10006, 10008, 10009, 10014, 10016 }) do BY_ARGS[id] = true end
 -- 10030 reads a body that is JSON and does not say so to JSON's length (a number: the
 -- twin's body_budget() takes nothing else).
 local JSON_READ = 32768
@@ -268,7 +292,16 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [10030] = "rule_cve_drupal_render_callback", [10034] = "rule_cve_wp_rocket_beacon",
                [10035] = "rule_cve_wp_rocket_beacon_unseen", [10036] = "rule_cve_sneeit_callback",
                [10037] = "rule_cve_joomla_api_public", [10042] = "rule_cve_wp2shell_oversize",
-               [10043] = "rule_cve_vbulletin_runmaths" }
+               [10043] = "rule_cve_vbulletin_runmaths",
+               [10001] = "rule_cve_simple_file_list_upload", [10002] = "rule_cve_joomla_jce_profile_import",
+               [10003] = "rule_cve_ninja_forms_fu_upload", [10014] = "rule_cve_sppagebuilder_upload",
+               [10016] = "rule_cve_elementor_pro_form_upload", [10021] = "rule_cve_php_multipart_oom",
+               [10022] = "rule_cve_php_multipart_no_length", [10024] = "rule_cve_php_upload_progress",
+               [10027] = "rule_cve_magento_polyshell", [10028] = "rule_cve_magento_polyshell_unseen",
+               [10031] = "rule_cve_php_fpm_smuggle", [10033] = "rule_cve_php_multipart_desync",
+               [10038] = "rule_cve_magento_cosmicsting", [10039] = "rule_cve_magento_sessionreaper",
+               [10040] = "rule_cve_magento_sessionreaper_elsewhere", [10041] = "rule_cve_magento_sessionreaper_held",
+               [10044] = "rule_cve_tatsu_font_upload" }
 _M.MODE = MODE
 -- why= of a rule: what it read, of the path as it was sent (without the query) and the
 -- headers
@@ -290,6 +323,7 @@ local WHY = {
   [503] = fetched,
   [530] = function(_, h) return "ref=" .. header(h, "referer"):match("^[^?#]*"):sub(1, 80) .. " ua=" .. header(h, "user-agent") end,
   [10011] = sent, [10030] = sent, [10034] = sent, [10035] = sent, [10042] = sent, [10043] = sent,
+  [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent,
   [336] = ua, [201] = ua, [202] = ua,
   [411] = function(_, h) return "cl=" .. header(h, "content-length"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
   [604] = ct, [613] = ct,
@@ -453,8 +487,10 @@ local function ask(ctx)
   give(i_body, ctx.body or "")
   inp.body_budget = math.min(util.body_budget(ctx.headers or {}), 1e9)
   -- nor one before 11 these: 1, the body burn-in asks about it in a second pass; 2, it was
-  -- not read. And how much of a body cfm.lua reads.
+  -- not read; 4 (since 12), nobody said its length and it was not read. And how much of a
+  -- body cfm.lua reads.
   inp.body_flags = (ctx.body_deferred == true and 1 or 0) + (ctx.body_unread == true and 2 or 0)
+    + (ctx.no_body_length == true and 4 or 0)
   inp.body_read = det.BODY_CUT
   local n = C_ask(get_request(), inp, out)
   if n < 0 then

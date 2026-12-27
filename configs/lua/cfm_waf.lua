@@ -680,7 +680,12 @@ local CFG = {
                     [10011] = "shadow", [10013] = "shadow", [10017] = "shadow", [10018] = "shadow",
                     [10019] = "shadow", [10020] = "shadow", [10025] = "shadow", [10026] = "shadow",
                     [10029] = "shadow", [10030] = "shadow", [10034] = "shadow", [10035] = "shadow",
-                    [10036] = "shadow", [10037] = "shadow", [10042] = "shadow", [10043] = "shadow" },
+                    [10036] = "shadow", [10037] = "shadow", [10042] = "shadow", [10043] = "shadow",
+                    [10001] = "shadow", [10002] = "shadow", [10003] = "shadow", [10014] = "shadow",
+                    [10016] = "shadow", [10021] = "shadow", [10022] = "shadow", [10024] = "shadow",
+                    [10027] = "shadow", [10028] = "shadow", [10031] = "shadow", [10033] = "shadow",
+                    [10038] = "shadow", [10039] = "shadow", [10040] = "shadow", [10041] = "shadow",
+                    [10044] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1708,7 +1713,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_php_multipart_oom, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_php_multipart_oom(m_lower, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10021]), cfm_waf_native_request.lua.
+      st[10021] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_109618:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_oom) then goto done end
       end
@@ -1721,7 +1729,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_php_upload_progress, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_php_upload_progress(m_lower, body, headers, ctx.host)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10024]), cfm_waf_native_request.lua.
+      st[10024] = tag or false
       if tag then
+        st.twin_hit = true
         if tag == "SAME_SITE" then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_109619:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_upload_progress) then goto done end
@@ -1742,7 +1753,10 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then
       st.polyshell = st.polyshell or {}
       local tag = det.detect_cve_magento_polyshell(uri, raw_uri, m_lower, args, body, headers, st.polyshell)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10027]), cfm_waf_native_request.lua.
+      st[10027] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_polyshell) then goto done end
       end
@@ -1831,7 +1845,10 @@ local function check_impl(ctx, st)
       st.polyshell = st.polyshell or {}
       local tag = det.detect_cve_magento_cosmicsting(uri, raw_uri, m_lower, args, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true, st.polyshell)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10038]), cfm_waf_native_request.lua.
+      st[10038] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_cosmicsting) then goto done end
       end
@@ -1865,8 +1882,13 @@ local function check_impl(ctx, st)
         st.polyshell = st.polyshell or {}
         tag = det.detect_cve_magento_sessionreaper_api(uri, raw_uri, m_lower, args, body, headers, unread, st.polyshell)
       end
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10039] / [10041]), cfm_waf_native_request.lua.
+      local first = tag == "SESSION_FILE" or tag == "OVERSIZE"
+      if mode ~= "disabled" then st[10039] = first and tag or false end
+      if mode_held ~= "disabled" then st[10041] = not first and tag or false end
+      if tag then st.twin_hit = true end
       local reason = tag and ("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag)
-      if tag == "SESSION_FILE" or tag == "OVERSIZE" then
+      if first then
         if mode ~= "disabled" then
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record(reason, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper) then goto done end
@@ -2294,7 +2316,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_sppagebuilder_upload, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_sppagebuilder_upload(uri, m_lower, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10014]), cfm_waf_native_request.lua.
+      st[10014] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_48908:SPPAGEBUILDER:" .. tag, ttl, mode, RULE_IDS.rule_cve_sppagebuilder_upload) then goto done end
       end
@@ -2564,7 +2589,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_simple_file_list_upload, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_simple_file_list_upload(uri, m_lower, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10001]), cfm_waf_native_request.lua.
+      st[10001] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         -- One detector covers CVE-2025-34085 AND CVE-2020-36847 (same plugin/
         -- endpoints/exploit); the reason carries the campaign-primary CVE
@@ -2578,7 +2606,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_joomla_jce_profile_import, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_joomla_jce_profile_import(uri, m_lower, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10002]), cfm_waf_native_request.lua.
+      st[10002] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_48907:JOOMLA_JCE:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_jce_profile_import) then goto done end
       end
@@ -2589,7 +2620,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_ninja_forms_fu_upload, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_ninja_forms_fu_upload(uri, m_lower, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10003]), cfm_waf_native_request.lua.
+      st[10003] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_0740:NINJA_FORMS:" .. tag, ttl, mode, RULE_IDS.rule_cve_ninja_forms_fu_upload) then goto done end
       end
@@ -2603,7 +2637,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_elementor_pro_form_upload, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_elementor_pro_form_upload(uri, m_lower, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10016]), cfm_waf_native_request.lua.
+      st[10016] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_32475:ELEMENTOR_PRO:" .. tag, ttl, mode, RULE_IDS.rule_cve_elementor_pro_form_upload) then goto done end
       end
@@ -4011,7 +4048,10 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then
       local tag = det.detect_cve_magento_sessionreaper(uri, m_lower, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10040]), cfm_waf_native_request.lua.
+      st[10040] = tag == "OTHER_ROUTE" and tag or false
       if tag == "OTHER_ROUTE" then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper_elsewhere) then goto done end
       end
@@ -4052,7 +4092,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_php_multipart_no_length, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_php_multipart_no_length(m_lower, headers, ctx.no_body_length == true)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10022]), cfm_waf_native_request.lua.
+      st[10022] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_109618:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_no_length) then goto done end
       end
@@ -4109,7 +4152,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_tatsu_font_upload, "block")
     if mode ~= "disabled" and body_inspect_ok then
       local tag = det.detect_cve_tatsu_font_upload(uri, m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10044]), cfm_waf_native_request.lua.
+      st[10044] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2021_25094:TATSU:" .. tag, ttl, mode, RULE_IDS.rule_cve_tatsu_font_upload) then goto done end
       end
@@ -4137,7 +4183,10 @@ local function check_impl(ctx, st)
       local mode = rule_mode(CFG.rule_cve_php_fpm_smuggle, "block")
       if mode ~= "disabled" and body_inspect_ok then
         local tag = det.detect_cve_php_fpm_smuggle(body)
+        -- NATIVE: stage 1 (shadow, CFG.native_source[10031]), cfm_waf_native_request.lua.
+        st[10031] = tag or false
         if tag then
+          st.twin_hit = true
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_129289:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_fpm_smuggle) then goto done end
         end
@@ -4147,7 +4196,10 @@ local function check_impl(ctx, st)
       local mode = rule_mode(CFG.rule_cve_php_multipart_desync, "block")
       if mode ~= "disabled" and body_inspect_ok then
         local tag = det.detect_cve_php_multipart_desync(m_lower, body, headers)
+        -- NATIVE: stage 1 (shadow, CFG.native_source[10033]), cfm_waf_native_request.lua.
+        st[10033] = tag or false
         if tag then
+          st.twin_hit = true
           if tag:sub(1, 18) == "GARBLED_STOP_SMALL" then mode = "logonly" end
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_129289:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_desync) then goto done end
@@ -4165,7 +4217,11 @@ local function check_impl(ctx, st)
       st.polyshell = st.polyshell or {}
       local tag = det.detect_cve_magento_polyshell_unseen(uri, raw_uri, m_lower, args, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true, st.polyshell)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10028]), cfm_waf_native_request.lua. The
+      -- step below may add a second hit; the engine says this one.
+      st[10028] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_polyshell_unseen) then goto done end
       end
@@ -4182,6 +4238,8 @@ local function check_impl(ctx, st)
       local tag = det.detect_cve_magento_polyshell_elsewhere(uri, raw_uri, m_lower, args, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true, st.polyshell)
       if tag then
+        -- NATIVE: as above
+        if not ctx.burnin_pass then st[10028], st.twin_hit = st[10028] or tag, true end
         -- logonly: no file is written off the cart-save routes, and an
         -- integration's order write-back can legitimately carry the names
         record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. tag, CFG.default_ttl_sec, "logonly",
@@ -4868,7 +4926,10 @@ function _M.check(ctx)
                [329] = 0, [333] = 0, [440] = 0, [503] = 0, [530] = 0, [10004] = 0, [10005] = 0, [10006] = 0,
                [10007] = 0, [10008] = 0, [10009] = 0, [10010] = 0, [10011] = 0, [10013] = 0, [10017] = 0,
                [10018] = 0, [10019] = 0, [10020] = 0, [10025] = 0, [10026] = 0, [10029] = 0, [10030] = 0,
-               [10034] = 0, [10035] = 0, [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0 }
+               [10034] = 0, [10035] = 0, [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0,
+               [10001] = 0, [10002] = 0, [10003] = 0, [10014] = 0, [10016] = 0, [10021] = 0, [10022] = 0,
+               [10024] = 0, [10027] = 0, [10028] = 0, [10031] = 0, [10033] = 0, [10038] = 0, [10039] = 0,
+               [10040] = 0, [10041] = 0, [10044] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end

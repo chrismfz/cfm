@@ -1893,7 +1893,10 @@ request as a whole (which screen, endpoint or field it is about), 329, 333, 440,
 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037, 10042
 and 10043 (since 2026-12-27), need its engine 11, which reads the fields as PHP registers
 them (`php_request_fields`' twin) and is told when the body was not read, or is asked about
-later. An older one leaves them out, which is no fault, and a
+later. Those on uploads, on how PHP reads a multipart body and on Magento, 10001 to 10003,
+10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038 to 10041 and 10044
+(since 2026-12-27), need its engine 12, which is also told when a body has no length. An
+older one leaves them out, which is no fault, and a
 cfm-edge without the call is not asked. They run on every request, so they are not
 asked as the rules above:
 
@@ -1910,7 +1913,8 @@ asked as the rules above:
   Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608), the
   Range (610), the path as it was sent, without the query (103, 10026), where the request
   came from (503: `sec-fetch-*` and the Referer without its query; 530: the Referer and the
-  User-Agent), the body's length and type as said (10011, 10030, 10034, 10035, 10042, 10043).
+  User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10035, 10038, 10039, 10042,
+  10043).
   Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
   The rules on the query have no `why=`: nginx's own error line ends with the request line.
   Nor do those on the body: nothing of a body is written.
@@ -1918,7 +1922,7 @@ asked as the rules above:
   asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=89 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=106 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
   ```
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector

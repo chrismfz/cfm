@@ -49,7 +49,8 @@ local IDS = { 101, 102, 103, 104, 201, 202, 302, 306, 308, 310, 312, 313, 314, 3
               336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613, 801, 10012, 10023, 10032,
               301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605, 606, 611,
               701, 702, 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017,
-              10018, 10019, 10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043 }
+              10018, 10019, 10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
+              10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040, 10041, 10044 }
 table.sort(IDS)
 local NAME = req.MODE
 for _, id in ipairs(IDS) do
@@ -129,7 +130,7 @@ do
   end
   -- what cfm.lua did with a body it did not give, and how much of one it reads
   for want, c in pairs({ [0] = {}, [1] = { body_deferred = true }, [2] = { body_unread = true },
-                         [3] = { body_deferred = true, body_unread = true } }) do
+                         [3] = { body_deferred = true, body_unread = true }, [4] = { no_body_length = true } }) do
     c.uri, c.method = "/a", "POST"
     ask(c)
     check(got.flags == want and got.reserved == 0 and got.read == 32768 and got.read == det.BODY_CUT,
@@ -244,6 +245,42 @@ do
                      { ["content-length"] = "241" }), "OVERSIZE_RESULTS" },
     [10043] = { get("/ajax/renderx/y", "text=1&x=((1).(2)^1)(3)"), "PAYLOAD" },
   }) do HIT[id] = { t[1], t[2], "", t[2] } end
+  -- uploads and multipart bodies; { a part's name, its file's name, its content }
+  local function parts(uri, args, list)
+    local b = {}
+    for _, p in ipairs(list) do
+      b[#b + 1] = "--x\r\nContent-Disposition: form-data" .. (p[1] and '; name="' .. p[1] .. '"' or "")
+        .. (p[2] and '; filename="' .. p[2] .. '"' or "") .. "\r\n\r\n" .. p[3] .. "\r\n"
+    end
+    b = table.concat(b) .. "--x--\r\n"
+    return { uri = uri, args = args, method = "POST", body = b,
+             headers = { ["content-type"] = "multipart/form-data; boundary=x", ["content-length"] = tostring(#b) } }
+  end
+  local function json(uri, body)
+    return { uri = uri, method = "POST", body = body,
+             headers = { ["content-type"] = "application/json", ["content-length"] = tostring(#body) } }
+  end
+  local CART = '{"cartItem":{"product_option":{"custom_options":[{"file_info":{"base64_encoded_data":"R0"}}]}}}'
+  for id, t in pairs({
+    [10001] = { post("/wp-content/plugins/simple-file-list/ee-file-engine.php", "eeFileAction=Rename|a.php"), "RENAME_TO_PHP" },
+    [10002] = { parts("/index.php", "option=com_jce", { { "task", nil, "profiles.import" }, { "f", "a.php", "" } }), "PROFILE_IMPORT" },
+    [10003] = { parts(AJAX, "", { { "action", nil, "nf_fu_upload" }, { "image_jpg", nil, "../a" } }), "TRAVERSAL" },
+    [10014] = { parts("/", "option=com_sppagebuilder&task=asset.uploadFont", { { "f", "a.php", "" } }), "PHP_FILENAME" },
+    [10016] = { parts(AJAX, "", { { "action", nil, "elementor_pro_forms_send_form" }, { "f", "a.phtml", "" } }), "UPLOAD_PHP" },
+    [10021] = { parts("/", "", { { "a" .. ("["):rep(33), nil, "1" } }), "NESTING" },
+    [10022] = { { uri = "/", method = "POST", no_body_length = true,
+                  headers = { ["content-type"] = "multipart/form-data; boundary=x" } }, "NO_CL" },
+    [10024] = { parts("/", "", { { "PHP_SESSION_UPLOAD_PROGRESS", nil, "1" } }), "NO_REFERER" },
+    [10027] = { json("/rest/V1/guest-carts/a/items", CART), "FILE_INFO" },
+    [10028] = { json("/rest/V1/orders", CART), "FILE_INFO_ELSEWHERE" },
+    [10031] = { post("/", "aa\15\1SCRIPT_FILENAMEb"), "FCGI_PARAMS" },
+    [10033] = { parts("/", "", { { nil, nil, ("y"):rep(10) } }), "GARBLED_STOP_SMALL", "GARBLED_STOP_SMALL:rest=10", 10 },
+    [10038] = { json("/rest/V1/guest-carts/a/estimate", '{"address":{"sourceData":1}}'), "SOURCE_DATA" },
+    [10039] = { parts("/customer/address_file/upload", "", { { "a", "sess_a", "x" } }), "SESSION_FILE" },
+    [10040] = { parts("/", "", { { "a", "sess_a", 'x|O:3:"abc":0:{}' } }), "OTHER_ROUTE" },
+    [10041] = { parts("/customer/address_file/upload", "", { { "a", "a.txt", 'x|O:3:"abc":0:{}' } }), "SESSION_OBJECT" },
+    [10044] = { parts(AJAX, "", { { "action", nil, "add_custom_font" }, { "f", "a.zip", "" } }), "ANON" },
+  }) do HIT[id] = { t[1], t[2], "", t[3] or t[2], t[4] } end
   HIT[10020] = { copy(HIT[10018][1]), "LOSTPASSWORD", "", "LOSTPASSWORD" }
   HIT[10020][1].cookie = LOGIN
 end
@@ -254,6 +291,8 @@ local function counts(id)
   end
   return table.concat(out, " ")
 end
+local POSTED = {}
+for _, id in ipairs({ 10001, 10002, 10003, 10014, 10016, 10021, 10024, 10031, 10033, 10044 }) do POSTED[id] = true end
 for id, t in pairs(HIT) do
   local other = id == 410 and 413 or id == 413 and 410
   -- 613 is read only where 604 runs
@@ -264,7 +303,7 @@ for id, t in pairs(HIT) do
   local renamed = id == 308 or id == 321
   local clean = { uri = "/a", headers = id == 602 and { host = "a.gr" } or {} }
   -- these run on a POST with a body only
-  if id == 304 or id == 307 or id == 330 then clean.method, clean.body = "POST", "a=1" end
+  if id == 304 or id == 307 or id == 330 or POSTED[id] then clean.method, clean.body = "POST", "a=1" end
   local function one(c, answer)
     fresh()
     set_only({ id, other or nil })
@@ -360,14 +399,16 @@ do
   set_only({ 101, 312, 602 })
   local BY_LINE = "101,103,301,302,303,304,305,306,307,309,318,319,320,322,323,324,"
     .. "325,326,327,328,329,330,331,332,333,334,335,503,530,601,605,606,611,701,702,"
-    .. "10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043"
+    .. "10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043,10044"
   local BY_ARGS = "301,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,322,"
-    .. "323,324,325,326,327,328,330,331,334,335,601,605,606,611,701,702,801,10005,10006,10008,10009"
+    .. "323,324,325,326,327,328,330,331,334,335,601,605,606,611,701,702,801,"
+    .. "10001,10002,10003,10005,10006,10008,10009,10014,10016"
   local BOTH = "101,103,301,302,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,320,"
     .. "322,323,324,325,326,327,328,329,330,331,332,333,334,335,503,530,601,605,606,611,701,702,801,"
-    .. "10005,10006,10008,10009,10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043"
-  for _, c in ipairs({ { 4096, max, 42, BY_LINE, "", "lua_only1" }, { len, 1024, 51, BY_ARGS, "lua_only1", "" },
-                       { len, 4096, 51, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 30, BOTH, "", "" } }) do
+    .. "10001,10002,10003,10005,10006,10008,10009,10011,10014,10016,10017,10018,10019,10020,10029,10030,"
+    .. "10034,10035,10036,10042,10043,10044"
+  for _, c in ipairs({ { 4096, max, 58, BY_LINE, "", "lua_only1" }, { len, 1024, 63, BY_ARGS, "lua_only1", "" },
+                       { len, 4096, 63, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 41, BOTH, "", "" } }) do
     cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
     fresh()
     ask({ uri = "/b", args = "f=../../a&b=1;wget x" }, {})
@@ -594,7 +635,7 @@ do
   now = now + 1
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=88 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=105 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
@@ -636,6 +677,9 @@ do
     [503] = "site=same-origin mode=cors dest= ref=", [530] = "ref= ua=", [10011] = "cl=0 te= ct=",
     [10026] = "raw=/a/<b/onx=>", [10030] = "cl= te= ct=", [10034] = "cl=200 te= ct=application/x-www-form",
     [10035] = "cl=241 te= ct=application/x-www-form", [10042] = "cl=40000 te= ct=application/json", [10043] = "cl= te= ct=",
+    [10021] = "te= ct=multipart/form-data; boundary=x", [10022] = "cl= te= ct=multipart/form-data",
+    [10028] = "te= ct=application/json", [10033] = "te= ct=multipart/form-data", [10038] = "te= ct=application/json",
+    [10039] = "te= ct=multipart/form-data",
     [613] = "ct=a/b", [10023] = "ua=php2shell-1 ct=",
   }
   for _, id in ipairs(IDS) do
