@@ -111,6 +111,11 @@ fires(req(EST, data('<!DOCTYPE r\\nSYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD",
 fires(req(EST, data('<!DOCTYPE r\\u000aSYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "\\u000a before SYSTEM")
 fires(req(EST, data('<!DOCTYPE r' .. string.rep(" ", 1100) .. 'SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD",
   "DOCTYPE padded past 1 KB")
+-- a root name that holds the start of another declaration
+fires(req(EST, data('<!DOCTYPE<!DOCTYPE r SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "a DOCTYPE right behind another")
+fires(req(EST, data('<!DOCTYPE a<!DOCTYPE SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "one inside another's name")
+fires(req(EST, data('<!DOCTYPE<!DOCTYPE><!DOCTYPE r SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "a third, after two that are none")
+fires(req(EST, data('<!DOCTYPE [<!DOCTYPE r SYSTEM \"http://h/d.dtd\"><r/>')), "XML_DTD", "behind one with no name")
 fires(req(EST, data('<\\u0000\\u0000\\u0000!\\u0000\\u0000\\u0000')), "XML_DTD", "UTF-32 XML in a value")
 
 -- ── REST XML bodies (the text the parser hands Magento) ────────────────────
