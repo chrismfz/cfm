@@ -2,13 +2,15 @@ package apiserver
 
 // Check P: does cfm-edge give its fingerprints of the TLS handshake (`native-fp`;
 // cfm-edge NATIVE-FP.md)? They are the only source of the JA4, ja4n and qtp CFM
-// logs, and of the tls_fp tuple, which the fingerprint policies, the group
-// challenge and the Continue asks act on: an edge without it is a warning. No
-// connection yet is not measured, never "it does".
+// logs, and of the tls_fp tuple, which the fingerprint policies and other defences
+// act on (fpNoTuple): an edge without it is a warning. No connection yet is not
+// measured, never "it does".
 
 import (
 	"context"
 	"fmt"
+	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -22,8 +24,26 @@ func fpMissing(missing, of, run int64) bool {
 	return missing >= 50 && (missing*20 > of || run >= 50)
 }
 
-// fpNoTuple is what an edge that builds no tls_fp costs.
-const fpNoTuple = "no tls_fp: no policy on a fingerprint acts, nor what else is keyed on it (the group challenge, two of the Continue asks)"
+// fpNoTuple is what an edge that builds no tls_fp costs. The group ask stays, with
+// an empty fingerprint in its key (challenge_groups.go groupKeyOf).
+const fpNoTuple = "no tls_fp: no policy on a fingerprint acts (a deny included), the group challenge and the solver-farm detector stop, and the group ask groups without it"
+
+// fpUnread: from this many connections, not one tuple read is not chance (a
+// worker holds back up to 15 of each count).
+const fpUnread = 1000
+
+var reBridgeFPPolicyOff = regexp.MustCompile(`(?m)^\s*fp_policy\s*=\s*false\b`)
+
+// fpPolicyOff: does the edge's config say FP_POLICY = 0, so that no request reads
+// its tuple for the policies?
+func fpPolicyOff() bool {
+	for _, p := range edgeHealthBridgeConfigPaths {
+		if b, err := os.ReadFile(p); err == nil {
+			return reBridgeFPPolicyOff.Match(b)
+		}
+	}
+	return false
+}
 
 const fpNoTupleNext = "a cfm-edge from 1.31.11-20261227 on, without cfm_fp off in /etc/cfm-edge/cfm-fp.conf"
 
@@ -48,7 +68,7 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 		return sev.add(check, "warn", "the edge's fingerprints did not start ("+st.Native.FP.State+"): "+fpNoTuple, map[string]any{"measured": false}, "cfm_fp in the edge's error log")
 	case !st.Native.FP.Tuple:
 		return sev.add(check, "warn", "this cfm-edge gives the JA4 and "+fpNoTuple, map[string]any{"measured": false}, fpNoTupleNext)
-	case st.FP == nil || st.FP.Tuple == nil:
+	case st.FP == nil || st.FP.Tuple == nil || st.FP.Tuple.Seen == nil:
 		return sev.add(check, "unknown", "the edge computes fingerprints and its Lua does not count them", map[string]any{"measured": false}, "the edge's workers may predate CFM's Lua (edge-reload-stale)")
 	}
 	c := st.FP
@@ -57,14 +77,17 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	line := fmt.Sprintf("TLS connections with a fingerprint %d, without %d; panel ports %d, without %d; HTTP/3's qtp %d, without %d",
 		c.Seen, c.None, c.Panel, c.PanelNone, c.QSeen, c.QNone)
 	t := c.Tuple
-	ev["tuple_measured"] = t.Seen+t.None+t.PanelSeen+t.PanelNone > 0
-	line += fmt.Sprintf("; requests with a tls_fp %d, without %d; panel ports %d, without %d", t.Seen, t.None, t.PanelSeen, t.PanelNone)
+	tuples := *t.Seen + t.None + t.PanelSeen + t.PanelNone
+	ev["tuple_measured"] = tuples > 0
+	line += fmt.Sprintf("; requests with a tls_fp %d, without %d; panel ports %d, without %d", *t.Seen, t.None, t.PanelSeen, t.PanelNone)
 	switch {
 	case t.None+t.PanelNone > 0 && time.Now().Unix()-t.NoneAt < 86400:
 		return sev.add(check, "warn", "TLS requests had no tls_fp in the last 24 h, so no fingerprint policy covered them: "+line, ev, "cfm_fp in the edge's error log")
 	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
-	case total == 0 && ev["tuple_measured"] == false:
+	case tuples == 0 && total >= fpUnread && !fpPolicyOff():
+		return sev.add(check, "unknown", "no request read its tls_fp, so the fingerprint policies may not run: "+line, ev, "cfm_tlsfp in the edge's error log")
+	case total == 0 && tuples == 0:
 		return sev.add(check, "ok", "no connection counted yet", ev, "")
 	}
 	return sev.add(check, "ok", "the edge's fingerprints: "+line, ev, "")

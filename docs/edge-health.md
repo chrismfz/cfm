@@ -665,8 +665,9 @@ cfm-edge `NATIVE-FP.md`), and is their only source (the Lua before it:
 `edge-native/0004-client-hello-fingerprints` and `0005-tls-tuple`). The first three
 reach logs and counts; nothing decides from them, but for
 `CHALLENGE_V2_ASK_UA_STACK` (off by default). **The tuple decides**: its hash is
-the key of the fingerprint policies (a `deny` included), the group challenge and
-two of the Continue asks. `log-cfm.lua` counts the TLS connections with a `ja4` and
+the key of the fingerprint policies (a `deny` included), the group challenge, the
+solver-farm detector and the Continue ask by networks; the group ask has it in its
+key. `log-cfm.lua` counts the TLS connections with a `ja4` and
 without, by their first request; `cfm_tlsfp.lua` the requests with a tuple and
 without, at each reading. Never behind a trusted proxy.
 
@@ -685,11 +686,13 @@ without, at each reading. Never behind a trusted proxy.
 - from 50 connections without a `ja4`, when they are more than 1 in 20 of their
   kind or the run is at 50.
 
-`unknown` when the edge's Lua does not count them (workers older than CFM's Lua).
+`unknown` when the edge's Lua does not count them (workers older than CFM's Lua),
+or when no request read a tuple in 1000 connections and `FP_POLICY` is on.
 The counts start again with the edge. `measured: false` before a connection. To
 turn them all off: a file
 `/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
-cfm-edge`: nothing is reported then and the policies above stop. Remove it to turn
+cfm-edge`: nothing is reported then, and what the tuple decides
+stops (the group ask goes on, on a wider key: one without the fingerprint). Remove it to turn
 them on.
 
 ## Output

@@ -272,13 +272,14 @@ type FP struct {
 // Tuple counts the TLS requests that needed the edge's `tls_fp` tuple
 // ($cfm_tls_tuple) and had it, or not (cfm_native.lua tuple_count), never behind a
 // trusted proxy. Seen and PanelSeen are counted by 16 per worker. NoneAt: the last
-// time there was none.
+// time there was none. Seen is nil from the Lua before it, whose `tuple` compared
+// two.
 type Tuple struct {
-	Seen      int64 `json:"seen"`
-	None      int64 `json:"none"`
-	NoneAt    int64 `json:"none_at"`
-	PanelSeen int64 `json:"panel_seen"`
-	PanelNone int64 `json:"panel_none"`
+	Seen      *int64 `json:"seen"`
+	None      int64  `json:"none"`
+	NoneAt    int64  `json:"none_at"`
+	PanelSeen int64  `json:"panel_seen"`
+	PanelNone int64  `json:"panel_none"`
 }
 
 // Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge

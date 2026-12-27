@@ -24,8 +24,9 @@ whole stayed within 2048 (whole entries, then `TRUNC`), and joined them:
     1|TLSv1.3|<ciphers>|<curves>|h2|HTTP/2.0|.
 
 The daemon hashes fields 1 to 5 into the `tls_fp` id (`internal/tlsfp`). It names
-every fingerprint in cfm-web and every armed policy, and the group challenge and
-two of the Continue asks are keyed on it.
+every fingerprint in cfm-web and every armed policy. The group challenge, the
+solver-farm detector and two of the Continue asks (the group's, the networks') use
+it too.
 
 ## Why it moved
 
@@ -52,12 +53,14 @@ cleared.
 **Changed:**
 - **Nothing stands behind the edge's.** On an older cfm-edge, or with `cfm_fp
   off;`, there is no `tls_fp`: no policy on a fingerprint acts, a `deny`
-  included, and the group challenge and those asks do not either. `native-fp` is a
+  included, and the group challenge, the solver-farm detector and the ask by
+  networks stop. The group ask goes on with an empty fingerprint in its key, so on
+  wider groups. `native-fp` is a
   warning then (it was `ok` for both).
 - **They are not compared live** any more.
 
 Before it went: 1,003,671 made-up handshakes through both, none differing. The live gate (0 differ over 1,000,000 readings on the fleet and 20,000
-on each node, the panel ports and HTTP/3 among them) and its totals are in
+on each node, the panel ports among them) and its totals are in
 cfm-edge `NATIVE-FP.md`, F5.
 
 ## Rollback
@@ -67,14 +70,15 @@ or before. It builds the tuple again, on any cfm-edge.
 
 **To bring the Lua back in a new release:**
 
-1. **The tuple:** from `original/cfm_tlsfp.lua`, the constants, `cut_to`, `clean`
-   and the first half of `value()` (up to `local v = table.concat(…)`) in place of
-   its `getvar("cfm_tls_tuple")`.
+1. **The tuple:** from `original/cfm_tlsfp.lua`, `VERSION`, `TRUNC_MARK`, `cut_to`, `clean` and
+   the whole of `value()`, in place of the live `value()` and `count`. Leave out its
+   two `compare(…)` lines unless you take step 2.
 2. **The comparison**, if wanted: `compare` there, and `tuple_tell`,
    `tuple_count` and the tuple's keys of `fp_stats` from `original/cfm_native.lua`.
    The Go side: `git show 083533bc:internal/edgenative/edgenative.go` (`Tuple`)
    and `…:internal/apiserver/edge_health_native_fp.go`, which also says `ok` again
-   to an edge without fingerprints. cfm-edge's `tests/cfm-conf.sh` reads
+   to an edge without fingerprints. (Without this step the live check says `unknown`:
+   nothing counts.) cfm-edge's `tests/cfm-conf.sh` reads
    `fp_seen.tuple`: keep its count, or change it there.
 3. **The tests:** the tuple parts of `original/tests/`, merged into the live files.
 4. **After the reload:** `cfm edge check`, `native-fp`.
