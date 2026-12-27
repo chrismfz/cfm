@@ -15,6 +15,9 @@ import (
 // fpMissing: no fingerprint for many connections (more than 1 in 20, and at least
 // 50 of them), or a run of 50 (edgenative.FP), however many came before. A few are
 // hellos past 8 KB.
+//
+// The same check says whether the edge's `tls_fp` tuple is the Lua's (F5, shadow): one
+// that is not is a warning, since its hash names a client everywhere.
 func fpMissing(missing, of, run int64) bool {
 	return missing >= 50 && (missing*20 > of || run >= 50)
 }
@@ -43,10 +46,16 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	}
 	c := st.FP
 	total := c.Seen + c.None + c.Panel + c.PanelNone
-	ev := map[string]any{"fp": c, "measured": total > 0}
+	ev := map[string]any{"fp": c, "measured": total > 0 || (c.Tuple != nil && c.Tuple.Same+c.Tuple.PanelSame+c.Tuple.Bad() > 0)}
 	line := fmt.Sprintf("TLS connections with a fingerprint %d, without %d; panel ports %d, without %d; HTTP/3's qtp %d, without %d",
 		c.Seen, c.None, c.Panel, c.PanelNone, c.QSeen, c.QNone)
+	if t := c.Tuple; t != nil {
+		line += fmt.Sprintf("; tls_fp compared with the Lua's: %d the same, %d differ, %d only the Lua, %d only the edge; panel ports %d, %d, %d, %d",
+			t.Same, t.Differ, t.Lua, t.Edge, t.PanelSame, t.PanelDiffer, t.PanelLua, t.PanelEdge)
+	}
 	switch {
+	case c.Tuple != nil && c.Tuple.Bad() > 0:
+		return sev.add(check, "warn", "the edge's tls_fp is not always the Lua's (the Lua's is used): "+line, ev, "the edge's error log has the first difference of each worker (cfm_native)")
 	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
 	case total == 0:

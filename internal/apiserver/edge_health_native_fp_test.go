@@ -39,6 +39,13 @@ func TestNativeFPFinding(t *testing.T) {
 		{name: "an older Lua", stats: `{"native":{"v":1,"fp":{"state":"on"}},"fp_compared":{"agree":9}}`, sev: "unknown", text: "does not count", measured: false},
 		{name: "nothing yet", stats: on(``), sev: "ok", text: "no connection counted yet", measured: false},
 		{name: "all", stats: on(`"seen":160,"panel":4,"q_seen":3`), sev: "ok", text: "with a fingerprint 160, without 0; panel ports 4, without 0; HTTP/3's qtp 3, without 0", measured: true},
+		{name: "the tuples the same", stats: on(`"seen":160,"tuple":{"same":320,"panel_same":16}`), sev: "ok", text: "the Lua's: 320 the same, 0 differ, 0 only the Lua, 0 only the edge; panel ports 16, 0, 0, 0", measured: true},
+		{name: "a tuple differs", stats: on(`"seen":160,"tuple":{"same":9000000,"differ":1}`), sev: "warn", text: "not always the Lua's", measured: true},
+		{name: "a tuple of the Lua alone", stats: on(`"seen":160,"tuple":{"lua":1}`), sev: "warn", text: "1 only the Lua", measured: true},
+		{name: "a tuple of the edge alone", stats: on(`"tuple":{"edge":1}`), sev: "warn", text: "1 only the edge", measured: true},
+		{name: "a panel tuple differs", stats: on(`"seen":160,"tuple":{"same":16,"panel_differ":1}`), sev: "warn", text: "panel ports 0, 1, 0, 0", measured: true},
+		{name: "a panel tuple of the Lua alone", stats: on(`"tuple":{"panel_lua":1}`), sev: "warn", text: "not always", measured: true},
+		{name: "a panel tuple of the edge alone", stats: on(`"tuple":{"panel_edge":1}`), sev: "warn", text: "not always", measured: true},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {
 			var st edgenative.Stats
