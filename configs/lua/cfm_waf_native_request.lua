@@ -46,7 +46,8 @@
 -- off: the twin is `disabled`, or (103 and the query's and the body's rules) reads to another limit than
 -- the engine, so nothing is compared. clean: no hit of an asked rule on
 -- either side; also where a twin did not run, so it is no count of comparisons of one rule.
--- spared: of the clean ones, those on which the twins of the rules at "native" did not run.
+-- spared: the engine's clean answers on which the twins of the rules at "native" did not run.
+-- More than clean= where a twin in shadow then hit.
 -- A worker with a rule at "native" says once which: kind=waf_request_native spared=<ids>
 -- kept=<ids>.
 -- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
@@ -62,8 +63,9 @@
 -- client that never pauses then keeps them apart. Over time the third and the fourth are
 -- about the same.
 --
--- A bug here costs the comparison, never the request: both calls are caught, and after
--- MAX_ERRORS a worker asks no more.
+-- An error here costs the comparison, never the request: both calls are caught, and after
+-- MAX_ERRORS a worker asks no more. In shadow the same goes for a hit that the engine misses;
+-- of a rule at "native" that hit is lost, but for the 1 in SAMPLE that says so in the log.
 
 local _M = {}
 
@@ -547,26 +549,33 @@ local function to_spare()
   return y[1] and yes or NONE
 end
 
+-- The engine's calls. false: this cfm-edge has none to ask.
+local function reach()
+  local ok, base
+  ok, ffi = pcall(require, "ffi")
+  if not ok then return false end
+  ok, base = pcall(require, "resty.core.base")
+  if not ok or type(base) ~= "table" or not base.get_request then return false end
+  get_request = base.get_request
+  pcall(ffi.cdef, CDEF) -- a second cdef throws
+  pcall(ffi.cdef, "int cfm_waf_loaded_v1(const unsigned char *set, size_t len, unsigned int id);")
+  -- an older cfm-edge has no such symbol: indexing ffi.C throws
+  local ok_a, a = pcall(function() return ffi.C.cfm_waf_request_v1 end)
+  local ok_l, l = pcall(function() return ffi.C.cfm_waf_loaded_v1 end)
+  if not (ok_a and ok_l) then return false end
+  C_ask, C_loaded = a, l
+  local ok_r, r = pcall(function() return ffi.C.cfm_waf_rate_v1 end)
+  C_rate = ok_r and r or nil -- engine 14
+  return true
+end
+
 -- Once per worker, at its first request: a worker's set never changes.
 local function start()
   started = true
   if type(CFG.native_source) ~= "table" then return end
-  if not C_ask then
-    local ok, base
-    ok, ffi = pcall(require, "ffi")
-    if not ok then return end
-    ok, base = pcall(require, "resty.core.base")
-    if not ok or type(base) ~= "table" or not base.get_request then return end
-    get_request = base.get_request
-    pcall(ffi.cdef, CDEF) -- a second cdef throws
-    pcall(ffi.cdef, "int cfm_waf_loaded_v1(const unsigned char *set, size_t len, unsigned int id);")
-    -- an older cfm-edge has no such symbol: indexing ffi.C throws
-    local ok_a, a = pcall(function() return ffi.C.cfm_waf_request_v1 end)
-    local ok_l, l = pcall(function() return ffi.C.cfm_waf_loaded_v1 end)
-    if not (ok_a and ok_l) then return end
-    C_ask, C_loaded = a, l
-    local ok_r, r = pcall(function() return ffi.C.cfm_waf_rate_v1 end)
-    C_rate = ok_r and r or nil -- engine 14
+  if not C_ask and not reach() then
+    to_spare() -- no rule is compared, so all at "native" keep their twin: it says so
+    return
   end
   for id in pairs(RULES) do
     if CFG.native_source[id] == "shadow" or CFG.native_source[id] == "native" then

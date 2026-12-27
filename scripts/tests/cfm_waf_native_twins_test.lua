@@ -506,13 +506,15 @@ do
       local line = part[5] ~= "" and part[5] or nil
       local rated
       req._set(engine, function() return 1 end, function() return "the request" end, function() rated = true return 1 end)
-      headed(function(hdr, method, uri, raw, query)
+      local answer
+      local check = function() headed(function(hdr, method, uri, raw, query)
         -- a counter of its own for each request: its first hit
-        waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = body, headers = hdr, host = "example.gr",
+        answer = verdict(waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = body, headers = hdr, host = "example.gr",
           ip = ip, peer = peer, cookie = util.header_string(hdr.cookie), body_unread = is == "unread",
           body_facts_line = line, body_facts = det.parse_body_facts(line),
-          shdict = { incr = function() return nil, "not found" end, add = function() return true end } })
-      end)(s:sub(at))
+          shdict = { incr = function() return nil, "not found" end, add = function() return true end } }))
+      end)(s:sub(at)) return answer end
+      local shadow = check()
       n = n + 1
       if rated then counted = counted + 1 end
       local sum, bad = req._sum, {}
@@ -524,6 +526,8 @@ do
           if k ~= "agree" then bad[#bad + 1] = id .. " " .. k .. "=" .. v end
         end
       end
+      if at_native(IDS, engine, check) ~= shadow then bad[#bad + 1] = "another verdict at native" end
+      if (req._sum.spared or 0) ~= (#said == 0 and 1 or 0) then bad[#bad + 1] = "spared=" .. tostring(req._sum.spared) end
       if #bad > 0 then
         fails = fails + 1
         if fails <= 20 then

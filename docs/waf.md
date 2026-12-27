@@ -2051,7 +2051,8 @@ are not asked as the rules above:
     alone never blocks: a hit only it has is a `native_only` line with ` src=native`, and
     nothing more. Modes, excludes, bans and alerts are as they were.
   - The body burn-in's second pass does not ask the engine, so there the Lua runs too.
-  - A rule at `native` **keeps its Lua** where the engine did not load it, where the node
+  - A rule at `native` **keeps its Lua** where the engine did not load it or is not there
+    to ask (an older cfm-edge), where the node
     reads to another length (`off=`, below), and where one detector answers for several
     rules and not all of them are at `native`: 312 to 317, 329 and 333, 410 and 413, 510 and
     511, 10011 and 10042, 10018 and 10020, 10034 and 10035, 10039 and 10041. Each worker says

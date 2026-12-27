@@ -1036,7 +1036,10 @@ do
   -- a check that raises is no comparison, and no engine is no native
   fresh()
   req._set(nil)
-  check(lua_says(104, {}), "without the engine")
+  n = #logged
+  check(lua_says(104, {}) and lua_says(104, {}), "without the engine")
+  check(#lines("kind=waf_request_native", n) == 1 and start_line(n) == "spared=- kept=" .. table.concat(IDS, ","),
+    "without the engine, the line: " .. start_line(n))
   cfg.native_source = "lua"
   fresh()
   check(lua_says(104, {}) and calls == 0, "every rule the Lua's")
