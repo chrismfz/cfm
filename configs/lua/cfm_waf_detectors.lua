@@ -8502,12 +8502,14 @@ end
 --      neither this file nor the tests hold the payload's callable or layout.
 -- The PHP is base64 inside base64, so 304, 331, 404 and 438 saw nothing.
 --
---   CALL         the words `directives` and `func` and the string "call" in
---                the decoded JSON, wherever they stand: a change is a path and
---                a value, so a second change (or one dotted path) can name the
---                directive apart from the list. `call` is for YOOtheme's own
---                schema files; a layout never holds it (229 directives in the
---                stored layouts on virgo: all `slice`), and 5.0.60 ignores it.
+--   CALL         in the decoded JSON, the string "call" as the name of an entry
+--                of a `directives` list. The JSON is read as JSON, because every
+--                looser reading failed: words anywhere (page text and scripts
+--                hold them, next to a real `slice`), and escapes undone level by
+--                level (2 % of random encodings of the exploit passed). `call`
+--                is for YOOtheme's own schema files: of the 229 directives in
+--                the stored layouts on virgo all were `slice`, and 5.0.60
+--                ignores it.
 --   PHP          a base64 `<?php` opener in the decoded JSON (the edge may
 --                hold the payload only in part, with `call` past the cut).
 --   GUEST_TOKEN  a customizer_session issued to user 0. The customizer is an
@@ -8523,13 +8525,14 @@ end
 -- `customizer` is read as the theme reads it: $_POST only (php_request_fields),
 -- every byte outside base64 dropped (Joomla's BASE64 filter), a non-strict
 -- decode. The names alone are no marker: the real customizer posts both.
--- Residuals: JSON padded so that both markers lie past the bytes the edge
--- reads, with the token after it or of the 5.0.58 form (it names no user); a
--- forged login or session cookie, or a folder named administrator in a
--- front-end path, on the token request.
+-- Residuals: markers past the bytes the edge reads (another field in front,
+-- or padded JSON with the token after it or of the 5.0.58 form, which names no
+-- user). On the token request only: a forged login or session cookie, a folder
+-- named administrator in a front-end path, a multipart `p` with other bytes
+-- inside the name.
 do
   local FORM = { customizer = true, customizer_session = true }
-  local PAGE = { p = true }
+  local PAGE = { p = true, option = true }
 
   local function joomla_base64(v)
     v = v:gsub("[^%w+/]", "")
@@ -8537,10 +8540,20 @@ do
     return ngx.decode_base64(v .. ("="):rep(-#v % 4))
   end
 
+  -- A value as Joomla's CMD filter leaves it.
+  local function cmd_filter(v) return (v:gsub("[^%w_%.%-]", ""):gsub("^%.+", "")) end
+
+  local function names(values, want, any_case)
+    for _, v in ipairs(values or {}) do
+      if cmd_filter(any_case and lower(v) or v) == want then return true end
+    end
+    return false
+  end
+
   -- The customizer page as an administrator opens it: a page load, or any
   -- request with a Joomla session cookie (named by 32 hex digits).
   local SESSION_COOKIE = "%f[%x]" .. ("%x"):rep(32) .. "="
-  local function admin_page(uri, args, headers, cookie)
+  local function admin_page(uri, f, headers, cookie)
     local path = lower(uri) .. "/"
     local at = path:find("/administrator/", 1, true)
     if at and not has(path:sub(1, at), ".php/") then
@@ -8548,15 +8561,117 @@ do
         or cookie:find(SESSION_COOKIE) ~= nil
     end
     at = path:find("/wp-admin/", 1, true)
-    return at ~= nil and not has(path:sub(1, at), ".php/") and not has(lower(args), "com_ajax")
+    return at ~= nil and not has(path:sub(1, at), ".php/") and not names(f.option, "com_ajax", true)
   end
 
-  -- A value as Joomla's CMD filter leaves it.
-  local function cmd_filter(v) return (v:gsub("[^%w_%.%-]", ""):gsub("^%.+", "")) end
+  -- A small JSON reader, since the edge's Lua may hold only the start of the
+  -- text: it returns what it read up to a cut or an error (a decoder returns
+  -- nothing). A string or a literal is a Lua string, an object or a list is
+  -- { keys, values }. It may accept what PHP refuses, never the reverse.
+  local BLANK, SHORT = "[^ \t\r\n,:]", { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+  local MAX_DEPTH, MAX_LEVELS = 600, 16  -- PHP stops at 512
+  local function json_string(s, i)  -- i: past the opening quote
+    local out, n = {}, 0
+    while true do
+      local j = s:find('["\\]', i)
+      out[n + 1] = s:sub(i, (j or 0) - 1)
+      if not j then return table.concat(out), #s + 1 end
+      if s:byte(j) == 34 then return table.concat(out), j + 1 end
+      local c = s:sub(j + 1, j + 1)
+      if c == "u" then
+        local h = s:match("^%x%x%x%x", j + 2)
+        local b = h and tonumber(h, 16) or 128
+        out[n + 2], i = b < 128 and string.char(b) or "?", j + 6
+      else
+        out[n + 2], i = SHORT[c] or c, j + 2
+      end
+      n = n + 2
+    end
+  end
+  local function json_value(s, i, depth)
+    i = s:find(BLANK, i)
+    if not i or depth > MAX_DEPTH then return nil, #s + 1 end
+    local c = s:sub(i, i)
+    if c == '"' then return json_string(s, i + 1) end
+    if c ~= "{" and c ~= "[" then
+      local e = s:match('^[^%s,:"%[%]{}]+()', i)
+      if not e then return nil, #s + 1 end
+      return s:sub(i, e - 1), e
+    end
+    local keys, vals, n = {}, {}, 0
+    i = i + 1
+    while true do
+      i = s:find(BLANK, i)
+      if not i then break end
+      local at, k = s:sub(i, i), tostring(n)
+      if at == "}" or at == "]" then return { keys, vals }, i + 1 end
+      if c == "{" then
+        if at ~= '"' then break end
+        k, i = json_string(s, i + 1)
+      end
+      local v
+      v, i = json_value(s, i, depth + 1)
+      if v == nil then break end
+      n = n + 1
+      keys[n], vals[n] = k, v
+    end
+    return { keys, vals }, #s + 1
+  end
 
-  local function names_customizer(f)
-    for _, v in ipairs(f.p or {}) do
-      if cmd_filter(v) == "customizer" then return true end
+  -- True for the string "call" as the `name` of an entry of `directives`. up2,
+  -- up1 and key are the last three parts of v's place. A string that holds JSON
+  -- goes to `more`, to be read in place: the theme's builder decodes a layout
+  -- node given as one. (Not by recursion: MAX_LEVELS strings of MAX_DEPTH lists
+  -- overflow the Lua stack, and a check that raises lets the request through.)
+  local function calls(v, up2, up1, key, level, more)
+    if type(v) == "string" then
+      if v == "call" then return key == "name" and up2 == "directives" end
+      if v:find('^[ \t\r\n]*[%[{"]') then more[#more + 1] = { v, up2, up1, key, level + 1 } end
+      return false
+    end
+    for n, k in ipairs(v[1]) do
+      if calls(v[2][n], up1, key, k, level, more) then return true end
+    end
+    return false
+  end
+
+  -- `config` is a list of changes { path, value }: the path's parts, joined
+  -- and split at the dots, are the value's place, so a second change can name
+  -- the directive of a first one. Past MAX_LEVELS strings, one in the other, it
+  -- is no layout: a hit.
+  local function names_call(raw)
+    if not has(raw, "call") and not has(raw, "\\") then return false end
+    local root, more = json_value(raw, 1, 1), {}
+    for n, k in ipairs(root[1]) do
+      local v = root[2][n]
+      if k == "config" and type(v) == "table" then
+        for _, change in ipairs(v[2]) do
+          local a, b, c
+          if type(change) == "table" then
+            for m, ck in ipairs(change[1]) do
+              local p = change[2][m]
+              if ck == "path" and type(p) == "table" then
+                a, b, c = nil, nil, nil
+                for _, part in ipairs(p[2]) do
+                  for word in (type(part) == "string" and part or ""):gmatch("[^.]+") do a, b, c = b, c, word end
+                end
+              end
+            end
+            for m, ck in ipairs(change[1]) do
+              if ck ~= "path" and calls(change[2][m], a, b, c, 0, more) then return true end
+            end
+          end
+        end
+      elseif calls(v, nil, nil, k, 0, more) then
+        return true
+      end
+    end
+    local n = 1
+    while more[n] do
+      local text, up2, up1, key, level = unpack(more[n], 1, 5)
+      if level > MAX_LEVELS then return true end
+      if calls(json_value(text, 1, 1) or "", up2, up1, key, level, more) then return true end
+      more[n], n = false, n + 1
     end
     return false
   end
@@ -8569,8 +8684,8 @@ do
       for _, v in ipairs(f.customizer or {}) do
         local d = joomla_base64(v)
         if d and d:find("^%s*{") then
+          if names_call(d) then return "CALL" end
           d = util.json_unescape_ascii(d)
-          if has(d, '"call"') and d:find("%f[%w_]directives%f[^%w_]") and d:find("%f[%w_]func%f[^%w_]") then return "CALL" end
           php = php or d:find("[^%w+/]PD9waHA") ~= nil
         end
       end
@@ -8582,11 +8697,12 @@ do
     -- The cheap gate: a `p` key, or (a multipart body) the page's name.
     local in_args = has(args, "p=") or has(args, "%70")
     local in_body = method == "post" and body ~= "" and (not _nab or has(_nab, "customizer") or _nab:find("&[ +]*p=") ~= nil)
-    if (in_args or in_body)
-       and names_customizer(_M.php_request_fields(method, args, in_body and body or "", headers, PAGE))
-       and not admin_page(uri or "", args, headers, cookie)
-       and not has(cookie, "joomla_user_state=logged_in") then
-      return "TOKEN"
+    if in_args or in_body then
+      local f = _M.php_request_fields(method, args, in_body and body or "", headers, PAGE)
+      if names(f.p, "customizer") and not admin_page(uri or "", f, headers, cookie)
+         and not has(cookie, "joomla_user_state=logged_in") then
+        return "TOKEN"
+      end
     end
     return nil
   end
@@ -11968,8 +12084,11 @@ do
     local ct = lower(php_content_type(headers))
     if has(ct, "json") or body:find("^%s*[%[{]") then
       local text = util.json_unescape_ascii(body):gsub("\\[rnt]", "")  -- wrapped base64
-      for v in text:gmatch('"([%w+/_%-]+=*)') do
-        hit = look(v)
+      for v, at in text:gmatch('"([%w+/_%-]+=*)()') do
+        -- a whole string, one the edge's cut ended, or one an escape ends
+        -- (the closing quote of JSON inside a JSON string)
+        local c = text:sub(at, at)
+        hit = (c == '"' or c == "" or c == "\\") and look(v) or nil
         if hit then return hit end
       end
     end

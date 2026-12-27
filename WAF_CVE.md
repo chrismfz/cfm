@@ -173,7 +173,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10042 | `rule_cve_wp2shell_oversize` | CVE-2026-63030 (wp2shell) | WordPress core | 10011's `OVERSIZE`: a POST (or a GET / PUT under the method override) to the core batch route exactly (rest_route `^/*batch/v1/*$`, or a path ending `/batch/v1`; not a plugin's `acme-batch/v1`, a `/batch/v12` or a path going on past it) whose body the edge did not hold whole (antalaktica.gr, 2026-11-15: 2.7-3.1 MB of padding put the payload past the read). A `wordpress_logged_in_*` cookie WITH a REST nonce (`X-WP-Nonce` / `?_wpnonce=`) is `OVERSIZE:WP_LOGGED_IN`, logonly (WordPress treats a cookie without a nonce as anonymous). Checked after 10011's markers. Residual: a forged login cookie plus a scraped logged-out `wp_rest` nonce; FP: an editor behind a renamed `LOGGED_IN_COOKIE`, an Application Password / JWT client, or another app's own `/…/batch/v1` endpoint, sending a body over 32 KB (a 403, no waf_security ban; the 403 flood counter still counts a client that keeps retrying). It is `WAF_CVE`, so a site owner's WAF switch keeps it and a tenant cannot exclude it: the remedy is an operator's per-vhost exclude of 10042 (`docs/waf.md` "Per-vhost rule exclusions"). Checked even when a 10011 marker hit at a mode that does not block | **block**, held (403 only: a size, not a marker; in `BURNIN_ENFORCE_IDS`; recorded late, at once in the burn-in second pass) |
 | 10043 | `rule_cve_vbulletin_runmaths` | CVE-2026-61511 | vBulletin 5.x, 6.x < 6.2.2 | on the `ajax/render/<template>` route (path, or a `routestring` field): `PAGE_FIELD`, a number field (`pagenav[pagenumber]`, `pagenum`, `count` …) holding `^`, `\|`, `&`, a call or a string join; `PAYLOAD`, any other field that, after `runMaths()`'s own character filter, calls a name built from joined and XORed digits (`(…(9).(1)^…)(…)`); `OVERSIZE`, a POST whose body the edge did not hold whole. Source: vBulletin 5.7.0's `runMaths()`, templates and router; exploited on alfisti.gr 2026-12-22 (§3) | block, ban held |
 | 10044 | `rule_cve_tatsu_font_upload` | CVE-2021-25094 | Tatsu Builder < 3.3.12 (its Typehub plugin; the `nopriv` action was read in typehub 2.0.4 and is absent from 1.2 and 1.4) | POST `admin-ajax.php` with `action=add_custom_font`: `PHP_IN_ZIP`, a PHP-executable name, `.htaccess` or `.user.ini` in the uploaded zip, logged in or not; `ANON`, any other call without a `wordpress_logged_in_*` cookie; `CUT_PHP_IN_ZIP`, the zip sent before an `action` that lies past the bytes the edge reads, no login cookie. Residual: a junk field longer than those bytes in front of the rest, or a forged login cookie with the zip's PHP entry past them. Source: the plugin's code, Exploit-DB 52260, and the requests captured on orion (laicdesign.gr, 2026-12-03) | **block**, held (403 only; in `BURNIN_ENFORCE_IDS`) |
-| 10045 | `rule_cve_yootheme_customizer` | CVE-2026-154967 | YOOtheme Pro for Joomla 5.0.0-5.0.59, 4.5.0-4.5.36 (fixed 5.0.60 / 4.5.38) | POST field `customizer`, base64 JSON read as Joomla's BASE64 filter reads it: `CALL`, a GraphQL `call` directive with its `func` (the three words, in one change or split over several); `PHP`, a base64 `<?php` opener in the JSON (a payload the edge holds only in part). `GUEST_TOKEN`, a `customizer_session` of user 0. `TOKEN`, a guest's `p=customizer` page, which hands that token out | **block**, armed (in `BURNIN_ENFORCE_IDS`); `TOKEN` is `challenge_v2` at most, logonly after clearance |
+| 10045 | `rule_cve_yootheme_customizer` | CVE-2026-154967 | YOOtheme Pro for Joomla 5.0.0-5.0.59, 4.5.0-4.5.36 (fixed 5.0.60 / 4.5.38) | POST field `customizer`, base64 JSON read as Joomla's BASE64 filter reads it: `CALL`, a GraphQL `call` directive, in one change, split over several or in a node given as a JSON string; `PHP`, a base64 `<?php` opener in the JSON (a payload the edge holds only in part). `GUEST_TOKEN`, a `customizer_session` of user 0. `TOKEN`, a guest's `p=customizer` page, which hands that token out | **block**, armed (in `BURNIN_ENFORCE_IDS`); `TOKEN` is `challenge_v2` at most, logonly after clearance |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -512,10 +512,15 @@ tested in the `php_upload_progress` files, 10029 in
     in the tests on purpose). The command wrote `printf %s '<base64 PHP>' | base64 -d >
     'Nx_….php'`: PHP under two base64 layers, which no rule read (the generic
     answer is rule 338, `docs/waf.md`).
-  - `call` belongs to YOOtheme's own schema files. A layout never holds it and
-    5.0.60 ignores it there (virgo's stored layouts: 229 directives, all
-    `slice`), so the marker arms the ban. The field names are no marker: the
-    real customizer posts both.
+  - `call` belongs to YOOtheme's own schema files and 5.0.60 ignores it in a
+    layout; of the 229 directives in virgo's stored layouts all were `slice`.
+    That arms the ban. The rule reads the JSON as JSON (a small reader that
+    also takes a cut text) and asks for "call" as the name of an entry of
+    `directives`, in one change, split over two, or in a node given as a JSON
+    string, which the theme's builder decodes. Looser readings were tried and
+    dropped: page text and scripts hold the same words next to a real `slice`
+    (a 403 and a ban), and random encodings of the exploit passed. The field
+    names are no marker: the real customizer posts both.
   - `TOKEN` runs nothing and is only challenged; `?p=customizer` may also be
     another application's page. `WAF_CVE` is high-risk after clearance, so
     without `LOW_RISK_AFTER_CLEARANCE` (`cfm_waf.lua`) a visitor who solved
@@ -524,10 +529,13 @@ tested in the `php_upload_progress` files, 10029 in
     page load or a session cookie.
     The attack asked there too, and sent `p=/customizer`, which Joomla's CMD
     filter reads as `customizer`.
-  - Residuals: JSON padded so that both markers lie past the bytes the edge
-    reads, with a 5.0.58 token (no user in it) or the token after the padding;
-    on the token request, a forged login or session cookie or a folder named
-    `administrator` in a front-end path (the POST is still read then).
+    It is recorded last (`::done::`): as the headline it would hide a cleared
+    client's high-risk hit in the same request.
+  - Residuals: markers past the 32 KB the edge reads (another field in front,
+    or padded JSON with a 5.0.58 token, which names no user, or the token after
+    it); on the token request, a forged login or session cookie, a folder named
+    `administrator` in a front-end path, or a multipart `p` with other bytes
+    inside the name (the POST is still read then).
   - The rule is no cleanup: update the template and remove the dropped files.
 - **10030 Drupal render-array callbacks** (`#region_callback`,
   `#post_render`, `#pre_render`, `#lazy_builder`, `#access_callback`) as a

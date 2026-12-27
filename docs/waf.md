@@ -1489,8 +1489,8 @@ for literal code in it; 331, 404 and 438 decode none. 35 of 35 real payloads
 passed every rule; with one layer less, 331 or 438 blocks the same payload.
 
 **What it reads.** Each value that is wholly base64 (or base64url), 40 bytes or
-more: a form field or query parameter as PHP reads it, or a string of a JSON
-body. In the decoded text it looks for 438's `PD9waHA` at a value boundary and
+more: a form field or query parameter as PHP reads it, or a whole string of a
+JSON body. In the decoded text it looks for 438's `PD9waHA` at a value boundary and
 runs 331's command reader. Line breaks in the value are dropped. A `data:` URI
 is not wholly base64 and is skipped.
 

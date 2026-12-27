@@ -32,9 +32,8 @@ local SESSION = ("0123456789abcdef"):rep(2) .. "=k3u0q2"
 local function layout(o)
   o = o or {}
   local directive = o.directive or ([[{"name":"call","arguments":{"func":"cfm\\Test::none","args":"{\"a\": \"b\"}"}}]])
-  return [[{"config":[{"type":"SET","path":["x","y"],"value":{"type":"section","props":[],"children":[{"type":"section","source":{"data":"]] ..
-    (o.data or WRITE):gsub("/", "\\/") .. [[","query":{"name":"site","directives":[]] .. directive ..
-    [[]},"props":{"x":{"name":"title"}}}}]}}]}]]
+  return [[{"config":[{"type":"SET","path":["x","y"],"value":{"data":"]] ..
+    (o.data or WRITE):gsub("/", "\\/") .. [[","directives":[]] .. directive .. [[]}}]}]]
 end
 local function body(json, token) return "customizer=" .. enc(B64.encode(json)) .. "&customizer_session=" .. (token or ADMIN_TOKEN) end
 
@@ -86,6 +85,45 @@ do
   fires({ body = body([[{"config":[{"type":"SET","path":["x.y.source.query.directives.0.arguments.func"],"value":"none"},]] ..
     [[{"type":"SET","path":["x.y.source.query.directives.0.name"],"value":"call"}]}]], OLD_TOKEN) }, "CALL", "dotted paths")
 end
+-- A node given as a JSON string, one to four levels deep, `call` escaped or not.
+for _, name in ipairs({ "call", "\\u0063all" }) do
+  local v = [[{"source":{"directives":[{"name" : "]] .. name .. [[","arguments":{"func" : "x"}}]}}]]
+  for depth = 1, 4 do
+    v = '"' .. v:gsub('[\\"]', "\\%0") .. '"'
+    fires({ body = body([[{"config":[{"path":["x"],"value":[]] .. v .. "]}]}", OLD_TOKEN) }, "CALL", name .. " in a string node, depth " .. depth)
+  end
+end
+-- The same, its quotes and blanks written as other escapes.
+do
+  local Q, B = [[\u0022]], [[\u005c]]
+  local function node(q, name, ws) return (([[{~directives~:[{~name~]] .. ws .. [[:~]] .. name .. [[~,~arguments~:{~func~]] .. ws .. [[:~x~}}]}]]):gsub("~", function() return q end)) end
+  for label, v in pairs({
+    ["quotes as \\u0022, call escaped deeper"] = node(Q, [[\\u0063all]], ""),
+    ["two levels of \\u0022"] = "[" .. Q .. node([[\\u0022]], "call", "") .. Q .. "]",
+    ["the backslash as \\u005c"] = "[" .. Q .. node(B .. "u0022", "call", "") .. Q .. "]",
+    ["a line break before the colon"] = node([[\"]], "call", [[\n]]),
+    ["a tab, a \\u000a"] = node([[\"]], "call", [[\t\u000a]]),
+  }) do
+    fires({ body = body([[{"config":[{"path":["x"],"value":"]] .. v .. [["}]}]], OLD_TOKEN) }, "CALL", label)
+  end
+end
+do -- strings inside strings past the last level read; a deep list raises nothing
+  local v, esc = "x", "\\"
+  v = [["x"]]
+  for _ = 1, 10 do v = '"' .. v:gsub('[\\"]', "\\%0") .. '"' end
+  clean({ body = body([[{"config":[{"path":["x"],"value":]] .. v .. "}]}") }, "ten levels of a harmless string")
+  v = [["x"]]
+  for _ = 1, 20 do v = '"' .. v:sub(2, -2):gsub("\\", "\\u005c"):gsub('^', "\\u0022"):gsub("$", "\\u0022") .. '"' end
+  fires({ body = body([[{"config":[{"path":["x"],"value":]] .. v .. "}]}") }, "CALL", "twenty levels")
+  clean({ body = body([[{"config":[{"path":["x"],"value":]] .. ("["):rep(20000)) }, "a deep list")
+  v = "1"  -- once a stack overflow: 14 strings of 500 lists each
+  for _ = 1, 14 do v = ("["):rep(500) .. '"' .. v:gsub("\\", "\\u005c"):gsub('"', "\\u0022") .. '"' .. ("]"):rep(500) end
+  fires({ body = body([[{"config":[{"path":["x"],"value":]] .. v .. [[},{"path":["y.directives.0.name"],"value":"call"}]}]]) }, "CALL", "after deep lists in deep strings")
+  clean({ body = body([[{"config":[{"path":["x"],"value":]] .. v .. "}]}") }, "deep lists in deep strings")
+end
+do -- the page's own content, which is no change of the config
+  fires({ body = body([[{"page":{"content":{"source":{"query":{"directives":[{"name":"call"}]}}}}}]]) }, "CALL", "in the page's content")
+end
 -- Joomla's BASE64 filter drops every other byte before the decode.
 do
   local b = B64.encode(layout())
@@ -120,6 +158,10 @@ fires({ method = "GET", args = "option=com_ajax&p=.customizer" }, "TOKEN", "a le
 fires({ body = "option=com_ajax&p=custom%2Fizer" }, "TOKEN", "the same in a POST body", "challenge_v2")
 fires({ method = "GET", uri = "/administrator/index.php", args = AJAX, accept = "*/*", cookie = "a=b" }, "TOKEN", "a cookie that is no session", "challenge_v2")
 fires({ method = "GET", uri = "/wp-admin/", args = AJAX }, "TOKEN", "a WordPress folder on a Joomla request", "challenge_v2")
+fires({ method = "GET", uri = "/wp-admin/", args = "option=COM_AJAX&p=customizer" }, "TOKEN", "the same in capitals", "challenge_v2")
+fires({ body = body([[{"config":[{"path":["x.directives.0.arguments.func.0"],"value":"x"},{"path":["x.directives.0.name"],"value":"call"}]}]]) }, "CALL", "a path that goes on after func")
+fires({ method = "GET", uri = "/wp-admin/", args = "option=com%5Fajax&p=customizer" }, "TOKEN", "the same, option encoded", "challenge_v2")
+fires({ uri = "/wp-admin/", body = AJAX }, "TOKEN", "the same in a POST body", "challenge_v2")
 fires({ method = "GET", uri = "/index.php/wp-admin/", args = "p=customizer" }, "TOKEN", "wp-admin behind a script", "challenge_v2")
 fires({ body = AJAX }, "TOKEN", "the page asked for with a POST", "challenge_v2")
 fires({ method = "GET", uri = "/administrator/index.php", args = AJAX, accept = "*/*" }, "TOKEN", "the admin page past the login redirect", "challenge_v2")
@@ -133,6 +175,17 @@ clean({ body = body(layout({ data = "Τίτλος", directive = slice })), cooki
 clean({ body = body([[{"config":[{"type":"SET","path":["menu"],"value":{"name":"call","title":"Call us"}}]}]]) }, "an element named call")
 clean({ body = body(layout({ data = "x", directive = slice:gsub("}}$", [[},"label":"call"}]]) })) }, "a directive next to the word call, no func")
 clean({ body = body([[{"config":[{"value":{"name":"call","func":"x"}}]}]]) }, "call and func, no directives")
+do -- a real layout: a slice directive, a class named "call", custom JS / text with the word func
+  local function page(more) return body([[{"config":[{"value":{"query":{"directives":[]] .. slice .. "]}," .. more .. "}}]}") end
+  clean({ body = page([["class":"call","js":"x = func.apply(this, args);"]]), cookie = SESSION }, "custom JS calling func.apply")
+  clean({ body = page([["class":"call","title":"My func","id":"js-func"]]) }, "text that ends in the word func")
+  clean({ body = page([["content":"<a class=\"call\" data-x=\"func\">x</a>"]]) }, "HTML attributes with the words")
+  clean({ body = page([["content":"<a data-track='{\"name\":\"call\",\"func\":\"gtag\"}'>x</a>"]]), cookie = SESSION }, "a tracking attribute")
+  clean({ body = page([["content":"<pre>{\"type\":\"function\",\"func\":{\"name\":\"call\"}}</pre>"]]) }, "a JSON sample with both keys")
+  clean({ body = page([["js":"var r = /\\d+\\/\\\\/; s = 'C:\\\\Users\\\\x';\n\talert(1);"]]) }, "custom JS with backslashes")
+  clean({ body = page([["title":"call","content":"func main() {}"]]) }, "a Go sample as text")
+  clean({ body = page([["title":"call","content":"{\"func\": 1}"]]) }, "a JSON sample as text")
+end
 clean({ body = body([[{"config":[{"value":{"directives":[1],"text":"call me","func":"x"}}]}]]) }, "call only inside a sentence")
 clean({ body = body([[{"config":[{"value":{"directives":[1],"name":"call","js":"function(a){}"}}]}]]) }, "function is not func")
 clean({ body = body([[{"config":[{"img":"xxPD9waHAyy"}]}]]) }, "the opener's letters inside other base64")

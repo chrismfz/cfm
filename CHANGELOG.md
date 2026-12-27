@@ -44,6 +44,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 
+- **A query that only logs or challenges no longer hides a blocked body on a node set back
+  to body burn-in** (`CFM_WAF_BODY_BUFFERED_ENFORCE = 0`). It happened when both were hits
+  of the same rule. The default setting was not affected.
 - **WAF rule 10034 (WP Rocket beacon) does less work on a large `results`.** It took
   `%0a` / `%0d` out of a font address again and again until none was left; now one pass
   does. What it refuses does not change.

@@ -2035,10 +2035,13 @@ if waf_runs then
           -- Only the body's own hits: a rule the body-free check above also
           -- produced (a logonly URI / header rule) fires again here and is
           -- not the body's. The strongest of the rest is the burn-in record.
+          -- An enforced block always counts: 10045 may have tagged the query
+          -- (TOKEN, a challenge) before the body holds its block.
           local seen, best = {}, nil
           for _, h in ipairs(waf_hits or {}) do seen[tostring(h.waf_rule_id)] = true end
           for _, h in ipairs(b_hits or {}) do
-            if not seen[tostring(h.waf_rule_id)]
+            local id = tostring(h.waf_rule_id)
+            if (not seen[id] or (h.action == "block" and BURNIN_ENFORCE_IDS[id]))
                and (not best or (BURNIN_SEV[h.action] or 0) > (BURNIN_SEV[best.action] or 0)) then
               best = h
             end

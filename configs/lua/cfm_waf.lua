@@ -204,11 +204,11 @@ local CFG = {
   rule_cmd_payload_pipe_bash = "challenge_v2",         -- PAY_PIPE_BASH
   rule_cmd_payload_pipe_sh   = "challenge_v2",         -- PAY_PIPE_SH
   rule_cmd_payload_backtick  = "challenge_v2",       -- PAY_BACKTICK
-  rule_cmd_payload_shell_redirect = "logonly",       -- rule 339 (added 2026-12-27): PAY_REDIR_STDOUT / PAY_REDIR_NULL, `2>&1` or `2>/dev/null` in the query, how the shells of CVE-2026-154967 were driven. A day of virgo's access log (1.74 M lines) held 15, all the attacker's. Logonly burn-in.
                                                   -- (promoted from logonly: detector already
                                                   --  suppresses backticks in q/s/term/search/query
                                                   --  free-text params and only fires when the backtick
                                                   --  wraps a real shell command — 0 hits in 6 weeks)
+  rule_cmd_payload_shell_redirect = "logonly",       -- rule 339 (added 2026-12-27): PAY_REDIR_STDOUT / PAY_REDIR_NULL, `2>&1` or `2>/dev/null` in the query, how the shells of CVE-2026-154967 were driven. A day of virgo's access log (1.74 M lines) held 15, all the attacker's. Logonly burn-in.
 
   -- ── Research additions – all logonly for initial FP observation ────────────
   -- Sources: uusec-waf (BSD), ZhongKui (Apache2), anti_ddos_challenge (MIT),
@@ -1826,15 +1826,20 @@ local function check_impl(ctx, st)
 
   -- YOOtheme Pro customizer RCE (CVE-2026-154967), rule 10045. Armed, and its
   -- POST can come large or chunked to `/` (BURNIN_ENFORCE_IDS), so it sits
-  -- here with 10027. The token request is only challenged: it runs nothing.
+  -- here with 10027. The token request (TOKEN) is only challenged, and is
+  -- recorded at ::done::, like 334: as the headline it would turn a cleared
+  -- client's 403 for a reverse shell in the same request into logonly.
   do
     local mode = rule_mode(CFG.rule_cve_yootheme_customizer, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_yootheme_customizer(uri, m_lower, args, body, headers, cookie, get_norm_ab())
       if tag then
-        if tag == "TOKEN" and mode == "block" then mode = "challenge_v2" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_154967:YOOTHEME:" .. tag, ttl, mode, RULE_IDS.rule_cve_yootheme_customizer) then goto done end
+        if tag == "TOKEN" then
+          st.yootheme_token = (mode == "block") and "challenge_v2" or mode
+        elseif record("WAF_CVE:CVE_2026_154967:YOOTHEME:" .. tag, ttl, mode, RULE_IDS.rule_cve_yootheme_customizer) then
+          goto done
+        end
       end
     end
   end
@@ -4836,6 +4841,12 @@ local function check_impl(ctx, st)
       end
     end
   end
+  -- 10045's TOKEN (step 0): last for the same reason, since it is low-risk
+  -- after clearance (LOW_RISK_AFTER_CLEARANCE).
+  if st.yootheme_token then
+    record("WAF_CVE:CVE_2026_154967:YOOTHEME:TOKEN", CFG.default_ttl_sec, st.yootheme_token,
+      RULE_IDS.rule_cve_yootheme_customizer)
+  end
   -- Rule 337 (a Cloudflare address that names no real client, logonly):
   -- here, last, after every rule and behind any block that ended the check,
   -- so it rides also_rule_ids behind a stronger hit (the .git probes it
@@ -5169,6 +5180,7 @@ end
 -- challenge: a request that runs nothing and that another application may
 -- also get. Exact reasons; after clearance they degrade to logonly instead of
 -- a 403 and a ban. 10045's TOKEN: the exploit's POST is judged by itself.
+-- Such a hit must be recorded at ::done::, or it hides a high-risk one.
 _M.LOW_RISK_AFTER_CLEARANCE = {
   ["WAF_CVE:CVE_2026_154967:YOOTHEME:TOKEN"] = true,
 }

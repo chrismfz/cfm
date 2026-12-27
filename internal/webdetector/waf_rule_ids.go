@@ -523,9 +523,10 @@ var wafRuleIDs = []WAFRule{
 	// 10045: YOOtheme Pro for Joomla customizer RCE (CVE-2026-154967): the
 	// `call` directive or base64 PHP in the base64 JSON of the `customizer`
 	// field, or a customizer session token of user 0. Armed: the exploit's own
-	// markers, which no layout or administrator sends. Its TOKEN tag (a guest
+	// markers, which none of the stored layouts read holds. Its TOKEN tag (a guest
 	// asking for the token) is challenge_v2 at most, logonly after clearance,
-	// so it never bans. In BURNIN_ENFORCE_IDS.
+	// so it bans only where CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block. In
+	// BURNIN_ENFORCE_IDS.
 	{ID: 10045, Name: "rule_cve_yootheme_customizer", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 }
 
