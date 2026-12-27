@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.27
+
 ### Added
 
 - **New WAF rule 10045 blocks the YOOtheme Pro for Joomla takeover (CVE-2026-154967).**
@@ -69,8 +73,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   does. What it refuses does not change.
 - **WAF rule 10038 (Magento web API) does less work on a large body.** The name in a
   document type declaration is now read once. What it reports does not change.
-
-## 2026.12.27
 
 ### Added
 - **`cfm visitors`: who shares what, people and farm side by side.** Groups the web
