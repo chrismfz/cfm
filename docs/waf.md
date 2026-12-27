@@ -1158,9 +1158,10 @@ whole value or an image, a file under any other path, a post with such a link an
 `&#8217;`, a `C:\Users` in its text or a block editor's `\u002d`. The 34 hits of a tracking
 plugin's events were not read, so they may still come.
 
-**Native:** cfm-edge's engine does not know the three. The two are compared by
-`detect_ssrf_proto`, before they are taken out; they have to move into the engine
-before it decides (stage 3).
+**Native:** cfm-edge's engine takes the same three out since version 15 (`ssrf_address`,
+701's rev 2 in `configs/cfm-waf.rules`; stage 1, the Lua decides). An older engine leaves 701
+out. A change to `ssrf_proto_tag` or `file_link_plain` needs the same one in cfm-edge's
+`modules/cfm_waf/src/ssrf.rs`.
 
 **Lesson:** a scheme in a text is not an address someone asks the server to
 fetch. Ask what else writes it: a stack trace, an editor, a phone link.
@@ -1986,7 +1987,7 @@ later. Those on uploads, on how PHP reads a multipart body and on Magento, 10001
 (since 2026-12-27), need its engine 12, which is also told when a body has no length. 338,
 339 and 10045 (since 2026-12-27) need its engine 13; 337, 418, 419, 420, 501, 502, 510, 511,
 512 and 531 (since 2026-12-27) its engine 14, which is also told who the client is and what
-`$cfm_body_facts` says. An older one leaves them out, which is no
+`$cfm_body_facts` says. 701 needs its engine 15 since it was narrowed (FP case 15). An older one leaves them out, which is no
 fault, and a cfm-edge without the call is not asked. They run on every request, so they
 are not asked as the rules above:
 
@@ -2046,8 +2047,7 @@ are not asked as the rules above:
   headers in no fixed order, so of two that match the two sides may name one each: only
   that both hit is compared (328's headers the same, but a tag that may challenge never
   counts as one that stays logonly). 330's hit by someone logged in, or on
-  a CMS's admin pages, and 701's `ftp://` under `/wp-admin/` are dropped too. What 701 takes
-  out of a hit (FP case 15) is compared before it is taken out. For 307 the
+  a CMS's admin pages, and 701's `ftp://` under `/wp-admin/` are dropped too. For 307 the
   tag ends with `+EXTERNAL` where the entity is from elsewhere, without which its block is
   a challenge: the two sides must agree on that too.
 

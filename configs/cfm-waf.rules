@@ -699,13 +699,9 @@
    {"where": [{"t": "body"}], "match": [{"op": "check", "v": "utf8_body"}]}]},
  {"id": 701, "name": "rule_ssrf",
   "description": "A protocol or an address a server is made to ask",
-  "rev": 1, "tag": "SSRF", "tags": ["WAF_SSRF"], "engine_min": 10, "phase": "request",
-  "legs": [
-   {"where": [{"t": "scan_all"}], "match": [
-     {"op": "pm", "v": {"SSRF_FILE": ["file://"], "SSRF_GOPHER": ["gopher://"], "SSRF_DICT": ["dict://"], "SSRF_LDAP": ["ldap://"], "SSRF_LDAPS": ["ldaps://"], "SSRF_TFTP": ["tftp://"], "SSRF_STRATUM": ["stratum+tcp://", "stratum+ssl://"], "SSRF_SFTP": ["sftp://"], "SSRF_FTP": ["ftp://"]}}]},
-   {"tag": "SSRF_OCTAL_IP", "where": [{"t": "scan_all"}], "match": [{"op": "pm", "v": ["://0"]}, {"op": "rx", "v": "://0[0-7]+\\.0[0-7]+\\.0[0-7]+\\.0[0-7]+"}]},
-   {"tag": "SSRF_HEX_IP", "where": [{"t": "scan_all"}], "match": [{"op": "pm", "v": ["://0x"]}, {"op": "rx", "v": "://0x[0-9a-f]{8}(?:[^0-9a-f]|$)"}]},
-   {"tag": "SSRF_DWORD_IP", "where": [{"t": "scan_all"}], "match": [{"op": "check", "v": "dword_address"}]}]},
+  "rev": 2, "tag": "SSRF", "tags": ["WAF_SSRF"], "engine_min": 15, "phase": "request",
+  "where": [{"t": "scan_all"}], "match": [
+    {"op": "check", "v": "ssrf_address", "lists": {"schemes": {"SSRF_FILE": ["file://"], "SSRF_GOPHER": ["gopher://"], "SSRF_DICT": ["dict://"], "SSRF_LDAP": ["ldap://"], "SSRF_LDAPS": ["ldaps://"], "SSRF_TFTP": ["tftp://"], "SSRF_STRATUM": ["stratum+tcp://", "stratum+ssl://"], "SSRF_SFTP": ["sftp://"], "SSRF_FTP": ["ftp://"]}}}]},
  {"id": 702, "name": "rule_c2_tunnel",
   "description": "A paste, tunnel or bot host a payload is fetched from",
   "rev": 1, "tag": "C2_TUNNEL", "tags": ["WAF_C2"], "engine_min": 10, "phase": "request",

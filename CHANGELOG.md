@@ -70,6 +70,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`file:///C:/Users/…`), and a `tel://` phone number, which it read as an IP address. Any other
   `file://`, `gopher://` or `http://` number in the same request is still challenged, and so is
   every `file://` in a request that has a `../`.
+- **Rule 701's copy in cfm-edge's native engine is narrowed the same way** (in shadow, the Lua
+  decides). It needs a cfm-edge with engine 15: an older one says `not_loaded` for 701 and
+  does not compare it, which is no fault.
 
 ## 2026.12.27
 
