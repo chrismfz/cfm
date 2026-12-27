@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.27
+
 ### Added
 - **`cfm visitors`: who shares what, people and farm side by side.** Groups the web
   visitors of a node by one to three of: network, country, site, address, User-Agent, TLS
