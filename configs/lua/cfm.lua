@@ -1680,7 +1680,7 @@ local fp_action = ""
 if CFG.fp_policy then
   local ok_fp, act, fpid = pcall(function()
     -- Stashed in ngx.ctx so the WAF push (Step 2) reuses the tuple instead of
-    -- rebuilding it from the ssl_* vars.
+    -- asking again.
     local raw = require("cfm_tlsfp").value()
     ngx.ctx.cfm_tlsfp_raw = raw or false
     if not raw then return "", nil end
@@ -2168,7 +2168,7 @@ if waf_runs then
           -- per trigger carrying everything Go knows: timestamp, action,
           -- TTL, ASN/country enrichment + these per-request headers.
           -- Client TLS fingerprint for the fleet reputation ledger (source #3),
-          -- computed edge-side from the handshake ($ssl_* via cfm_tlsfp.value()) —
+          -- computed edge-side from the handshake ($cfm_tls_tuple via cfm_tlsfp.value()) —
           -- NOT the client-supplied X-CFM-TLS header, which this WAF path does not
           -- clear (only /__cfm_verify does) and so would be client-SPOOFABLE. value()
           -- is unspoofable and charset/length-bounded; Go parses it to the canonical

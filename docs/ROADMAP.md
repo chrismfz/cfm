@@ -814,14 +814,14 @@ carries it, then removed with its `edge-native/` record:
    PHP), handed to the Lua as facts. [reopen] The body item's step 2 lists
    `php_request_fields` among what stays in Lua; it is a reader, not a
    decision, and moves only with the operator's yes.
-4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), `cfm_tlsfp.lua`, the
+4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), the `tls_fp` tuple (done), the
    header order in `log-cfm.lua` (done): computed once per connection natively.
    **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
    second, under 2 % of one core for the fleet, so the reason is Lua out of
    the handshake and state kept on the connection, not speed. The JA4
-   decides nothing today, so it moved first; the SYN and the `tls_fp`
-   decide on every node (the group challenge, the Continue asks, `os_lie`,
-   armed policies), so they come after. The pre-handshake reject above
+   decides nothing today, so it moved first; the `tls_fp`
+   decides on every node (the group challenge, the Continue asks, armed
+   policies), so it moved last. The SYN (`os_lie`) stays. The pre-handshake reject above
    needs a hello-time key as this gives, and a policy kind keyed on it.
 5. **Client tables in shared memory**: the country (done), `cfm_edgeban.lua`,
    `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.

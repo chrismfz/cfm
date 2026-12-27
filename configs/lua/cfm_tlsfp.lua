@@ -12,12 +12,12 @@
 --
 -- WHAT THIS IS NOT
 --
--- Fields 1-7 are a poor-man's JA3, not a JA4. nginx exposes the cipher suites
--- and curves the client offered, the negotiated protocol and ALPN — but not the
--- extension list or its order, which is what a real JA4 hashes. They need
--- nothing, and they are what the fingerprint id is made of. The real JA4 rides
--- in fields 8-9 (M.ja4: cfm-edge computes it from the ClientHello, its
--- NATIVE-FP.md), in shadow, and is not part of the id.
+-- Fields 1-7 are a poor-man's JA3, not a JA4. They hold the cipher
+-- suites and curves the client offered, the negotiated protocol and ALPN — but
+-- not the extension list or its order, which is what a real JA4 hashes. They are
+-- what the fingerprint id is made of. The real JA4 rides in fields 8-9, in
+-- shadow, and is not part of the id. cfm-edge computes both (its NATIVE-FP.md);
+-- the proxy check, fields 10-12's encoding and the header are here.
 --
 -- The STAMP itself decides nothing — it exists so the daemon can record the
 -- value beside the UA and solve latency, and so the fingerprint↔UA mapping can
@@ -31,67 +31,20 @@
 
 local M = {}
 
-local HEADER  = "X-CFM-TLS"
-local VERSION = "1"
+local HEADER = "X-CFM-TLS"
 
--- Chrome offers ~15 cipher suites and OpenSSL renders those as names, so a
--- browser list runs a few hundred characters. A stack that offers the whole
--- OpenSSL default set runs far longer: Meta's crawler was measured at over 512
--- bytes of ciphers alone in production on 2026-07-28, which the previous bound
--- cut mid-name ("...:ECDHE-RSA-AES256-S"). So these are NOT "above anything a
--- real stack sends" — they are a backstop, and truncation is a thing that
--- happens and must be legible. MAX_TOTAL must stay <= internal/tlsfp.maxHeader,
--- which rejects anything longer outright.
-local MAX_FIELD = 1024
+-- The whole tuple. It must stay <= internal/tlsfp.maxHeader, which rejects
+-- anything longer outright; cfm-edge holds fields 1-7 within it.
 local MAX_TOTAL = 2048
+local MAX_FIELD = 1024 -- field 10
 
--- TRUNC_MARK is appended as its own token when a field had to be cut, for two
--- reasons. It keeps a truncated list from hashing equal to a client that
--- genuinely offered exactly that shorter list, and it makes the cut visible in
--- the log instead of something a reader has to infer from a value that happens
--- to sit on the bound.
-local TRUNC_MARK = "TRUNC"
-
--- getvar reads an nginx variable without ever raising. $ssl_curves needs
--- OpenSSL 1.0.2+ and $ssl_alpn_protocol needs nginx 1.21.4+; on an older edge
--- those names simply do not exist. Reading them through pcall degrades to an
--- empty field instead of taking the verify endpoint down, and — unlike naming
--- them in a proxy_set_header — it cannot stop the edge from starting at all.
+-- getvar reads an nginx variable without ever raising: on an edge without it the
+-- name does not exist. Unlike naming it in a proxy_set_header, it cannot stop
+-- the edge from starting either.
 local function getvar(name)
   local ok, v = pcall(function() return ngx.var[name] end)
   if not ok then return nil end
   return v
-end
-
--- cut_to shortens v to at most limit bytes, ending on a ":" boundary and saying
--- so with a TRUNC token.
---
--- Cutting on the boundary is the point: half a cipher name is worse than a
--- missing one. It looks like a cipher, it differs between two clients that
--- offered the same list under different bounds, and it invents a token that
--- exists in no ClientHello and that nobody can look up.
-local function cut_to(v, limit)
-  if #v <= limit then return v end
-  -- Room for ":" .. TRUNC_MARK. If the caller left less than that there is
-  -- nothing honest to say in the space available, so say nothing: an empty
-  -- field reads as "no data", while a half-written marker reads as data.
-  local room = limit - #TRUNC_MARK - 1
-  if room < 1 then return "" end
-  local cut = v:sub(1, room)
-  local sep = cut:match("^.*()%:")
-  if sep then cut = cut:sub(1, sep - 1) end
-  return cut .. ":" .. TRUNC_MARK
-end
-
--- clean restricts a field to the characters nginx can legitimately produce
--- here. That is what guarantees the value cannot smuggle CR/LF (header
--- splitting) or the "|" field separator into the daemon's parser.
-local function clean(v)
-  if v == nil then return "" end
-  v = tostring(v)
-  if v == "" or v == "-" then return "" end
-  v = v:gsub("[^%w%.%-%_%:%/%,%+]", "")
-  return cut_to(v, MAX_FIELD)
 end
 
 -- via_trusted_proxy reports that the TLS peer is NOT the client: a trusted
@@ -120,15 +73,19 @@ local function via_trusted_proxy()
 end
 
 -- value returns the versioned tuple, or nil when there is nothing to describe:
--- a plain-HTTP request has no handshake, and a request relayed by a trusted
--- proxy has only the proxy's (via_trusted_proxy). nil is "no fingerprint" to
+-- a plain-HTTP request has no handshake, a request relayed by a trusted
+-- proxy has only the proxy's (via_trusted_proxy), and an older cfm-edge or one
+-- with `cfm_fp off;` builds none (edge_health `native-fp` warns: no policy on a
+-- fingerprint acts there). nil is "no fingerprint" to
 -- every consumer — the /__cfm_verify stamp, the fingerprint-policy lookups
 -- (cfm.lua Step 0c, cfm_panel.lua 2f) and the WAF-hit attribution — so none of
 -- them can attribute the proxy's handshake to the client.
 --
 -- Field order is part of the wire format and is parsed positionally by
 -- internal/tlsfp — append, never reorder, and bump VERSION if the meaning of an
--- existing field changes.
+-- existing field changes. Fields 1-7 are cfm-edge's $cfm_tls_tuple, which cleans
+-- and bounds them (its modules/cfm_fp/src/tls.rs; the Lua before it:
+-- edge-native/0005-tls-tuple); a list it had to cut ends in ":TRUNC".
 --
 --   1 version
 --   2 $ssl_protocol          negotiated TLS version
@@ -175,7 +132,7 @@ end
 -- plus a fifth field, SETTINGS|WINDOW_UPDATE|PRIORITY|PSEUDO|HEADERS_PRIO
 -- (e.g. Chrome's "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"),
 -- but "|" is the tuple's separator and ";", "~" and "?" are outside the
--- characters clean() lets through. So, without losing anything:
+-- characters the tuple is made of. So, without losing anything:
 --   "|" -> "/"   ";" -> ","   the pseudo-header commas dropped ("masp")
 --   "~" (a truncated list) -> "_"   "?" (an unknown pseudo-header) -> "x"
 -- giving "1:65536,2:0,4:6291456,6:262144/15663105/0/masp/1:0:256". Anything
@@ -255,77 +212,31 @@ function M.ja4()
   return j, n, q
 end
 
--- NATIVE: cfm-edge builds fields 1-7 too ($cfm_tls_tuple; its NATIVE-FP.md, F5).
--- Shadow: the Lua's is the one used, and compare() counts whether the edge's is
--- the same to the byte (edge_health's `native-fp`), on every call but those behind
--- a trusted proxy. The proxy check and fields 8-12 stay here.
+-- Tell cfm_native whether this TLS request had a tuple (edge_health `native-fp`).
 local native -- cfm_native (nil = not resolved yet, false = unavailable)
-local function compare(v)
+local function count(has)
   if native == nil then
     local ok, mod = pcall(require, "cfm_native")
     native = (ok and type(mod) == "table" and mod.tuple_count) and mod or false
   end
-  if native then pcall(native.tuple_count, ngx.var, v) end
+  if native then pcall(native.tuple_count, ngx.var, has) end
 end
 
 function M.value(with_h2)
-  local proto = clean(getvar("ssl_protocol"))
-  if proto == "" then
-    compare(nil)
+  if via_trusted_proxy() then return nil end
+  local v = getvar("cfm_tls_tuple")
+  if type(v) ~= "string" or v == "" then
+    local proto = getvar("ssl_protocol")
+    if proto and proto ~= "" then count(false) end
     return nil
   end
-  if via_trusted_proxy() then return nil end
-
-  local ciphers = clean(getvar("ssl_ciphers"))
-  local curves  = clean(getvar("ssl_curves"))
-  local alpn    = clean(getvar("ssl_alpn_protocol"))
-  local http    = clean(getvar("server_protocol"))
-  local reused  = clean(getvar("ssl_session_reused"))
-  local ja4, ja4n = "", ""
-  do
-    local a, b = M.ja4()
-    if a then ja4, ja4n = clean(a), clean(b) end
-  end
-
-  -- MAX_FIELD bounds each list. It does NOT bound their sum, and the client
-  -- chooses both: it may offer as many unknown cipher suites and groups as it
-  -- likes, and nginx renders every unknown one as hex. So the two list fields
-  -- are budgeted against MAX_TOTAL here, and cut individually — never by
-  -- cutting the joined tuple.
-  --
-  -- Cutting the tuple was measured, not imagined: 200 unknown suites plus 200
-  -- unknown groups produced a 2048-byte value carrying THREE separators instead
-  -- of six. ALPN, the HTTP version and the resumption flag were gone entirely,
-  -- so a reader saw "a client that offered no ALPN" — the exact shape the
-  -- old challenge-engine design treated as the suspicious one (docs/challenge.md §13) — and the
-  -- TRUNC marker had itself been cut to "TR", so nothing in the value said it
-  -- was incomplete. A client could manufacture that on purpose.
-  --
-  -- The JA4 pair (8, 9) is NOT in this budget, on purpose: the cut points of
-  -- ciphers/curves decide the id and the fppolicy key (fields 1-5), and they
-  -- must be the same whether this connection has a JA4 or not. The pair is
-  -- appended only when it still fits, below.
-  local budget = MAX_TOTAL - (#VERSION + #proto + #alpn + #http + #reused + 6)
-  if budget < 0 then budget = 0 end
-  if #ciphers + #curves > budget then
-    local half = math.floor(budget / 2)
-    if #ciphers > half and #curves > half then
-      ciphers = cut_to(ciphers, half)
-      curves  = cut_to(curves, budget - half)
-    elseif #ciphers > half then
-      ciphers = cut_to(ciphers, budget - #curves)
-    else
-      curves = cut_to(curves, budget - #ciphers)
-    end
-  end
-
-  local v = table.concat({ VERSION, proto, ciphers, curves, alpn, http, reused }, "|")
-  compare(v)
-  -- 8 and 9 only when known and when they fit: without them the tuple is
-  -- exactly what it was before them, byte for byte (an oversized hello loses
-  -- its JA4, never a field of 1-7).
+  count(true)
+  local ja4, ja4n = M.ja4()
+  -- 8 and 9 only when known and when they fit: fields 1-7 decide the id and the
+  -- fppolicy key, so they are the same with or without a JA4 (an oversized hello
+  -- loses its JA4, never a field of 1-7).
   local with_ja4 = false
-  if ja4 ~= "" and #v + #ja4 + #ja4n + 2 <= MAX_TOTAL then
+  if ja4 and #v + #ja4 + #ja4n + 2 <= MAX_TOTAL then
     v = v .. "|" .. ja4 .. "|" .. ja4n
     with_ja4 = true
   end
@@ -359,8 +270,8 @@ function M.value(with_h2)
       v = v .. tail
     end
   end
-  -- Unreachable given the budget above, and kept as a hard backstop for the day
-  -- someone adds a field and forgets it. Note what it does NOT do: it does not
+  -- Unreachable (cfm-edge holds 1-7 within it, the rest is only added when it
+  -- fits), and kept as a hard backstop. Note what it does NOT do: it does not
   -- cut. A cut tuple loses whole fields silently and lies to the reader, so the
   -- honest failure is no fingerprint at all — internal/tlsfp treats a missing
   -- header as "no fingerprint", never as an error.
@@ -373,10 +284,12 @@ end
 -- The clear is not optional: this header is edge-generated, and a request that
 -- arrives already carrying one is a client trying to choose its own
 -- fingerprint. Clearing first means the daemon sees an edge value or nothing.
+-- No control character can be in the tuple; one that is there would split the
+-- header, so it is never sent.
 function M.stamp()
   ngx.req.clear_header(HEADER)
   local v = M.value(true)
-  if v then ngx.req.set_header(HEADER, v) end
+  if v and not v:find("%c") then ngx.req.set_header(HEADER, v) end
 end
 
 return M
