@@ -1444,6 +1444,12 @@ jq -r 'select(.ip and (.bot|not) and .rep and .rep.unsolved>=2 and (.rep.solved|
 grep '"rep_since"' /var/log/cfm/cfm.clients.log | tail -1
 ```
 
+**The ledger by pattern (2026-12-27).** `cfm visitors <by>` and the MCP tool
+`visitor_patterns` group the lines by one to three of their readings (`asn`,
+`ip`, `host`, `ja4`, `tcp`, `gpu`, `canvas`, …) and count the clients of each
+group by the labels below, with the asks / rejects / solves
+(`internal/visitors`; how to read it: [`cli.md`](cli.md)). Read-only.
+
 The offline replay takes its labels from `chk` (before 2026-12-26: from the
 challenges log's outcomes, joined by ip and host): people solved with real
 input or came with a returning visitor's cookies; farm: rejects, a group's

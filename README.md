@@ -279,6 +279,7 @@ edge health checks ([`docs/edge-health.md`](docs/edge-health.md)), and the
 | `cfm dnat …` | web and panel DNAT, bypass lists | [`docs/panel-dnat.md`](docs/panel-dnat.md) |
 | `cfm webtop …` | live web traffic, challenges, WAF, rules, Site Cache, history | [`docs/cli.md`](docs/cli.md) |
 | `cfm bots …` | box-wide User-Agent throttle / block | [`docs/cli.md`](docs/cli.md) |
+| `cfm visitors …` | visitors grouped by what they share (network, TLS, GPU, canvas …), people and farm side by side | [`docs/cli.md`](docs/cli.md) |
 | `cfm mysqltop …`, `cfm mailtop`, `cfm lve` | MySQL, mail queue, CloudLinux per-tenant CPU | |
 | `cfm health`, `cfm edge realip`, `cfm debug` | node health, origin real-IP check, diagnostic bundle | [`docs/cli.md`](docs/cli.md) |
 | `cfm audit …` | persistence audit: SSH keys and crontabs, what changed and when | [`docs/persistence-audit.md`](docs/persistence-audit.md) |

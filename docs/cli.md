@@ -162,6 +162,46 @@ cfm bots remove observer
 `/cfm-admin/webdetector/bots/` (admin-only — box-wide rules cross
 tenant boundaries).
 
+## `cfm visitors`: who shares what, people and farm side by side
+
+Groups the web visitors of the node by what they have in common, from the
+client ledger (`/var/log/cfm/cfm.clients.log` and its rotated files, one line
+per vhost and client visit: `docs/challenge-arming.md` §6.0). Read-only, and it
+needs no running daemon. `cfm visitors help` lists every name and column.
+
+```bash
+cfm visitors ja4                                 # TLS fingerprints, most farm clients first (last hour)
+cfm visitors asn host=www.example.gr --last 6h   # one site's networks
+cfm visitors canvas,gpu cc=CN --last 1d          # two together, one country
+cfm visitors host label=farm --sort clients      # where the farm goes
+cfm visitors ip asn=45102 --sort repeat          # addresses that come back and never solve
+cfm visitors host --last 1d --json               # with asks / rejects / solves per vhost
+```
+
+Read a row as: do these clients act like people, like a farm, or like both? A
+row with `farm` and no `people` is a candidate for a rule; one with both is
+not. The counts are distinct clients (an IPv6 client is its /64), and a client
+can be under more than one.
+
+- `people` is an upper bound: real input and the site's cookies are the
+  client's own word.
+- `free` met no challenge: nothing says what they are.
+- The page's readings (`gpu`, `canvas`, `fonts`, `voices`, `tz`, `lang`, `tls`,
+  `group`, `grain`, `src`) exist only for a visit whose challenge ended in a
+  click request, a refusal or a solve, and only since 2026-12-26. The rest are
+  counted on the line "did not report".
+- `repeat` had 2+ unsolved challenges in the 3 days before a visit and solved
+  none, then or in the visits read. Bots are left out.
+- A visit is written once it has been idle 5 minutes, or 30 minutes after it
+  began, so the last 30 minutes are incomplete.
+- What is missing is under the table: what the ledger's limits left out, for the
+  whole node whatever the filters, and what went past this view's own.
+- "no client ledger to read" is not "no visitors": the ledger is off, or no visit
+  ended in the window.
+
+The same over MCP is `visitor_patterns` (`GET /api/v1/system/visitors`), at most
+6 hours back; the command reads up to 14 days, as far as the rotated files go.
+
 ## `cfm firewall status`
 
 Use this command to validate core firewall resources and generate a health report that works across firewall backends.
