@@ -52,6 +52,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A query that only logs or challenges no longer hides a blocked body on a node set back
   to body burn-in** (`CFM_WAF_BODY_BUFFERED_ENFORCE = 0`). It happened when both were hits
   of the same rule. The default setting was not affected.
+- **A node still on the Lua certificate store upgrades again.** Since
+  2026.12.25 the package refused it (`NOT INSTALLED. This edge still takes its
+  certificates from CFM's Lua`) and asked for `cfm edge certs own on`, which a
+  current cfm-edge no longer lets such a node do. The upgrade now moves it to
+  cfm-edge's own store by itself. If the new edge config cannot be deployed, the
+  old one keeps the Lua file it needs and a WARNING says so. After a refused
+  upgrade, just upgrade again. Nothing changes on a node already moved.
 - **WAF rule 10034 (WP Rocket beacon) does less work on a large `results`.** It took
   `%0a` / `%0d` out of a font address again and again until none was left; now one pass
   does. What it refuses does not change.
