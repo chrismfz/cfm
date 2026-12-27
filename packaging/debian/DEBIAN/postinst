@@ -238,6 +238,12 @@ else
     echo "WARNING: CFM proxy config deploy helper missing: /usr/share/cfm/scripts/package-proxy-config-deploy.sh"
 fi
 
+# Before the reload below: a refused deploy leaves an old config that still
+# loads sslcollector.lua, which dpkg has already removed.
+if [ -x /usr/share/cfm/scripts/cfm-lua-certs-settle.sh ]; then
+    /usr/share/cfm/scripts/cfm-lua-certs-settle.sh || true
+fi
+
 # Reload edge proxies if they are currently active. We do this AFTER
 # the cfm restart cycle below, not before — that way fresh edge
 # workers run init_worker_by_lua against a cfm that is already up and

@@ -125,9 +125,10 @@ serve), and `cfm edge certs native off` the Lua for every handshake.
    node's drop-in says who answers. `cfm edge certs native off` everywhere
    makes the Lua the only one. That needs the switches back: the six paths
    above, from `496f6a8`, with their tests and the guard's two callers.
-4. **The package guard:** take `cfm-lua-certs-guard` out of the spec's `%pre`,
-   out of `packaging/debian/DEBIAN/preinst` and out of
-   `check_package_lua_delivery.sh`: it refuses a node that uses the module.
+4. **The package's removal of the file:** take `cfm-lua-certs-keep` out of the
+   spec's `%pre` and out of `packaging/debian/DEBIAN/preinst`, the calls of
+   `scripts/cfm-lua-certs-settle.sh` out of `%triggerpostun` and `postinst`, and its
+   part out of `check_package_lua_delivery.sh`.
    `luaStoreGone` (`internal/edgecli/certs.go` at `496f6a8`) sees the file by
    itself.
    Take out the rpm `Conflicts` and deb `Breaks` on the older cfm-edge only if
@@ -156,7 +157,7 @@ it.
   and `cfm_certs_callback.t`, and `tests/cfm-conf.sh`, which runs CFM's
   configuration as it ships.
 - **CFM:** `scripts/tests/cfm_certs_test.lua` and
-  `cfm_ssl_debug_gate_test.lua`, `check_package_lua_delivery.sh` (the package
-  guard), and `internal/sslcollector` (the snapshot and its limits).
+  `cfm_ssl_debug_gate_test.lua`, `check_package_lua_delivery.sh` (what an
+  upgrade does with the file), and `internal/sslcollector` (the snapshot and its limits).
 - **Removed with the Lua:** `original/tests/`, and the `sslcache` half of
   `cfm_stats_scan_cache_test.lua` (at `f994875`).

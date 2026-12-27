@@ -346,20 +346,19 @@ neither are the switches (`cfm edge certs serve|blob|parse|native|alone|own`),
 their start guard and the workers' settings file. All of it is in
 `edge-native/0002-certificate-store/`.
 
-- **The package refuses a node that still needs the file** (an upgrade from a
-  CFM older than 2026-12-25). Before it installs anything (rpm `%pre`, deb
-  `preinst`; the package manager erases the file before any later script could
-  help), it looks at the live edge configuration. One that loads the Lua store
-  passes only with `own=on` in `/etc/cfm-edge/cfm-certs.conf` and a running
-  edge that says `native_own=on` (a stopped edge: the file is enough).
-  Otherwise it prints `NOT INSTALLED`, and the installed version stays. Bring
-  the node to `cfm edge certs own on` with the CFM it has, then upgrade.
-- **If the deploy then leaves the old configuration live** (it says so in a
-  WARNING), the certificates are not affected: with `own=on` the Lua's callback
-  never runs. The edge log repeats `[sslcollector-bootstrap] require failed`,
-  and `/__ssl_debug` no longer says whether the store can serve, so the
-  failsafe cannot act on it. Fix what the WARNING names and run the deploy
-  again. Until then check K warns and check L says `unknown`.
+- **A node from any older CFM upgrades normally**, whatever its Lua store was
+  doing (`own on` or not): the package needs a cfm-edge with `own=` (rpm
+  `Conflicts`, deb `Breaks`), and the deploy puts in the configuration that uses
+  cfm-edge's own store. Until 2026-12-27 the package refused a node without
+  `cfm edge certs own on` (`NOT INSTALLED`); a later package goes in as it is.
+- **If the deploy is refused** (it says so in a WARNING), the old configuration
+  stays live and still loads `sslcollector.lua`, which the package manager
+  erases. rpm `%pre` / deb `preinst` keep a copy first
+  (`/var/lib/cfm/sslcollector.lua.kept`), and
+  `scripts/cfm-lua-certs-settle.sh` (rpm `%triggerpostun`, deb `postinst`) puts it
+  back, with a WARNING: whatever answered before goes on answering. Fix what the deploy's
+  lines name and run the deploy again. The next upgrade removes the file.
+  With the new configuration live, it only removes the copy.
 
 ### What the daemon sends of a certificate file
 

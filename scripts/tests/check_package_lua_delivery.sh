@@ -113,47 +113,80 @@ for f in "$POSTINST" "$SPEC"; do
     && fail "$f HUPs a process: a failed reload must stay visible, never be worked around"
 done
 
-# ── 8. An edge that still needs the Lua certificate store keeps it ────────
+# ── 8. A refused deploy never leaves an edge without its certificate Lua ──
 # sslcollector.lua left the package (edge-native/0002-certificate-store). rpm
-# erases it after %post and dpkg before postinst, so only %pre / preinst can
-# keep it on a node whose live config still loads it.
+# erases it after %post and dpkg before postinst. An upgrade never refuses a
+# node for it: %pre / preinst keep a copy, and cfm-lua-certs-settle.sh puts it
+# back only when the live config still loads it.
 PREINST=packaging/debian/DEBIAN/preinst
-guard_of() { sed -n '/^# cfm-lua-certs-guard: begin/,/^# cfm-lua-certs-guard: end/p' "$1"; }
-guard="$(guard_of "$SPEC")"
-[ -n "$guard" ] || fail "$SPEC has no cfm-lua-certs-guard"
-[ "$guard" = "$(guard_of "$PREINST")" ] || fail "the cfm-lua-certs-guard differs between $SPEC and $PREINST"
-pre_body="$(awk '/^%pre$/{f=1;next} /^%(prep|build|install|post|preun|files)/{f=0} f' "$SPEC")"
-grep -qF 'cfm-lua-certs-guard: begin' <<<"$pre_body" || fail "$SPEC: the cfm-lua-certs-guard is not in %pre"
+SETTLE=scripts/cfm-lua-certs-settle.sh
+keep_of() { sed -n '/^# cfm-lua-certs-keep: begin/,/^# cfm-lua-certs-keep: end/p' "$1"; }
+keep="$(keep_of "$SPEC")"
+[ -n "$keep" ] || fail "$SPEC has no cfm-lua-certs-keep"
+[ "$keep" = "$(keep_of "$PREINST")" ] || fail "cfm-lua-certs-keep differs between $SPEC and $PREINST"
+[ "$(grep -c '^cfm_lua_certs_keep$' <<<"$keep")" = 1 ] || fail "cfm-lua-certs-keep is not called"
+section() { awk -v s="%$1" '$0==s{f=1;next} /^%(prep|build|install|pre|post|preun|postun|posttrans|triggerpostun|files|changelog)([[:space:]]|$)/{f=0} f' "$SPEC"; }
+grep -qF 'cfm-lua-certs-keep: begin' <<<"$(section pre)" || fail "$SPEC: cfm-lua-certs-keep is not in %pre"
+grep -qF '/usr/share/cfm/scripts/cfm-lua-certs-settle.sh || true' <<<"$(section "triggerpostun -- cfm")" \
+  || fail "$SPEC: %triggerpostun -- cfm must run cfm-lua-certs-settle.sh (rpm erases the file after %post; cfm-edge's %posttrans may restart the edge before ours)"
+[ -x "$SETTLE" ] || fail "$SETTLE is not executable: its callers would skip it"
+# the packages call both with no argument: the defaults are the real paths
+for want in '${1:-/etc/cfm-edge}' '${2:-/var/lib/cfm/lua}/sslcollector.lua' '${3:-/var/lib/cfm/sslcollector.lua.kept}'; do
+  grep -qF "$want" <<<"$keep" && grep -qF "$want" "$SETTLE" || fail "cfm-lua-certs-keep and $SETTLE must both default to $want"
+done
+grep -B99 -m1 'cfm-lua-certs-keep: begin' "$PREINST" | grep -qE '^[[:space:]]*exit' && fail "$PREINST exits before cfm-lua-certs-keep"
+line_of() { grep -nF "$1" "$POSTINST" | tail -1 | cut -d: -f1; }
+d="$(line_of '/usr/share/cfm/scripts/package-proxy-config-deploy.sh || true')"
+t="$(line_of '/usr/share/cfm/scripts/cfm-lua-certs-settle.sh || true')"
+r="$(line_of 'if ! systemctl reload "$svc"; then')"
+[ -n "$d" ] && [ -n "$t" ] && [ -n "$r" ] && [ "$d" -lt "$t" ] && [ "$t" -lt "$r" ] \
+  || fail "$POSTINST must run cfm-lua-certs-settle.sh after the config deploy and before the edge reload"
 G="$(mktemp -d)"; trap 'rm -rf "$G"' EXIT
-grep -v '^cfm_lua_certs_guard || exit 1$' <<<"$guard" >"$G/guard.sh"
-[ "$(grep -c '^cfm_lua_certs_guard || exit 1$' <<<"$guard")" = 1 ] || fail "the cfm-lua-certs-guard is not called"
-mkdir -p "$G/bin"; printf '#!/bin/sh\ncase "$*" in "-q --noproxy * "*) ;; *) echo proxy page; exit 0 ;; esac\n[ -f "%s/answer" ] && cat "%s/answer"\n' "$G" "$G" >"$G/bin/curl"; chmod +x "$G/bin/curl"
+grep -v '^cfm_lua_certs_keep$' <<<"$keep" >"$G/keep.sh"
+mkdir "$G/bin"; printf '#!/bin/sh\necho "$1" >"%s/owner"\n' "$G" >"$G/bin/chown"; chmod +x "$G/bin/chown"
+mkdir "$G/noread"; printf '#!/bin/sh\nexit 2\n' >"$G/noread/grep"; chmod +x "$G/noread/grep"
 LUA_CONF='    ssl_certificate_by_lua_block { local sc = require "sslcollector"; sc.set_cert() }'
-OWN='cfm_certs_shadow /x/dump.json serve=on blob=on callback=on alone=on own=on;'
-# guard_case WANT(ok|refuse) WHAT MAIN PANEL DROPIN ANSWER [nolua]
-guard_case() {
-  rm -rf "$G/etc" "$G/lua" "$G/answer"; mkdir -p "$G/etc" "$G/lua"
-  [ "${7:-}" = nolua ] || : >"$G/lua/sslcollector.lua"
-  [ "$3" = - ] || printf '%s\n' "$3" >"$G/etc/nginx.conf"
-  [ "$4" = - ] || printf '%s\n' "$4" >"$G/etc/cfm-panel-listeners.conf"
-  [ "$5" = - ] || printf '%s\n' "$5" >"$G/etc/cfm-certs.conf"
-  [ "$6" = - ] || printf '%s\n' "$6" >"$G/answer"
-  local got=ok
-  PATH="$G/bin:$PATH" sh -ec ". '$G/guard.sh'; cfm_lua_certs_guard '$G/etc' '$G/lua' || exit 1" 2>"$G/err" || got=refuse
-  [ "$got" = "$1" ] || fail "cfm-lua-certs-guard: $2: got $got, want $1 ($(cat "$G/err"))"
-  [ "$got" = ok ] || grep -q 'NOT INSTALLED' "$G/err" || fail "cfm-lua-certs-guard: $2: refused without saying so"
+NEW_CONF='    cfm_certs_shadow /x/dump.json own=on; # no "sslcollector"'
+# settle_case WANT(gone|back|lost) WHAT OLD-MAIN MAIN-AFTER PANEL-AFTER [nolua|kept|stays|nocopy|badcopy|noread]
+# OLD-MAIN: the live config at %pre. nolua: no file then; kept: only the copy of
+# an upgrade cut short; stays: the package manager does not erase it (one put
+# back by an earlier upgrade is nobody's); nocopy: the copy is gone too; badcopy: it cannot be read;
+# noread: the live config cannot be read.
+settle_case() {
+  local C got=gone P="$G/bin:$PATH"
+  C="$(mktemp -d "$G/case.XXXXXX")"; mkdir "$C/etc" "$C/lua"
+  case "${6:-}" in nolua) ;; kept) echo store >"$C/kept" ;; *) echo store >"$C/lua/sslcollector.lua" ;; esac
+  [ "$3" = - ] || printf '%s\n' "$3" >"$C/etc/nginx.conf"
+  PATH="$G/bin:$PATH" sh -ec ". '$G/keep.sh'; cfm_lua_certs_keep '$C/etc' '$C/lua' '$C/kept'" || fail "cfm-lua-certs-keep: $2: it stopped the upgrade"
+  [ "${6:-}" = stays ] || rm -f "$C/lua/sslcollector.lua"
+  case "${6:-}" in nocopy) rm -f "$C/kept" ;; badcopy) rm -f "$C/kept"; mkdir "$C/kept" ;; noread) P="$G/noread:$G/bin:$PATH" ;; esac
+  [ "$4" = - ] || printf '%s\n' "$4" >"$C/etc/nginx.conf"
+  [ "$5" = - ] || printf '%s\n' "$5" >"$C/etc/cfm-panel-listeners.conf"
+  PATH="$P" sh "$SETTLE" "$C/etc" "$C/lua" "$C/kept" >"$C/out" 2>&1 || fail "$SETTLE: $2: it failed the upgrade"
+  [ ! -e "$C/lua/sslcollector.lua" ] || got=back
+  [ "$got" = "${1/lost/gone}" ] || fail "$SETTLE: $2: got $got, want $1 ($(cat "$C/out"))"
+  case "$1" in
+    back) grep -qx store "$C/lua/sslcollector.lua" || fail "$SETTLE: $2: not the kept file"
+          [ "${6:-}" = stays ] || [ "$(stat -c %a "$C/lua/sslcollector.lua") $(cat "$G/owner")" = "640 root:cfm" ] || fail "$SETTLE: $2: the edge workers (group cfm) cannot read it"
+          grep -q 'package-proxy-config-deploy.sh' "$C/out" || fail "$SETTLE: $2: it does not say what to do" ;;
+    lost) grep -q 'systemctl reload' "$C/out" && fail "$SETTLE: $2: it must not offer a reload"
+          grep -q 'do NOT reload' "$C/out" || fail "$SETTLE: $2: it must say that the file is missing" ;;
+    gone) [ ! -e "$C/kept" ] || fail "$SETTLE: $2: the copy is left behind"
+          [ ! -s "$C/out" ] || fail "$SETTLE: $2: a normal upgrade must say nothing ($(cat "$C/out"))" ;;
+  esac
 }
-guard_case ok     "a new node"                            - - - - nolua
-guard_case ok     "no edge config"                        - - - -
-guard_case ok     "the shipped config, no Lua in it"      '  # no "sslcollector"' '# "sslcollector"' - -
-guard_case refuse "the Lua's store alone"                 "$LUA_CONF" - - $'ready=1'
-guard_case refuse "the Lua's store in the panel file"     'x' "$LUA_CONF" - -
-guard_case refuse "alone=on, the Lua behind it"           "$LUA_CONF" - "${OWN/ own=on/}" $'native=ok'
-guard_case refuse "own=off"                               "$LUA_CONF" - "${OWN/own=on/own=off}" -
-guard_case refuse "own=on in a comment"                   "$LUA_CONF" - "# $OWN" -
-guard_case refuse "own=on not loaded yet"                 "$LUA_CONF" - "$OWN" $'ready=1\nnative=ok'
-guard_case refuse "own=on, its breaker open"              "$LUA_CONF" - "$OWN" $'ready=1\nnative_own=breaker'
-guard_case ok     "own=on serves"                         "$LUA_CONF" "$LUA_CONF" "$OWN" $'ready=1\nnative_own=on\nnative_aside=0'
-guard_case ok     "own=on, the edge stopped"              "$LUA_CONF" - "$OWN" -
+settle_case gone "a new node"                               -           -           -           nolua
+settle_case gone "a node on this config already"            "$NEW_CONF" "$NEW_CONF" -           nolua
+settle_case gone "no edge config"                           -           -           -
+settle_case gone "from the Lua store, deployed"             "$LUA_CONF" "$NEW_CONF" "$NEW_CONF"
+settle_case back "from the Lua store, the deploy refused"   "$LUA_CONF" "$LUA_CONF" -
+settle_case back "only the panel file is still the old one" "$LUA_CONF" "$NEW_CONF" "$LUA_CONF"
+settle_case back "refused, and refused again"               "$LUA_CONF" "$LUA_CONF" -           stays
+settle_case gone "refused before, deployed now"             "$LUA_CONF" "$NEW_CONF" -           stays
+settle_case back "cut short, then refused"                  "$LUA_CONF" "$LUA_CONF" -           kept
+settle_case gone "cut short, then deployed"                 "$LUA_CONF" "$NEW_CONF" -           kept
+settle_case lost "refused, and no copy"                     "$LUA_CONF" "$LUA_CONF" -           nocopy
+settle_case lost "refused, and the copy cannot be read"     "$LUA_CONF" "$LUA_CONF" -           badcopy
+settle_case back "the live config cannot be read"           "$LUA_CONF" "$NEW_CONF" -           noread
 
 echo "OK: package Lua delivery invariants hold"
