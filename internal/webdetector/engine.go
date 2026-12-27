@@ -1558,7 +1558,7 @@ func (e *Engine) RecordWAFTrigger(ip, host, uri, method, action, reason string, 
 		payload["ct"] = contentType
 	}
 	// The client TLS fingerprint. The edge sends the RAW ClientHello tuple
-	// (cfm_tlsfp.value(), derived from the handshake $ssl_* — unspoofable, unlike a
+	// (cfm_tlsfp.value(), derived from the handshake, $cfm_tls_tuple — unspoofable, unlike a
 	// client-supplied X-CFM-TLS header, which is NOT cleared on the WAF path). Parse
 	// it to the canonical 8-hex id the challenge path uses (tlsfp.Parse also
 	// re-validates charset+length), so a WAF block correlates with the other ledger

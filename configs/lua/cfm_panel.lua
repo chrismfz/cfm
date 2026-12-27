@@ -1336,7 +1336,7 @@ end
 --     step — off means zero per-request cost here, exactly like Step 0c.
 --   * Self / IGNORE_NETS clients never reach the lookup (panel_is_self, same
 --     predicate the panel WAF uses), the tuple comes from the panel port's
---     OWN handshake ($ssl_* — unspoofable), the lookup reuses the shared
+--     OWN handshake ($cfm_tls_tuple — unspoofable), the lookup reuses the shared
 --     cfm_fppolicy cache dict + the panel's bridge client, and everything is
 --     pcall'd + fail-open: a module/bridge fault can never lock the panel.
 -- (panel_bridge_cfg is never nil — defaulted above — so the global-kill test

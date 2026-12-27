@@ -22,10 +22,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 
+- **`edge_health` warns when the edge gives no `tls_fp`** (`native-fp`): an older
+  cfm-edge, `cfm_fp off;`, or a TLS request without one. No policy on a fingerprint
+  acts there, a Deny included. It said `ok` before, when the Lua still made its own.
 - **Rules 338, 339 and 10045 in shadow in cfm-edge's native engine (engine 13)**, the three of
   2026-12-27 (base64 inside base64, `2>&1` in the query, YOOtheme's customizer). The Lua
   still decides. 135 rules are now compared. An older cfm-edge leaves these out, which is no
   fault.
+
+### Removed
+
+- **The Lua that built the `tls_fp` tuple** (cfm-edge `NATIVE-FP.md`, F6). The
+  edge's own is the one used, the same to the byte, so no id and no armed policy
+  changes. **Needs cfm-edge 1.31.11-20261227.040654 or later: update cfm-edge first
+  where it is older.** The old Lua and the way back:
+  `edge-native/0005-tls-tuple`.
 
 ## 2026.12.27
 
