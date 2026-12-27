@@ -1209,8 +1209,8 @@ the rule went to `challenge_v2` (2026-12-27).
 **What it leaves:** a `Referer` can be forged, and an attacker who does passes 330.
 It was a logonly rule, so nothing is lost, and the rules for a query (302) and for
 known exploits do not use this gate. A real visitor whose browser sends no
-`Referer` solves the challenge, but the post is lost if the page cannot send it
-again.
+`Referer` solves the challenge and the edge sends the post again, unless it is
+larger than `post_resume_max_len`: then it is lost.
 
 **Lesson:** when the false positives are of a kind and the attacks are not, gate on
 that; do not list sites.
