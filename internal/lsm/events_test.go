@@ -400,3 +400,12 @@ func TestWireEventSize_Stable(t *testing.T) {
 			wireEventSize, expected)
 	}
 }
+
+// 19 was CFML-CRED-004. An event carrying it (programs an older CFM left
+// attached) is an unknown policy, never another one.
+func TestParseEvent_RetiredCapRaiseID(t *testing.T) {
+	raw := buildWireEvent(t, 19, 1, 1, 1000, 1000, 1, "x", "cap=7")
+	if ev, err := parseEvent(raw); err == nil {
+		t.Fatalf("policy_id 19 parsed as %s", ev.PolicyID)
+	}
+}

@@ -1192,7 +1192,7 @@ static __always_inline __u8 cfm_fs005_inode_watch_mode(struct dentry *d)
  * setuid-root on behalf of a watched user to write /etc/shadow /
  * /etc/passwd / /etc/gshadow / /etc/sudoers. Same hand-unrolled
  * byte-compare pattern as the other comm allowlists in this file
- * (cfm_comm_is_trusted_bpf_agent / _modprobe / _kexec / _sysctl).
+ * (cfm_comm_is_trusted_modprobe / _kexec / _sysctl).
  *
  * Consulted from FS-005's enforce path: a watched uid with euid==0 is
  * exempt only when its comm is in this set. The gate is BEST-EFFORT
@@ -1816,14 +1816,19 @@ int BPF_PROG(cfm_cred003, struct cred *new)
 
 
 /* ------------------------------------------------------------------- *
- * CFML-BPF-001 — Unexpected BPF use.
+ * CFML-BPF-001 — BPF use by an unprivileged or web-origin task.
  *
  * Hook: tracepoint/syscalls/sys_enter_bpf
  *
  * Mechanism: observe bpf() syscall entry for BPF_MAP_CREATE and
- * BPF_PROG_LOAD commands. Trusted CFM/distro agent comm names are
- * suppressed unless the current uid is one of the daemon-populated
- * web/panel uids; web/panel attempts are always reported.
+ * BPF_PROG_LOAD by any non-root uid, or by root in a task that started
+ * under a watched (web / panel) uid. Whatever the caller's comm: a site
+ * user has no reason to load BPF, and the attempt is a kernel-exploit
+ * step even where the kernel refuses it.
+ *
+ * Any other root caller is not reported (since 2026-12). Every root event
+ * in the fleet's kept logs was a legitimate agent (Imunify360: ~3 500 on
+ * three nodes), under comms no list kept up with.
  *
  * Mode: monitor ONLY. This tracepoint is telemetry, not an LSM decision
  * hook, and broad unprivileged BPF reduction remains a kernsec/sysctl
@@ -1877,45 +1882,7 @@ static __always_inline unsigned long cfm_sys_enter_arg0(void *ctx)
     return ((struct syscall_trace_enter *)ctx)->args[0];
 }
 
-static __always_inline bool cfm_comm_is_trusted_bpf_agent(const char *comm)
-{
-    if (!comm)
-        return false;
-
-    /* CFM's own CLI/daemon identity. */
-    if (comm[0] == 'c' && comm[1] == 'f' && comm[2] == 'm' && comm[3] == '\0')
-        return true;
-
-    /* Known distro/platform agents that legitimately manage BPF state. */
-    if (comm[0] == 's' && comm[1] == 'y' && comm[2] == 's' && comm[3] == 't' &&
-        comm[4] == 'e' && comm[5] == 'm' && comm[6] == 'd' && comm[7] == '\0')
-        return true;
-    if (comm[0] == 's' && comm[1] == 'y' && comm[2] == 's' && comm[3] == 't' &&
-        comm[4] == 'e' && comm[5] == 'm' && comm[6] == 'd' && comm[7] == '-' &&
-        comm[8] == 'u' && comm[9] == 'd' && comm[10] == 'e' && comm[11] == 'v' &&
-        comm[12] == 'd' && comm[13] == '\0')
-        return true;
-    if (comm[0] == 's' && comm[1] == 'y' && comm[2] == 's' && comm[3] == 't' &&
-        comm[4] == 'e' && comm[5] == 'm' && comm[6] == 'd' && comm[7] == '-' &&
-        comm[8] == 'n' && comm[9] == 'e' && comm[10] == 't' && comm[11] == 'w' &&
-        comm[12] == 'o' && comm[13] == 'r' && comm[14] == 'k')
-        return true;
-    if (comm[0] == 'N' && comm[1] == 'e' && comm[2] == 't' && comm[3] == 'w' &&
-        comm[4] == 'o' && comm[5] == 'r' && comm[6] == 'k' && comm[7] == 'M' &&
-        comm[8] == 'a' && comm[9] == 'n' && comm[10] == 'a' && comm[11] == 'g' &&
-        comm[12] == 'e' && comm[13] == 'r' && comm[14] == '\0')
-        return true;
-    if (comm[0] == 'b' && comm[1] == 'p' && comm[2] == 'f' && comm[3] == 't' &&
-        comm[4] == 'o' && comm[5] == 'o' && comm[6] == 'l' && comm[7] == '\0')
-        return true;
-    if (comm[0] == 'a' && comm[1] == 'u' && comm[2] == 'd' && comm[3] == 'i' &&
-        comm[4] == 't' && comm[5] == 'd' && comm[6] == '\0')
-        return true;
-
-    return false;
-}
-
-static __always_inline void cfm_bpf001_emit(__u8 op, __u8 flags, const char *comm)
+static __always_inline void cfm_bpf001_emit(__u8 op, __u8 flags)
 {
     struct cfm_lsm_event *e = bpf_ringbuf_reserve(&cfm_events, sizeof(*e), 0);
     if (!e)
@@ -1936,7 +1903,7 @@ static __always_inline void cfm_bpf001_emit(__u8 op, __u8 flags, const char *com
     e->_pad2     = 0;
     cfm_event_fill_kin(e);
 
-    __builtin_memcpy(e->comm, comm, CFM_TASK_COMM_LEN);
+    bpf_get_current_comm(&e->comm, sizeof(e->comm));
     if (op == CFM_BPF_OP_MAP_CREATE)
         __builtin_memcpy(e->filename, "BPF_MAP_CREATE", 15);
     else if (op == CFM_BPF_OP_PROG_LOAD)
@@ -1961,20 +1928,19 @@ int cfm_bpf001(struct trace_event_raw_sys_enter *ctx)
         return 0;
     }
 
+    /* Root's BPF use is its agents' (Imunify360, ~3 000 mails a week), so
+     * uid 0 is reported only for a task that started under a site account
+     * and became root: the exploit chain. Every other uid is reported,
+     * watched or not: a hacked mysql / redis, or an account created since
+     * the watched set was filled. */
     __u32 uid = (__u32)(bpf_get_current_uid_gid() & 0xffffffffu);
-    bool web_uid = cfm_uid_watched(uid);
-
-    char comm[CFM_TASK_COMM_LEN] = {};
-    bpf_get_current_comm(&comm, sizeof(comm));
-
-    if (!web_uid && cfm_comm_is_trusted_bpf_agent(comm))
+    bool web = cfm_uid_watched(uid);
+    if (!web && cfm_fs005_web_origin_monitor)
+        web = cfm_task_is_web_origin(bpf_get_current_task_btf());
+    if (uid == 0 && !web)
         return 0;
 
-    __u8 flags = 0;
-    if (web_uid)
-        flags |= CFM_LSM_F_WEB_ORIGIN;
-
-    cfm_bpf001_emit(op, flags, comm);
+    cfm_bpf001_emit(op, web ? CFM_LSM_F_WEB_ORIGIN : 0);
     return 0;
 }
 
@@ -2294,7 +2260,7 @@ static __always_inline int cfm_fs007_check_setxattr(struct dentry *dentry,
      * built for, but it cannot reach the NUL at index 19 here and
      * would always return 0, making this whole leg dead code. The
      * explicit char compare also matches the comm-allowlist pattern
-     * used in cfm_comm_is_trusted_bpf_agent / _modprobe / _sysctl. */
+     * used in cfm_comm_is_trusted_modprobe / _sysctl. */
     char buf[20] = {};
     long n = bpf_probe_read_kernel_str(buf, sizeof(buf), name);
     if (n != 20)
@@ -2349,7 +2315,7 @@ int BPF_PROG(cfm_fs007_setxattr_idmap, void *idmap_or_ns, struct dentry *dentry,
  * and a handful of NetworkManager / systemd actions, all of which
  * run under well-known comm names.
  *
- * The detector is comm-allowlist driven (same shape as CFML-BPF-001).
+ * The detector is comm-allowlist driven.
  * Any uid is in scope — the kernel checks CAP_SYS_MODULE later, but
  * a non-root task even *attempting* the syscall is interesting
  * telemetry on a panel host. Web-class uid attempts are tagged with
@@ -3135,213 +3101,6 @@ int BPF_PROG(cfm_net002, int family, int type, int protocol, int kern, int ret)
     if (cfm_enforce_raw_socket)
         return CFM_LSM_DENY;
     return ret;
-}
-
-/* ------------------------------------------------------------------- *
- * CFML-CRED-004 — capability-set raise by a watched (web-class) uid.
- *
- * Hook: fentry/commit_creds
- *
- * Threat: post-exploit capability hoarding. A watched-uid task that
- * already holds CAP_X in its inheritable set (rare but happens when
- * a hosting customer is granted CAP_NET_BIND_SERVICE / CAP_NET_RAW
- * / similar via file capabilities) calls
- * prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_X, 0, 0) to move
- * the cap into the ambient set. Ambient capabilities survive
- * execve(), so the attacker can drop into a shell or call another
- * binary and keep the elevated privilege — the canonical
- * cred-survives-process-boundary pattern.
- *
- * CFML-CRED-002 catches uid→0 transitions (the easy privilege
- * escalation). CFML-CRED-003 catches direct commit_creds installs
- * (kernel-exploit fingerprint). CRED-004 catches the third class:
- * the watched uid never changes, but the capability set DOES, and
- * the new bits will outlive every subsequent exec.
- *
- * What we compare: cap_ambient and cap_inheritable. NOT cap_effective —
- * legitimate setuid binaries change effective routinely (every su,
- * sudo, passwd call), and we'd be drowning in noise. Ambient raises
- * are rare and almost always intentional credential persistence.
- * Inheritable raises set up a future ambient raise, so they're
- * caught here as the earlier signal.
- *
- * Hook ordering vs CRED-002: commit_creds fires AFTER task_fix_setuid
- * for setuid-family syscalls. CRED-002 already handles uid→0 (which
- * also bumps cap_permitted/effective). To avoid duplicate telemetry
- * on those paths, we exclude uid→0 transitions here — they belong
- * to CRED-002.
- *
- * No kernsec sysctl pairing — there is no global "disable
- * prctl(PR_CAP_AMBIENT_RAISE)" knob. kernel.cap_last_cap is fixed
- * and unprivileged-userns toggles don't affect ambient. CRED-004
- * stands alone.
- *
- * Mode: monitor ONLY. commit_creds is a fentry trace probe, not an
- * LSM decision point — the kernel ignores any return value, so
- * enforce is structurally impossible (same reason as CRED-003).
- * Pair with the operator's choice of capability-management hygiene
- * (audit `getcap -r /` for unexpected file caps on watched-uid
- * homedirs) for actual blocking.
- * ------------------------------------------------------------------- */
-
-static __always_inline void cfm_cred004_emit(__u8 flags, __u8 cap_bit, struct task_struct *task)
-{
-    struct cfm_lsm_event *e = bpf_ringbuf_reserve(&cfm_events, sizeof(*e), 0);
-    if (!e)
-        return;
-
-    __u64 pid_tgid = bpf_get_current_pid_tgid();
-    __u64 uid_gid  = bpf_get_current_uid_gid();
-
-    e->ts_ns     = bpf_ktime_get_ns();
-    e->policy_id = CFM_LSM_POLICY_CAP_RAISE;
-    e->pid       = (__u32)(pid_tgid & 0xffffffffu);
-    e->tgid      = (__u32)(pid_tgid >> 32);
-    e->uid       = (__u32)(uid_gid & 0xffffffffu);
-    e->gid       = (__u32)(uid_gid >> 32);
-    e->op        = CFM_OP_NONE;
-    e->flags     = flags;
-    e->_pad1     = 0;
-    e->_pad2     = 0;
-    cfm_event_fill_kin(e);
-
-    bpf_get_current_comm(&e->comm, sizeof(e->comm));
-
-    /* Filename payload: "cap=NN" where NN is the bit index of the
-     * lowest newly-raised capability. Userspace can map the bit
-     * back to a CAP_* name (CAP_NET_RAW=13, CAP_SETUID=7, ...).
-     * Multiple raised bits in one event → only the lowest is
-     * surfaced here; the operator-facing alert is "task X raised
-     * at least cap N" which is enough to triage. */
-    e->filename[0] = 'c';
-    e->filename[1] = 'a';
-    e->filename[2] = 'p';
-    e->filename[3] = '=';
-    if (cap_bit >= 10) {
-        e->filename[4] = '0' + (cap_bit / 10);
-        e->filename[5] = '0' + (cap_bit % 10);
-        e->filename[6] = '\0';
-    } else {
-        e->filename[4] = '0' + cap_bit;
-        e->filename[5] = '\0';
-    }
-
-    bpf_ringbuf_submit(e, 0);
-}
-
-SEC("fentry/commit_creds")
-int BPF_PROG(cfm_cred004, struct cred *new)
-{
-    if (!new)
-        return 0;
-
-    struct task_struct *task = bpf_get_current_task_btf();
-    if (!task)
-        return 0;
-
-    const struct cred *old = BPF_CORE_READ(task, cred);
-    if (!old)
-        return 0;
-
-    /* Watched-uid gate. bpf_get_current_uid_gid() returns real uid;
-     * that's what we want — cap-raise on a watched uid is the
-     * signal regardless of euid context. */
-    __u32 uid = (__u32)(bpf_get_current_uid_gid() & 0xffffffffu);
-    if (!cfm_uid_watched(uid))
-        return 0;
-
-    /* Skip uid→0 transitions. Those are the CRED-002 / CRED-003
-     * domain (setuid root install). They also incidentally bump
-     * cap_effective; comparing here would generate noisy duplicate
-     * telemetry on every setuid binary execution. */
-    __u32 new_uid = BPF_CORE_READ(new, uid.val);
-    __u32 new_euid = BPF_CORE_READ(new, euid.val);
-    if (new_uid == 0 || new_euid == 0)
-        return 0;
-
-    /* The core check: ambient or inheritable gained any bit.
-     *
-     * kernel_cap_t layout drift (Linux 6.3, commit f7d7a8e2cf02):
-     *   pre-6.3 / EL9 5.14:  struct kernel_cap_struct { __u32 cap[2]; }
-     *   6.3+   / EL10 6.12:  typedef struct { __u64 val; } kernel_cap_t
-     *
-     * Both shapes are 8 bytes at the same offset within struct cred,
-     * but cilium/ebpf's CO-RE type-kind check refuses to relocate a
-     * scalar-typed BPF-source field against a struct-typed kernel
-     * BTF field, which is what caused the "invalid func unknown#"
-     * verifier failure on EL10 6.12. Solution: declare cap_ambient /
-     * cap_inheritable as a union of both possible accessors in
-     * vmlinux.h and probe the live kernel BTF at load time via
-     * bpf_core_field_exists. libbpf rewrites the test to a constant,
-     * the unreachable branch becomes dead code, and the verifier
-     * sees only the layout that matches the running kernel. */
-    __u64 old_ambient, new_ambient, old_inherit, new_inherit;
-#define CFM_READ_CAP(out, src, field)                                          \
-    do {                                                                       \
-        if (bpf_core_field_exists(((struct cred *)0)->field.val)) {            \
-            out = BPF_CORE_READ(src, field.val);                               \
-        } else {                                                               \
-            __u32 __cfm_lo = BPF_CORE_READ(src, field.cap[0]);                 \
-            __u32 __cfm_hi = BPF_CORE_READ(src, field.cap[1]);                 \
-            out = ((__u64)__cfm_hi << 32) | __cfm_lo;                          \
-        }                                                                      \
-    } while (0)
-    CFM_READ_CAP(old_ambient, old, cap_ambient);
-    CFM_READ_CAP(new_ambient, new, cap_ambient);
-    CFM_READ_CAP(old_inherit, old, cap_inheritable);
-    CFM_READ_CAP(new_inherit, new, cap_inheritable);
-#undef CFM_READ_CAP
-
-    __u64 raised_ambient = new_ambient & ~old_ambient;
-    __u64 raised_inherit = new_inherit & ~old_inherit;
-    __u64 raised         = raised_ambient | raised_inherit;
-    if (!raised)
-        return 0;
-
-    __u8 flags = CFM_LSM_F_WEB_ORIGIN;
-    if (raised_ambient)
-        flags |= CFM_LSM_F_CAP_RAISE_AMBIENT;
-    if (raised_inherit)
-        flags |= CFM_LSM_F_CAP_RAISE_INHERITABLE;
-
-    /* Lowest set bit index. The BPF v1 LLVM target doesn't implement
-     * __builtin_ctz / __builtin_ctzll (LLVM opcode 191), so we
-     * compute log2 of (raised & -raised) via the classic branchless
-     * 5-step reduction:
-     *   v = isolated lowest bit (a power of two)
-     *   r = sum of bit positions where v lands in the half-masks
-     * Five conditional-OR ops cover bits 0..31; we split the 64-bit
-     * value into low/high halves and pick whichever half has a bit.
-     * Low half covers the realistic targets (CAP_NET_RAW=13,
-     * CAP_SETUID=7, CAP_SYS_ADMIN=21, CAP_SETFCAP=31); high half
-     * covers CAP_BPF=39 / CAP_PERFMON=38 / CAP_CHECKPOINT_RESTORE=40.
-     * Verifier-clean: no loops, no helper calls. */
-    __u32 v;
-    __u8 base;
-    __u32 raised_lo = (__u32)(raised & 0xffffffffu);
-    if (raised_lo) {
-        /* Isolate lowest set bit via `x & -x`. Phrased as
-         * (0u - raised_lo) — well-defined unsigned negation for
-         * every u32 value including 0x80000000 (where the more
-         * compact `-(__s32)raised_lo` would be signed-integer
-         * overflow / UB even though LLVM happens to wrap). */
-        v = raised_lo & (0u - raised_lo);
-        base = 0;
-    } else {
-        __u32 raised_hi = (__u32)(raised >> 32);
-        v = raised_hi & (0u - raised_hi);
-        base = 32;
-    }
-    __u8 r = 0;
-    if (v & 0xFFFF0000u) r |= 16;
-    if (v & 0xFF00FF00u) r |= 8;
-    if (v & 0xF0F0F0F0u) r |= 4;
-    if (v & 0xCCCCCCCCu) r |= 2;
-    if (v & 0xAAAAAAAAu) r |= 1;
-    __u8 cap_bit = base + r;
-
-    cfm_cred004_emit(flags, cap_bit, task);
-    return 0;  /* monitor-only — commit_creds is not an LSM decision point */
 }
 
 char LICENSE[] SEC("license") = "GPL";

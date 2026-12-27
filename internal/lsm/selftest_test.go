@@ -355,32 +355,19 @@ func TestParseSelftestPolicies(t *testing.T) {
 // policy whose trigger did not fire.
 func TestSelftestEventMatches(t *testing.T) {
 	cases := []struct {
-		name    string
-		e       selftestEventRecord
-		policy  PolicyID
-		atStart bool
-		want    bool
+		name   string
+		e      selftestEventRecord
+		policy PolicyID
+		want   bool
 	}{
-		{"renamed helper", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 42, Comm: selftestComm}, PolicyUnexpectedBPF, false, true},
-		{"start-up probe before the rename", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 42, Comm: "cfm"}, PolicyUnexpectedBPF, false, false},
-		{"another process", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 43, Comm: selftestComm}, PolicyUnexpectedBPF, false, false},
-		{"another policy", selftestEventRecord{Policy: PolicyRawSocket, TGID: 42, Comm: selftestComm}, PolicyUnexpectedBPF, false, false},
-		{"start trigger keeps the comm cfm", selftestEventRecord{Policy: PolicyCapRaise, TGID: 42, Comm: "cfm"}, PolicyCapRaise, true, true},
-		{"start trigger, another process", selftestEventRecord{Policy: PolicyCapRaise, TGID: 43, Comm: "cfm"}, PolicyCapRaise, true, false},
+		{"renamed helper", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 42, Comm: selftestComm}, PolicyUnexpectedBPF, true},
+		{"start-up probe before the rename", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 42, Comm: "cfm"}, PolicyUnexpectedBPF, false},
+		{"another process", selftestEventRecord{Policy: PolicyUnexpectedBPF, TGID: 43, Comm: selftestComm}, PolicyUnexpectedBPF, false},
+		{"another policy", selftestEventRecord{Policy: PolicyRawSocket, TGID: 42, Comm: selftestComm}, PolicyUnexpectedBPF, false},
 	}
 	for _, c := range cases {
-		if got := selftestEventMatches(c.e, c.policy, 42, c.atStart); got != c.want {
+		if got := selftestEventMatches(c.e, c.policy, 42); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
-		}
-	}
-}
-
-// Only CRED-004's trigger is the helper's start (its ambient capability
-// is raised by the exec that starts it, before the rename).
-func TestSelftestOnlyCapRaiseFiresAtStart(t *testing.T) {
-	for _, sc := range selftestScenarios {
-		if want := sc.Policy == PolicyCapRaise; sc.AtStart != want {
-			t.Errorf("%s: AtStart = %v, want %v", sc.Policy, sc.AtStart, want)
 		}
 	}
 }
@@ -446,5 +433,15 @@ func TestSelftestForgetsGensOfItsKeys(t *testing.T) {
 	}
 	if st.m[other] != 8 {
 		t.Fatal("a real watched key lost its generation")
+	}
+}
+
+// BPF-001 reports every non-root caller, so the selftest must not SKIP it
+// for a test user that is not watched.
+func TestSelftestBPF001RunsForAnyUser(t *testing.T) {
+	for _, sc := range selftestScenarios {
+		if sc.Policy == PolicyUnexpectedBPF && sc.Watched {
+			t.Fatal("bpf001: Watched = true")
+		}
 	}
 }

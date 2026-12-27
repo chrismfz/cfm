@@ -20,8 +20,22 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+
+- **cfm-lsm now mails when a site's user runs what an attacker runs.** CFML-OBS-004 (a
+  web user reading other processes) had logged a web shell's `find / -perm -4000` on
+  25 December without telling anyone. Three callers now send mail: a search for SUID files, a
+  PHP script with a generated name (`home-1794275434.php`, `admin_4b6168.php`), and a
+  shell started with only `-i`. The mail has the command. All other reads stay in the log.
+
 ### Changed
 
+- **CFML-BPF-001 no longer reports root's own BPF use.** On the hosting nodes every event
+  was Imunify360 as root, about 2,170 mails a week. It still reports every non-root user, and
+  a root process that started under a site's account. The `[allow]`
+  `allow_comm` names no longer silence it, because a site user can call its process
+  `systemd`; use `allow_comm` in the policy's own section. A login's real `systemd --user`,
+  which tries BPF once at every start, is logged without a mail.
 - **The last ten WAF rules in shadow in cfm-edge's native engine (engine 14):** 337, 418, 419,
   420, 501, 502, 510, 511, 512 and 531. The Lua still decides and still counts the logins and the
   XML-RPC calls; the engine keeps its own count beside it, and the summary line in the edge log
@@ -38,6 +52,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Removed
 
+- **CFML-CRED-004 (capability raise) is retired.** All 4,272 events the fleet had kept
+  were systemd starting services on two nodes, about 3,960 mails a week, and no hosting
+  node ever had one. Its section in `/etc/cfm/lsm.conf` is skipped, so nothing needs
+  editing. The LSM programs are replaced once after this upgrade, one at a time.
 - **The Lua that built the `tls_fp` tuple** (cfm-edge `NATIVE-FP.md`, F6). The
   edge's own is the one used, the same to the byte, so no id and no armed policy
   changes. **Needs cfm-edge 1.31.11-20261227.040654 or later: update cfm-edge first

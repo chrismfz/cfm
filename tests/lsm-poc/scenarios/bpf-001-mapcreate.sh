@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# CFML-BPF-001 — bpf() syscall from an untrusted comm.
+# CFML-BPF-001 — bpf() syscall from a non-root user.
 #
 # What this proves: BPF-rootkit installer pattern. Modern Linux malware
 # (bvp47, boopkit, symbiote) bootstraps with bpf(BPF_MAP_CREATE) and
 # bpf(BPF_PROG_LOAD) to install hidden tracing programs. The BPF-001
-# rule fires on the syscall-entry tracepoint when the calling task's
-# comm is NOT in the small trusted-agent allowlist (cfm / systemd /
-# systemd-udevd / systemd-network / NetworkManager / bpftool / auditd).
+# rule fires on the syscall-entry tracepoint for every non-root caller,
+# whatever its comm. Root is reported only when it started under a watched
+# account.
 #
-# Trigger: rename our bpf-mapcreate helper to a non-trusted comm
-# (".cfm-bd-installer") and invoke it. The kernel sees the bpf()
-# call from an untrusted comm and emits.
+# Trigger: run a copy of our bpf-mapcreate helper (".cfm-bd-installer")
+# as TEST_USER.
 
 set -uo pipefail
 . "$HARNESS_DIR/lib.sh"
 
-note "[BPF-001] bpf(BPF_MAP_CREATE) from non-trusted comm"
+note "[BPF-001] bpf(BPF_MAP_CREATE) by non-root user $TEST_USER"
+require_policy_enabled CFML-BPF-001
+ensure_test_user
 ensure_scratch_dir
 
 # SCRATCH_DIR is exec-capable; POC_TMPDIR (/tmp/cfmpoc) may be noexec
@@ -27,8 +28,8 @@ chmod 0755 "$masquerade"
 add_cleanup "rm -f '$masquerade'"
 
 start_pos=$(mark_log_position)
-trace "$masquerade"
-"$masquerade" >/dev/null 2>&1
+trace "runuser -u $TEST_USER -- $masquerade"
+run_as_test_user "$masquerade" >/dev/null 2>&1
 trigger_rc=$?
 
 # rc != 0 is fine — the bpf() call may fail (EPERM on hosts with

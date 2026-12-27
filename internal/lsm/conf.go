@@ -149,9 +149,7 @@ type Conf struct {
 	// daemons, kernel-thread-style helpers, runtimes whose argv0 the
 	// operator controls).
 	//
-	// CFML-BPF-001 is the primary consumer today — operators add
-	// container-runtime comm names that are not in the compiled-in
-	// default list (custom orchestrators, vendor agents).
+	// The only comm list CFML-BPF-001 reads (AllowCommFor).
 	AllowComm map[PolicyID][]string
 
 	// GlobalAllowExe is the operator-supplied global executable
@@ -170,9 +168,8 @@ type Conf struct {
 
 	// GlobalAllowComm is the operator-supplied global comm allowlist
 	// from the `[allow]` section. Every entry is fanned out to every
-	// policy that consults a comm allowlist (BPF-001, plus the other
-	// monitor-only-by-design policies for symmetry) at read time via
-	// AllowCommFor.
+	// policy that consults a comm allowlist, except CFML-BPF-001, at read
+	// time via AllowCommFor.
 	GlobalAllowComm []string
 
 	// GlobalAllowPath is the operator-supplied global path-prefix
@@ -591,7 +588,7 @@ var DefaultGlobalAllowExe = []string{
 //
 // Scoped per policy on purpose: allow_comm matches the spoofable
 // task->comm (prctl PR_SET_NAME), and a global entry would also exempt
-// the name from CRED-002 / CRED-004 / EXEC-003. Here the blind spot is
+// the name from CRED-002 / EXEC-003. Here the blind spot is
 // ptrace TELEMETRY only; the block layer is kernsec yama.ptrace_scope=2.
 var DefaultPolicyAllowComm = map[PolicyID][]string{
 	// CFML-OBS-004: a web-class uid reading its OWN process tree.
@@ -632,20 +629,12 @@ var DefaultPolicyAllowComm = map[PolicyID][]string{
 // Two flavours of entry:
 //
 //   - Container runtimes (runc / crun / containerd-shim / dockerd /
-//     podman / conmon / ...) that legitimately load BPF programs on
-//     every container start. The BPF-side cfm_comm_is_trusted_bpf_agent
-//     allowlist does not cover these, so userspace has to.
+//     podman / conmon / ...).
 //
-//   - BPF-side trusted agents (systemd / systemd-network /
-//     systemd-udevd / NetworkManager / bpftool / auditd) mirrored
-//     here for symmetry. The BPF program *bypasses* its own trust list
-//     when the calling uid is in cfm_watched_uids, on the theory that
-//     a web user shouldn't load BPF even under a trusted-looking comm.
-//     In practice a per-user systemd manager (`systemd --user`) for a
-//     panel-managed uid trips this on cgroup-v2 device-controller BPF
-//     loads, which is not an attack. We silence the web-origin variant
-//     in userspace where the trade-off is purely about noise, not
-//     enforcement.
+//   - System agents (systemd / systemd-network / systemd-udevd /
+//     NetworkManager / bpftool / auditd), also as per-user instances.
+//
+// Not consulted by CFML-BPF-001 (AllowCommFor).
 var DefaultGlobalAllowComm = []string{
 	// Container runtimes
 	"runc",
@@ -667,7 +656,7 @@ var DefaultGlobalAllowComm = []string{
 	"buildah",
 	"nerdctl",
 
-	// BPF-side trusted agents, mirrored for the web-origin case.
+	// System agents, for their per-user (watched uid) instances.
 	"systemd",
 	"systemd-network",
 	"systemd-udevd",
@@ -688,12 +677,9 @@ var DefaultGlobalAllowComm = []string{
 
 	// Bubblewrap sandbox runtime. Used by flatpak, snap's namespace
 	// shim, and various distro-portable apps to set up user
-	// namespaces. bwrap legitimately does ptrace + setuid + ambient
-	// cap-raise on its sandboxed children during sandbox setup —
-	// that's the entire job of the program. CRED-002 / CRED-004 /
-	// OBS-004 all fire on the same legitimate sequence; allowlist
-	// here because the alternative (per-policy entries) would
-	// duplicate the rationale four times.
+	// namespaces. bwrap legitimately does ptrace + setuid on its
+	// sandboxed children during sandbox setup — that's the entire job
+	// of the program. CRED-002 and OBS-004 both fire on that sequence.
 	"bwrap",
 
 	// /bin/readlink. The kernel routes /proc/PID/exe symlink
@@ -954,13 +940,24 @@ func (c *Conf) AllowExeFor(id PolicyID) []string {
 // AllowCommFor returns the merged allow_comm names for id — the
 // compile-in default global list (DefaultGlobalAllowComm) plus the
 // operator's [allow] block plus the per-policy section. Returns nil
-// when id does not consume a comm allowlist. See AllowExeFor for
+// when id does not consume a comm allowlist. CFML-BPF-001 gets its
+// per-policy section only. See AllowExeFor for
 // the upgrade-gap rationale; this function mirrors that shape so
 // the merge semantics are consistent across all three allow_*
 // surfaces.
 func (c *Conf) AllowCommFor(id PolicyID) []string {
 	if !allowCommPolicy(id) {
 		return nil
+	}
+	// CFML-BPF-001 takes only names listed under its own section. A comm is
+	// the caller's own to set (prctl PR_SET_NAME), and so is its exe link
+	// (PR_SET_MM in a user namespace), so the general list would let a site
+	// user hide a BPF load by calling itself systemd.
+	if id == PolicyUnexpectedBPF {
+		if c == nil {
+			return nil
+		}
+		return dedupePreservingOrder(c.AllowComm[id])
 	}
 	var out []string
 	out = append(out, DefaultGlobalAllowComm...)
@@ -1064,6 +1061,7 @@ const (
 	sectionKmsg
 	sectionAllow
 	sectionEvents
+	sectionRetired // a retiredPolicies section: its keys are skipped
 )
 
 func ParseConf(r io.Reader) (*Conf, error) {
@@ -1115,6 +1113,10 @@ func ParseConf(r io.Reader) (*Conf, error) {
 			}
 			switch kind {
 			case sectionPolicy:
+				if retiredPolicies[id] {
+					current = sectionRetired
+					continue
+				}
 				if _, ok := PolicyByID(id); !ok {
 					return nil, fmt.Errorf("line %d: unknown policy ID %q (known IDs: %s)",
 						lineno, id, knownPolicyIDsList())
@@ -1160,6 +1162,8 @@ func ParseConf(r io.Reader) (*Conf, error) {
 		}
 
 		switch current {
+		case sectionRetired:
+			continue
 		case sectionTopLevel:
 			lk := strings.ToLower(key)
 			// exclude_user / exclude_uid / exclude_gid are explicitly
@@ -1486,9 +1490,9 @@ func FormatConf(c *Conf) string {
 			perPolicy := c.AllowComm[p.ID]
 			if len(perPolicy) == 0 {
 				if p.ID == PolicyUnexpectedBPF {
-					b.WriteString("# Narrow this policy further by adding allow_comm lines here, or use\n")
-					b.WriteString("# the global [allow] section below to apply across every cfm-lsm\n")
-					b.WriteString("# detector that consults a comm allowlist.\n")
+					b.WriteString("# The global [allow] comm list below does not apply to this policy:\n")
+					b.WriteString("# a site user can give its process any name. List a name here only\n")
+					b.WriteString("# for a tool you know loads BPF as a non-root user.\n")
 					b.WriteString("# allow_comm = my-orchestrator\n")
 				}
 			} else {
@@ -1758,7 +1762,7 @@ func dedupePreservingOrder(in []string) []string {
 // given allow_* key — the alternative is hardcoded lists in fmt.Errorf
 // that drift out of sync with the allowExePolicy / allowCommPolicy /
 // allowPathPolicy switches whenever a new policy is added (PR #944
-// exposed this when it extended allow_comm to CRED-004 / OBS-004 but
+// exposed this when it extended allow_comm to OBS-004 but
 // the error message kept naming the five originals).
 func joinPolicyIDs(ids []PolicyID) string {
 	parts := make([]string, len(ids))
@@ -1820,21 +1824,18 @@ func allowExePolicy(id PolicyID) bool {
 }
 
 // allowCommPolicy reports whether allow_comm is accepted under the
-// given policy section. BPF-001 is the primary consumer (container
-// runtimes); the other monitor-only-by-design policies expose it for
-// symmetry with allow_exe so site-specific comms can be silenced
-// without a BPF rebuild. EXEC-006 follows the same pattern so
+// given policy section, so site-specific comms can be silenced without a
+// BPF rebuild. BPF-001 reads its own section only (AllowCommFor). EXEC-006 follows the same pattern so
 // operators can allowlist a known-good tooling comm without pinning
 // its (possibly versioned) exe path.
 //
-// CRED-004 / OBS-004 use allow_comm to suppress the per-user
+// OBS-004 uses allow_comm to suppress the per-user
 // `systemd --user` session-setup fanout. Modern systemd spawns a
 // systemd-user instance under every login uid; on cPanel / DA /
 // Plesk hosts that's hundreds of instances, each doing legitimate
-// session-init work (cap_ambient raise for CAP_WAKE_ALARM on every
-// minute-boundary timer tick, ptrace-during-fork-setup against
-// freshly-cloned children) that matches the threat patterns these
-// two rules detect. The same applies to `bwrap` (bubblewrap sandbox
+// session-init work (ptrace-during-fork-setup against freshly-cloned
+// children) that matches the threat pattern the rule detects. The same
+// applies to `bwrap` (bubblewrap sandbox
 // runtime used by flatpak / portable apps, which ptraces its own
 // sandboxed children at startup). `readlink` on /proc/PID/exe is
 // the third case — the kernel routes /proc/PID/exe symlink
@@ -1855,7 +1856,7 @@ func allowExePolicy(id PolicyID) bool {
 // half that silences the monitor-mode noise.
 func allowCommPolicy(id PolicyID) bool {
 	switch id {
-	case PolicyUnexpectedBPF, PolicyCredEscal, PolicyReverseShell, PolicyInterpreterNetStdio, PolicyEphemeralExec, PolicyCapRaise, PolicyPtraceAccess, PolicySensitiveWrite:
+	case PolicyUnexpectedBPF, PolicyCredEscal, PolicyReverseShell, PolicyInterpreterNetStdio, PolicyEphemeralExec, PolicyPtraceAccess, PolicySensitiveWrite:
 		return true
 	}
 	return false

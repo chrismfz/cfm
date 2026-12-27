@@ -242,3 +242,28 @@ func TestSysEnterArgsReadThroughSyscallTraceEnter(t *testing.T) {
 		t.Fatal("BPF-001 must take its command from cfm_sys_enter_arg0")
 	}
 }
+
+// BPF-001 drops only root that did not start under a site account: root's
+// BPF use was ~3 000 mails a week, every one a legitimate agent (2026-12).
+// An unwatched system account and a site process that became root report.
+func TestBPF001SkipsOnlyPlainRoot(t *testing.T) {
+	src, err := os.ReadFile("bpf/cfmlsm.bpf.c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(src)
+	body = body[strings.Index(body, "int cfm_bpf001("):]
+	body = body[:strings.Index(body, "\n}\n")]
+	origin := strings.Index(body, "web = cfm_task_is_web_origin(bpf_get_current_task_btf());")
+	gate := strings.Index(body, "if (uid == 0 && !web)\n        return 0;")
+	emit := strings.Index(body, "cfm_bpf001_emit(op, web ? CFM_LSM_F_WEB_ORIGIN : 0);")
+	if origin < 0 || gate < origin || emit < gate {
+		t.Fatalf("cfm_bpf001 must skip only uid 0 without the web-origin tag:\n%s", body)
+	}
+	if n := strings.Count(body, "return 0;"); n != 3 { // other commands, plain root, the end
+		t.Fatalf("cfm_bpf001 has %d returns, want 3: a new gate drops callers\n%s", n, body)
+	}
+	if strings.Contains(string(src), "trusted_bpf_agent") {
+		t.Fatal("BPF-001 has no comm trust list: a site user's comm is its own to choose")
+	}
+}

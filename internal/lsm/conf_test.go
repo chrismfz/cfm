@@ -578,3 +578,39 @@ func indexOf(xs []string, s string) int {
 	}
 	return -1
 }
+
+// Every node's lsm.conf still has [policy "CFML-CRED-004"]. Refusing it
+// would leave cfm-lsm off after the upgrade, so a retired section is
+// skipped, whatever its keys, and the sections around it still count.
+func TestParseConf_RetiredPolicySkipped(t *testing.T) {
+	c, err := ParseConf(strings.NewReader(`
+enabled = true
+[policy "CFML-NET-002"]
+mode = monitor
+[policy "CFML-CRED-004"]
+mode = monitor
+allow_comm = systemd
+[policy "CFML-OBS-004"]
+mode = monitor
+`))
+	if err != nil {
+		t.Fatalf("ParseConf: %v", err)
+	}
+	if !c.Enabled || c.ModeFor(PolicyRawSocket) != ModeMonitor || c.ModeFor(PolicyPtraceAccess) != ModeMonitor {
+		t.Fatalf("sections around the retired one were lost: %+v", c.Modes)
+	}
+	if _, ok := c.Modes["CFML-CRED-004"]; ok {
+		t.Error("the retired policy got a mode")
+	}
+	if strings.Contains(FormatConf(c), "CFML-CRED-004") {
+		t.Error("FormatConf writes the retired policy back")
+	}
+	for id := range retiredPolicies {
+		if _, ok := PolicyByID(id); ok {
+			t.Errorf("%s is both retired and in AllPolicies()", id)
+		}
+	}
+	if _, err := ParseConf(strings.NewReader("[policy \"CFML-CRED-999\"]\nmode = monitor\n")); err == nil {
+		t.Error("an unknown policy ID must still be refused")
+	}
+}

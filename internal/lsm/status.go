@@ -52,8 +52,6 @@ type statusJSON struct {
 	Preflight          []preflightJSONCheck     `json:"preflight"`
 	PolicyAvailability []policyAvailabilityJSON `json:"policy_availability,omitempty"`
 	BTFDriftPicks      []btfDriftPickJSON       `json:"btf_drift_picks,omitempty"`
-	BTFCredCapShape    string                   `json:"btf_cred_cap_shape,omitempty"`
-	BTFCredCapError    string                   `json:"btf_cred_cap_error,omitempty"`
 	Policies           []policyJSON             `json:"policies"`
 }
 
@@ -253,26 +251,6 @@ func emitBTFDiagnostics(w io.Writer, diag BTFDiagnostics) {
 			}
 		}
 	}
-	fmt.Fprintln(w, "  struct cred cap_ambient layout (CFML-CRED-004):")
-	switch diag.CredCapShape {
-	case "modern":
-		fmt.Fprintln(w, "    modern (6.3+) — kernel_cap_t = struct { u64 val; }; cfm_cred004 uses .val accessor")
-	case "legacy":
-		fmt.Fprintln(w, "    legacy (pre-6.3 / EL9 5.14) — kernel_cap_struct = { u32 cap[2]; }; cfm_cred004 uses .cap accessor")
-	case "unknown":
-		fmt.Fprintln(w, "    UNKNOWN — neither known layout matches; cfm_cred004 will be neutralised at load time")
-		fmt.Fprintln(w, "    (other policies load normally; report kernel version upstream)")
-		if diag.CredCapShapeError != "" {
-			fmt.Fprintf(w, "    detail: %s\n", diag.CredCapShapeError)
-		}
-	case "btf-unavailable":
-		fmt.Fprintln(w, "    btf-unavailable — kernel BTF could not be loaded; cfm_cred004 will be neutralised at load time")
-		if diag.CredCapShapeError != "" {
-			fmt.Fprintf(w, "    detail: %s\n", diag.CredCapShapeError)
-		}
-	default:
-		fmt.Fprintf(w, "    %s\n", diag.CredCapShape)
-	}
 	fmt.Fprintln(w)
 }
 
@@ -325,8 +303,6 @@ func emitJSON(w io.Writer, pf Preflight, conf *Conf, res StatusResult) {
 			Reason:  p.Reason,
 		})
 	}
-	out.BTFCredCapShape = diag.CredCapShape
-	out.BTFCredCapError = diag.CredCapShapeError
 	for _, p := range AllPolicies() {
 		mode := conf.ModeFor(p.ID)
 		out.Policies = append(out.Policies, policyJSON{

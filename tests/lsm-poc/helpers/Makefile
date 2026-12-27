@@ -21,8 +21,7 @@ HELPERS = \
 	$(BINDIR)/knob-writer \
 	$(BINDIR)/kexec-loader \
 	$(BINDIR)/ptracer \
-	$(BINDIR)/raw-socketer \
-	$(BINDIR)/cap-raiser
+	$(BINDIR)/raw-socketer
 
 .PHONY: all clean
 all: $(BINDIR) $(HELPERS)

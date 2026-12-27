@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 )
@@ -87,6 +88,9 @@ func (f *EventFilter) Match(ev Event) bool {
 	if f == nil {
 		return false
 	}
+	if expectedBPFUser(ev) {
+		return true
+	}
 	rule, ok := f.rules[ev.PolicyID]
 	if !ok {
 		return false
@@ -119,6 +123,39 @@ func (f *EventFilter) Match(ev Event) bool {
 	}
 	return false
 }
+
+// expectedBPFUser: the two CFML-BPF-001 callers the BPF side reports that
+// are no finding. Neither rests on the comm alone, which any caller can set.
+//   - systemd-networkd under its own service account: it holds CAP_BPF and
+//     loads a sysctl monitor (systemd 257).
+//   - this cfm binary as root: every start probes the kernel's BPF
+//     features, and `sudo cfm …` from an admin's login is a root task that
+//     started under a watched uid.
+func expectedBPFUser(ev Event) bool {
+	if ev.PolicyID != PolicyUnexpectedBPF {
+		return false
+	}
+	switch ev.Comm {
+	case "systemd-network":
+		return lookupUser(ev.UID) == "systemd-network"
+	case "cfm":
+		if ev.UID != 0 || ownExe == "" {
+			return false
+		}
+		exe, _ := procReadlink(filepath.Join(procRoot, strconv.FormatUint(uint64(ev.PID), 10), "exe"))
+		return exe == ownExe
+	}
+	return false
+}
+
+// ownExe is this daemon's binary, "" when unknown. A var for tests.
+var ownExe = func() string {
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(p, " (deleted)")
+}()
 
 // cmdlineHasPathPrefix reads /proc/<pid>/cmdline and reports whether
 // any argument has one of the given path prefixes. Best-effort: a

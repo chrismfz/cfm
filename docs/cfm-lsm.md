@@ -2,7 +2,7 @@
 
 ## Status
 
-Seventeen policies ship, all compiled into one BPF object
+Sixteen policies ship, all compiled into one BPF object
 (`internal/lsm/bpf/cfmlsm.bpf.c`) and listed in `AllPolicies()`
 (`internal/lsm/policy.go`). That list is the authoritative scope of
 cfm-lsm; anything beyond it needs a separate, named proposal.
@@ -21,9 +21,9 @@ cfm-lsm; anything beyond it needs a separate, named proposal.
   `CFML-FS-008`, `CFML-NET-002`.
 - **Monitor-only telemetry policies:** `CFML-EXEC-005`,
   `CFML-EXEC-007`, `CFML-EXEC-008`, `CFML-BPF-001` (tracepoint hooks:
-  the kernel ignores the program's return value), `CFML-CRED-003`,
-  `CFML-CRED-004` (`fentry/commit_creds` is a trace probe, not a
-  decision point), `CFML-CRED-002`, `CFML-FS-006`, `CFML-OBS-004`
+  the kernel ignores the program's return value), `CFML-CRED-003`
+  (`fentry/commit_creds` is a trace probe, not a decision point),
+  `CFML-CRED-002`, `CFML-FS-006`, `CFML-OBS-004`
   (LSM hooks where `-EPERM` would break legitimate userspace). The
   single source of truth is `isEnforceCapable`. `cfm lsm enable` and
   the daemon's auto-enable downgrade `mode = enforce` on these to
@@ -153,9 +153,8 @@ upgrade over an older `lsm.conf` still gets them. Coverage
 | `CFML-EXEC-005` (interpreter net stdio) | ✓ | ✓ | ✓ |
 | `CFML-EXEC-006` (ephemeral exec) | ✓ | ✓ | ✓ |
 | `CFML-CRED-002` (privesc without setuid) | ✓ | ✓ | ✓ |
-| `CFML-BPF-001` (unexpected BPF) | — | ✓ | — |
+| `CFML-BPF-001` (BPF use, non-root or web origin) | — | ✓ | — |
 | `CFML-OBS-004` (ptrace by web user) | — | ✓ ¹ | — |
-| `CFML-CRED-004` (cap raise) | — | ✓ | — |
 | `CFML-FS-005` (sensitive write) | — | ✓ | — |
 
 ¹ OBS-004 also has a compiled-in comm list (`DefaultPolicyAllowComm`:
@@ -515,24 +514,6 @@ just seen by `task_fix_setuid` (CRED-002 owns those). This is the
 task-local storage, preflight reports only this policy (and CRED-002 for
 the latter) unavailable.
 
-### `CFML-CRED-004` — Capability-set raise by web user
-
-**Hook** `fentry/commit_creds` · **Enforce** monitor-only · **Gate** watched uid; new uid and euid ≠ 0
-
-**Catches** a watched uid gaining bits in `cap_ambient` or
-`cap_inheritable`: capability hoarding through
-`prctl(PR_CAP_AMBIENT_RAISE)`, after which the cap survives every
-`execve`. `cap_effective` is not compared (every setuid binary changes
-it). Transitions to uid 0 belong to CRED-002 / CRED-003. Flags
-`CFM_LSM_F_CAP_RAISE_AMBIENT` / `_INHERITABLE`; the filename field is
-`cap=NN`, the lowest newly raised bit (`cap=7` is `CAP_SETUID`).
-
-**FP sources.** The per-user `systemd --user` instance (comm
-`(systemd)`) raises ambient caps during session setup on every login
-uid; `bwrap` does similar. Silence with `allow_comm`; the packaged
-global `[allow]` lists both. Operator-side hygiene: audit
-`getcap -r /home /var` for unexpected file caps.
-
 ### `CFML-EXEC-007` — Kernel module load by non-trusted comm
 
 **Hook** `tracepoint/syscalls/sys_enter_{init,finit}_module` · **Enforce** monitor-only · **Gate** comm not trusted, or watched uid
@@ -559,21 +540,43 @@ that bypasses firmware and on-disk kernel audits.
 skipped on kdump hosts). Preflight reports the policy unavailable when
 the kexec tracepoints are not exposed.
 
-### `CFML-BPF-001` — Unexpected BPF use
+### `CFML-BPF-001` — BPF use by unprivileged or web-origin task
 
-**Hook** `tracepoint/syscalls/sys_enter_bpf` · **Enforce** monitor-only · **Gate** `BPF_MAP_CREATE` / `BPF_PROG_LOAD`; comm not trusted, or watched uid
+**Hook** `tracepoint/syscalls/sys_enter_bpf` · **Enforce** monitor-only · **Gate** `BPF_MAP_CREATE` / `BPF_PROG_LOAD`; real uid not 0, or web origin
 
-**Catches** BPF map creation or program loading outside CFM and a small
-trusted set (`cfm`, `systemd`, `systemd-udevd`, `systemd-network…`,
-`NetworkManager`, `bpftool`, `auditd`). Watched-uid callers are always
-reported (flag `CFM_LSM_F_WEB_ORIGIN`). The filename field is
-`BPF_MAP_CREATE` or `BPF_PROG_LOAD`. Advanced-threat telemetry: attackers
-use eBPF for stealth and credential capture once they have local
-execution.
+**Catches** a BPF map or program created by any non-root user, watched or
+not (a hacked `redis` counts, and so does an account created after the
+daemon filled `cfm_watched_uids`), and by a root process that started under
+a watched uid: a site's exploit that has just become root. The second leg
+uses FS-005's web-origin tag, so it needs `origin_tracking`. (CloudLinux 8's
+4.18 cannot attach this policy at all: no perf-event links.) `CFM_LSM_F_WEB_ORIGIN` (`origin=web`)
+marks a watched uid or that tag. No site user has a reason to load BPF, and
+the attempt is a kernel-exploit step even where
+`kernel.unprivileged_bpf_disabled` refuses it. The filename field is
+`BPF_MAP_CREATE` or `BPF_PROG_LOAD`.
 
-**FP sources.** Observability and security agents and container
-runtimes that load BPF; the packaged global `[allow]` lists container
-runtime comms. Silence others with `allow_comm`. Broad unprivileged-BPF
+**Any other root caller is not reported** (since 2026-12). Until then
+every caller outside a small comm list was. On the hosting nodes' kept
+logs all of those events (~3 500 on rigel, titan and speedhost) were
+Imunify360's agents as root, ~2 170 mails a week.
+
+**No general comm list applies.** A process sets its own comm, and in a
+user namespace its `/proc/<pid>/exe` too, so `[allow]` `allow_comm` and its
+defaults (`systemd`, `runc`, …) are not read for this policy; only
+`allow_comm` in its own section is (`AllowCommFor`). Two callers are
+skipped, neither by comm alone (`expectedBPFUser`): `systemd-networkd`
+under its own service account, and this `cfm` binary as root (every start
+probes the kernel's BPF features, and `sudo cfm` from an admin's login is a
+web-origin root task).
+
+**A user's own `systemd --user` is logged, not mailed.** Each start loads
+one BPF program to see whether it can (measured on EL9 and EL10), so every
+login would mail. It is recognised by comm, systemd's binary and the
+`user@<uid>.service` cgroup together (`userManagerBPF`, `disposition.go`),
+and it stays in `lsm.log` (`disposition=log_only`).
+
+**FP sources.** An admin who logs in as a watched uid and runs a BPF tool
+through `sudo` (`bpftool`, `bpftrace`, a container). Broad unprivileged-BPF
 reduction is kernsec's job (`kernel.unprivileged_bpf_disabled`, JIT
 hardening).
 
@@ -628,10 +631,10 @@ semantics); a READ by a listed comm is hidden, an ATTACH never is. Notify
 mail for OBS-004 is keyed on caller identity, so one sweep is one mail
 (see [Event enrichment](#event-enrichment--making-an-alert-actionable)).
 
-**Mail only for an attach or a cross-uid read** (`disposition.go`, since
-2026-12). Reading `/proc/<pid>/…` goes through `ptrace_may_access`, so
-every process lister and supervisor fires OBS-004 once per target: `ps`,
-`top`, `w`, `ss`, `killall`, LiteSpeed's `lsphp` checking its parent,
+**Mail only for an attach, a cross-uid read or a suspicious caller**
+(`disposition.go`, `suspicion.go`, since 2026-12). Reading
+`/proc/<pid>/…` goes through `ptrace_may_access`, so every process lister
+and supervisor fires OBS-004 once per target: `ps`, `top`, `w`, `ss`, `killall`, LiteSpeed's `lsphp` checking its parent,
 CloudLinux's `cloudlinux-top` and `redis_reloader`, an IDE's keeper
 (Google Antigravity's `agy-keeper`, ~11 000 a day from one account). The
 fleet's 2026-11/12 month had ~180 000 OBS-004 events and every one was a
@@ -642,9 +645,34 @@ It still goes to `lsm.log` (`disposition=log_only`), kmsg and the alert
 log (as `muted`). An attach, a read of another uid's process, or an event
 with neither mode bit still notifies.
 
+**A same-uid read is mailed after all when its caller looks like an
+attacker's** (`suspicionOf`; the log line and the subject carry
+`suspicious=<reason>`, the mail a sample line with the command):
+
+| Reason | Caller |
+|---|---|
+| `suid_search` | `find … -perm` with a setuid / setgid mode (`-4000`, `/6000`, `-u=s`), or `getcap -r` |
+| `dropper_named_php` | an `lsphp` worker whose script has a generated name: a 10-digit unix time before `.php` (`home-1794275434.php`) or a lone 6-digit hex token (`admin_4b6168.php`) |
+| `interactive_shell` | a shell whose only argument is `-i`, as the caller or its parent |
+
+They come from what attackers ran on the fleet: `find / -perm -4000` from
+a web shell on virgo (2026-12-25), logged and never mailed, and the
+generated names on rigel and earth. Run over the OBS-004 lines kept on
+2026-12-27 on rigel, titan, orion, virgo and earth, they match those and no
+tenant's own reader (`interactive_shell` matched nothing there: it is
+written from the shape `bash -i` alone). "A command started by PHP" is not
+one of them: a site on orion runs `killall latex` through bash, ~6 000
+events in six weeks. They need `[events]` enrichment (the caller's
+cmdline), and a caller that exited before the daemon read it is logged
+only. So is one whose pid another account's process has taken by then: the
+command read must belong to the event's uid (`readCallerCmdlines`). A read by a comm on the allowlist (`ps`, `pgrep`, …) is dropped
+before this check, so `ps` in a reverse shell sends nothing.
+
 Log-only events count against their own rate bucket per caller uid
 (`logOnlyRateKey`): they can never use up OBS-004's notified cap, and
 one account's flood can never use up the log budget of another account.
+A suspicious caller is recognised before the cap and has a bucket of its
+own, so an account's other reads cannot hide it either.
 They are deliberately NOT dropped: the script in the cmdline of exactly
 such an event (`lsphp:/home/…/sag.php`) is how a web shell on rigel was
 found in 2026-11. The compiled-in comm list (`DefaultPolicyAllowComm`)
@@ -753,7 +781,16 @@ needs its own named proposal.
   attributing and deciding.
 - **`CFML-CRED-001` (capability watch).** LVE and CageFS constrain the
   per-user capability surface; the root-credential cash-in is CRED-002 /
-  CRED-003, and capability hoarding without a uid change is CRED-004.
+  CRED-003.
+- **`CFML-CRED-004` (capability-set raise by a web user), retired
+  2026-12.** It watched `commit_creds` for new ambient / inheritable
+  bits. systemd does exactly that each time it starts a service as an
+  unprivileged user with `AmbientCapabilities=`: 4 272 events in the
+  fleet's kept logs, all of them systemd on two nodes (~3 960 mails a
+  week), none on a hosting node. The gain it watched for also has no
+  source there: a site user holds no capability to raise. A section for
+  it in an existing `lsm.conf` is skipped (`retiredPolicies`,
+  `policy.go`), and its BPF id 19 is never reused.
 - **`CFML-RATE-001`, `CFML-RATE-002` (segfault / fork rate).** LVE owns
   per-user resource limits on CloudLinux; carrying rate-limit machinery
   for two host classes is not worth it.
@@ -842,10 +879,10 @@ file is `0600 root` because it shows which policies are active.
 ### Watched-uid model
 
 `CFML-FS-005`, `CFML-FS-007`, `CFML-EXEC-004`, `CFML-EXEC-006`,
-`CFML-NET-002`, `CFML-OBS-004` and `CFML-CRED-004` gate on
-`cfm_watched_uids`; `CFML-BPF-001`, `CFML-EXEC-007` and `CFML-EXEC-008`
-use it to override their trusted-comm lists. The set is built at
-adoption from three additive layers (`maps.go`):
+`CFML-NET-002` and `CFML-OBS-004` gate on `cfm_watched_uids`;
+`CFML-EXEC-007` and `CFML-EXEC-008` use it to override their trusted-comm
+lists, and `CFML-BPF-001` to tag `origin=web`. The set is built at adoption
+from three additive layers (`maps.go`):
 
 1. **Static names**, always applied: `apache`, `nginx`, `www-data`,
    `http`, `httpd`, `lighttpd`, `caddy`, `tomcat`, `php`, `lsphp`,
@@ -1048,7 +1085,7 @@ each plus the record header.
     FS-005   cfm_fs005_{setattr,create,unlink,link,rename,setxattr},
              cfm_fs005_mark_{exec,setuid,task_alloc}   (origin markers)
     FS-006   cfm_fs006          FS-007 cfm_fs007_{setattr,setxattr}           FS-008 cfm_fs008
-    CRED-002 cfm_cred002        CRED-003 cfm_cred003        CRED-004 cfm_cred004
+    CRED-002 cfm_cred002        CRED-003 cfm_cred003
     BPF-001  cfm_bpf001         OBS-004  cfm_obs004         NET-002  cfm_net002
 ```
 
@@ -1101,7 +1138,6 @@ one not mounted `noexec`) that the run deletes:
 | FS-008 | write a work-dir file watched as a kernel knob for the run (no real knob is written) |
 | CRED-002 | start with ambient `CAP_SETUID`; one thread calls `setresuid(-1, 0, -1)`, then the helper exits |
 | CRED-003 | N/A: only a kernel exploit installs creds without `task_fix_setuid` |
-| CRED-004 | start with ambient `CAP_NET_BIND_SERVICE` |
 | EXEC-007 / EXEC-008 | `finit_module` / `kexec_file_load` on `/dev/null`, refused by the kernel |
 | BPF-001 | `bpf(BPF_MAP_CREATE)` of a one-entry array (refused where unprivileged BPF is off) |
 | OBS-004 | `PTRACE_ATTACH` to the helper's own `sleep` child |
@@ -1144,7 +1180,7 @@ process and carries the helper's renamed comm `cfm-selftest`. The helper
 is the cfm binary, whose own start-up can trip a policy under the comm
 `cfm` (on qualityweb every helper's start made a `BPF_MAP_CREATE` that
 BPF-001 logged), and such an event must never pass a trigger that did not
-fire. The one exception is CRED-004, whose trigger is the helper's start.
+fire.
 
 OBS-004's trigger is a `PTRACE_ATTACH` to the helper's own child. Where
 the kernel refuses the attach before the BPF hook (Yama `ptrace_scope=2`,

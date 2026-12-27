@@ -1,6 +1,8 @@
 package lsm
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -74,5 +76,45 @@ func TestDispositionForWiring(t *testing.T) {
 	d = dispositionFor(loud)
 	if d.mute || d.rateKey != PolicyPtraceAccess || d.logSuffix != "" || d.extraValue != "" {
 		t.Fatalf("notified disposition = %+v", d)
+	}
+}
+
+// A user's own systemd manager probes BPF once per start: logged, no mail.
+// Anything that only calls itself systemd still mails.
+func TestUserManagerBPFIsLogOnly(t *testing.T) {
+	root := fakeProc(t)
+	proc := func(pid, exe, cgroup string) {
+		t.Helper()
+		writeProcFile(t, filepath.Join(root, pid, "cgroup"), cgroup)
+		if err := os.Symlink(exe, filepath.Join(root, pid, "exe")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const sd = "/usr/lib/systemd/systemd"
+	proc("10", sd, "0::/user.slice/user-1131.slice/user@1131.service/init.scope\n")
+	proc("11", sd, "3:cpu:/\n1:name=systemd:/user.slice/user-1131.slice/user@1131.service\n")
+	proc("12", "/home/x/systemd", "0::/user.slice/user-1131.slice/user@1131.service/init.scope\n")
+	proc("13", sd, "0::/system.slice/lshttpd.service\n")
+	proc("14", sd, "0::/user.slice/user-1132.slice/user@1132.service/init.scope\n")
+	proc("15", sd, "0::/user.slice/user-1131.slice/user@1131.service/app.slice/x.service\n")
+	for _, c := range []struct {
+		name string
+		ev   Event
+		want bool
+	}{
+		{"user manager, cgroup v2", Event{PID: 10, UID: 1131, Comm: "systemd", Op: BPFOpProgLoad}, true},
+		{"user manager, cgroup v1", Event{PID: 11, UID: 1131, Comm: "systemd", Op: BPFOpProgLoad}, true},
+		{"another binary", Event{PID: 12, UID: 1131, Comm: "systemd", Op: BPFOpProgLoad}, false},
+		{"systemd under the web server", Event{PID: 13, UID: 1131, Comm: "systemd", Op: BPFOpProgLoad}, false},
+		{"another user's manager", Event{PID: 14, UID: 1131, Comm: "systemd", Op: BPFOpProgLoad}, false},
+		{"a service of the manager", Event{PID: 15, UID: 1131, Comm: "systemd", Op: BPFOpProgLoad}, false},
+		{"a map, which it never makes", Event{PID: 10, UID: 1131, Comm: "systemd", Op: BPFOpMapCreate}, false},
+		{"another comm", Event{PID: 10, UID: 1131, Comm: "x", Op: BPFOpProgLoad}, false},
+		{"process gone", Event{PID: 99, UID: 1131, Comm: "systemd", Op: BPFOpProgLoad}, false},
+	} {
+		c.ev.PolicyID = PolicyUnexpectedBPF
+		if d := dispositionFor(c.ev); d.mute != c.want {
+			t.Errorf("%s: mute = %v, want %v", c.name, d.mute, c.want)
+		}
 	}
 }
