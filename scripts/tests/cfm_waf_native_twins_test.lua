@@ -343,17 +343,19 @@ do
     end
   end
 end
--- The rules on a request as a whole (engine 11), the way the edge runs them: check() with
+-- The rules on a request as a whole (engines 11 and 12), the way the edge runs them: check() with
 -- these alone in shadow, an engine that answers what cfm-edge's answered of this request
 -- (waf_native_requests.tsv), and the comparison itself has to find each of its hits said by
 -- the twin in the same words, and nothing else. A line: a request as above behind what is
--- said of its body ("later", "unread"), its body; `<id>=<tag>`, `/1` the number, `!` and the
+-- said of its body ("later", "unread", "unmeasured"), its body; `<id>=<tag>`, `/1` the number, `!` and the
 -- value in hex.
 do
   local ffi = require("ffi")
   for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
   local WHOLE = { 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017, 10018, 10019,
-                  10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043 }
+                  10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
+                  10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040,
+                  10041, 10044 }
   for _, id in ipairs(WHOLE) do waf.set_rule(req.MODE[id], "challenge_v2") end
   req._set(function() return 0 end, function() return 0 end, function() end) -- declares the structs
   local said, hit, texts, asked_of = nil, ffi.new("cfm_waf_hit_t[?]", #WHOLE), nil, nil
@@ -392,12 +394,12 @@ do
       headed(function(hdr, method, uri, raw, query)
         waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = part[2], headers = hdr, host = "example.gr",
           ip = "192.0.2.1", cookie = util.header_string(hdr.cookie), body_deferred = part[1] == "later",
-          body_unread = part[1] == "unread" })
+          body_unread = part[1] == "unread", no_body_length = part[1] == "unmeasured" })
       end)(s:sub(at))
       n = n + 1
       if #said == 0 then clean = clean + 1 end
       local sum, bad = req._sum, {}
-      if not asked_of or asked_of.flags ~= (part[1] == "later" and 1 or part[1] == "unread" and 2 or 0)
+      if not asked_of or asked_of.flags ~= (part[1] == "later" and 1 or part[1] == "unread" and 2 or part[1] == "unmeasured" and 4 or 0)
         or asked_of.read ~= det.BODY_CUT then bad[1] = "what the engine was given" end
       for _, id in ipairs(WHOLE) do
         for k, v in pairs(sum[id] or {}) do

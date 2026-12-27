@@ -33,6 +33,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   of them met no challenge. The client ledger's line carries `go`, and
   `cfm visitors host go=yes` lists the sites they go to. Nothing is challenged or
   blocked by it.
+- **17 more WAF rules in shadow in cfm-edge's native engine (engine 12):** 10001 to 10003,
+  10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038 to 10041 and 10044.
+  They are the rules on uploads to a plugin's endpoint, on how PHP reads a multipart body
+  and on Magento. The Lua still decides; differences are `kind=waf_parity` lines, as for the
+  others. 132 rules are now compared. An older cfm-edge leaves these out, which is no fault.
 
 ### Fixed
 
