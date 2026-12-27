@@ -540,18 +540,11 @@ do
     == "agree1", "701, an ftp:// address: " .. counts(701))
   check(one(701, { uri = "/wp-admin/a.php", args = "u=gopher://x" }, { hits = { { 701, "SSRF_GOPHER", "" } } }) == "agree1",
     "701, another one there: " .. counts(701))
-  -- what ordinary content carries is no hit of the Lua's, and the engine, which does not know
-  -- it, is no disagreement (det.ssrf_proto_tag)
+  -- what ordinary content carries (docs/waf.md FP case 15) is a hit of neither
   for _, c in ipairs({ { "(file:///a/b.js:1:2)", "SSRF_FILE" }, { "tel://2102345678", "SSRF_DWORD_IP" } }) do
-    fresh()
-    set_only({ 701 })
-    local before = #logged
-    local hit = ask({ uri = "/a", args = "u=" .. c[1] }, { hits = { { 701, c[2], "" } } })
-    check(not hit and counts(701) == "agree1" and #lines("kind=waf_parity rule=701 ", before) == 0,
-      "701, " .. c[1] .. ": " .. tostring(hit) .. " " .. counts(701))
-    fresh()
-    ask({ uri = "/a", args = "u=" .. c[1] }, {})
-    check(counts(701) == "lua_only1", "701, " .. c[1] .. ", the engine without it: " .. counts(701))
+    local r = { uri = "/a", args = "u=" .. c[1] }
+    check(one(701, r, {}) == "" and req._sum.clean == 1, "701, " .. c[1] .. ": " .. counts(701))
+    check(one(701, r, { hits = { { 701, c[2], "" } } }) == "native_only1", "701, " .. c[1] .. " of the engine's: " .. counts(701))
   end
   -- 307: where the entity is from is half of its answer (without it a block is none)
   local c, l = one(307, copy(HIT[307][1]), { hits = { { 307, "XXE_SYSTEM", "", 0 } } })

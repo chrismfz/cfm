@@ -119,7 +119,8 @@ for _, up in ipairs({ "&#46;&#46;/", "..&#47;", "&period;&period;/", "..&sol;", 
 end
 -- the same for an app that works on the text once more: slashes, entities, tags, odd bytes
 for _, up in ipairs({ ".\\\\./", ".\\\\.\\\\/", "&amp;#46;&amp;#46;/", "&amp;amp;#46;&amp;amp;#46;/", "&amp;period;&amp;period;/",
-                      ". ./", ".é./", ".\255./", ".<b>./", "..<b>/", ".&lt;b&gt;./", ".&nbsp;./", ".&amp;zwnj;./" }) do
+                      ". ./", ".é./", ".\255./", ".<b>./", "..<b>/", ".&lt;b&gt;./", ".&nbsp;./", ".&amp;zwnj;./",
+                      "&percnt;2e&percnt;2e/", "&&num;46;&&num;46;/", "\\\\056\\\\056/", ".\\\\b./" }) do
   for _, tag in ipairs({ "<a ", '<link x=\\"<a \\" ', '<image x=\\"<a \\" ' }) do
     is("SSRF_FILE", "a way up, " .. tag .. up,
       '{"html":"' .. tag .. 'href=\\"file:///C:/Users/' .. up:rep(3) .. 'etc/passwd\\">x"}')
@@ -137,14 +138,20 @@ is("SSRF_FILE", "a parameter's", nil, nil, "url=file:///C:/Users/x/a")
 -- ── A number ─────────────────────────────────────────────────────────────────
 none("tel://", '{"content":"<a href=\\"tel://2102345678\\">210 234 5678</a>"}')
 none("tel:// in a query", nil, nil, "u=tel://2102345678")
-none("an app's own scheme", '{"ref":"fbapp://1234567890/x"}')
+none("a link to call", 'c=%3Ca+href%3D%22tel%3A%2F%2F2102345678%22%3E', FORM)
 for _, u in ipairs({ "http://2130706433/", "https://2130706433/", "HTTP://2130706433", "jar:http://2130706433/!/",
                      "http%3A%2F%2F2130706433", "http:\\/\\/2130706433" }) do
   is("SSRF_DWORD_IP", u, '{"u":"' .. u .. '"}')
   is("SSRF_DWORD_IP", "a phone and " .. u, '{"c":"tel://2102345678","u":"' .. u .. '"}')
   is("SSRF_DWORD_IP", u .. " and a phone", '{"u":"' .. u .. '","c":"tel://2102345678"}')
 end
-none("a number of any form after another scheme", '{"a":"tel://2102345678","b":"x://0177.00.00.01/","c":"x://0x7f000001/"}')
+-- behind any other scheme, and in any other form, it is an address
+for _, scheme in ipairs({ "ftps", "telnet", "imap", "smtp", "rtsp", "x", "hotel", "fbapp", "htt\\\\u0070", "htt%2570", "htt&#112;" }) do
+  is("SSRF_DWORD_IP", scheme .. " and a number", '{"u":"' .. scheme .. '://2130706433/"}')
+  is("SSRF_DWORD_IP", "a phone, " .. scheme .. " and a number", '{"a":"tel://2102345678","u":"' .. scheme .. '://2130706433/"}')
+end
+is("SSRF_OCTAL_IP", "tel:// and octal", '{"b":"tel://0177.00.00.01/"}')
+is("SSRF_HEX_IP", "tel:// and hex", '{"b":"tel://0x7f000001/"}')
 is("SSRF_GOPHER", "gopher:// and a number", "{\"u\":\"gopher://2130706433/_x\"}")
 is("SSRF_GOPHER", "a frame, gopher:// and a number", report("file:///a/b.js:1:2", ',"u":"gopher://2130706433/_"'))
 is("SSRF_FILE", "file:// and a number", '{"u":"file://2130706433/x"}')
@@ -158,7 +165,7 @@ is("SSRF_DWORD_IP", "with a frame and a number", "u=ftp://a.gr/x&v=http://213070
 is("SSRF_SFTP", "with a frame and sftp://", "u=sftp://a.gr/x&t=(file:///a/b.js:1:2)", FORM, nil, "/wp-admin/admin.php")
 is("SSRF_FTP", "elsewhere", "u=ftp://a.gr/x", FORM)
 
--- ── The reading cfm-edge's engine is compared with stays the wide one ────────
+-- ── The first reading is the wide one ────────────────────────────────────────
 check(det.detect_ssrf_proto("", "(file:///a/b.js:1:2)") == "SSRF_FILE", "detect_ssrf_proto: a frame")
 check(det.detect_ssrf_proto("", "tel://2102345678") == "SSRF_DWORD_IP", "detect_ssrf_proto: a phone")
 

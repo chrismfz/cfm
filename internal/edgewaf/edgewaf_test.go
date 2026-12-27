@@ -138,7 +138,7 @@ func TestReadTheShippedFile(t *testing.T) {
 		{"314", 9, false}, {"315", 9, false}, {"316", 9, false}, {"317", 9, false}, {"320", 9, true}, {"332", 9, false}, {"335", 9, true}, {"801", 9, false},
 		{"301", 10, true}, {"303", 10, true}, {"304", 10, false}, {"305", 10, false}, {"307", 10, false}, {"309", 10, true}, {"318", 10, true}, {"319", 10, true},
 		{"322", 10, true}, {"323", 10, false}, {"324", 10, true}, {"325", 10, false}, {"326", 10, true}, {"327", 10, true}, {"328", 10, true}, {"330", 10, false},
-		{"331", 10, false}, {"334", 10, true}, {"601", 10, true}, {"605", 10, false}, {"606", 10, true}, {"611", 10, true}, {"701", 10, true}, {"702", 10, true},
+		{"331", 10, false}, {"334", 10, true}, {"601", 10, true}, {"605", 10, false}, {"606", 10, true}, {"611", 10, true}, {"701", 15, false}, {"702", 10, true},
 		{"329", 11, false}, {"333", 11, false}, {"440", 11, false}, {"503", 11, false}, {"530", 11, false}, {"10004", 11, false}, {"10005", 11, false},
 		{"10006", 11, true}, {"10007", 11, false}, {"10008", 11, false}, {"10009", 11, false}, {"10010", 11, false}, {"10011", 11, false}, {"10013", 11, false},
 		{"10017", 11, false}, {"10018", 11, false}, {"10019", 11, false}, {"10020", 11, false}, {"10025", 11, false}, {"10026", 11, false}, {"10029", 11, false},
@@ -174,7 +174,7 @@ func TestReadTheShippedFile(t *testing.T) {
 		}
 	}
 	// how many rules an engine loads of this file
-	for engine, want := range map[int]int{1: 1, 2: 13, 3: 14, 4: 18, 5: 24, 6: 26, 7: 35, 8: 49, 9: 63, 10: 87, 11: 115, 12: 132, 13: 135, 14: 145} {
+	for engine, want := range map[int]int{1: 1, 2: 13, 3: 14, 4: 18, 5: 24, 6: 26, 7: 35, 8: 49, 9: 63, 10: 86, 11: 114, 12: 131, 13: 134, 14: 144, 15: 145} {
 		loaded, reasons, ids := left(engine)
 		tail := fmt.Sprintf("loaded=%d", loaded)
 		if reasons != "" {

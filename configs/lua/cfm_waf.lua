@@ -643,7 +643,7 @@ local CFG = {
   -- 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine
   -- 8), and 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9, the query)
   -- since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601,
-  -- 605, 606, 611, 701 and 702 (engine 10, the query and the body), and 329, 333, 440, 503,
+  -- 605, 606, 611, 701 (engine 15 since it was narrowed) and 702 (engine 10, the query and the body), and 329, 333, 440, 503,
   -- 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037,
   -- 10042 and 10043 (engine 11, the request as a whole) since 2026-12-27:
   -- cfm_waf_native_request.lua asks and compares them, shadow only.
@@ -2541,11 +2541,10 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_ssrf, "challenge")
     if mode ~= "disabled" then
-      -- `found` is what cfm-edge's engine reads too, and the two are compared by it;
-      -- `tag` decides: less what ordinary content carries (det.ssrf_proto_tag).
-      local found = det.detect_ssrf_proto(args, body, get_norm_ab())
+      local tag = det.detect_ssrf_proto(args, body, get_norm_ab())
       local admin = uri:find("^/wp%-admin/", 1, false) ~= nil
-      local tag = found and det.ssrf_proto_tag(found, get_norm_ab(), admin)
+      -- less what ordinary content carries
+      if tag then tag = det.ssrf_proto_tag(tag, get_norm_ab(), admin) end
       -- WP All Import (`pmxi-*`), WPvivid, UpdraftPlus, BackWPup, and
       -- similar plugins legitimately store `ftp://` URLs as plugin
       -- configuration. The admin then revisits those settings pages and
@@ -2555,15 +2554,11 @@ local function check_impl(ctx, st)
       -- /wp-admin/ paths; the other SSRF tags (FILE, GOPHER, DICT,
       -- LDAP, TFTP, STRATUM, SFTP, IP-obfuscation flavours) still fire
       -- because no benign WP plugin stores those.
-      if admin then
-        if tag == "SSRF_FTP" then tag = nil end
-        if found == "SSRF_FTP" then found = nil end
-      end
+      if admin and tag == "SSRF_FTP" then tag = nil end
       -- NATIVE: stage 1 (shadow, CFG.native_source[701]), cfm_waf_native_request.lua.
-      -- det.ssrf_proto_tag is not in the engine: it has to be before stage 3.
-      st[701] = found or false
-      if found then st.twin_hit = true end
+      st[701] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_SSRF:" .. tag, ttl, mode, RULE_IDS.rule_ssrf) then goto done end
       end

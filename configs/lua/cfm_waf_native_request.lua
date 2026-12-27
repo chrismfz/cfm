@@ -5,7 +5,8 @@
 -- 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine 8), and 101, 302,
 -- 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9: the query) are at stage 1
 -- (shadow) since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330,
--- 331, 334, 601, 605, 606, 611, 701 and 702 (engine 10: the query and the body), and 329,
+-- 331, 334, 601, 605, 606, 611, 701 (engine 15 since it was narrowed) and 702 (engine 10: the query and
+-- the body), and 329,
 -- 333, 440, 503, 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030,
 -- 10034 to 10037, 10042 and 10043 (engine 11: the request as a whole, its fields as PHP
 -- registers them), and 10001 to 10003, 10014, 10016, 10021, 10022, 10024,
@@ -155,8 +156,6 @@ local RULES = {
   [606] = same,
   [611] = same,
   -- an ftp:// address among a WordPress plugin's own settings
-  -- (what det.ssrf_proto_tag takes out of a hit is not in the engine: the twin's answer
-  -- here is the one before it)
   [701] = function(tag, _, ctx)
     if tag == "SSRF_FTP" and (ctx.uri or ""):find("^/wp%-admin/") then return nil end
     return tag

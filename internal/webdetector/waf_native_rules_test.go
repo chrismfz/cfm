@@ -61,7 +61,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 14
+const nativeEngineReleased = 15
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -111,7 +111,8 @@ var nativeVocab = map[string]map[string]int{
 		"magento_nested_xml": 12, "magento_session_kept": 12, "magento_session_elsewhere": 12, "magento_session_object": 12, "tatsu_font": 12,
 		"b64_nested": 13, "query_shell_redirect": 13, "yootheme_customizer": 13,
 		"login_sent": 14, "wp_login_probe": 14, "xmlrpc_multicall": 14, "xmlrpc_pingback": 14, "xmlrpc_post": 14, "wishlist_crawl": 14,
-		"proxy_no_client": 14, "facts_past": 14, "facts_disguise": 14, "facts_glued": 14},
+		"proxy_no_client": 14, "facts_past": 14, "facts_disguise": 14, "facts_glued": 14,
+		"ssrf_address": 15},
 	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7, "header_present": 8},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
@@ -158,7 +159,7 @@ var nativeHeadChecks = map[string]bool{
 	"php_code_args": true, "lfi_abs": true, "oast_host": true, "debug_toggles": true,
 	"string_tautology": true, "number_tautology": true, "union_operand": true, "superglobal_key": true, "b64_injection": true, "xxe": true,
 	"java_text": true, "java_body": true, "lookup_strong": true, "lookup_weak": true, "control_query": true, "control_body": true,
-	"request_line": true, "utf8_query": true, "utf8_body": true, "dword_address": true, "tunnel_host": true, "xss_body": true, "shell_write": true}
+	"request_line": true, "utf8_query": true, "utf8_body": true, "dword_address": true, "tunnel_host": true, "xss_body": true, "shell_write": true, "ssrf_address": true}
 
 // nativeLists: the lists a check reads, each with whether its strings are by tag.
 var nativeLists = map[string]map[string]bool{
@@ -168,6 +169,7 @@ var nativeLists = map[string]map[string]bool{
 	"oast_host":            {"hosts": false},
 	"b64_injection":        {"markers": true},
 	"tunnel_host":          {"hosts": true},
+	"ssrf_address":         {"schemes": true},
 	"xss_body":             {"handlers": false},
 	"cart_crawl":           {"crawler": false, "in_app": false, "apps": false},
 	"wishlist_crawl":       {"crawler": false, "in_app": false, "apps": false},

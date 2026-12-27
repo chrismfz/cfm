@@ -236,9 +236,6 @@ for _, k in ipairs({ "sqli", "js_proto", "b64_injection", "php_wrappers", "xxe",
                      "ctrl_chars", "crlf_injection", "http_smuggling", "bad_utf8", "ssrf", "c2_tunnel" }) do
   BODY[assert(waf.rule_id_for("rule_" .. k), k)] = "rule_" .. k
 end
--- 701: the engine reads what detect_ssrf_proto does, so what is taken out of it after
--- (docs/waf.md FP case 15) is left in here
-det.ssrf_proto_tag = function(tag) return tag end
 local function whole(s, want)
   local n, e = s:match("^(%d+):()")
   local body = s:sub(e, e + n - 1)
