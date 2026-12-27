@@ -67,6 +67,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | N | `native-geo` | `/etc/cfm-edge/cfm-geo.conf`, the edge's `/cfm-admin/native-stats`, the daemon's ASN counts, `/var/lib/cfm/edge-geo.bin` |
 | O | `client-deny` | the edge's `/cfm-admin/native-stats` |
 | P | `native-fp` | the edge's `/cfm-admin/native-stats` |
+| Q | `native-clearance` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -697,6 +698,28 @@ cfm-edge`: nothing is reported then, and what the tuple decides
 stops (the group ask goes on, on a wider key: one without the fingerprint). Remove it to turn
 them on.
 
+### Q. The clearance cookie, the Lua and cfm-edge (`native-clearance`)
+
+cfm-edge can check and make `cfm_clearance` itself (its `NATIVE-CLEARANCE.md`). **The
+Lua decides**; every token it is asked about, web and panel ports, is read by both, and
+each side reads the other's new token (`cfm_clearance.lua`, "The native twin").
+
+| Count | Meaning |
+|---|---|
+| `same` | both took the token, or both refused it for the same reason |
+| `reason` | both refused it, for different reasons: a made-up token the native side reads more strictly. No decision differs |
+| `odd` | the Lua took a token written as neither side writes one, and the native side refused it: the signature covers the values, so a visitor can write their own token another way. No fault |
+| `differ`, `differ_at` | one took what the other refused, and the last time |
+| `mint` | new tokens each side took from the other |
+| `mint_bad`, `mint_bad_at` | one of the two was refused or not made |
+| `error`, `error_at` | the comparison itself failed |
+
+`warn` when `differ`, `mint_bad` or `error` grew in the last 24 h: no visitor is affected, and the
+native side may not decide yet. The edge's error log then has `native twin` lines, one a
+minute at most, with the two verdicts and never the token. A request
+without the cookie is not counted. The counts start again with the edge. `measured: false`
+on a cfm-edge without the functions, and before a first cookie.
+
 ## Output
 
 ```jsonc
@@ -716,7 +739,7 @@ them on.
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–N, most severe first
+    // one finding per check A–C, E–Q, most severe first
   ]
 }
 ```

@@ -190,7 +190,11 @@ local function ct_eq_hex(a, b)
   return acc == 0
 end
 
-function _M.validate(token, ip, host, scope, secret)
+-- NATIVE: checking and making the token moves to cfm-edge (its NATIVE-CLEARANCE.md,
+-- ngx_cfm's cfm_clear). Stage 1, shadow, since 2026-12-28: the two functions
+-- below decide, and the native ones are compared with them ("The native
+-- twin", under mint).
+local function lua_validate(token, ip, host, scope, secret)
   if not token or token == "" then return false, "missing" end
   -- Fail CLOSED on a nil/empty secret, mirroring _M.mint's `missing_secret`
   -- guard. Without this, hmac_sha256_hex coerces a nil secret to key="" and
@@ -206,13 +210,17 @@ function _M.validate(token, ip, host, scope, secret)
   if not raw then return false, "bad_sig" end
   local obj = cjson.decode(raw)
   if obj == nil or type(obj) ~= "table" then return false, "bad_sig" end
-  if tostring(obj.v or "") ~= "1" then return false, "bad_sig" end
-  local exp = tonumber(obj.exp or 0) or 0
+  -- the types the daemon reads too: every token either side makes has them
+  if obj.v ~= "1" then return false, "bad_sig" end
+  local exp = obj.exp or 0
+  if type(exp) ~= "number" or exp % 1 ~= 0 then return false, "bad_sig" end
   if exp <= 0 or exp <= ngx.time() then return false, "expired" end
   if tostring(obj.ip or "") ~= tostring(ip or "") then return false, "ip_mismatch" end
-  if normalize_host(obj.host) ~= normalize_host(host) then return false, "host_mismatch" end
+  if type(obj.host) ~= "string" or normalize_host(obj.host) ~= normalize_host(host) then return false, "host_mismatch" end
   if tostring(obj.scope or "") ~= tostring(scope or "") then return false, "scope_mismatch" end
-  if tostring(obj.nonce or "") == "" then return false, "bad_sig" end
+  if type(obj.nonce) ~= "string" or obj.nonce == "" then return false, "bad_sig" end
+  -- "|" parts the fields in what is signed: no field may hold one
+  if (obj.nonce .. obj.host .. tostring(ip or "") .. tostring(scope or "")):find("|", 1, true) then return false, "bad_sig" end
   local mac = tostring(obj.hmac or "")
   if not mac:match("^[0-9a-fA-F]+$") then return false, "bad_sig" end
   local payload = table.concat({ tostring(obj.v), tostring(exp), tostring(obj.ip), normalize_host(obj.host), tostring(obj.scope), tostring(obj.nonce) }, "|")
@@ -262,12 +270,13 @@ local function random_nonce()
   return (seed:gsub('.', function(c) return string.format('%02x', string.byte(c)) end))
 end
 
-function _M.mint(ip, host, scope, secret, ttl_sec)
+local function lua_mint(ip, host, scope, secret, ttl_sec)
   if not secret or secret == "" then return nil, "missing_secret" end
   ttl_sec = tonumber(ttl_sec or 0) or 0
   if ttl_sec <= 0 then return nil, "bad_ttl" end
-  local exp = ngx.time() + ttl_sec
+  local exp = math.floor(ngx.time() + ttl_sec) -- whole seconds: the daemon reads no other
   local nhost = normalize_host(host)
+  if (tostring(ip or "") .. nhost .. tostring(scope or "")):find("|", 1, true) then return nil, "bad_field" end
   local nonce = random_nonce()
   local payload = table.concat({ "1", tostring(exp), tostring(ip or ""), nhost, tostring(scope or ""), nonce }, "|")
   local mac, err = hmac_sha256_hex(secret, payload)
@@ -287,6 +296,158 @@ function _M.mint(ip, host, scope, secret, ttl_sec)
   if not tok or tok == "" then return nil, "b64_failed" end
   return tok, nil
 end
+
+-- ── The native twin (SHADOW) ─────────────────────────────────────────────────
+-- cfm-edge's cfm_clear_check_v1 and cfm_clear_mint_v1 on every token this
+-- module is asked about, and each side's new token read by the other. The
+-- Lua's answer is the one returned, whatever the native one says or does. An
+-- older cfm-edge has no such function: nothing is compared.
+--
+-- Counts, in cfm_metrics (one per node, zero after an edge restart):
+--   nclr:same    both took it, or both refused it for the same reason
+--   nclr:reason  both refused it, for different reasons: a hostile token the
+--                native reader is stricter about, no decision changes
+--   nclr:odd     the Lua took a token written as neither side writes one, and
+--                the native reader refused it: what is signed is the values, so
+--                a visitor can write their own token anew. Also a new token for a
+--                host with two forms ("[a:1]"), which both refuse
+--   nclr:differ  one took what the other refused; nclr:differ_at the last time
+--   nclr:mint    new tokens each side took from the other
+--   nclr:mint_bad, nclr:mint_bad_at   one of the two was refused, or not made
+--   nclr:error, nclr:error_at         the comparison itself failed
+local VERDICT = { [0] = "ok", "missing", "missing_secret", "bad_sig", "expired",
+                  "ip_mismatch", "host_mismatch", "scope_mismatch" }
+local NPFX = "nclr:"
+
+local native -- { check =, mint = }; false when this cfm-edge has none
+
+local function native_twin()
+  if native ~= nil then return native end
+  native = false
+  local ok_ffi, ffi = pcall(require, "ffi")
+  if not ok_ffi then return false end
+  -- declared twice in one worker is an error, and no harm
+  pcall(ffi.cdef, [[
+    int cfm_clear_check_v1(const unsigned char *token, size_t token_len,
+      const unsigned char *ip, size_t ip_len, const unsigned char *host, size_t host_len,
+      const unsigned char *scope, size_t scope_len, const unsigned char *secret, size_t secret_len, int64_t now);
+    int cfm_clear_mint_v1(const unsigned char *ip, size_t ip_len, const unsigned char *host, size_t host_len,
+      const unsigned char *scope, size_t scope_len, const unsigned char *secret, size_t secret_len, int64_t exp,
+      unsigned char *out, size_t cap);
+  ]])
+  local found, C, check, mint = pcall(function() return ffi.C, ffi.C.cfm_clear_check_v1, ffi.C.cfm_clear_mint_v1 end)
+  if not found or not check or not mint then return false end
+  local CAP = 4096
+  local buf = ffi.new("unsigned char[?]", CAP)
+  native = {
+    check = function(token, ip, host, scope, secret, now)
+      return VERDICT[C.cfm_clear_check_v1(token, #token, ip, #ip, host, #host, scope, #scope, secret, #secret, now)] or "unknown"
+    end,
+    mint = function(ip, host, scope, secret, exp)
+      local n = C.cfm_clear_mint_v1(ip, #ip, host, #host, scope, #scope, secret, #secret, exp, buf, CAP)
+      return n > 0 and ffi.string(buf, n) or nil
+    end,
+  }
+  return native
+end
+
+local function count(key, at, line)
+  local d = ngx.shared and ngx.shared.cfm_metrics
+  if not d then return end
+  local shd = require "cfm_shdict" -- never dict:incr(key, n, init), see there
+  d:add(NPFX .. "since", ngx.time())
+  shd.incr(d, NPFX .. key, 1)
+  if not at then return end
+  d:set(NPFX .. key .. "_at", ngx.time())
+  -- one line a minute for the node: the verdicts, never the token (nginx adds
+  -- the request and its client, as to every line)
+  if d:add(NPFX .. "log", 1, 60) then ngx.log(ngx.WARN, "[cfm_clearance] native twin: ", line) end
+end
+
+local function s(v) return tostring(v or "") end
+
+-- Is the token written as this module or the daemon writes one? Else a visitor
+-- (or nobody) did: no secret is needed to write the same values another way.
+local function as_made(token)
+  local raw = b64url_decode(token)
+  if not raw or #token > 4096 then return false end
+  local n = 0
+  raw = raw:gsub('"(%l+)":"[^"\\%c]*"', function(k)
+    if k == "v" or k == "ip" or k == "host" or k == "scope" or k == "nonce" or k == "hmac" then n = n + 1; return "" end
+  end)
+  raw = raw:gsub('"exp":%d+', function() n = n + 1; return "" end)
+  return n == 7 and raw == "{,,,,,,}"
+end
+
+local function compare_check(n, ok_lua, reason, token, ip, host, scope, secret)
+  local said = n.check(s(token), s(ip), s(host), s(scope), s(secret), ngx.time())
+  if ok_lua and said == "bad_sig" and not as_made(token) then
+    count("odd")
+  elseif (said == "ok") ~= (ok_lua == true) then
+    count("differ", true, "a token: Lua " .. s(reason) .. ", native " .. s(said))
+  else
+    count(said == reason and "same" or "reason")
+  end
+end
+
+local function compare_mint(n, token, ip, host, scope, secret, ttl_sec)
+  local now = ngx.time()
+  ip, host, scope, secret = s(ip), s(host), s(scope), s(secret)
+  local theirs = n.mint(ip, host, scope, secret, math.floor(now + ttl_sec))
+  local we_say = "none made"
+  if theirs then
+    local _, why = lua_validate(theirs, ip, host, scope, secret)
+    we_say = s(why)
+  end
+  local they_say = n.check(token, ip, host, scope, secret, now)
+  if we_say == "ok" and they_say == "ok" then
+    count("mint")
+  elseif we_say == they_say then
+    count("odd")
+  else
+    count("mint_bad", true, "a new token: Lua says of the native one " .. we_say .. ", native of the Lua's " .. s(they_say))
+  end
+end
+
+-- a fault in the comparison is counted, and costs the request nothing
+local function guarded(f, ...)
+  local ok, err = pcall(f, ...)
+  if not ok then pcall(count, "error", true, "the comparison failed: " .. tostring(err)) end
+end
+
+function _M.validate(token, ip, host, scope, secret)
+  local ok_lua, reason = lua_validate(token, ip, host, scope, secret)
+  -- most requests carry no token: nothing to compare
+  if reason ~= "missing" and reason ~= "crypto_unavailable" then
+    local n = native_twin()
+    if n then guarded(compare_check, n, ok_lua, reason, token, ip, host, scope, secret) end
+  end
+  return ok_lua, reason
+end
+
+function _M.mint(ip, host, scope, secret, ttl_sec)
+  local tok, err = lua_mint(ip, host, scope, secret, ttl_sec)
+  if tok then
+    local n = native_twin()
+    if n then guarded(compare_mint, n, tok, ip, host, scope, secret, tonumber(ttl_sec)) end
+  end
+  return tok, err
+end
+
+-- native_stats: the counts, for /cfm-admin/native-stats. nil: this cfm-edge
+-- has no twin.
+function _M.native_stats()
+  local d = ngx.shared and ngx.shared.cfm_metrics
+  if not d or not native_twin() then return nil end
+  local out = {}
+  for _, k in ipairs({ "since", "same", "reason", "odd", "differ", "differ_at", "mint", "mint_bad", "mint_bad_at", "error", "error_at" }) do
+    out[k] = tonumber(d:get(NPFX .. k)) or 0
+  end
+  return out
+end
+
+-- _set_native puts another twin in its place (tests).
+function _M._set_native(n) native = n end
 
 function _M.normalize_host(host)
   return normalize_host(host)

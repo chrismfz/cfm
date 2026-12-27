@@ -297,6 +297,23 @@ type Stats struct {
 	Decides     *Decides    `json:"geo_decides"`
 	ClientDeny  *ClientDeny `json:"client_deny"`
 	FP          *FP         `json:"fp_seen"`
+	Clearance   *Clearance  `json:"clearance"` // nil: a cfm-edge or Lua without the twin
+}
+
+// Clearance is the edge's count of the clearance tokens its Lua and cfm-edge's
+// cfm_clear both read (cfm_clearance.lua, "The native twin"). The Lua decides.
+type Clearance struct {
+	Since     int64 `json:"since"`
+	Same      int64 `json:"same"`
+	Reason    int64 `json:"reason"` // both refused it, for different reasons
+	Odd       int64 `json:"odd"`    // a token rewritten by its holder: the Lua alone took it
+	Differ    int64 `json:"differ"` // one took what the other refused
+	DifferAt  int64 `json:"differ_at"`
+	Mint      int64 `json:"mint"` // new tokens each side took from the other
+	MintBad   int64 `json:"mint_bad"`
+	MintBadAt int64 `json:"mint_bad_at"`
+	Error     int64 `json:"error"` // the comparison itself failed
+	ErrorAt   int64 `json:"error_at"`
 }
 
 var token atomic.Pointer[string]

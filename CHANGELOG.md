@@ -20,7 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **The clearance cookie is also checked and made by cfm-edge, for comparison only.** With
+  a cfm-edge that can (the next build), every `cfm_clearance` token the edge's Lua is asked
+  about, on the sites and on the panel ports, is read by both, and each side reads the
+  other's new token. The Lua decides, as before. `edge_health` has a new check,
+  `native-clearance`: it warns when the two did not agree in the last 24 h. It is the first
+  step of moving the cookie out of the Lua (`edge-native/README.md`).
+
+### Fixed
+
+- **A made-up `cfm_clearance` cookie no longer raises an error in the edge's Lua.** One
+  whose host was not text was refused, as it should be, but with an error line in the edge
+  log for each request. The Lua now asks for the same types of value as the daemon, and both
+  refuse a `|` inside a field. No cookie either of them makes is affected.
 
 ## 2026.12.27
 
