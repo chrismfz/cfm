@@ -344,6 +344,29 @@ do
     end
   end
 end
+-- What check() said, all of it; and the same with these rules at "native".
+local function verdict(hit, reason, ttl, action, hits)
+  local out = { tostring(hit), tostring(reason), tostring(ttl), tostring(action) }
+  for _, x in ipairs(hits or {}) do
+    out[#out + 1] = table.concat({ tostring(x.waf_rule_id), x.reason, tostring(x.ttl), tostring(x.action) }, " ")
+  end
+  return table.concat(out, "|")
+end
+local function at_native(ids, engine, check)
+  local cfg
+  for i = 1, 20 do
+    local n, v = debug.getupvalue(req.init, i)
+    if n == "CFG" then cfg = v end
+  end
+  local was = cfg.native_source
+  cfg.native_source = {}
+  for _, id in ipairs(ids) do cfg.native_source[id] = "native" end
+  req._set(engine, function() return 1 end, function() return "the request" end, function() return 1 end)
+  local v = check()
+  cfg.native_source = was
+  return v
+end
+
 -- The rules on a request as a whole (engines 11 to 13), the way the edge runs them: check() with
 -- these alone in shadow, an engine that answers what cfm-edge's answered of this request
 -- (waf_native_requests.tsv), and the comparison itself has to find each of its hits said by
@@ -392,11 +415,16 @@ do
       end
       req._set(engine, function() return 1 end, function() return "the request" end)
       asked_of = nil
-      headed(function(hdr, method, uri, raw, query)
-        waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = part[2], headers = hdr, host = "example.gr",
+      local function check()
+        local answer
+        headed(function(hdr, method, uri, raw, query)
+          answer = verdict(waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = part[2], headers = hdr, host = "example.gr",
           ip = "192.0.2.1", cookie = util.header_string(hdr.cookie), body_deferred = part[1] == "later",
-          body_unread = part[1] == "unread", no_body_length = part[1] == "unmeasured" })
-      end)(s:sub(at))
+          body_unread = part[1] == "unread", no_body_length = part[1] == "unmeasured" }))
+        end)(s:sub(at))
+        return answer
+      end
+      local shadow = check()
       n = n + 1
       if #said == 0 then clean = clean + 1 end
       local sum, bad = req._sum, {}
@@ -410,6 +438,8 @@ do
       for _, x in ipairs(said) do
         if not (sum[x.id] and sum[x.id].agree == 1) then bad[#bad + 1] = x.id .. " is not agreed on" end
       end
+      if at_native(WHOLE, engine, check) ~= shadow then bad[#bad + 1] = "another verdict at native" end
+      if (sum.spared or 0) ~= (#said == 0 and 1 or 0) then bad[#bad + 1] = "spared=" .. tostring(sum.spared) end
       if #bad > 0 then
         fails = fails + 1
         if fails <= 20 then

@@ -1742,7 +1742,8 @@ is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
   `upload_obfuscation_*` length or score, or whose `CFM_WAF_BODY_MAX_LEN` is not
   32768, every rule at `native` stays in shadow and the Lua decides by that node's
   numbers. The edge log says so at load: `[cfm_waf] native_source: N rule(s) at
-  native kept in shadow, the Lua decides: <limit>`.
+  native kept in shadow, the Lua decides: <limit>`. (The rules on a request, below, read
+  to other lengths: of these only `CFM_WAF_BODY_MAX_LEN` takes them all back.)
 
 ```lua
 return {
@@ -2014,7 +2015,7 @@ are not asked as the rules above:
   asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=119 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=119 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 spared=0 r104=3/0/0/0/0/0 …
   ```
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
@@ -2038,8 +2039,26 @@ are not asked as the rules above:
   fault: the two windows end some milliseconds apart, and with a client that never pauses they
   stay apart, so most of its requests can be `other`. **What to look at:** over a day the third
   and the fourth are about the same, and the fifth is 0. The Lua's count alone decides.
-- **Not at `native` yet.** A node that sets one there gets `shadow` and a line in the
-  edge log; `lua` (or the word for all of them) switches the comparison off.
+- **At `native` (stage 3; none ships there yet) a clean answer spares the Lua.** Set as
+  above, by rule; `lua` (or the word for all of them) switches the comparison off. It is
+  simpler than for the rules on an upload:
+  - The engine answers for all of its rules at once. If **nothing hit** and none was "not
+    reported", the Lua of the rules at `native` does not run. One such request in 64, per
+    worker, runs it all the same and is compared. `spared=` in the summary line counts the
+    requests on which it did not run.
+  - On **anything else** (a hit of any rule, a rule not reported, more header lines than the
+    WAF reads, an error, no engine) every rule's Lua runs and **decides**. So the engine
+    alone never blocks: a hit only it has is a `native_only` line with ` src=native`, and
+    nothing more. Modes, excludes, bans and alerts are as they were.
+  - The body burn-in's second pass does not ask the engine, so there the Lua runs too.
+  - A rule at `native` **keeps its Lua** where the engine did not load it, where the node
+    reads to another length (`off=`, below), and where one detector answers for several
+    rules and not all of them are at `native`: 312 to 317, 329 and 333, 410 and 413, 510 and
+    511, 10011 and 10042, 10018 and 10020, 10034 and 10035, 10039 and 10041. Each worker says
+    which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids>`.
+    With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow.
+  - `lua_only` of a rule at `native` is what the 64th requests saw, and those on which
+    another rule hit: about 1/64 of what there was.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
   addresses are Jetpack's (510 to 512). Such

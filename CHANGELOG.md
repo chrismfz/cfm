@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **A WAF rule on a request can be tried at `native`.** `native_source = { [104] =
+  "native" }` in a node's `cfm_waf_config.lua` was refused for the 119 rules that
+  cfm-edge's engine answers at the start of a request. Now it works: when the engine finds
+  nothing on the request, the rule's Lua check does not run (one such request in 64 still
+  runs both and compares them). When any rule hits, or the engine cannot answer, the Lua
+  runs and decides as before, so the engine alone blocks nobody. No rule ships at `native`:
+  this release changes no verdict. The summary line in the edge log has a new count,
+  `spared=` (`docs/waf.md`).
 
 ## 2026.12.27
 

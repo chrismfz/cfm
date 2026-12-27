@@ -646,10 +646,11 @@ local CFG = {
   -- 605, 606, 611, 701 (engine 15 since it was narrowed) and 702 (engine 10, the query and the body), and 329, 333, 440, 503,
   -- 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037,
   -- 10042 and 10043 (engine 11, the request as a whole) since 2026-12-27:
-  -- cfm_waf_native_request.lua asks and compares them, shadow only.
+  -- cfm_waf_native_request.lua asks and compares them.
   -- At "native" (stage 3, no rule yet) the engine is asked first and the
   -- Lua runs only where it must (native_says_clean, below; 415's hits stay the Lua's
-  -- to decide, for its two waivers). 426 reads each
+  -- to decide, for its two waivers; so do those of the rules in
+  -- cfm_waf_native_request.lua). 426 reads each
   -- uploaded file whole: in the window the Lua decides like the others, past it
   -- only the engine reads, and its match is 426's own hit (logonly); "lua" here
   -- switches that off.
@@ -715,6 +716,8 @@ local CFG = {
 -- engine has the shipped values in that file, so "native" holds only with those: on
 -- a node that sets another one, its rules at "native" are compared as in shadow and
 -- the Lua decides (else a wider window or a lower score would be lost in silence).
+-- Not those of cfm_waf_native_request.lua: it takes only the rules back that read to
+-- the length that was changed. NATIVE_BODY is for all of them.
 -- 415's budget is upload_content_deep_compared's to check.
 local NATIVE_LIMITS = { "max_scan_len", "php_webshell_max_scan_len", "php_webshell_min_score",
   "php_webshell_deep_scan_len", "script_obfuscation_max_scan_len", "script_obfuscation_min_score",
@@ -731,13 +734,7 @@ do
         -- by rule: `native_source = { [434] = "native" }` moves that one and leaves
         -- the others where they ship
         for id, src in pairs(v) do
-          if src == "native" and native_req.RULES[id] then
-            CFG.native_source[id] = "shadow"
-            if ngx and ngx.log then
-              ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", id, "] = native: this rule runs in ",
-                "shadow only for now, the Lua decides")
-            end
-          elseif CFG.native_source[id] and (src == "lua" or src == "shadow" or src == "native") then
+          if CFG.native_source[id] and (src == "lua" or src == "shadow" or src == "native") then
             CFG.native_source[id] = src
           elseif ngx and ngx.log then
             ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", type(id), " ", tostring(id), "] = ",
@@ -772,17 +769,17 @@ do
     end
   end
 
-  local other
+  local other, all
   for _, k in ipairs(NATIVE_LIMITS) do
     if tonumber(CFG[k]) ~= shipped[k] then other = k .. " = " .. tostring(CFG[k]) .. ", not " .. shipped[k] end
   end
   if det.BODY_CUT ~= NATIVE_BODY then
-    other = "CFM_WAF_BODY_MAX_LEN = " .. tostring(det.BODY_CUT) .. ", not " .. NATIVE_BODY
+    other, all = "CFM_WAF_BODY_MAX_LEN = " .. tostring(det.BODY_CUT) .. ", not " .. NATIVE_BODY, true
   end
   if other and type(CFG.native_source) == "table" then
     local n = 0
     for id, src in pairs(CFG.native_source) do
-      if src == "native" then CFG.native_source[id] = "shadow"; n = n + 1 end
+      if src == "native" and (all or not native_req.RULES[id]) then CFG.native_source[id] = "shadow"; n = n + 1 end
     end
     if n > 0 and ngx and ngx.log then
       ngx.log(ngx.ERR, "[cfm_waf] native_source: ", n, " rule(s) at native kept in shadow, the Lua decides: ", other)
@@ -1498,10 +1495,13 @@ local function check_impl(ctx, st)
   -- shdict, as in the body burn-in pass).
   if critical_only then shdict = nil end
 
-  -- cfm-edge's engine on the rules that need no body, in shadow: compared with the
+  -- cfm-edge's engine on the request and what we hold of its body: compared with the
   -- twins' answers (st[<rule id>], st.twin_hit) once this check is over. Not in the
   -- body burn-in's second pass, which asks the same of the same request again.
-  if not ctx.burnin_pass then st.native = native_req.ask(ctx) end
+  -- spare[<rule id>]: the engine found nothing, and at "native" that answer is enough, so
+  -- the rule's twin does not run (cfm_waf_native_request.lua). In shadow it is empty.
+  local spare = native_req.NONE
+  if not ctx.burnin_pass then st.native, spare = native_req.ask(ctx) end
 
   -- One-shot gating bools so body/upload rules don't each lower(method) again.
   -- body_inspect_ok is the existing "POST + non-empty body" gate, hoisted.
@@ -1719,7 +1719,7 @@ local function check_impl(ctx, st)
   -- runs late, with 10019.
   do
     local mode = rule_mode(CFG.rule_cve_php_multipart_oom, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10021] and body_inspect_ok then
       local tag = det.detect_cve_php_multipart_oom(m_lower, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10021]), cfm_waf_native_request.lua.
       st[10021] = tag or false
@@ -1735,7 +1735,7 @@ local function check_impl(ctx, st)
   -- block may end the check first). A same-site Referer / Origin is logonly.
   do
     local mode = rule_mode(CFG.rule_cve_php_upload_progress, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10024] and body_inspect_ok then
       local tag = det.detect_cve_php_upload_progress(m_lower, body, headers, ctx.host)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10024]), cfm_waf_native_request.lua.
       st[10024] = tag or false
@@ -1758,7 +1758,7 @@ local function check_impl(ctx, st)
   -- and turn the pass into logonly.
   do
     local mode = rule_mode(CFG.rule_cve_magento_polyshell, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10027] then
       st.polyshell = st.polyshell or {}
       local tag = det.detect_cve_magento_polyshell(uri, raw_uri, m_lower, args, body, headers, st.polyshell)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10027]), cfm_waf_native_request.lua.
@@ -1796,7 +1796,7 @@ local function check_impl(ctx, st)
     -- NATIVE: stage 1 (shadow, CFG.native_source[10011] / [10042]), cfm_waf_native_request.lua.
     if mode ~= "disabled" then st[10011] = false end
     if mode_ov ~= "disabled" then st[10042] = false end
-    if (mode ~= "disabled" or mode_ov ~= "disabled")
+    if (mode ~= "disabled" or mode_ov ~= "disabled") and not spare[10011]
        and det.wp2shell_batch_request(m_lower, uri, args, body, headers, get_php_fields) then
       local nab = get_norm_ab()
       local deferred, unread = ctx.body_deferred == true, ctx.body_unread == true
@@ -1847,7 +1847,7 @@ local function check_impl(ctx, st)
   -- client's 403 for a reverse shell in the same request into logonly.
   do
     local mode = rule_mode(CFG.rule_cve_yootheme_customizer, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10045] then
       local tag = det.detect_cve_yootheme_customizer(uri, m_lower, args, body, headers, cookie, get_norm_ab())
       -- NATIVE: stage 1 (shadow, CFG.native_source[10045]), cfm_waf_native_request.lua.
       st[10045] = tag or false
@@ -1872,7 +1872,7 @@ local function check_impl(ctx, st)
   -- Shares 10027's per-request context.
   do
     local mode = rule_mode(CFG.rule_cve_magento_cosmicsting, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10038] then
       st.polyshell = st.polyshell or {}
       local tag = det.detect_cve_magento_cosmicsting(uri, raw_uri, m_lower, args, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true, st.polyshell)
@@ -1905,7 +1905,7 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_cve_magento_sessionreaper, "block")
     local mode_held = rule_mode(CFG.rule_cve_magento_sessionreaper_held, "block")
-    if mode ~= "disabled" or mode_held ~= "disabled" then
+    if (mode ~= "disabled" or mode_held ~= "disabled") and not spare[10039] then
       local unread = ctx.body_unread == true or ctx.body_deferred == true
       local tag = det.detect_cve_magento_sessionreaper(uri, m_lower, body, headers, unread)
       if tag == "OTHER_ROUTE" then tag = nil end  -- rule 10040's
@@ -1943,7 +1943,7 @@ local function check_impl(ctx, st)
   -- whose pass ends at the first block, enforced or not.
   do
     local mode = rule_mode(CFG.rule_cve_drupal_render_callback, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10030] then
       local tag = det.detect_cve_drupal_render_callback(m_lower, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10030]), cfm_waf_native_request.lua.
       st[10030] = tag or false
@@ -2061,7 +2061,7 @@ local function check_impl(ctx, st)
   -- The PHP2Shell tool by its request head, rule 10023.
   do
     local mode = rule_mode(CFG.rule_cve_php2shell_tool, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10023] then
       local tag = det.detect_cve_php2shell_tool(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10023]), cfm_waf_native_request.lua.
       st[10023] = tag or false
@@ -2076,7 +2076,7 @@ local function check_impl(ctx, st)
   -- ── 1) Bad User-Agent (scored) ──────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_bad_ua, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[201] then
       local score, tag = det.detect_bad_ua_scored(headers, uri, method, args)
       local threshold = tonumber(CFG.bad_ua_min_score) or 4
       -- NATIVE: stage 1 (shadow, CFG.native_source[201]), cfm_waf_native_request.lua.
@@ -2114,7 +2114,7 @@ local function check_impl(ctx, st)
   -- the armed families below (CLAUDE.md §6); promote it to challenge_v2 only.
   do
     local mode = rule_mode(CFG.rule_ua_quoted, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[202] then
       local tag = det.detect_quoted_ua(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[202]), cfm_waf_native_request.lua.
       st[202] = tag or false
@@ -2129,7 +2129,7 @@ local function check_impl(ctx, st)
   -- ── 2) Header vulnerabilities (httpoxy / CVE-2025-24813) ─────────────────
   do
     local mode = rule_mode(CFG.rule_header_vulns, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[603] then
       local tag = det.detect_header_vulns(headers, uri, method)
       -- NATIVE: stage 1 (shadow, CFG.native_source[603]), cfm_waf_native_request.lua.
       st[603] = tag or false
@@ -2144,7 +2144,7 @@ local function check_impl(ctx, st)
   -- ── 3) Proxy header SQLi / injection ─────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_proxy_header_sqli, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[321] then
       local tag = det.detect_proxy_header_sqli(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[321]), cfm_waf_native_request.lua.
       st[321] = tag or false
@@ -2162,7 +2162,7 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_cve_litespeed_hash_privesc, "block")
     if mode ~= "disabled" then st[10004] = false end
-    if mode ~= "disabled" and cookie ~= "" then
+    if mode ~= "disabled" and not spare[10004] and cookie ~= "" then
       local tag = det.detect_cve_litespeed_privesc(cookie)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10004]), cfm_waf_native_request.lua.
       st[10004] = tag or false
@@ -2182,7 +2182,7 @@ local function check_impl(ctx, st)
   -- ban held) run late with the held rules.
   do
     local mode = rule_mode(CFG.rule_cve_pixelyoursite_xss, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10025] then
       local tag = det.detect_cve_pixelyoursite_xss(cookie, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10025]), cfm_waf_native_request.lua.
       st[10025] = tag or false
@@ -2201,7 +2201,7 @@ local function check_impl(ctx, st)
   -- Behavioural, all-methods.
   do
     local mode = rule_mode(CFG.rule_cve_revslider, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10005] then
       local tag = det.detect_cve_revslider(m_lower, args, body, cookie)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10005]), cfm_waf_native_request.lua.
       st[10005] = tag or false
@@ -2220,7 +2220,7 @@ local function check_impl(ctx, st)
   -- UA leg is all-methods; the mfunc leg is a POST to the comment endpoints.
   do
     local mode = rule_mode(CFG.rule_cve_w3tc, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10006] then
       local tag = det.detect_cve_w3tc(uri, m_lower, headers, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10006]), cfm_waf_native_request.lua.
       st[10006] = tag or false
@@ -2239,7 +2239,7 @@ local function check_impl(ctx, st)
   -- UNAUTH-gated (the detector reads the cookie); all-methods.
   do
     local mode = rule_mode(CFG.rule_cve_post_smtp, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10007] then
       local tag = det.detect_cve_post_smtp(uri, args, cookie)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10007]), cfm_waf_native_request.lua.
       st[10007] = tag or false
@@ -2255,7 +2255,7 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_cve_fusion_builder, "block")
     if mode ~= "disabled" then st[10008] = false end
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10008] and body_inspect_ok then
       local tag = det.detect_cve_fusion_builder(uri, m_lower, args, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10008]), cfm_waf_native_request.lua.
       st[10008] = tag or false
@@ -2274,7 +2274,7 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_cve_kirki_forgot_password, "block")
     if mode ~= "disabled" then st[10009] = false end
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10009] and body_inspect_ok then
       local tag = det.detect_cve_kirki_forgot_password(uri, m_lower, args, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10009]), cfm_waf_native_request.lua.
       st[10009] = tag or false
@@ -2290,7 +2290,7 @@ local function check_impl(ctx, st)
   do
     local mode = rule_mode(CFG.rule_cve_gf_multi_uploader, "block")
     if mode ~= "disabled" then st[10010] = false end
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10010] and body_inspect_ok then
       local tag = det.detect_cve_gf_multi_uploader(uri, m_lower, args, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10010]), cfm_waf_native_request.lua.
       st[10010] = tag or false
@@ -2307,7 +2307,7 @@ local function check_impl(ctx, st)
   -- methods / all paths, so it runs here in the early header region.
   do
     local mode = rule_mode(CFG.rule_cve_woocommerce_payments, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10012] then
       local tag = det.detect_cve_woocommerce_payments(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10012]), cfm_waf_native_request.lua.
       st[10012] = tag or false
@@ -2323,7 +2323,7 @@ local function check_impl(ctx, st)
   -- REST route + UNAUTH-gated (the detector reads the cookie); all methods.
   do
     local mode = rule_mode(CFG.rule_cve_gravity_smtp, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10013] then
       local tag = det.detect_cve_gravity_smtp(uri, args, cookie)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10013]), cfm_waf_native_request.lua.
       st[10013] = tag or false
@@ -2345,7 +2345,7 @@ local function check_impl(ctx, st)
   -- past waf_body_max_len is ClamAV's backstop, not the WAF's — defence in depth.)
   do
     local mode = rule_mode(CFG.rule_cve_sppagebuilder_upload, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10014] and body_inspect_ok then
       local tag = det.detect_cve_sppagebuilder_upload(uri, m_lower, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10014]), cfm_waf_native_request.lua.
       st[10014] = tag or false
@@ -2374,7 +2374,7 @@ local function check_impl(ctx, st)
   -- ── 4) Content-Type anomaly (charset bypass / malformed boundary) ─────────
   do
     local mode = rule_mode(CFG.rule_content_type_anomaly, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[604] then
       local tag = det.detect_content_type_anomaly(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[604]), cfm_waf_native_request.lua.
       st[604] = tag or false
@@ -2402,7 +2402,7 @@ local function check_impl(ctx, st)
     -- path's `+`, and a `%2B`, stay a literal plus. This rule's markers only.
     -- Rebuilt only when a raw `+` could matter: every marker that has a space
     -- also has a `;` or `|`, so a scan without one needs no second pass.
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[320] then
       local rce_s = get_scan_ua()
       if (args or ""):find("+", 1, true) and rce_s:find("[;|]") then
         rce_s = util.scan_str(uri, (args:gsub("%+", " ")))
@@ -2423,7 +2423,7 @@ local function check_impl(ctx, st)
   --       tricks: ${${::-j}…, ${lower:j}…, ${env:X:-j}…, ${base64:…}).
   do
     local mode = rule_mode(CFG.rule_log4shell, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[328] then
       local tag = det.detect_log4shell(args, body, headers, get_norm_ab())
       -- NATIVE: stage 1 (shadow, CFG.native_source[328]), cfm_waf_native_request.lua.
       st[328] = tag or false
@@ -2442,7 +2442,7 @@ local function check_impl(ctx, st)
   -- ── 7) Shellshock (CVE-2014-6271) ────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_shellshock, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[308] then
       local tag = det.detect_shellshock(headers, uri)
       -- NATIVE: stage 1 (shadow, CFG.native_source[308]), cfm_waf_native_request.lua.
       st[308] = tag or false
@@ -2457,7 +2457,7 @@ local function check_impl(ctx, st)
   -- ── 8) Exploit methods ────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_exploit_methods, "challenge")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[607] then
       local maction, mtag = det.detect_exploit_method(method)
       -- NATIVE: stage 1 (shadow, CFG.native_source[607]), cfm_waf_native_request.lua.
       st[607] = mtag or false
@@ -2478,7 +2478,7 @@ local function check_impl(ctx, st)
   -- ── 9) PHP wrappers ───────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_php_wrappers, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[305] then
       local tag = det.detect_php_wrappers(args, body, get_norm_ab())
       -- NATIVE: stage 1 (shadow, CFG.native_source[305]), cfm_waf_native_request.lua.
       st[305] = tag or false
@@ -2497,7 +2497,7 @@ local function check_impl(ctx, st)
   -- ── 11) Bare IP Host ──────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_ip_host, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[602] then
       -- NATIVE: stage 1 (shadow, CFG.native_source[602]), cfm_waf_native_request.lua.
       st[602] = false
       if det.detect_ip_host(header_string(headers["Host"] or headers["host"])) then
@@ -2511,7 +2511,7 @@ local function check_impl(ctx, st)
   -- ── 12) Control chars ─────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_ctrl_chars, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[601] then
       -- NATIVE: stage 1 (shadow, CFG.native_source[601]), cfm_waf_native_request.lua.
       st[601] = false
       if det.detect_ctrl_chars(args, body, headers, uri) then
@@ -2525,7 +2525,7 @@ local function check_impl(ctx, st)
   -- ── 12a) Bad UTF-8 encoding (Coraza validateUtf8Encoding port) ───────────
   do
     local mode = rule_mode(CFG.rule_bad_utf8, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[611] then
       local tag = det.detect_bad_utf8(args, body, headers, uri, get_norm_args())
       -- NATIVE: stage 1 (shadow, CFG.native_source[611]), cfm_waf_native_request.lua.
       st[611] = tag or false
@@ -2540,7 +2540,7 @@ local function check_impl(ctx, st)
   -- ── 13) SSRF protocol schemes + IP obfuscation ───────────────────────────
   do
     local mode = rule_mode(CFG.rule_ssrf, "challenge")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[701] then
       local tag = det.detect_ssrf_proto(args, body, get_norm_ab())
       local admin = uri:find("^/wp%-admin/", 1, false) ~= nil
       -- less what ordinary content carries
@@ -2619,7 +2619,7 @@ local function check_impl(ctx, st)
   -- attribution over WAF_UPLOAD_* for the same request. Exact shapes only.
   do
     local mode = rule_mode(CFG.rule_cve_simple_file_list_upload, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10001] and body_inspect_ok then
       local tag = det.detect_cve_simple_file_list_upload(uri, m_lower, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10001]), cfm_waf_native_request.lua.
       st[10001] = tag or false
@@ -2636,7 +2636,7 @@ local function check_impl(ctx, st)
 
   do
     local mode = rule_mode(CFG.rule_cve_joomla_jce_profile_import, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10002] and body_inspect_ok then
       local tag = det.detect_cve_joomla_jce_profile_import(uri, m_lower, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10002]), cfm_waf_native_request.lua.
       st[10002] = tag or false
@@ -2650,7 +2650,7 @@ local function check_impl(ctx, st)
 
   do
     local mode = rule_mode(CFG.rule_cve_ninja_forms_fu_upload, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10003] and body_inspect_ok then
       local tag = det.detect_cve_ninja_forms_fu_upload(uri, m_lower, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10003]), cfm_waf_native_request.lua.
       st[10003] = tag or false
@@ -2667,7 +2667,7 @@ local function check_impl(ctx, st)
   -- WAF_UPLOAD_* for the same request.
   do
     local mode = rule_mode(CFG.rule_cve_elementor_pro_form_upload, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10016] and body_inspect_ok then
       local tag = det.detect_cve_elementor_pro_form_upload(uri, m_lower, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10016]), cfm_waf_native_request.lua.
       st[10016] = tag or false
@@ -2685,7 +2685,7 @@ local function check_impl(ctx, st)
   -- where WAF_TRAVERSAL is held. All methods: WP takes pagename from GET or POST.
   do
     local mode = rule_mode(CFG.rule_cve_wp_pagename_traversal, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10017] then
       local tag = det.detect_cve_wp_pagename_traversal(uri, m_lower, args, body, headers, get_norm_ab(), get_php_fields)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10017]), cfm_waf_native_request.lua.
       st[10017] = tag or false
@@ -2702,7 +2702,7 @@ local function check_impl(ctx, st)
   -- Fabrik's own filter form posts, and it runs nothing.
   do
     local mode = rule_mode(CFG.rule_cve_fabrik_listfilter_eval, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10029] then
       local tag = det.detect_cve_fabrik_listfilter_eval(uri, m_lower, args, body, headers, get_norm_ab())
       -- NATIVE: stage 1 (shadow, CFG.native_source[10029]), cfm_waf_native_request.lua.
       st[10029] = tag or false
@@ -2835,7 +2835,7 @@ local function check_impl(ctx, st)
   -- ── 20) XSS ───────────────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_xss, "challenge")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[302] then
       -- NATIVE: stage 1 (shadow, CFG.native_source[302]), cfm_waf_native_request.lua.
       st[302] = det.detect_xss(uri, args, get_scan_ua_nodata()) and "XSS" or false
       if st[302] then
@@ -2849,7 +2849,7 @@ local function check_impl(ctx, st)
   -- ── 21) SQLi (+ SQL comment bypass) ──────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_sqli, "challenge")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[301] then
       -- URI + query args (cheap, every request).
       local hit = det.detect_sqli(get_sqli_ua())
       -- The probe shapes measured on the fleet's queries (2026-11-18):
@@ -2882,7 +2882,7 @@ local function check_impl(ctx, st)
   -- scan; per-vhost exclusions and explicit operator overrides still apply.
   do
     local mode = rule_mode(CFG.rule_sqli_blind_lexical, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[309] then
       local hit = det.detect_sqli_blind_lexical(get_sqli_ua())
       if not hit and body_inspect_ok then
         hit = det.detect_sqli_blind_lexical(get_sqli_ab())
@@ -2910,7 +2910,7 @@ local function check_impl(ctx, st)
   -- `logonly` so it surfaces in the WAF FP review before any enforcement.
   do
     local mode = rule_mode(CFG.rule_superglobal_override, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[318] then
       local tag = det.detect_superglobal_override(uri, args, get_scan_ua())
       if not tag and body_inspect_ok then
         tag = det.detect_superglobal_override(uri, args, get_norm_ab())
@@ -2932,7 +2932,7 @@ local function check_impl(ctx, st)
   -- scanners, 0 GR/CY. Armed, it runs here again, before every held block rule.
   do
     local mode = rule_mode(CFG.rule_xxe, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[307] and body_inspect_ok then
       local tag = det.detect_xxe(body, headers)
       -- The detector is loose (a DOCTYPE and the word `system` anywhere; an
       -- ENTITY and `public` anywhere): an Illustrator SVG's internal
@@ -2953,7 +2953,7 @@ local function check_impl(ctx, st)
   -- ── 23) CRLF / HTTP response splitting ───────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_crlf_injection, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[605] then
       local tag = det.detect_crlf_injection(args, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[605]), cfm_waf_native_request.lua.
       st[605] = tag or false
@@ -2968,7 +2968,7 @@ local function check_impl(ctx, st)
   -- ── 24) HTTP request smuggling ────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_http_smuggling, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[606] then
       local tag = det.detect_http_smuggling(args, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[606]), cfm_waf_native_request.lua.
       st[606] = tag or false
@@ -2989,7 +2989,7 @@ local function check_impl(ctx, st)
   -- spray split across a server's vhosts stay under every threshold.
   do
     local mode = rule_mode(CFG.rule_auth_wp_checks, "challenge")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[502] then
       local tag, said, n = det.detect_wp_login_probe(uri, method, headers, ip, nil, shdict)
       -- NATIVE: stage 1 (shadow, CFG.native_source[502]), cfm_waf_native_request.lua.
       st[502] = said or false
@@ -3011,7 +3011,7 @@ local function check_impl(ctx, st)
   -- ── 26) XML-RPC strong body signatures ───────────────────────────────────
   do
     local xtag, real_pingback = nil, false
-    if not det.is_known_legit_xmlrpc(uri, args, headers, body, ip) then
+    if not spare[510] and not det.is_known_legit_xmlrpc(uri, args, headers, body, ip) then
       xtag, real_pingback = det.detect_xmlrpc_probe(uri, method, body, ip, args, headers)
     end
     -- NATIVE: stage 1 (shadow, CFG.native_source[510] / [511]), cfm_waf_native_request.lua.
@@ -3082,7 +3082,7 @@ local function check_impl(ctx, st)
   -- ── 27) Generic XML-RPC POST burst ───────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_xmlrpc_post_burst, "block")
-    if mode ~= "disabled" and not st.pingback_skip_burst then
+    if mode ~= "disabled" and not spare[512] and not st.pingback_skip_burst then
       local tag, said, n = det.detect_xmlrpc_post_burst(ip, nil, uri, method, shdict, args, headers, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[512]), cfm_waf_native_request.lua.
       if shdict then st[512] = said or false end
@@ -3116,7 +3116,7 @@ local function check_impl(ctx, st)
         if not ACTION_SEVERITY[cap] then cap = "logonly" end
         if ACTION_SEVERITY[cap] < (ACTION_SEVERITY[mode] or 0) then mode = cap end
       end
-      if mode ~= "disabled" then
+      if mode ~= "disabled" and not spare[501] then
         local tag, said, n = det.detect_auth_burst(ip, nil, uri, method, shdict, args, body, headers)
         -- NATIVE: stage 1 (shadow, CFG.native_source[501]), cfm_waf_native_request.lua.
         if shdict then st[501] = said or false end
@@ -3135,7 +3135,7 @@ local function check_impl(ctx, st)
   -- ── 29) Suspicious command parameter keys ─────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_cmd_params, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[310] then
       local tag = det.detect_cmd_param_key(args, get_norm_args(), uri)
       -- NATIVE: stage 1 (shadow, CFG.native_source[310]), cfm_waf_native_request.lua.
       st[310] = tag or false
@@ -3147,7 +3147,7 @@ local function check_impl(ctx, st)
   end
 
   -- ── 30) Suspicious payload markers ───────────────────────────────────────
-  do
+  if not spare[312] then
     local tag = det.detect_cmd_payload(args, get_norm_args())
     -- NATIVE: stage 1 (shadow, CFG.native_source[312] to [317], a rule for each tag),
     -- cfm_waf_native_request.lua. The one function runs at any mode, so all six have an answer.
@@ -3166,7 +3166,7 @@ local function check_impl(ctx, st)
   -- ── 30b) A shell redirection in the query (339, logonly) ─────────────────
   do
     local mode = rule_mode(CFG.rule_cmd_payload_shell_redirect, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[339] then
       local tag = det.detect_query_shell_redirect(get_norm_args_wide())
       -- NATIVE: stage 1 (shadow, CFG.native_source[339]), cfm_waf_native_request.lua.
       st[339] = tag or false
@@ -3181,7 +3181,7 @@ local function check_impl(ctx, st)
   -- ── 31) Debug toggles ─────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_debug_toggles, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[801] then
       local tag = det.detect_debug_toggles(args, get_norm_args())
       -- NATIVE: stage 1 (shadow, CFG.native_source[801]), cfm_waf_native_request.lua.
       st[801] = tag or false
@@ -3231,6 +3231,7 @@ local function check_impl(ctx, st)
     if mode ~= "disabled" then st[329] = false end
     if mode_cookie ~= "disabled" then st[333] = false end
     if ((wp_cookie and mode_cookie ~= "disabled") or (not wp_cookie and mode ~= "disabled"))
+       and not spare[329]
        and not det.is_akeeba_restore_endpoint(uri)
        and not det.is_joomla_autoupdate_request(uri, args, body, headers) then
       local tag = det.detect_php_object_injection(get_norm_ab(), args, body)
@@ -3257,7 +3258,7 @@ local function check_impl(ctx, st)
   -- ── 32) PHP serialize markers ─────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_serialize, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[306] then
       local tag = det.detect_php_serialize(args, get_norm_args_wide())
       -- NATIVE: stage 1 (shadow, CFG.native_source[306]), cfm_waf_native_request.lua.
       st[306] = tag or false
@@ -3271,7 +3272,7 @@ local function check_impl(ctx, st)
   -- ── 33) Base64 POST body scanner ──────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_b64_injection, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[304] and body_inspect_ok then
       local tag = det.detect_b64_injection(body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[304]), cfm_waf_native_request.lua.
       st[304] = tag or false
@@ -3302,7 +3303,7 @@ local function check_impl(ctx, st)
   -- ── 33b) A payload under a second base64 layer (338, logonly) ────────────
   do
     local mode = rule_mode(CFG.rule_b64_nested, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[338] then
       local tag = det.detect_b64_nested(m_lower, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[338]), cfm_waf_native_request.lua.
       st[338] = tag or false
@@ -3325,7 +3326,7 @@ local function check_impl(ctx, st)
   do
     local mode_known = rule_mode(CFG.rule_webshell_path_known, "block")
     local mode_amb   = rule_mode(CFG.rule_webshell_path, "challenge")
-    if mode_known ~= "disabled" or mode_amb ~= "disabled" then
+    if (mode_known ~= "disabled" or mode_amb ~= "disabled") and not spare[410] then
       local tag, is_known = det.detect_webshell_path(uri)
       -- NATIVE: stage 1 (shadow, CFG.native_source[410] / [413]), cfm_waf_native_request.lua.
       st[410], st[413] = tag and not is_known and tag or false, tag and is_known and tag or false
@@ -3348,7 +3349,7 @@ local function check_impl(ctx, st)
   -- hit-rate counters and per-vhost exclusions independent.
   do
     local mode = rule_mode(CFG.rule_reverse_shell, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[322] then
       local tag = det.detect_reverse_shell(uri, args, body, get_scan_ua(), get_body_lc())
       -- NATIVE: stage 1 (shadow, CFG.native_source[322]), cfm_waf_native_request.lua.
       st[322] = tag or false
@@ -3366,7 +3367,7 @@ local function check_impl(ctx, st)
   -- almost never matches all four signals at once.
   do
     local mode = rule_mode(CFG.rule_webshell_ping, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[411] then
       local tag = det.detect_webshell_ping(method, headers, uri)
       -- NATIVE: stage 1 (shadow, CFG.native_source[411]), cfm_waf_native_request.lua.
       st[411] = tag or false
@@ -3383,7 +3384,7 @@ local function check_impl(ctx, st)
   -- `[Unit]…ExecStart=/`). Family WAF_RCE shares high-risk routing.
   do
     local mode = rule_mode(CFG.rule_persistence, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[323] then
       local tag = det.detect_persistence(uri, args, body, get_scan_ua(), get_body_lc())
       -- NATIVE: stage 1 (shadow, CFG.native_source[323]), cfm_waf_native_request.lua.
       st[323] = tag or false
@@ -3399,7 +3400,7 @@ local function check_impl(ctx, st)
   -- LD_PRELOAD / /etc/ld.so.preload / kernel-module insmod patterns.
   do
     local mode = rule_mode(CFG.rule_rootkit_artifacts, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[324] then
       local tag = det.detect_rootkit_artifacts(uri, args, body, get_scan_ua(), get_body_lc())
       -- NATIVE: stage 1 (shadow, CFG.native_source[324]), cfm_waf_native_request.lua.
       st[324] = tag or false
@@ -3418,7 +3419,7 @@ local function check_impl(ctx, st)
   -- table to avoid double-counting on the same hit.
   do
     local mode = rule_mode(CFG.rule_lolbin, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[325] then
       local tag = det.detect_lolbin(uri, args, body, get_scan_ua(), get_body_lc())
       -- NATIVE: stage 1 (shadow, CFG.native_source[325]), cfm_waf_native_request.lua.
       st[325] = tag or false
@@ -3438,7 +3439,7 @@ local function check_impl(ctx, st)
   -- arrive over HTTP. PHP serialize is a separate rule (306).
   do
     local mode = rule_mode(CFG.rule_java_deserialize, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[326] then
       local tag = det.detect_java_deserialize(headers, args, body)
       -- NATIVE: stage 1 (shadow, CFG.native_source[326]), cfm_waf_native_request.lua.
       st[326] = tag or false
@@ -3457,7 +3458,7 @@ local function check_impl(ctx, st)
   -- hostnames known to host attacker infrastructure.
   do
     local mode = rule_mode(CFG.rule_c2_tunnel, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[702] then
       -- The query-only tokens (raw GitHub / Gist) read the query to the same
       -- cap get_norm_ab gives it (the body budget or the request-line budget,
       -- whichever is larger), not max_scan_len: 2 KB of query padding must not
@@ -3486,7 +3487,7 @@ local function check_impl(ctx, st)
   -- rule covers the tool/pool side only.
   do
     local mode = rule_mode(CFG.rule_coinminer, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[327] then
       local tag = det.detect_coinminer(uri, args, body, get_scan_ua(), get_body_lc())
       -- NATIVE: stage 1 (shadow, CFG.native_source[327]), cfm_waf_native_request.lua.
       st[327] = tag or false
@@ -3504,7 +3505,7 @@ local function check_impl(ctx, st)
   -- in body/args); both share family WAF_HTTP_SMUGGLING for log triage.
   do
     local mode = rule_mode(CFG.rule_smuggling_cl, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[608] then
       local tag = det.detect_smuggling_cl(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[608]), cfm_waf_native_request.lua.
       st[608] = tag or false
@@ -3521,7 +3522,7 @@ local function check_impl(ctx, st)
   -- stuffing, base64 in path, or buffer-overflow probing.
   do
     local mode = rule_mode(CFG.rule_long_path_segment, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[102] then
       local tag = det.detect_long_path_segment(uri)
       -- NATIVE: stage 1 (shadow, CFG.native_source[102]), cfm_waf_native_request.lua.
       st[102] = tag or false
@@ -3539,7 +3540,7 @@ local function check_impl(ctx, st)
   -- rule 603 (header_vulns) which checks specific CVE headers.
   do
     local mode = rule_mode(CFG.rule_header_flood, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[609] then
       local tag = det.detect_header_flood(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[609]), cfm_waf_native_request.lua.
       st[609] = tag or false
@@ -3559,7 +3560,7 @@ local function check_impl(ctx, st)
   -- exploit-kit probes. Starts at logonly per the playbook.
   do
     local mode = rule_mode(CFG.rule_range_abuse, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[610] then
       local tag = det.detect_range_abuse(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[610]), cfm_waf_native_request.lua.
       st[610] = tag or false
@@ -3983,7 +3984,7 @@ local function check_impl(ctx, st)
   -- control (a junk login cookie skips it) — fine for a log-only rule.
   do
     local mode = rule_mode(CFG.rule_xss_body, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not det.xss_body_admin_request(uri, cookie, headers, ctx.host) then
+    if mode ~= "disabled" and not spare[330] and body_inspect_ok and not det.xss_body_admin_request(uri, cookie, headers, ctx.host) then
       local tag = det.detect_xss_body(get_norm_body())
       -- NATIVE: stage 1 (shadow, CFG.native_source[330]), cfm_waf_native_request.lua.
       st[330] = tag or false
@@ -4004,7 +4005,7 @@ local function check_impl(ctx, st)
   -- a POST form is not read (docs/waf.md "Rules 332 and 416").
   do
     local mode = rule_mode(CFG.rule_php_code_args, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[332] then
       local tag = (args or "") ~= "" and det.detect_php_code_args(cap(args, util.uri_scan_cap()))
       -- NATIVE: stage 1 (shadow, CFG.native_source[332]), cfm_waf_native_request.lua.
       st[332] = tag or false
@@ -4081,7 +4082,7 @@ local function check_impl(ctx, st)
   do
     local mode_anon = rule_mode(CFG.rule_cve_translatepress_reset_preview, "block")
     local mode_auth = rule_mode(CFG.rule_cve_translatepress_reset_preview_authed, "block")
-    if mode_anon ~= "disabled" or mode_auth ~= "disabled" then
+    if (mode_anon ~= "disabled" or mode_auth ~= "disabled") and not spare[10018] then
       local tag, logged_in = det.detect_cve_translatepress_reset_preview(m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields)
       local mode = logged_in and mode_auth or mode_anon
       -- NATIVE: stage 1 (shadow, CFG.native_source[10018] / [10020]), cfm_waf_native_request.lua.
@@ -4098,7 +4099,7 @@ local function check_impl(ctx, st)
   end
   do
     local mode = rule_mode(CFG.rule_cve_translatepress_id_lookup, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10019] then
       local tag = det.detect_cve_translatepress_id_lookup(m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10019]), cfm_waf_native_request.lua.
       st[10019] = tag or false
@@ -4117,7 +4118,7 @@ local function check_impl(ctx, st)
   -- whatever the mode (other apps serve /api/v1/users).
   do
     local mode = rule_mode(CFG.rule_cve_joomla_api_public, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10037] then
       local tag = det.detect_cve_joomla_api_public(uri, args, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10037]), cfm_waf_native_request.lua.
       st[10037] = tag or false
@@ -4136,7 +4137,7 @@ local function check_impl(ctx, st)
   -- early instead.
   if not ctx.burnin_pass then
     local mode = rule_mode(CFG.rule_cve_magento_sessionreaper_elsewhere, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10040] then
       local tag = det.detect_cve_magento_sessionreaper(uri, m_lower, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10040]), cfm_waf_native_request.lua.
@@ -4158,7 +4159,7 @@ local function check_impl(ctx, st)
   -- named (an evidence line: the body is logged nowhere else).
   do
     local mode = rule_mode(CFG.rule_cve_sneeit_callback, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10036] then
       local tag, generic, fname = det.detect_cve_sneeit_callback(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10036]), cfm_waf_native_request.lua.
       st[10036] = tag or false
@@ -4181,7 +4182,7 @@ local function check_impl(ctx, st)
   -- rules. Request head only: it holds where the body is not read too.
   do
     local mode = rule_mode(CFG.rule_cve_php_multipart_no_length, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10022] then
       local tag = det.detect_cve_php_multipart_no_length(m_lower, headers, ctx.no_body_length == true)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10022]), cfm_waf_native_request.lua.
       st[10022] = tag or false
@@ -4201,7 +4202,7 @@ local function check_impl(ctx, st)
   if not ctx.burnin_pass then
     local mode = rule_mode(CFG.rule_cve_wp_rocket_beacon, "block")
     local mode_unseen = rule_mode(CFG.rule_cve_wp_rocket_beacon_unseen, "logonly")
-    if mode ~= "disabled" or mode_unseen ~= "disabled" then
+    if (mode ~= "disabled" or mode_unseen ~= "disabled") and not spare[10034] then
       local tag, kind, ev = det.detect_cve_wp_rocket_beacon(m_lower, args, body, headers, get_norm_ab(), get_php_fields,
         ctx.body_deferred == true, ctx.body_unread == true)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10034] / [10035]), cfm_waf_native_request.lua.
@@ -4224,7 +4225,7 @@ local function check_impl(ctx, st)
   -- here with the other held rules; early in the burn-in second pass.
   if not ctx.burnin_pass then
     local mode = rule_mode(CFG.rule_cve_vbulletin_runmaths, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10043] then
       local tag = det.detect_cve_vbulletin_runmaths(uri, m_lower, args, body, headers, get_norm_ab(),
         ctx.body_deferred == true, ctx.body_unread == true)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10043]), cfm_waf_native_request.lua.
@@ -4241,7 +4242,7 @@ local function check_impl(ctx, st)
   -- here with the other held rules; early in the burn-in second pass.
   if not ctx.burnin_pass then
     local mode = rule_mode(CFG.rule_cve_tatsu_font_upload, "block")
-    if mode ~= "disabled" and body_inspect_ok then
+    if mode ~= "disabled" and not spare[10044] and body_inspect_ok then
       local tag = det.detect_cve_tatsu_font_upload(uri, m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10044]), cfm_waf_native_request.lua.
       st[10044] = tag or false
@@ -4272,7 +4273,7 @@ local function check_impl(ctx, st)
   if not ctx.burnin_pass then
     do
       local mode = rule_mode(CFG.rule_cve_php_fpm_smuggle, "block")
-      if mode ~= "disabled" and body_inspect_ok then
+      if mode ~= "disabled" and not spare[10031] and body_inspect_ok then
         local tag = det.detect_cve_php_fpm_smuggle(body)
         -- NATIVE: stage 1 (shadow, CFG.native_source[10031]), cfm_waf_native_request.lua.
         st[10031] = tag or false
@@ -4285,7 +4286,7 @@ local function check_impl(ctx, st)
     end
     do
       local mode = rule_mode(CFG.rule_cve_php_multipart_desync, "block")
-      if mode ~= "disabled" and body_inspect_ok then
+      if mode ~= "disabled" and not spare[10033] and body_inspect_ok then
         local tag = det.detect_cve_php_multipart_desync(m_lower, body, headers)
         -- NATIVE: stage 1 (shadow, CFG.native_source[10033]), cfm_waf_native_request.lua.
         st[10033] = tag or false
@@ -4304,7 +4305,7 @@ local function check_impl(ctx, st)
   -- (where it runs right after 10027).
   if not ctx.burnin_pass then
     local mode = rule_mode(CFG.rule_cve_magento_polyshell_unseen, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10028] then
       st.polyshell = st.polyshell or {}
       local tag = det.detect_cve_magento_polyshell_unseen(uri, raw_uri, m_lower, args, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true, st.polyshell)
@@ -4324,7 +4325,7 @@ local function check_impl(ctx, st)
   -- can carry them; no file is written there). Logged, not blocked.
   do
     local mode = rule_mode(CFG.rule_cve_magento_polyshell_unseen, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10028] then
       st.polyshell = st.polyshell or {}
       local tag = det.detect_cve_magento_polyshell_elsewhere(uri, raw_uri, m_lower, args, body, headers,
         ctx.body_unread == true or ctx.body_deferred == true, st.polyshell)
@@ -4344,7 +4345,7 @@ local function check_impl(ctx, st)
   -- in code and it runs here with the other held block rules.
   do
     local mode = rule_mode(CFG.rule_cve_pixelyoursite_session_xss, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10026] then
       local tag = det.detect_cve_pixelyoursite_session_xss(raw_uri, headers, args)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10026]), cfm_waf_native_request.lua.
       st[10026] = tag or false
@@ -4420,7 +4421,7 @@ local function check_impl(ctx, st)
   -- the other held block rules, after every armed one (CLAUDE.md §6).
   do
     local mode = rule_mode(CFG.rule_plugin_dropper_cmd, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[440] then
       local tag = det.detect_plugin_dropper_cmd(uri, method, args, body, headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[440]), cfm_waf_native_request.lua.
       st[440] = tag or false
@@ -4445,7 +4446,7 @@ local function check_impl(ctx, st)
   -- the headline and the ban). It was step 21bb.
   do
     local mode = rule_mode(CFG.rule_sqli_union_variant, "challenge")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[319] then
       local hit = det.detect_sqli_union_variant(get_sqli_ua())
       if not hit and body_inspect_ok then
         hit = det.detect_sqli_union_variant(get_sqli_ab())
@@ -4467,7 +4468,7 @@ local function check_impl(ctx, st)
   -- step 14.
   do
     local mode = rule_mode(CFG.rule_js_proto, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[303] then
       local tag = det.detect_js_proto(args, body, get_norm_ab())
       -- NATIVE: stage 1 (shadow, CFG.native_source[303]), cfm_waf_native_request.lua.
       st[303] = tag or false
@@ -4540,7 +4541,7 @@ local function check_impl(ctx, st)
     local f = ctx.body_facts
     if f and body_inspect_ok and not legit_archive_upload then
       local mode = rule_mode(CFG.rule_body_facts_disguise, "logonly")
-      if mode ~= "disabled" then
+      if mode ~= "disabled" and not spare[419] then
         local tag = det.detect_body_facts_disguise(f)
         -- NATIVE: stage 1 (shadow, CFG.native_source[419]), cfm_waf_native_request.lua.
         st[419] = tag or false
@@ -4551,7 +4552,7 @@ local function check_impl(ctx, st)
         end
       end
       mode = rule_mode(CFG.rule_body_facts_past, "logonly")
-      if mode ~= "disabled" then
+      if mode ~= "disabled" and not spare[418] then
         local tag = det.detect_body_facts_past(f, raw_uri, args)
         -- NATIVE: stage 1 (shadow, CFG.native_source[418]), cfm_waf_native_request.lua.
         st[418] = tag or false
@@ -4625,7 +4626,7 @@ local function check_impl(ctx, st)
   -- record() continue past a HELD family's block only.
   do
     local mode = rule_mode(CFG.rule_traversal, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[101] then
       -- NATIVE: stage 1 (shadow, CFG.native_source[101]), cfm_waf_native_request.lua.
       st[101] = det.detect_traversal(uri, args, get_scan_ua()) and "TRAVERSAL" or false
       if st[101] then
@@ -4644,7 +4645,7 @@ local function check_impl(ctx, st)
   -- reason; 101 runs first so a request both catch keeps its classic label.
   do
     local mode = rule_mode(CFG.rule_traversal_raw_path, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[103] then
       -- NATIVE: stage 1 (shadow, CFG.native_source[103]), cfm_waf_native_request.lua.
       st[103] = det.detect_raw_path_dotdot(raw_uri) and "RAW_PATH" or false
       if st[103] then
@@ -4664,7 +4665,7 @@ local function check_impl(ctx, st)
   -- would take the headline and end evaluation before an armed rule's ban.
   do
     local mode = rule_mode(CFG.rule_wp_admin_cross_screen, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[503] then
       local tag = det.detect_wp_admin_cross_screen(m_lower, uri, args, body, headers, cookie, ctx.host, get_php_fields, get_norm_ab)
       -- NATIVE: stage 1 (shadow, CFG.native_source[503]), cfm_waf_native_request.lua.
       st[503] = tag or false
@@ -4684,7 +4685,7 @@ local function check_impl(ctx, st)
   -- reads the same terminal posts.
   do
     local mode = rule_mode(CFG.rule_shell_write_exec, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[331] then
       local tag = det.detect_shell_write_exec(get_norm_ab())
       -- NATIVE: stage 1 (shadow, CFG.native_source[331]), cfm_waf_native_request.lua.
       st[331] = tag or false
@@ -4748,7 +4749,7 @@ local function check_impl(ctx, st)
   -- owns it).
   do
     local mode = rule_mode(CFG.rule_cve_php_oversized_auth, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[10032] then
       local tag = det.detect_cve_php_oversized_auth(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[10032]), cfm_waf_native_request.lua.
       st[10032] = tag or false
@@ -4766,7 +4767,7 @@ local function check_impl(ctx, st)
   -- an armed one (CLAUDE.md §6). Before 612, 530 and 531, which are weaker tells.
   do
     local mode = rule_mode(CFG.rule_secret_file_path, "block")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[104] then
       local tag = det.detect_secret_file_path(m_lower, uri, ctx.host)
       -- NATIVE: stage 1 (shadow, CFG.native_source[104]), cfm_waf_native_request.lua.
       st[104] = tag or false
@@ -4784,7 +4785,7 @@ local function check_impl(ctx, st)
   do
     local f = ctx.body_facts
     local mode = rule_mode(CFG.rule_body_facts_glued, "logonly")
-    if f and body_inspect_ok and mode ~= "disabled" then
+    if f and body_inspect_ok and mode ~= "disabled" and not spare[420] then
       -- NATIVE: stage 1 (shadow, CFG.native_source[420]), cfm_waf_native_request.lua.
       st[420] = f.glued and "GLUED" or false
       if f.glued then
@@ -4807,7 +4808,7 @@ local function check_impl(ctx, st)
        or (ctx.skip_rule_ids and ctx.skip_rule_ids[RULE_IDS.rule_content_type_anomaly]) then
       mode = "disabled"
     end
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[613] then
       -- NATIVE: stage 1 (shadow, CFG.native_source[613]), cfm_waf_native_request.lua.
       st[613] = det.detect_content_type_repeated(headers) and "CT_REPEATED" or false
       if st[613] then
@@ -4839,7 +4840,7 @@ local function check_impl(ctx, st)
   -- recorded in `hits`, so nothing is lost either way.
   do
     local mode = rule_mode(CFG.rule_fetch_metadata_missing, "logonly")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[612] then
       local tag = det.detect_fetch_metadata_missing(headers, method, uri)
       -- NATIVE: stage 1 (shadow, CFG.native_source[612]), cfm_waf_native_request.lua.
       st[612] = tag or false
@@ -4872,7 +4873,7 @@ local function check_impl(ctx, st)
   do
     local cart_tag
     local mode = rule_mode(CFG.rule_wc_cart_get_crawl, "challenge_v2")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[530] then
       local tag, in_app = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab)
       -- 530 excluded on this vhost records nothing: 531 then takes the link.
       -- NATIVE: stage 1 (shadow, CFG.native_source[530]), cfm_waf_native_request.lua.
@@ -4889,7 +4890,7 @@ local function check_impl(ctx, st)
     -- Not when 530 counted the request, so a link that carries both fields is
     -- counted once. The same clamp, for the day the mode is raised.
     mode = rule_mode(CFG.rule_wc_wishlist_get_crawl, "logonly")
-    if mode ~= "disabled" and not cart_tag then
+    if mode ~= "disabled" and not spare[531] and not cart_tag then
       local tag, in_app = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab, "add_to_wishlist")
       -- NATIVE: stage 1 (shadow, CFG.native_source[531]), cfm_waf_native_request.lua.
       st[531] = tag and (in_app and tag .. "+IN_APP" or tag) or false
@@ -4913,7 +4914,7 @@ local function check_impl(ctx, st)
   -- into logonly. Behind a block they ride also_rule_ids.
   do
     local mode = rule_mode(CFG.rule_sqli_shape, "challenge_v2")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[334] then
       local _, scw = get_sqli_ua()
       local tag = det.detect_sqli_shape(get_scan_ua(), scw)
       -- NATIVE: stage 1 (shadow, CFG.native_source[334]), cfm_waf_native_request.lua.
@@ -4927,7 +4928,7 @@ local function check_impl(ctx, st)
   end
   do
     local mode = rule_mode(CFG.rule_probe_marker, "challenge_v2")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[335] then
       local tag = det.detect_probe_marker(uri, get_scan_ua(), get_norm_args())
       -- NATIVE: stage 1 (shadow, CFG.native_source[335]), cfm_waf_native_request.lua.
       st[335] = tag or false
@@ -4941,7 +4942,7 @@ local function check_impl(ctx, st)
   end
   do
     local mode = rule_mode(CFG.rule_scanner_ua, "challenge_v2")
-    if mode ~= "disabled" then
+    if mode ~= "disabled" and not spare[336] then
       local tag = det.detect_scanner_ua(headers)
       -- NATIVE: stage 1 (shadow, CFG.native_source[336]), cfm_waf_native_request.lua.
       st[336] = tag or false
@@ -4965,7 +4966,7 @@ local function check_impl(ctx, st)
   -- else hit. The Cloudflare ranges are the edge's own trusted_proxies.conf.
   do
     local mode = rule_mode(CFG.rule_cf_noclient, "logonly")
-    if mode ~= "disabled" and ctx.peer then
+    if mode ~= "disabled" and not spare[337] and ctx.peer then
       local okr, sip = pcall(require, "cfm_selfip")
       local tp = okr and type(sip) == "table" and sip.is_trusted_proxy or nil
       local tag = tp and det.detect_cf_noclient(ip, ctx.peer, ctx.cf_ip, ctx.headers, tp)
