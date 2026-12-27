@@ -67,6 +67,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 
+- **WAF rule 10034 (WP Rocket beacon) does less work on a large `results`.** It took
+  `%0a` / `%0d` out of a font address again and again until none was left; now one pass
+  does. What it refuses does not change.
 - **An excluded crawler under a traffic rule is no longer challenged twice.**
   A crawler the Challenge exclude file (or the good-bot or Access-Control
   exemption) covers, but a traffic rule challenges, was sent back from the
