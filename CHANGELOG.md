@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.27
+
 ### Added
 
 - **A WAF rule on a request can be tried at `native`.** `native_source = { [104] =
@@ -81,8 +85,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   times while the burst builds up.
 - **WP All Import uploads are no longer blocked.** Rule 333 took the settings inside a
   product export for an attack. An object in any other part of the request still blocks.
-
-## 2026.12.27
 
 ### Added
 
