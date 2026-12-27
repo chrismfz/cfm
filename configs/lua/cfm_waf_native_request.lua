@@ -155,6 +155,8 @@ local RULES = {
   [606] = same,
   [611] = same,
   -- an ftp:// address among a WordPress plugin's own settings
+  -- (what det.ssrf_proto_tag takes out of a hit is not in the engine: the twin's answer
+  -- here is the one before it)
   [701] = function(tag, _, ctx)
     if tag == "SSRF_FTP" and (ctx.uri or ""):find("^/wp%-admin/") then return nil end
     return tag

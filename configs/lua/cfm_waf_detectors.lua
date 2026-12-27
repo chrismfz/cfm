@@ -4581,6 +4581,60 @@ function _M.detect_ssrf_proto(args, body, _ns)
   return nil
 end
 
+-- Whether a post's link to `file:///C:/Users/` may be let go (ssrf_proto_tag): PHP reads
+-- `file:///C:/Users/../../etc/passwd` on Linux, so not where anything in the text is a way
+-- up, a base for a path elsewhere, or becomes one in an app that works on it once more
+-- (decodes entities, strips slashes, tags or odd bytes). The whole text is looked at: a
+-- quote in it may be part of the path to the app. A list of the known ways, not a proof.
+function _M.file_link_plain(s)
+  -- a browser drops a tab or a line end inside an address
+  if s:find("[%c\\]") then s = s:gsub("%c+", ""):gsub("\\[tnrf]", "") end
+  s = s:gsub("amp;", "") -- `&amp;#46;` is `&#46;` once decoded
+  if s:find("%%%x%x") or s:find("\\[ux]") or s:find("&#", 1, true) or s:find("&period", 1, true)
+    or s:find("&sol", 1, true) or s:find("&bsol", 1, true) or s:find("&tab", 1, true) or s:find("&newline", 1, true)
+    or s:find("<base", 1, true) or s:find("&lt;base", 1, true) or s:find(":base", 1, true) then return false end
+  -- two dots and a slash with nothing but signs, spaces, entities or bytes past ASCII
+  -- between them; then the same without the tags (`.<b>./`). A `<` ends the first, or the
+  -- end of a sentence would be one (`...</p>`).
+  s = s:gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&%w*;", "")
+  if s:find("%.[^%w./<]*%.[^%w./<]*[/\\]") then return false end
+  s = s:gsub("<[^<>]*>", "")
+  return not s:find("%.[^%w./]*%.[^%w./]*[/\\]")
+end
+
+-- What rule 701 makes of a hit of detect_ssrf_proto: its tag, or nil when all it stands
+-- on is one of three things ordinary content carries (docs/waf.md FP case 15):
+--   * a JavaScript stack frame, `(file:///srv/app/x.js:10:5)`: a page scanner posts them
+--     in its report. Only a path of letters, digits and `_./-` that ends in a script's
+--     name, line and column: it names no file to read;
+--   * a post's link to a file on its author's own PC (`<a href="file:///C:/Users/..."`),
+--     where file_link_plain;
+--   * a number for a host after a scheme other than http(s): `tel://2102345678` is a
+--     phone number.
+-- Neither `file://` is let go where `../` or `..\` stands anywhere in the text.
+-- Only what makes each one match is taken out, never what stands around it, and the rest is
+-- read again as before: the next `file://`, then every other scheme, then the numbers.
+-- ftp_ok: an ftp:// here is a plugin's own setting, and hides no number behind a `file://`.
+function _M.ssrf_proto_tag(tag, s, ftp_ok)
+  if tag == "SSRF_FILE" then
+    if s:find("../", 1, true) or s:find("..\\", 1, true) then return tag end
+    s = s:gsub("%(file://(/[a-z0-9_./%-]*%.js:%d+:%d+%))", "( %1")
+    if s:find("file:///%a:/users/") and _M.file_link_plain(s) then
+      s = s:gsub("(<a[%s+][^<>]-href=\\?[\"'])file://(/%a:/users/)", "%1 %2")
+    end
+    if ftp_ok then s = s:gsub("%f[%a]ftp://", " ") end
+    tag = _M.detect_ssrf_proto(nil, nil, s)
+  end
+  -- SSRF_OCTAL_IP, SSRF_HEX_IP, SSRF_DWORD_IP
+  if not (tag and tag:find("_IP$")) then return tag end
+  local all = s
+  s = all:gsub("()://(%d)", function(at, d)
+    if all:sub(at - 4, at - 1) == "http" or all:sub(at - 5, at - 1) == "https" then return nil end
+    return " " .. d
+  end)
+  return _M.detect_ssrf_proto(nil, nil, s)
+end
+
 -- [top-9b] JavaScript prototype pollution.
 -- Source: uusec universal-attack.lua.
 -- __proto__ and constructor.prototype in JSON bodies or args are the two

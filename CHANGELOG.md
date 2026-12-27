@@ -62,6 +62,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   where it is older.** The old Lua and the way back:
   `edge-native/0005-tls-tuple`.
 
+### Fixed
+
+- **WAF rule 701 (SSRF) no longer challenges three ordinary things:** the stack trace in a
+  page scanner's report (a cookie-consent plugin's scan never reached the site, because a service
+  cannot solve a challenge), a post with a link to a file on the author's own PC
+  (`file:///C:/Users/…`), and a `tel://` phone number, which it read as an IP address. Any other
+  `file://`, `gopher://` or `http://` number in the same request is still challenged, and so is
+  every `file://` in a request that has a `../`.
+
 ## 2026.12.27
 
 ### Added
