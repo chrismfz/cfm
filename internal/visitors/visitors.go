@@ -64,6 +64,7 @@ type ledgerLine struct {
 	JA4N    string `json:"ja4n"`
 	TCPFP   string `json:"tcpfp"`
 	H2      string `json:"h2"`
+	Go      int64  `json:"go"`
 	HO      string `json:"ho"`
 	HN      int    `json:"hn"`
 	Ref     string `json:"ref"`
@@ -154,6 +155,12 @@ var dims = []dim{
 	{"ja4", "the TLS fingerprint (JA4N)", func(l *ledgerLine) string { return l.JA4N }},
 	{"tcp", "the TCP SYN fingerprint", func(l *ledgerLine) string { return l.TCPFP }},
 	{"h2", "the HTTP/2 fingerprint", func(l *ledgerLine) string { return l.H2 }},
+	{"go", "yes: a browser's User-Agent on a Go program's connection; else nothing (not one, or not known)", func(l *ledgerLine) string {
+		if l.Go == 0 {
+			return ""
+		}
+		return "yes"
+	}},
 	{"hdr", "the first page's header order", func(l *ledgerLine) string {
 		if l.HN == 0 {
 			return ""
