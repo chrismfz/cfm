@@ -124,12 +124,13 @@ fixture = "return { clearance_refresh = true }"
 cfg = bc.get()
 check(cfg.site_cache == true, "old daemon file: site_cache absent → defaults true (kill switch)")
 check(cfg.micro_cache_enforce == false, "old daemon file: micro_cache_enforce absent → defaults false (fail-safe)")
+check(cfg.clearance_native == false, "old daemon file: clearance_native absent → the Lua decides")
 expire()
-fixture = "return { clearance_refresh = true, site_cache = false, micro_cache_enforce = true }"
+fixture = "return { clearance_refresh = true, site_cache = false, micro_cache_enforce = true, clearance_native = true }"
 cfg = bc.get()
 check(cfg.site_cache == false, "explicit SITE_CACHE=0: site_cache is false")
 check(cfg.micro_cache_enforce == true, "explicit MICRO_CACHE_ENFORCE=1: micro_cache_enforce is true")
-check(cfg.clearance_native == false, "clearance_native absent (an older daemon): the Lua decides")
+check(cfg.clearance_native == true, "EDGE_CLEARANCE_NATIVE = 1: clearance_native is true")
 expire()
 fixture = 'return { clearance_refresh = true, site_cache = "0", micro_cache_enforce = "1" }'
 cfg = bc.get()

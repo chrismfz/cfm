@@ -721,12 +721,12 @@ each side reads the other's new token (`cfm_clearance.lua`, "The native twin").
 | `mint` | new tokens each side took from the other |
 | `panel_same`, `panel_mint` | how many of `same` and `mint` were for a panel port (the rest: the sites) |
 | `mint_bad`, `mint_bad_at` | one of the two was refused or not made |
-| `error`, `error_at` | the comparison itself failed |
+| `error`, `error_at` | the native side gave no answer it should have, or the comparison itself failed |
 
 `warn` when `differ`, `mint_bad` or `error` grew in the last 24 h. Where the Lua decides no visitor
-is affected, and the native side may not decide yet; where cfm-edge decides, the cookies the
-two did not agree on were refused: look at the log line, and `EDGE_CLEARANCE_NATIVE = 0`
-puts the Lua back. The edge's error log then has `native twin` lines, one a
+is affected, and the native side may not decide yet; where cfm-edge decides, each
+`differ` was a cookie refused (after `mint_bad` or `error` the visitor has the Lua's answer):
+look at the log line, and `EDGE_CLEARANCE_NATIVE = 0` puts the Lua back. The edge's error log then has `native twin` lines, one a
 minute at most, with the two verdicts and never the token. A request
 without the cookie is not counted, nor any while the Lua finds no HMAC library (it
 then refuses every cookie, and its own log line says so). The counts start again with the edge. `measured: false`

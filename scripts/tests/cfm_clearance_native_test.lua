@@ -283,6 +283,39 @@ twin.mint = function() return other end
 check(cl.mint(I, H, "web", S, 60) ~= other and cl.native_stats().decides == "lua", "off: the Lua's own")
 package.loaded["cfm_bridge_cfg"] = { get = function() error("x") end }
 check(cl.mint(I, H, "web", S, 60) ~= other, "no config: the Lua's own")
+
+-- a Lua without any HMAC refuses everyone: the native side answers alone where it
+-- decides, and what the Lua could not read is no difference
+do
+  local hmac_now, loaded = ngx.hmac_sha256, package.loaded["cfm_clearance"]
+  ngx.hmac_sha256, package.loaded["cfm_clearance"] = nil, nil
+  package.loaded["cfm_bridge_cfg"] = { get = function() return { clearance_native = on } end }
+  local bare = require("cfm_clearance")
+  local answer = "ok"
+  local made = {}
+  bare._set_native({ check = function() return answer end, mint = function(_, _, _, _, exp) made[#made + 1] = exp; return other end })
+  local before = bare.native_stats()
+  on = false
+  local ok, why = bare.validate(tok, I, H, "web", S)
+  check(ok == false and why == "crypto_unavailable", "off: refused, and why: " .. tostring(why))
+  local t, err = bare.mint(I, H, "web", S, 60)
+  check(t == nil and err == "crypto_unavailable" and #made == 0, "off: no token: " .. tostring(err))
+  on = true
+  check(bare.validate(tok, I, H, "web", S) == true, "on: the native side takes it")
+  answer = "bad_sig"
+  ok, why = bare.validate(tok, I, H, "web", S)
+  check(ok == false and why == "bad_sig", "on: and refuses it")
+  check(bare.mint(I, H, "web", S, 60) == other and made[1] == NOW + 60, "on: and makes one")
+  check(bare.mint(I, H, "web", "", 60) == nil, "never without a secret")
+  local after = bare.native_stats()
+  check(after.differ == before.differ and after.same == before.same and after.error == before.error, "nothing compared")
+  ngx.hmac_sha256, package.loaded["cfm_clearance"] = hmac_now, loaded
+end
+do
+  local before = cl.native_stats().error
+  cl._set_native({ check = function() return "unknown" end })
+  check(cl.validate(tok, I, H, "web", S) == true and cl.native_stats().error == before + 1, "an answer that is none is counted")
+end
 cl._set_native({ check = function() error("never asked") end, mint = function() error("never asked") end })
 
 -- the names the daemon reads (edgenative.go, Clearance)

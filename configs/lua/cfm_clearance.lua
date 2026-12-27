@@ -444,6 +444,7 @@ function _M.validate(token, ip, host, scope, secret)
   if reason == "missing" then return ok_lua, reason end -- most requests
   local n = native_twin()
   local said = n and guarded(n.check, s(token), s(ip), s(host), s(scope), s(secret), ngx.time())
+  if said == "unknown" then guarded(error, "an answer that is none of its own", 0) end
   if not said or said == "unknown" then return ok_lua, reason end
   local no_hmac = reason == "crypto_unavailable" -- the Lua refuses everyone then
   if not no_hmac then guarded(compare_check, said, ok_lua, reason, s(token), scope) end
