@@ -66,10 +66,10 @@ local function path(_, value) return "PATH:" .. value end
 local function counted(sep)
   return function(tag, _, _, n) return n > 0 and tag .. sep .. n or tag end
 end
--- 503's tag is two words: the screen or the route, and what is wrong with how it was asked
 -- 510 to 512: the request says it is Jetpack's (2), and it is: which addresses are, is known
 -- here only
 local function from_jetpack(ctx, n) return n >= 2 and det.is_jetpack_ip(ctx.ip) end
+-- 503's tag is two words: the screen or the route, and what is wrong with how it was asked
 local XSCREEN = { "CROSS_SITE", "FRAME", "FROM", "NO_ACTIVATION", "NO_REFERER", "SCRIPT" }
 local RULES = {
   -- the engine knows /remote.php/ and /cpsess<N>/; the host that is cPanel's web disk
