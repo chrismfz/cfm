@@ -86,6 +86,8 @@ jobs:
         run: ./scripts/tests/stamp_changelog_test.sh
       - name: Release-notes extractor regression test
         run: ./scripts/tests/release_notes_test.sh
+      - name: WAF rule ledger reader tests (scripts/waf_rule_ledger.py)
+        run: python3 scripts/tests/waf_rule_ledger_test.py
       - name: Enforce /preflight + CLAUDE.md §3 gate lists == this workflow
         run: ./scripts/tests/check_preflight_parity.sh
       # Lua syntax check + unit tests. luajit was installed above; both

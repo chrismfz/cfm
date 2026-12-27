@@ -46,9 +46,10 @@ relevant output and stop (don't keep going past a hard failure).
    every `proxy_cache` location gated on `$cfm_cache_skip`)
 24. `./scripts/tests/stamp_changelog_test.sh`
 25. `./scripts/tests/release_notes_test.sh`
-26. `./scripts/tests/check_preflight_parity.sh` (this list and the CLAUDE.md §3
+26. `python3 scripts/tests/waf_rule_ledger_test.py`
+27. `./scripts/tests/check_preflight_parity.sh` (this list and the CLAUDE.md §3
    block == the commands `security.yml` runs)
-27. `./scripts/tests/check_changelog_entry.sh` (CHANGELOG structure; the per-PR
+28. `./scripts/tests/check_changelog_entry.sh` (CHANGELOG structure; the per-PR
    "code changed → needs a `[Unreleased]` entry" leg only runs in CI)
 
 Keep this list in sync with `security.yml`. It drifted twice — once silently
