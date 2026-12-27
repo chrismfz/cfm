@@ -287,8 +287,19 @@ type Tuple struct {
 	BadAt int64 `json:"bad_at"`
 }
 
+// Compared is how many readings were compared; none yet where t is nil.
+func (t *Tuple) Compared() int64 {
+	if t == nil {
+		return 0
+	}
+	return t.Same + t.PanelSame + t.Bad()
+}
+
 // Bad is how many times the two were not the same.
 func (t *Tuple) Bad() int64 {
+	if t == nil {
+		return 0
+	}
 	return t.Differ + t.Lua + t.Edge + t.PanelDiffer + t.PanelLua + t.PanelEdge
 }
 
@@ -300,6 +311,7 @@ type Stats struct {
 		Geo *Geo `json:"geo"`
 		FP  *struct {
 			State string `json:"state"` // on, off, failed
+			Tuple bool   `json:"tuple"` // it has $cfm_tls_tuple
 		} `json:"fp"` // nil: a cfm-edge without them
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`

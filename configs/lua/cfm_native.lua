@@ -267,22 +267,24 @@ end
 --   tuple_edge         only the edge has one
 -- and tuple_bad_at, when it was last not the same.
 local _tuple = {}      -- same, not yet written, by key
-local _tuple_told      -- the first difference of this worker is in its error log
+local _told = {}       -- the kinds this worker has written in its error log
 
-local function tuple_tell(v, e)
-  if _tuple_told then return end
-  _tuple_told = true
-  local a, b, n = v .. "|", e .. "|", 0
-  local fa, fb = a:gmatch("([^|]*)|"), b:gmatch("([^|]*)|")
-  repeat
-    n = n + 1
-    local x, y = fa(), fb()
-    if x ~= y then
-      ngx.log(ngx.WARN, "[cfm_native] the edge's tls_fp tuple differs at field ", n, " (first of this worker): lua=",
-        tostring(x):sub(1, 1024), " edge=", tostring(y):sub(1, 1024):gsub("%c", "?"), "")
-      return
-    end
-  until not x
+-- One line, short enough for nginx's own (2048 bytes): where the two part, and
+-- what each says there.
+local function tuple_tell(kind, v, e)
+  if _told[kind] then return end
+  _told[kind] = true
+  local at = 1
+  if v and e then
+    while at <= #v and v:byte(at) == e:byte(at) do at = at + 1 end
+  end
+  local function side(t)
+    if not t then return "none" end
+    return #t .. " bytes, \"" .. t:sub(math.max(1, at - 60), at + 100):gsub("[%c\"]", "?") .. "\""
+  end
+  local _, field = (v or e):sub(1, at - 1):gsub("|", "")
+  ngx.log(ngx.WARN, "[cfm_native] the edge's tls_fp tuple is not the Lua's (", kind, ", first of this worker): byte ", at,
+    ", field ", field + 1, ": lua=", side(v), " edge=", side(e))
 end
 
 function _M.tuple_count(var, v)
@@ -293,19 +295,20 @@ function _M.tuple_count(var, v)
   if not v and not e then return end
   local kind = v == e and "tuple_same" or not e and "tuple_lua" or not v and "tuple_edge" or "tuple_differ"
   if var.is_panel_listener_port == "1" then kind = "panel_" .. kind end
-  d:add(FP .. "since", ngx.time())
   if v == e then
     local n = (_tuple[kind] or 0) + 1
     if n >= BATCH then
+      d:add(FP .. "since", ngx.time())
       shd.incr(d, FP .. kind, n)
       n = 0
     end
     _tuple[kind] = n
     return
   end
+  d:add(FP .. "since", ngx.time())
   shd.incr(d, FP .. kind, 1)
   d:set(FP .. "tuple_bad_at", ngx.time())
-  if v and e then tuple_tell(v, e) end
+  tuple_tell(kind, v, e)
 end
 
 local function fp_stats()
