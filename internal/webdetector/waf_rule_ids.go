@@ -131,6 +131,11 @@ var wafRuleIDs = []WAFRule{
 	// other held rules.
 	{ID: 303, Name: "rule_js_proto", ReasonFamily: "WAF_JS_PROTO", DefaultMode: "block", HoldAutoblock: true},
 	{ID: 304, Name: "rule_b64_injection", ReasonFamily: "WAF_B64_INJECT", DefaultMode: "challenge_v2"},
+	// 338: 438's base64 `<?php` opener or 331's file-writing command under a
+	// second base64 layer (CVE-2026-154967's payloads). Logonly burn-in. A
+	// promotion to block would be WAF_B64_INJECT's first block rule and arm
+	// the family's autoblock: decide the ban in the same change.
+	{ID: 338, Name: "rule_b64_nested", ReasonFamily: "WAF_B64_INJECT", DefaultMode: "logonly"},
 	{ID: 305, Name: "rule_php_wrappers", ReasonFamily: "WAF_PHP_WRAPPER", DefaultMode: "block"},
 	{ID: 306, Name: "rule_serialize", ReasonFamily: "WAF_SERIALIZE", DefaultMode: "challenge_v2"},
 	// 307: XXE DOCTYPE / ENTITY SYSTEM. Block since 2026-11-17 (85 hits a
@@ -147,6 +152,9 @@ var wafRuleIDs = []WAFRule{
 	{ID: 315, Name: "rule_cmd_payload_pipe_bash", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
 	{ID: 316, Name: "rule_cmd_payload_pipe_sh", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
 	{ID: 317, Name: "rule_cmd_payload_backtick", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
+	// 339: `2>&1` / `2>/dev/null` in the query (webshell commands). Logonly
+	// burn-in; as with 338, a block here arms WAF_CMD_PAYLOAD's autoblock.
+	{ID: 339, Name: "rule_cmd_payload_shell_redirect", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "logonly"},
 	{ID: 320, Name: "rule_rce", ReasonFamily: "WAF_RCE", DefaultMode: "block"},
 	{ID: 321, Name: "rule_proxy_header_sqli", ReasonFamily: "WAF_PROXY_HDR", DefaultMode: "challenge_v2"},
 	{ID: 322, Name: "rule_reverse_shell", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
@@ -512,6 +520,14 @@ var wafRuleIDs = []WAFRule{
 	// expired sends the ANON shape). Late, with the held rules; in
 	// BURNIN_ENFORCE_IDS.
 	{ID: 10044, Name: "rule_cve_tatsu_font_upload", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	// 10045: YOOtheme Pro for Joomla customizer RCE (CVE-2026-154967): the
+	// `call` directive or base64 PHP in the base64 JSON of the `customizer`
+	// field, or a customizer session token of user 0. Armed: the exploit's own
+	// markers, which none of the stored layouts read holds. Its TOKEN tag (a guest
+	// asking for the token) is challenge_v2 at most, logonly after clearance,
+	// so it bans only where CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block. In
+	// BURNIN_ENFORCE_IDS.
+	{ID: 10045, Name: "rule_cve_yootheme_customizer", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

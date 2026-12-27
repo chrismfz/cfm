@@ -136,6 +136,7 @@ local CFG = {
   rule_php_webshell_body = "challenge_v2",  -- raw POST-body PHP webshell scorer (<?php + exec/superglobals)
   rule_php_webshell_body_deep = "block", -- rule 417: 404's scorer over the whole body the edge read (php_webshell_deep_scan_len, 32 KB), when 404's 2 KB head scored nothing. PHP source saved through a form field lands past 2 KB: a plugin-editor save with an eval of a header at line 32 (apolymanseisantoniou.gr, orion, 2026-11-15), a file manager's cmd=put / a webshell editor saving a shell whose comment header fills the first 2 KB ("ANTI-BLANK & WAF BYPASS", zerooneoliveoil.gr, rigel, 2026-11-17). Promoted logonly→block 2026-11-24 (burn-in: 5 hits in 7 days on 8 nodes, every one an attacker: a Joomla template-editor `system($_GET)` tool on kspk.gr twice, a Helix3 eval spray; 0 FP); ban held per rule (HoldAutoblock, RULE_417 = 0): a whole legitimate plugin file saved through an editor still scores, and that must be a 403, not a 6 h ban. Exempt, like the other body-PHP rules, on is_known_legit_php_upload_endpoint (Code Snippets, String Locator, the plugin / theme installer). Recorded late, with the held rules.
   rule_b64_injection     = "challenge_v2",  -- POST-body base64 decode heuristic scanner
+  rule_b64_nested        = "logonly",       -- rule 338 (added 2026-12-27): 438's base64 `<?php` opener or 331's file-writing command in the DECODED text of a base64 field / JSON string, a second base64 layer none of 304 / 331 / 438 reads (CVE-2026-154967's payloads, 35 of 35 missed on virgo). Logonly burn-in: its false positives are not measured. Family WAF_B64_INJECT.
 
   -- ── Auth / brute / XML-RPC ────────────────────────────────────────────────
   rule_auth_burst         = "challenge_v2", -- generic login endpoint burst
@@ -207,6 +208,7 @@ local CFG = {
                                                   --  suppresses backticks in q/s/term/search/query
                                                   --  free-text params and only fires when the backtick
                                                   --  wraps a real shell command — 0 hits in 6 weeks)
+  rule_cmd_payload_shell_redirect = "logonly",       -- rule 339 (added 2026-12-27): PAY_REDIR_STDOUT / PAY_REDIR_NULL, `2>&1` or `2>/dev/null` in the query, how the shells of CVE-2026-154967 were driven. A day of virgo's access log (1.74 M lines) held 15, all the attacker's. Logonly burn-in.
 
   -- ── Research additions – all logonly for initial FP observation ────────────
   -- Sources: uusec-waf (BSD), ZhongKui (Apache2), anti_ddos_challenge (MIT),
@@ -324,6 +326,7 @@ local CFG = {
   rule_cve_php_multipart_desync = "block", -- CVE-2026-129289's first leg, for the class of PHP multipart parser desyncs: a multipart POST that leaves bytes PHP never reads. GARBLED_STOP (a part with a Content-Disposition but neither name nor filename ends PHP's parse, checked against PHP 8.3.6, and more than one 5120-byte read buffer of content follows: certainly unread; `:rest=trunc` for a body the edge holds only in part), GARBLED_STOP_SMALL (a smaller rest: PHP may still leave some unread), NO_BOUNDARY (no boundary parameter: PHP parses nothing; mostly broken clients, a noise baseline), BOUNDARY_TOO_LARGE (a boundary PHP refuses, over 5116 bytes, or of 5115 / 5116, which it reads unlike the readers here). Logonly burn-in 2026-11-21..28 (0 GARBLED_STOP / BOUNDARY_TOO_LARGE on 8 nodes; 108 NO_BOUNDARY, one site's broken client and a scanner), then GARBLED_STOP / BOUNDARY_TOO_LARGE block with the ban held per rule (HoldAutoblock, RULE_10033 = 0); GARBLED_STOP_SMALL stays logonly (forced in code); NO_BOUNDARY blocks too since 2026-12-14 (2026-11-28..12-14 on 8 nodes: one site's desktop activator, given a path exclude on its node, and scanners posting to /). Late, with 10031 and the held rules.
   rule_cve_vbulletin_runmaths = "block", -- CVE-2026-61511 (vBulletin 5.x / 6.x < 6.2.2), rule 10043: unauthenticated RCE through ajax/render/<template>, whose fields reach runMaths()'s eval() (digits, `.` and `^` only). PAGE_FIELD: a page number / index / count field holding a bitwise operator, a call or a string join; PAYLOAD: any other field that calls a function name built from joined and XORed digits, read as the sink reads it; OVERSIZE: a body the edge did not hold whole. Only on the ajax/render route. Block from the start (CLAUDE.md §6: exploited on alfisti.gr, orion, 2026-12-22, where 439 only logged it); edge 403 only, the ban is held (HoldAutoblock, RULE_10043 = 0), because the removed 10015 would have banned forum users for mathematics. In BURNIN_ENFORCE_IDS.
   rule_cve_tatsu_font_upload = "block", -- CVE-2021-25094 (Tatsu Builder < 3.3.12 and its Typehub plugin), rule 10044: admin-ajax.php action=add_custom_font (nopriv) unzips the uploaded `file` under wp-content/uploads/typehub/custom/ with no login or nonce check, and a dot-prefixed .php survives its own type check. PHP_IN_ZIP: a PHP-executable name, .htaccess or .user.ini in the zip; ANON: any other call without a wordpress_logged_in_ cookie (the only caller is the plugin's settings page in wp-admin). Block from the start (CLAUDE.md §6: used against laicdesign.gr, orion, 2026-12-03, where only ClamAV noticed); edge 403 only, the ban is held (HoldAutoblock, RULE_10044 = 0): an editor whose login expired sends the ANON shape.
+  rule_cve_yootheme_customizer = "block", -- CVE-2026-154967 (YOOtheme Pro for Joomla 5.0.0-5.0.59, 4.5.0-4.5.36; fixed 5.0.60 / 4.5.38), rule 10045: unauthenticated RCE through the customizer preview. In the POST field `customizer` (base64 JSON): the GraphQL directive `call` (CALL) or base64 PHP (PHP); a customizer_session of user 0 (GUEST_TOKEN). TOKEN, the guest's `p=customizer` that hands out the token, is never above challenge_v2, and logonly after clearance. Source: the 5.0.58 / 5.0.59 code against 5.0.60 and 35 payloads read from two sites' sessions on virgo (2026-12-26). Block from the start (CLAUDE.md §6: actively exploited, keyed on the exploit's own marker), armed. In BURNIN_ENFORCE_IDS.
   rule_cve_wp_rocket_beacon = "block", -- CVE-2026-125812 (WP Rocket < 3.24.2): unauthenticated POST action=rocket_beacon (admin-ajax.php; keyed on the fields, not the path, which a security plugin can rename) whose `results` JSON carries a preconnect_external_domain entry that is not a bare origin (NON_ORIGIN). add_data() stored it through sanitize_url() only; the page printed it as a dns-prefetch link that LazyLoad for CSS background images / Host Fonts Locally fetched and wrote to the cache as .php (wp-content/cache/background-css/). The browser sends url.origin only (wpr-beacon.js), and the 3.24.2 fix (OriginTrait::get_origin) keeps only scheme://host[:port], so any other entry is the exploit; so is a cut beacon body that is not the browser's shape (OVERSIZE: no single results starting {" and running to the end of the held body, an extra field, a short field over 4 KB, no body; a large real beacon is cut inside results and is 10035's OVERSIZE_RESULTS). Residuals: padding before action, or inside results. Sources: the CVE record (Patchstack), Patchstack's 2026-11-27 advisory, the wp-rocket v3.24.1..v3.24.2 diff. Also PRELOAD_FONTS: a preload_fonts entry naming fonts.googleapis.com once read as PHP stores it (stored through sanitize_url() only, unchanged in 3.24.2; Host Fonts Locally fetched it from the attacker's host; seen in the wild with the preconnect payload). Edge 403 with the ban held for good (RULE_10034 = 0; = 1 arms it on a node): the 403 alone stops the write, and a false positive on a page every visitor loads would ban them all; late with the other held rules.
   rule_cve_wp_rocket_beacon_unseen = "logonly", -- CVE-2026-125812, a rocket_beacon POST whose results the edge's JSON reader does not decode, where PHP's json_decode might (UNPARSED: naming preconnect, or carrying \u escapes). Also OVERSIZE_RESULTS: a body cut inside results, the shape of a large legitimate beacon (padding inside results looks the same). Logonly: measures how often the read fails.
   rule_cve_sneeit_callback = "block", -- Sneeit Framework (bundled with ThemeForest themes) unauthenticated RCE: a nopriv ajax handler hands the request's `callback` to call_user_func() with `args`. PAGINATION: action=sneeit_articles_pagination, CVE-2025-6389 (sneeit_articles_pagination_callback, <= 8.3; reason WAF_CVE:CVE_2025_6389:SNEEIT:…). MEGA_MENU: action=sneeit_compact_menu_mega_content, CVE-2026-106125 (sneeit_compact_menu_mega_content_callback, <= 8.7, Wordfence CNA 2026-11-27; reason WAF_CVE:CVE_2026_106125:SNEEIT:…). Fires when the `callback` names a dangerous PHP/WordPress function (code/command execution, file writes, user/option writes, callback runners); keyed on the fields (query or body), not the admin-ajax path. Generic hook/render/dump callbacks a theme might pass (do_shortcode, apply_filters, do_action, get_option, print_r, file, …) are tagged `_HOOK` and stay logonly whatever the mode. Every hit logs the callable as a `[cfm_waf] evidence` line. Fleet: logonly 2026-12-03..06 recorded 469 MEGA_MENU hits on 7 nodes, one per vhost, from AWS / Tencent sweeps; Imunify blocks the same requests. Block since 2026-12-06, edge 403 only: the ban is held per rule (HoldAutoblock, RULE_10036 = 0), so the check runs in the late group with the other held rules.
@@ -833,6 +836,7 @@ local RULE_IDS = {
   rule_php_code_args           = 332,
   rule_js_proto                = 303,
   rule_b64_injection           = 304,
+  rule_b64_nested              = 338,
   rule_php_wrappers            = 305,
   rule_serialize               = 306,
   rule_xxe                     = 307,
@@ -845,6 +849,7 @@ local RULE_IDS = {
   rule_cmd_payload_pipe_bash   = 315,
   rule_cmd_payload_pipe_sh     = 316,
   rule_cmd_payload_backtick    = 317,
+  rule_cmd_payload_shell_redirect = 339,
   rule_rce                     = 320,
   rule_proxy_header_sqli       = 321,
   rule_reverse_shell           = 322,
@@ -970,6 +975,7 @@ local RULE_IDS = {
   rule_cve_wp2shell_oversize = 10042,
   rule_cve_vbulletin_runmaths = 10043,
   rule_cve_tatsu_font_upload = 10044,
+  rule_cve_yootheme_customizer = 10045,
   rule_cve_wp_pagename_traversal = 10017,
   rule_cve_translatepress_reset_preview = 10018,
   rule_cve_translatepress_reset_preview_authed = 10020,
@@ -1826,6 +1832,26 @@ local function check_impl(ctx, st)
         if m == "block" and not ctx.burnin_pass then
           st.wp2shell_oversize = { reason = reason, ttl = ttl }
         elseif record(reason, ttl, m, RULE_IDS.rule_cve_wp2shell_oversize) then
+          goto done
+        end
+      end
+    end
+  end
+
+  -- YOOtheme Pro customizer RCE (CVE-2026-154967), rule 10045. Armed, and its
+  -- POST can come large or chunked to `/` (BURNIN_ENFORCE_IDS), so it sits
+  -- here with 10027. The token request (TOKEN) is only challenged, and is
+  -- recorded at ::done::, like 334: as the headline it would turn a cleared
+  -- client's 403 for a reverse shell in the same request into logonly.
+  do
+    local mode = rule_mode(CFG.rule_cve_yootheme_customizer, "block")
+    if mode ~= "disabled" then
+      local tag = det.detect_cve_yootheme_customizer(uri, m_lower, args, body, headers, cookie, get_norm_ab())
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if tag == "TOKEN" then
+          st.yootheme_token = (mode == "block") and "challenge_v2" or mode
+        elseif record("WAF_CVE:CVE_2026_154967:YOOTHEME:" .. tag, ttl, mode, RULE_IDS.rule_cve_yootheme_customizer) then
           goto done
         end
       end
@@ -3102,6 +3128,18 @@ local function check_impl(ctx, st)
     end
   end
 
+  -- ── 30b) A shell redirection in the query (339, logonly) ─────────────────
+  do
+    local mode = rule_mode(CFG.rule_cmd_payload_shell_redirect, "logonly")
+    if mode ~= "disabled" then
+      local tag = det.detect_query_shell_redirect(get_norm_args_wide())
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CMD_PAYLOAD:" .. tag, ttl, mode, RULE_IDS.rule_cmd_payload_shell_redirect) then goto done end
+      end
+    end
+  end
+
   -- ── 31) Debug toggles ─────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_debug_toggles, "logonly")
@@ -3219,6 +3257,18 @@ local function check_impl(ctx, st)
         end
         local ttl = (eff_mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_B64_INJECT:" .. tag, ttl, eff_mode, RULE_IDS.rule_b64_injection) then goto done end
+      end
+    end
+  end
+
+  -- ── 33b) A payload under a second base64 layer (338, logonly) ────────────
+  do
+    local mode = rule_mode(CFG.rule_b64_nested, "logonly")
+    if mode ~= "disabled" then
+      local tag = det.detect_b64_nested(m_lower, args, body, headers)
+      if tag then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_B64_INJECT:" .. tag, ttl, mode, RULE_IDS.rule_b64_nested) then goto done end
       end
     end
   end
@@ -4849,6 +4899,12 @@ local function check_impl(ctx, st)
       end
     end
   end
+  -- 10045's TOKEN (step 0): last for the same reason, since it is low-risk
+  -- after clearance (LOW_RISK_AFTER_CLEARANCE).
+  if st.yootheme_token then
+    record("WAF_CVE:CVE_2026_154967:YOOTHEME:TOKEN", CFG.default_ttl_sec, st.yootheme_token,
+      RULE_IDS.rule_cve_yootheme_customizer)
+  end
   -- Rule 337 (a Cloudflare address that names no real client, logonly):
   -- here, last, after every rule and behind any block that ended the check,
   -- so it rides also_rule_ids behind a stronger hit (the .git probes it
@@ -5181,8 +5237,17 @@ function _M.is_tenant_kept_reason(reason)
   return _M.WAF_TENANT_KEPT_REASONS[prefix] == true
 end
 
+-- Reasons of a high-risk family that say little about a client who solved a
+-- challenge: a request that runs nothing and that another application may
+-- also get. Exact reasons; after clearance they degrade to logonly instead of
+-- a 403 and a ban. 10045's TOKEN: the exploit's POST is judged by itself.
+-- Such a hit must be recorded at ::done::, or it hides a high-risk one.
+_M.LOW_RISK_AFTER_CLEARANCE = {
+  ["WAF_CVE:CVE_2026_154967:YOOTHEME:TOKEN"] = true,
+}
+
 function _M.is_high_risk_reason(reason)
-  if not reason or reason == "" then return false end
+  if not reason or reason == "" or _M.LOW_RISK_AFTER_CLEARANCE[reason] then return false end
   local prefix = reason:match("^([^:]+)") or reason
   return _M.WAF_HIGH_RISK_REASONS[prefix] == true
 end

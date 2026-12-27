@@ -1841,12 +1841,14 @@ local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
 -- can come chunked.
 -- 10044 (Tatsu font upload, CVE-2021-25094) is an admin-ajax.php upload; a
 -- chunked or large one is in burn-in.
+-- 10045 (YOOtheme customizer, CVE-2026-154967) is a ~21 KB form POST to the
+-- site's front page; a padded or chunked one is in burn-in.
 -- check() runs the held ones (10028, 10040, 10041, 10042, 10034, 10043, 10044,
 -- 10031 / 10033) early in the burn-in second pass only.
 local BURNIN_ENFORCE_IDS = { ["10011"] = true, ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
                              ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
                              ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true,
-                             ["10044"] = true }
+                             ["10044"] = true, ["10045"] = true }
 
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
 -- Steps 2b-4 like a clean request (it used to route to the origin there and
@@ -2033,10 +2035,13 @@ if waf_runs then
           -- Only the body's own hits: a rule the body-free check above also
           -- produced (a logonly URI / header rule) fires again here and is
           -- not the body's. The strongest of the rest is the burn-in record.
+          -- An enforced block always counts: 10045 may have tagged the query
+          -- (TOKEN, a challenge) before the body holds its block.
           local seen, best = {}, nil
           for _, h in ipairs(waf_hits or {}) do seen[tostring(h.waf_rule_id)] = true end
           for _, h in ipairs(b_hits or {}) do
-            if not seen[tostring(h.waf_rule_id)]
+            local id = tostring(h.waf_rule_id)
+            if (not seen[id] or (h.action == "block" and BURNIN_ENFORCE_IDS[id]))
                and (not best or (BURNIN_SEV[h.action] or 0) > (BURNIN_SEV[best.action] or 0)) then
               best = h
             end

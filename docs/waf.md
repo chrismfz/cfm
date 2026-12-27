@@ -1478,6 +1478,45 @@ itself costs ~5-10 ms on 19-32 KB).
 
 Tests: `scripts/tests/cfm_waf_shell_write_exec_test.lua`.
 
+## Rule 338 — `rule_b64_nested` (a payload under a second base64 layer)
+
+Family **`WAF_B64_INJECT`**, `logonly` (burn-in since 2026-12-27), reasons
+`WAF_B64_INJECT:NESTED_PHP_OPENER` and `WAF_B64_INJECT:NESTED_SHELL_<331's tag>`.
+
+**Why.** The YOOtheme attack on virgo (CVE-2026-154967, 2026-12-26) posted a
+base64 JSON whose command carried base64 PHP. 304 decodes one layer and looks
+for literal code in it; 331, 404 and 438 decode none. 35 of 35 real payloads
+passed every rule; with one layer less, 331 or 438 blocks the same payload.
+
+**What it reads.** Each value that is wholly base64 (or base64url), 40 bytes or
+more: a form field or query parameter as PHP reads it, or a whole string of a
+JSON body. In the decoded text it looks for 438's `PD9waHA` at a value boundary and
+runs 331's command reader. Line breaks in the value are dropped. A `data:` URI
+is not wholly base64 and is skipped.
+
+**Before a promotion** read its hits on `/wp-admin/` and page builders (a
+snippet plugin that encodes twice would match). A block would be
+`WAF_B64_INJECT`'s first and arm the family's autoblock: decide the ban
+(`HoldAutoblock`) in the same change.
+
+**Not covered.** A third layer; another encoding between the two; a payload cut
+before its marker; other stray bytes in the outer value (`.`, `!`), which PHP's
+`base64_decode` skips.
+
+## Rule 339 — `rule_cmd_payload_shell_redirect` (`2>&1` in the query)
+
+Family **`WAF_CMD_PAYLOAD`**, `logonly` (burn-in since 2026-12-27), reasons
+`WAF_CMD_PAYLOAD:PAY_REDIR_STDOUT` (`2>&1`) and `:PAY_REDIR_NULL`
+(`2>/dev/null`). The query only: a comment may quote a command.
+
+**Why.** The same attack drove its shells by GET (`?c=…`, `?q=…`). Of 299
+distinct commands that reached a site none matched a rule (312 to 317 know
+`;wget`, `;curl`, `;bash`, `;sh` and the pipes); 118 carry one of these two. A
+day of virgo's access log (1.74 M lines) held 15, all the attacker's. The rest
+(`?c=id`) have no marker a query rule could use.
+
+Tests for both: `scripts/tests/cfm_waf_nested_shell_test.lua`.
+
 ## Rules 332 and 416 — PHP code in the query, a PHP file as the body
 
 **Why.** The dmkomotinis.gr Joomla compromise (earth, 2026-11-12). Fabrik

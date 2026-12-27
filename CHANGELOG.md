@@ -22,6 +22,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 
+- **New WAF rule 10045 blocks the YOOtheme Pro for Joomla takeover (CVE-2026-154967).**
+  Versions 5.0.0 to 5.0.59 and 4.5.0 to 4.5.36 let anyone run commands through the
+  customizer preview, and sites were taken over with it on 26 December. The request gets
+  a 403 and a 6 h ban; a guest asking for the customizer page gets a challenge. Still
+  update the template to 5.0.60 / 4.5.38: the rule removes nothing already dropped.
+- **Two new WAF rules, logonly for now.** 338 reports PHP or a file-writing command hidden
+  under a second base64 layer, which is how that attack passed every rule. 339 reports
+  `2>&1` / `2>/dev/null` in the query, how its webshells were driven. Neither blocks.
 - **The edge's own `tls_fp` tuple is compared with the Lua's (cfm-edge `NATIVE-FP.md`, F5).**
   Every fingerprint in cfm-web and every armed policy is named by its hash, so it may
   not change by a byte. The Lua's is still the one used. `edge_health`'s `native-fp` counts
@@ -41,6 +49,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 
+- **A query that only logs or challenges no longer hides a blocked body on a node set back
+  to body burn-in** (`CFM_WAF_BODY_BUFFERED_ENFORCE = 0`). It happened when both were hits
+  of the same rule. The default setting was not affected.
 - **WAF rule 10034 (WP Rocket beacon) does less work on a large `results`.** It took
   `%0a` / `%0d` out of a font address again and again until none was left; now one pass
   does. What it refuses does not change.
