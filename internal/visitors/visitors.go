@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"cfm/internal/ipkey"
+	"cfm/internal/tlsfp"
 )
 
 // What a visit reads as, the first that holds. A visit is one of these; a
@@ -153,7 +154,7 @@ var dims = []dim{
 	{"ip", "the client (an IPv6 client is its /64)", func(l *ledgerLine) string { return ipkey.Client(l.IP) }},
 	{"ua", "the User-Agent", func(l *ledgerLine) string { return l.UA }},
 	{"ja4", "the TLS fingerprint (JA4N)", func(l *ledgerLine) string { return l.JA4N }},
-	{"tcp", "the TCP SYN fingerprint", func(l *ledgerLine) string { return l.TCPFP }},
+	{"tcp", "the TCP SYN fingerprint", func(l *ledgerLine) string { return tlsfp.SYNStackAs(l.TCPFP) }},
 	{"h2", "the HTTP/2 fingerprint", func(l *ledgerLine) string { return l.H2 }},
 	{"go", "yes: a browser's User-Agent on a Go program's connection; else nothing (not one, or not known)", func(l *ledgerLine) string {
 		if l.Go == 0 {
@@ -403,6 +404,8 @@ func NewSummarizer(q Query) (*Summarizer, error) {
 		}
 		f := filter{d: d, value: w.Value}
 		switch d.name {
+		case "tcp": // a value from an older line
+			f.value = tlsfp.SYNStackAs(w.Value)
 		case "asn":
 			n, err := strconv.ParseUint(strings.TrimPrefix(strings.ToUpper(w.Value), "AS"), 10, 32)
 			if err != nil {

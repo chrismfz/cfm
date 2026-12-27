@@ -277,9 +277,12 @@ This section is only an index.
   plain JA4 (TLS) is BSD, with no patent claim. **CFM's `ja4n` is not
   FoxIO's JA4N** (theirs fingerprints NTP): it is the BSD JA4 without two
   extensions, so nothing about it has to be replaced. What is left is the
-  JA4T layout inside cfm-edge's `$cfm_tcpfp`, which `synFamily` reads and
-  `os_lie` decides on: CFM's own layout of the same facts, read by the
-  daemon beside the old one first (cfm-edge `NATIVE-FP.md`, "The licence").
+  JA4T layout inside cfm-edge's `$cfm_tcpfp`. **S1 (2026-12-27):** cfm-edge
+  writes the same SYN in CFM's own layout too (`$cfm_syn`); the daemon keeps
+  every SYN in that layout, still reads the old value, and counts whether the
+  two say the same (`edge_health` `native-fp`, `evidence.syn`). **S2**, once
+  they agree on the 8 nodes: the edge's Lua reads `$cfm_syn` only and
+  `$cfm_tcpfp` goes (cfm-edge `NATIVE-FP.md`, "The SYN's own layout").
   The RTT readings (`tls_rtt`, `$tcpinfo_rtt`) are plain timings. Step 6
   was built as CFM's own header order (`ho_div` / `ho_mix`) for this
   reason, not as JA4H. Not legal advice: confirm before any commercial use.
@@ -503,12 +506,11 @@ default; `cfm_body on` reads whole bodies into `$cfm_body_facts` (shadow).
 Ideas set aside for that reason, to re-read (the record of each refusal
 is the decision log it cites, not a chat):
 
-- **Fingerprints in the edge, CFM's own** — [F5 written 2026-12-27, shadow, cfm-edge
-  `NATIVE-FP.md`]. The JA4, `ja4n` and `qtp` are cfm-edge's alone, kept on
-  the connection (`edge-native/0004-client-hello-fingerprints`); then the
-  `tls_fp` tuple; and CFM's own layout of the SYN
-  instead of the JA4T in `$cfm_tcpfp` (§8, the FoxIO licence item; the JA4
-  and `ja4n` need no replacement). The header order is done: cfm-edge's
+- **Fingerprints in the edge, CFM's own** — [F6 live 2026-12-27, cfm-edge
+  `NATIVE-FP.md`]. The JA4, `ja4n`, `qtp` and the `tls_fp` tuple are cfm-edge's
+  alone, kept on the connection (`edge-native/0004-client-hello-fingerprints`,
+  `0005-tls-tuple`). Left: CFM's own layout of the SYN instead of the JA4T in
+  `$cfm_tcpfp` (§8, S1 written; the JA4 and `ja4n` need no replacement). The header order is done: cfm-edge's
   `$cfm_hdr_names`, patch 0007, its only source since 2026-12-21,
   `edge-native/0001-header-order`. `challenge.md`'s 2026-09-29 row ("no
   module for OpenResty / Angie") is the original refusal.

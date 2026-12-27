@@ -387,6 +387,32 @@ do
   check(n >= 20, "fixture lines read: " .. n)
 end
 
+-- $cfm_syn, sent as it is beside field 12's value (internal/tlsfp reads the
+-- same file: both are one SYN)
+do
+  local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
+  local f = assert(io.open(here .. "/fixtures/syn_layouts.txt"))
+  local n = 0
+  for line in f:lines() do
+    local older, syn = line:match("^([^#\t][^\t]*)\t(.*)$")
+    if older then
+      reset()
+      vars.cfm_tcpfp, vars.cfm_syn = older, syn
+      check(fp.tcp_field() == (syn ~= "" and older:gsub("|", "/") or ""), "layouts, the older: " .. older)
+      check(fp.syn_field() == syn, "layouts, CFM's: " .. syn)
+      n = n + 1
+    end
+  end
+  f:close()
+  check(n >= 15, "layout lines read: " .. n)
+  reset()
+  check(fp.syn_field() == "", "no $cfm_syn (an older cfm-edge)")
+  for _, bad in ipairs({ 'm/1/1/1/1/d"', "m,1", "a|b", "m 1", ("m"):rep(257), "" }) do
+    vars.cfm_syn = bad
+    check(fp.syn_field() == "", "not sent: " .. bad:sub(1, 20))
+  end
+end
+
 -- every TLS reading is counted, with a tuple or without, never one behind a
 -- trusted proxy, and whatever the count does the value stands
 do

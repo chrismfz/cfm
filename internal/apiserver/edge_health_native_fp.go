@@ -80,6 +80,11 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	tuples := *t.Seen + t.None + t.PanelSeen + t.PanelNone
 	ev["tuple_measured"] = tuples > 0
 	line += fmt.Sprintf("; requests with a tls_fp %d, without %d; panel ports %d, without %d", *t.Seen, t.None, t.PanelSeen, t.PanelNone)
+	syn := edgenative.SYN.Read()
+	ev["syn"] = syn
+	if syn.Since > 0 {
+		line += fmt.Sprintf("; SYNs read alike in both layouts %d, not alike %d, without $cfm_syn %d", syn.Same, syn.Differ+syn.NewOnly, syn.OlderOnly)
+	}
 	switch {
 	case t.None+t.PanelNone > 0 && time.Now().Unix()-t.NoneAt < 86400:
 		return sev.add(check, "warn", "TLS requests had no tls_fp in the last 24 h, so no fingerprint policy covered them: "+line, ev, "cfm_fp in the edge's error log")
@@ -87,6 +92,8 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
 	case tuples == 0 && total >= fpUnread && !fpPolicyOff():
 		return sev.add(check, "unknown", "no request read its tls_fp, so the fingerprint policies may not run: "+line, ev, "cfm_tlsfp in the edge's error log")
+	case time.Now().Unix()-syn.BadAt < 86400:
+		return sev.add(check, "warn", "in the last 24 h cfm-edge's $cfm_syn said something else than the SYN CFM decides from (nothing reads $cfm_syn yet): "+line, ev, "the last pair is in evidence.syn")
 	case total == 0 && tuples == 0:
 		return sev.add(check, "ok", "no connection counted yet", ev, "")
 	}

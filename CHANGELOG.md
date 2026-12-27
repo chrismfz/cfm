@@ -29,6 +29,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the cause").
 
 ### Changed
+- **The client's SYN is kept in CFM's own layout.** `tcpfp=` on the challenge
+  lines, in the groups and in the client ledger now reads
+  `mstnw/64240/1460/7/57/d` instead of `64240_2-4-8-1-3_1460_7/57/d`: the same
+  facts, and the same decisions (`os_lie`, the group challenge). A search in
+  older logs needs the old form (`docs/challenge.md`, `tcpfp`); `cfm visitors`
+  and the saved groups convert it. The daemon reads
+  either from the edge. With the next cfm-edge, which sends both, it also counts
+  whether they say the same: `edge_health` `native-fp`, `evidence.syn`. Install
+  the two in either order.
 - **A server's HTTP requests to itself no longer raise outbound alerts.** A site
   fetching its own images, wp-cron and cPanel's AutoSSL check never leave the
   server; on orion they were a third of all alerts. They keep a line in

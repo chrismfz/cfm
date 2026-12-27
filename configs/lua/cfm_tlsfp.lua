@@ -168,6 +168,9 @@ local function rtt_field()
   return raw
 end
 
+-- cfm-edge writes the same SYN in CFM's own layout too ($cfm_syn, syn_field
+-- below); this one still feeds every reader, the daemon compares the two
+-- (cfm-edge NATIVE-FP.md, "The SYN's own layout").
 -- tcp_field is $cfm_tcpfp as field 12: WIN_KINDS_MSS_WS|TTL|FLAGS from the
 -- patch, with its two "|" written "/" (the tuple's separator). Anything not
 -- of that shape is dropped: "", never a guess.
@@ -195,6 +198,14 @@ end
 -- the same shape checks, the same encoding.
 M.rtt_field = function() local ok, v = pcall(rtt_field) return ok and v or "" end
 M.tcp_field = function() local ok, v = pcall(tcp_field) return ok and v or "" end
+-- $cfm_syn: the same SYN as cfm-edge writes it in CFM's own layout
+-- (mstnw/64240/1460/7/57/d; internal/tlsfp, syn.go). Only log-cfm.lua sends it,
+-- beside tcp_field's, for the daemon to compare; "" on an older cfm-edge.
+M.syn_field = function()
+  local ok, v = pcall(getvar, "cfm_syn")
+  if not ok or type(v) ~= "string" or #v > 256 or v:find("[^%w/%-]") then return "" end
+  return v
+end
 -- and the HTTP/2 fingerprint (field 10's encoding) for the extension
 -- column's "h2" hash (log-cfm.lua, 2026-12-14)
 M.h2_field = function() local ok, v = pcall(h2_field) return ok and v or "" end

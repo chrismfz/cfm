@@ -799,7 +799,7 @@ was this challenged" with a name and a cost instead of a count.
   `tz_mismatch_pct`, UTC hours; the top host and path family (first path
   segment + sorted query keys) with their share; the top-5 sets (host,
   path, cc, asn, tz city, dm, UA major, lang, voices, h2fp, ja4, ja4n, and
-  since 2026-12-13 `tcpfp`, the SYN's JA4T part). And the rejects' stack
+  since 2026-12-13 `tcpfp`, the SYN without TTL and flags). And the rejects' stack
   (`stack`, 2026-12-13, display only, rejects only; absent when no reject
   gave a relay or SYN reading): `relay` and `syn_mis` as shares of the rejects that
   carried them, `relay_and_syn_mis` over those that carried both, and

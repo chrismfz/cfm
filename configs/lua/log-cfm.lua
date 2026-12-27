@@ -116,7 +116,9 @@
 --                                         HTTP/3),
 --                                         "rtt" $cfm_tls_rtt, "tcp"
 --                                         $cfm_tcpfp (cfm_tlsfp's shapes,
---                                         strings of [A-Za-z0-9_/-] only);
+--                                         strings of [A-Za-z0-9_/-] only),
+--                                         "syn" $cfm_syn, the same SYN in
+--                                         CFM's layout (SHADOW);
 --                                         "sf" the browser-header presence
 --                                         bits (hdr_bits, never a value);
 --                                         "ck" the count of site cookie
@@ -1066,6 +1068,9 @@ local function ext_field(var)
     if type(tcp) == "string" and tcp ~= "" and #tcp <= 256 and not tcp:find("[^%w_/%-]") then
       parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
+    -- the same SYN in CFM's own layout, for the daemon to compare (SHADOW)
+    local syn = stack_mod.syn_field and stack_mod.syn_field() or ""
+    if syn ~= "" then parts[#parts + 1] = '"syn":"' .. syn .. '"' end
     -- the HTTP/2 fingerprint ($cfm_h2fp, patch 0002), hashed: the
     -- connection's, on its first request (2026-12-14, client_ledger.go)
     if stack_mod.h2_field then

@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"cfm/internal/edgenative"
 	"cfm/internal/tlsfp"
 )
 
@@ -25,8 +26,11 @@ import (
 //	    for nearly every request).
 //	rs  $ssl_session_reused as 1 / 0 (TLS, cr = 1 only): a returning
 //	    browser resumes its session; a fresh exit does not.
-//	j / rtt / tcp  the connection's JA4N, $cfm_tls_rtt, $cfm_tcpfp (cr = 1
-//	    only; stack_readings.go).
+//	j / rtt / tcp  the connection's JA4N, $cfm_tls_rtt and its SYN
+//	    ($cfm_tcpfp) (cr = 1 only; stack_readings.go).
+//	syn the same SYN as cfm-edge writes it in CFM's own layout ($cfm_syn,
+//	    cr = 1 only): compared with tcp and counted (edgenative.SYN),
+//	    read by nothing else.
 //	qt  the QUIC transport parameters' fingerprint ($cfm_qtp, cr = 1
 //	    on HTTP/3 only; 2026-12-15): kept on the client ledger line.
 //	sf  the browser-header presence bits (header_readings.go).
@@ -66,8 +70,8 @@ const maxIngestExt = 2048
 type ingestExt struct {
 	ConnReq    int
 	TLSResumed int8
-	// The stack (step 2): JA4N, $cfm_tls_rtt, $cfm_tcpfp in cfm_tlsfp's
-	// shapes; "" = not reported.
+	// The stack (step 2): JA4N, $cfm_tls_rtt in cfm_tlsfp's shapes and the
+	// SYN in tlsfp's own layout; "" = not reported.
 	JA4N, TLSRTT, TCPFP string
 	// QTP: the QUIC transport parameters' fingerprint ($cfm_qtp);
 	// "" = not reported.
@@ -116,7 +120,7 @@ func parseIngestExt(s string) ingestExt {
 	// is a connection's first request, the one noteStack reads: on every
 	// line they doubled parseSocketTSV's cost (the 2026-12-13 cross-PR
 	// review measured 1.8 µs against 0.8).
-	var rawJ, rawQT, rawRTT, rawTCP, rawHO, rawH2 string
+	var rawJ, rawQT, rawRTT, rawTCP, rawSYN, rawHO, rawH2 string
 	hn := 0
 	for _, kv := range strings.Split(s[1:len(s)-1], ",") {
 		k, v, ok := strings.Cut(kv, ":")
@@ -137,6 +141,8 @@ func parseIngestExt(s string) ingestExt {
 				rawRTT = sv
 			case `"tcp"`:
 				rawTCP = sv
+			case `"syn"`:
+				rawSYN = sv
 			case `"ho"`:
 				rawHO = sv
 			case `"h2"`:
@@ -225,6 +231,7 @@ func parseIngestExt(s string) ingestExt {
 		if rawTCP != "" {
 			out.TCPFP = tlsfp.TCPFPField(rawTCP)
 		}
+		edgenative.SYN.See(out.TCPFP, rawSYN)
 	}
 	return out
 }

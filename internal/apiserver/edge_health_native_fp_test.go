@@ -93,3 +93,30 @@ func TestNativeFPFinding(t *testing.T) {
 		}
 	}
 }
+
+// The two layouts of a SYN (edgenative.SYN): counted in the line once $cfm_syn
+// comes, a warning when they are not alike.
+func TestNativeFPFindingSYN(t *testing.T) {
+	oAsk, oPorts := edgeHealthGeoAsk, edgeHealthCertPorts
+	t.Cleanup(func() { edgeHealthGeoAsk, edgeHealthCertPorts = oAsk, oPorts })
+	edgeHealthCertPorts = func() (int, int) { return 9080, 9043 }
+	edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {
+		var st edgenative.Stats
+		err := json.Unmarshal([]byte(`{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_seen":{"seen":160,"tuple":{"seen":160}}}`), &st)
+		return st, err
+	}
+	const linux, win = "mstnw/64240/1460/7/57/d", "mnwnns/64240/1460/8/120/d"
+	for _, x := range []struct{ older, syn, sev, text string }{
+		{linux, "", "ok", `"older_only":`},
+		{linux, linux, "ok", "SYNs read alike in both layouts"},
+		{linux, win, "warn", "$cfm_syn said something else"},
+	} {
+		edgenative.SYN.See(x.older, x.syn)
+		var sev severityTracker
+		f := nativeFPFinding(context.Background(), "cfm-edge", &sev)
+		b, _ := json.Marshal(f)
+		if f["severity"] != x.sev || !strings.Contains(string(b), x.text) {
+			t.Errorf("%s / %s: %s, want %s with %q", x.older, x.syn, b, x.sev, x.text)
+		}
+	}
+}

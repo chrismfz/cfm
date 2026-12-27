@@ -73,7 +73,7 @@ package webdetector
 //	                themselves, which the challenge answers 302: chal tells
 //	                them apart), any with a site cookie, the most cookies
 //	                on one
-//	ja4n tcpfp      the last JA4N and SYN (the JA4T part) seen
+//	ja4n tcpfp      the last JA4N and SYN (tlsfp.SYNStack) seen
 //	qtp             the last QUIC transport parameters' fingerprint seen
 //	                (cfm-edge's $cfm_qtp; HTTP/3 connections only)
 //	relay_n relay syn_n syn_mis  connections with a relay reading, of
@@ -131,6 +131,7 @@ import (
 
 	"cfm/internal/ipkey"
 	"cfm/internal/logging"
+	"cfm/internal/tlsfp"
 )
 
 const (
@@ -427,7 +428,7 @@ func (l *clientLedgerT) book(rec LogRec, key clientKey, at time.Time) (opened *c
 		v.qtp = strings.Clone(rec.QTP)
 	}
 	if rec.TCPFP != "" {
-		if j, _, _ := strings.Cut(rec.TCPFP, "/"); j != v.tcpfp {
+		if j := tlsfp.SYNStack(rec.TCPFP); j != v.tcpfp {
 			v.tcpfp = strings.Clone(j)
 		}
 		if mis, known := synMismatch(uaOSFamily(rec.UA), synFamily(rec.TCPFP)); known {

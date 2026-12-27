@@ -11,8 +11,8 @@ import (
 )
 
 const (
-	osLieLinuxSYN = "64240_2-4-8-1-3_1460_7/49/d"
-	osLieWinSYN   = "64240_2-1-3-1-1-4_1460_8/52/d"
+	osLieLinuxSYN = "mstnw/64240/1460/7/49/d"
+	osLieWinSYN   = "mnwnns/64240/1460/8/52/d"
 	// The techking.gr farm's report: three pixels, two pointer events.
 	osLieFarm = `{"v":1,"wd":false,"glr":"ANGLE (Intel, Intel(R) UHD Graphics 630)","ow":1920,"oh":1040,"ptr":2,"tch":0,"key":0,"mv":3,"hc":8,"tz":"America/New_York","fnt":0,"vc":0,"vl":1}`
 	osLieMove = `{"v":1,"wd":false,"glr":"ANGLE (Intel, Intel(R) UHD Graphics 630)","ow":1920,"oh":1040,"ptr":40,"tch":0,"key":0,"mv":700,"hc":8,"tz":"America/New_York","fnt":0,"vc":0,"vl":1}`

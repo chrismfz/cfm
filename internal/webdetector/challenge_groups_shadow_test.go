@@ -404,8 +404,8 @@ func TestWouldGroupPre_Stack(t *testing.T) {
 	const (
 		relayRTT  = "900000/60000/9000/0"
 		directRTT = "20000/15000/3000/0"
-		winSYN    = "64240_2-1-3-1-1-4_1460_8/128/d" // the Linux UA's mismatch
-		linuxSYN  = "64240_2-4-8-1-3_1460_7/64/d"
+		winSYN    = "mnwnns/64240/1460/8/128/d" // the Linux UA's mismatch
+		linuxSYN  = "mstnw/64240/1460/7/64/d"
 	)
 	st := withGroupStore(t)
 	now := time.Now().UTC()
@@ -430,7 +430,7 @@ func TestWouldGroupPre_Stack(t *testing.T) {
 		"neither":            {"203.0.113.4", directRTT, linuxSYN, " c_relay=0 c_syn_mis=0", ""},
 		"not reported":       {"203.0.113.5", "", "", " c_relay=- c_syn_mis=-", ""},
 		"no TCP figure":      {"203.0.113.6", "900000/-/-/-", "", " c_relay=- c_syn_mis=-", ""},
-		"unknown SYN":        {"203.0.113.7", "", "65535_2-4-8_1460_6/64/d", " c_relay=- c_syn_mis=-", ""},
+		"unknown SYN":        {"203.0.113.7", "", "mst/65535/1460/6/64/d", " c_relay=- c_syn_mis=-", ""},
 		"malformed values":   {"203.0.113.8", "900000/60000/9000/0&x=1", "64240_2-1-3-1-1-4_1460_8/128/d x", " c_relay=- c_syn_mis=-", ""},
 	} {
 		lines = nil

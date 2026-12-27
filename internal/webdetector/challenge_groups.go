@@ -27,7 +27,7 @@ package webdetector
 // The rejects' stack (2026-12-13): relay (tls_rtt) and SYN
 // family mismatch (tcpfp against the UA's OS), the same definitions as the
 // vhost readings (stack_readings.go), as shares of the rejects that carried
-// them, and the SYN layouts (JA4T part of tcpfp) as a set. Per client they
+// them, and the SYNs (tlsfp.SYNStack) as a set. Per client they
 // separate: on the 12-13 reads people with input showed 0-5 % SYN mismatch,
 // farm passes ~50 % (the vhost-level share does not: bots fill every
 // vhost). The groups' pre-challenge key (G1c) and the group challenge read
@@ -60,6 +60,7 @@ import (
 	"time"
 
 	"cfm/internal/ipkey"
+	"cfm/internal/tlsfp"
 )
 
 const (
@@ -115,7 +116,7 @@ type groupObs struct {
 	h2fp      string
 	ja4       string
 	ja4n      string // JA4 without the resumption extensions: the same stack fresh or resumed
-	tcpfp     string // the SYN's JA4T part of tcpfp ("-" none)
+	tcpfp     string // the SYN without TTL and flags, tlsfp.SYNStack ("-" none)
 	relay     int8   // tls_rtt: 1 a relay, 0 direct, -1 not read (no figure, or no TCP one)
 	relayUnk  bool   // tls_rtt carried, without the TCP figure
 	synMis    int8   // the UA's OS against the SYN family: 1 mismatch, 0 agree, -1 unknown
@@ -393,7 +394,7 @@ func groupObsOf(s ChallengeSolve, sig *humanitySignals, at time.Time) groupObs {
 		}
 	}
 	if s.TCPFP != "" {
-		if j, _, _ := strings.Cut(s.TCPFP, "/"); j != "" {
+		if j := tlsfp.SYNStack(s.TCPFP); j != "" {
 			o.tcpfp = cutUTF8(j, 64)
 		}
 		if mis, known := synMismatch(uaOSFamily(strings.ToLower(s.UA)), synFamily(s.TCPFP)); known {
@@ -1067,8 +1068,11 @@ func sanitizeGroupEntry(e *groupEntry) {
 		}
 		cs := map[string]int{}
 		for k, n := range set {
-			if len(cs) < groupMaxSet {
-				cs[k] = n
+			if name == "tcpfp" { // one written in the older layout
+				k = tlsfp.SYNStackAs(k)
+			}
+			if _, ok := cs[k]; ok || len(cs) < groupMaxSet {
+				cs[k] += n
 			}
 		}
 		sets[name] = cs
