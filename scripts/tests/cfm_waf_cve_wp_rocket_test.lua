@@ -430,7 +430,7 @@ do
   end
   check(same, "%0a / %0d: one pass leaves what the repeated replace leaves")
   check(nested > 500, "%0a / %0d: enough values where one removal forms another (" .. nested .. ")")
-  local long = ("ab%0%0ac"):rep(3000) .. "%0a" .. ("x"):rep(5000)
+  local long = ("ab%0%0aac"):rep(3000) .. "%0a" .. ("x"):rep(5000)
   check(D(long) == deep_replace(long), "%0a / %0d: a value longer than one piece")
 end
 
