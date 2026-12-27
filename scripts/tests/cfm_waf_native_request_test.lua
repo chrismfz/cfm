@@ -51,7 +51,8 @@ local IDS = { 101, 102, 103, 104, 201, 202, 302, 306, 308, 310, 312, 313, 314, 3
               301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605, 606, 611,
               701, 702, 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017,
               10018, 10019, 10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
-              10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040, 10041, 10044, 338, 339, 10045 }
+              10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040, 10041, 10044, 338, 339, 10045,
+              337, 418, 419, 420, 501, 502, 510, 511, 512, 531 }
 table.sort(IDS)
 local NAME = req.MODE
 for _, id in ipairs(IDS) do
@@ -71,7 +72,8 @@ local function engine(r, i, o)
   got = { r = r, size = i.size, out = o.size, max = i.max_headers, method = str(i.method), uri = str(i.uri),
           raw = str(i.raw_uri), query = str(i.query), host = str(i.host), cookie = str(i.cookie),
           body = str(i.body), budget = tonumber(i.body_budget), flags = i.body_flags, reserved = i.reserved,
-          read = tonumber(i.body_read) }
+          read = tonumber(i.body_read), client = str(i.client), peer = str(i.peer), facts = str(i.facts),
+          who = i.client_flags, reserved2 = i.reserved2 }
   if say.ret then return say.ret end
   if say.raise then error(say.raise) end
   local hits, nr = say.hits or {}, say.nr or {}
@@ -87,13 +89,32 @@ local function engine(r, i, o)
   return #hits + #nr
 end
 local function all_loaded(set, len) return (set == nil and len == 0) and 1 or 0 end
+-- the engine's count of a login: `rate_says` when set, else one more each time
+local rated, rate_says = {}, nil
+local function rate(rule, kind, kind_len, client, client_len, window)
+  local key = rule .. " " .. kind:sub(1, kind_len) .. " " .. client:sub(1, client_len) .. " " .. window
+  rated[key], rated.n = (rated[key] or 0) + 1, (rated.n or 0) + 1
+  return rate_says or rated[key]
+end
+-- which addresses are a trusted proxy's; the counters' dictionary
+local sip = require("cfm_selfip")
+local PROXY = "172.70.1.1"
+sip.is_trusted_proxy = function(ip) return ip == PROXY end
+local dict
+local function new_dict()
+  local v = {}
+  return { incr = function(_, k, by) if not v[k] then return nil, "not found" end v[k] = v[k] + by return v[k] end,
+           add = function(_, k, x) if v[k] then return false, "exists" end v[k] = x return true end,
+           get = function(_, k) return v[k] end, set = function(_, k, x) v[k] = x return true end }
+end
 local function fresh(loaded)
-  req._set(engine, loaded or all_loaded, function() return "the request" end)
+  req._set(engine, loaded or all_loaded, function() return "the request" end, rate)
+  rated, dict = {}, new_dict()
   calls, now = 0, now + 60000 -- a window and a minute no other case used
 end
 local function ask(c, answer)
   say = answer or {}
-  c.method, c.args, c.ip = c.method or "GET", c.args or "", "192.0.2.1"
+  c.method, c.args, c.ip, c.shdict = c.method or "GET", c.args or "", c.ip or "192.0.2.1", c.shdict or dict
   c.headers = c.headers or {}
   return waf.check(c)
 end
@@ -137,6 +158,20 @@ do
     check(got.flags == want and got.reserved == 0 and got.read == 32768 and got.read == det.BODY_CUT,
       "the body's flags: " .. got.flags .. ", want " .. want .. "; read " .. got.read)
   end
+  -- who the client is, and cfm_body's line as it came
+  ask({ uri = "/a", ip = PROXY, peer = "172.70.2.2", body_facts_line = "enc=mp a" })
+  check(got.client == PROXY and got.peer == "172.70.2.2" and got.who == 1 and got.facts == "enc=mp a" and got.reserved2 == 0,
+    "the client is a proxy: " .. tostring(got.client) .. ", " .. got.who)
+  ask({ uri = "/a" })
+  check(got.client == "192.0.2.1" and got.peer == nil and got.who == 0 and got.facts == nil, "a client of its own")
+  -- where the proxies' addresses cannot be read 337's twin says nothing, and neither may the engine
+  local was = sip.is_trusted_proxy
+  sip.is_trusted_proxy = function() return nil end
+  fresh()
+  ask({ uri = "/a", ip = PROXY, peer = PROXY })
+  check(got.client == nil and got.who == 0, "no list of proxies: no client")
+  sip.is_trusted_proxy = was
+  fresh()
   -- the body burn-in's second pass is the same request
   local n = calls
   ask({ uri = "/a", burnin_pass = true })
@@ -285,6 +320,29 @@ do
     [10041] = { parts("/customer/address_file/upload", "", { { "a", "a.txt", 'x|O:3:"abc":0:{}' } }), "SESSION_OBJECT" },
     [10044] = { parts(AJAX, "", { { "action", nil, "add_custom_font" }, { "f", "a.zip", "" } }), "ANON" },
   }) do HIT[id] = { t[1], t[2], "", t[3] or t[2], t[4] } end
+  local function facts(line)
+    local c = post("/", "a=1")
+    c.body_facts_line, c.body_facts = line, det.parse_body_facts(line)
+    return c
+  end
+  local function rpc(name) return { uri = "/xmlrpc.php", method = "POST", headers = {},
+    body = "<methodCall><methodName>" .. name .. "</methodName></methodCall>" } end
+  -- the engine's tag, the twin's words, the number
+  for id, t in pairs({
+    [337] = { { uri = "/", ip = PROXY, peer = PROXY, headers = { ["cf-worker"] = "a.dev" } }, "NOCLIENT", "NOCLIENT:CFW", 1 },
+    [418] = { (facts("enc=mp n=1 past=1 pm=1 F:a:.jpg:image/jpeg:other:70000!php_tag+past_php_tag+sg_get+past_sg_get")), "X" },
+    [419] = { (facts("enc=mp n=1 F:a:.php:image/jpeg:jpeg:70000~mm")), "DISGUISE" },
+    [420] = { (facts("enc=mp n=1 glued=1 F:a:.jpg:image/jpeg:jpeg:70000")), "GLUED" },
+    [501] = { post("/wp-login.php", "log=a&pwd=b"), "AUTH_WP_LOGIN" },
+    [502] = { { uri = "/wp-login.php", method = "HEAD", headers = VIEW }, "AUTH_WP_LOGIN_HEAD", "AUTH_WP_LOGIN_HEAD:COUNTS" },
+    [510] = { rpc("system.multicall"), "AUTH_WP_XMLRPC_MULTICALL" },
+    [511] = { rpc("pingback.ping"), "AUTH_WP_XMLRPC_PINGBACK", "AUTH_WP_XMLRPC_PINGBACK:REAL", 1 },
+    [512] = { rpc("wp.getUsersBlogs"), "AUTH_WP_XMLRPC_POST_BURST" },
+    [531] = { { uri = "/", args = "add_to_wishlist=9", headers = { ["user-agent"] = "Mozilla/5.0 musical_ly" } }, "NO_REFERER",
+              "NO_REFERER+IN_APP", 1 },
+  }) do HIT[id] = { t[1], t[2], "", t[3] or t[2], t[4] } end
+  HIT[418][2] = det.detect_body_facts_past(HIT[418][1].body_facts, "/", "")
+  HIT[418][4] = HIT[418][2]
   HIT[10020] = { copy(HIT[10018][1]), "LOSTPASSWORD", "", "LOSTPASSWORD" }
   HIT[10020][1].cookie = LOGIN
 end
@@ -308,6 +366,15 @@ for id, t in pairs(HIT) do
   local clean = { uri = "/a", headers = id == 602 and { host = "a.gr" } or {} }
   -- these run on a POST with a body only
   if id == 304 or id == 307 or id == 330 or POSTED[id] then clean.method, clean.body = "POST", "a=1" end
+  -- and 337 where the connection's address is known, 418 to 420 where cfm_body said something
+  if id == 337 then clean.peer = "192.0.2.1" end
+  if id >= 418 and id <= 420 then
+    clean = copy(HIT[id][1])
+    clean.body_facts_line = "enc=mp n=1 F:a:.jpg:image/jpeg:jpeg:700"
+    clean.body_facts = det.parse_body_facts(clean.body_facts_line)
+  end
+  -- the first of those that count is no hit yet
+  local first = (id == 501 or id == 502 or id == 512) and "none" or "logonly"
   local function one(c, answer)
     fresh()
     set_only({ id, other or nil })
@@ -318,7 +385,7 @@ for id, t in pairs(HIT) do
   end
   local s = "rule " .. id
   local c, n, r = one(t[1], { hits = { { id, t[2], t[3], t[5] } } })
-  check(c == "agree1" and n == 0 and r == "logonly" and req._sum.clean == nil and req._sum.asked == 1,
+  check(c == "agree1" and n == 0 and (r or "none") == first and req._sum.clean == nil and req._sum.asked == 1,
     s .. ", agree: " .. c .. ", " .. n .. " lines, " .. tostring(r))
   local line
   c, n, r, line = one(t[1], {})
@@ -402,17 +469,17 @@ do
   local max = cfg.max_scan_len
   set_only({ 101, 312, 602 })
   local BY_LINE = "101,103,301,302,303,304,305,306,307,309,318,319,320,322,323,324,"
-    .. "325,326,327,328,329,330,331,332,333,334,335,339,503,530,601,605,606,611,701,702,"
+    .. "325,326,327,328,329,330,331,332,333,334,335,339,503,530,531,601,605,606,611,701,702,"
     .. "10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043,10044,10045"
   local BY_ARGS = "301,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,322,"
-    .. "323,324,325,326,327,328,330,331,334,335,339,601,605,606,611,701,702,801,"
+    .. "323,324,325,326,327,328,330,331,334,335,339,510,511,512,601,605,606,611,701,702,801,"
     .. "10001,10002,10003,10005,10006,10008,10009,10014,10016"
   local BOTH = "101,103,301,302,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,320,"
-    .. "322,323,324,325,326,327,328,329,330,331,332,333,334,335,339,503,530,601,605,606,611,701,702,801,"
+    .. "322,323,324,325,326,327,328,329,330,331,332,333,334,335,339,503,510,511,512,530,531,601,605,606,611,701,702,801,"
     .. "10001,10002,10003,10005,10006,10008,10009,10011,10014,10016,10017,10018,10019,10020,10029,10030,"
     .. "10034,10035,10036,10042,10043,10044,10045"
-  for _, c in ipairs({ { 4096, max, 59, BY_LINE, "", "lua_only1" }, { len, 1024, 65, BY_ARGS, "lua_only1", "" },
-                       { len, 4096, 65, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 42, BOTH, "", "" } }) do
+  for _, c in ipairs({ { 4096, max, 68, BY_LINE, "", "lua_only1" }, { len, 1024, 72, BY_ARGS, "lua_only1", "" },
+                       { len, 4096, 72, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 48, BOTH, "", "" } }) do
     cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
     fresh()
     ask({ uri = "/b", args = "f=../../a&b=1;wget x" }, {})
@@ -639,7 +706,7 @@ do
   now = now + 1
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=108 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=118 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
@@ -684,6 +751,8 @@ do
     [10021] = "te= ct=multipart/form-data; boundary=x", [10022] = "cl= te= ct=multipart/form-data",
     [10028] = "te= ct=application/json", [10033] = "te= ct=multipart/form-data", [10038] = "te= ct=application/json",
     [10039] = "te= ct=multipart/form-data", [338] = "cl= te= ct=", [10045] = "accept= session=0 login=0 cl= te= ct=",
+    [337] = "ip=172.70.1.1 peer=172.70.1.1", [418] = "enc=mp n=1 past=1", [419] = "enc=mp n=1 F:a", [420] = "enc=mp n=1 glued=1",
+    [501] = "cl= te= ct=application/x-www-form", [502] = "Mozilla", [510] = "cl= te= ct=", [511] = "cl= te= ct=", [512] = "cl= te= ct=",
     [613] = "ct=a/b", [10023] = "ua=php2shell-1 ct=",
   }
   for _, id in ipairs(IDS) do
@@ -709,6 +778,87 @@ do
   n = #logged
   for _ = 1, 50 do ask({ uri = "/.env" }, {}) end
   check(#lines("rule=104", n) == 30 and counts(104) == "lua_only50", "the cap: " .. #lines("rule=104", n))
+end
+
+-- ── The rules that count: the engine's count beside the Lua's ───────────────
+do
+  local function n_of(id)
+    local c, out = req._sum["n" .. id] or {}, {}
+    for _, k in ipairs({ "same", "other", "verdict", "none" }) do if c[k] then out[#out + 1] = k .. c[k] end end
+    return table.concat(out, " ")
+  end
+  for id, t in pairs({ [501] = { "auth_window_sec", "AUTH_WP_LOGIN", 20, 8 }, [502] = { "auth_wp_login_head_window_sec", "AUTH_WP_LOGIN_HEAD", 20, 3 },
+                       [512] = { "xmlrpc_post_window_sec", "AUTH_WP_XMLRPC_POST_BURST", 60, 6 } }) do
+    fresh()
+    set_only({ id })
+    local s, last = "rule " .. id .. "'s count: ", nil
+    local answer = { hits = { { id, t[2], "" } } }
+    for i = 1, t[4] do
+      local _, r = ask(copy(HIT[id][1]), answer)
+      check((r ~= nil) == (i == t[4]), s .. "the Lua's verdict at " .. i)
+    end
+    check(n_of(id) == "same" .. t[4] and counts(id) == "agree" .. t[4] and rated[id .. " " .. t[2] .. " 192.0.2.1 " .. t[3] * 1000] == t[4],
+      s .. n_of(id) .. ", " .. counts(id))
+    -- an IPv6 client is its /64
+    ask(setmetatable({ ip = "2001:db8:1:2::9" }, { __index = copy(HIT[id][1]) }), answer)
+    check(rated[id .. " " .. t[2] .. " 2001:db8:1:2::/64 " .. t[3] * 1000] == 1, s .. "an IPv6 client")
+    -- another count, on this side of the limit and on the other; none
+    fresh()
+    for _, c in ipairs({ { 2, "other1" }, { 99, "other1 verdict1" }, { -3, "other1 verdict1 none1" } }) do
+      rate_says = c[1]
+      ask(copy(HIT[id][1]), answer)
+      check(n_of(id) == c[2], s .. c[1] .. ": " .. n_of(id))
+    end
+    rate_says = nil
+    local from = #logged
+    now = now + 600
+    ask({ uri = "/a" }, {})
+    last = lines("waf_request_summary", from)[1]
+    check(last and last:find(" r" .. id .. "=3/0/0/0/0/0 n" .. id .. "=0/1/1/1$"), s .. tostring(last))
+    -- the operator's own window
+    local was = cfg[t[1]]
+    cfg[t[1]] = 7
+    fresh()
+    ask(copy(HIT[id][1]), answer)
+    check(rated[id .. " " .. t[2] .. " 192.0.2.1 7000"] == 1, s .. "the window as configured")
+    cfg[t[1]] = was
+    -- only what both sides say counts, and nothing where nothing may
+    fresh()
+    ask(copy(HIT[id][1]), {})
+    ask({ uri = "/a" }, answer)
+    ask(setmetatable({ critical_only = true }, { __index = copy(HIT[id][1]) }), answer)
+    check(rated.n == nil and n_of(id) == "", s .. "counted: " .. tostring(rated.n))
+    -- an engine without the call
+    req._set(engine, all_loaded, function() end)
+    ask(copy(HIT[id][1]), answer)
+    check(counts(id) == "agree1" and n_of(id) == "", s .. "an older engine")
+  end
+  -- 512 does not count what 511 stops, and the engine is not asked to
+  fresh()
+  set_only({ 511, 512 })
+  waf.set_rule(NAME[511], "block")
+  ask(copy(HIT[511][1]), { hits = { { 511, "AUTH_WP_XMLRPC_PINGBACK", "", 1 }, { 512, "AUTH_WP_XMLRPC_POST_BURST", "" } } })
+  check(counts(511) == "agree1" and counts(512) == "not_run1" and rated.n == nil, "a pingback stopped: " .. counts(512))
+  -- Jetpack by its words and its address is none of 510 to 512; by its words alone it is
+  for _, id in ipairs({ 510, 511, 512 }) do
+    for ip, want in pairs({ ["192.0.64.1"] = "", ["192.0.2.1"] = "agree1" }) do
+      fresh()
+      set_only({ id })
+      ask(setmetatable({ ip = ip, args = "for=jetpack" }, { __index = copy(HIT[id][1]) }),
+        { hits = { { id, HIT[id][2], "", id == 511 and 3 or 2 } } })
+      check(det.is_jetpack_ip(ip) == (want == "") and counts(id) == want, id .. " of Jetpack from " .. ip .. ": " .. counts(id))
+    end
+  end
+  -- a call whose method cannot be seen is 510's, whatever 510 is set to
+  fresh()
+  set_only({ 510 })
+  ask({ uri = "/xmlrpc.php", method = "POST", headers = {}, body = ("x"):rep(32768) }, { hits = { { 510, "AUTH_WP_XMLRPC_HIDDEN_METHOD", "" } } })
+  check(counts(510) == "agree1", "a hidden method: " .. counts(510))
+  -- a wishlist's link that 530 counted is not 531's
+  fresh()
+  set_only({ 530, 531 })
+  ask({ uri = "/", args = "add-to-cart=1&add_to_wishlist=9", headers = VIEW }, { hits = { { 530, "NO_REFERER", "" }, { 531, "NO_REFERER", "" } } })
+  check(counts(530) == "agree1" and counts(531) == "not_run1", "530 and 531: " .. counts(530) .. ", " .. counts(531))
 end
 
 if fails > 0 then

@@ -22,6 +22,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 
+- **The last ten WAF rules in shadow in cfm-edge's native engine (engine 14):** 337, 418, 419,
+  420, 501, 502, 510, 511, 512 and 531. The Lua still decides and still counts the logins and the
+  XML-RPC calls; the engine keeps its own count beside it, and the summary line in the edge log
+  compares the two (`n501=`, `n502=`, `n512=`, `docs/waf.md`). 145 rules are now compared, every
+  one CFM has but 311, which no request can hit. An older cfm-edge leaves these out, which is
+  no fault.
 - **Rules 338, 339 and 10045 in shadow in cfm-edge's native engine (engine 13)**, the three of
   2026-12-27 (base64 inside base64, `2>&1` in the query, YOOtheme's customizer). The Lua
   still decides. 135 rules are now compared. An older cfm-edge leaves these out, which is no

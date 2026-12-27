@@ -11,11 +11,13 @@
 -- registers them), and 10001 to 10003, 10014, 10016, 10021, 10022, 10024,
 -- 10027, 10028, 10031, 10033, 10038 to 10041 and 10044 (engine 12: uploads, PHP's multipart
 -- reader, Magento), and 338, 339 and 10045 (engine 13: base64 inside base64, a shell's
--- redirection in the query, YOOtheme's customizer) since 2026-12-27. RULES below holds them; cfm_waf.lua's
+-- redirection in the query, YOOtheme's customizer), and 337, 418 to 420, 501, 502, 510 to
+-- 512 and 531 (engine 14: who the client is, cfm-edge's body facts, logins and XML-RPC, a
+-- wishlist's link) since 2026-12-27. RULES below holds them; cfm_waf.lua's
 -- CFG.native_source switches each.
 --
 -- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
--- These would be 109 on every GET, so they go another way:
+-- These would be 119 on every GET, so they go another way:
 --   ask()     one call where check() starts. 0 is "none of the rules this worker loaded
 --             hit", the answer of nearly every request;
 --   the twins run as ever, and each leaves its answer in check()'s `st`, by rule id:
@@ -36,6 +38,12 @@
 -- No line at all: this worker did not ask (an older cfm-edge, `cfm edge waf off`, the rules
 -- left out), which edge_health's waf-native-rules says, or its engine cannot say which
 -- rules it loaded, which start() logs.
+--
+-- 501, 512 and a HEAD of 502 count: the engine says that a request counts and as what, which
+-- is compared as a hit is, and cfm_waf_rate_v1 counts it for the Lua. The Lua goes on
+-- counting by itself, and decides. The two counts are compared apart, at the line's end:
+--     n<id>=<the same>/<another>/<another, and on the other side of the threshold>/<not counted>
+-- A few of the second are no fault: the two windows end some milliseconds apart.
 --
 -- A bug here costs the comparison, never the request: both calls are caught, and after
 -- MAX_ERRORS a worker asks no more.
@@ -59,6 +67,9 @@ local function counted(sep)
   return function(tag, _, _, n) return n > 0 and tag .. sep .. n or tag end
 end
 -- 503's tag is two words: the screen or the route, and what is wrong with how it was asked
+-- 510 to 512: the request says it is Jetpack's (2), and it is: which addresses are, is known
+-- here only
+local function from_jetpack(ctx, n) return n >= 2 and det.is_jetpack_ip(ctx.ip) end
 local XSCREEN = { "CROSS_SITE", "FRAME", "FROM", "NO_ACTIVATION", "NO_REFERER", "SCRIPT" }
 local RULES = {
   -- the engine knows /remote.php/ and /cpsess<N>/; the host that is cPanel's web disk
@@ -215,6 +226,25 @@ local RULES = {
   [338] = same,
   [339] = same,
   [10045] = same,
+  -- who the client is; 1: the request says that it comes from a Worker
+  [337] = function(tag, _, _, n) return n == 1 and tag .. ":CFW" or tag end,
+  -- cfm-edge's body facts, from the line as cfm.lua read it
+  [418] = same,
+  [419] = same,
+  [420] = same,
+  -- these three and 502's HEAD say that the request counts (COUNTED)
+  [501] = same,
+  [512] = function(tag, _, ctx, n) return not from_jetpack(ctx, n) and tag or nil end,
+  -- 1: a hit by itself
+  [502] = function(tag, _, _, n) return n == 0 and tag .. ":COUNTS" or tag end,
+  [510] = function(tag, _, ctx, n) return not from_jetpack(ctx, n) and tag or nil end,
+  -- 1: the call WordPress makes
+  [511] = function(tag, _, ctx, n)
+    if from_jetpack(ctx, n) then return nil end
+    return n % 2 == 1 and tag .. ":REAL" or tag
+  end,
+  -- 1: a browser inside an app
+  [531] = function(tag, _, _, n) return n == 1 and tag .. "+IN_APP" or tag end,
 }
 _M.RULES = RULES
 -- Their twins walk the headers in no fixed order: of two that match either may be named,
@@ -246,10 +276,10 @@ end
 -- Most of those on the request as a whole read the text made of all of it, the query to
 -- uri_scan_len; the others the first max_scan_len of the query and of the body.
 for _, id in ipairs({ 329, 333, 503, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10035, 10036, 10042,
-                      10043, 10044, 10045 }) do
+                      10043, 10044, 10045, 531 }) do
   BY_LINE[id] = true
 end
-for _, id in ipairs({ 10001, 10002, 10003, 10005, 10006, 10008, 10009, 10014, 10016 }) do BY_ARGS[id] = true end
+for _, id in ipairs({ 10001, 10002, 10003, 10005, 10006, 10008, 10009, 10014, 10016, 510, 511, 512 }) do BY_ARGS[id] = true end
 -- 10030 reads a body that is JSON and does not say so to JSON's length (a number: the
 -- twin's body_budget() takes nothing else).
 local JSON_READ = 32768
@@ -307,7 +337,11 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [10038] = "rule_cve_magento_cosmicsting", [10039] = "rule_cve_magento_sessionreaper",
                [10040] = "rule_cve_magento_sessionreaper_elsewhere", [10041] = "rule_cve_magento_sessionreaper_held",
                [10044] = "rule_cve_tatsu_font_upload", [338] = "rule_b64_nested",
-               [339] = "rule_cmd_payload_shell_redirect", [10045] = "rule_cve_yootheme_customizer" }
+               [339] = "rule_cmd_payload_shell_redirect", [10045] = "rule_cve_yootheme_customizer",
+               [337] = "rule_cf_noclient", [418] = "rule_body_facts_past", [419] = "rule_body_facts_disguise",
+               [420] = "rule_body_facts_glued", [501] = "rule_auth_burst", [502] = "rule_auth_wp_checks",
+               [510] = "rule_xmlrpc_multicall", [511] = "rule_xmlrpc_pingback", [512] = "rule_xmlrpc_post_burst",
+               [531] = "rule_wc_wishlist_get_crawl" }
 _M.MODE = MODE
 -- why= of a rule: what it read, of the path as it was sent (without the query) and the
 -- headers
@@ -323,6 +357,7 @@ local function fetched(_, h)
   return "site=" .. header(h, "sec-fetch-site"):sub(1, 20) .. " mode=" .. header(h, "sec-fetch-mode"):sub(1, 20)
     .. " dest=" .. header(h, "sec-fetch-dest"):sub(1, 20) .. " ref=" .. header(h, "referer"):match("^[^?#]*")
 end
+local function facts(_, _, ctx) return ctx.body_facts_line or "" end
 -- never 308's, 10004's, 10025's or 10032's: the value is a cookie or a credential
 local WHY = {
   [103] = raw_path, [10026] = raw_path,
@@ -337,7 +372,10 @@ local WHY = {
       .. " session=" .. (c:find("%f[%x]" .. ("%x"):rep(32) .. "=") and 1 or 0)
       .. " login=" .. (c:find("joomla_user_state=logged_in", 1, true) and 1 or 0) .. " " .. sent(_, h)
   end,
-  [336] = ua, [201] = ua, [202] = ua,
+  [336] = ua, [201] = ua, [202] = ua, [502] = ua,
+  [337] = function(_, _, ctx) return "ip=" .. tostring(ctx.ip) .. " peer=" .. tostring(ctx.peer) end,
+  [418] = facts, [419] = facts, [420] = facts,
+  [501] = sent, [510] = sent, [511] = sent, [512] = sent,
   [411] = function(_, h) return "cl=" .. header(h, "content-length"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
   [604] = ct, [613] = ct,
   [10023] = function(_, h) return "ua=" .. header(h, "user-agent"):sub(1, 60) .. " ct=" .. header(h, "content-type") end,
@@ -359,6 +397,8 @@ typedef struct {
   size_t body_budget;
   uint32_t body_flags, reserved;
   size_t body_read;
+  cfm_waf_str_t client, peer, facts;
+  uint32_t client_flags, reserved2;
 } cfm_waf_request_t;
 typedef struct {
   uint32_t id, number, flags, offset;
@@ -370,6 +410,8 @@ typedef struct {
   const uint32_t *unread_id;
 } cfm_waf_answer_t;
 int cfm_waf_request_v1(void *r, const cfm_waf_request_t *in, cfm_waf_answer_t *out);
+int cfm_waf_rate_v1(uint32_t rule, const unsigned char *kind, size_t kind_len,
+                    const unsigned char *client, size_t client_len, uint32_t window_ms);
 ]]
 
 local ids = {}          -- the rules compared in this worker
@@ -377,8 +419,9 @@ local missing = {}      -- in shadow here, and the engine did not load them
 local apart = {}        -- loaded, and not compared: another limit here than there
 local started, on = false, false
 local errors = 0
-local ffi, C_ask, C_loaded, get_request, inp, out
-local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body -- inp's strings
+local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
+local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
+local is_trusted_proxy
 local sum = { window = -1 }
 _M._sum = sum -- for tests
 
@@ -387,6 +430,13 @@ local function log(...)
 end
 
 local COUNTS = { "asked", "clean", "more_headers", "no_answer", "raised", "error" }
+-- The rules that count: how long a window is and how many are a hit, as their twins read it
+local COUNTED = {
+  { 501, "auth_window_sec", 20, "auth_burst_threshold", 8 },
+  { 502, "auth_wp_login_head_window_sec", 20, "auth_wp_login_head_threshold", 3 },
+  { 512, "xmlrpc_post_window_sec", 60, "xmlrpc_post_threshold", 6 },
+}
+local RATE_SIDES = { "same", "other", "verdict", "none" }
 local SIDES = { "agree", "other_tag", "lua_only", "native_only", "nr", "not_run" }
 
 local function flush(w)
@@ -399,6 +449,14 @@ local function flush(w)
         local n = {}
         for i, k in ipairs(SIDES) do n[i] = c[k] or 0 end
         parts[#parts + 1] = "r" .. id .. "=" .. table.concat(n, "/")
+      end
+    end
+    for _, of in ipairs(COUNTED) do
+      local c = sum["n" .. of[1]]
+      if c then
+        local n = {}
+        for i, k in ipairs(RATE_SIDES) do n[i] = c[k] or 0 end
+        parts[#parts + 1] = "n" .. of[1] .. "=" .. table.concat(n, "/")
       end
     end
     local off = {}
@@ -446,6 +504,8 @@ local function start()
     local ok_l, l = pcall(function() return ffi.C.cfm_waf_loaded_v1 end)
     if not (ok_a and ok_l) then return end
     C_ask, C_loaded = a, l
+    local ok_r, r = pcall(function() return ffi.C.cfm_waf_rate_v1 end)
+    C_rate = ok_r and r or nil -- engine 14
   end
   for id in pairs(RULES) do
     if CFG.native_source[id] == "shadow" then
@@ -474,6 +534,9 @@ local function start()
   end
   i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body =
     inp.method, inp.uri, inp.raw_uri, inp.query, inp.host, inp.cookie, inp.body
+  i_client, i_peer, i_facts = inp.client, inp.peer, inp.facts
+  local ok_s, sip = pcall(require, "cfm_selfip")
+  is_trusted_proxy = ok_s and type(sip) == "table" and sip.is_trusted_proxy or nil
   on = true
 end
 
@@ -505,6 +568,14 @@ local function ask(ctx)
   inp.body_flags = (ctx.body_deferred == true and 1 or 0) + (ctx.body_unread == true and 2 or 0)
     + (ctx.no_body_length == true and 4 or 0)
   inp.body_read = det.BODY_CUT
+  -- nor one before 14 these. Without the ranges of the trusted proxies 337's twin does not
+  -- run, and is not told of here
+  local known = nil
+  if is_trusted_proxy then known = is_trusted_proxy(ctx.ip) end
+  give(i_client, known ~= nil and ctx.ip or nil)
+  give(i_peer, ctx.peer)
+  give(i_facts, ctx.body_facts_line)
+  inp.client_flags = known and 1 or 0
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
     count(n == -3 and "more_headers" or "no_answer")
@@ -520,6 +591,17 @@ local function ask(ctx)
   end
   for i = 0, out.unread - 1 do a.nr[out.unread_id[i]] = true end
   return a
+end
+
+-- The engine's count of a request that both sides say counts, beside the Lua's.
+local function count_too(of, kind, lua, ctx)
+  local id, window, limit = of[1], tonumber(CFG[of[2]] or of[3]) or of[3], tonumber(CFG[of[4]] or of[5]) or of[5]
+  if window < 1 then window = 1 end
+  local client = det.client_key(ctx.ip)
+  local n = C_rate(id, kind, #kind, client, #client, math.min(window * 1000, 86400000))
+  if n < 1 or not lua then return side("n" .. id, "none") end
+  if n == 1 then n = 0 end -- as window_count: the first only opens the window
+  side("n" .. id, n == lua and "same" or (n >= limit) == (lua >= limit) and "other" or "verdict")
 end
 
 local function settle(a, st, ctx)
@@ -539,7 +621,17 @@ local function settle(a, st, ctx)
       twin = twin or nil
       if tag and twin and same_hit(id, tag, twin) then tag = twin end
       side(id, tag == twin and "agree" or tag and twin and "other_tag" or twin and "lua_only" or "native_only")
-      if tag ~= twin then parity(id, twin, tag, ctx.host, ctx.uri, WHY[id], ctx.raw_uri, ctx.headers or {}) end
+      if tag ~= twin then
+        local why = WHY[id]
+        parity(id, twin, tag, ctx.host, ctx.uri, why and function(raw, h) return why(raw, h, ctx) end, ctx.raw_uri,
+          ctx.headers or {})
+      end
+    end
+  end
+  if st.count and C_rate and a ~= 0 then
+    for _, of in ipairs(COUNTED) do
+      local h, lua = a.hits[of[1]], st.count[of[1]]
+      if h and lua ~= nil then count_too(of, h[1], lua, ctx) end
     end
   end
   if not any then count("clean") end
@@ -585,10 +677,10 @@ function _M.init(cfg, detectors, utils, native_parity, native_clean)
 end
 
 -- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the
--- C functions, request_fn() the request. Starts the worker anew.
-function _M._set(ask_fn, loaded_fn, request_fn)
+-- C functions, request_fn() the request, rate_fn as cfm_waf_rate_v1. Starts the worker anew.
+function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
   ffi = require("ffi")
-  C_ask, C_loaded, get_request = nil, nil, nil
+  C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
   started, on, errors, ids, missing, apart = false, false, 0, {}, {}, {}
   for k in pairs(sum) do sum[k] = nil end
   sum.window = -1

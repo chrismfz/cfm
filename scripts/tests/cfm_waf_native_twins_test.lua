@@ -431,6 +431,89 @@ do
     end
   end
 end
+-- Who the client is, what cfm_body says, logins and XML-RPC, a wishlist (engine 14), the same
+-- way (waf_native_clients.tsv). In front of the body: `unread` or nothing, the client's
+-- address, the connection's, `1` where the client is a trusted proxy, cfm_body's line.
+do
+  local ffi = require("ffi")
+  for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
+  local IDS = { 337, 418, 419, 420, 501, 502, 510, 511, 512, 531 }
+  for _, id in ipairs(IDS) do waf.set_rule(req.MODE[id], "logonly") end
+  local said, hit, given, proxy = nil, ffi.new("cfm_waf_hit_t[?]", #IDS), nil, nil
+  local function str(s) return s.data ~= nil and ffi.string(s.data, s.len) or "" end
+  local function engine(_, i, o)
+    given = table.concat({ str(i.client), str(i.peer), i.client_flags, str(i.facts), i.body_flags }, " ")
+    for n, h in ipairs(said) do
+      local c = hit[n - 1]
+      c.id, c.number, c.tag.data, c.tag.len, c.value.data, c.value.len = h.id, h.number, h.tag, #h.tag, nil, 0
+    end
+    o.hits, o.unread, o.hit, o.unread_id = #said, 0, hit, nil
+    return #said
+  end
+  local sip = require("cfm_selfip")
+  local was = sip.is_trusted_proxy
+  sip.is_trusted_proxy = function(ip) return ip:lower() == proxy end
+  local hits, n, counted = {}, 0, 0
+  for l in io.lines("scripts/tests/fixtures/waf_native_clients.tsv") do
+    if l:sub(1, 1) ~= "#" then
+      local h, want = l:match("^(%x+)\t(.*)$")
+      assert(h, "a line this test cannot read: " .. l:sub(1, 80))
+      said = {}
+      for id, tag, num in want:gmatch("(%d+)=([A-Z0-9_]+)/?(%d*)") do
+        id = tonumber(id)
+        said[#said + 1] = { id = id, tag = tag, number = tonumber(num) or 0 }
+        hits[id] = (hits[id] or 0) + 1
+      end
+      local s, at, part = unhex(h), 1, {}
+      for i = 1, 6 do
+        local len, e = s:match("^(%d+):()", at)
+        at = e + len
+        part[i] = s:sub(e, at - 1)
+      end
+      local is, ip, peer, body = part[1], part[2], part[3], part[6]
+      if ip == "" then ip = "203.0.113.9" end -- the edge always has one
+      proxy = part[4] == "1" and ip:lower() or nil
+      local line = part[5] ~= "" and part[5] or nil
+      local rated
+      req._set(engine, function() return 1 end, function() return "the request" end, function() rated = true return 1 end)
+      headed(function(hdr, method, uri, raw, query)
+        -- a counter of its own for each request: its first hit
+        waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = body, headers = hdr, host = "example.gr",
+          ip = ip, peer = peer, cookie = util.header_string(hdr.cookie), body_unread = is == "unread",
+          body_facts_line = line, body_facts = det.parse_body_facts(line),
+          shdict = { incr = function() return nil, "not found" end, add = function() return true end } })
+      end)(s:sub(at))
+      n = n + 1
+      if rated then counted = counted + 1 end
+      local sum, bad = req._sum, {}
+      if given ~= table.concat({ ip, peer, proxy and 1 or 0, line or "", is == "unread" and 2 or 0 }, " ") then
+        bad[1] = "what the engine was given"
+      end
+      for _, id in ipairs(IDS) do
+        for k, v in pairs(sum[id] or {}) do
+          if k ~= "agree" then bad[#bad + 1] = id .. " " .. k .. "=" .. v end
+        end
+      end
+      if #bad > 0 then
+        fails = fails + 1
+        if fails <= 20 then
+          io.stderr:write(("FAIL: request %s, the engine %q: %s\n"):format(h:sub(1, 200), want, table.concat(bad, ", ")))
+        end
+      end
+    end
+  end
+  sip.is_trusted_proxy = was
+  if n < 600 or counted < 50 then
+    fails = fails + 1
+    io.stderr:write(("FAIL: %d requests of clients, %d of them counted\n"):format(n, counted))
+  end
+  for _, id in ipairs(IDS) do
+    if (hits[id] or 0) < 10 then
+      fails = fails + 1
+      io.stderr:write(("FAIL: rule %d: %d hits in the fixture\n"):format(id, hits[id] or 0))
+    end
+  end
+end
 -- positive evidence: every twin was asked, with every kind of answer
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }

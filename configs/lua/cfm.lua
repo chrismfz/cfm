@@ -1919,12 +1919,12 @@ if waf_runs then
     -- is read, since the module finishes the line at the body's last buffer.
     -- nil = not reported (an edge without ngx_cfm, cfm_body off, no body read):
     -- rules 418 / 419 / 420 then stand down. pcall: an edge without the variable.
-    local body_facts
+    local body_facts, body_facts_line
     if req_body ~= "" and waf.parse_body_facts then
       local okf, line = pcall(function() return ngx.var.cfm_body_facts end)
       if okf and line then
         local okp, f = pcall(waf.parse_body_facts, line)
-        if okp then body_facts = f end
+        if okp then body_facts, body_facts_line = f, line end
       end
     end
     local self_origin = is_self_origin(ip)
@@ -1945,6 +1945,7 @@ if waf_runs then
       peer = peer_ip, cf_ip = cf_ip, shdict = SH,
       headers = req_headers, body = body_burnin and "" or req_body, self_origin = self_origin,
       body_facts = body_facts,
+      body_facts_line = body_facts_line, -- as the variable has it, for the native engine
       -- The body is held back for the second (burn-in) pass below: a rule
       -- that reads an empty body as "not read" must not decide on it here.
       body_deferred = body_burnin or nil,
