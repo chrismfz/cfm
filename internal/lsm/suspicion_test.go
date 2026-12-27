@@ -1,8 +1,10 @@
 package lsm
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -90,6 +92,9 @@ func TestSuspiciousCallerPassesAFullBucket(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "status"), []byte("PPid:\t1\nUid:\t1148\t1148\t1148\t1148\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	title := func(s string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(s), 0o644); err != nil {
@@ -100,7 +105,7 @@ func TestSuspiciousCallerPassesAFullBucket(t *testing.T) {
 	sink := &eventSink{rate: map[PolicyID]*eventRateBucket{}}
 	now := time.Now()
 	admit := func() (detectDisposition, bool) {
-		d := dispositionFor(ev).escalate(suspicionOf(readCallerCmdlines(ev.PID, ev.PPid)))
+		d := dispositionFor(ev).escalate(suspicionOf(readCallerCmdlines(ev.PID, ev.UID, ev.PPid)))
 		ok, _ := sink.rateAllow(d.rateKey, 10, now)
 		return d, ok
 	}
@@ -151,5 +156,83 @@ func TestCachedSnapshotFollowsAnExec(t *testing.T) {
 	set("/usr/bin/find", "find / -perm -4000")
 	if s := cachedSnapshotProc(pid, 1131, 1, false, now); s.Cmdline != "find / -perm -4000" {
 		t.Fatalf("after the exec the snapshot is still %q", s.Cmdline)
+	}
+}
+
+// procEntry writes the /proc files readCallerCmdlines reads.
+func procEntry(t *testing.T, root string, pid, ppid, uid int, cmdline string) {
+	t.Helper()
+	dir := filepath.Join(root, strconv.Itoa(pid))
+	writeProcFile(t, filepath.Join(dir, "status"), fmt.Sprintf("Name:\tx\nPPid:\t%d\nUid:\t%d\t0\t0\t0\n", ppid, uid))
+	writeProcFile(t, filepath.Join(dir, "cmdline"), strings.ReplaceAll(cmdline, " ", "\x00"))
+}
+
+// A pid read after the event may be another account's process by then: its
+// command must never be mailed under this account.
+func TestCallerCmdlinesAreTheAccountsOwn(t *testing.T) {
+	root := fakeProc(t)
+	const a, b = 1131, 1132
+	procEntry(t, root, 10, 20, a, "php x.php") // live caller of A
+	procEntry(t, root, 20, 1, a, "bash -i")    // its real parent
+	procEntry(t, root, 11, 21, b, "find / -perm -4000")
+	procEntry(t, root, 21, 1, b, "bash -i")
+	procEntry(t, root, 12, 21, a, "ls /proc") // A's process, parent now B's
+	for _, c := range []struct {
+		name      string
+		pid, hint uint32
+		want      callerCmdlines
+	}{
+		{"live caller, its own parent, not the event's", 10, 21, callerCmdlines{"php x.php", "bash -i"}},
+		{"pid reused by another account", 11, 21, callerCmdlines{}},
+		{"caller gone, parent still the account's", 99, 20, callerCmdlines{"", "bash -i"}},
+		{"caller gone, ppid reused by another account", 99, 21, callerCmdlines{}},
+		{"parent of another account", 12, 20, callerCmdlines{"ls /proc", ""}},
+		{"nothing known", 0, 0, callerCmdlines{}},
+	} {
+		if got := readCallerCmdlines(c.pid, a, c.hint); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+// argv can be megabytes and the caller picks it: the read is bounded, not
+// only the result.
+func TestReadCmdlineStopsAtTheLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cmdline")
+	writeProcFile(t, path, strings.Repeat("a", 4<<20))
+	if got := readCmdline(path); len(got) != maxCmdlineBytes {
+		t.Fatalf("read %d bytes, want %d", len(got), maxCmdlineBytes)
+	}
+	r := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			readCmdline(path)
+		}
+	})
+	if r.AllocedBytesPerOp() > 64<<10 {
+		t.Fatalf("%d bytes allocated for one bounded read", r.AllocedBytesPerOp())
+	}
+}
+
+// A caller that exited and is not reaped keeps its start time in stat and
+// has no exe: the events still queued must keep the snapshot taken alive.
+func TestCachedSnapshotSurvivesAZombie(t *testing.T) {
+	root := fakeProc(t)
+	const pid = 987655
+	dir := filepath.Join(root, strconv.Itoa(pid))
+	procEntry(t, root, pid, 1, 1131, "find / -perm -4000")
+	writeProcFile(t, filepath.Join(dir, "stat"), "987655 (find) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 4242 0 0")
+	exe := filepath.Join(dir, "exe")
+	if err := os.Symlink("/usr/bin/find", exe); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	live := cachedSnapshotProc(pid, 1131, 1, false, now)
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	writeProcFile(t, filepath.Join(dir, "cmdline"), "")
+	if z := cachedSnapshotProc(pid, 1131, 1, false, now); live.Exe != "/usr/bin/find" || z != live {
+		t.Fatalf("zombie = %+v, live = %+v", z, live)
 	}
 }

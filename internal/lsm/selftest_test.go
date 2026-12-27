@@ -436,12 +436,12 @@ func TestSelftestForgetsGensOfItsKeys(t *testing.T) {
 	}
 }
 
-// BPF-001 reports watched uids only (since 2026-12), so the selftest must
-// say SKIP, not FAIL, for a test user that is not one.
-func TestSelftestBPF001NeedsAWatchedUser(t *testing.T) {
+// BPF-001 reports every non-root caller, so the selftest must not SKIP it
+// for a test user that is not watched.
+func TestSelftestBPF001RunsForAnyUser(t *testing.T) {
 	for _, sc := range selftestScenarios {
-		if sc.Policy == PolicyUnexpectedBPF && !sc.Watched {
-			t.Fatal("bpf001: Watched = false")
+		if sc.Policy == PolicyUnexpectedBPF && sc.Watched {
+			t.Fatal("bpf001: Watched = true")
 		}
 	}
 }

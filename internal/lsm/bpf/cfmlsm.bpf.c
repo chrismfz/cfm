@@ -1928,11 +1928,19 @@ int cfm_bpf001(struct trace_event_raw_sys_enter *ctx)
         return 0;
     }
 
+    /* Root's BPF use is its agents' (Imunify360, ~3 000 mails a week), so
+     * uid 0 is reported only for a task that started under a site account
+     * and became root: the exploit chain. Every other uid is reported,
+     * watched or not: a hacked mysql / redis, or an account created since
+     * the watched set was filled. */
     __u32 uid = (__u32)(bpf_get_current_uid_gid() & 0xffffffffu);
-    if (!cfm_uid_watched(uid))
+    bool web = cfm_uid_watched(uid);
+    if (!web && cfm_fs005_web_origin_monitor)
+        web = cfm_task_is_web_origin(bpf_get_current_task_btf());
+    if (uid == 0 && !web)
         return 0;
 
-    cfm_bpf001_emit(op, CFM_LSM_F_WEB_ORIGIN);
+    cfm_bpf001_emit(op, web ? CFM_LSM_F_WEB_ORIGIN : 0);
     return 0;
 }
 

@@ -53,9 +53,10 @@ const (
 	// is not an LSM decision point.
 	PolicyDirectCredInstall PolicyID = "CFML-CRED-003"
 
-	// PolicyUnexpectedBPF — CFML-BPF-001: detect a web-class user
-	// creating a BPF map or loading a BPF program. Root and system
-	// uids are not reported (docs/cfm-lsm.md). Monitor-only telemetry;
+	// PolicyUnexpectedBPF — CFML-BPF-001: detect a non-root user, or a
+	// site user's process that became root, creating a BPF map or
+	// loading a BPF program. Any other root caller is not reported
+	// (docs/cfm-lsm.md). Monitor-only telemetry;
 	// refusing unprivileged BPF belongs in kernsec sysctls.
 	PolicyUnexpectedBPF PolicyID = "CFML-BPF-001"
 
@@ -385,10 +386,10 @@ func AllPolicies() []Policy {
 		},
 		{
 			ID:          PolicyUnexpectedBPF,
-			Title:       "BPF use by web-class user",
+			Title:       "BPF use by unprivileged or web-origin task",
 			Hook:        "tracepoint/syscalls/sys_enter_bpf",
 			DefaultMode: ModeDisabled,
-			Description: "Monitor-only telemetry for bpf() map creation and program load attempts by a watched (web-class) uid; root and system uids are not reported. Use kernsec sysctls to refuse unprivileged BPF.",
+			Description: "Monitor-only telemetry for bpf() map creation and program load attempts by a non-root uid, or by a root task that started under a watched (web-class) uid; other root callers are not reported. Use kernsec sysctls to refuse unprivileged BPF.",
 		},
 		{
 			ID:          PolicyFdCredMismatch,

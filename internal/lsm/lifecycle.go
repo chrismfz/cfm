@@ -1035,7 +1035,7 @@ func emitNotify(ev Event) {
 	var caller callerCmdlines
 	var why string
 	if logOnly && cfg.Enrich {
-		caller = readCallerCmdlines(ev.PID, ev.PPid)
+		caller = readCallerCmdlines(ev.PID, ev.UID, ev.PPid)
 		why = suspicionOf(caller)
 		d = d.escalate(why)
 	}
@@ -1054,7 +1054,7 @@ func emitNotify(ev Event) {
 	// preserves any suspicious binary before it can be unlinked. Cached so
 	// a burst does the work once; a no-op when enrichment is disabled.
 	enr := gatherEnrichment(ev.PID, ev.UID, ev.PPid, cfg, time.Now())
-	if why != "" {
+	if why != "" && caller.own != "" {
 		// The snapshot may be a few seconds old (cached): show what matched.
 		enr.snap.Cmdline = caller.own
 	}

@@ -93,7 +93,7 @@ var selftestScenarios = []selftestScenario{
 	{Policy: PolicyDirectCredInstall, Name: "", What: "no userland trigger (a kernel exploit's commit_creds)"},
 	{Policy: PolicyKernelModuleLoad, Name: "exec007", What: "finit_module(/dev/null), refused"},
 	{Policy: PolicyKexecLoad, Name: "exec008", What: "kexec_file_load(/dev/null), refused"},
-	{Policy: PolicyUnexpectedBPF, Name: "bpf001", Watched: true, What: "bpf(BPF_MAP_CREATE) of a one-entry array"},
+	{Policy: PolicyUnexpectedBPF, Name: "bpf001", What: "bpf(BPF_MAP_CREATE) of a one-entry array"},
 	{Policy: PolicyPtraceAccess, Name: "obs004", Watched: true, What: "PTRACE_ATTACH to the helper's own sleep child (a READ of its /proc environ where the kernel refuses the attach first)"},
 	{Policy: PolicyRawSocket, Name: "net002", Watched: true, What: "socket(AF_INET, SOCK_RAW, ICMP), refused"},
 }

@@ -149,9 +149,7 @@ type Conf struct {
 	// daemons, kernel-thread-style helpers, runtimes whose argv0 the
 	// operator controls).
 	//
-	// CFML-BPF-001 is the primary consumer today — operators add
-	// container-runtime comm names that are not in the compiled-in
-	// default list (custom orchestrators, vendor agents).
+	// The only comm list CFML-BPF-001 reads (AllowCommFor).
 	AllowComm map[PolicyID][]string
 
 	// GlobalAllowExe is the operator-supplied global executable
@@ -170,9 +168,8 @@ type Conf struct {
 
 	// GlobalAllowComm is the operator-supplied global comm allowlist
 	// from the `[allow]` section. Every entry is fanned out to every
-	// policy that consults a comm allowlist (BPF-001, plus the other
-	// monitor-only-by-design policies for symmetry) at read time via
-	// AllowCommFor.
+	// policy that consults a comm allowlist, except CFML-BPF-001, at read
+	// time via AllowCommFor.
 	GlobalAllowComm []string
 
 	// GlobalAllowPath is the operator-supplied global path-prefix
@@ -632,18 +629,12 @@ var DefaultPolicyAllowComm = map[PolicyID][]string{
 // Two flavours of entry:
 //
 //   - Container runtimes (runc / crun / containerd-shim / dockerd /
-//     podman / conmon / ...) that legitimately load BPF programs on
-//     every container start (rootless ones under a watched uid: CFML-
-//     BPF-001 reports no other).
+//     podman / conmon / ...).
 //
-//   - System agents that load BPF (systemd / systemd-network /
-//     systemd-udevd / NetworkManager / bpftool / auditd). BPF-001 has no
-//     comm trust list of its own: a web user shouldn't load BPF even
-//     under a trusted-looking comm. In practice a per-user systemd
-//     manager (`systemd --user`) for a panel-managed uid trips it on
-//     cgroup-v2 device-controller BPF loads, which is not an attack.
-//     We silence that in userspace, where the trade-off is purely about
-//     noise, not enforcement.
+//   - System agents (systemd / systemd-network / systemd-udevd /
+//     NetworkManager / bpftool / auditd), also as per-user instances.
+//
+// Not consulted by CFML-BPF-001 (AllowCommFor).
 var DefaultGlobalAllowComm = []string{
 	// Container runtimes
 	"runc",
@@ -949,13 +940,24 @@ func (c *Conf) AllowExeFor(id PolicyID) []string {
 // AllowCommFor returns the merged allow_comm names for id — the
 // compile-in default global list (DefaultGlobalAllowComm) plus the
 // operator's [allow] block plus the per-policy section. Returns nil
-// when id does not consume a comm allowlist. See AllowExeFor for
+// when id does not consume a comm allowlist. CFML-BPF-001 gets its
+// per-policy section only. See AllowExeFor for
 // the upgrade-gap rationale; this function mirrors that shape so
 // the merge semantics are consistent across all three allow_*
 // surfaces.
 func (c *Conf) AllowCommFor(id PolicyID) []string {
 	if !allowCommPolicy(id) {
 		return nil
+	}
+	// CFML-BPF-001 takes only names listed under its own section. A comm is
+	// the caller's own to set (prctl PR_SET_NAME), and so is its exe link
+	// (PR_SET_MM in a user namespace), so the general list would let a site
+	// user hide a BPF load by calling itself systemd.
+	if id == PolicyUnexpectedBPF {
+		if c == nil {
+			return nil
+		}
+		return dedupePreservingOrder(c.AllowComm[id])
 	}
 	var out []string
 	out = append(out, DefaultGlobalAllowComm...)
@@ -1488,9 +1490,9 @@ func FormatConf(c *Conf) string {
 			perPolicy := c.AllowComm[p.ID]
 			if len(perPolicy) == 0 {
 				if p.ID == PolicyUnexpectedBPF {
-					b.WriteString("# Narrow this policy further by adding allow_comm lines here, or use\n")
-					b.WriteString("# the global [allow] section below to apply across every cfm-lsm\n")
-					b.WriteString("# detector that consults a comm allowlist.\n")
+					b.WriteString("# The global [allow] comm list below does not apply to this policy:\n")
+					b.WriteString("# a site user can give its process any name. List a name here only\n")
+					b.WriteString("# for a tool you know loads BPF as a non-root user.\n")
 					b.WriteString("# allow_comm = my-orchestrator\n")
 				}
 			} else {
@@ -1822,10 +1824,8 @@ func allowExePolicy(id PolicyID) bool {
 }
 
 // allowCommPolicy reports whether allow_comm is accepted under the
-// given policy section. BPF-001 is the primary consumer (container
-// runtimes); the other monitor-only-by-design policies expose it for
-// symmetry with allow_exe so site-specific comms can be silenced
-// without a BPF rebuild. EXEC-006 follows the same pattern so
+// given policy section, so site-specific comms can be silenced without a
+// BPF rebuild. BPF-001 reads its own section only (AllowCommFor). EXEC-006 follows the same pattern so
 // operators can allowlist a known-good tooling comm without pinning
 // its (possibly versioned) exe path.
 //

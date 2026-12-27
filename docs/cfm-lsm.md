@@ -153,7 +153,7 @@ upgrade over an older `lsm.conf` still gets them. Coverage
 | `CFML-EXEC-005` (interpreter net stdio) | ✓ | ✓ | ✓ |
 | `CFML-EXEC-006` (ephemeral exec) | ✓ | ✓ | ✓ |
 | `CFML-CRED-002` (privesc without setuid) | ✓ | ✓ | ✓ |
-| `CFML-BPF-001` (BPF use by web user) | — | ✓ | — |
+| `CFML-BPF-001` (BPF use, non-root or web origin) | — | ✓ | — |
 | `CFML-OBS-004` (ptrace by web user) | — | ✓ ¹ | — |
 | `CFML-FS-005` (sensitive write) | — | ✓ | — |
 
@@ -540,29 +540,43 @@ that bypasses firmware and on-disk kernel audits.
 skipped on kdump hosts). Preflight reports the policy unavailable when
 the kexec tracepoints are not exposed.
 
-### `CFML-BPF-001` — BPF use by web user
+### `CFML-BPF-001` — BPF use by unprivileged or web-origin task
 
-**Hook** `tracepoint/syscalls/sys_enter_bpf` · **Enforce** monitor-only · **Gate** `BPF_MAP_CREATE` / `BPF_PROG_LOAD`; watched uid
+**Hook** `tracepoint/syscalls/sys_enter_bpf` · **Enforce** monitor-only · **Gate** `BPF_MAP_CREATE` / `BPF_PROG_LOAD`; real uid not 0, or web origin
 
-**Catches** a watched uid creating a BPF map or loading a BPF program,
-whatever its comm (flag `CFM_LSM_F_WEB_ORIGIN`, always set). A site user
-has no reason to do either, and the attempt is a kernel-exploit step even
-where `kernel.unprivileged_bpf_disabled` refuses it. The filename field is
+**Catches** a BPF map or program created by any non-root user, watched or
+not (a hacked `redis` counts, and so does an account created after the
+daemon filled `cfm_watched_uids`), and by a root process that started under
+a watched uid: a site's exploit that has just become root. The second leg
+uses FS-005's web-origin tag, so it needs `origin_tracking`. (CloudLinux 8's
+4.18 cannot attach this policy at all: no perf-event links.) `CFM_LSM_F_WEB_ORIGIN` (`origin=web`)
+marks a watched uid or that tag. No site user has a reason to load BPF, and
+the attempt is a kernel-exploit step even where
+`kernel.unprivileged_bpf_disabled` refuses it. The filename field is
 `BPF_MAP_CREATE` or `BPF_PROG_LOAD`.
 
-**Root and system uids are not reported** (since 2026-12). Until then
+**Any other root caller is not reported** (since 2026-12). Until then
 every caller outside a small comm list was. On the hosting nodes' kept
 logs all of those events (~3 500 on rigel, titan and speedhost) were
-Imunify360's agents as root, ~2 170 mails a week, and a caller that is
-already root is past what this policy warns about. What is lost is a
-root-level BPF rootkit's install; how that root was reached is CRED-002 /
-CRED-003 and FS-005.
+Imunify360's agents as root, ~2 170 mails a week.
 
-**FP sources.** A rootless container runtime or a per-user `systemd`
-under a watched account; the packaged global `[allow]` lists both.
-Silence others with `allow_comm`. The list is also this policy's blind
-spot: a comm is the caller's own to set, so a site user that calls itself
-`systemd` is dropped by the userspace filter. Broad unprivileged-BPF
+**No general comm list applies.** A process sets its own comm, and in a
+user namespace its `/proc/<pid>/exe` too, so `[allow]` `allow_comm` and its
+defaults (`systemd`, `runc`, …) are not read for this policy; only
+`allow_comm` in its own section is (`AllowCommFor`). Two callers are
+skipped, neither by comm alone (`expectedBPFUser`): `systemd-networkd`
+under its own service account, and this `cfm` binary as root (every start
+probes the kernel's BPF features, and `sudo cfm` from an admin's login is a
+web-origin root task).
+
+**A user's own `systemd --user` is logged, not mailed.** Each start loads
+one BPF program to see whether it can (measured on EL9 and EL10), so every
+login would mail. It is recognised by comm, systemd's binary and the
+`user@<uid>.service` cgroup together (`userManagerBPF`, `disposition.go`),
+and it stays in `lsm.log` (`disposition=log_only`).
+
+**FP sources.** An admin who logs in as a watched uid and runs a BPF tool
+through `sudo` (`bpftool`, `bpftrace`, a container). Broad unprivileged-BPF
 reduction is kernsec's job (`kernel.unprivileged_bpf_disabled`, JIT
 hardening).
 
@@ -650,7 +664,8 @@ written from the shape `bash -i` alone). "A command started by PHP" is not
 one of them: a site on orion runs `killall latex` through bash, ~6 000
 events in six weeks. They need `[events]` enrichment (the caller's
 cmdline), and a caller that exited before the daemon read it is logged
-only. A read by a comm on the allowlist (`ps`, `pgrep`, …) is dropped
+only. So is one whose pid another account's process has taken by then: the
+command read must belong to the event's uid (`readCallerCmdlines`). A read by a comm on the allowlist (`ps`, `pgrep`, …) is dropped
 before this check, so `ps` in a reverse shell sends nothing.
 
 Log-only events count against their own rate bucket per caller uid
@@ -864,9 +879,10 @@ file is `0600 root` because it shows which policies are active.
 ### Watched-uid model
 
 `CFML-FS-005`, `CFML-FS-007`, `CFML-EXEC-004`, `CFML-EXEC-006`,
-`CFML-NET-002`, `CFML-OBS-004` and `CFML-BPF-001` gate on
-`cfm_watched_uids`; `CFML-EXEC-007` and `CFML-EXEC-008` use it to
-override their trusted-comm lists. The set is built at adoption from three additive layers (`maps.go`):
+`CFML-NET-002` and `CFML-OBS-004` gate on `cfm_watched_uids`;
+`CFML-EXEC-007` and `CFML-EXEC-008` use it to override their trusted-comm
+lists, and `CFML-BPF-001` to tag `origin=web`. The set is built at adoption
+from three additive layers (`maps.go`):
 
 1. **Static names**, always applied: `apache`, `nginx`, `www-data`,
    `http`, `httpd`, `lighttpd`, `caddy`, `tomcat`, `php`, `lsphp`,

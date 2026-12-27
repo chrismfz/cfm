@@ -198,6 +198,8 @@ var (
 // under fork churn) is never served the prior process's exe/sha/cmdline.
 // The exe must match too: a shell that forks and then execs keeps pid and
 // start time, and its snapshot would hide what it runs now (sh -> find).
+// No exe at all is a zombie (exited, not reaped: the start time is still
+// there, the link is not): the cached snapshot is the only evidence left.
 // Both checks are one small read each; on a hit they save the expensive
 // exe hash and the rest of the snapshot. now is injected so tests stay
 // deterministic.
@@ -207,7 +209,7 @@ func cachedSnapshotProc(pid, uid, ppidHint uint32, hash bool, now time.Time) pro
 	exe, _ := procReadlink(filepath.Join(base, "exe"))
 
 	snapCacheMu.Lock()
-	if c, ok := snapCache[pid]; ok && c.snap.UID == uid && c.snap.StartTime == st && st != 0 && c.snap.Exe == exe && now.Sub(c.at) < snapCacheTTL {
+	if c, ok := snapCache[pid]; ok && c.snap.UID == uid && c.snap.StartTime == st && st != 0 && (exe == "" || c.snap.Exe == exe) && now.Sub(c.at) < snapCacheTTL {
 		snapCacheMu.Unlock()
 		return c.snap
 	}
@@ -369,12 +371,16 @@ func procReadlink(path string) (target string, deleted bool) {
 // it into a single space-separated string, bounded to maxCmdlineBytes.
 func readCmdline(path string) string {
 	// #nosec G304 -- path is procRoot/<pid>/cmdline, structurally constrained.
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
-	if len(b) > maxCmdlineBytes {
-		b = b[:maxCmdlineBytes]
+	defer f.Close()
+	// Bounded at the read: argv can be megabytes, the caller picks it, and
+	// this runs for every muted OBS-004 read, before the rate cap.
+	b, err := io.ReadAll(io.LimitReader(f, maxCmdlineBytes))
+	if err != nil {
+		return ""
 	}
 	fields := strings.FieldsFunc(string(b), func(r rune) bool { return r == 0 })
 	return strings.Join(fields, " ")
@@ -397,23 +403,40 @@ func readProcFile(path string, max int) string {
 // readPPid extracts the PPid field from /proc/<pid>/status. Returns 0
 // when the file is unreadable or the field is absent.
 func readPPid(statusPath string) uint32 {
+	ppid, _, _ := readPPidAndUID(statusPath)
+	return ppid
+}
+
+// readPPidAndUID reads the parent and the REAL uid from one read of
+// /proc/<pid>/status. ok is false when there is no Uid line: the process
+// is gone.
+func readPPidAndUID(statusPath string) (ppid, uid uint32, ok bool) {
 	// #nosec G304 -- statusPath is procRoot/<pid>/status, structurally constrained.
 	f, err := os.Open(statusPath)
 	if err != nil {
-		return 0
+		return 0, 0, false
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := sc.Text()
-		if v, ok := strings.CutPrefix(line, "PPid:"); ok {
+		if v, found := strings.CutPrefix(line, "PPid:"); found {
 			if n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 32); err == nil {
-				return uint32(n)
+				ppid = uint32(n)
 			}
-			return 0
+			continue
+		}
+		// "Uid:\treal\teffective\tsaved\tfs", after PPid.
+		if v, found := strings.CutPrefix(line, "Uid:"); found {
+			if fields := strings.Fields(v); len(fields) > 0 {
+				if n, err := strconv.ParseUint(fields[0], 10, 32); err == nil {
+					return ppid, uint32(n), true
+				}
+			}
+			return ppid, 0, false
 		}
 	}
-	return 0
+	return ppid, 0, false
 }
 
 // readStartTime returns field 22 (starttime, in clock ticks since boot)

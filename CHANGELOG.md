@@ -30,9 +30,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 
-- **CFML-BPF-001 reports site (watched) users only, no longer root.** On the hosting
-  nodes every event was Imunify360 as root, about 2,170 mails a week. A BPF program loaded
-  by someone who is already root is no longer reported.
+- **CFML-BPF-001 no longer reports root's own BPF use.** On the hosting nodes every event
+  was Imunify360 as root, about 2,170 mails a week. It still reports every non-root user, and
+  a root process that started under a site's account. The `[allow]`
+  `allow_comm` names no longer silence it, because a site user can call its process
+  `systemd`; use `allow_comm` in the policy's own section. A login's real `systemd --user`,
+  which tries BPF once at every start, is logged without a mail.
 
 ### Removed
 

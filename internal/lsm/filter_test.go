@@ -1,28 +1,62 @@
 package lsm
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// TestEventFilter_Defaults_BPF001 covers the BPF-001 container-runtime
-// allowlist. dmesg lines from a mailcow / Docker host show runc and
-// containerd-shim spamming bpf_prog_load + bpf_map_create on every
-// container start. The BPF side reports watched uids only, so what is
-// left is a rootless runtime under a login account.
-func TestEventFilter_Defaults_BPF001(t *testing.T) {
-	f := BuildEventFilter(DefaultConf())
-	for _, comm := range []string{"runc", "containerd-shim", "dockerd", "podman", "conmon"} {
-		ev := Event{PolicyID: PolicyUnexpectedBPF, Comm: comm, Filename: "BPF_PROG_LOAD"}
-		if !f.Match(ev) {
-			t.Errorf("expected default conf to suppress BPF-001 comm=%q", comm)
+// CFML-BPF-001 takes no name from the general comm lists, compiled-in or
+// operator [allow]: a site user names its process as it likes. Only its own
+// section silences it.
+func TestEventFilter_BPF001IgnoresGlobalComms(t *testing.T) {
+	c, err := ParseConf(strings.NewReader("[allow]\nallow_comm = systemd\nallow_comm = my-runtime\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := BuildEventFilter(c)
+	for _, comm := range append([]string{"my-runtime", "webshell.php"}, DefaultGlobalAllowComm...) {
+		ev := Event{PolicyID: PolicyUnexpectedBPF, UID: 1131, Comm: comm, Filename: "BPF_PROG_LOAD"}
+		if f.Match(ev) {
+			t.Errorf("BPF-001 hidden by the general comm %q", comm)
 		}
 	}
-	// Unknown comm should NOT be suppressed — the detector still
-	// reports the long tail of webshell / kernel-exploit BPF use.
-	ev := Event{PolicyID: PolicyUnexpectedBPF, Comm: "webshell.php", Filename: "BPF_PROG_LOAD"}
-	if f.Match(ev) {
-		t.Errorf("default conf incorrectly suppressed comm=%q", ev.Comm)
+	if !f.Match(Event{PolicyID: PolicyCredEscal, Comm: "my-runtime"}) {
+		t.Error("the operator's [allow] comm must still reach the other policies")
+	}
+}
+
+// The two expected BPF callers are known by more than their comm.
+func TestExpectedBPFUser(t *testing.T) {
+	root := fakeProc(t)
+	old := ownExe
+	ownExe = "/usr/sbin/cfm"
+	t.Cleanup(func() { ownExe = old })
+	for pid, exe := range map[string]string{"100": "/usr/sbin/cfm", "101": "/tmp/.x/cfm"} {
+		if err := os.MkdirAll(filepath.Join(root, pid), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(exe, filepath.Join(root, pid, "exe")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := BuildEventFilter(DefaultConf())
+	for _, c := range []struct {
+		name string
+		ev   Event
+		want bool
+	}{
+		{"sudo cfm", Event{Comm: "cfm", PID: 100}, true},
+		{"another binary named cfm", Event{Comm: "cfm", PID: 101}, false},
+		{"cfm already gone", Event{Comm: "cfm", PID: 102}, false},
+		{"a site user running cfm", Event{Comm: "cfm", PID: 100, UID: 1131}, false},
+		{"systemd-network by name only", Event{Comm: "systemd-network", UID: 1131}, false},
+	} {
+		c.ev.PolicyID = PolicyUnexpectedBPF
+		if got := f.Match(c.ev); got != c.want {
+			t.Errorf("%s: suppressed = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
@@ -104,8 +138,7 @@ allow_exe = /usr/local/bin/whitelist_forwardinghosts.sh
 }
 
 // TestEventFilter_ConfAllowComm verifies operator-supplied allow_comm
-// for BPF-001 (custom orchestrator not in the default container-runtime
-// list).
+// in BPF-001's own section, the only comm list that policy reads.
 func TestEventFilter_ConfAllowComm(t *testing.T) {
 	body := `
 [policy "CFML-BPF-001"]
@@ -144,7 +177,7 @@ func TestEventFilter_NilSafe(t *testing.T) {
 // operator-relative ordering are the contract.
 func TestParseConf_AllowComm(t *testing.T) {
 	body := `
-[policy "CFML-BPF-001"]
+[policy "CFML-CRED-002"]
 mode = monitor
 allow_comm = my-orchestrator
 allow_comm = vendor-agent
@@ -153,7 +186,7 @@ allow_comm = vendor-agent
 	if err != nil {
 		t.Fatalf("ParseConf: %v", err)
 	}
-	got := c.AllowCommFor(PolicyUnexpectedBPF)
+	got := c.AllowCommFor(PolicyCredEscal)
 	for _, want := range []string{"my-orchestrator", "vendor-agent"} {
 		if indexOf(got, want) < 0 {
 			t.Errorf("allow_comm missing operator entry %q (got %v)", want, got)
@@ -255,7 +288,7 @@ allow_comm = containerd-shim
 			t.Errorf("AllowExeFor(%s) missing default %q", id, DefaultGlobalAllowExe[0])
 		}
 	}
-	for _, id := range []PolicyID{PolicyUnexpectedBPF, PolicyCredEscal, PolicyReverseShell, PolicyInterpreterNetStdio} {
+	for _, id := range []PolicyID{PolicyCredEscal, PolicyReverseShell, PolicyInterpreterNetStdio} {
 		eff := c.AllowCommFor(id)
 		for _, w := range wantComm {
 			if indexOf(eff, w) < 0 {
@@ -380,8 +413,6 @@ func TestEventFilter_DefaultConfSuppression(t *testing.T) {
 		name string
 		ev   Event
 	}{
-		{"BPF-001 runc", Event{PolicyID: PolicyUnexpectedBPF, Comm: "runc", Filename: "BPF_PROG_LOAD"}},
-		{"BPF-001 containerd-shim", Event{PolicyID: PolicyUnexpectedBPF, Comm: "containerd-shim", Filename: "BPF_MAP_CREATE"}},
 		{"CRED-002 sshd-session", Event{PolicyID: PolicyCredEscal, Filename: "sshd-session"}},
 		{"CRED-002 systemd-executor", Event{PolicyID: PolicyCredEscal, Filename: "systemd-executor"}},
 		{"CRED-002 postfix master", Event{PolicyID: PolicyCredEscal, Filename: "master"}},
@@ -551,7 +582,7 @@ func TestAllowCommFor_MergesDefaults_OnParsedConf(t *testing.T) {
 	// But AllowCommFor MUST return the compile-in defaults via
 	// the merge — that's how operators on upgraded installs see
 	// new entries without editing the file.
-	eff := c.AllowCommFor(PolicyUnexpectedBPF)
+	eff := c.AllowCommFor(PolicyCredEscal)
 	if indexOf(eff, "systemd") < 0 {
 		t.Errorf("AllowCommFor merge gap: missing %q in effective list for upgrade-installed operator", "systemd")
 	}
@@ -575,7 +606,7 @@ allow_comm = my-runtime
 	if err != nil {
 		t.Fatalf("ParseConf: %v", err)
 	}
-	eff := c.AllowCommFor(PolicyUnexpectedBPF)
+	eff := c.AllowCommFor(PolicyCredEscal)
 	count := 0
 	for _, e := range eff {
 		if e == "systemd" {

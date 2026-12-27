@@ -47,14 +47,33 @@ type callerCmdlines struct{ own, parent string }
 
 // readCallerCmdlines reads them fresh, never from the snapshot cache: an
 // lsphp worker keeps its pid and exe from one script to the next.
-func readCallerCmdlines(pid, ppid uint32) callerCmdlines {
-	read := func(p uint32) string {
+//
+// The event is read some time after it happened, and a pid can belong to
+// another account's process by then: a process whose real uid is not the
+// event's counts as gone, or the mail would name the wrong account. A live
+// caller's parent is the one its own status names; the event's ppid is
+// only for a caller that is gone (as in snapshotProc).
+func readCallerCmdlines(pid, uid, ppidHint uint32) callerCmdlines {
+	read := func(p uint32) (cmdline string, ppid uint32, ok bool) {
 		if p == 0 {
-			return ""
+			return "", 0, false
 		}
-		return readCmdline(filepath.Join(procRoot, strconv.FormatUint(uint64(p), 10), "cmdline"))
+		base := filepath.Join(procRoot, strconv.FormatUint(uint64(p), 10))
+		ppid, owner, ok := readPPidAndUID(filepath.Join(base, "status"))
+		if !ok || owner != uid {
+			return "", 0, false
+		}
+		return readCmdline(filepath.Join(base, "cmdline")), ppid, true
 	}
-	return callerCmdlines{own: read(pid), parent: read(ppid)}
+	var c callerCmdlines
+	own, ppid, alive := read(pid)
+	if alive {
+		c.own = own
+	} else {
+		ppid = ppidHint
+	}
+	c.parent, _, _ = read(ppid)
+	return c
 }
 
 // suspicionOf returns why the caller of a log-only event deserves a mail,
