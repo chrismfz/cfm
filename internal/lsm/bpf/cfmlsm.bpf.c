@@ -1816,19 +1816,19 @@ int BPF_PROG(cfm_cred003, struct cred *new)
 
 
 /* ------------------------------------------------------------------- *
- * CFML-BPF-001 — BPF use by a watched (web-class) uid.
+ * CFML-BPF-001 — BPF use by an unprivileged or web-origin task.
  *
  * Hook: tracepoint/syscalls/sys_enter_bpf
  *
  * Mechanism: observe bpf() syscall entry for BPF_MAP_CREATE and
- * BPF_PROG_LOAD commands made by a watched (web / panel) uid. Whatever
- * the caller's comm: a site user has no reason to load BPF, and the
- * attempt is a kernel-exploit step even where the kernel refuses it.
+ * BPF_PROG_LOAD by any non-root uid, or by root in a task that started
+ * under a watched (web / panel) uid. Whatever the caller's comm: a site
+ * user has no reason to load BPF, and the attempt is a kernel-exploit
+ * step even where the kernel refuses it.
  *
- * Root and system uids are not reported (since 2026-12). Every root event
+ * Any other root caller is not reported (since 2026-12). Every root event
  * in the fleet's kept logs was a legitimate agent (Imunify360: ~3 500 on
- * three nodes), under comms no list kept up with, and a caller that is
- * already root is past what this policy could warn about.
+ * three nodes), under comms no list kept up with.
  *
  * Mode: monitor ONLY. This tracepoint is telemetry, not an LSM decision
  * hook, and broad unprivileged BPF reduction remains a kernsec/sysctl
