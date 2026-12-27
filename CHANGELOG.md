@@ -49,6 +49,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Fixed
 
+- **WAF rule 10045 (YOOtheme, CVE-2026-154967): two faults of its first version, which no
+  release carried.** A crafted POST to any site could raise a Lua error in it and so pass
+  the whole WAF, and some customizer changes were read differently from the theme and
+  passed. On a site that ran a vulnerable version, also empty the `#__session` table: a change
+  stored there earlier is applied again without a new request the rule could block.
 - **A query that only logs or challenges no longer hides a blocked body on a node set back
   to body burn-in** (`CFM_WAF_BODY_BUFFERED_ENFORCE = 0`). It happened when both were hits
   of the same rule. The default setting was not affected.

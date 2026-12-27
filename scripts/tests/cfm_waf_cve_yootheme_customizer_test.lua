@@ -205,6 +205,20 @@ clean({ method = "GET", args = AJAX, cookie = SESSION .. "; joomla_user_state=lo
 clean({ method = "GET", args = "p=123" }, "a WordPress post id")
 clean({ method = "GET", args = "s=customizer&zip=1" }, "a search for the word")
 clean({ method = "GET", args = "p=customizer-guide" }, "another page's name")
+-- A check that raises lets the request past the whole WAF: a first field that is
+-- no JSON for PHP (Lua's %s has two blanks more) must hide neither the real
+-- one, which PHP reads, nor another rule's hit.
+for _, blank in ipairs({ "\v", "\f", "\t\v", " \f\n", "\0", "\194\160" }) do
+  for _, first in ipairs({ '{"call":1}', "{\\", "{" }) do
+    local decoy = "customizer=" .. enc(B64.encode(blank .. first)) .. "&"
+    for what, b in pairs({ [10045] = body(layout()), [301] = "q=" .. enc("1' UNION SELECT user,password FROM wp_users--") }) do
+      local ok, _, _, _, action, _, id = pcall(waf.check, { uri = "/", args = "", raw_uri = "/", method = "POST",
+        ip = "198.51.100." .. #blank, host = "shop.example", body = decoy .. b, cookie = "",
+        headers = { ["Content-Type"] = FORM, ["User-Agent"] = "Mozilla/5.0", ["Content-Length"] = tostring(#decoy + #b) } })
+      check(ok and action == "block" and id == what, ("a decoy in front of %d: ok=%s action=%s id=%s"):format(what, tostring(ok), tostring(action), tostring(id)))
+    end
+  end
+end
 check(det.detect_cve_yootheme_customizer(nil, "post", nil, nil, nil, nil, nil) == nil, "nil inputs are clean")
 do -- after clearance: the token request is logged, the exploit's POST blocked
   local R = "WAF_CVE:CVE_2026_154967:YOOTHEME:"
