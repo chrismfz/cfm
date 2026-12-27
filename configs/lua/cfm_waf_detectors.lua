@@ -7433,13 +7433,19 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
   -- length cap: XML allows any whitespace there.
   local function cosmic_xml_tag(t)
     if t:find("<!entity", 1, true) then return "XML_ENTITY" end
-    local i = 1
+    local i, stop = 1, 0 -- stop: the end of the root name read last
     while true do
       local _, b = t:find("<!doctype", i, true)
-      if not b then break end
-      if t:find("^%s*[^%s%[>]+%s+system[%s\"']", b + 1) then return "XML_DTD" end
-      local _, _, sys = t:find("^%s*[^%s%[>]+%s+public%s*[\"'][^\"']*[\"']%s*[\"']([^\"']*)", b + 1)
-      if sys and not sys:find("^https?://www%.w3%.org/") then return "XML_DTD" end
+      local name = b and t:find("%S", b + 1)
+      if not name then break end
+      if name >= stop then
+        stop = t:find("[%s%[>]", name) or #t + 1
+        if stop > name then
+          if t:find("^%s+system[%s\"']", stop) then return "XML_DTD" end
+          local _, _, sys = t:find("^%s+public%s*[\"'][^\"']*[\"']%s*[\"']([^\"']*)", stop)
+          if sys and not sys:find("^https?://www%.w3%.org/") then return "XML_DTD" end
+        end
+      end
       i = b + 1
     end
     return nil
