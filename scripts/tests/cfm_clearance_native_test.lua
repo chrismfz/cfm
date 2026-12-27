@@ -82,6 +82,7 @@ local function encode_base64(s)
 end
 
 -- one flat object, which is all a token is
+local NULL = setmetatable({}, { __tostring = function() return "null" end })
 local function json_decode(s)
   s = s:match("^%s*(%b{})%s*$")
   if not s then return nil end
@@ -91,7 +92,7 @@ local function json_decode(s)
     if str then
       o[k] = str:gsub("\\u00(%x%x)", function(h) return string.char(tonumber(h, 16)) end):gsub("\\/", "/")
     else
-      o[k] = tonumber(v)
+      o[k] = v == "null" and NULL or tonumber(v)
     end
   end
   return o
@@ -151,7 +152,7 @@ local st = cl.native_stats()
 check(st.same == compared and st.differ == 0 and st.reason == 0, "all alike: " .. st.same .. " of " .. compared)
 
 -- the Lua's answer stands
-local I, H, S = "203.0.113.7", "www.example.test", "secret"
+local I, H, S = "203.0.113.7", "www.example.tests", "secret"
 NOW = 1000
 cl._set_native(false)
 local tok = assert(cl.mint(I, H, "web", S, 60))
@@ -170,8 +171,32 @@ for _, change in ipairs({ function(s) return (s:gsub('^{', '{ ')) end, function(
   local t = encode_base64(change(raw)):gsub("=", ""):gsub("%+", "-"):gsub("/", "_")
   check(t ~= tok and cl.validate(t, I, H, "web", S) == true, "the Lua takes its own token rewritten")
 end
+assert(#tok % 4 ~= 0, "a token that padding can be added to")
+for _, t in ipairs({ tok .. ("="):rep(-#tok % 4),
+  encode_base64((raw:gsub('"exp":', '"exp":0'))):gsub("=", ""):gsub("%+", "-"):gsub("/", "_"),
+  encode_base64((raw:gsub('}$', ',"more":"' .. ("y"):rep(5000) .. '"}'))):gsub("=", ""):gsub("%+", "-"):gsub("/", "_"),
+  (encode_base64((raw:gsub('^{', '{"v":"1",'))):gsub("=", ""):gsub("%+", "-"):gsub("/", "_")) }) do
+  local before = cl.native_stats()
+  check(cl.validate(t, I, H, "web", S) == true, "the Lua takes it: " .. t:sub(-12))
+  check(cl.native_stats().odd == before.odd + 1 and cl.native_stats().differ == before.differ, "written another way: " .. t:sub(-12))
+end
+-- values of another type: refused, and nothing raised (a raise is an error line per request)
+for _, change in ipairs({ { '"host":"[^"]*"', '"host":7' }, { '"nonce":"[^"]*"', '"nonce":7' }, { '"scope":"web"', '"scope":7' },
+  { '"ip":"[^"]*"', '"ip":7' }, { '"hmac":"[^"]*"', '"hmac":7' }, { '"host":"[^"]*"', '"host":null' }, { '"nonce":"[^"]*"', '"nonce":null' }, { '"exp":%d+', '"exp":null' }, { '"host":"[^"]*",', "" }, { '"nonce":"[^"]*",', "" } }) do
+  local t = encode_base64((raw:gsub(change[1], change[2]))):gsub("=", ""):gsub("%+", "-"):gsub("/", "_")
+  cl._set_native(false)
+  local fine, took = pcall(cl.validate, t, I, H, "web", S)
+  check(fine and took == false, change[1] .. " as " .. change[2] .. ": " .. tostring(took))
+end
+cl._set_native({ check = function() return "bad_sig" end })
 st = cl.native_stats()
-check(st.odd == 3 and st.differ == 2, "which is no difference: " .. st.odd .. " " .. st.differ)
+local long = ("h"):rep(3300)
+cl._set_native(false)
+local lt = assert(cl.mint(I, long, "web", S, 60))
+cl._set_native({ check = function() return "bad_sig" end })
+check(cl.validate(lt, I, long, "web", S) == true, "longer than any token of ours")
+st = cl.native_stats()
+check(st.odd == 8 and st.differ == 2, "which is no difference: " .. st.odd .. " " .. st.differ)
 check(#logged == 1 and logged[1]:find("Lua ok, native bad_sig", 1, true), "one line a minute: " .. tostring(logged[1]))
 check(not (logged[1] or ""):find(tok, 1, true) and not (logged[1] or ""):find(I, 1, true), "no token and no address in it")
 with("expired")
@@ -190,14 +215,29 @@ check(cl.mint(I, H, "web", S, 60) ~= nil and cl.native_stats().mint == 1, "each 
 cl._set_native({ check = function() return "ok" end, mint = function() return "x" end })
 check(cl.mint(I, H, "web", S, 60) ~= nil and cl.native_stats().mint_bad == 2, "the Lua refuses the twin's")
 cl._set_native({ check = function() return "bad_sig" end, mint = function() return "x" end })
-check(cl.mint(I, H, "web", S, 60) ~= nil and cl.native_stats().mint_bad == 2 and cl.native_stats().odd == 4, "refused by both")
+check(cl.mint(I, H, "web", S, 60) ~= nil and cl.native_stats().mint_bad == 3, "refused by both as no token of ours: a fault")
+local odd = cl.native_stats().odd
+cl._set_native(false)
+local lua_only = assert(cl.mint(I, "[a:1]", "web", S, 60))
+cl._set_native({ check = function() return "host_mismatch" end, mint = function() return lua_only end })
+check(cl.mint(I, "[a:1]", "web", S, 60) ~= nil and cl.native_stats().odd == odd + 1 and cl.native_stats().mint_bad == 3, "a host with two forms")
 cl._set_native(false)
 local half = assert(cl.mint(I, H, "web", S, 1.5))
 check(json_decode(decode_base64((half:gsub("-", "+"):gsub("_", "/")))).exp == 1001, "whole seconds")
 check(cl.mint(I, "a|b", "web", S, 60) == nil, "no field with a bar")
 cl._set_native({ check = function() error("never asked") end, mint = function() error("never asked") end })
 check(cl.mint(I, H, "web", "", 60) == nil and cl.validate("", I, H, "web", S) == false, "nothing to compare")
-check(cl.native_stats().mint_bad == 2, "and nothing counted")
+check(cl.native_stats().mint_bad == 3, "and nothing counted")
+
+-- the names the daemon reads (edgenative.go, Clearance)
+local go = assert(io.open("internal/edgenative/edgenative.go")):read("*a"):match("type Clearance struct {(.-)\n}")
+local names, count = cl.native_stats(), 0
+for k in go:gmatch('json:"([%w_]+)"') do
+  count = count + 1
+  check(names[k] ~= nil, "the daemon reads " .. k)
+end
+for _ in pairs(names) do count = count - 1 end
+check(count == 0, "as many names on both sides")
 
 if fails > 0 then os.exit(1) end
 print("cfm_clearance_native_test.lua: OK")

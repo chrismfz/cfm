@@ -708,7 +708,7 @@ each side reads the other's new token (`cfm_clearance.lua`, "The native twin").
 |---|---|
 | `same` | both took the token, or both refused it for the same reason |
 | `reason` | both refused it, for different reasons: a made-up token the native side reads more strictly. No decision differs |
-| `odd` | the Lua took a token written as neither side writes one, and the native side refused it: the signature covers the values, so a visitor can write their own token another way. No fault |
+| `odd` | the Lua took a token written as neither side writes one, and the native side refused it: the signature covers the values, so a visitor can write their own token another way. Also a new token for a host with two forms (`[a:1]`), which both refuse. No fault |
 | `differ`, `differ_at` | one took what the other refused, and the last time |
 | `mint` | new tokens each side took from the other |
 | `mint_bad`, `mint_bad_at` | one of the two was refused or not made |
@@ -717,7 +717,8 @@ each side reads the other's new token (`cfm_clearance.lua`, "The native twin").
 `warn` when `differ`, `mint_bad` or `error` grew in the last 24 h: no visitor is affected, and the
 native side may not decide yet. The edge's error log then has `native twin` lines, one a
 minute at most, with the two verdicts and never the token. A request
-without the cookie is not counted. The counts start again with the edge. `measured: false`
+without the cookie is not counted, nor any while the Lua finds no HMAC library (it
+then refuses every cookie, and its own log line says so). The counts start again with the edge. `measured: false`
 on a cfm-edge without the functions, and before a first cookie.
 
 ## Output

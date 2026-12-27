@@ -49,3 +49,15 @@ func TestClearanceTokensFixture(t *testing.T) {
 		t.Errorf("%d tokens", n)
 	}
 }
+
+// "|" parts the fields in what is signed.
+func TestIssueClearanceTokenRefusesABar(t *testing.T) {
+	useClearanceBridgeToken(t, unitTestBridgeSecret)
+	exp := time.Now().Add(time.Minute)
+	if tok := issueClearanceToken("203.0.113.7", "a|b", "web", exp); tok != "" {
+		t.Errorf("a token for a host with a bar: %q", tok)
+	}
+	if tok := issueClearanceToken("203.0.113.7", "a.b", "web", exp); !verifyClearanceToken(tok, "203.0.113.7", "a.b", "web", time.Now()) {
+		t.Error("and none for one without")
+	}
+}

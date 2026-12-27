@@ -369,14 +369,14 @@ local function s(v) return tostring(v or "") end
 -- Is the token written as this module or the daemon writes one? Else a visitor
 -- (or nobody) did: no secret is needed to write the same values another way.
 local function as_made(token)
+  if #token > 4096 or not token:find("^[%w_-]+$") then return false end
   local raw = b64url_decode(token)
-  if not raw or #token > 4096 then return false end
-  local n = 0
+  if not raw then return false end
   raw = raw:gsub('"(%l+)":"[^"\\%c]*"', function(k)
-    if k == "v" or k == "ip" or k == "host" or k == "scope" or k == "nonce" or k == "hmac" then n = n + 1; return "" end
+    if k == "v" or k == "ip" or k == "host" or k == "scope" or k == "nonce" or k == "hmac" then return "" end
   end)
-  raw = raw:gsub('"exp":%d+', function() n = n + 1; return "" end)
-  return n == 7 and raw == "{,,,,,,}"
+  raw = raw:gsub('"exp":[1-9]%d*', "")
+  return raw == "{,,,,,,}" -- the seven, and nothing else
 end
 
 local function compare_check(n, ok_lua, reason, token, ip, host, scope, secret)
@@ -402,7 +402,7 @@ local function compare_mint(n, token, ip, host, scope, secret, ttl_sec)
   local they_say = n.check(token, ip, host, scope, secret, now)
   if we_say == "ok" and they_say == "ok" then
     count("mint")
-  elseif we_say == they_say then
+  elseif we_say == "host_mismatch" and they_say == we_say then
     count("odd")
   else
     count("mint_bad", true, "a new token: Lua says of the native one " .. we_say .. ", native of the Lua's " .. s(they_say))
@@ -417,7 +417,8 @@ end
 
 function _M.validate(token, ip, host, scope, secret)
   local ok_lua, reason = lua_validate(token, ip, host, scope, secret)
-  -- most requests carry no token: nothing to compare
+  -- most requests carry no token: nothing to compare. Nor where the Lua has no
+  -- HMAC at all: it refuses everyone then, and says so itself
   if reason ~= "missing" and reason ~= "crypto_unavailable" then
     local n = native_twin()
     if n then guarded(compare_check, n, ok_lua, reason, token, ip, host, scope, secret) end
