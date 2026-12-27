@@ -175,6 +175,7 @@ cfm visitors asn host=www.example.gr --last 6h   # one site's networks
 cfm visitors canvas,gpu cc=CN --last 1d          # two together, one country
 cfm visitors host label=farm --sort clients      # where the farm goes
 cfm visitors ip asn=45102 --sort repeat          # addresses that come back and never solve
+cfm visitors host go=yes --sort visits           # browsers' names on a Go program's connection
 cfm visitors host --last 1d --json               # with asks / rejects / solves per vhost
 ```
 
@@ -192,6 +193,10 @@ can be under more than one.
   counted on the line "did not report".
 - `repeat` had 2+ unsolved challenges in the 3 days before a visit and solved
   none, then or in the visits read. Bots are left out.
+- `go` is `yes` when the User-Agent names a browser and the connection is a Go
+  program's (`docs/challenge-arming.md` §5.3), since 2026-12-27. Any other visit
+  reports nothing: `go=yes` is the only value. About half of these visits meet
+  no challenge and are under `free`, with cookies or without.
 - A visit is written once it has been idle 5 minutes, or 30 minutes after it
   began, so the last 30 minutes are incomplete.
 - What is missing is under the table: what the ledger's limits left out, for the

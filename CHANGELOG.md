@@ -20,6 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+
+- **Bots that say Chrome, Firefox or Safari but are Go programs are now marked per
+  visit (record only).** They were 17 % of the fleet's visits on 24–27 December, and half
+  of them met no challenge. The client ledger's line carries `go`, and
+  `cfm visitors host go=yes` lists the sites they go to. Nothing is challenged or
+  blocked by it.
+
 ### Fixed
 
 - **WAF rule 10034 (WP Rocket beacon) does less work on a large `results`.** It took

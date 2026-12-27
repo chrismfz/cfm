@@ -380,6 +380,29 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-27 — a browser's name on a Go program: 17 % of the visits, half of them never challenged (8 nodes, read-only)
+
+From the client ledger, 12-24 00:00 to 12-27 ~01:10 UTC, 20,418,253 visits. Addresses are counted per node and pair.
+
+- **What it is.** The JA4 cipher list `f57a46bbacb6` is the default of Go's TLS library. Checked with real Go clients (go1.24 to go1.27, a module that asks for go 1.24). Two of the part c values seen are theirs too: `e7c285222651` (go1.24), `e5728521abd4` (go1.25 / 1.26). The two most common, `ab7e3b40a677` and `f50d94e863eb`, no plain Go client gave: probably programs that change its TLS settings. The HTTP/2 fingerprint `a361bdea` of the largest pair is exactly what a go1.26 client sends.
+- **Browser UAs on the 8 pinned pairs of JA4N and HTTP/2 fingerprint:**
+
+  | | visits | no challenge | solved with input | loads pages like a browser | of them GR/CY |
+  |---|---|---|---|---|---|
+  | `ab7e3b40a677` over HTTP/2 | 2,522,557 | 884,320 | 0 | 230 | 3 |
+  | `f50d94e863eb`, HTTP/1.1 | 712,354 | 649,120 | 0 | 228 | 0 |
+  | `e5728521abd4`, HTTP/1.1 | 141,500 | 140,089 | 0 | 0 | 0 |
+  | `ab7e3b40a677`, HTTP/1.1 | 77,298 | 76,340 | 0 | 60 | 1 |
+  | the other four | 57,399 | 54,322 | 0 | 306 | 0 |
+  | **together** | **3,511,108** | **1,804,191 (51 %)** | **0** | **824** | **4** |
+
+- **Who.** Mostly Byteplus, Zenlayer, Tencent, OneCable and NTT addresses, about one page each. The 47,235 visits with a POST: on titan and orion mostly Tencent, then Flash Edge (AS219329). The 866 GR/CY visits: on the three nodes read closer (titan, orion, qualityweb) one to three an address, nearly none with page files: they look like rented home lines.
+- **The few that look like people.** 3 of the 4 GR/CY ones are one address that wears many UAs; the fourth (OTEnet, one site, cookies, 21 page files) may be a person. The rest are screenshot and scanning services, and Opera's own servers fetching pages for its users: Opera UAs are left out of the reading.
+- **The cipher list alone would hit people.** Its other pairs hold 2,779 browser-UA visits, 191 of them GR/CY ones loading pages: 101 on part c `7f0f34a4126d`, mostly iPhones on home and mobile lines (likely a filter or VPN app written in Go), and nearly all the rest the address with many UAs again. Without the browser-UA condition it would also hit honest tools (17,457 visits with a POST: webhooks, monitors).
+- **Why it was not seen before.** The broad UA ↔ TLS tell was rejected on 09-23 and `f57a46bbacb6` read as "cloud hosts, not a farm" on 12-07, both from clients that answered a challenge. This one never runs the page: 4 solves in 3.5 M visits. `dv` and `uc` name 16 % of the unchallenged ones.
+- **Limits.** Clients behind Cloudflare are not read (the handshake is Cloudflare's). A pair names a program's settings: when the bot changes them, the pair stops matching.
+- **Built (shadow):** `go` on the ledger's line, `cfm visitors … go=yes` (`challenge-arming.md` §5.3).
+
 ### 2026-12-25 night — who solves, who fakes input, and vhost against ASN / group (8 nodes, read-only)
 
 The operator asked whether ASNs or groups can be told apart instead of holding the whole vhost, and whether the farm has learnt to move a pointer or click. `solved` / `v2_reject` / `v2_confirm`, web scope, 12-18 to 12-25 ~18:10 EET; "foreign" = not GR/CY, clients per node.

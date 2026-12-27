@@ -65,6 +65,14 @@ func TestLabels(t *testing.T) {
 	}
 }
 
+func TestGoDim(t *testing.T) {
+	s := summarize(t, Query{By: []string{"host"}, Where: []Filter{{"go", "yes"}}},
+		visit(0, "a.gr", "203.0.113.1", `"chal":0,"go":2`), visit(1, "b.gr", "203.0.113.2", `"chal":0`))
+	if len(s.Top) != 1 || s.Top[0].Key["host"] != "a.gr" || s.Total.Visits != 1 {
+		t.Errorf("%+v", s)
+	}
+}
+
 func TestSummarize(t *testing.T) {
 	farm := func(min int, host, ip string) string {
 		return visit(min, host, ip, `"chal":1,"ja4n":"t13_x","chk":{"asks":1,"rejects":2,"solves":0,"gpu":"software","gpu_h":"0a","cvh":"c1"},"rep":{"unsolved":3,"half_days":2,"solved":false}`)
