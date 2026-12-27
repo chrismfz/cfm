@@ -1954,7 +1954,8 @@ are not asked as the rules above:
   Range (610), the path as it was sent, without the query (103, 10026), where the request
   came from (503: `sec-fetch-*` and the Referer without its query; 530: the Referer and the
   User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10035, 10038, 10039, 10042,
-  10043, 338, 10045).
+  10043, 338, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
+  is there.
   Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
   The rules on the query have no `why=`: nginx's own error line ends with the request line.
   Nor do those on the body: nothing of a body is written.

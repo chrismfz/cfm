@@ -330,7 +330,13 @@ local WHY = {
   [530] = function(_, h) return "ref=" .. header(h, "referer"):match("^[^?#]*"):sub(1, 80) .. " ua=" .. header(h, "user-agent") end,
   [10011] = sent, [10030] = sent, [10034] = sent, [10035] = sent, [10042] = sent, [10043] = sent,
   [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent, [338] = sent,
-  [10045] = sent,
+  -- what its TOKEN stands on beside the query: of the cookies only whether they are there
+  [10045] = function(_, h)
+    local c = header(h, "cookie")
+    return "accept=" .. header(h, "accept"):sub(1, 60)
+      .. " session=" .. (c:find("%f[%x]" .. ("%x"):rep(32) .. "=") and 1 or 0)
+      .. " login=" .. (c:find("joomla_user_state=logged_in", 1, true) and 1 or 0) .. " " .. sent(_, h)
+  end,
   [336] = ua, [201] = ua, [202] = ua,
   [411] = function(_, h) return "cl=" .. header(h, "content-length"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
   [604] = ct, [613] = ct,

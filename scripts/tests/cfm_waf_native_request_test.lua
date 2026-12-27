@@ -683,7 +683,7 @@ do
     [10035] = "cl=241 te= ct=application/x-www-form", [10042] = "cl=40000 te= ct=application/json", [10043] = "cl= te= ct=",
     [10021] = "te= ct=multipart/form-data; boundary=x", [10022] = "cl= te= ct=multipart/form-data",
     [10028] = "te= ct=application/json", [10033] = "te= ct=multipart/form-data", [10038] = "te= ct=application/json",
-    [10039] = "te= ct=multipart/form-data", [338] = "cl= te= ct=", [10045] = "cl= te= ct=",
+    [10039] = "te= ct=multipart/form-data", [338] = "cl= te= ct=", [10045] = "accept= session=0 login=0 cl= te= ct=",
     [613] = "ct=a/b", [10023] = "ua=php2shell-1 ct=",
   }
   for _, id in ipairs(IDS) do
