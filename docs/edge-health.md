@@ -673,9 +673,14 @@ request, never behind a trusted proxy.
 | `panel`, `panel_none` | the same on the panel ports |
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
 | `*_run` | how many had none since the last one seen (web: since the last 16 seen by a worker) |
+| `tuple` | `$cfm_tls_tuple`, the edge's own `tls_fp` tuple, against the Lua's, which is the one used (shadow): `same` (by 16 per worker), `differ`, `lua` and `edge` (only that side has one), `panel_*` the same on the panel ports, `bad_at` when it last was not the same. Every reading of the tuple counts, not only a connection's first request, but none behind a trusted proxy. Absent on a cfm-edge without it. `tuple_measured` is false until one was compared: with `FP_POLICY = 0` the Lua builds one only for a WAF hit and `/__cfm_verify` |
 
 `warn` from 50 without one, when they are more than 1 in 20 of their kind or the
-run is at 50, or when `cfm_fp` did not start. `ok` with `measured: false` for a cfm-edge without
+run is at 50, or when `cfm_fp` did not start. `unknown` when the edge builds a tuple and its Lua does not compare it (workers older than CFM's Lua). `warn` also from one tuple that is not the
+same: its hash names a client in cfm-web and in every armed policy, so do not go on to
+the edge's own (cfm-edge `NATIVE-FP.md`, F6). The edge's error log has the first
+difference of each worker and kind, with its field and both values there
+(`[cfm_native] the edge's tls_fp tuple is not the Lua's`). The counts start again with the edge. `ok` with `measured: false` for a cfm-edge without
 them, with them turned off, or before a connection. To turn them off: a file
 `/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
 cfm-edge`: nothing is reported then. Remove it to turn them on.

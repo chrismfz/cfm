@@ -19,6 +19,9 @@ func fpMissing(missing, of, run int64) bool {
 	return missing >= 50 && (missing*20 > of || run >= 50)
 }
 
+// The check also says whether the edge's `tls_fp` tuple is the Lua's (F5, shadow): one
+// that is not is a warning, since its hash names a client everywhere. Its own
+// `tuple_measured` is false until one was compared.
 func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) map[string]any {
 	const check = "native-fp"
 	if engine != "cfm-edge" {
@@ -46,10 +49,23 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	ev := map[string]any{"fp": c, "measured": total > 0}
 	line := fmt.Sprintf("TLS connections with a fingerprint %d, without %d; panel ports %d, without %d; HTTP/3's qtp %d, without %d",
 		c.Seen, c.None, c.Panel, c.PanelNone, c.QSeen, c.QNone)
+	if st.Native.FP.Tuple {
+		ev["tuple_measured"] = c.Tuple.Compared() > 0
+	}
+	if t := c.Tuple; t.Compared() > 0 {
+		line += fmt.Sprintf("; tls_fp compared with the Lua's: %d the same, %d differ, %d only the Lua, %d only the edge; panel ports %d, %d, %d, %d",
+			t.Same, t.Differ, t.Lua, t.Edge, t.PanelSame, t.PanelDiffer, t.PanelLua, t.PanelEdge)
+	} else if st.Native.FP.Tuple {
+		line += "; the edge's tls_fp is not compared yet (with FP_POLICY = 0 the Lua seldom builds one)"
+	}
 	switch {
+	case c.Tuple.Bad() > 0:
+		return sev.add(check, "warn", "the edge's tls_fp is not always the Lua's (the Lua's is used): "+line, ev, "the edge's error log has the first difference of each worker (cfm_native)")
 	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
-	case total == 0:
+	case st.Native.FP.Tuple && c.Tuple == nil:
+		return sev.add(check, "unknown", "the edge builds a tls_fp and its Lua does not compare it: "+line, ev, "the edge's workers may predate CFM's Lua (edge-reload-stale)")
+	case total == 0 && c.Tuple.Compared() == 0:
 		return sev.add(check, "ok", "no connection counted yet", ev, "")
 	}
 	return sev.add(check, "ok", "the edge's fingerprints: "+line, ev, "")

@@ -509,6 +509,26 @@ do
   check(n >= 20, "fixture lines read: " .. n)
 end
 
+-- cfm-edge's own tuple (F5, shadow): every reading is compared, never one
+-- behind a trusted proxy, and whatever the comparison does the Lua's is used
+do
+  local got = {}
+  package.loaded["cfm_native"] = { tuple_count = function(var, v) got[#got + 1] = { var, v } error("a fault") end }
+  package.loaded["cfm_tlsfp"] = nil
+  local f = require "cfm_tlsfp"
+  reset()
+  vars.ssl_protocol, vars.ssl_ciphers, vars.server_protocol = "TLSv1.3", "A:B", "HTTP/2.0"
+  vars.cfm_tls_tuple = "1|another"
+  vars.cfm_ja4, vars.cfm_ja4n = "t13d1516h2_8daaf6152771_02713d6af862", "t13d1516h2_8daaf6152771_02713d6af862"
+  local v = f.value(true)
+  check(v == "1|TLSv1.3|A:B||" .. "|HTTP/2.0||" .. vars.cfm_ja4 .. "|" .. vars.cfm_ja4n, "the Lua's is used: " .. tostring(v))
+  check(#got == 1 and got[1][1] == ngx.var and got[1][2] == "1|TLSv1.3|A:B|||HTTP/2.0|", "compared: fields 1-7 alone")
+  vars.realip_remote_addr, vars.remote_addr = "172.70.1.1", "203.0.113.7"
+  check(f.value() == nil and #got == 1, "behind a trusted proxy: not compared")
+  reset()
+  check(f.value() == nil and #got == 2 and got[2][2] == nil, "no TLS: compared with nothing")
+end
+
 if failures > 0 then
   print(failures .. " check(s) failed")
   os.exit(1)

@@ -503,7 +503,7 @@ default; `cfm_body on` reads whole bodies into `$cfm_body_facts` (shadow).
 Ideas set aside for that reason, to re-read (the record of each refusal
 is the decision log it cites, not a chat):
 
-- **Fingerprints in the edge, CFM's own** — [F4 written 2026-12-26, cfm-edge
+- **Fingerprints in the edge, CFM's own** — [F5 written 2026-12-27, shadow, cfm-edge
   `NATIVE-FP.md`]. The JA4, `ja4n` and `qtp` are cfm-edge's alone, kept on
   the connection (`edge-native/0004-client-hello-fingerprints`); then the
   `tls_fp` tuple; and CFM's own layout of the SYN

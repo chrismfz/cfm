@@ -16,6 +16,7 @@
 --   asn()          the ASN itself, only where it decides (cfm_client_deny).
 --   fp_count()     how many connections have cfm-edge's fingerprints of the
 --                  ClientHello (NATIVE-FP.md; read in cfm_tlsfp.ja4).
+--   tuple_count()  whether cfm-edge's `tls_fp` tuple is the Lua's (the same, F5).
 --   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
 -- Whether the native ones decide is $cfm_geo_native, a constant of the drop-in
@@ -213,6 +214,7 @@ end
 --                            seen): a loss shows at once, however many came before
 
 local _fp            -- does this worker's cfm-edge compute them?
+local _fp_tuple      -- and the tls_fp tuple?
 local _seen = 0
 
 local function fp_on()
@@ -220,6 +222,7 @@ local function fp_on()
     local st, why = _M.status()
     if not st and why == "nothing to report yet" then return false end
     _fp = type(st) == "table" and type(st.fp) == "table" and st.fp.state == "on"
+    _fp_tuple = _fp and st.fp.tuple == true
   end
   return _fp
 end
@@ -255,6 +258,59 @@ function _M.fp_count(var, ja4, qtp)
   if var.server_protocol == "HTTP/3.0" then fp_one(d, "q_seen", "q_none", qtp) end
 end
 
+-- The `tls_fp` tuple (NATIVE-FP.md, F5, shadow): is cfm-edge's $cfm_tls_tuple the
+-- Lua's `v`, to the byte? v nil: no TLS. Counted at every reading of the tuple
+-- (cfm_tlsfp.value), by its answer, the panel ports' apart (`panel_`):
+--   tuple_same         the same (counted by 16 per worker)
+--   tuple_differ       two answers
+--   tuple_lua          the edge has none
+--   tuple_edge         only the edge has one
+-- and tuple_bad_at, when it was last not the same.
+local _tuple = {}      -- same, not yet written, by key
+local _told = {}       -- the kinds this worker has written in its error log
+
+-- One line, short enough for nginx's own (2048 bytes): where the two part, and
+-- what each says there.
+local function tuple_tell(kind, v, e)
+  if _told[kind] then return end
+  _told[kind] = true
+  local at = 1
+  if v and e then
+    while at <= #v and v:byte(at) == e:byte(at) do at = at + 1 end
+  end
+  local function side(t)
+    if not t then return "none" end
+    return #t .. " bytes, \"" .. t:sub(math.max(1, at - 60), at + 100):gsub("[%c\"]", "?") .. "\""
+  end
+  local _, field = (v or e):sub(1, at - 1):gsub("|", "")
+  ngx.log(ngx.WARN, "[cfm_native] the edge's tls_fp tuple is not the Lua's (", kind, ", first of this worker): byte ", at,
+    ", field ", field + 1, ": lua=", side(v), " edge=", side(e))
+end
+
+function _M.tuple_count(var, v)
+  local d = ngx.shared.cfm_metrics
+  if not d or not fp_on() or not _fp_tuple then return end
+  local e = var.cfm_tls_tuple
+  if e == "" then e = nil end
+  if not v and not e then return end
+  local kind = v == e and "tuple_same" or not e and "tuple_lua" or not v and "tuple_edge" or "tuple_differ"
+  if var.is_panel_listener_port == "1" then kind = "panel_" .. kind end
+  if v == e then
+    local n = (_tuple[kind] or 0) + 1
+    if n >= BATCH then
+      d:add(FP .. "since", ngx.time())
+      shd.incr(d, FP .. kind, n)
+      n = 0
+    end
+    _tuple[kind] = n
+    return
+  end
+  d:add(FP .. "since", ngx.time())
+  shd.incr(d, FP .. kind, 1)
+  d:set(FP .. "tuple_bad_at", ngx.time())
+  tuple_tell(kind, v, e)
+end
+
 local function fp_stats()
   local d = ngx.shared.cfm_metrics
   if not d or not fp_on() then return nil end
@@ -262,6 +318,13 @@ local function fp_stats()
   for _, k in ipairs({ "since", "seen", "none", "panel", "panel_none", "q_seen", "q_none",
     "none_run", "panel_none_run", "q_none_run" }) do
     out[k] = tonumber(d:get(FP .. k)) or 0
+  end
+  if _fp_tuple then
+    out.tuple = {}
+    for _, k in ipairs({ "tuple_same", "tuple_differ", "tuple_lua", "tuple_edge", "panel_tuple_same",
+      "panel_tuple_differ", "panel_tuple_lua", "panel_tuple_edge", "tuple_bad_at" }) do
+      out.tuple[k:gsub("tuple_", "")] = tonumber(d:get(FP .. k)) or 0
+    end
   end
   return out
 end

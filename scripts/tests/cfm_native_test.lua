@@ -220,7 +220,57 @@ do
   see(m, { is_panel_listener_port = "1" }, J)
   see(m, { is_panel_listener_port = "1" }, nil)
   check(counts(m) == "panel=2 panel_none=1" and m.stats().fp_seen.panel_none_run == 1, "the panel: " .. counts(m))
+
+  -- the tls_fp tuple (F5)
+  local T = "1|TLSv1.3|A:B|X25519|h2|HTTP/2.0|."
+  local function tuples(m)
+    local out = {}
+    for k, v in pairs((m.stats().fp_seen or {}).tuple or {}) do if v ~= 0 then out[#out + 1] = k .. "=" .. v end end
+    table.sort(out)
+    return table.concat(out, " ")
+  end
+  local function tup(m, port, v, e)
+    var.is_panel_listener_port, var.cfm_tls_tuple = port, e
+    m.tuple_count(ngx.var, v)
+  end
+  m = world(fp("on")) -- an edge with the JA4 and no tuple
+  tup(m, "0", T, nil)
+  check(m.stats().fp_seen.tuple == nil and counts(m) == "", "no tuple in this cfm-edge: nothing counted")
+  decoded["fp-tuple"] = { v = 1, fp = { state = "on", tuple = true } }
+  m = world("fp-tuple")
+  for _ = 1, 15 do tup(m, "0", T, T) end
+  check(tuples(m) == "", "counted by 16: " .. tuples(m))
+  tup(m, "0", T, T)
+  tup(m, "0", nil, nil) -- plain HTTP
+  tup(m, "0", nil, "")
+  check(tuples(m) == "same=16" and #logs == 0, "the same: " .. tuples(m))
+  tup(m, "0", T, (T:gsub("X25519", "x25519")))
+  check(tuples(m) == "bad_at=1000 differ=1 same=16", "a byte apart: " .. tuples(m))
+  check(#logs == 1 and logs[1]:find("(tuple_differ", 1, true) and logs[1]:find("byte 15, field 4: lua=34 bytes, ", 1, true)
+    and logs[1]:find("|x25519|", 1, true), "it is told: " .. tostring(logs[1]))
+  tup(m, "0", T, T .. "|x")
+  check(#logs == 1 and tuples(m) == "bad_at=1000 differ=2 same=16", "once per worker")
+  tup(m, "0", T, nil)
+  check(#logs == 2 and logs[2]:find("(tuple_lua", 1, true) and logs[2]:find("edge=none", 1, true), "the Lua alone: " .. tostring(logs[2]))
+  tup(m, "0", nil, T)
+  check(#logs == 3 and logs[3]:find("(tuple_edge", 1, true) and logs[3]:find("lua=none edge=34 bytes", 1, true), "the edge alone: " .. tostring(logs[3]))
+  for _ = 1, 16 do tup(m, "1", T, T) end
+  tup(m, "1", T, "1|")
+  tup(m, "1", T, "")
+  tup(m, "1", nil, T)
+  check(tuples(m) == "bad_at=1000 differ=2 edge=1 lua=1 panel_differ=1 panel_edge=1 panel_lua=1 panel_same=16 same=16", "all: " .. tuples(m))
+  check(#logs == 6, "the panel's are told too: " .. #logs)
+  -- two long lists that part at their end: the line still says how
+  m = world("fp-tuple")
+  local L = "1|TLSv1.3|" .. ("ABCDEF:"):rep(140)
+  tup(m, "0", L .. "GH:TRUNC|X|h2|HTTP/2.0|.", L .. "TRUNC|X|h2|HTTP/2.0|.")
+  check(#logs[1] < 700 and logs[1]:find("GH:TRUNC", 1, true) and logs[1]:find("ABCDEF:TRUNC", 1, true) and logs[1]:find("field 3", 1, true), "long: " .. logs[1])
+  m = world("fp-tuple")
+  tup(m, "0", T, T .. "|x")
+  check(logs[1]:find("lua=34 bytes", 1, true) and logs[1]:find("edge=36 bytes", 1, true), "a field too many: " .. logs[1])
+  for i = #logs, 1, -1 do logs[i] = nil end
   ngx.shared.cfm_metrics = nil
+  tup(m, "0", T, T)
   see(m, {}, J)
   check(m.stats().fp_seen == nil and #logs == 0, "without the dict: nothing, and no error")
 end

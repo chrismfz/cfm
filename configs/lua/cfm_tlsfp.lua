@@ -255,9 +255,25 @@ function M.ja4()
   return j, n, q
 end
 
+-- NATIVE: cfm-edge builds fields 1-7 too ($cfm_tls_tuple; its NATIVE-FP.md, F5).
+-- Shadow: the Lua's is the one used, and compare() counts whether the edge's is
+-- the same to the byte (edge_health's `native-fp`), on every call but those behind
+-- a trusted proxy. The proxy check and fields 8-12 stay here.
+local native -- cfm_native (nil = not resolved yet, false = unavailable)
+local function compare(v)
+  if native == nil then
+    local ok, mod = pcall(require, "cfm_native")
+    native = (ok and type(mod) == "table" and mod.tuple_count) and mod or false
+  end
+  if native then pcall(native.tuple_count, ngx.var, v) end
+end
+
 function M.value(with_h2)
   local proto = clean(getvar("ssl_protocol"))
-  if proto == "" then return nil end
+  if proto == "" then
+    compare(nil)
+    return nil
+  end
   if via_trusted_proxy() then return nil end
 
   local ciphers = clean(getvar("ssl_ciphers"))
@@ -304,6 +320,7 @@ function M.value(with_h2)
   end
 
   local v = table.concat({ VERSION, proto, ciphers, curves, alpn, http, reused }, "|")
+  compare(v)
   -- 8 and 9 only when known and when they fit: without them the tuple is
   -- exactly what it was before them, byte for byte (an oversized hello loses
   -- its JA4, never a field of 1-7).
