@@ -1117,6 +1117,54 @@ six weeks. A site that needs it gets a rule-scoped exclude of 402.
 cfm-edge's facts do not read archives (ClamAV does), so 402 / 415 are the
 only edge rules that see a stored entry's `<?php`.
 
+### FP case 15 — `WAF_SSRF` (701) on a scanner's stack trace, a pasted link and a phone number
+
+**Shape:** the kept WAF logs of the 8 edge nodes (6–19 November and 13–27
+December 2026) hold 401 hits of 701. By path, address and User-Agent (the log keeps no
+body) 149 were attacks, 16 were bots, and 236 were ordinary use on 18 sites:
+- `SSRF_FILE`, 166 hits: a cookie-consent plugin's scan service posts its report
+  to the site's REST webhook. The report names the script that set each cookie,
+  as a stack frame of the scanner's own code:
+  `(file:///srv/app/x.js:10:5)`. A service cannot solve a challenge, so
+  no report arrived;
+- `SSRF_FILE`: a post saved with a link to a file on the author's own PC
+  (`<a href="file:///C:/Users/…"`);
+- `SSRF_DWORD_IP`: a page with `tel://2102345678`. A Greek landline has ten digits
+  and is a number an IPv4 address can be.
+
+**Fix:** `det.ssrf_proto_tag`, asked only when `detect_ssrf_proto` hits. It takes
+those three out and reads the rest again:
+- a frame in brackets: `file:///`, a path of letters, digits and `_./-`, then
+  `.js:<line>:<column>)`. It names no file a server could read;
+- `<a … href="file:///<drive>:/Users/…`: a link of a post (an image still hits);
+- a number for a host (decimal, octal, hex), unless the scheme is `http` or `https`.
+
+**A `C:` path is a file read on Linux too:** PHP's `file_get_contents` resolves `..` in
+`file:///C:/Users/../../etc/passwd` before it looks for `/C:`. So:
+- neither `file://` is let go when `../` or `..\` stands anywhere in the query or the
+  body. The one report that was read (15 KB, 11 frames) has none;
+- the link is let go only when nothing in the text is a known way to one for an app that
+  works on it once more (`file_link_plain`): a `%xx` left after two decodes, `\u`, `&#`,
+  `&period;` and its like, a sign, a space, a tag or an odd byte between the dots, a
+  `<base>` / `xml:base`. It is a list, not a proof. The link's own closing quote is not
+  relied on (a decoded `%22` is part of the path to the app), nor is the tag: `<a ` can
+  stand in another tag's attribute.
+
+Each `file://` is judged by itself; after them the other schemes are read, then the numbers.
+
+**What it leaves (still hits):** a frame that the body budget cuts in half, a frame in a
+`.mjs` or `.ts` file or under an `@scope` folder, a `file:` address that is a field's
+whole value or an image, a file under any other path, a post with such a link and an
+`&#8217;`, a `C:\Users` in its text or a block editor's `\u002d`. The 34 hits of a tracking
+plugin's events were not read, so they may still come.
+
+**Native:** cfm-edge's engine does not know the three. The two are compared by
+`detect_ssrf_proto`, before they are taken out; they have to move into the engine
+before it decides (stage 3).
+
+**Lesson:** a scheme in a text is not an address someone asks the server to
+fetch. Ask what else writes it: a stack trace, an editor, a phone link.
+
 ### Structural anti-patterns to check during rule review
 
 Every one of these surfaced as a real FP above. Read new detector PRs with
@@ -1127,7 +1175,7 @@ them in hand.
 | Plain-substring match on a common word fragment (`onerror`, `onload`, `eval`, `system`) | Anchor on `%f[%w]` or equivalent | XSS (#2) |
 | Length-based rule on the URI path | Does a CMS template inject `data:` URIs, `srcset=` strings or unquoted `url(…)` a crawler follows? | LONG_PATH (#1) |
 | Generic "this isn't UTF-8" validator | Does it fire only on bypass primitives (overlong / surrogate / out-of-range), or on all non-UTF-8? | BAD_UTF8 (#3) |
-| Protocol-scheme scanner over args/body | Which schemes do top WP / Joomla / Magento plugins store as config? | SSRF_FTP (#4) |
+| Protocol-scheme scanner over args/body | Which schemes do top WP / Joomla / Magento plugins store as config, and which does ordinary text carry (a stack trace, a pasted link, `tel://`)? | SSRF_FTP (#4), SSRF_FILE / SSRF_DWORD_IP (#15) |
 | Body-content scanner (code shapes, PHP openers, SQL keywords) | Which admin tooling writes this shape? Does the rule belong off `/wp-admin/`? | PHP_OPENER (#5) |
 | Per-byte walker on body | Does it assume text? Multipart uploads carry arbitrary binary. | BAD_UTF8 (#3) |
 | Rule that depends on buffer composition (e.g. `args + "&" + body`) | Tests pass complete, self-contained inputs, not rely on how the WAF concatenates args and body | BAD_UTF8 (#3, test 76) |
@@ -1998,7 +2046,8 @@ are not asked as the rules above:
   headers in no fixed order, so of two that match the two sides may name one each: only
   that both hit is compared (328's headers the same, but a tag that may challenge never
   counts as one that stays logonly). 330's hit by someone logged in, or on
-  a CMS's admin pages, and 701's `ftp://` under `/wp-admin/` are dropped too. For 307 the
+  a CMS's admin pages, and 701's `ftp://` under `/wp-admin/` are dropped too. What 701 takes
+  out of a hit (FP case 15) is compared before it is taken out. For 307 the
   tag ends with `+EXTERNAL` where the entity is from elsewhere, without which its block is
   a challenge: the two sides must agree on that too.
 
