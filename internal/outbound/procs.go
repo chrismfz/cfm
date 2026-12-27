@@ -51,8 +51,8 @@ func sampleProc(ev Event, src, dst net.IP) procSample {
 	return sampleUID(ev.When, ev.UID, syslookup.SocketInode(ev.IPVer, src, ev.SPort, dst, ev.DPort))
 }
 
-// sampleUID finds the uid's process that holds the socket inode. Only that
-// uid's processes are searched: their descriptors are the only ones read.
+// sampleUID finds the process that holds the socket inode: among the uid's
+// own first, then among the others (one that opened it and changed uid since).
 func sampleUID(at time.Time, uid uint32, inode string) procSample {
 	s := procSample{at: at}
 	entries, err := os.ReadDir(procRoot)
@@ -63,9 +63,14 @@ func sampleUID(at time.Time, uid uint32, inode string) procSample {
 	if inode != "" && inode != "0" { // 0: a socket no process holds any more
 		want = "socket:[" + inode + "]"
 	}
+	var others []int
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
-		if err != nil || !runsAs(pid, uid) {
+		if err != nil {
+			continue
+		}
+		if !runsAs(pid, uid) {
+			others = append(others, pid)
 			continue
 		}
 		if want != "" && holdsSocket(pid, want) {
@@ -75,6 +80,15 @@ func sampleUID(at time.Time, uid uint32, inode string) procSample {
 		}
 		if len(s.running) < maxRunning {
 			s.running = append(s.running, readProc(pid))
+		}
+	}
+	if want != "" {
+		for _, pid := range others {
+			if holdsSocket(pid, want) {
+				p := readProc(pid)
+				s.opener, s.running = &p, nil
+				return s
+			}
 		}
 	}
 	return s
@@ -128,12 +142,14 @@ func readProc(pid int) procInfo {
 }
 
 // label names what a process is doing: the PHP script when the title says
-// it, else the command line and where it runs.
+// it, else the program with its script, and where it runs. Never the whole
+// command line: labels are mailed, and arguments can hold a password (the
+// log's cmd= has the opener's).
 func (p procInfo) label() string {
 	if script, ok := strings.CutPrefix(p.Cmdline, "lsphp:"); ok {
 		return printable(lsphpScript(script, p.CWD), 160)
 	}
-	s := p.Cmdline
+	s := command(p.Cmdline)
 	if s == "" {
 		s = p.Comm
 	}
@@ -141,6 +157,40 @@ func (p procInfo) label() string {
 		s = printable(s, 160) + " in " + p.CWD
 	}
 	return printable(s, 240)
+}
+
+// command is a command line without its arguments, but for the script it runs
+// ("php -q /home/u/x.php --key=…" is "php /home/u/x.php …") or a plain first
+// word ("spamd child").
+func command(cmdline string) string {
+	f := strings.Fields(cmdline)
+	if len(f) < 2 {
+		return cmdline
+	}
+	keep := -1
+	for i, arg := range f[1:] {
+		if strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, ":=@") {
+			continue
+		}
+		switch path.Ext(arg) {
+		case ".php", ".pl", ".py", ".sh", ".cgi", ".js":
+			keep = i + 1
+		}
+		if keep > 0 {
+			break
+		}
+		if i == 0 && (len(f) == 2 || strings.HasPrefix(arg, "/")) {
+			keep = 1
+			break
+		}
+	}
+	switch {
+	case keep < 0:
+		return f[0] + " …"
+	case len(f) == 2:
+		return f[0] + " " + f[keep]
+	}
+	return f[0] + " " + f[keep] + " …"
 }
 
 // lsphpScript completes the script path in LiteSpeed's process title, which

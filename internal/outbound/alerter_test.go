@@ -29,10 +29,10 @@ func TestNotifyEventNamesTheCause(t *testing.T) {
 
 	ev := a.buildNotifyEvent(v, "siteuser", "sitegroup", c, EnrichInfo{}, EximSnap{})
 	want := []string{
-		"to 203.0.113.10:443 x180 (AS64500 Example)",
-		"to [2001:db8::1]:80 x20",
 		"opened by /home/site/shop/index.php (2 of 3 checks)",
 		"visits to its sites meanwhile: 7 - shop.example x7; clients: meta-externalagent x6, browsers x1; pages: /a x7",
+		"to 203.0.113.10:443 x180 (AS64500 Example)",
+		"to [2001:db8::1]:80 x20",
 	}
 	if got := strings.Join(ev.Samples, "\n"); got != strings.Join(want, "\n") {
 		t.Fatalf("samples:\n%s", got)

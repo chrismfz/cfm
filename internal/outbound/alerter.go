@@ -33,10 +33,7 @@ func (a *Alerter) Emit(ctx context.Context, v Verdict, ac alertContext) {
 	// Resolve uid/gid to names.
 	uname := ac.um.User(v.UID)
 	gname := ac.um.Group(v.GID)
-	var reqs *siteRequests
-	if v.Signal == SignalHTTP || v.Signal == SignalHTTPSelf {
-		reqs = readSiteRequests(uname, v.When.Add(-v.Window), ac.isSelf)
-	}
+	reqs := readSiteRequests(uname, v.When.Add(-v.Window), ac.isSelf)
 	if uname == "" {
 		uname = strconv.FormatUint(uint64(v.UID), 10)
 	}
@@ -165,16 +162,11 @@ func newCause(v Verdict, reqs *siteRequests) cause {
 	return c
 }
 
-// lines are the notification's detail lines.
+// lines are the notification's detail lines: at most five, the cause first,
+// because the alert store keeps no more (internal/alerts maxSamples). Every
+// destination of the verdict is in Extra["destinations"].
 func (c cause) lines(dsts []DstCount) []string {
-	out := make([]string, 0, len(dsts)+2)
-	for i, d := range dsts {
-		l := fmt.Sprintf("to %s x%d", d.endpoint(), d.Count)
-		if i < len(c.networks) && c.networks[i] != "" {
-			l += " (" + c.networks[i] + ")"
-		}
-		out = append(out, l)
-	}
+	out := make([]string, 0, 5)
 	if c.openedBy != "" {
 		out = append(out, "opened by "+c.openedBy)
 	}
@@ -183,6 +175,13 @@ func (c cause) lines(dsts []DstCount) []string {
 	}
 	if c.requests != "" {
 		out = append(out, "visits to its sites meanwhile: "+c.requests)
+	}
+	for i, d := range dsts[:min(len(dsts), 3)] {
+		l := fmt.Sprintf("to %s x%d", d.endpoint(), d.Count)
+		if i < len(c.networks) && c.networks[i] != "" {
+			l += " (" + c.networks[i] + ")"
+		}
+		out = append(out, l)
 	}
 	for i := range out {
 		out[i] = notAVhost.Replace(out[i])

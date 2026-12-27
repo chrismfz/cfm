@@ -43,22 +43,29 @@ crashes, outbound traffic is unaffected.
 The alert's detail lines:
 
 ```
-to 192.0.2.10:443 x180 (AS16509 Amazon.com, Inc.)
-to 198.51.100.7:443 x20 (AS13335 Cloudflare, Inc.)
 opened by /home/johndoe/shop.example/index.php (9 of 11 checks)
 visits to its sites meanwhile: 14 - shop.example-main.example x14; clients: meta-externalagent x12, browsers x2; pages: /cars/a x1, /cars/b x1
+to 192.0.2.10:443 x180 (AS16509 Amazon.com, Inc.)
+to 198.51.100.7:443 x20 (AS13335 Cloudflare, Inc.)
 ```
+
+At most three destinations are listed; `destinations` in the alert and `dsts=` in
+the log have five.
 
 - **opened by**: the process that held the connection's socket, looked up
   up to 12 times per window while the burst builds up (from a quarter of the
   threshold). LiteSpeed cuts the start of a long script path; it is completed
-  from the process's directory, else shown as `…/index.php`.
+  from the process's directory, else shown as `…/index.php`. Another program is
+  named without its arguments, which can hold a password; the log line's `cmd=`
+  has them.
 - **opener not seen; running as the user**: every connection was closed before
   its lookup. The processes named are only what ran at that moment.
 - **visits to its sites**: from the end of the account's cPanel access logs
   (`/usr/local/apache/domlogs/<user>/`), the node's own requests left out. `at
-  least N` means the logs hold more of the window than was read. Nothing is
-  reported on other panels.
+  least N` means the logs hold more of the window than was read. Requests logged
+  from loopback are not counted: on an origin without the visitor's address
+  (`docs/origin-real-ip.md`) they can be anyone's. Nothing is reported on other
+  panels.
 
 Many connections to one CDN or storage host, opened by `index.php`, while a
 crawler walks the site, is a page that fetches files each time it is built (an
@@ -77,7 +84,8 @@ counted as destinations of a scan, and at the HTTP threshold they get a log line
 
 - Only HTTP: SMTP and SSH to the node itself count as before (a hacked site
   mailing through its own server is abuse).
-- "Own" is loopback and every address on an interface, re-read every minute.
+- "Own" is loopback and every address on an interface, re-read every minute. A
+  cloud's metadata address (169.254.169.254) is not.
   Behind a 1:1 NAT the public address is on no interface, so such fetches still
   count as `http`.
 

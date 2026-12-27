@@ -106,6 +106,11 @@ func (r *siteRequests) readTail(path, host string, since time.Time, isSelf func(
 		if !in {
 			continue
 		}
+		if net.ParseIP(q.ip).IsLoopback() {
+			// The node, or a visitor the edge relayed to an origin that does
+			// not restore their address: not known, so not counted.
+			continue
+		}
 		if isSelf(q.ip) {
 			r.self++
 			r.selfURL[printable(host+q.path, 160)]++
@@ -114,7 +119,9 @@ func (r *siteRequests) readTail(path, host string, since time.Time, isSelf func(
 		r.total++
 		r.hosts[printable(host, 80)]++
 		r.clients[clientName(q.ua)]++
-		r.paths[printable(q.path, 120)]++
+		if q.path != "" {
+			r.paths[printable(q.path, 120)]++
+		}
 	}
 }
 
@@ -142,8 +149,9 @@ func parseAccessLine(line string) (q accessLine, ok bool) {
 		return q, false
 	}
 	q.at = at
-	// "GET /path?query HTTP/1.1"
-	if f := strings.SplitN(rest, " ", 3); len(f) > 1 {
+	// "GET /path?query HTTP/1.1"; a broken request is "-" or raw bytes, and
+	// the next word is then its status
+	if f := strings.SplitN(rest, " ", 3); len(f) > 1 && strings.HasPrefix(f[1], "/") {
 		q.path, _, _ = strings.Cut(f[1], "?")
 	}
 	// the User-Agent is the last quoted field; a quote inside one is written \"
@@ -172,8 +180,11 @@ func (r *siteRequests) visitors() string {
 	if r == nil || r.total == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s - %s; clients: %s; pages: %s", r.count(r.total),
-		counts(r.hosts, 2), counts(r.clients, 3), counts(r.paths, 2))
+	s := fmt.Sprintf("%s - %s; clients: %s", r.count(r.total), counts(r.hosts, 2), counts(r.clients, 3))
+	if len(r.paths) > 0 {
+		s += "; pages: " + counts(r.paths, 2)
+	}
+	return s
 }
 
 // ownFetches says what the node asked the account's sites for.

@@ -135,6 +135,12 @@ func TestSampleUID(t *testing.T) {
 	fakeProc(t, procRoot, 11, "1001\t1001\t1001\t1001", "sleep\x001\x00", "/tmp", "socket:[5]")
 	fakeProc(t, procRoot, 12, "0\t1001\t0\t1001", "spamd child", "/", "socket:[77]")
 	now := time.Now()
+	// opened as 1003, held by a process that is root again
+	fakeProc(t, procRoot, 14, "0\t0\t0\t0", "daemon", "/", "socket:[8]")
+	fakeProc(t, procRoot, 15, "1003\t1003\t1003\t1003", "sleep\x001\x00", "/", "socket:[9]")
+	if s := sampleUID(now, 1003, "8"); s.opener == nil || s.opener.PID != 14 || s.running != nil {
+		t.Fatalf("holder with another uid: %+v", s)
+	}
 	fakeProc(t, procRoot, 13, "1002\t1002\t1002\t1002", strings.Repeat("a", 1<<20), "/", "socket:[6]")
 	if s := sampleUID(now, 1002, "6"); s.opener == nil || len(s.opener.Cmdline) != maxCmdline {
 		t.Fatal("a long command line is kept short")
@@ -149,8 +155,8 @@ func TestSampleUID(t *testing.T) {
 			t.Fatalf("inode %q: %+v", inode, s)
 		}
 	}
-	if s = sampleUID(now, 4242, "77"); s.opener != nil || len(s.running) != 0 {
-		t.Fatalf("another uid's socket: %+v", s)
+	if s = sampleUID(now, 4242, "78"); s.opener != nil || len(s.running) != 0 {
+		t.Fatalf("no such uid, no such socket: %+v", s)
 	}
 }
 
@@ -199,7 +205,9 @@ func TestReadSiteRequests(t *testing.T) {
 	write("a.gr-ssl_log", line(time.Hour, "192.0.2.9", "/old", meta)+
 		line(30*time.Second, "192.0.2.1", "/car/1?x=1", meta)+line(20*time.Second, "192.0.2.2", "/car/1?x=2", meta)+
 		"garbage\n"+line(10*time.Second, "2001:db8::5", "/", `Mozilla/5.0 (X11) say \"hi\" \"`)+
-		line(5*time.Second, "198.51.100.1", "/img/1.jpg", "-"))
+		line(5*time.Second, "198.51.100.1", "/img/1.jpg", "-")+
+		line(4*time.Second, "127.0.0.1", "/relayed", meta)+
+		fmt.Sprintf("192.0.2.3 - - [%s] \"-\" 400 0 \"-\" \"-\"\n", now.Format("02/Jan/2006:15:04:05 -0700")))
 	write("a.gr-bytes_log", line(0, "192.0.2.1", "/bytes", "x"))
 	if err := os.Symlink("/etc/passwd", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
@@ -207,7 +215,7 @@ func TestReadSiteRequests(t *testing.T) {
 	isSelf := func(ip string) bool { return ip == "198.51.100.1" }
 
 	r := readSiteRequests("site", now.Add(-time.Minute), isSelf)
-	if got := r.visitors(); got != "3 - a.gr x3; clients: meta-externalagent x2, browsers x1; pages: /car/1 x2, / x1" {
+	if got := r.visitors(); got != "4 - a.gr x4; clients: meta-externalagent x2, browsers x1, no user agent x1; pages: /car/1 x2, / x1" {
 		t.Fatalf("visitors: %s", got)
 	}
 	if got := r.ownFetches(); got != "1: a.gr/img/1.jpg x1" {
@@ -250,5 +258,37 @@ func TestSelfIPsHoldLoopback(t *testing.T) {
 	s := newSelfIPs()
 	if !s.contains("127.0.0.1") || s.contains("192.0.2.77") || s.last.IsZero() {
 		t.Fatal("loopback is the node, TEST-NET is not")
+	}
+	// a cloud's metadata service, a neighbour's link-local address
+	if s.contains("169.254.169.254") || s.contains("fe80::1234:5678:9abc:def0") {
+		t.Fatal("a link-local address no interface has is not the node")
+	}
+}
+
+// Labels are mailed: a command's arguments are not.
+func TestLabelLeavesArgumentsOut(t *testing.T) {
+	for in, want := range map[string]string{
+		"mysqldump -u x -pSECRET db":              "mysqldump …",
+		"mysql -p SECRET db":                      "mysql …",
+		"curl https://u:SECRET@example.org/":      "curl …",
+		"wget SECRET x":                           "wget …",
+		"php -q /home/u/x.php --key=SECRET":       "php /home/u/x.php …",
+		"/usr/bin/perl /home/u/run --pass SECRET": "/usr/bin/perl /home/u/run …",
+		"python3 x.py":                            "python3 x.py",
+		"spamd child":                             "spamd child",
+		"./miner":                                 "./miner",
+	} {
+		if got := (procInfo{Cmdline: in}).label(); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The alert store keeps five lines: the cause must be among them.
+func TestCauseSurvivesTheAlertStore(t *testing.T) {
+	c := cause{openedBy: "x (1 of 1 checks)", requests: "1 - a.gr x1"}
+	ls := c.lines(make([]DstCount, topDsts))
+	if len(ls) != 5 || !strings.HasPrefix(ls[0], "opened by") || !strings.HasPrefix(ls[1], "visits") {
+		t.Fatalf("%q", ls)
 	}
 }

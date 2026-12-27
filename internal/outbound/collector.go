@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"net"
+	"slices"
 	"time"
 
 	nflog "github.com/florianl/go-nflog/v2"
@@ -177,11 +178,16 @@ const selfRefresh = time.Minute
 func newSelfIPs() *selfIPs { return &selfIPs{r: selfip.New()} }
 
 // contains: a failed read keeps the last list; with none at all the address
-// is not the node's, and its traffic is reported.
+// is not the node's, and its traffic is reported. A link-local address counts
+// only when an interface has it: Resolver.Contains takes them all, and
+// 169.254.169.254 is a cloud's metadata service, not this node.
 func (s *selfIPs) contains(ip string) bool {
 	if now := time.Now(); now.Sub(s.last) >= selfRefresh {
 		s.last = now
 		_ = s.r.Refresh()
+	}
+	if p := net.ParseIP(ip); p != nil && p.IsLinkLocalUnicast() {
+		return slices.Contains(s.r.LocalIPs(), p.String())
 	}
 	return s.r.Contains(ip)
 }
