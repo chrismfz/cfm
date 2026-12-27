@@ -8092,6 +8092,32 @@ do
   end
   _M._rocket_json = rocket_json  -- tests
 
+  -- s without `%0a` / `%0d`, nor the ones that form when one goes: what
+  -- esc_url's _deep_replace leaves. No two of them can overlap, so the order
+  -- of removal does not matter and one pass with a stack gives the same text.
+  local function drop_crlf_escapes(s)
+    local n
+    s, n = s:gsub("%%0[aAdD]", "")
+    if n == 0 or not s:find("%%0[aAdD]") then return s end
+    local out, top = {}, 0
+    for i = 1, #s do
+      local c = s:byte(i)
+      if (c == 97 or c == 65 or c == 100 or c == 68)
+         and top > 1 and out[top] == 48 and out[top - 1] == 37 then
+        top = top - 2
+      else
+        top = top + 1
+        out[top] = c
+      end
+    end
+    local t = {}
+    for i = 1, top, 4096 do
+      t[#t + 1] = string.char(unpack(out, i, math.min(i + 4095, top)))
+    end
+    return table.concat(t)
+  end
+  _M._drop_crlf_escapes = drop_crlf_escapes  -- tests
+
   -- preload_fonts (rule 10034 PRELOAD_FONTS): PreloadFonts\AJAX\Controller
   -- stores each entry through sanitize_url() only (unchanged in 3.24.2) and
   -- the page prints it as a <link rel="preload" as="font"> head item, which
@@ -8116,11 +8142,7 @@ do
     local s = v:gsub("\\(.?)", function(c) if c == "0" then return "" end return c end):gsub("\\", "")
     s = s:gsub(" ", "%%20")
     s = s:gsub("[^%w%-~+_%.%?#=!&;,/:%%@%$|%*'%(%)%[%]\128-\255]", "")
-    repeat
-      local n
-      s, n = s:gsub("%%0[aAdD]", "")
-    until n == 0
-    return lower(s)
+    return lower(drop_crlf_escapes(s))
   end
   local function rocket_bad_font(v)
     return rocket_as_stored(v):find("fonts.googleapis.com", 1, true) ~= nil

@@ -409,6 +409,31 @@ do
   check(E(nil) == "", "evidence: nil is empty")
 end
 
+-- ═══ %0a / %0d go as esc_url's _deep_replace takes them out ══════════════════
+do
+  local D = require("cfm_waf_detectors")._drop_crlf_escapes
+  -- WordPress's own way: again until nothing is left to take
+  local function deep_replace(s)
+    local n
+    repeat s, n = s:gsub("%%0[aAdD]", "") until n == 0
+    return s
+  end
+  local bits = { "%", "0", "a", "D", "%0", "%0a", "0A", "d", "x", "%%", "\0", "\255" }
+  local seed, same, nested = 7, true, 0
+  local function rnd(k) seed = (seed * 16807) % 2147483647 return seed % k + 1 end
+  for _ = 1, 20000 do
+    local t = {}
+    for i = 1, rnd(24) do t[i] = bits[rnd(#bits)] end
+    local s = table.concat(t)
+    if s:gsub("%%0[aAdD]", ""):find("%%0[aAdD]") then nested = nested + 1 end
+    if D(s) ~= deep_replace(s) then same = false break end
+  end
+  check(same, "%0a / %0d: one pass leaves what the repeated replace leaves")
+  check(nested > 500, "%0a / %0d: enough values where one removal forms another (" .. nested .. ")")
+  local long = ("ab%0%0aac"):rep(3000) .. "%0a" .. ("x"):rep(5000)
+  check(D(long) == deep_replace(long), "%0a / %0d: a value longer than one piece")
+end
+
 -- ═══ Both disabled → silent ══════════════════════════════════════════════════
 set_only({})
 clean(beacon('{"preconnect_external_domain":["http://203.0.113.5/shell.php"]}'), "rules disabled")
