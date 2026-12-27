@@ -536,7 +536,10 @@ tested in the `php_upload_progress` files, 10029 in
     it); on the token request, a forged login or session cookie, a folder named
     `administrator` in a front-end path, or a multipart `p` with other bytes
     inside the name (the POST is still read then).
-  - The rule is no cleanup: update the template and remove the dropped files.
+  - The rule is no cleanup: update the template, remove the dropped files and
+    empty the site's `#__session` table. The theme keeps a change in the
+    visitor's session and applies it again without a POST, so on a vulnerable
+    version one stored before the rule ran still works.
 - **10030 Drupal render-array callbacks** (`#region_callback`,
   `#post_render`, `#pre_render`, `#lazy_builder`, `#access_callback`) as a
   field NAME (query, urlencoded, multipart), a JSON KEY (POST/PUT/PATCH,
