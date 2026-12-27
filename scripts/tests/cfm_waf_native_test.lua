@@ -1590,10 +1590,9 @@ do
   check(lines[1] and (lines[1] .. lines[2] .. lines[3]):find("native_source[string 402] = lua ignored", 1, true),
     "a string key says so: " .. tostring(lines[1]))
   check(load("lua") == "lua", "the word lua: every rule the Lua's")
-  -- a rule on a request: shadow only, so far
+  -- a rule on a request, the same
   src, lines = load({ [104] = "native", [336] = "lua" })
-  check(src[104] == "shadow" and src[336] == "lua" and #lines == 1
-    and lines[1]:find("native_source[104] = native: this rule runs in shadow only", 1, true), "104 at native: " .. tostring(lines[1]))
+  check(src[104] == "native" and src[336] == "lua" and #lines == 0, "104 at native: " .. tostring(lines[1]))
   for _, v in ipairs({ "native", "shadow", true, 1 }) do
     src, lines = load(v)
     check(type(src) == "table" and src[434] == "shadow" and #lines == 1, "native_source = " .. tostring(v) .. ": as shipped, logged")
@@ -1604,8 +1603,9 @@ do
   for _, k in ipairs(waf._native_limits) do
     known[k] = true
     for _, v in ipairs({ shipped[k] * 4, shipped[k] - 1, "x" }) do
-      src, lines = load({ [404] = "native", [434] = "native", [402] = "lua" }, { [k] = v })
-      check(src[404] == "shadow" and src[434] == "shadow" and src[402] == "lua" and #lines == 1
+      -- one on a request has limits of its own (cfm_waf_native_request.lua)
+      src, lines = load({ [404] = "native", [434] = "native", [402] = "lua", [104] = "native" }, { [k] = v })
+      check(src[404] == "shadow" and src[434] == "shadow" and src[402] == "lua" and src[104] == "native" and #lines == 1
         and lines[1]:find("2 rule(s) at native kept in shadow, the Lua decides: " .. k .. " = " .. v, 1, true),
         k .. " = " .. v .. ": " .. tostring(lines[1]))
     end
@@ -1624,8 +1624,8 @@ do
   check(cut == 32768, "the body the Lua gets: " .. tostring(cut))
   for _, v in ipairs({ 65536, 16384 }) do
     det.BODY_CUT = v
-    src, lines = load({ [401] = "native" })
-    check(src[401] == "shadow" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
+    src, lines = load({ [401] = "native", [104] = "native" })
+    check(src[401] == "shadow" and src[104] == "shadow" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
   end
   det.BODY_CUT = cut
 end

@@ -1281,8 +1281,10 @@ var nativeSourceEntryRE = regexp.MustCompile(`\[(\d+)\]\s*=\s*"([a-z]+)"`)
 var nativeDecides = map[int]string{}
 
 // The rules on a request are asked and compared by
-// cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`, and
-// none decides yet (a node's "native" for one is refused there too).
+// cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`. Those at
+// "native" are in nativeDecides like any other (TestNativeWAFRules_LuaSourceSwitch), and the
+// rules one twin answers for (its TOGETHER) move together: with one of them elsewhere the
+// twin runs on every request, and the others at "native" save nothing.
 func TestNativeWAFRules_RequestRules(t *testing.T) {
 	const lua = "../../configs/lua/cfm_waf_native_request.lua"
 	b, err := os.ReadFile(lua)
@@ -1308,9 +1310,27 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 		t.Errorf("%s compares %v, configs/cfm-waf.rules has %v of phase request", lua, inLua, inFile)
 	}
 	sources, _, _ := nativeLua(t)
-	for _, id := range inFile {
-		if sources[id] == "native" {
-			t.Errorf("native_source[%d] = native: a request rule is in shadow only", id)
+	together := regexp.MustCompile(`(?ms)^local TOGETHER = \{(.*?)\}$`).FindSubmatch(b)
+	if together == nil {
+		t.Fatalf("%s: no TOGETHER", lua)
+	}
+	groups := regexp.MustCompile(`\{([\d, ]+)\}`).FindAllSubmatch(together[1], -1)
+	if len(groups) != 8 {
+		t.Errorf("TOGETHER: %d groups read, 8 expected", len(groups))
+	}
+	for _, g := range groups {
+		of := ""
+		for _, w := range strings.Split(string(g[1]), ",") {
+			id, err := strconv.Atoi(strings.TrimSpace(w))
+			if err != nil || !slices.Contains(inFile, id) {
+				t.Fatalf("TOGETHER: %q is no rule of phase request", w)
+			}
+			if of == "" {
+				of = sources[id]
+			}
+			if (sources[id] == "native") != (of == "native") {
+				t.Errorf("native_source: %s are one twin's, and %d is at %q", g[1], id, sources[id])
+			}
 		}
 	}
 }
