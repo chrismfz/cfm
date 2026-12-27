@@ -643,7 +643,7 @@ local CFG = {
   -- 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine
   -- 8), and 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9, the query)
   -- since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601,
-  -- 605, 606, 611, 701 and 702 (engine 10, the query and the body), and 329, 333, 440, 503,
+  -- 605, 606, 611, 701 (engine 15 since it was narrowed) and 702 (engine 10, the query and the body), and 329, 333, 440, 503,
   -- 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037,
   -- 10042 and 10043 (engine 11, the request as a whole) since 2026-12-27:
   -- cfm_waf_native_request.lua asks and compares them, shadow only.

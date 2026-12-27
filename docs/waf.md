@@ -1137,7 +1137,7 @@ those three out and reads the rest again:
 - a frame in brackets: `file:///`, a path of letters, digits and `_./-`, then
   `.js:<line>:<column>)`. It names no file a server could read;
 - `<a … href="file:///<drive>:/Users/…`: a link of a post (an image still hits);
-- a number for a host (decimal, octal, hex), unless the scheme is `http` or `https`.
+- a decimal number behind `tel://`. Behind any other scheme it is an address as before.
 
 **A `C:` path is a file read on Linux too:** PHP's `file_get_contents` resolves `..` in
 `file:///C:/Users/../../etc/passwd` before it looks for `/C:`. So:
@@ -1145,7 +1145,7 @@ those three out and reads the rest again:
   body. The one report that was read (15 KB, 11 frames) has none;
 - the link is let go only when nothing in the text is a known way to one for an app that
   works on it once more (`file_link_plain`): a `%xx` left after two decodes, `\u`, `&#`,
-  `&period;` and its like, a sign, a space, a tag or an odd byte between the dots, a
+  `&period;` and its like, a backslash before a letter or digit, a sign, a space, a tag or an odd byte between the dots, a
   `<base>` / `xml:base`. It is a list, not a proof. The link's own closing quote is not
   relied on (a decoded `%22` is part of the path to the app), nor is the tag: `<a ` can
   stand in another tag's attribute.

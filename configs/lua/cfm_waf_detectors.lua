@@ -4590,7 +4590,7 @@ function _M.file_link_plain(s)
   -- a browser drops a tab or a line end inside an address
   if s:find("[%c\\]") then s = s:gsub("%c+", ""):gsub("\\[tnrf]", "") end
   s = s:gsub("amp;", "") -- `&amp;#46;` is `&#46;` once decoded
-  if s:find("%%%x%x") or s:find("\\[ux]") or s:find("&#", 1, true) or s:find("&period", 1, true)
+  if s:find("%%%x%x") or s:find("\\%w") or s:find("&#", 1, true) or s:find("&num", 1, true) or s:find("&percnt", 1, true) or s:find("&period", 1, true)
     or s:find("&sol", 1, true) or s:find("&bsol", 1, true) or s:find("&tab", 1, true) or s:find("&newline", 1, true)
     or s:find("<base", 1, true) or s:find("&lt;base", 1, true) or s:find(":base", 1, true) then return false end
   -- two dots and a slash with nothing but signs, spaces, entities or bytes past ASCII
@@ -4609,8 +4609,8 @@ end
 --     name, line and column: it names no file to read;
 --   * a post's link to a file on its author's own PC (`<a href="file:///C:/Users/..."`),
 --     where file_link_plain;
---   * a number for a host after a scheme other than http(s): `tel://2102345678` is a
---     phone number.
+--   * a phone number, `tel://2102345678`. Only behind `tel`, and only in decimal: a server
+--     speaks too many other schemes to name those that are harmless.
 -- Neither `file://` is let go where `../` or `..\` stands anywhere in the text.
 -- Only what makes each one match is taken out, never what stands around it, and the rest is
 -- read again as before: the next `file://`, then every other scheme, then the numbers.
@@ -4625,13 +4625,8 @@ function _M.ssrf_proto_tag(tag, s, ftp_ok)
     if ftp_ok then s = s:gsub("%f[%a]ftp://", " ") end
     tag = _M.detect_ssrf_proto(nil, nil, s)
   end
-  -- SSRF_OCTAL_IP, SSRF_HEX_IP, SSRF_DWORD_IP
-  if not (tag and tag:find("_IP$")) then return tag end
-  local all = s
-  s = all:gsub("()://(%d)", function(at, d)
-    if all:sub(at - 4, at - 1) == "http" or all:sub(at - 5, at - 1) == "https" then return nil end
-    return " " .. d
-  end)
+  if tag ~= "SSRF_DWORD_IP" then return tag end
+  s = s:gsub("%f[%w]tel://(%d)", "tel %1")
   return _M.detect_ssrf_proto(nil, nil, s)
 end
 
