@@ -814,7 +814,7 @@ carries it, then removed with its `edge-native/` record:
    PHP), handed to the Lua as facts. [reopen] The body item's step 2 lists
    `php_request_fields` among what stays in Lua; it is a reader, not a
    decision, and moves only with the operator's yes.
-4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), `cfm_tlsfp.lua`, the
+4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), the `tls_fp` tuple (done), the
    header order in `log-cfm.lua` (done): computed once per connection natively.
    **Measured and planned 2026-12-26, cfm-edge `NATIVE-FP.md`**. All 8 nodes: ~131 new TLS connections and ~338 TLS requests a
    second, under 2 % of one core for the fleet, so the reason is Lua out of

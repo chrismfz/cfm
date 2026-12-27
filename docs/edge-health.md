@@ -659,13 +659,16 @@ client without a decision to compare): `agree_deny` must grow. The address must 
 
 ### P. The edge's own TLS fingerprints (`native-fp`)
 
-cfm-edge computes `ja4`, `ja4n` and `qtp` from each ClientHello
-(`$cfm_ja4`, `$cfm_ja4n`, `$cfm_qtp`; cfm-edge `NATIVE-FP.md`), in every build
-that has them, and is their only source (the Lua before it:
-`edge-native/0004-client-hello-fingerprints`). They reach logs and counts;
-nothing decides from them, but for `CHALLENGE_V2_ASK_UA_STACK` (off by default).
-`log-cfm.lua` counts the TLS connections with one and without, by their first
-request, never behind a trusted proxy.
+cfm-edge computes `ja4`, `ja4n` and `qtp` from each ClientHello and the `tls_fp`
+tuple from the handshake (`$cfm_ja4`, `$cfm_ja4n`, `$cfm_qtp`, `$cfm_tls_tuple`;
+cfm-edge `NATIVE-FP.md`), and is their only source (the Lua before it:
+`edge-native/0004-client-hello-fingerprints` and `0005-tls-tuple`). The first three
+reach logs and counts; nothing decides from them, but for
+`CHALLENGE_V2_ASK_UA_STACK` (off by default). **The tuple decides**: its hash is
+the key of the fingerprint policies (a `deny` included), the group challenge and
+two of the Continue asks. `log-cfm.lua` counts the TLS connections with a `ja4` and
+without, by their first request; `cfm_tlsfp.lua` the requests with a tuple and
+without, at each reading. Never behind a trusted proxy.
 
 | Count | Meaning |
 |---|---|
@@ -673,17 +676,21 @@ request, never behind a trusted proxy.
 | `panel`, `panel_none` | the same on the panel ports |
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
 | `*_run` | how many had none since the last one seen (web: since the last 16 seen by a worker) |
-| `tuple` | `$cfm_tls_tuple`, the edge's own `tls_fp` tuple, against the Lua's, which is the one used (shadow): `same` (by 16 per worker), `differ`, `lua` and `edge` (only that side has one), `panel_*` the same on the panel ports, `bad_at` when it last was not the same. Every reading of the tuple counts, not only a connection's first request, but none behind a trusted proxy. Absent on a cfm-edge without it. `tuple_measured` is false until one was compared: with `FP_POLICY = 0` the Lua builds one only for a WAF hit and `/__cfm_verify` |
+| `tuple` | the requests that needed a `tls_fp`: `seen` (by 16 per worker), `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit and `/__cfm_verify` need one |
 
-`warn` from 50 without one, when they are more than 1 in 20 of their kind or the
-run is at 50, or when `cfm_fp` did not start. `unknown` when the edge builds a tuple and its Lua does not compare it (workers older than CFM's Lua). `warn` also from one tuple that is not the
-same: its hash names a client in cfm-web and in every armed policy, so do not go on to
-the edge's own (cfm-edge `NATIVE-FP.md`, F6). The edge's error log has the first
-difference of each worker and kind, with its field and both values there
-(`[cfm_native] the edge's tls_fp tuple is not the Lua's`). The counts start again with the edge. `ok` with `measured: false` for a cfm-edge without
-them, with them turned off, or before a connection. To turn them off: a file
+`warn`:
+- one request without a `tls_fp` in the last 24 h;
+- a cfm-edge that builds none (older than 1.31.11-20261227.040654), with them turned
+  off, or where `cfm_fp` did not start: no policy on a fingerprint acts there;
+- from 50 connections without a `ja4`, when they are more than 1 in 20 of their
+  kind or the run is at 50.
+
+`unknown` when the edge's Lua does not count them (workers older than CFM's Lua).
+The counts start again with the edge. `measured: false` before a connection. To
+turn them all off: a file
 `/etc/cfm-edge/cfm-fp.conf` with `cfm_fp off;`, `cfm-edge -t`, `systemctl reload
-cfm-edge`: nothing is reported then. Remove it to turn them on.
+cfm-edge`: nothing is reported then and the policies above stop. Remove it to turn
+them on.
 
 ## Output
 

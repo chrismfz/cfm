@@ -95,7 +95,7 @@ guard() {
     back="$cmd on" off="$cmd off"
     who="the Lua"
     [ "$directive" = cfm_geo_table ] && who="the daemon"
-    [ "$directive" = cfm_fp ] && back="put it back" off="rm $dropin"
+    [ "$directive" = cfm_fp ] && who="nothing" back="put it back" off="rm $dropin"
     # the geo table's `on` lets it decide too; the file had a step back
     if [ "$directive" = cfm_geo_table ] && ! grep -q '^[[:space:]]*map .*cfm_geo_native' "$dropin" 2>/dev/null; then
         back="$back, then $cmd native off"

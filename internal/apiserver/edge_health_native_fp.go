@@ -1,13 +1,16 @@
 package apiserver
 
-// Check P: does cfm-edge give its fingerprints of the ClientHello (`native-fp`;
+// Check P: does cfm-edge give its fingerprints of the TLS handshake (`native-fp`;
 // cfm-edge NATIVE-FP.md)? They are the only source of the JA4, ja4n and qtp CFM
-// logs. No connection yet is not measured, never "it does".
+// logs, and of the tls_fp tuple, which the fingerprint policies, the group
+// challenge and the Continue asks act on: an edge without it is a warning. No
+// connection yet is not measured, never "it does".
 
 import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"cfm/internal/edgenative"
 )
@@ -19,9 +22,11 @@ func fpMissing(missing, of, run int64) bool {
 	return missing >= 50 && (missing*20 > of || run >= 50)
 }
 
-// The check also says whether the edge's `tls_fp` tuple is the Lua's (F5, shadow): one
-// that is not is a warning, since its hash names a client everywhere. Its own
-// `tuple_measured` is false until one was compared.
+// fpNoTuple is what an edge that builds no tls_fp costs.
+const fpNoTuple = "no tls_fp: no policy on a fingerprint acts, nor what else is keyed on it (the group challenge, two of the Continue asks)"
+
+const fpNoTupleNext = "a cfm-edge from 1.31.11-20261227 on, without cfm_fp off in /etc/cfm-edge/cfm-fp.conf"
+
 func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) map[string]any {
 	const check = "native-fp"
 	if engine != "cfm-edge" {
@@ -34,14 +39,16 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	}
 	switch {
 	case st.Native == nil && strings.Contains(st.NotReported, "no "+edgenative.GeoSymbol), st.Native != nil && st.Native.FP == nil:
-		return sev.add(check, "ok", "this cfm-edge computes no fingerprints: the JA4, ja4n and qtp are not reported", map[string]any{"measured": false}, "")
+		return sev.add(check, "warn", "this cfm-edge computes no fingerprints: no JA4, ja4n and qtp, and "+fpNoTuple, map[string]any{"measured": false}, fpNoTupleNext)
 	case st.Native == nil:
 		return sev.add(check, "unknown", "the edge does not report on its native module: "+st.NotReported, map[string]any{"measured": false}, "")
 	case st.Native.FP.State == "off":
-		return sev.add(check, "ok", "the edge's fingerprints are turned off (cfm_fp off): the JA4, ja4n and qtp are not reported", map[string]any{"measured": false}, "")
+		return sev.add(check, "warn", "the edge's fingerprints are turned off (cfm_fp off): no JA4, ja4n and qtp, and "+fpNoTuple, map[string]any{"measured": false}, fpNoTupleNext)
 	case st.Native.FP.State != "on":
-		return sev.add(check, "warn", "the edge's fingerprints did not start: "+st.Native.FP.State, map[string]any{"measured": false}, "cfm_fp in the edge's error log")
-	case st.FP == nil:
+		return sev.add(check, "warn", "the edge's fingerprints did not start ("+st.Native.FP.State+"): "+fpNoTuple, map[string]any{"measured": false}, "cfm_fp in the edge's error log")
+	case !st.Native.FP.Tuple:
+		return sev.add(check, "warn", "this cfm-edge gives the JA4 and "+fpNoTuple, map[string]any{"measured": false}, fpNoTupleNext)
+	case st.FP == nil || st.FP.Tuple == nil:
 		return sev.add(check, "unknown", "the edge computes fingerprints and its Lua does not count them", map[string]any{"measured": false}, "the edge's workers may predate CFM's Lua (edge-reload-stale)")
 	}
 	c := st.FP
@@ -49,23 +56,15 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 	ev := map[string]any{"fp": c, "measured": total > 0}
 	line := fmt.Sprintf("TLS connections with a fingerprint %d, without %d; panel ports %d, without %d; HTTP/3's qtp %d, without %d",
 		c.Seen, c.None, c.Panel, c.PanelNone, c.QSeen, c.QNone)
-	if st.Native.FP.Tuple {
-		ev["tuple_measured"] = c.Tuple.Compared() > 0
-	}
-	if t := c.Tuple; t.Compared() > 0 {
-		line += fmt.Sprintf("; tls_fp compared with the Lua's: %d the same, %d differ, %d only the Lua, %d only the edge; panel ports %d, %d, %d, %d",
-			t.Same, t.Differ, t.Lua, t.Edge, t.PanelSame, t.PanelDiffer, t.PanelLua, t.PanelEdge)
-	} else if st.Native.FP.Tuple {
-		line += "; the edge's tls_fp is not compared yet (with FP_POLICY = 0 the Lua seldom builds one)"
-	}
+	t := c.Tuple
+	ev["tuple_measured"] = t.Seen+t.None+t.PanelSeen+t.PanelNone > 0
+	line += fmt.Sprintf("; requests with a tls_fp %d, without %d; panel ports %d, without %d", t.Seen, t.None, t.PanelSeen, t.PanelNone)
 	switch {
-	case c.Tuple.Bad() > 0:
-		return sev.add(check, "warn", "the edge's tls_fp is not always the Lua's (the Lua's is used): "+line, ev, "the edge's error log has the first difference of each worker (cfm_native)")
+	case t.None+t.PanelNone > 0 && time.Now().Unix()-t.NoneAt < 86400:
+		return sev.add(check, "warn", "TLS requests had no tls_fp in the last 24 h, so no fingerprint policy covered them: "+line, ev, "cfm_fp in the edge's error log")
 	case fpMissing(c.None, c.Seen+c.None, c.NoneRun) || fpMissing(c.PanelNone, c.Panel+c.PanelNone, c.PanelNoneRun) || fpMissing(c.QNone, c.QSeen+c.QNone, c.QNoneRun):
 		return sev.add(check, "warn", "the edge has no fingerprint for many connections: "+line, ev, "")
-	case st.Native.FP.Tuple && c.Tuple == nil:
-		return sev.add(check, "unknown", "the edge builds a tls_fp and its Lua does not compare it: "+line, ev, "the edge's workers may predate CFM's Lua (edge-reload-stale)")
-	case total == 0 && c.Tuple.Compared() == 0:
+	case total == 0 && ev["tuple_measured"] == false:
 		return sev.add(check, "ok", "no connection counted yet", ev, "")
 	}
 	return sev.add(check, "ok", "the edge's fingerprints: "+line, ev, "")

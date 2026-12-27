@@ -265,42 +265,20 @@ type FP struct {
 	PanelNoneRun int64 `json:"panel_none_run"`
 	QNoneRun     int64 `json:"q_none_run"`
 
-	// Tuple is nil when this cfm-edge builds no `tls_fp` tuple.
+	// Tuple is nil when this cfm-edge builds no `tls_fp` tuple, or its Lua counts none.
 	Tuple *Tuple `json:"tuple"`
 }
 
-// Tuple compares cfm-edge's `tls_fp` tuple ($cfm_tls_tuple) with the Lua's, to the
-// byte, at each reading of the Lua's (cfm_native.lua tuple_count), never behind a
-// trusted proxy. Same is counted by 16 per worker. Lua: only the Lua had one; Edge:
-// only the edge. BadAt: when they last were not the same.
+// Tuple counts the TLS requests that needed the edge's `tls_fp` tuple
+// ($cfm_tls_tuple) and had it, or not (cfm_native.lua tuple_count), never behind a
+// trusted proxy. Seen and PanelSeen are counted by 16 per worker. NoneAt: the last
+// time there was none.
 type Tuple struct {
-	Same   int64 `json:"same"`
-	Differ int64 `json:"differ"`
-	Lua    int64 `json:"lua"`
-	Edge   int64 `json:"edge"`
-
-	PanelSame   int64 `json:"panel_same"`
-	PanelDiffer int64 `json:"panel_differ"`
-	PanelLua    int64 `json:"panel_lua"`
-	PanelEdge   int64 `json:"panel_edge"`
-
-	BadAt int64 `json:"bad_at"`
-}
-
-// Compared is how many readings were compared; none yet where t is nil.
-func (t *Tuple) Compared() int64 {
-	if t == nil {
-		return 0
-	}
-	return t.Same + t.PanelSame + t.Bad()
-}
-
-// Bad is how many times the two were not the same.
-func (t *Tuple) Bad() int64 {
-	if t == nil {
-		return 0
-	}
-	return t.Differ + t.Lua + t.Edge + t.PanelDiffer + t.PanelLua + t.PanelEdge
+	Seen      int64 `json:"seen"`
+	None      int64 `json:"none"`
+	NoneAt    int64 `json:"none_at"`
+	PanelSeen int64 `json:"panel_seen"`
+	PanelNone int64 `json:"panel_none"`
 }
 
 // Stats is /cfm-admin/native-stats. Native is nil when the running cfm-edge
