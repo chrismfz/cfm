@@ -1257,6 +1257,9 @@ them in hand.
 
 ## Rule IDs
 
+What each rule has hit, its false positives and what to do with it next
+(promote, fix, delete): `docs/waf-rules-ledger.md`.
+
 Every WAF rule has a stable numeric ID grouped by first digit:
 
 | Group | Range | Family |

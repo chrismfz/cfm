@@ -12,12 +12,15 @@ Use `docs/waf.md` (its false-positive case studies and excludes) and
 2. Decide: is `$ARGUMENTS` a legitimate request being caught (false positive)
    or a real attack signal? Cross-check known offenders (Joomla K2 / elFinder
    `cmd=<verb>`, `/.well-known/`, panel/AutoSSL traffic).
-3. Propose the **least-aggressive** fix: prefer an exclude or a
-   `logonly → challenge` demotion over removing/weakening a block rule.
-   Show the exact config change.
+3. Read the rule's row in `docs/waf-rules-ledger.md` (earlier false positives,
+   what was tried), then propose a fix in this order: narrow the rule so that
+   it leaves this request out; delete it if an earlier narrowing did not hold;
+   demote it one tier; an exclude only when the request is one site's own.
+   Show the exact change. For numbers from the whole fleet: `/waf-review`.
 4. Before suggesting a reload, run the Lua validation gate:
    `luac -p configs/lua/*.lua` and the LuaJIT `require` smoke-test from the
    checklist.
-5. Add a `CHANGELOG.md` `[Unreleased]` entry describing the rule change.
+5. Add a `CHANGELOG.md` `[Unreleased]` entry describing the rule change, and
+   write the case and its outcome in the rule's ledger row.
 
-Do not reload the edge (cfm-edge/OpenResty) yourself — output the operator steps instead.
+Do not reload the edge (cfm-edge) yourself — output the operator steps instead.

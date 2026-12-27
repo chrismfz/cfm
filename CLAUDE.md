@@ -294,6 +294,7 @@ make test-js                                     # node --test on internal/webui
 ./scripts/tests/check_site_cache_config.sh       # Site Cache bypass-by-default: every proxy_cache location gated on $cfm_cache_skip (see §6)
 ./scripts/tests/stamp_changelog_test.sh          # CHANGELOG date-stamper (make release) regression test
 ./scripts/tests/release_notes_test.sh            # release-notes extractor (make release) regression test
+python3 scripts/tests/waf_rule_ledger_test.py    # /waf-review's node reader (scripts/waf_rule_ledger.py)
 ./scripts/tests/check_preflight_parity.sh        # this block + /preflight list == what security.yml runs
 ./scripts/tests/check_changelog_entry.sh         # CHANGELOG structure (locally); per-PR "code changed → needs entry" runs in CI
 ```
@@ -615,6 +616,17 @@ with its nft ban held per rule (`HoldAutoblock`), and the ban is decided
 apart from the 403 (`docs/waf.md` playbook "Exception"). Reference: `docs/waf.md`
 (FP case studies, excludes, the promotion playbook),
 `docs/challenge-waf-release-checklist.md`.
+
+**`docs/waf-rules-ledger.md` is the memory of the rules**: one row per rule
+with its age, tier, fleet hits, false positives, what was tried, and a verdict
+(`promote` / `fix` / `delete` / `review` / `wait` / `measure` / `keep`). Read a
+rule's row before you touch it, and update it in the same change when you add,
+promote, demote, narrow, fix or delete one (`TestWAFRulesLedger` fails on a
+missing row, a stale tier or an unlisted verdict). The verdicts are
+proposals: the operator decides every promotion and deletion. When a
+fix did not hold, write that down and propose deletion before another
+exemption. A review of the rules on fleet evidence is `/waf-review`
+(`.claude/commands/waf-review.md`; its reader: `scripts/waf_rule_ledger.py`).
 
 **A site owner's WAF switch keeps `WAF_CVE` / `WAF_WEBSHELL` on.** A scoped
 (cPanel) token's whole-WAF exclude is stored `keep_critical`; at the edge it is
@@ -1079,6 +1091,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 |---|---|
 | Roadmap (where CFM is going: in-flight + backlog) | `docs/ROADMAP.md` |
 | WAF behaviour & tuning | `docs/waf.md` (hub) |
+| WAF rules ledger (per rule: age, tier, fleet hits, false positives, fixes tried, promote / fix / delete) | `docs/waf-rules-ledger.md` |
 | Challenge/WAF release gate | `docs/challenge-waf-release-checklist.md` |
 | cPanel token transport | `docs/cpanel-plugin-token-transport.md` |
 | Scoped-mode post-deploy checks | `docs/scoped-postdeploy-verification.md` |
