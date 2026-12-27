@@ -8567,7 +8567,7 @@ do
   -- A small JSON reader, since the edge's Lua may hold only the start of the
   -- text: it returns what it read up to a cut or an error (a decoder returns
   -- nothing). A string or a literal is a Lua string, an object or a list is
-  -- { keys, values }. It may accept what PHP refuses, never the reverse.
+  -- { keys, values, object }. It may accept what PHP refuses, never the reverse.
   local BLANK, SHORT = "[^ \t\r\n,:]", { b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
   local MAX_DEPTH, MAX_LEVELS = 600, 16  -- PHP stops at 512
   local function json_string(s, i)  -- i: past the opening quote
@@ -8604,7 +8604,7 @@ do
       i = s:find(BLANK, i)
       if not i then break end
       local at, k = s:sub(i, i), tostring(n)
-      if at == "}" or at == "]" then return { keys, vals }, i + 1 end
+      if at == "}" or at == "]" then return { keys, vals, c == "{" }, i + 1 end
       if c == "{" then
         if at ~= '"' then break end
         k, i = json_string(s, i + 1)
@@ -8615,17 +8615,19 @@ do
       n = n + 1
       keys[n], vals[n] = k, v
     end
-    return { keys, vals }, #s + 1
+    return { keys, vals, c == "{" }, #s + 1
   end
 
   -- True for the string "call" as the `name` of an entry of `directives`. up2,
-  -- up1 and key are the last three parts of v's place. A string that holds JSON
+  -- up1 and key are the last three parts of v's place (ANY: one not known,
+  -- which may be either name). A string that holds JSON
   -- goes to `more`, to be read in place: the theme's builder decodes a layout
   -- node given as one. (Not by recursion: MAX_LEVELS strings of MAX_DEPTH lists
   -- overflow the Lua stack, and a check that raises lets the request through.)
+  local ANY = {}
   local function calls(v, up2, up1, key, level, more)
     if type(v) == "string" then
-      if v == "call" then return key == "name" and up2 == "directives" end
+      if v == "call" then return (key == "name" or key == ANY) and (up2 == "directives" or up2 == ANY) end
       if v:find('^[ \t\r\n]*[%[{"]') then more[#more + 1] = { v, up2, up1, key, level + 1 } end
       return false
     end
@@ -8635,13 +8637,30 @@ do
     return false
   end
 
-  -- `config` is a list of changes { path, value }: the path's parts, joined
-  -- and split at the dots, are the value's place, so a second change can name
-  -- the directive of a first one. Past MAX_LEVELS strings, one in the other, it
-  -- is no layout: a hit.
+  -- The last three parts of a change's path, as the theme makes them: PHP's
+  -- implode('.') of the list, exploded at the dots. A number counts as one part,
+  -- never one of the two names. The customizer sends a list; of an object no
+  -- part is taken for known (a string, PHP 8 refuses).
+  local function place(p)
+    if p[3] then return ANY, ANY, ANY end
+    local a, b, c
+    for _, part in ipairs(p[2]) do
+      if type(part) ~= "string" or part:find("^%-?%d[%d.eE+-]*$") then
+        a, b, c = b, c, "0"
+      else
+        for word in (part .. "."):gmatch("([^.]*)%.") do a, b, c = b, c, word end
+      end
+    end
+    return a, b, c
+  end
+
+  -- `config` is a list of changes { path, value }: the path is the value's
+  -- place, so a second change can name the directive of a first one. Past
+  -- MAX_LEVELS strings, one in the other, it is no layout: a hit.
   local function names_call(raw)
     if not has(raw, "call") and not has(raw, "\\") then return false end
     local root, more = json_value(raw, 1, 1), {}
+    if type(root) ~= "table" then return false end
     for n, k in ipairs(root[1]) do
       local v = root[2][n]
       if k == "config" and type(v) == "table" then
@@ -8650,12 +8669,7 @@ do
           if type(change) == "table" then
             for m, ck in ipairs(change[1]) do
               local p = change[2][m]
-              if ck == "path" and type(p) == "table" then
-                a, b, c = nil, nil, nil
-                for _, part in ipairs(p[2]) do
-                  for word in (type(part) == "string" and part or ""):gmatch("[^.]+") do a, b, c = b, c, word end
-                end
-              end
+              if ck == "path" and type(p) == "table" then a, b, c = place(p) end
             end
             for m, ck in ipairs(change[1]) do
               if ck ~= "path" and calls(change[2][m], a, b, c, 0, more) then return true end
@@ -8683,7 +8697,7 @@ do
       local php = false
       for _, v in ipairs(f.customizer or {}) do
         local d = joomla_base64(v)
-        if d and d:find("^%s*{") then
+        if d and d:find("^[ \t\r\n]*{") then  -- JSON's blanks: %s takes more than the reader does
           if names_call(d) then return "CALL" end
           d = util.json_unescape_ascii(d)
           php = php or d:find("[^%w+/]PD9waHA") ~= nil
