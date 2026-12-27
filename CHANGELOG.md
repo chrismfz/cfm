@@ -20,7 +20,26 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Outbound abuse alerts say what caused them.** The alert lists the busiest
+  destinations with their counts and networks, the script that opened the
+  connections, and what the account's sites were asked in that minute (which
+  site, which crawlers, which pages; cPanel). When the process was not seen, it
+  says so and names what ran as the user (`docs/outbound-sentinel.md` "Reading
+  the cause").
+
+### Changed
+- **A server's HTTP requests to itself no longer raise outbound alerts.** A site
+  fetching its own images, wp-cron and cPanel's AutoSSL check never leave the
+  server; on orion they were a third of all alerts. They keep a line in
+  `cfm.smtp.log` (`signal=http_self`, with the URLs). SMTP and SSH to the server
+  itself count as before. In that log `peers=` is now `dsts=`, with counts.
+
+### Fixed
+- **The outbound sentinel almost never found the process behind a burst** (92 of
+  1973 alerts on orion). The kernel handed it each connection up to a second
+  late, when it was already closed; it now gets them at once, and looks several
+  times while the burst builds up.
 
 ## 2026.12.27
 

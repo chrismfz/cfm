@@ -11,19 +11,6 @@ import (
 	"time"
 )
 
-// Forensics holds the bits of context we attach to a verdict so an operator
-// can identify the guilty user/script without manually grepping logs.
-type Forensics struct {
-	Username   string   // resolved from uid via syslookup; "" if not in /etc/passwd
-	Groupname  string   // resolved from gid
-	Process    string   // /proc/<pid>/comm — best-effort
-	PID        int      // 0 if not resolved
-	CWD        string   // /proc/<pid>/cwd readlink — useful for php-fpm pools
-	Cmdline    string   // /proc/<pid>/cmdline — useful for cron/exim
-	EximQueue  EximSnap // queue summary for the user (only for SMTP signal)
-	Enrichment EnrichInfo
-}
-
 // EnrichInfo is a flat copy of the dst-IP enrichment fields we include in the
 // log line. Avoids leaking *enrich.Enricher into log code.
 type EnrichInfo struct {
@@ -66,7 +53,7 @@ func readProcText(pid int, name string) string {
 	}
 	// #nosec G304 -- pid is a validated int and name is allowlisted above;
 	// the resulting path is structurally constrained to /proc/<int>/<allowlist>.
-	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), name))
+	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), name))
 	if err != nil {
 		return ""
 	}
@@ -84,7 +71,7 @@ func readProcLink(pid int, name string) string {
 		return ""
 	}
 	// #nosec G304 -- same reasoning as readProcText.
-	target, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), name))
+	target, err := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), name))
 	if err != nil {
 		return ""
 	}
