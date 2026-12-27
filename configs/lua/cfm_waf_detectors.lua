@@ -8490,6 +8490,108 @@ function _M.detect_cve_tatsu_font_upload(uri, method, args, body, headers, cooki
   return nil
 end
 
+-- Rule 10045: YOOtheme Pro for Joomla, CVE-2026-154967 (unauthenticated RCE;
+-- 5.0.0-5.0.59 and 4.5.0-4.5.36, fixed in 5.0.60 / 4.5.38). Read from the
+-- 5.0.58 / 5.0.59 code against 5.0.60, and from 35 payloads the exploit left
+-- in the Joomla sessions of two sites on virgo (2026-12-26 / 27).
+--   1. A guest opens the customizer page (`p=customizer`, com_ajax) and is
+--      given a customizer session token.
+--   2. POST to any page: `customizer` = base64 of a JSON config change,
+--      `customizer_session` = that token. The change carries the GraphQL
+--      directive `call`, which runs PHP. No PoC was public on 2026-12-27, so
+--      neither this file nor the tests hold the payload's callable or layout.
+-- The PHP is base64 inside base64, so 304, 331, 404 and 438 saw nothing.
+--
+--   CALL         the words `directives` and `func` and the string "call" in
+--                the decoded JSON, wherever they stand: a change is a path and
+--                a value, so a second change (or one dotted path) can name the
+--                directive apart from the list. `call` is for YOOtheme's own
+--                schema files; a layout never holds it (229 directives in the
+--                stored layouts on virgo: all `slice`), and 5.0.60 ignores it.
+--   PHP          a base64 `<?php` opener in the decoded JSON (the edge may
+--                hold the payload only in part, with `call` past the cut).
+--   GUEST_TOKEN  a customizer_session issued to user 0. The customizer is an
+--                administrator's; 5.0.60 refuses such a token.
+--   TOKEN        step 1: `p=customizer` outside the admin, without Joomla's
+--                login-state cookie. cfm_waf.lua never takes it above
+--                challenge_v2, and logonly for a client that holds a clearance
+--                (LOW_RISK_AFTER_CLEARANCE): `?p=customizer` can be a page of
+--                another application. On /administrator/ only without
+--                `text/html` in Accept, where the vendor's redirect to the
+--                login stands aside, and without a Joomla session cookie.
+--
+-- `customizer` is read as the theme reads it: $_POST only (php_request_fields),
+-- every byte outside base64 dropped (Joomla's BASE64 filter), a non-strict
+-- decode. The names alone are no marker: the real customizer posts both.
+-- Residuals: JSON padded so that both markers lie past the bytes the edge
+-- reads, with the token after it or of the 5.0.58 form (it names no user); a
+-- forged login or session cookie, or a folder named administrator in a
+-- front-end path, on the token request.
+do
+  local FORM = { customizer = true, customizer_session = true }
+  local PAGE = { p = true }
+
+  local function joomla_base64(v)
+    v = v:gsub("[^%w+/]", "")
+    if #v % 4 == 1 then v = v:sub(1, -2) end
+    return ngx.decode_base64(v .. ("="):rep(-#v % 4))
+  end
+
+  -- The customizer page as an administrator opens it: a page load, or any
+  -- request with a Joomla session cookie (named by 32 hex digits).
+  local SESSION_COOKIE = "%f[%x]" .. ("%x"):rep(32) .. "="
+  local function admin_page(uri, args, headers, cookie)
+    local path = lower(uri) .. "/"
+    local at = path:find("/administrator/", 1, true)
+    if at and not has(path:sub(1, at), ".php/") then
+      return has(lower(header_string(headers["accept"] or headers["Accept"])), "text/html")
+        or cookie:find(SESSION_COOKIE) ~= nil
+    end
+    at = path:find("/wp-admin/", 1, true)
+    return at ~= nil and not has(path:sub(1, at), ".php/") and not has(lower(args), "com_ajax")
+  end
+
+  -- A value as Joomla's CMD filter leaves it.
+  local function cmd_filter(v) return (v:gsub("[^%w_%.%-]", ""):gsub("^%.+", "")) end
+
+  local function names_customizer(f)
+    for _, v in ipairs(f.p or {}) do
+      if cmd_filter(v) == "customizer" then return true end
+    end
+    return false
+  end
+
+  function _M.detect_cve_yootheme_customizer(uri, method, args, body, headers, cookie, _nab)
+    args, body, headers, cookie = args or "", body or "", headers or {}, cookie or ""
+    if method == "post" and field_gate_open(method, args, body, headers, _nab, "customizer") then
+      local f = _M.php_request_fields(method, "", body, headers, FORM)
+      local php = false
+      for _, v in ipairs(f.customizer or {}) do
+        local d = joomla_base64(v)
+        if d and d:find("^%s*{") then
+          d = util.json_unescape_ascii(d)
+          if has(d, '"call"') and d:find("%f[%w_]directives%f[^%w_]") and d:find("%f[%w_]func%f[^%w_]") then return "CALL" end
+          php = php or d:find("[^%w+/]PD9waHA") ~= nil
+        end
+      end
+      if php then return "PHP" end
+      for _, v in ipairs(f.customizer_session or {}) do
+        if cmd_filter(v):find("^%w+_0+_%x+$") then return "GUEST_TOKEN" end
+      end
+    end
+    -- The cheap gate: a `p` key, or (a multipart body) the page's name.
+    local in_args = has(args, "p=") or has(args, "%70")
+    local in_body = method == "post" and body ~= "" and (not _nab or has(_nab, "customizer") or _nab:find("&[ +]*p=") ~= nil)
+    if (in_args or in_body)
+       and names_customizer(_M.php_request_fields(method, args, in_body and body or "", headers, PAGE))
+       and not admin_page(uri or "", args, headers, cookie)
+       and not has(cookie, "joomla_user_state=logged_in") then
+      return "TOKEN"
+    end
+    return nil
+  end
+end
+
 -- phpfuck / numeric-XOR obfuscation blob detector, used by the generic
 -- obfuscation rule (439, logonly). Matches the INVARIANT shape of a PHP payload
 -- built to survive an eval() sink that permits only digits and arithmetic/
@@ -11828,6 +11930,62 @@ function _M.detect_shell_write_exec(s)
       if tag then return tag end
     end
   end
+  return nil
+end
+
+-- Rule 338: a payload under a SECOND base64 layer. 304 decodes one layer and
+-- looks for code in it; 331 and 438 decode none. A field holding base64 of a
+-- text (JSON, a command) that itself carries base64 PHP passed all three
+-- (CVE-2026-154967, virgo, 2026-12-26: 35 of 35 real payloads). This runs
+-- 438's opener and 331's command reader on the decoded text of each base64
+-- value: a form field as PHP reads it, or a string of a JSON body.
+--   NESTED_PHP_OPENER   base64 `<?php` at a value boundary in the decoded text
+--   NESTED_SHELL_<tag>  331's tag on the decoded text
+do
+  local MIN = 40  -- shorter holds no opener with code after it
+
+  local function look(v)
+    if #v < MIN then return nil end
+    v = v:gsub("[\r\n\t]+", ""):gsub(" ", "+"):gsub("%-", "+"):gsub("_", "/")
+    v = v:match("^([%w+/]+)=*$")
+    if not v then return nil end
+    if #v % 4 == 1 then v = v:sub(1, -2) end  -- cut by the body cap
+    local d = ngx.decode_base64(v .. ("="):rep(-#v % 4))
+    if not d then return nil end
+    if d:find("^PD9waHA") or d:find("[^%w+/_-]PD9waHA") then return "NESTED_PHP_OPENER" end
+    local tag = _M.detect_shell_write_exec(lower(util.json_unescape_ascii(d)))
+    return tag and ("NESTED_SHELL_" .. tag) or nil
+  end
+
+  function _M.detect_b64_nested(method, args, body, headers)
+    local hit
+    each_request_field(method, args, body, headers, function(_, v, _, enc)
+      if hit or #v < MIN then return end
+      if enc and v:find("[%%+]") then v = _form_unescape(v) end
+      hit = look(v)
+    end)
+    if hit or method == "get" or method == "head" or not body or body == "" then return hit end
+    local ct = lower(php_content_type(headers))
+    if has(ct, "json") or body:find("^%s*[%[{]") then
+      local text = util.json_unescape_ascii(body):gsub("\\[rnt]", "")  -- wrapped base64
+      for v in text:gmatch('"([%w+/_%-]+=*)') do
+        hit = look(v)
+        if hit then return hit end
+      end
+    end
+    return nil
+  end
+end
+
+-- Rule 339: a shell redirection in the query (`2>&1`, `2>/dev/null`). The
+-- webshells of the same attack were driven by GET (`?c=id 2>&1`), and the
+-- 312-317 markers know `;wget`, `;curl`, `;bash`, `;sh` only: 118 of its 299
+-- commands carried one of these, and nothing else on virgo did in a day of
+-- 1.74 M requests. a: the normalized query (lowercase, `+` kept).
+function _M.detect_query_shell_redirect(a)
+  if not a or not has(a, "2>") then return nil end
+  if a:find("%f[%w]2>[%s+]*&[%s+]*1%f[%W]") then return "PAY_REDIR_STDOUT" end
+  if a:find("%f[%w]2>[%s+]*/dev/null%f[%W]") then return "PAY_REDIR_NULL" end
   return nil
 end
 
