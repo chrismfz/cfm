@@ -111,12 +111,16 @@ func (l *clientLedgerT) noteOutcome(kind outcomeKind, s *ChallengeSolve, sig *hu
 	key := clientKey{host, s.IP}
 	sh := l.shard(key)
 	sh.mu.Lock()
-	defer sh.mu.Unlock()
 	v := sh.visits[key]
 	if v == nil {
+		sh.mu.Unlock()
 		l.checkNoVisit.Add(1)
+		if kind == outcomeSolved { // the client did solve (client_repeat.go)
+			clientRepeat.note(s.IP, at, at, true, s.HasRealInput())
+		}
 		return
 	}
+	defer sh.mu.Unlock()
 	if v.chk == nil {
 		v.chk = &checkLine{At: ts}
 	}

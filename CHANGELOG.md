@@ -28,6 +28,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   cookie, a field or a body). The counts are in the 5-minute line (now `rules=89`). They
   need the cfm-edge that comes with this (engine 11); an older one leaves them out and
   compares the rest. Update the two in any order.
+- **Addresses that keep coming back, in shadow.** Each line of the client ledger
+  (`/var/log/cfm/cfm.clients.log`) now says how many challenges that address left
+  unsolved on this node in the last 3 days, in how many half days, and whether it solved
+  any (`rep`: `unsolved`, `half_days`, `solved`, `solved_in`). Nothing is challenged or
+  blocked by it: it is there to see who a rule such as "2 or more unsolved and none
+  solved" would meet, before that rule exists. An IPv6 client is its /64. The counts are
+  kept across restarts (`/var/lib/cfm/client_repeat.bin`), and an hourly line says since
+  when it counts without a break (`rep_since`): they are low for the first 3 days.
+  `CLIENT_LEDGER = 0` switches it off with the ledger.
 - **24 WAF rules on a request's query and body also run in cfm-edge's native engine, in
   shadow:** 301, 303, 304, 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601, 605,
   606, 611, 701 and 702 (SQL injection, PHP wrappers, XXE, Log4Shell, reverse shells and

@@ -1038,6 +1038,8 @@ func runDaemon(args []string) {
 	startVhostArmsPersist(ctx)
 	// The vol_z store (shadow): each vhost's client counts over 8 days.
 	startVhostVolumePersist(ctx)
+	// The clients' unsolved challenges over 3 days (client_repeat.go, shadow).
+	startClientRepeatPersist(ctx)
 	go func() {
 		waitTTLBanRestore(ttlRestored)
 		runEdgeBanReconcile(edgeStore, be)

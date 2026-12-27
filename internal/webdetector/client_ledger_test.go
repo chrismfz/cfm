@@ -11,13 +11,13 @@ import (
 // withClientLedger swaps in a fresh ledger and captures its lines.
 func withClientLedger(t *testing.T) (*clientLedgerT, *[]string) {
 	t.Helper()
-	prev, prevLine := clientLedger, clientLedgerLine
-	clientLedger = newClientLedger()
+	prev, prevLine, prevRepeat := clientLedger, clientLedgerLine, clientRepeat
+	clientLedger, clientRepeat = newClientLedger(), newClientRepeat()
 	var lines []string
 	clientLedgerLine = func(l string) { lines = append(lines, l) }
 	ConfigureClientLedger(true)
 	t.Cleanup(func() {
-		clientLedger, clientLedgerLine = prev, prevLine
+		clientLedger, clientLedgerLine, clientRepeat = prev, prevLine, prevRepeat
 		ConfigureClientLedger(true)
 	})
 	return clientLedger, &lines
