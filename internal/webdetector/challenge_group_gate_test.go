@@ -18,6 +18,7 @@ import (
 const (
 	gateRelay    = "900000/60000/9000/0"
 	gateDirect   = "20000/15000/3000/0"
+	// the older layout, as the edge sends it; CFM reads it in its own
 	gateWinSYN   = "64240_2-1-3-1-1-4_1460_8/128/d" // the Linux UA's mismatch
 	gateLinuxSYN = "64240_2-4-8-1-3_1460_7/64/d"
 	gateHost     = "shop.example.gr"

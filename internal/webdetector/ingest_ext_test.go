@@ -1,6 +1,7 @@
 package webdetector
 
 import (
+	"cfm/internal/edgenative"
 	"fmt"
 	"strings"
 	"testing"
@@ -138,6 +139,26 @@ func TestIngestExt_CrossReviewFixes(t *testing.T) {
 	}
 	if x := parseIngestExt(`{` + stack + `,"cr":1}`); x.JA4N == "" || x.TLSRTT == "" || x.TCPFP == "" {
 		t.Fatalf("cr 1 (after the strings) lost the stack: %+v", x)
+	}
+	// syn, the same SYN in CFM's own layout: compared with tcp, never read
+	before := edgenative.SYN.Read()
+	const syn = `"syn":"mnwnns/64240/1452/8/123/d"`
+	if x := parseIngestExt(`{"cr":1,` + syn + `}`); x.TCPFP != "" {
+		t.Fatalf("syn was read: %+v", x)
+	}
+	for _, l := range []string{
+		`{"cr":1,` + stack + `,` + syn + `}`,
+		`{"cr":2,` + stack + `,` + syn + `}`,        // not a first request
+		`{"cr":1,"px":1,` + stack + `,` + syn + `}`, // a proxy's connection
+		`{"cr":1,` + stack + `}`,
+		`{"cr":1,` + stack + `,"syn":"mstnw/64240/1452/8/123/d"}`,
+	} {
+		parseIngestExt(l)
+	}
+	got := edgenative.SYN.Read()
+	if got.Same-before.Same != 1 || got.OlderOnly-before.OlderOnly != 1 || got.Differ-before.Differ != 1 || got.NewOnly-before.NewOnly != 1 ||
+		got.Older != "mnwnns/64240/1452/8/123/d" || got.New != "mstnw/64240/1452/8/123/d" {
+		t.Fatalf("compared: %+v, before %+v", got, before)
 	}
 	base := "1000.1\t203.0.113.9\tx.gr\tGET\t/\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\tMozilla/5.0\tcfm_apache\t0"
 	r, ok := parseSocketTSV(base + "\t-\t-\t" + `{"cr":4}` + "\tfuture")

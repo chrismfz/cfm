@@ -30,11 +30,11 @@ func TestRelayOf(t *testing.T) {
 
 func TestSynFamilyAndMismatch(t *testing.T) {
 	cases := []struct{ tcp, want string }{
-		{"64240_2-1-3-1-1-4_1452_8/123/d", "win"},
-		{"65535_2-1-3-1-1-8-4-0-0_1460_6/54/d", "apple"},
-		{"29200_2-4-8-1-3_1460_7/52/de", "linux"},
-		{"1024_00_00_00/240/-", ""},
-		{"65535_2-1-3-4-8_1460_6/250/-", ""}, // the mobile middlebox seen 12-13
+		{"mnwnns/64240/1452/8/123/d", "win"},
+		{"mnwnntszz/65535/1460/6/54/d", "apple"},
+		{"mstnw/29200/1460/7/52/de", "linux"},
+		{"-/1024/-/-/240/-", ""},
+		{"mnwst/65535/1460/6/250/-", ""}, // the mobile middlebox seen 12-13
 	}
 	for _, c := range cases {
 		if got := synFamily(c.tcp); got != c.want {
@@ -108,7 +108,7 @@ func TestStackFields_EndToEnd(t *testing.T) {
 
 func TestParseIngestExt_Stack(t *testing.T) {
 	x := parseIngestExt(`{"cr":1,"rs":1,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"}`)
-	if x.ConnReq != 1 || x.TLSResumed != 1 || x.JA4N == "" || x.TLSRTT != "4842/3953/1142/0" || x.TCPFP != "64240_2-1-3-1-1-4_1452_8/123/d" {
+	if x.ConnReq != 1 || x.TLSResumed != 1 || x.JA4N == "" || x.TLSRTT != "4842/3953/1142/0" || x.TCPFP != "mnwnns/64240/1452/8/123/d" {
 		t.Fatalf("%+v", x)
 	}
 	// shapes are checked: a bad value reads as not reported
@@ -161,10 +161,10 @@ func TestStackFields_PerClient(t *testing.T) {
 	}
 	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0"
 	for i := 0; i < 10; i++ { // ten people, one connection each
-		add(fmt.Sprintf("10.1.0.%d", i+1), win, "64240_2-1-3-1-1-4_1452_8/122/d")
+		add(fmt.Sprintf("10.1.0.%d", i+1), win, "mnwnns/64240/1452/8/122/d")
 	}
 	for i := 0; i < 40; i++ { // one bot, forty connections
-		add("10.9.9.9", win, "64240_2-4-8-1-3_1460_7/49/d")
+		add("10.9.9.9", win, "mstnw/64240/1460/7/49/d")
 	}
 	if got := e.vhostProfileShort("shop.gr").stackFields(); got != " relay=0/11 syn_mis=9/11 ja4n_top=-" {
 		t.Fatalf("%q: one bot is one client of eleven", got)

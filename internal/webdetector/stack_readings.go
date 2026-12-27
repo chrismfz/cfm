@@ -8,7 +8,7 @@ import (
 
 // The stack per request (2026-12-13, SHADOW; step 2 of the edge readings):
 // the ingest extension column's "j" (the connection's JA4N), "rtt" (cfm-edge's
-// $cfm_tls_rtt) and "tcp" ($cfm_tcpfp), booked once per connection (on its
+// $cfm_tls_rtt) and "tcp" (the SYN), booked once per connection (on its
 // first request, cr = 1: the handshake and the SYN belong to the connection)
 // into a tally per address, and read PER CLIENT (firewall.CountKey): a
 // client counts once however many connections it opens. Read per connection
@@ -95,23 +95,21 @@ func relayOf(rtt string) (relay, known bool) {
 	return tls >= 2*tcp && tls-tcp > relayMinGapUS, true
 }
 
-// synFamily names a tcpfp's SYN by its option layout ("" = none of the
+// synFamily names a SYN (tlsfp's layout) by its options ("" = none of the
 // three known): Linux (MSS, SACK-permitted, timestamps, NOP, window scale),
 // Apple (… window scale, NOP, NOP, timestamps, SACK, EOL padding) and
-// Windows (MSS, NOP, window scale, NOP, NOP, SACK).
+// Windows (MSS, NOP, window scale, NOP, NOP, SACK). An option kind is matched
+// whole: before 2026-12-28 a made-up kind such as 38 read as a 3.
 func synFamily(tcp string) string {
-	j, _, _ := strings.Cut(tcp, "/")
-	p := strings.SplitN(j, "_", 4)
-	if len(p) != 4 {
-		return ""
-	}
-	k := p[1]
+	k, _, ok := strings.Cut(tcp, "/")
 	switch {
-	case strings.HasPrefix(k, "2-4-8-1-3"):
+	case !ok:
+		return ""
+	case strings.HasPrefix(k, "mstnw"):
 		return "linux"
-	case strings.HasPrefix(k, "2-1-3-1-1-8-4"):
+	case strings.HasPrefix(k, "mnwnnts"):
 		return "apple"
-	case k == "2-1-3-1-1-4" || strings.HasPrefix(k, "2-1-3-1-1-4-"):
+	case strings.HasPrefix(k, "mnwnns"):
 		return "win"
 	}
 	return ""
@@ -184,8 +182,8 @@ func (b *bucketSW) noteStack(rec LogRec) {
 			if mis {
 				t.synMis++
 				ttl := ""
-				if p := strings.Split(rec.TCPFP, "/"); len(p) == 3 {
-					ttl = p[1]
+				if p := strings.Split(rec.TCPFP, "/"); len(p) == 6 {
+					ttl = p[4]
 				}
 				t.mis = os + ">" + fam + "/" + ttl
 			}

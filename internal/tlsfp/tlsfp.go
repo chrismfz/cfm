@@ -121,9 +121,8 @@ type Print struct {
 	// SHADOW: logged, nothing decides on it; corporate proxies and some VPNs
 	// read as relays too. Empty when absent or not of that shape.
 	TLSRTT string
-	// TCPFP is cfm-edge's $cfm_tcpfp (patch 0004, field 12): the client's
-	// TCP SYN as JA4T (window_optionkinds_mss_wscale) / TTL as received /
-	// flags ("d" IPv4 DF, "e" ECN, "de", "-"), nginx's "|" written "/". It
+	// TCPFP is the client's TCP SYN (cfm-edge's patch 0004, field 12), always
+	// in CFM's own layout (syn.go), whichever of the two the edge sent. It
 	// is the operating system's stack, so a Windows UA over a Linux SYN is a
 	// relay or a person behind one. SHADOW, like the rest; a NAT or CGNAT
 	// lowers the TTL, a relay sends its own SYN. Empty when absent.
@@ -133,16 +132,11 @@ type Print struct {
 // rttShape is field 11: four uint32s, or the TLS one and three dashes.
 var rttShape = regexp.MustCompile(`^[0-9]{1,10}/(?:[0-9]{1,10}/[0-9]{1,10}/[0-9]{1,10}|-/-/-)$`)
 
-// tcpShape is field 12: JA4T (window, option kinds of at most three digits
-// joined by "-" or "00", MSS, window scale) / TTL / flags.
-var tcpShape = regexp.MustCompile(`^[0-9]{1,5}_[0-9]{1,3}(?:-[0-9]{1,3})*_[0-9]{1,5}_[0-9]{1,3}/[0-9]{1,3}/(?:d|e|de|-)$`)
-
-// TLSRTTField / TCPFPField / JA4Field return s when it has field 11's /
-// field 12's / a JA4's shape, else "": the same checks Parse applies, for a
-// reader that gets the values some other way (the ingest extension column,
-// webdetector/ingest_ext.go).
+// TLSRTTField / JA4Field return s when it has field 11's / a JA4's shape, else
+// "": the same checks Parse applies, for a reader that gets the values some
+// other way (the ingest extension column, webdetector/ingest_ext.go).
+// TCPFPField (syn.go) is field 12's.
 func TLSRTTField(s string) string { return shaped(rttShape, s) }
-func TCPFPField(s string) string  { return shaped(tcpShape, s) }
 func JA4Field(s string) string    { return ja4Field(s) }
 
 // QTPField returns s when it is cfm-edge's $cfm_qtp (the QUIC transport
@@ -262,7 +256,7 @@ func Parse(header string) (Print, bool) {
 		H2FP: h2Field(at(9)),
 
 		TLSRTT: shaped(rttShape, at(10)),
-		TCPFP:  shaped(tcpShape, at(11)),
+		TCPFP:  TCPFPField(at(11)),
 	}
 	if p.Proto == "" {
 		return Print{}, false

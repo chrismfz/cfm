@@ -237,6 +237,8 @@ func TestChallengeGroups_LoadHardening(t *testing.T) {
 	_ = json.Unmarshal(b, &snap)
 	snap.Entries[0].Members["x"] = nil
 	snap.Entries[0].Solvers = map[string]*groupSolver{"y": nil}
+	// a SYN saved in the older layout joins the one CFM writes now
+	snap.Entries[0].Sets["tcpfp"] = map[string]int{"64240_2-4-8-1-3_1460_7": 5, "mstnw/64240/1460/7": 2, "-": 1}
 	snap.Entries = append(snap.Entries, nil)
 	b, _ = json.Marshal(snap)
 	_ = os.WriteFile(p, b, 0o600)
@@ -247,6 +249,9 @@ func TestChallengeGroups_LoadHardening(t *testing.T) {
 	g := st2.List(now, 0) // view() over the loaded solvers
 	if len(g) != 1 {
 		t.Fatalf("groups %d", len(g))
+	}
+	if tcp := g[0].Sets["tcpfp"]; len(tcp) != 2 || tcp[0].V != "mstnw/64240/1460/7" || tcp[0].N != 7 {
+		t.Fatalf("SYNs: %+v", tcp)
 	}
 	for i := 0; i < groupMaxMembers+5; i++ { // evictOldestMember over the loaded members
 		st2.noteReject(groupObsOf(farmSolve(fmt.Sprintf("10.9.%d.%d", i/256, i%256), "America/Chicago"), nil, now))
@@ -495,8 +500,8 @@ func TestChallengeGroups_DiversePathsUndetermined(t *testing.T) {
 func TestChallengeGroups_Stack(t *testing.T) {
 	st := newChallengeGroupStore()
 	now := time.Date(2026, 12, 13, 22, 0, 0, 0, time.UTC)
-	const linuxSYN = "64240_2-4-8-1-3_1460_7/49/d"
-	const winSYN = "64240_2-1-3-1-1-4_1460_8/119/d"
+	const linuxSYN = "mstnw/64240/1460/7/49/d"
+	const winSYN = "mnwnns/64240/1460/8/119/d"
 	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 	add := func(i int, ua, rtt, tcp string) {
 		s := farmSolve(fmt.Sprintf("198.51.%d.7", i), "America/Chicago")
@@ -510,7 +515,7 @@ func TestChallengeGroups_Stack(t *testing.T) {
 		add(i, win, "20000/15000/3000/0", winSYN)
 	}
 	for i := 15; i < 18; i++ { // tls_rtt without the TCP figure, an unknown SYN family
-		add(i, win, "900000/-/-/-", "65535_2-4-8_1460_6/64/d")
+		add(i, win, "900000/-/-/-", "mst/65535/1460/6/64/d")
 	}
 	for i := 18; i < 20; i++ { // nothing read (an older edge)
 		add(i, win, "", "")
@@ -529,7 +534,7 @@ func TestChallengeGroups_Stack(t *testing.T) {
 		t.Fatalf("stack %+v, want %+v", *g[0].Stack, want)
 	}
 	tcp := g[0].Sets["tcpfp"]
-	if len(tcp) == 0 || tcp[0].V != "64240_2-4-8-1-3_1460_7" || tcp[0].N != 10 {
+	if len(tcp) == 0 || tcp[0].V != "mstnw/64240/1460/7" || tcp[0].N != 10 {
 		t.Fatalf("tcpfp set %+v", tcp)
 	}
 	// a group none of whose rejects carried a stack reading shows none

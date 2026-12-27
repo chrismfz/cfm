@@ -383,6 +383,14 @@ do
   check(c[17] == '{"sf":16,"cr":1,"rs":0,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d","ck":0,"al":"n","ac":"n"}',
     "the stack in the object (" .. tostring(c[17]) .. ")")
   check(not c[17]:gsub('"[a-z]+":', ""):find("[;=\t]"), "no ';', '=' or TAB")
+  -- the same SYN in CFM's own layout, right after it (SHADOW)
+  v.cfm_syn = "mnwnns/64240/1452/8/123/d"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(c[17]:find('"tcp":"64240_2-1-3-1-1-4_1452_8/123/d","syn":"mnwnns/64240/1452/8/123/d","ck":0', 1, true), "syn beside tcp (" .. tostring(c[17]) .. ")")
+  v.connection_requests = "2"
+  c = cols(line_for(v, nil, FORM, {}))
+  check(not c[17]:find('"syn"', 1, true), "a reused connection: no syn (" .. tostring(c[17]) .. ")")
+  v.connection_requests, v.cfm_syn = "1", nil
   -- the HTTP/2 fingerprint, hashed (2026-12-14): on the connection's
   -- first request only, never the fingerprint itself
   v.cfm_h2fp = "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p|1:0:256"
