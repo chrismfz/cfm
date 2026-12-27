@@ -243,6 +243,7 @@ func RegisterSystemStatus(m *http.ServeMux, backend firewall.Backend) {
 	m.HandleFunc("/api/v1/system/waf-fp-hunt", handleSystemWAFFPHunt)
 	m.HandleFunc("/api/v1/system/abuse-shadow", handleSystemAbuseShadow)
 	m.HandleFunc("/api/v1/system/challenge-asks", handleSystemChallengeAsks)
+	m.HandleFunc("/api/v1/system/visitors", handleSystemVisitors)
 	m.HandleFunc("/api/v1/system/lsm-detections", handleSystemLSMDetections)
 	m.HandleFunc("/api/v1/system/lsm-status", handleSystemLSMStatus)
 	m.HandleFunc("/api/v1/system/config-drift", handleSystemConfigDrift)

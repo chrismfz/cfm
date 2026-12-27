@@ -169,13 +169,17 @@ func TestClientRepeat_SaveLoad(t *testing.T) {
 
 	// after a long stop, or without a clean one, the counts stay but rep_since
 	// is the load's (0 here: decode leaves it)
-	for name, b := range map[string][]byte{
-		"long stop": r.encode(now.Add(-6*time.Minute), true),
-		"crash":     r.encode(now.Add(-time.Second), false),
-		"ahead":     r.encode(now.Add(time.Minute), true),
+	// (never saved before now: encode drops what is booked in a later half day)
+	for name, c := range map[string]struct {
+		file []byte
+		load time.Time
+	}{
+		"long stop": {r.encode(now, true), now.Add(6 * time.Minute)},
+		"crash":     {r.encode(now, false), now.Add(time.Second)},
+		"ahead":     {r.encode(now.Add(time.Minute), true), now},
 	} {
 		fresh()
-		if n, err := clientRepeat.decode(b, now); n != 2 || err != nil || clientRepeat.since.Load() != 0 {
+		if n, err := clientRepeat.decode(c.file, c.load); n != 2 || err != nil || clientRepeat.since.Load() != 0 {
 			t.Fatal(name, n, err, clientRepeat.since.Load())
 		}
 	}

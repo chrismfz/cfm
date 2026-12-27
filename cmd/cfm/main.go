@@ -66,6 +66,7 @@ import (
 	"cfm/internal/mailqcli"
 	"cfm/internal/originrealip"
 	"cfm/internal/unblock"
+	"cfm/internal/visitors"
 )
 
 var (
@@ -426,6 +427,14 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "visitors":
+		// Reads the ledger itself: no daemon needed, and a read of days stays
+		// out of it.
+		if err := visitors.RunCLI(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "visitors:", err)
+			os.Exit(1)
+		}
+
 	case "mysqltop", "mysql-top", "mysql":
 		addr := apiBaseURL()
 		clihttp.SetToken(apiAuthToken())
@@ -569,6 +578,8 @@ Usage:
   cfm webtop challenge lockdown <vhost> on|off [--ttl 30m]  -- LOCKDOWN: no exemptions at all (crawlers/good bots
                                     too) on a challenged vhost, for a crawler storm; 30m default, 6h max
   cfm bots             -- Webtop for bots only (UA-keyed, box-wide throttle/block); see "cfm bots help"
+  cfm visitors <by> [name=value ...] [--last 1h] -- web visitors grouped by what they share (asn, ip, host, gpu, canvas, ja4, tcp ...),
+                                    people and farm side by side; read-only, see "cfm visitors help"
   cfm mysqltop -- MySQL Live stats
   cfm health                      -- local-node health summary (federation view planned)
   cfm health json                 -- machine-readable local snapshot

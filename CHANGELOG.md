@@ -21,13 +21,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
-- **28 WAF rules on a request as a whole also run in cfm-edge's native engine, in shadow:**
-  329, 333, 440, 503, 530 and 23 CVE rules (10004 to 10011, 10013, 10017 to 10020, 10025,
-  10026, 10029, 10030, 10034 to 10037, 10042, 10043). What is blocked does not change: the
-  Lua decides, and a request where the two differ is logged (`kind=waf_parity`; never a
-  cookie, a field or a body). The counts are in the 5-minute line (now `rules=89`). They
-  need the cfm-edge that comes with this (engine 11); an older one leaves them out and
-  compares the rest. Update the two in any order.
+- **`cfm visitors`: who shares what, people and farm side by side.** Groups the web
+  visitors of a node by one to three of: network, country, site, address, User-Agent, TLS
+  / TCP / HTTP/2 fingerprint, header order, graphics card, canvas, fonts, voices, time
+  zone, challenge group and more, with filters (`cfm visitors canvas,gpu cc=CN --last
+  1d`). Each group shows how many clients acted like people, how many like a farm, how
+  many did not solve, and how many keep coming back without solving. It only reads the
+  client ledger; nothing is challenged or blocked by it. The same over MCP:
+  `visitor_patterns`, up to 6 hours back. The graphics card, canvas and the other readings
+  of the challenge page exist from 2026-12-26 on.
 - **Addresses that keep coming back, in shadow.** Each line of the client ledger
   (`/var/log/cfm/cfm.clients.log`) now says how many challenges that address left
   unsolved on this node in the last 3 days, in how many half days, and whether it solved
@@ -37,6 +39,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   kept across restarts (`/var/lib/cfm/client_repeat.bin`), and an hourly line says since
   when it counts without a break (`rep_since`): they are low for the first 3 days.
   `CLIENT_LEDGER = 0` switches it off with the ledger.
+- **28 WAF rules on a request as a whole also run in cfm-edge's native engine, in shadow:**
+  329, 333, 440, 503, 530 and 23 CVE rules (10004 to 10011, 10013, 10017 to 10020, 10025,
+  10026, 10029, 10030, 10034 to 10037, 10042, 10043). What is blocked does not change: the
+  Lua decides, and a request where the two differ is logged (`kind=waf_parity`; never a
+  cookie, a field or a body). The counts are in the 5-minute line (now `rules=89`). They
+  need the cfm-edge that comes with this (engine 11); an older one leaves them out and
+  compares the rest. Update the two in any order.
 - **24 WAF rules on a request's query and body also run in cfm-edge's native engine, in
   shadow:** 301, 303, 304, 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601, 605,
   606, 611, 701 and 702 (SQL injection, PHP wrappers, XXE, Log4Shell, reverse shells and
