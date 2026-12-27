@@ -26,8 +26,8 @@ func nativeClearanceFinding(ctx context.Context, engine string, sev *severityTra
 		return sev.add(check, "ok", "this cfm-edge (or its Lua) does not compare the clearance cookie yet: the Lua alone checks it", map[string]any{"measured": false}, "")
 	}
 	ev := map[string]any{"clearance": c, "measured": c.Same+c.Reason+c.Odd+c.Differ > 0}
-	line := fmt.Sprintf("clearance cookies read alike by the Lua and cfm-edge %d, refused by both for different reasons %d, rewritten by their holder %d, taken by one alone %d; new ones taken by both %d, not %d",
-		c.Same, c.Reason, c.Odd, c.Differ, c.Mint, c.MintBad)
+	line := fmt.Sprintf("clearance cookies read alike by the Lua and cfm-edge %d (panel ports %d), refused by both for different reasons %d, rewritten by their holder %d, taken by one alone %d; new ones taken by both %d (panel ports %d), not %d",
+		c.Same, c.PanelSame, c.Reason, c.Odd, c.Differ, c.Mint, c.PanelMint, c.MintBad)
 	switch {
 	case time.Now().Unix()-c.ErrorAt < 86400:
 		return sev.add(check, "warn", fmt.Sprintf("the edge's comparison of the clearance cookies failed %d times, the last in the last 24 h (the Lua decides): ", c.Error)+line, ev, "\"native twin\" in the edge's error log")

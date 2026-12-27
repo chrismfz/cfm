@@ -314,6 +314,8 @@ type Clearance struct {
 	MintBadAt int64 `json:"mint_bad_at"`
 	Error     int64 `json:"error"` // the comparison itself failed
 	ErrorAt   int64 `json:"error_at"`
+	PanelSame int64 `json:"panel_same"` // how many of Same and Mint were for a panel port
+	PanelMint int64 `json:"panel_mint"`
 }
 
 var token atomic.Pointer[string]

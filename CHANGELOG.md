@@ -20,7 +20,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **`edge_health`'s `native-clearance` says how many of the compared cookies were for a
+  panel port** (`panel_same`, `panel_mint`), so the step where cfm-edge decides can ask for
+  both kinds.
 
 ## 2026.12.27
 

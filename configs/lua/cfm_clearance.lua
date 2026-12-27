@@ -315,6 +315,7 @@ end
 --   nclr:mint    new tokens each side took from the other
 --   nclr:mint_bad, nclr:mint_bad_at   one of the two was refused, or not made
 --   nclr:error, nclr:error_at         the comparison itself failed
+--   nclr:panel_same, nclr:panel_mint  how many of same and mint were for a panel port
 local VERDICT = { [0] = "ok", "missing", "missing_secret", "bad_sig", "expired",
                   "ip_mismatch", "host_mismatch", "scope_mismatch" }
 local NPFX = "nclr:"
@@ -366,6 +367,12 @@ end
 
 local function s(v) return tostring(v or "") end
 
+-- one more alike; the panel ports' own share of it too
+local function alike(key, scope)
+  count(key)
+  if s(scope):sub(1, 6) == "panel:" then count("panel_" .. key) end
+end
+
 -- Is the token written as this module or the daemon writes one? Else a visitor
 -- (or nobody) did: no secret is needed to write the same values another way.
 local function as_made(token)
@@ -386,7 +393,7 @@ local function compare_check(n, ok_lua, reason, token, ip, host, scope, secret)
   elseif (said == "ok") ~= (ok_lua == true) then
     count("differ", true, "a token: Lua " .. s(reason) .. ", native " .. s(said))
   else
-    count(said == reason and "same" or "reason")
+    if said == reason then alike("same", scope) else count("reason") end
   end
 end
 
@@ -401,7 +408,7 @@ local function compare_mint(n, token, ip, host, scope, secret, ttl_sec)
   end
   local they_say = n.check(token, ip, host, scope, secret, now)
   if we_say == "ok" and they_say == "ok" then
-    count("mint")
+    alike("mint", scope)
   elseif we_say == "host_mismatch" and they_say == we_say then
     count("odd")
   else
@@ -441,7 +448,8 @@ function _M.native_stats()
   local d = ngx.shared and ngx.shared.cfm_metrics
   if not d or not native_twin() then return nil end
   local out = {}
-  for _, k in ipairs({ "since", "same", "reason", "odd", "differ", "differ_at", "mint", "mint_bad", "mint_bad_at", "error", "error_at" }) do
+  for _, k in ipairs({ "since", "same", "reason", "odd", "differ", "differ_at", "mint", "mint_bad", "mint_bad_at", "error", "error_at",
+    "panel_same", "panel_mint" }) do
     out[k] = tonumber(d:get(NPFX .. k)) or 0
   end
   return out
