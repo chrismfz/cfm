@@ -128,7 +128,9 @@ func (e excludeEntry) stored() excludeEntry {
 
 // loaded reports false for an entry this build must not apply: of the type
 // for some clients without a list it can read, or the reverse, one a site owner
-// wrote (never by the API), or one that clientExcludeProblem refuses.
+// wrote (never by the API), or one that clientExcludeProblem refuses. An id
+// this build has no rule for (a removed one) is taken out first, so the entry
+// keeps its other rules; with none left it is refused, never the whole WAF off.
 func (e excludeEntry) loaded() (excludeEntry, bool) {
 	typ, marked := strings.CutPrefix(e.Type, clientExcludePrefix)
 	if !marked && !e.forSomeClients() {
@@ -136,6 +138,15 @@ func (e excludeEntry) loaded() (excludeEntry, bool) {
 	}
 	cc, as, err := normalizeExcludeClient(e.CountryIn, e.ASNIn)
 	e.Type, e.CountryIn, e.ASNIn = typ, cc, as
+	var known []int
+	for _, id := range e.RuleIDs {
+		if _, ok := WAFRuleByID(id); ok {
+			known = append(known, id)
+		}
+	}
+	if len(known) > 0 {
+		e.RuleIDs = known
+	}
 	if err != nil || !marked || !e.forSomeClients() || e.By == excludeByScoped ||
 		clientExcludeProblem(typ, e.Value, normalizeRuleIDs(e.RuleIDs), true) != nil {
 		return e, false

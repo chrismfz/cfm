@@ -42,6 +42,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Script markup posted in a form (330) now gets a challenge.** It only logged
   before. A request from the site's own pages, with an API key header or to
   `/xmlrpc.php` is let through: every legitimate hit was one of those.
+- **Hidden PHP in a request body (431, 434, 436) now gets a challenge.** They only
+  logged before, without a hit on our nodes. They catch PHP inside a JSON or text body,
+  which other rules may miss. A visitor who has passed the challenge gets a 403 instead,
+  without a ban; `RULE_<id> = 1` in `[waf_security]` bans.
+
+### Removed
+- **Twelve WAF rules that never earned a promotion:** 421 to 425, 430, 432, 433, 435, 503,
+  610 and 611. Eleven only logged and 611 was already off. PHP in uploads and in raw
+  bodies is still blocked by 401, 402, 404, 415 and 416. No longer seen: some dropper
+  shapes inside JSON, and a stored XSS that drives an administrator's browser (503).
+  The ids stay reserved, and an old line for them in `cfm_waf_config.lua` is ignored
+  (`docs/waf.md` "Rules removed"). An exclude for a country or an ASN that names one of
+  them keeps its other rules.
 
 ### Fixed
 - **The outbound sentinel almost never found the process behind a burst** (92 of

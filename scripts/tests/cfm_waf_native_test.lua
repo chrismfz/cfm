@@ -7,7 +7,7 @@
 -- in shadow, compared only past its Content-Type gate, with why= on its lines,
 -- and rule 426, whose match past the window (past=1) is its own hit. Rule 415,
 -- whose waivers stay in the Lua, before it. Rules 437 and 438, one detector and
--- two answers, then rule 434, and 421 to 425, 430 to 433, 435 and 436. Then the
+-- two answers, then rules 434, 431 and 436. Then the
 -- scored ones, 403 to 405, 412, 417 and 439, and last 401 and 414, by kind of name.
 --
 -- The lines are the module's format (cfm-edge modules/cfm_waf rules.rs
@@ -879,42 +879,18 @@ do
   set_only({ rule_php_file_body = "logonly" })
 end
 
--- ── Rules 421 to 425, 430 to 433, 435 and 436 in shadow ──────────────────────
+-- ── Rules 431 and 436 in shadow ──────────────────────────────────────────────
 do
   local minute = 9000
   waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
-  local B64 = ("QUJD"):rep(50)
   for _, t in ipairs({
     { 431, "rule_php_char_pool_obfuscation", "CHAR_POOL_BUILDER", "$f = $t[6].$t[7].$t[34];", "$t[1] $t[6].$a[7]",
       "len:24,idx:6,join:6", "len:17,idx:1,join:7" },
-    { 433, "rule_php_eval_loader_b64", "EVAL_LOADER_B64", "Eval($a($b(\"" .. B64 .. "\")));",
-      "'x' \"\" eval (1) call_user_func_array('abc') call_user_func(\"\"",
-      "len:217,eval:1,dq:200@12", "len:61,eval:8,cuf:45,cufa:17,dq:0@5,sq:3@38" },
-    { 435, "rule_php_concat_funcname_eval", "CONCAT_FUNCNAME_CALL", "$a = 'sys' . \"tem\"; $a(1);", "$a (1) 'x'.\"y\"",
-      "len:26,join:10,call:21", "len:14,join:10,call:1" },
     { 436, "rule_php_decode_chain", "DECODE_CHAIN", "gzinflate(Base64_Decode (strrev($p)))", "hex2bin( strrev strrev(",
       "len:37,base64_decode:11,gzinflate:1,strrev:26", "len:23,strrev:17,hex2bin:1" },
-    { 423, "rule_php_dropper_markers", "SUCCESS_ENDED_PAIR", "Die('!success!'); \"!ended!\" exit;", "die ('!Success!') '!ended!' EXIT(",
-      "len:33,success:5,ended:19,die:1,exit:29", "len:33,ended:19,die:1,exit:29", "WAF_DROPPER:", true },
-    { 424, "rule_php_filesize_recon", "FS_TAG_RECON", "<FS> FileSize( Script_Filename", "filesize( <fs>",
-      "len:30,fs:1,filesize:6,script:16", "len:14,fs:11,filesize:1", "WAF_DROPPER:", true },
-    { 425, "rule_php_touch_antiforensic", "FORGED_MTIME_TOUCH", "FWrite($f); @Touch($p, 1700000000);",
-      "f(1,2222222222) file_put_contents wget curl  file_exists( filesize(",
-      "len:35,touch:13,time:22,fwrite:1", "len:67,time:4,put:17,wget:35,curl:40,exists:46,filesize:59", "WAF_DROPPER:", true },
-    { 430, "rule_htaccess_poisoning", "HTACCESS_ADDTYPE_PHP", "AddType a/x-httpd-php .jpg", "auto_prepend_file auto_append_file SetHandler AddHandler php_value php_admin_value ExecCGI",
-      "len:26,addtype:1,xphp:11",
-      "len:90,sethandler:36,addhandler:47,value:58,admin:68,prepend:1,append:19,execcgi:84", "WAF_BACKDOOR:", true },
-    { 421, "rule_php_split_string_canary", "PRINT_CONCAT", "<?php print 'a' . 'b'; Exit;", "<?= echo \"a\"; IF (1) { die(\"b\"); }",
-      "len:28,php:1,print:7,join:15,exitw:24",
-      "len:34,short:1,echo:5,die:24,diew:24,if:15,brace:22", "WAF_DROPPER:", true },
-    { 422, "rule_php_dropper_wget_curl", "WGET_CURL_FALLBACK", "wget -O a b; curl --Output a b; FileSize(a); file_exists(a)",
-      "wget --output curl -o @touch( filesize",
-      "len:59,wget:1,curll:14,filesize:33,exists:46", "len:38,wgetl:1,curl:15,touch:23", "WAF_DROPPER:", true },
-    { 432, "rule_php_polyglot_full_body", "POLYGLOT_DEEP_PDF", "%PDF-1.7 <?PHP 1", "GIF89a <?=) <jsp <%@ include",
-      "len:16,pdf:1,php:10", "len:28,gif:1,short:8" },
   }) do
-    local id, name, TAG, hit, miss, hit_why, miss_why, W, archives = unpack(t, 1, 9)
-    W = W or "WAF_BACKDOOR:"
+    local id, name, TAG, hit, miss, hit_why, miss_why = unpack(t, 1, 7)
+    local W = "WAF_BACKDOOR:"
     local s = tostring(id)
     check(cfg.native_source[id] == "shadow", s .. " ships in shadow")
     set_only({ [name] = "logonly" })
@@ -956,17 +932,12 @@ do
     check(rid == id and n == 0 and N().not_loaded == 1 and N().compared == nil, s .. ", not loaded")
     waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
     -- not compared: excluded, critical_only, disabled, and a known archive upload
-    -- but for the rules that read those too
     r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.skip_rule_ids = { [id] = true } end)
     check(r == nil and n == 0 and next(N()) == nil, s .. " excluded")
     r, a, rid, n = ask(NONE, hit, nil, nil, function(c) c.critical_only = true end)
     check(r == nil and n == 0 and next(N()) == nil, s .. ", critical_only")
     r, a, rid, n = ask(NONE, hit, "/wp-admin/update.php", "action=upload-plugin")
-    if archives then
-      check(rid == id and n == 1 and N().lua_only == 1, s .. ", a plugin upload is read")
-    else
-      check(r == nil and n == 0 and next(N()) == nil, s .. ", a plugin upload")
-    end
+    check(r == nil and n == 0 and next(N()) == nil, s .. ", a plugin upload")
     waf.set_rule(name, "disabled")
     r, a, rid, n = ask(HIT, hit)
     check(r == nil and n == 0 and next(N()) == nil, s .. " disabled")
@@ -979,24 +950,6 @@ do
     r, a, rid = ask(nil, hit)
     check(rid == id, s .. ", source native, no line: the Lua twin")
     cfg.native_source[id] = "shadow"
-  end
-  -- every other word of 421's and 432's why=
-  local det = require("cfm_waf_detectors")
-  for _, t in ipairs({
-    { "php_split_string_canary_why", "Function _f Class a if( Else for( While ( ForEach {",
-      "len:51,function:1,class:13,if:21,else:25,for:30,while:35,foreach:43,brace:51" },
-    { "php_split_string_canary_why", "function; class; if else; xfor while", "len:36" },
-    { "php_polyglot_full_body_why", "\xff\xd8\xff <JSP: <%@ Page <Script Language='PHP",
-      "len:40,jpeg:1,jsp:5,page:11,script:20" },
-    { "php_polyglot_full_body_why", "\x89PNG\r\n\x1a\n", "len:8,png:1" },
-    { "php_polyglot_full_body_why", "GIF87a", "len:6,gif:1" },
-    { "php_polyglot_full_body_why", "PK\x03\x04", "len:4,zip:1" },
-    { "php_polyglot_full_body_why", "BM", "len:2,bmp:1" },
-    { "php_polyglot_full_body_why", "RIFF", "len:4,riff:1" },
-    { "php_polyglot_full_body_why", " BM riff %pdf- \xff\xd8\xff", "len:18" },
-  }) do
-    local got = det[t[1]](t[2])
-    check(got == t[3], t[1] .. ": " .. got .. ", want " .. t[3])
   end
   set_only({ rule_php_file_body = "logonly" })
 end
@@ -1213,7 +1166,7 @@ do
       end
     end
   end
-  check(n >= 20, "why functions timed: " .. n)
+  check(n >= 15, "why functions timed: " .. n)
   live.php_webshell_max_scan_len = keep
   set_only({ rule_php_file_body = "logonly" })
 end
@@ -1434,32 +1387,32 @@ do
     return lines[who()]
   end })
   waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
-  set_only({ rule_php_dropper_markers = "logonly", rule_php_filesize_recon = "logonly", rule_htaccess_poisoning = "logonly" })
+  set_only({ rule_php_char_pool_obfuscation = "logonly", rule_php_superglobal_callable = "logonly", rule_php_decode_chain = "logonly" })
   local src = cfg.native_source
-  -- 424 at shadow: its Lua, which stops one request below, runs on a clean line too
-  for _, id in ipairs({ 423, 430 }) do src[id] = "native" end
+  -- 434 at shadow: its Lua, which stops one request below, runs on a clean line too
+  for _, id in ipairs({ 431, 436 }) do src[id] = "native" end
   local function tag() return (select(2, waf.check(upload("text/plain", "hello")))) end
-  local HIT = NONE .. " 430:HTACCESS_EXEC_CGI;t=raw;o=0;past=0"
+  local HIT = NONE .. " 436:DECODE_CHAIN;t=raw;o=0;past=0"
   lines[0] = HIT
-  check(tag() == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and reads == 1, "three rules: " .. reads .. " reads")
+  check(tag() == "WAF_BACKDOOR:DECODE_CHAIN" and reads == 1, "three rules: " .. reads .. " reads")
   -- the same table of headers again, with another line
   local c = upload("text/plain", "hello")
-  check(select(2, waf.check(c)) == "WAF_BACKDOOR:HTACCESS_EXEC_CGI", "a hit")
+  check(select(2, waf.check(c)) == "WAF_BACKDOOR:DECODE_CHAIN", "a hit")
   lines[0] = NONE
   check(select(2, waf.check(c)) == nil, "the same headers, a clean line")
   -- two requests, each stopped between its rules while the other runs
-  local real = det.detect_php_filesize_recon
-  det.detect_php_filesize_recon = function(...) if who() ~= 0 then coroutine.yield() end; return real(...) end
+  local real = det.detect_php_superglobal_callable
+  det.detect_php_superglobal_callable = function(...) if who() ~= 0 then coroutine.yield() end; return real(...) end
   for _, order in ipairs({ { 1, 2, 1, 2 }, { 1, 2, 2, 1 } }) do
     local co, got = {}, {}
     for i = 1, 2 do co[i] = coroutine.create(function() got[i] = tag() or "clean" end) end
     lines[co[1]], lines[co[2]] = HIT, NONE
     for _, i in ipairs(order) do assert(coroutine.resume(co[i])) end
-    check(got[1] == "WAF_BACKDOOR:HTACCESS_EXEC_CGI" and got[2] == "clean",
+    check(got[1] == "WAF_BACKDOOR:DECODE_CHAIN" and got[2] == "clean",
       "two requests at once: " .. tostring(got[1]) .. ", " .. tostring(got[2]))
   end
-  det.detect_php_filesize_recon, ngx.var = real, var
-  for _, id in ipairs({ 423, 430 }) do src[id] = "shadow" end
+  det.detect_php_superglobal_callable, ngx.var = real, var
+  for _, id in ipairs({ 431, 436 }) do src[id] = "shadow" end
 end
 
 -- ── At "native": the engine first, the Lua only where it must ───────────────
@@ -1484,18 +1437,9 @@ do
     [415] = { "rule_upload_content_deep", "detect_upload_content_deep", PARTS, FILE },
     [416] = { "rule_php_file_body", "detect_php_file_body" },
     [417] = { "rule_php_webshell_body_deep", "detect_php_webshell_body", nil, pad },
-    [421] = { "rule_php_split_string_canary", "detect_php_split_string_canary" },
-    [422] = { "rule_php_dropper_wget_curl", "detect_php_dropper_wget_curl" },
-    [423] = { "rule_php_dropper_markers", "detect_php_dropper_markers" },
-    [424] = { "rule_php_filesize_recon", "detect_php_filesize_recon" },
-    [425] = { "rule_php_touch_antiforensic", "detect_php_touch_antiforensic" },
     [426] = { "rule_upload_content_whole", "detect_upload_content_whole", PARTS, FILE },
-    [430] = { "rule_htaccess_poisoning", "detect_htaccess_poisoning" },
     [431] = { "rule_php_char_pool_obfuscation", "detect_php_char_pool_obfuscation" },
-    [432] = { "rule_php_polyglot_full_body", "detect_php_polyglot_full_body" },
-    [433] = { "rule_php_eval_loader_b64", "detect_php_eval_loader_b64" },
     [434] = { "rule_php_superglobal_callable", "detect_php_superglobal_callable" },
-    [435] = { "rule_php_concat_funcname_eval", "detect_php_concat_funcname_eval" },
     [436] = { "rule_php_decode_chain", "detect_php_decode_chain" },
     [437] = { "rule_php_encoded_opener", "detect_php_encoded_opener" },
     [438] = { "rule_php_encoded_opener_b64", "detect_php_encoded_opener" },
@@ -1596,29 +1540,29 @@ do
 
   -- the samples of two rules do not fall on one request
   for i in pairs(waf._native_tick) do waf._native_tick[i] = nil end
-  set_only({ rule_php_dropper_markers = "logonly", rule_php_filesize_recon = "logonly" })
-  cfg.native_source[423], cfg.native_source[424] = "native", "native"
+  set_only({ rule_php_char_pool_obfuscation = "logonly", rule_php_decode_chain = "logonly" })
+  cfg.native_source[431], cfg.native_source[436] = "native", "native"
   local both, each = 0, 0
   for _ = 1, 2 * every do
     waf._native_summary.by_id = {}
     ngx.var.cfm_waf_hits = NONE
     waf.check(upload("text/plain", "hello"))
-    local a, b = waf._native_summary.by_id[423].compared, waf._native_summary.by_id[424].compared
+    local a, b = waf._native_summary.by_id[431].compared, waf._native_summary.by_id[436].compared
     if a and b then both = both + 1 end
     if a or b then each = each + 1 end
   end
   check(both == 0 and each == 4, "two rules' samples: " .. both .. " together of " .. each)
 
   -- a sampled miss that the Lua disagrees with is logged, and the engine decides
-  set_only({ rule_php_dropper_markers = "logonly" })
-  waf._native_tick[423] = every - 1
+  set_only({ rule_php_decode_chain = "logonly" })
+  waf._native_tick[436] = every - 1
   local n = parity_lines()
-  local _, r = waf.check(upload("text/plain", "Die('!success!'); \"!ended!\" exit;"))
-  check(r == nil and parity_lines() == n + 1 and logged[#logged]:find(" src=native why=len:33,", 1, true)
-    and logged[#logged]:find("rule=423 lua=SUCCESS_ENDED_PAIR native=- ", 1, true), "a sampled miss: " .. tostring(logged[#logged]))
-  cfg.native_source[423], cfg.native_source[424] = "shadow", "shadow"
-  set_only({ rule_php_dropper_markers = "logonly" })
-  waf.check(upload("text/plain", "Die('!success!'); \"!ended!\" exit;"))
+  local _, r = waf.check(upload("text/plain", "gzinflate(Base64_Decode (strrev($p)))"))
+  check(r == nil and parity_lines() == n + 1 and logged[#logged]:find(" src=native why=len:37,", 1, true)
+    and logged[#logged]:find("rule=436 lua=DECODE_CHAIN native=- ", 1, true), "a sampled miss: " .. tostring(logged[#logged]))
+  cfg.native_source[431], cfg.native_source[436] = "shadow", "shadow"
+  set_only({ rule_php_decode_chain = "logonly" })
+  waf.check(upload("text/plain", "gzinflate(Base64_Decode (strrev($p)))"))
   check(parity_lines() == n + 2 and not logged[#logged]:find("src=", 1, true), "in shadow the line has no src=")
 end
 

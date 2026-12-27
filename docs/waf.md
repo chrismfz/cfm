@@ -663,10 +663,9 @@ with no continuation); `facebookexternalhit` truncates URLs mid-escape.
 `UTF8_OUT_OF_RANGE` (plus `0xC0`/`0xC1` leads as overlong); PR #969, 772 → 0.
 Then skip the body walk on `multipart/form-data`: JPEG SOF markers
 (`0xFFC0`/`0xFFC1`) fired `UTF8_OVERLONG` on every product-photo save. URL,
-args and non-multipart text bodies are still walked (tests 77b/77c). **Rule
-611 now ships `disabled`:** a later 30-day review found 2 hits, both FP. The
-detector and tests 75-77c stay; re-enable with `rule_bad_utf8 =
-"challenge_v2"` (`disabled` skips the walk).
+args and non-multipart text bodies were still walked. A later 30-day review
+found 2 hits, both FP: rule 611 shipped `disabled`, and was removed on
+2026-12-27 ("Rules removed").
 
 **Lesson:** "not UTF-8" is not "attack". Report only bypass primitives
 (overlong, surrogate, out-of-range, RFC-3629-forbidden leads).
@@ -786,7 +785,7 @@ Save POSTs the whole edited file (`functions.php` …), which starts with
 **Fix (in code, unlike case 6):** `is_known_legit_php_upload_endpoint`
 (`cfm_waf_util.lua`) matches `^/wp%-json/string%-locator/`. Like every entry
 there it stands down the body-PHP scanners on that path: 401, 402, 403, the
-431-436 and 439 `WAF_BACKDOOR` body rules, 415 and 417. Every URI rule still runs, as do
+431, 434, 436 and 439 `WAF_BACKDOOR` body rules, 415 and 417. Every URI rule still runs, as do
 414 (its own media allowlist) and 437/438 (their own `/wp-admin/` carve-out).
 
 A site without pretty permalinks sends the same REST call as
@@ -1228,7 +1227,7 @@ them in hand.
 | Protocol-scheme scanner over args/body | Which schemes do top WP / Joomla / Magento plugins store as config, and which does ordinary text carry (a stack trace, a pasted link, `tel://`)? | SSRF_FTP (#4), SSRF_FILE / SSRF_DWORD_IP (#15) |
 | Body-content scanner (code shapes, PHP openers, SQL keywords) | Which admin tooling writes this shape? Does the rule belong off `/wp-admin/`? | PHP_OPENER (#5) |
 | Per-byte walker on body | Does it assume text? Multipart uploads carry arbitrary binary. | BAD_UTF8 (#3) |
-| Rule that depends on buffer composition (e.g. `args + "&" + body`) | Tests pass complete, self-contained inputs, not rely on how the WAF concatenates args and body | BAD_UTF8 (#3, test 76) |
+| Rule that depends on buffer composition (e.g. `args + "&" + body`) | Tests pass complete, self-contained inputs, not rely on how the WAF concatenates args and body | BAD_UTF8 (#3) |
 
 ### Pre-merge checklist for a new detector
 
@@ -1292,15 +1291,31 @@ The `rule_id` field returned by the bridge's `/nginx/decision` endpoint is a **s
 
 ---
 
-## Backdoor / obfuscation family (430-438)
+### Rules removed
+
+A rule that logs for months and never earns a promotion is removed, not kept.
+Its id stays reserved and is never given to another rule: old history rows and
+excludes still hold it. A line that a node's `cfm_waf_config.lua` still has for
+it is ignored.
+
+| Removed | Rules | Why, and what still covers it |
+|---|---|---|
+| 2026-12-27 | 421 to 425 (`WAF_DROPPER`: a PHP dropper's exit markers, wget-then-curl, size probe, forged file time) and 430 (`.htaccess` / `.user.ini` handler lines), 432 (PHP in a body that starts as an image, a PDF or a ZIP), 433 (`eval` of a base64 literal), 435 (a function name joined from pieces), all `logonly` | Next to no hits on the 8 nodes. PHP in an uploaded file or as the body itself is blocked by 401, 402, 404, 415 and 416. Not seen any more: some of these shapes inside a JSON body |
+| 2026-12-27 | 503 (`WAF_ADMIN_XSCREEN`: a request to a WordPress admin endpoint that did not come from its own screen), `logonly` | Nearly all its hits were real administrators; one did point at a break-in. An odd WordPress login is `account_takeover`'s to report now (`docs/account-takeover.md`). Nothing else sees a stored XSS that drives an administrator's own browser: a new administrator or plugin is the sign |
+| 2026-12-27 | 610 (`WAF_RANGE_ABUSE`), `logonly`, and 611 (`WAF_BAD_UTF8`), `disabled` | 610 had no hit in the logs we keep, 611 only legitimate traffic (FP case 3) |
+
+---
+
+## Backdoor / obfuscation family (431-440)
 
 Reason family **`WAF_BACKDOOR`**, in `_M.WAF_HIGH_RISK_REASONS`: a challenge
 for a cleared client converts to block. The first set came from a captured
 webshell (2026-05-19, `wp-content/themes/bridge/includes/radio.php`, a
 char-pool-obfuscated PDF-polyglot loader). Each rule catches a different class
-of evasion. Modes: 430-436 `logonly`, 437 `challenge_v2`, 438 `block` (armed,
-6 h ban), 440 `block` with its ban held. Per-vhost exclusions apply as usual
-(`cfm webtop waf exclude add /path --rule 430`).
+of evasion. Modes: 431, 434 and 436 `challenge_v2` (ban
+held), 437 `challenge_v2`, 438 `block` (armed, 6 h ban), 440 `block` with its
+ban held. Per-vhost exclusions apply as usual
+(`cfm webtop waf exclude add /path --rule 431`).
 
 ### Rule 415 — `rule_upload_content_deep`
 
@@ -1393,54 +1408,27 @@ endpoints as 402. Why straight to block, and the panel ports: "Rule 417".
 cfm-edge's native engine answers it too, in shadow: "Rule 415 is in shadow too",
 under rule 416.
 
-### Rule 430 — `rule_htaccess_poisoning`
+### Rules 431, 434 and 436 — PHP obfuscation shapes
 
-**Matches** `.htaccess` / `.user.ini` uploads that flip a handler to PHP (the
-escape from a "no .php upload" filter: upload `.htaccess`, then `shell.jpg`):
-handler directives anchored on `x-httpd-php` (so font/media `AddType` lines do
-not match), `auto_prepend_file` / `auto_append_file` (`php_value` or
-`.user.ini` form), `Options +ExecCGI`. Tags `HTACCESS_{ADDTYPE,SETHANDLER,
-ADDHANDLER}_PHP`, `HTACCESS_AUTO_{PREPEND,APPEND}`,
-`USER_INI_AUTO_{PREPEND,APPEND}`, `HTACCESS_EXEC_CGI`.
+`challenge_v2` since 2026-12-27 (`logonly` before), all scans of a POST body's
+first 2 KB, but on the known archive-upload endpoints. They are there for PHP
+inside a JSON or a text body, which the upload and webshell rules do not read
+that way. No hit on the 8 nodes before the promotion.
 
-**Stays `logonly`:** on shared hosting a hand-written `AddType
-application/x-httpd-php .php` is legitimate, and the three Apache-directive
-branches are not prose-gated like the `.user.ini` one, so a ticket discussing
-the directive or a File Manager `.htaccess` edit matches. It is not gated by
-`legit_archive_upload` either. Promotion waits for a prose gate (a
-directive-shaped context, not the bare token) on those branches.
-cfm-edge's native engine answers it too, in shadow: "Rules 423, 424, 425 and 430
-are in shadow too", under rule 416.
-
-### Rules 431-436 — PHP obfuscation shapes
-
-All `logonly`, all body scans.
+**A cleared client's hit is a 403 and never a ban.** The family is high-risk, so
+the edge turns such a hit into a block, and the family is armed: `HoldAutoblock`
+(`RULE_431`, `RULE_434`, `RULE_436` = 0) keeps the ban away from a logged-in user
+who pasted code. Set one to 1 to ban.
 
 | Rule | Matches | Tag | Why no legit code matches |
 |---|---|---|---|
 | 431 `rule_php_char_pool_obfuscation` | 3+ dot-concatenated indexed reads of the **same** variable (`$p[61].$p[7].$p[34]`, building `gzinflate`): FOPO / PHP-Obfuscator / Code-Eater output, where the function name never appears as a substring | `CHAR_POOL_BUILDER` | legit PHP reads arrays in a loop or with `implode` |
-| 432 `rule_php_polyglot_full_body` | first 16 bytes are file magic (`%PDF-`, JPEG, PNG, GIF87a/89a, `PK\x03\x04`, `BM`, `RIFF`) and a PHP/JSP/script opener anywhere in the budget, not just 412's first 64 bytes | `POLYGLOT_DEEP_<PDF\|JPEG\|PNG\|GIF\|ZIP\|BMP\|RIFF>` | binary files do not contain `<?php` |
-| 433 `rule_php_eval_loader_b64` | terminal `eval` / `assert` / `call_user_func[_array]` whose first argument is a variable-fed call (`eval($a($b("…")))`) plus a quoted literal ≥ 200 chars, ≥ 90 % base64 alphabet: the loader's transport, whatever built the names | `EVAL_LOADER_B64` | a literal-name `eval(base64_decode(…))` does not match (other rules cover it) |
 | 434 `rule_php_superglobal_callable` | a superglobal invoked as the callable: `$_GET[…](`, `$_POST[…](`, `$_REQUEST[…](`, `$_COOKIE[…](`, `$_SERVER[…HTTP_…](` (the dominant post-2020 backdoor; no function is named) | `SG_<GET\|POST\|REQUEST\|COOKIE\|SERVER_HTTP>_CALL` | legit code uses superglobals as values or keys, never followed by `(` |
-| 435 `rule_php_concat_funcname_eval` | `$a = "sys"."tem"; $a(…)`: pieces of 1-6 `[a-zA-Z_]` chars, the variable later called, not after `->` | `CONCAT_FUNCNAME_CALL` | the class excludes path/version concatenations; templates use `$obj->$method()` |
 | 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
-431 / 433 cover hidden decoder names, 435 / 436 the literal, hand-rolled
-forms. All six also run in cfm-edge's native engine, in shadow ("Rule 434 is
-in shadow too", "Rules 431, 433, 435 and 436 are in shadow too" and "Rules 421, 422
-and 432 are in shadow too", under rule 416).
-
-**432 and `<?=`.** The 3-byte `<?=` collides with binary about once per ~16 MB
-of image data: it fired 432 and 402 on product photos (the same save
-alternated 200/403). `has_php_short_echo` now requires an expression after it
-(optional `@`, then `$`, a backtick, a quote, `(`, or `name(` whose name may
-hold digits). `<?=1` and the like are not webshell openers.
-
-**432 stays `logonly`:** a challenge converts to block for a cleared client
-(high-risk family), and the armed family can then 6 h-ban a logged-in customer
-uploading a PDF that contains `<?php` through a raw-body endpoint (multipart
-never trips 432: the body starts with the boundary). Promote only after
-post-clearance-converted hits are excluded from the autoblock feed.
+431 covers hidden decoder names, 436 the literal, hand-rolled form. All three
+also run in cfm-edge's native engine, in shadow ("Rule 434 is in shadow too" and
+"Rules 431 and 436 are in shadow too", under rule 416).
 
 ### Rules 437 / 438 — `rule_php_encoded_opener` (JS `\x` hex-escape) · `rule_php_encoded_opener_b64` (base64)
 
@@ -1475,8 +1463,7 @@ base64 `<?php` there), except that 438 stays `logonly` on the pre-auth
 **Source: the Lua decides; the native engine runs in shadow (stage 1, since
 2026-12-24).** "Rules 437 and 438 are in shadow too", under rule 416.
 
-The captured radio.php (PDF magic + char-pool + eval loader) trips
-**431 + 432 + 433** at once.
+The captured radio.php (PDF magic + char-pool + eval loader) trips 431.
 
 ---
 
@@ -1572,7 +1559,7 @@ itself costs ~5-10 ms on 19-32 KB).
   `wget -o log.txt URL/x.php` hides the download under the URL's name.
 - Shell tricks: `w''get`, `$x`, `${IFS}`, `./wget`, a name built at run time,
   `cp` / `mv` of a fetched file, a prefix outside the list.
-- PHP's own writers (`file_put_contents`): rules 404 / 433-436 judge PHP.
+- PHP's own writers (`file_put_contents`): rules 404, 434 and 436 judge PHP.
 
 Tests: `scripts/tests/cfm_waf_shell_write_exec_test.lua`.
 
@@ -1865,62 +1852,17 @@ nor when the rule is `disabled`, excluded on the vhost, or under
 each name stands (`get:` … `server:`), called or not. The exception is 437's and
 438's below: an override of `php_webshell_max_scan_len`.
 
-**Rules 431, 433, 435 and 436 are in shadow too (stage 1, since 2026-12-25; the
+**Rules 431 and 436 are in shadow too (stage 1, since 2026-12-25; the
 Lua decides).** Each is one check of cfm-edge's engine 4, written for it
-(`php_char_pool`, `php_eval_loader_b64`, `php_concat_call`, `php_decode_chain`):
-an older cfm-edge (the builds up to 2026-12-24) leaves the four out, which is no
+(`php_char_pool`, `php_decode_chain`):
+an older cfm-edge (the builds up to 2026-12-24) leaves the two out, which is no
 fault ("A rule for a newer engine" below). They read what 434 reads and are compared where it is. No
 disagreement is expected, with the exception it has. `why=` gives the bytes the
 Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
 
 - 431 (`php_char_pool_why`): `idx:` a `$name[digits]`, `join:` two of them with a
   dot between;
-- 433 (`php_eval_loader_b64_why`): `eval:`, `assert:`, `cuf:` (`call_user_func`),
-  `cufa:` (`call_user_func_array`), whatever they are given; `dq:` / `sq:` the
-  longest string in double / single quotes, as `<length>@<start>`;
-- 435 (`php_concat_funcname_why`): `join:` the closing quote of a string
-  joined to another by a dot, `call:` a `$name(`;
 - 436 (`php_decode_chain_why`): each decoder's first call, by its name.
-
-**Rules 423, 424, 425 and 430 are in shadow too (stage 1, since 2026-12-25; the
-Lua decides).** They are data only, strings and patterns, so engine 2 is enough
-(any cfm-edge from 2026-12-24), and no `cfm_body`. 430's ten forms are ten legs in
-the Lua's order, so both sides name the same one of a body with several. They
-read what 434 reads and are compared wherever their detectors run, which here
-includes the known archive-upload endpoints: not when the rule is `disabled`,
-excluded on the vhost, or under `critical_only`. No disagreement is expected, with
-434's exception (and `CFM_WAF_BODY_MAX_LEN` below 2 KB, which shortens the Lua's
-body and not the engine's). `why=` gives `len:` and, in the 2 KB, where the first of each thing
-stands:
-
-- 423 (`php_dropper_markers_why`): `success:` / `ended:` the marker in quotes, `die:`,
-  `exit:`;
-- 424 (`php_filesize_recon_why`): `fs:`, `filesize:`, `script:` (`script_filename`);
-- 425 (`php_touch_antiforensic_why`): `touch:`, `time:` ten digits after a comma, and
-  the words of which it needs one: `put:` (`file_put_contents`), `fwrite:`, `wget:`,
-  `curl:`, `exists:` (`file_exists(`), `filesize:`;
-- 430 (`htaccess_poisoning_why`): `addtype:`, `sethandler:`, `addhandler:`, `xphp:`
-  (`x-httpd-php`), `value:` (`php_value`), `admin:` (`php_admin_value`), `prepend:` /
-  `append:` (`auto_…_file`), `execcgi:`, whatever is around them.
-
-**Rules 421, 422 and 432 are in shadow too (stage 1, since 2026-12-25; the Lua
-decides).** Data only, like 423 to 425, with the same engine (2), the same 2 KB
-and the same exception; 432 alone is not compared on the known archive-upload
-endpoints, where its detector does not run. 421 has a leg for each of its tags, in the
-Lua's order. 432 has two for each kind of file (one for `<?=`, one for the other openers);
-its last pair, JPEG, asks for no kind, since the rule's `all_of` lets only a body
-that starts as one of the seven through. One case is `nr=421`: a
-longer body whose 2 KB end exactly on the `exit` or `die` the rule needs. The
-Lua takes the end for the word's, the engine does not say. `why=` as above:
-
-- 421 (`php_split_string_canary_why`): `php:` / `short:` the opener, `print:` /
-  `echo:` / `die:` the word in front of a quote, `join:` a dot between two quotes,
-  `exitw:` / `diew:` the whole word, and what keeps the rule off: `function:`,
-  `class:`, `if:`, `else:`, `for:`, `while:`, `foreach:`, `brace:`;
-- 422 (`php_dropper_wget_curl_why`): `wget:` / `wgetl:` (`-o` / `--output`), `curl:` /
-  `curll:`, `filesize:`, `touch:`, `exists:`;
-- 432 (`php_polyglot_full_body_why`): `pdf:1` … `riff:1` what the body starts as, and
-  the openers `php:`, `short:` (a `<?=`, code or not), `jsp:`, `page:`, `script:`.
 
 **Rules 403, 404, 405, 412, 417 and 439 are in shadow too (stage 1, since
 2026-12-25; the Lua decides).** The ones that score a body, or read it by the type
@@ -2021,13 +1963,13 @@ What differs from 402:
 **The rules on a request are in shadow too (stage 1, since
 2026-12-26; the Lua decides).** They look at its path, its Host, its other headers:
 104, 202, 321, 336, 410, 411, 413, 602 and 612 need cfm-edge's engine 7 (cfm-edge
-`NATIVE-WAF-REQUEST.md`), 102, 103, 201, 308, 603, 604, 607 to 610, 613, 10012, 10023
+`NATIVE-WAF-REQUEST.md`), 102, 103, 201, 308, 603, 604, 607 to 609, 613, 10012, 10023
 and 10032 its engine 8. The rules on its query, 101, 302, 306, 310, 312 to 317, 320, 332,
 335 and 801, need its engine 9. Those on its query and its body, 301, 303, 304, 305, 307,
-309, 318, 319, 322 to 328, 330, 331, 334, 601, 605, 606, 611, 701 and 702 (since
+309, 318, 319, 322 to 328, 330, 331, 334, 601, 605, 606, 701 and 702 (since
 2026-12-27), need its engine 10: it is given the bytes of the body the Lua has (32 KB at
 most) and how many of them the Lua's shared text reads for that Content-Type. Those on the
-request as a whole (which screen, endpoint or field it is about), 329, 333, 440, 503, 530,
+request as a whole (which screen, endpoint or field it is about), 329, 333, 440, 530,
 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037, 10042
 and 10043 (since 2026-12-27), need its engine 11, which reads the fields as PHP registers
 them (`php_request_fields`' twin) and is told when the body was not read, or is asked about
@@ -2050,10 +1992,9 @@ are not asked as the rules above:
 - **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
   (410 and 413 with the file's name, 201 with its score) and `why=`: the User-Agent (201,
   202, 336, 411 with the Content-Length, 612 with the Accept, 10023 with the
-  Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608), the
-  Range (610), the path as it was sent, without the query (103, 10026), where the request
-  came from (503: `sec-fetch-*` and the Referer without its query; 530: the Referer and the
-  User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10035, 10038, 10039, 10042,
+  Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608),
+  the path as it was sent, without the query (103, 10026), where the request
+  came from (530: the Referer and the User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10035, 10038, 10039, 10042,
   10043, 338, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
   is there.
   Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
@@ -2537,7 +2478,7 @@ older lines were written by an older parser.
 
 **Pre-filter measurement.** cfm.lua logs `[cfm] body_facts_prefilter_miss
 waf_rule_id=<id>` (WARN, once a minute per rule) when a body-PHP rule
-(`BODY_FACTS_PREFILTER_RULES`: 402, 404, 412, 415, 416, 417, 432, 433, 437,
+(`BODY_FACTS_PREFILTER_RULES`: 402, 404, 412, 415, 416, 417, 437,
 438) hits a body whose facts hold no marker at all: what skipping the Lua body
 scan on clean facts would miss. Off with `body_facts_prefilter_log = false`.
 The plan of record for moving the body scan into the module is
@@ -2622,76 +2563,6 @@ its bare route, padded past the cut; field names outside the list
 (`session[password]`, Symfony `_password`, an array-wrapped or BOM-prefixed
 JSON body). An OpenCart admin customer save sends an empty `password=` and
 counts; eight in 20 s is not a workflow.
-
-## Rule 503 — `rule_wp_admin_cross_screen` (a stored XSS driving an admin's browser)
-
-Family **`WAF_ADMIN_XSCREEN`**, `logonly`. A stored XSS runs in an
-administrator's browser with their cookie and nonces, so every request it
-sends is a legitimate admin request. On tophair.gr (2026-10-06, PixelYourSite
-CVE-2026-1844) staff opened an order, and within five seconds their browser
-fetched nonces, created an administrator and uploaded a backdoor plugin, all
-with the **order screen** as Referer. No content rule could see it.
-
-**Signal: where the request came from.** WordPress submits these forms only
-from their own screen, as a navigation a click started. Only with a
-`wordpress_logged_in_` cookie.
-
-| tag | signal |
-|---|---|
-| `<EP>:SCRIPT` / `<EP>:FRAME` | `Sec-Fetch-Dest` other than `document` (framed = FRAME). A script can set or drop the Referer, not Fetch Metadata. |
-| `<EP>:FROM:<screen>` | a same-host Referer from another admin screen or the front end (`front`). |
-| `<EP>:CROSS_SITE` | `Sec-Fetch-Site: cross-site`. |
-| `<EP>:NO_ACTIVATION` | a document navigation without `Sec-Fetch-User`: a `form.submit()` no click started. |
-| `<EP>:NO_REFERER` | an XHR leg (admin-ajax, REST) with no Referer or a bare origin; an admin page sends the full URL. |
-| `NONCE_SCRAPE:<screen>` / `NONCE_FRAME:<screen>` | a GET of a nonce-bearing screen by script or markup (not `Sec-Purpose: prefetch`), or framed (not plugin-install's own thickbox). |
-
-**Legs (`<EP>`):** `USER_NEW`, `USER_EDIT`, `PROFILE`, `SITE_USERS`, `USERS`,
-`USERS_ROLE` (the role change WordPress sends as a GET), `OPTIONS_GENERAL`
-(`options.php` with `option_page=general` only: plugin settings pages post to
-`options.php` from `admin.php?page=…`), `UPLOAD_PLUGIN` / `UPLOAD_THEME` and
-`INSTALL_PLUGIN` / `INSTALL_THEME` (`update.php`; a POST whose action lies past
-the body window is `UPLOAD`), `ACTIVATE` (Fetch Metadata only: themes and
-plugins put "Activate" links on their own pages), `FILE_EDITOR` and
-`AJAX_PLUGIN` (Referer and `NO_REFERER` only), and `REST_USERS`,
-`REST_APP_PASSWORD`, `REST_PLUGINS` (cookie-authenticated REST writes, routed
-as WordPress routes them, `rest_route` in any spelling PHP registers). Which
-screen each is allowed from is in `cfm_waf_detectors.lua` (`XSC`); notable:
-`/users/me` counts only a write naming `email`, `password`, `roles` or
-`username` as a KEY (the block editor and wc-admin save preferences there),
-and `REST_PLUGINS:FROM:post.php` (the block directory) needs a look in the
-burn-in. Fields are read as PHP registers them, any value rather than PHP's
-last (a trailing duplicate past `max_input_vars` is a decoy). The screen is
-what follows the first `/wp-admin/`, cut at its `.php`. No Referer is no
-signal (a `no-referrer` policy); a cross-host Referer without
-`Sec-Fetch-Site` is left to the nonce.
-
-**Order.** Runs last but 612, 530 and 531, after every armed block rule, so a held
-block promotion cannot take the headline and end evaluation before an armed
-rule's ban. **Push window:** the leg stays in the push key
-(`PUSH_KEY_KEEPS_TAG`); a family-keyed window logged only the first leg of a
-kill chain (the nonce scrape).
-
-**Not covered.** Enumerating WordPress's privileged endpoints is never
-complete (four review rounds each found more; plugins add their own). 503
-detects the kill chain as run today; it is not a seal:
-- an action no leg lists;
-- a body padded past the body window;
-- a spoofed Referer on an XHR leg, where Fetch Metadata cannot help;
-- a browser without Fetch Metadata (Safari < 16.4).
-
-The backstop is watching the outcome (a new administrator, a new plugin, a PHP
-file written by the web user; gap analysis D1/D2).
-
-**FP baseline** (titan, 545 access logs, 2026-09/10): `user-new.php` 53 POSTs
-from its screen + 1 other; `upload-plugin` 332 from `plugin-install.php` + 1
-without Referer + 1 other; `users.php` 108 and `upload-theme` 13, all from
-their screen. Both "other" were the tophair attack. Access logs hold no Fetch
-Metadata, so SCRIPT / NO_ACTIVATION have no baseline yet.
-
-**Promotion.** The client IP is the victim's browser: a block promotion must
-set `HoldAutoblock` on 503 (edge 403, no nft ban). A hit means the site stores
-a payload in something an admin just opened (an order, comment, review, form
-entry): find and clean it, as was done for PixelYourSite's `pys_enrich_data`.
 
 ## Rule 104 — `rule_secret_file_path` (a secret file asked for by name)
 

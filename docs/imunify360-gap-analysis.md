@@ -144,7 +144,7 @@ backdoors, outside the WAF.
 - **rule 415**'s tag names the uploaded file's extension
   (`UPLOAD_PHP_TAG_DEEP:<ext>`), so its burn-in can be decided per extension;
 - a Content-Type naming `multipart/form-data` in a parameter no longer hides
-  the body from rules 404, 417, 601 and 611: they read the media type as PHP
+  the body from rules 404, 417 and 601: they read the media type as PHP
   does.
 
 Promotions of 417 and 415 are the burn-in's decision.

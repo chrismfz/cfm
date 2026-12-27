@@ -47,9 +47,9 @@ do
 end
 
 local IDS = { 101, 102, 103, 104, 201, 202, 302, 306, 308, 310, 312, 313, 314, 315, 316, 317, 320, 321, 332, 335,
-              336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 610, 612, 613, 801, 10012, 10023, 10032,
-              301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605, 606, 611,
-              701, 702, 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017,
+              336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 612, 613, 801, 10012, 10023, 10032,
+              301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605, 606,
+              701, 702, 329, 333, 440, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017,
               10018, 10019, 10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
               10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040, 10041, 10044, 338, 339, 10045,
               337, 418, 419, 420, 501, 502, 510, 511, 512, 531 }
@@ -205,7 +205,6 @@ local HIT = { -- a request the twin hits, the engine's tag, value and number, th
   [607] = { { uri = "/", method = "TRACE" }, "TRACE", "trace", "TRACE" },
   [608] = { { uri = "/", headers = { ["content-length"] = "1", ["transfer-encoding"] = "chunked" } }, "CL_AND_TE", "", "CL_AND_TE" },
   [609] = { { uri = "/", headers = { ["x-a"] = ("a"):rep(20000) } }, "FLOOD", "", "FLOOD:20007", 20007 },
-  [610] = { { uri = "/", headers = { ["request-range"] = "bytes=0-1" } }, "REQUEST_RANGE_HEADER", "", "REQUEST_RANGE_HEADER", 0 },
   [613] = { { uri = "/", headers = { ["content-type"] = { "a/b", "c/d" } } }, "CT_REPEATED", "", "CT_REPEATED" },
   [10012] = { { uri = "/", headers = { ["x-wcpay-platform-checkout-user"] = "1" } }, "PLATFORM_CHECKOUT_HDR", "",
               "PLATFORM_CHECKOUT_HDR" },
@@ -232,7 +231,7 @@ for id, t in pairs({
   [325] = { "c=certutil.exe -urlcache", "CERTUTIL_URLCACHE" }, [326] = { "a=rO0ABXNy", "B64_PREFIX" },
   [327] = { "c=xmrig -o x", "XMRIG_O" }, [328] = { "a=${jndi:ldap://x", "JNDI" },
   [331] = { "c=;echo a > x.php", "REDIRECT_TO_EXEC" }, [334] = { "a=/*!50000select", "EXEC_COMMENT" }, [601] = { "a=\1", "CTRL_CHARS" },
-  [605] = { "a=%0d%0aSet-Cookie:x", "CRLF_URL_ENCODED" }, [606] = { "a=1 GET /a HTTP/1.1", "SMUG_GET" }, [611] = { "a=%c0%af", "UTF8_OVERLONG" },
+  [605] = { "a=%0d%0aSet-Cookie:x", "CRLF_URL_ENCODED" }, [606] = { "a=1 GET /a HTTP/1.1", "SMUG_GET" },
   [701] = { "u=gopher://x", "SSRF_GOPHER" }, [702] = { "u=https://x.ngrok.io/", "NGROK" },
 }) do HIT[id] = { { uri = "/x", args = t[1] }, t[2], "", t[2] } end
 HIT[304] = { { uri = "/x", method = "POST", headers = FORM, body = "a=PD9waHAgc3lzdGVtKCRfR0VUWzFdKTs/Pg==" }, "B64_SUPERGLOBAL", "", "B64_SUPERGLOBAL" }
@@ -256,8 +255,6 @@ do
   for id, t in pairs({
     [329] = { get("/x.php", "a=O:4:%22a"), "PLAIN" }, [333] = { get("/x", "a=xTzoxMjM6ImEi", LOGIN), "BASE64" },
     [440] = { get("/wp-content/plugins/q.php", "task=download&url=ftp://b/b"), "DOWNLOAD" },
-    [503] = { get("/", "rest_route=/wp/v2/users/12", LOGIN, { ["sec-fetch-site"] = "same-origin", ["sec-fetch-mode"] = "cors" }),
-              "REST_USERS_NO_REFERER", "REST_USERS:NO_REFERER" },
     [530] = { get("/shop/", "add-to-cart=99", nil, { host = "a.gr" }), "NO_REFERER" },
     [10004] = { get("/", "", "litespeed_role=1"), "ROLE_COOKIE" },
     [10005] = { get(AJAX, "action=revslider_show_image&img=../x"), "LFI" },
@@ -278,7 +275,7 @@ do
     [10042] = { { uri = "/", method = "POST", args = "rest_route=batch/v1", body_unread = true,
                   headers = { ["content-type"] = "application/json", ["content-length"] = "40000" } }, "OVERSIZE" },
   }) do HIT[id] = { t[1], t[2], "", t[3] or t[2] } end
-  HIT[503][1].method, HIT[10010][1].args = "PUT", "gf_page=upload"
+  HIT[10010][1].args = "gf_page=upload"
   for id, t in pairs({ -- these as cfm-edge's own cases have them (waf_native_requests.tsv)
     [10011] = { get("/", "&_method[]=POST&rest_route=batch%2Fv1&Requests[a][path]x=%2F%2F%2f", nil,
                     { ["content-length"] = "0" }), "DESYNC" },
@@ -473,17 +470,17 @@ do
   local max = cfg.max_scan_len
   set_only({ 101, 312, 602 })
   local BY_LINE = "101,103,301,302,303,304,305,306,307,309,318,319,320,322,323,324,"
-    .. "325,326,327,328,329,330,331,332,333,334,335,339,503,530,531,601,605,606,611,701,702,"
+    .. "325,326,327,328,329,330,331,332,333,334,335,339,530,531,601,605,606,701,702,"
     .. "10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043,10044,10045"
   local BY_ARGS = "301,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,322,"
-    .. "323,324,325,326,327,328,330,331,334,335,339,510,511,512,601,605,606,611,701,702,801,"
+    .. "323,324,325,326,327,328,330,331,334,335,339,510,511,512,601,605,606,701,702,801,"
     .. "10001,10002,10003,10005,10006,10008,10009,10014,10016"
   local BOTH = "101,103,301,302,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,320,"
-    .. "322,323,324,325,326,327,328,329,330,331,332,333,334,335,339,503,510,511,512,530,531,601,605,606,611,701,702,801,"
+    .. "322,323,324,325,326,327,328,329,330,331,332,333,334,335,339,510,511,512,530,531,601,605,606,701,702,801,"
     .. "10001,10002,10003,10005,10006,10008,10009,10011,10014,10016,10017,10018,10019,10020,10029,10030,"
     .. "10034,10035,10036,10042,10043,10044,10045"
-  for _, c in ipairs({ { 4096, max, 68, BY_LINE, "", "lua_only1" }, { len, 1024, 72, BY_ARGS, "lua_only1", "" },
-                       { len, 4096, 72, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 48, BOTH, "", "" } }) do
+  for _, c in ipairs({ { 4096, max, 67, BY_LINE, "", "lua_only1" }, { len, 1024, 70, BY_ARGS, "lua_only1", "" },
+                       { len, 4096, 70, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 47, BOTH, "", "" } }) do
     cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
     fresh()
     ask({ uri = "/b", args = "f=../../a&b=1;wget x" }, {})
@@ -563,9 +560,6 @@ end
 do
   local R = req.RULES
   for _, t in ipairs({
-    { 503, "NONCE_SCRAPE", "wp_rest", 0, "NONCE_SCRAPE:wp_rest" }, { 503, "NONCE_FRAME", "x:y", 0, "NONCE_FRAME:x:y" },
-    { 503, "USER_NEW_FROM", "edit.php", 0, "USER_NEW:FROM:edit.php" }, { 503, "USER_NEW_CROSS_SITE", "", 0, "USER_NEW:CROSS_SITE" },
-    { 503, "PLUGIN_UPLOAD_NO_ACTIVATION", "", 0, "PLUGIN_UPLOAD:NO_ACTIVATION" }, { 503, "THEME_NO_REFERER", "", 0, "THEME:NO_REFERER" },
     { 530, "NO_REFERER", "", 1, "NO_REFERER+IN_APP" }, { 530, "NO_REFERER", "", 0, "NO_REFERER" },
     { 10042, "OVERSIZE_WP_LOGGED_IN", "", 0, "OVERSIZE:WP_LOGGED_IN" }, { 10042, "OVERSIZE", "", 0, "OVERSIZE" },
   }) do
@@ -716,7 +710,7 @@ do
   now = now + 1
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=118 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=115 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
@@ -754,8 +748,8 @@ do
   -- every rule's line: what its twin read, and never a cookie or a credential
   local WHY = {
     [103] = "raw=/a/../b", [201] = "sqlmap/1", [202] = "Mozilla", [336] = "nemesiis", [411] = "cl=0 ua=", [602] = "192.0.2.7",
-    [604] = "ct=text/html; charset=utf-7", [608] = "cl=1 te=chunked", [610] = "range=", [612] = "accept=text/html ua=" .. BROWSER,
-    [503] = "site=same-origin mode=cors dest= ref=", [530] = "ref= ua=", [10011] = "cl=0 te= ct=",
+    [604] = "ct=text/html; charset=utf-7", [608] = "cl=1 te=chunked", [612] = "accept=text/html ua=" .. BROWSER,
+    [530] = "ref= ua=", [10011] = "cl=0 te= ct=",
     [10026] = "raw=/a/<b/onx=>", [10030] = "cl= te= ct=", [10034] = "cl=200 te= ct=application/x-www-form",
     [10035] = "cl=241 te= ct=application/x-www-form", [10042] = "cl=40000 te= ct=application/json", [10043] = "cl= te= ct=",
     [10021] = "te= ct=multipart/form-data; boundary=x", [10022] = "cl= te= ct=multipart/form-data",

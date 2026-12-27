@@ -2200,7 +2200,7 @@ if waf_runs then
           }
           -- The OTHER rules that matched this request, behind the headline:
           -- without them a logonly rule that runs after a stronger one (the
-          -- 421-439 dropper/backdoor scanners sit behind 402/404) never shows
+          -- 431-439 backdoor scanners sit behind 402/404) never shows
           -- in cfm.waf.log, so its burn-in has no data at all. Record-only:
           -- nothing downstream enforces on it. Omitted when empty (cjson would
           -- encode an empty table as an object).

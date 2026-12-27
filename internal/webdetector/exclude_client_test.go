@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -145,6 +146,7 @@ func TestClientExclude_OnDisk(t *testing.T) {
 		`[{"type":"client-path","value":"/x","rule_ids":[402]}]`,
 		`[{"type":"client-path","value":"/x","country_in":["GR"]}]`,
 		`[{"type":"client-path","value":"/x","rule_ids":[10033],"country_in":["GR"]}]`,
+		`[{"type":"client-path","value":"/x","rule_ids":[422,611],"country_in":["GR"]}]`, // both removed: not the whole WAF
 		`[{"type":"client-host","value":" *.COM.GR","rule_ids":[402],"country_in":["GR"]}]`,
 		`[{"type":"client-path","value":"/x","rule_ids":[402],"country_in":["GR"],"scope_hosts":["t.gr"],"by":"scoped"}]`,
 	} {
@@ -152,6 +154,11 @@ func TestClientExclude_OnDisk(t *testing.T) {
 		if got := newExcludeStore(p).List(); len(got) != 0 {
 			t.Errorf("%s loaded as %+v", bad, got)
 		}
+	}
+	// a removed rule (611) does not take the entry's other rules with it
+	_ = os.WriteFile(p, []byte(`[{"type":"client-path","value":"/x","rule_ids":[611,701],"country_in":["GR"]}]`), 0o600)
+	if got := newExcludeStore(p).List(); len(got) != 1 || !reflect.DeepEqual(got[0].RuleIDs, []int{701}) {
+		t.Errorf("611 and 701 loaded as %+v", got)
 	}
 	// one entry nobody can read does not take the others with it
 	_ = os.WriteFile(p, []byte(`[{"type":"client-path","value":"/x","rule_ids":[402],"asn_in":["AS6799"]},{"type":"path","value":"/keep"}]`), 0o600)

@@ -600,8 +600,8 @@ is the decision log it cites, not a chat):
 
        Phase 1 builds the engine and moves rule 416 (in shadow since
        2026-12-21); phase 2 (402, 415, 434, 437 and 438 in shadow, and 426, the
-       first rule that reads files whole, since 2026-12-24; 421 to 425,
-       430 to 433, 435 and 436, then 403 to 405, 412, 417 and 439, then 401
+       first rule that reads files whole, since 2026-12-24; 431
+       and 436, then 403 to 405, 412, 417 and 439, then 401
        and 414, since 2026-12-25) moves the rest of the
        body rules. Phase 3 (cfm-edge's `NATIVE-WAF-REQUEST.md`) moves the
        rules that read the URI, the query and the headers, the CVE rules and

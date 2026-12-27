@@ -120,7 +120,7 @@ local function is_known_legit_php_upload_endpoint(uri, args)
   -- keyed on a fixed REST *path* (not a body-overridable admin-ajax action),
   -- and the endpoint carries its own capability check downstream. Like every
   -- entry here, returning true stands down the whole body-PHP scanner set
-  -- (401/402/403 upload + the 431-436/439 WAF_BACKDOOR body detectors) — the
+  -- (401/402/403 upload + the 431, 434, 436 and 439 WAF_BACKDOOR body detectors) — the
   -- right call for a code editor, whose saved file is arbitrary PHP that trips
   -- more than a bare `<?php`; all URI-based rules (traversal, XSS, SQLi, CVE …)
   -- still run. See docs/waf.md FP case 7 (and case 6 for why the WMW migration

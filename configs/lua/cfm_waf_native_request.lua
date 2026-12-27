@@ -2,12 +2,11 @@
 -- the Lua holds of its body (cfm-edge NATIVE-WAF-REQUEST.md), in shadow. The Lua decides.
 --
 -- NATIVE: rules 104, 336, 410, 413, 602 and 612 (engine 7) and 102, 103, 201, 202, 308,
--- 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine 8), and 101, 302,
+-- 321, 411, 603, 604, 607 to 609, 613, 10012, 10023 and 10032 (engine 8), and 101, 302,
 -- 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9: the query) are at stage 1
 -- (shadow) since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330,
--- 331, 334, 601, 605, 606, 611, 701 (engine 15 since it was narrowed) and 702 (engine 10: the query and
--- the body), and 329,
--- 333, 440, 503, 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030,
+-- 331, 334, 601, 605, 606, 701 (engine 15 since it was narrowed) and 702 (engine 10: the query and
+-- the body), and 329, 333, 440, 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030,
 -- 10034 to 10037, 10042 and 10043 (engine 11: the request as a whole, its fields as PHP
 -- registers them), and 10001 to 10003, 10014, 10016, 10021, 10022, 10024,
 -- 10027, 10028, 10031, 10033, 10038 to 10041 and 10044 (engine 12: uploads, PHP's multipart
@@ -18,7 +17,7 @@
 -- CFG.native_source switches each.
 --
 -- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
--- These would be 119 on every GET, so they go another way:
+-- These would be 116 on every GET, so they go another way:
 --   ask()     one call where check() starts. 0 is "none of the rules this worker loaded
 --             hit", the answer of nearly every request;
 --   the twins run as ever, and each leaves its answer in check()'s `st`, by rule id:
@@ -72,8 +71,6 @@ end
 -- 510 to 512: the request says it is Jetpack's (2), and it is: which addresses are, is known
 -- here only
 local function from_jetpack(ctx, n) return n >= 2 and det.is_jetpack_ip(ctx.ip) end
--- 503's tag is two words: the screen or the route, and what is wrong with how it was asked
-local XSCREEN = { "CROSS_SITE", "FRAME", "FROM", "NO_ACTIVATION", "NO_REFERER", "SCRIPT" }
 local RULES = {
   -- the engine knows /remote.php/ and /cpsess<N>/; the host that is cPanel's web disk
   -- is known here only
@@ -107,7 +104,6 @@ local RULES = {
   [607] = same,
   [608] = same,
   [609] = counted(":"),
-  [610] = counted(":"),
   [613] = same,
   [10012] = same,
   [10023] = same,
@@ -155,7 +151,6 @@ local RULES = {
   [601] = same,
   [605] = same,
   [606] = same,
-  [611] = same,
   -- an ftp:// address among a WordPress plugin's own settings
   [701] = function(tag, _, ctx)
     if tag == "SSRF_FTP" and (ctx.uri or ""):find("^/wp%-admin/") then return nil end
@@ -171,15 +166,6 @@ local RULES = {
     return tag
   end,
   [440] = same,
-  [503] = function(tag, value)
-    if tag == "NONCE_SCRAPE" or tag == "NONCE_FRAME" then return tag .. ":" .. value end
-    for _, how in ipairs(XSCREEN) do
-      if #tag > #how and tag:sub(-#how - 1) == "_" .. how then
-        return tag:sub(1, -#how - 2) .. ":" .. how .. (how == "FROM" and ":" .. value or "")
-      end
-    end
-    return tag
-  end,
   -- 1: a browser inside an app, never above logonly
   [530] = function(tag, _, _, n) return n == 1 and tag .. "+IN_APP" or tag end,
   [10004] = same,
@@ -278,12 +264,12 @@ local BY_ARGS = { [306] = true, [310] = true, [312] = true, [313] = true, [314] 
 -- The query's and the body's read texts made to both. (The body's own length, by its type,
 -- is given with each request: util.body_budget.)
 for _, id in ipairs({ 301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605,
-                      606, 611, 701, 702 }) do
+                      606, 701, 702 }) do
   BY_LINE[id], BY_ARGS[id] = true, true
 end
 -- Most of those on the request as a whole read the text made of all of it, the query to
 -- uri_scan_len; the others the first max_scan_len of the query and of the body.
-for _, id in ipairs({ 329, 333, 503, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10035, 10036, 10042,
+for _, id in ipairs({ 329, 333, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10035, 10036, 10042,
                       10043, 10044, 10045, 531 }) do
   BY_LINE[id] = true
 end
@@ -306,7 +292,7 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [202] = "rule_ua_quoted", [308] = "rule_shellshock", [321] = "rule_proxy_header_sqli",
                [411] = "rule_webshell_ping", [603] = "rule_header_vulns", [604] = "rule_content_type_anomaly",
                [607] = "rule_exploit_methods", [608] = "rule_smuggling_cl", [609] = "rule_header_flood",
-               [610] = "rule_range_abuse", [613] = "rule_content_type_repeated",
+               [613] = "rule_content_type_repeated",
                [10012] = "rule_cve_woocommerce_payments", [10023] = "rule_cve_php2shell_tool",
                [10032] = "rule_cve_php_oversized_auth",
                [101] = "rule_traversal", [302] = "rule_xss", [306] = "rule_serialize", [310] = "rule_cmd_params",
@@ -321,9 +307,9 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [325] = "rule_lolbin", [326] = "rule_java_deserialize", [327] = "rule_coinminer",
                [328] = "rule_log4shell", [330] = "rule_xss_body", [331] = "rule_shell_write_exec",
                [334] = "rule_sqli_shape", [601] = "rule_ctrl_chars", [605] = "rule_crlf_injection",
-               [606] = "rule_http_smuggling", [611] = "rule_bad_utf8", [701] = "rule_ssrf", [702] = "rule_c2_tunnel",
+               [606] = "rule_http_smuggling", [701] = "rule_ssrf", [702] = "rule_c2_tunnel",
                [329] = "rule_php_object_injection", [333] = "rule_php_object_injection_wp_cookie",
-               [440] = "rule_plugin_dropper_cmd", [503] = "rule_wp_admin_cross_screen",
+               [440] = "rule_plugin_dropper_cmd",
                [530] = "rule_wc_cart_get_crawl", [10004] = "rule_cve_litespeed_hash_privesc",
                [10005] = "rule_cve_revslider", [10006] = "rule_cve_w3tc", [10007] = "rule_cve_post_smtp",
                [10008] = "rule_cve_fusion_builder", [10009] = "rule_cve_kirki_forgot_password",
@@ -361,10 +347,6 @@ local function sent(_, h)
   return "cl=" .. header(h, "content-length"):sub(1, 20) .. " te=" .. header(h, "transfer-encoding"):sub(1, 20)
     .. " ct=" .. header(h, "content-type")
 end
-local function fetched(_, h)
-  return "site=" .. header(h, "sec-fetch-site"):sub(1, 20) .. " mode=" .. header(h, "sec-fetch-mode"):sub(1, 20)
-    .. " dest=" .. header(h, "sec-fetch-dest"):sub(1, 20) .. " ref=" .. header(h, "referer"):match("^[^?#]*")
-end
 -- without the parts that have nothing to say: the line may be 4 KB, and 200 bytes are written
 local function facts(_, _, ctx)
   local out = {}
@@ -376,7 +358,6 @@ end
 -- never 308's, 10004's, 10025's or 10032's: the value is a cookie or a credential
 local WHY = {
   [103] = raw_path, [10026] = raw_path,
-  [503] = fetched,
   [530] = function(_, h) return "ref=" .. header(h, "referer"):match("^[^?#]*"):sub(1, 80) .. " ua=" .. header(h, "user-agent") end,
   [10011] = sent, [10030] = sent, [10034] = sent, [10035] = sent, [10042] = sent, [10043] = sent,
   [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent, [338] = sent,
@@ -397,7 +378,6 @@ local WHY = {
   [608] = function(_, h)
     return "cl=" .. header(h, "content-length"):sub(1, 60) .. " te=" .. header(h, "transfer-encoding")
   end,
-  [610] = function(_, h) return "range=" .. header(h, "range") end,
   [602] = function(_, h) return header(h, "host") end,
   [612] = function(_, h) return "accept=" .. header(h, "accept"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
 }

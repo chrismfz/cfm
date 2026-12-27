@@ -4,8 +4,8 @@ package webdetector
 // headline. The edge ships them on the ip_push (cfm_waf.also_rule_ids); the
 // bridge sanitizes them, the trigger hook logs them, the history payload keeps
 // them, and the WAF summary counts a numeric-rule filter's behind-the-headline
-// matches. Without this a logonly rule placed after a stronger one (the 421-439
-// dropper/backdoor scanners sit behind 402/404) never appears anywhere.
+// matches. Without this a logonly rule placed after a stronger one (the 431-439
+// backdoor scanners sit behind 402/404) never appears anywhere.
 
 import (
 	"encoding/json"

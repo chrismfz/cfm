@@ -40,7 +40,9 @@ type WAFRule struct {
 	// HoldAutoblock: a block rule whose waf_security ban is held in code (the
 	// default for its RULE_<id> key is 0) while its family stays armed. For a
 	// rule whose edge 403 is right but whose ban can land on a legitimate
-	// user; an operator's RULE_<id> in detectors.conf still wins. A held block
+	// user; an operator's RULE_<id> in detectors.conf still wins. Also for a
+	// challenge rule of an armed high-risk family (431, 434, 436): a cleared
+	// client's challenge hit reaches waf_security as a block. A held block
 	// rule shadows armed ones, so cfm_waf.lua evaluates it late (CLAUDE.md §6).
 	// Not in the API JSON: it is only the code default (an operator's RULE_<id>
 	// decides), and scoped callers read this registry too.
@@ -263,24 +265,22 @@ var wafRuleIDs = []WAFRule{
 	// than the ones 418 / 419 judged. No sender's own delimiter stands there,
 	// so it blocks from the start; ban held, as 419's.
 	{ID: 420, Name: "rule_body_facts_glued", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 421, Name: "rule_php_split_string_canary", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
-	{ID: 422, Name: "rule_php_dropper_wget_curl", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
-	{ID: 423, Name: "rule_php_dropper_markers", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
-	{ID: 424, Name: "rule_php_filesize_recon", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
-	{ID: 425, Name: "rule_php_touch_antiforensic", ReasonFamily: "WAF_DROPPER", DefaultMode: "logonly"},
+	// 421 to 425 (WAF_DROPPER), 430, 432, 433 and 435 intentionally skipped, as
+	// are 503 (WAF_ADMIN_XSCREEN), 610 (WAF_RANGE_ABUSE) and 611 (WAF_BAD_UTF8)
+	// below: removed 2026-12-27 (CHANGELOG "Removed"). Do not reuse the ids.
 	// 426: JSP or ImageMagick MVG code anywhere in an uploaded file
 	// (2026-12-24). The first rule cfm-edge's native engine reads whole
 	// (configs/cfm-waf.rules, scope: whole); the Lua reads the 32 KB it has.
 	// A block promotion must set HoldAutoblock or arm it on purpose:
 	// WAF_UPLOAD_CONTENT is armed by 402.
 	{ID: 426, Name: "rule_upload_content_whole", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "logonly"},
-	{ID: 430, Name: "rule_htaccess_poisoning", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
-	{ID: 431, Name: "rule_php_char_pool_obfuscation", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
-	{ID: 432, Name: "rule_php_polyglot_full_body", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
-	{ID: 433, Name: "rule_php_eval_loader_b64", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
-	{ID: 434, Name: "rule_php_superglobal_callable", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
-	{ID: 435, Name: "rule_php_concat_funcname_eval", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
-	{ID: 436, Name: "rule_php_decode_chain", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
+	// 431, 434 and 436: challenge_v2 since 2026-12-27 (logonly before). The
+	// family is high-risk, so a cleared client's hit is a block
+	// (post_clearance_action), which waf_security would ban for: held, as that
+	// client may be a logged-in user pasting code.
+	{ID: 431, Name: "rule_php_char_pool_obfuscation", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2", HoldAutoblock: true},
+	{ID: 434, Name: "rule_php_superglobal_callable", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2", HoldAutoblock: true},
+	{ID: 436, Name: "rule_php_decode_chain", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2", HoldAutoblock: true},
 	{ID: 437, Name: "rule_php_encoded_opener", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2"},
 	// 438: a base64 `<?php` opener in a POST body. Block since 2026-11-17
 	// (14 hits a week, all exploits: Bricks, WP Project Manager), armed with
@@ -297,13 +297,7 @@ var wafRuleIDs = []WAFRule{
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "challenge_v2"},
 	{ID: 502, Name: "rule_auth_wp_checks", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "challenge_v2"},
-	// A logged-in WordPress privileged action (create user, change role,
-	// upload or activate a plugin, upload a theme, edit a file) that did not
-	// come from its own form: a stored XSS driving an administrator's browser
-	// (tophair.gr, 2026-10-06).
-	// Logonly through burn-in. The IP is the victim's: a block promotion must
-	// set HoldAutoblock.
-	{ID: 503, Name: "rule_wp_admin_cross_screen", ReasonFamily: "WAF_ADMIN_XSCREEN", DefaultMode: "logonly"},
+	// 503 intentionally skipped: removed 2026-12-27 (see 421 above).
 	{ID: 510, Name: "rule_xmlrpc_multicall", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "block"},
 	// 511: every pingback.ping is a 403, but its ban is held: WordPress itself
 	// sends one when a post links to our site, and at threshold 1 that banned
@@ -335,8 +329,7 @@ var wafRuleIDs = []WAFRule{
 	{ID: 607, Name: "rule_exploit_methods", ReasonFamily: "WAF_EXPLOIT_METHOD", DefaultMode: "challenge_v2"},
 	{ID: 608, Name: "rule_smuggling_cl", ReasonFamily: "WAF_HTTP_SMUGGLING", DefaultMode: "challenge_v2"},
 	{ID: 609, Name: "rule_header_flood", ReasonFamily: "WAF_HEADER_FLOOD", DefaultMode: "challenge_v2"},
-	{ID: 610, Name: "rule_range_abuse", ReasonFamily: "WAF_RANGE_ABUSE", DefaultMode: "logonly"},
-	{ID: 611, Name: "rule_bad_utf8", ReasonFamily: "WAF_BAD_UTF8", DefaultMode: "disabled"},
+	// 610 and 611 intentionally skipped: removed 2026-12-27 (see 421 above).
 	// Fetch-metadata missing (headless / automation "Sec-Fetch tell") — Track-2
 	// Stage 1b. logonly SHADOW: no edge-block rule, so its WAF_FETCH_METADATA
 	// family stays un-armed in waf_security (WAFFamilyHasBlockRule == false).
