@@ -1936,7 +1936,9 @@ them (`php_request_fields`' twin) and is told when the body was not read, or is 
 later. Those on uploads, on how PHP reads a multipart body and on Magento, 10001 to 10003,
 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038 to 10041 and 10044
 (since 2026-12-27), need its engine 12, which is also told when a body has no length. 338,
-339 and 10045 (since 2026-12-27) need its engine 13. An older one leaves them out, which is no
+339 and 10045 (since 2026-12-27) need its engine 13; 337, 418, 419, 420, 501, 502, 510, 511,
+512 and 531 (since 2026-12-27) its engine 14, which is also told who the client is and what
+`$cfm_body_facts` says. An older one leaves them out, which is no
 fault, and a cfm-edge without the call is not asked. They run on every request, so they
 are not asked as the rules above:
 
@@ -1963,15 +1965,15 @@ are not asked as the rules above:
   asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=109 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=119 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
   ```
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
   that did not run is in it too, and `off=` names the rules that are not compared: they are
   `disabled` (613 also where 604 is, 333 where 329 is; 312 to 317 are one detector, which runs at any mode, so
   they are always compared), or the node sets another `uri_scan_len` than 8192 (101, 103, 302,
-  306, 320, 332, 335, and most of those on the request as a whole) or another `max_scan_len`
-  than 2048 (306, 310, 312 to 317, 335, 801, 10005, 10006, 10008, 10009; the
+  306, 320, 332, 335, 531, and most of those on the request as a whole) or another `max_scan_len`
+  than 2048 (306, 310, 312 to 317, 335, 801, 10005, 10006, 10008, 10009, 510 to 512; the
   rules on the body by either), the lengths the engine reads; for 10030 also another
   `body_scan_budget.json` than 32768. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
@@ -1979,10 +1981,19 @@ are not asked as the rules above:
   than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
   A line `kind=waf_request_off` instead: the first build of engine 7, which cannot say
   what it loaded. Nothing is compared until cfm-edge is updated.
+- **The rules that count** (501, 512 and a HEAD of 502): the engine says that a request
+  counts and as what, and that is what `r<id>=` compares, not the verdict. The engine also
+  keeps a count of its own, beside the Lua's: `n501=<same>/<other>/<over>/<over there>/<none>`
+  says how often the two counts were the same number or another; how often the Lua's was at the
+  rule's threshold, and the engine's; and how often the engine did not count. `other` is no
+  fault: the two windows end some milliseconds apart, and with a client that never pauses they
+  stay apart, so most of its requests can be `other`. **What to look at:** over a day the third
+  and the fourth are about the same, and the fifth is 0. The Lua's count alone decides.
 - **Not at `native` yet.** A node that sets one there gets `shadow` and a line in the
   edge log; `lua` (or the word for all of them) switches the comparison off.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
-  files (104), and 201's threshold (`bad_ua_min_score`; the engine gives the score). Such
+  files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
+  addresses are Jetpack's (510 to 512). Such
   hits of the engine are dropped before they are compared. 308 and 321 go through the
   headers in no fixed order, so of two that match the two sides may name one each: only
   that both hit is compared (328's headers the same, but a tag that may challenge never

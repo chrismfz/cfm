@@ -2593,6 +2593,9 @@ local AUTH_PASSWORD_FIELDS = { pwd = true, pass = true, passwd = true, password 
 -- index.php?route=…`, `POST /administrator/index.php`) or a GET of the login
 -- page counted like a guess (edge Lua sweep 2026-10-09). XML-RPC carries no
 -- form field and is left to 510-512, which read its payload.
+--
+-- Returns the tag from the threshold on (else nil), then for every submission that
+-- counts the tag it counts as, and how many there were (window_count).
 function _M.detect_auth_burst(ip, host, uri, method, shdict, args, body, headers)
   if not shdict or not ip or ip == "" then return nil end
   -- POST only: PHP fills $_POST for a POST alone.
@@ -2688,12 +2691,11 @@ function _M.detect_auth_burst(ip, host, uri, method, shdict, args, body, headers
   -- replaces lost increments between workers and could restart a window.
   -- Per client: an IPv6 client's /64 (client_key).
   local cnt = window_count(shdict, "auth|w|" .. _M.client_key(ip) .. "|" .. host_key .. "|" .. tag, win)
-  if cnt and cnt >= thr then
-    return tag
-  end
-  return nil
+  return cnt and cnt >= thr and tag or nil, tag, cnt
 end
 
+-- Returns the tag of a hit (else nil); then what the request is by itself, `:COUNTS` for a
+-- HEAD that is a hit from the threshold on only; then how many of those there were.
 function _M.detect_wp_login_probe(uri, method, headers, ip, host, shdict)
   uri = lower(uri or "")
   method = lower(method or "get")
@@ -2712,7 +2714,7 @@ function _M.detect_wp_login_probe(uri, method, headers, ip, host, shdict)
       has(ua, "sqlmap") or has(ua, "nikto") or has(ua, "nmap") or has(ua, "masscan")
       or has(ua, "curl/") or has(ua, "python-requests") or has(ua, "wget/")
 
-    local repeated_head = false
+    local repeated_head, counted = false, nil
     if shdict and ip and ip ~= "" then
       local win = tonumber(CFG.auth_wp_login_head_window_sec or 20) or 20
       local thr = tonumber(CFG.auth_wp_login_head_threshold or 3) or 3
@@ -2724,16 +2726,16 @@ function _M.detect_wp_login_probe(uri, method, headers, ip, host, shdict)
       if cnt and cnt >= thr then
         repeated_head = true
       end
+      counted = cnt
     end
 
-    if empty_ua or missing_accept or suspicious_ua_family or repeated_head then
-      return "AUTH_WP_LOGIN_HEAD"
-    end
-    return nil
+    local certain = empty_ua or missing_accept or suspicious_ua_family
+    return (certain or repeated_head) and "AUTH_WP_LOGIN_HEAD" or nil,
+      certain and "AUTH_WP_LOGIN_HEAD" or "AUTH_WP_LOGIN_HEAD:COUNTS", counted
   end
 
   if method == "post" and ua == "" and ref == "" then
-    return "AUTH_WP_LOGIN_NO_UA_REF"
+    return "AUTH_WP_LOGIN_NO_UA_REF", "AUTH_WP_LOGIN_NO_UA_REF"
   end
 
   return nil
@@ -3081,6 +3083,8 @@ function _M.detect_xmlrpc_probe(uri, method, body, ip, args, headers)
   return nil
 end
 
+-- Returns the tag from the threshold on (else nil), then the tag of every POST that counts,
+-- and how many there were (window_count).
 function _M.detect_xmlrpc_post_burst(ip, host, uri, method, shdict, args, headers, body)
   if not shdict or not ip or ip == "" then return nil end
 
@@ -3103,11 +3107,7 @@ function _M.detect_xmlrpc_post_burst(ip, host, uri, method, shdict, args, header
   -- Per client: an IPv6 client's /64 (client_key); the legit-caller check
   -- above stays on the address.
   local cnt = window_count(shdict, "xmlrpc|w|" .. _M.client_key(ip) .. "|" .. host_key, win)
-  if cnt and cnt >= thr then
-    return "AUTH_WP_XMLRPC_POST_BURST"
-  end
-
-  return nil
+  return cnt and cnt >= thr and "AUTH_WP_XMLRPC_POST_BURST" or nil, "AUTH_WP_XMLRPC_POST_BURST", cnt
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────

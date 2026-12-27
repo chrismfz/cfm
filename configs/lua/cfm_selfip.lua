@@ -255,7 +255,7 @@ local _TRUSTED_PROXIES_FILE = "/etc/cfm-edge/trusted_proxies.conf"
 local _TRUSTED_TTL_SEC = 60
 local _TRUSTED_MISSING_TTL_SEC = 10
 local _TRUSTED_MAX_LINES = 4096
-local _trusted = { expires_at = 0, v4 = nil, v6 = nil }
+local _trusted = { expires_at = 0, v4 = nil, v6 = nil, ip = nil, is = nil }
 
 local function now_sec()
   if ngx and ngx.now then return ngx.now() end
@@ -306,16 +306,14 @@ local function load_trusted_proxies()
     v4, v6 = parse_trusted_proxies(text)
     if #v4 == 0 and #v6 == 0 then v4, v6 = nil, nil end
   end
-  _trusted.v4, _trusted.v6 = v4, v6
+  _trusted.v4, _trusted.v6, _trusted.ip = v4, v6, nil
   _trusted.expires_at = now + (v4 and _TRUSTED_TTL_SEC or _TRUSTED_MISSING_TTL_SEC)
   return v4, v6
 end
 
-local function is_trusted_proxy(ip)
+local function in_trusted_proxies(ip, v4, v6)
   local nip = normalize_ip(ip)
   if nip == "" then return false end
-  local v4, v6 = load_trusted_proxies()
-  if not v4 then return nil end
   local n = ipv4_to_uint32(nip)
   if n then
     for i = 1, #v4 do
@@ -331,6 +329,16 @@ local function is_trusted_proxy(ip)
     if hex32_in_prefix(h, v6[i][1], v6[i][2]) then return true end
   end
   return false
+end
+
+-- The last address asked about keeps its answer: a request asks twice (rule 337 and what
+-- the native WAF engine is told, cfm_waf_native_request.lua).
+local function is_trusted_proxy(ip)
+  if normalize_ip(ip) == "" then return false end
+  local v4, v6 = load_trusted_proxies()
+  if not v4 then return nil end
+  if _trusted.ip ~= ip then _trusted.ip, _trusted.is = ip, in_trusted_proxies(ip, v4, v6) end
+  return _trusted.is
 end
 
 -- For tests: point the trusted-proxy reader at another file and drop its cache.

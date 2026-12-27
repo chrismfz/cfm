@@ -22,6 +22,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 
+- **The last ten WAF rules in shadow in cfm-edge's native engine (engine 14):** 337, 418, 419,
+  420, 501, 502, 510, 511, 512 and 531. The Lua still decides and still counts the logins and the
+  XML-RPC calls; the engine keeps its own count beside it, and the summary line in the edge log
+  compares the two (`n501=`, `n502=`, `n512=`, `docs/waf.md`). 145 rules are now compared, every
+  one CFM has but 311, which no request can hit. An older cfm-edge leaves these out, which is
+  no fault.
 - **`edge_health` warns when the edge gives no `tls_fp`** (`native-fp`): an older
   cfm-edge, `cfm_fp off;`, or a TLS request without one. No policy on a fingerprint
   acts there, a Deny included. It said `ok` before, when the Lua still made its own.
