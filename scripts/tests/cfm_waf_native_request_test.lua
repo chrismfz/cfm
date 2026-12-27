@@ -657,16 +657,25 @@ do
   check(calls == 3 and #l == 3 and l[1]:find("in=ask err=", 1, true) and l[3]:find(" off=1 err=", 1, true)
     and not l[1]:find("\n", 1, true), "three errors: " .. calls .. " calls, " .. #l .. " lines, " .. tostring(l[3]))
   l = lines("kind=waf_request_summary", n)
-  check(#l == 1 and l[1]:find(" error=3$"), "what was counted is written before it stops: " .. tostring(l[1]))
-  -- in the comparison
+  check(#l == 1 and l[1]:find(" error=3 spared=0$"), "what was counted is written before it stops: " .. tostring(l[1]))
   fresh()
   n = #logged
   local f = req.RULES[104]
   req.RULES[104] = function() error("boom") end
   local _, r = ask({ uri = "/a" }, { hits = { { 104, "ENV", ".env" } } })
   req.RULES[104] = f
+  l = lines("kind=waf_request_error in=ask", n)
+  check(r == nil and #l == 1, "an error in what a hit is in the twin's words: " .. tostring(l[1]))
+  -- in the comparison
+  fresh()
+  n = #logged
+  ask({ uri = "/a" }, {}) -- which rules: read
+  local was = cfg.native_source
+  cfg.native_source = setmetatable({}, { __index = function(_, id) return id == 104 and error("boom") or "shadow" end })
+  _, r = ask({ uri = "/.env" }, {})
+  cfg.native_source = was
   l = lines("kind=waf_request_error in=settle", n)
-  check(r == nil and #l == 1, "an error in the comparison: " .. tostring(l[1]))
+  check(r and #l == 1, "an error in the comparison: " .. tostring(l[1]))
 end
 
 -- ── Which rules a worker compares ────────────────────────────────────────────
@@ -717,12 +726,12 @@ do
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
   check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=118 not_loaded=612"
-    .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
+    .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 spared=0 r104=1/0/1/0/0/0 r410=1/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   l = lines("waf_request_summary", n)
-  check(#l == 2 and l[2]:find("start=300300 .* asked=1 clean=1 .* error=0$"), "the next one starts anew: " .. tostring(l[2]))
+  check(#l == 2 and l[2]:find("start=300300 .* asked=1 clean=1 .* error=0 spared=0$"), "the next one starts anew: " .. tostring(l[2]))
   waf.set_rule(NAME[104], "disabled")
   now = now + 900
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
@@ -878,6 +887,164 @@ do
   set_only({ 530, 531 })
   ask({ uri = "/", args = "add-to-cart=1&add_to_wishlist=9", headers = VIEW }, { hits = { { 530, "NO_REFERER", "" }, { 531, "NO_REFERER", "" } } })
   check(counts(530) == "agree1" and counts(531) == "not_run1", "530 and 531: " .. counts(530) .. ", " .. counts(531))
+end
+
+-- ── At "native": what a clean answer spares ─────────────────────────────────
+do
+  local was = cfg.native_source
+  local function sources(src, but)
+    cfg.native_source = {}
+    for _, id in ipairs(IDS) do cfg.native_source[id] = src end
+    for id, s in pairs(but or {}) do cfg.native_source[id] = s end
+  end
+  local group = {}
+  for _, g in ipairs(req.TOGETHER) do for _, id in ipairs(g) do group[id] = g end end
+  -- the modes a rule's twin needs to run, and to be the one that answers
+  local function only(id) set_only({ id, id == 613 and 604 or id == 333 and 329 or nil }) end
+  -- a request its twin hits: how many times until the Lua says so (those that count)
+  local function lua_says(id, answer, more)
+    local reason
+    for _ = 1, (id == 501 or id == 502 or id == 512) and 8 or 1 do
+      local c = copy(HIT[id][1])
+      for k, v in pairs(more or {}) do c[k] = v end
+      local hit, r = ask(c, answer)
+      reason = hit and r or reason
+    end
+    return reason ~= nil
+  end
+  local function start_line(n) return (lines("kind=waf_request_native", n)[1] or ""):gsub("^%[cfm_waf%] kind=waf_request_native ", "") end
+
+  for _, id in ipairs(IDS) do
+    local s = "rule " .. id .. " at native, "
+    only(id)
+    -- the engine says clean of a request the twin would hit: the twin did not run. So its
+    -- guard is there, and is its own (the next case).
+    sources("native")
+    fresh()
+    local n = #logged
+    check(not lua_says(id, {}) and req._sum.spared == req._sum.asked and req._sum.clean == req._sum.asked and counts(id) == "",
+      s .. "a clean answer: " .. counts(id) .. " spared=" .. tostring(req._sum.spared))
+    check(start_line(n) == "spared=" .. table.concat(IDS, ",") .. " kept=-", s .. "the line: " .. start_line(n))
+    -- every rule but it (and those of the same twin) is spared: it answers
+    sources("native", { [id] = "shadow" })
+    fresh()
+    n = #logged
+    check(lua_says(id, {}) and counts(id):find("^lua_only%d+$") and req._sum.spared == req._sum.asked, s .. "but it: " .. counts(id))
+    local kept = {}
+    for _, g in ipairs(group[id] or {}) do if g ~= id then kept[#kept + 1] = g end end
+    check(start_line(n):match(" kept=(.*)$") == (kept[1] and table.concat(kept, ",") or "-"), s .. "but it, kept: " .. start_line(n))
+    -- it alone at native
+    sources("shadow", { [id] = "native" })
+    fresh()
+    n = #logged
+    lua_says(id, {})
+    check((counts(id) ~= "") == (group[id] ~= nil), s .. "it alone: " .. counts(id))
+    check(start_line(n) == (group[id] and "spared=- kept=" .. id or "spared=" .. id .. " kept=-"), s .. "it alone: " .. start_line(n))
+    -- a hit is the twin's to decide, whichever rule the engine names
+    sources("native")
+    fresh()
+    check(lua_says(id, { hits = { { id, HIT[id][2], HIT[id][3], HIT[id][5] } } }) and req._sum.spared == nil, s .. "a hit: " .. counts(id))
+    fresh()
+    n = #logged
+    check(lua_says(id, { hits = { { id == 104 and 336 or 104, "X", "" } } }) and req._sum.spared == nil, s .. "another's hit")
+    local l = lines("kind=waf_parity rule=" .. id .. " ", n)[1]
+    check(l and l:find(" src=native", 1, true), s .. "the twin alone: " .. tostring(l))
+    -- not known: the twin
+    for what, a in pairs({ ["not reported"] = { nr = { id } }, ["another not reported"] = { nr = { id == 104 and 336 or 104 } },
+                           ["a rule this Lua does not know"] = { hits = { { 99999, "X", "" } } },
+                           ["no rules"] = { ret = -1 }, ["a bad call"] = { ret = -2 }, ["more headers"] = { ret = -3 }, ["an error"] = { raise = "x" } }) do
+      fresh()
+      check(lua_says(id, a) and req._sum.spared == nil, s .. what)
+    end
+    fresh(function(_, _, x) return x ~= id and 1 or 0 end)
+    n = #logged
+    check(lua_says(id, {}), s .. "not loaded")
+    kept[#kept + 1] = id
+    table.sort(kept)
+    check(start_line(n):match(" kept=(.*)$") == table.concat(kept, ","), s .. "not loaded: " .. start_line(n))
+  end
+
+  -- 10028's other detector: a cart's own routes
+  sources("native")
+  only(10028)
+  local entity = { uri = "/rest/V1/guest-carts/a/items", method = "POST", headers = { ["content-type"] = "application/xml" },
+                   body = '<?xml version="1.0"?><!DOCTYPE c [<!ENTITY f "x">]><cartItem>&f;</cartItem>' }
+  fresh()
+  check(not ask(copy(entity), {}) and req._sum.spared == 1, "10028 of a cart, spared")
+  sources("native", { [10028] = "shadow" })
+  fresh()
+  check(ask(copy(entity), {}) and counts(10028) == "lua_only1", "10028 of a cart: " .. counts(10028))
+
+  -- what the engine alone says is a line, and nobody is stopped
+  sources("native")
+  set_only(IDS)
+  waf.set_rule(NAME[104], "block")
+  fresh()
+  local n = #logged
+  local hit, r = ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, { hits = { { 104, "ENV", ".env" } } })
+  local l = lines("kind=waf_parity rule=104 lua=- native=ENV ", n)[1]
+  check(not hit and r == nil and l and l:find(" src=native", 1, true), "the engine alone: " .. tostring(r) .. " " .. tostring(l))
+  sources("shadow")
+  fresh()
+  n = #logged
+  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, { hits = { { 104, "ENV", ".env" } } })
+  l = lines("kind=waf_parity rule=104 ", n)[1]
+  check(l and not l:find("src=native", 1, true), "in shadow: " .. tostring(l))
+
+  -- one clean answer in 64 runs the twins as well
+  sources("native")
+  set_only({ 104 })
+  fresh()
+  n = #logged
+  local at = {}
+  for i = 1, 130 do if ask({ uri = "/.env" }, {}) then at[#at + 1] = i end end
+  check(table.concat(at, ",") == "64,128" and counts(104) == "lua_only2" and req._sum.spared == 128 and req._sum.asked == 130,
+    "the sample: " .. table.concat(at, ",") .. ", " .. counts(104))
+  check(#lines("kind=waf_request_native", n) == 1, "the rules spared, once")
+  -- and it is the clean ones that are counted
+  fresh()
+  at = {}
+  for i = 1, 130 do if ask({ uri = "/.env" }, i % 2 == 1 and { nr = { 336 } } or {}) and i % 2 == 0 then at[#at + 1] = i end end
+  check(table.concat(at, ",") == "128", "the sample, of the clean: " .. table.concat(at, ","))
+
+  -- hits that a gate of the Lua's sets aside are none
+  fresh()
+  set_only({ 104 })
+  local low = { hits = { { 201, "UA_CURL", "curl", 2 } } }
+  check(not ask({ uri = "/.env" }, low) and req._sum.spared == 1 and req._sum.clean == 1, "a score below the threshold")
+  low.hits[2] = { 336, "UA_X", "x" }
+  check(ask({ uri = "/.env" }, low) and req._sum.spared == 1, "and beside a hit")
+
+  -- the burn-in's second pass asks nothing and runs them all
+  for _, id in ipairs({ 104, 10021, 10027, 10028, 10031, 10033, 10040, 10044 }) do
+    fresh()
+    only(id)
+    check(lua_says(id, {}, { burnin_pass = true }) and calls == 0, "rule " .. id .. " in the burn-in's second pass")
+  end
+
+  -- another limit here than the engine's: those that read to it keep their twins
+  local len = cfg.uri_scan_len
+  cfg.uri_scan_len = 4096
+  fresh()
+  n = #logged
+  set_only({ 101, 104 })
+  check(lua_says(101, {}) and not lua_says(104, {}), "another uri_scan_len")
+  l = start_line(n)
+  check(l:find("kept=101,103,301,", 1, true) and not l:match("kept=.*"):find("[=,]104,"), "another uri_scan_len: " .. l)
+  cfg.uri_scan_len = len
+
+  -- a check that raises is no comparison, and no engine is no native
+  fresh()
+  req._set(nil)
+  n = #logged
+  check(lua_says(104, {}) and lua_says(104, {}), "without the engine")
+  check(#lines("kind=waf_request_native", n) == 1 and start_line(n) == "spared=- kept=" .. table.concat(IDS, ","),
+    "without the engine, the line: " .. start_line(n))
+  cfg.native_source = "lua"
+  fresh()
+  check(lua_says(104, {}) and calls == 0, "every rule the Lua's")
+  cfg.native_source = was
+  check(next(req.NONE) == nil, "what spares nothing is empty")
 end
 
 if fails > 0 then
