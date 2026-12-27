@@ -290,12 +290,13 @@ This section is only an index.
   2026-12-12, not built: on a week of 2 237 arms it would have spared 28 %
   of people's arms and 26 % of farm arms (~16 farm arms lost per people's
   arm spared). `docs/challenge-arming.md` §7 item 12.
-- **Re-mint the clearance cookie only past half its TTL** — [idea]. Today
+- **Re-mint the clearance cookie only past half its TTL** — [decided]
+  2026-12-28, not built: measured, ~2,200 cleared requests an hour on the whole
+  fleet (0.45 %) at ~32 µs each to check and re-mint: nothing to save. Today
   every cleared request re-mints it (`refresh_clearance_cookie` at Step 2b,
   `CHALLENGE_COOKIE_REFRESH = 1`): an HMAC and a `Set-Cookie` per request,
   and a `Set-Cookie` the micro cache must keep out of the stored copy.
-  testcookie-nginx re-issues only when the cookie nears expiry. Measure the
-  Step 2b cost with perf on a busy node first; build only if it shows.
+  testcookie-nginx re-issues only when the cookie nears expiry.
 - **A "shield" verdict: serve a suspect client from cache only** — [idea,
   medium] (from nginx-error-abuse / sentinel, 2026-12-13). Between allow
   and challenge: a client the detector doubts gets cached pages and never
@@ -796,6 +797,27 @@ be faster. The line is mechanism against policy:
   `cfm_waf_detectors.lua`) leave Lua only as data (`cfm-body.rules` and
   what follows it), never as a port.
 
+**The end of it (operator, 2026-12-28): an edge of nginx, our patches and our
+module, with no Lua.** The second line above is then only where a policy goes
+last: as data CFM writes and the module reads (as `cfm-waf.rules` does now), so it
+still changes with a CFM package and no cfm-edge build. While any Lua is left
+the edge carries LuaJIT and its modules, so a piece is not skipped for saving no CPU;
+that only says it can wait. The order, with the lines of Lua each has (2026-12-28,
+comments included):
+
+| | Piece | Lines | Note |
+|---|---|---|---|
+| 1 | The WAF | ~20,000 | in progress (`NATIVE-WAF.md`) |
+| 2 | Clearance (item 7) | ~600 | in progress (`NATIVE-CLEARANCE.md`) |
+| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | the name lists become a data file |
+| 4 | Bans, client deny, lockdown, policies, traffic rules | ~2,500 | tables the daemon writes already |
+| 5 | Logging and counters (items 8 and 9) | ~1,500 | changes the wire format to the daemon |
+| 6 | Panel ports | ~2,200 | logins and cPanel transfers: with care |
+| 7 | `cfm.lua` and the bridge | ~3,200 | last: it joins all the others |
+
+Then a few small ones (ClamAV, settings), and LuaJIT and lua-nginx-module leave
+the build.
+
 The mechanism, as jobs. Each is one `ngx_cfm` piece, shadow first, with the
 Lua it replaces kept as the fallback until every node runs a cfm-edge that
 carries it, then removed with its `edge-native/` record:
@@ -892,6 +914,8 @@ carries it, then removed with its `edge-native/` record:
    binding) verified natively, the Lua deciding at Step 2b as now; the same
    vectors on both sides. Today it reaches HMAC through `resty.sha256`'s
    FFI, alive only because nginx links with `-Wl,-E` (cfm-edge CLAUDE.md).
+   *Written 2026-12-28, shadow (cfm-edge `NATIVE-CLEARANCE.md`, C1 and C2;
+   `edge_health` `native-clearance`): the Lua decides.*
 8. **Counters and accounting**: `cfm_shdict.lua`, `cfm_stats.lua`,
    `cfm_pcw.lua`'s counter, "Edge-side sketches" and "Per-vhost /
    per-tenant accounting" above: one shared zone of fixed-size slots, with

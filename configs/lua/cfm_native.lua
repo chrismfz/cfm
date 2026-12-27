@@ -311,6 +311,8 @@ function _M.stats()
   if st then out.native = st else out.not_reported = why end
   local dok, deny = pcall(require, "cfm_client_deny")
   if dok and type(deny) == "table" and deny.stats then out.client_deny = deny.stats() end
+  local cok, clr = pcall(require, "cfm_clearance")
+  if cok and type(clr) == "table" and clr.native_stats then out.clearance = clr.native_stats() end
   return out
 end
 

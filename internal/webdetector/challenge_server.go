@@ -2946,6 +2946,9 @@ func clearanceCookieName(scope string) string {
 
 func issueClearanceToken(ip, host, scope string, exp time.Time) string {
 	p := clearancePayload{V: "1", Exp: exp.Unix(), IP: ip, Host: normalizeClearanceHost(host), Scope: scope, Nonce: randomCookieValue()}
+	if strings.Contains(p.IP+p.Host+p.Scope+p.Nonce, "|") {
+		return ""
+	}
 	payload := fmt.Sprintf("%s|%d|%s|%s|%s|%s", p.V, p.Exp, p.IP, p.Host, p.Scope, p.Nonce)
 	key := clearanceSecretKey()
 	if len(key) == 0 {
@@ -2971,6 +2974,10 @@ func verifyClearanceToken(tok, ip, host, scope string, now time.Time) bool {
 		return false
 	}
 	if p.IP != ip || normalizeClearanceHost(p.Host) != normalizeClearanceHost(host) || p.Scope != scope {
+		return false
+	}
+	// "|" parts the fields in what is signed: no field may hold one
+	if strings.Contains(p.IP+p.Host+p.Scope+p.Nonce, "|") {
 		return false
 	}
 	payload := fmt.Sprintf("%s|%d|%s|%s|%s|%s", p.V, p.Exp, p.IP, normalizeClearanceHost(p.Host), p.Scope, p.Nonce)
