@@ -1,6 +1,7 @@
 package detectors
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -124,11 +125,26 @@ func TestWAFSecurityFamilyCoverage(t *testing.T) {
 	}
 }
 
-// TestWAFSecurityRuleHolds pins the per-rule code holds: each names a real
-// edge-block rule (a hold on anything else is meaningless), the hold is the
-// default with no RULE_<id> key, and an operator's RULE_<id> still wins.
+// TestWAFSecurityRuleHolds pins the per-rule code holds: each names a rule that
+// can send waf_security a block (a hold on anything else is meaningless), the
+// hold is the default with no RULE_<id> key, and an operator's RULE_<id> still
+// wins.
 func TestWAFSecurityRuleHolds(t *testing.T) {
+	// The challenge rules that can: the edge turns a cleared client's challenge
+	// hit of a high-risk family into a block (cfm_waf.lua post_clearance_action),
+	// and WAF_BACKDOOR is armed. Such a client may be a logged-in user pasting
+	// code (2026-12-27).
+	clearedBlock := map[int]bool{431: true, 434: true, 436: true}
 	for _, r := range webdetector.WAFRules() {
+		if clearedBlock[r.ID] {
+			if !r.HoldAutoblock || r.DefaultMode != "challenge_v2" || r.ReasonFamily != "WAF_BACKDOOR" {
+				t.Errorf("rule %d: %+v, want a held challenge_v2 WAF_BACKDOOR rule", r.ID, r)
+			}
+			if got, ok := wafSecurityRuleOverrides(KV{})[strconv.Itoa(r.ID)]; !ok || got != 0 {
+				t.Errorf("RULE_%d should default to the code hold 0, got %d (present=%v)", r.ID, got, ok)
+			}
+			continue
+		}
 		if r.HoldAutoblock && r.DefaultMode != "block" {
 			t.Errorf("held rule %d defaults to %q at the edge, not block — drop the hold", r.ID, r.DefaultMode)
 		}
@@ -149,6 +165,13 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	// family has no other rule, so the hold is what keeps it from banning.
 	if got, ok := wafSecurityRuleOverrides(KV{})["319"]; !ok || got != 0 {
 		t.Errorf("RULE_319 should default to the code hold 0, got %d (present=%v)", got, ok)
+	}
+	// Blocks with the ban held since 2026-12-27. 308, 310 and 321 are their
+	// family's only block rule: the hold is all that keeps it from banning.
+	for _, id := range []string{"308", "310", "321", "328", "10007", "10038"} {
+		if got, ok := wafSecurityRuleOverrides(KV{})[id]; !ok || got != 0 {
+			t.Errorf("RULE_%s should default to the code hold 0, got %d (present=%v)", id, got, ok)
+		}
 	}
 	// 332 (WAF_RCE) and 438 (WAF_BACKDOOR) are armed with their families;
 	// 307 (XXE) and 416 (a PHP file as the body) since 2026-11-24, after

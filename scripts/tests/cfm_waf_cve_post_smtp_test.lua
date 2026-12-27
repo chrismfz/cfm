@@ -1,5 +1,6 @@
 -- Tests for the Post SMTP unauth email-log disclosure detector
--- (rule 10007, WAF_CVE; CVE-2025-11833 + CVE-2023-6875). Production tier: block.
+-- (rule 10007, WAF_CVE; CVE-2025-11833 + CVE-2023-6875). Production tier: block, its ban held
+-- since 2026-12-27.
 --
 -- Unauth access to the plugin's REST namespace (/wp-json/post-smtp/ —
 -- v1/get-log(s), v1/connect-app) or the postman_email_log admin page exposes

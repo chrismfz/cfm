@@ -37,15 +37,12 @@ local TEXTUAL = {
 }
 for _, ct in ipairs(TEXTUAL) do
   check(det.detect_ctrl_chars("", CTRL, H(ct), "/") == true, "601 fires on CT " .. ct)
-  check(det.detect_bad_utf8("", BAD, H(ct), "/") ~= nil, "611 fires on CT " .. ct)
 end
 -- No headers table at all: read as text, as before.
 check(det.detect_ctrl_chars("", CTRL, nil, "/") == true, "601 reads a body with nil headers")
-check(det.detect_bad_utf8("", BAD, nil, "/") ~= nil, "611 reads a body with nil headers")
 -- A repeated Content-Type header (a table): PHP's type is the first line's.
 local rep = { ["content-type"] = { "application/x-www-form-urlencoded", "multipart/form-data; boundary=z" } }
 check(det.detect_ctrl_chars("", CTRL, rep, "/") == true, "601 fires: first CT line is urlencoded")
-check(det.detect_bad_utf8("", BAD, rep, "/") ~= nil, "611 fires: first CT line is urlencoded")
 -- Capitalised header key, as a test harness may pass it.
 check(det.detect_ctrl_chars("", CTRL, { ["Content-Type"] = "application/x-www-form-urlencoded; x=multipart/form-data" }, "/") == true,
       "601 fires with a Content-Type key")
@@ -62,7 +59,6 @@ local BINARY = {
 }
 for _, ct in ipairs(BINARY) do
   check(det.detect_ctrl_chars("", CTRL, H(ct), "/") == false, "601 skips CT " .. ct)
-  check(det.detect_bad_utf8("", BAD, H(ct), "/") == nil, "611 skips CT " .. ct)
 end
 local repm = { ["content-type"] = { "multipart/form-data; boundary=z", "application/x-www-form-urlencoded" } }
 check(det.detect_ctrl_chars("", CTRL, repm, "/") == false, "601 skips: first CT line is multipart")

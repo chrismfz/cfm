@@ -1717,23 +1717,21 @@ do
   -- Spot-check that representative rules did land at challenge_v2 (guards a
   -- snapshot that somehow reports nothing at "challenge" for the wrong reason).
   local must_be_challenge_v2 = {
-    "rule_xss", "rule_ip_host", "rule_proxy_header_sqli",
+    "rule_xss", "rule_xss_body", "rule_ip_host",
     "rule_debug_toggles", "rule_header_flood", "rule_ssrf",
     "rule_ctrl_chars", "rule_serialize", "rule_c2_tunnel", "rule_auth_burst",
-    "rule_php_webshell_body", "rule_cmd_params", "rule_cmd_payload", "rule_bad_ua",
+    "rule_php_webshell_body", "rule_cmd_payload", "rule_bad_ua",
     -- logonly→challenge_v2 2026-09-23 (PR3): attack-only, a human's solve passes.
     "rule_crlf_injection", "rule_superglobal_override",
     -- challenge→challenge_v2 2026-11-14: the last v1 hold.
     "rule_long_path_segment",
+    -- logonly→challenge_v2 2026-12-27.
+    "rule_php_char_pool_obfuscation", "rule_php_superglobal_callable", "rule_php_decode_chain",
   }
   for _, name in ipairs(must_be_challenge_v2) do
     check(snap[name] == "challenge_v2",
           "71: " .. name .. " ships as 'challenge_v2' (got " .. tostring(snap[name]) .. ")")
   end
-  -- rule_bad_utf8 (611) ships DISABLED 2026-09-23: fleet-proven FP-only (2 hits/
-  -- 30d both FP + 772 historical). Detector + regression tests kept; `disabled`
-  -- skips the per-request UTF-8 walk. An accidental re-enable is caught here.
-  check(snap["rule_bad_utf8"] == "disabled", "71: rule_bad_utf8 ships disabled (FP-only, kept for reversibility)")
   local must_be_block = {
     "rule_traversal",  -- promoted challenge→block 2026-09-05 (clean 6-server FP review, docs/waf.md)
     "rule_sqli_blind_lexical",
@@ -1741,6 +1739,9 @@ do
     "rule_xmlrpc_pingback",
     "rule_xmlrpc_post_burst",
     "rule_sqli_union_variant",  -- challenge_v2→block 2026-12-01 (sqlmap UNION ALL from the residential-proxy scanner, 0 FP), ban held
+    -- →block 2026-12-27, bans held (scanners only, 0 GR/CY)
+    "rule_shellshock", "rule_cmd_params", "rule_proxy_header_sqli", "rule_log4shell",
+    "rule_cve_magento_cosmicsting",
   }
   for _, name in ipairs(must_be_block) do
     check(snap[name] == "block",
@@ -1920,148 +1921,6 @@ do
   end
   local _, rh, _, ah = waf.check(fresh_ctx({ headers = { ["x-a"] = "${date:}" } }))
   check(rh == "WAF_CVE:LOG4SHELL:DATE:HDR:x-a" and ah == "logonly", "74b: DATE header — logonly (got " .. tostring(rh) .. " " .. tostring(ah) .. ")")
-end
-
--- ── Test 75: rule_bad_utf8 — 2-byte overlong (0xC0 lead) ───────────────────
--- "." is U+002E (1 byte). The 2-byte overlong form is 0xC0 0xAE — RFC 3629
--- reserves 0xC0/0xC1 specifically because they can ONLY produce overlong
--- encodings of ASCII. detect_bad_utf8 has an explicit catch for that lead
--- range: if followed by a valid continuation (0x80..0xBF), it's always
--- an encoding-bypass primitive and returns UTF8_OVERLONG.
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_utf8", "logonly")
-
-  local hit, reason, _ttl, action, _hits, waf_rule_id = waf.check(fresh_ctx({
-    args = "q=\xC0\xAE\xC0\xAE/etc/passwd",
-  }))
-  check(hit == true,                                "75: bad_utf8 2-byte overlong — hit=true")
-  check(reason == "WAF_BAD_UTF8:UTF8_OVERLONG",     "75: bad_utf8 — exact tag UTF8_OVERLONG (got " .. tostring(reason) .. ")")
-  check(action == "logonly",                        "75: bad_utf8 — action=logonly")
-  check(waf_rule_id == 611,                         "75: bad_utf8 — rule_id=611")
-end
-
--- ── Test 76: rule_bad_utf8 — bad continuation byte in args must NOT fire ──
--- 0xE2 announces a 3-byte sequence with one valid continuation (0x82)
--- and then '&' (0x26, not a continuation). In the original strict design
--- this returned UTF8_BAD_CONT — but real-world data showed this exact
--- shape coming from Facebook's facebookexternalhit crawler when ad
--- landing-page URLs were truncated mid-percent-encoded-UTF-8 by FB's
--- link-preview infrastructure (47 FPs on mformama.gr in a 4-day window,
--- all from AS32934). BAD_CONT no longer signals an attack; the rule
--- only fires on the three encoding-bypass primitives (OVERLONG /
--- SURROGATE / OUT_OF_RANGE). The walker still advances past stray
--- continuation bytes — see the cont_bad path in utf8_walk.
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_utf8", "logonly")
-
-  local hit, reason = waf.check(fresh_ctx({ args = "x=a\xE2\x82&y" }))
-  check(hit == false,
-        "76: bad_utf8 — stray bad-cont in args must NOT fire (got reason=" .. tostring(reason) .. ")")
-end
-
--- ── Test 77: rule_bad_utf8 — clean ASCII + valid UTF-8 must not fire ────────
--- "Καλημέρα" (Greek "Good morning") is well-formed UTF-8.
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_utf8", "logonly")
-
-  local hit = waf.check(fresh_ctx({
-    args = "name=" .. "\xCE\x9A\xCE\xB1\xCE\xBB\xCE\xB7\xCE\xBC\xCE\xAD\xCF\x81\xCE\xB1",
-  }))
-  check(hit == false, "77: bad_utf8 — clean Greek UTF-8 does not fire")
-end
-
--- ── Test 77a: rule_bad_utf8 — legacy single-byte form encoding in body -----
--- Production data: 770+ FPs in a 4-day window because pre-charset form
--- posts carry single-byte ISO-8859-7 bytes (Π → %D0 → 0xD0). The raw
--- 0xD0 looks like a UTF-8 2-byte lead expecting a continuation; the
--- next byte is `&` (form separator). The relaxed walker now skips
--- past that stray sequence — only the three attack-specific tags
--- ever fire.
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_utf8", "logonly")
-
-  local hit, reason = waf.check(fresh_ctx({
-    body   = "field=\xD0&x=1",
-    method = "POST",
-    headers = { ["content-type"] = "application/x-www-form-urlencoded" },
-  }))
-  check(hit == false, "77a: bad_utf8 — ISO-8859-7 single-byte body must NOT fire (got reason=" .. tostring(reason) .. ")")
-end
-
--- ── Test 77b: rule_bad_utf8 — multipart binary body must NOT fire ----------
--- WP media library uploads, plugin/theme installer zips, CF7 attachments,
--- e-shop product photos (WebP/JPEG) all carry raw binary bytes inside
--- multipart/form-data. Those bytes are never UTF-8 and routinely contain
--- 0xC0/0xC1+continuation pairs and E0/F0 leads decoding to overlong /
--- surrogate codepoints. Production data: 377 FPs on /wp-admin/async-upload.php
--- in a 4-day window, plus every Greek-admin product-image save on
--- e-vafeiadis.gr (2026-06-04). detect_bad_utf8 skips the body walk entirely
--- for multipart/form-data — the args walk still covers URL traversal.
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_utf8", "logonly")
-
-  -- Real JPEG bytes including an SOF0 marker (0xFF 0xC0) and a 0xC0 lead
-  -- immediately followed by a 0x80-0xBF continuation — i.e. an *explicit*
-  -- 2-byte overlong signature that WOULD fire if the body were walked.
-  local jpeg = "------boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xC0\x00\x11\x08\xC0\xAF\x02\x00\xFF\xDB\x00\x43\x00\r\n------boundary--\r\n"
-  local hit, reason = waf.check(fresh_ctx({
-    body   = jpeg,
-    method = "POST",
-    headers = { ["content-type"] = 'multipart/form-data; boundary="----boundary"' },
-  }))
-  check(hit == false, "77b: bad_utf8 — multipart JPEG body (with 0xC0 overlong bytes) must NOT fire (got reason=" .. tostring(reason) .. ")")
-end
-
--- ── Test 77c: rule_bad_utf8 — OVERLONG in BODY still fires (attack) --------
--- The whole point of rule 611 is catching overlong-encoding bypass
--- primitives (e.g. `%C0%AF` for `/` to defeat substring path-traversal
--- matchers). The body-relaxed pass MUST still return UTF8_OVERLONG when
--- it sees an attack-specific tag, even though it suppresses the noisy
--- BAD_LEAD/BAD_CONT/TRUNC tags.
---
--- 0xE0 0x80 0xAF is a 3-byte sequence whose codepoint is 0x2F ("/") —
--- overlong because "/" only needs 1 byte. The walker reads 0xE0 (3-byte
--- lead, need=2), 0x80 (valid continuation), 0xAF (valid continuation),
--- computes cp=0x2F, sees cp < min_cp (0x800) → returns UTF8_OVERLONG.
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_utf8", "logonly")
-
-  local hit, reason = waf.check(fresh_ctx({
-    body   = "redir=\xE0\x80\xAFetc/passwd",
-    method = "POST",
-    headers = { ["content-type"] = "application/x-www-form-urlencoded" },
-  }))
-  check(hit == true,                              "77c: bad_utf8 — overlong-slash in body must still fire")
-  check(reason == "WAF_BAD_UTF8:UTF8_OVERLONG",   "77c: bad_utf8 — exact tag UTF8_OVERLONG (got " .. tostring(reason) .. ")")
-end
-
--- ── Test 77c-bin: rule_bad_utf8 — RAW image/jpeg body (non-multipart) --------
--- The WP REST media endpoint (POST /wp-json/wp/v2/media) uploads a raw image
--- with `Content-Type: image/jpeg` — NOT multipart/form-data. Those raw JPEG
--- bytes contain 0xC0/0xC1+continuation and E0/F0 overlong sequences that WOULD
--- trip the body walk. Rule 611 must skip ANY non-textual body CT, not just
--- multipart (production FP: a legit Greek admin on mygreecetours.org logged
--- WAF_BAD_UTF8:UTF8_OVERLONG on every media upload, 2026-07-04).
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_utf8", "logonly")
-
-  -- Raw JPEG: SOI + APP0/JFIF + an explicit 2-byte overlong 0xC0 0xAF that
-  -- would return UTF8_OVERLONG if the body were walked.
-  local jpeg = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xC0\x00\x11\x08\xC0\xAF\x02\x00\xFF\xDB\x00\x43\x00"
-  local hit, reason = waf.check(fresh_ctx({
-    body   = jpeg,
-    method = "POST",
-    uri    = "/wp-json/wp/v2/media",
-    headers = { ["content-type"] = "image/jpeg" },
-  }))
-  check(hit == false, "77c-bin: bad_utf8 — raw image/jpeg body must NOT fire (got reason=" .. tostring(reason) .. ")")
 end
 
 -- ── Test 77d: rule_ssrf — SSRF_FTP suppressed on /wp-admin/ ---------------

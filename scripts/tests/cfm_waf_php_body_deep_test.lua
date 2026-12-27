@@ -232,14 +232,14 @@ do
   for _, id in ipairs(also) do if id == 417 then seen = true end end
   check(seen, "dropper: 417 in also_rule_ids")
   waf.set_rule("rule_shell_write_exec", "disabled")
-  -- Source order: 417's record sits after 331's and the 42x/43x scanners, before 612's.
+  -- Source order: 417's record sits after 331's and the 43x scanners, before 612's.
   local f = assert(io.open("configs/lua/cfm_waf.lua")); local src = f:read("*a"); f:close()
   local at417 = src:find("RULE_IDS.rule_php_webshell_body_deep", 1, true)
   local at331 = src:find("RULE_IDS.rule_shell_write_exec", 1, true)
-  local at43x = src:find("RULE_IDS.rule_htaccess_poisoning", 1, true)
+  local at43x = src:find("RULE_IDS.rule_php_char_pool_obfuscation", 1, true)
   local at612 = src:find("RULE_IDS.rule_fetch_metadata_missing", 1, true)
   check(at417 and at331 and at43x and at612 and at331 < at417 and at43x < at417 and at417 < at612,
-        "417 runs after 331 / 430 and before 612")
+        "417 runs after 331 / 431 and before 612")
 end
 
 -- ── Rule 415's tag names the file's extension (its burn-in needed it) ─────

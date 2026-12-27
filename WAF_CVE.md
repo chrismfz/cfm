@@ -39,8 +39,8 @@ keeps the rest.)
   as the code stands only `10000–10099` pass. The next free id is `10046`; an
   id `>= 10100` needs a `wafRuleGroupNames` change first.
 - **`rule_log4shell` (id `328`)** predates the band, keeps its legacy id and
-  also reports the `WAF_CVE` family (default `challenge_v2`, so its hits never
-  reach autoblock; its reason has no `CVE_*` token, see 1.2).
+  also reports the `WAF_CVE` family (default `block` since 2026-12-27 with
+  its ban held, `RULE_328 = 0`; its reason has no `CVE_*` token, see 1.2).
 
 ### 1.2 Reason format
 
@@ -111,7 +111,7 @@ A large or chunked body on `location /` is enforced like any other since
 `docs/waf.md` "Which request bodies the WAF reads") cfm.lua reads it in a
 burn-in pass, where only the block rules in `BURNIN_ENFORCE_IDS`
 (`configs/lua/cfm.lua`) are enforced; the list is kept for that switch, and
-where this file says "in the burn-in" it means such a node: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10039, 10040, 10041, 10042, 10043, 10044, 10045**. A rule whose
+where this file says "in the burn-in" it means such a node: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10038, 10039, 10040, 10041, 10042, 10043, 10044, 10045**. A rule whose
 exploit arrives that way must be in that list and must run before any other
 block rule that the same request can trip (the pass ends at the first block,
 enforced or not). That is why 10021, 10024, 10027, 10011, 10045 and 10030 run first in
@@ -125,7 +125,7 @@ enforced or not). That is why 10021, 10024, 10027, 10011, 10045 and 10030 run fi
 ## 2. Rules in code
 
 Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035 and 10038 (and the tags 10032 / 10033 / 10036 (`_HOOK`) / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+`DefaultMode` agree), except the logonly 10035 (and the tags 10032 / 10033 / 10036 (`_HOOK`) / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -136,7 +136,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10004 | `rule_cve_litespeed_hash_privesc` | CVE-2024-28000 | LiteSpeed Cache | `litespeed_hash` / `litespeed_role` cookie, all methods | armed |
 | 10005 | `rule_cve_revslider` | CVE-2015-1579 (LFI leg); upload leg has no CVE token | Slider Revolution | `revslider_show_image` + `../`; unauth `revslider_ajax_action` + `update_plugin` | armed |
 | 10006 | `rule_cve_w3tc` | CVE-2026-5032 (UA leg), CVE-2025-9501 (mfunc leg) | W3 Total Cache | `User-Agent: W3 Total Cache`; `mfunc`/`mclude` in a comment POST | armed |
-| 10007 | `rule_cve_post_smtp` | CVE-2025-11833 (also covers CVE-2023-6875) | Post SMTP | unauth `/wp-json/post-smtp/` or `postman_email_log` page | armed |
+| 10007 | `rule_cve_post_smtp` | CVE-2025-11833 (also covers CVE-2023-6875) | Post SMTP | unauth `/wp-json/post-smtp/` or `postman_email_log` page | held (since 2026-12-27) |
 | 10008 | `rule_cve_fusion_builder` | CVE-2026-6279 (RCE), CVE-2026-8713 (file delete) | Avada / Fusion Builder | `fusion_get_widget_markup` + base64 `render_logics` → dangerous callable; `fusion_form_submit_ajax` + `privacy_expiration_action` | armed |
 | 10009 | `rule_cve_kirki_forgot_password` | CVE-2026-8206 | Kirki | `POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password` + `username` & `email` | armed |
 | 10010 | `rule_cve_gf_multi_uploader` | CVE-2025-23921 | Multi Uploader for Gravity Forms | `gf_page=upload` + `gform_unique_id` traversal → `.phtml`/`.php` | armed |
@@ -166,7 +166,7 @@ Every rule below ships at edge default **`block`** (Lua `CFG` and Go
 | 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION`), CVE-2026-106125 (`MEGA_MENU`) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body); `_HOOK` (a generic hook callback) logonly in code | **held** (`RULE_10036 = 0`; block since 2026-12-06) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
-| 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | **logonly** (burn-in) |
+| 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | held (block since 2026-12-27) |
 | 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **block**, armed, for `SESSION_FILE` / `OVERSIZE` (in `BURNIN_ENFORCE_IDS`); `SESSION_OBJECT` / `SESSION_CONFIG` are 10041's |
 | 10040 | `rule_cve_magento_sessionreaper_elsewhere` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's stage 1 off the address file upload route: a `sess_` file part holding a PHP object (`OTHER_ROUTE`) | **block**, held (403 only; in `BURNIN_ENFORCE_IDS`) |
 | 10041 | `rule_cve_magento_sessionreaper_held` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's `SESSION_OBJECT` (a file part holding a PHP object on the upload route) and `SESSION_CONFIG` (stage 2, a `sessionConfig` name in a web API call) | **block**, held (403 only, since 2026-12-07; in `BURNIN_ENFORCE_IDS`) |
@@ -655,13 +655,13 @@ tested in the `php_upload_progress` files, 10029 in
     go through ServiceInputProcessor. SOAP is read (element names) though
     ext/soap maps only the elements its WSDL declares.
   - Shares 10027's per-request context and runs right after it.
-  - Burn-in and promotion: `is_rest_path` takes any `/rest/…/v<n>/` path,
-    Magento or not (PostgREST's `/rest/v1/`), and the XML tags fire on any
-    REST value mentioning `<!ENTITY`, so the burn-in read checks each hit's
-    host is a Magento shop. A promotion to block must add `"10038"` to
-    `cfm.lua`'s `BURNIN_ENFORCE_IDS` in the same change: unenforced in the
-    burn-in pass (every Magento SOAP body is read there), its block would end
-    that pass before 10030 and the early 10028 / 10034 / 10031 / 10033.
+  - `is_rest_path` takes any `/rest/…/v<n>/` path, Magento or not
+    (PostgREST's `/rest/v1/`), and the XML tags fire on any REST value
+    mentioning `<!ENTITY`: that is where a false positive would come from.
+    The logonly burn-in saw only attacks (`SOURCE_DATA`), so it blocks since
+    2026-12-27, its ban held (`RULE_10038 = 0`). The block is recorded after the
+    armed families (`hold()` in `cfm_waf.lua`), and `"10038"` is in `cfm.lua`'s
+    `BURNIN_ENFORCE_IDS`: every Magento SOAP body is read in that pass.
 - **10039 Magento SessionReaper** (CVE-2025-54236): unauthenticated
   nested deserialization in `ServiceInputProcessor::getConstructorData` that
   lets a web API call set the session config's save path, so PHP loads and

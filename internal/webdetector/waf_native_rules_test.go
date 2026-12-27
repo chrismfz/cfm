@@ -88,20 +88,20 @@ var nativeVocab = map[string]map[string]int{
 		"cut_query": 7, "basename": 7, "trim_tilde": 7},
 	"operator": {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2, "prefix": 2, "suffix": 2, "lines": 8},
 	"check": {"php_file_start": 1, "php_short_echo": 2, "php_opener_loose": 2, "php_short_tag": 3, "php_short_tag_code": 3,
-		"php_char_pool": 4, "php_eval_loader_b64": 4, "php_concat_call": 4, "php_decode_chain": 4,
+		"php_char_pool": 4, "php_decode_chain": 4,
 		"php_webshell_score": 5, "obfuscation_score": 5, "php_numeric_xor": 5,
 		"upload_filename": 6, "multipart_filenames": 6, "zip_php_entry": 6,
 		"ip_host": 7, "ua_fetch_metadata": 7,
-		"long_path_segment": 8, "raw_path_dotdot": 8, "range_abuse": 8, "content_type_anomaly": 8, "php2shell_boundary": 8,
+		"long_path_segment": 8, "raw_path_dotdot": 8, "content_type_anomaly": 8, "php2shell_boundary": 8,
 		"bad_ua_score": 8, "shellshock_header": 8, "smuggling_lengths": 8, "header_flood": 8, "oversized_auth": 8,
 		"path_no_data_uri": 9, "cmd_param": 9, "cmd_payload_semi": 9, "cmd_payload_pipe_wget": 9, "cmd_payload_pipe_curl": 9,
 		"cmd_payload_pipe_bash": 9, "cmd_payload_pipe_sh": 9, "cmd_payload_backtick": 9, "php_code_args": 9, "lfi_abs": 9,
 		"oast_host": 9, "debug_toggles": 9,
 		"string_tautology": 10, "number_tautology": 10, "union_operand": 10, "superglobal_key": 10, "b64_injection": 10, "xxe": 10,
 		"java_text": 10, "java_body": 10, "lookup_strong": 10, "lookup_weak": 10, "lookup_header_strong": 10, "lookup_header_weak": 10,
-		"control_query": 10, "control_body": 10, "crlf": 10, "request_line": 10, "utf8_query": 10, "utf8_body": 10,
+		"control_query": 10, "control_body": 10, "crlf": 10, "request_line": 10,
 		"dword_address": 10, "tunnel_host": 10, "xss_body": 10, "shell_write": 10,
-		"php_object": 11, "php_object_login": 11, "plugin_dropper": 11, "admin_action": 11, "cart_crawl": 11, "litespeed_cookie": 11,
+		"php_object": 11, "php_object_login": 11, "plugin_dropper": 11, "cart_crawl": 11, "litespeed_cookie": 11,
 		"revslider": 11, "w3tc_comment": 11, "post_smtp": 11, "fusion_builder": 11, "kirki_password": 11, "gf_uploader": 11,
 		"batch_route": 11, "batch_oversize": 11, "gravity_smtp": 11, "pys_cookie": 11, "pys_session": 11, "pagename_traversal": 11,
 		"reset_preview": 11, "reset_preview_login": 11, "translation_ids": 11, "fabrik_eval": 11, "drupal_render": 11, "rocket_beacon": 11,
@@ -140,7 +140,7 @@ var nativeTextTargets = map[string]bool{
 var nativeRequestChecks = map[string]bool{
 	"bad_ua_score": true, "shellshock_header": true, "smuggling_lengths": true, "header_flood": true, "oversized_auth": true,
 	"lookup_header_strong": true, "lookup_header_weak": true, "crlf": true,
-	"php_object": true, "php_object_login": true, "plugin_dropper": true, "admin_action": true, "cart_crawl": true, "litespeed_cookie": true,
+	"php_object": true, "php_object_login": true, "plugin_dropper": true, "cart_crawl": true, "litespeed_cookie": true,
 	"revslider": true, "w3tc_comment": true, "post_smtp": true, "fusion_builder": true, "kirki_password": true, "gf_uploader": true,
 	"batch_route": true, "batch_oversize": true, "gravity_smtp": true, "pys_cookie": true, "pys_session": true, "pagename_traversal": true,
 	"reset_preview": true, "reset_preview_login": true, "translation_ids": true, "fabrik_eval": true, "drupal_render": true, "rocket_beacon": true,
@@ -153,13 +153,13 @@ var nativeRequestChecks = map[string]bool{
 
 // nativeHeadChecks: the others that only a rule of phase `request` may ask.
 var nativeHeadChecks = map[string]bool{
-	"long_path_segment": true, "raw_path_dotdot": true, "range_abuse": true, "content_type_anomaly": true, "php2shell_boundary": true,
+	"long_path_segment": true, "raw_path_dotdot": true, "content_type_anomaly": true, "php2shell_boundary": true,
 	"path_no_data_uri": true, "cmd_param": true, "cmd_payload_semi": true, "cmd_payload_pipe_wget": true,
 	"cmd_payload_pipe_curl": true, "cmd_payload_pipe_bash": true, "cmd_payload_pipe_sh": true, "cmd_payload_backtick": true,
 	"php_code_args": true, "lfi_abs": true, "oast_host": true, "debug_toggles": true,
 	"string_tautology": true, "number_tautology": true, "union_operand": true, "superglobal_key": true, "b64_injection": true, "xxe": true,
 	"java_text": true, "java_body": true, "lookup_strong": true, "lookup_weak": true, "control_query": true, "control_body": true,
-	"request_line": true, "utf8_query": true, "utf8_body": true, "dword_address": true, "tunnel_host": true, "xss_body": true, "shell_write": true, "ssrf_address": true}
+	"request_line": true, "dword_address": true, "tunnel_host": true, "xss_body": true, "shell_write": true, "ssrf_address": true}
 
 // nativeLists: the lists a check reads, each with whether its strings are by tag.
 var nativeLists = map[string]map[string]bool{
@@ -674,8 +674,7 @@ var nativeDeepRules = map[int]bool{415: true}
 
 // nativeWebshellRules: those whose twin reads php_webshell_max_scan_len.
 var nativeWebshellRules = map[int]bool{
-	421: true, 422: true, 423: true, 424: true, 425: true, 430: true, 431: true, 432: true,
-	433: true, 434: true, 435: true, 436: true, 437: true, 438: true, 404: true, 439: true,
+	431: true, 434: true, 436: true, 437: true, 438: true, 404: true, 439: true,
 }
 
 // nativeBodyRules: those whose twin reads all the body it is given.
@@ -1390,8 +1389,8 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "610", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "417", "421", "422", "423", "424", "425", "430", "431", "432", "433", "434", "435", "436", "437", "438", "439", "602", "612",
-		"301", "303", "304", "305", "307", "309", "318", "319", "322", "323", "324", "325", "326", "327", "328", "330", "331", "334", "601", "605", "606", "611", "701", "702"}
+	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "417", "431", "434", "436", "437", "438", "439", "602", "612",
+		"301", "303", "304", "305", "307", "309", "318", "319", "322", "323", "324", "325", "326", "327", "328", "330", "331", "334", "601", "605", "606", "701", "702"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

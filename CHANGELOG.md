@@ -23,7 +23,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Added
 
 - **A WAF rule on a request can be tried at `native`.** `native_source = { [104] =
-  "native" }` in a node's `cfm_waf_config.lua` was refused for the 119 rules that
+  "native" }` in a node's `cfm_waf_config.lua` was refused for the 116 rules that
   cfm-edge's engine answers at the start of a request. Now it works: when the engine finds
   nothing on the request, the rule's Lua check does not run (one such request in 64 still
   runs both and compares them). When any rule hits, or the engine cannot answer, the Lua
@@ -52,12 +52,35 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   server; on orion they were a third of all alerts. They keep a line in
   `cfm.smtp.log` (`signal=http_self`, with the URLs). SMTP and SSH to the server
   itself count as before. In that log `peers=` is now `dsts=`, with counts.
+- **Five WAF rules now block instead of asking for a challenge or only logging:**
+  Shellshock (308), a shell command in a `cmd=` value (310), SQL in a proxy header
+  (321), Log4Shell (328) and Magento's CosmicSting (10038). In the logs we keep, only
+  scanners tripped them. None of them bans: `RULE_<id> = 1` in `[waf_security]` does.
+- **Post SMTP's rule (10007) no longer bans.** The request still gets its 403.
+- **Script markup posted in a form (330) now gets a challenge.** It only logged
+  before. A request from the site's own pages, with an API key header or to
+  `/xmlrpc.php` is let through: every legitimate hit was one of those.
+- **Hidden PHP in a request body (431, 434, 436) now gets a challenge.** They only
+  logged before, without a hit on our nodes. They catch PHP inside a JSON or text body,
+  which other rules may miss. A visitor who has passed the challenge gets a 403 instead,
+  without a ban; `RULE_<id> = 1` in `[waf_security]` bans.
+
+### Removed
+- **Twelve WAF rules that never earned a promotion:** 421 to 425, 430, 432, 433, 435, 503,
+  610 and 611. Eleven only logged and 611 was already off. PHP in uploads and in raw
+  bodies is still blocked by 401, 402, 404, 415 and 416. No longer seen: some dropper
+  shapes inside JSON, and a stored XSS that drives an administrator's browser (503).
+  The ids stay reserved, and an old line for them in `cfm_waf_config.lua` is ignored
+  (`docs/waf.md` "Rules removed"). An exclude for a country or an ASN that names one of
+  them keeps its other rules.
 
 ### Fixed
 - **The outbound sentinel almost never found the process behind a burst** (92 of
   1973 alerts on orion). The kernel handed it each connection up to a second
   late, when it was already closed; it now gets them at once, and looks several
   times while the burst builds up.
+- **WP All Import uploads are no longer blocked.** Rule 333 took the settings inside a
+  product export for an attack. An object in any other part of the request still blocks.
 
 ## 2026.12.27
 

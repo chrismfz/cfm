@@ -1,4 +1,4 @@
--- Tests for the WAF_BACKDOOR detector family (rules 430-438, all three tiers).
+-- Tests for the WAF_BACKDOOR detector family (rules 431, 434, 436-438).
 -- Source workload: captured 2026-05-19 PHP webshell deployed as
 -- /home/<user>/public_html/wp-content/themes/bridge/includes/radio.php —
 -- char-pool obfuscator output with %PDF- polyglot prefix and a 5KB
@@ -47,19 +47,6 @@ local function ctx(body, ct)
   }
 end
 
--- A long base64-shaped string for the eval-loader test — 256 chars of
--- alphanumerics with a few '+' / '/' so it parses as base64.
-local function long_b64(n)
-  n = n or 256
-  local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  local out = {}
-  for i = 1, n do
-    local idx = ((i * 7 + 3) % #alphabet) + 1
-    out[i] = alphabet:sub(idx, idx)
-  end
-  return table.concat(out)
-end
-
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Shipped-default mode regression. rule 437 (encoded `<?php` opener) was split
 -- into 437 + 438 (base64) on 2026-07-02; audit F16 then NARROWED 437 to the JS
@@ -77,99 +64,19 @@ do
         "437 shipped default mode is challenge_v2")
   check(snap.rule_php_encoded_opener_b64 == "block",
         "438 shipped default mode is block")
-  -- 430 and 432 both stay logonly. 430: hand-written `AddType x-httpd-php` is a
-  -- legit shared-hosting directive (needs prose-gating first). 432: WAF_BACKDOOR
-  -- is high-risk, so a challenge here converts to block for cleared clients and
-  -- (BACKDOOR autoblock-armed) can 6h-ban a logged-in customer uploading a PDF
-  -- containing literal <?php — promote only after excluding post-clearance
-  -- converted hits from the autoblock feed. Pin both so a change is deliberate.
-  check(snap.rule_php_polyglot_full_body == "logonly",
-        "432 stays logonly (post-clearance→BACKDOOR autoblock chain)")
-  check(snap.rule_htaccess_poisoning == "logonly",
-        "430 stays logonly (AddType FP surface in shared hosting)")
-end
-
--- ─────────────────────────────────────────────────────────────────────────────
--- 430 — .htaccess / .user.ini poisoning
--- ─────────────────────────────────────────────────────────────────────────────
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_htaccess_poisoning", "block")
-
-  local hit, reason, _ttl, action = waf.check(ctx(
-    "AddType application/x-httpd-php .jpg .gif .png"))
-  check(hit == true,                                "430 AddType — hit=true")
-  check(reason == "WAF_BACKDOOR:HTACCESS_ADDTYPE_PHP", "430 AddType — reason")
-  check(action == "block",                          "430 AddType — action=block")
-end
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_htaccess_poisoning", "challenge")
-
-  local hit, reason = waf.check(ctx("SetHandler application/x-httpd-php\n"))
-  check(hit == true,                                  "430 SetHandler — hit=true")
-  check(reason == "WAF_BACKDOOR:HTACCESS_SETHANDLER_PHP", "430 SetHandler — reason")
-end
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_htaccess_poisoning", "challenge")
-
-  local hit, reason = waf.check(ctx("php_value auto_prepend_file /tmp/shell.php"))
-  check(hit == true,                                "430 auto_prepend — hit=true")
-  check(reason == "WAF_BACKDOOR:HTACCESS_AUTO_PREPEND", "430 auto_prepend — reason")
-end
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_htaccess_poisoning", "challenge")
-
-  -- .user.ini shape — no Apache wrapper
-  local hit, reason = waf.check(ctx("auto_prepend_file = /tmp/.cache/shell.php"))
-  check(hit == true,                              "430 user.ini — hit=true")
-  check(reason == "WAF_BACKDOOR:USER_INI_AUTO_PREPEND", "430 user.ini — reason")
-end
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_htaccess_poisoning", "block")
-
-  local hit, reason = waf.check(ctx("Options +ExecCGI"))
-  check(hit == true,                             "430 ExecCGI — hit=true")
-  check(reason == "WAF_BACKDOOR:HTACCESS_EXEC_CGI", "430 ExecCGI — reason")
-end
-
--- Negative: legit .htaccess with rewrite rules + cache headers (WP / WP-Rocket)
-do
-  disable_all_rules()
-  waf.set_rule("rule_htaccess_poisoning", "block")
-
-  local hit = waf.check(ctx([[
-RewriteEngine On
-RewriteBase /
-RewriteRule ^index\.php$ - [L]
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteCond %{REQUEST_FILENAME} !-d
-RewriteRule . /index.php [L]
-
-<IfModule mod_expires.c>
-  ExpiresActive On
-  ExpiresByType image/jpeg "access plus 1 year"
-  AddType image/svg+xml svg
-</IfModule>
-]]))
-  check(hit ~= true, "430 negative — legit WP .htaccess does not fire")
-end
-
--- Negative: legit AddType for fonts (no x-httpd-php)
-do
-  disable_all_rules()
-  waf.set_rule("rule_htaccess_poisoning", "block")
-
-  local hit = waf.check(ctx("AddType application/font-woff .woff\n"))
-  check(hit ~= true, "430 negative — AddType for fonts does not fire")
+  -- 431, 434 and 436: challenge_v2 since 2026-12-27.
+  for _, k in ipairs({ "rule_php_char_pool_obfuscation", "rule_php_superglobal_callable", "rule_php_decode_chain" }) do
+    check(snap[k] == "challenge_v2", k .. " shipped default mode is challenge_v2 (got " .. tostring(snap[k]) .. ")")
+  end
+  -- Removed 2026-12-27: no mode, no id, and an operator's leftover line is ignored.
+  for id, k in pairs({ [421] = "rule_php_split_string_canary", [422] = "rule_php_dropper_wget_curl",
+                       [423] = "rule_php_dropper_markers", [424] = "rule_php_filesize_recon",
+                       [425] = "rule_php_touch_antiforensic", [430] = "rule_htaccess_poisoning",
+                       [432] = "rule_php_polyglot_full_body", [433] = "rule_php_eval_loader_b64",
+                       [435] = "rule_php_concat_funcname_eval", [503] = "rule_wp_admin_cross_screen",
+                       [610] = "rule_range_abuse", [611] = "rule_bad_utf8" }) do
+    check(snap[k] == nil and waf.rule_id_for(k) == nil, id .. " is removed")
+  end
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -219,116 +126,6 @@ do
 
   local hit = waf.check(ctx([[<?php $merged = $a[0].$b[0].$c[0];]]))
   check(hit ~= true, "431 negative — different-variable accesses do not fire")
-end
-
--- ─────────────────────────────────────────────────────────────────────────────
--- 432 — full-body polyglot (magic-byte prefix + PHP opener anywhere)
--- ─────────────────────────────────────────────────────────────────────────────
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "block")
-
-  -- Verbatim head from the captured radio.php
-  local body = "%PDF-\n%PDF-\n<?php\n$x = 1;\n"
-  local hit, reason, _ttl, action = waf.check(ctx(body, "application/pdf"))
-  check(hit == true,                          "432 PDF polyglot — hit=true")
-  check(reason == "WAF_BACKDOOR:POLYGLOT_DEEP_PDF", "432 PDF polyglot — reason")
-  check(action == "block",                    "432 PDF polyglot — action=block")
-end
-
--- JPEG polyglot — magic bytes + <?php at offset > 64
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "challenge")
-
-  local padding = string.rep("A", 100) -- push <?php past the 64-byte window
-  local body = "\xff\xd8\xff\xe0" .. padding .. "<?php system($_GET['c']); ?>"
-  local hit, reason = waf.check(ctx(body, "image/jpeg"))
-  check(hit == true,                          "432 JPEG deep — hit=true")
-  check(reason == "WAF_BACKDOOR:POLYGLOT_DEEP_JPEG", "432 JPEG deep — reason")
-end
-
--- PNG polyglot
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "challenge")
-
-  local body = "\x89PNG\r\n\x1a\n" .. string.rep("\x00", 50) .. "<?=`id`;?>"
-  local hit, reason = waf.check(ctx(body, "image/png"))
-  check(hit == true,                          "432 PNG short-tag — hit=true")
-  check(reason == "WAF_BACKDOOR:POLYGLOT_DEEP_PNG", "432 PNG short-tag — reason")
-end
-
--- ZIP/JAR polyglot
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "challenge")
-
-  local body = "PK\x03\x04" .. string.rep("z", 80) .. "<?php eval($_POST['c']); ?>"
-  local hit, reason = waf.check(ctx(body, "application/zip"))
-  check(hit == true,                          "432 ZIP polyglot — hit=true")
-  check(reason == "WAF_BACKDOOR:POLYGLOT_DEEP_ZIP", "432 ZIP polyglot — reason")
-end
-
--- Case-insensitive: `<?PHP` (uppercase) is valid PHP per spec and must match
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "challenge")
-
-  local body = "%PDF-\n%PDF-\n<?PHP system($_GET['c']); ?>"
-  local hit, reason = waf.check(ctx(body, "application/pdf"))
-  check(hit == true,                          "432 case-insensitive <?PHP — hit=true")
-  check(reason == "WAF_BACKDOOR:POLYGLOT_DEEP_PDF", "432 case-insensitive <?PHP — reason")
-end
-
--- Negative: PHP in body but NO magic byte prefix
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "challenge")
-
-  local hit = waf.check(ctx("<?php echo 'hi'; ?>"))
-  check(hit ~= true, "432 negative — PHP with no magic prefix does not fire")
-end
-
--- Negative: legit JPEG without PHP
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "challenge")
-
-  local hit = waf.check(ctx("\xff\xd8\xff\xe0" .. string.rep("\x00", 200), "image/jpeg"))
-  check(hit ~= true, "432 negative — clean JPEG does not fire")
-end
-
--- FP regression: a bare 3-byte `<?=` collision inside legit binary must NOT
--- fire. WebP/JPEG product photos statistically contain the sequence
--- 3C 3F 3D; before the has_php_short_echo guard this tripped POLYGLOT_DEEP_*
--- (and rule 402 UPLOAD_PHP_TAG — the 2026-06-04 e-vafeiadis.gr report).
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "block")
-
-  -- RIFF/WebP magic + binary with a bare `<?=` followed by non-PHP bytes
-  local body = "RIFF" .. string.rep("\x9c", 60) .. "<?=" .. "\xff\x00\x9a\xe1"
-  local hit = waf.check(ctx(body, "image/webp"))
-  check(hit ~= true, "432 FP — bare <?= in WebP binary (no PHP context) does not fire")
-
-  -- JPEG variant: `<?=` followed by high bytes (not an expression start)
-  local body2 = "\xff\xd8\xff\xe0" .. string.rep("\x00", 80) .. "<?=\x80\x81"
-  local hit2 = waf.check(ctx(body2, "image/jpeg"))
-  check(hit2 ~= true, "432 FP — <?= + high-byte in JPEG does not fire")
-end
-
--- Positive: a real short-echo webshell appended after image magic still fires
--- (the `<?=` short tag must survive the guard when followed by a superglobal).
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_polyglot_full_body", "challenge")
-
-  local body = "\xff\xd8\xff\xe0" .. string.rep("A", 100) .. "<?=$_GET['c'];?>"
-  local hit, reason = waf.check(ctx(body, "image/jpeg"))
-  check(hit == true,                               "432 short-echo superglobal — hit=true")
-  check(reason == "WAF_BACKDOOR:POLYGLOT_DEEP_JPEG", "432 short-echo superglobal — reason")
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -446,19 +243,15 @@ end
 
 -- All-rules-on guard: with the FULL upload/backdoor body family enabled, a
 -- realistic plugin-zip install must still pass clean — i.e. no UNexempted
--- rule (404 webshell-body, 412 polyglot, 421-425 droppers, 437 opener, …)
+-- rule (404 webshell-body, 412 polyglot, 431 char pool, 437 opener, …)
 -- re-introduces the FP. The same upload on a public path stays blocked.
 do
   disable_all_rules()
   for _, r in ipairs({
     "rule_upload_filename", "rule_upload_content", "rule_upload_obfuscation",
     "rule_php_webshell_body", "rule_polyglot_upload",
-    "rule_php_split_string_canary", "rule_php_dropper_wget_curl",
-    "rule_php_dropper_markers", "rule_php_filesize_recon",
-    "rule_php_touch_antiforensic", "rule_htaccess_poisoning",
-    "rule_php_char_pool_obfuscation", "rule_php_polyglot_full_body",
-    "rule_php_eval_loader_b64", "rule_php_superglobal_callable",
-    "rule_php_concat_funcname_eval", "rule_php_decode_chain",
+    "rule_php_char_pool_obfuscation", "rule_php_superglobal_callable",
+    "rule_php_decode_chain",
     "rule_php_encoded_opener", "rule_php_encoded_opener_b64",
   }) do waf.set_rule(r, "block") end
 
@@ -472,89 +265,6 @@ do
   -- sanity: the same upload on a public path IS blocked (family is live)
   check(waf.check(ctx(body, MP)) == true,
         "carve-out all-on — same upload on a public path is blocked")
-end
-
--- ─────────────────────────────────────────────────────────────────────────────
--- 433 — variable-fed eval-loader with >=200-char base64 literal
--- ─────────────────────────────────────────────────────────────────────────────
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_eval_loader_b64", "block")
-
-  -- Shape from the captured sample (reduced)
-  local payload = long_b64(300)
-  local body = [[<?php $K = "]] .. payload .. [["; eval($A($B($K)));]]
-  local hit, reason, _ttl, action = waf.check(ctx(body))
-  check(hit == true,                          "433 captured-shape — hit=true")
-  check(reason == "WAF_BACKDOOR:EVAL_LOADER_B64", "433 captured-shape — reason")
-  check(action == "block",                    "433 captured-shape — action=block")
-end
-
--- assert() variant — `assert($f($payload))` is the modern eval-evader
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_eval_loader_b64", "challenge")
-
-  local body = [[<?php assert($d("]] .. long_b64(220) .. [[")); ]]
-  -- assert($d( — argument starts with $varname-call → matches
-  local hit, reason = waf.check(ctx(body))
-  check(hit == true,                          "433 assert+var — hit=true")
-  check(reason == "WAF_BACKDOOR:EVAL_LOADER_B64", "433 assert+var — reason")
-end
-
--- call_user_func variant
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_eval_loader_b64", "challenge")
-
-  local body = [[<?php $p = "]] .. long_b64(220) .. [["; call_user_func($f, $p);]]
-  local hit, reason = waf.check(ctx(body))
-  check(hit == true,                          "433 call_user_func — hit=true")
-  check(reason == "WAF_BACKDOOR:EVAL_LOADER_B64", "433 call_user_func — reason")
-end
-
--- Underscore-containing variable name — `[%w_]+` fix pin.
--- `eval($my_decode($payload))` must fire; `%w+` would truncate at `_` and miss it.
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_eval_loader_b64", "challenge")
-
-  local body = [[<?php eval($my_decode("]] .. long_b64(220) .. [[")); ]]
-  local hit, reason = waf.check(ctx(body))
-  check(hit == true,                          "433 underscore-var eval — hit=true")
-  check(reason == "WAF_BACKDOOR:EVAL_LOADER_B64", "433 underscore-var eval — reason")
-end
-
--- Negative: eval() with LITERAL function name (not variable)
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_eval_loader_b64", "challenge")
-
-  -- eval(base64_decode("...")) — literal function name, not variable
-  local body = [[<?php eval(base64_decode("]] .. long_b64(220) .. [[")); ]]
-  local hit = waf.check(ctx(body))
-  check(hit ~= true, "433 negative — eval with literal funcname does not fire (rule targets variable-fed shape)")
-end
-
--- Negative: variable-call eval but no large base64 literal
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_eval_loader_b64", "challenge")
-
-  local body = [[<?php eval($a($b("hello"))); ]]
-  local hit = waf.check(ctx(body))
-  check(hit ~= true, "433 negative — short literal does not fire")
-end
-
--- Negative: large base64 string by itself (no eval / assert / cuf)
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_eval_loader_b64", "challenge")
-
-  local body = [[<?php $token = "]] .. long_b64(300) .. [["; echo $token;]]
-  local hit = waf.check(ctx(body))
-  check(hit ~= true, "433 negative — base64 token without eval-loader does not fire")
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -606,68 +316,6 @@ do
 
   local hit = waf.check(ctx([==[<?php $config[$_GET['key']] = "value";]==]))
   check(hit ~= true, "434 negative — superglobal as array key does not fire")
-end
-
--- ─────────────────────────────────────────────────────────────────────────────
--- 435 — concatenated function-name eval
--- ─────────────────────────────────────────────────────────────────────────────
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_concat_funcname_eval", "block")
-
-  local hit, reason, _ttl, action = waf.check(ctx([[<?php $a = "sys" . "tem"; $a($_GET['c']);]]))
-  check(hit == true,                                "435 sys+tem — hit=true")
-  check(reason == "WAF_BACKDOOR:CONCAT_FUNCNAME_CALL", "435 sys+tem — reason")
-  check(action == "block",                          "435 sys+tem — action=block")
-end
-
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_concat_funcname_eval", "challenge")
-
-  local hit, reason = waf.check(ctx([[<?php $f = 'ev' . 'al'; $f($payload);]]))
-  check(hit == true,                                "435 ev+al — hit=true")
-  check(reason == "WAF_BACKDOOR:CONCAT_FUNCNAME_CALL", "435 ev+al — reason")
-end
-
--- Case-insensitive: %a in Lua patterns matches BOTH upper and lower case,
--- so an uppercase / mixed-case obfuscator output ("SYS" . "TEM") must still fire.
--- Captured here as an executable assertion of that semantic.
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_concat_funcname_eval", "challenge")
-
-  local hit, reason = waf.check(ctx([[<?php $X = "SYS" . "TEM"; $X("/usr/bin/id");]]))
-  check(hit == true,                                "435 uppercase — hit=true")
-  check(reason == "WAF_BACKDOOR:CONCAT_FUNCNAME_CALL", "435 uppercase — reason")
-end
-
--- Negative: short string concat but variable NEVER invoked
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_concat_funcname_eval", "challenge")
-
-  local hit = waf.check(ctx([[<?php $name = "John" . "Doe"; echo $name; ?>]]))
-  check(hit ~= true, "435 negative — concat with no invocation does not fire")
-end
-
--- Negative: path concat with `/` — disqualified by alpha-only character class
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_concat_funcname_eval", "challenge")
-
-  local hit = waf.check(ctx([[<?php $base = "/var" . "/log"; $base("foo");]]))
-  check(hit ~= true, "435 negative — path concat does not fire (has '/')")
-end
-
--- Negative: legit dynamic method invocation (template-engine method dispatch)
-do
-  disable_all_rules()
-  waf.set_rule("rule_php_concat_funcname_eval", "challenge")
-
-  local hit = waf.check(ctx([[<?php $method = "render" . "Page"; $obj->$method();]]))
-  check(hit ~= true, "435 negative — method call $obj->$var() does not fire")
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -864,31 +512,32 @@ do
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
--- Integration: the captured radio.php sample triggers all three of 431, 432, 433.
--- Severity aggregation picks the strongest action; multiple rule_ids in `hits`.
+-- 431, 434 and 436 as shipped: a challenge; after clearance a block (their family
+-- is high-risk), which waf_security would ban for: TestWAFSecurityRuleHolds holds it.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 do
-  disable_all_rules()
-  waf.set_rule("rule_php_char_pool_obfuscation", "challenge")
-  waf.set_rule("rule_php_polyglot_full_body",    "challenge")
-  waf.set_rule("rule_php_eval_loader_b64",       "block")
-
-  -- Reduced verbatim from the captured radio.php (PDF magic + char-pool + eval-loader).
-  local payload = long_b64(400)
-  local body = "%PDF-\n%PDF-\n<?php\n" ..
-    [[$t_Ohw = "8Njlp26zFZ1PYvUsnckDOX5JdhCwMSRafLi0bqeQo4WxtBrTAu3IEm7VHG_K9gy";]] .. "\n" ..
-    [[$IDC3B = $t_Ohw[61].$t_Ohw[7].$t_Ohw[34].$t_Ohw[16].$t_Ohw[32];]] .. "\n" ..
-    [[$K1YIr = "]] .. payload .. [[";]] .. "\n" ..
-    [[eval($IDC3B($CVOor($K1YIr)));]]
-  local hit, _reason, _ttl, action, hits = waf.check(ctx(body, "application/pdf"))
-  check(hit == true,                                        "integration — captured sample hits")
-  check(action == "block",                                  "integration — block wins severity aggregation")
-  check(type(hits) == "table" and #hits >= 3,               "integration — at least three rules recorded (got " .. (type(hits) == "table" and #hits or "?") .. ")")
+  local shipped = { [431] = { "rule_php_char_pool_obfuscation", "CHAR_POOL_BUILDER", "{\"c\":\"$t[61].$t[7].$t[34]\"}" },
+                    [434] = { "rule_php_superglobal_callable", "SG_GET_CALL", "{\"c\":\"$_GET['c']($_GET['p']);\"}" },
+                    [436] = { "rule_php_decode_chain", "DECODE_CHAIN", "{\"c\":\"gzinflate(base64_decode(strrev($p)))\"}" } }
+  for id, t in pairs(shipped) do
+    disable_all_rules()
+    waf.set_rule(t[1], "challenge_v2")
+    local hit, reason, _, action, _, rid = waf.check(ctx(t[3], "application/json"))
+    check(hit == true and rid == id and reason == "WAF_BACKDOOR:" .. t[2] and action == "challenge_v2",
+          id .. " challenges PHP in a JSON body (got " .. tostring(reason) .. " " .. tostring(action) .. ")")
+    check(waf.post_clearance_action(action, reason) == "block", id .. ": a cleared client's hit is a block")
+    -- a code editor's save and a plugin upload are not read
+    for _, u in ipairs({ { "/wp-json/code-snippets/v1/snippets", "" }, { "/wp-admin/update.php", "action=upload-plugin" } }) do
+      local c = ctx(t[3], "application/json")
+      c.uri, c.args = u[1], u[2]
+      check(waf.check(c) ~= true, id .. " stands down on " .. u[1])
+    end
+  end
 end
 
 if fails > 0 then
   io.stderr:write(string.format("FAILED %d tests\n", fails))
   os.exit(1)
 end
-print("ok: cfm_waf backdoor tests (430-438)")
+print("ok: cfm_waf backdoor tests (431, 434, 436-438)")

@@ -108,7 +108,7 @@ local CFG = {
                                        -- served; FP cost unchanged (a real
                                        -- user's solve still passes — absence
                                        -- never convicts, D5b).
-  rule_xss_body        = "logonly",      -- explicit markup in a POST body (attribute breakout `" onmouseover=`, `<script` tag, a tag carrying an event handler; `javascript:` dropped 2026-10-24, it was 99.8% of the hits and all noise), not with a WordPress login cookie or an Authorization header, or on /wp-admin/ (not admin-ajax / admin-post), /administrator/, LHC's /site_admin/ or a cPanel /cpsess<N>/ path on a cpanel./whm./webmail. host. Visibility only: rule 302 reads the path and query, and a stored-XSS payload in a form field (LHC's chat email field, 2026-10-22) passed unseen. Logonly through burn-in; page builders and editors post markup legitimately.
+  rule_xss_body        = "challenge_v2", -- explicit markup in a POST body (attribute breakout `" onmouseover=`, `<script` tag, a tag carrying an event handler; `javascript:` dropped 2026-10-24, it was 99.8% of the hits and all noise), not with a WordPress login cookie or an Authorization header, or on /wp-admin/ (not admin-ajax / admin-post), /administrator/, LHC's /site_admin/ or a cPanel /cpsess<N>/ path on a cpanel./whm./webmail. host, nor (2026-12-27) from the site's own pages (a same-site Referer / Origin) or a program with an API key or signature header. Rule 302 reads the path and query, and a stored-XSS payload in a form field (LHC's chat email field, 2026-10-22) passed unseen. Logonly 2026-10-22..12-27: every legitimate hit (editors, shop admins) came from the site's own page, the scanners sent no Referer. It arms no ban (the family has no block rule), and is logonly for a client with clearance.
   rule_shell_write_exec = "block",  -- rule 331: a shell command in the args OR body that writes an executable file into the site (wget/curl -O x.php, curl -O of a .php URL, echo|base64 -d|cat … > x.php) or backdates one (touch -d/-t/-r). Rules 310-317 read the query only: the tophair.gr webshell terminal (/?dark&term=1, 2026-10-08) POSTed exactly these and nothing matched. Block since 2026-12-06 (logonly 2026-10..12: every hit an exploit from datacenter or proxy IPs, one per site: `{source}<?=`echo` template injection, the WP Project Manager `|system` RCE, pearcmd config-create; none from a Greek ISP). Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_331 = 0; a tutorial pasted into a comment could still carry one), so the check runs in the late group, before 417; family WAF_RCE.
   rule_php_code_args   = "block",    -- rule 332: PHP source in the query string: a call to a file writer / code runner (file_put_contents, fopen, fwrite, eval, system, shell_exec, assert, include, call_user_func, …, or one named from 'pi'.'eces') with something only PHP source carries (<?php / <?=, a superglobal, a decoder such as base64_decode(, `$x=`, `;return`, `'.'`, a chr() chain). The eval-style RCEs of Fabrik (dmkomotinis.gr, 2026-11-12), ThinkPHP, SPIP, Magento, Drupal: 320 reads only shell / jndi markers, and the body scanners never read the query. Promoted logonly→block 2026-11-17 (burn-in: 44 hits / 34 IPs in 7 days on 8 nodes, every one an exploit, 0 FP); family WAF_RCE, armed (6h ban).
   rule_sqli            = "block",      -- cheap SQLi signatures + DBMS-unique blind primitives (promoted challenge→block 2026-07 after a clean 6-server FP review: 24/24 TP, 0 FP)
@@ -143,7 +143,6 @@ local CFG = {
   rule_auth_wp_checks     = "challenge_v2", -- HEAD wp-login (qualified/repeated), no UA+Referer POST wp-login
                                          -- rollout: start this rule in "logonly" to baseline HEAD noise,
                                          -- then promote to "challenge" after validating logs.
-  rule_wp_admin_cross_screen = "logonly", -- rule 503: a logged-in WordPress privileged action (the user screens incl. users.php's GET role change, update.php upload-plugin/upload-theme, plugin activation, the admin-ajax file editor and plugin install/activate, REST writes to /wp/v2/users and /wp/v2/plugins) that did not come from its own form: a same-host Referer from another screen or the front end, Fetch Metadata of a script (fetch/XHR, iframe), cross-site, or a navigation no click started; and a GET of a nonce-bearing screen by fetch/XHR or into an iframe. The stored-XSS kill chain of tophair.gr (2026-10-06): the order screen's script created an administrator and uploaded a backdoor plugin from staff's own browser. Logonly through burn-in; the IP is the victim's, so a block promotion must hold the autoblock (HoldAutoblock).
   rule_wc_cart_get_crawl  = "challenge_v2", -- rule 530 (challenge_v2 since 2026-12-15, the NO_REFERER tag only, never a named in-app browser's; CRAWLER, XSITE and in-app stay logonly): a GET/HEAD with add-to-cart=<id> (WooCommerce adds to the cart and writes a session for it) from a crawler UA, or from a browser UA with no same-site Referer / Fetch Metadata and no WooCommerce session or login cookie (tags CRAWLER / NO_REFERER / XSITE). ~265k a day on six nodes (2026-11-17), mostly meta-externalagent; every tag is client-authored, so no ban and no block: since 2026-11-24 the CRAWLER tag gets cfm.lua's 301 without add-to-cart (wc_cart_crawl_redirect below); since 2026-12-15 NO_REFERER is challenged (one-page residential farms, ~100k a day on seven nodes, none of their addresses a person who solved with input), XSITE and in-app stay measurement only.
   rule_wc_wishlist_get_crawl = "logonly", -- rule 531: 530's crawl on the wishlist link, a GET/HEAD with add_to_wishlist=<id> (YITH WooCommerce Wishlist; each request runs the shop, uncached unless the micro tier is armed), same stand-downs and tags (CRAWLER / NO_REFERER / XSITE). Stands aside when 530 tagged the request (a link carrying both fields is 530's). Logonly through burn-in: docs/waf.md "Rule 531" says what it must answer. No redirect for CRAWLER. Every tag is client-authored, so no block and no ban.
   -- Rule 530's CRAWLER tag (a declared crawler UA) answered with a 301 to the
@@ -174,7 +173,7 @@ local CFG = {
   rule_xmlrpc_post_burst  = "block", -- generic repeated POST /xmlrpc.php
 
   -- ── Audit / payload rules ─────────────────────────────────────────────────
-  rule_cmd_params       = "challenge_v2",   -- suspicious parameter keys: exec= passthru= shell_exec= eval= assert= system= cmd= command=
+  rule_cmd_params       = "block",   -- suspicious parameter keys: exec= passthru= shell_exec= eval= assert= system= cmd= command=. Block since 2026-12-27 (scanners only, 0 GR/CY); ban held (HoldAutoblock, RULE_310 = 0), recorded late (hold())
                                          -- (cmd=/system=/command= are now value-aware: fires only
                                          --  when value contains shell metachars or known shell tokens —
                                          --  see detect_cmd_param_key in cfm_waf_detectors.lua)
@@ -194,7 +193,7 @@ local CFG = {
                                        -- Enforced on unauth requests only: legit serialized blobs ride
                                        -- authenticated admin-ajax; rule 306 keeps the auth'd case at
                                        -- challenge (args); 333 takes 329's object with the cookie.
-  rule_php_object_injection_wp_cookie = "block", -- rule 329's object with a wordpress_logged_in_ cookie (tag :WP_LOGGED_IN). The cookie used to skip 329 (legit serialized blobs were assumed to ride admin-ajax), which made it a free bypass: the edge cannot check it and any client can send one (the SessionReaper upload, 2026-12-04, Magento). Logonly shadow 2026-12-05..07: 0 hits fleet-wide in 48 h. Block since 2026-12-07, edge 403 only: the ban is held (HoldAutoblock, RULE_333 = 0), since a real admin request is the FP to fear; late, with the held rules (at ::done:: when an earlier block ended the check).
+  rule_php_object_injection_wp_cookie = "block", -- rule 329's object with a wordpress_logged_in_ cookie (tag :WP_LOGGED_IN). The cookie used to skip 329 (legit serialized blobs were assumed to ride admin-ajax), which made it a free bypass: the edge cannot check it and any client can send one (the SessionReaper upload, 2026-12-04, Magento). Logonly shadow 2026-12-05..07: 0 hits fleet-wide in 48 h. Block since 2026-12-07, edge 403 only: the ban is held (HoldAutoblock, RULE_333 = 0), since a real admin request is the FP to fear (2026-12-21: WP All Import's upload of a product export, let through since: det.is_wp_all_import_upload); late, with the held rules (at ::done:: when an earlier block ended the check).
 
   -- Per-tag override modes for cmd payloads.
   -- Empty/nil means: fall back to rule_cmd_payload.
@@ -222,7 +221,7 @@ local CFG = {
                                        -- script never solves either way, so v2 adds no FP (webhooks are
                                        -- suppressed pre-score by the machine-style endpoint list).
   rule_ua_quoted        = "logonly",  -- rule 202: a User-Agent that starts with a double quote ("Mozilla/5.0 ...": nginx logs \x22). A form-spam tool on every edge node (2026-11-26: ~7.3k requests in about a day of logs, from ~210 IPs, ~93% Tor exits, the rest VPN / datacenter) filling CF7, comment, WooCommerce / OpenCart / WHMCS register and ticket forms; no browser sends it. Logonly burn-in, then challenge_v2 (the tool is headless); never block (family WAF_BAD_UA has no block-tier rule, so no autoblock).
-  rule_shellshock       = "challenge_v2",  -- Shellshock CVE-2014-6271 () { pattern in headers (CGI env vars)
+  rule_shellshock       = "block",  -- Shellshock CVE-2014-6271 () { pattern in headers (CGI env vars). Block since 2026-12-27 (scanners only, 0 GR/CY); ban held (HoldAutoblock, RULE_308 = 0), recorded late (hold())
   rule_header_vulns     = "challenge_v2",  -- httpoxy (Proxy:), CVE-2025-24813 (Tomcat PUT
                                       -- /session + Content-Range); If:/Lock-Token: removed (FP case 12)
 
@@ -251,7 +250,7 @@ local CFG = {
   rule_fetch_metadata_missing = "logonly",
 
   -- [top-8]  Proxy header integrity
-  rule_proxy_header_sqli = "challenge_v2",  -- single-quote / non-string in XFF, X-Real-IP, Client-IP
+  rule_proxy_header_sqli = "block",  -- a single quote in XFF, X-Real-IP, Client-IP, X-Client-IP. Block since 2026-12-27 (scanners only, 0 GR/CY); ban held (HoldAutoblock, RULE_321 = 0), recorded late (hold())
                                          -- (challenge→challenge_v2 2026-09-23: datacenter-proxy
                                          --  scanners only; solves get the Rung-1 humanity gate)
 
@@ -286,14 +285,14 @@ local CFG = {
   -- (CVE=1), so a block here 403s the request AND nft-bans + Slack/mails as
   -- WAF/CVE-YYYY-NNNN; hold a lower-confidence CVE rule with RULE_<id>=0 in
   -- [waf_security] (not by un-arming the family). rule_log4shell (328) is also
-  -- WAF_CVE (challenge_v2, its template-shaped tags logonly).
+  -- WAF_CVE (block with its ban held, its template-shaped tags logonly).
   rule_cve_simple_file_list_upload = "block", -- CVE-2025-34085 / CVE-2020-36847: Simple File List (WP) unauth upload->rename RCE. Endpoints ee-upload-engine.php (PHP tag in upload) + ee-file-engine.php (rename target ->.php/.phtml/.php[0-9]); param names vary across PoCs so we key on endpoint + exec-ext/php-tag marker.
   rule_cve_joomla_jce_profile_import = "block", -- CVE-2026-48907: Joomla JCE (<2.9.99.5) unauth PHP upload->RCE. POST index.php?option=com_jce, JCE action value "profiles.import" (a multipart field, not a key=value pair), + php-executable multipart upload filename (double-ext .xml.php). Keyed on component+action-value+exec-ext, not the random filename/CSRF field.
   rule_cve_ninja_forms_fu_upload = "block", -- CVE-2026-0740: Ninja Forms File Uploads add-on unauth arbitrary file upload + path traversal. POST wp-admin/admin-ajax.php, action value "nf_fu_upload" + (php-executable upload filename OR image_jpg=../ traversal). Keyed on the specific action (NOT bare admin-ajax) + exploit marker.
   rule_cve_litespeed_hash_privesc = "block", -- CVE-2024-28000: LiteSpeed Cache (<6.4) unauth privesc. Request presents a litespeed_hash / litespeed_role COOKIE (weak 6-char crawler-simulation hash brute-forced to become admin). Cookie is internal-only; a real visitor never sets it (zero FP). Runs on all methods (cookie-based, not body-gated).
   rule_cve_revslider = "block", -- CVE-2015-1579 (+ classic upload RCE): Slider Revolution virtual-patch. Leg A LFI = action=revslider_show_image + ../ traversal in img. Leg B RCE = action=revslider_ajax_action + client_action=update_plugin (unauth only). Behavioural (shape-based), protects all versions, not just the vulnerable one.
   rule_cve_w3tc = "block", -- CVE-2026-5032 + CVE-2025-9501: W3 Total Cache mfunc RCE surface. Leg A = User-Agent contains "W3 Total Cache" (token-leak bypass, zero FP). Leg B = mfunc/mclude marker in a POST to wp-comments-post.php / wp-json/wp/v2/comments (dynamic-fragment eval RCE; substring match, not exact tag form).
-  rule_cve_post_smtp = "block", -- CVE-2025-11833 (+ CVE-2023-6875): Post SMTP unauth email-log disclosure -> account takeover. UNAUTH request to the /wp-json/post-smtp/ REST namespace (get-log/connect-app) or the postman_email_log admin page. Gated on absence of the WP logged-in cookie so real admin usage is exempt.
+  rule_cve_post_smtp = "block", -- CVE-2025-11833 (+ CVE-2023-6875): Post SMTP unauth email-log disclosure -> account takeover. UNAUTH request to the /wp-json/post-smtp/ REST namespace (get-log/connect-app) or the postman_email_log admin page. Gated on absence of the WP logged-in cookie so real admin usage is exempt. Edge 403 only since 2026-12-27: the ban is held (HoldAutoblock, RULE_10007 = 0; a plugin's own page can make a visitor's browser ask for the route), recorded late (hold()).
   rule_cve_fusion_builder = "block", -- CVE-2026-6279 + CVE-2026-8713: Avada/Fusion Builder unauth admin-ajax. Leg A RCE = action=fusion_get_widget_markup + base64 render_logics decoding to a dangerous callable (call_user_func sink). Leg B file-delete = action=fusion_form_submit_ajax + privacy_expiration_action (server-only field).
   rule_cve_kirki_forgot_password = "block", -- CVE-2026-8206: Kirki (<=6.0.6) unauth account takeover. POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password with a target username + attacker email (no email/username cross-check) -> reset link mailed to attacker. Keyed on endpoint + both params.
   rule_cve_gf_multi_uploader = "block", -- CVE-2025-23921: Multi Uploader for Gravity Forms (<=1.1.3) unauth arbitrary upload->RCE. POST gf_page=upload with gform_unique_id set to a ../ traversal ending in .phtml/.php (webshell). php-exec is in the FIELD VALUE not filename=, so rule 401 misses it. Actively exploited.
@@ -314,7 +313,7 @@ local CFG = {
   rule_cve_pixelyoursite_session_xss = "block", -- CVE-2026-1844 / -1841 / -109987, the session copies PixelYourSite fills on a session's first request: the raw request path (landing page), the host parse_url takes from the Referer (traffic source) and the utm_* query fields (UTMs), with the same executable-markup / attribute-breakout tests as 10025. These are request parts every site sees, so a scanner or link checker can trip them without the plugin: edge 403 only, autoblock held per rule (HoldAutoblock, RULE_10026 = 0). Runs late with the other held rules.
   rule_cve_magento_polyshell = "block", -- CVE-2026-48356 "PolyShell": Magento Open Source / Adobe Commerce unauth arbitrary file upload through a cart item's custom option `file_info` (base64 file, attacker's name and extension). Blocks a cart-save request (REST cart-items routes for guest / customer / admin carts, the quote save PUT …/carts/<id>, sync / async / async-bulk, route read from $uri and the raw path; SOAP naming a cart or cart-item repository) carrying custom_options, file_info AND base64_encoded_data in its JSON keys, XML element / attribute names (SOAP is XML whatever its type) or query / form-field bracket keys (a multipart POST reaches Magento's input through $_POST), in any spelling Magento reads as them (it drops `_` and ignores case; FILE_INFO). Source: Sansec, Magento's own code, the 2026-10-29 attack on orion. Armed: no legitimate client sends a file this way.
   rule_cve_magento_polyshell_unseen = "block", -- CVE-2026-48356, the inferences, 403 with the autoblock held per rule (HoldAutoblock, RULE_10028 = 0). On a cart-save request 10027 could not read (late with the other held rules; right after 10027 in cfm.lua's burn-in second pass): a body the edge did not hold whole (OVERSIZE: cut past waf_body_max_len or declared but unread, with custom_options in view or on the guest / customer cart-save routes; on SOAP naming a cart service), an XML entity declaration (XML_ENTITY), or a JSON / XML body the scan cannot read as Magento would (UNREADABLE). Late, logonly: the same three names on a web API request that saves no cart (FILE_INFO_ELSEWHERE: an order an integration writes back can carry them, and no file is written there).
-  rule_cve_magento_cosmicsting = "logonly", -- CVE-2024-34102 "CosmicSting" (APSB24-40; Magento 2.3.1 .. 2.4.7; 2.2.x and 2.3.0 build no nested constructor args): unauthenticated XXE through nested deserialization — the web API filled constructor parameters from the input, down to a SimpleXMLElement's `sourceData` (every XXE-capable one in core is named so), whose XML loads a remote DTD and exfiltrates app/etc/env.php (the admin-JWT crypt key). PoC: POST /rest/all/V1/guest-carts/<id>/estimate-shipping-methods, {"address":{"totalsReader":{"collectorList":{"totalCollector":{"sourceData":{"data":"<?xml …<!ENTITY % … SYSTEM …>","options":16}}}}}}. On a REST (write method) or SOAP call: a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads them (`_` dropped, case ignored) (SOURCE_DATA); in a REST JSON / XML body, an XML entity declaration (XML_ENTITY) or an external DTD — DOCTYPE SYSTEM, PUBLIC off www.w3.org, UTF-16 XML in a JSON value (XML_DTD); a REST body cut past waf_body_max_len on the guest-carts / carts/mine routes (OVERSIZE). Sources: Assetnote / slcyber write-up, spacewasp CVE-2024-34102.md, Magento's ServiceInputProcessor per tag (2026-12-05). Logonly burn-in (check each hit's host is a Magento shop: any /rest/…/v<n>/ path counts); a promotion to block must add "10038" to cfm.lua's BURNIN_ENFORCE_IDS.
+  rule_cve_magento_cosmicsting = "block", -- CVE-2024-34102 "CosmicSting" (APSB24-40; Magento 2.3.1 .. 2.4.7; 2.2.x and 2.3.0 build no nested constructor args): unauthenticated XXE through nested deserialization — the web API filled constructor parameters from the input, down to a SimpleXMLElement's `sourceData` (every XXE-capable one in core is named so), whose XML loads a remote DTD and exfiltrates app/etc/env.php (the admin-JWT crypt key). PoC: POST /rest/all/V1/guest-carts/<id>/estimate-shipping-methods, {"address":{"totalsReader":{"collectorList":{"totalCollector":{"sourceData":{"data":"<?xml …<!ENTITY % … SYSTEM …>","options":16}}}}}}. On a REST (write method) or SOAP call: a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads them (`_` dropped, case ignored) (SOURCE_DATA); in a REST JSON / XML body, an XML entity declaration (XML_ENTITY) or an external DTD — DOCTYPE SYSTEM, PUBLIC off www.w3.org, UTF-16 XML in a JSON value (XML_DTD); a REST body cut past waf_body_max_len on the guest-carts / carts/mine routes (OVERSIZE). Sources: Assetnote / slcyber write-up, spacewasp CVE-2024-34102.md, Magento's ServiceInputProcessor per tag (2026-12-05). Logonly 2026-12-05..27, block since: ban held (HoldAutoblock, RULE_10038 = 0), recorded late (hold()), in cfm.lua's BURNIN_ENFORCE_IDS.
   rule_cve_magento_sessionreaper = "block", -- CVE-2025-54236 "SessionReaper" (Magento / Adobe Commerce; Adobe's hotfix MCLOUD-14016 ships for 2.4.x, and 2.3.7 has the same ServiceInputProcessor::getConstructorData and upload controller, so an EOL 2.3 shop has no patch): unauthenticated nested deserialization that points the session save path at a PHP session file the attacker uploaded through the customer address file upload (/customer/address_file/upload, `custom_attributes[…]`; Adobe did not patch the upload). Stage 1 only, as PHP and Magento read it: on that route a file part whose stored name (basename, [^a-z0-9_.-] -> `_`) starts `sess_` (SESSION_FILE), a file part holding a PHP object O:N:"/C:N:" (SESSION_OBJECT), a multipart body cut past waf_body_max_len (OVERSIZE: PHP's session decoder takes any padding before `_|O:…`, which hides it from rule 329's scan); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input, read as 10038 reads `sourceData` (SESSION_CONFIG: the PoC's sink, `context → urlBuilder → session → sessionConfig → savePath`, from guest-carts …/order, …/set-payment-information, …/estimate-shipping-methods). Rule 329 blocked the one upload seen (mars, 2026-12-04), but only records (logonly) a request carrying a wordpress_logged_in_ cookie, which a Magento shop ignores; this one runs first; a logonly tag is listed with 329's block (also_rule_ids). Padding past waf_body_max_len on the cart routes is 10038's OVERSIZE. Sources: Adobe's patch (magento-cloud-patches 7f46bdfe78...38d355d5ce), magento2 2.3.7 / 2.4.7 source, Sansec's SessionReaper write-ups (IOC `_|O:31:"GuzzleHttp\Cookie\FileCookieJar"`), the public PoC alexb616/SessionReaper-CVE-2025-54236, read 2026-12-05. Block since 2026-12-05 for SESSION_FILE and OVERSIZE (a `sess_` file upload has no legitimate use, and padding before it would turn a SESSION_FILE block into an OVERSIZE; no legit request on the route in the fleet's retained edge logs; armed: WAF_CVE's 6 h ban), in cfm.lua's BURNIN_ENFORCE_IDS; SESSION_OBJECT and SESSION_CONFIG are rule 10041's (block, ban held, since 2026-12-07). OTHER_ROUTE is rule 10040's.
   rule_cve_magento_sessionreaper_held = "block", -- CVE-2025-54236 "SessionReaper", rule 10039's SESSION_OBJECT (a file part holding a PHP object on the address file upload) and SESSION_CONFIG (a `sessionConfig` name in a REST / SOAP call's input, the chain's stage 2). Logonly burn-in 2026-12-05..07: every hit an attack (4 SESSION_CONFIG on inoxweb.gr, each the second step of a blocked SESSION_FILE upload or a PoC replay; 0 SESSION_OBJECT). Block since 2026-12-07, edge 403 only: the ban is held (HoldAutoblock, RULE_10041 = 0); detected by 10039's pass, recorded late with the held rules (at ::done:: when an earlier block ended the check, early in cfm.lua's burn-in second pass; in BURNIN_ENFORCE_IDS). 10039 disabled leaves it on.
   rule_cve_magento_sessionreaper_elsewhere = "block", -- CVE-2025-54236 "SessionReaper" stage 1 off the address file upload route (rule 10039's route is the one Sansec and the PoC name; Sansec says the upload controller is reachable more than one way): a multipart file part whose stored name starts `sess_` AND holds a PHP object (OTHER_ROUTE). Block since 2026-12-05, edge 403 only: the ban is held per rule (HoldAutoblock, RULE_10040 = 0), since a host admin moving real PHP session files through a file manager would match. Late, with the other held rules (early in cfm.lua's burn-in second pass, like 10028; in BURNIN_ENFORCE_IDS).
@@ -384,7 +383,8 @@ local CFG = {
   -- ${env:X:-j}…, ${${::-j}…) that defeat substring matching on rule 320.
   rule_java_deserialize  = "challenge_v2", -- rO0AB base64 prefix / 0xACED0005 magic / aced0005 hex
                                         -- (Java-serialization-specific marker; not in legit web traffic)
-  rule_log4shell         = "challenge_v2", -- ${jndi: in a header, ${::-j}…, ${lower:j}…, ${upper:J}…,
+  rule_log4shell         = "block", -- block since 2026-12-27, ban held (HoldAutoblock, RULE_328 = 0), recorded late (hold()):
+                                         -- ${jndi: in a header, ${::-j}…, ${lower:j}…, ${upper:J}…,
                                         -- lookups that resolve to ${jndi: (${${env:X:-j}ndi…, ${${date:'j'}…)
                                         -- (Log4Shell lookup forms rule 320 misses). challenge_v2 since
                                         -- 2026-11-01: 30 days of fleet hits were all scanners (JNDI in
@@ -420,19 +420,6 @@ local CFG = {
                                        --  solves get the Rung-1 humanity gate)
                                         -- (promoted from logonly: 16 KB threshold sits well above
                                         --  typical 1-3 KB real-world headers; 0 hits in 6 weeks)
-  rule_range_abuse       = "logonly",   -- Apache Killer (CVE-2011-3192) style multi-range floods,
-                                        -- oversized Range: values, legacy Request-Range: header,
-                                        -- duplicate Range: headers (slowhttp / smuggling fingerprints)
-  rule_bad_utf8          = "disabled",  -- malformed UTF-8 in args+body (overlong / surrogate /
-                                        -- truncated multibyte). DISABLED by default 2026-09-23: a
-                                        -- fleet review found it FP-only — 2 hits/30d, both false
-                                        -- positives (a zort.me URL-shortener form), on top of the
-                                        -- 772 historical FPs on Greek WordPress sites (docs/waf.md
-                                        -- FP case 3) and zero true positives. The detector + its
-                                        -- regression tests are kept (the FP lessons are documented
-                                        -- there); an operator who wants it back sets
-                                        -- rule_bad_utf8 = "challenge_v2" in cfm_waf_config.lua.
-                                        -- `disabled` skips the per-request UTF-8 walk entirely.
 
   -- ── Phase 1 — W4 polyglot upload (logonly rollout) ───────────────────────
   -- Source: docs/waf.md "Detector phases" §Phase 1 (W4). Distinct from rule
@@ -446,28 +433,15 @@ local CFG = {
                                         -- (polyglot image upload; none of 301 123 real images on rigel
                                         -- matched these, 2026-11-01 — `<%` did, 1 in ~1 000, so it went)
 
-  -- ── PHP dropper / canary family (421-425) ────────────────────────────────
-  -- Source: 2026-05-19 production /tmp dump from a compromised shared host.
-  -- All five start at logonly per the playbook; promote to challenge/block
-  -- after one week of clean cfm.waf.log data.
-  rule_php_split_string_canary = "logonly", -- <?php print "A"."B";exit; exec-test probe
-  rule_php_dropper_wget_curl   = "logonly", -- wget -O + curl -o + filesize() fallback dropper
-  rule_php_dropper_markers     = "logonly", -- `!success!` + `!ended!` automation framing
-  rule_php_filesize_recon      = "logonly", -- <fs>…</fs> + filesize() + SCRIPT_FILENAME recon
-  rule_php_touch_antiforensic  = "logonly", -- @touch($p, <literal-unix-ts>) mtime backdating
-
-  -- ── Backdoor / obfuscation family (430-438) ──────────────────────────────
-  -- Tier 1 covers the highest-yield gaps observed in production: .htaccess
-  -- poisoning, char-pool obfuscator output, deep polyglots, and the generic
-  -- eval-loader shape. The content-heuristic rules (430-436) ship at logonly;
-  -- only the encoded-<?php openers 437/438 are at challenge (see their notes).
-  rule_htaccess_poisoning         = "logonly", -- .htaccess / .user.ini directive injection in upload bodies (stays logonly: hand-written `AddType … x-httpd-php` is legit in shared hosting; needs prose-gating on the Apache-directive branches before promotion)
-  rule_php_char_pool_obfuscation  = "logonly", -- $pool[N].$pool[N].$pool[N] function-name extraction
-  rule_php_polyglot_full_body     = "logonly", -- image/PDF/ZIP magic + <?php anywhere in body. Stays logonly: WAF_BACKDOOR is high-risk, so a challenge here converts to block for cleared clients and (BACKDOOR being autoblock-armed) can 6h-ban a logged-in customer who uploads e.g. a PDF containing literal <?php via a raw-body endpoint. Promote only once post-clearance-converted hits are excluded from the autoblock feed.
-  rule_php_eval_loader_b64        = "logonly", -- variable-fed eval/assert/call_user_func + >=200-char b64 literal
-  rule_php_superglobal_callable   = "logonly", -- $_GET[c]( / $_POST[c]( / $_SERVER[HTTP_X_…]( minimalist webshell
-  rule_php_concat_funcname_eval   = "logonly", -- $a = "sys"."tem"; $a(); short-string funcname concat + invoke
-  rule_php_decode_chain           = "logonly", -- 3+ decoder primitives (base64_decode/gzinflate/strrev/…) within 300 bytes
+  -- ── Backdoor / obfuscation family (431, 434, 436-440) ────────────────────
+  -- 431, 434 and 436 are challenge_v2 since 2026-12-27 (logonly before): PHP
+  -- inside a JSON or text body, which the upload and webshell rules do not read
+  -- that way. The family is high-risk, so a cleared client's hit is a 403
+  -- (post_clearance_action); its ban is held (HoldAutoblock): that client may be
+  -- a logged-in user pasting code.
+  rule_php_char_pool_obfuscation  = "challenge_v2", -- $pool[N].$pool[N].$pool[N] function-name extraction
+  rule_php_superglobal_callable   = "challenge_v2", -- $_GET[c]( / $_POST[c]( / $_SERVER[HTTP_X_…]( minimalist webshell
+  rule_php_decode_chain           = "challenge_v2", -- 3+ decoder primitives (base64_decode/gzinflate/strrev/…) within 300 bytes
   rule_php_numeric_xor_obfuscation = "logonly", -- phpfuck: a long tight [0-9().^] run with a paren/^/dot storm — arbitrary PHP built for a restricted-charset eval() sink (e.g. vBulletin runMaths / CVE-2026-61511). Best-effort visibility only; STAYS logonly (a block companion was removed for FP-banning spaced math posts).
   rule_plugin_dropper_cmd = "block",  -- the command call of a fake-plugin dropper on the plugin's own PHP file: /wp-content/(mu-)plugins/…/*.php with task=download + a url, or task=run (vol2.gr, 2026-11-04). The field never appeared on that path in a month of seven nodes' traffic. Edge 403, logged to cfm.waf.log / history; the waf_security ban (and its alert) is held in code (RULE_440 = 0) through a burn-in.
   rule_php_encoded_opener         = "challenge_v2", -- encoded `<?php` opener — JS `\x` hex-escape form only (`\x3c\x3fphp`).
@@ -635,15 +609,14 @@ local CFG = {
   -- load, a challenge-resumed POST). A rule not listed is "lua". Only the
   -- rules configs/cfm-waf.rules carries mean anything here.
   -- NATIVE: rule 416 is at stage 1 (shadow) since 2026-12-21, rules 402, 415,
-  -- 434, 437 and 438 since 2026-12-24, rules 421 to 425, 430 to 433, 435 and 436
-  -- since 2026-12-25 (431, 433, 435 and 436 need engine 4), and rules 403, 404,
+  -- 434, 437 and 438 since 2026-12-24, rules 431 and 436 (engine 4) and 403, 404,
   -- 405, 412, 417 and 439 (engine 5) and 401 and 414 (engine 6) since the same
   -- day; the Lua decides
   -- them all. Rules 104, 336, 410, 413, 602 and 612 (engine 7, no body), and 102, 103,
-  -- 201, 202, 308, 321, 411, 603, 604, 607 to 610, 613, 10012, 10023 and 10032 (engine
+  -- 201, 202, 308, 321, 411, 603, 604, 607 to 609, 613, 10012, 10023 and 10032 (engine
   -- 8), and 101, 302, 306, 310, 312 to 317, 320, 332, 335 and 801 (engine 9, the query)
   -- since 2026-12-26, and 301, 303 to 305, 307, 309, 318, 319, 322 to 328, 330, 331, 334, 601,
-  -- 605, 606, 611, 701 (engine 15 since it was narrowed) and 702 (engine 10, the query and the body), and 329, 333, 440, 503,
+  -- 605, 606, 701 (engine 15 since it was narrowed) and 702 (engine 10, the query and the body), and 329, 333, 440,
   -- 530, 10004 to 10011, 10013, 10017 to 10020, 10025, 10026, 10029, 10030, 10034 to 10037,
   -- 10042 and 10043 (engine 11, the request as a whole) since 2026-12-27:
   -- cfm_waf_native_request.lua asks and compares them.
@@ -655,9 +628,7 @@ local CFG = {
   -- only the engine reads, and its match is 426's own hit (logonly); "lua" here
   -- switches that off.
   native_source = { [402] = "shadow", [415] = "shadow", [416] = "shadow", [426] = "shadow",
-                    [421] = "shadow", [422] = "shadow", [423] = "shadow", [424] = "shadow",
-                    [425] = "shadow", [430] = "shadow", [431] = "shadow", [432] = "shadow",
-                    [433] = "shadow", [434] = "shadow", [435] = "shadow", [436] = "shadow",
+                    [431] = "shadow", [434] = "shadow", [436] = "shadow",
                     [437] = "shadow", [438] = "shadow", [403] = "shadow", [404] = "shadow",
                     [405] = "shadow", [412] = "shadow", [417] = "shadow", [439] = "shadow",
                     [401] = "shadow", [414] = "shadow",
@@ -666,7 +637,7 @@ local CFG = {
                     [102] = "shadow", [103] = "shadow", [201] = "shadow", [202] = "shadow",
                     [308] = "shadow", [321] = "shadow", [411] = "shadow", [603] = "shadow",
                     [604] = "shadow", [607] = "shadow", [608] = "shadow", [609] = "shadow",
-                    [610] = "shadow", [613] = "shadow", [10012] = "shadow", [10023] = "shadow",
+                    [613] = "shadow", [10012] = "shadow", [10023] = "shadow",
                     [10032] = "shadow",
                     [101] = "shadow", [302] = "shadow", [306] = "shadow", [310] = "shadow",
                     [312] = "shadow", [313] = "shadow", [314] = "shadow", [315] = "shadow",
@@ -677,8 +648,8 @@ local CFG = {
                     [322] = "shadow", [323] = "shadow", [324] = "shadow", [325] = "shadow",
                     [326] = "shadow", [327] = "shadow", [328] = "shadow", [330] = "shadow",
                     [331] = "shadow", [334] = "shadow", [601] = "shadow", [605] = "shadow",
-                    [606] = "shadow", [611] = "shadow", [701] = "shadow", [702] = "shadow",
-                    [329] = "shadow", [333] = "shadow", [440] = "shadow", [503] = "shadow",
+                    [606] = "shadow", [701] = "shadow", [702] = "shadow",
+                    [329] = "shadow", [333] = "shadow", [440] = "shadow",
                     [530] = "shadow", [10004] = "shadow", [10005] = "shadow", [10006] = "shadow",
                     [10007] = "shadow", [10008] = "shadow", [10009] = "shadow", [10010] = "shadow",
                     [10011] = "shadow", [10013] = "shadow", [10017] = "shadow", [10018] = "shadow",
@@ -879,17 +850,10 @@ local RULE_IDS = {
   rule_webshell_ping           = 411,
   rule_polyglot_upload         = 412,
   rule_webshell_path_known     = 413,
-  rule_php_split_string_canary = 421,
-  rule_php_dropper_wget_curl   = 422,
-  rule_php_dropper_markers     = 423,
-  rule_php_filesize_recon      = 424,
-  rule_php_touch_antiforensic  = 425,
-  rule_htaccess_poisoning         = 430,
+  -- 421 to 425, 430, 432, 433 and 435 are intentionally skipped, as are 503,
+  -- 610 and 611: removed 2026-12-27 (CHANGELOG "Removed").
   rule_php_char_pool_obfuscation  = 431,
-  rule_php_polyglot_full_body     = 432,
-  rule_php_eval_loader_b64        = 433,
   rule_php_superglobal_callable   = 434,
-  rule_php_concat_funcname_eval   = 435,
   rule_php_decode_chain           = 436,
   rule_php_encoded_opener         = 437,
   rule_php_encoded_opener_b64     = 438,
@@ -899,7 +863,6 @@ local RULE_IDS = {
   -- 5xx auth abuse
   rule_auth_burst              = 501,
   rule_auth_wp_checks          = 502,
-  rule_wp_admin_cross_screen   = 503,
   rule_xmlrpc_multicall        = 510,
   rule_xmlrpc_pingback         = 511,
   rule_xmlrpc_post_burst       = 512,
@@ -918,8 +881,6 @@ local RULE_IDS = {
   rule_exploit_methods         = 607,
   rule_smuggling_cl            = 608,
   rule_header_flood            = 609,
-  rule_range_abuse             = 610,
-  rule_bad_utf8                = 611,
   rule_fetch_metadata_missing  = 612,
   rule_content_type_repeated   = 613,
 
@@ -1386,7 +1347,7 @@ local function native_tag_416(kind, headers)
   return kind .. "_" .. det.php_file_body_class(headers)
 end
 -- Rule 402's engine tag is the Lua's own, and so are those of 404, 412, 417 (its
--- caller adds DEEP_), 421 to 426 and 430 to 439. For 401 and 414 the caller
+-- caller adds DEEP_), 426, 431, 434 and 436 to 439. For 401 and 414 the caller
 -- compares the kind of name (det.upload_filename_kind, det.upload_archive_kind).
 local function native_tag_same(tag) return tag end
 -- Rule 415's, where the Lua blocks on a short tag that only chance put there: the
@@ -1510,7 +1471,7 @@ local function check_impl(ctx, st)
   -- Authenticated WP plugin/theme installer (and Code Snippets REST) carry
   -- PHP-bearing uploads by design — a plugin/theme archive *is* PHP, often
   -- obfuscated. Reused below to exempt the upload-malware / webshell-content
-  -- scanners (401/402/403 and the 431-436/439 backdoor family) so they don't
+  -- scanners (401/402/403 and 431, 434, 436 and 439 of the backdoor family) so they don't
   -- flag the PHP that is the upload's whole point. Declared up here (before
   -- any `goto done`) so those jumps don't cross its scope. (437/438 keep
   -- their own broader /wp-admin/ carve-out, with 438's pre-auth admin-ajax/
@@ -1562,7 +1523,7 @@ local function check_impl(ctx, st)
   end
 
   -- args-only normalize, shared by cmd_param_key/cmd_payload/debug_toggles/
-  -- php_serialize/bad_utf8 (audit F58) — each used to recompute it per request.
+  -- php_serialize (audit F58) — each used to recompute it per request.
   -- Must use CFG.max_scan_len (the detectors' cap), which is the SAME CFG object
   -- passed to det.init, so the memoized string is byte-identical to theirs.
   local function get_norm_args()
@@ -1707,6 +1668,32 @@ local function check_impl(ctx, st)
       final_rule_id = rule_id
     end
     return sev >= SEV_BLOCK
+  end
+
+  -- A hit of a rule whose ban is held in code (HoldAutoblock): 308, 310, 321,
+  -- 328, 10007, 10038. A block is kept in st.held and recorded in the late
+  -- group (or at ::done::), after every armed block family, so it never takes
+  -- the headline, and with it the ban, from an armed hit on the same request
+  -- (CLAUDE.md §6). Any other mode is recorded where it was found. Not a
+  -- st.held entry when the vhost excludes the rule or critical_only drops its
+  -- family: record() decides that, there as here.
+  local function hold(reason, ttl, action, rule_id)
+    if action ~= "block" then
+      record(reason, ttl, action, rule_id)
+      return
+    end
+    st.held = st.held or {}
+    st.held[#st.held + 1] = { reason = reason, ttl = ttl, rule_id = rule_id }
+  end
+  -- Records every held block; true when one of them blocks.
+  local function record_held()
+    local list, blocked = st.held, false
+    st.held = nil
+    for i = 1, list and #list or 0 do
+      local b = list[i]
+      if record(b.reason, b.ttl, "block", b.rule_id) then blocked = true end
+    end
+    return blocked
   end
 
   -- ── 0) PHP core multipart OOM -> RCE (CVE-2026-109618 / -109619) ────────
@@ -1865,11 +1852,9 @@ local function check_impl(ctx, st)
 
   -- Magento "CosmicSting" XXE (CVE-2024-34102), rule 10038: a `sourceData`
   -- key, an XML entity or external DTD, or a cut body in a web API call.
-  -- Logonly burn-in. It sits here, with 10027, as an armed block rule would
-  -- (before the held ones); a promotion to block must also add "10038" to
-  -- cfm.lua's BURNIN_ENFORCE_IDS, or its unenforced block would end the
-  -- burn-in pass before 10030 and the early 10028 / 10034 / 10031 / 10033.
-  -- Shares 10027's per-request context.
+  -- Its ban is held, so its block is deferred (hold()) and never ends the
+  -- check here; it is in cfm.lua's BURNIN_ENFORCE_IDS, enforced from ::done::
+  -- too. Shares 10027's per-request context.
   do
     local mode = rule_mode(CFG.rule_cve_magento_cosmicsting, "logonly")
     if mode ~= "disabled" and not spare[10038] then
@@ -1881,7 +1866,7 @@ local function check_impl(ctx, st)
       if tag then
         st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_cosmicsting) then goto done end
+        hold("WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_cosmicsting)
       end
     end
   end
@@ -2151,7 +2136,7 @@ local function check_impl(ctx, st)
       if tag then
         st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_PROXY_HDR:" .. tag, ttl, mode, RULE_IDS.rule_proxy_header_sqli) then goto done end
+        hold("WAF_PROXY_HDR:" .. tag, ttl, mode, RULE_IDS.rule_proxy_header_sqli)
       end
     end
   end
@@ -2246,7 +2231,7 @@ local function check_impl(ctx, st)
       if tag then
         st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2025_11833:POST_SMTP:" .. tag, ttl, mode, RULE_IDS.rule_cve_post_smtp) then goto done end
+        hold("WAF_CVE:CVE_2025_11833:POST_SMTP:" .. tag, ttl, mode, RULE_IDS.rule_cve_post_smtp)
       end
     end
   end
@@ -2434,7 +2419,7 @@ local function check_impl(ctx, st)
         -- high-risk and armed (a challenge-tier hit is a 403 and a ban).
         if LOG4SHELL_LOGONLY_TAGS[tag:match("^[^:]+")] then mode = "logonly" end
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:LOG4SHELL:" .. tag, ttl, mode, RULE_IDS.rule_log4shell) then goto done end
+        hold("WAF_CVE:LOG4SHELL:" .. tag, ttl, mode, RULE_IDS.rule_log4shell)
       end
     end
   end
@@ -2449,7 +2434,7 @@ local function check_impl(ctx, st)
       if tag then
         st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_SHELLSHOCK:" .. tag, ttl, mode, RULE_IDS.rule_shellshock) then goto done end
+        hold("WAF_SHELLSHOCK:" .. tag, ttl, mode, RULE_IDS.rule_shellshock)
       end
     end
   end
@@ -2518,21 +2503,6 @@ local function check_impl(ctx, st)
         st[601], st.twin_hit = "CTRL_CHARS", true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CTRL_CHARS", ttl, mode, RULE_IDS.rule_ctrl_chars) then goto done end
-      end
-    end
-  end
-
-  -- ── 12a) Bad UTF-8 encoding (Coraza validateUtf8Encoding port) ───────────
-  do
-    local mode = rule_mode(CFG.rule_bad_utf8, "logonly")
-    if mode ~= "disabled" and not spare[611] then
-      local tag = det.detect_bad_utf8(args, body, headers, uri, get_norm_args())
-      -- NATIVE: stage 1 (shadow, CFG.native_source[611]), cfm_waf_native_request.lua.
-      st[611] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BAD_UTF8:" .. tag, ttl, mode, RULE_IDS.rule_bad_utf8) then goto done end
       end
     end
   end
@@ -3141,7 +3111,7 @@ local function check_impl(ctx, st)
       st[310] = tag or false
       if tag then
         st.twin_hit = true
-        if record("WAF_CMD_PARAM:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_cmd_params) then goto done end
+        hold("WAF_CMD_PARAM:" .. tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_cmd_params)
       end
     end
   end
@@ -3235,6 +3205,9 @@ local function check_impl(ctx, st)
        and not det.is_akeeba_restore_endpoint(uri)
        and not det.is_joomla_autoupdate_request(uri, args, body, headers) then
       local tag = det.detect_php_object_injection(get_norm_ab(), args, body)
+      -- WP All Import's upload of a product export (333 only: 329's request
+      -- has no login, so it is not the plugin's screen).
+      if tag and wp_cookie and det.is_wp_all_import_upload(uri, m_lower, args, body, headers) then tag = nil end
       if tag then st[wp_cookie and 333 or 329], st.twin_hit = tag, true end
       if tag and wp_cookie then
         -- Rule 333. A block is deferred (late group / ::done::); a logonly
@@ -3552,26 +3525,6 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── 45a) Range / Request-Range header abuse (slow-HTTP / Apache Killer) ──
-  -- Multi-range Range: floods (CVE-2011-3192), oversized Range values, the
-  -- deprecated Request-Range: header, and duplicate Range: headers. All
-  -- four patterns are foreign to legitimate browser/CDN/uploader traffic
-  -- but are common in slowhttptest range mode, RangeAmp variants, and
-  -- exploit-kit probes. Starts at logonly per the playbook.
-  do
-    local mode = rule_mode(CFG.rule_range_abuse, "logonly")
-    if mode ~= "disabled" and not spare[610] then
-      local tag = det.detect_range_abuse(headers)
-      -- NATIVE: stage 1 (shadow, CFG.native_source[610]), cfm_waf_native_request.lua.
-      st[610] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_RANGE_ABUSE:" .. tag, ttl, mode, RULE_IDS.rule_range_abuse) then goto done end
-      end
-    end
-  end
-
   -- ── 46) Polyglot upload (W4) ─────────────────────────────────────────────
   -- Multipart parts whose Content-Type / filename claim "image" but whose
   -- first 64 bytes carry an executable opener (`<?php`, `<?=` with a PHP
@@ -3598,135 +3551,12 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── 47) PHP split-string canary (421) ────────────────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_split_string_canary, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[421]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_split_string_canary
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_split_string_canary(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_split_string_canary_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_split_string_canary) then goto done end
-      end
-    end
-  end
-
-  -- ── 48) PHP wget+curl fallback dropper (422) ─────────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_dropper_wget_curl, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[422]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_dropper_wget_curl
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_dropper_wget_curl(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_dropper_wget_curl_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_dropper_wget_curl) then goto done end
-      end
-    end
-  end
-
-  -- ── 49) PHP dropper success/ended markers (423) ──────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_dropper_markers, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[423]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_dropper_markers
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_dropper_markers(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_dropper_markers_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_dropper_markers) then goto done end
-      end
-    end
-  end
-
-  -- ── 50) PHP filesize / <fs>-tag recon (424) ──────────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_filesize_recon, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[424]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_filesize_recon
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_filesize_recon(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_filesize_recon_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_filesize_recon) then goto done end
-      end
-    end
-  end
-
-  -- ── 51) PHP @touch() mtime backdating (425) ──────────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_touch_antiforensic, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[425]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_touch_antiforensic
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_touch_antiforensic(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_touch_antiforensic_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_DROPPER:" .. tag, ttl, mode, RULE_IDS.rule_php_touch_antiforensic) then goto done end
-      end
-    end
-  end
-
-  -- ── 52) .htaccess / .user.ini poisoning (430) ────────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_htaccess_poisoning, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[430]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_htaccess_poisoning
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_htaccess_poisoning(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.htaccess_poisoning_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_htaccess_poisoning) then goto done end
-      end
-    end
-  end
+  -- (Steps 12a, 45a, 47 to 52, 54, 55 and 57 were rules 611, 610, 421 to 425,
+  -- 430, 432, 433 and 435, removed 2026-12-27: CHANGELOG "Removed".)
 
   -- ── 53) PHP char-pool function-name builder (431) ────────────────────────
   do
-    local mode = rule_mode(CFG.rule_php_char_pool_obfuscation, "logonly")
+    local mode = rule_mode(CFG.rule_php_char_pool_obfuscation, "challenge_v2")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag
       -- NATIVE: stage 1 (shadow, CFG.native_source[431]), as 434 below.
@@ -3745,51 +3575,9 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── 54) PHP polyglot full-body (432) ─────────────────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_polyglot_full_body, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[432]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_polyglot_full_body
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_polyglot_full_body(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_polyglot_full_body_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_polyglot_full_body) then goto done end
-      end
-    end
-  end
-
-  -- ── 55) PHP eval-loader with large b64 literal (433) ─────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_eval_loader_b64, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[433]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_eval_loader_b64
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_eval_loader_b64(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_eval_loader_b64_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_eval_loader_b64) then goto done end
-      end
-    end
-  end
-
   -- ── 56) PHP superglobal-fed callable (434) ───────────────────────────────
   do
-    local mode = rule_mode(CFG.rule_php_superglobal_callable, "logonly")
+    local mode = rule_mode(CFG.rule_php_superglobal_callable, "challenge_v2")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag
       -- NATIVE: stage 1 (shadow, CFG.native_source[434]): cfm-edge's engine answers
@@ -3809,30 +3597,9 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── 57) PHP concat function-name eval (435) ──────────────────────────────
-  do
-    local mode = rule_mode(CFG.rule_php_concat_funcname_eval, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 1 (shadow, CFG.native_source[435]), as 434 above.
-      do
-        local rid = RULE_IDS.rule_php_concat_funcname_eval
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_concat_funcname_eval(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_concat_funcname_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_concat_funcname_eval) then goto done end
-      end
-    end
-  end
-
   -- ── 58) PHP multi-decode-chain proximity scorer (436) ────────────────────
   do
-    local mode = rule_mode(CFG.rule_php_decode_chain, "logonly")
+    local mode = rule_mode(CFG.rule_php_decode_chain, "challenge_v2")
     if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
       local tag
       -- NATIVE: stage 1 (shadow, CFG.native_source[436]), as 434 above.
@@ -3973,19 +3740,22 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── 60b) XSS in the POST body (330, logonly, visibility) ──────────────────
-  -- Late on purpose: among logonly hits the FIRST recorded owns the headline
-  -- (record() replaces it only on a higher severity) and the push window, so
-  -- here it never takes them from the dropper / backdoor scanners above (a
-  -- webshell with an HTML UI posts markup too). 612 stays last.
+  -- ── 60b) XSS in the POST body (330, challenge_v2) ────────────────────────
+  -- Late on purpose: among hits of one severity the FIRST recorded owns the
+  -- headline (record() replaces it only on a higher severity) and the push
+  -- window, so here it never takes them from the dropper / backdoor scanners
+  -- above (a webshell with an HTML UI posts markup too). 612 stays last.
   -- Explicit markup only (det.detect_xss_body), never for a logged-in
-  -- WordPress user or a CMS admin path (det.xss_body_admin_request): editors
-  -- and page builders post markup by design. The gate is an FP filter, not a
-  -- control (a junk login cookie skips it) — fine for a log-only rule.
+  -- WordPress user or a CMS admin path (det.xss_body_admin_request), nor for
+  -- the site's own pages or a program with a key (det.xss_body_own_client):
+  -- editors and page builders post markup by design. The gates are an FP
+  -- filter, not a control (a junk login cookie or a forged Referer passes):
+  -- what is left is the scanner that sends neither.
   do
     local mode = rule_mode(CFG.rule_xss_body, "logonly")
     if mode ~= "disabled" and not spare[330] and body_inspect_ok and not det.xss_body_admin_request(uri, cookie, headers, ctx.host) then
       local tag = det.detect_xss_body(get_norm_body())
+      if tag and det.xss_body_own_client(uri, headers, ctx.host) then tag = nil end
       -- NATIVE: stage 1 (shadow, CFG.native_source[330]), cfm_waf_native_request.lua.
       st[330] = tag or false
       if tag then
@@ -4378,6 +4148,8 @@ local function check_impl(ctx, st)
     st.php_obj_cookie = nil
     if record(b.reason, b.ttl, "block", RULE_IDS.rule_php_object_injection_wp_cookie) then goto done end
   end
+  -- 308, 310, 321, 328, 10007 and 10038 (hold(), above).
+  if record_held() then goto done end
 
   -- ── XML-RPC pingback block (rule 511), deferred from step 26 ─────────────
   -- Every pingback.ping blocks (403), but its waf_security ban is held in
@@ -4657,26 +4429,6 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── WordPress privileged action from another screen (503, logonly) ──────
-  -- A request-context rule: the payload is the admin's own session, so
-  -- nothing earlier sees it (det.detect_wp_admin_cross_screen). Last but 612, 530 and 531,
-  -- after every armed block-tier rule: its block promotion must hold the
-  -- autoblock (the IP is the victim's), and a held block evaluated earlier
-  -- would take the headline and end evaluation before an armed rule's ban.
-  do
-    local mode = rule_mode(CFG.rule_wp_admin_cross_screen, "logonly")
-    if mode ~= "disabled" and not spare[503] then
-      local tag = det.detect_wp_admin_cross_screen(m_lower, uri, args, body, headers, cookie, ctx.host, get_php_fields, get_norm_ab)
-      -- NATIVE: stage 1 (shadow, CFG.native_source[503]), cfm_waf_native_request.lua.
-      st[503] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_ADMIN_XSCREEN:" .. tag, ttl, mode, RULE_IDS.rule_wp_admin_cross_screen) then goto done end
-      end
-    end
-  end
-
   -- ── Shell command writing an executable file (331) — block, ban held, so late
   -- Block since 2026-12-06 with the ban held per rule (HoldAutoblock,
   -- RULE_331 = 0): WAF_RCE is armed, so a held hit placed earlier would take
@@ -4708,7 +4460,7 @@ local function check_impl(ctx, st)
   -- score can come from out of the decoder. Late, after every armed block
   -- rule (a held block evaluated earlier would end the check before an armed
   -- rule's ban) and after the logonly body rules (at step 15 it took the
-  -- headline and the push from 331, 421-425, 430-439 and 330).
+  -- headline and the push from 331, 431-439 and 330).
   do
     local dmode = rule_mode(CFG.rule_php_webshell_body_deep, "logonly")
     -- Not on the code-editor / installer endpoints the other body-PHP rules
@@ -4744,9 +4496,7 @@ local function check_impl(ctx, st)
   -- Block since 2026-11-28 for BASIC_OVERSIZE (the advisory's proof), ban
   -- held per rule (HoldAutoblock, RULE_10032 = 0); OVERSIZE (any other
   -- scheme: a rare legitimate large token) stays logonly. Header only, late,
-  -- after every armed block rule, the held 417 and the logonly 503 (a
-  -- logonly OVERSIZE does not take 503's headline: the first equal hit
-  -- owns it).
+  -- after every armed block rule, and the held 417.
   do
     local mode = rule_mode(CFG.rule_cve_php_oversized_auth, "block")
     if mode ~= "disabled" and not spare[10032] then
@@ -4979,7 +4729,7 @@ local function check_impl(ctx, st)
     end
   end
   -- An earlier block ended evaluation before a deferred block (10042, 10041,
-  -- 333, 511, 201) was recorded: keep the hit (it does not take the headline,
+  -- 333, hold()'s, 511, 201) was recorded: keep the hit (it does not take the headline,
   -- an equal-severity hit is already there).
   if st.wp2shell_oversize then
     record(st.wp2shell_oversize.reason, st.wp2shell_oversize.ttl, "block",
@@ -4991,6 +4741,7 @@ local function check_impl(ctx, st)
       RULE_IDS.rule_cve_magento_sessionreaper_held)
     st.sessionreaper_held = nil
   end
+  record_held()
   if st.xmlrpc_pingback then
     record(st.xmlrpc_pingback.reason, st.xmlrpc_pingback.ttl, "block", RULE_IDS.rule_xmlrpc_pingback)
     st.xmlrpc_pingback = nil
@@ -5020,8 +4771,8 @@ end
 -- them all first (see "Bad UA block, deferred" and "XML-RPC pingback block,
 -- deferred"), and under fail_open a rule that raised would let the request
 -- through uninspected (cfm.lua's waf_error) where it used to be blocked.
--- Blocked as the deferred rule here instead (511, then 10042, 10041, 333, 201, the
--- first one pending; the request blocks either way); with no deferred block
+-- Blocked as the deferred rule here instead (511, then 10042, 10041, 333, hold()'s
+-- (308, 310, 321, 328, 10007, 10038), 201, the first one pending; the request blocks either way); with no deferred block
 -- the error goes up as before. A deferred 511 is stored only when 511 is not excluded for the
 -- vhost; 201's is stored regardless, so its exclusion is checked here.
 function _M.check(ctx)
@@ -5030,13 +4781,13 @@ function _M.check(ctx)
   local st = { native = false, twin_hit = false,
                [102] = 0, [103] = 0, [104] = 0, [201] = 0, [202] = 0, [308] = 0, [321] = 0, [336] = 0,
                [410] = 0, [411] = 0, [413] = 0, [602] = 0, [603] = 0, [604] = 0, [607] = 0, [608] = 0,
-               [609] = 0, [610] = 0, [612] = 0, [613] = 0, [10012] = 0, [10023] = 0, [10032] = 0,
+               [609] = 0, [612] = 0, [613] = 0, [10012] = 0, [10023] = 0, [10032] = 0,
                [101] = 0, [302] = 0, [306] = 0, [310] = 0, [312] = 0, [313] = 0, [314] = 0, [315] = 0,
                [316] = 0, [317] = 0, [320] = 0, [332] = 0, [335] = 0, [801] = 0,
                [301] = 0, [303] = 0, [304] = 0, [305] = 0, [307] = 0, [309] = 0, [318] = 0, [319] = 0,
                [322] = 0, [323] = 0, [324] = 0, [325] = 0, [326] = 0, [327] = 0, [328] = 0, [330] = 0,
-               [331] = 0, [334] = 0, [601] = 0, [605] = 0, [606] = 0, [611] = 0, [701] = 0, [702] = 0,
-               [329] = 0, [333] = 0, [440] = 0, [503] = 0, [530] = 0, [10004] = 0, [10005] = 0, [10006] = 0,
+               [331] = 0, [334] = 0, [601] = 0, [605] = 0, [606] = 0, [701] = 0, [702] = 0,
+               [329] = 0, [333] = 0, [440] = 0, [530] = 0, [10004] = 0, [10005] = 0, [10006] = 0,
                [10007] = 0, [10008] = 0, [10009] = 0, [10010] = 0, [10011] = 0, [10013] = 0, [10017] = 0,
                [10018] = 0, [10019] = 0, [10020] = 0, [10025] = 0, [10026] = 0, [10029] = 0, [10030] = 0,
                [10034] = 0, [10035] = 0, [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0,
@@ -5071,6 +4822,15 @@ function _M.check(ctx)
   if not b and ov then b, rid = ov, RULE_IDS.rule_cve_wp2shell_oversize end
   if not b and sr then b, rid = sr, RULE_IDS.rule_cve_magento_sessionreaper_held end
   if not b and oc then b, rid = oc, RULE_IDS.rule_php_object_injection_wp_cookie end
+  -- hold()'s blocks: the first one the vhost does not exclude.
+  for i = 1, (not b and st.held) and #st.held or 0 do
+    local h = st.held[i]
+    if not (c.skip_rule_ids and c.skip_rule_ids[h.rule_id])
+       and not (c.critical_only == true and not _M.is_tenant_kept_reason(h.reason)) then
+      b, rid = h, h.rule_id
+      break
+    end
+  end
   if not b then b, rid = ua, RULE_IDS.rule_bad_ua end
   if not b then error(hit, 0) end
   -- One line a minute per node and rule (a scan sends this request by the
@@ -5100,12 +4860,6 @@ end
 -- fixed and small and the family has no block tier.
 local PUSH_KEY_KEEPS_TAG = {
   WAF_FETCH_METADATA = true,
-  -- Rule 503's first tag is the LEG (USER_NEW, UPLOAD_PLUGIN, NONCE_SCRAPE…):
-  -- one kill chain sends several legs from one IP within seconds (tophair:
-  -- nonce scrapes, then the user, then the plugin), and a family-keyed window
-  -- logged only the first. Logonly, a fixed set of legs: a flood of one leg
-  -- still collapses to one push per window.
-  WAF_ADMIN_XSCREEN = true,
   -- Rule 530's tag is the client class (CRAWLER / NO_REFERER / XSITE), the
   -- split its burn-in is read by. Three tags; only NO_REFERER outside an
   -- in-app browser is challenged (2026-12-15), the rest logonly. Rule 531
@@ -5140,7 +4894,7 @@ local PUSH_COOLDOWN_FAMILY = {
 -- matches BEHIND a stronger one (a logonly scanner that loses the headline to
 -- a challenge-tier rule) is measurable. A rule placed after a BLOCK never runs
 -- on that request (`goto done`), so it cannot appear here — except the
--- deferred blocks (10041, 333, 511, 201), appended at ::done:: behind an
+-- deferred blocks (10041, 333, hold()'s, 511, 201), appended at ::done:: behind an
 -- earlier block. Record-only.
 local ALSO_RULE_IDS_MAX = 16
 function _M.also_rule_ids(hits, headline_id)
@@ -5257,7 +5011,6 @@ _M.WAF_HIGH_RISK_REASONS = {
   WAF_TRAVERSAL          = true,
   WAF_XXE                = true,
   WAF_CVE                = true,
-  WAF_DROPPER            = true,
   WAF_BACKDOOR           = true,
 }
 

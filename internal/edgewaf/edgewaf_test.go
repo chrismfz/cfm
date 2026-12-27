@@ -127,19 +127,18 @@ func TestReadTheShippedFile(t *testing.T) {
 		legs bool
 	}{
 		{"416", 1, false}, {"402", 2, true}, {"415", 3, true}, {"426", 2, true}, {"438", 2, false}, {"437", 2, false},
-		{"434", 2, true}, {"431", 4, false}, {"433", 4, false}, {"435", 4, false}, {"436", 4, false}, {"423", 2, false},
-		{"424", 2, false}, {"425", 2, false}, {"430", 2, true}, {"421", 2, true}, {"422", 2, false}, {"432", 2, true},
+		{"434", 2, true}, {"431", 4, false}, {"436", 4, false},
 		{"403", 5, false}, {"404", 5, true}, {"405", 5, false}, {"412", 5, true}, {"417", 5, true}, {"439", 5, false},
 		{"401", 6, true}, {"414", 6, false}, {"104", 7, true}, {"336", 7, false}, {"410", 7, false}, {"413", 7, false},
 		{"602", 7, false}, {"612", 7, true}, {"102", 8, false}, {"103", 8, false}, {"201", 8, true}, {"202", 7, false},
 		{"308", 8, false}, {"321", 7, true}, {"411", 7, false}, {"603", 8, true}, {"604", 8, true}, {"607", 8, false},
-		{"608", 8, false}, {"609", 8, false}, {"610", 8, true}, {"613", 8, false}, {"10012", 8, false}, {"10023", 8, true},
+		{"608", 8, false}, {"609", 8, false}, {"613", 8, false}, {"10012", 8, false}, {"10023", 8, true},
 		{"10032", 8, false}, {"101", 9, true}, {"302", 9, true}, {"306", 9, true}, {"310", 9, false}, {"312", 9, false}, {"313", 9, false},
 		{"314", 9, false}, {"315", 9, false}, {"316", 9, false}, {"317", 9, false}, {"320", 9, true}, {"332", 9, false}, {"335", 9, true}, {"801", 9, false},
 		{"301", 10, true}, {"303", 10, true}, {"304", 10, false}, {"305", 10, false}, {"307", 10, false}, {"309", 10, true}, {"318", 10, true}, {"319", 10, true},
 		{"322", 10, true}, {"323", 10, false}, {"324", 10, true}, {"325", 10, false}, {"326", 10, true}, {"327", 10, true}, {"328", 10, true}, {"330", 10, false},
-		{"331", 10, false}, {"334", 10, true}, {"601", 10, true}, {"605", 10, false}, {"606", 10, true}, {"611", 10, true}, {"701", 15, false}, {"702", 10, true},
-		{"329", 11, false}, {"333", 11, false}, {"440", 11, false}, {"503", 11, false}, {"530", 11, false}, {"10004", 11, false}, {"10005", 11, false},
+		{"331", 10, false}, {"334", 10, true}, {"601", 10, true}, {"605", 10, false}, {"606", 10, true}, {"701", 15, false}, {"702", 10, true},
+		{"329", 11, false}, {"333", 11, false}, {"440", 11, false}, {"530", 11, false}, {"10004", 11, false}, {"10005", 11, false},
 		{"10006", 11, true}, {"10007", 11, false}, {"10008", 11, false}, {"10009", 11, false}, {"10010", 11, false}, {"10011", 11, false}, {"10013", 11, false},
 		{"10017", 11, false}, {"10018", 11, false}, {"10019", 11, false}, {"10020", 11, false}, {"10025", 11, false}, {"10026", 11, false}, {"10029", 11, false},
 		{"10030", 11, false}, {"10034", 11, false}, {"10035", 11, false}, {"10036", 11, false}, {"10037", 11, false}, {"10042", 11, false}, {"10043", 11, false},
@@ -174,7 +173,7 @@ func TestReadTheShippedFile(t *testing.T) {
 		}
 	}
 	// how many rules an engine loads of this file
-	for engine, want := range map[int]int{1: 1, 2: 13, 3: 14, 4: 18, 5: 24, 6: 26, 7: 35, 8: 49, 9: 63, 10: 86, 11: 114, 12: 131, 13: 134, 14: 144, 15: 145} {
+	for engine, want := range map[int]int{1: 1, 2: 6, 3: 7, 4: 9, 5: 15, 6: 17, 7: 26, 8: 39, 9: 53, 10: 75, 11: 102, 12: 119, 13: 122, 14: 132, 15: 133} {
 		loaded, reasons, ids := left(engine)
 		tail := fmt.Sprintf("loaded=%d", loaded)
 		if reasons != "" {
@@ -186,8 +185,8 @@ func TestReadTheShippedFile(t *testing.T) {
 		}
 	}
 	// an engine that leaves one of its own out is a fault
-	if got, _ := r.LoadProblem([]byte(line(r, "6", "loaded=25 not_loaded=433:x"))); got == "" {
-		t.Error("engine 6 without 433: no problem reported")
+	if got, _ := r.LoadProblem([]byte(line(r, "6", "loaded=25 not_loaded=431:x"))); got == "" {
+		t.Error("engine 6 without 431: no problem reported")
 	}
 	big := filepath.Join(t.TempDir(), "big")
 	if err := os.WriteFile(big, nil, 0o600); err != nil {

@@ -1,8 +1,8 @@
 -- The Lua functions cfm-edge's native WAF engine has twins of, against the
 -- engine's own answers (fixtures/waf_native_twins.tsv says where they are from).
 -- cfm-edge's `make test-rust` compares the functions the engine has a check of
--- its own for on hundreds of thousands of values (not the detectors of 421 to
--- 425, 430, 432, 434, 437 and 438, whose rules are needles and patterns: here only);
+-- its own for on hundreds of thousands of values (not the detectors of 434,
+-- 437 and 438, whose rules are needles and patterns: here only);
 -- this is the same question in CFM's CI, so that a change to a twinned function
 -- fails with the change, not when the edge's shadow disagrees later.
 -- ngx.decode_base64: padding or none, nothing else than the alphabet
@@ -163,16 +163,7 @@ local ask = {
   end,
   rule_415 = rule_415(true),
   rule_415_files = rule_415(false),
-  rule_421 = function(s) return det.detect_php_split_string_canary(s, {}) or "nil" end,
-  rule_422 = function(s) return det.detect_php_dropper_wget_curl(s, {}) or "nil" end,
-  rule_432 = function(s) return det.detect_php_polyglot_full_body(s, {}) or "nil" end,
-  rule_423 = function(s) return det.detect_php_dropper_markers(s, {}) or "nil" end,
-  rule_424 = function(s) return det.detect_php_filesize_recon(s, {}) or "nil" end,
-  rule_425 = function(s) return det.detect_php_touch_antiforensic(s, {}) or "nil" end,
-  rule_430 = function(s) return det.detect_htaccess_poisoning(s, {}) or "nil" end,
   rule_431 = function(s) return det.detect_php_char_pool_obfuscation(s, {}) or "nil" end,
-  rule_433 = function(s) return det.detect_php_eval_loader_b64(s, {}) or "nil" end,
-  rule_435 = function(s) return det.detect_php_concat_funcname_eval(s, {}) or "nil" end,
   rule_436 = function(s) return det.detect_php_decode_chain(s, {}) or "nil" end,
   rule_434 = function(s) return det.detect_php_superglobal_callable(s, {}) or "nil" end,
   -- one detector, each rule its own answer
@@ -202,7 +193,6 @@ local ask = {
   rule_607 = headed(function(_, m) return (select(2, det.detect_exploit_method(m))) end),
   rule_608 = headed(det.detect_smuggling_cl),
   rule_609 = headed(det.detect_header_flood),
-  rule_610 = headed(det.detect_range_abuse),
   rule_613 = headed(function(h) return det.detect_content_type_repeated(h) and "CT_REPEATED" end),
   rule_10012 = headed(det.detect_cve_woocommerce_payments),
   rule_10023 = headed(det.detect_cve_php2shell_tool),
@@ -233,7 +223,7 @@ local BODY = {}
 for _, k in ipairs({ "sqli", "js_proto", "b64_injection", "php_wrappers", "xxe", "sqli_blind_lexical", "superglobal_override",
                      "sqli_union_variant", "reverse_shell", "persistence", "rootkit_artifacts", "lolbin",
                      "java_deserialize", "coinminer", "log4shell", "xss_body", "shell_write_exec", "sqli_shape",
-                     "ctrl_chars", "crlf_injection", "http_smuggling", "bad_utf8", "ssrf", "c2_tunnel" }) do
+                     "ctrl_chars", "crlf_injection", "http_smuggling", "ssrf", "c2_tunnel" }) do
   BODY[assert(waf.rule_id_for("rule_" .. k), k)] = "rule_" .. k
 end
 local function whole(s, want)
@@ -268,7 +258,7 @@ end
 local HEADS = {
   rule_102 = { 4, 3 }, rule_103 = { 50, 2 }, rule_201 = { 200, 60 }, rule_202 = { 50, 2 }, rule_308 = { 50, 6 },
   rule_321 = { 80, 5 }, rule_411 = { 50, 2 }, rule_603 = { 50, 3 }, rule_604 = { 80, 17 }, rule_607 = { 50, 4 },
-  rule_608 = { 80, 5 }, rule_609 = { 4, 3 }, rule_610 = { 10, 7 }, rule_613 = { 50, 2 }, rule_10012 = { 50, 2 },
+  rule_608 = { 80, 5 }, rule_609 = { 4, 3 }, rule_613 = { 50, 2 }, rule_10012 = { 50, 2 },
   rule_10023 = { 50, 3 }, rule_10032 = { 6, 5 },
 }
 -- engine 9's, the same (their hits are the twins' tags as they are)
@@ -376,7 +366,7 @@ end
 do
   local ffi = require("ffi")
   for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
-  local WHOLE = { 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017, 10018, 10019,
+  local WHOLE = { 329, 333, 440, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017, 10018, 10019,
                   10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
                   10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040,
                   10041, 10044, 338, 10045 }
@@ -450,7 +440,7 @@ do
   end
   local kinds = 0
   for _ in pairs(tags) do kinds = kinds + 1 end
-  if n < 1400 or clean < 200 or kinds < 130 then
+  if n < 1400 or clean < 200 or kinds < 100 then
     fails = fails + 1
     io.stderr:write(("FAIL: %d requests as a whole, %d of them clean, %d kinds of answer\n"):format(n, clean, kinds))
   end
