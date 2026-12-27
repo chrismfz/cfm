@@ -70,6 +70,9 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// in DRY-RUN (verdict on the observe header, no ngx.exec, nothing
 		// stored) without disarming any vhost.
 		MicroCacheEnforce: kvBool(wdKV, "MICRO_CACHE_ENFORCE", true),
+		// EDGE_CLEARANCE_NATIVE (default off): cfm-edge decides on the
+		// clearance cookie, the edge's Lua behind it (cfm_clearance.lua).
+		ClearanceNative: kvBool(wdKV, "EDGE_CLEARANCE_NATIVE", false),
 		// The operator's own WAF test addresses (docs/waf.md "Testing the
 		// WAF from your own address"); empty by default.
 		WAFTestIPs: wafTestIPs(wdKV),

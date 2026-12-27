@@ -191,9 +191,10 @@ local function ct_eq_hex(a, b)
 end
 
 -- NATIVE: checking and making the token moves to cfm-edge (its NATIVE-CLEARANCE.md,
--- ngx_cfm's cfm_clear). Stage 1, shadow, since 2026-12-28: the two functions
--- below decide, and the native ones are compared with them ("The native
--- twin", under mint).
+-- ngx_cfm's cfm_clear). Stage 1, shadow, since 2026-12-28; stage 3 where
+-- [webdetector] EDGE_CLEARANCE_NATIVE = 1 (off by default): there the native ones
+-- decide, with the two functions below behind them ("The native twin", under
+-- mint).
 local function lua_validate(token, ip, host, scope, secret)
   if not token or token == "" then return false, "missing" end
   -- Fail CLOSED on a nil/empty secret, mirroring _M.mint's `missing_secret`
@@ -297,11 +298,11 @@ local function lua_mint(ip, host, scope, secret, ttl_sec)
   return tok, nil
 end
 
--- ── The native twin (SHADOW) ─────────────────────────────────────────────────
+-- ── The native twin ──────────────────────────────────────────────────────────
 -- cfm-edge's cfm_clear_check_v1 and cfm_clear_mint_v1 on every token this
--- module is asked about, and each side's new token read by the other. The
--- Lua's answer is the one returned, whatever the native one says or does. An
--- older cfm-edge has no such function: nothing is compared.
+-- module is asked about, and each side's new token read by the other. Whose
+-- answer is returned: native_decides, below. An older cfm-edge has no such
+-- function: nothing is compared, and the Lua decides.
 --
 -- Counts, in cfm_metrics (one per node, zero after an edge restart):
 --   nclr:same    both took it, or both refused it for the same reason
@@ -386,17 +387,19 @@ local function as_made(token)
   return raw == "{,,,,,,}" -- the seven, and nothing else
 end
 
-local function compare_check(n, ok_lua, reason, token, ip, host, scope, secret)
-  local said = n.check(s(token), s(ip), s(host), s(scope), s(secret), ngx.time())
+local function compare_check(said, ok_lua, reason, token, scope)
   if ok_lua and said == "bad_sig" and not as_made(token) then
     count("odd")
   elseif (said == "ok") ~= (ok_lua == true) then
     count("differ", true, "a token: Lua " .. s(reason) .. ", native " .. s(said))
+  elseif said == reason then
+    alike("same", scope)
   else
-    if said == reason then alike("same", scope) else count("reason") end
+    count("reason")
   end
 end
 
+-- the native side's new token, when the Lua takes it
 local function compare_mint(n, token, ip, host, scope, secret, ttl_sec)
   local now = ngx.time()
   ip, host, scope, secret = s(ip), s(host), s(scope), s(secret)
@@ -414,31 +417,51 @@ local function compare_mint(n, token, ip, host, scope, secret, ttl_sec)
   else
     count("mint_bad", true, "a new token: Lua says of the native one " .. we_say .. ", native of the Lua's " .. s(they_say))
   end
+  return we_say == "ok" and theirs or nil
 end
 
--- a fault in the comparison is counted, and costs the request nothing
+-- f's answer; a fault in it is counted, and costs the request nothing: nil
 local function guarded(f, ...)
-  local ok, err = pcall(f, ...)
-  if not ok then pcall(count, "error", true, "the comparison failed: " .. tostring(err)) end
+  local ok, res = pcall(f, ...)
+  if ok then return res end
+  pcall(count, "error", true, "the native side or the comparison failed: " .. tostring(res))
+  return nil
 end
 
+-- [webdetector] EDGE_CLEARANCE_NATIVE, through the bridge config (10 s): does the
+-- native side decide? Anything but an explicit true: the Lua.
+local function native_decides()
+  local ok, on = pcall(function() return require("cfm_bridge_cfg").get().clearance_native end)
+  return ok and on == true
+end
+
+-- Both read the token. The Lua's answer is returned, or the native one where it
+-- decides: then a token passes only when both take it (or the Lua has no HMAC to
+-- read it with), and the native side's refusal stands whatever the Lua says. Where
+-- the native side has no answer the Lua's stands.
 function _M.validate(token, ip, host, scope, secret)
   local ok_lua, reason = lua_validate(token, ip, host, scope, secret)
-  -- most requests carry no token: nothing to compare. Nor where the Lua has no
-  -- HMAC at all: it refuses everyone then, and says so itself
-  if reason ~= "missing" and reason ~= "crypto_unavailable" then
-    local n = native_twin()
-    if n then guarded(compare_check, n, ok_lua, reason, token, ip, host, scope, secret) end
-  end
-  return ok_lua, reason
+  if reason == "missing" then return ok_lua, reason end -- most requests
+  local n = native_twin()
+  local said = n and guarded(n.check, s(token), s(ip), s(host), s(scope), s(secret), ngx.time())
+  if not said or said == "unknown" then return ok_lua, reason end
+  local no_hmac = reason == "crypto_unavailable" -- the Lua refuses everyone then
+  if not no_hmac then guarded(compare_check, said, ok_lua, reason, s(token), scope) end
+  if not native_decides() or (said == "ok" and not ok_lua and not no_hmac) then return ok_lua, reason end
+  return said == "ok", said
 end
 
 function _M.mint(ip, host, scope, secret, ttl_sec)
   local tok, err = lua_mint(ip, host, scope, secret, ttl_sec)
+  local n = (tok or err == "hmac_failed" or err == "crypto_unavailable") and native_twin()
+  if not n then return tok, err end
+  local theirs
   if tok then
-    local n = native_twin()
-    if n then guarded(compare_mint, n, tok, ip, host, scope, secret, tonumber(ttl_sec)) end
+    theirs = guarded(compare_mint, n, tok, ip, host, scope, secret, tonumber(ttl_sec))
+  elseif native_decides() then
+    theirs = guarded(n.mint, s(ip), s(host), s(scope), s(secret), math.floor(ngx.time() + tonumber(ttl_sec)))
   end
+  if theirs and native_decides() then return theirs, nil end
   return tok, err
 end
 
@@ -452,6 +475,7 @@ function _M.native_stats()
     "panel_same", "panel_mint" }) do
     out[k] = tonumber(d:get(NPFX .. k)) or 0
   end
+  out.decides = native_decides() and "native" or "lua"
   return out
 end
 

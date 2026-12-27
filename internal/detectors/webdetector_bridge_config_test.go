@@ -1,6 +1,7 @@
 package detectors
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,9 +100,32 @@ func TestReferenceDetectorsConf_SiteCacheKnobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"site_cache = true,", "micro_cache_enforce = true,"} {
+	for _, want := range []string{"site_cache = true,", "micro_cache_enforce = true,", "clearance_native = false,"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("rendered cfm_bridge_config.lua lacks %q:\n%s", want, b)
+		}
+	}
+}
+
+// EDGE_CLEARANCE_NATIVE is off unless the file says otherwise, and reaches the
+// edge's file.
+func TestBridgeConfigClearanceNative(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "0": false, "1": true, "1 ; on virgo first": true, "yes": true, "nonsense": false} {
+		kv := map[string]string{}
+		if v != "" {
+			kv["EDGE_CLEARANCE_NATIVE"] = v
+		}
+		cfg := webdetectorBridgeConfig(nil, kv)
+		if cfg.ClearanceNative != want {
+			t.Errorf("%q: %v, want %v", v, cfg.ClearanceNative, want)
+		}
+		out := filepath.Join(t.TempDir(), "cfm_bridge_config.lua")
+		if err := sslcollector.WriteWebdetectorBridgeConfig(out, cfg, 0); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(out)
+		if !strings.Contains(string(b), fmt.Sprintf("clearance_native = %v,", want)) {
+			t.Errorf("%q: the file lacks it:\n%s", v, b)
 		}
 	}
 }

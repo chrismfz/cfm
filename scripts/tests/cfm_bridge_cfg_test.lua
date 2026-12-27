@@ -129,6 +129,7 @@ fixture = "return { clearance_refresh = true, site_cache = false, micro_cache_en
 cfg = bc.get()
 check(cfg.site_cache == false, "explicit SITE_CACHE=0: site_cache is false")
 check(cfg.micro_cache_enforce == true, "explicit MICRO_CACHE_ENFORCE=1: micro_cache_enforce is true")
+check(cfg.clearance_native == false, "clearance_native absent (an older daemon): the Lua decides")
 expire()
 fixture = 'return { clearance_refresh = true, site_cache = "0", micro_cache_enforce = "1" }'
 cfg = bc.get()

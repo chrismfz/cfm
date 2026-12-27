@@ -240,6 +240,51 @@ cl._set_native({ check = function() error("never asked") end, mint = function() 
 check(cl.mint(I, H, "web", "", 60) == nil and cl.validate("", I, H, "web", S) == false, "nothing to compare")
 check(cl.native_stats().mint_bad == 3, "and nothing counted")
 
+-- ── who decides ([webdetector] EDGE_CLEARANCE_NATIVE) ──────────────────────
+local on
+package.loaded["cfm_bridge_cfg"] = { get = function() return { clearance_native = on } end }
+local lua_says_no = tok:sub(1, -3)
+for _, c in ipairs({
+  -- on, the native side, the Lua's own answer is of: token; passes?, why
+  { nil,    "bad_sig", tok, true,  "ok" },
+  { false,  "bad_sig", tok, true,  "ok" },
+  { "1",    "bad_sig", tok, true,  "ok" },
+  { true,   "bad_sig", tok, false, "bad_sig" },
+  { true,   "expired", tok, false, "expired" },
+  { true,   "ok",      tok, true,  "ok" },
+  { true,   "ok",      lua_says_no, false, "bad_sig" },
+  { true,   "unknown", tok, true,  "ok" },
+  { true,   "unknown", lua_says_no, false, "bad_sig" },
+}) do
+  on = c[1]
+  cl._set_native({ check = function() return c[2] end })
+  local ok, why = cl.validate(c[3], I, H, "web", S)
+  check(ok == c[4] and why == c[5], ("on=%s native=%s: %s %s"):format(tostring(c[1]), c[2], tostring(ok), tostring(why)))
+end
+on = true
+cl._set_native({ check = function() error("x") end, mint = function() error("x") end })
+check(cl.validate(tok, I, H, "web", S) == true, "a native side that fails: the Lua's answer")
+check(cl.validate(lua_says_no, I, H, "web", S) == false, "and its refusal")
+check(cl.mint(I, H, "web", S, 60) ~= nil, "and its token")
+cl._set_native(false)
+check(cl.validate(tok, I, H, "web", S) == true and cl.mint(I, H, "web", S, 60) ~= nil, "an older cfm-edge: the Lua")
+local other = assert(cl.mint(I, H, "web", S, 90))
+local twin = { check = function() return "ok" end, mint = function() return other end }
+cl._set_native(twin)
+check(cl.native_stats().decides == "native", "it says who decides")
+check(cl.mint(I, H, "web", S, 60) == other, "the native token")
+twin.mint = function() return "x" end
+local got = cl.mint(I, H, "web", S, 60)
+check(got ~= "x" and got ~= nil, "not one the Lua refuses")
+twin.mint = function() return nil end
+check(cl.mint(I, H, "web", S, 60) ~= nil, "none made: the Lua's")
+on = false
+twin.mint = function() return other end
+check(cl.mint(I, H, "web", S, 60) ~= other and cl.native_stats().decides == "lua", "off: the Lua's own")
+package.loaded["cfm_bridge_cfg"] = { get = function() error("x") end }
+check(cl.mint(I, H, "web", S, 60) ~= other, "no config: the Lua's own")
+cl._set_native({ check = function() error("never asked") end, mint = function() error("never asked") end })
+
 -- the names the daemon reads (edgenative.go, Clearance)
 local go = assert(io.open("internal/edgenative/edgenative.go")):read("*a"):match("type Clearance struct {(.-)\n}")
 local names, count = cl.native_stats(), 0
