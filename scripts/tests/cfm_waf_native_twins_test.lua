@@ -356,7 +356,7 @@ do
   local WHOLE = { 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017, 10018, 10019,
                   10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
                   10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040,
-                  10041, 10044, 338 }
+                  10041, 10044, 338, 10045 }
   for _, id in ipairs(WHOLE) do waf.set_rule(req.MODE[id], "challenge_v2") end
   req._set(function() return 0 end, function() return 0 end, function() end) -- declares the structs
   local said, hit, texts, asked_of = nil, ffi.new("cfm_waf_hit_t[?]", #WHOLE), nil, nil

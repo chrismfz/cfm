@@ -10,12 +10,12 @@
 -- 10034 to 10037, 10042 and 10043 (engine 11: the request as a whole, its fields as PHP
 -- registers them), and 10001 to 10003, 10014, 10016, 10021, 10022, 10024,
 -- 10027, 10028, 10031, 10033, 10038 to 10041 and 10044 (engine 12: uploads, PHP's multipart
--- reader, Magento), and 338 and 339 (engine 13: base64 inside base64, a shell's redirection in
--- the query) since 2026-12-27. RULES below holds them; cfm_waf.lua's
+-- reader, Magento), and 338, 339 and 10045 (engine 13: base64 inside base64, a shell's
+-- redirection in the query, YOOtheme's customizer) since 2026-12-27. RULES below holds them; cfm_waf.lua's
 -- CFG.native_source switches each.
 --
 -- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
--- These would be 108 on every GET, so they go another way:
+-- These would be 109 on every GET, so they go another way:
 --   ask()     one call where check() starts. 0 is "none of the rules this worker loaded
 --             hit", the answer of nearly every request;
 --   the twins run as ever, and each leaves its answer in check()'s `st`, by rule id:
@@ -214,6 +214,7 @@ local RULES = {
   [10044] = same,
   [338] = same,
   [339] = same,
+  [10045] = same,
 }
 _M.RULES = RULES
 -- Their twins walk the headers in no fixed order: of two that match either may be named,
@@ -245,7 +246,7 @@ end
 -- Most of those on the request as a whole read the text made of all of it, the query to
 -- uri_scan_len; the others the first max_scan_len of the query and of the body.
 for _, id in ipairs({ 329, 333, 503, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10035, 10036, 10042,
-                      10043, 10044 }) do
+                      10043, 10044, 10045 }) do
   BY_LINE[id] = true
 end
 for _, id in ipairs({ 10001, 10002, 10003, 10005, 10006, 10008, 10009, 10014, 10016 }) do BY_ARGS[id] = true end
@@ -306,7 +307,7 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [10038] = "rule_cve_magento_cosmicsting", [10039] = "rule_cve_magento_sessionreaper",
                [10040] = "rule_cve_magento_sessionreaper_elsewhere", [10041] = "rule_cve_magento_sessionreaper_held",
                [10044] = "rule_cve_tatsu_font_upload", [338] = "rule_b64_nested",
-               [339] = "rule_cmd_payload_shell_redirect" }
+               [339] = "rule_cmd_payload_shell_redirect", [10045] = "rule_cve_yootheme_customizer" }
 _M.MODE = MODE
 -- why= of a rule: what it read, of the path as it was sent (without the query) and the
 -- headers
@@ -329,6 +330,7 @@ local WHY = {
   [530] = function(_, h) return "ref=" .. header(h, "referer"):match("^[^?#]*"):sub(1, 80) .. " ua=" .. header(h, "user-agent") end,
   [10011] = sent, [10030] = sent, [10034] = sent, [10035] = sent, [10042] = sent, [10043] = sent,
   [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent, [338] = sent,
+  [10045] = sent,
   [336] = ua, [201] = ua, [202] = ua,
   [411] = function(_, h) return "cl=" .. header(h, "content-length"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
   [604] = ct, [613] = ct,

@@ -904,5 +904,9 @@
  {"id": 339, "name": "rule_cmd_payload_shell_redirect",
   "description": "A shell's redirection in the query",
   "rev": 1, "tag": "PAY_REDIR", "tags": ["WAF_CMD_PAYLOAD"], "engine_min": 13, "phase": "request",
-  "where": [{"t": "scan_args_wide"}], "match": [{"op": "check", "v": "query_shell_redirect"}]}
+  "where": [{"t": "scan_args_wide"}], "match": [{"op": "check", "v": "query_shell_redirect"}]},
+ {"id": 10045, "name": "rule_cve_yootheme_customizer",
+  "description": "YOOtheme Pro (Joomla): a change of the customizer that calls a function or is a guest's, or its page asked for by a guest (CVE-2026-154967)",
+  "rev": 1, "tag": "YOOTHEME", "tags": ["WAF_CVE", "CVE-2026-154967"], "engine_min": 13, "phase": "request",
+  "where": [{"t": "request"}], "match": [{"op": "check", "v": "yootheme_customizer"}]}
 ]}
