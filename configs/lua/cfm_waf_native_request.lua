@@ -42,8 +42,10 @@
 -- 501, 512 and a HEAD of 502 count: the engine says that a request counts and as what, which
 -- is compared as a hit is, and cfm_waf_rate_v1 counts it for the Lua. The Lua goes on
 -- counting by itself, and decides. The two counts are compared apart, at the line's end:
---     n<id>=<the same>/<another>/<another, and on the other side of the threshold>/<not counted>
--- A few of the second are no fault: the two windows end some milliseconds apart.
+--     n<id>=<the same>/<another>/<at the threshold here>/<at the threshold there>/<not counted there>
+-- Another count is no fault by itself: the two windows end some milliseconds apart, and a
+-- client that never pauses then keeps them apart. Over time the third and the fourth are
+-- about the same.
 --
 -- A bug here costs the comparison, never the request: both calls are caught, and after
 -- MAX_ERRORS a worker asks no more.
@@ -357,7 +359,14 @@ local function fetched(_, h)
   return "site=" .. header(h, "sec-fetch-site"):sub(1, 20) .. " mode=" .. header(h, "sec-fetch-mode"):sub(1, 20)
     .. " dest=" .. header(h, "sec-fetch-dest"):sub(1, 20) .. " ref=" .. header(h, "referer"):match("^[^?#]*")
 end
-local function facts(_, _, ctx) return ctx.body_facts_line or "" end
+-- without the parts that have nothing to say: the line may be 4 KB, and 200 bytes are written
+local function facts(_, _, ctx)
+  local out = {}
+  for t in (ctx.body_facts_line or ""):gmatch("%S+") do
+    if not t:find("^[Ff]:") or t:find("!", 1, true) or t:find("~mm", 1, true) then out[#out + 1] = t end
+  end
+  return table.concat(out, " ")
+end
 -- never 308's, 10004's, 10025's or 10032's: the value is a cookie or a credential
 local WHY = {
   [103] = raw_path, [10026] = raw_path,
@@ -432,11 +441,11 @@ end
 local COUNTS = { "asked", "clean", "more_headers", "no_answer", "raised", "error" }
 -- The rules that count: how long a window is and how many are a hit, as their twins read it
 local COUNTED = {
-  { 501, "auth_window_sec", 20, "auth_burst_threshold", 8 },
-  { 502, "auth_wp_login_head_window_sec", 20, "auth_wp_login_head_threshold", 3 },
-  { 512, "xmlrpc_post_window_sec", 60, "xmlrpc_post_threshold", 6 },
+  [501] = { "auth_window_sec", 20, "auth_burst_threshold", 8 },
+  [502] = { "auth_wp_login_head_window_sec", 20, "auth_wp_login_head_threshold", 3 },
+  [512] = { "xmlrpc_post_window_sec", 60, "xmlrpc_post_threshold", 6 },
 }
-local RATE_SIDES = { "same", "other", "verdict", "none" }
+local RATE_SIDES = { "same", "other", "over", "native_over", "none" }
 local SIDES = { "agree", "other_tag", "lua_only", "native_only", "nr", "not_run" }
 
 local function flush(w)
@@ -451,12 +460,12 @@ local function flush(w)
         parts[#parts + 1] = "r" .. id .. "=" .. table.concat(n, "/")
       end
     end
-    for _, of in ipairs(COUNTED) do
-      local c = sum["n" .. of[1]]
+    for _, id in ipairs(ids) do
+      local c = sum["n" .. id]
       if c then
         local n = {}
         for i, k in ipairs(RATE_SIDES) do n[i] = c[k] or 0 end
-        parts[#parts + 1] = "n" .. of[1] .. "=" .. table.concat(n, "/")
+        parts[#parts + 1] = "n" .. id .. "=" .. table.concat(n, "/")
       end
     end
     local off = {}
@@ -568,14 +577,12 @@ local function ask(ctx)
   inp.body_flags = (ctx.body_deferred == true and 1 or 0) + (ctx.body_unread == true and 2 or 0)
     + (ctx.no_body_length == true and 4 or 0)
   inp.body_read = det.BODY_CUT
-  -- nor one before 14 these. Without the ranges of the trusted proxies 337's twin does not
-  -- run, and is not told of here
-  local known = nil
-  if is_trusted_proxy then known = is_trusted_proxy(ctx.ip) end
-  give(i_client, known ~= nil and ctx.ip or nil)
+  -- nor one before 14 these. Without the ranges of the trusted proxies nobody is one, here
+  -- as for 337's twin
+  give(i_client, ctx.ip)
   give(i_peer, ctx.peer)
   give(i_facts, ctx.body_facts_line)
-  inp.client_flags = known and 1 or 0
+  inp.client_flags = is_trusted_proxy and is_trusted_proxy(ctx.ip) == true and 1 or 0
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
     count(n == -3 and "more_headers" or "no_answer")
@@ -594,14 +601,17 @@ local function ask(ctx)
 end
 
 -- The engine's count of a request that both sides say counts, beside the Lua's.
-local function count_too(of, kind, lua, ctx)
-  local id, window, limit = of[1], tonumber(CFG[of[2]] or of[3]) or of[3], tonumber(CFG[of[4]] or of[5]) or of[5]
+local function count_too(id, of, kind, lua, ctx)
+  local window, limit = tonumber(CFG[of[1]] or of[2]) or of[2], tonumber(CFG[of[3]] or of[4]) or of[4]
   if window < 1 then window = 1 end
   local client = det.client_key(ctx.ip)
   local n = C_rate(id, kind, #kind, client, #client, math.min(window * 1000, 86400000))
-  if n < 1 or not lua then return side("n" .. id, "none") end
+  local key = "n" .. id
+  if n < 1 then return side(key, "none") end
   if n == 1 then n = 0 end -- as window_count: the first only opens the window
-  side("n" .. id, n == lua and "same" or (n >= limit) == (lua >= limit) and "other" or "verdict")
+  side(key, n == lua and "same" or "other")
+  if lua >= limit then side(key, "over") end
+  if n >= limit then side(key, "native_over") end
 end
 
 local function settle(a, st, ctx)
@@ -626,12 +636,8 @@ local function settle(a, st, ctx)
         parity(id, twin, tag, ctx.host, ctx.uri, why and function(raw, h) return why(raw, h, ctx) end, ctx.raw_uri,
           ctx.headers or {})
       end
-    end
-  end
-  if st.count and C_rate and a ~= 0 then
-    for _, of in ipairs(COUNTED) do
-      local h, lua = a.hits[of[1]], st.count[of[1]]
-      if h and lua ~= nil then count_too(of, h[1], lua, ctx) end
+      local of, lua = COUNTED[id], st.count and st.count[id]
+      if of and lua and h and C_rate then count_too(id, of, h[1], lua, ctx) end
     end
   end
   if not any then count("clean") end

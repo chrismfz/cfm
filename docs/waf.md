@@ -1983,11 +1983,12 @@ are not asked as the rules above:
   what it loaded. Nothing is compared until cfm-edge is updated.
 - **The rules that count** (501, 512 and a HEAD of 502): the engine says that a request
   counts and as what, and that is what `r<id>=` compares, not the verdict. The engine also
-  keeps a count of its own, beside the Lua's: `n501=same/other/verdict/none` says how often the
-  two counts were the same, another number, another number on the other side of the rule's
-  threshold, or not counted. A few `other` are no fault (the two windows end some milliseconds
-  apart, a restart or a hot upgrade of the edge empties both); `verdict` and `none` should stay 0.
-  The Lua's count alone decides.
+  keeps a count of its own, beside the Lua's: `n501=<same>/<other>/<over>/<over there>/<none>`
+  says how often the two counts were the same number or another; how often the Lua's was at the
+  rule's threshold, and the engine's; and how often the engine did not count. `other` is no
+  fault: the two windows end some milliseconds apart, and with a client that never pauses they
+  stay apart, so most of its requests can be `other`. **What to look at:** over a day the third
+  and the fourth are about the same, and the fifth is 0. The Lua's count alone decides.
 - **Not at `native` yet.** A node that sets one there gets `shadow` and a line in the
   edge log; `lua` (or the word for all of them) switches the comparison off.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own

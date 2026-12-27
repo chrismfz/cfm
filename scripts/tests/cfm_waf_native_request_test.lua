@@ -164,12 +164,16 @@ do
     "the client is a proxy: " .. tostring(got.client) .. ", " .. got.who)
   ask({ uri = "/a" })
   check(got.client == "192.0.2.1" and got.peer == nil and got.who == 0 and got.facts == nil, "a client of its own")
-  -- where the proxies' addresses cannot be read 337's twin says nothing, and neither may the engine
+  -- where the proxies' addresses cannot be read nobody is one: 337's twin still knows a Worker's
   local was = sip.is_trusted_proxy
   sip.is_trusted_proxy = function() return nil end
   fresh()
   ask({ uri = "/a", ip = PROXY, peer = PROXY })
-  check(got.client == nil and got.who == 0, "no list of proxies: no client")
+  check(got.client == PROXY and got.peer == PROXY and got.who == 0, "no list of proxies: no proxy")
+  set_only({ 337 })
+  ask({ uri = "/a", ip = "2a06:98c0:3600::103", peer = PROXY }, { hits = { { 337, "WORKER", "" } } })
+  check(req._sum[337] and req._sum[337].agree == 1 and got.client == "2a06:98c0:3600::103", "no list of proxies: a Worker")
+  set_only(IDS)
   sip.is_trusted_proxy = was
   fresh()
   -- the body burn-in's second pass is the same request
@@ -784,7 +788,7 @@ end
 do
   local function n_of(id)
     local c, out = req._sum["n" .. id] or {}, {}
-    for _, k in ipairs({ "same", "other", "verdict", "none" }) do if c[k] then out[#out + 1] = k .. c[k] end end
+    for _, k in ipairs({ "same", "other", "over", "native_over", "none" }) do if c[k] then out[#out + 1] = k .. c[k] end end
     return table.concat(out, " ")
   end
   for id, t in pairs({ [501] = { "auth_window_sec", "AUTH_WP_LOGIN", 20, 8 }, [502] = { "auth_wp_login_head_window_sec", "AUTH_WP_LOGIN_HEAD", 20, 3 },
@@ -797,14 +801,14 @@ do
       local _, r = ask(copy(HIT[id][1]), answer)
       check((r ~= nil) == (i == t[4]), s .. "the Lua's verdict at " .. i)
     end
-    check(n_of(id) == "same" .. t[4] and counts(id) == "agree" .. t[4] and rated[id .. " " .. t[2] .. " 192.0.2.1 " .. t[3] * 1000] == t[4],
+    check(n_of(id) == "same" .. t[4] .. " over1 native_over1" and counts(id) == "agree" .. t[4] and rated[id .. " " .. t[2] .. " 192.0.2.1 " .. t[3] * 1000] == t[4],
       s .. n_of(id) .. ", " .. counts(id))
     -- an IPv6 client is its /64
     ask(setmetatable({ ip = "2001:db8:1:2::9" }, { __index = copy(HIT[id][1]) }), answer)
     check(rated[id .. " " .. t[2] .. " 2001:db8:1:2::/64 " .. t[3] * 1000] == 1, s .. "an IPv6 client")
-    -- another count, on this side of the limit and on the other; none
+    -- another count, below the threshold and past it; none
     fresh()
-    for _, c in ipairs({ { 2, "other1" }, { 99, "other1 verdict1" }, { -3, "other1 verdict1 none1" } }) do
+    for _, c in ipairs({ { 2, "other1" }, { 99, "other2 native_over1" }, { -3, "other2 native_over1 none1" } }) do
       rate_says = c[1]
       ask(copy(HIT[id][1]), answer)
       check(n_of(id) == c[2], s .. c[1] .. ": " .. n_of(id))
@@ -814,7 +818,7 @@ do
     now = now + 600
     ask({ uri = "/a" }, {})
     last = lines("waf_request_summary", from)[1]
-    check(last and last:find(" r" .. id .. "=3/0/0/0/0/0 n" .. id .. "=0/1/1/1$"), s .. tostring(last))
+    check(last and last:find(" r" .. id .. "=3/0/0/0/0/0 n" .. id .. "=0/2/0/1/1$"), s .. tostring(last))
     -- the operator's own window
     local was = cfg[t[1]]
     cfg[t[1]] = 7
@@ -828,6 +832,15 @@ do
     ask({ uri = "/a" }, answer)
     ask(setmetatable({ critical_only = true }, { __index = copy(HIT[id][1]) }), answer)
     check(rated.n == nil and n_of(id) == "", s .. "counted: " .. tostring(rated.n))
+    -- the comparison switched off, or not one: nothing is counted
+    fresh()
+    local src = cfg.native_source[id]
+    cfg.native_source[id] = "lua"
+    set_only({ id, 104 })
+    ask(copy(HIT[id][1]), answer)
+    check(calls == 1 and rated.n == nil and n_of(id) == "", s .. "its comparison off: " .. tostring(rated.n))
+    cfg.native_source[id] = src
+    set_only({ id })
     -- an engine without the call
     req._set(engine, all_loaded, function() end)
     ask(copy(HIT[id][1]), answer)
