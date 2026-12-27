@@ -22,6 +22,29 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 
+- **cfm-lsm now mails when a site's user runs what an attacker runs.** CFML-OBS-004 (a
+  web user reading other processes) had logged a web shell's `find / -perm -4000` on
+  25 December without telling anyone. Three callers now send mail: a search for SUID files, a
+  PHP script with a generated name (`home-1794275434.php`, `admin_4b6168.php`), and a
+  shell started with only `-i`. The mail has the command. All other reads stay in the log.
+
+### Changed
+
+- **CFML-BPF-001 reports site (watched) users only, no longer root.** On the hosting
+  nodes every event was Imunify360 as root, about 2,170 mails a week. A BPF program loaded
+  by someone who is already root is no longer reported.
+
+### Removed
+
+- **CFML-CRED-004 (capability raise) is retired.** All 4,272 events the fleet had kept
+  were systemd starting services on two nodes, about 3,960 mails a week, and no hosting
+  node ever had one. Its section in `/etc/cfm/lsm.conf` is skipped, so nothing needs
+  editing. The LSM programs are replaced once after this upgrade, one at a time.
+
+## 2026.12.27
+
+### Added
+
 - **New WAF rule 10045 blocks the YOOtheme Pro for Joomla takeover (CVE-2026-154967).**
   Versions 5.0.0 to 5.0.59 and 4.5.0 to 4.5.36 let anyone run commands through the
   customizer preview, and sites were taken over with it on 26 December. The request gets
@@ -46,27 +69,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   They are the rules on uploads to a plugin's endpoint, on how PHP reads a multipart body
   and on Magento. The Lua still decides; differences are `kind=waf_parity` lines, as for the
   others. 132 rules are now compared. An older cfm-edge leaves these out, which is no fault.
-- **cfm-lsm now mails when a site's user runs what an attacker runs.** CFML-OBS-004 (a
-  web user reading other processes) had logged a web shell's `find / -perm -4000` on
-  25 December without telling anyone. Three callers now send mail: a search for SUID files, a
-  PHP script with a generated name (`home-1794275434.php`, `admin_4b6168.php`), and a
-  shell started with only `-i`. The mail has the command. All other reads stay in the log.
-
-### Changed
-
-- **CFML-BPF-001 reports site (watched) users only, no longer root.** On the hosting
-  nodes every event was Imunify360 as root, about 2,170 mails a week. A BPF program loaded
-  by someone who is already root is no longer reported.
-
-### Removed
-
-- **CFML-CRED-004 (capability raise) is retired.** All 4,272 events the fleet had kept
-  were systemd starting services on two nodes, about 3,960 mails a week, and no hosting
-  node ever had one. Its section in `/etc/cfm/lsm.conf` is skipped, so nothing needs
-  editing. The LSM programs are replaced once after this upgrade, one at a time.
 
 ### Fixed
 
+- **WAF rule 10045 (YOOtheme, CVE-2026-154967): two faults of its first version, which no
+  release carried.** A crafted POST to any site could raise a Lua error in it and so pass
+  the whole WAF, and some customizer changes were read differently from the theme and
+  passed. On a site that ran a vulnerable version, also empty the `#__session` table: a change
+  stored there earlier is applied again without a new request the rule could block.
 - **A query that only logs or challenges no longer hides a blocked body on a node set back
   to body burn-in** (`CFM_WAF_BODY_BUFFERED_ENFORCE = 0`). It happened when both were hits
   of the same rule. The default setting was not affected.
@@ -82,8 +92,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   does. What it refuses does not change.
 - **WAF rule 10038 (Magento web API) does less work on a large body.** The name in a
   document type declaration is now read once. What it reports does not change.
-
-## 2026.12.27
 
 ### Added
 - **`cfm visitors`: who shares what, people and farm side by side.** Groups the web
