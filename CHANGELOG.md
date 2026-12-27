@@ -36,6 +36,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `allow_comm` names no longer silence it, because a site user can call its process
   `systemd`; use `allow_comm` in the policy's own section. A login's real `systemd --user`,
   which tries BPF once at every start, is logged without a mail.
+- **`edge_health` warns when the edge gives no `tls_fp`** (`native-fp`): an older
+  cfm-edge, `cfm_fp off;`, or a TLS request without one. No policy on a fingerprint
+  acts there, a Deny included. It said `ok` before, when the Lua still made its own.
+- **Rules 338, 339 and 10045 in shadow in cfm-edge's native engine (engine 13)**, the three of
+  2026-12-27 (base64 inside base64, `2>&1` in the query, YOOtheme's customizer). The Lua
+  still decides. 135 rules are now compared. An older cfm-edge leaves these out, which is no
+  fault.
 
 ### Removed
 
@@ -43,6 +50,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   were systemd starting services on two nodes, about 3,960 mails a week, and no hosting
   node ever had one. Its section in `/etc/cfm/lsm.conf` is skipped, so nothing needs
   editing. The LSM programs are replaced once after this upgrade, one at a time.
+- **The Lua that built the `tls_fp` tuple** (cfm-edge `NATIVE-FP.md`, F6). The
+  edge's own is the one used, the same to the byte, so no id and no armed policy
+  changes. **Needs cfm-edge 1.31.11-20261227.040654 or later: update cfm-edge first
+  where it is older.** The old Lua and the way back:
+  `edge-native/0005-tls-tuple`.
 
 ## 2026.12.27
 

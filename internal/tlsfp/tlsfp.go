@@ -9,8 +9,9 @@
 //
 // The id is a poor-man's JA3, not a JA4: it hashes the cipher suites and
 // curves the client offered plus the negotiated protocol and ALPN, not the
-// extension list. Enough for a coherence check, and it needs no module or
-// patched edge. See configs/lua/cfm_tlsfp.lua for the producer. The edge
+// extension list. Enough for a coherence check. cfm-edge builds the
+// tuple ($cfm_tls_tuple, its modules/cfm_fp/src/tls.rs), and
+// configs/lua/cfm_tlsfp.lua hands it on. The edge
 // also sends the real JA4 (Print.JA4/JA4N, SHADOW,
 // docs/challenge.md §10, N6), and cfm-edge the HTTP/2 one
 // (Print.H2FP, SHADOW, N3); the id includes neither.
@@ -189,7 +190,7 @@ func ja4Field(s string) string {
 	return ""
 }
 
-// truncMark is the token cfm_tlsfp.lua appends when it cuts a field. It stays
+// truncMark is the token cfm-edge appends when it cuts a field. It stays
 // in Ciphers/Curves and therefore in the id on purpose: a truncated list must
 // not hash equal to a client that genuinely offered exactly that shorter list.
 const truncMark = "TRUNC"

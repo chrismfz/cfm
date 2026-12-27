@@ -222,6 +222,7 @@ local ask = {
   end),
   rule_332 = headed(function(_, _, _, _, q) return q ~= "" and det.detect_php_code_args(util.cap(q, 8192)) end),
   rule_335 = headed(function(_, _, uri, _, q) return det.detect_probe_marker(uri, util.scan_str(uri, q), args(q)) end),
+  rule_339 = headed(function(_, _, _, _, q) return det.detect_query_shell_redirect(util.normalize(util.cap(q, 8192))) end),
   rule_801 = headed(function(_, _, _, _, q) return det.detect_debug_toggles(q, args(q)) end),
 }
 
@@ -273,7 +274,7 @@ local HEADS = {
 -- engine 9's, the same (their hits are the twins' tags as they are)
 local QUERY = {
   rule_101 = { 60, 2 }, rule_302 = { 60, 2 }, rule_306 = { 110, 5 }, rule_310 = { 170, 9 }, rule_312 = { 140,
-  7 }, rule_320 = { 60, 2 }, rule_332 = { 210, 11 }, rule_335 = { 110, 5 }, rule_801 = { 130, 6 },
+  7 }, rule_320 = { 60, 2 }, rule_332 = { 210, 11 }, rule_335 = { 110, 5 }, rule_801 = { 130, 6 }, rule_339 = { 80, 3 },
 }
 local req = require("cfm_waf_native_request")
 local RULES = req.RULES
@@ -343,7 +344,7 @@ do
     end
   end
 end
--- The rules on a request as a whole (engines 11 and 12), the way the edge runs them: check() with
+-- The rules on a request as a whole (engines 11 to 13), the way the edge runs them: check() with
 -- these alone in shadow, an engine that answers what cfm-edge's answered of this request
 -- (waf_native_requests.tsv), and the comparison itself has to find each of its hits said by
 -- the twin in the same words, and nothing else. A line: a request as above behind what is
@@ -355,7 +356,7 @@ do
   local WHOLE = { 329, 333, 440, 503, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017, 10018, 10019,
                   10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
                   10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040,
-                  10041, 10044 }
+                  10041, 10044, 338, 10045 }
   for _, id in ipairs(WHOLE) do waf.set_rule(req.MODE[id], "challenge_v2") end
   req._set(function() return 0 end, function() return 0 end, function() end) -- declares the structs
   local said, hit, texts, asked_of = nil, ffi.new("cfm_waf_hit_t[?]", #WHOLE), nil, nil

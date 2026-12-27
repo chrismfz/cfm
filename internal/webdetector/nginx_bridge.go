@@ -458,7 +458,7 @@ type nginxIPMsg struct {
 	ContentType string `json:"content_type,omitempty"`
 
 	// Fingerprint is the client's TLS ClientHello summary as the raw cfm_tlsfp.value()
-	// tuple (computed edge-side from the handshake $ssl_* — NOT a client-supplied
+	// tuple (computed edge-side from the handshake, $cfm_tls_tuple — NOT a client-supplied
 	// header, which the WAF path does not clear; the daemon parses it to the canonical
 	// fp id via tlsfp.Parse). Attached so a WAF trigger becomes fingerprint-attributable
 	// evidence downstream (the fleet reputation ledger, source #3). Empty on older Lua
