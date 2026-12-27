@@ -688,7 +688,7 @@ local CFG = {
                     [10016] = "shadow", [10021] = "shadow", [10022] = "shadow", [10024] = "shadow",
                     [10027] = "shadow", [10028] = "shadow", [10031] = "shadow", [10033] = "shadow",
                     [10038] = "shadow", [10039] = "shadow", [10040] = "shadow", [10041] = "shadow",
-                    [10044] = "shadow" },
+                    [10044] = "shadow", [338] = "shadow", [339] = "shadow", [10045] = "shadow" },
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
   -- sent with a multipart Content-Type PHP does not parse (an empty first
@@ -1847,7 +1847,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cve_yootheme_customizer, "block")
     if mode ~= "disabled" then
       local tag = det.detect_cve_yootheme_customizer(uri, m_lower, args, body, headers, cookie, get_norm_ab())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[10045]), cfm_waf_native_request.lua.
+      st[10045] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if tag == "TOKEN" then
           st.yootheme_token = (mode == "block") and "challenge_v2" or mode
@@ -3133,7 +3136,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_cmd_payload_shell_redirect, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_query_shell_redirect(get_norm_args_wide())
+      -- NATIVE: stage 1 (shadow, CFG.native_source[339]), cfm_waf_native_request.lua.
+      st[339] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CMD_PAYLOAD:" .. tag, ttl, mode, RULE_IDS.rule_cmd_payload_shell_redirect) then goto done end
       end
@@ -3266,7 +3272,10 @@ local function check_impl(ctx, st)
     local mode = rule_mode(CFG.rule_b64_nested, "logonly")
     if mode ~= "disabled" then
       local tag = det.detect_b64_nested(m_lower, args, body, headers)
+      -- NATIVE: stage 1 (shadow, CFG.native_source[338]), cfm_waf_native_request.lua.
+      st[338] = tag or false
       if tag then
+        st.twin_hit = true
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_B64_INJECT:" .. tag, ttl, mode, RULE_IDS.rule_b64_nested) then goto done end
       end
@@ -4985,7 +4994,7 @@ function _M.check(ctx)
                [10034] = 0, [10035] = 0, [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0,
                [10001] = 0, [10002] = 0, [10003] = 0, [10014] = 0, [10016] = 0, [10021] = 0, [10022] = 0,
                [10024] = 0, [10027] = 0, [10028] = 0, [10031] = 0, [10033] = 0, [10038] = 0, [10039] = 0,
-               [10040] = 0, [10041] = 0, [10044] = 0 }
+               [10040] = 0, [10041] = 0, [10044] = 0, [338] = 0, [339] = 0, [10045] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end

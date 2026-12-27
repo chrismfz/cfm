@@ -20,7 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **Rules 338, 339 and 10045 in shadow in cfm-edge's native engine (engine 13)**, the three of
+  2026-12-27 (base64 inside base64, `2>&1` in the query, YOOtheme's customizer). The Lua
+  still decides. 135 rules are now compared. An older cfm-edge leaves these out, which is no
+  fault.
 
 ## 2026.12.27
 
