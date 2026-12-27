@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.27
+
 ### Added
 
 - **cfm-lsm now mails when a site's user runs what an attacker runs.** CFML-OBS-004 (a
@@ -73,8 +77,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Rule 701's copy in cfm-edge's native engine is narrowed the same way** (in shadow, the Lua
   decides). It needs a cfm-edge with engine 15: an older one says `not_loaded` for 701 and
   does not compare it, which is no fault.
-
-## 2026.12.27
 
 ### Added
 
