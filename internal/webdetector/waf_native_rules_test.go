@@ -61,7 +61,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 12
+const nativeEngineReleased = 13
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -108,7 +108,8 @@ var nativeVocab = map[string]map[string]int{
 		"rocket_beacon_unseen": 11, "sneeit_callback": 11, "joomla_public": 11, "vb_runmaths": 11,
 		"simple_file_list": 12, "jce_import": 12, "ninja_forms_upload": 12, "sppagebuilder_upload": 12, "elementor_upload": 12, "multipart_costly": 12,
 		"multipart_no_length": 12, "upload_progress": 12, "magento_cart_file": 12, "magento_cart_unseen": 12, "fpm_smuggled": 12, "multipart_unread": 12,
-		"magento_nested_xml": 12, "magento_session_kept": 12, "magento_session_elsewhere": 12, "magento_session_object": 12, "tatsu_font": 12},
+		"magento_nested_xml": 12, "magento_session_kept": 12, "magento_session_elsewhere": 12, "magento_session_object": 12, "tatsu_font": 12,
+		"b64_nested": 13, "query_shell_redirect": 13},
 	"when": {"method": 1, "ct": 1, "media": 5, "media_not": 5, "header_absent": 7, "header_present": 8},
 	// how a file target picks its parts
 	"file filter": {"ct": 5, "ext": 5},
@@ -131,7 +132,7 @@ var nativeTextTargets = map[string]bool{
 	"sql_query": true, "sql_query_ws": true, "sql_post": true, "sql_post_ws": true}
 
 // nativeRequestChecks: the checks that read the target `request` (all the headers, for
-// crlf the query and the body, for engine 11's and 12's the request as a whole), and nothing else
+// crlf the query and the body, for engine 11's to 13's the request as a whole), and nothing else
 // reads it.
 var nativeRequestChecks = map[string]bool{
 	"bad_ua_score": true, "shellshock_header": true, "smuggling_lengths": true, "header_flood": true, "oversized_auth": true,
@@ -142,7 +143,8 @@ var nativeRequestChecks = map[string]bool{
 	"reset_preview": true, "reset_preview_login": true, "translation_ids": true, "fabrik_eval": true, "drupal_render": true, "rocket_beacon": true,
 	"rocket_beacon_unseen": true, "sneeit_callback": true, "joomla_public": true, "vb_runmaths": true,
 	"simple_file_list": true, "jce_import": true, "ninja_forms_upload": true, "sppagebuilder_upload": true, "elementor_upload": true, "multipart_costly": true, "multipart_no_length": true, "upload_progress": true,
-	"magento_cart_file": true, "magento_cart_unseen": true, "fpm_smuggled": true, "multipart_unread": true, "magento_nested_xml": true, "magento_session_kept": true, "magento_session_elsewhere": true, "magento_session_object": true, "tatsu_font": true}
+	"magento_cart_file": true, "magento_cart_unseen": true, "fpm_smuggled": true, "multipart_unread": true, "magento_nested_xml": true, "magento_session_kept": true, "magento_session_elsewhere": true, "magento_session_object": true, "tatsu_font": true,
+	"b64_nested": true}
 
 // nativeHeadChecks: the others that only a rule of phase `request` may ask.
 var nativeHeadChecks = map[string]bool{

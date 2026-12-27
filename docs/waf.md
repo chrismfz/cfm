@@ -1515,7 +1515,8 @@ distinct commands that reached a site none matched a rule (312 to 317 know
 day of virgo's access log (1.74 M lines) held 15, all the attacker's. The rest
 (`?c=id`) have no marker a query rule could use.
 
-Tests for both: `scripts/tests/cfm_waf_nested_shell_test.lua`.
+Tests for both: `scripts/tests/cfm_waf_nested_shell_test.lua`. Both are in shadow in
+cfm-edge's native engine (stage 1, engine 13, since 2026-12-27; the Lua decides).
 
 ## Rules 332 and 416 — PHP code in the query, a PHP file as the body
 
@@ -1934,10 +1935,10 @@ and 10043 (since 2026-12-27), need its engine 11, which reads the fields as PHP 
 them (`php_request_fields`' twin) and is told when the body was not read, or is asked about
 later. Those on uploads, on how PHP reads a multipart body and on Magento, 10001 to 10003,
 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038 to 10041 and 10044
-(since 2026-12-27), need its engine 12, which is also told when a body has no length. An
-older one leaves them out, which is no fault, and a
-cfm-edge without the call is not asked. They run on every request, so they are not
-asked as the rules above:
+(since 2026-12-27), need its engine 12, which is also told when a body has no length. 338
+and 339 (since 2026-12-27) need its engine 13. An older one leaves them out, which is no
+fault, and a cfm-edge without the call is not asked. They run on every request, so they
+are not asked as the rules above:
 
 - **One call for all of them**, where `waf.check` starts (`cfm_waf_native_request.lua`),
   and never a word in `$cfm_waf_hits`. The answer is nearly always "none of them hit".
@@ -1953,7 +1954,7 @@ asked as the rules above:
   Range (610), the path as it was sent, without the query (103, 10026), where the request
   came from (503: `sec-fetch-*` and the Referer without its query; 530: the Referer and the
   User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10035, 10038, 10039, 10042,
-  10043).
+  10043, 338).
   Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
   The rules on the query have no `why=`: nginx's own error line ends with the request line.
   Nor do those on the body: nothing of a body is written.
@@ -1961,7 +1962,7 @@ asked as the rules above:
   asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=106 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=108 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 r104=3/0/0/0/0/0 …
   ```
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector

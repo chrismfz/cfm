@@ -46,6 +46,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   They are the rules on uploads to a plugin's endpoint, on how PHP reads a multipart body
   and on Magento. The Lua still decides; differences are `kind=waf_parity` lines, as for the
   others. 132 rules are now compared. An older cfm-edge leaves these out, which is no fault.
+- **Rules 338 and 339 in shadow in cfm-edge's native engine (engine 13)**, the two of
+  2026-12-27 (base64 inside base64, `2>&1` in the query). The Lua still decides. 134 rules
+  are now compared.
 
 ### Fixed
 
