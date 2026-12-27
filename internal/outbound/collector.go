@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/binary"
 	"net"
+	"slices"
 	"time"
 
 	nflog "github.com/florianl/go-nflog/v2"
 	"github.com/mdlayher/netlink"
 
 	"cfm/internal/enrich"
+	"cfm/internal/firewall/selfip"
 	"cfm/internal/syslookup"
 )
 
@@ -32,10 +34,7 @@ func Start(ctx context.Context, c CollectorConfig, alerter *Alerter) error {
 		return nil
 	}
 
-	nf, err := nflog.Open(&nflog.Config{
-		Group:    c.Group,
-		Copymode: nflog.CopyPacket,
-	})
+	nf, err := nflog.Open(nflogConfig(c.Group))
 	if err != nil {
 		return err
 	}
@@ -57,7 +56,7 @@ func Start(ctx context.Context, c CollectorConfig, alerter *Alerter) error {
 	}
 
 	um := syslookup.New()
-	pf := syslookup.NewProcFinder()
+	self := newSelfIPs()
 	an := NewAnalyzer(c.Runtime)
 
 	go func() {
@@ -80,6 +79,9 @@ func Start(ctx context.Context, c CollectorConfig, alerter *Alerter) error {
 				if an.IsAllowed(re.uid, re.gid) {
 					continue
 				}
+				if sig == SignalHTTP && self.contains(re.dst.String()) {
+					sig = SignalHTTPSelf
+				}
 				ev := Event{
 					When:   re.when,
 					UID:    re.uid,
@@ -93,20 +95,15 @@ func Start(ctx context.Context, c CollectorConfig, alerter *Alerter) error {
 				copyIP(&ev.SrcIP, re.src)
 				copyIP(&ev.DstIP, re.dst)
 
+				// while the connection is still open, before anything else
+				if an.SampleDue(ev) {
+					an.AddSample(ev, sampleProc(ev, re.src, re.dst))
+				}
 				v := an.Observe(ev)
 				if v == nil {
 					continue
 				}
-				ac := alertContext{
-					um:    um,
-					pf:    pf,
-					en:    en,
-					ipver: re.ipver,
-					srcIP: re.src,
-					dstIP: re.dst,
-					sport: re.sport,
-					dport: re.dport,
-				}
+				ac := alertContext{um: um, en: en, isSelf: self.contains}
 				alerter.Emit(ctx, *v, ac)
 			}
 		}
@@ -149,17 +146,50 @@ type rawEvent struct {
 	isUDP        bool
 }
 
-// alertContext carries the bits the alerter needs to render a forensic line
-// without re-resolving uid/proc/enrich on its own.
+// alertContext carries the lookups the alerter needs to render a verdict.
 type alertContext struct {
-	um    *syslookup.Map
-	pf    *syslookup.ProcFinder
-	en    *enrich.Enricher
-	ipver int
-	srcIP net.IP
-	dstIP net.IP
-	sport uint16
-	dport uint16
+	um     *syslookup.Map
+	en     *enrich.Enricher
+	isSelf func(string) bool
+}
+
+// nflogConfig asks the kernel for each packet at once. By default it holds
+// them for up to a second or 100 packets, and by then nearly every
+// connection was closed and its process could not be found (orion, Dec 2026:
+// named in 92 of 1973 alerts).
+func nflogConfig(group uint16) *nflog.Config {
+	return &nflog.Config{
+		Group:    group,
+		Copymode: nflog.CopyPacket,
+		QThresh:  1,
+		Timeout:  1, // 1/100 s
+	}
+}
+
+// selfIPs is the node's own addresses, re-read every selfRefresh. Used by
+// the collector's worker only.
+type selfIPs struct {
+	r    *selfip.Resolver
+	last time.Time
+}
+
+const selfRefresh = time.Minute
+
+func newSelfIPs() *selfIPs { return &selfIPs{r: selfip.New()} }
+
+// contains: a failed read keeps the last list; with none at all the address
+// is not the node's, and its traffic is reported. A link-local address counts
+// only when an interface has it: Resolver.Contains takes them all, and
+// 169.254.169.254 is a cloud's metadata service, not this node.
+func (s *selfIPs) contains(ip string) bool {
+	if now := time.Now(); now.Sub(s.last) >= selfRefresh {
+		s.last = now
+		_ = s.r.Refresh()
+	}
+	if p := net.ParseIP(ip); p != nil && p.IsLinkLocalUnicast() {
+		return slices.Contains(s.r.LocalIPs(), p.String())
+	}
+	return s.r.Contains(ip)
 }
 
 func copyIP(dst *[16]byte, src net.IP) {
