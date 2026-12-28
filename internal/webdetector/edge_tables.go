@@ -9,7 +9,9 @@ package webdetector
 //
 // A write that fails (a full disk) goes to a second file in /run, which
 // cfm-edge reads too and prefers while it is the newer (`spare=`): an unblock
-// must reach the edge then too.
+// must reach the edge then too. (Restarted while the disk is still full, the daemon
+// goes on from the older file until its first reconcile of the bans: one lifted
+// meanwhile is back for those seconds.)
 //
 // The lists are read where those feeds read them (edge_ban_feed.go,
 // client_deny_feed.go, fppolicy.go, vhost_lockdown.go, clearance_revoke.go,

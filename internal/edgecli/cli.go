@@ -166,7 +166,7 @@ const usage = `Usage:
   cfm edge geo on | off | default  let it decide the country and the ASN at the edge, or not (RELOADS the edge); default: the package deploy's on-if-undecided
   cfm edge geo native on | off     let its answers decide, or leave it in shadow (RELOADS the edge)
   cfm edge tables [status] | find <address>
-                                   the file of bans, denies and policies the daemon writes for cfm-edge, and whether cfm-edge's answers from it are compared with the Lua's or decide (on, off, native RELOAD the edge)
+                                   the file of bans, denies and policies the daemon writes for cfm-edge, which the edge answers from (docs/edge-health.md, native-tables)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 

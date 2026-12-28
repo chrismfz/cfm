@@ -901,7 +901,7 @@ PROXY's handshake, so `cfm_tlsfp.value()` returns no fingerprint for it.
 Likewise origin is never innocence and datacenter-ASN alone never drives an
 adverse decision. The ONE fingerprint enforcement path is the
 **operator-armed** per-fingerprint policy: cfm-web `fingerprint_policies` →
-agent pull → `fppolicy.go` → `/nginx/fppolicy` → `cfm.lua` Step 0c (`deny`
+agent pull → `fppolicy.go` → the edge tables (`edge_tables.go`, cfm-edge) → `cfm.lua` Step 0c (`deny`
 403s pre-clearance; challenge tiers are a floor for uncleared clients); the
 panel ports enforce an armed `deny` too (`cfm_panel.lua` step 2f,
 `PANEL_FP_POLICY_MODE`, default enforce) while challenge-tier fingerprints

@@ -63,9 +63,15 @@ local function native()
   return _C
 end
 
+local _none = {} -- kind -> the second it was last counted: a list that is off costs no more than that
+
 local function count(kind, what)
   local d = ngx.shared.cfm_metrics
   if not d then return end
+  if what == "none" then
+    if _none[kind] == ngx.time() then return end
+    _none[kind] = ngx.time()
+  end
   d:add(PREFIX .. "since", ngx.time())
   shd.incr(d, PREFIX .. kind .. ":" .. what, 1)
   if what == "none" then d:set(PREFIX .. "none_at", ngx.time()) end
@@ -151,7 +157,7 @@ function _M.ua(raw)
 end
 
 -- native: this cfm-edge has the functions. yes: an entry applied; none: cfm-edge had no such
--- list; unsure: a deny that needs a country or an ASN that was not known.
+-- list, counted once a second by each worker; unsure: a deny that needs a country or an ASN that was not known.
 function _M.stats()
   local d = ngx.shared.cfm_metrics
   local out = { native = native() and true or false }
@@ -167,7 +173,7 @@ function _M.stats()
 end
 
 function _M._reset(C, ffi) -- tests
-  _C, _ffi = C, ffi
+  _C, _ffi, _none = C, ffi, {}
   if ffi then _id, _out, _len = ffi.new("unsigned char[8]"), ffi.new("unsigned char[1024]"), ffi.new("size_t[1]") end
 end
 

@@ -28,7 +28,8 @@ func TestNativeTablesFinding(t *testing.T) {
 	for _, x := range []struct {
 		name, engine, stats, sev, text string
 		written                        int64 // the daemon's file
-		spare                          bool
+		spare, noPolicies              bool
+		policies                       *edgetables.Policies // nil: enforced
 		askErr, fileErr                error
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
@@ -45,7 +46,9 @@ func TestNativeTablesFinding(t *testing.T) {
 		{name: "renewed this moment", stats: on(now.Unix()-60, "null", seen), written: now.Unix(), sev: "ok", text: "edge bans 7,"},
 		{name: "good", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "edge bans 7, denies 0, lockdowns 0,"},
 		{name: "the spare", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, spare: true, sev: "warn", text: "cannot write"},
-		{name: "a list it does not have", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, sev: "warn", text: "(fingerprints 3 times)"},
+		{name: "a list it does not have", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, sev: "warn", text: "(fingerprints)"},
+		{name: "off on purpose", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, policies: &edgetables.Policies{}, sev: "ok", text: "fingerprints 0, user agents 0"},
+		{name: "no cfm-web yet", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, noPolicies: true, sev: "ok", text: "no client or fingerprint policies yet"},
 		{name: "not any more", stats: on(now.Unix()-5, "null", missing(7200)), written: now.Unix() - 4, sev: "ok", text: "fingerprints 0"},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {
@@ -58,7 +61,11 @@ func TestNativeTablesFinding(t *testing.T) {
 			return st, x.askErr
 		}
 		edgeHealthTables = func() (*edgetables.Tables, bool, error) {
-			return &edgetables.Tables{Written: x.written}, x.spare, x.fileErr
+			tb := &edgetables.Tables{Written: x.written, Denies: &edgetables.Denies{Head: edgetables.Head{Mode: edgetables.Enforce}}, Policies: x.policies}
+			if x.policies == nil && !x.noPolicies {
+				tb.Policies = &edgetables.Policies{Head: edgetables.Head{Mode: edgetables.Enforce}}
+			}
+			return tb, x.spare, x.fileErr
 		}
 		if x.engine == "" {
 			x.engine = "cfm-edge"

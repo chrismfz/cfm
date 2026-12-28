@@ -15,7 +15,7 @@ func TestTables(t *testing.T) {
 	old, oldSpare := tablesPath, tablesSpare
 	t.Cleanup(func() { tablesPath, tablesSpare = old, oldSpare })
 	tablesPath, tablesSpare = filepath.Join(t.TempDir(), "t.bin"), filepath.Join(t.TempDir(), "s.bin")
-	edge := tablesState{engine: engineYes}
+	edge := tablesState{engine: engineYes, runningEdge: runningEdge{active: true, masterPID: 1, masterEngine: engineYes}}
 	var out, errOut bytes.Buffer
 	try := func(rc int, want string, args ...string) {
 		t.Helper()
@@ -46,6 +46,11 @@ func TestTables(t *testing.T) {
 	edge.engine = engineNo
 	try(1, "Edge reads it: NO: this cfm-edge cannot")
 	edge.engine = engineYes
+	edge.masterEngine = engineNo
+	try(1, "Edge reads it: NOT NOW: ")
+	edge.active = false
+	try(0, "Edge reads it: the edge is not running")
+	edge.active, edge.masterEngine = true, engineYes
 	try(2, "status, or find with", "native", "on")
 	try(0, "Edge bans:")
 	if strings.Contains(out.String(), "192.0.2.") {

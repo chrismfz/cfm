@@ -701,7 +701,7 @@ dropping its own bans; what a CDN carries passes).
 | Count, by list, since the edge's start | Meaning |
 |---|---|
 | `yes` | requests an entry applied to |
-| `none` | cfm-edge had no such list: a mode that is off, or a deny or policy list the daemon has not confirmed for 10 minutes |
+| `none` | cfm-edge had no such list (once a second per worker): a mode that is off, or a deny or policy list the daemon has not confirmed for 10 minutes |
 | `unsure` | a deny asks for a country or an ASN that is not known at the edge: the daemon was asked |
 
 `critical`: this cfm-edge cannot read the file (too old), the edge's config does not have
@@ -712,7 +712,8 @@ dropping its own bans; what a CDN carries passes).
   not have it 10 s after it was written (`trouble` says why): an unban does not reach the edge;
 - the daemon cannot write `/var/lib/cfm/edge-tables.bin` (a full disk) and writes
   `/run/cfm/edge-tables.bin`, in memory, which cfm-edge reads too: the lists are current;
-- cfm-edge was asked about a list it did not have in the last hour (`none_at`).
+- cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
+  off nor still to come from cfm-web.
 
 A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules
 stay until each one's end, denies and fingerprint policies for 10 minutes.

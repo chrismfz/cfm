@@ -46,6 +46,9 @@ func tablesEdgeSummary(s tablesState) (line string, bad bool) {
 	case engineUnknown:
 		return fmt.Sprintf("UNKNOWN (%v)", s.engErr), true
 	}
+	if !s.active {
+		return "the edge is not running; this cfm-edge can", false
+	}
 	if p := s.runningEdge.problem(tablesSymbol); p != "" {
 		return "NOT NOW: " + p, true
 	}

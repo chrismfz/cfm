@@ -58,7 +58,8 @@ for v, w in pairs({ [0] = { false, false }, [1] = { "log", false }, [2] = { "enf
   local word, wide = T.ban("2001:db8::1")
   check(word == w[1] and wide == w[2], "ban " .. tostring(v) .. ": " .. tostring(word) .. " " .. tostring(wide))
 end
-check(n("ban", "yes") == 4 and n("ban", "none") == 2, "counted")
+check(n("ban", "yes") == 4 and n("ban", "none") == 1, "counted, a missing list once a second")
+now = now + 1; ans.ban = -1; T.ban("192.0.2.1"); check(n("ban", "none") == 2, "and again in the next")
 check(T.stats().none_at == now, "when a list was missing")
 check(T.ban(nil) == false and T.ban("") == false, "no address")
 
@@ -168,6 +169,32 @@ req.verdict, req.revoke_over = OK, nil
 H.run(req); check(req.revoke_over == nil, "no word of the daemon's: it stays")
 r = H.run{ verdict = OK, tables = false }
 check(r.ok and r.upstream == "cfm_apache", "without the module: the daemon's decision as ever: " .. tostring(r.err))
+
+-- Step 0e: a banned client is refused before every exemption but the static
+-- IP/CIDR bypass, or it walks through that one.
+do
+  local fh = assert(io.open("configs/lua/cfm.lua"))
+  local src = fh:read("*a"); fh:close()
+  local function at(what) return src:find(what, 1, true) end
+  local step = at("-- ── Step 0e: Edge ban")
+  check(step and at("-- ── Step 0: Static IP/CIDR bypass") < step, "after the static IP/CIDR bypass")
+  for _, later in ipairs({ "-- ── Step 0: cPanel / webmail targeted bypass", "-- ── Step 0a: Local-origin hard bypass",
+                           "-- ── Step 0a1: /.well-known/ carve-out", "-- ── Step 0d: cPanel proxy-subdomain",
+                           "-- ── Step 2b: Honour clearance allow", "-- ── Step 3: Bridge Decision" }) do
+    local pos = at(later)
+    check(step and pos and step < pos, "before: " .. later)
+  end
+  check(step and src:find('eb.verdict(ip) == "block"', step, true), "and on a block only")
+  fh = assert(io.open("configs/cfm-edge.conf"))
+  local conf = fh:read("*a"); fh:close()
+  local gates = 0
+  for a in conf:gmatch('()pcall%(require, "cfm_edgeban"%)') do
+    gates = gates + 1
+    local g, cache = conf:find("eb.static_gate()", a, true), conf:find('pcall(require, "cfm_cache")', a, true)
+    check(g and cache and g < cache, "the static gate comes before the Site Cache's")
+  end
+  check(gates == 2, "both static locations have it: " .. gates)
+end
 
 if fails > 0 then os.exit(1) end
 print("cfm_tables_test: OK")

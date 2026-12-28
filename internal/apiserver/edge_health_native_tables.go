@@ -80,22 +80,35 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		}
 		return sev.add(check, "warn", fmt.Sprintf("cfm-edge's copy of the edge tables is %s older than the daemon's file%s", late, why), ev, "\"cfm_tables\" in the edge's error log")
 	}
+	// A list that is off, or that no cfm-web has given yet, is no list on purpose.
+	on := func(h *edgetables.Head) bool { return h != nil && h.Mode != edgetables.Off }
+	var denies, policies *edgetables.Head
+	if file.Denies != nil {
+		denies = &file.Denies.Head
+	}
+	if file.Policies != nil {
+		policies = &file.Policies.Head
+	}
 	var parts, none []string
 	for _, l := range []struct {
 		name string
 		c    edgenative.TablesCount
-	}{{"edge bans", s.Ban}, {"denies", s.Deny}, {"lockdowns", s.Lockdown}, {"clearances taken back", s.Revoked}, {"fingerprints", s.FP}, {"user agents", s.UA}} {
+		due  bool
+	}{{"edge bans", s.Ban, true}, {"denies", s.Deny, on(denies)}, {"lockdowns", s.Lockdown, true}, {"clearances taken back", s.Revoked, true}, {"fingerprints", s.FP, on(policies)}, {"user agents", s.UA, true}} {
 		parts = append(parts, fmt.Sprintf("%s %d", l.name, l.c.Yes))
-		if l.c.None > 0 {
-			none = append(none, fmt.Sprintf("%s %d", l.name, l.c.None))
+		if l.c.None > 0 && l.due {
+			none = append(none, l.name)
 		}
 	}
 	line := "requests an entry applied to since the edge's start: " + strings.Join(parts, ", ")
+	if denies == nil || policies == nil {
+		line += "; no client or fingerprint policies yet: the daemon has had no list from cfm-web"
+	}
 	if spare {
 		return sev.add(check, "warn", "the daemon cannot write "+edgetables.Path+" and uses "+edgetables.SparePath+", which the edge reads; "+line, ev, "\"[edge-tables]\" in the daemon's log; is the disk full?")
 	}
 	if len(none) > 0 && now.Unix()-s.NoneAt < 3600 {
-		return sev.add(check, "warn", "in the last hour cfm-edge was asked about a list it did not have ("+strings.Join(none, ", ")+" times): nothing of it acted; "+line, ev, "cfm edge tables")
+		return sev.add(check, "warn", "in the last hour cfm-edge was asked about a list it did not have ("+strings.Join(none, ", ")+"): nothing of it acted; "+line, ev, "cfm edge tables")
 	}
 	return sev.add(check, "ok", line, ev, "")
 }

@@ -508,10 +508,10 @@ are not static assets.
 block. One `would_block edge_ban` / `block edge_ban` line per address per
 minute in the edge error log. Kill switch: `[webdetector] EDGE_BAN = 0`
 empties the list. `GET /api/v1/webdet/edge-ban` (admin; `edge-ban.json` in
-a `cfm debug` bundle) and the bridge status show the mode, the journal
-position, the list size, the last poll and full list, the would-block /
-blocked totals and the last resync time. The decision path answers bans
-regardless of the mode, so in `log` mode `would_block` also counts requests
+a `cfm debug` bundle) and the bridge status show the mode, the store's size and
+how many bans are in the edge's file; `edge_health` `native-tables` counts the
+requests one applied to. The decision path answers bans
+regardless of the mode, so in `log` mode that count also has requests
 Step 3 blocks anyway: it is an upper bound of what `enforce` adds.
 
 **Enforce became the default (2026-11-10)**, on all eight edge nodes, after

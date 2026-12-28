@@ -153,8 +153,8 @@ cfm bots remove observer
 **Where rules go**
 
 - In-memory store on the cfm daemon
-- JSON snapshot at `/var/lib/cfm/ua_emergency.json` (consumed by nginx
-  workers via 3s lazy refresh)
+- JSON snapshot at `/var/lib/cfm/ua_emergency.json` (the edge has the
+  rules from the edge tables, `cfm edge tables`, within about 2 s)
 - Audit log at `/var/log/cfm/ua_emergency.log` — one line per
   create / undo / TTL-expire event
 
