@@ -380,6 +380,25 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-28 — `oneshot_crowd` (P11), the first read: right about farms, blind to the one it was built for (8 nodes, read-only)
+
+`would_arm` / `would_arm_held reason=oneshot_crowd` from 2026-12-25 13:20 to 12-28 ~12:20 EET. A host's lines at most 2 h apart are one episode (the replay split at 30 min). People = 3+ assets in the next 25 min, client ledger, a floor (a challenged client loads none).
+
+| | episodes | clients | people | GR/CY people | 30 %+ people |
+|---|---|---|---|---|---|
+| all (68 hosts) | 214 | 130,079 | 6,199 | 1,599 | 9 |
+| `would_arm`, no arm within 2 h | 132 | 57,476 | 2,272 | 837 | 3 |
+| `would_arm`, armed within 2 h | 77 | 68,511 | 3,231 | 251 | 6 |
+| only `would_arm_held` | 5 | 4,092 | 696 | 511 | 0 |
+
+- **It names farms.** The arms that followed (52 of 77 within 30 min, median 16): 66,769 challenged, 93 solves. All nine episodes with 30 %+ people are www.mathematica.gr, a forum; that is above the replay's 2 of 705.
+- **motopegasus.com (earth), its reason to exist: no line in three days**, `would_arm` or held. In the same days `signal=url_crawl` held its `?filter_*` open for hours: 198–248 clients an hour in the lines read, 0–6 of them people.
+- **The cost is the whole site's visitors.** An arm on the 132 would have met 2,272 people in their first 25 minutes (17 an episode, 837 GR/CY), for a crowd that asks for one part of the site.
+- **`url_crawl` names that part in 48 of the 73** unarmed episodes since 12-26 14:00: a query family in 34, a section in 14, only `/*` in 6, nothing in 19.
+- **Apart:** `gate=memory` only, 25 unarmed episodes, 81 people of 10,869 (cleaner than `live`: 2,045 of 35,043). No `ref_ext` reading, 5 unarmed, 552 people of 4,016, three of them e-nautilia.gr. The held lines are rightly held: e-nautilia.gr 12–23 % people; two, olicatessen.gr and mygreecetours.org, 4 %.
+- **Not covered:** visits past the ledger's per-host cap on www.tophair.gr (20 overflow lines).
+- **Recommended to the operator, open:** no switch for P11 (a vhost arm); the path-scoped arm from `url_crawl` instead, decided on its 12-30 read. P11 stays a shadow.
+
 ### 2026-12-27 — a browser's name on a Go program: 17 % of the visits, half of them never challenged (8 nodes, read-only)
 
 From the client ledger, 12-24 00:00 to 12-27 ~01:10 UTC, 20,418,253 visits. Addresses are counted per node and pair.
