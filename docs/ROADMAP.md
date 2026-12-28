@@ -604,7 +604,8 @@ is the decision log it cites, not a chat):
        **[decided] Where the engine has no answer and no twin is left** (operator, 2026-12-28).
        For what the request itself brings about: a hit of rule 614, a challenge. For what is
        ours (an older cfm-edge, the engine off, a rule the worker gave up): the request passes
-       without that rule, with a log line and a warning in `cfm edge check`.
+       without that rule, with a log line and a warning in `cfm edge check`. On the panel ports
+       614 only logs (operator, 2026-12-29: transfers, backups, MCP): `docs/waf.md` "Rule 614".
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had

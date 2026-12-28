@@ -104,6 +104,7 @@ func TestCDNCachedChallenge_SuspectsWarnWhileNotServing(t *testing.T) {
 func TestCDNCachedChallenge_DirectAndDownloadBouncesAreListedNotWarned(t *testing.T) {
 	defer stubEdgeHealth(t)()
 	stubDropScan(t, 1000, nil)
+	wafNativeWorld(t) // the native WAF engine on: off, it warns
 	last := time.Unix(dropTestNow-120, 0)
 	edgeHealthDirectBounces = func(time.Time) []webdet.CDNCacheSuspect {
 		return []webdet.CDNCacheSuspect{
