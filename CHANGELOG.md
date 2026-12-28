@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.28
+
 ### Changed
 
 - **Twelve WAF rules act on what a month of logs said** (`docs/waf-rules-ledger.md`). Every new
@@ -44,8 +48,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 - **WAF 10035** (WP Rocket beacons the edge could not read whole, log only): every hit was a
   visitor's browser. 10034 still refuses the exploit.
-
-## 2026.12.28
 
 ### Added
 
