@@ -20,7 +20,7 @@ func TestTables(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		errOut.Reset()
-		if got := run(append([]string{"tables"}, args...), deps{out: &out, errOut: &errOut}); got != rc || !strings.Contains(out.String()+errOut.String(), want) {
+		if got := run(append([]string{"tables"}, args...), deps{out: &out, errOut: &errOut, tables: func() dropState { return dropState{engine: engineYes} }}); got != rc || !strings.Contains(out.String()+errOut.String(), want) {
 			t.Errorf("%q: rc %d, out %q, err %q", args, got, out.String(), errOut.String())
 		}
 	}
@@ -32,8 +32,8 @@ func TestTables(t *testing.T) {
 	}
 	try(1, "none (")
 	try(2, "not an address", "find", "nope")
-	try(2, "status, or find", "find")
-	try(2, "status, or find", "status", "x")
+	try(2, "status, find with", "find")
+	try(2, "status, find with", "status", "x")
 
 	now := time.Now().Unix()
 	head := edgetables.Head{Mode: edgetables.Enforce, Confirmed: now}
@@ -56,4 +56,71 @@ func TestTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	try(1, "NOT USABLE", "find", "192.0.2.1")
+}
+
+// `on` writes the drop-in, tests and reloads; it is refused where cfm-edge
+// cannot, does not run or has no file, and put back when the config leaves it out.
+func TestTablesOnOff(t *testing.T) {
+	f := &wafFake{engine: true, active: "active", reloadOK: true}
+	dir := setupWaf(t, f)
+	oDrop, oPath, oRun := tablesDropIn, tablesPath, bodyRun
+	t.Cleanup(func() { tablesDropIn, tablesPath = oDrop, oPath })
+	tablesDropIn, tablesPath = filepath.Join(dir, "cfm-tables.conf"), filepath.Join(dir, "t.bin")
+	conf := "# configuration file " + tablesDropIn + ":\n"
+	bodyRun = func(name string, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") == "-T" {
+			f.calls = append(f.calls, "cfm-edge -T")
+			return []byte(conf), nil
+		}
+		return oRun(name, args...)
+	}
+	var out, errOut bytes.Buffer
+	d := deps{out: &out, errOut: &errOut, tables: readTablesState}
+	try := func(rc int, want string, args ...string) {
+		t.Helper()
+		out.Reset()
+		errOut.Reset()
+		if got := run(append([]string{"tables"}, args...), d); got != rc || !strings.Contains(out.String()+errOut.String(), want) {
+			t.Errorf("%q: rc %d, out %q, err %q", args, got, out.String(), errOut.String())
+		}
+	}
+	there := func() bool { _, err := os.Stat(tablesDropIn); return err == nil }
+
+	try(1, "upgrade cfm-edge first", "on")
+	for _, p := range []string{bodyEdgeBin, filepath.Join(edgeProcRoot, "4242", "exe")} {
+		b, _ := os.ReadFile(p)
+		if err := os.WriteFile(p, append(b, " "+tablesSymbol...), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	try(1, "there is no file to read", "on")
+	b, _ := (&edgetables.Tables{Seq: 1, Written: time.Now().Unix()}).Encode()
+	if err := os.WriteFile(tablesPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	try(0, "Edge reads it: no (cfm edge tables on)", "status")
+	f.active = "inactive"
+	try(1, "is not running", "on")
+	f.active = "active"
+	conf = "# configuration file /etc/cfm-edge/nginx.conf:\n"
+	try(1, "does not include", "on")
+	if there() {
+		t.Error("left there after a refusal")
+	}
+	conf = "# configuration file " + tablesDropIn + ":\n"
+	f.calls = nil
+	try(0, "Edge reads it: yes, shadow", "on")
+	got, _ := os.ReadFile(tablesDropIn)
+	if !strings.Contains(string(got), "\ncfm_tables "+tablesPath+";\n") {
+		t.Errorf("the drop-in:\n%s", got)
+	}
+	if c := strings.Join(f.calls, "|"); !strings.Contains(c, "cfm-edge -T") || !strings.Contains(c, "systemctl reload cfm-edge.service") {
+		t.Errorf("calls %s", c)
+	}
+	try(0, "Edge reads it: yes, shadow", "status")
+	try(0, "Edge reads it: no", "off")
+	if there() {
+		t.Error("off left it")
+	}
+	try(0, "already off", "off")
 }

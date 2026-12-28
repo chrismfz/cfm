@@ -20,6 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+
+- **`cfm edge tables on`: cfm-edge answers from the daemon's file of edge bans, client denies, vhost
+  lockdowns and clearances taken back** (cfm-edge `NATIVE-TABLES.md`, step T1), next to the Lua, which
+  decides as before. The new `edge_health` check `native-tables` says how the two compare and whether
+  cfm-edge's copy is current. Off by default; needs a cfm-edge that has `cfm_tables` (an older one is
+  refused by the command, and the edge's start moves the drop-in aside).
+
 ### Changed
 
 - **Twelve WAF rules act on what a month of logs said** (`docs/waf-rules-ledger.md`). Every new

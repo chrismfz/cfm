@@ -65,6 +65,10 @@
 -- ISOLATION: entries live in the dedicated cfm_edgeban dict; on upgrade lag
 -- (new Lua, conf not reloaded yet) in cfm_decisions, under the same keys.
 --
+-- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T1: shadow,
+-- off unless `cfm edge tables on`). The Lua here decides; cfm_tables.lua counts where the two
+-- differ (edge_health `native-tables`).
+--
 -- Timer callbacks get everything as arguments (the per-request chunk's
 -- upvalues are not safe there: see waf_insp_flush_cb in cfm.lua).
 
@@ -74,6 +78,9 @@ local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init)
 -- without the module the edge still answers bans of single addresses.
 local ok_ipkey, ipkey = pcall(require, "cfm_ipkey")
 if not ok_ipkey or type(ipkey) ~= "table" or type(ipkey.client) ~= "function" then ipkey = nil end
+
+local ok_tables, tables = pcall(require, "cfm_tables") -- cfm-edge's own answer, compared (shadow)
+if not ok_tables or type(tables) ~= "table" then tables = nil end
 
 local M = {}
 
@@ -155,8 +162,9 @@ local function verdict_impl(ip)
   local d = dict()
   if not d then return nil end
   local hit, k = banned(d, ip)
+  local mode = hit and ((d:get(MODE_KEY) == "enforce") and "block" or "log")
+  if tables then tables.seen("ban", ip, mode == "block" and "enforce" or mode or false) end
   if not hit then return nil end
-  local mode = (d:get(MODE_KEY) == "enforce") and "block" or "log"
   shd.incr(d, (mode == "block") and BLOCK_KEY or WOULD_KEY, 1)
   -- One line per ban (the /64 for a client's /64 ban, so a client rotating
   -- inside it cannot flood the log).

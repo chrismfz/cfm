@@ -88,6 +88,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"client-deny":            "the edge and the daemon differ on an armed client deny",
 	"native-fp":              "the edge gives no TLS fingerprints",
 	"native-clearance":       "cfm-edge does not check or make the clearance cookie",
+	"native-tables":          "cfm-edge's own bans, denies and lockdowns differ from the Lua's, or are old",
 }
 
 func edgeHealthTitle(check string) string {

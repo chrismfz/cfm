@@ -3,9 +3,12 @@ package edgetables
 import (
 	"bytes"
 	"crypto/sha256"
-	"fmt"
+	"flag"
 	"net/netip"
+	"os"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -37,11 +40,60 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// The bytes are the contract with cfm-edge's reader.
-func TestLayout(t *testing.T) {
+// The bytes are the contract with cfm-edge's reader (its modules/cfm_tables has
+// the same two files): what this package writes, and the answers to it. -update
+// writes the first anew.
+var update = flag.Bool("update", false, "write scripts/tests/fixtures/edge_tables.bin")
+
+func TestFixture(t *testing.T) {
+	const bin = "../../scripts/tests/fixtures/edge_tables.bin"
 	b, _ := sample().Encode()
-	if got := fmt.Sprintf("%x", sha256.Sum256(b)); len(b) != 816 || got != "981298760a7d060b063d4881999b65075206f1eb114807644fb9ce5c6fc54593" {
-		t.Errorf("%d bytes, %s", len(b), got)
+	if *update {
+		if err := os.WriteFile(bin, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(bin)
+	if err != nil || !bytes.Equal(b, want) {
+		t.Fatalf("not the fixture's bytes (%v): cfm-edge's reader has the old ones", err)
+	}
+	tb, err := Decode(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := os.ReadFile("../../scripts/tests/fixtures/edge_tables.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for l := range strings.Lines(string(q)) {
+		f := strings.Fields(l)
+		if len(f) == 0 || strings.HasPrefix(l, "#") || f[0] != "ban" && f[0] != "revoked" {
+			continue // the rest is asked of the edge only
+		}
+		now, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil {
+			t.Fatalf("%q", l)
+		}
+		find, a := (*Addrs).Find, tb.Bans
+		if f[0] == "revoked" {
+			find, a = (*Addrs).At, tb.Revoked
+		}
+		key, _ := find(a, netip.MustParseAddr(f[2]), now)
+		got := "no"
+		if key != "" {
+			got = a.Mode.String()
+			if strings.Contains(key, "/") {
+				got += "/64"
+			}
+		}
+		if got != f[3] {
+			t.Errorf("%q: %s", strings.TrimSpace(l), got)
+		}
+		n++
+	}
+	if n < 15 {
+		t.Errorf("only %d questions", n)
 	}
 }
 

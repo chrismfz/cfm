@@ -769,6 +769,9 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	// ── Check Q: the clearance cookie, the Lua and cfm-edge (edge_health_native_clearance.go) ─
 	findings = append(findings, nativeClearanceFinding(ctx, engine, &sev))
 
+	// ── Check R: the edge tables, cfm-edge's answers and the Lua's (edge_health_native_tables.go) ─
+	findings = append(findings, nativeTablesFinding(ctx, engine, time.Unix(now, 0), &sev))
+
 	sort.SliceStable(findings, func(i, j int) bool {
 		return sevRank(findings[i]["severity"].(string)) > sevRank(findings[j]["severity"].(string))
 	})

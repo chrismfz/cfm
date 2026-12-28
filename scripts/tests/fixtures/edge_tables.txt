@@ -1,0 +1,64 @@
+# Questions to edge_tables.bin and their answers: internal/edgetables (Go, `ban` and
+# `revoked`) and cfm-edge's modules/cfm_tables (Rust, all) run it. Both repositories have
+# both files.
+#
+#   ban <now> <address> <answer>
+#   revoked <now> <address> <answer>
+#   lockdown <now> <host> <answer>
+#   deny <now> <address> <country or -> <ASN or -> <answer>
+#
+# An answer: no, log, enforce, enforce/64 (by the client's IPv6 /64), unsure (a country or
+# an ASN that is not known is needed), none (the list is not reported, or too old).
+ban 1700000050 203.0.113.9 enforce
+ban 1700000099 203.0.113.9 enforce
+ban 1700000100 203.0.113.9 no
+ban 1700000050 ::ffff:203.0.113.9 enforce
+ban 1900000000 203.0.113.10 enforce
+ban 1700000050 203.0.113.11 no
+ban 1700000050 203.0.113.8 no
+ban 1700000050 0.0.0.0 no
+ban 1700000050 255.255.255.255 no
+ban 4 2001:db8:0:1::7 enforce/64
+ban 5 2001:db8:0:1::7 no
+ban 8 2001:db8::1 enforce
+ban 9 2001:db8::1 enforce/64
+ban 9 2001:db8:0:0:ffff:ffff:ffff:ffff enforce/64
+ban 9 2001:db8:0:2::1 no
+ban 9 ::1 no
+ban 9 ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff no
+revoked 7 192.0.2.4 enforce
+revoked 7 ::ffff:192.0.2.4 enforce
+revoked 8 192.0.2.4 no
+revoked 7 192.0.2.5 no
+revoked 7 2001:db8::1 no
+lockdown 8 example.com enforce
+lockdown 9 example.com no
+lockdown 8 www.example.com enforce
+lockdown 8 xample.com no
+lockdown 8 example.co no
+lockdown 8 example.com. no
+lockdown 8 zz no
+lockdown 8 a no
+# every address, until 1
+deny 0 8.8.8.8 - - log
+deny 2 8.8.8.8 GR 1 no
+deny 2 8.8.8.8 - 1 unsure
+deny 2 8.8.8.8 GR - unsure
+deny 2 8.8.8.8 GR 0 no
+deny 2 8.8.8.8 ZZ - log
+deny 2 8.8.8.8 zz 1 log
+deny 4 8.8.8.8 AA 1 log
+deny 5 8.8.8.8 AA 1 no
+deny 2 8.8.8.8 - 64500 log
+deny 8 8.8.8.8 GR 4294967295 log
+deny 9 8.8.8.8 GR 4294967295 no
+deny 2 198.51.100.200 - - log
+deny 2 198.51.100.1 - - log
+deny 2 ::ffff:198.51.100.1 - - log
+deny 2 198.51.101.1 GR 1 no
+deny 2 2001:db8:ffff::1 - - log
+deny 3 2001:db8:ffff::1 GR 1 no
+deny 2 2001:db9::1 GR 1 no
+# the daemon last had this list at 1: believed for 600 s
+deny 601 198.51.100.1 - - log
+deny 602 198.51.100.1 - - none

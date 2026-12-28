@@ -29,11 +29,12 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 		waf:     func() dropState { fail("waf"); return dropState{} },
 		setWaf:  func(bool) int { fail("setWaf"); return 0 },
 		geoEdge: func() geoState { fail("geoEdge"); return geoState{} },
+		tables:  func() dropState { fail("tables"); return dropState{} },
 		setGeo:  func(string) int { fail("setGeo"); return 0 },
 		geo:     func(string, geoOpts) int { fail("geo"); return 0 },
 	}
 	for _, h := range []string{"-h", "--help", "help"} {
-		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "own", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}, {"geo"}, {"geo", "status"}, {"geo", "check"}, {"geo", "check", "--asn"}, {"geo", "build"}, {"geo", "build", "--accept-shrink"}, {"geo", "on"}, {"geo", "off"}, {"geo", "native"}, {"geo", "native", "on"}, {"geo", "native", "off"}, {"tables"}, {"tables", "status"}, {"tables", "find"}, {"tables", "find", "192.0.2.1"}} {
+		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "own", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}, {"geo"}, {"geo", "status"}, {"geo", "check"}, {"geo", "check", "--asn"}, {"geo", "build"}, {"geo", "build", "--accept-shrink"}, {"geo", "on"}, {"geo", "off"}, {"geo", "native"}, {"geo", "native", "on"}, {"geo", "native", "off"}, {"tables"}, {"tables", "status"}, {"tables", "on"}, {"tables", "off"}, {"tables", "find"}, {"tables", "find", "192.0.2.1"}} {
 			out.Reset()
 			args := append(append([]string{}, pre...), h)
 			want := "cfm edge [status]"
