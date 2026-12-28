@@ -717,9 +717,11 @@ again with the edge; a request without the cookie is not counted.
 | `panel_ok`, `panel_made` | how many of `ok` and `made` were for a panel port |
 
 `warn`:
-- `available: false`: a cfm-edge older than 1.31.11-20261227.231205 (the packages refuse the
-  pair; a forced install does not). On the sites whoever solves the challenge meets it again,
-  the panel ports let everybody pass it. Upgrade cfm-edge;
+- `available: false`: the running cfm-edge is older than 1.31.11-20261227.231205. The packages
+  refuse the pair, but they see the installed one: after an upgrade of both it is so until cfm-edge's
+  restart, which comes at the end (`/etc/cfm-edge/no-upgrade-restart` leaves it to you). On the
+  sites whoever solves the challenge meets it again, the panel ports let everybody pass it.
+  Upgrade cfm-edge, or restart it;
 - a new cookie not made in the last 24 h.
 
 `unknown` while the edge runs a Lua from before 2026-12-28 (a reload that has not

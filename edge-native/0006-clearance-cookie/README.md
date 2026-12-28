@@ -64,8 +64,9 @@ before. It checks the cookie itself, on any cfm-edge that still ships lua-resty-
 
 **To bring the Lua back in a new release:**
 
-1. From `original/cfm_clearance.lua`: `b64url_decode` to `lua_mint`, and `validate` and `mint` that
-   call those two, in place of the live block "The cookie". With "The native twin", if the
+1. From `original/cfm_clearance.lua`: the `bit` and `cjson` lines at the top (the rest needs
+   them), `b64url_decode` to `lua_mint`, and `validate` and `mint` that call those two, in place
+   of the live block "The cookie". With "The native twin", if the
    comparison is wanted.
 2. With the twin, its Go side: `git show 40a9a9dc:internal/edgenative/edgenative.go`
    (`Clearance`), `…:internal/apiserver/edge_health_native_clearance.go`, and the switch

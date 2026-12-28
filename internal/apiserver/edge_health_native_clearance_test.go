@@ -26,7 +26,7 @@ func TestNativeClearanceFinding(t *testing.T) {
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
 		{name: "an older Lua, no counts", stats: `{"native":{"v":1}}`, sev: "unknown", text: "a Lua from before", measured: false},
 		{name: "an older Lua, its own counts", stats: `{"clearance":{"since":9,"same":70,"mint":60,"decides":"native"}}`, sev: "unknown", text: "a Lua from before", measured: false},
-		{name: "a cfm-edge without it", stats: `{"clearance":{"available":false}}`, sev: "warn", text: "cannot check", measured: false},
+		{name: "a cfm-edge without it", stats: `{"clearance":{"available":false}}`, sev: "warn", text: "the running cfm-edge cannot check", measured: false},
 		{name: "nothing yet", stats: `{"clearance":{"available":true}}`, sev: "ok", text: "no clearance cookie read yet", measured: false},
 		{name: "taken and refused", stats: `{"clearance":{"available":true,"since":9,"ok":70,"panel_ok":6,"expired":2,"bad_sig":1,"scope_mismatch":3,"made":60}}`, sev: "ok", text: "taken 70 (panel ports 6), refused 6 (expired 2, not signed by us 1", measured: true},
 		{name: "only refused", stats: `{"clearance":{"available":true,"since":9,"bad_sig":1}}`, sev: "ok", text: "taken 0", measured: true},

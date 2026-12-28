@@ -1209,6 +1209,10 @@ if rawget(_G, "cfm_panel_selftest") == nil then
     rawset(_G, "cfm_panel_selftest", function()
         local ok_dep, dep_err = pcall(require, "cfm_clearance")
         if not ok_dep then return false, "require cfm_clearance failed: " .. tostring(dep_err) end
+        -- the decisions need it; a runtime without it is not the edge's, and
+        -- the probe reads its "not found" as no verdict (internal/dnat/cpanel.go)
+        local ok_cj, cj_err = pcall(require, "cjson.safe")
+        if not ok_cj then return false, "require cjson.safe failed: " .. tostring(cj_err) end
         local chunk, load_err = loadfile(_BRIDGE_TOKEN_FILE)
         if not chunk then return false, "bridge token load failed: " .. tostring(load_err) end
         local ok_token, tok = pcall(chunk)
