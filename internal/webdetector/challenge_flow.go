@@ -526,6 +526,8 @@ func flowAskOf(s *ChallengeSolve) string {
 	switch {
 	case s.ConfirmFallback:
 		return flowAsk + ":fallback"
+	case s.ConfirmArm == "waf": // a rule at challenge_click
+		return flowAsk + ":waf"
 	case s.ConfirmArm != "":
 		return flowAsk + ":policy"
 	case s.ConfirmByAsk:

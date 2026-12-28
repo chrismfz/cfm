@@ -374,6 +374,7 @@ func TestFlow_AskNames(t *testing.T) {
 	for want, s := range map[string]ChallengeSolve{
 		"ask:fallback":     {ConfirmFallback: true, ConfirmArm: "tls"},
 		"ask:policy":       {ConfirmArm: "geo"},
+		"ask:waf":          {ConfirmArm: "waf"},
 		"ask:group":        {ConfirmByAsk: true, AskBy: "group+ua_stack"},
 		"ask:ordinary":     {ConfirmByAsk: true},
 		"ask:under_attack": {},

@@ -342,6 +342,8 @@ local CFG = {
   -- rule_upload_content_whole (426): rule 426 (WAF_UPLOAD_CONTENT): JSP (`<jsp:`) or ImageMagick MVG (`push graphic-context`) code anywhere in an uploaded file, where 402 reads the body's first 2 KB and 415 `<jsp:` in the first 16 KB of a body's files (added 2026-12-24). The first rule cfm-edge's native engine reads whole (scope: whole, configs/cfm-waf.rules): the Lua reads the 32 KB window it has, a match past it (tag _PAST) is the engine's alone. Without the engine (cfm edge waf / body off, an older cfm-edge) or on a challenge-resumed POST only the window is read. Logonly until its hits are read; a block promotion decides HoldAutoblock in the same change (WAF_UPLOAD_CONTENT is armed by 402). Not on is_known_legit_php_upload_endpoint.
   -- rule_padded_field (427): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, wherever in the body (added 2026-12-28 logonly). WAF_PADDED:<kind>, `_PAST` past the first 32 KB. Only cfm-edge's engine reads it: no Lua behind it.
   -- rule_padded_body (428): the same in a JSON, XML or text body.
+  -- rule_b64_deep_field (441): PHP, or 427's words, in base64 (DEEP_<kind>) or in base64 twice (DEEP2_<kind>) in a form's field, wherever in the body (added 2026-12-28 logonly). Only cfm-edge's engine opens it (17): no Lua behind it.
+  -- rule_b64_deep_body (442): the same in a JSON, XML or text body; rule_b64_deep_file (443): PHP and a shell's words so in an uploaded file.
   -- rule_body_facts_past (418): rule 418 (WAF_PHP_WEBSHELL_BODY): cfm-edge's body facts ($cfm_body_facts, ngx_cfm) saw PHP in a body with a marker past the 32 KB these rules read (past=1): PHP context (<?php, <?=, the verified short tag php_short, a webshell's name), or a call next to a request superglobal (sg_*; narrowed 2026-12-16, so a bare eval( in an article is not PHP). Shadow 2026-12-16..19: every hit was a code editor's save (WordPress's file editor newcontent, WPCode), which no longer counts since 2026-12-19 (cfm_waf_detectors BF_PAST_EDITOR_FIELDS: complete facts, the field once, the raw path); the replay of every node's facts (5.2 M lines) then left 0 hits, and the test address's samples answered as the container did. Block since 2026-12-19, ONLY for PHP context in an uploaded FILE (det.body_facts_past_enforced): the facts' past=1 is the body's, not the marker's, so a field whose <?php sits in the first 32 KB (a long post explaining PHP) would count once any marker ends past 32 KB (independent review); in a file that early <?php is 402's block already. A field (_FIELD), a call next to a superglobal (_SG_; the test corpus's PHP tutorial) and HIDDEN stay logonly in every mode: cfm-edge #83 reports past per marker (pm=1; a field then counts only on a marker that is itself past, a file on any PHP context once a marker of that part is past), but a second <?php block late in a post still counts, so fields wait for a burn-in; the enforced tag wins over a decoy part in front of it. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_418 = 0; WAF_PHP_WEBSHELL_BODY is armed by 416), so it runs late, with the held rules (after 419). <?= in a binary part counts only next to a call or a superglobal (bf_first_evidence). Not on is_known_legit_php_upload_endpoint. Off without the facts (an edge without ngx_cfm, cfm_body off): not reported, never "clean".
   -- rule_body_facts_disguise (419): rule 419 (WAF_UPLOAD_CONTENT): the facts say an uploaded file is not what it claims, whole: a script name over other bytes or with another declared type (DISGUISE, `~mm`), or an image / PDF / audio file carrying a PHP marker (POLYGLOT). 402 / 412 / 415 read only what is within 32 KB. Shadow 2026-12-16..18; block since 2026-12-18: the replay of every body on 8 nodes after #2133 (3.2 M) found 12 hits, all attacks (.php as GIF / PNG with eval / system, wp-file-manager and comment-image shell uploads, the DedeCMS PNG), 0 FP. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_419 = 0), so it runs late, with the held rules (after 415). Not on is_known_legit_php_upload_endpoint. No facts (an older cfm-edge, cfm_body off): not reported, the rule stands down.
   -- rule_body_facts_glued (420): rule 420 (WAF_UPLOAD_CONTENT): the facts say `glued=1`: the body's own multipart delimiter stands inside an uploaded file, as a line of its own but not at a line's start (FACTS_GLUED). PHP can read other parts from such a body than the ones the facts list, so 418 / 419 cannot vouch for it. No browser or HTTP library puts its own delimiter there: they pick a random one. Block from the start (CLAUDE.md §6: the marker is the evasion itself), edge 403 only: the ban is held per rule (HoldAutoblock, RULE_420 = 0), so it runs late, last but for 613: a rule that names a payload keeps the headline. No exempt endpoint: a plugin zip or a snippet save has no such line either. An older cfm-edge does not write the key: not reported.
@@ -613,7 +615,7 @@ local CFG = {
   -- requests that are compared all the same. "shadow": both run, the Lua decides, a
   -- disagreement is logged kind=waf_parity. "lua": this file alone.
   -- NATIVE: stage 3 since 2026-12-28 (all 133 rules at native on the 8 nodes that night).
-  -- 427 and 428 were made for the engine and have no Lua: "lua" switches them off.
+  -- 427, 428 and 441 to 443 were made for the engine and have no Lua: "lua" switches them off.
   -- What stays the Lua's of a rule at "native": the gates that only the host can answer (the
   -- RULES of cfm_waf_native_request.lua; 415's two waivers, so its hits are the Lua's), the
   -- order, modes, excludes and bans. 426 reads each uploaded file whole: past the first 32 KB
@@ -651,7 +653,9 @@ local NATIVE_LIMITS = { "max_scan_len", "php_webshell_max_scan_len", "php_webshe
   "php_webshell_deep_scan_len", "script_obfuscation_max_scan_len", "script_obfuscation_min_score",
   "upload_obfuscation_max_scan_len", "upload_obfuscation_min_score" }
 -- The rules only the engine has: no Lua stands behind them, and none can decide.
-local NATIVE_ALONE = { 427, 428 }
+local NATIVE_ALONE = { 427, 428, 441, 442, 443 }
+local IS_ALONE = {}
+for _, id in ipairs(NATIVE_ALONE) do IS_ALONE[id] = true end
 _M.NATIVE_ALONE = NATIVE_ALONE -- cfm-edge's tools/waf-bench.sh: nothing to compare
 local NATIVE_BODY = 32768 -- and the bytes of a body the Lua gets (CFM_WAF_BODY_MAX_LEN)
 _M._native_limits = NATIVE_LIMITS -- for tests
@@ -710,7 +714,7 @@ do
   if other and type(CFG.native_source) == "table" then
     local n = 0
     for id, src in pairs(CFG.native_source) do
-      if src == "native" and id ~= NATIVE_ALONE[1] and id ~= NATIVE_ALONE[2] and (all or not native_req.RULES[id]) then
+      if src == "native" and not IS_ALONE[id] and (all or not native_req.RULES[id]) then
         CFG.native_source[id] = "shadow"; n = n + 1
       end
     end
@@ -801,6 +805,9 @@ local RULE_IDS = {
   rule_upload_content_whole    = 426,
   rule_padded_field            = 427,
   rule_padded_body             = 428,
+  rule_b64_deep_field          = 441,
+  rule_b64_deep_body           = 442,
+  rule_b64_deep_file           = 443,
   rule_body_facts_past         = 418,
   rule_body_facts_disguise     = 419,
   rule_body_facts_glued        = 420,
@@ -929,7 +936,7 @@ end
 --   false -> disabled
 local function rule_mode(v, default_mode)
   if v == "disabled" or v == "logonly" or v == "challenge"
-     or v == "challenge_v2" or v == "block" then
+     or v == "challenge_v2" or v == "challenge_click" or v == "block" then
     return v
   end
   if v == true then
@@ -982,14 +989,19 @@ end
 -- challenge_v2 sits between challenge and block: it serves the same page as
 -- challenge but arms verify-time scrutiny, so it must win over plain
 -- challenge — and only a block may short-circuit evaluation (SEV_BLOCK).
+-- challenge_click is challenge_v2 whose solve must also click the page's button.
 local ACTION_SEVERITY = {
   disabled     = 0,
   logonly      = 1,
   challenge    = 2,
   challenge_v2 = 3,
-  block        = 4,
+  challenge_click = 4,
+  block        = 5,
 }
 local SEV_BLOCK = ACTION_SEVERITY.block
+-- The actions that send a client to the challenge page.
+local CHALLENGES = { challenge = true, challenge_v2 = true, challenge_click = true }
+_M.CHALLENGES = CHALLENGES
 
 -- Held rules that the body burn-in's second pass (cfm.lua) enforces, and that run in front of
 -- every other rule there, so that no block it does not enforce ends the check before them.
@@ -1267,7 +1279,7 @@ local summary = { window = -1, by_id = {} }
 -- a hit). nr: the engine did not have the rule's input. past: matches past the
 -- window, never compared. lua_skipped: at "native", the requests the engine called
 -- clean and the Lua was not run for; there `compared` holds the rest, every hit
--- and the sample. Of 427 and 428 nothing is compared: native_only is their matches in the
+-- and the sample. Of NATIVE_ALONE nothing is compared: native_only is their matches in the
 -- window, past those behind it. A new key goes last (readers grep the line).
 local SUMMARY_KEYS = { "compared", "agree", "differ", "no_line", "not_done", "not_loaded",
                        "no_ffi", "resumed", "malformed", "nr", "both_hit", "lua_only",
@@ -1316,7 +1328,7 @@ end
 -- `id2`, `skipped2`: a second rule of the same detector, clean only together.
 local NATIVE_SAMPLE = 64
 local native_tick = {}
--- A rule that only the engine has (427, 428): its hit in the window and past it, or nil.
+-- A rule that only the engine has (NATIVE_ALONE): its hit in the window and past it, or nil.
 -- Without the engine there is no such rule.
 local function native_alone(id, headers, skipped)
   local src = CFG.native_source
@@ -1444,11 +1456,14 @@ end
 -- MAIN CHECK
 -- ─────────────────────────────────────────────────────────────────────────────
 
--- 427 and 428: the rules that know the same words, and read the start of a body
-local PADDED_OWNERS = { SQL = { 301, 309, 319, 334 }, LOOKUP = { 328 }, READ = { 305, 307, 701 } }
-for _, kind in ipairs({ "SHELL", "PERSIST", "FETCH", "MINER" }) do PADDED_OWNERS[kind] = { 322, 323, 324, 325, 327 } end
-local function owner_hit(st, kind)
-  for _, id in ipairs(PADDED_OWNERS[kind] or {}) do
+-- Of NATIVE_ALONE, by a hit's kind: the rules that look for the same, and read the start of a
+-- body
+local OWNERS = { SQL = { 301, 309, 319, 334 }, LOOKUP = { 328 }, READ = { 305, 307, 701 } }
+for _, kind in ipairs({ "SHELL", "PERSIST", "FETCH", "MINER" }) do OWNERS[kind] = { 322, 323, 324, 325, 327 } end
+local IN_B64 = { 304, 338 }
+local ALONE_FAMILY = { [427] = "WAF_PADDED:", [428] = "WAF_PADDED:" }
+local function owner_hit(st, rid, kind)
+  for _, id in ipairs(ALONE_FAMILY[rid] and OWNERS[kind] or IN_B64) do
     if type(st[id]) == "string" then return true end -- 0: it did not run
   end
   return false
@@ -4572,11 +4587,12 @@ local function check_impl(ctx, st)
     end
   end
 
-  -- ── An attack's words past what the rules above read (427, 428) — logonly ──
+  -- ── What the rules above do not reach (427, 428, 441 to 443) — logonly ──────
   -- 322 to 325 and 327 read a body's first 2 KB, 301, 309 and 328 its first 8 to 32
   -- (body_scan_budget): with padding before it, nothing saw the rest. cfm-edge's engine
   -- searches the whole of it, as it streams. Of the matches in the first 32 KB it tells the
-  -- first one, and that is no hit where a rule that knows the word has hit (PADDED_OWNERS).
+  -- first one, and that is no hit where a rule that knows the word has hit (OWNERS).
+  -- 441 to 443 look in what a value holds in base64, and in base64 again.
   -- At `block` its ban is to be decided on its own.
   if body_inspect_ok and not legit_archive_upload then
     for _, rid in ipairs(NATIVE_ALONE) do
@@ -4584,12 +4600,12 @@ local function check_impl(ctx, st)
       if mode ~= "disabled" then
         local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
         local near, far = native_alone(rid, headers, skipped)
-        if near and owner_hit(st, near.tag) then near = nil end
+        if near and owner_hit(st, rid, near.tag) then near = nil end
         local hit = near or far
         if hit then
           log_evidence(rid, ctx.host, ip, "tag=" .. hit.tag .. " o=" .. tostring(hit.o) .. " part=" .. (hit.k or "-"))
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_PADDED:" .. hit.tag .. (near and "" or "_PAST"), ttl, mode, rid) then goto done end
+          if record((ALONE_FAMILY[rid] or "WAF_B64_INJECT:") .. hit.tag .. (near and "" or "_PAST"), ttl, mode, rid) then goto done end
         end
       end
     end
@@ -5266,7 +5282,7 @@ function _M.hits_auth_burst(hits)
   if type(hits) ~= "table" then return nil end
   for _, h in ipairs(hits) do
     if type(h) == "table" and tonumber(h.waf_rule_id) == RULE_IDS.rule_auth_burst
-       and (h.action == "challenge" or h.action == "challenge_v2") then
+       and CHALLENGES[h.action] then
       return h
     end
   end
@@ -5307,7 +5323,7 @@ function _M.is_high_risk_reason(reason)
 end
 
 -- Post-clearance challenge-loop converter. Returns (action, was_converted).
--- Only challenge-tier actions ("challenge" and "challenge_v2") are eligible
+-- Only challenge-tier actions (CHALLENGES) are eligible
 -- for conversion; everything else passes through unchanged. challenge_v2 gets
 -- the same treatment as challenge here: a cleared client already solved a
 -- challenge, so re-serving one (of either rung) would loop — the v2 rung is a
@@ -5317,9 +5333,9 @@ end
 -- after_* knobs, but a buggy caller passing "challenge" raw must not
 -- reintroduce the loop.
 function _M.post_clearance_action(action, reason, after_challenge, after_high_risk)
-  if action ~= "challenge" and action ~= "challenge_v2" then return action, false end
-  if after_high_risk == "challenge" or after_high_risk == "challenge_v2" then after_high_risk = "block" end
-  if after_challenge == "challenge" or after_challenge == "challenge_v2" then after_challenge = "logonly" end
+  if not CHALLENGES[action] then return action, false end
+  if CHALLENGES[after_high_risk] then after_high_risk = "block" end
+  if CHALLENGES[after_challenge] then after_challenge = "logonly" end
   if _M.is_high_risk_reason(reason) then
     return after_high_risk or "block", true
   end
@@ -5327,7 +5343,7 @@ function _M.post_clearance_action(action, reason, after_challenge, after_high_ri
 end
 
 -- Live rule-mode tuning. Accepts the same values rule_mode() does:
--- "disabled" | "logonly" | "challenge" | "challenge_v2" | "block". Returns
+-- "disabled" | "logonly" | "challenge" | "challenge_v2" | "challenge_click" | "block". Returns
 -- true on success, (false, err) on rejection. Per-worker only — changes do
 -- not survive reload. Intended for ops kill-switches and tests.
 --
@@ -5339,7 +5355,7 @@ function _M.set_rule(name, mode)
     return false, "invalid rule name"
   end
   if mode ~= "disabled" and mode ~= "logonly" and mode ~= "challenge"
-     and mode ~= "challenge_v2" and mode ~= "block" then
+     and mode ~= "challenge_v2" and mode ~= "challenge_click" and mode ~= "block" then
     return false, "invalid mode"
   end
   CFG[name] = mode

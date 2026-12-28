@@ -19,7 +19,7 @@ type WAFOutcome struct {
 // not know is not reported, never guessed.
 func NewWAFOutcome(action, ruleID, reason string) WAFOutcome {
 	switch action = strings.TrimSpace(action); action {
-	case "logonly", "challenge", "challenge_v2":
+	case "logonly", "challenge", "challenge_v2", "challenge_click":
 	case "none", "partial", "off":
 		return WAFOutcome{Action: action}
 	default:
@@ -60,7 +60,7 @@ func (w WAFOutcome) Text() string {
 		return "not stopped: no active rule matched (this site has WAF excludes)"
 	case "logonly":
 		return "not stopped: only logged" + rule
-	case "challenge", "challenge_v2":
+	case "challenge", "challenge_v2", "challenge_click":
 		return "challenged: the site gets the upload only if the visitor passes" + rule
 	case "off":
 		return "not checked: the WAF did not inspect this request"

@@ -41,7 +41,7 @@ do
     assert(sources[id] == "native", id .. " ships at native")
     sources[id], ships = "shadow", ships + 1
   end
-  assert(ships == 135, ships)
+  assert(ships == 138, ships)
 end
 
 local SET = "0123456789ab"
@@ -622,6 +622,20 @@ do
   waf.set_rule("rule_padded_field", "block")
   local _, action = ask(L)
   check(action == "block", "at block it blocks")
+  -- 441 to 443: in base64
+  for id, name in pairs({ [441] = "rule_b64_deep_field", [442] = "rule_b64_deep_body", [443] = "rule_b64_deep_file" }) do
+    check(shipped[id].mode == "logonly", id .. " ships logonly")
+    set_only({ [name] = "logonly" })
+    local from = cfg.native_source[id]
+    cfg.native_source[id] = "native"
+    check(ask(" " .. id .. ":DEEP2_PHP;t=field;k=q;o=40020;past=1") == id .. " WAF_B64_INJECT:DEEP2_PHP_PAST logonly", id .. " past the window")
+    check(ask(" " .. id .. ":DEEP_SHELL;t=field;k=q;o=200;past=0") == id .. " WAF_B64_INJECT:DEEP_SHELL logonly", id .. " in it")
+    set_only({ [name] = "logonly", rule_b64_injection = "logonly" })
+    local b = "a=PD9waHAgc3lzdGVtKCRfR0VUWzFdKTs/Pg=="
+    r = ask(" " .. id .. ":DEEP_PHP;t=field;k=q;o=20;past=0", { body = b })
+    check((r:find("^304 ") ~= nil) == (r:find(tostring(id), 1, true) == nil), id .. " where 304 has hit, or has not: " .. r)
+    cfg.native_source[id] = from
+  end
   cfg.native_source[427], cfg.native_source[428] = was[1], was[2]
 end
 
@@ -1522,7 +1536,8 @@ do
   }
   -- (the rules on a request: cfm_waf_native_request_test.lua)
   local request = require("cfm_waf_native_request").RULES
-  local alone = { [427] = true, [428] = true } -- no twin
+  local alone = {} -- no twin
+  for _, id in ipairs(waf.NATIVE_ALONE) do alone[id] = true end
   for id in pairs(cfg.native_source) do check(RULES[id] or request[id] or alone[id], id .. ": not in this table") end
   local every = waf._native_sample
   check(every == 64, "the sample is one in 64")

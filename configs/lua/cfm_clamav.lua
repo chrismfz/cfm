@@ -351,7 +351,7 @@ end
 -- waf_action / waf_rule: what the WAF did with this upload, for the report
 -- only (docs/clamav.md "What the WAF did"): "none" (it ran, no rule matched),
 -- "partial" (the same, with some of its rules off for this site),
--- "logonly" / "challenge" / "challenge_v2" with the rule id, or "off" (it did
+-- "logonly" / "challenge" / "challenge_v2" / "challenge_click" with the rule id, or "off" (it did
 -- not inspect the request). A block never gets here.
 local function notify_impl(ip, waf_tag, waf_action, waf_rule)
     if not CFG.enabled then return nil end

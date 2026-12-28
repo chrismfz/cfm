@@ -109,9 +109,9 @@ func TestWAFModesAreTheRulesFiles(t *testing.T) {
 func wafModeProblems(r wafModeOf) []string {
 	var bad []string
 	add := func(f string, a ...any) { bad = append(bad, fmt.Sprintf(f, a...)) }
-	modes := []string{"logonly", "challenge_v2", "block"}
+	modes := []string{"logonly", "challenge_v2", "challenge_click", "block"}
 	if !slices.Contains(modes, r.Mode) && r.Mode != "disabled" {
-		add("mode %q: disabled, logonly, challenge_v2 or block", r.Mode)
+		add("mode %q: disabled, logonly, challenge_v2, challenge_click or block", r.Mode)
 	}
 	for tag, mode := range r.Modes {
 		if !regexp.MustCompile(`^[A-Z0-9_]+([+:][A-Z0-9_]+)*$`).MatchString(tag) || len(tag) > 64 {
@@ -121,7 +121,7 @@ func wafModeProblems(r wafModeOf) []string {
 		base, _, _ = strings.Cut(base, "+")
 		switch own, ok := r.Modes[base]; {
 		case !slices.Contains(modes, mode):
-			add("modes: %s: %q: logonly, challenge_v2 or block", tag, mode)
+			add("modes: %s: %q: logonly, challenge_v2, challenge_click or block", tag, mode)
 		case base != tag && ok && mode == own:
 			add("modes: %s: %s is its mode already", tag, mode)
 		}
