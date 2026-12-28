@@ -297,27 +297,27 @@ type Stats struct {
 	Decides     *Decides    `json:"geo_decides"`
 	ClientDeny  *ClientDeny `json:"client_deny"`
 	FP          *FP         `json:"fp_seen"`
-	Clearance   *Clearance  `json:"clearance"` // nil: a cfm-edge or Lua without the twin
+	Clearance   *Clearance  `json:"clearance"` // nil: an older Lua
 }
 
-// Clearance is the edge's count of the clearance tokens its Lua and cfm-edge's
-// cfm_clear both read (cfm_clearance.lua, "The native twin").
+// Clearance is the edge's count of the clearance cookies cfm-edge checked and made
+// (cfm_clearance.lua).
 type Clearance struct {
-	Since     int64 `json:"since"`
-	Same      int64 `json:"same"`
-	Reason    int64 `json:"reason"` // both refused it, for different reasons
-	Odd       int64 `json:"odd"`    // a token rewritten by its holder: the Lua alone took it
-	Differ    int64 `json:"differ"` // one took what the other refused
-	DifferAt  int64 `json:"differ_at"`
-	Mint      int64 `json:"mint"` // new tokens each side took from the other
-	MintBad   int64 `json:"mint_bad"`
-	MintBadAt int64 `json:"mint_bad_at"`
-	Error     int64 `json:"error"` // the comparison itself failed
-	ErrorAt   int64 `json:"error_at"`
-	PanelSame int64 `json:"panel_same"` // how many of Same and Mint were for a panel port
-	PanelMint int64 `json:"panel_mint"`
-	// Decides is "native" where [webdetector] EDGE_CLEARANCE_NATIVE = 1, else "lua"
-	Decides string `json:"decides"`
+	// Available: this cfm-edge has the functions. Nil: the edge still runs a Lua
+	// from before 2026-12-28, which counts otherwise.
+	Available     *bool `json:"available"`
+	Since         int64 `json:"since"`
+	OK            int64 `json:"ok"`
+	Expired       int64 `json:"expired"`
+	BadSig        int64 `json:"bad_sig"`
+	IPMismatch    int64 `json:"ip_mismatch"`
+	HostMismatch  int64 `json:"host_mismatch"`
+	ScopeMismatch int64 `json:"scope_mismatch"`
+	Made          int64 `json:"made"`
+	NotMade       int64 `json:"not_made"`
+	NotMadeAt     int64 `json:"not_made_at"`
+	PanelOK       int64 `json:"panel_ok"` // how many of OK and Made were for a panel port
+	PanelMade     int64 `json:"panel_made"`
 }
 
 var token atomic.Pointer[string]

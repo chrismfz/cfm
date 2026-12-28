@@ -594,6 +594,13 @@ out=$(run_or "$pkg" "$live")
 cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
 rg -q 'cfm_certs_shadow' "$live/nginx.conf" \
   || { echo "FAIL: a cfm-edge with own= must get the config" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' "$out" | rg -q "cannot check CFM's clearance cookie" \
+  || { echo "FAIL: a cfm-edge without cfm_clear_check_v1 must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' '# cfm_certs_own_v1 cfm_clear_check_v1' >>"$bin_dir/fake-engine"
+out=$(run_or "$pkg" "$live")
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+! printf '%s\n' "$out" | rg -q "clearance cookie" \
+  || { echo "FAIL: a cfm-edge with it must not be" >&2; printf '%s\n' "$out" >&2; exit 1; }
 # a commented directive asks for nothing
 pkg="$tmp/pkg-own2"; live="$tmp/live-own2"
 mk_pkg "$pkg" "$live"; seed_live "$live"

@@ -1,4 +1,4 @@
-# CFM's clearance tokens and what a check says of each (cfm: internal/webdetector, cfm_clearance.lua;
+# CFM's clearance tokens and what a check says of each (cfm: internal/webdetector;
 # cfm-edge: modules/cfm_clear). The same file in both repositories. Tab separated:
 # verdict, name, now, ip, host, scope, secret, token. "-": empty. The secrets are made up.
 ok	web	1800000000	203.0.113.7	www.example.test	web	0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	eyJ2IjoiMSIsImV4cCI6MTgwMDAwMjcwMCwiaXAiOiIyMDMuMC4xMTMuNyIsImhvc3QiOiJ3d3cuZXhhbXBsZS50ZXN0Iiwic2NvcGUiOiJ3ZWIiLCJub25jZSI6IkFiQ2RFZjAxMjNfLXh5ejlBYkNkRWYiLCJobWFjIjoiNjRmODZkYzExZWJiNjM1NDY2Mzc2OGQ4YzFiMjBlNjI5NWI2NTVmMTc1NGRhZGMyYThmNjA0MWQzY2I5MmEyNCJ9

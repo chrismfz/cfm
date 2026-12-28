@@ -655,6 +655,16 @@ process_engine() {
             echo "################################################################"
             return 0
         fi
+        # The packages refuse such a pair; a forced install does not. The edge's
+        # Lua is in place already, so the config goes on: this only says it.
+        pe_rc=0
+        grep -qaF cfm_clear_check_v1 "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin cannot check CFM's clearance cookie (cfm-edge before 1.31.11-20261227.231205),"
+            echo "WARNING: and this CFM's Lua no longer does: whoever solves the challenge meets it again. Upgrade cfm-edge."
+            echo "################################################################"
+        fi
     fi
     # A run killed hard (SIGKILL: no trap) can leave a stage dir, .cfm-new
     # temps or .cfm-absent markers here; none holds anything but packaged

@@ -700,40 +700,32 @@ cfm-edge`: nothing is reported then, and what the tuple decides
 stops (the group ask goes on, on a wider key: one without the fingerprint). Remove it to turn
 them on.
 
-### Q. The clearance cookie, the Lua and cfm-edge (`native-clearance`)
+### Q. The clearance cookie (`native-clearance`)
 
-cfm-edge can check and make `cfm_clearance` itself (its `NATIVE-CLEARANCE.md`). `[webdetector] EDGE_CLEARANCE_NATIVE` says who decides
-(`decides`, first in the summary):
-
-- **`0`, the default: the Lua.**
-- **`1`: cfm-edge, with the Lua behind it.** A cookie passes only when both take it (cfm-edge
-  alone, if the Lua finds no HMAC library), a new
-  cookie is cfm-edge's (once the Lua has read it), and where cfm-edge has no answer the
-  Lua's stands. It applies about 15 s after the file is saved, with no reload, and so does
-  the way back. Cookies made under one setting are good under the other.
-
-Either way every token the edge is asked about, web and panel ports, is read by both, and
-each side reads the other's new token (`cfm_clearance.lua`, "The native twin").
+cfm-edge checks `cfm_clearance` and makes the new one on each accepted request (its
+`NATIVE-CLEARANCE.md`; `cfm_clearance.lua` asks it). Nothing else at the edge can. The counts start
+again with the edge; a request without the cookie is not counted.
 
 | Count | Meaning |
 |---|---|
-| `same` | both took the token, or both refused it for the same reason |
-| `reason` | both refused it, for different reasons: a made-up token the native side reads more strictly. No decision differs |
-| `odd` | the Lua took a token written as neither side writes one, and the native side refused it (which stands where it decides): the signature covers the values, so a visitor can write their own token another way. Also a new token for a host with two forms (`[a:1]`), which both refuse. No fault |
-| `differ`, `differ_at` | one took what the other refused, and the last time |
-| `mint` | new tokens each side took from the other |
-| `panel_same`, `panel_mint` | how many of `same` and `mint` were for a panel port (the rest: the sites) |
-| `mint_bad`, `mint_bad_at` | one of the two was refused or not made |
-| `error`, `error_at` | the native side gave no answer it should have, or the comparison itself failed |
+| `available` | this cfm-edge has the check |
+| `ok` | cookies taken |
+| `expired`, `ip_mismatch`, `host_mismatch`, `scope_mismatch` | refused: past its time, another address (a phone that changed network), another host, another panel port |
+| `bad_sig` | refused: not signed by this node, or not written as CFM writes one |
+| `made` | new ones made |
+| `not_made`, `not_made_at` | asked for and not made, and the last time: the visitor keeps the old one, until its end |
+| `panel_ok`, `panel_made` | how many of `ok` and `made` were for a panel port |
 
-`warn` when `differ`, `mint_bad` or `error` grew in the last 24 h. Where the Lua decides no visitor
-is affected, and the native side may not decide yet; where cfm-edge decides, each
-`differ` was a cookie refused (`mint_bad` and `error` refuse nobody: a new cookie is always
-one the Lua takes): look at the log line, and `EDGE_CLEARANCE_NATIVE = 0` puts the Lua back. The edge's error log then has `native twin` lines, one a
-minute at most, with the two verdicts and never the token. A request
-without the cookie is not counted, nor any while the Lua finds no HMAC library (it
-then refuses every cookie, and its own log line says so). The counts start again with the edge. `measured: false`
-on a cfm-edge without the functions, and before a first cookie.
+`warn`:
+- `available: false`: the running cfm-edge is older than 1.31.11-20261227.231205. The packages
+  refuse the pair, but they see the installed one: after an upgrade of both it is so until cfm-edge's
+  restart, which comes at the end (`/etc/cfm-edge/no-upgrade-restart` leaves it to you). On the
+  sites whoever solves the challenge meets it again, the panel ports let everybody pass it.
+  Upgrade cfm-edge, or restart it;
+- a new cookie not made in the last 24 h.
+
+`unknown` while the edge runs a Lua from before 2026-12-28 (a reload that has not
+happened yet: check I).
 
 ## Output
 

@@ -87,7 +87,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-geo":             "the edge's country and ASN table",
 	"client-deny":            "the edge and the daemon differ on an armed client deny",
 	"native-fp":              "the edge gives no TLS fingerprints",
-	"native-clearance":       "the edge's Lua and cfm-edge differ on a clearance cookie",
+	"native-clearance":       "cfm-edge does not check or make the clearance cookie",
 }
 
 func edgeHealthTitle(check string) string {

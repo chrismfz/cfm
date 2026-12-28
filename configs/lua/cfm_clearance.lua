@@ -1,18 +1,12 @@
 local _M = {}
 
-local bit = require "bit"
-local ok, cjson = pcall(require, "cjson.safe")
-if not ok then
-  cjson = require "cjson"
-end
-
 -- ngx is provided by the edge (lua-nginx-module) at runtime.
 local ngx = ngx
 
 local function lower(s) return string.lower(s or "") end
 
 -- normalize_host mirrors the Go normalizeClearanceHost() (challenge_server.go)
--- so a clearance minted server-side and validated in Lua bind to the same host.
+-- and cfm-edge's cfm_clear, so a host is one name for all three.
 -- The old `:%d+$` port strip corrupted IPv6-literal Hosts — it deleted the last
 -- hextet of an UNBRACKETED literal (2001:db8::1 -> "2001:db8:") and never
 -- unwrapped brackets, so distinct IPv6 hosts collapsed to one value and a
@@ -39,448 +33,121 @@ local function normalize_host(h)
   return h
 end
 
-local function b64url_decode(seg)
-  if not seg or seg == "" then return nil end
-  seg = seg:gsub("-", "+"):gsub("_", "/")
-  local m = #seg % 4
-  if m == 2 then seg = seg .. "==" elseif m == 3 then seg = seg .. "=" elseif m == 1 then return nil end
-  return ngx.decode_base64(seg)
-end
-
-local function hex_from_bin(s)
-  return (s:gsub('.', function(c) return string.format('%02x', string.byte(c)) end))
-end
-
--- Lazy-cached HMAC backend resolution. Tried in order:
---   1) ngx.hmac_sha256        (lua-resty-core, OpenResty 1.21+ default)
---   2) resty.openssl.hmac     (lua-resty-openssl, optional package)
---   3) resty.sha256 + manual  (lua-resty-string, ALWAYS bundled with OpenResty)
--- Falling back to (3) is critical for environments where (1) and (2) are
--- absent — without it, every clearance cookie verifies as
--- "crypto_unavailable" and the panel goes into an endless challenge loop.
-local hmac_backend          -- "ngx" | "openssl" | "sha256" | false
-local hmac_backend_sha256   -- cached resty.sha256 module (when backend == "sha256")
-
-local function resolve_hmac_backend()
-  if hmac_backend ~= nil then return hmac_backend end
-  if ngx and type(ngx.hmac_sha256) == "function" then
-    hmac_backend = "ngx"
-    return hmac_backend
-  end
-  do
-    local ok, mod = pcall(require, "resty.openssl.hmac")
-    if ok and mod then
-      hmac_backend = "openssl"
-      return hmac_backend
-    end
-  end
-  do
-    local ok, mod = pcall(require, "resty.sha256")
-    if ok and mod then
-      hmac_backend = "sha256"
-      hmac_backend_sha256 = mod
-      return hmac_backend
-    end
-  end
-  hmac_backend = false
-  if ngx and type(ngx.log) == "function" then
-    ngx.log(ngx.WARN,
-      "[cfm_clearance] no HMAC-SHA256 backend available: ",
-      "tried ngx.hmac_sha256 (lua-resty-core), resty.openssl.hmac (lua-resty-openssl), ",
-      "and resty.sha256 (lua-resty-string) — clearance cookies will all fail validation")
-  end
-  return hmac_backend
-end
-
-local function hmac_sha256_via_resty_sha256(key, msg)
-  local sha = hmac_backend_sha256
-  if not sha then return nil, "crypto_unavailable" end
-  local block_size = 64  -- SHA-256 block size in bytes
-
-  -- Shorten an over-long key by hashing it.
-  if #key > block_size then
-    local h = sha:new()
-    if not h then return nil, "crypto_unavailable" end
-    h:update(key)
-    local short = h:final()
-    if not short then return nil, "crypto_unavailable" end
-    key = short
-  end
-  if #key < block_size then
-    key = key .. string.rep("\0", block_size - #key)
-  end
-
-  -- Inner / outer pads
-  local ipad = {}
-  local opad = {}
-  for i = 1, block_size do
-    local b = string.byte(key, i)
-    ipad[i] = string.char(bit.bxor(b, 0x36))
-    opad[i] = string.char(bit.bxor(b, 0x5c))
-  end
-  local ipad_s = table.concat(ipad)
-  local opad_s = table.concat(opad)
-
-  local h = sha:new()
-  if not h then return nil, "crypto_unavailable" end
-  h:update(ipad_s)
-  h:update(msg)
-  local inner = h:final()
-  if not inner then return nil, "crypto_unavailable" end
-
-  h = sha:new()
-  if not h then return nil, "crypto_unavailable" end
-  h:update(opad_s)
-  h:update(inner)
-  local final = h:final()
-  if not final then return nil, "crypto_unavailable" end
-  return final, nil
-end
-
-local function hmac_sha256_hex(secret, payload)
-  local key = tostring(secret or "")
-  local msg = tostring(payload or "")
-
-  local backend = resolve_hmac_backend()
-  if backend == "ngx" then
-    local ok, bin = pcall(ngx.hmac_sha256, key, msg)
-    if ok and type(bin) == "string" then
-      return hex_from_bin(bin), nil
-    end
-    -- ngx.hmac_sha256 is a function but failed at runtime: fall through
-    -- to the next backend rather than wedging.
-  end
-
-  if backend == "openssl" or backend == "ngx" then
-    local ok_hmac, hmac_mod = pcall(require, "resty.openssl.hmac")
-    if ok_hmac and hmac_mod then
-      local ctx = hmac_mod.new(key, "sha256")
-      if ctx then
-        local ok_update = pcall(ctx.update, ctx, msg)
-        if ok_update then
-          local ok_final, bin = pcall(ctx.final, ctx)
-          if ok_final and type(bin) == "string" then
-            return hex_from_bin(bin), nil
-          end
-        end
-      end
-    end
-  end
-
-  -- Always reachable in stock OpenResty (lua-resty-string ships resty.sha256).
-  if backend == "sha256" or hmac_backend_sha256 == nil then
-    if hmac_backend_sha256 == nil then
-      local ok, mod = pcall(require, "resty.sha256")
-      if ok and mod then hmac_backend_sha256 = mod end
-    end
-    if hmac_backend_sha256 then
-      local bin, err = hmac_sha256_via_resty_sha256(key, msg)
-      if bin then return hex_from_bin(bin), nil end
-      return nil, err or "crypto_unavailable"
-    end
-  end
-
-  return nil, "crypto_unavailable"
-end
-
-local function ct_eq_hex(a, b)
-  if not a or not b or #a ~= #b then return false end
-  local acc = 0
-  for i = 1, #a do acc = bit.bor(acc, bit.bxor(string.byte(a, i), string.byte(b, i))) end
-  return acc == 0
-end
-
--- NATIVE: checking and making the token moves to cfm-edge (its NATIVE-CLEARANCE.md,
--- ngx_cfm's cfm_clear). Stage 1, shadow, since 2026-12-28; stage 3 where
--- [webdetector] EDGE_CLEARANCE_NATIVE = 1 (off by default): there the native ones
--- decide, with the two functions below behind them ("The native twin", under
--- mint).
-local function lua_validate(token, ip, host, scope, secret)
-  if not token or token == "" then return false, "missing" end
-  -- Fail CLOSED on a nil/empty secret, mirroring _M.mint's `missing_secret`
-  -- guard. Without this, hmac_sha256_hex coerces a nil secret to key="" and
-  -- computes a real HMAC with an EMPTY key — which is publicly computable, so an
-  -- attacker could forge a valid clearance. That state became reachable at
-  -- runtime with audit F47 (a missing bridge token no longer 500s; it fails open,
-  -- and the token is also the clearance HMAC secret, so validate now runs with
-  -- secret=nil during the token-missing window). A forged clearance would
-  -- short-circuit forced-challenge gates and downgrade challenge-tier WAF verdicts
-  -- (block-tier still blocks). No legitimate caller passes an empty secret.
-  if not secret or secret == "" then return false, "missing_secret" end
-  local raw = b64url_decode(token)
-  if not raw then return false, "bad_sig" end
-  local obj = cjson.decode(raw)
-  if obj == nil or type(obj) ~= "table" then return false, "bad_sig" end
-  -- the types the daemon reads too: every token either side makes has them
-  if obj.v ~= "1" then return false, "bad_sig" end
-  local exp = obj.exp or 0
-  if type(exp) ~= "number" or exp % 1 ~= 0 then return false, "bad_sig" end
-  if exp <= 0 or exp <= ngx.time() then return false, "expired" end
-  if tostring(obj.ip or "") ~= tostring(ip or "") then return false, "ip_mismatch" end
-  if type(obj.host) ~= "string" or normalize_host(obj.host) ~= normalize_host(host) then return false, "host_mismatch" end
-  if tostring(obj.scope or "") ~= tostring(scope or "") then return false, "scope_mismatch" end
-  if type(obj.nonce) ~= "string" or obj.nonce == "" then return false, "bad_sig" end
-  -- "|" parts the fields in what is signed: no field may hold one
-  if (obj.nonce .. obj.host .. tostring(ip or "") .. tostring(scope or "")):find("|", 1, true) then return false, "bad_sig" end
-  local mac = tostring(obj.hmac or "")
-  if not mac:match("^[0-9a-fA-F]+$") then return false, "bad_sig" end
-  local payload = table.concat({ tostring(obj.v), tostring(exp), tostring(obj.ip), normalize_host(obj.host), tostring(obj.scope), tostring(obj.nonce) }, "|")
-  local want, hmac_err = hmac_sha256_hex(secret, payload)
-  if not want then return false, hmac_err or "validator_error" end
-  if not ct_eq_hex(lower(mac), lower(want)) then return false, "bad_sig" end
-  return true, "ok"
-end
-
--- mint() builds a fresh cfm_clearance token bound to (ip, host, scope)
--- with exp = now + ttl_sec. Layout (payload + JSON keys + base64url-of-JSON)
--- mirrors issueClearanceToken() in internal/webdetector/challenge_server.go
--- so tokens minted here validate identically on the Go side.
---
--- Returns (token_string, nil) on success, (nil, err) otherwise.
-local function b64url_encode(s)
-  -- ngx.encode_base64 returns standard base64; convert to RawURLEncoding
-  -- (no padding, '+'→'-', '/'→'_') to match Go's base64.RawURLEncoding.
-  local b = ngx.encode_base64(s)
-  if not b then return nil end
-  b = b:gsub("=+$", ""):gsub("%+", "-"):gsub("/", "_")
-  return b
-end
-
-local _nonce_counter = 0
-
-local function random_nonce()
-  -- Try resty.random first (cryptographically random when available).
-  local ok_rnd, rnd = pcall(require, "resty.random")
-  if ok_rnd and rnd and type(rnd.bytes) == "function" then
-    local b = rnd.bytes(16, true) or rnd.bytes(16)
-    if b and #b > 0 then
-      local enc = b64url_encode(b)
-      if enc and enc ~= "" then return enc end
-    end
-  end
-  -- Fallback: time + worker pid + monotonic counter, hashed through whichever
-  -- HMAC backend is available so the result is opaque even if inputs are
-  -- guessable. Validator only requires nonce != "" and binds it via HMAC, so a
-  -- non-cryptographic nonce is still safe against forgery — the secret is.
-  _nonce_counter = _nonce_counter + 1
-  local seed = tostring(ngx.now()) .. "|" .. tostring(ngx.worker.pid())
-            .. "|" .. tostring(_nonce_counter) .. "|" .. tostring(math.random())
-  local hex = hmac_sha256_hex(seed, seed) -- routes via ngx/openssl/resty.sha256
-  if hex and hex ~= "" then return hex end
-  -- Last-resort: hex of the seed itself (still non-empty, validator passes).
-  return (seed:gsub('.', function(c) return string.format('%02x', string.byte(c)) end))
-end
-
-local function lua_mint(ip, host, scope, secret, ttl_sec)
-  if not secret or secret == "" then return nil, "missing_secret" end
-  ttl_sec = tonumber(ttl_sec or 0) or 0
-  if ttl_sec <= 0 then return nil, "bad_ttl" end
-  local exp = math.floor(ngx.time() + ttl_sec) -- whole seconds: the daemon reads no other
-  local nhost = normalize_host(host)
-  if (tostring(ip or "") .. nhost .. tostring(scope or "")):find("|", 1, true) then return nil, "bad_field" end
-  local nonce = random_nonce()
-  local payload = table.concat({ "1", tostring(exp), tostring(ip or ""), nhost, tostring(scope or ""), nonce }, "|")
-  local mac, err = hmac_sha256_hex(secret, payload)
-  if not mac then return nil, err or "hmac_failed" end
-  local obj = {
-    v     = "1",
-    exp   = exp,
-    ip    = tostring(ip or ""),
-    host  = nhost,
-    scope = tostring(scope or ""),
-    nonce = nonce,
-    hmac  = mac,
-  }
-  local json = cjson.encode(obj)
-  if not json then return nil, "encode_failed" end
-  local tok = b64url_encode(json)
-  if not tok or tok == "" then return nil, "b64_failed" end
-  return tok, nil
-end
-
--- ── The native twin ──────────────────────────────────────────────────────────
--- cfm-edge's cfm_clear_check_v1 and cfm_clear_mint_v1 on every token this
--- module is asked about, and each side's new token read by the other. Whose
--- answer is returned: native_decides, below. An older cfm-edge has no such
--- function: nothing is compared, and the Lua decides.
+-- ── The cookie: cfm-edge checks it and makes it ──────────────────────────────
+-- cfm_clear_check_v1 and cfm_clear_mint_v1 (ngx_cfm; its NATIVE-CLEARANCE.md).
+-- The daemon makes the first one at a solve (issueClearanceToken, challenge_server.go)
+-- and reads both. The Lua that did it here until 2026-12-28 is in
+-- edge-native/0006-clearance-cookie. Nothing stands behind these: without them (a
+-- cfm-edge older than the packages allow) no clearance is good, and edge_health's
+-- native-clearance says so.
 --
 -- Counts, in cfm_metrics (one per node, zero after an edge restart):
---   nclr:same    both took it, or both refused it for the same reason
---   nclr:reason  both refused it, for different reasons: a hostile token the
---                native reader is stricter about, no decision changes
---   nclr:odd     the Lua took a token written as neither side writes one, and
---                the native reader refused it: what is signed is the values, so
---                a visitor can write their own token anew. Also a new token for a
---                host with two forms ("[a:1]"), which both refuse
---   nclr:differ  one took what the other refused; nclr:differ_at the last time
---   nclr:mint    new tokens each side took from the other
---   nclr:mint_bad, nclr:mint_bad_at   one of the two was refused, or not made
---   nclr:error, nclr:error_at         the comparison itself failed
---   nclr:panel_same, nclr:panel_mint  how many of same and mint were for a panel port
+--   clr:<verdict>            cookies read, by what cfm-edge said of them
+--   clr:made                 new ones made
+--   clr:not_made, …_at       asked for and not made, and the last time
+--   clr:panel_ok, clr:panel_made   how many of ok and made were for a panel port
 local VERDICT = { [0] = "ok", "missing", "missing_secret", "bad_sig", "expired",
                   "ip_mismatch", "host_mismatch", "scope_mismatch" }
-local NPFX = "nclr:"
+local CPFX = "clr:"
 
 local native -- { check =, mint = }; false when this cfm-edge has none
 
-local function native_twin()
+local function find_native()
   if native ~= nil then return native end
   native = false
   local ok_ffi, ffi = pcall(require, "ffi")
-  if not ok_ffi then return false end
-  -- declared twice in one worker is an error, and no harm
-  pcall(ffi.cdef, [[
-    int cfm_clear_check_v1(const unsigned char *token, size_t token_len,
-      const unsigned char *ip, size_t ip_len, const unsigned char *host, size_t host_len,
-      const unsigned char *scope, size_t scope_len, const unsigned char *secret, size_t secret_len, int64_t now);
-    int cfm_clear_mint_v1(const unsigned char *ip, size_t ip_len, const unsigned char *host, size_t host_len,
-      const unsigned char *scope, size_t scope_len, const unsigned char *secret, size_t secret_len, int64_t exp,
-      unsigned char *out, size_t cap);
-  ]])
-  local found, C, check, mint = pcall(function() return ffi.C, ffi.C.cfm_clear_check_v1, ffi.C.cfm_clear_mint_v1 end)
-  if not found or not check or not mint then return false end
-  local CAP = 4096
-  local buf = ffi.new("unsigned char[?]", CAP)
-  native = {
-    check = function(token, ip, host, scope, secret, now)
-      return VERDICT[C.cfm_clear_check_v1(token, #token, ip, #ip, host, #host, scope, #scope, secret, #secret, now)] or "unknown"
-    end,
-    mint = function(ip, host, scope, secret, exp)
-      local n = C.cfm_clear_mint_v1(ip, #ip, host, #host, scope, #scope, secret, #secret, exp, buf, CAP)
-      return n > 0 and ffi.string(buf, n) or nil
-    end,
-  }
+  if ok_ffi then
+    -- declared twice in one worker is an error, and no harm
+    pcall(ffi.cdef, [[
+      int cfm_clear_check_v1(const unsigned char *token, size_t token_len,
+        const unsigned char *ip, size_t ip_len, const unsigned char *host, size_t host_len,
+        const unsigned char *scope, size_t scope_len, const unsigned char *secret, size_t secret_len, int64_t now);
+      int cfm_clear_mint_v1(const unsigned char *ip, size_t ip_len, const unsigned char *host, size_t host_len,
+        const unsigned char *scope, size_t scope_len, const unsigned char *secret, size_t secret_len, int64_t exp,
+        unsigned char *out, size_t cap);
+    ]])
+    local found, C, check, mint = pcall(function() return ffi.C, ffi.C.cfm_clear_check_v1, ffi.C.cfm_clear_mint_v1 end)
+    if found and check and mint then
+      local CAP = 4096
+      local buf = ffi.new("unsigned char[?]", CAP)
+      native = {
+        check = function(token, ip, host, scope, secret, now)
+          return VERDICT[C.cfm_clear_check_v1(token, #token, ip, #ip, host, #host, scope, #scope, secret, #secret, now)]
+        end,
+        mint = function(ip, host, scope, secret, exp)
+          local n = C.cfm_clear_mint_v1(ip, #ip, host, #host, scope, #scope, secret, #secret, exp, buf, CAP)
+          return n > 0 and ffi.string(buf, n) or nil
+        end,
+      }
+    end
+  end
+  if not native then
+    ngx.log(ngx.ERR, "[cfm_clearance] this cfm-edge cannot check the clearance cookie (no cfm_clear_check_v1): ",
+      "no visitor's clearance is good. Upgrade cfm-edge, or restart it if a newer one is installed")
+  end
   return native
 end
 
-local function count(key, at, line)
+local function count(key, scope, panel_key)
   local d = ngx.shared and ngx.shared.cfm_metrics
   if not d then return end
   local shd = require "cfm_shdict" -- never dict:incr(key, n, init), see there
-  d:add(NPFX .. "since", ngx.time())
-  shd.incr(d, NPFX .. key, 1)
-  if not at then return end
-  d:set(NPFX .. key .. "_at", ngx.time())
-  -- one line a minute for the node: the verdicts, never the token (nginx adds
-  -- the request and its client, as to every line)
-  if d:add(NPFX .. "log", 1, 60) then ngx.log(ngx.WARN, "[cfm_clearance] native twin: ", line) end
+  d:add(CPFX .. "since", ngx.time())
+  shd.incr(d, CPFX .. key, 1)
+  if panel_key and scope:sub(1, 6) == "panel:" then shd.incr(d, CPFX .. panel_key, 1) end
 end
 
 local function s(v) return tostring(v or "") end
 
--- one more alike; the panel ports' own share of it too
-local function alike(key, scope)
-  count(key)
-  if s(scope):sub(1, 6) == "panel:" then count("panel_" .. key) end
-end
-
--- Is the token written as this module or the daemon writes one? Else a visitor
--- (or nobody) did: no secret is needed to write the same values another way.
-local function as_made(token)
-  if #token > 4096 or not token:find("^[%w_-]+$") then return false end
-  local raw = b64url_decode(token)
-  if not raw then return false end
-  raw = raw:gsub('"(%l+)":"[^"\\%c]*"', function(k)
-    if k == "v" or k == "ip" or k == "host" or k == "scope" or k == "nonce" or k == "hmac" then return "" end
-  end)
-  raw = raw:gsub('"exp":[1-9]%d*', "")
-  return raw == "{,,,,,,}" -- the seven, and nothing else
-end
-
-local function compare_check(said, ok_lua, reason, token, scope)
-  if ok_lua and said == "bad_sig" and not as_made(token) then
-    count("odd")
-  elseif (said == "ok") ~= (ok_lua == true) then
-    count("differ", true, "a token: Lua " .. s(reason) .. ", native " .. s(said))
-  elseif said == reason then
-    alike("same", scope)
-  else
-    count("reason")
-  end
-end
-
--- the native side's new token, when the Lua takes it
-local function compare_mint(n, token, ip, host, scope, secret, ttl_sec)
-  local now = ngx.time()
-  ip, host, scope, secret = s(ip), s(host), s(scope), s(secret)
-  local theirs = n.mint(ip, host, scope, secret, math.floor(now + ttl_sec))
-  local we_say = "none made"
-  if theirs then
-    local _, why = lua_validate(theirs, ip, host, scope, secret)
-    we_say = s(why)
-  end
-  local they_say = n.check(token, ip, host, scope, secret, now)
-  if we_say == "ok" and they_say == "ok" then
-    alike("mint", scope)
-  elseif we_say == "host_mismatch" and they_say == we_say then
-    count("odd")
-  else
-    count("mint_bad", true, "a new token: Lua says of the native one " .. we_say .. ", native of the Lua's " .. s(they_say))
-  end
-  return we_say == "ok" and theirs or nil
-end
-
--- f's answer; a fault in it is counted, and costs the request nothing: nil
-local function guarded(f, ...)
-  local ok, res = pcall(f, ...)
-  if ok then return res end
-  pcall(count, "error", true, "the native side or the comparison failed: " .. tostring(res))
-  return nil
-end
-
--- [webdetector] EDGE_CLEARANCE_NATIVE, through the bridge config (10 s): does the
--- native side decide? Anything but an explicit true: the Lua.
-local function native_decides()
-  local ok, on = pcall(function() return require("cfm_bridge_cfg").get().clearance_native end)
-  return ok and on == true
-end
-
--- Both read the token. The Lua's answer is returned, or the native one where it
--- decides: then a token passes only when both take it (or the Lua has no HMAC to
--- read it with), and the native side's refusal stands whatever the Lua says. Where
--- the native side has no answer the Lua's stands.
+-- validate: is token good for this visitor? true, "ok"; or false and why.
 function _M.validate(token, ip, host, scope, secret)
-  local ok_lua, reason = lua_validate(token, ip, host, scope, secret)
-  if reason == "missing" then return ok_lua, reason end -- most requests
-  local n = native_twin()
-  local said = n and guarded(n.check, s(token), s(ip), s(host), s(scope), s(secret), ngx.time())
-  if said == "unknown" then guarded(error, "an answer that is none of its own", 0) end
-  if not said or said == "unknown" then return ok_lua, reason end
-  local no_hmac = reason == "crypto_unavailable" -- the Lua refuses everyone then
-  if not no_hmac then guarded(compare_check, said, ok_lua, reason, s(token), scope) end
-  if not native_decides() or (said == "ok" and not ok_lua and not no_hmac) then return ok_lua, reason end
+  token, secret, scope = s(token), s(secret), s(scope)
+  if token == "" then return false, "missing" end -- most requests
+  -- No secret, no cookie: an empty key is one anybody can sign with (audit F47;
+  -- the secret is missing while the bridge token is). cfm-edge refuses it too.
+  if secret == "" then return false, "missing_secret" end
+  local n = find_native()
+  -- the panel ports let the visitor on for this one (validator_degraded_reason)
+  if not n then return false, "crypto_unavailable" end
+  local said = n.check(token, s(ip), s(host), scope, secret, ngx.time()) or "bad_sig"
+  count(said, scope, said == "ok" and "panel_ok" or nil)
   return said == "ok", said
 end
 
+-- mint: a new token for (ip, host, scope), good for ttl_sec. nil and why when
+-- none was made: the caller keeps the visitor's own.
 function _M.mint(ip, host, scope, secret, ttl_sec)
-  local tok, err = lua_mint(ip, host, scope, secret, ttl_sec)
-  local n = (tok or err == "hmac_failed" or err == "crypto_unavailable") and native_twin()
-  if not n then return tok, err end
-  local theirs
-  if tok then
-    theirs = guarded(compare_mint, n, tok, ip, host, scope, secret, tonumber(ttl_sec))
-  elseif native_decides() then
-    theirs = guarded(n.mint, s(ip), s(host), s(scope), s(secret), math.floor(ngx.time() + tonumber(ttl_sec)))
+  secret, scope = s(secret), s(scope)
+  if secret == "" then return nil, "missing_secret" end
+  ttl_sec = tonumber(ttl_sec or 0) or 0
+  if ttl_sec <= 0 then return nil, "bad_ttl" end
+  local n = find_native()
+  if not n then return nil, "crypto_unavailable" end
+  local token = n.mint(s(ip), s(host), scope, secret, math.floor(ngx.time() + ttl_sec)) -- whole seconds
+  if token then
+    count("made", scope, "panel_made")
+    return token, nil
   end
-  if theirs and native_decides() then return theirs, nil end
-  return tok, err
+  count("not_made", scope)
+  local d = ngx.shared and ngx.shared.cfm_metrics
+  if d then d:set(CPFX .. "not_made_at", ngx.time()) end
+  return nil, "not_made"
 end
 
--- native_stats: the counts, for /cfm-admin/native-stats. nil: this cfm-edge
--- has no twin.
+-- native_stats: the counts, for /cfm-admin/native-stats. available is false on a
+-- cfm-edge without the functions.
 function _M.native_stats()
   local d = ngx.shared and ngx.shared.cfm_metrics
-  if not d or not native_twin() then return nil end
-  local out = {}
-  for _, k in ipairs({ "since", "same", "reason", "odd", "differ", "differ_at", "mint", "mint_bad", "mint_bad_at", "error", "error_at",
-    "panel_same", "panel_mint" }) do
-    out[k] = tonumber(d:get(NPFX .. k)) or 0
+  if not d then return nil end
+  local out = { available = find_native() and true or false }
+  for _, k in ipairs({ "since", "ok", "expired", "bad_sig", "ip_mismatch", "host_mismatch", "scope_mismatch",
+    "made", "not_made", "not_made_at", "panel_ok", "panel_made" }) do
+    out[k] = tonumber(d:get(CPFX .. k)) or 0
   end
-  out.decides = native_decides() and "native" or "lua"
   return out
 end
 
--- _set_native puts another twin in its place (tests).
+-- _set_native puts another in its place (tests); nil: look again.
 function _M._set_native(n) native = n end
 
 function _M.normalize_host(host)

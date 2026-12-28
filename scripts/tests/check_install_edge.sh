@@ -323,10 +323,13 @@ done
 # 5b. A cfm-edge without own= is refused before anything is staged.
 owfn="$(awk '/^require_own_store\(\)/,/^}/' "$SCRIPT")"
 [ -n "$owfn" ] || fail "$SCRIPT has no require_own_store"
-printf 'x cfm_certs_alone_v1\n' >"$tmp/old-edge"; printf 'x cfm_certs_own_v1\n' >"$tmp/new-edge"
+printf 'x cfm_certs_alone_v1\n' >"$tmp/old-edge"; printf 'x cfm_certs_own_v1\n' >"$tmp/no-clear-edge"
+printf 'x cfm_certs_own_v1 cfm_clear_check_v1\n' >"$tmp/new-edge"
 ow() { bash -c 'set -euo pipefail; die() { echo "$*" >&2; exit 1; }; EDGE_CONF_DIR=/x EDGE_SRC_CONF="$1" EDGE_BIN="$2"; eval "$3"; require_own_store' sh "$1" "$2" "$owfn"; }
 if out="$(ow configs/cfm-edge.conf "$tmp/old-edge" 2>&1)"; then fail "an old cfm-edge is not refused"; fi
 grep -qF 'upgrade cfm-edge' <<<"$out" || fail "the refusal does not say what to do: $out"
+if out="$(ow configs/cfm-edge.conf "$tmp/no-clear-edge" 2>&1)"; then fail "a cfm-edge that cannot check the clearance cookie is not refused"; fi
+grep -qF 'clearance cookie' <<<"$out" || fail "the refusal does not name the clearance cookie: $out"
 ow configs/cfm-edge.conf "$tmp/new-edge" || fail "a cfm-edge with own= is refused"
 ow configs/cfm-edge.conf "$tmp/absent" 2>/dev/null || fail "an unreadable binary must be left to the config test"
 awk '/^adopt_cfm_edge\(\)/,/^}/' "$SCRIPT" | awk '/require_own_store/{a=NR} /mkdir -p "\$EDGE_CONF_DIR"/&&!m{m=NR} END{exit !(a&&m&&a<m)}' \

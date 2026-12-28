@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// The daemon says of the tokens in the shared fixture what the edge's Lua
-// (cfm_clearance_native_test.lua) and cfm-edge (modules/cfm_clear) say.
+// The daemon says of the tokens in the shared fixture what cfm-edge
+// (modules/cfm_clear, the same file) says.
 func TestClearanceTokensFixture(t *testing.T) {
 	old := clearanceBridgeTokenPath
 	t.Cleanup(func() { clearanceBridgeTokenPath = old })
