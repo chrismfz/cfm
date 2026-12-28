@@ -495,7 +495,7 @@ func (b *NginxBridge) handleEdgeBan(w http.ResponseWriter, r *http.Request) {
 	// copy. Cleared (nft unreadable three times, the table gone after `cfm
 	// disable`): the bans are not enforced any more, so the list published
 	// is empty (List answers nothing) and the edge drops its copy.
-	if s := edgeban.Default(); edgeban.Enabled() && (s == nil || (!s.Ready() && !s.Cleared())) {
+	if edgeBanWaits(edgeban.Default()) {
 		writeEdgeBanJSON(w, map[string]any{"ready": false, "mode": edgeban.EdgeMode()})
 		return
 	}

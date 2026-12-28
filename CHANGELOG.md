@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **One file with every list the edge asks the daemon for** (`/var/lib/cfm/edge-tables.bin`; cfm-edge
+  `NATIVE-TABLES.md`, step T0): edge bans, client denies, fingerprint policies, vhost lockdowns,
+  clearances taken back and user-agent rules. The daemon writes it within about a second of a
+  change and at least once a minute; a restart keeps the bans and policies it has not read
+  again yet. Nothing reads it so far: the edge's Lua decides as before. `cfm edge tables` shows
+  how many entries each list has, `cfm edge tables find <address>` whether one is in it.
 
 ## 2026.12.28
 

@@ -1,0 +1,142 @@
+package edgecli
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/netip"
+	"time"
+
+	"cfm/internal/clihelp"
+	"cfm/internal/edgetables"
+)
+
+// cfm edge tables [status] | find <address>: the file of bans, denies and
+// policies the daemon writes for cfm-edge (internal/edgetables, cfm-edge
+// NATIVE-TABLES.md). Phase T0: the edge does not read it. status gives counts,
+// never an entry: the lists hold visitors' addresses.
+
+// tablesPath is the file (a seam for tests).
+var tablesPath = edgetables.Path
+
+// tablesOld is when the daemon should have written it again, twice over.
+const tablesOld = 2*time.Minute + 30*time.Second
+
+const tablesUsage = `Usage: cfm edge tables [status]
+       cfm edge tables find <address>
+  status  the file the daemon writes for cfm-edge (edge bans, client denies,
+          fingerprint policies, vhost lockdowns, clearances taken back,
+          user-agent rules): how many of each, the mode, and when it was
+          written. Nothing reads the file yet: the edge's Lua still asks the
+          daemon for each list (cfm-edge NATIVE-TABLES.md)
+  find    whether an address is in the file's edge bans (under itself or its
+          IPv6 /64) or its clearances taken back (itself only)
+Both change nothing.
+`
+
+func runTables(args []string, d deps) int {
+	if clihelp.Any(args) {
+		fmt.Fprint(d.out, tablesUsage)
+		return 0
+	}
+	find := len(args) == 2 && args[0] == "find"
+	if !find && len(args) > 0 && !(len(args) == 1 && args[0] == "status") {
+		fmt.Fprintf(d.errOut, "edge tables: status, or find with one address\n\n%s", tablesUsage)
+		return 2
+	}
+	var ip netip.Addr
+	if find {
+		var err error
+		if ip, err = netip.ParseAddr(args[1]); err != nil {
+			fmt.Fprintf(d.errOut, "edge tables find: %q is not an address\n", args[1])
+			return 2
+		}
+	}
+	t, err := edgetables.Load(tablesPath)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		fmt.Fprintf(d.out, "Edge tables: none (%s; the daemon writes it within a minute of its start, where cfm-edge is installed)\n", tablesPath)
+		return 1
+	case err != nil:
+		fmt.Fprintf(d.out, "Edge tables: NOT USABLE: %v\n", err)
+		return 1
+	}
+	now := time.Now()
+	if find {
+		tablesFind(d, t, ip, now)
+		return 0
+	}
+	return tablesStatus(d, t, now)
+}
+
+func tablesFind(d deps, t *edgetables.Tables, ip netip.Addr, now time.Time) {
+	for _, l := range []struct {
+		name string
+		a    *edgetables.Addrs
+		find func(*edgetables.Addrs, netip.Addr, int64) (string, int64)
+	}{{"Edge ban", t.Bans, (*edgetables.Addrs).Find}, {"Clearance taken back", t.Revoked, (*edgetables.Addrs).At}} {
+		key, until := l.find(l.a, ip, now.Unix())
+		switch {
+		case l.a == nil:
+			fmt.Fprintf(d.out, "%s: not reported\n", l.name)
+		case key == "":
+			fmt.Fprintf(d.out, "%s: no\n", l.name)
+		case until == 0:
+			fmt.Fprintf(d.out, "%s: yes, %s, until it is lifted\n", l.name, key)
+		default:
+			fmt.Fprintf(d.out, "%s: yes, %s, until %s\n", l.name, key, time.Unix(until, 0).Format(time.RFC3339))
+		}
+	}
+}
+
+func tablesStatus(d deps, t *edgetables.Tables, now time.Time) int {
+	rc := 0
+	written := time.Unix(t.Written, 0)
+	fmt.Fprintf(d.out, "Edge tables: %s, content %d, written %s\n", tablesPath, t.Seq, written.Format(time.RFC3339))
+	if age := now.Sub(written); age > tablesOld {
+		fmt.Fprintf(d.out, "  OLD: the daemon writes it at least once a minute, and the last was %s ago\n", age.Round(time.Second))
+		rc = 1
+	}
+	line := func(name string, there bool, h edgetables.Head, what string) {
+		if !there {
+			fmt.Fprintf(d.out, "  %-22s not reported\n", name)
+			return
+		}
+		kept := ""
+		if h.Confirmed < t.Written {
+			kept = fmt.Sprintf(" (kept from %s: its source has not answered since)", time.Unix(h.Confirmed, 0).Format(time.RFC3339))
+		}
+		fmt.Fprintf(d.out, "  %-22s %s, %s%s\n", name, h.Mode, what, kept)
+	}
+	addrs := func(name string, a *edgetables.Addrs) {
+		if a == nil {
+			line(name, false, edgetables.Head{}, "")
+			return
+		}
+		line(name, true, a.Head, fmt.Sprintf("%d", len(a.Until)))
+	}
+	addrs("Edge bans:", t.Bans)
+	if v := t.Denies; v != nil {
+		line("Client denies:", true, v.Head, fmt.Sprintf("%d countries, %d ASNs, %d addresses or networks", len(v.Country), len(v.ASN), len(v.Net)))
+	} else {
+		line("Client denies:", false, edgetables.Head{}, "")
+	}
+	if v := t.Policies; v != nil {
+		line("Fingerprint policies:", true, v.Head, fmt.Sprintf("%d", len(v.ByID)))
+	} else {
+		line("Fingerprint policies:", false, edgetables.Head{}, "")
+	}
+	if v := t.Lockdown; v != nil {
+		line("Vhost lockdowns:", true, v.Head, fmt.Sprintf("%d", len(v.Until)))
+	} else {
+		line("Vhost lockdowns:", false, edgetables.Head{}, "")
+	}
+	addrs("Clearances taken back:", t.Revoked)
+	if v := t.UA; v != nil {
+		line("User-agent rules:", true, v.Head, fmt.Sprintf("%d", len(v.Rules)))
+	} else {
+		line("User-agent rules:", false, edgetables.Head{}, "")
+	}
+	fmt.Fprintln(d.out, "Nothing reads it yet: the edge's Lua asks the daemon for each list")
+	return rc
+}
