@@ -20,7 +20,30 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **Twelve WAF rules act on what a month of logs said** (`docs/waf-rules-ledger.md`). Every new
+  block is a 403 without a ban of its own (`RULE_<id> = 1` in `[waf_security]` arms one; the
+  403s count for `403_flood` like any other):
+  - **block:** 202 (a quoted User-Agent; its reason is `WAF_UA_QUOTED` now), 334 (a scanner's
+    SQL), 335 for `VITE_FS` and `LFI_ABS`, 336 (a scanner's User-Agent), 403 (hidden code in an
+    upload), 404 (a webshell as the POST body), 410 (a webshell's name; `adminer.php` and
+    `ws.php` stay a challenge, and open once it is solved: that was a 403), 601 (control characters), 702 for `rentry.co` in the query, and 201 where an
+    empty or a script's User-Agent asks for a secret, configuration or backup file (not on the panels).
+  - **challenge:** 439 (PHP spelled with digits; a member who passed it is only logged) and 531
+    (wishlist links with no Referer, as 530 for the cart).
+  - A URL shortener you host may need an exclude of 702: people shorten `rentry.co` links.
+
+### Fixed
+
+- **WAF 404 no longer meets an administrator who saves a snippet** (Code Snippets, String
+  Locator), as 417 and the upload rules never did. For a logged-in visitor of wp-admin it stays the
+  challenge it was.
+
+### Removed
+
+- **WAF 10035** (WP Rocket beacons the edge could not read whole, log only): every hit was a
+  visitor's browser. 10034 still refuses the exploit.
 
 ## 2026.12.28
 

@@ -37,7 +37,7 @@ do
     rule_php_code_args = "block", rule_php_file_body = "block", rule_js_proto = "block",
     rule_xxe = "block", rule_php_encoded_opener_b64 = "block",
     rule_cve_fabrik_listfilter_eval = "block", rule_cve_translatepress_id_lookup = "block",
-    rule_ssrf = "challenge_v2", rule_ctrl_chars = "challenge_v2",
+    rule_ssrf = "challenge_v2", rule_ctrl_chars = "block",
   }
   for k, m in pairs(want) do
     check(SHIPPED[k] == m, k .. " ships " .. m .. " (got " .. tostring(SHIPPED[k]) .. ")")

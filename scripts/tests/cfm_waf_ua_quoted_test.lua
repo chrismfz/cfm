@@ -1,4 +1,4 @@
--- Tests for rule 202 (rule_ua_quoted, WAF_BAD_UA:QUOTED, logonly): a
+-- Tests for rule 202 (rule_ua_quoted, WAF_UA_QUOTED:QUOTED, block with the ban held): a
 -- User-Agent whose first byte is a double quote.
 --
 -- The positives are the tool's two UAs from the fleet's edge logs
@@ -48,7 +48,7 @@ end
 local function fires(c, label, want_action)
   local hit, reason, _, action, _, rid = waf.check(c)
   check(hit == true, label .. " — hit=true (got " .. tostring(hit) .. ")")
-  check(reason == "WAF_BAD_UA:QUOTED", label .. " — reason WAF_BAD_UA:QUOTED (got " .. tostring(reason) .. ")")
+  check(reason == "WAF_UA_QUOTED:QUOTED", label .. " — reason WAF_UA_QUOTED:QUOTED (got " .. tostring(reason) .. ")")
   check(rid == 202, label .. " — rule 202 (got " .. tostring(rid) .. ")")
   check(action == want_action, label .. " — " .. want_action .. " (got " .. tostring(action) .. ")")
 end
@@ -61,7 +61,7 @@ local function clean(c, label)
 end
 
 -- ── Shipped configuration ──────────────────────────────────────────────────
-check(waf.get_config().rule_ua_quoted == "logonly", "202 ships logonly")
+check(waf.get_config().rule_ua_quoted == "block", "202 ships at block")
 do
   -- With every shipped rule on, the quoted UA is still recorded.
   local _, _, _, _, hits = waf.check(req({ ua = MAC }))
@@ -90,12 +90,12 @@ clean(req({ ua = ' "Mozilla/5.0"' }), "leading space (nginx strips it; not the m
 set_only({ rule_ua_quoted = "challenge_v2" })
 fires(req({ ua = MAC }), "challenge_v2", "challenge_v2")
 set_only({ rule_ua_quoted = "block" })
-fires(req({ ua = MAC }), "block is capped at challenge_v2", "challenge_v2")
+fires(req({ ua = MAC }), "block", "block")
 set_only({ rule_ua_quoted = "disabled" })
 clean(req({ ua = MAC }), "disabled")
 
 -- ── A block elsewhere still wins the headline ─────────────────────────────
-set_only({ rule_ua_quoted = "logonly", rule_sqli = "block" })
+set_only({ rule_ua_quoted = "block", rule_sqli = "block" })
 do
   local c = req({ ua = MAC, method = "GET", uri = "/", body = "" })
   c.args = "id=1%20UNION%20SELECT%20username,password%20FROM%20users--"
