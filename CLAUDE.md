@@ -509,6 +509,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     the same way);
   - the `webdetector` `ClientRepeatPath` (`/var/lib/cfm/client_repeat.bin`, the
     same way);
+  - the edge tables (`/var/lib/cfm/edge-tables.bin`, `internal/edgetables`):
+    written by a serving bridge under `defaultStateDir`, so `SetDefaultDirsForTest`
+    moves it.
   - the `takeover` `HistoryPath` (`/var/lib/cfm/account_takeover.json`, set by
     its own and the detectors `TestMain`: the section is built in, so a
     manager test runs it).

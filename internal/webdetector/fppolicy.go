@@ -123,6 +123,7 @@ type fpPolicyState struct {
 	enabled   bool
 	allow     map[string]bool // ids never enforced (operator escape hatch)
 	denies    clientDenies    // the denies among them, for the edge (client_deny_feed.go)
+	gen       uint64          // goes up with every change of the set or the switches (edge_tables.go)
 	lastSet   time.Time
 	lastSize  int
 	// geoResolver maps an IP to (countryISO, asn) for the VERIFY-side v2
