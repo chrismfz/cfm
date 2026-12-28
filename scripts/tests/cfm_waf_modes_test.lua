@@ -50,6 +50,11 @@ for _, w in ipairs(want) do
   local got = tm(702, w[1], w[2])
   check(got == w[3], w[1] .. " at " .. w[2] .. ": " .. tostring(got) .. ", want " .. w[3])
 end
+-- the parts of a reason, but never the name of a header, which is the client's
+check(tm(702, "TUNNEL:UP", "challenge_v2", "WAF_C2:TUNNEL:UP") == "block", "a part of the reason")
+check(tm(702, nil, "challenge_v2", "WAF_C2:TUNNEL:CAP:x=1") == "logonly", "without a tag, the reason")
+check(tm(328, "JNDI:HDR:DATE", "block", "WAF_CVE:LOG4SHELL:JNDI:HDR:DATE") == "block", "328: a header named DATE")
+check(tm(328, "DATE", "block", "WAF_CVE:LOG4SHELL:DATE") == "logonly", "328: the tag DATE")
 check(tm(101, "ANY", "block") == "block" and tm(999, "ANY", "block") == "block", "a rule without modes of tags")
 
 -- a held block waits for an armed one: 310 (held) and a later armed rule on one request

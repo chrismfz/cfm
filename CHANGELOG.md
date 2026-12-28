@@ -26,7 +26,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   without a ban. The edge and the daemon both follow it; before, each kept its own copy. No
   rule changes its mode here, and `/etc/cfm/cfm_waf_config.lua` works as before.
   **Upgrade cfm-edge first** (engine 16): on an older one every rule goes back to the Lua,
-  with the same verdicts, until cfm-edge is upgraded too.
+  with the same verdicts (but 426 then reads the first 32 KB only), and `edge_health` warns,
+  until cfm-edge is upgraded too.
+- **431, 434 and 436, on a node that sets them to `block`:** their ban is held, so their block
+  now stands behind one that bans, as any held rule's.
 - **`cfm edge waf on` says so when the rules file is for a newer cfm-edge**, instead of
   only "the engine loaded no rule".
 

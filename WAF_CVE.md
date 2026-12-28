@@ -961,12 +961,12 @@ and returning a `<TAG>` on a hit, `nil` otherwise.
 
 ### Step 3 — Wire the check site (`configs/lua/cfm_waf.lua`)
 
-Add the `CFG` default (with a comment carrying the CVE, source and why that
-mode), the `RULE_IDS` entry, and a `check()` call site:
+Add a comment in the `CFG` table (the CVE, the source, why that mode; the mode itself
+is step 4's), the `RULE_IDS` entry, and a `check()` call site:
 
 ```lua
 -- CFG
-rule_cve_<slug> = "block",   -- CVE-…: source, keyed on …, why block
+-- rule_cve_<slug> (10031): CVE-…: source, keyed on …, why block
 
 -- RULE_IDS
 rule_cve_<slug> = 10031,
@@ -989,7 +989,8 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
 
 - an upload/RCE CVE goes before the generic upload rules (401/402/414) so the
   hit is attributed to the CVE;
-- a rule whose ban is held goes late, with the other held rules (§1.4);
+- a rule whose ban is held may stand anywhere: `record()` keeps its block for after the armed
+  ones (§1.4);
 - a rule whose exploit is a large or chunked body joins
   `BURNIN_ENFORCE_IDS` in `configs/lua/cfm.lua` and runs in step 0 (§1.5).
 

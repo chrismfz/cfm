@@ -138,9 +138,11 @@ There is no CLI to change a rule's mode. It stands in one place, the rule's own 
   one part of a rule is ready and another is not. A tag at or under the rule's `mode` is a
   cap: it stays there on a node that raises the rule. One above it follows a node that
   lowers the rule.
-  A tag is what stands behind the family in the reason (`WAF_C2:TUNNEL:RENTRY`). A few
-  limits are not by tag and stay in `cfm_waf.lua`: 416 in a multipart body
-  (`php_file_body_multipart_mode`), 418's fields and calls, 10011's burn-in tags, 10028 off
+  A tag is what stands behind the family in the reason (`WAF_C2:TUNNEL:RENTRY`). Limits
+  that are not by tag stay in `cfm_waf.lua`: 201 from a score of 99 (block), 202 (never a
+  block), 333 (never above 329), 416 in a multipart body (`php_file_body_multipart_mode`),
+  418's fields and calls, 438 on admin-ajax / admin-post, 501 for a direct client
+  (`auth_burst_direct_mode`), 510's `HIDDEN_METHOD`, 607, 10011's burn-in tags, 10028 off
   the cart routes, 10036's `_HOOK` tags, 10042 for a logged-in visitor, 10045's `TOKEN`.
 - `hold`: a block is a 403 without a ban (`RULE_<id> = 1` in `[waf_security]` arms it on a
   node). Its hit is recorded behind every armed block.
@@ -2005,7 +2007,8 @@ later. Those on uploads, on how PHP reads a multipart body and on Magento, 10001
 (since 2026-12-27), need its engine 12, which is also told when a body has no length. 338,
 339 and 10045 (since 2026-12-27) need its engine 13; 337, 418, 419, 420, 501, 502, 510, 511,
 512 and 531 (since 2026-12-27) its engine 14, which is also told who the client is and what
-`$cfm_body_facts` says. 701 needs its engine 15 since it was narrowed (FP case 15). An older one leaves them out, which is no
+`$cfm_body_facts` says. 701 needs its engine 15 since it was narrowed (FP case 15). Since
+2026-12-28 the file has the modes too, so all of it needs engine 16. An older one leaves them out, which is no
 fault, and a cfm-edge without the call is not asked. They run on every request, so they
 are not asked as the rules above:
 

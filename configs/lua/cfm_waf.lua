@@ -946,15 +946,6 @@ local RULE_IDS = {
   rule_cve_translatepress_id_lookup = 10019,
 }
 
--- rule_log4shell (328) tags held at logonly whatever the rule's mode: the
--- lookups template engines share (Commons Configuration's ${env:} / ${sys:}
--- / ${date:} / ${base64:}, ${main:}) and a bare ${${ (JS template literals).
--- Only JNDI / DEFAULT_VAL / LOWER / UPPER / RESOLVED are enforced
--- (detect_log4shell).
--- Rule 335's tags that stay logonly whatever its mode: a scanner leaves these
--- markers in links (a filter, a prev_url) that a real crawler then follows, so
--- the client that sends them is often not the scanner (24 h burn-in,
--- 2026-12-22: 136 of 137 SSTI_ARITH hits were Meta's crawler on one shop).
 -- Per-tag override for cmd_payload sub-rules. Falls back to the parent ID
 -- (rule_cmd_payload = 311) when the tag isn't in the override set.
 local function rule_id_for_cmd_payload(tag)
@@ -1039,18 +1030,18 @@ local ACTION_SEVERITY = {
 }
 local SEV_BLOCK = ACTION_SEVERITY.block
 
+-- Held rules that the body burn-in's second pass (cfm.lua) enforces, and that run in front of
+-- every other rule there, so that no block it does not enforce ends the check before them.
+local BURNIN_FIRST = { [10028] = true, [10031] = true, [10033] = true, [10034] = true, [10040] = true,
+  [10041] = true, [10042] = true, [10043] = true, [10044] = true }
+
 -- The mode of rule `id` for a hit, `mode` being the rule's here. As shipped, the tag's own
 -- (`modes` in configs/cfm-waf.rules), looked up whole, then without what stands behind a
 -- `:`, then without what stands behind a `+`. Where the operator set another mode for the
 -- rule: a tag that does not ship above the rule's mode is a cap, so it stays at or under its
 -- own; one that ships above it takes the operator's. `tag` is what the detector said
 -- (st[id]); without it, or where the caller's reason says more, the reason's parts are tried,
--- from the family on.
--- Held rules that the body burn-in's second pass (cfm.lua) enforces, and that run in front of
--- every other rule there, so that no block it does not enforce ends the check before them.
-local BURNIN_FIRST = { [10028] = true, [10031] = true, [10033] = true, [10034] = true, [10040] = true,
-  [10041] = true, [10042] = true, [10043] = true, [10044] = true }
-
+-- from the family on, as far as a header's name (328 and 308 end in one): that is the client's.
 local function mode_of(by, tag)
   return by[tag] or by[tag:match("^[^:]*")] or by[tag:match("^[^:+]*")]
 end
@@ -1059,6 +1050,7 @@ local function tag_mode(id, tag, mode, reason)
   local by = r and r.modes
   if not by then return mode end
   local own = type(tag) == "string" and mode_of(by, tag) or nil
+  if not own and reason then reason = reason:match("^(.-HDR):") or reason end
   while not own and reason do
     reason = reason:match("^[^:]*:(.+)$")
     own = reason and mode_of(by, reason)

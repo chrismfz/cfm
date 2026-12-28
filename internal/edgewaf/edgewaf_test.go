@@ -2,6 +2,8 @@ package edgewaf
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -150,5 +152,18 @@ func TestReadTheShippedFile(t *testing.T) {
 		if cut, newer := r.LoadProblem([]byte(whole[:n] + "\n")); cut != got || IDs(newer) != strings.Join(ids, ",") {
 			t.Errorf("engine 15, cut to %q: %q, newer %v", whole[:n], cut, newer)
 		}
+	}
+}
+
+func TestReadRefusesAFilePastTheEnginesLimit(t *testing.T) {
+	big := filepath.Join(t.TempDir(), "big.rules")
+	if err := os.WriteFile(big, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, maxFile+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("a file past the engine's limit: %v", err)
 	}
 }
