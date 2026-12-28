@@ -53,6 +53,7 @@ ALLOWED_INCLUDES = {
     "cfm-waf.con[f]",
     "cfm-fp.con[f]",
     "cfm-geo.con[f]",
+    "cfm-tables.con[f]",
     "cfm-panel-listeners.conf",
 }
 
