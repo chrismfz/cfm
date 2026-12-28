@@ -1054,6 +1054,11 @@ elif [ -n "$CFMEDGE_BIN" ]; then
         # `cfm edge geo off` leaves an OFF marker there.
         "$body_cli" edge geo default ||
             echo "WARNING: CFM proxy config: cfm edge geo default failed (see above); the geo table stays as it was"
+        # The native WAF engine decides CFM's rules by default, on the same terms:
+        # no /etc/cfm-edge/cfm-waf.conf at all; `cfm edge waf off` leaves an OFF
+        # marker there.
+        "$body_cli" edge waf default ||
+            echo "WARNING: CFM proxy config: cfm edge waf default failed (see above); the native WAF engine stays as it was"
     fi
     process_engine \
         cfm-edge \

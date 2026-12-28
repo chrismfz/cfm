@@ -601,6 +601,11 @@ is the decision log it cites, not a chat):
        the whole body, and leaving LuaJIT. Plain words are looked for in all of it since
        2026-12-28 (427, 428, `logonly`), and base64 is opened in all of it (441 to 443). Next: the twins leave in groups (`edge-native/`).
 
+       **[decided] Where the engine has no answer and no twin is left** (operator, 2026-12-28).
+       For what the request itself brings about: a hit of rule 614, a challenge. For what is
+       ours (an older cfm-edge, the engine off, a rule the worker gave up): the request passes
+       without that rule, with a log line and a warning in `cfm edge check`.
+
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
        clean facts, but skipping them saves 0.002–0.02 of one core

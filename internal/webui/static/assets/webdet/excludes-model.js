@@ -39,7 +39,7 @@ export function pathTypeAllowed(kind, { isScoped, scopedExcludeManagementAllowed
 // off: they keep running when the owner turns the site's WAF off. A copy of
 // wafTenantKeptFamilies (Go) and WAF_TENANT_KEPT_REASONS (Lua), kept equal by
 // TestWAFTenantKeptFamilies_LuaParity, which reads this line.
-export const TENANT_KEPT_FAMILIES = Object.freeze(["WAF_CVE", "WAF_WEBSHELL"]);
+export const TENANT_KEPT_FAMILIES = Object.freeze(["WAF_CVE", "WAF_WEBSHELL", "WAF_UNREAD"]);
 export const TENANT_KEPT_NOTE = "CVE and webshell rules stay on";
 
 export function tenantKeptFamily(reason) {

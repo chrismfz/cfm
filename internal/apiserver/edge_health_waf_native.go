@@ -13,8 +13,8 @@ package apiserver
 // what serves.
 //
 // A rule that is not loaded costs no protection within the 32 KB its Lua twin
-// reads: the twin decides. Rule 426's reading past them is lost, and rules 427, 428 and
-// 441 to 443 whole, which only the engine has (all logonly). It is
+// reads: the twin decides. Rule 426's reading past them is lost, and rules 427, 428,
+// 441 to 443 (logonly) and 614 whole, which only the engine has. It is
 // a warn all the same, because a shadow then compares nothing, and a
 // rule the native side decides would run in Lua with nothing saying so.
 //
@@ -189,10 +189,10 @@ func nativeWAFRulesFinding(ctx context.Context, engine string, now time.Time, se
 			ev["measured"] = false
 			return sev.add(check, "ok", "not compared yet: "+path+" changed "+now.Sub(at).Truncate(time.Second).String()+" ago and the edge has not loaded it (a finding after "+edgeHealthReloadGrace.String()+")", ev, "")
 		}
-		return sev.add(check, "warn", "the edge's workers run none of the rules of "+path+" ("+edgewaf.IDs(missing)+"): they hold another version of the file (a reload that is pending or failed), or the engine refused it. The Lua decides these rules (427, 428 and 441 to 443 have none)"+later, ev,
+		return sev.add(check, "warn", "the edge's workers run none of the rules of "+path+" ("+edgewaf.IDs(missing)+"): they hold another version of the file (a reload that is pending or failed), or the engine refused it. The Lua decides these rules (427, 428, 441 to 443 and 614 have none)"+later, ev,
 			"`cfm edge waf on` tests the file and reloads the edge; edge_error_tail with `cfm_waf_rules` shows what each load said")
 	}
-	return sev.add(check, "warn", "the native WAF engine left out rules it should run: "+edgewaf.IDs(missing)+" (the Lua decides them; 427, 428 and 441 to 443 have none)"+later, ev,
+	return sev.add(check, "warn", "the native WAF engine left out rules it should run: "+edgewaf.IDs(missing)+" (the Lua decides them; 427, 428, 441 to 443 and 614 have none)"+later, ev,
 		"edge_error_tail with `not_loaded=` says why (cfm_waf_rules' load line)")
 }
 

@@ -234,6 +234,7 @@ local CFG = {
                                             -- (all observed hits POST `/` against webmail / MX hosts
                                             --  with non-string CT — never legitimate browser traffic)
   -- rule_content_type_repeated (613): rule 613 (WAF_CT_ANOMALY:CT_REPEATED): more than one Content-Type line, any method. Apache joins the lines for PHP, others keep one, so what each reader takes the body for differs: a WAF evasion, not a client. 604 also reports it (CT_NON_STRING) and only challenges, and a client holding a clearance cookie got logonly there. Block since 2026-12-22, edge 403 only (HoldAutoblock, RULE_613 = 0), so it runs last of the block rules; stands down where 604 is disabled or excluded. 46 days of cfm.waf.log on 8 nodes held our own tests and one scanner. Also denied on the panel ports.
+  -- rule_unanswered (614): rule 614 (WAF_UNREAD:BUDGET / BODY / FAULT): a rule that acts could not be asked about this request. It costs more work than the engine spends on one (BUDGET), its body can be read in more than one way (BODY), or a rule failed on it (FAULT, a fault of ours). Challenge_v2 from the start (operator, 2026-12-28): 0 of 16.4 M requests on three nodes in a week. Logonly after clearance. Only cfm-edge's engine (18) says it: no Lua behind it.
 
   -- Fetch-metadata missing (headless / automation tell) — logonly SHADOW.
   -- Fires ONLY when a UA CLAIMS a Sec-Fetch-capable browser (Chrome >= 76 /
@@ -614,7 +615,7 @@ local CFG = {
   -- requests that are compared all the same. "shadow": both run, the Lua decides, a
   -- disagreement is logged kind=waf_parity. "lua": this file alone.
   -- NATIVE: stage 3 since 2026-12-28 (all 133 rules at native on the 8 nodes that night).
-  -- 427, 428 and 441 to 443 were made for the engine and have no Lua: "lua" switches them off.
+  -- 427, 428, 441 to 443 and 614 were made for the engine and have no Lua: "lua" switches them off.
   -- What stays the Lua's of a rule at "native": the gates that only the host can answer (the
   -- RULES of cfm_waf_native_request.lua; 415's two waivers, so its hits are the Lua's), the
   -- order, modes, excludes and bans. 426 reads each uploaded file whole: past the first 32 KB
@@ -652,7 +653,7 @@ local NATIVE_LIMITS = { "max_scan_len", "php_webshell_max_scan_len", "php_webshe
   "php_webshell_deep_scan_len", "script_obfuscation_max_scan_len", "script_obfuscation_min_score",
   "upload_obfuscation_max_scan_len", "upload_obfuscation_min_score" }
 -- The rules only the engine has: no Lua stands behind them, and none can decide.
-local NATIVE_ALONE = { 427, 428, 441, 442, 443 }
+local NATIVE_ALONE = { 427, 428, 441, 442, 443, 614 }
 local IS_ALONE = {}
 for _, id in ipairs(NATIVE_ALONE) do IS_ALONE[id] = true end
 _M.NATIVE_ALONE = NATIVE_ALONE -- cfm-edge's tools/waf-bench.sh: nothing to compare
@@ -853,6 +854,7 @@ local RULE_IDS = {
   rule_header_flood            = 609,
   rule_fetch_metadata_missing  = 612,
   rule_content_type_repeated   = 613,
+  rule_unanswered              = 614,
 
   -- 7xx SSRF
   rule_ssrf                    = 701,
@@ -1231,6 +1233,43 @@ local function native_verdict(id, line, loaded)
   return native_answer(id, p, why, loaded)
 end
 _M.native_verdict = native_verdict
+
+-- For 614: whether a hit of rule `id` does anything on this node: its mode, or that of one of
+-- its tags, is a challenge or a block, and the engine is the one to ask.
+local function native_acts(id)
+  local r = MODES[id]
+  local mode = r and CFG[r.name]
+  if not r or mode == "disabled" or type(CFG.native_source) ~= "table" or CFG.native_source[id] ~= "native" then
+    return false
+  end
+  if mode == "block" or CHALLENGES[mode] then return true end
+  for _, m in pairs(mode == r.mode and r.modes or native_req.NONE) do
+    if m ~= "logonly" then return true end
+  end
+  return false
+end
+-- The rules on a body that look at a plugin's or a theme's installer too
+-- (is_known_legit_php_upload_endpoint); the others stand down there.
+local ON_INSTALLER = { [405] = true, [412] = true, [416] = true, [437] = true, [438] = true }
+-- Of the rules the engine names in a hit of 614 (`h.ids`; more than those where `h.n` says so,
+-- and then every one it did not report): those, for the log, if one of them acts on this
+-- request, else nil. `skip`: the vhost's excluded rules, and whether its owner switched the WAF
+-- off, where only the rules that stay on count.
+local function native_unanswered(h, skip, installer, asset)
+  local ids, yes = {}, false
+  for id in (h.ids or ""):gmatch("%d+") do ids[#ids + 1] = tonumber(id) end
+  if #ids < (h.n or 0) then
+    ids = {}
+    for id in pairs(h.nr) do ids[#ids + 1] = id end
+    table.sort(ids)
+  end
+  for _, id in ipairs(ids) do
+    yes = yes or native_acts(id) and not skip[1][id]
+      and (not skip[2] or _M.WAF_TENANT_KEPT_REASONS[MODES[id].family] == true)
+      and (not installer or ON_INSTALLER[id] == true) and (id ~= 414 or asset == true)
+  end
+  return yes and table.concat(ids, ",", 1, math.min(#ids, 16)) or nil
+end
 
 -- For a log line: client bytes (host, uri) escaped as \xNN outside printable
 -- ASCII, the backslash included, so no line can be forged or split.
@@ -1740,7 +1779,10 @@ local function check_impl(ctx, st)
       return false
     end
     hits[#hits + 1] = { reason = reason, ttl = ttl, action = action, waf_rule_id = rule_id }
-    if sev > final_sev then
+    -- 614 says little of who sends it: a cleared client's hit is judged by the headline, so it
+    -- never takes that of a high-risk challenge (a node may have set that one to a lesser tier)
+    if sev > final_sev and not (rule_id == RULE_IDS.rule_unanswered and sev < SEV_BLOCK and CHALLENGES[final_action]
+         and _M.is_high_risk_reason(final_reason)) then
       final_sev     = sev
       final_reason  = reason
       final_ttl     = ttl
@@ -4604,7 +4646,7 @@ local function check_impl(ctx, st)
   if body_inspect_ok and not legit_archive_upload then
     for _, rid in ipairs(NATIVE_ALONE) do
       local mode = rule_mode(CFG[MODES[rid].name], "logonly")
-      if mode ~= "disabled" then
+      if mode ~= "disabled" and rid ~= RULE_IDS.rule_unanswered then -- that one is at ::done::
         local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
         local near, far = native_alone(rid, headers, skipped)
         if near and owner_hit(st, rid, near.tag) then near = nil end
@@ -4980,6 +5022,35 @@ local function check_impl(ctx, st)
     record("WAF_CVE:CVE_2026_154967:YOOTHEME:TOKEN", CFG.default_ttl_sec, st.yootheme_token,
       RULE_IDS.rule_cve_yootheme_customizer)
   end
+  -- 614: a rule that acts could not be asked about this request, for what the sender did
+  -- (configs/cfm-waf.rules, cfm-edge's `phase: unanswered`). Of its body the engine says it
+  -- in $cfm_waf_hits, of the rest in its answer to the call above.
+  do
+    local rid = RULE_IDS.rule_unanswered
+    local mode = rule_mode(CFG.rule_unanswered, "challenge_v2")
+    if mode ~= "disabled" and not (skip_rule_ids and skip_rule_ids[rid])
+       and type(CFG.native_source) == "table" and CFG.native_source[rid] ~= "lua" then
+      local a = st.native and st.native ~= 0 and st.native.hits[rid]
+      local p = body ~= "" and native_request(headers) or nil
+      local b = p and p.hits[rid]
+      -- what the vhost, or the node, takes: 420 is that shape's own rule
+      if b and b.tag == "BODY" and (skip_rule_ids and skip_rule_ids[420] or CFG.rule_body_facts_glued == "disabled") then
+        b = nil
+      end
+      if a or b then
+        local skip = { skip_rule_ids or native_req.NONE, critical_only }
+        for _, h in ipairs({ a and { tag = a[1], ids = a[4], n = a[3], nr = st.native.nr } or false,
+                             b and { tag = b.tag, ids = b.k, n = b.o, nr = p.nr, body = true } or false }) do
+          local seen = h and native_unanswered(h, skip, h.body and legit_archive_upload, php_hostile_asset_upload)
+          if seen then
+            log_evidence(rid, ctx.host, ip, "tag=" .. h.tag .. " rules=" .. seen)
+            local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+            record("WAF_UNREAD:" .. h.tag, ttl, mode, rid)
+          end
+        end
+      end
+    end
+  end
   -- Rule 337 (a Cloudflare address that names no real client, logonly):
   -- here, last, after every rule and behind any block that ended the check,
   -- so it rides also_rule_ids behind a stronger hit (the .git probes it
@@ -5310,9 +5381,12 @@ function _M.auth_window_sec() return tonumber(CFG.auth_window_sec) or 20 end
 -- traffic. The operator's own excludes have no such limit. Go twin:
 -- wafTenantKeptFamilies (internal/webdetector/waf_exclude_tenant.go), kept
 -- equal by TestWAFTenantKeptFamilies_LuaParity.
+-- WAF_UNREAD (614) with them: it stands for a rule of theirs that could not be asked, and
+-- there for no other.
 _M.WAF_TENANT_KEPT_REASONS = {
   WAF_CVE      = true,
   WAF_WEBSHELL = true,
+  WAF_UNREAD   = true,
 }
 
 function _M.is_tenant_kept_reason(reason)

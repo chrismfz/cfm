@@ -361,6 +361,10 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// family is armed by this block rule, so 604 (a challenge) would ban if it
 	// were promoted to block: hold it then.
 	{ID: 613, Name: "rule_content_type_repeated", ReasonFamily: "WAF_CT_ANOMALY"},
+	// 614: a rule that acts could not be asked about the request (cfm-edge's engine 18, `phase:
+	// unanswered`; no Lua twin). A challenge since 2026-12-28. Hold the ban if it is ever a
+	// block: FAULT is a fault of ours.
+	{ID: 614, Name: "rule_unanswered", ReasonFamily: "WAF_UNREAD"},
 
 	// 7xx SSRF
 	{ID: 701, Name: "rule_ssrf", ReasonFamily: "WAF_SSRF"},

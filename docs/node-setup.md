@@ -164,6 +164,11 @@ Body facts (rules 418 / 419) come on by themselves at the next CFM package
 deploy with the edge running (`cfm edge body default`); to have them now:
 `cfm edge body on` (`docs/edge-body-facts.md`).
 
+cfm-edge's native engine decides the WAF's rules, on by default too:
+`install-edge.sh` and every package deploy run `cfm edge waf default`, which
+leaves an operator's `cfm edge waf off` alone. Check: `cfm edge waf`, and
+`waf-native-rules` in `cfm edge check`.
+
 The country and the ASN at the edge come from cfm-edge's own table, on by
 default: `install-edge.sh` and every package deploy run `cfm edge geo default`,
 which leaves an operator's `cfm edge geo off` alone. The daemon makes the table

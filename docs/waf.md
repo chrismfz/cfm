@@ -1777,7 +1777,7 @@ matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 
 **Source: cfm-edge's native engine decides (stage 3, every rule of
 `configs/cfm-waf.rules` since 2026-12-28); the Lua stands behind it.** The engine
-(`cfm edge waf on`, cfm-edge `NATIVE-WAF.md`) answers from `configs/cfm-waf.rules`
+(`cfm edge waf`, on by default since 2026-12-29; cfm-edge `NATIVE-WAF.md`) answers from `configs/cfm-waf.rules`
 (its `php_file_start` check, the KIND only; the CT class stays the Lua's),
 and `cfm_waf.lua` compares: a disagreement is one `[cfm_waf]
 kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
@@ -1821,7 +1821,7 @@ clean but found a match past the window for), so its `both_hit` /
 `/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
 is read by rule: the others stay as shipped. `native_source = "lua"`
 (the word, not a table) takes every rule back to the Lua at once, and with it 426's
-reading past 32 KB; 427, 428 and 441 to 443, which only the engine has, then do not run. Anything it cannot use (another word, a rule without a twin)
+reading past 32 KB; 427, 428, 441 to 443 and 614, which only the engine has, then do not run. Anything it cannot use (another word, a rule without a twin)
 is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
 
 - **437 and 438 move together:** one detector serves both, so its Lua is spared
@@ -2079,7 +2079,7 @@ are not asked as the rules above:
   `body_scan_budget.json` than 32768. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
   `agree/other_tag/lua_only/native_only/nr/not_run/decided`. `more_headers=`: more header lines
-  than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
+  than the WAF reads (0 since cfm-edge's engine 18, which reads the first ones as the Lua does). `not_loaded=`: rules the engine left out, which are not compared.
   A line `kind=waf_request_off` instead: the first build of engine 7, which cannot say
   what it loaded. Nothing is compared until cfm-edge is updated.
 - **The rules that count** (501, 512 and a HEAD of 502): the engine says that a request
@@ -2145,7 +2145,7 @@ Tokens the engine writes since version 2:
 **A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
 carry a rule whose `engine_min` is above the node's engine; the engine leaves
 it out and the Lua decides it (426: within the first 32 KB, the rest is not
-read; 427, 428 and 441 to 443: they have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
+read; 427, 428, 441 to 443 and 614: they have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
 (`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
 (`internal/edgewaf`), never from the reason the engine prints: every rule with
 `engine_min` at most the engine's must be loaded, any other may be missing.
@@ -2845,6 +2845,39 @@ addresses are Tor exits. Its family is its own because a block rule in
 armed block. The tool can drop the quotes in one edit, so this is a cheap tell,
 not a defence.
 
+## Rule 614 — `rule_unanswered` (a request that a rule could not be asked about)
+
+`WAF_UNREAD:<why>`, `challenge_v2` since 2026-12-28 (operator). At `block` hold its ban (`hold`). cfm-edge's engine
+(18, `phase: unanswered` in cfm-edge's `NATIVE-WAF.md`, "Engine 18") says when a rule that
+acts could not be asked about a request, and why:
+
+- `BUDGET`: the request costs more work than the engine spends on one;
+- `BODY`: its body can be read in more than one way, or not as far as the rule asks. A second
+  body inside an uploaded file is 420's block already;
+- `FAULT`: a rule on the request failed on it. A fault of ours: `edge_error_tail` with
+  `panicked` names the rule, and after three the worker no longer runs it. (A rule on a body
+  that fails ends the worker, and the request with it.)
+
+The rule's Lua twin still looks at such a request. Once that is gone nothing else does, and a
+sender could choose to be one: hence a challenge, which a person passes. After
+clearance it is `logonly`.
+
+- **`modes` in `configs/cfm-waf.rules`** sets each reason apart
+  (`"modes": {"BUDGET": "block", "FAULT": "logonly"}`). Of several reasons the engine says the one
+  with the strongest mode.
+- **A hit only where one of the rules not asked would act on this request:** it is at a
+  challenge or a block on this node (a tag's mode counts), decided by the engine, not excluded for the vhost,
+  and not one that stands down on a plugin's installer. A vhost that excludes 420 has no
+  `BODY` either: that shape is what 420 is about.
+- **Not for what is not the sender's doing:** the engine or the body facts off, an older
+  cfm-edge, a rule that the worker gave up.
+- **A site owner cannot switch it off** (as `WAF_CVE` and `WAF_WEBSHELL`): with the site's WAF off it
+  stands for the rules of those two that could not be asked, and for no other.
+- **The evidence line** (`evidence rule=614`) has `tag=` and `rules=`, the rules not asked.
+- **Measured before it shipped:** 0 of 16.4 million requests and of 26 million questions about
+  a body, on three nodes from 2026-12-21 to 28.
+- The panel ports enforce only blocks, so there it does nothing yet.
+
 ## Rule 613 — `rule_content_type_repeated` (more than one Content-Type line)
 
 `WAF_CT_ANOMALY:CT_REPEATED`, `block` since 2026-12-22, any method, edge 403
@@ -3212,7 +3245,7 @@ A country or an ASN holds good and bad clients alike, so such an entry
 
 - names its rules, each one the registry knows (no `4xx` or range that covers
   a missing id): it never switches the whole WAF off;
-- never names a `WAF_CVE` or `WAF_WEBSHELL` rule;
+- never names a `WAF_CVE` or `WAF_WEBSHELL` rule, or 614;
 - names a real host name (or `*.<domain>`; not an address) or a path below the
   root;
 - is the operator's only: a scoped token gets `403` and does not see it.

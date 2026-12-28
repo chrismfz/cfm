@@ -127,6 +127,8 @@ func TestReadTheShippedFile(t *testing.T) {
 		want := 16
 		if x.ID >= 441 && x.ID <= 443 {
 			want = 17
+		} else if x.ID == 614 { // phase unanswered
+			want = 18
 		}
 		if x.EngineMin != want {
 			t.Errorf("rule %d: engine_min %d, want %d", x.ID, x.EngineMin, want)
@@ -134,9 +136,9 @@ func TestReadTheShippedFile(t *testing.T) {
 		id := strconv.Itoa(x.ID)
 		ids = append(ids, id)
 		left = append(left, fmt.Sprintf("%s:engine_min%%20%d%%3A%%20this%%20engine%%20is%%2015", id, want))
-		if want == 17 {
+		if want > 16 {
 			later = append(later, id)
-			left16 = append(left16, id+":engine_min%2017%3A%20this%20engine%20is%2016")
+			left16 = append(left16, fmt.Sprintf("%s:engine_min%%20%d%%3A%%20this%%20engine%%20is%%2016", id, want))
 		}
 	}
 	n := len(ids)
@@ -151,11 +153,11 @@ func TestReadTheShippedFile(t *testing.T) {
 		fmt.Sprintf("loaded=%d not_loaded=431:x", n-1): "left rules out: not_loaded=431",
 		fmt.Sprintf("loaded=%d", n-1):                  "of the file's are for it",
 	} {
-		if got, newer := r.LoadProblem([]byte(line(r, "17", tail))); (want == "") != (got == "") || !strings.Contains(got, want) || len(newer) != 0 {
-			t.Errorf("engine 17, %s: %q, newer %v, want %q", tail, got, newer, want)
+		if got, newer := r.LoadProblem([]byte(line(r, "18", tail))); (want == "") != (got == "") || !strings.Contains(got, want) || len(newer) != 0 {
+			t.Errorf("engine 18, %s: %q, newer %v, want %q", tail, got, newer, want)
 		}
 	}
-	// engine 16 leaves those three out, and that is no fault
+	// engine 16 leaves the four newer ones out, and that is no fault
 	tail := fmt.Sprintf("loaded=%d not_loaded=%s", n-len(later), strings.Join(left16, ","))
 	if got, newer := r.LoadProblem([]byte(line(r, "16", tail))); got != "" || IDs(newer) != strings.Join(later, ",") {
 		t.Errorf("engine 16: %q, newer %v, want none and %v", got, newer, later)

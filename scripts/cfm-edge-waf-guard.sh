@@ -15,8 +15,8 @@
 # aside (<name>.disabled, which the glob does not match), so the edge starts
 # without that part; the Lua (the geo table: the daemon) does its work, as it
 # does without the drop-in.
-# `cfm edge waf on` / `cfm edge geo on` puts it back once cfm-edge knows it (the
-# geo table's also comes back by itself: the package deploy's default).
+# `cfm edge waf on` / `cfm edge geo on` puts it back once cfm-edge knows it, and so
+# does the package deploy's default (`cfm edge waf default`, `cfm edge geo default`).
 #
 # Usage: cfm-edge-waf-guard.sh prestart|deploy|status
 #   prestart  before every start of the edge (cfm-edge-listen-v6.service runs
