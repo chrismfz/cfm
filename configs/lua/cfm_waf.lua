@@ -4913,7 +4913,9 @@ local function check_impl(ctx, st)
     local rid = RULE_IDS.rule_unanswered
     local mode = rule_mode(CFG.rule_unanswered, "challenge_v2")
     if mode ~= "disabled" and not (skip_rule_ids and skip_rule_ids[rid])
-       and (native_req.source(rid) or "native") ~= "lua" then -- the word "lua": for the rules without one
+       -- (at the word "lua", for the rules without one. No call here: on every request, one of
+       -- native_req.source costs 2 us)
+       and (type(CFG.native_source) ~= "table" or CFG.native_source[rid] ~= "lua") then
       local a = st.native and st.native ~= 0 and st.native.hits[rid]
       local p = body ~= "" and type(CFG.native_source) == "table" and native_request(headers) or nil
       local b = p and p.hits[rid]
