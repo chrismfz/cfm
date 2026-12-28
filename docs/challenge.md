@@ -506,6 +506,7 @@ store full` shows up live.
 | Confirm fallback | §6 (a would-be reject) | ENFORCING, 2026-11-25 | `CHALLENGE_V2_FALLBACK` |
 | would_ask ask (`confirm=would_ask`) | §7.2 | ENFORCING, 2026-12-03 (#1886) | `CHALLENGE_V2_CONFIRM_ASK` |
 | `CHALLENGE_V2_CONFIRM = auto` armed from S3 (S5) | — | REJECTED 2026-12-07: the ask covered it (52 924 of 54 679 confirms in 8 days) | — |
+| A WAF rule at `challenge_click` (`confirmArm`, `docs/waf.md`) | Every web solve from an IP that hit it, for 15 minutes, as the row below; `v2_confirm_arm=waf`. No good bot is spared (a mark is strict) | BUILT 2026-12-28, no rule ships at it | the rule's mode |
 | "Challenge + click": `confirm` on a cfm-web policy at `challenge_v2` (C1, `policyConfirmArm`) | Every web solve the policy covers (fingerprint, ip / CIDR, country, ASN), **input or not**: the re-post passes only with the button's click (`X-CFM-Click`). A verified good bot is spared except under a fingerprint arm. Logs `confirm=arm v2_confirm_arm=<tls\|ip\|country\|asn>` on the ask, `v2_confirm_arm=` after `v2_confirm=clicked` | BUILT 2026-12-15, armed from cfm-web only, always with an expiry | `FP_POLICY` (kills every policy) |
 
 **Evidence.**

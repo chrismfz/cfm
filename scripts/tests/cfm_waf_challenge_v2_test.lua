@@ -170,6 +170,23 @@ do
   check(d == "block" and conv3 == false,  "6: post-clearance — block passes through unconverted")
 end
 
+-- ── 6b: challenge_click, the same with the button's click asked at verify ────
+do
+  check(waf.set_rule("rule_xss", "challenge_click") == true, "6b: set_rule takes it")
+  local function strongest(modes, args)
+    set_only(modes)
+    local _, _, ttl, action = waf.check(fresh_ctx({ uri = "/login", args = args, method = "POST", headers = { ["User-Agent"] = "" } }))
+    return action, ttl
+  end
+  local action, ttl = strongest({ rule_bad_ua = "challenge_v2", rule_xss = "challenge_click" }, "q=<script>alert(1)</script>")
+  check(action == "challenge_click" and ttl == waf.get_config().default_ttl_sec, "6b: it wins over challenge_v2: " .. tostring(action))
+  check(strongest({ rule_bad_ua = "challenge_click", rule_rce = "block" }, "x=${jndi:ldap://") == "block", "6b: a block wins over it")
+  local a, conv = waf.post_clearance_action("challenge_click", "WAF_XSS", "logonly", "block")
+  check(a == "logonly" and conv, "6b: a cleared client")
+  check(waf.post_clearance_action("challenge_click", "WAF_RCE", "logonly", "block") == "block", "6b: a cleared client, high-risk")
+  check(waf.post_clearance_action("challenge", "WAF_XSS", "challenge_click", "challenge_click") == "logonly", "6b: never what a hit turns into")
+end
+
 -- ── 7: should_push — challenge_v2 is its own cooldown tier, host-agnostic ──
 -- A plain-challenge push must not consume the window for a later v2 push of
 -- the same family (and vice versa): the v2 push is what writes the rung mark

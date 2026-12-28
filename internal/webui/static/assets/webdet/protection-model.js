@@ -73,13 +73,14 @@ export function tier(row) {
   const a = str(row && row.action).toLowerCase();
   if (a === "block") return "block";
   if (a === "challenge_v2") return "challenge v2";
+  if (a === "challenge_click") return "challenge + click";
   if (a === "challenge") return "challenge";
   if (a === "logonly" || a === "log") return "logonly";
   return a || "observed";
 }
 export function tierTone(t) {
   if (t === "block") return "danger";
-  if (t === "challenge v2") return "v2";
+  if (t === "challenge v2" || t === "challenge + click") return "v2";
   if (t === "challenge") return "warn";
   return "";
 }

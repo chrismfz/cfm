@@ -85,7 +85,7 @@ const wafUsage = `Usage: cfm edge waf [status]
 The engine blocks nothing itself: cfm_waf.lua's native_source says who decides
 per rule (as shipped the engine, and the Lua where it has no answer; docs/waf.md).
 With it off the Lua decides them, rule 426 (logonly) reads only the first 32 KB of an
-upload, and rules 427 and 428 (logonly), which only the engine has, do not run.
+upload, and rules 427, 428 and 441 to 443 (logonly), which only the engine has, do not run.
 `
 
 func runWaf(args []string, d deps) int {

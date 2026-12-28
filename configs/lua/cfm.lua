@@ -1808,7 +1808,7 @@ if CFG.debug_headers then ngx.header["X-CFM-Clearance"] = clearance_status end
 local clearance_allow = clearance_ok
 
 -- Burn-in (Step 2): the strongest of the body's own hits is the one recorded.
-local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, block = 4 }
+local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, challenge_click = 4, block = 5 }
 -- Body rules whose block is enforced in burn-in too (it matters only where
 -- buffered bodies are switched back to burn-in; Step 2). 10021 (CVE-2026-109618,
 -- the PHP multipart OOM shapes) and 10024 (CVE-2026-109619, the session
@@ -2139,7 +2139,7 @@ if waf_runs then
       -- be scanned. (A logonly hit is scanned before Step 3 decides; one
       -- Step 3 then blocks or challenges costs a scan that was not needed,
       -- the same trade as a challenge-tier hit.)
-      local waf_challenge_tier = (waf_action == "challenge" or waf_action == "challenge_v2")
+      local waf_challenge_tier = (waf_action == "challenge" or waf_action == "challenge_v2" or waf_action == "challenge_click")
       if clamav_ok and waf_action ~= "block"
          and not (waf_challenge_tier and ngx.ctx.cfm_resumed_post) then
         -- notify() returns non-nil ONLY when the vhost runs in inline mode and
@@ -2330,8 +2330,8 @@ if waf_runs then
         ngx.header["X-CFM-Action"] = converted_from_challenge and "block_pc" or "block"
         ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
         observe_waf(ip, host, p_uri, p_meth, 403, reason, waf_rule_id)
-      else -- challenge tier: "challenge" or "challenge_v2" (only reachable when
-           -- clearance_allow == false). Both rungs serve the SAME challenge
+      else -- challenge tier: "challenge", "challenge_v2" or "challenge_click" (only reachable
+           -- when clearance_allow == false). They all serve the SAME challenge
            -- page here — the v2 rung difference bites at verify, keyed on the
            -- per-IP mark the ip_push below records daemon-side.
         if ngx.ctx.cfm_resumed_post then

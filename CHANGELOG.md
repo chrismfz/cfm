@@ -21,6 +21,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **WAF rules 441 to 443 (`WAF_B64_INJECT`, `logonly`): PHP and an attack's words in base64, or
+  in base64 twice, anywhere in a POST body**: in a form's fields (441), in JSON, XML or text (442)
+  and in uploaded files (443). The rules before them open the first 2 to 32 KB. They need
+  cfm-edge's engine 17; on an older one they do not run. `docs/waf.md` "Rules 441 to 443".
+- **`challenge_click`, a mode for a WAF rule between `challenge_v2` and `block`:** the visitor
+  must click the page's button, as with cfm-web's "Challenge + click". No rule ships at it.
 - **WAF rules 427 and 428 (`WAF_PADDED`, `logonly`): an attack's words anywhere in a POST body
   the WAF reads**, in a form's fields and in JSON, XML or text. The rules that know those words read the first
   2 to 32 KB. cfm-edge's native engine does the search (engine 16), and there is no Lua

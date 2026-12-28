@@ -1048,6 +1048,20 @@ do
   for _ = 1, 8 do if ask(copy(HIT[512][1]), { hits = { { 512, "AUTH_WP_XMLRPC_POST_BURST", "" } } }) then kept = kept + 1 end end
   check(kept > 0 and (req._sum.error or 0) == 0, "no count in the engine: the Lua's, " .. kept)
 
+  -- every mode that check() acts on is one here
+  for _, mode in ipairs({ "logonly", "challenge", "challenge_v2", "challenge_click", "block" }) do
+    check(waf.set_rule(NAME[104], mode) and req.ON[mode], "a mode this module does not know: " .. mode)
+  end
+  -- 10042 at challenge_click is on: 10011's mark, which counts only without it, is none
+  only(10042)
+  waf.set_rule(NAME[10042], "challenge_click")
+  waf.set_rule(NAME[10011], "block")
+  fresh()
+  do
+    local _, reason, _, action = ask(copy(HIT[10042][1]), { hits = { { 10011, "DESYNC", "", 1 }, { 10042, HIT[10042][2], "" } } })
+    check(action == "challenge_click" and counts(10011) == "", "10042 at challenge_click: " .. tostring(reason) .. " " .. tostring(action) .. " " .. counts(10011))
+  end
+
   -- the burn-in's second pass does not ask: the twins
   sources("native")
   only(104)

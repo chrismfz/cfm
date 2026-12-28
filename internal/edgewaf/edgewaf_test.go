@@ -121,14 +121,23 @@ func TestReadTheShippedFile(t *testing.T) {
 	}
 	// Every rule has a `mode`, which engine 16 is the first to know: an older one names
 	// each as one for a later engine and loads none, and the Lua decides them all.
-	var ids, left []string
+	// 441 to 443 open base64, which engine 17 is the first to do.
+	var ids, left, later, left16 []string
 	for _, x := range r.Rules {
-		if x.EngineMin != 16 {
-			t.Errorf("rule %d: engine_min %d, want 16", x.ID, x.EngineMin)
+		want := 16
+		if x.ID >= 441 && x.ID <= 443 {
+			want = 17
+		}
+		if x.EngineMin != want {
+			t.Errorf("rule %d: engine_min %d, want %d", x.ID, x.EngineMin, want)
 		}
 		id := strconv.Itoa(x.ID)
 		ids = append(ids, id)
-		left = append(left, id+":engine_min%2016%3A%20this%20engine%20is%2015")
+		left = append(left, fmt.Sprintf("%s:engine_min%%20%d%%3A%%20this%%20engine%%20is%%2015", id, want))
+		if want == 17 {
+			later = append(later, id)
+			left16 = append(left16, id+":engine_min%2017%3A%20this%20engine%20is%2016")
+		}
 	}
 	n := len(ids)
 	got, newer := r.LoadProblem([]byte(line(r, "15", "loaded=0 not_loaded="+strings.Join(left, ","))))
@@ -142,9 +151,14 @@ func TestReadTheShippedFile(t *testing.T) {
 		fmt.Sprintf("loaded=%d not_loaded=431:x", n-1): "left rules out: not_loaded=431",
 		fmt.Sprintf("loaded=%d", n-1):                  "of the file's are for it",
 	} {
-		if got, newer := r.LoadProblem([]byte(line(r, "16", tail))); (want == "") != (got == "") || !strings.Contains(got, want) || len(newer) != 0 {
-			t.Errorf("engine 16, %s: %q, newer %v, want %q", tail, got, newer, want)
+		if got, newer := r.LoadProblem([]byte(line(r, "17", tail))); (want == "") != (got == "") || !strings.Contains(got, want) || len(newer) != 0 {
+			t.Errorf("engine 17, %s: %q, newer %v, want %q", tail, got, newer, want)
 		}
+	}
+	// engine 16 leaves those three out, and that is no fault
+	tail := fmt.Sprintf("loaded=%d not_loaded=%s", n-len(later), strings.Join(left16, ","))
+	if got, newer := r.LoadProblem([]byte(line(r, "16", tail))); got != "" || IDs(newer) != strings.Join(later, ",") {
+		t.Errorf("engine 16: %q, newer %v, want none and %v", got, newer, later)
 	}
 	// a line that nginx cut anywhere says the same of engine 15
 	whole := line(r, "15", "loaded=0 not_loaded="+strings.Join(left, ","))

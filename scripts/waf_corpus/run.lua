@@ -212,7 +212,7 @@ local function newdict()
   return d
 end
 
-local ENFORCE = { block = true, challenge = true, challenge_v2 = true }
+local ENFORCE = { block = true, challenge = true, challenge_v2 = true, challenge_click = true }
 
 -- Evaluate one parsed request. Returns a result table:
 --   outcome  nginx_400 | error | clean | logonly | challenge | challenge_v2 | block
@@ -444,7 +444,7 @@ local function main(argv)
   local secs = os.clock() - t0
 
   local function line(fmt, ...) io.write(fmt:format(...), "\n") end
-  local function enf(t) return (t.block or 0) + (t.challenge or 0) + (t.challenge_v2 or 0) end
+  local function enf(t) return (t.block or 0) + (t.challenge or 0) + (t.challenge_v2 or 0) + (t.challenge_click or 0) end
   local function any(t) return enf(t) + (t.logonly or 0) end
   local b, w = tot.black, tot.white
   b.n, w.n = b.n or 0, w.n or 0

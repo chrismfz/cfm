@@ -62,7 +62,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 16
+const nativeEngineReleased = 17
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -84,7 +84,7 @@ var nativeVocab = map[string]map[string]int{
 		"query": 9, "scan_query": 9, "scan_query_nodata": 9, "scan_query_plus": 9, "scan_args": 9, "scan_args_wide": 9,
 		"body": 10, "scan_args_all": 10, "scan_body": 10, "scan_all": 10, "scan_post": 10, "scan_marks": 10,
 		"sql_query": 10, "sql_query_ws": 10, "sql_post": 10, "sql_post_ws": 10},
-	"transform": {"php": 1, "lowercase": 1, "lua_normalize": 2, "json_unescape_ascii": 2,
+	"transform": {"php": 1, "lowercase": 1, "base64": 17, "lua_normalize": 2, "json_unescape_ascii": 2,
 		"json_doc_unescape_ascii": 5, "plus_to_space": 5,
 		"cut_query": 7, "basename": 7, "trim_tilde": 7},
 	"operator": {"pm": 1, "pm_all": 1, "eq": 1, "check": 1, "rx": 2, "prefix": 2, "suffix": 2, "lines": 8},
@@ -186,7 +186,7 @@ var nativeFileHeadRules = map[int]bool{412: true}
 // cfm_waf.lua's call site of each takes native_decide's second answer
 // (a new id needs its own cases in scripts/tests/cfm_waf_native_test.lua, as 426
 // has); for any other rule a past=1 match is only counted.
-var nativeWholeRules = map[int]bool{426: true, 427: true, 428: true}
+var nativeWholeRules = map[int]bool{426: true, 427: true, 428: true, 441: true, 442: true, 443: true}
 
 // What a whole-scope rule may ask for here: the engine's shortest needle, and
 // less than its other limits (cfm-edge modules/cfm_waf/src/whole.rs, rules.rs:
@@ -209,7 +209,7 @@ func looksForTheEnd(x *syntax.Regexp) bool {
 //     next to head or raw_max, with needles the engine's search takes.
 //   - every rule needs a reader in the Lua (an entry of CFG.native_source): a twin,
 //     which decides when the engine is off, older, or did not have the input, or, of
-//     427 and 428, native_alone, for which there is no rule then.
+//     NATIVE_ALONE (427, 428, 441 to 443), native_alone, for which there is no rule then.
 //   - `head` and `raw_max` are what the twin reads (`reads`: the Lua's
 //     max_scan_len, or its multipart budget for 415), and never above
 //     waf_body_max_len; a `raw` target needs the one, a `file` target the other.
@@ -244,6 +244,9 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 	}
 	if _, ok := r["mode"]; ok && engineMin < 16 {
 		add("mode needs engine_min 16")
+	}
+	if engineMin < 17 && (bytes.Contains(r["mode"], []byte("challenge_click")) || bytes.Contains(r["modes"], []byte("challenge_click"))) {
+		add("mode challenge_click needs engine_min 17")
 	}
 	if engineMin > engine {
 		add("engine_min %d: the newest released engine is %d", engineMin, engine)
@@ -427,7 +430,14 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		for _, x := range tf {
 			vocab(at, "transform", x)
 		}
-		if whole && !reflect.DeepEqual(tf, []string{"lowercase"}) {
+		deep := 0 // what the value holds in base64, or in base64 twice
+		for deep < len(tf) && tf[deep] == "base64" {
+			deep++
+		}
+		if deep > 0 && (!whole || deep > 2) {
+			add("%stf base64: with scope whole, twice at most", at)
+		}
+		if whole && !reflect.DeepEqual(tf[deep:], []string{"lowercase"}) {
 			add("%sscope whole: tf must be lowercase alone", at)
 		}
 		var match []map[string]json.RawMessage
@@ -1185,6 +1195,8 @@ func TestNativeWAFRules_ScopeWhole(t *testing.T) {
 		{`"t": "file"`, `"t": "raw_head"`, `not for target "raw_head"`},
 		{`["lowercase"]`, `[]`, "tf must be lowercase alone"},
 		{`["lowercase"]`, `["php", "lowercase"]`, "tf must be lowercase alone"},
+		{`["lowercase"]`, `["base64", "base64", "base64", "lowercase"]`, "twice at most"},
+		{`["lowercase"]`, `["base64"]`, "tf must be lowercase alone"},
 		{`["<jsp:"]`, `["<jsp"]`, "5 to 256 bytes, lower case"},
 		{`["<jsp:"]`, `["<JSP:"]`, "5 to 256 bytes, lower case"},
 		{`["<jsp:"]`, `["` + strings.Repeat("a", 257) + `"]`, "5 to 256 bytes, lower case"},
@@ -1227,7 +1239,7 @@ func TestNativeWAFRules_WholeRulesAreHeld(t *testing.T) {
 	}
 }
 
-// What all rules of scope whole ask of the engine's one search together, at half its limits.
+// What all rules of scope whole ask of the engine's one search together, well inside its limits.
 func TestNativeWAFRules_WholeTogether(t *testing.T) {
 	_, rules := readNativeRules(t)
 	size := 0
@@ -1264,7 +1276,7 @@ func TestNativeWAFRules_WholeTogether(t *testing.T) {
 			}
 		}
 	}
-	if size == 0 || size > 8<<10 {
+	if size == 0 || size > 12<<10 {
 		t.Errorf("%d bytes of needles, the engine takes 16384", size)
 	}
 	for stream, l := range of {
@@ -1277,6 +1289,52 @@ func TestNativeWAFRules_WholeTogether(t *testing.T) {
 			}
 			if ends > 16 {
 				t.Errorf("%s: %d needles end where %q does, the engine takes 32", stream, ends, n)
+			}
+		}
+	}
+}
+
+// 441 looks for PHP and for 427's words, once and twice in base64; 442 for the same, 443 for
+// PHP and a shell's.
+func TestNativeWAFRules_DeepWords(t *testing.T) {
+	_, rules := readNativeRules(t)
+	type leg struct {
+		Tag   string   `json:"tag"`
+		TF    []string `json:"tf"`
+		Match []struct {
+			V []string `json:"v"`
+		} `json:"match"`
+	}
+	words := map[string]map[string][]string{}
+	for _, r := range rules {
+		id := string(r["id"])
+		if id != "427" && id != "441" && id != "442" && id != "443" {
+			continue
+		}
+		var legs []leg
+		if err := json.Unmarshal(r["legs"], &legs); err != nil {
+			t.Fatal(err)
+		}
+		words[id] = map[string][]string{}
+		for _, l := range legs {
+			words[id][l.Tag] = l.Match[0].V
+			if n := len(l.TF) - 1; id != "427" && n != map[bool]int{true: 2, false: 1}[strings.HasPrefix(l.Tag, "DEEP2_")] {
+				t.Errorf("%s %s: base64 %d times", id, l.Tag, n)
+			}
+		}
+	}
+	if len(words) != 4 || !reflect.DeepEqual(words["441"], words["442"]) || len(words["441"]) != 2*(len(words["427"])+1) || len(words["443"]) != 10 {
+		t.Fatalf("legs: 427 %d, 441 %d, 442 %d, 443 %d", len(words["427"]), len(words["441"]), len(words["442"]), len(words["443"]))
+	}
+	for _, pre := range []string{"DEEP_", "DEEP2_"} {
+		for kind, l := range words["427"] {
+			if !slices.Equal(words["441"][pre+kind], l) {
+				t.Errorf("%s%s: other words than 427's", pre, kind)
+			}
+		}
+		for _, kind := range []string{"PHP", "SHELL", "PERSIST", "FETCH", "MINER"} {
+			if l := words["443"][pre+kind]; len(l) == 0 || !slices.Equal(l, words["441"][pre+kind]) {
+				t.Errorf("443 %s%s: other words than 441's", pre, kind)
 			}
 		}
 	}
