@@ -175,14 +175,16 @@ func TestEdgeBanSyncOnlyOnChange(t *testing.T) {
 	}
 }
 
-// The edge's counters ride on its polls; the status shows them.
-func TestEdgeBanStatusCounters(t *testing.T) {
+// The status counts the bans in the file the edge answers from.
+func TestEdgeBanStatus(t *testing.T) {
 	installEdgeBans(t, "34.153.214.160")
-	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
-	pollEdgeBan(t, b, url.Values{"would": {"7"}, "blocked": {"2"}}, "tok")
-	pollEdgeBan(t, b, url.Values{"would": {"3"}, "blocked": {"-9"}}, "tok")
+	b, write := edgeTablesBridge(t)
+	if st := b.EdgeBanStatus(); st.Published != 0 || st.Store != 1 {
+		t.Errorf("before the file: %+v", st)
+	}
+	write()
 	st := b.EdgeBanStatus()
-	if st.WouldBlock != 10 || st.Blocked != 2 || st.Published != 1 || !st.Ready || st.Mode != "enforce" || st.LastPoll.IsZero() {
+	if st.Published != 1 || !st.Ready || st.Mode != "enforce" {
 		t.Fatalf("status %+v", st)
 	}
 	if b.Status().EdgeBan.Published != 1 {

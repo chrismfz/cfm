@@ -261,15 +261,14 @@ end
 local rules_ok, rules = pcall(require, "cfm_rules")
 if rules_ok and rules and rules.init then rules.init(CFG) end
 
--- Box-wide UA emergency rules. The module reads /var/lib/cfm/ua_emergency.json
--- lazily (per-worker, 3s refresh interval). When pcall fails, the check is
--- silently disabled and traffic flows through the normal pipeline.
+-- The counter behind a user-agent emergency rule's throttle (Step 0b).
 local ua_emerg_ok, ua_emerg = pcall(require, "cfm_ua_emergency")
 
--- Vhost LOCKDOWN set (cfm_lockdown.lua, fed from the daemon): Step 0 withdraws
--- the crawler bypass on a locked vhost. A load failure leaves the bypass as it
--- always was (fail-open to the old behaviour).
-local lockdown_ok, lockdown = pcall(require, "cfm_lockdown")
+-- The daemon's lists as cfm-edge answers from them (cfm_tables.lua): lockdowns,
+-- client denies, clearances taken back, fingerprint policies, user-agent rules
+-- (the edge bans through cfm_edgeban.lua). Without the module none of them acts.
+local tables_ok, tables = pcall(require, "cfm_tables")
+tables_ok = tables_ok and type(tables) == "table"
 
 -- WAF module loaded once at worker init, not on every request.
 -- pcall here behaves identically to the previous per-request pcall:
@@ -1322,7 +1321,6 @@ end
 -- `native off`): the daemon then looks it up. The Lua's own MaxMind lookup and
 -- its cache are in edge-native/0003-country-lookup.
 local native_ok, native = pcall(require, "cfm_native")
-local deny_ok, client_deny = pcall(require, "cfm_client_deny")
 local function geo_country(ip_str)
   if not native_ok then return "" end
   local ok, cc = pcall(native.country, ip_str)
@@ -1470,8 +1468,8 @@ do
     local held = false
     if bp == "1" then
       ngx.ctx.cfm_micro_class = "crawler"
-      if lockdown_ok and lockdown then
-        local ok, act = pcall(lockdown.active, host)
+      if tables_ok then
+        local ok, act = pcall(tables.lockdown, host)
         held = ok and act == true
       end
     end
@@ -1496,11 +1494,11 @@ end
 -- cookie (2b) and a cached clean allow (Step 3, up to 90 s) must not let a
 -- banned client through, as nft would not for a direct one. In
 -- EDGE_BAN_MODE=log it only counts and logs (enforce, 403, is the default). Never
--- raises (step pcalls itself) and fails open: a missing module or list
+-- raises (verdict pcalls itself) and fails open: a missing module or list
 -- answers "not banned".
 do
   local ok, eb = pcall(require, "cfm_edgeban")
-  if ok and type(eb) == "table" and eb.step and eb.step(ip, decision, cjson.decode) == "block" then
+  if ok and type(eb) == "table" and eb.verdict and eb.verdict(ip) == "block" then
     ngx.header["X-CFM-Action"] = "block"
     ngx.header["X-CFM-Edge-Ban"] = "1"
     ngx.var.cfm_upstream = "cfm_block"; ngx.var.cfm_pass = ""
@@ -1635,14 +1633,14 @@ end
 --
 -- Only "throttle" and "block" are supported. An "allow" action keyed on
 -- the UA string would be a trivially spoofable WAF bypass.
-if ua_emerg_ok and ua_emerg then
-  local emerg = ua_emerg.check(ngx.var.http_user_agent)
+if tables_ok then
+  local emerg = tables.ua(ngx.var.http_user_agent)
   if emerg then
     if emerg.action == "block" then
       log_route(ngx.WARN, "ua_emerg=block ua=" .. tostring(emerg.ua) ..
         " ip=" .. tostring(ip) .. " host=" .. host)
       return ngx.exit(444)
-    elseif emerg.action == "throttle" then
+    elseif emerg.action == "throttle" and ua_emerg_ok and ua_emerg then
       local hit, retry = ua_emerg.throttle(emerg.ua)
       if hit then
         ngx.header["X-CFM-UA-Emergency"] = "throttle"
@@ -1663,8 +1661,8 @@ local function cfm_enforce()
 
 -- ── Step 0c: Fleet-armed fingerprint policy (Phase C, docs/challenge.md, E3) ─
 -- The operator arms a per-fingerprint action in cfm-web; the daemon pulls the
--- list and answers /nginx/fppolicy lookups; cfm_fppolicy caches per distinct
--- fingerprint so the hot path pays one shdict get. Runs BEFORE clearance on
+-- list into its file and cfm-edge computes the fingerprint's id and answers from
+-- it (cfm_tables.lua). Runs BEFORE clearance on
 -- purpose: `deny` must bite a client that SOLVED the challenge (the farm
 -- does), and the fingerprint rides every request's handshake. challenge /
 -- challenge_v2 are a FLOOR only — recorded here, honoured at Step 3 for
@@ -1674,23 +1672,14 @@ local function cfm_enforce()
 -- CFG.fp_policy (bridge-published FP_POLICY, 10s TTL) gates the whole step:
 -- off = zero per-request cost here, not merely empty answers.
 local fp_action = ""
-if CFG.fp_policy then
+if CFG.fp_policy and tables_ok then
   local ok_fp, act, fpid = pcall(function()
     -- Stashed in ngx.ctx so the WAF push (Step 2) reuses the tuple instead of
     -- asking again.
     local raw = require("cfm_tlsfp").value()
     ngx.ctx.cfm_tlsfp_raw = raw or false
     if not raw then return "", nil end
-    return require("cfm_fppolicy").lookup({
-      raw = raw,
-      -- Dedicated dict (churn isolation — see cfm_fppolicy.lua); fall back to
-      -- the decisions dict only on upgrade lag before the proxy reloads the
-      -- conf that declares it.
-      sh  = ngx.shared.cfm_fppolicy or SH,
-      rpc = function(path)
-        return decision:rpc("fppolicy", "GET", path, nil, { ip = ip, host = host })
-      end,
-    })
+    return tables.fp(raw)
   end)
   if ok_fp and type(act) == "string" and act ~= "" then
     fp_action = act
@@ -1775,14 +1764,13 @@ end
 local clearance_scope = "web"
 local clearance_cookie = ngx.var.cookie_cfm_clearance
 local clearance_ok, clearance_status = validate_clearance_token(clearance_cookie, ip, host, clearance_scope)
--- A malpath challenge revokes the IP's clearance (cfm_clearance.lua "Clearance
--- revocation"): its cookie is not honoured while the daemon lists the IP, so
--- the request takes the decision path (Step 3) and gets that challenge. Only a
--- cleared request reads the list, and only one starts its poll. A module
--- without these functions (upgrade lag) revokes nothing.
-if clearance_ok and SH and clearance_validator.revoked then
-  clearance_validator.revoke_tick("cfm_decisions", decision, cjson.decode)
-  if clearance_validator.revoked(SH, ip) then
+-- A malpath challenge (CHALLENGE_PATHS) revokes the IP's clearance
+-- (internal/webdetector/clearance_revoke.go): the cookie is stateless, so the
+-- daemon lists the IP, and its cookie is not honoured while it does: the
+-- request takes the decision path (Step 3) and gets that challenge. A solve, an
+-- unblock or the challenge's own end takes it off the list.
+if clearance_ok and SH and tables_ok then
+  if tables.revoked(SH, ip) then
     clearance_ok, clearance_status = false, "revoked"
     if not SH:get("clrrv_log|" .. ip) then
       SH:set("clrrv_log|" .. ip, 1, 60)
@@ -2279,14 +2267,14 @@ if not waf_ok and clamav_ok then
 end
 
 -- NATIVE: an armed client deny (country / ASN / ip) is matched here, from
--- cfm-edge's own country and ASN and the daemon's list (cfm_client_deny.lua),
+-- cfm-edge's own country and ASN and the daemon's list (cfm_tables.lua),
 -- before the daemon is asked: at Step 2b for a cleared client, at Step 3 for
--- the rest. [webdetector] EDGE_CLIENT_DENY = enforce is the default; log only
--- compares: the daemon decides. true: refuse. nil: ask as before. The daemon leaves
+-- the rest. [webdetector] EDGE_CLIENT_DENY = enforce is the default; log and
+-- off leave it to the daemon. true: refuse. nil: ask as before. The daemon leaves
 -- IGNORE_IPS (Step 0a here) and the WAF test addresses out, so does this.
 local function edge_client_deny(country)
-  if not (deny_ok and CFG.fp_policy) or (_bridge_cfg.waf_test_ips or {})[ip] then return nil end
-  local ok, v = pcall(client_deny.deny, ip, country, native_ok and native.asn or nil)
+  if not (tables_ok and CFG.fp_policy) or (_bridge_cfg.waf_test_ips or {})[ip] then return nil end
+  local ok, v = pcall(tables.deny, ip, country, native_ok and native.asn or nil)
   return ok and v == true or nil
 end
 
@@ -2412,15 +2400,12 @@ if edge_client_deny(country) then
   return exit_refused(CFG.block_code)
 end
 local d        = decision:get(ip, host, uri, qs_raw, method, scheme, ua_raw, country, clearance_scope, plain_target)
-if deny_ok and CFG.fp_policy then
-  pcall(client_deny.compare, ip, country, native_ok and native.asn or nil, d)
-end
--- A revoked clearance the daemon has since ended (the client solved): drop the
--- edge's copy now rather than on the next poll, or the fresh cookie is ignored
--- for up to RV_POLL_SEC. Only an explicit 0 from a live (uncached) decision:
+-- A revoked clearance the daemon has since ended (the client solved): its file
+-- says so a second or two later, and until then the fresh cookie would be
+-- ignored. Only an explicit 0 from a live (uncached) decision:
 -- a fail-open answer or an older daemon carries no clrrv.
 if clearance_status == "revoked" and SH and d and not d._cache and d.clrrv == 0 then
-  if clearance_validator.revoke_over then clearance_validator.revoke_over(SH, ip) else SH:delete("clrrv|" .. ip) end
+  if tables_ok then pcall(tables.revoke_over, SH, ip) end
 end
 
 local ip_action        = d.ip_action        or "allow"

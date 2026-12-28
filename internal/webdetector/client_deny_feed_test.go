@@ -38,7 +38,7 @@ func clientDenyFeed(t *testing.T, b *NginxBridge, query string) (map[string]any,
 	return raw, d
 }
 
-// The fixture is shared with cfm_client_deny_test.lua: the daemon's answers
+// The fixture was shared with the Lua match (edge-native/0007-edge-lists): the daemon's answers
 // and its feed (F lines) here, the edge's answers from that feed there.
 func TestClientDenyFixture(t *testing.T) {
 	resetClientDeny(t)

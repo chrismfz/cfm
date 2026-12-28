@@ -447,7 +447,7 @@ another lookup.
   itself, an IPv6 one is its /64; the ip policies take a CIDR).
 - **Unknown matches nothing**, the `not` forms included.
 - **Who matches what today:** the edge matches an armed Deny itself
-  (`cfm_client_deny.lua`); every challenge tier is still the daemon's decision.
+  (cfm-edge, `cfm_tables.lua`); every challenge tier is still the daemon's decision.
   Why that is so, and the plan for later: §1.11.
 - It makes a segment cheap to read, not safe to act on: a country or an ASN never
   arms alone (§5.1, §6.6).
@@ -509,7 +509,7 @@ address is in one of the seven networks:
 | Crawler files (`CrawlerFileLift`, budget) | lifts | no: ask |
 | FCrDNS good bot | lifts | no: ask |
 | Challenge Access-Control | lifts | no: ask |
-| Vhost lockdown | withdraws the three lifts above | yes (`cfm_lockdown.lua`) |
+| Vhost lockdown | withdraws the three lifts above | yes (`cfm_tables.lua`) |
 
   A wrong answer here challenges Googlebot, a payment callback or a client the
   operator let through. An edge that asks whenever one of them may apply asks
@@ -520,10 +520,9 @@ address is in one of the seven networks:
 1. **Count the lifts first** (daemon only, no edge change): for a request the
    policy floor covers, which row of the table above changed the answer. That
    says what an edge copy would get wrong, and it is useful by itself.
-2. **Shadow.** `GET /nginx/clientdeny` also carries the challenge tiers, in new
-   fields an older edge ignores. The edge matches with `cfm_native.lua`
-   `country()` / `asn()`, still asks, and compares. The rules are
-   `cfm_client_deny.lua`'s: an unknown country or ASN, an old list or an entry
+2. **Shadow.** The edge tables also carry the challenge tiers, in a list an
+   older cfm-edge ignores. The edge matches with `cfm_native.lua`
+   `country()` / `asn()`, still asks, and compares. The rules are the deny's: an unknown country or ASN, an old list or an entry
    about to expire is no answer.
 3. **Decide only what is certain.** The daemon also publishes, per vhost, that
    nothing there can lift or outrank the floor (no rule, no Access-Control

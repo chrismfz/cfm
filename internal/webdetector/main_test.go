@@ -1,8 +1,10 @@
 package webdetector
 
 import (
+	"cfm/internal/edgetables"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,6 +23,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	defaultStateDir, defaultLogDir = dir, dir
+	edgeTablesSpare = filepath.Join(dir, "spare-"+edgetables.FileName)
 	ChallengeGroupsPath = dir + "/challenge_groups.json"
 	FormAbusePath = dir + "/form_abuse.json"
 	VhostArmsPath = dir + "/vhost_arms.json"

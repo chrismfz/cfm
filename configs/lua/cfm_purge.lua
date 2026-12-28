@@ -11,7 +11,6 @@
 --   d|<ip>|<host>|<method>|<scheme>|<uri>      per-URL decision cache (cfm.lua)
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
 --   ok_touch|<ip>|<host>|<scope>               solved-IP touch gate
---   clrrv|<ip>                                 clearance revoked by a malpath challenge
 --   wafpush|<family>[:<tag>|#<rule id>]|<action>|<ip>  WAF push cooldown (IP is the LAST field)
 --   panel_cooldown|<ip>|<host>                 panel challenge cooldown (cfm_panel)
 --   panel_ok|<ip>|<host>                       panel challenge passed/bypass
@@ -113,7 +112,7 @@ end
 
 -- purge_ip deletes all per-IP keys for `ip` and returns per-plane counts.
 function _M.purge_ip(ip)
-  local deleted = { throttle = 0, decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0, clearance_revoke = 0 }
+  local deleted = { throttle = 0, decision_cache = 0, ok_touch = 0, wafpush = 0, panel = 0 }
   local sh = ngx.shared[SHNAME]
   if not sh then
     return { ip = ip or "", deleted = deleted, scanned = 0, error = "shdict unavailable" }
@@ -158,8 +157,6 @@ function _M.purge_ip(ip)
       if parts[2] == ip then plane = "decision_cache" end
     elseif prefix == "ok_touch" then
       if parts[2] == ip then plane = "ok_touch" end
-    elseif prefix == "clrrv" then
-      if parts[2] == ip then plane = "clearance_revoke" end
     elseif prefix == "panel_ok" or prefix == "panel_cooldown" or prefix == "panel_loop" then
       -- cfm_panel.lua: panel_*|<ip>|<host>. panel_cooldown is active
       -- "stuck behind a challenge" state, so it must be cleared on unblock.
@@ -184,9 +181,9 @@ function _M.purge_ip(ip)
     end
   end
 
-  -- cfm-edge's own list of clearances taken back hears of the unblock a second
+  -- cfm-edge's list of clearances taken back hears of the unblock a second
   -- or two later: until then its word on this address does not count
-  -- (cfm_clearance.lua, revoke_over).
+  -- (cfm_tables.lua, revoke_over).
   if sh.set then sh:set("clrrv_over|" .. ip, 1, 5) end
 
   return { ip = ip, deleted = deleted, scanned = scanned }

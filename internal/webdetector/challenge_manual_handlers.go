@@ -315,7 +315,7 @@ func (e *Engine) handleChallengeVhostAdd(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	// The edge matches a lockdown on the exact host (cfm_lockdown.lua): a
+	// The edge matches a lockdown on the exact host (cfm_tables.lua): a
 	// wildcard lockdown would claim what it never enforces.
 	if req.Lockdown != nil && *req.Lockdown && strings.Contains(req.Host, "*") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "lockdown is not supported on wildcard hosts — arm the concrete vhost(s)"})

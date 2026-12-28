@@ -11,7 +11,7 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 
-run() { CFM_WAF_DROPIN="$tmp/cfm-waf.conf" CFM_GEO_DROPIN="$tmp/cfm-geo.conf" CFM_TABLES_DROPIN="$tmp/cfm-tables.conf" CFM_FP_DROPIN="$tmp/cfm-fp.conf" CFM_EDGE_BIN="$tmp/cfm-edge" sh "$G" "$@"; }
+run() { CFM_WAF_DROPIN="$tmp/cfm-waf.conf" CFM_GEO_DROPIN="$tmp/cfm-geo.conf" CFM_FP_DROPIN="$tmp/cfm-fp.conf" CFM_EDGE_BIN="$tmp/cfm-edge" sh "$G" "$@"; }
 reset() {
     rm -f "$tmp/cfm-waf.conf" "$tmp/cfm-waf.conf.disabled" "$tmp/cfm-edge"
     printf '%s' "$1" >"$tmp/cfm-waf.conf"
@@ -105,18 +105,6 @@ run deploy >/dev/null
 [ -f "$tmp/cfm-geo.conf" ] || fail "a commented-out cfm_geo_table: moved"
 rm -f "$tmp/cfm-geo.conf"
 ok "cfm_geo_table: its own symbol, apart from the engine's"
-# The edge tables.
-rm -f "$tmp/cfm-waf.conf"
-printf 'cfm_tables /var/lib/cfm/edge-tables.bin;\n' >"$tmp/cfm-tables.conf"
-printf 'ELF cfm_native_status_v1' >"$tmp/cfm-edge"
-run prestart | grep -q '(cfm edge tables on, once' || fail "cfm_tables: the way back is not named"
-[ ! -e "$tmp/cfm-tables.conf" ] && [ -f "$tmp/cfm-tables.conf.disabled" ] || fail "cfm_tables without its symbol: not moved aside"
-mv "$tmp/cfm-tables.conf.disabled" "$tmp/cfm-tables.conf"
-printf 'ELF cfm_tables_ban_v1' >"$tmp/cfm-edge"
-run prestart >/dev/null
-[ -f "$tmp/cfm-tables.conf" ] || fail "cfm_tables with its symbol: moved"
-rm -f "$tmp/cfm-tables.conf"
-ok "cfm_tables: its own symbol"
 # The fingerprints' switch, which only an operator writes.
 rm -f "$tmp/cfm-waf.conf"
 printf 'cfm_fp off;\n' >"$tmp/cfm-fp.conf"

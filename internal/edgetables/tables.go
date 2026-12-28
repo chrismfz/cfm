@@ -28,7 +28,20 @@ import (
 const (
 	FileName = "edge-tables.bin"
 	Path     = "/var/lib/cfm/" + FileName
+	// SparePath, in memory, has the file while the daemon cannot write Path (a
+	// full disk). It goes with the daemon (its RuntimeDirectory).
+	SparePath = "/run/cfm/" + FileName
 )
+
+// Newest loads the newer of path and spare, as cfm-edge does, and says whether it
+// is the spare. An unusable spare counts for nothing.
+func Newest(path, spare string) (t *Tables, isSpare bool, err error) {
+	t, err = Load(path)
+	if s, serr := Load(spare); serr == nil && (err != nil || s.Written > t.Written) {
+		return s, true, nil
+	}
+	return t, false, err
+}
 
 // The layout, little endian unless said, everything not named 0:
 //

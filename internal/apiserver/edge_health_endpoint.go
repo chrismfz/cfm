@@ -37,9 +37,9 @@ package apiserver
 //      (edge_health_waf_native.go).
 //   N. the edge's country and ASN table is loaded and answers as CFM does
 //      (edge_health_native_geo.go).
-//   O. the edge's own match of the armed client denies: its list is fresh and,
-//      with EDGE_CLIENT_DENY = log, it agrees with the daemon's
-//      (edge_health_client_deny.go).
+//   P. Q. R. cfm-edge's fingerprints, clearance cookie and edge tables
+//      (edge_health_native_*.go). O, the Lua's match of the client denies, is
+//      in R now.
 // See docs/edge-health.md for every check and what is not checked yet.
 //
 // Check E was added after a 2026-09 incident on an Angie→Apache node where
@@ -760,16 +760,13 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 	// ── Check N: the edge's country and ASN table (edge_health_native_geo.go) ─
 	findings = append(findings, nativeGeoFinding(ctx, engine, time.Unix(now, 0), &sev))
 
-	// ── Check O: the edge's own match of the client denies (edge_health_client_deny.go) ─
-	findings = append(findings, clientDenyFinding(ctx, engine, &sev))
-
 	// ── Check P: the edge's ClientHello fingerprints (edge_health_native_fp.go) ─
 	findings = append(findings, nativeFPFinding(ctx, engine, &sev))
 
 	// ── Check Q: the clearance cookie, the Lua and cfm-edge (edge_health_native_clearance.go) ─
 	findings = append(findings, nativeClearanceFinding(ctx, engine, &sev))
 
-	// ── Check R: the edge tables, cfm-edge's answers and the Lua's (edge_health_native_tables.go) ─
+	// ── Check R: the edge tables (edge_health_native_tables.go) ─
 	findings = append(findings, nativeTablesFinding(ctx, engine, time.Unix(now, 0), &sev))
 
 	sort.SliceStable(findings, func(i, j int) bool {

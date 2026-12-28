@@ -18,9 +18,9 @@
 //   POST /nginx/vhost/clear { "host":"example.com" }
 //   GET  /nginx/status      → NginxBridgeStatus (for cfm status / debug)
 //   GET  /nginx/edgeban?epoch=E&seq=N → the edge-ban changes since N, or the
-//                              whole list (cfm_edgeban.lua; edge_ban_feed.go)
+//                              whole list (edge_ban_feed.go; an edge from before 2026-12-29)
 //   GET  /nginx/clearance/revoked?v=V → the IPs whose clearance a malpath
-//                              challenge revoked (cfm_clearance.lua; clearance_revoke.go)
+//                              challenge revoked (clearance_revoke.go; an edge from before 2026-12-29)
 //
 // The edge asks per request over the same socket (cfm_decision.lua).
 

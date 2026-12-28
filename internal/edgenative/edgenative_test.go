@@ -108,10 +108,10 @@ func TestFetch(t *testing.T) {
 		}
 	}
 
-	reply = native(200, `{"ts":1,"native":{"v":1,"geo":{"state":"shadow","reader_slot":true,"table":{"gen":3,"country":{"from":"MaxMind","build":5},"asn":{"from":"absent","build":0}},"trouble":null}},"geo_decides":{"by":"native","native":32,"none":3,"none_at":8},"client_deny":{"mode":"log","entries":2,"agree_none":4,"ok_at":12.5}}`)
+	reply = native(200, `{"ts":1,"native":{"v":1,"geo":{"state":"shadow","reader_slot":true,"table":{"gen":3,"country":{"from":"MaxMind","build":5},"asn":{"from":"absent","build":0}},"trouble":null}},"geo_decides":{"by":"native","native":32,"none":3,"none_at":8},"tables_seen":{"native":true,"ban":{"yes":4}}}`)
 	st, err := Fetch(context.Background(), port)
 	if err != nil || st.Native.Geo.Table.Gen != 3 || st.Native.Geo.Table.Country.Build != 5 || st.Native.Geo.Trouble != nil ||
-		*st.Decides != (Decides{By: "native", Native: 32, None: 3, NoneAt: 8}) || *st.ClientDeny != (ClientDeny{Mode: "log", Entries: 2, AgreeNone: 4, OKAt: 12.5}) {
+		*st.Decides != (Decides{By: "native", Native: 32, None: 3, NoneAt: 8}) || !*st.TablesSeen.Native || st.TablesSeen.Ban.Yes != 4 {
 		t.Errorf("%+v %v", st, err)
 	}
 	reply = native(200, `{"ts":1,"not_reported":"no such function"}`)

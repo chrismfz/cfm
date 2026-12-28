@@ -27,8 +27,9 @@ Requires(pre): shadow-utils
 # The edge's Lua has cfm-edge check the clearance cookie and nothing behind it: over
 # an older cfm-edge whoever solves the challenge meets it again. The build of
 # 2026-12-27 has that, $cfm_syn, and the certificate store (own=on) the edge config
-# needs. Only where cfm-edge is installed; dnf then upgrades both together.
-Conflicts: cfm-edge < 1.31.11-20261227.231205
+# needs. The one after 2026-12-28 has cfm_tables with its spare= (the edge bans and the
+# other lists of the daemon). Only where cfm-edge is installed; dnf then upgrades both together.
+Conflicts: cfm-edge < 1.31.11-20261228.214052
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge

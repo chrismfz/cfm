@@ -21,28 +21,35 @@ func TestNativeTablesFinding(t *testing.T) {
 	on := func(written int64, trouble, rest string) string {
 		return fmt.Sprintf(`{"native":{"tables":{"state":"on","loaded":{"seq":3,"written":%d,"at":1},"trouble":%s}}%s}`, written, trouble, rest)
 	}
-	seen := `,"tables_seen":{"since":9,"ban":{"yes":7,"neither":640,"once":2},"deny":{"none":1}}`
+	seen := `,"tables_seen":{"native":true,"since":9,"ban":{"yes":7},"deny":{"unsure":1}}`
+	missing := func(ago int64) string {
+		return fmt.Sprintf(`,"tables_seen":{"native":true,"since":9,"none_at":%d,"fp":{"none":3}}`, now.Unix()-ago)
+	}
 	for _, x := range []struct {
 		name, engine, stats, sev, text string
 		written                        int64 // the daemon's file
+		spare, noPolicies              bool
+		policies                       *edgetables.Policies // nil: enforced
 		askErr, fileErr                error
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge"},
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
-		{name: "an older cfm-edge", stats: `{"native":{"v":1}}`, sev: "ok", text: "does not answer from"},
-		{name: "off", stats: `{"native":{"tables":{"state":"off"}}}`, sev: "ok", text: "off (cfm edge tables on)"},
-		{name: "not started", stats: `{"native":{"tables":{"state":"failed"}}}`, sev: "warn", text: "did not start"},
-		{name: "nothing loaded", stats: `{"native":{"tables":{"state":"on","loaded":null,"trouble":"no such file"}}}`, sev: "warn", text: "(no such file)"},
+		{name: "an older cfm-edge", stats: `{"native":{"v":1}}`, sev: "crit", text: "cannot read the edge tables: no edge ban"},
+		{name: "off", stats: `{"native":{"tables":{"state":"off"}}}`, sev: "crit", text: "config does not have cfm_tables"},
+		{name: "not started", stats: `{"native":{"tables":{"state":"failed"}}}`, sev: "crit", text: "did not start"},
+		{name: "nothing loaded", stats: `{"native":{"tables":{"state":"on","loaded":null,"trouble":"no such file"}}}`, sev: "crit", text: "(no such file)"},
+		{name: "an older Lua", stats: on(now.Unix()-5, "null", `,"tables_seen":{"by":"native"}`), written: now.Unix() - 5, sev: "unknown", text: "a Lua from before"},
+		{name: "not all functions", stats: on(now.Unix()-5, "null", `,"tables_seen":{"native":false}`), written: now.Unix() - 5, sev: "crit", text: "does not answer for all"},
 		{name: "no file", stats: on(now.Unix(), "null", seen), fileErr: errors.New("gone"), sev: "warn", text: "not usable: gone"},
 		{name: "an old file", stats: on(now.Unix()-200, "null", seen), written: now.Unix() - 200, sev: "warn", text: "3m20s ago"},
 		{name: "behind", stats: on(now.Unix()-60, `"damaged"`, seen), written: now.Unix() - 20, sev: "warn", text: "40s older than the daemon's file: damaged"},
-		{name: "renewed this moment", stats: on(now.Unix()-60, "null", seen), written: now.Unix(), sev: "ok", text: "edge bans 7 both"},
-		{name: "an older Lua", stats: on(now.Unix()-5, "null", ""), written: now.Unix() - 5, sev: "unknown", text: "does not compare"},
-		{name: "good", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "edge bans 7 both, 640 neither, 0 differ; denies 0 both, 0 neither, 0 differ; lockdowns"},
-		{name: "cfm-edge decides", stats: on(now.Unix()-5, "null", `,"tables_seen":{"by":"native","since":9,"fp":{"yes":4}}`), written: now.Unix() - 4, sev: "ok", text: "cfm-edge decides, the Lua is behind it: edge bans"},
-		{name: "a list it does not have", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "1 times cfm-edge had no such list"},
-		{name: "differ", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"since":9,"differ_at":%d,"ban":{"differ":3}}`, now.Unix()-100)), written: now.Unix() - 4, sev: "warn", text: "edge bans 0 both, 0 neither, 3 differ"},
-		{name: "differed long ago", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"since":9,"differ_at":%d,"ban":{"differ":3}}`, now.Unix()-90000)), written: now.Unix() - 4, sev: "ok", text: "3 differ"},
+		{name: "renewed this moment", stats: on(now.Unix()-60, "null", seen), written: now.Unix(), sev: "ok", text: "edge bans 7,"},
+		{name: "good", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "edge bans 7, denies 0, lockdowns 0,"},
+		{name: "the spare", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, spare: true, sev: "warn", text: "cannot write"},
+		{name: "a list it does not have", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, sev: "warn", text: "(fingerprints)"},
+		{name: "off on purpose", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, policies: &edgetables.Policies{}, sev: "ok", text: "fingerprints 0, user agents 0"},
+		{name: "no cfm-web yet", stats: on(now.Unix()-5, "null", missing(60)), written: now.Unix() - 4, noPolicies: true, sev: "ok", text: "no client or fingerprint policies yet"},
+		{name: "not any more", stats: on(now.Unix()-5, "null", missing(7200)), written: now.Unix() - 4, sev: "ok", text: "fingerprints 0"},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {
 			var st edgenative.Stats
@@ -53,8 +60,12 @@ func TestNativeTablesFinding(t *testing.T) {
 			}
 			return st, x.askErr
 		}
-		edgeHealthTables = func() (*edgetables.Tables, error) {
-			return &edgetables.Tables{Written: x.written}, x.fileErr
+		edgeHealthTables = func() (*edgetables.Tables, bool, error) {
+			tb := &edgetables.Tables{Written: x.written, Denies: &edgetables.Denies{Head: edgetables.Head{Mode: edgetables.Enforce}}, Policies: x.policies}
+			if x.policies == nil && !x.noPolicies {
+				tb.Policies = &edgetables.Policies{Head: edgetables.Head{Mode: edgetables.Enforce}}
+			}
+			return tb, x.spare, x.fileErr
 		}
 		if x.engine == "" {
 			x.engine = "cfm-edge"

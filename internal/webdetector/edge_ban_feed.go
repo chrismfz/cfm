@@ -18,7 +18,8 @@ import (
 	"cfm/internal/proxyipfilter"
 )
 
-// The edge's copy of the edge bans (cfm_edgeban.lua) is kept current by a
+// For the edge's Lua from before 2026-12-29 only (edge_tables.go: today's reads the
+// file). The edge's copy of the edge bans (then cfm_edgeban.lua's) is kept current by a
 // pull: one worker per node polls GET /nginx/edgeban every few seconds. The
 // reply carries only what changed since the edge's position in a journal of
 // changes, so its cost follows the changes, not the list (a ban storm moves a
@@ -99,26 +100,15 @@ type edgeBanJournal struct {
 }
 
 // EdgeBanStatus is the edge-ban part of the bridge status (cfm debug, the
-// admin API): what the edge was last sent and what it reported back.
+// admin API). How many requests a ban refused at the edge: edge_health
+// `native-tables`.
 type EdgeBanStatus struct {
-	Enabled    bool      `json:"enabled"`
-	Mode       string    `json:"mode"`
-	Ready      bool      `json:"ready"`
-	Cleared    bool      `json:"cleared"` // nft unreadable: the edge was told to drop its copy
-	Store      int       `json:"store"`
-	Published  int       `json:"published"`
-	Epoch      string    `json:"epoch,omitempty"`
-	Seq        uint64    `json:"seq"`
-	LastPoll   time.Time `json:"last_poll,omitzero"`
-	LastFull   time.Time `json:"last_full,omitzero"`
-	WouldBlock int64     `json:"would_block"`
-	Blocked    int64     `json:"blocked"`
-	SyncMS     float64   `json:"last_sync_ms"`
-	// Cap is how many bans the edge's list takes (its dict, or the legacy
-	// 20 000 when the edge does not say); LeftOut, whether the last rebuild
-	// had to leave bans out (the soonest to expire).
-	Cap     int  `json:"cap"`
-	LeftOut bool `json:"left_out"`
+	Enabled   bool   `json:"enabled"`
+	Mode      string `json:"mode"`
+	Ready     bool   `json:"ready"`
+	Cleared   bool   `json:"cleared"` // nft unreadable: the edge was told to drop its copy
+	Store     int    `json:"store"`
+	Published int    `json:"published"` // in the file the edge answers from (edge_tables.go)
 	// The rest of nft's IP filter for a proxied client (internal/proxyipfilter):
 	// its modes, would-block / blocked / allowed counts and each source's size.
 	ProxiedIPFilter map[string]any `json:"proxied_ipfilter"`
@@ -537,14 +527,11 @@ func (b *NginxBridge) EdgeBanStatus() EdgeBanStatus {
 	if b == nil {
 		return st
 	}
-	j := &b.edgeBanJournal
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	st.Published, st.Epoch, st.Seq = len(j.published), j.epoch, j.seq
-	st.LastPoll, st.LastFull = j.lastPoll, j.lastFull
-	st.WouldBlock, st.Blocked = j.wouldBlock, j.blocked
-	st.SyncMS = float64(j.syncDur.Microseconds()) / 1000
-	st.Cap, st.LeftOut = j.edgeBanCap(), j.truncated
+	edgeTables.mu.Lock()
+	defer edgeTables.mu.Unlock()
+	if t := edgeTables.last; t != nil && t.Bans != nil {
+		st.Published = len(t.Bans.Until)
+	}
 	return st
 }
 
