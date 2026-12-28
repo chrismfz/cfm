@@ -485,7 +485,8 @@ function _M.origin_setcookie_filter()
   if behind_guard() then
     local d = N.shared and N.shared.cfm_metrics
     if d then
-      require("cfm_shdict").incr(d, CPFX .. "setcookie_missed", removed)
+      local shd = require "cfm_shdict"
+      shd.incr(d, CPFX .. "setcookie_missed", removed)
       d:set(CPFX .. "setcookie_missed_at", N.time())
     end
   end
