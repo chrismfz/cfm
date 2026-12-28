@@ -46,7 +46,8 @@ end
 --   clr:made                 new ones made
 --   clr:not_made, …_at       asked for and not made, and the last time
 --   clr:panel_ok, clr:panel_made   how many of ok and made were for a panel port
---   clr:setcookie_lua, …_at  a site's lines for these cookies that the Lua took out
+--   clr:setcookie_missed, …_at  a site's lines for these cookies that got past
+--                            cfm-edge's guard, and this Lua took out
 --                            (origin_setcookie_filter, below)
 local VERDICT = { [0] = "ok", "missing", "missing_secret", "bad_sig", "expired",
                   "ip_mismatch", "host_mismatch", "scope_mismatch" }
@@ -143,7 +144,7 @@ function _M.native_stats()
   if not d then return nil end
   local out = { available = find_native() and true or false }
   for _, k in ipairs({ "since", "ok", "expired", "bad_sig", "ip_mismatch", "host_mismatch", "scope_mismatch",
-    "made", "not_made", "not_made_at", "panel_ok", "panel_made", "setcookie_lua", "setcookie_lua_at" }) do
+    "made", "not_made", "not_made_at", "panel_ok", "panel_made", "setcookie_missed", "setcookie_missed_at" }) do
     out[k] = tonumber(d:get(CPFX .. k)) or 0
   end
   return out
@@ -314,7 +315,7 @@ function _M._revoke_reset() rv_next = 0 end
 --
 -- NATIVE: cfm-edge does it (cfm_clear_guard, its NATIVE-CLEARANCE.md, C5), in front
 -- of every Lua. Stage 3: it decides, and this one is behind it: a line that this
--- finds there is one cfm-edge missed (clr:setcookie_lua, edge_health
+-- finds there is one cfm-edge missed (clr:setcookie_missed, edge_health
 -- native-clearance). The names, the origins and the edge's own lines are the same
 -- on both sides (scripts/tests/fixtures/clearance_setcookies.txt).
 --
@@ -418,6 +419,13 @@ local function suspect(l, e)
   return true
 end
 
+-- does cfm-edge's cfm_clear_guard run in this worker? Asked only when a line was
+-- taken out: without the guard that is this Lua's own work, no miss.
+local function behind_guard()
+  local ok, st = pcall(function() return require("cfm_native").status() end)
+  return ok and type(st) == "table" and type(st.clear) == "table" and st.clear.guard == true
+end
+
 function _M.origin_setcookie_filter()
   local N = _G.ngx
   if not N then return 0 end
@@ -474,10 +482,12 @@ function _M.origin_setcookie_filter()
   elseif #keep == 1 then N.header["Set-Cookie"] = keep[1]
   else N.header["Set-Cookie"] = keep end
   warn_once(N, v.host, first)
-  local d = N.shared and N.shared.cfm_metrics
-  if d then
-    require("cfm_shdict").incr(d, CPFX .. "setcookie_lua", removed)
-    d:set(CPFX .. "setcookie_lua_at", N.time())
+  if behind_guard() then
+    local d = N.shared and N.shared.cfm_metrics
+    if d then
+      require("cfm_shdict").incr(d, CPFX .. "setcookie_missed", removed)
+      d:set(CPFX .. "setcookie_missed_at", N.time())
+    end
   end
   return removed
 end

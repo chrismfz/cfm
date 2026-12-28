@@ -321,10 +321,10 @@ type Clearance struct {
 	NotMadeAt     int64 `json:"not_made_at"`
 	PanelOK       int64 `json:"panel_ok"` // how many of OK and Made were for a panel port
 	PanelMade     int64 `json:"panel_made"`
-	// a site's Set-Cookie lines for the challenge's cookies that the Lua took out:
-	// where cfm_clear_guard is on, the ones it missed
-	SetCookieLua   int64 `json:"setcookie_lua"`
-	SetCookieLuaAt int64 `json:"setcookie_lua_at"`
+	// a site's Set-Cookie lines for the challenge's cookies that got past
+	// cfm_clear_guard, and the Lua took out
+	SetCookieMissed   int64 `json:"setcookie_missed"`
+	SetCookieMissedAt int64 `json:"setcookie_missed_at"`
 }
 
 var token atomic.Pointer[string]

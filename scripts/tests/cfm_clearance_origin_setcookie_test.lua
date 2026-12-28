@@ -197,9 +197,23 @@ do
   function d:incr(k, by) if self.store[k] == nil then return nil, "not found" end self.store[k] = self.store[k] + by; return self.store[k] end
   local N = mock({ cfm_upstream = "cfm_apache", host = "h" }, { DEL, DEL_DOM, SESS })
   N.shared, N.time = { cfm_metrics = d }, function() return 77 end
-  check(clr.origin_setcookie_filter() == 2 and d.store["clr:setcookie_lua"] == 2 and d.store["clr:setcookie_lua_at"] == 77, "two lines counted")
-  N.header["Set-Cookie"] = SESS
-  check(clr.origin_setcookie_filter() == 0 and d.store["clr:setcookie_lua"] == 2, "nothing removed, nothing counted")
+  local st, asked = nil, 0
+  package.loaded["cfm_native"] = { status = function() asked = asked + 1; return st end }
+  -- no guard (an older cfm-edge, an older config): the Lua's own work, no miss
+  for _, x in ipairs({ false, {}, { clear = {} }, { clear = { guard = false } } }) do
+    st = x or nil
+    N.header["Set-Cookie"] = { DEL, SESS }
+    check(clr.origin_setcookie_filter() == 1 and next(d.store) == nil, "without the guard nothing is counted")
+  end
+  st = { clear = { guard = true } }
+  N.header["Set-Cookie"] = { DEL, DEL_DOM, SESS }
+  check(clr.origin_setcookie_filter() == 2 and d.store["clr:setcookie_missed"] == 2 and d.store["clr:setcookie_missed_at"] == 77, "two lines counted")
+  N.header["Set-Cookie"], asked = SESS, 0
+  check(clr.origin_setcookie_filter() == 0 and d.store["clr:setcookie_missed"] == 2 and asked == 0, "nothing removed, nothing asked or counted")
+  package.loaded["cfm_native"] = { status = function() error("x") end }
+  N.header["Set-Cookie"] = DEL
+  check(clr.origin_setcookie_filter() == 1 and N.header["Set-Cookie"] == nil, "a fault in the count costs nothing")
+  package.loaded["cfm_native"] = nil
 end
 
 -- nothing to do
