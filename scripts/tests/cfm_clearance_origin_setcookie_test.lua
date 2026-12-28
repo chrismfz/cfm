@@ -172,6 +172,36 @@ do
   check(n == 1 and type(h) == "table" and #h == 119, "a deletion past the 100th value is removed: " .. tostring(n))
 end
 
+-- the lines cfm-edge has too (its modules/cfm_clear/tests/setcookies.txt, the same file)
+do
+  local n = 0
+  for l in io.lines("scripts/tests/fixtures/clearance_setcookies.txt") do
+    if l:sub(1, 1) ~= "#" then
+      local want, edge, line = l:match("^(%w+)\t([^\t]*)\t(.*)$")
+      edge, line = edge == "-" and "" or edge:gsub("\\n", "\n"), line:gsub("\\t", "\t")
+      local N = mock({ cfm_upstream = "cfm_apache", host = "h", cfm_edge_sc = edge }, line)
+      local removed = clr.origin_setcookie_filter()
+      check(removed == (want == "remove" and 1 or 0) and (N.header["Set-Cookie"] == nil) == (want == "remove"), "shared: " .. l)
+      n = n + 1
+    end
+  end
+  check(n >= 40, "shared lines read: " .. n)
+end
+
+-- what it took out is counted: behind cfm-edge's guard, what that one missed
+do
+  local d = { store = {} }
+  function d:get(k) return self.store[k] end
+  function d:set(k, v) self.store[k] = v; return true end
+  function d:add(k, v) if self.store[k] ~= nil then return false end self.store[k] = v; return true end
+  function d:incr(k, by) if self.store[k] == nil then return nil, "not found" end self.store[k] = self.store[k] + by; return self.store[k] end
+  local N = mock({ cfm_upstream = "cfm_apache", host = "h" }, { DEL, DEL_DOM, SESS })
+  N.shared, N.time = { cfm_metrics = d }, function() return 77 end
+  check(clr.origin_setcookie_filter() == 2 and d.store["clr:setcookie_lua"] == 2 and d.store["clr:setcookie_lua_at"] == 77, "two lines counted")
+  N.header["Set-Cookie"] = SESS
+  check(clr.origin_setcookie_filter() == 0 and d.store["clr:setcookie_lua"] == 2, "nothing removed, nothing counted")
+end
+
 -- nothing to do
 do
   local N = mock({ cfm_upstream = "cfm_apache", host = "h" }, nil)
@@ -230,6 +260,8 @@ for _, f in ipairs({ "configs/cfm-edge.conf" }) do
             else n_other = n_other + 1 end
           end
         end
+        check(body:find("\n        cfm_clear_guard on;\n", 1, true) ~= nil, where .. "cfm_clear_guard on, at server level")
+        check(select(2, body:gsub("\n%s*cfm_clear_guard%s", "")) == 1, where .. "and nothing that turns it off")
         check(n_server == 1, where .. "one server-level header_filter_by_lua_block, got " .. n_server)
         check(n_other == 0, where .. "no other header_filter_by_lua* (a location-level one replaces the server's), got " .. n_other)
         -- the block itself, to its closing brace at server indentation

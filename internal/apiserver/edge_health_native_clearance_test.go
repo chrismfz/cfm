@@ -31,6 +31,10 @@ func TestNativeClearanceFinding(t *testing.T) {
 		{name: "taken and refused", stats: `{"clearance":{"available":true,"since":9,"ok":70,"panel_ok":6,"expired":2,"bad_sig":1,"scope_mismatch":3,"made":60}}`, sev: "ok", text: "taken 70 (panel ports 6), refused 6 (expired 2, not signed by us 1", measured: true},
 		{name: "only refused", stats: `{"clearance":{"available":true,"since":9,"bad_sig":1}}`, sev: "ok", text: "taken 0", measured: true},
 		{name: "one not made", stats: fmt.Sprintf(`{"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now), sev: "warn", text: "did not make", measured: true},
+		{name: "the guard on", stats: `{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":1}}`, sev: "ok", text: "cfm-edge keeps a site", measured: true},
+		{name: "the guard off", stats: fmt.Sprintf(`{"native":{"clear":{"guard":false}},"clearance":{"available":true,"since":9,"ok":1,"setcookie_lua":3,"setcookie_lua_at":%d}}`, now), sev: "ok", text: "the Lua keeps a site", measured: true},
+		{name: "past the guard", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":1,"setcookie_lua":3,"setcookie_lua_at":%d}}`, now), sev: "warn", text: "got past cfm-edge's cfm_clear_guard", measured: true},
+		{name: "past it, long ago", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":1,"setcookie_lua":3,"setcookie_lua_at":%d}}`, now-90000), sev: "ok", text: "taken 1", measured: true},
 		{name: "long ago", stats: fmt.Sprintf(`{"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now-90000), sev: "ok", text: "not made 1", measured: true},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {

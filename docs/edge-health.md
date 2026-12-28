@@ -715,6 +715,7 @@ again with the edge; a request without the cookie is not counted.
 | `made` | new ones made |
 | `not_made`, `not_made_at` | asked for and not made, and the last time: the visitor keeps the old one, until its end |
 | `panel_ok`, `panel_made` | how many of `ok` and `made` were for a panel port |
+| `setcookie_lua`, `setcookie_lua_at` | lines of a site's `Set-Cookie` for these cookies that the Lua took out, and the last time. With `guard: true` cfm-edge's `cfm_clear_guard` takes them out first (it logs `cfm_clear_guard: a site's Set-Cookie`), so this counts what it missed |
 
 `warn`:
 - `available: false`: the running cfm-edge is older than 1.31.11-20261227.231205. The packages
@@ -722,7 +723,9 @@ again with the edge; a request without the cookie is not counted.
   restart, which comes at the end (`/etc/cfm-edge/no-upgrade-restart` leaves it to you). On the
   sites whoever solves the challenge meets it again, the panel ports let everybody pass it.
   Upgrade cfm-edge, or restart it;
-- a new cookie not made in the last 24 h.
+- a new cookie not made in the last 24 h;
+- `guard: true` and a line the Lua took out in the last 24 h: `cfm_clear_guard` missed it. No
+  visitor lost a cookie; report it.
 
 `unknown` while the edge runs a Lua from before 2026-12-28 (a reload that has not
 happened yet: check I).

@@ -21,6 +21,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+- **cfm-edge keeps a site from setting or deleting the challenge's cookies** (`cfm_clear_guard on;`
+  in both web servers), in front of the Lua that did it, which stays behind it for now.
+  `edge_health` `native-clearance` warns if the Lua still finds one. **Needs a cfm-edge with
+  `cfm_clear_guard`: upgrade cfm-edge before, or together with, this CFM.** Over an older one the
+  edge config is not deployed, with a warning, and the edge goes on with the one it has.
 - **The client's SYN comes from cfm-edge's `$cfm_syn` only.** What reads it is the same
   (`os_lie`, the group challenge, the client ledger); 4.1 million connections on the 8 nodes read
   alike in both layouts first. **Needs cfm-edge 1.31.11-20261227.231205 or newer**: on an older
