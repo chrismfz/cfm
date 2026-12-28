@@ -666,6 +666,21 @@ process_engine() {
             echo "################################################################"
         fi
     fi
+    # The same for the guard of the challenge's cookies (cfm-edge
+    # NATIVE-CLEARANCE.md, C5): an unknown directive fails the test.
+    if sed 's/#.*//' "$pe_main_src" | grep -Eq '^[[:space:]]*cfm_clear_guard[[:space:]]+on'; then
+        pe_rc=0
+        grep -qaF cfm_clear_guard "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's edge config (no cfm_clear_guard)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
+    fi
     # A run killed hard (SIGKILL: no trap) can leave a stage dir, .cfm-new
     # temps or .cfm-absent markers here; none holds anything but packaged
     # data or nothing. (.cfm-old /

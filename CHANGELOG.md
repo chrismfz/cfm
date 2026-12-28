@@ -33,6 +33,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   behind it: with `cfm edge waf off` these two do not exist. `docs/waf.md` "Rules 427 and 428".
 
 ### Changed
+- **cfm-edge keeps a site from setting or deleting the challenge's cookies** (`cfm_clear_guard on;`
+  in both web servers), in front of the Lua that did it, which stays behind it for now.
+  `edge_health` `native-clearance` warns if the Lua still finds one. **Needs a cfm-edge with
+  `cfm_clear_guard`: upgrade cfm-edge before, or together with, this CFM.** Over an older one the
+  edge config is not deployed, with a warning, and the edge goes on with the one it has.
 - **cfm-edge's native engine decides the WAF's rules by default**, clean requests and hits
   alike; CFM's Lua runs where the engine has no answer (an older cfm-edge, `cfm edge waf
   off`, a rule it could not report) and on a sample of requests, which is compared. Verdicts,

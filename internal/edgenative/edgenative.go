@@ -292,6 +292,9 @@ type Stats struct {
 			State string `json:"state"` // on, off, failed
 			Tuple bool   `json:"tuple"` // it has $cfm_tls_tuple
 		} `json:"fp"` // nil: a cfm-edge without them
+		Clear *struct {
+			Guard bool `json:"guard"` // cfm_clear_guard is on
+		} `json:"clear"` // nil: a cfm-edge without it
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
@@ -318,6 +321,10 @@ type Clearance struct {
 	NotMadeAt     int64 `json:"not_made_at"`
 	PanelOK       int64 `json:"panel_ok"` // how many of OK and Made were for a panel port
 	PanelMade     int64 `json:"panel_made"`
+	// a site's Set-Cookie lines for the challenge's cookies that got past
+	// cfm_clear_guard, and the Lua took out
+	SetCookieMissed   int64 `json:"setcookie_missed"`
+	SetCookieMissedAt int64 `json:"setcookie_missed_at"`
 }
 
 var token atomic.Pointer[string]

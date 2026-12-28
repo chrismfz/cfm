@@ -607,6 +607,18 @@ mk_pkg "$pkg" "$live"; seed_live "$live"
 printf '%s\n' '    # cfm_certs_shadow /x/dump.json own=on;' >>"$pkg/edge2.conf"
 run_or "$pkg" "$live" >/dev/null
 rg -q 'cfm_certs_shadow' "$live/nginx.conf" || { echo "FAIL: a commented directive was taken for one" >&2; exit 1; }
+# the same for the guard of the challenge's cookies
+pkg="$tmp/pkg-guard"; live="$tmp/live-guard"
+mk_pkg "$pkg" "$live"; seed_live "$live"; before=$(snapshot "$live")
+printf '%s\n' '    cfm_clear_guard on;' >>"$pkg/edge2.conf"
+out=$(run_or "$pkg" "$live")
+assert_untouched "$live" "$before" "cfm-edge without cfm_clear_guard"
+printf '%s\n' "$out" | rg -q 'no cfm_clear_guard' \
+  || { echo "FAIL: a cfm-edge without cfm_clear_guard must be named" >&2; printf '%s\n' "$out" >&2; exit 1; }
+printf '%s\n' '# cfm_clear_guard' >>"$bin_dir/fake-engine"
+run_or "$pkg" "$live" >/dev/null
+cat "$tmp/fake-engine.keep" >"$bin_dir/fake-engine"
+rg -q 'cfm_clear_guard' "$live/nginx.conf" || { echo "FAIL: a cfm-edge with cfm_clear_guard must get the config" >&2; exit 1; }
 # and the shipped config is one the helper recognises
 sh -c '. "$1"; wants_own_store "$2"' sh "$tmp/functions.sh" configs/cfm-edge.conf \
   || { echo "FAIL: wants_own_store does not see configs/cfm-edge.conf's directive" >&2; exit 1; }
