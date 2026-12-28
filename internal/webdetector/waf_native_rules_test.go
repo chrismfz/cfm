@@ -31,6 +31,7 @@ var nativeRuleFields = map[string]bool{
 	"id": true, "name": true, "description": true, "rev": true, "tag": true, "tags": true, "engine_min": true, "phase": true,
 	"where": true, "tf": true, "multi": true, "match": true, "all_of": true, "when": true,
 	"head": true, "budget": true, "weight": true, "legs": true,
+	"mode": true, "modes": true, "hold": true, // engine 16; waf_modes_test.go
 }
 
 var nativeTagRE = regexp.MustCompile(`^[A-Z0-9_]{1,64}$`)
@@ -61,7 +62,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 15
+const nativeEngineReleased = 16
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -240,6 +241,9 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		if err := json.Unmarshal(v, &engineMin); err != nil || engineMin < 1 {
 			add("engine_min %s: a version", v)
 		}
+	}
+	if _, ok := r["mode"]; ok && engineMin < 16 {
+		add("mode needs engine_min 16")
 	}
 	if engineMin > engine {
 		add("engine_min %d: the newest released engine is %d", engineMin, engine)
@@ -1384,7 +1388,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		if err := json.Unmarshal(m[1], &r); err != nil {
 			t.Fatal(err)
 		}
-		for _, k := range []string{"name", "description", "rev"} {
+		for _, k := range []string{"name", "description", "rev", "mode", "modes", "hold", "engine_min"} {
 			delete(r, k)
 		}
 		recorded[fmt.Sprint(r["id"])] = r
@@ -1404,7 +1408,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 			continue
 		}
 		// what the engine does not evaluate
-		for _, k := range []string{"name", "description", "rev"} {
+		for _, k := range []string{"name", "description", "rev", "mode", "modes", "hold", "engine_min"} {
 			delete(r, k)
 		}
 		j, err := json.Marshal(r)

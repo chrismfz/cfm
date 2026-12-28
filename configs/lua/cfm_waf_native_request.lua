@@ -566,9 +566,12 @@ local function start()
     if CFG.native_source[id] == "shadow" or CFG.native_source[id] == "native" then
       -- without a set: whichever this worker has. "None hit" is of the rules that
       -- loaded, so one the engine left out must never be compared.
-      local to = C_loaded(nil, 0, id) == 1 and ids or missing
+      local said = C_loaded(nil, 0, id)
+      local to = said == 1 and ids or missing
       if to == ids and other_limit(id) then to = apart end
-      to[#to + 1] = id
+      -- 2 (engine 16): its mode is disabled, so the engine does not run it. Its twin does,
+      -- where this node switched it on
+      if said ~= 2 then to[#to + 1] = id end
     end
   end
   table.sort(ids)
