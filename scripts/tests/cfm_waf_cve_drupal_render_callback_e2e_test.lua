@@ -1,7 +1,6 @@
 -- Rule 10030 (Drupal render-array callback keys) through cfm.lua. Drupal 8's
 -- Drupalgeddon2 is a POST /user/register, which is not on the POST allowlist:
--- a chunked or large body is read in the body burn-in, which turns a body hit
--- into logonly unless the rule is in BURNIN_ENFORCE_IDS.
+-- a chunked or large body is read there only because `location /` buffers it.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
 
@@ -12,7 +11,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
+  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 
@@ -29,21 +28,20 @@ local function post(t)
                 body = t.body or D8, headers = headers, vars = vars }
 end
 
--- Run twice (below): buffered bodies enforced, and in the body burn-in.
 local function cases()
 do
   local r = post{ buffered = true }
-  check(r.ok and r.exited == 403 and r.action == "block", "Drupalgeddon2, chunked body in burn-in: blocked (" .. desc(r) .. ")")
-  check(r.rpcs:find("ip_push", 1, true) ~= nil, "the enforced burn-in hit is pushed (" .. r.rpcs .. ")")
+  check(r.ok and r.exited == 403 and r.action == "block", "Drupalgeddon2, chunked body: blocked (" .. desc(r) .. ")")
+  check(r.rpcs:find("ip_push", 1, true) ~= nil, "the hit is pushed (" .. r.rpcs .. ")")
   -- …even when the body also trips another body rule (SQLi in a field)
   r = post{ buffered = true, body = "name=1%27+UNION+SELECT+user_pass+FROM+users--+-&" .. D8 }
-  check(r.ok and r.exited == 403 and r.action == "block", "Drupalgeddon2 + SQLi field in burn-in: blocked (" .. desc(r) .. ")")
-  -- a plain registration in burn-in: allowed
+  check(r.ok and r.exited == 403 and r.action == "block", "Drupalgeddon2 + SQLi field: blocked (" .. desc(r) .. ")")
+  -- a plain registration: allowed
   r = post{ buffered = true, body = "form_id=user_register_form&mail=a%40b.gr&name=anna" }
-  check(r.ok and r.exited == nil, "plain registration in burn-in: allowed (" .. desc(r) .. ")")
+  check(r.ok and r.exited == nil, "plain registration: allowed (" .. desc(r) .. ")")
 end
 end
-H.both_body_modes(cases)
+cases()
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

@@ -1,5 +1,5 @@
 -- Rule 10044 (Tatsu font upload, CVE-2021-25094) through cfm.lua: refused with
--- a length, chunked and padded (BURNIN_ENFORCE_IDS); an editor's font pack is
+-- a length, chunked and padded; an editor's font pack is
 -- not.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")

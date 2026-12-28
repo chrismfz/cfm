@@ -97,12 +97,11 @@ check(action == "logonly", "lowered here, the tag with it: " .. tostring(action)
 _, reason = run(load(part), link .. "&b=O:8:\"stdClass\":0:{}")
 check(tostring(reason):find("^WAF_RCE"), "and held, it is behind an armed block: " .. tostring(reason))
 
--- the body burn-in's pass: cfm.lua enforces the first of its rules in the list, so 10038, which
--- is held, stands behind 10030, which bans; and 10031 and the like stay in front there
+-- 10038, which is held, stands behind 10030, which bans
 local w = load()
 local json = '{"address":{"totalsReader":{"sourceData":{"data":"x"}}},"a":{"#post_render":["x"]}}'
 local got = { w.check({ uri = "/rest/V1/guest-carts/abc/estimate-shipping-methods", raw_uri = "/rest/V1/guest-carts/abc/estimate-shipping-methods",
-  args = "", method = "POST", host = "t.example", ip = "192.0.2.1", cookie = "", body = json, burnin_pass = true,
+  args = "", method = "POST", host = "t.example", ip = "192.0.2.1", cookie = "", body = json,
   headers = { ["user-agent"] = "Mozilla/5.0", accept = "*/*", ["accept-language"] = "el", ["content-type"] = "application/json",
     ["content-length"] = tostring(#json) } }) }
 local order = {}
@@ -111,7 +110,7 @@ for _, v in ipairs(got) do
 end
 local at = {}
 for i, id in ipairs(order) do at[id] = at[id] or i end
-check(at[10030] and at[10038] and at[10030] < at[10038], "burn-in: 10030 in front of 10038: " .. table.concat(order, ","))
+check(at[10030] and at[10038] and at[10030] < at[10038], "10030 in front of 10038: " .. table.concat(order, ","))
 
 -- a rule that ships disabled: not run, and the operator's switch asks the Lua
 local off = {}

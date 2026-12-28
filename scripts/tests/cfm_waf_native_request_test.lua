@@ -153,8 +153,7 @@ do
       "the body as " .. ct .. ": " .. got.budget)
   end
   -- what cfm.lua did with a body it did not give, and how much of one it reads
-  for want, c in pairs({ [0] = {}, [1] = { body_deferred = true }, [2] = { body_unread = true },
-                         [3] = { body_deferred = true, body_unread = true }, [4] = { no_body_length = true } }) do
+  for want, c in pairs({ [0] = {}, [2] = { body_unread = true }, [4] = { no_body_length = true } }) do
     c.uri, c.method = "/a", "POST"
     ask(c)
     check(got.flags == want and got.reserved == 0 and got.read == 32768 and got.read == det.BODY_CUT,
@@ -178,10 +177,6 @@ do
   set_only(IDS)
   sip.is_trusted_proxy = was
   fresh()
-  -- the body burn-in's second pass is the same request
-  local n = calls
-  ask({ uri = "/a", burnin_pass = true })
-  check(calls == n, "the burn-in's second pass asks nothing")
 end
 
 -- ── Each rule's answer against its twin's ────────────────────────────────────
@@ -1089,11 +1084,6 @@ do
     check(action == "challenge_click" and counts(10011) == "", "10042 at challenge_click: " .. tostring(reason) .. " " .. tostring(action) .. " " .. counts(10011))
   end
 
-  -- the burn-in's second pass does not ask: the twins
-  sources("native")
-  only(104)
-  fresh()
-  check(ask({ uri = "/.env", burnin_pass = true }, {}) and calls == 0, "the second pass")
 
   -- one request with a hit in 16 is compared, and there the twin decides; a rule that counts
   -- counts on it too
@@ -1153,12 +1143,6 @@ do
   low.hits[2] = { 336, "UA_X", "x" }
   check(not ask({ uri = "/.env" }, low) and req._sum.spared == 1 and req._sum.decided == 1, "and beside a hit of a rule that is off")
 
-  -- the burn-in's second pass asks nothing and runs them all
-  for _, id in ipairs({ 104, 10021, 10027, 10028, 10031, 10033, 10040, 10044 }) do
-    fresh()
-    only(id)
-    check(lua_says(id, {}, { burnin_pass = true }) and calls == 0, "rule " .. id .. " in the burn-in's second pass")
-  end
 
   -- 614: a rule that acts could not be asked, and the engine says it was the request
   fresh()
@@ -1178,7 +1162,6 @@ do
   check(unread(SPENT, { skip_rule_ids = { [104] = true } }) == "", "the one that acts is excluded")
   check(unread({ hits = { { 614, "BUDGET", "301", 2 } }, nr = { 104, 301 } }) == "614 WAF_UNREAD:BUDGET challenge_v2", "more than are named")
   check(unread({ hits = { { 614, "BUDGET", "301", 1 } }, nr = { 104, 301 } }) == "", "104 is not of them")
-  check(unread(SPENT, { burnin_pass = true }) == "", "the second pass asks nothing")
   waf.set_rule(NAME[104], "logonly")
   check(unread(SPENT) == "", "the rules log only on this node")
 

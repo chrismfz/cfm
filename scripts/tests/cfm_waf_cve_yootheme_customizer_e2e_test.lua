@@ -1,6 +1,5 @@
 -- Rule 10045 (YOOtheme customizer, CVE-2026-154967) through cfm.lua: the POST
--- to `/` is refused with a length, chunked and padded, in both body modes
--- (BURNIN_ENFORCE_IDS); a guest's token request is challenged, an
+-- to `/` is refused with a length, chunked and padded; a guest's token request is challenged, an
 -- administrator's preview served. A `p=customizer` in the query hides nothing.
 -- The harness's decode_base64 is the identity, so the guest token is the marker.
 
@@ -23,10 +22,10 @@ local function post(uid, chunked, pad, args, cleared)
     vars = { http_content_type = CT, http_content_length = (not chunked) and tostring(#body) or nil,
              cookie_cfm_clearance = cleared and "good" or nil, cfm_body_buffered = "1" } }  -- as `location /` sets it
 end
-H.both_body_modes(function()
+do
 for _, chunked in ipairs({ false, true }) do
   for _, pad in ipairs({ 40, 60000, 1100000 }) do
-    local how = pad .. " bytes, " .. H.mode .. ", " .. (chunked and "chunked" or "with a length")
+    local how = pad .. " bytes, " .. (chunked and "chunked" or "with a length")
     local r = post("0", chunked, pad)
     check(r.ok and r.exited == 403 and r.action == "block", "a guest's, " .. how .. ": blocked (" .. desc(r) .. ")")
     for _, cleared in ipairs({ false, true }) do
@@ -37,7 +36,7 @@ for _, chunked in ipairs({ false, true }) do
     check(r.ok and r.exited ~= 403 and r.action ~= "block", "an administrator's, " .. how .. ": served (" .. desc(r) .. ")")
   end
 end
-end)
+end
 do
   local r = H.run{ method = "GET", uri = "/index.php", args = "option=com_ajax&p=customizer&format=html",
     headers = { ["user-agent"] = "Mozilla/5.0", host = "shop.example", accept = "*/*" } }

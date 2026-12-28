@@ -1,14 +1,13 @@
 -- Rules 10027 / 10028 (CVE-2026-48356, Magento PolyShell) through cfm.lua.
 -- A Magento SOAP body the edge's own gate does not read (a Content-Type it
 -- does not inspect, or a chunked body on `location /`) is read for these
--- rules in the body burn-in, which turns a body hit into logonly unless the
--- rule is enforced there (BURNIN_ENFORCE_IDS):
+-- rules:
 --   * a cart-item save with the payload is blocked however the body arrived;
---   * an earlier block rule the burn-in does not enforce (10005 on the
---     envelope's text) does not end the pass before 10027;
+--   * another block rule (10005 on the envelope's text) does not end the
+--     check before 10027;
 --   * `services` in a urlencoded body is enough;
 --   * a chunked SQLi to an allowlisted .php under a …/soap path is still
---     read by the gate and enforced as before (not put in burn-in).
+--     read by the gate and enforced.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
 
@@ -19,7 +18,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
+  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 
@@ -42,7 +41,6 @@ local function soap(t)
                 body = t.body or envelope(), headers = headers, vars = vars }
 end
 
--- Run twice (below): buffered bodies enforced, and in the body burn-in.
 local function cases()
 -- A Content-Type the gate does not inspect, read only for 10027 / 10028.
 do
@@ -51,13 +49,13 @@ do
   check(r.ok and r.exited == 403 and r.action == "block", "octet-stream SOAP cart save: blocked (" .. desc(r) .. ")")
 end
 
--- Chunked, on `location /` (the gate's buffered branch reads it in burn-in).
+-- Chunked, on `location /` (the gate's buffered branch reads it).
 do
   local r = soap{ buffered = true }
-  check(r.ok and r.exited == 403 and r.action == "block", "chunked SOAP cart save in burn-in: blocked (" .. desc(r) .. ")")
+  check(r.ok and r.exited == 403 and r.action == "block", "chunked SOAP cart save: blocked (" .. desc(r) .. ")")
 end
 
--- An earlier block rule not enforced in burn-in (10005, the revslider marker
+-- An earlier block rule not enforced (10005, the revslider marker
 -- in the envelope's text) must not end the pass before 10027.
 do
   local r = soap{ buffered = true, body = envelope("<note>revslider_ajax_action update_plugin</note>") }
@@ -66,7 +64,7 @@ do
 end
 
 -- `services` in a urlencoded body (getParam falls back to $_POST), chunked:
--- read in burn-in by the gate's buffered branch, still enforced.
+-- read by the gate's buffered branch, still enforced.
 do
   local r = soap{ buffered = true, ct = "application/x-www-form-urlencoded", args = "",
                   body = envelope("<!-- &services=quoteGuestCartItemRepositoryV1& -->") }
@@ -82,7 +80,7 @@ do
 end
 
 -- The gate's own reads keep full enforcement: a chunked SQLi to admin-ajax.php
--- under a …/soap path is read through the allowlist, not put in burn-in.
+-- under a …/soap path is read through the allowlist, not put.
 do
   local body = "action=x&q=1' UNION SELECT user_pass FROM wp_users-- -"
   local ct = "application/x-www-form-urlencoded"
@@ -93,7 +91,7 @@ do
     "chunked SQLi to admin-ajax.php/soap: blocked as before (" .. desc(r) .. ")")
 end
 end
-H.both_body_modes(cases)
+cases()
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

@@ -23,8 +23,8 @@
 -- exclude, the order of the rules and a held ban stay in check().
 --
 -- The twin decides, as in shadow, where the engine has no answer: a rule it did not report
--- (nr), did not load, or whose mode it has as disabled; no answer at all, an error; and the
--- body burn-in's second pass, which does not ask. So does every twin on the requests that are
+-- (nr), did not load, or whose mode it has as disabled; no answer at all, or an
+-- error. So does every twin on the requests that are
 -- compared all the same: one clean one in SAMPLE and one with a hit in HIT_SAMPLE.
 -- A rule at "native" keeps its twin (kept=, below) where the
 -- engine did not load it, reads to another limit, or shares its twin with a rule that is not
@@ -630,10 +630,10 @@ local function ask(ctx)
   -- an engine before 10 does not read these two
   give(i_body, ctx.body or "")
   inp.body_budget = math.min(util.body_budget(ctx.headers or {}), 1e9)
-  -- nor one before 11 these: 1, the body burn-in asks about it in a second pass; 2, it was
+  -- nor one before 11 these (1, asked about in a second pass, is no longer sent): 2, it was
   -- not read; 4 (since 12), nobody said its length and it was not read. And how much of a
   -- body cfm.lua reads.
-  inp.body_flags = (ctx.body_deferred == true and 1 or 0) + (ctx.body_unread == true and 2 or 0)
+  inp.body_flags = (ctx.body_unread == true and 2 or 0)
     + (ctx.no_body_length == true and 4 or 0)
   inp.body_read = det.BODY_CUT
   -- nor one before 14 these. Without the ranges of the trusted proxies nobody is one, here

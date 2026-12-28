@@ -1,5 +1,5 @@
 -- Tests for cfm_body_facts.lua's per-function timing of a cut body's check
--- (prof_begin / prof_pause / prof_end, the kind=prof and kind=prof_req lines).
+-- (prof_begin / prof_end, the kind=prof and kind=prof_req lines).
 -- Pure luajit, own process: the wrapped modules are fakes put in package.loaded
 -- under the real names before cfm_body_facts builds its wrapper list.
 -- Pins: only a cut body is profiled; the functions are swapped back after the
@@ -107,16 +107,13 @@ check(a == 1 and b == nil and c == "three", "the wrapper returns every value, ni
 det.detect_outer()
 det.detect_fast(); det.detect_fast()
 check(util.body_budget("abcd") == 4, "util functions are wrapped and pass through")
-bf.prof_pause(true)
-det.detect_slow(1, 2) -- paused: not counted
-bf.prof_pause(false)
 local okr = pcall(det.detect_raise)
 check(not okr, "a raise still raises through the wrapper")
 det.detect_fast() -- after the raise: not counted (see below)
 bf.prof_end()
 check(restored(), "prof_end swaps every function back")
 
-check(p.calls["det.detect_slow"] == 1, "detect_slow counted once: the call inside detect_outer is not outermost, the paused one does not count")
+check(p.calls["det.detect_slow"] == 1, "detect_slow counted once: the call inside detect_outer is not outermost")
 check(p.calls["det.detect_outer"] == 1, "detect_outer counted once")
 check(p.us["det.detect_outer"] and p.us["det.detect_slow"]
       and p.us["det.detect_outer"] > p.us["det.detect_slow"],

@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **`cfm edge check` warns when the native WAF engine runs but does not answer** for a reason of
+  ours: the body facts are off, a rule failed three times, a worker gave up asking
+  (`waf-native-rules`, `docs/edge-health.md`). Until now only the summary lines in the edge's
+  error log said so.
+
+### Removed
+
+- **The WAF's old way back for large and chunked request bodies** (`body_buffered_enforce = false`
+  in `cfm_waf_config.lua`, `CFM_WAF_BODY_BUFFERED_ENFORCE=0`). They are enforced like any other
+  since 2026-12-22, and no node ever used it. A key left in a file does nothing.
 
 ## 2026.12.28
 
@@ -44,10 +55,6 @@ _Nothing yet._
 
 ### Changed
 
-- **`cfm edge check` warns when the native WAF engine runs but does not answer** for a reason of
-  ours: the body facts are off, a rule failed three times, a worker gave up asking
-  (`waf-native-rules`, `docs/edge-health.md`). Until now only the summary lines in the edge's
-  error log said so.
 - **The native WAF engine turns itself on** on a node where nothing was decided: `install-edge.sh`
   and every package deploy run `cfm edge waf default`. `cfm edge waf off` is kept now, as a
   marker in `/etc/cfm-edge/cfm-waf.conf`: it used to remove the file, so a node whose engine was

@@ -5655,8 +5655,7 @@ end
 -- or X-HTTP-Method-Override.
 --   OVERSIZE        a POST to the core batch route (wp2shell_core_route, not
 --                   any `batch/v1`) whose body the edge holds only in part
---                   (body_was_cut), or whose declared length is past the
---                   window on cfm.lua's deferred first pass. Rule 10042's:
+--                   (body_was_cut). Rule 10042's:
 --                   block, edge 403 with the ban held (a size, not a marker).
 --                   With a wordpress_logged_in_ cookie and a REST nonce it is
 --                   OVERSIZE:WP_LOGGED_IN and logonly: the block editor's
@@ -5770,11 +5769,9 @@ end
 
 -- Rule 10042's tag for a batch request on the core route, or nil: OVERSIZE
 -- when the edge did not hold the body whole, OVERSIZE:WP_LOGGED_IN (logonly)
--- for a login. `deferred`: cfm.lua's first pass over a body it hands the WAF
--- in a second pass (body is "" here, not cut); `unread`: the edge never read
--- it. cfm_waf.lua also asks it when a marker hit 10011 at a mode that does
+-- for a login. `unread`: the edge never read the body. cfm_waf.lua also asks it when a marker hit 10011 at a mode that does
 -- not block, so 10042 stands alone.
-function _M.wp2shell_oversize(m_lower, args, body, headers, cookie, deferred, unread)
+function _M.wp2shell_oversize(m_lower, args, body, headers, cookie, unread)
   body, headers = body or "", headers or {}
   -- A login is the logged-in cookie by NAME plus a REST nonce: WordPress
   -- drops cookie auth from a REST request without one (rest_cookie_check_
@@ -5790,9 +5787,7 @@ function _M.wp2shell_oversize(m_lower, args, body, headers, cookie, deferred, un
   local cl_raw = headers["content-length"] or headers["Content-Length"]
   local cl = tonumber(header_string(cl_raw) or "")
   local cut = false
-  if deferred then
-    cut = cl ~= nil and cl > AUTH_BODY_CUT
-  elseif m_lower == "post" then
+  if m_lower == "post" then
     cut = unread or body_was_cut(body, headers)
   else
     -- A GET / PUT / PATCH the gate took as a POST (_method, X-HTTP-Method-
@@ -5812,11 +5807,10 @@ end
 -- detect_cve_wp2shell(nab) did not flag. The exploit's markers first (a
 -- form-encoded DESYNC / SQLI in what the edge holds), then OVERSIZE (only on
 -- the core route, `core` = wp2shell_core_route), then the burn-in ones.
--- `deferred`: cfm.lua's first pass over a body it hands the WAF in a second
--- pass (body is "" here, not cut); `unread`: the edge never read it.
-function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, deferred, unread, core)
+-- `unread`: the edge never read the body.
+function _M.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, unread, core)
   body, headers, nab = body or "", headers or {}, nab or ""
-  local ov = core and _M.wp2shell_oversize(m_lower, args, body, headers, cookie, deferred, unread) or nil
+  local ov = core and _M.wp2shell_oversize(m_lower, args, body, headers, cookie, unread) or nil
 
   -- The requests param as form fields (query, urlencoded or multipart body),
   -- read through the PHP field reader's own walk.
@@ -7361,13 +7355,10 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
   end
 
   -- Rule 10028 (edge block, autoblock held): 403 without a ban. Never from
-  -- the panel gate (body_unread: it reads no body) nor from cfm.lua's first
-  -- pass over a burn-in body (body_deferred: the body comes in the second).
+  -- the panel gate (body_unread: it reads no body).
   -- Two entry points, one rule id:
   --
-  -- detect_cve_magento_polyshell_unseen runs right after 10027, because the
-  -- burn-in second pass ends at the first block hit, and a rule that is not
-  -- enforced there (301 on an envelope's text) must not end it first. It
+  -- detect_cve_magento_polyshell_unseen runs late, with the held rules. It
   -- fires only on a cart-save request (a REST cart route, a SOAP cart
   -- service) that 10027 could not read, where a 403 is the answer anyway:
   --   UNREADABLE  a raw NUL in a JSON or XML body (JSON must escape it; UTF-16
@@ -7505,7 +7496,7 @@ do -- rules 10027 / 10028: locals scoped (the file is near the 200-local cap)
   -- Logonly 2026-12-05..27, block since with its ban held (every hit a
   -- scanner's SOURCE_DATA). `is_rest_path` takes any /rest/…/v<n>/ path,
   -- Magento or not (PostgREST's /rest/v1/ too): a hit on a host that is no
-  -- Magento shop is worth a look. In cfm.lua's BURNIN_ENFORCE_IDS.
+  -- Magento shop is worth a look.
   local function cosmic_mark(seen, name)
     if (lower(name):gsub("_", "")) == "sourcedata" then seen.sd = true; return true end
     return false
@@ -8348,11 +8339,10 @@ do
   -- it read, which cfm_waf.lua logs as evidence:
   -- a legitimate beacon refused here (a theme printing a broken font link,
   -- dryator.gr 2026-12-01) is told from the exploit only by that value.
-  -- body_deferred: cfm.lua's first pass over a burn-in body (the second pass
-  -- reads it); body_unread: a gate that reads no body (the panel ports).
-  function _M.detect_cve_wp_rocket_beacon(method, args, body, headers, _nab, get_fields, body_deferred, body_unread)
+  -- body_unread: a gate that reads no body (the panel ports).
+  function _M.detect_cve_wp_rocket_beacon(method, args, body, headers, _nab, get_fields, body_unread)
     if method ~= "post" then return nil end
-    if body_deferred or body_unread then return nil end
+    if body_unread then return nil end
     if not field_gate_open(method, args, body, headers, _nab, "rocket_beacon", true) then
       return nil
     end
@@ -8474,9 +8464,8 @@ local function rm_number_field(k)
   return false
 end
 
--- body_deferred: cfm.lua's first pass over a burn-in body (the second reads
--- it); body_unread: a gate that reads no body (the panel ports).
-function _M.detect_cve_vbulletin_runmaths(uri, method, args, body, headers, _nab, body_deferred, body_unread)
+-- body_unread: a gate that reads no body (the panel ports).
+function _M.detect_cve_vbulletin_runmaths(uri, method, args, body, headers, _nab, body_unread)
   uri = uri or ""
   local lpath = lower(uri)
   if lpath:find("%", 1, true) then lpath = lower(url_decode_once(lpath)) end
@@ -8505,7 +8494,7 @@ function _M.detect_cve_vbulletin_runmaths(uri, method, args, body, headers, _nab
   each_request_field(method, args, body, headers, field)
   if not route then return nil end
   if tag then return tag end
-  if method == "post" and not body_deferred and not body_unread and body_was_cut(body or "", headers) then
+  if method == "post" and not body_unread and body_was_cut(body or "", headers) then
     return "OVERSIZE"
   end
   return nil

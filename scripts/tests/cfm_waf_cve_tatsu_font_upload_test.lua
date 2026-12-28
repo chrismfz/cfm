@@ -54,7 +54,6 @@ local function run(t)
       ["Accept"] = "*/*", ["Accept-Language"] = "el", ["Referer"] = "https://shop.example.gr/",
       ["Content-Type"] = t.ct or MP, ["Content-Length"] = tostring(#body), ["Cookie"] = t.cookie,
     },
-    burnin_pass = t.burnin,
   })
   for _, h in ipairs(hits or {}) do
     if h.waf_rule_id == 10044 then return h.reason, h.action, id, action end
@@ -86,7 +85,6 @@ fires({ body = font({ ".a.png" }, { pad = 60000 }):sub(1, 32768) }, "ANON", "a b
 local function file_first(entry, action) return part("file", zip({ entry }, 60000), "nzg.zip") .. part("action", action) end
 fires({ body = file_first(".a.php", "add_custom_font"):sub(1, 32768) }, "CUT_PHP_IN_ZIP", "the zip before the action, cut")
 fires({ body = file_first(".a.php", "add_custom_font") }, "PHP_IN_ZIP", "the zip before the action, whole")
-fires({ body = font({ ".a.php" }), burnin = true }, "PHP_IN_ZIP", "the burn-in second pass")
 
 -- ── Legitimate traffic ──────────────────────────────────────────────────────
 clean({ body = font({ "icons/styles.css", "icons/demo.html", "icons/font.woff2" }), cookie = LOGIN }, "an editor's font pack")

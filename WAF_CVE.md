@@ -103,21 +103,14 @@ get the reason format right.
   gate (`cfm_panel.lua`, `:2083/:2087/:2096`) enforces, for rules that run
   there (the panel gate reads no body and passes no raw path).
 
-### 1.5 Body burn-in
+### 1.5 Large and chunked bodies
 
-A large or chunked body on `location /` is enforced like any other since
-2026-12-22. On a node switched back (`body_buffered_enforce = false`,
-`docs/waf.md` "Which request bodies the WAF reads") cfm.lua reads it in a
-burn-in pass, where only the block rules in `BURNIN_ENFORCE_IDS`
-(`configs/lua/cfm.lua`) are enforced; the list is kept for that switch, and
-where this file says "in the burn-in" it means such a node: today **10011, 10021, 10024, 10027, 10028, 10030, 10031, 10033, 10034, 10038, 10039, 10040, 10041, 10042, 10043, 10044, 10045**. A rule whose
-exploit arrives that way must be in that list and must run before any other
-block rule that the same request can trip (the pass ends at the first block,
-enforced or not). That is why 10021, 10024, 10027, 10011, 10045 and 10030 run first in
-`check()`, and why 10028, 10034, 10043, 10044, then 10031 / 10033 run early in the burn-in second pass
-(`ctx.burnin_pass`, after 10027 and 10030) but late otherwise. The held
-10041 and 10042 are detected in their armed sibling's early pass (10039,
-10011) and recorded there in the second pass, late otherwise.
+A large or chunked body on `location /` is read there because nginx buffers it
+anyway, and enforced like any other since 2026-12-22 (`docs/waf.md` "Which
+request bodies the WAF reads"). An armed rule whose exploit arrives that way
+(10021, 10024, 10027, 10011, 10045, 10030) runs first in `check()`, so that no
+other block takes its headline and its ban. The held 10041 and 10042 are
+detected in their armed sibling's pass (10039, 10011) and recorded late.
 
 ---
 
@@ -138,7 +131,7 @@ Every rule below ships at edge default **`block`**, except the tags that 10032 /
 | 10008 | `rule_cve_fusion_builder` | CVE-2026-6279 (RCE), CVE-2026-8713 (file delete) | Avada / Fusion Builder | `fusion_get_widget_markup` + base64 `render_logics` → dangerous callable; `fusion_form_submit_ajax` + `privacy_expiration_action` | armed |
 | 10009 | `rule_cve_kirki_forgot_password` | CVE-2026-8206 | Kirki | `POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password` + `username` & `email` | armed |
 | 10010 | `rule_cve_gf_multi_uploader` | CVE-2025-23921 | Multi Uploader for Gravity Forms | `gf_page=upload` + `gform_unique_id` traversal → `.phtml`/`.php` | armed |
-| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | a POST naming REST `batch/v1` (path, `?rest_route=`, a body `rest_route`, or a query `_method=POST` / `X-HTTP-Method-Override: POST`): `"///"` primer (`DESYNC`); SQL breakout in `author_exclude`/`author_not_in` (`SQLI`), JSON or form (`requests[<i>][path]` only); a `//` path confusion (`PATH_CONFUSION`) or a batch nested in a batch (`NESTED`), logonly burn-in. A cut body is 10042's. Residual: a `rest_route` in a form body AFTER 32 KB of padding (the gate never sees the route) | armed (in `BURNIN_ENFORCE_IDS`; runs in step 0, before every block rule the burn-in does not enforce) |
+| 10011 | `rule_cve_wp2shell` | CVE-2026-63030 (desync), CVE-2026-60137 (SQLi) | WordPress core | a POST naming REST `batch/v1` (path, `?rest_route=`, a body `rest_route`, or a query `_method=POST` / `X-HTTP-Method-Override: POST`): `"///"` primer (`DESYNC`); SQL breakout in `author_exclude`/`author_not_in` (`SQLI`), JSON or form (`requests[<i>][path]` only); a `//` path confusion (`PATH_CONFUSION`) or a batch nested in a batch (`NESTED`), logonly burn-in. A cut body is 10042's. Residual: a `rest_route` in a form body AFTER 32 KB of padding (the gate never sees the route) | armed (runs in step 0, before the generic block rules) |
 | 10012 | `rule_cve_woocommerce_payments` | CVE-2023-28121 | WooCommerce Payments | `X-WCPAY-Platform-Checkout-User` header present, all methods | armed |
 | 10013 | `rule_cve_gravity_smtp` | CVE-2026-4020 | Gravity SMTP | unauth `/gravitysmtp/v1/tests/mock-data` (both permalink forms) | armed |
 | 10014 | `rule_cve_sppagebuilder_upload` | CVE-2026-48908 | SP Page Builder (Joomla) | `com_sppagebuilder` + `task=asset.upload*` + php-exec payload | armed |
@@ -164,13 +157,13 @@ Every rule below ships at edge default **`block`**, except the tags that 10032 /
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION`), CVE-2026-106125 (`MEGA_MENU`) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body); `_HOOK` (a generic hook callback) logonly in code | **held** (`RULE_10036 = 0`; block since 2026-12-06) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
 | 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | held (block since 2026-12-27) |
-| 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **block**, armed, for `SESSION_FILE` / `OVERSIZE` (in `BURNIN_ENFORCE_IDS`); `SESSION_OBJECT` / `SESSION_CONFIG` are 10041's |
-| 10040 | `rule_cve_magento_sessionreaper_elsewhere` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's stage 1 off the address file upload route: a `sess_` file part holding a PHP object (`OTHER_ROUTE`) | **block**, held (403 only; in `BURNIN_ENFORCE_IDS`) |
-| 10041 | `rule_cve_magento_sessionreaper_held` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's `SESSION_OBJECT` (a file part holding a PHP object on the upload route) and `SESSION_CONFIG` (stage 2, a `sessionConfig` name in a web API call) | **block**, held (403 only, since 2026-12-07; in `BURNIN_ENFORCE_IDS`) |
-| 10042 | `rule_cve_wp2shell_oversize` | CVE-2026-63030 (wp2shell) | WordPress core | 10011's `OVERSIZE`: a POST (or a GET / PUT under the method override) to the core batch route exactly (rest_route `^/*batch/v1/*$`, or a path ending `/batch/v1`; not a plugin's `acme-batch/v1`, a `/batch/v12` or a path going on past it) whose body the edge did not hold whole (antalaktica.gr, 2026-11-15: 2.7-3.1 MB of padding put the payload past the read). A `wordpress_logged_in_*` cookie WITH a REST nonce (`X-WP-Nonce` / `?_wpnonce=`) is `OVERSIZE:WP_LOGGED_IN`, logonly (WordPress treats a cookie without a nonce as anonymous). Checked after 10011's markers. Residual: a forged login cookie plus a scraped logged-out `wp_rest` nonce; FP: an editor behind a renamed `LOGGED_IN_COOKIE`, an Application Password / JWT client, or another app's own `/…/batch/v1` endpoint, sending a body over 32 KB (a 403, no waf_security ban; the 403 flood counter still counts a client that keeps retrying). It is `WAF_CVE`, so a site owner's WAF switch keeps it and a tenant cannot exclude it: the remedy is an operator's per-vhost exclude of 10042 (`docs/waf.md` "Per-vhost rule exclusions"). Checked even when a 10011 marker hit at a mode that does not block | **block**, held (403 only: a size, not a marker; in `BURNIN_ENFORCE_IDS`; recorded late, at once in the burn-in second pass) |
+| 10039 | `rule_cve_magento_sessionreaper` | CVE-2025-54236 ("SessionReaper") | Magento Open Source / Adobe Commerce (2.3.7 and 2.4.x carry the code; Adobe's hotfix is 2.4.x only) | stage 1, the session file upload: on the customer address file upload route, a file part whose stored name starts `sess_` (`SESSION_FILE`), a file part holding a PHP object (`SESSION_OBJECT`), a multipart body cut past `waf_body_max_len` (`OVERSIZE`); stage 2, a `sessionConfig` name in a REST (write) / SOAP call's input (`SESSION_CONFIG`) | **block**, armed, for `SESSION_FILE` / `OVERSIZE`; `SESSION_OBJECT` / `SESSION_CONFIG` are 10041's |
+| 10040 | `rule_cve_magento_sessionreaper_elsewhere` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's stage 1 off the address file upload route: a `sess_` file part holding a PHP object (`OTHER_ROUTE`) | **block**, held (403 only) |
+| 10041 | `rule_cve_magento_sessionreaper_held` | CVE-2025-54236 ("SessionReaper") | as 10039 | 10039's `SESSION_OBJECT` (a file part holding a PHP object on the upload route) and `SESSION_CONFIG` (stage 2, a `sessionConfig` name in a web API call) | **block**, held (403 only, since 2026-12-07) |
+| 10042 | `rule_cve_wp2shell_oversize` | CVE-2026-63030 (wp2shell) | WordPress core | 10011's `OVERSIZE`: a POST (or a GET / PUT under the method override) to the core batch route exactly (rest_route `^/*batch/v1/*$`, or a path ending `/batch/v1`; not a plugin's `acme-batch/v1`, a `/batch/v12` or a path going on past it) whose body the edge did not hold whole (antalaktica.gr, 2026-11-15: 2.7-3.1 MB of padding put the payload past the read). A `wordpress_logged_in_*` cookie WITH a REST nonce (`X-WP-Nonce` / `?_wpnonce=`) is `OVERSIZE:WP_LOGGED_IN`, logonly (WordPress treats a cookie without a nonce as anonymous). Checked after 10011's markers. Residual: a forged login cookie plus a scraped logged-out `wp_rest` nonce; FP: an editor behind a renamed `LOGGED_IN_COOKIE`, an Application Password / JWT client, or another app's own `/…/batch/v1` endpoint, sending a body over 32 KB (a 403, no waf_security ban; the 403 flood counter still counts a client that keeps retrying). It is `WAF_CVE`, so a site owner's WAF switch keeps it and a tenant cannot exclude it: the remedy is an operator's per-vhost exclude of 10042 (`docs/waf.md` "Per-vhost rule exclusions"). Checked even when a 10011 marker hit at a mode that does not block | **block**, held (403 only: a size, not a marker; recorded late) |
 | 10043 | `rule_cve_vbulletin_runmaths` | CVE-2026-61511 | vBulletin 5.x, 6.x < 6.2.2 | on the `ajax/render/<template>` route (path, or a `routestring` field): `PAGE_FIELD`, a number field (`pagenav[pagenumber]`, `pagenum`, `count` …) holding `^`, `\|`, `&`, a call or a string join; `PAYLOAD`, any other field that, after `runMaths()`'s own character filter, calls a name built from joined and XORed digits (`(…(9).(1)^…)(…)`); `OVERSIZE`, a POST whose body the edge did not hold whole. Source: vBulletin 5.7.0's `runMaths()`, templates and router; exploited on alfisti.gr 2026-12-22 (§3) | block, ban held |
-| 10044 | `rule_cve_tatsu_font_upload` | CVE-2021-25094 | Tatsu Builder < 3.3.12 (its Typehub plugin; the `nopriv` action was read in typehub 2.0.4 and is absent from 1.2 and 1.4) | POST `admin-ajax.php` with `action=add_custom_font`: `PHP_IN_ZIP`, a PHP-executable name, `.htaccess` or `.user.ini` in the uploaded zip, logged in or not; `ANON`, any other call without a `wordpress_logged_in_*` cookie; `CUT_PHP_IN_ZIP`, the zip sent before an `action` that lies past the bytes the edge reads, no login cookie. Residual: a junk field longer than those bytes in front of the rest, or a forged login cookie with the zip's PHP entry past them. Source: the plugin's code, Exploit-DB 52260, and the requests captured on orion (laicdesign.gr, 2026-12-03) | **block**, held (403 only; in `BURNIN_ENFORCE_IDS`) |
-| 10045 | `rule_cve_yootheme_customizer` | CVE-2026-154967 | YOOtheme Pro for Joomla 5.0.0-5.0.59, 4.5.0-4.5.36 (fixed 5.0.60 / 4.5.38) | POST field `customizer`, base64 JSON read as Joomla's BASE64 filter reads it: `CALL`, a GraphQL `call` directive, in one change, split over several or in a node given as a JSON string; `PHP`, a base64 `<?php` opener in the JSON (a payload the edge holds only in part). `GUEST_TOKEN`, a `customizer_session` of user 0. `TOKEN`, a guest's `p=customizer` page, which hands that token out | **block**, armed (in `BURNIN_ENFORCE_IDS`); `TOKEN` is `challenge_v2` at most, logonly after clearance |
+| 10044 | `rule_cve_tatsu_font_upload` | CVE-2021-25094 | Tatsu Builder < 3.3.12 (its Typehub plugin; the `nopriv` action was read in typehub 2.0.4 and is absent from 1.2 and 1.4) | POST `admin-ajax.php` with `action=add_custom_font`: `PHP_IN_ZIP`, a PHP-executable name, `.htaccess` or `.user.ini` in the uploaded zip, logged in or not; `ANON`, any other call without a `wordpress_logged_in_*` cookie; `CUT_PHP_IN_ZIP`, the zip sent before an `action` that lies past the bytes the edge reads, no login cookie. Residual: a junk field longer than those bytes in front of the rest, or a forged login cookie with the zip's PHP entry past them. Source: the plugin's code, Exploit-DB 52260, and the requests captured on orion (laicdesign.gr, 2026-12-03) | **block**, held (403 only) |
+| 10045 | `rule_cve_yootheme_customizer` | CVE-2026-154967 | YOOtheme Pro for Joomla 5.0.0-5.0.59, 4.5.0-4.5.36 (fixed 5.0.60 / 4.5.38) | POST field `customizer`, base64 JSON read as Joomla's BASE64 filter reads it: `CALL`, a GraphQL `call` directive, in one change, split over several or in a node given as a JSON string; `PHP`, a base64 `<?php` opener in the JSON (a payload the edge holds only in part). `GUEST_TOKEN`, a `customizer_session` of user 0. `TOKEN`, a guest's `p=customizer` page, which hands that token out | **block**, armed; `TOKEN` is `challenge_v2` at most, logonly after clearance |
 
 Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
 `*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
@@ -208,11 +201,7 @@ tested in the `php_upload_progress` files, 10029 in
   `RULE_10033 = 0`): an edge 403, no nft ban, for a further watch at block.
   Forced logonly in code, as 10024's SAME_SITE: 10032's OVERSIZE (a rare
   legitimate large Bearer token), 10033's GARBLED_STOP_SMALL (PHP may still
-  read a small rest) and, until 2026-12-14, NO_BOUNDARY (below). 10031 / 10033 are in
-  `BURNIN_ENFORCE_IDS` and run early in the body burn-in second pass
-  (§1.5, only on a node switched back; in
-  that pass they also come before 305, so a chunked advisory request is
-  theirs, a 403 without a ban). Elsewhere, as held block rules, all three run late, after every armed
+  read a small rest) and, until 2026-12-14, NO_BOUNDARY (below). As held block rules, all three run late, after every armed
   block rule (a held block evaluated earlier would take the headline and end
   the check before an armed rule's ban); so the advisory's own request,
   which also trips 305 (php://input in PHP_ADMIN_VALUE, an armed block), is
@@ -275,10 +264,7 @@ tested in the `php_upload_progress` files, 10029 in
   - pull the 305 (`WAF_PHP_WRAPPER`) and 201 hits on multipart POSTs too: the
     real exploit lands there (with 10031 in `also_rule_ids` during the
     logonly burn-in; at block, late, it is 305's alone);
-  - before 2026-12-22, or on a node switched back to the burn-in (§1.5), grep
-    the edge error.log for `waf_body_burnin` lines with
-    `CVE_2026_129289` (a body read in the burn-in second pass after a
-    body-free first-pass hit logs there only) and for `[cfm_panel_waf]`
+  - grep the edge error.log for `[cfm_panel_waf]`
     lines with `CVE_2026_129496` (10032 on 2083 / 2087 / 2096; the panel gate
     reads no body, so 10031 / 10033 do not run there);
   - 10031: FP = a recurring upload endpoint (async-upload.php, media REST)
@@ -301,10 +287,6 @@ tested in the `php_upload_progress` files, 10029 in
     fleet, frames requests in its own packets, so on an LSAPI node an
     LSAPI-shaped attempt leaves only 10033's trace (an LSAPI leg needs its
     format from lsapidef.h / lsapilib, never from memory).
-  - The body burn-in second pass (a chunked or large body on `location /`,
-    until 2026-12-22 and on a node switched back to it)
-    logs only its best hit, once per IP a minute, as a `waf_body_burnin`
-    error-log line: a 10031 behind another body hit there leaves no record.
   - "0 hits" is not "no attacks": an earlier block that ends the check
     before step 0's end, a garbled part or record past the 32 KB window,
     PUT / PATCH bodies, bodies the edge never reads (off the read allowlist,
@@ -388,9 +370,7 @@ tested in the `php_upload_progress` files, 10029 in
     forged a same-site Referer, 2026-10-21); `SAME_SITE`, a `www.`/sibling
     host and `Origin: null` + same-origin are logonly. Name read from the
     multipart parse (PHP joins a split name). A browser without Fetch Metadata
-    (Safari < 16.4) posting its own progress form is blocked. Removing 10024
-    from `BURNIN_ENFORCE_IDS` reproduces the tool's pass
-    (`cfm_waf_cve_php_upload_progress_e2e_test.lua`).
+    (Safari < 16.4) posting its own progress form is blocked.
   - Residuals: only the first `waf_body_max_len` (32 KB) is seen; the panel
     ports read no body; nodes without the edge get nothing. A stopgap: update
     PHP and set `session.upload_progress.enabled = 0`.
@@ -492,9 +472,7 @@ tested in the `php_upload_progress` files, 10029 in
   and the beacon sent that origin. Read it with `edge_error_tail` grep
   `[cfm_waf] evidence`. `RULE_10034 = 1` arms it on a node. Keyed on the
   fields, not the path (a security plugin can rename admin-ajax.php), like
-  10018; a renamed path off cfm.lua's body read list gets its body in the
-  burn-in pass, so 10034 is in `BURNIN_ENFORCE_IDS` and runs early there. admin-ajax.php bodies are read (up to `waf_body_max_len`) by Step 2,
-  never in the burn-in pass. (10035 logged beacons that the edge could not read whole;
+  10018. admin-ajax.php bodies are read (up to `waf_body_max_len`) by Step 2. (10035 logged beacons that the edge could not read whole;
   removed on 2026-12-29, every hit a visitor's browser.)
 - **10045 YOOtheme Pro customizer** (CVE-2026-154967), unauthenticated RCE,
   exploited in the wild (virgo, 2026-12-26 / 27). No PoC was public; the
@@ -654,8 +632,7 @@ tested in the `php_upload_progress` files, 10029 in
     mentioning `<!ENTITY`: that is where a false positive would come from.
     The logonly burn-in saw only attacks (`SOURCE_DATA`), so it blocks since
     2026-12-27, its ban held (`RULE_10038 = 0`). The block is recorded after the
-    armed families (`record()` in `cfm_waf.lua`), and `"10038"` is in `cfm.lua`'s
-    `BURNIN_ENFORCE_IDS`: every Magento SOAP body is read in that pass.
+    armed families (`record()` in `cfm_waf.lua`).
 - **10039 Magento SessionReaper** (CVE-2025-54236): unauthenticated
   nested deserialization in `ServiceInputProcessor::getConstructorData` that
   lets a web API call set the session config's save path, so PHP loads and
@@ -721,8 +698,7 @@ tested in the `php_upload_progress` files, 10029 in
     and the object must sit in the edge's 32 KB view (a padded `sess_` file
     on an unknown route is missed). Its own id so its ban can be held: a
     host admin moving real PHP session files through a file manager would
-    match (`HoldAutoblock`, `RULE_10040 = 0`); late with the held rules,
-    early in the burn-in second pass like 10028. Rule 329 (armed) runs
+    match (`HoldAutoblock`, `RULE_10040 = 0`); late with the held rules. Rule 329 (armed) runs
     first and blocks and bans the same upload unless a
     `wordpress_logged_in_` cookie is sent (then it is rule 333's: a block
     with its ban held, since 2026-12-07), so the hold spares mostly a
@@ -746,13 +722,8 @@ tested in the `php_upload_progress` files, 10029 in
     block, ban held (`HoldAutoblock`, `RULE_10041 = 0`), detected in
     10039's pass and recorded late with the held rules (deferred:
     `st.sessionreaper_held`; at `::done::` if an earlier block ended the
-    check, so it is listed with 329's block through `also_rule_ids`; early
-    in the burn-in second pass, like 10040). 10039, 10040 and 10041 are in `cfm.lua`'s
-    `BURNIN_ENFORCE_IDS`: a chunked or large upload off the read list (a
-    renamed route, 10040's case) can be in the body burn-in (§1.5), where an
-    unlisted block is only logged. The upload route itself is always read and
-    enforced; a `?wc-ajax=` query argument (Magento ignores it) put it in
-    burn-in until 2026-12-05
+    check, so it is listed with 329's block through `also_rule_ids`). A chunked or large upload is refused on the
+    upload route and off the read list (a renamed route, 10040's case)
     (`cfm_waf_cve_magento_sessionreaper_e2e_test.lua` pins both).
 
 ---
@@ -987,8 +958,7 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
   hit is attributed to the CVE;
 - a rule whose ban is held may stand anywhere: `record()` keeps its block for after the armed
   ones (§1.4);
-- a rule whose exploit is a large or chunked body joins
-  `BURNIN_ENFORCE_IDS` in `configs/lua/cfm.lua` and runs in step 0 (§1.5).
+- an armed rule whose exploit is a large or chunked body runs in step 0 (§1.5).
 
 ### Step 4 — Go registry mirror (`internal/webdetector/waf_rule_ids.go`)
 
@@ -1015,7 +985,7 @@ Its `mode` (and `hold`, step 5) goes into its entry in `configs/cfm-waf.rules`, 
 - **Lua** (`scripts/tests/cfm_waf_cve_<slug>_test.lua`): a positive per
   exploit leg / `<TAG>`, and negatives — wrong method, wrong endpoint,
   near-miss values, passive probes, legitimate traffic to the same product.
-  Add an `_e2e_test.lua` through cfm.lua for a burn-in rule. `make test-lua`.
+  Add an `_e2e_test.lua` through cfm.lua for a rule on large or chunked bodies. `make test-lua`.
 - **Go**: `go test ./internal/webdetector/ ./internal/detectors/...`
   (`TestWAFRuleIDs_LuaParity`, `TestWAFModesAreTheRulesFiles`,
   `TestWAFRuleIDs_GroupingDigits`, `TestWAFSecurityFamilyCoverage`, which
@@ -1046,7 +1016,7 @@ as plain `WAF/CVE`.
 - [ ] Id stable, next free in the band; Go mirrors Lua.
 - [ ] Reason is `WAF_CVE:CVE_YYYY_NNNN:PRODUCT:TAG`.
 - [ ] Autoblock explicit: armed, or `"hold": true`.
-- [ ] Burn-in body rule listed in `BURNIN_ENFORCE_IDS` and run first.
+- [ ] An armed rule on large or chunked bodies runs in step 0 (§1.5).
 - [ ] `make lua`, `make test-lua`, `go test ./internal/...` pass.
 - [ ] PoC / patch / capture source recorded in the `CFG` comment and §2.1;
       **no signature written from memory**.
