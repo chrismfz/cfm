@@ -658,8 +658,8 @@ local function ask(ctx)
     -- a rule this file does not know (a newer rules file) is not clean either
     any = any or said ~= nil or not RULES[id]
     a.hits[id] = { tag, said, number, nil }
-    -- 10034 to 10036 write what they read into their evidence line
-    if id >= 10034 and id <= 10036 then a.hits[id][4] = ffi.string(h.value.data, h.value.len) end
+    -- 10034 to 10036 write what they read into their evidence line; 614's are the rules it is for
+    if id >= 10034 and id <= 10036 or id == 614 then a.hits[id][4] = ffi.string(h.value.data, h.value.len) end
   end
   for i = 0, out.unread - 1 do a.nr[out.unread_id[i]] = true end
   -- a gate that stays in Lua (201's threshold: a script's User-Agent is a score on every

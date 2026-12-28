@@ -1129,6 +1129,28 @@ do
     check(lua_says(id, {}, { burnin_pass = true }) and calls == 0, "rule " .. id .. " in the burn-in's second pass")
   end
 
+  -- 614: a rule that acts could not be asked, and the engine says it was the request
+  fresh()
+  set_only({ 104 })
+  waf.set_rule(NAME[104], "block")
+  waf.set_rule("rule_unanswered", "challenge_v2")
+  local function unread(answer, more)
+    local c = { uri = "/x", headers = {} }
+    for k, v in pairs(more or {}) do c[k] = v end
+    local _, reason, _, action, _, id = ask(c, answer)
+    return reason and id .. " " .. reason .. " " .. action or ""
+  end
+  local SPENT = { hits = { { 614, "BUDGET", "104,301", 2 } }, nr = { 104, 301 } }
+  check(unread(SPENT) == "614 WAF_UNREAD:BUDGET challenge_v2", "614: " .. unread(SPENT))
+  check(unread({ hits = { { 614, "FAULT", "104", 1 } }, nr = { 104 } }) == "614 WAF_UNREAD:FAULT challenge_v2", "614: a fault")
+  check(unread({ nr = { 104, 301 } }) == "", "no word of the engine's: no hit")
+  check(unread(SPENT, { skip_rule_ids = { [104] = true } }) == "", "the one that acts is excluded")
+  check(unread({ hits = { { 614, "BUDGET", "301", 2 } }, nr = { 104, 301 } }) == "614 WAF_UNREAD:BUDGET challenge_v2", "more than are named")
+  check(unread({ hits = { { 614, "BUDGET", "301", 1 } }, nr = { 104, 301 } }) == "", "104 is not of them")
+  check(unread(SPENT, { burnin_pass = true }) == "", "the second pass asks nothing")
+  waf.set_rule(NAME[104], "logonly")
+  check(unread(SPENT) == "", "the rules log only on this node")
+
   -- another limit here than the engine's: those that read to it keep their twins
   local len = cfg.uri_scan_len
   cfg.uri_scan_len = 4096

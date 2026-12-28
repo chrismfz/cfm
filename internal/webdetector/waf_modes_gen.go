@@ -94,6 +94,7 @@ var wafModes = map[int]wafMode{
 	609:   {mode: "challenge_v2"},
 	612:   {mode: "logonly"},
 	613:   {mode: "block", hold: true},
+	614:   {mode: "challenge_v2", hold: true},
 	701:   {mode: "challenge_v2"},
 	702:   {mode: "challenge_v2", hold: true, tagBlocks: true},
 	801:   {mode: "challenge_v2"},

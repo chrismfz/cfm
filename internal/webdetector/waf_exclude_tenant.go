@@ -39,9 +39,13 @@ import (
 // operator's exclude has no such limit). The edge twin is
 // cfm_waf.lua WAF_TENANT_KEPT_REASONS; TestWAFTenantKeptFamilies_LuaParity
 // keeps the two equal.
+//
+// WAF_UNREAD (rule 614) stands for a rule that could not be asked about a request.
+// Where a site's WAF is switched off it does so only for a rule of the other two.
 var wafTenantKeptFamilies = map[string]struct{}{
 	"WAF_CVE":      {},
 	"WAF_WEBSHELL": {},
+	"WAF_UNREAD":   {},
 }
 
 // WAFFamilyKeptForTenant reports whether reason (a WAF reason, or its family)

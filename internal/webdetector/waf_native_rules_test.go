@@ -62,7 +62,7 @@ func readNativeRules(t *testing.T) (map[string]json.RawMessage, []map[string]jso
 // not pass it:
 // `cfm edge waf on` and edge_health read a rule left out for a newer engine as
 // expected, so a typo would hide the rule on every node.
-const nativeEngineReleased = 17
+const nativeEngineReleased = 18
 
 // A leg's fields (engine 2, NATIVE-WAF.md "Phase 2, step 1"): a rule with
 // `legs` has none of these itself.
@@ -209,7 +209,7 @@ func looksForTheEnd(x *syntax.Regexp) bool {
 //     next to head or raw_max, with needles the engine's search takes.
 //   - every rule needs a reader in the Lua (an entry of CFG.native_source): a twin,
 //     which decides when the engine is off, older, or did not have the input, or, of
-//     NATIVE_ALONE (427, 428, 441 to 443), native_alone, for which there is no rule then.
+//     NATIVE_ALONE (427, 428, 441 to 443, 614), its own, for which there is no rule then.
 //   - `head` and `raw_max` are what the twin reads (`reads`: the Lua's
 //     max_scan_len, or its multipart budget for 415), and never above
 //     waf_body_max_len; a `raw` target needs the one, a `file` target the other.
@@ -322,6 +322,25 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		if v, ok := r[k]; ok {
 			add("%s %s: no engine reads it", k, v)
 		}
+	}
+	// what the others could not say: nothing to match with
+	if string(r["phase"]) == `"unanswered"` {
+		if engineMin < 18 {
+			add("phase unanswered needs engine_min 18")
+		}
+		for _, k := range []string{"where", "tf", "match", "multi", "head", "raw_max", "scope", "all_of", "legs", "when", "tag"} {
+			if _, ok := r[k]; ok {
+				add("phase unanswered: no %s", k)
+			}
+		}
+		var by map[string]string
+		_ = json.Unmarshal(r["modes"], &by)
+		for tag := range by {
+			if tag != "BUDGET" && tag != "BODY" && tag != "FAULT" {
+				add("modes %s: phase unanswered says BUDGET, BODY or FAULT", tag)
+			}
+		}
+		return bad
 	}
 	request := string(r["phase"]) == `"request"`
 	switch v, ok := r["phase"]; {

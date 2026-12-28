@@ -25,7 +25,7 @@ State of 2026-12-28.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (13) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 701 |
+| `wait` (14) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 614, 701 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -214,6 +214,7 @@ who met a challenge and left.
 | 609 | `header_flood` | challenge_v2 | 2026-05-09 / 2026-09-23 | 1 | 1 | 0 | 0 | 2026-12-26 | A few hits in 30 days of logs, all scanners testing long headers. The challenge stays. | keep |
 | 612 | `fetch_metadata_missing` | logonly | 2026-09-03 / 2026-09-03 | 227,814 (+11,490) | 45,322 | 1,848 | 0 | 2026-12-27 | A signal for the challenge, not an attack: in-app browsers, readers and monitors have no such headers either (1 848 GR/CY). Never enforce it alone. | measure |
 | 613 | `content_type_repeated` | block, ban held | 2026-12-22 / 2026-12-22 | 0 | 0 | 0 | 0 | none | Exact; new (2026-12-22). Ban held. | keep |
+| 614 | `unanswered` | challenge_v2 | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28), a challenge from the start by the operator's decision: what the engine could not be asked must not pass once the Lua is gone. The engine left no rule unanswered on 16.4 M requests (three nodes, a week). A hit is an attack or a fault of ours: read its evidence line. | wait |
 
 ### 7xx server-side requests
 

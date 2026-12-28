@@ -32,6 +32,7 @@ type wafModeOf struct {
 	Mode  string            `json:"mode"`
 	Modes map[string]string `json:"modes"`
 	Hold  bool              `json:"hold"`
+	Tags  []string          `json:"tags"`
 }
 
 func readWAFModes(t *testing.T) []wafModeOf {
@@ -52,12 +53,12 @@ func TestWAFModesAreTheRulesFiles(t *testing.T) {
 	rules := readWAFModes(t)
 	var lua, src bytes.Buffer
 	lua.WriteString("-- Written from configs/cfm-waf.rules by `make waf-modes`: change a mode there, not here.\n" +
-		"-- By rule id: its CFG key, its mode, the modes of some tags of its hits, and whether a\n" +
-		"-- block's ban is held.\nreturn {\n")
+		"-- By rule id: its CFG key, its reason's family, its mode, the modes of some tags of its\n" +
+		"-- hits, and whether a block's ban is held.\nreturn {\n")
 	src.WriteString("// Code generated from configs/cfm-waf.rules by `make waf-modes`. DO NOT EDIT.\n\npackage webdetector\n\n" +
 		"var wafModes = map[int]wafMode{\n")
 	for _, r := range rules {
-		fmt.Fprintf(&lua, "  [%d] = { name = %q, mode = %q", r.ID, r.Name, r.Mode)
+		fmt.Fprintf(&lua, "  [%d] = { name = %q, family = %q, mode = %q", r.ID, r.Name, slices.Concat(r.Tags, []string{""})[0], r.Mode)
 		if r.Hold {
 			lua.WriteString(", hold = true")
 		}

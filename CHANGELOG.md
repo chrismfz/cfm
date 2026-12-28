@@ -20,6 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+
+- **WAF rule 614: a request that a rule could not be asked about meets a challenge**
+  (`WAF_UNREAD`, `docs/waf.md`). It costs the engine more work than a request may, or its body
+  can be read in more than one way. The first step to a WAF without its Lua, which looks at such
+  requests today. Needs the next cfm-edge (engine 18); an older one leaves the rule out, and
+  nothing changes. None of 16.4 million requests would have met it.
+
 ### Changed
 
 - **The native WAF engine turns itself on** on a node where nothing was decided: `install-edge.sh`
