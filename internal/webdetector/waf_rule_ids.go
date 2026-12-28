@@ -301,6 +301,13 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// page can make a visitor's browser send it (an <img> src).
 	{ID: 440, Name: "rule_plugin_dropper_cmd", ReasonFamily: "WAF_BACKDOOR"},
 
+	// 441 to 443: PHP and an attack's words in base64, or in base64 twice, anywhere in a form's
+	// field, a JSON, XML or text body, or an uploaded file (2026-12-28). cfm-edge's engine alone
+	// opens it (engine 17): no Lua twin. 304, 338 and 438 read the first 2 to 32 KB.
+	{ID: 441, Name: "rule_b64_deep_field", ReasonFamily: "WAF_B64_INJECT"},
+	{ID: 442, Name: "rule_b64_deep_body", ReasonFamily: "WAF_B64_INJECT"},
+	{ID: 443, Name: "rule_b64_deep_file", ReasonFamily: "WAF_B64_INJECT"},
+
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},
 	{ID: 502, Name: "rule_auth_wp_checks", ReasonFamily: "WAF_AUTH_BURST"},

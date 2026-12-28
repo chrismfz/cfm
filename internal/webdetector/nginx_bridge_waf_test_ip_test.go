@@ -25,7 +25,7 @@ func TestWAFTestIP_PushKeepsNoState(t *testing.T) {
 		triggers.Add(1)
 	})
 
-	for _, action := range []string{"block", "challenge", "challenge_v2"} {
+	for _, action := range []string{"block", "challenge", "challenge_v2", "challenge_click"} {
 		body := `{"ip":"203.0.113.7","action":"` + action + `","host":"a.example","uri":"/x","method":"post","reason":"WAF_UPLOAD_FNAME","waf_rule_id":401,"ttl_sec":600}`
 		if code := postIPPush(t, b, body); code != http.StatusOK {
 			t.Fatalf("%s push rejected: %d", action, code)
@@ -40,8 +40,11 @@ func TestWAFTestIP_PushKeepsNoState(t *testing.T) {
 	if challengeV2MarkCovers("203.0.113.7", "a.example", "web") {
 		t.Fatalf("a WAF test address's challenge_v2 push armed a rung mark")
 	}
+	if arm := confirmArm("", "203.0.113.7"); arm != "" {
+		t.Fatalf("a WAF test address's challenge_click push asks for the click: %q", arm)
+	}
 	// The hook still runs: it writes cfm.waf.log (and checks IsWAFTestIP).
-	waitFor(t, func() bool { return triggers.Load() == 3 })
+	waitFor(t, func() bool { return triggers.Load() == 4 })
 
 	// Anyone else still gets the state.
 	if code := postIPPush(t, b, `{"ip":"203.0.113.8","action":"block","reason":"WAF_UPLOAD_FNAME","waf_rule_id":401,"ttl_sec":600}`); code != http.StatusOK {

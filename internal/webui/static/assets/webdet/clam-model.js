@@ -115,6 +115,7 @@ export function wafText(row) {
     case "partial": return "not stopped: no active rule matched (this site has WAF excludes)";
     case "logonly": return `not stopped: only logged${rule}`;
     case "challenge":
+    case "challenge_click":
     case "challenge_v2": return `challenged: the site gets the upload only if the visitor passes${rule}`;
     case "off": return "not checked: the WAF did not inspect this request";
     default: return "not reported";

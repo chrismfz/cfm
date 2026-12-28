@@ -138,7 +138,7 @@ type NginxBridge struct {
 
 	// OnTrigger is called when an external push (e.g. cfm_waf.lua) sets a new
 	// IP decision via POST /nginx/ip. The hook receives the IP, action
-	// ("logonly"|"challenge"|"challenge_v2"|"block" — the verbatim edge tier,
+	// ("logonly"|"challenge"|"challenge_v2"|"challenge_click"|"block" — the verbatim edge tier,
 	// even where ipState stores the normalized "challenge" for a
 	// challenge_v2 push), reason (e.g. "WAF_XSS"), TTL, the per-request
 	// forensic fields (UA / Referer / Content-Type) that Lua attaches to every
@@ -3079,7 +3079,7 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad json", http.StatusBadRequest)
 		return
 	}
-	if msg.IP == "" || (msg.Action != "challenge" && msg.Action != "challenge_v2" && msg.Action != "block" && msg.Action != "logonly") {
+	if msg.IP == "" || (msg.Action != "challenge" && msg.Action != "challenge_v2" && msg.Action != wafActionClick && msg.Action != "block" && msg.Action != "logonly") {
 		http.Error(w, "bad fields", http.StatusBadRequest)
 		return
 	}
@@ -3105,17 +3105,22 @@ func (b *NginxBridge) handleIPPush(w http.ResponseWriter, r *http.Request) {
 	// (challenge_v2.go, "ChallengeV2 rung marks"). The gate reads it for web-
 	// scope verifies only. Only the web edge pushes /nginx/ip (cfm_panel.lua
 	// never does). The push's host is not needed for the mark.
-	// The OnTrigger hook below still receives the verbatim "challenge_v2" so
+	// challenge_click is the same with the button's click asked of the solve
+	// (markChallengeClickIP).
+	// The OnTrigger hook below still receives the verbatim tier so
 	// cfm.waf.log / waf_trigger history / WAFHitEvent carry the real tier
 	// (wafsec feeds on action=="block" only, so autoblock stays un-keyed).
 	// A WAF test address (WAF_TEST_IPS) keeps no state: no rung mark, no
 	// ipState. The hook below still runs (cfm.waf.log), and skips the rest.
 	wafTest := b.IsWAFTestIP(msg.IP)
 	storeAction := msg.Action
-	if msg.Action == "challenge_v2" {
+	if msg.Action == "challenge_v2" || msg.Action == wafActionClick {
 		storeAction = "challenge"
 		if !wafTest {
 			MarkChallengeV2IP(msg.IP)
+			if msg.Action == wafActionClick {
+				markChallengeClickIP(msg.IP)
+			}
 		}
 	}
 

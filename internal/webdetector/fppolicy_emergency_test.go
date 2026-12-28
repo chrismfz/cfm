@@ -346,3 +346,65 @@ func TestConfirmLine_FallbackUnderAnArm(t *testing.T) {
 		t.Errorf("confirm line: %q", l)
 	}
 }
+
+// A WAF rule at challenge_click: its push stores a plain challenge, arms v2 and asks
+// the solve for the button's click, on every web host of the IP; an unblock ends it.
+func TestVerify_WAFRuleClickAsksEvenWithInput(t *testing.T) {
+	base, capt := startVerifyServer(t)
+	resetFPPolicies(t)
+	resetChallengeV2Marks(t)
+	const ip, host = "198.51.100.40", "shop.example"
+	b := NewNginxBridge("/tmp/cfm-test-wafclick.sock", "tok", time.Minute, time.Minute)
+	got := make(chan string, 1)
+	b.SetTriggerHook(func(_, action, _ string, _ time.Duration, _, _, _ string, _ int, _, _, _, _ string, _ []int, _ string) {
+		got <- action
+	})
+	if code := postIPPush(t, b, `{"ip":"`+ip+`","action":"challenge_click","host":"other.example","uri":"/","method":"get","reason":"WAF_X","waf_rule_id":302,"ttl_sec":600}`); code != http.StatusOK {
+		t.Fatalf("push: %d", code)
+	}
+	if a := <-got; a != "challenge_click" {
+		t.Errorf("the hook got %q", a)
+	}
+	b.mu.Lock()
+	stored := b.ipState[ip].Action
+	b.mu.Unlock()
+	if stored != "challenge" || !challengeV2MarkCovers(ip, host, "web") {
+		t.Fatalf("stored %q, v2 mark %v", stored, challengeV2MarkCovers(ip, host, "web"))
+	}
+
+	input := `{"v":1,"wd":false,"ptr":12,"tch":0,"key":0,"mv":400,"hc":8,"ow":1440,"oh":900}`
+	post := verifyPoster(t, base, ip, host, confirmUA, time.Now().UTC())
+	resp := post(input, nil)
+	tok := resp.Header.Get(confirmHeader)
+	if resp.StatusCode != http.StatusForbidden || tok == "" {
+		t.Fatalf("first POST: status=%d token=%q, want 403 + a token", resp.StatusCode, tok)
+	}
+	if resp := post(input, map[string]string{confirmHeader: tok}); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("re-post without the click: status=%d", resp.StatusCode)
+	}
+	if resp := post(input, map[string]string{confirmHeader: tok, clickHeader: "1"}); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("clicked re-post: status=%d, want 303", resp.StatusCode)
+	}
+	if solved, _ := capt.counts(); solved != 1 || capt.solved[0].ConfirmArm != "waf" {
+		t.Fatalf("solved=%d arm=%q", solved, capt.solved[0].ConfirmArm)
+	}
+
+	// a policy that would spare a good bot does not stand in front of the mark
+	SetFingerprintPolicies([]FingerprintPolicy{{ID: ip, Kind: "ip", Action: "challenge_v2", Confirm: true}})
+	if arm := confirmArm("", ip); arm != "waf" {
+		t.Errorf("beside an ip policy: %q", arm)
+	}
+	clearChallengeV2Marks(ip)
+	if arm := confirmArm("", ip); arm != "ip" {
+		t.Errorf("after an unblock the policy is left: %q", arm)
+	}
+	resetFPPolicies(t)
+	if arm := confirmArm("", ip); arm != "" {
+		t.Errorf("after an unblock: %q", arm)
+	}
+	// challenge_v2 asks for no click
+	postIPPush(t, b, `{"ip":"`+ip+`","action":"challenge_v2","host":"o.example","uri":"/","method":"get","reason":"WAF_X","waf_rule_id":302,"ttl_sec":600}`)
+	if arm := confirmArm("", ip); arm != "" {
+		t.Errorf("challenge_v2: %q", arm)
+	}
+}

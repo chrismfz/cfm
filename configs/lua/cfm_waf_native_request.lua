@@ -74,7 +74,8 @@ local HIT_SAMPLE = 16
 
 local CFG, det, util, parity, clean
 -- as cfm_waf's rule_mode: anything else is `disabled`
-local ON = { logonly = true, challenge = true, challenge_v2 = true, block = true, [true] = true }
+local ON = { logonly = true, challenge = true, challenge_v2 = true, challenge_click = true, block = true, [true] = true }
+_M.ON = ON -- for tests
 local floor, type, pairs, ipairs = math.floor, type, pairs, ipairs
 
 -- What the engine's hit (its tag, the bytes it matched, its number; last, every hit of the

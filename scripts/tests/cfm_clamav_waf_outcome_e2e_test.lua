@@ -36,6 +36,7 @@ want(nil, nil, "none", nil)
 want("logonly", "WAF_T:X", "logonly", 402)
 want("challenge", "WAF_T:X", "challenge", 402)
 want("challenge_v2", "WAF_T:X", "challenge_v2", 402)
+want("challenge_click", "WAF_T:X", "challenge_click", 402)
 want("raise", nil, "off", nil)
 -- some of the WAF's rules are off for the site: "no rule matched" would mislead
 local wx = require("cfm_waf_excl")

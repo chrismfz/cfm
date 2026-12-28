@@ -599,7 +599,7 @@ is the decision log it cites, not a chat):
        `NATIVE-WAF.md`, `NATIVE-WAF-REQUEST.md`). Of a core the gain is small
        (~0.04 % on earth, `kind=prof`, 2026-12-21); it is in the time of a large body,
        the whole body, and leaving LuaJIT. Plain words are looked for in all of it since
-       2026-12-28 (427, 428, `logonly`). Next: the twins leave in groups (`edge-native/`).
+       2026-12-28 (427, 428, `logonly`), and base64 is opened in all of it (441 to 443). Next: the twins leave in groups (`edge-native/`).
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had

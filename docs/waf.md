@@ -25,10 +25,28 @@ Threat surface (shared hosting): outdated WordPress/Joomla/Drupal, vulnerable pl
 Every WAF rule produces an action:
 
 ```
-disabled (0) < logonly (1) < challenge (2) < challenge_v2 (3) < block (4)
+disabled (0) < logonly (1) < challenge (2) < challenge_v2 (3) < challenge_click (4) < block (5)
 ```
 
 `_M.check` collects every match into a `hits` array and returns the strongest action. A `block` hit short-circuits later detectors (block is the cap; a `challenge_v2` hit does **not** short-circuit). Rule order no longer affects enforcement.
+
+### The `challenge_click` mode
+
+`challenge_v2`, and the solve must also **click the page's button**, whatever input it
+reports: the first solve is asked (403, `result=v2_confirm confirm=arm v2_confirm_arm=waf`),
+and its re-post passes only with the click. The same as cfm-web's "Challenge + click", asked
+by a WAF rule (`confirmArm`, `challenge_v2.go`). For a rule that people hit too, but rarely,
+and where a script should have more to do than wait: between `challenge_v2` and `block`.
+
+- **Set it** as `"mode": "challenge_click"` (or by tag in `modes`) in `configs/cfm-waf.rules`,
+  with `engine_min` 17, or per node as `rule_<name> = "challenge_click"`.
+- The mark is per IP and lives 15 minutes, like the v2 mark beside it: in that time **every**
+  challenge the IP solves asks for the click, on any site of the node. A verified good bot is
+  not spared, as under any mark.
+- A client with a clearance is not asked again: as at `challenge_v2`, its hit is logged, or a
+  block in the high-risk families.
+- It never bans. No rule ships at it. Where a rule has a cap of its own it stays: 501 is
+  `auth_burst_direct_mode` (`challenge_v2`) at most for a direct client.
 
 ### The `challenge_v2` tier
 
@@ -1802,7 +1820,7 @@ clean but found a match past the window for), so its `both_hit` /
 `/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
 is read by rule: the others stay as shipped. `native_source = "lua"`
 (the word, not a table) takes every rule back to the Lua at once, and with it 426's
-reading past 32 KB; 427 and 428, which only the engine has, then do not run. Anything it cannot use (another word, a rule without a twin)
+reading past 32 KB; 427, 428 and 441 to 443, which only the engine has, then do not run. Anything it cannot use (another word, a rule without a twin)
 is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
 
 - **437 and 438 move together:** one detector serves both, so its Lua is spared
@@ -2126,7 +2144,7 @@ Tokens the engine writes since version 2:
 **A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
 carry a rule whose `engine_min` is above the node's engine; the engine leaves
 it out and the Lua decides it (426: within the first 32 KB, the rest is not
-read; 427 and 428: they have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
+read; 427, 428 and 441 to 443: they have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
 (`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
 (`internal/edgewaf`), never from the reason the engine prints: every rule with
 `engine_min` at most the engine's must be loaded, any other may be missing.
@@ -2201,6 +2219,30 @@ first 2, so text in front of an attack took it out of their sight.
 **Before a promotion:** read who sends the hits. An article about Linux or SQL, a saved
 snippet and a support ticket have these words too, and a long page is what goes past 32 KB.
 The family is its own so that its ban is decided apart; hold it (`hold`) at first.
+
+### Rules 441 to 443 — `rule_b64_deep_field`, `rule_b64_deep_body`, `rule_b64_deep_file`
+
+`WAF_B64_INJECT:DEEP_<kind>[_PAST]` in base64, `DEEP2_<kind>[_PAST]` in base64 twice over.
+**`logonly`** since 2026-12-28. 304 opens one layer and 338 two, of the start of a body; these
+open both in all of it, however large (cfm-edge `NATIVE-WAF.md`, "Engine 17").
+
+- **441** reads a form's fields, **442** a JSON, XML or text body (JSON's escapes undone), **443**
+  uploaded files (not inside archives).
+- **The kinds:** `PHP` (an opener, `eval(`, `$_POST[`, `base64_decode(` and their like) and 427's;
+  443 has `PHP`, `SHELL`, `PERSIST`, `FETCH` and `MINER` (`TestNativeWAFRules_DeepWords`).
+- **Where the base64 may stand:** a whole value, also with characters in it that PHP's
+  `base64_decode` skips (of files, one that is text); a string in code; a `data:` URI; folded
+  lines; the URL's alphabet.
+- As 427 and 428: no Lua behind them, the first match in the first 32 KB alone is told (and is
+  no hit where 304 or 338 has hit), `_PAST` behind it, an evidence line with `tag=` and `o=`.
+- **Not covered:** a third layer, another encoding between or around (`gzdeflate`, `str_rot13`,
+  a key), junk in base64 in the middle of a value.
+
+**Before a promotion** read who sends them: page builders and snippet plugins save PHP or
+settings in base64, optimisers `data:` scripts with `eval(` in them, a saved mail or an export
+carries what it quotes. The family is a high-risk one: at any challenge tier a cleared
+visitor's hit is a 403. A block would be the
+family's first and arm its ban: hold it (`hold`).
 
 ### Rule 417 — `rule_php_webshell_body_deep`
 
