@@ -63,6 +63,8 @@ return {
   [419] = { name = "rule_body_facts_disguise", mode = "block", hold = true },
   [420] = { name = "rule_body_facts_glued", mode = "block", hold = true },
   [426] = { name = "rule_upload_content_whole", mode = "logonly" },
+  [427] = { name = "rule_padded_field", mode = "logonly" },
+  [428] = { name = "rule_padded_body", mode = "logonly" },
   [431] = { name = "rule_php_char_pool_obfuscation", mode = "challenge_v2", hold = true },
   [434] = { name = "rule_php_superglobal_callable", mode = "challenge_v2", hold = true },
   [436] = { name = "rule_php_decode_chain", mode = "challenge_v2", hold = true },

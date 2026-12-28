@@ -25,7 +25,7 @@ State of 2026-12-28.
 | `fix` (4) | hits legitimate requests, or one part of it is ready and another is not | 201, 404, 501, 702 |
 | `delete` (1) | did not work out, or another rule does the job | 10035 |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (8) | burn-in still running | 330, 338, 339, 426, 431, 434, 436, 701 |
+| `wait` (10) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 701 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (88) | right where it is | the rest |
 
@@ -175,6 +175,8 @@ who met a challenge and left.
 | 419 | `body_facts_disguise` | block, ban held | 2026-12-16 / 2026-12-17 | 0 | 0 | 0 | 0 | none | 12 hits in the replay of 3.2 M bodies, all attacks. None since. Ban held. | keep |
 | 420 | `body_facts_glued` | block, ban held | 2026-12-23 / 2026-12-23 | 0 | 0 | 0 | 0 | none | Exact; new (2026-12-23). Ban held. | keep |
 | 426 | `upload_content_whole` | logonly | 2026-12-24 / 2026-12-24 | 0 | 0 | 0 | 0 | none | Since 2026-12-24, no hit yet. The first rule the native engine reads whole. | wait |
+| 427 | `padded_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, whole; those read 2 to 32 KB. Read who sends them (an article on Linux, a saved script) before a step up. | wait |
+| 428 | `padded_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 427, in a JSON, XML or text body. | wait |
 | 431 | `php_char_pool_obfuscation` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | No real hit ever read; it reads PHP inside a JSON or text body, which 402 / 416 do not. Challenge since 2026-12-27; a cleared client gets a 403. | wait |
 | 434 | `php_superglobal_callable` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | As 431: the shape of the common small backdoor. | wait |
 | 436 | `php_decode_chain` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | As 431. | wait |

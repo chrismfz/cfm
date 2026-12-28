@@ -270,7 +270,10 @@ local req = require("cfm_waf_native_request")
 local RULES = req.RULES
 for i = 1, 20 do
   local n, cfg = debug.getupvalue(req.init, i)
-  if n == "CFG" then cfg.bad_ua_min_score = 1 end -- every score of 201's
+  if n == "CFG" then
+    cfg.bad_ua_min_score = 1 -- every score of 201's
+    for id in pairs(cfg.native_source) do cfg.native_source[id] = "shadow" end -- compared
+  end
 end
 local fails, seen = 0, {}
 local f = assert(io.open("scripts/tests/fixtures/waf_native_twins.tsv", "rb"))

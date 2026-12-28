@@ -20,7 +20,24 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **WAF rules 427 and 428 (`WAF_PADDED`, `logonly`): an attack's words anywhere in a POST body
+  the WAF reads**, in a form's fields and in JSON, XML or text. The rules that know those words read the first
+  2 to 32 KB. cfm-edge's native engine does the search (engine 16), and there is no Lua
+  behind it: with `cfm edge waf off` these two do not exist. `docs/waf.md` "Rules 427 and 428".
+
 ### Changed
+- **cfm-edge's native engine decides the WAF's rules by default**, clean requests and hits
+  alike; CFM's Lua runs where the engine has no answer (an older cfm-edge, `cfm edge waf
+  off`, a rule it could not report) and on a sample of requests, which is compared. Verdicts,
+  modes, excludes and bans are as before, but for one: a file part that PHP does not store
+  (an empty name, or behind a part whose header stops PHP) is no longer a hit of the rules on
+  uploaded files. A check costs less CPU than
+  with the Lua alone (34 % to 96 % less on the test machine, by request).
+  `/etc/cfm/cfm_waf_config.lua` is no longer needed for it: a `native_source` there still
+  wins, by rule (`"lua"`, `"shadow"`), or for all with `native_source = "lua"`.
+- **A POST put back after a challenge is read by the native engine as well** (cfm-edge engine
+  16): rules 418, 419 and 420 now cover it, as does what 426 reads past the first 32 KB.
 - **The client's SYN comes from cfm-edge's `$cfm_syn` only.** What reads it is the same
   (`os_lie`, the group challenge, the client ledger); 4.1 million connections on the 8 nodes read
   alike in both layouts first. **Needs cfm-edge 1.31.11-20261227.231205 or newer**: on an older
