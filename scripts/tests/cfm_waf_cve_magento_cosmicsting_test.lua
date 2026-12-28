@@ -54,7 +54,7 @@ local function req(uri, body, opts)
   return {
     uri = uri, raw_uri = opts.raw or uri, args = opts.args or "", method = opts.method or "POST",
     ip = "203.0.113.7", headers = headers, body = body, cookie = "",
-    body_unread = opts.unread, body_deferred = opts.deferred,
+    body_unread = opts.unread,
   }
 end
 
@@ -178,14 +178,6 @@ clean(req(EST, poc(), { unread = true }), "panel gate, body unread")
 fires(req("/rest/all/V1/guest-carts/x/estimate-shipping-methods",
   '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "b">]><address>&a;</address>', { ct = "application/xml" }),
   "XML_ENTITY", "a REST XML body's own entity declaration")
-
--- ── Burn-in: the first pass defers the body, the second reads it ───────────
-do
-  local first = req(EST, poc(), { deferred = true })
-  clean(first, "burn-in first pass (body deferred)")
-  local second = req(EST, poc()); second.burnin_pass = true
-  fires(second, "SOURCE_DATA", "burn-in second pass")
-end
 
 -- ── With 10027 / 10028 on: the shared per-request context changes neither ─
 waf.set_rule("rule_cve_magento_polyshell", "block")

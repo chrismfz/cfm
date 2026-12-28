@@ -36,7 +36,6 @@ local function run(t)
       ["Accept"] = "*/*", ["Accept-Language"] = "el", ["Referer"] = "https://forum.example.gr/forum/",
       ["Content-Type"] = t.ct or UE, ["Content-Length"] = tostring(#body),
     },
-    burnin_pass = t.burnin,
   })
   for _, h in ipairs(hits or {}) do
     if h.waf_rule_id == 10043 then return h.reason, h.action, id, action, reason end
@@ -101,7 +100,6 @@ do
   fires({ body = body, ct = "multipart/form-data; boundary=" .. b }, "PAGE_FIELD", "multipart")
 end
 fires({ body = ROUTE .. "&pagenav%5Bpagenumber%5D=" .. urlenc(string.rep(PF .. "^", 12) .. "(1)") }, "PAGE_FIELD", "a ~30 KB body")
-fires({ body = ROUTE .. "&pagenav%5Bpagenumber%5D=" .. urlenc(PF), burnin = true }, "PAGE_FIELD", "the burn-in second pass")
 
 -- ── Forum traffic ───────────────────────────────────────────────────────────
 local MATH = "(1.5)^2 + (2.5)^2 + (3.5)^2 + (4.5)^2 + (5.5)^2 + (6.5)^2 + (7.5)^2 + (8.5)^2 + (9.5)^2"

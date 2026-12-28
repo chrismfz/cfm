@@ -1,8 +1,7 @@
 -- Rules 10021 / 10022 (CVE-2026-109618, PHP multipart OOM) through cfm.lua:
---   * 10021 is enforced in the body burn-in too: its exploit is exactly a
---     large or chunked body on `location /` (POST / to WordPress), which the
---     burn-in otherwise turns into a logonly hit — even when the body also
---     trips another (burn-in) block rule;
+--   * 10021 blocks a large or chunked body on `location /` (POST / to
+--     WordPress), its exploit's shape, also when the body trips another block
+--     rule;
 --   * 10022 (no Content-Length) fires only for a body the edge never read:
 --     one read in full first (allowlisted path, `location /`) goes upstream
 --     with a real Content-Length, so it is not the exploit there.
@@ -16,7 +15,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
+  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 local function has_log(r, word)
@@ -44,22 +43,21 @@ local function post(t)
                 read_body_error = t.read_body_error }
 end
 
--- Run twice (below): buffered bodies enforced, and in the body burn-in.
 local function cases()
 -- 10021, enforced.
 do
   local r = post{ cl = tostring(#OOM), uri = "/wp-admin/async-upload.php" }
   check(r.ok and r.exited == 403, "measured OOM body to a .php path: blocked (" .. desc(r) .. ")")
-  -- chunked on `location /`: burn-in, but 10021 is enforced there.
+  -- chunked on `location /`.
   r = post{ buffered = true }
-  check(r.ok and r.exited == 403 and r.action == "block", "chunked OOM body on `location /`: blocked in burn-in (" .. desc(r) .. ")")
-  check(r.rpcs:find("ip_push", 1, true) ~= nil, "the enforced burn-in hit is pushed (" .. r.rpcs .. ")")
+  check(r.ok and r.exited == 403 and r.action == "block", "chunked OOM body on `location /`: blocked (" .. desc(r) .. ")")
+  check(r.rpcs:find("ip_push", 1, true) ~= nil, "the hit is pushed (" .. r.rpcs .. ")")
   -- …even when the body also trips another block rule first (SQLi field).
   local mixed = empty_files(140, "--XB\r\nContent-Disposition: form-data; name=\"q\"\r\n\r\n1' UNION SELECT user_pass FROM wp_users-- -\r\n")
   r = post{ buffered = true, body = mixed }
-  check(r.ok and r.exited == 403 and r.action == "block", "OOM body + SQLi field in burn-in: still blocked (" .. desc(r) .. ")")
+  check(r.ok and r.exited == 403 and r.action == "block", "OOM body + SQLi field: still blocked (" .. desc(r) .. ")")
   -- A cleared client whose request also trips a low-risk challenge-tier rule
-  -- (XSS in the query, rule 302): the challenge used to skip the burn-in body
+  -- (XSS in the query, rule 302): the challenge used to skip such a body
   -- pass and turn into logonly for the clearance holder, so the body went
   -- upstream. 10021 must still block it.
   r = H.run{ method = "POST", uri = "/", args = "q=<script>alert(1)</script>", body = OOM, clearance = true,
@@ -67,8 +65,8 @@ do
              headers = { ["content-type"] = CT, ["user-agent"] = "Mozilla/5.0", cookie = "cfm_clearance=good" },
              vars = { http_content_type = CT, cfm_body_buffered = "1", cookie_cfm_clearance = "good" } }
   check(r.ok and r.exited == 403 and r.action == "block",
-        "cleared client + challenge-tier query + OOM body in burn-in: blocked (" .. desc(r) .. ")")
-  -- A clean multipart body in burn-in stays allowed.
+        "cleared client + challenge-tier query + OOM body: blocked (" .. desc(r) .. ")")
+  -- A clean multipart body stays allowed.
   r = post{ buffered = true, body = CLEAN }
   check(r.ok and r.exited == nil and r.action == "allow", "clean chunked multipart on `location /`: allowed (" .. desc(r) .. ")")
 end
@@ -98,7 +96,7 @@ do
   check(r.ok and r.exited == nil, "measured multipart on the same path: allowed (" .. desc(r) .. ")")
 end
 end
-H.both_body_modes(cases)
+cases()
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

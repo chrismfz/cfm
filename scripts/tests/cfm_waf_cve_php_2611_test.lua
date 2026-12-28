@@ -231,41 +231,14 @@ do
   hit, reason, act = rule_of(req("GET", "", { Authorization = "Basic " .. string.rep("A", 9000), ["User-Agent"] = "Mozilla/5.0" }))
   check(act == "block" and type(reason) == "string" and reason:find("BASIC_OVERSIZE", 1, true) ~= nil,
         "shipped: BASIC_OVERSIZE blocks (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
-  -- cfm.lua's body burn-in second pass (a chunked / large POST /) enforces
-  -- only BURNIN_ENFORCE_IDS and ends at the first block, so 10031 / 10033
-  -- must be the first block there, ahead of 305 too.
-  local function burnin(c) c.burnin_pass = true; return c end
-  hit, reason, act, rid = rule_of(burnin(req("POST", exploit, { ["User-Agent"] = "python-requests/2.31" })))
-  check(act == "block" and rid == "10031", "burn-in pass: the advisory request is 10031's (got " .. tostring(reason) .. " / " .. tostring(rid) .. ")")
-  local desync = field("a", "1") .. GARBLED .. string.rep("A", 6000) .. "\r\n" .. CLOSE
-  hit, reason, act, rid = rule_of(burnin(req("POST", desync, { ["User-Agent"] = "Mozilla/5.0" })))
-  check(act == "block" and rid == "10033", "burn-in pass: GARBLED_STOP is 10033's block (got " .. tostring(reason) .. " / " .. tostring(rid) .. ")")
-  -- the late slot does not run again in that pass: one 10033 hit only
+  -- one 10033 hit only
   do
-    local _, _, _, _, bhits = waf.check(burnin(req("POST", field("a", "1") .. CLOSE,
-      { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" })))
-    local n = 0
-    for _, h in ipairs(bhits or {}) do if tostring(h.waf_rule_id) == "10033" then n = n + 1 end end
-    check(n == 1, "burn-in pass: 10033 recorded once (got " .. n .. ")")
     local _, _, _, _, nhits = waf.check(req("POST", field("a", "1") .. CLOSE,
       { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" }))
-    n = 0
+    local n = 0
     for _, h in ipairs(nhits or {}) do if tostring(h.waf_rule_id) == "10033" then n = n + 1 end end
-    check(n == 1, "normal pass: 10033 recorded once (got " .. n .. ")")
+    check(n == 1, "10033 recorded once (got " .. n .. ")")
   end
-  -- NO_BOUNDARY blocks there too; a logonly tag stays logonly
-  hit, reason, act, rid = rule_of(burnin(req("POST", field("a", "1") .. CLOSE, { ["Content-Type"] = "multipart/form-data", ["User-Agent"] = "Mozilla/5.0" })))
-  check(act == "block" and rid == "10033", "burn-in pass: NO_BOUNDARY blocks (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
-  hit, reason, act = rule_of(burnin(req("POST", field("a", "1") .. GARBLED .. "zz\r\n" .. field("b", "2") .. CLOSE, { ["User-Agent"] = "Mozilla/5.0" })))
-  check(act == "logonly", "burn-in pass: GARBLED_STOP_SMALL stays logonly (got " .. tostring(reason) .. " / " .. tostring(act) .. ")")
-end
--- cfm.lua enforces them in the burn-in pass
-do
-  local f = assert(io.open("configs/lua/cfm.lua"))
-  local src = f:read("*a"); f:close()
-  local list = src:match("local BURNIN_ENFORCE_IDS = (%b{})")
-  check(list and list:find('["10031"] = true', 1, true), "BURNIN_ENFORCE_IDS lists 10031")
-  check(list and list:find('["10033"] = true', 1, true), "BURNIN_ENFORCE_IDS lists 10033")
 end
 
 if fails > 0 then

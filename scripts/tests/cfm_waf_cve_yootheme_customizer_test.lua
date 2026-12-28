@@ -44,7 +44,7 @@ local function run(t)
   local _, _, _, action, hits, id = waf.check({
     uri = uri, args = args, raw_uri = uri .. (args ~= "" and ("?" .. args) or ""),
     method = t.method or "POST", ip = "203.0.113." .. (n % 250 + 1), host = "shop.example.gr", body = b,
-    cookie = t.cookie or "", burnin_pass = t.burnin,
+    cookie = t.cookie or "",
     headers = {
       ["User-Agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0 Safari/537.36",
       ["Accept"] = t.accept or "text/html,*/*;q=0.8", ["Accept-Language"] = "el", ["Referer"] = "https://shop.example.gr/",
@@ -133,7 +133,6 @@ do
   local mp = "--b1\r\nContent-Disposition: form-data; name=\"customizer\"\r\n\r\n" .. b .. "\r\n--b1--\r\n"
   fires({ body = mp, ct = "multipart/form-data; boundary=b1" }, "CALL", "a multipart body")
 end
-fires({ body = body(layout()), burnin = true }, "CALL", "the burn-in second pass")
 -- Cut by the edge before `call`: the opener is enough.
 do
   local whole = body(layout({ data = WRITE .. " # " .. ("x"):rep(40000) }))
