@@ -26,7 +26,7 @@ import (
 // (default 30 min, at most 6 h, never past the arm's). While it holds, the
 // vhost's challenge has no client exemption:
 //   - cfm.lua Step 0 withdraws the bypass of the crawler ("1") prefixes for a
-//     locked host (cfm_lockdown.lua, fed from /nginx/lockdown). CDN prefixes
+//     locked host (cfm_tables.lua, from the edge tables). CDN prefixes
 //     ("2", QUIC.cloud) keep it: their requests are a site's visitors;
 //   - handleDecision skips the good-bot downgrade, Access-Control and the
 //     exclude-file lift;
@@ -207,7 +207,7 @@ func (b *NginxBridge) vhostLockedDown(host string, now time.Time) bool {
 }
 
 // handleLockdownFeed serves the active lockdowns to the edge
-// (configs/lua/cfm_lockdown.lua, polled every few seconds): {"hosts":
+// (its Lua from before 2026-12-29, polled every few seconds): {"hosts":
 // {"<host>": <expiry unix>}}. Each entry carries its expiry, so the edge stops
 // honouring it on time even if a later poll fails. An explicit
 // Content-Length, as the minimal Lua cosocket reader needs (handleCacheConfig).

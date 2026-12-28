@@ -30,24 +30,6 @@ const GeoDirective = "cfm_geo_table"
 // one build earlier; CFM needs both.
 const GeoSymbol = "cfm_native_status_v1"
 
-// TablesDropIn is what cfm-edge.conf includes as /etc/cfm-edge/cfm-tables.con[f]
-// (absent = off), and TablesDirective the directive it holds (`cfm edge tables
-// on`; cfm-edge NATIVE-TABLES.md).
-const (
-	TablesDropIn    = "/etc/cfm-edge/cfm-tables.conf"
-	TablesDirective = "cfm_tables"
-
-	// TablesNativeLine makes cfm-edge's answers decide (`cfm edge tables native
-	// on`): a constant cfm_tables.lua reads. Without it they are compared only.
-	TablesNativeLine = "map 1 $cfm_tables_native { default on; }"
-)
-
-var tablesNativeRe = regexp.MustCompile(`(?s)\bmap\s+\S+\s+\$cfm_tables_native\s*\{\s*default\s+"?on"?\s*;\s*\}`)
-
-// TablesNative reports whether conf makes cfm-edge's answers decide
-// (TablesNativeLine, outside a comment).
-func TablesNative(conf []byte) bool { return tablesNativeRe.MatchString(uncommented(conf)) }
-
 // Tables is the native module's own account of the edge tables, in the worker
 // that was asked.
 type Tables struct {
@@ -55,38 +37,33 @@ type Tables struct {
 	Loaded *struct {
 		Seq     uint64 `json:"seq"`
 		Written int64  `json:"written"`
-		At      int64  `json:"at"` // when that worker read it
+		At      int64  `json:"at"`    // when that worker read it
+		Spare   bool   `json:"spare"` // from edgetables.SparePath
 	} `json:"loaded"`
 	Trouble *string `json:"trouble"` // why the file on disk is not loaded
 }
 
-// TablesSeen is how cfm-edge's answers compare with the Lua's, by list, since
-// the edge's start (cfm_tables.lua).
+// TablesSeen counts cfm-edge's answers by list since the edge's start
+// (cfm_tables.lua). Native: this cfm-edge has the functions (nil: a Lua from
+// before 2026-12-29).
 type TablesSeen struct {
-	By       string      `json:"by"` // who decides in the worker that was asked: native or lua ("" from T1's Lua)
+	Native   *bool       `json:"native"`
 	Since    int64       `json:"since"`
-	DifferAt int64       `json:"differ_at"`
+	NoneAt   int64       `json:"none_at"` // the last time cfm-edge had no such list
 	Ban      TablesCount `json:"ban"`
 	Revoked  TablesCount `json:"revoked"`
 	Lockdown TablesCount `json:"lockdown"`
 	Deny     TablesCount `json:"deny"`
-	FP       TablesCount `json:"fp"` // the fingerprint policies, the id included
+	FP       TablesCount `json:"fp"` // the fingerprint policies
 	UA       TablesCount `json:"ua"` // the user-agent emergency rules
 }
 
-// TablesCount: Yes, both have the client; Neither (counted by 64 per worker);
-// Once, a difference seen for the first time (the two copies are not taken at
-// one moment); Differ, one that lasted 15 s or more; None, cfm-edge has no such
-// list; Unsure, a country or ASN it needs is not known. Where cfm-edge decides, FP
-// and UA have Yes (a policy or a rule that applied) and None only: nobody else is
-// asked.
+// TablesCount: Yes, an entry applied; None, cfm-edge had no such list; Unsure, a
+// deny needs a country or an ASN that was not known.
 type TablesCount struct {
-	Yes     int64 `json:"yes"`
-	Neither int64 `json:"neither"`
-	Once    int64 `json:"once"`
-	Differ  int64 `json:"differ"`
-	None    int64 `json:"none"`
-	Unsure  int64 `json:"unsure"`
+	Yes    int64 `json:"yes"`
+	None   int64 `json:"none"`
+	Unsure int64 `json:"unsure"`
 }
 
 // GeoOn reports whether conf holds the directive outside a comment.
@@ -284,28 +261,6 @@ type Decides struct {
 	NoneAt int64  `json:"none_at"`
 }
 
-// ClientDeny is the edge's own match of the armed client denies
-// (cfm_client_deny.lua): the list of the worker that was asked, and the node's
-// counts since the edge's start. Mode is "" until that worker has a list.
-type ClientDeny struct {
-	Mode       string  `json:"mode"`
-	Set        string  `json:"set"`
-	Entries    int64   `json:"entries"`
-	ASNEntries bool    `json:"asn_entries"`     // an ASN is among them
-	CCEntries  bool    `json:"country_entries"` // a country is among them
-	OKAt       float64 `json:"ok_at"`           // when the daemon last confirmed the list
-	Failed     bool    `json:"failed"`
-	Waiting    bool    `json:"waiting"`   // the daemon answered that it has no policies yet
-	DifferAt   int64   `json:"differ_at"` // the last disagreement
-	Since      int64   `json:"since"`
-	Denied     int64   `json:"denied"`
-	AgreeDeny  int64   `json:"agree_deny"`
-	AgreeNone  int64   `json:"agree_none"`
-	EdgeOnly   int64   `json:"edge_only"`
-	DaemonOnly int64   `json:"daemon_only"`
-	Unsure     int64   `json:"unsure"`
-}
-
 // FP counts the TLS connections with cfm-edge's own ClientHello fingerprints and
 // without, since the edge's start, by their first request (cfm_native.lua
 // fp_count). Seen is counted by 16 per worker. Panel: the panel ports. Q: qtp,
@@ -358,7 +313,6 @@ type Stats struct {
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
-	ClientDeny  *ClientDeny `json:"client_deny"`
 	FP          *FP         `json:"fp_seen"`
 	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua

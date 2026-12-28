@@ -1,21 +1,27 @@
 package webdetector
 
 // The edge tables (internal/edgetables; cfm-edge NATIVE-TABLES.md): one file
-// with every list cfm-edge's Lua asks this bridge for, for cfm-edge itself to
-// answer from. Phase T0: written here, read by nothing but `cfm edge tables`.
+// with every list the edge needs, for cfm-edge itself to answer from. Nothing
+// else tells it: the Lua that polled this bridge for them is gone
+// (edge-native/0007-edge-lists). Its routes (/nginx/edgeban, clientdeny,
+// lockdown, clearance/revoked, fppolicy) stay for one release, for the workers of
+// an edge whose reload failed.
 //
-// The lists are the ones the Lua gets, read where its feeds read them
-// (edge_ban_feed.go, client_deny_feed.go, fppolicy.go, vhost_lockdown.go,
-// clearance_revoke.go, ua_emergency.go), so that the two can be compared. The
-// edge bans come from the store itself, not from the journal the Lua's polls
-// keep: that one is built for the size the Lua's dict reports, and a build from
-// here would hand the next poll a list for another size.
+// A write that fails (a full disk) goes to a second file in /run, which
+// cfm-edge reads too and prefers while it is the newer (`spare=`): an unblock
+// must reach the edge then too.
+//
+// The lists are read where those feeds read them (edge_ban_feed.go,
+// client_deny_feed.go, fppolicy.go, vhost_lockdown.go, clearance_revoke.go,
+// ua_emergency.go). The edge bans come from the store itself, not from the
+// journal the polls keep: that one is built for the size a poll reports.
 //
 // A source that cannot answer yet (the edge bans before their first
 // reconcile, the policies before the first pull) keeps what the file had, with
 // the time it was last confirmed: a daemon's restart empties nothing.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -45,15 +51,20 @@ const (
 // edgeTablesState is the file as this process last left it: one for all
 // bridges, since a config reload's new bridge goes on from the old one's.
 type edgeTablesState struct {
-	mu     sync.Mutex
-	path   string
-	last   *edgetables.Tables // nil: none, or not usable
-	file   []byte
-	failed string // the last error logged, without its temp file's name
-	left   int    // entries without a form in the file, as last logged
+	mu          sync.Mutex
+	path        string
+	last        *edgetables.Tables // nil: none, or not usable
+	file        []byte
+	failed      string // the last error logged, without its temp file's name
+	spareFailed bool
+	left        int // entries without a form in the file, as last logged
 }
 
 var edgeTables edgeTablesState
+
+// edgeTablesSpare: where the file goes while it cannot be written in its place
+// ("" in the tests: nowhere).
+var edgeTablesSpare = edgetables.SparePath
 
 // edgeTablesWanted: there is an edge to read them (a seam for tests).
 var edgeTablesWanted = func() bool {
@@ -286,11 +297,27 @@ func (b *NginxBridge) writeEdgeTables(ctx context.Context, path string, m edgeTa
 	if err := installEdgeTables(path, file); err != nil {
 		if why := errCause(err); s.failed != why {
 			s.failed = why
-			logging.Logf("[edge-tables] cannot write: %v", err)
+			logging.Logf("[edge-tables] cannot write: %v; writing %s until it can", err, cmp.Or(edgeTablesSpare, "nothing"))
 		}
-		return false
+		if edgeTablesSpare == "" {
+			return false
+		}
+		if err := installEdgeTables(edgeTablesSpare, file); err != nil {
+			if !s.spareFailed {
+				logging.Logf("[edge-tables] cannot write that either: %v: cfm-edge goes on with the last lists", err)
+			}
+			s.spareFailed = true
+			return false
+		}
+		s.spareFailed = false
+		s.last, s.file = t, file
+		return true
 	}
 	if s.failed != "" {
+		s.spareFailed = false
+		if edgeTablesSpare != "" {
+			_ = os.Remove(edgeTablesSpare) // the older of the two from now on
+		}
 		s.failed = ""
 		logging.Logf("[edge-tables] written again")
 	}

@@ -2,8 +2,7 @@
 # cfm-edge-waf-guard.sh — keep a drop-in away from a cfm-edge that does not
 # know its directive: the native WAF engine's (`cfm_waf_rules`, cfm-edge
 # NATIVE-WAF.md) and the country and ASN table's (`cfm_geo_table`,
-# NATIVE-GEO.md), the edge tables' (`cfm_tables` in cfm-tables.conf, by
-# `cfm edge tables on`; NATIVE-TABLES.md), and the fingerprints' switch (`cfm_fp off;` in
+# NATIVE-GEO.md), and the fingerprints' switch (`cfm_fp off;` in
 # cfm-fp.conf, which only an operator writes; NATIVE-FP.md).
 #
 # `cfm edge waf on` writes /etc/cfm-edge/cfm-waf.conf and `cfm edge geo on`
@@ -11,7 +10,7 @@
 # cfm-geo.con[f]. An older cfm-edge refuses the whole config for them, so a
 # downgrade would leave the edge DOWN at its next cold start (and every reload
 # failing). Whether a binary knows a directive is told by a symbol it exports
-# (cfm_waf_v1, cfm_native_status_v1, cfm_tables_ban_v1, ngx_ssl_cfm_client_hello_hook). Without it this script moves the drop-in
+# (cfm_waf_v1, cfm_native_status_v1, ngx_ssl_cfm_client_hello_hook). Without it this script moves the drop-in
 # aside (<name>.disabled, which the glob does not match), so the edge starts
 # without that part; the Lua (the geo table: the daemon) does its work, as it
 # does without the drop-in.
@@ -28,7 +27,7 @@
 # It changes nothing when it cannot tell (no binary, an unreadable binary or
 # drop-in): an unknown is not a decision. It always exits 0.
 #
-# Test seams: CFM_WAF_DROPIN, CFM_GEO_DROPIN, CFM_TABLES_DROPIN, CFM_FP_DROPIN, CFM_EDGE_BIN.
+# Test seams: CFM_WAF_DROPIN, CFM_GEO_DROPIN, CFM_FP_DROPIN, CFM_EDGE_BIN.
 
 set -u
 
@@ -113,6 +112,5 @@ guard() {
 
 guard "${CFM_WAF_DROPIN:-/etc/cfm-edge/cfm-waf.conf}" cfm_waf_rules cfm_waf_v1 "cfm edge waf"
 guard "${CFM_GEO_DROPIN:-/etc/cfm-edge/cfm-geo.conf}" cfm_geo_table cfm_native_status_v1 "cfm edge geo"
-guard "${CFM_TABLES_DROPIN:-/etc/cfm-edge/cfm-tables.conf}" cfm_tables cfm_tables_ban_v1 "cfm edge tables"
 guard "${CFM_FP_DROPIN:-/etc/cfm-edge/cfm-fp.conf}" cfm_fp ngx_ssl_cfm_client_hello_hook ""
 exit 0

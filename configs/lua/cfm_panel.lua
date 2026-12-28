@@ -194,14 +194,14 @@ local function panel_touch_ok(ip, host, scope, ttl_sec)
 end
 
 -- NATIVE: cfm-edge's own country and ASN (cfm_native.lua), and an armed client
--- deny matched from them and the daemon's list (cfm_client_deny.lua), as at
+-- deny matched from them and the daemon's list (cfm_tables.lua), as at
 -- cfm.lua Step 3. It refuses only under [webdetector] EDGE_CLIENT_DENY =
 -- enforce; else, and in any doubt (a country or an ASN is known here only
 -- where `cfm edge geo native on`), the daemon's decision below is the answer.
 local ok_native, native = pcall(require, "cfm_native")
 if not ok_native or type(native) ~= "table" then native = nil end
-local ok_cdeny, client_deny = pcall(require, "cfm_client_deny")
-if not ok_cdeny or type(client_deny) ~= "table" then client_deny = nil end
+local ok_tables, tables = pcall(require, "cfm_tables")
+if not ok_tables or type(tables) ~= "table" then tables = nil end
 
 -- The client's country as cfm-edge's table has it. "": not known here, or no
 -- record: the daemon looks it up, as it did before this.
@@ -216,11 +216,11 @@ end
 -- at a policy, so does this; where the self check fails, it refuses nobody. (A
 -- missing ignore file reads as an empty list, as on the web: cfm_selfip.lua.)
 local function panel_client_deny(ip, country)
-    if not client_deny or panel_bridge_cfg.fp_policy == false then return nil end
+    if not tables or panel_bridge_cfg.fp_policy == false then return nil end
     if (panel_bridge_cfg.waf_test_ips or {})[ip] then return nil end
     local oks, self = pcall(function() return require("cfm_selfip").is_self_origin(ip) end)
     if not oks or self ~= false then return nil end
-    local okd, v = pcall(client_deny.deny, ip, country, native and native.asn or nil)
+    local okd, v = pcall(tables.deny, ip, country, native and native.asn or nil)
     return okd and v == true or nil
 end
 
@@ -256,9 +256,6 @@ local function panel_decision_probe(ip, host, uri, method, ua, scope, enforce)
                                   method, ngx.var.scheme or "https", ua, country, scope)
     end)
     if not okd or type(d) ~= "table" then return end
-    if client_deny and panel_bridge_cfg.fp_policy ~= false then
-        pcall(client_deny.compare, ip, country, native and native.asn or nil, d)
-    end
     local ipa = d.ip_action or "allow"
     local vha = d.vhost_action or "allow"
     local ra  = d.rule_action
@@ -1339,8 +1336,7 @@ end
 --     step — off means zero per-request cost here, exactly like Step 0c.
 --   * Self / IGNORE_NETS clients never reach the lookup (panel_is_self, same
 --     predicate the panel WAF uses), the tuple comes from the panel port's
---     OWN handshake ($cfm_tls_tuple — unspoofable), the lookup reuses the shared
---     cfm_fppolicy cache dict + the panel's bridge client, and everything is
+--     OWN handshake ($cfm_tls_tuple — unspoofable), and everything is
 --     pcall'd + fail-open: a module/bridge fault can never lock the panel.
 -- (panel_bridge_cfg is never nil — defaulted above — so the global-kill test
 -- is just "the daemon did not publish fp_policy = false"; an old bridge file
@@ -1352,18 +1348,8 @@ if fp_mode ~= "off"
     local ok_fp, fp_act, fp_id = pcall(function()
         if panel_is_self(client_ip) then return nil, nil end
         local raw = require("cfm_tlsfp").value()
-        if not raw then return nil, nil end
-        return require("cfm_fppolicy").lookup({
-            raw = raw,
-            -- Same dedicated dict the web edge uses (http-level, shared across
-            -- server blocks); decisions dict only on upgrade lag.
-            sh  = ngx.shared.cfm_fppolicy or ngx.shared.cfm_decisions,
-            rpc = function(path)
-                if not panel_decision then return nil, "no bridge client" end
-                return panel_decision:rpc("fppolicy", "GET", path, nil,
-                    { ip = client_ip, host = normalized_host })
-            end,
-        })
+        if not raw or not tables then return nil, nil end
+        return tables.fp(raw)
     end)
     if ok_fp and fp_act == "deny" then
         if fp_mode == "enforce" then

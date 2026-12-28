@@ -1,6 +1,6 @@
 # Who an armed client deny covers: internal/webdetector/client_deny_feed_test.go
-# (the daemon's answer, ClientPolicy) and scripts/tests/cfm_client_deny_test.lua
-# (the edge's, from the daemon's own feed) read the same lines.
+# (the daemon's answer, ClientPolicy) and 
+# the edge's Lua before 2026-12-29 (edge-native/0007-edge-lists) read the same lines.
 #   P <kind> <target> <action> <expires in seconds, 0: never>
 #   F <country|asn|net> <target> <expires in seconds, 0: never>: the daemon's feed
 #   C <ip> <country, -: unknown> <asn, 0: no record, -: unknown> <deny | no | ask>

@@ -87,7 +87,7 @@ The key is the UA's first token (`curl`, `facebookexternalhit`), or, for a
 `(...)` groups (`meta-externalagent` from Meta's Chrome-UA crawler,
 `googlebot` from Googlebot desktop AND smartphone); a browser is `mozilla`.
 So a rule on `googlebot` or `bingbot` also covers that engine's mobile
-crawler. The daemon (`NormalizeUA`) and the edge (`cfm_ua_emergency.lua`)
+crawler. The daemon (`NormalizeUA`) and the edge (cfm-edge's `modules/cfm_tables`)
 compute it the same way (`scripts/tests/fixtures/ua_norm.txt`).
 
 ```bash

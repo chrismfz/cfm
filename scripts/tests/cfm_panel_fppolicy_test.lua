@@ -1,6 +1,6 @@
 -- Tests cfm_panel.lua's step 2f: the panel-port consult of the fleet-armed
 -- fingerprint policy (docs/challenge.md §2.4 — an operator-armed fp `deny` covers
--- :2083/:2087/:2096 too). Fakes cfm_tlsfp + cfm_fppolicy and pins:
+-- :2083/:2087/:2096 too). Fakes cfm_tlsfp + cfm_tables and pins:
 --   1) enforce + armed deny → hard 403 BEFORE the human-entry challenge;
 --   2) logonly + armed deny → `logonly=would_deny` line, flow unchanged;
 --   3) challenge/challenge_v2 fingerprints are OBSERVE-ONLY on panel ports
@@ -23,17 +23,17 @@ local function install_fakes()
   package.loaded["cfm_tlsfp"] = {
     value = function() return "771,4865-4866,23-65281,29-23-24,0" end,
   }
-  package.loaded["cfm_fppolicy"] = {
-    lookup = function(deps)
-      lookups[#lookups + 1] = deps
+  package.loaded["cfm_tables"] = {
+    deny = function() return nil end,
+    fp = function(raw)
+      lookups[#lookups + 1] = raw
       if fp_answer then return fp_answer.action, fp_answer.id end
       return "", nil
     end,
   }
   -- cfm_waf ABSENT: 2e never runs, so its lines can't confuse assertions.
   package.preload["cfm_waf"] = function() error("absent for fppolicy test") end
-  -- cfm_decision ABSENT: step 2f's rpc closure is unused (cfm_fppolicy is
-  -- faked wholesale) and the decision probe stays a no-op.
+  -- cfm_decision ABSENT: the decision probe stays a no-op.
   package.preload["cfm_decision"] = function() error("absent for fppolicy test") end
   package.loaded["cfm_bridge_cfg"] = {
     get = function()
@@ -109,7 +109,7 @@ local function run(opts)
   package.preload["cfm_waf"] = nil
   package.preload["cfm_decision"] = nil
   package.loaded["cfm_tlsfp"] = nil
-  package.loaded["cfm_fppolicy"] = nil
+  package.loaded["cfm_tables"] = nil
   package.loaded["cjson.safe"] = nil
   package.loaded["cfm_bridge_cfg"] = nil
   package.loaded["cfm_clearance"] = nil

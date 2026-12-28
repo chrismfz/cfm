@@ -478,54 +478,16 @@ never imports from nft. The store persists in `/var/lib/cfm/edgeban.json`
 (one writer at a time) and answers nothing until the first reconcile after a
 start.
 
-**Enforcement at the edge.** `cfm_edgeban.lua` keeps the edge's own copy of
-the list, pulled from `GET /nginx/edgeban` (`edge_ban_feed.go`). The daemon
-keeps what the edge should hold (every address the store answers, less
-`IGNORE_IPS`, capped at 20 000) and a numbered journal of the changes to it
-(the last 4 096; an epoch per daemon start). It resyncs that list against
-the store only when the store's version moves (a write, a reconcile that
-changed something, a switch) or after 5 minutes: an idle poll is a version
-compare. An expiry alone does not move it: the edge drops an entry at its
-expiry by itself (the dict TTL), and the next resync deletes it from the
-list. A resync checks each ban against the nft allow sets merged into sorted
-intervals and searched, not scanned (a linear scan over ~23 000 bans took
-100-150 ms per resync on a busy node). The edge sends its position (`epoch`,
-`seq`) and gets the changes since (`set` / `del`), so a poll costs what
-changed; the whole list comes on its first poll, after a daemon restart,
-when it is further behind than the journal reaches, and every 10 minutes (a
-consistency check). A store that has not reconciled since a start replies
-`{"ready":false}` and the edge keeps its copy; a store CLEARED after three
-failed nft reads (the table gone after `cfm disable`) publishes an empty
-list, so the edge drops its copy.
-
-One worker at a time (a dict lock held while a poll is in flight) polls
-every 5 s from a timer started by any `cfm.lua` request. The list lives in
-two slots of the `cfm_edgeban` dict, each value the id of the whole list it
-belongs to: a whole list is written into the other slot and `eb:cur` flips
-to it in one set, so a lookup never sees half a list and a leftover never
-matches; changes are written into the live slot. Each entry lives as long
-as its ban (a permanent one has no TTL), as in nft, so a daemon outage does
-not lift bans at the edge. Two copies of the list must fit the dict (400
-bytes an entry, measured on nginx 1.24): a write into a full dict evicts the
-least recently used keys, the leftovers of older lists; past that size
-evictions would reach live entries silently (back with the next whole list),
-and a lost `eb:cur` makes the next poll ask for one. So every poll reports
-what fits (`cap=`, from the dict's capacity) and the daemon caps the list
-there, keeping the longest bans (permanent first); an edge that reports
-nothing (older Lua, the `cfm_decisions` fallback) gets the 16m dict's
-20 000. The reference confs carry 64m (~83 k): with 7-day WAF bans a busy
-node held 58 k (earth, 2026-11-25), and under the old fixed 20 000 cap two
-thirds of them never reached its edge. `cfm debug` / the bridge status show
-`cap` and `left_out`.
-
-The daemon keeps the published list current from the store's change log
-(`edgeban.ChangesSince`): a ban, an unban or a reconcile's drop is applied
-by looking up those keys only. The whole list is rebuilt on the first poll,
-on a change that moves every answer (the allow sets, `EDGE_BAN`, the
-trusted proxies, readiness), on a cap change, on a new ban while bans are
-left out, and every 5 minutes; before, every ban rebuilt it (453 times in 3
-hours on earth, ~150 ms each). An IPv4-mapped peer is looked
-up as IPv4.
+**Enforcement at the edge.** cfm-edge answers from the file the daemon writes
+(`internal/webdetector/edge_tables.go`, `cfm edge tables`; cfm-edge
+`NATIVE-TABLES.md`): every address the store answers, less `IGNORE_IPS`, 200,000
+at most (the longest bans kept). It is written within a second of a change and
+read a second later, and renewed every minute. Each entry carries its expiry,
+so a daemon outage does not lift bans at the edge, as in nft. A store that has
+not reconciled since a start keeps the file's bans; a store CLEARED after three
+failed nft reads (the table gone after `cfm disable`) writes none. An IPv4-mapped
+peer is looked up as IPv4. (Until 2026-12-29 the edge's Lua polled `GET
+/nginx/edgeban` into a shared dict: `edge-native/0007-edge-lists`.)
 
 `cfm.lua` checks it in **Step 0e**, right after the static IP/CIDR bypass
 (`cfm_bypass_ip`, the crawler / CDN list) and before every other exemption:
@@ -533,10 +495,8 @@ the panel targeted bypass, the local-origin bypass, `/.well-known/` (0a1),
 the cPanel proxy-subdomain passthrough (0d), the clearance cookie (2b) and
 the decision's cached clean allows (up to 90 s). A new exemption step goes
 AFTER it. The static-asset locations, which skip `cfm.lua`, call
-`cfm_edgeban.static_gate()` before the Site Cache gate. On a proxied request
-it is two dict gets; on a direct one, a variable compare. A ban or unban
-reaches the edge within one poll (5 s plus the RPC). `cfm_edgeban_test.lua`
-pins the module and where `cfm.lua` and both confs call it.
+`cfm_edgeban.static_gate()` before the Site Cache gate. A ban or unban
+reaches the edge within about 2 s. `cfm_tables_test.lua` pins the module.
 
 **Not covered:** the panel ports (2083/2087/2096), the challenge page and
 `/__cfm_verify`, `/cpanelwebcall` and `/cfm-admin`, which skip `cfm.lua` and

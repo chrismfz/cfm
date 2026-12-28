@@ -34,7 +34,7 @@ func TestCLIHelpWordsCallNothing(t *testing.T) {
 		geo:     func(string, geoOpts) int { fail("geo"); return 0 },
 	}
 	for _, h := range []string{"-h", "--help", "help"} {
-		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "own", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}, {"geo"}, {"geo", "status"}, {"geo", "check"}, {"geo", "check", "--asn"}, {"geo", "build"}, {"geo", "build", "--accept-shrink"}, {"geo", "on"}, {"geo", "off"}, {"geo", "native"}, {"geo", "native", "on"}, {"geo", "native", "off"}, {"tables"}, {"tables", "status"}, {"tables", "on"}, {"tables", "off"}, {"tables", "native"}, {"tables", "native", "on"}, {"tables", "find"}, {"tables", "find", "192.0.2.1"}} {
+		for _, pre := range [][]string{{}, {"status"}, {"web"}, {"ipv6"}, {"ipv6", "status"}, {"ipv6", "on"}, {"ipv6", "off"}, {"ipv6", "on", "cfm-edge"}, {"body"}, {"body", "status"}, {"body", "on"}, {"body", "off"}, {"body", "default"}, {"certs"}, {"certs", "status"}, {"certs", "own", "off"}, {"waf"}, {"waf", "status"}, {"waf", "on"}, {"waf", "off"}, {"geo"}, {"geo", "status"}, {"geo", "check"}, {"geo", "check", "--asn"}, {"geo", "build"}, {"geo", "build", "--accept-shrink"}, {"geo", "on"}, {"geo", "off"}, {"geo", "native"}, {"geo", "native", "on"}, {"geo", "native", "off"}, {"tables"}, {"tables", "status"}, {"tables", "on"}, {"tables", "find"}, {"tables", "find", "192.0.2.1"}} {
 			out.Reset()
 			args := append(append([]string{}, pre...), h)
 			want := "cfm edge [status]"

@@ -775,7 +775,7 @@ family/rule arming table and the decision records:
   /64, in its own set `block_v6_clients`; the kernel L3/L4 autoblock stays per
   address, its source can be spoofed) and hands the element they return to
   `edgeban.BanElem`; an unblock also calls `firewall.RemoveClientNet` and
-  `ttlban.ForgetClient`. The edge checks its copy (`cfm_edgeban.lua`) at cfm.lua
+  `ttlban.ForgetClient`. The edge checks its copy (`cfm_edgeban.lua`, from the file of `edge_tables.go`) at cfm.lua
   Step 0e, before every exemption but the static IP/CIDR bypass: **a new
   exemption step goes AFTER it**, or a banned proxied client walks through.
   `[webdetector] EDGE_BAN_MODE` = `enforce` (default) | `log`; kill switch
@@ -912,7 +912,7 @@ Since 2026-12-15 they take `deny` too (operator decision: an EMERGENCY lever
 from cfm-web, always with an expiry; a deny is a decision-path block that no
 per-IP entry, solved-ok state or exemption softens, and a cleared client meets
 it at `cfm.lua` Step 2b, only while a client deny is armed. The edge matches a
-deny itself first (`cfm_client_deny.lua`, from the daemon's list;
+deny itself first (cfm-edge, from the daemon's file, `cfm_tables.lua`;
 `EDGE_CLIENT_DENY`, default `enforce` since 2026-12-25) and in any doubt asks
 the daemon, at Step 2b through `/nginx/ippolicy`; it also refuses the panel ports' logins, and its
 403s, logged `up=cfm_block_policy`, are skipped by the 403 counters,
