@@ -81,7 +81,7 @@ local floor, type, pairs, ipairs = math.floor, type, pairs, ipairs
 -- What the engine's hit (its tag, the bytes it matched, its number; last, every hit of the
 -- request by rule) is as the twin's answer; nil: a gate that stays in Lua says no.
 local function same(tag) return tag end
-local function path(_, value) return "PATH:" .. value end
+local function path(tag, value) return tag .. ":" .. value end
 -- `<tag><sep><number>`, of a hit that has one
 local function counted(sep)
   return function(tag, _, _, n) return n > 0 and tag .. sep .. n or tag end
@@ -175,7 +175,7 @@ local RULES = {
     return tag
   end,
   [702] = same,
-  -- the request as a whole; 329 and 333, 10018 and 10020, 10034 and 10035 have one twin a
+  -- the request as a whole; 329 and 333, 10018 and 10020 have one twin a
   -- pair, whose answer is one of the two's
   [329] = same,
   -- a shop's product export, sent by WP All Import's own screen
@@ -208,7 +208,6 @@ local RULES = {
   [10029] = same,
   [10030] = same,
   [10034] = same,
-  [10035] = same,
   [10036] = same,
   [10037] = same,
   [10042] = function(tag) return tag == "OVERSIZE_WP_LOGGED_IN" and "OVERSIZE:WP_LOGGED_IN" or tag end,
@@ -287,7 +286,7 @@ for _, id in ipairs({ 301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325
 end
 -- Most of those on the request as a whole read the text made of all of it, the query to
 -- uri_scan_len; the others the first max_scan_len of the query and of the body.
-for _, id in ipairs({ 329, 333, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10035, 10036, 10042,
+for _, id in ipairs({ 329, 333, 530, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10036, 10042,
                       10043, 10044, 10045, 531 }) do
   BY_LINE[id] = true
 end
@@ -306,7 +305,7 @@ end
 -- Rules with one twin between them (or one that looks only once the other has said no): it is
 -- spared for all of them or for none.
 local TOGETHER = { { 312, 313, 314, 315, 316, 317 }, { 329, 333 }, { 410, 413 }, { 510, 511 }, { 10011, 10042 },
-                   { 10018, 10020 }, { 10034, 10035 }, { 10039, 10041 } }
+                   { 10018, 10020 }, { 10039, 10041 } }
 _M.TOGETHER = TOGETHER
 local GROUP = {}
 for _, group in ipairs(TOGETHER) do
@@ -347,7 +346,7 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [10020] = "rule_cve_translatepress_reset_preview_authed", [10025] = "rule_cve_pixelyoursite_xss",
                [10026] = "rule_cve_pixelyoursite_session_xss", [10029] = "rule_cve_fabrik_listfilter_eval",
                [10030] = "rule_cve_drupal_render_callback", [10034] = "rule_cve_wp_rocket_beacon",
-               [10035] = "rule_cve_wp_rocket_beacon_unseen", [10036] = "rule_cve_sneeit_callback",
+               [10036] = "rule_cve_sneeit_callback",
                [10037] = "rule_cve_joomla_api_public", [10042] = "rule_cve_wp2shell_oversize",
                [10043] = "rule_cve_vbulletin_runmaths",
                [10001] = "rule_cve_simple_file_list_upload", [10002] = "rule_cve_joomla_jce_profile_import",
@@ -387,7 +386,7 @@ end
 local WHY = {
   [103] = raw_path, [10026] = raw_path,
   [530] = function(_, h) return "ref=" .. header(h, "referer"):match("^[^?#]*"):sub(1, 80) .. " ua=" .. header(h, "user-agent") end,
-  [10011] = sent, [10030] = sent, [10034] = sent, [10035] = sent, [10042] = sent, [10043] = sent,
+  [10011] = sent, [10030] = sent, [10034] = sent, [10042] = sent, [10043] = sent,
   [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent, [338] = sent,
   -- what its TOKEN stands on beside the query: of the cookies only whether they are there
   [10045] = function(_, h)

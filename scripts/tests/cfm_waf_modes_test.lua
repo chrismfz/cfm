@@ -75,13 +75,19 @@ armed[310] = { name = "rule_cmd_params", mode = "block" }
 _, reason = run(load(armed), cmd .. "&" .. later)
 check(tostring(reason):find("^WAF_CMD_PARAM"), "not held, it is the first block: " .. tostring(reason))
 
--- one tag of a rule that has no code of its own for it (docs/waf.md's example), its ban held
+-- one tag of a rule that has no code of its own for it (docs/waf.md's example), its ban held;
+-- the same without it
 local part = {}
 for id, r in pairs(shipped) do part[id] = r end
 part[702] = { name = "rule_c2_tunnel", mode = "challenge_v2", hold = true, modes = { RENTRY = "block" } }
+local plain = {}
+for id, r in pairs(shipped) do plain[id] = r end
+plain[702] = { name = "rule_c2_tunnel", mode = "challenge_v2" }
 local link, other = "u=https://rentry.co/abc/raw", "u=https://pastebin.com/raw/abc"
 _, reason, action = run(load(), link)
-check(tostring(reason):find("RENTRY") and action == "challenge_v2", "702 as shipped: " .. tostring(reason) .. " " .. tostring(action))
+check(tostring(reason):find("RENTRY") and action == "block", "702 as shipped: " .. tostring(action))
+_, reason, action = run(load(plain), link)
+check(tostring(reason):find("RENTRY") and action == "challenge_v2", "702 without it: " .. tostring(reason) .. " " .. tostring(action))
 _, reason, action = run(load(part), link)
 check(tostring(reason):find("RENTRY") and action == "block", "its tag blocks: " .. tostring(reason) .. " " .. tostring(action))
 _, reason, action = run(load(part), other)

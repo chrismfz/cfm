@@ -1719,8 +1719,10 @@ do
   local must_be_challenge_v2 = {
     "rule_xss", "rule_xss_body", "rule_ip_host",
     "rule_debug_toggles", "rule_header_flood", "rule_ssrf",
-    "rule_ctrl_chars", "rule_serialize", "rule_c2_tunnel", "rule_auth_burst",
-    "rule_php_webshell_body", "rule_cmd_payload", "rule_bad_ua",
+    "rule_serialize", "rule_c2_tunnel", "rule_auth_burst",
+    "rule_cmd_payload", "rule_bad_ua",
+    -- logonly→challenge_v2 2026-12-29.
+    "rule_php_numeric_xor_obfuscation", "rule_wc_wishlist_get_crawl",
     -- logonly→challenge_v2 2026-09-23 (PR3): attack-only, a human's solve passes.
     "rule_crlf_injection", "rule_superglobal_override",
     -- challenge→challenge_v2 2026-11-14: the last v1 hold.
@@ -1742,6 +1744,9 @@ do
     -- →block 2026-12-27, bans held (scanners only, 0 GR/CY)
     "rule_shellshock", "rule_cmd_params", "rule_proxy_header_sqli", "rule_log4shell",
     "rule_cve_magento_cosmicsting",
+    -- →block 2026-12-29, bans held (no visitor in the kept logs of 8 nodes)
+    "rule_ua_quoted", "rule_sqli_shape", "rule_scanner_ua", "rule_upload_obfuscation",
+    "rule_php_webshell_body", "rule_webshell_path", "rule_ctrl_chars",
   }
   for _, name in ipairs(must_be_block) do
     check(snap[name] == "block",

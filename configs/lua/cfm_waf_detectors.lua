@@ -7984,7 +7984,7 @@ function _M.detect_cve_joomla_api_public(uri, args, headers)
 end
 end
 
--- ── WP Rocket beacon (rules 10034 / 10035) ────────────────────────────────
+-- ── WP Rocket beacon (rule 10034) ────────────────────────────────────────
 -- CVE-2026-125812 (WP Rocket < 3.24.2). The page beacon (assets/js/wpr-beacon.js)
 -- POSTs to admin-ajax.php, nopriv: action=rocket_beacon, rocket_beacon_nonce
 -- (printed into every page, so no protection), url, is_mobile, status, and
@@ -8274,7 +8274,7 @@ do
   -- six fields, results LAST, and results is not bounded (its LCP list is
   -- every visible candidate with srcset / sources, data: URIs included), so a
   -- legitimate beacon over waf_body_max_len is cut inside results: that shape
-  -- is logged (10035 OVERSIZE_RESULTS), never refused. A cut body that is not
+  -- is let through, never refused. A cut body that is not
   -- that shape is 10034 OVERSIZE (a 403): no results, or one that does not
   -- run to the end of the held body, a second results (PHP keeps the last),
   -- a field the beacon never sends (padding), a short field over
@@ -8313,24 +8313,24 @@ do
     return key == "results"
   end
   local function rocket_cut_tag(method, body, headers)
-    if body == "" then return "OVERSIZE", "exploit" end
+    if body == "" then return "OVERSIZE" end
     local all = _M.php_request_fields(method, "", body, headers)
     local res = all.results
-    if not res or #res ~= 1 then return "OVERSIZE", "exploit" end
+    if not res or #res ~= 1 then return "OVERSIZE" end
     for name, t in pairs(all) do
-      if not ROCKET_FIELDS[name] then return "OVERSIZE", "exploit" end
+      if not ROCKET_FIELDS[name] then return "OVERSIZE" end
       if name ~= "results" then
         for _, v in ipairs(t) do
-          if #v > ROCKET_SHORT_MAX then return "OVERSIZE", "exploit" end
+          if #v > ROCKET_SHORT_MAX then return "OVERSIZE" end
         end
       end
     end
     -- JSON.stringify of an object: `{"` first. A results "value" that is the
     -- tail of a header line rfc1867 cut at 5120 bytes (padding in the
     -- results part's own headers) is not.
-    if not res[1]:find('^{"') then return "OVERSIZE", "exploit" end
-    if not results_runs_to_end(body, headers, res[1]) then return "OVERSIZE", "exploit" end
-    return "OVERSIZE_RESULTS", "unseen"
+    if not res[1]:find('^{"') then return "OVERSIZE" end
+    if not results_runs_to_end(body, headers, res[1]) then return "OVERSIZE" end
+    return nil
   end
 
   -- Rule 10034: a rocket_beacon POST whose results carry a non-origin
@@ -8341,16 +8341,11 @@ do
   -- (Hide My WP's /ajax), and no other endpoint gets action=rocket_beacon
   -- with a results list.
   -- A body the edge did not hold whole (cut past waf_body_max_len, or
-  -- declared and not read): rocket_cut_tag above (10034 OVERSIZE, or 10035
-  -- OVERSIZE_RESULTS). Residuals: padding sent BEFORE action hides the
-  -- action itself (nothing to key on), and padding inside results is the
-  -- legitimate large beacon's shape (logged, not refused).
-  -- Rule 10035 (logonly) also takes UNPARSED, a results value naming
-  -- preconnect (or carrying \u escapes) that the reader above does not
-  -- decode, where PHP's json_decode might. Returns tag, rule
-  -- ("exploit" / "unseen") and, for NON_ORIGIN / PRELOAD_FONTS / UNPARSED,
-  -- the entry (for UNPARSED, the results text from where it names preconnect /
-  -- preload) it read, which cfm_waf.lua logs as evidence:
+  -- declared and not read): rocket_cut_tag above (OVERSIZE). Residuals:
+  -- padding sent BEFORE action hides the action itself (nothing to key on),
+  -- and padding inside results is the legitimate large beacon's shape (not
+  -- refused). Returns the tag and, for NON_ORIGIN / PRELOAD_FONTS, the entry
+  -- it read, which cfm_waf.lua logs as evidence:
   -- a legitimate beacon refused here (a theme printing a broken font link,
   -- dryator.gr 2026-12-01) is told from the exploit only by that value.
   -- body_deferred: cfm.lua's first pass over a burn-in body (the second pass
@@ -8365,21 +8360,11 @@ do
     if not any_value(f, "action", function(v) return v == "rocket_beacon" end) then
       return nil
     end
-    local unparsed = false
-    local t = f.results
-    for _, v in ipairs(t or {}) do
-      v = v:gsub("\r", "")
-      local r, rtag = rocket_bad_preconnect(v)
-      if r then return rtag, "exploit", r end
-      if r == nil and not unparsed then
-        -- evidence: from the part that made it suspect, not the {"lcp"… head
-        local lv = lower(v)
-        local p = lv:find("preconnect", 1, true) or lv:find("preload", 1, true) or v:find("\\u", 1, true)
-        if p then unparsed = v:sub(p > 20 and p - 20 or 1) end
-      end
+    for _, v in ipairs(f.results or {}) do
+      local r, rtag = rocket_bad_preconnect((v:gsub("\r", "")))
+      if r then return rtag, r end
     end
     if body_was_cut(body or "", headers) then return rocket_cut_tag(method, body or "", headers) end
-    if unparsed then return "UNPARSED", "unseen", unparsed end
     return nil
   end
 end
@@ -8955,11 +8940,11 @@ local WEBSHELL_NAMES_KNOWN = {
 }
 
 local WEBSHELL_NAMES = {
-  ["adminer.php"]        = true,  -- legit DB tool; challenge, never hard-block
-  ["alfa.php"]           = true,  -- ALFA TEaM shell, but "alfa" is a real word/brand (Alfa Romeo/Insurance, alpha) → challenge, not block
+  ["adminer.php"]        = "TOOL",  -- legit DB tool; challenge, never hard-block
+  ["alfa.php"]           = true,  -- ALFA TEaM shell, but "alfa" is a real word/brand (Alfa Romeo/Insurance, alpha): no ban
   ["shell.php"]          = true,
   ["mini.php"]           = true,
-  ["ws.php"]             = true,
+  ["ws.php"]             = "TOOL",  -- a gallery's API; the same
   ["x.php"]              = true,
   ["xx.php"]             = true,
   ["xxx.php"]            = true,
@@ -8971,8 +8956,8 @@ local WEBSHELL_NAMES = {
   ["cmd.jsp"]            = true,
 }
 
--- [W1] Webshell drop path. Returns "PATH:<basename>", is_known on hit; nil on
--- miss. `is_known` is true for the block-tier proper-noun set, false for the
+-- [W1] Webshell drop path. Returns "PATH:<basename>", is_known on hit ("TOOL:" for
+-- what an owner may have there: a challenge, `modes` of 410); nil on miss. `is_known` is true for the block-tier proper-noun set, false for the
 -- ambiguous challenge-tier set — the caller picks the rule id / mode from it.
 -- Pure URI inspection — no body, headers, or normalisation beyond lower().
 -- Cost: one lower() + a single string.match for the basename + set lookups.
@@ -8989,8 +8974,9 @@ function _M.detect_webshell_path(uri)
   if WEBSHELL_NAMES_KNOWN[base] then
     return "PATH:" .. base, true
   end
-  if WEBSHELL_NAMES[base] then
-    return "PATH:" .. base, false
+  local kind = WEBSHELL_NAMES[base]
+  if kind then
+    return (kind == "TOOL" and "TOOL:" or "PATH:") .. base, false
   end
   return nil
 end
@@ -9413,11 +9399,14 @@ end
 -- Operators on shared hosting may host pastebin clones legitimately — hence
 -- specific noisy entries can be removed without renumbering rule_id 702.
 local C2_TUNNEL_HOSTS = {
+  -- In the query it blocks (`modes` of 702); in a body it is mostly a link in a
+  -- comment, spam or not (RENTRY_BODY, below): a challenge.
+  { "rentry.co/",               "RENTRY", q = true },
   -- Paste services with raw-content endpoints
   { "pastebin.com/raw/",        "PASTEBIN_RAW" },
   { "paste.ee/r/",              "PASTE_EE" },
   { "dpaste.com/",              "DPASTE" },
-  { "rentry.co/",               "RENTRY" },
+  { "rentry.co/",               "RENTRY_BODY" },
   { "0x0.st/",                  "0X0_ST" },
   { "transfer.sh/",             "TRANSFER_SH" },
   { "controlc.com/",            "CONTROLC" },

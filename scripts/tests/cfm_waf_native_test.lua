@@ -41,7 +41,7 @@ do
     assert(sources[id] == "native", id .. " ships at native")
     sources[id], ships = "shadow", ships + 1
   end
-  assert(ships == 138, ships)
+  assert(ships == 137, ships)
 end
 
 local SET = "0123456789ab"
@@ -1072,10 +1072,10 @@ do
   -- reason has it), the type, a body that hits and its why=, one that does not and
   -- its why=, whether a plugin upload is read
   for _, t in ipairs({
-    { 403, "rule_upload_obfuscation", "challenge_v2", "WAF_UPLOAD_OBFUSCATION:", "OBFUSCATED_4204", "OBFUSCATED:BASE64_DECODE+NEW_FUNCTION+EVAL:score=8",
+    { 403, "rule_upload_obfuscation", "block", "WAF_UPLOAD_OBFUSCATION:", "OBFUSCATED_4204", "OBFUSCATED:BASE64_DECODE+NEW_FUNCTION+EVAL:score=8",
       PARTS, part(PNG, "Eval(base64_Decode(new Function("), nil, part(PNG, "atob( /e"), nil, false },
-    { 404, "rule_php_webshell_body", "challenge_v2", "WAF_PHP_WEBSHELL_BODY:", "RAW_EVAL_POST", "RAW_EVAL_POST",
-      FORM, "a=%3C?php+Eval($_POST[1]", "ct:urlenc,len:24,php:3,post:14,eval:9", "a=<?= $a->exec(", "ct:urlenc,len:15,short:3,exec:11", true },
+    { 404, "rule_php_webshell_body", "block", "WAF_PHP_WEBSHELL_BODY:", "RAW_EVAL_POST", "RAW_EVAL_POST",
+      FORM, "a=%3C?php+Eval($_POST[1]", "ct:urlenc,len:24,php:3,post:14,eval:9", "a=<?= $a->exec(", "ct:urlenc,len:15,short:3,exec:11", false },
     { 405, "rule_script_obfuscation", "challenge_v2", "WAF_SCRIPT_OBFUSCATION:", "OBFUSCATED_8180", "OBFUSCATED:CHR_STORM+ATOB+HEX_STORM:score=6",
       "text/plain", ("chr("):rep(6) .. ("\\x"):rep(8) .. "atob(", "ct:text,len:45,atob:41,chr:6,hex:8",
       ("A"):rep(180) .. " a^b charCodeAt(", "ct:text,len:196,codeat:186,xor:182,b64:180", true },
@@ -1084,7 +1084,7 @@ do
       part("; filename=\"a.txt\"", "<Script <?="), "ct:form,ctl:1,len:87,files:1,joined:0,short:1@68/set/no,script:1@68/set/no", true },
     { 417, "rule_php_webshell_body_deep", "block", "WAF_PHP_WEBSHELL_BODY:DEEP_", "RAW_SYSTEM_GET", "RAW_SYSTEM_GET",
       FORM, pad .. "<?php system($_GET", "ct:urlenc,len:3018,php:3001,get:3014,system:3007", pad .. "<? include_once($a", "ct:urlenc,len:3018,inc1:3004", false },
-    { 439, "rule_php_numeric_xor_obfuscation", "logonly", "WAF_BACKDOOR:", "NUMERIC_XOR_OBFUSCATION", "NUMERIC_XOR_OBFUSCATION",
+    { 439, "rule_php_numeric_xor_obfuscation", "challenge_v2", "WAF_BACKDOOR:", "NUMERIC_XOR_OBFUSCATION", "NUMERIC_XOR_OBFUSCATION",
       FORM, "a=" .. XOR, "len:90,run:88@3,xor:8,dot:8,open:24", "(1.5)^2 + (2.5)", "len:15,run:7@1,xor:1,dot:1,open:1", false },
   }) do
     local id, name, mode, W, TAG, SAID, ct, hit, hit_why, miss, miss_why, archives = unpack(t, 1, 12)

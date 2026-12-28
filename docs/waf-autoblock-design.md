@@ -64,7 +64,7 @@ threshold**: setting `BAD_UA = 40` does nothing until the gate is relaxed.
 The family split is still needed inside one family, because families mix
 tiers (`WAF_RCE`: block 320 / 329 / 331 / 332 (331's ban held),
 challenge_v2 322-327; `WAF_BACKDOOR`: block 438 / 440, challenge_v2 431, 434, 436 and 437,
-logonly 439): keying on family alone would ban logonly recon. The Lua side keeps
+challenge 439): keying on family alone would ban logonly recon. The Lua side keeps
 the tiers apart as well (`should_push`, "Flow").
 
 **Why feeding challenge-tier hits would be safe (the Phase 2 design).**
@@ -181,17 +181,24 @@ The registry today:
 | `RCE` | 320, 329, 331, 332, 333 | `RULE_331`, `RULE_333` | 1 |
 | `UPLOAD_FNAME` | 401, 414 | — | 1 |
 | `UPLOAD_CONTENT` | 402, 415, 419, 420 | `RULE_415`, `RULE_419`, `RULE_420` | 1 |
-| `WEBSHELL` | 413 | — | 1 |
-| `BACKDOOR` | 438, 440, and 431, 434, 436 and 437 for a cleared client (the edge turns that challenge into a block) | `RULE_431`, `RULE_434`, `RULE_436`, `RULE_440` | 1 |
+| `WEBSHELL` | 410, 413 | `RULE_410` | 1 |
+| `BACKDOOR` | 438, 440, and 431, 434, 436 and 437 for a cleared client (the edge turns that challenge into a block) | `RULE_431`, `RULE_434`, `RULE_436`, `RULE_439`, `RULE_440` | 1 |
 | `PHP_WRAPPER` | 305 | — | 1 |
 | `AUTH_BURST` | 510, 511, 512 | `RULE_511` | 1 |
-| `CVE` | 328 and every 10xxx rule (10001-10045; 10035 logonly, 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_328`, `RULE_10007`, `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10038`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044` | 1 |
+| `CVE` | 328 and every 10xxx rule (10001-10045; 10045's `TOKEN` challenge_v2 (logonly after clearance), and 10036's `_HOOK` and 10037's `SEF`, so they feed no ban, as do 10032's OVERSIZE and 10033's GARBLED_STOP_SMALL; 10033's NO_BOUNDARY blocks since 2026-12-14, ban held with the rule) | `RULE_328`, `RULE_10007`, `RULE_10020`, `RULE_10022`, `RULE_10026`, `RULE_10028`, `RULE_10031`, `RULE_10032`, `RULE_10033`, `RULE_10034`, `RULE_10036`, `RULE_10037`, `RULE_10038`, `RULE_10040`, `RULE_10041`, `RULE_10042`, `RULE_10043`, `RULE_10044` | 1 |
 | `JS_PROTO` | 303 | `RULE_303` | 1 |
 | `SHELLSHOCK` | 308 | `RULE_308` | 1 |
 | `CMD_PARAM` | 310 | `RULE_310` | 1 |
 | `PROXY_HDR` | 321 | `RULE_321` | 1 |
 | `XXE` | 307 | `RULE_307` | 1 |
-| `PHP_WEBSHELL_BODY` | 416, 417, 418 | `RULE_416`, `RULE_417`, `RULE_418` | 1 |
+| `PHP_WEBSHELL_BODY` | 404, 416, 417, 418 | `RULE_404`, `RULE_416`, `RULE_417`, `RULE_418` | 1 |
+| `UPLOAD_OBFUSCATION` | 403 | `RULE_403` | 1 |
+| `UA_QUOTED` | 202 | `RULE_202` | 1 |
+| `SQLI_SHAPE` | 334 | `RULE_334` | 1 |
+| `PROBE` | 335 (`VITE_FS`, `LFI_ABS`) | `RULE_335` | 1 |
+| `SCANNER_UA` | 336 | `RULE_336` | 1 |
+| `CTRL_CHARS` | 601 | `RULE_601` | 1 |
+| `C2` | 702 (`RENTRY`) | `RULE_702` | 1 |
 | `CT_ANOMALY` | 613 | `RULE_613` | 1 |
 | `TRAVERSAL` | 101, 103 | the family (`heldAutoblockFamilies`) | **0** |
 

@@ -8,9 +8,6 @@
 --     (PRELOAD_FONTS),
 --     or a cut body that is not a legitimate beacon's shape (OVERSIZE).
 --
---   rule 10035  rule_cve_wp_rocket_beacon_unseen  (WAF_CVE, logonly)
---     beacon JSON the edge could not decode (UNPARSED), or a body cut inside
---     results, the shape of a large legitimate beacon (OVERSIZE_RESULTS).
 --
 -- The legitimate request is the one wpr-beacon.js builds
 -- (BeaconManager._saveFinalResultIntoDB, 3.24.1):
@@ -39,8 +36,6 @@ end
 local cfg = waf.get_config()
 check(cfg.rule_cve_wp_rocket_beacon == "block",
       "rule_cve_wp_rocket_beacon ships at block (got " .. tostring(cfg.rule_cve_wp_rocket_beacon) .. ")")
-check(cfg.rule_cve_wp_rocket_beacon_unseen == "logonly",
-      "rule_cve_wp_rocket_beacon_unseen ships at logonly (got " .. tostring(cfg.rule_cve_wp_rocket_beacon_unseen) .. ")")
 
 local function set_only(map)
   local snap = waf.get_config()
@@ -101,11 +96,9 @@ local function clean(c, label)
 end
 
 local NON = "WAF_CVE:CVE_2026_125812:WP_ROCKET:NON_ORIGIN"
-local UNPARSED = "WAF_CVE:CVE_2026_125812:WP_ROCKET:UNPARSED"
 local OVERSIZE = "WAF_CVE:CVE_2026_125812:WP_ROCKET:OVERSIZE"
-local OVERSIZE_RESULTS = "WAF_CVE:CVE_2026_125812:WP_ROCKET:OVERSIZE_RESULTS"
 
-set_only({ rule_cve_wp_rocket_beacon = "block", rule_cve_wp_rocket_beacon_unseen = "logonly" })
+set_only({ rule_cve_wp_rocket_beacon = "block" })
 
 -- ═══ Legitimate beacons ══════════════════════════════════════════════════════
 local LEGIT = '{"lcp":{"type":"img","src":"https://shop.example.gr/wp-content/uploads/hero.webp"},' ..
@@ -227,11 +220,9 @@ fires(beacon('{"preconnect_external_domain":["https://dryator.grlink href=https/
       "a space in the host, with a path", NON, 10034)
 fires(beacon('{"preconnect_external_domain":["https://a.com\\tx"]}'), "a tab (control character) in the host", NON, 10034)
 
--- ═══ Cut bodies (10034 OVERSIZE / 10035 OVERSIZE_RESULTS) and UNPARSED ═══════
-fires(beacon('{"preconnect_external_domain":["http://e.example/x.php"]'),
-      "truncated JSON naming preconnect", UNPARSED, 10035, "logonly")
-fires(beacon('{"\\u0070reconnect_external_domain":["http://e.example/x.php"],}'),
-      "escaped key in JSON the reader refuses", UNPARSED, 10035, "logonly")
+-- ═══ Cut bodies (OVERSIZE), and what the reader does not decode ═════════════
+clean(beacon('{"preconnect_external_domain":["http://e.example/x.php"]'), "truncated JSON naming preconnect")
+clean(beacon('{"\\u0070reconnect_external_domain":["http://e.example/x.php"],}'), "escaped key in JSON the reader refuses")
 clean(beacon('{"lcp":'), "broken JSON that names no preconnect entry")
 do
   -- Content-Length says more than the edge holds: the list may be past the
@@ -249,17 +240,17 @@ do
   c3.headers["Content-Length"] = "900"
   fires(c3, "body declared and not read", OVERSIZE, 10034)
   -- a legitimate beacon over the cap (results is last and unbounded: every LCP
-  -- candidate, data: URIs included) is cut inside results: logged, not refused
+  -- candidate, data: URIs included) is cut inside results: not refused
   local big = '{"lcp":{"type":"img","src":"data:image/png;base64,' .. string.rep("Q", 40000) .. '"},"preconnect_external_domain":["https://fonts.googleapis.com"]}'
   local bb, bct = multipart({ { "action", "rocket_beacon" }, { "rocket_beacon_nonce", "4f1c2e9ab0" },
     { "url", "https://shop.example.gr/gallery" }, { "is_mobile", "false" }, { "status", "success" }, { "results", big } })
   local cl = post(AJAX, "", bb:sub(1, 32768), bct)
   cl.headers["Content-Length"] = tostring(#bb)
-  fires(cl, "large legitimate beacon cut inside results (multipart)", OVERSIZE_RESULTS, 10035, "logonly")
+  clean(cl, "large legitimate beacon cut inside results (multipart)")
   local ul = beacon(big, "ue")
   ul.headers["Content-Length"] = tostring(#ul.body)
   ul.body = ul.body:sub(1, 32768)
-  fires(ul, "large legitimate beacon cut inside results (urlencoded)", OVERSIZE_RESULTS, 10035, "logonly")
+  clean(ul, "large legitimate beacon cut inside results (urlencoded)")
   -- a legitimate beacon of 32768 to ~32812 bytes: the cut lands in the
   -- closing delimiter, after results (review 4)
   for total = 32760, 32830 do
@@ -339,7 +330,7 @@ do
 end
 -- the early copy must not double-record outside the burn-in pass, nor the late one inside it
 do
-  set_only({ rule_cve_wp_rocket_beacon = "block", rule_cve_wp_rocket_beacon_unseen = "logonly" })
+  set_only({ rule_cve_wp_rocket_beacon = "block" })
   local c = beacon('{"preconnect_external_domain":["http://203.0.113.5/shell.php"]}')
   local _, _, _, _, hits = waf.check(c)
   local n = 0

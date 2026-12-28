@@ -2104,6 +2104,10 @@ if waf_runs then
       -- the conversion to cfm_waf so the high-risk reason classifier stays
       -- next to the WAF code that emits the reason strings.
       local converted_from_challenge = false
+      if clearance_allow and waf_action == "block" and waf and waf.cleared_headline then
+        local h = waf.cleared_headline(waf_hits, waf_rule_id, CFG.waf_after_clearance_high_risk)
+        if h then reason, ttl, waf_rule_id = h.reason, h.ttl or ttl, h.waf_rule_id end
+      end
       if clearance_allow and waf and waf.post_clearance_action then
         local converted, did_convert = waf.post_clearance_action(
           waf_action, reason,

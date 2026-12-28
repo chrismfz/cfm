@@ -52,7 +52,7 @@ local IDS = { 101, 102, 103, 104, 201, 202, 302, 306, 308, 310, 312, 313, 314, 3
               336, 410, 411, 413, 602, 603, 604, 607, 608, 609, 612, 613, 801, 10012, 10023, 10032,
               301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 334, 601, 605, 606,
               701, 702, 329, 333, 440, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017,
-              10018, 10019, 10020, 10025, 10026, 10029, 10030, 10034, 10035, 10036, 10037, 10042, 10043,
+              10018, 10019, 10020, 10025, 10026, 10029, 10030, 10034, 10036, 10037, 10042, 10043,
               10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040, 10041, 10044, 338, 339, 10045,
               337, 418, 419, 420, 501, 502, 510, 511, 512, 531 }
 table.sort(IDS)
@@ -283,8 +283,6 @@ do
                     { ["content-length"] = "0" }), "DESYNC" },
     [10029] = { get("/", "t___x[e%76%61l]=%30%3c"), "EVAL_ARG" },
     [10034] = { post(AJAX, "action=rocket_beacon&rocket_beacon_nonce=ab&url=https://", { ["content-length"] = "200" }), "OVERSIZE" },
-    [10035] = { post(AJAX, "action=rocket_beacon&results=%7B%22lcp%22%3A%5B%7B%22type%22%3A%22img%22%7D%5",
-                     { ["content-length"] = "241" }), "OVERSIZE_RESULTS" },
     [10043] = { get("/ajax/renderx/y", "text=1&x=((1).(2)^1)(3)"), "PAYLOAD" },
   }) do HIT[id] = { t[1], t[2], "", t[2] } end
   -- uploads and multipart bodies; { a part's name, its file's name, its content }
@@ -473,16 +471,16 @@ do
   set_only({ 101, 312, 602 })
   local BY_LINE = "101,103,301,302,303,304,305,306,307,309,318,319,320,322,323,324,"
     .. "325,326,327,328,329,330,331,332,333,334,335,339,530,531,601,605,606,701,702,"
-    .. "10011,10017,10018,10019,10020,10029,10030,10034,10035,10036,10042,10043,10044,10045"
+    .. "10011,10017,10018,10019,10020,10029,10030,10034,10036,10042,10043,10044,10045"
   local BY_ARGS = "301,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,322,"
     .. "323,324,325,326,327,328,330,331,334,335,339,510,511,512,601,605,606,701,702,801,"
     .. "10001,10002,10003,10005,10006,10008,10009,10014,10016"
   local BOTH = "101,103,301,302,303,304,305,306,307,309,310,312,313,314,315,316,317,318,319,320,"
     .. "322,323,324,325,326,327,328,329,330,331,332,333,334,335,339,510,511,512,530,531,601,605,606,701,702,801,"
     .. "10001,10002,10003,10005,10006,10008,10009,10011,10014,10016,10017,10018,10019,10020,10029,10030,"
-    .. "10034,10035,10036,10042,10043,10044,10045"
-  for _, c in ipairs({ { 4096, max, 67, BY_LINE, "", "lua_only1" }, { len, 1024, 70, BY_ARGS, "lua_only1", "" },
-                       { len, 4096, 70, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 47, BOTH, "", "" } }) do
+    .. "10034,10036,10042,10043,10044,10045"
+  for _, c in ipairs({ { 4096, max, 67, BY_LINE, "", "lua_only1" }, { len, 1024, 69, BY_ARGS, "lua_only1", "" },
+                       { len, 4096, 69, BY_ARGS, "lua_only1", "" }, { 4096, 4096, 47, BOTH, "", "" } }) do
     cfg.uri_scan_len, cfg.max_scan_len = c[1], c[2]
     fresh()
     ask({ uri = "/b", args = "f=../../a&b=1;wget x" }, {})
@@ -603,13 +601,11 @@ do
   set_only({ 329, 333 })
   ask(setmetatable({ skip_rule_ids = { [329] = true } }, { __index = HIT[333][1] }), obj)
   check(counts(333) == "not_run1" and counts(329) == "", "329 excluded: " .. counts(329) .. " / " .. counts(333))
-  -- 10018 / 10020 and 10034 / 10035, the same
+  -- 10018 / 10020, the same
   check(one({ 10018, 10020 }, HIT[10020][1], { hits = { { 10020, "LOSTPASSWORD", "" } } }) == "10018: 10020:agree1", "10020's")
   check(one({ 10018, 10020 }, HIT[10018][1], { hits = { { 10018, "LOSTPASSWORD", "" } } }) == "10018:agree1 10020:", "10018's")
-  check(one({ 10034, 10035 }, HIT[10034][1], { hits = { { 10034, "OVERSIZE", "" } } }) == "10034:agree1 10035:", "10034's")
-  check(one({ 10034, 10035 }, HIT[10035][1], { hits = { { 10035, "OVERSIZE_RESULTS", "" } } }) == "10034: 10035:agree1", "10035's")
   -- one of a pair is off: its half is nobody's to compare
-  for _, p in ipairs({ { 10018, 10020 }, { 10020, 10018 }, { 10034, 10035 }, { 10035, 10034 } }) do
+  for _, p in ipairs({ { 10018, 10020 }, { 10020, 10018 } }) do
     local on, off = p[1], p[2]
     fresh()
     set_only({ on })
@@ -721,7 +717,7 @@ do
   now = now + 1
   ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
   local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=115 not_loaded=612"
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=114 not_loaded=612"
     .. " off=- asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 spared=0 decided=0 r104=1/0/1/0/0/0/0 r410=1/0/0/0/0/0/0",
     "the line: " .. tostring(l[1]))
   now = now + 900
@@ -762,7 +758,7 @@ do
     [604] = "ct=text/html; charset=utf-7", [608] = "cl=1 te=chunked", [612] = "accept=text/html ua=" .. BROWSER,
     [530] = "ref= ua=", [10011] = "cl=0 te= ct=",
     [10026] = "raw=/a/<b/onx=>", [10030] = "cl= te= ct=", [10034] = "cl=200 te= ct=application/x-www-form",
-    [10035] = "cl=241 te= ct=application/x-www-form", [10042] = "cl=40000 te= ct=application/json", [10043] = "cl= te= ct=",
+    [10042] = "cl=40000 te= ct=application/json", [10043] = "cl= te= ct=",
     [10021] = "te= ct=multipart/form-data; boundary=x", [10022] = "cl= te= ct=multipart/form-data",
     [10028] = "te= ct=application/json", [10033] = "te= ct=multipart/form-data", [10038] = "te= ct=application/json",
     [10039] = "te= ct=multipart/form-data", [338] = "cl= te= ct=", [10045] = "accept= session=0 login=0 cl= te= ct=",

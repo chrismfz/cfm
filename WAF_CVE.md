@@ -123,7 +123,7 @@ enforced or not). That is why 10021, 10024, 10027, 10011, 10045 and 10030 run fi
 
 ## 2. Rules in code
 
-Every rule below ships at edge default **`block`**, except the logonly 10035 (and the tags 10032 / 10033 / 10036 (`_HOOK`) / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+Every rule below ships at edge default **`block`**, except the tags that 10032 / 10033 / 10036 (`_HOOK`) / 10037 / 10039 force to logonly, named in their rows. "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -161,7 +161,6 @@ Every rule below ships at edge default **`block`**, except the logonly 10035 (an
 | 10032 | `rule_cve_php_oversized_auth` | CVE-2026-129496 | PHP core (ext/date) | an Authorization header line over nginx's default 8 KB buffer (`BASIC_OVERSIZE` blocks; `OVERSIZE`, any other scheme, stays logonly; `:len=N`) | held (block since 2026-11-28) |
 | 10033 | `rule_cve_php_multipart_desync` | CVE-2026-129289 (first leg) | PHP core | a multipart POST that leaves bytes PHP never reads (`GARBLED_STOP` / `BOUNDARY_TOO_LARGE` block, `NO_BOUNDARY` since 2026-12-14; `GARBLED_STOP_SMALL` stays logonly) | held (block since 2026-11-28) |
 | 10034 | `rule_cve_wp_rocket_beacon` | CVE-2026-125812 | WP Rocket < 3.24.2 | `POST` `action=rocket_beacon` (admin-ajax.php, any path) whose `results` JSON has a `preconnect_external_domain` entry that is not a bare origin (`NON_ORIGIN`), a `preload_fonts` entry naming fonts.googleapis.com as PHP stores it (`PRELOAD_FONTS`), or a cut body that is not a real beacon's shape (`OVERSIZE`) | **held** (for good) |
-| 10035 | `rule_cve_wp_rocket_beacon_unseen` | CVE-2026-125812 | WP Rocket | beacon JSON the edge could not decode (`UNPARSED`), or a body cut inside `results` (`OVERSIZE_RESULTS`) | **logonly** |
 | 10036 | `rule_cve_sneeit_callback` | CVE-2025-6389 (`PAGINATION`), CVE-2026-106125 (`MEGA_MENU`) | Sneeit Framework (WP) | `action=sneeit_articles_pagination` (`PAGINATION`) or `sneeit_compact_menu_mega_content` (`MEGA_MENU`) with a `callback` naming a dangerous PHP/WordPress function (query or body); `_HOOK` (a generic hook callback) logonly in code | **held** (`RULE_10036 = 0`; block since 2026-12-06) |
 | 10037 | `rule_cve_joomla_api_public` | CVE-2023-23752 | Joomla! 4.0.0–4.2.7 (core) | a `public` query key (any value) on `/api/index.php/` (`INDEX`), or on a root `/api/v1/config/` / `/api/v1/users` path (`SEF`, logonly in code) | **held** (`RULE_10037 = 0`; block since 2026-12-04, `INDEX`) |
 | 10038 | `rule_cve_magento_cosmicsting` | CVE-2024-34102 ("CosmicSting") | Magento Open Source / Adobe Commerce 2.3.1–2.4.7 | on a web API call (REST by POST / PUT / PATCH, SOAP): a `sourceData` key in the JSON keys, XML names or query / form bracket keys, as Magento reads names (`SOURCE_DATA`); in a REST JSON / XML body, an XML entity declaration (`XML_ENTITY`) or an external DTD (`XML_DTD`); a REST body cut past `waf_body_max_len` on the guest-carts / carts/mine routes (`OVERSIZE`) | held (block since 2026-12-27) |
@@ -430,7 +429,7 @@ tested in the `php_upload_progress` files, 10029 in
   2026-11-17 after a 14-day read of all 8 nodes' `cfm.waf.log` (`EVAL_ZERO`
   only from real users, a set `[eval]` only from the attacker). Armed, so the
   first probe bans before a payload reaches rule 332.
-- **10034 / 10035 WP Rocket beacon** (CVE-2026-125812,
+- **10034 WP Rocket beacon** (CVE-2026-125812,
   unauthenticated RCE, exploited from 2026-11-25). Sources: the CVE record
   (Patchstack; it publishes only `POST admin-ajax.php` +
   `action=rocket_beacon`), Patchstack's 2026-11-27 advisory (its detection
@@ -449,8 +448,7 @@ tested in the `php_upload_progress` files, 10029 in
   `waf_body_max_len`, 32 KB, or declared and unread): the browser's FormData
   has six fields with `results` last, and `results` is unbounded (every LCP
   candidate with srcset / sources, `data:` URIs included), so a large real
-  beacon is cut inside `results`; that shape is 10035 `OVERSIZE_RESULTS`
-  (logged): a single `results` that starts `{"` and runs to the end of the
+  beacon is cut inside `results`; that shape is the browser's own, not refused: a single `results` that starts `{"` and runs to the end of the
   held body (or to a cut inside the closing delimiter right after it). Any other cut body is 10034 `OVERSIZE` (403): no `results` in
   view (padding in a file part, a nameless part or a part's headers hides
   the parts after it from the field reader), a second `results` (PHP keeps
@@ -484,11 +482,10 @@ tested in the `php_upload_progress` files, 10029 in
   good: a 34 h watch (2026-11-28 to -29) saw 18 blocks, all from one
   datacenter IP, and no false positive, but the 403 alone stops the write,
   and a false positive on a page every visitor loads would ban them all.
-  The entry that fired (NON_ORIGIN / PRELOAD_FONTS / UNPARSED; not
+  The entry that fired (NON_ORIGIN / PRELOAD_FONTS; not
   OVERSIZE) goes to the edge error log as `[cfm_waf] evidence rule=<id>
   host="…" ip=… value="…"` (200 bytes, printable ASCII, `"` and `\` as `?`;
-  one line per IP a minute per worker; for UNPARSED, from the part that
-  named preconnect / preload),
+  one line per IP a minute per worker),
   since no log keeps the body: the first false positive (dryator.gr,
   2026-12-01) was a theme font field holding a pasted `<link href=…>`, so the
   page printed `https://dryator.grlink%20href=https://fonts.googleapis.com/…`
@@ -497,9 +494,8 @@ tested in the `php_upload_progress` files, 10029 in
   fields, not the path (a security plugin can rename admin-ajax.php), like
   10018; a renamed path off cfm.lua's body read list gets its body in the
   burn-in pass, so 10034 is in `BURNIN_ENFORCE_IDS` and runs early there. admin-ajax.php bodies are read (up to `waf_body_max_len`) by Step 2,
-  never in the burn-in pass. 10035 (logonly) is `UNPARSED`: JSON the edge reader does not decode
-  (a fuzz against PHP 8.3.6's `json_decode`, 30k documents, found no case
-  PHP stores a non-origin entry that 10034 misses).
+  never in the burn-in pass. (10035 logged beacons that the edge could not read whole;
+  removed on 2026-12-29, every hit a visitor's browser.)
 - **10045 YOOtheme Pro customizer** (CVE-2026-154967), unauthenticated RCE,
   exploited in the wild (virgo, 2026-12-26 / 27). No PoC was public; the
   shape comes from the 5.0.58 / 5.0.59 code against 5.0.60 and from 35

@@ -157,8 +157,8 @@ There is no CLI to change a rule's mode. It stands in one place, the rule's own 
   cap: it stays there on a node that raises the rule. One above it follows a node that
   lowers the rule.
   A tag is what stands behind the family in the reason (`WAF_C2:TUNNEL:RENTRY`). Limits
-  that are not by tag stay in `cfm_waf.lua`: 201 from a score of 99 (block), 202 (never a
-  block), 333 (never above 329), 416 in a multipart body (`php_file_body_multipart_mode`),
+  that are not by tag stay in `cfm_waf.lua`: 201 from a score of 99 and on a secret's path
+  (block), 404 for a logged-in visitor of wp-admin (its challenge), 333 (never above 329), 416 in a multipart body (`php_file_body_multipart_mode`),
   418's fields and calls, 438 on admin-ajax / admin-post, 501 for a direct client
   (`auth_burst_direct_mode`), 510's `HIDDEN_METHOD`, 607, 10011's burn-in tags, 10028 off
   the cart routes, 10036's `_HOOK` tags, 10042 for a logged-in visitor, 10045's `TOKEN`.
@@ -266,7 +266,7 @@ print(string.format("hit=%s reason=%s action=%s rule_id=%s",
 Output:
 
 ```
-hit=true reason=WAF_PHP_WEBSHELL_BODY:RAW_DYN_INCLUDE action=challenge rule_id=404
+hit=true reason=WAF_PHP_WEBSHELL_BODY:RAW_DYN_INCLUDE action=block rule_id=404
 ```
 
 This is exactly what `cfm.lua` would see at access-phase time. Useful for:
@@ -1346,6 +1346,7 @@ it is ignored.
 
 | Removed | Rules | Why, and what still covers it |
 |---|---|---|
+| 2026-12-29 | 10035 (WP Rocket: a beacon the edge could not read whole), `logonly` | Every hit was a visitor's own browser. 10034 still refuses the exploit and a cut body that no browser sends |
 | 2026-12-27 | 421 to 425 (`WAF_DROPPER`: a PHP dropper's exit markers, wget-then-curl, size probe, forged file time) and 430 (`.htaccess` / `.user.ini` handler lines), 432 (PHP in a body that starts as an image, a PDF or a ZIP), 433 (`eval` of a base64 literal), 435 (a function name joined from pieces), all `logonly` | Next to no hits on the 8 nodes. PHP in an uploaded file or as the body itself is blocked by 401, 402, 404, 415 and 416. Not seen any more: some of these shapes inside a JSON body |
 | 2026-12-27 | 503 (`WAF_ADMIN_XSCREEN`: a request to a WordPress admin endpoint that did not come from its own screen), `logonly` | Nearly all its hits were real administrators; one did point at a break-in. An odd WordPress login is `account_takeover`'s to report now (`docs/account-takeover.md`). Nothing else sees a stored XSS that drives an administrator's own browser: a new administrator or plugin is the sign |
 | 2026-12-27 | 610 (`WAF_RANGE_ABUSE`), `logonly`, and 611 (`WAF_BAD_UTF8`), `disabled` | 610 had no hit in the logs we keep, 611 only legitimate traffic (FP case 3) |
@@ -2055,7 +2056,7 @@ are not asked as the rules above:
   202, 336, 411 with the Content-Length, 612 with the Accept, 10023 with the
   Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608),
   the path as it was sent, without the query (103, 10026), where the request
-  came from (530: the Referer and the User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10035, 10038, 10039, 10042,
+  came from (530: the Referer and the User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10038, 10039, 10042,
   10043, 338, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
   is there.
   Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
@@ -2098,7 +2099,7 @@ are not asked as the rules above:
     records what the engine found where the detector would have, in the same words. The
     modes, `modes` by tag, excludes, held bans, the order of the rules and the evidence lines
     stay the Lua's, as they were (but the engine gives 128 bytes of a value: the evidence
-    of 10034 and 10035 ends there, not at 200).
+    of 10034 ends there, not at 200).
   - **Where the engine has no answer the Lua decides**: a rule it could not report (`nr`), did
     not load, or that its file has as `disabled` and the node switched on; more header
     lines than the WAF reads; an error; no engine; the body burn-in's second pass, which
@@ -2114,7 +2115,7 @@ are not asked as the rules above:
     to ask (an older cfm-edge), where the node
     reads to another length (`off=`, below), and where one detector answers for several
     rules and not all of them are at `native`: 312 to 317, 329 and 333, 410 and 413, 510 and
-    511, 10011 and 10042, 10018 and 10020, 10034 and 10035, 10039 and 10041; of those, one
+    511, 10011 and 10042, 10018 and 10020, 10039 and 10041; of those, one
     that is `nr` brings the detector back for all. Each worker says
     which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids>`.
     With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow.
@@ -2823,7 +2824,7 @@ pass the decoded `ngx.var.uri`, query excluded, and a `/cpsess<N>/` path
 
 ## Rule 202 — `rule_ua_quoted` (a User-Agent wrapped in quotes)
 
-Family **`WAF_BAD_UA`**, reason `WAF_BAD_UA:QUOTED`, `logonly`. Fires when the
+Family **`WAF_UA_QUOTED`** (`WAF_BAD_UA` until 2026-12-29), `block`, ban held. Fires when the
 User-Agent's first byte is a double quote: `"Mozilla/5.0 (Macintosh; Intel Mac
 OS X 10_15_7) … Chrome/142.0.0.0 Safari/537.36"` (nginx logs the quote as
 `\x22`). No browser sends one; a quoted value pasted into a headless tool's
@@ -2837,22 +2838,12 @@ mails its text to third parties (myip.gr's WHMCS, ticket 623054); about a
 quarter of the fleet's CF7 POSTs that day were its. Per-IP counting never sees
 it: a few requests per address, one site visit each.
 
-**Tiers.** Logonly for the burn-in, then `challenge_v2` (the tool is a
-headless browser; v2 rejects its solve). Never block: a `block` setting is
-capped at `challenge_v2` in Lua, because family `WAF_BAD_UA` has no block-tier
-rule (no autoblock), and a block here would shadow the armed families below it.
-Runs right after 201. The tool can drop the quotes in one edit, so this is a
-cheap tell, not a defence: the burn-in also shows when it does. Count it from
-the headline and from `also_rule_ids` (201 at `challenge_v2` takes the
-headline when both match).
-
-**Side effects of logonly.** A logonly hit is never micro-cached (cfm.lua
-Step 2 sets `cfm_no_micro`), so the tool's page views reach the origin on a
-micro-armed vhost; a few thousand a day fleet-wide, the tool's cost, not a
-visitor's. **Push key:** 201 and 202 share the family, and pushes de-dup on
-(IP, family, tier): at `challenge_v2` both, a 202 push in the 60 s window
-hides a 201 one for that IP. Give 202 its own family at the promotion if
-201's tags matter there.
+**Tiers.** `block` since 2026-12-29, after a month of logonly: ~3,500 distinct
+requests on every node, no visitor. The ban is held (`RULE_202 = 0`): the
+addresses are Tor exits. Its family is its own because a block rule in
+`WAF_BAD_UA` would arm the ban of 201's blocks, and it is recorded behind every
+armed block. The tool can drop the quotes in one edit, so this is a cheap tell,
+not a defence.
 
 ## Rule 613 — `rule_content_type_repeated` (more than one Content-Type line)
 
@@ -3035,7 +3026,8 @@ Two things to know:
 
 ## Rule 531 — `rule_wc_wishlist_get_crawl` (wishlist-link crawling)
 
-Family **`WAF_WISHLIST_CRAWL`**, `logonly` (burn-in since 2026-12-26). Rule
+Family **`WAF_WISHLIST_CRAWL`**, `challenge_v2` for `NO_REFERER` since
+2026-12-29, `logonly` for `CRAWLER`, `XSITE` and an in-app browser, as 530. Rule
 530's crawl on the wishlist link: a `GET` / `HEAD` with `add_to_wishlist=<id>`
 in the query (YITH WooCommerce Wishlist prints it on every product). Each
 request runs the shop, uncached unless the micro tier is armed. It is 530's detector on another field: the
@@ -3058,15 +3050,11 @@ cookie), the same hourly push window and the same limits.
   eight hours and answered ~6,800 requests with 508 (its resource limit), more
   than a third of its other browser requests among them; a traffic rule on
   `/*?add_to_wishlist` (`challenge_v2`) holds it until 2027-01-01.
-- **What the burn-in must answer.** The access log has no Referer, so how many
-  of these are a shopper's click is not known. Read the `NO_REFERER` addresses
-  in the client ledger: how many loaded the shop's assets, opened other pages
-  or ever solved a challenge with input. If it reads like 530's did, raise the
-  mode to `challenge_v2`; the clamp is in place (`NO_REFERER` outside an
-  in-app browser only). Check first whether the plugin's own guest cookie
-  should stand the rule down too (530's cookies are the cart's and the
-  login's), and that a cleared client's hit, converted to logonly, takes its
-  page out of the micro cache (as 530's does).
+- **What the burn-in said.** ~452,500 hits in three days on the 8 nodes; on the
+  three where clients could be read, no GR/CY visitor among them
+  (`docs/waf-rules-ledger.md`). To watch now: a shopper whose browser sends no
+  Referer solves one challenge, and a cleared client's hit, converted to
+  logonly, takes its page out of the micro cache (as 530's does).
 - **What a hit counts.** One address per tag, hour and node, not requests and
   not hosts: an address on two shops within the hour is logged on the first.
   Count 531 from the headline and from `also_rule_ids` (612 owns the headline
@@ -3945,7 +3933,7 @@ select`) and `union all(select`; a value-leading `?p=union all select…` (only
 `=` before `union`), a deliberate miss to avoid noun-phrase FPs, as in 301.
 None is a new block-path hole: 301 still blocks the adjacent form.
 
-### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `challenge_v2`) — SQLi shapes past the value-break guard
+### Rule 334 `rule_sqli_shape` (`WAF_SQLI_SHAPE`, `block`, ban held) — SQLi shapes past the value-break guard
 
 **Why (fleet sweep, 2026-12-21).** 301 / 319 fire on `union` only after a
 value break (a digit, quote or paren). sqlmap appends its UNION probe to the
@@ -4005,21 +3993,21 @@ SQL consoles and code snippets):
 pins adversarial inputs (thousands of unclosed `union select '`, long digit
 and separator runs) to well under a second for five rounds.
 
-**Mode.** `challenge_v2` since 2026-12-22 (operator decision), logonly for
-the day before. Burn-in read, 24 h on the 8 nodes: 57 hits as the headline
-and 86 more behind 319's block, all attacks, 0 legitimate. Its family has no
-block rule, so it arms nothing (`waf_security` defaults it to 0). It is
-recorded last (`::done::`), see "Where 334, 335 and 336 run" below. If it
-ever blocks, decide the autoblock intent in that change: the
-scanner's IPs are shared Greek homes (a real visitor on the same address the
-same day was seen on 2026-12-21), so hold the ban as 319 does.
+**Mode.** `block` since 2026-12-29 with the ban held (`RULE_334 = 0`): of 320
+distinct requests in the kept logs none was a visitor's, and some of the
+scanner's addresses pass the challenge. `challenge_v2` since 2026-12-22, logonly
+for the day before. Burn-in read, 24 h on the 8 nodes: 57 hits as the headline
+and 86 more behind 319's block, all attacks, 0 legitimate. It is
+recorded last (`::done::`), see "Where 334, 335 and 336 run" below. Keep the
+ban held, as 319's: the scanner's IPs are shared Greek homes (a real visitor on
+the same address the same day was seen on 2026-12-21).
 
 **Not covered:** Acunetix's `'nvOpzp; AND 1=1 OR (<'">…` (a `;` before `and`)
 and anything in a POST body. (`/search/test' AND SLEEP(3)-- ` in a path is
 309's, blocked; the spaced `SLEEP (3)` is `SLEEP_SPACE`.) Tests:
 `scripts/tests/cfm_waf_sqli_shape_test.lua`.
 
-### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `challenge_v2`
+### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `block`, bans held
 
 **Why (fleet sweep, 2026-12-21).** The same sweep ran the engine over
 probes the access logs showed reaching the origin and found these caught by
@@ -4093,22 +4081,21 @@ per request, and the `file://` check reads a 16-byte window. The test pins
 adversarial inputs (thousands of near-canaries, unclosed `{{`, `//etc/passwd`
 runs) to well under a second for five rounds.
 
-**Mode.** 336 and 335's `VITE_FS` / `LFI_ABS` are `challenge_v2` since
-2026-12-22 (operator decision), after 24 h logonly on the 8 nodes with 0
+**Mode.** 336 and 335's `VITE_FS` / `LFI_ABS` are `block` since 2026-12-29, bans
+held (~12,900 and ~1,400 distinct requests in the kept logs, no visitor); they were
+`challenge_v2` since 2026-12-22, after 24 h logonly on the 8 nodes with 0
 legitimate hits: `VITE_FS` 566, `LFI_ABS` 31, `Mozlila/` 1 924, `nemesiis` 83
 (`PhpRegexScanner` 12, all behind 334). 335's `OAST` (369 hits) and
 `SSTI_ARITH` (137) stay `logonly` at ANY mode (`modes` in
 `configs/cfm-waf.rules`): a scanner leaves those markers in links (a filter, a
 `prev_url`) that a real crawler then follows, and 136 of the 137
 `SSTI_ARITH` hits were Meta's crawler on one shop. `LFI_ABS` is read before
-them, so a marker next to a file read does not take its challenge away. The
-families have no block rule, so nothing autoblocks. If one is ever promoted
-to `block`, decide the ban in that change (CLAUDE.md §6): the `Mozlila/`,
-`nemesiis` and `/@fs/` sources are scanners; the rest partly comes through the
-same residential-proxy pool as the SQLi of rule 334.
+them, so a marker next to a file read does not take its block away. The bans
+stay held: part of it comes through the same residential-proxy pool as the
+SQLi of rule 334.
 
-**Where 334, 335 and 336 run.** At `::done::`, after every other rule. The
-first hit of a tier owns the headline, and for a client that already solved a
+**Where 334, 335 and 336 run.** At `::done::`, after every other rule. They
+block; on a node that keeps one at a challenge, the first hit of a tier owns the headline, and for a client that already solved a
 challenge the headline's family decides: a high-risk one (`WAF_WEBSHELL`,
 `WAF_BACKDOOR`, …) is refused, the rest is only logged. These three families
 are not high-risk, so recorded earlier they would have turned a webshell-path

@@ -58,8 +58,8 @@ local function is(o, label, want_reason, want_rid, want_action)
 end
 
 -- ── Shipped configuration ─────────────────────────────────────────────────
-check(waf.get_config().rule_wc_wishlist_get_crawl == "logonly", "531 ships logonly")
-is({}, "defaults: a wishlist link with no Referer", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
+check(waf.get_config().rule_wc_wishlist_get_crawl == "challenge_v2", "531 ships at challenge_v2")
+is({}, "defaults: a wishlist link with no Referer", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "challenge_v2")
 
 -- ── Tags ──────────────────────────────────────────────────────────────────
 set_only({ rule_wc_wishlist_get_crawl = "logonly" })

@@ -21,19 +21,18 @@ State of 2026-12-28.
 
 | Verdict | Means | Rules |
 |---|---|---|
-| `promote` (9) | clean long enough for one step up | 202, 334, 335, 336, 403, 410, 439, 531, 601 |
-| `fix` (4) | hits legitimate requests, or one part of it is ready and another is not | 201, 404, 501, 702 |
-| `delete` (1) | did not work out, or another rule does the job | 10035 |
+| `promote` (0) | clean long enough for one step up | none |
+| `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
+| `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
 | `wait` (13) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 701 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
-| `keep` (88) | right where it is | the rest |
+| `keep` (101) | right where it is | the rest |
 
-**Approved, not written yet.** On 2026-12-28 the operator approved every
-`promote`, `fix` and `delete` row above, as one change, to be made once the
-native engine decides with the modes in `configs/cfm-waf.rules`, so that no
-rule is written twice. 335 and 336 not before 2026-12-29. Every new block is a
-403 with the ban held.
+**The change of 2026-12-29.** Every row that read `promote`, `fix` or `delete` on
+2026-12-28 was approved by the operator that day and written as one change. Every
+new block is a 403 with the ban held. The next read says whether one of them
+refused a visitor: look there first.
 
 **Silence is not a verdict** (`CLAUDE.md` §9). Before a silent rule is
 deleted, show that it can fire (its test sample, "Testing a rule fires" in
@@ -107,8 +106,8 @@ who met a challenge and left.
 
 | ID | Rule | Tier | Seen since / tier since | Hits | IPs | GR/CY | Solved | Last hit | Record | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 201 | `bad_ua` | challenge_v2 | 2026-05-05 / 2026-09-23 | 37,708 (+172) | 8,452 | 11 | 0 | 2026-12-27 | Fixed twice: payment webhooks without a User-Agent (FP case 8, by path, then by JSON body and route). Score 99 blocks. The requests for `.env`, `.git`, configuration and backup files (~9,300 distinct) had no visitor in them: split them off to block, ban held; the rest stays a challenge. | fix |
-| 202 | `ua_quoted` | logonly | 2026-11-26 / 2026-11-26 | 3,472 (+9) | 1,172 | 0 | 0 | 2026-12-27 | A form-spam tool, mostly from Tor. A month of logonly, every day on every node, ~3,500 distinct requests, no visitor. Block with the ban held: lift the mode cap in code and give it a family of its own first ("Rule 202"). | promote |
+| 201 | `bad_ua` | challenge_v2 | 2026-05-05 / 2026-09-23 | 37,708 (+172) | 8,452 | 11 | 0 | 2026-12-27 | Fixed twice: payment webhooks without a User-Agent (FP case 8, by path, then by JSON body and route). Score 99 blocks. The requests for `.env`, `.git`, configuration and backup files (~9,300 distinct) had no visitor in them: they block since 2026-12-29, without a ban; the rest stays a challenge. | keep |
+| 202 | `ua_quoted` | block, ban held | 2026-11-26 / 2026-12-29 | 3,472 (+9) | 1,172 | 0 | 0 | 2026-12-27 | A form-spam tool, mostly from Tor. A month of logonly, every day on every node, ~3,500 distinct requests, no visitor. Blocks since 2026-12-29, ban held, in a family of its own (`docs/waf.md` "Rule 202"). | keep |
 
 ### 3xx injection
 
@@ -147,9 +146,9 @@ who met a challenge and left.
 | 331 | `shell_write_exec` | block, ban held | 2026-10-27 / 2026-12-06 | 13 | 13 | 0 | 0 | 2026-12-26 | Logonly from October, every hit an exploit. Ban held: a pasted tutorial may match. | keep |
 | 332 | `php_code_args` | block | 2026-11-13 / 2026-11-17 | 86 | 85 | 2 | 0 | 2026-12-26 | 7 days logonly: 44 hits, all exploits. Ban armed. | keep |
 | 333 | `php_object_injection_wp_cookie` | block, ban held | 2026-12-07 / 2026-12-07 | 6 | 1 | 1 | 0 | 2026-12-21 | Hit one import plugin's settings and uploads in the admin; that part of the request is exempt since 2026-12-27. Read it after a week. Ban held. | keep |
-| 334 | `sqli_shape` | challenge_v2 | 2026-12-21 / 2026-12-22 | 309 (+963) | 690 | 556 | 0 | 2026-12-27 | 320 distinct requests, no visitor: every GR/CY address sent a scanner's payload, some on several nodes, and a few of them pass the challenge. Home addresses, so block with the ban held, as 319. | promote |
-| 335 | `probe_marker` | challenge_v2 | 2026-12-21 / 2026-12-22 | 3,669 (+57) | 2,057 | 1 | 0 | 2026-12-27 | `OAST` and `SSTI_ARITH` stay logonly at any mode (136 of 137 hits were a real crawler following a scanner's link). `VITE_FS` and `LFI_ABS` (~1,400 distinct) had no visitor: block those two, ban held, from 2026-12-29; the other tags stay a challenge. | promote |
-| 336 | `scanner_ua` | challenge_v2 | 2026-12-21 / 2026-12-22 | 10,871 (+3,506) | 1,711 | 0 | 0 | 2026-12-27 | ~12,900 distinct requests, no visitor, no GR/CY, no solve. Block with the ban held, from 2026-12-29. | promote |
+| 334 | `sqli_shape` | block, ban held | 2026-12-21 / 2026-12-29 | 309 (+963) | 690 | 556 | 0 | 2026-12-27 | 320 distinct requests, no visitor: every GR/CY address sent a scanner's payload, some on several nodes, and a few of them pass the challenge. Blocks since 2026-12-29; home addresses, so the ban is held, as 319's. | keep |
+| 335 | `probe_marker` | challenge_v2, ban held | 2026-12-21 / 2026-12-29 | 3,669 (+57) | 2,057 | 1 | 0 | 2026-12-27 | `OAST` and `SSTI_ARITH` stay logonly at any mode (136 of 137 hits were a real crawler following a scanner's link). `VITE_FS` and `LFI_ABS` (~1,400 distinct) had no visitor: those two block since 2026-12-29, ban held. | keep |
+| 336 | `scanner_ua` | block, ban held | 2026-12-21 / 2026-12-29 | 10,871 (+3,506) | 1,711 | 0 | 0 | 2026-12-27 | ~12,900 distinct requests, no visitor, no GR/CY, no solve. Blocks since 2026-12-29, ban held. | keep |
 | 337 | `cf_noclient` | logonly | 2026-12-21 / 2026-12-21 | 13,798 (+67,357) | 28,329 | 45 | 0 | 2026-12-27 | Cloudflare Workers used as a proxy pool, mixed with real services hosted there. Nothing can ban the source. | measure |
 | 338 | `b64_nested` | logonly | 2026-12-27 / 2026-12-27 | 0 | 0 | 0 | 0 | none | On the nodes since 2026-12-27. Read it after a week. | wait |
 | 339 | `cmd_payload_shell_redirect` | logonly | 2026-12-27 / 2026-12-27 | 0 | 0 | 0 | 0 | none | On the nodes since 2026-12-27. One day of old logs on one node had 15 matches, all an attacker. Read it after a week. | wait |
@@ -160,10 +159,10 @@ who met a challenge and left.
 |---|---|---|---|---|---|---|---|---|---|---|
 | 401 | `upload_filename` | block | 2026-05-05 / 2026-05-08 | 320 | 316 | 4 | 0 | 2026-12-27 | Fixed on 2026-10-09: innocent names that contain a sensitive one. `keep` also covers cPanel File Manager uploads (FP case 11). Read again on 2026-12-27: kept as it is. | keep |
 | 402 | `upload_content` | block | 2026-05-05 / 2026-05-08 | 68 | 66 | 1 | 0 | 2026-12-27 | The most tuned rule: migrations (FP case 6, temporary exclude), a file editor (7), cPanel (11), plugin zips (14), chance `<?=` bytes, a dead SVG leg removed. | keep |
-| 403 | `upload_obfuscation` | challenge_v2 | 2026-05-05 / 2026-09-23 | 9 (+58) | 17 | 0 | 0 | 2026-12-26 | Almost all of November's thousands of hits were behind 303, which blocks now. ~190 distinct left, no visitor. Block with the ban held. | promote |
-| 404 | `php_webshell_body` | challenge_v2 | 2026-05-05 / 2026-09-23 | 21 (+2) | 18 | 1 | 1 | 2026-12-27 | Fixed: PHP method calls read as functions (FP case 11). What is left of legitimate hits is a logged-in WordPress administrator saving code (theme editor, code snippets): leave those out, then block with the ban held. | fix |
+| 403 | `upload_obfuscation` | block, ban held | 2026-05-05 / 2026-12-29 | 9 (+58) | 17 | 0 | 0 | 2026-12-26 | Almost all of November's thousands of hits were behind 303, which blocks now. ~190 distinct left, no visitor. Blocks since 2026-12-29, ban held. | keep |
+| 404 | `php_webshell_body` | block, ban held | 2026-05-05 / 2026-12-29 | 21 (+2) | 18 | 1 | 1 | 2026-12-27 | Fixed: PHP method calls read as functions (FP case 11). Its one legitimate hit since was an administrator saving a snippet: the routes of the code editors are left out, as for 417 (2026-12-29), and it blocks, ban held; for a logged-in visitor of wp-admin the challenge stays. | keep |
 | 405 | `script_obfuscation` | challenge_v2 | 2026-05-05 / 2026-09-23 | 0 (+3) | 3 | 0 | 0 | 2026-12-22 | 3 hits, all behind 404. | review |
-| 410 | `webshell_path` | challenge_v2 | 2026-05-09 / 2026-09-23 | 19,500 | 7,320 | 7 | 4 | 2026-12-27 | ~29,600 distinct requests, no visitor: the GR/CY and solved ones were tests and scans. Block with the ban held, except `adminer.php` (a tool owners install) and `ws.php` (a gallery's API), which stay a challenge. | promote |
+| 410 | `webshell_path` | block, ban held | 2026-05-09 / 2026-12-29 | 19,500 | 7,320 | 7 | 4 | 2026-12-27 | ~29,600 distinct requests, no visitor: the GR/CY and solved ones were tests and scans. Blocks since 2026-12-29, ban held, except `adminer.php` (a tool owners install) and `ws.php` (a gallery's API), tag `TOOL`, which stay a challenge. | keep |
 | 411 | `webshell_ping` | challenge_v2 | 2026-05-09 / 2026-09-23 | 0 | 0 | 0 | 0 | none | No hit in 30 days of logs. | review |
 | 412 | `polyglot_upload` | challenge_v2 | 2026-05-09 / 2026-09-23 | 0 | 0 | 0 | 0 | none | No hit since the fix of 2026-11-01 (it had blocked and banned customers for ordinary photos: two chance bytes). 402, 415 and 419 read the same files. | review |
 | 413 | `webshell_path_known` | block | 2026-07-04 / 2026-07-04 | 2,203 | 2,103 | 1 | 0 | 2026-12-27 | No FP known. Family armed. | keep |
@@ -182,7 +181,7 @@ who met a challenge and left.
 | 436 | `php_decode_chain` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | As 431. | wait |
 | 437 | `php_encoded_opener` | challenge_v2 | 2026-05-20 / 2026-09-23 | 0 | 0 | 0 | 0 | none | No hit in 30 days of logs. The sibling of 438 for another encoding. | review |
 | 438 | `php_encoded_opener_b64` | block | 2026-07-02 / 2026-11-17 | 17 (+5) | 21 | 0 | 0 | 2026-12-26 | Fixed: snippet plugins in the admin (FP case 5); logonly on the admin's public endpoints. The rest are exploits. | keep |
-| 439 | `php_numeric_xor_obfuscation` | logonly | 2026-08-05 / 2026-08-05 | 30 | 2 | 0 | 0 | 2026-12-22 | Forum mathematics can match (`WAF_CVE.md` §3), so never block. Its 30 hits were one real attack on vBulletin (2026-12-22). Challenge: a member passes it. | promote |
+| 439 | `php_numeric_xor_obfuscation` | challenge_v2, ban held | 2026-08-05 / 2026-12-29 | 30 | 2 | 0 | 0 | 2026-12-22 | Forum mathematics can match (`WAF_CVE.md` §3), so never block. Its 30 hits were one real attack on vBulletin (2026-12-22). A challenge since 2026-12-29: a member who passed it is only logged. | keep |
 | 440 | `plugin_dropper_cmd` | block, ban held | 2026-11-04 / 2026-11-04 | 0 | 0 | 0 | 0 | none | Exact; no hit in 30 days of logs. Ban held: a page can make a visitor's browser send it. | keep |
 
 ### 5xx logins, XML-RPC, crawling
@@ -192,19 +191,19 @@ who met a challenge and left.
 | 441 | `b64_deep_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): PHP and an attack's words in base64, once or twice, anywhere in a form's field; 304, 338 and 438 read 2 to 32 KB. Read who sends them (page builders, snippet plugins, settings saved as base64) before a step up. | wait |
 | 442 | `b64_deep_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, in a JSON, XML or text body. | wait |
 | 443 | `b64_deep_file` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, PHP and a shell's words in an uploaded file (a saved mail, an export, a backup may have them). | wait |
-| 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: leave that path out. | fix |
+| 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: an exclude of the rule for that path, on its node. | keep |
 | 502 | `auth_wp_checks` | challenge_v2 | 2026-05-05 / 2026-09-23 | 100 | 72 | 1 | 23 | 2026-12-27 | A third of the addresses solve the challenge; most of the rest are hosting networks with a tool User-Agent. The challenge does the job. | keep |
 | 510 | `xmlrpc_multicall` | block | 2026-05-05 / 2026-08-23 | 23,480 | 23,040 | 0 | 0 | 2026-12-27 | No FP known. Jetpack's own networks are exempt. | keep |
 | 511 | `xmlrpc_pingback` | block, ban held | 2026-05-05 / 2026-08-23 | 1,291 | 705 | 3 | 0 | 2026-12-27 | Ban held since 2026-10: WordPress itself sends pingbacks, and the ban hit shared hosting servers. | keep |
 | 512 | `xmlrpc_post_burst` | block | 2026-05-05 / 2026-08-23 | 2,750 | 2,702 | 21 | 0 | 2026-12-27 | Jetpack as for 510. A few GR/CY addresses: a person's own XML-RPC client can reach the rate. | keep |
 | 530 | `wc_cart_get_crawl` | challenge_v2 | 2026-11-17 / 2026-12-15 | 2,950,561 (+1,382) | 1,105,660 | 3,141 | 9,034 | 2026-12-27 | Crawl cost, not an attack: thousands solve it. Named crawlers, other-site links and in-app browsers stay logonly. Never block. | keep |
-| 531 | `wc_wishlist_get_crawl` | logonly | 2026-12-26 / 2026-12-26 | 279,429 (+502) | 149,279 | 79 | 0 | 2026-12-27 | 530 for wishlist links. ~452,500 hits in its first three days; on the three nodes where clients could be read, no GR/CY visitor among them. Challenge for `NO_REFERER` only, outside in-app browsers, as 530; `CRAWLER` and `XSITE` stay logonly. Never block. | promote |
+| 531 | `wc_wishlist_get_crawl` | challenge_v2 | 2026-12-26 / 2026-12-29 | 279,429 (+502) | 149,279 | 79 | 0 | 2026-12-27 | 530 for wishlist links. ~452,500 hits in its first three days; on the three nodes where clients could be read, no GR/CY visitor among them. A challenge since 2026-12-29 for `NO_REFERER` only, outside in-app browsers, as 530; `CRAWLER` and `XSITE` stay logonly. Never block. | keep |
 
 ### 6xx headers and protocol
 
 | ID | Rule | Tier | Seen since / tier since | Hits | IPs | GR/CY | Solved | Last hit | Record | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 601 | `ctrl_chars` | challenge_v2 | 2026-05-05 / 2026-09-23 | 116 (+1) | 116 | 0 | 0 | 2026-12-27 | Fixed twice: Socket.IO framing (FP case 13), and the beacon of a WordPress plugin, which had reached nine GR/CY visitors in November (exempt since 2026-11-17, none after). ~220 distinct, the rest scanners. Block with the ban held; keep both exemptions. | promote |
+| 601 | `ctrl_chars` | block, ban held | 2026-05-05 / 2026-12-29 | 116 (+1) | 116 | 0 | 0 | 2026-12-27 | Fixed twice: Socket.IO framing (FP case 13), and the beacon of a WordPress plugin, which had reached nine GR/CY visitors in November (exempt since 2026-11-17, none after). ~220 distinct, the rest scanners. Blocks since 2026-12-29, ban held; keep both exemptions. | keep |
 | 602 | `ip_host` | challenge_v2 | 2026-05-05 / 2026-09-23 | 22,444 (+3,079) | 14,040 | 45 | 16 | 2026-12-27 | Visits to a bare IP address. People do it too (45 GR/CY, 16 solved). Not for block. | keep |
 | 603 | `header_vulns` | challenge_v2 | 2026-05-05 / 2026-09-23 | 0 | 0 | 0 | 0 | 2026-11-12 | None in the window; 2 in November. Fixed: WebDAV clients (FP case 12), which had been all of its hits. The challenge stays. | keep |
 | 604 | `content_type_anomaly` | challenge_v2 | 2026-05-05 / 2026-09-23 | 18 (+2) | 6 | 0 | 0 | 2026-12-27 | Few hits, all scanners. Its family bans since 613: hold the ban if it is ever promoted to block. | keep |
@@ -221,7 +220,7 @@ who met a challenge and left.
 | ID | Rule | Tier | Seen since / tier since | Hits | IPs | GR/CY | Solved | Last hit | Record | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 701 | `ssrf` | challenge_v2 | 2026-05-05 / 2026-09-23 | 272 (+33) | 228 | 23 | 5 | 2026-12-27 | Fixed: `ftp://` in admin settings (FP case 4), then on 2026-12-27 a stack trace in a report, a link to a file on the author's PC and a `tel://` number. The window is from before that: read it after a week. | wait |
-| 702 | `c2_tunnel` | challenge_v2 | 2026-05-09 / 2026-09-23 | 87 (+56) | 64 | 1 | 1 | 2026-12-26 | Fixed on 2026-12-21: code-hosting links count in the query only (40 of 46 were forum members); none since on the node that had them. Block with the ban held for `RENTRY` only, the rest stays a challenge. A URL shortener that we host needs its exclude. | fix |
+| 702 | `c2_tunnel` | challenge_v2, ban held | 2026-05-09 / 2026-12-29 | 87 (+56) | 64 | 1 | 1 | 2026-12-26 | Fixed on 2026-12-21: code-hosting links count in the query only (40 of 46 were forum members); none since on the node that had them. Since 2026-12-29 `RENTRY` in the query blocks, ban held; in a body (comments, most of its hits) and for the rest a challenge. A URL shortener that we host needs its exclude. | keep |
 
 ### 8xx debug
 
@@ -266,7 +265,6 @@ who met a challenge and left.
 | 10032 | `cve_php_oversized_auth` | block, ban held | 2026-11-21 / 2026-11-28 | 0 | 0 | 0 | 0 | none | As 10031. | keep |
 | 10033 | `cve_php_multipart_desync` | block, ban held | 2026-11-21 / 2026-11-28 | 43 | 24 | 4 | 0 | 2026-12-25 | As 10031. Every GR/CY hit is one site's own desktop program, known since November (`WAF_CVE.md`), handled with a path exclude. | keep |
 | 10034 | `cve_wp_rocket_beacon` | block, ban held | 2026-11-28 / 2026-11-28 | 227 | 124 | 0 | 0 | 2026-12-27 | Ban held for good: every visitor's browser posts to that endpoint. | keep |
-| 10035 | `cve_wp_rocket_beacon_unseen` | logonly | 2026-11-28 / 2026-11-28 | 25 | 24 | 5 | 0 | 2026-12-27 | Beacons the edge could not read whole: ordinary visitors' browsers on one site, no attack. | delete |
 | 10036 | `cve_sneeit_callback` | block, ban held | 2026-12-03 / 2026-12-06 | 37 | 37 | 0 | 0 | 2026-12-25 | Ban held. | keep |
 | 10037 | `cve_joomla_api_public` | block, ban held | 2026-12-03 / 2026-12-04 | 689 | 144 | 0 | 0 | 2026-12-27 | Ban held by fleet decision. | keep |
 | 10038 | `cve_magento_cosmicsting` | block, ban held | 2026-12-05 / 2026-12-27 | 14 | 14 | 0 | 0 | 2026-12-26 | 14 hits on 5 nodes in the window, all attacks. An exact exploit marker: block since 2026-12-27, ban held. | keep |
@@ -290,6 +288,7 @@ who met a challenge and left.
 | 503 | an administrator's action that did not come from its own form | 2026-10-27 to 2026-12-27, logonly | almost every hit was a real administrator | nothing at the edge: a stored XSS that drives an administrator's browser is no longer seen |
 | 610 | `Range` abuse | 2026-05-18 to 2026-12-27, logonly | no hit; an Apache bug fixed in 2011 | - |
 | 611 | invalid UTF-8 | 2026-05-19 to 2026-12-27, disabled at the end | every hit legitimate (FP case 3), after two narrowings | - |
+| 10035 | WP Rocket beacons the edge could not read whole | 2026-11-28 to 2026-12-29, logonly | every hit a visitor's browser | 10034 |
 | 10015 | vBulletin `runMaths()`, by a run of characters | never released | would have banned forum members for mathematics (`WAF_CVE.md` §3) | 10043, which reads each field apart |
 
 Parts of rules that were removed: 402's ImageMagick URL leg (matched nothing;

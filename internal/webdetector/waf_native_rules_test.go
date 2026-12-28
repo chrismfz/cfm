@@ -106,7 +106,7 @@ var nativeVocab = map[string]map[string]int{
 		"revslider": 11, "w3tc_comment": 11, "post_smtp": 11, "fusion_builder": 11, "kirki_password": 11, "gf_uploader": 11,
 		"batch_route": 11, "batch_oversize": 11, "gravity_smtp": 11, "pys_cookie": 11, "pys_session": 11, "pagename_traversal": 11,
 		"reset_preview": 11, "reset_preview_login": 11, "translation_ids": 11, "fabrik_eval": 11, "drupal_render": 11, "rocket_beacon": 11,
-		"rocket_beacon_unseen": 11, "sneeit_callback": 11, "joomla_public": 11, "vb_runmaths": 11,
+		"sneeit_callback": 11, "joomla_public": 11, "vb_runmaths": 11,
 		"simple_file_list": 12, "jce_import": 12, "ninja_forms_upload": 12, "sppagebuilder_upload": 12, "elementor_upload": 12, "multipart_costly": 12,
 		"multipart_no_length": 12, "upload_progress": 12, "magento_cart_file": 12, "magento_cart_unseen": 12, "fpm_smuggled": 12, "multipart_unread": 12,
 		"magento_nested_xml": 12, "magento_session_kept": 12, "magento_session_elsewhere": 12, "magento_session_object": 12, "tatsu_font": 12,
@@ -145,7 +145,7 @@ var nativeRequestChecks = map[string]bool{
 	"revslider": true, "w3tc_comment": true, "post_smtp": true, "fusion_builder": true, "kirki_password": true, "gf_uploader": true,
 	"batch_route": true, "batch_oversize": true, "gravity_smtp": true, "pys_cookie": true, "pys_session": true, "pagename_traversal": true,
 	"reset_preview": true, "reset_preview_login": true, "translation_ids": true, "fabrik_eval": true, "drupal_render": true, "rocket_beacon": true,
-	"rocket_beacon_unseen": true, "sneeit_callback": true, "joomla_public": true, "vb_runmaths": true,
+	"sneeit_callback": true, "joomla_public": true, "vb_runmaths": true,
 	"simple_file_list": true, "jce_import": true, "ninja_forms_upload": true, "sppagebuilder_upload": true, "elementor_upload": true, "multipart_costly": true, "multipart_no_length": true, "upload_progress": true,
 	"magento_cart_file": true, "magento_cart_unseen": true, "fpm_smuggled": true, "multipart_unread": true, "magento_nested_xml": true, "magento_session_kept": true, "magento_session_elsewhere": true, "magento_session_object": true, "tatsu_font": true,
 	"b64_nested": true, "yootheme_customizer": true,
@@ -1468,8 +1468,8 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 		t.Fatalf("%s: no TOGETHER", lua)
 	}
 	groups := regexp.MustCompile(`\{([\d, ]+)\}`).FindAllSubmatch(together[1], -1)
-	if len(groups) != 8 {
-		t.Errorf("TOGETHER: %d groups read, 8 expected", len(groups))
+	if len(groups) != 7 {
+		t.Errorf("TOGETHER: %d groups read, 7 expected", len(groups))
 	}
 	for _, g := range groups {
 		for _, w := range strings.Split(string(g[1]), ",") {

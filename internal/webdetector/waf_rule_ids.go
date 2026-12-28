@@ -87,13 +87,15 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE"},
 
 	// 2xx client identity
-	// Mixed-mode: challenge is the parent default; score >= 99 is hard-blocked in Lua.
+	// Mixed-mode: challenge is the parent default; the Lua blocks a score >= 99, and since
+	// 2026-12-29 an empty or script User-Agent on a secret's, a configuration or a backup
+	// file's path. No block rule in the family, so neither bans.
 	{ID: 201, Name: "rule_bad_ua", ReasonFamily: "WAF_BAD_UA"},
 	// A User-Agent that starts with a double quote: a form-spam tool seen on
-	// every edge node, ~93% from Tor exits (2026-11-26). Logonly burn-in, then
-	// challenge_v2; the Lua caps a "block" setting at challenge_v2, so it never
-	// arms WAF_BAD_UA's autoblock.
-	{ID: 202, Name: "rule_ua_quoted", ReasonFamily: "WAF_BAD_UA"},
+	// every edge node, ~93% from Tor exits (2026-11-26). Block since 2026-12-29,
+	// after a month of logonly, ban held. A family of its own: a block rule in
+	// WAF_BAD_UA would arm the ban of 201's blocks.
+	{ID: 202, Name: "rule_ua_quoted", ReasonFamily: "WAF_UA_QUOTED"},
 
 	// 3xx injection
 	{ID: 301, Name: "rule_sqli", ReasonFamily: "WAF_SQLI"},
@@ -188,16 +190,16 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 333, Name: "rule_php_object_injection_wp_cookie", ReasonFamily: "WAF_RCE"},
 	// 334: sqlmap / scanner SQLi shapes past 301 / 309 / 319's value-break
 	// guard (2026-12-21 fleet read: 9 597 matches, 0 legitimate). challenge_v2
-	// since 2026-12-22, after a 24 h burn-in with 0 legitimate hits; its own
-	// family, with no block rule, so it arms nothing.
+	// since 2026-12-22, block since 2026-12-29 (320 distinct requests, no
+	// visitor), ban held: home addresses send them.
 	{ID: 334, Name: "rule_sqli_shape", ReasonFamily: "WAF_SQLI_SHAPE"},
 	// 335: scanner probe markers (OAST canary hosts, SSTI arithmetic, Vite
 	// dev-server paths, an absolute sensitive file as a query value) and
 	// 336: scanner User-Agents rule 201 does not know (2026-12-21 fleet
 	// read: 0 legitimate matches). challenge_v2 since 2026-12-22, after a 24 h
-	// burn-in; 335's OAST and SSTI_ARITH stay logonly at ANY mode (cfm_waf.lua
-	// `modes`), since real crawlers follow links a scanner left
-	// them in. Their own families, with no block rule, so they arm nothing.
+	// burn-in. 336 and 335's VITE_FS and LFI_ABS block since 2026-12-29, bans
+	// held; 335's OAST and SSTI_ARITH stay logonly at ANY mode (`modes`), since
+	// real crawlers follow links a scanner left them in.
 	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE"},
 	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA"},
 	// 337: a request from a Cloudflare address that names no real client
@@ -212,6 +214,9 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// 4xx upload / malware
 	{ID: 401, Name: "rule_upload_filename", ReasonFamily: "WAF_UPLOAD_FNAME"},
 	{ID: 402, Name: "rule_upload_content", ReasonFamily: "WAF_UPLOAD_CONTENT"},
+	// 403, 404 and 410 block since 2026-12-29 (no visitor in the kept logs but an
+	// administrator saving a snippet, whose route 404 now leaves out), bans held.
+	// 410's adminer.php and ws.php stay a challenge (`modes`).
 	{ID: 403, Name: "rule_upload_obfuscation", ReasonFamily: "WAF_UPLOAD_OBFUSCATION"},
 	{ID: 404, Name: "rule_php_webshell_body", ReasonFamily: "WAF_PHP_WEBSHELL_BODY"},
 	{ID: 405, Name: "rule_script_obfuscation", ReasonFamily: "WAF_SCRIPT_OBFUSCATION"},
@@ -294,6 +299,8 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// WAF_BACKDOOR. Still logonly on the pre-auth admin-ajax / admin-post
 	// surface (WPCode saves send it) and off on the rest of /wp-admin/.
 	{ID: 438, Name: "rule_php_encoded_opener_b64", ReasonFamily: "WAF_BACKDOOR"},
+	// 439: a challenge since 2026-12-29, never a block: a forum's mathematics can match.
+	// Logonly after clearance; held, since WAF_BACKDOOR is armed.
 	{ID: 439, Name: "rule_php_numeric_xor_obfuscation", ReasonFamily: "WAF_BACKDOOR"},
 	// 440: the fake-plugin dropper's download / run command on its own PHP
 	// file (vol2.gr, 2026-11-04). WAF_BACKDOOR's first block rule. Its ban is
@@ -329,11 +336,12 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// is never armed for waf_security (a challenge tier never feeds it).
 	{ID: 530, Name: "rule_wc_cart_get_crawl", ReasonFamily: "WAF_CART_CRAWL"},
 	// 531: the same crawl on the wishlist link (?add_to_wishlist=<id>, YITH
-	// WooCommerce Wishlist), 530's detector and tags. Logonly through burn-in;
-	// like 530, never a block rule.
+	// WooCommerce Wishlist), 530's detector and tags. A challenge for
+	// NO_REFERER since 2026-12-29; like 530, never a block rule.
 	{ID: 531, Name: "rule_wc_wishlist_get_crawl", ReasonFamily: "WAF_WISHLIST_CRAWL"},
 
 	// 6xx header / protocol anomaly
+	// 601 blocks since 2026-12-29, ban held.
 	{ID: 601, Name: "rule_ctrl_chars", ReasonFamily: "WAF_CTRL_CHARS"},
 	{ID: 602, Name: "rule_ip_host", ReasonFamily: "WAF_IP_HOST"},
 	{ID: 603, Name: "rule_header_vulns", ReasonFamily: "WAF_HEADER_VULN"},
@@ -356,6 +364,7 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 
 	// 7xx SSRF
 	{ID: 701, Name: "rule_ssrf", ReasonFamily: "WAF_SSRF"},
+	// 702: RENTRY blocks since 2026-12-29 (`modes`), ban held; the rest is a challenge.
 	{ID: 702, Name: "rule_c2_tunnel", ReasonFamily: "WAF_C2"},
 
 	// 8xx info disclosure / debug
@@ -463,19 +472,17 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 10031, Name: "rule_cve_php_fpm_smuggle", ReasonFamily: "WAF_CVE"},
 	{ID: 10032, Name: "rule_cve_php_oversized_auth", ReasonFamily: "WAF_CVE"},
 	{ID: 10033, Name: "rule_cve_php_multipart_desync", ReasonFamily: "WAF_CVE"},
-	// 10034 / 10035: CVE-2026-125812, WP Rocket < 3.24.2 unauth RCE through
-	// the page beacon. 10034 = POST admin-ajax.php action=rocket_beacon whose results
+	// 10034: CVE-2026-125812, WP Rocket < 3.24.2 unauth RCE through
+	// the page beacon: a POST admin-ajax.php action=rocket_beacon whose results
 	// JSON carries a preconnect_external_domain entry that is not a bare
 	// origin (the browser sends url.origin only), or a preload_fonts entry
 	// naming fonts.googleapis.com as PHP stores it (PRELOAD_FONTS). Edge
 	// 403 with the ban held for good (RULE_10034 = 1 arms it on a node): the
 	// 403 alone stops the write, and a false positive on a page every visitor
 	// loads would otherwise ban them all; a cut beacon body that is not the
-	// browser's shape is 10034 too (OVERSIZE). 10035 =
-	// beacon JSON the edge could not decode (UNPARSED), or a body cut inside
-	// results, the large legitimate beacon's shape (OVERSIZE_RESULTS); logonly.
+	// browser's shape is OVERSIZE. (10035, removed: beacons the edge could not
+	// read, all of them visitors' browsers.)
 	{ID: 10034, Name: "rule_cve_wp_rocket_beacon", ReasonFamily: "WAF_CVE"},
-	{ID: 10035, Name: "rule_cve_wp_rocket_beacon_unseen", ReasonFamily: "WAF_CVE"},
 	// 10036: Sneeit Framework unauth RCE (call_user_func on the request's
 	// `callback`): action sneeit_articles_pagination (CVE-2025-6389, <= 8.3) or
 	// sneeit_compact_menu_mega_content (CVE-2026-106125, <= 8.7) with a

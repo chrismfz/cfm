@@ -133,8 +133,9 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	// The challenge rules that can: the edge turns a cleared client's challenge
 	// hit of a high-risk family into a block (cfm_waf.lua post_clearance_action),
 	// and WAF_BACKDOOR is armed. Such a client may be a logged-in user pasting
-	// code (2026-12-27).
-	clearedBlock := map[int]bool{431: true, 434: true, 436: true}
+	// code (2026-12-27). 439 is logonly after clearance; held all the same, for a node
+	// that sets CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block.
+	clearedBlock := map[int]bool{431: true, 434: true, 436: true, 439: true}
 	for _, r := range webdetector.WAFRules() {
 		if clearedBlock[r.ID] {
 			if !r.HoldAutoblock || r.DefaultMode != "challenge_v2" || r.ReasonFamily != "WAF_BACKDOOR" {
@@ -166,9 +167,11 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 	if got, ok := wafSecurityRuleOverrides(KV{})["319"]; !ok || got != 0 {
 		t.Errorf("RULE_319 should default to the code hold 0, got %d (present=%v)", got, ok)
 	}
-	// Blocks with the ban held since 2026-12-27. 308, 310 and 321 are their
+	// Blocks with the ban held since 2026-12-27, and more since 2026-12-29. 308, 310 and 321 are their
 	// family's only block rule: the hold is all that keeps it from banning.
-	for _, id := range []string{"308", "310", "321", "328", "10007", "10038"} {
+	for _, id := range []string{"308", "310", "321", "328", "10007", "10038",
+		// 2026-12-29
+		"202", "334", "335", "336", "403", "404", "410", "601", "702"} {
 		if got, ok := wafSecurityRuleOverrides(KV{})[id]; !ok || got != 0 {
 			t.Errorf("RULE_%s should default to the code hold 0, got %d (present=%v)", id, got, ok)
 		}
