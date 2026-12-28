@@ -165,7 +165,7 @@ local function req(t)
   local c = { uri = t.uri or "/", args = t.args or "", method = t.method or "POST",
               ip = "198.51.100.66", headers = t.headers or { ["Content-Type"] = "application/json" },
               body = t.body or "", cookie = t.cookie or "",
-              body_deferred = t.deferred, body_unread = t.unread }
+              body_unread = t.unread }
   return c
 end
 local function acts(c, label, want, want_action, want_rule)
@@ -191,29 +191,19 @@ acts(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(2700
 -- Chunked (no Content-Length): the edge holds exactly waf_body_max_len bytes.
 acts(req{ args = "rest_route=/batch/v1", body = PAD },
      "OVERSIZE: chunked padded body, window full", OVERSIZE, "block")
--- cfm.lua's deferred first pass (body read only in the burn-in pass): a
--- declared length past the window decides there.
-acts(req{ args = "rest_route=/batch/v1", deferred = true, headers = json_cut_headers(3091262) },
-     "OVERSIZE: deferred first pass, Content-Length past the window", OVERSIZE, "block")
 -- A body the edge never read.
 acts(req{ args = "rest_route=/batch/v1", unread = true, headers = json_cut_headers(3091262) },
      "OVERSIZE: unread body", OVERSIZE, "block")
--- Order: in cfm.lua's body burn-in only BURNIN_ENFORCE_IDS blocks are
--- enforced and the pass ends at the first block, so padding built to trip an
--- earlier block rule (10005's revslider words) must not shadow 10042 there.
--- Outside the burn-in the held 10042 is recorded late: the armed 10005 block
+-- Order: the held 10042 is recorded late: the armed 10005 block
 -- is the headline (a block either way), and 10042 rides along.
 do
   set_only({ rule_cve_wp2shell = "block", rule_cve_wp2shell_oversize = "block", rule_cve_revslider = "block" })
   local body = 'action=revslider_ajax_action&client_action=update_plugin&pad=' .. PAD
   local FORMH = { ["Content-Type"] = "application/x-www-form-urlencoded", ["Content-Length"] = "3091262" }
-  local c = req{ args = "rest_route=/batch/v1", body = body:sub(1, 32768), headers = FORMH }
-  c.burnin_pass = true
-  acts(c, "OVERSIZE wins over a revslider block in the padding (burn-in second pass)", OVERSIZE, "block")
   local hit, reason, _, action, hits, rule = waf.check(req{ args = "rest_route=/batch/v1", body = body:sub(1, 32768),
                                                              headers = FORMH })
   check(hit == true and action == "block" and tonumber(rule) == 10005,
-        "outside the burn-in the armed revslider block is the headline (got " .. tostring(reason) .. " " .. tostring(rule) .. ")")
+        "the armed revslider block is the headline (got " .. tostring(reason) .. " " .. tostring(rule) .. ")")
   local seen = false
   for _, h in ipairs(hits or {}) do if tonumber(h.waf_rule_id) == 10042 then seen = true end end
   check(seen, "the held 10042 is still recorded after an earlier block (::done::)")
@@ -283,9 +273,6 @@ do
   local seen = false
   for _, h in ipairs(hits or {}) do if tonumber(h.waf_rule_id) == 10011 then seen = true end end
   check(seen, "10011 logonly: its DESYNC is still recorded")
-  local c = req{ uri = "/wp-json/batch/v1", headers = cut_desync.headers, body = cut_desync.body }
-  c.burnin_pass = true
-  acts(c, "10011 logonly, burn-in second pass: 10042 still blocks", OVERSIZE, "block")
 end
 set_only({ rule_cve_wp2shell = "block" })
 clean(req{ uri = "/wp-json/batch/v1", body = PAD, headers = json_cut_headers(2700000) },
@@ -392,8 +379,6 @@ clean(req{ method = "GET", headers = { ["X-HTTP-Method-Override"] = "POST" }, ar
       "query-only GET under the override, no body declared")
 clean(req{ method = "GET", headers = {}, args = "rest_route=/batch/v1&requests[0][path]=///" },
       "plain GET to the batch route (WordPress does not serve it)")
-clean(req{ args = "rest_route=/batch/v1", deferred = true, headers = { ["Content-Type"] = "application/json" } },
-      "deferred first pass with no Content-Length: decided in the second pass")
 clean(req{ args = "rest_route=/batch/v1", body = '{"requests":[]}',
            headers = { ["Content-Type"] = "application/json", ["Content-Length"] = "15" } },
       "small complete batch body with its Content-Length")

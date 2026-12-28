@@ -822,7 +822,7 @@ Per-CVE in-path detectors live in the `10000+` rule-id band and emit
 `WAF_CVE:CVE_<year>_<suffix>:PRODUCT:TAG`, which the notifier turns into a
 `WAF/CVE-YYYY-NNNN` alert (`cveFromReason`). **Read `WAF_CVE.md` before
 adding one** (as-built table, "CVE hunting" recipe, backlog, design
-decisions, the body burn-in's `BURNIN_ENFORCE_IDS`).
+decisions).
 - **Never write a CVE signature from memory.** The assistant's knowledge
   cutoff predates most target CVEs — get the exact method/endpoint/marker from
   a public PoC, the vendor patch, NVD references, or operator-supplied

@@ -12,8 +12,8 @@
 --
 -- What it measures: the ENGINE, cfm_waf.check(), given what the edge would
 -- hand it. cfm.lua is not run, so these are NOT modelled: the bypass lists,
--- per-vhost exclusions, clearance, the body read gate (allowlist, size cap,
--- burn-in pass: every POST/PUT/PATCH body is given to the WAF here, cut at
+-- per-vhost exclusions, clearance, the body read gate (allowlist, size cap:
+-- every POST/PUT/PATCH body is given to the WAF here, cut at
 -- waf_body_max_len like the edge does), traffic rules, IP / vhost decisions.
 -- Rule modes are the shipped defaults plus configs/lua/cfm_waf_config.lua
 -- overrides, as on a node with no local overrides.

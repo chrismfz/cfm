@@ -26,9 +26,9 @@
 --       wafoff the whole WAF is excluded for this host / path, or is off
 --              on the node (or did not load)
 --     plus how many read bodies nginx had spooled to a temp file, and how many
---     were read only because the location buffers them (burn-in);
---   * per request that ran waf.check(): its time in microseconds (both passes
---     when there is a burn-in pass), as a histogram per body class
+--     were read only because the location buffers them (`burnin`);
+--   * per request that ran waf.check(): its time in microseconds, as a
+--     histogram per body class
 --     (nb = no body inspected, sm = a body the rules saw whole, cut);
 --   * per request with a body that never reached the WAF's body decision
 --     (log phase): its size bucket under a "nowaf_<why>" outcome
@@ -413,20 +413,9 @@ function _M.prof_begin(f)
   return prof_cur
 end
 
--- Between the two passes of a burn-in check (cfm.lua runs other code there):
--- paused, the wrappers pass every call through uncounted.
-local prof_paused -- the profile set aside by prof_pause(true)
-function _M.prof_pause(on)
-  if on then
-    if prof_cur then prof_paused, prof_cur = prof_cur, nil end
-  elseif prof_paused then
-    prof_cur, prof_paused, prof_depth = prof_paused, nil, 0
-  end
-end
-
--- After the check (both passes): stop timing and put the functions back.
+-- After the check: stop timing and put the functions back.
 function _M.prof_end()
-  prof_cur, prof_paused, prof_co, prof_depth = nil, nil, nil, 0
+  prof_cur, prof_co, prof_depth = nil, nil, 0
   prof_uninstall()
 end
 

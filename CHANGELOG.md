@@ -34,6 +34,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   part of it. `EDGE_CLIENT_DENY = log` leaves the denies to the daemon and compares no more.
   `cfm debug` and `/api/v1/webdet/edge-ban` no longer count what the edge refused: `native-tables`
   does.
+- **`cfm edge check` warns when the native WAF engine runs but does not answer** for a reason of
+  ours: the body facts are off, a rule failed three times, a worker gave up asking
+  (`waf-native-rules`, `docs/edge-health.md`). Until now only the edge's error log said so.
+
+### Removed
+
+- **The WAF's old way back for large and chunked request bodies** (`body_buffered_enforce = false`
+  in `cfm_waf_config.lua`, `CFM_WAF_BODY_BUFFERED_ENFORCE=0`). They are enforced like any other
+  since 2026-12-22, and no node ever used it. A key left in a file does nothing.
 
 ## 2026.12.28
 

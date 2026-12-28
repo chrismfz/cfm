@@ -422,9 +422,8 @@ request takes no shared-dict lock and a quiet node still writes its windows:
   - `skip_other`: cfm_waf_util did not load.
 - `spool`: read bodies nginx had written to a temp file (over
   `client_body_buffer_size`, 1 MB). `burnin`: bodies read only because the
-  location buffers them.
-- `kind=timing`: the time of `waf.check()` alone (both passes when there is
-  a burn-in pass; "Which request bodies the WAF reads"), on the monotonic clock, in microseconds. Unlike `luams=`,
+  location buffers them (named after the time when their hits only logged).
+- `kind=timing`: the time of `waf.check()` alone, on the monotonic clock, in microseconds. Unlike `luams=`,
   it does not include the client's upload. Three classes:
   - `nb`: no body inspected;
   - `sm`: a body seen whole;
@@ -445,7 +444,7 @@ path rather than per host (every challenge solve is a small POST to
 `/__cfm_verify` on its own host).
 
 **Where a cut body's check spends its time** (`kind=prof`). While the
-check of a `cut` body runs (both passes), every function of
+check of a `cut` body runs, every function of
 `cfm_waf_detectors` and `cfm_waf_util` is swapped for a timed wrapper, and
 swapped back right after (the log phase swaps back a check that raised).
 No other request pays anything, and no rule code changed for it. Only the
@@ -2102,8 +2101,7 @@ are not asked as the rules above:
     of 10034 ends there, not at 200).
   - **Where the engine has no answer the Lua decides**: a rule it could not report (`nr`), did
     not load, or that its file has as `disabled` and the node switched on; more header
-    lines than the WAF reads; an error; no engine; the body burn-in's second pass, which
-    does not ask.
+    lines than the WAF reads; an error; no engine.
   - **Some are compared all the same**, and there the Lua decides: one clean request in 64
     and one with a hit in 16, per worker. Of a rule on those `lua_only` and `native_only`
     are therefore a sample. `spared=` in the summary line counts the requests on which the
@@ -2184,8 +2182,7 @@ in `configs/cfm-waf.rules`, engine 2):
 
 **Before a promotion to `block`:** read the hits, and decide the ban in the same
 change (`HoldAutoblock`; 402 arms the family,
-`TestNativeWAFRules_WholeRulesAreHeld` fails otherwise), and whether 426 joins
-`BURNIN_ENFORCE_IDS`. A quiet summary says little of the JSP leg: 415 ends the
+`TestNativeWAFRules_WholeRulesAreHeld` fails otherwise). A quiet summary says little of the JSP leg: 415 ends the
 check first on most of the 32 KB. `<jsp:` is five bytes
 in any case, so chance finds one in about 140 GB of random bytes (compressed
 images, video). A `_PAST` hit on a real photo or video is that, and at `block`
@@ -2882,10 +2879,7 @@ clearance it is `logonly`.
 
 `WAF_CT_ANOMALY:CT_REPEATED`, `block` since 2026-12-22, any method, edge 403
 only (`HoldAutoblock`, `RULE_613 = 0`). It is the last block rule to run, so
-an exploit on the same request keeps its own rule's headline and ban. (On a node
-switched back to the body burn-in, `body_buffered_enforce = false`, a POST read
-only there is refused by 613 before its body is judged: still a 403, without the
-ban a body rule would give.)
+an exploit on the same request keeps its own rule's headline and ban.
 
 HTTP allows one Content-Type. When a request has two, Apache joins them
 (`a, b`) before PHP reads them and another reader may take the first or the
@@ -3733,17 +3727,8 @@ Key invariants:
   bodies of 12.9 M, 0 would have been blocked or challenged, 1 logonly hit (418, a scanner's
   `POST /phpinfo`); the sampled ones were webmail attachments and customers' photo uploads to
   shops. A challenged body over the replay limit (512 KB) is lost, as on any other path.
-- **The way back, per node:** put `return { body_buffered_enforce = false }` in
-  `/etc/cfm/cfm_waf_config.lua` (or add the key to the table the file already returns), wait for
-  the daemon's `[wafconfig] … copied` log line (~5 s), then reload the edge: a reload before the
-  copy keeps the old setting. `CFM_WAF_BODY_BUFFERED_ENFORCE=0` in the edge's environment does the
-  same, at the next restart. Either one switches enforcement off; the other cannot switch it back
-  on. These bodies are then in **burn-in**: the request is decided
-  without them, except that a block by a rule in `BURNIN_ENFORCE_IDS` (`cfm.lua`) is enforced.
-  When the body-free check made no hit, a hit the body produces is pushed as logonly; with no
-  hit or a logonly one, the strongest hit only the body produces is logged in the edge error log
-  as `waf_body_burnin would=<action> … waf_rule_id=<id>` (one line a minute per IP; the pushed
-  record reads like any logonly hit). The WAF then runs twice on these requests.
+  The way back to the burn-in (`body_buffered_enforce = false`, a second pass of the WAF) was
+  used on no node and was removed on 2026-12-29; the key, left in a file, does nothing.
 - A body the module cannot read (an HTTP/3 POST without Content-Length, and HTTP/2 on older
   lua-nginx-module builds) is left unread and logged as `waf_body_unread` (one a minute per
   IP); the request goes on through the other checks. Under `CFM_FAIL_OPEN=0` it gets a 500

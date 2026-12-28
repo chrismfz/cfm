@@ -511,19 +511,19 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// object in a file part (SESSION_OBJECT), a cut body (OVERSIZE); a `sess_`
 	// file holding an object on any other route (OTHER_ROUTE, rule 10040's);
 	// stage 2, a sessionConfig key in a web API call (SESSION_CONFIG). Block
-	// (armed) for SESSION_FILE / OVERSIZE, in BURNIN_ENFORCE_IDS;
+	// (armed) for SESSION_FILE / OVERSIZE;
 	// SESSION_OBJECT / SESSION_CONFIG are rule 10041's. Runs before rule 329.
 	{ID: 10039, Name: "rule_cve_magento_sessionreaper", ReasonFamily: "WAF_CVE"},
 	// 10040: 10039's OTHER_ROUTE (a `sess_` file part holding a PHP object
 	// off the address file upload route). Edge 403 with the ban held per
 	// rule: a host admin moving real session files would match. Late, with
-	// the held rules; in BURNIN_ENFORCE_IDS.
+	// the held rules.
 	{ID: 10040, Name: "rule_cve_magento_sessionreaper_elsewhere", ReasonFamily: "WAF_CVE"},
 	// 10041: 10039's SESSION_OBJECT / SESSION_CONFIG (an object in a file
 	// part on the upload route; a sessionConfig key in a web API call).
 	// Logonly burn-in 2026-12-05..07, every hit an attack; block since
 	// 2026-12-07, edge 403 only: the ban is held per rule. Detected in
-	// 10039's pass, recorded late with the held rules; in BURNIN_ENFORCE_IDS.
+	// 10039's pass, recorded late with the held rules.
 	{ID: 10041, Name: "rule_cve_magento_sessionreaper_held", ReasonFamily: "WAF_CVE"},
 	// 10042: 10011's OVERSIZE (CVE-2026-63030, wp2shell): a POST to WordPress
 	// core's batch route exactly whose body the edge did not hold whole, the
@@ -531,29 +531,27 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// marker, so edge 403 only: the ban is held per rule (an editor behind a
 	// renamed login cookie or an Application Password client sending a large
 	// batch would match). Detected in 10011's step-0 pass, recorded late with
-	// the held rules; in BURNIN_ENFORCE_IDS.
+	// the held rules.
 	{ID: 10042, Name: "rule_cve_wp2shell_oversize", ReasonFamily: "WAF_CVE"},
 	// 10043: vBulletin runMaths() RCE (CVE-2026-61511) on the ajax/render
 	// route: a number field holding an expression (PAGE_FIELD) or a field
 	// calling a name built from digits (PAYLOAD), or a body the edge did
 	// not hold whole (OVERSIZE). Edge 403 only: the ban is
 	// held per rule (its predecessor 10015 was removed for a ban on forum
-	// mathematics). Late, with the held rules; in BURNIN_ENFORCE_IDS.
+	// mathematics). Late, with the held rules.
 	{ID: 10043, Name: "rule_cve_vbulletin_runmaths", ReasonFamily: "WAF_CVE"},
 	// 10044: Tatsu Builder / Typehub unauthenticated font-zip upload to RCE
 	// (CVE-2021-25094): admin-ajax.php action=add_custom_font with a PHP
 	// name in the zip (PHP_IN_ZIP), or without a WordPress login cookie
 	// (ANON). Edge 403 only: the ban is held per rule (an editor whose login
-	// expired sends the ANON shape). Late, with the held rules; in
-	// BURNIN_ENFORCE_IDS.
+	// expired sends the ANON shape). Late, with the held rules.
 	{ID: 10044, Name: "rule_cve_tatsu_font_upload", ReasonFamily: "WAF_CVE"},
 	// 10045: YOOtheme Pro for Joomla customizer RCE (CVE-2026-154967): the
 	// `call` directive or base64 PHP in the base64 JSON of the `customizer`
 	// field, or a customizer session token of user 0. Armed: the exploit's own
 	// markers, which none of the stored layouts read holds. Its TOKEN tag (a guest
 	// asking for the token) is challenge_v2 at most, logonly after clearance,
-	// so it bans only where CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block. In
-	// BURNIN_ENFORCE_IDS.
+	// so it bans only where CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block.
 	{ID: 10045, Name: "rule_cve_yootheme_customizer", ReasonFamily: "WAF_CVE"},
 })
 

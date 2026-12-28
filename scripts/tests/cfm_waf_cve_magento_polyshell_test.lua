@@ -56,13 +56,12 @@ end
 
 local function req(uri, body, opts)
   opts = opts or {}
-  local deferred, burnin_pass = opts.deferred, opts.burnin_pass
   local headers = { ["content-type"] = opts.ct or "application/json" }
   if opts.cl ~= false then headers["content-length"] = tostring(opts.cl or #body) end
   return {
     uri = uri, raw_uri = opts.raw or uri, args = opts.args or "", method = opts.method or "POST",
     ip = "213.163.195.0", headers = headers, body = body, cookie = "",
-    body_unread = opts.unread, body_deferred = deferred, burnin_pass = burnin_pass,
+    body_unread = opts.unread,
   }
 end
 
@@ -233,11 +232,6 @@ do
   fires(req(GUEST, mpb(), { ct = "multipart/form-data; boundary=BBB" }), "FILE_INFO",
     "the same body under its boundary, right after")
 end
--- cfm.lua's first pass over a burn-in body (body held back for a second
--- pass): nothing was cut, nothing to refuse yet
-clean(req("/soap/default", "", { cl = 900, args = "services=quoteGuestCartItemRepositoryV1",
-  ct = "application/octet-stream", deferred = true }), "the first pass over a deferred SOAP body")
-clean(req(GUEST, "", { cl = false, deferred = true }), "the first pass over a deferred chunked cart body")
 -- A caller that passes no raw path still gets the cart route from $uri
 check(det.detect_cve_magento_polyshell(GUEST, nil, "post", "", attack_json(),
   { ["content-type"] = "application/json" }, {}) == "FILE_INFO", "unit: no raw path, route from $uri")
@@ -248,15 +242,13 @@ clean(req(GUEST, '<?xml version="1.0" encoding="Shift_JIS"?><cartItem><sku>P1</s
 clean(req("/products/soap", "", { cl = 2000000, ct = "application/x-www-form-urlencoded" }),
   "an unread large form POST to a /soap page")
 -- 10028 is held: it runs late, so an armed rule on the same request keeps
--- its ban; in the burn-in second pass it runs right after 10027 instead
+-- its ban
 do
   waf.set_rule("rule_sqli", "block")
   local env = '<?xml version="1.0" encoding="UTF-16"?><a>x=1 union select 1,2,3 from information_schema.tables</a>'
   local opts = { args = "services=quoteGuestCartItemRepositoryV1", ct = "text/xml" }
   local _, reason = waf.check(req("/soap/default", env, opts))
-  check(reason == "WAF_SQLI", "outside burn-in an armed 301 keeps the headline (got " .. tostring(reason) .. ")")
-  opts.burnin_pass = true
-  fires(req("/soap/default", env, opts), "UNREADABLE", "in the burn-in second pass 10028 runs before 301")
+  check(reason == "WAF_SQLI", "an armed 301 keeps the headline (got " .. tostring(reason) .. ")")
   waf.set_rule("rule_sqli", "disabled")
 end
 -- SOAP by any method: Magento runs SoapServer on a GET's body too
@@ -331,10 +323,6 @@ do
   local soap = src:find("pcall(wdet.magento_soap_call, lower(uri or \"\"), ngx.var.args)", 1, true)
   check(gate and wrap and first and soap and gate < wrap and wrap < first and first < soap,
     "cfm.lua reads a Magento SOAP body only where its gate would not, after it")
-  local ids = src:match("local BURNIN_ENFORCE_IDS = (%b{})") or ""
-  check(ids:find('["10027"] = true', 1, true) and ids:find('["10028"] = true', 1, true),
-    "10027 / 10028 are enforced in the body burn-in")
-  check(src:find("waf_ctx.burnin_pass = true", 1, true), "the burn-in second pass is flagged for check()")
 end
 
 if fails > 0 then

@@ -364,7 +364,7 @@ end
 -- these alone in shadow, an engine that answers what cfm-edge's answered of this request
 -- (waf_native_requests.tsv), and the comparison itself has to find each of its hits said by
 -- the twin in the same words, and nothing else. A line: a request as above behind what is
--- said of its body ("later", "unread", "unmeasured"), its body; `<id>=<tag>`, `/1` the number, `!` and the
+-- said of its body ("unread", "unmeasured"), its body; `<id>=<tag>`, `/1` the number, `!` and the
 -- value in hex.
 do
   local ffi = require("ffi")
@@ -412,7 +412,7 @@ do
         local answer
         headed(function(hdr, method, uri, raw, query)
           answer = verdict(waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = part[2], headers = hdr, host = "example.gr",
-          ip = "192.0.2.1", cookie = util.header_string(hdr.cookie), body_deferred = part[1] == "later",
+          ip = "192.0.2.1", cookie = util.header_string(hdr.cookie),
           body_unread = part[1] == "unread", no_body_length = part[1] == "unmeasured" }))
         end)(s:sub(at))
         return answer
@@ -421,7 +421,7 @@ do
       n = n + 1
       if #said == 0 then clean = clean + 1 end
       local sum, bad = req._sum, {}
-      if not asked_of or asked_of.flags ~= (part[1] == "later" and 1 or part[1] == "unread" and 2 or part[1] == "unmeasured" and 4 or 0)
+      if not asked_of or asked_of.flags ~= (part[1] == "unread" and 2 or part[1] == "unmeasured" and 4 or 0)
         or asked_of.read ~= det.BODY_CUT then bad[1] = "what the engine was given" end
       for _, id in ipairs(WHOLE) do
         for k, v in pairs(sum[id] or {}) do

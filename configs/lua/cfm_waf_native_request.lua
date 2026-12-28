@@ -23,8 +23,8 @@
 -- exclude, the order of the rules and a held ban stay in check().
 --
 -- The twin decides, as in shadow, where the engine has no answer: a rule it did not report
--- (nr), did not load, or whose mode it has as disabled; no answer at all, an error; and the
--- body burn-in's second pass, which does not ask. So does every twin on the requests that are
+-- (nr), did not load, or whose mode it has as disabled; no answer at all, or an
+-- error. So does every twin on the requests that are
 -- compared all the same: one clean one in SAMPLE and one with a hit in HIT_SAMPLE.
 -- A rule at "native" keeps its twin (kept=, below) where the
 -- engine did not load it, reads to another limit, or shares its twin with a rule that is not
@@ -72,7 +72,7 @@ local MAX_ERRORS = 3
 local SAMPLE = 64
 local HIT_SAMPLE = 16
 
-local CFG, det, util, parity, clean
+local CFG, det, util, parity, clean, silent
 -- as cfm_waf's rule_mode: anything else is `disabled`
 local ON = { logonly = true, challenge = true, challenge_v2 = true, challenge_click = true, block = true, [true] = true }
 _M.ON = ON -- for tests
@@ -445,6 +445,7 @@ local spare = NONE      -- [id] = true: at "native", and a clean answer spares i
 local clean_seen, hit_seen = 0, 0
 local mostly = {}       -- a metatable: what `spare` says, but for the rules a request names
 local started, on = false, false
+local unable = false    -- the engine has rules, and this worker cannot ask it
 local errors = 0
 local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
@@ -548,14 +549,18 @@ local function reach()
   ok, ffi = pcall(require, "ffi")
   if not ok then return false end
   ok, base = pcall(require, "resty.core.base")
-  if not ok or type(base) ~= "table" or not base.get_request then return false end
-  get_request = base.get_request
+  local no_base = not ok or type(base) ~= "table" or not base.get_request
+  get_request = not no_base and base.get_request or nil
   _M.cdef(ffi)
   pcall(ffi.cdef, "int cfm_waf_loaded_v1(const unsigned char *set, size_t len, unsigned int id);")
   -- an older cfm-edge has no such symbol: indexing ffi.C throws
   local ok_a, a = pcall(function() return ffi.C.cfm_waf_request_v1 end)
   local ok_l, l = pcall(function() return ffi.C.cfm_waf_loaded_v1 end)
   if not (ok_a and ok_l) then return false end
+  if no_base then
+    for id in pairs(RULES) do unable = unable or l(nil, 0, id) == 1 end
+    return false
+  end
   C_ask, C_loaded = a, l
   local ok_r, r = pcall(function() return ffi.C.cfm_waf_rate_v1 end)
   C_rate = ok_r and r or nil -- engine 14
@@ -630,10 +635,10 @@ local function ask(ctx)
   -- an engine before 10 does not read these two
   give(i_body, ctx.body or "")
   inp.body_budget = math.min(util.body_budget(ctx.headers or {}), 1e9)
-  -- nor one before 11 these: 1, the body burn-in asks about it in a second pass; 2, it was
+  -- nor one before 11 these (1, asked about in a second pass, is no longer sent): 2, it was
   -- not read; 4 (since 12), nobody said its length and it was not read. And how much of a
   -- body cfm.lua reads.
-  inp.body_flags = (ctx.body_deferred == true and 1 or 0) + (ctx.body_unread == true and 2 or 0)
+  inp.body_flags = (ctx.body_unread == true and 2 or 0)
     + (ctx.no_body_length == true and 4 or 0)
   inp.body_read = det.BODY_CUT
   -- nor one before 14 these. Without the ranges of the trusted proxies nobody is one, here
@@ -645,6 +650,7 @@ local function ask(ctx)
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
     count(n == -3 and "more_headers" or "no_answer")
+    if n ~= -3 then silent("request", "rc=" .. n, ctx.host, ctx.uri) end
     return nil
   end
   count("asked")
@@ -769,12 +775,16 @@ end
 function _M.ask(ctx)
   if not started then
     local ok, err = pcall(start)
-    if not ok then on = false; failed("start", err) end
+    if not ok then on, unable = false, true; failed("start", err) end
   end
-  if not on then return nil, NONE, NONE end
+  if not on then
+    if unable or errors >= MAX_ERRORS then silent("gave_up", unable and "start" or "errors", ctx.host, ctx.uri) end
+    return nil, NONE, NONE
+  end
   local ok, a = pcall(ask, ctx)
   if not ok then
     failed("ask", a)
+    silent("request", a, ctx.host, ctx.uri)
     return nil, NONE, NONE
   end
   if not a or spare == NONE then return a, NONE, NONE end
@@ -802,9 +812,9 @@ end
 function _M.raised() count("raised") end
 
 -- parity: cfm_waf's native_parity (one line, at most 30 a minute per rule and worker);
--- clean: its native_clean (client bytes for a log line).
-function _M.init(cfg, detectors, utils, native_parity, native_clean)
-  CFG, det, util, parity, clean = cfg, detectors, utils, native_parity, native_clean
+-- clean: its native_clean (client bytes for a log line); silent: its native_silent.
+function _M.init(cfg, detectors, utils, native_parity, native_clean, native_silent)
+  CFG, det, util, parity, clean, silent = cfg, detectors, utils, native_parity, native_clean, native_silent
 end
 
 -- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the
@@ -813,6 +823,7 @@ function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
   ffi = require("ffi")
   C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
   started, on, errors, ids, missing, apart = false, false, 0, {}, {}, {}
+  unable = false
   spare, clean_seen, hit_seen = NONE, 0, 0
   for k in pairs(sum) do sum[k] = nil end
   sum.window = -1

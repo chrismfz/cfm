@@ -310,11 +310,6 @@ do
   end
   cut_mp("padding in the results part's own headers", "",
          'Content-Disposition: form-data; name="results"\r\nX-P: ' .. A40)
-  -- cfm.lua's burn-in first pass holds the body back for the second: no hit
-  local c4 = post(AJAX, "action=rocket_beacon", "")
-  c4.headers["Content-Length"] = "900"
-  c4.body_deferred = true
-  clean(c4, "burn-in first pass (body deferred)")
   -- the panel gate reads no body
   local c5 = post(AJAX, "action=rocket_beacon", "")
   c5.headers["Content-Length"] = "900"
@@ -322,13 +317,7 @@ do
   clean(c5, "a gate that reads no body")
 end
 
--- ═══ Burn-in second pass: 10034 runs early and blocks ════════════════════════
-do
-  local c = beacon('{"preconnect_external_domain":["http://203.0.113.5/shell.php"]}')
-  c.burnin_pass = true
-  fires(c, "burn-in second pass (renamed path, chunked body)", NON, 10034)
-end
--- the early copy must not double-record outside the burn-in pass, nor the late one inside it
+-- ═══ One record a request ═══════════════════════════════════════════════════
 do
   set_only({ rule_cve_wp_rocket_beacon = "block" })
   local c = beacon('{"preconnect_external_domain":["http://203.0.113.5/shell.php"]}')

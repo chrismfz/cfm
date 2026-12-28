@@ -1,8 +1,8 @@
 -- Rules 10023 / 10024 (CVE-2026-109619, PHP2Shell) through cfm.lua. On
 -- 2026-10-21 the tool's POST / passed this edge: a chunked or large body on
--- `location /` is in the body burn-in, which turns a body hit into logonly.
---   * 10024 (the PHP_SESSION_UPLOAD_PROGRESS field) is enforced there too
---     (BURNIN_ENFORCE_IDS), also when the body trips another burn-in rule;
+-- `location /` was not enforced then.
+--   * 10024 (the PHP_SESSION_UPLOAD_PROGRESS field) blocks there,
+--     also when the body trips another rule;
 --   * a browser's own same-site upload-progress form stays allowed;
 --   * 10023 (the tool's head) blocks before any body is read.
 
@@ -15,7 +15,7 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 local function desc(r)
-  return ("mode=%s ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(H.mode), tostring(r.ok), tostring(r.action),
+  return ("ok=%s action=%s up=%s exit=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), tostring(r.err))
 end
 
@@ -32,17 +32,16 @@ local function post(t)
                 headers = headers, vars = vars }
 end
 
--- Run twice (below): buffered bodies enforced, and in the body burn-in.
 local function cases()
--- 10024 in the body burn-in (chunked POST / on `location /`): blocked.
+-- 10024 (chunked POST / on `location /`): blocked.
 do
   local r = post{ buffered = true }
-  check(r.ok and r.exited == 403 and r.action == "block", "progress field, chunked POST / in burn-in: blocked (" .. desc(r) .. ")")
-  check(r.rpcs:find("ip_push", 1, true) ~= nil, "the enforced burn-in hit is pushed (" .. r.rpcs .. ")")
+  check(r.ok and r.exited == 403 and r.action == "block", "progress field, chunked POST /: blocked (" .. desc(r) .. ")")
+  check(r.rpcs:find("ip_push", 1, true) ~= nil, "the hit is pushed (" .. r.rpcs .. ")")
   -- …even when the body also trips another body rule (SQLi in a field).
   local mixed = '--XB\r\nContent-Disposition: form-data; name="q"\r\n\r\n1\' UNION SELECT user_pass FROM wp_users-- -\r\n' .. PROGRESS
   r = post{ buffered = true, body = mixed }
-  check(r.ok and r.exited == 403 and r.action == "block", "progress field + SQLi field in burn-in: blocked (" .. desc(r) .. ")")
+  check(r.ok and r.exited == 403 and r.action == "block", "progress field + SQLi field: blocked (" .. desc(r) .. ")")
   -- measured, to an allowlisted .php (read in full): blocked
   r = post{ uri = "/wp-login.php", cl = tostring(#PROGRESS) }
   check(r.ok and r.exited == 403, "progress field to /wp-login.php: blocked (" .. desc(r) .. ")")
@@ -68,7 +67,7 @@ do
   check(r.ok and r.exited == 403, "tool UA POST with forged browser headers: blocked (" .. desc(r) .. ")")
 end
 end
-H.both_body_modes(cases)
+cases()
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

@@ -61,7 +61,7 @@ local function req(uri, body, opts)
   return {
     uri = uri, raw_uri = opts.raw or uri, args = opts.args or "", method = opts.method or "POST",
     ip = "203.0.113.7", headers = headers, body = body, cookie = "",
-    body_unread = opts.unread, body_deferred = opts.deferred,
+    body_unread = opts.unread,
   }
 end
 
@@ -165,12 +165,6 @@ clean(api("/rest/default/V1/guest-carts/abc/payment-information",
 clean(api("/catalog/product/save", PAY), "not a web API path")
 clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "GET" }), "REST GET")
 clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT", unread = true }), "body unread")
-do
-  clean(api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT", deferred = true }),
-    "stage 2, burn-in first pass (body deferred)")
-  local second = api("/rest/default/V1/guest-carts/abc/order", PAY, { method = "PUT" }); second.burnin_pass = true
-  fires(second, "SESSION_CONFIG", "stage 2, burn-in second pass")
-end
 
 -- ── Must not fire ──────────────────────────────────────────────────────────
 clean(req(UP, multipart("photo.png", "\137PNG\r\n\26\n....IHDR")), "a plain image on the route")
@@ -185,17 +179,6 @@ clean(req(UP, multipart("sess_x", "x"), { method = "GET" }), "GET")
 clean(req(UP, multipart("sess_x", "x"), { unread = true }), "body unread")
 clean(req(UP, "", { clen = 0 }), "an empty upload")
 clean(req("/x/upload", "", { clen = 900000 }), "unreadable body elsewhere")
-
--- ── Burn-in: the first pass defers the body, the second reads it ───────────
-do
-  clean(req(UP, multipart("sess_x", IOC), { deferred = true }), "burn-in first pass (body deferred)")
-  local second = req(UP, multipart("sess_x", IOC)); second.burnin_pass = true
-  fires(second, "SESSION_FILE", "burn-in second pass")
-  clean(req("/some/module/upload", multipart("sess_q1", IOC, "file"), { deferred = true }),
-    "10040, burn-in first pass")
-  local other = req("/some/module/upload", multipart("sess_q1", IOC, "file")); other.burnin_pass = true
-  fires(other, "OTHER_ROUTE", "10040, burn-in second pass (early)")
-end
 
 -- ── With rule 329 on: logonly 10039 / 10041 never end the check, 329 blocks ─
 waf.set_rule("rule_cve_magento_sessionreaper", "logonly")

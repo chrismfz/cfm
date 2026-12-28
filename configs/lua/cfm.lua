@@ -603,14 +603,11 @@ local function waf_should_read_body(uri, method)
   -- `uri` is the path ($uri carries no query string): WooCommerce's
   -- `/?wc-ajax=…` endpoint is matched on the query, by argument name. This
   -- entry was dead until 2026-10-09: a body the size/CT gate would not have
-  -- read here is marked like the buffered ones (burn-in when switched off).
-  -- AFTER the path allowlist: anyone can append `wc-ajax=` to any URL, and
-  -- checked above them it put a chunked or large body to most of them (read
-  -- and enforced without it) in burn-in, where only BURNIN_ENFORCE_IDS
-  -- blocks; e.g. a Magento upload with `?wc-ajax=1` (fixed 2026-12-05).
+  -- read here is marked like the buffered ones.
+  -- AFTER the path allowlist: anyone can append `wc-ajax=` to any URL.
   if ("&" .. lower(ngx.var.args or "")):find("&wc-ajax=", 1, true) then
     if not (wutil_ok and wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, false)) then
-      ngx.ctx.cfm_body_burnin = true
+      ngx.ctx.cfm_body_extra = true
     end
     return true
   end
@@ -626,10 +623,10 @@ local function waf_should_read_body(uri, method)
   -- the location buffers it anyway (`buffered`, above); elsewhere it streams.
   local read = wutil_ok and wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, buffered) or false
   -- Read only because the location buffers it (the old gate would not have):
-  -- marked, so Step 2 can put it in burn-in when buffered bodies are not
-  -- enforced (CFG.waf_body_buffered_enforce, waf.body_buffered_enforced).
+  -- marked for the counts of cfm_body_facts (`burnin=`, its name since such
+  -- bodies were in burn-in) and for a body that cannot be read (below).
   if read and buffered and not wutil.waf_body_gate(ct, cl, CFG.waf_body_read_max_cl, false) then
-    ngx.ctx.cfm_body_burnin = true
+    ngx.ctx.cfm_body_extra = true
   end
   return read
 end
@@ -641,8 +638,7 @@ end
 -- 10028 (CVE-2026-48356). Read only where the gate above would not, and
 -- never more than it would read (waf_body_read_max_cl, or a buffering
 -- location), so a large or chunked PUT / PATCH keeps streaming (an unread
--- body is 10028's to refuse). Such a body is marked like a buffered one: in
--- burn-in for every rule outside BURNIN_ENFORCE_IDS when switched off.
+-- body is 10028's to refuse). Such a body is marked like a buffered one.
 local function waf_should_read_body_or_soap(uri, method)
   if waf_should_read_body(uri, method) then return true end
   local m = lower(method or "")
@@ -653,7 +649,7 @@ local function waf_should_read_body_or_soap(uri, method)
   local cl = tonumber(ngx.var.http_content_length or "")
   local buffered = m == "post" and ngx.var.cfm_body_buffered == "1"
   if not ((cl and cl <= (CFG.waf_body_read_max_cl or 0)) or buffered) then return false end
-  ngx.ctx.cfm_body_burnin = true
+  ngx.ctx.cfm_body_extra = true
   return true
 end
 
@@ -665,7 +661,7 @@ local function note_body(o, len, seen, spool)
   if not bf_ok then return end
   local ok, f = pcall(bf.body_decision, o, ngx.req.get_method(), ngx.var.http_content_type,
                       tonumber(ngx.var.http_content_length or ""), len, seen, spool,
-                      ngx.ctx.cfm_body_burnin)
+                      ngx.ctx.cfm_body_extra)
   if ok then ngx.ctx.cfm_bf = f end
 end
 
@@ -721,12 +717,12 @@ local function get_req_body_for_waf(uri, method, max_len)
   -- every check after the WAF. The body then stays unread, as a stream.
   -- Under fail_closed the error still goes to request_failure (500) for a
   -- body the size gate or the path allowlist reads; one read only because the
-  -- location buffers it (cfm_body_burnin) stays unread and goes on, enforced
-  -- or not: a 500 for a client whose only fault is HTTP/3 without a length is
-  -- its own decision (docs/waf.md "Which request bodies the WAF reads").
+  -- location buffers it (cfm_body_extra) stays unread and goes on: a 500 for a
+  -- client whose only fault is HTTP/3 without a length is its own decision
+  -- (docs/waf.md "Which request bodies the WAF reads").
   local read_ok, read_err = pcall(ngx.req.read_body)
   if not read_ok then
-    if not CFG.fail_open and not ngx.ctx.cfm_body_burnin then error(read_err, 0) end
+    if not CFG.fail_open and not ngx.ctx.cfm_body_extra then error(read_err, 0) end
     local rip = real_ip()
     if not SH or SH:add("bodyunread|" .. tostring(rip), 1, 60) then
       log_ev(ngx.WARN, "[cfm] waf_body_unread ip=", rip, " uri=", uri, " err=", tostring(read_err))
@@ -1795,52 +1791,6 @@ if CFG.debug_headers then ngx.header["X-CFM-Clearance"] = clearance_status end
 -- UNCLEARED replay — the loop they exist to stop.
 local clearance_allow = clearance_ok
 
--- Burn-in (Step 2): the strongest of the body's own hits is the one recorded.
-local BURNIN_SEV = { logonly = 1, challenge = 2, challenge_v2 = 3, challenge_click = 4, block = 5 }
--- Body rules whose block is enforced in burn-in too (it matters only where
--- buffered bodies are switched back to burn-in; Step 2). 10021 (CVE-2026-109618,
--- the PHP multipart OOM shapes) and 10024 (CVE-2026-109619, the session
--- upload progress field PHP2Shell sends) are new to every body, and their
--- exploit is exactly a large or chunked body on `location /` (POST / to
--- WordPress's index.php), which the burn-in would otherwise turn into a
--- logonly hit: on 2026-10-21 PHP2Shell's POST / passed this edge.
--- 10027 / 10028 (CVE-2026-48356, Magento PolyShell) gate themselves on a
--- Magento cart-save request, and their exploit can arrive as a SOAP body the
--- edge reads in burn-in (waf_should_read_body_or_soap).
--- 10030 (Drupal render-array callback keys, Drupalgeddon2) is keyed on a
--- field name or JSON key Drupal alone builds, and its POST /user/register
--- can come chunked or large (not on the POST allowlist), so in burn-in.
--- 10034 (CVE-2026-125812, the WP Rocket beacon) can come on a renamed ajax
--- path off the read list, chunked or large. 10031 / 10033 (CVE-2026-129289,
--- a FastCGI request smuggled behind a multipart body PHP stops reading) are
--- body shapes like 10021's, so a chunked or > 1 MB POST / carries them too.
--- 10039 / 10040 (CVE-2025-54236, Magento SessionReaper) block a `sess_`
--- file upload (10039 SESSION_FILE / OVERSIZE on the address file upload,
--- 10040 OTHER_ROUTE, ban held, run early in the second pass like 10028);
--- off the read list, a chunked or large upload is in burn-in (a renamed
--- route, `?wc-ajax=` on a clean URL); 10041 (10039's SESSION_OBJECT /
--- SESSION_CONFIG, ban held) is the stage-2 cart call, a SOAP body or a large
--- REST one.
--- 10011 (wp2shell, CVE-2026-63030 / -60137) is gated on WordPress's REST batch
--- route, and its exploit came as a 2.7-3.1 MB POST /?rest_route=/batch/v1
--- (antalaktica.gr, 2026-11-15): past waf_body_read_max_cl on `location /`,
--- read only in burn-in. Its block tags (DESYNC, SQLI) and 10042 (its
--- OVERSIZE without a login, ban held) are enforced there too.
--- 10038 (Magento CosmicSting, CVE-2024-34102) is a REST or SOAP body, as
--- 10027's; its ban is held and check() records it last.
--- 10043 (vBulletin runMaths, CVE-2026-61511) is a POST to index.php, which
--- can come chunked.
--- 10044 (Tatsu font upload, CVE-2021-25094) is an admin-ajax.php upload; a
--- chunked or large one is in burn-in.
--- 10045 (YOOtheme customizer, CVE-2026-154967) is a ~21 KB form POST to the
--- site's front page; a padded or chunked one is in burn-in.
--- check() runs the held ones (10028, 10040, 10041, 10042, 10034, 10043, 10044,
--- 10031 / 10033) early in the burn-in second pass only.
-local BURNIN_ENFORCE_IDS = { ["10011"] = true, ["10021"] = true, ["10024"] = true, ["10027"] = true, ["10028"] = true,
-                             ["10030"] = true, ["10031"] = true, ["10033"] = true, ["10034"] = true,
-                             ["10038"] = true, ["10039"] = true, ["10040"] = true, ["10041"] = true, ["10042"] = true, ["10043"] = true,
-                             ["10044"] = true, ["10045"] = true }
-
 -- Set by a logonly WAF hit, which records and pushes it, then goes on through
 -- Steps 2b-4 like a clean request (it used to route to the origin there and
 -- then, so an IP block, a vhost challenge, a traffic rule, a throttle and the
@@ -1926,27 +1876,14 @@ if waf_runs then
       end
     end
     local self_origin = is_self_origin(ip)
-    -- A body read only because the location buffers it (chunked, or over
-    -- waf_body_read_max_cl, on `location /`) decides like any other since
-    -- 2026-12-22. Switched off (body_buffered_enforce = false in
-    -- cfm_waf_config.lua, or cfm_cfg waf_body_buffered_enforce), it is in
-    -- burn-in: the request is decided without it, and its own hits are
-    -- checked after, pushed and logged as logonly (BURNIN_ENFORCE_IDS block).
-    local buffered_enforced = CFG.waf_body_buffered_enforce
-                              and not (waf.body_buffered_enforced and not waf.body_buffered_enforced())
-    local body_burnin = ngx.ctx.cfm_body_burnin and not buffered_enforced
-                        and req_body ~= ""
     local waf_ctx = {
       uri = uri, args = ngx.var.args or "", method = method,
       raw_uri = ngx.var.request_uri,
       host = host, ip = ip, cookie = ngx.var.http_cookie or "",
       peer = peer_ip, cf_ip = cf_ip, shdict = SH,
-      headers = req_headers, body = body_burnin and "" or req_body, self_origin = self_origin,
+      headers = req_headers, body = req_body, self_origin = self_origin,
       body_facts = body_facts,
       body_facts_line = body_facts_line, -- as the variable has it, for the native engine
-      -- The body is held back for the second (burn-in) pass below: a rule
-      -- that reads an empty body as "not read" must not decide on it here.
-      body_deferred = body_burnin or nil,
       skip_rule_ids = skip_rule_ids,
       critical_only = waf_critical_only or nil,
       -- Rule 10022 (CVE-2026-109618): the request declared no body length
@@ -1972,7 +1909,7 @@ if waf_runs then
     -- the request now goes on without the WAF; under fail_closed the check
     -- runs unwrapped, so a raise still reaches that handler (500), as before.
     local waf_ran, hit, reason, ttl, waf_action, waf_hits, waf_rule_id
-    -- check() time for the body coverage measurement (both passes, below).
+    -- check() time for the body coverage measurement.
     -- A cut body's check is also timed per detector function (bf.prof_begin
     -- swaps in timed wrappers until bf.prof_end; log-only, cfm_body_facts).
     -- Off with body_prof = false in cfm_waf_config.lua (waf.body_prof_enabled).
@@ -1990,8 +1927,7 @@ if waf_runs then
     end
     local waf_us = waf_t0 and bf.now_us()
     if waf_us then waf_us = waf_us - waf_t0 end
-    -- Paused between the passes: the burn-in pass below resumes it.
-    if bf_prof then pcall(bf.prof_pause, true) end
+    if bf_prof then pcall(bf.prof_end) end
     if not waf_ran then
       -- `hit` is the error with the rule's stack (debug.traceback). Logged
       -- per request, as request_failure was.
@@ -2006,62 +1942,6 @@ if waf_runs then
       -- maybe_flush_waf_insp piggybacks on the request to push the snapshot
       -- to Go without needing an init_worker timer.
       waf_insp_incr(host)
-      if body_burnin and (not hit or waf_action ~= "block") then
-        -- The body's own hits: shdict nil, so the burst counters the check
-        -- above already moved are not counted twice (those rules need it,
-        -- and they decided above). With no hit above, a body hit becomes the
-        -- (logonly) hit; after a logonly or challenge one it is only logged.
-        -- A BURNIN_ENFORCE_IDS block is the exception: it is enforced, over a
-        -- challenge too (which a cleared client would otherwise turn into
-        -- logonly below and pass upstream with the body).
-        waf_ctx.body, waf_ctx.shdict, waf_ctx.body_deferred = req_body, nil, nil
-        -- check() orders the held 10028, 10034 and 10031 / 10033 early in
-        -- this pass only (it ends at the first block, and only
-        -- BURNIN_ENFORCE_IDS blocks are enforced).
-        waf_ctx.burnin_pass = true
-        if bf_prof then pcall(bf.prof_pause, false) end
-        local b_t0 = waf_us and bf.now_us()
-        local b_ok, b_hit, b_reason, b_ttl, b_action, b_hits, b_rule = pcall(waf.check, waf_ctx)
-        local b_t1 = b_t0 and bf.now_us()
-        if bf_prof then pcall(bf.prof_pause, true) end
-        if b_t1 then waf_us = waf_us + (b_t1 - b_t0) end
-        if not b_ok then
-          if not SH or SH:add("bodyburnin|" .. tostring(ip), 1, 60) then
-            log_ev(ngx.ERR, "[cfm] waf_body_burnin error ip=", ip, " host=", host, " uri=", uri,
-                   " err=", tostring(b_hit))
-          end
-        elseif b_hit then
-          -- Only the body's own hits: a rule the body-free check above also
-          -- produced (a logonly URI / header rule) fires again here and is
-          -- not the body's. The strongest of the rest is the burn-in record.
-          -- An enforced block always counts: 10045 may have tagged the query
-          -- (TOKEN, a challenge) before the body holds its block.
-          local seen, best = {}, nil
-          for _, h in ipairs(waf_hits or {}) do seen[tostring(h.waf_rule_id)] = true end
-          for _, h in ipairs(b_hits or {}) do
-            local id = tostring(h.waf_rule_id)
-            if (not seen[id] or (h.action == "block" and BURNIN_ENFORCE_IDS[id]))
-               and (not best or (BURNIN_SEV[h.action] or 0) > (BURNIN_SEV[best.action] or 0)) then
-              best = h
-            end
-          end
-          if best then
-            if not SH or SH:add("bodyburnin|" .. tostring(ip), 1, 60) then
-              log_ev(ngx.WARN, "[cfm] waf_body_burnin would=", tostring(best.action), " ip=", ip, " host=", host,
-                     " uri=", uri, " reason=", tostring(best.reason), " waf_rule_id=", tostring(best.waf_rule_id))
-            end
-            local enf
-            for _, h in ipairs(b_hits or {}) do
-              if h.action == "block" and BURNIN_ENFORCE_IDS[tostring(h.waf_rule_id)] then enf = h; break end
-            end
-            if enf then
-              hit, reason, ttl, waf_action, waf_hits, waf_rule_id = true, enf.reason, enf.ttl, "block", b_hits, enf.waf_rule_id
-            elseif not hit then
-              hit, reason, ttl, waf_action, waf_hits, waf_rule_id = true, best.reason, best.ttl, "logonly", b_hits, best.waf_rule_id
-            end
-          end
-        end
-      end
     end
     -- A body-PHP rule's hit on a body whose facts hold no marker: what a facts
     -- pre-filter would miss (measurement only, cfm_waf body_facts_prefilter_log).
@@ -2072,7 +1952,6 @@ if waf_runs then
                " request_id=", ngx.var.request_id or "-")
       end
     end
-    if bf_prof then pcall(bf.prof_end) end
     if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port, bf_prof) end
     maybe_flush_waf_insp()
     -- A WAF test address ([webdetector] WAF_TEST_IPS) is told the verdict:
