@@ -27,6 +27,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   can be read in more than one way. The first step to a WAF without its Lua, which looks at such
   requests today. Needs the next cfm-edge (engine 18); an older one leaves the rule out, and
   nothing changes. None of 16.4 million requests would have met it.
+- **`cfm edge tables on`: cfm-edge answers from the daemon's file of edge bans, client denies, vhost
+  lockdowns and clearances taken back** (cfm-edge `NATIVE-TABLES.md`, step T1), next to the Lua, which
+  decides as before. The new `edge_health` check `native-tables` says how the two compare and whether
+  cfm-edge's copy is current. Off by default; needs a cfm-edge that has `cfm_tables` (an older one is
+  refused by the command, and the edge's start moves the drop-in aside).
 
 ### Changed
 
@@ -34,6 +39,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and every package deploy run `cfm edge waf default`. `cfm edge waf off` is kept now, as a
   marker in `/etc/cfm-edge/cfm-waf.conf`: it used to remove the file, so a node whose engine was
   switched off before this version is switched on by its next deploy (run `off` again there).
+
+## 2026.12.28
+
+### Changed
+
 - **Twelve WAF rules act on what a month of logs said** (`docs/waf-rules-ledger.md`). Every new
   block is a 403 without a ban of its own (`RULE_<id> = 1` in `[waf_security]` arms one; the
   403s count for `403_flood` like any other):
@@ -56,8 +66,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 - **WAF 10035** (WP Rocket beacons the edge could not read whole, log only): every hit was a
   visitor's browser. 10034 still refuses the exploit.
-
-## 2026.12.28
 
 ### Added
 

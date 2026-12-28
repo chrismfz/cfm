@@ -58,6 +58,7 @@ type deps struct {
 	// geoEdge is the drop-in that makes cfm-edge read the table; setGeo
 	// writes or removes it (geoWant*: shadow or deciding)
 	geoEdge func() geoState
+	tables  func() dropState
 	setGeo  func(want string) int
 }
 
@@ -81,6 +82,7 @@ func Run(args []string, backend func() firewall.Backend) int {
 		certs:   readCertsState,
 		waf:     readWafState,
 		geoEdge: readGeoEdgeState,
+		tables:  readTablesState,
 	}
 	d.setIPv6 = func(value string, renderArgs []string) int { return setIPv6(d, value, renderArgs) }
 	d.setBody = func(on bool) int { return setBody(d, on) }
@@ -163,8 +165,8 @@ const usage = `Usage:
                                    the country and ASN table the daemon makes for cfm-edge
   cfm edge geo on | off | default  let it decide the country and the ASN at the edge, or not (RELOADS the edge); default: the package deploy's on-if-undecided
   cfm edge geo native on | off     let its answers decide, or leave it in shadow (RELOADS the edge)
-  cfm edge tables [status] | find <address>
-                                   the file of bans, denies and policies the daemon writes for cfm-edge (nothing reads it yet)
+  cfm edge tables [status] | find <address> | on | off
+                                   the file of bans, denies and policies the daemon writes for cfm-edge, and whether cfm-edge compares its answers from it with the Lua's (on/off RELOAD the edge)
   cfm edge check [--json] [--window N]
                                    the edge's health checks, as the MCP edge_health tool (docs/edge-health.md)
 

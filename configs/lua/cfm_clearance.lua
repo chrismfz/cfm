@@ -208,6 +208,11 @@ end
 --
 -- Timer callbacks take everything as arguments (see waf_insp_flush_cb in
 -- cfm.lua for why a per-request upvalue is unsafe there).
+-- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T1: shadow,
+-- off unless `cfm edge tables on`). The Lua here decides; cfm_tables.lua counts where the two
+-- differ (edge_health `native-tables`).
+local ok_tables, tables = pcall(require, "cfm_tables") -- cfm-edge's own answer, compared (shadow)
+if not ok_tables or type(tables) ~= "table" then tables = nil end
 local RV_PFX      = "clrrv|"
 local RV_LIST     = "clrrv:ips"    -- the listed IPs, comma-separated
 local RV_VER      = "clrrv:ver"    -- the daemon's version of that list
@@ -220,7 +225,9 @@ local RV_MAX      = 4096           -- the daemon's cap (clearanceRevokeMax)
 -- revoked reports whether ip's clearance is revoked (d: the decisions dict).
 function _M.revoked(d, ip)
   if not d or not ip or ip == "" then return false end
-  return d:get(RV_PFX .. ip) ~= nil
+  local yes = d:get(RV_PFX .. ip) ~= nil
+  if tables then tables.seen("revoked", ip, yes and "enforce") end
+  return yes
 end
 
 -- revoke_apply writes a decoded /nginx/clearance/revoked reply into d.

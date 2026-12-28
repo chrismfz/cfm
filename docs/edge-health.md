@@ -68,6 +68,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | O | `client-deny` | the edge's `/cfm-admin/native-stats` |
 | P | `native-fp` | the edge's `/cfm-admin/native-stats` |
 | Q | `native-clearance` | the edge's `/cfm-admin/native-stats` |
+| R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -729,6 +730,32 @@ again with the edge; a request without the cookie is not counted.
 
 `unknown` while the edge runs a Lua from before 2026-12-28 (a reload that has not
 happened yet: check I).
+
+### R. The edge tables (`native-tables`)
+
+`cfm edge tables on` makes cfm-edge answer from the daemon's own file of edge bans, client
+denies, vhost lockdowns and clearances taken back (`cfm edge tables`; cfm-edge
+`NATIVE-TABLES.md`). Shadow: the Lua asks the daemon and decides as before, and counts how the two
+compare (`cfm_tables.lua`), per list and since the edge's start. Off, the default, is `ok`.
+
+| Count | Meaning |
+|---|---|
+| `yes` | both have the client (or the vhost) |
+| `neither` | neither has it; written by 64 per worker |
+| `once` | they differed, seen for the first time. Expected: the Lua asks every 5 s and only while there are requests, cfm-edge looks every second |
+| `differ` | the same client still differed, in the same way, 15 s or more later, and the two did not agree on it in between (as one worker saw it) |
+| `none` | cfm-edge has no such list: a mode that is off, or a deny list the daemon could not confirm for 10 minutes |
+| `unsure` | a deny asks for a country or an ASN that is not known at the edge |
+
+`warn`:
+- a `differ` in the last 24 h (`differ_at`); the edge's error log names it (`kind=native_tables`,
+  one line in 30 s);
+- cfm-edge has nothing loaded, or does not have the daemon's file 10 s after it was written:
+  `trouble` says why;
+- the daemon's file is not usable, or older than 150 s (it is written every minute).
+
+`unknown` while the edge runs a Lua that does not compare (a reload that has not happened yet:
+check I).
 
 ## Output
 

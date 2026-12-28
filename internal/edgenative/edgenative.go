@@ -30,6 +30,50 @@ const GeoDirective = "cfm_geo_table"
 // one build earlier; CFM needs both.
 const GeoSymbol = "cfm_native_status_v1"
 
+// TablesDropIn is what cfm-edge.conf includes as /etc/cfm-edge/cfm-tables.con[f]
+// (absent = off), and TablesDirective the directive it holds (`cfm edge tables
+// on`; cfm-edge NATIVE-TABLES.md).
+const (
+	TablesDropIn    = "/etc/cfm-edge/cfm-tables.conf"
+	TablesDirective = "cfm_tables"
+)
+
+// Tables is the native module's own account of the edge tables, in the worker
+// that was asked.
+type Tables struct {
+	State  string `json:"state"` // on, off, failed
+	Loaded *struct {
+		Seq     uint64 `json:"seq"`
+		Written int64  `json:"written"`
+		At      int64  `json:"at"` // when that worker read it
+	} `json:"loaded"`
+	Trouble *string `json:"trouble"` // why the file on disk is not loaded
+}
+
+// TablesSeen is how cfm-edge's answers compare with the Lua's, by list, since
+// the edge's start (cfm_tables.lua).
+type TablesSeen struct {
+	Since    int64       `json:"since"`
+	DifferAt int64       `json:"differ_at"`
+	Ban      TablesCount `json:"ban"`
+	Revoked  TablesCount `json:"revoked"`
+	Lockdown TablesCount `json:"lockdown"`
+	Deny     TablesCount `json:"deny"`
+}
+
+// TablesCount: Yes, both have the client; Neither (counted by 64 per worker);
+// Once, a difference seen for the first time (the two copies are not taken at
+// one moment); Differ, one that lasted 15 s or more; None, cfm-edge has no such
+// list; Unsure, a country or ASN it needs is not known.
+type TablesCount struct {
+	Yes     int64 `json:"yes"`
+	Neither int64 `json:"neither"`
+	Once    int64 `json:"once"`
+	Differ  int64 `json:"differ"`
+	None    int64 `json:"none"`
+	Unsure  int64 `json:"unsure"`
+}
+
 // GeoOn reports whether conf holds the directive outside a comment.
 func GeoOn(conf []byte) bool {
 	for l := range strings.Lines(string(conf)) {
@@ -295,12 +339,14 @@ type Stats struct {
 		Clear *struct {
 			Guard bool `json:"guard"` // cfm_clear_guard is on
 		} `json:"clear"` // nil: a cfm-edge without it
+		Tables *Tables `json:"tables"` // nil: a cfm-edge without them
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
 	ClientDeny  *ClientDeny `json:"client_deny"`
 	FP          *FP         `json:"fp_seen"`
-	Clearance   *Clearance  `json:"clearance"` // nil: an older Lua
+	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
+	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 }
 
 // Clearance is the edge's count of the clearance cookies cfm-edge checked and made
