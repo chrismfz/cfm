@@ -226,7 +226,9 @@ func parseIngestExt(s string) ingestExt {
 		if rawTCP != "" {
 			out.TCPFP = tlsfp.TCPFPField(rawTCP)
 		}
-		edgenative.SYN.See(out.TCPFP != "", out.TLSRTT != "")
+		// a value of another shape is an edge worker's from before an upgrade
+		// (the older layout): not counted
+		edgenative.SYN.See(out.TCPFP != "", out.TLSRTT != "" && rawTCP == "")
 	}
 	return out
 }

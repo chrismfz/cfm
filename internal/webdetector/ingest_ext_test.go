@@ -146,14 +146,14 @@ func TestIngestExt_CrossReviewFixes(t *testing.T) {
 	for _, l := range []string{
 		`{"cr":1,` + stack + `}`,
 		`{"cr":1,"rtt":"4842/3953/1142/0"}`,
-		`{"cr":1,"rtt":"4842/3953/1142/0","tcp":"64240_2-4-8-1-3_1460_7/57/d"}`, // no SYN of ours
+		`{"cr":1,"rtt":"4842/3953/1142/0","tcp":"64240_2-4-8-1-3_1460_7/57/d"}`, // an old worker's: not counted
 		`{"cr":2,` + stack + `}`,
 		`{"cr":1,"px":1,` + stack + `}`,
 		`{"cr":1}`,
 	} {
 		parseIngestExt(l)
 	}
-	if got := edgenative.SYN.Read(); got.Seen-before.Seen != 1 || got.None-before.None != 2 {
+	if got := edgenative.SYN.Read(); got.Seen-before.Seen != 1 || got.None-before.None != 1 {
 		t.Fatalf("counted: %+v, before %+v", got, before)
 	}
 	base := "1000.1\t203.0.113.9\tx.gr\tGET\t/\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\tMozilla/5.0\tcfm_apache\t0"

@@ -121,9 +121,8 @@ type Print struct {
 	// SHADOW: logged, nothing decides on it; corporate proxies and some VPNs
 	// read as relays too. Empty when absent or not of that shape.
 	TLSRTT string
-	// TCPFP is the client's TCP SYN (cfm-edge's patch 0004, field 12), always
-	// in CFM's own layout (syn.go), whichever of the two the edge sent. It
-	// is the operating system's stack, so a Windows UA over a Linux SYN is a
+	// TCPFP is the client's TCP SYN (cfm-edge's patch 0004, field 12), in
+	// CFM's own layout (syn.go). It is the operating system's stack, so a Windows UA over a Linux SYN is a
 	// relay or a person behind one. SHADOW, like the rest; a NAT or CGNAT
 	// lowers the TTL, a relay sends its own SYN. Empty when absent.
 	TCPFP string
