@@ -70,7 +70,14 @@ func TestWAFModesAreTheRulesFiles(t *testing.T) {
 			fmt.Fprintf(&lua, ", modes = { %s }", strings.Join(tags, ", "))
 		}
 		lua.WriteString(" },\n")
-		fmt.Fprintf(&src, "\t%d: {%q, %t},\n", r.ID, r.Mode, r.Hold)
+		fmt.Fprintf(&src, "\t%d: {mode: %q", r.ID, r.Mode)
+		if r.Hold {
+			src.WriteString(", hold: true")
+		}
+		if r.Mode != "block" && slices.Contains(mapValues(r.Modes), "block") {
+			src.WriteString(", tagBlocks: true")
+		}
+		src.WriteString("},\n")
 	}
 	lua.WriteString("}\n")
 	src.WriteString("}\n")

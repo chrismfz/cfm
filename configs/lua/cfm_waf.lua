@@ -99,7 +99,7 @@ local CFG = {
                                        -- in-path twin of the malpath list, which is read from the access log after the request
                                        -- was served. Logonly burn-in 2026-12-13; block (an edge 403) since 2026-12-20 after a
                                        -- clean 7-day read on 6 nodes (~136k hits, no visitor's request). Its ban is held
-                                       -- (HoldAutoblock on the Go entry): the malpath challenge and its escalation stay what bans.
+                                       -- (`hold`): the malpath challenge and its escalation stay what bans.
   -- rule_rce (320): strong RCE / shell / jndi markers
   -- rule_exploit_methods (607): TRACE/TRACK/CONNECT etc
   -- rule_xss (302): cheap reflected-XSS style patterns.
@@ -119,7 +119,7 @@ local CFG = {
   -- rule_sqli_blind_lexical (309): word/method-colliding blind tokens (extractvalue(/updatexml(/benchmark(/…); promoted challenge→block 2026-08-23 after expanded fleet burn-in; prior 188/188 TP, 0 FP review (docs/waf.md)
   -- rule_sqli_union_variant (319): obfuscated UNION (union all/distinct select, union(select, union/**/select) that rule 301's adjacent `union select` misses; promoted logonly→challenge 2026-08-23, challenge→challenge_v2 2026-09-23, challenge_v2→block 2026-12-01 (449 hits / 438 IPs in 7 days on 8 nodes, sqlmap's `UNION ALL SELECT '<32 random>'-- <tag>` from the residential-proxy SQLi scanner 301/309 also catch, 0 FP). Ban held per rule (HoldAutoblock, RULE_319 = 0): the scanner's IPs are Greek homes, and one request each. Recorded late, with the held rules — docs/waf.md
   -- rule_sqli_shape (334): rule 334 (added 2026-12-21; challenge_v2 since 2026-12-22): sqlmap / scanner SQLi shapes that reached the origin past 301 / 309 / 319 (UNION_OPERAND: `<value> union [all] select <SQL operand>` after a value ending in a letter; CHR_CONCAT; EXEC_COMMENT `/*!50000`; NUM_TAUTOLOGY `and (N=N`; ORDER_BY_DASH `order by 1-- -`; SLEEP_SPACE `and sleep (3)`, a space before the paren), path + query only. Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 9 597 matches, 231 passed to the origin, all attacks, 0 legitimate; 24 h burn-in on 8 nodes: 57 hits as the headline, 86 more behind 319, 0 legitimate. Recorded last (at ::done::), so it never takes the headline from an equal-tier high-risk rule. Its family WAF_SQLI_SHAPE has no block rule, so nothing autoblocks — docs/waf.md "SQLi shapes past the value-break guard"
-  -- rule_probe_marker (335): rule 335 (added 2026-12-21; challenge_v2 since 2026-12-22 for VITE_FS and LFI_ABS only): scanner probe markers nothing else caught — OAST (an out-of-band canary host: bxss.me, interactsh, Burp Collaborator…), SSTI_ARITH (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), VITE_FS (`/@fs/…`, `/@id/__vite…`), LFI_ABS (a query value that is `/etc/passwd`, `/proc/self/environ` or `c:\windows\win.ini`, no `../`). Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 0 legitimate matches; 24 h burn-in: VITE_FS 566, LFI_ABS 31, 0 legitimate. OAST and SSTI_ARITH stay logonly at ANY mode (PROBE_LOGONLY_TAGS): a scanner leaves its marker in links that real crawlers then follow (136 of 137 SSTI_ARITH hits were Meta's crawler). Recorded last, like 334; its family WAF_PROBE has no block rule, so nothing autoblocks — docs/waf.md "Probe markers (335) and scanner User-Agents (336)"
+  -- rule_probe_marker (335): rule 335 (added 2026-12-21; challenge_v2 since 2026-12-22 for VITE_FS and LFI_ABS only): scanner probe markers nothing else caught — OAST (an out-of-band canary host: bxss.me, interactsh, Burp Collaborator…), SSTI_ARITH (`{{27084*27084}}`, `${7*7}`, `$((6*7))`), VITE_FS (`/@fs/…`, `/@id/__vite…`), LFI_ABS (a query value that is `/etc/passwd`, `/proc/self/environ` or `c:\windows\win.ini`, no `../`). Fleet read 2026-12-21 (8 nodes, every kept access-log rotation): 0 legitimate matches; 24 h burn-in: VITE_FS 566, LFI_ABS 31, 0 legitimate. OAST and SSTI_ARITH stay logonly at ANY mode (`modes` in configs/cfm-waf.rules): a scanner leaves its marker in links that real crawlers then follow (136 of 137 SSTI_ARITH hits were Meta's crawler). Recorded last, like 334; its family WAF_PROBE has no block rule, so nothing autoblocks — docs/waf.md "Probe markers (335) and scanner User-Agents (336)"
   -- rule_scanner_ua (336): rule 336 (added 2026-12-21; challenge_v2 since 2026-12-22): self-named or misspelt scanner User-Agents rule 201 does not know — `Mozlila/` (the cache.php / moddofuns.php webshell hunt), `nemesiis`, `PhpRegexScanner`. Not `Bulid/`: real Huawei browsers send it. 24 h burn-in: 2 007 hits as the headline, 0 legitimate. Recorded last, like 334; family WAF_SCANNER_UA, no block rule — same doc section
   -- rule_cf_noclient (337): rule 337 (added 2026-12-21): a request from a Cloudflare address that names no real client — no CF-Connecting-IP (tag NOCLIENT), the Workers placeholder 2a06:98c0:3600::103 (WORKER) or another Cloudflare address (CF_CLIENT); ":CFW" when a CF-Worker header came too. Cloudflare Workers used as a rotating proxy pool (fleet 2026-12-15..21: ~94k + ~14.6k requests, ~65% /.git/, ~4.2k install.php?step=1), mixed with real Worker-hosted services. Recorded last (at ::done::), so it is the headline only when nothing else hit, and behind a block it rides also_rule_ids. Logonly measurement; family WAF_CF_NOCLIENT has no block rule; nothing could ban the source anyway (a Cloudflare address) — docs/waf.md "Cloudflare with no client (337)"
   -- rule_superglobal_override (318): request param KEY named like a PHP superglobal (_GET/_SERVER/GLOBALS/…) = variable poisoning; promoted logonly→challenge_v2 2026-09-23 (attack-only — a WHMCS logout probe was the only 30d hit, 0 FP; a real user's solve still passes)
@@ -392,7 +392,7 @@ local CFG = {
                                         -- (Log4Shell lookup forms rule 320 misses). challenge_v2 since
                                         -- 2026-11-01: 30 days of fleet hits were all scanners (JNDI in
                                         -- X-Api-Version / Referer). The template-shaped tags (NESTED, ENV,
-                                        -- SYS, MAIN, DATE, BASE64) stay logonly: LOG4SHELL_LOGONLY_TAGS.
+                                        -- SYS, MAIN, DATE, BASE64) stay logonly: `modes` in configs/cfm-waf.rules.
 
   -- ── Phase 4 — C2 / exfiltration (logonly rollout) ────────────────────────
   -- Sources: docs/waf.md "Detector phases" §Phase 4. X1 covers tunnel/paste
@@ -1039,16 +1039,30 @@ local ACTION_SEVERITY = {
 }
 local SEV_BLOCK = ACTION_SEVERITY.block
 
--- The mode of rule `id` for one of its tags, `mode` being the rule's here. As shipped, the
--- tag's own (`modes` in configs/cfm-waf.rules), looked up whole, then without what stands
--- behind a `:`, then without what stands behind a `+`. Where the operator set another mode
--- for the rule: a tag that does not ship above the rule's mode is a cap, so it stays at or
--- under its own; one that ships above it takes the operator's.
-local function tag_mode(id, tag, mode)
+-- The mode of rule `id` for a hit, `mode` being the rule's here. As shipped, the tag's own
+-- (`modes` in configs/cfm-waf.rules), looked up whole, then without what stands behind a
+-- `:`, then without what stands behind a `+`. Where the operator set another mode for the
+-- rule: a tag that does not ship above the rule's mode is a cap, so it stays at or under its
+-- own; one that ships above it takes the operator's. `tag` is what the detector said
+-- (st[id]); without it, or where the caller's reason says more, the reason's parts are tried,
+-- from the family on.
+-- Held rules that the body burn-in's second pass (cfm.lua) enforces, and that run in front of
+-- every other rule there, so that no block it does not enforce ends the check before them.
+local BURNIN_FIRST = { [10028] = true, [10031] = true, [10033] = true, [10034] = true, [10040] = true,
+  [10041] = true, [10042] = true, [10043] = true, [10044] = true }
+
+local function mode_of(by, tag)
+  return by[tag] or by[tag:match("^[^:]*")] or by[tag:match("^[^:+]*")]
+end
+local function tag_mode(id, tag, mode, reason)
   local r = MODES[id]
   local by = r and r.modes
   if not by then return mode end
-  local own = by[tag] or by[tag:match("^[^:]*")] or by[tag:match("^[^:+]*")]
+  local own = type(tag) == "string" and mode_of(by, tag) or nil
+  while not own and reason do
+    reason = reason:match("^[^:]*:(.+)$")
+    own = reason and mode_of(by, reason)
+  end
   if not own or mode == r.mode then return own or mode end
   if ACTION_SEVERITY[own] <= ACTION_SEVERITY[r.mode] and ACTION_SEVERITY[own] < (ACTION_SEVERITY[mode] or 0) then
     return own
@@ -1663,16 +1677,24 @@ local function check_impl(ctx, st)
   -- rule raises. st.pingback_skip_burst (step 26 → 27) is in `st` only
   -- because a local there would sit in the scope of the `goto done` jumps.
 
-  -- A block of a rule whose ban is held (`hold` in configs/cfm-waf.rules) waits in st.held for
-  -- the late group (or ::done::), behind every armed block family, so it never takes the
-  -- headline, and with it the ban, from an armed hit on the same request (CLAUDE.md §6). Any
-  -- other mode is recorded where it was found. In the body burn-in's pass a held rule stands
-  -- in front on purpose, and is recorded there.
+  -- Every hit is recorded here, so this is where the mode of its tag counts (tag_mode).
+  -- A block of a rule whose ban is held (`hold` in configs/cfm-waf.rules) that comes before
+  -- the late group waits in st.held for it (or for ::done::), behind every armed block family,
+  -- so it never takes the headline, and with it the ban, from an armed hit on the same request
+  -- (CLAUDE.md §6). Any other mode is recorded where it was found. So are, in the body
+  -- burn-in's pass, the held rules that run first there on purpose (BURNIN_FIRST).
   local function record(reason, ttl, action, rule_id)
-    if action == "block" and not st.late and not ctx.burnin_pass and rule_id and MODES[rule_id] and MODES[rule_id].hold then
-      st.held = st.held or {}
-      st.held[#st.held + 1] = { reason = reason, ttl = ttl, rule_id = rule_id }
-      return false
+    if MODES[rule_id] then
+      local own = tag_mode(rule_id, st[rule_id], action, reason)
+      if own ~= action then
+        ttl = (own == "block") and CFG.block_ttl_sec or (action == "block") and CFG.default_ttl_sec or ttl
+        action = own
+      end
+      if action == "block" and MODES[rule_id].hold and not st.late and not (ctx.burnin_pass and BURNIN_FIRST[rule_id]) then
+        st.held = st.held or {}
+        st.held[#st.held + 1] = { reason = reason, ttl = ttl, rule_id = rule_id }
+        return false
+      end
     end
     local sev = ACTION_SEVERITY[action] or 0
     if sev == 0 then return false end
@@ -1740,7 +1762,6 @@ local function check_impl(ctx, st)
       st[10024] = tag or false
       if tag then
         st.twin_hit = true
-        mode = tag_mode(10024, tag, mode)
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_109619:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_upload_progress) then goto done end
       end
@@ -2048,7 +2069,6 @@ local function check_impl(ctx, st)
       if mode ~= "disabled" and body_inspect_ok then
         local tag = det.detect_cve_php_multipart_desync(m_lower, body, headers)
         if tag then
-          mode = tag_mode(10033, tag, mode)
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_129289:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_desync) then goto done end
         end
@@ -2429,7 +2449,6 @@ local function check_impl(ctx, st)
         -- The template-shaped tags stay logonly whatever the mode: a cleared
         -- customer's JS or template text can carry them, and WAF_CVE is
         -- high-risk and armed (a challenge-tier hit is a 403 and a ban).
-        mode = tag_mode(328, tag, mode)
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         record("WAF_CVE:LOG4SHELL:" .. tag, ttl, mode, RULE_IDS.rule_log4shell)
       end
@@ -2690,7 +2709,6 @@ local function check_impl(ctx, st)
       st[10029] = tag or false
       if tag then
         st.twin_hit = true
-        mode = tag_mode(10029, tag, mode)
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_67282:FABRIK:" .. tag, ttl, mode, RULE_IDS.rule_cve_fabrik_listfilter_eval) then goto done end
       end
@@ -2921,7 +2939,6 @@ local function check_impl(ctx, st)
       -- entities match it. A block needs an external entity declaration
       -- (`<!ENTITY x SYSTEM "…">` / `PUBLIC "…"`); the rest stays challenge_v2.
       local external = tag and det.xxe_external_entity(body)
-      if tag then mode = tag_mode(307, external and tag .. "+EXTERNAL" or tag, mode) end
       -- NATIVE: stage 1 (shadow, CFG.native_source[307]), cfm_waf_native_request.lua.
       st[307] = tag and (external and tag .. "+EXTERNAL" or tag) or false
       if tag then st.twin_hit = true end
@@ -3275,9 +3292,8 @@ local function check_impl(ctx, st)
         -- detect_b64_injection), so a hostile sibling (eval/system/union-select)
         -- anywhere in the body always wins first and keeps the rule's real tier —
         -- an object marker can't be used to shadow it down to logonly.
-        local eff_mode = tag_mode(304, tag, mode)
-        local ttl = (eff_mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_B64_INJECT:" .. tag, ttl, eff_mode, RULE_IDS.rule_b64_injection) then goto done end
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_B64_INJECT:" .. tag, ttl, mode, RULE_IDS.rule_b64_injection) then goto done end
       end
     end
   end
@@ -3846,6 +3862,10 @@ local function check_impl(ctx, st)
     end
   end
 
+  -- The late group starts here: every armed block family has run, so a held block is
+  -- recorded where it is found from now on. Those that came before it are at the group's end
+  -- (record_held()).
+  st.late = true
   -- ── CVE-2026-19632 TranslatePress unauth account takeover (10018-10020) ──
   -- Placed after every armed block-tier family, next to traversal, for the
   -- same reason: 10019 and 10020 block at the edge but their autoblock is
@@ -3903,7 +3923,6 @@ local function check_impl(ctx, st)
       st[10037] = tag or false
       if tag then
         st.twin_hit = true
-        mode = tag_mode(10037, tag, mode)
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2023_23752:JOOMLA:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_api_public) then goto done end
       end
@@ -4071,7 +4090,6 @@ local function check_impl(ctx, st)
         st[10033] = tag or false
         if tag then
           st.twin_hit = true
-          mode = tag_mode(10033, tag, mode)
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
           if record("WAF_CVE:CVE_2026_129289:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_desync) then goto done end
         end
@@ -4157,7 +4175,7 @@ local function check_impl(ctx, st)
     st.php_obj_cookie = nil
     if record(b.reason, b.ttl, "block", RULE_IDS.rule_php_object_injection_wp_cookie) then goto done end
   end
-  -- 308, 310, 321, 328, 10007 and 10038 (held by record(), above).
+  -- The held blocks from before the late group: 308, 310, 321, 328, 10007 and 10038 today.
   if record_held() then goto done end
 
   -- ── XML-RPC pingback block (rule 511), deferred from step 26 ─────────────
@@ -4257,7 +4275,6 @@ local function check_impl(ctx, st)
       -- Only the __proto__ leg was measured (all 18 917 burn-in hits): the
       -- constructor + .prototype leg is ordinary JavaScript source too, so it
       -- stays at challenge_v2 under a block mode.
-      if tag then mode = tag_mode(303, tag, mode) end
       if tag then
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_JS_PROTO:" .. tag, ttl, mode, RULE_IDS.rule_js_proto) then goto done end
@@ -4514,7 +4531,6 @@ local function check_impl(ctx, st)
       st[10032] = tag or false
       if tag then
         st.twin_hit = true
-        mode = tag_mode(10032, tag, mode)
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         if record("WAF_CVE:CVE_2026_129496:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_oversized_auth) then goto done end
       end
@@ -4611,9 +4627,8 @@ local function check_impl(ctx, st)
         -- real-person pool exactly as on automation. Clamp it to logonly here —
         -- it is recorded, counted and separable, but never challenged/blocked
         -- whatever rule_fetch_metadata_missing is set to.
-        local eff_mode = tag_mode(612, tag, mode)
-        local ttl = (eff_mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_FETCH_METADATA:" .. tag, ttl, eff_mode, RULE_IDS.rule_fetch_metadata_missing) then goto done end
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_FETCH_METADATA:" .. tag, ttl, mode, RULE_IDS.rule_fetch_metadata_missing) then goto done end
       end
     end
   end
@@ -4640,9 +4655,8 @@ local function check_impl(ctx, st)
       if tag then st.twin_hit = true end
       cart_tag = tag and not (skip_rule_ids and skip_rule_ids[RULE_IDS.rule_wc_cart_get_crawl])
       if tag then
-        local eff_mode = tag_mode(530, in_app and tag .. "+IN_APP" or tag, mode)
-        local ttl = (eff_mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CART_CRAWL:" .. tag, ttl, eff_mode, RULE_IDS.rule_wc_cart_get_crawl) then goto done end
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CART_CRAWL:" .. tag, ttl, mode, RULE_IDS.rule_wc_cart_get_crawl) then goto done end
       end
     end
     -- The wishlist link (531, logonly): the same detector on another field.
@@ -4655,9 +4669,8 @@ local function check_impl(ctx, st)
       st[531] = tag and (in_app and tag .. "+IN_APP" or tag) or false
       if tag then
         st.twin_hit = true
-        local eff_mode = tag_mode(531, in_app and tag .. "+IN_APP" or tag, mode)
-        local ttl = (eff_mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_WISHLIST_CRAWL:" .. tag, ttl, eff_mode, RULE_IDS.rule_wc_wishlist_get_crawl) then goto done end
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_WISHLIST_CRAWL:" .. tag, ttl, mode, RULE_IDS.rule_wc_wishlist_get_crawl) then goto done end
       end
     end
   end
@@ -4693,7 +4706,6 @@ local function check_impl(ctx, st)
       st[335] = tag or false
       if tag then
         st.twin_hit = true
-        mode = tag_mode(335, tag, mode)
         local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
         record("WAF_PROBE:" .. tag, ttl, mode, RULE_IDS.rule_probe_marker)
       end

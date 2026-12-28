@@ -27,8 +27,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   rule changes its mode here, and `/etc/cfm/cfm_waf_config.lua` works as before.
   **Upgrade cfm-edge first** (engine 16): on an older one every rule goes back to the Lua,
   with the same verdicts, until cfm-edge is upgraded too.
-- **A held block never takes the ban from another rule.** A block whose ban is held is now
-  always recorded behind the others; before, each such rule had to be placed by hand.
+- **`cfm edge waf on` says so when the rules file is for a newer cfm-edge**, instead of
+  only "the engine loaded no rule".
 
 ## 2026.12.28
 

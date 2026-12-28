@@ -70,6 +70,38 @@ armed[310] = { name = "rule_cmd_params", mode = "block" }
 _, reason = run(load(armed), cmd .. "&" .. later)
 check(tostring(reason):find("^WAF_CMD_PARAM"), "not held, it is the first block: " .. tostring(reason))
 
+-- one tag of a rule that has no code of its own for it (docs/waf.md's example), its ban held
+local part = {}
+for id, r in pairs(shipped) do part[id] = r end
+part[702] = { name = "rule_c2_tunnel", mode = "challenge_v2", hold = true, modes = { RENTRY = "block" } }
+local link, other = "u=https://rentry.co/abc/raw", "u=https://pastebin.com/raw/abc"
+_, reason, action = run(load(), link)
+check(tostring(reason):find("RENTRY") and action == "challenge_v2", "702 as shipped: " .. tostring(reason) .. " " .. tostring(action))
+_, reason, action = run(load(part), link)
+check(tostring(reason):find("RENTRY") and action == "block", "its tag blocks: " .. tostring(reason) .. " " .. tostring(action))
+_, reason, action = run(load(part), other)
+check(tostring(reason):find("PASTEBIN_RAW") and action == "challenge_v2", "another tag does not: " .. tostring(reason) .. " " .. tostring(action))
+_, reason, action = run(load(part, { rule_c2_tunnel = "logonly" }), link)
+check(action == "logonly", "lowered here, the tag with it: " .. tostring(action))
+_, reason = run(load(part), link .. "&b=O:8:\"stdClass\":0:{}")
+check(tostring(reason):find("^WAF_RCE"), "and held, it is behind an armed block: " .. tostring(reason))
+
+-- the body burn-in's pass: cfm.lua enforces the first of its rules in the list, so 10038, which
+-- is held, stands behind 10030, which bans; and 10031 and the like stay in front there
+local w = load()
+local json = '{"address":{"totalsReader":{"sourceData":{"data":"x"}}},"a":{"#post_render":["x"]}}'
+local got = { w.check({ uri = "/rest/V1/guest-carts/abc/estimate-shipping-methods", raw_uri = "/rest/V1/guest-carts/abc/estimate-shipping-methods",
+  args = "", method = "POST", host = "t.example", ip = "192.0.2.1", cookie = "", body = json, burnin_pass = true,
+  headers = { ["user-agent"] = "Mozilla/5.0", accept = "*/*", ["accept-language"] = "el", ["content-type"] = "application/json",
+    ["content-length"] = tostring(#json) } }) }
+local order = {}
+for _, v in ipairs(got) do
+  if type(v) == "table" then for _, h in ipairs(v) do if type(h) == "table" and h.waf_rule_id then order[#order + 1] = h.waf_rule_id end end end
+end
+local at = {}
+for i, id in ipairs(order) do at[id] = at[id] or i end
+check(at[10030] and at[10038] and at[10030] < at[10038], "burn-in: 10030 in front of 10038: " .. table.concat(order, ","))
+
 -- a rule that ships disabled: not run, and the operator's switch asks the Lua
 local off = {}
 for id, r in pairs(shipped) do off[id] = r end

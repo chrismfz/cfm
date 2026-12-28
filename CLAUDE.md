@@ -729,14 +729,14 @@ family/rule arming table and the decision records:
   hit whose action != `block`). Never key autoblock on reason family alone: a
   family spans tiers (`WAF_RCE`, `WAF_BACKDOOR` mix block with challenge_v2 /
   logonly rules), so family-only keying bans lower-tier recon. Which families
-  can fire is the Go registry (`DefaultMode: "block"` in `waf_rule_ids.go`),
+  can fire is the Go registry (`WAFRule.Blocks`, from `configs/cfm-waf.rules`),
   never a hand-kept list; the rendered `[waf_security]` template derives from
   it.
 - **Adding a block-tier rule to a family SILENTLY arms its autoblock**: the
   default is `1 iff WAFFamilyHasBlockRule(fam)`, and existing
   `/etc/cfm/detectors.conf` files inherit it on upgrade. When you promote a
   rule to `block`, decide the autoblock intent in the SAME change: arm, hold
-  the rule (`HoldAutoblock` on its `WAFRule`, the default for its `RULE_<id>`
+  the rule (`"hold": true` in `configs/cfm-waf.rules`, the default for its `RULE_<id>`
   key, so it reaches configs that predate the rule), or hold the family
   (`heldAutoblockFamilies`). Arming a newly block-promoted family is a
   deliberate opt-in after its own burn-in. Block tier is also what the

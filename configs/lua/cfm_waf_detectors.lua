@@ -9858,7 +9858,7 @@ end
 -- resolves to no jndi lookup. cfm_waf.lua enforces only those tags (and
 -- DEEP: lookups nested past the 8-pass unwrap) at the rule's
 -- mode (challenge_v2 since 2026-11-01); NESTED / ENV / SYS / MAIN / DATE /
--- BASE64 stay logonly whatever the mode (LOG4SHELL_LOGONLY_TAGS), for the
+-- BASE64 stay logonly whatever the mode (`modes` in configs/cfm-waf.rules), for the
 -- template collisions above: WAF_CVE is high-risk and armed, so a cleared
 -- customer's challenge-tier hit is a 403 and a ban. In 30 days of fleet
 -- logs every 328 hit was a JNDI tag in a scanner's header (2026-11-01).

@@ -134,10 +134,14 @@ There is no CLI to change a rule's mode. It stands in one place, the rule's own 
 ```
 
 - `mode`: `disabled`, `logonly`, `challenge_v2` or `block`.
-- `modes`: the mode of a hit by its tag (what stands behind the family in the reason), where
+- `modes`: the mode of a hit by its tag, where
   one part of a rule is ready and another is not. A tag at or under the rule's `mode` is a
   cap: it stays there on a node that raises the rule. One above it follows a node that
   lowers the rule.
+  A tag is what stands behind the family in the reason (`WAF_C2:TUNNEL:RENTRY`). A few
+  limits are not by tag and stay in `cfm_waf.lua`: 416 in a multipart body
+  (`php_file_body_multipart_mode`), 418's fields and calls, 10011's burn-in tags, 10028 off
+  the cart routes, 10036's `_HOOK` tags, 10042 for a logged-in visitor, 10045's `TOKEN`.
 - `hold`: a block is a 403 without a ban (`RULE_<id> = 1` in `[waf_security]` arms it on a
   node). Its hit is recorded behind every armed block.
 
@@ -2714,7 +2718,7 @@ there too). That day a GCP sweep reached PHP with thousands of these names
 on every node, the first request per address served by the origin.
 
 `block` since 2026-12-20: an edge 403 for that request only, with the ban
-held per rule (`HoldAutoblock: true` on the Go entry, `RULE_104 = 0`): the
+held per rule (`"hold": true`, `RULE_104 = 0`): the
 sweeps rotate addresses faster than a per-address ban helps, and the malpath
 challenge and its escalation stay what bans. `RULE_104 = 1` arms the 6h nft
 ban. It runs late, after the held rules, so the promotion moved nothing else.
@@ -3998,8 +4002,8 @@ runs) to well under a second for five rounds.
 2026-12-22 (operator decision), after 24 h logonly on the 8 nodes with 0
 legitimate hits: `VITE_FS` 566, `LFI_ABS` 31, `Mozlila/` 1 924, `nemesiis` 83
 (`PhpRegexScanner` 12, all behind 334). 335's `OAST` (369 hits) and
-`SSTI_ARITH` (137) stay `logonly` at ANY mode (`PROBE_LOGONLY_TAGS` in
-`cfm_waf.lua`): a scanner leaves those markers in links (a filter, a
+`SSTI_ARITH` (137) stay `logonly` at ANY mode (`modes` in
+`configs/cfm-waf.rules`): a scanner leaves those markers in links (a filter, a
 `prev_url`) that a real crawler then follows, and 136 of the 137
 `SSTI_ARITH` hits were Meta's crawler on one shop. `LFI_ABS` is read before
 them, so a marker next to a file read does not take its challenge away. The

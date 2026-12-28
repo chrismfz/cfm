@@ -30,12 +30,12 @@ import "sort"
 
 // WAFRule describes one cfm_waf rule entry exposed to operators.
 type WAFRule struct {
-	ID            int    `json:"id"`             // stable numeric handle
-	Name          string `json:"name"`           // CFG key, e.g. "rule_traversal"
-	Group         int    `json:"group"`          // ID / 100, e.g. 3 for the injection family
-	GroupName     string `json:"group_name"`     // "injection", "upload", …
-	ReasonFamily  string `json:"reason_family"`  // canonical WAF_* prefix the rule emits
-	DefaultMode   string `json:"default_mode"`   // as shipped: `mode` in configs/cfm-waf.rules
+	ID           int    `json:"id"`            // stable numeric handle
+	Name         string `json:"name"`          // CFG key, e.g. "rule_traversal"
+	Group        int    `json:"group"`         // ID / 100, e.g. 3 for the injection family
+	GroupName    string `json:"group_name"`    // "injection", "upload", …
+	ReasonFamily string `json:"reason_family"` // canonical WAF_* prefix the rule emits
+	DefaultMode  string `json:"default_mode"`  // as shipped: `mode` in configs/cfm-waf.rules
 	// HoldAutoblock (`hold` in configs/cfm-waf.rules): a block rule whose waf_security
 	// ban is held (the default for its RULE_<id> key is 0) while its family stays armed. For a
 	// rule whose edge 403 is right but whose ban can land on a legitimate
@@ -46,6 +46,9 @@ type WAFRule struct {
 	// Not in the API JSON: it is only the code default (an operator's RULE_<id>
 	// decides), and scoped callers read this registry too.
 	HoldAutoblock bool `json:"-"`
+	// TagBlocks: the rule does not block, but a hit with one of its tags does (`modes` in
+	// configs/cfm-waf.rules).
+	TagBlocks bool `json:"-"`
 }
 
 // wafRuleIDs is the in-process registry. Keep entries sorted by ID — the
@@ -150,7 +153,7 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// 2026-12-27, then block with the ban held per rule: every kept hit was a
 	// scanner, none from GR/CY, and a 403 is enough. 308, 310 and 321 are their
 	// family's only block rule, so the hold is what keeps it from banning.
-	// cfm_waf.lua records these blocks late (hold()), after the armed families.
+	// cfm_waf.lua records these blocks late, after the armed families.
 	{ID: 308, Name: "rule_shellshock", ReasonFamily: "WAF_SHELLSHOCK"},
 	{ID: 310, Name: "rule_cmd_params", ReasonFamily: "WAF_CMD_PARAM"},
 	{ID: 311, Name: "rule_cmd_payload", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
@@ -173,7 +176,7 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 327, Name: "rule_coinminer", ReasonFamily: "WAF_RCE"},
 	// 328: block since 2026-12-27 (ban held) for its Log4Shell-only tags (JNDI,
 	// DEFAULT_VAL, LOWER, UPPER, RESOLVED, DEEP); NESTED / ENV / SYS / MAIN / DATE / BASE64
-	// stay logonly at ANY mode (cfm_waf.lua LOG4SHELL_LOGONLY_TAGS): template
+	// stay logonly at ANY mode (`modes` in configs/cfm-waf.rules): template
 	// syntax a cleared customer can send, in a high-risk armed family.
 	{ID: 328, Name: "rule_log4shell", ReasonFamily: "WAF_CVE"},
 	{ID: 329, Name: "rule_php_object_injection", ReasonFamily: "WAF_RCE"},
@@ -193,7 +196,7 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// 336: scanner User-Agents rule 201 does not know (2026-12-21 fleet
 	// read: 0 legitimate matches). challenge_v2 since 2026-12-22, after a 24 h
 	// burn-in; 335's OAST and SSTI_ARITH stay logonly at ANY mode (cfm_waf.lua
-	// PROBE_LOGONLY_TAGS), since real crawlers follow links a scanner left
+	// `modes`), since real crawlers follow links a scanner left
 	// them in. Their own families, with no block rule, so they arm nothing.
 	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE"},
 	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA"},
@@ -537,28 +540,32 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 func withWAFModes(rules []WAFRule) []WAFRule {
 	for i := range rules {
 		if m, ok := wafModes[rules[i].ID]; ok {
-			rules[i].DefaultMode, rules[i].HoldAutoblock = m.mode, m.hold
+			rules[i].DefaultMode, rules[i].HoldAutoblock, rules[i].TagBlocks = m.mode, m.hold, m.tagBlocks
 		}
 	}
 	return rules
 }
 
+// Blocks: some hit of this rule, as shipped, is a block.
+func (r WAFRule) Blocks() bool { return r.DefaultMode == "block" || r.TagBlocks }
+
 // wafMode is what configs/cfm-waf.rules says of a rule's hit.
 type wafMode struct {
-	mode string
-	hold bool
+	mode      string
+	hold      bool
+	tagBlocks bool // one of its `modes` is block
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.
 // Used by /api/v1/waf/rules and the CLI "rules" subcommand.
 var wafRuleGroupNames = map[int]string{
-	1: "path",
-	2: "client_identity",
-	3: "injection",
-	4: "upload_malware",
-	5: "auth_abuse",
-	6: "header_protocol",
-	7: "ssrf",
+	1:   "path",
+	2:   "client_identity",
+	3:   "injection",
+	4:   "upload_malware",
+	5:   "auth_abuse",
+	6:   "header_protocol",
+	7:   "ssrf",
 	8:   "info_disclosure",
 	9:   "reserved",
 	100: "cve", // id/100 for the 10000+ named-vulnerability band
@@ -630,7 +637,7 @@ func WAFReasonFamilies() []string {
 // challenge/logonly and stay edge-only until a later phase.
 func WAFFamilyHasBlockRule(family string) bool {
 	for _, r := range wafRuleIDs {
-		if r.ReasonFamily == family && r.DefaultMode == "block" {
+		if r.ReasonFamily == family && r.Blocks() {
 			return true
 		}
 	}

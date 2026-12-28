@@ -176,6 +176,8 @@ func (r Rules) LoadProblem(out []byte) (problem string, newer []int) {
 		return "the engine left rules out: not_loaded=" + strings.Join(bad, ","), newer
 	case loaded != len(must):
 		return fmt.Sprintf("engine %d loaded %d rules, and %d of the file's are for it", engine, loaded, len(must)), newer
+	case len(must) == 0 && len(newer) > 0:
+		return fmt.Sprintf("no rule of the file is for this cfm-edge (engine %d): upgrade cfm-edge", engine), newer
 	case loaded == 0:
 		return "the engine loaded no rule", newer
 	}
