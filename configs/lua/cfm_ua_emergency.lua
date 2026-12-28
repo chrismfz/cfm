@@ -287,6 +287,12 @@ local function refresh_if_needed()
   end
 end
 
+-- NATIVE: cfm-edge has these rules in the daemon's file and computes the user agent's one form
+-- itself (cfm-edge NATIVE-TABLES.md, T3). `cfm edge tables on`: shadow, the check here decides.
+-- `cfm edge tables native on`: cfm-edge decides, this behind it. The throttle's counter stays here.
+local ok_tables, tables = pcall(require, "cfm_tables")
+if not ok_tables or type(tables) ~= "table" then tables = nil end
+
 -- check returns { action = "block"|"throttle", expires_at = unix, ... }
 -- if an emergency rule matches the given raw UA, or nil otherwise. Callers
 -- should pass ngx.var.http_user_agent directly.
@@ -297,7 +303,17 @@ end
 -- emergency rules are installed — paired with the Go-side HasActive()
 -- gate in the ingest path, the feature has effectively zero overhead
 -- when not in use.
+local check
 function _M.check(ua_raw)
+  if not tables or not tables.ua then return check(ua_raw) end
+  local v = tables.ua(ua_raw)
+  if v ~= nil then return v or nil end
+  v = check(ua_raw)
+  tables.ua_seen(ua_raw, v and v.action)
+  return v
+end
+
+function check(ua_raw)
   refresh_if_needed()
   if next(_rules) == nil then return nil end
   local nu = _M.normalize_ua(ua_raw)

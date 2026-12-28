@@ -208,12 +208,14 @@ end
 --
 -- Timer callbacks take everything as arguments (see waf_insp_flush_cb in
 -- cfm.lua for why a per-request upvalue is unsafe there).
--- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T1: shadow,
--- off unless `cfm edge tables on`). The Lua here decides; cfm_tables.lua counts where the two
--- differ (edge_health `native-tables`).
+-- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T2). `cfm edge
+-- tables on`: shadow, the Lua here decides. `cfm edge tables native on`: cfm-edge decides, this
+-- behind it. Off by default. cfm_tables.lua counts where the two differ (edge_health
+-- `native-tables`).
 local ok_tables, tables = pcall(require, "cfm_tables") -- cfm-edge's own answer, compared (shadow)
 if not ok_tables or type(tables) ~= "table" then tables = nil end
 local RV_PFX      = "clrrv|"
+local RV_OVER     = "clrrv_over|"
 local RV_LIST     = "clrrv:ips"    -- the listed IPs, comma-separated
 local RV_VER      = "clrrv:ver"    -- the daemon's version of that list
 local RV_POLLED   = "clrrv:polled"
@@ -226,8 +228,20 @@ local RV_MAX      = 4096           -- the daemon's cap (clearanceRevokeMax)
 function _M.revoked(d, ip)
   if not d or not ip or ip == "" then return false end
   local yes = d:get(RV_PFX .. ip) ~= nil
-  if tables then tables.seen("revoked", ip, yes and "enforce") end
+  if tables then
+    local v = tables.seen("revoked", ip, yes and "enforce")
+    if v ~= nil then -- cfm-edge decides, but for what the daemon has just said (revoke_over)
+      yes = v ~= false and d:get(RV_OVER .. ip) == nil
+    end
+  end
   return yes
+end
+
+-- revoke_over: the daemon has just answered that ip's clearance is not revoked (any more: the
+-- client solved). Both copies hear of it later; until then its cookie is good.
+function _M.revoke_over(d, ip)
+  d:delete(RV_PFX .. ip)
+  if tables then d:set(RV_OVER .. ip, 1, RV_POLL_SEC) end
 end
 
 -- revoke_apply writes a decoded /nginx/clearance/revoked reply into d.

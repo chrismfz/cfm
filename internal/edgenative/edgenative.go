@@ -36,7 +36,17 @@ const GeoSymbol = "cfm_native_status_v1"
 const (
 	TablesDropIn    = "/etc/cfm-edge/cfm-tables.conf"
 	TablesDirective = "cfm_tables"
+
+	// TablesNativeLine makes cfm-edge's answers decide (`cfm edge tables native
+	// on`): a constant cfm_tables.lua reads. Without it they are compared only.
+	TablesNativeLine = "map 1 $cfm_tables_native { default on; }"
 )
+
+var tablesNativeRe = regexp.MustCompile(`(?s)\bmap\s+\S+\s+\$cfm_tables_native\s*\{\s*default\s+"?on"?\s*;\s*\}`)
+
+// TablesNative reports whether conf makes cfm-edge's answers decide
+// (TablesNativeLine, outside a comment).
+func TablesNative(conf []byte) bool { return tablesNativeRe.MatchString(uncommented(conf)) }
 
 // Tables is the native module's own account of the edge tables, in the worker
 // that was asked.
@@ -53,18 +63,23 @@ type Tables struct {
 // TablesSeen is how cfm-edge's answers compare with the Lua's, by list, since
 // the edge's start (cfm_tables.lua).
 type TablesSeen struct {
+	By       string      `json:"by"` // who decides in the worker that was asked: native or lua ("" from T1's Lua)
 	Since    int64       `json:"since"`
 	DifferAt int64       `json:"differ_at"`
 	Ban      TablesCount `json:"ban"`
 	Revoked  TablesCount `json:"revoked"`
 	Lockdown TablesCount `json:"lockdown"`
 	Deny     TablesCount `json:"deny"`
+	FP       TablesCount `json:"fp"` // the fingerprint policies, the id included
+	UA       TablesCount `json:"ua"` // the user-agent emergency rules
 }
 
 // TablesCount: Yes, both have the client; Neither (counted by 64 per worker);
 // Once, a difference seen for the first time (the two copies are not taken at
 // one moment); Differ, one that lasted 15 s or more; None, cfm-edge has no such
-// list; Unsure, a country or ASN it needs is not known.
+// list; Unsure, a country or ASN it needs is not known. Where cfm-edge decides, FP
+// and UA have Yes (a policy or a rule that applied) and None only: nobody else is
+// asked.
 type TablesCount struct {
 	Yes     int64 `json:"yes"`
 	Neither int64 `json:"neither"`

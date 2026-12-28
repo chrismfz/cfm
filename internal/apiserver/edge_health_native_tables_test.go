@@ -39,6 +39,7 @@ func TestNativeTablesFinding(t *testing.T) {
 		{name: "renewed this moment", stats: on(now.Unix()-60, "null", seen), written: now.Unix(), sev: "ok", text: "edge bans 7 both"},
 		{name: "an older Lua", stats: on(now.Unix()-5, "null", ""), written: now.Unix() - 5, sev: "unknown", text: "does not compare"},
 		{name: "good", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "edge bans 7 both, 640 neither, 0 differ; denies 0 both, 0 neither, 0 differ; lockdowns"},
+		{name: "cfm-edge decides", stats: on(now.Unix()-5, "null", `,"tables_seen":{"by":"native","since":9,"fp":{"yes":4}}`), written: now.Unix() - 4, sev: "ok", text: "cfm-edge decides, the Lua is behind it: edge bans"},
 		{name: "a list it does not have", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "1 times cfm-edge had no such list"},
 		{name: "differ", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"since":9,"differ_at":%d,"ban":{"differ":3}}`, now.Unix()-100)), written: now.Unix() - 4, sev: "warn", text: "edge bans 0 both, 0 neither, 3 differ"},
 		{name: "differed long ago", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"since":9,"differ_at":%d,"ban":{"differ":3}}`, now.Unix()-90000)), written: now.Unix() - 4, sev: "ok", text: "3 differ"},

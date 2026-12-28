@@ -32,6 +32,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   decides as before. The new `edge_health` check `native-tables` says how the two compare and whether
   cfm-edge's copy is current. Off by default; needs a cfm-edge that has `cfm_tables` (an older one is
   refused by the command, and the edge's start moves the drop-in aside).
+- **`cfm edge tables native on`: cfm-edge's own answers decide** for these four and for the
+  fingerprint policies and the user-agent emergency rules (steps T2 and T3), with the Lua behind
+  them where cfm-edge has no answer. A fingerprint is then never asked of the daemon, so a flood of
+  made-up ones cannot use up that budget, and an unblock or a disarm reaches the edge in about 2 s
+  instead of 5 to 30. Off by default; `cfm edge tables on` compares all six first.
 
 ### Changed
 

@@ -184,6 +184,11 @@ function _M.purge_ip(ip)
     end
   end
 
+  -- cfm-edge's own list of clearances taken back hears of the unblock a second
+  -- or two later: until then its word on this address does not count
+  -- (cfm_clearance.lua, revoke_over).
+  if sh.set then sh:set("clrrv_over|" .. ip, 1, 5) end
+
   return { ip = ip, deleted = deleted, scanned = scanned }
 end
 

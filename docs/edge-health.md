@@ -734,9 +734,11 @@ happened yet: check I).
 ### R. The edge tables (`native-tables`)
 
 `cfm edge tables on` makes cfm-edge answer from the daemon's own file of edge bans, client
-denies, vhost lockdowns and clearances taken back (`cfm edge tables`; cfm-edge
-`NATIVE-TABLES.md`). Shadow: the Lua asks the daemon and decides as before, and counts how the two
-compare (`cfm_tables.lua`), per list and since the edge's start. Off, the default, is `ok`.
+denies, vhost lockdowns, clearances taken back, fingerprint policies and user-agent rules
+(`cfm edge tables`; cfm-edge `NATIVE-TABLES.md`). Shadow: the Lua asks the daemon and decides as
+before, and counts how the two compare (`cfm_tables.lua`), per list and since the edge's start.
+`cfm edge tables native on`: cfm-edge's answers decide, and the Lua's are behind them where it has
+none (`by: native`). Off, the default, is `ok`.
 
 | Count | Meaning |
 |---|---|
@@ -746,6 +748,11 @@ compare (`cfm_tables.lua`), per list and since the edge's start. Off, the defaul
 | `differ` | the same client still differed, in the same way, 15 s or more later, and the two did not agree on it in between (as one worker saw it) |
 | `none` | cfm-edge has no such list: a mode that is off, or a deny list the daemon could not confirm for 10 minutes |
 | `unsure` | a deny asks for a country or an ASN that is not known at the edge |
+
+`fp` compares the fingerprint's id too, so `neither` there is "the same id, and no policy", and a
+difference has to last 45 s (the Lua keeps an answer for 30). Where cfm-edge decides, `fp` and `ua`
+have only `yes` (a policy or a rule applied) and `none`: the daemon is not asked. The other four
+are compared in both.
 
 `warn`:
 - a `differ` in the last 24 h (`differ_at`); the edge's error log names it (`kind=native_tables`,
