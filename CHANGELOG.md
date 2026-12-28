@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.28
+
 ### Changed
 - **cfm-edge alone answers for the edge bans, client denies, vhost lockdowns, clearances taken back,
   fingerprint policies and user-agent emergency rules**, from the file the daemon writes; the edge's
@@ -48,8 +52,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The WAF's old way back for large and chunked request bodies** (`body_buffered_enforce = false`
   in `cfm_waf_config.lua`, `CFM_WAF_BODY_BUFFERED_ENFORCE=0`). They are enforced like any other
   since 2026-12-22, and no node ever used it. A key left in a file does nothing.
-
-## 2026.12.28
 
 ### Added
 
