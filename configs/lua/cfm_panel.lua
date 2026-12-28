@@ -870,8 +870,7 @@ local function normalize_validator_reason(reason)
     -- "validator_error" so validator_degraded_reason() (below) can route
     -- them to the fail-open path. Previously this collapsed both into
     -- "validator_error", which made the degraded check always miss when
-    -- HMAC was unavailable in the OpenResty install (no resty.openssl.hmac
-    -- and no ngx.hmac_sha256 from lua-resty-core) — symptom: cookie present,
+    -- the edge could not check the cookie at all — symptom: cookie present,
     -- validator_reason=validator_error, infinite challenge loop.
     local buckets = {
         missing = true,

@@ -1,10 +1,8 @@
 package apiserver
 
-// Check Q: does cfm-edge read and make the clearance cookie as CFM's Lua does
-// (`native-clearance`; cfm-edge NATIVE-CLEARANCE.md)? Where the Lua decides (the
-// default) a difference changes nothing for a visitor: it says the native side may
-// not decide yet. With [webdetector] EDGE_CLEARANCE_NATIVE = 1 cfm-edge decides,
-// and a cookie passes only when both take it.
+// Check Q: does cfm-edge check and make the clearance cookie (`native-clearance`;
+// cfm-edge NATIVE-CLEARANCE.md)? Nothing else at the edge can: without it a visitor
+// who solves the challenge meets it again on the next request.
 
 import (
 	"context"
@@ -23,24 +21,20 @@ func nativeClearanceFinding(ctx context.Context, engine string, sev *severityTra
 		return sev.add(check, "unknown", "cannot ask the edge about its clearance check: "+err.Error(), map[string]any{"error": err.Error()}, "")
 	}
 	c := st.Clearance
-	if c == nil {
-		return sev.add(check, "ok", "this cfm-edge (or its Lua) does not compare the clearance cookie yet: the Lua alone checks it", map[string]any{"measured": false}, "")
+	if c == nil || c.Available == nil {
+		return sev.add(check, "unknown", "the edge still runs a Lua from before this CFM, so its clearance check is not known", map[string]any{"measured": false}, "reload cfm-edge")
 	}
-	ev := map[string]any{"clearance": c, "measured": c.Same+c.Reason+c.Odd+c.Differ > 0}
-	line := fmt.Sprintf("clearance cookies read alike by the Lua and cfm-edge %d (panel ports %d), refused by both for different reasons %d, rewritten by their holder %d, taken by one alone %d; new ones taken by both %d (panel ports %d), not %d",
-		c.Same, c.PanelSame, c.Reason, c.Odd, c.Differ, c.Mint, c.PanelMint, c.MintBad)
-	who := "the Lua decides"
-	if c.Decides == "native" {
-		who = "cfm-edge decides, the Lua behind it"
-	}
-	line = who + "; " + line
+	refused := c.Expired + c.BadSig + c.IPMismatch + c.HostMismatch + c.ScopeMismatch
+	ev := map[string]any{"clearance": c, "measured": c.OK+refused > 0}
+	line := fmt.Sprintf("clearance cookies taken %d (panel ports %d), refused %d (expired %d, not signed by us %d, another address %d, another host or port %d); new ones made %d (panel ports %d), not made %d",
+		c.OK, c.PanelOK, refused, c.Expired, c.BadSig, c.IPMismatch, c.HostMismatch+c.ScopeMismatch, c.Made, c.PanelMade, c.NotMade)
 	switch {
-	case time.Now().Unix()-c.ErrorAt < 86400:
-		return sev.add(check, "warn", fmt.Sprintf("the edge's comparison of the clearance cookies failed %d times, the last in the last 24 h: ", c.Error)+line, ev, "\"native twin\" in the edge's error log")
-	case time.Now().Unix()-max(c.DifferAt, c.MintBadAt) < 86400:
-		return sev.add(check, "warn", "in the last 24 h cfm-edge and the Lua did not agree on a clearance cookie: "+line, ev, "\"native twin\" in the edge's error log")
+	case !*c.Available:
+		return sev.add(check, "warn", "this cfm-edge cannot check the clearance cookie: on the sites, whoever solves the challenge meets it again; the panel ports let everybody pass it", ev, "upgrade cfm-edge (1.31.11-20261227.231205 or newer)")
+	case time.Now().Unix()-c.NotMadeAt < 86400:
+		return sev.add(check, "warn", "in the last 24 h cfm-edge did not make a new clearance cookie it was asked for (the visitor kept the old one, until its end): "+line, ev, "\"clearance re-mint failed\" in the edge's error log")
 	case c.Since == 0:
-		return sev.add(check, "ok", "no clearance cookie read yet ("+who+")", ev, "")
+		return sev.add(check, "ok", "no clearance cookie read yet", ev, "")
 	}
 	return sev.add(check, "ok", line, ev, "")
 }

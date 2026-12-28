@@ -804,7 +804,7 @@ comments included):
 | | Piece | Lines | Note |
 |---|---|---|---|
 | 1 | The WAF | ~20,000 | in progress (`NATIVE-WAF.md`) |
-| 2 | Clearance (item 7) | ~600 | in progress (`NATIVE-CLEARANCE.md`) |
+| 2 | Clearance (item 7) | ~600 | the check and the mint done (C4, 2026-12-28); the `Set-Cookie` filter left (cfm-edge `NATIVE-CLEARANCE.md`, C5) |
 | 3 | Site Cache: cookies, keys, policy per site | ~2,000 | the name lists become a data file |
 | 4 | Bans, client deny, lockdown, policies, traffic rules | ~2,500 | tables the daemon writes already |
 | 5 | Logging and counters (items 8 and 9) | ~1,500 | changes the wire format to the daemon |
@@ -908,11 +908,10 @@ carries it, then removed with its `edge-native/` record:
    access-phase variables: one per-connection state, many variables.
 7. **Clearance**: `cfm_clearance.lua`'s cookie (HMAC, expiry, scope, IP
    binding) verified natively, the Lua deciding at Step 2b as now; the same
-   vectors on both sides. Today it reaches HMAC through `resty.sha256`'s
-   FFI, alive only because nginx links with `-Wl,-E` (cfm-edge CLAUDE.md).
-   *In shadow on all 8 nodes since 2026-12-28 (cfm-edge `NATIVE-CLEARANCE.md`,
-   C1 and C2; `edge_health` `native-clearance`). `EDGE_CLEARANCE_NATIVE = 1`
-   lets it decide (C3), off by default.*
+   vectors on both sides. *Done
+   2026-12-28: cfm-edge checks and makes it (`NATIVE-CLEARANCE.md`; the Lua is in
+   `edge-native/0006-clearance-cookie`). Left: the filter on a site's `Set-Cookie` (C5),
+   and when a clearance is asked for, with the main flow.*
 8. **Counters and accounting**: `cfm_shdict.lua`, `cfm_stats.lua`,
    `cfm_pcw.lua`'s counter, "Edge-side sketches" and "Per-vhost /
    per-tenant accounting" above: one shared zone of fixed-size slots, with

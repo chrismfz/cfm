@@ -315,7 +315,7 @@ installed and the running cfm-edge can read the line.
 ### Phase 4c, step B: CFM's configuration, no Lua certificate code
 
 - **It needs a cfm-edge with `own=`** (2026-12-24, cfm-edge
-  1.31.11-20261224.020610 or later). The packages say so (rpm `Conflicts`,
+  1.31.11-20261224.020610 or later). The packages say so, for this or a newer one (rpm `Conflicts`,
   deb `Breaks`: only where cfm-edge is installed). The deploy looks for the
   symbol in the installed binary first: without it the edge's configuration
   is not deployed, the live one stays as it is, and a WARNING says to upgrade

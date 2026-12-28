@@ -24,17 +24,14 @@ func TestNativeClearanceFinding(t *testing.T) {
 	}{
 		{name: "another edge", engine: "nginx", sev: "ok", text: "no cfm-edge", measured: false},
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
-		{name: "an older cfm-edge", stats: `{"native":{"v":1}}`, sev: "ok", text: "the Lua alone", measured: false},
-		{name: "nothing yet", stats: `{"clearance":{}}`, sev: "ok", text: "no clearance cookie read yet", measured: false},
-		{name: "alike", stats: `{"clearance":{"since":9,"same":70,"panel_same":6,"reason":2,"mint":60}}`, sev: "ok", text: "read alike by the Lua and cfm-edge 70 (panel ports 6), refused by both for different reasons 2", measured: true},
-		{name: "one alone", stats: fmt.Sprintf(`{"clearance":{"since":9,"same":70,"differ":1,"differ_at":%d}}`, now), sev: "warn", text: "taken by one alone 1", measured: true},
-		{name: "a new one refused", stats: fmt.Sprintf(`{"clearance":{"since":9,"same":70,"mint_bad":1,"mint_bad_at":%d}}`, now), sev: "warn", text: "taken by both 0 (panel ports 0), not 1", measured: true},
-		{name: "cfm-edge decides", stats: `{"clearance":{"since":9,"same":70,"decides":"native"}}`, sev: "ok", text: "cfm-edge decides, the Lua behind it; ", measured: true},
-		{name: "the Lua decides", stats: `{"clearance":{"since":9,"same":70,"decides":"lua"}}`, sev: "ok", text: "the Lua decides; ", measured: true},
-		{name: "nothing yet, native", stats: `{"clearance":{"decides":"native"}}`, sev: "ok", text: "read yet (cfm-edge decides", measured: false},
-		{name: "rewritten", stats: `{"clearance":{"since":9,"odd":3}}`, sev: "ok", text: "rewritten by their holder 3", measured: true},
-		{name: "a comparison that fails", stats: fmt.Sprintf(`{"clearance":{"since":9,"error":4,"error_at":%d}}`, now), sev: "warn", text: "failed 4 times", measured: false},
-		{name: "long ago", stats: fmt.Sprintf(`{"clearance":{"since":9,"same":70,"differ":1,"differ_at":%d}}`, now-90000), sev: "ok", text: "taken by one alone 1", measured: true},
+		{name: "an older Lua, no counts", stats: `{"native":{"v":1}}`, sev: "unknown", text: "a Lua from before", measured: false},
+		{name: "an older Lua, its own counts", stats: `{"clearance":{"since":9,"same":70,"mint":60,"decides":"native"}}`, sev: "unknown", text: "a Lua from before", measured: false},
+		{name: "a cfm-edge without it", stats: `{"clearance":{"available":false}}`, sev: "warn", text: "cannot check", measured: false},
+		{name: "nothing yet", stats: `{"clearance":{"available":true}}`, sev: "ok", text: "no clearance cookie read yet", measured: false},
+		{name: "taken and refused", stats: `{"clearance":{"available":true,"since":9,"ok":70,"panel_ok":6,"expired":2,"bad_sig":1,"scope_mismatch":3,"made":60}}`, sev: "ok", text: "taken 70 (panel ports 6), refused 6 (expired 2, not signed by us 1", measured: true},
+		{name: "only refused", stats: `{"clearance":{"available":true,"since":9,"bad_sig":1}}`, sev: "ok", text: "taken 0", measured: true},
+		{name: "one not made", stats: fmt.Sprintf(`{"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now), sev: "warn", text: "did not make", measured: true},
+		{name: "long ago", stats: fmt.Sprintf(`{"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now-90000), sev: "ok", text: "not made 1", measured: true},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {
 			var st edgenative.Stats

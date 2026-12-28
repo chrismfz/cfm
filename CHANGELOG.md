@@ -28,6 +28,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   together with, the cfm-edge that drops `$cfm_tcpfp`.
 
 ### Removed
+- **The edge's Lua that checked and made the clearance cookie**, with `EDGE_CLEARANCE_NATIVE`:
+  cfm-edge does both, after 51,000 cookies on the 8 nodes read alike by the two. Cookies already
+  out stay good, and a line with the key left in `detectors.conf` is ignored. **Needs cfm-edge
+  1.31.11-20261227.231205 or newer** (the packages refuse an older one). `edge_health`
+  `native-clearance` now counts the cookies taken, refused (by reason) and made. The Lua is kept in
+  `edge-native/0006-clearance-cookie`.
 - **The older layout of the SYN** (`64240_2-4-8-1-3_1460_7`), from the edge's Lua, the daemon and
   `cfm visitors`: lines written before 2026.12.28 group under the value they carry.
 
