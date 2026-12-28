@@ -703,6 +703,7 @@ do
   local function n(what) return d.get(d, "wafsilent|" .. what .. "|" .. math.floor(now / 3600)) or 0 end
   set_only({ 104 })
   fresh()
+  waf._native_set_loaded(function() return 1 end, function() return 18 end) -- it has 614
   now = 3600 * 7000
   local from = #logged
   ask({ uri = "/a" }, {})
@@ -714,16 +715,33 @@ do
   ask({ uri = "/a" }, { hits = { { 614, "BUDGET", "104", 1 } }, nr = { 104 } })
   ask({ uri = "/a" }, { hits = { { 614, "BUDGET", "104", 2 } }, nr = { 104, 301 } })
   check(n("rules") == 1, "a rule it gave up; 614 speaks of the others")
-  for _ = 1, 3 do ask({ uri = "/a" }, { raise = "boom" }) end
+  for _ = 1, 3 do ask({ uri = "/a" }, { raise = "boom\nx" }) end
   check(n("request") == 4 and n("gave_up") == 0, "errors")
   ask({ uri = "/a" }, {})
   check(n("request") == 4 and n("gave_up") == 1, "and then this worker asks no more")
   local l = lines("kind=waf_no_answer", from)
   check(#l == 3 and l[1]:find("what=request why=rc=-1 host=", 1, true), "a line each: " .. table.concat(l, " / "))
+  now = now + 3600 -- the lines' minute is over; this dictionary forgets nothing
+  d.set(d, "wafsilent_log|request", nil)
+  fresh()
+  ask({ uri = "/b", host = "b.gr" }, { raise = "boom\nx" })
+  l = lines("what=request", from)
+  check(#l == 2 and l[2]:find("boom\\x0Ax host=b.gr uri=/b", 1, true), "the error in one line: " .. tostring(l[2]))
+  -- a worker whose start failed never asks: that is no silence of the engine's rules' either
+  now = now + 7200
+  local broke = true
+  fresh(function(...) if broke then broke = false; error("no rules") end return all_loaded(...) end)
+  ask({ uri = "/a" }, {})
+  ask({ uri = "/a" }, {})
+  check(calls == 0 and n("gave_up") == 2, "a start that failed: " .. calls .. ", " .. n("gave_up"))
+  fresh()
+  ask({ uri = "/a" }, {})
+  check(calls == 1 and n("gave_up") == 0, "a new worker asks")
   -- no engine at all is the check's to say
   req._set(nil)
   ask({ uri = "/a" }, {})
-  check(n("request") == 4 and n("gave_up") == 1, "no engine")
+  check(n("request") == 0 and n("gave_up") == 0, "no engine")
+  waf._native_set_loaded(nil)
   ngx.shared = was
 end
 

@@ -24,8 +24,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 - **`cfm edge check` warns when the native WAF engine runs but does not answer** for a reason of
   ours: the body facts are off, a rule failed three times, a worker gave up asking
-  (`waf-native-rules`, `docs/edge-health.md`). Until now only the summary lines in the edge's
-  error log said so.
+  (`waf-native-rules`, `docs/edge-health.md`). Until now only the edge's error log said so.
 
 ### Removed
 

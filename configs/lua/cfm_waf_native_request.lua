@@ -445,6 +445,7 @@ local spare = NONE      -- [id] = true: at "native", and a clean answer spares i
 local clean_seen, hit_seen = 0, 0
 local mostly = {}       -- a metatable: what `spare` says, but for the rules a request names
 local started, on = false, false
+local unable = false    -- the engine has rules, and this worker cannot ask it
 local errors = 0
 local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
@@ -548,14 +549,18 @@ local function reach()
   ok, ffi = pcall(require, "ffi")
   if not ok then return false end
   ok, base = pcall(require, "resty.core.base")
-  if not ok or type(base) ~= "table" or not base.get_request then return false end
-  get_request = base.get_request
+  local no_base = not ok or type(base) ~= "table" or not base.get_request
+  get_request = not no_base and base.get_request or nil
   _M.cdef(ffi)
   pcall(ffi.cdef, "int cfm_waf_loaded_v1(const unsigned char *set, size_t len, unsigned int id);")
   -- an older cfm-edge has no such symbol: indexing ffi.C throws
   local ok_a, a = pcall(function() return ffi.C.cfm_waf_request_v1 end)
   local ok_l, l = pcall(function() return ffi.C.cfm_waf_loaded_v1 end)
   if not (ok_a and ok_l) then return false end
+  if no_base then
+    for id in pairs(RULES) do unable = unable or l(nil, 0, id) == 1 end
+    return false
+  end
   C_ask, C_loaded = a, l
   local ok_r, r = pcall(function() return ffi.C.cfm_waf_rate_v1 end)
   C_rate = ok_r and r or nil -- engine 14
@@ -770,10 +775,10 @@ end
 function _M.ask(ctx)
   if not started then
     local ok, err = pcall(start)
-    if not ok then on = false; failed("start", err) end
+    if not ok then on, unable = false, true; failed("start", err) end
   end
   if not on then
-    if errors >= MAX_ERRORS then silent("gave_up", "errors", ctx.host, ctx.uri) end
+    if unable or errors >= MAX_ERRORS then silent("gave_up", unable and "start" or "errors", ctx.host, ctx.uri) end
     return nil, NONE, NONE
   end
   local ok, a = pcall(ask, ctx)
@@ -818,6 +823,7 @@ function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
   ffi = require("ffi")
   C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
   started, on, errors, ids, missing, apart = false, false, 0, {}, {}, {}
+  unable = false
   spare, clean_seen, hit_seen = NONE, 0, 0
   for k in pairs(sum) do sum[k] = nil end
   sum.window = -1

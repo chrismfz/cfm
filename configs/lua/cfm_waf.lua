@@ -1274,7 +1274,7 @@ end
 --   body     a POST's body of which it says nothing: no line, or one this file cannot read
 --   rules    rules it did not report: `cfm_body off`, or given up after three faults
 --   request  the call for a request's rules failed, or knew no answer
---   gave_up  this worker does not make that call any more (MAX_ERRORS)
+--   gave_up  this worker does not make that call any more (MAX_ERRORS), or never could
 -- Today the rule's Lua twin decides there; where it is gone, nobody does.
 local SILENT = { "body", "rules", "request", "gave_up" }
 local function silent_key(what, hour) return "wafsilent|" .. what .. "|" .. hour end
@@ -1288,13 +1288,16 @@ local function native_silent(what, why, host, uri)
       " request_id=", native_clean(ngx.var and ngx.var.request_id, 64))
   end
 end
--- Of a rule the engine did not report (`nr`), those that a hit of 614 does not name.
+-- Of a rule the engine did not report (`nr`), those that a hit of 614 does not name. Where
+-- it has no 614 (before version 18) nobody can tell them from what the request brought about.
 local function native_silent_rules(nr, hit, host, uri)
-  if next(nr) == nil then return end
+  local src = CFG.native_source
+  if next(nr) == nil or type(src) ~= "table" then return end
+  if not (native_ffi() and native.loaded(nil, 0, 614) == 1) then return end
   local named, n, left = {}, 0, {}
   for id in ((hit and hit.ids) or ""):gmatch("%d+") do named[tonumber(id)], n = true, n + 1 end
   if hit and (hit.n or 0) > n then return end -- more than it names: it is the request
-  for id in pairs(nr) do if not named[id] then left[#left + 1] = id end end
+  for id in pairs(nr) do if not named[id] and src[id] ~= "lua" then left[#left + 1] = id end end
   if #left == 0 then return end
   table.sort(left)
   native_silent("rules", "nr=" .. table.concat(left, ","), host, uri)
@@ -4968,7 +4971,8 @@ local function check_impl(ctx, st)
     if p then
       local h = p.hits[RULE_IDS.rule_unanswered]
       native_silent_rules(p.nr, h and { ids = h.k, n = h.o }, ctx.host, uri)
-    elseif native_ffi() and native.loaded(nil, 0, 416) ~= 0 then -- else this worker has no engine
+    -- 416 is every version's; else this worker has no engine, or is told not to ask it
+    elseif CFG.native_source[416] ~= "lua" and native_ffi() and native.loaded(nil, 0, 416) ~= 0 then
       native_silent("body", why, ctx.host, uri)
     end
   end

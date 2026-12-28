@@ -533,12 +533,17 @@ within the first 32 KB of a body the verdicts stay as they are; the check costs 
   that by the hour (`waf_silent=`, evidence `no_answer`; this hour and the last), and writes one
   `[cfm_waf] kind=waf_no_answer what= why=` line a minute and kind:
   - `rules`: rules it did not report: the body facts are off (`cfm edge body on`), or a rule
-    failed three times and the worker gave it up (`panicked` in the edge's error log);
-  - `gave_up`: a worker that asks no more after three errors, until the edge's reload;
-  - `request`, `body` (from 20 on; a few come with a reload): a call, or a body, without an answer.
+    failed three times and the worker gave it up (`panicked` in the edge's error log). Counted
+    from engine 18 on: an older one cannot tell these from what the request brought about;
+  - `gave_up`: a worker that asks no more after three errors, or never could, until the edge's
+    reload;
+  - `request`, `body` (from 20 on; a few come with a reload, and are named in the `ok`): a call,
+    or a body, without an answer.
 
-  There the Lua decides, and where a rule has none the request passes without it. What the request
-  itself brings about is rule 614's hit, not this;
+  There the Lua decides, and where a rule has none the request passes without it. The counts
+  outlive a reload, so the warning stays for up to two hours after its cause is gone. What the
+  request itself brings about, and a rule's first two faults, are rule 614's hits, not this. An
+  edge whose Lua does not count yet: `no_answer: not reported`;
 - one missing: `warn` (the load line's `not_loaded=` says why);
 - none loaded: the workers hold another version of the file, or none. `ok`
   with `measured: false` within 15 min of the file's install
