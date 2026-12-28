@@ -20,7 +20,7 @@ func TestTables(t *testing.T) {
 		t.Helper()
 		out.Reset()
 		errOut.Reset()
-		if got := run(append([]string{"tables"}, args...), deps{out: &out, errOut: &errOut, tables: func() dropState { return dropState{engine: engineYes} }}); got != rc || !strings.Contains(out.String()+errOut.String(), want) {
+		if got := run(append([]string{"tables"}, args...), deps{out: &out, errOut: &errOut, tables: func() tablesState { return tablesState{dropState: dropState{engine: engineYes}} }}); got != rc || !strings.Contains(out.String()+errOut.String(), want) {
 			t.Errorf("%q: rc %d, out %q, err %q", args, got, out.String(), errOut.String())
 		}
 	}
@@ -118,7 +118,25 @@ func TestTablesOnOff(t *testing.T) {
 		t.Errorf("calls %s", c)
 	}
 	try(0, "Edge reads it: yes, shadow", "status")
+	try(0, "its answers DECIDE", "native", "on")
+	if got, _ = os.ReadFile(tablesDropIn); !strings.HasSuffix(string(got), "\ncfm_tables "+tablesPath+";\nmap 1 $cfm_tables_native { default on; }\n") {
+		t.Errorf("native on:\n%s", got)
+	}
+	try(0, "its answers DECIDE", "status")
+	try(2, "status, find with", "native", "maybe")
+	if err := os.WriteFile(tablesPath, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	try(1, "there is no file to read", "native", "on")
+	try(0, "Edge reads it: yes, shadow", "native", "off") // a step back, with a bad file
+	if err := os.WriteFile(tablesPath, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = os.ReadFile(tablesDropIn); strings.Contains(string(got), "cfm_tables_native") {
+		t.Errorf("native off:\n%s", got)
+	}
 	try(0, "Edge reads it: no", "off")
+	try(0, "not at all", "native", "off")
 	if there() {
 		t.Error("off left it")
 	}

@@ -57,6 +57,13 @@
 local cjson = require "cjson.safe"
 local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
 
+-- NATIVE: cfm-edge computes the id and has the armed policies in the daemon's file (cfm-edge
+-- NATIVE-TABLES.md, T3). `cfm edge tables on`: shadow, the lookup here decides and the two are
+-- compared, id included. `cfm edge tables native on`: cfm-edge decides and nobody is asked; this
+-- lookup is behind it, where cfm-edge has no list. lookup_ip stays the daemon's.
+local ok_tables, tables = pcall(require, "cfm_tables")
+if not ok_tables or type(tables) ~= "table" then tables = nil end
+
 local M = {}
 
 -- Cache TTLs (seconds). The positive TTL is normally overridden by the ttl the
@@ -139,7 +146,17 @@ end
 --   deps.rpc  function(path) -> body|nil, err  (the bridge client, best-effort kind)
 -- action is "" when nothing is armed or on any failure. Never raises when
 -- called under the caller's pcall; internally defensive anyway.
+local lookup
 function M.lookup(deps)
+  if not tables or not tables.fp then return lookup(deps) end
+  local act, id = tables.fp(deps and deps.raw)
+  if act ~= nil then return act, id end
+  act, id = lookup(deps)
+  tables.fp_seen(deps and deps.raw, act, id)
+  return act, id
+end
+
+function lookup(deps)
   local key_in = M.key_input(deps and deps.raw)
   if not key_in then return "", nil end
 

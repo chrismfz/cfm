@@ -1,6 +1,7 @@
 package tlsfp
 
 import (
+	"flag"
 	"os"
 	"strings"
 	"testing"
@@ -41,6 +42,49 @@ func TestParseChromeTuple(t *testing.T) {
 	}
 	if p.Raw != chromeTuple {
 		t.Errorf("Raw = %q, want the header verbatim", p.Raw)
+	}
+}
+
+var updateIDs = flag.Bool("update-ids", false, "write scripts/tests/fixtures/tls_id.txt")
+
+// The ids as cfm-edge computes them too (its modules/cfm_tables, src/keys.rs):
+// both repositories have the file. An id that changes here changes there, and
+// disarms every armed fingerprint policy.
+func TestIDFixture(t *testing.T) {
+	const path = "../../scripts/tests/fixtures/tls_id.txt"
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	n := 0
+	for l := range strings.Lines(string(b)) {
+		l = strings.TrimSuffix(l, "\n")
+		if strings.HasPrefix(l, "#") {
+			out.WriteString(l + "\n")
+			continue
+		}
+		i := strings.LastIndexByte(l, '\t')
+		if i < 0 {
+			t.Fatalf("no tab: %q", l)
+		}
+		got := "-"
+		if p, ok := Parse(l[:i]); ok {
+			got = p.ID
+		}
+		if got != l[i+1:] && !*updateIDs {
+			t.Errorf("%q: %s", l, got)
+		}
+		out.WriteString(l[:i] + "\t" + got + "\n")
+		n++
+	}
+	if n < 25 {
+		t.Errorf("only %d", n)
+	}
+	if *updateIDs {
+		if err := os.WriteFile(path, []byte(out.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

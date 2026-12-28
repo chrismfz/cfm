@@ -2541,7 +2541,7 @@ end
 -- for up to RV_POLL_SEC. Only an explicit 0 from a live (uncached) decision:
 -- a fail-open answer or an older daemon carries no clrrv.
 if clearance_status == "revoked" and SH and d and not d._cache and d.clrrv == 0 then
-  SH:delete("clrrv|" .. ip)
+  if clearance_validator.revoke_over then clearance_validator.revoke_over(SH, ip) else SH:delete("clrrv|" .. ip) end
 end
 
 local ip_action        = d.ip_action        or "allow"

@@ -100,7 +100,102 @@ say.lockdown, say.revoked = 2, 0
 T.seen("lockdown", "example.com", "enforce"); T.seen("revoked", "192.0.2.6", "enforce")
 check(n("lockdown", "yes") == 1 and n("revoked", "once") == 1, "the other two lists")
 
+-- ── the fingerprints and the user agents, with the FFI of this luajit ────────
+local ffi = require "ffi"
+local fpv, fpid, uav, uaname = 0, "0a0b0c0d", 0, "badbot"
+C.cfm_tables_fp_v1 = function(_, _, _, id) ffi.copy(id, fpid and fpid or ("\0"):rep(8), 8); return fpv end
+C.cfm_tables_ua_v1 = function(_, _, _, out, _, len) ffi.copy(out, uaname, #uaname); len[0] = #uaname; return uav end
+ngx.var = {}
+T._reset(C, ffi)
+data = {}
+check(T.fp("t") == nil and T.ua("x") == nil, "shadow: the Lua is asked")
+for _ = 1, T._BATCH do T.fp_seen("t", "", "0a0b0c0d") end
+check(n("fp", "neither") == T._BATCH, "the same id, no policy")
+T.fp_seen("t", "", nil); T.fp_seen("t", "", "")
+check(n("fp", "once") == 0, "a Lua without an answer is not compared")
+fpv = 3; T.fp_seen("t", "deny", "0a0b0c0d")
+check(n("fp", "yes") == 1, "both deny")
+T.fp_seen("t", "", "0a0b0c0d"); now = now + T._HOLD_FP - 1; T.fp_seen("t", "", "0a0b0c0d")
+check(n("fp", "once") == 1 and n("fp", "differ") == 0, "the Lua keeps an answer for 30 s")
+now = now + 1; T.fp_seen("t", "", "0a0b0c0d")
+check(n("fp", "differ") == 1, "and past it, it differs")
+fpv, fpid = 0, "ffffffff"; T.fp_seen("t", "", "0a0b0c0e"); now = now + T._HOLD_FP; T.fp_seen("t", "", "0a0b0c0e")
+check(n("fp", "differ") == 2, "another id is a difference though neither has a policy")
+fpv = -1; T.fp_seen("t", "", "0a0b0c0d")
+check(n("fp", "none") == 1, "not reported")
+T.ua_seen("BadBot/1", nil); uav = 2; T.ua_seen("BadBot/1", "block"); T.ua_seen("BadBot/1", nil)
+check(n("ua", "yes") == 1 and n("ua", "once") == 1, "user agents")
+
+-- ── cfm-edge decides ─────────────────────────────────────────────────────────
+T._reset(C, ffi); ngx.var = { cfm_tables_native = "on" }; data = {}
+C.cfm_tables_ban_v1 = function() return say.ban end
+C.cfm_tables_deny_v1 = function() return say.deny end
+check(T.stats().by == "native", "who decides")
+for v, want in pairs({ [0] = false, [1] = "log", [2] = "enforce", [9] = "log", [10] = "enforce" }) do
+  say.ban = v
+  local a, wide = T.seen("ban", "2001:db8::1", false)
+  check(a == want and wide == (v >= 8), "native answer " .. v)
+end
+say.ban, say.deny = -1, 4
+check(T.seen("ban", "192.0.2.1", "enforce") == nil and T.seen("deny", "192.0.2.1", nil) == nil, "without one, the Lua's")
+say.ban = 2
+local y, o = n("ban", "yes"), n("ban", "once")
+check(T.seen("ban", "192.0.2.1", nil) == "enforce" and n("ban", "yes") == y and n("ban", "once") == o, "nothing to compare with")
+fpv, fpid = 3, "0a0b0c0d"
+local act, id = T.fp("t")
+check(act == "deny" and id == "0a0b0c0d", "a policy")
+fpv = 0; act, id = T.fp("t"); check(act == "" and id == "0a0b0c0d", "none")
+fpid = nil; act, id = T.fp("t"); check(act == "" and id == nil, "no such tuple")
+fpv = -1; check(T.fp("t") == nil, "not reported: the Lua's")
+uav = 1; local u = T.ua("x"); check(u.action == "throttle" and u.ua == "badbot", "a throttle")
+uav = 0; check(T.ua("x") == false, "no rule")
+uav = -1; check(T.ua("x") == nil, "not reported: the Lua's")
+
+-- each module takes it: the Lua's own list says the other thing
+do
+  local answer, wide
+  package.loaded.cfm_tables = { seen = function() return answer, wide end }
+  local bans = { ["eb:cur"] = "a|e:1", ["eb:mode"] = "enforce", ["eb|a|192.0.2.1"] = "e:1" }
+  local bd = { get = function(_, k) return bans[k] end, incr = function(_, k) bans[k] = (bans[k] or 0) + 1; return bans[k] end,
+    add = function(_, k, v) if bans[k] then return nil, "exists" end bans[k] = v; return true end, set = function(_, k, v) bans[k] = v; return true end,
+    delete = function(_, k) bans[k] = nil end }
+  ngx.shared.cfm_edgeban = bd
+  ngx.now = function() return now end
+  ngx.var = { remote_addr = "192.0.2.1", realip_remote_addr = "198.51.100.1" }
+  package.loaded.cfm_edgeban = nil
+  local eb = require "cfm_edgeban"
+  check(eb.verdict("192.0.2.1") == "block", "the Lua's ban")
+  answer = false; check(eb.verdict("192.0.2.1") == nil, "cfm-edge: unbanned")
+  answer = "log"; check(eb.verdict("192.0.2.9") == "log", "cfm-edge: only logged")
+  logs = {}; answer, wide = "enforce", true
+  check(eb.verdict("2001:db8:1:2::9") == "block", "cfm-edge: banned")
+  check(#logs == 1 and logs[1]:find("ip=2001:db8:1:2::9 ban=2001:db8:1:2::/64", 1, true), "by its /64: " .. tostring(logs[1]))
+  ngx.var.realip_remote_addr = "192.0.2.1"
+  check(eb.verdict("192.0.2.1") == nil, "a direct client is not asked about")
+
+  answer, wide = false, nil
+  local cl = dofile("configs/lua/cfm_clearance.lua")
+  bans["clrrv|192.0.2.1"] = 1
+  check(cl.revoked(bd, "192.0.2.1") == false, "clearance: cfm-edge says it is good")
+  answer = "enforce"; check(cl.revoked(bd, "192.0.2.2") == true, "clearance: taken back")
+  cl.revoke_over(bd, "192.0.2.2"); check(cl.revoked(bd, "192.0.2.2") == false, "the client solved: at once")
+  answer = nil; check(cl.revoked(bd, "192.0.2.1") == true, "no answer: the Lua's")
+
+  local asked = 0
+  package.loaded.cfm_tables = { fp = function() return answer, "id" end, fp_seen = function() asked = asked + 1 end,
+    ua = function() return answer end, ua_seen = function() asked = asked + 10 end }
+  package.loaded.cfm_fppolicy = nil
+  package.loaded["cjson.safe"] = package.loaded["cjson.safe"] or { decode = function() end }
+  local fp = require "cfm_fppolicy"
+  ngx.md5, ngx.escape_uri = tostring, tostring
+  local rpcs = 0
+  local deps = { raw = "1|TLSv1.3|a|b|h2", rpc = function() rpcs = rpcs + 1; return nil end }
+  answer = "deny"; check(fp.lookup(deps) == "deny" and rpcs == 0 and asked == 0, "a policy without a question")
+  answer = nil; check(fp.lookup(deps) == "" and rpcs == 1 and asked == 1, "no answer: asked, and compared")
+end
+
 -- never raises
+ngx.var, package.loaded.cfm_tables = {}, T; T._reset(C, ffi)
 C.cfm_tables_ban_v1 = function() error("x") end
 check(pcall(T.seen, "ban", "192.0.2.1", false), "a raise stays inside")
 T.seen("ban", nil, false); T.seen("ban", "", false)

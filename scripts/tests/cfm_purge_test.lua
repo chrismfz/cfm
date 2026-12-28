@@ -33,6 +33,7 @@ _G.ngx = {
         return t
       end,
       delete = function(_, k) store[k] = nil end,
+      set = function(_, k, v) store[k] = v; return true end,
     },
   },
   req = { get_headers = function() return hdrs end },
@@ -74,6 +75,7 @@ check(r.deleted.wafpush == 1,        "wafpush should be 1 (IP is last field), go
 check(r.deleted.panel == 3,          "panel should be 3, got " .. tostring(r.deleted.panel))
 check(r.deleted.clearance_revoke == 1, "clearance_revoke should be 1, got " .. tostring(r.deleted.clearance_revoke))
 check(store["clrrv|9.9.9.9"] ~= nil, "other-IP clearance revoke must survive")
+check(store["clrrv_over|1.2.3.4"] ~= nil, "cfm-edge's own list is overruled until it hears of it")
 
 check(store["tr|soft_bot|example.com|9.9.9.9"] ~= nil,          "other-IP throttle must survive")
 check(store["wafpush|403waf_flood|9.9.9.9"] ~= nil,             "other-IP wafpush must survive")

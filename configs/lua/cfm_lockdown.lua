@@ -26,9 +26,10 @@
 -- Failure is fail-OPEN to the old behaviour (bypass): a module that cannot
 -- load or fetch never challenges a crawler the operator did not lock out.
 
--- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T1: shadow,
--- off unless `cfm edge tables on`). The Lua here decides; cfm_tables.lua counts where the two
--- differ (edge_health `native-tables`).
+-- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T2). `cfm edge
+-- tables on`: shadow, the Lua here decides. `cfm edge tables native on`: cfm-edge decides, this
+-- behind it. Off by default. cfm_tables.lua counts where the two differ (edge_health
+-- `native-tables`).
 
 local cjson = require "cjson.safe"
 local hm    = require "cfm_hostmatch"
@@ -141,7 +142,10 @@ function _M.active(host)
   if h == "" then return false end
   local exp = _hosts[h]
   local on = exp ~= nil and exp > ngx.time()
-  if tables then tables.seen("lockdown", h, on and "enforce") end
+  if tables then
+    local v = tables.seen("lockdown", h, on and "enforce")
+    if v ~= nil then on = v ~= false end -- cfm-edge decides
+  end
   return on
 end
 

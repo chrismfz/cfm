@@ -1,9 +1,11 @@
 package apiserver
 
-// Check R: the edge tables (`native-tables`; cfm-edge NATIVE-TABLES.md, step T1).
+// Check R: the edge tables (`native-tables`; cfm-edge NATIVE-TABLES.md).
 // `cfm edge tables on` makes cfm-edge answer from the daemon's file of edge
-// bans, client denies, lockdowns and clearances taken back; the Lua decides and
-// counts where the two differ (cfm_tables.lua). Off, the default, is no finding.
+// bans, client denies, lockdowns, clearances taken back, fingerprint policies and
+// user-agent rules, next to the Lua, which decides; `native on` lets cfm-edge
+// decide. cfm_tables.lua counts where the two differ. Off, the default, is no
+// finding.
 
 import (
 	"context"
@@ -76,18 +78,22 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 	for _, l := range []struct {
 		name string
 		c    edgenative.TablesCount
-	}{{"edge bans", s.Ban}, {"denies", s.Deny}, {"lockdowns", s.Lockdown}, {"clearances taken back", s.Revoked}} {
+	}{{"edge bans", s.Ban}, {"denies", s.Deny}, {"lockdowns", s.Lockdown}, {"clearances taken back", s.Revoked}, {"fingerprints", s.FP}, {"user agents", s.UA}} {
 		if line != "" {
 			line += "; "
 		}
 		line += fmt.Sprintf("%s %d both, %d neither, %d differ", l.name, l.c.Yes, l.c.Neither, l.c.Differ)
 		none += l.c.None
 	}
+	who := "shadow, the Lua decides"
+	if s.By == "native" {
+		who = "cfm-edge decides, the Lua is behind it"
+	}
 	if now.Unix()-s.DifferAt < 86400 {
-		return sev.add(check, "warn", "in the last 24 h cfm-edge's answer from the edge tables was not the Lua's, for 15 s or more (the Lua decides): "+line, ev, "\"kind=native_tables\" in the edge's error log")
+		return sev.add(check, "warn", "in the last 24 h cfm-edge's answer from the edge tables was not the Lua's, for 15 s or more ("+who+"): "+line, ev, "\"kind=native_tables\" in the edge's error log")
 	}
 	if none > 0 {
 		line += fmt.Sprintf("; %d times cfm-edge had no such list", none)
 	}
-	return sev.add(check, "ok", "shadow, the Lua decides: "+line, ev, "")
+	return sev.add(check, "ok", who+": "+line, ev, "")
 }

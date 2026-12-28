@@ -27,9 +27,10 @@
 -- no disarm, and it is when the deny is needed. The list is the worker's own
 -- memory: a reload of the edge starts without one.
 
--- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T1: shadow,
--- off unless `cfm edge tables on`). The Lua here decides; cfm_tables.lua counts where the two
--- differ (edge_health `native-tables`).
+-- NATIVE: cfm-edge answers this from the daemon's file (cfm-edge NATIVE-TABLES.md, T2). `cfm edge
+-- tables on`: shadow, the Lua here decides. `cfm edge tables native on`: cfm-edge decides, this
+-- behind it. Off by default. cfm_tables.lua counts where the two differ (edge_health
+-- `native-tables`).
 
 local cjson = require "cjson.safe"
 local ipkey = require "cfm_ipkey"
@@ -298,11 +299,18 @@ end
 
 function _M.deny(ip, country, asn)
   local l = current()
-  -- (no entry at all: cfm-edge should have none either)
-  if tables and l and l.n == 0 and l.mode ~= "off" then tables.seen("deny", ip, false, country, asn) end
+  local v
+  if l and l.mode == "enforce" then v = match(l, ip, country, asn, ngx.time()) end
+  if tables and not (l and l.mode ~= "enforce") then
+    -- (nil, nothing to compare: no list here, or one that cannot tell)
+    local n = tables.seen("deny", ip, v and "enforce" or v, country, asn)
+    if n ~= nil then -- cfm-edge decides; a no is the daemon's to say, as here
+      if n ~= "enforce" then return nil end
+      count("denied")
+      return true
+    end
+  end
   if not l or l.mode ~= "enforce" or l.n == 0 then return nil end
-  local v = match(l, ip, country, asn, ngx.time())
-  if tables and v ~= nil then tables.seen("deny", ip, v and "enforce", country, asn) end
   if v == nil then count("unsure") end
   if not v then return nil end
   count("denied")
