@@ -3,10 +3,10 @@
 The one doc for CFM's named-vulnerability WAF rules: what ships (§1–§3), the
 coverage decisions (§4), the backlog (§5), the design decisions behind the
 framework (§6) and the recipe for adding the next rule (§7, "CVE hunting").
-The code wins over this doc: `configs/lua/cfm_waf.lua` (`CFG` defaults,
-`RULE_IDS`, `check()`), `configs/lua/cfm_waf_detectors.lua` (the
+The code wins over this doc: `configs/cfm-waf.rules` (`mode`, `modes`, `hold`),
+`configs/lua/cfm_waf.lua` (`RULE_IDS`, `check()`), `configs/lua/cfm_waf_detectors.lua` (the
 `detect_cve_*` functions), `internal/webdetector/waf_rule_ids.go` (the Go
-mirror: `DefaultMode`, `HoldAutoblock`) and
+mirror of the ids) and
 `internal/detectors/wafsec/detector.go` (`cveFromReason`). Update this doc in
 the same change that adds, promotes, holds or removes a CVE rule.
 
@@ -25,14 +25,13 @@ keeps the rest.)
   long-term CVE coverage). **Never renumber** an id: operators reference them
   in excludes, `RULE_<id>` overrides, dashboards and tickets. `10015` is
   skipped for good (the removed vBulletin rule, §3).
-- **Lua is canonical:** `RULE_IDS` in `configs/lua/cfm_waf.lua` (ids) and its
-  `CFG` table (default modes). **Go mirror:** `wafRuleIDs` in
+- **Ids:** `RULE_IDS` in `configs/lua/cfm_waf.lua`. **Modes and held bans:** the rule's
+  entry in `configs/cfm-waf.rules` (`docs/waf.md`, "Promoting a rule"). **Go mirror:** `wafRuleIDs` in
   `internal/webdetector/waf_rule_ids.go`, every entry
   `ReasonFamily: "WAF_CVE"`.
 - **Parity tests** (`internal/webdetector/waf_rule_ids_test.go`):
-  `TestWAFRuleIDs_LuaParity` (ids) and `TestWAFRuleIDs_DefaultModeLuaParity`
-  (every Go `DefaultMode` equals the Lua `CFG` default; a promotion edits both
-  in the same change).
+  `TestWAFRuleIDs_LuaParity` (ids) and `TestWAFModesAreTheRulesFiles` (the Lua's and
+  Go's modes are the rules file's: `make waf-modes`).
 - **Grouping:** `Group = id / 100`, and `wafRuleGroupNames[100] = "cve"`.
   `TestWAFRuleIDs_GroupingDigits` accepts ids in `10000–99999` **but also
   requires the group to be in `wafRuleGroupNames`, which only has `100`** — so
@@ -79,8 +78,8 @@ get the reason format right.
   family, `WAF_CVE` included.
 - **The family is heterogeneous, so hold the doubtful RULE, not the family.**
   A block rule whose 403 is right but whose ban could land on a legitimate
-  user ships with `HoldAutoblock: true` on its `WAFRule` in
-  `waf_rule_ids.go`: that makes `RULE_<id> = 0` the code default
+  user ships with `"hold": true` on its entry in
+  `configs/cfm-waf.rules`: that makes `RULE_<id> = 0` the code default
   (`wafSecurityRuleOverrides`), which reaches configs that predate the rule;
   an operator's `RULE_<id>` in `detectors.conf` still wins. Mention the hold
   in the `[waf_security]` comment block of `configs/detectors.conf`. Held
@@ -124,8 +123,7 @@ enforced or not). That is why 10021, 10024, 10027, 10011, 10045 and 10030 run fi
 
 ## 2. Rules in code
 
-Every rule below ships at edge default **`block`** (Lua `CFG` and Go
-`DefaultMode` agree), except the logonly 10035 (and the tags 10032 / 10033 / 10036 (`_HOOK`) / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
+Every rule below ships at edge default **`block`**, except the logonly 10035 (and the tags 10032 / 10033 / 10036 (`_HOOK`) / 10037 / 10039 force to logonly, named in their rows). "Armed" = the `WAF_CVE` default applies (6 h nft ban +
 `WAF/CVE-…` alert); "held" = `HoldAutoblock` (403 only).
 
 | Id | `CFG` name | CVE(s) in the reason | Product | Keyed on | Autoblock |
@@ -660,7 +658,7 @@ tested in the `php_upload_progress` files, 10029 in
     mentioning `<!ENTITY`: that is where a false positive would come from.
     The logonly burn-in saw only attacks (`SOURCE_DATA`), so it blocks since
     2026-12-27, its ban held (`RULE_10038 = 0`). The block is recorded after the
-    armed families (`hold()` in `cfm_waf.lua`), and `"10038"` is in `cfm.lua`'s
+    armed families (`record()` in `cfm_waf.lua`), and `"10038"` is in `cfm.lua`'s
     `BURNIN_ENFORCE_IDS`: every Magento SOAP body is read in that pass.
 - **10039 Magento SessionReaper** (CVE-2025-54236): unauthenticated
   nested deserialization in `ServiceInputProcessor::getConstructorData` that
@@ -963,12 +961,12 @@ and returning a `<TAG>` on a hit, `nil` otherwise.
 
 ### Step 3 — Wire the check site (`configs/lua/cfm_waf.lua`)
 
-Add the `CFG` default (with a comment carrying the CVE, source and why that
-mode), the `RULE_IDS` entry, and a `check()` call site:
+Add a comment in the `CFG` table (the CVE, the source, why that mode; the mode itself
+is step 4's), the `RULE_IDS` entry, and a `check()` call site:
 
 ```lua
 -- CFG
-rule_cve_<slug> = "block",   -- CVE-…: source, keyed on …, why block
+-- rule_cve_<slug> (10031): CVE-…: source, keyed on …, why block
 
 -- RULE_IDS
 rule_cve_<slug> = 10031,
@@ -991,18 +989,19 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
 
 - an upload/RCE CVE goes before the generic upload rules (401/402/414) so the
   hit is attributed to the CVE;
-- a rule whose ban is held goes late, with the other held rules (§1.4);
+- a rule whose ban is held may stand anywhere: `record()` keeps its block for after the armed
+  ones (§1.4);
 - a rule whose exploit is a large or chunked body joins
   `BURNIN_ENFORCE_IDS` in `configs/lua/cfm.lua` and runs in step 0 (§1.5).
 
 ### Step 4 — Go registry mirror (`internal/webdetector/waf_rule_ids.go`)
 
 ```go
-{ID: 10031, Name: "rule_cve_<slug>", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+{ID: 10031, Name: "rule_cve_<slug>", ReasonFamily: "WAF_CVE"},
 ```
 
-`DefaultMode` must equal the Lua `CFG` default
-(`TestWAFRuleIDs_DefaultModeLuaParity`); a later promotion edits both.
+Its `mode` (and `hold`, step 5) goes into its entry in `configs/cfm-waf.rules`, then
+`make waf-modes`; a later promotion edits it there.
 
 ### Step 5 — Decide autoblock intent in the same change
 
@@ -1010,9 +1009,9 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
 
 - **Exact shape, no legitimate sender** → leave it armed (the common case).
 - **Right to 403, but a ban could land on a legitimate user** → set
-  `HoldAutoblock: true` on its Go entry, note it in the `[waf_security]`
-  block of `configs/detectors.conf` (`RULE_<id> = 1` arms it), and place its
-  check site late.
+  `"hold": true` on its entry in `configs/cfm-waf.rules`, note it in the `[waf_security]`
+  block of `configs/detectors.conf` (`RULE_<id> = 1` arms it). Its block is recorded
+  behind the armed ones, wherever its check stands.
 - Never un-arm the family for one rule.
 
 ### Step 6 — Tests
@@ -1022,7 +1021,7 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
   near-miss values, passive probes, legitimate traffic to the same product.
   Add an `_e2e_test.lua` through cfm.lua for a burn-in rule. `make test-lua`.
 - **Go**: `go test ./internal/webdetector/ ./internal/detectors/...`
-  (`TestWAFRuleIDs_LuaParity`, `TestWAFRuleIDs_DefaultModeLuaParity`,
+  (`TestWAFRuleIDs_LuaParity`, `TestWAFModesAreTheRulesFiles`,
   `TestWAFRuleIDs_GroupingDigits`, `TestWAFSecurityFamilyCoverage`, which
   needs no change: `WAF_CVE` stays armed).
 
@@ -1046,11 +1045,11 @@ as plain `WAF/CVE`.
       request fields read through `php_request_fields`.
 - [ ] Passive version/plugin probes and legitimate product traffic are
       negative tests.
-- [ ] Default edge mode justified in the `CFG` comment; Lua `CFG` = Go
-      `DefaultMode`.
+- [ ] `mode` in `configs/cfm-waf.rules` (`make waf-modes`), justified in the
+      comment of its `CFG` key.
 - [ ] Id stable, next free in the band; Go mirrors Lua.
 - [ ] Reason is `WAF_CVE:CVE_YYYY_NNNN:PRODUCT:TAG`.
-- [ ] Autoblock explicit: armed, or `HoldAutoblock` + late placement.
+- [ ] Autoblock explicit: armed, or `"hold": true`.
 - [ ] Burn-in body rule listed in `BURNIN_ENFORCE_IDS` and run first.
 - [ ] `make lua`, `make test-lua`, `go test ./internal/...` pass.
 - [ ] PoC / patch / capture source recorded in the `CFG` comment and §2.1;

@@ -164,10 +164,10 @@ Attribution lives at two levels:
 ## Arming — which families and rules can ban
 
 The default threshold of a family is `1` iff it has an edge-`block` rule
-(`webdetector.WAFFamilyHasBlockRule`: some `DefaultMode: "block"` in
-`internal/webdetector/waf_rule_ids.go`), except a family in
+(`webdetector.WAFFamilyHasBlockRule`: some `mode` or tag of `modes` at `block` in
+`configs/cfm-waf.rules`), except a family in
 `heldAutoblockFamilies`, which defaults to `0`. A rule with
-`HoldAutoblock: true` defaults its `RULE_<id>` to `0` while its family stays
+`"hold": true` there defaults its `RULE_<id>` to `0` while its family stays
 armed. An operator's family key or `RULE_<id>` in `detectors.conf` wins over
 both (`RULE_<id>` also wins over the family).
 
@@ -326,7 +326,7 @@ PolyShell / PixelYourSite / vBulletin / Tatsu CVE legs (10018-10020, 10037, 1004
 10034, 10043, 10044, 10031, 10033, 10028, 10026), then the deferred 10042 (wp2shell's
 OVERSIZE), 10041 (SessionReaper's SESSION_OBJECT / SESSION_CONFIG) and 333 (329's object with a
 `wordpress_logged_in_` cookie), then 308, 310, 321, 328, 10007 and 10038 (detected at
-their own steps, their blocks kept by `hold()` and recorded here in that order of
+their own steps, their blocks kept by `record()`, as any held rule's before the late group, and recorded here in the order of
 detection), then 511, 201, 440, 319, 303, 415,
 419, 418, then traversal 101 / 103 (and the held 331, 417, 10032, 104, 420
 and, last, 613 after them). A held

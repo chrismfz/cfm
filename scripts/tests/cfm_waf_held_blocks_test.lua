@@ -1,7 +1,7 @@
 -- Rules 308, 310, 321, 328, 10007 and 10038 block with their ban held in code
 -- (WAFRule.HoldAutoblock). cfm.lua pushes only the headline, and the first block
 -- owns it, so a held block must never take it from an armed one on the same
--- request: cfm_waf.lua's hold() records them after every armed block family.
+-- request: cfm_waf.lua's record() keeps them for after every armed block family.
 
 _G.ngx = {
   now           = function() return 1000 end,

@@ -145,7 +145,7 @@ func TestWAFSecurityRuleHolds(t *testing.T) {
 			}
 			continue
 		}
-		if r.HoldAutoblock && r.DefaultMode != "block" {
+		if r.HoldAutoblock && !r.Blocks() {
 			t.Errorf("held rule %d defaults to %q at the edge, not block — drop the hold", r.ID, r.DefaultMode)
 		}
 	}

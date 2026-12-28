@@ -602,6 +602,10 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
   case 11.
 
 ### WAF false positives — never "done"
+**A rule's mode, its tags' modes and its held ban stand once, in
+`configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
+there and run `make waf-modes`.
+
 The WAF needs continuous tuning against real apps (Joomla K2 / elFinder
 `cmd=<verb>`, `/.well-known/` DCV, WP migration-plugin imports tripping 402).
 For an import that trips 402 the remedy is an operator-side temporary
@@ -725,14 +729,14 @@ family/rule arming table and the decision records:
   hit whose action != `block`). Never key autoblock on reason family alone: a
   family spans tiers (`WAF_RCE`, `WAF_BACKDOOR` mix block with challenge_v2 /
   logonly rules), so family-only keying bans lower-tier recon. Which families
-  can fire is the Go registry (`DefaultMode: "block"` in `waf_rule_ids.go`),
+  can fire is the Go registry (`WAFRule.Blocks`, from `configs/cfm-waf.rules`),
   never a hand-kept list; the rendered `[waf_security]` template derives from
   it.
 - **Adding a block-tier rule to a family SILENTLY arms its autoblock**: the
   default is `1 iff WAFFamilyHasBlockRule(fam)`, and existing
   `/etc/cfm/detectors.conf` files inherit it on upgrade. When you promote a
   rule to `block`, decide the autoblock intent in the SAME change: arm, hold
-  the rule (`HoldAutoblock` on its `WAFRule`, the default for its `RULE_<id>`
+  the rule (`"hold": true` in `configs/cfm-waf.rules`, the default for its `RULE_<id>`
   key, so it reaches configs that predate the rule), or hold the family
   (`heldAutoblockFamilies`). Arming a newly block-promoted family is a
   deliberate opt-in after its own burn-in. Block tier is also what the
@@ -826,13 +830,13 @@ decisions, the body burn-in's `BURNIN_ENFORCE_IDS`).
   the family. (`WAF_WEBSHELL` is armed too: exempt a benign `/c99.php` scanner
   with `ALLOW_UA_CONTAINS`/`ALLOW_NETS` or hold `RULE_413 = 0` rather than
   un-arming the family.)
-- **Lua↔Go id AND mode parity are enforced.** A new `10xxx` id needs matching
+- **Lua↔Go id parity is enforced, and a mode stands once.** A new `10xxx` id needs matching
   entries in `configs/lua/cfm_waf.lua` `RULE_IDS` **and**
   `internal/webdetector/waf_rule_ids.go` (`TestWAFRuleIDs_LuaParity`), plus
-  positive+negative Lua tests. A promotion/demotion edits the Lua CFG default
-  **and** the Go `DefaultMode` in the same change
-  (`TestWAFRuleIDs_DefaultModeLuaParity`): the Lua CFG is what runs, but
-  `DefaultMode == "block"` is the `waf_security` arming source.
+  positive+negative Lua tests. A promotion/demotion edits `mode` / `modes` / `hold` of
+  the rule in `configs/cfm-waf.rules`, then `make waf-modes` writes the Lua's and Go's
+  copies (`TestWAFModesAreTheRulesFiles`); never edit those, nor write a default in
+  `cfm_waf.lua`. `mode: block` is the `waf_security` arming source.
 - Key the detector on the exact endpoint/marker, reuse hardened helpers
   (`detect_upload_content`, not a raw `<?php` scan), and decide autoblock
   intent in the same change. **A rule keyed on a request FIELD reads it through
