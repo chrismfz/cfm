@@ -912,6 +912,7 @@ local function try_apply_post_resume(ip, host)
     ngx.req.set_uri(target_uri, false); ngx.req.set_uri_args({})
   end
   ngx.ctx.cfm_resumed_post = true
+  ngx.ctx.cfm_resumed_body = body -- for the native WAF, once
   log_route(ngx.INFO, "post_resume_applied ip=" .. tostring(ip) ..
     " host=" .. tostring(host) .. " uri=" .. tostring(target_uri))
   return true
@@ -1923,7 +1924,14 @@ if waf_runs then
     -- rules 418 / 419 / 420 then stand down. pcall: an edge without the variable.
     local body_facts, body_facts_line
     if req_body ~= "" and waf.parse_body_facts then
-      local okf, line = pcall(function() return ngx.var.cfm_body_facts end)
+      local okf, line
+      if ngx.ctx.cfm_resumed_post then
+        -- a replayed POST: the variable knows the GET that carried it, not this body
+        okf, line = pcall(waf.native_replay, ngx.ctx.cfm_resumed_body)
+        ngx.ctx.cfm_resumed_body = nil
+      else
+        okf, line = pcall(function() return ngx.var.cfm_body_facts end)
+      end
       if okf and line then
         local okp, f = pcall(waf.parse_body_facts, line)
         if okp then body_facts, body_facts_line = f, line end

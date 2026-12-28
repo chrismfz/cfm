@@ -276,6 +276,11 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// A block promotion must set HoldAutoblock or arm it on purpose:
 	// WAF_UPLOAD_CONTENT is armed by 402.
 	{ID: 426, Name: "rule_upload_content_whole", ReasonFamily: "WAF_UPLOAD_CONTENT"},
+	// 427, 428: plain words of 301, 309, 322 to 325, 327 and 328 (and a few for reading files)
+	// in a whole body, which those read in its first 2 to 32 KB (2026-12-28). cfm-edge's engine
+	// alone has them: no Lua twin. A family of their own, so its ban is decided apart.
+	{ID: 427, Name: "rule_padded_field", ReasonFamily: "WAF_PADDED"},
+	{ID: 428, Name: "rule_padded_body", ReasonFamily: "WAF_PADDED"},
 	// 431, 434 and 436: challenge_v2 since 2026-12-27 (logonly before). The
 	// family is high-risk, so a cleared client's hit is a block
 	// (post_clearance_action), which waf_security would ban for: held, as that

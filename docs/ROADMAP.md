@@ -588,26 +588,18 @@ is the decision log it cites, not a chat):
        change still ships with the CFM package in minutes.
 
        Rules move one at a time, shadow → compare → native, and a rule's
-       Lua goes last. At `native` (built 2026-12-25, no rule is there yet)
-       the engine is asked first and its clean answer spares the Lua; every
-       hit, and one clean request in 64, is still compared. The Lua twin
-       decides whenever the hits cannot speak
-       for the body: a rule not loaded, a scan not done, or a
-       challenge-resumed POST. A hit past the window never uses the id of a
+       Lua goes last. All 133 are at `native` since 2026-12-28: the engine decides
+       clean requests and hits, a POST put back after a challenge included, and the
+       Lua twin only where it has no answer; a sample is still compared.
+       A hit past the window never uses the id of a
        rule whose twin reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
 
-       Phase 1 builds the engine and moves rule 416 (in shadow since
-       2026-12-21); phase 2 (402, 415, 434, 437 and 438 in shadow, and 426, the
-       first rule that reads files whole, since 2026-12-24; 431
-       and 436, then 403 to 405, 412, 417 and 439, then 401
-       and 414, since 2026-12-25) moves the rest of the
-       body rules. Phase 3 (cfm-edge's `NATIVE-WAF-REQUEST.md`) moves the
-       rules that read the URI, the query and the headers, the CVE rules and
-       the counters, in six steps: the first step's 23 rules (the path and
-       the headers) are in shadow since 2026-12-26, and so are the second's 14 (the query). The speed gain is nil (~0.04 % of a core on earth,
-       `kind=prof`, 2026-12-21). The gains are the whole body and leaving
-       LuaJIT.
+       The rules went in shadow from 2026-12-21 (416) to 2026-12-27 (cfm-edge's
+       `NATIVE-WAF.md`, `NATIVE-WAF-REQUEST.md`). Of a core the gain is small
+       (~0.04 % on earth, `kind=prof`, 2026-12-21); it is in the time of a large body,
+       the whole body, and leaving LuaJIT. Plain words are looked for in all of it since
+       2026-12-28 (427, 428, `logonly`). Next: the twins leave in groups (`edge-native/`).
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had
