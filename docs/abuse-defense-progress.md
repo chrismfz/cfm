@@ -380,6 +380,28 @@ The rest of that sweep was fixed or folded into `docs/challenge.md` /
 
 ## 6. Entries
 
+### 2026-12-28 — the farm backoff canary, 2.7 days (8 nodes, read-only)
+
+`CHALLENGE_VHOST_FARM_BACKOFF` on titan and rigel since 12-25 17:51 EET, on qualityweb since 21:10 with `CHALLENGE_VHOST_SEGMENT`. Per day, `uniqpaths_short` left out; before = 12-22 00:00 to 12-25 17:51, 12-28 to ~13:15. Deploys restarted the daemon in the window, and a restart starts the streak over.
+
+| Node | arms: before → 26 / 27 / 28 | minutes in gaps up to 30 min | `origin_s` summed over the profile lines |
+|---|---|---|---|
+| titan (on) | 62 → 22 / 31 / 36 | 338 → 96 / 124 / 44 | 28,200 → 44,700 / 28,000 / 26,600 |
+| rigel (on) | 77 → 48 / 43 / 31 | 429 → 353 / 311 / 63 | 18,000 → 14,600 / 16,200 / 12,100 |
+| qualityweb (on) | 116 → 25 / 39 / 38 | 397 → 125 / 241 / 166 | 29,400 → 19,900 / 23,100 / 21,700 |
+| orion (off) | 65 → 100 / 110 / 129 | 146 → 431 / 369 / 372 | 33,900 → 47,900 / 37,500 / 47,000 |
+
+Earth, mars, virgo and speedhost (off) have few such gaps: 0–52 minutes a day since 12-26.
+
+- **It closes the gaps it was built for**, while they grew on orion. The load is down on rigel and qualityweb and not clearly on titan; the farms' own traffic moved in the same days, so the share that is the switch's is not known.
+- **114 long holds, 171 hours past the first 25 min.** None ended as a people's arm. In the extra time 61 GR/CY solves and 335 foreign ones.
+- **GR/CY addresses are not all people.** On techking.gr, expertnews.gr and www.margaritari.gr since 12-26: 191 GR/CY client × host pairs met a challenge, 141 of them HostRoyale and NTT addresses. On www.e-vafeiadis.gr 109, 55 of them HostRoyale; 32 of the 109 went on to browse.
+- **qualityweb's clean ASNs:** 8 (7 on 12-25), no jump. The segment arm let 461 clients through since 12-26.
+- **www.inharmony.gr.** On 12-25 00:00–21:00: 41 arms, 172 minutes of gaps, 37,858 challenged filter pages, ~5,250 through in the gaps, 89 GR/CY solvers. Since then the gaps are short (90 / 18 / 53 min a day), **but the traffic changed shape**: on 12-27 the site was armed 39 % of the time and 43,666 pages went to unchallenged clients with no person's evidence (1,923 on 12-26). 88 % of them came from five hosting networks: Alibaba 16,731, Datacamp 8,628, Web2Objects 5,827, B2 Net 4,274, EGIHosting 2,800. It stays under the uniqIP bar, so no hold touches it; its origin time doubled (~1,900 → 4,000–4,900 a day).
+- **Not comparable:** the client ledger does not reach back over the whole "before" window on these nodes, so its counts are read after the switch only.
+- **RSS after 10.5 h** (no node had a day of uptime): earth 869 MB, orion 863, titan 813, mars 672, rigel 661, virgo 543, qualityweb 502, speedhost 360.
+- **Recommended to the operator, open:** keep it on the three, add orion, leave the other four; for inharmony a challenge on those hosting networks from cfm-web instead of the vhost.
+
 ### 2026-12-28 — `oneshot_crowd` (P11), the first read: right about farms, blind to the one it was built for (8 nodes, read-only)
 
 `would_arm` / `would_arm_held reason=oneshot_crowd` from 2026-12-25 13:20 to 12-28 ~12:20 EET. A host's lines at most 2 h apart are one episode (the replay split at 30 min). People = 3+ assets in the next 25 min, client ledger, a floor (a challenged client loads none).
