@@ -704,7 +704,8 @@ cfm-edge can check and make `cfm_clearance` itself (its `NATIVE-CLEARANCE.md`). 
 (`decides`, first in the summary):
 
 - **`0`, the default: the Lua.**
-- **`1`: cfm-edge, with the Lua behind it.** A cookie passes only when both take it, a new
+- **`1`: cfm-edge, with the Lua behind it.** A cookie passes only when both take it (cfm-edge
+  alone, if the Lua finds no HMAC library), a new
   cookie is cfm-edge's (once the Lua has read it), and where cfm-edge has no answer the
   Lua's stands. It applies about 15 s after the file is saved, with no reload, and so does
   the way back. Cookies made under one setting are good under the other.
@@ -725,8 +726,8 @@ each side reads the other's new token (`cfm_clearance.lua`, "The native twin").
 
 `warn` when `differ`, `mint_bad` or `error` grew in the last 24 h. Where the Lua decides no visitor
 is affected, and the native side may not decide yet; where cfm-edge decides, each
-`differ` was a cookie refused (after `mint_bad` or `error` the visitor has the Lua's answer):
-look at the log line, and `EDGE_CLEARANCE_NATIVE = 0` puts the Lua back. The edge's error log then has `native twin` lines, one a
+`differ` was a cookie refused (`mint_bad` and `error` refuse nobody: a new cookie is always
+one the Lua takes): look at the log line, and `EDGE_CLEARANCE_NATIVE = 0` puts the Lua back. The edge's error log then has `native twin` lines, one a
 minute at most, with the two verdicts and never the token. A request
 without the cookie is not counted, nor any while the Lua finds no HMAC library (it
 then refuses every cookie, and its own log line says so). The counts start again with the edge. `measured: false`
