@@ -212,6 +212,17 @@ with("ok")
 check(cl.mint(I, H, "web", S, 60) ~= nil and cl.native_stats().mint_bad == 1, "the twin made none")
 cl._set_native({ check = function() return "ok" end, mint = function() return tok end })
 check(cl.mint(I, H, "web", S, 60) ~= nil and cl.native_stats().mint == 1, "each took the other's")
+do
+  local before = cl.native_stats()
+  cl._set_native(false)
+  local pt = assert(cl.mint(I, H, "panel:2083", S, 60))
+  cl._set_native({ check = function() return "ok" end, mint = function() return pt end })
+  check(cl.validate(pt, I, H, "panel:2083", S) and cl.mint(I, H, "panel:2083", S, 60), "a panel token")
+  check(cl.validate(tok, I, H, "web", S), "a site's")
+  local now = cl.native_stats()
+  check(now.same == before.same + 2 and now.panel_same == before.panel_same + 1, "the panel ports' share of same")
+  check(now.mint == before.mint + 1 and now.panel_mint == before.panel_mint + 1, "and of mint")
+end
 cl._set_native({ check = function() return "ok" end, mint = function() return "x" end })
 check(cl.mint(I, H, "web", S, 60) ~= nil and cl.native_stats().mint_bad == 2, "the Lua refuses the twin's")
 cl._set_native({ check = function() return "bad_sig" end, mint = function() return "x" end })
@@ -228,6 +239,84 @@ check(cl.mint(I, "a|b", "web", S, 60) == nil, "no field with a bar")
 cl._set_native({ check = function() error("never asked") end, mint = function() error("never asked") end })
 check(cl.mint(I, H, "web", "", 60) == nil and cl.validate("", I, H, "web", S) == false, "nothing to compare")
 check(cl.native_stats().mint_bad == 3, "and nothing counted")
+
+-- ── who decides ([webdetector] EDGE_CLEARANCE_NATIVE) ──────────────────────
+local on
+package.loaded["cfm_bridge_cfg"] = { get = function() return { clearance_native = on } end }
+local lua_says_no = tok:sub(1, -3)
+for _, c in ipairs({
+  -- on, the native side, the Lua's own answer is of: token; passes?, why
+  { nil,    "bad_sig", tok, true,  "ok" },
+  { false,  "bad_sig", tok, true,  "ok" },
+  { "1",    "bad_sig", tok, true,  "ok" },
+  { true,   "bad_sig", tok, false, "bad_sig" },
+  { true,   "expired", tok, false, "expired" },
+  { true,   "ok",      tok, true,  "ok" },
+  { true,   "ok",      lua_says_no, false, "bad_sig" },
+  { true,   "unknown", tok, true,  "ok" },
+  { true,   "unknown", lua_says_no, false, "bad_sig" },
+}) do
+  on = c[1]
+  cl._set_native({ check = function() return c[2] end })
+  local ok, why = cl.validate(c[3], I, H, "web", S)
+  check(ok == c[4] and why == c[5], ("on=%s native=%s: %s %s"):format(tostring(c[1]), c[2], tostring(ok), tostring(why)))
+end
+on = true
+cl._set_native({ check = function() error("x") end, mint = function() error("x") end })
+check(cl.validate(tok, I, H, "web", S) == true, "a native side that fails: the Lua's answer")
+check(cl.validate(lua_says_no, I, H, "web", S) == false, "and its refusal")
+check(cl.mint(I, H, "web", S, 60) ~= nil, "and its token")
+cl._set_native(false)
+check(cl.validate(tok, I, H, "web", S) == true and cl.mint(I, H, "web", S, 60) ~= nil, "an older cfm-edge: the Lua")
+local other = assert(cl.mint(I, H, "web", S, 90))
+local twin = { check = function() return "ok" end, mint = function() return other end }
+cl._set_native(twin)
+check(cl.native_stats().decides == "native", "it says who decides")
+check(cl.mint(I, H, "web", S, 60) == other, "the native token")
+twin.mint = function() return "x" end
+local got = cl.mint(I, H, "web", S, 60)
+check(got ~= "x" and got ~= nil, "not one the Lua refuses")
+twin.mint = function() return nil end
+check(cl.mint(I, H, "web", S, 60) ~= nil, "none made: the Lua's")
+on = false
+twin.mint = function() return other end
+check(cl.mint(I, H, "web", S, 60) ~= other and cl.native_stats().decides == "lua", "off: the Lua's own")
+package.loaded["cfm_bridge_cfg"] = { get = function() error("x") end }
+check(cl.mint(I, H, "web", S, 60) ~= other, "no config: the Lua's own")
+
+-- a Lua without any HMAC refuses everyone: the native side answers alone where it
+-- decides, and what the Lua could not read is no difference
+do
+  local hmac_now, loaded = ngx.hmac_sha256, package.loaded["cfm_clearance"]
+  ngx.hmac_sha256, package.loaded["cfm_clearance"] = nil, nil
+  package.loaded["cfm_bridge_cfg"] = { get = function() return { clearance_native = on } end }
+  local bare = require("cfm_clearance")
+  local answer = "ok"
+  local made = {}
+  bare._set_native({ check = function() return answer end, mint = function(_, _, _, _, exp) made[#made + 1] = exp; return other end })
+  local before = bare.native_stats()
+  on = false
+  local ok, why = bare.validate(tok, I, H, "web", S)
+  check(ok == false and why == "crypto_unavailable", "off: refused, and why: " .. tostring(why))
+  local t, err = bare.mint(I, H, "web", S, 60)
+  check(t == nil and err == "crypto_unavailable" and #made == 0, "off: no token: " .. tostring(err))
+  on = true
+  check(bare.validate(tok, I, H, "web", S) == true, "on: the native side takes it")
+  answer = "bad_sig"
+  ok, why = bare.validate(tok, I, H, "web", S)
+  check(ok == false and why == "bad_sig", "on: and refuses it")
+  check(bare.mint(I, H, "web", S, 60) == other and made[1] == NOW + 60, "on: and makes one")
+  check(bare.mint(I, H, "web", "", 60) == nil, "never without a secret")
+  local after = bare.native_stats()
+  check(after.differ == before.differ and after.same == before.same and after.error == before.error, "nothing compared")
+  ngx.hmac_sha256, package.loaded["cfm_clearance"] = hmac_now, loaded
+end
+do
+  local before = cl.native_stats().error
+  cl._set_native({ check = function() return "unknown" end })
+  check(cl.validate(tok, I, H, "web", S) == true and cl.native_stats().error == before + 1, "an answer that is none is counted")
+end
+cl._set_native({ check = function() error("never asked") end, mint = function() error("never asked") end })
 
 -- the names the daemon reads (edgenative.go, Clearance)
 local go = assert(io.open("internal/edgenative/edgenative.go")):read("*a"):match("type Clearance struct {(.-)\n}")

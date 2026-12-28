@@ -301,7 +301,7 @@ type Stats struct {
 }
 
 // Clearance is the edge's count of the clearance tokens its Lua and cfm-edge's
-// cfm_clear both read (cfm_clearance.lua, "The native twin"). The Lua decides.
+// cfm_clear both read (cfm_clearance.lua, "The native twin").
 type Clearance struct {
 	Since     int64 `json:"since"`
 	Same      int64 `json:"same"`
@@ -314,6 +314,10 @@ type Clearance struct {
 	MintBadAt int64 `json:"mint_bad_at"`
 	Error     int64 `json:"error"` // the comparison itself failed
 	ErrorAt   int64 `json:"error_at"`
+	PanelSame int64 `json:"panel_same"` // how many of Same and Mint were for a panel port
+	PanelMint int64 `json:"panel_mint"`
+	// Decides is "native" where [webdetector] EDGE_CLEARANCE_NATIVE = 1, else "lua"
+	Decides string `json:"decides"`
 }
 
 var token atomic.Pointer[string]

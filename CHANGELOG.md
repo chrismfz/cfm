@@ -20,7 +20,20 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **`EDGE_CLEARANCE_NATIVE` in `[webdetector]`: cfm-edge can decide on the clearance
+  cookie.** Off (`0`) by default: nothing changes until you set it. With `1` cfm-edge
+  checks and makes the cookie, on the sites and the panel ports, with the Lua behind it: a
+  cookie passes only when both take it, and where cfm-edge has no answer the Lua's stands.
+  It applies about 15 seconds after you save `detectors.conf`, without a reload, and so does
+  going back. `edge_health`'s `native-clearance` says who decides.
+
+### Changed
+
+- **`edge_health`'s `native-clearance` says how many of the compared cookies were for a
+  panel port** (`panel_same`, `panel_mint`), so the step where cfm-edge decides can ask for
+  both kinds.
 
 ## 2026.12.27
 

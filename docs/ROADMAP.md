@@ -914,8 +914,9 @@ carries it, then removed with its `edge-native/` record:
    binding) verified natively, the Lua deciding at Step 2b as now; the same
    vectors on both sides. Today it reaches HMAC through `resty.sha256`'s
    FFI, alive only because nginx links with `-Wl,-E` (cfm-edge CLAUDE.md).
-   *Written 2026-12-28, shadow (cfm-edge `NATIVE-CLEARANCE.md`, C1 and C2;
-   `edge_health` `native-clearance`): the Lua decides.*
+   *In shadow on all 8 nodes since 2026-12-28 (cfm-edge `NATIVE-CLEARANCE.md`,
+   C1 and C2; `edge_health` `native-clearance`). `EDGE_CLEARANCE_NATIVE = 1`
+   lets it decide (C3), off by default.*
 8. **Counters and accounting**: `cfm_shdict.lua`, `cfm_stats.lua`,
    `cfm_pcw.lua`'s counter, "Edge-side sketches" and "Per-vhost /
    per-tenant accounting" above: one shared zone of fixed-size slots, with

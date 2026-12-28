@@ -311,6 +311,11 @@ type WebdetectorBridgeConfig struct {
 	// hit of theirs (no push cooldown) and answers them an X-CFM-WAF header
 	// with the verdict. Rendered as a set; empty = none.
 	WAFTestIPs []string
+	// ClearanceNative mirrors [webdetector] EDGE_CLEARANCE_NATIVE to the edge:
+	// cfm-edge's own check and mint of the clearance cookie decide, with the
+	// Lua's behind them (cfm_clearance.lua). The edge reads an ABSENT field as
+	// false.
+	ClearanceNative bool
 }
 
 // WriteWebdetectorBridgeConfig atomically writes a Lua module exposing
@@ -357,6 +362,7 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 			"  site_cache = %s,\n"+
 			"  micro_cache_enforce = %s,\n"+
 			"  waf_test_ips = {%s},\n"+
+			"  clearance_native = %s,\n"+
 			"}\n",
 		luaBool(cfg.ClearanceRefresh),
 		luaBool(cfg.OriginKeepalive),
@@ -371,6 +377,7 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 		luaBool(cfg.SiteCache),
 		luaBool(cfg.MicroCacheEnforce),
 		luaAddrSet(cfg.WAFTestIPs),
+		luaBool(cfg.ClearanceNative),
 	)
 	return writeLuaFileAtomic(luaPath, content, cfmGID, "sslcollector", "[sslcollector]", "webdetector bridge config")
 }
