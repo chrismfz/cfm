@@ -311,6 +311,8 @@ cfm edge ipv6 on [engine] | off  # lift / set the EDGE_LISTEN_V6 kill switch in 
 cfm edge body [status]           # cfm-edge's request-body facts: on, off or not reported
 cfm edge body on | off           # write /etc/cfm-edge/cfm-body.conf / its OFF marker, test, reload a running edge (docs/edge-body-facts.md)
 cfm edge body default            # the package deploy's step: on only where nothing was decided (no file); tests, never reloads
+cfm edge waf [status] | on | off # cfm-edge's native WAF engine: write /etc/cfm-edge/cfm-waf.conf / its OFF marker, test, reload a running edge
+cfm edge waf default             # install-edge.sh's and the package deploy's step: on only where nothing was decided; tests, never reloads
 cfm edge check [--json] [--window N]      # the edge_health checks (docs/edge-health.md); exit 0 only when all ok
 ```
 

@@ -54,6 +54,7 @@ const (
 	dropCFMOld          // CFM's, an older text
 	dropOther           // the operator's own
 	dropUnreadable
+	dropOff // the operator's OFF marker (no directive)
 )
 
 type dropState struct {

@@ -22,6 +22,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 
+- **The native WAF engine turns itself on** on a node where nothing was decided: `install-edge.sh`
+  and every package deploy run `cfm edge waf default`. `cfm edge waf off` is kept now, as a
+  marker in `/etc/cfm-edge/cfm-waf.conf`: it used to remove the file, so a node whose engine was
+  switched off before this version is switched on by its next deploy (run `off` again there).
 - **Twelve WAF rules act on what a month of logs said** (`docs/waf-rules-ledger.md`). Every new
   block is a 403 without a ban of its own (`RULE_<id> = 1` in `[waf_security]` arms one; the
   403s count for `403_flood` like any other):

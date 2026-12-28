@@ -551,6 +551,19 @@ ensure_edge_geo() {
     return 0
 }
 
+# The native WAF engine decides CFM's rules by default (cfm-edge NATIVE-WAF.md):
+# `cfm edge waf default`, on the same terms.
+ensure_edge_waf() {
+    command_exists cfm || { warn "Native WAF: cfm is not on PATH; run 'cfm edge waf default' later"; return 0; }
+    if ! cfm edge waf --help 2>/dev/null | grep -q 'on|off|default'; then
+        return 0
+    fi
+    snapshot_edge_logs
+    cfm edge waf default || warn "Native WAF: not turned on (see above); check with 'cfm edge waf'"
+    drop_test_created_logs
+    return 0
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Report: the switch and the way back, for the engine running now
 # ─────────────────────────────────────────────────────────────────────────────
@@ -765,6 +778,7 @@ main() {
     ensure_origin_realip
     ensure_edge_listen_v6
     ensure_edge_geo
+    ensure_edge_waf
 
     print_next_steps
     log "Done"

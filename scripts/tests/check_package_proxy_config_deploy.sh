@@ -1249,6 +1249,10 @@ printf '%s\n' "$el_main" | rg -q -A1 '"\$body_cli" edge body default \|\|$' \
 el_geo=$(printf '%s\n' "$el_main" | rg -n '"\$body_cli" edge geo default \|\|$' | cut -d: -f1 || true)
 [ -n "$el_geo" ] && [ "$el_body" -lt "$el_geo" ] && [ "$el_geo" -lt "$el_proc" ] \
   || { echo "FAIL: the deploy must run cfm edge geo default (|| WARNING) after body default, before process_engine" >&2; exit 1; }
+# The native WAF engine's, after both.
+el_waf=$(printf '%s\n' "$el_main" | rg -n '"\$body_cli" edge waf default \|\|$' | cut -d: -f1 || true)
+[ -n "$el_waf" ] && [ "$el_geo" -lt "$el_waf" ] && [ "$el_waf" -lt "$el_proc" ] \
+  || { echo "FAIL: the deploy must run cfm edge waf default (|| WARNING) after geo default, before process_engine" >&2; exit 1; }
 awk '/^cleanup_on_exit\(\)/,/^}/' "$tmp/functions.sh" | rg -q '^ *drop_test_created_cfmedge_logs$' \
   || { echo "FAIL: cleanup_on_exit does not drop the test-created cfm-edge logs" >&2; exit 1; }
 

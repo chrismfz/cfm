@@ -1777,7 +1777,7 @@ matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 
 **Source: cfm-edge's native engine decides (stage 3, every rule of
 `configs/cfm-waf.rules` since 2026-12-28); the Lua stands behind it.** The engine
-(`cfm edge waf on`, cfm-edge `NATIVE-WAF.md`) answers from `configs/cfm-waf.rules`
+(`cfm edge waf`, on by default since 2026-12-29; cfm-edge `NATIVE-WAF.md`) answers from `configs/cfm-waf.rules`
 (its `php_file_start` check, the KIND only; the CT class stays the Lua's),
 and `cfm_waf.lua` compares: a disagreement is one `[cfm_waf]
 kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
