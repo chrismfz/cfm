@@ -40,21 +40,6 @@ func counts(g Group) string {
 		g.NoInput, g.Unsolved, g.Free, g.Bots, g.Repeat, g.Hosts, g.ASNs)
 }
 
-// One SYN is one group, whichever layout its line was written in.
-func TestTCPDimReadsTheOlderLayout(t *testing.T) {
-	lines := []string{
-		visit(0, "a.gr", "203.0.113.1", `"chal":0,"tcpfp":"64240_2-4-8-1-3_1460_7"`),
-		visit(1, "a.gr", "203.0.113.2", `"chal":0,"tcpfp":"mstnw/64240/1460/7"`),
-		visit(2, "a.gr", "203.0.113.3", `"chal":0,"tcpfp":"mnwnns/64240/1460/8"`),
-	}
-	for _, v := range []string{"mstnw/64240/1460/7", "64240_2-4-8-1-3_1460_7"} {
-		s := summarize(t, Query{By: []string{"tcp"}, Where: []Filter{{"tcp", v}}}, lines...)
-		if len(s.Top) != 1 || s.Top[0].Key["tcp"] != "mstnw/64240/1460/7" || s.Top[0].Clients != 2 {
-			t.Errorf("%s: %+v", v, s.Top)
-		}
-	}
-}
-
 // Every label, by the fields that decide it, the first rule that holds first.
 func TestLabels(t *testing.T) {
 	for _, c := range []struct{ more, want string }{

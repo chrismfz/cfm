@@ -625,7 +625,7 @@ type ChallengeSolve struct {
 	// stack with its own, so it is never a reject tell on its own
 	// (docs/challenge.md §10, h2fp / N3).
 	H2FP string
-	// TLSRTT / TCPFP are cfm-edge's $cfm_tls_rtt and $cfm_tcpfp
+	// TLSRTT / TCPFP are cfm-edge's $cfm_tls_rtt and $cfm_syn
 	// (tlsfp.Print, cfm_tlsfp fields 11 and 12): the handshake's round trip
 	// through TLS and through TCP, and the client's TCP SYN. SHADOW, like the
 	// JA4: written as tls_rtt= / tcpfp= by JA4Suffix and nowhere else. A relay

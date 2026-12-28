@@ -1068,9 +1068,6 @@ func sanitizeGroupEntry(e *groupEntry) {
 		}
 		cs := map[string]int{}
 		for k, n := range set {
-			if name == "tcpfp" { // one written in the older layout
-				k = tlsfp.SYNStackAs(k)
-			}
 			if _, ok := cs[k]; ok || len(cs) < groupMaxSet {
 				cs[k] += n
 			}

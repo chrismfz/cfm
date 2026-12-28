@@ -85,13 +85,13 @@ func TestStackFields_EndToEnd(t *testing.T) {
 	// people.gr: 10 Windows browsers on Windows SYNs, direct, 3 requests on one connection.
 	for i := 0; i < 10; i++ {
 		ip := fmt.Sprintf("10.1.0.%d", i+1)
-		add("people.gr", ip, win, `{"cr":1,"rs":0,"j":"`+j+`","rtt":"20000/15000/3000/0","tcp":"64240_2-1-3-1-1-4_1452_8/122/d"}`)
-		add("people.gr", ip, win, `{"cr":2,"j":"`+j+`","rtt":"20000/15000/3000/0","tcp":"64240_2-1-3-1-1-4_1452_8/122/d"}`)
-		add("people.gr", ip, win, `{"cr":3,"j":"`+j+`","rtt":"20000/15000/3000/0","tcp":"64240_2-1-3-1-1-4_1452_8/122/d"}`)
+		add("people.gr", ip, win, `{"cr":1,"rs":0,"j":"`+j+`","rtt":"20000/15000/3000/0","tcp":"mnwnns/64240/1452/8/122/d"}`)
+		add("people.gr", ip, win, `{"cr":2,"j":"`+j+`","rtt":"20000/15000/3000/0","tcp":"mnwnns/64240/1452/8/122/d"}`)
+		add("people.gr", ip, win, `{"cr":3,"j":"`+j+`","rtt":"20000/15000/3000/0","tcp":"mnwnns/64240/1452/8/122/d"}`)
 	}
 	// farm.gr: 10 Windows UAs over Linux SYNs through a relay, a new connection each.
 	for i := 0; i < 10; i++ {
-		add("farm.gr", fmt.Sprintf("10.2.0.%d", i+1), win, `{"cr":1,"rs":0,"j":"`+j+`","rtt":"900000/60000/9000/0","tcp":"64240_2-4-8-1-3_1460_7/49/d"}`)
+		add("farm.gr", fmt.Sprintf("10.2.0.%d", i+1), win, `{"cr":1,"rs":0,"j":"`+j+`","rtt":"900000/60000/9000/0","tcp":"mstnw/64240/1460/7/49/d"}`)
 	}
 	if got := e.vhostProfileShort("people.gr").stackFields(); got != " relay=0/10 syn_mis=0/10 ja4n_top=100/10" {
 		t.Fatalf("people.gr: %q (once per connection: 10, not 30)", got)
@@ -107,12 +107,12 @@ func TestStackFields_EndToEnd(t *testing.T) {
 }
 
 func TestParseIngestExt_Stack(t *testing.T) {
-	x := parseIngestExt(`{"cr":1,"rs":1,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"}`)
+	x := parseIngestExt(`{"cr":1,"rs":1,"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"mnwnns/64240/1452/8/123/d"}`)
 	if x.ConnReq != 1 || x.TLSResumed != 1 || x.JA4N == "" || x.TLSRTT != "4842/3953/1142/0" || x.TCPFP != "mnwnns/64240/1452/8/123/d" {
 		t.Fatalf("%+v", x)
 	}
 	// shapes are checked: a bad value reads as not reported
-	x = parseIngestExt(`{"cr":1,"j":"x","rtt":"1/2/3","tcp":"64240_2_1452_8/123/q","rs":1}`)
+	x = parseIngestExt(`{"cr":1,"j":"x","rtt":"1/2/3","tcp":"m/64240/1452/8/123/q","rs":1}`)
 	if x.ConnReq != 1 || x.TLSResumed != 1 || x.JA4N != "" || x.TLSRTT != "" || x.TCPFP != "" {
 		t.Fatalf("bad shapes kept: %+v", x)
 	}
@@ -214,10 +214,10 @@ func TestStackSampleLine(t *testing.T) {
 		e.ingest(r, "raw")
 	}
 	win := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
-	add("10.1.0.1", win, `{"sf":31,"cr":1,"rtt":"20000/15000/3000/0","tcp":"64240_2-1-3-1-1-4_1452_8/122/d"}`) // matches
-	add("10.2.0.1", win, `{"sf":31,"cr":1,"rtt":"900000/60000/9000/0","tcp":"64240_2-4-8-1-3_1460_7/49/d"}`)   // real Chrome on a Linux SYN, relay
-	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"64240_2-4-8-1-3_1460_7/52/d"}`)                               // no CH, no rtt
-	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"64240_2-4-8-1-3_1460_7/52/d"}`)                               // two mismatched connections: listed first
+	add("10.1.0.1", win, `{"sf":31,"cr":1,"rtt":"20000/15000/3000/0","tcp":"mnwnns/64240/1452/8/122/d"}`) // matches
+	add("10.2.0.1", win, `{"sf":31,"cr":1,"rtt":"900000/60000/9000/0","tcp":"mstnw/64240/1460/7/49/d"}`)   // real Chrome on a Linux SYN, relay
+	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"mstnw/64240/1460/7/52/d"}`)                               // no CH, no rtt
+	add("10.2.0.2", win, `{"sf":16,"cr":1,"tcp":"mstnw/64240/1460/7/52/d"}`)                               // two mismatched connections: listed first
 	got := e.stackSampleLine("sample.gr", e.vhostProfileShort("sample.gr"))
 	want := "[abuse-shadow] signal=stack_sample host=sample.gr mis=2/3 sample=10.2.0.2|AS0|-|win>linux/52|ch0|relay-,10.2.0.1|AS0|-|win>linux/49|ch1|relay1"
 	if got != want {

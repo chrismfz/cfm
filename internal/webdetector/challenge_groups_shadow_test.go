@@ -431,7 +431,7 @@ func TestWouldGroupPre_Stack(t *testing.T) {
 		"not reported":       {"203.0.113.5", "", "", " c_relay=- c_syn_mis=-", ""},
 		"no TCP figure":      {"203.0.113.6", "900000/-/-/-", "", " c_relay=- c_syn_mis=-", ""},
 		"unknown SYN":        {"203.0.113.7", "", "mst/65535/1460/6/64/d", " c_relay=- c_syn_mis=-", ""},
-		"malformed values":   {"203.0.113.8", "900000/60000/9000/0&x=1", "64240_2-1-3-1-1-4_1460_8/128/d x", " c_relay=- c_syn_mis=-", ""},
+		"malformed values":   {"203.0.113.8", "900000/60000/9000/0&x=1", "mnwnns/64240/1460/8/128/d x", " c_relay=- c_syn_mis=-", ""},
 	} {
 		lines = nil
 		noteGroupPreStack(c.ip, "shop.example.gr", "/3338-zeno", "q=x", s.UA, shadowFPRaw, c.rtt, c.tcp, now)

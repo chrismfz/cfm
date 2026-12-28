@@ -924,7 +924,7 @@ and a D3 exit contract; the whole-vhost arm stays the fallback.
 
 - **G1c (built 2026-12-13, shadow):** the pre-challenge key G1b lacked,
   the client's own stack, known at its first request: `cfm_decision.lua`
-  sends the connection's `$cfm_tls_rtt` and `$cfm_tcpfp` as `rtt=` / `tcp=`
+  sends the connection's `$cfm_tls_rtt` and `$cfm_syn` as `rtt=` / `tcp=`
   next to `fp=` (through `cfm_tlsfp`'s shape checks; never without `fp=`,
   since a trusted-proxy relay's stack is the proxy's). The
   `would_group_pre` line adds `c_relay=` and `c_syn_mis=` (`1`, `0`, or `-`

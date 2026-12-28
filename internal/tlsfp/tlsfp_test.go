@@ -499,10 +499,7 @@ func TestTLSRTTAndTCPFPFixture(t *testing.T) {
 		p, ok := Parse(hdr)
 		got := p.TLSRTT
 		if kind != "rtt" {
-			got, want = p.TCPFP, TCPFPField(want) // kept in CFM's own layout (syn_test.go)
-			if want == "" && f[2] != "" {
-				t.Errorf("%s %q: not read", kind, raw)
-			}
+			got = p.TCPFP
 		}
 		if want != "" && (!ok || got != want) {
 			t.Errorf("%s %q: Parse gave %q (ok=%v), want %q", kind, raw, got, ok, want)
@@ -525,7 +522,7 @@ func TestTLSRTTAndTCPFPFixture(t *testing.T) {
 // Fields 11 and 12 change neither the id nor the earlier fields.
 func TestTLSRTTAndTCPFPNotInTheID(t *testing.T) {
 	base, _ := Parse(chromeTuple)
-	full, ok := Parse(chromeTuple + "|||" + "|4842/3953/1142/0|64240_2-1-3-1-1-4_1452_8/123/d")
+	full, ok := Parse(chromeTuple + "|||" + "|4842/3953/1142/0|mnwnns/64240/1452/8/123/d")
 	if !ok || full.ID != base.ID || full.TLSRTT != "4842/3953/1142/0" || full.TCPFP != "mnwnns/64240/1452/8/123/d" {
 		t.Fatalf("full %+v base id %s", full, base.ID)
 	}
