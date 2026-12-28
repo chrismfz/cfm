@@ -642,7 +642,7 @@ end
 -- ── Rule 614: a rule that acts could not be asked about the body ─────────────
 do
   local shipped = require("cfm_waf_modes")
-  check(shipped[614].mode == "challenge_v2" and shipped[614].hold, "614 ships at challenge_v2, a ban held")
+  check(shipped[614].mode == "challenge_v2" and not shipped[614].hold, "614 ships at challenge_v2")
   local was, minute = {}, 900
   local function from(id, src) was[id] = was[id] or cfg.native_source[id]; cfg.native_source[id] = src end
   for _, id in ipairs({ 614, 402, 426, 434, 335, 10001 }) do from(id, "native") end

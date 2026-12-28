@@ -634,7 +634,7 @@
   "rev": 1, "tag": "CT_REPEATED", "tags": ["WAF_CT_ANOMALY"], "engine_min": 16, "phase": "request",
   "where": [{"t": "header", "key": "content-type"}],
   "match": [{"op": "lines", "v": 2}]},
- {"id": 614, "name": "rule_unanswered", "mode": "challenge_v2", "hold": true,
+ {"id": 614, "name": "rule_unanswered", "mode": "challenge_v2",
   "description": "A request that a rule which acts could not be asked about: BUDGET (it costs too much), BODY (it can be read in two ways), FAULT (a rule failed on it)",
   "rev": 1, "tags": ["WAF_UNREAD"], "engine_min": 18, "phase": "unanswered"},
  {"id": 10012, "name": "rule_cve_woocommerce_payments", "mode": "block",

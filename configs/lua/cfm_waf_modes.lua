@@ -93,7 +93,7 @@ return {
   [609] = { name = "rule_header_flood", family = "WAF_HEADER_FLOOD", mode = "challenge_v2" },
   [612] = { name = "rule_fetch_metadata_missing", family = "WAF_FETCH_METADATA", mode = "logonly", modes = { ["NO_FETCH_META_IN_APP"] = "logonly" } },
   [613] = { name = "rule_content_type_repeated", family = "WAF_CT_ANOMALY", mode = "block", hold = true },
-  [614] = { name = "rule_unanswered", family = "WAF_UNREAD", mode = "challenge_v2", hold = true },
+  [614] = { name = "rule_unanswered", family = "WAF_UNREAD", mode = "challenge_v2" },
   [701] = { name = "rule_ssrf", family = "WAF_SSRF", mode = "challenge_v2" },
   [702] = { name = "rule_c2_tunnel", family = "WAF_C2", mode = "challenge_v2", hold = true, modes = { ["RENTRY"] = "block" } },
   [801] = { name = "rule_debug_toggles", family = "WAF_DEBUG_TOGGLE", mode = "challenge_v2" },

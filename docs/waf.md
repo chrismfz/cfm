@@ -2847,7 +2847,7 @@ not a defence.
 
 ## Rule 614 — `rule_unanswered` (a request that a rule could not be asked about)
 
-`WAF_UNREAD:<why>`, `challenge_v2` since 2026-12-28 (operator), ban held. cfm-edge's engine
+`WAF_UNREAD:<why>`, `challenge_v2` since 2026-12-28 (operator). At `block` hold its ban (`hold`). cfm-edge's engine
 (18, `phase: unanswered` in cfm-edge's `NATIVE-WAF.md`, "Engine 18") says when a rule that
 acts could not be asked about a request, and why:
 
