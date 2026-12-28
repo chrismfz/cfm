@@ -15,6 +15,8 @@
 -- per-vhost exclusions, clearance, the body read gate (allowlist, size cap:
 -- every POST/PUT/PATCH body is given to the WAF here, cut at
 -- waf_body_max_len like the edge does), traffic rules, IP / vhost decisions.
+-- Nor are the rules whose Lua is gone (cfm_waf_native_request.lua ALONE): cfm-edge's engine
+-- is not here, so a sample that only they stop counts as missed. The report names them.
 -- Rule modes are the shipped defaults plus configs/lua/cfm_waf_config.lua
 -- overrides, as on a node with no local overrides.
 --
@@ -35,7 +37,8 @@
 --                     WAF is told about). By default both are
 --                     waf-corpus.example: BlazeHTTP's attacks mostly name an IP
 --                     literal (10.10.3.128) and its benign samples a hostname,
---                     so the IP-host rule (602) would "detect" the corpus layout.
+--                     so the IP-host rule (602) would "detect" the corpus layout (its Lua
+--                     is gone: only other rules read the host here).
 --   --max-body N      body cap (default: CFM_WAF_BODY_MAX_LEN or 32768, as cfm_cfg)
 --   --facts-bin FILE  cfm-edge's body parser (modules/cfm_body `cargo build --release
 --                     --example facts`): each POST / PUT / PATCH body, WHOLE, goes through
@@ -444,6 +447,10 @@ local function main(argv)
   local secs = os.clock() - t0
 
   local function line(fmt, ...) io.write(fmt:format(...), "\n") end
+  local gone = {}
+  for id in pairs(require("cfm_waf_native_request").ALONE or {}) do gone[#gone + 1] = id end
+  table.sort(gone)
+  if gone[1] then line("not run here, only cfm-edge's engine has them: rules %s", table.concat(gone, ", ")) end
   local function enf(t) return (t.block or 0) + (t.challenge or 0) + (t.challenge_v2 or 0) + (t.challenge_click or 0) end
   local function any(t) return enf(t) + (t.logonly or 0) end
   local b, w = tot.black, tot.white

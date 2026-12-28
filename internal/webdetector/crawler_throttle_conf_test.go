@@ -111,7 +111,7 @@ func TestCrawlerThrottleImageLimitsWhereverPageLimitsApply(t *testing.T) {
 // one definition in nginx, so this test is what keeps them together.
 func TestCrawlerThrottleStaticBudgetCoversStaticLocation(t *testing.T) {
 	// The optional second lookahead leaves the secret build configs (WAF rule
-	// 104, BUILD_CONFIG) to cfm.lua; cfm_waf_secret_file_test.lua pins it.
+	// 104, BUILD_CONFIG) to cfm.lua; TestNativeWAFRules_104BuildConfig pins it.
 	locRe := regexp.MustCompile(`location ~\* "\^\(\?!\.\*\\\.\(\?:phtml\|pht\|php\[0-9\]\|php\|phar\)/\)(?:\(\?!\.\*/\(\?:[a-z0-9\\.|-]+\)\\\.js\$\))?\.\*\\\.\(\?:([a-z0-9|?]+)\)\$" \{`)
 	mapExt := regexp.MustCompile(`\\\.\(\?:([a-z0-9|?]+)\)\$" 1;`).FindStringSubmatch(metaStaticMapLine)
 	if mapExt == nil {

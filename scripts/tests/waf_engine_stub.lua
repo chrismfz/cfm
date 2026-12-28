@@ -1,0 +1,45 @@
+-- Not a test: cfm-edge's WAF engine, for the tests of what check() does with a hit of a rule
+-- whose Lua is gone (cfm_waf_native_request.lua ALONE). What the engine finds in a request is
+-- tested there (cfm-edge modules/cfm_waf/tests, fixtures/request_cfm.tsv among them).
+--   local engine = dofile("scripts/tests/waf_engine_stub.lua")
+--   engine.says({ { 104, "ENV" } })            every request is a hit of 104 from now on
+--   engine.says({ { 410, "PATH", "shell.php" } })   with the bytes it matched
+--   engine.says(function(q) … end)             by q.uri, q.query, q.method, q.host
+--   engine.gone()                              this cfm-edge has no engine
+local ffi = require("ffi")
+local req = require("cfm_waf_native_request")
+local M = {}
+local said, keep, hit = {}, nil, nil
+
+local function str(s) return s.data ~= nil and ffi.string(s.data, s.len) or "" end
+local function ask(_, q, out)
+  local list = said
+  if type(list) == "function" then
+    list = list({ uri = str(q.uri), query = str(q.query), method = str(q.method), host = str(q.host) }) or {}
+  end
+  keep = {} -- the strings live as long as the answer
+  hit = hit or ffi.new("cfm_waf_hit_t[16]")
+  for n, h in ipairs(list) do
+    local c, tag, value = hit[n - 1], h[2], h[3] or ""
+    c.id, c.number = h[1], h[4] or 0
+    c.tag.data, c.tag.len, c.value.data, c.value.len = tag, #tag, value, #value
+    keep[n] = { tag, value }
+  end
+  out.hits, out.unread, out.hit, out.unread_id = #list, 0, hit, nil
+  return #list
+end
+-- It has only these rules: every other one is still its Lua's.
+local function loaded(_, _, id) return req.ALONE[id] and 1 or 0 end
+
+function M.says(list)
+  said = list
+  if not M.on then
+    req._set(ask, loaded, function() return nil end)
+    M.on = true
+  end
+end
+function M.gone()
+  M.on = false
+  req._set(function() return -1 end, function() return 0 end, function() return nil end)
+end
+return M

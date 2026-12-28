@@ -250,6 +250,8 @@ end
 -- ── Order: 612 keeps the headline when both match (its burn-in population) ─
 set_only({ rule_wc_cart_get_crawl = "logonly", rule_fetch_metadata_missing = "logonly" })
 do
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.says({ { 612, "NO_FETCH_META_NO_ACCEPT_LANG" } })
   local c = req({ uri = "/index.php", args = "add-to-cart=3308" })
   c.headers["accept-language"] = nil
   local hit, reason, _, action, hits, rid = waf.check(c)
@@ -257,8 +259,9 @@ do
   local also = waf.also_rule_ids(hits, rid) or {}
   check(also[1] == 530, "both match: 530 in also_rule_ids")
   -- 530 alone still headlines.
+  engine.says({})
   hit, reason, _, action, hits, rid = waf.check(req({ uri = "/x/", args = "add-to-cart=1", ua = META }))
-  check(rid == 530, "crawler (612 skips declared crawlers): 530 is the headline")
+  check(rid == 530, "530 is the headline")
 end
 set_only({ rule_wc_cart_get_crawl = "logonly" })
 

@@ -101,7 +101,10 @@ is({ skip = { [531] = true } }, "531 excluded on the vhost")
 is({ critical = true }, "a tenant's whole-WAF switch")
 -- 612 runs first and owns a logonly headline; 531 rides along
 set_only({ rule_fetch_metadata_missing = "logonly", rule_wc_wishlist_get_crawl = "logonly" })
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.says({ { 612, "NO_FETCH_META_NO_ACCEPT_LANG" } })
 check(ids(is({ ua = CHROME }, "612 and 531", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG", 612, "logonly")) == "612,531", "612 and 531: both recorded")
+engine.says({})
 set_only({ rule_wc_wishlist_get_crawl = "logonly" })
 is({ args = BOTH }, "both fields, 530 off", "WAF_WISHLIST_CRAWL:NO_REFERER", 531, "logonly")
 

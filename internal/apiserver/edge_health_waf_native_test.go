@@ -59,7 +59,7 @@ func TestWAFNativeRules(t *testing.T) {
 	late := time.Now().Add(edgeHealthReloadGrace + time.Minute)
 	st, rules := wafNativeWorld(t)
 	f := runM(late)
-	wantM(t, "engine 1, 402 for engine 2", f, "ok", "(2 of 3); for a newer cfm-edge, so the Lua decides them: 402")
+	wantM(t, "engine 1, 402 for engine 2", f, "ok", "(2 of 3); for a newer cfm-edge, so its engine does not run them: 402")
 
 	st.engine = 2
 	wantM(t, "engine 2 without 402", runM(late), "warn", "left out rules it should run: 402")
@@ -159,7 +159,7 @@ func TestWAFNativeRules_OffOrNoEdge(t *testing.T) {
 	if err := os.WriteFile(edgeHealthWAFDropIn, []byte("# cfm_waf_rules /x;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantM(t, "a comment", runM(time.Now()), "ok", "is off")
+	wantM(t, "a comment", runM(time.Now()), "warn", "is off")
 	if err := os.WriteFile(edgeHealthWAFDropIn, []byte("cfm_waf_rules /x /y;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestWAFNativeRules_OffOrNoEdge(t *testing.T) {
 	if err := os.Remove(edgeHealthWAFDropIn); err != nil {
 		t.Fatal(err)
 	}
-	wantM(t, "no drop-in", runM(time.Now()), "ok", "is off")
+	wantM(t, "no drop-in", runM(time.Now()), "warn", "is off")
 	// a drop-in that cannot be read is unknown, never off
 	if err := os.Mkdir(edgeHealthWAFDropIn, 0o755); err != nil {
 		t.Fatal(err)

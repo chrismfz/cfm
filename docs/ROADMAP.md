@@ -590,7 +590,9 @@ is the decision log it cites, not a chat):
        Rules move one at a time, shadow → compare → native, and a rule's
        Lua goes last. All 133 are at `native` since 2026-12-28: the engine decides
        clean requests and hits, a POST put back after a challenge included, and the
-       Lua twin only where it has no answer; a sample is still compared.
+       Lua twin only where it has no answer; a sample is still compared. The Lua goes in
+       groups: 104, 336, 410, 413, 602 and 612 first (2026-12-29,
+       `edge-native/0008-waf-request-rules`).
        A hit past the window never uses the id of a
        rule whose twin reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
@@ -604,7 +606,8 @@ is the decision log it cites, not a chat):
        **[decided] Where the engine has no answer and no twin is left** (operator, 2026-12-28).
        For what the request itself brings about: a hit of rule 614, a challenge. For what is
        ours (an older cfm-edge, the engine off, a rule the worker gave up): the request passes
-       without that rule, with a log line and a warning in `cfm edge check`.
+       without that rule, with a log line and a warning in `cfm edge check`. On the panel ports
+       614 only logs (operator, 2026-12-29): `docs/waf.md` "Rule 614".
 
        **[decided] No pre-filter** (skip the Lua body scan on clean facts),
        2026-12-19: over 2.1 days on the 8 nodes, 99.7 % of 3.5 M bodies had

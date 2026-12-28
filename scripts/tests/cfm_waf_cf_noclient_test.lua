@@ -122,6 +122,7 @@ do
 end
 -- Behind a block (rule 104 on /.git/HEAD): the block keeps the headline, 337 rides along.
 do
+  dofile("scripts/tests/waf_engine_stub.lua").says(function(e) return e.uri == "/.git/HEAD" and { { 104, "GIT" } } end)
   local hit, _, _, action, hits, rid = run("/.git/HEAD", PH, "172.70.1.1", PH, nil)
   check(hit == true and rid == 104 and action == "block", "behind 104: headline 104 block, got " .. tostring(rid))
   local x = find(hits, 337)

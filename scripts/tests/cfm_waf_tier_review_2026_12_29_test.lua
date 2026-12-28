@@ -35,6 +35,11 @@ local function is(o, label, reason, id, action)
     label .. ": want " .. reason .. " / " .. id .. " / " .. action .. ", got " .. tostring(r) .. " / " .. tostring(i) .. " / " .. tostring(a))
 end
 
+-- What cfm-edge's engine finds: these rules have no Lua.
+local FILES = { [".env"] = { 104, "ENV" }, ["shell.php"] = { 410, "PATH", "shell.php" }, ["adminer.php"] = { 410, "TOOL", "adminer.php" },
+                ["ws.php"] = { 410, "TOOL", "ws.php" }, ["c99.php"] = { 413, "PATH", "c99.php" } }
+dofile("scripts/tests/waf_engine_stub.lua").says(function(e) local h = FILES[e.uri:match("[^/]*$")]; return h and { h } end)
+
 -- Every new block's ban is held.
 for _, id in ipairs({ 202, 334, 335, 336, 403, 404, 410, 439, 601, 702 }) do
   check(modes[id].hold == true, id .. "'s ban is held")

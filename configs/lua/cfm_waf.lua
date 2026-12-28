@@ -610,6 +610,8 @@ local CFG = {
   -- disagreement is logged kind=waf_parity. "lua": this file alone.
   -- NATIVE: stage 3 since 2026-12-28 (all 133 rules at native on the 8 nodes that night).
   -- 427, 428, 441 to 443 and 614 were made for the engine and have no Lua: "lua" switches them off.
+  -- The Lua of 104, 336, 410, 413, 602 and 612 is gone (2026-12-29, native_req.ALONE,
+  -- edge-native/0008-waf-request-rules): the engine decides them whatever is written here.
   -- What stays the Lua's of a rule at "native": the gates that only the host can answer (the
   -- RULES of cfm_waf_native_request.lua; 415's two waivers, so its hits are the Lua's), the
   -- order, modes, excludes and bans. 426 reads each uploaded file whole: past the first 32 KB
@@ -663,7 +665,12 @@ do
         -- by rule: `native_source = { [434] = "native" }` moves that one and leaves
         -- the others where they ship
         for id, src in pairs(v) do
-          if CFG.native_source[id] and (src == "lua" or src == "shadow" or src == "native") then
+          if native_req.ALONE[id] then
+            if src ~= "native" and ngx and ngx.log then
+              ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", id, "] = ", tostring(src),
+                " ignored: only cfm-edge's engine has this rule (its mode, or an exclude, turns it off)")
+            end
+          elseif CFG.native_source[id] and (src == "lua" or src == "shadow" or src == "native") then
             CFG.native_source[id] = src
           elseif ngx and ngx.log then
             ngx.log(ngx.ERR, "[cfm_waf] cfm_waf_config.lua: native_source[", type(id), " ", tostring(id), "] = ",
@@ -708,7 +715,7 @@ do
   if other and type(CFG.native_source) == "table" then
     local n = 0
     for id, src in pairs(CFG.native_source) do
-      if src == "native" and not IS_ALONE[id] and (all or not native_req.RULES[id]) then
+      if src == "native" and not IS_ALONE[id] and not native_req.ALONE[id] and (all or not native_req.RULES[id]) then
         CFG.native_source[id] = "shadow"; n = n + 1
       end
     end
@@ -1228,9 +1235,7 @@ _M.native_verdict = native_verdict
 local function native_acts(id)
   local r = MODES[id]
   local mode = r and CFG[r.name]
-  if not r or mode == "disabled" or type(CFG.native_source) ~= "table" or CFG.native_source[id] ~= "native" then
-    return false
-  end
+  if not r or mode == "disabled" or native_req.source(id) ~= "native" then return false end
   if mode == "block" or CHALLENGES[mode] then return true end
   for _, m in pairs(mode == r.mode and r.modes or native_req.NONE) do
     if m ~= "logonly" then return true end
@@ -1291,13 +1296,12 @@ end
 -- Of a rule the engine did not report (`nr`), those that a hit of 614 does not name. Where
 -- it has no 614 (before version 18) nobody can tell them from what the request brought about.
 local function native_silent_rules(nr, hit, host, uri)
-  local src = CFG.native_source
-  if next(nr) == nil or type(src) ~= "table" then return end
+  if next(nr) == nil then return end
   if not (native_ffi() and native.loaded(nil, 0, 614) == 1) then return end
   local named, n, left = {}, 0, {}
   for id in ((hit and hit.ids) or ""):gmatch("%d+") do named[tonumber(id)], n = true, n + 1 end
   if hit and (hit.n or 0) > n then return end -- more than it names: it is the request
-  for id in pairs(nr) do if not named[id] and src[id] ~= "lua" then left[#left + 1] = id end end
+  for id in pairs(nr) do if not named[id] and (native_req.source(id) or "lua") ~= "lua" then left[#left + 1] = id end end
   if #left == 0 then return end
   table.sort(left)
   native_silent("rules", "nr=" .. table.concat(left, ","), host, uri)
@@ -2551,14 +2555,10 @@ local function check_impl(ctx, st)
   -- ── 11) Bare IP Host ──────────────────────────────────────────────────────
   do
     local mode = rule_mode(CFG.rule_ip_host, "logonly")
-    if mode ~= "disabled" and not spare[602] then
-      -- NATIVE: stage 3 (CFG.native_source[602]), cfm_waf_native_request.lua.
-      st[602] = false
-      if said[602] or det.detect_ip_host(header_string(headers["Host"] or headers["host"])) then
-        st[602], st.twin_hit = "IP_HOST", true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_IP_HOST", ttl, mode, RULE_IDS.rule_ip_host) then goto done end
-      end
+    -- cfm-edge's engine alone (native_req.ALONE)
+    if mode ~= "disabled" and said[602] then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_IP_HOST", ttl, mode, RULE_IDS.rule_ip_host) then goto done end
     end
   end
 
@@ -3415,8 +3415,8 @@ local function check_impl(ctx, st)
   end
 
   -- ── 34) Webshell drop path (W1) ──────────────────────────────────────────
-  -- URI basename matches a known webshell name. Two confidence tiers share one
-  -- detector: proper-noun names (c99.php, r57.php, wso.php, b374k.php …) route to
+  -- URI basename matches a known webshell name, as cfm-edge's engine says (alone:
+  -- native_req.ALONE). Two confidence tiers: proper-noun names (c99.php, r57.php, wso.php, b374k.php …) route to
   -- rule 413 (block, near-zero legit use); generic/ambiguous names (shell.php,
   -- x.php, adminer.php, alfa.php …) route to rule 410 (challenge for uncleared
   -- clients; a dropper is stopped). The rule_mode legacy-boolean fallback MUST
@@ -3425,22 +3425,14 @@ local function check_impl(ctx, st)
   do
     local mode_known = rule_mode(CFG.rule_webshell_path_known, "block")
     local mode_amb   = rule_mode(CFG.rule_webshell_path, "challenge")
-    if (mode_known ~= "disabled" or mode_amb ~= "disabled") and not spare[410] then
-      local tag, is_known = said[413] or said[410], said[413]
-      if tag == nil then tag, is_known = det.detect_webshell_path(uri) end
-      -- NATIVE: stage 3 (CFG.native_source[410] / [413]), cfm_waf_native_request.lua.
-      st[410], st[413] = tag and not is_known and tag or false, tag and is_known and tag or false
-      if tag then
-        st.twin_hit = true
-        local mode = is_known and mode_known or mode_amb
-        local rid  = is_known and RULE_IDS.rule_webshell_path_known or RULE_IDS.rule_webshell_path
-        if mode ~= "disabled" then
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if tag:find("^TOOL:") then -- recorded last, as 10045's TOKEN: low-risk after clearance
-            st.owner_tool = { reason = "WAF_WEBSHELL:" .. tag, ttl = ttl, action = mode }
-          elseif record("WAF_WEBSHELL:" .. tag, ttl, mode, rid) then goto done end
-        end
-      end
+    local tag, is_known = said[413] or said[410], said[413]
+    local mode = is_known and mode_known or mode_amb
+    if tag and mode ~= "disabled" then
+      local rid = is_known and RULE_IDS.rule_webshell_path_known or RULE_IDS.rule_webshell_path
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if tag:find("^TOOL:") then -- recorded last, as 10045's TOKEN: low-risk after clearance
+        st.owner_tool = { reason = "WAF_WEBSHELL:" .. tag, ttl = ttl, action = mode }
+      elseif record("WAF_WEBSHELL:" .. tag, ttl, mode, rid) then goto done end
     end
   end
 
@@ -4718,16 +4710,10 @@ local function check_impl(ctx, st)
   -- an armed one (CLAUDE.md §6). Before 612, 530 and 531, which are weaker tells.
   do
     local mode = rule_mode(CFG.rule_secret_file_path, "block")
-    if mode ~= "disabled" and not spare[104] then
-      local tag = said[104]
-      if tag == nil then tag = det.detect_secret_file_path(m_lower, uri, ctx.host) end
-      -- NATIVE: stage 3 (CFG.native_source[104]), cfm_waf_native_request.lua.
-      st[104] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
-      end
+    local tag = said[104] -- cfm-edge's engine alone (native_req.ALONE)
+    if mode ~= "disabled" and tag then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_SECRET_FILE:" .. tag, ttl, mode, RULE_IDS.rule_secret_file_path) then goto done end
     end
   end
 
@@ -4792,22 +4778,16 @@ local function check_impl(ctx, st)
   -- recorded in `hits`, so nothing is lost either way.
   do
     local mode = rule_mode(CFG.rule_fetch_metadata_missing, "logonly")
-    if mode ~= "disabled" and not spare[612] then
-      local tag = said[612]
-      if tag == nil then tag = det.detect_fetch_metadata_missing(headers, method, uri) end
-      -- NATIVE: stage 3 (CFG.native_source[612]), cfm_waf_native_request.lua.
-      st[612] = tag or false
-      if tag then
-        st.twin_hit = true
-        -- The in-app tag (a real person inside TikTok & co., header-poor by the
-        -- app's stack) is measurement-only: the rule's mode is per-rule, so a
-        -- promotion of the tell proper would otherwise enforce on that known
-        -- real-person pool exactly as on automation. Clamp it to logonly here —
-        -- it is recorded, counted and separable, but never challenged/blocked
-        -- whatever rule_fetch_metadata_missing is set to.
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_FETCH_METADATA:" .. tag, ttl, mode, RULE_IDS.rule_fetch_metadata_missing) then goto done end
-      end
+    local tag = said[612] -- cfm-edge's engine alone (native_req.ALONE)
+    if mode ~= "disabled" and tag then
+      -- The in-app tag (a real person inside TikTok & co., header-poor by the
+      -- app's stack) is measurement-only: the rule's mode is per-rule, so a
+      -- promotion of the tell proper would otherwise enforce on that known
+      -- real-person pool exactly as on automation. Clamp it to logonly here —
+      -- it is recorded, counted and separable, but never challenged/blocked
+      -- whatever rule_fetch_metadata_missing is set to.
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_FETCH_METADATA:" .. tag, ttl, mode, RULE_IDS.rule_fetch_metadata_missing) then goto done end
     end
   end
 
@@ -4906,16 +4886,10 @@ local function check_impl(ctx, st)
   end
   do
     local mode = rule_mode(CFG.rule_scanner_ua, "challenge_v2")
-    if mode ~= "disabled" and not spare[336] then
-      local tag = said[336]
-      if tag == nil then tag = det.detect_scanner_ua(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[336]), cfm_waf_native_request.lua.
-      st[336] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        record("WAF_SCANNER_UA:" .. tag, ttl, mode, RULE_IDS.rule_scanner_ua)
-      end
+    local tag = said[336] -- cfm-edge's engine alone (native_req.ALONE)
+    if mode ~= "disabled" and tag then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      record("WAF_SCANNER_UA:" .. tag, ttl, mode, RULE_IDS.rule_scanner_ua)
     end
   end
   -- 10045's TOKEN (step 0): last for the same reason, since it is low-risk
@@ -4939,9 +4913,11 @@ local function check_impl(ctx, st)
     local rid = RULE_IDS.rule_unanswered
     local mode = rule_mode(CFG.rule_unanswered, "challenge_v2")
     if mode ~= "disabled" and not (skip_rule_ids and skip_rule_ids[rid])
-       and type(CFG.native_source) == "table" and CFG.native_source[rid] ~= "lua" then
+       -- (at the word "lua", for the rules without one. No call here: on every request, one of
+       -- native_req.source costs 2 us)
+       and (type(CFG.native_source) ~= "table" or CFG.native_source[rid] ~= "lua") then
       local a = st.native and st.native ~= 0 and st.native.hits[rid]
-      local p = body ~= "" and native_request(headers) or nil
+      local p = body ~= "" and type(CFG.native_source) == "table" and native_request(headers) or nil
       local b = p and p.hits[rid]
       -- what the vhost, or the node, takes: 420 is that shape's own rule
       if b and b.tag == "BODY" and (skip_rule_ids and skip_rule_ids[420] or CFG.rule_body_facts_glued == "disabled") then

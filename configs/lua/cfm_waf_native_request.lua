@@ -30,6 +30,10 @@
 -- engine did not load it, reads to another limit, or shares its twin with a rule that is not
 -- at "native" (TOGETHER): of such a group, one that the engine did not report brings the twin
 -- back for all.
+-- The rules of ALONE have no Lua twin any more (edge-native/0008-waf-request-rules): the
+-- engine's answer is the only one, on the compared requests too, whatever CFG.native_source
+-- says. Where it has none the request passes without them: native_silent counts that of a
+-- worker with an engine to ask, and edge_health's waf-native-rules says when there is none.
 -- 501, 502 and 512 count: at "native" the engine's own count decides (over()), on the
 -- compared requests too, for a count has to see every request.
 --
@@ -45,7 +49,7 @@
 -- spared: the engine's clean answers on which the twins of the rules at "native" did not run.
 -- More than clean= where a twin in shadow then hit.
 -- A worker with a rule at "native" says once which: kind=waf_request_native spared=<ids>
--- kept=<ids>.
+-- kept=<ids> alone=<ids> (of ALONE, those the engine loaded) not_run=<ids> (and those it did not).
 -- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
 -- A seventh, decided: the engine's hits that were the rule's, uncompared.
 -- No line at all: this worker did not ask (an older cfm-edge, `cfm edge waf off`, the rules
@@ -61,8 +65,9 @@
 -- client that never pauses then keeps them apart. Over time the third and the fourth are
 -- about the same.
 --
--- An error here costs the comparison, never the request: both calls are caught, and after
--- MAX_ERRORS a worker asks no more. In shadow the same goes for a hit that the engine misses;
+-- An error here never costs the request: both calls are caught. After MAX_ERRORS of the
+-- comparison a worker compares no more; after as many of the question it asks no more, and
+-- the rules of ALONE do not run there. In shadow the same goes for a hit that the engine misses;
 -- of a rule at "native" that hit is lost, but for the sample that says so in the log.
 
 local _M = {}
@@ -304,7 +309,7 @@ end
 
 -- Rules with one twin between them (or one that looks only once the other has said no): it is
 -- spared for all of them or for none.
-local TOGETHER = { { 312, 313, 314, 315, 316, 317 }, { 329, 333 }, { 410, 413 }, { 510, 511 }, { 10011, 10042 },
+local TOGETHER = { { 312, 313, 314, 315, 316, 317 }, { 329, 333 }, { 510, 511 }, { 10011, 10042 },
                    { 10018, 10020 }, { 10039, 10041 } }
 _M.TOGETHER = TOGETHER
 local GROUP = {}
@@ -364,6 +369,13 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [510] = "rule_xmlrpc_multicall", [511] = "rule_xmlrpc_pingback", [512] = "rule_xmlrpc_post_burst",
                [531] = "rule_wc_wishlist_get_crawl" }
 _M.MODE = MODE
+-- The rules whose Lua is gone. One moves here together with its entry in edge-native/.
+local ALONE = { [104] = true, [336] = true, [410] = true, [413] = true, [602] = true, [612] = true }
+_M.ALONE = ALONE
+local function source(id)
+  return ALONE[id] and "native" or type(CFG.native_source) == "table" and CFG.native_source[id] or nil
+end
+_M.source = source
 -- why= of a rule: what it read, of the path as it was sent (without the query) and the
 -- headers
 local function header(headers, name) return util.header_string(headers[name]) end
@@ -395,7 +407,7 @@ local WHY = {
       .. " session=" .. (c:find("%f[%x]" .. ("%x"):rep(32) .. "=") and 1 or 0)
       .. " login=" .. (c:find("joomla_user_state=logged_in", 1, true) and 1 or 0) .. " " .. sent(_, h)
   end,
-  [336] = ua, [201] = ua, [202] = ua, [502] = ua,
+  [201] = ua, [202] = ua, [502] = ua,
   [337] = function(_, _, ctx) return "ip=" .. tostring(ctx.ip) .. " peer=" .. tostring(ctx.peer) end,
   [418] = facts, [419] = facts, [420] = facts,
   [501] = sent, [510] = sent, [511] = sent, [512] = sent,
@@ -405,8 +417,6 @@ local WHY = {
   [608] = function(_, h)
     return "cl=" .. header(h, "content-length"):sub(1, 60) .. " te=" .. header(h, "transfer-encoding")
   end,
-  [602] = function(_, h) return header(h, "host") end,
-  [612] = function(_, h) return "accept=" .. header(h, "accept"):sub(1, 60) .. " ua=" .. header(h, "user-agent") end,
 }
 
 -- cfm-edge modules/ngx_cfm/src/waf_request.rs
@@ -446,7 +456,9 @@ local clean_seen, hit_seen = 0, 0
 local mostly = {}       -- a metatable: what `spare` says, but for the rules a request names
 local started, on = false, false
 local unable = false    -- the engine has rules, and this worker cannot ask it
-local errors = 0
+local errors = 0        -- of the question
+local settle_errors = 0 -- of the comparison
+local off_there = {}    -- their mode is disabled in the rules file: the engine does not run them
 local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
 local is_trusted_proxy
@@ -520,25 +532,28 @@ local function to_spare()
   local yes = {}
   for _, id in ipairs(ids) do
     -- a rule that counts needs the engine's count
-    if CFG.native_source[id] == "native" and (C_rate or not COUNTED[id]) then yes[id] = true end
+    if source(id) == "native" and (C_rate or not COUNTED[id]) then yes[id] = true end
   end
   for _, group in ipairs(TOGETHER) do
     local all = true
     for _, id in ipairs(group) do all = all and yes[id] end
     if not all then for _, id in ipairs(group) do yes[id] = nil end end
   end
-  local y, kept = {}, {}
+  local y, kept, alone, gone = {}, {}, {}, {}
   for id in pairs(RULES) do
-    if CFG.native_source[id] == "native" then
-      local to = yes[id] and y or kept
+    if source(id) == "native" and not (ALONE[id] and off_there[id]) then
+      local to = ALONE[id] and (yes[id] and alone or gone) or yes[id] and y or kept
       to[#to + 1] = id
     end
   end
-  if not (y[1] or kept[1]) then return NONE end
+  if not (y[1] or kept[1] or alone[1] or gone[1]) then return NONE end
+  table.sort(alone)
+  table.sort(gone)
   table.sort(y)
   table.sort(kept)
-  log("kind=waf_request_native spared=", y[1] and table.concat(y, ",") or "-", " kept=", kept[1] and table.concat(kept, ",") or "-")
-  return y[1] and yes or NONE
+  log("kind=waf_request_native spared=", y[1] and table.concat(y, ",") or "-", " kept=", kept[1] and table.concat(kept, ",") or "-",
+    alone[1] and " alone=" .. table.concat(alone, ",") or "", gone[1] and " not_run=" .. table.concat(gone, ",") or "")
+  return (y[1] or alone[1]) and yes or NONE
 end
 
 function _M.cdef(f) pcall(f.cdef, CDEF) end -- a second cdef throws
@@ -570,13 +585,12 @@ end
 -- Once per worker, at its first request: a worker's set never changes.
 local function start()
   started = true
-  if type(CFG.native_source) ~= "table" then return end
   if not C_ask and not reach() then
     to_spare() -- no rule is compared, so all at "native" keep their twin: it says so
     return
   end
   for id in pairs(RULES) do
-    if CFG.native_source[id] == "shadow" or CFG.native_source[id] == "native" then
+    if source(id) == "shadow" or source(id) == "native" then
       -- without a set: whichever this worker has. "None hit" is of the rules that
       -- loaded, so one the engine left out must never be compared.
       local said = C_loaded(nil, 0, id)
@@ -584,7 +598,7 @@ local function start()
       if to == ids and other_limit(id) then to = apart end
       -- 2 (engine 16): its mode is disabled, so the engine does not run it. Its twin does,
       -- where this node switched it on
-      if said ~= 2 then to[#to + 1] = id end
+      if said ~= 2 then to[#to + 1] = id else off_there[id] = true end
     end
   end
   table.sort(ids)
@@ -702,7 +716,10 @@ function _M.over(a, id, ctx)
 end
 
 -- What the engine found, for the sites of check(): of the rules at "native" alone. `only`:
--- just those (COUNTED, on a request that is compared).
+-- just those (ANYWAY, on a request that is compared).
+local ANYWAY = {}
+for id in pairs(COUNTED) do ANYWAY[id] = true end
+for id in pairs(ALONE) do ANYWAY[id] = true end
 local function answers(a, only)
   local said, off = {}, setmetatable({}, mostly)
   for id, h in pairs(a.hits) do
@@ -751,7 +768,7 @@ local function settle(a, st, ctx)
       if tag ~= twin then
         local why = WHY[id]
         parity(id, twin, tag, ctx.host, ctx.uri, why and function(raw, h) return why(raw, h, ctx) end, ctx.raw_uri,
-          ctx.headers or {}, CFG.native_source[id])
+          ctx.headers or {}, source(id))
       end
       local of, lua = COUNTED[id], st.count and st.count[id]
       if of and lua and h and C_rate then count_too(id, of, h[1], lua, ctx) end
@@ -761,9 +778,10 @@ local function settle(a, st, ctx)
 end
 
 local function failed(what, err)
-  errors = errors + 1
+  local more = what ~= "settle"
+  if more then errors = errors + 1 else settle_errors = settle_errors + 1 end
   count("error")
-  if errors >= MAX_ERRORS and on then
+  if more and errors >= MAX_ERRORS and on then
     on = false
     pcall(flush, sum.window) -- no later request will write what was counted
   end
@@ -795,7 +813,7 @@ function _M.ask(ctx)
     return a, spare, NONE
   end
   hit_seen = hit_seen + 1
-  if hit_seen % HIT_SAMPLE == 0 then return a, NONE, (answers(a, COUNTED)) end
+  if hit_seen % HIT_SAMPLE == 0 then return a, NONE, (answers(a, ANYWAY)) end
   count("decided")
   local said, off = answers(a)
   return a, off, said
@@ -804,6 +822,7 @@ end
 -- check()'s end. `a`: ask()'s answer. `st`: st[<id>] is a twin's answer, st.twin_hit
 -- is set when one is a tag.
 function _M.settle(a, st, ctx)
+  if settle_errors >= MAX_ERRORS then return end
   local ok, err = pcall(settle, a, st, ctx)
   if not ok then failed("settle", err) end
 end
@@ -823,7 +842,7 @@ function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
   ffi = require("ffi")
   C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
   started, on, errors, ids, missing, apart = false, false, 0, {}, {}, {}
-  unable = false
+  unable, settle_errors, off_there = false, 0, {}
   spare, clean_seen, hit_seen = NONE, 0, 0
   for k in pairs(sum) do sum[k] = nil end
   sum.window = -1

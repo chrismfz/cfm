@@ -104,10 +104,6 @@ end
 -- ── The rewritten matches answer as they did ────────────────────────────────
 local function fname(cd) return { ct = MP, body = part(cd) } end
 for _, c in ipairs({
-  { { uri = "/a/b/c99.php" }, "WAF_WEBSHELL:PATH:c99.php" },
-  { { uri = "/c99.php/x" }, nil },
-  { { uri = "/x/.env~" }, "WAF_SECRET_FILE:ENV" },
-  { { uri = "/.env" }, "WAF_SECRET_FILE:ENV" },
   { fname("name=f; filename * = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
   { fname("name=f; filename = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
   { { ct = FORM, te = "chunked, identity", body = "x" }, "WAF_HTTP_SMUGGLING:MULTI_TE" },
