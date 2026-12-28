@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.28
+
 ### Added
 
 - **WAF rule 614: a request that a rule could not be asked about meets a challenge**
@@ -44,8 +48,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   and every package deploy run `cfm edge waf default`. `cfm edge waf off` is kept now, as a
   marker in `/etc/cfm-edge/cfm-waf.conf`: it used to remove the file, so a node whose engine was
   switched off before this version is switched on by its next deploy (run `off` again there).
-
-## 2026.12.28
 
 ### Changed
 
