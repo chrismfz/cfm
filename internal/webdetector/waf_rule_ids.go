@@ -1,12 +1,11 @@
 // Package webdetector — Go-side mirror of the cfm_waf RULE_IDS table.
 //
-// Source of truth lives in configs/lua/cfm_waf.lua (the RULE_IDS local table
-// for ids, the CFG table for default modes). Drift between Lua and Go is
-// caught by TestWAFRuleIDs_LuaParity and TestWAFRuleIDs_DefaultModeLuaParity
-// in waf_rule_ids_test.go, which parse cfm_waf.lua at test time. (The mode
-// parity test exists because 12 DefaultMode entries had silently drifted from
-// the shipped Lua defaults by 2026-09 — none at block tier, so autoblock was
-// never mis-armed, but DefaultMode=="block" IS the wafsec arming source.)
+// The ids live in configs/lua/cfm_waf.lua (the RULE_IDS local table);
+// TestWAFRuleIDs_LuaParity catches drift. What a rule does with a hit (its mode, a held
+// ban) lives in configs/cfm-waf.rules, for the Lua and for this registry alike:
+// waf_modes_gen.go and configs/lua/cfm_waf_modes.lua are written from it (`make waf-modes`;
+// TestWAFModesAreTheRulesFiles fails when they are not). DefaultMode=="block" is the
+// wafsec arming source.
 //
 // Stable numeric IDs grouped by first digit:
 //   1xx path / traversal
@@ -36,14 +35,14 @@ type WAFRule struct {
 	Group         int    `json:"group"`          // ID / 100, e.g. 3 for the injection family
 	GroupName     string `json:"group_name"`     // "injection", "upload", …
 	ReasonFamily  string `json:"reason_family"`  // canonical WAF_* prefix the rule emits
-	DefaultMode   string `json:"default_mode"`   // built-in default mode in Lua CFG (informational)
-	// HoldAutoblock: a block rule whose waf_security ban is held in code (the
-	// default for its RULE_<id> key is 0) while its family stays armed. For a
+	DefaultMode   string `json:"default_mode"`   // as shipped: `mode` in configs/cfm-waf.rules
+	// HoldAutoblock (`hold` in configs/cfm-waf.rules): a block rule whose waf_security
+	// ban is held (the default for its RULE_<id> key is 0) while its family stays armed. For a
 	// rule whose edge 403 is right but whose ban can land on a legitimate
 	// user; an operator's RULE_<id> in detectors.conf still wins. Also for a
 	// challenge rule of an armed high-risk family (431, 434, 436): a cleared
 	// client's challenge hit reaches waf_security as a block. A held block
-	// rule shadows armed ones, so cfm_waf.lua evaluates it late (CLAUDE.md §6).
+	// rule shadows armed ones, so cfm_waf.lua records it late (CLAUDE.md §6).
 	// Not in the API JSON: it is only the code default (an operator's RULE_<id>
 	// decides), and scoped callers read this registry too.
 	HoldAutoblock bool `json:"-"`
@@ -52,21 +51,21 @@ type WAFRule struct {
 // wafRuleIDs is the in-process registry. Keep entries sorted by ID — the
 // /api/v1/waf/rules endpoint and `cfm webtop waf rules` CLI both rely on
 // stable iteration order.
-var wafRuleIDs = []WAFRule{
+var wafRuleIDs = withWAFModes([]WAFRule{
 	// 1xx path / traversal
 	// 101 promoted challenge→block 2026-09-05 after a clean 6-server FP review
 	// (docs/waf.md). Its autoblock family (WAF_TRAVERSAL) is deliberately HELD at
 	// 0 for a burn-in — see waf_security_register.go. Block tier is also what the
 	// panel-port gate (cfm_panel.lua) enforces, so traversal now denies on the
 	// cPanel/WHM/webmail ports too (7-day panel burn-in: 0 hits, six servers).
-	{ID: 101, Name: "rule_traversal", ReasonFamily: "WAF_TRAVERSAL", DefaultMode: "block"},
-	{ID: 102, Name: "rule_long_path_segment", ReasonFamily: "WAF_LONG_PATH", DefaultMode: "challenge_v2"},
+	{ID: 101, Name: "rule_traversal", ReasonFamily: "WAF_TRAVERSAL"},
+	{ID: 102, Name: "rule_long_path_segment", ReasonFamily: "WAF_LONG_PATH"},
 	// 103 (2026-09-22): a `..` segment in the RAW request path — ngx.var.uri,
 	// which rule 101 scans, is already dot-segment-resolved by nginx, so the
 	// WordPress pretty-permalink route of CVE-2026-87902 was invisible. Block
 	// from day one for that CVE; WAF_TRAVERSAL, so its autoblock is held (403
 	// only). Web edge only: the panel gate passes no raw_uri.
-	{ID: 103, Name: "rule_traversal_raw_path", ReasonFamily: "WAF_TRAVERSAL", DefaultMode: "block"},
+	{ID: 103, Name: "rule_traversal_raw_path", ReasonFamily: "WAF_TRAVERSAL"},
 	// 104 (2026-12-13): a GET / HEAD / POST for a secret file by name (.env,
 	// a Git checkout, an SSH key, cloud credentials, Terraform state, a shell
 	// history, a wp-config.* copy, a PHP .bak / .old / .save copy or a PHP
@@ -82,28 +81,28 @@ var wafRuleIDs = []WAFRule{
 	// malpath challenge and its escalation stay what bans. The hold also keeps
 	// WAF_SECRET_FILE (key SECRET_FILE), armed by this block rule, from
 	// banning: RULE_104 = 1 arms it.
-	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 104, Name: "rule_secret_file_path", ReasonFamily: "WAF_SECRET_FILE"},
 
 	// 2xx client identity
 	// Mixed-mode: challenge is the parent default; score >= 99 is hard-blocked in Lua.
-	{ID: 201, Name: "rule_bad_ua", ReasonFamily: "WAF_BAD_UA", DefaultMode: "challenge_v2"},
+	{ID: 201, Name: "rule_bad_ua", ReasonFamily: "WAF_BAD_UA"},
 	// A User-Agent that starts with a double quote: a form-spam tool seen on
 	// every edge node, ~93% from Tor exits (2026-11-26). Logonly burn-in, then
 	// challenge_v2; the Lua caps a "block" setting at challenge_v2, so it never
 	// arms WAF_BAD_UA's autoblock.
-	{ID: 202, Name: "rule_ua_quoted", ReasonFamily: "WAF_BAD_UA", DefaultMode: "logonly"},
+	{ID: 202, Name: "rule_ua_quoted", ReasonFamily: "WAF_BAD_UA"},
 
 	// 3xx injection
-	{ID: 301, Name: "rule_sqli", ReasonFamily: "WAF_SQLI", DefaultMode: "block"},
-	{ID: 309, Name: "rule_sqli_blind_lexical", ReasonFamily: "WAF_SQLI_LEXICAL", DefaultMode: "block"},
+	{ID: 301, Name: "rule_sqli", ReasonFamily: "WAF_SQLI"},
+	{ID: 309, Name: "rule_sqli_blind_lexical", ReasonFamily: "WAF_SQLI_LEXICAL"},
 	// 319: UNION variants 301's adjacent `union select` misses. Block since
 	// 2026-12-01 (449 hits / 438 IPs in 7 days, the residential-proxy sqlmap
 	// scanner 301/309 also catch, 0 FP); its ban is held: the scanner's IPs are
 	// Greek homes making one request each, so the 403 does the work. Held per
 	// rule, so cfm_waf.lua runs it late with the other held rules.
-	{ID: 319, Name: "rule_sqli_union_variant", ReasonFamily: "WAF_SQLI_UNION_VARIANT", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 318, Name: "rule_superglobal_override", ReasonFamily: "WAF_SUPERGLOBAL", DefaultMode: "challenge_v2"},
-	{ID: 302, Name: "rule_xss", ReasonFamily: "WAF_XSS", DefaultMode: "challenge_v2"},
+	{ID: 319, Name: "rule_sqli_union_variant", ReasonFamily: "WAF_SQLI_UNION_VARIANT"},
+	{ID: 318, Name: "rule_superglobal_override", ReasonFamily: "WAF_SUPERGLOBAL"},
+	{ID: 302, Name: "rule_xss", ReasonFamily: "WAF_XSS"},
 	// Explicit XSS markup in a POST body (a tag with an event handler, an
 	// attribute breakout, <script); not for a logged-in WordPress user, a
 	// request with Authorization, /wp-admin/ (except admin-ajax / admin-post),
@@ -113,13 +112,13 @@ var wafRuleIDs = []WAFRule{
 	// Origin), a program with a key header or /xmlrpc.php
 	// (det.xss_body_own_client): every legitimate hit of the logonly burn-in
 	// was one of those. challenge_v2 since 2026-12-27.
-	{ID: 330, Name: "rule_xss_body", ReasonFamily: "WAF_XSS_BODY", DefaultMode: "challenge_v2"},
+	{ID: 330, Name: "rule_xss_body", ReasonFamily: "WAF_XSS_BODY"},
 	// A shell command in the args or body that writes an executable file
 	// into the site (wget/curl -O x.php, … > x.php) or backdates one
 	// (touch -d): the webshell terminal of tophair.gr, which 310-317 (query
 	// only) never read. Blocks since 2026-12-06, edge 403 only: the ban is
 	// held per rule (a tutorial pasted into a comment could carry one).
-	{ID: 331, Name: "rule_shell_write_exec", ReasonFamily: "WAF_RCE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 331, Name: "rule_shell_write_exec", ReasonFamily: "WAF_RCE"},
 	// PHP source in the query string: a call to a file writer or code runner
 	// with something only PHP source carries, in the same parameter (<?php, a superglobal, a
 	// decoder, `$x=`, `;return`, `'.'`, a chr() chain). The eval RCEs of
@@ -127,68 +126,68 @@ var wafRuleIDs = []WAFRule{
 	// (shell / jndi markers) and the body scanners never read. Block since
 	// 2026-11-17 (7-day burn-in on 8 nodes: 44 hits, every one an exploit),
 	// armed with WAF_RCE.
-	{ID: 332, Name: "rule_php_code_args", ReasonFamily: "WAF_RCE", DefaultMode: "block"},
+	{ID: 332, Name: "rule_php_code_args", ReasonFamily: "WAF_RCE"},
 	// 303: __proto__ / constructor.prototype. Block since 2026-11-17 (the
 	// React2Shell sweep, ~19 000 hits / ~5 800 IPs a week, no solve); its ban
 	// is held: armed at threshold 1 that is ~830 bans and alerts a day. Held
 	// per rule rather than per family, so cfm_waf.lua runs it late with the
 	// other held rules.
-	{ID: 303, Name: "rule_js_proto", ReasonFamily: "WAF_JS_PROTO", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 304, Name: "rule_b64_injection", ReasonFamily: "WAF_B64_INJECT", DefaultMode: "challenge_v2"},
+	{ID: 303, Name: "rule_js_proto", ReasonFamily: "WAF_JS_PROTO"},
+	{ID: 304, Name: "rule_b64_injection", ReasonFamily: "WAF_B64_INJECT"},
 	// 338: 438's base64 `<?php` opener or 331's file-writing command under a
 	// second base64 layer (CVE-2026-154967's payloads). Logonly burn-in. A
 	// promotion to block would be WAF_B64_INJECT's first block rule and arm
 	// the family's autoblock: decide the ban in the same change.
-	{ID: 338, Name: "rule_b64_nested", ReasonFamily: "WAF_B64_INJECT", DefaultMode: "logonly"},
-	{ID: 305, Name: "rule_php_wrappers", ReasonFamily: "WAF_PHP_WRAPPER", DefaultMode: "block"},
-	{ID: 306, Name: "rule_serialize", ReasonFamily: "WAF_SERIALIZE", DefaultMode: "challenge_v2"},
+	{ID: 338, Name: "rule_b64_nested", ReasonFamily: "WAF_B64_INJECT"},
+	{ID: 305, Name: "rule_php_wrappers", ReasonFamily: "WAF_PHP_WRAPPER"},
+	{ID: 306, Name: "rule_serialize", ReasonFamily: "WAF_SERIALIZE"},
 	// 307: XXE DOCTYPE / ENTITY SYSTEM. Block since 2026-11-17 (85 hits a
 	// week, all datacenter scanners); its ban, held through a burn-in, is
 	// armed since 2026-11-24 (220 hits / 91 IPs in 5.5 days on 8 nodes, all
 	// datacenter, 0 GR/CY).
-	{ID: 307, Name: "rule_xxe", ReasonFamily: "WAF_XXE", DefaultMode: "block"},
+	{ID: 307, Name: "rule_xxe", ReasonFamily: "WAF_XXE"},
 	// 308, 310, 321 (and 328, 10038 below): challenge_v2 / logonly until
 	// 2026-12-27, then block with the ban held per rule: every kept hit was a
 	// scanner, none from GR/CY, and a 403 is enough. 308, 310 and 321 are their
 	// family's only block rule, so the hold is what keeps it from banning.
 	// cfm_waf.lua records these blocks late (hold()), after the armed families.
-	{ID: 308, Name: "rule_shellshock", ReasonFamily: "WAF_SHELLSHOCK", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 310, Name: "rule_cmd_params", ReasonFamily: "WAF_CMD_PARAM", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 308, Name: "rule_shellshock", ReasonFamily: "WAF_SHELLSHOCK"},
+	{ID: 310, Name: "rule_cmd_params", ReasonFamily: "WAF_CMD_PARAM"},
 	{ID: 311, Name: "rule_cmd_payload", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
-	{ID: 312, Name: "rule_cmd_payload_semi_cmd", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
-	{ID: 313, Name: "rule_cmd_payload_pipe_wget", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
-	{ID: 314, Name: "rule_cmd_payload_pipe_curl", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
-	{ID: 315, Name: "rule_cmd_payload_pipe_bash", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
-	{ID: 316, Name: "rule_cmd_payload_pipe_sh", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
-	{ID: 317, Name: "rule_cmd_payload_backtick", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "challenge_v2"},
+	{ID: 312, Name: "rule_cmd_payload_semi_cmd", ReasonFamily: "WAF_CMD_PAYLOAD"},
+	{ID: 313, Name: "rule_cmd_payload_pipe_wget", ReasonFamily: "WAF_CMD_PAYLOAD"},
+	{ID: 314, Name: "rule_cmd_payload_pipe_curl", ReasonFamily: "WAF_CMD_PAYLOAD"},
+	{ID: 315, Name: "rule_cmd_payload_pipe_bash", ReasonFamily: "WAF_CMD_PAYLOAD"},
+	{ID: 316, Name: "rule_cmd_payload_pipe_sh", ReasonFamily: "WAF_CMD_PAYLOAD"},
+	{ID: 317, Name: "rule_cmd_payload_backtick", ReasonFamily: "WAF_CMD_PAYLOAD"},
 	// 339: `2>&1` / `2>/dev/null` in the query (webshell commands). Logonly
 	// burn-in; as with 338, a block here arms WAF_CMD_PAYLOAD's autoblock.
-	{ID: 339, Name: "rule_cmd_payload_shell_redirect", ReasonFamily: "WAF_CMD_PAYLOAD", DefaultMode: "logonly"},
-	{ID: 320, Name: "rule_rce", ReasonFamily: "WAF_RCE", DefaultMode: "block"},
-	{ID: 321, Name: "rule_proxy_header_sqli", ReasonFamily: "WAF_PROXY_HDR", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 322, Name: "rule_reverse_shell", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
-	{ID: 323, Name: "rule_persistence", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
-	{ID: 324, Name: "rule_rootkit_artifacts", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
-	{ID: 325, Name: "rule_lolbin", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
-	{ID: 326, Name: "rule_java_deserialize", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
-	{ID: 327, Name: "rule_coinminer", ReasonFamily: "WAF_RCE", DefaultMode: "challenge_v2"},
+	{ID: 339, Name: "rule_cmd_payload_shell_redirect", ReasonFamily: "WAF_CMD_PAYLOAD"},
+	{ID: 320, Name: "rule_rce", ReasonFamily: "WAF_RCE"},
+	{ID: 321, Name: "rule_proxy_header_sqli", ReasonFamily: "WAF_PROXY_HDR"},
+	{ID: 322, Name: "rule_reverse_shell", ReasonFamily: "WAF_RCE"},
+	{ID: 323, Name: "rule_persistence", ReasonFamily: "WAF_RCE"},
+	{ID: 324, Name: "rule_rootkit_artifacts", ReasonFamily: "WAF_RCE"},
+	{ID: 325, Name: "rule_lolbin", ReasonFamily: "WAF_RCE"},
+	{ID: 326, Name: "rule_java_deserialize", ReasonFamily: "WAF_RCE"},
+	{ID: 327, Name: "rule_coinminer", ReasonFamily: "WAF_RCE"},
 	// 328: block since 2026-12-27 (ban held) for its Log4Shell-only tags (JNDI,
 	// DEFAULT_VAL, LOWER, UPPER, RESOLVED, DEEP); NESTED / ENV / SYS / MAIN / DATE / BASE64
 	// stay logonly at ANY mode (cfm_waf.lua LOG4SHELL_LOGONLY_TAGS): template
 	// syntax a cleared customer can send, in a high-risk armed family.
-	{ID: 328, Name: "rule_log4shell", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 329, Name: "rule_php_object_injection", ReasonFamily: "WAF_RCE", DefaultMode: "block"},
+	{ID: 328, Name: "rule_log4shell", ReasonFamily: "WAF_CVE"},
+	{ID: 329, Name: "rule_php_object_injection", ReasonFamily: "WAF_RCE"},
 	// 333: rule 329's object with a wordpress_logged_in_ cookie (tag
 	// :WP_LOGGED_IN). The cookie used to skip 329, a free bypass (any client
 	// can send it); a logonly shadow 2026-12-05..07 saw 0 hits. Block since
 	// 2026-12-07, edge 403 only: the ban is held per rule (a real admin
 	// request is the FP to fear). Deferred to the late group.
-	{ID: 333, Name: "rule_php_object_injection_wp_cookie", ReasonFamily: "WAF_RCE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 333, Name: "rule_php_object_injection_wp_cookie", ReasonFamily: "WAF_RCE"},
 	// 334: sqlmap / scanner SQLi shapes past 301 / 309 / 319's value-break
 	// guard (2026-12-21 fleet read: 9 597 matches, 0 legitimate). challenge_v2
 	// since 2026-12-22, after a 24 h burn-in with 0 legitimate hits; its own
 	// family, with no block rule, so it arms nothing.
-	{ID: 334, Name: "rule_sqli_shape", ReasonFamily: "WAF_SQLI_SHAPE", DefaultMode: "challenge_v2"},
+	{ID: 334, Name: "rule_sqli_shape", ReasonFamily: "WAF_SQLI_SHAPE"},
 	// 335: scanner probe markers (OAST canary hosts, SSTI arithmetic, Vite
 	// dev-server paths, an absolute sensitive file as a query value) and
 	// 336: scanner User-Agents rule 201 does not know (2026-12-21 fleet
@@ -196,8 +195,8 @@ var wafRuleIDs = []WAFRule{
 	// burn-in; 335's OAST and SSTI_ARITH stay logonly at ANY mode (cfm_waf.lua
 	// PROBE_LOGONLY_TAGS), since real crawlers follow links a scanner left
 	// them in. Their own families, with no block rule, so they arm nothing.
-	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE", DefaultMode: "challenge_v2"},
-	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA", DefaultMode: "challenge_v2"},
+	{ID: 335, Name: "rule_probe_marker", ReasonFamily: "WAF_PROBE"},
+	{ID: 336, Name: "rule_scanner_ua", ReasonFamily: "WAF_SCANNER_UA"},
 	// 337: a request from a Cloudflare address that names no real client
 	// (no CF-Connecting-IP, the Workers placeholder 2a06:98c0:3600::103, or
 	// another Cloudflare address): Workers used as a rotating proxy pool
@@ -205,28 +204,28 @@ var wafRuleIDs = []WAFRule{
 	// mixed with real Worker-hosted services). Logonly measurement, recorded
 	// last; its own family, with no block rule, so it arms nothing (and the
 	// sink refuses to ban a trusted-proxy address anyway).
-	{ID: 337, Name: "rule_cf_noclient", ReasonFamily: "WAF_CF_NOCLIENT", DefaultMode: "logonly"},
+	{ID: 337, Name: "rule_cf_noclient", ReasonFamily: "WAF_CF_NOCLIENT"},
 
 	// 4xx upload / malware
-	{ID: 401, Name: "rule_upload_filename", ReasonFamily: "WAF_UPLOAD_FNAME", DefaultMode: "block"},
-	{ID: 402, Name: "rule_upload_content", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block"},
-	{ID: 403, Name: "rule_upload_obfuscation", ReasonFamily: "WAF_UPLOAD_OBFUSCATION", DefaultMode: "challenge_v2"},
-	{ID: 404, Name: "rule_php_webshell_body", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "challenge_v2"},
-	{ID: 405, Name: "rule_script_obfuscation", ReasonFamily: "WAF_SCRIPT_OBFUSCATION", DefaultMode: "challenge_v2"},
-	{ID: 410, Name: "rule_webshell_path", ReasonFamily: "WAF_WEBSHELL", DefaultMode: "challenge_v2"},
-	{ID: 411, Name: "rule_webshell_ping", ReasonFamily: "WAF_WEBSHELL", DefaultMode: "challenge_v2"},
-	{ID: 412, Name: "rule_polyglot_upload", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "challenge_v2"},
-	{ID: 413, Name: "rule_webshell_path_known", ReasonFamily: "WAF_WEBSHELL", DefaultMode: "block"},
+	{ID: 401, Name: "rule_upload_filename", ReasonFamily: "WAF_UPLOAD_FNAME"},
+	{ID: 402, Name: "rule_upload_content", ReasonFamily: "WAF_UPLOAD_CONTENT"},
+	{ID: 403, Name: "rule_upload_obfuscation", ReasonFamily: "WAF_UPLOAD_OBFUSCATION"},
+	{ID: 404, Name: "rule_php_webshell_body", ReasonFamily: "WAF_PHP_WEBSHELL_BODY"},
+	{ID: 405, Name: "rule_script_obfuscation", ReasonFamily: "WAF_SCRIPT_OBFUSCATION"},
+	{ID: 410, Name: "rule_webshell_path", ReasonFamily: "WAF_WEBSHELL"},
+	{ID: 411, Name: "rule_webshell_ping", ReasonFamily: "WAF_WEBSHELL"},
+	{ID: 412, Name: "rule_polyglot_upload", ReasonFamily: "WAF_UPLOAD_CONTENT"},
+	{ID: 413, Name: "rule_webshell_path_known", ReasonFamily: "WAF_WEBSHELL"},
 	// 414: PHP webshell hidden inside an uploaded .zip (ZIP entry-name scan).
 	// Shares the WAF_UPLOAD_FNAME family with 401 so it inherits that family's
 	// block + waf_security autoblock intent. Scoped to Joomla asset uploads
 	// (option=com_ + task=asset.upload*), where a php-bearing zip is never
 	// legitimate — so it ships at `block`.
-	{ID: 414, Name: "rule_upload_archive_php", ReasonFamily: "WAF_UPLOAD_FNAME", DefaultMode: "block"},
+	{ID: 414, Name: "rule_upload_archive_php", ReasonFamily: "WAF_UPLOAD_FNAME"},
 	// 415: 402's openers in each uploaded file, whole. Block since 2026-11-24
 	// (7-day burn-in: one hit, a .png carrying <?php through Bricksforge's
 	// upload; 0 FP), ban held: WAF_UPLOAD_CONTENT is armed by 402.
-	{ID: 415, Name: "rule_upload_content_deep", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 415, Name: "rule_upload_content_deep", ReasonFamily: "WAF_UPLOAD_CONTENT"},
 	// A POST / PUT / PATCH body that is a PHP file (opens with
 	// <?php / <?=, or a GIF header and one), whatever its Content-Type
 	// says. A php://input dropper's upload (dmkomotinis.gr's up.php took
@@ -235,7 +234,7 @@ var wafRuleIDs = []WAFRule{
 	// burn-in: 289 hits, the PHPUnit eval-stdin.php sweep and a PUT
 	// dropper); its ban, held through a burn-in, is armed since 2026-11-24
 	// (74 hits / 66 IPs in 5.5 days on 8 nodes, all datacenter, 0 GR/CY).
-	{ID: 416, Name: "rule_php_file_body", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "block"},
+	{ID: 416, Name: "rule_php_file_body", ReasonFamily: "WAF_PHP_WEBSHELL_BODY"},
 	// 404's scorer over the whole body the edge read (32 KB), when 404's
 	// 2 KB head scored nothing: PHP saved through a form field (a plugin
 	// editor, a file manager's put, a webshell's own editor) past the head
@@ -243,7 +242,7 @@ var wafRuleIDs = []WAFRule{
 	// saved through an editor is scored too. Block since 2026-11-24 (7-day
 	// burn-in: 5 hits, every one an attacker; 0 FP), ban held so such a save
 	// is a 403, never a 6 h ban.
-	{ID: 417, Name: "rule_php_webshell_body_deep", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 417, Name: "rule_php_webshell_body_deep", ReasonFamily: "WAF_PHP_WEBSHELL_BODY"},
 	// 418 / 419: cfm-edge's body facts ($cfm_body_facts, ngx_cfm), the whole
 	// body as PHP reads it. Logonly shadow from 2026-12-16 (docs/edge-body-facts.md):
 	// 418 PHP context, or a call next to a superglobal (2026-12-16), in a body with a marker past the 32 KB the
@@ -258,13 +257,13 @@ var wafRuleIDs = []WAFRule{
 	// code editor's save, which no longer counts; the replay of every node's
 	// facts (5.2 M lines) left 0. Ban held: WAF_PHP_WEBSHELL_BODY is armed by
 	// 416.
-	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 419, Name: "rule_body_facts_disguise", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 418, Name: "rule_body_facts_past", ReasonFamily: "WAF_PHP_WEBSHELL_BODY"},
+	{ID: 419, Name: "rule_body_facts_disguise", ReasonFamily: "WAF_UPLOAD_CONTENT"},
 	// 420: the facts' glued=1 (cfm-edge from 2026-12-23), the body's own
 	// multipart delimiter inside an uploaded file: PHP may read other parts
 	// than the ones 418 / 419 judged. No sender's own delimiter stands there,
 	// so it blocks from the start; ban held, as 419's.
-	{ID: 420, Name: "rule_body_facts_glued", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 420, Name: "rule_body_facts_glued", ReasonFamily: "WAF_UPLOAD_CONTENT"},
 	// 421 to 425 (WAF_DROPPER), 430, 432, 433 and 435 intentionally skipped, as
 	// are 503 (WAF_ADMIN_XSCREEN), 610 (WAF_RANGE_ABUSE) and 611 (WAF_BAD_UTF8)
 	// below: removed 2026-12-27 (CHANGELOG "Removed"). Do not reuse the ids.
@@ -273,38 +272,38 @@ var wafRuleIDs = []WAFRule{
 	// (configs/cfm-waf.rules, scope: whole); the Lua reads the 32 KB it has.
 	// A block promotion must set HoldAutoblock or arm it on purpose:
 	// WAF_UPLOAD_CONTENT is armed by 402.
-	{ID: 426, Name: "rule_upload_content_whole", ReasonFamily: "WAF_UPLOAD_CONTENT", DefaultMode: "logonly"},
+	{ID: 426, Name: "rule_upload_content_whole", ReasonFamily: "WAF_UPLOAD_CONTENT"},
 	// 431, 434 and 436: challenge_v2 since 2026-12-27 (logonly before). The
 	// family is high-risk, so a cleared client's hit is a block
 	// (post_clearance_action), which waf_security would ban for: held, as that
 	// client may be a logged-in user pasting code.
-	{ID: 431, Name: "rule_php_char_pool_obfuscation", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2", HoldAutoblock: true},
-	{ID: 434, Name: "rule_php_superglobal_callable", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2", HoldAutoblock: true},
-	{ID: 436, Name: "rule_php_decode_chain", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2", HoldAutoblock: true},
-	{ID: 437, Name: "rule_php_encoded_opener", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "challenge_v2"},
+	{ID: 431, Name: "rule_php_char_pool_obfuscation", ReasonFamily: "WAF_BACKDOOR"},
+	{ID: 434, Name: "rule_php_superglobal_callable", ReasonFamily: "WAF_BACKDOOR"},
+	{ID: 436, Name: "rule_php_decode_chain", ReasonFamily: "WAF_BACKDOOR"},
+	{ID: 437, Name: "rule_php_encoded_opener", ReasonFamily: "WAF_BACKDOOR"},
 	// 438: a base64 `<?php` opener in a POST body. Block since 2026-11-17
 	// (14 hits a week, all exploits: Bricks, WP Project Manager), armed with
 	// WAF_BACKDOOR. Still logonly on the pre-auth admin-ajax / admin-post
 	// surface (WPCode saves send it) and off on the rest of /wp-admin/.
-	{ID: 438, Name: "rule_php_encoded_opener_b64", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "block"},
-	{ID: 439, Name: "rule_php_numeric_xor_obfuscation", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "logonly"},
+	{ID: 438, Name: "rule_php_encoded_opener_b64", ReasonFamily: "WAF_BACKDOOR"},
+	{ID: 439, Name: "rule_php_numeric_xor_obfuscation", ReasonFamily: "WAF_BACKDOOR"},
 	// 440: the fake-plugin dropper's download / run command on its own PHP
 	// file (vol2.gr, 2026-11-04). WAF_BACKDOOR's first block rule. Its ban is
 	// held through a burn-in: `task=run` on any plugin PHP is enough, and a
 	// page can make a visitor's browser send it (an <img> src).
-	{ID: 440, Name: "rule_plugin_dropper_cmd", ReasonFamily: "WAF_BACKDOOR", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 440, Name: "rule_plugin_dropper_cmd", ReasonFamily: "WAF_BACKDOOR"},
 
 	// 5xx auth abuse
-	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "challenge_v2"},
-	{ID: 502, Name: "rule_auth_wp_checks", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "challenge_v2"},
+	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},
+	{ID: 502, Name: "rule_auth_wp_checks", ReasonFamily: "WAF_AUTH_BURST"},
 	// 503 intentionally skipped: removed 2026-12-27 (see 421 above).
-	{ID: 510, Name: "rule_xmlrpc_multicall", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "block"},
+	{ID: 510, Name: "rule_xmlrpc_multicall", ReasonFamily: "WAF_AUTH_BURST"},
 	// 511: every pingback.ping is a 403, but its ban is held: WordPress itself
 	// sends one when a post links to our site, and at threshold 1 that banned
 	// the sender's shared hosting server fleet-wide (35 of ~680 hits, fleet
 	// review 2026-10-15). 510 and 512 keep the family's autoblock.
-	{ID: 511, Name: "rule_xmlrpc_pingback", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 512, Name: "rule_xmlrpc_post_burst", ReasonFamily: "WAF_AUTH_BURST", DefaultMode: "block"},
+	{ID: 511, Name: "rule_xmlrpc_pingback", ReasonFamily: "WAF_AUTH_BURST"},
+	{ID: 512, Name: "rule_xmlrpc_post_burst", ReasonFamily: "WAF_AUTH_BURST"},
 	// 520 intentionally skipped: the SP Page Builder contact-form mail-relay
 	// rule (2026-10-06), removed 2026-10-08 (CHANGELOG "Removed").
 	// 530: a WooCommerce add-to-cart GET from a crawler or from a browser UA
@@ -313,63 +312,63 @@ var wafRuleIDs = []WAFRule{
 	// a named in-app browser's): the Lua clamps CRAWLER, XSITE and in-app to
 	// logonly. Every tag is client-authored, so no block rule and the family
 	// is never armed for waf_security (a challenge tier never feeds it).
-	{ID: 530, Name: "rule_wc_cart_get_crawl", ReasonFamily: "WAF_CART_CRAWL", DefaultMode: "challenge_v2"},
+	{ID: 530, Name: "rule_wc_cart_get_crawl", ReasonFamily: "WAF_CART_CRAWL"},
 	// 531: the same crawl on the wishlist link (?add_to_wishlist=<id>, YITH
 	// WooCommerce Wishlist), 530's detector and tags. Logonly through burn-in;
 	// like 530, never a block rule.
-	{ID: 531, Name: "rule_wc_wishlist_get_crawl", ReasonFamily: "WAF_WISHLIST_CRAWL", DefaultMode: "logonly"},
+	{ID: 531, Name: "rule_wc_wishlist_get_crawl", ReasonFamily: "WAF_WISHLIST_CRAWL"},
 
 	// 6xx header / protocol anomaly
-	{ID: 601, Name: "rule_ctrl_chars", ReasonFamily: "WAF_CTRL_CHARS", DefaultMode: "challenge_v2"},
-	{ID: 602, Name: "rule_ip_host", ReasonFamily: "WAF_IP_HOST", DefaultMode: "challenge_v2"},
-	{ID: 603, Name: "rule_header_vulns", ReasonFamily: "WAF_HEADER_VULN", DefaultMode: "challenge_v2"},
-	{ID: 604, Name: "rule_content_type_anomaly", ReasonFamily: "WAF_CT_ANOMALY", DefaultMode: "challenge_v2"},
-	{ID: 605, Name: "rule_crlf_injection", ReasonFamily: "WAF_CRLF", DefaultMode: "challenge_v2"},
-	{ID: 606, Name: "rule_http_smuggling", ReasonFamily: "WAF_HTTP_SMUGGLING", DefaultMode: "challenge_v2"},
-	{ID: 607, Name: "rule_exploit_methods", ReasonFamily: "WAF_EXPLOIT_METHOD", DefaultMode: "challenge_v2"},
-	{ID: 608, Name: "rule_smuggling_cl", ReasonFamily: "WAF_HTTP_SMUGGLING", DefaultMode: "challenge_v2"},
-	{ID: 609, Name: "rule_header_flood", ReasonFamily: "WAF_HEADER_FLOOD", DefaultMode: "challenge_v2"},
+	{ID: 601, Name: "rule_ctrl_chars", ReasonFamily: "WAF_CTRL_CHARS"},
+	{ID: 602, Name: "rule_ip_host", ReasonFamily: "WAF_IP_HOST"},
+	{ID: 603, Name: "rule_header_vulns", ReasonFamily: "WAF_HEADER_VULN"},
+	{ID: 604, Name: "rule_content_type_anomaly", ReasonFamily: "WAF_CT_ANOMALY"},
+	{ID: 605, Name: "rule_crlf_injection", ReasonFamily: "WAF_CRLF"},
+	{ID: 606, Name: "rule_http_smuggling", ReasonFamily: "WAF_HTTP_SMUGGLING"},
+	{ID: 607, Name: "rule_exploit_methods", ReasonFamily: "WAF_EXPLOIT_METHOD"},
+	{ID: 608, Name: "rule_smuggling_cl", ReasonFamily: "WAF_HTTP_SMUGGLING"},
+	{ID: 609, Name: "rule_header_flood", ReasonFamily: "WAF_HEADER_FLOOD"},
 	// 610 and 611 intentionally skipped: removed 2026-12-27 (see 421 above).
 	// Fetch-metadata missing (headless / automation "Sec-Fetch tell") — Track-2
 	// Stage 1b. logonly SHADOW: no edge-block rule, so its WAF_FETCH_METADATA
 	// family stays un-armed in waf_security (WAFFamilyHasBlockRule == false).
-	{ID: 612, Name: "rule_fetch_metadata_missing", ReasonFamily: "WAF_FETCH_METADATA", DefaultMode: "logonly"},
+	{ID: 612, Name: "rule_fetch_metadata_missing", ReasonFamily: "WAF_FETCH_METADATA"},
 	// 613: more than one Content-Type line (block since 2026-12-22). Edge 403
 	// only: the ban is held, no attack is proven by the header alone. The
 	// family is armed by this block rule, so 604 (a challenge) would ban if it
 	// were promoted to block: hold it then.
-	{ID: 613, Name: "rule_content_type_repeated", ReasonFamily: "WAF_CT_ANOMALY", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 613, Name: "rule_content_type_repeated", ReasonFamily: "WAF_CT_ANOMALY"},
 
 	// 7xx SSRF
-	{ID: 701, Name: "rule_ssrf", ReasonFamily: "WAF_SSRF", DefaultMode: "challenge_v2"},
-	{ID: 702, Name: "rule_c2_tunnel", ReasonFamily: "WAF_C2", DefaultMode: "challenge_v2"},
+	{ID: 701, Name: "rule_ssrf", ReasonFamily: "WAF_SSRF"},
+	{ID: 702, Name: "rule_c2_tunnel", ReasonFamily: "WAF_C2"},
 
 	// 8xx info disclosure / debug
-	{ID: 801, Name: "rule_debug_toggles", ReasonFamily: "WAF_DEBUG_TOGGLE", DefaultMode: "challenge_v2"},
+	{ID: 801, Name: "rule_debug_toggles", ReasonFamily: "WAF_DEBUG_TOGGLE"},
 
 	// 10xxx named-vulnerability (CVE) detectors — see WAF_CVE.md.
-	{ID: 10001, Name: "rule_cve_simple_file_list_upload", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10002, Name: "rule_cve_joomla_jce_profile_import", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10003, Name: "rule_cve_ninja_forms_fu_upload", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10004, Name: "rule_cve_litespeed_hash_privesc", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10005, Name: "rule_cve_revslider", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10006, Name: "rule_cve_w3tc", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10001, Name: "rule_cve_simple_file_list_upload", ReasonFamily: "WAF_CVE"},
+	{ID: 10002, Name: "rule_cve_joomla_jce_profile_import", ReasonFamily: "WAF_CVE"},
+	{ID: 10003, Name: "rule_cve_ninja_forms_fu_upload", ReasonFamily: "WAF_CVE"},
+	{ID: 10004, Name: "rule_cve_litespeed_hash_privesc", ReasonFamily: "WAF_CVE"},
+	{ID: 10005, Name: "rule_cve_revslider", ReasonFamily: "WAF_CVE"},
+	{ID: 10006, Name: "rule_cve_w3tc", ReasonFamily: "WAF_CVE"},
 	// 10007's ban is held since 2026-12-27 (operator: the 403 is enough for a
 	// read of the plugin's REST routes).
-	{ID: 10007, Name: "rule_cve_post_smtp", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 10008, Name: "rule_cve_fusion_builder", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10009, Name: "rule_cve_kirki_forgot_password", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10010, Name: "rule_cve_gf_multi_uploader", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10011, Name: "rule_cve_wp2shell", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10012, Name: "rule_cve_woocommerce_payments", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10013, Name: "rule_cve_gravity_smtp", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10014, Name: "rule_cve_sppagebuilder_upload", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10007, Name: "rule_cve_post_smtp", ReasonFamily: "WAF_CVE"},
+	{ID: 10008, Name: "rule_cve_fusion_builder", ReasonFamily: "WAF_CVE"},
+	{ID: 10009, Name: "rule_cve_kirki_forgot_password", ReasonFamily: "WAF_CVE"},
+	{ID: 10010, Name: "rule_cve_gf_multi_uploader", ReasonFamily: "WAF_CVE"},
+	{ID: 10011, Name: "rule_cve_wp2shell", ReasonFamily: "WAF_CVE"},
+	{ID: 10012, Name: "rule_cve_woocommerce_payments", ReasonFamily: "WAF_CVE"},
+	{ID: 10013, Name: "rule_cve_gravity_smtp", ReasonFamily: "WAF_CVE"},
+	{ID: 10014, Name: "rule_cve_sppagebuilder_upload", ReasonFamily: "WAF_CVE"},
 	// 10015 intentionally skipped: the never-released, then removed vBulletin
 	// runMaths CVE-2026-61511 block rule (see WAF_CVE.md "Removed").
-	{ID: 10016, Name: "rule_cve_elementor_pro_form_upload", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10016, Name: "rule_cve_elementor_pro_form_upload", ReasonFamily: "WAF_CVE"},
 	// 10017: CVE-2026-87902, WordPress core page-template traversal — a
 	// `pagename` query var (GET or POST) carrying a `..` segment. Armed.
-	{ID: 10017, Name: "rule_cve_wp_pagename_traversal", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10017, Name: "rule_cve_wp_pagename_traversal", ReasonFamily: "WAF_CVE"},
 	// 10018 / 10019 / 10020: CVE-2026-19632, TranslatePress <= 3.3.1 unauth
 	// account takeover. 10018 = `trp-edit-translation` on a password-reset
 	// request without a WordPress login (armed); 10020 = the same request WITH
@@ -380,9 +379,9 @@ var wafRuleIDs = []WAFRule{
 	// a 6 h ban of the office IP is the wrong answer. 10019 was held the same
 	// way (a translator whose login expired with the editor open) and is
 	// armed since 2026-11-17: 87 hits in 7 days on 8 nodes, all datacenter.
-	{ID: 10018, Name: "rule_cve_translatepress_reset_preview", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10019, Name: "rule_cve_translatepress_id_lookup", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10020, Name: "rule_cve_translatepress_reset_preview_authed", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10018, Name: "rule_cve_translatepress_reset_preview", ReasonFamily: "WAF_CVE"},
+	{ID: 10019, Name: "rule_cve_translatepress_id_lookup", ReasonFamily: "WAF_CVE"},
+	{ID: 10020, Name: "rule_cve_translatepress_reset_preview_authed", ReasonFamily: "WAF_CVE"},
 	// 10021 / 10022: CVE-2026-109618 (and the OOM producer of
 	// CVE-2026-109619), PHP core RCE via out-of-memory in the startup
 	// multipart parse. 10021 (armed) = a part with too many headers, too many
@@ -390,8 +389,8 @@ var wafRuleIDs = []WAFRule{
 	// another. 10022 = a multipart
 	// POST with no Content-Length on a streaming location: edge block with
 	// its autoblock held, since a streaming upload client sends it too.
-	{ID: 10021, Name: "rule_cve_php_multipart_oom", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10022, Name: "rule_cve_php_multipart_no_length", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10021, Name: "rule_cve_php_multipart_oom", ReasonFamily: "WAF_CVE"},
+	{ID: 10022, Name: "rule_cve_php_multipart_no_length", ReasonFamily: "WAF_CVE"},
 	// 10023 / 10024: CVE-2026-109619 as the PHP2Shell tool exploits it (it
 	// passed 10021). 10023 (armed) = the tool's User-Agent or boundary.
 	// 10024 (armed) = a PHP_SESSION_UPLOAD_PROGRESS multipart field without a
@@ -399,8 +398,8 @@ var wafRuleIDs = []WAFRule{
 	// Sec-Fetch-Site; logonly with both (a browser's own form, also from a
 	// www./sibling host) or with Origin "null", no Referer and a same-origin
 	// / same-site Sec-Fetch-Site (Referrer-Policy: no-referrer).
-	{ID: 10023, Name: "rule_cve_php2shell_tool", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10024, Name: "rule_cve_php_upload_progress", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10023, Name: "rule_cve_php2shell_tool", ReasonFamily: "WAF_CVE"},
+	{ID: 10024, Name: "rule_cve_php_upload_progress", ReasonFamily: "WAF_CVE"},
 	// 10025 / 10026: CVE-2026-1844 / CVE-2026-1841 / CVE-2026-109987,
 	// PixelYourSite unauth stored XSS. The plugin stores the traffic source,
 	// landing page and UTMs of a Store API checkout in the WooCommerce order
@@ -410,8 +409,8 @@ var wafRuleIDs = []WAFRule{
 	// 10026 = the same in the session copies it takes from the raw request
 	// path, the Referer's host and the utm_* query: request parts every site
 	// sees, so edge block with its autoblock held.
-	{ID: 10025, Name: "rule_cve_pixelyoursite_xss", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10026, Name: "rule_cve_pixelyoursite_session_xss", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10025, Name: "rule_cve_pixelyoursite_xss", ReasonFamily: "WAF_CVE"},
+	{ID: 10026, Name: "rule_cve_pixelyoursite_session_xss", ReasonFamily: "WAF_CVE"},
 	// 10027 / 10028: CVE-2026-48356 "PolyShell", Magento unauth file upload
 	// through a cart item's custom option file_info. 10027 (armed) =
 	// custom_options + file_info + base64_encoded_data in a cart-save request
@@ -421,19 +420,19 @@ var wafRuleIDs = []WAFRule{
 	// did not hold whole, an XML entity, an unreadable encoding): edge block
 	// with its autoblock held. It also logs (logonly) the same names on a
 	// route that saves no cart, where no file is written.
-	{ID: 10027, Name: "rule_cve_magento_polyshell", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
-	{ID: 10028, Name: "rule_cve_magento_polyshell_unseen", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10027, Name: "rule_cve_magento_polyshell", ReasonFamily: "WAF_CVE"},
+	{ID: 10028, Name: "rule_cve_magento_polyshell_unseen", ReasonFamily: "WAF_CVE"},
 	// 10029: CVE-2026-67282, Fabrik (Joomla) list-filter eval RCE: an
 	// `[eval]` index set on a Fabrik request field. Block since 2026-11-17
 	// (14 days on 8 nodes: EVAL_ZERO only from real users, EVAL_ARG only
 	// from the attacker); armed, so the first probe bans before a payload.
-	{ID: 10029, Name: "rule_cve_fabrik_listfilter_eval", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10029, Name: "rule_cve_fabrik_listfilter_eval", ReasonFamily: "WAF_CVE"},
 	// 10030: Drupal render-array callback keys sent as request data:
 	// CVE-2026-108097 (SA-CORE-2026-014, #region_callback) and CVE-2018-7600
 	// (Drupalgeddon2, #post_render / #pre_render / #lazy_builder /
 	// #access_callback). Drupal builds those keys server-side; a 7-day read of
 	// all 8 edge nodes found them only in attacks. Armed.
-	{ID: 10030, Name: "rule_cve_drupal_render_callback", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10030, Name: "rule_cve_drupal_render_callback", ReasonFamily: "WAF_CVE"},
 	// 10031 / 10032 / 10033: the request shapes of the php-src advisories of
 	// 2026-11-19. Logonly burn-in 2026-11-21..28 (8 nodes, no exploit shape
 	// seen), then block with the ban held per rule: an edge 403, no
@@ -446,9 +445,9 @@ var wafRuleIDs = []WAFRule{
 	// body that leaves bytes PHP never reads (GARBLED_STOP,
 	// BOUNDARY_TOO_LARGE, and NO_BOUNDARY since 2026-12-14;
 	// GARBLED_STOP_SMALL stays logonly).
-	{ID: 10031, Name: "rule_cve_php_fpm_smuggle", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 10032, Name: "rule_cve_php_oversized_auth", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 10033, Name: "rule_cve_php_multipart_desync", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10031, Name: "rule_cve_php_fpm_smuggle", ReasonFamily: "WAF_CVE"},
+	{ID: 10032, Name: "rule_cve_php_oversized_auth", ReasonFamily: "WAF_CVE"},
+	{ID: 10033, Name: "rule_cve_php_multipart_desync", ReasonFamily: "WAF_CVE"},
 	// 10034 / 10035: CVE-2026-125812, WP Rocket < 3.24.2 unauth RCE through
 	// the page beacon. 10034 = POST admin-ajax.php action=rocket_beacon whose results
 	// JSON carries a preconnect_external_domain entry that is not a bare
@@ -460,26 +459,26 @@ var wafRuleIDs = []WAFRule{
 	// browser's shape is 10034 too (OVERSIZE). 10035 =
 	// beacon JSON the edge could not decode (UNPARSED), or a body cut inside
 	// results, the large legitimate beacon's shape (OVERSIZE_RESULTS); logonly.
-	{ID: 10034, Name: "rule_cve_wp_rocket_beacon", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
-	{ID: 10035, Name: "rule_cve_wp_rocket_beacon_unseen", ReasonFamily: "WAF_CVE", DefaultMode: "logonly"},
+	{ID: 10034, Name: "rule_cve_wp_rocket_beacon", ReasonFamily: "WAF_CVE"},
+	{ID: 10035, Name: "rule_cve_wp_rocket_beacon_unseen", ReasonFamily: "WAF_CVE"},
 	// 10036: Sneeit Framework unauth RCE (call_user_func on the request's
 	// `callback`): action sneeit_articles_pagination (CVE-2025-6389, <= 8.3) or
 	// sneeit_compact_menu_mega_content (CVE-2026-106125, <= 8.7) with a
 	// `callback` naming a dangerous PHP/WordPress function. Blocks since
 	// 2026-12-06, edge 403 only: the ban is held per rule (deny, no autoblock).
-	{ID: 10036, Name: "rule_cve_sneeit_callback", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10036, Name: "rule_cve_sneeit_callback", ReasonFamily: "WAF_CVE"},
 	// 10037: CVE-2023-23752, Joomla! 4.0.0-4.2.7 API access-check bypass: a
 	// `public` query key on /api/index.php/ (INDEX) or a root /api/v1/config|users
 	// path (SEF, logonly in code). INDEX blocks since 2026-12-04, edge 403 only:
 	// the ban is held per rule (fleet decision: deny, no autoblock).
-	{ID: 10037, Name: "rule_cve_joomla_api_public", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10037, Name: "rule_cve_joomla_api_public", ReasonFamily: "WAF_CVE"},
 	// 10038: CVE-2024-34102 "CosmicSting", Magento 2.3.1 .. 2.4.7 unauth
 	// XXE through nested deserialization: a `sourceData` key in a web API
 	// call's input (SOURCE_DATA), an XML entity declaration or external DTD
 	// in a REST body (XML_ENTITY / XML_DTD), or a cut body on the guest /
 	// customer cart routes (OVERSIZE). Block since 2026-12-27 after a logonly
 	// burn-in that saw only attacks; the ban is held per rule.
-	{ID: 10038, Name: "rule_cve_magento_cosmicsting", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10038, Name: "rule_cve_magento_cosmicsting", ReasonFamily: "WAF_CVE"},
 	// 10039: CVE-2025-54236 "SessionReaper", Magento unauth nested
 	// deserialization that loads an uploaded PHP session file. Stage 1 on the
 	// customer address file upload: a `sess_` file name (SESSION_FILE), a PHP
@@ -488,18 +487,18 @@ var wafRuleIDs = []WAFRule{
 	// stage 2, a sessionConfig key in a web API call (SESSION_CONFIG). Block
 	// (armed) for SESSION_FILE / OVERSIZE, in BURNIN_ENFORCE_IDS;
 	// SESSION_OBJECT / SESSION_CONFIG are rule 10041's. Runs before rule 329.
-	{ID: 10039, Name: "rule_cve_magento_sessionreaper", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10039, Name: "rule_cve_magento_sessionreaper", ReasonFamily: "WAF_CVE"},
 	// 10040: 10039's OTHER_ROUTE (a `sess_` file part holding a PHP object
 	// off the address file upload route). Edge 403 with the ban held per
 	// rule: a host admin moving real session files would match. Late, with
 	// the held rules; in BURNIN_ENFORCE_IDS.
-	{ID: 10040, Name: "rule_cve_magento_sessionreaper_elsewhere", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10040, Name: "rule_cve_magento_sessionreaper_elsewhere", ReasonFamily: "WAF_CVE"},
 	// 10041: 10039's SESSION_OBJECT / SESSION_CONFIG (an object in a file
 	// part on the upload route; a sessionConfig key in a web API call).
 	// Logonly burn-in 2026-12-05..07, every hit an attack; block since
 	// 2026-12-07, edge 403 only: the ban is held per rule. Detected in
 	// 10039's pass, recorded late with the held rules; in BURNIN_ENFORCE_IDS.
-	{ID: 10041, Name: "rule_cve_magento_sessionreaper_held", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10041, Name: "rule_cve_magento_sessionreaper_held", ReasonFamily: "WAF_CVE"},
 	// 10042: 10011's OVERSIZE (CVE-2026-63030, wp2shell): a POST to WordPress
 	// core's batch route exactly whose body the edge did not hold whole, the
 	// padding antalaktica.gr was taken with (2026-11-15). A size, not a
@@ -507,21 +506,21 @@ var wafRuleIDs = []WAFRule{
 	// renamed login cookie or an Application Password client sending a large
 	// batch would match). Detected in 10011's step-0 pass, recorded late with
 	// the held rules; in BURNIN_ENFORCE_IDS.
-	{ID: 10042, Name: "rule_cve_wp2shell_oversize", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10042, Name: "rule_cve_wp2shell_oversize", ReasonFamily: "WAF_CVE"},
 	// 10043: vBulletin runMaths() RCE (CVE-2026-61511) on the ajax/render
 	// route: a number field holding an expression (PAGE_FIELD) or a field
 	// calling a name built from digits (PAYLOAD), or a body the edge did
 	// not hold whole (OVERSIZE). Edge 403 only: the ban is
 	// held per rule (its predecessor 10015 was removed for a ban on forum
 	// mathematics). Late, with the held rules; in BURNIN_ENFORCE_IDS.
-	{ID: 10043, Name: "rule_cve_vbulletin_runmaths", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10043, Name: "rule_cve_vbulletin_runmaths", ReasonFamily: "WAF_CVE"},
 	// 10044: Tatsu Builder / Typehub unauthenticated font-zip upload to RCE
 	// (CVE-2021-25094): admin-ajax.php action=add_custom_font with a PHP
 	// name in the zip (PHP_IN_ZIP), or without a WordPress login cookie
 	// (ANON). Edge 403 only: the ban is held per rule (an editor whose login
 	// expired sends the ANON shape). Late, with the held rules; in
 	// BURNIN_ENFORCE_IDS.
-	{ID: 10044, Name: "rule_cve_tatsu_font_upload", ReasonFamily: "WAF_CVE", DefaultMode: "block", HoldAutoblock: true},
+	{ID: 10044, Name: "rule_cve_tatsu_font_upload", ReasonFamily: "WAF_CVE"},
 	// 10045: YOOtheme Pro for Joomla customizer RCE (CVE-2026-154967): the
 	// `call` directive or base64 PHP in the base64 JSON of the `customizer`
 	// field, or a customizer session token of user 0. Armed: the exploit's own
@@ -529,7 +528,25 @@ var wafRuleIDs = []WAFRule{
 	// asking for the token) is challenge_v2 at most, logonly after clearance,
 	// so it bans only where CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block. In
 	// BURNIN_ENFORCE_IDS.
-	{ID: 10045, Name: "rule_cve_yootheme_customizer", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+	{ID: 10045, Name: "rule_cve_yootheme_customizer", ReasonFamily: "WAF_CVE"},
+})
+
+// withWAFModes gives each rule its mode and its held ban (waf_modes_gen.go). 311 has none
+// there: it is the id of a tag that no pattern finds, so the native engine has no rule for
+// it, and its mode stands in the registry and in cfm_waf.lua.
+func withWAFModes(rules []WAFRule) []WAFRule {
+	for i := range rules {
+		if m, ok := wafModes[rules[i].ID]; ok {
+			rules[i].DefaultMode, rules[i].HoldAutoblock = m.mode, m.hold
+		}
+	}
+	return rules
+}
+
+// wafMode is what configs/cfm-waf.rules says of a rule's hit.
+type wafMode struct {
+	mode string
+	hold bool
 }
 
 // wafRuleGroupNames maps the leading digit (id/100) to a human-readable label.

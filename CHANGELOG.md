@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **A WAF rule's mode stands in one place, `configs/cfm-waf.rules`:** `mode` (`disabled`,
+  `logonly`, `challenge_v2`, `block`), `modes` for a part of a rule, and `hold` for a block
+  without a ban. The edge and the daemon both follow it; before, each kept its own copy. No
+  rule changes its mode here, and `/etc/cfm/cfm_waf_config.lua` works as before.
+  **Upgrade cfm-edge first** (engine 16): on an older one every rule goes back to the Lua,
+  with the same verdicts, until cfm-edge is upgraded too.
+- **A held block never takes the ban from another rule.** A block whose ban is held is now
+  always recorded behind the others; before, each such rule had to be placed by hand.
 
 ## 2026.12.28
 

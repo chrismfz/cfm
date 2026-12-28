@@ -2,9 +2,9 @@
 
 The in-path Lua WAF: what it checks, how to run and tune it, why its rules are
 shaped the way they are. The rule list and each rule's default mode live in
-code, not here: `internal/webdetector/waf_rule_ids.go` (Go registry, mirrored
-by `RULE_IDS` and the CFG defaults in `configs/lua/cfm_waf.lua`, parity
-enforced by tests). Read them with `cfm webtop waf rules` or
+code, not here: the ids in `internal/webdetector/waf_rule_ids.go` (Go registry, mirrored
+by `RULE_IDS` in `configs/lua/cfm_waf.lua`, parity enforced by tests), the modes in
+`configs/cfm-waf.rules` ("Promoting a rule"). Read them with `cfm webtop waf rules` or
 `GET /api/v1/waf/rules`. Autoblock of block-tier hits: `docs/waf-autoblock-design.md`.
 CVE rules (10000+): `WAF_CVE.md`.
 
@@ -125,8 +125,28 @@ the hint, look up the rule, decide what to do:
 
 ### Promoting a rule
 
-There is no CLI to change a rule's mode. A rule's mode is its CFG default in
-`cfm_waf.lua`, overridden by the operator file `/etc/cfm/cfm_waf_config.lua`:
+There is no CLI to change a rule's mode. It stands in one place, the rule's own entry in
+`configs/cfm-waf.rules`:
+
+```json
+{"id": 702, "name": "rule_c2_tunnel", "mode": "challenge_v2",
+ "modes": {"RENTRY": "block"}, "hold": true, …}
+```
+
+- `mode`: `disabled`, `logonly`, `challenge_v2` or `block`.
+- `modes`: the mode of a hit by its tag (what stands behind the family in the reason), where
+  one part of a rule is ready and another is not. A tag at or under the rule's `mode` is a
+  cap: it stays there on a node that raises the rule. One above it follows a node that
+  lowers the rule.
+- `hold`: a block is a 403 without a ban (`RULE_<id> = 1` in `[waf_security]` arms it on a
+  node). Its hit is recorded behind every armed block.
+
+After a change: `make waf-modes`, which writes the two files that the edge's Lua
+(`cfm_waf_modes.lua`) and the daemon (`waf_modes_gen.go`) read, then a look at their diff.
+CI fails when they are not what the rules file says. cfm-edge needs engine 16 to read these
+fields; on an older one every rule stays the Lua's.
+
+On one node, the operator file `/etc/cfm/cfm_waf_config.lua` overrides it:
 
 ```lua
 -- /etc/cfm/cfm_waf_config.lua
@@ -151,8 +171,7 @@ edge error log.
 (Until 2026-11-18 nothing read `/etc/cfm/cfm_waf_config.lua`, although the
 docs and release notes pointed there; no node had one.)
 
-Changing a default for the fleet is a code change (Lua CFG default and the Go
-`DefaultMode` together, `TestWAFRuleIDs_DefaultModeLuaParity`).
+Changing a mode for the fleet is a change of the rules file, as above.
 
 **The playbook (don't skip steps):**
 

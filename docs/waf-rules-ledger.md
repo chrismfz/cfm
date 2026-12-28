@@ -9,7 +9,7 @@ or deleted, and write the outcome here in the same change.
 - How a rule works, and its full story: `docs/waf.md` (heuristics, the
   numbered "FP case" studies, the promotion playbook) and `WAF_CVE.md`
   (10xxx). This file points there and does not repeat it.
-- The mode that runs is the one in `configs/lua/cfm_waf.lua`.
+- The mode that runs is the one in `configs/cfm-waf.rules` (`docs/waf.md`, "Promoting a rule").
   `TestWAFRulesLedger` fails when a rule has no row here, when a row's tier is
   not the registry's, or when a verdict is not one of the seven below.
 - The repository is public: no hostname, customer, address or bypass shape in
@@ -39,7 +39,7 @@ rule is written twice. 335 and 336 not before 2026-12-29. Every new block is a
 deleted, show that it can fire (its test sample, "Testing a rule fires" in
 `docs/waf.md`) and which enforcing rule catches the same request.
 
-**Deleting a rule** touches the Lua (`RULE_IDS`, the CFG default, the
+**Deleting a rule** touches the Lua (`RULE_IDS`, its comment in the CFG, the
 detector), `internal/webdetector/waf_rule_ids.go`, its native copy in
 `configs/cfm-waf.rules` if it has one, its tests, and its row here, which
 moves to "Retired". The id is never used again.

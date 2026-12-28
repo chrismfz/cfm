@@ -25,14 +25,13 @@ keeps the rest.)
   long-term CVE coverage). **Never renumber** an id: operators reference them
   in excludes, `RULE_<id>` overrides, dashboards and tickets. `10015` is
   skipped for good (the removed vBulletin rule, §3).
-- **Lua is canonical:** `RULE_IDS` in `configs/lua/cfm_waf.lua` (ids) and its
-  `CFG` table (default modes). **Go mirror:** `wafRuleIDs` in
+- **Ids:** `RULE_IDS` in `configs/lua/cfm_waf.lua`. **Modes and held bans:** the rule's
+  entry in `configs/cfm-waf.rules` (`docs/waf.md`, "Promoting a rule"). **Go mirror:** `wafRuleIDs` in
   `internal/webdetector/waf_rule_ids.go`, every entry
   `ReasonFamily: "WAF_CVE"`.
 - **Parity tests** (`internal/webdetector/waf_rule_ids_test.go`):
-  `TestWAFRuleIDs_LuaParity` (ids) and `TestWAFRuleIDs_DefaultModeLuaParity`
-  (every Go `DefaultMode` equals the Lua `CFG` default; a promotion edits both
-  in the same change).
+  `TestWAFRuleIDs_LuaParity` (ids) and `TestWAFModesAreTheRulesFiles` (the Lua's and
+  Go's modes are the rules file's: `make waf-modes`).
 - **Grouping:** `Group = id / 100`, and `wafRuleGroupNames[100] = "cve"`.
   `TestWAFRuleIDs_GroupingDigits` accepts ids in `10000–99999` **but also
   requires the group to be in `wafRuleGroupNames`, which only has `100`** — so
@@ -998,11 +997,11 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
 ### Step 4 — Go registry mirror (`internal/webdetector/waf_rule_ids.go`)
 
 ```go
-{ID: 10031, Name: "rule_cve_<slug>", ReasonFamily: "WAF_CVE", DefaultMode: "block"},
+{ID: 10031, Name: "rule_cve_<slug>", ReasonFamily: "WAF_CVE"},
 ```
 
-`DefaultMode` must equal the Lua `CFG` default
-(`TestWAFRuleIDs_DefaultModeLuaParity`); a later promotion edits both.
+Its `mode` (and `hold`, step 5) goes into its entry in `configs/cfm-waf.rules`, then
+`make waf-modes`; a later promotion edits it there.
 
 ### Step 5 — Decide autoblock intent in the same change
 
@@ -1010,7 +1009,7 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
 
 - **Exact shape, no legitimate sender** → leave it armed (the common case).
 - **Right to 403, but a ban could land on a legitimate user** → set
-  `HoldAutoblock: true` on its Go entry, note it in the `[waf_security]`
+  `"hold": true` on its entry in `configs/cfm-waf.rules`, note it in the `[waf_security]`
   block of `configs/detectors.conf` (`RULE_<id> = 1` arms it), and place its
   check site late.
 - Never un-arm the family for one rule.
@@ -1022,7 +1021,7 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
   near-miss values, passive probes, legitimate traffic to the same product.
   Add an `_e2e_test.lua` through cfm.lua for a burn-in rule. `make test-lua`.
 - **Go**: `go test ./internal/webdetector/ ./internal/detectors/...`
-  (`TestWAFRuleIDs_LuaParity`, `TestWAFRuleIDs_DefaultModeLuaParity`,
+  (`TestWAFRuleIDs_LuaParity`, `TestWAFModesAreTheRulesFiles`,
   `TestWAFRuleIDs_GroupingDigits`, `TestWAFSecurityFamilyCoverage`, which
   needs no change: `WAF_CVE` stays armed).
 

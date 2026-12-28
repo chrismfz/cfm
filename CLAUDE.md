@@ -602,6 +602,10 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
   case 11.
 
 ### WAF false positives — never "done"
+**A rule's mode, its tags' modes and its held ban stand once, in
+`configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
+there and run `make waf-modes`.
+
 The WAF needs continuous tuning against real apps (Joomla K2 / elFinder
 `cmd=<verb>`, `/.well-known/` DCV, WP migration-plugin imports tripping 402).
 For an import that trips 402 the remedy is an operator-side temporary
@@ -826,13 +830,13 @@ decisions, the body burn-in's `BURNIN_ENFORCE_IDS`).
   the family. (`WAF_WEBSHELL` is armed too: exempt a benign `/c99.php` scanner
   with `ALLOW_UA_CONTAINS`/`ALLOW_NETS` or hold `RULE_413 = 0` rather than
   un-arming the family.)
-- **Lua↔Go id AND mode parity are enforced.** A new `10xxx` id needs matching
+- **Lua↔Go id parity is enforced, and a mode stands once.** A new `10xxx` id needs matching
   entries in `configs/lua/cfm_waf.lua` `RULE_IDS` **and**
   `internal/webdetector/waf_rule_ids.go` (`TestWAFRuleIDs_LuaParity`), plus
-  positive+negative Lua tests. A promotion/demotion edits the Lua CFG default
-  **and** the Go `DefaultMode` in the same change
-  (`TestWAFRuleIDs_DefaultModeLuaParity`): the Lua CFG is what runs, but
-  `DefaultMode == "block"` is the `waf_security` arming source.
+  positive+negative Lua tests. A promotion/demotion edits `mode` / `modes` / `hold` of
+  the rule in `configs/cfm-waf.rules`, then `make waf-modes` writes the Lua's and Go's
+  copies (`TestWAFModesAreTheRulesFiles`); never edit those, nor write a default in
+  `cfm_waf.lua`. `mode: block` is the `waf_security` arming source.
 - Key the detector on the exact endpoint/marker, reuse hardened helpers
   (`detect_upload_content`, not a raw `<?php` scan), and decide autoblock
   intent in the same change. **A rule keyed on a request FIELD reads it through
