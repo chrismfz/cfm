@@ -1186,7 +1186,7 @@ whole value or an image, a file under any other path, a post with such a link an
 plugin's events were not read, so they may still come.
 
 **Native:** cfm-edge's engine takes the same three out since version 15 (`ssrf_address`,
-701's rev 2 in `configs/cfm-waf.rules`; stage 1, the Lua decides). An older engine leaves 701
+701's rev 2 in `configs/cfm-waf.rules`; it decides, the Lua behind it). An older engine leaves 701
 out. A change to `ssrf_proto_tag` or `file_link_plain` needs the same one in cfm-edge's
 `modules/cfm_waf/src/ssrf.rs`.
 
@@ -1433,7 +1433,7 @@ armed by 402, and a ban for a real file that quotes PHP would be 6 h;
 (after every armed block rule), so a request 402 or an armed rule also catches
 keeps that rule's headline and ban. Exempt on the same legit-archive
 endpoints as 402. Why straight to block, and the panel ports: "Rule 417".
-cfm-edge's native engine answers it too, in shadow: "Rule 415 is in shadow too",
+cfm-edge's native engine answers it first: "Rule 415",
 under rule 416.
 
 ### Rules 431, 434 and 436 — PHP obfuscation shapes
@@ -1455,8 +1455,8 @@ who pasted code. Set one to 1 to ban.
 | 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
 431 covers hidden decoder names, 436 the literal, hand-rolled form. All three
-also run in cfm-edge's native engine, in shadow ("Rule 434 is in shadow too" and
-"Rules 431 and 436 are in shadow too", under rule 416).
+are cfm-edge's native engine's to answer ("Rule 434" and
+"Rules 431 and 436", under rule 416).
 
 ### Rules 437 / 438 — `rule_php_encoded_opener` (JS `\x` hex-escape) · `rule_php_encoded_opener_b64` (base64)
 
@@ -1488,8 +1488,8 @@ base64 `<?php` there), except that 438 stays `logonly` on the pre-auth
 `block` on 2026-11-17 (14 hits in 7 days, all exploits: Bricks
 `render_element`, WP Project Manager `pm/v2`).
 
-**Source: the Lua decides; the native engine runs in shadow (stage 1, since
-2026-12-24).** "Rules 437 and 438 are in shadow too", under rule 416.
+**Source: cfm-edge's native engine (stage 3 since 2026-12-28), the Lua behind it.**
+"Rules 437 and 438", under rule 416.
 
 The captured radio.php (PDF magic + char-pool + eval loader) trips 431.
 
@@ -1628,8 +1628,8 @@ distinct commands that reached a site none matched a rule (312 to 317 know
 day of virgo's access log (1.74 M lines) held 15, all the attacker's. The rest
 (`?c=id`) have no marker a query rule could use.
 
-Tests for both: `scripts/tests/cfm_waf_nested_shell_test.lua`. Both are in shadow in
-cfm-edge's native engine (stage 1, engine 13, since 2026-12-27; the Lua decides).
+Tests for both: `scripts/tests/cfm_waf_nested_shell_test.lua`. Both are
+cfm-edge's native engine's to answer (engine 13, stage 3 since 2026-12-28), the Lua behind it.
 
 ## Rules 332 and 416 — PHP code in the query, a PHP file as the body
 
@@ -1756,9 +1756,9 @@ domain), since the Host is the client's.
 footprint (a POST over 2 KB to a `*.php` with a `.php` name in its query)
 matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 
-**Source: the Lua decides; the native engine runs in shadow (stage 1, since
-2026-12-21).** cfm-edge's native WAF engine (`cfm edge waf on`, cfm-edge
-`NATIVE-WAF.md`) answers the same question from `configs/cfm-waf.rules`
+**Source: cfm-edge's native engine decides (stage 3, every rule of
+`configs/cfm-waf.rules` since 2026-12-28); the Lua stands behind it.** The engine
+(`cfm edge waf on`, cfm-edge `NATIVE-WAF.md`) answers from `configs/cfm-waf.rules`
 (its `php_file_start` check, the KIND only; the CT class stays the Lua's),
 and `cfm_waf.lua` compares: a disagreement is one `[cfm_waf]
 kind=waf_parity rule=416 lua=<tag|-> native=<tag|->` line in the edge's
@@ -1770,11 +1770,18 @@ worker per 5 minutes it saw any (zero disagreements with zero `compared` is no
 evidence, and neither is `agree` without `both_hit`: two misses agree too). A
 vhost that excludes 416 or runs `critical_only` compares nothing.
 `CFG.native_source` is the switch, per rule (`lua` / `shadow` / `native`); a hit
-counts only for a rule the worker's own set loaded (`cfm_waf_loaded_v1`),
-never on a challenge-resumed POST, and no line means the Lua's answer alone.
+counts only for a rule the worker's own set loaded (`cfm_waf_loaded_v1`), and no line
+means the Lua's answer alone.
 
-**At `native` (stage 3) the engine is asked first.** No rule ships there yet. For a
-rule at `native`:
+**A POST put back after a challenge** never went through nginx's body filter, so
+`$cfm_waf_hits` and `$cfm_body_facts` know nothing of it, or speak of the body of the GET
+that carried it. `cfm.lua` hands the engine the stored body instead (`waf.native_replay`,
+cfm-edge's `cfm_waf_body_v1`, engine 16), and both lines are that call's: the native rules
+and 418 to 420 answer for such a request as for any other. On an older cfm-edge, or if the
+call fails, the Lua decides (`resumed=` in the summary) and 418 to 420 stand down.
+
+**At `native` (stage 3) the engine is asked first.** Every rule ships there. Of a rule on a
+body (those on a request are below):
 
 - **The engine calls the body clean:** that is the rule's answer, and its Lua does
   not run. This is where the time is saved. One request in 64 (per rule and
@@ -1791,11 +1798,11 @@ and `compared=` only the rest (every hit, the sample, and a few the engine calle
 clean but found a match past the window for), so its `both_hit` /
 `native_only` are complete while `lua_only` is about 1/64 of what there was.
 
-**To try a rule at `native` on one node**, or take one back, set it in
+**To take a rule back to the Lua on one node**, or to compare it again, set it in
 `/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
 is read by rule: the others stay as shipped. `native_source = "lua"`
 (the word, not a table) takes every rule back to the Lua at once, and with it 426's
-reading past 32 KB. Anything it cannot use (another word, a rule without a twin)
+reading past 32 KB; 427 and 428, which only the engine has, then do not run. Anything it cannot use (another word, a rule without a twin)
 is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
 
 - **437 and 438 move together:** one detector serves both, so its Lua is spared
@@ -1811,14 +1818,16 @@ is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
 
 ```lua
 return {
-  native_source = { [434] = "native" },   -- lua | shadow | native
+  native_source = { [434] = "lua" },   -- lua | shadow | native
 }
 ```
 
-For the fleet it is a code change: `CFG.native_source` and `nativeDecides`
-(`waf_native_rules_test.go`), which records the parity it moved on.
+Before the fleet changed over, each rule ran in shadow, where the Lua decided and every
+answer was compared; the night all of them went to `native` on the 8 nodes (2026-12-28,
+00:22 to 09:20) had 3.9 M requests, 544,000 hits and no disagreement.
 
-**Rule 402 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
+**Rule 402: native (stage 3 since 2026-12-28; compared since
+2026-12-24).** It
 needs an engine 2 (cfm-edge from 2026-12-24); on an older one the Lua is alone,
 as before. The leg that reads the uploaded files needs `cfm_body on`: without
 it a hit of another leg is still compared, and the rest is `nr=402`, so read
@@ -1833,11 +1842,14 @@ the Lua also reads file parts PHP never stores. cfm-edge's `NATIVE-WAF.md`,
 "Where the twins can disagree", lists those classes; `part:…,fn:empty` or
 `name:bad`, a part number above the host's `max_file_uploads`, `joined:1`,
 `ct:other` and `ctl1:empty` are their marks. Anything else is a bug and stops
-the promotion. 402's block and ban are unchanged.
+the promotion. At `native` the engine's reading is the rule's: a file part that PHP does not
+store (an empty name, a refused one, or behind a part whose header stops PHP) is no hit of
+402, 403, 412, 415 or 426, and no ban follows.
 `scripts/tests/fixtures/waf_native_twins.tsv` holds the engine's answers the
 Lua twins are tested against, and the rules they are of.
 
-**Rule 415 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** It
+**Rule 415: native (stage 3 since 2026-12-28; compared since
+2026-12-24).** It
 needs engine 3 (the first cfm-edge after 1.31.11-20261224.031015); on an older
 one the Lua is alone and `edge_health` lists 415 under `needs_newer_engine`. As
 for 402, it needs `cfm_body on`: without it 415 is always `nr=415`. What differs
@@ -1870,7 +1882,8 @@ from 402:
   engine's clean answer stands: with no opener in any file there is nothing to
   let go.
 
-**Rule 434 is in shadow too (stage 1, since 2026-12-24; the Lua decides).** Its
+**Rule 434: native (stage 3 since 2026-12-28; compared since
+2026-12-24).** Its
 five forms are five legs of `configs/cfm-waf.rules`, in the Lua's order, so both
 sides name the same one of a body with several. It needs engine 2 (any cfm-edge
 from 2026-12-24) and not `cfm_body`: both read the raw body's first 2 KB. It is
@@ -1881,8 +1894,8 @@ nor when the rule is `disabled`, excluded on the vhost, or under
 each name stands (`get:` … `server:`), called or not. The exception is 437's and
 438's below: an override of `php_webshell_max_scan_len`.
 
-**Rules 431 and 436 are in shadow too (stage 1, since 2026-12-25; the
-Lua decides).** Each is one check of cfm-edge's engine 4, written for it
+**Rules 431 and 436: native (stage 3 since 2026-12-28; compared since
+2026-12-25).** Each is one check of cfm-edge's engine 4, written for it
 (`php_char_pool`, `php_decode_chain`):
 an older cfm-edge (the builds up to 2026-12-24) leaves the two out, which is no
 fault ("A rule for a newer engine" below). They read what 434 reads and are compared where it is. No
@@ -1893,8 +1906,8 @@ Lua had (`len:`) and, in the 2 KB, where the first of each thing stands:
   dot between;
 - 436 (`php_decode_chain_why`): each decoder's first call, by its name.
 
-**Rules 403, 404, 405, 412, 417 and 439 are in shadow too (stage 1, since
-2026-12-25; the Lua decides).** The ones that score a body, or read it by the type
+**Rules 403, 404, 405, 412, 417 and 439: native (stage 3 since 2026-12-28; compared since
+2026-12-25).** The ones that score a body, or read it by the type
 it says it is. They need cfm-edge's engine 5; an older one leaves the six out,
 which is no fault ("A rule for a newer engine" below). 412 and 417's reading of a
 multipart body need `cfm_body on` (without it `nr=412` / `nr=417`). What differs
@@ -1933,8 +1946,8 @@ Then:
 - 439 (`php_numeric_xor_why`): `run:` the longest run of its characters, as
   `<length>@<start>`, and its `xor:`, `dot:`, `open:`.
 
-**Rules 401 and 414 are in shadow too (stage 1, since 2026-12-25; the Lua
-decides).** The names of an upload: a file's own (401), and those inside a zip (414).
+**Rules 401 and 414: native (stage 3 since 2026-12-28; compared since
+2026-12-25).** The names of an upload: a file's own (401), and those inside a zip (414).
 They need cfm-edge's engine 6; an older one leaves the two out, which is no fault.
 Without `cfm_body on` 401 has only what the raw body shows (a hit there is compared,
 the rest is `nr=401`).
@@ -1969,8 +1982,8 @@ the rest is `nr=401`).
 - 414 (`upload_archive_php_why`): `zip:` and `dir:`, how many local and central zip
   headers the body has.
 
-**Rules 437 and 438 are in shadow too (stage 1, since 2026-12-24; the Lua
-decides).** Two rules of `configs/cfm-waf.rules` for the one Lua detector
+**Rules 437 and 438: native (stage 3 since 2026-12-28; compared since
+2026-12-24).** Two rules of `configs/cfm-waf.rules` for the one Lua detector
 ("Rules 437 / 438"). They need engine 2, so any cfm-edge from 2026-12-24, and
 not `cfm_body`: the engine reads the raw body's first 2 KB, as the Lua does.
 What differs from 402:
@@ -1989,8 +2002,8 @@ What differs from 402:
   `cfm_waf_config.lua` overrides `php_webshell_max_scan_len`: the Lua then reads
   another length than the rule's fixed 2 KB (`head`).
 
-**The rules on a request are in shadow too (stage 1, since
-2026-12-26; the Lua decides).** They look at its path, its Host, its other headers:
+**The rules on a request: native (stage 3 since 2026-12-28; compared since
+2026-12-26).** They look at its path, its Host, its other headers:
 104, 202, 321, 336, 410, 411, 413, 602 and 612 need cfm-edge's engine 7 (cfm-edge
 `NATIVE-WAF-REQUEST.md`), 102, 103, 201, 308, 603, 604, 607 to 609, 613, 10012, 10023
 and 10032 its engine 8. The rules on its query, 101, 302, 306, 310, 312 to 317, 320, 332,
@@ -2034,7 +2047,7 @@ are not asked as the rules above:
   asked (written when it asks again after them, so the last one is lost at a reload):
 
   ```
-  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=116 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 spared=0 r104=3/0/0/0/0/0 …
+  [cfm_waf] kind=waf_request_summary v=1 window=300 start=… rules=116 not_loaded=- off=- asked=… clean=… more_headers=0 no_answer=0 raised=0 error=0 spared=0 decided=0 r104=3/0/0/0/0/0/0 …
   ```
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
@@ -2046,7 +2059,7 @@ are not asked as the rules above:
   rules on the body by either), the lengths the engine reads; for 10030 also another
   `body_scan_budget.json` than 32768. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
-  `agree/other_tag/lua_only/native_only/nr/not_run`. `more_headers=`: more header lines
+  `agree/other_tag/lua_only/native_only/nr/not_run/decided`. `more_headers=`: more header lines
   than the WAF reads. `not_loaded=`: rules the engine left out, which are not compared.
   A line `kind=waf_request_off` instead: the first build of engine 7, which cannot say
   what it loaded. Nothing is compared until cfm-edge is updated.
@@ -2057,28 +2070,36 @@ are not asked as the rules above:
   rule's threshold, and the engine's; and how often the engine did not count. `other` is no
   fault: the two windows end some milliseconds apart, and with a client that never pauses they
   stay apart, so most of its requests can be `other`. **What to look at:** over a day the third
-  and the fourth are about the same, and the fifth is 0. The Lua's count alone decides.
-- **At `native` (stage 3; none ships there yet) a clean answer spares the Lua.** Set as
-  above, by rule; `lua` (or the word for all of them) switches the comparison off. It is
-  simpler than for the rules on an upload:
-  - The engine answers for all of its rules at once. If **nothing hit** and none was "not
-    reported", the Lua of the rules at `native` does not run. One such request in 64, per
-    worker, runs it all the same and is compared. `spared=` in the summary line counts the
-    requests on which it did not run.
-  - On **anything else** (a hit of any rule, a rule not reported, more header lines than the
-    WAF reads, an error, no engine) every rule's Lua runs and **decides**. So the engine
-    alone never blocks: a hit only it has is a `native_only` line with ` src=native`, and
-    nothing more. Modes, excludes, bans and alerts are as they were.
-  - The body burn-in's second pass does not ask the engine, so there the Lua runs too.
+  and the fourth are about the same, and the fifth is 0. At `native` only
+  the engine counts: the first three stay 0, the fourth is how often its count was at the
+  threshold, and the fifth how often it could not count (the Lua did then). A fifth that is
+  not 0 for a day is an engine without its store: look for it.
+- **At `native` (stage 3, as all of them ship) the engine's answer is the rule's**, and its
+  Lua does not run. Set as above, by rule.
+  - **No hit:** none of their Lua runs. **A hit:** the Lua runs for no rule either: `waf.check`
+    records what the engine found where the detector would have, in the same words. The
+    modes, `modes` by tag, excludes, held bans, the order of the rules and the evidence lines
+    stay the Lua's, as they were (but the engine gives 128 bytes of a value: the evidence
+    of 10034 and 10035 ends there, not at 200).
+  - **Where the engine has no answer the Lua decides**: a rule it could not report (`nr`), did
+    not load, or that its file has as `disabled` and the node switched on; more header
+    lines than the WAF reads; an error; no engine; the body burn-in's second pass, which
+    does not ask.
+  - **Some are compared all the same**, and there the Lua decides: one clean request in 64
+    and one with a hit in 16, per worker. Of a rule on those `lua_only` and `native_only`
+    are therefore a sample. `spared=` in the summary line counts the requests on which the
+    Lua of the rules without a hit did not run, `decided=` those with a hit that the engine
+    decided, and the 7th number of `r<id>=` the hits of one rule it decided.
+  - **501, 502 and 512 count in the engine** (`cfm_waf_rate_v1`), on the compared requests
+    too. Where the engine cannot count a request, the Lua does.
   - A rule at `native` **keeps its Lua** where the engine did not load it or is not there
     to ask (an older cfm-edge), where the node
     reads to another length (`off=`, below), and where one detector answers for several
     rules and not all of them are at `native`: 312 to 317, 329 and 333, 410 and 413, 510 and
-    511, 10011 and 10042, 10018 and 10020, 10034 and 10035, 10039 and 10041. Each worker says
+    511, 10011 and 10042, 10018 and 10020, 10034 and 10035, 10039 and 10041; of those, one
+    that is `nr` brings the detector back for all. Each worker says
     which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids>`.
     With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow.
-  - `lua_only` of a rule at `native` is what the 64th requests saw, and those on which
-    another rule hit: about 1/64 of what there was.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
   addresses are Jetpack's (510 to 512). Such
@@ -2105,7 +2126,7 @@ Tokens the engine writes since version 2:
 **A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
 carry a rule whose `engine_min` is above the node's engine; the engine leaves
 it out and the Lua decides it (426: within the first 32 KB, the rest is not
-read). `cfm edge waf on` and `edge_health` check M
+read; 427 and 428: they have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
 (`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
 (`internal/edgewaf`), never from the reason the engine prints: every rule with
 `engine_min` at most the engine's must be loaded, any other may be missing.
@@ -2121,11 +2142,10 @@ files of its first 16 KB or so. PHP is not here: 402, 415 and 418 read it.
 It is the first rule cfm-edge's native engine reads **whole** (`scope: whole`
 in `configs/cfm-waf.rules`, engine 2):
 
-- **In the first 32 KB the Lua decides** (`detect_upload_content_whole`), and
-  the engine's answer is compared as for 402 (`kind=waf_parity rule=426`).
+- **In the first 32 KB** the engine decides as for 402, `detect_upload_content_whole` behind it.
 - **Past it only the engine reads.** Its match is the hit, tagged `_PAST`. That
-  needs `cfm edge waf on` and `cfm_body on`; without them, on an older
-  cfm-edge, or on a challenge-resumed POST, the rest of the file is not read,
+  needs `cfm edge waf on` and `cfm_body on`; without them, or on an older
+  cfm-edge, the rest of the file is not read,
   and nothing says so but the `no_line=` / `not_loaded=` / `nr=` / `resumed=`
   counts of the summary line. `native_source[426] = "lua"` switches that part
   off (in `cfm_waf_config.lua`; the other rules stay as shipped).
@@ -2151,6 +2171,36 @@ check first on most of the 32 KB. `<jsp:` is five bytes
 in any case, so chance finds one in about 140 GB of random bytes (compressed
 images, video). A `_PAST` hit on a real photo or video is that, and at `block`
 the JSP leg needs longer words or fewer file classes.
+
+### Rules 427 and 428 — `rule_padded_field`, `rule_padded_body`
+
+`WAF_PADDED:<kind>[_PAST]`, **`logonly`** since 2026-12-28. The plain words of other rules,
+looked for in the whole of a POST body that the WAF reads ("Which request bodies the WAF
+reads"), but on the installer and editor endpoints, like 402. 301, 309 and 328 read its first
+8 KB in a form, 16 in multipart and 32 in JSON (`body_scan_budget`), 322 to 325 and 327 its
+first 2, so text in front of an attack took it out of their sight.
+
+- **427** reads each text field of a form, decoded as PHP does. **428** reads a body that is
+  JSON, XML, text or says no type, as it was sent, so it looks for JSON's spellings too
+  (`\"`, `\/`; not `\u002f`). Neither reads uploaded files (402, 415, 418 and 426 do), a field's
+  name, or a body of any other type.
+- **The kinds:** `SHELL`, `PERSIST`, `FETCH` and `MINER` (the words of 322 to 325 and 327),
+  `SQL` (309's, and a few of 301's), `LOOKUP` (328's), `READ` (`php://filter`, `/etc/passwd`
+  and their like). 427 and 428 have the same words (`TestNativeWAFRules_PaddedWords`).
+- **`_PAST`** is a match past the first 32 KB. In them the engine tells
+  the first match alone, and it is no hit where a rule that knows the word has hit: 322 to 325
+  and 327; 301, 309, 319 and 334; 328; 305, 307 and 701 (`PADDED_OWNERS`).
+- **Only cfm-edge's engine reads them.** They are the first rules with no Lua behind them: with
+  `cfm edge waf off`, on an older cfm-edge, or for 427 without `cfm_body on` there is no
+  such rule. `native_source[427] = "lua"` switches one off, as does `disabled`.
+- A `[cfm_waf] evidence rule=427` line says what and where: `tag=<kind> o=<offset> part=<field>`.
+  In `kind=waf_parity_summary` nothing is compared of them: `native_only=` is their matches
+  in the window, `past=` those behind it.
+- What it costs is in cfm-edge's `BENCHMARKS.md`: about 2 µs on a login, 20 on a 4 KB form.
+
+**Before a promotion:** read who sends the hits. An article about Linux or SQL, a saved
+snippet and a support ticket have these words too, and a long page is what goes past 32 KB.
+The family is its own so that its ban is decided apart; hold it (`hold`) at first.
 
 ### Rule 417 — `rule_php_webshell_body_deep`
 
@@ -2178,8 +2228,8 @@ spelled with %-encoded letters is not read.
 The same reviews fixed 404: it reads a body's media type as PHP does (an
 urlencoded body with `multipart/form-data` in a Content-Type parameter was
 read by neither rule), and its early-out admits `assert` / `popen` /
-`proc_open`. cfm-edge's native engine answers 404 and 417 too, in shadow: "Rules
-403, 404, 405, 412, 417 and 439 are in shadow too", under rule 416.
+`proc_open`. cfm-edge's native engine answers 404 and 417 first: "Rules
+403, 404, 405, 412, 417 and 439", under rule 416.
 
 **Order.** Runs late, after every armed block rule (a held block evaluated
 earlier would end the check before an armed rule's ban) and after the logonly
