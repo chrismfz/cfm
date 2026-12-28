@@ -20,7 +20,16 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **The client's SYN comes from cfm-edge's `$cfm_syn` only.** What reads it is the same
+  (`os_lie`, the group challenge, the client ledger); 4.1 million connections on the 8 nodes read
+  alike in both layouts first. **Needs cfm-edge 1.31.11-20261227.231205 or newer**: on an older
+  one the SYN is "not reported", and `edge_health` `native-fp` warns. Upgrade CFM before, or
+  together with, the cfm-edge that drops `$cfm_tcpfp`.
+
+### Removed
+- **The older layout of the SYN** (`64240_2-4-8-1-3_1460_7`), from the edge's Lua, the daemon and
+  `cfm visitors`: lines written before 2026.12.28 group under the value they carry.
 
 ## 2026.12.28
 

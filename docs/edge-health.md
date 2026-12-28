@@ -678,7 +678,7 @@ without, at each reading. Never behind a trusted proxy.
 | `panel`, `panel_none` | the same on the panel ports |
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
 | `*_run` | how many had none since the last one seen (web: since the last 16 seen by a worker) |
-| `syn` (the daemon's count, since its start) | the two layouts cfm-edge gives of one SYN, on a connection's first request: `same`, `differ`, `new_only` (no readable older value) and `older_only` (no `$cfm_syn`: an older cfm-edge or Lua); `older`, `new` and `bad_at` the last pair that was not alike. CFM decides from the older one |
+| `syn` (the daemon's count, since its start) | TLS connections with the client's SYN (`$cfm_syn`) and without, by their first request: `seen`, `none`, and `none_run`, how many in a row had none |
 | `tuple` | the requests that needed a `tls_fp`: `seen` (by 16 per worker), `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit and `/__cfm_verify` need one |
 
 `warn`:
@@ -687,7 +687,9 @@ without, at each reading. Never behind a trusted proxy.
   off, or where `cfm_fp` did not start: no policy on a fingerprint acts there;
 - from 50 connections without a `ja4`, when they are more than 1 in 20 of their
   kind or the run is at 50;
-- one SYN in the last 24 h that the two layouts do not say alike.
+- by the same rule, connections without the client's SYN (a cfm-edge older than
+  1.31.11-20261227.231205, or a SYN flood): `os_lie` and the group challenge's SYN
+  reading do not see them.
 
 `unknown` when the edge's Lua does not count them (workers older than CFM's Lua),
 or when no request read a tuple in 1000 connections and `FP_POLICY` is on.

@@ -310,21 +310,21 @@ do
 end
 
 -- 12. fields 11 (tls_rtt) and 12 (tcpfp), cfm-edge's $cfm_tls_rtt and
---     $cfm_tcpfp (SHADOW): only in stamp()'s value, only of the patches'
+--     $cfm_syn (SHADOW): only in stamp()'s value, only of the patches'
 --     shapes, the optional fields before them written empty to keep places.
 local RTT = "4842/3953/1142/0"
-local TCP_RAW, TCP = "64240_2-1-3-1-1-4_1452_8|123|d", "64240_2-1-3-1-1-4_1452_8/123/d"
+local TCP_RAW, TCP = "mnwnns/64240/1452/8/123/d", "mnwnns/64240/1452/8/123/d"
 reset()
 vars.cfm_tls_tuple = BARE
 vars.cfm_tls_rtt = RTT
-vars.cfm_tcpfp = TCP_RAW
+vars.cfm_syn = TCP_RAW
 check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "|" .. RTT .. "|" .. TCP,
   "no JA4, no h2fp: fields 8-10 empty, then 11 and 12")
 check(fp.value() == "1|TLSv1.3|||||", "value(): no field 11 or 12")
-vars.cfm_tcpfp = nil
+vars.cfm_syn = nil
 check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "|" .. RTT, "rtt alone: field 11, no 12")
 vars.cfm_tls_rtt = nil
-vars.cfm_tcpfp = TCP_RAW
+vars.cfm_syn = TCP_RAW
 check(fp.value(true) == "1|TLSv1.3|||||" .. "|||" .. "||" .. TCP, "tcpfp alone: field 11 empty, 12")
 vars.cfm_tls_rtt = RTT
 vars.cfm_h2fp = CHROME_H2
@@ -336,12 +336,12 @@ vars.cfm_h2fp = nil
 reset()
 vars.cfm_tls_tuple = BARE
 raise_on.cfm_tls_rtt = true
-raise_on.cfm_tcpfp = true
+raise_on.cfm_syn = true
 check(fp.value(true) == "1|TLSv1.3|||||", "unknown variables (no patch): the seven-field tuple")
 reset()
 vars.cfm_tls_tuple = BARE
 vars.cfm_tls_rtt = RTT
-vars.cfm_tcpfp = TCP_RAW
+vars.cfm_syn = TCP_RAW
 vars.remote_addr = "203.0.113.7"
 vars.realip_remote_addr = "172.70.1.1"
 check(fp.value(true) == nil, "proxied: no fingerprint, no rtt, no tcpfp")
@@ -355,7 +355,7 @@ do
   local rtt_tail = 4 + #RTT                  -- "|||" .. "|" .. RTT
   tuple(("y"):rep(2048 - base0 - rtt_tail))
   vars.cfm_tls_rtt = RTT
-  vars.cfm_tcpfp = TCP_RAW
+  vars.cfm_syn = TCP_RAW
   local got = fp.value(true)
   check(got ~= nil and #got == 2048 and got == fp.value() .. "|||" .. "|" .. RTT,
     "no room for 12: field 11 alone, fields 1-7 kept (" .. tostring(got and #got) .. ")")
@@ -375,7 +375,7 @@ do
         vars.cfm_tls_rtt = raw
         exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. "|" .. want) or "")
       else
-        vars.cfm_tcpfp = raw
+        vars.cfm_syn = raw
         exp = "1|TLSv1.3|||||" .. (want ~= "" and ("|||" .. "||" .. want) or "")
       end
       local got = fp.value(true)
@@ -385,32 +385,6 @@ do
   end
   f:close()
   check(n >= 20, "fixture lines read: " .. n)
-end
-
--- $cfm_syn, sent as it is beside field 12's value (internal/tlsfp reads the
--- same file: both are one SYN)
-do
-  local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
-  local f = assert(io.open(here .. "/fixtures/syn_layouts.txt"))
-  local n = 0
-  for line in f:lines() do
-    local older, syn = line:match("^([^#\t][^\t]*)\t(.*)$")
-    if older then
-      reset()
-      vars.cfm_tcpfp, vars.cfm_syn = older, syn
-      check(fp.tcp_field() == (syn ~= "" and older:gsub("|", "/") or ""), "layouts, the older: " .. older)
-      check(fp.syn_field() == syn, "layouts, CFM's: " .. syn)
-      n = n + 1
-    end
-  end
-  f:close()
-  check(n >= 15, "layout lines read: " .. n)
-  reset()
-  check(fp.syn_field() == "", "no $cfm_syn (an older cfm-edge)")
-  for _, bad in ipairs({ 'm/1/1/1/1/d"', "m,1", "a|b", "m 1", ("m"):rep(257), "" }) do
-    vars.cfm_syn = bad
-    check(fp.syn_field() == "", "not sent: " .. bad:sub(1, 20))
-  end
 end
 
 -- every TLS reading is counted, with a tuple or without, never one behind a

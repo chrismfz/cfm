@@ -249,7 +249,6 @@ func TestVerify_TLSRTTAndTCPFPReachTheSolve(t *testing.T) {
 	const (
 		tuple   = "1|TLSv1.3|TLS_AES_128_GCM_SHA256|X25519|h2|HTTP/2.0|"
 		rtt     = "180000/15000/2000/3"
-		sent    = "65535_2-1-3-1-1-8-4-0-0_1460_6/54/d" // the older layout
 		tcp     = "mnwnntszz/65535/1460/6/54/d"
 		ip      = "203.0.113.74"
 		host    = "tcpfp.example.gr"
@@ -257,7 +256,7 @@ func TestVerify_TLSRTTAndTCPFPReachTheSolve(t *testing.T) {
 		payload = `{"v":1,"ptr":0,"tch":0,"key":0}`
 	)
 	if r := postVerifyCookie(t, base, verifyPath, ip, host, pixelTestUA, payload, cookie,
-		map[string]string{"X-CFM-TLS": tuple + "|||" + "|" + rtt + "|" + sent}); r.StatusCode >= 400 {
+		map[string]string{"X-CFM-TLS": tuple + "|||" + "|" + rtt + "|" + tcp}); r.StatusCode >= 400 {
 		t.Fatalf("verify: %d", r.StatusCode)
 	}
 	capt.mu.Lock()
@@ -272,7 +271,7 @@ func TestVerify_TLSRTTAndTCPFPReachTheSolve(t *testing.T) {
 	if !strings.HasSuffix(s.SolvedLine(), " tls_rtt="+rtt+" tcpfp="+tcp) {
 		t.Fatalf("line: %q", s.SolvedLine())
 	}
-	if strings.Contains(s.TLSRaw, rtt) || strings.Contains(s.TLSRaw, sent) || strings.Contains(s.TLSRaw, tcp) {
+	if strings.Contains(s.TLSRaw, rtt) || strings.Contains(s.TLSRaw, tcp) {
 		t.Fatalf("first_seen tuple carries field 11 / 12: %q", s.TLSRaw)
 	}
 }

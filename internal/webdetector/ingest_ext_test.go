@@ -133,32 +133,28 @@ func TestConnFields_EndToEnd(t *testing.T) {
 // left out of the connection readings; a future 18th column does not hide
 // the 17th.
 func TestIngestExt_CrossReviewFixes(t *testing.T) {
-	stack := `"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"64240_2-1-3-1-1-4_1452_8/123/d"`
+	stack := `"j":"t13d1516h2_8daaf6152771_bc9a4605e104","rtt":"4842/3953/1142/0","tcp":"mnwnns/64240/1452/8/123/d"`
 	if x := parseIngestExt(`{"cr":2,` + stack + `}`); x.JA4N != "" || x.TLSRTT != "" || x.TCPFP != "" {
 		t.Fatalf("cr 2 kept the stack: %+v", x)
 	}
 	if x := parseIngestExt(`{` + stack + `,"cr":1}`); x.JA4N == "" || x.TLSRTT == "" || x.TCPFP == "" {
 		t.Fatalf("cr 1 (after the strings) lost the stack: %+v", x)
 	}
-	// syn, the same SYN in CFM's own layout: compared with tcp, never read
+	// the connections with a SYN and without are counted, a proxy's and a
+	// reused one's never
 	before := edgenative.SYN.Read()
-	const syn = `"syn":"mnwnns/64240/1452/8/123/d"`
-	if x := parseIngestExt(`{"cr":1,` + syn + `}`); x.TCPFP != "" {
-		t.Fatalf("syn was read: %+v", x)
-	}
 	for _, l := range []string{
-		`{"cr":1,` + stack + `,` + syn + `}`,
-		`{"cr":2,` + stack + `,` + syn + `}`,        // not a first request
-		`{"cr":1,"px":1,` + stack + `,` + syn + `}`, // a proxy's connection
 		`{"cr":1,` + stack + `}`,
-		`{"cr":1,` + stack + `,"syn":"mstnw/64240/1452/8/123/d"}`,
+		`{"cr":1,"rtt":"4842/3953/1142/0"}`,
+		`{"cr":1,"rtt":"4842/3953/1142/0","tcp":"64240_2-4-8-1-3_1460_7/57/d"}`, // an old worker's: not counted
+		`{"cr":2,` + stack + `}`,
+		`{"cr":1,"px":1,` + stack + `}`,
+		`{"cr":1}`,
 	} {
 		parseIngestExt(l)
 	}
-	got := edgenative.SYN.Read()
-	if got.Same-before.Same != 1 || got.OlderOnly-before.OlderOnly != 1 || got.Differ-before.Differ != 1 || got.NewOnly-before.NewOnly != 1 ||
-		got.Older != "mnwnns/64240/1452/8/123/d" || got.New != "mstnw/64240/1452/8/123/d" {
-		t.Fatalf("compared: %+v, before %+v", got, before)
+	if got := edgenative.SYN.Read(); got.Seen-before.Seen != 1 || got.None-before.None != 1 {
+		t.Fatalf("counted: %+v, before %+v", got, before)
 	}
 	base := "1000.1\t203.0.113.9\tx.gr\tGET\t/\tHTTP/2.0\t200\t10\t0.1\t0.1\t-\tMozilla/5.0\tcfm_apache\t0"
 	r, ok := parseSocketTSV(base + "\t-\t-\t" + `{"cr":4}` + "\tfuture")

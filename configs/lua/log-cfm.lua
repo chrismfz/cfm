@@ -115,10 +115,8 @@
 --                                         parameters' fingerprint, on
 --                                         HTTP/3),
 --                                         "rtt" $cfm_tls_rtt, "tcp"
---                                         $cfm_tcpfp (cfm_tlsfp's shapes,
---                                         strings of [A-Za-z0-9_/-] only),
---                                         "syn" $cfm_syn, the same SYN in
---                                         CFM's layout (SHADOW);
+--                                         $cfm_syn (cfm_tlsfp's shapes,
+--                                         strings of [A-Za-z0-9_/-] only);
 --                                         "sf" the browser-header presence
 --                                         bits (hdr_bits, never a value);
 --                                         "ck" the count of site cookie
@@ -1049,7 +1047,7 @@ local function ext_field(var)
   end
   -- The stack per request (2026-12-13, SHADOW): the connection's JA4N
   -- (cfm-edge's $cfm_ja4n) and its $cfm_tls_rtt /
-  -- $cfm_tcpfp in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
+  -- $cfm_syn in cfm_tlsfp's shapes and encoding. Strings of [%w_/-] only
   -- (checked here again), so the object still holds no ";", "=", ",", ":"
   -- or quote inside a value. Each is absent where unknown: the JA4N on
   -- plain HTTP or a hello that was not read (on HTTP/3 it is there, a
@@ -1068,9 +1066,6 @@ local function ext_field(var)
     if type(tcp) == "string" and tcp ~= "" and #tcp <= 256 and not tcp:find("[^%w_/%-]") then
       parts[#parts + 1] = '"tcp":"' .. tcp .. '"'
     end
-    -- the same SYN in CFM's own layout, for the daemon to compare (SHADOW)
-    local syn = stack_mod.syn_field and stack_mod.syn_field() or ""
-    if syn ~= "" then parts[#parts + 1] = '"syn":"' .. syn .. '"' end
     -- the HTTP/2 fingerprint ($cfm_h2fp, patch 0002), hashed: the
     -- connection's, on its first request (2026-12-14, client_ledger.go)
     if stack_mod.h2_field then

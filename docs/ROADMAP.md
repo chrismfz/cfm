@@ -276,13 +276,10 @@ This section is only an index.
   customers needs an OEM licence even when no fingerprint is shown. The
   plain JA4 (TLS) is BSD, with no patent claim. **CFM's `ja4n` is not
   FoxIO's JA4N** (theirs fingerprints NTP): it is the BSD JA4 without two
-  extensions, so nothing about it has to be replaced. What is left is the
-  JA4T layout inside cfm-edge's `$cfm_tcpfp`. **S1 (2026-12-27):** cfm-edge
-  writes the same SYN in CFM's own layout too (`$cfm_syn`); the daemon keeps
-  every SYN in that layout, still reads the old value, and counts whether the
-  two say the same (`edge_health` `native-fp`, `evidence.syn`). **S2**, once
-  they agree on the 8 nodes: the edge's Lua reads `$cfm_syn` only and
-  `$cfm_tcpfp` goes (cfm-edge `NATIVE-FP.md`, "The SYN's own layout").
+  extensions, so nothing about it has to be replaced. The JA4T
+  layout is gone too (2026-12-28): the SYN is cfm-edge's `$cfm_syn`, in CFM's own
+  layout, and nothing reads or writes the older `$cfm_tcpfp` (cfm-edge
+  `NATIVE-FP.md`, "The SYN's own layout").
   The RTT readings (`tls_rtt`, `$tcpinfo_rtt`) are plain timings. Step 6
   was built as CFM's own header order (`ho_div` / `ho_mix`) for this
   reason, not as JA4H. Not legal advice: confirm before any commercial use.
@@ -510,8 +507,7 @@ is the decision log it cites, not a chat):
 - **Fingerprints in the edge, CFM's own** — [F6 live 2026-12-27, cfm-edge
   `NATIVE-FP.md`]. The JA4, `ja4n`, `qtp` and the `tls_fp` tuple are cfm-edge's
   alone, kept on the connection (`edge-native/0004-client-hello-fingerprints`,
-  `0005-tls-tuple`). Left: CFM's own layout of the SYN instead of the JA4T in
-  `$cfm_tcpfp` (§8, S1 written; the JA4 and `ja4n` need no replacement). The header order is done: cfm-edge's
+  `0005-tls-tuple`). The SYN is in CFM's own layout, `$cfm_syn` (§8). The header order is done: cfm-edge's
   `$cfm_hdr_names`, patch 0007, its only source since 2026-12-21,
   `edge-native/0001-header-order`. `challenge.md`'s 2026-09-29 row ("no
   module for OpenResty / Angie") is the original refusal.
@@ -683,7 +679,7 @@ A reading ships shadow first, by the rules below; the module tooling
   per response, shadow.
 - **Per-connection behaviour** — [idea]. h2 stream cadence and order,
   RST_STREAM / cancel patterns, idle time between requests: new candidate
-  group tells beside `$cfm_tls_rtt` / `$cfm_tcpfp` (`challenge-arming.md`
+  group tells beside `$cfm_tls_rtt` / `$cfm_syn` (`challenge-arming.md`
   §4.3). Harder to fake than headers, not impossible (the farms run real
   browsers). Never the asset leg alone: "never fetches CSS / JS" is
   `noasset`, a standing reject (`challenge-arming.md` §7 item 7).

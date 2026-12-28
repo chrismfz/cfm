@@ -115,9 +115,9 @@ end
 --                            tls_us/-/-/- without TCP_INFO. A relay that
 --                            carries TCP but not TLS (a CONNECT / SOCKS
 --                            proxy) makes the first longer than the second.
---  12 tcpfp                  the client's TCP SYN ($cfm_tcpfp, patch 0004,
---                            SHADOW): JA4T / TTL / FLAGS, nginx's "|"
---                            written "/" (64240_2-1-3-1-1-4_1452_8/123/d).
+--  12 tcpfp                  the client's TCP SYN ($cfm_syn, patch 0004):
+--                            OPTIONS/WINDOW/MSS/SCALE/TTL/FLAGS
+--                            (mnwnns/64240/1452/8/123/d).
 --                            Both only on cfm-edge carrying those patches
 --                            and only in stamp()'s header (value(true)).
 --                            When they are there and an earlier optional
@@ -168,44 +168,29 @@ local function rtt_field()
   return raw
 end
 
--- cfm-edge writes the same SYN in CFM's own layout too ($cfm_syn, syn_field
--- below); this one still feeds every reader, the daemon compares the two
--- (cfm-edge NATIVE-FP.md, "The SYN's own layout").
--- tcp_field is $cfm_tcpfp as field 12: WIN_KINDS_MSS_WS|TTL|FLAGS from the
--- patch, with its two "|" written "/" (the tuple's separator). Anything not
--- of that shape is dropped: "", never a guess.
+-- tcp_field is $cfm_syn as field 12, when it has the patch's shape,
+-- OPTIONS/WINDOW/MSS/SCALE/TTL/FLAGS (mstnw/64240/1460/7/57/d): a letter per TCP
+-- option (or x and its number), "-" for what is absent. internal/tlsfp (syn.go)
+-- checks the same. Anything else is dropped: "", never a guess.
 local function tcp_field()
-  local raw = getvar("cfm_tcpfp")
+  local raw = getvar("cfm_syn")
   if raw == nil or raw == "" then return "" end
   raw = tostring(raw)
   if #raw > 256 then return "" end
-  local j, ttl, fl = raw:match("^(%d+_[%d%-]+_%d+_%d+)|(%d+)|([de%-]+)$")
-  if j == nil then return "" end
-  -- the patch's own shape: window (16 bits), option kinds of at most three
-  -- digits joined by "-" (or "00"), MSS (16 bits), window scale, TTL, and
-  -- the flags "d", "e", "de" or "-" (internal/tlsfp checks the same)
-  local win, kinds, mss, ws = j:match("^(%d+)_([%d%-]+)_(%d+)_(%d+)$")
-  if #win > 5 or #mss > 5 or #ws > 3 or #ttl > 3 then return "" end
-  if kinds:find("^%-") or kinds:find("%-$") or kinds:find("%-%-") then return "" end
-  for k in kinds:gmatch("[^%-]+") do
-    if #k > 3 then return "" end
-  end
+  local opts, win, mss, ws, ttl, fl = raw:match("^([%l%d%-]+)/(%d+)/([%d%-]+)/([%d%-]+)/(%d+)/([de%-]+)$")
+  if opts == nil then return "" end
+  if opts ~= "-" and opts:gsub("x%d%d?%d?", ""):find("[^mstnwz]") then return "" end
+  if #win > 5 or #ttl > 3 then return "" end
+  if mss ~= "-" and (#mss > 5 or mss:find("-", 1, true)) then return "" end
+  if ws ~= "-" and (#ws > 3 or ws:find("-", 1, true)) then return "" end
   if fl ~= "d" and fl ~= "e" and fl ~= "de" and fl ~= "-" then return "" end
-  return j .. "/" .. ttl .. "/" .. fl
+  return raw
 end
 
 -- Exported for log-cfm.lua's extension column (the stack per request):
 -- the same shape checks, the same encoding.
 M.rtt_field = function() local ok, v = pcall(rtt_field) return ok and v or "" end
 M.tcp_field = function() local ok, v = pcall(tcp_field) return ok and v or "" end
--- $cfm_syn: the same SYN as cfm-edge writes it in CFM's own layout
--- (mstnw/64240/1460/7/57/d; internal/tlsfp, syn.go). Only log-cfm.lua sends it,
--- beside tcp_field's, for the daemon to compare; "" on an older cfm-edge.
-M.syn_field = function()
-  local ok, v = pcall(getvar, "cfm_syn")
-  if not ok or type(v) ~= "string" or #v > 256 or v:find("[^%w/%-]") then return "" end
-  return v
-end
 -- and the HTTP/2 fingerprint (field 10's encoding) for the extension
 -- column's "h2" hash (log-cfm.lua, 2026-12-14)
 M.h2_field = function() local ok, v = pcall(h2_field) return ok and v or "" end

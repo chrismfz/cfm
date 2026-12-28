@@ -237,8 +237,6 @@ func TestChallengeGroups_LoadHardening(t *testing.T) {
 	_ = json.Unmarshal(b, &snap)
 	snap.Entries[0].Members["x"] = nil
 	snap.Entries[0].Solvers = map[string]*groupSolver{"y": nil}
-	// a SYN saved in the older layout joins the one CFM writes now
-	snap.Entries[0].Sets["tcpfp"] = map[string]int{"64240_2-4-8-1-3_1460_7": 5, "mstnw/64240/1460/7": 2, "-": 1}
 	snap.Entries = append(snap.Entries, nil)
 	b, _ = json.Marshal(snap)
 	_ = os.WriteFile(p, b, 0o600)
@@ -249,9 +247,6 @@ func TestChallengeGroups_LoadHardening(t *testing.T) {
 	g := st2.List(now, 0) // view() over the loaded solvers
 	if len(g) != 1 {
 		t.Fatalf("groups %d", len(g))
-	}
-	if tcp := g[0].Sets["tcpfp"]; len(tcp) != 2 || tcp[0].V != "mstnw/64240/1460/7" || tcp[0].N != 7 {
-		t.Fatalf("SYNs: %+v", tcp)
 	}
 	for i := 0; i < groupMaxMembers+5; i++ { // evictOldestMember over the loaded members
 		st2.noteReject(groupObsOf(farmSolve(fmt.Sprintf("10.9.%d.%d", i/256, i%256), "America/Chicago"), nil, now))
