@@ -14,7 +14,7 @@ import (
 //
 // The engine blocks nothing itself: cfm_waf.lua asks it (a body rule through
 // $cfm_waf_hits, one on the request alone through cfm_waf_native_request.lua) and,
-// per rule, its CFG.native_source says who decides (all in shadow: the Lua decides
+// per rule, its CFG.native_source says who decides (the engine, with the Lua behind it
 // and a disagreement is logged kind=waf_parity). What
 // 426 (logonly) says of an upload past its first 32 KB only the engine reads:
 // off, nobody does. Off by default: it goes on by hand, on a canary first.
@@ -57,7 +57,7 @@ func wafSummary(s dropState) (line string, bad bool) {
 	case s.file == dropNone && s.engine == engineNo:
 		return "off (this cfm-edge has no native WAF engine)", false
 	case s.file == dropNone:
-		return "off (cfm edge waf on: shadow, rule by rule; NATIVE-WAF.md)", false
+		return "off (cfm edge waf on; until then the Lua decides every rule)", false
 	}
 	where := ""
 	switch s.file {
@@ -80,10 +80,12 @@ const wafUsage = `Usage: cfm edge waf [status]
             refused without the engine in cfm-edge, with cfm-edge not
             running, or when the engine leaves out a rule that is for it (one
             whose engine_min is above the engine's is expected to be left out:
-            its Lua twin decides). A failed test puts the old file back.
+            its Lua twin decides, if it has one). A failed test puts the old file back.
   off       remove it, test the config and RELOAD the running edge
 The engine blocks nothing itself: cfm_waf.lua's native_source says who decides
-per rule (all in shadow for now: the Lua decides; docs/waf.md). With it off, rule 426 (logonly) reads only the first 32 KB of an upload.
+per rule (as shipped the engine, and the Lua where it has no answer; docs/waf.md).
+With it off the Lua decides them, rule 426 (logonly) reads only the first 32 KB of an
+upload, and rules 427 and 428 (logonly), which only the engine has, do not run.
 `
 
 func runWaf(args []string, d deps) int {

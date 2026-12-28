@@ -186,13 +186,13 @@ var nativeFileHeadRules = map[int]bool{412: true}
 // cfm_waf.lua's call site of each takes native_decide's second answer
 // (a new id needs its own cases in scripts/tests/cfm_waf_native_test.lua, as 426
 // has); for any other rule a past=1 match is only counted.
-var nativeWholeRules = map[int]bool{426: true}
+var nativeWholeRules = map[int]bool{426: true, 427: true, 428: true}
 
 // What a whole-scope rule may ask for here: the engine's shortest needle, and
 // less than its other limits (cfm-edge modules/cfm_waf/src/whole.rs, rules.rs:
 // 64 needles together, 32 ending at one byte, 16 KB in all, 16 operators), so
-// that no rule this lets through is left out for one. Needles count once per
-// target.
+// that no rule this lets through is left out for one: of one condition, once per
+// target. What the rules ask for together: TestNativeWAFRules_WholeTogether.
 const nativeWholeNeedleMin, nativeWholeNeedleMax, nativeWholeNeedles = 5, 256, 16
 
 // looksForTheEnd: whether a pattern holds a $, \z or (?m)$.
@@ -207,9 +207,9 @@ func looksForTheEnd(x *syntax.Regexp) bool {
 //     a rule whose twin reads the window alone (its ban would be armed by bytes
 //     the twin never saw): only a rule in nativeWholeRules may use it, never
 //     next to head or raw_max, with needles the engine's search takes.
-//   - every rule needs a Lua twin (an entry of CFG.native_source): when the
-//     engine is off, older, or did not have the input, the twin decides, and
-//     nothing yet reads a rule that has none.
+//   - every rule needs a reader in the Lua (an entry of CFG.native_source): a twin,
+//     which decides when the engine is off, older, or did not have the input, or, of
+//     427 and 428, native_alone, for which there is no rule then.
 //   - `head` and `raw_max` are what the twin reads (`reads`: the Lua's
 //     max_scan_len, or its multipart budget for 415), and never above
 //     waf_body_max_len; a `raw` target needs the one, a `file` target the other.
@@ -408,7 +408,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 					add("%swhere: unknown field %q", at, k)
 				}
 			}
-			if whole && target != "raw" && target != "file" {
+			if whole && target != "raw" && target != "file" && target != "field" {
 				add("%sscope whole: not for target %q", at, target)
 			}
 			if target == "raw" && !head && !whole {
@@ -576,7 +576,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 				if (op != "pm" && op != "pm_all") || o["negate"] != nil || len(needles) == 0 {
 					add("%sscope whole: only pm and pm_all of a list of needles, not negated", at)
 				}
-				wholeNeedles += len(needles) * len(where)
+				wholeNeedles = max(wholeNeedles, len(needles)*len(where))
 				for _, n := range needles {
 					if len(n) < nativeWholeNeedleMin || len(n) > nativeWholeNeedleMax || n != strings.ToLower(n) {
 						add("%sscope whole: needle %q: %d to %d bytes, lower case", at, n, nativeWholeNeedleMin, nativeWholeNeedleMax)
@@ -667,7 +667,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 		cond("", r, false)
 	}
 	if wholeNeedles > nativeWholeNeedles {
-		add("scope whole: %d needles, at most %d", wholeNeedles, nativeWholeNeedles)
+		add("scope whole: %d needles in one condition, at most %d", wholeNeedles, nativeWholeNeedles)
 	}
 	return bad
 }
@@ -714,17 +714,12 @@ func nativeLua(t *testing.T) (sources map[int]string, reads func(id int) int, bo
 		return n
 	}
 	const waf = "../../configs/lua/cfm_waf.lua"
-	m := nativeSourceRE.FindSubmatch(read(waf))
-	if m == nil {
-		t.Fatal("cfm_waf.lua: no CFG native_source table")
+	if bytes.Count(read(waf), []byte(nativeSourceLua)) != 1 {
+		t.Fatal("cfm_waf.lua does not fill CFG.native_source from cfm_waf_modes.lua")
 	}
 	sources = map[int]string{}
-	for _, e := range nativeSourceEntryRE.FindAllSubmatch(m[1], -1) {
-		id, _ := strconv.Atoi(string(e[1]))
-		sources[id] = string(e[2])
-	}
-	if len(sources) == 0 {
-		t.Fatal("cfm_waf.lua native_source: no entry")
+	for _, r := range readWAFModes(t) {
+		sources[r.ID] = "native"
 	}
 	// 415 is compared only where the Lua reads what the engine does: its
 	// constant is the shipped budget, or nothing would ever be compared
@@ -1193,7 +1188,7 @@ func TestNativeWAFRules_ScopeWhole(t *testing.T) {
 		{`["<jsp:"]`, `["<jsp"]`, "5 to 256 bytes, lower case"},
 		{`["<jsp:"]`, `["<JSP:"]`, "5 to 256 bytes, lower case"},
 		{`["<jsp:"]`, `["` + strings.Repeat("a", 257) + `"]`, "5 to 256 bytes, lower case"},
-		{`["<jsp:"]`, `["<jsp:"` + strings.Repeat(`, "<jsp:"`, 16) + `]`, "17 needles, at most 16"},
+		{`["<jsp:"]`, `["<jsp:"` + strings.Repeat(`, "<jsp:"`, 16) + `]`, "17 needles in one condition, at most 16"},
 		{`["<jsp:"]`, `[]`, "only pm and pm_all"},
 		{`["<jsp:"]`, `["<jsp:"], "negate": true`, "not negated"},
 		{`"op": "pm", "v": ["<jsp:"]`, `"op": "check", "v": "php_opener_loose"`, "only pm and pm_all"},
@@ -1228,6 +1223,111 @@ func TestNativeWAFRules_WholeRulesAreHeld(t *testing.T) {
 		}
 		if reg.DefaultMode == "block" && !reg.HoldAutoblock {
 			t.Errorf("rule %d blocks with its ban armed: set HoldAutoblock, or change this test on purpose", id)
+		}
+	}
+}
+
+// What all rules of scope whole ask of the engine's one search together, at half its limits.
+func TestNativeWAFRules_WholeTogether(t *testing.T) {
+	_, rules := readNativeRules(t)
+	size := 0
+	of := map[string][]string{} // raw, or a part's
+	for _, r := range rules {
+		var legs []struct {
+			Scope string `json:"scope"`
+			Where []struct {
+				T string `json:"t"`
+			} `json:"where"`
+			Match []struct {
+				V json.RawMessage `json:"v"`
+			} `json:"match"`
+		}
+		if json.Unmarshal(r["legs"], &legs) != nil {
+			continue
+		}
+		for _, l := range legs {
+			if l.Scope != "whole" {
+				continue
+			}
+			for _, w := range l.Where {
+				stream := map[bool]string{true: "raw", false: "parts"}[w.T == "raw"]
+				for _, m := range l.Match {
+					var v []string
+					if err := json.Unmarshal(m.V, &v); err != nil {
+						t.Fatal(err)
+					}
+					for _, n := range v {
+						size += len(n)
+					}
+					of[stream] = append(of[stream], v...)
+				}
+			}
+		}
+	}
+	if size == 0 || size > 8<<10 {
+		t.Errorf("%d bytes of needles, the engine takes 16384", size)
+	}
+	for stream, l := range of {
+		for _, n := range l {
+			ends := 0
+			for _, m := range l {
+				if strings.HasSuffix(n, m) {
+					ends++
+				}
+			}
+			if ends > 16 {
+				t.Errorf("%s: %d needles end where %q does, the engine takes 32", stream, ends, n)
+			}
+		}
+	}
+}
+
+// 427 and 428 look for the same words, 428 also as JSON writes them, each kind under one tag;
+// those of SHELL to MINER stand first, for of the matches in the window the line has the
+// first leg's, and only theirs are a hit there (cfm_waf.lua's PADDED_NEAR).
+func TestNativeWAFRules_PaddedWords(t *testing.T) {
+	type leg struct {
+		Tag   string `json:"tag"`
+		Match []struct {
+			V []string `json:"v"`
+		} `json:"match"`
+	}
+	words := map[string]map[string][]string{}
+	var order [2][]string
+	_, rules := readNativeRules(t)
+	for _, r := range rules {
+		id := string(r["id"])
+		if id != "427" && id != "428" {
+			continue
+		}
+		var legs []leg
+		if err := json.Unmarshal(r["legs"], &legs); err != nil {
+			t.Fatal(err)
+		}
+		words[id] = map[string][]string{}
+		at := &order[id[2]-'7']
+		for _, l := range legs {
+			if len(*at) == 0 || (*at)[len(*at)-1] != l.Tag {
+				*at = append(*at, l.Tag)
+			}
+			words[id][l.Tag] = append(words[id][l.Tag], l.Match[0].V...)
+		}
+	}
+	if want := []string{"SHELL", "PERSIST", "FETCH", "MINER", "SQL", "LOOKUP", "READ"}; !slices.Equal(order[0], want) || !slices.Equal(order[1], want) {
+		t.Errorf("the kinds: 427 %v, 428 %v, want %v", order[0], order[1], want)
+	}
+	for tag, plain := range words["427"] {
+		want := map[string]bool{}
+		for _, w := range plain {
+			q := strings.ReplaceAll(w, `"`, `\"`)
+			want[w], want[q], want[strings.ReplaceAll(q, "/", `\/`)] = true, true, true
+		}
+		got := map[string]bool{}
+		for _, w := range words["428"][tag] {
+			got[w] = true
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: 428 has %v, want 427's as they are and as JSON writes them: %v", tag, got, want)
 		}
 	}
 }
@@ -1274,21 +1374,13 @@ func TestNativeWAFRules_426Words(t *testing.T) {
 	}
 }
 
-// cfm_waf.lua's CFG.native_source: { [<id>] = "lua" | "shadow" | "native" }.
-var nativeSourceRE = regexp.MustCompile(`(?m)^\s*native_source\s*=\s*\{([^}]*)\}`)
-var nativeSourceEntryRE = regexp.MustCompile(`\[(\d+)\]\s*=\s*"([a-z]+)"`)
-
-// The rules that ship at "native" (stage 3), each with the parity it moved on: the
-// dates, the nodes, and how many hits both sides had. A change of its own per
-// batch (cfm-edge NATIVE-WAF.md "How a rule moves"). Until then a node tries one
-// with native_source in its cfm_waf_config.lua (docs/waf.md).
-var nativeDecides = map[int]string{}
+// cfm_waf.lua's CFG.native_source ships at "native" for every rule of the file
+// (cfm_waf_modes.lua has them): this line fills it.
+const nativeSourceLua = `for id, r in pairs(MODES) do CFG[r.name], CFG.native_source[id] = r.mode, "native" end`
 
 // The rules on a request are asked and compared by
-// cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`. Those at
-// "native" are in nativeDecides like any other (TestNativeWAFRules_LuaSourceSwitch), and the
-// rules one twin answers for (its TOGETHER) move together: with one of them elsewhere the
-// twin runs on every request, and the others at "native" save nothing.
+// cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`, and its
+// TOGETHER, the rules that one twin answers for, names those alone.
 func TestNativeWAFRules_RequestRules(t *testing.T) {
 	const lua = "../../configs/lua/cfm_waf_native_request.lua"
 	b, err := os.ReadFile(lua)
@@ -1313,7 +1405,6 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 	if len(inFile) == 0 || !slices.Equal(inLua, inFile) {
 		t.Errorf("%s compares %v, configs/cfm-waf.rules has %v of phase request", lua, inLua, inFile)
 	}
-	sources, _, _ := nativeLua(t)
 	together := regexp.MustCompile(`(?ms)^local TOGETHER = \{(.*?)\}$`).FindSubmatch(b)
 	if together == nil {
 		t.Fatalf("%s: no TOGETHER", lua)
@@ -1323,47 +1414,11 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 		t.Errorf("TOGETHER: %d groups read, 8 expected", len(groups))
 	}
 	for _, g := range groups {
-		of := ""
 		for _, w := range strings.Split(string(g[1]), ",") {
 			id, err := strconv.Atoi(strings.TrimSpace(w))
 			if err != nil || !slices.Contains(inFile, id) {
 				t.Fatalf("TOGETHER: %q is no rule of phase request", w)
 			}
-			if of == "" {
-				of = sources[id]
-			}
-			if (sources[id] == "native") != (of == "native") {
-				t.Errorf("native_source: %s are one twin's, and %d is at %q", g[1], id, sources[id])
-			}
-		}
-	}
-}
-
-func TestNativeWAFRules_LuaSourceSwitch(t *testing.T) {
-	_, rules := readNativeRules(t)
-	inFile := map[int]bool{}
-	for _, r := range rules {
-		var id int
-		_ = json.Unmarshal(r["id"], &id)
-		inFile[id] = true
-	}
-	sources, _, _ := nativeLua(t)
-	for id, src := range sources {
-		switch src {
-		case "lua", "shadow", "native":
-		default:
-			t.Errorf("native_source[%d] = %q: lua, shadow or native", id, src)
-		}
-		if src != "lua" && !inFile[id] {
-			t.Errorf("native_source[%d] = %q, but configs/cfm-waf.rules has no rule %d", id, src, id)
-		}
-		if (src == "native") != (nativeDecides[id] != "") {
-			t.Errorf("native_source[%d] = %q, nativeDecides says %q", id, src, nativeDecides[id])
-		}
-	}
-	for id := range nativeDecides {
-		if sources[id] == "" {
-			t.Errorf("nativeDecides: %d is not in native_source", id)
 		}
 	}
 }
