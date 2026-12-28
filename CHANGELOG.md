@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.28
+
 ### Changed
 - **A WAF rule's mode stands in one place, `configs/cfm-waf.rules`:** `mode` (`disabled`,
   `logonly`, `challenge_v2`, `block`), `modes` for a part of a rule, and `hold` for a block
@@ -32,8 +36,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   now stands behind one that bans, as any held rule's.
 - **`cfm edge waf on` says so when the rules file is for a newer cfm-edge**, instead of
   only "the engine loaded no rule".
-
-## 2026.12.28
 
 ### Added
 
