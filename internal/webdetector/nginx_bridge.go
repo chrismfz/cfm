@@ -169,6 +169,8 @@ type NginxBridge struct {
 	// Called without b.mu held.
 	OnObserve func(ip, host, uri, method string, status int, reason string, wafRuleID int, ua string)
 
+	// ListUAEmergency returns the live user-agent emergency rules (edge_tables.go).
+	ListUAEmergency func() []UAEmergencyRule
 	// ListWAFExcludes returns current dynamic WAF exclude entries.
 	ListWAFExcludes func() []excludeEntry
 
@@ -2021,6 +2023,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 		return err
 	}
 	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
+	go b.runEdgeTables(ctx)
 
 	<-ctx.Done()
 	// Retired: this bridge stays the listener's handler until its successor

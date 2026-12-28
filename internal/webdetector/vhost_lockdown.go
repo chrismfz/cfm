@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -164,6 +165,7 @@ func lockdownPtr(until time.Time) *time.Time {
 type bridgeLockdown struct {
 	mu    sync.RWMutex
 	until map[string]time.Time
+	gen   uint64 // goes up with every change (edge_tables.go)
 }
 
 // hasVhostLockdowns reports whether the bridge holds any lockdown entry.
@@ -181,6 +183,10 @@ func (b *NginxBridge) setVhostLockdowns(m map[string]time.Time) {
 		return
 	}
 	b.lockdown.mu.Lock()
+	// Called again on every tick while a lockdown holds: gen is for a change.
+	if !maps.EqualFunc(b.lockdown.until, m, time.Time.Equal) {
+		b.lockdown.gen++
+	}
 	b.lockdown.until = m
 	b.lockdown.mu.Unlock()
 }

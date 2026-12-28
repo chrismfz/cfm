@@ -107,6 +107,7 @@ func clientDeniesLocked() clientDenies {
 // noteClientDeniesLocked keeps the feed and its name next to the policies.
 // Caller holds mu for writing.
 func noteClientDeniesLocked() {
+	fpPolicies.gen++
 	d := clientDeniesLocked()
 	if len(d.Country)+len(d.ASN)+len(d.Net) > 0 {
 		b, err := json.Marshal(d) // maps marshal sorted
