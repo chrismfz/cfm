@@ -26,9 +26,8 @@ import (
 //     solved-ok check for a revoked IP; deleting it scanned all of okState
 //     under the write lock for every newly revoked IP), and refuses a web
 //     ok-touch for it while the revocation lives;
-//   - lists the IP on GET /nginx/clearance/revoked, which the edge polls
-//     every few seconds (cfm_clearance.lua revoke_tick) into its decisions
-//     dict. cfm.lua Step 1 does not honour a clearance cookie for a listed
+//   - lists the IP in the edge tables (edge_tables.go), which cfm-edge answers
+//     from. cfm.lua Step 1 does not honour a clearance cookie for a listed
 //     IP, so the request takes the decision path and gets the challenge.
 //
 // The revocation lives as long as the challenge (it is extended with it,
@@ -171,8 +170,8 @@ func (b *NginxBridge) ClearanceRevoked(ip string) bool {
 	return b.clearanceRevokedLocked(strings.TrimSpace(ip), time.Now())
 }
 
-// handleClearanceRevoked serves GET /nginx/clearance/revoked to the edge
-// (cfm_clearance.lua revoke_tick).
+// handleClearanceRevoked serves GET /nginx/clearance/revoked to an
+// edge whose Lua is from before 2026-12-29 (edge_tables.go).
 //
 //	?v=<version>   the version the edge holds
 //

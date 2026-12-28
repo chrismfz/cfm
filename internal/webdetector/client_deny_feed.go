@@ -7,7 +7,8 @@ package webdetector
 // cache asks the daemon. That is the wrong side for the flood the deny is
 // armed against, and a daemon that does not answer lets it through. The edge
 // has the client's country and ASN itself now, so GET /nginx/clientdeny hands
-// each worker the live denies and configs/lua/cfm_client_deny.lua matches
+// each worker the live denies (its Lua from before 2026-12-29 only; now the
+// edge has them in its file, edge_tables.go) and cfm-edge matches
 // them.
 //
 // [webdetector] EDGE_CLIENT_DENY:

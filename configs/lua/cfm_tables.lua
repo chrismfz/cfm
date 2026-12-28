@@ -1,257 +1,180 @@
 -- /var/lib/cfm/lua/cfm_tables.lua (CFM-managed canonical location)
 --
--- cfm-edge's own answers from the edge tables (/var/lib/cfm/edge-tables.bin, internal/edgetables;
--- cfm-edge NATIVE-TABLES.md), next to the Lua's.
+-- The daemon's lists, as cfm-edge answers from the file the daemon writes
+-- (/var/lib/cfm/edge-tables.bin; cfm-edge NATIVE-TABLES.md; internal/edgetables):
+-- edge bans, client denies, vhost lockdowns, clearances taken back, fingerprint
+-- policies, user-agent emergency rules. What the Lua did for them before is in
+-- edge-native/0007-edge-lists.
 --
--- NATIVE: stage 2, off by default. `cfm edge tables on`: shadow, the Lua decides and this compares
--- and counts. `cfm edge tables native on`: cfm-edge's answer decides, the Lua's is behind it where it
--- has none ("not reported", or a deny it cannot tell), and the two are still compared.
+--   ban(ip)                  "enforce", "log" (would block) or false; then true when it is
+--                            by the client's IPv6 /64
+--   lockdown(host)           true: the vhost is in lockdown (host: without port, any case)
+--   deny(ip, country, asn)   true: an armed deny covers this client. nil: ask the daemon,
+--                            in any doubt too (a country or an ASN that is not known).
+--                            country: "" unknown; asn: digits, "0" no record, nil not known,
+--                            or a function(ip) that answers so.
+--   revoked(d, ip)           the clearance of ip was taken back (d: the decisions dict)
+--   revoke_over(d, ip)       the daemon has just said that it no longer is
+--   fp(tuple)                the policy armed for a tls_fp tuple ("" none), its fingerprint's id
+--   ua(user_agent)           { ua = its one form, action = "block" / "throttle" } or nil
+--   stats()                  for cfm_native.stats() (edge_health `native-tables`)
 --
---   seen(kind, ip, mine [, country, asn])
---       kind "ban", "revoked", "lockdown" (ip is the host there) or "deny"; mine is the Lua's own
---       answer: false, "log" or "enforce", or nil: the Lua has none (nothing to compare). Returns
---       cfm-edge's answer where it decides (false, "log", "enforce"; then true when it is by the
---       client's IPv6 /64), else nil. Never raises.
---   fp(raw)          the fingerprint policy of a `tls_fp` tuple where cfm-edge decides: the action
---                    ("" none) and the fingerprint's id, as cfm_fppolicy.lookup. nil: ask as before.
---   fp_seen(raw, action, id)   in shadow, next to the Lua's answer.
---   ua(raw)          a user agent's emergency rule where cfm-edge decides: { ua =, action = }, or
---                    false for none. nil: ask as before.
---   ua_seen(raw, action)       in shadow, next to the Lua's answer (nil: no rule).
---   stats()          the counts, for cfm_native.stats() (edge_health `native-tables`).
---
--- The two copies are not taken at the same moment (the Lua asks every 5 s, and only while there
--- are requests; cfm-edge looks at the file every second), so a difference counts only when the
--- same client still differs in the same way HOLD seconds after it was first seen, and the two did
--- not agree on it in between; the first time is "once". What is pending is the worker's own: two of
--- the Lua's lists (lockdown, deny) are each worker's too.
+-- FAIL-OPEN, as nft's own absence would be: a cfm-edge without these functions, no file yet or
+-- no such list answers "nothing", never raises, and is counted ("none"), which edge_health
+-- reports. A daemon that stopped leaves the last file: its bans go on until each one's end.
 
 local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
+local hm  = require "cfm_hostmatch"
 
 local _M = {}
 
 local PREFIX = "ntab:"
-local HOLD   = 15    -- seconds a difference has to last
-local HOLD_FP = 45   -- the Lua keeps a fingerprint's answer for 30 s
-local FORGET = 60    -- after that long more, a first difference is forgotten
-local PENDING = 256  -- of them at most, per worker: past it they are all forgotten
-local SAY    = 30    -- between two log lines of a node
-local BATCH  = 64    -- "neither", the common answer, is written once in so many
-local KINDS  = { "ban", "revoked", "lockdown", "deny", "fp", "ua" }
-local COUNTS = { "yes", "neither", "once", "differ", "none", "unsure" }
+local KINDS  = { "ban", "deny", "lockdown", "revoked", "fp", "ua" }
+local MODE   = { [0] = false, "log", "enforce" }
+local FP     = { [0] = "", "challenge", "challenge_v2", "deny" }
+local UA     = { "throttle", "block" }
+local OVER, OVER_SEC = "clrrv_over|", 5
 
--- the functions; false when this cfm-edge has none, or the directive is not there. For the
--- worker's whole life: a changed drop-in comes with a reload, which makes new workers.
-local _C
-local _ffi
-local _first -- does cfm-edge's answer decide? $cfm_tables_native, a constant of the drop-in
-local _neither = {}
-local _pending, _npending = {}, 0 -- "kind|key" -> { at =, theirs =, mine = }
+local _ffi, _C, _id, _out, _len
 
 local function native()
   if _C ~= nil then return _C end
-  local ok, nat = pcall(require, "cfm_native")
-  local st, why
-  if ok and type(nat) == "table" and nat.status then st, why = nat.status() end
-  if not st and why == "nothing to report yet" then return false end -- ask again
   _C = false
-  if type(st) ~= "table" or type(st.tables) ~= "table" or st.tables.state ~= "on" then return false end
-  local fok, ffi = pcall(require, "ffi")
-  if not fok then return false end
-  -- declared twice in one worker is an error, and no harm
+  local ok, ffi = pcall(require, "ffi")
+  if not ok then return _C end
   pcall(ffi.cdef, [[
-    int cfm_tables_ban_v1(const unsigned char *ip, size_t ip_len, int64_t now);
-    int cfm_tables_revoked_v1(const unsigned char *ip, size_t ip_len, int64_t now);
-    int cfm_tables_lockdown_v1(const unsigned char *host, size_t host_len, int64_t now);
-    int cfm_tables_deny_v1(const unsigned char *ip, size_t ip_len,
+    int cfm_tables_ban_v1(const unsigned char *ip, size_t len, int64_t now);
+    int cfm_tables_revoked_v1(const unsigned char *ip, size_t len, int64_t now);
+    int cfm_tables_lockdown_v1(const unsigned char *host, size_t len, int64_t now);
+    int cfm_tables_deny_v1(const unsigned char *ip, size_t len,
       const unsigned char *country, size_t country_len, int64_t asn, int64_t now);
     int cfm_tables_fp_v1(const unsigned char *tuple, size_t tuple_len, int64_t now, unsigned char *id);
     int cfm_tables_ua_v1(const unsigned char *ua, size_t ua_len, int64_t now,
       unsigned char *out, size_t cap, size_t *out_len);
   ]])
   local found = pcall(function()
-    return ffi.C.cfm_tables_ban_v1, ffi.C.cfm_tables_revoked_v1, ffi.C.cfm_tables_lockdown_v1, ffi.C.cfm_tables_deny_v1,
-      ffi.C.cfm_tables_fp_v1, ffi.C.cfm_tables_ua_v1
+    return ffi.C.cfm_tables_ban_v1, ffi.C.cfm_tables_revoked_v1, ffi.C.cfm_tables_lockdown_v1,
+      ffi.C.cfm_tables_deny_v1, ffi.C.cfm_tables_fp_v1, ffi.C.cfm_tables_ua_v1
   end)
-  if found then _C, _ffi = ffi.C, ffi end
+  if found then
+    _C, _ffi = ffi.C, ffi
+    _id, _out, _len = ffi.new("unsigned char[8]"), ffi.new("unsigned char[1024]"), ffi.new("size_t[1]")
+  end
   return _C
 end
 
-local function first()
-  if _first == nil then
-    local ok, v = pcall(function() return ngx.var.cfm_tables_native end)
-    if not ok then return false end -- a phase without variables: ask again
-    _first = v == "on"
-  end
-  return _first
-end
+local _none = {} -- kind -> the second it was last counted: a list that is off costs no more than that
 
-local function count(d, kind, what)
-  shd.incr(d, PREFIX .. kind .. ":" .. what, 1)
+local function count(kind, what)
+  local d = ngx.shared.cfm_metrics
+  if not d then return end
+  if what == "none" then
+    if _none[kind] == ngx.time() then return end
+    _none[kind] = ngx.time()
+  end
   d:add(PREFIX .. "since", ngx.time())
+  shd.incr(d, PREFIX .. kind .. ":" .. what, 1)
+  if what == "none" then d:set(PREFIX .. "none_at", ngx.time()) end
 end
 
-local MODE = { [0] = false, [1] = "log", [2] = "enforce", [9] = "log", [10] = "enforce" }
-
--- Counts one answer of cfm-edge's next to the Lua's (both false, or a word). of: what a log line
--- names, when it is not the key.
-local function compare(d, kind, key, mine, theirs, now, hold, of)
-  local pk = _npending > 0 and kind .. "|" .. key
-  local was = pk and _pending[pk]
-  if theirs == mine then
-    if was then _pending[pk], _npending = nil, _npending - 1 end
-    if mine then return count(d, kind, "yes") end
-    local n = (_neither[kind] or 0) + 1
-    if n >= BATCH then
-      shd.incr(d, PREFIX .. kind .. ":neither", n)
-      d:add(PREFIX .. "since", now)
-      n = 0
-    end
-    _neither[kind] = n
-    return
-  end
-  if not was or was.theirs ~= theirs or was.mine ~= mine or now - was.at > hold + FORGET - HOLD or now < was.at then
-    if not was then
-      if _npending >= PENDING then _pending, _npending = {}, 0 end
-      _npending = _npending + 1
-    end
-    _pending[kind .. "|" .. key] = { at = now, theirs = theirs, mine = mine }
-    return count(d, kind, "once")
-  end
-  if now - was.at < hold then return end
-  count(d, kind, "differ")
-  d:set(PREFIX .. "differ_at", now)
-  if d:add(PREFIX .. "said", 1, SAY) then
-    ngx.log(ngx.WARN, "[cfm_tables] kind=native_tables differs list=", kind, " of=", of or key,
-      " lua=", mine or "no", " native=", theirs or "no", " (one line per ", SAY, "s; ",
-      first() and "cfm-edge" or "the Lua", " decides)")
-  end
-end
-
-local function seen(kind, key, mine, country, asn)
+-- One question: the answer's word (false, "log", "enforce"), then whether it is by the /64.
+-- nil: none.
+local function ask(kind, f, key, ...)
   local C = native()
-  if not C then return end
-  local d = ngx.shared.cfm_metrics
-  if not d or type(key) ~= "string" or key == "" then return end
-  local now, v = ngx.time(), nil
-  if kind == "ban" then
-    v = C.cfm_tables_ban_v1(key, #key, now)
-  elseif kind == "revoked" then
-    v = C.cfm_tables_revoked_v1(key, #key, now)
-  elseif kind == "lockdown" then
-    v = C.cfm_tables_lockdown_v1(key, #key, now)
-  else
-    if type(asn) == "function" then asn = asn(key) end
-    local cc = type(country) == "string" and country or ""
-    v = C.cfm_tables_deny_v1(key, #key, cc, #cc, tonumber(asn) or -1, now)
-  end
-  if v == -1 then return count(d, kind, "none") end
-  if v == 4 then return count(d, kind, "unsure") end
-  local theirs = MODE[v]
-  if theirs == nil then return count(d, kind, "none") end -- a later cfm-edge's word
-  if mine ~= nil then compare(d, kind, key, mine, theirs, now, HOLD) end
-  if first() then return theirs, v >= 8 end
+  if not C or type(key) ~= "string" or key == "" then return nil end
+  local v = f(C, key, ...)
+  if v == 4 then count(kind, "unsure"); return nil end
+  local word = MODE[v % 8]
+  if v < 0 or word == nil then count(kind, "none"); return nil end
+  if word then count(kind, "yes") end
+  return word, v >= 8
 end
 
-function _M.seen(...)
-  local ok, theirs, wide = pcall(seen, ...)
-  if ok then return theirs, wide end
+local function get(kind, f, ...)
+  local ok, word, wide = pcall(ask, kind, f, ...)
+  if ok then return word, wide end
 end
 
--- ── the fingerprints and the user agents ─────────────────────────────────────
+local function c_ban(C, ip) return C.cfm_tables_ban_v1(ip, #ip, ngx.time()) end
+local function c_lockdown(C, host) return C.cfm_tables_lockdown_v1(host, #host, ngx.time()) end
+local function c_revoked(C, ip) return C.cfm_tables_revoked_v1(ip, #ip, ngx.time()) end
+local function c_deny(C, ip, country, asn)
+  if type(asn) == "function" then asn = asn(ip) end
+  country = type(country) == "string" and country or ""
+  return C.cfm_tables_deny_v1(ip, #ip, country, #country, tonumber(asn) or -1, ngx.time())
+end
 
-local FP = { [0] = "", "challenge", "challenge_v2", "deny" }
-local UA = { "throttle", "block" }
-local _id, _out, _len
+function _M.ban(ip)
+  local word, wide = get("ban", c_ban, ip)
+  return word or false, wide
+end
 
--- cfm-edge's own policy and id for a tuple; nil: not reported.
-local function fp_of(raw)
+function _M.lockdown(host)
+  local ok, h = pcall(hm.normalize_host, host)
+  return ok and get("lockdown", c_lockdown, h) == "enforce"
+end
+
+function _M.deny(ip, country, asn)
+  return get("deny", c_deny, ip, country, asn) == "enforce" or nil
+end
+
+function _M.revoked(d, ip)
+  if get("revoked", c_revoked, ip) ~= "enforce" then return false end
+  -- the daemon's file says so a second or two longer than the daemon (revoke_over)
+  return not (d and d:get(OVER .. ip))
+end
+
+function _M.revoke_over(d, ip) d:set(OVER .. ip, 1, OVER_SEC) end
+
+local function fp(tuple)
   local C = native()
-  if not C or type(raw) ~= "string" or raw == "" then return nil end
-  _id = _id or _ffi.new("unsigned char[8]")
-  local act = FP[C.cfm_tables_fp_v1(raw, #raw, ngx.time(), _id)]
-  if act and _id[0] ~= 0 then return act, _ffi.string(_id, 8) end
-  return act, nil
+  if not C or type(tuple) ~= "string" or tuple == "" then return "" end
+  local act = FP[C.cfm_tables_fp_v1(tuple, #tuple, ngx.time(), _id)]
+  if act == nil then count("fp", "none"); act = "" end
+  if act ~= "" then count("fp", "yes") end
+  return act, _id[0] ~= 0 and _ffi.string(_id, 8) or nil
 end
 
-function _M.fp(raw)
-  if not native() or not first() then return nil end
-  local ok, act, id = pcall(fp_of, raw)
-  if not ok then return nil end
-  local d = ngx.shared.cfm_metrics
-  if act == nil then
-    if d then pcall(count, d, "fp", "none") end
-    return nil
-  end
-  if d and act ~= "" then pcall(count, d, "fp", "yes") end
-  return act, id
+function _M.fp(tuple)
+  local ok, act, id = pcall(fp, tuple)
+  if ok then return act, id end
+  return ""
 end
 
-local function fp_seen(raw, action, id)
-  if not native() or first() then return end
-  local d = ngx.shared.cfm_metrics
-  -- (without an id the Lua has no answer: the daemon did not give one)
-  if not d or type(id) ~= "string" or id == "" then return end
-  local act, mine = fp_of(raw)
-  if act == nil then return count(d, "fp", "none") end
-  -- the id is part of the answer: another one would disarm every policy
-  if act == "" and action == "" and mine == id then
-    return compare(d, "fp", id, false, false, ngx.time(), HOLD_FP)
-  end
-  compare(d, "fp", id, (action == "" and "no" or action) .. ":" .. id,
-    (act == "" and "no" or act) .. ":" .. (mine or "-"), ngx.time(), HOLD_FP)
-end
-function _M.fp_seen(...) pcall(fp_seen, ...) end
-
--- cfm-edge's own rule for a user agent: action, its one form; false: none; nil: not reported.
-local function ua_of(raw)
+local function ua(raw)
   local C = native()
-  if not C then return nil end
-  if type(raw) ~= "string" then raw = "" end
-  if not _out then _out, _len = _ffi.new("unsigned char[1024]"), _ffi.new("size_t[1]") end
+  if not C or type(raw) ~= "string" then return nil end
   local v = C.cfm_tables_ua_v1(raw, #raw, ngx.time(), _out, 1024, _len)
-  if v == 0 then return false end
-  if not UA[v] then return nil end
-  return UA[v], _ffi.string(_out, _len[0])
+  if v == 0 then return nil end
+  if not UA[v] then return count("ua", "none") end
+  count("ua", "yes")
+  return { ua = _ffi.string(_out, _len[0]), action = UA[v] }
 end
 
 function _M.ua(raw)
-  if not native() or not first() then return nil end
-  local ok, act, ua = pcall(ua_of, raw)
-  if not ok then return nil end
-  local d = ngx.shared.cfm_metrics
-  if act == nil then
-    if d then pcall(count, d, "ua", "none") end
-    return nil
-  end
-  if not act then return false end
-  if d then pcall(count, d, "ua", "yes") end
-  return { ua = ua, action = act }
+  local ok, rule = pcall(ua, raw)
+  return ok and rule or nil
 end
 
-local function ua_seen(raw, action)
-  if not native() or first() then return end
-  local d = ngx.shared.cfm_metrics
-  if not d then return end
-  local act, ua = ua_of(raw)
-  if act == nil then return count(d, "ua", "none") end
-  compare(d, "ua", tostring(raw):sub(1, 200), action or false, act, ngx.time(), HOLD, ua)
-end
-function _M.ua_seen(...) pcall(ua_seen, ...) end
-
--- nil: this cfm-edge does not answer from the tables, or is not told to.
+-- native: this cfm-edge has the functions. yes: an entry applied; none: cfm-edge had no such
+-- list, counted once a second by each worker; unsure: a deny that needs a country or an ASN that was not known.
 function _M.stats()
   local d = ngx.shared.cfm_metrics
-  if not d or not native() then return nil end
-  local out = { by = first() and "native" or "lua", since = tonumber(d:get(PREFIX .. "since")), differ_at = tonumber(d:get(PREFIX .. "differ_at")) }
+  local out = { native = native() and true or false }
+  if not d then return out end
+  out.since, out.none_at = tonumber(d:get(PREFIX .. "since")), tonumber(d:get(PREFIX .. "none_at"))
   for _, k in ipairs(KINDS) do
     out[k] = {}
-    for _, w in ipairs(COUNTS) do out[k][w] = tonumber(d:get(PREFIX .. k .. ":" .. w)) or 0 end
+    for _, what in ipairs({ "yes", "none", "unsure" }) do
+      out[k][what] = tonumber(d:get(PREFIX .. k .. ":" .. what)) or 0
+    end
   end
   return out
 end
 
-_M._BATCH, _M._HOLD, _M._HOLD_FP = BATCH, HOLD, HOLD_FP
-function _M._reset(C, ffi) _C, _ffi, _first, _neither, _pending, _npending = C, ffi, nil, {}, {}, 0 end -- tests
+function _M._reset(C, ffi) -- tests
+  _C, _ffi, _none = C, ffi, {}
+  if ffi then _id, _out, _len = ffi.new("unsigned char[8]"), ffi.new("unsigned char[1024]"), ffi.new("size_t[1]") end
+end
 
 return _M

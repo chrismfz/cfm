@@ -30,7 +30,7 @@
 -- engine did not load it, reads to another limit, or shares its twin with a rule that is not
 -- at "native" (TOGETHER): of such a group, one that the engine did not report brings the twin
 -- back for all.
--- The rules of ALONE have no Lua twin any more (edge-native/0007-waf-request-rules): the
+-- The rules of ALONE have no Lua twin any more (edge-native/0008-waf-request-rules): the
 -- engine's answer is the only one, on the compared requests too, whatever CFG.native_source
 -- says. Where it has none the request passes without them: native_silent counts that of a
 -- worker with an engine to ask, and edge_health's waf-native-rules says when there is none.

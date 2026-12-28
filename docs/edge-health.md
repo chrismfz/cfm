@@ -65,10 +65,9 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | L | `certs-native-fresh` | the daemon's certificate index, its `dump.json` header, the edge's `/__ssl_debug` (`native=`) |
 | M | `waf-native-rules` | `/etc/cfm-edge/cfm-waf.conf`, the rules file it names, the edge's `/__ssl_debug?waf_set=…&waf_ids=…` |
 | N | `native-geo` | `/etc/cfm-edge/cfm-geo.conf`, the edge's `/cfm-admin/native-stats`, the daemon's ASN counts, `/var/lib/cfm/edge-geo.bin` |
-| O | `client-deny` | the edge's `/cfm-admin/native-stats` |
 | P | `native-fp` | the edge's `/cfm-admin/native-stats` |
 | Q | `native-clearance` | the edge's `/cfm-admin/native-stats` |
-| R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin` |
+| R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin`, `/run/cfm/edge-tables.bin` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -619,60 +618,21 @@ the databases.
 - the drop-in or the edge unreadable, or an edge config that predates
   `/cfm-admin/native-stats`: `unknown`.
 
-### O. The edge's own match of the client denies (`client-deny`)
+### O. The edge's own match of the client denies
 
-An armed country / ASN / ip deny (cfm-web, Emergency arms) is matched at the
-edge by `cfm_client_deny.lua`, from the daemon's own list (`GET
-/nginx/clientdeny`, refreshed every 5 s per worker), and by the daemon, which
-the edge asks when it is not sure.
-`[webdetector] EDGE_CLIENT_DENY`:
+In check R since 2026-12-29: cfm-edge matches an armed country / ASN / ip deny from the daemon's
+file. `[webdetector] EDGE_CLIENT_DENY = enforce` (default): a match at the edge is the 403, for a
+cleared client (Step 2b) and for the rest (Step 3), logged `cfm_block_policy` as the daemon's is.
+With no match, or in doubt, the daemon is asked. `log` and `off` leave it to the daemon.
 
-- `log`: the daemon decides. Each decision it makes while a deny is
-  armed names the list it used (`policy_set`), and the edge counts its own
-  answer next to it when it holds the same list. Decisions served from the
-  edge's cache are not compared.
-- `enforce` (default): a match at the edge is the 403, for a cleared client (Step 2b) and
-  for the rest (Step 3), logged `cfm_block_policy` as the daemon's is. With no
-  match, or in doubt, the daemon is asked as before.
-- `off`: no list.
+**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_panel.lua`) do the same where they ask the
+daemon for a decision, the login pages, under `PANEL_DECISION_MODE = enforce`; in `logonly` the
+daemon's verdict is only recorded, and the edge refuses nobody. The API / SSO / transfer paths and a
+page of an open panel session are not asked about, here or there. The edge leaves `IGNORE_IPS` /
+`IGNORE_NETS` out from its own copy of the list, as on the web.
 
-**The panel ports** (`:2083`, `:2087`, `:2096`; `cfm_panel.lua`) do the same
-where they ask the daemon for a decision, the login pages, under
-`PANEL_DECISION_MODE = enforce`; in `logonly` the daemon's verdict is only
-recorded, and the edge refuses nobody. The API / SSO / transfer paths and a page
-of an open panel session are not asked about, here or there. The panel has no
-country of its own unless `cfm edge geo native on`: without it a country deny
-is the daemon's there (`unsure`). The edge leaves `IGNORE_IPS` / `IGNORE_NETS`
-out from its own copy of the list, as on the web.
-
-A daemon that does not answer, or that restarted and has not pulled the policies
-yet, leaves the last list in use for 10 min. The list is each worker's own
-memory: a reload of the edge meanwhile starts without one. A disarm reaches a
-worker within about 5 s of the daemon (15 s at worst); the daemon hears of it
-at its next pull.
-
-| Count | Meaning |
-|---|---|
-| `agree_deny`, `agree_none` | both deny the client; neither does |
-| `edge_only`, `daemon_only` | one of them does: `warn` for 24 h after the last, one line per 30 s (`kind=client_deny` in the edge's error log) |
-| `unsure` | the edge could not tell (its country or ASN is unknown while a deny asks for one, or the deny is within 2 s of its expiry): the daemon's answer alone |
-| `denied` | refused by the edge itself (`enforce`) |
-
-The country and the ASN are known at the edge only where `cfm edge geo native
-on`; elsewhere a client that only a deny by country or ASN covers is the
-daemon's, and the finding says so.
-`warn` too when a list with denies was not confirmed for a minute; `unknown`
-when there is none and the daemon did not answer the last question. The list is that of
-the one worker that answered; the counts are the node's (`cfm_metrics`, zero
-after an edge restart).
-
-The comparison exists only in `log`: with `enforce` the check cannot see the
-two differ, only what the edge refused (`denied`). To compare again (a new geo
-database format, a change to the match), set `EDGE_CLIENT_DENY = log` on a
-node, arm a deny for an address of your own and visit through the
-edge with no clearance cookie (a private window: Step 2b refuses a cleared
-client without a decision to compare): `agree_deny` must grow. The address must be in neither `WAF_TEST_IPS` nor
-`IGNORE_IPS`, which the daemon lets through before it looks at policies.
+The country and the ASN are known at the edge only where `cfm edge geo native on`; elsewhere a
+client that only a deny by country or ASN covers is the daemon's (`unsure`).
 
 ### P. The edge's own TLS fingerprints (`native-fp`)
 
@@ -748,35 +708,32 @@ happened yet: check I).
 
 ### R. The edge tables (`native-tables`)
 
-`cfm edge tables on` makes cfm-edge answer from the daemon's own file of edge bans, client
-denies, vhost lockdowns, clearances taken back, fingerprint policies and user-agent rules
-(`cfm edge tables`; cfm-edge `NATIVE-TABLES.md`). Shadow: the Lua asks the daemon and decides as
-before, and counts how the two compare (`cfm_tables.lua`), per list and since the edge's start.
-`cfm edge tables native on`: cfm-edge's answers decide, and the Lua's are behind them where it has
-none (`by: native`). Off, the default, is `ok`.
+cfm-edge answers from a file the daemon writes (`cfm edge tables`; cfm-edge `NATIVE-TABLES.md`):
+edge bans, client denies, vhost lockdowns, clearances taken back, fingerprint policies and user-agent
+rules. **Nothing is behind it**: without the file none of them acts at the edge (nft goes on
+dropping its own bans; what a CDN carries passes).
 
-| Count | Meaning |
+| Count, by list, since the edge's start | Meaning |
 |---|---|
-| `yes` | both have the client (or the vhost) |
-| `neither` | neither has it; written by 64 per worker |
-| `once` | they differed, seen for the first time. Expected: the Lua asks every 5 s and only while there are requests, cfm-edge looks every second |
-| `differ` | the same client still differed, in the same way, 15 s or more later, and the two did not agree on it in between (as one worker saw it) |
-| `none` | cfm-edge has no such list: a mode that is off, or a deny list the daemon could not confirm for 10 minutes |
-| `unsure` | a deny asks for a country or an ASN that is not known at the edge |
+| `yes` | requests an entry applied to |
+| `none` | cfm-edge had no such list (once a second per worker): a mode that is off, or a deny or policy list the daemon has not confirmed for 10 minutes |
+| `unsure` | a deny asks for a country or an ASN that is not known at the edge: the daemon was asked |
 
-`fp` compares the fingerprint's id too, so `neither` there is "the same id, and no policy", and a
-difference has to last 45 s (the Lua keeps an answer for 30). Where cfm-edge decides, `fp` and `ua`
-have only `yes` (a policy or a rule applied) and `none`: the daemon is not asked. The other four
-are compared in both.
+`critical`: this cfm-edge cannot read the file (too old), the edge's config does not have
+`cfm_tables`, or nothing is loaded. None of the lists acts.
 
 `warn`:
-- a `differ` in the last 24 h (`differ_at`); the edge's error log names it (`kind=native_tables`,
-  one line in 30 s);
-- cfm-edge has nothing loaded, or does not have the daemon's file 10 s after it was written:
-  `trouble` says why;
-- the daemon's file is not usable, or older than 150 s (it is written every minute).
+- the daemon's file is not usable, or older than 150 s (it is written every minute), or cfm-edge does
+  not have it 10 s after it was written (`trouble` says why): an unban does not reach the edge;
+- the daemon cannot write `/var/lib/cfm/edge-tables.bin` (a full disk) and writes
+  `/run/cfm/edge-tables.bin`, in memory, which cfm-edge reads too: the lists are current;
+- cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
+  off nor still to come from cfm-web.
 
-`unknown` while the edge runs a Lua that does not compare (a reload that has not happened yet:
+A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules
+stay until each one's end, denies and fingerprint policies for 10 minutes.
+
+`unknown` while the edge runs a Lua from before 2026-12-29 (a reload that has not happened yet:
 check I).
 
 ## Output

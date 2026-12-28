@@ -164,9 +164,6 @@ edge = {}
 local without = fp.value()
 edge = PAIR
 check(with == without .. "|" .. J4R .. "|" .. J4, "normal: the pair is appended to the unchanged tuple")
-package.loaded["cjson.safe"] = package.loaded["cjson.safe"] or { encode = tostring, decode = function() return nil end }
-local fpp = require "cfm_fppolicy"
-check(fpp.key_input(with) == fpp.key_input(without), "the fppolicy key is the same with and without a JA4")
 
 -- 10c. a variable that raises (an older cfm-edge), or half a pair, leaves the
 --      tuple as before JA4

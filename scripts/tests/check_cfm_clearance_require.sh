@@ -19,7 +19,7 @@ luajit -e '
   local said = 0
   _G.ngx = { time = function() return 0 end, log = function() said = said + 1 end, ERR = 1, WARN = 2 }
   local clearance = require("cfm_clearance")
-  for _, name in ipairs({ "validate", "mint", "native_stats", "normalize_host", "panel_scope", "revoked", "revoke_tick",
+  for _, name in ipairs({ "validate", "mint", "native_stats", "normalize_host", "panel_scope",
     "origin_setcookie_filter" }) do
     if type(clearance[name]) ~= "function" then error("cfm_clearance has no " .. name) end
   end
@@ -28,5 +28,9 @@ luajit -e '
   local token, err = clearance.mint("1.2.3.4", "example.com", "web", "secret", 60)
   if token ~= nil or err ~= "crypto_unavailable" then error("expected no token: " .. tostring(err)) end
   if said ~= 1 then error("expected one log line, got " .. said) end
+  local tables = require("cfm_tables")
+  for _, name in ipairs({ "ban", "deny", "lockdown", "revoked", "revoke_over", "fp", "ua", "stats" }) do
+    if type(tables[name]) ~= "function" then error("cfm_tables has no " .. name) end
+  end
 '
 echo "OK: cfm_clearance loads, and refuses every cookie without cfm-edge's check"

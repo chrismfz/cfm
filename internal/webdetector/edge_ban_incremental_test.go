@@ -92,8 +92,8 @@ func TestEdgeBanCapFollowsTheEdge(t *testing.T) {
 		s.Add(net.ParseIP(fmt.Sprintf("192.0.2.%d", i+10)), &d, "waf_security", false)
 	}
 	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
-	if st := b.EdgeBanStatus(); st.Cap != edgeBanLegacyCap {
-		t.Fatalf("no report: cap %d, want the legacy %d", st.Cap, edgeBanLegacyCap)
+	if c, _ := feedCap(b); c != edgeBanLegacyCap {
+		t.Fatalf("no report: cap %d, want the legacy %d", c, edgeBanLegacyCap)
 	}
 	q := url.Values{"cap": {"3"}}
 	_, first, raw := pollEdgeBan(t, b, q, "tok")
@@ -106,8 +106,8 @@ func TestEdgeBanCapFollowsTheEdge(t *testing.T) {
 			t.Errorf("cap=3 kept %s; want the permanent ban and the two longest", ip)
 		}
 	}
-	if st := b.EdgeBanStatus(); st.Cap != 3 || !st.LeftOut {
-		t.Errorf("status cap=%d left_out=%v, want 3 and true", st.Cap, st.LeftOut)
+	if c, left := feedCap(b); c != 3 || !left {
+		t.Errorf("status cap=%d left_out=%v, want 3 and true", c, left)
 	}
 	// A longer ban while bans are left out: rebuilt, the shortest kept one goes.
 	d := 5 * time.Hour
@@ -132,15 +132,15 @@ func TestEdgeBanCapFollowsTheEdge(t *testing.T) {
 	q3 := at(ch)
 	q3.Set("cap", strconv.Itoa(1000))
 	_, all, raw := pollEdgeBan(t, b, q3, "tok")
-	if len(all.Set) != 2 || b.EdgeBanStatus().LeftOut {
+	if len(all.Set) != 2 || b.edgeBanJournal.truncated {
 		t.Fatalf("cap=1000: %s, want the 2 left out added", raw)
 	}
 	// A report past edgeBanFeedMax is bounded.
 	q4 := at(all)
 	q4.Set("cap", strconv.Itoa(10*edgeBanFeedMax))
 	pollEdgeBan(t, b, q4, "tok")
-	if st := b.EdgeBanStatus(); st.Cap != edgeBanFeedMax {
-		t.Errorf("cap past the bound: %d, want %d", st.Cap, edgeBanFeedMax)
+	if c, _ := feedCap(b); c != edgeBanFeedMax {
+		t.Errorf("cap past the bound: %d, want %d", c, edgeBanFeedMax)
 	}
 }
 
@@ -316,14 +316,14 @@ func TestEdgeBanCapGrace(t *testing.T) {
 	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
 	pollEdgeBan(t, b, url.Values{"cap": {"50000"}}, "tok")
 	pollEdgeBan(t, b, url.Values{}, "tok")
-	if c := b.EdgeBanStatus().Cap; c != 50000 {
+	if c, _ := feedCap(b); c != 50000 {
 		t.Fatalf("a poll without a report right after one: cap %d, want 50000", c)
 	}
 	b.edgeBanJournal.mu.Lock()
 	b.edgeBanJournal.edgeCapAt = time.Now().Add(-edgeBanCapGrace - time.Second)
 	b.edgeBanJournal.mu.Unlock()
 	pollEdgeBan(t, b, url.Values{}, "tok")
-	if c := b.EdgeBanStatus().Cap; c != edgeBanLegacyCap {
+	if c, _ := feedCap(b); c != edgeBanLegacyCap {
 		t.Fatalf("no report for longer than the grace: cap %d, want %d", c, edgeBanLegacyCap)
 	}
 }
@@ -389,4 +389,12 @@ func TestEdgeBanRebuildBesideKeepsTheChangesMeanwhile(t *testing.T) {
 	if _, ok := b.edgeBanJournal.published["192.0.2.2"]; ok {
 		t.Fatal("the unban made meanwhile is back in the published list")
 	}
+}
+
+// feedCap: how many bans the last poll's edge takes, and whether some are left out.
+func feedCap(b *NginxBridge) (int, bool) {
+	j := &b.edgeBanJournal
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.edgeBanCap(), j.truncated
 }

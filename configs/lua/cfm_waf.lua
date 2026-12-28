@@ -611,7 +611,7 @@ local CFG = {
   -- NATIVE: stage 3 since 2026-12-28 (all 133 rules at native on the 8 nodes that night).
   -- 427, 428, 441 to 443 and 614 were made for the engine and have no Lua: "lua" switches them off.
   -- The Lua of 104, 336, 410, 413, 602 and 612 is gone (2026-12-29, native_req.ALONE,
-  -- edge-native/0007-waf-request-rules): the engine decides them whatever is written here.
+  -- edge-native/0008-waf-request-rules): the engine decides them whatever is written here.
   -- What stays the Lua's of a rule at "native": the gates that only the host can answer (the
   -- RULES of cfm_waf_native_request.lua; 415's two waivers, so its hits are the Lua's), the
   -- order, modes, excludes and bans. 426 reads each uploaded file whole: past the first 32 KB

@@ -9,7 +9,7 @@ import (
 )
 
 // scripts/tests/fixtures/ua_norm.txt is shared with
-// scripts/tests/cfm_ua_emergency_test.lua: the daemon (`cfm bots top`, the
+// cfm-edge's modules/cfm_tables, which has a copy: the daemon (`cfm bots top`, the
 // rule key) and the edge (the rule match) must key every UA the same way.
 func TestNormalizeUA(t *testing.T) {
 	f, err := os.Open("../../scripts/tests/fixtures/ua_norm.txt")

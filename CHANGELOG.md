@@ -21,7 +21,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
-
+- **cfm-edge alone answers for the edge bans, client denies, vhost lockdowns, clearances taken back,
+  fingerprint policies and user-agent emergency rules**, from the file the daemon writes; the edge's
+  Lua that polled and copied these lists is gone (~1,500 lines and a 64 MB shared dict;
+  `edge-native/0007-edge-lists`). **Needs the cfm-edge released with it** (`cfm_tables … spare=`): upgrade
+  cfm-edge first or both together; the packages refuse an older one. A ban, an unban or a disarm
+  reaches the edge in about 2 s. `cfm edge tables` has no `on`, `off` or `native` any more, and an
+  `/etc/cfm-edge/cfm-tables.conf` left behind is not read.
+- **A full disk no longer holds up an unblock at the edge**: while the daemon cannot write
+  `/var/lib/cfm/edge-tables.bin` it writes `/run/cfm/edge-tables.bin`, which the edge reads too.
+- `edge_health` `native-tables` is critical when the edge has none of these lists; `client-deny` is
+  part of it. `EDGE_CLIENT_DENY = log` leaves the denies to the daemon and compares no more.
+  `cfm debug` and `/api/v1/webdet/edge-ban` no longer count what the edge refused: `native-tables`
+  does.
 - **`cfm edge check` warns when the native WAF engine runs but does not answer** for a reason of
   ours: the body facts are off, a rule failed three times, a worker gave up asking
   (`waf-native-rules`, `docs/edge-health.md`). Until now only the edge's error log said so.
@@ -32,7 +44,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   User-Agents, webshells' names, a site named by an address, a page view without a browser's
   headers). cfm-edge's native engine decides them since 2026-12-28; now nothing stands behind it.
   **`cfm edge waf off` switches these rules off**, and `cfm edge check` warns while the engine is
-  off. The way back: `edge-native/0007-waf-request-rules`.
+  off. The way back: `edge-native/0008-waf-request-rules`.
 - **The WAF's old way back for large and chunked request bodies** (`body_buffered_enforce = false`
   in `cfm_waf_config.lua`, `CFM_WAF_BODY_BUFFERED_ENFORCE=0`). They are enforced like any other
   since 2026-12-22, and no node ever used it. A key left in a file does nothing.

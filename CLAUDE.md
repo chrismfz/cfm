@@ -608,7 +608,7 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 **A rule's mode, its tags' modes and its held ban stand once, in
 `configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
 there and run `make waf-modes`. **Some rules have no Lua any more** (`ALONE` in
-`cfm_waf_native_request.lua`; the rest follow in groups, `edge-native/0007-waf-request-rules`):
+`cfm_waf_native_request.lua`; the rest follow in groups, `edge-native/0008-waf-request-rules`):
 what such a rule matches stands in that file alone, its cases by hand in cfm-edge's
 `modules/cfm_waf/tests`, and the Lua tests here take `waf_engine_stub.lua` for the engine.
 
@@ -778,7 +778,7 @@ family/rule arming table and the decision records:
   /64, in its own set `block_v6_clients`; the kernel L3/L4 autoblock stays per
   address, its source can be spoofed) and hands the element they return to
   `edgeban.BanElem`; an unblock also calls `firewall.RemoveClientNet` and
-  `ttlban.ForgetClient`. The edge checks its copy (`cfm_edgeban.lua`) at cfm.lua
+  `ttlban.ForgetClient`. The edge checks its copy (`cfm_edgeban.lua`, from the file of `edge_tables.go`) at cfm.lua
   Step 0e, before every exemption but the static IP/CIDR bypass: **a new
   exemption step goes AFTER it**, or a banned proxied client walks through.
   `[webdetector] EDGE_BAN_MODE` = `enforce` (default) | `log`; kill switch
@@ -904,7 +904,7 @@ PROXY's handshake, so `cfm_tlsfp.value()` returns no fingerprint for it.
 Likewise origin is never innocence and datacenter-ASN alone never drives an
 adverse decision. The ONE fingerprint enforcement path is the
 **operator-armed** per-fingerprint policy: cfm-web `fingerprint_policies` →
-agent pull → `fppolicy.go` → `/nginx/fppolicy` → `cfm.lua` Step 0c (`deny`
+agent pull → `fppolicy.go` → the edge tables (`edge_tables.go`, cfm-edge) → `cfm.lua` Step 0c (`deny`
 403s pre-clearance; challenge tiers are a floor for uncleared clients); the
 panel ports enforce an armed `deny` too (`cfm_panel.lua` step 2f,
 `PANEL_FP_POLICY_MODE`, default enforce) while challenge-tier fingerprints
@@ -915,7 +915,7 @@ Since 2026-12-15 they take `deny` too (operator decision: an EMERGENCY lever
 from cfm-web, always with an expiry; a deny is a decision-path block that no
 per-IP entry, solved-ok state or exemption softens, and a cleared client meets
 it at `cfm.lua` Step 2b, only while a client deny is armed. The edge matches a
-deny itself first (`cfm_client_deny.lua`, from the daemon's list;
+deny itself first (cfm-edge, from the daemon's file, `cfm_tables.lua`;
 `EDGE_CLIENT_DENY`, default `enforce` since 2026-12-25) and in any doubt asks
 the daemon, at Step 2b through `/nginx/ippolicy`; it also refuses the panel ports' logins, and its
 403s, logged `up=cfm_block_policy`, are skipped by the 403 counters,

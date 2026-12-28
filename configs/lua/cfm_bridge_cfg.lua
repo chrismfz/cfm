@@ -34,7 +34,7 @@
 --   fp_policy           boolean (default true when file/field missing; the
 --                       fingerprint-policy edge gate — [webdetector] FP_POLICY.
 --                       false = cfm.lua skips Step 0c entirely: no tlsfp tuple,
---                       no md5, no dict, no /nginx/fppolicy lookups)
+--                       no lookup)
 --   site_cache          boolean (default TRUE when file/field missing; the
 --                       Site Cache master KILL SWITCH — [webdetector] SITE_CACHE.
 --                       Not an opt-in (the per-vhost policy store arms vhosts);

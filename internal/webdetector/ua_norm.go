@@ -45,7 +45,7 @@ var botMarkers = []string{
 // across minor UA variations from the same bot family.
 //
 // It works on bytes and is ASCII-only on purpose (trimASCIISpace,
-// asciiLower): configs/lua/cfm_ua_emergency.lua normalize_ua is its edge
+// asciiLower): cfm-edge's modules/cfm_tables (src/keys.rs) is its edge
 // twin, Lua's %s and string.lower know only ASCII, and both run
 // scripts/tests/fixtures/ua_norm.txt. strings.TrimSpace / ToLower would also
 // trim NBSP and fold non-ASCII letters, and the edge would key that UA
@@ -159,7 +159,7 @@ func asciiLower(s string) string {
 //
 // IMPORTANT: only space and tab are treated as token boundaries. We do
 // NOT trim the result — that would silently strip
-// \n \r \v \f from the tail, desyncing this from configs/lua/cfm_ua_emergency.lua
+// \n \r \v \f from the tail, desyncing this from cfm-edge's modules/cfm_tables
 // whose pattern uses a literal space-and-tab character class. Callers
 // that need leading/trailing whitespace trimmed pass the input through
 // trimASCIISpace before calling here (NormalizeUA does this at the top,

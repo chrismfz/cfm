@@ -592,7 +592,7 @@ is the decision log it cites, not a chat):
        clean requests and hits, a POST put back after a challenge included, and the
        Lua twin only where it has no answer; a sample is still compared. The Lua goes in
        groups: 104, 336, 410, 413, 602 and 612 first (2026-12-29,
-       `edge-native/0007-waf-request-rules`).
+       `edge-native/0008-waf-request-rules`).
        A hit past the window never uses the id of a
        rule whose twin reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
@@ -843,8 +843,12 @@ carries it, then removed with its `edge-native/` record:
    decides on every node (the group challenge, the Continue asks, armed
    policies), so it moved last. The SYN (`os_lie`) stays. The pre-handshake reject above
    needs a hello-time key as this gives, and a policy kind keyed on it.
-5. **Client tables in shared memory**: the country (done), `cfm_edgeban.lua`,
-   `cfm_fppolicy.lua`, `cfm_selfip.lua`, and the proxied-client filter.
+5. **Client tables**: the country (done), the edge bans, denies, lockdowns,
+   clearances taken back, fingerprint policies and user-agent rules (**done
+   2026-12-29**, cfm-edge `NATIVE-TABLES.md`, `edge-native/0007-edge-lists`),
+   `cfm_selfip.lua`, and the proxied-client filter. Left of it: the bridge's
+   routes for the Lua before (`/nginx/edgeban`, `clientdeny`, `lockdown`,
+   `clearance/revoked`, `fppolicy`) go with the release after.
    - **Geo and ASN: done 2026-12-26, cfm-edge `NATIVE-GEO.md`**. G0 and
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
      `cfm edge geo`). G2, `cfm edge geo on`, makes the edge answer from it in
@@ -895,9 +899,9 @@ carries it, then removed with its `edge-native/` record:
      (`challenge-arming.md` §6.6). The challenge itself (page, PoW,
      verify) stays with the daemon. *The Deny is built (2026-12-25,
      `EDGE_CLIENT_DENY`; on all 8 nodes and the default the same day, after
-     a test deny: 178 both deny, 0 only one): `cfm_client_deny.lua`
-     matches the daemon's list with the native country and ASN
-     (`docs/edge-health.md` check O), on the panel ports' login pages too.
+     a test deny: 178 both deny, 0 only one):
+     the edge matches the daemon's list with the native country and ASN
+     (`docs/edge-health.md` check R), on the panel ports' login pages too.
      The challenge tiers are not.* **[measured 2026-12-25: later]** the
      policies are about 2% of the decisions, a challenged client needs the
      daemon anyway (redirect, page, verify), and the exemptions live there
@@ -964,8 +968,8 @@ carries it, then removed with its `edge-native/` record:
 The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
 `cfm_purge`, `cfm_filecache`, `cfm_hostmatch`, `cfm_ipkey`) goes with the
 last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
-`cfm_waf_excl`, `cfm_rules`, `cfm_panel*`, `cfm_lockdown`,
-`cfm_ua_emergency`, and `cfm_cache` (its C form is "Site Cache in the edge"
+`cfm_waf_excl`, `cfm_rules`, `cfm_panel*`,
+`cfm_ua_emergency` (the throttle), and `cfm_cache` (its C form is "Site Cache in the edge"
 above).
 
 Notes on entries above: the response side (`cfm_body`'s scanner on the

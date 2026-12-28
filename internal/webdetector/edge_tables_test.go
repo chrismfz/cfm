@@ -247,3 +247,64 @@ func TestEdgeTablesErrCause(t *testing.T) {
 		t.Errorf("%v\n%v\n%s", a, b, errCause(a))
 	}
 }
+
+// A daemon that cannot write its file (here: its directory is gone) writes the
+// spare, so an unban reaches the edge then too; once the file can be written
+// again the spare goes.
+func TestEdgeTablesSpare(t *testing.T) {
+	resetClientDeny(t)
+	installEdgeBans(t, "203.0.113.7", "203.0.113.8")
+	b, _ := edgeTablesBridge(t)
+	old := edgeTablesSpare
+	t.Cleanup(func() { edgeTablesSpare = old })
+	dir, now := t.TempDir(), time.Now()
+	path := filepath.Join(dir, "state", edgetables.FileName)
+	edgeTablesSpare = filepath.Join(dir, "spare.bin")
+	write := func() bool { return b.writeEdgeTables(context.Background(), path, b.edgeTablesMark(), now) }
+	newest := func(spare bool, seq uint64, bans int) {
+		t.Helper()
+		tb, isSpare, err := edgetables.Newest(path, edgeTablesSpare)
+		if err != nil || isSpare != spare || tb.Seq != seq || len(tb.Bans.Until) != bans {
+			t.Fatalf("spare %v, %+v, %v", isSpare, tb, err)
+		}
+	}
+	if err := os.Mkdir(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !write() {
+		t.Fatal("not written")
+	}
+	newest(false, 1, 2)
+
+	away := filepath.Join(dir, "away")
+	if err := os.Rename(filepath.Dir(path), away); err != nil {
+		t.Fatal(err)
+	}
+	edgeban.Unban("203.0.113.7")
+	now = now.Add(2 * time.Second)
+	if !write() {
+		t.Fatal("the spare is not written")
+	}
+	if err := os.Rename(away, filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	newest(true, 2, 1) // the old file is there too
+
+	now = now.Add(2 * time.Second)
+	if !write() {
+		t.Fatal("not written")
+	}
+	newest(false, 2, 1)
+	if _, err := os.Stat(edgeTablesSpare); !os.IsNotExist(err) {
+		t.Errorf("the spare stays: %v", err)
+	}
+
+	// neither can be written: the loop comes back
+	edgeTablesSpare = filepath.Join(dir, "none", "s")
+	if err := os.RemoveAll(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if write() {
+		t.Error("written nowhere")
+	}
+}

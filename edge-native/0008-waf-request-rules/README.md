@@ -1,4 +1,4 @@
-# 0007: six WAF rules on the request alone (104, 336, 410, 413, 602, 612)
+# 0008: six WAF rules on the request alone (104, 336, 410, 413, 602, 612)
 
 `original/` holds, verbatim at commit `1fb3a25a` (the last that ran them), the pieces of three
 files that go on without them: `git show 1fb3a25a:configs/lua/<file>`.

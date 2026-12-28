@@ -2120,7 +2120,7 @@ are not asked as the rules above:
     With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow. (Not
     the rules without a Lua, next.)
 - **104, 336, 410, 413, 602 and 612 have no Lua any more** (`alone=`, since 2026-12-29;
-  `edge-native/0007-waf-request-rules`). The engine's answer is the only one, on the compared
+  `edge-native/0008-waf-request-rules`). The engine's answer is the only one, on the compared
   requests too, and `native_source` does not reach them: switch one off by its mode or an
   exclude. Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
   load one or could not answer, the request passes without that rule: `edge_health` check M
