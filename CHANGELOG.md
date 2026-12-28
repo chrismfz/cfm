@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.28
+
 ### Added
 - **WAF rules 441 to 443 (`WAF_B64_INJECT`, `logonly`): PHP and an attack's words in base64, or
   in base64 twice, anywhere in a POST body**: in a form's fields (441), in JSON, XML or text (442)
@@ -64,8 +68,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `edge-native/0006-clearance-cookie`.
 - **The older layout of the SYN** (`64240_2-4-8-1-3_1460_7`), from the edge's Lua, the daemon and
   `cfm visitors`: lines written before 2026.12.28 group under the value they carry.
-
-## 2026.12.28
 
 ### Changed
 - **A WAF rule's mode stands in one place, `configs/cfm-waf.rules`:** `mode` (`disabled`,
