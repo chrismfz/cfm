@@ -363,7 +363,7 @@ local CFG = {
   -- client already holding a valid clearance cookie a rule-410 challenge is
   -- converted to block (post_clearance_action) — the challenge tier is only
   -- "recoverable" for as-yet-uncleared clients.
-  -- rule_webshell_path (410): URI basename matches a generic/ambiguous webshell name (shell.php, x.php, adminer.php, alfa.php, …). Block since 2026-12-29 (~29,600 distinct requests, no visitor), ban held; adminer.php (a tool owners install) and ws.php (a gallery's API) stay a challenge (`modes`).
+  -- rule_webshell_path (410): URI basename matches a generic/ambiguous webshell name (shell.php, x.php, adminer.php, alfa.php, …). Block since 2026-12-29 (~29,600 distinct requests, no visitor), ban held; adminer.php (a tool owners install) and ws.php (a gallery's API) stay a challenge (`modes`), and pass once it is solved.
   -- rule_webshell_path_known (413): URI basename matches a proper-noun webshell (c99.php, r57.php, wso.php, b374k.php, …) — near-zero legit use
   -- rule_reverse_shell (322): bash -i >& /dev/tcp/, python -c 'import socket', socat tcp-connect …
                                        -- (post-exploit primitive; no legitimate request shape)
@@ -3476,7 +3476,9 @@ local function check_impl(ctx, st)
         local rid  = is_known and RULE_IDS.rule_webshell_path_known or RULE_IDS.rule_webshell_path
         if mode ~= "disabled" then
           local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_WEBSHELL:" .. tag, ttl, mode, rid) then goto done end
+          if tag:find("^TOOL:") then -- recorded last, as 10045's TOKEN: low-risk after clearance
+            st.owner_tool = { reason = "WAF_WEBSHELL:" .. tag, ttl = ttl, action = mode }
+          elseif record("WAF_WEBSHELL:" .. tag, ttl, mode, rid) then goto done end
         end
       end
     end
@@ -4966,7 +4968,10 @@ local function check_impl(ctx, st)
   end
   -- 10045's TOKEN (step 0): last for the same reason, since it is low-risk
   -- after clearance (LOW_RISK_AFTER_CLEARANCE).
-  -- 439 (step 60), likewise.
+  -- 410's TOOL (step 34) and 439 (step 60), likewise.
+  if st.owner_tool then
+    record(st.owner_tool.reason, st.owner_tool.ttl, st.owner_tool.action, RULE_IDS.rule_webshell_path)
+  end
   if st.php_numeric_xor then
     record(st.php_numeric_xor.reason, st.php_numeric_xor.ttl, st.php_numeric_xor.action,
       RULE_IDS.rule_php_numeric_xor_obfuscation)
@@ -5320,11 +5325,14 @@ end
 -- challenge: a request that runs nothing and that another application may
 -- also get. Exact reasons; after clearance they degrade to logonly instead of
 -- a 403 and a ban. 10045's TOKEN: the exploit's POST is judged by itself. 439: a
--- member's mathematics can look like it.
+-- member's mathematics can look like it. 410's TOOL: an owner's own adminer.php, and a
+-- gallery's API.
 -- Such a hit must be recorded at ::done::, or it hides a high-risk one.
 _M.LOW_RISK_AFTER_CLEARANCE = {
   ["WAF_CVE:CVE_2026_154967:YOOTHEME:TOKEN"] = true,
   ["WAF_BACKDOOR:NUMERIC_XOR_OBFUSCATION"] = true,
+  ["WAF_WEBSHELL:TOOL:adminer.php"] = true,
+  ["WAF_WEBSHELL:TOOL:ws.php"] = true,
 }
 
 function _M.is_high_risk_reason(reason)

@@ -28,7 +28,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   - **block:** 202 (a quoted User-Agent; its reason is `WAF_UA_QUOTED` now), 334 (a scanner's
     SQL), 335 for `VITE_FS` and `LFI_ABS`, 336 (a scanner's User-Agent), 403 (hidden code in an
     upload), 404 (a webshell as the POST body), 410 (a webshell's name; `adminer.php` and
-    `ws.php` stay a challenge), 601 (control characters), 702 for `rentry.co` in the query, and 201 where an
+    `ws.php` stay a challenge, and open once it is solved: that was a 403), 601 (control characters), 702 for `rentry.co` in the query, and 201 where an
     empty or a script's User-Agent asks for a secret, configuration or backup file (not on the panels).
   - **challenge:** 439 (PHP spelled with digits; a member who passed it is only logged) and 531
     (wishlist links with no Referer, as 530 for the cart).
