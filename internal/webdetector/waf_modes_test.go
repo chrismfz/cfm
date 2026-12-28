@@ -152,17 +152,23 @@ func TestWAFModes(t *testing.T) {
 		}
 		lua = append(lua, b...)
 	}
+	// a rule without a Lua has its tags in the rules file, where `modes` names them too
+	b, err := os.ReadFile(nativeRulesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lua = append(lua, regexp.MustCompile(`"modes": *\{[^}]*\}`).ReplaceAll(b, nil)...)
 	for _, r := range rules {
 		have[r.ID] = true
 		for _, p := range wafModeProblems(r) {
 			t.Errorf("rule %d: %s", r.ID, p)
 		}
 		// a typing error would leave the tag at the rule's mode: every part of it is a
-		// string of the Lua (its detector's, or what cfm_waf.lua adds)
+		// string of the Lua (its detector's, or what cfm_waf.lua adds) or a tag of the file's
 		for tag := range r.Modes {
 			for _, part := range strings.FieldsFunc(tag, func(c rune) bool { return c == '+' || c == ':' }) {
 				if !regexp.MustCompile(`["+:_]` + part + `["+:_]`).Match(lua) {
-					t.Errorf("rule %d: modes: the Lua has no tag %s", r.ID, part)
+					t.Errorf("rule %d: modes: neither the Lua nor the file has a tag %s", r.ID, part)
 				}
 			}
 		}

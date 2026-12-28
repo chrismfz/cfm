@@ -526,7 +526,7 @@ ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
 `waf_engine` must be there. For a rule that is not, its Lua twin decides, so
 within the first 32 KB of a body the verdicts stay as they are; the check costs the time it did. Rule 426
-(logonly) then reads no upload past them, and 427, 428, 441 to 443 (logonly) and 614 have no Lua and do not run.
+(logonly) then reads no upload past them, and those without a Lua do not run at all: 104, 336, 410, 413, 602, 612 and 614, and (logonly) 427, 428, 441 to 443.
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;
 - all of them loaded, and the engine had no answer for a reason of ours: `warn`. The edge counts

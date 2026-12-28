@@ -94,8 +94,12 @@ eq(trav.outcome, "nginx_400", "a path above the root never reaches the WAF")
 -- Host is rewritten unless --keep-host: an IP-literal Host must not decide.
 local iphost = "GET / HTTP/1.1\r\nHost: 10.10.3.128\r\n" .. UA .. "\r\n"
 eq(run(iphost).outcome, "clean", "IP-literal Host rewritten by default")
-check(run(iphost, { max_body = 32768, keep_host = true }).ids[1] ~= nil,
-      "--keep-host passes the IP-literal Host to the WAF")
+do -- 602's Lua is gone: what the WAF is given says it
+  local got
+  local spy = { check = function(ctx) got = ctx.headers.host; return false end }
+  M.evaluate(spy, assert(M.parse(iphost)), { max_body = 32768, keep_host = true }, 1)
+  eq(got, "10.10.3.128", "--keep-host passes the IP-literal Host to the WAF")
+end
 
 -- A body-borne hit is tagged as needing the body.
 local body = run("POST /contact HTTP/1.1\r\nHost: a.example\r\n" .. UA ..

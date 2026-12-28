@@ -2052,8 +2052,8 @@ are not asked as the rules above:
   are compared; but an exclude of 604 switches 613 off too.
 - **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
   (410 and 413 with the file's name, 201 with its score) and `why=`: the User-Agent (201,
-  202, 336, 411 with the Content-Length, 612 with the Accept, 10023 with the
-  Content-Type), the Host (602), the Content-Type (604, 613), the two lengths (608),
+  202, 411 with the Content-Length, 10023 with the
+  Content-Type), the Content-Type (604, 613), the two lengths (608),
   the path as it was sent, without the query (103, 10026), where the request
   came from (530: the Referer and the User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10038, 10039, 10042,
   10043, 338, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
@@ -2112,11 +2112,18 @@ are not asked as the rules above:
   - A rule at `native` **keeps its Lua** where the engine did not load it or is not there
     to ask (an older cfm-edge), where the node
     reads to another length (`off=`, below), and where one detector answers for several
-    rules and not all of them are at `native`: 312 to 317, 329 and 333, 410 and 413, 510 and
+    rules and not all of them are at `native`: 312 to 317, 329 and 333, 510 and
     511, 10011 and 10042, 10018 and 10020, 10039 and 10041; of those, one
     that is `nr` brings the detector back for all. Each worker says
-    which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids>`.
+    which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids> alone=<ids>`.
     With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow.
+- **104, 336, 410, 413, 602 and 612 have no Lua any more** (`alone=`, since 2026-12-29;
+  `edge-native/0007-waf-request-rules`). The engine's answer is the only one, on the compared
+  requests too, and `native_source` does not reach them: switch one off by its mode or an
+  exclude. Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
+  load one or could not answer, the request passes without that rule: `edge_health` check M
+  warns. Where the request itself brought that about, rule 614 challenges it. The rest of
+  the rules follow in groups.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
   addresses are Jetpack's (510 to 512). Such
@@ -2143,7 +2150,7 @@ Tokens the engine writes since version 2:
 **A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
 carry a rule whose `engine_min` is above the node's engine; the engine leaves
 it out and the Lua decides it (426: within the first 32 KB, the rest is not
-read; 427, 428, 441 to 443 and 614: they have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
+read; 427, 428, 441 to 443, 614 and the six above have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
 (`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
 (`internal/edgewaf`), never from the reason the engine prints: every rule with
 `engine_min` at most the engine's must be loaded, any other may be missing.
@@ -2742,8 +2749,8 @@ catch-all page), although such files do sit in docroots (a WordPress plugin's
 `next.config.js`). A `.js` one used to reach the origin uninspected: the
 static-asset locations of `cfm-edge.conf` (css, js, fonts, images, maps) skip
 cfm.lua. Their regex now leaves these names to cfm.lua with a negative
-lookahead built from the detector's `SECRET_BUILD_CONFIG_STEMS`, and
-`cfm_waf_secret_file_test.lua` fails when the two lists differ. A read
+lookahead that holds the names of that leg of the rule, and
+`TestNativeWAFRules_104BuildConfig` fails when the two lists differ. A read
 (GET / HEAD / OPTIONS) of every other `.js` stays on the static path, out of
 every rule's reach. Any other method does not (2026-12-22): a site that
 rewrites unknown files to index.php runs PHP for `POST /x.js`, so the static
@@ -3427,7 +3434,9 @@ without a body), every POST/PUT/PATCH body given to the WAF up to
 so the per-IP counting rules (501, 512) cannot fire. The `Host` header, and the
 host the WAF is told about, are `waf-corpus.example` (`--keep-host` uses the
 sample's): the corpus's attacks name an IP literal and its benign samples a
-hostname, so rule 602 would otherwise "detect" the layout (32.0% → 85.7%). A
+hostname, so rule 602 would otherwise "detect" the layout (32.0% → 85.7%). **The rules
+without a Lua (104, 336, 410, 413, 602, 612) are not run**, as cfm-edge's engine is not there: the
+report names them, and an attack that only they stop counts as missed. A
 request with an absolute-form target (`GET http://host/…`) takes its host
 from the target, as nginx does. A file that is not an HTTP/1.x request is
 `parse_error`; leading empty lines are skipped, as nginx skips them.
@@ -4091,7 +4100,7 @@ like people (2 298 static files on titan alone).
   `&`, `,`, `;`, a space or `file://`. `/var/www/etc/passwd` and
   `/etc/passwd-guide` are not.
 
-336 (`detect_scanner_ua`): the lowercased User-Agent contains `mozlila/`,
+336: the lowercased User-Agent contains `mozlila/`,
 `nemesiis` or `phpregexscanner`.
 
 **Cost.** Plain finds; each canary suffix is looked at no more than 16 times

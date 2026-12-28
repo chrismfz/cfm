@@ -21,7 +21,8 @@ import (
 //
 // The engine blocks nothing itself: cfm_waf.lua asks it (a body rule through
 // $cfm_waf_hits, one on the request alone through cfm_waf_native_request.lua) and,
-// per rule, its CFG.native_source says who decides (the engine, with the Lua behind it
+// per rule, its CFG.native_source says who decides (the engine, with the Lua behind it, or
+// nothing behind it for the rules whose Lua is gone: native_request.lua ALONE;
 // and a disagreement is logged kind=waf_parity). What
 // 426 (logonly) says of an upload past its first 32 KB only the engine reads:
 // off, nobody does.
@@ -52,7 +53,7 @@ const wafOffMarker = "# Written by `cfm edge waf off`"
 const wafOffText = wafOffMarker + ` (CFM, cfm-edge NATIVE-WAF.md).
 # cfm-edge's native WAF engine is OFF on this node by the operator's choice:
 # the package deploy (cfm edge waf default) leaves it off, and CFM's Lua decides
-# the rules it has. On again: cfm edge waf on. This file holds no directive.
+# the rules it still has; the others do not run. On again: cfm edge waf on. This file holds no directive.
 `
 
 func wafDropInText() string {
@@ -82,13 +83,13 @@ func wafSummary(s dropState) (line string, bad bool) {
 	case s.file == dropUnreadable:
 		return fmt.Sprintf("UNKNOWN (%s: %v)", wafDropIn, s.fileErr), true
 	case s.file == dropOff:
-		return "off (cfm edge waf off; the package deploy keeps it off): the Lua decides every rule it has", false
+		return "off (cfm edge waf off; the package deploy keeps it off): the Lua decides the rules it still has, and the others do not run", false
 	case s.file != dropNone && s.engine == engineNo:
 		return "BROKEN: " + wafDropIn + " is there but this cfm-edge has no native WAF engine, so its config test fails: run cfm edge waf off", true
 	case s.file == dropNone && s.engine == engineNo:
 		return "off (this cfm-edge has no native WAF engine)", false
 	case s.file == dropNone:
-		return "off (not decided: the next cfm package deploy, or cfm edge waf on, turns it on; until then the Lua decides)", false
+		return "off (not decided: the next cfm package deploy, or cfm edge waf on, turns it on; until then only the rules the Lua still has run)", false
 	}
 	where := ""
 	switch s.file {
@@ -119,8 +120,8 @@ const wafUsage = `Usage: cfm edge waf [status]
             test the config, never reload
 The engine blocks nothing itself: cfm_waf.lua's native_source says who decides
 per rule (as shipped the engine, and the Lua where it has no answer; docs/waf.md).
-With it off the Lua decides them, rule 426 (logonly) reads only the first 32 KB of an
-upload, and rules 427, 428, 441 to 443 (logonly) and 614, which only the engine has, do not run.
+With it off the Lua decides the rules it still has, rule 426 (logonly) reads only the
+first 32 KB of an upload, and the rules that only the engine has do not run (docs/waf.md).
 `
 
 func runWaf(args []string, d deps) int {
@@ -218,7 +219,7 @@ func setWaf(d deps, on bool) int {
 	line, bad := wafSummary(d.waf())
 	fmt.Fprintln(d.out, "Native WAF: "+line)
 	if len(newer) > 0 {
-		fmt.Fprintf(d.out, "(left out, for a newer cfm-edge: %s; the Lua decides them)\n", edgewaf.IDs(newer))
+		fmt.Fprintf(d.out, "(left out, for a newer cfm-edge: %s; the Lua decides those it still has)\n", edgewaf.IDs(newer))
 	}
 	if !s.active {
 		fmt.Fprintf(d.out, "(%s is not running: nothing reloaded)\n", bodyUnit)
@@ -285,7 +286,7 @@ func setWafDefault(d deps) int {
 		if rerr := os.Remove(wafDropIn); rerr != nil {
 			fmt.Fprintf(d.errOut, "WARNING: edge waf default: COULD NOT REMOVE %s: %v; remove it before the next reload\n", wafDropIn, rerr)
 		} else {
-			fmt.Fprintf(d.errOut, "edge waf default: took %s out again; the Lua decides\n", wafDropIn)
+			fmt.Fprintf(d.errOut, "edge waf default: took %s out again; only the rules the Lua still has run\n", wafDropIn)
 		}
 		return 1
 	}

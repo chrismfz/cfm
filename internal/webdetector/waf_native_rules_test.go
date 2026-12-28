@@ -1487,8 +1487,31 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 		t.Fatalf("%s: no TOGETHER", lua)
 	}
 	groups := regexp.MustCompile(`\{([\d, ]+)\}`).FindAllSubmatch(together[1], -1)
-	if len(groups) != 7 {
-		t.Errorf("TOGETHER: %d groups read, 7 expected", len(groups))
+	if len(groups) != 6 {
+		t.Errorf("TOGETHER: %d groups read, 6 expected", len(groups))
+	}
+	// the rules whose Lua is gone: a disabled one would run nowhere, whatever a node says
+	alone := regexp.MustCompile(`(?m)^local ALONE = \{(.*)\}$`).FindSubmatch(b)
+	if alone == nil {
+		t.Fatalf("%s: no ALONE", lua)
+	}
+	gone := regexp.MustCompile(`\[(\d+)\] = true`).FindAllSubmatch(alone[1], -1)
+	if len(gone) < 6 {
+		t.Errorf("ALONE: %d rules read", len(gone))
+	}
+	for _, m := range gone {
+		id, _ := strconv.Atoi(string(m[1]))
+		if !slices.Contains(inFile, id) {
+			t.Errorf("ALONE: %d is no rule of phase request", id)
+		}
+		for _, r := range rules {
+			if string(r["id"]) == string(m[1]) && string(r["mode"]) == `"disabled"` {
+				t.Errorf("rule %d has no Lua and is disabled in the file: nothing can switch it on", id)
+			}
+		}
+		if regexp.MustCompile(`[{ ]` + string(m[1]) + `[ ,}]`).Match(together[1]) {
+			t.Errorf("rule %d has no Lua, and TOGETHER has it", id)
+		}
 	}
 	for _, g := range groups {
 		for _, w := range strings.Split(string(g[1]), ",") {
@@ -1616,5 +1639,113 @@ func TestNativeWAFRules_402Words(t *testing.T) {
 		if !inLua[w] {
 			t.Errorf("%q: configs/cfm-waf.rules' 402 looks for it, the Lua does not", w)
 		}
+	}
+}
+
+// every string a regular expression without a repetition matches
+func rxWords(t *testing.T, r *syntax.Regexp) []string {
+	switch r.Op {
+	case syntax.OpLiteral:
+		return []string{string(r.Rune)}
+	case syntax.OpEmptyMatch, syntax.OpBeginText, syntax.OpEndText:
+		return []string{""}
+	case syntax.OpCharClass:
+		var v []string
+		for i := 0; i < len(r.Rune); i += 2 {
+			for c := r.Rune[i]; c <= r.Rune[i+1]; c++ {
+				v = append(v, string(c))
+			}
+		}
+		return v
+	case syntax.OpCapture:
+		return rxWords(t, r.Sub[0])
+	case syntax.OpQuest:
+		return append([]string{""}, rxWords(t, r.Sub[0])...)
+	case syntax.OpAlternate:
+		var v []string
+		for _, s := range r.Sub {
+			v = append(v, rxWords(t, s)...)
+		}
+		return v
+	case syntax.OpConcat:
+		v := []string{""}
+		for _, s := range r.Sub {
+			var w []string
+			for _, a := range v {
+				for _, b := range rxWords(t, s) {
+					w = append(w, a+b)
+				}
+			}
+			v = w
+		}
+		return v
+	}
+	t.Fatalf("cannot list what %s matches", r)
+	return nil
+}
+
+// Both static-asset locations of cfm-edge.conf skip cfm.lua, and the WAF with it. Their
+// regex leaves out the .js names of rule 104's BUILD_CONFIG leg: the same names, or a
+// request for one would reach the origin without the rule.
+func TestNativeWAFRules_104BuildConfig(t *testing.T) {
+	_, rules := readNativeRules(t)
+	want := map[string]bool{}
+	for _, r := range rules {
+		if string(r["id"]) != "104" {
+			continue
+		}
+		var legs []struct {
+			Tag   string `json:"tag"`
+			Match []struct {
+				V json.RawMessage `json:"v"`
+			} `json:"match"`
+		}
+		if err := json.Unmarshal(r["legs"], &legs); err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range legs {
+			var rx string
+			if l.Tag != "BUILD_CONFIG" {
+				continue
+			}
+			if err := json.Unmarshal(l.Match[0].V, &rx); err != nil {
+				t.Fatal(err)
+			}
+			tree, err := syntax.Parse(rx, syntax.Perl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range rxWords(t, tree) {
+				if strings.HasSuffix(w, ".js") {
+					want[w] = true
+				}
+			}
+		}
+	}
+	if len(want) != 9 {
+		t.Fatalf("rule 104's build configs: %v, 9 expected", want)
+	}
+	conf, err := os.ReadFile("../../configs/cfm-edge.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, l := range strings.Split(string(conf), "\n") {
+		if l = strings.TrimSpace(l); !strings.HasPrefix(l, `location ~* "^(?!.*\.(?:phtml`) || !strings.Contains(l, "css|js") {
+			continue
+		}
+		n++
+		got := map[string]bool{}
+		if m := regexp.MustCompile(`\(\?!\.\*/\(\?:([^()]+)\)\\\.js\$\)`).FindStringSubmatch(l); m != nil {
+			for _, w := range strings.Split(m[1], "|") {
+				got[strings.ReplaceAll(w, `\.`, ".")+".js"] = true
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("a static-asset location leaves %v to cfm.lua, rule 104 has %v", got, want)
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d static-asset locations read, 2 expected", n)
 	}
 }

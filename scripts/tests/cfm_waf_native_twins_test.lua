@@ -131,12 +131,6 @@ local function any_of(f)
   end)
 end
 local function args(q) return util.normalize(util.cap(q, 2048)) end
-local function shell(want)
-  return asked(function(_, uri)
-    local tag, known = det.detect_webshell_path(uri)
-    return tag and (known or false) == want and tag
-  end)
-end
 
 local ask = {
   rule_403 = request(det.detect_upload_obfuscation),
@@ -172,12 +166,6 @@ local ask = {
     local tag = det.detect_php_encoded_opener(s, {})
     return tag == "B64_PHP_OPENER" and tag or "nil"
   end,
-  rule_104 = asked(function(m, uri, host) return det.detect_secret_file_path(m:lower(), uri, host) end),
-  rule_336 = asked(function(_, _, _, h) return det.detect_scanner_ua(h) end),
-  rule_410 = shell(false),
-  rule_413 = shell(true),
-  rule_602 = asked(function(_, _, _, h) return det.detect_ip_host(util.header_string(h.host)) and "IP_HOST" end),
-  rule_612 = asked(function(m, uri, _, h) return det.detect_fetch_metadata_missing(h, m, uri) end),
   rule_102 = headed(function(_, _, uri) return det.detect_long_path_segment(uri) end),
   rule_103 = headed(function(_, _, _, raw) return det.detect_raw_path_dotdot(raw) end),
   rule_201 = headed(function(h, m, uri, _, query)
@@ -280,8 +268,10 @@ local f = assert(io.open("scripts/tests/fixtures/waf_native_twins.tsv", "rb"))
 for l in f:lines() do
   if l:sub(1, 1) ~= "#" then
     local name, h, want, hit = l:match("^(%S+)\t([%x.]*)\t(%S*)\t?(%S*)$")
-    assert(name and ask[name], "a line this test cannot read: " .. l:sub(1, 80))
-    local got = ask[name](value(h), want)
+    -- of a rule without a Lua only how its hit is put into words is left to ask
+    local alone = name and req.ALONE[tonumber(name:match("^rule_(%d+)$"))]
+    assert(name and (ask[name] or alone), "a line this test cannot read: " .. l:sub(1, 80))
+    local got = alone and want or ask[name](value(h), want)
     seen[name] = seen[name] or { n = 0, answers = {}, kinds = 0 }
     local s = seen[name]
     s.n = s.n + 1

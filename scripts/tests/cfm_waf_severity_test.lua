@@ -20,6 +20,7 @@ _G.ngx = {
 
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
 
 local fails = 0
 local function check(cond, msg)
@@ -167,6 +168,7 @@ do
   disable_all_rules()
   waf.set_rule("rule_traversal", "logonly")
   waf.set_rule("rule_ip_host",   "logonly")
+  engine.says({ { 602, "IP_HOST" } })
 
   local hit, reason, _ttl, action, hits = waf.check(fresh_ctx({
     uri     = "/foo/../wp-config",
@@ -176,6 +178,7 @@ do
   check(action == "logonly",                                           "7: 2x logonly — final action=logonly")
   check(#hits == 2,                                                    "7: 2x logonly — both hits recorded")
   check(reason == "WAF_TRAVERSAL" or reason == "WAF_IP_HOST",          "7: 2x logonly — reason from one of them")
+  engine.says({})
 end
 
 -- ── Test 8: disabled rule does not affect enforcement ────────────────────────
@@ -390,78 +393,25 @@ do
   check(hits[1].waf_rule_id == 320, "18: skip_rule_ids — hits[1] is RCE not traversal")
 end
 
--- ── Test 19: W1 webshell_path — proper-noun name routes to rule 413 (block) ──
--- c99.php is in the KNOWN (block-tier) set, so it fires rule 413 regardless of
--- the ambiguous rule 410's mode.
-do
-  disable_all_rules()
-  waf.set_rule("rule_webshell_path_known", "block")
-
-  local hit, reason, _ttl, action, _hits, rule_id = waf.check(fresh_ctx({
-    uri = "/wp-content/uploads/c99.php",
-  }))
-  check(hit == true,                          "19: webshell_path known — hit")
-  check(reason == "WAF_WEBSHELL:PATH:c99.php", "19: webshell_path known — reason")
-  check(action == "block",                     "19: webshell_path known — block")
-  check(rule_id == 413,                        "19: webshell_path known — rule id 413")
-end
-
--- ── Test 19b: W1 webshell_path — ambiguous name routes to rule 410 (challenge) ─
--- shell.php is in the ambiguous set (residual FP tail), so it stays at the
--- challenge-tier rule 410 even when the known/block rule is enabled.
+-- ── Test 19: W1 webshell_path — which rule and tier (the names: cfm-edge) ─────
 do
   disable_all_rules()
   waf.set_rule("rule_webshell_path", "challenge")
   waf.set_rule("rule_webshell_path_known", "block")
-
-  local hit, reason, _ttl, action, _hits, rule_id = waf.check(fresh_ctx({
-    uri = "/uploads/shell.php",
-  }))
-  check(hit == true,                            "19b: webshell_path amb — hit")
-  check(reason == "WAF_WEBSHELL:PATH:shell.php", "19b: webshell_path amb — reason")
-  check(action == "challenge",                  "19b: webshell_path amb — challenge")
-  check(rule_id == 410,                         "19b: webshell_path amb — rule id 410")
-
-  -- alfa.php (ALFA TEaM shell) is a real-word/brand collision, so it lives in
-  -- the challenge tier (410), NOT the block tier — a legit /alfa.php page gets a
-  -- recoverable one-time challenge, not a hard 403 for every visitor.
-  local _h, ar, _t, aact, _hh, arid = waf.check(fresh_ctx({ uri = "/alfa.php" }))
-  check(ar == "WAF_WEBSHELL:PATH:alfa.php", "19b: alfa.php — reason")
-  check(aact == "challenge",                "19b: alfa.php — challenge (not block)")
-  check(arid == 410,                        "19b: alfa.php — rule id 410")
-end
-
--- ── Test 20: W1 webshell_path — case-insensitive basename match (known/413) ──
-do
-  disable_all_rules()
-  waf.set_rule("rule_webshell_path_known", "block")
-
-  local hit, reason, _ttl, _action, _hits, rule_id = waf.check(fresh_ctx({ uri = "/UPLOADS/R57.PHP?cmd=id" }))
-  check(hit == true,                          "20: webshell_path — case-insensitive hit")
-  check(reason == "WAF_WEBSHELL:PATH:r57.php", "20: webshell_path — basename lowered")
-  check(rule_id == 413,                        "20: webshell_path — routes to 413")
-end
-
--- ── Test 21: W1 webshell_path — non-matching path doesn't fire ────────────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_webshell_path", "challenge")
-  waf.set_rule("rule_webshell_path_known", "block")
-
-  local hit = waf.check(fresh_ctx({ uri = "/help/r57.php-explained.html" }))
-  check(hit == false, "21: webshell_path — basename mismatch, no hit")
-end
-
--- ── Test 21b: W1 webshell_path — a known name does NOT fall back to rule 410 ──
--- If the block-tier rule 413 is disabled, a proper-noun name must go silent,
--- not degrade to the ambiguous challenge rule.
-do
-  disable_all_rules()
-  waf.set_rule("rule_webshell_path", "challenge")  -- ambiguous rule enabled
-  -- rule_webshell_path_known stays disabled
-
-  local hit = waf.check(fresh_ctx({ uri = "/uploads/c99.php" }))
-  check(hit == false, "21b: known name does not fall back to ambiguous rule 410")
+  for _, t in ipairs({
+    { 413, "PATH", "c99.php",     "block",     "WAF_WEBSHELL:PATH:c99.php" },
+    { 410, "PATH", "shell.php",   "challenge", "WAF_WEBSHELL:PATH:shell.php" },
+  }) do
+    engine.says({ { t[1], t[2], t[3] } })
+    local hit, reason, _ttl, action, _hits, rule_id = waf.check(fresh_ctx({ uri = "/x" }))
+    check(hit == true and reason == t[5] and action == t[4] and rule_id == t[1],
+      "19: " .. t[3] .. " — got " .. tostring(reason) .. " " .. tostring(action) .. " " .. tostring(rule_id))
+  end
+  -- 413 switched off: its name goes silent, it does not fall back to 410
+  waf.set_rule("rule_webshell_path_known", "disabled")
+  engine.says({ { 413, "PATH", "c99.php" } })
+  check(waf.check(fresh_ctx({ uri = "/x" })) == false, "21b: known name does not fall back to ambiguous rule 410")
+  engine.says({})
 end
 
 -- ── Test 22: R1 reverse_shell — bash /dev/tcp in args (rule 322) ─────────────

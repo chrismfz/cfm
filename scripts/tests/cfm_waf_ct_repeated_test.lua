@@ -53,6 +53,10 @@ for _, t in ipairs({
   { 104, { uri = "/.env", method = "GET" } },
 }) do
   local want, q = t[1], t[2]
+  if want == 104 then -- the engine's alone
+    _G.ngx = _G.ngx or { now = function() return 1000 end, log = function() end, WARN = 1, ERR = 0 }
+    dofile("scripts/tests/waf_engine_stub.lua").says(function(e) return e.uri == "/.env" and { { 104, "ENV" } } end)
+  end
   local one, two = run(req(FORM, q)), run(req({ FORM, FORM }, q))
   check(one.action == "block" and one.rid == want, "one line: rule " .. want .. " blocks (got " .. d(one) .. ")")
   check(two.action == "block" and two.rid == want, "two lines: rule " .. want .. " keeps the headline (got " .. d(two) .. ")")

@@ -5,6 +5,7 @@
 -- sweep, hosts and random markers shortened); the negatives are app traffic
 -- and prose the markers must leave alone. Driven through the REAL engine
 -- (waf.check), so a change in the scan strings or the step order shows here.
+-- 336 has no Lua: only its place among the others is tested here.
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -17,6 +18,7 @@ package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
 local det = require("cfm_waf_detectors")
 
+local FAKE_UA -- the User-Agent of the request the stub engine is asked about
 local fails = 0
 local function check(cond, msg)
   if cond then return end
@@ -123,31 +125,6 @@ for _, c in ipairs(neg) do
   check(reason == nil, "335 must not tag " .. c[1] .. "?" .. c[2] .. " (got " .. tostring(reason) .. ")")
 end
 
--- ── 336: scanner User-Agents ────────────────────────────────────────────────
-local uas = {
-  { "UA_MOZLILA", "Mozlila/5.0 (Linux; Android 7.0; SM-G892A Bulid/NRD90M; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/60.0.3112.107 Moblie Safari/537.36" },
-  { "UA_NEMESIIS", "nemesiis-bulk/3.0 (CVE-2026-142748)" },
-  { "UA_NEMESIIS", "bissa-nemesiis/1.0" },
-  { "UA_NEMESIIS", "Mozilla/5.0 (compatible; nemesiis-go/1.0)" },
-  { "UA_PHPREGEXSCANNER", "PhpRegexScanner/1.0" },
-}
-for _, c in ipairs(uas) do
-  local reason, action = hit(336, "/", "", c[2])
-  check(reason == "WAF_SCANNER_UA:" .. c[1], "336 should tag " .. c[2] .. " (got " .. tostring(reason) .. ")")
-  check(reason == nil or action == "block", "336 ships block, got " .. tostring(action))
-end
-local clean_uas = {
-  CHROME,
-  -- a real Huawei browser: `Bulid/` alone is not the scanner
-  "Mozilla/5.0 (Linux; Android 10; YAL-AL00 Bulid/HUAWEIYAL-AL00) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/99.0.4844.88 HuaweiBrowser/12.1.3.303 Mobile Safari/537.36",
-  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
-}
-for _, ua in ipairs(clean_uas) do
-  check(hit(336, "/", "", ua) == nil, "336 must not tag " .. ua)
-end
-check(det.detect_scanner_ua(nil) == nil, "no headers is clean")
-check(det.detect_scanner_ua({}) == nil, "no User-Agent is clean")
-
 -- ── Tiers and headline ──────────────────────────────────────────────────────
 -- The whole verdict of one request: headline reason, action, id, every hit.
 local function verdict(uri, args, ua)
@@ -169,8 +146,17 @@ do
   reason = hit(335, "/s", "q=%7B%7B7*7%7D%7D&f=/etc/passwd")
   check(reason == "WAF_PROBE:LFI_ABS", "LFI_ABS wins over SSTI_ARITH (got " .. tostring(reason) .. ")")
 
-  -- A webshell path (410, a held block too) keeps the headline.
-  local MOZLILA = uas[1][2]
+  -- A webshell path (410, a held block too) keeps the headline. 104, 336 and 410 are
+  -- cfm-edge's engine's alone: what it finds in a request is tested there.
+  local MOZLILA = "Mozlila/5.0"
+  local FILES = { ["/shell.php"] = { 410, "PATH", "shell.php" }, ["/.git/config"] = { 104, "GIT" } }
+  dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
+    local list = { FILES[e.uri] }
+    if FAKE_UA == MOZLILA then list[#list + 1] = { 336, "UA_MOZLILA" } end
+    return list
+  end)
+  local plain = verdict
+  local function verdict(uri, args, ua) FAKE_UA = ua; return plain(uri, args, ua) end
   local r, a, id, ids = verdict("/shell.php", "", MOZLILA)
   check(waf.is_high_risk_reason(r) and id ~= 336,
         "the webshell path keeps the headline over 336 (got " .. tostring(r) .. " " .. tostring(id) .. ")")

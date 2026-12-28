@@ -607,7 +607,10 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 ### WAF false positives — never "done"
 **A rule's mode, its tags' modes and its held ban stand once, in
 `configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
-there and run `make waf-modes`.
+there and run `make waf-modes`. **Some rules have no Lua any more** (`ALONE` in
+`cfm_waf_native_request.lua`; the rest follow in groups, `edge-native/0007-waf-request-rules`):
+what such a rule matches stands in that file alone, its cases by hand in cfm-edge's
+`modules/cfm_waf/tests`, and the Lua tests here take `waf_engine_stub.lua` for the engine.
 
 The WAF needs continuous tuning against real apps (Joomla K2 / elFinder
 `cmd=<verb>`, `/.well-known/` DCV, WP migration-plugin imports tripping 402).

@@ -28,6 +28,11 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Removed
 
+- **The Lua of WAF rules 104, 336, 410, 413, 602 and 612** (secret files by name, scanners'
+  User-Agents, webshells' names, a site named by an address, a page view without a browser's
+  headers). cfm-edge's native engine decides them since 2026-12-28; now nothing stands behind it.
+  **`cfm edge waf off` switches these rules off**, and `cfm edge check` warns while the engine is
+  off. The way back: `edge-native/0007-waf-request-rules`.
 - **The WAF's old way back for large and chunked request bodies** (`body_buffered_enforce = false`
   in `cfm_waf_config.lua`, `CFM_WAF_BODY_BUFFERED_ENFORCE=0`). They are enforced like any other
   since 2026-12-22, and no node ever used it. A key left in a file does nothing.
