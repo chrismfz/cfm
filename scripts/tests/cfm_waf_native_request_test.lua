@@ -701,6 +701,37 @@ do
   cfg.native_source = was
 end
 
+-- ── No answer, for a reason of ours: counted ─────────────────────────────────
+do
+  local d, was = new_dict(), ngx.shared
+  ngx.shared = { cfm_metrics = d }
+  local function n(what) return d.get(d, "wafsilent|" .. what .. "|" .. math.floor(now / 3600)) or 0 end
+  set_only({ 104 })
+  fresh()
+  now = 3600 * 7000
+  local from = #logged
+  ask({ uri = "/a" }, {})
+  ask({ uri = "/a" }, { ret = -3 })
+  check(n("request") == 0, "an answer; and more header lines than an older engine reads, which the sender chose")
+  ask({ uri = "/a" }, { ret = -1 })
+  check(n("request") == 1, "a call that knows no answer")
+  ask({ uri = "/a" }, { nr = { 104 } })
+  ask({ uri = "/a" }, { hits = { { 614, "BUDGET", "104", 1 } }, nr = { 104 } })
+  ask({ uri = "/a" }, { hits = { { 614, "BUDGET", "104", 2 } }, nr = { 104, 301 } })
+  check(n("rules") == 1, "a rule it gave up; 614 speaks of the others")
+  for _ = 1, 3 do ask({ uri = "/a" }, { raise = "boom" }) end
+  check(n("request") == 4 and n("gave_up") == 0, "errors")
+  ask({ uri = "/a" }, {})
+  check(n("request") == 4 and n("gave_up") == 1, "and then this worker asks no more")
+  local l = lines("kind=waf_no_answer", from)
+  check(#l == 3 and l[1]:find("what=request why=rc=-1 host=", 1, true), "a line each: " .. table.concat(l, " / "))
+  -- no engine at all is the check's to say
+  req._set(nil)
+  ask({ uri = "/a" }, {})
+  check(n("request") == 4 and n("gave_up") == 1, "no engine")
+  ngx.shared = was
+end
+
 -- ── The window's line ────────────────────────────────────────────────────────
 do
   set_only(IDS)

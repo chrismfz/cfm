@@ -22,6 +22,7 @@ local _M = {}
 local util = require("cfm_waf_util")
 local det  = require("cfm_waf_detectors")
 local native_req = require("cfm_waf_native_request")
+local shd = require("cfm_shdict")
 -- What each rule does with a hit: its mode, the modes of some of its tags, and whether its
 -- ban is held. Written from configs/cfm-waf.rules (`make waf-modes`), the one place to
 -- change them; the daemon's registry comes from the same file.
@@ -1279,6 +1280,38 @@ local function native_clean(v, max)
   return (v:gsub("[%z\1-\32\92\127-\255]", function(c) return string.format("\\x%02X", c:byte()) end))
 end
 
+-- What the engine had no answer to, and not for what the request was (that is rule 614):
+-- counted by the hour for edge_health's waf-native-rules (native_state), and one line a
+-- minute, per node and kind:
+--   body     a POST's body of which it says nothing: no line, or one this file cannot read
+--   rules    rules it did not report: `cfm_body off`, or given up after three faults
+--   request  the call for a request's rules failed, or knew no answer
+--   gave_up  this worker does not make that call any more (MAX_ERRORS)
+-- Today the rule's Lua twin decides there; where it is gone, nobody does.
+local SILENT = { "body", "rules", "request", "gave_up" }
+local function silent_key(what, hour) return "wafsilent|" .. what .. "|" .. hour end
+local function native_silent(what, why, host, uri)
+  local d = ngx and ngx.shared and ngx.shared.cfm_metrics
+  if not d then return end
+  shd.incr(d, silent_key(what, math.floor(ngx.now() / 3600)), 1, 7200)
+  if d:add("wafsilent_log|" .. what, 1, 60) then
+    ngx.log(ngx.WARN, "[cfm_waf] kind=waf_no_answer what=", what, " why=", native_clean(why, 200),
+      " host=", native_clean(host, 128), " uri=", native_clean(uri, 256),
+      " request_id=", native_clean(ngx.var and ngx.var.request_id, 64))
+  end
+end
+-- Of a rule the engine did not report (`nr`), those that a hit of 614 does not name.
+local function native_silent_rules(nr, hit, host, uri)
+  if next(nr) == nil then return end
+  local named, n, left = {}, 0, {}
+  for id in ((hit and hit.ids) or ""):gmatch("%d+") do named[tonumber(id)], n = true, n + 1 end
+  if hit and (hit.n or 0) > n then return end -- more than it names: it is the request
+  for id in pairs(nr) do if not named[id] then left[#left + 1] = id end end
+  if #left == 0 then return end
+  table.sort(left)
+  native_silent("rules", "nr=" .. table.concat(left, ","), host, uri)
+end
+
 -- kind=waf_parity: one line per disagreement in shadow, at most PARITY_MAX a
 -- minute per rule per worker (a flood of one mismatch must not flood the log,
 -- nor hide another rule's). `why(body, headers)`, for a rule that has one, says
@@ -1307,7 +1340,7 @@ local function native_parity(id, lua_tag, native_tag, host, uri, why, body, head
 end
 
 -- The rules on a request and the start of its body: one call and one comparison for all.
-native_req.init(CFG, det, util, native_parity, native_clean)
+native_req.init(CFG, det, util, native_parity, native_clean, native_silent)
 
 -- Per worker, per rule: what shadow compared in the current window.
 local summary = { window = -1, by_id = {} }
@@ -1480,7 +1513,17 @@ function _M.native_state(set, ids)
     -- 2 (cfm-edge's engine 16): it has the rule, whose mode is disabled
     if #id <= 9 and loaded(set, #set, tonumber(id)) ~= 0 then have[#have + 1] = id end
   end
-  return "waf=ok\nwaf_engine=" .. tonumber(native.version()) .. "\nwaf_loaded=" .. table.concat(have, ",")
+  -- of this hour and the last one
+  local d, silent = ngx.shared and ngx.shared.cfm_metrics, ""
+  if d then
+    local now, l = math.floor(ngx.now() / 3600), {}
+    for _, what in ipairs(SILENT) do
+      local n = (d:get(silent_key(what, now)) or 0) + (d:get(silent_key(what, now - 1)) or 0)
+      if n > 0 then l[#l + 1] = what .. ":" .. n end
+    end
+    silent = "\nwaf_silent=" .. (l[1] and table.concat(l, ",") or "-")
+  end
+  return "waf=ok\nwaf_engine=" .. tonumber(native.version()) .. "\nwaf_loaded=" .. table.concat(have, ",") .. silent
 end
 
 -- tests only: stand in for the FFI (`fn(set, len, id)` -> 1 / 0, or nil;
@@ -5049,6 +5092,20 @@ local function check_impl(ctx, st)
           end
         end
       end
+    end
+  end
+  -- What the engine had no answer to for a reason of ours (native_silent).
+  if st.native and st.native ~= 0 then
+    local h = st.native.hits[RULE_IDS.rule_unanswered]
+    native_silent_rules(st.native.nr, h and { ids = h[4], n = h[3] }, ctx.host, uri)
+  end
+  if body_inspect_ok and type(CFG.native_source) == "table" then
+    local p, why = native_request(headers)
+    if p then
+      local h = p.hits[RULE_IDS.rule_unanswered]
+      native_silent_rules(p.nr, h and { ids = h.k, n = h.o }, ctx.host, uri)
+    elseif native_ffi() and native.loaded(nil, 0, 416) ~= 0 then -- else this worker has no engine
+      native_silent("body", why, ctx.host, uri)
     end
   end
   -- Rule 337 (a Cloudflare address that names no real client, logonly):

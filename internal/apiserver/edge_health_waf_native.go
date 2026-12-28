@@ -18,6 +18,10 @@ package apiserver
 // a warn all the same, because a shadow then compares nothing, and a
 // rule the native side decides would run in Lua with nothing saying so.
 //
+// And did the engine answer them? What it could not say for a reason of ours (the body
+// facts off, a rule given up after three faults, a call that failed) is counted by the
+// edge and is a warn here; what a request brings about itself is rule 614's hit.
+//
 // An answer that did not come is `unknown`, never `ok`.
 
 import (
@@ -43,6 +47,21 @@ type edgeNativeWAFState struct {
 	state  string
 	engine int
 	loaded map[int]bool
+	// silent: how often the engine had no answer for a reason of ours in this hour and
+	// the last one, by kind (cfm_waf.lua native_silent); nil from a Lua too old to count
+	silent map[string]int
+}
+
+// wafSilentKinds: cfm_waf.lua's SILENT, what each is, and from how many on it is a finding.
+// A few bodies or calls go unanswered around a reload or a binary upgrade.
+var wafSilentKinds = []struct {
+	kind, what, todo string
+	from             int
+}{
+	{"gave_up", "requests in a worker that no longer asks the engine after three errors", "reload the edge; edge_error_tail with `kind=waf_request_error` says what failed", 1},
+	{"rules", "requests with rules it did not report", "`cfm edge body on` if the body facts are off (rules on uploaded files need them); else edge_error_tail with `panicked` names a rule that failed three times, which an edge reload runs again", 1},
+	{"request", "requests it gave no answer for", "edge_error_tail with `kind=waf_no_answer` or `kind=waf_request_error` says why", 20},
+	{"body", "bodies it said nothing of", "edge_error_tail with `kind=waf_no_answer` names some", 20},
 }
 
 var (
@@ -90,6 +109,16 @@ func readEdgeNativeWAFState(ctx context.Context, httpPort int, set string, ids [
 			st.state = safeToken(v, 32)
 		case "waf_engine":
 			st.engine, _ = strconv.Atoi(v)
+		case "waf_silent":
+			st.silent = map[string]int{}
+			for _, s := range strings.Split(v, ",") {
+				kind, n, _ := strings.Cut(s, ":")
+				for _, k := range wafSilentKinds {
+					if k.kind == kind {
+						st.silent[kind], _ = strconv.Atoi(n)
+					}
+				}
+			}
 		case "waf_loaded":
 			for _, s := range strings.Split(v, ",") {
 				if id, err := strconv.Atoi(s); err == nil {
@@ -179,6 +208,19 @@ func nativeWAFRulesFinding(ctx context.Context, engine string, now time.Time, se
 	case len(must) == 0:
 		return sev.add(check, "warn", fmt.Sprintf("no rule of %s is for this cfm-edge (engine %d): the native WAF engine runs nothing", path, st.engine), ev, "upgrade cfm-edge")
 	case len(missing) == 0:
+		if len(st.silent) > 0 {
+			ev["no_answer"] = st.silent
+		}
+		var what, todo []string
+		for _, k := range wafSilentKinds {
+			if n := st.silent[k.kind]; n >= k.from {
+				what, todo = append(what, fmt.Sprintf("%d %s", n, k.what)), append(todo, k.todo)
+			}
+		}
+		if len(what) > 0 {
+			return sev.add(check, "warn", "the native WAF engine runs, but had no answer in the last one to two hours for "+strings.Join(what, ", and for ")+
+				": the Lua decided there, and rules that have none did not run", ev, strings.Join(todo, "; "))
+		}
 		return sev.add(check, "ok", fmt.Sprintf("the edge runs the native WAF rules of %s (%d of %d)%s", path, len(loaded), len(ids), later), ev, "")
 	}
 	ev["not_loaded"] = missing

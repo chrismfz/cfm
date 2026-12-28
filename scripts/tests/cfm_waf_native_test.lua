@@ -746,6 +746,49 @@ do
   for id, src in pairs(was) do cfg.native_source[id] = src end
 end
 
+-- ── No answer, for a reason of ours: counted, said once a minute ─────────────
+do
+  local v, was = {}, ngx.shared
+  ngx.shared = { cfm_metrics = {
+    incr = function(_, k, by) if not v[k] then return nil, "not found" end v[k] = v[k] + by return v[k] end,
+    add = function(_, k, x) if v[k] then return false, "exists" end v[k] = x return true end,
+    get = function(_, k) return v[k] end } }
+  local hour = 5000
+  ngx.now = function() return hour * 3600 end
+  waf._native_set_loaded(function(set) return (set == nil or set == SET) and 1 or 0 end, function() return 18 end)
+  local function ask(line, more)
+    local c = { uri = "/x", raw_uri = "/x", args = "", method = "POST", host = "t.example", ip = "192.0.2.1", cookie = "",
+      body = "a=1", headers = { ["content-type"] = "application/x-www-form-urlencoded", ["content-length"] = "3" } }
+    for k, x in pairs(more or {}) do c[k] = x end
+    ngx.var.cfm_waf_hits = line
+    waf.check(c)
+    return (waf.native_state(SET, "416") or ""):match("waf_silent=(%S+)")
+  end
+  set_only({ rule_php_file_body = "block" })
+  local n = #logged
+  check(ask(NONE) == "-" and ask(NONE .. " nr=402 614:BODY;t=rules;k=402;o=1;past=0") == "-", "an answer, and 614's")
+  check(ask(NONE .. " nr=402,403,404 614:BODY;t=rules;k=402;o=3;past=0") == "-", "more than 614 names")
+  check(ask(nil, { method = "GET", body = "" }) == "-", "no body")
+  check(ask(nil) == "body:1" and ask("garbage") == "body:2", "a body it says nothing of")
+  check(ask(NONE .. " nr=402,434 614:BODY;t=rules;k=434;o=1;past=0") == "body:2,rules:1", "402 is ours")
+  local said = {}
+  for i = n + 1, #logged do if logged[i]:find("kind=waf_no_answer", 1, true) then said[#said + 1] = logged[i] end end
+  check(#said == 2 and said[1]:find("what=body why=no_line host=t.example uri=/x", 1, true)
+    and said[2]:find("what=rules why=nr=402 ", 1, true), "one line a minute and kind: " .. table.concat(said, " / "))
+  hour = hour + 1
+  check(ask(nil) == "body:3,rules:1", "this hour and the last one")
+  hour = hour + 2
+  check(ask(NONE) == "-", "no older one")
+  -- a worker without an engine: the check says that, not this
+  waf._native_set_loaded(function() return 0 end, function() return 18 end)
+  check(ask(nil) == "-", "no rule loaded")
+  waf._native_set_loaded(nil)
+  ask(nil)
+  check(v["wafsilent|body|" .. hour] == nil, "no engine")
+  waf._native_set_loaded(function(set) return set == SET and 1 or 0 end)
+  ngx.shared = was
+end
+
 -- ── Rule 426: an uploaded file read whole ────────────────────────────────────
 do
   local det = require("cfm_waf_detectors")

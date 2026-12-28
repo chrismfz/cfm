@@ -65,6 +65,20 @@ func TestWAFNativeRules(t *testing.T) {
 	wantM(t, "engine 2 without 402", runM(late), "warn", "left out rules it should run: 402")
 	st.loaded[402] = true
 	wantM(t, "engine 2, all", runM(late), "ok", "(3 of 3)")
+	// the engine had no answer, for a reason of ours
+	st.silent = map[string]int{"body": 19, "request": 19}
+	f = runM(late)
+	wantM(t, "a few around a reload", f, "ok", "(3 of 3)")
+	if f["evidence"].(map[string]any)["no_answer"] == nil {
+		t.Errorf("a few: evidence %v", f["evidence"])
+	}
+	st.silent = map[string]int{"body": 20, "rules": 1}
+	f = runM(late)
+	wantM(t, "bodies", f, "warn", "20 bodies it said nothing of")
+	wantM(t, "rules", f, "warn", "for 1 requests with rules it did not report, and for 20 bodies")
+	st.silent = map[string]int{"gave_up": 1}
+	wantM(t, "gave up", runM(late), "warn", "no longer asks the engine")
+	st.silent = nil
 	st.engine = 1
 	delete(st.loaded, 402)
 	delete(st.loaded, 416)
@@ -163,7 +177,14 @@ func TestReadEdgeNativeWAFState(t *testing.T) {
 	if st, err := ask(); err != nil || st.state != "ok" || st.engine != 1 || !st.loaded[416] || st.loaded[402] {
 		t.Errorf("%+v %v", st, err)
 	}
-	body = "ready=1\nversion=v1\nwaf=ok\nwaf_engine=1\nwaf_loaded=\n"
+	if st, _ := ask(); st.silent != nil {
+		t.Errorf("not reported: %v", st.silent)
+	}
+	body = "waf=ok\nwaf_engine=1\nwaf_loaded=416\nwaf_silent=body:3,rules:12,new:4\n"
+	if st, err := ask(); err != nil || len(st.silent) != 2 || st.silent["body"] != 3 || st.silent["rules"] != 12 {
+		t.Errorf("silent: %+v %v", st, err)
+	}
+	body = "ready=1\nversion=v1\nwaf=ok\nwaf_engine=1\nwaf_loaded=\nwaf_silent=-\n"
 	if st, err := ask(); err != nil || st.state != "ok" || len(st.loaded) != 0 {
 		t.Errorf("none loaded: %+v %v", st, err)
 	}

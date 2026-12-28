@@ -72,7 +72,7 @@ local MAX_ERRORS = 3
 local SAMPLE = 64
 local HIT_SAMPLE = 16
 
-local CFG, det, util, parity, clean
+local CFG, det, util, parity, clean, silent
 -- as cfm_waf's rule_mode: anything else is `disabled`
 local ON = { logonly = true, challenge = true, challenge_v2 = true, challenge_click = true, block = true, [true] = true }
 _M.ON = ON -- for tests
@@ -645,6 +645,7 @@ local function ask(ctx)
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
     count(n == -3 and "more_headers" or "no_answer")
+    if n ~= -3 then silent("request", "rc=" .. n, ctx.host, ctx.uri) end
     return nil
   end
   count("asked")
@@ -771,10 +772,14 @@ function _M.ask(ctx)
     local ok, err = pcall(start)
     if not ok then on = false; failed("start", err) end
   end
-  if not on then return nil, NONE, NONE end
+  if not on then
+    if errors >= MAX_ERRORS then silent("gave_up", "errors", ctx.host, ctx.uri) end
+    return nil, NONE, NONE
+  end
   local ok, a = pcall(ask, ctx)
   if not ok then
     failed("ask", a)
+    silent("request", a, ctx.host, ctx.uri)
     return nil, NONE, NONE
   end
   if not a or spare == NONE then return a, NONE, NONE end
@@ -802,9 +807,9 @@ end
 function _M.raised() count("raised") end
 
 -- parity: cfm_waf's native_parity (one line, at most 30 a minute per rule and worker);
--- clean: its native_clean (client bytes for a log line).
-function _M.init(cfg, detectors, utils, native_parity, native_clean)
-  CFG, det, util, parity, clean = cfg, detectors, utils, native_parity, native_clean
+-- clean: its native_clean (client bytes for a log line); silent: its native_silent.
+function _M.init(cfg, detectors, utils, native_parity, native_clean, native_silent)
+  CFG, det, util, parity, clean, silent = cfg, detectors, utils, native_parity, native_clean, native_silent
 end
 
 -- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the

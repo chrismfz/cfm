@@ -40,6 +40,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Changed
 
+- **`cfm edge check` warns when the native WAF engine runs but does not answer** for a reason of
+  ours: the body facts are off, a rule failed three times, a worker gave up asking
+  (`waf-native-rules`, `docs/edge-health.md`). Until now only the summary lines in the edge's
+  error log said so.
 - **The native WAF engine turns itself on** on a node where nothing was decided: `install-edge.sh`
   and every package deploy run `cfm edge waf default`. `cfm edge waf off` is kept now, as a
   marker in `/etc/cfm-edge/cfm-waf.conf`: it used to remove the file, so a node whose engine was
