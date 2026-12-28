@@ -52,7 +52,8 @@ do
   r = post{ buffered = true, ct = "text/plain", body = "<?php system($_GET['c']); ?>" }
   check(r.ok and r.exited == 403, "chunked PHP file body on `location /`: blocked (" .. desc(r) .. ")")
   check(r.rpcs:find("ip_push", 1, true) ~= nil, "the hit is pushed (" .. r.rpcs .. ")")
-  -- The old switch, in a node's environment or cfm_waf_config.lua, changes nothing.
+  -- The old switch, left in a node's environment, changes nothing (left in its
+  -- cfm_waf_config.lua: below).
   r = post{ buffered = true, env = { CFM_WAF_BODY_BUFFERED_ENFORCE = "0" } }
   check(r.ok and r.exited == 403, "CFM_WAF_BODY_BUFFERED_ENFORCE=0 left behind: still blocked (" .. desc(r) .. ")")
 
@@ -113,9 +114,33 @@ do
              vars = { http_content_type = FORM, cfm_body_buffered = "1" } }
   check(r.ok and r.exited == nil and r.action == "allow",
         "HTTP/3 chunked POST to a clean route under fail_closed: unread, allowed, as on main (" .. desc(r) .. ")")
+  -- the same for the two other bodies that are read beyond the size gate: a
+  -- wc-ajax one, and a Magento SOAP one of a type it does not inspect (10028's 403)
+  r = H.run{ method = "POST", uri = "/", args = "wc-ajax=checkout", body = "a=b", fail_open = false, read_body_error = H3,
+             headers = { ["content-type"] = FORM, ["user-agent"] = "Mozilla/5.0" },
+             vars = { http_content_type = FORM } }
+  check(r.ok and r.exited == nil and r.action == "allow",
+        "HTTP/3 chunked POST to /?wc-ajax= under fail_closed: unread, allowed (" .. desc(r) .. ")")
+  r = H.run{ method = "POST", uri = "/soap/default", args = "services=quoteGuestCartItemRepositoryV1", body = "a=b",
+             fail_open = false, read_body_error = H3,
+             headers = { ["content-type"] = "application/octet-stream", ["transfer-encoding"] = "chunked", ["user-agent"] = "Mozilla/5.0" },
+             vars = { http_content_type = "application/octet-stream", cfm_body_buffered = "1" } }
+  check(r.ok and r.exited == 403, "HTTP/3 chunked SOAP POST under fail_closed: 10028's 403, no 500 (" .. desc(r) .. ")")
 
   r = post{ buffered = true, headers_extra = true }
   check(r.ok and r.exited == 403, "logonly header hit + enforced body: the body blocks (" .. desc(r) .. ")")
+end
+
+-- The old switch left in a node's cfm_waf_config.lua.
+do
+  local saved_waf, saved_cfg = package.loaded["cfm_waf"], package.loaded["cfm_waf_config"]
+  package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = nil, { body_buffered_enforce = false }
+  local waf = require("cfm_waf")
+  package.loaded["cfm_waf"], package.loaded["cfm_waf_config"] = saved_waf, saved_cfg
+  local r = H.run{ method = "POST", uri = "/checkout", body = SQLI, waf_fake = waf,
+                   headers = { ["content-type"] = FORM, ["user-agent"] = "Mozilla/5.0" },
+                   vars = { http_content_type = FORM, cfm_body_buffered = "1" } }
+  check(r.ok and r.exited == 403, "body_buffered_enforce = false left behind: still blocked (" .. desc(r) .. ")")
 end
 
 -- ── waf_body_gate's `buffered` argument ─────────────────────────────────────

@@ -718,8 +718,9 @@ local function get_req_body_for_waf(uri, method, max_len)
   -- every check after the WAF. The body then stays unread, as a stream.
   -- Under fail_closed the error still goes to request_failure (500) for a
   -- body the size gate or the path allowlist reads; one read only because the
-  -- location buffers it (cfm_body_extra) stays unread and goes on: a 500 for a client whose only fault is HTTP/3 without a length is
-  -- its own decision (docs/waf.md "Which request bodies the WAF reads").
+  -- location buffers it (cfm_body_extra) stays unread and goes on: a 500 for a
+  -- client whose only fault is HTTP/3 without a length is its own decision
+  -- (docs/waf.md "Which request bodies the WAF reads").
   local read_ok, read_err = pcall(ngx.req.read_body)
   if not read_ok then
     if not CFG.fail_open and not ngx.ctx.cfm_body_extra then error(read_err, 0) end

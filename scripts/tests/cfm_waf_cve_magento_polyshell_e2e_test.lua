@@ -55,8 +55,8 @@ do
   check(r.ok and r.exited == 403 and r.action == "block", "chunked SOAP cart save: blocked (" .. desc(r) .. ")")
 end
 
--- An earlier block rule not enforced (10005, the revslider marker
--- in the envelope's text) must not end the pass before 10027.
+-- Another block rule (10005, the revslider marker in the envelope's text) must
+-- not end the check before 10027.
 do
   local r = soap{ buffered = true, body = envelope("<note>revslider_ajax_action update_plugin</note>") }
   check(r.ok and r.exited == 403 and r.action == "block",
@@ -80,7 +80,7 @@ do
 end
 
 -- The gate's own reads keep full enforcement: a chunked SQLi to admin-ajax.php
--- under a …/soap path is read through the allowlist, not put.
+-- under a …/soap path is read through the allowlist and blocked.
 do
   local body = "action=x&q=1' UNION SELECT user_pass FROM wp_users-- -"
   local ct = "application/x-www-form-urlencoded"

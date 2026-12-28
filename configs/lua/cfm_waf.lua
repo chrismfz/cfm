@@ -2013,12 +2013,13 @@ local function check_impl(ctx, st)
   -- waf_body_max_len), or a `sess_` file holding an object on any route;
   -- stage 2, a `sessionConfig` name in a web API call's input
   -- (SESSION_CONFIG; shares 10027's per-request context).
-  -- SESSION_FILE / OVERSIZE block (armed). SESSION_OBJECT / SESSION_CONFIG are rule 10041's, whose
-  -- ban is held: a held block shadows armed ones (CLAUDE.md §6), so its
+  -- SESSION_FILE / OVERSIZE block (armed). SESSION_OBJECT / SESSION_CONFIG are
+  -- rule 10041's, whose ban is held: a held block shadows armed ones (CLAUDE.md §6), so its
   -- block is deferred to the late group (st.sessionreaper_held; at ::done::
   -- if an earlier block ended the check, listed with that block through
-  -- also_rule_ids), and recorded here only at a non-block mode. OTHER_ROUTE (off the route) is rule 10040's, ban held, late with
-  -- the held rules. It runs before rule 329, which blocks a plain upload.
+  -- also_rule_ids), and recorded here only at a non-block mode.
+  -- OTHER_ROUTE (off the route) is rule 10040's, ban held, late with the held
+  -- rules. It runs before rule 329, which blocks a plain upload.
   do
     local mode = rule_mode(CFG.rule_cve_magento_sessionreaper, "block")
     local mode_held = rule_mode(CFG.rule_cve_magento_sessionreaper_held, "block")

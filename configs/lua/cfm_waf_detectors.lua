@@ -5769,8 +5769,9 @@ end
 
 -- Rule 10042's tag for a batch request on the core route, or nil: OVERSIZE
 -- when the edge did not hold the body whole, OVERSIZE:WP_LOGGED_IN (logonly)
--- for a login. `unread`: the edge never read the body. cfm_waf.lua also asks it when a marker hit 10011 at a mode that does
--- not block, so 10042 stands alone.
+-- for a login. `unread`: the edge never read the body. cfm_waf.lua also asks
+-- it when a marker hit 10011 at a mode that does not block, so 10042 stands
+-- alone.
 function _M.wp2shell_oversize(m_lower, args, body, headers, cookie, unread)
   body, headers = body or "", headers or {}
   -- A login is the logged-in cookie by NAME plus a REST nonce: WordPress

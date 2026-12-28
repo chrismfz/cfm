@@ -1,17 +1,10 @@
 -- Rules 10039 / 10040 (Magento SessionReaper, CVE-2025-54236) through
 -- cfm.lua. The stage-1 upload of a `sess_` file blocks on the read path,
--- whatever the query (a `?wc-ajax=` argument, which Magento ignores, put an
--- allowlisted path's chunked body until 2026-12-05), and 10040
--- blocks a chunked upload off the read list too.
+-- whatever the query (a `?wc-ajax=` argument, which Magento ignores, kept a
+-- chunked body from deciding until 2026-12-05), and 10040 blocks a chunked
+-- upload off the read list too.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
-
-local function has_log(r, word)
-  for _, l in ipairs(r.logs or {}) do
-    if l:find(word, 1, true) then return true end
-  end
-  return false
-end
 
 local fails = 0
 local function check(cond, msg)
