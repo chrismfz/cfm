@@ -2880,12 +2880,14 @@ clearance it is `logonly`.
 - **The evidence line** (`evidence rule=614`) has `tag=` and `rules=`, the rules not asked.
 - **Measured before it shipped:** 0 of 16.4 million requests and of 26 million questions about
   a body, on three nodes from 2026-12-21 to 28.
-- **On the panel ports it only logs** (2083, 2087, 2096 and their kin; operator, 2026-12-29):
-  they enforce blocks alone, and WHM transfers, backups, MCP clients and the File Manager go
-  through them. Such a request passes, and the edge's error log has it as `[cfm_panel_waf]
-  logonly=would_challenge_v2 … rule_id=614`. A block there only once those lines show who
-  sends them. The proxy subdomains (`cpanel.`, `whm.`, `webmail.`) on 443 are the web
-  edge's, where it challenges.
+- **On the panel ports it only logs** (2083, 2087, 2096 and their kin; operator, 2026-12-29).
+  They challenge a browser that opens the panel (`/`, `/login`, `/cpanel`, `/whm`, `/webmail`),
+  whatever the WAF says, and of the WAF they enforce blocks alone (`cfm_panel.lua` 2e). cPanel's
+  API, SSO, sessions and transfers pass before the WAF is asked (`is_panel_api_or_sso`), so 614
+  is about the rest. Such a request goes on, and the edge's error log has it as
+  `[cfm_panel_waf] logonly=would_challenge_v2 … rule_id=614`. A block there only once those
+  lines show who sends them. The proxy subdomains (`cpanel.`, `whm.`, `webmail.`) on 443
+  are the web edge's, where it challenges.
 
 ## Rule 613 — `rule_content_type_repeated` (more than one Content-Type line)
 
