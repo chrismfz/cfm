@@ -32,7 +32,8 @@
 -- back for all.
 -- The rules of ALONE have no Lua twin any more (edge-native/0007-waf-request-rules): the
 -- engine's answer is the only one, on the compared requests too, whatever CFG.native_source
--- says. Where it has none the request passes without them, and native_silent says so.
+-- says. Where it has none the request passes without them: native_silent counts that of a
+-- worker with an engine to ask, and edge_health's waf-native-rules says when there is none.
 -- 501, 502 and 512 count: at "native" the engine's own count decides (over()), on the
 -- compared requests too, for a count has to see every request.
 --
@@ -48,7 +49,7 @@
 -- spared: the engine's clean answers on which the twins of the rules at "native" did not run.
 -- More than clean= where a twin in shadow then hit.
 -- A worker with a rule at "native" says once which: kind=waf_request_native spared=<ids>
--- kept=<ids> alone=<ids> (of ALONE, those the engine loaded).
+-- kept=<ids> alone=<ids> (of ALONE, those the engine loaded) not_run=<ids> (and those it did not).
 -- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
 -- A seventh, decided: the engine's hits that were the rule's, uncompared.
 -- No line at all: this worker did not ask (an older cfm-edge, `cfm edge waf off`, the rules
@@ -64,8 +65,9 @@
 -- client that never pauses then keeps them apart. Over time the third and the fourth are
 -- about the same.
 --
--- An error here costs the comparison, never the request: both calls are caught, and after
--- MAX_ERRORS a worker asks no more. In shadow the same goes for a hit that the engine misses;
+-- An error here never costs the request: both calls are caught. After MAX_ERRORS of the
+-- comparison a worker compares no more; after as many of the question it asks no more, and
+-- the rules of ALONE do not run there. In shadow the same goes for a hit that the engine misses;
 -- of a rule at "native" that hit is lost, but for the sample that says so in the log.
 
 local _M = {}
@@ -373,6 +375,7 @@ _M.ALONE = ALONE
 local function source(id)
   return ALONE[id] and "native" or type(CFG.native_source) == "table" and CFG.native_source[id] or nil
 end
+_M.source = source
 -- why= of a rule: what it read, of the path as it was sent (without the query) and the
 -- headers
 local function header(headers, name) return util.header_string(headers[name]) end
@@ -453,7 +456,9 @@ local clean_seen, hit_seen = 0, 0
 local mostly = {}       -- a metatable: what `spare` says, but for the rules a request names
 local started, on = false, false
 local unable = false    -- the engine has rules, and this worker cannot ask it
-local errors = 0
+local errors = 0        -- of the question
+local settle_errors = 0 -- of the comparison
+local off_there = {}    -- their mode is disabled in the rules file: the engine does not run them
 local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
 local is_trusted_proxy
@@ -534,19 +539,20 @@ local function to_spare()
     for _, id in ipairs(group) do all = all and yes[id] end
     if not all then for _, id in ipairs(group) do yes[id] = nil end end
   end
-  local y, kept, alone = {}, {}, {}
+  local y, kept, alone, gone = {}, {}, {}, {}
   for id in pairs(RULES) do
-    if source(id) == "native" then
-      local to = ALONE[id] and (yes[id] and alone or NONE) or yes[id] and y or kept
-      if to ~= NONE then to[#to + 1] = id end
+    if source(id) == "native" and not (ALONE[id] and off_there[id]) then
+      local to = ALONE[id] and (yes[id] and alone or gone) or yes[id] and y or kept
+      to[#to + 1] = id
     end
   end
-  if not (y[1] or kept[1] or alone[1]) then return NONE end
+  if not (y[1] or kept[1] or alone[1] or gone[1]) then return NONE end
   table.sort(alone)
+  table.sort(gone)
   table.sort(y)
   table.sort(kept)
   log("kind=waf_request_native spared=", y[1] and table.concat(y, ",") or "-", " kept=", kept[1] and table.concat(kept, ",") or "-",
-    alone[1] and " alone=" .. table.concat(alone, ",") or "")
+    alone[1] and " alone=" .. table.concat(alone, ",") or "", gone[1] and " not_run=" .. table.concat(gone, ",") or "")
   return (y[1] or alone[1]) and yes or NONE
 end
 
@@ -592,7 +598,7 @@ local function start()
       if to == ids and other_limit(id) then to = apart end
       -- 2 (engine 16): its mode is disabled, so the engine does not run it. Its twin does,
       -- where this node switched it on
-      if said ~= 2 then to[#to + 1] = id end
+      if said ~= 2 then to[#to + 1] = id else off_there[id] = true end
     end
   end
   table.sort(ids)
@@ -772,9 +778,10 @@ local function settle(a, st, ctx)
 end
 
 local function failed(what, err)
-  errors = errors + 1
+  local more = what ~= "settle"
+  if more then errors = errors + 1 else settle_errors = settle_errors + 1 end
   count("error")
-  if errors >= MAX_ERRORS and on then
+  if more and errors >= MAX_ERRORS and on then
     on = false
     pcall(flush, sum.window) -- no later request will write what was counted
   end
@@ -815,6 +822,7 @@ end
 -- check()'s end. `a`: ask()'s answer. `st`: st[<id>] is a twin's answer, st.twin_hit
 -- is set when one is a tag.
 function _M.settle(a, st, ctx)
+  if settle_errors >= MAX_ERRORS then return end
   local ok, err = pcall(settle, a, st, ctx)
   if not ok then failed("settle", err) end
 end
@@ -834,7 +842,7 @@ function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
   ffi = require("ffi")
   C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
   started, on, errors, ids, missing, apart = false, false, 0, {}, {}, {}
-  unable = false
+  unable, settle_errors, off_there = false, 0, {}
   spare, clean_seen, hit_seen = NONE, 0, 0
   for k in pairs(sum) do sum[k] = nil end
   sum.window = -1

@@ -590,7 +590,9 @@ is the decision log it cites, not a chat):
        Rules move one at a time, shadow → compare → native, and a rule's
        Lua goes last. All 133 are at `native` since 2026-12-28: the engine decides
        clean requests and hits, a POST put back after a challenge included, and the
-       Lua twin only where it has no answer; a sample is still compared.
+       Lua twin only where it has no answer; a sample is still compared. The Lua goes in
+       groups: 104, 336, 410, 413, 602 and 612 first (2026-12-29,
+       `edge-native/0007-waf-request-rules`).
        A hit past the window never uses the id of a
        rule whose twin reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).

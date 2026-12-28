@@ -30,8 +30,9 @@ these rules were at `native`, their Lua ran on one clean request in 64.
 
 - The rules: `configs/cfm-waf.rules`, ids 104, 336, 410, 413, 602 and 612.
 - What runs them: cfm-edge's native WAF engine (`modules/cfm_waf`; its `NATIVE-WAF-REQUEST.md`),
-  asked once a request by `cfm_waf_native_request.lua`. The rules are for engine 16, which the
-  8 nodes have since 2026-12-28 (cfm-edge 1.31.11-20261228.214051 is engine 18).
+  asked once a request by `cfm_waf_native_request.lua`. The rules load from engine 16 on; 18
+  is the one to have (cfm-edge 1.31.11-20261228.214051, on the 8 nodes since that day), as
+  what stands behind them, rule 614 and the count of what was not answered, needs it.
 - Still in Lua: `is_webdav_target` (a cPanel web disk's own files are none of 104's), the
   modes, excludes, the held bans, the order of the rules, and `record()`.
 
@@ -42,8 +43,9 @@ these rules were at `native`, their Lua ran on one clean request in 64.
 **Changed:**
 - **Nothing stands behind the engine.** With `cfm edge waf off`, on a cfm-edge without the
   engine, or where the engine did not load or could not answer one of them, the request passes
-  without that rule. `edge_health` check M (`waf-native-rules`) warns, and the edge's error log
-  has `kind=waf_no_answer`. Where the request itself brought it about (it costs too much to read)
+  without that rule. `edge_health` check M (`waf-native-rules`) warns. In the edge's error log
+  a worker without some of them says so once (`kind=waf_request_native … not_run=<ids>`), and one
+  whose engine gave no answer writes `kind=waf_no_answer`, a line a minute. Where the request itself brought it about (it costs too much to read)
   rule 614 challenges it.
 - **`CFG.native_source` does not reach them:** `lua` or `shadow` for one of them is ignored, with
   a line in the error log, and the word `lua` for all leaves these at the engine. To switch
@@ -76,7 +78,7 @@ A rule that changed in `configs/cfm-waf.rules` after this entry has to be change
 ## Tests
 
 - **cfm-edge:** `modules/cfm_waf/tests/request.rs`: by hand; the frozen Lua on 60,000 made-up
-  requests; `fixtures/request_cfm.tsv`, all that the tests here asked the Lua about. `make
+  requests; `fixtures/request_cfm.tsv`, what CFM's tests had asked that Lua. `make
   fuzz-waf`.
 - **CFM:** `cfm_waf_native_request_test.lua`, "The rules without a Lua twin": what each answer of
   the engine does, on every request, with no answer, excluded, switched off.

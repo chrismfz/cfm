@@ -1819,8 +1819,9 @@ clean but found a match past the window for), so its `both_hit` /
 **To take a rule back to the Lua on one node**, or to compare it again, set it in
 `/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
 is read by rule: the others stay as shipped. `native_source = "lua"`
-(the word, not a table) takes every rule back to the Lua at once, and with it 426's
-reading past 32 KB; 427, 428, 441 to 443 and 614, which only the engine has, then do not run. Anything it cannot use (another word, a rule without a twin)
+(the word, not a table) takes every rule that has a Lua back to it at once, and with it 426's
+reading past 32 KB; 427, 428, 441 to 443, which only the engine has, then do not run. 104, 336,
+410, 413, 602 and 612 stay the engine's ("At `native`", below), and 614 for them. Anything it cannot use (another word, a rule without a twin)
 is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
 
 - **437 and 438 move together:** one detector serves both, so its Lua is spared
@@ -1829,7 +1830,7 @@ is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
   `configs/cfm-waf.rules`. On a node whose `cfm_waf_config.lua` sets another
   `max_scan_len`, `php_webshell_*`, `script_obfuscation_*` or
   `upload_obfuscation_*` length or score, or whose `CFM_WAF_BODY_MAX_LEN` is not
-  32768, every rule at `native` stays in shadow and the Lua decides by that node's
+  32768, every rule at `native` that has a Lua stays in shadow and the Lua decides by that node's
   numbers. The edge log says so at load: `[cfm_waf] native_source: N rule(s) at
   native kept in shadow, the Lua decides: <limit>`. (The rules on a request, below, read
   to other lengths: of these only `CFM_WAF_BODY_MAX_LEN` takes them all back.)
@@ -2115,14 +2116,16 @@ are not asked as the rules above:
     rules and not all of them are at `native`: 312 to 317, 329 and 333, 510 and
     511, 10011 and 10042, 10018 and 10020, 10039 and 10041; of those, one
     that is `nr` brings the detector back for all. Each worker says
-    which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids> alone=<ids>`.
-    With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow.
+    which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids> alone=<ids> not_run=<ids>`.
+    With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow. (Not
+    the rules without a Lua, next.)
 - **104, 336, 410, 413, 602 and 612 have no Lua any more** (`alone=`, since 2026-12-29;
   `edge-native/0007-waf-request-rules`). The engine's answer is the only one, on the compared
   requests too, and `native_source` does not reach them: switch one off by its mode or an
   exclude. Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
   load one or could not answer, the request passes without that rule: `edge_health` check M
-  warns. Where the request itself brought that about, rule 614 challenges it. The rest of
+  warns, and a worker that has not all of them says which at its first request (`not_run=`).
+  Where the request itself brought that about, rule 614 challenges it. The rest of
   the rules follow in groups.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
@@ -2883,7 +2886,7 @@ clearance it is `logonly`.
 - **On the panel ports it only logs** (2083, 2087, 2096 and their kin; operator, 2026-12-29).
   They challenge a browser that opens the panel (`/`, `/login`, `/cpanel`, `/whm`, `/webmail`),
   whatever the WAF says, and of the WAF they enforce blocks alone (`cfm_panel.lua` 2e). cPanel's
-  API, SSO, sessions and transfers pass before the WAF is asked (`is_panel_api_or_sso`), so 614
+  API, SSO and transfers pass before the WAF is asked (`is_panel_api_or_sso`), so 614
   is about the rest. Such a request goes on, and the edge's error log has it as
   `[cfm_panel_waf] logonly=would_challenge_v2 … rule_id=614`. A block there only once those
   lines show who sends them. The proxy subdomains (`cpanel.`, `whm.`, `webmail.`) on 443

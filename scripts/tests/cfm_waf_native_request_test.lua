@@ -44,8 +44,10 @@ end
 do
   local c = { uri = "/", args = "rest_route=/gravitysmtp/v1/tests/mock-data", method = "GET", ip = "192.0.2.1", headers = {} }
   local _, r = waf.check(c)
-  check(r and r:find("^WAF_CVE:CVE_2026_4020") and #logged == 0 and next(req._sum, "window") == nil,
-    "no symbol: the Lua's answer, nothing counted or logged")
+  check(r and r:find("^WAF_CVE:CVE_2026_4020") and next(req._sum, "window") == nil and #logged == 1
+    and logged[1]:find("spared=- kept=- not_run=104,336,410,413,602,612", 1, true),
+    "no symbol: the Lua's answer, nothing counted, and which rules nobody runs: " .. tostring(logged[1]))
+  logged[1] = nil
 end
 
 local IDS = { 101, 102, 103, 201, 202, 302, 306, 308, 310, 312, 313, 314, 315, 316, 317, 320, 321, 332, 335,
@@ -1192,8 +1194,8 @@ do
   req._set(nil)
   n = #logged
   check(lua_says(10013, {}) and lua_says(10013, {}), "without the engine")
-  check(#lines("kind=waf_request_native", n) == 1 and start_line(n) == "spared=- kept=" .. table.concat(IDS, ","),
-    "without the engine, the line: " .. start_line(n))
+  check(#lines("kind=waf_request_native", n) == 1 and start_line(n) == "spared=- kept=" .. table.concat(IDS, ",")
+    .. " not_run=104,336,410,413,602,612", "without the engine, the line: " .. start_line(n))
   cfg.native_source = "lua"
   fresh()
   check(lua_says(10013, {}) and calls == 0, "every rule the Lua's")
@@ -1261,7 +1263,7 @@ do
   start(function(_, _, id) return id ~= 104 and 1 or 0 end)
   ask({ uri = "/x" }, {})
   local l = lines("kind=waf_request_native", n)[1] or ""
-  check(l:find(" kept=- alone=336,410,413,602,612", 1, true), "alone=: " .. l:match("kept=.*"))
+  check(l:find(" kept=- alone=336,410,413,602,612 not_run=104", 1, true), "alone=: " .. l:match("kept=.*"))
   -- a missing one is not compared, and says nothing
   start(function(_, _, id) return id ~= 410 and 1 or 0 end)
   set_only({ 410, 413 })
@@ -1272,6 +1274,65 @@ do
   start()
   _, r = ask({ uri = "/x" }, { hits = { { 413, "PATH", "c99.php" } }, nr = { 410 } })
   check(r == "WAF_WEBSHELL:PATH:c99.php", "413 beside a 410 not reported: " .. tostring(r))
+
+  -- What stands behind them: 614 where the request brought it about, a count and a line where
+  -- it is ours; whatever the others' source is.
+  local d, shared = new_dict(), ngx.shared
+  ngx.shared = { cfm_metrics = d }
+  waf._native_set_loaded(function() return 1 end, function() return 18 end) -- it has 614
+  local function silent() return d.get(d, "wafsilent|rules|" .. math.floor(now / 3600)) or 0 end
+  for _, src in ipairs({ "native", "shadow", "lua", "the word lua" }) do
+    if src == "the word lua" then cfg.native_source = "lua"
+    else
+      cfg.native_source = {}
+      for id in pairs(req.RULES) do cfg.native_source[id] = src end
+    end
+    for _, id in ipairs(gone) do
+      set_only({ id })
+      waf.set_rule(NAME[id], "block")
+      waf.set_rule("rule_unanswered", "challenge_v2")
+      start()
+      now = now + 7200
+      local at = "rule " .. id .. ", others at " .. src .. ": "
+      local _, r, _, action = ask({ uri = "/x" }, { hits = { { 614, "BUDGET", tostring(id), 1 } }, nr = { id } })
+      check(r == "WAF_UNREAD:BUDGET" and action == "challenge_v2" and silent() == 0, at .. "too much to read: " .. tostring(r))
+      check(not ask({ uri = "/x", skip_rule_ids = { [id] = true } }, { hits = { { 614, "BUDGET", tostring(id), 1 } }, nr = { id } }),
+        at .. "too much to read, and excluded")
+      local n = #logged
+      d.set(d, "wafsilent_log|rules", nil)
+      check(not ask({ uri = "/x" }, { nr = { id } }) and silent() == 1
+        and #lines("kind=waf_no_answer what=rules why=nr=" .. id .. " ", n) == 1, at .. "given up: " .. silent())
+    end
+  end
+  waf.set_rule("rule_unanswered", "disabled")
+  waf._native_set_loaded(nil)
+  ngx.shared = shared
+  -- errors of the comparison end the comparison, not the question
+  cfg.native_source = {}
+  for id in pairs(req.RULES) do cfg.native_source[id] = "native" end
+  start()
+  set_only({ 104 })
+  waf.set_rule(NAME[104], "block")
+  ask({ uri = "/a" }, {})
+  local over = setmetatable({}, { __index = function(_, k) if k == "host" then error("boom") end end })
+  for _ = 1, 5 do req.settle({ hits = setmetatable({}, { __index = function() error("boom") end }), nr = {} }, over, over) end
+  check(ask({ uri = "/x" }, { hits = { { 104, "ENV", ".env" } } }), "after errors of the comparison")
+
+  -- a block ends the check where it stands: 602's is early, the held ones' late
+  set_only({ 602, 413, 104 })
+  for _, id in ipairs({ 602, 413, 104 }) do waf.set_rule(NAME[id], "block") end
+  local all = { hits = { { 104, "ENV", ".env" }, { 413, "PATH", "c99.php" }, { 602, "IP_HOST", "192.0.2.7" } } }
+  local function hits_of(more)
+    for id, m in pairs(more or {}) do waf.set_rule(NAME[id], m) end
+    local _, _, _, _, hits, rid = ask({ uri = "/x" }, all)
+    local out = {}
+    for _, h in ipairs(hits) do out[#out + 1] = h.waf_rule_id end
+    return rid .. ": " .. table.concat(out, ",")
+  end
+  check(hits_of() == "602: 602", "602's block ends the check: " .. hits_of())
+  -- 104 is held: an armed block on the same request keeps the headline, and the ban
+  check(hits_of({ [602] = "logonly" }) == "413: 602,413", "413 in front of 104: " .. hits_of())
+  check(hits_of({ [413] = "logonly" }) == "104: 602,413,104", "104 alone: " .. hits_of())
 
   -- 612's tag of a person in an app is only logged, whatever the rule does
   set_only({ 612 })

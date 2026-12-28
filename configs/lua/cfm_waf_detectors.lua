@@ -4235,15 +4235,8 @@ function _M.detect_content_type_repeated(headers)
   return type(ct) == "table" and #ct > 1
 end
 
--- ua_is_declared_crawler: true when the UA self-identifies as a known crawler /
--- link-preview / AI bot. These legitimately ship sparse headers (no Sec-Fetch,
--- often no Accept-Language) yet also carry a `Chrome/` token for render-compat,
--- so they would trip the fetch-metadata tell below. They are a SEPARATE, known
--- category — kept out of that shadow measurement so it reflects browser-CLAIMING
--- automation, not honest bots. This is logonly hygiene, NOT a security boundary:
--- verified-bot exemption for any future ENFORCEMENT is the challenge/PTR layer's
--- job (a UA token is spoofable, so it must never gate an adverse action). The set
--- is a curated in-code constant of tokens that never appear in a real browser UA.
+-- Crawlers by the names they give themselves, for rules 530 and 531 (their CRAWLER tag).
+-- Rule 612, whose Lua is gone, holds a list of its own in configs/cfm-waf.rules: a crawler that sends a `Chrome/` token goes into both.
 -- Named crawlers only — tokens that never appear in a REAL browser UA and that
 -- unambiguously identify a specific known crawler / link-preview / AI bot. The
 -- bare generic "bot" is deliberately NOT here: it collides with real device names
@@ -4337,16 +4330,8 @@ local function ua_is_in_app_browser(ua)
   -- ua is already lowercased by the caller.
   return ua_has_token(ua, IN_APP_UA_TOKENS)
 end
--- ua_is_declared_crawler: true when the UA self-identifies as a known crawler /
--- link-preview / AI bot. These legitimately ship sparse headers (no Sec-Fetch,
--- often no Accept-Language) yet also carry a `Chrome/` token for render-compat,
--- so they would trip the fetch-metadata tell below. They are a SEPARATE, known
--- category — kept out of that shadow measurement so it reflects browser-CLAIMING
--- automation, not honest bots. This is logonly hygiene, NOT a security boundary:
--- verified-bot exemption for any future ENFORCEMENT is the challenge/PTR layer's
--- job (a UA token is spoofable, so it must never gate an adverse action). The skip
--- only ever SUPPRESSES a fire — it can never cause one — so a loose match here is
--- safe (it just exempts, never accuses).
+-- True when the UA names itself one of them. A name is anybody's to send, so it must never
+-- let a request off what would stop it.
 local function ua_is_declared_crawler(ua)
   -- ua is already lowercased by the caller.
   return ua_has_token(ua, CRAWLER_UA_TOKENS)

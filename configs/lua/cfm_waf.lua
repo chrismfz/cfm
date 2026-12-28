@@ -1235,9 +1235,7 @@ _M.native_verdict = native_verdict
 local function native_acts(id)
   local r = MODES[id]
   local mode = r and CFG[r.name]
-  if not r or mode == "disabled" or type(CFG.native_source) ~= "table" or CFG.native_source[id] ~= "native" then
-    return false
-  end
+  if not r or mode == "disabled" or native_req.source(id) ~= "native" then return false end
   if mode == "block" or CHALLENGES[mode] then return true end
   for _, m in pairs(mode == r.mode and r.modes or native_req.NONE) do
     if m ~= "logonly" then return true end
@@ -1298,13 +1296,12 @@ end
 -- Of a rule the engine did not report (`nr`), those that a hit of 614 does not name. Where
 -- it has no 614 (before version 18) nobody can tell them from what the request brought about.
 local function native_silent_rules(nr, hit, host, uri)
-  local src = CFG.native_source
-  if next(nr) == nil or type(src) ~= "table" then return end
+  if next(nr) == nil then return end
   if not (native_ffi() and native.loaded(nil, 0, 614) == 1) then return end
   local named, n, left = {}, 0, {}
   for id in ((hit and hit.ids) or ""):gmatch("%d+") do named[tonumber(id)], n = true, n + 1 end
   if hit and (hit.n or 0) > n then return end -- more than it names: it is the request
-  for id in pairs(nr) do if not named[id] and src[id] ~= "lua" then left[#left + 1] = id end end
+  for id in pairs(nr) do if not named[id] and (native_req.source(id) or "lua") ~= "lua" then left[#left + 1] = id end end
   if #left == 0 then return end
   table.sort(left)
   native_silent("rules", "nr=" .. table.concat(left, ","), host, uri)
@@ -4916,9 +4913,9 @@ local function check_impl(ctx, st)
     local rid = RULE_IDS.rule_unanswered
     local mode = rule_mode(CFG.rule_unanswered, "challenge_v2")
     if mode ~= "disabled" and not (skip_rule_ids and skip_rule_ids[rid])
-       and type(CFG.native_source) == "table" and CFG.native_source[rid] ~= "lua" then
+       and (native_req.source(rid) or "native") ~= "lua" then -- the word "lua": for the rules without one
       local a = st.native and st.native ~= 0 and st.native.hits[rid]
-      local p = body ~= "" and native_request(headers) or nil
+      local p = body ~= "" and type(CFG.native_source) == "table" and native_request(headers) or nil
       local b = p and p.hits[rid]
       -- what the vhost, or the node, takes: 420 is that shape's own rule
       if b and b.tag == "BODY" and (skip_rule_ids and skip_rule_ids[420] or CFG.rule_body_facts_glued == "disabled") then

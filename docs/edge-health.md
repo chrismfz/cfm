@@ -524,9 +524,9 @@ CFM reads the rules file itself (`internal/edgewaf`) and asks one running
 worker (`/__ssl_debug?waf_set=<the file's sha256, first 12 hex>&waf_ids=<its
 ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
-`waf_engine` must be there. For a rule that is not, its Lua twin decides, so
-within the first 32 KB of a body the verdicts stay as they are; the check costs the time it did. Rule 426
-(logonly) then reads no upload past them, and those without a Lua do not run at all: 104, 336, 410, 413, 602, 612 and 614, and (logonly) 427, 428, 441 to 443.
+`waf_engine` must be there. One that is not runs only where it still has a Lua, which reads
+the first 32 KB of a body. Those without do not run at all: 104, 336, 410, 413, 602, 612 and
+614, and (logonly) 427, 428 and 441 to 443; and 426 (logonly) reads no upload past them.
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;
 - all of them loaded, and the engine had no answer for a reason of ours: `warn`. The edge counts
@@ -551,8 +551,8 @@ within the first 32 KB of a body the verdicts stay as they are; the check costs 
   file the engine refused);
 - the file missing, unreadable as rules or empty, no rule in it for this
   engine, or a running cfm-edge without the engine: `warn`;
-- no `cfm_waf_rules` in the drop-in: `ok` (`measured: false`), the engine is
-  off;
+- no `cfm_waf_rules` in the drop-in: `warn` (`measured: false`), the engine is
+  off, and the rules without a Lua do not run;
 - the drop-in or the edge unreadable, a drop-in that only includes another
   file, or an edge config or Lua that does not
   report the rules yet: `unknown`.
