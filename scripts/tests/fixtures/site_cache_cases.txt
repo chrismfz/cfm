@@ -626,3 +626,44 @@ set	t=my_whmcs		my_whmcs=1; path=/	tracking
 page		GET	/x		cpanel.a.gr				*/*		panel
 page		GET	/x		whm.a.gr				*/*		panel
 page		GET	/x		webdisk.a.gr				*/*		panel
+# the consent (Complianz) hidden from the site: it keeps no page out, but where the site says that its pages differ by it
+page		GET	/x		a.gr	cmplz_marketing=allow; cmplz_consented_services=x			*/*	h	ok
+page	s	GET	/x		a.gr	cmplz_policy_id=2			*/*	h	ok
+page		GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	a=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*	h	auth:cmplz_marketing
+page	a=cmplz_id	GET	/x		a.gr	cmplz_id=1			*/*	h	auth:cmplz_id
+page	a=cmplz_id	GET	/x		a.gr	cmplz_marketing=allow			*/*	h	ok
+page	t=cmplz_*,a=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*	h	auth:cmplz_marketing
+page		GET	/x		a.gr	CMPLZ_marketing=allow			*/*	h	auth:CMPLZ_marketing
+page		GET	/x		a.gr	cmplz.marketing=allow			*/*	h	auth:cmplz.marketing
+page		GET	/x		a.gr	cmplz%255Fmarketing=allow			*/*	h	auth:cmplz_5Fmarketing
+page		GET	/x		a.gr	__Secure-cmplz_x=1			*/*	h	auth:__Secure-cmplz_x
+page		GET	/x		a.gr	cmplz_session=1			*/*	h	auth:cmplz_session
+page		GET	/x		a.gr	cmplz_authx=1			*/*	h	auth:cmplz_authx
+page		GET	/x		a.gr	cmplz_marketing=allow; PHPSESSID=1			*/*	h	auth:PHPSESSID
+page		GET	/x		a.gr	hu-consent=1			*/*	h	auth:hu-consent
+page		GET	/x		a.gr	viewed_cookie_policy=yes			*/*	h	auth:viewed_cookie_policy
+page	s	GET	/x		a.gr	cmplz_marketing=allow; other=1			*/*	h	strict:other
+# what goes to the site then
+send	a=1; cmplz_marketing=allow; b=2	a=1; b=2
+send	cmplz_marketing=allow	
+send	a=1;cmplz_x=1;b=2=3; 	a=1; b=2=3
+send	a=1; b=2	as it is
+send		as it is
+send	cmplz_session=1; cmplz.x=1; CMPLZ_x=1	as it is
+send	cmplz_a=1; a=cmplz_b=2	a=cmplz_b=2
+send	  cmplz_x = 1 ; a=1	a=1
+# a cookie the site takes back for want of a consent that was hidden from it
+back			_clck=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/	tracking
+set			_clck=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/	site:_clck
+back			_clck=1; path=/	site:_clck
+back			_clck=1; Max-Age=03	site:_clck
+back			x=; max-age = 0	site:x
+back			x=; MAX-AGE=-1	tracking
+back			PHPSESSID=deleted; Max-Age=0	site:PHPSESSID
+back			wordpress_logged_in_x=deleted; Max-Age=0	site:wordpress_logged_in_x
+back			cmplz_id=deleted; Max-Age=0	site:cmplz_id
+back			my_cart=deleted; Max-Age=0	site:my_cart
+back	a=mine		mine=deleted; Max-Age=0	site:mine
+back		own=; Max-Age=0	own=; Max-Age=0	edge
+back			a b=deleted; Max-Age=0	site:?

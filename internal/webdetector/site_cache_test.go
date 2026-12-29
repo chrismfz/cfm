@@ -1544,7 +1544,7 @@ func TestSiteCacheTrackingNamesAreTheEdges(t *testing.T) {
 		switch {
 		case f[0] == "page" && (f[1] == "" || f[1] == "s") && strings.HasPrefix(f[len(f)-1], "auth:"):
 			name, value, _ := strings.Cut(f[6], "=")
-			if value != "1" || strings.Contains(name, "%") { // one plain name
+			if value != "1" || strings.Contains(name, "%") || strings.Contains(f[10], "h") { // one plain name, no consent hidden
 				continue
 			}
 			kept++

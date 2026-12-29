@@ -20,7 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **Site Cache: a visitor who answered Complianz' consent banner gets stored pages, on every site and with nothing to set.** Until now each of
+  them passed by the page cache unless the site listed `cmplz_*`. The site is not told of the answer when a page is fetched to be stored,
+  so nobody gets a page made by another visitor's consent. A site that itself shows content by the answer (the plugin's
+  `[cmplz-consent-area]`) keeps the old way with `--auth-cookies 'cmplz_*'` (`docs/site-cache-runbook.md` §3). **Needs the cfm-edge released
+  with this: upgrade cfm-edge first, or both together.**
 
 ## 2026.12.29
 

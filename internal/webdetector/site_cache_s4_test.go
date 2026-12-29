@@ -419,7 +419,7 @@ func TestSiteCacheHistoryCookies(t *testing.T) {
 	}
 	want := map[string]string{
 		"auth:wordpress_logged_in_*": "3  false true",
-		"auth:cmplz_*":               "2 cmplz_* false false",
+		"auth:cmplz_*":               "2  false true", // from before: it keeps none out now
 		"auth:lang":                  "1  false true",
 		"strict:abc":                 "1  false true", // strict is off
 		"set:" + long:                "2  false true",
@@ -431,9 +431,9 @@ func TestSiteCacheHistoryCookies(t *testing.T) {
 		t.Errorf("%v, not %v; other %d", got, want, a.Rows[0].CookiesOther)
 	}
 	// what is offered is what a save takes, and it is then listed
-	siteCachePut(t, s, SiteCachePatch{Host: "h.test", TrackingCookies: &[]string{"_listed", "cmplz_*", "_clck"}})
+	siteCachePut(t, s, SiteCachePatch{Host: "h.test", TrackingCookies: &[]string{"_listed", "_clck"}})
 	for _, c := range ask(adminReq("GET", "/api/v1/site-cache/history?host=h.test")).Rows[0].Cookies {
-		if k := c.How + ":" + c.Cookie; (k == "auth:cmplz_*" || k == "set:__Secure-_clck") && (!c.Listed || c.Ignore != "") {
+		if k := c.How + ":" + c.Cookie; k == "set:__Secure-_clck" && (!c.Listed || c.Ignore != "") {
 			t.Errorf("%+v", c)
 		}
 	}
@@ -496,7 +496,7 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 		{"set", "my_cart", on, "", false},
 		{"set", "_app_id", prefix, "", true},
 		{"set", "_app_login", prefix, "", false}, // the edge does not let the prefix cover it
-		{"auth", "cmplz_*", prefix, "cmplz_*", false},
+		{"auth", "cmplz_*", prefix, "", false},
 		{"auth", "CMPLZ_x", on, "", false},
 		{"set", "mychoice", auth, "", false},
 	} {
