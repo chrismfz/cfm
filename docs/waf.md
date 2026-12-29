@@ -3765,8 +3765,8 @@ in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
 Since 2026-12-29. The labelled corpora had said that no rule knows the kind, but for `SSTI_ARITH`'s log line.
 
 - **445** `rule_template_injection`, `EXPR`: in the path or the query, `%XX` decoded twice.
-- **446** `rule_template_injection_body`, `EXPR_BODY`: in the first 32 KB of a POST body: a form's text fields, decoded
-  once as PHP does, or a JSON, XML or text body, JSON's `\u` escapes undone. No uploaded file, and not on the installer and
+- **446** `rule_template_injection_body`, `EXPR_BODY`: in the first 32 KB of a POST body: a form's text decoded, a
+  multipart form's text fields, or a JSON, XML or text body, JSON's `\u` escapes undone. No uploaded file, and not on the installer and
   code-editor endpoints. Apart, because a visitor's query never has one and an administrator's form may.
 
 It wants an expression (`{{ }}`, `{% %}`, `${ }`, `#{ }`, `*{ }`, `<% %>`, `<# >`, `#set(`, a Smarty `{…}`) **and** in it what
