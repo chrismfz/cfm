@@ -154,4 +154,6 @@ tracking	my_whmcs	ok
 tracking	whm*	bad
 tracking	WHMC*	bad
 tracking	whm_x*	ok
+tracking	pys_advanced_form_data	bad
+tracking	pys_*	ok
 tracking	viewed_cookie_policy	bad

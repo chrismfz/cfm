@@ -216,7 +216,9 @@ that client:
   follow-up would key on the value of a short fixed list instead, as WP Rocket's
   "dynamic cookies" do.) WooCommerce Order Attribution's `sbjs_session` (set
   client-side on every page, never read server-side) is exempt from the
-  `*_session` rule, or every returning shopper would bypass;
+  `*_session` rule, or every returning shopper would bypass; so is PixelYourSite's `pys_start_session` (2026-12-29: `true`,
+  written by its script alone; read in Pro 12.6.15 and the free 11.4.10, whose PHP asks only whether it is there, for the words of a log
+  line). Its `pys_advanced_form_data` (name, email, phone) bypasses: versions up to 11.4.1 (Pro: 12.6.6 does, 12.6.8 does not) print it into the page;
 - on Tier B, **Complianz' answer** (`cmplz_*`; decided 2026-12-29: no site should need a setting for it). Such a request may get a
   copy (`cfm_cache_hide_consent on`), and the micro locations send the site its cookies without them
   (`proxy_set_header Cookie $cfm_cache_cookie`; the names that tell other plugins of the answer, `wp_consent_*` and two more, go

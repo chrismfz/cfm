@@ -21,6 +21,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Changed
+
+- **Site Cache: visitors of a site with PixelYourSite get stored pages.** The plugin's `pys_start_session` cookie looked like a
+  session's and kept out everyone who carried it. **Needs the next cfm-edge release.** Nothing to set on a site.
 - **The rules that throttle are counted by cfm-edge itself** (traffic rules with `throttle` / `throttle_total`, `cfm bots throttle`), the
   edge's Lua only where cfm-edge cannot. A window now opens with a client's first request. A forced unblock no longer clears a
   throttle, which ends by itself within 10 seconds. **Needs the cfm-edge released with this: upgrade cfm-edge first, or both together.**
@@ -35,6 +38,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Site Cache: a trial.** "Start a trial" (`cfm webtop site-cache trial <vhost>`) judges a site's pages by the real rules, stores none and changes
   nothing for its visitors. It says how many would have been copies, which cookies kept the others out and what to do about each
   (`docs/site-cache-runbook.md` §7a). **It needs the cfm-edge released with this**: with an older one the daemon starts none.
+
+### Security
+
+- **Site Cache: a visitor with PixelYourSite's `pys_advanced_form_data` cookie (name, email, phone) always passes by the page cache.**
+  Older versions of the plugin (up to 11.4.1; Pro 12.6.6 does, 12.6.8 does not) print it into the page, and that page could be stored for everyone.
+  **Needs the next cfm-edge release**; until then `cfm webtop site-cache set <vhost> --auth-cookies pys_advanced_form_data` does it for
+  one site (the option replaces the list). It can no longer be listed as a tracking cookie.
 
 ## 2026.12.29
 
