@@ -3143,13 +3143,13 @@ reading of it, bodies and uploads included.
 
 ### Baseline: 2026-12-29, BlazeHTTP `afc88a94`, GoTestWAF `5daeba07`
 
-cfm-edge's engine 18, 138 rules. One attack of each corpus is nginx's 400 and is not counted.
+cfm-edge's engine 18, 141 rules (with 444 to 446). One attack of each corpus is nginx's 400 and is not counted.
 
 | | BlazeHTTP attack (657) | benign (33,219) | GoTestWAF attack (678) | benign (141) |
 |---|---|---|---|---|
 | block | 126 (19.2%) | 181 (0.54%) | 30 (4.4%) | 0 |
 | block + challenge tiers | 221 (33.6%) | 203 (0.61%) | 156 (23.0%) | 1 (0.7%) |
-| any, incl. logonly | 225 (34.2%) | 204 (0.61%) | 166 (24.5%) | 1 (0.7%) |
+| any, incl. logonly | 228 (34.7%) | 204 (0.61%) | 197 (29.1%) | 1 (0.7%) |
 
 Before: 32.0% and 0.60% on 2026-11-18, 12.1% and 0.7% on 2026-12-12. Most of the gain is 330
 (`rule_xss_body`), a challenge since 2026-12-27: 72 of GoTestWAF's. The last Lua that had every rule decides
