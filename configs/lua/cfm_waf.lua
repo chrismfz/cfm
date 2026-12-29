@@ -533,8 +533,8 @@ local CFG = {
   },
 
   -- How much of a longer body is asked about once more, for the log only (0: not at all; never more
-  -- than cfm.lua holds, 32 KB). A hit that needs it is its rule's, logonly, with ":WIDE" at its
-  -- reason's end. When the fleet's hits say that no visitor is among them, body_scan_budget
+  -- than cfm.lua holds, 32 KB). What only that finds is a logonly hit of 427 or 428, WIDE, with the
+  -- rules' ids. When the fleet's hits say that no visitor is among them, body_scan_budget
   -- goes up instead.
   body_scan_wide    = 32768,
 
@@ -1301,9 +1301,8 @@ local function check_impl(ctx, st)
 
   -- cfm-edge's engine on the request and what we hold of its body (cfm_waf_native_request.lua).
   -- said[<rule id>]: what it found, in the words of the log.
-  -- wide[<rule id>]: what it finds only with more of the body than the rules read (body_scan_wide).
-  local said, wide
-  st.native, said, wide = native_req.ask(ctx)
+  local said
+  st.native, said = native_req.ask(ctx)
   -- And on the body's own bytes, read as they came: in_body[<rule id>] is a hit in the first
   -- 32 KB ({ tag =, t =, k =, o = }), behind[<rule id>] one past them. The rules' only answer.
   local line, no_line
@@ -3265,18 +3264,23 @@ local function check_impl(ctx, st)
       RULE_IDS.rule_php_object_injection_wp_cookie)
     st.php_obj_cookie = nil
   end
-  -- What the rules find only past body_scan_budget (body_scan_wide), each under its own id, so an
-  -- exclude or a disabled mode holds here too. Logonly, whatever the rule's mode is, and the very
-  -- last: it is the headline only where nothing else hit.
-  if wide and final_sev < SEV_BLOCK then
-    local ids = {}
-    for id in pairs(wide) do ids[#ids + 1] = id end
-    table.sort(ids)
-    for _, id in ipairs(ids) do
-      local r = MODES[id]
-      if r and rule_mode(CFG[r.name], "disabled") ~= "disabled" and not (critical_only or skip_rule_ids and skip_rule_ids[id]) then
-        log_evidence(id, ctx.host, ip, "wide=1 tag=" .. wide[id] .. " len=" .. #body)
-        record(r.family .. ":" .. wide[id] .. ":WIDE", CFG.default_ttl_sec, "logonly", id)
+  -- What the rules find only in more of the body than body_scan_budget lets them read
+  -- (body_scan_wide): a hit of 427 on a form, else of 428, that names them. Logonly whatever the
+  -- modes are, and the very last. A rule that is switched off or excluded here is not named.
+  if final_sev < SEV_BLOCK and not critical_only then
+    local ct = lower(util.header_string(headers["content-type"]) or "")
+    local rid = (ct:find("urlencoded", 1, true) or ct:find("multipart", 1, true)) and 427 or 428
+    if rule_mode(CFG[MODES[rid].name], "logonly") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[rid]) then
+      local ids, tags = {}, {}
+      for _, h in ipairs(native_req.look_wider(ctx, st.native) or native_req.NONE) do
+        local id = h[1]
+        if rule_mode(CFG[MODES[id].name], "disabled") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[id]) then
+          ids[#ids + 1], tags[#tags + 1] = id, id .. ":" .. h[2]
+        end
+      end
+      if ids[1] then
+        log_evidence(rid, ctx.host, ip, "wide=" .. table.concat(tags, ",") .. " len=" .. #body)
+        record("WAF_PADDED:WIDE:" .. table.concat(ids, ",", 1, math.min(#ids, 8)), CFG.default_ttl_sec, "logonly", rid)
       end
     end
   end

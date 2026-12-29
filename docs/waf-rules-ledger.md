@@ -34,10 +34,6 @@ State of 2026-12-28.
 new block is a 403 with the ban held. The next read says whether one of them
 refused a visitor: look there first.
 
-**Hits whose reason ends in `:WIDE`** (since 2026-12-29) are what a rule finds only in more of
-a body than it reads. They are logonly whatever its mode is, and no evidence against it: leave them out of a
-rule's numbers, and read them on their own (`docs/waf.md`, "A longer body, asked about twice").
-
 **Silence is not a verdict** (`CLAUDE.md` §9). Before a silent rule is
 deleted, show that it can fire (its test sample, "Testing a rule fires" in
 `docs/waf.md`) and which enforcing rule catches the same request.
@@ -178,7 +174,7 @@ who met a challenge and left.
 | 419 | `body_facts_disguise` | block, ban held | 2026-12-16 / 2026-12-17 | 0 | 0 | 0 | 0 | none | 12 hits in the replay of 3.2 M bodies, all attacks. None since. Ban held. | keep |
 | 420 | `body_facts_glued` | block, ban held | 2026-12-23 / 2026-12-23 | 0 | 0 | 0 | 0 | none | Exact; new (2026-12-23). Ban held. | keep |
 | 426 | `upload_content_whole` | logonly | 2026-12-24 / 2026-12-24 | 0 | 0 | 0 | 0 | none | Since 2026-12-24, no hit yet. The first rule the native engine reads whole. | wait |
-| 427 | `padded_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, whole; those read 2 to 32 KB. Since 2026-12-29 more of 301's words and 330's (SQLI, XSS), past 32 KB only. Read who sends them (an article on Linux, a saved script) before a step up. | wait |
+| 427 | `padded_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, whole; those read 2 to 32 KB. Since 2026-12-29 more of 301's words and 330's (SQLI, XSS), past 32 KB only. `WIDE:<ids>`: what the named rules find only in 32 KB of a body they read less of; no visitor among those, and `body_scan_budget` goes up. Read who sends them (an article on Linux, a saved script) before a step up. | wait |
 | 428 | `padded_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 427, in a JSON, XML or text body. | wait |
 | 431 | `php_char_pool_obfuscation` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | No real hit ever read; it reads PHP inside a JSON or text body, which 402 / 416 do not. Challenge since 2026-12-27; a cleared client gets a 403. | wait |
 | 434 | `php_superglobal_callable` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | As 431: the shape of the common small backdoor. | wait |

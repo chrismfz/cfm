@@ -36,13 +36,13 @@ req.ask = function(ctx)
     told = package.loaded["cfm_waf"]
     told._native_set_loaded(function(_, _, id) return MODES[id] and 1 or 0 end, function() return 18 end)
   end
-  local a, found, wide = real_ask(ctx)
+  local a, found = real_ask(ctx)
   ngx.var = ngx.var or {}
   if M.on and (line[1] or ngx.var.cfm_waf_hits == mine) then -- not one that the test wrote
     mine = "v=1 set=" .. SET .. " done=1" .. (line[1] and " " or "") .. table.concat(line, " ")
     ngx.var.cfm_waf_hits = mine
   end
-  if not M.raising then return a, found, wide end
+  if not M.raising then return a, found end
   return a, setmetatable({}, { __index = function(_, id)
     if id == 10026 then error("boom") end
     return found[id]

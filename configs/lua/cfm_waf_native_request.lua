@@ -17,9 +17,9 @@
 -- engine to ask (but not a request with more header lines than an engine before 18 reads), and
 -- edge_health's waf-native-rules says when there is none. An error here
 -- never costs the request: the calls are caught, and after MAX_ERRORS a worker asks no more.
--- A body longer than body_scan_budget lets the rules read is asked about once more, with as much
--- of it as cfm.lua holds (body_scan_wide): what only that finds is ask()'s third answer, which
--- check() writes down and does not act on. The first question stays as it is.
+-- A body longer than body_scan_budget lets the rules read is asked about once more where nothing
+-- blocked, with as much of it as cfm.lua holds: look_wider(), a question of its own, which costs
+-- the first one's answer nothing whatever becomes of it.
 -- A worker says once which rules it does not have:
 --   [cfm_waf] kind=waf_request_native rules=<how many it runs> not_run=<ids, or ->
 
@@ -245,7 +245,8 @@ local NONE = {}
 _M.NONE = NONE          -- no hit
 local started, on = false, false
 local unable = false    -- the engine has rules, and this worker cannot ask it
-local errors = 0
+local errors, wide_errors = 0, 0
+local ready             -- the ctx that `inp` tells of
 local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
 local is_trusted_proxy
@@ -320,32 +321,10 @@ local function give(to, s)
   end
 end
 
--- What the rules find past the budget, in the words of the log: { [id] = <words> }, or nil. `inp` is
--- as the first question left it; `a` is its answer. Not 614: that a rule could not be asked about
--- this much says nothing of the request. No answer is none here: nothing waits for it.
-local function look_wider(ctx, a)
-  local to = math.min(tonumber(CFG.body_scan_wide) or 0, det.BODY_CUT)
-  local len = type(ctx.body) == "string" and #ctx.body or 0
-  if tonumber(inp.body_budget) >= math.min(len, to) then return nil end
-  inp.body_budget = to
-  local wide
-  if C_ask(get_request(), inp, out) > 0 then
-    for i = 0, out.hits - 1 do
-      local h = out.hit[i]
-      local id = h.id
-      if RULES[id] and not (a and a.hits[id]) then
-        local words = RULES[id](ffi.string(h.tag.data, h.tag.len), ffi.string(h.value.data, h.value.len), ctx, h.number)
-        if words then wide = wide or {}; wide[id] = words end
-      end
-    end
-  end
-  return wide
-end
-
 -- This request's hits, { hits = { [id] = { tag, <in the log's words, or nil>, number, value } },
--- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer. Last, what
--- look_wider found.
+-- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer.
 local function ask(ctx)
+  ready = nil
   inp.max_headers = util.header_lines()
   give(i_method, ctx.method or "GET")
   give(i_uri, ctx.uri or "")
@@ -373,7 +352,8 @@ local function ask(ctx)
     if n ~= -3 then silent("request", "rc=" .. n, ctx.host, ctx.uri) end
     return nil
   end
-  if n == 0 then return nil, nil, look_wider(ctx) end
+  ready = ctx
+  if n == 0 then return nil end
   -- the engine's memory, good until the next call
   local a, said = { hits = {}, nr = {} }, {}
   for i = 0, out.hits - 1 do
@@ -385,7 +365,7 @@ local function ask(ctx)
     if id >= 10034 and id <= 10036 or id == 614 then a.hits[id][4] = ffi.string(h.value.data, h.value.len) end
   end
   for i = 0, out.unread - 1 do a.nr[out.unread_id[i]] = true end
-  return a, said, look_wider(ctx, a)
+  return a, said
 end
 
 -- Counts this request for a rule that counts, and whether it is one of too many. A request that
@@ -422,13 +402,50 @@ function _M.ask(ctx)
     if unable or errors >= MAX_ERRORS then silent("gave_up", unable and "start" or "errors", ctx.host, ctx.uri) end
     return nil, NONE
   end
-  local ok, a, said, wide = pcall(ask, ctx)
+  local ok, a, said = pcall(ask, ctx)
   if not ok then
     failed("ask", a)
     silent("request", a, ctx.host, ctx.uri)
     return nil, NONE
   end
-  return a, said or NONE, wide
+  return a, said or NONE
+end
+
+local function wider(ctx, a)
+  local to = math.min(tonumber(CFG.body_scan_wide) or 0, det.BODY_CUT)
+  local len = type(ctx.body) == "string" and #ctx.body or 0
+  if tonumber(inp.body_budget) >= math.min(len, to) then return nil end
+  inp.body_budget = to
+  if C_ask(get_request(), inp, out) <= 0 then return nil end
+  local found
+  for i = 0, out.hits - 1 do
+    local h = out.hit[i]
+    local id, tag = h.id, ffi.string(h.tag.data, h.tag.len)
+    local before = a and a.hits[id]
+    if RULES[id] and not (before and before[1] == tag)
+       and RULES[id](tag, ffi.string(h.value.data, h.value.len), ctx, h.number) then
+      found = found or {}
+      found[#found + 1] = { id, tag }
+    end
+  end
+  return found
+end
+
+-- What the rules find only with more of the body of ctx, about which ask() was the last question:
+-- { { <id>, <the engine's tag> }, … }, by id, or nil; `a` is ask()'s answer. Not 614: that this
+-- could not be asked says nothing of the request. An error is a line in the log, and after
+-- MAX_ERRORS of them this worker asks this no more; the other question goes on.
+function _M.look_wider(ctx, a)
+  if not on or ready ~= ctx or wide_errors >= MAX_ERRORS then return nil end
+  ready = nil
+  local ok, found = pcall(wider, ctx, a)
+  if not ok then
+    wide_errors = wide_errors + 1
+    log("kind=waf_wide_error", wide_errors >= MAX_ERRORS and " off=1" or "", " err=", clean(found, 300))
+    return nil
+  end
+  if found then table.sort(found, function(x, y) return x[1] < y[1] end) end
+  return found
 end
 
 -- clean: cfm_waf's native_clean (client bytes for a log line); silent: its native_silent.
@@ -441,7 +458,7 @@ end
 function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
   ffi = require("ffi")
   C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
-  started, on, unable, errors = false, false, false, 0
+  started, on, unable, errors, wide_errors = false, false, false, 0, 0
   if ask_fn then
     C_ask, C_loaded, get_request = ask_fn, loaded_fn, request_fn or function() return nil end
     pcall(ffi.cdef, CDEF)
