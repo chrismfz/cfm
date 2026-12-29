@@ -19,6 +19,7 @@ var (
 	clamGloballyEnabledFlag atomic.Bool
 	clamScanDefaultFlag     atomic.Bool
 	clamInlineDefaultFlag   atomic.Bool
+	clamPolicyKnown         atomic.Bool // SetClamScanPolicy was called
 )
 
 // SetClamScanPolicy records the global ClamAV scan policy for the vhost-controls
@@ -30,6 +31,7 @@ func SetClamScanPolicy(globallyEnabled, scanDefault, inlineDefault bool) {
 	clamGloballyEnabledFlag.Store(globallyEnabled)
 	clamScanDefaultFlag.Store(scanDefault)
 	clamInlineDefaultFlag.Store(inlineDefault)
+	clamPolicyKnown.Store(true)
 }
 
 // clamScanPolicy returns the current (globallyEnabled, scanDefault) policy.

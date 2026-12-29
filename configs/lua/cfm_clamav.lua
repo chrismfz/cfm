@@ -179,6 +179,47 @@ local function inline_bypassed(uri)
     return false
 end
 
+-- NATIVE: cfm-edge hands the upload over itself (cfm_upload_v1, its modules/ngx_cfm/src/uploads.rs), under the
+-- daemon's policy file (internal/webdetector/edge_uploads.go), and nobody waits. Stage 3: what is
+-- below stays for a site in inline mode and for a cfm-edge or a daemon that does not know it.
+-- true: it is done with this request.
+local NATIVE, NATIVE_ARG
+local function native(ip, tag, action, rule)
+    if NATIVE == false then return false end
+    local ffi = require("ffi")
+    if not NATIVE then
+        pcall(ffi.cdef, [[
+            typedef struct { const unsigned char *data; size_t len; } cfm_upload_str_t;
+            typedef struct { uint32_t size, reserved; cfm_upload_str_t ip, waf, rule, tag; } cfm_upload_t;
+            int cfm_upload_v1(void *r, const cfm_upload_t *in);
+        ]])
+        local ok, f = pcall(function() return ffi.C.cfm_upload_v1 end)
+        NATIVE = ok and f or false
+        if not ok then return false end
+        NATIVE_ARG = ffi.new("cfm_upload_t")
+        NATIVE_ARG.size = ffi.sizeof(NATIVE_ARG)
+    end
+    local ip_s, tag_s = tostring(ip or ""), tostring(tag or "")
+    local action_s, rule_s = tostring(action or ""), tostring(rule or "")
+    -- One struct for the worker, so it is filled for each call: while read_body waits, another request fills it.
+    local function ask()
+        local r = require("resty.core.base").get_request()
+        if not r then return -1 end
+        local a = NATIVE_ARG
+        a.ip.data, a.ip.len = ip_s, #ip_s
+        a.tag.data, a.tag.len = tag_s, #tag_s
+        a.waf.data, a.waf.len = action_s, #action_s
+        a.rule.data, a.rule.len = rule_s, #rule_s
+        return NATIVE(r, a)
+    end
+    local rc = ask()
+    if rc == 3 then
+        ngx.req.read_body()
+        rc = ask()
+    end
+    return rc == 0 or rc == 1
+end
+
 local function write_temp(body_data, ip)
     local tmppath = string.format(
         "%s/upload_%d_%s_%s",
@@ -358,6 +399,7 @@ local function notify_impl(ip, waf_tag, waf_action, waf_rule)
 
     local method = ngx.req.get_method()
     if not CFG.methods[method] then return nil end
+    if native(ip, waf_tag, waf_action, waf_rule) then return nil end
 
     local host = (ngx.var.host or ""):lower()
     -- The decoded, dot-segment-normalised path (what nginx routes and the
@@ -435,6 +477,9 @@ local function notify_impl(ip, waf_tag, waf_action, waf_rule)
     send_to_bridge(payload, scan_path, already_copied)
     return nil
 end
+
+-- for tests: the function that takes cfm_upload_v1's place (false: there is none)
+function _M._native(f, arg) NATIVE, NATIVE_ARG = f, arg end
 
 function _M.notify(ip, waf_tag, waf_action, waf_rule)
     local ok, res = pcall(notify_impl, ip, waf_tag, waf_action, waf_rule)
