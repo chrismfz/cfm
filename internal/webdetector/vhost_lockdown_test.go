@@ -3,6 +3,7 @@ package webdetector
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -124,31 +125,13 @@ func TestSetManualChallengeLockdownAs(t *testing.T) {
 	}
 }
 
-func TestLockdownFeed(t *testing.T) {
+func TestLockdownList(t *testing.T) {
 	e, _ := lockdownTestEngine(t)
 	e.ManualChallengeVhost("shop.gr", time.Hour, "manual")
 	until, _, _, _ := e.SetManualChallengeLockdownAs("shop.gr", 30*time.Minute, "")
-
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/nginx/lockdown", nil)
-	e.nginxBridge.handleLockdownFeed(rr, req)
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("no token must be refused, got %d", rr.Code)
-	}
-	rr = httptest.NewRecorder()
-	req.Header.Set("X-CFM-Token", "tok")
-	e.nginxBridge.handleLockdownFeed(rr, req)
-	if rr.Code != http.StatusOK || rr.Header().Get("Content-Length") == "" {
-		t.Fatalf("feed: code=%d content-length=%q", rr.Code, rr.Header().Get("Content-Length"))
-	}
-	var body struct {
-		Hosts map[string]int64 `json:"hosts"`
-	}
-	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
-	if body.Hosts["shop.gr"] != until.Unix() || body.Hosts["www.shop.gr"] != until.Unix() || len(body.Hosts) != 2 {
-		t.Fatalf("feed hosts = %v, want shop.gr + www.shop.gr at %d", body.Hosts, until.Unix())
+	got := edgeLists(e.nginxBridge).Lockdown.Until
+	if want := map[string]int64{"shop.gr": until.Unix(), "www.shop.gr": until.Unix()}; !maps.Equal(got, want) {
+		t.Fatalf("%v, want %v", got, want)
 	}
 }
 

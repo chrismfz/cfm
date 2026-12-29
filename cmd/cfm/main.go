@@ -1398,8 +1398,8 @@ func runDaemon(args []string) {
 	// Fingerprint-policy pull → webdetector enforcement store (docs/challenge.md,
 	// E3, node slice): the agent Runner pulls the armed per-fingerprint policies
 	// from cfm-web (same channel/creds as the heartbeat) and this sink swaps
-	// the snapshot into the package-level store the /nginx/fppolicy bridge
-	// lookup answers from. Enforcement posture (FP_POLICY / FP_POLICY_ALLOW_FPS)
+	// the snapshot into the package-level store the edge tables are written
+	// from. Enforcement posture (FP_POLICY / FP_POLICY_ALLOW_FPS)
 	// is applied separately from detectors.conf at webdetector registration.
 	agLc.SetFingerprintPolicySink(func(rows []agentpkg.FingerprintPolicyRow) {
 		ps := make([]webdet.FingerprintPolicy, 0, len(rows))

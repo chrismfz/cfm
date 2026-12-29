@@ -12,22 +12,11 @@ import (
 	"time"
 )
 
-func revokeFeed(t *testing.T, b *NginxBridge, v string) map[string]any {
-	t.Helper()
-	path := "/nginx/clearance/revoked"
-	if v != "" {
-		path += "?v=" + v
-	}
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, path, nil)
-	req.Header.Set("X-CFM-Token", "tok")
-	b.handleClearanceRevoked(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("feed status=%d body=%s", rr.Code, rr.Body.String())
-	}
-	var out map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
-		t.Fatalf("feed json: %v (%s)", err, rr.Body.String())
+// revokedLeft: for how long the edge's list takes each clearance back, in seconds.
+func revokedLeft(b *NginxBridge) map[string]int64 {
+	out := map[string]int64{}
+	for ip, until := range edgeLists(b).Revoked.Until {
+		out[ip] = until - time.Now().Unix()
 	}
 	return out
 }
@@ -68,10 +57,10 @@ func TestMalpathChallengeRevokesClearance(t *testing.T) {
 	if got := decisionIPAction(t, b, ip, host); got != "allow" {
 		t.Fatalf("before: ip_action=%q", got)
 	}
-	empty := revokeFeed(t, b, "")
-	if ips, _ := empty["ips"].(map[string]any); len(ips) != 0 {
-		t.Fatalf("empty feed lists %v", ips)
+	if l := revokedLeft(b); len(l) != 0 {
+		t.Fatalf("at first the list has %v", l)
 	}
+	mark := b.edgeTablesMark()
 
 	b.ChallengeIPWithReason(ip, 10*time.Minute, "CHALLENGE_PATHS")
 	if !b.ClearanceRevoked(ip) {
@@ -88,14 +77,12 @@ func TestMalpathChallengeRevokesClearance(t *testing.T) {
 		t.Fatalf("a touch wrote solved-ok back: ip_action=%q", got)
 	}
 
-	feed := revokeFeed(t, b, empty["v"].(string))
-	ips, _ := feed["ips"].(map[string]any)
-	left, _ := ips[ip].(float64)
-	if left < 590 || left > 600 {
-		t.Fatalf("feed: %v, want %s with ~600s left", feed, ip)
+	if l := revokedLeft(b); len(l) != 1 || l[ip] < 590 || l[ip] > 601 {
+		t.Fatalf("the list: %v, want %s with ~600s left", l, ip)
 	}
-	if same := revokeFeed(t, b, feed["v"].(string)); same["same"] != true || same["ips"] != nil {
-		t.Fatalf("an unchanged version must answer same: %v", same)
+	listed := b.edgeTablesMark()
+	if listed == mark || listed != b.edgeTablesMark() {
+		t.Fatal("the file is not written on it, or on nothing")
 	}
 
 	// The solve (web scope) ends it, and the feed says so.
@@ -103,12 +90,8 @@ func TestMalpathChallengeRevokesClearance(t *testing.T) {
 	if b.ClearanceRevoked(ip) {
 		t.Fatalf("a solve left the revocation")
 	}
-	after := revokeFeed(t, b, feed["v"].(string))
-	if after["same"] == true {
-		t.Fatalf("the solve did not change the version")
-	}
-	if ips, _ := after["ips"].(map[string]any); len(ips) != 0 {
-		t.Fatalf("feed after solve: %v", after)
+	if l := revokedLeft(b); len(l) != 0 || b.edgeTablesMark() == listed {
+		t.Fatalf("after the solve: %v", l)
 	}
 	if out := okTouch(t, b, ip, host); out["revoked"] == true {
 		t.Fatalf("a touch after the solve is still refused")
@@ -229,22 +212,6 @@ func TestChallengePage_RevokedClearanceIsServedThePage(t *testing.T) {
 	resetThrottleStores(t)
 	if r := get(); r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != next {
 		t.Fatalf("after the solve: %d %q, want the cleared bounce to next", r.StatusCode, r.Header.Get("Location"))
-	}
-}
-
-// A reload builds a new bridge with an empty list and its version at 0: its
-// versions must never match the old bridge's (review finding: an edge holding
-// E:N kept a stale list and never learned the new one's revocations).
-func TestClearanceRevokeEpochPerBridge(t *testing.T) {
-	a := NewNginxBridge("/tmp/cfm-test-clrrv.sock", "tok", time.Minute, time.Minute)
-	b := NewNginxBridge("/tmp/cfm-test-clrrv.sock", "tok", time.Minute, time.Minute)
-	va := revokeFeed(t, a, "")["v"].(string)
-	vb := revokeFeed(t, b, "")["v"].(string)
-	if va == vb {
-		t.Fatalf("two bridges share version %q", va)
-	}
-	if same := revokeFeed(t, b, va); same["same"] == true {
-		t.Fatalf("the new bridge answered same to the old bridge's version")
 	}
 }
 

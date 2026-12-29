@@ -659,11 +659,9 @@ A reading ships shadow first, by the rules below; the module tooling
   (cfm-edge `ROADMAP.md` §7: 1.5 % resumed on orion). Rejecting in
   `ssl_client_hello_by_lua_block` would save that, but it is not the same
   list moved earlier: the policy key is the `tls_fp` id, which includes the
-  NEGOTIATED protocol and ALPN and is hashed only in Go
-  (`internal/tlsfp/tlsfp.go`, the one place the hash lives), and the edge
-  holds no list (it asks `/nginx/fppolicy` per fingerprint, `cfm.lua`).
-  It needs a key known at hello time (the JA4, or a hello-only id) and a
-  list pushed to the edge, and it must skip trusted-proxy peers (Cloudflare:
+  NEGOTIATED protocol and ALPN. The edge has the list (the edge tables,
+  `NATIVE-TABLES.md`).
+  It needs a key known at hello time (the JA4, or a hello-only id), and it must skip trusted-proxy peers (Cloudflare:
   no fingerprint), honour `FP_POLICY` / `FP_POLICY_ALLOW_FPS` and expiry,
   and be allowed to fail a handshake, which cfm-edge's `cfm_fp` never does
   (the hello Lua that was there is gone since F4).
@@ -846,9 +844,7 @@ carries it, then removed with its `edge-native/` record:
 5. **Client tables**: the country (done), the edge bans, denies, lockdowns,
    clearances taken back, fingerprint policies and user-agent rules (**done
    2026-12-29**, cfm-edge `NATIVE-TABLES.md`, `edge-native/0007-edge-lists`),
-   `cfm_selfip.lua`, and the proxied-client filter. Left of it: the bridge's
-   routes for the Lua before (`/nginx/edgeban`, `clientdeny`, `lockdown`,
-   `clearance/revoked`, `fppolicy`) go with the release after.
+   `cfm_selfip.lua`, and the proxied-client filter.
    - **Geo and ASN: done 2026-12-26, cfm-edge `NATIVE-GEO.md`**. G0 and
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
      `cfm edge geo`). G2, `cfm edge geo on`, makes the edge answer from it in

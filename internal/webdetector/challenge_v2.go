@@ -155,7 +155,7 @@ package webdetector
 //     verify. A client already holding a valid clearance cookie for the host
 //     returns at cfm.lua Step 2b before the bridge decision is read. For the
 //     MALPATH challenge the cookie is revoked (clearance_revoke.go), but the
-//     edge learns of it on its next poll (~5 s, after the log-driven
+//     edge learns of it from its file (~2 s, after the log-driven
 //     detector's own lag), so a fast scanner gets that many requests in;
 //     a WAF challenge_v2 hit on a cleared client is still downgraded at the
 //     edge (post_clearance_action), never revoked. A rejected client that

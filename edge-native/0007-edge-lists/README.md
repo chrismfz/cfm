@@ -72,7 +72,8 @@ newer cfm-edge as it is; with its `cfm edge tables off` the Lua decides alone.
 2. `lua_shared_dict cfm_edgeban 64m;` in `configs/cfm-edge.conf`, and there
    `include /etc/cfm-edge/cfm-tables.con[f];` in place of `cfm_tables …;`.
 3. The calls in `cfm.lua` and `cfm_panel.lua`: `git diff 7bd6080c -- configs/lua`.
-4. The bridge's routes, if they are gone by then: `git log -S'/nginx/edgeban'`.
+4. The bridge's routes (`/nginx/edgeban`, `clientdeny`, `lockdown`, `clearance/revoked`, `fppolicy`), gone since
+   2026-12-29 too: `git log -S'/nginx/edgeban'`, with `internal/edgeban/changes.go`.
 5. The switch and the comparison's Go side: `git show 7bd6080c:internal/edgecli/tables.go`,
    `…:internal/apiserver/edge_health_native_tables.go`, `…:internal/apiserver/edge_health_client_deny.go`.
 6. The tests: `git show 7bd6080c:scripts/tests/` `cfm_edgeban_test.lua`, `cfm_client_deny_test.lua`,
