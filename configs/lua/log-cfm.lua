@@ -678,7 +678,6 @@ local function form_gate(uri)
   return false, ajax
 end
 
-_M._cache_ext = cache_ext
 _M._form_gate = form_gate -- exposed for scripts/tests/cfm_log_form_test.lua
 
 -- The body's admin-ajax action (the aa key): the action when every value it
@@ -1021,6 +1020,8 @@ local function cache_ext(var, parts)
   local w = var.cfm_cache_wrote
   if w == "1" or w == "2" then parts[#parts + 1] = '"cw":' .. w end
 end
+
+_M._cache_ext = cache_ext -- exposed for scripts/tests/cfm_log_cache_test.lua
 
 local function proxied_ext(var)
   local parts = { '"px":1' }
