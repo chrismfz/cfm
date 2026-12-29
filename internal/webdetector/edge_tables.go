@@ -12,7 +12,8 @@ package webdetector
 // meanwhile is back for those seconds.)
 //
 // Where each list lives: edge_ban_feed.go, client_deny_feed.go, fppolicy.go,
-// vhost_lockdown.go, clearance_revoke.go, ua_emergency.go.
+// vhost_lockdown.go, clearance_revoke.go, ua_emergency.go; the clients left alone and
+// the trusted proxies: internal/edgealone.
 //
 // A source that cannot answer yet (the edge bans before their first
 // reconcile, the policies before the first pull) keeps what the file had, with
@@ -31,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/edgeban"
 	"cfm/internal/edgegeo"
 	"cfm/internal/edgetables"
@@ -85,6 +87,7 @@ type edgeTablesMark struct {
 	revoked    uint64
 	lockdown   uint64
 	ua         string
+	alone      uint64
 }
 
 // runEdgeTables keeps the file current while this bridge serves.
@@ -122,7 +125,7 @@ func (b *NginxBridge) runEdgeTables(ctx context.Context) {
 
 // edgeTablesMark reads where every list is now.
 func (b *NginxBridge) edgeTablesMark() edgeTablesMark {
-	m := edgeTablesMark{denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil, bypass: b.bypassVer.Load()}
+	m := edgeTablesMark{alone: edgealone.Version(), denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil, bypass: b.bypassVer.Load()}
 
 	// The version before the state and, in collectEdgeTables, the list: a ban
 	// made meanwhile moves the next mark.
@@ -167,7 +170,13 @@ func (b *NginxBridge) collectEdgeTables(m edgeTablesMark, prev *edgetables.Table
 	}
 	at := now.Unix()
 	head := func(mode edgetables.Mode) edgetables.Head { return edgetables.Head{Mode: mode, Confirmed: at} }
-	t := &edgetables.Tables{Written: at, Bans: prev.Bans, Denies: prev.Denies, Policies: prev.Policies}
+	t := &edgetables.Tables{Written: at, Bans: prev.Bans, Denies: prev.Denies, Policies: prev.Policies, Alone: prev.Alone, Proxies: prev.Proxies}
+	if v, ok := edgealone.Alone(); ok {
+		t.Alone = &edgetables.Nets{Head: head(edgetables.Enforce), Nets: v}
+	}
+	if v, ok := edgealone.Proxies(); ok {
+		t.Proxies = &edgetables.Nets{Head: head(edgetables.Enforce), Nets: v}
+	}
 
 	if m.banOK {
 		until, _ := b.edgeBanCurrent(edgeBanFeedMax)

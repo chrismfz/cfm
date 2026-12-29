@@ -2,7 +2,7 @@ package apiserver
 
 // Check R: the edge tables (`native-tables`; cfm-edge NATIVE-TABLES.md): does
 // the edge have the daemon's edge bans, client denies, lockdowns, clearances taken
-// back, fingerprint policies and user-agent rules? cfm-edge answers them from the
+// back, fingerprint policies, user-agent rules, clients left alone and throttles? cfm-edge answers them from the
 // daemon's file and nothing is behind it: without it a banned client behind a
 // CDN passes.
 
@@ -100,12 +100,28 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 			none = append(none, l.name)
 		}
 	}
+	if a := st.AddrSeen; a != nil {
+		ev["addresses"] = a
+	}
 	line := "requests an entry applied to since the edge's start: " + strings.Join(parts, ", ")
+	if s.Throttle.Yes > 0 {
+		line += fmt.Sprintf(", throttled %d", s.Throttle.Yes)
+	}
+	a := st.AddrSeen
+	if a != nil && a.Agree+a.Differ > 0 {
+		line += fmt.Sprintf("; clients left alone and counters' keys, against the Lua's: %d the same, %d not", a.Agree, a.Differ)
+	}
 	if denies == nil || policies == nil {
 		line += "; no client or fingerprint policies yet: the daemon has had no list from cfm-web"
 	}
 	if spare {
 		return sev.add(check, "warn", "the daemon cannot write "+edgetables.Path+" and uses "+edgetables.SparePath+", which the edge reads; "+line, ev, "\"[edge-tables]\" in the daemon's log; is the disk full?")
+	}
+	if a != nil && a.Differ > 0 && now.Unix()-a.DifferAt < 86400 {
+		return sev.add(check, "warn", "cfm-edge and the Lua, which decides, do not agree on an address; "+line, ev, "\"[cfm_selfip]\" in the edge's error log")
+	}
+	if s.Addr && s.Throttle.None > 0 && now.Unix()-s.NoneAt < 3600 {
+		return sev.add(check, "warn", "in the last hour cfm-edge did not count a request of a rule that throttles (the Lua did); "+line, ev, "is `cfm_throttle on;` in the edge's config? reload cfm-edge")
 	}
 	if len(none) > 0 && now.Unix()-s.NoneAt < 3600 {
 		return sev.add(check, "warn", "in the last hour cfm-edge was asked about a list it did not have ("+strings.Join(none, ", ")+"): nothing of it acted; "+line, ev, "cfm edge tables")

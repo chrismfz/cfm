@@ -48,6 +48,8 @@ local C = {
   cfm_tables_ban_v1 = f("ban"), cfm_tables_revoked_v1 = f("revoked"), cfm_tables_lockdown_v1 = f("lockdown"), cfm_tables_deny_v1 = f("deny"),
   cfm_tables_fp_v1 = function(_, _, _, id) ffi.copy(id, ans.id or ("\0"):rep(8), 8); return ans.fp end,
   cfm_tables_ua_v1 = function(_, _, _, out, cap, len) check(cap == 1024, "cap"); ffi.copy(out, "badbot", 6); len[0] = 6; return ans.ua end,
+  cfm_tables_addr_v1 = f("addr"), cfm_throttle_v1 = f("throttle"),
+  cfm_tables_client_v1 = function(_, _, count, out) args.count = count; ffi.copy(out, "2001:db8::/64", 13); return ans.client end,
 }
 T._reset(C, ffi)
 local function n(kind, what) return T.stats()[kind][what] end
@@ -67,6 +69,19 @@ ans.lockdown = 2
 check(T.lockdown("Shop.GR.") == true and args.lockdown[1] == "shop.gr", "the host as the daemon lists it: " .. tostring(args.lockdown[1]))
 ans.lockdown = 0; check(T.lockdown("shop.gr") == false, "not locked")
 ans.lockdown = -1; check(T.lockdown("shop.gr") == false and T.lockdown(nil) == false, "not known: not locked")
+
+-- addr: 1 alone, 2 that list is not reported, 4 a proxy, 8 that one is not
+for v, w in pairs({ [0] = "false false", [1] = "true false", [2] = "nil false", [3] = "true false", [4] = "false true", [8] = "false nil", [10] = "nil nil", [11] = "true nil", raise = "nil nil" }) do
+  ans.addr = v
+  local a, p = T.addr("192.0.2.1")
+  check(tostring(a) .. " " .. tostring(p) == w, "addr " .. tostring(v) .. ": " .. tostring(a) .. " " .. tostring(p))
+end
+ans.client = 13; check(T.client("2001:db8::7", true) == "2001:db8::/64" and args.count == 1, "a client's key")
+ans.client = 0; check(T.client("192.0.2.1") == "192.0.2.1" and args.count == 0 and T.client(nil) == nil, "else the address")
+ans.throttle = 0; check(T.throttle("r", "", 5, 10) == false and args.throttle[5] == 5 and args.throttle[6] == 10000, "within its budget")
+ans.throttle = 7; check(T.throttle("r", "x", 5, 10) == 7 and n("throttle", "yes") == 1, "the wait")
+ans.throttle = -1; check(T.throttle("r", "x", 5, 10) == nil and n("throttle", "none") == 1, "not counted")
+ans.throttle = "raise"; check(T.throttle("r", "x", 5, 10) == nil, "nor when it fails")
 
 -- deny: only a sure "enforce" refuses
 for v, want in pairs({ [0] = false, [1] = false, [2] = true, [4] = false, [-1] = false, raise = false }) do

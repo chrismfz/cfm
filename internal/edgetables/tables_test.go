@@ -7,10 +7,19 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+func prefixes(s ...string) []netip.Prefix {
+	var v []netip.Prefix
+	for _, p := range s {
+		v = append(v, netip.MustParsePrefix(p))
+	}
+	return v
+}
 
 func sample() *Tables {
 	h := Head{Enforce, 1700000000}
@@ -22,11 +31,14 @@ func sample() *Tables {
 		Lockdown: &Hosts{Head{Enforce, 3}, map[string]int64{"example.com": 9, "www.example.com": 9}},
 		Revoked:  &Addrs{h, map[string]int64{"192.0.2.4": 8}},
 		UA:       &UARules{h, map[string]UARule{"badbot": {"block", 9}, "curl": {"throttle", 8}}},
+		Alone: &Nets{h, prefixes("0.0.0.0/32", "10.0.0.0/8", "192.0.2.0/25", "192.0.2.200/32", "255.255.255.255/32",
+			"2001:db8:0:5::7/128", "2001:db8:1::/48", "2001:db8:2:3:8000::/65", "2001:db8:2:5::/64", "fe80::/10")},
+		Proxies: &Nets{h, prefixes("198.51.100.0/24", "2001:db8:9::/48")},
 	}
 }
 
 func TestRoundTrip(t *testing.T) {
-	for _, in := range []*Tables{sample(), {}, {Bans: &Addrs{Until: map[string]int64{}}}} {
+	for _, in := range []*Tables{sample(), {}, {Bans: &Addrs{Until: map[string]int64{}}}, {Proxies: &Nets{Nets: []netip.Prefix{}}}} {
 		b, left := in.Encode()
 		out, err := Decode(b)
 		if err != nil || left != 0 || !reflect.DeepEqual(in, out) {
@@ -35,7 +47,7 @@ func TestRoundTrip(t *testing.T) {
 	}
 	// a list that is not there is not an empty one
 	b, _ := (&Tables{}).Encode()
-	if o, _ := Decode(b); o.Bans != nil || o.UA != nil {
+	if o, _ := Decode(b); o.Bans != nil || o.UA != nil || o.Alone != nil {
 		t.Error("an absent list came back")
 	}
 }
@@ -68,8 +80,20 @@ func TestFixture(t *testing.T) {
 	n := 0
 	for l := range strings.Lines(string(q)) {
 		f := strings.Fields(l)
-		if len(f) == 0 || strings.HasPrefix(l, "#") || f[0] != "ban" && f[0] != "revoked" {
+		if len(f) == 0 || strings.HasPrefix(l, "#") || !slices.Contains([]string{"ban", "revoked", "alone", "proxy"}, f[0]) {
 			continue // the rest is asked of the edge only
+		}
+		if f[0] == "alone" || f[0] == "proxy" {
+			ip := netip.MustParseAddr(f[2])
+			if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				continue // the edge's own rule, before any list
+			}
+			in := map[string]*Nets{"alone": tb.Alone, "proxy": tb.Proxies}[f[0]]
+			if _, ok := in.Of(ip); ok != (f[3] == "yes") {
+				t.Errorf("%q: %v", strings.TrimSpace(l), ok)
+			}
+			n++
+			continue
 		}
 		now, err := strconv.ParseInt(f[1], 10, 64)
 		if err != nil {
@@ -92,7 +116,7 @@ func TestFixture(t *testing.T) {
 		}
 		n++
 	}
-	if n < 15 {
+	if n < 40 {
 		t.Errorf("only %d questions", n)
 	}
 }
@@ -221,5 +245,26 @@ func BenchmarkEncode200k(b *testing.B) {
 	for b.Loop() {
 		f, _ := t.Encode()
 		b.SetBytes(int64(len(f)))
+	}
+}
+
+func TestApart(t *testing.T) {
+	in := append(prefixes("10.1.0.0/16", "10.0.0.7/8", "2001:db8::1/128", "192.0.2.1/32", "2001:db8::/32", "10.0.0.0/8", "192.0.2.1/32", "0.0.0.0/32"),
+		netip.Prefix{}, netip.MustParsePrefix("::ffff:192.0.2.0/120"))
+	out, no := Apart(in)
+	if !reflect.DeepEqual(out, prefixes("0.0.0.0/32", "10.0.0.0/8", "192.0.2.1/32", "2001:db8::/32")) || no != 2 {
+		t.Errorf("%v, %d", out, no)
+	}
+	if out, _ := Apart(prefixes("::/0", "0.0.0.0/0", "1.2.3.4/32", "::1/128")); !reflect.DeepEqual(out, prefixes("0.0.0.0/0", "::/0")) {
+		t.Errorf("%v", out)
+	}
+	n := &Nets{Nets: out}
+	for ip, want := range map[string]bool{"10.200.0.1": true, "::ffff:10.0.0.1": true, "11.0.0.0": false, "2001:db8:ffff::1": true, "2001:db9::": false} {
+		if _, ok := n.Of(netip.MustParseAddr(ip)); ok != want {
+			t.Errorf("%s: %v", ip, ok)
+		}
+	}
+	if _, ok := (*Nets)(nil).Of(netip.MustParseAddr("10.0.0.1")); ok {
+		t.Error("no list has it")
 	}
 }

@@ -2,13 +2,16 @@ package webdetector
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/edgeban"
 	"cfm/internal/edgetables"
 )
@@ -289,5 +292,34 @@ func TestEdgeTablesSpare(t *testing.T) {
 	}
 	if write() {
 		t.Error("written nowhere")
+	}
+}
+
+// The clients left alone and the trusted proxies: not in the file before they are known, kept over a restart,
+// and a change moves the mark.
+func TestEdgeTablesAlone(t *testing.T) {
+	edgealone.Reset()
+	t.Cleanup(edgealone.Reset)
+	b, write := edgeTablesBridge(t)
+	if tb := write(); tb.Alone != nil || tb.Proxies != nil {
+		t.Fatalf("%+v %+v", tb.Alone, tb.Proxies)
+	}
+	m := b.edgeTablesMark()
+	edgealone.SetOwn([]string{"192.0.2.1", "10.0.0.5"})
+	edgealone.SetIgnore([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8::/48")})
+	_, cf, _ := net.ParseCIDR("173.245.48.0/20")
+	edgealone.SetProxies([]*net.IPNet{cf})
+	if b.edgeTablesMark() == m {
+		t.Error("the mark did not move")
+	}
+	want := "[10.0.0.0/8 192.0.2.1/32 2001:db8::/48] [173.245.48.0/20]"
+	tb := write()
+	if got := fmt.Sprint(tb.Alone.Nets, tb.Proxies.Nets); got != want || tb.Alone.Mode != edgetables.Enforce {
+		t.Errorf("%s", got)
+	}
+	seq := tb.Seq
+	edgealone.Reset() // a daemon that has just started
+	if tb = write(); tb.Alone == nil || fmt.Sprint(tb.Alone.Nets, tb.Proxies.Nets) != want || tb.Seq != seq {
+		t.Errorf("not kept: %+v %+v", tb.Alone, tb.Proxies)
 	}
 }

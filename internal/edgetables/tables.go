@@ -1,6 +1,7 @@
 // Package edgetables is the one file with every list the edge asks the daemon
 // for: edge bans, client denies, fingerprint policies, vhost lockdowns,
-// clearances taken back and user-agent rules (cfm-edge NATIVE-TABLES.md).
+// clearances taken back, user-agent rules, the clients CFM leaves alone and the
+// trusted proxies (cfm-edge NATIVE-TABLES.md).
 // Phase T0: the daemon writes it (internal/webdetector, edge_tables.go) and
 // nothing reads it but `cfm edge tables`.
 //
@@ -53,13 +54,15 @@ func Newest(path, spare string) (t *Tables, isSpare bool, err error) {
 //	     only renewed
 //	32   u64 written, Unix seconds
 //	40   SHA-256 of the file with these 32 bytes zero
-//	72   6 lists, 32 bytes each: u8 there (1) or not (0, and then all 0),
+//	72   the first 6 lists, 32 bytes each: u8 there (1) or not (0, and then all 0),
 //	     u8 mode (0 off, 1 log, 2 enforce), 6 bytes 0, u64 confirmed (Unix
 //	     seconds: when the daemon last had the list itself; older than
 //	     "written" when it is one kept from before its restart), 4 x u32
 //	     record counts
-//	264  u32 length of the strings
-//	268  0 up to 512
+//	264  u32 length of the strings, u32 0
+//	272  2 more lists, as the first (a cfm-edge from before them refuses a
+//	     file that has one, and keeps the last it had)
+//	336  0 up to 512
 //	512  the records, list after list, section after section:
 //	     bans          IPv4 addresses, IPv6 prefixes (/64 or /128)
 //	     denies        countries, ASNs, IPv4 prefixes, IPv6 prefixes
@@ -67,6 +70,8 @@ func Newest(path, spare string) (t *Tables, isSpare bool, err error) {
 //	     lockdown      hosts
 //	     clearances    IPv4 addresses, IPv6 prefixes (/64 or /128)
 //	     user agents   rules
+//	     left alone    IPv4 prefixes, IPv6 prefixes
+//	     proxies       IPv4 prefixes, IPv6 prefixes
 //	     then the strings, one after the other in the order of their records
 //
 // "Confirmed" is the daemon's word for its own list. It says nothing of when
@@ -90,6 +95,9 @@ func Newest(path, spare string) (t *Tables, isSpare bool, err error) {
 // string: its bytes), so a reader searches it. A prefix has no bit set after
 // its length. An expired record may be there: a reader compares.
 //
+// The prefixes of the last two lists have no expiry and lie apart from each other: one
+// inside another is left out, so a reader needs one search.
+//
 // What a client is looked up by: in the bans, its address and an IPv6 one's
 // /64; in the clearances, its address only, as listed.
 const (
@@ -98,7 +106,9 @@ const (
 	offSum    = 40
 	offLists  = 72
 	listLen   = 32
-	offStr    = offLists + nLists*listLen
+	nFirst    = 6
+	offStr    = offLists + nFirst*listLen
+	offLater  = offStr + 8
 
 	// MaxString bounds a host or a user agent.
 	MaxString = 1024
@@ -111,6 +121,8 @@ const (
 	lLock
 	lRevoked
 	lUA
+	lAlone
+	lProxies
 	nLists
 )
 
@@ -133,6 +145,16 @@ var recs = [nLists][]int{
 	lLock:    {recHost},
 	lRevoked: {recV4, recV6},
 	lUA:      {recUA},
+	lAlone:   {recNet4, recV6},
+	lProxies: {recNet4, recV6},
+}
+
+// entry is where a list's part of the header is.
+func entry(l int) int {
+	if l < nFirst {
+		return offLists + l*listLen
+	}
+	return offLater + (l-nFirst)*listLen
 }
 
 // Mode is what the edge does with a match.
@@ -216,6 +238,12 @@ type UARules struct {
 	Rules map[string]UARule
 }
 
+// Nets is a list of networks, sorted and apart from each other (Apart).
+type Nets struct {
+	Head
+	Nets []netip.Prefix
+}
+
 // Tables is a whole file. A nil list is not reported.
 type Tables struct {
 	Seq     uint64
@@ -227,6 +255,8 @@ type Tables struct {
 	Lockdown *Hosts
 	Revoked  *Addrs
 	UA       *UARules
+	Alone    *Nets // the clients CFM leaves alone: this server's addresses, IGNORE_IPS, IGNORE_NETS
+	Proxies  *Nets // the trusted proxies' ranges
 }
 
 var (
@@ -274,7 +304,7 @@ func (t *Tables) Encode() (file []byte, left int) {
 	var str []byte
 
 	list := func(l int, h Head, counts ...int) {
-		e := b[offLists+l*listLen:]
+		e := b[entry(l):]
 		e[0], e[1] = 1, uint8(h.Mode)
 		le.PutUint64(e[8:], uint64(max(h.Confirmed, 0)))
 		for i, n := range counts {
@@ -417,6 +447,28 @@ func (t *Tables) Encode() (file []byte, left int) {
 		}
 		list(lUA, u.Head, n)
 	}
+	nets := func(l int, n *Nets) {
+		if n == nil {
+			return
+		}
+		v, no := Apart(n.Nets)
+		left += no
+		six := slices.IndexFunc(v, func(p netip.Prefix) bool { return p.Addr().Is6() })
+		if six < 0 {
+			six = len(v)
+		}
+		list(l, n.Head, six, len(v)-six)
+		for _, p := range v[:six] {
+			u32(be4(p))
+			u32(0)
+			b = append(b, uint8(p.Bits()), 0, 0, 0)
+		}
+		for _, p := range v[six:] {
+			put6([]v6rec{{p, 0}})
+		}
+	}
+	nets(lAlone, t.Alone)
+	nets(lProxies, t.Proxies)
 	le.PutUint32(b[offStr:], uint32(len(str)))
 	b = append(b, str...)
 	le.PutUint64(b[16:], uint64(len(b)))
@@ -435,7 +487,7 @@ func SameLists(a, b []byte) bool {
 	for _, h := range [][]byte{ha, hb} {
 		clear(h[24:offLists])
 		for l := range nLists {
-			clear(h[offLists+l*listLen+8:][:8])
+			clear(h[entry(l)+8:][:8])
 		}
 	}
 	return bytes.Equal(ha, hb) && bytes.Equal(a[headerLen:], b[headerLen:])
@@ -463,7 +515,7 @@ func Decode(file []byte) (*Tables, error) {
 	var sec [nLists][4][]byte
 	at := uint64(headerLen)
 	for l, sizes := range recs {
-		e := file[offLists+l*listLen:]
+		e := file[entry(l):]
 		for i := range 4 {
 			n := uint64(le.Uint32(e[16+4*i:]))
 			if i >= len(sizes) {
@@ -512,7 +564,7 @@ func Decode(file []byte) (*Tables, error) {
 		return ""
 	}
 	for l := range nLists {
-		e := file[offLists+l*listLen:]
+		e := file[entry(l):]
 		if e[0] == 0 {
 			continue
 		}
@@ -558,6 +610,19 @@ func Decode(file []byte) (*Tables, error) {
 				u.Rules[text(r)] = UARule{name(uaActions, r[12]), int64(le.Uint32(r[8:]))}
 			}
 			t.UA = u
+		case lAlone, lProxies:
+			n := &Nets{h, []netip.Prefix{}}
+			for r := range slices.Chunk(sec[l][0], recNet4) {
+				n.Nets = append(n.Nets, netip.PrefixFrom(from4(r), int(r[8])))
+			}
+			for r := range slices.Chunk(sec[l][1], recV6) {
+				n.Nets = append(n.Nets, netip.PrefixFrom(netip.AddrFrom16([16]byte(r)), int(r[20])))
+			}
+			if l == lAlone {
+				t.Alone = n
+			} else {
+				t.Proxies = n
+			}
 		}
 	}
 	// Order, padding, host bits, action codes and the rest in one: only a file
@@ -604,6 +669,40 @@ func (a *Addrs) Find(ip netip.Addr, now int64) (key string, until int64) {
 		return k, until
 	}
 	return "", 0
+}
+
+// Apart sorts networks and leaves out each that lies in another. no counts the ones that
+// are none.
+func Apart(nets []netip.Prefix) (out []netip.Prefix, no int) {
+	v := make([]netip.Prefix, 0, len(nets))
+	for _, p := range nets {
+		if p.IsValid() && !p.Addr().Is4In6() {
+			v = append(v, p.Masked())
+		} else {
+			no++
+		}
+	}
+	slices.SortFunc(v, cmpPrefix)
+	out = v[:0]
+	for _, p := range v {
+		if n := len(out); n == 0 || !out[n-1].Overlaps(p) {
+			out = append(out, p)
+		}
+	}
+	return out, no
+}
+
+// Of is the network of the list that holds ip.
+func (n *Nets) Of(ip netip.Addr) (netip.Prefix, bool) {
+	if n != nil {
+		ip = ip.Unmap().WithZone("")
+		for _, p := range n.Nets {
+			if p.Contains(ip) {
+				return p, true
+			}
+		}
+	}
+	return netip.Prefix{}, false
 }
 
 func upper(c byte) bool { return c >= 'A' && c <= 'Z' }
