@@ -22,11 +22,6 @@ Behaviour + FP runbooks: **`docs/waf.md`**, `docs/challenge-waf-release-checklis
 WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
 (as-built, backlog, "CVE hunting" recipe).
 
-- **The labelled corpora against cfm-edge's engine** — [next]. BlazeHTTP and GoTestWAF
-  (encoders × placeholders) gave a rule change its pre-merge numbers while the rules were Lua;
-  the runner went with them (`edge-native/0014-waf-counting-rules/original/scripts`). The engine
-  needs one of its own, in cfm-edge. Until then a rule change has the fleet's hits and
-  `modules/cfm_waf/tests` alone.
 - **WAF false-positive tuning** — [track, never "done"]. Against real apps
   (Joomla K2/elFinder, `/.well-known/`, WP migration/backup imports). Promote
   `logonly` → `challenge` → `block`; operator-side rule-scoped excludes over
