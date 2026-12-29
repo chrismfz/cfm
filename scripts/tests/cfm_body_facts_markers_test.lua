@@ -90,6 +90,23 @@ check(r.past.php_obj == WIN - 4, "a verified match starting in the window and en
 r = bf.marker_scan(pad(40000) .. 'C:3:"Foo":0:{} {"x":"\\u003C\\u003Fphp"}', nil, WIN, "application/json")
 check(r.past.php_cobj == 40000 and r.past.php_tag_json2, "C:<n>:\" and \\u003c\\u003fphp past")
 
+-- b374k is five characters of the base64 alphabet: it counts as a word only
+-- (cfm-edge's modules/cfm_body/tests/word_markers.rs, the same cases)
+for _, run in ipairs({ "xb374k ", " b374kx", "+B374K/", "/b374k ", " b374k+", "_b374k ", " b374k-", "9b374k0" }) do
+  r = bf.marker_scan(pad(40000) .. run .. pad(100), nil, WIN, "text/plain")
+  check(not r.past.ws_b374k and not r.head.ws_b374k, "in a base64 run it is no name: " .. run)
+end
+for _, word in ipairs({ " b374k ", "'B374K'", "*b374k*", "=b374k=", "\nb374k\r" }) do
+  r = bf.marker_scan(pad(40000) .. word .. pad(100), nil, WIN, "text/plain")
+  check(r.past.ws_b374k == 40001, "as a word it is: " .. word)
+end
+r = bf.marker_scan("b374k" .. " " .. pad(40000) .. "b374k " .. pad(9) .. " b374k", nil, WIN, "text/plain")
+check(r.head.ws_b374k and r.past.ws_b374k == 6 + 40000 + 6 + 9 + 1, "at either end of the body, past a run: " .. tostring(r.past.ws_b374k))
+r = bf.marker_scan(pad(WIN - 6) .. " b374k " .. pad(9), nil, WIN, "text/plain")
+check(r.head.ws_b374k and not r.past.ws_b374k, "a word ending on the window's last byte is head")
+r = bf.marker_scan(pad(WIN - 5) .. " b374k " .. pad(9), nil, WIN, "text/plain")
+check(r.past.ws_b374k == WIN - 4 and not r.head.ws_b374k, "one byte on it is past")
+
 -- a body of decoys for a verified needle stops after MARK_VERIFY_MAX failed
 -- verifications and says so (o:o:o:… cost a pattern call per two bytes)
 r = bf.marker_scan(string.rep("o:", 200000) .. 'O:1:"x"', nil, WIN, "text/plain")
