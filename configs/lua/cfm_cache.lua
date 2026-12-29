@@ -309,8 +309,10 @@ local function purged_paths(t)
 end
 -- The version of this request's path: the site's, or that of the last purge the path was in. Versions
 -- only go up, all sites' together, so the greatest is the last.
-local function gen_of(p)
+-- pages: a page's, which a purge of the site's pages alone changes too (page_gen).
+local function gen_of(p, pages)
     local gen = p.gen or 0
+    if pages and p.page_gen > gen then gen = p.page_gen end
     if not p.purged then return gen end
     local uri = ngx.var.uri or ""
     for _, e in ipairs(p.purged) do
@@ -330,6 +332,7 @@ local function rebuild_cache(entries)
             if norm ~= "" and is_supported_pattern(norm) then
                 local pol = {
                     gen            = tonumber(e.gen) or 0,
+                    page_gen       = tonumber(e.page_gen) or 0,
                     static         = (type(e.static) == "table") and e.static or nil,
                     micro          = (type(e.micro) == "table") and e.micro or nil,
                     strict_cookies = e.strict_cookies and true or false,
@@ -380,6 +383,7 @@ local function rebuild_cache(entries)
     local by_gen = {}
     local function name(p)
         by_gen[tostring(p.gen)] = p
+        if p.page_gen > 0 then by_gen[tostring(p.page_gen)] = p end
         for _, e in ipairs(p.purged or {}) do by_gen[tostring(e.gen)] = p end
     end
     for _, p in pairs(policies) do name(p) end
@@ -603,6 +607,13 @@ local function micro_seconds(ttl)
     end
     if not n or n <= MICRO_MIN then return MICRO_MIN end
     return n < MICRO_MAX and n or MICRO_MAX
+end
+
+-- old_seconds: how long after its lifetime an old copy may still be given while a new one is fetched (a site's
+-- own choice, off unless set).
+local function old_seconds(micro)
+    local s = micro and type(micro.stale) == "string" and micro.stale ~= "" and micro_seconds(micro.stale)
+    return s or 0
 end
 
 -- micro_bucket: the location for a lifetime in the running conf. Its tier: the first that may hold it.
@@ -1207,6 +1218,9 @@ local micro_settle -- below: how long the answer is kept, or that an old copy go
 function _M.micro_setcookie_filter()
     local v = ngx.var
     if v.cfm_upstream ~= "cfm_apache_micro" then return end
+    -- An old copy given at once and the fetch behind it (a subrequest) share these variables, and this filter
+    -- runs for both: what it said of the copy's cookies must not let the fetched page's own be stored.
+    if v.cfm_sc_unsafe ~= nil then v.cfm_sc_unsafe = "1" end
     local n = filter_setcookie(v)
     if nat then micro_settle(v, n) end
 end
@@ -1506,12 +1520,13 @@ micro_settle = function(v, n)
     local a = { v.upstream_status, v.cfm_sc_unsafe, v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
         v.upstream_http_x_accel_buffering, session_token_header(v), v.cfm_micro_too_big }
     if micro_storable(unpack(a, 1, 8)) then
-        local secs = n and n.bucket
+        local secs, old = n and n.bucket, n and n.old
         if not secs then
             local p = micro_policy_for_response(v)
             secs = p and type(p.micro) == "table" and p.micro.on and micro_seconds(p.micro.ttl)
+            old = secs and old_seconds(p.micro)
         end
-        if secs then nat.keep(secs) end
+        if secs and nat.keep(secs) and (old or 0) > 0 then nat.old(old) end
     elseif st == "EXPIRED" and micro_mark_ttl(st, unpack(a, 1, 8)) and nat.drop() then
         local ctx = ngx.ctx
         if type(ctx) == "table" then ctx.cfm_micro_dropped = true end
@@ -1582,7 +1597,7 @@ local function micro_request(p, quiet)
             or v.http_x_wp_nonce ~= nil or v.http_x_api_key ~= nil
             or v.http_x_auth_token ~= nil or v.http_x_access_token ~= nil,
     })
-    local d = { ok = ok, gen = gen_of(p), bucket = bucket, why = why }
+    local d = { ok = ok, gen = gen_of(p, true), bucket = bucket, why = why, old = old_seconds(p.micro) }
     if not quiet and nat and (native_decides() or feed_fresh()) then nat.compare("page", d, n) end
     return d
 end
@@ -1846,7 +1861,7 @@ function _M.micro_gate(class)
     -- @cfm_micro_<n>s would 500 every anonymous visitor). A conf says its
     -- largest bucket in $cfm_micro_max; one without it stops at 120s if it
     -- declares $cfm_sc_unsafe, else at 60s.
-    bucket = micro_bucket(bucket)
+    bucket = micro_bucket(bucket + (d.old or 0))
     ngx.var.cfm_cache_skip = "0"
     ngx.var.cfm_cache_gen  = ((class == "crawler") and "c" or "") .. MICRO_KEY_MARK .. tostring(d.gen)
     return "@cfm_micro_" .. bucket .. "s"

@@ -20,17 +20,34 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+**Upgrade cfm-edge first, or both together.** With `SITE_CACHE_NATIVE = 1` a cfm-edge from before this day caches
+nothing for a vhost whose policy has something new in it: a purged path, an old-copy time, an auto-purge that ran, or a TTL that
+was changed. With `0` its answers for such a vhost are counted as different.
+
 ### Added
+- **Site Cache: the old copy at once, while a new page is fetched** (`--micro-stale 1h`, "Old copy" in cfm-admin).
+  Off unless a vhost turns it on. Lifetime and old copy together are 24 h at most.
+- **Site Cache: auto-purge.** A vhost's pages (not its static files) go when its owner saves a change in WordPress or
+  WooCommerce (`--auto-purge saves`), or an order comes in too (`orders`): within seconds with
+  `SITE_CACHE_NATIVE = 1`, else within about 60 s. At most once in 10 s. It does not see a change by cron,
+  the command line or `admin-ajax.php`. **On for a new vhost whose TTL is over 1 minute; no vhost
+  that exists gets it.**
+- **Site Cache: presets** (`--preset safe|normal|shop|long`, buttons in cfm-admin) that set the micro tier, its times
+  and the auto-purge at once.
+- **Site Cache: what it gave each vhost, for 30 days**: people and bots, bytes, the site's time saved, why a page
+  was not asked of the cache. cfm-admin "What the cache gave", `cfm webtop site-cache history`,
+  `/api/v1/site-cache/history`, MCP `site_cache_history`. Kept across restarts (`/var/lib/cfm/site_cache_history.json.gz`).
 - **Site Cache: purge one page or a part of a site.** `cfm webtop site-cache purge <vhost> /news/` or
   `'/shop/*'` (quote the `*`), the same in cfm-admin's Purge and as `&path=` in the API. Every query of
-  the path goes too, pages and static files. **Needs the cfm-edge of this day or newer:** with
-  `SITE_CACHE_NATIVE = 1`, an older one caches nothing for a vhost with a purged path.
+  the path goes too, pages and static files. **Needs the cfm-edge of this day or newer.**
 
 ### Changed
+- **Site Cache: one policy covers `www.x` and `x`**, where only one of the two has a policy: the other name is cached with
+  the same settings now. A policy of its own (an opt-out too), or a wildcard over that name, still wins.
 - **Site Cache: a page's lifetime is any time from 5 s to 24 h** (it was the nearest of 5, 10, 30, 60, 90, 120
   and 300 s). Every stored setting keeps its value. cfm-admin warns above 5 minutes: a change of the
-  site shows after that time, or after a purge. Another TTL starts the vhost
-  from an empty cache. The page zones are now four
+  site shows after that time, or after a purge. Another TTL starts the vhost's
+  pages from an empty cache. The page zones are now four
   (`cfm_micro_60s`, `_300s`, `_3600s`, `_86400s`) instead of seven; pages start from an empty cache once.
   The new edge config needs the cfm-edge of this day; with an older one the old config and its seven lifetimes stay.
 - **Site Cache: a page that may not be stored any more takes its old copy with it** (it began to set a cookie, went

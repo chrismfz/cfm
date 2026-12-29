@@ -225,6 +225,9 @@ func (e *Engine) armedCacheKeys() map[string]struct{} {
 			continue
 		}
 		out[strings.ToLower(ent.Host)] = struct{}{}
+		if t := siteCacheTwin(ent.Host); t != "" && e.siteCache.Owner(t) == ent.Host {
+			out[t] = struct{}{}
+		}
 	}
 	return out
 }
@@ -255,11 +258,16 @@ func (e *Engine) SiteCacheStatsHost(host string, scope map[string]struct{}) (Sit
 	if !ok || !vhostAllowed(key, scope) {
 		return SiteCacheStatsRow{}, false
 	}
-	c := e.siteCacheStats.Get(key)
-	if c == nil {
+	key = e.siteCache.Owner(key)
+	if !vhostAllowed(key, scope) { // the site's other name has the row
 		return SiteCacheStatsRow{}, false
 	}
-	return siteCacheStatsRow(key, c), true
+	for _, row := range e.SiteCacheStatsAll() {
+		if row.Host == key {
+			return row, true
+		}
+	}
+	return SiteCacheStatsRow{}, false
 }
 
 // SiteCacheStatsAll returns the stats row for every CURRENTLY-ARMED vhost the
@@ -272,7 +280,17 @@ func (e *Engine) SiteCacheStatsAll() []SiteCacheStatsRow {
 	}
 	e.siteCacheStats.maybePrune(time.Now(), e.armedCacheKeys) // also when the edge stopped pushing (SITE_CACHE=0)
 	armed := e.armedCacheKeys()
-	hosts := e.siteCacheStats.Hosts()
+	hosts := map[string]map[string]int{}
+	for h, c := range e.siteCacheStats.Hosts() { // a site's two names are one row
+		o := e.siteCache.Owner(h)
+		if hosts[o] == nil {
+			hosts[o] = c
+			continue
+		}
+		for k, n := range c {
+			hosts[o][k] += n
+		}
+	}
 	out := make([]SiteCacheStatsRow, 0, len(hosts))
 	for h, c := range hosts {
 		if _, ok := armed[h]; !ok {

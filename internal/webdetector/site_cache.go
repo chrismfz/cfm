@@ -39,6 +39,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -111,6 +112,9 @@ type SiteCacheTier struct {
 	Enabled bool   `json:"enabled"`
 	Recipe  string `json:"recipe,omitempty"` // one of the tier's recipe vocabulary
 	TTL     string `json:"ttl,omitempty"`    // e.g. "30s", "1h", "7d"; a page's runs as 5 s to 24 h
+	// Stale (pages only): how long after its lifetime an old copy may still be
+	// given, at once, while a new one is fetched behind it; "" = it is not.
+	Stale string `json:"stale,omitempty"`
 }
 
 // siteCacheArmed reports whether an entry has at least one tier on.
@@ -151,8 +155,8 @@ type SiteCacheEntry struct {
 	// on must not reach them. (Both tiers share the generation, so re-arming
 	// one also starts the other from an empty cache — a refill, never a wrong
 	// answer. A FIRST micro enable, with no stored recipe, has no old micro
-	// objects to hide, so it keeps the static cache.) So does a new micro TTL:
-	// a stored page keeps the one it was stored with.
+	// objects to hide, so it keeps the static cache.) A new micro TTL issues
+	// one for the pages (PageGeneration): each keeps the one it was stored with.
 	// A value must NEVER be issued twice: a remove + re-add that reused an old
 	// value (it used to restart at 0) made that value's still-on-disk objects
 	// (static entries live 7 days, and may carry a year of origin max-age) HITs
@@ -191,6 +195,14 @@ type SiteCacheEntry struct {
 	// stored copy keeps the origin's tracking line, which a shorter list
 	// would no longer strip on a HIT.
 	TrackingCookies []string `json:"tracking_cookies,omitempty"`
+	// PageGeneration: the version of the site's pages, when they were purged
+	// without its static files (an auto-purge); 0 or below Generation: that one.
+	PageGeneration int64 `json:"page_generation,omitempty"`
+	// AutoPurge empties the site's pages when its owner saves a change
+	// ("saves"), or an order comes in too ("orders"); "" = never
+	// (site_cache_autopurge.go). Not for a wildcard: one site's save would
+	// empty them all.
+	AutoPurge string `json:"auto_purge,omitempty"`
 	// Purged: the paths purged apart from the site, with their versions
 	// (site_cache_purge.go).
 	Purged    []SiteCachePath `json:"purged,omitempty"`
@@ -224,6 +236,16 @@ type siteCacheStore struct {
 	// "no entry", which would let a covering wildcard cache it. Remove deletes
 	// the frozen rows of its host; purges do not reach them.
 	frozen []siteCacheFrozenRow
+
+	// decided: policyOf's answers of this second.
+	decidedMu sync.Mutex
+	decidedAt int64
+	decided   map[string]siteCacheDecided
+}
+
+type siteCacheDecided struct {
+	host          string // of the row; "" none
+	static, micro bool
 }
 
 // siteCacheFrozenRow is one stored row this build could not load; host is its
@@ -248,6 +270,7 @@ type SiteCacheTierPatch struct {
 	Enabled *bool   `json:"enabled,omitempty"`
 	Recipe  *string `json:"recipe,omitempty"`
 	TTL     *string `json:"ttl,omitempty"`
+	Stale   *string `json:"stale,omitempty"`
 }
 
 type SiteCachePatch struct {
@@ -258,6 +281,11 @@ type SiteCachePatch struct {
 	AuthCookies   *[]string           `json:"auth_cookies,omitempty"`
 	// TrackingCookies: nil keeps the stored list, an empty list clears it.
 	TrackingCookies *[]string `json:"tracking_cookies,omitempty"`
+	// AutoPurge: "off", "saves" or "orders" ("" is "off").
+	AutoPurge *string `json:"auto_purge,omitempty"`
+	// Preset sets the page tier, its times and AutoPurge at once
+	// (siteCachePresets); what else the patch says wins.
+	Preset string `json:"preset,omitempty"`
 }
 
 func applySiteCacheTierPatch(t *SiteCacheTier, p *SiteCacheTierPatch) {
@@ -272,6 +300,9 @@ func applySiteCacheTierPatch(t *SiteCacheTier, p *SiteCacheTierPatch) {
 	}
 	if p.TTL != nil {
 		t.TTL = *p.TTL
+	}
+	if p.Stale != nil {
+		t.Stale = *p.Stale
 	}
 }
 
@@ -405,6 +436,10 @@ func parseCacheTTL(v string) (time.Duration, error) {
 	}
 }
 
+// siteCachePageMax is how old a page may get, its lifetime and the time an old
+// copy may be given for: the zones keep nothing longer (cfm-edge.conf).
+const siteCachePageMax = 24 * time.Hour
+
 // siteCachePageLife is a page's lifetime as the edge has it (cfm_cache.lua
 // micro_seconds).
 func siteCachePageLife(t SiteCacheTier) time.Duration {
@@ -425,6 +460,20 @@ func normalizeCacheTier(t SiteCacheTier, kind cacheTierKind) (SiteCacheTier, err
 			return SiteCacheTier{}, fmt.Errorf("invalid ttl %q: %w", t.TTL, err)
 		}
 		out.TTL = ttl
+	}
+	if stale := strings.ToLower(strings.TrimSpace(t.Stale)); stale != "" && stale != "off" && stale != "0" {
+		if kind != cacheTierMicro {
+			return SiteCacheTier{}, errors.New("stale is for the micro tier (static files have it always)")
+		}
+		d, err := parseCacheTTL(stale)
+		if err != nil {
+			return SiteCacheTier{}, fmt.Errorf("invalid stale %q: %w", t.Stale, err)
+		}
+		ttl, _ := parseCacheTTL(out.TTL)
+		if d < 5*time.Second || d > siteCachePageMax || ttl+d > siteCachePageMax {
+			return SiteCacheTier{}, fmt.Errorf("invalid stale %q: from 5s, and at most 24h together with the ttl", t.Stale)
+		}
+		out.Stale = stale
 	}
 	// An enabled tier must say what to cache with: require a recipe.
 	if out.Enabled && out.Recipe == "" {
@@ -683,6 +732,15 @@ func (s *siteCacheStore) normalizeEntry(in SiteCacheEntry) (SiteCacheEntry, erro
 		r.Generation = 0
 	}
 	checkSiteCachePaths(&r)
+	if r.PageGeneration <= r.Generation || r.PageGeneration >= siteCacheMaxGeneration {
+		r.PageGeneration = 0
+	}
+	if r.AutoPurge, err = siteCacheAutoPurge(r.AutoPurge); err != nil {
+		return SiteCacheEntry{}, err
+	}
+	if r.AutoPurge != "" && strings.HasPrefix(h, "*.") {
+		return SiteCacheEntry{}, errors.New("auto_purge is not for a wildcard: a change of one site would empty them all")
+	}
 	return r, nil
 }
 
@@ -742,6 +800,9 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 			return SiteCacheEntry{}, errors.New(siteCacheUnloadableMsg + "; turning caching on for it is refused — remove it first (or turn it off, which replaces it), or, if a newer version wrote it, upgrade")
 		}
 	}
+	if err := applySiteCachePreset(&merged, p.Preset); err != nil {
+		return SiteCacheEntry{}, err
+	}
 	applySiteCacheTierPatch(&merged.Static, p.Static)
 	applySiteCacheTierPatch(&merged.Micro, p.Micro)
 	if p.StrictCookies != nil {
@@ -752,6 +813,14 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 	}
 	if p.TrackingCookies != nil {
 		merged.TrackingCookies = append([]string(nil), (*p.TrackingCookies)...)
+	}
+	if p.AutoPurge != nil {
+		merged.AutoPurge = *p.AutoPurge
+	} else if !existed && p.Preset == "" && merged.Micro.Enabled && !strings.HasPrefix(h, "*.") {
+		// A new site with a lifetime a person would notice (operator, 2026-12-29).
+		if ttl, _ := parseCacheTTL(merged.Micro.TTL); ttl > time.Minute {
+			merged.AutoPurge = siteCacheAutoSaves
+		}
 	}
 	if !existed && !merged.Static.Enabled && !merged.Micro.Enabled &&
 		!(siteCacheTierPatchOff(p.Static) && siteCacheTierPatchOff(p.Micro)) {
@@ -778,11 +847,11 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 	prev, existed := s.entries[norm.Host]
 	if existed {
 		norm.CreatedAt = prev.CreatedAt
-		norm.Generation, norm.Purged = prev.Generation, prev.Purged
+		norm.Generation, norm.PageGeneration, norm.Purged = prev.Generation, prev.PageGeneration, prev.Purged
 		if (!prev.Static.Enabled && norm.Static.Enabled) ||
 			(!prev.Micro.Enabled && norm.Micro.Enabled && prev.Micro.Recipe != "") {
 			// A tier re-armed: start from a fresh key space (see Generation).
-			norm.Generation = s.nextGenerationLocked()
+			s.renewLocked(&norm)
 		} else if norm.Micro.Enabled &&
 			(!sameStringSlice(prev.TrackingCookies, norm.TrackingCookies) ||
 				(len(norm.TrackingCookies) > 0 && !sameStringSlice(prev.AuthCookies, norm.AuthCookies))) {
@@ -794,16 +863,13 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 			// TrackingCookies). Not when micro ends up off: its copies are no
 			// longer served, and re-enabling it starts a new generation
 			// anyway, so a bump would only empty the static tier's cache.
-			norm.Generation = s.nextGenerationLocked()
-		} else if norm.Micro.Enabled && prev.Micro.Enabled && siteCachePageLife(prev.Micro) != siteCachePageLife(norm.Micro) {
-			// A stored page keeps the lifetime it was stored with: a shorter one
-			// must count for the pages that are there, and those from before must
-			// not come back when it is made long again.
-			norm.Generation = s.nextGenerationLocked()
-		}
-		// A new generation is past every path's own.
-		if norm.Generation != prev.Generation {
-			norm.Purged = nil
+			s.renewLocked(&norm)
+		} else if norm.Micro.Enabled && prev.Micro.Enabled &&
+			(siteCachePageLife(prev.Micro) != siteCachePageLife(norm.Micro) || prev.Micro.Stale != norm.Micro.Stale) {
+			// A stored page keeps the times it was stored with: a shorter one must
+			// count for the pages that are there, and those from before must not
+			// come back when it is made long again.
+			norm.PageGeneration = s.nextGenerationLocked()
 		}
 		// Preserve the original opt-in attribution: an admin edit (nil scope →
 		// empty ScopeHosts) must not erase which tenant first enabled caching.
@@ -818,7 +884,7 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 		// policy gets a generation this host has never used (a remove + re-add
 		// must not bring the old one's cached objects back).
 		norm.CreatedAt = now
-		norm.Generation, norm.Purged = s.nextGenerationLocked(), nil
+		s.renewLocked(&norm)
 	}
 	norm.UpdatedAt = now
 	s.entries[norm.Host] = norm
@@ -900,7 +966,7 @@ func (s *siteCacheStore) Remove(host string) bool {
 // one becomes unreachable at the edge (and ages out). Returns the updated entry.
 func (s *siteCacheStore) Purge(host string) (SiteCacheEntry, bool) {
 	return s.purge(host, func(e *SiteCacheEntry, _ time.Time) {
-		e.Generation, e.Purged = s.nextGenerationLocked(), nil
+		s.renewLocked(e)
 	})
 }
 
@@ -918,8 +984,8 @@ func (s *siteCacheStore) purge(host string, bump func(*SiteCacheEntry, time.Time
 	}
 	prev := e
 	now := time.Now().UTC()
-	bump(&e, now)
 	e.UpdatedAt = now
+	bump(&e, now)
 	s.entries[h] = e
 	if err := s.saveLocked(); err != nil {
 		s.entries[h] = prev
@@ -940,7 +1006,7 @@ func (s *siteCacheStore) PurgeAll() int {
 	now := time.Now().UTC()
 	for h, e := range s.entries {
 		prev[h] = e
-		e.Generation, e.Purged = s.nextGenerationLocked(), nil
+		s.renewLocked(&e)
 		e.UpdatedAt = now
 		s.entries[h] = e
 	}
@@ -952,6 +1018,13 @@ func (s *siteCacheStore) PurgeAll() int {
 		return 0
 	}
 	return len(prev)
+}
+
+// renewLocked gives a site a new generation. The versions of its paths and its
+// pages are all older ones then, and go: one that stayed would name this policy, with
+// its present cookie lists, for copies stored under earlier ones.
+func (s *siteCacheStore) renewLocked(e *SiteCacheEntry) {
+	e.Generation, e.PageGeneration, e.Purged = s.nextGenerationLocked(), 0, nil
 }
 
 // nextGenerationLocked returns a generation the store has never issued or
@@ -999,6 +1072,7 @@ type CacheTierRow struct {
 	On     bool   `json:"on"`
 	Recipe string `json:"recipe,omitempty"`
 	TTL    string `json:"ttl,omitempty"`
+	Stale  string `json:"stale,omitempty"`
 }
 
 // CachePolicyRow is one vhost's policy as served to the edge on
@@ -1017,6 +1091,8 @@ type CachePolicyRow struct {
 	// TrackingCookies: the vhost's own tracking cookie names (cfm_cache.lua
 	// policy_tracking); only with the micro tier on.
 	TrackingCookies []string `json:"tracking_cookies,omitempty"`
+	// PageGeneration: the pages' version, when it is not the site's.
+	PageGeneration int64 `json:"page_gen,omitempty"`
 	// Purged: paths with a version of their own (site_cache_purge.go).
 	Purged []SiteCachePath `json:"purged,omitempty"`
 }
@@ -1058,16 +1134,76 @@ func (s *siteCacheStore) PolicyFeed() []CachePolicyRow {
 			row.Static = &CacheTierRow{On: true, Recipe: e.Static.Recipe, TTL: e.Static.TTL}
 		}
 		if e.Micro.Enabled {
-			row.Micro = &CacheTierRow{On: true, Recipe: e.Micro.Recipe, TTL: e.Micro.TTL}
+			row.Micro = &CacheTierRow{On: true, Recipe: e.Micro.Recipe, TTL: e.Micro.TTL, Stale: e.Micro.Stale}
+			row.PageGeneration = e.PageGeneration
 			row.TrackingCookies = e.TrackingCookies
 		}
 		if siteCacheArmed(e) {
 			row.Purged = e.Purged
 		}
 		out = append(out, row)
+		// www.x and x are one site: a row of either is the other's too.
+		if twin := s.twinLocked(entries, e); twin != "" {
+			row.Host = twin
+			out = append(out, row)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return siteCacheFeedLess(out[i].Host, out[j].Host) })
 	return out
+}
+
+// siteCacheTwin is the other of a site's two names, "" for a wildcard.
+func siteCacheTwin(h string) string {
+	if strings.HasPrefix(h, "*.") {
+		return ""
+	}
+	if bare, ok := strings.CutPrefix(h, "www."); ok {
+		if !strings.Contains(bare, ".") || net.ParseIP(bare) != nil {
+			return ""
+		}
+		return bare
+	}
+	if net.ParseIP(h) != nil || !strings.Contains(h, ".") || len(h)+4 > maxSiteCacheHostLen {
+		return ""
+	}
+	return "www." + h
+}
+
+// twinLocked is the other name e covers: that of an armed exact host, when
+// nothing stored says anything of that name (a row of its own, one this build
+// cannot load, or a wildcard over it). Caller holds s.mu; entries is
+// feedEntriesLocked's.
+func (s *siteCacheStore) twinLocked(entries map[string]SiteCacheEntry, e SiteCacheEntry) string {
+	t := siteCacheTwin(e.Host)
+	if t == "" || !siteCacheArmed(e) {
+		return ""
+	}
+	if _, own := entries[t]; own || s.hasFrozenLocked(t) {
+		return ""
+	}
+	for h := range entries {
+		if strings.HasPrefix(h, "*.") && strings.HasSuffix(t, h[1:]) {
+			return ""
+		}
+	}
+	return t
+}
+
+// Owner is the stored host whose row decides an edge key: itself, or the other
+// name of its site.
+func (s *siteCacheStore) Owner(key string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.ownerLocked(s.feedEntriesLocked(), key)
+}
+
+func (s *siteCacheStore) ownerLocked(entries map[string]SiteCacheEntry, key string) string {
+	if _, own := entries[key]; !own {
+		if e, ok := entries[siteCacheTwin(key)]; ok && s.twinLocked(entries, e) == key {
+			return e.Host
+		}
+	}
+	return key
 }
 
 // hasFrozenLocked reports whether a frozen row has host h. Caller holds s.mu.
@@ -1187,7 +1323,7 @@ func (s *siteCacheStore) ArmedKey(key string) bool {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	e, ok := s.entries[h]
+	e, ok := s.entries[s.ownerLocked(s.feedEntriesLocked(), h)]
 	return ok && siteCacheArmed(e)
 }
 
@@ -1252,6 +1388,9 @@ func (s *siteCacheStore) PolicyFor(host string) (string, SiteCacheEntry, bool) {
 	if e, exact := entries[h]; exact {
 		return h, e, true
 	}
+	if o := s.ownerLocked(entries, h); o != h {
+		return h, entries[o], true
+	}
 	var armedWild []string
 	for k, e := range entries {
 		if strings.HasPrefix(k, "*.") && siteCacheArmed(e) {
@@ -1274,6 +1413,24 @@ func (s *siteCacheStore) PolicyFor(host string) (string, SiteCacheEntry, bool) {
 		return "", SiteCacheEntry{}, false
 	}
 	return best, entries[best], true
+}
+
+// policyOf is PolicyFor's row in short, for each request the log reader books: at most
+// a second old, since with a row this build cannot load PolicyFor copies all of them.
+func (s *siteCacheStore) policyOf(host string, now time.Time) siteCacheDecided {
+	s.decidedMu.Lock()
+	defer s.decidedMu.Unlock()
+	if sec := now.Unix(); s.decided == nil || sec != s.decidedAt || len(s.decided) >= 10000 {
+		s.decidedAt, s.decided = sec, map[string]siteCacheDecided{}
+	}
+	d, ok := s.decided[host]
+	if !ok {
+		if _, e, found := s.PolicyFor(host); found {
+			d = siteCacheDecided{e.Host, e.Static.Enabled, e.Micro.Enabled}
+		}
+		s.decided[strings.Clone(host)] = d // (a key must not pin the log line)
+	}
+	return d
 }
 
 func (s *siteCacheStore) load() {
@@ -1343,6 +1500,9 @@ func (s *siteCacheStore) load() {
 		if norm.Generation > s.genHWM && norm.Generation < siteCacheMaxGeneration {
 			s.genHWM = norm.Generation
 		}
+		if norm.PageGeneration > s.genHWM {
+			s.genHWM = norm.PageGeneration
+		}
 		for _, p := range norm.Purged {
 			if p.Generation > s.genHWM && p.Generation < siteCacheMaxGeneration {
 				s.genHWM = p.Generation
@@ -1374,7 +1534,7 @@ func (s *siteCacheStore) load() {
 			continue
 		}
 		old := e.Generation
-		e.Generation = s.nextGenerationLocked()
+		s.renewLocked(&e)
 		s.entries[h] = e
 		rewrite = true
 		logging.Logf("[webdetector][site-cache] reissued generation %d for %q on load (a legacy or out-of-range value) (path=%s)", old, h, s.path)

@@ -453,6 +453,22 @@ from the header filter), any from 5 s to 24 h.
   MCP descriptions say so). Static TTL buckets and a forced
   `Cache-Control: public, immutable` were not built.
 
+### 5.4.1 Old copy, auto-purge, one row for two names (S4, 2026-12-29)
+
+- **`micro.stale`**: for so long after the lifetime whoever comes gets the old copy at once and the new page is fetched
+  behind (cfm-edge `cfm_cache_old_v1`). The fetch is a subrequest that shares the visitor's nginx variables,
+  so `micro_setcookie_filter` puts `$cfm_sc_unsafe` back to `"1"` each time it runs: what it said of
+  the copy must not let the fetched page's own cookie be stored. An answer that may not be
+  stored takes the old copy with it (§5.4). `proxy_cache_background_update` stays off for the
+  locations: only a vhost that asked has this.
+- **`auto_purge`** (`site_cache_autopurge.go`): `saves` or `orders`; the edge's `$cfm_cache_wrote` in the ingest line (`cw`).
+  It issues `page_generation`, the pages' version; the static files keep the site's. Whoever fakes a
+  save empties a cache at most once in 10 s, and is shown nothing.
+- **`www.x` and `x`** (`twinLocked`): the feed has a second row for the other name of an armed exact host, with the same
+  generation, unless something stored speaks of that name: a row of its own, one this build cannot load, or any
+  wildcard over it. Stats and history are the owner's row.
+- **History** (`site_cache_history.go`): counted from the ingest lines (`cs`, `cy`), by the hour for 48 hours and the UTC day for 30.
+
 ### 5.5 Open edge items
 
 1. **§5.5.1 Clearance-cookie ordering — CLOSED (2026-11-24).** Step 2b is a
@@ -736,6 +752,7 @@ match freezes on upgrade — fail closed until the name is fixed.
 | POST | `/api/v1/site-cache/set` | `requirePOST`; **merge**-upsert (host in body); scoped→own host only. One entry per vhost, so a single upsert replaces the add/update pair — the host is the immutable key. Only the fields present change (`{"host":"x","micro":{"ttl":"30s"}}` retunes one TTL and keeps the static tier and cookie settings; `enabled:false`, `strict_cookies:false` and an empty `auth_cookies` / `tracking_cookies` list are applied, JSON `null` keeps); a new host must enable a tier or turn BOTH tiers off (an opt-out, §6). `scope_hosts` comes from the token (§6) |
 | POST | `/api/v1/site-cache/remove?host=` | deletes the vhost's policy (host in the query, not the body); the host then follows a covering armed wildcard (§6 "Off vs remove") |
 | POST | `/api/v1/site-cache/purge?host=[&path=]` \| `?all=1` | per-vhost → `{"status":"ok","generation":N}`; `?all=1` (admin only) → `{"status":"ok","purged":N}` (N counts opt-out entries too) |
+| GET  | `/api/v1/site-cache/history[?host=][&hours=1..720]` | what the cache gave, per site, tier, people and bots (§5.4.1); scope as stats; `?host=` adds `points` |
 | GET  | `/api/v1/site-cache/stats[?host=]` | per-vhost cache stats (§11) → `{rows:[…]}`, scope-filtered (own vhosts / all); `?host=` resolves like the edge (§11.3) |
 
 Prefix `site-cache` added to `SharedAPIPrefixes()` so the shared apiserver

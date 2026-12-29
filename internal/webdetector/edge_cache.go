@@ -53,7 +53,8 @@ type edgeCacheState struct {
 var edgeCache edgeCacheState
 
 // edgeCacheRows is the file but for its first line, and what has no form in it. A line's
-// letters: h a host, a its session cookies, t its tracking cookies, p its purged paths. cfm-edge caches nothing for
+// letters: h a host, a its session cookies, t its tracking cookies, p its purged paths,
+// o how long an old page may still be given, v its pages' own version. cfm-edge caches nothing for
 // a host with a letter it does not know, so a new kind of limit needs only a new letter.
 func edgeCacheRows(rows []CachePolicyRow) (out []byte, left []string) {
 	var b bytes.Buffer
@@ -90,6 +91,14 @@ func edgeCacheRows(rows []CachePolicyRow) (out []byte, left []string) {
 		}
 		add("a", r.AuthCookies)
 		add("t", r.TrackingCookies)
+		if r.Micro != nil && r.Micro.On {
+			if old, _ := parseCacheTTL(r.Micro.Stale); old > 0 {
+				fmt.Fprintf(&names, "o %d\n", int64(old/time.Second))
+			}
+			if r.PageGeneration > 0 {
+				fmt.Fprintf(&names, "v %d\n", r.PageGeneration)
+			}
+		}
 		for _, p := range r.Purged {
 			fmt.Fprintf(&names, "p %d %s\n", p.Generation, p.Path)
 		}

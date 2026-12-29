@@ -42,7 +42,7 @@ func siteCachePurgePath(host, in string) (path string, all bool, err error) {
 	}
 	if scheme, rest, ok := strings.Cut(s, "://"); ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
 		of, p, _ := strings.Cut(rest, "/")
-		if h, of := siteCacheCanonHost(host), siteCacheCanonHost(of); of != h && !(strings.HasPrefix(h, "*.") && strings.HasSuffix(of, h[1:])) {
+		if h, of := siteCacheCanonHost(host), siteCacheCanonHost(of); of != h && of != siteCacheTwin(h) && !(strings.HasPrefix(h, "*.") && strings.HasSuffix(of, h[1:])) {
 			return "", false, fmt.Errorf("the URL is of %s, not of %s", siteCacheAuditClip(of, 64), h)
 		}
 		s = "/" + p
@@ -126,7 +126,7 @@ func (s *siteCacheStore) PurgePath(host, path string) (SiteCacheEntry, bool) {
 			}
 		}
 		if len(kept) >= maxSiteCachePaths {
-			e.Generation, e.Purged = s.nextGenerationLocked(), nil
+			s.renewLocked(e)
 			return
 		}
 		e.Purged = append(kept, SiteCachePath{Path: path, Generation: s.nextGenerationLocked()})

@@ -128,6 +128,11 @@ type LogRec struct {
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
+	// CacheStatus / CacheWhy / CacheWrote: the Site Cache's part of the line
+	// (ingest_ext.go cs, cy, cw; site_cache_history.go).
+	CacheStatus byte
+	CacheWhy    string
+	CacheWrote  int8
 	// HdrOrder / HdrOrderN: the header order's hash and count on a GET for
 	// a page (hdrorder_readings.go, step 6); HdrOrderN 0 = not reported.
 	HdrOrder  uint32
@@ -193,6 +198,11 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 	if rt > 10000 {
 		rt = rt / 1_000_000.0
 	}
+	if ext.CacheStatus == 's' {
+		// An old copy, given at once: nginx logs the request when the fetch
+		// behind it ends, which its visitor did not wait for.
+		rt = 0
+	}
 	ut := parseUpstreamTime(f[9])
 
 	return LogRec{
@@ -214,6 +224,9 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Bypass:       bypass,
 		Auth:         auth,
 		Form:         form,
+		CacheStatus:  ext.CacheStatus,
+		CacheWhy:     ext.CacheWhy,
+		CacheWrote:   ext.CacheWrote,
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 		ConnReq:      ext.ConnReq,
 		TLSResumed:   ext.TLSResumed,
@@ -954,6 +967,7 @@ func NewEngine(cfg Config) *Engine {
 	e.trafficRules = newTrafficRuleStore(cfg.TrafficRulesStorePath)
 	e.challengeAccess = newChallengeAccessStore(cfg.ChallengeAccessStorePath)
 	e.siteCache = newSiteCacheStore(cfg.SiteCacheStorePath)
+	siteCacheAuto.use(e.siteCache)
 	e.siteCacheStats = newSiteCacheStatsStore()
 	e.uaEmergency = NewUAEmergencyStore(cfg.UAEmergencyStorePath, cfg.UAEmergencyAuditLog)
 	// manual from api webtop challenge add// — init loads any persisted manual
@@ -1976,6 +1990,7 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	// samples must feed no counter (403 / 404 / 40x, malpath, the vhost-wide
 	// signals), or it ends in a ban or a vhost challenge for everyone.
 	if e.isWAFTestIP(rec.IP) {
+		e.noteWrote(rec.Host, rec.CacheWrote) // (but a save from there is one)
 		return
 	}
 	// The traffic mix counts every request, before any exemption below
@@ -2026,6 +2041,8 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if rec.Pixel {
 		return
 	}
+	// What the Site Cache gave, and a save that empties a site's pages. Own locks.
+	e.noteSiteCache(&rec)
 	wpLogin := false
 	if rec.Auth != "" {
 		if af, ok := parseAuthField(rec.Auth); ok {

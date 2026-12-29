@@ -143,8 +143,8 @@ func TestSiteCachePurgeOfPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		now, _ := s.Get("a.test")
-		if (now.Generation != before.Generation) != x.new || x.new && now.Purged != nil {
-			t.Errorf("%s: %d after %d, %v", x.ttl, now.Generation, before.Generation, now.Purged)
+		if (now.PageGeneration != before.PageGeneration) != x.new || now.Generation != before.Generation || len(now.Purged) != 3 {
+			t.Errorf("%s: %+v after %+v", x.ttl, now, before)
 		}
 		before = now
 	}

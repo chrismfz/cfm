@@ -219,7 +219,7 @@ func TestSiteCacheStore_PolicyFeed(t *testing.T) {
 	}
 
 	feed := s.PolicyFeed()
-	if len(feed) != 1 {
+	if len(feed) != 2 || feed[1].Host != "www.on.com" { // (the other name of its site)
 		t.Fatalf("feed should contain only vhosts with an enabled tier, got %d: %+v", len(feed), feed)
 	}
 	row := feed[0]
@@ -356,8 +356,8 @@ func TestSiteCacheStore_ApplyMerges(t *testing.T) {
 	if !got.StrictCookies || len(got.AuthCookies) != 1 || got.AuthCookies[0] != "my_session" {
 		t.Fatalf("cookie settings were reset by a TTL retune: strict=%v auth=%v", got.StrictCookies, got.AuthCookies)
 	}
-	if got.Generation <= created.Generation || !got.CreatedAt.Equal(created.CreatedAt) {
-		t.Fatal("another TTL is a new generation (the stored pages have the old one), and changes no CreatedAt")
+	if got.Generation != created.Generation || got.PageGeneration <= created.Generation || !got.CreatedAt.Equal(created.CreatedAt) {
+		t.Fatal("another TTL is a new generation of the pages (the stored pages have the old one), and changes no CreatedAt")
 	}
 
 	// Explicit values ARE applied: disable a tier (recipe kept), strict off,
@@ -445,7 +445,7 @@ func TestSiteCacheStore_PolicyFeedOptOutAndOrder(t *testing.T) {
 	for _, r := range feed {
 		hosts = append(hosts, r.Host)
 	}
-	want := []string{"a.com", "b.com", "tenant.example.com", "*.shop.example.com", "*.example.com"}
+	want := []string{"a.com", "b.com", "tenant.example.com", "www.a.com", "www.b.com", "*.shop.example.com", "*.example.com"}
 	if strings.Join(hosts, " ") != strings.Join(want, " ") {
 		t.Fatalf("feed order = %v, want %v", hosts, want)
 	}
@@ -640,7 +640,7 @@ func TestSiteCacheStore_RearmIssuesFreshGeneration(t *testing.T) {
 	}
 	g0 := gen()
 	apply(SiteCachePatch{Micro: &SiteCacheTierPatch{TTL: strPtr("30s")}})
-	if gen() <= g0 {
+	if e, _ := s.Get("a.com"); e.PageGeneration <= g0 || gen() != g0 {
 		t.Fatal("a TTL change left the pages stored with the old one")
 	}
 	g0 = gen()

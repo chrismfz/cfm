@@ -27,6 +27,10 @@ import {
   ttlError,
   microSeconds,
   durationText,
+  PRESETS,
+  presetName,
+  historyView,
+  bytesText,
   purgePathError,
   runsAsStored,
   cookieNameError,
@@ -449,4 +453,33 @@ test("tracking cookies in the form: patch, validation, generation warning", () =
   const nf = { ...emptyForm(), host: "b.com", microOn: true, trackingCookies: "_clck" };
   assert.deepEqual(buildPatch(nf).tracking_cookies, ["_clck"]);
   assert.equal(buildPatch({ ...nf, trackingCookies: "" }).tracking_cookies, undefined);
+});
+
+test("old copy, auto-purge and presets in a patch", () => {
+  const f = { ...emptyForm(), host: "a.com", microOn: true, microTTL: "5m" };
+  assert.deepEqual(buildPatch(f), { host: "a.com", micro: { enabled: true, recipe: "micro_safe", ttl: "5m" } }, "what is not said is the daemon's");
+  const g = { ...f, microStale: "1H", autoPurge: "orders" };
+  assert.deepEqual(buildPatch(g), { host: "a.com", micro: { enabled: true, recipe: "micro_safe", ttl: "5m", stale: "1h" }, auto_purge: "orders" });
+  assert.ok(!("auto_purge" in buildPatch({ ...g, host: "*.a.com" })), "never for a wildcard");
+  const stored = { host: "a.com", static: { enabled: false }, micro: { enabled: true, recipe: "micro_safe", ttl: "5m", stale: "1h" }, auto_purge: "saves" };
+  assert.deepEqual(buildPatch(formFromEntry(stored), stored), { host: "a.com" }, "nothing changed, nothing sent");
+  assert.deepEqual(buildPatch({ ...formFromEntry(stored), microStale: "", autoPurge: "off" }, stored), { host: "a.com", micro: { stale: "" }, auto_purge: "off" });
+  for (const [stale, bad] of [["", false], ["1h", false], ["24h", true], ["4s", true], ["x", true], ["23h", false]]) {
+    assert.equal(validateForm({ ...f, microStale: stale }).errors.length > 0, bad, stale);
+  }
+  assert.equal(presetName({ ttl: "300s", stale: "60m", autoPurge: "saves" }), "normal");
+  assert.equal(presetName({ ttl: "1m", stale: "", autoPurge: "off" }), "safe");
+  assert.equal(presetName({ ttl: "7s", stale: "", autoPurge: "" }), "");
+  assert.equal(Object.keys(PRESETS).length, 4);
+  const [row] = buildRows([{ ...stored, generation: 1e12 + 5, page_generation: 1e12 + 9 }], []);
+  assert.equal(row.generation, 1e12 + 9);
+});
+
+test("a site's numbers", () => {
+  const v = historyView({ host: "a.com", auto_purges: 2, static: { people: { copy: 5 }, bots: { copy: 1 }, bytes: 500, saved_seconds: null },
+    pages: { people: { copy: 3, old: 1, fetched: 4, passed: 2 }, bots: { copy: 0, fetched: 7 }, bytes: 1000, people_copy_pct: 40, saved_seconds: 3.5, why: { auth: 2, zz: 1 } } });
+  assert.deepEqual(v, { host: "a.com", peopleCopies: 4, peopleOld: 1, peopleAll: 10, peoplePct: 40, botCopies: 0, botAll: 7, staticCopies: 6,
+    bytes: 1500, seconds: 3.5, purges: 2, why: ["logged in, or a cart: 2", "zz: 1"] });
+  assert.equal(historyView({ host: "b.com" }).seconds, null, "not measured is not 0");
+  assert.deepEqual([500, 2.5e6, 3e9].map(bytesText), ["1 kB", "2.5 MB", "3.0 GB"]);
 });

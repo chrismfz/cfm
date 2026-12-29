@@ -27,11 +27,14 @@ package webdetector
 import (
 	"bytes"
 	"cfm/internal/clihelp"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -93,9 +96,11 @@ func runSiteCacheWebTop(baseURL string, args []string) error {
 		return runSiteCachePurge(baseURL, args[1:])
 	case "stats":
 		return runSiteCacheStats(baseURL, args[1:])
+	case "history":
+		return runSiteCacheHistory(baseURL, args[1:])
 	default:
 		printSiteCacheHelp()
-		return fmt.Errorf("unknown site-cache subcommand %q (use list|get|set|off|remove|purge|stats)", args[0])
+		return fmt.Errorf("unknown site-cache subcommand %q (use list|get|set|off|remove|purge|stats|history)", args[0])
 	}
 }
 
@@ -121,7 +126,9 @@ Usage:
   cfm webtop site-cache purge <vhost>                 invalidate a vhost's cache
   cfm webtop site-cache purge <vhost> /a/page         one path of it, with any query ('/a/*': all below)
   cfm webtop site-cache purge --all                   invalidate ALL vhosts (admin only)
-  cfm webtop site-cache stats [vhost]                 per-vhost HIT/MISS/hit-ratio
+  cfm webtop site-cache stats [vhost]                 per-vhost HIT/MISS/hit-ratio since the edge started
+  cfm webtop site-cache history [vhost] [--hours N]   what the cache gave: people and bots, what it
+                                                      saved, why not (24 h; up to 720 = 30 days)
 
 set flags (set changes ONLY the flags you pass; the rest of the policy is kept;
 turning static on, or re-enabling micro, starts the vhost from an empty cache):
@@ -133,6 +140,14 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
                          the origin's Cache-Control/Expires, 1h fallback)
   --micro-ttl  D         micro TTL (s/m/h/d), any from 5s to 24h; empty = 5s (the recipe
                          name does not set it)
+  --micro-stale D        for this long after the TTL a visitor gets the old copy at once, and
+                         a new one is fetched behind it (off: none; at most 24h with the TTL)
+  --auto-purge WHEN      empty the site's pages when its owner saves a change (saves), or an
+                         order comes in too (orders), or never (off). WordPress and WooCommerce;
+                         a new site with a TTL over 1 minute has saves. Not for a wildcard
+  --preset NAME          the micro tier, its times and the auto-purge at once: safe (60s),
+                         normal (5m, old copy 1h, saves), shop (the same, orders),
+                         long (1h, old copy 6h, saves). Other flags win over it
   --strict-cookies       micro: bypass on ANY cookie not on the ignore list
                          (analytics / consent / cfm_*) — max safety, less cache
   --no-strict-cookies    back to the named auth-cookie allowlist (the default)
@@ -217,7 +232,70 @@ func siteCacheTierCLI(t SiteCacheTier) string {
 	if t.TTL != "" {
 		s += "/" + t.TTL
 	}
+	if t.Stale != "" {
+		s += "+" + t.Stale + " old"
+	}
 	return s
+}
+
+func runSiteCacheHistory(baseURL string, args []string) error {
+	const usage = "usage: cfm webtop site-cache history [vhost] [--hours N]"
+	q := url.Values{}
+	for i := 0; i < len(args); i++ {
+		if v, ok := strings.CutPrefix(args[i], "--hours"); ok {
+			if v = strings.TrimPrefix(v, "="); v == "" && i+1 < len(args) {
+				i++
+				v = args[i]
+			}
+			q.Set("hours", v)
+			continue
+		}
+		host, ok, err := cliExistingHostArg(args[i], usage)
+		if !ok {
+			return err
+		}
+		q.Set("host", host)
+	}
+	resp, err := clihttp.Get(strings.TrimRight(baseURL, "/") + "/api/v1/site-cache/history?" + q.Encode())
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("site-cache history HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var payload struct {
+		Hours int                   `json:"hours"`
+		Rows  []SiteCacheHistoryRow `json:"rows"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return fmt.Errorf("site-cache history: server returned non-JSON (%d bytes)", len(body))
+	}
+	fmt.Printf("The last %d hours. Copies of all the pages asked for:\n", payload.Hours)
+	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "VHOST\tPEOPLE\t%\tBOTS\tSTATIC\tMB\tSITE TIME\tAUTO-PURGES\tWHY NOT")
+	for _, r := range payload.Rows {
+		of := func(c SiteCacheCounts) string {
+			return fmt.Sprintf("%d/%d", c.Copy+c.Old, c.Copy+c.Old+c.Fetched+c.Passed)
+		}
+		pct, saved := "-", "-"
+		if r.Pages.CopyPct != nil {
+			pct = fmt.Sprintf("%.1f", *r.Pages.CopyPct)
+		}
+		if r.Pages.SavedSeconds != nil {
+			saved = fmt.Sprintf("%.0fs", *r.Pages.SavedSeconds)
+		}
+		whys := slices.SortedFunc(maps.Keys(r.Pages.Why), func(a, b string) int {
+			return cmp.Or(r.Pages.Why[b]-r.Pages.Why[a], strings.Compare(a, b))
+		})
+		for i, y := range whys {
+			whys[i] = fmt.Sprintf("%s:%d", y, r.Pages.Why[y])
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%s\t%d\t%s\n", r.Host, of(r.Pages.People), pct, of(r.Pages.Bots),
+			r.Static.copies(), (r.Pages.Bytes+r.Static.Bytes)/1e6, saved, r.Purges, strings.Join(whys[:min(3, len(whys))], " "))
+	}
+	return w.Flush()
 }
 
 func runSiteCacheStats(baseURL string, args []string) error {
@@ -384,7 +462,7 @@ func parseSiteCacheSetFlags(host string, flags []string) (SiteCachePatch, error)
 			return nil
 		}
 		switch name {
-		case "--static", "--micro", "--static-ttl", "--micro-ttl":
+		case "--static", "--micro", "--static-ttl", "--micro-ttl", "--micro-stale", "--auto-purge", "--preset":
 			v, err := takeVal()
 			if err != nil {
 				return SiteCachePatch{}, err
@@ -401,6 +479,12 @@ func parseSiteCacheSetFlags(host string, flags []string) (SiteCachePatch, error)
 				tier(&p.Static).TTL = &v
 			case "--micro-ttl":
 				tier(&p.Micro).TTL = &v
+			case "--micro-stale":
+				tier(&p.Micro).Stale = &v // ("off": none)
+			case "--auto-purge":
+				p.AutoPurge = &v
+			case "--preset":
+				p.Preset = v
 			}
 		case "--strict-cookies", "--no-strict-cookies":
 			if err := noValue(); err != nil {

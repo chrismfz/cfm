@@ -132,6 +132,14 @@ export function ttlError(v) {
   return Number.isNaN(parseTTLSeconds(s)) ? `invalid TTL "${s}": use a number and a unit s/m/h/d, e.g. 5s` : "";
 }
 
+// The presets of the page tier (site_cache_autopurge.go siteCachePresets; pinned by a Go test).
+export const PRESETS = Object.freeze({
+  safe: { ttl: "60s", stale: "", autoPurge: "" },
+  normal: { ttl: "5m", stale: "1h", autoPurge: "saves" },
+  shop: { ttl: "5m", stale: "1h", autoPurge: "orders" },
+  long: { ttl: "1h", stale: "6h", autoPurge: "saves" },
+});
+
 // microSeconds mirrors cfm_cache.lua micro_seconds: the edge reads
 // "[+]<n><unit>" (a bare number or inner spaces too) as 5 s to 24 h, and
 // anything empty / unparseable / <= 0 as 5 s.
@@ -158,6 +166,52 @@ export function durationText(secs) {
   if (secs >= 3600 && secs % 3600 === 0) return `${secs / 3600} h`;
   if (secs >= 120 && secs % 60 === 0) return `${secs / 60} min`;
   return `${secs} s`;
+}
+
+// presetName: the preset a form's or a row's times are, "" for none.
+export function presetName({ ttl, stale, autoPurge }) {
+  const same = (a, b) => (a ? parseTTLSeconds(a) : 0) === (b ? parseTTLSeconds(b) : 0);
+  const off = (v) => (v === "off" || v === "default" ? "" : v || "");
+  return Object.keys(PRESETS).find((k) => same(PRESETS[k].ttl, ttl) && same(PRESETS[k].stale, stale) && PRESETS[k].autoPurge === off(autoPurge)) || "";
+}
+
+// historyView: a site's row of GET v1/site-cache/history for the table.
+export function historyView(row) {
+  const pages = (row && row.pages) || {};
+  const st = (row && row.static) || {};
+  const people = pages.people || {};
+  const n = (c) => Number((c && c.copy) || 0) + Number((c && c.old) || 0);
+  const why = Object.entries(pages.why || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return {
+    host: String((row && row.host) || ""),
+    peopleCopies: n(people),
+    peopleOld: Number(people.old || 0),
+    peopleAll: n(people) + Number(people.fetched || 0) + Number(people.passed || 0),
+    peoplePct: pages.people_copy_pct == null ? null : Number(pages.people_copy_pct),
+    botCopies: n(pages.bots),
+    botAll: n(pages.bots) + Number((pages.bots && pages.bots.fetched) || 0) + Number((pages.bots && pages.bots.passed) || 0),
+    staticCopies: n(st.people) + n(st.bots),
+    bytes: Number(pages.bytes || 0) + Number(st.bytes || 0),
+    seconds: pages.saved_seconds == null && st.saved_seconds == null ? null : Number(pages.saved_seconds || 0) + Number(st.saved_seconds || 0),
+    purges: Number((row && row.auto_purges) || 0),
+    why: why.slice(0, 4).map(([w, c]) => `${whyText(w)}: ${c}`),
+  };
+}
+
+const WHY = Object.freeze({
+  auth: "logged in, or a cart", strict: "a cookie (strict)", authorization: "a password", method: "not a GET",
+  path: "an admin or API path", "uncacheable/setcookie": "the page sets a cookie", "uncacheable/status": "not a 200",
+  "uncacheable/cache-control": "the site says private",
+});
+export function whyText(w) {
+  return WHY[w] || String(w);
+}
+
+export function bytesText(b) {
+  const n = Number(b) || 0;
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
+  return `${Math.round(n / 1e3)} kB`;
 }
 
 // purgePathError: why a path to purge is not one (site_cache_purge.go has the
@@ -321,6 +375,7 @@ function tierOf(entry, kind) {
     enabled: Boolean(t && t.enabled),
     recipe: String((t && t.recipe) || ""),
     ttl: String((t && t.ttl) || ""),
+    stale: String((t && t.stale) || ""),
   };
 }
 
@@ -338,6 +393,10 @@ export function emptyForm() {
     microOn: false,
     microRecipe: "micro_safe",
     microTTL: "5s",
+    microStale: "",
+    // "default": not sent, the daemon decides (a new site with a TTL over a
+    // minute: "saves").
+    autoPurge: "default",
     strictCookies: false,
     authCookies: "",
     trackingCookies: "",
@@ -356,6 +415,8 @@ export function formFromEntry(entry) {
     // No stored TTL runs at 5 s (the least) at the edge, so the
     // form shows (and a save sends) exactly that.
     microTTL: mi.ttl || "5s",
+    microStale: mi.stale,
+    autoPurge: String((entry && entry.auto_purge) || "") || "off",
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: ((entry && entry.auth_cookies) || []).join(", "),
     trackingCookies: ((entry && entry.tracking_cookies) || []).join(", "),
@@ -392,7 +453,11 @@ export function buildPatch(form, original = null) {
       patch.micro = { enabled: false };
     }
     if (f.staticOn) patch.static = { enabled: true, recipe: f.staticRecipe };
-    if (f.microOn) patch.micro = { enabled: true, recipe: f.microRecipe, ttl: normTTL(f.microTTL) };
+    if (f.microOn) {
+      patch.micro = { enabled: true, recipe: f.microRecipe, ttl: normTTL(f.microTTL) };
+      if (normTTL(f.microStale)) patch.micro.stale = normTTL(f.microStale);
+      if (f.autoPurge !== "default" && !isWildcard(patch.host)) patch.auto_purge = f.autoPurge;
+    }
     if (f.strictCookies) patch.strict_cookies = true;
     if (cookies.length) patch.auth_cookies = cookies;
     if (tracking.length) patch.tracking_cookies = tracking;
@@ -408,6 +473,8 @@ export function buildPatch(form, original = null) {
   if (f.microOn) {
     if (!o.microOn || f.microRecipe !== o.microRecipe) mi.recipe = f.microRecipe;
     if (!o.microOn || normTTL(f.microTTL) !== normTTL(o.microTTL)) mi.ttl = normTTL(f.microTTL);
+    if (normTTL(f.microStale) !== normTTL(o.microStale)) mi.stale = normTTL(f.microStale);
+    if (f.autoPurge !== "default" && f.autoPurge !== o.autoPurge && !isWildcard(patch.host)) patch.auto_purge = f.autoPurge;
   }
   if (Object.keys(mi).length) patch.micro = mi;
   if (Boolean(f.strictCookies) !== o.strictCookies) patch.strict_cookies = Boolean(f.strictCookies);
@@ -452,7 +519,15 @@ export function validateForm(form, { original = null, inScope = () => true, exis
     if (terr) errors.push(`Micro TTL: ${terr}.`);
     else if (!String(f.microTTL || "").trim()) warnings.push("Micro TTL is empty: the edge runs it at 5 s.");
     else if (!runsAsStored(f.microTTL)) warnings.push(`Micro TTL ${String(f.microTTL).trim()}: the edge takes 5 s to 24 h, so it runs as ${durationText(microSeconds(String(f.microTTL)))}.`);
-    else if (microSeconds(String(f.microTTL)) > 300) warnings.push("Micro TTL over 5 minutes: visitors see a change of the site only then, or after a purge.");
+    else if (microSeconds(String(f.microTTL)) > 300) warnings.push("Micro TTL over 5 minutes: visitors see a change of the site only then, or after a purge (an auto-purge does not see a change by cron, the command line or admin-ajax.php).");
+    const old = String(f.microStale || "").trim();
+    if (old) {
+      const oerr = ttlError(old);
+      const secs = parseTTLSeconds(old);
+      if (oerr) errors.push(`Old copy: ${oerr}.`);
+      else if (!(secs >= MICRO_MIN) || secs + (terr ? 0 : microSeconds(String(f.microTTL || ""))) > MICRO_MAX) errors.push("Old copy: from 5 s, and at most 24 h together with the TTL.");
+    }
+    if (!["default", "off", "saves", "orders"].includes(f.autoPurge)) errors.push("Auto-purge: off, saves or orders.");
     if (f.microRecipe === "fullpage_advanced") warnings.push("full-page advanced is a label only: the TTL says how long.");
   }
   const cookies = parseAuthCookies(f.authCookies);
@@ -490,7 +565,7 @@ export function validateForm(form, { original = null, inScope = () => true, exis
     const st = tierOf(original, "static");
     const mi = tierOf(original, "micro");
     if (!st.enabled && f.staticOn) warnings.push("Turning the static tier on starts this vhost from an empty cache (a new generation) for both tiers.");
-    if (mi.enabled && f.microOn && microSeconds(mi.ttl) !== microSeconds(String(f.microTTL || ""))) warnings.push("Another micro TTL starts this vhost from an empty cache (a new generation): a stored page keeps the one it was stored with.");
+    if (mi.enabled && f.microOn && (microSeconds(mi.ttl) !== microSeconds(String(f.microTTL || "")) || normTTL(mi.stale) !== normTTL(f.microStale))) warnings.push("Another micro TTL or old-copy time starts this vhost's pages from an empty cache: a stored page keeps the ones it was stored with.");
     if (!mi.enabled && f.microOn && mi.recipe) warnings.push("Re-enabling the micro tier starts this vhost from an empty cache (a new generation) for both tiers.");
   } else if (!herr && (unloadable || []).some((u) => canonHost(u) === host)) {
     errors.push(`${host} has a stored policy this version cannot read: use Turn off or Delete in the list.`);
@@ -538,11 +613,15 @@ export function rowView(entry, stats) {
     microRecipe: mi.recipe,
     microTTL: mi.ttl,
     microSecs: microSeconds(mi.ttl),
+    microStale: mi.stale,
+    autoPurge: String((entry && entry.auto_purge) || ""),
+    purged: (entry && entry.purged) || [],
     optOut: !st.enabled && !mi.enabled,
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: (entry && entry.auth_cookies) || [],
     trackingCookies: (entry && entry.tracking_cookies) || [],
-    generation: Number((entry && entry.generation) || 0),
+    // since when: the pages' own version counts too (an auto-purge)
+    generation: Math.max(Number((entry && entry.generation) || 0), Number((entry && entry.page_generation) || 0)),
     updatedMs: Number.isNaN(updated) ? 0 : updated,
     stats: s,
     hitPct: s && s.cacheable_total > 0 ? Number(s.hit_ratio_pct) : null,

@@ -306,6 +306,27 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
 - **Per-tier totals** (`cfm_static`, `cfm_micro`) are in the admin JSON
   `/cfm-admin/lua-stats` under `cache.zones`. They sum the armed vhosts only.
 
+## 5a. Longer lifetimes: presets, old copy, auto-purge
+
+```bash
+cfm webtop site-cache set shop.example --preset normal     # 5 min, old copy up to 1 h, auto-purge on a save
+cfm webtop site-cache set shop.example --micro-ttl 10m --micro-stale 30m --auto-purge orders
+cfm webtop site-cache history shop.example --hours 48      # people / bots, what it saved, why not
+```
+
+| Preset | TTL | Old copy after it | Auto-purge |
+|---|---|---|---|
+| `safe` | 60 s | none | off |
+| `normal` | 5 min | 1 h | saves |
+| `shop` | 5 min | 1 h | orders (saves too) |
+| `long` | 1 h | 6 h | saves |
+
+- **How old can a page be?** The two times together: what auto-purge does not see (cron, imports, the
+  command line, `admin-ajax.php`, apps other than WordPress) shows only then, or after a purge.
+- Check one save: change a page, then `history` shows one more auto-purge, and an anonymous request the change.
+- A vhost that existed before 2026-12-29 has none of this until someone sets it.
+- `x` and `www.x` are one policy unless both have one.
+
 ## 6. Purge
 
 ```bash
