@@ -524,8 +524,8 @@ worker (`/__ssl_debug?waf_set=<the file's sha256, first 12 hex>&waf_ids=<its
 ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
 `waf_engine` must be there. One that is not runs only where it still has a Lua, which reads
-the first 32 KB of a body. Those without do not run at all: 38 rules on the path,
-the headers and the query (`docs/waf.md` lists them), 614, and (logonly) 427, 428 and 441 to 443; and 426 (logonly) reads no upload past them.
+the first 32 KB of a body. Those without do not run at all: 66 rules on the path, the headers,
+the query and the start of a body (`docs/waf.md` lists them), 614, and (logonly) 427, 428 and 441 to 443; and 426 (logonly) reads no upload past them.
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;
 - all of them loaded, and the engine had no answer for a reason of ours: `warn`. The edge counts
