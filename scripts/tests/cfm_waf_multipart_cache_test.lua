@@ -45,7 +45,6 @@ local function snap(det, body, ct)
     table.concat(keys, ";"),
     table.concat(det.php_file_names(body, ct), ","),
     tostring(det.php_multipart_joined(body, ct)),
-    tostring(det.detect_upload_filename(body, h)),
   }, " / ")
 end
 
@@ -74,7 +73,7 @@ for round = 1, 2 do
   end
 end
 -- the cases differ from each other, or the test proves nothing
-if not want[7]:find(" / true / ", 1, true) then failed = failed + 1; print("FAIL: case C took no rescue read") end
+if not want[7]:find(" / true$") then failed = failed + 1; print("FAIL: case C took no rescue read") end
 if want[1] == want[2] or want[1] == want[4] then failed = failed + 1; print("FAIL: cases not distinct") end
 if failed > 0 then print(failed .. " failure(s)"); os.exit(1) end
 print("cfm_waf_multipart_cache_test: ok")

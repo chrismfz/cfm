@@ -6,7 +6,9 @@
 --   without the key leaves the shipped default, block (since 2026-12-22);
 -- - 402 still owns the two multipart/form-data shapes PHP leaves in
 --   php://input (an empty first Content-Type line, no boundary), and 416's
---   leg takes multipart/mixed and /related (measured on virgo, 2026-12-21).
+--   leg takes multipart/mixed and /related (measured on virgo, 2026-12-21);
+-- - the word "lua" as native_source takes neither from the engine.
+-- What the engine says of the bodies is cfm-edge's to test (modules/cfm_waf/tests).
 
 _G.ngx = {
   now = function() return 1000 end, decode_base64 = function(_) return nil end,
@@ -20,6 +22,13 @@ local function load_waf(config)
   return require("cfm_waf")
 end
 local waf = load_waf({ block_ttl_sec = 77 })
+local PHP, UPLOAD = { 416, "PHP_FILE" }, { 402, "UPLOAD_PHP_TAG" }
+dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+  local ct = q.headers["content-type"]
+  if type(ct) == "table" then ct = ct[2] end
+  if q.method == "POST" and ct:find("multipart/form-data", 1, true) then return { PHP, UPLOAD } end
+  return { PHP }
+end)
 
 local fails = 0
 local function check(cond, msg)
@@ -69,6 +78,10 @@ _, reason, _, _, _, rid = waf.check(upload("multipart/mixed; boundary=x"))
 check(rid ~= 416, "the leg disabled (got " .. tostring(reason) .. ")")
 _, _, _, action, _, rid = waf.check(upload("application/octet-stream"))
 check(rid == 416 and action == "block", "the leg disabled: the rest of 416 blocks (got " .. tostring(action) .. ")")
+
+waf = load_waf({ native_source = "lua" })
+_, reason, _, action, _, rid = waf.check(upload("application/octet-stream"))
+check(rid == 416 and action == "block", "native_source = lua: 416 has no Lua to go back to (got " .. tostring(reason) .. ")")
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

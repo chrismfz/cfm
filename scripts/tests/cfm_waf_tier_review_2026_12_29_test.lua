@@ -53,6 +53,8 @@ dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
   if e.query:find("\1", 1, true) then list[#list + 1] = { 601, "CTRL_CHARS" } end
   if e.query:find("rentry.co/", 1, true) then list[#list + 1] = { 702, "RENTRY" } end
   if e.query:find("transfer.sh/", 1, true) then list[#list + 1] = { 702, "TRANSFER_SH" } end
+  if e.body:find("system($_GET", 1, true) then list[#list + 1] = { 404, "RAW_SYSTEM" } end
+  if e.body:find("(9).(1)^", 1, true) then list[#list + 1] = { 439, "NUMERIC_XOR_OBFUSCATION" } end
   if e.body:find("rentry.co", 1, true) then list[#list + 1] = { 702, "RENTRY_BODY" } end
   return list
 end)

@@ -3,11 +3,11 @@
 -- 404's 2 KB head scored nothing.
 --
 -- The positives rebuild what passed the edge on the fleet:
---   * apolymanseisantoniou.gr (orion, 2026-11-15): a plugin-editor save
+--   * a site (orion, 2026-11-15): a plugin-editor save
 --     (admin-ajax action=edit-theme-plugin-file) whose newcontent carried, at
 --     line 32 of the plugin, `$a = $_SERVER; … eval\n($a[\n$k]\n);` — an eval
 --     of a request header. 404 read only the first 2 KB.
---   * zerooneoliveoil.gr (rigel, 2026-11-17): a file manager's cmd=put / the
+--   * another site (rigel, 2026-11-17): a file manager's cmd=put / the
 --     shell's own editor saving "Simple File Manager - ULTIMATE ANTI-BLANK &
 --     WAF BYPASS", whose comment header fills the first 2 KB.
 -- The negatives: a legitimate plugin file of the same size (superglobals,
@@ -70,8 +70,8 @@ local function editor_save(content)
 end
 local function req(body, uri, ct)
   return { uri = uri or "/wp-admin/admin-ajax.php", args = "", method = "POST", raw_uri = uri or "/wp-admin/admin-ajax.php",
-           host = "apolymanseisantoniou.gr", ip = "121.127.46.187",
-           headers = { host = "apolymanseisantoniou.gr", ["content-type"] = ct or "application/x-www-form-urlencoded; charset=UTF-8",
+           host = "a site", ip = "203.0.113.7",
+           headers = { host = "a site", ["content-type"] = ct or "application/x-www-form-urlencoded; charset=UTF-8",
                        ["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36" },
            body = body, cookie = "wordpress_logged_in_x=a%7Cb" }
 end
@@ -318,7 +318,7 @@ do
   check(D(mp("a", "\255\216\255\224" .. noise, "evil.jpg ", "\255\216\255\224" .. noise .. "<? $a=$_COOKIE;$a[0]($a[1]);"), H)
         == "UPLOAD_PHP_TAG_DEEP:none", "415: a decoy file, the shell under a trailing-space name")
 
-  -- WordPress's media upload (2026-12-21, beprincess.gr): a binary file whose
+  -- WordPress's media upload (2026-12-21, a shop): a binary file whose
   -- short tag runs into non-text bytes (chance bytes in compressed data, as in
   -- the 40 chance hits in 4 GB of random WebP parts) does not count.
   local WP, WEBP = "/wp-admin/async-upload.php", "RIFF\0\0\0\0WEBPVP8 "
@@ -403,7 +403,7 @@ do
     return { e.query:find("file_put_contents", 1, true) and { 332, "OPEN" } or nil }
   end)
   local q = "x=" .. urlenc("file_put_contents('a.php','<?php system($_GET[c]);')")
-  -- 415: a .png carrying <?php past 402's head (the novamotors.sa Bricksforge upload).
+  -- 415: a .png carrying <?php past 402's head (the a site Bricksforge upload).
   local c = req("--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.png\"\r\nContent-Type: image/png\r\n\r\n" ..
                 string.rep("\137PNG", 1000) .. "<?php system($_GET[c]); ?>\r\n--b--\r\n",
                 "/wp-json/bricksforge/v1/form_file_upload", "multipart/form-data; boundary=b")

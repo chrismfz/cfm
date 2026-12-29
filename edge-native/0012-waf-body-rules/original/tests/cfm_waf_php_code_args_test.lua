@@ -36,7 +36,7 @@ local function ue(s) return (s:gsub("[^%w%-%._~]", function(c) return string.for
 local function req(o)
   return { uri = o.uri or "/index.php", args = o.args or "", method = o.method or "GET",
            raw_uri = (o.uri or "/index.php") .. ((o.args and o.args ~= "") and ("?" .. o.args) or ""),
-           host = "www.example.gr", ip = "194.36.27.8",
+           host = "www.example.gr", ip = "203.0.113.8",
            headers = { host = "www.example.gr", ["content-type"] = o.ct,
                        ["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0" },
            body = o.body or "", cookie = "" }

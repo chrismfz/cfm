@@ -197,9 +197,12 @@ do
   -- turning on allow_url_include / auto_prepend_file=php://input) is 305's:
   -- an armed block, evaluated before the held 10031 / 10033.
   local exploit = field("a", "1") .. GARBLED .. BEGIN .. PARAMS .. fcgi(5, "<?php system('id'); ?>")
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.finds({ { "php://input", 305, "WRAP_PHP" } }) -- it has no Lua
   local hit, reason, act, rid = rule_of(req("POST", exploit, { ["User-Agent"] = "python-requests/2.31" }))
   check(hit == true and act == "block", "advisory request: blocked (got " .. tostring(act) .. ")")
   check(type(reason) == "string" and reason:sub(1, 7) ~= "WAF_CVE", "advisory request: an armed rule's headline, not a held one (got " .. tostring(reason) .. ")")
+  engine.gone()
   -- A smuggled request with no wrapper: 10031 blocks it.
   local p3 = fcgi(4, pair("SCRIPT_FILENAME", "/home/u/public_html/wp-config.php") .. pair("REMOTE_ADDR", "127.0.0.1"))
   hit, reason, act = rule_of(req("POST", field("a", "1") .. GARBLED .. BEGIN .. p3, { ["User-Agent"] = "Mozilla/5.0" }))

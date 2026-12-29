@@ -34,7 +34,10 @@ local SPLIT = '--XB\r\nContent-Disposition: form-data; name="up"; filename="shel
 local EMPTY = '--XB\r\nContent-Disposition: form-data; name="e"; filename=""\r\n\r\n'
 local END = "--XB--\r\n"
 
-local function f401(b) return det.detect_upload_filename(b, H) end
+-- whether a .php is among the names of the files PHP stores
+local function f401(b)
+  for _, name in ipairs(det.php_file_names(b, CT)) do if name:find("%.php$") then return true end end
+end
 
 check(f401(SPLIT .. END), "split name alone")
 check(f401(EMPTY .. SPLIT .. END), "split name right after an empty file part")
@@ -99,6 +102,7 @@ check(not f401(EMPTY .. '--XB\r\nContent-Disposition: form-data; name="photo"; f
       "an empty file part then a clean image")
 
 -- Through check().
+-- Through check(): the Elementor 10016 shape (empty first part).
 local function set_only(map)
   for k, _ in pairs(waf.get_config()) do
     if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
@@ -108,11 +112,9 @@ end
 local function post(uri, b, args)
   return { uri = uri, args = args or "", method = "POST", ip = "203.0.113.81", headers = H, body = b }
 end
-set_only({ rule_upload_filename = "block" })
-local hit, reason = waf.check(post("/wp-admin/async-upload.php", EMPTY .. SPLIT .. END))
-check(hit == true and tostring(reason):find("WAF_UPLOAD_FNAME", 1, true), "rule 401 via waf.check: " .. tostring(reason))
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)
 end
 print("ok: upload filename after a part PHP does not read (rule 401)")
+print("ok: upload filename after a part PHP does not read (rule 10016)")

@@ -1858,9 +1858,9 @@ if waf_runs then
     -- cfm-edge's body facts ($cfm_body_facts, ngx_cfm): complete once the body
     -- is read, since the module finishes the line at the body's last buffer.
     -- nil = not reported (an edge without ngx_cfm, cfm_body off, no body read):
-    -- rules 418 / 419 / 420 then stand down. pcall: an edge without the variable.
-    local body_facts, body_facts_line
-    if req_body ~= "" and waf.parse_body_facts then
+    -- rules 418 / 419 / 420 then do not run. pcall: an edge without the variable.
+    local body_facts_line
+    if req_body ~= "" then
       local okf, line
       if ngx.ctx.cfm_resumed_post then
         -- a replayed POST: the variable knows the GET that carried it, not this body
@@ -1869,10 +1869,7 @@ if waf_runs then
       else
         okf, line = pcall(function() return ngx.var.cfm_body_facts end)
       end
-      if okf and line then
-        local okp, f = pcall(waf.parse_body_facts, line)
-        if okp then body_facts, body_facts_line = f, line end
-      end
+      if okf and line and line ~= "" then body_facts_line = line end
     end
     local self_origin = is_self_origin(ip)
     local waf_ctx = {
@@ -1881,7 +1878,6 @@ if waf_runs then
       host = host, ip = ip, cookie = ngx.var.http_cookie or "",
       peer = peer_ip, cf_ip = cf_ip, shdict = SH,
       headers = req_headers, body = req_body, self_origin = self_origin,
-      body_facts = body_facts,
       body_facts_line = body_facts_line, -- as the variable has it, for the native engine
       skip_rule_ids = skip_rule_ids,
       critical_only = waf_critical_only or nil,
@@ -1941,15 +1937,6 @@ if waf_runs then
       -- maybe_flush_waf_insp piggybacks on the request to push the snapshot
       -- to Go without needing an init_worker timer.
       waf_insp_incr(host)
-    end
-    -- A body-PHP rule's hit on a body whose facts hold no marker: what a facts
-    -- pre-filter would miss (measurement only, cfm_waf body_facts_prefilter_log).
-    if body_facts and waf_ran and waf.body_facts_prefilter_miss then
-      local okm, miss = pcall(waf.body_facts_prefilter_miss, body_facts, waf_hits)
-      if okm and miss and (not SH or SH:add("bfpfmiss|" .. tostring(miss), 1, 60)) then
-        log_ev(ngx.WARN, "[cfm] body_facts_prefilter_miss waf_rule_id=", tostring(miss),
-               " request_id=", ngx.var.request_id or "-")
-      end
     end
     if bf_ok then pcall(bf.after_check, ngx.ctx.cfm_bf, waf_us, host, uri, method, ngx.var.server_port, bf_prof) end
     maybe_flush_waf_insp()

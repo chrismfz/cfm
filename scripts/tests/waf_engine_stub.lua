@@ -10,6 +10,8 @@
 --   engine.finds({ { "union select", 301, "SQLI" } })   where the text stands in the path, the query or as
 --                                              much of the body as it may read (%XX and + decoded, lowercase)
 --   engine.raises(true)                        rule 10026's site raises, on every request: late in check()
+--   engine.says({ { 402, "UPLOAD_PHP_TAG", o = 118, k = "f", past = true } })   a rule on a body's bytes:
+--                                              it stands in $cfm_waf_hits, all but the tag as it is there
 --   engine.gone()                              this cfm-edge has no engine
 local ffi = require("ffi")
 local req = require("cfm_waf_native_request")
@@ -18,9 +20,25 @@ local said, keep, hit = {}, nil, nil
 -- the engine reads the headers from the request itself; there is none here, so what check() was given
 local headers
 local real_ask = req.ask
+local waf = require("cfm_waf")
+-- the rules whose answer is in $cfm_waf_hits: no call asks for them
+local in_line = {}
+for id in pairs(req.ALONE) do in_line[id] = not req.RULES[id] or nil end
+for _, id in ipairs(waf.NATIVE_ALONE) do in_line[id] = true end
+local line, mine, told
+local SET = "0123456789ab"
 req.ask = function(ctx)
-  headers = ctx.headers or {}
+  headers, line = ctx.headers or {}, {}
+  if M.on and package.loaded["cfm_waf"] ~= told then -- loaded anew, with another config
+    told = package.loaded["cfm_waf"]
+    told._native_set_loaded(function(_, _, id) return (in_line[id] or req.ALONE[id]) and 1 or 0 end, function() return 18 end)
+  end
   local a, spare, found = real_ask(ctx)
+  ngx.var = ngx.var or {}
+  if M.on and (line[1] or ngx.var.cfm_waf_hits == mine) then -- not one that the test wrote
+    mine = "v=1 set=" .. SET .. " done=1" .. (line[1] and " " or "") .. table.concat(line, " ")
+    ngx.var.cfm_waf_hits = mine
+  end
   if not M.raising then return a, spare, found end
   return a, spare, setmetatable({}, { __index = function(_, id)
     if id == 10026 then error("boom") end
@@ -38,14 +56,20 @@ local function ask(_, q, out)
   end
   keep = {} -- the strings live as long as the answer
   hit = hit or ffi.new("cfm_waf_hit_t[16]")
-  for n, h in ipairs(list) do
-    local c, tag, value = hit[n - 1], h[2], h[3] or ""
-    c.id, c.number = h[1], h[4] or 0
-    c.tag.data, c.tag.len, c.value.data, c.value.len = tag, #tag, value, #value
-    keep[n] = { tag, value }
+  local n = 0
+  for _, h in ipairs(list) do
+    if in_line[h[1]] then
+      line[#line + 1] = ("%d:%s;t=raw;%so=%d;past=%d"):format(h[1], h[2], h.k and "k=" .. h.k .. ";" or "", h.o or 0, h.past and 1 or 0)
+    else
+      local c, tag, value = hit[n], h[2], h[3] or ""
+      c.id, c.number = h[1], h[4] or 0
+      c.tag.data, c.tag.len, c.value.data, c.value.len = tag, #tag, value, #value
+      n = n + 1
+      keep[n] = { tag, value }
+    end
   end
-  out.hits, out.unread, out.hit, out.unread_id = #list, 0, hit, nil
-  return #list
+  out.hits, out.unread, out.hit, out.unread_id = n, 0, hit, nil
+  return n
 end
 -- It has only these rules: every other one is still its Lua's.
 local function loaded(_, _, id) return req.ALONE[id] and 1 or 0 end
@@ -54,7 +78,7 @@ function M.says(list)
   said = list
   if not M.on then
     req._set(ask, loaded, function() return nil end)
-    M.on = true
+    M.on, told = true, nil
   end
 end
 function M.finds(list)
@@ -72,5 +96,8 @@ function M.raises(on) M.raising = on end
 function M.gone()
   M.on = false
   req._set(function() return -1 end, function() return 0 end, function() return nil end)
+  if told then told._native_set_loaded(nil) end
+  mine = nil
+  if ngx.var then ngx.var.cfm_waf_hits = nil end
 end
 return M
