@@ -267,6 +267,10 @@ export const TRACKING_SESSION_EXACT = Object.freeze([
   "wmc_current_currency", "woocs_current_currency", "aelia_cs_selected_currency",
 ]);
 
+// CONSENT_PREFIX mirrors siteCacheConsentPrefix: Complianz' cookies, which a
+// vhost may list when its pages do not change with the visitor's answer.
+export const CONSENT_PREFIX = "cmplz_";
+
 // trackingCookieError mirrors siteCacheTrackingNameError.
 export function trackingCookieError(c) {
   let name = String(c);
@@ -282,8 +286,9 @@ export function trackingCookieError(c) {
   for (const w of TRACKING_SESSION_WORDS) {
     if (l.includes(w)) return `looks like a session / login / cart cookie (contains "${w}"); only analytics identifiers belong here`;
   }
+  if (l.startsWith("cmplz") && !name.startsWith(CONSENT_PREFIX)) return "Complianz' cookies are listed as cmplz_* (or a whole name), in lower case";
   for (const p of TRACKING_SESSION_PREFIXES) {
-    if (l.startsWith(p)) return `looks like a session, login or consent cookie (starts with "${p}"); only analytics identifiers belong here`;
+    if (l.startsWith(p) && !name.startsWith(CONSENT_PREFIX)) return `looks like a session, login or consent cookie (starts with "${p}"); only analytics identifiers belong here`;
   }
   if (!prefix && TRACKING_SESSION_EXACT.includes(l)) {
     return "a session, consent or currency cookie the edge reads per visitor; only analytics identifiers belong here";

@@ -1578,6 +1578,12 @@ func TestSiteCacheTrackingRefusesEdgeSessionNames(t *testing.T) {
 			continue
 		}
 		for _, v := range []string{n, strings.ToUpper(n[:1]) + n[1:]} {
+			if strings.HasPrefix(v, siteCacheConsentPrefix) { // the one family a vhost may list
+				if err := siteCacheTrackingNameError(v); err != nil {
+					t.Errorf("consent cookie %q refused: %v", v, err)
+				}
+				continue
+			}
 			if siteCacheTrackingNameError(v) == nil {
 				t.Errorf("tracking cookie %q accepted, but the edge's session rules match it (and would ignore it)", v)
 			}

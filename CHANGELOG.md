@@ -20,6 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Added
+- **Site Cache: a site may let Complianz' cookies by** (`cfm webtop site-cache set <vhost> --tracking-cookies
+  'cmplz_*'`, or the tracking-cookie list in cfm-admin). By default a visitor who answered the consent banner
+  passes by the page cache. List it only on a site whose pages are the same whatever the visitor answered
+  (`docs/site-cache-runbook.md` §3 says how to check). Needs the cfm-edge released with it: where an older one
+  decides (`SITE_CACHE_NATIVE = 1`), it keeps passing them by.
+
 ### Changed
 - **WAF: no rule has a Lua any more.** 501, 502 and 512 (logins, WordPress's login probed, XML-RPC calls: the rules that count)
   are cfm-edge's native engine's alone, as the other 129 since 2026.12.29. Same tags, windows, thresholds and modes. A

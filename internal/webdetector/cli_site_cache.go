@@ -159,7 +159,12 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
                          whose Set-Cookie does not stop a page from being
                          stored; the edge strips them from every micro
                          response. Exact names, or name* for a prefix;
-                         session-looking names are refused (replaces the list)
+                         session-looking names are refused (replaces the list).
+                         cmplz_* (Complianz' banner) is another matter: it
+                         lets visitors who answered it have copies, so only on
+                         a site whose pages do not change with the answer
+                         (docs/site-cache-runbook.md §3); its Set-Cookie still
+                         stops the store and is not stripped
   --no-tracking-cookies  clear the extra tracking-cookie list
 
 Scope: admin tokens manage any host; scoped (cPanel) tokens manage only their

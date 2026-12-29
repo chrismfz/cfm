@@ -690,7 +690,8 @@ local MICRO_AUTH_EXACT = {
     -- scripts only when cookie_notice_accepted / hu-consent says so, CookieYes
     -- legacy when viewed_cookie_policy is set (its cookielawinfo-checkbox-*
     -- are set for every visitor on the first view, so they are not listed),
-    -- Moove GDPR on moove_gdpr_popup, Complianz on cmplz_* (prefix below), Age
+    -- Moove GDPR on moove_gdpr_popup, Complianz on cmplz_* (prefix below; a
+    -- vhost whose pages do not change with it may let it by: consent_name), Age
     -- Gate (PHP mode) on age_gate / age_gate_failed (prefix below). A stored
     -- copy would hand one visitor's consent (or age) to everyone.
     ["cookie_notice_accepted"] = true, ["hu-consent"] = true,
@@ -830,6 +831,8 @@ end
 -- it under strict so a returning visitor carrying a tracking cookie the
 -- response side would strip (_ttp, the vhost's own) is not refused for it.
 local tracking_name
+-- consent_name: set below; a consent cookie the site's own list lets by.
+local consent_name
 local function micro_cookie_verdict(cookie_header, strict, extra_auth, pol)
     if not cookie_header or cookie_header == "" then return true, nil end
     if #cookie_header > MICRO_COOKIE_MAX then return false, "cookie-size" end
@@ -837,12 +840,13 @@ local function micro_cookie_verdict(cookie_header, strict, extra_auth, pol)
         local name = cookie_name(pair)
         if name and name ~= "" then
             local lname = cookie_key(name)
-            if (not MICRO_AUTH_EXEMPT[lname]
+            local consent = consent_name(name, lname, pol)
+            if not consent and ((not MICRO_AUTH_EXEMPT[lname]
                 and name_matches(lname, MICRO_AUTH_EXACT, MICRO_AUTH_PREFIX, MICRO_AUTH_SUFFIX, MICRO_AUTH_CONTAINS))
-               or (extra_auth and extra_auth[lname]) then
+               or (extra_auth and extra_auth[lname])) then
                 return false, "auth:" .. name:sub(1, 64)
             end
-            if strict and not name_matches(lname, MICRO_IGNORE_EXACT, MICRO_IGNORE_PREFIX)
+            if strict and not consent and not name_matches(lname, MICRO_IGNORE_EXACT, MICRO_IGNORE_PREFIX)
                and not (tracking_name and tracking_name(name, pol)) then
                 return false, "strict:" .. name:sub(1, 64)
             end
@@ -1033,6 +1037,34 @@ end
 tracking_name = function(name, pol)
     if type(name) ~= "string" or #name > 128 or name:find("[^%w_%-]") then return false end
     return setcookie_is_tracking(name, pol)
+end
+
+-- consent_name: is this request cookie one of Complianz' (cmplz_*), and does the
+-- vhost's own tracking_cookies let it by? By default it makes the visitor pass by
+-- the page cache, because Complianz CAN render a page by the visitor's answer. On
+-- a site where it does not, the operator lists "cmplz_*" (or exact names). Only
+-- an entry that itself starts with cmplz_, only a name spelled as the plugin
+-- writes it, never one with a session word (VHOST_TRACKING_SESSION_WORDS, _session,
+-- _sid) or on the vhost's auth_cookies. Requests only: a Set-Cookie of one stays the site's own
+-- (setcookie_vhost_tracking refuses it), so that answer is not stored and the
+-- line reaches the visitor. lname: cookie_key(name).
+local CONSENT_PREFIX = "cmplz_"
+consent_name = function(name, lname, pol)
+    if name:sub(1, #CONSENT_PREFIX) ~= CONSENT_PREFIX or not pol then return false end
+    if #name > 128 or name:find("[^%w_%-]") then return false end
+    local t = policy_tracking(pol)
+    if not t then return false end
+    local hit = t.exact[name]
+    if not hit then
+        for _, p in ipairs(t.prefix) do
+            if p:sub(1, #CONSENT_PREFIX) == CONSENT_PREFIX and name:sub(1, #p) == p then hit = true; break end
+        end
+    end
+    if not hit or name_matches(lname, {}, {}, VHOST_TRACKING_SESSION_SUFFIXES, VHOST_TRACKING_SESSION_WORDS) then
+        return false
+    end
+    local auth = policy_auth_set(pol)
+    return not (auth and auth[lname])
 end
 
 -- setcookie_tracking_only: PURE. true when every Set-Cookie value (a string, or

@@ -136,7 +136,12 @@ tracking	auth	bad
 tracking	cfm_clearance	bad
 tracking	remember_me	bad
 tracking	ünicode	bad
-tracking	cmplz_statistics	bad
+tracking	cmplz_statistics	ok
+tracking	cmplz_*	ok
+tracking	CMPLZ_*	bad
+tracking	cmplz*	bad
+tracking	cmplz_session	bad
+tracking	cmplz_auth*	bad
 tracking	age_gate	bad
 tracking	Sid	bad
 tracking	sidebar_x	ok

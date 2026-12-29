@@ -632,6 +632,13 @@ var siteCacheTrackingSessionExact = map[string]struct{}{
 	"wmc_current_currency": {}, "woocs_current_currency": {}, "aelia_cs_selected_currency": {},
 }
 
+// siteCacheConsentPrefix: Complianz' cookies, the one consent family a vhost may
+// list (as the plugin spells it). By default a visitor who answered its banner
+// passes by the page cache; listed, the edge lets those request cookies by
+// (cfm_cache.lua consent_name). A Set-Cookie of one still stops the store. The
+// other consent plugins print different HTML by the answer: never listable.
+const siteCacheConsentPrefix = "cmplz_"
+
 // siteCacheTrackingNameError rejects a tracking-cookie entry the edge can
 // never match or that looks like a session cookie.
 func siteCacheTrackingNameError(c string) error {
@@ -659,8 +666,11 @@ func siteCacheTrackingNameError(c string) error {
 			return fmt.Errorf("looks like a session / login / cart cookie (contains %q); only analytics identifiers belong here", w)
 		}
 	}
+	if strings.HasPrefix(l, "cmplz") && !strings.HasPrefix(name, siteCacheConsentPrefix) {
+		return errors.New("Complianz' cookies are listed as cmplz_* (or a whole name), in lower case")
+	}
 	for _, p := range siteCacheTrackingSessionPrefixes {
-		if strings.HasPrefix(l, p) {
+		if strings.HasPrefix(l, p) && !strings.HasPrefix(name, siteCacheConsentPrefix) {
 			return fmt.Errorf("looks like a session, login or consent cookie (starts with %q); only analytics identifiers belong here", p)
 		}
 	}

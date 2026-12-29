@@ -579,3 +579,35 @@ lifetime	86399	86399
 lifetime	86400	86400
 lifetime	86401	86400
 lifetime	9223372036	86400
+# a consent cookie (Complianz) a site lets by: its own entry, as the plugin spells it, no session shape; requests only
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*		ok
+page	s,t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow			*/*		ok
+page	t=cmplz_marketing	GET	/x		a.gr	cmplz_marketing=allow			*/*		ok
+page	t=cmplz_marketing	GET	/x		a.gr	cmplz_statistics=allow			*/*		auth:cmplz_statistics
+page	t=cmplz_mark*	GET	/x		a.gr	cmplz_marketing=deny; cmplz_policy_id=2			*/*		auth:cmplz_policy_id
+page	t=cmp*	GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	t=cmplz*	GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	t=CMPLZ_*	GET	/x		a.gr	CMPLZ_marketing=allow			*/*		auth:CMPLZ_marketing
+page	t=cmplz_*	GET	/x		a.gr	CMPLZ_marketing=allow			*/*		auth:CMPLZ_marketing
+page	t=cmplz_*	GET	/x		a.gr	cmplz%255Fmarketing=allow			*/*		auth:cmplz_5Fmarketing
+page	t=cmplz_*	GET	/x		a.gr	cmplz.marketing=allow			*/*		auth:cmplz.marketing
+page	t=cmplz_*	GET	/x		a.gr	cmplz_x[a]=1			*/*		auth:cmplz_x_a_
+page	t=cmplz_*	GET	/x		a.gr	__Secure-cmplz_x=1			*/*		auth:__Secure-cmplz_x
+page	t=cmplz_*	GET	/x		a.gr	cmplz_session=1			*/*		auth:cmplz_session
+page	t=cmplz_*	GET	/x		a.gr	cmplz_x_sid=1			*/*		auth:cmplz_x_sid
+page	t=cmplz_*	GET	/x		a.gr	cmplz_authx=1			*/*		auth:cmplz_authx
+page	t=cmplz_*	GET	/x		a.gr	cmplz_csrf=1			*/*		auth:cmplz_csrf
+page	t=cmplz_*,a=cmplz_id	GET	/x		a.gr	cmplz_id=1			*/*		auth:cmplz_id
+page	t=cmplz_*,a=CMPLZ_ID	GET	/x		a.gr	cmplz_id=1			*/*		auth:cmplz_id
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow; PHPSESSID=1			*/*		auth:PHPSESSID
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow; wordpress_logged_in_x=1			*/*		auth:wordpress_logged_in_x
+page	s,t=cmplz_*	GET	/x		a.gr	cmplz_marketing=allow; other=1			*/*		strict:other
+page	t=cmplz_*	GET	/x		a.gr	cmplz_=1			*/*		ok
+page	t=cmplz_*	GET	/x		a.gr	cmplz_marketing			*/*		ok
+page	t=cmplz_*	GET	/x		a.gr	cmplz_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1			*/*		ok
+page	t=cmplz_*	GET	/x		a.gr	cmplz_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=1			*/*		auth:cmplz_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+page	t=_clck	GET	/x		a.gr	cmplz_marketing=allow			*/*		auth:cmplz_marketing
+page	t=age_gate*	GET	/x		a.gr	age_gate=1			*/*		auth:age_gate
+page	t=hu-consent	GET	/x		a.gr	hu-consent=1			*/*		auth:hu-consent
+set	t=cmplz_*		cmplz_marketing=allow; path=/	site:cmplz_marketing
+set	t=cmplz_marketing		cmplz_marketing=; expires=Thu, 01 Jan 1970 00:00:00 GMT	site:cmplz_marketing
