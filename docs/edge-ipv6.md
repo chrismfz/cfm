@@ -491,9 +491,9 @@ on its address), always the whole /64 for a ban, with no per-node switch.
   - Not grouped: the cPanel plugin's auth-failure deny (the plugin calls
     the API from loopback, so it never sees the client's address).
 - **Counters (edge Lua: done):** the traffic-rule throttle (`tr|`, the
-  429), the auth-endpoint burst (rule 501, `auth|w|`, and its one
-  resumed-login pass a window, `abrs|`), the `wp-login.php` HEAD probe
-  (`authwph|w|`) and the XML-RPC POST burst (rule 512, `xmlrpc|w|`) key on
+  429), the auth-endpoint burst (rule 501, and its one
+  resumed-login pass a window, `abrs|`), the `wp-login.php` HEAD probe (502)
+  and the XML-RPC POST burst (rule 512; cfm-edge counts all three) key on
   `cfm_selfip.count_key`: an IPv6 client's /64 (`cfm_ipkey.client`), the
   address where the /64 holds this node's own address or an `IGNORE_IPS` /
   `IGNORE_NETS` entry (the daemon's `firewall.CountKey`, with the guards the

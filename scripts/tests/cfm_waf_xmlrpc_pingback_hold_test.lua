@@ -28,25 +28,8 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
--- Minimal shared dict: enough for cfm_shdict.incr (incr / add with ttl).
-local function new_dict()
-  local store = {}
-  local d = {}
-  function d.get(_, k) return store[k] end
-  function d.set(_, k, v) store[k] = v; return true end
-  function d.add(_, k, v)
-    if store[k] ~= nil then return false, "exists" end
-    store[k] = v; return true
-  end
-  function d.incr(_, k, n)
-    if store[k] == nil then return nil, "not found" end
-    store[k] = store[k] + n; return store[k]
-  end
-  return d
-end
-
--- 510, 511 and 329 have no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge,
--- which says of a 511 by the hit's number (1) whether it is the call WordPress makes.
+-- A stand-in for cfm-edge, which says of a 511 by the hit's number (1) whether it is the call
+-- WordPress makes, and of each POST that 512 counts it.
 local also = {}
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 engine.says(function(q)
@@ -57,6 +40,7 @@ engine.says(function(q)
     out[1] = { 511, "AUTH_WP_XMLRPC_PINGBACK", nil, last == "pingback.ping" and #q.body < 32768 and 1 or 0 }
   end
   if q.body:find('O:4:"Evil"', 1, true) then out[#out + 1] = { 329, "PLAIN" } end
+  out[#out + 1] = { 512, "AUTH_WP_XMLRPC_POST_BURST" }
   for _, h in ipairs(also) do out[#out + 1] = h end
   return out
 end)
@@ -71,7 +55,7 @@ end
 
 local function run(t)
   local hit, reason, ttl, action, hits, rule_id = waf.check({
-    skip_rule_ids = t.skip, shdict = t.shdict,
+    skip_rule_ids = t.skip,
     uri = "/xmlrpc.php", args = "", raw_uri = "/xmlrpc.php",
     method = "POST", ip = t.ip or "203.0.113.7", body = t.body, cookie = "",
     headers = { ["user-agent"] = t.ua or WP_UA, accept = "*/*", ["content-type"] = "text/xml" },
@@ -113,17 +97,16 @@ end
 
 -- ── Pingbacks never count toward 512 (POST burst, armed) ─────────────────────
 do
-  local dict = new_dict()
   local last
-  for _ = 1, 10 do last = run{ body = pingback(), shdict = dict, ip = "198.51.100.20" } end
+  for _ = 1, 10 do last = run{ body = pingback(), ip = "198.51.100.20" } end
   check(last.rule_id == 511 and not last.ids:find(",512,", 1, true),
         "10 pingbacks from one IP: still 511, no 512 burst (" .. show(last) .. ")")
   -- Other xmlrpc POSTs from the same IP start their own count from zero.
   local other = '<?xml version="1.0"?><methodCall><methodName>wp.getUsersBlogs</methodName><params></params></methodCall>'
   local r
-  for _ = 1, 5 do r = run{ body = other, shdict = dict, ip = "198.51.100.20" } end
+  for _ = 1, 5 do r = run{ body = other, ip = "198.51.100.20" } end
   check(not r.ids:find(",512,", 1, true), "5 other xmlrpc POSTs after 10 pingbacks: below 512's threshold (" .. show(r) .. ")")
-  for _ = 1, 3 do r = run{ body = other, shdict = dict, ip = "198.51.100.20" } end
+  for _ = 1, 3 do r = run{ body = other, ip = "198.51.100.20" } end
   check(r.rule_id == 512, "8 other xmlrpc POSTs: 512 burst (" .. show(r) .. ")")
 end
 
@@ -132,14 +115,13 @@ end
 -- carrying "pingback.ping" as a string is not a pingback. Were it treated as
 -- one, adding the words would buy a sprayer out of 512 and every ban.
 do
-  local dict = new_dict()
   local spray = '<?xml version="1.0"?><methodCall><methodName>wp.getUsersBlogs</methodName><params>'
     .. '<param><value><string>admin</string></value></param><param><value><string>pass1</string></value></param>'
     .. '<param><value><string>pingback.ping</string></value></param></params></methodCall>'
-  local r = run{ body = spray, shdict = dict, ip = "198.51.100.30" }
+  local r = run{ body = spray, ip = "198.51.100.30" }
   check(r.rule_id == 511 and r.ttl == waf.get_config().auth_xmlrpc_pingback_ttl_sec,
         "disguised pingback: 511 block with the long ttl (" .. show(r) .. " ttl=" .. tostring(r.ttl) .. ")")
-  for _ = 1, 7 do r = run{ body = spray, shdict = dict, ip = "198.51.100.30" } end
+  for _ = 1, 7 do r = run{ body = spray, ip = "198.51.100.30" } end
   check(r.rule_id == 512 and r.ids:find(",511,", 1, true),
         "8 disguised pingbacks from one IP: 512 burst is the headline, 511 kept (" .. show(r) .. ")")
   -- pingback.ping named first but another call last: IXR runs the last one.
@@ -153,8 +135,7 @@ do
   -- real pingback (long ttl, counts toward 512).
   local cut = '<?xml version="1.0"?><methodCall><methodName>pingback.ping</methodName><params>'
     .. '<param><value><string>' .. string.rep("A", 33000) .. '</string></value></param></params>'
-  local dict2 = new_dict()
-  for _ = 1, 8 do r = run{ body = cut, shdict = dict2, ip = "198.51.100.31" } end
+  for _ = 1, 8 do r = run{ body = cut, ip = "198.51.100.31" } end
   check(r.rule_id == 512, "8 padded decoys from one IP: 512 burst (" .. show(r) .. ")")
 end
 
@@ -163,23 +144,21 @@ end
 -- so 512 keeps counting it, as before the hold. Only a real pingback that
 -- 511 stops (block, challenge) skips 512.
 do
-  local dict = new_dict()
   local r
-  for _ = 1, 10 do r = run{ body = pingback(), skip = { [511] = true }, shdict = dict, ip = "198.51.100.40" } end
+  for _ = 1, 10 do r = run{ body = pingback(), skip = { [511] = true }, ip = "198.51.100.40" } end
   check(not r.ids:find(",511,", 1, true) and r.rule_id == 512,
         "511 excluded, 10 pingbacks: no 511, 512 burst (" .. show(r) .. ")")
   local saved = waf.get_config().rule_xmlrpc_pingback
   waf.set_rule("rule_xmlrpc_pingback", "logonly")
-  r = run{ body = pingback(), shdict = dict, ip = "198.51.100.41" }
+  r = run{ body = pingback(), ip = "198.51.100.41" }
   check(r.action == "logonly" and r.ttl == waf.get_config().auth_xmlrpc_pingback_ttl_sec,
         "511 logonly: logged with its own ttl, not block_ttl_sec (" .. show(r) .. " ttl=" .. tostring(r.ttl) .. ")")
-  for _ = 1, 9 do r = run{ body = pingback(), shdict = dict, ip = "198.51.100.41" } end
+  for _ = 1, 9 do r = run{ body = pingback(), ip = "198.51.100.41" } end
   check(r.rule_id == 512, "511 logonly, 10 pingbacks: 512 burst (" .. show(r) .. ")")
   -- At challenge 511 still STOPS the request (a server never solves it), so
   -- a real pingback skips 512 and gets the short IP decision, like a block.
   waf.set_rule("rule_xmlrpc_pingback", "challenge")
-  local dict3 = new_dict()
-  for _ = 1, 10 do r = run{ body = pingback(), shdict = dict3, ip = "198.51.100.42" } end
+  for _ = 1, 10 do r = run{ body = pingback(), ip = "198.51.100.42" } end
   check(r.rule_id == 511 and r.action == "challenge" and not r.ids:find(",512,", 1, true)
         and r.ttl == waf.get_config().block_ttl_sec,
         "511 challenge, 10 pingbacks: challenged, no 512, block_ttl_sec (" .. show(r) .. " ttl=" .. tostring(r.ttl) .. ")")

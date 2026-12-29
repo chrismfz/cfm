@@ -1,4 +1,4 @@
--- What a block does, for every rule that cfm-edge's engine alone has: how long its ban's ttl is, and
+-- What a block does, for every rule: how long its ban's ttl is, and
 -- that it ends the check, so that a rule behind it has no part in the answer. (Its reason and its
 -- gates are cfm_waf_engine_alone_test.lua's and cfm_waf_native_test.lua's.) The rules that go on after
 -- their block are named here: a `goto done` lost, or put in, shows.
@@ -6,7 +6,6 @@ _G.ngx = { now = function() return 1000 end, decode_base64 = function() return n
            ERR = 0, WARN = 1, INFO = 2, ctx = {}, var = {} }
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
-local req = require("cfm_waf_native_request")
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 local cfg = waf.get_config()
 local fails = 0
@@ -43,7 +42,11 @@ local function run(id, second)
 end
 
 local GONE = {}
-for id in pairs(req.ALONE) do if id ~= LAST then GONE[#GONE + 1] = id end end
+-- 502, 501 and 512 have cases of their own (cfm_waf_native_request_test.lua), the others are no
+-- match of one request or one part of it
+local APART = { [LAST] = true, [501] = true, [502] = true, [512] = true, [427] = true, [428] = true, [441] = true,
+                [442] = true, [443] = true, [614] = true }
+for id in pairs(require("cfm_waf_modes")) do if not APART[id] then GONE[#GONE + 1] = id end end
 table.sort(GONE)
 local on, other_ttl, silent = {}, {}, {}
 for _, id in ipairs(GONE) do
@@ -54,7 +57,7 @@ for _, id in ipairs(GONE) do
   if both[LAST] then on[#on + 1] = id end
 end
 local function is(got, want, what) got = table.concat(got, " "); check(got == want, what .. ": " .. got .. ", not " .. want) end
-check(#GONE == 128, "rules without a Lua, but for " .. LAST .. ": " .. #GONE)
+check(#GONE == 128, "the rules: " .. #GONE)
 is(silent, "", "rules that did not block here")
 is(other_ttl, "306:600 337:600 510:1800 801:600", "blocks with a ttl of their own (id:seconds)")
 -- 334 to 336, 420, 530, 531, 612 and 613 stand behind 104, 337 and 439 are recorded last

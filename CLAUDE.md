@@ -607,13 +607,13 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 ### WAF false positives — never "done"
 **A rule's mode, its tags' modes and its held ban stand once, in
 `configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
-there and run `make waf-modes`. **Some rules have no Lua any more** (`ALONE` in
-`cfm_waf_native_request.lua`; the rest follow in groups, `edge-native/0008-waf-request-rules`,
-`0010-waf-query-header-rules`, `0011-waf-query-body-rules`, `0012-waf-body-rules` and `0013-waf-cve-rules`, all the CVE rules):
-what such a rule matches stands in that file alone, its cases by hand in cfm-edge's
-`modules/cfm_waf/tests`, and the Lua tests here take `waf_engine_stub.lua` for the engine. No Lua
-reads an uploaded file or a body for a webshell any more: without the engine, or for a file without
-`cfm_body on`, nothing does.
+there and run `make waf-modes`. **No rule has a Lua any more** (since 2026-12-29;
+`edge-native/0008-waf-request-rules` and `0010` to `0014`): what a rule matches stands in that file
+alone, its cases by hand in cfm-edge's `modules/cfm_waf/tests`, and the Lua tests here take
+`waf_engine_stub.lua` for the engine. `cfm_waf.lua` holds what is done with a hit: each rule's site
+(`said[<id>]` for phase `request`, `in_body[<id>]` for phase `body`), the order, modes, excludes,
+held bans and the gates only the host can answer. Without the engine no rule runs; for an uploaded
+file without `cfm_body on`, few do.
 
 The WAF needs continuous tuning against real apps (Joomla K2 / elFinder
 `cmd=<verb>`, `/.well-known/` DCV, WP migration-plugin imports tripping 402).
@@ -836,7 +836,7 @@ decisions).
 - **What a CVE rule matches is cfm-edge's native engine's alone** since 2026-12-29: no Lua detector
   (`edge-native/0013-waf-cve-rules`). A new one is a rule in `configs/cfm-waf.rules`, as data where the
   engine's operators say it, or with a check in cfm-edge's `modules/cfm_waf` (Rust), which every node
-  has to run first; here it gets its id, its mode, a line in `RULES` / `MODE` / `ALONE` of
+  has to run first; here it gets its id, its mode, a line in `RULES` of
   `cfm_waf_native_request.lua` and its site in `check()`. `WAF_CVE.md` §7 has the steps.
 - **`WAF_CVE` is armed by default** (`CVE = 1`): an un-armed family is dropped
   by `wafsec` before the sink, so `CVE = 0` would notify nothing. Hold a

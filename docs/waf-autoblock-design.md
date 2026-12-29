@@ -370,7 +370,7 @@ rejected (a one-line spoof; `ALLOW_UA_CONTAINS` exempts every family). As a
 held block rule it is recorded late (`st.xmlrpc_pingback`, after the CVE
 legs and before 201, at `::done::`, and on a raise as for 201). What counts
 as a real pingback: the method IXR dispatches, the LAST `methodName`, is
-`pingback.ping`, in a body the edge saw whole (`body_was_cut`, the test 501
+`pingback.ping`, in a body the edge saw whole (the test 501
 uses). A real pingback that 511 STOPS (`block`, `challenge`,
 `challenge_v2`: a server never solves a challenge) skips 512 and leaves an
 IP decision of `block_ttl_sec` (10 s), not the 30 min that 403'd every

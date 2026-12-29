@@ -20,10 +20,8 @@ import (
 // on where nothing was decided: no file at all.
 //
 // The engine blocks nothing itself: cfm_waf.lua asks it (a body rule through
-// $cfm_waf_hits, one on the request alone through cfm_waf_native_request.lua) and,
-// per rule, its CFG.native_source says who decides (the engine, with the Lua behind it, or
-// nothing behind it for the rules whose Lua is gone: native_request.lua ALONE;
-// and a disagreement is logged kind=waf_parity).
+// $cfm_waf_hits, one on the request through cfm_waf_native_request.lua) and acts on its hits.
+// No rule has anything behind it: with the engine off there is no WAF.
 //
 // The drop-in is the state, the operator's "off" included; there is no
 // cfm.conf key. A cfm-edge without the
@@ -50,15 +48,15 @@ const wafOffMarker = "# Written by `cfm edge waf off`"
 // wafOffText holds no directive: any cfm-edge accepts it.
 const wafOffText = wafOffMarker + ` (CFM, cfm-edge NATIVE-WAF.md).
 # cfm-edge's native WAF engine is OFF on this node by the operator's choice:
-# the package deploy (cfm edge waf default) leaves it off, and CFM's Lua decides
-# the rules it still has; the others do not run. On again: cfm edge waf on. This file holds no directive.
+# the package deploy (cfm edge waf default) leaves it off, and no WAF rule runs.
+# On again: cfm edge waf on. This file holds no directive.
 `
 
 func wafDropInText() string {
 	return wafMarker + ` (CFM, cfm-edge NATIVE-WAF.md).
-# cfm-edge's native WAF engine reads CFM's rules and writes $cfm_waf_hits; it
-# decides nothing (cfm_waf.lua does, per rule: CFG.native_source). Off: cfm edge
-# waf off. A cfm-edge without the engine refuses cfm_waf_rules: the edge's
+# cfm-edge's native WAF engine reads CFM's rules and says which of them a request
+# hits; it decides nothing (cfm_waf.lua does). Off: cfm edge waf off, and then no
+# WAF rule runs. A cfm-edge without the engine refuses cfm_waf_rules: the edge's
 # start and the package deploy remove this file then (cfm-edge-waf-guard.sh).
 cfm_waf_rules ` + wafRulesFile + `;
 `
@@ -81,25 +79,29 @@ func wafSummary(s dropState) (line string, bad bool) {
 	case s.file == dropUnreadable:
 		return fmt.Sprintf("UNKNOWN (%s: %v)", wafDropIn, s.fileErr), true
 	case s.file == dropOff:
-		return "off (cfm edge waf off; the package deploy keeps it off): the Lua decides the rules it still has, and the others do not run", false
+		return "off (cfm edge waf off; the package deploy keeps it off): no WAF rule runs", false
 	case s.file != dropNone && s.engine == engineNo:
 		return "BROKEN: " + wafDropIn + " is there but this cfm-edge has no native WAF engine, so its config test fails: run cfm edge waf off", true
 	case s.file == dropNone && s.engine == engineNo:
 		return "off (this cfm-edge has no native WAF engine)", false
 	case s.file == dropNone:
-		return "off (not decided: the next cfm package deploy, or cfm edge waf on, turns it on; until then only the rules the Lua still has run)", false
+		return "off (not decided: the next cfm package deploy, or cfm edge waf on, turns it on; until then no WAF rule runs)", false
 	}
 	where := ""
 	switch s.file {
 	case dropCFMOld:
-		where = ", an older text: cfm edge waf on rewrites it"
+		// its comment may be older: that is nothing to act on
+		b, err := os.ReadFile(wafDropIn)
+		if path, _ := edgewaf.DirectivePath(b); err != nil || path != wafRulesFile {
+			where = ", an older text: cfm edge waf on rewrites it"
+		}
 	case dropOther:
 		where = ", the operator's own drop-in: cfm edge waf on replaces it with CFM's"
 	}
 	if s.engine == engineUnknown {
 		return fmt.Sprintf("on (%s%s); the engine is UNKNOWN (%v)", wafRulesFile, where, s.engErr), true
 	}
-	return fmt.Sprintf("on (%s%s; who decides per rule: cfm_waf.lua native_source)", wafRulesFile, where), false
+	return fmt.Sprintf("on (%s%s)", wafRulesFile, where), false
 }
 
 const wafUsage = `Usage: cfm edge waf [status]
@@ -109,17 +111,15 @@ const wafUsage = `Usage: cfm edge waf [status]
             package ships), test the config and RELOAD the running edge;
             refused without the engine in cfm-edge, with cfm-edge not
             running, or when the engine leaves out a rule that is for it (one
-            whose engine_min is above the engine's is expected to be left out:
-            its Lua twin decides, if it has one). A failed test puts the old file back.
+            whose engine_min is above the engine's is expected to be left out,
+            and does not run). A failed test puts the old file back.
   off       write the OFF marker there (no directive), test the config and
             RELOAD the running edge; the package deploy keeps it off
   default   what install-edge.sh and the package deploy run: turn it on only
             where nothing was decided (no file) and cfm-edge has the engine;
             test the config, never reload
-The engine blocks nothing itself: cfm_waf.lua's native_source says who decides
-per rule (as shipped the engine, and the Lua where it has no answer; docs/waf.md).
-With it off the Lua decides the three rules it still has (501, 502, 512: logins and XML-RPC
-counted), and the others do not run: there is no WAF to speak of (docs/waf.md).
+The engine blocks nothing itself: cfm_waf.lua acts on its hits (modes, excludes,
+bans). With it off no WAF rule runs: there is no WAF (docs/waf.md).
 `
 
 func runWaf(args []string, d deps) int {
@@ -217,7 +217,7 @@ func setWaf(d deps, on bool) int {
 	line, bad := wafSummary(d.waf())
 	fmt.Fprintln(d.out, "Native WAF: "+line)
 	if len(newer) > 0 {
-		fmt.Fprintf(d.out, "(left out, for a newer cfm-edge: %s; the Lua decides those it still has)\n", edgewaf.IDs(newer))
+		fmt.Fprintf(d.out, "(left out, for a newer cfm-edge: %s; they do not run)\n", edgewaf.IDs(newer))
 	}
 	if !s.active {
 		fmt.Fprintf(d.out, "(%s is not running: nothing reloaded)\n", bodyUnit)
@@ -284,7 +284,7 @@ func setWafDefault(d deps) int {
 		if rerr := os.Remove(wafDropIn); rerr != nil {
 			fmt.Fprintf(d.errOut, "WARNING: edge waf default: COULD NOT REMOVE %s: %v; remove it before the next reload\n", wafDropIn, rerr)
 		} else {
-			fmt.Fprintf(d.errOut, "edge waf default: took %s out again; only the rules the Lua still has run\n", wafDropIn)
+			fmt.Fprintf(d.errOut, "edge waf default: took %s out again; no WAF rule runs\n", wafDropIn)
 		}
 		return 1
 	}

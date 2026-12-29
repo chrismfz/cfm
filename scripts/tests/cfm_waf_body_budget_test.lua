@@ -123,8 +123,7 @@ do
 end
 
 -- ── Test 6: what cfm-edge's engine is told ───────────────────────────────────
--- The rules on a query and a body that have no Lua (edge-native/0011-waf-query-body-rules)
--- read as much of the body as they are told to, of a body handed over whole.
+-- The rules on a query and a body read as much of the body as they are told to, of a body handed over whole.
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 do
   local told
@@ -162,11 +161,7 @@ do
     { input = "%2541",                 want = "a",                  label = "double-encoded A" },
   }
   for _, c in ipairs(cases) do
-    -- Use util.normalize indirectly: util.scan_str(uri="", args=input) calls
-    -- normalize(cap(input, budget)). For these short inputs cap is a no-op.
-    local got = util.scan_str("", c.input)
-    -- scan_str prepends "?" between uri and args, so input becomes "?<c.input>".
-    local want = "?" .. c.want
+    local got, want = util.normalize(c.input), c.want
     check(got == want,
       "normalize semantics " .. c.label .. ": got=" .. tostring(got) .. " want=" .. tostring(want))
   end

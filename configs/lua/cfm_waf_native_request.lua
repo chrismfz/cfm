@@ -1,89 +1,37 @@
 -- cfm_waf_native_request: cfm-edge's native WAF engine asked about a request and what
--- the Lua holds of its body (cfm-edge NATIVE-WAF-REQUEST.md). Its answer is the rule's; the
--- rule's detector here (its twin) stands behind it.
+-- cfm.lua holds of its body (cfm-edge NATIVE-WAF-REQUEST.md). Its answer is the only one: no
+-- WAF rule has a Lua any more (edge-native/0008 and 0010 to 0014).
 --
--- NATIVE: stage 3 since 2026-12-28, for every rule of phase `request` in
--- configs/cfm-waf.rules (RULES below); 418 to 420, 501, 502 and 512 with what cfm-edge counts or
--- reads for them. In shadow from 2026-12-26 (the first ones). cfm_waf.lua's
--- CFG.native_source switches each back to "shadow" (both run, the twin decides) or "lua".
+-- The rules on a body's bytes say it in $cfm_waf_hits, which cfm_waf.lua reads. These, of phase
+-- `request` in configs/cfm-waf.rules, would be 116 questions on every GET, so they are asked in
+-- one call where check() starts: ask(). 0 is "none of the rules this worker loaded hit", the
+-- answer of nearly every request. A hit comes as said[<rule id>], in the words of the log
+-- (RULES), which the rule's site in check() reads. A gate that only the host can answer is in
+-- RULES too; a mode, an exclude, the order of the rules and a held ban are check()'s.
 --
--- The rules on a body's bytes say it in $cfm_waf_hits, which cfm_waf.lua reads. These would be
--- 116 questions on every GET, so they go another way:
---   ask()     one call where check() starts. 0 is "none of the rules this worker loaded
---             hit", the answer of nearly every request;
---   the twins that run (in shadow all) each leave an answer in check()'s `st`, by rule id:
---             a tag, false for no hit, 0 where it did not run (switched off, or a
---             block ended the check before it);
---   settle()  one comparison at check()'s end. Nothing on either side is one counter.
+-- 501, 512 and a HEAD of 502 count: the engine says that a request counts and as what, and
+-- over() has it counted by cfm_waf_rate_v1, one memory for all workers of the node.
 --
--- At "native" (CFG.native_source, stage 3) the engine's answer is the rule's, and the twins do
--- not run: ask() gives check() the rules whose twin it need not run (spare), and what the
--- engine found, as the twin would say it (said). A clean request spares all of them; one with
--- a hit those that did not hit, and the site of one that did takes said[<id>] in place of
--- its detector. A gate that only the host can answer (RULES below) stays here, and a mode, an
--- exclude, the order of the rules and a held ban stay in check().
---
--- The twin decides, as in shadow, where the engine has no answer: a rule it did not report
--- (nr), did not load, or whose mode it has as disabled; no answer at all, or an
--- error. So does every twin on the requests that are
--- compared all the same: one clean one in SAMPLE and one with a hit in HIT_SAMPLE.
--- A rule at "native" keeps its twin (kept=, below) where the
--- engine did not load it or reads to another limit.
--- The rules of ALONE have no Lua twin any more (edge-native/0008 and 0010 to 0013): the
--- engine's answer is the only one, on the compared requests too, whatever CFG.native_source
--- says. Where it has none the request passes without them: native_silent counts that of a
--- worker with an engine to ask, and edge_health's waf-native-rules says when there is none.
--- 501, 502 and 512 count: at "native" the engine's own count decides (over()), on the
--- compared requests too, for a count has to see every request.
---
--- A disagreement is one kind=waf_parity line, as of a body rule, with why= (what the
--- twin read). Each worker writes one line for each WINDOW seconds in which it asked, once
--- it asks again after them (so a worker's last window goes with it at a reload):
---   [cfm_waf] kind=waf_request_summary v=1 window= start= rules=<asked> not_loaded=<ids>
---     off=<ids> asked= clean= more_headers= no_answer= raised= error= spared=
---     r<id>=<agree>/<other_tag>/<lua_only>/<native_only>/<nr>/<not_run> ...
--- off: the rule is `disabled`, or its twin reads to another limit than
--- the engine, so nothing is compared. clean: no hit of an asked rule on
--- either side; also where a twin did not run, so it is no count of comparisons of one rule.
--- spared: the engine's clean answers on which the twins of the rules at "native" did not run.
--- More than clean= where a twin in shadow then hit.
--- A worker with a rule at "native" says once which: kind=waf_request_native spared=<ids>
--- kept=<ids> alone=<ids> (of ALONE, those the engine loaded) not_run=<ids> (and those it did not).
--- nr: the engine did not report the rule. not_run: the engine hit and the twin did not run.
--- A seventh, decided: the engine's hits that were the rule's, uncompared.
--- No line at all: this worker did not ask (an older cfm-edge, `cfm edge waf off`, the rules
--- left out), which edge_health's waf-native-rules says, or its engine cannot say which
--- rules it loaded, which start() logs.
---
--- 501, 512 and a HEAD of 502 count: the engine says that a request counts and as what, which
--- is compared as a hit is, and cfm_waf_rate_v1 counts it for the Lua. In shadow the Lua
--- goes on counting by itself, and decides; the two counts are compared at the line's end (at
--- "native" the engine alone counts, and only the last two of the five are written):
---     n<id>=<the same>/<another>/<at the threshold here>/<at the threshold there>/<not counted there>
--- Another count is no fault by itself: the two windows end some milliseconds apart, and a
--- client that never pauses then keeps them apart. Over time the third and the fourth are
--- about the same.
---
--- An error here never costs the request: both calls are caught. After MAX_ERRORS of the
--- comparison a worker compares no more; after as many of the question it asks no more, and
--- the rules of ALONE do not run there. In shadow the same goes for a hit that the engine misses;
--- of a rule at "native" that hit is lost, but for the sample that says so in the log.
+-- Where there is no answer (a rule it did not report or did not load, a call that failed, no
+-- engine) the request passes without that rule. native_silent counts that of a worker with an
+-- engine to ask (but not a request with more header lines than an engine before 18 reads), and
+-- edge_health's waf-native-rules says when there is none. An error here
+-- never costs the request: the calls are caught, and after MAX_ERRORS a worker asks no more.
+-- A worker says once which rules it does not have:
+--   [cfm_waf] kind=waf_request_native rules=<how many it runs> not_run=<ids, or ->
 
 local _M = {}
 
-local WINDOW = 300
 local MAX_ERRORS = 3
-local SAMPLE = 64
-local HIT_SAMPLE = 16
 
-local CFG, det, util, parity, clean, silent
+local CFG, det, util, clean, silent
 -- as cfm_waf's rule_mode: anything else is `disabled`
 local ON = { logonly = true, challenge = true, challenge_v2 = true, challenge_click = true, block = true, [true] = true }
 _M.ON = ON -- for tests
-local floor, type, pairs, ipairs = math.floor, type, pairs, ipairs
+local type, pairs = type, pairs
 
 -- What the engine's hit (its tag, the bytes it matched, its number; last, every hit of the
--- request by rule) is as the twin's answer; nil: a gate that stays in Lua says no.
+-- request by rule) is in the words of the log; nil: a gate that stays in Lua says no.
 local function same(tag) return tag end
 local function path(tag, value) return tag .. ":" .. value end
 -- `<tag><sep><number>`, of a hit that has one
@@ -246,7 +194,7 @@ local RULES = {
   [418] = same,
   [419] = same,
   [420] = same,
-  -- these three and 502's HEAD say that the request counts (COUNTED)
+  -- 501, 512 and 502's HEAD say that the request counts (COUNTED)
   [501] = same,
   [512] = function(tag, _, ctx, n) return not from_jetpack(ctx, n) and tag or nil end,
   -- 1: a hit by itself
@@ -260,111 +208,8 @@ local RULES = {
   -- 1: a browser inside an app
   [531] = function(tag, _, _, n) return n == 1 and tag .. "+IN_APP" or tag end,
 }
-_M.RULES = RULES
--- How much the engine reads of a query or of a body's start for the rules in BY_ARGS. Where the
--- twin reads another length (max_scan_len), a rule is not compared. (A body's own length, by its
--- type, is given with each request: util.body_budget.)
-local ARGS_READ = 2048
--- One without a twin (ALONE) is never here: that would leave it to nobody.
-local BY_ARGS = { [512] = true }
-local function other_limit(id) return BY_ARGS[id] and tonumber(CFG.max_scan_len) ~= ARGS_READ end
 
--- the twins' modes in CFG
-local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410] = "rule_webshell_path",
-               [413] = "rule_webshell_path_known", [602] = "rule_ip_host", [612] = "rule_fetch_metadata_missing",
-               [102] = "rule_long_path_segment", [103] = "rule_traversal_raw_path", [201] = "rule_bad_ua",
-               [202] = "rule_ua_quoted", [308] = "rule_shellshock", [321] = "rule_proxy_header_sqli",
-               [411] = "rule_webshell_ping", [603] = "rule_header_vulns", [604] = "rule_content_type_anomaly",
-               [607] = "rule_exploit_methods", [608] = "rule_smuggling_cl", [609] = "rule_header_flood",
-               [613] = "rule_content_type_repeated",
-               [10012] = "rule_cve_woocommerce_payments", [10023] = "rule_cve_php2shell_tool",
-               [10032] = "rule_cve_php_oversized_auth",
-               [101] = "rule_traversal", [302] = "rule_xss", [306] = "rule_serialize", [310] = "rule_cmd_params",
-               [312] = "rule_cmd_payload_semi_cmd", [313] = "rule_cmd_payload_pipe_wget",
-               [314] = "rule_cmd_payload_pipe_curl", [315] = "rule_cmd_payload_pipe_bash",
-               [316] = "rule_cmd_payload_pipe_sh", [317] = "rule_cmd_payload_backtick", [320] = "rule_rce",
-               [332] = "rule_php_code_args", [335] = "rule_probe_marker", [801] = "rule_debug_toggles",
-               [301] = "rule_sqli", [303] = "rule_js_proto", [304] = "rule_b64_injection",
-               [305] = "rule_php_wrappers", [307] = "rule_xxe", [309] = "rule_sqli_blind_lexical",
-               [318] = "rule_superglobal_override", [319] = "rule_sqli_union_variant",
-               [322] = "rule_reverse_shell", [323] = "rule_persistence", [324] = "rule_rootkit_artifacts",
-               [325] = "rule_lolbin", [326] = "rule_java_deserialize", [327] = "rule_coinminer",
-               [328] = "rule_log4shell", [330] = "rule_xss_body", [331] = "rule_shell_write_exec",
-               [334] = "rule_sqli_shape", [601] = "rule_ctrl_chars", [605] = "rule_crlf_injection",
-               [606] = "rule_http_smuggling", [701] = "rule_ssrf", [702] = "rule_c2_tunnel",
-               [329] = "rule_php_object_injection", [333] = "rule_php_object_injection_wp_cookie",
-               [440] = "rule_plugin_dropper_cmd",
-               [530] = "rule_wc_cart_get_crawl", [10004] = "rule_cve_litespeed_hash_privesc",
-               [10005] = "rule_cve_revslider", [10006] = "rule_cve_w3tc", [10007] = "rule_cve_post_smtp",
-               [10008] = "rule_cve_fusion_builder", [10009] = "rule_cve_kirki_forgot_password",
-               [10010] = "rule_cve_gf_multi_uploader", [10011] = "rule_cve_wp2shell",
-               [10013] = "rule_cve_gravity_smtp", [10017] = "rule_cve_wp_pagename_traversal",
-               [10018] = "rule_cve_translatepress_reset_preview", [10019] = "rule_cve_translatepress_id_lookup",
-               [10020] = "rule_cve_translatepress_reset_preview_authed", [10025] = "rule_cve_pixelyoursite_xss",
-               [10026] = "rule_cve_pixelyoursite_session_xss", [10029] = "rule_cve_fabrik_listfilter_eval",
-               [10030] = "rule_cve_drupal_render_callback", [10034] = "rule_cve_wp_rocket_beacon",
-               [10036] = "rule_cve_sneeit_callback",
-               [10037] = "rule_cve_joomla_api_public", [10042] = "rule_cve_wp2shell_oversize",
-               [10043] = "rule_cve_vbulletin_runmaths",
-               [10001] = "rule_cve_simple_file_list_upload", [10002] = "rule_cve_joomla_jce_profile_import",
-               [10003] = "rule_cve_ninja_forms_fu_upload", [10014] = "rule_cve_sppagebuilder_upload",
-               [10016] = "rule_cve_elementor_pro_form_upload", [10021] = "rule_cve_php_multipart_oom",
-               [10022] = "rule_cve_php_multipart_no_length", [10024] = "rule_cve_php_upload_progress",
-               [10027] = "rule_cve_magento_polyshell", [10028] = "rule_cve_magento_polyshell_unseen",
-               [10031] = "rule_cve_php_fpm_smuggle", [10033] = "rule_cve_php_multipart_desync",
-               [10038] = "rule_cve_magento_cosmicsting", [10039] = "rule_cve_magento_sessionreaper",
-               [10040] = "rule_cve_magento_sessionreaper_elsewhere", [10041] = "rule_cve_magento_sessionreaper_held",
-               [10044] = "rule_cve_tatsu_font_upload", [338] = "rule_b64_nested",
-               [339] = "rule_cmd_payload_shell_redirect", [10045] = "rule_cve_yootheme_customizer",
-               [337] = "rule_cf_noclient", [418] = "rule_body_facts_past", [419] = "rule_body_facts_disguise",
-               [420] = "rule_body_facts_glued", [501] = "rule_auth_burst", [502] = "rule_auth_wp_checks",
-               [510] = "rule_xmlrpc_multicall", [511] = "rule_xmlrpc_pingback", [512] = "rule_xmlrpc_post_burst",
-               [531] = "rule_wc_wishlist_get_crawl" }
-_M.MODE = MODE
--- The rules whose Lua is gone. One moves here together with its entry in edge-native/. 401 to
--- 417, 426 and 431 to 439 are on a body's bytes: cfm_waf.lua reads their answer in
--- $cfm_waf_hits, and here they only count as the engine's (source).
-local ALONE = { [101] = true, [102] = true, [103] = true, [104] = true, [201] = true, [202] = true,
-                [301] = true, [302] = true, [303] = true, [304] = true, [305] = true, [306] = true,
-                [307] = true, [308] = true, [309] = true, [310] = true, [312] = true, [313] = true,
-                [314] = true, [315] = true, [316] = true, [317] = true, [318] = true, [319] = true,
-                [320] = true, [321] = true, [322] = true, [323] = true, [324] = true, [325] = true,
-                [326] = true, [327] = true, [328] = true, [329] = true, [330] = true, [331] = true,
-                [332] = true, [333] = true, [334] = true, [335] = true, [336] = true, [337] = true,
-                [338] = true, [339] = true, [401] = true, [402] = true, [403] = true, [404] = true,
-                [405] = true, [410] = true, [411] = true, [412] = true, [413] = true, [414] = true,
-                [415] = true, [416] = true, [417] = true, [418] = true, [419] = true, [420] = true,
-                [426] = true, [431] = true, [434] = true, [436] = true, [437] = true, [438] = true,
-                [439] = true, [440] = true, [510] = true, [511] = true, [530] = true, [531] = true,
-                [601] = true, [602] = true, [603] = true, [604] = true, [605] = true, [606] = true,
-                [607] = true, [608] = true, [609] = true, [612] = true, [613] = true, [701] = true,
-                [702] = true, [801] = true,
-                [10001] = true, [10002] = true, [10003] = true, [10004] = true, [10005] = true,
-                [10006] = true, [10007] = true, [10008] = true, [10009] = true, [10010] = true,
-                [10011] = true, [10012] = true, [10013] = true, [10014] = true, [10016] = true,
-                [10017] = true, [10018] = true, [10019] = true, [10020] = true, [10021] = true,
-                [10022] = true, [10023] = true, [10024] = true, [10025] = true, [10026] = true,
-                [10027] = true, [10028] = true, [10029] = true, [10030] = true, [10031] = true,
-                [10032] = true, [10033] = true, [10034] = true, [10036] = true, [10037] = true,
-                [10038] = true, [10039] = true, [10040] = true, [10041] = true, [10042] = true,
-                [10043] = true, [10044] = true, [10045] = true }
-_M.ALONE = ALONE
-local function source(id)
-  return ALONE[id] and "native" or type(CFG.native_source) == "table" and CFG.native_source[id] or nil
-end
-_M.source = source
--- why= of a rule: what it read, of the path as it was sent (without the query) and the
--- headers
-local function header(headers, name) return util.header_string(headers[name]) end
-local function ua(_, h) return header(h, "user-agent") end
-local function sent(_, h)
-  return "cl=" .. header(h, "content-length"):sub(1, 20) .. " te=" .. header(h, "transfer-encoding"):sub(1, 20)
-    .. " ct=" .. header(h, "content-type")
-end
-local WHY = {
-  [502] = ua,
-  [501] = sent, [512] = sent,
-}
+_M.RULES = RULES -- for tests
 
 -- cfm-edge modules/ngx_cfm/src/waf_request.rs
 local CDEF = [[
@@ -393,108 +238,25 @@ int cfm_waf_rate_v1(uint32_t rule, const unsigned char *kind, size_t kind_len,
                     const unsigned char *client, size_t client_len, uint32_t window_ms);
 ]]
 
-local ids = {}          -- the rules compared in this worker
-local missing = {}      -- in shadow here, and the engine did not load them
-local apart = {}        -- loaded, and not compared: another limit here than there
 local NONE = {}
-_M.NONE = NONE          -- no twin is spared
-local spare = NONE      -- [id] = true: at "native", and a clean answer spares its twin
-local clean_seen, hit_seen = 0, 0
-local mostly = {}       -- a metatable: what `spare` says, but for the rules a request names
+_M.NONE = NONE          -- no hit
 local started, on = false, false
 local unable = false    -- the engine has rules, and this worker cannot ask it
-local errors = 0        -- of the question
-local settle_errors = 0 -- of the comparison
-local off_there = {}    -- their mode is disabled in the rules file: the engine does not run them
+local errors = 0
 local ffi, C_ask, C_loaded, C_rate, get_request, inp, out
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
 local is_trusted_proxy
-local sum = { window = -1 }
-_M._sum = sum -- for tests
 
 local function log(...)
   if ngx and ngx.log then ngx.log(ngx.WARN, "[cfm_waf] ", ...) end
 end
 
-local COUNTS = { "asked", "clean", "more_headers", "no_answer", "raised", "error", "spared", "decided" }
--- The rules that count: how long a window is and how many are a hit, as their twins read it
+-- The rules that count: how long a window is and how many are a hit
 local COUNTED = {
   [501] = { "auth_window_sec", 20, "auth_burst_threshold", 8 },
   [502] = { "auth_wp_login_head_window_sec", 20, "auth_wp_login_head_threshold", 3 },
   [512] = { "xmlrpc_post_window_sec", 60, "xmlrpc_post_threshold", 6 },
 }
-local RATE_SIDES = { "same", "other", "over", "native_over", "none" }
-local SIDES = { "agree", "other_tag", "lua_only", "native_only", "nr", "not_run", "decided" }
-
-local function flush(w)
-  if sum.any then
-    local parts = {}
-    for _, k in ipairs(COUNTS) do parts[#parts + 1] = k .. "=" .. (sum[k] or 0) end
-    for _, id in ipairs(ids) do
-      local c = sum[id]
-      if c then
-        local n = {}
-        for i, k in ipairs(SIDES) do n[i] = c[k] or 0 end
-        parts[#parts + 1] = "r" .. id .. "=" .. table.concat(n, "/")
-      end
-    end
-    for _, id in ipairs(ids) do
-      local c = sum["n" .. id]
-      if c then
-        local n = {}
-        for i, k in ipairs(RATE_SIDES) do n[i] = c[k] or 0 end
-        parts[#parts + 1] = "n" .. id .. "=" .. table.concat(n, "/")
-      end
-    end
-    local off = {}
-    for _, id in ipairs(ids) do
-      -- 604 switched off takes 613 with it, 329 takes 333 (cfm_waf.lua)
-      if not ON[CFG[MODE[id]]] or id == 613 and not ON[CFG[MODE[604]]] or id == 333 and not ON[CFG[MODE[329]]] then
-        off[#off + 1] = id
-      end
-    end
-    for _, id in ipairs(apart) do off[#off + 1] = id end
-    log("kind=waf_request_summary v=1 window=", WINDOW, " start=", sum.window * WINDOW, " rules=", #ids,
-      " not_loaded=", missing[1] and table.concat(missing, ",") or "-",
-      " off=", off[1] and table.concat(off, ",") or "-", " ", table.concat(parts, " "))
-  end
-  for k in pairs(sum) do sum[k] = nil end
-  sum.window = w
-end
-
-local function count(key)
-  sum.any = true
-  sum[key] = (sum[key] or 0) + 1
-end
-local function side(id, key)
-  local c = sum[id]
-  if not c then c = {}; sum[id] = c end
-  c[key] = (c[key] or 0) + 1
-end
-
--- Whose twins a clean answer spares: of the rules at "native", those compared here.
-local function to_spare()
-  local yes = {}
-  for _, id in ipairs(ids) do
-    -- a rule that counts needs the engine's count
-    if source(id) == "native" and (C_rate or not COUNTED[id]) then yes[id] = true end
-  end
-  local y, kept, alone, gone = {}, {}, {}, {}
-  for id in pairs(RULES) do
-    if source(id) == "native" and not (ALONE[id] and off_there[id]) then
-      local to = ALONE[id] and (yes[id] and alone or gone) or yes[id] and y or kept
-      to[#to + 1] = id
-    end
-  end
-  if not (y[1] or kept[1] or alone[1] or gone[1]) then return NONE end
-  table.sort(alone)
-  table.sort(gone)
-  table.sort(y)
-  table.sort(kept)
-  log("kind=waf_request_native spared=", y[1] and table.concat(y, ",") or "-", " kept=", kept[1] and table.concat(kept, ",") or "-",
-    alone[1] and " alone=" .. table.concat(alone, ",") or "", gone[1] and " not_run=" .. table.concat(gone, ",") or "")
-  return (y[1] or alone[1]) and yes or NONE
-end
 
 function _M.cdef(f) pcall(f.cdef, CDEF) end -- a second cdef throws
 
@@ -525,40 +287,19 @@ end
 -- Once per worker, at its first request: a worker's set never changes.
 local function start()
   started = true
-  if not C_ask and not reach() then
-    to_spare() -- no rule is compared, so all at "native" keep their twin: it says so
-    return
-  end
+  local has = C_ask or reach()
+  local n, not_run = 0, {}
   for id in pairs(RULES) do
-    if source(id) == "shadow" or source(id) == "native" then
-      -- without a set: whichever this worker has. "None hit" is of the rules that
-      -- loaded, so one the engine left out must never be compared.
-      local said = C_loaded(nil, 0, id)
-      local to = said == 1 and ids or missing
-      if to == ids and other_limit(id) then to = apart end
-      -- 2 (engine 16): its mode is disabled, so the engine does not run it. Its twin does,
-      -- where this node switched it on
-      if said ~= 2 then to[#to + 1] = id else off_there[id] = true end
-    end
+    -- without a set: whichever this worker has. 2 (engine 16): its mode is disabled in the
+    -- rules file, so the engine does not run it
+    local said = has and C_loaded(nil, 0, id) or 0
+    if said == 1 then n = n + 1 elseif said ~= 2 then not_run[#not_run + 1] = id end
   end
-  table.sort(ids)
-  table.sort(missing)
-  table.sort(apart)
-  spare = to_spare()
-  mostly.__index = spare
-  if not ids[1] and not missing[1] then return end
+  table.sort(not_run)
+  log("kind=waf_request_native rules=", n, " not_run=", not_run[1] and table.concat(not_run, ",") or "-")
+  if n == 0 then return end
   inp, out = ffi.new("cfm_waf_request_t"), ffi.new("cfm_waf_answer_t")
   inp.size, out.size = ffi.sizeof(inp), ffi.sizeof(out)
-  if not ids[1] then
-    -- None loaded, and yet the engine has some to ask (not -1): the first build of
-    -- engine 7, which cannot say which without a set. Nothing else would tell.
-    inp.max_headers = util.header_lines()
-    if C_ask(get_request(), inp, out) ~= -1 then
-      log("kind=waf_request_off not_loaded=", table.concat(missing, ","), " this cfm-edge cannot say which rules it ",
-        "loaded: nothing is compared")
-    end
-    return
-  end
   i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body =
     inp.method, inp.uri, inp.raw_uri, inp.query, inp.host, inp.cookie, inp.body
   i_client, i_peer, i_facts = inp.client, inp.peer, inp.facts
@@ -576,9 +317,9 @@ local function give(to, s)
   end
 end
 
+-- This request's hits, { hits = { [id] = { tag, <in the log's words, or nil>, number, value } },
+-- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer.
 local function ask(ctx)
-  local w = floor(ngx.now() / WINDOW)
-  if w ~= sum.window then flush(w) end
   inp.max_headers = util.header_lines()
   give(i_method, ctx.method or "GET")
   give(i_uri, ctx.uri or "")
@@ -595,127 +336,57 @@ local function ask(ctx)
   inp.body_flags = (ctx.body_unread == true and 2 or 0)
     + (ctx.no_body_length == true and 4 or 0)
   inp.body_read = det.BODY_CUT
-  -- nor one before 14 these. Without the ranges of the trusted proxies nobody is one, here
-  -- as for 337's twin
+  -- nor one before 14 these. Without the ranges of the trusted proxies nobody is one
   give(i_client, ctx.ip)
   give(i_peer, ctx.peer)
   give(i_facts, ctx.body_facts_line)
   inp.client_flags = is_trusted_proxy and is_trusted_proxy(ctx.ip) == true and 1 or 0
   local n = C_ask(get_request(), inp, out)
   if n < 0 then
-    count(n == -3 and "more_headers" or "no_answer")
+    -- -3: more header lines than an older engine reads, which the sender chose
     if n ~= -3 then silent("request", "rc=" .. n, ctx.host, ctx.uri) end
     return nil
   end
-  count("asked")
-  if n == 0 then return 0 end
+  if n == 0 then return nil end
   -- the engine's memory, good until the next call
-  local a, any = { hits = {}, nr = {} }, out.unread > 0
+  local a, said = { hits = {}, nr = {} }, {}
   for i = 0, out.hits - 1 do
     local h = out.hit[i]
     local id, tag, number = h.id, ffi.string(h.tag.data, h.tag.len), h.number
-    local said = RULES[id] and RULES[id](tag, ffi.string(h.value.data, h.value.len), ctx, number)
-    -- a rule this file does not know (a newer rules file) is not clean either
-    any = any or said ~= nil or not RULES[id]
-    a.hits[id] = { tag, said, number, nil }
+    said[id] = RULES[id] and RULES[id](tag, ffi.string(h.value.data, h.value.len), ctx, number)
+    a.hits[id] = { tag, said[id], number, nil }
     -- 10034 to 10036 write what they read into their evidence line; 614's are the rules it is for
     if id >= 10034 and id <= 10036 or id == 614 then a.hits[id][4] = ffi.string(h.value.data, h.value.len) end
   end
   for i = 0, out.unread - 1 do a.nr[out.unread_id[i]] = true end
-  -- a gate that stays in Lua (201's threshold: a script's User-Agent is a score on every
-  -- request) said no to all of them: nothing hit
-  return any and a or 0
+  return a, said
 end
 
--- The engine's count of a request that both sides say counts, beside the Lua's.
-local function count_too(id, of, kind, lua, ctx)
-  local window, limit = tonumber(CFG[of[1]] or of[2]) or of[2], tonumber(CFG[of[3]] or of[4]) or of[4]
-  if window < 1 then window = 1 end
-  local client = det.client_key(ctx.ip)
-  local n = C_rate(id, kind, #kind, client, #client, math.min(window * 1000, 86400000))
-  local key = "n" .. id
-  if n < 1 then return side(key, "none") end
-  if n == 1 then n = 0 end -- as window_count: the first only opens the window
-  side(key, n == lua and "same" or "other")
-  if lua >= limit then side(key, "over") end
-  if n >= limit then side(key, "native_over") end
-end
-
--- Counts this request for a rule that counts, and whether it is one of too many. nil: it
--- could not be counted (no store, no room for the client): the twin counts it.
+-- Counts this request for a rule that counts, and whether it is one of too many. A request that
+-- could not be counted (no memory for it) is none, and native_silent has it.
 function _M.over(a, id, ctx)
+  if type(ctx.ip) ~= "string" or ctx.ip == "" then return false end -- nobody to count
   local of = COUNTED[id]
   local window, limit = tonumber(CFG[of[1]] or of[2]) or of[2], tonumber(CFG[of[3]] or of[4]) or of[4]
   if window < 1 then window = 1 end
   local kind, client = a.hits[id][1], det.client_key(ctx.ip)
-  local n = C_rate(id, kind, #kind, client, #client, math.min(window * 1000, 86400000))
-  if n < 1 then side("n" .. id, "none"); return nil end
-  if n == 1 then n = 0 end -- as window_count: the first only opens the window
-  if n >= limit then side("n" .. id, "native_over") end
+  local n = C_rate and C_rate(id, kind, #kind, client, #client, math.min(window * 1000, 86400000)) or 0
+  if n < 1 then
+    silent("request", "count=" .. id .. ",rc=" .. n, ctx.host, ctx.uri)
+    return false
+  end
+  if n == 1 then n = 0 end -- the first only opens the window: a threshold of 1 needs a second
   return n >= limit
 end
 
--- What the engine found, for the sites of check(): of the rules at "native" alone. `only`:
--- just those (ANYWAY, on a request that is compared).
-local ANYWAY = {}
-for id in pairs(COUNTED) do ANYWAY[id] = true end
-for id in pairs(ALONE) do ANYWAY[id] = true end
-local function answers(a, only)
-  local said, off = {}, setmetatable({}, mostly)
-  for id, h in pairs(a.hits) do
-    if spare[id] and h[2] and (not only or only[id]) then said[id], off[id] = h[2], false end
-  end
-  -- not reported: its twin's to say
-  for id in pairs(a.nr) do off[id] = false end
-  a.said = said
-  return said, off
-end
-
-local function settle(a, st, ctx)
-  if a == 0 and not st.twin_hit then return count("clean") end
-  local any
-  local said = a ~= 0 and a.said or NONE
-  for _, id in ipairs(ids) do
-    local twin = st[id]
-    local h = a ~= 0 and a.hits[id]
-    local tag = h and h[2] or nil
-    if said[id] ~= nil then
-      if said[id] then side(id, "decided") end
-      any = true
-    elseif a ~= 0 and a.nr[id] then
-      side(id, "nr")
-      any = true
-    elseif twin == 0 then
-      if tag then side(id, "not_run"); any = true end
-    elseif tag or twin then
-      any = true
-      twin = twin or nil
-      side(id, tag == twin and "agree" or tag and twin and "other_tag" or twin and "lua_only" or "native_only")
-      if tag ~= twin then
-        local why = WHY[id]
-        parity(id, twin, tag, ctx.host, ctx.uri, why and function(raw, h) return why(raw, h, ctx) end, ctx.raw_uri,
-          ctx.headers or {}, source(id))
-      end
-      local of, lua = COUNTED[id], st.count and st.count[id]
-      if of and lua and h and C_rate then count_too(id, of, h[1], lua, ctx) end
-    end
-  end
-  if not any then count("clean") end
-end
-
 local function failed(what, err)
-  local more = what ~= "settle"
-  if more then errors = errors + 1 else settle_errors = settle_errors + 1 end
-  count("error")
-  if more and errors >= MAX_ERRORS and on then
-    on = false
-    pcall(flush, sum.window) -- no later request will write what was counted
-  end
+  errors = errors + 1
+  if errors >= MAX_ERRORS then on = false end
   log("kind=waf_request_error in=", what, on and "" or " off=1", " err=", clean(err, 300))
 end
 
--- check()'s start: this request's answer, for settle() (nil: nothing to compare), the
--- rules whose twin need not run, and what the engine says of those that hit.
+-- check()'s start: this request's answer (nil: nothing hit, or no answer), and what the engine
+-- says of the rules that hit.
 function _M.ask(ctx)
   if not started then
     local ok, err = pcall(start)
@@ -723,43 +394,20 @@ function _M.ask(ctx)
   end
   if not on then
     if unable or errors >= MAX_ERRORS then silent("gave_up", unable and "start" or "errors", ctx.host, ctx.uri) end
-    return nil, NONE, NONE
+    return nil, NONE
   end
-  local ok, a = pcall(ask, ctx)
+  local ok, a, said = pcall(ask, ctx)
   if not ok then
     failed("ask", a)
     silent("request", a, ctx.host, ctx.uri)
-    return nil, NONE, NONE
+    return nil, NONE
   end
-  if not a or spare == NONE then return a, NONE, NONE end
-  if a == 0 then
-    clean_seen = clean_seen + 1
-    if clean_seen % SAMPLE == 0 then return a, NONE, NONE end
-    count("spared")
-    return a, spare, NONE
-  end
-  hit_seen = hit_seen + 1
-  if hit_seen % HIT_SAMPLE == 0 then return a, NONE, (answers(a, ANYWAY)) end
-  count("decided")
-  local said, off = answers(a)
-  return a, off, said
+  return a, said or NONE
 end
 
--- check()'s end. `a`: ask()'s answer. `st`: st[<id>] is a twin's answer, st.twin_hit
--- is set when one is a tag.
-function _M.settle(a, st, ctx)
-  if settle_errors >= MAX_ERRORS then return end
-  local ok, err = pcall(settle, a, st, ctx)
-  if not ok then failed("settle", err) end
-end
-
--- check() raised: which twins ran says nothing.
-function _M.raised() count("raised") end
-
--- parity: cfm_waf's native_parity (one line, at most 30 a minute per rule and worker);
--- clean: its native_clean (client bytes for a log line); silent: its native_silent.
-function _M.init(cfg, detectors, utils, native_parity, native_clean, native_silent)
-  CFG, det, util, parity, clean, silent = cfg, detectors, utils, native_parity, native_clean, native_silent
+-- clean: cfm_waf's native_clean (client bytes for a log line); silent: its native_silent.
+function _M.init(cfg, detectors, utils, native_clean, native_silent)
+  CFG, det, util, clean, silent = cfg, detectors, utils, native_clean, native_silent
 end
 
 -- tests only: stand in for the FFI. ask_fn(r, in, out) and loaded_fn(set, len, id) as the
@@ -767,11 +415,7 @@ end
 function _M._set(ask_fn, loaded_fn, request_fn, rate_fn)
   ffi = require("ffi")
   C_ask, C_loaded, get_request, C_rate = nil, nil, nil, rate_fn
-  started, on, errors, ids, missing, apart = false, false, 0, {}, {}, {}
-  unable, settle_errors, off_there = false, 0, {}
-  spare, clean_seen, hit_seen = NONE, 0, 0
-  for k in pairs(sum) do sum[k] = nil end
-  sum.window = -1
+  started, on, unable, errors = false, false, false, 0
   if ask_fn then
     C_ask, C_loaded, get_request = ask_fn, loaded_fn, request_fn or function() return nil end
     pcall(ffi.cdef, CDEF)

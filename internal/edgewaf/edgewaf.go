@@ -6,7 +6,7 @@
 // engine leaves out a rule written for a newer one, and an engine 1 names the
 // wrong reason for it (it checks for unknown fields before engine_min), in a
 // line nginx may cut. A rule with engine_min above the engine's is left out as
-// expected, and its Lua twin decides, if it has one; any other rule left out is a problem.
+// expected, and does not run; any other rule left out is a problem.
 //
 // Two readers: `cfm edge waf on` (internal/edgecli), against the load line
 // `cfm-edge -t` prints, and edge_health's waf-native-rules

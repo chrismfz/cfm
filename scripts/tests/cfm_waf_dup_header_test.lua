@@ -50,46 +50,6 @@ check(ok2 and hit == true and rule_id == 101 and action == "block",
       "traversal 101 still blocks behind a repeated Content-Type (got " ..
       tostring(reason) .. "/" .. tostring(action) .. "/" .. tostring(rule_id) .. ")")
 
--- ── burst detectors: per IP across vhosts ───────────────────────────────────
-do
-  local keys = {}
-  local dict = {}
-  function dict:get(k) keys[#keys + 1] = k; return nil end
-  function dict:set(k) keys[#keys + 1] = k; return true end
-  function dict:add(k) keys[#keys + 1] = k; return true end
-  function dict:incr(k) keys[#keys + 1] = k; return 1 end
-  waf.check({
-    uri = "/xmlrpc.php", args = "", method = "POST", ip = "203.0.113.10",
-    body = "<?xml version=\"1.0\"?><methodCall><methodName>wp.getUsersBlogs</methodName></methodCall>",
-    headers = { ["user-agent"] = CHROME, ["content-type"] = "text/xml" },
-    shdict = dict,
-  })
-  local burst = 0
-  for _, k in ipairs(keys) do
-    if k:find("^xmlrpc|") or k:find("^auth|") or k:find("^authwph|") then
-      burst = burst + 1
-      check(k:find("|203.0.113.10|-", 1, true) ~= nil, "burst key is per IP across vhosts (host \"-\"): " .. k)
-    end
-  end
-  check(burst > 0, "an xmlrpc POST reaches a burst counter (got none)")
-  -- The detectors themselves key per IP, whatever host a caller passes.
-  keys = {}
-  for _ = 1, 2 do
-    det.detect_auth_burst("203.0.113.11", "Example.COM", "/wp-login.php", "POST", dict, "", "log=admin&pwd=x",
-      { ["content-type"] = "application/x-www-form-urlencoded" })
-  end
-  det.detect_xmlrpc_post_burst("203.0.113.11", "example.com", "/xmlrpc.php", "POST", dict, "",
-    { ["user-agent"] = CHROME }, "<methodCall><methodName>system.multicall</methodName></methodCall>")
-  local n = 0
-  for _, k in ipairs(keys) do
-    if k:find("|203.0.113.11|", 1, true) then
-      n = n + 1
-      check(k:find("|203.0.113.11|-", 1, true) ~= nil, "a passed host never splits the key: " .. k)
-    end
-  end
-  check(n > 0, "auth/xmlrpc detectors reached their counters")
-end
-
 -- ── cfm.lua: the push carries strings ───────────────────────────────────────
 do
   local f = assert(io.open("configs/lua/cfm.lua", "r"))
@@ -150,4 +110,4 @@ if fails > 0 then
   io.stderr:write(("cfm_waf dup-header tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: repeated request headers (push strings, burst key, white space)")
+print("ok: repeated request headers (push strings, white space)")
