@@ -431,16 +431,44 @@ binds `::1`.
 
 Measuring: **`docs/proxy-performance.md`**; sslcollector: `docs/ssl-collector.md`.
 
-- **SNI-keyed keepalive pool for the 443 origin hop** — [track]. Every HTTPS
-  request opens a fresh TCP + full TLS handshake to the origin: all three reuse
-  layers are off on 443 since the cross-SNI `421` incident (speedhost,
-  2026-08). On rigel (2026-11-23, RSA-2048) that hop cost ~0.9 ms and
-  ~500-620 µs of LiteSpeed CPU per request. The safe form is a pool keyed by
-  SNI (a host-scoped Lua balancer pool, native keepalive kept off), shipped
-  only behind the integration self-test `docs/proxy-performance.md` "Why
-  HTTPS origin connections are not pooled" spells out (backend-seen SNI ==
-  `Host`, no connection or TLS session crosses hosts, zero `421`, on the
-  deployed engine). ECDSA P-256 certs cut only the signature share of it.
+- **SNI-keyed keepalive pool for the 443 origin hop** — [decided 2026-12-29,
+  not worth it]. Every HTTPS request that reaches the origin opens a fresh
+  TCP + full TLS handshake: all three reuse layers are off on 443 since the
+  cross-SNI `421` incident (speedhost, 2026-08;
+  `docs/proxy-performance.md` "Why HTTPS origin connections are not pooled").
+  A safe form looks possible: cfm-edge's `balancer.enable_keepalive` keys its
+  pool on address, port, exact SNI and local address (read in the pinned
+  lua-nginx-module source, not tested). It saves too little.
+  - Measured from the access logs of 2026-12-28/29 (1 h to 24 h per node,
+    mostly evening), static files included. "Reuse" = a GET / HEAD that would
+    have found an idle connection of the same host and worker within 3 s
+    (the worker is approximated from `conn=`). "Saved" = their
+    `uct`, capped at 3 ms each, as CPU cores.
+
+    | Node | Requests/s to 443 | Reuse | Saved (cores) | Node's cores |
+    |---|---|---|---|---|
+    | titan | 56 | 44% | 0.031 | 32 |
+    | rigel | 42 | 47% | 0.019 | 32 |
+    | orion | 34 | 41% | 0.025 | 32 |
+    | mars | 33 | 47% | 0.037 | 56 |
+    | qualityweb | 31 | 52% | 0.048 | 72 |
+    | earth | 23 | 29% | 0.017 | 56 |
+    | virgo | 9 | 32% | 0.008 | 72 |
+    | speedhost | 7 | 50% | 0.004 | 32 |
+    | all | 234 | ~44% | ~0.19 | 384 |
+
+    Without the cap it is ~0.5 core at most, but that counts waiting as CPU.
+    One handshake cost LiteSpeed ~560 µs of CPU with RSA-2048 and ~160 µs with
+    ECDSA P-256 (rigel, 2026-11-23; cfm-edge ROADMAP §7). A
+    visitor gains 1-5 ms (the median handshake) on a request that reuses.
+  - What it would cost: a POST on a connection the origin has just closed is
+    not retried (a 502), so POSTs would need a fresh connection; a
+    request-smuggling bug in the origin could reach the next visitor of the
+    same site, which one connection per request rules out; an idle connection
+    holds a process under Apache prefork; the origin's real-IP handling would
+    have to be proven per request on a shared connection.
+  - Reopen only if a node's HTTPS origin traffic grows many times over; the
+    integration test in `docs/proxy-performance.md` still comes first.
 - **sslcollector: two old stores stay in use after an ingest** — [decided,
   accepted as is; moot since 2026-12-25, the Lua store is gone].
   glibc's heap holds ~3 stores, not 1 (container repro with this module, a
@@ -805,9 +833,9 @@ comments included):
 | | Piece | Lines | Note |
 |---|---|---|---|
 | 1 | The WAF | ~20,000 | in progress (`NATIVE-WAF.md`) |
-| 2 | Clearance (item 7) | ~600 | the check and the mint done (C4, 2026-12-28); the `Set-Cookie` filter left (cfm-edge `NATIVE-CLEARANCE.md`, C5) |
-| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | the name lists become a data file |
-| 4 | Bans, client deny, lockdown, policies | ~1,700 | measured and planned 2026-12-28 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. Traffic rules (matched by the daemon) and the shared helpers go with piece 7 |
+| 2 | Clearance (item 7) | ~600 | done 2026-12-29, the `Set-Cookie` filter too (cfm-edge `NATIVE-CLEARANCE.md`) |
+| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | measured and planned 2026-12-29 (cfm-edge `NATIVE-CACHE.md`): nginx keeps storing, `ngx_cfm` decides; any lifetime, purge on the owner's change |
+| 4 | Bans, client deny, lockdown, policies | ~1,700 | done 2026-12-29 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. Traffic rules (matched by the daemon) and the shared helpers go with piece 7 |
 | 5 | Logging and counters (items 8 and 9) | ~1,500 | changes the wire format to the daemon |
 | 6 | Panel ports | ~2,200 | logins and cPanel transfers: with care |
 | 7 | `cfm.lua`, the bridge, the traffic rules' throttle, shared helpers | ~4,000 | last: it joins all the others |
