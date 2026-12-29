@@ -19,7 +19,9 @@ func quietKmsg(t *testing.T) {
 	t.Cleanup(func() { ConfigureKmsg(DefaultKmsgConf()) })
 }
 
-// enabledConf points ConfPath at an lsm.conf with one policy on.
+// enabledConf points ConfPath at an lsm.conf with one policy on, and puts
+// back the package-wide event filter and sink that ApplyConfig installs
+// from it.
 func enabledConf(t *testing.T) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "lsm.conf")
@@ -29,6 +31,39 @@ func enabledConf(t *testing.T) {
 	prev := ConfPath
 	ConfPath = path
 	t.Cleanup(func() { ConfPath = prev })
+	prevFilter := defaultEventFilter.Load()
+	t.Cleanup(func() {
+		SetEventFilter(prevFilter)
+		ConfigureEventSink(DefaultEventSinkConf())
+	})
+}
+
+// stubOpenLoader stands in for the kernel in the activation goroutine. A
+// test that calls ApplyConfig uses it, or the goroutine runs the real
+// activation (as root: real BPF pins on the host).
+func stubOpenLoader(t *testing.T, open func(*Lifecycle, context.Context, *Conf) (*Loader, bool, error)) {
+	t.Helper()
+	prev := lsmOpenLoader
+	lsmOpenLoader = open
+	t.Cleanup(func() { lsmOpenLoader = prev })
+}
+
+// waitActivation waits for the activation goroutine ApplyConfig started.
+// A test must not return before it ends: the goroutine reads package vars
+// (lsmOpenLoader, lsmActivationClock, ...) that other tests swap.
+func waitActivation(t *testing.T, lc *Lifecycle) {
+	t.Helper()
+	lc.mu.Lock()
+	done := lc.activationDone
+	lc.mu.Unlock()
+	if done == nil {
+		t.Fatal("ApplyConfig started no activation")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation goroutine still running after 5s")
+	}
 }
 
 // ApplyConfig runs on the daemon's main tick loop. An activation blocked in
@@ -39,13 +74,11 @@ func TestApplyConfig_ActivationNeverBlocksTheCaller(t *testing.T) {
 	enabledConf(t)
 	release := make(chan struct{})
 	var calls atomic.Int32
-	prev := lsmOpenLoader
-	lsmOpenLoader = func(l *Lifecycle, ctx context.Context, conf *Conf) (*Loader, bool, error) {
+	stubOpenLoader(t, func(l *Lifecycle, ctx context.Context, conf *Conf) (*Loader, bool, error) {
 		calls.Add(1)
 		<-release
 		return nil, false, errRefreshDeferred
-	}
-	t.Cleanup(func() { lsmOpenLoader = prev })
+	})
 
 	lc := NewLifecycle(BuildMarker{Version: "test"})
 	start := time.Now()
@@ -60,11 +93,8 @@ func TestApplyConfig_ActivationNeverBlocksTheCaller(t *testing.T) {
 		t.Fatalf("a second tick started another activation: %d", n)
 	}
 
-	lc.mu.Lock()
-	done := lc.activationDone
-	lc.mu.Unlock()
 	close(release)
-	<-done
+	waitActivation(t, lc)
 	lc.mu.Lock()
 	activating, started := lc.activating, lc.started
 	lc.mu.Unlock()
@@ -74,10 +104,7 @@ func TestApplyConfig_ActivationNeverBlocksTheCaller(t *testing.T) {
 	// The next tick tries again.
 	lc.ApplyConfig(context.Background())
 	waitFor(t, func() bool { return calls.Load() == 2 })
-	lc.mu.Lock()
-	done = lc.activationDone
-	lc.mu.Unlock()
-	<-done
+	waitActivation(t, lc)
 }
 
 // Stop does not hang on an activation blocked in the kernel, and cancels
@@ -91,14 +118,12 @@ func TestStop_DoesNotWaitOnABlockedActivation(t *testing.T) {
 
 	release := make(chan struct{})
 	var sawCancel atomic.Bool
-	prev := lsmOpenLoader
-	lsmOpenLoader = func(l *Lifecycle, ctx context.Context, conf *Conf) (*Loader, bool, error) {
+	stubOpenLoader(t, func(l *Lifecycle, ctx context.Context, conf *Conf) (*Loader, bool, error) {
 		<-ctx.Done()
 		sawCancel.Store(true)
 		<-release
 		return nil, false, errors.New("stopped")
-	}
-	t.Cleanup(func() { lsmOpenLoader = prev })
+	})
 
 	lc := NewLifecycle(BuildMarker{Version: "test"})
 	lc.ApplyConfig(context.Background())
@@ -109,6 +134,7 @@ func TestStop_DoesNotWaitOnABlockedActivation(t *testing.T) {
 	}
 	waitFor(t, sawCancel.Load)
 	close(release)
+	waitActivation(t, lc)
 }
 
 // refreshStalePins resumes across attempts: a stalled release defers the
