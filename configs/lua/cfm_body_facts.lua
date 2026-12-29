@@ -515,6 +515,11 @@ local MARK_BUDGET_US  = 30000     -- the needle loop stops after the marker that
 -- lowercased first) and found plain; a `verify` pattern, anchored at the
 -- needle's start, must also match there (an unanchored pattern scan of 1 MB
 -- costs ~3 ms, a plain find of a needle whose first byte is rare ~10 us).
+-- `word`: no base64 character ([A-Za-z0-9+/_-]) on either side (2026-12-29:
+-- `b374k` alone stands by chance in a few MB of base64, and one is enough for
+-- rule 418). cfm-edge's scanner does the same on what PHP decodes (cfm_body,
+-- WS_B374K_V); this one reads the raw body, so an escape or a `+` that means a
+-- space hides the word here, as an escape hides any needle.
 local MARKERS = {
   { "php_tag",       "<?php" },
   { "php_echo",      "<?=" },
@@ -548,7 +553,7 @@ local MARKERS = {
   { "union_sel_pct", "union%20select" },
   { "union_all",     "union all select" },
   { "info_schema",   "information_schema" },
-  { "ws_b374k",      "b374k" },
+  { "ws_b374k",      "b374k", word = true },
   { "ws_c99",        "c99shell" },
   { "ws_r57",        "r57shell" },
   { "ws_indoxploit", "indoxploit" },
@@ -579,17 +584,26 @@ local function mark_at(r, name, s, e, win)
   end
 end
 
+local B64 = "[%w+/_%-]"
+
 -- The next occurrence of marker m at or after `from`: start, end. A
--- verified marker gives up after MARK_VERIFY_MAX needle hits that failed
+-- verified marker (or a `word`) gives up after MARK_VERIFY_MAX needle hits that failed
 -- verification in this body (r.vtries; a body of `o:o:o:…` would otherwise
 -- cost a pattern call per two bytes) and marks r.cap_v.
 local function next_hit(r, lb, m, from)
-  local needle, verify = m[2], m.verify
+  local needle, verify, word = m[2], m.verify, m.word
   while true do
     local s, e = string.find(lb, needle, from, true)
-    if not s or not verify then return s, e end
-    local vs, ve = string.find(lb, verify, s)
-    if vs then return vs, ve end
+    if not s or not (verify or word) then return s, e end
+    if word then
+      if not (s > 1 and string.find(string.sub(lb, s - 1, s - 1), B64))
+         and not string.find(string.sub(lb, e + 1, e + 1), B64) then
+        return s, e
+      end
+    else
+      local vs, ve = string.find(lb, verify, s)
+      if vs then return vs, ve end
+    end
     local n = (r.vtries[m[1]] or 0) + 1
     r.vtries[m[1]] = n
     if n >= MARK_VERIFY_MAX then r.cap_v = true; return nil end
