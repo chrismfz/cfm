@@ -1,28 +1,48 @@
-myip.gr	1758585600001 1 5
-MyIP.GR	1758585600001 1 5
-myip.gr.	1758585600001 1 5
-myip.gr:8443	1758585600001 1 5
-www.myip.gr	1758585600002 0 30
-sub.myip.gr	none
-a.example.com	1758585600003 1 -
-x.y.example.com	1758585600003 1 -
-example.com	none
-shop.example.com	1758585600003 1 -
-x.shop.example.com	1758585600004 0 2
-a.b.shop.example.com	1758585600004 0 2
-tenant.example.com	1758585600005 0 -
-TENANT.example.com.	1758585600005 0 -
-a.tenant.example.com	1758585600003 1 -
-off.example.com	1758585600003 1 -
-a.off.example.com	1758585600006 0 -
-frozen.example.com	0 0 -
-lonely.org	none
-a.quiet.net	none
-quiet.net	none
-xn--bcher-kva.example	1758585600010 1 -
-upper.example.net	1758585600011 1 -
-a.upper.example.net	none
-[::1]	none
-[::1]:443	none
-127.0.0.1	none
-	none
+myip.gr	/x	1758585600001 1 5
+MyIP.GR	/x	1758585600001 1 5
+myip.gr.	/x	1758585600001 1 5
+myip.gr:8443	/x	1758585600001 1 5
+www.myip.gr	/x	1758585600002 0 30
+sub.myip.gr	/x	none
+a.example.com	/x	1758585600003 1 -
+x.y.example.com	/x	1758585600003 1 -
+example.com	/x	none
+shop.example.com	/x	1758585600003 1 -
+x.shop.example.com	/x	1758585600004 0 2
+a.b.shop.example.com	/x	1758585600004 0 2
+tenant.example.com	/x	1758585600005 0 -
+TENANT.example.com.	/x	1758585600005 0 -
+a.tenant.example.com	/x	1758585600003 1 -
+off.example.com	/x	1758585600003 1 -
+a.off.example.com	/x	1758585600006 0 -
+frozen.example.com	/x	0 0 -
+lonely.org	/x	none
+a.quiet.net	/x	none
+quiet.net	/x	none
+xn--bcher-kva.example	/x	1758585600010 1 -
+upper.example.net	/x	1758585600011 1 -
+a.upper.example.net	/x	none
+[::1]	/x	none
+[::1]:443	/x	none
+127.0.0.1	/x	none
+	/x	none
+myip.gr	/	1758585700003 1 5
+www.myip.gr	/	1758585600002 0 30
+myip.gr	/shop	1758585600001 1 5
+www.myip.gr	/shop	1758585600002 0 30
+myip.gr	/shop/	1758585700001 1 5
+www.myip.gr	/shop/	1758585600002 0 30
+myip.gr	/shop/a/b	1758585700001 1 5
+www.myip.gr	/shop/a/b	1758585600002 0 30
+myip.gr	/shop/x%20y	1758585700002 1 5
+www.myip.gr	/shop/x%20y	1758585600002 0 30
+myip.gr	/shop/x	1758585700001 1 5
+www.myip.gr	/shop/x	1758585600002 0 30
+myip.gr	/Shop/	1758585600001 1 5
+www.myip.gr	/Shop/	1758585600002 0 30
+myip.gr	/%CE%B1	1758585700004 1 5
+www.myip.gr	/%CE%B1	1758585600002 0 30
+myip.gr	/%CE%B1%CE%B2/c	1758585700004 1 5
+www.myip.gr	/%CE%B1%CE%B2/c	1758585600002 0 30
+myip.gr		1758585600001 1 5
+www.myip.gr		1758585600002 0 30

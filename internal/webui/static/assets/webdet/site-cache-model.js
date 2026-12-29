@@ -2,18 +2,18 @@
 //
 // Mirrors the daemon's store rules (internal/webdetector/site_cache.go: host
 // validation, TTL parsing, recipe vocabularies, cookie-name rules, the set
-// merge) and the edge's micro TTL snapping (configs/lua/cfm_cache.lua
-// micro_bucket_seconds), so the page validates and previews what the node will
+// merge) and the edge's reading of a micro TTL (configs/lua/cfm_cache.lua
+// micro_seconds), so the page validates and previews what the node will
 // really do. The daemon stays authoritative: every write is re-validated
 // server-side. site-cache-model.test.js pins the recipe lists, the limits and
-// MICRO_BUCKETS to their Go / Lua sources, so a second copy cannot drift
+// the limits to their Go / Lua sources, so a second copy cannot drift
 // (CLAUDE.md §5).
 //
 // What the settings do at the edge (docs/site-cache-runbook.md §1):
 //   * static tier — static assets; follows the origin's Cache-Control /
 //     Expires with a 1 h fallback. Its recipe and TTL are LABELS only.
 //   * micro tier — anonymous GET/HEAD through the HTTPS `location /`, for the
-//     TTL snapped to a bucket; a dry run where MICRO_CACHE_ENFORCE = 0.
+//     TTL, 5 s to 24 h; a dry run where MICRO_CACHE_ENFORCE = 0.
 //   * both tiers off = an explicit opt-out (never cached, even under an armed
 //     wildcard).
 
@@ -24,8 +24,11 @@ export const MICRO_RECIPES = Object.freeze(["micro_safe", "micro_aggressive", "m
 // Recipes the editor offers for a new selection. fullpage_advanced ships
 // disabled (design §8): it stays selectable only on an entry that already uses it.
 export const MICRO_RECIPES_OFFERED = Object.freeze(["micro_safe", "micro_aggressive", "micro_custom"]);
-// The micro TTL buckets, in seconds (cfm_cache.lua MICRO_BUCKETS).
-export const MICRO_BUCKETS = Object.freeze([5, 10, 30, 60, 90, 120, 300]);
+// How long a page may be good for, in seconds (cfm_cache.lua MICRO_MIN, MICRO_MAX), and the
+// times the editor offers.
+export const MICRO_MIN = 5;
+export const MICRO_MAX = 86400;
+export const MICRO_TTLS = Object.freeze(["5s", "10s", "30s", "1m", "2m", "5m", "10m", "30m", "1h", "3h", "6h", "12h", "24h"]);
 export const MAX_AUTH_COOKIES = 32;
 export const MAX_TRACKING_COOKIES = 32;
 // The response-side tracking cookies the edge always lets a micro page be
@@ -129,11 +132,10 @@ export function ttlError(v) {
   return Number.isNaN(parseTTLSeconds(s)) ? `invalid TTL "${s}": use a number and a unit s/m/h/d, e.g. 5s` : "";
 }
 
-// microBucketSeconds mirrors cfm_cache.lua micro_bucket_seconds: the edge reads
-// "[+]<n><unit>" (a bare number or inner spaces too), snaps to the nearest
-// bucket with ties going DOWN, clamps above 300 s, and falls back to the
-// smallest bucket for empty / unparseable / <= 0.
-export function microBucketSeconds(ttl) {
+// microSeconds mirrors cfm_cache.lua micro_seconds: the edge reads
+// "[+]<n><unit>" (a bare number or inner spaces too) as 5 s to 24 h, and
+// anything empty / unparseable / <= 0 as 5 s.
+export function microSeconds(ttl) {
   let n = NaN;
   if (typeof ttl === "number") {
     n = ttl;
@@ -142,21 +144,28 @@ export function microBucketSeconds(ttl) {
     const unit = m ? { "": 1, s: 1, m: 60, h: 3600, d: 86400 }[m[2]] : undefined;
     if (m && unit) n = Number(m[1]) * unit;
   }
-  if (!(n > 0)) return MICRO_BUCKETS[0];
-  let best = MICRO_BUCKETS[0];
-  let bestd = Infinity;
-  for (const b of MICRO_BUCKETS) {
-    const d = Math.abs(b - n);
-    if (d < bestd) {
-      best = b;
-      bestd = d;
-    }
-  }
-  return best;
+  return n > MICRO_MIN ? Math.min(n, MICRO_MAX) : MICRO_MIN;
 }
 
-export function isBucketTTL(ttl) {
-  return MICRO_BUCKETS.includes(parseTTLSeconds(ttl));
+// runsAsStored: whether a stored TTL is one the edge takes as it is.
+export function runsAsStored(ttl) {
+  const n = parseTTLSeconds(ttl);
+  return n >= MICRO_MIN && n <= MICRO_MAX;
+}
+
+// durationText: 90 -> "90 s", 600 -> "10 min", 3600 -> "1 h".
+export function durationText(secs) {
+  if (secs >= 3600 && secs % 3600 === 0) return `${secs / 3600} h`;
+  if (secs >= 120 && secs % 60 === 0) return `${secs / 60} min`;
+  return `${secs} s`;
+}
+
+// purgePathError: why a path to purge is not one (site_cache_purge.go has the
+// last word). Empty: the whole site.
+export function purgePathError(v) {
+  const s = String(v == null ? "" : v).trim();
+  if (!s || s.startsWith("/") || /^https?:\/\//i.test(s)) return "";
+  return "a path starts with /, e.g. /news/ or /shop/*";
 }
 
 // goIsSpaceOrControl: the runes siteCacheCookieNameError refuses as
@@ -344,7 +353,7 @@ export function formFromEntry(entry) {
     staticRecipe: st.recipe || "static_lean",
     microOn: mi.enabled,
     microRecipe: mi.recipe || "micro_safe",
-    // No stored TTL runs at 5 s (the smallest bucket) at the edge, so the
+    // No stored TTL runs at 5 s (the least) at the edge, so the
     // form shows (and a save sends) exactly that.
     microTTL: mi.ttl || "5s",
     strictCookies: Boolean(entry && entry.strict_cookies),
@@ -442,8 +451,9 @@ export function validateForm(form, { original = null, inScope = () => true, exis
     const terr = ttlError(f.microTTL);
     if (terr) errors.push(`Micro TTL: ${terr}.`);
     else if (!String(f.microTTL || "").trim()) warnings.push("Micro TTL is empty: the edge runs it at 5 s.");
-    else if (!isBucketTTL(f.microTTL)) warnings.push(`Micro TTL ${String(f.microTTL).trim()} is not a bucket: the edge snaps it to ${microBucketSeconds(String(f.microTTL))} s.`);
-    if (f.microRecipe === "fullpage_advanced") warnings.push("full-page advanced is a label only: the micro tier never caches longer than 300 s.");
+    else if (!runsAsStored(f.microTTL)) warnings.push(`Micro TTL ${String(f.microTTL).trim()}: the edge takes 5 s to 24 h, so it runs as ${durationText(microSeconds(String(f.microTTL)))}.`);
+    else if (microSeconds(String(f.microTTL)) > 300) warnings.push("Micro TTL over 5 minutes: visitors see a change of the site only then, or after a purge.");
+    if (f.microRecipe === "fullpage_advanced") warnings.push("full-page advanced is a label only: the TTL says how long.");
   }
   const cookies = parseAuthCookies(f.authCookies);
   // Stored values the operator did not touch are not re-validated: buildPatch
@@ -526,7 +536,7 @@ export function rowView(entry, stats) {
     microOn: mi.enabled,
     microRecipe: mi.recipe,
     microTTL: mi.ttl,
-    microBucket: microBucketSeconds(mi.ttl),
+    microSecs: microSeconds(mi.ttl),
     optOut: !st.enabled && !mi.enabled,
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: (entry && entry.auth_cookies) || [],
@@ -587,7 +597,7 @@ export const SORT_KEYS = Object.freeze(["host", "tiers", "ttl", "gen", "updated"
 function sortValue(r, key) {
   switch (key) {
     case "tiers": return (r.staticOn ? 2 : 0) + (r.microOn ? 1 : 0);
-    case "ttl": return r.microOn ? r.microBucket : -1;
+    case "ttl": return r.microOn ? r.microSecs : -1;
     case "gen": return r.generation;
     case "updated": return r.updatedMs;
     case "hit": return r.hitPct == null ? -1 : r.hitPct;

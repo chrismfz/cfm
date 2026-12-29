@@ -41,7 +41,10 @@ local function give(kind)
     return s[1]
   end
 end
-nat._reset({ cfm_cache_page_v1 = give "page", cfm_cache_asset_v1 = give "asset", cfm_cache_answer_v1 = give "answer" }, ffi,
+local kept, dropped, can_drop = nil, 0, 1
+nat._reset({ cfm_cache_page_v1 = give "page", cfm_cache_asset_v1 = give "asset", cfm_cache_answer_v1 = give "answer",
+  cfm_cache_keep_v1 = function(_, secs) kept = tonumber(secs); return 1 end,
+  cfm_cache_drop_v1 = function() dropped = dropped + 1; return can_drop end }, ffi,
   function() return "r" end)
 
 local fails = 0
@@ -113,11 +116,14 @@ eq(asset("a.test"), "0 7", "the Lua's word"); eq(seen("asset", "differ"), 1, "a 
 eq(asset("none.test"), "1 0", "no policy")
 
 -- an answer: lines, the unsafe mark it leaves, and what the log phase compares
-local function answer(lines, st)
-  request("a.test")
+local marked
+local function answer(lines, st, was, more)
+  request("a.test"); kept, dropped, marked = nil, 0, nil
+  marks.set = function(self, k, v, ttl) marked = ttl; self.data[k] = v end
   local v = ngx.var
   v.cfm_upstream, v.cfm_cache_gen, v.cfm_sc_unsafe, v.cfm_edge_sc = "cfm_apache_micro", "ct27", "1", "own=1"
-  v.upstream_cache_status, v.upstream_status, v.cfm_cc_nostore, v.cfm_xae_nocache, v.cfm_micro_too_big = "MISS", st or "200", "", "", ""
+  v.upstream_cache_status, v.upstream_status, v.cfm_cc_nostore, v.cfm_xae_nocache, v.cfm_micro_too_big = was or "MISS", st or "200", "", "", ""
+  for k, x in pairs(more or {}) do v[k] = x end
   ngx.header["Set-Cookie"] = lines
   cache.micro_setcookie_filter()
   local left = ngx.header["Set-Cookie"]
@@ -145,6 +151,22 @@ says.answer = { 1, 7, 60, 1 }
 unsafe = answer("own_ad=1"); eq(asked.strip, 1, "cfm-edge takes its line out"); eq(unsafe, "", "safe")
 cache._rebuild_cache({ { host = "a.test", gen = 7, static = { on = true }, micro = { on = true, ttl = "60s" } } })
 
+-- how long, and what goes: the Lua's policy says 60 s
+says.answer = { 1, 7, 60, 0 }
+answer(nil); eq(kept, 60, "a new page: its site's lifetime"); eq(dropped, 0, "nothing goes"); eq(marked, nil, "no mark")
+answer(nil, nil, "EXPIRED"); eq(kept, 60, "one fetched again"); eq(dropped, 0, "is put in place of the old")
+answer(nil, nil, "HIT"); eq(kept, nil, "a copy keeps its time")
+says.answer = { 0, 7, 60, 0, "setcookie:x", 1 }
+answer("x=1"); eq(kept, nil, "not stored: no lifetime"); eq(dropped, 0, "there was no copy"); eq(marked, 60, "marked")
+answer("x=1", nil, "EXPIRED"); eq(dropped, 1, "the old copy goes"); eq(marked, 60, "and the mark is the ordinary one")
+can_drop = 0
+answer("x=1", nil, "EXPIRED"); eq(marked, 420, "where it cannot be taken out, the long one")
+can_drop = 1
+answer(nil, "404", "EXPIRED"); eq(dropped, 1, "a page that is gone")
+answer(nil, nil, "EXPIRED", { cfm_cc_nostore = "1" }); eq(dropped, 1, "one that turned private")
+answer(nil, "503", "EXPIRED"); eq(dropped, 0, "an origin in trouble: the copy stays"); eq(marked, nil, "no mark")
+answer(nil, "429", "EXPIRED"); eq(dropped, 0, "nor for what one client provoked")
+
 -- ---- cfm-edge decides -----------------------------------------------------------------
 decides = true
 says.page = { 1, 9, 30 }
@@ -168,6 +190,10 @@ eq(asset("a.test"), "0 9", "a static file"); says.asset = { 0, 9, 0, 0, "panel" 
 eq(asset("a.test"), "1 0", "its no"); says.asset = nil
 eq(asset("a.test"), "0 7", "not reported: the Lua")
 
+says.answer = { 1, 7, 7200, 1 }
+answer("_ga=1"); eq(kept, 7200, "its lifetime")
+says.answer = { 0, 7, 7200, 0, "setcookie:x", 1 }
+answer("x=1", nil, "EXPIRED"); eq(kept, nil, "none for what is not stored"); eq(dropped, 1, "and the old copy goes")
 says.answer = { 1, 7, 60, 1 }
 unsafe, left = answer({ "_ga=1", "own=1" })
 eq(asked.strip, 1, "it takes the lines out"); eq(unsafe, "", "safe"); eq(left, "_ga=1,own=1", "not the Lua")

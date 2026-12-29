@@ -17,7 +17,7 @@
 //                                              armed *.suffix wildcard (alias: disable)
 //   remove  <vhost>                          — DELETE the policy: the host then follows a
 //                                              covering *.suffix wildcard (alias: rm)
-//   purge   <vhost> | --all                  — bump generation (--all is admin-only)
+//   purge   <vhost> [/path | /start/*] | --all — bump generation (--all is admin-only)
 //   stats   [vhost]                          — per-vhost cache verdict counts
 //
 // HTTP goes through internal/clihttp (the sanctioned CLI transport, CLAUDE.md §5).
@@ -25,8 +25,8 @@
 package webdetector
 
 import (
-	"cfm/internal/clihelp"
 	"bytes"
+	"cfm/internal/clihelp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -119,6 +119,7 @@ Usage:
   cfm webtop site-cache remove <vhost>                delete the vhost's policy (it then
                                                       follows a covering *.suffix wildcard)
   cfm webtop site-cache purge <vhost>                 invalidate a vhost's cache
+  cfm webtop site-cache purge <vhost> /a/page         one path of it, with any query ('/a/*': all below)
   cfm webtop site-cache purge --all                   invalidate ALL vhosts (admin only)
   cfm webtop site-cache stats [vhost]                 per-vhost HIT/MISS/hit-ratio
 
@@ -130,8 +131,8 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
   --micro off            disable the micro tier (its recipe/TTL are kept)
   --static-ttl D         stored with the static tier (a label: the edge honours
                          the origin's Cache-Control/Expires, 1h fallback)
-  --micro-ttl  D         micro TTL (s/m/h/d; snaps to 5/10/30/60/90/120/300s, >300s = 300s,
-                         empty = 5s; the recipe name does not set it)
+  --micro-ttl  D         micro TTL (s/m/h/d), any from 5s to 24h; empty = 5s (the recipe
+                         name does not set it)
   --strict-cookies       micro: bypass on ANY cookie not on the ignore list
                          (analytics / consent / cfm_*) — max safety, less cache
   --no-strict-cookies    back to the named auth-cookie allowlist (the default)
@@ -460,17 +461,28 @@ func runSiteCachePurge(baseURL string, args []string) error {
 	msg := ""
 	switch {
 	case len(args) == 0:
-		return fmt.Errorf("usage: cfm webtop site-cache purge <vhost> | --all")
+		return fmt.Errorf("usage: cfm webtop site-cache purge <vhost> [/path | /start/*] | --all")
 	case args[0] == "--all":
 		q.Set("all", "1")
 		msg = "✓ purged ALL vhost caches\n"
 	default:
-		host, ok, err := cliExistingHostArg(args[0], "usage: cfm webtop site-cache purge <vhost> | --all")
+		host, ok, err := cliExistingHostArg(args[0], "usage: cfm webtop site-cache purge <vhost> [/path | /start/*] | --all")
 		if !ok {
 			return err
 		}
 		q.Set("host", host)
 		msg = fmt.Sprintf("✓ purged cache for %s\n", host)
+		if len(args) > 1 { // (a shell may have made several of a *)
+			if len(args) > 2 {
+				return fmt.Errorf("one path at a time; quote one with a *: '/shop/*'")
+			}
+			path, _, err := siteCachePurgePath(args[1])
+			if err != nil {
+				return fmt.Errorf("path %q: %w", args[1], err)
+			}
+			q.Set("path", path)
+			msg = fmt.Sprintf("✓ purged %s of %s\n", path, host)
+		}
 	}
 	u := strings.TrimRight(baseURL, "/") + "/api/v1/site-cache/purge?" + q.Encode()
 	return siteCachePostStatus(u, msg, "site-cache purge")

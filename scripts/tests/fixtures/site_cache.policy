@@ -1,10 +1,14 @@
-CFMCACHE1 1 1798000000 8a305dca0bc37288e447a26f6d2597c3971a2ba64a33ee0855c29b3aa94a1a72
+CFMCACHE1 1 1798000000 1a79615c37cdd9c94128f9c38c91226ab8409bad0c3348c67cc1683549fc2a15
 h frozen.example.com 0 0 - 0
 h myip.gr 1758585600001 1 5 1
 a __Host-app
 a my_sess
 t _clck
 t _hjSessionUser_*
+p 1758585700001 /shop/*
+p 1758585700002 /shop/x%20y
+p 1758585700003 /
+p 1758585700004 /%CE%B1*
 h tenant.example.com 1758585600005 0 - 0
 h upper.example.net 1758585600011 1 - 0
 h www.myip.gr 1758585600002 0 30 0

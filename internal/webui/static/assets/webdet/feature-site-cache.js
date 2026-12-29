@@ -6,7 +6,7 @@
 import {
   STATIC_RECIPES,
   MICRO_RECIPES_OFFERED,
-  MICRO_BUCKETS,
+  MICRO_TTLS,
   emptyForm,
   formFromEntry,
   buildPatch,
@@ -16,8 +16,10 @@ import {
   tierCounts,
   filterRows,
   sortRows,
-  isBucketTTL,
-  microBucketSeconds,
+  runsAsStored,
+  durationText,
+  purgePathError,
+  microSeconds,
   recipeLabel,
   nodeSwitches,
   debugCurl,
@@ -61,7 +63,7 @@ export const siteCacheMixin = {
       scSortDir: "asc",
       scBusy: false,
       scStaticRecipes: STATIC_RECIPES,
-      scBuckets: MICRO_BUCKETS,
+      scMicroTTLs: MICRO_TTLS,
       scRecipes: SC_RECIPES,
       scRecipeKey: "",
       scRecipeVars: {},
@@ -161,16 +163,6 @@ export const siteCacheMixin = {
       if (this.scForm.microRecipe && !out.includes(this.scForm.microRecipe)) out.push(this.scForm.microRecipe);
       return out;
     },
-    // The bucket choices, plus a stored TTL that is not a bucket (set from the
-    // CLI), so editing never silently rewrites it.
-    scMicroTTLOptions() {
-      const out = MICRO_BUCKETS.map((b) => ({ value: `${b}s`, label: `${b} s` }));
-      const cur = String(this.scForm.microTTL || "").trim().toLowerCase();
-      if (cur && !out.some((o) => o.value === cur)) {
-        out.push({ value: cur, label: `${cur} (runs as ${microBucketSeconds(cur)} s)` });
-      }
-      return out;
-    },
     scReviewSentence() {
       const f = this.scForm;
       if (!f.host.trim()) return "Pick a vhost, then turn on a tier (or leave both off for an opt-out).";
@@ -179,7 +171,7 @@ export const siteCacheMixin = {
       if (!f.staticOn && !f.microOn) return `${where}: never cached (opt-out).`;
       const parts = [];
       if (f.staticOn) parts.push(`static assets cached by the origin's headers, 1 h fallback (${recipeLabel(f.staticRecipe)})`);
-      if (f.microOn) parts.push(`anonymous pages micro-cached for ${microBucketSeconds(String(f.microTTL || ""))} s (${recipeLabel(f.microRecipe)})`);
+      if (f.microOn) parts.push(`anonymous pages micro-cached for ${durationText(microSeconds(String(f.microTTL || "")))} (${recipeLabel(f.microRecipe)})`);
       return `${where}: ${parts.join("; ")}.`;
     },
     // "enforced" / "dryrun" from this node's MICRO_CACHE_ENFORCE (the list
@@ -292,7 +284,6 @@ export const siteCacheMixin = {
     scHostValid(host) {
       return !hostError(host);
     },
-    scIsBucket: isBucketTTL,
     scStaticText(row) {
       return row.staticOn ? recipeLabel(row.staticRecipe) : "off";
     },
@@ -302,12 +293,12 @@ export const siteCacheMixin = {
       return `Static assets follow the origin's Cache-Control / Expires, 1 h fallback.${label}`;
     },
     scMicroText(row) {
-      return row.microOn ? `${recipeLabel(row.microRecipe)} · ${row.microBucket} s` : "off";
+      return row.microOn ? `${recipeLabel(row.microRecipe)} · ${durationText(row.microSecs)}` : "off";
     },
     scMicroTitle(row) {
       if (!row.microOn) return row.microRecipe ? `off (keeps ${recipeLabel(row.microRecipe)} for a re-enable)` : "off";
       const ttl = row.microTTL || "none (5 s)";
-      const snap = row.microTTL && !isBucketTTL(row.microTTL) ? ` → snaps to ${row.microBucket} s` : "";
+      const snap = row.microTTL && !runsAsStored(row.microTTL) ? ` → runs as ${durationText(row.microSecs)}` : "";
       const cookies = [
         row.strictCookies ? "strict cookies" : "",
         row.authCookies.length ? `auth cookies: ${row.authCookies.join(", ")}` : "",
@@ -422,7 +413,7 @@ export const siteCacheMixin = {
       if (wasOn) return true;
       return window.confirm(
         `${this.scMicroNodeText}: anonymous pages of ${patch.host} will be served from cache for ` +
-        `${microBucketSeconds(patch.micro.ttl || "")} s. ${this.scCookieCheckText}`);
+        `${durationText(microSeconds(patch.micro.ttl || ""))}. ${this.scCookieCheckText}`);
     },
     async saveSC() {
       if (!this.canSaveSC) return;
@@ -487,10 +478,14 @@ export const siteCacheMixin = {
       const scope = isWildcard(host)
         ? `the cache of ${host} (the sub-hosts it covers; a sub-host with a policy of its own has its own cache)`
         : `the cache of ${host}`;
-      if (!window.confirm(`Purge ${scope}? The next requests go to the origin.`)) return;
+      const said = window.prompt(`Purge ${scope}: the next requests go to the origin.\n\nOnly one path of it? Type it (/news/), or /shop/* for all below. Leave empty for everything.`, "");
+      if (said === null) return;
+      const path = said.trim();
       return this.runSCAction("Purge", async () => {
-        await this.postJSON(`v1/site-cache/purge?host=${encodeURIComponent(host)}`, {});
-        return `Purged ${host}. Each edge worker stops serving the old objects at its next poll, within about 60 s.`;
+        const bad = purgePathError(path);
+        if (bad) throw new Error(bad);
+        await this.postJSON(`v1/site-cache/purge?host=${encodeURIComponent(host)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, {});
+        return `Purged ${path ? `${path} of ` : ""}${host}. The edge stops serving the old objects within about 60 s (2 s where cfm-edge decides, SITE_CACHE_NATIVE = 1).`;
       });
     },
     removeSC(host) {
@@ -595,7 +590,7 @@ export const siteCacheMixin = {
     scPatchSummary(p) {
       const parts = [];
       if (p.static) parts.push(p.static.enabled ? `static on (${recipeLabel(p.static.recipe)})` : "static off");
-      if (p.micro) parts.push(p.micro.enabled ? `micro ${microBucketSeconds(p.micro.ttl || "")} s (${recipeLabel(p.micro.recipe)})` : "micro off");
+      if (p.micro) parts.push(p.micro.enabled ? `micro ${durationText(microSeconds(p.micro.ttl || ""))} (${recipeLabel(p.micro.recipe)})` : "micro off");
       return parts.join(", ");
     },
   },

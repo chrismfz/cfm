@@ -224,50 +224,21 @@ cache.static_gate()
 check(ngx.var.cfm_cache_skip == "1", "SITE_CACHE off → static_gate is a full no-op (bypass stays)")
 _site_cache_on = true
 
--- ── Tier B micro-cache: TTL-bucket snapping (Phase B1, pure helper) ────────────
--- proxy_cache_valid is per-location + not variablizable, so a stored micro TTL
--- snaps to one of the seven declared cfm_micro_<n>s zones. Exact buckets pass
--- through; between-bucket values snap to the nearest; ties snap DOWN (shorter,
--- safer); junk/<=0/absent → the smallest bucket (closest to not caching).
-for _, b in ipairs({ 5, 10, 30, 60, 90, 120, 300 }) do
-  check(cache._micro_bucket(b) == b, "micro bucket exact " .. b .. "s passes through")
-  check(cache._micro_bucket(b .. "s") == b, "micro bucket string \"" .. b .. "s\" parses")
+-- ── Tier B: a stored TTL in seconds, and the location for it ───────────────────
+for _, x in ipairs({ { 5, 5 }, { "5s", 5 }, { "37s", 37 }, { 300, 300 }, { "1m", 60 }, { "10m", 600 }, { "2h", 7200 }, { "1d", 86400 },
+    { "9d", 86400 }, { 1e12, 86400 }, { "1s", 5 }, { 0, 5 }, { -5, 5 }, { "", 5 }, { "junk", 5 }, { "30 s", 30 }, { "5M", 300 },
+    { "7x", 5 }, { "1.5s", 5 }, { "10s5", 5 }, { "+6s", 6 } }) do
+  check(cache._micro_seconds(x[1]) == x[2], "seconds of " .. tostring(x[1]) .. ": " .. tostring(cache._micro_seconds(x[1])))
 end
--- 1s and 2s were buckets until 2026-11-20: a policy still storing one snaps to 5s
-check(cache._micro_bucket("1s") == 5, "a stored 1s (retired bucket) snaps to 5s")
-check(cache._micro_bucket("2s") == 5, "a stored 2s (retired bucket) snaps to 5s")
-check(cache._micro_bucket(3) == 5,  "3s snaps up to 5s (the smallest bucket)")
-check(cache._micro_bucket(7) == 5,  "7s snaps down to 5s (|7-5|<|7-10|)")
-check(cache._micro_bucket(8) == 10, "8s snaps to 10s")
-check(cache._micro_bucket(45) == 30, "45s snaps down to 30s (tie 30/60 → smaller)")
-check(cache._micro_bucket(1000) == 300, "huge TTL clamps to the largest bucket")
-check(cache._micro_bucket(0) == 5,  "0 → smallest bucket (no caching-adjacent)")
-check(cache._micro_bucket(-5) == 5, "negative → smallest bucket")
-check(cache._micro_bucket(nil) == 5, "nil → smallest bucket")
-check(cache._micro_bucket("") == 5, "empty string → smallest bucket")
-check(cache._micro_bucket("junk") == 5, "unparseable → smallest bucket")
-check(cache._micro_bucket("30 s") == 30, "TTL with spaces parses")
--- units, as the daemon's parseCacheTTL accepts them (s/m/h/d): "1m" used to read
--- as 1s because only the digits were parsed
-check(cache._micro_bucket("1m") == 60, "1m → 60s (minutes, not 1s)")
-check(cache._micro_bucket("5m") == 300, "5m is the 300s bucket")
-check(cache._micro_bucket("2h") == 300, "2h clamps to the largest bucket")
-check(cache._micro_bucket("1d") == 300, "1d clamps to the largest bucket")
-check(cache._micro_bucket("90s") == 90, "90s is a bucket (2026-10-13)")
-check(cache._micro_bucket("2m") == 120, "2m is the 120s bucket")
-check(cache._micro_bucket("100s") == 90, "100s snaps to 90s (nearest)")
-check(cache._micro_bucket("105s") == 90, "105s ties between 90/120 and snaps DOWN")
-check(cache._micro_bucket("75s") == 60, "75s ties between 60/90 and snaps DOWN")
-check(cache._micro_bucket("210s") == 120, "210s ties between 120/300 and snaps DOWN")
-check(cache._micro_bucket("211s") == 300, "211s snaps up to 300s")
-check(cache._micro_bucket("5S") == 5, "upper-case unit parses")
-check(cache._micro_bucket("7x") == 5, "unknown unit → smallest bucket")
-check(cache._micro_bucket("1.5s") == 5, "fractional → unparseable → smallest bucket")
-check(cache._micro_bucket("10s5") == 5, "trailing junk → smallest bucket")
-check(cache._micro_bucket("+5s") == 5, "a leading + (the daemon's Atoi accepts it) parses")
-check(cache._micro_zone_name(1) == "cfm_micro_5s", "zone name for a retired 1s → the 5s bucket")
-check(cache._micro_zone_name("7s") == "cfm_micro_5s", "zone name snaps 7s → 5s bucket")
-check(cache._micro_zone_name(60) == "cfm_micro_60s", "zone name for 60s")
+check(cache._micro_seconds(nil) == 5, "no TTL is the least")
+-- this conf: the first tier that may hold it; an older one: the nearest bucket it has
+for _, x in ipairs({ { "86400", 5, 60 }, { "86400", 60, 60 }, { "86400", 61, 300 }, { "86400", 300, 300 }, { "86400", 301, 3600 }, { "86400", 3600, 3600 }, { "86400", 3601, 86400 },
+    { "86400", 86400, 86400 }, { "3600", 86400, 3600 }, { "300", 5, 5 }, { "300", 7, 5 }, { "300", 8, 10 }, { "300", 45, 30 },
+    { "300", 105, 90 }, { "300", 211, 300 }, { "300", 86400, 300 }, { "100", 300, 90 } }) do
+  ngx.var.cfm_micro_max = x[1]
+  check(cache._micro_bucket(x[2]) == x[3], ("max %s, %d s: %s"):format(x[1], x[2], tostring(cache._micro_bucket(x[2]))))
+end
+ngx.var.cfm_micro_max = nil
 
 -- ── Tier B micro-cache: cookie verdict (Phase B2, observe-only) ────────────────
 -- (anonymous:bool, reason). Non-strict: bypass ONLY on a named app-session
@@ -1254,6 +1225,26 @@ do
   ngx.var.cfm_upstream = nil; ngx.var.cfm_sc_unsafe = nil
 end
 
+-- ── a purged path has its own version (site_cache_purge.go; cfm-edge's version_of has the same cases) ──
+do
+  _micro_enforce = true
+  cache._rebuild_cache({ { host = "pp.com", gen = 10, static = { on = true }, micro = { on = true, ttl = "30s" }, purged = {
+    { path = "/shop/*", gen = 12 }, { path = "/shop/x", gen = 11 }, { path = "/a%20b%2A", gen = 13 }, { path = "/old", gen = 9 }, { path = "/", gen = 14 } } } })
+  for uri, want in pairs({ ["/"] = 14, ["/x"] = 10, ["/shop"] = 10, ["/shop/"] = 12, ["/shop/x"] = 12, ["/a b*"] = 13, ["/a b"] = 10, ["/old"] = 10 }) do
+    micro_req("pp.com", uri); ngx.var.uri = uri
+    cache.micro_gate()
+    check(ngx.var.cfm_cache_gen == "t2" .. want, "page " .. uri .. ": " .. tostring(ngx.var.cfm_cache_gen))
+    ngx.var.cfm_cache_gen = nil
+    cache.static_gate()
+    check(ngx.var.cfm_cache_gen == tostring(want), "file " .. uri .. ": " .. tostring(ngx.var.cfm_cache_gen))
+  end
+  cache._rebuild_cache({ { host = "pp.com", gen = 10, micro = { on = true, ttl = "30s" }, purged = { { gen = 15 } } } })
+  micro_req("pp.com", "/any"); ngx.var.uri = "/any"
+  cache.micro_gate()
+  check(ngx.var.cfm_cache_gen == "t215", "one that cannot be read counts for the whole site")
+  _micro_enforce = false
+end
+
 -- ── Version skew: this Lua with an edge conf from before 2026-10-13 ─────────
 -- The package always installs the Lua; the conf only when `-t` passes. An old
 -- conf has no @cfm_micro_90s/120s and no $cfm_sc_unsafe (its presence marks a
@@ -1280,6 +1271,13 @@ do
   check(cache.micro_gate() == "@cfm_micro_90s", "an off-menu $cfm_micro_max clamps to the largest bucket at or below it")
   micro_req("skew.com"); ngx.var.cfm_sc_unsafe = "1"; ngx.var.cfm_micro_max = "junk"
   check(cache.micro_gate() == "@cfm_micro_120s", "an unreadable $cfm_micro_max falls back to the marker rule")
+  -- the conf of 2026-12-29: four tiers, and the stamp says the lifetime itself
+  for ttl, want in pairs({ ["37s"] = "60", ["10m"] = "3600", ["6h"] = "86400" }) do
+    cache._rebuild_cache({ { host = "skew.com", gen = 3, micro = { on = true, recipe = "micro_safe", ttl = ttl } } })
+    micro_req("skew.com"); ngx.var.cfm_sc_unsafe = "1"; ngx.var.cfm_micro_max = "86400"
+    check(cache.micro_gate() == "@cfm_micro_" .. want .. "s", "a " .. ttl .. " page is in the tier of " .. want)
+  end
+  cache._rebuild_cache({ { host = "skew.com", gen = 3, micro = { on = true, recipe = "micro_safe", ttl = "5m" } } })
   -- the debug stamp names the bucket micro_gate would exec, after the clamp
   local function stamp(max)
     for k in pairs(_header) do _header[k] = nil end
@@ -1290,6 +1288,8 @@ do
   end
   check(stamp("300"):find("microcache=would/300s", 1, true), "debug stamp: 300s on a conf that has it: " .. stamp("300"))
   check(stamp(nil):find("microcache=would/120s", 1, true), "debug stamp: clamped to 120s on an older conf: " .. stamp(nil))
+  cache._rebuild_cache({ { host = "skew.com", gen = 3, micro = { on = true, recipe = "micro_safe", ttl = "37s" } } })
+  check(stamp("86400"):find("microcache=would/37s", 1, true), "debug stamp: the site's own lifetime: " .. stamp("86400"))
   for k in pairs(_header) do _header[k] = nil end
   ngx.var.cfm_micro_max = nil
   cache._rebuild_cache({ { host = "skew.com", gen = 3, micro = { on = true, recipe = "micro_safe", ttl = "30s" } } })

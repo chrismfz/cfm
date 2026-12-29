@@ -5,13 +5,11 @@
 // already caches static assets keeps its static tier.
 //
 // The recipe name stored with a tier is a label (docs/site-cache-design.md §8):
-// what the edge applies is the tier on/off and, for the micro tier, the TTL
-// bucket — which is why every micro recipe here sends its TTL explicitly.
+// what the edge applies is the tier on/off and, for the micro tier, the TTL,
+// which is why every micro recipe here sends its TTL explicitly.
 
 import { csvSplit } from "./rules-model.js";
-import { canonHost, hostError, MICRO_BUCKETS, TRACKING_PRESETS, parseTrackingCookies } from "./site-cache-model.js";
-
-const BUCKET_OPTIONS = Object.freeze(MICRO_BUCKETS.map((b) => `${b}s`));
+import { canonHost, hostError, TRACKING_PRESETS, parseTrackingCookies } from "./site-cache-model.js";
 
 function hostsOf(v) {
   return csvSplit(v).map((h) => canonHost(h));
@@ -75,17 +73,17 @@ export const SC_RECIPES = Object.freeze([
   },
   {
     key: "near_static",
-    title: "Near-static pages (micro-cache 10–300 s)",
+    title: "Near-static pages (micro-cache 10 s to 1 h)",
     description:
-      "Tier B with a longer bucket for pages that rarely change (a landing page, a news front page). Visitors can see a page up to the TTL old; purge after an edit to show it at once.",
+      "Tier B with a longer TTL for pages that rarely change (a landing page, a news front page). Visitors can see a page up to the TTL old; purge after an edit to show it at once.",
     vars: [
       { key: "vhosts", label: "Vhosts", type: "vhosts", required: true, placeholder: "news.example.com" },
-      { key: "ttl", label: "TTL", type: "select", required: true, default: "10s", options: ["10s", "30s", "60s", "90s", "120s", "300s"] },
+      { key: "ttl", label: "TTL", type: "select", required: true, default: "10s", options: ["10s", "30s", "1m", "2m", "5m", "10m", "30m", "1h"] },
       TRACKING_VAR,
     ],
     warnings: [
       "Where this node has MICRO_CACHE_ENFORCE = 1, pages are served from cache at once; at 0 it is a dry run.",
-      "Anything that must change at once (stock, prices, a breaking-news edit) needs a purge, or a shorter bucket.",
+      "Anything that must change at once (stock, prices, a breaking-news edit) needs a purge, or a shorter TTL.",
     ],
     build: (v) => hostsOf(v.vhosts).map((host) => withTracking({ host, micro: { enabled: true, recipe: "micro_aggressive", ttl: v.ttl } }, v)),
   },
@@ -198,4 +196,3 @@ export function scRecipeTrackingErrors(patches, current) {
   return errors;
 }
 
-export { BUCKET_OPTIONS };
