@@ -7,7 +7,7 @@
 --   set     policy edge line                                                        tracking | edge | site:<name or ?>
 --   store   status length cache-control x-accel-expires x-accel-buffering vary session cookie-why    ok | why
 --   key     name                                                                    the name as cfm_cache.cookie_key has it
---   bucket  ttl in s                                                                 s
+--   lifetime  ttl in s                                                               how long a page is good for, in s
 -- policy: letters s (strict), and a=name / t=name, with a comma between; flags: f (a fragment header), c (a credential one).
 local _M = {}
 package.loaded["cjson.safe"] = package.loaded["cjson.safe"] or { decode = function() end }
@@ -64,7 +64,7 @@ function ask.store(status, length, cc, xae, xab, vary, session, sc)
     vary, xab, session, big and "1" or "", sc) or "ok")
 end
 function ask.key(name) return cache._cookie_key(name) end
-function ask.bucket(ttl) return tostring(cache._micro_bucket(tonumber(ttl))) end
+function ask.lifetime(ttl) return tostring(cache._micro_seconds(tonumber(ttl))) end
 
 function _M.fields(line)
   local f = {}

@@ -36,7 +36,7 @@
             <code>private</code> by the origin.
           </div>
           <div class="callout" :class="{ warn: scMicroMode !== 'enforced' || scCacheOff }">
-            <strong>Micro tier (B).</strong> Anonymous GET/HEAD over HTTPS, for 5–300 s.
+            <strong>Micro tier (B).</strong> Anonymous GET/HEAD over HTTPS, for 5 s to 24 h.
             <template v-if="scCacheOff">This node: <strong>off</strong>
               (<code>SITE_CACHE = 0</code>, below)<span v-if="scMicroMode === 'enforced'">; with
               <code>MICRO_CACHE_ENFORCE = 1</code>, an armed micro tier is live again once it is back on</span>.</template>
@@ -131,7 +131,7 @@
             <div class="form-grid">
               <label for="sc-host">Vhost</label>
               <input id="sc-host" class="input" type="text" v-model.trim="scForm.host" :disabled="!!scEditHost" list="cfm-vhost-list" placeholder="shop.example.com or *.example.com" />
-              <p class="muted form-hint">An exact host, or <code>*.example.com</code> for every sub-host (not example.com itself). A host with a policy of its own ignores the wildcard; the most specific wildcard wins.</p>
+              <p class="muted form-hint">An exact host (it covers its <code>www.</code> name too, or the bare one, unless that has a policy of its own), or <code>*.example.com</code> for every sub-host (not example.com itself). A host with a policy of its own ignores the wildcard; the most specific wildcard wins.</p>
             </div>
 
             <div class="step-title">Static tier (A)</div>
@@ -149,10 +149,26 @@
             <div class="form-grid">
               <label for="sc-micro-on">Cache</label>
               <label class="form-check"><input id="sc-micro-on" type="checkbox" v-model="scForm.microOn" /><span>anonymous pages over HTTPS (GET/HEAD through <code>location /</code>)</span></label>
+              <label>Preset</label>
+              <div class="toolbar">
+                <button v-for="p in scPresets" :key="p" type="button" class="btn-sm" :class="scFormPreset === p ? '' : 'btn-quiet'" @click="scApplyPreset(p)">{{ p }}</button>
+                <span class="muted">sets the three below; change any of them after.</span>
+              </div>
               <label for="sc-micro-ttl">TTL</label>
-              <select id="sc-micro-ttl" class="input" v-model="scForm.microTTL" :disabled="!scForm.microOn">
-                <option v-for="o in scMicroTTLOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
+              <input id="sc-micro-ttl" class="input" type="text" list="sc-micro-ttls" v-model.trim="scForm.microTTL" :disabled="!scForm.microOn" placeholder="30s" />
+              <datalist id="sc-micro-ttls"><option v-for="t in scMicroTTLs" :key="t" :value="t"></option></datalist>
+              <p class="muted form-hint">Any time from 5 s to 24 h: a number and s, m, h or d. A change of the site shows after it, or after a purge.</p>
+              <label for="sc-micro-stale">Old copy</label>
+              <input id="sc-micro-stale" class="input" type="text" list="sc-micro-ttls" v-model.trim="scForm.microStale" :disabled="!scForm.microOn" placeholder="none" />
+              <p class="muted form-hint">For this long after the TTL a visitor gets the old copy at once, and the new page is fetched behind. Empty: whoever comes first waits for the site.</p>
+              <label for="sc-auto-purge">Auto-purge</label>
+              <select id="sc-auto-purge" class="input" v-model="scForm.autoPurge" :disabled="!scForm.microOn || scFormWildcard">
+                <option value="default" v-if="!scEditHost">default (saves, when the TTL is over 1 minute)</option>
+                <option value="off">off</option>
+                <option value="saves">saves: when the owner saves a change</option>
+                <option value="orders">orders: also when an order comes in</option>
               </select>
+              <p class="muted form-hint">WordPress and WooCommerce, at most once in 10 s, pages only. It does not see a change by cron, by the command line or through <code>admin-ajax.php</code>: those show when the TTL (and the old copy) ends. Not for a wildcard.</p>
               <label for="sc-micro-recipe">Recipe</label>
               <select id="sc-micro-recipe" class="input" v-model="scForm.microRecipe" :disabled="!scForm.microOn">
                 <option v-for="r in scMicroRecipeOptions" :key="r" :value="r">{{ scRecipeLabel(r) }}</option>
@@ -253,7 +269,7 @@
               <tr>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('host')">Vhost {{ scSortArrow('host') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('tiers')" title="Sort by which tiers are on">Static {{ scSortArrow('tiers') }}</button></th>
-                <th><button class="btn-quiet btn-sm" @click="setSCSort('ttl')" title="Sort by the micro TTL bucket">Micro {{ scSortArrow('ttl') }}</button></th>
+                <th><button class="btn-quiet btn-sm" @click="setSCSort('ttl')" title="Sort by the micro TTL">Micro {{ scSortArrow('ttl') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('gen')" title="When the cache last started over (a purge or a re-enable)">Cache since {{ scSortArrow('gen') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('updated')">Updated {{ scSortArrow('updated') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('hit')" title="Strict hit ratio: HIT ÷ everything but BYPASS">HIT % {{ scSortArrow('hit') }}</button></th>
@@ -293,6 +309,39 @@
           </table>
         </div>
         <p class="muted">A policy change or a purge reaches each edge worker at its next poll, within about 60 s.</p>
+      </section>
+
+      <section class="card wide" v-if="shouldShow('site_cache')">
+        <h2>What the cache gave</h2>
+        <div class="toolbar">
+          <label for="sc-hist-hours">Over</label>
+          <select id="sc-hist-hours" class="input" v-model.number="scHistoryHours" @change="refreshSCHistory">
+            <option :value="24">24 hours</option>
+            <option :value="48">48 hours</option>
+            <option :value="168">7 days</option>
+            <option :value="720">30 days</option>
+          </select>
+          <span class="muted">Kept across restarts. "People" are requests with a browser's user agent: a bot that says it is a browser counts as one.</span>
+        </div>
+        <ul class="msg-list errors" v-if="scHistoryError"><li>{{ scHistoryError }}</li></ul>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Vhost</th><th title="Pages people got from a copy, of all they asked for">Pages, people</th><th>Pages, bots</th><th>Static</th><th title="Bytes the copies held">Not fetched</th><th title="The copies times what a fetch of the same site took">Site time saved</th><th>Auto-purges</th><th>Why a page was not asked of the cache</th></tr></thead>
+            <tbody>
+              <tr v-for="r in scHistoryRows" :key="r.host">
+                <td><code>{{ r.host }}</code></td>
+                <td>{{ r.peopleCopies }} / {{ r.peopleAll }}<span v-if="r.peoplePct != null"> ({{ r.peoplePct }}%)</span><span class="muted" v-if="r.peopleOld"> · {{ r.peopleOld }} old</span></td>
+                <td>{{ r.botCopies }} / {{ r.botAll }}</td>
+                <td>{{ r.staticCopies }}</td>
+                <td>{{ scBytes(r.bytes) }}</td>
+                <td>{{ r.seconds == null ? '-' : Math.round(r.seconds) + ' s' }}</td>
+                <td>{{ r.purges }}</td>
+                <td class="muted">{{ r.why.join(' · ') || '-' }}</td>
+              </tr>
+              <tr v-if="!scHistoryRows.length"><td colspan="8" class="muted">No numbers yet for this time. They start once an armed vhost serves traffic.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section class="card wide" v-if="shouldShow('site_cache')">
