@@ -61,7 +61,7 @@ func TestTwoQueues(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	m.sweep(dir, "upload_", sweepAge)
+	m.sweep(dir, sweepAge)
 	for e, want := range map[string]bool{"upload_l0": true, "upload_s1": true, "upload_more": false} {
 		if _, err := os.Stat(filepath.Join(dir, e)); (err == nil) != want {
 			t.Errorf("%s: there %v", e, err == nil)

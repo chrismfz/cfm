@@ -130,6 +130,11 @@ func (m *Manager) dropQueued() {
 		default:
 			return
 		}
+		if job.Note != "" { // it stays for the next manager
+			m.release(job)
+			setInHand(job.Path, false)
+			continue
+		}
 		logf("[clam_scan] result=dropped ip=%s host=%s uri=%s reason=%s why=%q",
 			job.IP, job.Host, job.URI, job.Reason, "the scanner was restarted")
 		if job.TempCopy {
@@ -148,17 +153,16 @@ func (m *Manager) sweepLoop() {
 		case <-m.stopCh:
 			return
 		case <-t.C:
-			m.sweep(m.cfg.PendingDir, "upload_", sweepAge)
+			m.sweep(m.cfg.PendingDir, sweepAge)
 			if m.cfg.UploadsDir != "" {
-				m.sweep(m.takenDir(), "upload_", sweepAge)
-				m.sweep(m.cfg.UploadsDir, "", sweepAge) // a worker that ended before it wrote the note
+				m.sweepUploads(sweepAge)
 			}
 		}
 	}
 }
 
-// sweep removes from dir the files with this prefix that are older than maxAge and in no queue.
-func (m *Manager) sweep(dir, prefix string, maxAge time.Duration) {
+// sweep removes from dir the upload_* files that are older than maxAge and in no queue.
+func (m *Manager) sweep(dir string, maxAge time.Duration) {
 	// Not through a symlink at dir (one planted before scanner became
 	// 0750): it would remove upload_* files wherever it points.
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
@@ -170,7 +174,7 @@ func (m *Manager) sweep(dir, prefix string, maxAge time.Duration) {
 	}
 	cutoff := time.Now().Add(-maxAge)
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "upload_") {
 			continue
 		}
 		info, err := e.Info()

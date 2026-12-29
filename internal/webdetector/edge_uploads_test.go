@@ -43,7 +43,7 @@ func TestEdgeUploadsPolicy(t *testing.T) {
 	} {
 		SetClamScanPolicy(x.on, x.scan, x.inline)
 		got, ok := b.edgeUploadsPolicy()
-		if want := "cfm-uploads 1\ndir " + EdgeUploadsDir + "\n" + x.want + "end\n"; !ok || got != want {
+		if want := "cfm-uploads 1\ndir " + EdgeUploadsDir + "\nmax 104857600\n" + x.want + "end\n"; !ok || got != want {
 			t.Errorf("%+v: %v %q", x, ok, got)
 		}
 	}

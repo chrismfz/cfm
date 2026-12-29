@@ -199,19 +199,23 @@ local function native(ip, tag, action, rule)
         NATIVE_ARG = ffi.new("cfm_upload_t")
         NATIVE_ARG.size = ffi.sizeof(NATIVE_ARG)
     end
-    local a = NATIVE_ARG
     local ip_s, tag_s = tostring(ip or ""), tostring(tag or "")
     local action_s, rule_s = tostring(action or ""), tostring(rule or "")
-    a.ip.data, a.ip.len = ip_s, #ip_s
-    a.tag.data, a.tag.len = tag_s, #tag_s
-    a.waf.data, a.waf.len = action_s, #action_s
-    a.rule.data, a.rule.len = rule_s, #rule_s
-    local r = require("resty.core.base").get_request()
-    if not r then return false end
-    local rc = NATIVE(r, a)
+    -- One struct for the worker, so it is filled for each call: while read_body waits, another request fills it.
+    local function ask()
+        local r = require("resty.core.base").get_request()
+        if not r then return -1 end
+        local a = NATIVE_ARG
+        a.ip.data, a.ip.len = ip_s, #ip_s
+        a.tag.data, a.tag.len = tag_s, #tag_s
+        a.waf.data, a.waf.len = action_s, #action_s
+        a.rule.data, a.rule.len = rule_s, #rule_s
+        return NATIVE(r, a)
+    end
+    local rc = ask()
     if rc == 3 then
         ngx.req.read_body()
-        rc = NATIVE(require("resty.core.base").get_request(), a)
+        rc = ask()
     end
     return rc == 0 or rc == 1
 end

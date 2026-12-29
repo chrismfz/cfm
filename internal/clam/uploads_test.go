@@ -62,9 +62,9 @@ func TestTakeUploads(t *testing.T) {
 	// a body whose note is not there yet, and names that are none
 	sized(t, m.cfg.UploadsDir, "01700000000009-77-9.body", 5)
 	sized(t, m.cfg.UploadsDir, "x.note", 5)
-	m.takeUploads(time.Now())
+	m.takeUploads(time.Now(), nil)
 	j := <-m.jobs
-	want := Job{Path: filepath.Join(m.takenDir(), "upload_"+name), IP: "192.0.2.7", Host: "a.test", URI: "/up?q=1", FileName: "x.php",
+	want := Job{Note: name, Path: filepath.Join(m.takenDir(), "upload_"+name), IP: "192.0.2.7", Host: "a.test", URI: "/up?q=1", FileName: "x.php",
 		Reason: "UPLOAD:WAF_X:x.php", WAF: NewWAFOutcome("logonly", "605", "WAF_X"), TempCopy: true, InfectedDir: "/inf"}
 	if j != want {
 		t.Errorf("%+v\nwant %+v", j, want)
@@ -72,20 +72,32 @@ func TestTakeUploads(t *testing.T) {
 	if j := <-m.jobs; j.IP != "" || j.Reason != "UPLOAD" {
 		t.Errorf("%+v", j)
 	}
-	if left(t, m.cfg.UploadsDir) != 2 || left(t, m.takenDir()) != 2 {
+	// (a taken one is its body and its note)
+	if left(t, m.cfg.UploadsDir) != 2 || left(t, m.takenDir()) != 4 {
 		t.Errorf("%d and %d files", left(t, m.cfg.UploadsDir), left(t, m.takenDir()))
 	}
 	if l := lines(); len(l) != 2 || !strings.HasSuffix(l[0], "via=cfm-edge") {
 		t.Errorf("%q", l)
 	}
-	// what was left without its note goes
-	m.sweep(m.cfg.UploadsDir, "", -time.Second)
-	if n := left(t, m.cfg.UploadsDir); n != 0 {
-		t.Errorf("%d files", n)
+	// looked at again while they are in hand: nothing
+	if m.takeUploads(time.Now(), nil); len(m.jobs) != 0 || len(lines()) != 0 {
+		t.Error("taken twice")
 	}
-	m.sweep(m.takenDir(), "upload_", -time.Second)
-	if n := left(t, m.takenDir()); n != 2 {
-		t.Errorf("%d of the 2 queued", n)
+	// what was left without its note goes, a directory too; what has one stays
+	waiting := drop(t, m, 3, 1, "{}")
+	if err := os.MkdirAll(filepath.Join(m.takenDir(), "upload_x", "y"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.sweepUploads(-time.Second)
+	if n, k := left(t, m.cfg.UploadsDir), left(t, m.takenDir()); n != 2 || k != 4 {
+		t.Errorf("%d and %d files", n, k)
+	}
+	if _, err := os.Stat(filepath.Join(m.cfg.UploadsDir, waiting+".body")); err != nil {
+		t.Error(err)
+	}
+	m.uploadDone(j)
+	if left(t, m.takenDir()) != 2 {
+		t.Error("not gone when it is done")
 	}
 }
 
@@ -106,7 +118,7 @@ func TestTakeUploadsRefuses(t *testing.T) {
 	if err := os.Remove(filepath.Join(m.cfg.UploadsDir, gone+".body")); err != nil {
 		t.Fatal(err)
 	}
-	m.takeUploads(time.Now())
+	m.takeUploads(time.Now(), nil)
 	all := strings.Join(lines(), "\n")
 	for _, r := range []string{"skipped ", "skipped_size ", "refused_path ", "error "} {
 		if strings.Count(all, "result="+r) != 1 {
@@ -121,31 +133,102 @@ func TestTakeUploadsRefuses(t *testing.T) {
 	}
 }
 
-// One without room waits a minute, not longer, and then has its line.
+// One without room waits, however old it is, and in the end has its line.
 func TestTakeUploadsWaits(t *testing.T) {
 	m, lines := uploadsManager(t, 1)
-	drop(t, m, 1, 1, "{}")
-	drop(t, m, 2, 1, "{}")
-	drop(t, m, 3, largeFile+1, "{}") // its queue is another
-	m.takeUploads(time.Now())
-	if len(m.jobs) != 1 || len(m.large) != 1 || left(t, m.cfg.UploadsDir) != 2 {
-		t.Fatalf("%d and %d queued", len(m.jobs), len(m.large))
+	old := time.Now().Add(-uploadsGiveUp / 2)
+	for i, size := range []int64{1, 1, largeFile + 1} { // the last one's queue is another
+		name := drop(t, m, i, size, "{}")
+		if err := os.Chtimes(filepath.Join(m.cfg.UploadsDir, name+".note"), old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
-	m.takeUploads(time.Now().Add(uploadsWait - time.Second))
+	now := time.Now()
+	seen := m.takeUploads(now, nil)
+	if len(m.jobs) != 1 || len(m.large) != 1 || left(t, m.cfg.UploadsDir) != 2 || len(seen) != 1 {
+		t.Fatalf("%d and %d queued, %v", len(m.jobs), len(m.large), seen)
+	}
+	seen = m.takeUploads(now.Add(uploadsWait-time.Second), seen)
 	if left(t, m.cfg.UploadsDir) != 2 {
 		t.Error("given up too early")
 	}
 	lines()
-	m.takeUploads(time.Now().Add(uploadsWait + time.Second))
-	if l := strings.Join(lines(), "\n"); left(t, m.cfg.UploadsDir) != 0 || left(t, m.takenDir()) != 2 || !strings.Contains(l, "result=queue_full") {
+	seen = m.takeUploads(now.Add(uploadsWait), seen)
+	if l := strings.Join(lines(), "\n"); left(t, m.cfg.UploadsDir) != 0 || left(t, m.takenDir()) != 4 || len(seen) != 0 || !strings.Contains(l, "result=queue_full") {
 		t.Errorf("%s", l)
 	}
-	// a stopped manager takes nothing: it is the next one's
-	drop(t, m, 4, 1, "{}")
+}
+
+// A manager that stops leaves what it took to the next, but for what is being scanned; so does a daemon that is killed.
+func TestTakenUploadsOutliveTheirManager(t *testing.T) {
+	m, lines := uploadsManager(t, 4)
+	for i := range 3 {
+		drop(t, m, i, 1, `{"ip":"192.0.2.7"}`)
+	}
+	m.takeUploads(time.Now(), nil)
+	scanning := <-m.jobs
 	m.Stop()
-	m.takeUploads(time.Now().Add(time.Hour))
-	if left(t, m.cfg.UploadsDir) != 2 {
-		t.Error("taken after the stop")
+	if m.takeUploads(time.Now(), nil); left(t, m.takenDir()) != 6 {
+		t.Errorf("%d files after the stop", left(t, m.takenDir()))
+	}
+	lines()
+	next := NewManager(m.cfg)
+	next.started.Store(true)
+	next.takeUploads(time.Now(), nil)
+	if len(next.jobs) != 2 || len(lines()) != 0 {
+		t.Fatalf("%d go on", len(next.jobs))
+	}
+	if j := <-next.jobs; j.IP != "192.0.2.7" || j.Path == scanning.Path {
+		t.Errorf("%+v", j)
+	}
+	// killed: nothing is in hand
+	inHand.Lock()
+	inHand.paths = nil
+	inHand.Unlock()
+	again := NewManager(m.cfg)
+	again.started.Store(true)
+	again.takeUploads(time.Now(), nil)
+	if len(again.jobs) != 3 {
+		t.Errorf("%d go on", len(again.jobs))
+	}
+	inHand.Lock()
+	inHand.paths = nil
+	inHand.Unlock()
+	last := NewManager(m.cfg)
+	last.started.Store(true)
+	last.takeUploads(time.Now().Add(uploadsGiveUp+time.Second), nil)
+	if len(last.jobs) != 0 || left(t, m.takenDir()) != 0 || strings.Count(strings.Join(lines(), "\n"), "result=dropped ip=192.0.2.7") != 3 {
+		t.Error("tried for ever")
+	}
+}
+
+// What only a worker that is no longer cfm-edge's would do.
+func TestTakeUploadsHostile(t *testing.T) {
+	m, lines := uploadsManager(t, 4)
+	name := drop(t, m, 1, 5, "{}")
+	m.takeUploads(time.Now(), nil)
+	drop(t, m, 1, 7, "{}") // the same name again
+	dir := drop(t, m, 2, 1, "{}")
+	p := filepath.Join(m.cfg.UploadsDir, dir+".body")
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(p, "in"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	big := drop(t, m, 3, 1, fmt.Sprintf(`{"size":"%d"}`, MaxUpload+1)) // not hostile: its body stayed with cfm-edge
+	if err := os.Remove(filepath.Join(m.cfg.UploadsDir, big+".body")); err != nil {
+		t.Fatal(err)
+	}
+	m.takeUploads(time.Now(), nil)
+	if fi, err := os.Stat(m.bodyOf(name)); err != nil || fi.Size() != 5 || len(m.jobs) != 1 {
+		t.Errorf("the queued one: %v %v", fi, err)
+	}
+	if left(t, m.cfg.UploadsDir) != 0 || left(t, m.takenDir()) != 2 {
+		t.Errorf("%d and %d files", left(t, m.cfg.UploadsDir), left(t, m.takenDir()))
+	}
+	if l := strings.Join(lines(), "\n"); strings.Count(l, "result=refused_path") != 2 || strings.Count(l, "result=skipped_size") != 1 {
+		t.Errorf("%s", l)
 	}
 }
 

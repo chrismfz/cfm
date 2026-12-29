@@ -69,6 +69,7 @@ type Job struct {
 	WAF         WAFOutcome // what the edge WAF did with this upload
 	TempCopy    bool       // worker must handle file after scan
 	InfectedDir string     // where to move infected evidence
+	Note        string     // one that cfm-edge handed over: its name in UploadsDir + ".taken" (uploads.go)
 }
 
 type Manager struct {
@@ -401,6 +402,9 @@ func (m *Manager) worker(id int, jobs chan Job) {
 			}
 			func() {
 				defer m.release(job)
+				if job.Note != "" {
+					defer m.uploadDone(job)
+				}
 				defer func() {
 					if rec := recover(); rec != nil {
 						logf("[clam_worker] panic worker=%d path=%s ip=%s host=%s uri=%s err=%v",

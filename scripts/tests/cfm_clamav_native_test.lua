@@ -61,6 +61,18 @@ is({ 2 }, 1, 1)
 is({ -1 }, 1, 1)
 is({ -5 }, 1, 1)
 is({ 3, -5 }, 1, 2)
+-- two at once: what the second leaves in the struct while the first reads its body is not the first's
+local seen, first = {}, true
+M._native(function(_, a)
+  seen[#seen + 1] = ffi.string(a.ip.data, a.ip.len) .. "|" .. ffi.string(a.tag.data, a.tag.len)
+  if first then first = false return 3 end
+  return 1
+end, arg)
+local read_body = ngx.req.read_body
+ngx.req.read_body = function() M.notify("198.51.100.2", "OTHER", "none") collectgarbage() end
+M.notify("192.0.2.1", "FIRST", "none")
+ngx.req.read_body = read_body
+assert(table.concat(seen, " ") == "192.0.2.1|FIRST 198.51.100.2|OTHER 192.0.2.1|FIRST", table.concat(seen, " "))
 M._native(false)
 sent = 0
 M.notify("192.0.2.1")

@@ -35,12 +35,15 @@ cfm-edge does it (`cfm_upload_v1`; its `modules/ngx_cfm/README.md`, "The uploads
   (`internal/webdetector/edge_uploads.go`). An override acts within a second.
 - cfm-edge puts the body into `/var/lib/cfm/nginx/uploads`, with a note that says whose it is. A body over 1 MB
   (`client_body_buffer_size`) is a file already: it gets a second name there, no copy.
-- The daemon looks every second (`internal/clam/uploads.go`) and moves each into `uploads.taken`, which is root's alone, then
-  queues it. One that finds the queue full waits for up to a minute, and what comes during a restart waits for the daemon.
+- The daemon looks every second (`internal/clam/uploads.go`), moves both into `uploads.taken`, which is root's alone, and queues
+  it. One that finds the queue full waits for up to 5 minutes. A file stays there until its scan is over, so a daemon that
+  restarts, or was killed, goes on with it (for an hour at most).
+- Of a body over 100 MB only the note goes (`skipped_size`). No more than 1,000 bodies and 2 GB wait in `uploads`; past that,
+  and once the policy file is older than 3 minutes (no daemon), cfm-edge puts nothing there.
 - The `[upload]` line ends in `via=cfm-edge`.
 
 **The Lua (`cfm_clamav.lua` → the nginx bridge) is the way for the rest**: a site in inline mode, a cfm-edge that does not know the
-function, a policy file older than 10 minutes, a failed write. It writes a body in memory to `scanner/pending`, and
+function, a policy file older than 3 minutes, a failed write. It writes a body in memory to `scanner/pending`, and
 the daemon copies a larger one from nginx's `client_body_temp_path`; the visitor waits for its answer, 300 ms at most.
 
 **Files over 1 MB have a queue of their own** (`internal/clam/queue.go`): 64 of them, 2 GB together, one worker, since a large archive may
@@ -49,7 +52,7 @@ by itself at 120 s and says OK, which counts as `result=timeout`, not as clean. 
 
 Every `[upload]` line in `cfm.clam.log` is followed by a line with its `result=`: `clean`, `INFECTED`, `infected_ignored`, `timeout`, `error`,
 `skipped_scope`, `skipped_clamd_down`, or, without a scan, `refused_path`, `skipped` (the scanner is off, an empty body), `skipped_size`,
-`queue_full`, `copy_failed`, `dropped` (a changed `cfm.conf` restarted the scanner). One without is a bug.
+`queue_full`, `copy_failed`, `dropped` (a changed `cfm.conf` restarted the scanner before one that the Lua handed over). One without is a bug.
 
 **What is spooled is the raw multipart REQUEST BODY**, boundary lines and
 part headers included, not the uploaded file. The `archives` gate

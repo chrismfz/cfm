@@ -2,15 +2,17 @@ package webdetector
 
 // The policy of cfm-edge's cfm_uploads (its modules/ngx_cfm/src/uploads.rs): which sites' uploads
 // it hands to the scanner, and where. It is written again every minute, for cfm-edge hands over nothing
-// under one older than 10 minutes: no daemon is there to take it. internal/clam/uploads.go takes them.
+// under one older than 3 minutes: no daemon is there to take it. internal/clam/uploads.go takes them.
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"cfm/internal/clam"
 	"cfm/internal/logging"
 )
 
@@ -89,7 +91,7 @@ func (b *NginxBridge) edgeUploadsPolicy() (string, bool) {
 	}
 	slices.Sort(hosts)
 	var o strings.Builder
-	o.WriteString("cfm-uploads 1\ndir " + EdgeUploadsDir + "\nall " + all + "\n")
+	fmt.Fprintf(&o, "cfm-uploads 1\ndir %s\nmax %d\nall %s\n", EdgeUploadsDir, clam.MaxUpload, all)
 	for _, h := range hosts {
 		if v := mode(scans[h], modes[h]); v != all {
 			o.WriteString("host " + h + " " + v + "\n")

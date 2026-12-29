@@ -2,11 +2,15 @@ package clam
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -15,14 +19,16 @@ import (
 
 // Uploads that cfm-edge hands over itself (its cfm_uploads, `cfm_upload_v1`): in Config.UploadsDir, which its
 // workers write, <name>.body (the request's body: nginx's own file under a second name, or one it wrote) and
-// then <name>.note, whose it is. The daemon looks every second, and takes each body into UploadsDir + ".taken",
-// where only root is: from there on nobody can put another file in its place. Nothing in the edge waits for it, and what
-// comes while the daemon restarts is there when it is back.
+// then <name>.note, whose it is. The daemon looks every second, and takes both into UploadsDir + ".taken",
+// where only root is: from there on nobody can put another file in its place. They stay there until the
+// scan is done, so a daemon that ended, however it did, goes on with them. Nothing in the edge waits for it.
 const (
 	uploadsLook = time.Second
-	// One that finds no room waits for it this long, while no more than maxHeld wait.
-	uploadsWait = time.Minute
-	noteMax     = 64 << 10
+	// One that finds no room in the queue waits for it this long. (cfm-edge puts no more there than 1000 of them and 2 GB.)
+	uploadsWait = 5 * time.Minute
+	// One taken this long ago has met more than one daemon's end: it is not tried for ever.
+	uploadsGiveUp = time.Hour
+	noteMax       = 64 << 10
 )
 
 var noteName = regexp.MustCompile(`^(\d{14}-\d{1,10}-\d{1,10})\.note$`)
@@ -36,6 +42,33 @@ type uploadNote struct {
 	Reason    string `json:"reason"`
 	WAF       string `json:"waf"`
 	WAFRuleID string `json:"waf_rule_id"`
+	Size      string `json:"size"` // the body's
+}
+
+// inHand holds the taken bodies that a manager of this process has in its queue or scans: the next manager's
+// (after a changed cfm.conf) may not take those again.
+var inHand struct {
+	sync.Mutex
+	paths map[string]bool
+}
+
+func setInHand(path string, on bool) {
+	inHand.Lock()
+	defer inHand.Unlock()
+	if !on {
+		delete(inHand.paths, path)
+		return
+	}
+	if inHand.paths == nil {
+		inHand.paths = map[string]bool{}
+	}
+	inHand.paths[path] = true
+}
+
+func isInHand(path string) bool {
+	inHand.Lock()
+	defer inHand.Unlock()
+	return inHand.paths[path]
 }
 
 // UploadLabel is a job's reason: what the report calls it.
@@ -57,6 +90,7 @@ func (m *Manager) uploadsLoop() {
 	t := time.NewTicker(uploadsLook)
 	defer t.Stop()
 	said := ""
+	var seen map[string]time.Time
 	for {
 		select {
 		case <-m.stopCh:
@@ -71,7 +105,7 @@ func (m *Manager) uploadsLoop() {
 			continue
 		}
 		said = ""
-		m.takeUploads(time.Now())
+		seen = m.takeUploads(time.Now(), seen)
 	}
 }
 
@@ -80,10 +114,21 @@ func (m *Manager) uploadsDirs() error {
 	if _, err := os.Stat(filepath.Dir(m.cfg.UploadsDir)); err != nil {
 		return err
 	}
-	if err := safefs.SecureDir(m.takenDir(), 0o700, -1); err != nil {
-		return err
+	for _, d := range []struct {
+		path string
+		mode os.FileMode
+		gid  int
+	}{{m.takenDir(), 0o700, -1}, {m.cfg.UploadsDir, 0o770, m.cfg.UploadsGID}} {
+		if fi, err := os.Lstat(d.path); err == nil && fi.IsDir() && fi.Mode().Perm() == d.mode {
+			if st, ok := fi.Sys().(*syscall.Stat_t); d.gid < 0 || ok && st.Uid == 0 && int(st.Gid) == d.gid {
+				continue
+			}
+		}
+		if err := safefs.SecureDir(d.path, d.mode, d.gid); err != nil {
+			return err
+		}
 	}
-	return safefs.SecureDir(m.cfg.UploadsDir, 0o770, m.cfg.UploadsGID)
+	return nil
 }
 
 func (m *Manager) hasRoom(size int64) bool {
@@ -92,80 +137,168 @@ func (m *Manager) hasRoom(size int64) bool {
 	return m.roomLocked(size)
 }
 
-func (m *Manager) takeUploads(now time.Time) {
-	entries, err := os.ReadDir(m.cfg.UploadsDir) // by name: the oldest first
+func (m *Manager) bodyOf(name string) string {
+	return filepath.Join(m.takenDir(), "upload_"+name)
+}
+
+// takeUploads is one look. seen says since when each that waits has waited; the next look's is returned.
+func (m *Manager) takeUploads(now time.Time, seen map[string]time.Time) map[string]time.Time {
+	still := map[string]time.Time{}
+	waits := func(name, body string) bool {
+		fi, err := os.Lstat(body)
+		if err != nil || fi.Size() > MaxUpload || m.hasRoom(fi.Size()) {
+			return false
+		}
+		since, ok := seen[name]
+		if !ok {
+			since = now
+		}
+		if now.Sub(since) >= uploadsWait {
+			return false
+		}
+		still[name] = since
+		return true
+	}
+	each := func(dir string, f func(name string, note os.FileInfo)) {
+		entries, _ := os.ReadDir(dir) // by name: the oldest first
+		for _, e := range entries {
+			if !m.started.Load() {
+				return // the next manager's
+			}
+			if name := noteName.FindStringSubmatch(e.Name()); name != nil {
+				if note, err := e.Info(); err == nil {
+					f(name[1], note)
+				}
+			}
+		}
+	}
+	each(m.takenDir(), func(name string, note os.FileInfo) {
+		body := m.bodyOf(name)
+		if isInHand(body) {
+			return
+		}
+		// one that was done with meanwhile has no note any more
+		if _, err := os.Lstat(filepath.Join(m.takenDir(), note.Name())); err != nil || waits(name, body) {
+			return
+		}
+		m.queueUpload(name, note, now.Sub(note.ModTime()) > uploadsGiveUp)
+	})
+	each(m.cfg.UploadsDir, func(name string, note os.FileInfo) {
+		if !waits(name, filepath.Join(m.cfg.UploadsDir, name+".body")) {
+			m.takeUpload(name)
+		}
+	})
+	return still
+}
+
+// takeUpload moves one into root's directory, and queues it.
+func (m *Manager) takeUpload(name string) {
+	from, note, body := filepath.Join(m.cfg.UploadsDir, name), filepath.Join(m.takenDir(), name+".note"), m.bodyOf(name)
+	for _, p := range []string{note, body} {
+		if _, err := os.Lstat(p); err == nil { // cfm-edge gives no name twice
+			logf("[clam_scan] result=refused_path src=%q why=%q", name, "a name that is taken")
+			_ = os.RemoveAll(from + ".note")
+			_ = os.RemoveAll(from + ".body")
+			return
+		}
+	}
+	// The body first: without its note it is nobody's, and the sweep's.
+	berr := os.Rename(from+".body", body)
+	if err := os.Rename(from+".note", note); err != nil {
+		logf("[clam_scan] result=error src=%q why=%q", name, err.Error())
+		_ = os.RemoveAll(body)
+		_ = os.RemoveAll(from + ".note")
+		return
+	}
+	fi, err := os.Lstat(note)
 	if err != nil {
 		return
 	}
-	var waiting int64
-	for _, e := range entries {
-		if !m.started.Load() {
-			return // the next manager's
-		}
-		name := noteName.FindStringSubmatch(e.Name())
-		if name == nil {
-			continue
-		}
-		note, err := e.Info()
-		if err != nil {
-			continue
-		}
-		var size int64
-		if fi, err := os.Lstat(filepath.Join(m.cfg.UploadsDir, name[1]+".body")); err == nil {
-			size = fi.Size()
-		}
-		if size <= MaxUpload && !m.hasRoom(size) && now.Sub(note.ModTime()) < uploadsWait && waiting+size <= maxHeld {
-			waiting += size
-			continue
-		}
-		m.takeUpload(name[1], note)
+	n := readNote(note)
+	logf("[upload] ip=%s host=%s uri=%s filename=%q reason=%s waf=%s via=cfm-edge",
+		n.IP, n.Host, n.URI, n.Filename, n.Reason, NewWAFOutcome(n.WAF, n.WAFRuleID, n.Reason).Token())
+	if size, _ := strconv.ParseInt(n.Size, 10, 64); size > MaxUpload && errors.Is(berr, os.ErrNotExist) {
+		m.uploadNotScanned(name, n, "skipped_size", fmt.Sprintf("%d bytes", size))
+		return
 	}
+	m.queueUpload(name, fi, false)
 }
 
-func (m *Manager) takeUpload(name string, note os.FileInfo) {
-	from := filepath.Join(m.cfg.UploadsDir, name)
-	var n uploadNote
-	if f, err := safefs.OpenRegular(from + ".note"); err == nil {
+func readNote(path string) (n uploadNote) {
+	if f, err := safefs.OpenRegular(path); err == nil {
 		b, _ := io.ReadAll(io.LimitReader(f, noteMax))
 		_ = f.Close()
 		_ = json.Unmarshal(b, &n) // not readable: scanned all the same, of nobody known
 	}
-	_ = os.Remove(from + ".note")
+	return n
+}
 
-	waf := NewWAFOutcome(n.WAF, n.WAFRuleID, n.Reason)
-	logf("[upload] ip=%s host=%s uri=%s filename=%q reason=%s waf=%s via=cfm-edge",
-		n.IP, n.Host, n.URI, n.Filename, n.Reason, waf.Token())
-	path := filepath.Join(m.takenDir(), "upload_"+name)
-	notScanned := func(result, why string) {
-		_ = os.Remove(path)
-		logf("[clam_scan] result=%s ip=%s host=%s uri=%s src=%q why=%q", result, n.IP, n.Host, n.URI, name, why)
-	}
-	if err := os.Rename(from+".body", path); err != nil {
-		_ = os.Remove(from + ".body")
-		notScanned("error", err.Error())
-		return
-	}
+// uploadNotScanned says why, and takes the files away.
+func (m *Manager) uploadNotScanned(name string, n uploadNote, result, why string) {
+	_ = os.RemoveAll(m.bodyOf(name))
+	_ = os.RemoveAll(filepath.Join(m.takenDir(), name+".note"))
+	logf("[clam_scan] result=%s ip=%s host=%s uri=%s src=%q why=%q", result, n.IP, n.Host, n.URI, name, why)
+}
+
+// queueUpload queues one of root's directory.
+func (m *Manager) queueUpload(name string, note os.FileInfo, old bool) {
+	path := m.bodyOf(name)
+	n := readNote(filepath.Join(m.takenDir(), name+".note"))
 	// Whatever name the edge's user gave it, here it is what it is.
 	fi, err := os.Lstat(path)
 	switch {
+	case old:
+		m.uploadNotScanned(name, n, "dropped", "it was taken an hour ago")
+		return
 	case err != nil:
-		notScanned("error", err.Error())
+		m.uploadNotScanned(name, n, "error", err.Error())
 		return
 	case !fi.Mode().IsRegular() || !sameOwner(fi, note):
-		notScanned("refused_path", "not a file the edge may hand over")
+		m.uploadNotScanned(name, n, "refused_path", "not a file the edge may hand over")
 		return
 	case fi.Size() == 0:
-		notScanned("skipped", "empty")
+		m.uploadNotScanned(name, n, "skipped", "empty")
 		return
 	case fi.Size() > MaxUpload:
-		notScanned("skipped_size", fmt.Sprintf("%d bytes", fi.Size()))
+		m.uploadNotScanned(name, n, "skipped_size", fmt.Sprintf("%d bytes", fi.Size()))
 		return
 	}
-	if !m.Enqueue(Job{
-		Path: path, IP: n.IP, Host: n.Host, URI: n.URI, FileName: n.Filename,
-		Reason: UploadLabel(n.Reason, n.Filename), WAF: waf, TempCopy: true, InfectedDir: m.cfg.InfectedDir,
+	setInHand(path, true)
+	switch m.enqueue(Job{
+		Path: path, IP: n.IP, Host: n.Host, URI: n.URI, FileName: n.Filename, Reason: UploadLabel(n.Reason, n.Filename),
+		WAF: NewWAFOutcome(n.WAF, n.WAFRuleID, n.Reason), TempCopy: true, InfectedDir: m.cfg.InfectedDir, Note: strings.TrimSuffix(note.Name(), ".note"),
 	}) {
-		_ = os.Remove(path) // Enqueue said why
+	case queued:
+	case stopped:
+		setInHand(path, false) // the next manager's
+	case noRoom:
+		setInHand(path, false)
+		m.health.queueDrops.Add(1)
+		m.uploadNotScanned(name, n, "queue_full", "it waited for "+uploadsWait.String())
+	}
+}
+
+// uploadDone: the scan of one of them is over, whatever came of it.
+func (m *Manager) uploadDone(job Job) {
+	_ = os.Remove(job.Path)
+	_ = os.Remove(filepath.Join(filepath.Dir(job.Path), job.Note+".note"))
+	setInHand(job.Path, false)
+}
+
+// sweepUploads removes what has no note, and will have none.
+func (m *Manager) sweepUploads(maxAge time.Duration) {
+	for _, dir := range []string{m.cfg.UploadsDir, m.takenDir()} {
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			base := strings.TrimPrefix(strings.TrimSuffix(e.Name(), filepath.Ext(e.Name())), "upload_")
+			if _, err := os.Lstat(filepath.Join(dir, base+".note")); err == nil && noteName.MatchString(base+".note") {
+				continue
+			}
+			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > maxAge && !isInHand(filepath.Join(dir, e.Name())) {
+				logf("[clam] sweep removed %s, which has no note", filepath.Join(dir, e.Name()))
+				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
+		}
 	}
 }
 
