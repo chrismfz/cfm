@@ -210,7 +210,7 @@ that client:
   Complianz `cmplz_*`, Age Gate `age_gate*` — as do the language / currency
   cookies; CookieYes' `cookielawinfo-checkbox-*` do not, they are set for every
   visitor on the first view), so a consenting or age-verified visitor is served
-  uncached; any
+  uncached (Complianz' may be let by per site: `tracking_cookies`, §6); any
   other such cookie of the site goes in the vhost's `auth_cookies`. (A cheaper
   follow-up would key on the value of a short fixed list instead, as WP Rocket's
   "dynamic cookies" do.) WooCommerce Order Attribution's `sbjs_session` (set
@@ -734,6 +734,12 @@ prefix (the edge strips it); refused when it looks like a session cookie
 / `_sid` end) or is on the vhost's `auth_cookies`. The edge's own rule is the
 real guard (`setcookie_vhost_tracking`): it never treats as tracking a name
 its request-side session lists, the vhost's `auth_cookies` or `cfm_*` match.
+One consent family may be listed, `cmplz_*` (Complianz; spelled so, whole or by
+name): the edge then lets those REQUEST cookies by (`consent_name`), strict or
+not, never one with a session's shape or on `auth_cookies`. A `Set-Cookie` of one
+is not stripped and still stops the store. The operator vouches that the pages
+are the same whatever the visitor answered; the other consent plugins print
+other HTML by the answer and stay refused.
 Names are deduplicated case-insensitively as the edge compares them (ASCII
 only). Anything else is accepted, RFC 6265 token or not (PHP array cookies
 such as `cart[id]`, commas, quotes). A stored row with a name the edge cannot
