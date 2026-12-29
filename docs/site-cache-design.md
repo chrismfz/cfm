@@ -219,9 +219,10 @@ that client:
   `*_session` rule, or every returning shopper would bypass;
 - on Tier B, **Complianz' answer** (`cmplz_*`; decided 2026-12-29: no site should need a setting for it). Such a request may get a
   copy (`cfm_cache_hide_consent on`), and the micro locations send the site its cookies without them
-  (`proxy_set_header Cookie $cfm_cache_cookie`), so what is stored is the page of a visitor who did not answer. Of 139
-  installs on the fleet 105 had a page cache of their own that knows nothing of the answer either. What the site takes back for want of the
-  consent (`Max-Age=0` for ads' and statistics' cookies: the plugin's shredder) is taken out of the answer. The cost: a
+  (`proxy_set_header Cookie $cfm_cache_cookie`; the names that tell other plugins of the answer, `wp_consent_*` and two more, go
+  too), so what is stored is the page of a visitor who did not answer. Of 139
+  installs on the fleet 105 had a page cache of their own that knows nothing of the answer either. From a visitor who agreed the site takes nothing back for want of the
+  consent (`Max-Age=0` for known cookies of ads and statistics: the plugin's shredder); any other deletion keeps the page out. The cost: a
   `[cmplz-consent-area]` stays blocked in a stored page; `auth_cookies` `cmplz_*` opts a site out;
 - on Tier B, a credential in a **custom header** other than the ones that
   bypass (`Cart-Token` — the WooCommerce Store API's headless session, whose

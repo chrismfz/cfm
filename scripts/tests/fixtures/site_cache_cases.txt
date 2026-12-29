@@ -658,12 +658,24 @@ back			_clck=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/	t
 set			_clck=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0; path=/	site:_clck
 back			_clck=1; path=/	site:_clck
 back			_clck=1; Max-Age=03	site:_clck
-back			x=; max-age = 0	site:x
-back			x=; MAX-AGE=-1	tracking
+back			_clsk=; max-age = 0	site:_clsk
+back			_ym_uid=; MAX-AGE=-1	tracking
 back			PHPSESSID=deleted; Max-Age=0	site:PHPSESSID
 back			wordpress_logged_in_x=deleted; Max-Age=0	site:wordpress_logged_in_x
 back			cmplz_id=deleted; Max-Age=0	site:cmplz_id
 back			my_cart=deleted; Max-Age=0	site:my_cart
-back	a=mine		mine=deleted; Max-Age=0	site:mine
+back	a=_clck		_clck=deleted; Max-Age=0	site:_clck
 back		own=; Max-Age=0	own=; Max-Age=0	edge
 back			a b=deleted; Max-Age=0	site:?
+back			flash=deleted; Max-Age=0	site:flash
+back			lang=deleted; Max-Age=0	site:lang
+back			_hjSession_1=deleted; Max-Age=0; path=/	tracking
+# the same answer under other plugins' names: hidden with it, in any spelling
+page		GET	/x		a.gr	cmplz_marketing=allow; wp_consent_marketing=allow; wpgmza-api-consent-given=1			*/*	h	ok
+page	s	GET	/x		a.gr	wp_consent_marketing=allow; dont_track_me=1			*/*	h	ok
+page	s	GET	/x		a.gr	wp_consent_marketing=allow			*/*		strict:wp_consent_marketing
+page	a=wp_consent_marketing	GET	/x		a.gr	wp_consent_marketing=allow			*/*	h	auth:wp_consent_marketing
+page		GET	/x		a.gr	wp_consent_csrf=1			*/*	h	auth:wp_consent_csrf
+send	a=1; cmplz_marketing=allow; wp_consent_marketing=allow; wpgmza-api-consent-given=1; dont_track_me=0	a=1
+send	wp.consent_marketing=allow; wp%255Fconsent%255Fstatistics=allow; WP_CONSENT_x=1; __Secure-wp_consent_y=1; b=2	b=2
+send	wp_consent=1; xwp_consent_a=1	as it is
