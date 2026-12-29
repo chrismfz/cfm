@@ -802,9 +802,9 @@ comments included):
 | | Piece | Lines | Note |
 |---|---|---|---|
 | 1 | The WAF | ~20,000 | in progress (`NATIVE-WAF.md`) |
-| 2 | Clearance (item 7) | ~600 | the check and the mint done (C4, 2026-12-28); the `Set-Cookie` filter left (cfm-edge `NATIVE-CLEARANCE.md`, C5) |
-| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | the name lists become a data file |
-| 4 | Bans, client deny, lockdown, policies | ~1,700 | measured and planned 2026-12-28 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. Traffic rules (matched by the daemon) and the shared helpers go with piece 7 |
+| 2 | Clearance (item 7) | ~600 | done 2026-12-29, the `Set-Cookie` filter too (cfm-edge `NATIVE-CLEARANCE.md`) |
+| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | measured and planned 2026-12-29 (cfm-edge `NATIVE-CACHE.md`): nginx keeps storing, `ngx_cfm` decides; any lifetime, purge on the owner's change |
+| 4 | Bans, client deny, lockdown, policies | ~1,700 | done 2026-12-29 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. Traffic rules (matched by the daemon) and the shared helpers go with piece 7 |
 | 5 | Logging and counters (items 8 and 9) | ~1,500 | changes the wire format to the daemon |
 | 6 | Panel ports | ~2,200 | logins and cPanel transfers: with care |
 | 7 | `cfm.lua`, the bridge, the traffic rules' throttle, shared helpers | ~4,000 | last: it joins all the others |
