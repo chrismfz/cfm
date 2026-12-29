@@ -199,6 +199,10 @@ type SiteCacheEntry struct {
 	// stored copy keeps the origin's tracking line, which a shorter list
 	// would no longer strip on a HIT.
 	TrackingCookies []string `json:"tracking_cookies,omitempty"`
+	// IgnoreViewed: WooCommerce's woocommerce_recently_viewed keeps no page out of the page cache. The edge never
+	// sends it to the site for a page that is stored, and takes it out of the answer, so the widget
+	// "Recently viewed products" stays empty for whoever gets such pages. One site's decision: not for a wildcard.
+	IgnoreViewed bool `json:"ignore_recently_viewed,omitempty"`
 	// PageGeneration: the version of the site's pages, when they were purged
 	// without its static files (an auto-purge); 0 or below Generation: that one.
 	PageGeneration int64 `json:"page_generation,omitempty"`
@@ -290,6 +294,7 @@ type SiteCachePatch struct {
 	AuthCookies   *[]string           `json:"auth_cookies,omitempty"`
 	// TrackingCookies: nil keeps the stored list, an empty list clears it.
 	TrackingCookies *[]string `json:"tracking_cookies,omitempty"`
+	IgnoreViewed    *bool     `json:"ignore_recently_viewed,omitempty"`
 	// AutoPurge: "off", "saves" or "orders" ("" is "off").
 	AutoPurge *string `json:"auto_purge,omitempty"`
 	// Preset sets the page tier, its times and AutoPurge at once
@@ -776,6 +781,12 @@ func (s *siteCacheStore) normalizeEntry(in SiteCacheEntry) (SiteCacheEntry, erro
 	if r.AutoPurge != "" && strings.HasPrefix(h, "*.") {
 		return SiteCacheEntry{}, errors.New("auto_purge is not for a wildcard: a change of one site would empty them all")
 	}
+	if r.IgnoreViewed && strings.HasPrefix(h, "*.") {
+		return SiteCacheEntry{}, errors.New("ignore_recently_viewed is a site's own decision, not a wildcard's")
+	}
+	if r.IgnoreViewed && slices.ContainsFunc(r.AuthCookies, func(a string) bool { return siteCacheEdgeCookieName(a) == siteCacheViewedCookie }) {
+		return SiteCacheEntry{}, errors.New(siteCacheViewedCookie + " is on the auth cookies: take it off them to ignore it")
+	}
 	return r, nil
 }
 
@@ -848,6 +859,9 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 	}
 	if p.TrackingCookies != nil {
 		merged.TrackingCookies = append([]string(nil), (*p.TrackingCookies)...)
+	}
+	if p.IgnoreViewed != nil {
+		merged.IgnoreViewed = *p.IgnoreViewed
 	}
 	if p.AutoPurge != nil {
 		merged.AutoPurge = *p.AutoPurge
@@ -954,10 +968,12 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 			// anyway, so a bump would only empty the static tier's cache.
 			s.renewLocked(&norm)
 		} else if norm.Micro.Enabled && prev.Micro.Enabled &&
-			(siteCachePageLife(prev.Micro) != siteCachePageLife(norm.Micro) || prev.Micro.Stale != norm.Micro.Stale) {
+			(siteCachePageLife(prev.Micro) != siteCachePageLife(norm.Micro) || prev.Micro.Stale != norm.Micro.Stale ||
+				prev.IgnoreViewed != norm.IgnoreViewed) {
 			// A stored page keeps the times it was stored with: a shorter one must
 			// count for the pages that are there, and those from before must not
-			// come back when it is made long again.
+			// come back when it is made long again. And one stored while the "recently viewed"
+			// cookie was ignored has no such widget.
 			norm.PageGeneration = s.nextGenerationLocked()
 		}
 		// Preserve the original opt-in attribution: an admin edit (nil scope →
@@ -1180,6 +1196,7 @@ type CachePolicyRow struct {
 	AuthCookies   []string
 	// TrackingCookies: the vhost's own tracking cookie names; only with the micro tier on.
 	TrackingCookies []string
+	IgnoreViewed    bool // (SiteCacheEntry's); with Micro or Trial
 	// PageGeneration: the pages' version, when it is not the site's.
 	PageGeneration int64
 	// Purged: paths with a version of their own (site_cache_purge.go).
@@ -1229,6 +1246,7 @@ func (s *siteCacheStore) PolicyFeed() []CachePolicyRow {
 		} else if e.TrialSince != nil {
 			row.Trial, row.TrackingCookies = true, e.TrackingCookies
 		}
+		row.IgnoreViewed = e.IgnoreViewed && (row.Micro != nil || row.Trial)
 		if siteCacheArmed(e) {
 			row.Purged = e.Purged
 		}

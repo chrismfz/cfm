@@ -187,6 +187,11 @@
                   <span v-for="(b, i) in scBuiltinTracking" :key="b.vendor">{{ b.vendor }} (<code>{{ b.names.join(', ') }}</code>){{ i < scBuiltinTracking.length - 1 ? '; ' : '.' }}</span>
                   Exact names, or <code>name*</code> for a prefix. Session, login and cart cookies are refused.</p>
               </div>
+              <label for="sc-viewed">Recently viewed</label>
+              <div>
+                <label class="form-check"><input id="sc-viewed" type="checkbox" v-model="scForm.ignoreViewed" :disabled="!scForm.ignoreViewed && (!scForm.microOn || scFormWildcard)" /><span>ignore WooCommerce's <code>woocommerce_recently_viewed</code></span></label>
+                <p class="muted form-hint">Its "Recently viewed products" widget sets the cookie on every product page, so none can be stored. Ignored, they can, and the widget is empty for visitors who get stored pages. Carts and logins stay out as ever. Not for a wildcard.</p>
+              </div>
               <label for="sc-strict">Strict</label>
               <label class="form-check"><input id="sc-strict" type="checkbox" v-model="scForm.strictCookies" :disabled="!scForm.microOn" /><span>skip any request with a cookie that is not on the ignore list (analytics, consent, <code>cfm_*</code>)</span></label>
             </div>
@@ -288,7 +293,7 @@
                   <span :class="row.trial ? 'pill info' : row.microOn ? (scMicroMode === 'dryrun' || scCacheOff ? 'pill warn' : 'pill ok') : 'muted'">{{ scMicroText(row) }}</span>
                   <span class="muted" v-if="row.microOn && scCacheOff"> off</span>
                   <span class="muted" v-else-if="row.microOn && scMicroMode === 'dryrun'"> dry run</span>
-                  <span class="muted" v-if="row.microOn && (row.strictCookies || row.authCookies.length || row.trackingCookies.length)"> · cookies</span>
+                  <span class="muted" v-if="row.microOn && (row.strictCookies || row.ignoreViewed || row.authCookies.length || row.trackingCookies.length)"> · cookies</span>
                 </td>
                 <td :title="scGenTitle(row)">{{ scGenText(row) }}</td>
                 <td :title="scUpdatedTitle(row)">{{ scUpdatedText(row) }}</td>
@@ -409,6 +414,7 @@
                 <td>{{ c.pages }}</td>
                 <td>
                   <button class="btn-quiet btn-sm" v-if="c.ignore" :disabled="scBusy" @click="ignoreSCCookie(c)" :title="'Add ' + c.ignore + ' to the tracking cookies of ' + c.host">{{ scIgnoreText(c).button }}</button>
+                  <button class="btn-quiet btn-sm" v-else-if="c.setting" :disabled="scBusy" @click="ignoreSCViewed(c.host)">Ignore it, and the widget goes empty</button>
                   <span v-else class="muted">{{ c.listed ? 'on its tracking cookies now' : c.whyNot }}</span>
                 </td>
               </tr>

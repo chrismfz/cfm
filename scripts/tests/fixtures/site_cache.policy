@@ -1,4 +1,4 @@
-CFMCACHE1 1 1798000000 53fc087fb546bfa85235c63eff44cbca6bfe4a9022ce284ea7b7d89508eb57c2
+CFMCACHE1 1 1798000000 ba089fe7a1823d1d7a6976c0caff9b757c9574705dccb985b833b23fefb51d1c
 h frozen.example.com 0 0 - 0
 h myip.gr 1758585600001 1 5 1
 a __Host-app
@@ -16,12 +16,15 @@ h trial.test 1758585600012 0 3600 0
 a my_sess
 t _clck
 m 1
+r 1
 h upper.example.net 1758585600011 1 - 0
 h www.myip.gr 1758585600002 0 30 0
+r 1
 h www.trial.test 1758585600012 0 3600 0
 a my_sess
 t _clck
 m 1
+r 1
 h www.upper.example.net 1758585600011 1 - 0
 h www.xn--bcher-kva.example 1758585600010 1 - 0
 h xn--bcher-kva.example 1758585600010 1 - 0

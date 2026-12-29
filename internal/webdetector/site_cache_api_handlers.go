@@ -168,7 +168,7 @@ func (e *Engine) handleSiteCacheGet(w http.ResponseWriter, r *http.Request) {
 // of the stored policy is kept. So `{"host":"x","micro":{"ttl":"30s"}}` retunes
 // one TTL without touching the static tier or the cookie settings. A NEW host
 // must enable a tier, or turn BOTH off explicitly (an opt-out — see Apply).
-// Clearing takes an explicit value: `"strict_cookies":false`,
+// Clearing takes an explicit value: `"strict_cookies":false`, `"ignore_recently_viewed":false`,
 // `"auth_cookies":[]`, `"tracking_cookies":[]`, `"ttl":""`. A SiteCacheEntry as returned by get is
 // accepted too, but its omitempty fields drop exactly those values, so posting
 // an edited entry back cannot clear them (it keeps them — the safe direction);
@@ -397,8 +397,8 @@ func siteCacheAuditState(e SiteCacheEntry) string {
 	if e.TrialSince != nil {
 		micro = "trial"
 	}
-	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d auto_purge=%s gen=%d",
-		tier(e.Static), micro, e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), cmp.Or(e.AutoPurge, "off"), e.Generation)
+	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d ignore_recently_viewed=%t auto_purge=%s gen=%d",
+		tier(e.Static), micro, e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), e.IgnoreViewed, cmp.Or(e.AutoPurge, "off"), e.Generation)
 }
 
 // siteCacheNoPolicyMsg explains a 404 for host: plainly "no policy", or — when

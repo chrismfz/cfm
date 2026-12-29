@@ -182,26 +182,36 @@ func siteCacheGainPage(rec *LogRec) (page, admin bool) {
 // siteCacheEdgeStats asks the running edge about itself (a seam for tests).
 var siteCacheEdgeStats = func() (edgenative.Stats, error) { return edgenative.Fetch(context.Background(), nginxAdminHTTPPort()) }
 
-// siteCacheTrialEdge: may a trial start? A cfm-edge that does not know of trials caches nothing for a site on one, its
-// static files included: a trial would then change something.
-func siteCacheTrialEdge() error {
+// siteCacheEdgeKnows: does the running cfm-edge know of what? One that does not caches nothing for a site with it in its
+// policy, its static files included.
+func siteCacheEdgeKnows(what string, count func(*edgenative.Tables) *int) error {
 	st, err := siteCacheEdgeStats()
 	switch {
 	case err != nil:
-		return fmt.Errorf("cannot ask the edge whether it knows of trials, and an older one would stop caching this site's static files: %w", err)
+		return fmt.Errorf("cannot ask the edge whether it knows of %s, and an older one would stop caching this site's static files: %w", what, err)
 	case st.Native == nil || st.Native.Cache == nil || st.Native.Cache.Loaded == nil:
 		return errors.New("cfm-edge has no Site Cache policies loaded (edge_health native-cache says why)")
-	case st.Native.Cache.Loaded.Trial == nil:
-		return errors.New("this node's cfm-edge does not know of trials, and would stop caching this site's static files: upgrade cfm-edge first")
+	case count(st.Native.Cache) == nil:
+		return fmt.Errorf("this node's cfm-edge does not know of %s, and would stop caching this site's static files: upgrade cfm-edge first", what)
 	}
 	return nil
+}
+
+// siteCacheTrialEdge: may a trial start?
+func siteCacheTrialEdge() error {
+	return siteCacheEdgeKnows("trials", func(t *edgenative.Tables) *int { return t.Loaded.Trial })
+}
+
+// siteCacheViewedEdge: may a site ignore the "recently viewed" cookie?
+func siteCacheViewedEdge() error {
+	return siteCacheEdgeKnows("ignore_recently_viewed", func(t *edgenative.Tables) *int { return t.Loaded.Viewed })
 }
 
 // siteCacheFreeable: a cookie that a site can stop giving to every visitor, so that its pages could be copies: a PHP
 // session (mostly a plugin's), the "Recently viewed" widget's, one of ads or statistics. Not a login's or a cart's.
 func siteCacheFreeable(key string) bool {
 	_, name, _ := strings.Cut(key, ":")
-	return strings.EqualFold(name, "PHPSESSID") || name == "woocommerce_recently_viewed" || siteCacheTracks(siteCacheKnownTracking, name)
+	return strings.EqualFold(name, "PHPSESSID") || name == siteCacheViewedCookie || siteCacheTracks(siteCacheKnownTracking, name)
 }
 
 // noteSiteCacheGain books one page of a site that has no page cache.

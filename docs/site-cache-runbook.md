@@ -141,6 +141,13 @@ cfm webtop site-cache get <host>
   page, for those who agreed too. For such a site `--auth-cookies 'cmplz_*'` (the option replaces the list): then they pass by the
   cache (`auth:cmplz_…` in WHY NOT). An answer that *sets* a `cmplz_*` cookie is never stored. The other consent
   plugins' cookies (Cookie Notice, CookieYes, Moove) keep a page out as before.
+- **`--ignore-recently-viewed`** (off by default, one site at a time, micro only). WooCommerce's "Recently viewed products"
+  widget has every product page set `woocommerce_recently_viewed`, so none can be stored. With this they can. The site is
+  never sent the cookie when a page is fetched to be stored, and the edge takes it out of the answer, so nobody gets another
+  visitor's list. **The price:** the widget is empty for visitors who get stored pages; ask the owner first. Only that exact
+  name: a login, a session or a cart next to it keeps the page out as ever. Changing it starts the site's pages from an empty cache.
+  The daemon refuses it where the running cfm-edge does not know of it; after a downgrade such a cfm-edge caches nothing for the
+  site, and an older daemon cannot read its policy: turn it off first. It can be set during a trial, which then counts such pages as copies.
 - WHMCS' cookies (`WHMCS<random>`, its session) are on the built-in session list since the cfm-edge released with this; for an
   older one, put the install's own name on `--auth-cookies`.
   Such a name on a site's tracking cookies is taken off at the daemon's start, and that site's cache starts over.
@@ -402,7 +409,7 @@ cfm webtop site-cache trial shop.example off
   nothing while `SITE_CACHE` or `MICRO_CACHE_ENFORCE` is 0.
 - The usual find is `PHPSESSID` set on every page. **Never ignore it**: find what opens the session. On the fleet that was PixelYourSite in most
   cases (its settings can turn its session off) and one shop platform. `woocommerce_recently_viewed` comes from WooCommerce's
-  "Recently viewed" widget, on product pages.
+  "Recently viewed" widget, on product pages: the site can ignore it (`--ignore-recently-viewed`, §3).
 - Turning the page cache on ends the trial and keeps the cookie lists. Ending the trial of a site that had no policy leaves none, and
   cookie lists set meanwhile go with it.
 - **cfm-edge first.** The daemon starts no trial with one that does not know of them. After a downgrade, though, one from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included. A daemon from before then (a

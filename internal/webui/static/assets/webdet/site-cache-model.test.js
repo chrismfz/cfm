@@ -559,3 +559,19 @@ test("a site on trial is no opt-out", () => {
   const [r] = buildRows([e], []);
   assert.deepEqual([r.trial, r.optOut, r.microOn], [true, false, false]);
 });
+
+test("the \"recently viewed\" switch: only when it changed, with the page cache, never for a wildcard", () => {
+  const f = formFromEntry(STORED);
+  assert.equal(f.ignoreViewed, false);
+  assert.deepEqual(buildPatch({ ...f, ignoreViewed: true }, STORED), { host: "shop.example.com", ignore_recently_viewed: true });
+  const on = { ...STORED, ignore_recently_viewed: true };
+  assert.deepEqual(buildPatch(formFromEntry(on), on), { host: "shop.example.com" });
+  assert.deepEqual(buildPatch({ ...formFromEntry(on), ignoreViewed: false }, on), { host: "shop.example.com", ignore_recently_viewed: false });
+  const fresh = { ...emptyForm(), host: "a.gr", microOn: true, ignoreViewed: true };
+  assert.equal(buildPatch(fresh).ignore_recently_viewed, true);
+  assert.ok(!("ignore_recently_viewed" in buildPatch({ ...fresh, host: "*.a.gr" })));
+  assert.ok(!("ignore_recently_viewed" in buildPatch({ ...fresh, microOn: false })));
+  assert.match(validateForm({ ...fresh, authCookies: "Woocommerce_recently_viewed" }).errors.join(), /take it off/);
+  assert.equal(validateForm(fresh).errors.length, 0);
+  assert.match(cookieAdvice({ cookie: "woocommerce_recently_viewed", how: "set", setting: "ignore_recently_viewed", why_not: "x" }), /can ignore it/);
+});

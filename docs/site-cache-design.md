@@ -226,6 +226,10 @@ that client:
   installs on the fleet 105 had a page cache of their own that knows nothing of the answer either. From a visitor who agreed the site takes nothing back for want of the
   consent (`Max-Age=0` for known cookies of ads and statistics: the plugin's shredder); any other deletion keeps the page out. The cost: a
   `[cmplz-consent-area]` stays blocked in a stored page; `auth_cookies` `cmplz_*` opts a site out;
+- on Tier B, `woocommerce_recently_viewed` where the site ignores it (`ignore_recently_viewed`; operator, 2026-12-29: per site, off at
+  first). The same safeguard as the consent's: `$cfm_cache_cookie` never has it, in any spelling PHP reads as it and whatever
+  the policy says (a request may wait for the cache lock while the policy changes), and the answer's own line is taken out.
+  Exact name only, never one on `auth_cookies`. The cost: the widget is empty in stored pages;
 - on Tier B, a credential in a **custom header** other than the ones that
   bypass (`Cart-Token` — the WooCommerce Store API's headless session, whose
   cart / checkout GETs send no `Cache-Control` before WooCommerce 10.6 —,
@@ -634,6 +638,7 @@ access log (`ucache=` and `up=cfm_apache_micro` vs `up=cfm_apache`).
   "strict_cookies": false,               // §4.1: bypass on ANY non-ignored cookie
   "auth_cookies": [],                    // §4.1: per-vhost extra app-session cookie names
   "tracking_cookies": [],                // §4 Set-Cookie row: per-vhost extra tracking cookies (micro), exact or prefix*
+  "ignore_recently_viewed": false,       // §4: WooCommerce's "recently viewed" cookie keeps no page out (micro); not for a wildcard
   "created_at": "2026-09-21T...", "updated_at": "2026-09-21T..."
 }
 ```
@@ -744,7 +749,7 @@ match freezes on upgrade — fail closed until the name is fixed.
 |---|---|---|
 | GET  | `/api/v1/site-cache/list` | scope-filtered; every stored entry (armed, and all-off opt-outs), sorted by host; `unloadable` names hosts whose stored row this build cannot load (treated as opted out, §6); `switches` is the node's `{site_cache, micro_cache_enforce}` as last handed to the edge (§12), returned to every caller (node-wide, not tenant data) |
 | GET  | `/api/v1/site-cache/get?host=` | one vhost |
-| POST | `/api/v1/site-cache/set` | `requirePOST`; **merge**-upsert (host in body); scoped→own host only. One entry per vhost, so a single upsert replaces the add/update pair — the host is the immutable key. Only the fields present change (`{"host":"x","micro":{"ttl":"30s"}}` retunes one TTL and keeps the static tier and cookie settings; `enabled:false`, `strict_cookies:false` and an empty `auth_cookies` / `tracking_cookies` list are applied, JSON `null` keeps); a new host must enable a tier or turn BOTH tiers off (an opt-out, §6). `scope_hosts` comes from the token (§6) |
+| POST | `/api/v1/site-cache/set` | `requirePOST`; **merge**-upsert (host in body); scoped→own host only. One entry per vhost, so a single upsert replaces the add/update pair — the host is the immutable key. Only the fields present change (`{"host":"x","micro":{"ttl":"30s"}}` retunes one TTL and keeps the static tier and cookie settings; `enabled:false`, `strict_cookies:false`, `ignore_recently_viewed:false` and an empty `auth_cookies` / `tracking_cookies` list are applied, JSON `null` keeps); a new host must enable a tier or turn BOTH tiers off (an opt-out, §6). `scope_hosts` comes from the token (§6) |
 | POST | `/api/v1/site-cache/remove?host=` | deletes the vhost's policy (host in the query, not the body); the host then follows a covering armed wildcard (§6 "Off vs remove") |
 | POST | `/api/v1/site-cache/purge?host=[&path=]` \| `?all=1` | per-vhost → `{"status":"ok","generation":N}`; `?all=1` (admin only) → `{"status":"ok","purged":N}` (N counts opt-out entries too) |
 | GET  | `/api/v1/site-cache/history[?host=][&hours=1..720]` | what the cache gave, per site, tier, people and bots (§5.4.1); scope as stats; `?host=` adds `points` |
@@ -772,6 +777,7 @@ cfm webtop site-cache list
 cfm webtop site-cache get <host>
 cfm webtop site-cache set <host> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D]
                                   [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b|--no-auth-cookies]
+                                  [--ignore-recently-viewed|--no-ignore-recently-viewed]
                                   # sends ONLY the flags given (merge)
 cfm webtop site-cache off <host>          # both tiers off, kept: an opt-out (alias: disable)
 cfm webtop site-cache remove <host>       # delete the policy; follows a covering wildcard (alias: rm)

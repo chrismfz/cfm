@@ -27,6 +27,8 @@ func TestParseSiteCacheSetFlags(t *testing.T) {
 			`{"host":"a.com","micro":{"enabled":false}}`},
 		{"no strict", []string{"--no-strict-cookies"},
 			`{"host":"a.com","strict_cookies":false}`},
+		{"viewed", []string{"--ignore-recently-viewed"}, `{"host":"a.com","ignore_recently_viewed":true}`},
+		{"viewed off", []string{"--no-ignore-recently-viewed"}, `{"host":"a.com","ignore_recently_viewed":false}`},
 		{"strict", []string{"--strict-cookies"},
 			`{"host":"a.com","strict_cookies":true}`},
 		{"auth cookies replace", []string{"--auth-cookies", "a, b"},

@@ -209,10 +209,10 @@ export function cookieRows(history) {
       out.push({
         host, cookie: String(c.cookie), how: String(c.how), pages: Number(c.pages || 0),
         what: COOKIE_HOW[c.how] || String(c.how), ignore: String(c.ignore || ""),
-        listed: Boolean(c.listed), whyNot: String(c.why_not || ""),
+        listed: Boolean(c.listed), whyNot: String(c.why_not || ""), setting: String(c.setting || ""),
       });
     }
-    if (row.cookies_other) out.push({ host, cookie: "", how: "", pages: Number(row.cookies_other), what: "all the others", ignore: "", listed: false, whyNot: "" });
+    if (row.cookies_other) out.push({ host, cookie: "", how: "", pages: Number(row.cookies_other), what: "all the others", ignore: "", listed: false, whyNot: "", setting: "" });
   }
   return out.sort((a, b) => b.pages - a.pages || a.host.localeCompare(b.host) || a.cookie.localeCompare(b.cookie));
 }
@@ -236,6 +236,11 @@ export function ignoreText(c) {
       "stored, and the edge takes the cookie out of the site's cached pages. If the site reads it (a login, a cart, a language, a choice), one visitor's page would be shown to another.",
   };
 }
+
+// VIEWED_ASK: before a site ignores WooCommerce's "recently viewed" cookie.
+export const VIEWED_COOKIE = "woocommerce_recently_viewed";
+export const VIEWED_ASK = "WooCommerce's \"Recently viewed products\" widget sets this cookie on every product page. Ignored, product pages can be stored, and " +
+  "the widget is empty for visitors who get stored pages. Nobody gets another visitor's list: the site is not sent the cookie for a stored page. Carts and logins stay out as ever.";
 
 // withTracking: an entry's tracking cookies and one more. The API replaces the list, so all of them are sent.
 export function withTracking(entry, name) {
@@ -301,7 +306,9 @@ export function cookieAdvice(c) {
       ? "The site opens a session for the visitor. When it does so on every page, a plugin mostly does it: PixelYourSite, for one, has a setting that turns its session off. CFM never ignores this cookie, for a login may use it."
       : "A session the site opened earlier. Once it opens none for every visitor, these go too. CFM never ignores this cookie, for a login may use it.";
   }
-  if (name === "woocommerce_recently_viewed") return "WooCommerce's \"Recently viewed\" widget, on product pages. Without the widget these pages can be stored.";
+  if (name === "woocommerce_recently_viewed") return (c && c.setting)
+    ? "WooCommerce's \"Recently viewed\" widget, on product pages. The site can ignore it (its policy's switch), and the widget is then empty for visitors who get stored pages; or remove the widget."
+    : String((c && c.why_not) || "WooCommerce's \"Recently viewed\" widget, on product pages. Without the widget these pages can be stored.");
   if (/^(woocommerce_|wp_woocommerce_session_)/.test(name)) return "A cart: as it should be.";
   if (c && c.ignore) return `If it is a cookie of ads or statistics, ${c.ignore} can go on the site's tracking cookies once its page cache is on.`;
   return String((c && c.why_not) || "");
@@ -516,6 +523,7 @@ export function emptyForm() {
     strictCookies: false,
     authCookies: "",
     trackingCookies: "",
+    ignoreViewed: false,
   };
 }
 
@@ -536,6 +544,7 @@ export function formFromEntry(entry) {
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: ((entry && entry.auth_cookies) || []).join(", "),
     trackingCookies: ((entry && entry.tracking_cookies) || []).join(", "),
+    ignoreViewed: Boolean(entry && entry.ignore_recently_viewed),
   };
 }
 
@@ -577,6 +586,7 @@ export function buildPatch(form, original = null) {
     if (f.strictCookies) patch.strict_cookies = true;
     if (cookies.length) patch.auth_cookies = cookies;
     if (tracking.length) patch.tracking_cookies = tracking;
+    if (f.ignoreViewed && f.microOn && !isWildcard(patch.host)) patch.ignore_recently_viewed = true;
     return patch;
   }
   const o = formFromEntry(original);
@@ -594,6 +604,7 @@ export function buildPatch(form, original = null) {
   }
   if (Object.keys(mi).length) patch.micro = mi;
   if (Boolean(f.strictCookies) !== o.strictCookies) patch.strict_cookies = Boolean(f.strictCookies);
+  if (Boolean(f.ignoreViewed) !== o.ignoreViewed) patch.ignore_recently_viewed = Boolean(f.ignoreViewed);
   // The field as loaded, untouched, is never sent: a stored name the comma
   // list cannot express (one containing ",") survives an edit of other fields.
   const stored = (original && original.auth_cookies) || [];
@@ -672,6 +683,12 @@ export function validateForm(form, { original = null, inScope = () => true, exis
   if (!f.microOn && ((f.strictCookies && strictTouched) || (cookies.names.length && cookiesTouched))) {
     warnings.push("Strict cookies and auth cookies apply to the micro tier only; they do nothing while it is off.");
   }
+  if (f.ignoreViewed && parseAuthCookies(f.authCookies).names.some((n) => n.toLowerCase() === VIEWED_COOKIE)) {
+    errors.push(`${VIEWED_COOKIE} is on the auth cookies: take it off them to ignore it.`);
+  }
+  if (was && f.microOn && was.microOn && Boolean(f.ignoreViewed) !== was.ignoreViewed) {
+    warnings.push("Ignoring the \"recently viewed\" cookie or not starts this vhost's pages from an empty cache.");
+  }
   if (!f.staticOn && !f.microOn && !(original && original.trial_since)) {
     warnings.push(isWildcard(host)
       ? "Both tiers off: an opt-out. Nothing under this wildcard is cached, unless a more specific policy arms it."
@@ -737,6 +754,7 @@ export function rowView(entry, stats) {
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: (entry && entry.auth_cookies) || [],
     trackingCookies: (entry && entry.tracking_cookies) || [],
+    ignoreViewed: Boolean(entry && entry.ignore_recently_viewed),
     // since when: the pages' own version counts too (an auto-purge)
     generation: Math.max(Number((entry && entry.generation) || 0), Number((entry && entry.page_generation) || 0)),
     updatedMs: Number.isNaN(updated) ? 0 : updated,
