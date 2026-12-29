@@ -34,13 +34,6 @@ local function ngx_num_var(name)
   return n
 end
 
-local function pct(part, total)
-  part = tonumber(part) or 0
-  total = tonumber(total) or 0
-  if total <= 0 then return 0 end
-  return math.floor((part / total) * 1000) / 10
-end
-
 local function nginx_worker_info()
   local nv = ngx.config.nginx_version
   return {
@@ -215,92 +208,6 @@ local function waf_config()
   }
 end
 
-local function cache_zone_stats(d, zone)
-  local function g(k)
-    return tonumber(d:get("cache:zone:" .. zone .. ":" .. k) or 0) or 0
-  end
-
-  local total       = g("total")
-  local hit         = g("status:HIT")
-  local miss        = g("status:MISS")
-  local bypass      = g("status:BYPASS")
-  local expired     = g("status:EXPIRED")
-  local stale       = g("status:STALE")
-  local updating    = g("status:UPDATING")
-  local revalidated = g("status:REVALIDATED")
-
-  local cacheable_total = hit + miss + expired + stale + updating + revalidated
-
-  return {
-    total              = total,
-    hit                = hit,
-    miss               = miss,
-    bypass             = bypass,
-    expired            = expired,
-    stale              = stale,
-    updating           = updating,
-    revalidated        = revalidated,
-    cacheable_total    = cacheable_total,
-    hit_pct            = pct(hit, cacheable_total),
-    miss_pct           = pct(miss, cacheable_total),
-    bypass_pct         = pct(bypass, total),
-    stale_pct          = pct(stale, cacheable_total),
-    revalidated_pct    = pct(revalidated, cacheable_total),
-  }
-end
-
-local function cache_stats(d)
-  if not d then return { error = "dict_not_found" } end
-
-  local cap  = d:capacity()
-  local free = d:free_space()
-  local used = cap - free
-
-  local total_all = tonumber(d:get("cache:total") or 0) or 0
-  local last_seen_ts = tonumber(d:get("cache:last_seen_ts") or 0) or 0
-
-  return {
-    capacity_bytes   = cap,
-    free_bytes       = free,
-    used_bytes       = used,
-    used_pct         = cap > 0 and math.floor(used / cap * 1000) / 10 or 0,
-    total            = total_all,
-    last_seen_age_s  = age_s(last_seen_ts),
-    zones = {
-      cfm_static = cache_zone_stats(d, "cfm_static"),
-      cfm_micro  = cache_zone_stats(d, "cfm_micro"),
-    },
-  }
-end
-
-local function throttle_stats(d)
-  if not d then return { error = "dict_not_found" } end
-
-  local function g(k)
-    return tonumber(d:get(k) or 0) or 0
-  end
-
-  local total     = g("throttle:meta:total")
-  local throttled = g("throttle:meta:throttled")
-  local rejected  = g("throttle:meta:rejected")
-  local delayed   = g("throttle:meta:delayed")
-  local http429   = g("throttle:meta:http_429")
-
-  return {
-    meta = {
-      total         = total,
-      throttled     = throttled,
-      rejected      = rejected,
-      delayed       = delayed,
-      http_429      = http429,
-      throttled_pct = total > 0 and math.floor(throttled / total * 1000) / 10 or 0,
-      rejected_pct  = total > 0 and math.floor(rejected / total * 1000) / 10 or 0,
-      delayed_pct   = total > 0 and math.floor(delayed / total * 1000) / 10 or 0,
-      http_429_pct  = total > 0 and math.floor(http429 / total * 1000) / 10 or 0,
-    }
-  }
-end
-
 -- cfm-edge's own certificate store (cfm_certs.lua).
 local function certs_stats()
   local ok, cc = pcall(require, "cfm_certs")
@@ -325,8 +232,6 @@ function _M.stats()
     nginx     = nginx_worker_info(),
     certs     = certs_stats(),
     decisions = decisions_stats(ngx.shared.cfm_decisions),
-    cache     = cache_stats(ngx.shared.cfm_cache_stats),
-    throttle  = throttle_stats(ngx.shared.cfm_cache_stats),
     waf       = waf_config(),
     native    = native_stats(),
   }

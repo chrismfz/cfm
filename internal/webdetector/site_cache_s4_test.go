@@ -49,9 +49,6 @@ func TestSiteCacheTwin(t *testing.T) {
 	if k, e, ok := s.PolicyFor("WWW.a.test:443"); !ok || k != "www.a.test" || e.Host != "a.test" {
 		t.Errorf("%s %+v %v", k, e, ok)
 	}
-	if !s.ArmedKey("www.a.test") || s.ArmedKey("www.www.a.test") {
-		t.Error("armed keys")
-	}
 	// a row of its own: two that exist stay two
 	own := siteCachePut(t, s, SiteCachePatch{Host: "www.a.test", Micro: microPatch("60s")}).Generation % 1000000
 	if got := hosts(s); !strings.Contains(got, fmt.Sprintf("www.a.test=%d", own)) || strings.Count(got, "www.a.test") != 1 {
@@ -197,7 +194,7 @@ func TestSiteCacheAutoPurge(t *testing.T) {
 	}
 	last := pages("saves.test")
 	siteCacheAuto.purge("saves.test") // the timer after it: done already
-	if again := newSiteCacheStore(s.path); pages("saves.test") != last || !again.ArmedKey("later.test") {
+	if again := newSiteCacheStore(s.path); pages("saves.test") != last || !again.policyOf("later.test", time.Now()).micro {
 		t.Error("purged twice, or by an old store")
 	}
 	e.noteWrote("saves.test", 2) // an order: not this site's
@@ -301,8 +298,8 @@ func TestSiteCacheTwinAPI(t *testing.T) {
 	s := newTestSiteCacheStore(t)
 	siteCachePut(t, s, SiteCachePatch{Host: "x.test", Micro: microPatch("30s")})
 	e := &Engine{siteCache: s, siteCacheStats: newSiteCacheStatsStore()}
-	e.siteCacheStats.Upsert("x.test", map[string]int{"HIT": 2})
-	e.siteCacheStats.Upsert("www.x.test", map[string]int{"HIT": 1})
+	e.siteCacheStats.put("x.test", map[string]int{"HIT": 2})
+	e.siteCacheStats.put("www.x.test", map[string]int{"HIT": 1})
 	if rows := e.SiteCacheStatsAll(); len(rows) != 1 || rows[0].Host != "x.test" || rows[0].Hit != 3 {
 		t.Errorf("%+v", rows)
 	}

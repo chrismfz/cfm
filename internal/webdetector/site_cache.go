@@ -3,9 +3,8 @@
 // Site Cache — per-vhost edge caching policy store.
 // Design / plan of record: docs/site-cache-design.md.
 //
-// The daemon-side store: an operator's per-vhost cache INTENT, served to the
-// edge on /nginx/cache/config (PolicyFeed) where cfm_cache.lua turns it into
-// the per-request cache gates.
+// The daemon-side store: an operator's per-vhost cache INTENT, written for
+// cfm-edge (PolicyFeed, edge_cache.go), whose own rules decide each request by it.
 //
 // Semantics (opt-in, like http3OverrideStore — NOT like the exclude stores):
 //   - The global default for every vhost is "NO caching".
@@ -188,8 +187,8 @@ type SiteCacheEntry struct {
 	// TrackingCookies are extra response-side tracking cookie NAMES (beyond
 	// the edge's built-in list: Meta, Google, TikTok, Pinterest, Microsoft
 	// UET) whose Set-Cookie does not stop the micro tier from storing a page:
-	// the edge strips them from every micro response (cfm_cache.lua
-	// micro_setcookie_filter). Exact, case-sensitive names of [A-Za-z0-9_-],
+	// the edge strips them from every micro response (cfm-edge's
+	// cfm_cache, tracking). Exact, case-sensitive names of [A-Za-z0-9_-],
 	// or "prefix*" (a prefix of at least 3). A change (or an AuthCookies
 	// change while it is set) issues a new generation when micro stays on: a
 	// stored copy keeps the origin's tracking line, which a shorter list
@@ -440,8 +439,8 @@ func parseCacheTTL(v string) (time.Duration, error) {
 // copy may be given for: the zones keep nothing longer (cfm-edge.conf).
 const siteCachePageMax = 24 * time.Hour
 
-// siteCachePageLife is a page's lifetime as the edge has it (cfm_cache.lua
-// micro_seconds).
+// siteCachePageLife is a page's lifetime as the edge has it (cfm-edge's
+// cfm_cache, lifetime).
 func siteCachePageLife(t SiteCacheTier) time.Duration {
 	d, _ := parseCacheTTL(t.TTL)
 	return min(max(d, 5*time.Second), 24*time.Hour)
@@ -521,11 +520,11 @@ func normalizeCookieNames(in []string) ([]string, error) {
 }
 
 // siteCacheCookieNameError rejects a cookie name the edge can never match, or
-// that is not a real cookie name: micro_cookie_verdict splits the Cookie
+// that is not a real cookie name: the edge splits the Cookie
 // header on ";" and takes each name up to "=" (outer whitespace trimmed), so
 // "=" and ";" can never be part of one; whitespace and control characters are
 // never part of a real cookie name. The edge then compares names the way the
-// app reads them (cfm_cache.lua cookie_key: "a[b]" is a, a __Host- /
+// app reads them (cfm-edge's cfm_cache, key: "a[b]" is a, a __Host- /
 // __Secure- prefix is stripped, …), so a name that is nothing but such a
 // prefix, or starts with "[", normalises to nothing and is rejected too.
 // Anything else is matchable — ",", quotes, brackets (PHP array cookies:
@@ -558,8 +557,8 @@ func siteCacheCookieNameError(c string) error {
 // A name that looks like a session, login, cart or CSRF cookie is refused
 // (siteCacheTrackingNameError): stripping it would log every visitor out, and
 // storing the page would hand one visitor's session to the next. The edge
-// enforces the real rule on its own (cfm_cache.lua setcookie_vhost_tracking
-// ignores any name its request-side auth rails or the vhost's auth_cookies
+// enforces the real rule on its own (cfm-edge's cfm_cache, tracking:
+// it ignores any name its request-side auth rails or the vhost's auth_cookies
 // would call a session, and every cfm_* cookie); this check only tells the
 // operator up front, with a conservative word list of its own.
 func normalizeTrackingCookieNames(in []string, auth []string) ([]string, error) {
@@ -600,8 +599,7 @@ func normalizeTrackingCookieNames(in []string, auth []string) ([]string, error) 
 }
 
 // The edge checks every NAME a vhost entry matches against these same lists
-// (cfm_cache.lua VHOST_TRACKING_SESSION_*, pinned equal by
-// TestSiteCacheTrackingEdgeMirrorsDaemonWords): here only the entry as
+// (cfm-edge's cfm_cache, NEVER_*; TestSiteCacheTrackingNamesAreTheEdges): here only the entry as
 // written is checked, so "_app*" is accepted and "_app_login" is refused there.
 //
 // siteCacheTrackingSessionWords: a tracking-cookie entry containing one of
@@ -617,10 +615,9 @@ var siteCacheTrackingSessionWords = []string{
 }
 
 // siteCacheTrackingSessionPrefixes and siteCacheTrackingSessionExact cover the
-// rest of the edge's request-side session names (cfm_cache.lua MICRO_AUTH_*,
-// consent and currency cookies included):
-// TestSiteCacheTrackingRefusesEdgeSessionNames reads those Lua tables and
-// fails until every name there is refused here too.
+// rest of the edge's request-side session names (cfm-edge's cfm_cache, AUTH_*,
+// consent and currency cookies included): TestSiteCacheTrackingNamesAreTheEdges
+// fails until every name its cases have is refused here too.
 var siteCacheTrackingSessionPrefixes = []string{
 	"sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
 }
@@ -635,7 +632,7 @@ var siteCacheTrackingSessionExact = map[string]struct{}{
 // siteCacheConsentPrefix: Complianz' cookies, the one consent family a vhost may
 // list (as the plugin spells it). By default a visitor who answered its banner
 // passes by the page cache; listed, the edge lets those request cookies by
-// (cfm_cache.lua consent_name). A Set-Cookie of one still stops the store. The
+// (cfm-edge's cfm_cache, consent). A Set-Cookie of one still stops the store. The
 // other consent plugins print different HTML by the answer: never listable.
 const siteCacheConsentPrefix = "cmplz_"
 
@@ -1075,36 +1072,32 @@ func (s *siteCacheStore) List() []SiteCacheEntry {
 	return out
 }
 
-// CacheTierRow is one tier in the compact edge feed. Referenced by pointer in
-// CachePolicyRow so a disabled tier is OMITTED from the wire (a value-typed
-// field would always marshal, `omitempty` being a no-op on structs).
+// CacheTierRow is one tier of a CachePolicyRow.
 type CacheTierRow struct {
-	On     bool   `json:"on"`
-	Recipe string `json:"recipe,omitempty"`
-	TTL    string `json:"ttl,omitempty"`
-	Stale  string `json:"stale,omitempty"`
+	On     bool
+	Recipe string
+	TTL    string
+	Stale  string
 }
 
-// CachePolicyRow is one vhost's policy as served to the edge on
-// /nginx/cache/config. A disabled tier is a nil pointer (absent from the
-// JSON), so the edge sees only what is armed. A row with NO tier is an opt-out:
+// CachePolicyRow is one vhost's policy for the edge (edge_cache.go writes it). A
+// disabled tier is a nil pointer, so the edge sees only what is armed. A row with NO tier is an opt-out:
 // an all-off entry (exact host or narrower wildcard), emitted only when a
 // broader armed wildcard covers it (see PolicyFeed). Deliberately omits created_at/updated_at/
 // scope_hosts — the edge does not need them.
 type CachePolicyRow struct {
-	Host          string        `json:"host"`
-	Generation    int64         `json:"gen"`
-	Static        *CacheTierRow `json:"static,omitempty"`
-	Micro         *CacheTierRow `json:"micro,omitempty"`
-	StrictCookies bool          `json:"strict_cookies,omitempty"`
-	AuthCookies   []string      `json:"auth_cookies,omitempty"`
-	// TrackingCookies: the vhost's own tracking cookie names (cfm_cache.lua
-	// policy_tracking); only with the micro tier on.
-	TrackingCookies []string `json:"tracking_cookies,omitempty"`
+	Host          string
+	Generation    int64
+	Static        *CacheTierRow
+	Micro         *CacheTierRow
+	StrictCookies bool
+	AuthCookies   []string
+	// TrackingCookies: the vhost's own tracking cookie names; only with the micro tier on.
+	TrackingCookies []string
 	// PageGeneration: the pages' version, when it is not the site's.
-	PageGeneration int64 `json:"page_gen,omitempty"`
+	PageGeneration int64
 	// Purged: paths with a version of their own (site_cache_purge.go).
-	Purged []SiteCachePath `json:"purged,omitempty"`
+	Purged []SiteCachePath
 }
 
 // PolicyFeed returns the compact per-vhost feed for the edge: every vhost with
@@ -1274,13 +1267,13 @@ func (s *siteCacheStore) feedEntriesLocked() map[string]SiteCacheEntry {
 	return out
 }
 
-// siteCacheEdgeNormalizeHost is a port of cfm_hostmatch.lua normalize_host,
-// which the edge applies to the request Host: ASCII lowercase, ONE trailing
+// siteCacheEdgeNormalizeHost is cfm-edge's normal_host (its cfm_cache crate),
+// which it applies to the request Host: ASCII lowercase, ONE trailing
 // dot stripped, then a ":port" (an IPv6 literal keeps its brackets). It also
 // trims surrounding whitespace, which the edge does not: nginx never hands it
 // a Host with any, but a host typed into the API may carry some. For any
-// valid policy host it returns the same key as siteCacheCanonHost (the parity
-// test, site_cache_edge_parity_test.go, pins the two against each other).
+// valid policy host it returns the same key as siteCacheCanonHost (TestEdgeCacheFixture
+// and cfm-edge's crate read the same hosts).
 func siteCacheEdgeNormalizeHost(raw string) string {
 	h := siteCacheASCIILower(strings.TrimSpace(raw))
 	if h == "" {
@@ -1321,22 +1314,6 @@ func siteCacheEdgeMatchable(h string) bool {
 	return true
 }
 
-// ArmedKey reports whether key — a policy key as the edge counts stats under
-// (an exact host or a "*.suffix" pattern) — is a loaded entry with a tier on.
-func (s *siteCacheStore) ArmedKey(key string) bool {
-	k := strings.ToLower(strings.TrimSpace(key))
-	h, ok := s.normalize(k)
-	if !ok || h != k {
-		// Only the canonical key: the stats store keys rows on the pushed
-		// string, so "a.com:1", "a.com." … would each take a row of the cap.
-		return false
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	e, ok := s.entries[s.ownerLocked(s.feedEntriesLocked(), h)]
-	return ok && siteCacheArmed(e)
-}
-
 // siteCacheWildcardCovers reports whether any "*.suffix" pattern matches host
 // (a proper sub-host: *.example.com covers a.example.com, not example.com —
 // the same rule as the edge glob and StatsKeyFor). host may itself be a
@@ -1363,8 +1340,8 @@ func siteCacheFeedLess(a, b string) bool {
 	return a < b
 }
 
-// StatsKeyFor mirrors the edge's policy_key_for (cfm_cache.lua) over the
-// PolicyFeed rows: the policy key the edge counts host's cache statuses under,
+// StatsKeyFor picks over the PolicyFeed rows as the edge does: the policy key
+// host's cache statuses are counted under,
 // or ok=false when it counts nothing for host. An exact entry wins even when
 // it is all-off (an opt-out, or one nothing armed covers): the edge never
 // counts that host under a wildcard. Otherwise the most specific (longest)
@@ -1378,7 +1355,7 @@ func (s *siteCacheStore) StatsKeyFor(host string) (string, bool) {
 	return key, true
 }
 
-// PolicyFor is the feed row that decides host at the edge (policy_key_for):
+// PolicyFor is the feed row that decides host at the edge:
 // the exact entry when there is one (armed or all-off), else the most
 // specific wildcard in the feed that covers host (armed, or an all-off
 // opt-out a broader armed wildcard covers). ok=false: no row decides host,

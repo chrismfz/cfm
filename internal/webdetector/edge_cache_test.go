@@ -3,6 +3,7 @@ package webdetector
 import (
 	"bytes"
 	"context"
+	"flag"
 	"fmt"
 	"net/url"
 	"os"
@@ -11,6 +12,54 @@ import (
 	"testing"
 	"time"
 )
+
+// -update-edge-parity writes the fixtures of TestEdgeCacheFixture.
+var updateEdgeParity = flag.Bool("update-edge-parity", false, "rewrite scripts/tests/fixtures/site_cache.policy and .hosts")
+
+// edgeParityStore is stored as the daemon stores it (a JSON file, loaded), so
+// the generations are fixed and the load path — which normalizes hosts and
+// freezes a row it cannot read — is part of what the edge is fed.
+const edgeParityStore = `[
+ {"host":"myip.gr","generation":1758585600001,
+  "static":{"enabled":true,"recipe":"static_aggressive","ttl":"7d"},
+  "micro":{"enabled":true,"recipe":"micro_safe","ttl":"5s"},
+  "strict_cookies":true,"auth_cookies":["my_sess","__Host-app"],"tracking_cookies":["_clck","_hjSessionUser_*"]},
+ {"host":"www.myip.gr","generation":1758585600002,
+  "static":{"enabled":false,"recipe":"static_lean"},
+  "micro":{"enabled":true,"recipe":"micro_aggressive","ttl":"30s"}},
+ {"host":"*.example.com","generation":1758585600003,
+  "static":{"enabled":true,"recipe":"static_lean","ttl":"1h"},"micro":{"enabled":false}},
+ {"host":"*.shop.example.com","generation":1758585600004,
+  "static":{"enabled":false},"micro":{"enabled":true,"recipe":"micro_safe","ttl":"2s"}},
+ {"host":"tenant.example.com","generation":1758585600005,
+  "static":{"enabled":false,"recipe":"static_lean"},"micro":{"enabled":false}},
+ {"host":"*.off.example.com","generation":1758585600006,
+  "static":{"enabled":false,"recipe":"static_lean"},"micro":{"enabled":false}},
+ {"host":"frozen.example.com","generation":1758585600007,
+  "static":{"enabled":true,"recipe":"static_lean"},"micro":{"enabled":false},"a_future_field":1},
+ {"host":"lonely.org","generation":1758585600008,
+  "static":{"enabled":false,"recipe":"static_lean"},"micro":{"enabled":false}},
+ {"host":"*.quiet.net","generation":1758585600009,
+  "static":{"enabled":false,"recipe":"static_lean"},"micro":{"enabled":false}},
+ {"host":"xn--bcher-kva.example","generation":1758585600010,
+  "static":{"enabled":true,"recipe":"static_lean","ttl":"1d"},"micro":{"enabled":false}},
+ {"host":"Upper.Example.NET.","generation":1758585600011,
+  "static":{"enabled":true,"recipe":"static_lean"},"micro":{"enabled":false}}
+]`
+
+// edgeParityHosts are request Host values as nginx hands them to the edge
+// (plus the spellings the normalizers must agree on).
+var edgeParityHosts = []string{
+	"myip.gr", "MyIP.GR", "myip.gr.", "myip.gr:8443", "www.myip.gr", "sub.myip.gr",
+	"a.example.com", "x.y.example.com", "example.com", "shop.example.com",
+	"x.shop.example.com", "a.b.shop.example.com",
+	"tenant.example.com", "TENANT.example.com.", "a.tenant.example.com",
+	"off.example.com", "a.off.example.com",
+	"frozen.example.com",
+	"lonely.org", "a.quiet.net", "quiet.net",
+	"xn--bcher-kva.example", "upper.example.net", "a.upper.example.net",
+	"[::1]", "[::1]:443", "127.0.0.1", "",
+}
 
 // The file cfm-edge reads, and whose policy each host has: made here, run by its cfm_cache
 // crate (modules/cfm_cache/tests, the same two files). -update-edge-parity writes them.

@@ -58,10 +58,13 @@ const read = (p) => readFileSync(new URL(p, ROOT), "utf8");
 
 // ── Pinned to the sources it mirrors ──────────────────────────────────────
 
-test("the limits of a TTL are cfm_cache.lua's", () => {
-  const m = /^local MICRO_MIN, MICRO_MAX = (\d+), (\d+)$/m.exec(read("configs/lua/cfm_cache.lua"));
-  assert.ok(m, "no MICRO_MIN, MICRO_MAX in cfm_cache.lua");
-  assert.deepEqual([MICRO_MIN, MICRO_MAX], [Number(m[1]), Number(m[2])]);
+// cfm-edge's rules, as cases its cfm_cache crate is held to
+const EDGE_CASES = read("scripts/tests/fixtures/site_cache_cases.txt").split("\n").map((l) => l.split("\t"));
+
+test("the limits of a TTL are cfm-edge's", () => {
+  const life = EDGE_CASES.filter((f) => f[0] === "lifetime").map((f) => Number(f[2]));
+  assert.ok(life.length > 5, "no lifetime cases");
+  assert.deepEqual([MICRO_MIN, MICRO_MAX], [Math.min(...life), Math.max(...life)]);
   for (const t of MICRO_TTLS) assert.ok(runsAsStored(t), t);
 });
 
@@ -404,12 +407,16 @@ test("TRACKING_SESSION_WORDS is site_cache.go's siteCacheTrackingSessionWords", 
   assert.deepEqual([...TRACKING_SESSION_EXACT].sort(), [...e[1].matchAll(/"([^"]+)":/g)].map((x) => x[1]).sort());
 });
 
-test("BUILTIN_TRACKING lists cfm_cache.lua's built-in tracking names", () => {
-  const m = /^local MICRO_SETCOOKIE_TRACKING_EXACT = \{([\s\S]*?)\n\}/m.exec(read("configs/lua/cfm_cache.lua"));
-  assert.ok(m, "no MICRO_SETCOOKIE_TRACKING_EXACT in cfm_cache.lua");
-  const lua = [...m[1].matchAll(/\["([^"]+)"\]\s*=\s*true/g)].map((x) => x[1]).sort();
-  const page = BUILTIN_TRACKING.flatMap((b) => b.names).filter((n) => !n.includes("<")).sort();
-  assert.deepEqual(page, lua);
+test("BUILTIN_TRACKING lists cfm-edge's built-in tracking names", () => {
+  // the names a strict site lets by and any site has taken out of an answer; the ones it only lets by aside
+  const last = (f) => f[f.length - 1];
+  const strictOk = new Set(EDGE_CASES.filter((f) => f[0] === "page" && f[1] === "s" && last(f) === "ok").map((f) => f[6].split("=")[0]));
+  const letBy = ["__cmp", "_dc_gtm_", "_ga_", "_gac_", "_gcl_", "_hj", "euconsent", "euconsent-v2"];
+  const edge = EDGE_CASES.filter((f) => f[0] === "set" && last(f) === "tracking").map((f) => f[3].split("=")[0])
+    .filter((n) => strictOk.has(n) && !letBy.includes(n) && !n.startsWith("cmplz_"));
+  const page = BUILTIN_TRACKING.flatMap((b) => b.names).filter((n) => !n.includes("<"));
+  assert.ok(page.length > 15);
+  assert.deepEqual([...new Set(edge)].sort(), page.sort());
 });
 
 test("the presets are valid tracking names and none is built in", () => {

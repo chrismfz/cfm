@@ -232,7 +232,7 @@
               <li><code>status=HIT</code> (or MISS, EXPIRED, BYPASS…) is nginx's cache verdict for a request that went through a cache location.</li>
               <li><code>microcache=would/5s</code> means the micro tier would cache this page for 5 s; <code>microcache=bypass:&lt;reason&gt;</code> says why not (<code>auth:&lt;cookie&gt;</code>, <code>path</code>, <code>method</code>…). Both show even in a dry run.</li>
               <li>A request from the box skips the WAF and challenge, so for a page the stamp shows the would-verdict only; real traffic's verdict is <code>ucache="…"</code> in the edge's <code>access.log</code>.</li>
-              <li>No header at all: <code>SITE_CACHE = 0</code>, an untrusted source, no policy for the host yet (the edge polls about every 60 s), an opt-out no wildcard covers, or the :9080 listener.</li>
+              <li>No header at all: <code>SITE_CACHE = 0</code>, an untrusted source, no policy for the host, an opt-out no wildcard covers, or the :9080 listener.</li>
             </ul>
           </section>
         </div>
@@ -308,7 +308,7 @@
             </tbody>
           </table>
         </div>
-        <p class="muted">A policy change or a purge reaches each edge worker at its next poll, within about 60 s.</p>
+        <p class="muted">A policy change or a purge is at the edge in about 2 s.</p>
       </section>
 
       <section class="card wide" v-if="shouldShow('site_cache')">
@@ -347,9 +347,7 @@
       <section class="card wide" v-if="shouldShow('site_cache')">
         <h2>Hit counts</h2>
         <p class="muted">
-          Live counts from the edge, pushed about every 60 s and only for armed vhosts, both tiers in
-          one row. They run since the edge last restarted, and this view is empty until the next push
-          after a daemon restart or any save of <code>detectors.conf</code>. A micro-tier page that is
+          Live counts since the daemon started, only for armed vhosts, both tiers in one row. A micro-tier page that is
           declined, or only evaluated in a dry run, is not counted: use the debug stamp for those.
           <strong>BYPASS</strong> is a counted request that could not use the cache, usually an asset of
           a vhost whose static tier is off, or a request with <code>Authorization</code>.

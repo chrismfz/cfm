@@ -4,8 +4,7 @@ package webdetector
 // apart, how many requests got a copy, the bytes and the site's time that saved, why a page
 // was not asked of the cache, and how often the owner's saves emptied it.
 //
-// Counted from the ingest lines (log-cfm.lua cache_ext), not from the edge's counters, which are totals
-// since its last restart (site_cache_stats.go). Counts only: nothing decides from them, and no address or URL is
+// Counted from the ingest lines (log-cfm.lua cache_ext), as the live totals are (site_cache_stats.go). Counts only: nothing decides from them, and no address or URL is
 // kept. "People" are the browsers volUAExcluded leaves: a bot that says it is a browser counts as one.
 
 import (
@@ -171,14 +170,20 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 	if rec.CacheWrote > 0 {
 		e.noteWrote(rec.Host, rec.CacheWrote)
 	}
-	pages := rec.CacheWhy != "" || rec.UpstreamName == "cfm_apache_micro"
-	if e.siteCache == nil || rec.CacheStatus == 0 && rec.CacheWhy == "" || !pages && (rec.UpstreamName != "cfm_apache_static" || rec.CacheStatus == 'b') ||
-		rec.Method != "get" && rec.Method != "head" || rec.Status != 200 && rec.Status != 304 {
+	if e.siteCache == nil || rec.CacheStatus == 0 && rec.CacheWhy == "" || rec.Status != 200 && rec.Status != 304 {
 		return // nearly every request
 	}
 	now := time.Now()
 	p := e.siteCache.policyOf(rec.Host, now)
-	if p.host == "" || pages && !p.micro || !pages && !p.static {
+	if p.host == "" || !p.micro && !p.static {
+		return
+	}
+	if rec.CacheStatus != 0 && e.siteCacheStats != nil && !e.siteCacheStats.count(p.host, rec.CacheStatus) {
+		e.siteCacheStats.maybePrune(now, e.armedCacheKeys) // no room
+	}
+	pages := rec.CacheWhy != "" || rec.UpstreamName == "cfm_apache_micro"
+	if !pages && (rec.UpstreamName != "cfm_apache_static" || rec.CacheStatus == 'b') ||
+		rec.Method != "get" && rec.Method != "head" || pages && !p.micro || !pages && !p.static {
 		return
 	}
 	at := now

@@ -1045,18 +1045,20 @@ cPanel — every rule here exists because of that. Design + as-built:
 - **Tier A's static recipe/TTL are labels.** The static locations follow the
   origin's Cache-Control/Expires with a 1 h fallback; don't document or
   promise a static TTL the edge doesn't apply. A micro TTL is any from 5 s to
-  24 h, set on the stored answer by cfm-edge (`cfm_cache_keep`, `micro_settle`);
+  24 h, set on the stored answer by cfm-edge (`cfm_cache_keep`);
   the four zones are tiers by `inactive`, and the guard pins them to
   MICRO_BUCKETS.
-- **Go↔Lua parity via a generated fixture.** `site_cache_edge_parity_test.go`
-  renders `scripts/tests/fixtures/site_cache_edge_parity.lua` for the real
-  `cfm_cache.lua`. Regenerate with `-update-edge-parity` and REVIEW the diff —
-  a changed key is a behaviour change, not fixture noise.
+- **The rules are cfm-edge's (2026-12-29), and so are the policies at the edge.** Which request may come from a copy,
+  what may be stored, for how long, which `Set-Cookie` lines go: its `cfm_cache` crate (`NATIVE-CACHE.md` there), by the file
+  `edge_cache.go` writes. `cfm_cache.lua` only asks and acts; never put a rule back into it. A rule changes in cfm-edge with its
+  cases in `scripts/tests/fixtures/site_cache_cases.txt`; both repositories hold the same file (cfm-edge's CI compares it with
+  this one's main: merge here first). `TestEdgeCacheFixture` writes the policy file's fixture (`-update-edge-parity`; REVIEW the diff,
+  a changed key is a behaviour change).
 - **The cfm-admin page model is a pinned copy.** `site-cache-model.js`
   mirrors the daemon's host / TTL / recipe / cookie rules and the edge's
   reading of a TTL; `site-cache-model.test.js` and
   `scripts/tests/fixtures/site_cache_ui_parity.txt` (run against the daemon's
-  set path and `parseCacheTTL`, and `cfm_cache.lua`) tell you when the page
+  set path and `parseCacheTTL`) and `site_cache_cases.txt` tell you when the page
   must follow a rule, recipe or TTL change. The page's saves are merge
   patches carrying only what the operator decided; never make one resend the
   whole form (it silently reverted concurrent changes and switched caching
@@ -1088,19 +1090,15 @@ cPanel — every rule here exists because of that. Design + as-built:
   response, never in the stored copy, so each visitor gets their own back
   (design §5.5.1). Any other edge Set-Cookie must go through
   `append_set_cookie` too, or it keeps the response unstorable. A node can run
-  new Lua with an old conf: keep the old-conf fallbacks in `cfm_cache.lua`
-  (no `$cfm_edge_sc` = Step 2b stays out of micro). Cookie list: runbook;
+  new Lua with an old conf: `$cfm_micro_max` says its tiers, and with others no page is
+  cached. Cookie list: runbook;
   details: design doc.
-- **`SITE_CACHE = 0` freezes each worker's policy table** (no feed poll while
-  off). Incident procedure: purge, reload the edge WHILE the switch is still
-  0, then restore it (runbook §8); reloading after the restore leaves a
-  window of the old generation.
+- **Incident:** `SITE_CACHE = 0`, purge, `SITE_CACHE = 1` (runbook §8); a purge reaches the edge in ~2 s, whatever the switch says.
 - **`detectors.conf` edits apply without a reload** (the manager polls it).
   SIGHUP ends the daemon (its only handler saves the TTL bans and the traffic
   mix, then re-raises),
   so `systemctl reload cfm` restarts it (systemd `Restart=always`). A config
-  reload builds a new webdetector Engine, which empties the in-memory Site
-  Cache stats view; it follows any save (a file's mtime, size or inode) and
+  reload builds a new webdetector Engine; it follows any save (a file's mtime, size or inode) and
   the rotation of a tailed detector log (inode).
 
 ---

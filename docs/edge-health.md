@@ -742,25 +742,17 @@ check I).
 ### S. The Site Cache's rules (`native-cache`)
 
 The rules of the Site Cache (which request may be served from a stored copy, which answer may be
-stored) run in the edge's Lua and in cfm-edge (its `NATIVE-CACHE.md`). `[webdetector] SITE_CACHE_NATIVE`
-says who decides: the Lua (`0`, the default) or cfm-edge (`1`, the Lua only where it says nothing). While
-the Lua decides every answer of the two is compared: `page`, `asset` (static files) and `answer`.
+stored) are cfm-edge's alone since 2026-12-29 (its `NATIVE-CACHE.md`), by the policies the daemon writes to
+`/var/lib/cfm/site-cache.policy`.
 
-| Count, since the edge's start | Meaning |
-|---|---|
-| `same`, `differ` | they said the same, or not |
-| `policy` | they had another policy for the site: the Lua asks the daemon once a minute, cfm-edge sees its file within a second |
-| `none` | cfm-edge said nothing, and the Lua decided |
+`warn`, each meaning that nothing is cached unless it says otherwise:
+- this cfm-edge has no such rules, or the edge's config no `cfm_cache_policy`;
+- it has no policies loaded;
+- it does not have the daemon's file 10 s after it was written: a purge or a changed policy did not reach it, and it goes
+  on with the last;
+- it said nothing of requests in the last hour (`none`; a few at a reload are no fault).
 
-`warn`:
-- a difference in the last 24 h: keep `SITE_CACHE_NATIVE = 0`. `[cfm_cache] native differs` in the edge's error
-  log has both answers and the site (one line a minute per worker);
-- another policy more than 10 minutes after the daemon's last change;
-- cfm-edge does not have the daemon's file 10 s after it was written, or has none, or said nothing in the
-  last hour;
-- `SITE_CACHE_NATIVE = 1` with a cfm-edge that has no such rules.
-
-Never `critical`: the Lua decides wherever cfm-edge does not, and without either nothing is stored.
+Never `critical`: the sites are served as without a cache.
 
 ## Output
 

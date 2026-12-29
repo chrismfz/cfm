@@ -5,7 +5,7 @@ package webdetector
 // for the paths alone: nothing is looked for on the disk, and the old copies age out.
 //
 // The edge takes, for a request, the greatest version of its site and of the purged
-// paths it falls under (cfm_cache.lua gen_of; cfm-edge's cfm_cache version_of).
+// paths it falls under (cfm-edge's cfm_cache version_of).
 // Versions only go up, all sites' together, so the greatest is the last purge.
 
 import (

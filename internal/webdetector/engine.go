@@ -968,7 +968,7 @@ func NewEngine(cfg Config) *Engine {
 	e.challengeAccess = newChallengeAccessStore(cfg.ChallengeAccessStorePath)
 	e.siteCache = newSiteCacheStore(cfg.SiteCacheStorePath)
 	siteCacheAuto.use(e.siteCache)
-	e.siteCacheStats = newSiteCacheStatsStore()
+	e.siteCacheStats = siteCacheStatsAll
 	e.uaEmergency = NewUAEmergencyStore(cfg.UAEmergencyStorePath, cfg.UAEmergencyAuditLog)
 	// manual from api webtop challenge add// — init loads any persisted manual
 	// challenges from disk (filtering expired); restoreManualChallenges below
@@ -994,7 +994,6 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.ListClamModeOverrides = e.ClamModeOverrideList
 	e.nginxBridge.ListHTTP3Hosts = e.HTTP3OverrideHosts
 	e.nginxBridge.ListCachePolicy = e.SiteCachePolicyFeed
-	e.nginxBridge.SetCacheStatsHook(e.ingestSiteCacheStats)
 	e.nginxBridge.RuleDecision = e.TrafficRuleSimulate
 	e.nginxBridge.RuleNeedsVerifiedBot = e.trafficRules.NeedsVerifiedBotFor
 	// Challenge Access-Control: operator allow-list that downgrades a would-be
@@ -5399,7 +5398,7 @@ func (e *Engine) HTTP3OverrideHasAny() bool {
 // ---------------------------------------------------------------------------
 // Site Cache per-vhost policy. Default for every vhost is "no caching"; entries
 // here opt a vhost in (static and/or micro tier) or, with both tiers off, out
-// of a broader armed wildcard. Fed to the edge on /nginx/cache/config — see
+// of a broader armed wildcard. Written for the edge by edge_cache.go — see
 // site_cache.go and docs/site-cache-design.md.
 
 // SiteCacheApply merges a patch onto a vhost's stored policy (the /set API).
@@ -5464,7 +5463,7 @@ func (e *Engine) SiteCacheList() []SiteCacheEntry {
 	return e.siteCache.List()
 }
 
-// SiteCachePolicyFeed is the /nginx/cache/config bridge feed: armed vhosts
+// SiteCachePolicyFeed is what the edge gets (edge_cache.go): armed vhosts
 // plus the opt-out rows of all-off entries (exact hosts or narrower
 // wildcards) under a broader armed wildcard (see siteCacheStore.PolicyFeed).
 func (e *Engine) SiteCachePolicyFeed() []CachePolicyRow {

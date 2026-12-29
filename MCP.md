@@ -404,7 +404,7 @@ Conventions in the tables:
 | `edge_error_tail` | Tail of the edge error log: Lua `ngx.log()`, panel LOGONLY verdicts, module-load failures. Newest matches kept | `system/edge-error-log` | `grep` string, `lines` int (default 5000, max 200000), `limit` int (default 200, max 1000), `source` string |
 | `http3_status` | Vhosts with HTTP/3 (QUIC) enabled at the edge | `http3/list` | — |
 | `site_cache_status` | Site Cache per-vhost policies (exact or `*.suffix`): static/micro tier, recipe/TTL, enabled, purge generation, `unloadable` entries, and `switches` (`site_cache`, `micro_cache_enforce` as last handed to the edge). The description gives the resolution rules (exact entry first, then the most specific wildcard; an entry with both tiers off is an opt-out) | `site-cache/list` | — |
-| `site_cache_stats` | Site Cache effectiveness per armed vhost: HIT / MISS / EXPIRED / STALE / UPDATING / REVALIDATED / BYPASS and a strict hit ratio. Pushed by the edge about every 60 s. Emptied by a daemon restart, a detectors.conf/overlay save, or rotation of a tailed log | `site-cache/stats` | `host` string (resolved to its policy key as the edge does) |
+| `site_cache_stats` | Site Cache effectiveness per armed vhost: HIT / MISS / EXPIRED / STALE / UPDATING / REVALIDATED / BYPASS and a strict hit ratio. Counted from the edge's log lines since the daemon started | `site-cache/stats` | `host` string (resolved to its policy key as the edge does) |
 
 ### 4.9 Host, processes & services
 

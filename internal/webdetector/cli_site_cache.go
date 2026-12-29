@@ -326,7 +326,7 @@ func runSiteCacheStats(baseURL string, args []string) error {
 		return fmt.Errorf("site-cache stats: server returned non-JSON (%d bytes): %q", len(body), strings.TrimSpace(string(body)))
 	}
 	if len(payload.Rows) == 0 {
-		fmt.Println("No cache stats yet. The edge reports per-vhost HIT/MISS only for ARMED vhosts once they serve traffic (pushed ~every 60s).")
+		fmt.Println("No cache stats yet. The edge reports per-vhost HIT/MISS only for ARMED vhosts once they serve traffic.")
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)

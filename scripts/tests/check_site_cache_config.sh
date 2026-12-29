@@ -385,7 +385,7 @@ for f in "$EDG"; do
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]cfm_micro_too_big[[:space:];]")) m = m " proxy_no_cache-$cfm_micro_too_big(a-5MB+-dynamic-download-could-fill-the-micro-zone)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_cart_token[[:space:];]")) m = m " proxy_no_cache-$upstream_http_cart_token(a-WooCommerce-cart-session-could-be-stored)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_woocommerce_session[[:space:];]")) m = m " proxy_no_cache-$upstream_http_woocommerce_session(a-WooGraphQL-session-could-be-stored)"
-        # a 304 would renew a copy past micro_settle; an intercepted error would answer in its place
+        # a 304 would renew a copy past its lifetime; an intercepted error would answer in its place
         if (body ~ (A "(proxy_cache_revalidate|proxy_intercept_errors)[[:space:]]")) m = m " micro-proxy_cache_revalidate/proxy_intercept_errors-not-allowed"
         if (body !~ (A "proxy_cache_background_update[[:space:]]+off[[:space:]]*;")) m = m " micro-proxy_cache_background_update-must-be-off(stale-page-served-while-refresh-cannot-store)"
         if (cnt(body, A "proxy_cache_use_stale[[:space:]]") != 1 || body !~ (A "proxy_cache_use_stale[[:space:]]+updating[[:space:]]+error[[:space:]]+timeout[[:space:]]+http_500[[:space:]]+http_502[[:space:]]+http_503[[:space:]]+http_504[[:space:]]*;")) m = m " micro-proxy_cache_use_stale-must-be-exactly-updating-error-timeout-http_500-http_502-http_503-http_504"
@@ -774,7 +774,7 @@ for f in "$EDG"; do
   n_why=$(grep -cE '^[[:space:]]*set[[:space:]]+\$cfm_micro_why[[:space:]]' "$f" || true)
   [ "$n_max" = "$n_why" ] && [ "$n_max" -ge 2 ] || err "$f: 'set \$cfm_micro_max' appears $n_max time(s), want one per main server ($n_why, next to \$cfm_micro_why) — the HTTPS server must carry it."
   if [ -z "$got_max" ]; then
-    err "$f: no 'set \$cfm_micro_max \"$want_max\";' — cfm_cache.lua would clamp every micro TTL to the 120s bucket of an older conf."
+    err "$f: no 'set \$cfm_micro_max \"$want_max\";' — cfm_cache.lua would cache no page."
   elif [ "$got_max" != "$want_max" ]; then
     err "$f: \$cfm_micro_max is [$(tr '\n' ' ' <<< "$got_max")], not the largest cfm_cache.lua MICRO_BUCKETS entry ($want_max)."
   fi
@@ -807,9 +807,12 @@ static_n=${nstatic_of[$EDG]:-?}
 # inactive, and is given to whoever comes while it is fetched again. So a tier's
 # inactive is above its longest lifetime (N, in its name) and at most twice that. A
 # copy whose page may not be stored any more goes at once (cfm_cache.lua
-# micro_settle, nat.drop).
-# (that they do it: cfm_cache_native_test.lua)
-grep -q 'nat\.drop()' "$LUA_CACHE" && grep -q 'nat\.keep(' "$LUA_CACHE" || err "$LUA_CACHE: nothing calls nat.keep() or nat.drop() — every page would be good for 5 s, and an old copy whose page may not be stored any more would be served again at each fetch."
+# micro_setcookie_filter).
+# (that they do it: cfm_cache_test.lua, cfm-edge tests/cfm-conf.sh)
+grep -q '^ .*act("cfm_cache_drop_v1")' "$LUA_CACHE" && grep -q '^ .*act("cfm_cache_keep_v1"' "$LUA_CACHE" || err "$LUA_CACHE: nothing calls cfm_cache_keep_v1 or cfm_cache_drop_v1 — every page would be good for 5 s, and an old copy whose page may not be stored any more would be served again at each fetch."
+# the policies: without them cfm-edge says nothing, and nothing is cached
+[ "$(grep -cE '^[[:space:]]*cfm_cache_policy[[:space:]]+/var/lib/cfm/site-cache\.policy[[:space:]]+spare=/run/cfm/site-cache\.policy;' "$EDG")" = 1 ] \
+  || err "$EDG: no 'cfm_cache_policy /var/lib/cfm/site-cache.policy spare=/run/cfm/site-cache.policy;' — nothing would be cached."
 for f in "$EDG"; do
   # the parsed statements: comments stripped, a directive wrapped over lines
   # joined, and the LAST inactive= wins (as in nginx)
