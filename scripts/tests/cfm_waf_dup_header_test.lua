@@ -77,6 +77,7 @@ check(det.detect_polyglot_upload(poly,
 -- ── check(): the rules after 412 still run ─────────────────────────────────
 local body = "--XB\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n" ..
              "Content-Type: text/plain\r\n\r\nhello\r\n--XB--\r\n"
+dofile("scripts/tests/waf_engine_stub.lua").says({ { 101, "TRAVERSAL" } }) -- it has no Lua
 local ok2, hit, reason, _, action, _, rule_id = pcall(waf.check, {
   uri = "/index.php", args = "file=../../../../etc/passwd", method = "POST",
   ip = "203.0.113.9", body = body,

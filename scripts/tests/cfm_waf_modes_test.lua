@@ -57,8 +57,11 @@ check(tm(328, "JNDI:HDR:DATE", "block", "WAF_CVE:LOG4SHELL:JNDI:HDR:DATE") == "b
 check(tm(328, "DATE", "block", "WAF_CVE:LOG4SHELL:DATE") == "logonly", "328: the tag DATE")
 check(tm(101, "ANY", "block") == "block" and tm(999, "ANY", "block") == "block", "a rule without modes of tags")
 
+-- 310 is cfm-edge's engine's alone
+local finds = { { 310, "CMD_CMD" } }
 -- a held block waits for an armed one: 310 (held) and a later armed rule on one request
 local function run(w, args)
+  dofile("scripts/tests/waf_engine_stub.lua").says(args:find("cmd=", 1, true) and finds or {})
   local hit, reason, _, action = w.check({ uri = "/x", raw_uri = "/x", args = args, method = "GET", host = "t.example",
     ip = "192.0.2.1", headers = { ["user-agent"] = "Mozilla/5.0", accept = "*/*", ["accept-language"] = "el", referer = "https://t.example/" },
     cookie = "" })
@@ -115,11 +118,11 @@ check(at[10030] and at[10038] and at[10030] < at[10038], "10030 in front of 1003
 -- a rule that ships disabled: not run, and the operator's switch asks the Lua
 local off = {}
 for id, r in pairs(shipped) do off[id] = r end
-off[310] = { name = "rule_cmd_params", mode = "disabled" }
-_, reason = run(load(off), cmd)
-check(not tostring(reason):find("^WAF_CMD_PARAM"), "disabled: " .. tostring(reason))
-_, reason = run(load(off, { rule_cmd_params = "block" }), cmd)
-check(tostring(reason):find("^WAF_CMD_PARAM"), "switched on here: " .. tostring(reason))
+off[702] = { name = "rule_c2_tunnel", mode = "disabled" }
+_, reason = run(load(off), other)
+check(not tostring(reason):find("^WAF_C2"), "disabled: " .. tostring(reason))
+_, reason = run(load(off, { rule_c2_tunnel = "block" }), other)
+check(tostring(reason):find("^WAF_C2"), "switched on here: " .. tostring(reason))
 
 print(fails == 0 and ("ok: cfm_waf modes (" .. n .. ")") or (fails .. " failed"))
 os.exit(fails == 0 and 0 or 1)

@@ -252,7 +252,7 @@ check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("burnin")) == 1,
 local bt = 0
 for k, v in pairs(r.SH.store) do if k:find("^bf|1|t|cut|") then bt = bt + v end end
 check(bt == 1 and r.SH:get(key("pn")) == 1, "one check() time, one profile")
-check(last_prof and last_prof.calls["det.detect_rce"] == 1, "the body is checked once")
+check(last_prof and last_prof.calls["det.detect_php_wrappers"] == 1, "the body is checked once")
 
 -- a large PUT: why = big
 r = H.run{ method = "PUT", uri = "/api/thing", vars = { http_content_type = "application/json",

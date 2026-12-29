@@ -14,6 +14,17 @@ _G.ngx = {
 }
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
+-- What cfm-edge's engine finds in these requests: 101, 201, 302 and 320 have no Lua.
+local TOOLS = { sqlmap = "UA_SQLMAP", Nikto = "UA_NIKTO", Nuclei = "UA_NUCLEI" }
+local FINDS = { { "etc/passwd", 101, "TRAVERSAL" }, { ";wget", 320, "RCE" }, { "script", 302, "XSS" } }
+dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+  local list = {}
+  for name, tag in pairs(TOOLS) do
+    if (q.headers["user-agent"] or ""):find(name, 1, true) then list[#list + 1] = { 201, tag } end
+  end
+  for _, f in ipairs(FINDS) do if q.query:find(f[1], 1, true) then list[#list + 1] = { f[2], f[3] } end end
+  return list
+end)
 
 local fails = 0
 local function check(cond, msg)
@@ -90,9 +101,9 @@ end
 -- fail_open a raise would let the scanner through uninspected.
 do
   local det = require("cfm_waf_detectors")
-  local orig = det.detect_rce
-  det.detect_rce = function() error("boom") end
-  local function restore() det.detect_rce = orig end
+  local orig = det.detect_log4shell
+  det.detect_log4shell = function() error("boom") end
+  local function restore() det.detect_log4shell = orig end
   local ok, hit, reason, _, action, hits, rule_id = pcall(waf.check, {
     uri = "/index.php", args = "id=1", raw_uri = "/index.php?id=1", method = "GET", ip = "203.0.113.5", body = "",
     headers = { ["user-agent"] = SQLMAP, accept = "*/*" } })

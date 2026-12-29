@@ -4,18 +4,23 @@
 --   local engine = dofile("scripts/tests/waf_engine_stub.lua")
 --   engine.says({ { 104, "ENV" } })            every request is a hit of 104 from now on
 --   engine.says({ { 410, "PATH", "shell.php" } })   with the bytes it matched
---   engine.says(function(q) … end)             by q.uri, q.query, q.method, q.host
+--   engine.says(function(q) … end)             by q.uri, q.query, q.method, q.host, q.headers
 --   engine.gone()                              this cfm-edge has no engine
 local ffi = require("ffi")
 local req = require("cfm_waf_native_request")
 local M = {}
 local said, keep, hit = {}, nil, nil
+-- the engine reads the headers from the request itself; there is none here, so what check() was given
+local headers
+local real_ask = req.ask
+req.ask = function(ctx) headers = ctx.headers or {}; return real_ask(ctx) end
 
 local function str(s) return s.data ~= nil and ffi.string(s.data, s.len) or "" end
 local function ask(_, q, out)
   local list = said
   if type(list) == "function" then
-    list = list({ uri = str(q.uri), query = str(q.query), method = str(q.method), host = str(q.host) }) or {}
+    list = list({ uri = str(q.uri), query = str(q.query), method = str(q.method), host = str(q.host),
+                  headers = headers }) or {}
   end
   keep = {} -- the strings live as long as the answer
   hit = hit or ffi.new("cfm_waf_hit_t[16]")

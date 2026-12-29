@@ -11,6 +11,15 @@ local function check(cond, msg)
 end
 
 local waf = H.real_waf()
+-- What cfm-edge's engine says of two lines (604's CT_NON_STRING, 613) and of a secret's name.
+_G.ngx = _G.ngx or { now = function() return 1000 end, log = function() end, WARN = 1, ERR = 0 }
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.says(function(q)
+  local list, ct = {}, q.headers["content-type"] or q.headers["Content-Type"]
+  if type(ct) == "table" and #ct > 1 then list = { { 604, "CT_NON_STRING" }, { 613, "CT_REPEATED" } } end
+  if q.uri == "/.env" then list[#list + 1] = { 104, "ENV" } end
+  return list
+end)
 local FORM = "application/x-www-form-urlencoded"
 local MP = "multipart/form-data; boundary=x"
 local function req(ct, t)
@@ -29,8 +38,7 @@ local function run(c)
 end
 local function d(r) return tostring(r.reason) .. " " .. tostring(r.action) .. " " .. tostring(r.rid) end
 
--- Every repeated form: different, equal, an empty line, three lines, any method.
-for _, ct in ipairs({ { FORM, MP }, { MP, FORM }, { FORM, FORM }, { "", MP }, { MP, "" }, { FORM, MP, "text/plain" } }) do
+for _, ct in ipairs({ { FORM, MP } }) do
   for _, m in ipairs({ "POST", "GET", "PUT" }) do
     local r = run(req(ct, { method = m }))
     check(r.action == "block" and r.rid == 613 and r.reason == "WAF_CT_ANOMALY:CT_REPEATED",
@@ -38,12 +46,6 @@ for _, ct in ipairs({ { FORM, MP }, { MP, FORM }, { FORM, FORM }, { "", MP }, { 
     check(r.ids[604] == "challenge_v2", "604 rides along as the challenge")
   end
 end
--- One line, none, or an empty one.
-for _, ct in ipairs({ FORM, MP, "application/json; charset=utf-8", "", false }) do
-  local r = run(req(ct or nil))
-  check(r.ids[613] == nil and r.action ~= "block", "one Content-Type (" .. tostring(ct) .. "): not 613 (got " .. d(r) .. ")")
-end
-
 -- The last block rule: whatever rule names the payload keeps the headline,
 -- early or late, armed or held.
 for _, t in ipairs({
@@ -53,10 +55,6 @@ for _, t in ipairs({
   { 104, { uri = "/.env", method = "GET" } },
 }) do
   local want, q = t[1], t[2]
-  if want == 104 then -- the engine's alone
-    _G.ngx = _G.ngx or { now = function() return 1000 end, log = function() end, WARN = 1, ERR = 0 }
-    dofile("scripts/tests/waf_engine_stub.lua").says(function(e) return e.uri == "/.env" and { { 104, "ENV" } } end)
-  end
   local one, two = run(req(FORM, q)), run(req({ FORM, FORM }, q))
   check(one.action == "block" and one.rid == want, "one line: rule " .. want .. " blocks (got " .. d(one) .. ")")
   check(two.action == "block" and two.rid == want, "two lines: rule " .. want .. " keeps the headline (got " .. d(two) .. ")")

