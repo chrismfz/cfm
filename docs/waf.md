@@ -1453,8 +1453,7 @@ armed by 402, and a ban for a real file that quotes PHP would be 6 h;
 (after every armed block rule), so a request 402 or an armed rule also catches
 keeps that rule's headline and ban. Exempt on the same legit-archive
 endpoints as 402. Why straight to block, and the panel ports: "Rule 417".
-cfm-edge's native engine answers it first: "Rule 415",
-under rule 416.
+It is cfm-edge's native engine's ("Source" under rule 416).
 
 ### Rules 431, 434 and 436 — PHP obfuscation shapes
 
@@ -1475,8 +1474,7 @@ who pasted code. Set one to 1 to ban.
 | 436 `rule_php_decode_chain` | 3 decoder calls (`base64_decode`, `gzinflate`, `gzuncompress`, `gzdecode`, `str_rot13`, `strrev`, `hex2bin`, `convert_uudecode`, `bzdecompress`, each followed by `(`) within 300 bytes | `DECODE_CHAIN` | plugins and WP core (`wp-includes/pomo`) use them in separate functions, far apart |
 
 431 covers hidden decoder names, 436 the literal, hand-rolled form. All three
-are cfm-edge's native engine's to answer ("Rule 434" and
-"Rules 431 and 436", under rule 416).
+are cfm-edge's native engine's ("Source" under rule 416).
 
 ### Rules 437 / 438 — `rule_php_encoded_opener` (JS `\x` hex-escape) · `rule_php_encoded_opener_b64` (base64)
 
@@ -1508,8 +1506,7 @@ base64 `<?php` there), except that 438 stays `logonly` on the pre-auth
 `block` on 2026-11-17 (14 hits in 7 days, all exploits: Bricks
 `render_element`, WP Project Manager `pm/v2`).
 
-**Source: cfm-edge's native engine (stage 3 since 2026-12-28), the Lua behind it.**
-"Rules 437 and 438", under rule 416.
+Both are cfm-edge's native engine's ("Source" under rule 416).
 
 The captured radio.php (PDF magic + char-pool + eval loader) trips 431.
 
@@ -1754,9 +1751,7 @@ rule; the leg has no ban switch of its own. Zero hits also means no attack was s
 for the raw PHP file it stops, and because no real multipart body can open with a
 PHP tag. MULTIPART is the media type itself (`multipart/*`, as PHP cuts
 it at `;`, `,` or a blank), never a parameter: `application/octet-stream;
-x=multipart/` stays OCTET and blocks. The native engine's
-rule (`configs/cfm-waf.rules`, rev 2) dropped its multipart gate in the same
-change, so the shadow comparison stays like for like.
+x=multipart/` stays OCTET and blocks.
 
 **Why shaped this way.** It tests the body's first bytes, not its label, so
 relabelling the upload as a form does not help: a real form body opens with a
@@ -1777,7 +1772,6 @@ domain), since the Host is the client's.
 footprint (a POST over 2 KB to a `*.php` with a `.php` name in its query)
 matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 
-<a id="body-rules"></a>
 **Source: cfm-edge's native engine alone (since 2026-12-29).** The rules on a body's bytes
 have no Lua any more: 401 to 405, 412, 414 to 417, 426, 431, 434 and 436 to 439, and 427, 428 and
 441 to 443, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
@@ -1877,8 +1871,9 @@ are not asked as the rules above:
   the check) is not compared: a hit of the engine is then counted under `not_run`. A
   vhost's exclude and `critical_only` do not keep the detector from running, so those
   are compared.
-- **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
-  and `why=`: the User-Agent (10023 with the Content-Type),
+- **A disagreement** is one `[cfm_waf] kind=waf_parity rule=<id> lua=<tag|-> native=<tag|->` line in
+  the edge's error log (at most 30 a minute per rule per worker, with its `request_id`; ` src=native`
+  behind it at `native`), with the tag as the Lua says it and `why=`: the User-Agent (10023 with the Content-Type),
   the path as it was sent, without the query (10026), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10038, 10039, 10042,
   10043, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
   is there.
