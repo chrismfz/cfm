@@ -3764,7 +3764,8 @@ in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
 
 `rule_template_injection`, since 2026-12-29. The labelled corpora had said that no rule knows the kind (24 of 24
 missed, but for `SSTI_ARITH`'s log line). It reads the path, the query and the body (as much of it as
-`body_scan_budget` says, and 32 KB with "A longer body, asked about twice"), `%XX` decoded twice, JSON's escapes undone.
+`body_scan_budget` says; what only the 32 KB of "A longer body, asked about twice" show is logged under its own name, never
+as `WIDE`), `%XX` decoded twice, JSON's escapes undone.
 
 | Tag | An expression (`{{ }}`, `${ }`, `#{ }`, `<% %>`, `{% %}`, `<# >`, …) with |
 |---|---|

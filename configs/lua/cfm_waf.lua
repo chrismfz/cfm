@@ -3286,7 +3286,9 @@ local function check_impl(ctx, st)
       local ids, tags = {}, {}
       for _, h in ipairs(native_req.look_wider(ctx, st.native) or native_req.NONE) do
         local id = h[1]
-        if rule_mode(CFG[MODES[id].name], "disabled") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[id]) then
+        if id == 445 then
+          st.ssti_wide = h[2] -- a burn-in of its own, below: not one of those WIDE measures
+        elseif rule_mode(CFG[MODES[id].name], "disabled") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[id]) then
           ids[#ids + 1], tags[#tags + 1] = id, id .. ":" .. h[2]
         end
       end
@@ -3315,11 +3317,13 @@ local function check_impl(ctx, st)
         RULE_IDS.rule_php_hidden_deep)
     end
   end
-  -- A template engine made to run code (445), last like 444: a burn-in takes no headline.
-  if said[445] then
+  -- A template engine made to run code (445), last like 444: a burn-in takes no headline. What
+  -- only the longer look above finds is logged, whatever its mode.
+  if said[445] or st.ssti_wide then
     local mode = rule_mode(CFG.rule_template_injection, "logonly")
     if mode ~= "disabled" then
-      record("WAF_SSTI:" .. said[445], (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_template_injection)
+      if not said[445] then mode = "logonly" end
+      record("WAF_SSTI:" .. (said[445] or st.ssti_wide), (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_template_injection)
     end
   end
   if final_sev == 0 then
