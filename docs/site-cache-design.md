@@ -266,7 +266,7 @@ that strict mode treats as anonymous (`micro_cookie_verdict` in
 - **Auth allowlist (bypass):** the PHP / cPanel ecosystem (`PHPSESSID`,
   `wordpress_logged_in_*`, `wordpress_sec_*`, `wp-postpass_*`,
   `comment_author_*`, `woocommerce_*`, `cpsession`, `whmsession`,
-  `roundcube_sessid` / `roundcube_sessauth`, `horde*`, `PrestaShop-*`,
+  `roundcube_sessid` / `roundcube_sessauth`, `horde*`, `PrestaShop-*`, `WHMCS*`,
   `laravel_session`, `ci_session`, `XSRF-TOKEN`, …), other stacks' sessions,
   the `*_session` / `*_sid` families, any name containing `csrf` / `xsrf`, the
   language / currency cookies and the server-read consent / age-gate cookies
@@ -983,6 +983,14 @@ shared dict of counters and pushed it.
 ### 11.2 History (`site_cache_history.go`)
 
 Per tier, people and bots, by the hour for 48 hours and the day for 30, across restarts (§5.4.1).
+
+**The cookies that keep pages out** (`site_cache_cookies.go`): by name, never a value. The edge sends the name as `cn`
+(`log-cfm.lua` `cache_ext`): the one the visitor sent, or the one the page set, also for the answer itself that was then not
+stored. A client chooses the names it sends, so an hour or a day keeps 24 and a site's row gives 12, the rest are "other"; with no
+room the one seen least goes, so made-up names push each other out. A random part is `*` (`wordpress_logged_in_*`), Complianz'
+cookies are one row. `ignorable` decides what the site's tracking-cookie list can do about one, by the same check as a save
+(`normalizeTrackingCookieNames`): cfm-admin's button, the CLI and MCP only show it. It offers `siteCacheKnownTracking` and `cmplz_*` only: no list of words tells every app's
+session (`fe_typo_user`, `osCsid`), so any other name is for the operator to list by hand. Never a consent cookie the page itself sets.
 
 ### 11.3 Surfaces
 

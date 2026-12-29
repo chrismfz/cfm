@@ -122,8 +122,9 @@
 --                                         "ck" the count of site cookie
 --                                         names (not cfm_*; never a name
 --                                         or a value).
---                                         "cs" / "cy" / "cw" the Site
---                                         Cache's (cache_ext).
+--                                         "cs" / "cy" / "cn" / "cw" the
+--                                         Site Cache's (cache_ext; "cn" a
+--                                         cookie's name, "." in it too).
 --                                         Always the 17th field when
 --                                         sent: columns 14 and 15 are then
 --                                         "-" where they carry nothing. An
@@ -1000,13 +1001,23 @@ end
 -- proxy may reorder headers.
 -- The Site Cache's part (2026-12-29; internal/webdetector/site_cache_history.go): "cs" the cache's word on the
 -- request (h a copy, m / e / b fetched, s / u an old copy, r checked again), "cy" why a page of an armed vhost was
--- not even asked of the cache (its first words, never a cookie's name), "cw" $cfm_cache_wrote: 1 the
--- site's owner saved something, 2 a customer ordered.
+-- not even asked of the cache (its first words), "cn" the cookie that kept the page out of it: its NAME, never its
+-- value. With "cy" the one the visitor sent, or the one the page is known to set; with "cs" (m, e) the one the answer
+-- set, so that it was not stored. "cw" $cfm_cache_wrote: 1 the site's owner saved something, 2 a customer ordered.
 local CACHE_STATUS = { HIT = "h", MISS = "m", EXPIRED = "e", BYPASS = "b", STALE = "s", UPDATING = "u", REVALIDATED = "r" }
+local function cache_cookie(name, parts)
+  if name and name ~= "_" then -- ("_": a line cfm-edge could not read)
+    parts[#parts + 1] = '"cn":"' .. name:sub(1, 64):gsub("[^%w_.%-]", "_") .. '"'
+  end
+end
 local function cache_ext(var, parts)
   local s = CACHE_STATUS[var.upstream_cache_status or ""]
   if s then
     parts[#parts + 1] = '"cs":"' .. s .. '"'
+    if (s == "m" or s == "e") and var.cfm_upstream == "cfm_apache_micro" and type(ngx.ctx) == "table" then
+      local no = ngx.ctx.cfm_micro_unstorable -- cfm_cache.lua micro_setcookie_filter
+      if type(no) == "string" then cache_cookie(no:match("^setcookie:(.+)$"), parts) end
+    end
   else
     local why = var.cfm_micro_why
     if type(why) == "string" and why ~= "-" and why ~= "" then
@@ -1014,6 +1025,7 @@ local function cache_ext(var, parts)
       if a then
         if a == "uncacheable" and b ~= "" then a = a .. "/" .. b end
         parts[#parts + 1] = '"cy":"' .. a:sub(1, 40) .. '"'
+        cache_cookie(why:match("^auth:(.+)$") or why:match("^strict:(.+)$") or why:match("^uncacheable:setcookie:(.+)$"), parts)
       end
     end
   end

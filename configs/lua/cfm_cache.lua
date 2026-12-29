@@ -154,6 +154,19 @@ local function mark_ttl(cache_status, status)
   return MARK_TTL
 end
 
+-- A mark's value: why, short, so that a mark stays in the dict's 128-byte slots (28 are left for it). A cookie the
+-- site set is "=" and its NAME, never its value; one cut short ends in ".", which no such name has in it.
+local function mark_value(why)
+  local name = why:match("^setcookie:(.+)$")
+  if not name then return why:sub(1, 24) end
+  return "=" .. (#name > 27 and name:sub(1, 26) .. "." or name)
+end
+
+local function marked_why(m)
+  if type(m) ~= "string" or m == "" then return "uncacheable" end
+  return "uncacheable:" .. (m:sub(1, 1) == "=" and "setcookie:" .. m:sub(2) or m)
+end
+
 -- ---------------------------------------------------------------------------
 -- An answer from a micro location, fetched or a copy: the cookies of ads and statistics are taken out of it, and
 -- $cfm_sc_unsafe is cleared when no other is left but the edge's own ($cfm_edge_sc). nginx reads it after the header
@@ -191,8 +204,7 @@ function _M.micro_note()
   local dict = ngx.shared[UNCACHEABLE_DICT]
   if not dict or not why or why == "not-reported" then return end
   local ttl = mark_ttl(st, v.upstream_status)
-  -- a cookie's NAME at most, never its value; short: a mark must stay in the dict's small slots
-  if ttl then dict:set(mark_key(), why:sub(1, 24), ttl) end
+  if ttl then dict:set(mark_key(), mark_value(why), ttl) end
 end
 
 -- ---------------------------------------------------------------------------
@@ -211,7 +223,7 @@ local function page_verdict()
   if not n.ok then return n, n.why end
   local dict = ngx.shared[UNCACHEABLE_DICT]
   local m = dict and dict:get(mark_key())
-  if m ~= nil then return n, type(m) == "string" and m ~= "" and "uncacheable:" .. m or "uncacheable" end
+  if m ~= nil then return n, marked_why(m) end
   return n
 end
 

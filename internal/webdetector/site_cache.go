@@ -41,6 +41,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -619,7 +620,7 @@ var siteCacheTrackingSessionWords = []string{
 // consent and currency cookies included): TestSiteCacheTrackingNamesAreTheEdges
 // fails until every name its cases have is refused here too.
 var siteCacheTrackingSessionPrefixes = []string{
-	"sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
+	"sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-", "whmcs",
 }
 
 var siteCacheTrackingSessionExact = map[string]struct{}{
@@ -635,6 +636,13 @@ var siteCacheTrackingSessionExact = map[string]struct{}{
 // (cfm-edge's cfm_cache, consent). A Set-Cookie of one still stops the store. The
 // other consent plugins print different HTML by the answer: never listable.
 const siteCacheConsentPrefix = "cmplz_"
+
+// siteCacheTracksWHMCS: a tracking-cookie entry that takes in a WHMCS cookie, by its name or by a prefix
+// (whm*; also one too short to be an entry, which only a hand-edited store has).
+func siteCacheTracksWHMCS(c string) bool {
+	head, prefix := strings.CutSuffix(siteCacheASCIILower(strings.TrimSpace(c)), "*")
+	return strings.HasPrefix(head, "whmcs") || prefix && strings.HasPrefix("whmcs", head)
+}
 
 // siteCacheTrackingNameError rejects a tracking-cookie entry the edge can
 // never match or that looks like a session cookie.
@@ -670,6 +678,9 @@ func siteCacheTrackingNameError(c string) error {
 		if strings.HasPrefix(l, p) && !strings.HasPrefix(name, siteCacheConsentPrefix) {
 			return fmt.Errorf("looks like a session, login or consent cookie (starts with %q); only analytics identifiers belong here", p)
 		}
+	}
+	if siteCacheTracksWHMCS(c) { // (a shorter prefix that covers them too)
+		return errors.New("covers WHMCS' session cookie (WHMCS…)")
 	}
 	if _, ok := siteCacheTrackingSessionExact[l]; ok && !strings.HasSuffix(c, "*") {
 		return errors.New("a session, consent or currency cookie the edge reads per visitor; only analytics identifiers belong here")
@@ -1446,6 +1457,7 @@ func (s *siteCacheStore) load() {
 	// duplicate host, or a generation reissued below. Rows this build cannot
 	// load are kept as stored (s.frozen), so the rewrite never loses one.
 	rewrite := false
+	renew := map[string]bool{}
 	for _, raw := range raws {
 		var e SiteCacheEntry
 		err := json.Unmarshal(raw, &e)
@@ -1461,7 +1473,16 @@ func (s *siteCacheStore) load() {
 		}
 		var norm SiteCacheEntry
 		if err == nil {
-			norm, err = s.normalizeEntry(e)
+			// WHMCS' names were accepted until 2026-12-29: one there must not switch the site's caching off. The
+			// copies stored with it hold a visitor's Set-Cookie, which a cfm-edge from before that day takes out of a HIT
+			// only while the name is listed: they go (a new generation, below).
+			kept := slices.DeleteFunc(slices.Clone(e.TrackingCookies), siteCacheTracksWHMCS)
+			dropped := len(kept) != len(e.TrackingCookies)
+			e.TrackingCookies = kept
+			if norm, err = s.normalizeEntry(e); err == nil && dropped {
+				logging.Logf("[webdetector][site-cache] policy for %q: WHMCS cookies taken off its tracking cookies, the edge keeps them as a session's; its cache starts over (path=%s)", norm.Host, s.path)
+				renew[norm.Host] = true
+			}
 		}
 		if err != nil {
 			// Loud, not silent — and kept (as stored, re-indented by the next
@@ -1517,14 +1538,14 @@ func (s *siteCacheStore) load() {
 	// such a key can belong to either policy. It costs each such policy one
 	// cache refill, once (the file is rewritten).
 	for h, e := range s.entries {
-		if e.Generation >= siteCacheMinGeneration && e.Generation < siteCacheMaxGeneration {
+		if e.Generation >= siteCacheMinGeneration && e.Generation < siteCacheMaxGeneration && !renew[h] {
 			continue
 		}
 		old := e.Generation
 		s.renewLocked(&e)
 		s.entries[h] = e
 		rewrite = true
-		logging.Logf("[webdetector][site-cache] reissued generation %d for %q on load (a legacy or out-of-range value) (path=%s)", old, h, s.path)
+		logging.Logf("[webdetector][site-cache] reissued generation %d for %q on load (a legacy or out-of-range value, or a cookie taken off its list) (path=%s)", old, h, s.path)
 	}
 	if rewrite {
 		if err := s.saveLocked(); err != nil {

@@ -37,6 +37,9 @@ import {
   PRESETS,
   presetName,
   historyView,
+  cookieRows,
+  ignoreText,
+  withTracking,
   bytesText,
 } from "./site-cache-model.js";
 import {
@@ -101,11 +104,16 @@ export const siteCacheMixin = {
       const rows = filterRows(this.scRows, { quick: this.scQuick, vhost: this.scVhostFilter, search: this.scSearch });
       return sortRows(rows, this.scSortKey, this.scSortDir);
     },
-    scHistoryRows() {
+    scHistoryShown() {
       const vf = this.scVhostFilter;
       const q = this.scSearch.toLowerCase();
-      return (this.scHistory || []).map(historyView)
-        .filter((r) => r.host && (!vf || r.host === canonHost(vf)) && (!q || r.host.includes(q)))
+      return (this.scHistory || []).filter((r) => r && r.host && (!vf || r.host === canonHost(vf)) && (!q || r.host.includes(q)));
+    },
+    scCookieRows() {
+      return cookieRows(this.scHistoryShown);
+    },
+    scHistoryRows() {
+      return this.scHistoryShown.map(historyView)
         .sort((a, b) => b.peopleCopies - a.peopleCopies || a.host.localeCompare(b.host));
     },
     scFormWildcard() {
@@ -256,6 +264,19 @@ export const siteCacheMixin = {
 
   methods: {
     scBytes: bytesText,
+    scIgnoreText: ignoreText,
+    // A cookie that keeps a site's pages out goes on its tracking-cookie list: the list as it is NOW and this one,
+    // since the API replaces it whole. Nothing else of the policy is sent.
+    async ignoreSCCookie(c) {
+      if (!c.ignore || !window.confirm(ignoreText(c).ask)) return;
+      return this.runSCAction("Ignore the cookie", async () => {
+        const res = await this.fetchJSON(`v1/site-cache/get?host=${encodeURIComponent(c.host)}`);
+        const entry = res && res.entry;
+        if (!entry || entry.host !== c.host) throw new Error(`${c.host} has no policy any more`);
+        await this.postJSON("v1/site-cache/set", { host: c.host, tracking_cookies: withTracking(entry, c.ignore) });
+        return `${c.ignore} is on the tracking cookies of ${c.host}. Its page cache starts over; the edge applies it in about 2 s.`;
+      });
+    },
     // A preset fills the form; the save sends what differs, as for any edit.
     scApplyPreset(name) {
       const p = PRESETS[name];

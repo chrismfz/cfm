@@ -33,9 +33,10 @@ import (
 //	sf  the browser-header presence bits (header_readings.go).
 //	ck  the count of site cookie names (header_readings.go).
 //	trt $tcpinfo_rtt in microseconds (cr = 1 only; rtt_readings.go).
-//	cs / cy / cw  the Site Cache's: its word on the request (h m e b s u r),
-//	    why a page was not asked of it, 1 a save or 2 an order
-//	    (site_cache_history.go, site_cache_autopurge.go).
+//	cs / cy / cn / cw  the Site Cache's: its word on the request (h m e b s
+//	    u r), why a page was not asked of it, the name of the cookie that kept
+//	    it out ("." may be in it), 1 a save or 2 an order
+//	    (site_cache_history.go, site_cache_cookies.go, site_cache_autopurge.go).
 //	ho / hn  the header order: a CRC-32 of the request header names in
 //	    arrival order (8 hex digits) and their count, on a GET for a page
 //	    only (hdrorder_readings.go).
@@ -107,6 +108,7 @@ type ingestExt struct {
 	// The Site Cache's (0, "", 0 = not reported).
 	CacheStatus byte
 	CacheWhy    string
+	CacheCookie string
 	CacheWrote  int8
 }
 
@@ -165,6 +167,10 @@ func parseIngestExt(s string) ingestExt {
 				if len(sv) <= 40 {
 					out.CacheWhy = sv
 				}
+			case `"cn"`:
+				if len(sv) <= 64 && siteCacheCookieToken(sv) {
+					out.CacheCookie = sv
+				}
 			case `"ac"`:
 				if len(sv) == 1 && strings.IndexByte("hson", sv[0]) >= 0 {
 					out.Accept = sv[0]
@@ -218,7 +224,7 @@ func parseIngestExt(s string) ingestExt {
 		// headers)
 		return ingestExt{TLSResumed: -1, Hdr: out.Hdr, HdrKnown: out.HdrKnown, Cookies: out.Cookies, Proxied: true,
 			Platform: out.Platform, AcceptLang: out.AcceptLang, Accept: out.Accept,
-			CacheStatus: out.CacheStatus, CacheWhy: out.CacheWhy, CacheWrote: out.CacheWrote}
+			CacheStatus: out.CacheStatus, CacheWhy: out.CacheWhy, CacheCookie: out.CacheCookie, CacheWrote: out.CacheWrote}
 	}
 	if out.ConnReq == 1 && len(rawH2) == 8 && rawH2 == strings.ToLower(rawH2) {
 		if h, err := strconv.ParseUint(rawH2, 16, 32); err == nil {

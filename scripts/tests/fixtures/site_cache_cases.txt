@@ -612,6 +612,16 @@ page	t=age_gate*	GET	/x		a.gr	age_gate=1			*/*		auth:age_gate
 page	t=hu-consent	GET	/x		a.gr	hu-consent=1			*/*		auth:hu-consent
 set	t=cmplz_*		cmplz_marketing=allow; path=/	site:cmplz_marketing
 set	t=cmplz_marketing		cmplz_marketing=; expires=Thu, 01 Jan 1970 00:00:00 GMT	site:cmplz_marketing
+# WHMCS: its session is named WHMCS and what the install drew
+page	s	GET	/x		a.gr	whmcs=1			*/*		auth:whmcs
+page		GET	/x		a.gr	WHMCSx=1			*/*		auth:WHMCSx
+set	t=whmcs*		whmcs=1; path=/	site:whmcs
+page		GET	/x		a.gr	WHMCSa1B2c3D4e5F6=0123abc			*/*		auth:WHMCSa1B2c3D4e5F6
+page	t=WHMCS*	GET	/x		a.gr	WHMCSa1B2c3D4e5F6=1			*/*		auth:WHMCSa1B2c3D4e5F6
+page		GET	/x		a.gr	__Secure-WHMCSa1=1			*/*		auth:__Secure-WHMCSa1
+page		GET	/x		a.gr	my_whmcs=1			*/*		ok
+set	t=WHMCSa1B2c3D4e5F6		WHMCSa1B2c3D4e5F6=1; path=/; HttpOnly	site:WHMCSa1B2c3D4e5F6
+set	t=my_whmcs		my_whmcs=1; path=/	tracking
 # every name of CFM's cfm_panel_hosts.lua
 page		GET	/x		cpanel.a.gr				*/*		panel
 page		GET	/x		whm.a.gr				*/*		panel

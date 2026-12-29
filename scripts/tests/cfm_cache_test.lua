@@ -106,7 +106,8 @@ cache.micro_gate(); eq(ngx.var.cfm_micro_why, nil, "a conf without the variable:
 says.page = { 1, 9, 30 }
 
 -- a remembered page
-for mark, text in pairs({ ["setcookie:x"] = "uncacheable:setcookie:x", [""] = "uncacheable" }) do
+for mark, text in pairs({ ["=x"] = "uncacheable:setcookie:x", ["setcookie:x"] = "uncacheable:setcookie:x", -- (a mark of the last Lua's)
+  ["status:404"] = "uncacheable:status:404", [""] = "uncacheable" }) do
   request(); marks.data[KEY] = mark
   eq(cache.micro_gate(), nil, "a remembered page"); eq(ngx.var.cfm_micro_why, text, "why"); eq(ngx.var.cfm_cache_skip, "1", "shut")
 end
@@ -156,9 +157,11 @@ end
 says.answer = { 0, 7, 60, "setcookie:x", site = 1 }
 eq(answer("EXPIRED", nil, { cfm_sc_unsafe = "" }), "1", "never stored after a copy that could be")
 eq(done.drop, true, "the old copy goes")
-local unsafe, mark, ttl = answer("MISS"); eq(unsafe .. " " .. mark .. " " .. ttl, "1 setcookie:x 60", "remembered"); eq(done.keep or done.drop, nil, "no copy to take")
+local unsafe, mark, ttl = answer("MISS"); eq(unsafe .. " " .. mark .. " " .. ttl, "1 =x 60", "remembered"); eq(done.keep or done.drop, nil, "no copy to take")
 says.answer = { 0, 7, 60, "setcookie:" .. ("n"):rep(60), site = 1 }
-_, mark = answer("MISS"); eq(#mark, 24, "a short mark")
+_, mark = answer("MISS"); eq(mark, "=" .. ("n"):rep(26) .. ".", "a name cut short: 28 bytes, and it says so")
+says.answer = { 0, 7, 60, "setcookie:" .. ("n"):rep(27), site = 1 }
+_, mark = answer("MISS"); eq(mark, "=" .. ("n"):rep(27), "one that just fits")
 for _, x in ipairs({ { "status:404", "404", 60, true }, { "cache-control", "200", 60, true }, { "status:_", "502, 404", 60, true },
   { "status:503", "503", 5, false }, { "status:429", "429", 5, false }, { "status:_", "200, 504", 5, false } }) do
   says.answer = { 0, 7, 60, x[1] }

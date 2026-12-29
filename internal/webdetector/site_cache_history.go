@@ -2,7 +2,8 @@ package webdetector
 
 // What the Site Cache gave each site, for 30 days (cfm-edge NATIVE-CACHE.md, S4): per tier, people and bots
 // apart, how many requests got a copy, the bytes and the site's time that saved, why a page
-// was not asked of the cache, and how often the owner's saves emptied it.
+// was not asked of the cache, the names of the cookies that kept pages out
+// (site_cache_cookies.go), and how often the owner's saves emptied it.
 //
 // Counted from the ingest lines (log-cfm.lua cache_ext), as the live totals are (site_cache_stats.go). Counts only: nothing decides from them, and no address or URL is
 // kept. "People" are the browsers volUAExcluded leaves: a bot that says it is a browser counts as one.
@@ -93,12 +94,20 @@ type siteCacheBucket struct {
 	Pages  SiteCacheTierHist `json:"pages"`
 	Static SiteCacheTierHist `json:"static"`
 	Purges int               `json:"purges,omitempty"` // by the owner's saves
+	// Cookies that kept pages out, by siteCacheCookieKey (site_cache_cookies.go).
+	Cookies map[string]int `json:"cookies,omitempty"`
 }
 
 func (b *siteCacheBucket) add(o *siteCacheBucket) {
 	b.Pages.add(o.Pages)
 	b.Static.add(o.Static)
 	b.Purges += o.Purges
+	for k, n := range o.Cookies { // (into a reading's sum: every name)
+		if b.Cookies == nil {
+			b.Cookies = map[string]int{}
+		}
+		b.Cookies[k] += n
+	}
 }
 
 // siteCacheSiteHist: by the hour (Unix hours) and by the day (Unix days, UTC).
@@ -191,6 +200,10 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 		at = tsToTime(rec.TS)
 	}
 	bot := rec.Bypass || volUAExcluded(rec.UA)
+	cookie, cut := "", false
+	if pages {
+		cookie, cut = siteCacheCookieKey(rec) // (a string of its own: a key must not pin the log line)
+	}
 	s := &siteCacheHist
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -201,6 +214,9 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 		t := &b.Static
 		if pages {
 			t = &b.Pages
+		}
+		if cookie != "" {
+			b.cookie(cookie, cut)
 		}
 		c := &t.People
 		if bot {
@@ -344,6 +360,9 @@ type SiteCacheHistoryRow struct {
 	Static SiteCacheHistoryTier    `json:"static"`
 	Purges int                     `json:"auto_purges"`
 	Points []SiteCacheHistoryPoint `json:"points,omitempty"` // of the pages, for one site
+	// Cookies that kept pages out of the cache, the most first; CookiesOther: the pages of the rest.
+	Cookies      []SiteCacheCookieRow `json:"cookies,omitempty"`
+	CookiesOther int                  `json:"cookies_other,omitempty"`
 }
 
 func siteCacheHistoryTier(t SiteCacheTierHist) SiteCacheHistoryTier {
@@ -397,6 +416,7 @@ func (s *siteCacheHistStore) rows(hours int, points bool, want func(string) bool
 			continue
 		}
 		row.Pages, row.Static, row.Purges = siteCacheHistoryTier(sum.Pages), siteCacheHistoryTier(sum.Static), sum.Purges
+		row.Cookies, row.CookiesOther = siteCacheCookieRows(sum.Cookies)
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
@@ -439,5 +459,12 @@ func (e *Engine) handleSiteCacheHistory(w http.ResponseWriter, r *http.Request) 
 		in := want
 		want = func(s string) bool { return s == site && in(s) }
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "rows": siteCacheHist.rows(hours, host != "", want, time.Now())})
+	rows := siteCacheHist.rows(hours, host != "", want, time.Now())
+	for i := range rows {
+		entry, _ := e.siteCache.Get(rows[i].Host) // (none any more: as one that is off)
+		for j := range rows[i].Cookies {
+			rows[i].Cookies[j].ignorable(entry)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "rows": rows})
 }
