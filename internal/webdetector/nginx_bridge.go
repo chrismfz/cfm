@@ -307,18 +307,10 @@ func (b *NginxBridge) SetEnricher(e *enrich.Enricher) {
 // together): every upload over 1 MB is handed over as a file there.
 const edgeBodyDir = "/var/lib/cfm/nginx/client_body_temp"
 
-// nginxUploadAllowedDirs: where an upload path the edge hands over may live, besides
+// nginxUploadAllowedDirs: where an upload the edge hands over by its path may be, directly, besides
 // the ClamAV spool, which is checked separately. Decided per edge engine, never
 // derived (CLAUDE.md §5). A path elsewhere is not scanned, and the log says so.
-var nginxUploadAllowedDirs = []string{
-	edgeBodyDir,
-	"/tmp",
-	"/var/tmp",
-}
-
-// maxUploadCopy: a larger body is not copied for a scan. clamd looks into no file
-// over its MaxFileSize (100 MB as CFM sets it up), so it would only cost the disk.
-const maxUploadCopy = 256 << 20
+var nginxUploadAllowedDirs = []string{edgeBodyDir}
 
 type bridgeCfg struct {
 	Enabled    bool
@@ -792,15 +784,15 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		ip, host, uri, filename, reason, waf.Token())
 
 	cw := b.clamWired()
-	if bodyFile == "" || cw.mgr == nil || !cw.mgr.Enabled() {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
 
 	// Said for each upload that is not scanned: without a line nobody misses its result.
 	notScanned := func(result, why string) {
 		logging.LogfCLAM("[clam_scan] result=%s ip=%s host=%s uri=%s src=%q why=%q", result, ip, host, uri, bodyFile, why)
 		w.WriteHeader(http.StatusOK)
+	}
+	if bodyFile == "" || cw.mgr == nil || !cw.mgr.Enabled() {
+		notScanned("skipped", "the scanner is off")
+		return
 	}
 	srcPath, ok := validateUploadSourcePath(bodyFile, msg.AlreadyCopied, cw.pending)
 	if !ok {
@@ -814,10 +806,17 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		notScanned("error", err.Error())
 		return
 	case fi.IsDir() || fi.Size() == 0:
-		w.WriteHeader(http.StatusOK)
+		notScanned("skipped", "empty")
 		return
-	case !msg.AlreadyCopied && fi.Size() > maxUploadCopy:
+	case fi.Size() > clam.MaxUpload:
+		if msg.AlreadyCopied {
+			_ = os.Remove(srcPath)
+		}
 		notScanned("skipped_size", fmt.Sprintf("%d bytes", fi.Size()))
+		return
+	}
+	if q, ok := cw.mgr.(interface{ Room(int64) bool }); ok && !msg.AlreadyCopied && !q.Room(fi.Size()) {
+		notScanned("queue_full", "not copied")
 		return
 	}
 
@@ -832,11 +831,10 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		safeIP := sanitizeForFilename(ip)
 		// A new file (O_EXCL), read without following a symlink: pending
 		// is writable by the edge's user (safefs.CopyToNew).
-		dst, err := safefs.CopyToNew(srcPath, cw.pending,
-			fmt.Sprintf("upload_%d_%s_", time.Now().UnixNano(), safeIP))
+		dst, err := safefs.CopyToNewMax(srcPath, cw.pending,
+			fmt.Sprintf("upload_%d_%s_", time.Now().UnixNano(), safeIP), clam.MaxUpload)
 		if err != nil {
-			logging.LogfCLAM("[upload] copy_failed src=%q err=%v", srcPath, err)
-			w.WriteHeader(http.StatusOK)
+			notScanned("copy_failed", err.Error())
 			return
 		}
 		scanPath = dst
@@ -1010,7 +1008,8 @@ func validateUploadSourcePath(bodyFile string, alreadyCopied bool, clamPending s
 		return srcPath, true
 	}
 	for _, base := range nginxUploadAllowedDirs {
-		if p, ok := validatePathWithinDir(srcPath, base); ok {
+		// Directly in it: a directory below could be swapped for a symlink between this and the copy.
+		if p, ok := validatePathWithinDir(srcPath, base); ok && filepath.Dir(srcPath) == filepath.Clean(base) {
 			// One link, as above: the edge's user can write there too.
 			if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
 				return "", false

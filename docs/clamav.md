@@ -27,9 +27,16 @@ slot, not a clamd scan. An edge-side pre-filter was considered and dropped
 (2026-11-18): only worth it if the spool cost ever shows up.
 
 A body the edge keeps in memory (up to 1 MB, `client_body_buffer_size`) it writes to `pending` itself; a larger one is in its own
-`client_body_temp_path`, and the daemon copies it from there (up to 256 MB; larger is `result=skipped_size`, and clamd's own
-`MaxFileSize`, 100 MB as CFM sets it up, comes first). clamd gets `CLAMD_TIMEOUT` for a file up to 1 MB and 130 s for a larger one (`result=timeout`
-after that, which does not open the breaker). Every `[upload]` line in `cfm.clam.log` has a result line: one without is a bug.
+`client_body_temp_path`, and the daemon copies it from there, up to 100 MB: clamd looks into nothing larger (its `MaxFileSize`, as
+CFM sets it up) and would call it OK.
+
+**Files over 1 MB have a queue of their own** (`internal/clam/queue.go`): 64 of them, 2 GB together, one worker, since a large archive may
+take clamd minutes. The small uploads never wait for them. clamd gets `CLAMD_TIMEOUT` for a file up to 1 MB and 130 s for a larger one; it stops
+by itself at 120 s and says OK, which counts as `result=timeout`, not as clean. Neither opens the breaker.
+
+Every `[upload]` line in `cfm.clam.log` is followed by a line with its `result=`: `clean`, `INFECTED`, `infected_ignored`, `timeout`, `error`,
+`skipped_scope`, `skipped_clamd_down`, or, without a scan, `refused_path`, `skipped` (the scanner is off, an empty body), `skipped_size`,
+`queue_full`, `copy_failed`, `dropped` (a changed `cfm.conf` restarted the scanner). One without is a bug.
 
 **What is spooled is the raw multipart REQUEST BODY**, boundary lines and
 part headers included, not the uploaded file. The `archives` gate

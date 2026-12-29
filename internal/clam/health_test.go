@@ -91,8 +91,8 @@ func TestManagerHealthSnapshot(t *testing.T) {
 	if snap.ScannedOK != 5 || snap.ScanErrors != 2 || snap.SkippedBreaker != 1 || snap.QueueDrops != 3 {
 		t.Fatalf("snapshot counters wrong: %+v", snap)
 	}
-	if snap.QueueCap != 8 || snap.QueueLen != 0 {
-		t.Fatalf("snapshot queue = %d/%d, want 0/8", snap.QueueLen, snap.QueueCap)
+	if snap.QueueCap != 8+largeQueue || snap.QueueLen != 0 {
+		t.Fatalf("snapshot queue = %d/%d, want 0/8 and the large ones'", snap.QueueLen, snap.QueueCap)
 	}
 }
 

@@ -1,6 +1,7 @@
 package clam
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -36,7 +37,8 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 	if m == nil || !m.started {
 		return SyncVerdict{Verdict: "error"}
 	}
-	if _, err := os.Stat(job.Path); err != nil {
+	fi, err := os.Stat(job.Path)
+	if err != nil {
 		logf("[clam_inline] result=error ip=%s host=%s uri=%s err=%q",
 			job.IP, job.Host, job.URI, err)
 		return SyncVerdict{Verdict: "error"}
@@ -66,7 +68,11 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 	}
 	r, err := m.client.ScanFileStream(job.Path, d)
 	if err != nil {
-		m.recordScan(false, err.Error())
+		if fi.Size() > largeFile && timedOut(err) {
+			m.health.scanErrors.Add(1) // of this file, not of clamd (process)
+		} else {
+			m.recordScan(false, err.Error())
+		}
 		countDaily(job.Host, dailyErrors)
 		logf("[clam_inline] result=error ip=%s host=%s uri=%s err=%q (fail-open, falling back to async)",
 			job.IP, job.Host, job.URI, err)
@@ -139,9 +145,26 @@ func (m *Manager) enqueueAsyncFallback(job Job) {
 	if m.cfg.PendingDir == "" {
 		return
 	}
-	_ = os.MkdirAll(m.cfg.PendingDir, 0o700)
-	dst, err := safefs.CopyToNew(job.Path, m.cfg.PendingDir, "inline_fb_"+filepath.Base(job.Path)+".")
+	notScanned := func(why string) {
+		logf("[clam_scan] result=skipped ip=%s host=%s uri=%s why=%q", job.IP, job.Host, job.URI, why)
+	}
+	fi, err := os.Stat(job.Path)
 	if err != nil {
+		notScanned(err.Error())
+		return
+	}
+	if fi.Size() > MaxUpload {
+		notScanned(fmt.Sprintf("%d bytes", fi.Size()))
+		return
+	}
+	if !m.Room(fi.Size()) {
+		notScanned("the queue is full")
+		return
+	}
+	_ = os.MkdirAll(m.cfg.PendingDir, 0o700)
+	dst, err := safefs.CopyToNewMax(job.Path, m.cfg.PendingDir, "upload_fb_"+filepath.Base(job.Path)+".", MaxUpload)
+	if err != nil {
+		notScanned(err.Error())
 		return
 	}
 	fb := job

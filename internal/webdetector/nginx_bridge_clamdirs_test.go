@@ -215,10 +215,17 @@ func TestHandleUploadOfASpooledBody(t *testing.T) {
 	if err := os.Link(file("two"), hard); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(big, maxUploadCopy+1); err != nil {
+	if err := os.Truncate(big, clam.MaxUpload+1); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{link, hard, big, "/etc/passwd", filepath.Join(spool, "gone")} {
+	below := filepath.Join(spool, "sub", "f")
+	if err := os.Mkdir(filepath.Dir(below), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(below, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{link, hard, big, below, "/etc/passwd", filepath.Join(spool, "gone")} {
 		if send(p); len(q.jobs) != 1 {
 			t.Fatalf("%s was taken", p)
 		}
