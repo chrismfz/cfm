@@ -70,6 +70,9 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// in DRY-RUN (verdict on the observe header, no ngx.exec, nothing
 		// stored) without disarming any vhost.
 		MicroCacheEnforce: kvBool(wdKV, "MICRO_CACHE_ENFORCE", true),
+		// cfm-edge's own Site Cache rules decide (cfm-edge NATIVE-CACHE.md,
+		// S2). Off: the Lua's do, and the two are compared.
+		SiteCacheNative: kvBool(wdKV, "SITE_CACHE_NATIVE", false),
 		// The operator's own WAF test addresses (docs/waf.md "Testing the
 		// WAF from your own address"); empty by default.
 		WAFTestIPs: wafTestIPs(wdKV),

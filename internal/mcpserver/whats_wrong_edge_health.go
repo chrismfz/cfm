@@ -88,6 +88,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-fp":              "the edge gives no TLS fingerprints",
 	"native-clearance":       "cfm-edge does not check or make the clearance cookie",
 	"native-tables":          "the edge does not have the daemon's bans, denies and lockdowns, or has old ones",
+	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 
 func edgeHealthTitle(check string) string {

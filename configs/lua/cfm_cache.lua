@@ -60,6 +60,15 @@ local bcfg  = require "cfm_bridge_cfg"   -- master SITE_CACHE gate (~10s TTL)
 
 local _M = {}
 
+-- NATIVE: cfm-edge has these rules too (cfm_cache_native.lua; cfm-edge NATIVE-CACHE.md, S1 and S2). What it
+-- decides with [webdetector] SITE_CACHE_NATIVE = 1: static_gate, micro_request, and which Set-Cookie lines
+-- keep a page out of the cache. The marks of uncacheable pages, the counts and the locations stay here.
+local nat_ok, nat = pcall(require, "cfm_cache_native")
+if not nat_ok or type(nat) ~= "table" then nat = nil end
+local function native_decides()
+    return nat ~= nil and bcfg.get().site_cache_native == true
+end
+
 -- site_cache_enabled reads the daemon-published master KILL SWITCH
 -- ([webdetector] SITE_CACHE, via cfm_bridge_cfg's ~10s-TTL cache). Default ON:
 -- only an EXPLICIT false disarms the module (absent field / missing file → on),
@@ -1076,6 +1085,15 @@ end
 -- set_sc_why: hand the Set-Cookie reason to micro_note (log phase) and the
 -- debug stamp (observe, later in the same header filter) through ngx.ctx,
 -- which survives from the header filter to the log phase of the request.
+-- The version of the policy a micro request was let in by; nil when it cannot be read.
+local function policy_gen(v)
+    local g = type(v.cfm_cache_gen) == "string" and v.cfm_cache_gen:match("^c?" .. MICRO_KEY_MARK .. "(%d+)$")
+    return g and tonumber(g)
+end
+local function set_native_answer(n)
+    local ctx = ngx.ctx
+    if type(ctx) == "table" then ctx.cfm_micro_native = n end
+end
 local function set_sc_why(why)
     local ctx = ngx.ctx
     if type(ctx) == "table" then ctx.cfm_micro_sc_why = why end
@@ -1088,6 +1106,18 @@ end
 function _M.micro_setcookie_filter()
     local v = ngx.var
     if v.cfm_upstream ~= "cfm_apache_micro" then return end
+    -- cfm-edge's word on the whole answer, taken before a line is taken out here
+    local n
+    if nat then
+        n = nat.answer(policy_gen(v), v.cfm_edge_sc, native_decides()) or nil
+        if native_decides() and n then
+            local sc_why = n.why:sub(1, 9) == "setcookie" and n.why or nil
+            set_sc_why(sc_why)
+            if not sc_why then v.cfm_sc_unsafe = "" end
+            return
+        end
+        set_native_answer(n)
+    end
     local sc, complete, incomplete_why = response_setcookie()
     if not complete then
         set_sc_why(incomplete_why)
@@ -1095,6 +1125,7 @@ function _M.micro_setcookie_filter()
     end
     if sc == nil or (type(sc) == "table" and #sc == 0) then
         v.cfm_sc_unsafe = ""
+        if nat then nat.compare_tracking(0, n) end
         return
     end
     local lines = type(sc) == "table" and sc or { sc }
@@ -1118,6 +1149,7 @@ function _M.micro_setcookie_filter()
         end
     end
     if why then set_sc_why(why) end
+    if nat then nat.compare_tracking(#lines - #keep, n) end
     if #keep < #lines then
         if #keep == 0 then ngx.header["Set-Cookie"] = nil
         elseif #keep == 1 then ngx.header["Set-Cookie"] = keep[1]
@@ -1429,11 +1461,13 @@ function _M.micro_note()
                                v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
                                v.upstream_http_x_accel_buffering, session_token_header(v),
                                v.cfm_micro_too_big)   -- nil on an older conf: not too big
-    if ttl then
-        local why = micro_unstorable_reason(v.upstream_status, sc,
+    local n = nat and type(ngx.ctx) == "table" and ngx.ctx.cfm_micro_native
+    local why = (ttl or n) and micro_unstorable_reason(v.upstream_status, sc,
                                v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
                                v.upstream_http_x_accel_buffering, session_token_header(v),
-                               v.cfm_micro_too_big, get_sc_why())
+                               v.cfm_micro_too_big, get_sc_why()) or nil
+    if n then nat.compare_answer(why, n) end
+    if ttl then
         -- a NAME, sanitized like mwhy= and capped at 24 bytes: a mark used to
         -- be a boolean and the dict's size is unchanged (a size change resets
         -- it on reload). Estimated, not measured: a short value keeps a node
@@ -1446,7 +1480,18 @@ end
 -- micro_verdict: the request-side decision for THIS request (impure: reads
 -- ngx.var): micro_decision over the request facets, then the remembered-
 -- uncacheable skip. Shared by observe (would-cache) and micro_gate (routing).
-local function micro_verdict(p)
+-- The rules on this request under policy `p` (nil: none): { ok, gen, bucket, why }, or false for a host
+-- without a policy. quiet: nothing is counted (the debug stamp).
+local function micro_request(p, quiet)
+    if native_decides() then
+        local n = nat.page()
+        if n ~= nil then return n end
+        nat.compare("page", false, nil) -- counted: it had to be the Lua
+    end
+    if not p then
+        if nat and not quiet and not native_decides() then nat.compare("page", false, nat.page()) end
+        return false
+    end
     local v = ngx.var
     local ok, bucket, why = micro_decision(p, {
         method = v.request_method, uri = v.uri, args = v.args, host = v.host,
@@ -1461,11 +1506,20 @@ local function micro_verdict(p)
             or v.http_x_wp_nonce ~= nil or v.http_x_api_key ~= nil
             or v.http_x_auth_token ~= nil or v.http_x_access_token ~= nil,
     })
-    if ok then
+    local d = { ok = ok, gen = p.gen or 0, bucket = bucket, why = why }
+    if nat and not quiet and not native_decides() then nat.compare("page", d, nat.page()) end
+    return d
+end
+
+-- Its answer, and whether the page is remembered as uncacheable: d, then as micro_decision's.
+local function micro_verdict(p, quiet)
+    local d = micro_request(p, quiet)
+    if not d then return nil end
+    if d.ok then
         local m = uncacheable_marked()
-        if m then return false, nil, (m ~= "" and ("uncacheable:" .. m) or "uncacheable") end
+        if m then return d, false, nil, (m ~= "" and ("uncacheable:" .. m) or "uncacheable") end
     end
-    return ok, bucket, why
+    return d, d.ok, d.bucket, d.why
 end
 
 -- label_for renders a compact, greppable summary of what WOULD apply.
@@ -1546,7 +1600,8 @@ function _M.observe()
         -- the DRY-RUN burn-in surface under MICRO_CACHE_ENFORCE=0. debug-gated
         -- like the rest of this stamp.
         if type(p.micro) == "table" and p.micro.on then
-            local okc, bkt, why = micro_verdict(p)
+            local d, okc, bkt, why = micro_verdict(p, true)
+            if not d then okc, why = false, "unarmed" end
             -- what micro_gate would also refuse here: a location other than
             -- `location /` (no sentinel), an internal redirect (a response a
             -- micro location served is itself internal: not that), an nginx
@@ -1593,15 +1648,28 @@ end
 -- a private Cache-Control would be cached — narrow, documented in
 -- docs/site-cache-design.md §14. A panel / webmail host (panel_host) is never
 -- cached, even under an armed wildcard.
+local function asset_decision(p)
+    local s = p.static
+    local why = "ok"
+    if type(s) ~= "table" or not s.on then why = "unarmed"
+    elseif panel_host(ngx.var.host) then why = "panel" end
+    return { ok = why == "ok", gen = p.gen or 0, why = why }
+end
 function _M.static_gate()
     if not site_cache_enabled() then return end
-    local p = _M.policy_for(ngx.var.host)
-    if not p then return end
-    local s = p.static
-    if type(s) ~= "table" or not s.on then return end
-    if panel_host(ngx.var.host) then return end
+    local d
+    if native_decides() then
+        d = nat.asset()
+        if d == nil then nat.compare("asset", false, nil) end
+    end
+    if d == nil then
+        local p = _M.policy_for(ngx.var.host)
+        d = p and asset_decision(p) or false
+        if nat and not native_decides() then nat.compare("asset", d, nat.asset()) end
+    end
+    if not d or not d.ok then return end
     ngx.var.cfm_cache_skip = "0"
-    ngx.var.cfm_cache_gen  = tostring(p.gen or 0)
+    ngx.var.cfm_cache_gen  = tostring(d.gen)
 end
 
 -- note_micro_why: put why a micro-armed request was not micro-cached into
@@ -1682,15 +1750,18 @@ end
 -- still drops both, and neither class is ever served the other's page.
 function _M.micro_gate(class)
     if not site_cache_enabled() then return nil end
-    if not _cache.has_micro then return nil end
     if not NGX_JOINS_HEADERS then return nil end
     if not micro_enforce_enabled() then return nil end
     if ngx.var.scheme ~= "https" then return nil end
     local p = _M.policy_for(ngx.var.host)
-    if not p then return nil end
+    if not p and not native_decides() then
+        micro_request(nil) -- to compare: cfm-edge has none either
+        return nil
+    end
     if ngx.var.cfm_micro_conf ~= "1" then return nil end
     if ngx.req.is_internal() then return nil end
-    local ok, bucket, why = micro_verdict(p)
+    local d, ok, bucket, why = micro_verdict(p)
+    if not d then return nil end
     if not ok then
         note_micro_why(why)
         return nil
@@ -1704,7 +1775,7 @@ function _M.micro_gate(class)
     local max = micro_conf_max_bucket()
     if bucket > max then bucket = max end
     ngx.var.cfm_cache_skip = "0"
-    ngx.var.cfm_cache_gen  = ((class == "crawler") and "c" or "") .. MICRO_KEY_MARK .. tostring(p.gen or 0)
+    ngx.var.cfm_cache_gen  = ((class == "crawler") and "c" or "") .. MICRO_KEY_MARK .. tostring(d.gen)
     return "@cfm_micro_" .. bucket .. "s"
 end
 

@@ -112,6 +112,8 @@ local OPTS = {
     -- micro gate ngx.exec to a cache location. Mirror-image of site_cache's
     -- fail-safe idiom: HTML caching never starts from a file the edge cannot read.
     out.micro_cache_enforce = (val.micro_cache_enforce == true)
+    -- SITE_CACHE_NATIVE (cfm_cache_native.lua): absent is off, the Lua decides
+    out.site_cache_native = (val.site_cache_native == true)
     -- WAF test addresses ([webdetector] WAF_TEST_IPS): a set of strings.
     -- Anything else in the field is dropped (an older daemon has no field:
     -- an empty set, nobody is a test address).

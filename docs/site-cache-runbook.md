@@ -69,6 +69,7 @@ Caching is bypass-by-default. What is never cached, whatever a policy says
 |---|---|---|
 | `SITE_CACHE` | `1` | The node-wide kill switch. It is not an opt-in: the per-vhost store arms vhosts. `0` stops caching, stamping and the stats push on this node within about 15 s, and leaves every policy as it is. While it is `0` the edge also stops reading the policy feed (see §8 before turning it back on). |
 | `MICRO_CACHE_ENFORCE` | `1` | The Tier B kill switch (the default was `0` until 2026-09-23). `1` serves armed, anonymous, cacheable responses from the micro buckets; `0` is a dry run on this node, and leaves every policy as it is. Arming a vhost's micro tier is the opt-in (§7). |
+| `SITE_CACHE_NATIVE` | `0` | Who applies the rules: the edge's Lua (`0`; cfm-edge's own answers are compared with it, `edge_health` `native-cache`), or cfm-edge (`1`), and then a purge or a changed policy is at the edge in ~2 s. No policy changes with it. |
 | `SITE_CACHE_STORE_PATH` | `/var/lib/cfm/webdetector_site_cache.json` | The per-vhost policy store (file mode 0600). |
 
 To change a switch, edit and save `detectors.conf`; nothing needs reloading.

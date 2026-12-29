@@ -24,6 +24,11 @@ the CLI (`cfm webtop site-cache …`); read through MCP.
 
 ---
 
+**On its way into cfm-edge** (its `NATIVE-CACHE.md`; S1 and S2 built 2026-12-29): the rules of §4 and §4.1 are in
+its `cfm_cache` crate too, held to `cfm_cache.lua` by `scripts/tests/fixtures/site_cache_cases.txt`. **A changed rule
+changes in both, with its cases.** The policies reach it in a file (`internal/webdetector/edge_cache.go`),
+not over the bridge. `SITE_CACHE_NATIVE` says who decides (runbook §2).
+
 ## 0. The governing principle (why this exists and how it stays safe)
 
 CFM once shipped **global, unconditional** caching (hardwired in the edge
