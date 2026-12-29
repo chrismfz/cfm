@@ -942,7 +942,7 @@ In both:
 1. **`configs/cfm-waf.rules`:** the entry, `"phase": "request"`, with `mode` (and `modes` for a tag that is only
    logged, `hold`: step 5). Then `make waf-modes`.
 2. **`configs/lua/cfm_waf_native_request.lua`:** the id in `RULES` (`same`, unless its number or value goes into the
-   reason), in `MODE` and in `ALONE`.
+   reason).
 3. **`configs/lua/cfm_waf.lua`:** a comment in the `CFG` table (the CVE, the source, why that mode), the
    `RULE_IDS` entry, and its site in `check()`:
 
@@ -954,7 +954,7 @@ In both:
 rule_cve_<slug> = 10046,
 
 -- check()  (first block hit wins via `goto done`)
-if said[10046] then -- cfm-edge's engine alone (native_req.ALONE)
+if said[10046] then
   local mode = rule_mode(CFG.rule_cve_<slug>, "block")
   local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
   if mode ~= "disabled" and record("WAF_CVE:CVE_<year>_<suffix>:<PRODUCT>:" .. said[10046], ttl, mode, RULE_IDS.rule_cve_<slug>) then goto done end

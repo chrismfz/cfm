@@ -212,8 +212,9 @@ About 115 rules with stable ids in groups 1xx–9xx plus a CVE band (10000+):
 traversal, bad UA, SQLi, XSS, RCE, PHP wrappers, XXE, Log4Shell, uploads and
 webshells, backdoor droppers, auth bursts (wp-login, xmlrpc), protocol
 anomalies, SSRF / C2, named CVE exploits. Block-tier hits ban the source
-through `waf_security`. Tune with `cfm webtop waf hit-rates`, rule-scoped
-excludes and `make waf-corpus`. [`docs/waf.md`](docs/waf.md) ·
+through `waf_security`. What a rule matches is decided by cfm-edge's native engine
+(`configs/cfm-waf.rules`). Tune with `cfm webtop waf hit-rates` and rule-scoped
+excludes. [`docs/waf.md`](docs/waf.md) ·
 [`WAF_CVE.md`](WAF_CVE.md) · [`docs/waf-autoblock-design.md`](docs/waf-autoblock-design.md)
 
 ### Site Cache

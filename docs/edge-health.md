@@ -524,10 +524,8 @@ CFM reads the rules file itself (`internal/edgewaf`) and asks one running
 worker (`/__ssl_debug?waf_set=<the file's sha256, first 12 hex>&waf_ids=<its
 ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
-`waf_engine` must be there. One that is not runs only where it still has a Lua (501, 502
-and 512). Those without do not run at all: 129 rules on the path, the headers,
-the query, a body and its uploaded files, the CVE rules among them (`docs/waf.md` lists them), 614, and (logonly) 427, 428
-and 441 to 443.
+`waf_engine` must be there. One that is not does not run at all: no WAF rule has anything
+behind the engine (since 2026-12-29).
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;
 - all of them loaded, and the engine had no answer for a reason of ours: `warn`. The edge counts
@@ -540,9 +538,10 @@ and 441 to 443.
   - `gave_up`: a worker that asks no more after three errors, or never could, until the edge's
     reload;
   - `request`, `body` (from 20 on; a few come with a reload, and are named in the `ok`): a call,
-    or a body, without an answer.
+    or a body, without an answer; `request` also a login or an XML-RPC call that could not be
+    counted (`why=count=<501|502|512>,rc=…`).
 
-  There the Lua decides, and where a rule has none the request passes without it. The counts
+  There the request passes without the rule. The counts
   outlive a reload, so the warning stays for up to two hours after its cause is gone. What the
   request itself brings about, and a rule's first two faults, are rule 614's hits, not this. An
   edge whose Lua does not count yet: `no_answer: not reported`;
@@ -554,7 +553,7 @@ and 441 to 443.
 - the file missing, unreadable as rules or empty, no rule in it for this
   engine, or a running cfm-edge without the engine: `warn`;
 - no `cfm_waf_rules` in the drop-in: `warn` (`measured: false`), the engine is
-  off, and the rules without a Lua do not run;
+  off, and no WAF rule runs;
 - the drop-in or the edge unreadable, a drop-in that only includes another
   file, or an edge config or Lua that does not
   report the rules yet: `unknown`.

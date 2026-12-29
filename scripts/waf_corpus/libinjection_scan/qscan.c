@@ -3,7 +3,7 @@
  * query. Input: TSV lines  host \t path \t oflag \t status \t uacls \t ip \t rawquery
  * Output (hits only): host path oflag status uacls ip mode pname fp shape kws
  * mode: v:sqli v:xss (a value), n:sqli n:xss (a name), q:sqli q:xss (whole query)
- * With -v: only v:sqli, and a 12th column, the raw query (replay.sh reads it;
+ * With -v: only v:sqli, and a 12th column, the raw query (the replay of 2026-12-22 read it;
  * it never leaves the node).
  * Last line on stderr: totals. */
 #include <stdio.h>

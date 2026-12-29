@@ -18,6 +18,11 @@ end
 local fails = 0
 local function check(c, m) if c then return end; fails = fails + 1; io.stderr:write("FAIL: " .. m .. "\n") end
 
+-- a stand-in for cfm-edge's engine, which has the rules
+H.real_waf()
+dofile("scripts/tests/waf_engine_stub.lua").finds({ { "union select", 301, "SQLI" }, { "<script", 330, "SCRIPT_TAG" },
+  { "gopher://", 701, "SSRF_GOPHER" }, { "${jndi:", 328, "JNDI" }, { "<?php eval(", 404, "RAW_EVAL" } })
+
 -- Keep the last profile cfm.lua started, to read its calls.
 local bfm = require("cfm_body_facts")
 local real_begin = bfm.prof_begin
@@ -56,8 +61,7 @@ for _, l in ipairs(r.logs) do
 end
 check(profiled, "a kind=prof_req line names det./util. functions of the real cfm_waf's check")
 local det = package.loaded["cfm_waf_detectors"]
-local det_fn = det and det.detect_auth_burst
-check(det_fn ~= nil, "cfm_waf_detectors is loaded")
+check(type(det) == "table", "cfm_waf_detectors is loaded")
 local ok_restored = true
 for name, fn in pairs(det or {}) do
   if type(fn) == "function" and debug.getinfo(fn, "S").short_src:find("cfm_body_facts", 1, true) then
@@ -65,10 +69,6 @@ for name, fn in pairs(det or {}) do
   end
 end
 check(ok_restored, "after the check every det function is the module's own again")
-
--- 301, 328, 330, 404 and 701 have no Lua (edge-native/0011 and 0012): a stand-in for cfm-edge.
-dofile("scripts/tests/waf_engine_stub.lua").finds({ { "union select", 301, "SQLI" }, { "<script", 330, "SCRIPT_TAG" },
-  { "gopher://", 701, "SSRF_GOPHER" }, { "${jndi:", 328, "JNDI" }, { "<?php eval(", 404, "RAW_EVAL" } })
 
 -- The profiler never changes the WAF's answer. The real cfm_waf runs behind
 -- a proxy that records every pass's full hit list (rule, action, reason) and
@@ -256,7 +256,7 @@ check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("burnin")) == 1,
 local bt = 0
 for k, v in pairs(r.SH.store) do if k:find("^bf|1|t|cut|") then bt = bt + v end end
 check(bt == 1 and r.SH:get(key("pn")) == 1, "one check() time, one profile")
-check(last_prof and last_prof.calls["det.detect_auth_burst"] == 1, "the body is checked once")
+check(last_prof and last_prof.calls["util.body_budget"] == 1, "the body is checked once")
 
 -- a large PUT: why = big
 r = H.run{ method = "PUT", uri = "/api/thing", vars = { http_content_type = "application/json",

@@ -1,5 +1,5 @@
 -- What check() does with a hit of the rules on a request and its body that have no
--- Lua (cfm_waf_native_request.lua ALONE; edge-native/0010, 0011 and 0013): each tag's
+-- Lua (edge-native/0010, 0011 and 0013): each tag's
 -- mode as shipped, the parts of a verdict that stay in Lua, and who has the headline. What is
 -- a hit is cfm-edge's to say and is tested there; what every such rule does alike (excluded,
 -- switched off, not reported) is in cfm_waf_native_request_test.lua.
@@ -320,14 +320,12 @@ for _, held in ipairs({ { 10007, "REST" }, { 10020, "LOSTPASSWORD" }, { 10022, "
   end
 end
 
--- ── No engine: none of them, and the rest of the WAF as it was ──────────────
+-- ── No engine: no rule ───────────────────────────────────────────────────────
 engine.gone()
 for _, c in ipairs({ { uri = "/x", args = "f=../../../../etc/passwd" }, { uri = "/x", args = "q=<script>alert(1)</script>" } }) do
   c.method, c.ip, c.headers = "GET", "203.0.113.5", {}
   check(waf.check(c) == false, "without the engine: " .. c.args)
 end
-check(waf.check({ uri = "/wp-login.php", args = "", method = "POST", ip = "203.0.113.5", headers = {} }) == true,
-  "without the engine, a rule that has a Lua")
 
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")

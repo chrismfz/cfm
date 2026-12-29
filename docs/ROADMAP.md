@@ -20,9 +20,13 @@ Last full review: 2026-11-18. Swept against the code 2026-12-15.
 
 Behaviour + FP runbooks: **`docs/waf.md`**, `docs/challenge-waf-release-checklist.md`.
 WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
-(as-built, backlog, "CVE hunting" recipe). Pre-merge numbers: `make waf-corpus` (BlazeHTTP) and
-`make waf-corpus-gotestwaf` (GoTestWAF: encoders × placeholders).
+(as-built, backlog, "CVE hunting" recipe).
 
+- **The labelled corpora against cfm-edge's engine** — [next]. BlazeHTTP and GoTestWAF
+  (encoders × placeholders) gave a rule change its pre-merge numbers while the rules were Lua;
+  the runner went with them (`edge-native/0014-waf-counting-rules/original/scripts`). The engine
+  needs one of its own, in cfm-edge. Until then a rule change has the fleet's hits and
+  `modules/cfm_waf/tests` alone.
 - **WAF false-positive tuning** — [track, never "done"]. Against real apps
   (Joomla K2/elFinder, `/.well-known/`, WP migration/backup imports). Promote
   `logonly` → `challenge` → `block`; operator-side rule-scoped excludes over
@@ -80,7 +84,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   334 (2026-12-21).
 - **Decoding / normalization transforms** — [next]. `cmdLine`-style
   normalization for the RCE rules, unicode / fullwidth folding and
-  `normalizePath` in `cfm_waf_util.lua` (today: `url_decode_once` × 2 + lower,
+  `normalizePath` in cfm-edge's engine (`modules/cfm_waf`; today: %XX decoded twice + lower,
   no unicode normalization; a JSON body's printable `\u00XX` / `\/` escapes
   are decoded for the body surfaces by `json_unescape_ascii`, never control
   or non-ASCII escapes, and rule 310 reads `+` as a space). Scope each to the variables it belongs to: the
@@ -615,25 +619,25 @@ is the decision log it cites, not a chat):
        `critical_only`, the late group, the push and autoblock. A rule
        change still ships with the CFM package in minutes.
 
-       Rules move one at a time, shadow → compare → native, and a rule's
-       Lua goes last. All 133 are at `native` since 2026-12-28: the engine decides
-       clean requests and hits, a POST put back after a challenge included, and the
-       Lua twin only where it has no answer; a sample is still compared. The Lua goes in
-       groups: 104, 336, 410, 413, 602 and 612 first (2026-12-29,
+       Rules moved one at a time, shadow → compare → native, and a rule's
+       Lua went last, **done 2026-12-29**: no WAF rule has a Lua any more, and nothing is
+       compared. It went in groups: 104, 336, 410, 413, 602 and 612 first (2026-12-29,
        `edge-native/0008-waf-request-rules`), then the 32 others on the path, the headers and
        the query (`edge-native/0010-waf-query-header-rules`), then the 28 that read the query with
        the start of a body (`edge-native/0011-waf-query-body-rules`), then the 20 on uploads and
        whole bodies (`edge-native/0012-waf-body-rules`) and the 43 CVE rules
-       (`edge-native/0013-waf-cve-rules`). Left: the three that count (501, 502, 512).
+       (`edge-native/0013-waf-cve-rules`), then the three that count, 501, 502 and 512, with the
+       comparison itself (`edge-native/0014-waf-counting-rules`).
        A hit past the window never uses the id of a
-       rule whose twin reads the window alone: it is recorded under an id of
+       rule that reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
 
        The rules went in shadow from 2026-12-21 (416) to 2026-12-27 (cfm-edge's
        `NATIVE-WAF.md`, `NATIVE-WAF-REQUEST.md`). Of a core the gain is small
        (~0.04 % on earth, `kind=prof`, 2026-12-21); it is in the time of a large body,
        the whole body, and leaving LuaJIT. Plain words are looked for in all of it since
-       2026-12-28 (427, 428, `logonly`), and base64 is opened in all of it (441 to 443). Next: the twins leave in groups (`edge-native/`).
+       2026-12-28 (427, 428, `logonly`), and base64 is opened in all of it (441 to 443). Next: what `cfm_waf.lua` still does around
+       the engine (order, modes, excludes, counts, bans), a plan of its own.
 
        **[decided] Where the engine has no answer and no twin is left** (operator, 2026-12-28).
        For what the request itself brings about: a hit of rule 614, a challenge. For what is

@@ -77,7 +77,7 @@ var nativeLegFields = map[string]bool{
 // an engine 2 name with engine_min 1 would make `cfm edge waf on` refuse on
 // every engine 1. A name outside it is refused: engine 2's others (NATIVE-WAF.md
 // "Engine 2") come in with the first rule that uses them, once someone has
-// checked what its twin reads.
+// checked what it reads.
 var nativeVocab = map[string]map[string]int{
 	"target": {"raw_head": 1, "header": 1, "body_status": 1, "raw": 2, "file": 2, "field": 2, "file_name": 2, "uri": 7,
 		"raw_uri": 7, "method": 8, "content_type": 8, "request": 8,
@@ -178,12 +178,12 @@ var nativeLists = map[string]map[string]bool{
 	"vb_runmaths":          {"fields": false},
 }
 
-// nativeFileHeadRules: the rules whose twin reads the first `head` bytes of each
+// nativeFileHeadRules: the rules that read the first `head` bytes of each
 // file part, wherever in the body window it starts, so without raw_max.
 var nativeFileHeadRules = map[int]bool{412: true}
 
 // nativeWholeRules: the rules whose own hit a match past the window is.
-// cfm_waf.lua's call site of each takes native_decide's second answer
+// cfm_waf.lua's site of each takes behind[<id>] too
 // (a new id needs its own cases in scripts/tests/cfm_waf_native_test.lua, as 426
 // has); for any other rule a past=1 match is only counted.
 var nativeWholeRules = map[int]bool{426: true, 427: true, 428: true, 441: true, 442: true, 443: true}
@@ -206,16 +206,14 @@ func looksForTheEnd(x *syntax.Regexp) bool {
 //   - `scope: whole` reads past the first 32 KB, a match that cfm_waf.lua takes only of the
 //     rules made for it (`behind`): only a rule in nativeWholeRules may use it, never
 //     next to head or raw_max, with needles the engine's search takes.
-//   - every rule needs a reader in the Lua (an entry of CFG.native_source): a site of its
-//     own. (501, 502 and 512 also have a twin, which decides when the engine is off, older, or
-//     did not have the input.)
+//   - every rule needs a site in cfm_waf.lua (nativeSites): nothing else acts on its hit.
 //   - `head` and `raw_max` are how far the rule reads (`reads`: nativeReads), and never above
 //     waf_body_max_len; a `raw` target needs the one, a `file` target the other.
 //   - every name it uses is one the engine of its engine_min runs.
 //   - a rule of phase `request` looks at the request alone, one of phase `body` never
-//     at its path; the two are asked and compared by different code
-//     (cfm_waf_native_request.lua, cfm_waf.lua).
-func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads, bodyMax, engine int) []string {
+//     at its path; the two are asked by different code (cfm_waf_native_request.lua,
+//     cfm_waf.lua).
+func nativeRuleProblems(r map[string]json.RawMessage, sites map[int]bool, reads, bodyMax, engine int) []string {
 	var bad []string
 	add := func(f string, a ...any) { bad = append(bad, fmt.Sprintf(f, a...)) }
 	for k := range r {
@@ -231,8 +229,8 @@ func nativeRuleProblems(r map[string]json.RawMessage, twins map[int]bool, reads,
 	if !ok {
 		return append(bad, "not in the registry (waf_rule_ids.go)")
 	}
-	if !twins[id] {
-		add("no Lua twin (cfm_waf.lua CFG.native_source): nothing reads a rule without one yet")
+	if !sites[id] {
+		add("no site in cfm_waf.lua: nothing acts on its hit")
 	}
 	engineMin := 1
 	if v, ok := r["engine_min"]; ok {
@@ -709,8 +707,33 @@ var nativeReads = map[int]int{401: 0, 403: 8192, 405: 8192, 412: 64, 414: 0, 415
 
 var nativeBodyMaxRE = regexp.MustCompile(`(?m)^\s*waf_body_max_len\s*=\s*tonumber\(os\.getenv\("CFM_WAF_BODY_MAX_LEN"\) or "(\d+)"\)`)
 
-// nativeLua reads the source switch's ids, how many bytes each rule reads, and the body window.
-func nativeLua(t *testing.T) (sources map[int]string, reads func(id int) int, bodyMax int) {
+// nativeSites: the rules whose hit cfm_waf.lua reads, by the table it reads it in: `said` (the
+// engine's answer to the call, phase request), `in_body` / `behind` ($cfm_waf_hits, phase body).
+// WHOLE_BODY's have one site together, and 614's is in both.
+func nativeSites(lua []byte) (said, inBody map[int]bool) {
+	said, inBody = map[int]bool{}, map[int]bool{}
+	for _, l := range bytes.Split(lua, []byte("\n")) {
+		l, _, _ = bytes.Cut(l, []byte("--"))
+		for _, m := range regexp.MustCompile(`\b(said|in_body|behind)\[(\d+)\]`).FindAllSubmatch(l, -1) {
+			id, _ := strconv.Atoi(string(m[2]))
+			if string(m[1]) == "said" {
+				said[id] = true
+			} else {
+				inBody[id] = true
+			}
+		}
+		if m := regexp.MustCompile(`^local WHOLE_BODY = \{([\d, ]+)\}`).FindSubmatch(l); m != nil {
+			for _, v := range strings.Split(string(m[1]), ",") {
+				id, _ := strconv.Atoi(strings.TrimSpace(v))
+				inBody[id] = true
+			}
+		}
+	}
+	return said, inBody
+}
+
+// nativeLua reads which rules have a site, how many bytes each reads, and the body window.
+func nativeLua(t *testing.T) (sites map[int]bool, reads func(id int) int, bodyMax int) {
 	t.Helper()
 	read := func(p string) []byte {
 		b, err := os.ReadFile(p)
@@ -719,19 +742,20 @@ func nativeLua(t *testing.T) (sources map[int]string, reads func(id int) int, bo
 		}
 		return b
 	}
-	if bytes.Count(read("../../configs/lua/cfm_waf.lua"), []byte(nativeSourceLua)) != 1 {
-		t.Fatal("cfm_waf.lua does not fill CFG.native_source from cfm_waf_modes.lua")
+	said, inBody := nativeSites(read("../../configs/lua/cfm_waf.lua"))
+	sites = map[int]bool{614: true} // by its name, in both
+	for id := range said {
+		sites[id] = true
 	}
-	sources = map[int]string{}
-	for _, r := range readWAFModes(t) {
-		sources[r.ID] = "native"
+	for id := range inBody {
+		sites[id] = true
 	}
 	m := nativeBodyMaxRE.FindAllSubmatch(read("../../configs/lua/cfm_cfg.lua"), -1)
 	if len(m) != 1 {
 		t.Fatalf("cfm_cfg.lua: %d matches of %s, want 1", len(m), nativeBodyMaxRE)
 	}
 	bodyMax, _ = strconv.Atoi(string(m[0][1]))
-	return sources, func(id int) int {
+	return sites, func(id int) int {
 		n, own := nativeReads[id]
 		switch {
 		case !own:
@@ -761,11 +785,7 @@ func TestNativeWAFRules_Schema(t *testing.T) {
 	if len(rules) == 0 {
 		t.Fatal("no rules")
 	}
-	sources, reads, bodyMax := nativeLua(t)
-	twins := map[int]bool{}
-	for id := range sources {
-		twins[id] = true
-	}
+	sites, reads, bodyMax := nativeLua(t)
 	seen := map[string]bool{}
 	for i, r := range rules {
 		id := string(r["id"])
@@ -774,7 +794,7 @@ func TestNativeWAFRules_Schema(t *testing.T) {
 		}
 		seen[id] = true
 		n, _ := strconv.Atoi(id)
-		for _, p := range nativeRuleProblems(r, twins, reads(n), bodyMax, nativeEngineReleased) {
+		for _, p := range nativeRuleProblems(r, sites, reads(n), bodyMax, nativeEngineReleased) {
 			t.Errorf("rule #%d (%s): %s", i, id, p)
 		}
 	}
@@ -791,22 +811,22 @@ const native402 = `{"id": 402, "name": "rule_upload_content", "description": "x"
    "tf": ["lowercase"], "match": [{"op": "check", "v": "php_opener_loose"}]}]}`
 
 func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
-	problems := func(rule string, twins map[int]bool, engine int) string {
+	problems := func(rule string, sites map[int]bool, engine int) string {
 		var r map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(rule), &r); err != nil {
 			t.Fatalf("%v in %s", err, rule)
 		}
-		return strings.Join(nativeRuleProblems(r, twins, 2048, 32768, engine), "\n")
+		return strings.Join(nativeRuleProblems(r, sites, 2048, 32768, engine), "\n")
 	}
-	twin := map[int]bool{402: true}
-	if p := problems(native402, twin, 2); p != "" {
+	site := map[int]bool{402: true}
+	if p := problems(native402, site, 2); p != "" {
 		t.Errorf("the short 402: %s", p)
 	}
-	if p := problems(native402, twin, 1); !strings.Contains(p, "the newest released engine is") {
+	if p := problems(native402, site, 1); !strings.Contains(p, "the newest released engine is") {
 		t.Errorf("engine_min above the released engine: %q", p)
 	}
-	if p := problems(native402, nil, 2); !strings.Contains(p, "no Lua twin") {
-		t.Errorf("no twin: %q", p)
+	if p := problems(native402, nil, 2); !strings.Contains(p, "no site in cfm_waf.lua") {
+		t.Errorf("no site: %q", p)
 	}
 	for _, c := range []struct{ from, to, want string }{
 		{`"head": 2048,`, `"scope": "whole",`, "past the window has no reader"},
@@ -867,26 +887,26 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		if n := strings.Count(native402, c.from); n != 1 {
 			t.Fatalf("%q stands %d times in the sample", c.from, n)
 		}
-		if p := problems(strings.Replace(native402, c.from, c.to, 1), twin, 2); !strings.Contains(p, c.want) {
+		if p := problems(strings.Replace(native402, c.from, c.to, 1), site, 2); !strings.Contains(p, c.want) {
 			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
 		}
 	}
 	// a pattern alone, on the first 256 bytes
-	if p := problems(strings.Replace(native402, `"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw_head"}], "match": [{"op": "rx", "v": "^a"}]}],`, 1), twin, 2); p != "" {
+	if p := problems(strings.Replace(native402, `"phase": "body",`, `"phase": "body", "all_of": [{"where": [{"t": "raw_head"}], "match": [{"op": "rx", "v": "^a"}]}],`, 1), site, 2); p != "" {
 		t.Errorf("rx alone on raw_head: %s", p)
 	}
 	// an engine 3 check in a rule for engine 2: an engine 2 would leave it out
 	deep := strings.Replace(native402, `"v": "php_opener_loose"`, `"v": "php_short_tag"`, 1)
-	if p := problems(deep, twin, 3); !strings.Contains(p, `leg #1: check "php_short_tag" needs engine_min 3`) {
+	if p := problems(deep, site, 3); !strings.Contains(p, `leg #1: check "php_short_tag" needs engine_min 3`) {
 		t.Errorf("an engine 3 check at engine_min 2: %q", p)
 	}
-	if p := problems(strings.Replace(deep, `"engine_min": 2`, `"engine_min": 3`, 1), twin, 3); p != "" {
+	if p := problems(strings.Replace(deep, `"engine_min": 2`, `"engine_min": 3`, 1), site, 3); p != "" {
 		t.Errorf("an engine 3 check at engine_min 3: %s", p)
 	}
 	// engine 5: a leg without a tag of its own, a leg's `when`, a type, a file's name
 	five := strings.NewReplacer(`"engine_min": 2`, `"engine_min": 5, "tag": "T"`, `"tag": "UPLOAD_PHP_TAG", `, `"when": {"media_not": ["", "*json*"]}, `,
 		`[{"t": "file"}]`, `[{"t": "file", "ct": ["image/"], "ext": [".a"]}]`).Replace(native402)
-	if p := problems(five, twin, 5); p != "" {
+	if p := problems(five, site, 5); p != "" {
 		t.Errorf("the short 402 in engine 5's words: %s", p)
 	}
 	for _, c := range []struct{ from, to, want string }{
@@ -907,11 +927,11 @@ func TestNativeWAFRules_LegsAndRefusals(t *testing.T) {
 		if n := strings.Count(five, c.from); n != 1 {
 			t.Fatalf("%q stands %d times in the sample", c.from, n)
 		}
-		if p := problems(strings.Replace(five, c.from, c.to, 1), twin, 5); !strings.Contains(p, c.want) {
+		if p := problems(strings.Replace(five, c.from, c.to, 1), site, 5); !strings.Contains(p, c.want) {
 			t.Errorf("%s -> %s: %q, want %q", c.from, c.to, p, c.want)
 		}
 	}
-	if p := problems(`{"id": 402, "engine_min": 2, "legs": []}`, twin, 2); !strings.Contains(p, "a list of legs") {
+	if p := problems(`{"id": 402, "engine_min": 2, "legs": []}`, site, 2); !strings.Contains(p, "a list of legs") {
 		t.Errorf("no legs: %q", p)
 	}
 }
@@ -1373,12 +1393,9 @@ func TestNativeWAFRules_PaddedWords(t *testing.T) {
 	}
 }
 
-// cfm_waf.lua's CFG.native_source ships at "native" for every rule of the file
-// (cfm_waf_modes.lua has them): this line fills it.
-const nativeSourceLua = `for id, r in pairs(MODES) do CFG[r.name], CFG.native_source[id] = r.mode, "native" end`
-
-// The rules on a request are asked and compared by
-// cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`.
+// The rules on a request are asked by cfm_waf_native_request.lua: its RULES are the file's
+// rules of phase `request`, and cfm_waf.lua reads each answer in `said`; of phase `body`, in
+// $cfm_waf_hits. A rule read in the other table would never hit.
 func TestNativeWAFRules_RequestRules(t *testing.T) {
 	const lua = "../../configs/lua/cfm_waf_native_request.lua"
 	b, err := os.ReadFile(lua)
@@ -1404,54 +1421,36 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 	slices.Sort(inLua)
 	slices.Sort(inFile)
 	if len(inFile) == 0 || !slices.Equal(inLua, inFile) {
-		t.Errorf("%s compares %v, configs/cfm-waf.rules has %v of phase request", lua, inLua, inFile)
+		t.Errorf("%s asks for %v, configs/cfm-waf.rules has %v of phase request", lua, inLua, inFile)
 	}
-	// the rules whose Lua is gone: a disabled one would run nowhere, whatever a node says
-	alone := regexp.MustCompile(`(?ms)^local ALONE = \{(.*?)\}$`).FindSubmatch(b)
-	if alone == nil {
-		t.Fatalf("%s: no ALONE", lua)
-	}
-	gone := regexp.MustCompile(`\[(\d+)\] = true`).FindAllSubmatch(alone[1], -1)
-	if len(gone) < 129 {
-		t.Errorf("ALONE: %d rules read", len(gone))
-	}
-	for _, m := range gone {
-		id, _ := strconv.Atoi(string(m[1]))
-		if !slices.Contains(inFile, id) && !slices.Contains(onBody, id) {
-			t.Errorf("ALONE: %d is no rule of phase request or body", id)
-		}
-		for _, r := range rules {
-			if string(r["id"]) == string(m[1]) && string(r["mode"]) == `"disabled"` {
-				t.Errorf("rule %d has no Lua and is disabled in the file: nothing can switch it on", id)
-			}
-		}
-	}
-	// and of phase body, whose hits cfm_waf.lua reads in $cfm_waf_hits, none has a Lua: either
-	// the engine had it from the start (NATIVE_ALONE) or it is in ALONE
-	never := regexp.MustCompile(`(?m)^local NATIVE_ALONE = \{([\d, ]+)\}$`)
 	w, err := os.ReadFile("../../configs/lua/cfm_waf.lua")
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := never.FindSubmatch(w)
-	if m == nil {
-		t.Fatal("cfm_waf.lua: no NATIVE_ALONE")
+	said, inBody := nativeSites(w)
+	for _, id := range inFile {
+		if !said[id] || inBody[id] {
+			t.Errorf("rule %d of phase request: cfm_waf.lua has said[%d]: %v, in_body[%d]: %v", id, id, said[id], id, inBody[id])
+		}
 	}
 	for _, id := range onBody {
-		n := strconv.Itoa(id)
-		if !bytes.Contains(alone[1], []byte("["+n+"] = true")) && !regexp.MustCompile(`\b`+n+`\b`).Match(m[1]) {
-			t.Errorf("rule %d of phase body: nothing in Lua reads its hits (ALONE, NATIVE_ALONE)", id)
+		if !inBody[id] || said[id] {
+			t.Errorf("rule %d of phase body: cfm_waf.lua has in_body[%d]: %v, said[%d]: %v", id, id, inBody[id], id, said[id])
+		}
+	}
+	// what the file disables the engine does not run: no node could switch it on
+	for _, r := range rules {
+		if string(r["mode"]) == `"disabled"` {
+			t.Errorf("rule %s is disabled in the file: nothing can switch it on", r["id"])
 		}
 	}
 }
 
-// The engine's answers for the rules in waf_native_twins.tsv (what the Lua is tested
-// against), waf_native_body.tsv and waf_native_requests.tsv (what the removed Lua was:
-// cfm-edge's tests hold the engine to them) are of the rules the fixtures name. The rules that ship
-// must be those: otherwise a leg dropped, moved or retagged passes every test
-// here, and only the edge's shadow would say so.
+// The rules cfm-edge's tests hold the engine to are recorded in waf_native_words.tsv,
+// waf_native_body.tsv and waf_native_requests.tsv. The rules that ship must be those: otherwise
+// a leg dropped, moved or retagged passes every test here.
 func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
-	b, err := os.ReadFile("../../scripts/tests/fixtures/waf_native_twins.tsv")
+	b, err := os.ReadFile("../../scripts/tests/fixtures/waf_native_words.tsv")
 	if err != nil {
 		t.Fatal(err)
 	}

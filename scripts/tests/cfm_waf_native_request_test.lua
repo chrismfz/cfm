@@ -1,9 +1,7 @@
 -- Tests for cfm_waf_native_request.lua: the rules on a request and its body's start, one
--- call to cfm-edge's engine (cfm_waf_request_v1) at check()'s start and one comparison
--- with the Lua's own answers at its end. The engine here is a Lua function behind the
--- same C structs: what it is given, what each of its answers counts as, the lines, and
--- that the Lua's verdict is the same whatever it says. What the two answer on one
--- request is cfm_waf_native_twins_test.lua's.
+-- call to cfm-edge's engine (cfm_waf_request_v1) at check()'s start. The engine here is a
+-- Lua function behind the same C structs: what it is given, what check() makes of each of its
+-- answers, the rules that count, and the requests it has no answer to.
 
 local logged, now = {}, 1000
 _G.ngx = {
@@ -30,9 +28,6 @@ for i = 1, 20 do
   local name, v = debug.getupvalue(req.init, i)
   if name == "CFG" then cfg = v end
 end
--- the rules ship at native: the first half of this file is about the comparison
-for id in pairs(cfg.native_source) do cfg.native_source[id] = "shadow" end
-
 local fails = 0
 local function check(cond, msg)
   if cond then return end
@@ -40,30 +35,142 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
--- the rules without a Lua twin (req.ALONE): the last part of this file is about them
-local GONE = {}
-for id in pairs(req.ALONE) do if req.RULES[id] then GONE[#GONE + 1] = id end end -- the others: $cfm_waf_hits
-table.sort(GONE)
-local GONE_IDS = table.concat(GONE, ",")
+
+local SAYS = { -- the engine's tag, the value, the reason, the number
+  [101] = { "TRAVERSAL", "", "WAF_TRAVERSAL" },
+  [102] = { "SEG", "", "WAF_LONG_PATH:SEG_801", 801 },
+  [103] = { "RAW_PATH", "/a/../b", "WAF_TRAVERSAL:RAW_PATH" },
+  [104] = { "ENV", ".env", "WAF_SECRET_FILE:ENV" },
+  [201] = { "UA_SQLMAP", "sqlmap", "WAF_BAD_UA:UA_SQLMAP:score=99", 0 },
+  [202] = { "QUOTED", "\"", "WAF_UA_QUOTED:QUOTED" },
+  [301] = { "SQLI", "", "WAF_SQLI" },
+  [302] = { "XSS", "", "WAF_XSS" },
+  [303] = { "JS_PROTO_PROTO", "", "WAF_JS_PROTO:JS_PROTO_PROTO" },
+  [304] = { "B64_SUPERGLOBAL", "", "WAF_B64_INJECT:B64_SUPERGLOBAL" },
+  [305] = { "WRAP_PHP", "", "WAF_PHP_WRAPPER:WRAP_PHP" },
+  [306] = { "SER_O_PLAIN", "", "WAF_SERIALIZE:SER_O_PLAIN" },
+  [307] = { "XXE_SYSTEM", "", "WAF_XXE:XXE_SYSTEM", 1 },
+  [308] = { "SHELLSHOCK_HDR", "x-a", "WAF_SHELLSHOCK:SHELLSHOCK_HDR:x-a" },
+  [309] = { "SQLI_LEXICAL", "", "WAF_SQLI_LEXICAL" },
+  [310] = { "CMD_CMD", "", "WAF_CMD_PARAM:CMD_CMD" },
+  [312] = { "PAY_SEMI_CMD", "", "WAF_CMD_PAYLOAD:PAY_SEMI_CMD" },
+  [313] = { "PAY_PIPE_WGET", "", "WAF_CMD_PAYLOAD:PAY_PIPE_WGET" },
+  [314] = { "PAY_PIPE_CURL", "", "WAF_CMD_PAYLOAD:PAY_PIPE_CURL" },
+  [315] = { "PAY_PIPE_BASH", "", "WAF_CMD_PAYLOAD:PAY_PIPE_BASH" },
+  [316] = { "PAY_PIPE_SH", "", "WAF_CMD_PAYLOAD:PAY_PIPE_SH" },
+  [317] = { "PAY_BACKTICK", "", "WAF_CMD_PAYLOAD:PAY_BACKTICK" },
+  [318] = { "globals", "", "WAF_SUPERGLOBAL:globals" },
+  [319] = { "SQLI_UNION_VARIANT", "", "WAF_SQLI_UNION_VARIANT" },
+  [320] = { "RCE", "", "WAF_RCE" },
+  [321] = { "PROXY_HDR_SQLI_X_REAL_IP", "'", "WAF_PROXY_HDR:PROXY_HDR_SQLI:x-real-ip" },
+  [322] = { "BASH_TCP", "", "WAF_RCE:REVERSE_SHELL:BASH_TCP" },
+  [323] = { "CRONTAB_EDIT", "", "WAF_RCE:PERSISTENCE:CRONTAB_EDIT" },
+  [324] = { "INSMOD_TMP", "", "WAF_RCE:ROOTKIT:INSMOD_TMP" },
+  [325] = { "CERTUTIL_URLCACHE", "", "WAF_RCE:LOLBIN:CERTUTIL_URLCACHE" },
+  [326] = { "B64_PREFIX", "", "WAF_RCE:JAVA_DESERIALIZE:B64_PREFIX" },
+  [327] = { "XMRIG_O", "", "WAF_RCE:COINMINER:XMRIG_O" },
+  [328] = { "JNDI", "", "WAF_CVE:LOG4SHELL:JNDI" },
+  [329] = { "PLAIN", "", "WAF_RCE:PHP_OBJECT_INJECTION:PLAIN" },
+  [330] = { "SCRIPT_TAG", "", "WAF_XSS_BODY:SCRIPT_TAG" },
+  [331] = { "REDIRECT_TO_EXEC", "", "WAF_RCE:SHELL_REDIRECT_TO_EXEC" },
+  [332] = { "SUPERGLOBAL", "", "WAF_RCE:PHP_ARGS_SUPERGLOBAL" },
+  [333] = { "BASE64", "", "WAF_RCE:PHP_OBJECT_INJECTION:BASE64:WP_LOGGED_IN" },
+  [334] = { "EXEC_COMMENT", "", "WAF_SQLI_SHAPE:EXEC_COMMENT" },
+  [335] = { "LFI_ABS", "", "WAF_PROBE:LFI_ABS" },
+  [336] = { "UA_NEMESIIS", "nemesiis", "WAF_SCANNER_UA:UA_NEMESIIS" },
+  [337] = { "NOCLIENT", "", "WAF_CF_NOCLIENT:NOCLIENT:CFW", 1 },
+  [338] = { "NESTED_SHELL_FETCH_TO_EXEC", "", "WAF_B64_INJECT:NESTED_SHELL_FETCH_TO_EXEC" },
+  [339] = { "PAY_REDIR_STDOUT", "", "WAF_CMD_PAYLOAD:PAY_REDIR_STDOUT" },
+  [410] = { "PATH", "shell.php", "WAF_WEBSHELL:PATH:shell.php" },
+  [411] = { "PING", ".php", "WAF_WEBSHELL:PING" },
+  [413] = { "PATH", "c99.php", "WAF_WEBSHELL:PATH:c99.php" },
+  [418] = { "PAST_PHP_TAG_FILE", "", "WAF_PHP_WEBSHELL_BODY:FACTS_PAST_PHP_TAG_FILE" },
+  [419] = { "DISGUISE", "", "WAF_UPLOAD_CONTENT:FACTS_DISGUISE" },
+  [420] = { "GLUED", "", "WAF_UPLOAD_CONTENT:FACTS_GLUED" },
+  [440] = { "DOWNLOAD", "", "WAF_BACKDOOR:PLUGIN_CMD:DOWNLOAD" },
+  [510] = { "AUTH_WP_XMLRPC_MULTICALL", "", "WAF_AUTH_BURST:AUTH_WP_XMLRPC_MULTICALL" },
+  [511] = { "AUTH_WP_XMLRPC_PINGBACK", "", "WAF_AUTH_BURST:AUTH_WP_XMLRPC_PINGBACK", 1 },
+  [530] = { "NO_REFERER", "", "WAF_CART_CRAWL:NO_REFERER" },
+  [531] = { "NO_REFERER", "", "WAF_WISHLIST_CRAWL:NO_REFERER" },
+  [601] = { "CTRL_CHARS", "", "WAF_CTRL_CHARS" },
+  [602] = { "IP_HOST", "192.0.2.7", "WAF_IP_HOST" },
+  [603] = { "HEADER_HTTPOXY", "", "WAF_HEADER_VULN:HEADER_HTTPOXY" },
+  [604] = { "CT_CHARSET_BYPASS", "utf-7", "WAF_CT_ANOMALY:CT_CHARSET_BYPASS:utf-7" },
+  [605] = { "CRLF_URL_ENCODED", "", "WAF_CRLF:CRLF_URL_ENCODED" },
+  [606] = { "SMUG_GET", "", "WAF_HTTP_SMUGGLING:SMUG_GET" },
+  [607] = { "TRACE", "trace", "WAF_EXPLOIT_METHOD:TRACE" },
+  [608] = { "CL_AND_TE", "", "WAF_HTTP_SMUGGLING:CL_AND_TE" },
+  [609] = { "FLOOD", "", "WAF_HEADER_FLOOD:FLOOD:20007", 20007 },
+  [612] = { "NO_FETCH_META_NO_ACCEPT_LANG", "", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG" },
+  [613] = { "CT_REPEATED", "", "WAF_CT_ANOMALY:CT_REPEATED" },
+  [701] = { "SSRF_GOPHER", "", "WAF_SSRF:SSRF_GOPHER" },
+  [702] = { "NGROK", "", "WAF_C2:TUNNEL:NGROK" },
+  [801] = { "DBG_DEBUG", "", "WAF_DEBUG_TOGGLE:DBG_DEBUG" },
+  [10001] = { "RENAME_TO_PHP", "", "WAF_CVE:CVE_2025_34085:SIMPLE_FILE_LIST:RENAME_TO_PHP" },
+  [10002] = { "PROFILE_IMPORT", "", "WAF_CVE:CVE_2026_48907:JOOMLA_JCE:PROFILE_IMPORT" },
+  [10003] = { "TRAVERSAL", "", "WAF_CVE:CVE_2026_0740:NINJA_FORMS:TRAVERSAL" },
+  [10004] = { "ROLE_COOKIE", "", "WAF_CVE:CVE_2024_28000:LITESPEED_CACHE:ROLE_COOKIE" },
+  [10005] = { "LFI", "", "WAF_CVE:CVE_2015_1579:REVSLIDER:LFI" },
+  [10006] = { "UA_TOKEN_LEAK", "", "WAF_CVE:CVE_2026_5032:W3TC:UA_TOKEN_LEAK" },
+  [10007] = { "EMAIL_LOG", "", "WAF_CVE:CVE_2025_11833:POST_SMTP:EMAIL_LOG" },
+  [10008] = { "RCE", "", "WAF_CVE:CVE_2026_6279:FUSION_BUILDER:RCE" },
+  [10009] = { "FORGOT_PASSWORD", "", "WAF_CVE:CVE_2026_8206:KIRKI:FORGOT_PASSWORD" },
+  [10010] = { "TRAVERSAL_PHTML", "", "WAF_CVE:CVE_2025_23921:GF_MULTI_UPLOADER:TRAVERSAL_PHTML" },
+  [10011] = { "DESYNC", "", "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_DESYNC" },
+  [10012] = { "PLATFORM_CHECKOUT_HDR", "", "WAF_CVE:CVE_2023_28121:WOOCOMMERCE_PAYMENTS:PLATFORM_CHECKOUT_HDR" },
+  [10013] = { "MOCK_DATA", "", "WAF_CVE:CVE_2026_4020:GRAVITY_SMTP:MOCK_DATA" },
+  [10014] = { "PHP_FILENAME", "", "WAF_CVE:CVE_2026_48908:SPPAGEBUILDER:PHP_FILENAME" },
+  [10016] = { "UPLOAD_PHP", "", "WAF_CVE:CVE_2026_32475:ELEMENTOR_PRO:UPLOAD_PHP" },
+  [10017] = { "ARG", "", "WAF_CVE:CVE_2026_87902:WORDPRESS:ARG" },
+  [10018] = { "LOSTPASSWORD", "", "WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:LOSTPASSWORD" },
+  [10019] = { "STRING_IDS", "", "WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:STRING_IDS" },
+  [10020] = { "LOSTPASSWORD", "", "WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:LOSTPASSWORD" },
+  [10021] = { "NESTING", "", "WAF_CVE:CVE_2026_109618:PHP:NESTING" },
+  [10022] = { "NO_CL", "", "WAF_CVE:CVE_2026_109618:PHP:NO_CL" },
+  [10023] = { "TOOL_UA", "php2shell-", "WAF_CVE:CVE_2026_109619:PHP:TOOL_UA" },
+  [10024] = { "NO_REFERER", "", "WAF_CVE:CVE_2026_109619:PHP:NO_REFERER" },
+  [10025] = { "COOKIE_MARKUP", "", "WAF_CVE:CVE_2026_1844:PIXELYOURSITE:COOKIE_MARKUP" },
+  [10026] = { "PATH_MARKUP", "", "WAF_CVE:CVE_2026_1844:PIXELYOURSITE:PATH_MARKUP" },
+  [10027] = { "FILE_INFO", "", "WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:FILE_INFO" },
+  [10028] = { "XML_ENTITY", "", "WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:XML_ENTITY" },
+  [10029] = { "EVAL_ARG", "", "WAF_CVE:CVE_2026_67282:FABRIK:EVAL_ARG" },
+  [10030] = { "PRE_RENDER", "", "WAF_CVE:CVE_2018_7600:DRUPAL:PRE_RENDER" },
+  [10031] = { "FCGI_PARAMS", "", "WAF_CVE:CVE_2026_129289:PHP:FCGI_PARAMS" },
+  [10032] = { "BASIC_OVERSIZE", "", "WAF_CVE:CVE_2026_129496:PHP:BASIC_OVERSIZE:len=9006", 9006 },
+  [10033] = { "GARBLED_STOP", "", "WAF_CVE:CVE_2026_129289:PHP:GARBLED_STOP:rest=900", 900 },
+  [10034] = { "OVERSIZE", "", "WAF_CVE:CVE_2026_125812:WP_ROCKET:OVERSIZE" },
+  [10036] = { "PAGINATION", "", "WAF_CVE:CVE_2025_6389:SNEEIT:PAGINATION" },
+  [10037] = { "INDEX", "", "WAF_CVE:CVE_2023_23752:JOOMLA:INDEX" },
+  [10038] = { "SOURCE_DATA", "", "WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:SOURCE_DATA" },
+  [10039] = { "SESSION_FILE", "", "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE" },
+  [10040] = { "OTHER_ROUTE", "", "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:OTHER_ROUTE" },
+  [10041] = { "SESSION_OBJECT", "", "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_OBJECT" },
+  [10042] = { "OVERSIZE", "", "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_OVERSIZE" },
+  [10043] = { "PAYLOAD", "", "WAF_CVE:CVE_2026_61511:VBULLETIN:PAYLOAD" },
+  [10044] = { "ANON", "", "WAF_CVE:CVE_2021_25094:TATSU:ANON" },
+  [10045] = { "CALL", "", "WAF_CVE:CVE_2026_154967:YOOTHEME:CALL" },
+  [501] = { "AUTH_WP_LOGIN", "", "WAF_AUTH_BURST:AUTH_WP_LOGIN" },
+  [502] = { "AUTH_WP_LOGIN_NO_UA_REF", "", "WAF_AUTH_BURST:AUTH_WP_LOGIN_NO_UA_REF", 1 },
+  [512] = { "AUTH_WP_XMLRPC_POST_BURST", "", "WAF_AUTH_BURST:AUTH_WP_XMLRPC_POST_BURST" },
+}
+local IDS, NAME = {}, {}
+for id, r in pairs(require("cfm_waf_modes")) do
+  NAME[id] = r.name
+  if req.RULES[id] then IDS[#IDS + 1] = id end
+end
+table.sort(IDS)
+for id in pairs(req.RULES) do check(NAME[id] and SAYS[id], "rule " .. id .. " has a mode, and a case here") end
+check(#IDS >= 115, "the rules on a request: " .. #IDS)
+local BLOCKS_AT = { [501] = 8, [512] = 6 } -- those that count: which one is a hit
 
 -- ── Without the engine's symbols (an older cfm-edge, this LuaJIT) ────────────
 do
   local c = { uri = "/wp-login.php", args = "", method = "POST", ip = "192.0.2.1", headers = {} }
-  local _, r = waf.check(c)
-  check(r == "WAF_AUTH_BURST:AUTH_WP_LOGIN_NO_UA_REF" and next(req._sum, "window") == nil and #logged == 1
-    and logged[1]:find("spared=- kept=- not_run=" .. GONE_IDS, 1, true),
-    "no symbol: the Lua's answer, nothing counted, and which rules nobody runs: " .. tostring(logged[1]))
-  logged[1] = nil
+  check(not waf.check(c) and not waf.check(c) and #logged == 1
+    and logged[1]:find("kind=waf_request_native rules=0 not_run=" .. table.concat(IDS, ",") .. "$"),
+    "no symbol: no rule, and which ones nobody runs, once: " .. tostring(logged[1]))
 end
 
-local IDS = {}
-for id in pairs(req.RULES) do if not req.ALONE[id] then IDS[#IDS + 1] = id end end
-check(#IDS + #GONE >= 115, "the rules on a request: " .. #IDS .. " and " .. #GONE)
-table.sort(IDS)
-local NAME = req.MODE
-for _, id in ipairs(IDS) do
-  check(waf.rule_id_for(NAME[id]) == id and cfg[NAME[id]] ~= nil, "rule " .. id .. "'s mode: " .. tostring(NAME[id]))
-end
 local function set_only(ids)
   for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
   for _, id in ipairs(ids) do waf.set_rule(NAME[id], "logonly") end
@@ -94,11 +201,7 @@ local function engine(r, i, o)
   o.hits, o.unread, o.hit, o.unread_id = #hits, #nr, keep.h, keep.n
   return #hits + #nr
 end
--- 2 of the rules without a twin (their mode is disabled there): not a word of them
-local function all_loaded(set, len, id) return req.ALONE[id] and 2 or (set == nil and len == 0) and 1 or 0 end
--- a request of 502's (a hit by itself, not by a count), and the engine's word of it
-local function E() return { uri = "/wp-login.php", method = "POST" } end
-local MOCK = { 502, "AUTH_WP_LOGIN_NO_UA_REF", "", 1 }
+local function all_loaded(set, len) return set == nil and len == 0 and 1 or 0 end
 -- the engine's count of a login: `rate_says` when set, else one more each time
 local rated, rate_says = {}, nil
 local function rate(rule, kind, kind_len, client, client_len, window)
@@ -106,27 +209,24 @@ local function rate(rule, kind, kind_len, client, client_len, window)
   rated[key], rated.n = (rated[key] or 0) + 1, (rated.n or 0) + 1
   return rate_says or rated[key]
 end
--- which addresses are a trusted proxy's; the counters' dictionary
+-- which addresses are a trusted proxy's; a shared dictionary
 local sip = require("cfm_selfip")
 local PROXY = "172.70.1.1"
 sip.is_trusted_proxy = function(ip) return ip == PROXY end
-local dict
 local function new_dict()
   local v = {}
   return { incr = function(_, k, by) if not v[k] then return nil, "not found" end v[k] = v[k] + by return v[k] end,
            add = function(_, k, x) if v[k] then return false, "exists" end v[k] = x return true end,
            get = function(_, k) return v[k] end, set = function(_, k, x) v[k] = x return true end }
 end
-local function fresh(loaded)
-  local of = loaded
-  if of then loaded = function(set, len, id) return req.ALONE[id] and 2 or of(set, len, id) end end
-  req._set(engine, loaded or all_loaded, function() return "the request" end, rate)
-  rated, dict = {}, new_dict()
-  calls, now = 0, now + 60000 -- a window and a minute no other case used
+local function fresh(loaded, count)
+  req._set(engine, loaded or all_loaded, function() return "the request" end, count or rate)
+  rated, rate_says = {}, nil
+  calls, now = 0, now + 60000 -- an hour no other case used
 end
 local function ask(c, answer)
   say = answer or {}
-  c.method, c.args, c.ip, c.shdict = c.method or "GET", c.args or "", c.ip or "192.0.2.1", c.shdict or dict
+  c.method, c.args, c.ip = c.method or "GET", c.args or "", c.ip or "192.0.2.1"
   c.headers = c.headers or {}
   return waf.check(c)
 end
@@ -144,7 +244,7 @@ do
   check(got.r == "the request" and got.method == "HEAD" and got.uri == "/a" and got.raw == "/%61?x=1"
     and got.query == "x=1" and got.host == "a.gr" and got.cookie == "c=d", "the request's strings")
   check(got.size == ffi.sizeof("cfm_waf_request_t") and got.out == ffi.sizeof("cfm_waf_answer_t"), "the structs' sizes")
-  check(got.max == 1000, "as many header lines as the Lua reads: " .. got.max)
+  check(got.max == 1000, "as many header lines as cfm.lua reads: " .. got.max)
   for v, want in pairs({ [0] = 1000, [5] = 100, [2000] = 2000 }) do
     local was = cfg.max_header_lines
     cfg.max_header_lines = v
@@ -154,7 +254,7 @@ do
   end
   -- the panel's gate passes no raw_uri, and an empty value is one
   check(got.raw == nil and got.host == nil and got.query == "" and got.cookie == "", "not said is NULL, empty is empty")
-  -- the body, and as much of it as the Lua's own texts take
+  -- the body, and how much of it the rules may read
   check(got.body == "" and got.budget == 2048, "no body: " .. tostring(got.body) .. ", " .. got.budget)
   for ct, want in pairs({ ["application/json"] = 32768, ["application/x-www-form-urlencoded"] = 8192,
                            ["text/csv"] = 2048 }) do
@@ -185,332 +285,197 @@ do
   fresh()
 end
 
--- ── Each rule's answer against its twin's ────────────────────────────────────
-local BROWSER = "Mozilla/5.0 (X11) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
-local VIEW = { accept = "text/html", ["user-agent"] = BROWSER }
-local HIT = { -- a request the twin hits, the engine's tag, value and number, the twin's tag
-  [102] = { { uri = "/" .. ("a"):rep(801) }, "SEG", "", "SEG_801", 801 },
-  [103] = { { uri = "/b", raw_uri = "/a/../b" }, "RAW_PATH", "/a/../b", "RAW_PATH" },
-  [201] = { { uri = "/x", headers = { ["user-agent"] = "sqlmap/1" } }, "UA_SQLMAP", "sqlmap", "UA_SQLMAP:score=99", 0 },
-  [202] = { { uri = "/", headers = { ["user-agent"] = '"Mozilla' } }, "QUOTED", '"', "QUOTED" },
-  [308] = { { uri = "/", headers = { ["x-a"] = "() { :; }; echo" } }, "SHELLSHOCK_HDR", "x-a", "SHELLSHOCK_HDR:x-a" },
-  [321] = { { uri = "/", headers = { ["x-real-ip"] = "1'" } }, "PROXY_HDR_SQLI_X_REAL_IP", "'", "PROXY_HDR_SQLI:x-real-ip" },
-  [411] = { { uri = "/x.php", method = "POST", headers = { ["content-length"] = "0" } }, "PING", ".php", "PING" },
-  [603] = { { uri = "/", headers = { proxy = "a" } }, "HEADER_HTTPOXY", "", "HEADER_HTTPOXY" },
-  [604] = { { uri = "/", headers = { ["content-type"] = "text/html; charset=utf-7" } }, "CT_CHARSET_BYPASS", "utf-7",
-            "CT_CHARSET_BYPASS:utf-7" },
-  [607] = { { uri = "/", method = "TRACE" }, "TRACE", "trace", "TRACE" },
-  [608] = { { uri = "/", headers = { ["content-length"] = "1", ["transfer-encoding"] = "chunked" } }, "CL_AND_TE", "", "CL_AND_TE" },
-  [609] = { { uri = "/", headers = { ["x-a"] = ("a"):rep(20000) } }, "FLOOD", "", "FLOOD:20007", 20007 },
-  [613] = { { uri = "/", headers = { ["content-type"] = { "a/b", "c/d" } } }, "CT_REPEATED", "", "CT_REPEATED" },
-  [10012] = { { uri = "/", headers = { ["x-wcpay-platform-checkout-user"] = "1" } }, "PLATFORM_CHECKOUT_HDR", "",
-              "PLATFORM_CHECKOUT_HDR" },
-  [10023] = { { uri = "/", headers = { ["user-agent"] = "php2shell-1" } }, "TOOL_UA", "php2shell-", "TOOL_UA" },
-  [10032] = { { uri = "/", headers = { authorization = "Basic " .. ("a"):rep(9000) } }, "BASIC_OVERSIZE", "", "BASIC_OVERSIZE:len=9006", 9006 },
-}
-for id, t in pairs({ -- the query's: the engine's tag is the twin's
-  [101] = { "f=../../a", "TRAVERSAL" }, [302] = { "q=%3Cscript%3E", "XSS" }, [306] = { "a=O:8:%22stdClass%22", "SER_O_PLAIN" },
-  [310] = { "cmd=whoami", "CMD_CMD" }, [312] = { "a=1;wget+x", "PAY_SEMI_CMD" }, [313] = { "a=1|wget", "PAY_PIPE_WGET" },
-  [314] = { "a=1|curl", "PAY_PIPE_CURL" }, [315] = { "a=1|bash", "PAY_PIPE_BASH" }, [316] = { "a=1|sh%20", "PAY_PIPE_SH" },
-  [317] = { "a=`id`", "PAY_BACKTICK" }, [320] = { "a=${jndi:x}", "RCE" }, [332] = { "a=system($_GET[1])", "SUPERGLOBAL" },
-  [335] = { "f=/etc/passwd", "LFI_ABS" }, [801] = { "debug=1", "DBG_DEBUG" },
-  [338] = { "a=d2dldCAtTyBhLnBocCBodHRwOi8vYS5nci94LnR4dA==", "NESTED_SHELL_FETCH_TO_EXEC" },
-  [339] = { "c=id+2>%261", "PAY_REDIR_STDOUT" },
-  [10045] = { "p=customizer", "CALL" },
-}) do HIT[id] = { { uri = "/x", args = t[1] }, t[2], "", t[2] } end
--- the query's and the body's
-local FORM = { ["content-type"] = "application/x-www-form-urlencoded" }
-for id, t in pairs({
-  [301] = { "a=1' or 1=1", "SQLI" }, [303] = { "a[__proto__]=1", "JS_PROTO_PROTO" }, [305] = { "f=php://input", "WRAP_PHP" },
-  [309] = { "a=1 and sleep(5)", "SQLI_LEXICAL" }, [318] = { "GLOBALS[a]=1", "globals" },
-  [319] = { "a=1 union all select 1", "SQLI_UNION_VARIANT" }, [322] = { "c=bash -i >& /dev/tcp/1", "BASH_TCP" },
-  [323] = { "c=crontab -e", "CRONTAB_EDIT" }, [324] = { "c=insmod /tmp/x", "INSMOD_TMP" },
-  [325] = { "c=certutil.exe -urlcache", "CERTUTIL_URLCACHE" }, [326] = { "a=rO0ABXNy", "B64_PREFIX" },
-  [327] = { "c=xmrig -o x", "XMRIG_O" }, [328] = { "a=${jndi:ldap://x", "JNDI" },
-  [331] = { "c=;echo a > x.php", "REDIRECT_TO_EXEC" }, [334] = { "a=/*!50000select", "EXEC_COMMENT" }, [601] = { "a=\1", "CTRL_CHARS" },
-  [605] = { "a=%0d%0aSet-Cookie:x", "CRLF_URL_ENCODED" }, [606] = { "a=1 GET /a HTTP/1.1", "SMUG_GET" },
-  [701] = { "u=gopher://x", "SSRF_GOPHER" }, [702] = { "u=https://x.ngrok.io/", "NGROK" },
-}) do HIT[id] = { { uri = "/x", args = t[1] }, t[2], "", t[2] } end
-HIT[304] = { { uri = "/x", method = "POST", headers = FORM, body = "a=PD9waHAgc3lzdGVtKCRfR0VUWzFdKTs/Pg==" }, "B64_SUPERGLOBAL", "", "B64_SUPERGLOBAL" }
-HIT[307] = { { uri = "/x", method = "POST", body = '<!DOCTYPE a [<!ENTITY b SYSTEM "file:///etc/passwd">]>' }, "XXE_SYSTEM", "", "XXE_SYSTEM+EXTERNAL", 1 }
-HIT[330] = { { uri = "/x", method = "POST", headers = FORM, body = "a=<script>alert(1)</script>" }, "SCRIPT_TAG", "", "SCRIPT_TAG" }
-local function copy(t)
-  local c = {}
-  for k, v in pairs(t) do c[k] = v end
-  return c
+-- ── What check() makes of a hit, rule by rule ────────────────────────────────
+do
+  local WITH = { [613] = 604, [333] = 329 } -- 613 stands down with 604, 333 is never stronger than 329
+  for _, id in ipairs(IDS) do
+    local t, s = SAYS[id], "rule " .. id .. ": "
+    local hit = { hits = { { id, t[1], t[2], t[4] } } }
+    local function X(more) -- 418 to 420 are of a POST with a body
+      local c = id >= 418 and id <= 420 and { uri = "/x", method = "POST", body = "a=1", headers = {} } or { uri = "/x" }
+      for k, v in pairs(more or {}) do c[k] = v end
+      return c
+    end
+    set_only({ id, WITH[id] })
+    waf.set_rule(NAME[id], "block")
+    if WITH[id] == 329 then waf.set_rule(NAME[329], "block") end
+    fresh()
+    local n, other, at = 0, nil, BLOCKS_AT[id] or 1
+    for i = 1, 20 do
+      local yes, r, _, action, _, rid = ask(X({ peer = "198.51.100.1" }), hit)
+      if i < at then check(not yes, s .. "at " .. i)
+      elseif yes and r == t[3] and rid == id and action == (t[1]:find("IN_APP") and "logonly" or "block") then n = n + 1
+      else other = r end
+    end
+    check(n == 21 - at, s .. n .. " hits, " .. tostring(other))
+    check(calls == 20, s .. "one call for each request: " .. calls)
+    local function none(what, c, a) check(not ask(c, a), s .. what) end
+    none("no hit", X(), {})
+    none("not reported", X(), { nr = { id } })
+    none("excluded", X({ skip_rule_ids = { [id] = true } }), hit)
+    check((ask(X({ critical_only = true }), hit) == true) == (id == 328 or id == 410 or id == 411 or id == 413 or id > 10000), s .. "its owner's switch")
+    waf.set_rule(NAME[id], "disabled")
+    none("switched off here", X(), hit)
+    waf.set_rule(NAME[id], "block")
+    for _, a in ipairs({ { ret = -1 }, { ret = -2 }, { ret = -3 }, { raise = "x" } }) do none("no answer", X(), a) end
+  end
+  -- every mode that check() acts on is one here
+  for _, mode in ipairs({ "logonly", "challenge", "challenge_v2", "challenge_click", "block" }) do
+    set_only({ 104 })
+    check(waf.set_rule(NAME[104], mode) and req.ON[mode], "a mode this module does not know: " .. mode)
+    fresh()
+    local _, _, _, action = ask({ uri = "/x" }, { hits = { { 104, "ENV", ".env" } } })
+    check(action == mode, "104 at " .. mode .. ": " .. tostring(action))
+  end
 end
 
--- the request as a whole: { request, the engine's tag, value, the twin's tag, number }
+-- ── The rules that count (501, 512 and a HEAD of 502) ────────────────────────
 do
-  local AJAX, LOGIN = "/wp-admin/admin-ajax.php", "wordpress_logged_in_ab=1"
-  local function get(uri, args, cookie, headers) return { uri = uri, args = args, cookie = cookie, headers = headers } end
-  local function post(uri, body, h)
-    h = h or {}
-    h["content-type"] = "application/x-www-form-urlencoded"
-    return { uri = uri, method = "POST", body = body, headers = h }
-  end
-  for id, t in pairs({
-    [329] = { get("/x.php", "a=O:4:%22a"), "PLAIN" }, [333] = { get("/x", "a=xTzoxMjM6ImEi", LOGIN), "BASE64" },
-    [440] = { get("/wp-content/plugins/q.php", "task=download&url=ftp://b/b"), "DOWNLOAD" },
-    [530] = { get("/shop/", "add-to-cart=99", nil, { host = "a.gr" }), "NO_REFERER" },
-    [10004] = { get("/", "", "litespeed_role=1"), "ROLE_COOKIE" },
-    [10005] = { get(AJAX, "action=revslider_show_image&img=../x"), "LFI" },
-    [10006] = { get("/", "", nil, { ["user-agent"] = "w3 total cache" }), "UA_TOKEN_LEAK" },
-    [10007] = { get("/", "page=postman_email_log"), "EMAIL_LOG" },
-    [10008] = { post(AJAX, "action=fusion_get_widget_markup&render_logics=PD9waHAgeCgp"), "RCE" },
-    [10009] = { post("/kirki-forgot-password", "username=admin&email=a@b.gr"), "FORGOT_PASSWORD" },
-    [10010] = { post("/", "gform_unique_id=../c.pht&page=x"), "TRAVERSAL_PHTML" },
-    [10013] = { get("/", "rest_route=/gravitysmtp/v1/tests/mock-data"), "MOCK_DATA" },
-    [10017] = { get("/", "pagename=.."), "ARG" },
-    [10018] = { post("/wp-login.php", "trp-edit-translation=preview&action=retrievepassword"), "LOSTPASSWORD" },
-    [10019] = { get(AJAX, "action=trp_get_translations_regular&string_ids[]=1"), "STRING_IDS" },
-    [10025] = { get("/", "", "pys_utm_content=%3Cframe%2F%3E"), "COOKIE_MARKUP" },
-    [10026] = { { uri = "/a", raw_uri = "/a/<b/onx=>" }, "PATH_MARKUP" },
-    [10030] = { get("/user/register", "a[%23pre_render]=exec"), "PRE_RENDER" },
-    [10036] = { get(AJAX, "action=sneeit_articles_pagination&callback=fopen"), "PAGINATION" },
-    [10037] = { get("/api/v1/users", "public=true"), "INDEX" },
-    [10042] = { { uri = "/", method = "POST", args = "rest_route=batch/v1", body_unread = true,
-                  headers = { ["content-type"] = "application/json", ["content-length"] = "40000" } }, "OVERSIZE" },
-  }) do HIT[id] = { t[1], t[2], "", t[3] or t[2] } end
-  HIT[10010][1].args = "gf_page=upload"
-  for id, t in pairs({ -- these as cfm-edge's own cases have them (waf_native_requests.tsv)
-    [10011] = { get("/", "&_method[]=POST&rest_route=batch%2Fv1&Requests[a][path]x=%2F%2F%2f", nil,
-                    { ["content-length"] = "0" }), "DESYNC" },
-    [10029] = { get("/", "t___x[e%76%61l]=%30%3c"), "EVAL_ARG" },
-    [10034] = { post(AJAX, "action=rocket_beacon&rocket_beacon_nonce=ab&url=https://", { ["content-length"] = "200" }), "OVERSIZE" },
-    [10043] = { get("/ajax/renderx/y", "text=1&x=((1).(2)^1)(3)"), "PAYLOAD" },
-  }) do HIT[id] = { t[1], t[2], "", t[2] } end
-  -- uploads and multipart bodies; { a part's name, its file's name, its content }
-  local function parts(uri, args, list)
-    local b = {}
-    for _, p in ipairs(list) do
-      b[#b + 1] = "--x\r\nContent-Disposition: form-data" .. (p[1] and '; name="' .. p[1] .. '"' or "")
-        .. (p[2] and '; filename="' .. p[2] .. '"' or "") .. "\r\n\r\n" .. p[3] .. "\r\n"
+  local COUNTS = { -- the window's key, its seconds, the limit's key, how many, the tag, a request
+    [501] = { "auth_window_sec", 20, "auth_burst_threshold", 8, "AUTH_WP_LOGIN", "POST" },
+    [502] = { "auth_wp_login_head_window_sec", 20, "auth_wp_login_head_threshold", 3, "AUTH_WP_LOGIN_HEAD", "HEAD" },
+    [512] = { "xmlrpc_post_window_sec", 60, "xmlrpc_post_threshold", 6, "AUTH_WP_XMLRPC_POST_BURST", "POST" },
+  }
+  for id, t in pairs(COUNTS) do
+    local s = "rule " .. id .. "'s count: "
+    local answer = { hits = { { id, t[5], "" } } }
+    local function one(more)
+      local c = { uri = "/x", method = t[6] }
+      for k, v in pairs(more or {}) do c[k] = v end
+      return ask(c, answer)
     end
-    b = table.concat(b) .. "--x--\r\n"
-    return { uri = uri, args = args, method = "POST", body = b,
-             headers = { ["content-type"] = "multipart/form-data; boundary=x", ["content-length"] = tostring(#b) } }
-  end
-  local function json(uri, body)
-    return { uri = uri, method = "POST", body = body,
-             headers = { ["content-type"] = "application/json", ["content-length"] = tostring(#body) } }
-  end
-  local CART = '{"cartItem":{"product_option":{"custom_options":[{"file_info":{"base64_encoded_data":"R0"}}]}}}'
-  for id, t in pairs({
-    [10001] = { post("/wp-content/plugins/simple-file-list/ee-file-engine.php", "eeFileAction=Rename|a.php"), "RENAME_TO_PHP" },
-    [10002] = { parts("/index.php", "option=com_jce", { { "task", nil, "profiles.import" }, { "f", "a.php", "" } }), "PROFILE_IMPORT" },
-    [10003] = { parts(AJAX, "", { { "action", nil, "nf_fu_upload" }, { "image_jpg", nil, "../a" } }), "TRAVERSAL" },
-    [10014] = { parts("/", "option=com_sppagebuilder&task=asset.uploadFont", { { "f", "a.php", "" } }), "PHP_FILENAME" },
-    [10016] = { parts(AJAX, "", { { "action", nil, "elementor_pro_forms_send_form" }, { "f", "a.phtml", "" } }), "UPLOAD_PHP" },
-    [10021] = { parts("/", "", { { "a" .. ("["):rep(33), nil, "1" } }), "NESTING" },
-    [10022] = { { uri = "/", method = "POST", no_body_length = true,
-                  headers = { ["content-type"] = "multipart/form-data; boundary=x" } }, "NO_CL" },
-    [10024] = { parts("/", "", { { "PHP_SESSION_UPLOAD_PROGRESS", nil, "1" } }), "NO_REFERER" },
-    [10027] = { json("/rest/V1/guest-carts/a/items", CART), "FILE_INFO" },
-    [10028] = { json("/rest/V1/orders", CART), "XML_ENTITY" },
-    [10031] = { post("/", "aa\15\1SCRIPT_FILENAMEb"), "FCGI_PARAMS" },
-    [10033] = { parts("/", "", { { nil, nil, ("y"):rep(10) } }), "GARBLED_STOP", "GARBLED_STOP:rest=900", 900 },
-    [10038] = { json("/rest/V1/guest-carts/a/estimate", '{"address":{"sourceData":1}}'), "SOURCE_DATA" },
-    [10039] = { parts("/customer/address_file/upload", "", { { "a", "sess_a", "x" } }), "SESSION_FILE" },
-    [10040] = { parts("/", "", { { "a", "sess_a", 'x|O:3:"abc":0:{}' } }), "OTHER_ROUTE" },
-    [10041] = { parts("/customer/address_file/upload", "", { { "a", "a.txt", 'x|O:3:"abc":0:{}' } }), "SESSION_OBJECT" },
-    [10044] = { parts(AJAX, "", { { "action", nil, "add_custom_font" }, { "f", "a.zip", "" } }), "ANON" },
-  }) do HIT[id] = { t[1], t[2], "", t[3] or t[2], t[4] } end
-  local function facts(line)
-    local c = post("/", "a=1")
-    c.body_facts_line = line
-    return c
-  end
-  local function rpc(name) return { uri = "/xmlrpc.php", method = "POST", headers = {},
-    body = "<methodCall><methodName>" .. name .. "</methodName></methodCall>" } end
-  -- the engine's tag, the twin's words, the number
-  for id, t in pairs({
-    [337] = { { uri = "/", ip = PROXY, peer = PROXY, headers = { ["cf-worker"] = "a.dev" } }, "NOCLIENT", "NOCLIENT:CFW", 1 },
-    [418] = { (facts("enc=mp n=1 past=1 pm=1 F:a:.jpg:image/jpeg:other:70000!php_tag+past_php_tag+sg_get+past_sg_get")), "PAST_PHP_TAG_FILE" },
-    [419] = { (facts("enc=mp n=1 F:a:.php:image/jpeg:jpeg:70000~mm")), "DISGUISE" },
-    [420] = { (facts("enc=mp n=1 glued=1 F:a:.jpg:image/jpeg:jpeg:70000")), "GLUED" },
-    [501] = { post("/wp-login.php", "log=a&pwd=b"), "AUTH_WP_LOGIN" },
-    [502] = { { uri = "/wp-login.php", method = "HEAD", headers = VIEW }, "AUTH_WP_LOGIN_HEAD", "AUTH_WP_LOGIN_HEAD:COUNTS" },
-    [510] = { rpc("system.multicall"), "AUTH_WP_XMLRPC_MULTICALL" },
-    [511] = { rpc("pingback.ping"), "AUTH_WP_XMLRPC_PINGBACK", "AUTH_WP_XMLRPC_PINGBACK:REAL", 1 },
-    [512] = { rpc("wp.getUsersBlogs"), "AUTH_WP_XMLRPC_POST_BURST" },
-    [531] = { { uri = "/", args = "add_to_wishlist=9", headers = { ["user-agent"] = "Mozilla/5.0 musical_ly" } }, "NO_REFERER",
-              "NO_REFERER+IN_APP", 1 },
-  }) do HIT[id] = { t[1], t[2], "", t[3] or t[2], t[4] } end
-  HIT[10020] = { copy(HIT[10018][1]), "LOSTPASSWORD", "", "LOSTPASSWORD" }
-  HIT[10020][1].cookie = LOGIN
-end
-local function counts(id)
-  local c, out = req._sum[id] or {}, {}
-  for _, k in ipairs({ "agree", "other_tag", "lua_only", "native_only", "nr", "not_run", "decided" }) do
-    if c[k] then out[#out + 1] = k .. c[k] end
-  end
-  return table.concat(out, " ")
-end
--- of a rule without a twin only the engine's word and the reason are of use: SAYS, at the end
-local SAID = {}
-for _, id in ipairs(GONE) do SAID[id], HIT[id] = HIT[id], nil end
-for id, t in pairs(HIT) do
-  local clean = { uri = "/a", headers = {} }
-  -- the first of those that count is no hit yet
-  local first = (id == 501 or id == 502 or id == 512) and "none" or "logonly"
-  local function one(c, answer)
+    local function key(client, ms) return id .. " " .. t[5] .. " " .. client .. " " .. ms end
     fresh()
     set_only({ id })
-    local n = #logged
-    local _, _, _, r = ask(copy(c), answer) -- the action
-    local l = lines("kind=waf_parity rule=" .. id .. " ", n)
-    return counts(id), #l, r, l[1]
+    for i = 1, t[4] + 2 do
+      local _, r = one()
+      check(r == (i >= t[4] and "WAF_AUTH_BURST:" .. t[5] or nil), s .. "at " .. i .. ": " .. tostring(r))
+    end
+    check(rated[key("192.0.2.1", t[2] * 1000)] == t[4] + 2 and rated.n == t[4] + 2, s .. "each one counted once, for its client and window")
+    -- an IPv6 client is its /64
+    fresh()
+    for i = 1, t[4] do check((one({ ip = "2001:db8:1:2::" .. i }) == true) == (i == t[4]), s .. "the /64 at " .. i) end
+    check(rated[key("2001:db8:1:2::/64", t[2] * 1000)] == t[4], s .. "an IPv6 client")
+    check(not one({ ip = "2001:db8:1:3::1" }), s .. "another /64 counts apart")
+    -- as configured; and a value that is none is the default
+    local win, lim = cfg[t[1]], cfg[t[3]]
+    for w, ms in pairs({ [7] = 7000, ["9"] = 9000, [0.2] = 1000, [-5] = 1000, x = t[2] * 1000, [1e9] = 86400000 }) do
+      cfg[t[1]] = w
+      fresh()
+      one()
+      check(rated[key("192.0.2.1", ms)] == 1, s .. "a window of " .. w)
+    end
+    cfg[t[1]] = win
+    for l, at in pairs({ [2] = 2, ["4"] = 4, [1] = 2, x = t[4] }) do -- the first only opens the window
+      cfg[t[3]] = l
+      fresh()
+      local first
+      for i = 1, 12 do if one() and not first then first = i end end
+      check(first == at, s .. "a limit of " .. l .. ": " .. tostring(first))
+    end
+    cfg[t[3]] = lim
+    -- what must not be counted: the owner's switch, the rule off, another rule's request
+    fresh()
+    one({ critical_only = true })
+    ask({ uri = "/x", method = t[6] }, {})
+    waf.set_rule(NAME[id], "disabled")
+    one()
+    waf.set_rule(NAME[id], "logonly")
+    check(rated.n == nil, s .. "counted: " .. tostring(rated.n))
+    one({ ip = "" })
+    check(rated.n == nil, s .. "a client without an address")
+    -- excluded for this site it counts, for the client's other requests, and is no hit here
+    for i = 1, t[4] do check(not one({ skip_rule_ids = { [id] = true } }), s .. "excluded, at " .. i) end
+    check(one(), s .. "and the next one elsewhere is a hit")
   end
-  local s = "rule " .. id
-  local c, n, r = one(t[1], { hits = { { id, t[2], t[3], t[5] } } })
-  check(c == "agree1" and n == 0 and (r or "none") == first and req._sum.clean == nil and req._sum.asked == 1,
-    s .. ", agree: " .. c .. ", " .. n .. " lines, " .. tostring(r))
-  local line
-  c, n, r, line = one(t[1], {})
-  check(c == "lua_only1" and n == 1 and line:find("rule=" .. id .. " lua=" .. t[4] .. " native=- ", 1, true),
-    s .. ", only the Lua: " .. c .. " " .. tostring(line))
-  c, n, r, line = one(clean, { hits = { { id, t[2], t[3], t[5] } } })
-  check(c == "native_only1" and n == 1 and r == nil and line:find("lua=- native=" .. t[4] .. " ", 1, true),
-    s .. ", only the engine: " .. c .. " " .. tostring(line))
-  c, n, r, line = one(t[1], { hits = { { id, "OTHER", "other" } } })
-  check(c == "other_tag1" and n == 1, s .. ", another tag: " .. c)
-  c, n = one(t[1], { nr = { id } })
-  check(c == "nr1" and n == 0, s .. ", not reported: " .. c)
-  c, n = one(clean, {})
-  check(c == "" and n == 0 and req._sum.clean == 1, s .. ", neither: " .. c)
-  -- the twin switched off: it has no answer, and the engine's is no disagreement
-  fresh()
-  set_only({})
-  local _, _, _, act = ask(copy(t[1]), { hits = { { id, t[2], t[3], t[5] } } })
-  check(act == nil and counts(id) == "not_run1", s .. ", its twin off: " .. counts(id))
-  ask(copy(t[1]), {})
-  check(counts(id) == "not_run1" and req._sum.clean == 1,
-    s .. ", off and no hit: " .. counts(id))
-  -- a vhost's exclude: the twin ran, so the two are compared
-  fresh()
-  set_only({ id })
-  local _, reason = ask(setmetatable({ skip_rule_ids = { [id] = true } }, { __index = copy(t[1]) }),
-    { hits = { { id, t[2], t[3], t[5] } } })
-  check(reason == nil and counts(id) == "agree1", s .. ", excluded: " .. counts(id))
-end
-
--- ── The Lua's verdict is the Lua's ───────────────────────────────────────────
-do
-  set_only({})
-  waf.set_rule(NAME[502], "block")
+  -- 501 of a client that reaches us directly: no more than auth_burst_direct_mode; where the
+  -- panel read no body: none, and no count
+  local function login(more)
+    local c, action = { uri = "/wp-login.php", method = "POST" }, nil
+    for k, v in pairs(more or {}) do c[k] = v end
+    fresh()
+    for _ = 1, 8 do action = select(4, ask(c, { hits = { { 501, "AUTH_WP_LOGIN", "" } } })) end
+    return action
+  end
+  set_only({ 501 })
   waf.set_rule(NAME[501], "block")
-  for _, a in ipairs({ {}, { hits = { MOCK } }, { nr = IDS }, { ret = -1 }, { ret = -2 }, { ret = -3 },
-                       { raise = "boom" } }) do
-    fresh()
-    local hit, r, _, action = ask(E(), a)
-    check(hit and r == "WAF_AUTH_BURST:AUTH_WP_LOGIN_NO_UA_REF" and action == "block", "a block stays one: " .. tostring(r))
-    hit, r = ask({ uri = "/a" }, a)
-    check(not hit and r == nil, "a pass stays one: " .. tostring(r))
+  local was = cfg.auth_burst_direct_mode
+  for mode, want in pairs({ challenge_v2 = "challenge_v2", logonly = "logonly", block = "block", oops = "logonly" }) do
+    cfg.auth_burst_direct_mode = mode
+    check(login() == want and login({ peer = "192.0.2.1" }) == want, "501 of a direct client at " .. mode .. ": " .. tostring(login()))
+    check(login({ peer = PROXY }) == "block", "501 of a client behind a proxy")
   end
-  -- 502 blocks and the check ends: 501 has no answer on this request
+  cfg.auth_burst_direct_mode = "disabled"
+  check(login() == nil and rated.n == nil, "501 off for direct clients")
+  cfg.auth_burst_direct_mode = was
+  check(login({ body_unread = true, peer = PROXY }) == nil and rated.n == nil, "501 on a panel port")
+
+  -- 502: a HEAD that is a hit by itself (number 1) is one from the first, and counts all the same
+  set_only({ 502 })
   fresh()
-  ask({ uri = "/wp-login.php", method = "POST", headers = copy(FORM), body = "log=a&pwd=b" }, { hits = { { 501, "AUTH_WP_LOGIN", "" }, MOCK } })
-  check(counts(502) == "agree1" and counts(501) == "not_run1", "after a block: " .. counts(502) .. ", " .. counts(501))
+  check(ask({ uri = "/wp-login.php", method = "HEAD" }, { hits = { { 502, "AUTH_WP_LOGIN_HEAD", "", 1 } } }) and rated.n == 1, "502 by itself")
+  check(ask({ uri = "/wp-login.php", method = "HEAD", critical_only = false }, { hits = { { 502, "AUTH_WP_LOGIN_HEAD", "", 1 } } }), "502 by itself again")
+  fresh()
+  check(ask({ uri = "/wp-login.php", method = "POST" }, { hits = { { 502, "AUTH_WP_LOGIN_NO_UA_REF", "", 1 } } }) and rated.n == nil,
+    "502's POST has nothing to count")
+
+  -- 512 does not count what 511 stops; what 511 lets through, or only names, it does
+  local function pingback(mode, n)
+    fresh()
+    set_only({ 511, 512 })
+    waf.set_rule(NAME[511], mode)
+    ask({ uri = "/xmlrpc.php", method = "POST" }, { hits = { { 511, "AUTH_WP_XMLRPC_PINGBACK", "", n }, { 512, "AUTH_WP_XMLRPC_POST_BURST", "" } } })
+    return rated.n
+  end
+  check(pingback("block", 1) == nil and pingback("challenge", 1) == nil, "a pingback stopped is not counted")
+  check(pingback("logonly", 1) == 1 and pingback("block", 0) == 1, "one let through is, and the words alone")
+
+  -- Jetpack by its words (2) and its address is none of 510 to 512; by its words alone it is
+  for id, t in pairs({ [510] = { "AUTH_WP_XMLRPC_MULTICALL", 2 }, [511] = { "AUTH_WP_XMLRPC_PINGBACK", 3 }, [512] = { "AUTH_WP_XMLRPC_POST_BURST", 2 } }) do
+    set_only({ id })
+    for ip, want in pairs({ ["192.0.64.1"] = false, ["192.0.2.1"] = true }) do
+      fresh()
+      local hit
+      for _ = 1, 6 do hit = ask({ uri = "/xmlrpc.php", ip = ip }, { hits = { { id, t[1], "", t[2] } } }) end
+      check(det.is_jetpack_ip(ip) == not want and (hit == true) == want and (rated.n == 6) == (id == 512 and want), id .. " of Jetpack from " .. ip)
+    end
+  end
 end
 
--- ── How much of a request a twin reads ───────────────────────────────────────
+-- ── No answer, and errors ────────────────────────────────────────────────────
 do
-  -- at another limit the rule whose twin reads to it is asked, not compared, and named under off=
-  local max = cfg.max_scan_len
-  set_only(IDS)
-  for len, want in pairs({ [max] = "lua_only1", [1024] = "", [4096] = "" }) do
-    cfg.max_scan_len = len
-    fresh()
-    ask(copy(HIT[512][1]), {})
-    check(calls == 1 and counts(512) == want, "512 at " .. len .. ": " .. counts(512))
-    local n = #logged
-    now = now + 600
-    ask({ uri = "/b" }, {})
-    local l = lines("kind=waf_request_summary", n)
-    check(l[1] and l[1]:find(" rules=" .. (len == max and #IDS or #IDS - 1) .. " ", 1, true)
-      and l[1]:find(" off=" .. (len == max and "-" or "512") .. " ", 1, true), "off= at another limit: " .. tostring(l[1]))
-  end
-  cfg.max_scan_len = max
-end
-
--- ── An answer that is none, and errors ───────────────────────────────────────
-do
-  set_only(IDS)
-  fresh()
-  ask(E(), { ret = -3 })
-  ask(E(), { ret = -1 })
-  ask(E(), { ret = -2 })
-  check(req._sum.more_headers == 1 and req._sum.no_answer == 2 and req._sum.asked == nil and counts(502) == "",
-    "no answer is not compared")
-
-  -- the check raises: no comparison of a half-run check
-  local real = det.detect_wp_login_probe
-  det.detect_wp_login_probe = function() error("raised in a test") end
-  local ok = pcall(ask, E(), { hits = { MOCK } })
-  det.detect_wp_login_probe = real
-  check(not ok and req._sum.raised == 1 and counts(502) == "", "a check that raised")
-
+  set_only({ 104 })
+  local ENV = { hits = { { 104, "ENV", ".env" } } }
   -- the engine's side raises: a line each, and after three no more questions
   fresh()
   local n = #logged
-  for _ = 1, 5 do ask(E(), { raise = "boom\n\"x\"" }) end
+  for _ = 1, 5 do check(not ask({ uri = "/a" }, { raise = "boom\n\"x\"" }), "an error costs no request") end
   local l = lines("kind=waf_request_error", n)
   check(calls == 3 and #l == 3 and l[1]:find("in=ask err=", 1, true) and l[3]:find(" off=1 err=", 1, true)
     and not l[1]:find("\n", 1, true), "three errors: " .. calls .. " calls, " .. #l .. " lines, " .. tostring(l[3]))
-  l = lines("kind=waf_request_summary", n)
-  check(#l == 1 and l[1]:find(" error=3 spared=0 decided=0$"), "what was counted is written before it stops: " .. tostring(l[1]))
   fresh()
   n = #logged
-  local f = req.RULES[502]
-  req.RULES[502] = function() error("boom") end
-  local _, r = ask({ uri = "/a" }, { hits = { MOCK } })
-  req.RULES[502] = f
-  l = lines("kind=waf_request_error in=ask", n)
-  check(r == nil and #l == 1, "an error in what a hit is in the twin's words: " .. tostring(l[1]))
-  -- in the comparison
-  fresh()
-  n = #logged
-  ask({ uri = "/a" }, {}) -- which rules: read
-  local was = cfg.native_source
-  cfg.native_source = setmetatable({}, { __index = function(_, id) return id == 502 and error("boom") or "shadow" end })
-  _, r = ask(E(), {})
-  cfg.native_source = was
-  l = lines("kind=waf_request_error in=settle", n)
-  check(r and #l == 1, "an error in the comparison: " .. tostring(l[1]))
-end
+  local f = req.RULES[104]
+  req.RULES[104] = function() error("boom") end
+  check(not ask({ uri = "/a" }, ENV) and #lines("kind=waf_request_error in=ask", n) == 1, "an error in the log's words")
+  req.RULES[104] = f
+  check(ask({ uri = "/a" }, ENV), "and the next request is asked")
 
--- ── Which rules a worker compares ────────────────────────────────────────────
-do
-  set_only(IDS)
-  -- the engine left 502 out: its silence is no answer
-  fresh(function(_, _, id) return id ~= 502 and 1 or 0 end)
-  waf.set_rule(NAME[501], "disabled") -- it counts this one
-  ask(E(), {})
-  waf.set_rule(NAME[501], "logonly")
-  check(counts(502) == "" and req._sum.clean == 1, "not loaded: not compared")
-  -- none loaded: one call to tell why. No rule to ask (`cfm edge waf off`, or all left
-  -- out) is edge_health's to say; an engine that has some and cannot name them is ours.
-  for ret, want in pairs({ [-1] = 0, [0] = 1 }) do
-    fresh(function() return 0 end)
-    local n = #logged
-    for _ = 1, 3 do ask(E(), { ret = ret }) end
-    check(calls == 1 and #logged - n == want and #lines("kind=waf_request_off not_loaded=" .. table.concat(IDS, ",") .. " ", n) == want,
-      "no rule loaded, answer " .. ret .. ": " .. calls .. " calls, " .. (#logged - n) .. " lines")
-  end
-  -- none in shadow: no call
-  local was = cfg.native_source
-  for _, src in ipairs({ "lua", {}, { [416] = "shadow", [502] = "lua" } }) do
-    cfg.native_source = src
-    fresh()
-    ask(E(), {})
-    check(calls == 0, "no rule in shadow: " .. calls .. " calls")
-  end
-  cfg.native_source = { [502] = "shadow", [501] = "lua" }
+  -- what a worker has, said once
+  fresh(function(_, _, id) return id == 104 and 0 or id == 410 and 2 or 1 end) -- 2: disabled in the rules file
+  n = #logged
+  ask({ uri = "/a" }, {})
+  ask({ uri = "/a" }, {})
+  l = lines("kind=waf_request_native", n)
+  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_native rules=" .. #IDS - 2 .. " not_run=104", "the line: " .. tostring(l[1]))
   fresh()
-  ask({ uri = "/wp-login.php", method = "POST", headers = copy(FORM), body = "log=a&pwd=b" }, {})
-  check(counts(502) == "lua_only1" and counts(501) == "", "501 at lua: not compared")
-  cfg.native_source = was
+  n = #logged
+  ask({ uri = "/a" }, {})
+  check(logged[n + 1] == "[cfm_waf] kind=waf_request_native rules=" .. #IDS .. " not_run=-", "all of them: " .. tostring(logged[n + 1]))
+  -- no rule: no call, and nothing breaks
+  fresh(function() return 0 end)
+  check(not ask({ uri = "/a" }, ENV) and calls == 0, "no rule loaded: " .. calls)
+  check(next(req.NONE) == nil, "what is no hit is empty")
 end
 
 -- ── No answer, for a reason of ours: counted ─────────────────────────────────
@@ -544,6 +509,20 @@ do
   ask({ uri = "/b", host = "b.gr" }, { raise = "boom\nx" })
   l = lines("what=request", from)
   check(#l == 2 and l[2]:find("boom\\x0Ax host=b.gr uri=/b", 1, true), "the error in one line: " .. tostring(l[2]))
+  -- a login that could not be counted (no store, no room, an engine without the call): it passes
+  for _, no in ipairs({ -1, -2, -3, 0, "none" }) do
+    for id, t in pairs({ [501] = { "AUTH_WP_LOGIN", 0 }, [502] = { "AUTH_WP_LOGIN_HEAD", 0 }, [512] = { "AUTH_WP_XMLRPC_POST_BURST", 0 } }) do
+      set_only({ id })
+      now = now + 3600
+      d.set(d, "wafsilent_log|request", nil)
+      fresh()
+      if no == "none" then req._set(engine, all_loaded, function() return "the request" end, nil) else rate_says = no end
+      local at = #logged
+      for _ = 1, 20 do check(not ask({ uri = "/a", host = "a.gr" }, { hits = { { id, t[1], "", t[2] } } }), id .. " not counted") end
+      check(n("request") == 20 and #lines("why=count=" .. id .. ",rc=" .. (no == "none" and 0 or no) .. " host=a.gr", at) == 1,
+        id .. " not counted (" .. no .. "): " .. n("request") .. " " .. tostring(logged[#logged]))
+    end
+  end
   -- a worker whose start failed never asks: that is no silence of the engine's rules' either
   now = now + 7200
   local broke = true
@@ -554,345 +533,33 @@ do
   fresh()
   ask({ uri = "/a" }, {})
   check(calls == 1 and n("gave_up") == 0, "a new worker asks")
-  -- no engine at all is the check's to say
+  -- no engine at all is edge_health's to say
   req._set(nil)
   ask({ uri = "/a" }, {})
   check(n("request") == 0 and n("gave_up") == 0, "no engine")
+
+  -- What stands behind each rule: 614 where the request brought it about, a count and a line
+  -- where it is ours
+  for _, id in ipairs(IDS) do
+    set_only({ id })
+    waf.set_rule(NAME[id], "block")
+    waf.set_rule("rule_unanswered", "challenge_v2")
+    fresh()
+    now = now + 7200
+    local s = "rule " .. id .. ": "
+    local much = { hits = { { 614, "BUDGET", tostring(id), 1 } }, nr = { id } }
+    local _, r, _, action = ask({ uri = "/x" }, much)
+    check(r == "WAF_UNREAD:BUDGET" and action == "challenge_v2" and n("rules") == 0, s .. "too much to read: " .. tostring(r))
+    check(not ask({ uri = "/x", skip_rule_ids = { [id] = true } }, much), s .. "too much to read, and excluded")
+    local at = #logged
+    d.set(d, "wafsilent_log|rules", nil)
+    check(not ask({ uri = "/x" }, { nr = { id } }) and n("rules") == 1
+      and #lines("kind=waf_no_answer what=rules why=nr=" .. id .. " ", at) == 1, s .. "given up: " .. n("rules"))
+  end
   waf._native_set_loaded(nil)
   ngx.shared = was
-end
 
--- ── The window's line ────────────────────────────────────────────────────────
-do
-  set_only(IDS)
-  waf.set_rule(NAME[501], "disabled") -- it counts these
-  fresh(function(_, _, id) return id ~= 512 and 1 or 0 end)
-  now = 300 * 1000
-  local n = #logged
-  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
-  ask(E(), { hits = { MOCK } })
-  ask(E(), {})
-  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, { ret = -3 })
-  now = now + 299
-  ask({ uri = "/wp-login.php", method = "HEAD", headers = copy(VIEW) }, { hits = { { 502, "AUTH_WP_LOGIN_HEAD", "" } } })
-  check(#lines("waf_request_summary", n) == 0, "nothing before the window ends")
-  now = now + 1
-  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
-  local l = lines("waf_request_summary", n)
-  check(#l == 1 and l[1] == "[cfm_waf] kind=waf_request_summary v=1 window=300 start=300000 rules=" .. #IDS - 1 .. " not_loaded=512"
-    .. " off=501 asked=4 clean=1 more_headers=1 no_answer=0 raised=0 error=0 spared=0 decided=0 r502=2/0/1/0/0/0/0 n502=1/0/0/0/0",
-    "the line: " .. tostring(l[1]))
-  now = now + 900
-  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
-  l = lines("waf_request_summary", n)
-  check(#l == 2 and l[2]:find("start=300300 .* asked=1 clean=1 .* error=0 spared=0 decided=0$"), "the next one starts anew: " .. tostring(l[2]))
-  waf.set_rule(NAME[502], "disabled")
-  now = now + 900
-  ask({ uri = "/a", headers = { ["user-agent"] = BROWSER } }, {})
-  l = lines("waf_request_summary", n)
-  check(l[3] and l[3]:find(" not_loaded=512 off=501,502 asked=1 ", 1, true), "a twin switched off is named: " .. tostring(l[3]))
-end
-
--- a parity line's why= is what the twin read, and at most 30 a minute are written
-do
-  local n, l
-  -- every rule's line: what its twin read, and never a cookie or a credential
-  local WHY = {
-    [501] = "cl= te= ct=application/x-www-form", [502] = "Mozilla", [512] = "cl= te= ct=",
-  }
-  for _, id in ipairs(IDS) do
-    fresh()
-    set_only({ id })
-    local c = copy(HIT[id][1])
-    c.headers = copy(c.headers or {})
-    c.headers.cookie = "sid=S3cret"
-    c.headers.authorization = (c.headers.authorization or "Basic") .. " S3cret"
-    if c.raw_uri then c.raw_uri = c.raw_uri .. "?token=S3cret" end
-    n = #logged
-    ask(c, {})
-    l = lines("kind=waf_parity rule=" .. id .. " ", n)
-    local why = l[1] and l[1]:match(" why=(.*)$")
-    why = why and why:gsub("\\x20", " ")
-    check(#l == 1 and (WHY[id] and why and why:find(WHY[id], 1, true) or not WHY[id] and why == nil),
-      id .. "'s why=: " .. tostring(l[1]))
-    check(#lines("S3cret", n) == 0, id .. ": a secret in the log")
-  end
-  fresh()
-  set_only(IDS)
-  n = #logged
-  for _ = 1, 50 do ask(E(), {}) end
-  check(#lines("rule=502", n) == 30 and counts(502) == "lua_only50", "the cap: " .. #lines("rule=502", n))
-end
-
--- ── The rules that count: the engine's count beside the Lua's ───────────────
-do
-  local function n_of(id)
-    local c, out = req._sum["n" .. id] or {}, {}
-    for _, k in ipairs({ "same", "other", "over", "native_over", "none" }) do if c[k] then out[#out + 1] = k .. c[k] end end
-    return table.concat(out, " ")
-  end
-  for id, t in pairs({ [501] = { "auth_window_sec", "AUTH_WP_LOGIN", 20, 8 }, [502] = { "auth_wp_login_head_window_sec", "AUTH_WP_LOGIN_HEAD", 20, 3 },
-                       [512] = { "xmlrpc_post_window_sec", "AUTH_WP_XMLRPC_POST_BURST", 60, 6 } }) do
-    fresh()
-    set_only({ id })
-    local s, last = "rule " .. id .. "'s count: ", nil
-    local answer = { hits = { { id, t[2], "" } } }
-    for i = 1, t[4] do
-      local _, r = ask(copy(HIT[id][1]), answer)
-      check((r ~= nil) == (i == t[4]), s .. "the Lua's verdict at " .. i)
-    end
-    check(n_of(id) == "same" .. t[4] .. " over1 native_over1" and counts(id) == "agree" .. t[4] and rated[id .. " " .. t[2] .. " 192.0.2.1 " .. t[3] * 1000] == t[4],
-      s .. n_of(id) .. ", " .. counts(id))
-    -- an IPv6 client is its /64
-    ask(setmetatable({ ip = "2001:db8:1:2::9" }, { __index = copy(HIT[id][1]) }), answer)
-    check(rated[id .. " " .. t[2] .. " 2001:db8:1:2::/64 " .. t[3] * 1000] == 1, s .. "an IPv6 client")
-    -- another count, below the threshold and past it; none
-    fresh()
-    for _, c in ipairs({ { 2, "other1" }, { 99, "other2 native_over1" }, { -3, "other2 native_over1 none1" } }) do
-      rate_says = c[1]
-      ask(copy(HIT[id][1]), answer)
-      check(n_of(id) == c[2], s .. c[1] .. ": " .. n_of(id))
-    end
-    rate_says = nil
-    local from = #logged
-    now = now + 600
-    ask({ uri = "/a" }, {})
-    last = lines("waf_request_summary", from)[1]
-    check(last and last:find(" r" .. id .. "=3/0/0/0/0/0/0 n" .. id .. "=0/2/0/1/1$"), s .. tostring(last))
-    -- the operator's own window
-    local was = cfg[t[1]]
-    cfg[t[1]] = 7
-    fresh()
-    ask(copy(HIT[id][1]), answer)
-    check(rated[id .. " " .. t[2] .. " 192.0.2.1 7000"] == 1, s .. "the window as configured")
-    cfg[t[1]] = was
-    -- only what both sides say counts, and nothing where nothing may
-    fresh()
-    ask(copy(HIT[id][1]), {})
-    ask({ uri = "/a" }, answer)
-    ask(setmetatable({ critical_only = true }, { __index = copy(HIT[id][1]) }), answer)
-    check(rated.n == nil and n_of(id) == "", s .. "counted: " .. tostring(rated.n))
-    -- the comparison switched off, or not one: nothing is counted
-    fresh()
-    local src = cfg.native_source[id]
-    cfg.native_source[id] = "lua"
-    set_only({ id, id == 502 and 501 or 502 })
-    ask(copy(HIT[id][1]), answer)
-    check(calls == 1 and rated.n == nil and n_of(id) == "", s .. "its comparison off: " .. tostring(rated.n))
-    cfg.native_source[id] = src
-    set_only({ id })
-    -- an engine without the call
-    req._set(engine, all_loaded, function() end)
-    ask(copy(HIT[id][1]), answer)
-    check(counts(id) == "agree1" and n_of(id) == "", s .. "an older engine")
-  end
-  -- 512 does not count what 511 stops, and the engine is not asked to
-  fresh()
-  set_only({ 511, 512 })
-  waf.set_rule(NAME[511], "block")
-  req._set(engine, function() return 1 end, function() return "the request" end, rate) -- 511 too
-  local pingback = { hits = { { 511, "AUTH_WP_XMLRPC_PINGBACK", "", 1 }, { 512, "AUTH_WP_XMLRPC_POST_BURST", "" } } }
-  ask(copy(SAID[511][1]), pingback)
-  check(counts(511) == "decided1" and counts(512) == "not_run1" and rated.n == nil, "a pingback stopped: " .. counts(512))
-  -- Jetpack by its words and its address is none of 512's; by its words alone it is
-  for _, id in ipairs({ 512 }) do
-    for ip, want in pairs({ ["192.0.64.1"] = "", ["192.0.2.1"] = "agree1" }) do
-      fresh()
-      set_only({ id })
-      ask(setmetatable({ ip = ip, args = "for=jetpack" }, { __index = copy(HIT[id][1]) }),
-        { hits = { { id, HIT[id][2], "", 2 } } })
-      check(det.is_jetpack_ip(ip) == (want == "") and counts(id) == want, id .. " of Jetpack from " .. ip .. ": " .. counts(id))
-    end
-  end
-end
-
--- ── At "native": what a clean answer spares ─────────────────────────────────
-do
-  local was = cfg.native_source
-  local function sources(src, but)
-    cfg.native_source = {}
-    for _, id in ipairs(IDS) do cfg.native_source[id] = src end
-    for id, s in pairs(but or {}) do cfg.native_source[id] = s end
-  end
-  -- the modes a rule's twin needs to run, and to be the one that answers
-  local function only(id) set_only({ id }) end
-  -- a request its twin hits: how many times until the Lua says so (those that count)
-  local function lua_says(id, answer, more)
-    local reason
-    for _ = 1, (id == 501 or id == 502 or id == 512) and 8 or 1 do
-      local c = copy(HIT[id][1])
-      for k, v in pairs(more or {}) do c[k] = v end
-      local hit, r = ask(c, answer)
-      reason = hit and r or reason
-    end
-    return reason ~= nil
-  end
-  local function start_line(n) return (lines("kind=waf_request_native", n)[1] or ""):gsub("^%[cfm_waf%] kind=waf_request_native ", "") end
-
-  for _, id in ipairs(IDS) do
-    local s = "rule " .. id .. " at native, "
-    only(id)
-    -- the engine says clean of a request the twin would hit: the twin did not run. So its
-    -- guard is there, and is its own (the next case).
-    sources("native")
-    fresh()
-    local n = #logged
-    check(not lua_says(id, {}) and req._sum.spared == req._sum.asked and req._sum.clean == req._sum.asked and counts(id) == "",
-      s .. "a clean answer: " .. counts(id) .. " spared=" .. tostring(req._sum.spared))
-    check(start_line(n) == "spared=" .. table.concat(IDS, ",") .. " kept=-", s .. "the line: " .. start_line(n))
-    -- every rule but it is spared: it answers
-    sources("native", { [id] = "shadow" })
-    fresh()
-    n = #logged
-    check(lua_says(id, {}) and counts(id):find("^lua_only%d+$") and req._sum.spared == req._sum.asked, s .. "but it: " .. counts(id))
-    check(start_line(n):match(" kept=(.*)$") == "-", s .. "but it, kept: " .. start_line(n))
-    -- it alone at native
-    sources("shadow", { [id] = "native" })
-    fresh()
-    n = #logged
-    lua_says(id, {})
-    check(counts(id) == "", s .. "it alone: " .. counts(id))
-    check(start_line(n) == "spared=" .. id .. " kept=-", s .. "it alone: " .. start_line(n))
-    -- another rule's hit, or one this Lua does not know, or another that could not be
-    -- reported: of this one the engine says nothing, and its twin is not asked
-    sources("native")
-    local other = id == 502 and 501 or 502
-    for what, a in pairs({ ["another's hit"] = { hits = { { other, "X", "" } } }, ["another not reported"] = { nr = { other } },
-                           ["a rule this Lua does not know"] = { hits = { { 99999, "X", "" } } } }) do
-      fresh()
-      check(not lua_says(id, a) and counts(id) == "" and (req._sum.spared or 0) == 0 and req._sum.decided == req._sum.asked, s .. what .. ": " .. counts(id))
-    end
-    -- the engine has no answer: the twin
-    for what, a in pairs({ ["not reported"] = { nr = { id } }, ["no rules"] = { ret = -1 }, ["a bad call"] = { ret = -2 },
-                           ["more headers"] = { ret = -3 }, ["an error"] = { raise = "x" } }) do
-      fresh()
-      check(lua_says(id, a) and req._sum.spared == nil, s .. what)
-    end
-    fresh(function(_, _, x) return x ~= id and 1 or 0 end)
-    n = #logged
-    check(lua_says(id, {}), s .. "not loaded")
-    check(start_line(n):match(" kept=(.*)$") == tostring(id), s .. "not loaded: " .. start_line(n))
-  end
-
-  -- A hit is the engine's to say. Of each rule's request: check()'s answer with every detector
-  -- of the Lua switched off is the one the twin gives, at every mode, down to the list of hits.
-  do
-    local function show(c, answer, native)
-      sources(native and "native" or "shadow")
-      fresh()
-      local out
-      for _ = 1, c.times or 1 do
-        local got = { ask(copy(c), answer) }
-        local hits = {}
-        for _, h in ipairs(got[5] or {}) do
-          hits[#hits + 1] = h.waf_rule_id .. " " .. h.reason .. " " .. h.action .. " " .. tostring(h.ttl)
-        end
-        out = tostring(got[2]) .. " | " .. tostring(got[3]) .. " | " .. tostring(got[4]) .. " | " .. tostring(got[6])
-          .. " | " .. table.concat(hits, "; ")
-      end
-      return out
-    end
-    local on = {}
-    for k, f in pairs(det) do if type(f) == "function" and k:find("^detect_") then on[k] = f end end
-    local function twins(yes)
-      for k, f in pairs(on) do
-        det[k] = yes and f or function() error("the twin ran: " .. k, 0) end
-      end
-    end
-    for _, id in ipairs(IDS) do
-      local c, h = copy(HIT[id][1]), HIT[id]
-      c.times = (id == 501 or id == 502 or id == 512) and 8 or 1
-      for _, mode in ipairs({ "logonly", "challenge", "challenge_v2", "block" }) do
-        only(id)
-        waf.set_rule(NAME[id], mode)
-        local want = show(c, {}, false)
-        twins(false)
-        local said = { { id, h[2], h[3], h[5] } }
-        local got = show(c, { hits = said }, true)
-        twins(true)
-        check(want:find("WAF_", 1, true) and got == want, "rule " .. id .. " decided at " .. mode .. ":\n  twin   " .. want .. "\n  engine " .. got)
-        check(counts(id):find("^decided%d+$"), "rule " .. id .. " decided: " .. counts(id))
-      end
-    end
-    -- where the vhost excludes the rule, or its owner switched the WAF off, a hit is none here too
-    sources("native")
-    only(502)
-    fresh()
-    check(not ask({ uri = "/a", skip_rule_ids = { [502] = true } }, { hits = { MOCK } }), "excluded")
-    only(501)
-    waf.set_rule("rule_wp_login_burst", "block")
-    fresh()
-    check(not ask({ uri = "/a", critical_only = true }, { hits = { { 501, "AUTH_WP_LOGIN", "" } } }), "critical_only")
-    only(502)
-    fresh()
-    waf.set_rule(NAME[502], "disabled")
-    check(not ask({ uri = "/a" }, { hits = { MOCK } }), "switched off here")
-  end
-
-  -- an engine that cannot count: the rules that count keep their twins
-  only(512)
-  req._set(engine, all_loaded, function() return "the request" end, nil)
-  dict, calls = new_dict(), 0
-  local kept = 0
-  for _ = 1, 8 do if ask(copy(HIT[512][1]), { hits = { { 512, "AUTH_WP_XMLRPC_POST_BURST", "" } } }) then kept = kept + 1 end end
-  check(kept > 0 and (req._sum.error or 0) == 0, "no count in the engine: the Lua's, " .. kept)
-
-  -- every mode that check() acts on is one here
-  for _, mode in ipairs({ "logonly", "challenge", "challenge_v2", "challenge_click", "block" }) do
-    check(waf.set_rule(NAME[502], mode) and req.ON[mode], "a mode this module does not know: " .. mode)
-  end
-  local n, seen = nil, {}
-  set_only({ 502, 512 })
-  fresh()
-  for _ = 1, 32 do ask(copy(HIT[512][1]), { hits = { { 512, "AUTH_WP_XMLRPC_POST_BURST", "" } } }) end
-  check(rated[next(rated) == "n" and next(rated, "n") or next(rated)] == 32 and counts(512) == "decided32", "each one counted: " .. counts(512))
-  -- the engine cannot count (no store, no room for the client): the Lua does
-  for _, no in ipairs({ -1, -2, -3 }) do
-    for _, id in ipairs({ 501, 502, 512 }) do
-      only(id)
-      rate_says = nil
-      fresh()
-      rate_says = no
-      local first
-      for i = 1, 40 do
-        if ask(copy(HIT[id][1]), { hits = { { id, HIT[id][2], "", HIT[id][5] } } }) and not first then first = i end
-      end
-      sources("lua")
-      fresh()
-      local want
-      for i = 1, 40 do if ask(copy(HIT[id][1]), {}) and not want then want = i end end
-      sources("native")
-      check(want and first == want, id .. " with no count (" .. no .. "): the Lua's, at " .. tostring(want) .. ": " .. tostring(first))
-    end
-  end
-  rate_says = nil
-
-  -- one clean answer in 64 runs the twins as well
-  sources("native")
-  set_only({ 502 })
-  fresh()
-  n = #logged
-  local at = {}
-  for i = 1, 130 do if ask(E(), {}) then at[#at + 1] = i end end
-  check(table.concat(at, ",") == "64,128" and counts(502) == "lua_only2" and req._sum.spared == 128 and req._sum.asked == 130,
-    "the sample: " .. table.concat(at, ",") .. ", " .. counts(502))
-  check(#lines("kind=waf_request_native", n) == 1, "the rules spared, once")
-  -- and it is the clean ones that are counted
-  fresh()
-  at = {}
-  for i = 1, 130 do if ask(E(), i % 2 == 1 and { nr = { 502 } } or {}) and i % 2 == 0 then at[#at + 1] = i end end
-  check(table.concat(at, ",") == "128", "the sample, of the clean: " .. table.concat(at, ","))
-
-  -- hits that a gate of the Lua's sets aside are none
-  fresh()
-  set_only({ 502 })
-  local low = { hits = { { 201, "UA_CURL", "curl", 2 } } }
-  check(not ask(E(), low) and req._sum.spared == 1 and req._sum.clean == 1, "a score below the threshold")
-  low.hits[2] = { 501, "UA_X", "x" }
-  check(not ask(E(), low) and req._sum.spared == 1 and req._sum.decided == 1, "and beside a hit of a rule that is off")
-
-
-  -- 614: a rule that acts could not be asked, and the engine says it was the request
+  -- 614 itself
   fresh()
   set_only({ 502 })
   waf.set_rule(NAME[502], "block")
@@ -913,216 +580,18 @@ do
   waf.set_rule(NAME[502], "logonly")
   check(unread(SPENT) == "", "the rules log only on this node")
 
-  -- another limit here than the engine's: those that read to it keep their twins
-  local max = cfg.max_scan_len
-  cfg.max_scan_len = 4096
-  fresh()
-  n = #logged
-  set_only({ 512, 502 })
-  check(lua_says(512, {}) and not lua_says(502, {}), "another max_scan_len")
-  l = start_line(n)
-  check(l:match("kept=(%S+)") == "512", "another max_scan_len: " .. l)
-  cfg.max_scan_len = max
-
-  -- a check that raises is no comparison, and no engine is no native
-  fresh()
-  req._set(nil)
-  n = #logged
-  check(lua_says(502, {}) and lua_says(502, {}), "without the engine")
-  check(#lines("kind=waf_request_native", n) == 1 and start_line(n) == "spared=- kept=" .. table.concat(IDS, ",")
-    .. " not_run=" .. GONE_IDS, "without the engine, the line: " .. start_line(n))
-  cfg.native_source = "lua"
-  fresh()
-  check(lua_says(502, {}) and calls == 0, "every rule the Lua's")
-  cfg.native_source = was
-  check(next(req.NONE) == nil, "what spares nothing is empty")
+  waf.set_rule("rule_unanswered", "disabled")
 end
 
--- ── The rules without a Lua twin (ALONE) ─────────────────────────────────────
+-- ── The gates and the order that are check()'s ───────────────────────────────
 do
-  local gone = GONE
-  -- the engine's tag, value; the reason; the number
-  local SAYS = {
-    [104] = { "ENV", ".env", "WAF_SECRET_FILE:ENV" }, [336] = { "UA_NEMESIIS", "nemesiis", "WAF_SCANNER_UA:UA_NEMESIIS" },
-    [410] = { "PATH", "shell.php", "WAF_WEBSHELL:PATH:shell.php" }, [413] = { "PATH", "c99.php", "WAF_WEBSHELL:PATH:c99.php" },
-    [602] = { "IP_HOST", "192.0.2.7", "WAF_IP_HOST" },
-    [612] = { "NO_FETCH_META_NO_ACCEPT_LANG", "", "WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG" },
-  }
-  -- of the second group: what stands in front of the tag as CFM words it (SAID), or all of the reason
-  for id, front in pairs({ [102] = "WAF_LONG_PATH:", [201] = "WAF_BAD_UA:", [202] = "WAF_UA_QUOTED:", [308] = "WAF_SHELLSHOCK:",
-    [321] = "WAF_PROXY_HDR:", [411] = "WAF_WEBSHELL:", [603] = "WAF_HEADER_VULN:", [604] = "WAF_CT_ANOMALY:",
-    [607] = "WAF_EXPLOIT_METHOD:", [608] = "WAF_HTTP_SMUGGLING:", [609] = "WAF_HEADER_FLOOD:", [613] = "WAF_CT_ANOMALY:",
-    [306] = "WAF_SERIALIZE:", [310] = "WAF_CMD_PARAM:", [312] = "WAF_CMD_PAYLOAD:", [313] = "WAF_CMD_PAYLOAD:",
-    [314] = "WAF_CMD_PAYLOAD:", [315] = "WAF_CMD_PAYLOAD:", [316] = "WAF_CMD_PAYLOAD:", [317] = "WAF_CMD_PAYLOAD:",
-    [339] = "WAF_CMD_PAYLOAD:", [332] = "WAF_RCE:PHP_ARGS_", [334] = "WAF_SQLI_SHAPE:", [335] = "WAF_PROBE:",
-    [303] = "WAF_JS_PROTO:", [304] = "WAF_B64_INJECT:", [305] = "WAF_PHP_WRAPPER:", [318] = "WAF_SUPERGLOBAL:",
-    [322] = "WAF_RCE:REVERSE_SHELL:", [323] = "WAF_RCE:PERSISTENCE:", [324] = "WAF_RCE:ROOTKIT:", [325] = "WAF_RCE:LOLBIN:",
-    [326] = "WAF_RCE:JAVA_DESERIALIZE:", [327] = "WAF_RCE:COINMINER:", [328] = "WAF_CVE:LOG4SHELL:",
-    [329] = "WAF_RCE:PHP_OBJECT_INJECTION:", [330] = "WAF_XSS_BODY:", [331] = "WAF_RCE:SHELL_", [338] = "WAF_B64_INJECT:",
-    [440] = "WAF_BACKDOOR:PLUGIN_CMD:", [605] = "WAF_CRLF:", [606] = "WAF_HTTP_SMUGGLING:", [701] = "WAF_SSRF:",
-    [702] = "WAF_C2:TUNNEL:", [337] = "WAF_CF_NOCLIENT:", [530] = "WAF_CART_CRAWL:", [801] = "WAF_DEBUG_TOGGLE:", [103] = "WAF_TRAVERSAL:",
-    [10001] = "WAF_CVE:CVE_2025_34085:SIMPLE_FILE_LIST:", [10002] = "WAF_CVE:CVE_2026_48907:JOOMLA_JCE:",
-    [10003] = "WAF_CVE:CVE_2026_0740:NINJA_FORMS:", [10004] = "WAF_CVE:CVE_2024_28000:LITESPEED_CACHE:",
-    [10005] = "WAF_CVE:CVE_2015_1579:REVSLIDER:", [10006] = "WAF_CVE:CVE_2026_5032:W3TC:",
-    [10007] = "WAF_CVE:CVE_2025_11833:POST_SMTP:", [10008] = "WAF_CVE:CVE_2026_6279:FUSION_BUILDER:",
-    [10009] = "WAF_CVE:CVE_2026_8206:KIRKI:", [10010] = "WAF_CVE:CVE_2025_23921:GF_MULTI_UPLOADER:",
-    [10011] = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_", [10012] = "WAF_CVE:CVE_2023_28121:WOOCOMMERCE_PAYMENTS:",
-    [10013] = "WAF_CVE:CVE_2026_4020:GRAVITY_SMTP:", [10014] = "WAF_CVE:CVE_2026_48908:SPPAGEBUILDER:",
-    [10016] = "WAF_CVE:CVE_2026_32475:ELEMENTOR_PRO:", [10017] = "WAF_CVE:CVE_2026_87902:WORDPRESS:",
-    [10018] = "WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:", [10019] = "WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:",
-    [10020] = "WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:", [10021] = "WAF_CVE:CVE_2026_109618:PHP:",
-    [10022] = "WAF_CVE:CVE_2026_109618:PHP:", [10023] = "WAF_CVE:CVE_2026_109619:PHP:", [10024] = "WAF_CVE:CVE_2026_109619:PHP:",
-    [10025] = "WAF_CVE:CVE_2026_1844:PIXELYOURSITE:", [10026] = "WAF_CVE:CVE_2026_1844:PIXELYOURSITE:",
-    [10027] = "WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:", [10028] = "WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:",
-    [10029] = "WAF_CVE:CVE_2026_67282:FABRIK:", [10030] = "WAF_CVE:CVE_2018_7600:DRUPAL:",
-    [10031] = "WAF_CVE:CVE_2026_129289:PHP:", [10032] = "WAF_CVE:CVE_2026_129496:PHP:", [10033] = "WAF_CVE:CVE_2026_129289:PHP:",
-    [10034] = "WAF_CVE:CVE_2026_125812:WP_ROCKET:", [10036] = "WAF_CVE:CVE_2025_6389:SNEEIT:",
-    [10037] = "WAF_CVE:CVE_2023_23752:JOOMLA:", [10038] = "WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:",
-    [10039] = "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:", [10040] = "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:",
-    [10041] = "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:", [10042] = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_",
-    [10043] = "WAF_CVE:CVE_2026_61511:VBULLETIN:", [10044] = "WAF_CVE:CVE_2021_25094:TATSU:",
-    [10045] = "WAF_CVE:CVE_2026_154967:YOOTHEME:",
-    [418] = "WAF_PHP_WEBSHELL_BODY:FACTS_", [419] = "WAF_UPLOAD_CONTENT:FACTS_", [420] = "WAF_UPLOAD_CONTENT:FACTS_" }) do
-    SAYS[id] = { SAID[id][2], SAID[id][3], front .. SAID[id][4], SAID[id][5] }
-  end
-  SAYS[101], SAYS[302], SAYS[320] = { "TRAVERSAL", "", "WAF_TRAVERSAL" }, { "XSS", "", "WAF_XSS" }, { "RCE", "", "WAF_RCE" }
-  SAYS[301], SAYS[309] = { "SQLI", "", "WAF_SQLI" }, { "SQLI_LEXICAL", "", "WAF_SQLI_LEXICAL" }
-  SAYS[319], SAYS[601] = { "SQLI_UNION_VARIANT", "", "WAF_SQLI_UNION_VARIANT" }, { "CTRL_CHARS", "", "WAF_CTRL_CHARS" }
-  SAYS[307] = { "XXE_SYSTEM", "", "WAF_XXE:XXE_SYSTEM", 1 }
-  SAYS[333] = { "BASE64", "", "WAF_RCE:PHP_OBJECT_INJECTION:BASE64:WP_LOGGED_IN" }
-  SAYS[510] = { "AUTH_WP_XMLRPC_MULTICALL", "", "WAF_AUTH_BURST:AUTH_WP_XMLRPC_MULTICALL" }
-  SAYS[511] = { "AUTH_WP_XMLRPC_PINGBACK", "", "WAF_AUTH_BURST:AUTH_WP_XMLRPC_PINGBACK", 1 }
-  SAYS[531] = { "NO_REFERER", "", "WAF_WISHLIST_CRAWL:NO_REFERER" }
-  local WITH = { [613] = 604, [333] = 329 } -- 613 stands down with 604, 333 is never stronger than 329
-  local was = cfg.native_source
-  local function start(loaded)
-    req._set(engine, loaded or function() return 1 end, function() return "the request" end, rate)
-    rated, dict = {}, new_dict()
-    calls, now = 0, now + 60000
-  end
-  for _, src in ipairs({ "native", "shadow", "lua", "the word lua" }) do
-    if src == "the word lua" then cfg.native_source = "lua"
-    else
-      cfg.native_source = {}
-      for id in pairs(req.RULES) do cfg.native_source[id] = src end
-    end
-    for _, id in ipairs(gone) do
-      local t = SAYS[id]
-      local function X(more) -- 418 to 420 are of a POST with a body
-        local c = id >= 418 and id <= 420 and { uri = "/x", method = "POST", body = "a=1", headers = {} } or { uri = "/x" }
-        for k, v in pairs(more or {}) do c[k] = v end
-        return c
-      end
-      check(t and NAME[id] and req.RULES[id], "rule " .. id .. " has a case here")
-      set_only({ id, WITH[id] })
-      waf.set_rule(NAME[id], "block")
-      if WITH[id] == 329 then waf.set_rule(NAME[329], "block") end
-      start()
-      local at = "rule " .. id .. ", others at " .. src .. ": "
-      -- every request, the compared ones among them (one with a hit in HIT_SAMPLE)
-      local n, other = 0, 0
-      for _ = 1, 40 do
-        local hit, r, _, action, _, rid = ask(X(), { hits = { { id, t[1], t[2], t[4] } } })
-        if hit and r == t[3] and rid == id and action == (t[1]:find("IN_APP") and "logonly" or "block") then n = n + 1 else other = r end
-      end
-      check(n == 40 and counts(id) == "decided40", at .. n .. " of 40, " .. counts(id) .. " " .. tostring(other))
-      check(#lines("kind=waf_parity rule=" .. id .. " ") == 0, at .. "nothing to compare it with")
-      -- and nothing else says it
-      check(not ask(X(), {}), at .. "no hit")
-      check(not ask(X(), { nr = { id } }) and counts(id) == "nr1 decided40", at .. "not reported: " .. counts(id))
-      for _, a in ipairs({ { ret = -1 }, { ret = -2 }, { raise = "x" } }) do check(not ask(X(), a), at .. "no answer") end
-      local more = { hits = { { id, t[1], t[2], t[4] } } }
-      check(not ask(X({ skip_rule_ids = { [id] = true } }), more), at .. "excluded")
-      check((ask(X({ critical_only = true }), more) == true) == (id == 328 or id == 410 or id == 411 or id == 413 or id > 10000), at .. "its owner's switch")
-      waf.set_rule(NAME[id], "disabled")
-      check(not ask(X(), more), at .. "switched off here")
-      start(function() return 0 end)
-      waf.set_rule(NAME[id], "block")
-      check(not ask(X(), {}), at .. "not loaded")
-    end
-  end
-  -- the line that says what this worker has
-  cfg.native_source = {}
-  for id in pairs(req.RULES) do cfg.native_source[id] = "native" end
-  local n = #logged
-  start(function(_, _, id) return id ~= 104 and 1 or 0 end)
-  ask({ uri = "/x" }, {})
-  local l = lines("kind=waf_request_native", n)[1] or ""
-  check(l:find(" kept=- alone=" .. GONE_IDS:gsub("104,", "") .. " not_run=104", 1, true), "alone=: " .. l:match("kept=.*"))
-  -- they read as far as the engine does, whatever the Lua's limits are: never left to nobody
-  local len, max = cfg.uri_scan_len, cfg.max_scan_len
-  cfg.uri_scan_len, cfg.max_scan_len = 4096, 1024
-  n = #logged
+  local function start() fresh() end
   start()
-  set_only({ 101 })
-  check(ask({ uri = "/x" }, { hits = { { 101, "TRAVERSAL", "" } } }), "101 at another limit")
-  l = lines("kind=waf_request_native", n)[1] or ""
-  check(l:find(" alone=" .. GONE_IDS .. "$"), "alone= at another limit: " .. (l:match(" alone=.*") or l))
-  cfg.uri_scan_len, cfg.max_scan_len = len, max
-  -- 604 off takes 613 with it, in the summary too
-  n = #logged
-  set_only(GONE)
-  waf.set_rule(NAME[604], "disabled")
-  start()
-  ask({ uri = "/x" }, {})
-  now = now + 900
-  ask({ uri = "/x" }, {})
-  l = (lines("kind=waf_request_summary", n)[1] or ""):match(" off=(%S+)") or "-"
-  check((l .. ","):find(",604,", 1, true) and (l .. ","):find(",613,", 1, true) and not (l .. ","):find(",609,", 1, true), "604 off: " .. l)
-  -- a missing one is not compared, and says nothing
-  start(function(_, _, id) return id ~= 410 and 1 or 0 end)
+  -- 410 not reported, or not loaded, beside 413's hit: that one stands
   set_only({ 410, 413 })
   waf.set_rule(NAME[413], "block")
-  local _, r = ask({ uri = "/x" }, { hits = { { 413, "PATH", "c99.php" } } })
-  check(r == "WAF_WEBSHELL:PATH:c99.php", "413 without 410: " .. tostring(r))
-  -- 410 not reported beside 413's hit: that one stands
-  start()
-  _, r = ask({ uri = "/x" }, { hits = { { 413, "PATH", "c99.php" } }, nr = { 410 } })
+  local _, r = ask({ uri = "/x" }, { hits = { { 413, "PATH", "c99.php" } }, nr = { 410 } })
   check(r == "WAF_WEBSHELL:PATH:c99.php", "413 beside a 410 not reported: " .. tostring(r))
-
-  -- What stands behind them: 614 where the request brought it about, a count and a line where
-  -- it is ours; whatever the others' source is.
-  local d, shared = new_dict(), ngx.shared
-  ngx.shared = { cfm_metrics = d }
-  waf._native_set_loaded(function() return 1 end, function() return 18 end) -- it has 614
-  local function silent() return d.get(d, "wafsilent|rules|" .. math.floor(now / 3600)) or 0 end
-  for _, src in ipairs({ "native", "shadow", "lua", "the word lua" }) do
-    if src == "the word lua" then cfg.native_source = "lua"
-    else
-      cfg.native_source = {}
-      for id in pairs(req.RULES) do cfg.native_source[id] = src end
-    end
-    for _, id in ipairs(gone) do
-      set_only({ id, WITH[id] })
-      waf.set_rule(NAME[id], "block")
-      if WITH[id] == 329 then waf.set_rule(NAME[329], "block") end
-      waf.set_rule("rule_unanswered", "challenge_v2")
-      start()
-      now = now + 7200
-      local at = "rule " .. id .. ", others at " .. src .. ": "
-      local _, r, _, action = ask({ uri = "/x" }, { hits = { { 614, "BUDGET", tostring(id), 1 } }, nr = { id } })
-      check(r == "WAF_UNREAD:BUDGET" and action == "challenge_v2" and silent() == 0, at .. "too much to read: " .. tostring(r))
-      check(not ask({ uri = "/x", skip_rule_ids = { [id] = true } }, { hits = { { 614, "BUDGET", tostring(id), 1 } }, nr = { id } }),
-        at .. "too much to read, and excluded")
-      local n = #logged
-      d.set(d, "wafsilent_log|rules", nil)
-      check(not ask({ uri = "/x" }, { nr = { id } }) and silent() == 1
-        and #lines("kind=waf_no_answer what=rules why=nr=" .. id .. " ", n) == 1, at .. "given up: " .. silent())
-    end
-  end
-  waf.set_rule("rule_unanswered", "disabled")
-  waf._native_set_loaded(nil)
-  ngx.shared = shared
-  -- errors of the comparison end the comparison, not the question
-  cfg.native_source = {}
-  for id in pairs(req.RULES) do cfg.native_source[id] = "native" end
-  start()
-  set_only({ 104 })
-  waf.set_rule(NAME[104], "block")
-  ask({ uri = "/a" }, {})
-  local over = setmetatable({}, { __index = function(_, k) if k == "host" then error("boom") end end })
-  for _ = 1, 5 do req.settle({ hits = setmetatable({}, { __index = function() error("boom") end }), nr = {} }, over, over) end
-  check(ask({ uri = "/x" }, { hits = { { 104, "ENV", ".env" } } }), "after errors of the comparison")
 
   -- a block ends the check where it stands: 602's is early, the held ones' late
   set_only({ 602, 413, 104 })
@@ -1185,16 +654,6 @@ do
     check(a == want, "612 " .. tag .. ": " .. tostring(a))
   end
 
-  -- 510 and 511: Jetpack by its words (2) and its address is none; by its words alone it is
-  for _, id in ipairs({ 510, 511 }) do
-    set_only({ id })
-    for ip, want in pairs({ ["192.0.64.1"] = false, ["192.0.2.1"] = true }) do
-      check(det.is_jetpack_ip(ip) == not want
-        and (ask({ uri = "/xmlrpc.php", ip = ip }, { hits = { { id, SAID[id][2], "", id == 511 and 3 or 2 } } }) == true) == want,
-        id .. " of Jetpack from " .. ip)
-    end
-  end
-
   -- 330: who posts markup is known here only: a login, a CMS's admin pages, a client with
   -- credentials of its own, the site's own page
   set_only({ 330 })
@@ -1248,7 +707,6 @@ do
   package.preload["cfm_panel_hosts"] = function() error("absent") end
   check(disk("webdisk.a.gr"), "nobody to ask")
   package.preload["cfm_panel_hosts"] = nil
-  cfg.native_source = was
 end
 
 if fails > 0 then
