@@ -24,8 +24,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Site Cache: a site may let Complianz' cookies by** (`cfm webtop site-cache set <vhost> --tracking-cookies
   'cmplz_*'`, or the tracking-cookie list in cfm-admin). By default a visitor who answered the consent banner
   passes by the page cache. List it only on a site whose pages are the same whatever the visitor answered
-  (`docs/site-cache-runbook.md` §5 says how to check). Needs the cfm-edge released with it; an older one keeps
-  passing them by.
+  (`docs/site-cache-runbook.md` §3 says how to check). Needs the cfm-edge released with it: where an older one
+  decides (`SITE_CACHE_NATIVE = 1`), it keeps passing them by.
 
 ### Fixed
 - **`cfm webtop site-cache set <vhost> --preset NAME`, or `--auto-purge WHEN`, works on its own**: it answered

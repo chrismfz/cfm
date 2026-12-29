@@ -666,6 +666,9 @@ func siteCacheTrackingNameError(c string) error {
 			return fmt.Errorf("looks like a session / login / cart cookie (contains %q); only analytics identifiers belong here", w)
 		}
 	}
+	if strings.HasPrefix(l, "cmplz") && !strings.HasPrefix(name, siteCacheConsentPrefix) {
+		return errors.New("Complianz' cookies are listed as cmplz_* (or a whole name), in lower case")
+	}
 	for _, p := range siteCacheTrackingSessionPrefixes {
 		if strings.HasPrefix(l, p) && !strings.HasPrefix(name, siteCacheConsentPrefix) {
 			return fmt.Errorf("looks like a session, login or consent cookie (starts with %q); only analytics identifiers belong here", p)

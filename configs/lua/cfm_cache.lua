@@ -1044,8 +1044,8 @@ end
 -- the page cache, because Complianz CAN render a page by the visitor's answer. On
 -- a site where it does not, the operator lists "cmplz_*" (or exact names). Only
 -- an entry that itself starts with cmplz_, only a name spelled as the plugin
--- writes it, never one that also has a session's shape or is on the vhost's
--- auth_cookies. Requests only: a Set-Cookie of one stays the site's own
+-- writes it, never one with a session word (VHOST_TRACKING_SESSION_WORDS, _session,
+-- _sid) or on the vhost's auth_cookies. Requests only: a Set-Cookie of one stays the site's own
 -- (setcookie_vhost_tracking refuses it), so that answer is not stored and the
 -- line reaches the visitor. lname: cookie_key(name).
 local CONSENT_PREFIX = "cmplz_"

@@ -134,15 +134,19 @@ cfm webtop site-cache get <host>
   its session rules, the same session words or the vhost's `--auth-cookies`
   match (`_app*` covers `_app_id`, never `_app_login` or `_app_token`). Changing the list starts the vhost
   from an empty cache (a new generation). `--no-tracking-cookies` clears it.
+  The cfm-admin editor and the micro recipes have the same list as a menu.
 - `--tracking-cookies 'cmplz_*'` (Complianz): a visitor who answered its banner
   carries `cmplz_*` cookies and by default passes by the page cache
   (`auth:cmplz_…` in WHY NOT), because Complianz can render a page by the
   answer. List it only after comparing a few pages of the site, the cookie
   policy page included, fetched with no cookies, with everything allowed and
   with everything denied: they must differ only in what differs between two
-  plain fetches. The option replaces the list, so repeat what is there. It needs
-  the cfm-edge that has it: an older one keeps passing them by.
-  The cfm-admin editor and the micro recipes have the same list as a menu.
+  plain fetches. Only the request's cookie is let by: an answer that sets a
+  `cmplz_*` cookie is still not stored, and the cookie reaches the visitor. The
+  option replaces the list, so repeat what is there. Deploy the cfm-edge that
+  has it too: where an older one decides (`SITE_CACHE_NATIVE = 1`) it keeps
+  passing them by, and where it only compares, `edge_health` counts each as a
+  difference.
 - A change reaches each edge worker within about 60 s, on its next feed poll.
   While `SITE_CACHE = 0` the workers do not poll, so the change waits until the
   switch is back on (see §8).

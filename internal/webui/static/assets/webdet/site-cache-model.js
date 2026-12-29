@@ -286,6 +286,7 @@ export function trackingCookieError(c) {
   for (const w of TRACKING_SESSION_WORDS) {
     if (l.includes(w)) return `looks like a session / login / cart cookie (contains "${w}"); only analytics identifiers belong here`;
   }
+  if (l.startsWith("cmplz") && !name.startsWith(CONSENT_PREFIX)) return "Complianz' cookies are listed as cmplz_* (or a whole name), in lower case";
   for (const p of TRACKING_SESSION_PREFIXES) {
     if (l.startsWith(p) && !name.startsWith(CONSENT_PREFIX)) return `looks like a session, login or consent cookie (starts with "${p}"); only analytics identifiers belong here`;
   }
