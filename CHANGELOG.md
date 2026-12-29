@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.29
+
 ### Added
 - **Site Cache: a site may let Complianz' cookies by** (`cfm webtop site-cache set <vhost> --tracking-cookies
   'cmplz_*'`, or the tracking-cookie list in cfm-admin). By default a visitor who answered the consent banner
@@ -50,8 +54,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Removed
 - **`make waf-corpus` and `make waf-corpus-gotestwaf`**: they ran the labelled corpora through the Lua WAF, which has no rule
   left (`docs/waf.md` "Labelled corpora").
-
-## 2026.12.29
 
 **Upgrade cfm-edge first, or both together.** With `SITE_CACHE_NATIVE = 1` a cfm-edge from before this day caches
 nothing for a vhost whose policy has something new in it: a purged path, an old-copy time, an auto-purge that ran, or a TTL that
