@@ -1,7 +1,6 @@
 package clam
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -19,7 +18,7 @@ import (
 
 // SyncVerdict is the bridge's answer to an inline scan request.
 type SyncVerdict struct {
-	// Verdict: clean | infected | skipped_breaker | skipped_scope |
+	// Verdict: clean | infected | skipped_breaker | skipped_scope | skipped_size |
 	// skipped_ignored | error. Informational; the edge keys on Block alone.
 	Verdict   string
 	Signature string
@@ -34,7 +33,7 @@ type SyncVerdict struct {
 // The caller (bridge handler) owns temp-file cleanup; this function never
 // deletes job.Path. Bounded by Config.InlineTimeout (default 3s).
 func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
-	if m == nil || !m.started {
+	if m == nil || !m.started.Load() {
 		return SyncVerdict{Verdict: "error"}
 	}
 	fi, err := os.Stat(job.Path)
@@ -42,6 +41,13 @@ func (m *Manager) ScanUploadSync(job Job) SyncVerdict {
 		logf("[clam_inline] result=error ip=%s host=%s uri=%s err=%q",
 			job.IP, job.Host, job.URI, err)
 		return SyncVerdict{Verdict: "error"}
+	}
+
+	// clamd looks into nothing larger, and cuts the stream off: no fault of its own.
+	if fi.Size() > MaxUpload {
+		countDaily(job.Host, dailySkipped)
+		logf("[clam_inline] result=skipped_size ip=%s host=%s uri=%s bytes=%d", job.IP, job.Host, job.URI, fi.Size())
+		return SyncVerdict{Verdict: "skipped_size"}
 	}
 
 	// clamd known-down: never make uploads wait on a dead daemon.
@@ -153,14 +159,12 @@ func (m *Manager) enqueueAsyncFallback(job Job) {
 		notScanned(err.Error())
 		return
 	}
-	if fi.Size() > MaxUpload {
-		notScanned(fmt.Sprintf("%d bytes", fi.Size()))
-		return
-	}
-	if !m.Room(fi.Size()) {
+	done, ok := m.Reserve(fi.Size())
+	if !ok {
 		notScanned("the queue is full")
 		return
 	}
+	defer done()
 	_ = os.MkdirAll(m.cfg.PendingDir, 0o700)
 	dst, err := safefs.CopyToNewMax(job.Path, m.cfg.PendingDir, "upload_fb_"+filepath.Base(job.Path)+".", MaxUpload)
 	if err != nil {
@@ -170,6 +174,7 @@ func (m *Manager) enqueueAsyncFallback(job Job) {
 	fb := job
 	fb.Path = dst
 	fb.TempCopy = true
+	done()
 	if !m.Enqueue(fb) {
 		_ = os.Remove(dst)
 	}

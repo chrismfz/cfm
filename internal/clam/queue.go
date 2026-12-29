@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,38 +39,57 @@ func (m *Manager) scanTime(size int64) time.Duration {
 	return m.cfg.Timeout
 }
 
-// Room reports whether a file of this size would be queued now, before it is copied for that.
-// No is counted as a dropped upload.
-func (m *Manager) Room(size int64) bool {
-	if m == nil || !m.started {
-		return false
+// Reserve says whether a file of this size would be queued now, before it is copied for that, and keeps
+// its bytes until done is called: right before Enqueue, or when nothing comes of it. No is counted as a dropped upload.
+func (m *Manager) Reserve(size int64) (done func(), ok bool) {
+	if m == nil {
+		return func() {}, false
 	}
 	m.heldMu.Lock()
-	ok := m.roomLocked(size)
-	m.heldMu.Unlock()
-	if !ok {
+	defer m.heldMu.Unlock()
+	if !m.started.Load() || !m.roomLocked(size) {
 		m.health.queueDrops.Add(1)
+		return func() {}, false
 	}
-	return ok
+	if size <= largeFile {
+		return func() {}, true
+	}
+	m.reserved += size
+	return sync.OnceFunc(func() {
+		m.heldMu.Lock()
+		m.reserved -= size
+		m.heldMu.Unlock()
+	}), true
 }
 
 func (m *Manager) roomLocked(size int64) bool {
 	if size > largeFile {
-		return len(m.large) < cap(m.large) && m.heldLarge+size <= maxHeld
+		return len(m.large) < cap(m.large) && m.heldLarge+m.reserved+size <= maxHeld
 	}
 	return len(m.jobs) < cap(m.jobs)
 }
 
-// enqueue puts a job into its queue and holds its file; false: no room.
-func (m *Manager) enqueue(job Job) bool {
+type enqueued int
+
+const (
+	queued enqueued = iota
+	noRoom
+	stopped
+)
+
+// enqueue puts a job into its queue and holds its file.
+func (m *Manager) enqueue(job Job) enqueued {
 	var size int64
 	if fi, err := os.Lstat(job.Path); err == nil && fi.Mode().IsRegular() {
 		size = fi.Size()
 	}
 	m.heldMu.Lock()
 	defer m.heldMu.Unlock()
-	if !m.roomLocked(size) {
-		return false
+	if !m.started.Load() {
+		return stopped
+	}
+	if _, twice := m.held[job.Path]; twice || !m.roomLocked(size) {
+		return noRoom
 	}
 	to := m.jobs
 	if size > largeFile {
@@ -78,13 +98,13 @@ func (m *Manager) enqueue(job Job) bool {
 	select {
 	case to <- job:
 	default:
-		return false
+		return noRoom
 	}
 	m.held[job.Path] = size
 	if size > largeFile {
 		m.heldLarge += size
 	}
-	return true
+	return queued
 }
 
 // release ends the hold of a job's file, once it is done with.

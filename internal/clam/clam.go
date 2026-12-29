@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"cfm/internal/enrich"
@@ -73,12 +74,13 @@ type Manager struct {
 	jobs    chan Job
 	large   chan Job // files over largeFile (queue.go)
 	stopCh  chan struct{}
-	started bool
+	started atomic.Bool // set and unset under heldMu, so that nothing is queued after Stop has emptied the queues
 	health  *scanHealth
 
 	heldMu    sync.Mutex
 	held      map[string]int64 // the queued files, by path: their size
 	heldLarge int64            // the bytes of the large ones
+	reserved  int64            // of the large ones being copied (Reserve)
 }
 
 type Enqueuer interface {
@@ -297,10 +299,9 @@ func (c *Client) ScanPath(path string) ([]Result, error) {
 }
 
 func (m *Manager) Start() {
-	if m == nil || m.started || !m.client.Enabled() {
+	if m == nil || !m.client.Enabled() || !m.started.CompareAndSwap(false, true) {
 		return
 	}
-	m.started = true
 	for i := 0; i < m.cfg.MaxWorkers; i++ {
 		go m.worker(i+1, m.jobs)
 	}
@@ -310,16 +311,21 @@ func (m *Manager) Start() {
 }
 
 func (m *Manager) Stop() {
-	if m == nil || !m.started {
+	if m == nil {
+		return
+	}
+	m.heldMu.Lock()
+	was := m.started.Swap(false)
+	m.heldMu.Unlock()
+	if !was {
 		return
 	}
 	close(m.stopCh)
-	m.started = false
 	m.dropQueued()
 }
 
 func (m *Manager) Enqueue(job Job) bool {
-	if m == nil || !m.started {
+	if m == nil {
 		return false
 	}
 
@@ -328,8 +334,13 @@ func (m *Manager) Enqueue(job Job) bool {
 		return false
 	}
 
-	if m.enqueue(job) {
+	switch m.enqueue(job) {
+	case queued:
 		return true
+	case stopped:
+		logf("[clam_scan] result=dropped ip=%s host=%s uri=%s reason=%s why=%q",
+			job.IP, job.Host, job.URI, job.Reason, "the scanner is stopped or restarted")
+		return false
 	}
 	m.health.queueDrops.Add(1)
 	logf("[clam] result=queue_full path=%s ip=%s host=%s uri=%s reason=%s",
@@ -338,7 +349,7 @@ func (m *Manager) Enqueue(job Job) bool {
 }
 
 func (m *Manager) Enabled() bool {
-	return m != nil && m.started && m.client.Enabled()
+	return m != nil && m.started.Load() && m.client.Enabled()
 }
 
 func (m *Manager) PendingDir() string {

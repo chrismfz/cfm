@@ -225,7 +225,11 @@ func TestHandleUploadOfASpooledBody(t *testing.T) {
 	if err := os.WriteFile(below, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{link, hard, big, below, "/etc/passwd", filepath.Join(spool, "gone")} {
+	down := filepath.Join(spool, "down") // a link in it to a file further down
+	if err := os.Symlink(below, down); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{link, hard, big, below, down, "/etc/passwd", filepath.Join(spool, "gone")} {
 		if send(p); len(q.jobs) != 1 {
 			t.Fatalf("%s was taken", p)
 		}

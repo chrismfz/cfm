@@ -100,7 +100,7 @@ func TestManagerHealthSnapshot(t *testing.T) {
 // of blocking — the async scanner never back-pressures the request path.
 func TestEnqueueDropCounter(t *testing.T) {
 	m := NewManager(Config{QueueSize: 1})
-	m.started = true // simulate running with no worker draining the channel
+	m.started.Store(true) // simulate running with no worker draining the channel
 
 	if !m.Enqueue(Job{Path: "/tmp/a"}) {
 		t.Fatal("first enqueue should succeed into an empty queue")

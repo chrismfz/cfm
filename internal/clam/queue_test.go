@@ -1,7 +1,9 @@
 package clam
 
 import (
+	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,12 @@ import (
 	"testing"
 	"time"
 )
+
+func room(m *Manager, size int64) bool {
+	done, ok := m.Reserve(size)
+	done()
+	return ok
+}
 
 func sized(t *testing.T, dir, name string, size int64) string {
 	t.Helper()
@@ -26,21 +34,21 @@ func sized(t *testing.T, dir, name string, size int64) string {
 func TestTwoQueues(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(Config{Enabled: true, Network: "unix", Address: "/nonexistent", QueueSize: 2, PendingDir: dir})
-	m.started = true // no workers
+	m.started.Store(true) // no workers
 	for i := range largeQueue {
 		if !m.Enqueue(Job{Path: sized(t, dir, fmt.Sprint("upload_l", i), largeFile+1), TempCopy: true}) {
 			t.Fatal(i)
 		}
 	}
-	if m.Room(largeFile+1) || m.Enqueue(Job{Path: sized(t, dir, "upload_more", largeFile+1)}) {
+	if room(m, largeFile+1) || m.Enqueue(Job{Path: sized(t, dir, "upload_more", largeFile+1)}) {
 		t.Error("room for more large ones")
 	}
 	for i := range 2 {
-		if !m.Room(1) || !m.Enqueue(Job{Path: sized(t, dir, fmt.Sprint("upload_s", i), 1), TempCopy: true}) {
+		if !room(m, 1) || !m.Enqueue(Job{Path: sized(t, dir, fmt.Sprint("upload_s", i), 1), TempCopy: true}) {
 			t.Error("a small one has to wait for the large")
 		}
 	}
-	if m.Room(1) {
+	if room(m, 1) {
 		t.Error("room for a third")
 	}
 	if n, c := m.QueueDepth(); n != largeQueue+2 || c != n {
@@ -80,9 +88,9 @@ func TestTwoQueues(t *testing.T) {
 func TestLargeFilesShareTheDisk(t *testing.T) {
 	dir := t.TempDir()
 	m := NewManager(Config{Enabled: true, Network: "unix", Address: "/nonexistent"})
-	m.started = true
+	m.started.Store(true)
 	n := 0
-	for ; m.Room(MaxUpload); n++ {
+	for ; room(m, MaxUpload); n++ {
 		if j := (Job{Path: sized(t, dir, fmt.Sprint(n), MaxUpload)}); !m.Enqueue(j) {
 			t.Fatal(n)
 		}
@@ -91,7 +99,7 @@ func TestLargeFilesShareTheDisk(t *testing.T) {
 		t.Errorf("%d files", n)
 	}
 	m.release(<-m.large)
-	if !m.Room(MaxUpload) {
+	if !room(m, MaxUpload) {
 		t.Error("a scanned one still counts")
 	}
 }
@@ -116,8 +124,99 @@ func TestInlineLargeBodies(t *testing.T) {
 	if got, _ := filepath.Glob(pending + "/upload_fb_*"); len(got) != breakerFailThreshold {
 		t.Errorf("%v", got)
 	}
-	m.ScanUploadSync(Job{Path: sized(t, src, "2", MaxUpload+1)})
+	over := sized(t, src, "2", MaxUpload+1)
+	for range breakerFailThreshold {
+		if v := m.ScanUploadSync(Job{Path: over}); v.Verdict != "skipped_size" || v.Block {
+			t.Errorf("%+v", v)
+		}
+	}
+	if m.health.isOpen() {
+		t.Error("files clamd does not take opened the breaker")
+	}
 	if got, _ := filepath.Glob(pending + "/*"); len(got) != breakerFailThreshold {
 		t.Errorf("one over the limit was copied: %v", got)
+	}
+}
+
+// What is being copied counts already, a path is queued once, and nothing is after a stop.
+func TestReserve(t *testing.T) {
+	m := NewManager(Config{Enabled: true, Network: "unix", Address: "/nonexistent"})
+	m.started.Store(true)
+	var all []func()
+	for {
+		done, ok := m.Reserve(MaxUpload)
+		if !ok {
+			break
+		}
+		all = append(all, done)
+	}
+	if len(all) != maxHeld/MaxUpload {
+		t.Errorf("%d copies at once", len(all))
+	}
+	for _, done := range all {
+		done()
+		done() // once
+	}
+	if m.reserved != 0 || !room(m, MaxUpload) {
+		t.Errorf("%d bytes still kept", m.reserved)
+	}
+	j := Job{Path: sized(t, t.TempDir(), "f", largeFile+1), TempCopy: true}
+	if !m.Enqueue(j) || m.Enqueue(j) {
+		t.Error("the same file twice")
+	}
+	m.Stop()
+	if m.heldLarge != 0 || m.Enqueue(j) || room(m, 1) {
+		t.Error("queued after the stop")
+	}
+}
+
+func TestStopAgainstEnqueue(t *testing.T) {
+	dir := t.TempDir()
+	for range 200 {
+		m := NewManager(Config{Enabled: true, Network: "unix", Address: "/nonexistent"})
+		m.started.Store(true)
+		var wg sync.WaitGroup
+		for i := range 4 {
+			wg.Go(func() { m.Enqueue(Job{Path: filepath.Join(dir, fmt.Sprint(i))}) })
+		}
+		m.Stop()
+		wg.Wait()
+		if n, _ := m.QueueDepth(); n != 0 {
+			t.Fatalf("%d jobs left behind", n)
+		}
+	}
+}
+
+// clamd that stops at its own limit says OK: not a clean file.
+func TestClamdGaveUp(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadString('\n')
+			fmt.Fprintf(c, "%s: OK\n", strings.TrimPrefix(strings.TrimSpace(line), "SCAN "))
+			c.Close()
+		}
+	}()
+	old := clamdStops
+	t.Cleanup(func() { clamdStops = old })
+	for _, x := range []struct {
+		stops time.Duration
+		clean uint64
+	}{{time.Minute, 1}, {0, 0}} {
+		clamdStops = x.stops
+		m := NewManager(Config{Enabled: true, Network: "unix", Address: sock, Timeout: 2 * time.Second})
+		m.process(Job{Path: sized(t, t.TempDir(), "f", largeFile+1), TempCopy: true})
+		if ok, bad := m.health.scannedOK.Load(), m.health.scanErrors.Load(); ok != x.clean || ok+bad != 1 || m.health.isOpen() {
+			t.Errorf("clamd stops at %v: %d clean, %d errors", x.stops, ok, bad)
+		}
 	}
 }

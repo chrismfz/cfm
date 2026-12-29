@@ -815,9 +815,15 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		notScanned("skipped_size", fmt.Sprintf("%d bytes", fi.Size()))
 		return
 	}
-	if q, ok := cw.mgr.(interface{ Room(int64) bool }); ok && !msg.AlreadyCopied && !q.Room(fi.Size()) {
-		notScanned("queue_full", "not copied")
-		return
+	done := func() {}
+	if q, ok := cw.mgr.(interface {
+		Reserve(int64) (func(), bool)
+	}); ok && !msg.AlreadyCopied {
+		if done, ok = q.Reserve(fi.Size()); !ok {
+			notScanned("queue_full", "not copied")
+			return
+		}
+		defer done()
 	}
 
 	var scanPath string
@@ -849,6 +855,7 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		label += ":" + filename
 	}
 
+	done()
 	enqueued := cw.mgr.Enqueue(clam.Job{
 		Path:        scanPath,
 		IP:          ip,
@@ -941,11 +948,13 @@ func (b *NginxBridge) handleUploadScanSync(w http.ResponseWriter, r *http.Reques
 	cw := b.clamWired()
 	scanner, _ := cw.mgr.(clamSyncScanner)
 	if cw.mgr == nil || !cw.mgr.Enabled() || scanner == nil {
+		logging.LogfCLAM("[upload_sync] ip=%s host=%s uri=%s verdict=scanner_unavailable block=false", ip, host, uri)
 		writeVerdict(allow("scanner_unavailable"))
 		return
 	}
 	srcPath, ok := validateUploadSourcePath(msg.BodyFile, msg.AlreadyCopied, cw.pending)
 	if !ok {
+		logging.LogfCLAM("[upload_sync] ip=%s host=%s uri=%s verdict=bad_path block=false src=%q", ip, host, uri, msg.BodyFile)
 		writeVerdict(allow("bad_path"))
 		return
 	}
@@ -1009,7 +1018,7 @@ func validateUploadSourcePath(bodyFile string, alreadyCopied bool, clamPending s
 	}
 	for _, base := range nginxUploadAllowedDirs {
 		// Directly in it: a directory below could be swapped for a symlink between this and the copy.
-		if p, ok := validatePathWithinDir(srcPath, base); ok && filepath.Dir(srcPath) == filepath.Clean(base) {
+		if p, ok := validatePathWithinDir(srcPath, base); ok && filepath.Dir(srcPath) == filepath.Clean(base) && filepath.Base(p) == filepath.Base(srcPath) && sameDir(p, base) {
 			// One link, as above: the edge's user can write there too.
 			if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
 				return "", false
@@ -1020,6 +1029,12 @@ func validateUploadSourcePath(bodyFile string, alreadyCopied bool, clamPending s
 		}
 	}
 	return "", false
+}
+
+// sameDir: the resolved path p is directly in base, itself perhaps behind a link of root's.
+func sameDir(p, base string) bool {
+	real, err := filepath.EvalSymlinks(base)
+	return err == nil && filepath.Dir(p) == real
 }
 
 func validatePathWithinDir(path, base string) (string, bool) {
