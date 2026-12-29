@@ -6,7 +6,9 @@ import {
   STATIC_RECIPES,
   MICRO_RECIPES,
   MICRO_RECIPES_OFFERED,
-  MICRO_BUCKETS,
+  MICRO_MIN,
+  MICRO_MAX,
+  MICRO_TTLS,
   MAX_AUTH_COOKIES,
   MAX_TRACKING_COOKIES,
   MAX_HOST_LEN,
@@ -23,8 +25,14 @@ import {
   hostError,
   parseTTLSeconds,
   ttlError,
-  microBucketSeconds,
-  isBucketTTL,
+  microSeconds,
+  durationText,
+  PRESETS,
+  presetName,
+  historyView,
+  bytesText,
+  purgePathError,
+  runsAsStored,
   cookieNameError,
   parseAuthCookies,
   isOptOut,
@@ -50,11 +58,17 @@ const read = (p) => readFileSync(new URL(p, ROOT), "utf8");
 
 // ── Pinned to the sources it mirrors ──────────────────────────────────────
 
-test("MICRO_BUCKETS is cfm_cache.lua's MICRO_BUCKETS", () => {
-  const m = /^local MICRO_BUCKETS\s*=\s*\{([^}]*)\}/m.exec(read("configs/lua/cfm_cache.lua"));
-  assert.ok(m, "no MICRO_BUCKETS in cfm_cache.lua");
-  const lua = m[1].replace(/--.*$/gm, "").split(",").map((s) => s.trim()).filter(Boolean).map(Number);
-  assert.deepEqual([...MICRO_BUCKETS], lua);
+test("the limits of a TTL are cfm_cache.lua's", () => {
+  const m = /^local MICRO_MIN, MICRO_MAX = (\d+), (\d+)$/m.exec(read("configs/lua/cfm_cache.lua"));
+  assert.ok(m, "no MICRO_MIN, MICRO_MAX in cfm_cache.lua");
+  assert.deepEqual([MICRO_MIN, MICRO_MAX], [Number(m[1]), Number(m[2])]);
+  for (const t of MICRO_TTLS) assert.ok(runsAsStored(t), t);
+});
+
+test("durations and purged paths", () => {
+  assert.deepEqual([5, 90, 120, 600, 3600, 5400, 86400].map(durationText), ["5 s", "90 s", "2 min", "10 min", "1 h", "90 min", "24 h"]);
+  for (const ok of ["", "  ", "/", "/a/*", "https://a.test/x"]) assert.equal(purgePathError(ok), "", ok);
+  for (const bad of ["a", "shop/*", "*"]) assert.notEqual(purgePathError(bad), "", bad);
 });
 
 function goMapKeys(src, name) {
@@ -101,7 +115,7 @@ function fixtureCases() {
   return out;
 }
 
-test("the shared ttl / bucket / host / cookie cases", () => {
+test("the shared ttl / lifetime / host / cookie cases", () => {
   const counts = {};
   for (const c of fixtureCases()) {
     counts[c.kind] = (counts[c.kind] || 0) + 1;
@@ -109,8 +123,8 @@ test("the shared ttl / bucket / host / cookie cases", () => {
     if (c.kind === "ttl") {
       const got = parseTTLSeconds(c.input);
       assert.equal(Number.isNaN(got) ? "invalid" : String(got), c.want, where);
-    } else if (c.kind === "bucket") {
-      assert.equal(String(microBucketSeconds(c.input)), c.want, where);
+    } else if (c.kind === "lifetime") {
+      assert.equal(String(microSeconds(c.input)), c.want, where);
     } else if (c.kind === "host") {
       assert.equal(hostError(c.input) === "" ? "ok" : "bad", c.want, where);
     } else if (c.kind === "tracking") {
@@ -127,7 +141,7 @@ test("the shared ttl / bucket / host / cookie cases", () => {
       assert.fail(`${where}: unknown kind`);
     }
   }
-  for (const k of ["ttl", "bucket", "host", "cookie", "cookieq", "tracking"]) assert.ok(counts[k] > 0, `no ${k} cases`);
+  for (const k of ["ttl", "lifetime", "host", "cookie", "cookieq", "tracking"]) assert.ok(counts[k] > 0, `no ${k} cases`);
 });
 
 // ── Host / TTL / cookie helpers ───────────────────────────────────────────
@@ -144,7 +158,7 @@ test("ttlError allows empty, refuses what the daemon refuses", () => {
   assert.equal(ttlError(""), "");
   assert.equal(ttlError("30s"), "");
   assert.match(ttlError("30"), /invalid TTL/);
-  assert.ok(isBucketTTL("5s") && isBucketTTL("1m") && !isBucketTTL("7s"));
+  assert.ok(runsAsStored("5s") && runsAsStored("7s") && runsAsStored("24h") && !runsAsStored("1s") && !runsAsStored("2d"));
 });
 
 test("cookieNameError refuses Go's whitespace, not JavaScript's", () => {
@@ -257,8 +271,12 @@ test("validateForm: warnings for what an operator should know", () => {
   const optout = validateForm({ ...emptyForm(), host: "api.example.com" });
   assert.deepEqual(optout.errors, []);
   assert.match(optout.warnings.join(" "), /opt-out/);
-  const snap = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "7s" });
-  assert.match(snap.warnings.join(" "), /snaps it to 5 s/);
+  const snap = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "2s" });
+  assert.match(snap.warnings.join(" "), /runs as 5 s/);
+  const free = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "37s" });
+  assert.ok(!/Micro TTL/.test(free.warnings.join(" ")), "any time in the range is as good as another");
+  const long = validateForm({ ...emptyForm(), host: "a.com", microOn: true, microTTL: "6h" });
+  assert.match(long.warnings.join(" "), /after a purge/);
   const strict = validateForm({ ...emptyForm(), host: "a.com", staticOn: true, strictCookies: true });
   assert.match(strict.warnings.join(" "), /micro tier only/);
   const original = { host: "a.com", static: { enabled: false }, micro: { enabled: false, recipe: "micro_safe" } };
@@ -307,7 +325,7 @@ test("buildRows joins the stats by policy key", () => {
   const rows = buildRows(ENTRIES, STATS);
   const byHost = Object.fromEntries(rows.map((r) => [r.host, r]));
   assert.equal(byHost["shop.example.com"].hitPct, 90);
-  assert.equal(byHost["shop.example.com"].microBucket, 5);
+  assert.equal(byHost["shop.example.com"].microSecs, 7);
   assert.equal(byHost["*.example.com"].hitPct, null, "nothing cacheable yet → no ratio");
   assert.ok(byHost["*.example.com"].wildcard);
   assert.ok(byHost["api.example.com"].optOut);
@@ -435,4 +453,33 @@ test("tracking cookies in the form: patch, validation, generation warning", () =
   const nf = { ...emptyForm(), host: "b.com", microOn: true, trackingCookies: "_clck" };
   assert.deepEqual(buildPatch(nf).tracking_cookies, ["_clck"]);
   assert.equal(buildPatch({ ...nf, trackingCookies: "" }).tracking_cookies, undefined);
+});
+
+test("old copy, auto-purge and presets in a patch", () => {
+  const f = { ...emptyForm(), host: "a.com", microOn: true, microTTL: "5m" };
+  assert.deepEqual(buildPatch(f), { host: "a.com", micro: { enabled: true, recipe: "micro_safe", ttl: "5m" } }, "what is not said is the daemon's");
+  const g = { ...f, microStale: "1H", autoPurge: "orders" };
+  assert.deepEqual(buildPatch(g), { host: "a.com", micro: { enabled: true, recipe: "micro_safe", ttl: "5m", stale: "1h" }, auto_purge: "orders" });
+  assert.ok(!("auto_purge" in buildPatch({ ...g, host: "*.a.com" })), "never for a wildcard");
+  const stored = { host: "a.com", static: { enabled: false }, micro: { enabled: true, recipe: "micro_safe", ttl: "5m", stale: "1h" }, auto_purge: "saves" };
+  assert.deepEqual(buildPatch(formFromEntry(stored), stored), { host: "a.com" }, "nothing changed, nothing sent");
+  assert.deepEqual(buildPatch({ ...formFromEntry(stored), microStale: "", autoPurge: "off" }, stored), { host: "a.com", micro: { stale: "" }, auto_purge: "off" });
+  for (const [stale, bad] of [["", false], ["1h", false], ["24h", true], ["4s", true], ["x", true], ["23h", false]]) {
+    assert.equal(validateForm({ ...f, microStale: stale }).errors.length > 0, bad, stale);
+  }
+  assert.equal(presetName({ ttl: "300s", stale: "60m", autoPurge: "saves" }), "normal");
+  assert.equal(presetName({ ttl: "1m", stale: "", autoPurge: "off" }), "safe");
+  assert.equal(presetName({ ttl: "7s", stale: "", autoPurge: "" }), "");
+  assert.equal(Object.keys(PRESETS).length, 4);
+  const [row] = buildRows([{ ...stored, generation: 1e12 + 5, page_generation: 1e12 + 9 }], []);
+  assert.equal(row.generation, 1e12 + 9);
+});
+
+test("a site's numbers", () => {
+  const v = historyView({ host: "a.com", auto_purges: 2, static: { people: { copy: 5 }, bots: { copy: 1 }, bytes: 500, saved_seconds: null },
+    pages: { people: { copy: 3, old: 1, fetched: 4, passed: 2 }, bots: { copy: 0, fetched: 7 }, bytes: 1000, people_copy_pct: 40, saved_seconds: 3.5, why: { auth: 2, zz: 1 } } });
+  assert.deepEqual(v, { host: "a.com", peopleCopies: 4, peopleOld: 1, peopleAll: 10, peoplePct: 40, botCopies: 0, botAll: 7, staticCopies: 6,
+    bytes: 1500, seconds: 3.5, purges: 2, why: ["logged in, or a cart: 2", "zz: 1"] });
+  assert.equal(historyView({ host: "b.com" }).seconds, null, "not measured is not 0");
+  assert.deepEqual([500, 2.5e6, 3e9].map(bytesText), ["1 kB", "2.5 MB", "3.0 GB"]);
 });

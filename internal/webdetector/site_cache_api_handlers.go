@@ -25,13 +25,17 @@
 //                                                  (also under a broader armed wildcard)
 //   POST /api/v1/site-cache/remove?host=         — DELETE a vhost's policy (the host
 //                                                  then follows a covering *.suffix)
-//   POST /api/v1/site-cache/purge?host= | ?all=1 — bump generation (all=admin)
+//   POST /api/v1/site-cache/purge?host=[&path=] | ?all=1 — bump generation (all=admin);
+//                                                  path: one path, or /start/*
 //   GET  /api/v1/site-cache/stats[?host=]        — per-vhost cache verdict counts
 //                                                  (site_cache_stats.go)
+//   GET  /api/v1/site-cache/history[?host=][&hours=] — what the cache gave, 30 days
+//                                                  (site_cache_history.go)
 
 package webdetector
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -147,6 +151,7 @@ func (e *Engine) handleSiteCacheGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, siteCacheResultResponse{Error: "host not in scope"})
 		return
 	}
+	host = e.siteCacheOwnerFor(r, host)
 	entry, ok := e.SiteCacheGet(host)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, siteCacheResultResponse{Error: e.siteCacheNoPolicyMsg(host)})
@@ -240,6 +245,7 @@ func (e *Engine) handleSiteCacheRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/v1/site-cache/purge?host=<host>   (per-vhost; admin or owning scoped)
+// POST /api/v1/site-cache/purge?host=<host>&path=</a/page | /a/* | a URL of the vhost>
 // POST /api/v1/site-cache/purge?all=1         (global; admin only)
 func (e *Engine) handleSiteCachePurge(w http.ResponseWriter, r *http.Request) {
 	if e == nil {
@@ -271,6 +277,31 @@ func (e *Engine) handleSiteCachePurge(w http.ResponseWriter, r *http.Request) {
 		logSiteCacheAudit(r, "purge", host, "denied", "host not in scope")
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "host not in scope"})
 		return
+	}
+	host = e.siteCacheOwnerFor(r, host)
+	// (present but empty is a mistake, not the whole site)
+	if q := r.URL.Query(); q.Has("path") {
+		path, all, err := siteCachePurgePath(host, q.Get("path"))
+		if err != nil {
+			logSiteCacheAudit(r, "purge", host, "rejected", "path: "+err.Error())
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path: " + err.Error()})
+			return
+		}
+		if !all {
+			entry, ok := e.SiteCachePurgePath(host, path)
+			if !ok {
+				logSiteCacheAudit(r, "purge", host, "notfound", "")
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": e.siteCacheNoPolicyMsg(host)})
+				return
+			}
+			gen, what := entry.Generation, "" // too many paths: the site was purged
+			if n := len(entry.Purged); n > 0 {
+				gen, what = entry.Purged[n-1].Generation, path
+			}
+			logSiteCacheAudit(r, "purge", entry.Host, "ok", fmt.Sprintf("gen=%d path=%s", gen, siteCacheAuditClip(cmp.Or(what, "(all)"), 200)))
+			writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "generation": gen, "path": what})
+			return
+		}
 	}
 	entry, ok := e.SiteCachePurge(host)
 	if !ok {
@@ -334,25 +365,45 @@ func siteCacheAuditClip(s string, max int) string {
 	return s[:max] + fmt.Sprintf("…(+%d bytes)", len(s)-max)
 }
 
+// siteCacheOwnerFor: the host whose policy decides host, when that is its site's other
+// name (www.x and x) and the caller may act on that one too.
+func (e *Engine) siteCacheOwnerFor(r *http.Request, host string) string {
+	if h := siteCacheCanonHost(host); h != "" && e.siteCache != nil {
+		if o := e.siteCache.Owner(h); o != h && scopeAllowsVhosts(r, []string{o}) {
+			return o
+		}
+	}
+	return host
+}
+
 // siteCacheAuditState summarises a stored policy for the audit line.
 func siteCacheAuditState(e SiteCacheEntry) string {
 	tier := func(t SiteCacheTier) string {
 		if !t.Enabled {
 			return "off"
 		}
+		s := t.Recipe
 		if t.TTL != "" {
-			return t.Recipe + "/" + t.TTL
+			s += "/" + t.TTL
 		}
-		return t.Recipe
+		if t.Stale != "" {
+			s += "+" + t.Stale
+		}
+		return s
 	}
-	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d gen=%d",
-		tier(e.Static), tier(e.Micro), e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), e.Generation)
+	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d auto_purge=%s gen=%d",
+		tier(e.Static), tier(e.Micro), e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), cmp.Or(e.AutoPurge, "off"), e.Generation)
 }
 
 // siteCacheNoPolicyMsg explains a 404 for host: plainly "no policy", or — when
 // the host's stored policy is one this build cannot load — why it has none.
 // Callers have already scope-checked host.
 func (e *Engine) siteCacheNoPolicyMsg(host string) string {
+	if h := siteCacheCanonHost(host); h != "" && e.siteCache != nil {
+		if o := e.siteCache.Owner(h); o != h {
+			return "no cache policy of its own: " + h + " is covered by the policy of " + o
+		}
+	}
 	if h := siteCacheCanonHost(host); h != "" {
 		for _, f := range e.SiteCacheFrozenHosts() {
 			if f != h {

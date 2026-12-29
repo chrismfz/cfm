@@ -1038,19 +1038,20 @@ cPanel — every rule here exists because of that. Design + as-built:
   all three entries.
 - **Tier A's static recipe/TTL are labels.** The static locations follow the
   origin's Cache-Control/Expires with a 1 h fallback; don't document or
-  promise a static TTL the edge doesn't apply. Micro TTL snaps to
-  MICRO_BUCKETS {5,10,30,60,90,120,300}s; the guard pins the Lua list to the
-  conf zones/locations.
+  promise a static TTL the edge doesn't apply. A micro TTL is any from 5 s to
+  24 h, set on the stored answer by cfm-edge (`cfm_cache_keep`, `micro_settle`);
+  the four zones are tiers by `inactive`, and the guard pins them to
+  MICRO_BUCKETS.
 - **Go↔Lua parity via a generated fixture.** `site_cache_edge_parity_test.go`
   renders `scripts/tests/fixtures/site_cache_edge_parity.lua` for the real
   `cfm_cache.lua`. Regenerate with `-update-edge-parity` and REVIEW the diff —
   a changed key is a behaviour change, not fixture noise.
 - **The cfm-admin page model is a pinned copy.** `site-cache-model.js`
   mirrors the daemon's host / TTL / recipe / cookie rules and the edge's
-  bucket snapping; `site-cache-model.test.js` and
+  reading of a TTL; `site-cache-model.test.js` and
   `scripts/tests/fixtures/site_cache_ui_parity.txt` (run against the daemon's
   set path and `parseCacheTTL`, and `cfm_cache.lua`) tell you when the page
-  must follow a rule, recipe or bucket change. The page's saves are merge
+  must follow a rule, recipe or TTL change. The page's saves are merge
   patches carrying only what the operator decided; never make one resend the
   whole form (it silently reverted concurrent changes and switched caching
   off).

@@ -1,11 +1,11 @@
 # Made by CFM's cfm_cache.lua: see scripts/tests/cache_cases.lua there. A changed answer is a changed rule.
 # every name of its lists: as a request's cookie, as the start of one, and set by a site that calls it tracking
-page	s	GET	/x		a.gr	http_x_cfm_cache_debug=1			*/*		strict:http_x_cfm_cache_debug
-page		GET	/x		a.gr	HTTP_X_CFM_CACHE_DEBUGx=1			*/*		ok
-set	t=http_x_cfm_cache_debug*		http_x_cfm_cache_debug=1; path=/	site:http_x_cfm_cache_debug
 page	s	GET	/x		a.gr	table=1			*/*		strict:table
 page		GET	/x		a.gr	TABLEx=1			*/*		ok
 set	t=table*		table=1; path=/	tracking
+page	s	GET	/x		a.gr	http_x_cfm_cache_debug=1			*/*		strict:http_x_cfm_cache_debug
+page		GET	/x		a.gr	HTTP_X_CFM_CACHE_DEBUGx=1			*/*		ok
+set	t=http_x_cfm_cache_debug*		http_x_cfm_cache_debug=1; path=/	site:http_x_cfm_cache_debug
 page	s	GET	/x		a.gr	function=1			*/*		strict:function
 page		GET	/x		a.gr	FUNCTIONx=1			*/*		ok
 set	t=function*		function=1; path=/	tracking
@@ -306,6 +306,9 @@ set	t=wp_*		wp_=1; path=/	site:wp_
 page	s	GET	/x		a.gr	wp-=1			*/*		strict:wp-
 page		GET	/x		a.gr	WP-x=1			*/*		ok
 set	t=wp-*		wp-=1; path=/	site:wp-
+page	s	GET	/x		a.gr	setcookie=1			*/*		strict:setcookie
+page		GET	/x		a.gr	SETCOOKIEx=1			*/*		ok
+set	t=setcookie*		setcookie=1; path=/	tracking
 page	s	GET	/x		a.gr	HEAD=1			*/*		strict:HEAD
 page		GET	/x		a.gr	HEADx=1			*/*		ok
 set	t=HEAD*		HEAD=1; path=/	tracking
@@ -315,24 +318,33 @@ set	t=cfm_cache_uncacheable*		cfm_cache_uncacheable=1; path=/	site:cfm_cache_unc
 page	s	GET	/x		a.gr	200=1			*/*		strict:200
 page		GET	/x		a.gr	200x=1			*/*		ok
 set	t=200*		200=1; path=/	tracking
-page	s	GET	/x		a.gr	unknown=1			*/*		strict:unknown
-page		GET	/x		a.gr	UNKNOWNx=1			*/*		ok
-set	t=unknown*		unknown=1; path=/	tracking
-page	s	GET	/x		a.gr	MISS=1			*/*		strict:MISS
-page		GET	/x		a.gr	MISSx=1			*/*		ok
-set	t=MISS*		MISS=1; path=/	tracking
 page	s	GET	/x		a.gr	EXPIRED=1			*/*		strict:EXPIRED
 page		GET	/x		a.gr	EXPIREDx=1			*/*		ok
 set	t=EXPIRED*		EXPIRED=1; path=/	tracking
+page	s	GET	/x		a.gr	unknown=1			*/*		strict:unknown
+page		GET	/x		a.gr	UNKNOWNx=1			*/*		ok
+set	t=unknown*		unknown=1; path=/	tracking
+page	s	GET	/x		a.gr	page=1			*/*		strict:page
+page		GET	/x		a.gr	PAGEx=1			*/*		ok
+set	t=page*		page=1; path=/	tracking
+page	s	GET	/x		a.gr	MISS=1			*/*		strict:MISS
+page		GET	/x		a.gr	MISSx=1			*/*		ok
+set	t=MISS*		MISS=1; path=/	tracking
 page	s	GET	/x		a.gr	cfm_apache_micro=1			*/*		ok
 page		GET	/x		a.gr	CFM_APACHE_MICROx=1			*/*		ok
 set	t=cfm_apache_micro*		cfm_apache_micro=1; path=/	site:cfm_apache_micro
+page	s	GET	/x		a.gr	unarmed=1			*/*		strict:unarmed
+page		GET	/x		a.gr	UNARMEDx=1			*/*		ok
+set	t=unarmed*		unarmed=1; path=/	tracking
 page	s	GET	/x		a.gr	location=1			*/*		strict:location
 page		GET	/x		a.gr	LOCATIONx=1			*/*		ok
 set	t=location*		location=1; path=/	tracking
 page	s	GET	/x		a.gr	nginx-version=1			*/*		strict:nginx-version
 page		GET	/x		a.gr	NGINX-VERSIONx=1			*/*		ok
 set	t=nginx-version*		nginx-version=1; path=/	tracking
+page	s	GET	/x		a.gr	asset=1			*/*		strict:asset
+page		GET	/x		a.gr	ASSETx=1			*/*		ok
+set	t=asset*		asset=1; path=/	tracking
 # the rest of a request
 page		POST	/x		a.gr				*/*		method
 page		HEAD	/x		a.gr				*/*		ok
@@ -553,21 +565,17 @@ store	200					xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 store	200						x		session-header
 store	200							setcookie:foo	setcookie:foo
 store	404	9999999	private				x	setcookie:foo	status:404
-# the bucket of a lifetime
-bucket	0	5
-bucket	1	5
-bucket	5	5
-bucket	7	5
-bucket	8	10
-bucket	20	10
-bucket	21	30
-bucket	45	30
-bucket	46	60
-bucket	75	60
-bucket	76	90
-bucket	105	90
-bucket	106	120
-bucket	210	120
-bucket	211	300
-bucket	300	300
-bucket	86400	300
+# how long a page is good for
+lifetime	0	5
+lifetime	1	5
+lifetime	4	5
+lifetime	5	5
+lifetime	6	6
+lifetime	37	37
+lifetime	300	300
+lifetime	301	301
+lifetime	3600	3600
+lifetime	86399	86399
+lifetime	86400	86400
+lifetime	86401	86400
+lifetime	9223372036	86400

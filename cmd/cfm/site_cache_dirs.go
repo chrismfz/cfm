@@ -9,21 +9,18 @@ import (
 const siteCacheRoot = "/var/cache/nginx"
 
 // siteCacheDirNames are the Site Cache zone dirs under siteCacheRoot: Tier A is
-// the single cfm_static zone, Tier B micro-cache one zone per TTL bucket
-// {5,10,30,60,90,120,300}s. Each proxy_cache_path dir MUST exist before `cfm-edge -t`
+// the single cfm_static zone, Tier B micro-cache four, by the longest lifetime of
+// their pages (60, 300, 3600, 86400 s). Each proxy_cache_path dir MUST exist before `cfm-edge -t`
 // or the config test fails [emerg]. This list must match the
 // proxy_cache_path dirs in configs/cfm-edge.conf and
 // the list in scripts/cfm-cache-dirs.sh (the packaging/installer copy of this
 // provisioning); scripts/tests/check_site_cache_config.sh enforces it.
 var siteCacheDirNames = []string{
 	"cfm_static",
-	"cfm_micro_5s",
-	"cfm_micro_10s",
-	"cfm_micro_30s",
 	"cfm_micro_60s",
-	"cfm_micro_90s",
-	"cfm_micro_120s",
 	"cfm_micro_300s",
+	"cfm_micro_3600s",
+	"cfm_micro_86400s",
 }
 
 // ensureSiteCacheDirs provisions the Site Cache dirs under root: each zone dir

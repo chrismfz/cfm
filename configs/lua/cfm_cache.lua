@@ -293,6 +293,34 @@ end
 -- rule as the Go store); anything else is dropped with a one-shot warning so a
 -- pattern the Lua matcher cannot find never silently disappears.
 
+-- The paths purged apart, as the daemon has them (site_cache_purge.go): { path (%XX), a * at its end for all
+-- that starts with it, gen }. One that cannot be read counts as the whole site.
+local function purged_paths(t)
+    if type(t) ~= "table" then return nil end
+    local out = {}
+    for _, e in ipairs(t) do
+        local path = type(e) == "table" and type(e.path) == "string" and e.path or "/*"
+        local starts = path:sub(-1) == "*"
+        if starts then path = path:sub(1, -2) end
+        path = path:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
+        out[#out + 1] = { path = path, starts = starts, gen = type(e) == "table" and tonumber(e.gen) or 0 }
+    end
+    return #out > 0 and out or nil
+end
+-- The version of this request's path: the site's, or that of the last purge the path was in. Versions
+-- only go up, all sites' together, so the greatest is the last.
+-- pages: a page's, which a purge of the site's pages alone changes too (page_gen).
+local function gen_of(p, pages)
+    local gen = p.gen or 0
+    if pages and p.page_gen > gen then gen = p.page_gen end
+    if not p.purged then return gen end
+    local uri = ngx.var.uri or ""
+    for _, e in ipairs(p.purged) do
+        if e.gen > gen and (uri == e.path or e.starts and uri:sub(1, #e.path) == e.path) then gen = e.gen end
+    end
+    return gen
+end
+
 local _warned_unsupported = {}
 
 local function rebuild_cache(entries)
@@ -304,11 +332,13 @@ local function rebuild_cache(entries)
             if norm ~= "" and is_supported_pattern(norm) then
                 local pol = {
                     gen            = tonumber(e.gen) or 0,
+                    page_gen       = tonumber(e.page_gen) or 0,
                     static         = (type(e.static) == "table") and e.static or nil,
                     micro          = (type(e.micro) == "table") and e.micro or nil,
                     strict_cookies = e.strict_cookies and true or false,
                     auth_cookies   = (type(e.auth_cookies) == "table") and e.auth_cookies or nil,
                     tracking_cookies = (type(e.tracking_cookies) == "table") and e.tracking_cookies or nil,
+                    purged         = purged_paths(e.purged),
                 }
                 n = n + 1
                 if type(pol.micro) == "table" and pol.micro.on then micro_n = micro_n + 1 end
@@ -351,8 +381,13 @@ local function rebuild_cache(entries)
     -- whose generation picked the cache key, even when a refresh landed in
     -- between (a list change issues a new generation, so gen → list is fixed).
     local by_gen = {}
-    for _, p in pairs(policies) do by_gen[tostring(p.gen)] = p end
-    for _, w in ipairs(wild) do by_gen[tostring(w.policy.gen)] = w.policy end
+    local function name(p)
+        by_gen[tostring(p.gen)] = p
+        if p.page_gen > 0 then by_gen[tostring(p.page_gen)] = p end
+        for _, e in ipairs(p.purged or {}) do by_gen[tostring(e.gen)] = p end
+    end
+    for _, p in pairs(policies) do name(p) end
+    for _, w in ipairs(wild) do name(w.policy) end
     _cache.prev_by_gen = _cache.by_gen
     _cache.by_gen      = by_gen
     _cache.policies   = policies
@@ -542,7 +577,12 @@ end
 -- TTL (recipe preset or operator custom) SNAPS to the nearest bucket — for herd
 -- protection the gap between 7s and 8s is operationally meaningless
 -- (design §5.4), so the snapped menu behaves as effectively continuous.
-local MICRO_BUCKETS = { 5, 10, 30, 60, 90, 120, 300 } -- seconds; mirrors the declared cfm_micro_<n>s zones
+-- That was so until 2026-12-29, and is with a conf from before. Since then cfm-edge sets the lifetime
+-- on the answer (cfm_cache_keep_v1, micro_settle below), any from 5 s to a day, and the conf has four
+-- tiers by the most their pages may have: a copy nobody asks for goes with its tier's `inactive`.
+local MICRO_BUCKETS = { 60, 300, 3600, 86400 } -- seconds; mirrors the declared cfm_micro_<n>s zones
+local OLD_BUCKETS   = { 5, 10, 30, 60, 90, 120, 300 } -- a conf whose $cfm_micro_max is 300 or less
+local MICRO_MIN, MICRO_MAX = 5, 86400
 -- The largest bucket an older conf declares (see micro_gate): a conf from
 -- before 2026-10-13 stops at 60s, one from before 2026-11-20 at 120s. A conf
 -- since says its own largest bucket in $cfm_micro_max. (Both older sets also
@@ -551,16 +591,13 @@ local MICRO_BUCKETS = { 5, 10, 30, 60, 90, 120, 300 } -- seconds; mirrors the de
 local LEGACY_MAX_BUCKET    = 60
 local PRE_300S_MAX_BUCKET  = 120
 
--- micro_bucket_seconds: snap a stored TTL to the nearest bucket. Accepts a
+-- micro_seconds: a stored TTL as seconds, 5 to 86400. Accepts a
 -- number of seconds or a string "[+]<n><unit>" with unit s/m/h/d, as the
 -- daemon's parseCacheTTL stores it ("5s", "+5s", "1m", "2h"; a bare number or
 -- inner spaces, which the daemon rejects, are read as seconds); nil/empty/
--- unparseable or <=0 snaps to the smallest bucket (the safest, shortest TTL —
--- closest to not caching), anything above 300s clamps to 300s. Ties snap DOWN
--- (the shorter, safer TTL) because the buckets ascend and the comparison keeps
--- the first minimum. (It used to read only the digits, so "1m" became 1s.)
+-- unparseable or <=0 is the least (the safest, closest to not caching).
 local TTL_UNIT_SECONDS = { [""] = 1, s = 1, m = 60, h = 3600, d = 86400 }
-local function micro_bucket_seconds(ttl)
+local function micro_seconds(ttl)
     local n
     if type(ttl) == "number" then
         n = ttl
@@ -568,34 +605,33 @@ local function micro_bucket_seconds(ttl)
         local q, unit = ttl:lower():match("^%s*%+?(%d+)%s*([a-z]?)%s*$")
         if q and TTL_UNIT_SECONDS[unit] then n = tonumber(q) * TTL_UNIT_SECONDS[unit] end
     end
-    if not n or n <= 0 then return MICRO_BUCKETS[1] end
-    local best, bestd = MICRO_BUCKETS[1], math.huge
-    for _, b in ipairs(MICRO_BUCKETS) do
-        local d = b - n; if d < 0 then d = -d end
-        if d < bestd then best, bestd = b, d end
-    end
-    return best
+    if not n or n <= MICRO_MIN then return MICRO_MIN end
+    return n < MICRO_MAX and n or MICRO_MAX
 end
 
--- micro_zone_name: the storage zone name for a stored TTL, e.g. 5 or "7s" →
--- "cfm_micro_5s" (exposed for the unit tests; micro_gate builds its
--- "@cfm_micro_<n>s" target from the same micro_bucket_seconds). The source of
--- truth for the buckets is MICRO_BUCKETS, which check_site_cache_config.sh
--- pins to the conf zones, the @cfm_micro_<n>s locations and the daemon dirs.
-local function micro_zone_name(ttl)
-    return "cfm_micro_" .. micro_bucket_seconds(ttl) .. "s"
+-- old_seconds: how long after its lifetime an old copy may still be given while a new one is fetched (a site's
+-- own choice, off unless set).
+local function old_seconds(micro)
+    local s = micro and type(micro.stale) == "string" and micro.stale ~= "" and micro_seconds(micro.stale)
+    return s or 0
 end
 
--- micro_conf_max_bucket: the largest MICRO_BUCKETS entry the running conf
--- serves (see the version-skew note in micro_gate).
-local function micro_conf_max_bucket()
+-- micro_bucket: the location for a lifetime in the running conf. Its tier: the first that may hold it.
+-- In an older conf the nearest of its buckets, the lower at a tie, up to the largest it has.
+local function micro_bucket(secs)
     local max = tonumber(ngx.var.cfm_micro_max)
     if not max then
         max = (ngx.var.cfm_sc_unsafe ~= nil) and PRE_300S_MAX_BUCKET or LEGACY_MAX_BUCKET
     end
-    local best = MICRO_BUCKETS[1]
-    for _, b in ipairs(MICRO_BUCKETS) do
-        if b <= max then best = b end
+    if max > 300 then
+        for _, b in ipairs(MICRO_BUCKETS) do
+            if secs <= b or b >= max then return b end
+        end
+    end
+    local best, bestd = OLD_BUCKETS[1], math.huge
+    for _, b in ipairs(OLD_BUCKETS) do
+        local d = b - secs; if d < 0 then d = -d end
+        if b <= max and d < bestd then best, bestd = b, d end
     end
     return best
 end
@@ -1115,9 +1151,9 @@ local function get_sc_why()
     return type(ctx) == "table" and ctx.cfm_micro_sc_why or nil
 end
 
-function _M.micro_setcookie_filter()
-    local v = ngx.var
-    if v.cfm_upstream ~= "cfm_apache_micro" then return end
+-- Which Set-Cookie lines of a micro response stay, and whether they keep it out of the cache. Returns
+-- cfm-edge's word when that is what counted.
+local function filter_setcookie(v)
     -- cfm-edge's word on the whole answer, taken before a line is taken out here
     local n
     local gen = policy_gen(v)
@@ -1128,13 +1164,13 @@ function _M.micro_setcookie_filter()
         local theirs = n and n.gen == gen
         if theirs and (native_decides() or not lua_knows(gen)) or n and native_decides() and not lua_knows(gen) then
             n = nat.answer(gen, v.cfm_edge_sc, true)
-            if not n then return end -- it is not stored
+            if not n then return nil end -- it is not stored
             if n.site > 0 then
                 set_sc_why(n.why:sub(1, 9) == "setcookie" and n.why or "setcookie")
             else
                 v.cfm_sc_unsafe = ""
             end
-            return
+            return n
         end
         set_native_answer(n)
     end
@@ -1176,6 +1212,17 @@ function _M.micro_setcookie_filter()
         else ngx.header["Set-Cookie"] = keep end
     end
     if unsafe == 0 then v.cfm_sc_unsafe = "" end
+end
+
+local micro_settle -- below: how long the answer is kept, or that an old copy goes
+function _M.micro_setcookie_filter()
+    local v = ngx.var
+    if v.cfm_upstream ~= "cfm_apache_micro" then return end
+    -- An old copy given at once and the fetch behind it (a subrequest) share these variables, and this filter
+    -- runs for both: what it said of the copy's cookies must not let the fetched page's own be stored.
+    if v.cfm_sc_unsafe ~= nil then v.cfm_sc_unsafe = "1" end
+    local n = filter_setcookie(v)
+    if nat then micro_settle(v, n) end
 end
 
 -- Request paths never micro-cached even for an anonymous client. A plain
@@ -1297,7 +1344,7 @@ local function micro_decision(pol, r)
     end
     local bucket = pol._bucket
     if bucket == nil then
-        bucket = micro_bucket_seconds(pol.micro.ttl)
+        bucket = micro_seconds(pol.micro.ttl)
         pol._bucket = bucket
     end
     return true, bucket, "ok"
@@ -1342,7 +1389,8 @@ end
 --   * an EXPIRED refresh that could not be stored — the page changed (sets a
 --     cookie, went private, redirects, 404): MICRO_UNCACHEABLE_STALE_TTL,
 --     longer than the largest micro zone's `inactive` (390s), so the stale copy
---     is evicted before the next probe. Otherwise every probe would serve it
+--     is evicted before the next probe (in a conf from before 2026-12-29; since then
+--     cfm-edge takes the copy out at once, and the mark is the ordinary one). Otherwise every probe would serve it
 --     to the requests arriving during its fetch, for as long as they kept it
 --     warm. check_site_cache_config.sh pins inactive + 30s <= this value.
 -- Residual (like Varnish hit-for-miss): one client's non-storable answer skips
@@ -1463,6 +1511,28 @@ local function session_token_header(v)
     return nil
 end
 
+-- A fetched answer: one that may be stored is good for as long as its site says; a page that may not be any
+-- more (EXPIRED: there is an old copy) takes that copy with it, and is not marked for long then
+-- (micro_note). An origin in trouble changes nothing: the old copy is what helps.
+micro_settle = function(v, n)
+    local st = v.upstream_cache_status
+    if st ~= "MISS" and st ~= "EXPIRED" then return end
+    local a = { v.upstream_status, v.cfm_sc_unsafe, v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
+        v.upstream_http_x_accel_buffering, session_token_header(v), v.cfm_micro_too_big }
+    if micro_storable(unpack(a, 1, 8)) then
+        local secs, old = n and n.bucket, n and n.old
+        if not secs then
+            local p = micro_policy_for_response(v)
+            secs = p and type(p.micro) == "table" and p.micro.on and micro_seconds(p.micro.ttl)
+            old = secs and old_seconds(p.micro)
+        end
+        if secs and nat.keep(secs) and (old or 0) > 0 then nat.old(old) end
+    elseif st == "EXPIRED" and micro_mark_ttl(st, unpack(a, 1, 8)) and nat.drop() then
+        local ctx = ngx.ctx
+        if type(ctx) == "table" then ctx.cfm_micro_dropped = true end
+    end
+end
+
 function _M.micro_note()
     local v = ngx.var
     local st = v.upstream_cache_status
@@ -1487,6 +1557,9 @@ function _M.micro_note()
                                v.upstream_http_x_accel_buffering, session_token_header(v),
                                v.cfm_micro_too_big, get_sc_why()) or nil
     if n then nat.compare_answer(why, n, policy_gen(v)) end
+    if ttl == MICRO_UNCACHEABLE_STALE_TTL and type(ngx.ctx) == "table" and ngx.ctx.cfm_micro_dropped then
+        ttl = MICRO_UNCACHEABLE_TTL
+    end
     if ttl then
         -- a NAME, sanitized like mwhy= and capped at 24 bytes: a mark used to
         -- be a boolean and the dict's size is unchanged (a size change resets
@@ -1524,7 +1597,7 @@ local function micro_request(p, quiet)
             or v.http_x_wp_nonce ~= nil or v.http_x_api_key ~= nil
             or v.http_x_auth_token ~= nil or v.http_x_access_token ~= nil,
     })
-    local d = { ok = ok, gen = p.gen or 0, bucket = bucket, why = why }
+    local d = { ok = ok, gen = gen_of(p, true), bucket = bucket, why = why, old = old_seconds(p.micro) }
     if not quiet and nat and (native_decides() or feed_fresh()) then nat.compare("page", d, n) end
     return d
 end
@@ -1633,9 +1706,8 @@ function _M.observe()
                 end
             end
             if okc then
-                -- the bucket micro_gate would exec, after the conf clamp
-                local mx = micro_conf_max_bucket()
-                if type(bkt) == "number" and bkt > mx then bkt = mx end
+                -- how long the page would be good for (in an older conf: its bucket)
+                if (tonumber(v.cfm_micro_max) or 0) <= 300 then bkt = micro_bucket(bkt) end
                 lbl = lbl .. " microcache=would/" .. tostring(bkt) .. "s"
             else
                 lbl = lbl .. " microcache=bypass:" .. tostring(why)
@@ -1671,7 +1743,7 @@ local function asset_decision(p)
     local why = "ok"
     if type(s) ~= "table" or not s.on then why = "unarmed"
     elseif panel_host(ngx.var.host) then why = "panel" end
-    return { ok = why == "ok", gen = p.gen or 0, why = why }
+    return { ok = why == "ok", gen = gen_of(p), why = why }
 end
 function _M.static_gate()
     if not site_cache_enabled() then return end
@@ -1789,8 +1861,7 @@ function _M.micro_gate(class)
     -- @cfm_micro_<n>s would 500 every anonymous visitor). A conf says its
     -- largest bucket in $cfm_micro_max; one without it stops at 120s if it
     -- declares $cfm_sc_unsafe, else at 60s.
-    local max = micro_conf_max_bucket()
-    if bucket > max then bucket = max end
+    bucket = micro_bucket(bucket + (d.old or 0))
     ngx.var.cfm_cache_skip = "0"
     ngx.var.cfm_cache_gen  = ((class == "crawler") and "c" or "") .. MICRO_KEY_MARK .. tostring(d.gen)
     return "@cfm_micro_" .. bucket .. "s"
@@ -1802,8 +1873,8 @@ _M._rebuild_cache      = rebuild_cache
 _M._label_for          = label_for
 _M._normalize_host     = normalize_host
 _M._has_any            = function() return _cache.has_any end
-_M._micro_bucket       = micro_bucket_seconds
-_M._micro_zone_name    = micro_zone_name
+_M._micro_seconds      = micro_seconds
+_M._micro_bucket       = micro_bucket
 _M._micro_cookie       = micro_cookie_verdict
 _M._cookie_key         = cookie_key
 _M._micro_decision     = micro_decision

@@ -97,13 +97,13 @@ func TestSiteCacheUIParityFixture(t *testing.T) {
 			if got := okOrBad(err); got != c.want {
 				t.Errorf("line %d: set tracking cookie %q: %s (err %v), want %s", c.line, c.in, got, err, c.want)
 			}
-		case "bucket":
+		case "lifetime":
 			// Edge-side: scripts/tests/cfm_cache_ui_parity_test.lua.
 		default:
 			t.Errorf("line %d: unknown kind %q", c.line, c.kind)
 		}
 	}
-	for _, k := range []string{"ttl", "host", "cookie", "cookieq", "tracking", "bucket"} {
+	for _, k := range []string{"ttl", "host", "cookie", "cookieq", "tracking", "lifetime"} {
 		if counts[k] == 0 {
 			t.Errorf("fixture has no %q cases", k)
 		}

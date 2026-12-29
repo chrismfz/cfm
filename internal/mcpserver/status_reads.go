@@ -7,6 +7,7 @@ package mcpserver
 import (
 	"context"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -46,9 +47,31 @@ func registerSiteCacheStatus(srv *mcp.Server, d Deps) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Annotations: readOnly,
 		Name:        "site_cache_status",
-		Description: "Site Cache per-vhost policies: per stored vhost (exact host or `*.suffix` wildcard), the static/micro tier + recipe/TTL, enabled or not, and the current purge generation. Answers 'is caching on for this site, and how?'. Caching is bypass-by-default. A vhost is cached when its own entry has a tier enabled, or — with NO entry of its own — when the most specific `*.suffix` wildcard in this list that covers it has one; an entry (exact or wildcard) with both tiers off is an explicit opt-out, never cached even under a broader armed wildcard. Two node knobs override this list: `[webdetector] SITE_CACHE = 0` turns ALL Site Cache off, and `MICRO_CACHE_ENFORCE = 0` (the default is 1) makes the micro tier a dry run that caches nothing — so a micro-only vhost is NOT cached then. Hosts under `unloadable` have a stored policy this daemon build cannot read (e.g. after a downgrade, or a host this version no longer accepts): they are treated as opted out, never cached. What the fields do at the edge: the static tier caches static assets with the origin's Cache-Control/Expires (1h fallback) — its stored recipe and TTL are labels only; the micro tier's TTL snaps to 5/10/30/60/90/120/300s (empty = 5s, above 300s = 300s; the recipe name does not set it) and applies only to HTTPS requests on the plain-allow path (a visitor holding a challenge-clearance cookie is not micro-cached); strict_cookies / auth_cookies / tracking_cookies are micro-tier settings (tracking_cookies: the vhost's extra analytics cookies whose Set-Cookie does not stop a page from being micro-cached — the edge strips them; Meta, Google, TikTok, Pinterest and Microsoft UET ids are built in). `switches` is the node knob state as the edge was last handed it: `site_cache` (SITE_CACHE) and `micro_cache_enforce` (MICRO_CACHE_ENFORCE), recorded each time the daemon writes /var/lib/cfm/lua/cfm_bridge_config.lua (its log line `cfm_bridge_config.lua written … site_cache=… micro_cache_enforce=…`); absent until that first write, or from an older daemon, whose configured knobs the `detectors_config` tool ([webdetector] section) shows. Read-only view of the same policy list the `cfm webtop site-cache` CLI manages.",
+		Description: "Site Cache per-vhost policies: per stored vhost (exact host or `*.suffix` wildcard), the static/micro tier + recipe/TTL, enabled or not, and the current purge generation. Answers 'is caching on for this site, and how?'. Caching is bypass-by-default. A vhost is cached when its own entry has a tier enabled, or — with NO entry of its own — when the most specific `*.suffix` wildcard in this list that covers it has one; an entry (exact or wildcard) with both tiers off is an explicit opt-out, never cached even under a broader armed wildcard. Two node knobs override this list: `[webdetector] SITE_CACHE = 0` turns ALL Site Cache off, and `MICRO_CACHE_ENFORCE = 0` (the default is 1) makes the micro tier a dry run that caches nothing — so a micro-only vhost is NOT cached then. Hosts under `unloadable` have a stored policy this daemon build cannot read (e.g. after a downgrade, or a host this version no longer accepts): they are treated as opted out, never cached. What the fields do at the edge: the static tier caches static assets with the origin's Cache-Control/Expires (1h fallback) — its stored recipe and TTL are labels only; the micro tier's TTL is any from 5s to 24h (empty = 5s; the recipe name does not set it) and applies only to HTTPS requests on the plain-allow path (a visitor holding a challenge-clearance cookie is not micro-cached); strict_cookies / auth_cookies / tracking_cookies are micro-tier settings (tracking_cookies: the vhost's extra analytics cookies whose Set-Cookie does not stop a page from being micro-cached — the edge strips them; Meta, Google, TikTok, Pinterest and Microsoft UET ids are built in). `purged` lists the paths purged apart from their site, each with its version. micro.stale: how long after the TTL a visitor gets the old copy at once while a new one is fetched; auto_purge: the site's pages go when its owner saves (saves) or an order comes in too (orders); page_generation: their own version since. A row of x covers www.x too, and the other way, unless that name has a row, or a wildcard, of its own. `switches` is the node knob state as the edge was last handed it: `site_cache` (SITE_CACHE) and `micro_cache_enforce` (MICRO_CACHE_ENFORCE), recorded each time the daemon writes /var/lib/cfm/lua/cfm_bridge_config.lua (its log line `cfm_bridge_config.lua written … site_cache=… micro_cache_enforce=…`); absent until that first write, or from an older daemon, whose configured knobs the `detectors_config` tool ([webdetector] section) shows. Read-only view of the same policy list the `cfm webtop site-cache` CLI manages.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
 		return dispatchJSON(ctx, d, "/api/v1/site-cache/list", nil)
+	})
+}
+
+type siteCacheHistoryInput struct {
+	Host  string `json:"host,omitempty" jsonschema:"one site (either of its www. / bare names); adds its points over time. Omit for every site"`
+	Hours int    `json:"hours,omitempty" jsonschema:"how far back, 1 to 720 (default 24); by the hour up to 48, by the UTC day above"`
+}
+
+func registerSiteCacheHistory(srv *mcp.Server, d Deps) {
+	mcp.AddTool(srv, &mcp.Tool{
+		Annotations: readOnly,
+		Name:        "site_cache_history",
+		Description: "What the Site Cache GAVE each site over the last hours or days (kept 30 days, across restarts), the micro tier (`pages`) and the static tier apart. `people` and `bots` (by user agent: a bot that says it is a browser counts as people): `copy` a good copy, `old` an old copy given while a new one was fetched, `fetched` the site answered, `passed` a page the cache was not asked for, with `why` (auth = a login, session or cart cookie; uncacheable/setcookie = the page sets a cookie; …). `people_copy_pct` is copies of all the pages people asked for; `bytes` what the copies held; `saved_seconds` the copies times what a fetch of the same site took in the same window (null: nothing to tell from); `auto_purges` how often the owner's saves emptied its pages. Answers 'is the cache worth it for this site, and what keeps it from more?'. The live counters are site_cache_stats. Read-only.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in siteCacheHistoryInput) (*mcp.CallToolResult, any, error) {
+		q := url.Values{}
+		if h := strings.TrimSpace(in.Host); h != "" {
+			q.Set("host", h)
+		}
+		if in.Hours > 0 {
+			q.Set("hours", strconv.Itoa(in.Hours))
+		}
+		return dispatchJSON(ctx, d, "/api/v1/site-cache/history", q)
 	})
 }
 
