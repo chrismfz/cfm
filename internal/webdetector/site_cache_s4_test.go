@@ -512,9 +512,9 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 func TestSiteCacheCookiesBounded(t *testing.T) {
 	b, all := &siteCacheBucket{}, 0
 	for i := range 20000 {
-		b.Cookies = bookSiteCacheCookie(b.Cookies, fmt.Sprintf("strict:junk%c%c%c", 'a'+i%26, 'a'+i/26%26, 'a'+i/676%26), false)
+		b.Cookies = bookSiteCacheCookie(b.Cookies, fmt.Sprintf("strict:junk%c%c%c", 'a'+i%26, 'a'+i/26%26, 'a'+i/676%26), false, siteCacheHistCookies)
 		if i%20 == 0 {
-			b.Cookies = bookSiteCacheCookie(b.Cookies, "auth:PHPSESSID", false)
+			b.Cookies = bookSiteCacheCookie(b.Cookies, "auth:PHPSESSID", false, siteCacheHistCookies)
 		}
 	}
 	for _, n := range b.Cookies {

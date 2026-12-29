@@ -73,7 +73,13 @@ func TestSiteCacheAdvice(t *testing.T) {
 		"statistics":                {e: entry("safe"), r: read(100, 50, m{"set:_clck": 850}, nil), want: "little ignore 85 _clck"},
 		"statistics, listed":        {e: entry("long", func(e *SiteCacheEntry) { e.TrackingCookies = []string{"_clck"} }), r: read(100, 50, m{"set:_clck": 850}, nil), want: "little  0 "},
 		"private":                   {e: entry("safe"), r: read(0, 100, nil, m{"uncacheable/cache-control": 900}), want: "little header 90 ", say: "(cache-control)"},
-		"a cookie without its name": {e: entry("long"), r: read(100, 0, nil, m{"uncacheable/setcookie": 900}), want: "little  0 "},
+		"a cookie without its name": {e: entry("long"), r: read(100, 0, nil, m{"uncacheable/setcookie": 900}), want: "little  0 ", say: "a cookie the pages set"},
+		"differs by cookie":         {e: entry("safe"), r: read(10, 90, nil, m{"vary-cookie": 900}), want: "little header 90 ", say: "differ by cookie"},
+		"OpenCart, PrestaShop":      {e: entry("safe"), r: read(10, 0, m{"set:PrestaShop-*": 900, "set:shop_sid": 90}, nil), want: "little session 90 PrestaShop-*"},
+		"Drupal's":                  {e: entry("safe"), r: read(10, 0, m{"auth:SESS*": 990}, nil), want: "little session 99 SESS*"},
+		"the site's own word":       {e: entry("long", func(e *SiteCacheEntry) { e.AuthCookies = []string{"member_id"} }), r: read(100, 0, m{"set:member_id": 500, "auth:member_id": 400}, nil), want: "little  0 ", say: "the cookie member_id keeps out 90 %"},
+		"held by the WAF":           {e: entry("safe"), r: read(100, 0, nil, m{"waf": 900}), want: "little  0 ", say: "\"waf\" keeps out 90 %"},
+		"names without room":        {e: entry("safe"), r: read(100, 0, m{siteCacheCookieOther: 900}, nil), want: "little  0 ", say: "several cookies"},
 		"many small causes":         {e: entry("long"), r: read(200, 710, m{session: 90}, nil), want: "some  0 "},
 		"the first one that can be": {e: entry("safe"), r: read(100, 150, m{"auth:wordpress_logged_in_*": 650, session: 100}, nil), want: "little longer 15 ", set: `{"host":"a.test","micro":{"ttl":"5m","stale":"1h"},"auto_purge":"saves"}`},
 	} {
@@ -119,7 +125,7 @@ func adviceHist(t *testing.T) *siteCacheHistStore {
 	s := &siteCacheHist
 	reset := func() {
 		s.mu.Lock()
-		s.sites, s.days = map[string]*siteCacheSiteHist{}, nil
+		s.sites, s.days, s.since = map[string]*siteCacheSiteHist{}, nil, 0
 		s.mu.Unlock()
 	}
 	reset()
@@ -172,7 +178,17 @@ func TestSiteCacheOpened(t *testing.T) {
 		line(person, site, ext)
 	}
 	line(person, "cfm_apache_static", `{"cs":"h"}`)
+	if r := h.openedSince("a.test", entry.UpdatedAt, time.Now()); r.all() != 7 || r.hours != 1 {
+		t.Errorf("an hour after the upgrade: %d in %d hours", r.all(), r.hours)
+	}
+	h.mu.Lock()
+	h.since -= 100
+	h.mu.Unlock()
+	h.notePurge("a.test", time.Now())
 	r := h.openedSince("a.test", entry.UpdatedAt, time.Now())
+	if r.purges != 1 {
+		t.Errorf("%d purges", r.purges)
+	}
 	if got := fmt.Sprint(r.Copies, r.Anew, r.Cookies, r.Why, r.all(), r.hours); got != "2 1 map[auth:PHPSESSID:1 set:PHPSESSID:1] map[uncacheable/cache-control:2] 7 48" {
 		t.Error(got)
 	}
@@ -202,6 +218,24 @@ func TestSiteCacheQuiet(t *testing.T) {
 	e := &Engine{siteCache: s}
 	e.noteSiteCache(&LogRec{Host: "www.moves.test", Method: "get", Status: 301, UpstreamName: "cfm_apache"}) // no page, no word of the cache
 	e.noteSiteCache(&LogRec{Host: "none.test", Status: 503})
+	if h.sites["none.test"] != nil || h.sites["moves.test"].Asked == 0 {
+		t.Error("asked")
+	}
+	h.sites["moves.test"].Asked = 0
+	s.asks = nil
+	e.noteSiteCache(&LogRec{Host: "moves.test", Method: "post", Status: 503})
+	if h.sites["moves.test"].Asked == 0 {
+		t.Error("a site in maintenance is asked for")
+	}
+	if s.firstAsk("moves.test", s.asks["moves.test"]) || !s.firstAsk("moves.test", s.asks["moves.test"]+1) {
+		t.Error("once in each hour")
+	}
+	for i := range 10050 {
+		s.firstAsk(fmt.Sprint(i), 1)
+	}
+	if len(s.asks) > 10000 {
+		t.Error("no limit")
+	}
 	if got, _ := adviceAsk(t, e, ""); got != "gone.test:few moves.test:few new.test:few " {
 		t.Errorf("after one day: %s", got)
 	}
@@ -216,6 +250,16 @@ func TestSiteCacheQuiet(t *testing.T) {
 	if got, _ := adviceAsk(t, e, ""); got != want {
 		t.Error(got)
 	}
+	h.mu.Lock()
+	for _, d := range []int64{day - 7, day - 1, day - 8} { // the last leaves it as it was
+		h.sites["gone.test"].Asked = d
+		h.mu.Unlock()
+		if got, _ := adviceAsk(t, e, "host=gone.test"); (got == "gone.test:quiet ") != (d == day-8) {
+			t.Errorf("asked %d days ago: %s", day-d, got)
+		}
+		h.mu.Lock()
+	}
+	h.mu.Unlock()
 	// a restart keeps it; what is too old goes
 	path := t.TempDir() + "/h.gz"
 	if err := h.save(path); err != nil {

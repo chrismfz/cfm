@@ -30,9 +30,9 @@
         </p>
         <div class="kpi-grid sc-tiles" v-if="scLoaded && scEntries.length">
           <div class="mini-card"><span class="muted">Page cache on</span><strong>{{ scTotals.on }} {{ scTotals.on === 1 ? 'site' : 'sites' }}</strong><span class="muted">{{ scTotals.trial }} on trial</span></div>
-          <div class="mini-card"><span class="muted">People served a copy, {{ scWindow }}</span><strong>{{ scTotals.pct == null ? '-' : scTotals.pct + ' %' }}</strong><span class="muted">{{ scTotals.copies }} of {{ scTotals.people }} pages</span></div>
-          <div class="mini-card"><span class="muted">Site time saved, {{ scWindow }}</span><strong>{{ scTotals.savedText }}</strong><span class="muted">next to {{ scTotals.fetchedText }} for what was fetched</span></div>
-          <div class="mini-card"><span class="muted">Given from copies, {{ scWindow }}</span><strong>{{ scTotals.bytesText }}</strong><span class="muted">pages and static files</span></div>
+          <div class="mini-card"><span class="muted">People served a copy, {{ scWindow }}</span><strong>{{ !scHistoryLoaded || scTotals.pct == null ? '-' : scTotals.pct + ' %' }}</strong><span class="muted" v-if="scHistoryLoaded">{{ scTotals.copies }} of {{ scTotals.people }} pages</span></div>
+          <div class="mini-card"><span class="muted">Site time saved, {{ scWindow }}</span><strong>{{ scHistoryLoaded ? scTotals.savedText : '-' }}</strong><span class="muted" v-if="scHistoryLoaded">next to {{ scTotals.fetchedText }} for what was fetched</span></div>
+          <div class="mini-card"><span class="muted">Given from copies, {{ scWindow }}</span><strong>{{ scHistoryLoaded ? scTotals.bytesText : '-' }}</strong><span class="muted">pages and static files</span></div>
         </div>
         <div class="callout-row">
           <div class="callout">

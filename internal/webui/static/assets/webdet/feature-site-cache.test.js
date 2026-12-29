@@ -43,7 +43,7 @@ test("the \"recently viewed\" button asks with the price, and sends that switch 
 
 test("a longer lifetime: the daemon's patch as it is, after a yes, and only for the policy it was made for", async () => {
   const set = { host: "a.com", micro: { ttl: "1h" } };
-  for (const [entry, yes, sent] of [[{ ...stored, updated_at: "u" }, true, true], [{ ...stored, updated_at: "u" }, false, false], [{ ...stored, updated_at: "later" }, true, false], [null, true, false]]) {
+  for (const [entry, yes, sent] of [[{ ...stored, updated_at: "u" }, true, true], [{ ...stored, updated_at: "u" }, false, false], [{ ...stored, updated_at: "later" }, true, false], [null, true, false], [{ host: "www.a.com", updated_at: "u" }, true, false]]) {
     const p = page(entry, yes);
     await p.longerSC({ host: "a.com", set, updated: "u" });
     assert.match(p.asked[0], /1 h/);
@@ -72,8 +72,8 @@ test("the numbers: the last asked for wins, and an old daemon's say nothing of t
   await Promise.all([c, d]);
   assert.deepEqual([p.scAdvice, p.scHistoryError], [null, ""]);
   const say = (o) => siteCacheMixin.computed.scSitesEmpty.call({ scLoaded: true, scHistoryLoaded: true, scHistoryError: "", scLoadError: "", ...o });
-  assert.deepEqual([say({ scAdvice: null }), say({ scAdvice: [] }), say({ scAdvice: [1] }), say({ scHistoryLoaded: false }), say({ scHistoryError: "x" })],
-    ["This daemon does not say.", "No site has the page cache on.", "None matches the filter.", "Loading…", "Not loaded."]);
+  assert.deepEqual([say({ scAdvice: null }), say({ scAdvice: [] }), say({ scAdvice: [1] }), say({ scHistoryLoaded: false }), say({ scHistoryError: "x" }), say({ scLoadError: "x" })],
+    ["This daemon does not say.", "No site has the page cache on.", "None matches the filter.", "Loading…", "Not loaded.", "Not loaded."]);
 });
 
 test("the sites: only those with a policy on the page, those with a step first, then by pages", () => {

@@ -128,6 +128,7 @@ type siteCacheSiteHist struct {
 type siteCacheHistStore struct {
 	mu     sync.Mutex
 	sites  map[string]*siteCacheSiteHist
+	since  int64          // the hour from which on Opened was counted
 	days   map[int64]bool // the days on which Asked was kept: a node that counted nothing knows nothing
 	pruned int64          // the hour of the last prune
 	loaded bool
@@ -232,7 +233,7 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 			t = &b.Pages
 		}
 		if cookie != "" {
-			b.Cookies = bookSiteCacheCookie(b.Cookies, cookie, cut)
+			b.Cookies = bookSiteCacheCookie(b.Cookies, cookie, cut, siteCacheHistCookies)
 		}
 		c := &t.People
 		if bot {
@@ -265,11 +266,12 @@ type siteCacheHistSnap struct {
 	Version int                           `json:"v"`
 	Sites   map[string]*siteCacheSiteHist `json:"sites"`
 	Days    map[int64]bool                `json:"asked_days,omitempty"`
+	Since   int64                         `json:"opened_since,omitempty"`
 }
 
 func (s *siteCacheHistStore) save(path string) error {
 	s.mu.Lock()
-	b, err := json.Marshal(siteCacheHistSnap{siteCacheHistVersion, s.sites, s.days})
+	b, err := json.Marshal(siteCacheHistSnap{siteCacheHistVersion, s.sites, s.days, s.since})
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -312,6 +314,9 @@ func (s *siteCacheHistStore) load(r io.Reader, now time.Time) (int, error) {
 		if s.sites[site] == nil {
 			s.sites[site] = st
 		}
+	}
+	if snap.Since > 0 && (s.since == 0 || snap.Since < s.since) {
+		s.since = snap.Since
 	}
 	for d := range snap.Days {
 		s.dayLocked(d)

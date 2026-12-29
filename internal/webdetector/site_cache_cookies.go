@@ -123,16 +123,16 @@ func siteCacheCookieFold(name string) string {
 	return name
 }
 
-// bookSiteCacheCookie books one page in m. With no room the name seen least makes some: its count goes to "other", so all of them
+// bookSiteCacheCookie books one page in m, which keeps the most names. With no room the name seen least makes some: its count goes to "other", so all of them
 // together stay what they were, and names a client makes up push each other out, not the ones that are there often.
-func bookSiteCacheCookie(m map[string]int, key string, cut bool) map[string]int {
+func bookSiteCacheCookie(m map[string]int, key string, cut bool, most int) map[string]int {
 	if cut {
 		key = wholeSiteCacheCookie(m, key)
 	}
 	if m == nil {
 		m = map[string]int{}
 	}
-	if _, ok := m[key]; !ok && len(m) >= siteCacheHistCookies {
+	if _, ok := m[key]; !ok && len(m) >= most {
 		least := ""
 		for k, n := range m {
 			if k != siteCacheCookieOther && (least == "" || n < m[least]) {

@@ -1007,7 +1007,8 @@ page cache on, by the share of the pages people opened that came from a copy: 40
 is said. It has numbers of its own (`Opened`, in the hours): people only, each page in one place, over 48 hours at most and only since
 the policy last changed, so a step is never proposed on what another policy gave. Requests for no whole page (`fragment`, `path`, `range`, …) do not
 count. For a page that was fetched and could not be stored the edge says why (`cy` next to `cs`, since the same release), else a site
-that sends `private` would look like one whose copies end too soon. The step is the largest cause from 10 % on that somebody can do something about: a cookie, a
+that sends `private` would look like one whose copies end too soon,
+and so would one whose pages differ by `Cookie` or `User-Agent` (`Vary`: nginx keeps a copy for each, §5.5; `vary-cookie`). The step is the largest cause from 10 % on that somebody can do something about: a cookie, a
 session opened for everyone, the site's headers, or copies that end too soon. **Longer copies are proposed in two steps, 5 minutes and 1 hour, never more**
 (operator, 2026-12-29), not within a day of a change, and not where the owner's saves empty the pages more often than they end. "No traffic here" is no
 request at all, of any status, in a week in which the node counted. Nothing acts on any of it.
