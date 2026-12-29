@@ -310,6 +310,7 @@ export const TRACKING_SESSION_EXACT = Object.freeze([
   "moodlesession", "jsessionid", "cookie_notice_accepted", "hu-consent",
   "viewed_cookie_policy", "moove_gdpr_popup", "_icl_current_language",
   "wmc_current_currency", "woocs_current_currency", "aelia_cs_selected_currency",
+  "pys_advanced_form_data",
 ]);
 
 // CONSENT_PREFIX mirrors siteCacheConsentPrefix: Complianz' cookies, which a

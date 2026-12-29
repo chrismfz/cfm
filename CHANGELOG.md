@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- **Site Cache: visitors of a site with PixelYourSite get stored pages.** The plugin's `pys_start_session` cookie looked like a
+  session's and kept out everyone who carried it. **Needs the next cfm-edge release.** Nothing to set on a site.
+
+### Security
+
+- **Site Cache: a visitor with PixelYourSite's `pys_advanced_form_data` cookie (name, email, phone) always passes by the page cache.**
+  Older versions of the plugin (up to 11.4.1; Pro 12.6.6 does, 12.6.8 does not) print it into the page, and that page could be stored for everyone.
+  **Needs the next cfm-edge release**; until then `cfm webtop site-cache set <vhost> --auth-cookies pys_advanced_form_data` does it for
+  one site (the option replaces the list). It can no longer be listed as a tracking cookie.
 
 ## 2026.12.29
 
