@@ -637,7 +637,8 @@ var siteCacheTrackingSessionExact = map[string]struct{}{
 // other consent plugins print different HTML by the answer: never listable.
 const siteCacheConsentPrefix = "cmplz_"
 
-// siteCacheTracksWHMCS: a tracking-cookie entry that takes in a WHMCS cookie, by its name or by a prefix (whm*).
+// siteCacheTracksWHMCS: a tracking-cookie entry that takes in a WHMCS cookie, by its name or by a prefix
+// (whm*; also one too short to be an entry, which only a hand-edited store has).
 func siteCacheTracksWHMCS(c string) bool {
 	head, prefix := strings.CutSuffix(siteCacheASCIILower(strings.TrimSpace(c)), "*")
 	return strings.HasPrefix(head, "whmcs") || prefix && strings.HasPrefix("whmcs", head)
@@ -1473,8 +1474,8 @@ func (s *siteCacheStore) load() {
 		var norm SiteCacheEntry
 		if err == nil {
 			// WHMCS' names were accepted until 2026-12-29: one there must not switch the site's caching off. The
-			// copies stored with it hold a visitor's Set-Cookie, which the edge takes out of a HIT only while the
-			// name is listed: they go (a new generation, below).
+			// copies stored with it hold a visitor's Set-Cookie, which a cfm-edge from before that day takes out of a HIT
+			// only while the name is listed: they go (a new generation, below).
 			kept := slices.DeleteFunc(slices.Clone(e.TrackingCookies), siteCacheTracksWHMCS)
 			dropped := len(kept) != len(e.TrackingCookies)
 			e.TrackingCookies = kept

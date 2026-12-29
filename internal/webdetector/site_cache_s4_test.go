@@ -483,6 +483,8 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 		{"set", "MoodleSessionmysite", on, "", false},
 		{"strict", "lang", on, "", false},
 		{"set", "_hjSessionUser_*", on, "_hjSessionUser_*", false},
+		{"set", "li_fat_id", on, "li_fat_id", false},
+		{"set", "_li_fat_id", on, "", false},
 		{"set", "visitor_id*", folded, "", true},
 		{"set", "__Secure-_clck", secure, "", false},
 		{"set", "__gads", dotted, "", false},

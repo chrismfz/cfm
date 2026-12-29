@@ -145,8 +145,8 @@ cfm webtop site-cache get <host>
   option replaces the list, so repeat what is there. Deploy the cfm-edge that
   has it too: an older one keeps passing them by.
 - WHMCS' cookies (`WHMCS<random>`, its session) are on the built-in session list since the cfm-edge released with this; for an
-  older one, put the install's own name on `--auth-cookies`. Upgrade cfm before that cfm-edge: it takes such a name off a site's
-  tracking cookies and empties that site's cache, whose copies may hold a visitor's cookie.
+  older one, put the install's own name on `--auth-cookies`.
+  Such a name on a site's tracking cookies is taken off at the daemon's start, and that site's cache starts over.
 - A change reaches the edge in about 2 s, also while `SITE_CACHE = 0`: the daemon writes
   `/var/lib/cfm/site-cache.policy` and cfm-edge reads it itself.
 

@@ -29,9 +29,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Site Cache: WHMCS' session cookie (`WHMCS<random>`) is on the built-in session list**, so a logged-in client area is
   never served from, or stored in, the page cache. Needs the cfm-edge released with it; until then list the name with
   `--auth-cookies`. A `WHMCS…` name (or a prefix that covers it, `whm*`) on a site's tracking cookies is taken off it at
-  the daemon's start, and that site's cache starts over (logged). **Upgrade cfm first, then cfm-edge**: the other way round, a
-  site that lists one has stored pages with a visitor's `WHMCS…` cookie in them that the new edge no longer takes out. If cfm-edge goes
-  first, take the name off the list before it.
+  the daemon's start, and that site's cache starts over (logged). Upgrade in the usual
+  order, cfm-edge first or both together: the new edge takes every cookie of the site out of a stored copy.
 
 ## 2026.12.29
 
