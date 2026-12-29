@@ -21,6 +21,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **WAF: the rules look at more of a long body, for the log only.** A form was read to 8 KB, multipart and XML to 16, text to 2;
+  such a body is now asked about once more with the 32 KB the edge holds. What only that finds is `logonly`, whatever the rule's mode is, its reason
+  ends in `:WIDE`, and nothing that is refused or let through today changes. Read the hits before `body_scan_budget`
+  goes up. `body_scan_wide = 0` in `cfm_waf_config.lua` turns it off (`docs/waf.md`).
+- **WAF rules 427 and 428 (`logonly`) know more SQL injection, and script**: their kinds `SQLI` and `XSS`, past the first 32 KB of a body, however
+  long it is.
 - **Site Cache: which cookies keep a site's pages out of the page cache, by name** (never a value): in cfm-admin under "What the
   cache gave", `cfm webtop site-cache history <vhost>`, the API and the MCP tool `site_cache_history`. It counts the ones visitors
   send and the ones a page sets, also when the page was fetched and not stored for it. Next to a name that may go on the

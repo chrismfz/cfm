@@ -17,6 +17,9 @@
 -- engine to ask (but not a request with more header lines than an engine before 18 reads), and
 -- edge_health's waf-native-rules says when there is none. An error here
 -- never costs the request: the calls are caught, and after MAX_ERRORS a worker asks no more.
+-- A body longer than body_scan_budget lets the rules read is asked about once more, with as much
+-- of it as cfm.lua holds (body_scan_wide): what only that finds is ask()'s third answer, which
+-- check() writes down and does not act on. The first question stays as it is.
 -- A worker says once which rules it does not have:
 --   [cfm_waf] kind=waf_request_native rules=<how many it runs> not_run=<ids, or ->
 
@@ -317,8 +320,31 @@ local function give(to, s)
   end
 end
 
+-- What the rules find past the budget, in the words of the log: { [id] = <words> }, or nil. `inp` is
+-- as the first question left it; `a` is its answer. Not 614: that a rule could not be asked about
+-- this much says nothing of the request. No answer is none here: nothing waits for it.
+local function look_wider(ctx, a)
+  local to = math.min(tonumber(CFG.body_scan_wide) or 0, det.BODY_CUT)
+  local len = type(ctx.body) == "string" and #ctx.body or 0
+  if tonumber(inp.body_budget) >= math.min(len, to) then return nil end
+  inp.body_budget = to
+  local wide
+  if C_ask(get_request(), inp, out) > 0 then
+    for i = 0, out.hits - 1 do
+      local h = out.hit[i]
+      local id = h.id
+      if RULES[id] and not (a and a.hits[id]) then
+        local words = RULES[id](ffi.string(h.tag.data, h.tag.len), ffi.string(h.value.data, h.value.len), ctx, h.number)
+        if words then wide = wide or {}; wide[id] = words end
+      end
+    end
+  end
+  return wide
+end
+
 -- This request's hits, { hits = { [id] = { tag, <in the log's words, or nil>, number, value } },
--- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer.
+-- nr = { [id] = true } }, and `said` for check()'s sites. nil: none, or no answer. Last, what
+-- look_wider found.
 local function ask(ctx)
   inp.max_headers = util.header_lines()
   give(i_method, ctx.method or "GET")
@@ -347,7 +373,7 @@ local function ask(ctx)
     if n ~= -3 then silent("request", "rc=" .. n, ctx.host, ctx.uri) end
     return nil
   end
-  if n == 0 then return nil end
+  if n == 0 then return nil, nil, look_wider(ctx) end
   -- the engine's memory, good until the next call
   local a, said = { hits = {}, nr = {} }, {}
   for i = 0, out.hits - 1 do
@@ -359,7 +385,7 @@ local function ask(ctx)
     if id >= 10034 and id <= 10036 or id == 614 then a.hits[id][4] = ffi.string(h.value.data, h.value.len) end
   end
   for i = 0, out.unread - 1 do a.nr[out.unread_id[i]] = true end
-  return a, said
+  return a, said, look_wider(ctx, a)
 end
 
 -- Counts this request for a rule that counts, and whether it is one of too many. A request that
@@ -396,13 +422,13 @@ function _M.ask(ctx)
     if unable or errors >= MAX_ERRORS then silent("gave_up", unable and "start" or "errors", ctx.host, ctx.uri) end
     return nil, NONE
   end
-  local ok, a, said = pcall(ask, ctx)
+  local ok, a, said, wide = pcall(ask, ctx)
   if not ok then
     failed("ask", a)
     silent("request", a, ctx.host, ctx.uri)
     return nil, NONE
   end
-  return a, said or NONE
+  return a, said or NONE, wide
 end
 
 -- clean: cfm_waf's native_clean (client bytes for a log line); silent: its native_silent.

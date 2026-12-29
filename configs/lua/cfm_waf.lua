@@ -532,6 +532,12 @@ local CFG = {
     other      = 2048,
   },
 
+  -- How much of a longer body is asked about once more, for the log only (0: not at all; never more
+  -- than cfm.lua holds, 32 KB). A hit that needs it is its rule's, logonly, with ":WIDE" at its
+  -- reason's end. When the fleet's hits say that no visitor is among them, body_scan_budget
+  -- goes up instead.
+  body_scan_wide    = 32768,
+
   -- body_scan_budget where the table above is missing. How far the engine reads of a path or a
   -- query is its own (configs/cfm-waf.rules).
   max_scan_len      = 2048,
@@ -1295,8 +1301,9 @@ local function check_impl(ctx, st)
 
   -- cfm-edge's engine on the request and what we hold of its body (cfm_waf_native_request.lua).
   -- said[<rule id>]: what it found, in the words of the log.
-  local said
-  st.native, said = native_req.ask(ctx)
+  -- wide[<rule id>]: what it finds only with more of the body than the rules read (body_scan_wide).
+  local said, wide
+  st.native, said, wide = native_req.ask(ctx)
   -- And on the body's own bytes, read as they came: in_body[<rule id>] is a hit in the first
   -- 32 KB ({ tag =, t =, k =, o = }), behind[<rule id>] one past them. The rules' only answer.
   local line, no_line
@@ -2923,6 +2930,8 @@ local function check_impl(ctx, st)
   -- searches the whole of it, as it streams. Of the matches in the first 32 KB it tells the
   -- first one, and that is no hit where a rule that knows the word has hit (OWNERS).
   -- 441 to 443 look in what a value holds in base64, and in base64 again.
+  -- SQLI and XSS count past the first 32 KB only, for 301 and 330 read those (body_scan_wide),
+  -- and script not from whom 330 lets post it.
   -- At `block` its ban is to be decided on its own.
   if line and line.any and body_inspect_ok and not legit_archive_upload then
     for _, rid in ipairs(WHOLE_BODY) do
@@ -2930,6 +2939,11 @@ local function check_impl(ctx, st)
       local near, far = in_body[rid], behind[rid]
       if (near or far) and mode ~= "disabled" and not (critical_only or skip_rule_ids and skip_rule_ids[rid]) then
         if near and owner_hit(st, rid, near.tag) then near = nil end
+        if near and (near.tag == "SQLI" or near.tag == "XSS") then near = nil end
+        if far and far.tag == "XSS" and (det.xss_body_admin_request(uri, cookie, headers, ctx.host)
+             or det.xss_body_own_client(uri, headers, ctx.host)) then
+          far = nil
+        end
         local hit = near or far
         if hit then
           log_evidence(rid, ctx.host, ip, "tag=" .. hit.tag .. " o=" .. tostring(hit.o) .. " part=" .. (hit.k or "-"))
@@ -3250,6 +3264,21 @@ local function check_impl(ctx, st)
     record(st.php_obj_cookie.reason, st.php_obj_cookie.ttl, st.php_obj_cookie.action,
       RULE_IDS.rule_php_object_injection_wp_cookie)
     st.php_obj_cookie = nil
+  end
+  -- What the rules find only past body_scan_budget (body_scan_wide), each under its own id, so an
+  -- exclude or a disabled mode holds here too. Logonly, whatever the rule's mode is, and the very
+  -- last: it is the headline only where nothing else hit.
+  if wide and final_sev < SEV_BLOCK then
+    local ids = {}
+    for id in pairs(wide) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local r = MODES[id]
+      if r and rule_mode(CFG[r.name], "disabled") ~= "disabled" and not (critical_only or skip_rule_ids and skip_rule_ids[id]) then
+        log_evidence(id, ctx.host, ip, "wide=1 tag=" .. wide[id] .. " len=" .. #body)
+        record(r.family .. ":" .. wide[id] .. ":WIDE", CFG.default_ttl_sec, "logonly", id)
+      end
+    end
   end
   if final_sev == 0 then
     return false, nil, nil, nil

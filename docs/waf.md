@@ -1916,7 +1916,10 @@ first 2, so text in front of an attack took it out of their sight.
   name, or a body of any other type.
 - **The kinds:** `SHELL`, `PERSIST`, `FETCH` and `MINER` (the words of 322 to 325 and 327),
   `SQL` (309's, and a few of 301's), `LOOKUP` (328's), `READ` (`php://filter`, `/etc/passwd`
-  and their like). 427 and 428 have the same words (`TestNativeWAFRules_PaddedWords`).
+  and their like), and since 2026-12-29 `SQLI` (more of 301's) and `XSS` (330's). 427 and 428 have the same
+  words (`TestNativeWAFRules_PaddedWords`).
+- **`SQLI` and `XSS` count only past the first 32 KB**, which 301 and 330 read ("A longer body, asked about
+  twice"), and `XSS` not from whom 330 lets post markup (a logged-in user, an admin page, the site's own page).
 - **`_PAST`** is a match past the first 32 KB. In them the engine tells
   the first match alone, and it is no hit where a rule that knows the word has hit: 322 to 325
   and 327; 301, 309, 319 and 334; 328; 305, 307 and 701 (`PADDED_OWNERS`).
@@ -3439,6 +3442,17 @@ The rules on the query together with the body (in cfm-edge's engine) read a norm
 
 Every type the header names counts and the largest budget wins (since 2026-10-09), so a
 parameter naming another type (`application/json; x=multipart/form-data`) never shrinks it.
+
+**A longer body, asked about twice** (`CFG.body_scan_wide`, 32768; since 2026-12-29). Where a body
+is longer than its budget, the engine is asked once more with as much of it as `cfm.lua` holds. What only the
+second question finds is recorded under its rule's id as **`logonly`, whatever the rule's mode is**, with `:WIDE` at the
+reason's end (`WAF_SQLI:SQLI:WIDE`) and an evidence line (`[cfm_waf] evidence rule=301 … value="wide=1 tag=SQLI len=<bytes>"`).
+The first question, and what is done with its answer, stay as they were; an exclude of the rule, or its mode
+`disabled`, holds for the second too. Behind a block nothing is added. It is a burn-in: once the
+hits are read (`scripts/waf_rule_ledger.py … --tag ':WIDE$'`) and no visitor is among them, `body_scan_budget`
+goes up and the second question away. It costs a second check of those bodies only: 1.7 % of the forms of
+four nodes on 2026-12-28 were over 8 KB. `body_scan_wide = 0` in `cfm_waf_config.lua` turns it off. What
+stands past 32 KB is 427's and 428's.
 
 That budget caps the **body** side. The query side of the same string gets the request-line
 budget (8192) when that is larger (since 2026-10-09; on a GET the "other"

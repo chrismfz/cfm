@@ -126,14 +126,17 @@ end
 -- The rules on a query and a body read as much of the body as they are told to, of a body handed over whole.
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 do
-  local told
-  engine.says(function(q) told = q; return {} end)
+  local told, wider
+  engine.says(function(q) if told then wider = q.budget else told = q end return {} end)
   local body = '{"pad":"' .. string.rep("a", 40000) .. '"}'
   for ct, want in pairs({
     ["application/json"] = 32768, ["application/vnd.api+json"] = 32768, ["text/plain"] = 2048, [""] = 2048,
     ["application/x-www-form-urlencoded"] = 8192, ["multipart/form-data; boundary=x"] = 16384, ["text/xml"] = 16384,
   }) do
+    told, wider = nil, nil
     waf.check({ uri = "/", args = string.rep("x=1&", 2500), method = "POST", ip = "1.2.3.4", headers = { ["content-type"] = ct }, body = body })
+    -- and once more with all that cfm.lua holds, where that is more (body_scan_wide)
+    check(wider == (want < 32768 and 32768 or nil), "asked again of " .. ct .. ": " .. tostring(wider))
     check(told.budget == want and told.body == body and #told.query == 10000, "the engine is told " .. want .. " of " .. ct .. ": " .. tostring(told.budget))
   end
   engine.says({})
