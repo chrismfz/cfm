@@ -1,6 +1,12 @@
 -- Fragments of configs/lua/cfm_waf.lua at b4056124 (where check() asked these rules, and the texts
 -- made for them alone), in its order: not a module, never loaded.
 
+-- ===== an upvalue of the texts below (line 36)
+local strip_data_uri = util.strip_data_uri
+
+-- ===== the declaration of the locals they are kept in, one set a request (line 1628)
+  local _scan_ua, _scan_ua_nodata, _norm_ab, _norm_args, _norm_args_wide, _body_lc, _norm_body
+
 -- ===== the texts of 302, 306, 310, 312 to 317, 335, 339 and 801 (line 1639)
   -- Same URI+args scan surface, but with an embedded `data:` URI in the PATH
   -- truncated at the scheme (strip_data_uri). Used ONLY by XSS (302): a data:
@@ -162,6 +168,16 @@
       end
     end
   end
+
+-- ===== why 320 reads the path as it is (line 2445)
+  -- RCE scans the RAW surface (get_scan_ua), NOT the data:-stripped one. Its
+  -- structural markers (${jndi:…}, ;wget/;curl/|bash) are never valid inside a
+  -- base64/image/JS data: payload, so they MUST stay full-surface — otherwise a
+  -- data: path prefix (`/data:image/x,${jndi:…}`) evades this block-tier rule.
+  -- detect_rce already suppresses the one real data: FP (a base64 blob whose
+  -- letters spell eval/exec/system) surgically: that branch is paren-anchored
+  -- (`eval(` can't occur in base64) AND inline-gated on uri_is_data_uri_path, so
+  -- the raw surface needs no outer strip here.
 
 -- ===== 320 (line 2453)
   do

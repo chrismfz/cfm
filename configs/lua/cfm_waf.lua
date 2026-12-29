@@ -1569,8 +1569,8 @@ local function check_impl(ctx, st)
   current.headers = nil
   local body    = ctx.body    or ""
   local cookie  = ctx.cookie  or ""
-  -- The RAW $request_uri (undecoded, dot segments intact) — only rule 103
-  -- reads it. nil when the caller does not pass it (the panel gate).
+  -- The RAW $request_uri (undecoded, dot segments intact), which rule 103
+  -- and some of the CVE rules read. nil when the caller does not pass it (the panel gate).
   local raw_uri = ctx.raw_uri
   -- skip_rule_ids: optional set { [rule_id] = true } of IDs to suppress.
   -- Populated by cfm.lua from the per-vhost waf-excludes snapshot when the

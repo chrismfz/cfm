@@ -1821,8 +1821,8 @@ clean but found a match past the window for), so its `both_hit` /
 `/etc/cfm/cfm_waf_config.lua` and reload the edge ("Promoting a rule"). The table
 is read by rule: the others stay as shipped. `native_source = "lua"`
 (the word, not a table) takes every rule that has a Lua back to it at once, and with it 426's
-reading past 32 KB; 427, 428, 441 to 443, which only the engine has, then do not run. 104, 336,
-410, 413, 602 and 612 stay the engine's ("At `native`", below), and 614 for them. Anything it cannot use (another word, a rule without a twin)
+reading past 32 KB; 427, 428, 441 to 443, which only the engine has, then do not run. The 38
+rules whose Lua is gone stay the engine's ("At `native`", below, lists them), and 614 for them. Anything it cannot use (another word, a rule without a twin)
 is ignored and logged: `[cfm_waf] cfm_waf_config.lua: native_source… ignored`.
 
 - **437 and 438 move together:** one detector serves both, so its Lua is spared
@@ -2069,10 +2069,9 @@ are not asked as the rules above:
 
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
   that did not run is in it too, and `off=` names the rules that are not compared: they are
-  `disabled` (613 also where 604 is, 333 where 329 is; 312 to 317 are one detector, which runs at any mode, so
-  they are always compared), or the node sets another `uri_scan_len` than 8192 (101, 103, 302,
-  306, 320, 332, 335, 531, and most of those on the request as a whole) or another `max_scan_len`
-  than 2048 (306, 310, 312 to 317, 335, 801, 10005, 10006, 10008, 10009, 510 to 512; the
+  `disabled` (613 also where 604 is, 333 where 329 is), or the node sets another `uri_scan_len` than 8192
+  (most of those on the request as a whole) or another `max_scan_len`
+  than 2048 (10005, 10006, 10008, 10009, 510 to 512; the
   rules on the body by either), the lengths the engine reads; for 10030 also another
   `body_scan_budget.json` than 32768. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:

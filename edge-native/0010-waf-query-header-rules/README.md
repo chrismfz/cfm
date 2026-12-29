@@ -70,7 +70,9 @@ reach them; they are not compared any more):
    `b4056124`, and in `init()` the three helpers its head names. The chunk is at LuaJIT's 200
    locals: 334, 335 and 337 keep their own `do` blocks.
 2. The sites and the texts from `cfm_waf.fragments.lua`, in place of those that read `said[<id>]`
-   alone; their ids in `st` in `check()`.
+   alone; their ids in `st` in `check()`. **The declaration of `_scan_ua_nodata`, `_norm_args` and
+   `_norm_args_wide` comes back first** (the file has the line): without it they are globals of the
+   worker, and every request is read with the first one's query.
 3. In `cfm_waf_native_request.lua`: the ids out of `ALONE`, and their lines back.
 4. The tests: `original/tests/`, and the lines that
    `git show <the commit that wrote this entry> -- scripts/tests internal` takes out. cfm-edge

@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Removed
+
+- **The Lua of the other 32 WAF rules on a request's path, headers and query** (101 to 103, 201, 202,
+  302, 306, 308, 310, 312 to 317, 320, 321, 332, 334, 335, 337, 339, 411, 530, 531, 603, 604, 607 to
+  609, 613, 801), as for the first six in 2026.12.28: traversal, reflected XSS, shell and PHP code in the query,
+  scanners by User-Agent, header tricks, cart crawlers. What they match, their modes, bans and order are
+  the same. **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run.** A node
+  that set `uri_scan_len` or `max_scan_len` in `cfm_waf_config.lua` no longer changes how far they read.
+  The way back: `edge-native/0010-waf-query-header-rules`.
 
 ## 2026.12.29
 
@@ -59,13 +67,6 @@ _Nothing yet._
 
 ### Removed
 
-- **The Lua of the other 32 WAF rules on a request's path, headers and query** (101 to 103, 201, 202,
-  302, 306, 308, 310, 312 to 317, 320, 321, 332, 334, 335, 337, 339, 411, 530, 531, 603, 604, 607 to
-  609, 613, 801), as for the six below: traversal, reflected XSS, shell and PHP code in the query,
-  scanners by User-Agent, header tricks, cart crawlers. What they match, their modes, bans and order are
-  the same. **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run.** A node
-  that set `uri_scan_len` or `max_scan_len` in `cfm_waf_config.lua` no longer changes how far they read.
-  The way back: `edge-native/0010-waf-query-header-rules`.
 - **The Lua of WAF rules 104, 336, 410, 413, 602 and 612** (secret files by name, scanners'
   User-Agents, webshells' names, a site named by an address, a page view without a browser's
   headers). cfm-edge's native engine decides them since 2026-12-28; now nothing stands behind it.
