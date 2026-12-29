@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.29
+
 **Upgrade cfm-edge first, or both together.** With `SITE_CACHE_NATIVE = 1` a cfm-edge from before this day caches
 nothing for a vhost whose policy has something new in it: a purged path, an old-copy time, an auto-purge that ran, or a TTL that
 was changed. With `0` its answers for such a vhost are counted as different.
@@ -90,8 +94,6 @@ was changed. With `0` its answers for such a vhost are counted as different.
   `edge-native/0012-waf-body-rules`.
   One case differs: a body with its own delimiter inside a file, which rule 420 blocks. Where 401 used to name it
   first and ban, it is 420's 403 without a ban now. (420 has never hit on our nodes.)
-
-## 2026.12.29
 
 ### Added
 - **The Site Cache's rules also run in cfm-edge itself** (its `NATIVE-CACHE.md`, S1 and S2), next to the edge's
