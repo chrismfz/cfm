@@ -27,6 +27,10 @@ type Config struct {
 	QueueSize   int
 	PendingDir  string
 	InfectedDir string
+	// UploadsDir is where cfm-edge puts the uploads it hands over itself ("": nowhere), a directory of
+	// its workers' group (uploads.go).
+	UploadsDir string
+	UploadsGID int
 
 	// ScanScope gates upload jobs by magic bytes (see scope.go). Only the
 	// explicit ScanScopeArchives value gates; "" behaves like ScanScopeAll so
@@ -307,6 +311,9 @@ func (m *Manager) Start() {
 	}
 	go m.worker(0, m.large)
 	go m.sweepLoop()
+	if m.cfg.UploadsDir != "" {
+		go m.uploadsLoop()
+	}
 	go m.healthLoop()
 }
 

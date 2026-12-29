@@ -21,6 +21,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Fixed
+- **An upload with a very long address is scanned too**: the Lua's message to the daemon was refused over 4 KB.
 - **Every upload the edge hands to ClamAV is scanned, or has a line that says why not.** Some had an `[upload]` line in `cfm.clam.log` and
   no result; they are scanned now. Files over 1 MB have a queue and a worker of their own and up to 130 s each, since a large archive of
   a site's code needs more than a minute; the small ones do not wait for them, and a slow file does not count as "clamd is down". Over 100 MB,
@@ -28,6 +29,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **A queued upload is not removed before its scan** when the queue is more than 10 minutes long, and one that a changed `cfm.conf` drops has its line.
 
 ### Changed
+- **cfm-edge hands an upload to ClamAV itself, and the visitor does not wait for the daemon** (until now up to 300 ms). A body over
+  1 MB is not copied, and uploads that come while the daemon restarts are scanned when it is back. Their `[upload]` line in `cfm.clam.log` ends in
+  `via=cfm-edge`. The edge's Lua still does it for a site in inline mode, and with an older cfm-edge: any order of upgrades works
+  (`docs/clamav.md`, "How an upload gets to the daemon").
 
 - **Site Cache: visitors of a site with PixelYourSite get stored pages.** The plugin's `pys_start_session` cookie looked like a
   session's and kept out everyone who carried it. **Needs the next cfm-edge release.** Nothing to set on a site.

@@ -1537,6 +1537,10 @@ func runDaemon(args []string) {
 		}
 
 		if cfg.Clam.Enabled {
+			uploadsGID := -1
+			if g := sslcollector.CfmGroupID(); g > 0 {
+				uploadsGID = g
+			}
 			clamMgr = clam.NewManager(clam.Config{
 				Enabled:     cfg.Clam.Enabled,
 				Network:     cfg.Clam.Network,
@@ -1546,6 +1550,8 @@ func runDaemon(args []string) {
 				QueueSize:   cfg.Clam.QueueSize,
 				PendingDir:  cfg.Clam.PendingDir,
 				InfectedDir: cfg.Clam.InfectedDir,
+				UploadsDir:  webdet.EdgeUploadsDir,
+				UploadsGID:  uploadsGID,
 				ScanScope:   cfg.Clam.ScanScope,
 				SigIgnore:   cfg.Clam.SigIgnore,
 

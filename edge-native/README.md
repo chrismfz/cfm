@@ -75,6 +75,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
 | Which clients CFM leaves alone, a trusted proxy's address, a client's key | `cfm_selfip.lua`, `cfm_ipkey.lua` | cfm-edge `cfm_tables` (`NATIVE-TABLES.md`, "The addresses left alone") | 2, compared | 2026-12-29 |
+| Handing an upload to ClamAV (not its inline mode) | `cfm_clamav.lua` | cfm-edge `cfm_upload_v1` (its `modules/ngx_cfm/README.md`, "The uploads") | 3, the Lua is the fallback | 2026-12-30 |
 | The counters of rules that throttle | `cfm_rules.lua`, `cfm_ua_emergency.lua` | cfm-edge `cfm_throttle` (`NATIVE-TABLES.md`, "The throttles") | 3, the Lua is the fallback | 2026-12-29 |
 
 ## Entries

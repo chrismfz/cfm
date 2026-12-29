@@ -139,7 +139,7 @@ func (m *Manager) dropQueued() {
 	}
 }
 
-// sweepLoop removes what a daemon that ended left in the pending directory.
+// sweepLoop removes what a daemon that ended left in the pending directory, and in cfm-edge's two.
 func (m *Manager) sweepLoop() {
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
@@ -148,14 +148,17 @@ func (m *Manager) sweepLoop() {
 		case <-m.stopCh:
 			return
 		case <-t.C:
-			m.sweep(sweepAge)
+			m.sweep(m.cfg.PendingDir, "upload_", sweepAge)
+			if m.cfg.UploadsDir != "" {
+				m.sweep(m.takenDir(), "upload_", sweepAge)
+				m.sweep(m.cfg.UploadsDir, "", sweepAge) // a worker that ended before it wrote the note
+			}
 		}
 	}
 }
 
-// sweep removes the upload_* files older than maxAge that are in no queue.
-func (m *Manager) sweep(maxAge time.Duration) {
-	dir := m.cfg.PendingDir
+// sweep removes from dir the files with this prefix that are older than maxAge and in no queue.
+func (m *Manager) sweep(dir, prefix string, maxAge time.Duration) {
 	// Not through a symlink at dir (one planted before scanner became
 	// 0750): it would remove upload_* files wherever it points.
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
@@ -167,7 +170,7 @@ func (m *Manager) sweep(maxAge time.Duration) {
 	}
 	cutoff := time.Now().Add(-maxAge)
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasPrefix(e.Name(), "upload_") {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
 			continue
 		}
 		info, err := e.Info()

@@ -1,8 +1,8 @@
 # ClamAV upload scanning
 
 The edge hands every file part of a multipart upload to clamd through the
-daemon: `configs/lua/cfm_clamav.lua` → the nginx bridge → `internal/clam` →
-clamd on `/run/cfm-clamd.sock`. Knobs live in `/etc/cfm/cfm.conf` (the
+daemon: cfm-edge → `internal/clam` → clamd on `/run/cfm-clamd.sock` ("How an upload gets
+to the daemon", below). Knobs live in `/etc/cfm/cfm.conf` (the
 "ClamAV / clamd" block); per-vhost choices live in stores changed from the
 CLI or the cfm-admin ClamAV page and vhost-controls grid, with no reload.
 
@@ -21,14 +21,27 @@ scan(host) = CLAMD_ENABLED && CLAMD_NGINX_HOOK_ENABLED
 | `CLAM_SCAN_SCOPE` | `all` | `all` = every upload. `archives` = only an upload with a part whose content starts with an archive's **magic bytes** (never the extension): zip (incl. docx/xlsx/jar), gzip, rar, 7z, xz, bzip2. It misses an archive behind a prefix (a GIF+zip polyglot) |
 | `CLAMD_MAX_WORKERS` / `CLAMD_QUEUE_SIZE` / `CLAMD_TIMEOUT` | 2 / 256 / 10s | Async scanner capacity |
 
-The scope check runs after the upload is spooled to
-`/var/lib/cfm/scanner/pending`; a non-archive costs the spool and the queue
+The scope check runs after the upload is with the daemon; a non-archive costs the spool and the queue
 slot, not a clamd scan. An edge-side pre-filter was considered and dropped
 (2026-11-18): only worth it if the spool cost ever shows up.
 
-A body the edge keeps in memory (up to 1 MB, `client_body_buffer_size`) it writes to `pending` itself; a larger one is in its own
-`client_body_temp_path`, and the daemon copies it from there, up to 100 MB: clamd looks into nothing larger (its `MaxFileSize`, as
-CFM sets it up) and would call it OK.
+A body over 100 MB is not scanned: clamd looks into nothing larger (its `MaxFileSize`, as CFM sets it up) and would call it OK.
+
+### How an upload gets to the daemon
+
+cfm-edge does it (`cfm_upload_v1`; its `modules/ngx_cfm/README.md`, "The uploads"), and the visitor does not wait:
+
+- The daemon writes which sites are scanned to `/var/lib/cfm/nginx/uploads.conf`, every minute
+  (`internal/webdetector/edge_uploads.go`). An override acts within a second.
+- cfm-edge puts the body into `/var/lib/cfm/nginx/uploads`, with a note that says whose it is. A body over 1 MB
+  (`client_body_buffer_size`) is a file already: it gets a second name there, no copy.
+- The daemon looks every second (`internal/clam/uploads.go`) and moves each into `uploads.taken`, which is root's alone, then
+  queues it. One that finds the queue full waits for up to a minute, and what comes during a restart waits for the daemon.
+- The `[upload]` line ends in `via=cfm-edge`.
+
+**The Lua (`cfm_clamav.lua` → the nginx bridge) is the way for the rest**: a site in inline mode, a cfm-edge that does not know the
+function, a policy file older than 10 minutes, a failed write. It writes a body in memory to `scanner/pending`, and
+the daemon copies a larger one from nginx's `client_body_temp_path`; the visitor waits for its answer, 300 ms at most.
 
 **Files over 1 MB have a queue of their own** (`internal/clam/queue.go`): 64 of them, 2 GB together, one worker, since a large archive may
 take clamd minutes. The small uploads never wait for them. clamd gets `CLAMD_TIMEOUT` for a file up to 1 MB and 130 s for a larger one; it stops
