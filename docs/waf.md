@@ -1801,7 +1801,7 @@ the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in 
   (`det.upload_hit_words`); a name it does not find is left out, an extension is then `-`. 403 and
   405 have a bit for each signal, spelled out as before (`OBFUSCATED:<signals>:score=<n>`).
 - **No answer.** `nr=<ids>` in the line names the rules it could not run on this body. Where the
-  request brought that about, 614 (and 420) speak; where it is ours, nobody does: the request passes
+  request brought that about, 614 and 420 speak (excluding 420 silences both: "Rule 420"); where it is ours, nobody does: the request passes
   without them, `[cfm_waf] kind=waf_no_answer what=rules why=nr=…` is logged once a minute, and
   `cfm edge check` warns (`docs/edge-health.md` check M). No line at all (`what=body`), a cfm-edge
   without the engine and `cfm edge waf off` leave out every one of them.
@@ -2361,7 +2361,10 @@ the facts list, and 418 / 419 judge the listed ones; so the body is refused.
   a random boundary, which no file holds. A home-made client with a fixed one
   (of any length, such as one copied from an example) that uploads a text
   quoting its own requests, indented or as a patch, would hit it; an exclude of
-  420 on that path is the remedy.
+  420 is the remedy, on that path only. What goes with it: of such a body the engine cannot say
+  what 401, 402, 412, 415, 417 and 426 ask unless one of them hits all the same, 614 is silent where
+  420 is excluded or disabled, and no Lua looks any more. The edge log has a line
+  (`evidence rule=614 … tag=BODY rules=<ids> let_go=420`).
 - It blocks without a burn-in (CLAUDE.md §6): the marker is the evasion
   itself, not a shape ordinary requests share. Read its hits after the first
   days all the same (`cfm.waf.log`, rule 420).
@@ -2633,8 +2636,7 @@ acts could not be asked about a request, and why:
   `panicked` names the rule, and after three the worker no longer runs it. (A rule on a body
   that fails ends the worker, and the request with it.)
 
-The rule's Lua twin, where it has one, still looks at such a request. Without it nothing else
-does, and a sender could choose to be one: hence a challenge, which a person passes. After
+Nothing else looks at such a request (only 501, 502 and 512 still have a Lua twin), and a sender could choose to be one: hence a challenge, which a person passes. After
 clearance it is `logonly`.
 
 - **`modes` in `configs/cfm-waf.rules`** sets each reason apart

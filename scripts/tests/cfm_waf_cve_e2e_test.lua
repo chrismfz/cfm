@@ -152,6 +152,17 @@ do
   check(r.ok and r.exited == 403, "but not with a reverse shell beside it (" .. desc(r) .. ")")
 end
 
+-- ── What cfm_body said of the body reaches the WAF (418 to 420 have nothing else) ──
+for _, resumed in ipairs({ false, true }) do
+  local got = "not asked"
+  local fake = { enabled = function() return true end, check = function(c) got = c.body_facts_line return false end,
+                 native_replay = function(b) return b == "a=1" and "v=1 of the one put back" or nil end }
+  local r = H.run{ method = "POST", uri = "/wp-login.php", body = "a=1", waf_fake = fake, headers = { ["content-type"] = FORM },
+    ctx_init = resumed and function(c) c.cfm_resumed_post, c.cfm_resumed_body = true, "a=1" end or nil,
+    vars = { http_content_type = FORM, http_content_length = "3", cfm_body_facts = "v=1 as it came" } }
+  check(r.ok and got == (resumed and "v=1 of the one put back" or "v=1 as it came"), "the facts line, put back=" .. tostring(resumed) .. ": " .. tostring(got))
+end
+
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)

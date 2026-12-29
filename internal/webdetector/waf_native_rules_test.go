@@ -207,8 +207,8 @@ func looksForTheEnd(x *syntax.Regexp) bool {
 //     rules made for it (`behind`): only a rule in nativeWholeRules may use it, never
 //     next to head or raw_max, with needles the engine's search takes.
 //   - every rule needs a reader in the Lua (an entry of CFG.native_source): a site of its
-//     own, and for some CVE rules a twin, which decides when the engine is off, older, or did
-//     not have the input.
+//     own. (501, 502 and 512 also have a twin, which decides when the engine is off, older, or
+//     did not have the input.)
 //   - `head` and `raw_max` are how far the rule reads (`reads`: nativeReads), and never above
 //     waf_body_max_len; a `raw` target needs the one, a `file` target the other.
 //   - every name it uses is one the engine of its engine_min runs.

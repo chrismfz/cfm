@@ -413,7 +413,7 @@ local CFG = {
 
   -- ── Phase 1 — W4 polyglot upload (logonly rollout) ───────────────────────
   -- Source: docs/waf.md "Detector phases" §Phase 1 (W4). Distinct from rule
-  -- 402 (detect_upload_content) which substring-scans the entire raw
+  -- 402, which looks through the start of the raw
   -- multipart body — W4 parses parts and checks the first 64 bytes of any
   -- image-typed / image-extension part for PHP/script openers (ASP/JSP
   -- dropped 2026-11-01: `<%` occurs by chance in ~1 in 1 000 real images).
@@ -1204,7 +1204,7 @@ end
 --   rules    rules it did not report: `cfm_body off`, or given up after three faults
 --   request  the call for a request's rules failed, or knew no answer
 --   gave_up  this worker does not make that call any more (MAX_ERRORS), or never could
--- A CVE rule's Lua twin decides there; for the rules whose Lua is gone nobody does.
+-- The Lua twin of 501, 502 and 512 decides there; for every other rule nobody does.
 local SILENT = { "body", "rules", "request", "gave_up" }
 local function silent_key(what, hour) return "wafsilent|" .. what .. "|" .. hour end
 local function native_silent(what, why, host, uri)
@@ -3320,6 +3320,7 @@ local function check_impl(ctx, st)
       local b = in_body[rid]
       -- what the vhost, or the node, takes: 420 is that shape's own rule
       if b and b.tag == "BODY" and (skip_rule_ids and skip_rule_ids[420] or CFG.rule_body_facts_glued == "disabled") then
+        log_evidence(rid, ctx.host, ip, "tag=BODY rules=" .. (b.k or "-"):gsub("%.", ",") .. " let_go=420")
         b = nil
       end
       if a or b then

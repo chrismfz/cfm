@@ -88,6 +88,8 @@ was changed. With `0` its answers for such a vhost are counted as different.
   `upload_obfuscation_*` in `cfm_waf_config.lua` no longer change how these read. The log lines
   `kind=waf_parity_summary` and `body_facts_prefilter_miss` are gone. The way back:
   `edge-native/0012-waf-body-rules`.
+  One case differs: a body with its own delimiter inside a file, which rule 420 blocks. Where 401 used to name it
+  first and ban, it is 420's 403 without a ban now. (420 has never hit on our nodes.)
 
 ## 2026.12.29
 

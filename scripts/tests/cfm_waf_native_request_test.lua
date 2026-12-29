@@ -841,20 +841,7 @@ do
   for _, mode in ipairs({ "logonly", "challenge", "challenge_v2", "challenge_click", "block" }) do
     check(waf.set_rule(NAME[502], mode) and req.ON[mode], "a mode this module does not know: " .. mode)
   end
-  -- one request with a hit in 16 is compared, and there the twin decides (where one that does
-  -- not count has a twin); a rule that counts counts on it too
   local n, seen = nil, {}
-  if not req.ALONE[420] then
-    set_only({ 420, 512 })
-    fresh()
-    n = #logged
-    local plain = copy(HIT[420][1])
-    plain.body_facts_line = "enc=mp n=1 F:a:.jpg:image/jpeg:jpeg:700"
-    plain.body_facts = det.parse_body_facts(plain.body_facts_line)
-    for i = 1, 34 do if not ask(copy(plain), { hits = { { 420, "GLUED", "" } } }) then seen[#seen + 1] = i end end
-    check(table.concat(seen, ",") == "16,32" and counts(420) == "native_only2 decided32", "the sample of hits: " .. table.concat(seen, ",") .. " " .. counts(420))
-    check(#lines("kind=waf_parity rule=420 lua=- native=GLUED ", n) == 2, "a line for each")
-  end
   set_only({ 502, 512 })
   fresh()
   for _ = 1, 32 do ask(copy(HIT[512][1]), { hits = { { 512, "AUTH_WP_XMLRPC_POST_BURST", "" } } }) end
@@ -1184,6 +1171,11 @@ do
     ask({ uri = "/x", skip_rule_ids = { [id] = true } }, { hits = { { id, t[1], t[2] } } })
     check(#lines("evidence rule=", n) == 0, id .. " excluded: no evidence line")
   end
+  set_only({ 10034 })
+  waf._evidence_reset()
+  local n = #logged
+  check(ask({ uri = "/x", host = "a.gr" }, { hits = { { 10034, "OVERSIZE", "x" } } }) and #lines("evidence rule=", n) == 0,
+    "10034's OVERSIZE has nothing to show")
 
   -- 612's tag of a person in an app is only logged, whatever the rule does
   set_only({ 612 })

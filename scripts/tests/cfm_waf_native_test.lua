@@ -417,6 +417,9 @@ do
   end
   waf.set_rule("rule_body_facts_past", "challenge")
   check(facts(418, "PAST_PHP_TAG_FILE"):find(" challenge$") and facts(418, "HIDDEN"):find(" logonly$"), "418 at challenge")
+  waf.set_rule("rule_body_facts_past", "disabled")
+  check(facts(418, "PAST_PHP_TAG_FILE") == "" and facts(418, "HIDDEN") == "", "418 off: its tags that only log too")
+  waf.set_rule("rule_body_facts_past", "challenge")
   check(facts(419, "DISGUISE") == "419 WAF_UPLOAD_CONTENT:FACTS_DISGUISE block", "419")
   check(facts(420, "GLUED") == "420 WAF_UPLOAD_CONTENT:FACTS_GLUED block", "420")
   check(facts(418, "PAST_PHP_TAG_FILE", INSTALL) == "" and facts(419, "DISGUISE", INSTALL) == "" and facts(420, "GLUED", INSTALL) ~= "", "an installer")
@@ -601,7 +604,12 @@ do
   check(ask(body_of("402.10001", 2), { critical_only = true }) == SAID, "critical_only, a CVE's rule")
   on({ rule_upload_content = "block" })
   -- a body that the vhost, or the node, takes as it is
+  waf._evidence_reset()
+  n = #logged
   check(ask(BODY, { skip_rule_ids = { [420] = true } }) == "", "420 is excluded")
+  seen = nil
+  for i = n + 1, #logged do if logged[i]:find("evidence rule=614", 1, true) then seen = logged[i] end end
+  check(seen and seen:find("tag=BODY rules=402,434 let_go=420", 1, true), "and the log says what nobody looked for: " .. tostring(seen))
   check(ask(BODY:gsub("BODY", "BUDGET"), { skip_rule_ids = { [420] = true } }) == "614 WAF_UNREAD:BUDGET challenge_v2", "and says nothing of the budget")
   on({ rule_upload_content = "block", rule_body_facts_glued = "disabled" })
   check(ask(BODY) == "", "420 is off on this node")
