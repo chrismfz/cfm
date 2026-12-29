@@ -385,7 +385,7 @@ for f in "$EDG"; do
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]cfm_micro_too_big[[:space:];]")) m = m " proxy_no_cache-$cfm_micro_too_big(a-5MB+-dynamic-download-could-fill-the-micro-zone)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_cart_token[[:space:];]")) m = m " proxy_no_cache-$upstream_http_cart_token(a-WooCommerce-cart-session-could-be-stored)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_woocommerce_session[[:space:];]")) m = m " proxy_no_cache-$upstream_http_woocommerce_session(a-WooGraphQL-session-could-be-stored)"
-        # a 304 would renew a copy past micro_settle; an intercepted error would answer in its place
+        # a 304 would renew a copy past its lifetime; an intercepted error would answer in its place
         if (body ~ (A "(proxy_cache_revalidate|proxy_intercept_errors)[[:space:]]")) m = m " micro-proxy_cache_revalidate/proxy_intercept_errors-not-allowed"
         if (body !~ (A "proxy_cache_background_update[[:space:]]+off[[:space:]]*;")) m = m " micro-proxy_cache_background_update-must-be-off(stale-page-served-while-refresh-cannot-store)"
         if (cnt(body, A "proxy_cache_use_stale[[:space:]]") != 1 || body !~ (A "proxy_cache_use_stale[[:space:]]+updating[[:space:]]+error[[:space:]]+timeout[[:space:]]+http_500[[:space:]]+http_502[[:space:]]+http_503[[:space:]]+http_504[[:space:]]*;")) m = m " micro-proxy_cache_use_stale-must-be-exactly-updating-error-timeout-http_500-http_502-http_503-http_504"

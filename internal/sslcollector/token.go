@@ -355,6 +355,7 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 			"  fp_policy = %s,\n"+
 			"  site_cache = %s,\n"+
 			"  micro_cache_enforce = %s,\n"+
+			"  site_cache_native = true,\n"+ // for a Lua from before 2026-12-29, while the edge has not reloaded: cfm-edge decides, it does not
 			"  waf_test_ips = {%s},\n"+
 			"}\n",
 		luaBool(cfg.ClearanceRefresh),

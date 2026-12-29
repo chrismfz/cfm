@@ -164,6 +164,9 @@ func TestWriteWebdetectorBridgeConfigContent(t *testing.T) {
 		t.Fatalf("expected site_cache = true, got: %q", got)
 	}
 	// MicroCacheEnforce set true → renders true (Tier B enforce armed).
+	if !strings.Contains(got, "site_cache_native = true,") {
+		t.Fatalf("workers with the last release's Lua would decide about the cache by policies they no longer get: %q", got)
+	}
 	if !strings.Contains(got, "micro_cache_enforce = true,") {
 		t.Fatalf("expected micro_cache_enforce = true, got: %q", got)
 	}

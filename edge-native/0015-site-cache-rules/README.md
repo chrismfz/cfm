@@ -7,7 +7,7 @@
 | `cfm_cache.lua` | `configs/lua/cfm_cache.lua`, whole |
 | `cfm_cache_native.lua` | `configs/lua/cfm_cache_native.lua`, whole: cfm-edge's word, and the comparison |
 | `cfm_cache_log.lua` | `configs/lua/cfm_cache_log.lua`, whole: the counters |
-| `tests/` | `scripts/tests/cfm_cache*_test.lua`, `cache_cases.lua`, `fixtures/site_cache_edge_parity.lua`; `internal/webdetector/site_cache_edge_parity_test.go` |
+| `tests/` | `scripts/tests/cfm_cache*_test.lua`, `cache_cases.lua`, `fixtures/site_cache_edge_parity.lua`; `internal/webdetector/site_cache_edge_parity_test.go` (here with `.txt`, or Go would build it) |
 
 A `cfm_cache.lua` lives on in `configs/lua/`, a sixth of this one: it asks cfm-edge and acts.
 
@@ -46,7 +46,8 @@ and, on the 8 nodes on 2026-12-28 and 29, about 1.7 million live ones were answe
 **Changed:**
 - without cfm-edge's word (no policies loaded, a conf without the directive, an older cfm-edge) **nothing is cached**; there
   is no second opinion. `edge_health` `native-cache` warns;
-- `SITE_CACHE_NATIVE` is not read any more;
+- `SITE_CACHE_NATIVE` is not read any more; `cfm_bridge_config.lua` says `site_cache_native = true` for workers that still have the Lua of
+  before (a failed edge reload): it no longer gets the policies, so cfm-edge must decide for it. That line can go a release later;
 - a purge reaches the edge in about 2 s also while `SITE_CACHE = 0`;
 - with a conf of other tiers than the Lua's (from before 2026-12-29) no page is cached until the conf is deployed;
 - the live counts run since the daemon's start, not the edge's;

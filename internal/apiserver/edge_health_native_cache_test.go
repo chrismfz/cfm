@@ -29,6 +29,7 @@ func TestNativeCacheFinding(t *testing.T) {
 		{name: "no answer", askErr: errors.New("refused"), sev: "unknown", text: "refused"},
 		{name: "an older Lua", stats: `{"native":{"v":1}}`, sev: "unknown", text: "a Lua from before"},
 		{name: "an older cfm-edge", stats: `{"native":{"v":1},"cache_seen":{"native":false}}`, sev: "warn", text: "no Site Cache rules: nothing is cached"},
+		{name: "the last release's Lua", stats: on(3, "null", `,"decides":true,"page":{"same":4,"none":0}`), written: 60, sev: "warn", text: "a Lua from before this release"},
 		{name: "off", stats: `{"native":{"cache":{"state":"off"}},"cache_seen":{"native":true}}`, sev: "warn", text: "does not have cfm_cache_policy"},
 		{name: "not started", stats: `{"native":{"cache":{"state":"failed"}},"cache_seen":{"native":true}}`, sev: "warn", text: "did not start"},
 		{name: "nothing loaded", stats: `{"native":{"cache":{"state":"on","loaded":null,"trouble":"no such file"}},"cache_seen":{"native":true}}`, sev: "warn", text: "(no such file)"},

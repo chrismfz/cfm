@@ -4,8 +4,7 @@ package webdetector
 // apart, how many requests got a copy, the bytes and the site's time that saved, why a page
 // was not asked of the cache, and how often the owner's saves emptied it.
 //
-// Counted from the ingest lines (log-cfm.lua cache_ext), not from the edge's counters, which are totals
-// since its last restart (site_cache_stats.go). Counts only: nothing decides from them, and no address or URL is
+// Counted from the ingest lines (log-cfm.lua cache_ext), as the live totals are (site_cache_stats.go). Counts only: nothing decides from them, and no address or URL is
 // kept. "People" are the browsers volUAExcluded leaves: a bot that says it is a browser counts as one.
 
 import (

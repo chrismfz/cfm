@@ -1045,7 +1045,7 @@ cPanel — every rule here exists because of that. Design + as-built:
 - **Tier A's static recipe/TTL are labels.** The static locations follow the
   origin's Cache-Control/Expires with a 1 h fallback; don't document or
   promise a static TTL the edge doesn't apply. A micro TTL is any from 5 s to
-  24 h, set on the stored answer by cfm-edge (`cfm_cache_keep`, `micro_settle`);
+  24 h, set on the stored answer by cfm-edge (`cfm_cache_keep`);
   the four zones are tiers by `inactive`, and the guard pins them to
   MICRO_BUCKETS.
 - **The rules are cfm-edge's (2026-12-29), and so are the policies at the edge.** Which request may come from a copy,

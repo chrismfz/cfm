@@ -190,11 +190,10 @@ func (e *Engine) armedCacheKeys() map[string]struct{} {
 
 // SiteCacheStatsHost returns one vhost's cache stats row. `host` may be a
 // concrete sub-host of a wildcard-armed vhost — it resolves to the policy key
-// the edge counts it under (siteCacheStore.StatsKeyFor, the Go mirror of
-// policy_key_for: its exact policy, else the most specific wildcard in the
+// it is counted under (siteCacheStore.StatsKeyFor: its exact policy, else the most specific wildcard in the
 // feed — nothing when that one, or the exact policy, is an opt-out).
-// ok=false if the edge counts nothing for it (unarmed, an opt-out, out of the
-// caller's scope) or has not reported counts yet. It used to walk every
+// ok=false if nothing is counted for it (unarmed, an opt-out, out of the
+// caller's scope) or nothing was yet. It used to walk every
 // covering key until one held counts, which could hand back a broader
 // wildcard's — or, for an exact host with no counts yet, its wildcard's —
 // numbers as this host's.
@@ -227,8 +226,8 @@ func (e *Engine) SiteCacheStatsHost(host string, scope map[string]struct{}) (Sit
 }
 
 // SiteCacheStatsAll returns the stats row for every CURRENTLY-ARMED vhost the
-// edge has reported, sorted by host. Rows for vhosts unarmed since their last
-// push are dropped (see armedCacheKeys) so the view never shows a stale vhost
+// something was counted for, sorted by host. Rows for vhosts unarmed since are
+// dropped (see armedCacheKeys) so the view never shows a stale vhost
 // as still cached.
 func (e *Engine) SiteCacheStatsAll() []SiteCacheStatsRow {
 	if e == nil || e.siteCacheStats == nil {

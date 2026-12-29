@@ -32,6 +32,9 @@ func nativeCacheFinding(ctx context.Context, engine string, now time.Time, sev *
 		return sev.add(check, "unknown", "the workers run a Lua from before cfm-edge had Site Cache rules", map[string]any{"measured": false}, "reload cfm-edge")
 	}
 	ev := map[string]any{"seen": s, "measured": true}
+	if s.Page != nil {
+		return sev.add(check, "warn", "the workers run a Lua from before this release: they get no policies from the daemon any more", ev, "reload cfm-edge")
+	}
 	if !s.Native || st.Native == nil || st.Native.Cache == nil {
 		return sev.add(check, "warn", "this cfm-edge has no Site Cache rules: nothing is cached", ev, "upgrade cfm-edge")
 	}

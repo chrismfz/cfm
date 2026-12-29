@@ -326,6 +326,8 @@ type CacheSeen struct {
 	Native bool  `json:"native"` // this cfm-edge has them
 	None   int64 `json:"none"`   // requests it said nothing of
 	NoneAt int64 `json:"none_at"`
+	// Page: a Lua from before 2026-12-29 (it compared its own answers with cfm-edge's).
+	Page json.RawMessage `json:"page"`
 }
 
 // Clearance is the edge's count of the clearance cookies cfm-edge checked and made
