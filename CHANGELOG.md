@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.29
+
 ### Added
 - **WAF: more of a long body is looked at, for the log only.** The rules that read a form to 8 KB, multipart and XML to 16 and text to 2 are asked
   once more about such a body, with the 32 KB the edge holds, where nothing blocked it. What only that finds is a `logonly` hit of rule 427 or 428,
@@ -37,8 +41,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `--auth-cookies`. A `WHMCS…` name (or a prefix that covers it, `whm*`) on a site's tracking cookies is taken off it at
   the daemon's start, and that site's cache starts over (logged). Upgrade in the usual
   order, cfm-edge first or both together: the new edge takes every cookie of the site out of a stored copy.
-
-## 2026.12.29
 
 ### Added
 - **Site Cache: a site may let Complianz' cookies by** (`cfm webtop site-cache set <vhost> --tracking-cookies
