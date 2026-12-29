@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.29
+
 ### Added
 
 - **WAF rule 444 (logonly):** the PHP shapes of rules 431, 434 and 436 to 439, which read the first 2 KB of a
@@ -32,8 +36,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   so nobody gets a page made by another visitor's consent. A site that itself shows content by the answer (the plugin's
   `[cmplz-consent-area]`) keeps the old way with `--auth-cookies 'cmplz_*'` (`docs/site-cache-runbook.md` §3). **Needs the cfm-edge released
   with this: upgrade cfm-edge first, or both together.**
-
-## 2026.12.29
 
 ### Added
 - **WAF: more of a long body is looked at, for the log only.** The rules that read a form to 8 KB, multipart and XML to 16 and text to 2 are asked
