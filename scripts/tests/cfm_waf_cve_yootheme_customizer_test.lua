@@ -207,6 +207,8 @@ clean({ method = "GET", args = "p=customizer-guide" }, "another page's name")
 -- A check that raises lets the request past the whole WAF: a first field that is
 -- no JSON for PHP (Lua's %s has two blanks more) must hide neither the real
 -- one, which PHP reads, nor another rule's hit.
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.finds({ { "union select", 301, "SQLI" } }) -- it has no Lua
 for _, blank in ipairs({ "\v", "\f", "\t\v", " \f\n", "\0", "\194\160" }) do
   for _, first in ipairs({ '{"call":1}', "{\\", "{" }) do
     local decoy = "customizer=" .. enc(B64.encode(blank .. first)) .. "&"
@@ -218,6 +220,7 @@ for _, blank in ipairs({ "\v", "\f", "\t\v", " \f\n", "\0", "\194\160" }) do
     end
   end
 end
+engine.says({})
 check(det.detect_cve_yootheme_customizer(nil, "post", nil, nil, nil, nil, nil) == nil, "nil inputs are clean")
 do -- after clearance: the token request is logged, the exploit's POST blocked
   local R = "WAF_CVE:CVE_2026_154967:YOOTHEME:"

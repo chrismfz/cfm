@@ -307,7 +307,7 @@ end
 -- changes and no other request pays anything: the wrappers are in place only
 -- for the duration of one cut body's check. cfm_waf reads det.<fn> at each
 -- call, so every detector reaches its wrapper. Not every util function does:
--- cfm_waf binds lower, cap, normalize, scan_str, header_string and two upload checks as locals at load, so their time (and
+-- cfm_waf binds lower, cap, normalize and two upload checks as locals at load, so their time (and
 -- util's inside a detector, which det.init binds the same way) is not named:
 -- cfm_waf's goes to "rest", a detector's to the detector.
 --

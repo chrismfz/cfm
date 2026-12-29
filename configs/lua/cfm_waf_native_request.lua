@@ -30,7 +30,7 @@
 -- engine did not load it, reads to another limit, or shares its twin with a rule that is not
 -- at "native" (TOGETHER): of such a group, one that the engine did not report brings the twin
 -- back for all.
--- The rules of ALONE have no Lua twin any more (edge-native/0008 and 0010): the
+-- The rules of ALONE have no Lua twin any more (edge-native/0008, 0010 and 0011): the
 -- engine's answer is the only one, on the compared requests too, whatever CFG.native_source
 -- says. Where it has none the request passes without them: native_silent counts that of a
 -- worker with an engine to ask, and edge_health's waf-native-rules says when there is none.
@@ -43,7 +43,7 @@
 --   [cfm_waf] kind=waf_request_summary v=1 window= start= rules=<asked> not_loaded=<ids>
 --     off=<ids> asked= clean= more_headers= no_answer= raised= error= spared=
 --     r<id>=<agree>/<other_tag>/<lua_only>/<native_only>/<nr>/<not_run> ...
--- off: the rule is `disabled`, or its twin (the query's and the body's rules) reads to another limit than
+-- off: the rule is `disabled`, or its twin reads to another limit than
 -- the engine, so nothing is compared. clean: no hit of an asked rule on
 -- either side; also where a twin did not run, so it is no count of comparisons of one rule.
 -- spared: the engine's clean answers on which the twins of the rules at "native" did not run.
@@ -180,8 +180,7 @@ local RULES = {
     return tag
   end,
   [702] = same,
-  -- the request as a whole; 329 and 333, 10018 and 10020 have one twin a
-  -- pair, whose answer is one of the two's
+  -- the request as a whole; 10018 and 10020 have one twin, whose answer is one of the two's
   [329] = same,
   -- a shop's product export, sent by WP All Import's own screen
   [333] = function(tag, _, ctx)
@@ -263,34 +262,19 @@ local RULES = {
   [531] = function(tag, _, _, n) return n == 1 and tag .. "+IN_APP" or tag end,
 }
 _M.RULES = RULES
--- 328's twin walks the headers in no fixed order: of two that match either may be named
--- ("<kind>:HDR:<name>"), and they may differ in kind, but not in whether it is one of those
--- that never challenge: the Lua looks for the others in all of them first.
-local WEAK_328 = { NESTED = true, ENV = true, SYS = true, MAIN = true, DATE = true, BASE64 = true }
-local function same_hit(id, a, b)
-  if a == b then return true end
-  if id ~= 328 then return false end
-  local ka, kb = a:match("^(.-):HDR:"), b:match("^(.-):HDR:")
-  return ka ~= nil and kb ~= nil and WEAK_328[ka] == WEAK_328[kb]
-end
 -- How much the engine reads of a path or a query, and (some rules) of a query. Where the
 -- twin reads another length (uri_scan_len, max_scan_len), a rule is not compared.
 local LINE_READ, ARGS_READ = 8192, 2048
 -- One without a twin (ALONE) is never here: that would leave it to nobody.
 local BY_LINE, BY_ARGS = {}, {}
--- The query's and the body's read texts made to both. (The body's own length, by its type,
--- is given with each request: util.body_budget.)
-for _, id in ipairs({ 301, 303, 304, 305, 307, 309, 318, 319, 322, 323, 324, 325, 326, 327, 328, 330, 331, 601, 605,
-                      606, 701, 702 }) do
-  BY_LINE[id], BY_ARGS[id] = true, true
-end
--- Most of those on the request as a whole read the text made of all of it, the query to
--- uri_scan_len; the others the first max_scan_len of the query and of the body.
-for _, id in ipairs({ 329, 333, 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10036, 10042,
+-- Most of them read the text made of the query and the body, the query to uri_scan_len; the
+-- others the first max_scan_len of either. (The body's own length, by its type, is given with
+-- each request: util.body_budget.)
+for _, id in ipairs({ 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10036, 10042,
                       10043, 10044, 10045 }) do
   BY_LINE[id] = true
 end
-for _, id in ipairs({ 10001, 10002, 10003, 10005, 10006, 10008, 10009, 10014, 10016, 510, 511, 512 }) do BY_ARGS[id] = true end
+for _, id in ipairs({ 10001, 10002, 10003, 10005, 10006, 10008, 10009, 10014, 10016, 512 }) do BY_ARGS[id] = true end
 -- 10030 reads a body that is JSON and does not say so to JSON's length (a number: the
 -- twin's body_budget() takes nothing else).
 local JSON_READ = 32768
@@ -304,7 +288,7 @@ end
 
 -- Rules with one twin between them (or one that looks only once the other has said no): it is
 -- spared for all of them or for none.
-local TOGETHER = { { 329, 333 }, { 510, 511 }, { 10011, 10042 }, { 10018, 10020 }, { 10039, 10041 } }
+local TOGETHER = { { 10011, 10042 }, { 10018, 10020 }, { 10039, 10041 } }
 _M.TOGETHER = TOGETHER
 local GROUP = {}
 for _, group in ipairs(TOGETHER) do
@@ -365,12 +349,16 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
 _M.MODE = MODE
 -- The rules whose Lua is gone. One moves here together with its entry in edge-native/.
 local ALONE = { [101] = true, [102] = true, [103] = true, [104] = true, [201] = true, [202] = true,
-                [302] = true, [306] = true, [308] = true, [310] = true, [312] = true, [313] = true,
-                [314] = true, [315] = true, [316] = true, [317] = true, [320] = true, [321] = true,
-                [332] = true, [334] = true, [335] = true, [336] = true, [337] = true, [339] = true,
-                [410] = true, [411] = true, [413] = true, [530] = true, [531] = true, [602] = true,
-                [603] = true, [604] = true, [607] = true, [608] = true, [609] = true, [612] = true,
-                [613] = true, [801] = true }
+                [301] = true, [302] = true, [303] = true, [304] = true, [305] = true, [306] = true,
+                [307] = true, [308] = true, [309] = true, [310] = true, [312] = true, [313] = true,
+                [314] = true, [315] = true, [316] = true, [317] = true, [318] = true, [319] = true,
+                [320] = true, [321] = true, [322] = true, [323] = true, [324] = true, [325] = true,
+                [326] = true, [327] = true, [328] = true, [329] = true, [330] = true, [331] = true,
+                [332] = true, [333] = true, [334] = true, [335] = true, [336] = true, [337] = true,
+                [338] = true, [339] = true, [410] = true, [411] = true, [413] = true, [440] = true,
+                [510] = true, [511] = true, [530] = true, [531] = true, [601] = true, [602] = true,
+                [603] = true, [604] = true, [605] = true, [606] = true, [607] = true, [608] = true,
+                [609] = true, [612] = true, [613] = true, [701] = true, [702] = true, [801] = true }
 _M.ALONE = ALONE
 local function source(id)
   return ALONE[id] and "native" or type(CFG.native_source) == "table" and CFG.native_source[id] or nil
@@ -397,7 +385,7 @@ end
 local WHY = {
   [10026] = raw_path,
   [10011] = sent, [10030] = sent, [10034] = sent, [10042] = sent, [10043] = sent,
-  [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent, [338] = sent,
+  [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent,
   -- what its TOKEN stands on beside the query: of the cookies only whether they are there
   [10045] = function(_, h)
     local c = header(h, "cookie")
@@ -407,7 +395,7 @@ local WHY = {
   end,
   [502] = ua,
   [418] = facts, [419] = facts, [420] = facts,
-  [501] = sent, [510] = sent, [511] = sent, [512] = sent,
+  [501] = sent, [512] = sent,
   [10023] = function(_, h) return "ua=" .. header(h, "user-agent"):sub(1, 60) .. " ct=" .. header(h, "content-type") end,
 }
 
@@ -754,7 +742,6 @@ local function settle(a, st, ctx)
     elseif tag or twin then
       any = true
       twin = twin or nil
-      if tag and twin and same_hit(id, tag, twin) then tag = twin end
       side(id, tag == twin and "agree" or tag and twin and "other_tag" or twin and "lua_only" or "native_only")
       if tag ~= twin then
         local why = WHY[id]

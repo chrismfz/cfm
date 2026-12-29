@@ -11,12 +11,15 @@ local function check(cond, msg)
 end
 
 local waf = H.real_waf()
--- What cfm-edge's engine says of two lines (604's CT_NON_STRING, 613) and of a secret's name.
+-- What cfm-edge's engine says of two lines (604's CT_NON_STRING, 613), and of the payloads below.
 _G.ngx = _G.ngx or { now = function() return 1000 end, log = function() end, WARN = 1, ERR = 0 }
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 engine.says(function(q)
   local list, ct = {}, q.headers["content-type"] or q.headers["Content-Type"]
   if type(ct) == "table" and #ct > 1 then list = { { 604, "CT_NON_STRING" }, { 613, "CT_REPEATED" } } end
+  if q.query:find("UNION+SELECT", 1, true) then list[#list + 1] = { 301, "SQLI" } end
+  if q.query:find("data=O:8:", 1, true) then list[#list + 1] = { 329, "PLAIN" } end
+  if q.query:find("wget+http", 1, true) then list[#list + 1] = { 331, "FETCH_TO_EXEC" } end
   if q.uri == "/.env" then list[#list + 1] = { 104, "ENV" } end
   return list
 end)

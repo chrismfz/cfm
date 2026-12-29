@@ -10,8 +10,7 @@
 --     60e) again, ahead of every held rule;
 --   * rule 10029 (CVE-2026-67282) on the exploit the dmkomotinis.gr attacker
 --     sent, and not on Fabrik's own list filter;
---   * rule 701's SSRF_DWORD_IP only for a value an IPv4 address can be;
---   * rule 601 off the Optimization Detective url-metrics beacon.
+--   * (rule 701's numbers and rule 601's beacon: cfm-edge's now.)
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -64,6 +63,18 @@ local function run(o)
   return { hit = hit, reason = tostring(reason), action = action, rule_id = rule_id, ids = ids }
 end
 local function show(r) return r.reason .. "/" .. tostring(r.action) .. " id=" .. tostring(r.rule_id) end
+
+-- What cfm-edge's engine finds: 301, 303 and 307 have no Lua (what they match, 701's numbers and
+-- 601's beacon: edge-native/0011-waf-query-body-rules).
+dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+  local list, text = {}, q.query .. "&" .. q.body
+  if q.query:find("union%20select", 1, true) then list[#list + 1] = { 301, "SQLI" } end
+  if text:find("__proto__", 1, true) then list[#list + 1] = { 303, "JS_PROTO_PROTO" }
+  elseif text:find("constructor", 1, true) then list[#list + 1] = { 303, "JS_PROTO_CONSTRUCTOR" } end
+  if q.body:find("<!DOCTYPE svg", 1, true) then list[#list + 1] = { 307, "XXE_PUBLIC" }
+  elseif q.body:find("<!DOCTYPE", 1, true) then list[#list + 1] = { 307, "XXE_SYSTEM", nil, 1 } end
+  return list
+end)
 
 -- ── Held block rules run late: the armed rule keeps the headline ─────────────
 -- Shipped modes throughout. Rule 301 (WAF_SQLI, armed) on the query, a held
@@ -135,12 +146,10 @@ do
   r = run{ method = "POST", uri = "/wp-json/custom/v1/save", ct = "application/json",
            body = '{"js":"function F(){}; F.prototype.x = 1; var c = o.constructor;"}' }
   check(r.ids["303"] == "challenge_v2", "303 JS_PROTO_CONSTRUCTOR stays challenge_v2 (" .. tostring(r.ids["303"]) .. ")")
-  -- An external DTD in the DOCTYPE (no ENTITY) blocks; HTML5's legacy doctype does not.
+  -- An external DTD in the DOCTYPE (no ENTITY) blocks.
   r = run{ method = "POST", ct = "application/xml",
            body = '<?xml version="1.0"?><!DOCTYPE r SYSTEM "http://oob.example/x.dtd"><r/>' }
   check(r.rule_id == 307 and r.action == "block", "307: DOCTYPE SYSTEM external DTD blocks (" .. show(r) .. ")")
-  check(det.xxe_external_entity('<!DOCTYPE html SYSTEM "about:legacy-compat"><html/>') == false,
-        "HTML5 legacy doctype is no external DTD")
   -- 416: a cPanel Web Disk PUT of a .php file is the customer's own upload,
   -- under Step 0d's gates (proxysubdomains=1, override=0, a registrable name).
   local ph = require("cfm_panel_hosts")
@@ -255,49 +264,8 @@ do
           base .. "&" .. mp:lower()) == "EVAL_BODY", "multipart with eval and Fabrik: read")
 end
 
--- ── Rule 701: SSRF_DWORD_IP only for an IPv4-sized value ─────────────────────
-do
-  check(det.detect_ssrf_proto("u=http://2130706433/", "") == "SSRF_DWORD_IP", "://2130706433 (127.0.0.1)")
-  check(det.detect_ssrf_proto("u=http://4294967295/", "") == "SSRF_DWORD_IP", "://4294967295 (the top)")
-  check(det.detect_ssrf_proto("search=https://4932498770&per_page=20", "") == nil,
-        "://4932498770 is no address (toolpoint.gr's search, 2026-11-16)")
-  check(det.detect_ssrf_proto("a=https://4932498770&b=http://3232235777/", "") == "SSRF_DWORD_IP",
-        "a later valid DWORD still fires")
-  check(det.detect_ssrf_proto("u=http://21307064330/", "") == nil, "11 digits")
-end
-
--- ── Rule 601: not on the Optimization Detective beacon ───────────────────────
-do
-  local ctl = '{"url":"https://enateam.gr/en/","elements":[{"xpath":"\1"}]}'
-  local h = { ["content-type"] = "application/json" }
-  check(det.detect_ctrl_chars("", ctl, h, "/wp-json/wp/v2/posts") == true, "premise: control bytes in JSON")
-  check(det.detect_ctrl_chars("slug=b9ca&current_etag=1962", ctl, h,
-          "/en/wp-json/optimization-detective/v1/url-metrics:store") == false, "OD beacon, /en/ prefix")
-  check(det.detect_ctrl_chars("rest_route=%2Foptimization-detective%2Fv1%2Furl-metrics%3Astore", ctl, h,
-          "/index.php") == false, "OD beacon, ?rest_route= (encoded)")
-  check(det.detect_ctrl_chars("rest_route=/optimization-detective/v1/url-metrics:store", ctl, h,
-          "/") == false, "OD beacon, ?rest_route= (raw)")
-  check(det.detect_ctrl_chars("", ctl, h, "/wp-json/optimization-detective/v1/other") == true,
-        "another OD route still checked")
-  -- Anchored: the string elsewhere skips nothing.
-  check(det.detect_ctrl_chars("", ctl, h, "/x.php/wp-json/optimization-detective/v1/url-metrics:store") == true,
-        "PATH_INFO behind a script is still checked")
-  check(det.detect_ctrl_chars("", ctl, h, "/a/b/wp-json/optimization-detective/v1/url-metrics:store") == true,
-        "two segments in front are still checked")
-  check(det.detect_ctrl_chars("x=1&rest_route=/optimization-detective/v1/url-metrics:store", ctl, h,
-          "/wp-login.php") == true, "rest_route on /wp-login.php is still checked")
-  check(det.detect_ctrl_chars("rest_route=/optimization-detective/v1/url-metrics:store/../../x", ctl, h,
-          "/") == true, "a rest_route that only starts with the route is still checked")
-  check(det.detect_ctrl_chars("q=rest_route=/optimization-detective/v1/url-metrics:store", ctl, h,
-          "/") == true, "the string inside another field's value is still checked")
-  check(det.detect_ctrl_chars("rest_route=/optimization-detective/v1/url-metrics:store", ctl, h,
-          "/login") == true, "rest_route on another app's /login is still checked")
-  check(det.detect_ctrl_chars("rest_route=/optimization-detective/v1/url-metrics:store", ctl, h,
-          "/en/") == false, "rest_route under a language prefix")
-end
-
 if fails > 0 then
   io.stderr:write(("cfm_waf tier review 2026-11-17 tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: tier review 2026-11-17 (332/416/303/307/438 block, 307/416 armed in place, 303 late, 10029, 701 DWORD, 601 OD beacon)")
+print("ok: tier review 2026-11-17 (332/416/303/307/438 block, 307/416 armed in place, 303 late, 10029)")

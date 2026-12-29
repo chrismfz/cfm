@@ -3,7 +3,8 @@
 -- long run reads that run once per byte: seconds, for what one client may send.
 -- Each request below took cfm 2026.12.23 from 0.2 s to 30 s; read once, it
 -- takes a few ms. waf.check runs whole, with every rule in its default mode, so
--- the test holds whichever detector does the reading. (The scans rewritten
+-- the test holds whichever detector here does the reading (the rules without a Lua are read in
+-- cfm-edge, which has a budget of its own). (The scans rewritten
 -- before that: cfm_waf_linear_scan_test.lua.)
 --
 -- The rewritten matches must also still answer: the cases at the end.
@@ -108,7 +109,6 @@ for _, c in ipairs({
   { fname("name=f; filename = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
   { { ct = FORM, body = "q=<?php $_SERVER ['HTTP_X'] ('id');" }, "WAF_BACKDOOR:SG_SERVER_HTTP_CALL" },
   { { ct = FORM, body = "q=<?php $_SERVER['REQUEST_URI'] ('id');" }, nil },
-  { { args = "q=;echo+a+>+'/tmp/x/shell.php')];" }, "WAF_RCE:SHELL_REDIRECT_TO_EXEC" },
 }) do
   local _, reason = waf.check(request(c[1]))
   check(reason == c[2], ("%s %s %s: %s, not %s"):format(c[1].uri or "", c[1].args or "", c[1].body or "",

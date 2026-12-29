@@ -2,7 +2,7 @@
 -- command in the args or body that writes an executable file into the site,
 -- or backdates one.
 --
--- The positives are the commands the tophair.gr webshell terminal ran
+-- The positives are the commands a webshell terminal ran
 -- (2026-10-08, /?dark&term=1; the files they left are in the quarantine:
 -- colors.php fetched from kaye1337.pages.dev, upgrade.php, a wp-config copy,
 -- g.php backdated to 2025-07-10) in every encoding a form can send. Rules
@@ -42,8 +42,8 @@ local function ue(s) return (s:gsub("[^%w%-%._~]", function(c) return string.for
 local function req(o)
   return { uri = o.uri or "/", args = o.args or "", method = o.method or "POST",
            raw_uri = (o.uri or "/") .. ((o.args and o.args ~= "") and ("?" .. o.args) or ""),
-           host = "www.tophair.gr", ip = "187.15.100.4",
-           headers = { host = "www.tophair.gr", ["content-type"] = o.ct or "application/x-www-form-urlencoded",
+           host = "www.example.gr", ip = "187.15.100.4",
+           headers = { host = "www.example.gr", ["content-type"] = o.ct or "application/x-www-form-urlencoded",
                        ["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/141.0" },
            body = o.body or "", cookie = "" }
 end

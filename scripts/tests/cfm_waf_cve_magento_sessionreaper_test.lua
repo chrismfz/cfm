@@ -119,10 +119,6 @@ do
   local decoy = "--" .. BND .. '\r\nContent-Disposition: form-data; name="custom_attributes[country_id]"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n' ..
     'O:1:"a":0:{}' .. string.rep("A", 40000) .. "\r\n" .. multipart("sess_abc", IOC)
   fires(req(UP, decoy:sub(1, 32768), { clen = #decoy }), "OVERSIZE", "decoy object before a cut sess_ part")
-  -- rule 329 alone does not see the padded object
-  waf.set_rule("rule_cve_magento_sessionreaper", "disabled")
-  waf.set_rule("rule_php_object_injection", "block")
-  clean(req(UP, seen, { clen = #full }), "rule 329 alone misses the padded object")
   waf.set_rule("rule_php_object_injection", "disabled")
   waf.set_rule("rule_cve_magento_sessionreaper", "block")
 end
@@ -180,6 +176,8 @@ clean(req(UP, multipart("sess_x", "x"), { unread = true }), "body unread")
 clean(req(UP, "", { clen = 0 }), "an empty upload")
 clean(req("/x/upload", "", { clen = 900000 }), "unreadable body elsewhere")
 
+-- 329 has no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge
+dofile("scripts/tests/waf_engine_stub.lua").finds({ { "|o:31:", 329, "PLAIN" } })
 -- ── With rule 329 on: logonly 10039 / 10041 never end the check, 329 blocks ─
 waf.set_rule("rule_cve_magento_sessionreaper", "logonly")
 waf.set_rule("rule_cve_magento_sessionreaper_held", "logonly")

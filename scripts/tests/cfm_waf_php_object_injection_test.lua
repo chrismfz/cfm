@@ -64,20 +64,27 @@ end
 
 set_only({ rule_php_object_injection = "block" })
 
+-- What is a hit, and of which of the two (333: with a WordPress login's cookie), is cfm-edge's
+-- to say (edge-native/0011-waf-query-body-rules); here a stand-in for it.
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+local more = {}
+engine.says(function(q)
+  local text = (q.query .. "&" .. q.body):gsub("%%22", '"')
+  local tag = text:find('[OC]:%d+:"') and "PLAIN" or text:find("Tzo", 1, true) and "BASE64"
+  local cookie = tostring(more.cookie or ""):lower():find("wordpress_logged_in_", 1, true)
+  local out = { tag and { cookie and 333 or 329, tag } or nil }
+  for _, h in ipairs(more) do out[#out + 1] = h end
+  return out
+end)
+do
+  local check_as = waf.check
+  waf.check = function(c) more.cookie = c.cookie; return check_as(c) end
+end
+
 local PLAIN  = "WAF_RCE:PHP_OBJECT_INJECTION:PLAIN"
 local BASE64 = "WAF_RCE:PHP_OBJECT_INJECTION:BASE64"
 
 -- ── Positives (unauth) ──────────────────────────────────────────────────────
-fires(post('payload=O:8:"Evil_Gadget":1:{s:3:"cmd";s:2:"id";}'),
-      "unauth object marker in BODY (rule 306 is args-only)", PLAIN)
-fires(get('data=O:4:"Evil":0:{}'),
-      "unauth object marker in ARGS", PLAIN)
-fires(post('c=C:16:"SplObjectStorage":0:{}'),
-      "unauth custom-object (C:) marker", PLAIN)
-fires(post("blob=" .. B64_OBJECT),
-      "unauth base64'd object (closes 304 logonly gap)", BASE64)
-
--- ── Negatives ───────────────────────────────────────────────────────────────
 -- ── WordPress logged-in cookie: rule 333, never skipped ────────────────────
 -- The edge cannot check the cookie, so it must not be a bypass: the hit is
 -- rule 333's (`:WP_LOGGED_IN`), block since 2026-12-07 with its ban held,
@@ -182,28 +189,21 @@ end
 set_only({ rule_php_object_injection_wp_cookie = "block", rule_sqli = "block" })
 do
   local probe = get("id=1' UNION SELECT username,password FROM wp_users-- -&d=O:4:\"Evil\":0:{}", WP_COOKIE)
+  more[1] = { 301, "SQLI" }
   local _, reason, _, action, _, rid = waf.check(probe)
+  more[1] = nil
   check(reason == "WAF_SQLI" and action == "block" and tonumber(rid) == 301,
     "an armed block keeps the headline over 333 (got " .. tostring(reason) .. " " .. tostring(rid) .. ")")
 end
 -- A non-block 333 never takes the headline from a later logonly rule.
 set_only({ rule_php_object_injection_wp_cookie = "logonly", rule_serialize = "logonly" })
 do
-  dofile("scripts/tests/waf_engine_stub.lua").says({ { 306, "SER_O_PLAIN" } }) -- it has no Lua
+  more[1] = { 306, "SER_O_PLAIN" }
   local _, reason, _, action = waf.check(get('d=O:4:"Evil":0:{}', WP_COOKIE))
   check(type(reason) == "string" and reason:find("^WAF_SERIALIZE") ~= nil and action == "logonly",
     "a later logonly rule keeps the headline over a logonly 333 (got " .. tostring(reason) .. ")")
+  more[1] = nil
 end
-set_only({ rule_php_object_injection = "block" })
-clean(post('data=a:2:{i:0;s:1:"x";i:1;s:1:"y";}'),
-      "serialized ARRAY (a:N:) is common/benign — not matched")
-clean(post("blob=" .. B64_ARRAY),
-      "base64'd ARRAY — not an object")
-clean(post("message=Hello, please email me at o:3 tomorrow"),
-      "benign text resembling o:N but no :\" object shape")
-clean(get("q=how to unserialize in php"),
-      "benign prose")
-
 if fails > 0 then
   io.stderr:write(("cfm_waf PHP object-injection tests: %d FAILED\n"):format(fails))
   os.exit(1)

@@ -126,6 +126,7 @@ clean({ uri = "/shop/", body = "count=(1)(2)&index=5%5E3" }, "another applicatio
 
 -- ── Next to an armed block, the held rule does not take the headline ────────
 do
+  dofile("scripts/tests/waf_engine_stub.lua").finds({ { "union select", 301, "SQLI" } }) -- it has no Lua
   local _, _, id, action = run({ args = "id=1%27%20union%20select%201,2,3--%20-",
                                  body = ROUTE .. "&pagenav[pagenumber]=" .. urlenc(PF) })
   check(action == "block" and id ~= 10043, "an armed SQLi block keeps the headline (got " .. tostring(id) .. ")")
