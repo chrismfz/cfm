@@ -36,7 +36,8 @@
 --   the current feed (e.g. a purge) on its next poll.
 -- * Nothing armed on the node (SITE_CACHE on): static_gate / observe do that
 --   same read + one schedule-refresh check (a flag + one time compare, ~10 ns
---   when a poll is not due), then return; micro_gate returns on has_micro.
+--   when a poll is not due), then return; micro_gate does too, and asks
+--   cfm-edge to compare (one table lookup there).
 --   The config read is a cfm_filecache 10s-TTL hit (a table lookup).
 -- * Something armed: a static asset does one policy_for (normalize_host + one
 --   table lookup + a scan of the wildcard list, ~0.5-2 µs); a Step-4 allow
@@ -68,6 +69,7 @@ if not nat_ok or type(nat) ~= "table" then nat = nil end
 local function native_decides()
     return nat ~= nil and bcfg.get().site_cache_native == true
 end
+local feed_fresh -- below, with the feed
 
 -- site_cache_enabled reads the daemon-published master KILL SWITCH
 -- ([webdetector] SITE_CACHE, via cfm_bridge_cfg's ~10s-TTL cache). Default ON:
@@ -114,6 +116,7 @@ local _cache = {
 }
 local _last_refresh_at     = 0
 local _refresh_in_progress = false
+local _fed_at              = -math.huge   -- the last feed that was taken
 -- Fixed feed-poll interval (60s, as the H3 sibling): a policy change or purge
 -- reaches each worker within about a minute. CFM is config-file driven, not
 -- env-driven, so there is
@@ -356,9 +359,8 @@ local function rebuild_cache(entries)
     _cache.wild       = wild
     _cache.has_any    = n > 0
     _cache.stats_keys = stats_keys
-    -- has_micro: "some vhost has its micro tier armed" — the cheap early-out
-    -- micro_gate takes first (mirroring has_any), so a static-only or uncached
-    -- node pays nothing for Tier B on the hot path (design §5.6 Invariant 2).
+    -- has_micro: "some vhost has its micro tier armed" (mirrors has_any; the tests
+    -- read it).
     _cache.has_micro = micro_n > 0
 end
 
@@ -374,6 +376,7 @@ local function async_refresh_handler(premature)
             local decoded = cjson.decode(body)
             if type(decoded) == "table" then
                 rebuild_cache(decoded.entries)
+                _fed_at = ngx.now()
             else
                 ngx.log(ngx.WARN, "[cfm_cache] bad bridge response (not JSON)")
             end
@@ -387,6 +390,10 @@ local function async_refresh_handler(premature)
         ngx.log(ngx.ERR, "[cfm_cache] refresh handler raised: ", tostring(err))
     end
 end
+
+-- Whether the policies here are about as new as the daemon's. A worker just started has none, and one that
+-- had no request for a while has old ones: no time to compare with cfm-edge, which has them at once.
+feed_fresh = function() return ngx.now() - _fed_at < 2 * _refresh_sec end
 
 local function schedule_refresh_if_needed()
     if _refresh_in_progress then return end
@@ -1082,9 +1089,6 @@ local function micro_policy_for_response(v)
     return _M.policy_for(v.host)
 end
 
--- set_sc_why: hand the Set-Cookie reason to micro_note (log phase) and the
--- debug stamp (observe, later in the same header filter) through ngx.ctx,
--- which survives from the header filter to the log phase of the request.
 -- The version of the policy a micro request was let in by; nil when it cannot be read.
 local function policy_gen(v)
     local g = type(v.cfm_cache_gen) == "string" and v.cfm_cache_gen:match("^c?" .. MICRO_KEY_MARK .. "(%d+)$")
@@ -1094,6 +1098,14 @@ local function set_native_answer(n)
     local ctx = ngx.ctx
     if type(ctx) == "table" then ctx.cfm_micro_native = n end
 end
+-- Whether this worker has the policy with that version, or had it before its last feed.
+local function lua_knows(gen)
+    local g = gen and tostring(gen)
+    return g ~= nil and ((_cache.by_gen and _cache.by_gen[g]) or (_cache.prev_by_gen and _cache.prev_by_gen[g])) ~= nil
+end
+-- set_sc_why: hand the Set-Cookie reason to micro_note (log phase) and the
+-- debug stamp (observe, later in the same header filter) through ngx.ctx,
+-- which survives from the header filter to the log phase of the request.
 local function set_sc_why(why)
     local ctx = ngx.ctx
     if type(ctx) == "table" then ctx.cfm_micro_sc_why = why end
@@ -1108,12 +1120,20 @@ function _M.micro_setcookie_filter()
     if v.cfm_upstream ~= "cfm_apache_micro" then return end
     -- cfm-edge's word on the whole answer, taken before a line is taken out here
     local n
+    local gen = policy_gen(v)
     if nat then
-        n = nat.answer(policy_gen(v), v.cfm_edge_sc, native_decides()) or nil
-        if native_decides() and n then
-            local sc_why = n.why:sub(1, 9) == "setcookie" and n.why or nil
-            set_sc_why(sc_why)
-            if not sc_why then v.cfm_sc_unsafe = "" end
+        n = nat.answer(gen, v.cfm_edge_sc, false) or nil
+        -- The side that has the policy the request was let in by, also when the switch was turned in
+        -- between: the other's list may be another one, and let a stored tracking line out.
+        local theirs = n and n.gen == gen
+        if theirs and (native_decides() or not lua_knows(gen)) or n and native_decides() and not lua_knows(gen) then
+            n = nat.answer(gen, v.cfm_edge_sc, true)
+            if not n then return end -- it is not stored
+            if n.site > 0 then
+                set_sc_why(n.why:sub(1, 9) == "setcookie" and n.why or "setcookie")
+            else
+                v.cfm_sc_unsafe = ""
+            end
             return
         end
         set_native_answer(n)
@@ -1125,7 +1145,7 @@ function _M.micro_setcookie_filter()
     end
     if sc == nil or (type(sc) == "table" and #sc == 0) then
         v.cfm_sc_unsafe = ""
-        if nat then nat.compare_tracking(0, n) end
+        if nat then nat.compare_tracking(0, n, gen) end
         return
     end
     local lines = type(sc) == "table" and sc or { sc }
@@ -1149,7 +1169,7 @@ function _M.micro_setcookie_filter()
         end
     end
     if why then set_sc_why(why) end
-    if nat then nat.compare_tracking(#lines - #keep, n) end
+    if nat then nat.compare_tracking(#lines - #keep, n, gen) end
     if #keep < #lines then
         if #keep == 0 then ngx.header["Set-Cookie"] = nil
         elseif #keep == 1 then ngx.header["Set-Cookie"] = keep[1]
@@ -1466,7 +1486,7 @@ function _M.micro_note()
                                v.cfm_cc_nostore, v.cfm_xae_nocache, v.upstream_http_vary,
                                v.upstream_http_x_accel_buffering, session_token_header(v),
                                v.cfm_micro_too_big, get_sc_why()) or nil
-    if n then nat.compare_answer(why, n) end
+    if n then nat.compare_answer(why, n, policy_gen(v)) end
     if ttl then
         -- a NAME, sanitized like mwhy= and capped at 24 bytes: a mark used to
         -- be a boolean and the dict's size is unchanged (a size change resets
@@ -1483,13 +1503,11 @@ end
 -- The rules on this request under policy `p` (nil: none): { ok, gen, bucket, why }, or false for a host
 -- without a policy. quiet: nothing is counted (the debug stamp).
 local function micro_request(p, quiet)
-    if native_decides() then
-        local n = nat.page()
-        if n ~= nil then return n end
-        nat.compare("page", false, nil) -- counted: it had to be the Lua
-    end
+    local n
+    if nat and (native_decides() or not quiet and feed_fresh()) then n = nat.page() end
+    if native_decides() and n ~= nil then return n end
     if not p then
-        if nat and not quiet and not native_decides() then nat.compare("page", false, nat.page()) end
+        if n then nat.compare("page", false, n) end
         return false
     end
     local v = ngx.var
@@ -1507,7 +1525,7 @@ local function micro_request(p, quiet)
             or v.http_x_auth_token ~= nil or v.http_x_access_token ~= nil,
     })
     local d = { ok = ok, gen = p.gen or 0, bucket = bucket, why = why }
-    if nat and not quiet and not native_decides() then nat.compare("page", d, nat.page()) end
+    if not quiet and nat and (native_decides() or feed_fresh()) then nat.compare("page", d, n) end
     return d
 end
 
@@ -1657,15 +1675,14 @@ local function asset_decision(p)
 end
 function _M.static_gate()
     if not site_cache_enabled() then return end
-    local d
-    if native_decides() then
-        d = nat.asset()
-        if d == nil then nat.compare("asset", false, nil) end
-    end
-    if d == nil then
+    local compared = nat ~= nil and (native_decides() or feed_fresh())
+    local n
+    if compared then n = nat.asset() end -- (false is an answer: no policy)
+    local d = n
+    if not native_decides() or n == nil then
         local p = _M.policy_for(ngx.var.host)
         d = p and asset_decision(p) or false
-        if nat and not native_decides() then nat.compare("asset", d, nat.asset()) end
+        if compared then nat.compare("asset", d, n) end
     end
     if not d or not d.ok then return end
     ngx.var.cfm_cache_skip = "0"
@@ -1795,6 +1812,7 @@ _M._micro_unstorable_reason = micro_unstorable_reason
 _M._setcookie_tracking_only = setcookie_tracking_only
 _M._micro_mark_ttl     = micro_mark_ttl
 _M._panel_host         = panel_host
+_M._set_fed_at         = function(t) _fed_at = t end
 _M._has_micro          = function() return _cache.has_micro end
 _M._stats_keys         = function() return _cache.stats_keys end
 _M._micro_enforce      = micro_enforce_enabled

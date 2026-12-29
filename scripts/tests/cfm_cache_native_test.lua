@@ -4,7 +4,7 @@
 
 package.path = "configs/lua/?.lua;" .. package.path
 local ffi = require "ffi"
-pcall(ffi.cdef, "typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t why_len; unsigned char why[144]; } cfm_cache_v1_t;")
+pcall(ffi.cdef, "typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t site; uint32_t why_len; unsigned char why[144]; } cfm_cache_v1_t;")
 
 local decides = false
 package.loaded["cjson.safe"] = { decode = function() end }
@@ -27,7 +27,7 @@ _G.ngx = { config = { nginx_version = 1031011 }, req = { is_internal = function(
 
 local cache, nat = require "cfm_cache", require "cfm_cache_native"
 
--- cfm-edge: what it says to each question: { code, version, ttl, tracking, why }, nil for "not reported"
+-- cfm-edge: what it says to each question: { code, version, ttl, tracking, why, site }, nil for "not reported"
 local says, asked = {}, {}
 local function give(kind)
   return function(_, a, b, c, d, e)
@@ -36,6 +36,7 @@ local function give(kind)
     if kind == "answer" then asked.version, asked.edge, asked.strip = tonumber(a), b, d end
     if not s then return -1 end
     out.version, out.ttl, out.tracking, out.why_len = s[2] or 0, s[3] or 0, s[4] or 0, #(s[5] or "")
+    out.site = s[6] or 0
     ffi.copy(out.why, s[5] or "")
     return s[1]
   end
@@ -51,6 +52,21 @@ local function seen(kind, what) return nat.stats()[kind][what] end
 
 cache._rebuild_cache({ { host = "a.test", gen = 7, static = { on = true }, micro = { on = true, ttl = "60s" } },
   { host = "s.test", gen = 8, static = { on = true } } })
+-- a worker with no feed yet, or an old one, has nothing to compare
+says.page, says.asset = { 1, 9, 60 }, { 1, 9 }
+local function quiet_gates()
+  ngx.var = { host = "a.test", scheme = "https", request_method = "GET", uri = "/", cfm_micro_conf = "1", cfm_micro_max = "300" }
+  local to = cache.micro_gate()
+  cache.static_gate()
+  return to
+end
+eq(quiet_gates(), "@cfm_micro_60s", "no feed yet: the Lua's own word")
+eq(seen("page", "policy") + seen("asset", "policy") + (asked.page or 0) + (asked.asset or 0), 0, "and nothing is asked or counted")
+cache._set_fed_at(clock - 130)
+quiet_gates(); eq(nat.stats().policy_at, nil, "nor with an old one")
+cache._set_fed_at(clock)
+says.page, says.asset = nil, nil
+
 local function request(host, cookie)
   marks.data = {}
   ngx.var = { host = host, scheme = "https", request_method = "GET", uri = "/", http_cookie = cookie, cfm_micro_conf = "1",
@@ -112,7 +128,7 @@ says.answer = { 1, 7, 60, 1 }
 local unsafe, left = answer({ "_ga=1", "own=1" })
 eq(unsafe, "", "safe"); eq(left, "own=1", "the tracking line goes"); eq(seen("answer", "same"), 1, "the same")
 eq(asked.version, 7, "the version it was let in by"); eq(asked.edge, "own=1", "the edge's lines"); eq(asked.strip, 0, "nothing taken out")
-says.answer = { 0, 7, 60, 0, "setcookie:x" }
+says.answer = { 0, 7, 60, 0, "setcookie:x", 1 }
 unsafe, left, why = answer("x=1")
 eq(unsafe, "1", "unsafe"); eq(why, "setcookie:x", "marked"); eq(seen("answer", "same"), 2, "the same reason")
 says.answer = { 0, 7, 60, 0, "status:_" }
@@ -120,6 +136,14 @@ answer(nil, "502, 404"); eq(seen("answer", "same"), 3, "two tries")
 says.answer = { 1, 7, 60, 0 }
 answer("_ga=1"); eq(seen("answer", "differ"), 1, "another count of tracking lines")
 answer("x=1"); eq(seen("answer", "differ"), 2, "it would be stored")
+says.answer = { 1, 9, 60, 0 } -- it has the version no more, and answers by another policy
+answer("_ga=1"); eq(seen("answer", "policy"), 1, "another policy"); eq(seen("answer", "differ"), 2, "is no difference")
+-- let in by cfm-edge under a version the Lua has not got, and the switch turned off since: its list, not the Lua's
+cache._rebuild_cache({ { host = "a.test", gen = 6, micro = { on = true, ttl = "60s" } } })
+cache._rebuild_cache({ { host = "a.test", gen = 6, micro = { on = true, ttl = "60s" } } })
+says.answer = { 1, 7, 60, 1 }
+unsafe = answer("own_ad=1"); eq(asked.strip, 1, "cfm-edge takes its line out"); eq(unsafe, "", "safe")
+cache._rebuild_cache({ { host = "a.test", gen = 7, static = { on = true }, micro = { on = true, ttl = "60s" } } })
 
 -- ---- cfm-edge decides -----------------------------------------------------------------
 decides = true
@@ -147,8 +171,17 @@ eq(asset("a.test"), "0 7", "not reported: the Lua")
 says.answer = { 1, 7, 60, 1 }
 unsafe, left = answer({ "_ga=1", "own=1" })
 eq(asked.strip, 1, "it takes the lines out"); eq(unsafe, "", "safe"); eq(left, "_ga=1,own=1", "not the Lua")
-says.answer = { 0, 7, 60, 0, "setcookie:x" }
+says.answer = { 0, 7, 60, 0, "setcookie:x", 1 }
 unsafe, _, why = answer("x=1"); eq(unsafe, "1", "unsafe"); eq(why, "setcookie:x", "marked")
+-- a site's cookie behind another reason: the configuration's rule for that one must not be all there is
+for _, r in ipairs({ "too-big", "status:_", "status:404" }) do
+  says.answer = { 0, 7, 60, 0, r, 1 }
+  eq(answer("PHPSESSID=1"), "1", "unsafe, whatever comes first: " .. r)
+end
+says.answer = { 0, 7, 60, 0, "too-big", 0 }
+eq(answer("_ga=1"), "", "no cookie of the site's")
+says.answer = { 1, 9, 60, 0 }
+unsafe, left = answer("_ga=1"); eq(left, nil, "let in by the Lua, a version cfm-edge has no more: the Lua")
 says.answer = nil
 unsafe, left = answer("_ga=1"); eq(unsafe, "", "not reported: the Lua"); eq(left, nil, "takes it out")
 
@@ -162,7 +195,9 @@ eq((ngx.header["X-CFM-Cache"] or ""):match("microcache=.*"), "microcache=would/6
 
 -- a cfm-edge without the functions
 nat._reset(false)
+metrics.data = {}
 eq(page("a.test"), "@cfm_micro_60s", "an older cfm-edge"); eq(nat.stats().native, false, "says so")
+eq(next(metrics.data), nil, "and nothing is counted, request after request")
 decides = true
 eq(page("a.test"), "@cfm_micro_60s", "and with the switch on"); eq(asset("a.test"), "0 7", "static files too")
 

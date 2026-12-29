@@ -28,7 +28,7 @@ local function native()
   local bok, base = pcall(require, "resty.core.base")
   if not ok or not bok or type(base) ~= "table" or not base.get_request then return _C end
   pcall(ffi.cdef, [[
-    typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t why_len; unsigned char why[144]; } cfm_cache_v1_t;
+    typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t site; uint32_t why_len; unsigned char why[144]; } cfm_cache_v1_t;
     int cfm_cache_page_v1(void *r, cfm_cache_v1_t *out);
     int cfm_cache_asset_v1(void *r, cfm_cache_v1_t *out);
     int cfm_cache_answer_v1(void *r, int64_t version, const unsigned char *edge, size_t edge_len, int strip, cfm_cache_v1_t *out);
@@ -52,7 +52,7 @@ end
 local function read(v)
   if v == 2 then return false end
   if v ~= 0 and v ~= 1 then return nil end
-  return { ok = v == 1, gen = tonumber(_out.version), bucket = tonumber(_out.ttl), tracking = tonumber(_out.tracking),
+  return { ok = v == 1, gen = tonumber(_out.version), bucket = tonumber(_out.ttl), tracking = tonumber(_out.tracking), site = tonumber(_out.site),
     why = v == 1 and "ok" or _ffi.string(_out.why, _out.why_len) }
 end
 
@@ -89,8 +89,8 @@ end
 
 -- lua, n: { ok, gen, bucket, why }, or false for no policy. n nil: not reported.
 local function compare(kind, lua, n)
-  if n == nil then return count(kind, "none") end
   if not lua and not n then return end -- nothing is said of a host without a policy: most requests
+  if n == nil then return native() and count(kind, "none") end
   if not lua or not n or lua.gen ~= n.gen then return count(kind, "policy") end
   local a, b = token(lua.why), n.why
   if lua.ok ~= n.ok or a ~= b or (lua.ok and kind == "page" and lua.bucket ~= n.bucket) then
@@ -101,18 +101,20 @@ end
 
 function _M.compare(kind, lua, n) pcall(compare, kind, lua, n) end
 
--- why: the Lua's word on the answer once it is fetched, n: cfm-edge's. A list of tries has no one status.
-local function compare_answer(why, n)
+-- why: the Lua's word on the answer once it is fetched, n: cfm-edge's, gen: the policy the request was let in
+-- by (cfm-edge may have it no more). A list of tries has no one status.
+local function compare_answer(why, n, gen)
+  if n.gen ~= gen then return count("answer", "policy") end
   local a = token(why or "ok")
   if a == n.why or n.why == "status:_" and a:sub(1, 7) == "status:" then return count("answer", "same") end
   differs("answer", a, n.why)
 end
 
-function _M.compare_answer(why, n) if n then pcall(compare_answer, why, n) end end
+function _M.compare_answer(why, n, gen) if n then pcall(compare_answer, why, n, gen) end end
 
 -- the Lua took `taken` tracking lines out of the answer
-function _M.compare_tracking(taken, n)
-  if n and n.tracking ~= taken then pcall(differs, "answer", "tracking:" .. taken, "tracking:" .. n.tracking) end
+function _M.compare_tracking(taken, n, gen)
+  if n and n.gen == gen and n.tracking ~= taken then pcall(differs, "answer", "tracking:" .. taken, "tracking:" .. n.tracking) end
 end
 
 function _M.stats()

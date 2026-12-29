@@ -44,9 +44,10 @@ type edgeCacheState struct {
 	rows    []byte // nil: none, or not usable
 	seq     uint64
 	written int64
-	spare   bool   // the last write went to the spare
-	failed  string // the last error logged
-	left    string // the rows left out, as last logged
+	spare   bool        // the last write went to the spare
+	is      os.FileInfo // the file in its place, as this process left it
+	failed  string      // the last error logged
+	left    string      // the rows left out, as last logged
 }
 
 var edgeCache edgeCacheState
@@ -181,11 +182,14 @@ func (b *NginxBridge) writeEdgeCache(ctx context.Context, path string, now time.
 		return false // a successor writes now
 	}
 	if s.path != path {
-		s.path, s.rows, s.seq, s.written = path, nil, 0, 0
+		s.path, s.rows, s.seq, s.written, s.is = path, nil, 0, 0, nil
 		for _, p := range []string{path, edgeCacheSpare} { // go on from the newer one's numbers
 			old, err := os.ReadFile(p)
 			if p == "" || err != nil {
 				continue
+			}
+			if p == path {
+				s.is, _ = os.Stat(path)
 			}
 			seq, written, rows, err := edgeCacheDecode(old)
 			if err != nil {
@@ -202,8 +206,10 @@ func (b *NginxBridge) writeEdgeCache(ctx context.Context, path string, now time.
 			logging.Logf("[site-cache] cfm-edge caches nothing for %d hosts whose policy has no form in its file: %.500s", len(left), l)
 		}
 	}
-	_, err := os.Stat(path)
-	if err == nil && !s.spare && bytes.Equal(rows, s.rows) {
+	// one put back from a backup is as good as none: it may undo a purge
+	is, err := os.Stat(path)
+	same := err == nil && s.is != nil && os.SameFile(is, s.is) && is.Size() == s.is.Size() && is.ModTime().Equal(s.is.ModTime())
+	if same && !s.spare && bytes.Equal(rows, s.rows) {
 		return true
 	}
 	seq := s.seq
@@ -230,5 +236,6 @@ func (b *NginxBridge) writeEdgeCache(ctx context.Context, path string, now time.
 		logging.Logf("[site-cache] the policies for cfm-edge are written again")
 	}
 	s.seq, s.written, s.rows, s.spare = seq, written, rows, false
+	s.is, _ = os.Stat(path)
 	return true
 }

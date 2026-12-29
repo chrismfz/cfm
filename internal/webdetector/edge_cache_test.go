@@ -133,26 +133,36 @@ func TestEdgeCacheWrites(t *testing.T) {
 	write(true) // it is back
 	expect(path, 2, 2, 2)
 
+	// an older one from a backup, whole as it is, does not stay
+	if err := os.WriteFile(path+".old", edgeCacheEncode(1, 1_800_000_000, []byte("h a.test 1 1 - 0\nend 1\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	write(true)
+	expect(path, 2, 3, 2)
+
 	// it cannot be written: the spare has the purge, once
 	if err := os.RemoveAll(sub); err != nil {
 		t.Fatal(err)
 	}
 	gen = 3
 	write(false)
-	expect(edgeCacheSpare, 3, 3, 3)
-	if seq, written, err := EdgeCachePolicyFile(); err != nil || seq != 3 || written != 1_800_000_003 {
+	expect(edgeCacheSpare, 3, 4, 3)
+	if seq, written, err := EdgeCachePolicyFile(); err != nil || seq != 3 || written != 1_800_000_004 {
 		t.Errorf("the newer file: %d, %d, %v", seq, written, err)
 	}
 	write(false)
-	expect(edgeCacheSpare, 3, 3, 3)
+	expect(edgeCacheSpare, 3, 4, 3)
 	edgeCache = edgeCacheState{} // a restart meanwhile goes on from it
 	write(false)
-	expect(edgeCacheSpare, 3, 3, 3)
+	expect(edgeCacheSpare, 3, 4, 3)
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write(true)
-	expect(path, 3, 4, 3)
+	expect(path, 3, 5, 3)
 	if _, err := os.Stat(edgeCacheSpare); !os.IsNotExist(err) {
 		t.Errorf("the spare stays: %v", err)
 	}

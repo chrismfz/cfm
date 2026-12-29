@@ -15,8 +15,9 @@ import (
 // edgeHealthCachePolicy reads the daemon's file (a seam for tests).
 var edgeHealthCachePolicy = webdet.EdgeCachePolicyFile
 
-// The Lua asks for the policies every minute, and its worker only when a request comes: another
-// policy this long after the daemon's last change is no matter of timing.
+// The Lua asks for the policies once a minute, and compares only while it has fresh ones
+// (cfm_cache.lua feed_fresh): another policy this long after the daemon's last change is no
+// matter of timing.
 const cachePolicyLasts = 10 * 60
 
 func nativeCacheFinding(ctx context.Context, engine string, now time.Time, sev *severityTracker) map[string]any {

@@ -503,8 +503,9 @@ cost:
   per-worker table lookup (`cfm_cache.policy_for`); the table is pulled in a
   timer (§5.2). No request ever waits on the daemon.
 - **Invariant 2 — near-zero cost when unused.** A `has_any` flag gates both
-  tiers (`has_micro` likewise for Tier B): with `SITE_CACHE = 0` or no armed
-  vhost, the static-location gate and the Step 4 hook return on one boolean.
+  tiers: with `SITE_CACHE = 0` or no armed vhost, the static-location gate and
+  the Step 4 hook return on one boolean (while cfm-edge's rules are compared, or
+  decide, after one lookup of the host there).
   A node that does not use caching pays nothing.
 - **Invariant 3 — the request path never blocks on the daemon.** A failed,
   slow or absent pull keeps the last table, or (never pulled) leaves caching
