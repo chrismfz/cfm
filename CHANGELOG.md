@@ -24,6 +24,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **An uploaded EPS or PostScript file is far less often refused by WAF rule 418 for a few characters that stand in it by chance**: one file
   of 1 MB in 200, no longer four in five. PHP's short tags need more PHP beside them there. **Needs the next cfm-edge release**; any order of upgrades works (`docs/waf.md`,
   "Rules 418 and 419").
+- **WAF rule 418 no longer refuses a large upload with base64 in it by chance** (a database dump, a WordPress export, an SVG with images):
+  about 1.5 % of files with 4 MB of base64 got a 403. A webshell's name now counts only as a word. **Needs the next cfm-edge release**, which
+  has the rule's scanner; until then a site that meets it can have 418 excluded.
 - **An upload with a very long address is scanned too**: the Lua's message to the daemon was refused over 4 KB.
 - **Every upload the edge hands to ClamAV is scanned, or has a line that says why not.** Some had an `[upload]` line in `cfm.clam.log` and
   no result; they are scanned now. Files over 1 MB have a queue and a worker of their own and up to 130 s each, since a large archive of

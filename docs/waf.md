@@ -2118,7 +2118,9 @@ No line (an edge without the module, `cfm edge body off`, a body not read) is
   counts when it holds PHP context, or a call next to a request superglobal
   (narrowed 2026-12-16, tag `…_SG_…`):
   - PHP context: `<?php`, `<?=`, the verified short tag `<?` (`php_short`), a
-    webshell's name;
+    webshell's name (`b374k` in content only as a word, no `[A-Za-z0-9+/_-]`
+    on either side, since the cfm-edge after 2026-12-29: five characters stood by
+    chance in 1.5 % of files with 4 MB of base64, and each was a 403);
   - a call: `eval(`, `system(`, `move_uploaded_file`, `php://`, …;
   - a superglobal: `$_GET`, `$_POST`, `$_REQUEST`, `$_COOKIE`, `$_SERVER`,
     `$_FILES`, `$GLOBALS` (`sg_*`).
