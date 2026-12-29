@@ -52,6 +52,24 @@ So 421-425, 430, 432, 433 and 435 were removed (see "Retired") and these three
 got a challenge. A silent week proves nothing about them: before the next step,
 show with a sample that they still fire.
 
+### Next (written 2026-12-29)
+
+What is open, in order. Whoever does one writes the outcome in the rule's row and takes the line out.
+
+- **427 and 428, `WIDE:<ids>` and the kinds `SQLI` and `XSS`:** logonly since the release of 2026-12-29.
+  Read on 2027-01-02: who sends them, a visitor or a scanner. If no visitor, `body_scan_budget` goes
+  up to 32 KB and the second question away (`docs/waf.md`, "A longer body, asked about twice").
+- **431, 434, 436 to 439:** the PHP body rules with a limit of their own (`docs/waf.md`, "How far each
+  reads is fixed") are to read as much as 417 does, their new finds logonly first. 403 and 405 only after them:
+  they score text, and a long script has more of it.
+- **427, 428, 441 to 443:** they read the whole body and only log. The next step up is worth the most of
+  all here; it waits for evidence on who sends the hits.
+- **New rules, logonly first:** template injection and header injection (CRLF), kinds of which the corpora say that
+  none is caught (`docs/waf.md`, "Labelled corpora"). A rule change has its corpus numbers before the merge
+  (`make waf-corpus` in cfm-edge).
+- **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 418 on form
+  fields on 2027-01-04.
+
 ## Reading the numbers
 
 Hits, IPs, GR/CY and Solved cover 2026-12-13 to 2026-12-27 on the 8 edge
@@ -174,7 +192,7 @@ who met a challenge and left.
 | 419 | `body_facts_disguise` | block, ban held | 2026-12-16 / 2026-12-17 | 0 | 0 | 0 | 0 | none | 12 hits in the replay of 3.2 M bodies, all attacks. None since. Ban held. | keep |
 | 420 | `body_facts_glued` | block, ban held | 2026-12-23 / 2026-12-23 | 0 | 0 | 0 | 0 | none | Exact; new (2026-12-23). Ban held. | keep |
 | 426 | `upload_content_whole` | logonly | 2026-12-24 / 2026-12-24 | 0 | 0 | 0 | 0 | none | Since 2026-12-24, no hit yet. The first rule the native engine reads whole. | wait |
-| 427 | `padded_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, whole; those read 2 to 32 KB. Read who sends them (an article on Linux, a saved script) before a step up. | wait |
+| 427 | `padded_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, whole; those read 2 to 32 KB. Since 2026-12-29 more of 301's words and 330's (SQLI, XSS), past 32 KB only. `WIDE:<ids>`: what the named rules find only in 32 KB of a body they read less of; no visitor among those, and `body_scan_budget` goes up. Read who sends them (an article on Linux, a saved script) before a step up. | wait |
 | 428 | `padded_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 427, in a JSON, XML or text body. | wait |
 | 431 | `php_char_pool_obfuscation` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | No real hit ever read; it reads PHP inside a JSON or text body, which 402 / 416 do not. Challenge since 2026-12-27; a cleared client gets a 403. | wait |
 | 434 | `php_superglobal_callable` | challenge_v2, ban held | 2026-05-20 / 2026-12-27 | 0 | 0 | 0 | 0 | none | As 431: the shape of the common small backdoor. | wait |

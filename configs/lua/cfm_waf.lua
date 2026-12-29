@@ -532,6 +532,12 @@ local CFG = {
     other      = 2048,
   },
 
+  -- How much of a longer body is asked about once more, for the log only (0: not at all; never more
+  -- than cfm.lua holds, 32 KB). What only that finds is a logonly hit of 427 or 428, WIDE, with the
+  -- rules' ids. When the fleet's hits say that no visitor is among them, body_scan_budget
+  -- goes up instead.
+  body_scan_wide    = 32768,
+
   -- body_scan_budget where the table above is missing. How far the engine reads of a path or a
   -- query is its own (configs/cfm-waf.rules).
   max_scan_len      = 2048,
@@ -2923,6 +2929,8 @@ local function check_impl(ctx, st)
   -- searches the whole of it, as it streams. Of the matches in the first 32 KB it tells the
   -- first one, and that is no hit where a rule that knows the word has hit (OWNERS).
   -- 441 to 443 look in what a value holds in base64, and in base64 again.
+  -- SQLI and XSS count past the first 32 KB only, for 301 and 330 read those (body_scan_wide),
+  -- and script not from whom 330 lets post it.
   -- At `block` its ban is to be decided on its own.
   if line and line.any and body_inspect_ok and not legit_archive_upload then
     for _, rid in ipairs(WHOLE_BODY) do
@@ -2930,6 +2938,11 @@ local function check_impl(ctx, st)
       local near, far = in_body[rid], behind[rid]
       if (near or far) and mode ~= "disabled" and not (critical_only or skip_rule_ids and skip_rule_ids[rid]) then
         if near and owner_hit(st, rid, near.tag) then near = nil end
+        if near and (near.tag == "SQLI" or near.tag == "XSS") then near = nil end
+        if far and far.tag == "XSS" and (det.xss_body_admin_request(uri, cookie, headers, ctx.host)
+             or det.xss_body_own_client(uri, headers, ctx.host)) then
+          far = nil
+        end
         local hit = near or far
         if hit then
           log_evidence(rid, ctx.host, ip, "tag=" .. hit.tag .. " o=" .. tostring(hit.o) .. " part=" .. (hit.k or "-"))
@@ -3250,6 +3263,26 @@ local function check_impl(ctx, st)
     record(st.php_obj_cookie.reason, st.php_obj_cookie.ttl, st.php_obj_cookie.action,
       RULE_IDS.rule_php_object_injection_wp_cookie)
     st.php_obj_cookie = nil
+  end
+  -- What the rules find only in more of the body than body_scan_budget lets them read
+  -- (body_scan_wide): a hit of 427 on a form, else of 428, that names them. Logonly whatever the
+  -- modes are, and the very last. A rule that is switched off or excluded here is not named.
+  if final_sev < SEV_BLOCK and not critical_only then
+    local ct = lower(util.header_string(headers["content-type"]) or "")
+    local rid = (ct:find("urlencoded", 1, true) or ct:find("multipart", 1, true)) and 427 or 428
+    if rule_mode(CFG[MODES[rid].name], "logonly") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[rid]) then
+      local ids, tags = {}, {}
+      for _, h in ipairs(native_req.look_wider(ctx, st.native) or native_req.NONE) do
+        local id = h[1]
+        if rule_mode(CFG[MODES[id].name], "disabled") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[id]) then
+          ids[#ids + 1], tags[#tags + 1] = id, id .. ":" .. h[2]
+        end
+      end
+      if ids[1] then
+        log_evidence(rid, ctx.host, ip, "wide=" .. table.concat(tags, ",") .. " len=" .. #body)
+        record("WAF_PADDED:WIDE:" .. table.concat(ids, ",", 1, math.min(#ids, 8)), CFG.default_ttl_sec, "logonly", rid)
+      end
+    end
   end
   if final_sev == 0 then
     return false, nil, nil, nil

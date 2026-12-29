@@ -46,7 +46,7 @@
     "tf": ["lowercase"], "match": [{"op": "pm", "v": ["push graphic-context"]}]}]},
  {"id": 427, "name": "rule_padded_field", "mode": "logonly",
   "description": "An attack's words in a form's field, past what the other rules read of a body",
-  "rev": 1, "engine_min": 16, "tags": ["WAF_PADDED"], "phase": "body",
+  "rev": 2, "engine_min": 16, "tags": ["WAF_PADDED"], "phase": "body",
   "when": {"method": ["POST"], "ct": ["multipart/form-data", "application/x-www-form-urlencoded"]},
   "legs": [
    {"tag": "SHELL", "where": [{"t": "field"}], "scope": "whole", "tf": ["lowercase"],
@@ -83,10 +83,20 @@
    {"tag": "READ", "where": [{"t": "field"}], "scope": "whole", "tf": ["lowercase"],
     "match": [{"op": "pm", "v": [
       "file:///etc/", "php://filter/", "php://input", "expect://",
-      "../../../etc/passwd", "../../../etc/shadow"]}]}]},
+      "../../../etc/passwd", "../../../etc/shadow"]}]},
+   {"tag": "SQLI", "where": [{"t": "field"}], "scope": "whole", "tf": ["lowercase"],
+    "match": [{"op": "pm", "v": [
+      "' union select ", "\" union select ", ") union select ", "1 union select ",
+      "null union select ", "' or '1'='1", "\" or \"1\"=\"1", "' or 1=1",
+      " or 1=1--", " or 1=1 --"]}]},
+   {"tag": "XSS", "where": [{"t": "field"}], "scope": "whole", "tf": ["lowercase"],
+    "match": [{"op": "pm", "v": [
+      "<script>", "<script ", "<svg/onload=", "<svg onload=",
+      "onerror=alert(", "onload=alert(", "onfocus=alert(", "ontoggle=alert(",
+      "javascript:alert(", "<img src=x "]}]}]},
  {"id": 428, "name": "rule_padded_body", "mode": "logonly",
   "description": "427's words in a JSON, XML or text body",
-  "rev": 1, "engine_min": 16, "tags": ["WAF_PADDED"], "phase": "body",
+  "rev": 2, "engine_min": 16, "tags": ["WAF_PADDED"], "phase": "body",
   "when": {"method": ["POST"], "media": ["", "application/json", "*+json", "*/xml", "*+xml", "text/*"]},
   "legs": [
    {"tag": "SHELL", "where": [{"t": "raw"}], "scope": "whole", "tf": ["lowercase"],
@@ -137,7 +147,17 @@
     "match": [{"op": "pm", "v": [
       "file:///etc/", "php://filter/", "php://input", "expect://",
       "../../../etc/passwd", "../../../etc/shadow", "file:\\/\\/\\/etc\\/", "php:\\/\\/filter\\/",
-      "php:\\/\\/input", "expect:\\/\\/", "..\\/..\\/..\\/etc\\/passwd", "..\\/..\\/..\\/etc\\/shadow"]}]}]},
+      "php:\\/\\/input", "expect:\\/\\/", "..\\/..\\/..\\/etc\\/passwd", "..\\/..\\/..\\/etc\\/shadow"]}]},
+   {"tag": "SQLI", "where": [{"t": "raw"}], "scope": "whole", "tf": ["lowercase"],
+    "match": [{"op": "pm", "v": [
+      "' union select ", "\" union select ", ") union select ", "1 union select ",
+      "null union select ", "' or '1'='1", "\" or \"1\"=\"1", "' or 1=1",
+      " or 1=1--", " or 1=1 --", "\\\" union select ", "\\\" or \\\"1\\\"=\\\"1"]}]},
+   {"tag": "XSS", "where": [{"t": "raw"}], "scope": "whole", "tf": ["lowercase"],
+    "match": [{"op": "pm", "v": [
+      "<script>", "<script ", "<svg/onload=", "<svg onload=",
+      "onerror=alert(", "onload=alert(", "onfocus=alert(", "ontoggle=alert(",
+      "javascript:alert(", "<img src=x ", "<svg\\/onload="]}]}]},
  {"id": 441, "name": "rule_b64_deep_field", "mode": "logonly",
   "description": "PHP or an attack's words in base64, once or twice over, anywhere in a form's field",
   "rev": 1, "engine_min": 17, "tags": ["WAF_B64_INJECT"], "phase": "body",

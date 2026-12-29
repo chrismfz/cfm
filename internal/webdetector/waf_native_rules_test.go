@@ -1297,7 +1297,7 @@ func TestNativeWAFRules_WholeTogether(t *testing.T) {
 	}
 }
 
-// 441 looks for PHP and for 427's words, once and twice in base64; 442 for the same, 443 for
+// 441 looks for PHP and for 427's words but SQLI's and XSS's, once and twice in base64; 442 for the same, 443 for
 // PHP and a shell's.
 func TestNativeWAFRules_DeepWords(t *testing.T) {
 	_, rules := readNativeRules(t)
@@ -1326,6 +1326,8 @@ func TestNativeWAFRules_DeepWords(t *testing.T) {
 			}
 		}
 	}
+	delete(words["427"], "SQLI")
+	delete(words["427"], "XSS")
 	if len(words) != 4 || !reflect.DeepEqual(words["441"], words["442"]) || len(words["441"]) != 2*(len(words["427"])+1) || len(words["443"]) != 10 {
 		t.Fatalf("legs: 427 %d, 441 %d, 442 %d, 443 %d", len(words["427"]), len(words["441"]), len(words["442"]), len(words["443"]))
 	}
@@ -1374,7 +1376,7 @@ func TestNativeWAFRules_PaddedWords(t *testing.T) {
 			words[id][l.Tag] = append(words[id][l.Tag], l.Match[0].V...)
 		}
 	}
-	if want := []string{"SHELL", "PERSIST", "FETCH", "MINER", "SQL", "LOOKUP", "READ"}; !slices.Equal(order[0], want) || !slices.Equal(order[1], want) {
+	if want := []string{"SHELL", "PERSIST", "FETCH", "MINER", "SQL", "LOOKUP", "READ", "SQLI", "XSS"}; !slices.Equal(order[0], want) || !slices.Equal(order[1], want) {
 		t.Errorf("the kinds: 427 %v, 428 %v, want %v", order[0], order[1], want)
 	}
 	for tag, plain := range words["427"] {

@@ -7,6 +7,7 @@
 --   engine.says(function(q) … end)             by q.uri, q.query, q.method, q.host, q.body, q.headers;
 --                                              q.budget: how much of the body it was told to read;
 --                                              q.unread / q.unmeasured: there was more of it / no length
+--                                              a longer body is asked about twice (body_scan_wide)
 --   engine.finds({ { "union select", 301, "SQLI" } })   where the text stands in the path, the query or as
 --                                              much of the body as it may read (%XX and + decoded, lowercase)
 --   engine.raises(true)                        rule 10026's site raises, on every request: late in check()
@@ -27,9 +28,10 @@ local in_line = {}
 local MODES = require("cfm_waf_modes")
 for id in pairs(MODES) do in_line[id] = not req.RULES[id] or nil end
 local line, mine, told
+local again -- the second question about one request; $cfm_waf_hits has its hits from the first
 local SET = "0123456789ab"
 req.ask = function(ctx)
-  headers, line = ctx.headers or {}, {}
+  headers, line, again = ctx.headers or {}, {}, false
   if M.on and package.loaded["cfm_waf"] ~= told then -- loaded anew, with another config
     told = package.loaded["cfm_waf"]
     told._native_set_loaded(function(_, _, id) return MODES[id] and 1 or 0 end, function() return 18 end)
@@ -59,7 +61,9 @@ local function ask(_, q, out)
   hit = hit or ffi.new("cfm_waf_hit_t[16]")
   local n = 0
   for _, h in ipairs(list) do
-    if in_line[h[1]] then
+    if in_line[h[1]] and again then
+      -- it is there
+    elseif in_line[h[1]] then
       line[#line + 1] = ("%d:%s;t=raw;%so=%d;past=%d"):format(h[1], h[2], h.k and "k=" .. h.k .. ";" or "", h.o or 0, h.past and 1 or 0)
     else
       local c, tag, value = hit[n], h[2], h[3] or ""
@@ -69,6 +73,7 @@ local function ask(_, q, out)
       keep[n] = { tag, value }
     end
   end
+  again = true
   out.hits, out.unread, out.hit, out.unread_id = n, 0, hit, nil
   return n
 end
