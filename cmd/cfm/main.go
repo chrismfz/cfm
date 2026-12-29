@@ -1562,21 +1562,6 @@ func runDaemon(args []string) {
 			detpkg.SetClamManager(clamMgr)
 			_ = detpkg.TryWireClamBridge()
 
-			if cfg.Clam.PendingDir != "" {
-				go func(dir string) {
-					t := time.NewTicker(5 * time.Minute)
-					defer t.Stop()
-					for {
-						select {
-						case <-ctx.Done():
-							return
-						case <-t.C:
-							sweepPendingDir(dir, 10*time.Minute)
-						}
-					}
-				}(cfg.Clam.PendingDir)
-			}
-
 			logging.LogfCLAM("[clam] enabled network=%s address=%s timeout=%s workers=%d queue=%d pending=%s infected=%s nginx_hook=%v",
 				cfg.Clam.Network, cfg.Clam.Address, cfg.Clam.Timeout,
 				cfg.Clam.MaxWorkers, cfg.Clam.QueueSize,
@@ -2017,34 +2002,5 @@ func resolveOutboundAllowOwners(cfg *cfgpkg.Config) {
 	cfg.Outbound.AllowGIDs = cfg.Outbound.AllowGIDs[:0]
 	for id := range seenGID {
 		cfg.Outbound.AllowGIDs = append(cfg.Outbound.AllowGIDs, id)
-	}
-}
-
-func sweepPendingDir(dir string, maxAge time.Duration) {
-	// Not through a symlink at dir (one planted before scanner became
-	// 0750): it would remove upload_* files wherever it points.
-	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-maxAge)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if !strings.HasPrefix(e.Name(), "upload_") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil || !info.ModTime().Before(cutoff) {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
-		logging.LogfCLAM("[clam] sweep removed stale temp path=%s age=%s",
-			path, time.Since(info.ModTime()).Round(time.Second))
-		_ = os.Remove(path)
 	}
 }

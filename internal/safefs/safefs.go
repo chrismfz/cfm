@@ -6,8 +6,10 @@
 package safefs
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"syscall"
@@ -85,6 +87,15 @@ func OpenRegular(path string) (*os.File, error) {
 // through). Only the last component is protected: dir itself must not be
 // replaceable by the edge's user (its parent not writable by it).
 func CopyToNew(src, dir, prefix string) (string, error) {
+	return CopyToNewMax(src, dir, prefix, math.MaxInt64-1)
+}
+
+// ErrTooLarge is a source with more bytes than the copy may have.
+var ErrTooLarge = errors.New("too large to copy")
+
+// CopyToNewMax is CopyToNew of at most limit bytes: more is ErrTooLarge and no copy, whatever the file's size was
+// before.
+func CopyToNewMax(src, dir, prefix string, limit int64) (string, error) {
 	if dir == "" {
 		return "", fmt.Errorf("no destination dir")
 	}
@@ -99,7 +110,10 @@ func CopyToNew(src, dir, prefix string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, err = io.Copy(out, in)
+	n, err := io.Copy(out, io.LimitReader(in, limit+1))
+	if err == nil && n > limit {
+		err = ErrTooLarge
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}

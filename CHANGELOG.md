@@ -20,6 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Fixed
+- **Every upload the edge hands to ClamAV is scanned, or has a line that says why not.** Some had an `[upload]` line in `cfm.clam.log` and
+  no result; they are scanned now. Files over 1 MB have a queue and a worker of their own and up to 130 s each, since a large archive of
+  a site's code needs more than a minute; the small ones do not wait for them, and a slow file does not count as "clamd is down". Over 100 MB,
+  which clamd does not look into, is `result=skipped_size` (`docs/clamav.md`).
+- **A queued upload is not removed before its scan** when the queue is more than 10 minutes long, and one that a changed `cfm.conf` drops has its line.
+
 ### Changed
 
 - **Site Cache: visitors of a site with PixelYourSite get stored pages.** The plugin's `pys_start_session` cookie looked like a
