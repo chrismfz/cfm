@@ -1,7 +1,7 @@
 -- What CFM does with a hit of rule 530 (rule_wc_cart_get_crawl, WAF_CART_CRAWL: a WooCommerce
 -- add-to-cart GET from a crawler, or from a browser UA with nothing of a shopper's): how often
 -- it is pushed, its place behind 612, the CRAWLER redirect and its switch. What counts as one
--- is cfm-edge's engine's to say, and is tested there (edge-native/0009-waf-query-header-rules);
+-- is cfm-edge's engine's to say, and is tested there (edge-native/0010-waf-query-header-rules);
 -- the modes of its tags are in cfm_waf_engine_alone_test.lua.
 
 _G.ngx = {

@@ -609,7 +609,7 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 `configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
 there and run `make waf-modes`. **Some rules have no Lua any more** (`ALONE` in
 `cfm_waf_native_request.lua`; the rest follow in groups, `edge-native/0008-waf-request-rules` and
-`0009-waf-query-header-rules`):
+`0010-waf-query-header-rules`):
 what such a rule matches stands in that file alone, its cases by hand in cfm-edge's
 `modules/cfm_waf/tests`, and the Lua tests here take `waf_engine_stub.lua` for the engine.
 

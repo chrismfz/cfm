@@ -1,10 +1,7 @@
 package webdetector
 
 import (
-	"encoding/json"
 	"maps"
-	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -204,37 +201,4 @@ func (b *NginxBridge) vhostLockedDown(host string, now time.Time) bool {
 	}
 	t, ok := b.lockdown.until[normalizeHost(host)]
 	return ok && now.Before(t)
-}
-
-// handleLockdownFeed serves the active lockdowns to the edge
-// (its Lua from before 2026-12-29, polled every few seconds): {"hosts":
-// {"<host>": <expiry unix>}}. Each entry carries its expiry, so the edge stops
-// honouring it on time even if a later poll fails. An explicit
-// Content-Length, as the minimal Lua cosocket reader needs (handleCacheConfig).
-func (b *NginxBridge) handleLockdownFeed(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	now := time.Now()
-	hosts := map[string]int64{}
-	b.lockdown.mu.RLock()
-	for h, t := range b.lockdown.until {
-		if now.Before(t) {
-			hosts[h] = t.Unix()
-		}
-	}
-	b.lockdown.mu.RUnlock()
-	body, err := json.Marshal(map[string]any{"hosts": hosts})
-	if err != nil {
-		http.Error(w, "marshal", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	_, _ = w.Write(body)
 }

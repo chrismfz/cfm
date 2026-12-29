@@ -1,5 +1,5 @@
 -- What check() does with a hit of the rules on a request's path, headers and query that have no
--- Lua (cfm_waf_native_request.lua ALONE; edge-native/0009-waf-query-header-rules): each tag's
+-- Lua (cfm_waf_native_request.lua ALONE; edge-native/0010-waf-query-header-rules): each tag's
 -- mode as shipped, the parts of a verdict that stay in Lua, and who has the headline. What is
 -- a hit is cfm-edge's to say and is tested there; what every such rule does alike (excluded,
 -- switched off, not reported) is in cfm_waf_native_request_test.lua.

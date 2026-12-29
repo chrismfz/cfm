@@ -5,7 +5,7 @@
 --   * rule 10017's legacy multipart scan   (`-name=-name=…`, 0.5-1.3 s)
 --   * rule 10010's gform_unique_id lookup  (name=… without a blank line, ~0.3 s)
 --   * detect_crlf_injection's [\r\n]%W*kw   (newlines, 35-100 ms)
--- (Two more, of rules 312 to 317 and 801, went with their Lua: edge-native/0009-waf-query-header-rules.)
+-- (Two more, of rules 312 to 317 and 801, went with their Lua: edge-native/0010-waf-query-header-rules.)
 --
 -- The two exact rewrites are fuzzed against the original pattern on seeded
 -- random strings over the bytes that matter (any difference fails); 10017's

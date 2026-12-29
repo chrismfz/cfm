@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -58,13 +57,11 @@ func TestEdgeTablesAreTheFeeds(t *testing.T) {
 	b.ListUAEmergency = func() []UAEmergencyRule { return ua }
 
 	tb := write()
-	_, r, _ := pollEdgeBan(t, b, url.Values{}, "tok")
-	if len(r.IPs) != 2 || !maps.Equal(tb.Bans.Until, r.IPs) || tb.Bans.Mode.String() != r.Mode {
-		t.Errorf("bans %+v, the feed %+v", tb.Bans, r)
+	if u := tb.Bans.Until; !maps.Equal(u, map[string]int64{"203.0.113.7": 0, "2001:db8:1:2::9": 0}) || tb.Bans.Mode != edgetables.Enforce {
+		t.Errorf("bans %+v", tb.Bans)
 	}
-	_, d := clientDenyFeed(t, b, "")
-	if len(d.Country) != 1 || !maps.Equal(tb.Denies.Country, d.Country) || !maps.Equal(tb.Denies.ASN, d.ASN) || !maps.Equal(tb.Denies.Net, d.Net) || tb.Denies.Mode.String() != d.Mode {
-		t.Errorf("denies %+v, the feed %+v", tb.Denies, d)
+	if d := tb.Denies; !maps.Equal(d.Country, map[string]int64{"RU": until.Unix()}) || len(d.ASN) != 0 || !maps.Equal(d.Net, map[string]int64{"198.51.100.0/24": 0}) || d.Mode != edgetables.Enforce {
+		t.Errorf("denies %+v", d)
 	}
 	if p := tb.Policies.ByID; len(p) != 1 || p["deadbeef"] != (edgetables.Policy{Action: "challenge_v2", Confirm: true, Until: until.Unix()}) {
 		t.Errorf("policies %+v", p)
@@ -222,20 +219,6 @@ func TestEdgeTablesLoop(t *testing.T) {
 	}
 	if l, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".edge-tables-*")); len(l) != 0 {
 		t.Errorf("left behind: %v", l)
-	}
-}
-
-// Writing the file never builds the list the Lua's polls get: built here, for a
-// size the edge had not reported, the first poll got a shorter one.
-func TestEdgeTablesLeaveTheFeedAlone(t *testing.T) {
-	resetClientDeny(t)
-	installEdgeBans(t, "203.0.113.7")
-	b, write := edgeTablesBridge(t)
-	if tb := write(); len(tb.Bans.Until) != 1 {
-		t.Fatalf("%+v", tb.Bans)
-	}
-	if j := &b.edgeBanJournal; j.published != nil || j.epoch != "" || !j.lastPoll.IsZero() {
-		t.Errorf("the feed's journal was built: %+v", j.published)
 	}
 }
 

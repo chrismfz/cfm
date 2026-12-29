@@ -17,10 +17,6 @@
 //   POST /nginx/vhost       { "host":"example.com", "action":"challenge", "ttl_sec":600 }
 //   POST /nginx/vhost/clear { "host":"example.com" }
 //   GET  /nginx/status      → NginxBridgeStatus (for cfm status / debug)
-//   GET  /nginx/edgeban?epoch=E&seq=N → the edge-ban changes since N, or the
-//                              whole list (edge_ban_feed.go; an edge from before 2026-12-29)
-//   GET  /nginx/clearance/revoked?v=V → the IPs whose clearance a malpath
-//                              challenge revoked (clearance_revoke.go; an edge from before 2026-12-29)
 //
 // The edge asks per request over the same socket (cfm_decision.lua).
 
@@ -86,7 +82,7 @@ type NginxBridge struct {
 	okState map[okStateKey]time.Time // (ip,host,scope) → solved-ok expiry (bypasses matching vhost challenge)
 	// bypassFn is IGNORE_IPS / IGNORE_NETS (SetBypassFunc; read through
 	// bypassed). Atomic: a detectors.conf reload sets it again while the
-	// handlers and the edge ban rebuild beside the polls read it.
+	// handlers and the edge tables' loop read it.
 	bypassFn atomic.Pointer[func(string) bool]
 	// wafTestFn is [webdetector] WAF_TEST_IPS (SetWAFTestFunc; read through
 	// IsWAFTestIP): an operator's own test addresses. Their decisions are the
@@ -98,12 +94,11 @@ type NginxBridge struct {
 	stats          bridgeStatsState
 
 	// clrRevoked: ip → until, the IPs whose clearance a malpath challenge
-	// revoked (clearance_revoke.go); clrRevokeVer changes with it (the edge
-	// polls the list by version). Guarded by mu.
-	clrRevoked     map[string]time.Time
-	clrPublished   map[string]time.Time // ip → the until last published (a version bump)
-	clrRevokeVer   uint64
-	clrRevokeEpoch string
+	// revoked (clearance_revoke.go); clrRevokeVer changes with it
+	// (edge_tables.go). Guarded by mu.
+	clrRevoked   map[string]time.Time
+	clrPublished map[string]time.Time // ip → the until last published (a version bump)
+	clrRevokeVer uint64
 
 	// onClearanceRevoked is told of each NEWLY recorded revocation (none was
 	// live for the IP) and its end: the edge will challenge the cleared
@@ -300,8 +295,9 @@ type NginxBridge struct {
 	// hookDone is the drainer's done channel (ServeDecisions), for retire.
 	hookDone <-chan struct{}
 
-	// edgeBanJournal backs /nginx/edgeban (edge_ban_feed.go).
-	edgeBanJournal edgeBanJournal
+	// bypassVer moves with SetBypassFunc: the edge's ban list leaves IGNORE_IPS
+	// out (edge_tables.go).
+	bypassVer atomic.Uint64
 }
 
 func (b *NginxBridge) SetEnricher(e *enrich.Enricher) {
@@ -670,9 +666,7 @@ func (b *NginxBridge) SetBypassFunc(fn func(string) bool) {
 	} else {
 		b.bypassFn.Store(&fn)
 	}
-	// The edge ban list leaves IGNORE_IPS out: a new list (a config reload)
-	// rebuilds it on the next poll.
-	b.edgeBanResync()
+	b.bypassVer.Add(1)
 }
 
 // bypassed reports whether ip is on IGNORE_IPS / IGNORE_NETS.
@@ -1126,8 +1120,6 @@ func NewNginxBridge(sockPath, token string, defaultTTL, okIPTTL time.Duration) *
 		},
 		decisionSem: make(chan struct{}, decisionConcurrencyCap()),
 		goodBot:     newBridgeGoodBotState(),
-
-		clrRevokeEpoch: newClearanceRevokeEpoch(),
 	}
 
 	return b
@@ -2001,12 +1993,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/status", b.instrument("/nginx/status", b.handleStatus))
 	mux.HandleFunc("/nginx/upload", b.instrument("/nginx/upload", b.handleUpload))
 	mux.HandleFunc("/nginx/upload/scan", b.instrument("/nginx/upload/scan", b.handleUploadScanSync))
-	mux.HandleFunc("/nginx/fppolicy", b.instrument("/nginx/fppolicy", b.handleFpPolicy))
 	mux.HandleFunc("/nginx/ippolicy", b.instrument("/nginx/ippolicy", b.handleIPPolicy))
-	mux.HandleFunc("/nginx/clientdeny", b.instrument("/nginx/clientdeny", b.handleClientDeny))
-	mux.HandleFunc("/nginx/edgeban", b.instrument("/nginx/edgeban", b.handleEdgeBan))
-	mux.HandleFunc("/nginx/lockdown", b.instrument("/nginx/lockdown", b.handleLockdownFeed))
-	mux.HandleFunc("/nginx/clearance/revoked", b.instrument("/nginx/clearance/revoked", b.handleClearanceRevoked))
 
 	hookDone := b.startHookDispatcher()
 	b.hookDone = hookDone // read by retire, when a successor replaces this bridge
@@ -2406,7 +2393,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	// (it is re-applied after them). The static/host bypasses above still
 	// win, as for every block here.
 	geoFloored, policyDeny := false, false
-	denySet := clientDenySet()
 	switch ph := ClientPolicy(ip, country, func() uint64 { return uint64(asnOf()) }); ph.Action {
 	case "":
 	case "deny":
@@ -2456,8 +2442,8 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		scope = "web"
 	}
 	// Answered on every full decision (clearance_revoke.go): an edge that
-	// still lists the IP after a solve drops its copy on a 0, at once,
-	// instead of on its next poll.
+	// still lists the IP after a solve overrules its list on a 0, at once,
+	// instead of with the next file.
 	clrRevoked := 0
 	if scope == "web" && b.clearanceRevokedLocked(ip, now) {
 		clrRevoked = 1
@@ -2701,11 +2687,6 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		// the 403 counters can skip exactly the policy's 403s
 		// (isClientPolicyDeny403) and nothing else from that client.
 		resp["policy_deny"] = true
-	}
-	if denySet != "" && denySet == clientDenySet() {
-		// The edge compares its own answer with this one
-		// (client_deny_feed.go); not when the denies changed meanwhile.
-		resp["policy_set"] = denySet
 	}
 	if pxListed {
 		resp["rule_action"] = ruleActionObserve // a matched traffic rule below replaces it

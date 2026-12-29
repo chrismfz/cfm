@@ -30,18 +30,17 @@ func nativeClearanceFinding(ctx context.Context, engine string, sev *severityTra
 		c.OK, c.PanelOK, refused, c.Expired, c.BadSig, c.IPMismatch, c.HostMismatch+c.ScopeMismatch, c.Made, c.PanelMade, c.NotMade)
 	guard := st.Native != nil && st.Native.Clear != nil && st.Native.Clear.Guard
 	ev["guard"] = guard
-	if guard {
-		line += "; cfm-edge keeps a site from setting or deleting these cookies"
-	} else {
-		line += "; the Lua keeps a site from setting or deleting these cookies"
-	}
 	switch {
 	case !*c.Available:
 		return sev.add(check, "warn", "the running cfm-edge cannot check the clearance cookie: on the sites, whoever solves the challenge meets it again; the panel ports let everybody pass it", ev, "upgrade cfm-edge (1.31.11-20261227.231205 or newer), or restart it when a newer one is installed: a reload keeps the old binary")
+	case st.Native == nil:
+		return sev.add(check, "unknown", "cfm-edge does not say whether it keeps a site from deleting the challenge's cookies ("+st.NotReported+"); "+line, ev, "")
+	case st.Native.Clear == nil:
+		return sev.add(check, "warn", "the running cfm-edge cannot keep a site from deleting the challenge's cookies (it has no cfm_clear_guard), and nothing else does: "+line, ev, "upgrade cfm-edge, or restart it when a newer one is installed: a reload keeps the old binary")
+	case !guard:
+		return sev.add(check, "warn", "nothing keeps a site from deleting the challenge's cookies (cfm_clear_guard is not on in the running cfm-edge): a cookie-consent plugin that clears unknown cookies makes each of its visitors meet the challenge on every page; "+line, ev, "deploy CFM's edge config (scripts/package-proxy-config-deploy.sh) and reload cfm-edge")
 	case time.Now().Unix()-c.NotMadeAt < 86400:
 		return sev.add(check, "warn", "in the last 24 h cfm-edge did not make a new clearance cookie it was asked for (the visitor kept the old one, until its end): "+line, ev, "\"clearance re-mint failed\" in the edge's error log")
-	case time.Now().Unix()-c.SetCookieMissedAt < 86400:
-		return sev.add(check, "warn", fmt.Sprintf("in the last 24 h a site's Set-Cookie for a cookie of the challenge got past cfm-edge's cfm_clear_guard, and the Lua took it out (%d lines since the edge started): ", c.SetCookieMissed)+line, ev, "\"origin Set-Cookie for\" in the edge's error log")
 	case c.Since == 0:
 		return sev.add(check, "ok", "no clearance cookie read yet", ev, "")
 	}

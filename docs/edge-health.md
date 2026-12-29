@@ -691,7 +691,6 @@ again with the edge; a request without the cookie is not counted.
 | `made` | new ones made |
 | `not_made`, `not_made_at` | asked for and not made, and the last time: the visitor keeps the old one, until its end |
 | `panel_ok`, `panel_made` | how many of `ok` and `made` were for a panel port |
-| `setcookie_missed`, `setcookie_missed_at` | lines of a site's `Set-Cookie` for these cookies that got past cfm-edge's `cfm_clear_guard` (`guard: true`) and the Lua behind it took out, and the last time. What the guard takes out itself is in the log (`cfm_clear_guard: a site's Set-Cookie`). `guard: false`: the Lua does it alone, and nothing is counted |
 
 `warn`:
 - `available: false`: the running cfm-edge is older than 1.31.11-20261227.231205. The packages
@@ -700,11 +699,13 @@ again with the edge; a request without the cookie is not counted.
   sites whoever solves the challenge meets it again, the panel ports let everybody pass it.
   Upgrade cfm-edge, or restart it;
 - a new cookie not made in the last 24 h;
-- a `setcookie_missed` in the last 24 h. No
-  visitor lost a cookie; report it.
+- `guard: false`: nothing keeps a site from setting or deleting these cookies (`cfm_clear_guard`, in the
+  edge's config). A cookie-consent plugin that clears unknown cookies then makes each of its
+  visitors meet the challenge on every page. What the guard takes out is in the edge's error log
+  (`cfm_clear_guard: a site's Set-Cookie`).
 
 `unknown` while the edge runs a Lua from before 2026-12-28 (a reload that has not
-happened yet: check I).
+happened yet: check I), or when cfm-edge gives no status of its own.
 
 ### R. The edge tables (`native-tables`)
 

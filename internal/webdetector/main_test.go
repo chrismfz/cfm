@@ -31,9 +31,6 @@ func TestMain(m *testing.M) {
 	ClientRepeatPath = dir + "/client_repeat.bin"
 	ChallengeFlowPath = dir + "/challenge_flow.json"
 	VhostVolumePath = dir + "/vhost_volume.json.gz"
-	// A poll's rebuild of the edge ban list runs in the poll in the tests
-	// (TestEdgeBanRebuildBesideThePoll covers the production path).
-	edgeBanRebuildAsync = false
 	// The pixel's restart gate (pixelSince) would read every test's missing
 	// fetch as unknown; TestPixel_RestartGate covers it.
 	pixelSince = time.Time{}

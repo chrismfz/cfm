@@ -27,15 +27,14 @@ func TestNativeClearanceFinding(t *testing.T) {
 		{name: "an older Lua, no counts", stats: `{"native":{"v":1}}`, sev: "unknown", text: "a Lua from before", measured: false},
 		{name: "an older Lua, its own counts", stats: `{"clearance":{"since":9,"same":70,"mint":60,"decides":"native"}}`, sev: "unknown", text: "a Lua from before", measured: false},
 		{name: "a cfm-edge without it", stats: `{"clearance":{"available":false}}`, sev: "warn", text: "the running cfm-edge cannot check", measured: false},
-		{name: "nothing yet", stats: `{"clearance":{"available":true}}`, sev: "ok", text: "no clearance cookie read yet", measured: false},
-		{name: "taken and refused", stats: `{"clearance":{"available":true,"since":9,"ok":70,"panel_ok":6,"expired":2,"bad_sig":1,"scope_mismatch":3,"made":60}}`, sev: "ok", text: "taken 70 (panel ports 6), refused 6 (expired 2, not signed by us 1", measured: true},
-		{name: "only refused", stats: `{"clearance":{"available":true,"since":9,"bad_sig":1}}`, sev: "ok", text: "taken 0", measured: true},
-		{name: "one not made", stats: fmt.Sprintf(`{"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now), sev: "warn", text: "did not make", measured: true},
-		{name: "the guard on", stats: `{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":1}}`, sev: "ok", text: "cfm-edge keeps a site", measured: true},
-		{name: "the guard off", stats: `{"native":{"clear":{"guard":false}},"clearance":{"available":true,"since":9,"ok":1}}`, sev: "ok", text: "the Lua keeps a site", measured: true},
-		{name: "past the guard", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":1,"setcookie_missed":3,"setcookie_missed_at":%d}}`, now), sev: "warn", text: "got past cfm-edge's cfm_clear_guard", measured: true},
-		{name: "past it, long ago", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":1,"setcookie_missed":3,"setcookie_missed_at":%d}}`, now-90000), sev: "ok", text: "taken 1", measured: true},
-		{name: "long ago", stats: fmt.Sprintf(`{"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now-90000), sev: "ok", text: "not made 1", measured: true},
+		{name: "nothing yet", stats: `{"native":{"clear":{"guard":true}},"clearance":{"available":true}}`, sev: "ok", text: "no clearance cookie read yet", measured: false},
+		{name: "taken and refused", stats: `{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":70,"panel_ok":6,"expired":2,"bad_sig":1,"scope_mismatch":3,"made":60}}`, sev: "ok", text: "taken 70 (panel ports 6), refused 6 (expired 2, not signed by us 1", measured: true},
+		{name: "only refused", stats: `{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"bad_sig":1}}`, sev: "ok", text: "taken 0", measured: true},
+		{name: "one not made", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now), sev: "warn", text: "did not make", measured: true},
+		{name: "the guard off", stats: `{"native":{"clear":{"guard":false}},"clearance":{"available":true,"since":9,"ok":1}}`, sev: "warn", text: "cfm_clear_guard is not on", measured: true},
+		{name: "a cfm-edge without the guard", stats: `{"native":{"v":1},"clearance":{"available":true}}`, sev: "warn", text: "it has no cfm_clear_guard", measured: false},
+		{name: "no status", stats: `{"not_reported":"not ready","clearance":{"available":true}}`, sev: "unknown", text: "(not ready)", measured: false},
+		{name: "long ago", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now-90000), sev: "ok", text: "not made 1", measured: true},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {
 			var st edgenative.Stats

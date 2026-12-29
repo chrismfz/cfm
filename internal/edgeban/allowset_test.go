@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cfm/internal/firewall"
 )
 
 // benchStore: n bans and an allow set of nets CIDRs and hosts host
@@ -158,5 +160,43 @@ func TestIdleReconcileKeepsTheVersion(t *testing.T) {
 	}
 	if a := parseAllowSet([]string{"0.0.0.0", "::"}); a.contains(net.ParseIP("0.0.0.0")) || a.contains(net.ParseIP("::")) {
 		t.Fatal("the unspecified address is an allow host")
+	}
+}
+
+// Every change of what List may return moves the version: the edge's file is
+// written on it, and else only once a minute.
+func TestVersionMovesWithTheList(t *testing.T) {
+	now := time.Now()
+	block := func(ips ...string) (l []firewall.SetElementTimed) {
+		for _, ip := range ips {
+			l = append(l, firewall.SetElementTimed{Elem: ip})
+		}
+		return l
+	}
+	s := New("")
+	t.Cleanup(func() { SetTrustedProxies(nil); SetDefault(nil) })
+	s.Add(net.ParseIP("192.0.2.1"), nil, "manual", true)
+	s.Add(net.ParseIP("192.0.2.2"), nil, "manual", true)
+	s.Add(net.ParseIP("192.0.2.3"), nil, "manual", true)
+	later := now.Add(time.Minute) // the entries are older than this read
+	for _, c := range []struct {
+		name   string
+		change func()
+	}{
+		{"the first reconcile", func() { s.Reconcile(Snapshot{Blocks: block("192.0.2.1", "192.0.2.2", "192.0.2.3"), ReadAt: later}) }},
+		{"nft no longer has one", func() { s.Reconcile(Snapshot{Blocks: block("192.0.2.1", "192.0.2.2"), ReadAt: later}) }},
+		{"nft ends one earlier", func() {
+			s.Reconcile(Snapshot{Blocks: append(block("192.0.2.1"), firewall.SetElementTimed{Elem: "192.0.2.2", Expires: time.Hour}), ReadAt: later})
+		}},
+		{"a ban", func() { s.Add(net.ParseIP("192.0.2.4"), nil, "manual", true) }},
+		{"an unban", func() { s.Remove("192.0.2.4") }},
+		{"the trusted proxies", func() { SetTrustedProxies(ParseTrustedProxies("198.51.100.0/24")) }},
+		{"cleared", s.Clear},
+		{"another store", func() { SetDefault(s) }},
+	} {
+		v := Version()
+		if c.change(); Version() == v {
+			t.Errorf("%s: the version stays", c.name)
+		}
 	}
 }

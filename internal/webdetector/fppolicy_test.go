@@ -1,10 +1,7 @@
 package webdetector
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -48,8 +45,8 @@ func TestFingerprintPolicyStore(t *testing.T) {
 
 	SetFingerprintPolicies([]FingerprintPolicy{
 		{ID: id, Action: "deny"},
-		{ID: "AABBCCDD", Action: "challenge"},                                       // stored lowercased
-		{ID: "11223344", Action: "observe"},                                         // unknown action → dropped
+		{ID: "AABBCCDD", Action: "challenge"}, // stored lowercased
+		{ID: "11223344", Action: "observe"},   // unknown action → dropped
 		{ID: "55667788", Action: "challenge_v2", ExpiresAt: time.Now().Add(-time.Hour)}, // expired
 	})
 
@@ -89,49 +86,6 @@ func TestFingerprintPolicyStore(t *testing.T) {
 	}
 }
 
-func TestHandleFpPolicy(t *testing.T) {
-	resetFPPolicies(t)
-	id := fpTestID(t)
-	SetFingerprintPolicies([]FingerprintPolicy{{ID: id, Action: "deny"}})
-
-	b := NewNginxBridge("/tmp/fppolicy-test.sock", "tok", time.Minute, time.Minute)
-
-	call := func(token, fp string) (int, map[string]any) {
-		req := httptest.NewRequest("GET", "/nginx/fppolicy?fp="+url.QueryEscape(fp), nil)
-		if token != "" {
-			req.Header.Set("X-CFM-Token", token)
-		}
-		rec := httptest.NewRecorder()
-		b.handleFpPolicy(rec, req)
-		var out map[string]any
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
-		return rec.Code, out
-	}
-
-	if code, _ := call("", fpTestTuple); code != 403 {
-		t.Fatalf("missing token: code=%d, want 403", code)
-	}
-	if code, _ := call("wrong", fpTestTuple); code != 403 {
-		t.Fatalf("wrong token: code=%d, want 403", code)
-	}
-
-	code, out := call("tok", fpTestTuple)
-	if code != 200 || out["action"] != "deny" || out["id"] != id {
-		t.Fatalf("armed lookup: code=%d out=%v", code, out)
-	}
-	if ttl, _ := out["ttl"].(float64); ttl <= 0 {
-		t.Fatalf("ttl missing: %v", out)
-	}
-
-	// No / unparseable fingerprint → empty action, still 200 (fail-open).
-	if code, out := call("tok", ""); code != 200 || out["action"] != "" {
-		t.Fatalf("empty fp: code=%d out=%v", code, out)
-	}
-	if code, out := call("tok", "garbage"); code != 200 || out["action"] != "" {
-		t.Fatalf("garbage fp: code=%d out=%v", code, out)
-	}
-}
-
 // ── Geo kinds (policy-kinds slice): country/ASN challenge floors ─────────────
 
 func TestGeoPolicyStoreAndLookup(t *testing.T) {
@@ -149,10 +103,10 @@ func TestGeoPolicyStoreAndLookup(t *testing.T) {
 	SetFingerprintPolicies([]FingerprintPolicy{
 		{ID: "gr", Kind: "country", Action: "challenge_v2"},
 		{ID: "6799", Kind: "asn", Action: "challenge"},
-		{ID: "US", Kind: "country", Action: "deny"},         // geo deny: allowed since 2026-12-15 (emergency lever)
+		{ID: "US", Kind: "country", Action: "deny"},                                               // geo deny: allowed since 2026-12-15 (emergency lever)
 		{ID: "DE", Kind: "country", Action: "challenge", ExpiresAt: time.Now().Add(-time.Minute)}, // expired
-		{ID: "notanasn", Kind: "asn", Action: "challenge"},  // unparseable → dropped
-		{ID: "FR", Kind: "wat", Action: "challenge"},        // unknown kind → dropped
+		{ID: "notanasn", Kind: "asn", Action: "challenge"},                                        // unparseable → dropped
+		{ID: "FR", Kind: "wat", Action: "challenge"},                                              // unknown kind → dropped
 	})
 
 	// Country match (case-insensitive); the strongest policy wins, and the
@@ -290,7 +244,7 @@ var geoWarnTestPolicies = []FingerprintPolicy{
 	{ID: "6799", Kind: "asn", Action: "challenge"},
 	{ID: "3329", Kind: "asn", Action: "challenge_v2"},
 	{ID: "1241", Kind: "asn", Action: "challenge", ExpiresAt: time.Now().Add(-time.Minute)}, // expired: not counted
-	{ID: "aabbccdd", Action: "deny"}, // tls: unaffected by enrichment
+	{ID: "aabbccdd", Action: "deny"},                                                        // tls: unaffected by enrichment
 }
 
 func noopResolver(string) (string, uint64) { return "", 0 }

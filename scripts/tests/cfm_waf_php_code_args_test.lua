@@ -1,7 +1,7 @@
 -- Tests for rule 416 (rule_php_file_body, WAF_PHP_WEBSHELL_BODY): a PHP file posted as the raw
 -- body under a Content-Type no body scanner reads. The positives are what a 7-day read of the
 -- fleet's edge logs found (2026-11-13). (Rule 332, PHP in the query, is cfm-edge's engine's
--- alone: edge-native/0009-waf-query-header-rules.)
+-- alone: edge-native/0010-waf-query-header-rules.)
 
 _G.ngx = {
   now           = function() return 1000 end,

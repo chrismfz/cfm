@@ -1,4 +1,4 @@
-# 0009: the 32 other WAF rules on a request's path, headers and query
+# 0010: the 32 other WAF rules on a request's path, headers and query
 
 101 to 103, 201, 202, 302, 306, 308, 310, 312 to 317, 320, 321, 332, 334, 335, 337, 339, 411, 530, 531,
 603, 604, 607 to 609, 613 and 801.

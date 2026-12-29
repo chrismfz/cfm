@@ -825,8 +825,8 @@ end
 -- ignore-list above (cfm_* and consent cookies are not here: an origin that
 -- sets one of those is telling the visitor something per visitor). The
 -- challenge's own cookies (cfm_clearance[_p<port>], cfm_ok, cfm_chal) never get this far
--- from an origin: cfm_clearance.origin_setcookie_filter removes those lines
--- first, in the same header filter, on every response, HIT included.
+-- from an origin: cfm-edge's cfm_clear_guard removes those lines before any Lua
+-- sees them, on every response, HIT included.
 -- Matched on the name AS THE BROWSER STORES IT: case-sensitive (a cookie
 -- named _FBP is not Meta's), after a __Secure- / __Host- prefix, never through
 -- cookie_key() (PHP's request-side readings: "_ga.sid" or "_ga%20" is not

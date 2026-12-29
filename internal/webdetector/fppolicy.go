@@ -11,13 +11,9 @@ package webdetector
 //   - a package-level replace-all store of the pulled policies (package-level
 //     like the solverfarm marks, so it survives an engine reload), keyed by the
 //     8-hex fingerprint id cfm-web uses (internal/tlsfp.Print.ID);
-//   - the bridge lookup the edge calls per request (GET /nginx/fppolicy —
-//     handleFpPolicy in this file): the edge sends the RAW handshake tuple it
-//     stamped (cfm_tlsfp.value()), the daemon parses it with internal/tlsfp —
-//     the ONLY place the id hash lives, so edge and store can never disagree —
-//     and answers with the armed action. The edge caches the answer in a
-//     shared dict (configs/lua/cfm_fppolicy.lua), so a lookup RPC happens once
-//     per distinct fingerprint per cache TTL, not per request.
+//   - the edge has the armed ids in the edge tables (edge_tables.go) and
+//     computes a request's id itself (cfm-edge's modules/cfm_tables, held to
+//     internal/tlsfp by scripts/tests/fixtures/tls_id.txt).
 //
 // Enforcement semantics (edge side, cfm.lua):
 //   - deny         → 403 BEFORE the clearance fast-path (a solved farm client
@@ -60,13 +56,12 @@ import (
 
 	"cfm/internal/ipkey"
 	"cfm/internal/logging"
-	"cfm/internal/tlsfp"
 )
 
 // FingerprintPolicy is one armed enforcement policy as pulled from cfm-web.
 // A zero ExpiresAt means "until disarmed" (permanent). Kind discriminates the
 // target in ID (policy-kinds slice): "tls" (8-hex fingerprint id — the
-// original grain, matched at the edge via /nginx/fppolicy), "country" (ISO-2,
+// original grain, matched at the edge), "country" (ISO-2,
 // matched daemon-side on the per-IP decision path) or "asn" (AS number
 // digits, likewise). An empty Kind reads as "tls" (older feed).
 type FingerprintPolicy struct {
@@ -102,10 +97,9 @@ const (
 	ipPolicyMinBits6 = 16
 )
 
-// fpPolicyEdgeCacheTTL is what the lookup response tells the edge to cache
-// the answer for (seconds). Policy changes (arm/disarm centrally) propagate in
-// at most pull-interval + this TTL — keep it small; the lookup is a local
-// unix-socket call amortised per distinct fingerprint.
+// fpPolicyEdgeCacheTTL is how long the edge keeps an answer of
+// /nginx/ippolicy (seconds): a change reaches a cleared client that much after
+// the pull. Keep it small; the question is a local unix-socket call.
 const fpPolicyEdgeCacheTTL = 30
 
 var fpPolicyActions = map[string]bool{
@@ -629,38 +623,6 @@ func policyConfirmArm(fpID, ip string) string {
 		return h.Kind
 	}
 	return ""
-}
-
-// handleFpPolicy answers the edge's per-fingerprint lookup:
-//
-//	GET /nginx/fppolicy?fp=<escaped raw cfm_tlsfp tuple>
-//	→ {"action":"deny"|"challenge"|"challenge_v2"|"", "id":"<8hex>", "ttl":30}
-//
-// The tuple→id parse is internal/tlsfp — the single source of the hash. An
-// absent/unparseable fp answers action:"" (fail-open: no fingerprint, no
-// policy), never an error the edge would have to special-case.
-func (b *NginxBridge) handleFpPolicy(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	action, id := "", ""
-	if fp, ok := tlsfp.Parse(r.URL.Query().Get("fp")); ok && fp.ID != "" {
-		id = fp.ID
-		action = FingerprintPolicyForID(fp.ID)
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"action": action,
-		"id":     id,
-		"ttl":    fpPolicyEdgeCacheTTL,
-	})
 }
 
 // clientDenyArmedLocked reports whether any live ip / country / asn policy is

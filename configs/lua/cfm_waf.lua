@@ -607,7 +607,7 @@ local CFG = {
   -- disagreement is logged kind=waf_parity. "lua": this file alone.
   -- NATIVE: stage 3 since 2026-12-28 (all 133 rules at native on the 8 nodes that night).
   -- 427, 428, 441 to 443 and 614 were made for the engine and have no Lua: "lua" switches them off.
-  -- The Lua of native_req.ALONE's rules is gone (since 2026-12-29; edge-native/0008 and 0009):
+  -- The Lua of native_req.ALONE's rules is gone (since 2026-12-29; edge-native/0008 and 0010):
   -- the engine decides them whatever is written here, and reads as far as it ships to read,
   -- whatever max_scan_len and uri_scan_len say.
   -- What stays the Lua's of a rule at "native": the gates that only the host can answer (the

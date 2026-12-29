@@ -2118,7 +2118,7 @@ are not asked as the rules above:
     With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow. (Not
     the rules without a Lua, next.)
 - **The rules on a request's path, headers and query have no Lua any more** (`alone=`, since
-  2026-12-29; `edge-native/0008-waf-request-rules` and `0009-waf-query-header-rules`):
+  2026-12-29; `edge-native/0008-waf-request-rules` and `0010-waf-query-header-rules`):
   101 to 104, 201, 202, 302, 306, 308, 310, 312 to 317, 320, 321, 332, 334 to 337, 339, 410,
   411, 413, 530, 531, 602 to 604, 607 to 609, 612, 613 and 801. The engine's answer is the only one, on the compared
   requests too, and `native_source` does not reach them: switch one off by its mode or an

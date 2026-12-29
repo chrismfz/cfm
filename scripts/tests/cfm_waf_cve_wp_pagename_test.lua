@@ -7,7 +7,7 @@
 --     page-{$pagename}.php from it without the `..` check.
 --
 -- (Rule 103, a `..` segment in the RAW request path, is cfm-edge's engine's alone:
--- edge-native/0009-waf-query-header-rules. Here only who has the headline.)
+-- edge-native/0010-waf-query-header-rules. Here only who has the headline.)
 --
 -- Positives use inert placeholder targets: the detectors key on the `..`
 -- segment in the vector, not on what the traversal reaches.
