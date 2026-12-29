@@ -254,7 +254,8 @@ local CFG = {
 
   -- [top-10] XXE + CRLF + HTTP request smuggling
   -- rule_xxe (307): XXE DOCTYPE/ENTITY SYSTEM in request body. Promoted challenge_v2→block 2026-11-17 (85 hits / 55 IPs in 7 days, all datacenter scanners). Ban held through a burn-in, armed 2026-11-24 (220 hits / 91 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_307 = 1.
-  -- rule_crlf_injection (605): CRLF / HTTP response-splitting in args or body.
+  -- rule_crlf_injection (605): CRLF / HTTP response-splitting in args or body; in the path (CRLF_PATH, added 2026-12-29) logonly at any mode.
+  -- rule_template_injection (445): an expression that makes a template engine run code, or a server-side include, in the path or the query (added 2026-12-29 logonly); rule_template_injection_body (446): the same in a body. WAF_SSTI:EXPR, EXPR_BODY. In a week of access logs of five nodes its only matches were one scanner's.
                                         -- content-type/content-length are the FP-prone, low-impact tags:
                                         -- they appear legitimately in request BODIES (multipart part
                                         -- headers; page-builder/API/oEmbed save payloads embedding HTTP
@@ -703,6 +704,8 @@ local RULE_IDS = {
   rule_b64_deep_body           = 442,
   rule_b64_deep_file           = 443,
   rule_php_hidden_deep         = 444,
+  rule_template_injection      = 445,
+  rule_template_injection_body = 446,
   rule_body_facts_past         = 418,
   rule_body_facts_disguise     = 419,
   rule_body_facts_glued        = 420,
@@ -1250,7 +1253,8 @@ local IN_B64 = { 304, 338 }
 local PADDED = { [427] = "WAF_PADDED:", [428] = "WAF_PADDED:" }
 -- 444: whose shape each of its tags is; the others are 434's.
 local HIDDEN = { B64_PHP_OPENER = 438, JS_HEX_OPENER = 437, CHAR_POOL_BUILDER = 431, DECODE_CHAIN = 436,
-                 NUMERIC_XOR_OBFUSCATION = 439 }
+                 NUMERIC_XOR_OBFUSCATION = 439,
+                 FORM_CHAR_POOL = 431, FORM_DECODE_CHAIN = 436, FORM_JS_HEX_OPENER = 437 }
 local HIDES = { [431] = true, [434] = true, [436] = true, [437] = true, [438] = true, [439] = true }
 -- For 437 and 438: whether a path is in /wp-admin/, and whether it is one of the two there that
 -- answer anybody (step 59).
@@ -2027,7 +2031,8 @@ local function check_impl(ctx, st)
   end
 
   -- ── 23) CRLF / HTTP response splitting ───────────────────────────────────
-  if said[605] then
+  -- (in the path, CRLF_PATH: at ::done::, for it only logs)
+  if said[605] and said[605] ~= "CRLF_PATH" then
     local mode = rule_mode(CFG.rule_crlf_injection, "logonly")
     local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
     if mode ~= "disabled" and record("WAF_CRLF:" .. said[605], ttl, mode, RULE_IDS.rule_crlf_injection) then goto done end
@@ -3293,7 +3298,8 @@ local function check_impl(ctx, st)
       end
     end
   end
-  -- What 431, 434 and 436 to 439 would find if they read 32 KB of a body and not 2 (444): of a
+  -- What 431, 434 and 436 to 439 would find if they read 32 KB of a body and not 2, and a form's
+  -- fields decoded (444): of a
   -- request where none of them has recorded a hit, on the pages they look at, and not of a rule that
   -- is switched off or excluded here. After 427's and 428's, whose headline it does not take.
   if in_body[444] and body_inspect_ok and final_sev < SEV_BLOCK and not critical_only then
@@ -3309,6 +3315,24 @@ local function check_impl(ctx, st)
       log_evidence(RULE_IDS.rule_php_hidden_deep, ctx.host, ip, "for=" .. id .. " tag=" .. h.tag .. " len=" .. #body)
       record("WAF_PHP_HIDDEN:" .. h.tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode,
         RULE_IDS.rule_php_hidden_deep)
+    end
+  end
+  -- 605 in the path, and a template engine made to run code, in the path or the query (445) or in
+  -- the body (446): last like 444, for a burn-in takes no headline.
+  if said[605] == "CRLF_PATH" and rule_mode(CFG.rule_crlf_injection, "logonly") ~= "disabled" then
+    record("WAF_CRLF:CRLF_PATH", CFG.default_ttl_sec, "logonly", RULE_IDS.rule_crlf_injection)
+  end
+  if said[445] then
+    local mode = rule_mode(CFG.rule_template_injection, "logonly")
+    if mode ~= "disabled" then
+      record("WAF_SSTI:" .. said[445], (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_template_injection)
+    end
+  end
+  if in_body[446] and body_inspect_ok and not legit_archive_upload then
+    local mode = rule_mode(CFG.rule_template_injection_body, "logonly")
+    if mode ~= "disabled" then
+      record("WAF_SSTI_BODY:" .. in_body[446].tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode,
+        RULE_IDS.rule_template_injection_body)
     end
   end
   if final_sev == 0 then
