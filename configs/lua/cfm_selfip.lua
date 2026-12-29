@@ -353,12 +353,13 @@ local function set_trusted_proxies_file_for_test(path)
 end
 
 -- ── cfm-edge's answers next to these ─────────────────────────────────────
--- This worker reads the Lua files every 30 s and the trusted proxies every 60, cfm-edge its file every second,
+-- This worker reads the Lua files every 30 s and the trusted proxies every 60, cfm-edge its file every second (the
+-- daemon the proxies every 2 minutes),
 -- so for a while after a change the two may differ. Every difference is counted: as `differ` when this worker has had
 -- one of its kind for LASTS seconds, with no GAP between two, whatever the addresses; as `once` before that. The
 -- error log has an address of each, a line a minute.
 -- An IPv4 client written as IPv6 is left out: to cfm-edge, as to the daemon, it is that IPv4 client.
-local LASTS, GAP, BATCH, PREFIX = 90, 300, 64, "naddr:"
+local LASTS, GAP, BATCH, PREFIX = 180, 400, 64, "naddr:"
 local _from, _last, _agree = {}, {}, 0 -- by kind: when its differences began, and the last one
 local ok_t, tables = pcall(require, "cfm_tables")
 if not ok_t or type(tables) ~= "table" or not tables.addr then tables = nil end

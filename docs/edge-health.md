@@ -737,7 +737,7 @@ dropping its own bans; what a CDN carries passes).
 - cfm-edge and the edge's Lua gave different answers about an address in the last day (`addresses`: `agree`, `differ`):
   whether CFM leaves the client alone (this server's own addresses, `IGNORE_IPS`, `IGNORE_NETS`), the key it is counted under,
   whether it is a trusted proxy's. The Lua decides. The two read a
-  change at different moments, so what differs in the first 90 s of a kind is counted apart (`once`) and is no warning;
+  change at different moments, so what differs in the first 3 minutes of a kind is counted apart (`once`) and is no warning;
   many of them with no change of `IGNORE_IPS`, `IGNORE_NETS` or the addresses are worth a look. `grep '\[cfm_selfip\]' /var/log/cfm-edge/error.log` has the address, one line a minute, and `cfm edge
   tables find <address>` what the file says of it.
 

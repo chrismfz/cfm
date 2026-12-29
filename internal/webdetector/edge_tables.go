@@ -24,6 +24,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -73,30 +74,63 @@ var edgeTablesWanted = func() bool {
 	return err == nil
 }
 
-// edgeTablesAddrs: whether the installed cfm-edge knows the lists of addresses. One from before
-// them refuses a file that has them: its workers keep the last, but a new one (a reload) then has no list
-// at all. Looked up again when the binary is another (a seam for tests).
-var edgeTablesAddrs = func() func() bool {
-	var mu sync.Mutex
-	var seen os.FileInfo
-	var knows bool
-	return func() bool {
-		fi, err := os.Stat(edgegeo.EdgeBin)
-		if err != nil {
-			return false
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		if seen == nil || !os.SameFile(fi, seen) || !fi.ModTime().Equal(seen.ModTime()) || fi.Size() != seen.Size() {
-			b, err := os.ReadFile(edgegeo.EdgeBin)
-			if err != nil {
-				return false
-			}
-			seen, knows = fi, bytes.Contains(b, []byte("cfm_tables_addr_v1"))
-		}
-		return knows
+// edgeTablesAddrs: whether cfm-edge knows the lists of addresses, the installed one and
+// the running one, which may be older (an upgrade that did not restart it). One from
+// before them refuses a file that has them: its workers keep the last, and a new worker has
+// no list at all. (A seam for tests.)
+var edgeTablesAddrs = func() bool {
+	if !edgeHasAddrs(edgegeo.EdgeBin) {
+		return false
 	}
-}()
+	pid, err := os.ReadFile(edgePidFile)
+	n, _ := strconv.Atoi(strings.TrimSpace(string(pid)))
+	if errors.Is(err, os.ErrNotExist) || err == nil && n <= 0 {
+		return true // it does not run
+	}
+	exe := fmt.Sprintf("%s/%d/exe", edgeProcRoot, n)
+	if _, serr := os.Stat(exe); err == nil && errors.Is(serr, os.ErrNotExist) {
+		return true // nor does it with an old pid file
+	}
+	return err == nil && edgeHasAddrs(exe)
+}
+
+// Where the running cfm-edge says who it is (vars for tests).
+var (
+	edgePidFile  = "/run/cfm-edge/cfm-edge.pid"
+	edgeProcRoot = "/proc"
+)
+
+// edgeHasAddrs looks for the function in a binary, again only when it is another file.
+func edgeHasAddrs(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	edgeAddrsMu.Lock()
+	defer edgeAddrsMu.Unlock()
+	for _, s := range edgeAddrsSeen {
+		if s.fi != nil && os.SameFile(fi, s.fi) && fi.ModTime().Equal(s.fi.ModTime()) && fi.Size() == s.fi.Size() {
+			return s.has
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	has := bytes.Contains(b, []byte("cfm_tables_addr_v1"))
+	edgeAddrsSeen[0], edgeAddrsSeen[1] = edgeAddrs{fi, has}, edgeAddrsSeen[0]
+	return has
+}
+
+type edgeAddrs struct {
+	fi  os.FileInfo
+	has bool
+}
+
+var (
+	edgeAddrsMu   sync.Mutex
+	edgeAddrsSeen [2]edgeAddrs // the installed binary and the running one, when they are two
+)
 
 // edgeTablesMark names the content without building it: equal marks, equal
 // lists (an extension of a revocation by less than a minute aside, which the

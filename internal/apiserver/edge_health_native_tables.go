@@ -125,7 +125,7 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		return sev.add(check, "warn", "cfm-edge and the Lua, which decides, do not agree on an address; "+line, ev, "\"[cfm_selfip]\" in the edge's error log")
 	}
 	if s.Addr && now.Unix()-s.Throttle.NoneAt < 3600 {
-		return sev.add(check, "warn", "in the last hour cfm-edge did not count a request of a rule that throttles (the Lua did); "+line, ev, "is `cfm_throttle on;` in the edge's config? reload cfm-edge")
+		return sev.add(check, "warn", "in the last hour cfm-edge did not count a request of a rule that throttles (the Lua did); "+line, ev, "is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf? If not: /usr/share/cfm/scripts/package-proxy-config-deploy.sh, then reload cfm-edge")
 	}
 	if s.Addr && (file.Alone == nil || file.Proxies == nil) {
 		return sev.add(check, "warn", "the daemon's file does not have the clients left alone or the trusted proxies: the Lua decides, and there is nothing to compare; "+line, ev, "cfm edge tables; can the daemon read trusted_proxies.conf?")

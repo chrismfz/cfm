@@ -13,6 +13,7 @@ import (
 
 	"cfm/internal/edgealone"
 	"cfm/internal/edgeban"
+	"cfm/internal/edgegeo"
 	"cfm/internal/edgetables"
 )
 
@@ -332,4 +333,43 @@ func TestEdgeTablesAlone(t *testing.T) {
 	if tb = write(); tb.Alone != nil || tb.Proxies != nil {
 		t.Errorf("for an older cfm-edge: %+v %+v", tb.Alone, tb.Proxies)
 	}
+}
+
+// The lists of addresses are for a cfm-edge that knows them, the installed and the running one.
+func TestEdgeTablesAddrs(t *testing.T) {
+	dir := t.TempDir()
+	oBin, oPid, oProc := edgegeo.EdgeBin, edgePidFile, edgeProcRoot
+	edgegeo.EdgeBin, edgePidFile, edgeProcRoot = dir+"/bin", dir+"/pid", dir+"/proc"
+	t.Cleanup(func() { edgegeo.EdgeBin, edgePidFile, edgeProcRoot = oBin, oPid, oProc; edgeAddrsSeen = [2]edgeAddrs{} })
+	put := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.Remove(path)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want bool, what string) {
+		t.Helper()
+		for range 2 { // from what it remembers too
+			if edgeTablesAddrs() != want {
+				t.Errorf("%s: not %v", what, want)
+			}
+		}
+	}
+	const old, now = "cfm_tables_ua_v1", "x cfm_tables_addr_v1 x"
+	check(false, "no cfm-edge")
+	put(edgegeo.EdgeBin, old)
+	check(false, "an older one")
+	put(edgegeo.EdgeBin, now+now)
+	check(true, "installed, not running")
+	put(edgePidFile, "77\n")
+	check(true, "a pid file of one that is gone")
+	put(edgeProcRoot+"/77/exe", old+"!")
+	check(false, "the running one is older")
+	put(edgePidFile, "78\n")
+	put(edgeProcRoot+"/78/exe", now)
+	check(true, "restarted into the new one")
 }

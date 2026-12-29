@@ -23,8 +23,9 @@ var tablesPath, tablesSpare = edgetables.Path, edgetables.SparePath
 // tablesOld is when the daemon should have written it again, twice over.
 const tablesOld = 2*time.Minute + 30*time.Second
 
-// tablesSymbol is the export of a cfm-edge that answers for all eight lists.
-const tablesSymbol = "cfm_tables_addr_v1"
+// tablesSymbol is the export of a cfm-edge that answers for the six lists nothing else is
+// behind. (The addresses: the daemon writes them only for one that knows them.)
+const tablesSymbol = "cfm_tables_ua_v1"
 
 // tablesState: can this cfm-edge, the installed and the running one?
 type tablesState struct {
