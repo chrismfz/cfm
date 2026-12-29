@@ -335,6 +335,7 @@ export function trackingCookieError(c) {
   for (const p of TRACKING_SESSION_PREFIXES) {
     if (l.startsWith(p) && !name.startsWith(CONSENT_PREFIX)) return `looks like a session, login or consent cookie (starts with "${p}"); only analytics identifiers belong here`;
   }
+  if (prefix && "whmcs".startsWith(l)) return "covers WHMCS' session cookie (WHMCS…)";
   if (!prefix && TRACKING_SESSION_EXACT.includes(l)) {
     return "a session, consent or currency cookie the edge reads per visitor; only analytics identifiers belong here";
   }

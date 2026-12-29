@@ -458,7 +458,8 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 	}
 	prefix, auth := on, on
 	prefix.TrackingCookies = []string{"_app*", "cmp*", "cmplz_mark*"}
-	folded, secure := on, on
+	folded, secure, dotted := on, on, on
+	dotted.AuthCookies = []string{"__Secure-..gads"}
 	folded.TrackingCookies, secure.AuthCookies = []string{"visitor_id*"}, []string{"__Secure-_clck", "cmplz_marketing"}
 	auth.TrackingCookies, auth.AuthCookies = []string{"my*"}, []string{"mychoice"}
 	for _, x := range []struct {
@@ -484,6 +485,11 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 		{"set", "_hjSessionUser_*", on, "_hjSessionUser_*", false},
 		{"set", "visitor_id*", folded, "", true},
 		{"set", "__Secure-_clck", secure, "", false},
+		{"set", "__gads", dotted, "", false},
+		{"strict", "_clck", SiteCacheEntry{Micro: on.Micro}, "", false}, // strict is off
+		{"set", "__Secure-cmplz_x", prefix, "", false},
+		{"set", "hubspotutk", on, "", false}, // a site's server reads them
+		{"set", "__utmz", on, "", false},
 		{"auth", "cmplz_*", secure, "", false},
 		{"set", "my_cart", on, "", false},
 		{"set", "_app_id", prefix, "", true},
@@ -540,16 +546,30 @@ func TestSiteCacheKnownTracking(t *testing.T) {
 	}
 }
 
-// A policy that lists a WHMCS cookie, from before they were a session's, keeps caching.
+// A policy that lists a WHMCS cookie, from before they were a session's, keeps caching, with none of the copies stored
+// under it: they hold a visitor's Set-Cookie.
 func TestSiteCacheLoadDropsWHMCS(t *testing.T) {
-	path := t.TempDir() + "/s.json"
-	row := `[{"host":"a.test","static":{"enabled":false},"micro":{"enabled":true,"recipe":"micro_custom"},"tracking_cookies":["WHMCSAffiliateID","_clck"],"generation":1798550266869}]`
-	if err := os.WriteFile(path, []byte(row), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	e, ok := newSiteCacheStore(path).Get("a.test")
-	file, _ := os.ReadFile(path)
-	if !ok || !e.Micro.Enabled || !sameStringSlice(e.TrackingCookies, []string{"_clck"}) || strings.Contains(string(file), "WHMCS") {
-		t.Errorf("%+v %s", e, file)
+	const gen, row = 1798550266869, `{"host":"%s","static":{"enabled":false},"micro":{"enabled":true,"recipe":"%s"},"tracking_cookies":["%s","_clck"],"generation":1798550266869}`
+	for _, name := range []string{"WHMCSAffiliateID", "whmcsx", "whm*", "WHMC*", "WHMCS*"} {
+		path := t.TempDir() + "/s.json"
+		rows := "[" + fmt.Sprintf(row, "a.test", "micro_custom", name) + "," + fmt.Sprintf(row, "b.test", "micro_custom", "_x") + "," + fmt.Sprintf(row, "c.test", "newer", "WHMCSc") + "]"
+		if err := os.WriteFile(path, []byte(rows), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s := newSiteCacheStore(path)
+		e, ok := s.Get("a.test")
+		if !ok || !e.Micro.Enabled || !sameStringSlice(e.TrackingCookies, []string{"_clck"}) || e.Generation <= gen {
+			t.Errorf("%s: %+v", name, e)
+		}
+		if b, _ := s.Get("b.test"); b.Generation != gen || len(b.TrackingCookies) != 2 {
+			t.Errorf("another site's: %+v", b)
+		}
+		again, _ := newSiteCacheStore(path).Get("a.test")
+		if again.Generation != e.Generation || len(again.TrackingCookies) != 1 {
+			t.Errorf("%s, loaded again: %+v, not %+v", name, again, e)
+		}
+		if file, _ := os.ReadFile(path); !strings.Contains(string(file), "WHMCSc") {
+			t.Error("a row this build cannot read is kept as it is")
+		}
 	}
 }

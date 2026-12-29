@@ -199,7 +199,7 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 		r.WhyNot = "the site's page cache is off"
 	case r.How == siteCacheCookieStrict && !e.StrictCookies:
 		r.WhyNot = "strict cookies are off now: it keeps no page out any more"
-	case consent && r.How == siteCacheCookieSet:
+	case r.How == siteCacheCookieSet && strings.HasPrefix(entry, siteCacheConsentPrefix):
 		r.WhyNot = "the page itself sets this visitor's answer: it is never stored, listed or not"
 	case r.How == siteCacheCookieAuth && !consent:
 		r.WhyNot = "a login, a session, a cart, or what changes the page for its visitor"
@@ -223,17 +223,17 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 	}
 }
 
-// siteCacheKnownTracking: cookies of ads and statistics no site's pages are made from, beyond the edge's built-in
-// ones. Only these (and Complianz') are offered: no list of words tells every app's session (TYPO3's is
+// siteCacheKnownTracking: cookies of ads and statistics that scripts in the browser read, beyond the edge's built-in
+// ones. Not __utmz either: sites' PHP reads the visit's source from it. Only these (and Complianz') are offered: no list of words tells every app's session (TYPO3's is
 // fe_typo_user, osCommerce's osCsid), and ignoring one would show a visitor's page to another. The operator can
 // still list any other name that siteCacheTrackingNameError takes.
 var siteCacheKnownTracking = []string{
 	"_clck", "_clsk", // Microsoft Clarity
 	"_hjSessionUser_*", "_hjSession_*", // Hotjar
-	"__utma", "__utmb", "__utmc", "__utmt", "__utmz", "__gads", "__gpi", // Google
-	"__hstc", "__hssc", "__hssrc", "hubspotutk", // HubSpot
+	"__gads", "__gpi", // Google
+	"__hstc", "__hssc", "__hssrc", // HubSpot (not hubspotutk: a site's forms read it)
 	"_ym_uid", "_ym_d", "_ym_isad", // Yandex Metrica
-	"_scid", "_rdt_uuid", "_li_fat_id", "_tt_enable_cookie", // Snapchat, Reddit, LinkedIn, TikTok
+	"_scid", "_rdt_uuid", "li_fat_id", "_tt_enable_cookie", // Snapchat, Reddit, LinkedIn, TikTok
 }
 
 // siteCacheEdgeCookieName is a listed name as the edge compares it (cfm-edge's cfm_cache, key).

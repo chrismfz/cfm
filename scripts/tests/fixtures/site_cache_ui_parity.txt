@@ -151,4 +151,7 @@ tracking	prestashop-*	bad
 tracking	WHMCSa1B2c3	bad
 tracking	whmcs*	bad
 tracking	my_whmcs	ok
+tracking	whm*	bad
+tracking	WHMC*	bad
+tracking	whm_x*	ok
 tracking	viewed_cookie_policy	bad
