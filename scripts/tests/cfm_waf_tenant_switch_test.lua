@@ -135,15 +135,13 @@ end
 -- site, the client's first XML-RPC call or login on ANOTHER site was blocked
 -- or challenged for requests this site had dropped.
 do
-  local store = {}
-  local sh = {}
-  function sh:incr(k, n) if store[k] == nil then return nil, "not found" end store[k] = store[k] + n; return store[k] end
-  function sh:add(k, v) if store[k] ~= nil then return false, "exists" end store[k] = v; return true end
-  function sh:get(k) return store[k] end
-  function sh:set(k, v) store[k] = v; return true end
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.says(function(q)
+    return { q.uri == "/xmlrpc.php" and { 512, "AUTH_WP_XMLRPC_POST_BURST" } or q.uri == "/wp-login.php" and { 501, "AUTH_WP_LOGIN" } or nil }
+  end)
   local function run(host, critical, t)
     local hit, reason = waf.check({
-      critical_only = critical or nil, host = host, shdict = sh, peer = t.peer,
+      critical_only = critical or nil, host = host, peer = t.peer,
       uri = t.uri, args = "", raw_uri = t.uri, method = "POST", ip = "203.0.113.5", body = t.body,
       headers = { ["user-agent"] = "Mozilla/5.0", accept = "*/*", ["content-type"] = t.ct, host = host } })
     return hit, tostring(reason)
@@ -154,17 +152,17 @@ do
     body = "log=admin&pwd=secret&wp-submit=Log+In", peer = "198.51.100.1" }
   for name, req in pairs({ xmlrpc = xml, login = login }) do
     -- The rule is live: enough of these with the WAF on is a hit.
-    store = {}
+    engine.forget()
     local fired = false
     for _ = 1, 40 do if run("on.gr", nil, req) then fired = true; break end end
     check(fired, name .. ": the counting rule fires with the WAF on (the test would prove nothing otherwise)")
-    -- Switched off: nothing is counted, so nothing is stored and the next site starts clean.
-    store = {}
+    -- Switched off: nothing is counted, and the next site starts clean.
+    engine.forget()
     for _ = 1, 40 do
       local hit, reason = run("off.gr", true, req)
       check(not hit, name .. ": a hit on the switched-off site (" .. reason .. ")")
     end
-    check(next(store) == nil, name .. ": the switched-off site moved a counter")
+    check(engine.counted() == 0, name .. ": the switched-off site moved a counter")
     local hit, reason = run("victim.gr", nil, req)
     check(not hit, name .. ": the client's first request on another site is a hit (" .. reason .. ")")
   end

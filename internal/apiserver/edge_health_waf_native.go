@@ -12,13 +12,12 @@ package apiserver
 // native_state), not of a log line, which says what a load printed and not
 // what serves.
 //
-// A rule that is not loaded runs only where it still has a Lua twin (501, 502 and
-// 512). The others do not run: those whose Lua is gone
-// (cfm_waf_native_request.lua ALONE) and those made for the engine (cfm_waf.lua
-// NATIVE_ALONE). So an engine that is off is a warn too.
+// A rule that is not loaded does not run: nothing stands behind the engine. So an
+// engine that is off is a warn too.
 //
 // And did the engine answer them? What it could not say for a reason of ours (the body
-// facts off, a rule given up after three faults, a call that failed) is counted by the
+// facts off, a rule given up after three faults, a call that failed, a login that could not
+// be counted) is counted by the
 // edge and is a warn here. What a request brings about itself is rule 614's hit, and so is
 // a rule's fault on one request until the third, which gives the rule up.
 //
@@ -62,7 +61,7 @@ var wafSilentKinds = []struct {
 }{
 	{"gave_up", "requests in a worker that does not ask the engine any more, or never could", "reload the edge; edge_error_tail with `kind=waf_request_error` says what failed", 1},
 	{"rules", "requests with rules it did not report", "`cfm edge body on` if the body facts are off (without them the rules on uploaded files and form fields do not run: 412, 415, 418 to 420, 426, parts of 401 and 402); else edge_error_tail with `panicked` names a rule that failed three times, which an edge reload runs again", 1},
-	{"request", "requests it gave no answer for", "edge_error_tail with `kind=waf_no_answer` or `kind=waf_request_error` says why", 20},
+	{"request", "requests it gave no answer for, or could not count (logins, XML-RPC)", "edge_error_tail with `kind=waf_no_answer` or `kind=waf_request_error` says why", 20},
 	{"body", "bodies it said nothing of", "edge_error_tail with `kind=waf_no_answer` names some", 20},
 }
 
@@ -153,7 +152,7 @@ func nativeWAFRulesFinding(ctx context.Context, engine string, now time.Time, se
 	}
 	if !on {
 		ev["measured"] = false
-		return sev.add(check, "warn", "the native WAF engine is off (no cfm_waf_rules in "+edgeHealthWAFDropIn+"): the Lua decides the rules it still has, and the others do not run", ev, "`cfm edge waf on`")
+		return sev.add(check, "warn", "the native WAF engine is off (no cfm_waf_rules in "+edgeHealthWAFDropIn+"): no WAF rule runs", ev, "`cfm edge waf on`")
 	}
 	ev["rules_file"] = path
 	rules, err := edgewaf.Read(path)
@@ -162,9 +161,9 @@ func nativeWAFRulesFinding(ctx context.Context, engine string, now time.Time, se
 		if errors.Is(err, fs.ErrPermission) {
 			return sev.add(check, "unknown", "cannot read the native WAF rules file: "+err.Error(), ev, "")
 		}
-		what := "CFM cannot tell which rules the edge must load; one it did not runs only where the Lua still has it"
+		what := "CFM cannot tell which rules the edge must load; one it did not load does not run"
 		if errors.Is(err, fs.ErrNotExist) {
-			what = "the next reload loads no rule, and only those the Lua still has run"
+			what = "the next reload loads no rule, and then there is no WAF"
 		}
 		return sev.add(check, "warn", "the native WAF engine is on, but its rules file cannot be used ("+err.Error()+"): "+what, ev,
 			"`cfm edge waf on` (writes the packaged file's path, tests, reloads), or `cfm edge waf off`")
@@ -229,7 +228,7 @@ func nativeWAFRulesFinding(ctx context.Context, engine string, now time.Time, se
 	if len(what) > 0 {
 		// the counts outlive a reload: they are the edge's, by the hour
 		silent = "no answer in this hour and the last for " + strings.Join(what, ", and for ") +
-			" (the Lua decided there, and rules that have none did not run; after the cause is gone this stays for up to two hours)"
+			" (those rules did not run there; after the cause is gone this stays for up to two hours)"
 	}
 	switch {
 	case len(must) == 0:
@@ -258,10 +257,10 @@ func nativeWAFRulesFinding(ctx context.Context, engine string, now time.Time, se
 			ev["measured"] = false
 			return sev.add(check, "ok", "not compared yet: "+path+" changed "+now.Sub(at).Truncate(time.Second).String()+" ago and the edge has not loaded it (a finding after "+edgeHealthReloadGrace.String()+")", ev, "")
 		}
-		return sev.add(check, "warn", "the edge's workers run none of the rules of "+path+" ("+edgewaf.IDs(missing)+"): they hold another version of the file (a reload that is pending or failed), or the engine refused it. Of these only the rules the Lua still has run"+later, ev,
+		return sev.add(check, "warn", "the edge's workers run none of the rules of "+path+" ("+edgewaf.IDs(missing)+"): they hold another version of the file (a reload that is pending or failed), or the engine refused it. They do not run"+later, ev,
 			"`cfm edge waf on` tests the file and reloads the edge; edge_error_tail with `cfm_waf_rules` shows what each load said"+strings.Join(todo, "; "))
 	}
-	return sev.add(check, "warn", "the native WAF engine left out rules it should run: "+edgewaf.IDs(missing)+" (one of them runs only where the Lua still has it)"+later, ev,
+	return sev.add(check, "warn", "the native WAF engine left out rules it should run: "+edgewaf.IDs(missing)+" (they do not run)"+later, ev,
 		"edge_error_tail with `not_loaded=` says why (cfm_waf_rules' load line)"+strings.Join(todo, "; "))
 }
 

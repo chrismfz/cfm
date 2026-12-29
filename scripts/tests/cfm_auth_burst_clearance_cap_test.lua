@@ -22,6 +22,15 @@ local function desc(r)
     tostring(r.upstream), tostring(r.exited), tostring(r.redirected), tostring(r.err))
 end
 
+-- a stand-in for cfm-edge: a login sent counts, and 302 where the markup is
+H.real_waf()
+dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+  local out = {}
+  if q.query:find("%3Cscript%3E", 1, true) then out[1] = { 302, "XSS" } end
+  if q.method == "POST" and q.uri == "/wp-login.php" and q.body ~= "" then out[#out + 1] = { 501, "AUTH_WP_LOGIN" } end
+  return out
+end)
+
 local BODY = "log=admin&pwd=secret1&wp-submit=Log+In"
 local function login(SH, cleared, ip, args, resumed, host)
   local ct = "application/x-www-form-urlencoded"

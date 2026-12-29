@@ -370,4 +370,17 @@ func TestWafSummary(t *testing.T) {
 			t.Errorf("%+v: %q bad=%v", c.s, got, bad)
 		}
 	}
+	// CFM's drop-in with an older comment is nothing to act on; one that names another rules
+	// file is
+	setupWaf(t, &wafFake{engine: true})
+	for path, older := range map[string]bool{wafRulesFile: false, "/another.rules": true} {
+		if err := os.WriteFile(wafDropIn, []byte(wafMarker+" (old)\n# as it was said then\ncfm_waf_rules "+path+";\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s := readWafState()
+		got, bad := wafSummary(s)
+		if s.file != dropCFMOld || bad || !strings.HasPrefix(got, "on (") || strings.Contains(got, "an older text") != older {
+			t.Errorf("%s: %v %q bad=%v", path, s.file, got, bad)
+		}
+	}
 }

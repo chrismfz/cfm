@@ -120,7 +120,7 @@ func TestReadTheShippedFile(t *testing.T) {
 		t.Fatalf("%v %v", r, err)
 	}
 	// Every rule has a `mode`, which engine 16 is the first to know: an older one names
-	// each as one for a later engine and loads none, and the Lua decides them all.
+	// each as one for a later engine and loads none.
 	// 441 to 443 open base64, which engine 17 is the first to do.
 	var ids, left, later, left16 []string
 	for _, x := range r.Rules {
