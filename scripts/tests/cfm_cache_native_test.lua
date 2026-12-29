@@ -97,7 +97,7 @@ local _, _, why = page("a.test", "PHPSESSID=1")
 eq(why, "auth:PHPSESSID", "compared: why"); eq(seen("page", "same"), 2, "the same no")
 eq(page("a.test"), "@cfm_micro_60s", "cfm-edge's no does not count")
 eq(seen("page", "differ"), 1, "a difference"); eq(nat.stats().differ_at, clock, "and when")
-eq(#logged, 1, "and in the log"); eq(logged[1]:find("Lua says ok/60, cfm%-edge auth:PHPSESSID/60 host=a.test") ~= nil, true, logged[1])
+eq(#logged, 1, "and in the log"); eq(logged[1]:find("Lua says ok/60/0, cfm%-edge auth:PHPSESSID/60/0 host=a.test") ~= nil, true, logged[1])
 says.page = { 1, 7, 30 }
 page("a.test"); eq(seen("page", "differ"), 2, "another lifetime"); eq(#logged, 1, "one line a minute")
 says.page = { 1, 9, 60 }

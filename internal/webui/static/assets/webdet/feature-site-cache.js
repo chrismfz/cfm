@@ -34,6 +34,10 @@ import {
   TRACKING_PRESETS,
   presetState,
   togglePreset,
+  PRESETS,
+  presetName,
+  historyView,
+  bytesText,
 } from "./site-cache-model.js";
 import {
   SC_RECIPES,
@@ -64,6 +68,10 @@ export const siteCacheMixin = {
       scBusy: false,
       scStaticRecipes: STATIC_RECIPES,
       scMicroTTLs: MICRO_TTLS,
+      scPresets: Object.keys(PRESETS),
+      scHistory: [],
+      scHistoryHours: 24,
+      scHistoryError: "",
       scRecipes: SC_RECIPES,
       scRecipeKey: "",
       scRecipeVars: {},
@@ -92,6 +100,19 @@ export const siteCacheMixin = {
     scFiltered() {
       const rows = filterRows(this.scRows, { quick: this.scQuick, vhost: this.scVhostFilter, search: this.scSearch });
       return sortRows(rows, this.scSortKey, this.scSortDir);
+    },
+    scHistoryRows() {
+      const vf = this.scVhostFilter;
+      const q = this.scSearch.toLowerCase();
+      return (this.scHistory || []).map(historyView)
+        .filter((r) => r.host && (!vf || r.host === canonHost(vf)) && (!q || r.host.includes(q)))
+        .sort((a, b) => b.peopleCopies - a.peopleCopies || a.host.localeCompare(b.host));
+    },
+    scFormWildcard() {
+      return isWildcard(this.scForm.host);
+    },
+    scFormPreset() {
+      return presetName({ ttl: this.scForm.microTTL, stale: this.scForm.microStale, autoPurge: this.scForm.autoPurge });
     },
     scStatsRows() {
       const vf = this.scVhostFilter;
@@ -171,7 +192,11 @@ export const siteCacheMixin = {
       if (!f.staticOn && !f.microOn) return `${where}: never cached (opt-out).`;
       const parts = [];
       if (f.staticOn) parts.push(`static assets cached by the origin's headers, 1 h fallback (${recipeLabel(f.staticRecipe)})`);
-      if (f.microOn) parts.push(`anonymous pages micro-cached for ${durationText(microSeconds(String(f.microTTL || "")))} (${recipeLabel(f.microRecipe)})`);
+      if (f.microOn) {
+        const old = String(f.microStale || "").trim() ? `, then the old copy for up to ${durationText(microSeconds(String(f.microStale)))} while a new one is fetched` : "";
+        parts.push(`anonymous pages micro-cached for ${durationText(microSeconds(String(f.microTTL || "")))}${old} (${recipeLabel(f.microRecipe)})`);
+        if (f.autoPurge === "saves" || f.autoPurge === "orders") parts.push(f.autoPurge === "orders" ? "its pages go when the owner saves or an order comes in" : "its pages go when the owner saves");
+      }
       return `${where}: ${parts.join("; ")}.`;
     },
     // "enforced" / "dryrun" from this node's MICRO_CACHE_ENFORCE (the list
@@ -230,6 +255,22 @@ export const siteCacheMixin = {
   },
 
   methods: {
+    scBytes: bytesText,
+    // A preset fills the form; the save sends what differs, as for any edit.
+    scApplyPreset(name) {
+      const p = PRESETS[name];
+      if (!p) return;
+      Object.assign(this.scForm, { microOn: true, microTTL: p.ttl, microStale: p.stale, autoPurge: p.autoPurge || "off" });
+    },
+    async refreshSCHistory() {
+      try {
+        const payload = await this.fetchJSON(`v1/site-cache/history?hours=${this.scHistoryHours}`);
+        this.scHistory = this.extractRows(payload, "rows");
+        this.scHistoryError = "";
+      } catch (err) {
+        this.scHistoryError = `Could not load the numbers: ${this.formatApiError(err)}`;
+      }
+    },
     // The editor's tracking-cookie menu: a preset is "all" when every one of
     // its names is on the form's list; ticking adds them, unticking removes.
     scPresetOn(key) {
@@ -244,6 +285,7 @@ export const siteCacheMixin = {
     },
     async refreshSiteCache() {
       const seq = ++this.scRefreshSeq;
+      this.refreshSCHistory();
       const statsP = this.fetchJSON("v1/site-cache/stats").then((p) => this.extractRows(p, "rows"), (err) => {
         console.error("[cfm-admin] site-cache stats fetch failed", err);
         return null; // keep the last counts
@@ -293,13 +335,17 @@ export const siteCacheMixin = {
       return `Static assets follow the origin's Cache-Control / Expires, 1 h fallback.${label}`;
     },
     scMicroText(row) {
-      return row.microOn ? `${recipeLabel(row.microRecipe)} · ${durationText(row.microSecs)}` : "off";
+      const name = presetName({ ttl: row.microTTL, stale: row.microStale, autoPurge: row.autoPurge });
+      return row.microOn ? `${name || recipeLabel(row.microRecipe)} · ${durationText(row.microSecs)}${row.microStale ? ` + ${durationText(microSeconds(row.microStale))} old` : ""}` : "off";
     },
     scMicroTitle(row) {
       if (!row.microOn) return row.microRecipe ? `off (keeps ${recipeLabel(row.microRecipe)} for a re-enable)` : "off";
       const ttl = row.microTTL || "none (5 s)";
       const snap = row.microTTL && !runsAsStored(row.microTTL) ? ` → runs as ${durationText(row.microSecs)}` : "";
       const cookies = [
+        row.microStale ? `an old copy for up to ${row.microStale} while a new one is fetched` : "",
+        row.autoPurge ? `auto-purge: ${row.autoPurge}` : "",
+        row.purged.length ? `${row.purged.length} paths purged apart` : "",
         row.strictCookies ? "strict cookies" : "",
         row.authCookies.length ? `auth cookies: ${row.authCookies.join(", ")}` : "",
         row.trackingCookies.length ? `tracking cookies: ${row.trackingCookies.join(", ")}` : "",
@@ -484,8 +530,9 @@ export const siteCacheMixin = {
       return this.runSCAction("Purge", async () => {
         const bad = purgePathError(path);
         if (bad) throw new Error(bad);
-        await this.postJSON(`v1/site-cache/purge?host=${encodeURIComponent(host)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, {});
-        return `Purged ${path ? `${path} of ` : ""}${host}. The edge stops serving the old objects within about 60 s (2 s where cfm-edge decides, SITE_CACHE_NATIVE = 1).`;
+        const done = await this.postJSON(`v1/site-cache/purge?host=${encodeURIComponent(host)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, {});
+        // (with too many paths purged apart, the node purges the whole site)
+        return `Purged ${done && done.path ? `${path} of ` : "all of "}${host}. The edge stops serving the old objects within about 60 s (2 s where cfm-edge decides, SITE_CACHE_NATIVE = 1).`;
       });
     },
     removeSC(host) {

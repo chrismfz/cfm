@@ -79,8 +79,7 @@ can purge (§10) — never user A's session served to user B.
 - **Not** an integration with the `ngm1` MCP `site_cache_*` tools — a separate
   product. CFM's own read-only MCP tools happen to share the prefix
   (`site_cache_status`, `site_cache_stats`).
-- **Not** arbitrary per-request TTL to the second (nginx constraint, §5.4): a
-  menu of TTL buckets instead.
+- **Not** a TTL per request: one per vhost, any from 5 s to 24 h (§5.4).
 
 ---
 
@@ -437,6 +436,7 @@ from the header filter), any from 5 s to 24 h.
   fetched again gets the old copy, however old, and only a zone's `inactive` bounds that (at most twice
   the tier's longest lifetime; the guard checks it). The locations' own
   `proxy_cache_valid 200 5s` is what a page gets when nobody set its time.
+- **Another lifetime is a new generation**: a stored page keeps the one it was stored with.
 - **An old copy whose page may not be stored any more goes** (`cfm_cache_drop_v1`: a new cookie,
   `private`, a 404), not for an origin in trouble. Its key's mark is then the ordinary
   one; `MICRO_UNCACHEABLE_STALE_TTL` is for a conf from before.
@@ -452,6 +452,22 @@ from the header filter), any from 5 s to 24 h.
   tier's `on`: the stored static recipe and TTL are **labels** (the CLI and
   MCP descriptions say so). Static TTL buckets and a forced
   `Cache-Control: public, immutable` were not built.
+
+### 5.4.1 Old copy, auto-purge, one row for two names (S4, 2026-12-29)
+
+- **`micro.stale`**: for so long after the lifetime whoever comes gets the old copy at once and the new page is fetched
+  behind (cfm-edge `cfm_cache_old_v1`). The fetch is a subrequest that shares the visitor's nginx variables,
+  so `micro_setcookie_filter` puts `$cfm_sc_unsafe` back to `"1"` each time it runs: what it said of
+  the copy must not let the fetched page's own cookie be stored. An answer that may not be
+  stored takes the old copy with it (§5.4). `proxy_cache_background_update` stays off for the
+  locations: only a vhost that asked has this.
+- **`auto_purge`** (`site_cache_autopurge.go`): `saves` or `orders`; the edge's `$cfm_cache_wrote` in the ingest line (`cw`).
+  It issues `page_generation`, the pages' version; the static files keep the site's. Whoever fakes a
+  save empties a cache at most once in 10 s, and is shown nothing.
+- **`www.x` and `x`** (`twinLocked`): the feed has a second row for the other name of an armed exact host, with the same
+  generation, unless something stored speaks of that name: a row of its own, one this build cannot load, or any
+  wildcard over it. Stats and history are the owner's row.
+- **History** (`site_cache_history.go`): counted from the ingest lines (`cs`, `cy`), by the hour for 48 hours and the UTC day for 30.
 
 ### 5.5 Open edge items
 
@@ -736,6 +752,7 @@ match freezes on upgrade — fail closed until the name is fixed.
 | POST | `/api/v1/site-cache/set` | `requirePOST`; **merge**-upsert (host in body); scoped→own host only. One entry per vhost, so a single upsert replaces the add/update pair — the host is the immutable key. Only the fields present change (`{"host":"x","micro":{"ttl":"30s"}}` retunes one TTL and keeps the static tier and cookie settings; `enabled:false`, `strict_cookies:false` and an empty `auth_cookies` / `tracking_cookies` list are applied, JSON `null` keeps); a new host must enable a tier or turn BOTH tiers off (an opt-out, §6). `scope_hosts` comes from the token (§6) |
 | POST | `/api/v1/site-cache/remove?host=` | deletes the vhost's policy (host in the query, not the body); the host then follows a covering armed wildcard (§6 "Off vs remove") |
 | POST | `/api/v1/site-cache/purge?host=[&path=]` \| `?all=1` | per-vhost → `{"status":"ok","generation":N}`; `?all=1` (admin only) → `{"status":"ok","purged":N}` (N counts opt-out entries too) |
+| GET  | `/api/v1/site-cache/history[?host=][&hours=1..720]` | what the cache gave, per site, tier, people and bots (§5.4.1); scope as stats; `?host=` adds `points` |
 | GET  | `/api/v1/site-cache/stats[?host=]` | per-vhost cache stats (§11) → `{rows:[…]}`, scope-filtered (own vhosts / all); `?host=` resolves like the edge (§11.3) |
 
 Prefix `site-cache` added to `SharedAPIPrefixes()` so the shared apiserver
@@ -847,7 +864,7 @@ uses one only in the debug stamp. What decides caching is the tier's `on`
 and, for micro, its `ttl` 5 s to 24 h (empty = 5 s; §5.4) — so
 `micro_aggressive` without `--micro-ttl` behaves as 5 s, every static recipe
 behaves the same (origin headers, 1 h fallback), and `fullpage_advanced` is
-an ordinary micro label, clamped to 300 s. The page's recipes therefore
+an ordinary micro label. The page's recipes therefore
 always send the micro TTL.
 
 Stored vocabulary: `static_lean`, `static_aggressive` (static);
@@ -930,7 +947,7 @@ admin-only.
   space → old entries age out under `inactive`. No filesystem walk, no
   `proxy_cache_purge` (commercial) dependency.
 - **One path** (`site_cache_purge.go`): a version of its own for `/a/page`, or for all that starts
-  with `/a/`, in the entry's `purged` (kept 8 days, at most 64, then the site is purged). A request's
+  with `/a/`, in the entry's `purged` (at most 64, then the site is purged; no end by time, for a copy from before may outlive any). A request's
   version is the greatest of its site's and those it falls under: versions only go up.
 - **Surfaces:** `POST /api/v1/site-cache/purge?host=[&path=]` (admin or the owning
   scoped user) and `?all=1` (admin); CLI `purge <host>` / `purge --all`;
@@ -1223,7 +1240,7 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
   agents 0.7–19 % per node, highest on virgo and orion) is not the key:
   - **bots:** ~63 % of the MISSes carry a crawler or bot user agent (a
     rough regex; 40–83 % per node), walking the long tail one URL at a
-    time, far apart compared with a 5–300 s TTL;
+    time, far apart compared with a TTL of minutes;
   - **facets:** the permutations of shop filters, which no normalisation
     joins.
 

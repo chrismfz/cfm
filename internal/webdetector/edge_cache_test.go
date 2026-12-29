@@ -23,6 +23,7 @@ func TestEdgeCacheFixture(t *testing.T) {
 	list := store.PolicyFeed()
 	for i := range list { // (the store tells the edge only of the last days' purges)
 		if list[i].Host == "myip.gr" {
+			list[i].Micro.Stale, list[i].PageGeneration = "1h", 1758585700002
 			list[i].Purged = []SiteCachePath{{"/shop/*", 1758585700001}, {"/shop/x%20y", 1758585700002}, {"/", 1758585700003}, {"/%CE%B1*", 1758585700004}}
 		}
 	}
@@ -63,7 +64,11 @@ func TestEdgeCacheFixture(t *testing.T) {
 					gen = max(gen, p.Generation)
 				}
 			}
-			want = fmt.Sprintf("%d %d %s", gen, static, page)
+			old := time.Duration(0)
+			if r.Micro != nil {
+				old, _ = parseCacheTTL(r.Micro.Stale)
+			}
+			want = fmt.Sprintf("%d %d %s %d %d", gen, static, page, int64(old/time.Second), max(gen, r.PageGeneration))
 		}
 		fmt.Fprintf(&hosts, "%s\t%s\t%s\n", h, strings.ReplaceAll(url.PathEscape(a.path), "%2F", "/"), want)
 	}

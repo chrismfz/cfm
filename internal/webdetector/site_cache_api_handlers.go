@@ -29,6 +29,8 @@
 //                                                  path: one path, or /start/*
 //   GET  /api/v1/site-cache/stats[?host=]        — per-vhost cache verdict counts
 //                                                  (site_cache_stats.go)
+//   GET  /api/v1/site-cache/history[?host=][&hours=] — what the cache gave, 30 days
+//                                                  (site_cache_history.go)
 
 package webdetector
 
@@ -277,7 +279,7 @@ func (e *Engine) handleSiteCachePurge(w http.ResponseWriter, r *http.Request) {
 	}
 	// (present but empty is a mistake, not the whole site)
 	if q := r.URL.Query(); q.Has("path") {
-		path, all, err := siteCachePurgePath(q.Get("path"))
+		path, all, err := siteCachePurgePath(host, q.Get("path"))
 		if err != nil {
 			logSiteCacheAudit(r, "purge", host, "rejected", "path: "+err.Error())
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path: " + err.Error()})
@@ -367,13 +369,17 @@ func siteCacheAuditState(e SiteCacheEntry) string {
 		if !t.Enabled {
 			return "off"
 		}
+		s := t.Recipe
 		if t.TTL != "" {
-			return t.Recipe + "/" + t.TTL
+			s += "/" + t.TTL
 		}
-		return t.Recipe
+		if t.Stale != "" {
+			s += "+" + t.Stale
+		}
+		return s
 	}
-	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d gen=%d",
-		tier(e.Static), tier(e.Micro), e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), e.Generation)
+	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d auto_purge=%s gen=%d",
+		tier(e.Static), tier(e.Micro), e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), cmp.Or(e.AutoPurge, "off"), e.Generation)
 }
 
 // siteCacheNoPolicyMsg explains a 404 for host: plainly "no policy", or — when
