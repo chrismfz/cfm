@@ -5409,6 +5409,11 @@ func (e *Engine) SiteCacheApply(p SiteCachePatch, scoped bool) (SiteCacheEntry, 
 	if e == nil || e.siteCache == nil {
 		return SiteCacheEntry{}, errors.New("site cache unavailable")
 	}
+	if p.Trial != nil && *p.Trial {
+		if err := siteCacheTrialEdge(); err != nil {
+			return SiteCacheEntry{}, err
+		}
+	}
 	return e.siteCache.Apply(p, scoped)
 }
 

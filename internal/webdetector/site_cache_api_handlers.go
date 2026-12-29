@@ -31,6 +31,8 @@
 //                                                  (site_cache_stats.go)
 //   GET  /api/v1/site-cache/history[?host=][&hours=] — what the cache gave, 30 days
 //                                                  (site_cache_history.go)
+//   GET  /api/v1/site-cache/candidates[?host=]   — the sites without a page cache that would gain
+//                                                  most, and the trials (site_cache_gain.go)
 
 package webdetector
 
@@ -391,8 +393,12 @@ func siteCacheAuditState(e SiteCacheEntry) string {
 		}
 		return s
 	}
+	micro := tier(e.Micro)
+	if e.TrialSince != nil {
+		micro = "trial"
+	}
 	return fmt.Sprintf("static=%s micro=%s strict_cookies=%t auth_cookies=%d tracking_cookies=%d auto_purge=%s gen=%d",
-		tier(e.Static), tier(e.Micro), e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), cmp.Or(e.AutoPurge, "off"), e.Generation)
+		tier(e.Static), micro, e.StrictCookies, len(e.AuthCookies), len(e.TrackingCookies), cmp.Or(e.AutoPurge, "off"), e.Generation)
 }
 
 // siteCacheNoPolicyMsg explains a 404 for host: plainly "no policy", or — when
