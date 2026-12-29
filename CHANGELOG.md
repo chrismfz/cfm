@@ -30,7 +30,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Removed
 
 - **The edge's Lua no longer scans a long body a second time.** What a body over 32 KB holds is said by cfm-edge, for every body and whole, in
-  `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and named nothing that a week on the 8 nodes would miss. The
+  `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and in a week on the 8 nodes named nothing more than words inside zip files, which ClamAV reads. The
   `kind=markers`, `kind=parts` and `kind=prof` lines are gone from the edge's error log (`kind=bodies` and `kind=timing` stay); `body_prof` and
   `body_markers` in `cfm_waf_config.lua` do nothing (`edge-native/0016-body-scan`).
 
