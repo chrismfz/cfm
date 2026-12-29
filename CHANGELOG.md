@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+**Upgrade cfm-edge first, or both together.** With `SITE_CACHE_NATIVE = 1` a cfm-edge from before this day caches
+nothing for a vhost whose policy has something new in it: a purged path, an old-copy time, an auto-purge that ran, or a TTL that
+was changed. With `0` its answers for such a vhost are counted as different.
+
 ### Added
 - **Site Cache: the old copy at once, while a new page is fetched** (`--micro-stale 1h`, "Old copy" in cfm-admin).
   Off unless a vhost turns it on. Lifetime and old copy together are 24 h at most.
@@ -35,8 +39,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `/api/v1/site-cache/history`, MCP `site_cache_history`. Kept across restarts (`/var/lib/cfm/site_cache_history.json.gz`).
 - **Site Cache: purge one page or a part of a site.** `cfm webtop site-cache purge <vhost> /news/` or
   `'/shop/*'` (quote the `*`), the same in cfm-admin's Purge and as `&path=` in the API. Every query of
-  the path goes too, pages and static files. **Needs the cfm-edge of this day or newer:** with
-  `SITE_CACHE_NATIVE = 1`, an older one caches nothing for a vhost with a purged path.
+  the path goes too, pages and static files. **Needs the cfm-edge of this day or newer.**
 
 ### Changed
 - **Site Cache: one policy covers `www.x` and `x`**, where only one of the two has a policy: the other name is cached with

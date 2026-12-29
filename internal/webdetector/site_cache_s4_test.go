@@ -156,6 +156,7 @@ func TestSiteCacheAutoPurge(t *testing.T) {
 	siteCacheAuto.mu.Lock()
 	siteCacheAuto.sites = map[string]*siteCacheAutoSite{}
 	siteCacheAuto.mu.Unlock()
+	siteCacheAuto.use(s)
 	pages := func(h string) int64 { x, _ := s.Get(h); return x.PageGeneration }
 	settled := func(h string, was int64) bool {
 		for range 100 {
@@ -185,9 +186,19 @@ func TestSiteCacheAutoPurge(t *testing.T) {
 	if !waiting || pages("saves.test") != first {
 		t.Errorf("waiting %v, %d after %d", waiting, pages("saves.test"), first)
 	}
-	siteCacheAuto.purge(e, "saves.test") // what the timer runs
+	// a config reload: another store over the same file, where more is changed
+	s = newSiteCacheStore(s.path)
+	siteCachePut(t, s, SiteCachePatch{Host: "later.test", Preset: "safe"})
+	siteCacheAuto.use(s)
+	e = &Engine{siteCache: s}
+	FlushSiteCacheAutoPurges() // what the timer runs, or a stop of the daemon
 	if pages("saves.test") <= first {
 		t.Error("the last save does not count")
+	}
+	last := pages("saves.test")
+	siteCacheAuto.purge("saves.test") // the timer after it: done already
+	if again := newSiteCacheStore(s.path); pages("saves.test") != last || !again.ArmedKey("later.test") {
+		t.Error("purged twice, or by an old store")
 	}
 	e.noteWrote("saves.test", 2) // an order: not this site's
 	e.noteWrote("off.test", 1)
@@ -282,5 +293,45 @@ func TestSiteCacheHistory(t *testing.T) {
 	}
 	if got := parseIngestExt(`{"px":1,"cw":2}`); got.CacheWrote != 2 {
 		t.Errorf("%+v", got)
+	}
+}
+
+// The other name of a site: read and purged by either, within the caller's scope.
+func TestSiteCacheTwinAPI(t *testing.T) {
+	s := newTestSiteCacheStore(t)
+	siteCachePut(t, s, SiteCachePatch{Host: "x.test", Micro: microPatch("30s")})
+	e := &Engine{siteCache: s, siteCacheStats: newSiteCacheStatsStore()}
+	e.siteCacheStats.Upsert("x.test", map[string]int{"HIT": 2})
+	e.siteCacheStats.Upsert("www.x.test", map[string]int{"HIT": 1})
+	if rows := e.SiteCacheStatsAll(); len(rows) != 1 || rows[0].Host != "x.test" || rows[0].Hit != 3 {
+		t.Errorf("%+v", rows)
+	}
+	if row, ok := e.SiteCacheStatsHost("www.x.test", nil); !ok || row.Hit != 3 {
+		t.Errorf("%+v %v", row, ok)
+	}
+	if row, ok := e.SiteCacheStatsHost("www.x.test", map[string]struct{}{"www.x.test": {}}); ok {
+		t.Errorf("a row outside the scope: %+v", row)
+	}
+	was, _ := s.Get("x.test")
+	w := httptest.NewRecorder()
+	e.handleSiteCachePurge(w, adminReq("POST", "/api/v1/site-cache/purge?host=www.x.test&path=https://www.x.test/a"))
+	if now, _ := s.Get("x.test"); w.Code != 200 || len(now.Purged) != 1 {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	e.handleSiteCachePurge(w, adminReq("POST", "/api/v1/site-cache/purge?host=www.x.test"))
+	if now, _ := s.Get("x.test"); w.Code != 200 || now.Generation <= was.Generation {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if got := e.siteCacheNoPolicyMsg("www.x.test"); !strings.Contains(got, "covered by the policy of x.test") {
+		t.Error(got)
+	}
+	now := time.Now()
+	if d := s.policyOf("www.x.test", now); d != (siteCacheDecided{"x.test", false, true}) {
+		t.Errorf("%+v", d)
+	}
+	s.Remove("x.test")
+	if d := s.policyOf("www.x.test", now.Add(time.Second)); d.host != "" {
+		t.Errorf("a second later: %+v", d)
 	}
 }

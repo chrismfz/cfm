@@ -49,7 +49,10 @@ func startSiteCacheHistoryPersist(ctx context.Context) {
 // saveSiteCacheHistoryOnShutdown is the bounded shutdown save.
 func saveSiteCacheHistoryOnShutdown(sig string) {
 	done := make(chan error, 1)
-	go func() { done <- webdet.SaveSiteCacheHistory() }()
+	go func() {
+		webdet.FlushSiteCacheAutoPurges() // a save of the last seconds still counts
+		done <- webdet.SaveSiteCacheHistory()
+	}()
 	select {
 	case err := <-done:
 		if err != nil {

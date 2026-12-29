@@ -42,11 +42,11 @@ local function give(kind)
   end
 end
 local kept, dropped, can_drop, old = nil, 0, 1, nil
-nat._reset({ cfm_cache_page_v1 = give "page", cfm_cache_asset_v1 = give "asset", cfm_cache_answer_v1 = give "answer",
+local whole = { cfm_cache_page_v1 = give "page", cfm_cache_asset_v1 = give "asset", cfm_cache_answer_v1 = give "answer",
   cfm_cache_keep_v1 = function(_, secs) kept = tonumber(secs); return 1 end,
   cfm_cache_old_v1 = function(_, secs) old = tonumber(secs); return 1 end,
-  cfm_cache_drop_v1 = function() dropped = dropped + 1; return can_drop end }, ffi,
-  function() return "r" end)
+  cfm_cache_drop_v1 = function() dropped = dropped + 1; return can_drop end }
+nat._reset(whole, ffi, function() return "r" end)
 
 local fails = 0
 local function eq(got, want, what)
@@ -183,6 +183,18 @@ answer("x=1"); eq(old, nil, "none for what is not stored")
 cache._rebuild_cache({ { host = "a.test", gen = 7, static = { on = true }, micro = { on = true, ttl = "60s" } },
   { host = "s.test", gen = 8, static = { on = true } } })
 answer(nil); eq(old, nil, "a site that did not ask for it")
+
+-- a cfm-edge from before S4: what stands where `old` is now is nothing
+do
+  local C = { cfm_cache_page_v1 = give "page", cfm_cache_answer_v1 = give "answer", cfm_cache_asset_v1 = give "asset" }
+  says.page = { 1, 7, 60, 0, old = 835242032 }
+  nat._reset(C, ffi, function() return "r" end)
+  local differ = seen("page", "differ")
+  request("a.test"); cache.micro_gate()
+  eq(seen("page", "differ"), differ, "no difference"); eq(nat.page().old, nil, "and no number")
+  says.page = nil
+  nat._reset(whole, ffi, function() return "r" end)
+end
 
 -- ---- cfm-edge decides -----------------------------------------------------------------
 decides = true

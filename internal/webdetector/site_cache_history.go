@@ -176,11 +176,11 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 		rec.Method != "get" && rec.Method != "head" || rec.Status != 200 && rec.Status != 304 {
 		return // nearly every request
 	}
-	_, p, ok := e.siteCache.PolicyFor(rec.Host)
-	if !ok || pages && !p.Micro.Enabled || !pages && !p.Static.Enabled {
+	now := time.Now()
+	p := e.siteCache.policyOf(rec.Host, now)
+	if p.host == "" || pages && !p.micro || !pages && !p.static {
 		return
 	}
-	now := time.Now()
 	at := now
 	if rec.TS > 0 {
 		at = tsToTime(rec.TS)
@@ -189,7 +189,7 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 	s := &siteCacheHist
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, b := range s.bucketsLocked(p.Host, at, now) {
+	for _, b := range s.bucketsLocked(p.host, at, now) {
 		if b == nil {
 			return
 		}

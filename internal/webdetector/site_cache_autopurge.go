@@ -73,7 +73,11 @@ func (s *siteCacheStore) PurgePages(host string) (int64, bool) {
 }
 
 type siteCacheAutoPurger struct {
-	mu    sync.Mutex
+	mu sync.Mutex
+	// store is the newest Engine's (a config reload makes a new one, with a store
+	// of its own over the same file): a purge that waits must not write what an older
+	// one still holds.
+	store *siteCacheStore
 	sites map[string]*siteCacheAutoSite
 }
 
@@ -91,13 +95,13 @@ func (e *Engine) noteWrote(host string, kind int8) {
 	if !ok || !p.Micro.Enabled || p.AutoPurge == "" || kind == 2 && p.AutoPurge != siteCacheAutoOrders {
 		return
 	}
-	siteCacheAuto.want(e, p.Host, time.Now())
+	siteCacheAuto.want(p.Host, time.Now())
 }
 
 // (package state: a rebuilt Engine goes on with it)
 var siteCacheAuto = siteCacheAutoPurger{sites: map[string]*siteCacheAutoSite{}}
 
-func (a *siteCacheAutoPurger) want(e *Engine, site string, now time.Time) {
+func (a *siteCacheAutoPurger) want(site string, now time.Time) {
 	a.mu.Lock()
 	st := a.sites[site]
 	if st == nil {
@@ -116,23 +120,50 @@ func (a *siteCacheAutoPurger) want(e *Engine, site string, now time.Time) {
 	wait := siteCacheAutoEvery - now.Sub(st.last)
 	if wait > 0 && !st.last.IsZero() {
 		st.waiting = true
-		time.AfterFunc(wait, func() { a.purge(e, site) })
+		time.AfterFunc(wait, func() { a.purge(site) })
 		a.mu.Unlock()
 		return
 	}
 	st.waiting = true
 	a.mu.Unlock()
-	go a.purge(e, site) // the store's write is not the log reader's to wait for
+	go a.purge(site) // the store's write is not the log reader's to wait for
 }
 
-func (a *siteCacheAutoPurger) purge(e *Engine, site string) {
+func (a *siteCacheAutoPurger) purge(site string) {
 	a.mu.Lock()
-	st := a.sites[site]
+	st, store := a.sites[site], a.store
+	if st == nil || !st.waiting || store == nil { // done meanwhile (flush)
+		a.mu.Unlock()
+		return
+	}
 	st.last, st.waiting = time.Now(), false // before the purge: a save from here on asks for the next
 	a.mu.Unlock()
-	if _, ok := e.siteCache.PurgePages(site); !ok {
+	if _, ok := store.PurgePages(site); !ok {
 		logging.Logf("[webdetector][site-cache] auto-purge of %q failed; its pages stay until their time ends", site)
 		return
 	}
 	siteCacheHist.notePurge(site, time.Now())
+}
+
+// use names the store that purges go to from now on.
+func (a *siteCacheAutoPurger) use(s *siteCacheStore) {
+	a.mu.Lock()
+	a.store = s
+	a.mu.Unlock()
+}
+
+// FlushSiteCacheAutoPurges does the purges that wait, when the daemon stops.
+func FlushSiteCacheAutoPurges() {
+	a := &siteCacheAuto
+	a.mu.Lock()
+	var sites []string
+	for h, st := range a.sites {
+		if st.waiting {
+			sites = append(sites, h)
+		}
+	}
+	a.mu.Unlock()
+	for _, h := range sites {
+		a.purge(h)
+	}
 }

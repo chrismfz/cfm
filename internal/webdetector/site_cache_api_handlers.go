@@ -151,6 +151,7 @@ func (e *Engine) handleSiteCacheGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, siteCacheResultResponse{Error: "host not in scope"})
 		return
 	}
+	host = e.siteCacheOwnerFor(r, host)
 	entry, ok := e.SiteCacheGet(host)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, siteCacheResultResponse{Error: e.siteCacheNoPolicyMsg(host)})
@@ -277,6 +278,7 @@ func (e *Engine) handleSiteCachePurge(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "host not in scope"})
 		return
 	}
+	host = e.siteCacheOwnerFor(r, host)
 	// (present but empty is a mistake, not the whole site)
 	if q := r.URL.Query(); q.Has("path") {
 		path, all, err := siteCachePurgePath(host, q.Get("path"))
@@ -363,6 +365,17 @@ func siteCacheAuditClip(s string, max int) string {
 	return s[:max] + fmt.Sprintf("…(+%d bytes)", len(s)-max)
 }
 
+// siteCacheOwnerFor: the host whose policy decides host, when that is its site's other
+// name (www.x and x) and the caller may act on that one too.
+func (e *Engine) siteCacheOwnerFor(r *http.Request, host string) string {
+	if h := siteCacheCanonHost(host); h != "" && e.siteCache != nil {
+		if o := e.siteCache.Owner(h); o != h && scopeAllowsVhosts(r, []string{o}) {
+			return o
+		}
+	}
+	return host
+}
+
 // siteCacheAuditState summarises a stored policy for the audit line.
 func siteCacheAuditState(e SiteCacheEntry) string {
 	tier := func(t SiteCacheTier) string {
@@ -386,6 +399,11 @@ func siteCacheAuditState(e SiteCacheEntry) string {
 // the host's stored policy is one this build cannot load — why it has none.
 // Callers have already scope-checked host.
 func (e *Engine) siteCacheNoPolicyMsg(host string) string {
+	if h := siteCacheCanonHost(host); h != "" && e.siteCache != nil {
+		if o := e.siteCache.Owner(h); o != h {
+			return "no cache policy of its own: " + h + " is covered by the policy of " + o
+		}
+	}
 	if h := siteCacheCanonHost(host); h != "" {
 		for _, f := range e.SiteCacheFrozenHosts() {
 			if f != h {

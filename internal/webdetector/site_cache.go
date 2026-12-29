@@ -236,6 +236,16 @@ type siteCacheStore struct {
 	// "no entry", which would let a covering wildcard cache it. Remove deletes
 	// the frozen rows of its host; purges do not reach them.
 	frozen []siteCacheFrozenRow
+
+	// decided: policyOf's answers of this second.
+	decidedMu sync.Mutex
+	decidedAt int64
+	decided   map[string]siteCacheDecided
+}
+
+type siteCacheDecided struct {
+	host          string // of the row; "" none
+	static, micro bool
 }
 
 // siteCacheFrozenRow is one stored row this build could not load; host is its
@@ -1403,6 +1413,24 @@ func (s *siteCacheStore) PolicyFor(host string) (string, SiteCacheEntry, bool) {
 		return "", SiteCacheEntry{}, false
 	}
 	return best, entries[best], true
+}
+
+// policyOf is PolicyFor's row in short, for each request the log reader books: at most
+// a second old, since with a row this build cannot load PolicyFor copies all of them.
+func (s *siteCacheStore) policyOf(host string, now time.Time) siteCacheDecided {
+	s.decidedMu.Lock()
+	defer s.decidedMu.Unlock()
+	if sec := now.Unix(); s.decided == nil || sec != s.decidedAt || len(s.decided) >= 10000 {
+		s.decidedAt, s.decided = sec, map[string]siteCacheDecided{}
+	}
+	d, ok := s.decided[host]
+	if !ok {
+		if _, e, found := s.PolicyFor(host); found {
+			d = siteCacheDecided{e.Host, e.Static.Enabled, e.Micro.Enabled}
+		}
+		s.decided[strings.Clone(host)] = d // (a key must not pin the log line)
+	}
+	return d
 }
 
 func (s *siteCacheStore) load() {

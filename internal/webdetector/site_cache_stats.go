@@ -259,6 +259,9 @@ func (e *Engine) SiteCacheStatsHost(host string, scope map[string]struct{}) (Sit
 		return SiteCacheStatsRow{}, false
 	}
 	key = e.siteCache.Owner(key)
+	if !vhostAllowed(key, scope) { // the site's other name has the row
+		return SiteCacheStatsRow{}, false
+	}
 	for _, row := range e.SiteCacheStatsAll() {
 		if row.Host == key {
 			return row, true
