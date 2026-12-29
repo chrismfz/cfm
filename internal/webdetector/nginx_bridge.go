@@ -2011,6 +2011,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	}
 	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
 	go b.runEdgeTables(ctx)
+	go b.runEdgeCache(ctx)
 
 	<-ctx.Done()
 	// Retired: this bridge stays the listener's handler until its successor

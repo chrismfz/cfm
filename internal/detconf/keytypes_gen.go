@@ -238,6 +238,7 @@ var KeyTypes = map[string]KeyType{
 	"SEND_TO_API":                                KeyBool,
 	"SITES":                                      KeyInt,
 	"SITE_CACHE":                                 KeyBool,
+	"SITE_CACHE_NATIVE":                          KeyBool,
 	"SITE_FAILS":                                 KeyInt,
 	"SKIP_ROOT_TRANSFER":                         KeyBool,
 	"SLEEP_REAPER":                               KeyBool,

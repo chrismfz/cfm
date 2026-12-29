@@ -30,8 +30,8 @@ const GeoDirective = "cfm_geo_table"
 // one build earlier; CFM needs both.
 const GeoSymbol = "cfm_native_status_v1"
 
-// Tables is the native module's own account of the edge tables, in the worker
-// that was asked.
+// Tables is the native module's own account of a file of the daemon's (the edge
+// tables, the Site Cache's policies), in the worker that was asked.
 type Tables struct {
 	State  string `json:"state"` // on, off, failed
 	Loaded *struct {
@@ -310,12 +310,38 @@ type Stats struct {
 			Guard bool `json:"guard"` // cfm_clear_guard is on
 		} `json:"clear"` // nil: a cfm-edge without it
 		Tables *Tables `json:"tables"` // nil: a cfm-edge without them
+		Cache  *Tables `json:"cache"`  // the Site Cache's policies; nil: a cfm-edge without them
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
 	FP          *FP         `json:"fp_seen"`
 	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
+	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
+}
+
+// CacheSeen counts cfm-edge's Site Cache rules next to the Lua's since the edge's
+// start (cfm_cache_native.lua).
+type CacheSeen struct {
+	Native   bool         `json:"native"`  // this cfm-edge has them
+	Decides  bool         `json:"decides"` // SITE_CACHE_NATIVE = 1
+	Since    int64        `json:"since"`
+	DifferAt int64        `json:"differ_at"` // the last of each, Unix seconds
+	PolicyAt int64        `json:"policy_at"`
+	NoneAt   int64        `json:"none_at"`
+	Page     CacheCompare `json:"page"`   // may a page come from the cache
+	Asset    CacheCompare `json:"asset"`  // may a static file
+	Answer   CacheCompare `json:"answer"` // may a fetched page be stored
+}
+
+// CacheCompare: Same and Differ, the two said the same or not; Policy, they had
+// another policy for the site (for a moment after a change); None, cfm-edge said
+// nothing.
+type CacheCompare struct {
+	Same   int64 `json:"same"`
+	Differ int64 `json:"differ"`
+	Policy int64 `json:"policy"`
+	None   int64 `json:"none"`
 }
 
 // Clearance is the edge's count of the clearance cookies cfm-edge checked and made
