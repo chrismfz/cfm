@@ -60,10 +60,9 @@ h, too_many = util.waf_request_headers(r)
 check(r.calls[1] == 100 and too_many, "a cap below 100 is raised to 100 (never fewer than before)")
 
 -- Every value is trimmed as Apache trims it before PHP reads it: a tab hid
--- `X-HTTP-Method-Override: POST` from 10011 and a Referer host from 10026.
+-- `X-HTTP-Method-Override: POST` from 10011 and a Referer host from 10026
+-- (cfm-edge reads the headers of those itself, and trims them the same way).
 cfg.max_header_lines = 1000
-local waf = require("cfm_waf")   -- after the util cases: check() re-inits CFG
-_G.ngx.now = function() return 1000 end
 local function trimmed(t)
   return (util.waf_request_headers({ get_headers = function() return t end }))
 end
@@ -78,21 +77,6 @@ local long = ("\t"):rep(60000)
 local t0 = os.clock()
 for _ = 1, 20 do trimmed({ x = long, y = { long, long } }) end
 check(os.clock() - t0 < 1, "60 KB of tabs is trimmed in linear time")
-
-local WP2 = '{"requests":[{"path":"/wp/v2/users?orderby=1,(SELECT SLEEP(5))","method":"GET"}]}'
-local function rule(headers, uri, method, body)
-  local hit, reason = waf.check({ uri = uri, raw_uri = uri, args = "", method = method, host = "h",
-    ip = "203.0.113.9", cookie = "", headers = trimmed(headers), body = body or "" })
-  return hit and reason or nil
-end
-for _, pad in ipairs({ { "", "" }, { "", "\t" }, { "\t", "" }, { " \t", "\t " } }) do
-  local ov = rule({ ["x-http-method-override"] = pad[1] .. "POST" .. pad[2],
-                    ["content-type"] = "application/json", ["content-length"] = tostring(#WP2 + 70000) },
-                  "/wp-json/batch/v1", "GET")
-  check(ov and ov:find("BATCH", 1, true), "10011 / 10042: a padded method override (" .. tostring(ov) .. ")")
-  local rf = rule({ referer = pad[1] .. "https://<script>alert(1)</script>/x" .. pad[2] }, "/", "GET")
-  check(rf and rf:find("REFERER_HOST_MARKUP", 1, true), "10026: a padded Referer (" .. tostring(rf) .. ")")
-end
 
 if fails > 0 then
   io.stderr:write(("cfm_waf_util request headers tests: %d FAILED\n"):format(fails))

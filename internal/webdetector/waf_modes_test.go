@@ -167,6 +167,14 @@ func TestWAFModes(t *testing.T) {
 	for _, m := range regexp.MustCompile(`\d=(WAF_[A-Z0-9_:]+)`).FindAllSubmatch(b, -1) {
 		lua = append(lua, `"`+string(m[1])+`"`...)
 	}
+	// (the CVE rules': `<id>=<tag>`)
+	b, err = os.ReadFile("../../scripts/tests/fixtures/waf_native_requests.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`[\t ]10\d{3}=([A-Z0-9_]+)`).FindAllSubmatch(b, -1) {
+		lua = append(lua, `"`+string(m[1])+`"`...)
+	}
 	for _, r := range rules {
 		have[r.ID] = true
 		for _, p := range wafModeProblems(r) {

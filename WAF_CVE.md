@@ -4,8 +4,8 @@ The one doc for CFM's named-vulnerability WAF rules: what ships (§1–§3), the
 coverage decisions (§4), the backlog (§5), the design decisions behind the
 framework (§6) and the recipe for adding the next rule (§7, "CVE hunting").
 The code wins over this doc: `configs/cfm-waf.rules` (`mode`, `modes`, `hold`),
-`configs/lua/cfm_waf.lua` (`RULE_IDS`, `check()`), `configs/lua/cfm_waf_detectors.lua` (the
-`detect_cve_*` functions), `internal/webdetector/waf_rule_ids.go` (the Go
+`configs/lua/cfm_waf.lua` (`RULE_IDS`, `check()`), cfm-edge's `modules/cfm_waf` (what each
+rule matches; no Lua since 2026-12-29, `edge-native/0013-waf-cve-rules`), `internal/webdetector/waf_rule_ids.go` (the Go
 mirror of the ids) and
 `internal/detectors/wafsec/detector.go` (`cveFromReason`). Update this doc in
 the same change that adds, promotes, holds or removes a CVE rule.
@@ -109,8 +109,8 @@ A large or chunked body on `location /` is read there because nginx buffers it
 anyway, and enforced like any other since 2026-12-22 (`docs/waf.md` "Which
 request bodies the WAF reads"). An armed rule whose exploit arrives that way
 (10021, 10024, 10027, 10011, 10045, 10030) runs first in `check()`, so that no
-other block takes its headline and its ban. The held 10041 and 10042 are
-detected in their armed sibling's pass (10039, 10011) and recorded late.
+other block takes its headline and its ban. The held 10041 and 10042 have
+their site beside their armed sibling's (10039, 10011) and are recorded late.
 
 ---
 
@@ -165,11 +165,9 @@ Every rule below ships at edge default **`block`**, except the tags that 10032 /
 | 10044 | `rule_cve_tatsu_font_upload` | CVE-2021-25094 | Tatsu Builder < 3.3.12 (its Typehub plugin; the `nopriv` action was read in typehub 2.0.4 and is absent from 1.2 and 1.4) | POST `admin-ajax.php` with `action=add_custom_font`: `PHP_IN_ZIP`, a PHP-executable name, `.htaccess` or `.user.ini` in the uploaded zip, logged in or not; `ANON`, any other call without a `wordpress_logged_in_*` cookie; `CUT_PHP_IN_ZIP`, the zip sent before an `action` that lies past the bytes the edge reads, no login cookie. Residual: a junk field longer than those bytes in front of the rest, or a forged login cookie with the zip's PHP entry past them. Source: the plugin's code, Exploit-DB 52260, and the requests captured on orion (laicdesign.gr, 2026-12-03) | **block**, held (403 only) |
 | 10045 | `rule_cve_yootheme_customizer` | CVE-2026-154967 | YOOtheme Pro for Joomla 5.0.0-5.0.59, 4.5.0-4.5.36 (fixed 5.0.60 / 4.5.38) | POST field `customizer`, base64 JSON read as Joomla's BASE64 filter reads it: `CALL`, a GraphQL `call` directive, in one change, split over several or in a node given as a JSON string; `PHP`, a base64 `<?php` opener in the JSON (a payload the edge holds only in part). `GUEST_TOKEN`, a `customizer_session` of user 0. `TOKEN`, a guest's `p=customizer` page, which hands that token out | **block**, armed; `TOKEN` is `challenge_v2` at most, logonly after clearance |
 
-Lua tests: `scripts/tests/cfm_waf_cve_<slug>_test.lua` per product (plus
-`*_e2e_test.lua` for 10021/10022, 10024, 10027/10028, 10030). 10023 is
-tested in the `php_upload_progress` files, 10029 in
-`cfm_waf_tier_review_2026_11_17_test.lua`. 10031–10033 share
-`cfm_waf_cve_php_2611_test.lua`.
+Tests: what each matches in cfm-edge's `modules/cfm_waf/tests` (`requests.rs`, `heads.rs`, `cve_cfm.rs`); what
+`check()` does with a hit in `cfm_waf_engine_alone_test.lua`, and how a body reaches the engine in
+`cfm_waf_cve_e2e_test.lua` (`scripts/tests`).
 
 ### 2.1 Rule notes (sources, residuals, decisions)
 
@@ -304,7 +302,7 @@ tested in the `php_upload_progress` files, 10029 in
   both CVEs (same plugin, endpoints, exploit). Rename leg: extension match
   `_cve_sfl_has_exec_ext` (`.php[0-9]?`, `.pht`, `.phtm`, `.phtml`, `.phar` at
   a value boundary), kept in step with `bad_fname()` (rule 401). Upload leg
-  delegates to the hardened rule-402 scanner `_M.detect_upload_content`
+  delegates to the hardened scanner `_M.detect_upload_content` (rule 402's until that moved to cfm-edge)
   (multipart only, binary-safe short-echo check) rather than a naive `<?php`
   substring, which would bring back the rule-402 image-body FP. Sources:
   `0xGunrunner/CVE-2025-34085` and the CVE-2020-36847 upload/rename PoC.
@@ -393,8 +391,8 @@ tested in the `php_upload_progress` files, 10029 in
   dabizasfoods.gr (orion; base64 inside JSON, which 401/402 do not decode).
   Names compared with `_` removed and lowercased, in JSON keys, XML
   element/attribute names and bracketed form/query keys. The edge reads a
-  SOAP call's body (`waf_should_read_body_or_soap`); the edge and the
-  detectors share one matcher (`magento_soap_call`). GraphQL is not
+  SOAP call's body (`waf_should_read_body_or_soap`); `cfm.lua` and the
+  engine take the same requests for one (`magento_soap_call`). GraphQL is not
   vulnerable per Sansec. A shop whose own integration uploads a file option
   through the web API needs a per-vhost exclude of 10027 and 10028. Known
   limits: a legitimate bulk/quote-save call past 32 KB and an add-to-cart the
@@ -719,12 +717,12 @@ tested in the `php_upload_progress` files, 10029 in
     datacenter address, or the public PoC's `guest-carts/abc` replay; no
     `SESSION_OBJECT`, no request that looked legitimate). Since 2026-12-07
     they are rule 10041's (decided by the operator: deny without a ban):
-    block, ban held (`HoldAutoblock`, `RULE_10041 = 0`), detected in
-    10039's pass and recorded late with the held rules (deferred:
+    block, ban held (`HoldAutoblock`, `RULE_10041 = 0`), its site beside
+    10039's, recorded late with the held rules (deferred:
     `st.sessionreaper_held`; at `::done::` if an earlier block ended the
     check, so it is listed with 329's block through `also_rule_ids`). A chunked or large upload is refused on the
     upload route and off the read list (a renamed route, 10040's case)
-    (`cfm_waf_cve_magento_sessionreaper_e2e_test.lua` pins both).
+    (`cfm_waf_cve_e2e_test.lua` pins both).
 
 ---
 
@@ -907,52 +905,64 @@ are what justified block.
 Next free id (`10046` today). Never reuse `10015`. An id `>= 10100` needs a
 `wafRuleGroupNames` entry first (§1.1).
 
-### Step 2 — Lua detector (`configs/lua/cfm_waf_detectors.lua`)
+### Step 2 — What it matches: cfm-edge's engine
 
-Write `_M.detect_cve_<slug>(…)` taking what it needs (most take
-`uri, method, args, body, headers`; cookie- or header-only rules take less)
-and returning a `<TAG>` on a hit, `nil` otherwise.
+There is no Lua detector for a CVE rule since 2026-12-29 (`edge-native/0013-waf-cve-rules` has the old
+ones). `check()` hears from the engine that a rule hit, with a `<TAG>`, and the engine reads the rule in
+`configs/cfm-waf.rules`. Two ways to write it:
 
-- Gate on method and the exact endpoint first (cheap, and the main FP guard).
-- **A rule keyed on a request field reads it through `php_request_fields`**,
-  never a hand-rolled split: a field the edge reads differently from PHP is a
-  bypass. Change that reader only with
-  `scripts/tests/php_request_fields_oracle.py check` passing against a real
-  PHP.
-- **Reuse hardened helpers** (`_M.detect_upload_content`,
-  `has_php_short_echo`, the rule-401 filename matcher) instead of re-rolling
-  body scans; a naive `<?php` substring on a raw body is a known FP source.
-- `cap(…, CFG.max_scan_len)` before lowercasing large bodies; `%f[%W]`
-  frontier patterns for extension matches. Must parse under LuaJIT
-  (`make lua`).
+- **As data**, when a header, the path, or a text of the query and the body says it all: `where`, `tf`
+  and `match` (`pm`, `pm_all`, `eq`, `prefix`, `suffix`, `rx`), in `legs` when the exploit has more than one form.
+  10012 (a header is there) and 10023's `TOOL_UA` are such rules. It ships with CFM alone.
+- **With a check of its own** (`{"op": "check", "v": "<name>"}` on the target `request`), when it needs a
+  field, a file, JSON, XML or a login: a function in cfm-edge's `modules/cfm_waf/src` (`plugins.rs` for a plugin's
+  endpoint, `posted.rs` for fields, `upload.rs`, `magento.rs`), named in `checks.rs` with the words without
+  which it need not run. That is a new engine: raise `ENGINE` in `rules.rs`, and give the rule
+  `"engine_min": <that>`.
 
-### Step 3 — Wire the check site (`configs/lua/cfm_waf.lua`)
+  **cfm-edge first.** An engine below `engine_min` leaves the rule out, and nothing stands behind it: on
+  such a node the CVE is not looked for, and `edge_health` takes that for expected. So the cfm-edge with the check is
+  released and on every node before the CFM with the rule, or in the same deploy, and CFM's packages
+  ask for it (`Breaks:` in `packaging/debian/DEBIAN/control`, `Conflicts:` in `packaging/rpm/SPECS/cfm.spec`).
 
-Add a comment in the `CFG` table (the CVE, the source, why that mode; the mode itself
-is step 4's), the `RULE_IDS` entry, and a `check()` call site:
+In both:
+
+- Method and exact endpoint first (cheap, and the main FP guard).
+- **A field is read as PHP registers it:** `Req::each` / `each_of` (`fields.rs`), never a split of one's own: a
+  field the edge reads differently from PHP is a bypass. That reader is held to a real PHP
+  (`tests/fields.rs`, `make test-rust`).
+- **Reuse the hardened checks** (`php.rs` for a PHP opener, `names.rs` for a file name a server may run and for
+  a zip's entries): a naive `<?php` on a raw body is a known FP source.
+- Say what a body that was not read whole means (`Req` has it): nothing, or a tag of its own
+  (`OVERSIZE`) whose ban is held.
+- Its cost stays linear, and counted in the request's budget (`tests/requests.rs`, `the_budget`, `long_lines`).
+
+### Step 3 — The rule in CFM
+
+1. **`configs/cfm-waf.rules`:** the entry, `"phase": "request"`, with `mode` (and `modes` for a tag that is only
+   logged, `hold`: step 5). Then `make waf-modes`.
+2. **`configs/lua/cfm_waf_native_request.lua`:** the id in `RULES` (`same`, unless its number or value goes into the
+   reason), in `MODE` and in `ALONE`.
+3. **`configs/lua/cfm_waf.lua`:** a comment in the `CFG` table (the CVE, the source, why that mode), the
+   `RULE_IDS` entry, and its site in `check()`:
 
 ```lua
 -- CFG
--- rule_cve_<slug> (10031): CVE-…: source, keyed on …, why block
+-- rule_cve_<slug> (10046): CVE-…: source, keyed on …, why block
 
 -- RULE_IDS
-rule_cve_<slug> = 10031,
+rule_cve_<slug> = 10046,
 
 -- check()  (first block hit wins via `goto done`)
-do
+if said[10046] then -- cfm-edge's engine alone (native_req.ALONE)
   local mode = rule_mode(CFG.rule_cve_<slug>, "block")
-  if mode ~= "disabled" and body_inspect_ok then
-    local tag = det.detect_cve_<slug>(uri, m_lower, args, body, headers)
-    if tag then
-      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-      if record("WAF_CVE:CVE_<year>_<suffix>:<PRODUCT>:" .. tag, ttl, mode, RULE_IDS.rule_cve_<slug>) then goto done end
-    end
-  end
+  local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+  if mode ~= "disabled" and record("WAF_CVE:CVE_<year>_<suffix>:<PRODUCT>:" .. said[10046], ttl, mode, RULE_IDS.rule_cve_<slug>) then goto done end
 end
 ```
 
-(`body_inspect_ok` is "POST with a non-empty body"; drop it for a rule that
-reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
+Set `st[10046] = said[10046]` before `record()` only when the rule has `modes`: that is where the tag's mode is
+looked up. Placement:
 
 - an upload/RCE CVE goes before the generic upload rules (401/402/414) so the
   hit is attributed to the CVE;
@@ -963,11 +973,12 @@ reads headers, cookies or the query, or that must see PUT/PATCH.) Placement:
 ### Step 4 — Go registry mirror (`internal/webdetector/waf_rule_ids.go`)
 
 ```go
-{ID: 10031, Name: "rule_cve_<slug>", ReasonFamily: "WAF_CVE"},
+{ID: 10046, Name: "rule_cve_<slug>", ReasonFamily: "WAF_CVE"},
 ```
 
-Its `mode` (and `hold`, step 5) goes into its entry in `configs/cfm-waf.rules`, then
-`make waf-modes`; a later promotion edits it there.
+For a rule with a check of its own also `waf_native_rules_test.go`: the check's name with its engine in
+`nativeVocab`, in `nativeRequestChecks`, and `nativeEngineReleased`, once that cfm-edge is out. A later promotion edits the rule's
+`mode` in `configs/cfm-waf.rules`.
 
 ### Step 5 — Decide autoblock intent in the same change
 
@@ -982,10 +993,13 @@ Its `mode` (and `hold`, step 5) goes into its entry in `configs/cfm-waf.rules`, 
 
 ### Step 6 — Tests
 
-- **Lua** (`scripts/tests/cfm_waf_cve_<slug>_test.lua`): a positive per
-  exploit leg / `<TAG>`, and negatives — wrong method, wrong endpoint,
-  near-miss values, passive probes, legitimate traffic to the same product.
-  Add an `_e2e_test.lua` through cfm.lua for a rule on large or chunked bodies. `make test-lua`.
+- **cfm-edge** (`modules/cfm_waf/tests`): the rule as `fixtures/rule-<id>.json`, and by hand a positive per
+  exploit leg / `<TAG>` and negatives: wrong method, wrong endpoint, near-miss values, passive probes,
+  legitimate traffic to the same product. A check also in `make fuzz-waf`. A rule that is data alone needs them too: its
+  matching is tested nowhere else.
+- **Lua:** its rows in `cfm_waf_engine_alone_test.lua` (the reason and the tier of each tag) and in
+  `cfm_waf_native_request_test.lua` (`SAYS`: it fails for a rule without one), and the number of rules in `cfm_waf_native_test.lua`. For a body that arrives in a way
+  of its own, a case in `cfm_waf_cve_e2e_test.lua`. `make test-lua`.
 - **Go**: `go test ./internal/webdetector/ ./internal/detectors/...`
   (`TestWAFRuleIDs_LuaParity`, `TestWAFModesAreTheRulesFiles`,
   `TestWAFRuleIDs_GroupingDigits`, `TestWAFSecurityFamilyCoverage`, which
@@ -999,7 +1013,8 @@ as plain `WAF/CVE`.
 
 ### Step 8 — Docs & changelog
 
-- Add the rule to the §2 table and a note to §2.1 here; drop it from §5.
+- Add the rule to the §2 table and a note to §2.1 here; drop it from §5. Its row in
+  `docs/waf-rules-ledger.md` (`TestWAFRulesLedger`).
 - `CHANGELOG.md` `[Unreleased]` → Added (operator-facing).
 - If it is block-tier, check its panel-port behaviour (§1.4) and follow
   `docs/challenge-waf-release-checklist.md` for the edge reload gate.
@@ -1008,7 +1023,7 @@ as plain `WAF/CVE`.
 
 - [ ] Exact method **and** endpoint constraints.
 - [ ] Exploit-specific marker (not a field name legitimate traffic shares);
-      request fields read through `php_request_fields`.
+      request fields read as PHP registers them (`Req::each`).
 - [ ] Passive version/plugin probes and legitimate product traffic are
       negative tests.
 - [ ] `mode` in `configs/cfm-waf.rules` (`make waf-modes`), justified in the
@@ -1017,6 +1032,7 @@ as plain `WAF/CVE`.
 - [ ] Reason is `WAF_CVE:CVE_YYYY_NNNN:PRODUCT:TAG`.
 - [ ] Autoblock explicit: armed, or `"hold": true`.
 - [ ] An armed rule on large or chunked bodies runs in step 0 (§1.5).
-- [ ] `make lua`, `make test-lua`, `go test ./internal/...` pass.
+- [ ] A check of its own: its cfm-edge is on every node first (`engine_min`).
+- [ ] `make lua`, `make test-lua`, `go test ./internal/...`, and cfm-edge's `make test-rust` pass.
 - [ ] PoC / patch / capture source recorded in the `CFG` comment and §2.1;
       **no signature written from memory**.

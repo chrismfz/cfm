@@ -577,13 +577,13 @@ is the decision log it cites, not a chat):
      - **Step 1, done 2026-12-16** (logonly): cfm.lua passes the parsed facts
        to the rules (`waf_ctx.body_facts`); rules 418 (a PHP marker in a body
        past 32 KB) and 419 (a disguised or polyglot upload, whole) read them;
-       `body_facts_prefilter_miss` logs a body-PHP rule's hit on a body whose
+       `body_facts_prefilter_miss` logged a body-PHP rule's hit on a body whose
        facts hold no marker (`docs/waf.md` "Rules 418 and 419").
        **Promotion (operator, 2026-12-17):** not after a fixed week. A rule
        moves out of logonly when:
        - the replay of every body the fleet's `body_facts.log` holds
-         (`scripts/waf_corpus/replay_body_facts.lua`, current parser
-         only) shows no false hit;
+         (cfm-edge's `facts_replay`, `docs/waf.md` "Replaying the body facts"; current
+         parser only) shows no false hit;
        - its live hits agree for a day;
        - the test address's samples (`WAF_TEST_IPS`) answer as the
          container does.
@@ -622,8 +622,9 @@ is the decision log it cites, not a chat):
        groups: 104, 336, 410, 413, 602 and 612 first (2026-12-29,
        `edge-native/0008-waf-request-rules`), then the 32 others on the path, the headers and
        the query (`edge-native/0010-waf-query-header-rules`), then the 28 that read the query with
-       the start of a body (`edge-native/0011-waf-query-body-rules`). Left: those on uploads and
-       whole bodies (401 to 439, 418 to 420), the CVEs, and last the ones that count (501, 502, 512).
+       the start of a body (`edge-native/0011-waf-query-body-rules`), then the 20 on uploads and
+       whole bodies (`edge-native/0012-waf-body-rules`) and the 43 CVE rules
+       (`edge-native/0013-waf-cve-rules`). Left: the three that count (501, 502, 512).
        A hit past the window never uses the id of a
        rule whose twin reads the window alone: it is recorded under an id of
        its own, `logonly` first (426, since 2026-12-24).
@@ -649,7 +650,7 @@ is the decision log it cites, not a chat):
        rules' own false hits, where the facts were right: 415 on a PDF
        attached in Roundcube (fixed in 415 itself, `docs/waf.md` "Rule
        415") and 402 on a Jetpack `.zip` upload (archives are not scanned).
-       `body_facts_prefilter_miss` stays as a measurement.
+       The measurement (`body_facts_prefilter_miss`) went with those rules' Lua, 2026-12-29.
 
   Binary and archive parts go to ClamAV, which stays the backstop.
 - **The per-request readings as nginx variables** — `cr`, `rs`, `trt`, `sf`,

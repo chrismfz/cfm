@@ -56,7 +56,7 @@ for _, l in ipairs(r.logs) do
 end
 check(profiled, "a kind=prof_req line names det./util. functions of the real cfm_waf's check")
 local det = package.loaded["cfm_waf_detectors"]
-local det_fn = det and det.detect_php_webshell_body
+local det_fn = det and det.detect_auth_burst
 check(det_fn ~= nil, "cfm_waf_detectors is loaded")
 local ok_restored = true
 for name, fn in pairs(det or {}) do
@@ -66,9 +66,9 @@ for name, fn in pairs(det or {}) do
 end
 check(ok_restored, "after the check every det function is the module's own again")
 
--- 301, 328, 330 and 701 have no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge.
+-- 301, 328, 330, 404 and 701 have no Lua (edge-native/0011 and 0012): a stand-in for cfm-edge.
 dofile("scripts/tests/waf_engine_stub.lua").finds({ { "union select", 301, "SQLI" }, { "<script", 330, "SCRIPT_TAG" },
-  { "gopher://", 701, "SSRF_GOPHER" }, { "${jndi:", 328, "JNDI" } })
+  { "gopher://", 701, "SSRF_GOPHER" }, { "${jndi:", 328, "JNDI" }, { "<?php eval(", 404, "RAW_EVAL" } })
 
 -- The profiler never changes the WAF's answer. The real cfm_waf runs behind
 -- a proxy that records every pass's full hit list (rule, action, reason) and
@@ -256,7 +256,7 @@ check(r.SH:get(key("o", "cut", "le256k")) == 1 and r.SH:get(key("burnin")) == 1,
 local bt = 0
 for k, v in pairs(r.SH.store) do if k:find("^bf|1|t|cut|") then bt = bt + v end end
 check(bt == 1 and r.SH:get(key("pn")) == 1, "one check() time, one profile")
-check(last_prof and last_prof.calls["det.detect_script_obfuscation"] == 1, "the body is checked once")
+check(last_prof and last_prof.calls["det.detect_auth_burst"] == 1, "the body is checked once")
 
 -- a large PUT: why = big
 r = H.run{ method = "PUT", uri = "/api/thing", vars = { http_content_type = "application/json",

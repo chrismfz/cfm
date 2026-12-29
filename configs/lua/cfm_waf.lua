@@ -30,8 +30,6 @@ local MODES = require("cfm_waf_modes")
 
 -- Util helpers used inline by _M.check below.
 local lower         = util.lower
-local cap           = util.cap
-local normalize     = util.normalize
 local is_known_legit_php_upload_endpoint = util.is_known_legit_php_upload_endpoint
 local is_php_hostile_asset_upload = util.is_php_hostile_asset_upload
 
@@ -136,7 +134,7 @@ local CFG = {
                                          --  multipart/binary CTs; 0 hits over 6 weeks ×
                                          --  5 servers — no legit traffic produces these bytes)
   -- rule_php_webshell_body (404): raw POST-body PHP webshell scorer (<?php + exec/superglobals). Block since 2026-12-29, ban held; not on is_known_legit_php_upload_endpoint (its one visitor was an administrator saving a snippet), in wp-admin for a logged-in visitor the challenge it was.
-  -- rule_php_webshell_body_deep (417): rule 417: 404's scorer over the whole body the edge read (php_webshell_deep_scan_len, 32 KB), when 404's 2 KB head scored nothing. PHP source saved through a form field lands past 2 KB: a plugin-editor save with an eval of a header at line 32 (apolymanseisantoniou.gr, orion, 2026-11-15), a file manager's cmd=put / a webshell editor saving a shell whose comment header fills the first 2 KB ("ANTI-BLANK & WAF BYPASS", zerooneoliveoil.gr, rigel, 2026-11-17). Promoted logonly→block 2026-11-24 (burn-in: 5 hits in 7 days on 8 nodes, every one an attacker: a Joomla template-editor `system($_GET)` tool on kspk.gr twice, a Helix3 eval spray; 0 FP); ban held per rule (HoldAutoblock, RULE_417 = 0): a whole legitimate plugin file saved through an editor still scores, and that must be a 403, not a 6 h ban. Exempt, like the other body-PHP rules, on is_known_legit_php_upload_endpoint (Code Snippets, String Locator, the plugin / theme installer). Recorded late, with the held rules.
+  -- rule_php_webshell_body_deep (417): rule 417: 404's scorer over the first 32 KB of a body, when 404's 2 KB head scored nothing. PHP source saved through a form field lands past 2 KB: a plugin-editor save with an eval of a header at line 32 (orion, 2026-11-15), a file manager's cmd=put / a webshell editor saving a shell whose comment header fills the first 2 KB ("ANTI-BLANK & WAF BYPASS", rigel, 2026-11-17). Promoted logonly→block 2026-11-24 (burn-in: 5 hits in 7 days on 8 nodes, every one an attacker: a Joomla template-editor `system($_GET)` tool twice, a Helix3 eval spray; 0 FP); ban held per rule (HoldAutoblock, RULE_417 = 0): a whole legitimate plugin file saved through an editor still scores, and that must be a 403, not a 6 h ban. Exempt, like the other body-PHP rules, on is_known_legit_php_upload_endpoint (Code Snippets, String Locator, the plugin / theme installer). Recorded late, with the held rules.
   -- rule_b64_injection (304): POST-body base64 decode heuristic scanner
   -- rule_b64_nested (338): rule 338 (added 2026-12-27): 438's base64 `<?php` opener or 331's file-writing command in the DECODED text of a base64 field / JSON string, a second base64 layer none of 304 / 331 / 438 reads (CVE-2026-154967's payloads, 35 of 35 missed on virgo). Logonly burn-in: its false positives are not measured. Family WAF_B64_INJECT.
 
@@ -290,7 +288,7 @@ local CFG = {
   -- rule_cve_fusion_builder (10008): CVE-2026-6279 + CVE-2026-8713: Avada/Fusion Builder unauth admin-ajax. Leg A RCE = action=fusion_get_widget_markup + base64 render_logics decoding to a dangerous callable (call_user_func sink). Leg B file-delete = action=fusion_form_submit_ajax + privacy_expiration_action (server-only field).
   -- rule_cve_kirki_forgot_password (10009): CVE-2026-8206: Kirki (<=6.0.6) unauth account takeover. POST /wp-json/KirkiComponentLibrary/v1/kirki-forgot-password with a target username + attacker email (no email/username cross-check) -> reset link mailed to attacker. Keyed on endpoint + both params.
   -- rule_cve_gf_multi_uploader (10010): CVE-2025-23921: Multi Uploader for Gravity Forms (<=1.1.3) unauth arbitrary upload->RCE. POST gf_page=upload with gform_unique_id set to a ../ traversal ending in .phtml/.php (webshell). php-exec is in the FIELD VALUE not filename=, so rule 401 misses it. Actively exploited.
-  -- rule_cve_wp2shell (10011): CVE-2026-63030 + CVE-2026-60137 ("wp2shell"): WordPress CORE unauth RCE chain (6.9–6.9.4 / 7.0–7.0.1; fixed 6.9.5/7.0.2), public PoC, actively exploited. Gated on a POST (or a query _method=POST / X-HTTP-Method-Override: POST) naming batch/v1 (path, ?rest_route=, or a POST-body rest_route). Tags: the "///" primer (DESYNC) and SQL breakout in author_exclude/author_not_in (SQLI), JSON or form-encoded (`requests[<i>][path]` only). Armed. Runs in step 0. PATH_CONFUSION (Imunify's //[/:] marker) and NESTED (a batch inside a batch) are logonly burn-in (WP2SHELL_BURNIN). A cut body is rule 10042's (OVERSIZE).
+  -- rule_cve_wp2shell (10011): CVE-2026-63030 + CVE-2026-60137 ("wp2shell"): WordPress CORE unauth RCE chain (6.9–6.9.4 / 7.0–7.0.1; fixed 6.9.5/7.0.2), public PoC, actively exploited. Gated on a POST (or a query _method=POST / X-HTTP-Method-Override: POST) naming batch/v1 (path, ?rest_route=, or a POST-body rest_route). Tags: the "///" primer (DESYNC) and SQL breakout in author_exclude/author_not_in (SQLI), JSON or form-encoded (`requests[<i>][path]` only). Armed. Runs in step 0. PATH_CONFUSION (Imunify's //[/:] marker) and NESTED (a batch inside a batch) are logonly burn-in. A cut body is rule 10042's (OVERSIZE).
   -- rule_cve_wp2shell_oversize (10042): CVE-2026-63030 ("wp2shell"), rule 10011's OVERSIZE: a POST (or overridden GET / PUT) to WordPress core's batch route exactly (`^/batch/v1/*$` as rest_route, or a path ending /batch/v1: not a plugin's acme-batch/v1, a /batch/v12 or a path going on past it; another app's own /…/batch/v1 does match) whose body the edge did not hold whole (antalaktica.gr 2026-11-15: 2.7-3.1 MB padding put the payload past waf_body_max_len). A size, not a marker: block, edge 403 only, the ban held (HoldAutoblock, RULE_10042 = 0), since an editor behind a renamed login cookie or an Application Password client with a large batch would match (the 403 flood counter still counts the 403s). WAF_CVE, so a site owner's WAF switch keeps it and a tenant cannot exclude it: an operator's per-vhost exclude of 10042 is the remedy. A wordpress_logged_in_* cookie by name AND a REST nonce (X-WP-Nonce / ?_wpnonce=) is OVERSIZE:WP_LOGGED_IN, logonly. Detected in 10011's step-0 pass (after its markers), recorded late with the held rules (at ::done:: when an earlier block ended the check). 10011 disabled, logonly or challenge leaves it on, a marker in the held part included.
   -- rule_cve_woocommerce_payments (10012): CVE-2023-28121: WooCommerce Payments (4.8.0–5.6.1) unauth auth-bypass->privesc. The X-WCPAY-Platform-Checkout-User request header is trusted as the current user id with no validation; an attacker sets it to 1 and mints an admin (POST /wp-json/wp/v2/users roles=administrator). Header is server-set by WooPay only — a client never sends it (near-zero FP); keyed on header presence, all methods. Exempt genuine WooPay source nets via waf_security ALLOW_NETS.
   -- rule_cve_gravity_smtp (10013): CVE-2026-4020: Gravity SMTP (<=2.1.4) unauth sensitive-info exposure. REST route /gravitysmtp/v1/tests/mock-data has permission_callback=true and dumps the full System Report (PHP/DB/server versions, paths, plugins, API keys/tokens). Keyed on the plugin-unique route (both permalink forms) + UNAUTH gate — the only legit caller is the wp-admin settings screen, which carries the logged-in cookie.
@@ -327,21 +325,16 @@ local CFG = {
   -- [top-4]  Upload controls
   -- rule_upload_filename (401): webshell extension in multipart filename (.php, .jsp, user.ini …)
   -- rule_upload_content (402): webshell bytes / PHP tags inside uploaded file content
-  -- rule_php_file_body (416): rule 416: a POST / PUT / PATCH body that IS a PHP file (opens with <?php / <?=, or a GIF header and one), whatever its Content-Type says: 402 reads multipart, 404 reads textual types and only 2 KB, and a real form / JSON / XML body never opens with a PHP tag. A php://input dropper's upload, as dmkomotinis.gr's up.php took yavuzshell.php as application/octet-stream (2026-11-12). Promoted logonly→block 2026-11-17 (burn-in: 289 hits / 269 IPs in 7 days, the PHPUnit eval-stdin.php sweep and a PUT dropper, 0 FP); family WAF_PHP_WEBSHELL_BODY, ban held through a burn-in, armed 2026-11-24 (74 hits / 66 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_416 = 1.
-  -- rule_upload_content_deep (415): rule 415: 402's PHP/JSP openers (+ the `<?` short open tag) in each uploaded FILE, whole, where 402 reads only its head (added 2026-10-09). Promoted logonly→block 2026-11-24 (burn-in: one hit in 7 days on 8 nodes, a `.png` carrying `<?php` through Bricksforge's form_file_upload on novamotors.sa; the two admin media uploads of the first burn-in did not recur; 0 FP); ban held per rule (HoldAutoblock, RULE_415 = 0), since WAF_UPLOAD_CONTENT is armed by 402. Recorded late, with the held rules: a held block rule shadows armed ones.
-  -- rule_upload_content_whole (426): rule 426 (WAF_UPLOAD_CONTENT): JSP (`<jsp:`) or ImageMagick MVG (`push graphic-context`) code anywhere in an uploaded file, where 402 reads the body's first 2 KB and 415 `<jsp:` in the first 16 KB of a body's files (added 2026-12-24). The first rule cfm-edge's native engine reads whole (scope: whole, configs/cfm-waf.rules): the Lua reads the 32 KB window it has, a match past it (tag _PAST) is the engine's alone. Without the engine (cfm edge waf / body off, an older cfm-edge) or on a challenge-resumed POST only the window is read. Logonly until its hits are read; a block promotion decides HoldAutoblock in the same change (WAF_UPLOAD_CONTENT is armed by 402). Not on is_known_legit_php_upload_endpoint.
+  -- rule_php_file_body (416): rule 416: a POST / PUT / PATCH body that IS a PHP file (opens with <?php / <?=, or a GIF header and one), whatever its Content-Type says: 402 reads multipart, 404 reads textual types and only 2 KB, and a real form / JSON / XML body never opens with a PHP tag. A php://input dropper's upload, as an up.php took yavuzshell.php as application/octet-stream (2026-11-12). Promoted logonly→block 2026-11-17 (burn-in: 289 hits / 269 IPs in 7 days, the PHPUnit eval-stdin.php sweep and a PUT dropper, 0 FP); family WAF_PHP_WEBSHELL_BODY, ban held through a burn-in, armed 2026-11-24 (74 hits / 66 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_416 = 1.
+  -- rule_upload_content_deep (415): rule 415: 402's PHP/JSP openers (+ the `<?` short open tag) in each uploaded FILE, whole, where 402 reads only its head (added 2026-10-09). Promoted logonly→block 2026-11-24 (burn-in: one hit in 7 days on 8 nodes, a `.png` carrying `<?php` through Bricksforge's form_file_upload; the two admin media uploads of the first burn-in did not recur; 0 FP); ban held per rule (HoldAutoblock, RULE_415 = 0), since WAF_UPLOAD_CONTENT is armed by 402. Recorded late, with the held rules: a held block rule shadows armed ones.
+  -- rule_upload_content_whole (426): rule 426 (WAF_UPLOAD_CONTENT): JSP (`<jsp:`) or ImageMagick MVG (`push graphic-context`) code anywhere in an uploaded file, where 402 reads the body's first 2 KB and 415 `<jsp:` in the first 16 KB of a body's files (added 2026-12-24). The first rule cfm-edge's native engine reads whole (scope: whole, configs/cfm-waf.rules); tag _PAST: a match past the first 32 KB. Logonly until its hits are read; a block promotion decides HoldAutoblock in the same change (WAF_UPLOAD_CONTENT is armed by 402). Not on is_known_legit_php_upload_endpoint.
   -- rule_padded_field (427): the plain words of 301, 309, 322 to 325, 327 and 328 in a form's field, wherever in the body (added 2026-12-28 logonly). WAF_PADDED:<kind>, `_PAST` past the first 32 KB. Only cfm-edge's engine reads it: no Lua behind it.
   -- rule_padded_body (428): the same in a JSON, XML or text body.
   -- rule_b64_deep_field (441): PHP, or 427's words, in base64 (DEEP_<kind>) or in base64 twice (DEEP2_<kind>) in a form's field, wherever in the body (added 2026-12-28 logonly). Only cfm-edge's engine opens it (17): no Lua behind it.
   -- rule_b64_deep_body (442): the same in a JSON, XML or text body; rule_b64_deep_file (443): PHP and a shell's words so in an uploaded file.
-  -- rule_body_facts_past (418): rule 418 (WAF_PHP_WEBSHELL_BODY): cfm-edge's body facts ($cfm_body_facts, ngx_cfm) saw PHP in a body with a marker past the 32 KB these rules read (past=1): PHP context (<?php, <?=, the verified short tag php_short, a webshell's name), or a call next to a request superglobal (sg_*; narrowed 2026-12-16, so a bare eval( in an article is not PHP). Shadow 2026-12-16..19: every hit was a code editor's save (WordPress's file editor newcontent, WPCode), which no longer counts since 2026-12-19 (cfm_waf_detectors BF_PAST_EDITOR_FIELDS: complete facts, the field once, the raw path); the replay of every node's facts (5.2 M lines) then left 0 hits, and the test address's samples answered as the container did. Block since 2026-12-19, ONLY for PHP context in an uploaded FILE (det.body_facts_past_enforced): the facts' past=1 is the body's, not the marker's, so a field whose <?php sits in the first 32 KB (a long post explaining PHP) would count once any marker ends past 32 KB (independent review); in a file that early <?php is 402's block already. A field (_FIELD), a call next to a superglobal (_SG_; the test corpus's PHP tutorial) and HIDDEN stay logonly in every mode: cfm-edge #83 reports past per marker (pm=1; a field then counts only on a marker that is itself past, a file on any PHP context once a marker of that part is past), but a second <?php block late in a post still counts, so fields wait for a burn-in; the enforced tag wins over a decoy part in front of it. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_418 = 0; WAF_PHP_WEBSHELL_BODY is armed by 416), so it runs late, with the held rules (after 419). <?= in a binary part counts only next to a call or a superglobal (bf_first_evidence). Not on is_known_legit_php_upload_endpoint. Off without the facts (an edge without ngx_cfm, cfm_body off): not reported, never "clean".
+  -- rule_body_facts_past (418): rule 418 (WAF_PHP_WEBSHELL_BODY): cfm-edge's body facts ($cfm_body_facts, ngx_cfm) saw PHP in a body with a marker past the 32 KB these rules read (past=1): PHP context (<?php, <?=, the verified short tag php_short, a webshell's name), or a call next to a request superglobal (sg_*; narrowed 2026-12-16, so a bare eval( in an article is not PHP). Shadow 2026-12-16..19: every hit was a code editor's save (WordPress's file editor newcontent, WPCode), which no longer counts since 2026-12-19 (cfm-edge facts.rs: complete facts, the field once, the raw path); the replay of every node's facts (5.2 M lines) then left 0 hits, and the test address's samples answered as the container did. Block since 2026-12-19, ONLY for PHP context in an uploaded FILE (det.body_facts_past_enforced): the facts' past=1 is the body's, not the marker's, so a field whose <?php sits in the first 32 KB (a long post explaining PHP) would count once any marker ends past 32 KB (independent review); in a file that early <?php is 402's block already. A field (_FIELD), a call next to a superglobal (_SG_; the test corpus's PHP tutorial) and HIDDEN stay logonly in every mode: cfm-edge #83 reports past per marker (pm=1; a field then counts only on a marker that is itself past, a file on any PHP context once a marker of that part is past), but a second <?php block late in a post still counts, so fields wait for a burn-in; the enforced tag wins over a decoy part in front of it. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_418 = 0; WAF_PHP_WEBSHELL_BODY is armed by 416), so it runs late, with the held rules (after 419). <?= in a binary part counts only next to a call or a superglobal (cfm-edge facts.rs). Not on is_known_legit_php_upload_endpoint. Off without the facts (an edge without ngx_cfm, cfm_body off): not reported, never "clean".
   -- rule_body_facts_disguise (419): rule 419 (WAF_UPLOAD_CONTENT): the facts say an uploaded file is not what it claims, whole: a script name over other bytes or with another declared type (DISGUISE, `~mm`), or an image / PDF / audio file carrying a PHP marker (POLYGLOT). 402 / 412 / 415 read only what is within 32 KB. Shadow 2026-12-16..18; block since 2026-12-18: the replay of every body on 8 nodes after #2133 (3.2 M) found 12 hits, all attacks (.php as GIF / PNG with eval / system, wp-file-manager and comment-image shell uploads, the DedeCMS PNG), 0 FP. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_419 = 0), so it runs late, with the held rules (after 415). Not on is_known_legit_php_upload_endpoint. No facts (an older cfm-edge, cfm_body off): not reported, the rule stands down.
   -- rule_body_facts_glued (420): rule 420 (WAF_UPLOAD_CONTENT): the facts say `glued=1`: the body's own multipart delimiter stands inside an uploaded file, as a line of its own but not at a line's start (FACTS_GLUED). PHP can read other parts from such a body than the ones the facts list, so 418 / 419 cannot vouch for it. No browser or HTTP library puts its own delimiter there: they pick a random one. Block from the start (CLAUDE.md §6: the marker is the evasion itself), edge 403 only: the ban is held per rule (HoldAutoblock, RULE_420 = 0), so it runs late, last but for 613: a rule that names a payload keeps the headline. No exempt endpoint: a plugin zip or a snippet save has no such line either. An older cfm-edge does not write the key: not reported.
-  -- Log (WARN, at most one a minute per rule) a hit of a body-PHP rule
-  -- (det.BODY_FACTS_PREFILTER_RULES) on a body whose facts hold no marker:
-  -- what skipping the Lua body scan on clean facts would miss. Measurement
-  -- only (cfm.lua, body_facts_prefilter_miss).
-  body_facts_prefilter_log = true,
   -- rule_upload_archive_php (414): PHP webshell compressed inside an uploaded .zip (ZIP entry name scan). Scoped to Joomla asset uploads (option=com_ + task=asset.upload), where a php-bearing zip is never legitimate → safe to block.
   -- rule_script_obfuscation (405): raw POST-body PHP/JS obfuscation scorer
   -- rule_upload_obfuscation (403): multipart uploaded file content obfuscation scorer. Block since 2026-12-29 (~190 distinct requests behind 303, no visitor), ban held.
@@ -420,7 +413,7 @@ local CFG = {
 
   -- ── Phase 1 — W4 polyglot upload (logonly rollout) ───────────────────────
   -- Source: docs/waf.md "Detector phases" §Phase 1 (W4). Distinct from rule
-  -- 402 (detect_upload_content) which substring-scans the entire raw
+  -- 402, which looks through the start of the raw
   -- multipart body — W4 parses parts and checks the first 64 bytes of any
   -- image-typed / image-extension part for PHP/script openers (ASP/JSP
   -- dropped 2026-11-01: `<%` occurs by chance in ~1 in 1 000 real images).
@@ -447,9 +440,9 @@ local CFG = {
                                                  --  legit content (a form body is url-encoded in its entirety; editors
                                                  --  HTML-escape; Go/JS JSON escapes `<`), so they FP-challenged real
                                                  --  comment/forum/API POSTs, and marker-bearing payloads in them are already
-                                                 --  caught by the PHP webshell-body scorer (rule 404 detect_php_webshell_body),
-                                                 --  which normalize()-url-decodes the body and scores <?php+exec-marker+
-                                                 --  superglobal at challenge. `\x3c` is NOT a `%xx` escape so normalize() never
+                                                 --  caught by the PHP webshell-body scorer (rule 404),
+                                                 --  which url-decodes the body and scores <?php+exec-marker+
+                                                 --  superglobal at challenge. `\x3c` is NOT a `%xx` escape so that decoding never
                                                  --  unwraps it — so 404 never sees a bare hex opener; 437 is its only coverage
                                                  --  for a MARKERLESS hex opener, attack-shaped with ~zero FP. `challenge`
                                                  --  preserves+replays the POST. (logonly→challenge 2026-06-25; narrowed F16.)
@@ -521,11 +514,9 @@ local CFG = {
 
   -- Body scan budget, keyed by request Content-Type. How much of a body the rules on the
   -- query and the body read (sqli, php wrappers, ssrf, js proto, log4shell, superglobal, c2,
-  -- php object injection …: cfm-edge's engine, told it with each request, and the CVE rules
-  -- here via get_norm_ab()) is the entry
-  -- that matches the request's Content-Type. cap() enforces the byte
-  -- ceiling per call, so a single huge body cannot starve the worker —
-  -- work scales with the budget, not the request size.
+  -- php object injection …, some CVEs: cfm-edge's engine, told it with each request) is the
+  -- entry that matches the request's Content-Type, so a single huge body cannot starve the
+  -- worker: work scales with the budget, not the request size.
   --
   -- INVARIANT (audit F08): cfm.lua's `waf_body_max_len` — the cap on how many
   -- body bytes are read and handed to the WAF — must be >= the LARGEST value
@@ -542,34 +533,13 @@ local CFG = {
 
   -- Scan cap of the detectors here that read the start of a query or of a body
   -- without its Content-Type. The body-aware ones prefer body_scan_budget above
-  -- via util.body_budget(headers); the query next to a body has uri_scan_len below.
+  -- via util.body_budget(headers).
   max_scan_len      = 2048,
 
-  -- Request-line scan budget: how much of a query get_norm_ab() reads (cfm-edge's engine
-  -- reads so much of the path and of the query each, whatever is written here), so
-  -- query padding can't push a payload
-  -- past the cap before any detector runs (audit F30). Set to the urlencoded
-  -- POST-body budget: these same detectors already scan bodies to that depth, so
-  -- this introduces no new false-positive class, and a normal short URI pays
-  -- nothing (cap() only bounds; work scales with the actual length). Not raised
-  -- to the full large_client_header_buffers ceiling (64k) on purpose: the extra
-  -- coverage isn't worth the per-request CPU / FP surface on very large requests
-  -- for a low-severity defence-in-depth gap.
+  -- How much of the path and of the query cfm-edge's engine reads, each, for most of the rules
+  -- on them, whatever is written here (audit F30: more padding than that hides a payload). No
+  -- rule here reads it any more.
   uri_scan_len      = 8192,
-
-  -- Raw PHP webshell body scanner tuning
-  php_webshell_max_scan_len = 2048,
-  php_webshell_min_score    = 5,
-  -- Rule 417's window: the whole body the edge reads for the WAF
-  -- (waf_body_max_len, 32 KB by default), not 404's 2 KB head.
-  php_webshell_deep_scan_len = 32768,
-
-  -- Obfuscation scorers (script body + upload file content)
-  script_obfuscation_max_scan_len = 8192,
-  script_obfuscation_min_score    = 6,
-
-  upload_obfuscation_max_scan_len = 8192,
-  upload_obfuscation_min_score    = 6,
 
   -- Bad UA scorer tuning
   -- Signals and their point values (all accumulate):
@@ -600,15 +570,14 @@ local CFG = {
   -- off`, a rule it did not load or report) and on the few
   -- requests that are compared all the same. "shadow": both run, the Lua decides, a
   -- disagreement is logged kind=waf_parity. "lua": this file alone.
-  -- NATIVE: stage 3 since 2026-12-28 (all 133 rules at native on the 8 nodes that night).
+  -- NATIVE: stage 3 since 2026-12-28 (all of them at native on the 8 nodes that night).
   -- 427, 428, 441 to 443 and 614 were made for the engine and have no Lua: "lua" switches them off.
-  -- The Lua of native_req.ALONE's rules is gone (since 2026-12-29; edge-native/0008, 0010 and 0011):
-  -- the engine decides them whatever is written here, and reads as far as it ships to read,
-  -- whatever max_scan_len and uri_scan_len say.
-  -- What stays the Lua's of a rule at "native": the gates that only the host can answer (the
-  -- RULES of cfm_waf_native_request.lua; 415's two waivers, so its hits are the Lua's), the
-  -- order, modes, excludes and bans. 426 reads each uploaded file whole: past the first 32 KB
-  -- only the engine does; "lua" here switches that off.
+  -- The Lua of native_req.ALONE's rules is gone (since 2026-12-29; edge-native/0008 and 0010 to
+  -- 0013): the engine decides them whatever is written here, and reads as far as it ships to
+  -- read, whatever max_scan_len and uri_scan_len say. What is left to switch are the rules that
+  -- count: 501, 502 and 512.
+  -- What stays in Lua of a rule at "native": the gates that only the host can answer (the
+  -- RULES of cfm_waf_native_request.lua; 415's two waivers), the order, modes, excludes and bans.
   native_source = {},
 
   -- Rule 416 on a body labelled multipart (tag _MULTIPART): a raw PHP file
@@ -631,31 +600,22 @@ for id, r in pairs(MODES) do CFG[r.name], CFG.native_source[id] = r.mode, "nativ
 -- is present but fails to load (syntax error) or returns no table used to be
 -- skipped silently, leaving the operator believing a rule was overridden.
 --
--- NATIVE_LIMITS: what the Lua twins of configs/cfm-waf.rules read and score by. The
--- engine has the shipped values in that file, so "native" holds only with those: on
--- a node that sets another one, its rules at "native" are compared as in shadow and
--- the Lua decides (else a wider window or a lower score would be lost in silence).
--- Not those of cfm_waf_native_request.lua: it takes only the rules back that read to
--- the length that was changed. NATIVE_BODY is for all of them.
--- 415's budget is upload_content_deep_compared's to check.
-local NATIVE_LIMITS = { "max_scan_len", "php_webshell_max_scan_len", "php_webshell_min_score",
-  "php_webshell_deep_scan_len", "script_obfuscation_max_scan_len", "script_obfuscation_min_score",
-  "upload_obfuscation_max_scan_len", "upload_obfuscation_min_score" }
+-- NATIVE_BODY: how much of a body the engine takes for what the Lua has. On a node that gives
+-- the Lua another length (CFM_WAF_BODY_MAX_LEN), a rule at "native" that still has its Lua is
+-- compared as in shadow and the Lua decides. (Of another uri_scan_len or max_scan_len,
+-- cfm_waf_native_request.lua takes only the rules back that read to it.)
 -- The rules only the engine has: no Lua stands behind them, and none can decide.
 local NATIVE_ALONE = { 427, 428, 441, 442, 443, 614 }
 local IS_ALONE = {}
 for _, id in ipairs(NATIVE_ALONE) do IS_ALONE[id] = true end
 _M.NATIVE_ALONE = NATIVE_ALONE -- cfm-edge's tools/waf-bench.sh: nothing to compare
-local NATIVE_BODY = 32768 -- and the bytes of a body the Lua gets (CFM_WAF_BODY_MAX_LEN)
-_M._native_limits = NATIVE_LIMITS -- for tests
+local NATIVE_BODY = 32768
 do
-  local shipped = {}
-  for _, k in ipairs(NATIVE_LIMITS) do shipped[k] = CFG[k] end
   local ok, usercfg = pcall(require, "cfm_waf_config")
   if ok and type(usercfg) == "table" then
     for k, v in pairs(usercfg) do
       if k == "native_source" and type(v) == "table" then
-        -- by rule: `native_source = { [434] = "native" }` moves that one and leaves
+        -- by rule: `native_source = { [501] = "shadow" }` moves that one and leaves
         -- the others where they ship
         for id, src in pairs(v) do
           if native_req.ALONE[id] then
@@ -698,22 +658,16 @@ do
     end
   end
 
-  local other, all
-  for _, k in ipairs(NATIVE_LIMITS) do
-    if tonumber(CFG[k]) ~= shipped[k] then other = k .. " = " .. tostring(CFG[k]) .. ", not " .. shipped[k] end
-  end
-  if det.BODY_CUT ~= NATIVE_BODY then
-    other, all = "CFM_WAF_BODY_MAX_LEN = " .. tostring(det.BODY_CUT) .. ", not " .. NATIVE_BODY, true
-  end
-  if other and type(CFG.native_source) == "table" then
+  if det.BODY_CUT ~= NATIVE_BODY and type(CFG.native_source) == "table" then
     local n = 0
     for id, src in pairs(CFG.native_source) do
-      if src == "native" and not IS_ALONE[id] and not native_req.ALONE[id] and (all or not native_req.RULES[id]) then
+      if src == "native" and not IS_ALONE[id] and not native_req.ALONE[id] then
         CFG.native_source[id] = "shadow"; n = n + 1
       end
     end
     if n > 0 and ngx and ngx.log then
-      ngx.log(ngx.ERR, "[cfm_waf] native_source: ", n, " rule(s) at native kept in shadow, the Lua decides: ", other)
+      ngx.log(ngx.ERR, "[cfm_waf] native_source: ", n, " rule(s) at native kept in shadow, the Lua decides: ",
+        "CFM_WAF_BODY_MAX_LEN = ", tostring(det.BODY_CUT), ", not ", NATIVE_BODY)
     end
   end
 end
@@ -1057,23 +1011,16 @@ end
 -- ─────────────────────────────────────────────────────────────────────────────
 -- cfm-edge's ngx_cfm writes one line per request whose body it read whole:
 --   v=1 set=<12 hex> done=1 [nr=<id>,…] <id>:<tag>;t=<target>[;k=<name>];o=<n>;past=<0|1> …
--- nr= (engine 2) names the rules whose input the engine did not have on this
--- request (cfm_body off, its budget spent): not reported, the Lua twin
--- decides those, and only those. past=1 is a match past the window the Lua
--- reads: another answer than the rule's own, so it is counted and never taken
--- for a hit of the rule (its ban would be armed by bytes its twin never saw).
--- Rule 426 is the exception: made to read files whole, it takes both.
+-- It is the only answer of every rule on a body's bytes (native_req.ALONE and NATIVE_ALONE).
+-- nr= names the rules whose input the engine did not have on this request (cfm_body off, its
+-- budget spent, a body that can be read in two ways): not reported. 614 speaks for those that
+-- the request brought about, native_silent counts the others. past=1 is a match past the
+-- first 32 KB, which only the rules made to read further have (426, 427, 428, 441 to 443).
 -- No line (an older cfm-edge, no cfm_waf_rules drop-in, a body not read or
 -- cut short) is "not reported", never clean. A hit counts only for a rule
 -- this worker's own set loaded (cfm_waf_loaded_v1 with the line's set=). Of a POST put
 -- back after a challenge the variable describes nothing (ngx.req.set_body_data goes past
 -- nginx's body filter): its line is native_replay's.
---
--- Shadow is measured, not only its disagreements: every comparison counts
--- (agree / differ, and each reason the engine could not answer), and each
--- worker writes one [cfm_waf] kind=waf_parity_summary line per rule per
--- PARITY_WINDOW seconds in which it compared or skipped anything. Zero
--- disagreement lines with zero `compared` is no evidence (NATIVE-WAF.md).
 
 local native = { tried = false, loaded = nil, version = nil }
 
@@ -1097,7 +1044,7 @@ end
 
 -- The line parsed: { set = "…", hits = { [id] = { tag =, t =, k = <a part's or
 -- a header's name, escaped by the module, or nil>, o = <offset> } }, past = {the
--- same, for past=1}, nr = { [id] = true } }, or nil, why. Strict: a token
+-- same, for past=1}, nr = { [id] = true }, any = <a hit on either side> }, or nil, why. Strict: a token
 -- after `done=1` that is not the module's grammar makes the whole line
 -- "malformed" (a newer format this reader does not know is not reported,
 -- never a miss). So does an id twice on the same side of the window, an nr=
@@ -1109,7 +1056,7 @@ local function native_parse(line)
   local set, rest = line:match("^v=1 set=(%x%x%x%x%x%x%x%x%x%x%x%x) done=1(.*)$")
   if not set then return nil, "not_done" end
   local hits, past, nr = {}, {}, {}
-  local first = true
+  local first, any = true, false
   for tok in rest:gmatch("%S+") do
     local list = first and tok:match("^nr=(%d[%d,]*)$")
     first = false
@@ -1126,17 +1073,16 @@ local function native_parse(line)
       local n = tonumber(id)
       local side = kv:sub(-1) == "1" and past or hits
       if side[n] or (side == hits and nr[n]) then return nil, "malformed" end
+      any = true
       side[n] = { tag = tag, t = t, k = kv:match("^k=([^;]*);"), o = tonumber(kv:match("o=(%d+);past=[01]$")) }
     end
   end
-  return { set = set, hits = hits, past = past, nr = nr }
+  return { set = set, hits = hits, past = past, nr = nr, any = any }
 end
 _M.native_parse = native_parse
 
--- The last line and what native_parse said of it. Every rule of a request reads
--- the same line, and a clean request's is the same from one to the next: parsed
--- for each rule, 15 rules cost a login about 0.02 ms more (2026-12-25), and each
--- new rule would add to it. Nobody may write to the table it answers.
+-- The last line and what native_parse said of it: a clean request's is the same from one to the
+-- next. Nobody may write to the table it answers.
 local parsed = { line = nil, p = nil, why = nil }
 local function native_line(line)
   if line == nil or line ~= parsed.line then
@@ -1145,24 +1091,18 @@ local function native_line(line)
   end
   return parsed.p, parsed.why
 end
--- a function of its own: no closure per rule and request
 local function native_read() return ngx.var.cfm_waf_hits end
 
--- What the engine says of rule `id`, of a line already read (`p`, or nil and `why`):
--- "hit", tag | "miss", nil | nil, why (the Lua twin decides); a third value, the tag
--- of a match past the window (past=1), which is neither, and a fourth, that match
--- whole.
-local function native_answer(id, p, why, loaded)
-  if not p then return nil, why end
-  loaded = loaded or native_ffi()
-  if not loaded then return nil, "no_ffi" end
-  if loaded(p.set, #p.set, id) ~= 1 then return nil, "not_loaded" end
-  local h, f = p.hits[id], p.past[id]
-  local far = f and f.tag
-  if p.nr[id] then return nil, "nr", far, f end
-  if h then return "hit", h.tag, far, f end
-  return "miss", nil, far, f
+-- A line's hits, by rule: in the first 32 KB, and past them. Those of a rule that this worker's
+-- set did not load are none.
+local function native_hits(p)
+  if not p.any then return p.hits, p.past end
+  local loaded, hits, past = native_ffi(), {}, {}
+  for id, h in pairs(loaded and p.hits or {}) do if loaded(p.set, #p.set, id) == 1 then hits[id] = h end end
+  for id, h in pairs(loaded and p.past or {}) do if loaded(p.set, #p.set, id) == 1 then past[id] = h end end
+  return hits, past
 end
+_M.native_hits = native_hits -- for tests
 
 -- A POST that cfm.lua kept while its visitor solved a challenge, and puts back
 -- (ngx.req.set_body_data): it never passed nginx's body filter, so $cfm_waf_hits and
@@ -1170,7 +1110,7 @@ end
 -- engine reads it here in one call (cfm-edge engine 16, cfm_waf_body_v1). cfm.lua calls this once the request has the
 -- POST's method and Content-Type, with all of its body, and before check(). Returns its
 -- $cfm_body_facts line; its $cfm_waf_hits line is native_now's. nil: not reported (an older
--- cfm-edge, cfm_body off, a call that failed), and for the hits the Lua twins decide.
+-- cfm-edge, cfm_body off, a call that failed).
 local replay = { tried = false }
 function _M.native_replay(body)
   if not (ngx and ngx.ctx) then return nil end
@@ -1203,25 +1143,16 @@ function _M.native_replay(body)
 end
 _M._replay = replay -- for tests
 
--- This request's line, parsed, or nil, why. `line` is a seam for tests.
-local function native_now(line)
+-- This request's line, parsed, or nil, why.
+local function native_now()
   if ngx and ngx.ctx and ngx.ctx.cfm_resumed_post then
     if ngx.ctx.cfm_waf_replay == nil then return nil, "resumed" end
     return native_line(ngx.ctx.cfm_waf_replay)
   end
-  if line == nil and ngx and ngx.var then
-    local ok, v = pcall(native_read)
-    line = ok and v or nil
-  end
-  return native_line(line)
+  local ok, v = pcall(native_read)
+  return native_line(ok and v or nil)
 end
-
--- The same for one rule, read afresh; for tests, like `line` and `loaded`.
-local function native_verdict(id, line, loaded)
-  local p, why = native_now(line)
-  return native_answer(id, p, why, loaded)
-end
-_M.native_verdict = native_verdict
+_M.native_now = native_now -- for tests
 
 -- For 614: whether a hit of rule `id` does anything on this node: its mode, or that of one of
 -- its tags, is a challenge or a block, and the engine is the one to ask.
@@ -1273,7 +1204,7 @@ end
 --   rules    rules it did not report: `cfm_body off`, or given up after three faults
 --   request  the call for a request's rules failed, or knew no answer
 --   gave_up  this worker does not make that call any more (MAX_ERRORS), or never could
--- Today the rule's Lua twin decides there; where it is gone, nobody does.
+-- The Lua twin of 501, 502 and 512 decides there; for every other rule nobody does.
 local SILENT = { "body", "rules", "request", "gave_up" }
 local function silent_key(what, hour) return "wafsilent|" .. what .. "|" .. hour end
 local function native_silent(what, why, host, uri)
@@ -1306,7 +1237,6 @@ end
 -- how the Lua read this request (why=, last on the line): run only for a line
 -- that is written, and a fault in it costs the token, never the request.
 local PARITY_MAX = 30
-local PARITY_WINDOW = 300
 local parity = { minute = -1, n = {} }
 local function native_parity(id, lua_tag, native_tag, host, uri, why, body, headers, src)
   local m = math.floor((ngx and ngx.now and ngx.now() or 0) / 60)
@@ -1327,147 +1257,12 @@ local function native_parity(id, lua_tag, native_tag, host, uri, why, body, head
   end
 end
 
--- The rules on a request and the start of its body: one call and one comparison for all.
+-- The rules on a request and the start of its body: one call, and one comparison of those with a Lua.
 native_req.init(CFG, det, util, native_parity, native_clean, native_silent)
 
--- Per worker, per rule: what shadow compared in the current window.
-local summary = { window = -1, by_id = {} }
--- agree + differ = compared; both_hit + lua_only + native_only are its
--- requests with a hit on either side (two misses agree too, and say nothing of
--- a hit). nr: the engine did not have the rule's input. past: matches past the
--- window, never compared. lua_skipped: at "native", the requests the engine called
--- clean and the Lua was not run for; there `compared` holds the rest, every hit
--- and the sample. Of NATIVE_ALONE nothing is compared: native_only is their matches in the
--- window, past those behind it. A new key goes last (readers grep the line).
-local SUMMARY_KEYS = { "compared", "agree", "differ", "no_line", "not_done", "not_loaded",
-                       "no_ffi", "resumed", "malformed", "nr", "both_hit", "lua_only",
-                       "native_only", "past", "lua_skipped" }
-local function native_flush(w)
-  for id, c in pairs(summary.by_id) do
-    local parts = {}
-    for _, k in ipairs(SUMMARY_KEYS) do parts[#parts + 1] = k .. "=" .. (c[k] or 0) end
-    if ngx and ngx.log then
-      ngx.log(ngx.WARN, "[cfm_waf] kind=waf_parity_summary v=1 rule=", id, " window=", PARITY_WINDOW,
-        " start=", summary.window * PARITY_WINDOW, " ", table.concat(parts, " "))
-    end
-  end
-  summary.window, summary.by_id = w, {}
-end
-local function native_count(id, key)
-  local c = summary.by_id[id]
-  if not c then c = {}; summary.by_id[id] = c end
-  c[key] = (c[key] or 0) + 1
-end
-_M._native_summary = summary
-
--- What native_decide read last, and for whom: the check() with this table of
--- headers. check() clears it when it starts, and another one that runs in between
--- has a table of its own, so an answer never reaches a request it is not of.
--- Read for each rule ($cfm_waf_hits, ngx.ctx, the clock), 18 rules cost a login
--- 0.01 to 0.02 ms more (2026-12-25).
-local current = { headers = nil, p = nil, why = nil }
-local function native_request(headers)
-  if headers == nil or headers ~= current.headers then
-    local w = math.floor((ngx and ngx.now and ngx.now() or 0) / PARITY_WINDOW)
-    if w ~= summary.window then native_flush(w) end
-    current.p, current.why = native_now()
-    current.headers = headers
-  end
-  return current.p, current.why
-end
-
--- At "native" the engine is asked first, and its clean answer is the rule's: true =
--- the caller does not run the Lua twin, which is where the time goes. False is
--- everything else, and the caller goes on as in shadow (the twin, then
--- native_decide): the rule is not at "native", its answer is not used (`skipped`),
--- the engine cannot answer, it has a hit (inside the window or past it), or this
--- is the one in NATIVE_SAMPLE that is compared all the same. So a hit of the
--- engine always meets the Lua's, and a miss of its own shows in the sample.
--- `id2`, `skipped2`: a second rule of the same detector, clean only together.
-local NATIVE_SAMPLE = 64
-local native_tick = {}
--- A rule that only the engine has (NATIVE_ALONE): its hit in the window and past it, or nil.
--- Without the engine there is no such rule.
-local function native_alone(id, headers, skipped)
-  local src = CFG.native_source
-  if type(src) ~= "table" or src[id] == "lua" or skipped then return nil end
-  local p, unread = native_request(headers)
-  local v, tag, far, past = native_answer(id, p, unread)
-  if v == nil then native_count(id, tag) elseif v == "hit" then native_count(id, "native_only") end
-  if far then native_count(id, "past") end
-  return v == "hit" and p.hits[id] or nil, far and past or nil
-end
-local function native_says_clean(id, headers, skipped, id2, skipped2)
-  local src = CFG.native_source
-  if type(src) ~= "table" or src[id] ~= "native" or skipped then return false end
-  if id2 and (src[id2] ~= "native" or skipped2) then return false end
-  local p, unread = native_request(headers)
-  local v, _, far = native_answer(id, p, unread)
-  if v ~= "miss" or far then return false end
-  if id2 then
-    v, _, far = native_answer(id2, p, unread)
-    if v ~= "miss" or far then return false end
-  end
-  -- starts at the rule's own number: the samples of several rules do not all fall
-  -- on one request
-  local n = (native_tick[id] or id) + 1
-  native_tick[id] = n
-  if n % NATIVE_SAMPLE == 0 then return false end
-  native_count(id, "lua_skipped")
-  if id2 then native_count(id2, "lua_skipped") end
-  return true
-end
-
--- The rule's tag as the source switch says. `lua_tag` is the Lua twin's
--- answer (nil = no hit); `to_tag(kind, headers)` turns the engine's tag into the
--- same shape (a module-level function: no closure per request). `skipped`:
--- the vhost excludes this rule or runs critical_only, so its answer is not
--- used and nothing is compared. `why`, `body`: native_parity's. Returns the tag
--- that decides, and the engine's match past the window or nil: only a rule made
--- for it (426) may read that one.
-local function native_decide(id, lua_tag, to_tag, headers, host, uri, skipped, why, body)
-  local src = type(CFG.native_source) == "table" and CFG.native_source[id] or "lua"
-  if src ~= "shadow" and src ~= "native" then return lua_tag end
-  if skipped then return lua_tag end
-  local p, unread = native_request(headers)
-  local v, tag, far, past = native_answer(id, p, unread)
-  if far then native_count(id, "past") end
-  if v == nil then
-    native_count(id, tag)
-    return lua_tag, past
-  end
-  local ntag = (v == "hit") and to_tag(tag, headers) or nil
-  native_count(id, "compared")
-  native_count(id, ntag == lua_tag and "agree" or "differ")
-  if ntag or lua_tag then
-    native_count(id, (ntag and lua_tag) and "both_hit" or (lua_tag and "lua_only" or "native_only"))
-  end
-  if ntag ~= lua_tag then native_parity(id, lua_tag, ntag, host, uri, why, body, headers, src) end
-  if src == "native" then return ntag, past end
-  return lua_tag, past
-end
-_M.native_decide = native_decide
-_M._native_sample, _M._native_tick = NATIVE_SAMPLE, native_tick -- for tests
-
--- Rule 416's engine tag (the kind) plus the Lua's Content-Type class.
-local function native_tag_416(kind, headers)
-  return kind .. "_" .. det.php_file_body_class(headers)
-end
--- Rule 402's engine tag is the Lua's own, and so are those of 404, 412, 417 (its
--- caller adds DEEP_), 426, 431, 434 and 436 to 439. For 401 and 414 the caller
--- compares the kind of name (det.upload_filename_kind, det.upload_archive_kind).
-local function native_tag_same(tag) return tag end
--- Rule 415's, where the Lua blocks on a short tag that only chance put there: the
--- engine has a tag of its own for one. Where the Lua blocks on code, that tag is
--- a disagreement: the engine missed the code. The other way round is an agreement
--- and proves nothing about the chance test: the Lua stops at the first file, and
--- the engine's code may be a later one's.
-local function native_tag_415(tag)
-  return tag == "UPLOAD_PHP_TAG_CHANCE" and "UPLOAD_PHP_TAG_DEEP" or tag
-end
 -- Rules 403 and 405: the engine says OBFUSCATED_<4 hex digits>, a bit for each
--- signal; the Lua names them and adds their points (score_obfuscation_blob, whose
--- order this is). Bit 0 first. A tag it cannot read stays as it is: a disagreement.
+-- signal, bit 0 first; the log names them and says what their points add up to
+-- (cfm-edge modules/cfm_waf/src/score.rs). A tag it cannot read stays as it is.
 local OBF_SIGNALS = {
   { "LONG_B64", 2 }, { "B64_600", 1 }, { "BASE64_DECODE", 2 }, { "GZ", 2 }, { "ROT13", 1 },
   { "HEX2BIN", 2 }, { "PREG_EVAL", 3 }, { "CHR_STORM", 2 }, { "ATOB", 2 }, { "NEW_FUNCTION", 3 },
@@ -1561,11 +1356,10 @@ local function check_impl(ctx, st)
   local ip      = ctx.ip      or ""
   local shdict  = ctx.shdict
   local headers = ctx.headers or {}
-  current.headers = nil
   local body    = ctx.body    or ""
   local cookie  = ctx.cookie  or ""
-  -- The RAW $request_uri (undecoded, dot segments intact), which rule 103
-  -- and some of the CVE rules read. nil when the caller does not pass it (the panel gate).
+  -- The RAW $request_uri (undecoded, dot segments intact), for 415's waivers and 418 (the
+  -- engine has it too, from ctx). nil when the caller does not pass it (the panel gate).
   local raw_uri = ctx.raw_uri
   -- skip_rule_ids: optional set { [rule_id] = true } of IDs to suppress.
   -- Populated by cfm.lua from the per-vhost waf-excludes snapshot when the
@@ -1591,9 +1385,17 @@ local function check_impl(ctx, st)
   -- spare[<rule id>]: the engine found nothing, and at "native" that answer is enough, so
   -- the rule's twin does not run (cfm_waf_native_request.lua). In shadow it is empty.
   -- said[<rule id>]: what the engine found, as the twin would say it, and that is the rule's
-  -- answer (nil: the twin's is asked; false, of rules with one twin: another of them hit).
+  -- answer (nil: the twin's is asked, of a rule that has one).
   local spare, said = native_req.NONE, native_req.NONE
   st.native, spare, said = native_req.ask(ctx)
+  -- And on the body's own bytes, read as they came: in_body[<rule id>] is a hit in the first
+  -- 32 KB ({ tag =, t =, k =, o = }), behind[<rule id>] one past them. The rules' only answer.
+  local line, no_line
+  local in_body, behind = native_req.NONE, native_req.NONE
+  if body ~= "" then
+    line, no_line = native_now()
+    if line then in_body, behind = native_hits(line) end
+  end
 
   -- One-shot gating bools so body/upload rules don't each lower(method) again.
   -- body_inspect_ok is the existing "POST + non-empty body" gate, hoisted.
@@ -1602,7 +1404,7 @@ local function check_impl(ctx, st)
   -- Authenticated WP plugin/theme installer (and Code Snippets REST) carry
   -- PHP-bearing uploads by design — a plugin/theme archive *is* PHP, often
   -- obfuscated. Reused below to exempt the upload-malware / webshell-content
-  -- scanners (401/402/403 and 431, 434, 436 and 439 of the backdoor family) so they don't
+  -- scanners (401 to 404, 415, 417 to 419 and 426, and 431, 434, 436 and 439 of the backdoor family) so they don't
   -- flag the PHP that is the upload's whole point. Declared up here (before
   -- any `goto done`) so those jumps don't cross its scope. (437/438 keep
   -- their own broader /wp-admin/ carve-out, with 438's pre-auth admin-ajax/
@@ -1613,50 +1415,6 @@ local function check_impl(ctx, st)
   -- / extension / backup `.zip` uploads (which contain PHP by design) are never
   -- matched. Computed once here alongside the other upload gates.
   local php_hostile_asset_upload = is_php_hostile_asset_upload(uri, args)
-
-  -- The query and the body as one normalized string (get_norm_ab), made on first use, for the
-  -- CVE rules.
-  local _norm_ab
-
-  -- The form fields PHP registers ($_GET, and $_POST for a POST), parsed
-  -- once and shared by the field-keyed CVE rules (10017, 10018/10019/10020).
-  local _php_fields
-  local function get_php_fields()
-    if not _php_fields then _php_fields = det.php_request_fields(m_lower, args, body, headers, det.PHP_FIELDS_WANT) end
-    return _php_fields
-  end
-
-  local function get_norm_ab()
-    if not _norm_ab then
-      local budget = util.body_budget(headers)
-      -- Cap args and body INDEPENDENTLY (each to the body budget) BEFORE the
-      -- concat. The old code did cap(args .. "&" .. body, budget) — args first —
-      -- so a query string padded to `budget` bytes evicted the POST body
-      -- entirely from this shared scan surface, and every rule that
-      -- reads it then missed a body-borne payload (audit F09). Capping each side
-      -- separately guarantees the body always gets its full budget; capping
-      -- before the concat also bounds the transient to ~2*budget without
-      -- materialising a large body first.
-      -- The query side gets the request-line budget (uri_scan_len) when that is
-      -- larger: on a GET (no Content-Type, the 2 KB "other" budget) 2 KB of
-      -- query padding pushed a payload past every rule reading
-      -- this surface; the query's own rules already read that deep.
-      local acap = budget
-      local ucap = util.uri_scan_cap()
-      if ucap > acap then acap = ucap end
-      -- A JSON body's printable \u00XX / \/ escapes are decoded (json_unescape_ascii):
-      -- `\u0027` is a quote to the app. JSON by media type or by shape (a body
-      -- that opens with { or [; an app may json_decode php://input whatever
-      -- the Content-Type says).
-      local b = cap(body or "", budget)
-      if b ~= "" and b:find("\\", 1, true) then
-        local ct = lower(util.header_string(headers["content-type"] or headers["Content-Type"]))
-        if ct:find("json", 1, true) or b:find("^%s*[%[{]") then b = util.json_unescape_ascii(b) end
-      end
-      _norm_ab = normalize(cap(args or "", acap) .. "&" .. b)
-    end
-    return _norm_ab
-  end
 
   -- ── Severity accumulator ───────────────────────────────────────────────
   -- Highest-severity-wins: every rule that matches calls record(); the
@@ -1738,67 +1496,41 @@ local function check_impl(ctx, st)
   -- every other rule: a request that is ALSO built to trip another block
   -- keeps this one's headline and ban. The length-less leg (10022) runs late,
   -- with 10019.
-  do
+  if said[10021] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_php_multipart_oom, "block")
-    if mode ~= "disabled" and not spare[10021] and body_inspect_ok then
-      local tag = said[10021]
-      if tag == nil then tag = det.detect_cve_php_multipart_oom(m_lower, body, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10021]), cfm_waf_native_request.lua.
-      st[10021] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_109618:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_oom) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_109618:PHP:" .. said[10021], ttl, mode, RULE_IDS.rule_cve_php_multipart_oom) then goto done end
   end
   -- PHP session upload progress (CVE-2026-109619), rule 10024: right after
   -- 10021 and for the same reason. A same-site Referer / Origin is logonly.
-  do
+  if said[10024] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_php_upload_progress, "block")
-    if mode ~= "disabled" and not spare[10024] and body_inspect_ok then
-      local tag = said[10024]
-      if tag == nil then tag = det.detect_cve_php_upload_progress(m_lower, body, headers, ctx.host) end
-      -- NATIVE: stage 3 (CFG.native_source[10024]), cfm_waf_native_request.lua.
-      st[10024] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_109619:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_upload_progress) then goto done end
-      end
+    if mode ~= "disabled" then
+      st[10024] = said[10024]
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CVE:CVE_2026_109619:PHP:" .. said[10024], ttl, mode, RULE_IDS.rule_cve_php_upload_progress) then goto done end
     end
   end
   -- Magento "PolyShell" unauth file upload (CVE-2026-48356), rule 10027: a
   -- cart item's custom option `file_info` writes a base64 file, any name and
   -- extension, to pub/media/custom_options/quote/ (orion, 2026-10-29: GIF+PHP
-  -- shells in ~106 KB of JSON). POST / PUT / PATCH, so not behind
-  -- body_inspect_ok; the upload rules (401/402) do not decode the base64.
+  -- shells in ~106 KB of JSON). POST / PUT / PATCH; the upload rules (401/402) do not decode
+  -- the base64.
   -- Right after 10024 and for the same reason (10005 may match an envelope's
   -- text).
-  do
+  if said[10027] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_magento_polyshell, "block")
-    if mode ~= "disabled" and not spare[10027] then
-      st.polyshell = st.polyshell or {}
-      local tag = said[10027]
-      if tag == nil then tag = det.detect_cve_magento_polyshell(uri, raw_uri, m_lower, args, body, headers, st.polyshell) end
-      -- NATIVE: stage 3 (CFG.native_source[10027]), cfm_waf_native_request.lua.
-      st[10027] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_polyshell) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. said[10027], ttl, mode, RULE_IDS.rule_cve_magento_polyshell) then goto done end
   end
 
   -- ── 0b) WordPress core "wp2shell" unauth RCE chain (CVE-2026-63030 + -60137) ─
   -- Two chained core bugs: a REST batch route-confusion (63030) that smuggles a
   -- raw GET past sanitisation, carrying a core SQLi (60137) in author_exclude.
-  -- Cheap-gated on the batch endpoint before materialising the normalized body;
-  -- each leg attributes its own CVE id. The gate is the route WordPress serves
+  -- Each leg attributes its own CVE id. On the route WordPress serves
   -- (path, query or POST-body rest_route; a GET under _method /
-  -- X-HTTP-Method-Override is a POST), not body_inspect_ok: a padded body the
-  -- edge did not hold whole is the OVERSIZE tag (antalaktica.gr, 2026-11-15,
+  -- X-HTTP-Method-Override is a POST); a padded body the
+  -- edge did not hold whole is the OVERSIZE tag (one site, 2026-11-15,
   -- 2.7-3.1 MB bodies), and a query-only batch has no body. In step 0, with
   -- 10021 / 10024 / 10027, so that no other block (10005 on revslider words in
   -- the padding) takes the headline.
@@ -1806,58 +1538,31 @@ local function check_impl(ctx, st)
   -- ban is held: a held block shadows armed ones (CLAUDE.md §6), so its block
   -- is deferred to the late group (st.wp2shell_oversize; at ::done:: if an
   -- earlier block ended the check), and recorded here only at a non-block mode.
-  do
+  if said[10011] or said[10042] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_wp2shell, "block")
     local mode_ov = rule_mode(CFG.rule_cve_wp2shell_oversize, "block")
-    -- NATIVE: stage 3 (CFG.native_source[10011] / [10042]), cfm_waf_native_request.lua.
-    if mode ~= "disabled" then st[10011] = false end
-    if mode_ov ~= "disabled" then st[10042] = false end
-    if (mode ~= "disabled" or mode_ov ~= "disabled") and not spare[10011]
-       and (said[10011] ~= nil or det.wp2shell_batch_request(m_lower, uri, args, body, headers, get_php_fields)) then
-      local unread = ctx.body_unread == true
-      local tag, core, ov = said[10011], nil, nil
-      if tag == nil then
-        local nab = get_norm_ab()
-        core = mode_ov ~= "disabled" and det.wp2shell_core_route(m_lower, uri, args, body, headers, get_php_fields)
-        tag = det.detect_cve_wp2shell(nab)
-          or det.detect_cve_wp2shell_shape(m_lower, args, body, headers, cookie, nab, unread, core)
-      elseif mode_ov ~= "disabled" then
-        -- the engine has an answer for each: 10042's stands where 10011 does not block
-        core = said[10042]
-        if core and not (tag and mode == "block") then ov = core end
-      end
-      if tag == "OVERSIZE" or tag == "OVERSIZE:WP_LOGGED_IN" then
-        ov, tag = tag, nil
-      elseif said[10011] == nil and tag and core and mode ~= "block" then
-        -- A marker 10011 does not block (disabled, logonly, challenge) must
-        -- not hide 10042's cut body: it stands alone.
-        ov = det.wp2shell_oversize(m_lower, args, body, headers, cookie, unread)
-      end
-      if tag and mode ~= "disabled" then st[10011], st.twin_hit = tag, true end
-      if ov then
-        st[10042], st.twin_hit = ov, true
-      elseif tag and core and mode == "block" then
-        st[10042] = 0 -- not asked: 10011 blocks this one
-      end
-      if tag and mode ~= "disabled" then
-        -- Burn-in tags (PATH_CONFUSION, NESTED) are recorded, never refused.
-        if det.WP2SHELL_BURNIN[tag] then mode = "logonly" end
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = (tag == "SQLI")
-          and "WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI"
-          or  ("WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. tag)
-        if record(reason, ttl, mode, RULE_IDS.rule_cve_wp2shell) then goto done end
-      end
-      if ov then
-        -- A cut body with a login cookie and a nonce is recorded, never refused.
-        local m = (ov == "OVERSIZE") and mode_ov or "logonly"
-        local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. ov
-        if m == "block" then
-          st.wp2shell_oversize = { reason = reason, ttl = ttl }
-        elseif record(reason, ttl, m, RULE_IDS.rule_cve_wp2shell_oversize) then
-          goto done
-        end
+    -- 10042's stands where 10011 does not block: a marker that is disabled, logged or
+    -- challenged must not hide the cut body.
+    local tag = said[10011]
+    local ov = mode_ov ~= "disabled" and not (tag and mode == "block") and said[10042]
+    if tag and mode ~= "disabled" then
+      -- Burn-in tags are recorded, never refused.
+      if tag == "PATH_CONFUSION" or tag == "NESTED" then mode = "logonly" end
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      local reason = (tag == "SQLI")
+        and "WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI"
+        or  ("WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. tag)
+      if record(reason, ttl, mode, RULE_IDS.rule_cve_wp2shell) then goto done end
+    end
+    if ov then
+      -- A cut body with a login cookie and a nonce (OVERSIZE:WP_LOGGED_IN) is recorded, never refused.
+      local m = (ov == "OVERSIZE") and mode_ov or "logonly"
+      local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      local reason = "WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_" .. ov
+      if m == "block" then
+        st.wp2shell_oversize = { reason = reason, ttl = ttl }
+      elseif record(reason, ttl, m, RULE_IDS.rule_cve_wp2shell_oversize) then
+        goto done
       end
     end
   end
@@ -1866,21 +1571,14 @@ local function check_impl(ctx, st)
   -- sits here with 10027. The token request (TOKEN) is only challenged, and is
   -- recorded at ::done::, like 334: as the headline it would turn a cleared
   -- client's 403 for a reverse shell in the same request into logonly.
-  do
+  if said[10045] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_yootheme_customizer, "block")
-    if mode ~= "disabled" and not spare[10045] then
-      local tag = said[10045]
-      if tag == nil then tag = det.detect_cve_yootheme_customizer(uri, m_lower, args, body, headers, cookie, get_norm_ab()) end
-      -- NATIVE: stage 3 (CFG.native_source[10045]), cfm_waf_native_request.lua.
-      st[10045] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if tag == "TOKEN" then
-          st.yootheme_token = (mode == "block") and "challenge_v2" or mode
-        elseif record("WAF_CVE:CVE_2026_154967:YOOTHEME:" .. tag, ttl, mode, RULE_IDS.rule_cve_yootheme_customizer) then
-          goto done
-        end
+    if mode ~= "disabled" then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if said[10045] == "TOKEN" then
+        st.yootheme_token = (mode == "block") and "challenge_v2" or mode
+      elseif record("WAF_CVE:CVE_2026_154967:YOOTHEME:" .. said[10045], ttl, mode, RULE_IDS.rule_cve_yootheme_customizer) then
+        goto done
       end
     end
   end
@@ -1888,24 +1586,11 @@ local function check_impl(ctx, st)
   -- Magento "CosmicSting" XXE (CVE-2024-34102), rule 10038: a `sourceData`
   -- key, an XML entity or external DTD, or a cut body in a web API call.
   -- Its ban is held, so its block is deferred (record()) and never ends the
-  -- check here. Shares 10027's per-request context.
-  do
+  -- check here.
+  if said[10038] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_magento_cosmicsting, "logonly")
-    if mode ~= "disabled" and not spare[10038] then
-      st.polyshell = st.polyshell or {}
-      local tag = said[10038]
-      if tag == nil then
-        tag = det.detect_cve_magento_cosmicsting(uri, raw_uri, m_lower, args, body, headers,
-          ctx.body_unread == true, st.polyshell)
-      end
-      -- NATIVE: stage 3 (CFG.native_source[10038]), cfm_waf_native_request.lua.
-      st[10038] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        record("WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_cosmicsting)
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_CVE:CVE_2024_34102:MAGENTO_COSMICSTING:" .. said[10038], ttl, mode, RULE_IDS.rule_cve_magento_cosmicsting) end
   end
 
   -- Magento "SessionReaper" (CVE-2025-54236), rule 10039: stage 1, the PHP
@@ -1913,7 +1598,7 @@ local function check_impl(ctx, st)
   -- `sess_` file name, a PHP object in a file part, a body cut past
   -- waf_body_max_len), or a `sess_` file holding an object on any route;
   -- stage 2, a `sessionConfig` name in a web API call's input
-  -- (SESSION_CONFIG; shares 10027's per-request context).
+  -- (SESSION_CONFIG).
   -- SESSION_FILE / OVERSIZE block (armed). SESSION_OBJECT / SESSION_CONFIG are
   -- rule 10041's, whose ban is held: a held block shadows armed ones (CLAUDE.md §6), so its
   -- block is deferred to the late group (st.sessionreaper_held; at ::done::
@@ -1921,37 +1606,20 @@ local function check_impl(ctx, st)
   -- also_rule_ids), and recorded here only at a non-block mode.
   -- OTHER_ROUTE (off the route) is rule 10040's, ban held, late with the held
   -- rules. It runs before rule 329, which blocks a plain upload.
-  do
+  if said[10039] or said[10041] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_magento_sessionreaper, "block")
     local mode_held = rule_mode(CFG.rule_cve_magento_sessionreaper_held, "block")
-    if (mode ~= "disabled" or mode_held ~= "disabled") and not spare[10039] then
-      local unread = ctx.body_unread == true
-      local tag = said[10039] or said[10041]
-      local asked = tag ~= nil
-      if not asked then tag = det.detect_cve_magento_sessionreaper(uri, m_lower, body, headers, unread) end
-      if tag == "OTHER_ROUTE" then tag = nil end  -- rule 10040's
-      if not tag and not asked then
-        st.polyshell = st.polyshell or {}
-        tag = det.detect_cve_magento_sessionreaper_api(uri, raw_uri, m_lower, args, body, headers, unread, st.polyshell)
-      end
-      -- NATIVE: stage 3 (CFG.native_source[10039] / [10041]), cfm_waf_native_request.lua.
-      local first = tag == "SESSION_FILE" or tag == "OVERSIZE"
-      if mode ~= "disabled" then st[10039] = first and tag or false end
-      if mode_held ~= "disabled" then st[10041] = not first and tag or false end
-      if tag then st.twin_hit = true end
-      local reason = tag and ("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag)
-      if first then
-        if mode ~= "disabled" then
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record(reason, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper) then goto done end
-        end
-      elseif tag and mode_held ~= "disabled" then
-        local ttl = (mode_held == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if mode_held == "block" then
-          st.sessionreaper_held = { reason = reason, ttl = ttl }
-        elseif record(reason, ttl, mode_held, RULE_IDS.rule_cve_magento_sessionreaper_held) then
-          goto done
-        end
+    local tag = said[10039] or said[10041] -- one of the two
+    local reason = "WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag
+    if said[10039] then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if mode ~= "disabled" and record(reason, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper) then goto done end
+    elseif mode_held ~= "disabled" then
+      local ttl = (mode_held == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if mode_held == "block" then
+        st.sessionreaper_held = { reason = reason, ttl = ttl }
+      elseif record(reason, ttl, mode_held, RULE_IDS.rule_cve_magento_sessionreaper_held) then
+        goto done
       end
     end
   end
@@ -1960,36 +1628,20 @@ local function check_impl(ctx, st)
   -- rule 10030: a request-field name or a JSON key, query and body (a JSON
   -- body on PUT / PATCH too: JSON:API and REST updates). Right after 10027
   -- (and 10038, which never ends the check) and for the same reason.
-  do
+  if said[10030] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_drupal_render_callback, "block")
-    if mode ~= "disabled" and not spare[10030] then
-      local tag = said[10030]
-      if tag == nil then tag = det.detect_cve_drupal_render_callback(m_lower, args, body, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10030]), cfm_waf_native_request.lua.
-      st[10030] = tag or false
-      if tag then
-        st.twin_hit = true
-        local cve = (tag == "REGION_CALLBACK") and "CVE_2026_108097" or "CVE_2018_7600"
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:" .. cve .. ":DRUPAL:" .. tag, ttl, mode, RULE_IDS.rule_cve_drupal_render_callback) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    local reason = (said[10030] == "REGION_CALLBACK")
+      and "WAF_CVE:CVE_2026_108097:DRUPAL:REGION_CALLBACK"
+      or  ("WAF_CVE:CVE_2018_7600:DRUPAL:" .. said[10030])
+    if mode ~= "disabled" and record(reason, ttl, mode, RULE_IDS.rule_cve_drupal_render_callback) then goto done end
   end
 
   -- The PHP2Shell tool by its request head, rule 10023.
-  do
+  if said[10023] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_php2shell_tool, "block")
-    if mode ~= "disabled" and not spare[10023] then
-      local tag = said[10023]
-      if tag == nil then tag = det.detect_cve_php2shell_tool(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10023]), cfm_waf_native_request.lua.
-      st[10023] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_109619:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php2shell_tool) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_109619:PHP:" .. said[10023], ttl, mode, RULE_IDS.rule_cve_php2shell_tool) then goto done end
   end
 
   -- ── 1) Bad User-Agent (scored) ──────────────────────────────────────────
@@ -2057,20 +1709,10 @@ local function check_impl(ctx, st)
   -- ── 3b) LiteSpeed Cache privesc (CVE-2024-28000): litespeed_hash/role cookie ─
   -- Cookie-based + all-methods (the brute-force is a GET to the REST API), so it
   -- runs here in the early header region, NOT in the POST-gated body block below.
-  do
+  if said[10004] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_litespeed_hash_privesc, "block")
-    if mode ~= "disabled" then st[10004] = false end
-    if mode ~= "disabled" and not spare[10004] and cookie ~= "" then
-      local tag = said[10004]
-      if tag == nil then tag = det.detect_cve_litespeed_privesc(cookie) end
-      -- NATIVE: stage 3 (CFG.native_source[10004]), cfm_waf_native_request.lua.
-      st[10004] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2024_28000:LITESPEED_CACHE:" .. tag, ttl, mode, RULE_IDS.rule_cve_litespeed_hash_privesc) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2024_28000:LITESPEED_CACHE:" .. said[10004], ttl, mode, RULE_IDS.rule_cve_litespeed_hash_privesc) then goto done end
   end
 
   -- ── 3b2) PixelYourSite stored XSS (CVE-2026-1844 / -1841 / -109987) ───────
@@ -2079,19 +1721,10 @@ local function check_impl(ctx, st)
   -- one is refused, before the Store API checkout that would plant it in an
   -- order. The session-copy legs (path, Referer host, utm_* query; 10026,
   -- ban held) run late with the held rules.
-  do
+  if said[10025] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_pixelyoursite_xss, "block")
-    if mode ~= "disabled" and not spare[10025] then
-      local tag = said[10025]
-      if tag == nil then tag = det.detect_cve_pixelyoursite_xss(cookie, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10025]), cfm_waf_native_request.lua.
-      st[10025] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_1844:PIXELYOURSITE:" .. tag, ttl, mode, RULE_IDS.rule_cve_pixelyoursite_xss) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_1844:PIXELYOURSITE:" .. said[10025], ttl, mode, RULE_IDS.rule_cve_pixelyoursite_xss) then goto done end
   end
 
   -- ── 3c) Slider Revolution virtual-patch (CVE-2015-1579 LFI + upload RCE) ────
@@ -2099,148 +1732,73 @@ local function check_impl(ctx, st)
   -- block-tier family, just before the LAST step) so the REVSLIDER:LFI
   -- attribution wins over a generic WAF_TRAVERSAL hit for the same request.
   -- Behavioural, all-methods.
-  do
+  if said[10005] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_revslider, "block")
-    if mode ~= "disabled" and not spare[10005] then
-      local tag = said[10005]
-      if tag == nil then tag = det.detect_cve_revslider(m_lower, args, body, cookie) end
-      -- NATIVE: stage 3 (CFG.native_source[10005]), cfm_waf_native_request.lua.
-      st[10005] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = (tag == "LFI")
-          and "WAF_CVE:CVE_2015_1579:REVSLIDER:LFI"
-          or  "WAF_CVE:REVSLIDER:PLUGIN_UPLOAD"
-        if record(reason, ttl, mode, RULE_IDS.rule_cve_revslider) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    local reason = (said[10005] == "LFI")
+      and "WAF_CVE:CVE_2015_1579:REVSLIDER:LFI"
+      or  "WAF_CVE:REVSLIDER:PLUGIN_UPLOAD"
+    if mode ~= "disabled" and record(reason, ttl, mode, RULE_IDS.rule_cve_revslider) then goto done end
   end
 
   -- ── 3d) W3 Total Cache mfunc RCE surface (CVE-2026-5032 UA + CVE-2025-9501) ─
   -- UA leg is all-methods; the mfunc leg is a POST to the comment endpoints.
-  do
+  if said[10006] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_w3tc, "block")
-    if mode ~= "disabled" and not spare[10006] then
-      local tag = said[10006]
-      if tag == nil then tag = det.detect_cve_w3tc(uri, m_lower, headers, body) end
-      -- NATIVE: stage 3 (CFG.native_source[10006]), cfm_waf_native_request.lua.
-      st[10006] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = (tag == "UA_TOKEN_LEAK")
-          and "WAF_CVE:CVE_2026_5032:W3TC:UA_TOKEN_LEAK"
-          or  "WAF_CVE:CVE_2025_9501:W3TC:MFUNC"
-        if record(reason, ttl, mode, RULE_IDS.rule_cve_w3tc) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    local reason = (said[10006] == "UA_TOKEN_LEAK")
+      and "WAF_CVE:CVE_2026_5032:W3TC:UA_TOKEN_LEAK"
+      or  "WAF_CVE:CVE_2025_9501:W3TC:MFUNC"
+    if mode ~= "disabled" and record(reason, ttl, mode, RULE_IDS.rule_cve_w3tc) then goto done end
   end
 
   -- ── 3e) Post SMTP unauth email-log disclosure (CVE-2025-11833/CVE-2023-6875) ─
-  -- UNAUTH-gated (the detector reads the cookie); all-methods.
-  do
+  -- Only without a WordPress login's cookie; all-methods.
+  if said[10007] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_post_smtp, "block")
-    if mode ~= "disabled" and not spare[10007] then
-      local tag = said[10007]
-      if tag == nil then tag = det.detect_cve_post_smtp(uri, args, cookie) end
-      -- NATIVE: stage 3 (CFG.native_source[10007]), cfm_waf_native_request.lua.
-      st[10007] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        record("WAF_CVE:CVE_2025_11833:POST_SMTP:" .. tag, ttl, mode, RULE_IDS.rule_cve_post_smtp)
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_CVE:CVE_2025_11833:POST_SMTP:" .. said[10007], ttl, mode, RULE_IDS.rule_cve_post_smtp) end
   end
 
   -- ── 3f) Avada / Fusion Builder unauth admin-ajax (CVE-2026-6279 RCE + 8713) ─
-  do
+  if said[10008] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_fusion_builder, "block")
-    if mode ~= "disabled" then st[10008] = false end
-    if mode ~= "disabled" and not spare[10008] and body_inspect_ok then
-      local tag = said[10008]
-      if tag == nil then tag = det.detect_cve_fusion_builder(uri, m_lower, args, body) end
-      -- NATIVE: stage 3 (CFG.native_source[10008]), cfm_waf_native_request.lua.
-      st[10008] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = (tag == "RCE")
-          and "WAF_CVE:CVE_2026_6279:FUSION_BUILDER:RCE"
-          or  "WAF_CVE:CVE_2026_8713:FUSION_BUILDER:FILE_DELETE"
-        if record(reason, ttl, mode, RULE_IDS.rule_cve_fusion_builder) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    local reason = (said[10008] == "RCE")
+      and "WAF_CVE:CVE_2026_6279:FUSION_BUILDER:RCE"
+      or  "WAF_CVE:CVE_2026_8713:FUSION_BUILDER:FILE_DELETE"
+    if mode ~= "disabled" and record(reason, ttl, mode, RULE_IDS.rule_cve_fusion_builder) then goto done end
   end
 
   -- ── 3g) Kirki unauth account takeover via password reset (CVE-2026-8206) ────
-  do
+  if said[10009] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_kirki_forgot_password, "block")
-    if mode ~= "disabled" then st[10009] = false end
-    if mode ~= "disabled" and not spare[10009] and body_inspect_ok then
-      local tag = said[10009]
-      if tag == nil then tag = det.detect_cve_kirki_forgot_password(uri, m_lower, args, body) end
-      -- NATIVE: stage 3 (CFG.native_source[10009]), cfm_waf_native_request.lua.
-      st[10009] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_8206:KIRKI:" .. tag, ttl, mode, RULE_IDS.rule_cve_kirki_forgot_password) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_8206:KIRKI:" .. said[10009], ttl, mode, RULE_IDS.rule_cve_kirki_forgot_password) then goto done end
   end
 
   -- ── 3h) Multi Uploader for Gravity Forms unauth upload->RCE (CVE-2025-23921) ─
-  do
+  if said[10010] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_gf_multi_uploader, "block")
-    if mode ~= "disabled" then st[10010] = false end
-    if mode ~= "disabled" and not spare[10010] and body_inspect_ok then
-      local tag = said[10010]
-      if tag == nil then tag = det.detect_cve_gf_multi_uploader(uri, m_lower, args, body) end
-      -- NATIVE: stage 3 (CFG.native_source[10010]), cfm_waf_native_request.lua.
-      st[10010] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2025_23921:GF_MULTI_UPLOADER:" .. tag, ttl, mode, RULE_IDS.rule_cve_gf_multi_uploader) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2025_23921:GF_MULTI_UPLOADER:" .. said[10010], ttl, mode, RULE_IDS.rule_cve_gf_multi_uploader) then goto done end
   end
 
   -- ── 3j) WooCommerce Payments unauth auth-bypass -> privesc (CVE-2023-28121) ──
   -- Header-based (X-WCPAY-Platform-Checkout-User is trusted as the user id); all
   -- methods / all paths, so it runs here in the early header region.
-  do
+  if said[10012] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_woocommerce_payments, "block")
-    if mode ~= "disabled" and not spare[10012] then
-      local tag = said[10012]
-      if tag == nil then tag = det.detect_cve_woocommerce_payments(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10012]), cfm_waf_native_request.lua.
-      st[10012] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2023_28121:WOOCOMMERCE_PAYMENTS:" .. tag, ttl, mode, RULE_IDS.rule_cve_woocommerce_payments) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2023_28121:WOOCOMMERCE_PAYMENTS:" .. said[10012], ttl, mode, RULE_IDS.rule_cve_woocommerce_payments) then goto done end
   end
 
   -- ── 3k) Gravity SMTP unauth sensitive-info exposure (CVE-2026-4020) ──────────
-  -- REST route + UNAUTH-gated (the detector reads the cookie); all methods.
-  do
+  -- REST route, only without a WordPress login's cookie; all methods.
+  if said[10013] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_gravity_smtp, "block")
-    if mode ~= "disabled" and not spare[10013] then
-      local tag = said[10013]
-      if tag == nil then tag = det.detect_cve_gravity_smtp(uri, args, cookie) end
-      -- NATIVE: stage 3 (CFG.native_source[10013]), cfm_waf_native_request.lua.
-      st[10013] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_4020:GRAVITY_SMTP:" .. tag, ttl, mode, RULE_IDS.rule_cve_gravity_smtp) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_4020:GRAVITY_SMTP:" .. said[10013], ttl, mode, RULE_IDS.rule_cve_gravity_smtp) then goto done end
   end
 
   -- ── 3l) SP Page Builder unauth arbitrary-upload -> RCE (CVE-2026-48908) ──────
@@ -2251,19 +1809,10 @@ local function check_impl(ctx, st)
   -- to this endpoint never carries a php-executable filename, a php entry inside a
   -- zip icon-pack, or raw php webshell content. (Body-budget caveat: a php entry
   -- past waf_body_max_len is ClamAV's backstop, not the WAF's — defence in depth.)
-  do
+  if said[10014] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_sppagebuilder_upload, "block")
-    if mode ~= "disabled" and not spare[10014] and body_inspect_ok then
-      local tag = said[10014]
-      if tag == nil then tag = det.detect_cve_sppagebuilder_upload(uri, m_lower, args, body, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10014]), cfm_waf_native_request.lua.
-      st[10014] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_48908:SPPAGEBUILDER:" .. tag, ttl, mode, RULE_IDS.rule_cve_sppagebuilder_upload) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_48908:SPPAGEBUILDER:" .. said[10014], ttl, mode, RULE_IDS.rule_cve_sppagebuilder_upload) then goto done end
   end
 
   -- (Rule 520, an SP Page Builder contact-form mail-relay detector, ran here
@@ -2368,7 +1917,7 @@ local function check_impl(ctx, st)
   -- "JS prototype pollution (303)" before traversal.)
 
   -- ── 15) Raw PHP webshell body (scored) ───────────────────────────────────
-  do
+  if in_body[404] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_php_webshell_body, "logonly")
     -- Not where code is what the request saves (Code Snippets' and String Locator's
     -- REST routes), as 417. For a logged-in visitor of wp-admin the rule's challenge, as
@@ -2377,182 +1926,79 @@ local function check_impl(ctx, st)
        and lower(cookie):find("wordpress_logged_in_", 1, true) then
       mode = "challenge_v2"
     end
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local head_tag
-      -- NATIVE: stage 3 (CFG.native_source[404]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_webshell_body
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          head_tag = native_decide(rid, det.detect_php_webshell_body(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_webshell_body_why, body)
-        end
-      end
-      -- 417 (late, below) reads the whole body only when the head scored
-      -- nothing, and a short body only where the head could not read it.
-      st.php_body_head_read = true
-      st.php_body_head_hit = head_tag ~= nil
-      if head_tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_PHP_WEBSHELL_BODY:" .. head_tag, ttl, mode, RULE_IDS.rule_php_webshell_body) then goto done end
-      end
+    if mode ~= "disabled" then
+      st.php_body_head_hit = true -- 417 (late, below) is the same score over the whole body
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_PHP_WEBSHELL_BODY:" .. in_body[404].tag, ttl, mode, RULE_IDS.rule_php_webshell_body) then goto done end
     end
   end
 
   -- ── 16) Script / JS obfuscation scorer (raw POST body) ───────────────────
-  do
+  if in_body[405] and body_inspect_ok then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_script_obfuscation, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[405]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_script_obfuscation
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_script_obfuscation(body, headers), native_tag_obf, headers, ctx.host, uri,
-            skipped, det.script_obfuscation_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_SCRIPT_OBFUSCATION:" .. tag, ttl, mode, RULE_IDS.rule_script_obfuscation) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_SCRIPT_OBFUSCATION:" .. native_tag_obf(in_body[405].tag), ttl, mode,
+         RULE_IDS.rule_script_obfuscation) then goto done end
   end
 
   -- ── CVE) Named-vulnerability fingerprints ────────────────────────────────
   -- Run BEFORE the generic upload rules (17/18) so the CVE reason wins
   -- attribution over WAF_UPLOAD_* for the same request. Exact shapes only.
-  do
+  if said[10001] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_simple_file_list_upload, "block")
-    if mode ~= "disabled" and not spare[10001] and body_inspect_ok then
-      local tag = said[10001]
-      if tag == nil then tag = det.detect_cve_simple_file_list_upload(uri, m_lower, args, body, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10001]), cfm_waf_native_request.lua.
-      st[10001] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        -- One detector covers CVE-2025-34085 AND CVE-2020-36847 (same plugin/
-        -- endpoints/exploit); the reason carries the campaign-primary CVE
-        -- (2025-34085). Per-CVE metadata (WAFRule.CVEs) can carry both later.
-        if record("WAF_CVE:CVE_2025_34085:SIMPLE_FILE_LIST:" .. tag, ttl, mode, RULE_IDS.rule_cve_simple_file_list_upload) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2025_34085:SIMPLE_FILE_LIST:" .. said[10001], ttl, mode, RULE_IDS.rule_cve_simple_file_list_upload) then goto done end
   end
 
-  do
+  if said[10002] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_joomla_jce_profile_import, "block")
-    if mode ~= "disabled" and not spare[10002] and body_inspect_ok then
-      local tag = said[10002]
-      if tag == nil then tag = det.detect_cve_joomla_jce_profile_import(uri, m_lower, args, body, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10002]), cfm_waf_native_request.lua.
-      st[10002] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_48907:JOOMLA_JCE:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_jce_profile_import) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_48907:JOOMLA_JCE:" .. said[10002], ttl, mode, RULE_IDS.rule_cve_joomla_jce_profile_import) then goto done end
   end
 
-  do
+  if said[10003] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_ninja_forms_fu_upload, "block")
-    if mode ~= "disabled" and not spare[10003] and body_inspect_ok then
-      local tag = said[10003]
-      if tag == nil then tag = det.detect_cve_ninja_forms_fu_upload(uri, m_lower, args, body, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10003]), cfm_waf_native_request.lua.
-      st[10003] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_0740:NINJA_FORMS:" .. tag, ttl, mode, RULE_IDS.rule_cve_ninja_forms_fu_upload) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_0740:NINJA_FORMS:" .. said[10003], ttl, mode, RULE_IDS.rule_cve_ninja_forms_fu_upload) then goto done end
   end
 
   -- Elementor Pro Forms unauth upload -> RCE (CVE-2026-32475). Runs BEFORE the
   -- generic upload rules (17/18) so the CVE reason wins attribution over
   -- WAF_UPLOAD_* for the same request.
-  do
+  if said[10016] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_elementor_pro_form_upload, "block")
-    if mode ~= "disabled" and not spare[10016] and body_inspect_ok then
-      local tag = said[10016]
-      if tag == nil then tag = det.detect_cve_elementor_pro_form_upload(uri, m_lower, args, body, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10016]), cfm_waf_native_request.lua.
-      st[10016] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_32475:ELEMENTOR_PRO:" .. tag, ttl, mode, RULE_IDS.rule_cve_elementor_pro_form_upload) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_32475:ELEMENTOR_PRO:" .. said[10016], ttl, mode, RULE_IDS.rule_cve_elementor_pro_form_upload) then goto done end
   end
 
   -- WordPress core page-template traversal (CVE-2026-87902) — the `pagename`
   -- query-var leg. Runs well before the traversal steps (101/103, last) so a
   -- `pagename=` traversal is attributed to the CVE, which is armed (ban + alert)
   -- where WAF_TRAVERSAL is held. All methods: WP takes pagename from GET or POST.
-  do
+  if said[10017] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_wp_pagename_traversal, "block")
-    if mode ~= "disabled" and not spare[10017] then
-      local tag = said[10017]
-      if tag == nil then tag = det.detect_cve_wp_pagename_traversal(uri, m_lower, args, body, headers, get_norm_ab(), get_php_fields) end
-      -- NATIVE: stage 3 (CFG.native_source[10017]), cfm_waf_native_request.lua.
-      st[10017] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_87902:WORDPRESS:" .. tag, ttl, mode, RULE_IDS.rule_cve_wp_pagename_traversal) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_87902:WORDPRESS:" .. said[10017], ttl, mode, RULE_IDS.rule_cve_wp_pagename_traversal) then goto done end
   end
 
   -- Fabrik list-filter eval (CVE-2026-67282), block since 2026-11-17.
   -- EVAL_ZERO is recorded logonly whatever the mode: `[eval]=0` is what
   -- Fabrik's own filter form posts, and it runs nothing.
-  do
+  if said[10029] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_fabrik_listfilter_eval, "logonly")
-    if mode ~= "disabled" and not spare[10029] then
-      local tag = said[10029]
-      if tag == nil then tag = det.detect_cve_fabrik_listfilter_eval(uri, m_lower, args, body, headers, get_norm_ab()) end
-      -- NATIVE: stage 3 (CFG.native_source[10029]), cfm_waf_native_request.lua.
-      st[10029] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_67282:FABRIK:" .. tag, ttl, mode, RULE_IDS.rule_cve_fabrik_listfilter_eval) then goto done end
-      end
+    if mode ~= "disabled" then
+      st[10029] = said[10029]
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CVE:CVE_2026_67282:FABRIK:" .. said[10029], ttl, mode, RULE_IDS.rule_cve_fabrik_listfilter_eval) then goto done end
     end
   end
 
   -- ── 17) Upload filename extension blacklist ───────────────────────────────
-  do
+  if in_body[401] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_upload_filename, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[401]), as 402 below. The
-      -- engine says what kind of name it is, the Lua the name too: the kinds are
-      -- compared, and the hit keeps the Lua's words where both say the same.
-      do
-        local rid = RULE_IDS.rule_upload_filename
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        local compared = det.upload_content_applies(headers)
-        if not (compared and native_says_clean(rid, headers, skipped)) then
-          tag = det.detect_upload_filename(body, headers)
-          if compared then
-            local kind = det.upload_filename_kind(tag)
-            local said = native_decide(rid, kind, native_tag_same, headers, ctx.host, uri,
-              skipped, det.upload_filename_why, body)
-            if said ~= kind then tag = said end
-          end
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_FNAME:" .. tag, ttl, mode, RULE_IDS.rule_upload_filename) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_FNAME:" .. det.upload_hit_words(in_body[401], body, headers), ttl, mode,
+         RULE_IDS.rule_upload_filename) then goto done end
   end
 
   -- ── 17b) Webshell PHP compressed inside an uploaded ZIP ───────────────────
@@ -2564,83 +2010,28 @@ local function check_impl(ctx, st)
   -- option=com_ requirement means WordPress/OpenCart/Magento/PrestaShop/Drupal
   -- can't match. See is_php_hostile_asset_upload. Runs at `block` (CFG): on these
   -- endpoints a PHP-bearing zip is unambiguously a webshell drop.
-  do
+  -- (cfm-edge's engine alone, native_req.ALONE: it reads the zips of every upload.)
+  if in_body[414] and body_inspect_ok and php_hostile_asset_upload then
     local mode = rule_mode(CFG.rule_upload_archive_php, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and php_hostile_asset_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[414]), as 401 above. The
-      -- engine reads every upload's zip: only here does its answer mean a webshell.
-      do
-        local rid = RULE_IDS.rule_upload_archive_php
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        local compared = det.upload_content_applies(headers)
-        if not (compared and native_says_clean(rid, headers, skipped)) then
-          tag = det.detect_upload_archive_php(body, headers)
-          if compared then
-            local kind = det.upload_archive_kind(tag)
-            local said = native_decide(rid, kind, native_tag_same, headers, ctx.host, uri,
-              skipped, det.upload_archive_php_why, body)
-            if said ~= kind then tag = said end
-          end
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_FNAME:" .. tag, ttl, mode, RULE_IDS.rule_upload_archive_php) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_FNAME:" .. det.upload_hit_words(in_body[414], body, headers), ttl, mode,
+         RULE_IDS.rule_upload_archive_php) then goto done end
   end
 
   -- ── 18) Upload content / webshell byte scan ───────────────────────────────
-  do
+  if in_body[402] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_upload_content, "logonly")
-    if mode ~= "disabled"
-       and body_inspect_ok
-       and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[402]): cfm-edge's engine
-      -- (engine 2) answers the same question from the same 2 KB, and from the
-      -- file parts its own scanner found. The Lua stands behind it (NATIVE-WAF.md). Only
-      -- a request past 402's Content-Type gate is compared: on any other both
-      -- say nothing, and that is no evidence.
-      do
-        local rid = RULE_IDS.rule_upload_content
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        local compared = det.upload_content_applies(headers)
-        if not (compared and native_says_clean(rid, headers, skipped)) then
-          tag = det.detect_upload_content(body, headers)
-          if compared then
-            tag = native_decide(rid, tag, native_tag_same, headers, ctx.host, uri,
-              skipped, det.upload_content_why, body)
-          end
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_CONTENT:" .. tag, ttl, mode, RULE_IDS.rule_upload_content) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_CONTENT:" .. in_body[402].tag, ttl, mode,
+         RULE_IDS.rule_upload_content) then goto done end
   end
 
   -- ── 19) Upload obfuscation scorer (multipart file content) ───────────────
-  do
+  if in_body[403] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_upload_obfuscation, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[403]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_upload_obfuscation
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_upload_obfuscation(body, headers), native_tag_obf, headers, ctx.host, uri,
-            skipped, det.upload_obfuscation_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_OBFUSCATION:" .. tag, ttl, mode, RULE_IDS.rule_upload_obfuscation) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_OBFUSCATION:" .. native_tag_obf(in_body[403].tag), ttl, mode,
+         RULE_IDS.rule_upload_obfuscation) then goto done end
   end
 
   -- ── 20) XSS ───────────────────────────────────────────────────────────────
@@ -3151,111 +2542,53 @@ local function check_impl(ctx, st)
   end
 
   -- ── 46) Polyglot upload (W4) ─────────────────────────────────────────────
-  -- Multipart parts whose Content-Type / filename claim "image" but whose
-  -- first 64 bytes carry an executable opener (`<?php`, `<?=` with a PHP
-  -- expression, `<script`). Distinct from rule 402 (raw substring scan over
-  -- the whole multipart body) — W4 parses parts and bounds the search so a
-  -- legit form field containing `<?php` text can't trigger.
-  do
+  -- A file whose Content-Type or name says "image" and whose first 64 bytes open PHP
+  -- (`<?php`, `<?=` with an expression) or a script.
+  if in_body[412] and body_inspect_ok then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_polyglot_upload, "logonly")
-    if mode ~= "disabled" and body_inspect_ok then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[412]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_polyglot_upload
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_polyglot_upload(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.polyglot_upload_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_CONTENT:" .. tag, ttl, mode, RULE_IDS.rule_polyglot_upload) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_CONTENT:" .. in_body[412].tag, ttl, mode,
+         RULE_IDS.rule_polyglot_upload) then goto done end
   end
 
   -- (Steps 12a, 45a, 47 to 52, 54, 55 and 57 were rules 611, 610, 421 to 425,
   -- 430, 432, 433 and 435, removed 2026-12-27: CHANGELOG "Removed".)
 
   -- ── 53) PHP char-pool function-name builder (431) ────────────────────────
-  do
+  if in_body[431] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_php_char_pool_obfuscation, "challenge_v2")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[431]), as 434 below.
-      do
-        local rid = RULE_IDS.rule_php_char_pool_obfuscation
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_char_pool_obfuscation(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_char_pool_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_char_pool_obfuscation) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_BACKDOOR:" .. in_body[431].tag, ttl, mode,
+         RULE_IDS.rule_php_char_pool_obfuscation) then goto done end
   end
 
   -- ── 56) PHP superglobal-fed callable (434) ───────────────────────────────
-  do
+  if in_body[434] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_php_superglobal_callable, "challenge_v2")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[434]): cfm-edge's engine answers
-      -- the same question from the same 2 KB. The Lua stands behind it (NATIVE-WAF.md).
-      do
-        local rid = RULE_IDS.rule_php_superglobal_callable
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_superglobal_callable(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_superglobal_callable_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_superglobal_callable) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_BACKDOOR:" .. in_body[434].tag, ttl, mode,
+         RULE_IDS.rule_php_superglobal_callable) then goto done end
   end
 
   -- ── 58) PHP multi-decode-chain proximity scorer (436) ────────────────────
-  do
+  if in_body[436] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_php_decode_chain, "challenge_v2")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[436]), as 434 above.
-      do
-        local rid = RULE_IDS.rule_php_decode_chain
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_decode_chain(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_decode_chain_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_BACKDOOR:" .. tag, ttl, mode, RULE_IDS.rule_php_decode_chain) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_BACKDOOR:" .. in_body[436].tag, ttl, mode,
+         RULE_IDS.rule_php_decode_chain) then goto done end
   end
 
   -- ── 59) PHP encoded `<?php` opener (437 JS `\x` hex-escape · 438 base64) ───
-  do
-    -- Two rule ids share one detector and the /wp-admin/ carve-out, differing
-    -- only in id + mode. 437 = the JS `\x` hex-escape form (`\x3c\x3fphp`) —
+  if (in_body[437] or in_body[438]) and body_inspect_ok then -- cfm-edge's engine alone (native_req.ALONE)
+    -- Two rule ids share the /wp-admin/ carve-out. 437 = the JS `\x` hex-escape form (`\x3c\x3fphp`) —
     -- audit F16 REMOVED the FP-prone URL / HTML-entity / JS-unicode forms (they
     -- match the normal on-wire encoding of legit content and marker-bearing
     -- payloads in them are already caught by the PHP webshell-body scorer, rule
-    -- 404 detect_php_webshell_body, on its normalize()-url-decoded body), leaving
+    -- 404, on its url-decoded body), leaving
     -- only this attack-shaped form; kept at `challenge`, which preserves+replays.
     -- 438 = the base64 form (`PD9waHA` at a value boundary), which a browser
     -- never emits for a form field → payload-smuggling only, tuned/observed
-    -- independently (the block candidate). The detector checks base64 first, so
-    -- a base64 opener is attributed to 438 and the hex-escape form to 437.
+    -- independently (the block candidate). A body with both openers is 438's.
     local mode_enc = rule_mode(CFG.rule_php_encoded_opener, "logonly")
     local mode_b64 = rule_mode(CFG.rule_php_encoded_opener_b64, "logonly")
     -- WPCode, Code Snippets, Insert PHP Code Snippet, and similar
@@ -3296,42 +2629,16 @@ local function check_impl(ctx, st)
     local wp_preauth = wp_admin
       and (uri:find("admin%-ajax%.php", 1, false)
            or uri:find("admin%-post%.php", 1, false)) ~= nil
-    if (mode_enc ~= "disabled" or mode_b64 ~= "disabled") and body_inspect_ok
-       and (not wp_admin or wp_preauth) then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[437] / [438]): cfm-edge's
-      -- engine answers each rule from the same 2 KB. The Lua stands behind it
-      -- (NATIVE-WAF.md); a body with both openers is 438's, as before.
-      do
-        local rid437, rid438 = RULE_IDS.rule_php_encoded_opener, RULE_IDS.rule_php_encoded_opener_b64
-        local skip438 = mode_b64 == "disabled" or critical_only or (skip_rule_ids and skip_rule_ids[rid438]) or false
-        local skip437 = mode_enc == "disabled" or critical_only or (skip_rule_ids and skip_rule_ids[rid437]) or false
-        if not native_says_clean(rid438, headers, skip438, rid437, skip437) then
-          local first, hex = det.detect_php_encoded_opener(body, headers)
-          local b64 = first == "B64_PHP_OPENER" and first or nil
-          b64 = native_decide(rid438, b64, native_tag_same, headers, ctx.host, uri,
-            skip438, det.php_encoded_opener_why, body)
-          hex = native_decide(rid437, hex, native_tag_same, headers, ctx.host, uri,
-            skip437, det.php_encoded_opener_why, body)
-          tag = b64 or hex
-        end
-      end
-      if tag then
-        local is_b64 = (tag == "B64_PHP_OPENER")
-        local mode, rid
-        if wp_preauth then
-          -- 437 stays suppressed here; 438 is logonly-only (burn-in).
-          if is_b64 and mode_b64 ~= "disabled" then
-            mode, rid = "logonly", RULE_IDS.rule_php_encoded_opener_b64
-          end
-        else
-          mode = is_b64 and mode_b64 or mode_enc
-          rid  = is_b64 and RULE_IDS.rule_php_encoded_opener_b64 or RULE_IDS.rule_php_encoded_opener
-        end
-        if mode and mode ~= "disabled" then
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_BACKDOOR:" .. tag, ttl, mode, rid) then goto done end
-        end
+    if not wp_admin or wp_preauth then
+      local h = in_body[438] or in_body[437]
+      local is_b64 = in_body[438] ~= nil
+      local mode, rid = mode_enc, RULE_IDS.rule_php_encoded_opener
+      if is_b64 then mode, rid = mode_b64, RULE_IDS.rule_php_encoded_opener_b64 end
+      -- 437 stays suppressed here; 438 is logonly-only (burn-in).
+      if wp_preauth and mode ~= "disabled" then mode = is_b64 and "logonly" or "disabled" end
+      if mode ~= "disabled" then
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_BACKDOOR:" .. h.tag, ttl, mode, rid) then goto done end
       end
     end
   end
@@ -3342,27 +2649,15 @@ local function check_impl(ctx, st)
   -- CVE-2026-61511, custom code, another CMS), keyed purely on the blob shape
   -- with no route to lean on. A challenge at most, never a block: an endpoint-
   -- anchored block companion was removed after it FP-banned spaced math forum
-  -- posts (see detect_php_numeric_xor_obfuscation + WAF_CVE.md). A member who
+  -- posts (WAF_CVE.md). A member who
   -- passed the challenge posts the mathematics (LOW_RISK_AFTER_CLEARANCE), and the
   -- ban is held, WAF_BACKDOOR being armed.
-  do
+  if in_body[439] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_php_numeric_xor_obfuscation, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[439]), as 434 above.
-      do
-        local rid = RULE_IDS.rule_php_numeric_xor_obfuscation
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_numeric_xor_obfuscation(body, headers), native_tag_same, headers, ctx.host, uri,
-            skipped, det.php_numeric_xor_why, body)
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        -- recorded last, as 10045's TOKEN: low-risk after clearance
-        st.php_numeric_xor = { reason = "WAF_BACKDOOR:" .. tag, ttl = ttl, action = mode }
-      end
+    if mode ~= "disabled" then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      -- recorded last, as 10045's TOKEN: low-risk after clearance
+      st.php_numeric_xor = { reason = "WAF_BACKDOOR:" .. in_body[439].tag, ttl = ttl, action = mode }
     end
   end
 
@@ -3406,42 +2701,20 @@ local function check_impl(ctx, st)
   -- Not a PUT / PATCH to a WebDAV target (det.is_webdav_target: Nextcloud /
   -- ownCloud's /remote.php/, a gated cPanel Web Disk host): the site owner's
   -- own sync client uploads their .php files there as the raw body.
-  do
+  if in_body[416] and (m_lower == "post"
+       or (m_lower == "put" or m_lower == "patch") and not det.is_webdav_target(uri, ctx.host)) then
+    -- cfm-edge's engine alone (native_req.ALONE); the Content-Type's class is this file's
     local mode = rule_mode(CFG.rule_php_file_body, "logonly")
-    local webdav = false
-    if m_lower == "put" or m_lower == "patch" then
-      webdav = det.is_webdav_target(uri, ctx.host)
+    local tag = in_body[416].tag .. "_" .. det.php_file_body_class(headers)
+    -- the multipart leg has its own mode (block since 2026-12-22), never
+    -- above the rule's (a 416 the operator set to logonly stays so)
+    if tag:sub(-10) == "_MULTIPART" then
+      local mm = rule_mode(CFG.php_file_body_multipart_mode, "logonly")
+      if ACTION_SEVERITY[mm] < ACTION_SEVERITY[mode] then mode = mm end
     end
-    if mode ~= "disabled" and (body or "") ~= "" and not webdav
-       and (m_lower == "post" or m_lower == "put" or m_lower == "patch") then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[416]): cfm-edge's
-      -- engine answers the same question (its php_file_start check, the kind
-      -- only); the class is this file's. The Lua stands behind it (NATIVE-WAF.md).
-      do
-        local rid = RULE_IDS.rule_php_file_body
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        if not native_says_clean(rid, headers, skipped) then
-          tag = native_decide(rid, det.detect_php_file_body(body, headers), native_tag_416,
-            headers, ctx.host, uri, skipped)
-        end
-      end
-      if tag then
-        -- the multipart leg has its own mode (block since 2026-12-22), never
-        -- above the rule's (a 416 the operator set to logonly stays so)
-        local m = mode
-        if tag:sub(-10) == "_MULTIPART" then
-          local mm = rule_mode(CFG.php_file_body_multipart_mode, "logonly")
-          if mm == "disabled" or (ACTION_SEVERITY[mm] or 0) < (ACTION_SEVERITY[mode] or 0) then
-            m = mm
-          end
-        end
-        if m ~= "disabled" then
-          local ttl = (m == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_PHP_WEBSHELL_BODY:BODY_IS_" .. tag, ttl, m, RULE_IDS.rule_php_file_body) then goto done end
-        end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_PHP_WEBSHELL_BODY:BODY_IS_" .. tag, ttl, mode,
+         RULE_IDS.rule_php_file_body) then goto done end
   end
 
   -- The late group starts here: every armed block family has run, so a held block is
@@ -3460,40 +2733,19 @@ local function check_impl(ctx, st)
   -- the query string although get_translations() reads $_POST (a harmless
   -- over-match). 10020 is the logged-in split of 10018's detector, with its
   -- own mode and its ban held in code.
-  do
-    local mode_anon = rule_mode(CFG.rule_cve_translatepress_reset_preview, "block")
-    local mode_auth = rule_mode(CFG.rule_cve_translatepress_reset_preview_authed, "block")
-    if (mode_anon ~= "disabled" or mode_auth ~= "disabled") and not spare[10018] then
-      local tag, logged_in = said[10020] or said[10018], said[10020]
-      if tag == nil then
-        tag, logged_in = det.detect_cve_translatepress_reset_preview(m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields)
-      end
-      local mode = logged_in and mode_auth or mode_anon
-      -- NATIVE: stage 3 (CFG.native_source[10018] / [10020]), cfm_waf_native_request.lua.
-      if mode_anon ~= "disabled" then st[10018] = not logged_in and tag or false end
-      if mode_auth ~= "disabled" then st[10020] = logged_in and tag or false end
-      if tag then st.twin_hit = true end
-      if tag and mode ~= "disabled" then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local id = logged_in and RULE_IDS.rule_cve_translatepress_reset_preview_authed
-                   or RULE_IDS.rule_cve_translatepress_reset_preview
-        if record("WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:" .. tag, ttl, mode, id) then goto done end
-      end
-    end
+  if said[10018] or said[10020] then -- cfm-edge's engine alone (native_req.ALONE)
+    local authed = said[10020] ~= nil -- one of the two: 10020 where a login's cookie is there
+    local mode = authed and rule_mode(CFG.rule_cve_translatepress_reset_preview_authed, "block")
+      or rule_mode(CFG.rule_cve_translatepress_reset_preview, "block")
+    local id = authed and RULE_IDS.rule_cve_translatepress_reset_preview_authed
+               or RULE_IDS.rule_cve_translatepress_reset_preview
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:" .. (said[10020] or said[10018]), ttl, mode, id) then goto done end
   end
-  do
+  if said[10019] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_translatepress_id_lookup, "block")
-    if mode ~= "disabled" and not spare[10019] then
-      local tag = said[10019]
-      if tag == nil then tag = det.detect_cve_translatepress_id_lookup(m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields) end
-      -- NATIVE: stage 3 (CFG.native_source[10019]), cfm_waf_native_request.lua.
-      st[10019] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:" .. tag, ttl, mode, RULE_IDS.rule_cve_translatepress_id_lookup) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:" .. said[10019], ttl, mode, RULE_IDS.rule_cve_translatepress_id_lookup) then goto done end
   end
   -- Joomla API access-check bypass (CVE-2023-23752, rule 10037): any method,
   -- query only. Block since 2026-12-04 with the ban held per rule
@@ -3501,40 +2753,22 @@ local function check_impl(ctx, st)
   -- evaluated earlier a held hit would own the headline and take the ban
   -- away from an armed rule on the same request. The SEF leg stays logonly
   -- whatever the mode (other apps serve /api/v1/users).
-  do
+  if said[10037] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_joomla_api_public, "block")
-    if mode ~= "disabled" and not spare[10037] then
-      local tag = said[10037]
-      if tag == nil then tag = det.detect_cve_joomla_api_public(uri, args, headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10037]), cfm_waf_native_request.lua.
-      st[10037] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2023_23752:JOOMLA:" .. tag, ttl, mode, RULE_IDS.rule_cve_joomla_api_public) then goto done end
-      end
+    if mode ~= "disabled" then
+      st[10037] = said[10037]
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CVE:CVE_2023_23752:JOOMLA:" .. said[10037], ttl, mode, RULE_IDS.rule_cve_joomla_api_public) then goto done end
     end
   end
   -- SessionReaper's session file off the address file upload route (rule
   -- 10040, CVE-2025-54236): a `sess_` file part holding a PHP object.
   -- Block with the ban held per rule (HoldAutoblock, RULE_10040 = 0), so
   -- here with the other held block rules.
-  do
+  if said[10040] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_magento_sessionreaper_elsewhere, "block")
-    if mode ~= "disabled" and not spare[10040] then
-      local tag = said[10040]
-      if tag == nil then
-        tag = det.detect_cve_magento_sessionreaper(uri, m_lower, body, headers,
-          ctx.body_unread == true)
-      end
-      -- NATIVE: stage 3 (CFG.native_source[10040]), cfm_waf_native_request.lua.
-      st[10040] = tag == "OTHER_ROUTE" and tag or false
-      if tag == "OTHER_ROUTE" then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper_elsewhere) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:" .. said[10040], ttl, mode, RULE_IDS.rule_cve_magento_sessionreaper_elsewhere) then goto done end
   end
 
   -- Sneeit Framework callback RCE (rule 10036): PAGINATION is CVE-2025-6389
@@ -3544,109 +2778,58 @@ local function check_impl(ctx, st)
   -- 2026-12-06 with the ban held per rule (HoldAutoblock, RULE_10036 = 0), so
   -- here with the other held block rules. Every hit logs the callable it
   -- named (an evidence line: the body is logged nowhere else).
-  do
+  if said[10036] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_sneeit_callback, "block")
-    if mode ~= "disabled" and not spare[10036] then
-      local tag, generic, fname = said[10036], nil, nil
-      if tag then
-        generic, fname = tag:find("_HOOK$") ~= nil, st.native.hits[10036][4]
-      else
-        tag, generic, fname = det.detect_cve_sneeit_callback(m_lower, args, body, headers, get_norm_ab(), get_php_fields)
-      end
-      -- NATIVE: stage 3 (CFG.native_source[10036]), cfm_waf_native_request.lua.
-      st[10036] = tag or false
-      if tag then
-        st.twin_hit = true
-        -- A generic hook/render callback (`_HOOK`) stays logonly whatever the mode.
-        if generic then mode = "logonly" end  -- every enforcing mode, challenge included
-        local id = RULE_IDS.rule_cve_sneeit_callback
-        if fname and not (skip_rule_ids and skip_rule_ids[id]) then log_evidence(id, ctx.host, ip, "callback=" .. fname) end
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = tag:find("^PAGINATION") and ("WAF_CVE:CVE_2025_6389:SNEEIT:" .. tag)
-                       or ("WAF_CVE:CVE_2026_106125:SNEEIT:" .. tag)
-        if record(reason, ttl, mode, id) then goto done end
-      end
+    if mode ~= "disabled" then
+      local tag, id = said[10036], RULE_IDS.rule_cve_sneeit_callback
+      local fname = st.native.hits[10036][4]
+      -- A generic hook/render callback (`_HOOK`) stays logonly whatever the mode.
+      if tag:find("_HOOK$") then mode = "logonly" end  -- every enforcing mode, challenge included
+      if fname and not (skip_rule_ids and skip_rule_ids[id]) then log_evidence(id, ctx.host, ip, "callback=" .. fname) end
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      local reason = tag:find("^PAGINATION") and ("WAF_CVE:CVE_2025_6389:SNEEIT:" .. tag)
+                     or ("WAF_CVE:CVE_2026_106125:SNEEIT:" .. tag)
+      if record(reason, ttl, mode, id) then goto done end
     end
   end
 
   -- PHP core multipart OOM (CVE-2026-109618), the length-less shape. Its ban
   -- is held in code (HoldAutoblock), so it runs here with the other held block
   -- rules. Request head only: it holds where the body is not read too.
-  do
+  if said[10022] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_php_multipart_no_length, "block")
-    if mode ~= "disabled" and not spare[10022] then
-      local tag = said[10022]
-      if tag == nil then tag = det.detect_cve_php_multipart_no_length(m_lower, headers, ctx.no_body_length == true) end
-      -- NATIVE: stage 3 (CFG.native_source[10022]), cfm_waf_native_request.lua.
-      st[10022] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_109618:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_no_length) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_109618:PHP:" .. said[10022], ttl, mode, RULE_IDS.rule_cve_php_multipart_no_length) then goto done end
   end
 
   -- WP Rocket beacon (CVE-2026-125812, rule 10034).
   -- 10034 blocks at the edge with its ban held in code (HoldAutoblock), so it
   -- runs here with the other held rules.
-  do
+  if said[10034] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_wp_rocket_beacon, "block")
-    if mode ~= "disabled" and not spare[10034] then
-      local tag, ev = said[10034], nil
-      if tag then
-        if tag ~= "OVERSIZE" then ev = st.native.hits[10034][4] end
-      else
-        tag, ev = det.detect_cve_wp_rocket_beacon(m_lower, args, body, headers, get_norm_ab(), get_php_fields,
-          ctx.body_unread == true)
-      end
-      -- NATIVE: stage 3 (CFG.native_source[10034]), cfm_waf_native_request.lua.
-      st[10034] = tag or false
-      if tag then
-        st.twin_hit = true
-        local id = RULE_IDS.rule_cve_wp_rocket_beacon
-        if ev and not (skip_rule_ids and skip_rule_ids[id]) then log_evidence(id, ctx.host, ip, ev) end
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_125812:WP_ROCKET:" .. tag, ttl, mode, id) then goto done end
-      end
+    if mode ~= "disabled" then
+      local tag, id = said[10034], RULE_IDS.rule_cve_wp_rocket_beacon
+      local ev = tag ~= "OVERSIZE" and st.native.hits[10034][4]
+      if ev and not (skip_rule_ids and skip_rule_ids[id]) then log_evidence(id, ctx.host, ip, ev) end
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CVE:CVE_2026_125812:WP_ROCKET:" .. tag, ttl, mode, id) then goto done end
     end
   end
 
   -- vBulletin runMaths (rule 10043, CVE-2026-61511). Ban held in code, so
   -- here with the other held rules.
-  do
+  if said[10043] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_vbulletin_runmaths, "block")
-    if mode ~= "disabled" and not spare[10043] then
-      local tag = said[10043]
-      if tag == nil then
-        tag = det.detect_cve_vbulletin_runmaths(uri, m_lower, args, body, headers, get_norm_ab(),
-          ctx.body_unread == true)
-      end
-      -- NATIVE: stage 3 (CFG.native_source[10043]), cfm_waf_native_request.lua.
-      st[10043] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_61511:VBULLETIN:" .. tag, ttl, mode, RULE_IDS.rule_cve_vbulletin_runmaths) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_61511:VBULLETIN:" .. said[10043], ttl, mode, RULE_IDS.rule_cve_vbulletin_runmaths) then goto done end
   end
 
   -- Tatsu font upload (rule 10044, CVE-2021-25094). Ban held in code, so
   -- here with the other held rules.
-  do
+  if said[10044] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_tatsu_font_upload, "block")
-    if mode ~= "disabled" and not spare[10044] and body_inspect_ok then
-      local tag = said[10044]
-      if tag == nil then tag = det.detect_cve_tatsu_font_upload(uri, m_lower, args, body, headers, cookie, get_norm_ab(), get_php_fields) end
-      -- NATIVE: stage 3 (CFG.native_source[10044]), cfm_waf_native_request.lua.
-      st[10044] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2021_25094:TATSU:" .. tag, ttl, mode, RULE_IDS.rule_cve_tatsu_font_upload) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2021_25094:TATSU:" .. said[10044], ttl, mode, RULE_IDS.rule_cve_tatsu_font_upload) then goto done end
   end
 
   -- php-src advisory of 2026-11-19, CVE-2026-129289 (rules 10031 / 10033).
@@ -3662,102 +2845,46 @@ local function check_impl(ctx, st)
   -- 12-14, one site's desktop activator, excluded on its node, and scanners
   -- posting to /).
   do
-    do
+    if said[10031] then -- cfm-edge's engine alone (native_req.ALONE)
       local mode = rule_mode(CFG.rule_cve_php_fpm_smuggle, "block")
-      if mode ~= "disabled" and not spare[10031] and body_inspect_ok then
-        local tag = said[10031]
-        if tag == nil then tag = det.detect_cve_php_fpm_smuggle(body) end
-        -- NATIVE: stage 3 (CFG.native_source[10031]), cfm_waf_native_request.lua.
-        st[10031] = tag or false
-        if tag then
-          st.twin_hit = true
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_CVE:CVE_2026_129289:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_fpm_smuggle) then goto done end
-        end
-      end
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if mode ~= "disabled" and record("WAF_CVE:CVE_2026_129289:PHP:" .. said[10031], ttl, mode, RULE_IDS.rule_cve_php_fpm_smuggle) then goto done end
     end
-    do
+    if said[10033] then -- cfm-edge's engine alone (native_req.ALONE)
       local mode = rule_mode(CFG.rule_cve_php_multipart_desync, "block")
-      if mode ~= "disabled" and not spare[10033] and body_inspect_ok then
-        local tag = said[10033]
-        if tag == nil then tag = det.detect_cve_php_multipart_desync(m_lower, body, headers) end
-        -- NATIVE: stage 3 (CFG.native_source[10033]), cfm_waf_native_request.lua.
-        st[10033] = tag or false
-        if tag then
-          st.twin_hit = true
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_CVE:CVE_2026_129289:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_multipart_desync) then goto done end
-        end
+      if mode ~= "disabled" then
+        st[10033] = said[10033]
+        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+        if record("WAF_CVE:CVE_2026_129289:PHP:" .. said[10033], ttl, mode, RULE_IDS.rule_cve_php_multipart_desync) then goto done end
       end
     end
   end
 
   -- Magento PolyShell, a cart-save request rule 10027 could not read (rule
   -- 10028, held): here with the other held rules.
-  do
+  if said[10028] and said[10028] ~= "FILE_INFO_ELSEWHERE" then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_magento_polyshell_unseen, "block")
-    if mode ~= "disabled" and not spare[10028] then
-      st.polyshell = st.polyshell or {}
-      -- the engine has one answer for this step and the one below: that one's tag is its own
-      local tag = said[10028]
-      if tag == nil then
-        tag = det.detect_cve_magento_polyshell_unseen(uri, raw_uri, m_lower, args, body, headers,
-          ctx.body_unread == true, st.polyshell)
-      elseif tag == "FILE_INFO_ELSEWHERE" then
-        tag = nil
-      end
-      -- NATIVE: stage 3 (CFG.native_source[10028]), cfm_waf_native_request.lua. The
-      -- step below may add a second hit; the engine says this one.
-      st[10028] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. tag, ttl, mode, RULE_IDS.rule_cve_magento_polyshell_unseen) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. said[10028], ttl, mode, RULE_IDS.rule_cve_magento_polyshell_unseen) then goto done end
   end
 
   -- Magento PolyShell (rule 10028, CVE-2026-48356): the payload names on a
   -- web API request that saves no cart (an order an integration writes back
   -- can carry them; no file is written there). Logged, not blocked.
-  do
-    local mode = rule_mode(CFG.rule_cve_magento_polyshell_unseen, "block")
-    if mode ~= "disabled" and not spare[10028] then
-      st.polyshell = st.polyshell or {}
-      local tag = said[10028]
-      if tag == nil then
-        tag = det.detect_cve_magento_polyshell_elsewhere(uri, raw_uri, m_lower, args, body, headers,
-          ctx.body_unread == true, st.polyshell)
-      elseif tag ~= "FILE_INFO_ELSEWHERE" then
-        tag = nil
-      end
-      if tag then
-        -- NATIVE: as above
-        st[10028], st.twin_hit = st[10028] or tag, true
-        -- logonly: no file is written off the cart-save routes, and an
-        -- integration's order write-back can legitimately carry the names
-        record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:" .. tag, CFG.default_ttl_sec, "logonly",
-          RULE_IDS.rule_cve_magento_polyshell_unseen)
-      end
-    end
+  if said[10028] == "FILE_INFO_ELSEWHERE" and rule_mode(CFG.rule_cve_magento_polyshell_unseen, "block") ~= "disabled" then
+    -- logonly: no file is written off the cart-save routes, and an
+    -- integration's order write-back can legitimately carry the names
+    record("WAF_CVE:CVE_2026_48356:MAGENTO_POLYSHELL:FILE_INFO_ELSEWHERE", CFG.default_ttl_sec, "logonly",
+      RULE_IDS.rule_cve_magento_polyshell_unseen)
   end
 
   -- PixelYourSite session copies (rule 10026, CVE-2026-1844): raw path,
   -- Referer host, utm_* query. Not specific to the plugin, so the ban is held
   -- in code and it runs here with the other held block rules.
-  do
+  if said[10026] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_pixelyoursite_session_xss, "block")
-    if mode ~= "disabled" and not spare[10026] then
-      local tag = said[10026]
-      if tag == nil then tag = det.detect_cve_pixelyoursite_session_xss(raw_uri, headers, args) end
-      -- NATIVE: stage 3 (CFG.native_source[10026]), cfm_waf_native_request.lua.
-      st[10026] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_1844:PIXELYOURSITE:" .. tag, ttl, mode, RULE_IDS.rule_cve_pixelyoursite_session_xss) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CVE:CVE_2026_1844:PIXELYOURSITE:" .. said[10026], ttl, mode, RULE_IDS.rule_cve_pixelyoursite_session_xss) then goto done end
   end
 
   -- ── Held CVE / RCE blocks deferred from earlier steps (10042, 10041, 333) ─
@@ -3870,44 +2997,20 @@ local function check_impl(ctx, st)
   -- evaluated early would take the headline and end the check before an
   -- armed rule's ban (CLAUDE.md §6). 402 (armed) still runs at step 18 and
   -- owns every file whose head it reads.
-  do
+  -- (cfm-edge's engine alone, native_req.ALONE; its UPLOAD_PHP_TAG_CHANCE, a short tag that only
+  -- chance put into a binary file and no code in any other, is let go on two upload pages.)
+  if in_body[415] and body_inspect_ok and not legit_archive_upload
+     and not (in_body[415].tag == "UPLOAD_PHP_TAG_CHANCE"
+              and det.upload_chance_let_go(body, headers, raw_uri, args, ctx.host)) then
     local mode = rule_mode(CFG.rule_upload_content_deep, "logonly")
-    if mode ~= "disabled"
-       and body_inspect_ok
-       and not legit_archive_upload then
-      local tag
-      -- NATIVE: stage 3 (CFG.native_source[415]): cfm-edge's engine
-      -- (engine 3) reads the same files. Compared without the file's extension,
-      -- which only the Lua names, and with what the Lua let go as
-      -- UPLOAD_PHP_TAG_CHANCE: that the engine saw it too is an agreement, that it
-      -- saw nothing is not. A hit is always the Lua's to decide, at "native" too: a
-      -- _CHANCE one is one file's and never says that every file may go. Clean is
-      -- another matter: with no opener in any file there is nothing to let go.
-      do
-        local rid = RULE_IDS.rule_upload_content_deep
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        local compared = det.upload_content_deep_compared(headers)
-        if not (compared and native_says_clean(rid, headers, skipped)) then
-          local chance
-          tag, chance = det.detect_upload_content_deep(body, headers, raw_uri, args, ctx.host)
-          if compared then
-            local said = tag and tag:match("^[^:]+") or chance
-            native_decide(rid, said, (tag and chance) and native_tag_415 or native_tag_same,
-              headers, ctx.host, uri, skipped, det.upload_content_deep_why, body)
-          end
-        end
-      end
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_CONTENT:" .. tag, ttl, mode, RULE_IDS.rule_upload_content_deep) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_CONTENT:" .. det.upload_hit_words(in_body[415], body, headers), ttl, mode,
+         RULE_IDS.rule_upload_content_deep) then goto done end
   end
 
   -- ── cfm-edge's body facts (419, 418: block, ban held) — late ───────────────
-  -- ctx.body_facts is the parsed $cfm_body_facts (det.parse_body_facts), set by
-  -- cfm.lua once the body is read; nil = not reported, and both rules stand
-  -- down. Both block, each with its ban held per rule (HoldAutoblock,
+  -- What the engine reads in $cfm_body_facts (ctx.body_facts_line, cfm.lua's once the
+  -- body is read). Both block, each with its ban held per rule (HoldAutoblock,
   -- RULE_418 = 0, RULE_419 = 0): their families are armed by 416 / 402, so
   -- they stay here in the late group, after every armed block family, or a
   -- headline of theirs would shadow that family's ban (CLAUDE.md §6). 419
@@ -3917,34 +3020,18 @@ local function check_impl(ctx, st)
   -- (_SG_) and HIDDEN stay logonly whatever the mode
   -- (det.body_facts_past_enforced). 419 and 418 are not
   -- on the code-editor / installer endpoints the body-PHP rules stand down for.
-  do
-    local f = ctx.body_facts
-    if f and body_inspect_ok and not legit_archive_upload then
-      local mode = rule_mode(CFG.rule_body_facts_disguise, "logonly")
-      if mode ~= "disabled" and not spare[419] then
-        local tag = said[419]
-        if tag == nil then tag = det.detect_body_facts_disguise(f) end
-        -- NATIVE: stage 3 (CFG.native_source[419]), cfm_waf_native_request.lua.
-        st[419] = tag or false
-        if tag then
-          st.twin_hit = true
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_UPLOAD_CONTENT:FACTS_" .. tag, ttl, mode, RULE_IDS.rule_body_facts_disguise) then goto done end
-        end
-      end
-      mode = rule_mode(CFG.rule_body_facts_past, "logonly")
-      if mode ~= "disabled" and not spare[418] then
-        local tag = said[418]
-        if tag == nil then tag = det.detect_body_facts_past(f, raw_uri, args) end
-        -- NATIVE: stage 3 (CFG.native_source[418]), cfm_waf_native_request.lua.
-        st[418] = tag or false
-        if tag then
-          st.twin_hit = true
-          if not det.body_facts_past_enforced(tag) then mode = "logonly" end -- every enforcing mode, challenge included
-          local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_PHP_WEBSHELL_BODY:FACTS_" .. tag, ttl, mode, RULE_IDS.rule_body_facts_past) then goto done end
-        end
-      end
+  if said[419] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
+    local mode = rule_mode(CFG.rule_body_facts_disguise, "logonly")
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_CONTENT:FACTS_" .. said[419], ttl, mode,
+         RULE_IDS.rule_body_facts_disguise) then goto done end
+  end
+  if said[418] and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
+    local mode = rule_mode(CFG.rule_body_facts_past, "logonly")
+    if mode ~= "disabled" then
+      if not det.body_facts_past_enforced(said[418]) then mode = "logonly" end -- every enforcing mode, challenge included
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_PHP_WEBSHELL_BODY:FACTS_" .. said[418], ttl, mode, RULE_IDS.rule_body_facts_past) then goto done end
     end
   end
 
@@ -3952,31 +3039,18 @@ local function check_impl(ctx, st)
   -- In the late group already: a block promotion holds its ban first (402 arms
   -- WAF_UPLOAD_CONTENT). A block above ends the check before it, so 402's and
   -- 415's own hits do not show here.
-  do
+  if (in_body[426] or behind[426]) and body_inspect_ok and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
+    local rid = RULE_IDS.rule_upload_content_whole
     local mode = rule_mode(CFG.rule_upload_content_whole, "logonly")
-    if mode ~= "disabled" and body_inspect_ok and not legit_archive_upload
-       and det.upload_content_applies(headers) then
-      local rid426 = RULE_IDS.rule_upload_content_whole
-      local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid426]) or false
-      -- NATIVE: stage 3 (CFG.native_source[426]) in the window, the Lua
-      -- behind it. Past it nothing in Lua reads, and the engine's match is the hit.
-      local tag, ext, past
-      if not native_says_clean(rid426, headers, skipped) then
-        tag, ext = det.detect_upload_content_whole(body, headers)
-        tag, past = native_decide(rid426, tag, native_tag_same, headers, ctx.host, uri, skipped,
-          det.upload_content_whole_why, body)
+    if mode ~= "disabled" then
+      local h = in_body[426] or behind[426]
+      -- which file, for reading the hits: the body is logged nowhere
+      if not (critical_only or skip_rule_ids and skip_rule_ids[rid]) then
+        log_evidence(rid, ctx.host, ip, in_body[426] and "ext=" .. (det.upload_file_ext(h.o, body, headers) or "-")
+          or "o=" .. tostring(h.o) .. " part=" .. (h.k or "-"))
       end
-      local seen = tag and ("ext=" .. (ext or "-"))
-      if not tag and past then
-        tag = past.tag .. "_PAST"
-        seen = "o=" .. tostring(past.o) .. " part=" .. (past.k or "-")
-      end
-      if tag then
-        -- which file, for reading the hits: the body is logged nowhere
-        if not skipped then log_evidence(rid426, ctx.host, ip, seen) end
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_CONTENT:" .. tag, ttl, mode, rid426) then goto done end
-      end
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_UPLOAD_CONTENT:" .. h.tag .. (in_body[426] and "" or "_PAST"), ttl, mode, rid) then goto done end
     end
   end
 
@@ -3987,12 +3061,12 @@ local function check_impl(ctx, st)
   -- first one, and that is no hit where a rule that knows the word has hit (OWNERS).
   -- 441 to 443 look in what a value holds in base64, and in base64 again.
   -- At `block` its ban is to be decided on its own.
-  if body_inspect_ok and not legit_archive_upload then
+  if line and line.any and body_inspect_ok and not legit_archive_upload and type(CFG.native_source) == "table" then
     for _, rid in ipairs(NATIVE_ALONE) do
       local mode = rule_mode(CFG[MODES[rid].name], "logonly")
-      if mode ~= "disabled" and rid ~= RULE_IDS.rule_unanswered then -- that one is at ::done::
-        local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-        local near, far = native_alone(rid, headers, skipped)
+      local near, far = in_body[rid], behind[rid]
+      if (near or far) and mode ~= "disabled" and rid ~= RULE_IDS.rule_unanswered -- that one is at ::done::
+         and CFG.native_source[rid] ~= "lua" and not (critical_only or skip_rule_ids and skip_rule_ids[rid]) then
         if near and owner_hit(st, rid, near.tag) then near = nil end
         local hit = near or far
         if hit then
@@ -4063,44 +3137,19 @@ local function check_impl(ctx, st)
   -- ── 404's scorer over the whole body (417) — block, ban held, so late ────
   -- Block since 2026-11-24, ban held per rule (HoldAutoblock, RULE_417 = 0).
   -- Only when 404's 2 KB head scored nothing: PHP saved through a form field
-  -- (an editor, a file manager's put) sits wherever the file puts it. A body
-  -- no longer than the head is read only where 404 could not read it as PHP
-  -- gets it (a multipart body, a JSON one with escapes: php_body_head_blind)
-  -- or when 404 did not run; otherwise 417 would score what 404 just scored.
-  -- detect_php_webshell_body's cheap raw gate keeps a body with nothing a
-  -- score can come from out of the decoder. Late, after every armed block
+  -- (an editor, a file manager's put) sits wherever the file puts it. Late, after every armed block
   -- rule (a held block evaluated earlier would end the check before an armed
   -- rule's ban) and after the logonly body rules (at step 15 it took the
   -- headline and the push from 331, 431-439 and 330).
-  do
-    local dmode = rule_mode(CFG.rule_php_webshell_body_deep, "logonly")
-    -- Not on the code-editor / installer endpoints the other body-PHP rules
-    -- stand down for (is_known_legit_php_upload_endpoint: Code Snippets and
-    -- String Locator saves, the plugin / theme installer): there a whole PHP
-    -- file is the request's purpose, and at block it would be a 403.
-    if dmode ~= "disabled" and body_inspect_ok and not st.php_body_head_hit
-       and not legit_archive_upload then
-      local head_len = tonumber(CFG.php_webshell_max_scan_len) or CFG.max_scan_len
-      local deep_len = tonumber(CFG.php_webshell_deep_scan_len) or 32768
-      if deep_len > head_len
-         and (#body > head_len or not st.php_body_head_read or det.php_body_head_blind(body, headers)) then
-        local tag
-        -- NATIVE: stage 3 (CFG.native_source[417]), as 434 above: compared
-        -- only here, where the Lua reads.
-        do
-          local rid = RULE_IDS.rule_php_webshell_body_deep
-          local skipped = critical_only or (skip_rule_ids and skip_rule_ids[rid]) or false
-          if not native_says_clean(rid, headers, skipped) then
-            tag = native_decide(rid, det.detect_php_webshell_body(body, headers, deep_len), native_tag_same, headers, ctx.host, uri,
-              skipped, det.php_webshell_deep_why, body)
-          end
-        end
-        if tag then
-          local ttl = (dmode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-          if record("WAF_PHP_WEBSHELL_BODY:DEEP_" .. tag, ttl, dmode, RULE_IDS.rule_php_webshell_body_deep) then goto done end
-        end
-      end
-    end
+  -- Not on the code-editor / installer endpoints the other body-PHP rules
+  -- stand down for (is_known_legit_php_upload_endpoint: Code Snippets and
+  -- String Locator saves, the plugin / theme installer): there a whole PHP
+  -- file is the request's purpose, and at block it would be a 403.
+  if in_body[417] and body_inspect_ok and not st.php_body_head_hit and not legit_archive_upload then -- cfm-edge's engine alone (native_req.ALONE)
+    local mode = rule_mode(CFG.rule_php_webshell_body_deep, "logonly")
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_PHP_WEBSHELL_BODY:DEEP_" .. in_body[417].tag, ttl, mode,
+         RULE_IDS.rule_php_webshell_body_deep) then goto done end
   end
 
   -- ── php-src advisory of 2026-11-19, rule 10032 ──────────────────────────
@@ -4108,18 +3157,12 @@ local function check_impl(ctx, st)
   -- held per rule (HoldAutoblock, RULE_10032 = 0); OVERSIZE (any other
   -- scheme: a rare legitimate large token) stays logonly. Header only, late,
   -- after every armed block rule, and the held 417.
-  do
+  if said[10032] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cve_php_oversized_auth, "block")
-    if mode ~= "disabled" and not spare[10032] then
-      local tag = said[10032]
-      if tag == nil then tag = det.detect_cve_php_oversized_auth(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[10032]), cfm_waf_native_request.lua.
-      st[10032] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CVE:CVE_2026_129496:PHP:" .. tag, ttl, mode, RULE_IDS.rule_cve_php_oversized_auth) then goto done end
-      end
+    if mode ~= "disabled" then
+      st[10032] = said[10032]
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CVE:CVE_2026_129496:PHP:" .. said[10032], ttl, mode, RULE_IDS.rule_cve_php_oversized_auth) then goto done end
     end
   end
   -- ── Secret file by name (104, block, ban held) ─────────────────────────
@@ -4138,18 +3181,10 @@ local function check_impl(ctx, st)
   -- ── The body's own delimiter inside a file (420, block, ban held) ───────
   -- Last but for 613, like it: the shape names no payload, so every rule that
   -- does keeps the headline, and the ban an operator may have armed for it.
-  do
-    local f = ctx.body_facts
+  if said[420] and body_inspect_ok then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_body_facts_glued, "logonly")
-    if f and body_inspect_ok and mode ~= "disabled" and not spare[420] then
-      -- NATIVE: stage 3 (CFG.native_source[420]), cfm_waf_native_request.lua.
-      st[420] = (said[420] or f.glued) and "GLUED" or false
-      if st[420] then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UPLOAD_CONTENT:FACTS_GLUED", ttl, mode, RULE_IDS.rule_body_facts_glued) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UPLOAD_CONTENT:FACTS_GLUED", ttl, mode, RULE_IDS.rule_body_facts_glued) then goto done end
   end
 
   -- ── A repeated Content-Type header (613, block, ban held) ──────────────
@@ -4279,20 +3314,19 @@ local function check_impl(ctx, st)
     local rid = RULE_IDS.rule_unanswered
     local mode = rule_mode(CFG.rule_unanswered, "challenge_v2")
     if mode ~= "disabled" and not (skip_rule_ids and skip_rule_ids[rid])
-       -- (at the word "lua", for the rules without one. No call here: on every request, one of
-       -- native_req.source costs 2 us)
+       -- (No call here: on every request, one of native_req.source costs 2 us)
        and (type(CFG.native_source) ~= "table" or CFG.native_source[rid] ~= "lua") then
       local a = st.native and st.native ~= 0 and st.native.hits[rid]
-      local p = body ~= "" and type(CFG.native_source) == "table" and native_request(headers) or nil
-      local b = p and p.hits[rid]
+      local b = in_body[rid]
       -- what the vhost, or the node, takes: 420 is that shape's own rule
       if b and b.tag == "BODY" and (skip_rule_ids and skip_rule_ids[420] or CFG.rule_body_facts_glued == "disabled") then
+        log_evidence(rid, ctx.host, ip, "tag=BODY rules=" .. (b.k or "-"):gsub("%.", ",") .. " let_go=420")
         b = nil
       end
       if a or b then
         local skip = { skip_rule_ids or native_req.NONE, critical_only }
         for _, h in ipairs({ a and { tag = a[1], ids = a[4], n = a[3], nr = st.native.nr } or false,
-                             b and { tag = b.tag, ids = b.k, n = b.o, nr = p.nr, body = true } or false }) do
+                             b and { tag = b.tag, ids = b.k, n = b.o, nr = line.nr, body = true } or false }) do
           local seen = h and native_unanswered(h, skip, h.body and legit_archive_upload, php_hostile_asset_upload)
           if seen then
             log_evidence(rid, ctx.host, ip, "tag=" .. h.tag .. " rules=" .. seen)
@@ -4308,14 +3342,13 @@ local function check_impl(ctx, st)
     local h = st.native.hits[RULE_IDS.rule_unanswered]
     native_silent_rules(st.native.nr, h and { ids = h[4], n = h[3] }, ctx.host, uri)
   end
-  if body_inspect_ok and type(CFG.native_source) == "table" then
-    local p, why = native_request(headers)
-    if p then
-      local h = p.hits[RULE_IDS.rule_unanswered]
-      native_silent_rules(p.nr, h and { ids = h.k, n = h.o }, ctx.host, uri)
-    -- 416 is every version's; else this worker has no engine, or is told not to ask it
-    elseif CFG.native_source[416] ~= "lua" and native_ffi() and native.loaded(nil, 0, 416) ~= 0 then
-      native_silent("body", why, ctx.host, uri)
+  if body_inspect_ok then
+    if line then
+      local h = line.hits[RULE_IDS.rule_unanswered]
+      native_silent_rules(line.nr, h and { ids = h.k, n = h.o }, ctx.host, uri)
+    -- 416 is every version's; else this worker has no engine
+    elseif native_ffi() and native.loaded(nil, 0, 416) ~= 0 then
+      native_silent("body", no_line, ctx.host, uri)
     end
   end
   -- Rule 337 (a Cloudflare address that names no real client, logonly):
@@ -4379,13 +3412,7 @@ function _M.check(ctx)
   -- native_req's part, one slot per rule it compares (0: its twin did not run): a
   -- table with its slots there costs less than one that grows on every request
   local st = { native = false, twin_hit = false,
-               [10012] = 0, [10023] = 0, [10032] = 0, [10004] = 0, [10005] = 0, [10006] = 0, [10007] = 0,
-               [10008] = 0, [10009] = 0, [10010] = 0, [10011] = 0, [10013] = 0, [10017] = 0, [10018] = 0,
-               [10019] = 0, [10020] = 0, [10025] = 0, [10026] = 0, [10029] = 0, [10030] = 0, [10034] = 0,
-               [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0, [10001] = 0, [10002] = 0, [10003] = 0,
-               [10014] = 0, [10016] = 0, [10021] = 0, [10022] = 0, [10024] = 0, [10027] = 0, [10028] = 0,
-               [10031] = 0, [10033] = 0, [10038] = 0, [10039] = 0, [10040] = 0, [10041] = 0, [10044] = 0,
-               [10045] = 0, [418] = 0, [419] = 0, [420] = 0, [501] = 0, [502] = 0, [512] = 0 }
+               [501] = 0, [502] = 0, [512] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end
@@ -4731,28 +3758,6 @@ end
 -- cfm_waf_config.lua.
 function _M.body_markers_enabled()
   return CFG.body_markers ~= false
-end
-
--- cfm.lua's reader of cfm-edge's body facts: the parsed $cfm_body_facts, or
--- nil when not reported (cfm_waf_detectors.parse_body_facts).
-function _M.parse_body_facts(line)
-  return det.parse_body_facts(line)
-end
-
--- cfm.lua's question after a check on a body with facts: the id of a
--- body-PHP rule (det.BODY_FACTS_PREFILTER_RULES) that hit although the facts
--- hold no marker, or nil. What a facts pre-filter would have missed;
--- measurement only, off with body_facts_prefilter_log = false.
-function _M.body_facts_prefilter_miss(f, hits)
-  -- incomplete facts (cut=1, or hidden= parts with evidence the line could
-  -- not list, cfm-edge #68) say nothing about what the body held
-  if CFG.body_facts_prefilter_log == false or not f or f.any_hit or f.cut or f.incomplete then return nil end
-  for _, h in ipairs(hits or {}) do
-    if h.waf_rule_id and det.BODY_FACTS_PREFILTER_RULES[h.waf_rule_id] then
-      return h.waf_rule_id
-    end
-  end
-  return nil
 end
 
 -- cfm.lua's question after a logonly verdict: should this request get rule

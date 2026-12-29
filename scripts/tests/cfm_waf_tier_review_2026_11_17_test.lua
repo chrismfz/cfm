@@ -8,9 +8,7 @@
 --     waf_security). 307 and 416 were held the same way until their bans
 --     were armed on 2026-11-24; armed, they run at their old steps (22 and
 --     60e) again, ahead of every held rule;
---   * rule 10029 (CVE-2026-67282) on the exploit the dmkomotinis.gr attacker
---     sent, and not on Fabrik's own list filter;
---   * (rule 701's numbers and rule 601's beacon: cfm-edge's now.)
+--   * (rule 10029, rule 701's numbers and rule 601's beacon: cfm-edge's now.)
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -64,8 +62,8 @@ local function run(o)
 end
 local function show(r) return r.reason .. "/" .. tostring(r.action) .. " id=" .. tostring(r.rule_id) end
 
--- What cfm-edge's engine finds: 301, 303 and 307 have no Lua (what they match, 701's numbers and
--- 601's beacon: edge-native/0011-waf-query-body-rules).
+-- What cfm-edge's engine finds: 301, 303, 307, 416 and 438 have no Lua (what they match:
+-- edge-native/0011-waf-query-body-rules and 0012-waf-body-rules).
 dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
   local list, text = {}, q.query .. "&" .. q.body
   if q.query:find("union%20select", 1, true) then list[#list + 1] = { 301, "SQLI" } end
@@ -73,6 +71,8 @@ dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
   elseif text:find("constructor", 1, true) then list[#list + 1] = { 303, "JS_PROTO_CONSTRUCTOR" } end
   if q.body:find("<!DOCTYPE svg", 1, true) then list[#list + 1] = { 307, "XXE_PUBLIC" }
   elseif q.body:find("<!DOCTYPE", 1, true) then list[#list + 1] = { 307, "XXE_SYSTEM", nil, 1 } end
+  if q.body:find("^<%?php") then list[#list + 1] = { 416, "PHP_FILE" } end
+  if q.body:find("PD9waHA", 1, true) then list[#list + 1] = { 438, "B64_PHP_OPENER" } end
   return list
 end)
 
@@ -194,7 +194,7 @@ do
   check(r.rule_id == 416 and r.action == "block", "416 alone blocks: the PHPUnit sweep (" .. show(r) .. ")")
 end
 
--- 438 is armed: it blocks where it is. (332, armed too, has no Lua.)
+-- 438 is armed: it blocks where it is.
 do
   local r = run{ method = "POST", uri = "/wp-json/bricks/v1/render_element", ct = "application/json",
            body = '{"postId":"1","nonce":"x","element":{"name":"code","settings":{"code":"PD9waHAgc3lzdGVtKCRfR0VUWyJjIl0pOyA/Pg=="}}}' }
@@ -204,68 +204,8 @@ do
   check(not (r.ids["438"] == "block"), "438 on pre-auth admin-ajax stays logonly (got " .. tostring(r.ids["438"]) .. ")")
 end
 
--- ── Rule 10029: Fabrik list-filter eval (CVE-2026-67282) ─────────────────────
-do
-  local base = "option=com_fabrik&view=list&listid=1"
-  local function fab(extra, o)
-    o = o or {}
-    return run{ uri = o.uri or "/index.php", args = o.args or (base .. extra), method = o.method,
-                ct = o.ct, body = o.body }
-  end
-  local A = "WAF_CVE:CVE_2026_67282:FABRIK:"
-  -- The attacker's probe, exactly as earth logged it.
-  local r = fab("&dm_ypodeigma1a___aiton%5Bvalue%5D=1%3B&dm_ypodeigma1a___aiton%5Beval%5D=1&dm_ypodeigma1a___aiton%5Bcondition%5D=%3D")
-  check(r.rule_id == 10029 and r.action == "block" and r.reason == A .. "EVAL_ARG",
-        "the probe: 10029 blocks it, before any payload (" .. show(r) .. ")")
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "get",
-          base .. "&x___y%5Beval%5D=1", "", {}, nil) == "EVAL_ARG", "detector: EVAL_ARG")
-  -- Unencoded brackets, and a SEF route with no option field.
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php/component/fabrik/list/1", "get",
-          "t___e[eval]=1", "", {}, nil) == "EVAL_ARG", "SEF route, raw brackets")
-  -- A menu-alias route: neither option nor fabrik in the path, the element's ___ is.
-  check(det.detect_cve_fabrik_listfilter_eval("/my-list", "get",
-          "dm_t___el[eval]=1", "", {}, nil) == "EVAL_ARG", "menu-alias route, ___ element")
-  -- A urlencoded POST (Fabrik reads $_REQUEST) and a multipart one.
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "post", "",
-          base .. "&t___e%5Beval%5D=1&t___e%5Bvalue%5D=x",
-          { ["content-type"] = "application/x-www-form-urlencoded" }, nil) == "EVAL_BODY", "urlencoded POST")
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "post", base,
-          "--b\r\nContent-Disposition: form-data; name=\"t___e[eval]\"\r\n\r\n1\r\n--b--\r\n",
-          { ["content-type"] = "multipart/form-data; boundary=b" }, nil) == "EVAL_BODY", "multipart POST")
-  -- `[eval]=0`: logonly whatever the rule's mode.
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "get",
-          base .. "&t___e%5Beval%5D=0", "", {}, nil) == "EVAL_ZERO", "detector: EVAL_ZERO")
-  waf.set_rule("rule_cve_fabrik_listfilter_eval", "block")
-  r = fab("&t___e%5Beval%5D=0")
-  check(r.ids["10029"] == "logonly", "[eval]=0 stays logonly under block (" .. tostring(r.ids["10029"]) .. ")")
-  r = fab("&t___e%5Beval%5D=1")
-  check(r.rule_id == 10029 and r.action == "block" and r.reason == A .. "EVAL_ARG", "[eval]=1 under block (" .. show(r) .. ")")
-  restore()
-  -- Fabrik's own list filter: no [eval].
-  r = fab("&resetfilters=0&dm_ypodeigma1a___aiton%5Bvalue%5D=%CE%9A%CE%BF%CE%BC%CE%BF%CF%84%CE%B7%CE%BD%CE%AE&dm_ypodeigma1a___aiton%5Bcondition%5D=CONTAINS&limitstart1=20")
-  check(r.ids["10029"] == nil, "Fabrik's own filter: clean")
-  -- [eval] outside Fabrik, and look-alike keys.
-  check(det.detect_cve_fabrik_listfilter_eval("/search", "get", "q[eval]=1", "", {}, nil) == nil,
-        "[eval] on a non-Fabrik route")
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "get",
-          base .. "&t___e%5Bevaluation%5D=1&eval=1", "", {}, nil) == nil, "[evaluation] / bare eval")
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "get",
-          base .. "&t___e%5Beval%5D=", "", {}, nil) == nil, "an empty [eval]")
-  -- Only the exact "0" is falsy in PHP.
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "get",
-          base .. "&t___e%5Beval%5D=%200", "", {}, nil) == "EVAL_ARG", "[eval]=' 0' is set (PHP-truthy)")
-  -- The cheap gate: with _nab (what cfm_waf.check passes) a request naming
-  -- neither eval nor Fabrik is not parsed, multipart included; one that does is.
-  local mp = "--b\r\nContent-Disposition: form-data; name=\"t___e[eval]\"\r\n\r\n1\r\n--b--\r\n"
-  local mph = { ["content-type"] = "multipart/form-data; boundary=b" }
-  check(det.detect_cve_fabrik_listfilter_eval("/upload", "post", "", "--b\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nx\r\n--b--\r\n",
-          mph, "&--b content-disposition: form-data; name=\"f\" x --b--") == nil, "multipart without eval: gated out")
-  check(det.detect_cve_fabrik_listfilter_eval("/index.php", "post", base, mp, mph,
-          base .. "&" .. mp:lower()) == "EVAL_BODY", "multipart with eval and Fabrik: read")
-end
-
 if fails > 0 then
   io.stderr:write(("cfm_waf tier review 2026-11-17 tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: tier review 2026-11-17 (332/416/303/307/438 block, 307/416 armed in place, 303 late, 10029)")
+print("ok: tier review 2026-11-17 (332/416/303/307/438 block, 307/416 armed in place, 303 late)")

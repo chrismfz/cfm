@@ -193,8 +193,8 @@ A new place alone is **no finding** (travel, a VPN).
 - **Why the key matters.** A key's fingerprint tells theft from automation. A
   known key from somewhere else is its holder travelling, or a build service.
 - An executable upload is a file whose extension a web server runs
-  (`scriptExt`, the same list as the WAF's `BF_SCRIPT_EXT`, pinned by
-  `TestScriptExtLuaParity`) or, for cPanel, whose bytes the edge classed
+  (`scriptExt`, the same list as WAF rule 419's in cfm-edge, whose `make test-rust`
+  compares the two) or, for cPanel, whose bytes the edge classed
   `php`.
   cPanel's uploads and the edge's body facts are matched one to one, nearest
   in time first (within 2 minutes), so a refused upload counts for nothing.
