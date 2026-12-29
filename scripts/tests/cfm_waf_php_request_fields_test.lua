@@ -1,8 +1,8 @@
 -- Replays scripts/tests/fixtures/php_request_fields.lua — requests with what a
 -- real PHP registered in $_GET + $_POST for each, recorded by
 -- scripts/tests/php_request_fields_oracle.py — through
--- cfm_waf_detectors.php_request_fields, the reader the field-keyed WAF rules
--- (10017, 10018/10019/10020) use. Every name PHP registered must be read, with
+-- cfm_waf_detectors.php_request_fields, the reader the WAF rules here that are
+-- keyed on a field use (501; cfm-edge has its own, held to the same fixture). Every name PHP registered must be read, with
 -- PHP's value as the reader's LAST value for it (an array in PHP: name only),
 -- and every file name PHP registered in $_FILES must be a file part the
 -- reader sees (php_file_names: the parts rules 401 / 415 read).
@@ -19,6 +19,12 @@ package.path = "configs/lua/?.lua;" .. package.path
 require("cfm_waf")
 local det = require("cfm_waf_detectors")
 
+-- Names a rule may ask for (`want`): what the CVE rules asked for while they had a Lua.
+local WANT = {
+  pagename = true, action = true, string_ids = true, ["trp-edit-translation"] = true,
+  user_login = true, wc_reset_password = true, ["woocommerce-lost-password-nonce"] = true,
+  rest_route = true, _method = true, results = true, callback = true,
+}
 local cases = dofile(arg[1] or "scripts/tests/fixtures/php_request_fields.lua")
 local function show(s) return (s:gsub("[%c\128-\255]", function(c) return ("\\%03d"):format(c:byte()) end)) end
 
@@ -67,11 +73,11 @@ for i, c in ipairs(cases) do
       end
     end
   end
-  -- The rules' filtered read (PHP_FIELDS_WANT, lowercased names) must hold
+  -- A rule's filtered read (WANT, lowercased names) must hold
   -- every value PHP registered for a wanted name.
-  local fw = det.php_request_fields(c.method:lower(), c.query, c.body, { ["Content-Type"] = c.ct }, det.PHP_FIELDS_WANT)
+  local fw = det.php_request_fields(c.method:lower(), c.query, c.body, { ["Content-Type"] = c.ct }, WANT)
   for name, want in pairs(c.want) do
-    if det.PHP_FIELDS_WANT[name:lower()] and want ~= true then
+    if WANT[name:lower()] and want ~= true then
       local ok = false
       for _, v in ipairs(fw[name:lower()] or {}) do if v == want then ok = true end end
       if not ok then bad[#bad + 1] = "filtered read lacks " .. show(name) .. "=" .. show(want) end
@@ -98,8 +104,8 @@ for _, c in ipairs({
   for _, where in ipairs({ "args", "body" }) do
     local q = junk .. c[1] .. "&" .. junk
     local f = (where == "args")
-      and det.php_request_fields("get", q, "", {}, det.PHP_FIELDS_WANT)
-      or det.php_request_fields("post", "", q, { ["Content-Type"] = "application/x-www-form-urlencoded" }, det.PHP_FIELDS_WANT)
+      and det.php_request_fields("get", q, "", {}, WANT)
+      or det.php_request_fields("post", "", q, { ["Content-Type"] = "application/x-www-form-urlencoded" }, WANT)
     if not (f[c[2]] and f[c[2]][1] == "1") then
       fails = fails + 1
       io.stderr:write(("FAIL filtered read missed %s (as %s) in the %s\n"):format(c[1], c[2], where))

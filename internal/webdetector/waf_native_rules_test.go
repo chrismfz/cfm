@@ -1456,8 +1456,7 @@ func TestNativeWAFRules_426Words(t *testing.T) {
 const nativeSourceLua = `for id, r in pairs(MODES) do CFG[r.name], CFG.native_source[id] = r.mode, "native" end`
 
 // The rules on a request are asked and compared by
-// cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`, and its
-// TOGETHER, the rules that one twin answers for, names those alone.
+// cfm_waf_native_request.lua: its RULES are the file's rules of phase `request`.
 func TestNativeWAFRules_RequestRules(t *testing.T) {
 	const lua = "../../configs/lua/cfm_waf_native_request.lua"
 	b, err := os.ReadFile(lua)
@@ -1482,21 +1481,13 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 	if len(inFile) == 0 || !slices.Equal(inLua, inFile) {
 		t.Errorf("%s compares %v, configs/cfm-waf.rules has %v of phase request", lua, inLua, inFile)
 	}
-	together := regexp.MustCompile(`(?ms)^local TOGETHER = \{(.*?)\}$`).FindSubmatch(b)
-	if together == nil {
-		t.Fatalf("%s: no TOGETHER", lua)
-	}
-	groups := regexp.MustCompile(`\{([\d, ]+)\}`).FindAllSubmatch(together[1], -1)
-	if len(groups) != 3 {
-		t.Errorf("TOGETHER: %d groups read, 3 expected", len(groups))
-	}
 	// the rules whose Lua is gone: a disabled one would run nowhere, whatever a node says
 	alone := regexp.MustCompile(`(?ms)^local ALONE = \{(.*?)\}$`).FindSubmatch(b)
 	if alone == nil {
 		t.Fatalf("%s: no ALONE", lua)
 	}
 	gone := regexp.MustCompile(`\[(\d+)\] = true`).FindAllSubmatch(alone[1], -1)
-	if len(gone) < 66 {
+	if len(gone) < 109 {
 		t.Errorf("ALONE: %d rules read", len(gone))
 	}
 	for _, m := range gone {
@@ -1509,23 +1500,12 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 				t.Errorf("rule %d has no Lua and is disabled in the file: nothing can switch it on", id)
 			}
 		}
-		if regexp.MustCompile(`[{ ]` + string(m[1]) + `[ ,}]`).Match(together[1]) {
-			t.Errorf("rule %d has no Lua, and TOGETHER has it", id)
-		}
-	}
-	for _, g := range groups {
-		for _, w := range strings.Split(string(g[1]), ",") {
-			id, err := strconv.Atoi(strings.TrimSpace(w))
-			if err != nil || !slices.Contains(inFile, id) {
-				t.Fatalf("TOGETHER: %q is no rule of phase request", w)
-			}
-		}
 	}
 }
 
 // The engine's answers for the rules in waf_native_twins.tsv (what the Lua is tested
-// against) and waf_native_body.tsv (what the removed Lua was: cfm-edge's tests hold the
-// engine to them) are of the rules the fixtures name. The rules that ship
+// against), waf_native_body.tsv and waf_native_requests.tsv (what the removed Lua was:
+// cfm-edge's tests hold the engine to them) are of the rules the fixtures name. The rules that ship
 // must be those: otherwise a leg dropped, moved or retagged passes every test
 // here, and only the edge's shadow would say so.
 func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
@@ -1537,7 +1517,11 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b = append(append(b, '\n'), b2...)
+	b3, err := os.ReadFile("../../scripts/tests/fixtures/waf_native_requests.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = append(append(append(append(b, '\n'), b2...), '\n'), b3...)
 	recorded := map[string]any{}
 	for _, m := range regexp.MustCompile(`(?m)^# rule: (\{.*\})$`).FindAllSubmatch(b, -1) {
 		var r map[string]any
@@ -1550,7 +1534,10 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		recorded[fmt.Sprint(r["id"])] = r
 	}
 	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "417", "431", "434", "436", "437", "438", "439", "602", "612",
-		"301", "303", "304", "305", "307", "309", "318", "319", "322", "323", "324", "325", "326", "327", "328", "330", "331", "334", "601", "605", "606", "701", "702"}
+		"301", "303", "304", "305", "307", "309", "318", "319", "322", "323", "324", "325", "326", "327", "328", "330", "331", "334", "601", "605", "606", "701", "702",
+		"329", "333", "338", "440", "530", "10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009", "10010", "10011", "10013",
+		"10014", "10016", "10017", "10018", "10019", "10020", "10021", "10022", "10024", "10025", "10026", "10027", "10028", "10029", "10030", "10031",
+		"10033", "10034", "10036", "10037", "10038", "10039", "10040", "10041", "10042", "10043", "10044", "10045"}
 	for _, id := range want {
 		if recorded[id] == nil || len(recorded) != len(want) {
 			t.Fatalf("`# rule:` lines in the fixture for %d rules (%s: %v), want those of %v", len(recorded), id, recorded[id] != nil, want)

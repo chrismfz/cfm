@@ -1,5 +1,5 @@
--- What check() does with a hit of the rules on a request and the start of its body that have no
--- Lua (cfm_waf_native_request.lua ALONE; edge-native/0010 and 0011): each tag's
+-- What check() does with a hit of the rules on a request and its body that have no
+-- Lua (cfm_waf_native_request.lua ALONE; edge-native/0010, 0011 and 0013): each tag's
 -- mode as shipped, the parts of a verdict that stay in Lua, and who has the headline. What is
 -- a hit is cfm-edge's to say and is tested there; what every such rule does alike (excluded,
 -- switched off, not reported) is in cfm_waf_native_request_test.lua.
@@ -211,13 +211,122 @@ is({ { 104, "GIT" }, { 337, "WORKER" } }, "104 block WAF_SECRET_FILE:GIT", "337 
 is({ { 612, "NO_FETCH_META_NO_ACCEPT_LANG" }, { 531, "CRAWLER" } }, "612 logonly WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG",
   "612 before 531", nil, "612:logonly 531:logonly")
 
+-- ── The CVE rules (10001 to 10045) ──────────────────────────────────────────
+for _, t in ipairs({
+  { 10001, "UPLOAD_PHP", "block CVE_2025_34085:SIMPLE_FILE_LIST" }, { 10001, "RENAME_TO_PHP", "block CVE_2025_34085:SIMPLE_FILE_LIST" },
+  { 10002, "PROFILE_IMPORT", "block CVE_2026_48907:JOOMLA_JCE" }, { 10003, "TRAVERSAL", "block CVE_2026_0740:NINJA_FORMS" },
+  { 10004, "HASH_COOKIE", "block CVE_2024_28000:LITESPEED_CACHE" }, { 10005, "LFI", "block CVE_2015_1579:REVSLIDER" },
+  { 10006, "UA_TOKEN_LEAK", "block CVE_2026_5032:W3TC" }, { 10006, "MFUNC", "block CVE_2025_9501:W3TC" },
+  { 10007, "REST", "block CVE_2025_11833:POST_SMTP" }, { 10008, "RCE", "block CVE_2026_6279:FUSION_BUILDER" },
+  { 10008, "FILE_DELETE", "block CVE_2026_8713:FUSION_BUILDER" }, { 10009, "FORGOT_PASSWORD", "block CVE_2026_8206:KIRKI" },
+  { 10010, "TRAVERSAL_PHTML", "block CVE_2025_23921:GF_MULTI_UPLOADER" }, { 10012, "PLATFORM_CHECKOUT_HDR", "block CVE_2023_28121:WOOCOMMERCE_PAYMENTS" },
+  { 10013, "MOCK_DATA", "block CVE_2026_4020:GRAVITY_SMTP" }, { 10014, "PHP_IN_ZIP", "block CVE_2026_48908:SPPAGEBUILDER" },
+  { 10016, "UPLOAD_PHP", "block CVE_2026_32475:ELEMENTOR_PRO" }, { 10017, "BODY", "block CVE_2026_87902:WORDPRESS" },
+  { 10018, "WC_LOSTPASSWORD", "block CVE_2026_19632:TRANSLATEPRESS" }, { 10019, "STRING_IDS", "block CVE_2026_19632:TRANSLATEPRESS" },
+  { 10020, "LOSTPASSWORD", "block CVE_2026_19632:TRANSLATEPRESS" }, { 10021, "EMPTY_FILES", "block CVE_2026_109618:PHP" },
+  { 10022, "NO_CL", "block CVE_2026_109618:PHP" }, { 10023, "TOOL_UA", "block CVE_2026_109619:PHP" },
+  { 10024, "XSITE", "block CVE_2026_109619:PHP" }, { 10024, "SAME_SITE", "logonly CVE_2026_109619:PHP" },
+  { 10025, "COOKIE_MARKUP", "block CVE_2026_1844:PIXELYOURSITE" }, { 10026, "PATH_MARKUP", "block CVE_2026_1844:PIXELYOURSITE" },
+  { 10027, "FILE_INFO", "block CVE_2026_48356:MAGENTO_POLYSHELL" }, { 10028, "OVERSIZE", "block CVE_2026_48356:MAGENTO_POLYSHELL" },
+  { 10028, "FILE_INFO_ELSEWHERE", "logonly CVE_2026_48356:MAGENTO_POLYSHELL" },
+  { 10029, "EVAL_ARG", "block CVE_2026_67282:FABRIK" }, { 10029, "EVAL_ZERO", "logonly CVE_2026_67282:FABRIK" },
+  { 10030, "REGION_CALLBACK", "block CVE_2026_108097:DRUPAL" }, { 10030, "PRE_RENDER", "block CVE_2018_7600:DRUPAL" },
+  { 10031, "FCGI_PARAMS", "block CVE_2026_129289:PHP" }, { 10033, "NO_BOUNDARY", "block CVE_2026_129289:PHP" },
+  { 10034, "NON_ORIGIN", "block CVE_2026_125812:WP_ROCKET" }, { 10036, "PAGINATION", "block CVE_2025_6389:SNEEIT" },
+  { 10036, "MEGA_MENU", "block CVE_2026_106125:SNEEIT" }, { 10036, "PAGINATION_HOOK", "logonly CVE_2025_6389:SNEEIT" },
+  { 10037, "INDEX", "block CVE_2023_23752:JOOMLA" }, { 10037, "SEF", "logonly CVE_2023_23752:JOOMLA" },
+  { 10038, "XML_DTD", "block CVE_2024_34102:MAGENTO_COSMICSTING" }, { 10039, "SESSION_FILE", "block CVE_2025_54236:MAGENTO_SESSIONREAPER" },
+  { 10040, "OTHER_ROUTE", "block CVE_2025_54236:MAGENTO_SESSIONREAPER" }, { 10041, "SESSION_CONFIG", "block CVE_2025_54236:MAGENTO_SESSIONREAPER" },
+  { 10043, "PAGE_FIELD", "block CVE_2026_61511:VBULLETIN" }, { 10044, "ANON", "block CVE_2021_25094:TATSU" },
+  { 10045, "CALL", "block CVE_2026_154967:YOOTHEME" }, { 10045, "TOKEN", "challenge_v2 CVE_2026_154967:YOOTHEME" },
+}) do
+  local got = run({ { t[1], t[2], "x" } })
+  check(got == t[1] .. " " .. t[3]:gsub(" ", " WAF_CVE:") .. ":" .. t[2], t[1] .. " " .. t[2] .. ": " .. got)
+  -- a site owner's switch leaves all of them on; an exclude takes one
+  check(run({ { t[1], t[2], "x" } }, { critical_only = true }) == got, t[1] .. " " .. t[2] .. " stays on under critical_only")
+  is({ { t[1], t[2], "x" } }, "-", t[1] .. " " .. t[2] .. " excluded", { skip_rule_ids = { [t[1]] = true } })
+end
+-- the reasons that are not `<CVE>:<product>:<tag>`
+is({ { 10005, "UPDATE_PLUGIN" } }, "10005 block WAF_CVE:REVSLIDER:PLUGIN_UPLOAD")
+is({ { 10011, "SQLI" } }, "10011 block WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI")
+is({ { 10011, "DESYNC" } }, "10011 block WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_DESYNC")
+is({ { 10042, "OVERSIZE" } }, "10042 block WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_OVERSIZE")
+is({ { 10032, "BASIC_OVERSIZE", nil, 9006 } }, "10032 block WAF_CVE:CVE_2026_129496:PHP:BASIC_OVERSIZE:len=9006")
+is({ { 10032, "OVERSIZE", nil, 9007 } }, "10032 logonly WAF_CVE:CVE_2026_129496:PHP:OVERSIZE:len=9007")
+is({ { 10033, "GARBLED_STOP", nil, 6000 } }, "10033 block WAF_CVE:CVE_2026_129289:PHP:GARBLED_STOP:rest=6000")
+is({ { 10033, "GARBLED_STOP_SMALL", nil, 55 } }, "10033 logonly WAF_CVE:CVE_2026_129289:PHP:GARBLED_STOP_SMALL:rest=55")
+is({ { 10033, "GARBLED_STOP_TRUNC" } }, "10033 block WAF_CVE:CVE_2026_129289:PHP:GARBLED_STOP:rest=trunc")
+-- a tag that is only logged stays so at every mode that acts, and off is off
+for _, t in ipairs({ { "wp2shell", 10011, "PATH_CONFUSION" }, { "wp2shell", 10011, "NESTED" }, { "wp2shell_oversize", 10042, "OVERSIZE_WP_LOGGED_IN" },
+                     { "sneeit_callback", 10036, "MEGA_MENU_HOOK" }, { "magento_polyshell_unseen", 10028, "FILE_INFO_ELSEWHERE" },
+                     { "php_upload_progress", 10024, "SAME_SITE" }, { "fabrik_listfilter_eval", 10029, "EVAL_ZERO" } }) do
+  for mode, want in pairs({ block = "logonly", challenge_v2 = "logonly", logonly = "logonly", disabled = "" }) do
+    waf.set_rule("rule_cve_" .. t[1], mode)
+    local got = run({ { t[2], t[3], "x" } })
+    check((got:match("^%d+ (%S+)") or "") == want, t[2] .. " " .. t[3] .. " at " .. mode .. ": " .. got)
+  end
+end
+ship()
+-- 10045's TOKEN: a challenge at most
+for mode, want in pairs({ block = "challenge_v2", challenge_v2 = "challenge_v2", challenge = "challenge", logonly = "logonly" }) do
+  waf.set_rule("rule_cve_yootheme_customizer", mode)
+  is({ { 10045, "TOKEN" } }, "10045 " .. want .. " WAF_CVE:CVE_2026_154967:YOOTHEME:TOKEN", "TOKEN at " .. mode)
+end
+ship()
+
+-- Two rules of one route. 10042 (a batch that is not all here) stands where 10011 does not block
+-- its mark, and it bans nobody: an armed block of the same request is the one that is told.
+local BATCH = { { 10011, "SQLI" }, { 10042, "OVERSIZE" } }
+is(BATCH, "10011 block WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI", "10011 blocks: nothing of 10042", nil, "10011:block")
+for mode, all in pairs({ logonly = "10011:logonly 10042:block", challenge_v2 = "10011:challenge_v2 10042:block", disabled = "10042:block" }) do
+  waf.set_rule("rule_cve_wp2shell", mode)
+  is(BATCH, "10042 block WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_OVERSIZE", "10011 at " .. mode, nil, all)
+end
+ship()
+is({ { 10011, "NESTED" }, { 10042, "OVERSIZE" } }, "10011 logonly WAF_CVE:CVE_2026_63030:WP_CORE:BATCH_NESTED",
+  "a measured mark of a rule that blocks", nil, "10011:logonly")
+is({ { 10042, "OVERSIZE" }, { 10005, "LFI" } }, "10005 block WAF_CVE:CVE_2015_1579:REVSLIDER:LFI", "10042 behind an armed block", nil, "10005:block 10042:block")
+is({ { 10042, "OVERSIZE" }, { 10005, "LFI" } }, "10005 block WAF_CVE:CVE_2015_1579:REVSLIDER:LFI", "and excluded, not with it",
+  { skip_rule_ids = { [10042] = true } }, "10005:block")
+-- 10041 (Magento's session, a shape) the same way, and 10038, both behind an armed one
+is({ { 10041, "SESSION_CONFIG" }, { 329, "PLAIN" } }, "329 block WAF_RCE:PHP_OBJECT_INJECTION:PLAIN", "10041 behind 329", nil, "329:block 10041:block")
+is({ { 10038, "XML_DTD" }, { 10030, "POST_RENDER" } }, "10030 block WAF_CVE:CVE_2018_7600:DRUPAL:POST_RENDER", "10038 behind 10030", nil, "10030:block 10038:block")
+is({ { 10039, "SESSION_FILE" }, { 329, "PLAIN" } }, "10039 block WAF_CVE:CVE_2025_54236:MAGENTO_SESSIONREAPER:SESSION_FILE", "10039 before 329", nil, "10039:block")
+-- a rule that raises behind a deferred block: the request is still refused
+engine.raises(true)
+for _, t in ipairs({ { 10042, "OVERSIZE" }, { 10041, "SESSION_CONFIG" }, { 10038, "XML_DTD" } }) do
+  local got = run({ t })
+  check(got:match("^%d+ %S+") == t[1] .. " block", t[1] .. ", and another rule raises: " .. got)
+  check(not pcall(run, { t }, { skip_rule_ids = { [t[1]] = true } }), t[1] .. " excluded, and another rule raises")
+end
+engine.raises(false)
+-- 10020 is 10018 with a login's cookie: a mode and an exclude of its own
+waf.set_rule("rule_cve_translatepress_reset_preview", "disabled")
+is({ { 10020, "LOSTPASSWORD" } }, "10020 block WAF_CVE:CVE_2026_19632:TRANSLATEPRESS:LOSTPASSWORD", "10018 off")
+ship()
+-- TOKEN is recorded last: a high-risk hit of the same request is the headline, which a cleared
+-- client is refused for
+is({ { 10045, "TOKEN" }, { 322, "BASH_TCP" } }, "322 challenge_v2 WAF_RCE:REVERSE_SHELL:BASH_TCP", "TOKEN behind a reverse shell", nil,
+  "322:challenge_v2 10045:challenge_v2")
+is({ { 10045, "CALL" }, { 10005, "LFI" } }, "10045 block WAF_CVE:CVE_2026_154967:YOOTHEME:CALL", "a call before 10005", nil, "10045:block")
+-- the held ones that stand late, behind every armed block
+for _, held in ipairs({ { 10007, "REST" }, { 10020, "LOSTPASSWORD" }, { 10022, "NO_CL" }, { 10026, "PATH_MARKUP" }, { 10028, "OVERSIZE" }, { 10031, "FCGI_PARAMS" },
+                        { 10032, "BASIC_OVERSIZE", nil, 9006 }, { 10033, "NO_BOUNDARY" }, { 10034, "NON_ORIGIN", "x" }, { 10036, "PAGINATION", "x" },
+                        { 10037, "INDEX" }, { 10038, "XML_DTD" }, { 10040, "OTHER_ROUTE" }, { 10041, "SESSION_CONFIG" }, { 10042, "OVERSIZE" },
+                        { 10043, "PAYLOAD" }, { 10044, "ANON" } }) do
+  for _, armed in ipairs({ { 301, "SQLI" }, { 329, "PLAIN" }, { 320, "RCE" }, { 10017, "ARG" }, { 10030, "PRE_RENDER" } }) do
+    local got = run({ held, armed })
+    check(got:match("^%d+ %S+") == armed[1] .. " block", armed[1] .. " before " .. held[1] .. ": " .. got)
+  end
+end
+
 -- ── No engine: none of them, and the rest of the WAF as it was ──────────────
 engine.gone()
 for _, c in ipairs({ { uri = "/x", args = "f=../../../../etc/passwd" }, { uri = "/x", args = "q=<script>alert(1)</script>" } }) do
   c.method, c.ip, c.headers = "GET", "203.0.113.5", {}
   check(waf.check(c) == false, "without the engine: " .. c.args)
 end
-check(waf.check({ uri = "/", args = "rest_route=/gravitysmtp/v1/tests/mock-data", method = "GET", ip = "203.0.113.5", headers = {} }) == true,
+check(waf.check({ uri = "/wp-login.php", args = "", method = "POST", ip = "203.0.113.5", headers = {} }) == true,
   "without the engine, a rule that has a Lua")
 
 if fails > 0 then

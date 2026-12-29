@@ -20,6 +20,7 @@ engine.says(function(q)
   if q.query:find("UNION+SELECT", 1, true) then list[#list + 1] = { 301, "SQLI" } end
   if q.query:find("data=O:8:", 1, true) then list[#list + 1] = { 329, "PLAIN" } end
   if q.query:find("wget+http", 1, true) then list[#list + 1] = { 331, "FETCH_TO_EXEC" } end
+  if (q.headers["authorization"] or ""):find("^Basic QUFB") then list[#list + 1] = { 10032, "BASIC_OVERSIZE", nil, 15000 } end
   if q.uri == "/.env" then list[#list + 1] = { 104, "ENV" } end
   return list
 end)

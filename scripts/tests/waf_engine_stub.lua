@@ -5,9 +5,11 @@
 --   engine.says({ { 104, "ENV" } })            every request is a hit of 104 from now on
 --   engine.says({ { 410, "PATH", "shell.php" } })   with the bytes it matched
 --   engine.says(function(q) … end)             by q.uri, q.query, q.method, q.host, q.body, q.headers;
---                                              q.budget: how much of the body it was told to read
+--                                              q.budget: how much of the body it was told to read;
+--                                              q.unread / q.unmeasured: there was more of it / no length
 --   engine.finds({ { "union select", 301, "SQLI" } })   where the text stands in the path, the query or as
 --                                              much of the body as it may read (%XX and + decoded, lowercase)
+--   engine.raises(true)                        rule 10026's site raises, on every request: late in check()
 --   engine.gone()                              this cfm-edge has no engine
 local ffi = require("ffi")
 local req = require("cfm_waf_native_request")
@@ -16,14 +18,23 @@ local said, keep, hit = {}, nil, nil
 -- the engine reads the headers from the request itself; there is none here, so what check() was given
 local headers
 local real_ask = req.ask
-req.ask = function(ctx) headers = ctx.headers or {}; return real_ask(ctx) end
+req.ask = function(ctx)
+  headers = ctx.headers or {}
+  local a, spare, found = real_ask(ctx)
+  if not M.raising then return a, spare, found end
+  return a, spare, setmetatable({}, { __index = function(_, id)
+    if id == 10026 then error("boom") end
+    return found[id]
+  end })
+end
 
 local function str(s) return s.data ~= nil and ffi.string(s.data, s.len) or "" end
 local function ask(_, q, out)
   local list = said
   if type(list) == "function" then
     list = list({ uri = str(q.uri), query = str(q.query), method = str(q.method), host = str(q.host),
-                  body = str(q.body), budget = tonumber(q.body_budget), headers = headers }) or {}
+                  body = str(q.body), budget = tonumber(q.body_budget), headers = headers,
+                  unread = math.floor(q.body_flags / 2) % 2 == 1, unmeasured = math.floor(q.body_flags / 4) % 2 == 1 }) or {}
   end
   keep = {} -- the strings live as long as the answer
   hit = hit or ffi.new("cfm_waf_hit_t[16]")
@@ -57,6 +68,7 @@ function M.finds(list)
     return out
   end)
 end
+function M.raises(on) M.raising = on end
 function M.gone()
   M.on = false
   req._set(function() return -1 end, function() return 0 end, function() return nil end)

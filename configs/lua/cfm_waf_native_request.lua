@@ -27,10 +27,8 @@
 -- error. So does every twin on the requests that are
 -- compared all the same: one clean one in SAMPLE and one with a hit in HIT_SAMPLE.
 -- A rule at "native" keeps its twin (kept=, below) where the
--- engine did not load it, reads to another limit, or shares its twin with a rule that is not
--- at "native" (TOGETHER): of such a group, one that the engine did not report brings the twin
--- back for all.
--- The rules of ALONE have no Lua twin any more (edge-native/0008, 0010 and 0011): the
+-- engine did not load it or reads to another limit.
+-- The rules of ALONE have no Lua twin any more (edge-native/0008, 0010, 0011 and 0013): the
 -- engine's answer is the only one, on the compared requests too, whatever CFG.native_source
 -- says. Where it has none the request passes without them: native_silent counts that of a
 -- worker with an engine to ask, and edge_health's waf-native-rules says when there is none.
@@ -180,7 +178,7 @@ local RULES = {
     return tag
   end,
   [702] = same,
-  -- the request as a whole; 10018 and 10020 have one twin, whose answer is one of the two's
+  -- the request as a whole
   [329] = same,
   -- a shop's product export, sent by WP All Import's own screen
   [333] = function(tag, _, ctx)
@@ -197,7 +195,7 @@ local RULES = {
   [10008] = same,
   [10009] = same,
   [10010] = same,
-  -- 1: a mark the twin looks for only once 10042 has said no
+  -- 1: a mark that counts only where 10042 is not asked
   [10011] = function(tag, _, _, n)
     if n == 1 and ON[CFG.rule_cve_wp2shell_oversize] then return nil end
     return tag
@@ -262,38 +260,13 @@ local RULES = {
   [531] = function(tag, _, _, n) return n == 1 and tag .. "+IN_APP" or tag end,
 }
 _M.RULES = RULES
--- How much the engine reads of a path or a query, and (some rules) of a query. Where the
--- twin reads another length (uri_scan_len, max_scan_len), a rule is not compared.
-local LINE_READ, ARGS_READ = 8192, 2048
+-- How much the engine reads of a query or of a body's start for the rules in BY_ARGS. Where the
+-- twin reads another length (max_scan_len), a rule is not compared. (A body's own length, by its
+-- type, is given with each request: util.body_budget.)
+local ARGS_READ = 2048
 -- One without a twin (ALONE) is never here: that would leave it to nobody.
-local BY_LINE, BY_ARGS = {}, {}
--- Most of them read the text made of the query and the body, the query to uri_scan_len; the
--- others the first max_scan_len of either. (The body's own length, by its type, is given with
--- each request: util.body_budget.)
-for _, id in ipairs({ 10011, 10017, 10018, 10019, 10020, 10029, 10030, 10034, 10036, 10042,
-                      10043, 10044, 10045 }) do
-  BY_LINE[id] = true
-end
-for _, id in ipairs({ 10001, 10002, 10003, 10005, 10006, 10008, 10009, 10014, 10016, 512 }) do BY_ARGS[id] = true end
--- 10030 reads a body that is JSON and does not say so to JSON's length (a number: the
--- twin's body_budget() takes nothing else).
-local JSON_READ = 32768
-local function other_limit(id)
-  if id == 10030 and (type(CFG.body_scan_budget) ~= "table" or CFG.body_scan_budget.json ~= JSON_READ) then
-    return true
-  end
-  return BY_LINE[id] and tonumber(CFG.uri_scan_len or CFG.max_scan_len) ~= LINE_READ
-    or BY_ARGS[id] and tonumber(CFG.max_scan_len) ~= ARGS_READ
-end
-
--- Rules with one twin between them (or one that looks only once the other has said no): it is
--- spared for all of them or for none.
-local TOGETHER = { { 10011, 10042 }, { 10018, 10020 }, { 10039, 10041 } }
-_M.TOGETHER = TOGETHER
-local GROUP = {}
-for _, group in ipairs(TOGETHER) do
-  for _, id in ipairs(group) do GROUP[id] = group end
-end
+local BY_ARGS = { [512] = true }
+local function other_limit(id) return BY_ARGS[id] and tonumber(CFG.max_scan_len) ~= ARGS_READ end
 
 -- the twins' modes in CFG
 local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410] = "rule_webshell_path",
@@ -358,7 +331,16 @@ local ALONE = { [101] = true, [102] = true, [103] = true, [104] = true, [201] = 
                 [338] = true, [339] = true, [410] = true, [411] = true, [413] = true, [440] = true,
                 [510] = true, [511] = true, [530] = true, [531] = true, [601] = true, [602] = true,
                 [603] = true, [604] = true, [605] = true, [606] = true, [607] = true, [608] = true,
-                [609] = true, [612] = true, [613] = true, [701] = true, [702] = true, [801] = true }
+                [609] = true, [612] = true, [613] = true, [701] = true, [702] = true, [801] = true,
+                [10001] = true, [10002] = true, [10003] = true, [10004] = true, [10005] = true,
+                [10006] = true, [10007] = true, [10008] = true, [10009] = true, [10010] = true,
+                [10011] = true, [10012] = true, [10013] = true, [10014] = true, [10016] = true,
+                [10017] = true, [10018] = true, [10019] = true, [10020] = true, [10021] = true,
+                [10022] = true, [10023] = true, [10024] = true, [10025] = true, [10026] = true,
+                [10027] = true, [10028] = true, [10029] = true, [10030] = true, [10031] = true,
+                [10032] = true, [10033] = true, [10034] = true, [10036] = true, [10037] = true,
+                [10038] = true, [10039] = true, [10040] = true, [10041] = true, [10042] = true,
+                [10043] = true, [10044] = true, [10045] = true }
 _M.ALONE = ALONE
 local function source(id)
   return ALONE[id] and "native" or type(CFG.native_source) == "table" and CFG.native_source[id] or nil
@@ -368,7 +350,6 @@ _M.source = source
 -- headers
 local function header(headers, name) return util.header_string(headers[name]) end
 local function ua(_, h) return header(h, "user-agent") end
-local function raw_path(raw) return "raw=" .. (raw or ""):match("^[^?]*") end
 local function sent(_, h)
   return "cl=" .. header(h, "content-length"):sub(1, 20) .. " te=" .. header(h, "transfer-encoding"):sub(1, 20)
     .. " ct=" .. header(h, "content-type")
@@ -381,22 +362,10 @@ local function facts(_, _, ctx)
   end
   return table.concat(out, " ")
 end
--- never 10004's, 10025's or 10032's: the value is a cookie or a credential
 local WHY = {
-  [10026] = raw_path,
-  [10011] = sent, [10030] = sent, [10034] = sent, [10042] = sent, [10043] = sent,
-  [10021] = sent, [10022] = sent, [10028] = sent, [10033] = sent, [10038] = sent, [10039] = sent,
-  -- what its TOKEN stands on beside the query: of the cookies only whether they are there
-  [10045] = function(_, h)
-    local c = header(h, "cookie")
-    return "accept=" .. header(h, "accept"):sub(1, 60)
-      .. " session=" .. (c:find("%f[%x]" .. ("%x"):rep(32) .. "=") and 1 or 0)
-      .. " login=" .. (c:find("joomla_user_state=logged_in", 1, true) and 1 or 0) .. " " .. sent(_, h)
-  end,
   [502] = ua,
   [418] = facts, [419] = facts, [420] = facts,
   [501] = sent, [512] = sent,
-  [10023] = function(_, h) return "ua=" .. header(h, "user-agent"):sub(1, 60) .. " ct=" .. header(h, "content-type") end,
 }
 
 -- cfm-edge modules/ngx_cfm/src/waf_request.rs
@@ -505,18 +474,12 @@ local function side(id, key)
   c[key] = (c[key] or 0) + 1
 end
 
--- Whose twins a clean answer spares: of the rules at "native", those compared here, each
--- with all it shares its twin with.
+-- Whose twins a clean answer spares: of the rules at "native", those compared here.
 local function to_spare()
   local yes = {}
   for _, id in ipairs(ids) do
     -- a rule that counts needs the engine's count
     if source(id) == "native" and (C_rate or not COUNTED[id]) then yes[id] = true end
-  end
-  for _, group in ipairs(TOGETHER) do
-    local all = true
-    for _, id in ipairs(group) do all = all and yes[id] end
-    if not all then for _, id in ipairs(group) do yes[id] = nil end end
   end
   local y, kept, alone, gone = {}, {}, {}, {}
   for id in pairs(RULES) do
@@ -706,19 +669,6 @@ local function answers(a, only)
   end
   -- not reported: its twin's to say
   for id in pairs(a.nr) do off[id] = false end
-  for _, of in ipairs({ a.hits, a.nr }) do
-    for id in pairs(of) do
-      local group = GROUP[id]
-      if group and spare[id] then
-        local hit, unread = false, false
-        for _, x in ipairs(group) do hit, unread = hit or said[x], unread or a.nr[x] end
-        for _, x in ipairs(group) do
-          if unread then said[x], off[x] = nil, false
-          elseif hit then said[x], off[x] = said[x] or false, false end
-        end
-      end
-    end
-  end
   a.said = said
   return said, off
 end

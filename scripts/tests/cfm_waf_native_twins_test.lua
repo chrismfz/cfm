@@ -152,9 +152,6 @@ local ask = {
     local tag = det.detect_php_encoded_opener(s, {})
     return tag == "B64_PHP_OPENER" and tag or "nil"
   end,
-  rule_10012 = headed(det.detect_cve_woocommerce_payments),
-  rule_10023 = headed(det.detect_cve_php2shell_tool),
-  rule_10032 = headed(det.detect_cve_php_oversized_auth),
 }
 
 local function unhex(h)
@@ -246,108 +243,18 @@ end
 -- What the count of a hit is called: of a rule without a Lua nothing is compared.
 local function outcome(id) return req.ALONE[id] and "decided" or "agree" end
 
--- The rules on a request as a whole (engines 11 to 13), the way the edge runs them: check() with
--- these alone in shadow, an engine that answers what cfm-edge's answered of this request
--- (waf_native_requests.tsv), and the comparison itself has to find each of its hits said by
--- the twin in the same words, and nothing else. A line: a request as above behind what is
--- said of its body ("unread", "unmeasured"), its body; `<id>=<tag>`, `/1` the number, `!` and the
--- value in hex.
-do
-  local ffi = require("ffi")
-  for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
-  local WHOLE = { 329, 333, 440, 530, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 10013, 10017, 10018, 10019,
-                  10020, 10025, 10026, 10029, 10030, 10034, 10036, 10037, 10042, 10043,
-                  10001, 10002, 10003, 10014, 10016, 10021, 10022, 10024, 10027, 10028, 10031, 10033, 10038, 10039, 10040,
-                  10041, 10044, 338, 10045 }
-  for _, id in ipairs(WHOLE) do waf.set_rule(req.MODE[id], "challenge_v2") end
-  req._set(function() return 0 end, function() return 0 end, function() end) -- declares the structs
-  local said, hit, texts, asked_of = nil, ffi.new("cfm_waf_hit_t[?]", #WHOLE), nil, nil
-  local function engine(_, i, o)
-    asked_of = { flags = i.body_flags, read = tonumber(i.body_read) }
-    texts = {} -- the strings live as long as the answer
-    for n, h in ipairs(said) do
-      local c = hit[n - 1]
-      c.id, c.number = h.id, h.number
-      c.tag.data, c.tag.len, c.value.data, c.value.len = h.tag, #h.tag, h.value, #h.value
-      texts[n] = h
-    end
-    o.hits, o.unread, o.hit, o.unread_id = #said, 0, hit, nil
-    return #said
-  end
-  local hits, tags, n, clean = {}, {}, 0, 0
-  for l in io.lines("scripts/tests/fixtures/waf_native_requests.tsv") do
-    if l:sub(1, 1) ~= "#" then
-      local h, want = l:match("^(%x+)\t(.*)$")
-      assert(h, "a line this test cannot read: " .. l:sub(1, 80))
-      said = {}
-      for id, tag, num, val in want:gmatch("(%d+)=([A-Z0-9_]+)/?(%d*)!?(%x*)") do
-        id = tonumber(id)
-        said[#said + 1] = { id = id, tag = tag, number = tonumber(num) or 0, value = unhex(val) }
-        hits[id] = (hits[id] or 0) + 1
-        tags[id .. "=" .. tag] = true
-      end
-      local s, at, part = unhex(h), 1, {}
-      for i = 1, 2 do
-        local len, e = s:match("^(%d+):()", at)
-        at = e + len
-        part[i] = s:sub(e, at - 1)
-      end
-      req._set(engine, function() return 1 end, function() return "the request" end)
-      asked_of = nil
-      local function check()
-        local answer
-        headed(function(hdr, method, uri, raw, query)
-          answer = verdict(waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = part[2], headers = hdr, host = "example.gr",
-          ip = "192.0.2.1", cookie = util.header_string(hdr.cookie),
-          body_unread = part[1] == "unread", no_body_length = part[1] == "unmeasured" }))
-        end)(s:sub(at))
-        return answer
-      end
-      local shadow = check()
-      n = n + 1
-      if #said == 0 then clean = clean + 1 end
-      local sum, bad = req._sum, {}
-      if not asked_of or asked_of.flags ~= (part[1] == "unread" and 2 or part[1] == "unmeasured" and 4 or 0)
-        or asked_of.read ~= det.BODY_CUT then bad[1] = "what the engine was given" end
-      for _, id in ipairs(WHOLE) do
-        for k, v in pairs(sum[id] or {}) do
-          if k ~= outcome(id) then bad[#bad + 1] = id .. " " .. k .. "=" .. v end
-        end
-      end
-      for _, x in ipairs(said) do
-        if not (sum[x.id] and sum[x.id][outcome(x.id)] == 1) then bad[#bad + 1] = x.id .. " is not agreed on" end
-      end
-      if at_native(WHOLE, engine, check) ~= shadow then bad[#bad + 1] = "another verdict at native" end
-      if (sum.spared or 0) ~= (#said == 0 and 1 or 0) then bad[#bad + 1] = "spared=" .. tostring(sum.spared) end
-      if #bad > 0 then
-        fails = fails + 1
-        if fails <= 20 then
-          io.stderr:write(("FAIL: request %s, the engine %q: %s\n"):format(h:sub(1, 200), want, table.concat(bad, ", ")))
-        end
-      end
-    end
-  end
-  local kinds = 0
-  for _ in pairs(tags) do kinds = kinds + 1 end
-  if n < 1400 or clean < 200 or kinds < 100 then
-    fails = fails + 1
-    io.stderr:write(("FAIL: %d requests as a whole, %d of them clean, %d kinds of answer\n"):format(n, clean, kinds))
-  end
-  for _, id in ipairs(WHOLE) do
-    if (hits[id] or 0) < 10 then
-      fails = fails + 1
-      io.stderr:write(("FAIL: rule %d: %d hits in the fixture\n"):format(id, hits[id] or 0))
-    end
-  end
-end
--- Who the client is, what cfm_body says, logins and XML-RPC, a wishlist (engine 14), the same
--- way (waf_native_clients.tsv). In front of the body: `unread` or nothing, the client's
+-- Who the client is, what cfm_body says, logins and XML-RPC, a wishlist (engine 14), the way
+-- the edge runs them: check() with these alone in shadow, an engine that answers what cfm-edge's
+-- answered of this request (waf_native_clients.tsv), and the comparison itself has to find each
+-- of its hits said by the twin in the same words, and nothing else. A line: a request as above,
+-- then `<id>=<tag>`, `/1` the number. In front of the body: `unread` or nothing, the client's
 -- address, the connection's, `1` where the client is a trusted proxy, cfm_body's line.
 do
   local ffi = require("ffi")
   for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
   local IDS = { 337, 418, 419, 420, 501, 502, 510, 511, 512, 531 }
   for _, id in ipairs(IDS) do waf.set_rule(req.MODE[id], "logonly") end
+  req._set(function() return 0 end, function() return 0 end, function() end) -- declares the structs
   local said, hit, given, proxy = nil, ffi.new("cfm_waf_hit_t[?]", #IDS), nil, nil
   local function str(s) return s.data ~= nil and ffi.string(s.data, s.len) or "" end
   local function engine(_, i, o)

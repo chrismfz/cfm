@@ -1921,8 +1921,8 @@ do
   check(cut == 32768, "the body the Lua gets: " .. tostring(cut))
   for _, v in ipairs({ 65536, 16384 }) do
     det.BODY_CUT = v
-    src, lines = load({ [401] = "native", [10017] = "native" })
-    check(src[401] == "shadow" and src[10017] == "shadow" and src[104] == "native" and src[301] == "native" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
+    src, lines = load({ [401] = "native", [501] = "native" })
+    check(src[401] == "shadow" and src[501] == "shadow" and src[10017] == "native" and src[104] == "native" and src[301] == "native" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
   end
   det.BODY_CUT = cut
 end

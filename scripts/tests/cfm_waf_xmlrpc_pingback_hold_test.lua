@@ -48,7 +48,8 @@ end
 -- 510, 511 and 329 have no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge,
 -- which says of a 511 by the hit's number (1) whether it is the call WordPress makes.
 local also = {}
-dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.says(function(q)
   local out, last = {}, nil
   for name in q.body:gmatch("<methodName>(.-)</methodName>") do last = name end
   if q.body:find("<methodName>system.multicall", 1, true) then out[1] = { 510, "AUTH_WP_XMLRPC_MULTICALL" }
@@ -187,9 +188,7 @@ end
 
 -- ── A rule that raises behind the deferred block still blocks as 511 ─────────
 do
-  local det = require("cfm_waf_detectors")
-  local orig = det.detect_cve_pixelyoursite_session_xss -- of those that still have a Lua, one behind step 26
-  det.detect_cve_pixelyoursite_session_xss = function() error("boom") end
+  engine.raises(true)
   local logged = 0
   local olog = ngx.log
   ngx.log = function(_, ...)
@@ -220,7 +219,7 @@ do
   check(ok and rid2 == 511 and hits2 and #hits2 == 2 and hits2[2].waf_rule_id == 201,
         "scanner-UA pingback + a raising rule: 511 headline, 201 kept (" .. tostring(ok) .. " " .. tostring(rid2) .. ")")
   ngx.log = olog
-  det.detect_cve_pixelyoursite_session_xss = orig
+  engine.raises(false)
 end
 
 if fails > 0 then

@@ -12,7 +12,6 @@ _G.ngx = {
 
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
-local det = require("cfm_waf_detectors")
 
 local fails = 0
 local function check(cond, msg)
@@ -36,14 +35,17 @@ local function req(o)
            skip_rule_ids = o.skip, critical_only = o.critical_only, host = "www.example.test" }
 end
 local COSMIC = '{"address":{"totalsReader":{"collectorList":{"totalCollector":{"sourceData":{"data":"x"}}}}}}'
--- 308, 310, 321, 328 and 329 are cfm-edge's engine's alone
-dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+-- all of them are cfm-edge's engine's alone
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.says(function(q)
   local list, h = {}, q.headers
   if (h["user-agent"] or ""):find("() {", 1, true) then list[#list + 1] = { 308, "SHELLSHOCK_HDR", "user-agent" } end
   if q.query:find("cmd=", 1, true) then list[#list + 1] = { 310, "CMD_CMD" } end
   if (h["x-api-version"] or ""):find("${jndi:", 1, true) then list[#list + 1] = { 328, "JNDI:HDR:x-api-version" } end
   if q.query:find("${env:", 1, true) then list[#list + 1] = { 328, "ENV" } end
   if q.query:find("O:4:%22Evil", 1, true) then list[#list + 1] = { 329, "PLAIN" } end
+  if q.uri:find("/post-smtp/", 1, true) then list[#list + 1] = { 10007, "REST" } end
+  if q.body:find("sourceData", 1, true) then list[#list + 1] = { 10038, "SOURCE_DATA" } end
   if h["x-forwarded-for"] then list[#list + 1] = { 321, "PROXY_HDR_SQLI_X_FORWARDED_FOR" } end
   return list
 end)
@@ -110,10 +112,8 @@ for _, r in ipairs(HELD) do
   check((hit == true and action == "block") == (kept == true), L .. "critical_only keeps it only in WAF_CVE")
 
   -- a later rule that raises: the request still blocks
-  set_only({ [name] = "block",
-             rule_xss = "challenge_v2", rule_cve_pixelyoursite_session_xss = "block" })
-  local orig = det.detect_cve_pixelyoursite_session_xss
-  det.detect_cve_pixelyoursite_session_xss = function() error("boom") end
+  set_only({ [name] = "block", rule_xss = "challenge_v2" })
+  engine.raises(true)
   local ok
   ok, hit, reason, _, action, _, rid = pcall(waf.check, req(sample))
   check(ok and hit == true and action == "block" and tonumber(rid) == id,
@@ -121,7 +121,7 @@ for _, r in ipairs(HELD) do
   check(not pcall(waf.check, req(with(sample, { skip = { [id] = true } }))), L .. "a raise with it excluded goes up")
   ok = pcall(waf.check, req(with(sample, { critical_only = true })))
   check(ok == (kept == true), L .. "a raise under critical_only blocks only for WAF_CVE")
-  det.detect_cve_pixelyoursite_session_xss = orig
+  engine.raises(false)
 end
 
 -- Two held blocks on one request: both are listed, the first is the headline.

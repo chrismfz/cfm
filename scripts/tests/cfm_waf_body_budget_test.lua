@@ -7,8 +7,7 @@
 --   * table-form header values (duplicates) are collapsed to first non-empty
 --   * lower-cased and Mixed-Case header keys both resolve
 --   * fallback to CFG.max_scan_len when body_scan_budget is missing
---   * cfm-edge's engine is told the picked budget with the whole body, and the rules here
---     that read the query and the body as one text (get_norm_ab) read no more of it
+--   * cfm-edge's engine is told the picked budget, with the whole query and the whole body
 
 _G.ngx = {
   now            = function() return 1000 end,
@@ -127,11 +126,6 @@ end
 -- The rules on a query and a body that have no Lua (edge-native/0011-waf-query-body-rules)
 -- read as much of the body as they are told to, of a body handed over whole.
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
-local function disable_all_rules()
-  for k, _ in pairs(waf.get_config()) do
-    if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
-  end
-end
 do
   local told
   engine.says(function(q) told = q; return {} end)
@@ -176,28 +170,6 @@ do
     check(got == want,
       "normalize semantics " .. c.label .. ": got=" .. tostring(got) .. " want=" .. tostring(want))
   end
-end
-
--- ── Test 8: the rules here that read the query and the body as one text ──────
--- get_norm_ab caps args and body INDEPENDENTLY (audit F09). Before that it did
--- cap(args .. "&" .. body, budget) with args first, so a query string padded to
--- the budget pushed the body — and any body-borne payload — out of every
--- body-aware rule's scan surface. Asked of 10011 (an SQL injection in a REST batch).
-do
-  disable_all_rules(); waf.set_rule("rule_cve_wp2shell", "block")
-  local function batch(pad, args, ct)
-    local hit, reason = waf.check({
-      uri = "/wp-json/batch/v1", args = args or "", method = "POST", ip = "2.2.2.2",
-      headers = { ["content-type"] = ct or "application/json" },
-      body = '{"pad":"' .. string.rep("a", pad) .. '","requests":[{"method":"GET","path":"/wp/v2/users?author_exclude=0%29%20OR%20SLEEP%280%29--%20-"}]}',
-    })
-    return hit == true and reason == "WAF_CVE:CVE_2026_60137:WP_CORE:BATCH_SQLI"
-  end
-  check(batch(10), "10011 fires")
-  check(batch(30000), "within the JSON budget")
-  check(not batch(35000), "past the JSON budget it is not read")
-  -- ~34 KB of query, over the 32768 of the JSON budget
-  check(batch(10, string.rep("x=1&", 8500)), "F09: a padded query must NOT evict the body")
 end
 
 -- ── Test 10 (F08): the cfm.lua body reader must not truncate below the WAF's

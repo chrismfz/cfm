@@ -34,9 +34,10 @@ local C = mp("cc", { part("cc", "MAX_FILE_SIZE", nil, "4"), part("cc", "f", "big
 -- the same bytes as A, under a boundary that splits nothing
 local A2ct = "multipart/form-data; boundary=zz"
 
+local WANT = { pagename = true, action = true }
 local function snap(det, body, ct)
   local h = { ["content-type"] = ct }
-  local f = det.php_request_fields("post", "", body, h, det.PHP_FIELDS_WANT)
+  local f = det.php_request_fields("post", "", body, h, WANT)
   local keys = {}
   for k, t in pairs(f) do keys[#keys + 1] = k .. "=" .. table.concat(t, "|") end
   table.sort(keys)
@@ -44,8 +45,6 @@ local function snap(det, body, ct)
     table.concat(keys, ";"),
     table.concat(det.php_file_names(body, ct), ","),
     tostring(det.php_multipart_joined(body, ct)),
-    tostring(det.detect_cve_drupal_render_callback("post", "", body, h)),
-    tostring(det.detect_cve_fabrik_listfilter_eval("/index.php", "post", "option=com_fabrik", body, h, nil)),
     tostring(det.detect_upload_filename(body, h)),
   }, " / ")
 end

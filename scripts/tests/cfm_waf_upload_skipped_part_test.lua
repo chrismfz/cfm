@@ -6,7 +6,7 @@
 -- next "\n--<boundary>" after every part and so missed that part: a
 -- `shell.php` whose name is split over a colon-less continuation line (only
 -- the reader joins it; the raw scan cannot see it), right after an empty file
--- part, passed rule 401 and Elementor's 10016. So did one placed where PHP
+-- part, passed rule 401 (and 10016, cfm-edge's now). So did one placed where PHP
 -- resumes after a MAX_FILE_SIZE field cuts an upload short. Checked against
 -- PHP 8.3.6: PHP stores shell.php in each positive shape below.
 
@@ -98,7 +98,7 @@ check(not f401('--XB\r\nContent-Disposition: form-data; name="doc"; filename="no
 check(not f401(EMPTY .. '--XB\r\nContent-Disposition: form-data; name="photo"; filename="cat.jpg"\r\n\r\nJPEG\r\n' .. END),
       "an empty file part then a clean image")
 
--- Through the engine: rule 401 and the Elementor 10016 shape (empty first part).
+-- Through check().
 local function set_only(map)
   for k, _ in pairs(waf.get_config()) do
     if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
@@ -111,15 +111,8 @@ end
 set_only({ rule_upload_filename = "block" })
 local hit, reason = waf.check(post("/wp-admin/async-upload.php", EMPTY .. SPLIT .. END))
 check(hit == true and tostring(reason):find("WAF_UPLOAD_FNAME", 1, true), "rule 401 via waf.check: " .. tostring(reason))
-set_only({ rule_cve_elementor_pro_form_upload = "block" })
-hit, reason = waf.check(post("/wp-admin/admin-ajax.php",
-  '--XB\r\nContent-Disposition: form-data; name="action"\r\n\r\nelementor_pro_forms_send_form\r\n' ..
-  '--XB\r\nContent-Disposition: form-data; name="form_fields[abc][]"; filename=""\r\n\r\n' ..
-  '--XB\r\nContent-Disposition: form-data; name="form_fields[abc][]"; filename="shell.p\r\nhp"\r\n\r\n<?php x ?>\r\n' .. END))
-check(hit == true and tostring(reason):find("CVE_2026_32475", 1, true), "rule 10016 via waf.check: " .. tostring(reason))
-
 if fails > 0 then
   io.stderr:write(fails .. " failure(s)\n")
   os.exit(1)
 end
-print("ok: upload filename after a part PHP does not read (rules 401, 10016)")
+print("ok: upload filename after a part PHP does not read (rule 401)")

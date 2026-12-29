@@ -103,6 +103,7 @@ check(tostring(reason):find("^WAF_RCE"), "and held, it is behind an armed block:
 
 -- 10038, which is held, stands behind 10030, which bans
 local w = load()
+dofile("scripts/tests/waf_engine_stub.lua").says({ { 10030, "POST_RENDER" }, { 10038, "SOURCE_DATA" } })
 local json = '{"address":{"totalsReader":{"sourceData":{"data":"x"}}},"a":{"#post_render":["x"]}}'
 local got = { w.check({ uri = "/rest/V1/guest-carts/abc/estimate-shipping-methods", raw_uri = "/rest/V1/guest-carts/abc/estimate-shipping-methods",
   args = "", method = "POST", host = "t.example", ip = "192.0.2.1", cookie = "", body = json,
