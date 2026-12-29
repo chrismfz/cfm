@@ -281,7 +281,7 @@ Orientation:
 - Detectors & config: detectors_status, detectors_config, detector_coverage,
   detectors_srcresolve, config_drift.
 - Edge: edge_health, edge_error_tail, site_cache_status, site_cache_stats, site_cache_history,
-  http3_status.
+  site_cache_candidates, http3_status.
 - Host: process_list, process_health, listening_ports, service_status,
   journal_tail, dmesg_tail, cpu_throttle, lve_cpu, backup_status,
   account_forensics (one cPanel account's WordPress compromise triage),

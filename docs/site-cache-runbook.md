@@ -382,6 +382,30 @@ To roll back one vhost, `cfm webtop site-cache set <host> --micro off`; the
 whole node, `MICRO_CACHE_ENFORCE = 0` (dry run again within about 15 s). If
 anything wrong was cached, also purge the affected vhost, or `purge --all`.
 
+## 7a. Which site next: candidates and trials
+
+```bash
+cfm webtop site-cache candidates            # or cfm-admin, "Would gain most"; MCP site_cache_candidates
+cfm webtop site-cache trial shop.example    # judge its pages, store none
+cfm webtop site-cache trial shop.example off
+```
+
+- **The list** has every site without the page cache (opted-out ones aside), over the last 24 hours, by the server time that copies up to 1 h
+  old would save. It is an **upper bound**: a page counts when its URL was asked for less than an hour before. The log line
+  has no cookies in it, so a site that opens a session for every visitor looks as good as any.
+- **A trial** gives the real number. cfm-edge judges each page as if the page cache were on (its cookies, its headers, the site's
+  answer) and says no to every one, so nothing is stored and nothing changes for a visitor. After a day or two it says how many pages would have
+  been copies, which cookies kept the others out, and how many more there would be without those that are not a login's.
+- What a trial does not see: a request without `Accept-Encoding` (never stored), and the pages that a save would have emptied. It counts
+  nothing while `SITE_CACHE` or `MICRO_CACHE_ENFORCE` is 0.
+- The usual find is `PHPSESSID` set on every page. **Never ignore it**: find what opens the session. On the fleet that was PixelYourSite in most
+  cases (its settings can turn its session off) and one shop platform. `woocommerce_recently_viewed` comes from WooCommerce's
+  "Recently viewed" widget, on product pages.
+- Turning the page cache on ends the trial and keeps the cookie lists. Ending the trial of a site that had no policy leaves none.
+- **cfm-edge first.** One from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included.
+- How long: up to 1 hour (preset `long`) is enough for nearly every site. A longer one gains more on paper, but a WordPress page holds
+  one-time codes for its forms that end after 12 to 24 hours, and an old page is what a visitor notices.
+
 ## 8. Incident: something wrong is being served
 
 Keep this order.

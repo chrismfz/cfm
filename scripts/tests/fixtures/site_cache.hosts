@@ -19,6 +19,8 @@ frozen.example.com	/x	0 0 - 0 0
 lonely.org	/x	none
 a.quiet.net	/x	none
 quiet.net	/x	none
+trial.test	/x	1758585600012 0 trial:3600 0 1758585600012
+www.trial.test	/x	1758585600012 0 trial:3600 0 1758585600012
 xn--bcher-kva.example	/x	1758585600010 1 - 0 1758585600010
 upper.example.net	/x	1758585600011 1 - 0 1758585600011
 a.upper.example.net	/x	none

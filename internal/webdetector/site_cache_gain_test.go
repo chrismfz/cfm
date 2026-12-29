@@ -1,0 +1,252 @@
+package webdetector
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func newGainStore(t *testing.T) {
+	t.Helper()
+	reset := func() {
+		siteCacheGains.mu.Lock()
+		siteCacheGains.sites, siteCacheGains.pruned = map[string]*siteCacheGainSite{}, 0
+		siteCacheGains.any, siteCacheGains.judged, siteCacheGains.admin = siteCacheSeen{}, siteCacheSeen{}, siteCacheSeen{}
+		siteCacheGains.mu.Unlock()
+	}
+	reset()
+	t.Cleanup(reset)
+}
+
+type gainReply struct {
+	Rows  []SiteCacheCandidate `json:"rows"`
+	Hours int                  `json:"hours"`
+}
+
+func gainAsk(t *testing.T, e *Engine, q string) gainReply {
+	t.Helper()
+	w := httptest.NewRecorder()
+	e.handleSiteCacheCandidates(w, adminReq("GET", "/api/v1/site-cache/candidates"+q))
+	var r gainReply
+	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil || w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	return r
+}
+
+const gainPerson, gainRobot = "mozilla/5.0 (windows nt 10.0) chrome/130", "googlebot/2.1"
+
+// gainLine books a request as the edge's log line has it, ago seconds ago.
+func gainLine(t *testing.T, e *Engine, ip, host, uri, ua, ext string, status int, urt string, ago int) {
+	t.Helper()
+	ts := float64(time.Now().Unix() - int64(ago))
+	rec, ok := parseSocketTSV(fmt.Sprintf("%.3f\t%s\t%s\tGET\t%s\tHTTP/2.0\t%d\t900\t0.1\t%s\t-\t%s\tcfm_apache\t0\t-\t-\t%s", ts, ip, host, uri, status, urt, ua, ext))
+	if !ok {
+		t.Fatal("not a line")
+	}
+	e.noteSiteCache(&rec)
+}
+
+func TestSiteCacheTrialPolicy(t *testing.T) {
+	s := newTestSiteCacheStore(t)
+	on, off := &SiteCacheTierPatch{Enabled: boolp(true)}, &SiteCacheTierPatch{Enabled: boolp(false)}
+	micro := siteCachePut(t, s, SiteCachePatch{Host: "on.test", Preset: "normal"})
+	siteCachePut(t, s, SiteCachePatch{Host: "*.wild.test", Preset: "safe"})
+	for host, why := range map[string]string{"on.test": "is on", "*.any.test": "not of a wildcard", "a.wild.test": "*.wild.test covers"} {
+		if _, err := s.Apply(SiteCachePatch{Host: host, Trial: boolp(true)}, false); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+	feed := func(host string) (row CachePolicyRow, ok bool) {
+		for _, r := range s.PolicyFeed() {
+			if r.Host == host {
+				return r, true
+			}
+		}
+		return row, false
+	}
+	// a trial of a site nothing is stored of: both its names, nothing cached; and nothing is left of it
+	e := siteCachePut(t, s, SiteCachePatch{Host: "new.test", Trial: boolp(true)})
+	if e.TrialSince == nil || !e.TrialSince.Equal(e.CreatedAt) || siteCacheArmed(e) {
+		t.Fatalf("%+v", e)
+	}
+	for _, h := range []string{"new.test", "www.new.test"} {
+		if r, ok := feed(h); !ok || !r.Trial || r.Micro != nil || r.Static != nil {
+			t.Errorf("%s: %v %+v", h, ok, r)
+		}
+	}
+	if again := siteCachePut(t, s, SiteCachePatch{Host: "new.test", Trial: boolp(true)}); !again.TrialSince.Equal(*e.TrialSince) {
+		t.Error("asked twice, it started anew")
+	}
+	if s = newSiteCacheStore(s.path); !s.entries["new.test"].TrialSince.Equal(*e.TrialSince) {
+		t.Error("a restart loses it")
+	}
+	if got := siteCachePut(t, s, SiteCachePatch{Host: "new.test", Trial: boolp(false)}); got.TrialSince != nil {
+		t.Errorf("%+v", got)
+	}
+	if _, there := s.Get("new.test"); there {
+		t.Error("an opt-out nobody asked for is left")
+	}
+	// one that had a policy keeps it
+	siteCachePut(t, s, SiteCachePatch{Host: "static.test", Static: &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("static_lean")}})
+	siteCachePut(t, s, SiteCachePatch{Host: "static.test", Trial: boolp(true)})
+	if r, _ := feed("static.test"); !r.Trial || r.Static == nil {
+		t.Errorf("%+v", r)
+	}
+	siteCachePut(t, s, SiteCachePatch{Host: "static.test", Trial: boolp(false)})
+	if r, ok := feed("static.test"); !ok || r.Trial || r.Static == nil {
+		t.Errorf("%+v", r)
+	}
+	// the page cache itself ends it; so does an opt-out, which stays one
+	siteCachePut(t, s, SiteCachePatch{Host: "go.test", Trial: boolp(true)})
+	if e := siteCachePut(t, s, SiteCachePatch{Host: "go.test", Preset: "normal"}); e.TrialSince != nil || !e.Micro.Enabled {
+		t.Errorf("%+v", e)
+	}
+	siteCachePut(t, s, SiteCachePatch{Host: "no.test", Trial: boolp(true)})
+	siteCachePut(t, s, SiteCachePatch{Host: "no.test", Static: off, Micro: off})
+	if e, ok := s.Get("no.test"); !ok || e.TrialSince != nil {
+		t.Errorf("%v %+v", ok, e)
+	}
+	_ = on
+	if now, _ := s.Get("on.test"); now.Generation != micro.Generation || now.TrialSince != nil {
+		t.Errorf("a refused trial changed the policy: %+v", now)
+	}
+}
+
+func TestSiteCacheGain(t *testing.T) {
+	newGainStore(t)
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	siteCachePut(t, s, SiteCachePatch{Host: "has.test", Preset: "normal"})
+	siteCachePut(t, s, SiteCachePatch{Host: "out.test", Static: &SiteCacheTierPatch{Enabled: boolp(false)}, Micro: &SiteCacheTierPatch{Enabled: boolp(false)}})
+	const a, b = "192.0.2.1", "192.0.2.2"
+	// off: the first of a URL is the fetch, the next ones could be copies; its www. name is the same site
+	gainLine(t, e, a, "off.test", "/x", gainPerson, "", 200, "2.0", 100)
+	gainLine(t, e, b, "www.off.test", "/x", gainPerson, "", 304, "1.0", 90)
+	gainLine(t, e, b, "off.test", "/x?page=2", gainPerson, "", 200, "1.0", 80)
+	gainLine(t, e, b, "off.test", "/x", gainRobot, "", 200, "1.0", 70)
+	// no visitor's pages, and an owner's: seen in the admin before
+	gainLine(t, e, a, "off.test", "/wp-login.php", gainPerson, "", 200, "1.0", 60)
+	gainLine(t, e, a, "off.test", "/x", gainPerson, "", 404, "1.0", 60)
+	gainLine(t, e, "192.0.2.9", "off.test", "/wp-admin/index.php", gainPerson, "", 200, "1.0", 50)
+	gainLine(t, e, "192.0.2.9", "off.test", "/x", gainPerson, "", 200, "1.0", 40)
+	// not candidates
+	for _, h := range []string{"has.test", "out.test", "192.0.2.7", "nodots", "bad host.test"} {
+		gainLine(t, e, a, h, "/x", gainPerson, "", 200, "9.0", 30)
+	}
+	r := gainAsk(t, e, "")
+	if len(r.Rows) != 1 || r.Rows[0] != (SiteCacheCandidate{Host: "off.test", People: 4, PeopleCould: 1, Bots: 1, BotsCould: 1, LoggedIn: 1, AvgMS: 1200, SavedSeconds: 2}) {
+		t.Errorf("%+v", r.Rows)
+	}
+	if got := gainAsk(t, e, "?host=has.test"); len(got.Rows) != 0 {
+		t.Errorf("%+v", got)
+	}
+	// an hour later the copy would be too old; two hours later nothing is remembered
+	newGainStore(t)
+	for _, ago := range []int{9000, 5000, 4000, 100} {
+		gainLine(t, e, a, "old.test", "/x", gainPerson, "", 200, "1.0", ago)
+	}
+	if got := gainAsk(t, e, "?host=www.old.test").Rows; len(got) != 1 || got[0].People != 4 || got[0].PeopleCould != 1 {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestSiteCacheTrialCounts(t *testing.T) {
+	newGainStore(t)
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(true)})
+	line := func(uri, ua, ext string, urt string) { gainLine(t, e, "192.0.2.1", "try.test", uri, ua, ext, 200, urt, 5) }
+	yes := `{"cy":"trial"}`
+	line("/a", gainPerson, yes, "1.0")
+	line("/a", gainPerson, yes, "1.0")
+	line("/a", gainRobot, yes, "1.0")
+	line("/a", gainPerson, `{"cy":"auth","cn":"PHPSESSID"}`, "3.0")
+	line("/a", gainPerson, `{"cy":"auth","cn":"wordpress_logged_in_0123456789abcdef"}`, "3.0")
+	line("/b", gainPerson, `{"cy":"uncacheable/setcookie","cn":"PHPSESSID"}`, "3.0") // the first of its URL
+	line("/a", gainPerson, `{"cy":"uncacheable/cache-control"}`, "3.0")
+	line("/b", gainRobot, `{"cy":"uncacheable/setcookie","cn":"PHPSESSID"}`, "3.0")
+	line("/a", gainPerson, "", "1.0") // not judged (the edge had no word): not the trial's
+	r := gainAsk(t, e, "")
+	if len(r.Rows) != 1 || r.Rows[0].Trial == nil {
+		t.Fatalf("%+v", r)
+	}
+	tr := *r.Rows[0].Trial
+	if got := fmt.Sprint(tr.Copies, tr.First, tr.Cookie, tr.Other, tr.Freed, tr.Bots, tr.BotsCopies, tr.SavedSeconds, tr.FreedSeconds); got != "1 1 3 1 1 2 1 2 3" {
+		t.Errorf("%s", got)
+	}
+	if fmt.Sprint(tr.Why) != "map[auth:2 uncacheable/cache-control:1 uncacheable/setcookie:2]" {
+		t.Errorf("%v", tr.Why)
+	}
+	if len(tr.Cookies) != 3 || tr.Cookies[0].Cookie != "PHPSESSID" || tr.Cookies[0].How != siteCacheCookieSet || tr.Cookies[0].Pages != 2 ||
+		tr.Cookies[0].Ignore != "" || !strings.Contains(tr.Cookies[0].WhyNot, "session") {
+		t.Errorf("%+v", tr.Cookies)
+	}
+	// the 30-day numbers of what the cache gave have none of it
+	w := httptest.NewRecorder()
+	e.handleSiteCacheHistory(w, adminReq("GET", "/api/v1/site-cache/history?host=try.test"))
+	if !strings.Contains(w.Body.String(), `"rows":[]`) {
+		t.Errorf("%s", w.Body)
+	}
+	// saved and restored
+	path := filepath.Join(t.TempDir(), "gain")
+	if err := siteCacheGains.save(path); err != nil {
+		t.Fatal(err)
+	}
+	newGainStore(t)
+	if err := siteCacheGains.load(path, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := gainAsk(t, e, "").Rows[0]; got.People != 7 || got.Trial.Copies != 1 || len(got.Trial.Cookies) != 3 {
+		t.Errorf("%+v", got)
+	}
+	// another trial counts from nothing
+	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(false)})
+	time.Sleep(2 * time.Millisecond)
+	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(true)})
+	if got := gainAsk(t, e, "").Rows[0].Trial; got == nil || got.Copies+got.Cookie != 0 {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestSiteCacheCandidatesScope(t *testing.T) {
+	newGainStore(t)
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	for _, h := range []string{"mine.test", "theirs.test"} {
+		gainLine(t, e, "192.0.2.1", h, "/x", gainPerson, "", 200, "1.0", 5)
+	}
+	siteCachePut(t, s, SiteCachePatch{Host: "trial-theirs.test", Trial: boolp(true)})
+	ask := func(q string, scope ...string) (int, string) {
+		w := httptest.NewRecorder()
+		e.handleSiteCacheCandidates(w, scopedReq("GET", "/api/v1/site-cache/candidates"+q, scope...))
+		return w.Code, w.Body.String()
+	}
+	if code, body := ask("", "www.mine.test"); code != 200 || strings.Contains(body, "theirs") || !strings.Contains(body, `"host":"www.mine.test"`) {
+		t.Errorf("%d %s", code, body)
+	}
+	if code, body := ask("?host=theirs.test", "mine.test"); code != 403 {
+		t.Errorf("%d %s", code, body)
+	}
+	if code, body := ask(""); code == 200 && strings.Contains(body, ".test") {
+		t.Errorf("an empty scope: %d %s", code, body)
+	}
+}
+
+func TestSiteCacheSeenIsBounded(t *testing.T) {
+	var s siteCacheSeen
+	s.last(0, 7200)
+	for i := range uint64(siteCacheGainSeen + 10) {
+		s.put(i, 7200)
+	}
+	if len(s.now) != siteCacheGainSeen {
+		t.Errorf("%d", len(s.now))
+	}
+	if s.copy(uint64(siteCacheGainSeen+5), 7201) || !s.copy(5, 7201) {
+		t.Error("one it had no room for counts, or one it has does not")
+	}
+}

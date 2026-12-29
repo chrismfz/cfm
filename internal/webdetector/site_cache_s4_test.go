@@ -326,7 +326,7 @@ func TestSiteCacheTwinAPI(t *testing.T) {
 		t.Error(got)
 	}
 	now := time.Now()
-	if d := s.policyOf("www.x.test", now); d != (siteCacheDecided{"x.test", false, true}) {
+	if d := s.policyOf("www.x.test", now); d != (siteCacheDecided{host: "x.test", micro: true}) {
 		t.Errorf("%+v", d)
 	}
 	s.Remove("x.test")

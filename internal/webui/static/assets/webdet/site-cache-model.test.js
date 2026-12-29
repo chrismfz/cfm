@@ -39,6 +39,10 @@ import {
   cookieNameError,
   parseAuthCookies,
   isOptOut,
+  candidateView,
+  trialView,
+  cookieAdvice,
+  hoursText,
   emptyForm,
   formFromEntry,
   buildPatch,
@@ -516,4 +520,40 @@ test("one more tracking cookie keeps the ones that are there", () => {
   assert.deepEqual(withTracking(entry, "_clck"), ["_clck", "_hj*"]);
   assert.deepEqual(withTracking({}, "x_y"), ["x_y"]);
   assert.deepEqual(entry.tracking_cookies, ["_clck", "_hj*"], "the entry stays as it was");
+});
+
+// ── Who would gain, and the trials ───────────────────────────────────────
+
+test("candidateView: shares of people's pages, and who is logged in", () => {
+  const v = candidateView({ host: "a.gr", people: 200, people_could: 90, bots: 5, logged_in: 100, avg_ms: 1234, saved_seconds: 7560 });
+  assert.deepEqual(v, { host: "a.gr", people: 200, bots: 5, couldPct: 45, saved: "2.1 h", takes: "1.2 s", loggedInPct: 50, note: "50 % by people logged in" });
+  assert.equal(candidateView({ host: "b.gr", bots: 5 }).couldPct, null);
+  assert.deepEqual([hoursText(8), hoursText(90), hoursText(3600), hoursText(undefined)], ["8 s", "2 min", "1.0 h", "0 s"]);
+});
+
+test("trialView: where the pages went", () => {
+  const since = "2026-12-29T10:00:00Z";
+  const row = { host: "a.gr", trial: { since, copies: 50, first: 30, cookie: 100, other: 20, freed: 40, saved_seconds: 60, freed_seconds: 120, bots: 10, bots_copies: 3,
+    why: { auth: 80, "uncacheable/setcookie": 20 }, cookies: [{ cookie: "PHPSESSID", how: "set", pages: 60, why_not: "x" }] } };
+  const v = trialView(row, Date.parse("2026-12-30T11:00:00Z"));
+  assert.deepEqual([v.day, v.people, v.enough, v.copyPct, v.freedPct, v.saved, v.freed, v.botPct], [2, 200, true, 25, 45, "1 min", "3 min", 30]);
+  assert.deepEqual(v.parts.map((p) => p.pct), [25, 15, 50, 10]);
+  assert.equal(v.why[0], "logged in, or a cart: 80");
+  assert.match(v.cookies[0].advice, /opens a session/);
+  const empty = trialView({ host: "b.gr", trial: { since } }, Date.parse(since));
+  assert.deepEqual([empty.day, empty.people, empty.copyPct, empty.freedPct, empty.botPct], [1, 0, null, null, null]);
+});
+
+test("cookieAdvice never offers to ignore a session, a login or a cart", () => {
+  for (const cookie of ["PHPSESSID", "wordpress_logged_in_*", "wp_woocommerce_session_*", "woocommerce_cart_hash", "woocommerce_recently_viewed", "ocsessid"]) {
+    for (const how of ["auth", "set"]) assert.doesNotMatch(cookieAdvice({ cookie, how, why_not: "a session" }), /can go on/);
+  }
+  assert.match(cookieAdvice({ cookie: "_clck", how: "set", ignore: "_clck" }), /_clck can go on/);
+});
+
+test("a site on trial is no opt-out", () => {
+  const e = { host: "a.gr", static: { enabled: false }, micro: { enabled: false }, trial_since: "2026-12-29T10:00:00Z" };
+  assert.ok(!isOptOut(e));
+  const [r] = buildRows([e], []);
+  assert.deepEqual([r.trial, r.optOut, r.microOn], [true, false, false]);
 });

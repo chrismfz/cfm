@@ -37,6 +37,8 @@ import {
   PRESETS,
   presetName,
   historyView,
+  candidateView,
+  trialView,
   cookieRows,
   ignoreText,
   withTracking,
@@ -75,6 +77,9 @@ export const siteCacheMixin = {
       scHistory: [],
       scHistoryHours: 24,
       scHistoryError: "",
+      scGain: [],
+      scGainHours: 0,
+      scGainError: "",
       scRecipes: SC_RECIPES,
       scRecipeKey: "",
       scRecipeVars: {},
@@ -115,6 +120,17 @@ export const siteCacheMixin = {
     scHistoryRows() {
       return this.scHistoryShown.map(historyView)
         .sort((a, b) => b.peopleCopies - a.peopleCopies || a.host.localeCompare(b.host));
+    },
+    scGainShown() {
+      const vf = canonHost(this.scVhostFilter).replace(/^www\./, "");
+      const q = this.scSearch.toLowerCase();
+      return this.scGain.filter((r) => r && r.host && (!vf || r.host.replace(/^www\./, "") === vf) && (!q || r.host.includes(q)));
+    },
+    scTrials() {
+      return this.scGainShown.filter((r) => r.trial).map((r) => trialView(r));
+    },
+    scCandidates() {
+      return this.scGainShown.filter((r) => !r.trial).slice(0, 20).map(candidateView);
     },
     scFormWildcard() {
       return isWildcard(this.scForm.host);
@@ -292,6 +308,39 @@ export const siteCacheMixin = {
         this.scHistoryError = `Could not load the numbers: ${this.formatApiError(err)}`;
       }
     },
+    async refreshSCGain() {
+      try {
+        const payload = await this.fetchJSON("v1/site-cache/candidates");
+        this.scGain = this.extractRows(payload, "rows");
+        this.scGainHours = Number((payload && payload.hours) || 0);
+        this.scGainError = "";
+      } catch (err) {
+        this.scGainError = `Could not load who would gain: ${this.formatApiError(err)}`;
+      }
+    },
+    startSCTrial(host) {
+      return this.runSCAction("Start the trial", async () => {
+        await this.postJSON("v1/site-cache/set", { host, trial: true });
+        return `${host} is on trial: its pages are judged from now on, and none is stored. Look again tomorrow.`;
+      });
+    },
+    endSCTrial(host) {
+      if (!window.confirm(`End the trial of ${host}? Its numbers go; nothing changes for its visitors.`)) return;
+      return this.runSCAction("End the trial", async () => {
+        await this.postJSON("v1/site-cache/set", { host, trial: false });
+        return `The trial of ${host} is over.`;
+      });
+    },
+    // The page cache on, as the preset "normal" has it; what the trial's policy says of cookies stays.
+    turnOnSCTrial(host) {
+      const p = PRESETS.normal;
+      if (!window.confirm(`${this.scMicroNodeText}: anonymous pages of ${host} will be served from cache for ${p.ttl}, and the old copy for up to ${p.stale} more ` +
+        `while a new one is fetched; they go when the owner saves (WordPress). ${this.scCookieCheckText}`)) return;
+      return this.runSCAction("Turn on", async () => {
+        await this.postJSON("v1/site-cache/set", { host, preset: "normal" });
+        return `The page cache of ${host} is on. The edge applies it in about 2 s.`;
+      });
+    },
     // The editor's tracking-cookie menu: a preset is "all" when every one of
     // its names is on the form's list; ticking adds them, unticking removes.
     scPresetOn(key) {
@@ -307,6 +356,7 @@ export const siteCacheMixin = {
     async refreshSiteCache() {
       const seq = ++this.scRefreshSeq;
       this.refreshSCHistory();
+      this.refreshSCGain();
       const statsP = this.fetchJSON("v1/site-cache/stats").then((p) => this.extractRows(p, "rows"), (err) => {
         console.error("[cfm-admin] site-cache stats fetch failed", err);
         return null; // keep the last counts
@@ -357,9 +407,11 @@ export const siteCacheMixin = {
     },
     scMicroText(row) {
       const name = presetName({ ttl: row.microTTL, stale: row.microStale, autoPurge: row.autoPurge });
+      if (row.trial) return "on trial";
       return row.microOn ? `${name || recipeLabel(row.microRecipe)} · ${durationText(row.microSecs)}${row.microStale ? ` + ${durationText(microSeconds(row.microStale))} old` : ""}` : "off";
     },
     scMicroTitle(row) {
+      if (row.trial) return "Its pages are judged as if the page cache were on; none is stored";
       if (!row.microOn) return row.microRecipe ? `off (keeps ${recipeLabel(row.microRecipe)} for a re-enable)` : "off";
       const ttl = row.microTTL || "none (5 s)";
       const snap = row.microTTL && !runsAsStored(row.microTTL) ? ` → runs as ${durationText(row.microSecs)}` : "";

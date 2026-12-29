@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Site Cache: which sites would gain from the page cache.** cfm-admin's Site Cache page lists the sites without it by the server time that
+  copies would save, over the last 24 hours (`cfm webtop site-cache candidates`, MCP `site_cache_candidates`). The numbers are an upper bound, for the
+  log does not say which cookies a visitor has.
+- **Site Cache: a trial.** "Start a trial" (`cfm webtop site-cache trial <vhost>`) judges a site's pages by the real rules, stores none and changes
+  nothing for its visitors. It says how many would have been copies, which cookies kept the others out and what to do about each
+  (`docs/site-cache-runbook.md` §7a). **It needs the cfm-edge released with this: upgrade cfm-edge before you start one**; an older one caches nothing for a
+  site on trial, its static files included.
 
 ## 2026.12.29
 
