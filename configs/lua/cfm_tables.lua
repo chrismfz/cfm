@@ -94,7 +94,10 @@ local function count(kind, what)
   end
   d:add(PREFIX .. "since", ngx.time())
   shd.incr(d, PREFIX .. kind .. ":" .. what, 1)
-  if what == "none" then d:set(PREFIX .. "none_at", ngx.time()) end
+  if what == "none" then
+    d:set(PREFIX .. "none_at", ngx.time())
+    d:set(PREFIX .. kind .. ":none_at", ngx.time())
+  end
 end
 
 -- One question: the answer's word (false, "log", "enforce"), then whether it is by the /64.
@@ -197,6 +200,7 @@ local function client(ip, count_it)
   local C = native()
   if not C or not _A or type(ip) ~= "string" then return nil end
   local n = C.cfm_tables_client_v1(ip, #ip, count_it and 1 or 0, _key)
+  if n < 0 then return nil end
   return n > 0 and _ffi.string(_key, n) or ip
 end
 
@@ -233,6 +237,7 @@ function _M.stats()
     for _, what in ipairs({ "yes", "none", "unsure" }) do
       out[k][what] = tonumber(d:get(PREFIX .. k .. ":" .. what)) or 0
     end
+    out[k].none_at = tonumber(d:get(PREFIX .. k .. ":none_at"))
   end
   return out
 end

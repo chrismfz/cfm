@@ -20,6 +20,7 @@ package webdetector
 // the time it was last confirmed: a daemon's restart empties nothing.
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -72,6 +73,31 @@ var edgeTablesWanted = func() bool {
 	return err == nil
 }
 
+// edgeTablesAddrs: whether the installed cfm-edge knows the lists of addresses. One from before
+// them refuses a file that has them: its workers keep the last, but a new one (a reload) then has no list
+// at all. Looked up again when the binary is another (a seam for tests).
+var edgeTablesAddrs = func() func() bool {
+	var mu sync.Mutex
+	var seen os.FileInfo
+	var knows bool
+	return func() bool {
+		fi, err := os.Stat(edgegeo.EdgeBin)
+		if err != nil {
+			return false
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if seen == nil || !os.SameFile(fi, seen) || !fi.ModTime().Equal(seen.ModTime()) || fi.Size() != seen.Size() {
+			b, err := os.ReadFile(edgegeo.EdgeBin)
+			if err != nil {
+				return false
+			}
+			seen, knows = fi, bytes.Contains(b, []byte("cfm_tables_addr_v1"))
+		}
+		return knows
+	}
+}()
+
 // edgeTablesMark names the content without building it: equal marks, equal
 // lists (an extension of a revocation by less than a minute aside, which the
 // next renewal carries).
@@ -88,6 +114,7 @@ type edgeTablesMark struct {
 	lockdown   uint64
 	ua         string
 	alone      uint64
+	addrs      bool
 }
 
 // runEdgeTables keeps the file current while this bridge serves.
@@ -125,7 +152,7 @@ func (b *NginxBridge) runEdgeTables(ctx context.Context) {
 
 // edgeTablesMark reads where every list is now.
 func (b *NginxBridge) edgeTablesMark() edgeTablesMark {
-	m := edgeTablesMark{alone: edgealone.Version(), denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil, bypass: b.bypassVer.Load()}
+	m := edgeTablesMark{alone: edgealone.Version(), addrs: edgeTablesAddrs(), denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil, bypass: b.bypassVer.Load()}
 
 	// The version before the state and, in collectEdgeTables, the list: a ban
 	// made meanwhile moves the next mark.
@@ -176,6 +203,10 @@ func (b *NginxBridge) collectEdgeTables(m edgeTablesMark, prev *edgetables.Table
 	}
 	if v, ok := edgealone.Proxies(); ok {
 		t.Proxies = &edgetables.Nets{Head: head(edgetables.Enforce), Nets: v}
+	}
+
+	if !m.addrs {
+		t.Alone, t.Proxies = nil, nil
 	}
 
 	if m.banOK {

@@ -7,6 +7,7 @@ package apiserver
 // CDN passes.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -96,7 +97,7 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		due  bool
 	}{{"edge bans", s.Ban, true}, {"denies", s.Deny, on(denies)}, {"lockdowns", s.Lockdown, true}, {"clearances taken back", s.Revoked, true}, {"fingerprints", s.FP, on(policies)}, {"user agents", s.UA, true}} {
 		parts = append(parts, fmt.Sprintf("%s %d", l.name, l.c.Yes))
-		if l.c.None > 0 && l.due {
+		if l.due && l.c.None > 0 && now.Unix()-cmp.Or(l.c.NoneAt, s.NoneAt) < 3600 {
 			none = append(none, l.name)
 		}
 	}
@@ -108,8 +109,8 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		line += fmt.Sprintf(", throttled %d", s.Throttle.Yes)
 	}
 	a := st.AddrSeen
-	if a != nil && a.Agree+a.Differ > 0 {
-		line += fmt.Sprintf("; clients left alone and counters' keys, against the Lua's: %d the same, %d not", a.Agree, a.Differ)
+	if a != nil && a.Agree+a.Differ+a.Once > 0 {
+		line += fmt.Sprintf("; clients left alone and counters' keys, against the Lua's: %d the same, %d not, %d not for a moment", a.Agree, a.Differ, a.Once)
 	}
 	if denies == nil || policies == nil {
 		line += "; no client or fingerprint policies yet: the daemon has had no list from cfm-web"
@@ -117,14 +118,17 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 	if spare {
 		return sev.add(check, "warn", "the daemon cannot write "+edgetables.Path+" and uses "+edgetables.SparePath+", which the edge reads; "+line, ev, "\"[edge-tables]\" in the daemon's log; is the disk full?")
 	}
+	if len(none) > 0 {
+		return sev.add(check, "warn", "in the last hour cfm-edge was asked about a list it did not have ("+strings.Join(none, ", ")+"): nothing of it acted; "+line, ev, "cfm edge tables")
+	}
 	if a != nil && a.Differ > 0 && now.Unix()-a.DifferAt < 86400 {
 		return sev.add(check, "warn", "cfm-edge and the Lua, which decides, do not agree on an address; "+line, ev, "\"[cfm_selfip]\" in the edge's error log")
 	}
-	if s.Addr && s.Throttle.None > 0 && now.Unix()-s.NoneAt < 3600 {
+	if s.Addr && now.Unix()-s.Throttle.NoneAt < 3600 {
 		return sev.add(check, "warn", "in the last hour cfm-edge did not count a request of a rule that throttles (the Lua did); "+line, ev, "is `cfm_throttle on;` in the edge's config? reload cfm-edge")
 	}
-	if len(none) > 0 && now.Unix()-s.NoneAt < 3600 {
-		return sev.add(check, "warn", "in the last hour cfm-edge was asked about a list it did not have ("+strings.Join(none, ", ")+"): nothing of it acted; "+line, ev, "cfm edge tables")
+	if s.Addr && (file.Alone == nil || file.Proxies == nil) {
+		return sev.add(check, "warn", "the daemon's file does not have the clients left alone or the trusted proxies: the Lua decides, and there is nothing to compare; "+line, ev, "cfm edge tables; can the daemon read trusted_proxies.conf?")
 	}
 	return sev.add(check, "ok", line, ev, "")
 }

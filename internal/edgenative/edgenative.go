@@ -63,10 +63,12 @@ type TablesSeen struct {
 
 // AddrSeen compares cfm-edge's answers about addresses (left alone, the counter's key, a
 // trusted proxy) with the Lua's, which decide (cfm_selfip.lua). Agree is counted by 64 per
-// worker; Differ, only a difference that stood for 90 s.
+// worker. Once: a difference in the first 90 s of its kind (a change of the lists, which the
+// two read at different moments); Differ: one after that.
 type AddrSeen struct {
 	Since    int64 `json:"since"`
 	Agree    int64 `json:"agree"`
+	Once     int64 `json:"once"`
 	Differ   int64 `json:"differ"`
 	DifferAt int64 `json:"differ_at"`
 }
@@ -77,6 +79,7 @@ type TablesCount struct {
 	Yes    int64 `json:"yes"`
 	None   int64 `json:"none"`
 	Unsure int64 `json:"unsure"`
+	NoneAt int64 `json:"none_at"` // the last None; 0: none, or an older Lua
 }
 
 // GeoOn reports whether conf holds the directive outside a comment.

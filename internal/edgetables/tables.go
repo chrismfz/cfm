@@ -61,7 +61,7 @@ func Newest(path, spare string) (t *Tables, isSpare bool, err error) {
 //	     record counts
 //	264  u32 length of the strings, u32 0
 //	272  2 more lists, as the first (a cfm-edge from before them refuses a
-//	     file that has one, and keeps the last it had)
+//	     file that has one: the daemon leaves them out for it)
 //	336  0 up to 512
 //	512  the records, list after list, section after section:
 //	     bans          IPv4 addresses, IPv6 prefixes (/64 or /128)

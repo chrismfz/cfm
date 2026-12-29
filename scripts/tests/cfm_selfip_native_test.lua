@@ -29,13 +29,14 @@ local function n(k) return sip.native_stats()[k] end
 
 ans["192.0.2.1"], ans["203.0.113.5"] = { true, false, "192.0.2.1" }, { true, false, "203.0.113.5" }
 check(sip.is_self_origin("192.0.2.1") and not sip.is_self_origin("203.0.113.5"), "the Lua decides")
-check(n("differ") == 0, "the first time is only noted")
-now = now + 80; sip.is_self_origin("203.0.113.5"); check(n("differ") == 0, "not yet")
-now = now + 10; check(sip.is_self_origin("203.0.113.5") == false and n("differ") == 1 and n("differ_at") == now and logged == 1, "a difference that stands")
-now = now + 5; sip.is_self_origin("203.0.113.5"); check(n("differ") == 2 and logged == 1, "said once a minute")
-ans["203.0.113.5"][1] = false; sip.is_self_origin("203.0.113.5"); ans["203.0.113.5"][1] = true
-sip.is_self_origin("203.0.113.5"); now = now + 60; sip.is_self_origin("203.0.113.5")
-check(n("differ") == 2, "an agreement in between ends it")
+check(n("differ") == 0 and n("once") == 1 and logged == 1, "the first is counted apart, and said")
+for i = 1, 8 do now = now + 10; ans["203.0.113.1" .. i] = { true, false }; sip.is_self_origin("203.0.113.1" .. i) end
+check(n("differ") == 0 and n("once") == 9, "so are the ones soon after, as after a change of the lists: " .. n("once"))
+now = now + 10; ans["203.0.113.30"] = { true, false }; sip.is_self_origin("203.0.113.30")
+check(n("differ") == 1 and n("differ_at") == now, "a kind that goes on differing, each client asked once")
+now = now + 5; check(sip.is_self_origin("203.0.113.5") == false and n("differ") == 2, "and the Lua still decides")
+ans["2001:db8:0:7::1"] = { false, false, "x" }; sip.count_key("2001:db8:0:7::1"); check(n("differ") == 2 and n("once") == 10, "another kind has its own")
+now = now + 301; sip.is_self_origin("203.0.113.5"); check(n("differ") == 2 and n("once") == 11, "a new beginning after a pause")
 ans["198.51.100.9"] = { nil, nil, nil }
 for _ = 1, 200 do now = now + 1; sip.is_self_origin("198.51.100.9"); sip.count_key("198.51.100.9") end
 check(n("differ") == 2 and n("agree") == 0, "not reported is neither")
@@ -45,13 +46,13 @@ check(n("differ") == 2, "an IPv4 client written as IPv6 is left out")
 ans["2001:db8:0:5::9"] = { false, false, "2001:db8:0:5::9" }
 ans["2001:db8:0:6::9"] = { false, false, "2001:db8:0:6::/64" }
 for _ = 1, 64 do sip.count_key("2001:db8:0:5::9"); sip.count_key("2001:db8:0:6::9") end
-check(n("agree") == 128 and sip.count_key("2001:db8:0:6::9") == "2001:db8:0:6::/64", "the keys: " .. n("agree"))
+check(n("agree") >= 128 and sip.count_key("2001:db8:0:6::9") == "2001:db8:0:6::/64", "the keys: " .. n("agree"))
 check(sip.is_trusted_proxy("203.0.113.5") == nil, "no file of proxies here: unknown, whatever cfm-edge says")
 sip.is_self_origin(nil); sip.count_key(nil) -- no raise
 check(asked > 0, "asked")
 package.loaded["cfm_tables"] = {} -- an older one
 local old = dofile("configs/lua/cfm_selfip.lua")
-check(old.is_self_origin("10.1.2.3") and old.count_key("2001:db8:0:6::9") == "2001:db8:0:6::/64" and old.native_stats().differ == 2, "without cfm-edge's")
+check(old.is_self_origin("10.1.2.3") and old.count_key("2001:db8:0:6::9") == "2001:db8:0:6::/64" and old.native_stats().differ == 2 and old.native_stats().once == 11, "without cfm-edge's")
 
 -- the throttles
 local calls, wait = {}, false

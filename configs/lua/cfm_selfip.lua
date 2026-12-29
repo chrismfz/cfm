@@ -353,12 +353,13 @@ local function set_trusted_proxies_file_for_test(path)
 end
 
 -- ── cfm-edge's answers next to these ─────────────────────────────────────
--- A difference counts when it stands: this worker reads the Lua files every 30 s and the trusted proxies every
--- 60, cfm-edge its file every second, so for a while after a change the two may differ. The first time is
--- noted, and the same answer still different LASTS seconds later is one; agreeing in between ends it.
+-- This worker reads the Lua files every 30 s and the trusted proxies every 60, cfm-edge its file every second,
+-- so for a while after a change the two may differ. Every difference is counted: as `differ` when this worker has had
+-- one of its kind for LASTS seconds, with no GAP between two, whatever the addresses; as `once` before that. The
+-- error log has an address of each, a line a minute.
 -- An IPv4 client written as IPv6 is left out: to cfm-edge, as to the daemon, it is that IPv4 client.
-local LASTS, BATCH, PREFIX = 90, 64, "naddr:"
-local _late, _late_n, _agree = {}, 0, 0
+local LASTS, GAP, BATCH, PREFIX = 90, 300, 64, "naddr:"
+local _from, _last, _agree = {}, {}, 0 -- by kind: when its differences began, and the last one
 local ok_t, tables = pcall(require, "cfm_tables")
 if not ok_t or type(tables) ~= "table" or not tables.addr then tables = nil end
 local shd = require "cfm_shdict" -- counters: never dict:incr(key, n, init) (see cfm_shdict.lua)
@@ -367,9 +368,7 @@ local function compared(kind, ip, mine, native)
   if native == nil or mine == nil or type(ip) ~= "string" or ip:find("^::[fF][fF][fF][fF]:") then return end
   local d = ngx and ngx.shared and ngx.shared.cfm_metrics
   if not d then return end
-  local k = kind .. ip
   if mine == native then
-    if _late_n > 0 and _late[k] then _late[k], _late_n = nil, _late_n - 1 end
     _agree = _agree + 1
     if _agree >= BATCH then
       d:add(PREFIX .. "since", ngx.time())
@@ -379,17 +378,15 @@ local function compared(kind, ip, mine, native)
     return
   end
   local now = ngx.time()
-  if not _late[k] then
-    if _late_n >= 1000 then _late, _late_n = {}, 0 end
-    _late[k], _late_n = now, _late_n + 1
-  elseif now - _late[k] >= LASTS then
-    d:add(PREFIX .. "since", now)
-    shd.incr(d, PREFIX .. "differ", 1)
-    d:set(PREFIX .. "differ_at", now)
-    if d:add(PREFIX .. "said", 1, 60) then
-      ngx.log(ngx.WARN, "[cfm_selfip] cfm-edge answers otherwise: ", kind, " ip=", ip, " lua=", tostring(mine),
-        " native=", tostring(native), " (one line a minute)")
-    end
+  if not _last[kind] or now - _last[kind] > GAP then _from[kind] = now end
+  _last[kind] = now
+  local what = now - _from[kind] >= LASTS and "differ" or "once"
+  d:add(PREFIX .. "since", now)
+  shd.incr(d, PREFIX .. what, 1)
+  if what == "differ" then d:set(PREFIX .. "differ_at", now) end
+  if d:add(PREFIX .. "said:" .. kind .. what, 1, 60) then
+    ngx.log(ngx.WARN, "[cfm_selfip] cfm-edge answers otherwise (", what, "): ", kind, "ip=", ip, " lua=", tostring(mine),
+      " native=", tostring(native), " (one line a minute)")
   end
 end
 
@@ -409,7 +406,7 @@ local function native_stats()
   local d = ngx.shared.cfm_metrics
   if not d then return nil end
   local out = {}
-  for _, k in ipairs({ "since", "agree", "differ", "differ_at" }) do out[k] = tonumber(d:get(PREFIX .. k)) or 0 end
+  for _, k in ipairs({ "since", "agree", "once", "differ", "differ_at" }) do out[k] = tonumber(d:get(PREFIX .. k)) or 0 end
   return out
 end
 

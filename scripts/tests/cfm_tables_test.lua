@@ -78,6 +78,7 @@ for v, w in pairs({ [0] = "false false", [1] = "true false", [2] = "nil false", 
 end
 ans.client = 13; check(T.client("2001:db8::7", true) == "2001:db8::/64" and args.count == 1, "a client's key")
 ans.client = 0; check(T.client("192.0.2.1") == "192.0.2.1" and args.count == 0 and T.client(nil) == nil, "else the address")
+ans.client = -1; check(T.client("2001:db8::7", true) == nil, "not reported")
 ans.throttle = 0; check(T.throttle("r", "", 5, 10) == false and args.throttle[5] == 5 and args.throttle[6] == 10000, "within its budget")
 ans.throttle = 7; check(T.throttle("r", "x", 5, 10) == 7 and n("throttle", "yes") == 1, "the wait")
 ans.throttle = -1; check(T.throttle("r", "x", 5, 10) == nil and n("throttle", "none") == 1, "not counted")

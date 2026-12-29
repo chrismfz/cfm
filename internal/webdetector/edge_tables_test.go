@@ -299,7 +299,9 @@ func TestEdgeTablesSpare(t *testing.T) {
 // and a change moves the mark.
 func TestEdgeTablesAlone(t *testing.T) {
 	edgealone.Reset()
-	t.Cleanup(edgealone.Reset)
+	known, old := true, edgeTablesAddrs
+	edgeTablesAddrs = func() bool { return known }
+	t.Cleanup(func() { edgealone.Reset(); edgeTablesAddrs = old })
 	b, write := edgeTablesBridge(t)
 	if tb := write(); tb.Alone != nil || tb.Proxies != nil {
 		t.Fatalf("%+v %+v", tb.Alone, tb.Proxies)
@@ -321,5 +323,13 @@ func TestEdgeTablesAlone(t *testing.T) {
 	edgealone.Reset() // a daemon that has just started
 	if tb = write(); tb.Alone == nil || fmt.Sprint(tb.Alone.Nets, tb.Proxies.Nets) != want || tb.Seq != seq {
 		t.Errorf("not kept: %+v %+v", tb.Alone, tb.Proxies)
+	}
+	m = b.edgeTablesMark()
+	known = false // a cfm-edge from before the lists: it would refuse the file
+	if b.edgeTablesMark() == m {
+		t.Error("another cfm-edge, and the mark did not move")
+	}
+	if tb = write(); tb.Alone != nil || tb.Proxies != nil {
+		t.Errorf("for an older cfm-edge: %+v %+v", tb.Alone, tb.Proxies)
 	}
 }

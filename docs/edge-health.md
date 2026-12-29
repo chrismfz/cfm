@@ -733,10 +733,12 @@ dropping its own bans; what a CDN carries passes).
 - cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
   off nor still to come from cfm-web;
 - cfm-edge did not count a request of a rule that throttles in the last hour (`throttle` `none`): the Lua's counter did;
+- the daemon's file does not have the clients left alone or the trusted proxies (`trusted_proxies.conf` could not be read);
 - cfm-edge and the edge's Lua gave different answers about an address in the last day (`addresses`: `agree`, `differ`):
   whether CFM leaves the client alone (this server's own addresses, `IGNORE_IPS`, `IGNORE_NETS`), the key it is counted under,
-  whether it is a trusted proxy's. The Lua decides. Only a difference that stood for 90 s counts, since the two read a
-  change at different moments. `grep '\[cfm_selfip\]' /var/log/cfm-edge/error.log` has the address, one line a minute, and `cfm edge
+  whether it is a trusted proxy's. The Lua decides. The two read a
+  change at different moments, so what differs in the first 90 s of a kind is counted apart (`once`) and is no warning;
+  many of them with no change of `IGNORE_IPS`, `IGNORE_NETS` or the addresses are worth a look. `grep '\[cfm_selfip\]' /var/log/cfm-edge/error.log` has the address, one line a minute, and `cfm edge
   tables find <address>` what the file says of it.
 
 A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules

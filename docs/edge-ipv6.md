@@ -504,9 +504,8 @@ on its address), always the whole /64 for a ban, with no per-node switch.
   The /64s of the self and `IGNORE_IPS` addresses are worked out once per
   reload of their files (every 30 s per worker), so a counted request costs
   a lookup and a pass over the `IGNORE_NETS` IPv6 ranges (~6 µs measured,
-  whatever the lists' size; IPv4 ~25 ns). A force unblock of any address
-  of a grouped /64, or of its network address, frees its throttle
-  (`cfm_purge`); in a guarded /64 the address's own.
+  whatever the lists' size; IPv4 ~25 ns). A force unblock does not
+  clear a throttle that cfm-edge counts (since 2026-12-29): it ends within 10 s.
 - **Still per address:**
   - the kernel nft meters (`pps_v6`, `syn_v6`, `new_v6`, `icmp6`, port flood,
     connlimit `ct count`): they count packets whose source can be spoofed,
