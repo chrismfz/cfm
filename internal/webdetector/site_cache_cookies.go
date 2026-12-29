@@ -123,32 +123,33 @@ func siteCacheCookieFold(name string) string {
 	return name
 }
 
-// cookie books one page. With no room the name seen least makes some: its count goes to "other", so all of them
+// bookSiteCacheCookie books one page in m, which keeps the most names. With no room the name seen least makes some: its count goes to "other", so all of them
 // together stay what they were, and names a client makes up push each other out, not the ones that are there often.
-func (b *siteCacheBucket) cookie(key string, cut bool) {
+func bookSiteCacheCookie(m map[string]int, key string, cut bool, most int) map[string]int {
 	if cut {
-		key = b.wholeCookie(key)
+		key = wholeSiteCacheCookie(m, key)
 	}
-	if b.Cookies == nil {
-		b.Cookies = map[string]int{}
+	if m == nil {
+		m = map[string]int{}
 	}
-	if _, ok := b.Cookies[key]; !ok && len(b.Cookies) >= siteCacheHistCookies {
+	if _, ok := m[key]; !ok && len(m) >= most {
 		least := ""
-		for k, n := range b.Cookies {
-			if k != siteCacheCookieOther && (least == "" || n < b.Cookies[least]) {
+		for k, n := range m {
+			if k != siteCacheCookieOther && (least == "" || n < m[least]) {
 				least = k
 			}
 		}
-		b.Cookies[siteCacheCookieOther] += b.Cookies[least]
-		delete(b.Cookies, least)
+		m[siteCacheCookieOther] += m[least]
+		delete(m, least)
 	}
-	b.Cookies[key]++
+	m[key]++
+	return m
 }
 
-// wholeCookie: the name a cut one is the start of. The answer that set it was booked whole, up to a minute before.
-func (b *siteCacheBucket) wholeCookie(key string) string {
+// wholeSiteCacheCookie: the name a cut one is the start of. The answer that set it was booked whole, up to a minute before.
+func wholeSiteCacheCookie(m map[string]int, key string) string {
 	whole, folded := []string{}, []string{}
-	for k := range b.Cookies {
+	for k := range m {
 		if strings.HasPrefix(k, key) {
 			whole = append(whole, k)
 		} else if head, ok := strings.CutSuffix(k, "*"); ok && !strings.HasSuffix(head, ":") && strings.HasPrefix(key, head) {

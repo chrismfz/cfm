@@ -368,6 +368,7 @@ func runSiteCacheHistory(baseURL string, args []string) error {
 	var payload struct {
 		Hours int                   `json:"hours"`
 		Rows  []SiteCacheHistoryRow `json:"rows"`
+		Sites []SiteCacheAdvice     `json:"sites"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return fmt.Errorf("site-cache history: server returned non-JSON (%d bytes)", len(body))
@@ -395,8 +396,20 @@ func runSiteCacheHistory(baseURL string, args []string) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%s\t%d\t%s\n", r.Host, of(r.Pages.People), pct, of(r.Pages.Bots),
 			r.Static.copies(), (r.Pages.Bytes+r.Static.Bytes)/1e6, saved, r.Purges, strings.Join(whys[:min(3, len(whys))], " "))
 	}
-	if err := w.Flush(); err != nil || q.Get("host") == "" {
+	if err := w.Flush(); err != nil {
 		return err
+	}
+	if len(payload.Sites) > 0 {
+		fmt.Println("\nSites with the page cache, and what could be done next:")
+		for _, a := range payload.Sites {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", a.Host, siteCacheStateText[a.State], a.Say)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+	}
+	if q.Get("host") == "" {
+		return nil
 	}
 	for _, r := range payload.Rows {
 		if len(r.Cookies) == 0 && r.CookiesOther == 0 {

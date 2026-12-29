@@ -752,7 +752,7 @@ match freezes on upgrade — fail closed until the name is fixed.
 | POST | `/api/v1/site-cache/set` | `requirePOST`; **merge**-upsert (host in body); scoped→own host only. One entry per vhost, so a single upsert replaces the add/update pair — the host is the immutable key. Only the fields present change (`{"host":"x","micro":{"ttl":"30s"}}` retunes one TTL and keeps the static tier and cookie settings; `enabled:false`, `strict_cookies:false`, `ignore_recently_viewed:false` and an empty `auth_cookies` / `tracking_cookies` list are applied, JSON `null` keeps); a new host must enable a tier or turn BOTH tiers off (an opt-out, §6). `scope_hosts` comes from the token (§6) |
 | POST | `/api/v1/site-cache/remove?host=` | deletes the vhost's policy (host in the query, not the body); the host then follows a covering armed wildcard (§6 "Off vs remove") |
 | POST | `/api/v1/site-cache/purge?host=[&path=]` \| `?all=1` | per-vhost → `{"status":"ok","generation":N}`; `?all=1` (admin only) → `{"status":"ok","purged":N}` (N counts opt-out entries too) |
-| GET  | `/api/v1/site-cache/history[?host=][&hours=1..720]` | what the cache gave, per site, tier, people and bots (§5.4.1); scope as stats; `?host=` adds `points` |
+| GET  | `/api/v1/site-cache/history[?host=][&hours=1..720]` | what the cache gave, per site, tier, people and bots (§5.4.1); scope as stats; `?host=` adds `points`; `sites`: every site with the page cache on, its state and next step (§11.2) |
 | GET  | `/api/v1/site-cache/stats[?host=]` | per-vhost cache stats (§11) → `{rows:[…]}`, scope-filtered (own vhosts / all); `?host=` resolves like the edge (§11.3) |
 
 Prefix `site-cache` added to `SharedAPIPrefixes()` so the shared apiserver
@@ -1001,6 +1001,17 @@ room the one seen least goes, so made-up names push each other out. A random par
 cookies are one row. `ignorable` decides what the site's tracking-cookie list can do about one, by the same check as a save
 (`normalizeTrackingCookieNames`): cfm-admin's button, the CLI and MCP only show it. It offers `siteCacheKnownTracking` only: no list of words tells every app's
 session (`fe_typo_user`, `osCsid`), so any other name is for the operator to list by hand. Never a consent cookie the page itself sets.
+
+**Each site's state and next step** (`site_cache_advice.go`, `sites` in the answer; the page, the CLI and MCP only show it). Every site with the
+page cache on, by the share of the pages people opened that came from a copy: 40 % works well, 15 % gains some, less is little; under 200 pages nothing
+is said. It has numbers of its own (`Opened`, in the hours): people only, each page in one place, over 48 hours at most and only since
+the policy last changed, so a step is never proposed on what another policy gave. Requests for no whole page (`fragment`, `path`, `range`, …) do not
+count. For a page that was fetched and could not be stored the edge says why (`cy` next to `cs`, since the same release), else a site
+that sends `private` would look like one whose copies end too soon,
+and so would one whose pages differ by `Cookie` or `User-Agent` (`Vary`: nginx keeps a copy for each, §5.5; `vary-cookie`). The step is the largest cause from 10 % on that somebody can do something about: a cookie, a
+session opened for everyone, the site's headers, or copies that end too soon. **Longer copies are proposed in two steps, 5 minutes and 1 hour, never more**
+(operator, 2026-12-29), not within a day of a change, and not where the owner's saves empty the pages more often than they end. "No traffic here" is no
+request at all, of any status, in a week in which the node counted. Nothing acts on any of it.
 
 ### 11.3 Surfaces
 

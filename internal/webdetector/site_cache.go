@@ -253,6 +253,7 @@ type siteCacheStore struct {
 	decidedMu sync.Mutex
 	decidedAt int64
 	decided   map[string]siteCacheDecided
+	asks      map[string]int64 // firstAsk's
 }
 
 type siteCacheDecided struct {
@@ -1527,6 +1528,20 @@ func (s *siteCacheStore) policyOf(host string, now time.Time) siteCacheDecided {
 		s.decided[strings.Clone(host)] = d // (a key must not pin the log line)
 	}
 	return d
+}
+
+// firstAsk: the first request for the host in this hour.
+func (s *siteCacheStore) firstAsk(host string, hour int64) bool {
+	s.decidedMu.Lock()
+	defer s.decidedMu.Unlock()
+	if s.asks[host] == hour {
+		return false
+	}
+	if s.asks == nil || len(s.asks) >= 10000 {
+		s.asks = map[string]int64{}
+	}
+	s.asks[strings.Clone(host)] = hour
+	return true
 }
 
 func (s *siteCacheStore) load() {

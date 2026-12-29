@@ -1001,7 +1001,8 @@ end
 -- proxy may reorder headers.
 -- The Site Cache's part (2026-12-29; internal/webdetector/site_cache_history.go): "cs" the cache's word on the
 -- request (h a copy, m / e / b fetched, s / u an old copy, r checked again), "cy" why a page of an armed vhost was
--- not even asked of the cache (its first words), "cn" the cookie that kept the page out of it: its NAME, never its
+-- not even asked of the cache (its first words), or, with "cs" (m, e), why the answer was not stored or its copy is
+-- good for few (vary-…), "cn" the cookie that kept the page out of it: its NAME, never its
 -- value. With "cy" the one the visitor sent, or the one the page is known to set; with "cs" (m, e) the one the answer
 -- set, so that it was not stored. "cw" $cfm_cache_wrote: 1 the site's owner saved something, 2 a customer ordered.
 local CACHE_STATUS = { HIT = "h", MISS = "m", EXPIRED = "e", BYPASS = "b", STALE = "s", UPDATING = "u", REVALIDATED = "r" }
@@ -1016,7 +1017,19 @@ local function cache_ext(var, parts)
     parts[#parts + 1] = '"cs":"' .. s .. '"'
     if (s == "m" or s == "e") and var.cfm_upstream == "cfm_apache_micro" and type(ngx.ctx) == "table" then
       local no = ngx.ctx.cfm_micro_unstorable -- cfm_cache.lua micro_setcookie_filter
-      if type(no) == "string" then cache_cookie(no:match("^setcookie:(.+)$"), parts) end
+      if type(no) == "string" then
+        local name = no:match("^setcookie:(.+)$")
+        cache_cookie(name, parts)
+        -- why it could not be stored, when no cookie's name says it
+        local word = (not name or name == "_") and no ~= "not-reported" and no:match("^[%w_%-]+")
+        if word then parts[#parts + 1] = '"cy":"uncacheable/' .. word:sub(1, 28) .. '"' end
+      else
+        -- it may be stored, and is then a copy for the same cookies, or browser, only
+        local vary = var.upstream_http_vary
+        vary = type(vary) == "string" and vary:lower() or ""
+        local by = vary:find("cookie", 1, true) and "cookie" or vary:find("user-agent", 1, true) and "user-agent"
+        if by then parts[#parts + 1] = '"cy":"vary-' .. by .. '"' end
+      end
     end
   else
     local why = var.cfm_micro_why

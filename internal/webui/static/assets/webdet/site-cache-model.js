@@ -314,6 +314,62 @@ export function cookieAdvice(c) {
   return String((c && c.why_not) || "");
 }
 
+// ── Sites with the page cache (GET v1/site-cache/history `sites`; site_cache_advice.go decides, nothing here) ──
+
+// The daemon's states: its words (site_cache_advice.go siteCacheStateText) and the pill.
+export const SITE_STATES = Object.freeze({
+  off: ["off here", "warn"], quiet: ["no traffic here", ""], few: ["too few pages yet", ""],
+  good: ["works well", "ok"], some: ["gains some", "info"], little: ["gains little", "warn"],
+});
+
+// siteView: a site's advice, with its numbers and its policy.
+export function siteView(advice, historyRow, entry) {
+  const a = advice || {};
+  const mi = tierOf(entry, "micro");
+  const [state, pill] = SITE_STATES[a.state] || [String(a.state || "-"), ""];
+  const pages = (historyRow && historyRow.pages) || {};
+  return {
+    host: String(a.host || ""), state, pill, step: String(a.step || ""), say: String(a.say || ""), ignore: String(a.ignore || ""), set: a.set || null,
+    copyPct: pctOf(Number(a.copies || 0), Number(a.pages || 0)), people: Number(a.pages || 0), hours: Number(a.hours || 0), updated: String(a.policy_updated_at || ""),
+    saved: pages.saved_seconds == null ? null : hoursText(pages.saved_seconds),
+    live: mi.enabled ? durationText(microSeconds(mi.ttl)) + (mi.stale ? `, old copy ${durationText(microSeconds(mi.stale))}` : "") : "-",
+  };
+}
+
+// longerText: what the button of a longer lifetime asks before it sends the daemon's patch.
+export function longerText(set) {
+  const mi = (set && set.micro) || {};
+  return `Copies of ${set.host}'s pages: ${durationText(microSeconds(mi.ttl))}` +
+    (mi.stale ? `, and the old copy for up to ${durationText(microSeconds(mi.stale))} more while a new one is fetched` : "") + ". " +
+    (set.auto_purge ? "They go when the owner saves in WordPress or WooCommerce. " : "") +
+    "A change that no auto-purge sees (another app, cron, the command line, admin-ajax.php; an order, unless auto-purge says orders) shows that much later. Its page cache starts over.";
+}
+
+// cacheTotals: the tiles, over the same window as the rows.
+export function cacheTotals(history, entries) {
+  const t = { on: 0, trial: 0, copies: 0, people: 0, saved: 0, fetched: 0, bytes: 0 };
+  for (const e of entries || []) {
+    if (tierOf(e, "micro").enabled) t.on++;
+    else if (e && e.trial_since) t.trial++;
+  }
+  for (const row of history || []) {
+    const v = historyView(row);
+    // (what a script fetches, API and admin paths are no pages anybody opened)
+    t.copies += v.peopleCopies;
+    t.people += v.peopleAll - Number((row && row.pages && row.pages.people && row.pages.people.parts) || 0);
+    t.saved += v.seconds || 0;
+    t.bytes += v.bytes;
+    for (const tier of [row && row.pages, row && row.static]) t.fetched += Number((tier && tier.fetch_ms) || 0) / 1000;
+  }
+  return { ...t, pct: pctOf(t.copies, t.people), savedText: hoursText(t.saved), fetchedText: hoursText(t.fetched), bytesText: bytesText(t.bytes) };
+}
+
+// windowText: "24 h", "7 days".
+export function windowText(hours) {
+  const h = Number(hours || 0);
+  return h > 48 ? `${Math.round(h / 24)} days` : `${h} h`;
+}
+
 const WHY = Object.freeze({
   auth: "logged in, or a cart", strict: "a cookie (strict)", authorization: "a password", method: "not a GET",
   path: "an admin or API path", "uncacheable/setcookie": "the page sets a cookie", "uncacheable/status": "not a 200",

@@ -1431,3 +1431,10 @@ i.sc-copy { background: var(--ch-3); }
 i.sc-first { background: var(--ch-1); }
 i.sc-cookie { background: var(--ch-2); }
 i.sc-other { background: var(--muted); }
+
+/* Site Cache: the numbers at the top */
+.sc-tiles { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin-bottom: .8rem; }
+.sc-tiles .mini-card > * { display: block; }
+.sc-tiles strong { font-size: 1.4rem; margin: .1rem 0; }
+.sc-sites td:first-child code { white-space: nowrap; }
+.sc-sites td button { margin-left: .4rem; }
