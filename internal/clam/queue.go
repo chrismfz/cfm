@@ -130,6 +130,11 @@ func (m *Manager) dropQueued() {
 		default:
 			return
 		}
+		if job.Note != "" { // it stays for the next manager
+			m.release(job)
+			setInHand(job.Path, false)
+			continue
+		}
 		logf("[clam_scan] result=dropped ip=%s host=%s uri=%s reason=%s why=%q",
 			job.IP, job.Host, job.URI, job.Reason, "the scanner was restarted")
 		if job.TempCopy {
@@ -139,7 +144,7 @@ func (m *Manager) dropQueued() {
 	}
 }
 
-// sweepLoop removes what a daemon that ended left in the pending directory.
+// sweepLoop removes what a daemon that ended left in the pending directory, and in cfm-edge's two.
 func (m *Manager) sweepLoop() {
 	t := time.NewTicker(sweepEvery)
 	defer t.Stop()
@@ -148,14 +153,13 @@ func (m *Manager) sweepLoop() {
 		case <-m.stopCh:
 			return
 		case <-t.C:
-			m.sweep(sweepAge)
+			m.sweep(m.cfg.PendingDir, sweepAge)
 		}
 	}
 }
 
-// sweep removes the upload_* files older than maxAge that are in no queue.
-func (m *Manager) sweep(maxAge time.Duration) {
-	dir := m.cfg.PendingDir
+// sweep removes from dir the upload_* files that are older than maxAge and in no queue.
+func (m *Manager) sweep(dir string, maxAge time.Duration) {
 	// Not through a symlink at dir (one planted before scanner became
 	// 0750): it would remove upload_* files wherever it points.
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {

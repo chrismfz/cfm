@@ -307,6 +307,9 @@ func (b *NginxBridge) SetEnricher(e *enrich.Enricher) {
 // together): every upload over 1 MB is handed over as a file there.
 const edgeBodyDir = "/var/lib/cfm/nginx/client_body_temp"
 
+// maxUploadMsg holds the longest request line the edge takes, each byte of it escaped.
+const maxUploadMsg = 256 << 10
+
 // nginxUploadAllowedDirs: where an upload the edge hands over by its path may be, directly, besides
 // the ClamAV spool, which is checked separately. Decided per edge engine, never
 // derived (CLAUDE.md §5). A path elsewhere is not scanned, and the log says so.
@@ -763,7 +766,7 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method", http.StatusMethodNotAllowed)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadMsg)
 
 	var msg nginxUploadMsg
 	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
@@ -847,13 +850,7 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		tempOwned = true
 	}
 
-	label := "UPLOAD"
-	if reason != "" {
-		label += ":" + reason
-	}
-	if filename != "" {
-		label += ":" + filename
-	}
+	label := clam.UploadLabel(reason, filename)
 
 	done()
 	enqueued := cw.mgr.Enqueue(clam.Job{
@@ -921,7 +918,7 @@ func (b *NginxBridge) handleUploadScanSync(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "method", http.StatusMethodNotAllowed)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadMsg)
 
 	allow := func(verdict string) clamSyncResponse { return clamSyncResponse{Verdict: verdict} }
 	writeVerdict := func(resp clamSyncResponse) {
@@ -1977,6 +1974,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
 	go b.runEdgeTables(ctx)
 	go b.runEdgeCache(ctx)
+	go b.runEdgeUploads(ctx)
 
 	<-ctx.Done()
 	// Retired: this bridge stays the listener's handler until its successor
