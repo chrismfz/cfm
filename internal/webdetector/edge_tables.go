@@ -2,10 +2,8 @@ package webdetector
 
 // The edge tables (internal/edgetables; cfm-edge NATIVE-TABLES.md): one file
 // with every list the edge needs, for cfm-edge itself to answer from. Nothing
-// else tells it: the Lua that polled this bridge for them is gone
-// (edge-native/0007-edge-lists). Its routes (/nginx/edgeban, clientdeny,
-// lockdown, clearance/revoked, fppolicy) stay for one release, for the workers of
-// an edge whose reload failed.
+// else tells it: the Lua that polled this bridge for them is gone, and so are
+// the routes it asked (edge-native/0007-edge-lists).
 //
 // A write that fails (a full disk) goes to a second file in /run, which
 // cfm-edge reads too and prefers while it is the newer (`spare=`): an unblock
@@ -13,10 +11,8 @@ package webdetector
 // goes on from the older file until its first reconcile of the bans: one lifted
 // meanwhile is back for those seconds.)
 //
-// The lists are read where those feeds read them (edge_ban_feed.go,
-// client_deny_feed.go, fppolicy.go, vhost_lockdown.go, clearance_revoke.go,
-// ua_emergency.go). The edge bans come from the store itself, not from the
-// journal the polls keep: that one is built for the size a poll reports.
+// Where each list lives: edge_ban_feed.go, client_deny_feed.go, fppolicy.go,
+// vhost_lockdown.go, clearance_revoke.go, ua_emergency.go.
 //
 // A source that cannot answer yet (the edge bans before their first
 // reconcile, the policies before the first pull) keeps what the file had, with
@@ -85,6 +81,7 @@ type edgeTablesMark struct {
 	policiesOK bool
 	denyMode   string
 	hostBypass bool
+	bypass     uint64
 	revoked    uint64
 	lockdown   uint64
 	ua         string
@@ -125,7 +122,7 @@ func (b *NginxBridge) runEdgeTables(ctx context.Context) {
 
 // edgeTablesMark reads where every list is now.
 func (b *NginxBridge) edgeTablesMark() edgeTablesMark {
-	m := edgeTablesMark{denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil}
+	m := edgeTablesMark{denyMode: edgeClientDenyMode(), hostBypass: b.hostBypassFunc != nil, bypass: b.bypassVer.Load()}
 
 	// The version before the state and, in collectEdgeTables, the list: a ban
 	// made meanwhile moves the next mark.
@@ -157,7 +154,7 @@ func (b *NginxBridge) edgeTablesMark() edgeTablesMark {
 }
 
 // edgeBanWaits: the store has not reconciled since the daemon's start, so
-// nothing is known of the bans either way (handleEdgeBan).
+// nothing is known of the bans either way.
 func edgeBanWaits(s *edgeban.Store) bool {
 	return edgeban.Enabled() && (s == nil || (!s.Ready() && !s.Cleared()))
 }
@@ -199,7 +196,7 @@ func (b *NginxBridge) collectEdgeTables(m edgeTablesMark, prev *edgetables.Table
 		t.Policies = &edgetables.Policies{Head: head(mode), ByID: fps}
 
 		d := &edgetables.Denies{Head: head(edgetables.ModeOf(m.denyMode))}
-		if m.hostBypass { // as handleClientDeny: the daemon decides
+		if m.hostBypass { // the edge cannot see one: the daemon decides
 			d.Mode = edgetables.Off
 		}
 		if d.Mode != edgetables.Off {

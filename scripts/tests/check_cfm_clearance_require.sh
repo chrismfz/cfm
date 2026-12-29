@@ -19,8 +19,7 @@ luajit -e '
   local said = 0
   _G.ngx = { time = function() return 0 end, log = function() said = said + 1 end, ERR = 1, WARN = 2 }
   local clearance = require("cfm_clearance")
-  for _, name in ipairs({ "validate", "mint", "native_stats", "normalize_host", "panel_scope",
-    "origin_setcookie_filter" }) do
+  for _, name in ipairs({ "validate", "mint", "native_stats", "normalize_host", "panel_scope" }) do
     if type(clearance[name]) ~= "function" then error("cfm_clearance has no " .. name) end
   end
   local ok, why = clearance.validate("a", "1.2.3.4", "example.com", "web", "secret")

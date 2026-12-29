@@ -203,8 +203,7 @@ local CFG = setmetatable({
   post_clearance_cadence = (_bridge_cfg.post_clearance_cadence ~= false),
   -- Fingerprint-policy edge gate (Step 0c). Bridge-derived, 10s TTL: flipping
   -- [webdetector] FP_POLICY=0 removes the WHOLE per-request Step-0c cost
-  -- (tlsfp tuple build + md5 + dict + any /nginx/fppolicy lookup), not just
-  -- the daemon's answers. Default on (nil/absent → true), fail-safe idiom.
+  -- (tlsfp tuple build and its lookup). Default on (nil/absent → true), fail-safe idiom.
   fp_policy = (_bridge_cfg.fp_policy ~= false),
 }, { __index = _cfg_static })
 

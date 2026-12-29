@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Removed
+- **The edge's Lua that took a site's `Set-Cookie` for the challenge's cookies out of its answers.**
+  cfm-edge does it alone (`cfm_clear_guard`, since 2026-12-28; `edge-native/0008-cookie-guard`).
+  `edge_health` `native-clearance` warns where it is not on.
+- **The daemon's routes for the edge's Lua from before 2026-12-29**: `/nginx/edgeban`,
+  `/nginx/clientdeny`, `/nginx/lockdown`, `/nginx/clearance/revoked` and `/nginx/fppolicy`, with the
+  journal of ban changes behind the first. The edge has these lists in the edge tables. **An edge whose
+  last reload failed and still runs that older Lua keeps its last lists** (`cfm edge check`,
+  `edge-reload-stale`): reload it before this upgrade.
 
 ## 2026.12.28
 

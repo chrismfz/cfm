@@ -278,8 +278,7 @@ type WebdetectorBridgeConfig struct {
 	// applies within ~10s without a proxy reload.
 	PostClearanceCadence bool
 	// FPPolicy mirrors [webdetector] FP_POLICY to the edge (default on). The
-	// daemon-side knob already makes every /nginx/fppolicy lookup answer "no
-	// action"; publishing it here lets cfm.lua skip Step 0c ENTIRELY — no
+	// daemon-side knob already leaves the edge no policy; publishing it here lets cfm.lua skip Step 0c ENTIRELY — no
 	// tlsfp tuple build, no md5, no shared-dict traffic on the pre-clearance
 	// hot path — so FP_POLICY=0 removes the feature's whole per-request cost
 	// within ~10s, not just its answers (whats_wrong-side review finding on
