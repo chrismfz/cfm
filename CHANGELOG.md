@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.29
+
 ### Fixed
 - **An uploaded EPS or PostScript file is far less often refused by WAF rule 418 for a few characters that stand in it by chance**: one file
   of 1 MB in 200, no longer four in five. PHP's short tags need more PHP beside them there. **Needs the next
@@ -77,8 +81,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   Older versions of the plugin (up to 11.4.1; Pro 12.6.6 does, 12.6.8 does not) print it into the page, and that page could be stored for everyone.
   **Needs the next cfm-edge release**; until then `cfm webtop site-cache set <vhost> --auth-cookies pys_advanced_form_data` does it for
   one site (the option replaces the list). It can no longer be listed as a tracking cookie.
-
-## 2026.12.29
 
 ### Added
 
