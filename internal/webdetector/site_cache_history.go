@@ -171,14 +171,20 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 	if rec.CacheWrote > 0 {
 		e.noteWrote(rec.Host, rec.CacheWrote)
 	}
-	pages := rec.CacheWhy != "" || rec.UpstreamName == "cfm_apache_micro"
-	if e.siteCache == nil || rec.CacheStatus == 0 && rec.CacheWhy == "" || !pages && (rec.UpstreamName != "cfm_apache_static" || rec.CacheStatus == 'b') ||
-		rec.Method != "get" && rec.Method != "head" || rec.Status != 200 && rec.Status != 304 {
+	if e.siteCache == nil || rec.CacheStatus == 0 && rec.CacheWhy == "" || rec.Status != 200 && rec.Status != 304 {
 		return // nearly every request
 	}
 	now := time.Now()
 	p := e.siteCache.policyOf(rec.Host, now)
-	if p.host == "" || pages && !p.micro || !pages && !p.static {
+	if p.host == "" || !p.micro && !p.static {
+		return
+	}
+	if rec.CacheStatus != 0 && e.siteCacheStats != nil && !e.siteCacheStats.count(p.host, rec.CacheStatus) {
+		e.siteCacheStats.maybePrune(now, e.armedCacheKeys) // no room
+	}
+	pages := rec.CacheWhy != "" || rec.UpstreamName == "cfm_apache_micro"
+	if !pages && (rec.UpstreamName != "cfm_apache_static" || rec.CacheStatus == 'b') ||
+		rec.Method != "get" && rec.Method != "head" || pages && !p.micro || !pages && !p.static {
 		return
 	}
 	at := now

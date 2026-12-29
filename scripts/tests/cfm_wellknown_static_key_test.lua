@@ -128,16 +128,10 @@ do
 end
 
 -- ── Site Cache: the prefix that now reaches Step 4 is never micro-cached ─────
+-- (cfm-edge's rule: one of the cases its cfm_cache crate is held to)
 do
-  local src = io.open("configs/lua/cfm_cache.lua"):read("*a")
-  local chunk = src:match("(local MICRO_PATH_PREFIX = %b{}.-\nlocal function micro_path_blocked%(uri%).-\nend\n)")
-  check(chunk ~= nil, "micro_path_blocked found in cfm_cache.lua")
-  if chunk then
-    local blocked = assert(loadstring(chunk .. "\nreturn micro_path_blocked"))()
-    check(blocked("/.well-known/webfinger"), "/.well-known/webfinger is never micro-cached")
-    check(blocked("/.well-known/x"), "/.well-known/x is never micro-cached")
-    check(not blocked("/blog/post"), "an ordinary page still can be")
-  end
+  local cases = io.open("scripts/tests/fixtures/site_cache_cases.txt"):read("*a")
+  check(cases:find("\npage\t[^\n]*\t/%.well%-known/[^\n]*\tpath\n") ~= nil, "a page under /.well-known/ is never cached")
 end
 
 if fails > 0 then

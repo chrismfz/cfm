@@ -8,8 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -1032,6 +1030,7 @@ func TestParseCacheTTL(t *testing.T) {
 func newSiteCacheAPITestEngine(t *testing.T) (*Engine, *http.ServeMux) {
 	t.Helper()
 	e := NewEngine(Config{SiteCacheStorePath: filepath.Join(t.TempDir(), "site_cache.json")})
+	e.siteCacheStats = newSiteCacheStatsStore() // not the process' own
 	mux := http.NewServeMux()
 	e.RegisterHTTP(mux)
 	return e, mux
@@ -1529,108 +1528,44 @@ func TestSiteCacheStore_StatsKeyForMirrorsEdgeNormalize(t *testing.T) {
 	}
 }
 
-// TestSiteCacheTrackingRefusesEdgeSessionNames: every name the edge's
-// request-side session rules match (cfm_cache.lua MICRO_AUTH_EXACT / _PREFIX /
-// _SUFFIX / _CONTAINS) is refused as a tracking cookie, so the daemon never
-// accepts an entry the edge then ignores without a word
-// (setcookie_vhost_tracking). Read from the Lua, so a name added there fails
-// here until siteCacheTrackingNameError refuses it too.
-func TestSiteCacheTrackingRefusesEdgeSessionNames(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "lua", "cfm_cache.lua"))
+// The tracking names a vhost may list, against cfm-edge's own rules: the cases its
+// cfm_cache crate is held to (scripts/tests/fixtures/site_cache_cases.txt; cfm-edge's CI compares
+// the two copies). A cookie that keeps a request out of the page cache is refused, but
+// for the consent family; one the edge would not take for a tracking cookie, though the vhost
+// lists it, is too.
+func TestSiteCacheTrackingNamesAreTheEdges(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "scripts", "tests", "fixtures", "site_cache_cases.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := func(name string) string {
-		// a one-line table first ("local X = { … }"), else a multi-line one
-		// closed by a "}" at the start of a line
-		m := regexp.MustCompile(`(?m)^local ` + name + ` = \{([^\n]*)\}[ \t]*$`).FindSubmatch(src)
-		if m == nil {
-			m = regexp.MustCompile(`(?ms)^local ` + name + ` = \{$(.*?)^\}`).FindSubmatch(src)
-		}
-		if m == nil {
-			t.Fatalf("no %s in cfm_cache.lua", name)
-		}
-		return regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(string(m[1]), "")
-	}
-	exempt := map[string]bool{}
-	for _, m := range regexp.MustCompile(`\["([^"]+)"\]`).FindAllStringSubmatch(block("MICRO_AUTH_EXEMPT"), -1) {
-		exempt[m[1]] = true
-	}
-	var names []string
-	for _, m := range regexp.MustCompile(`\["([^"]+)"\]`).FindAllStringSubmatch(block("MICRO_AUTH_EXACT"), -1) {
-		names = append(names, m[1])
-	}
-	quoted := regexp.MustCompile(`"([^"]+)"`)
-	for _, m := range quoted.FindAllStringSubmatch(block("MICRO_AUTH_PREFIX"), -1) {
-		names = append(names, m[1]+"x", m[1]+"*")
-	}
-	for _, m := range quoted.FindAllStringSubmatch(block("MICRO_AUTH_SUFFIX"), -1) {
-		names = append(names, "app"+m[1])
-	}
-	for _, m := range quoted.FindAllStringSubmatch(block("MICRO_AUTH_CONTAINS"), -1) {
-		names = append(names, "a"+m[1]+"b")
-	}
-	if len(names) < 40 {
-		t.Fatalf("read only %d names from cfm_cache.lua: the parser is stale", len(names))
-	}
-	for _, n := range names {
-		if exempt[strings.ToLower(n)] {
-			continue
-		}
-		for _, v := range []string{n, strings.ToUpper(n[:1]) + n[1:]} {
-			if strings.HasPrefix(v, siteCacheConsentPrefix) { // the one family a vhost may list
-				if err := siteCacheTrackingNameError(v); err != nil {
-					t.Errorf("consent cookie %q refused: %v", v, err)
-				}
+	kept, listed, ok := 0, 0, 0
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Split(line, "\t")
+		switch {
+		case f[0] == "page" && (f[1] == "" || f[1] == "s") && strings.HasPrefix(f[len(f)-1], "auth:"):
+			name, value, _ := strings.Cut(f[6], "=")
+			if value != "1" || strings.Contains(name, "%") { // one plain name
 				continue
 			}
-			if siteCacheTrackingNameError(v) == nil {
-				t.Errorf("tracking cookie %q accepted, but the edge's session rules match it (and would ignore it)", v)
+			kept++
+			if err := siteCacheTrackingNameError(name); (err == nil) != strings.HasPrefix(name, siteCacheConsentPrefix) {
+				t.Errorf("%q keeps a request out of the page cache; listed as tracking: %v", name, err)
+			}
+		case f[0] == "set" && strings.HasPrefix(f[1], "t=") && !strings.Contains(f[1], ","):
+			name, _, _ := strings.Cut(f[3], "=")
+			if f[1] != "t="+name+"*" {
+				continue
+			}
+			listed++
+			err := siteCacheTrackingNameError(name)
+			if f[len(f)-1] == "tracking" { // (its built-in names are refused here or not: they need no entry)
+				ok++
+			} else if err == nil && !strings.HasPrefix(name, siteCacheConsentPrefix) {
+				t.Errorf("%q accepted, and the edge would not take it out", name)
 			}
 		}
 	}
-}
-
-// TestSiteCacheTrackingEdgeMirrorsDaemonWords: the edge refuses, for every
-// name a vhost tracking entry matches, the same session shapes the daemon
-// refuses for the entry as written (cfm_cache.lua VHOST_TRACKING_SESSION_*).
-func TestSiteCacheTrackingEdgeMirrorsDaemonWords(t *testing.T) {
-	src, err := os.ReadFile(filepath.Join("..", "..", "configs", "lua", "cfm_cache.lua"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	table := func(name string) []string {
-		m := regexp.MustCompile(`(?ms)^local ` + name + ` = \{(.*?)\}\n`).FindSubmatch(src)
-		if m == nil {
-			t.Fatalf("no %s in cfm_cache.lua", name)
-		}
-		var out []string
-		for _, x := range regexp.MustCompile(`"([^"]+)"`).FindAllSubmatch(m[1], -1) {
-			out = append(out, string(x[1]))
-		}
-		sort.Strings(out)
-		return out
-	}
-	sorted := func(in []string) []string {
-		out := append([]string(nil), in...)
-		sort.Strings(out)
-		return out
-	}
-	var exact []string
-	for k := range siteCacheTrackingSessionExact {
-		exact = append(exact, k)
-	}
-	for _, c := range []struct {
-		lua  string
-		want []string
-	}{
-		{"VHOST_TRACKING_SESSION_WORDS", siteCacheTrackingSessionWords},
-		{"VHOST_TRACKING_SESSION_PREFIXES", siteCacheTrackingSessionPrefixes},
-		{"VHOST_TRACKING_SESSION_EXACT", exact},
-		{"VHOST_TRACKING_SESSION_SUFFIXES", []string{"_session", "_sid"}},
-	} {
-		if got, want := table(c.lua), sorted(c.want); strings.Join(got, ",") != strings.Join(want, ",") {
-			t.Errorf("cfm_cache.lua %s = %v, site_cache.go has %v", c.lua, got, want)
-		}
+	if kept < 60 || listed < 60 || ok < 5 {
+		t.Fatalf("read only %d, %d and %d cases: the file has another form", kept, listed, ok)
 	}
 }

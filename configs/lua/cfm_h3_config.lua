@@ -77,7 +77,7 @@ if _refresh_sec < 1 then _refresh_sec = 1 end
 
 -- ---------------------------------------------------------------------------
 -- Helpers: host normalization + the minimal glob matcher are shared with
--- cfm_cache.lua via cfm_hostmatch (one matcher, no drift — CLAUDE.md §5).
+-- the other modules via cfm_hostmatch (one matcher, no drift — CLAUDE.md §5).
 -- Aliased to locals so the call sites below are unchanged. The Go store accepts
 -- richer patterns via filepath.Match (`?`, `[abc]`, mid-pattern `*`), so
 -- rebuild_cache below tags any unknown wildcard as "unsupported" (via

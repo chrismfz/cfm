@@ -1,8 +1,8 @@
 package webdetector
 
 // The Site Cache's policies as cfm-edge reads them itself (cfm-edge NATIVE-CACHE.md): one text
-// file, written when a policy changes. The rows are the ones the edge's Lua gets from
-// /nginx/cache/config (siteCacheStore.PolicyFeed).
+// file, written when a policy changes. The rows are
+// siteCacheStore.PolicyFeed's.
 //
 // A write that fails (a full disk) goes to a second file in /run, as the edge tables do: a purge
 // must reach the edge then too. "Written" goes up with every write, for the edge takes the newer of

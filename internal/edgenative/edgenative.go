@@ -320,28 +320,12 @@ type Stats struct {
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
 }
 
-// CacheSeen counts cfm-edge's Site Cache rules next to the Lua's since the edge's
-// start (cfm_cache_native.lua).
+// CacheSeen is what the edge's Lua had of cfm-edge's Site Cache rules since the edge's
+// start (cfm_cache.lua).
 type CacheSeen struct {
-	Native   bool         `json:"native"`  // this cfm-edge has them
-	Decides  bool         `json:"decides"` // SITE_CACHE_NATIVE = 1
-	Since    int64        `json:"since"`
-	DifferAt int64        `json:"differ_at"` // the last of each, Unix seconds
-	PolicyAt int64        `json:"policy_at"`
-	NoneAt   int64        `json:"none_at"`
-	Page     CacheCompare `json:"page"`   // may a page come from the cache
-	Asset    CacheCompare `json:"asset"`  // may a static file
-	Answer   CacheCompare `json:"answer"` // may a fetched page be stored
-}
-
-// CacheCompare: Same and Differ, the two said the same or not; Policy, they had
-// another policy for the site (for a moment after a change); None, cfm-edge said
-// nothing.
-type CacheCompare struct {
-	Same   int64 `json:"same"`
-	Differ int64 `json:"differ"`
-	Policy int64 `json:"policy"`
-	None   int64 `json:"none"`
+	Native bool  `json:"native"` // this cfm-edge has them
+	None   int64 `json:"none"`   // requests it said nothing of
+	NoneAt int64 `json:"none_at"`
 }
 
 // Clearance is the edge's count of the clearance cookies cfm-edge checked and made

@@ -2,8 +2,8 @@
 --
 -- Single source of truth consumed by both edge entrypoints (cfm.lua Step 0
 -- panel-likeness on the web listeners; cfm_panel.lua has_panel_prefix on the
--- 12xxx panel listeners) and by cfm_cache.lua (Site Cache never caches a panel
--- host). Before this module each file carried its own copy and they drifted:
+-- 12xxx panel listeners). cfm-edge's Site Cache rules have PREFIXES too (a panel
+-- host is never cached): cfm_cache_test.lua holds the two together. Before this module each file carried its own copy and they drifted:
 -- cfm.lua had `mail.` but not `webdisk.`, cfm_panel.lua had `webdisk.` but
 -- not `mail.` (CLAUDE.md: never keep a second copy of a list/matcher that can
 -- drift). See docs/edge-unification-plan.md §6 Phase 0.
@@ -11,8 +11,7 @@
 -- The two entrypoints pcall-require this module and keep their previous inline
 -- PREFIX list as a fallback, so an upgrade-lag deploy (new cfm.lua, old
 -- /var/lib/cfm/lua set) degrades to the old behaviour instead of failing the
--- request path. cfm_cache.lua has no fallback list: without this module it
--- caches nothing (fail closed).
+-- request path.
 --
 -- It also owns the cPanel API/SSO passthrough matcher (is_panel_api_or_sso,
 -- whose /cpsess<N>/ subset is_session_api is what the web edge passes) and

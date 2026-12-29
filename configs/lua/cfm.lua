@@ -1109,7 +1109,7 @@ local STATIC_ASSET_EXT = {
 -- multi-extension handler (`x.php.css` under Apache's AddHandler). Mirrored
 -- by scriptExt in internal/webdetector/engine.go (the /.well-known/ scoring
 -- exemption); both read scripts/tests/fixtures/wellknown_exempt.txt. The
--- static-asset nginx location and cfm_cache.lua's script_ext keep their own,
+-- static-asset nginx location and cfm-edge's Site Cache rules keep their own,
 -- PHP-only lists on purpose.
 local SCRIPT_EXT = {
   php = true, phtml = true, pht = true, phar = true, phps = true,

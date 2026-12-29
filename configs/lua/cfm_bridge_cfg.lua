@@ -38,8 +38,8 @@
 --   site_cache          boolean (default TRUE when file/field missing; the
 --                       Site Cache master KILL SWITCH — [webdetector] SITE_CACHE.
 --                       Not an opt-in (the per-vhost policy store arms vhosts);
---                       false = cfm_cache.lua stops caching: no feed poll, no
---                       cache gate, no X-CFM-Cache header, no stats push)
+--                       false = cfm_cache.lua stops caching: no cache gate, no
+--                       X-CFM-Cache header)
 --   waf_test_ips        table, a set of address strings (empty when the
 --                       file/field is missing; [webdetector] WAF_TEST_IPS, the
 --                       operator's own WAF test addresses: cfm.lua logs every
@@ -112,8 +112,6 @@ local OPTS = {
     -- micro gate ngx.exec to a cache location. Mirror-image of site_cache's
     -- fail-safe idiom: HTML caching never starts from a file the edge cannot read.
     out.micro_cache_enforce = (val.micro_cache_enforce == true)
-    -- SITE_CACHE_NATIVE (cfm_cache_native.lua): absent is off, the Lua decides
-    out.site_cache_native = (val.site_cache_native == true)
     -- WAF test addresses ([webdetector] WAF_TEST_IPS): a set of strings.
     -- Anything else in the field is dropped (an older daemon has no field:
     -- an empty set, nobody is a test address).

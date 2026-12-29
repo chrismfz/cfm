@@ -2,7 +2,7 @@
 --
 -- Shared host normalization + the minimal glob matcher used by the edge modules
 -- that key per-vhost policy on a normalized host (cfm_h3_config.lua,
--- cfm_cache.lua, …). These functions were duplicated verbatim across those
+-- …). These functions were duplicated verbatim across those
 -- modules; per CLAUDE.md §5 ("never keep a second copy of a list/matcher that
 -- can drift") they live here once so every consumer agrees on the host key and
 -- the supported pattern class.

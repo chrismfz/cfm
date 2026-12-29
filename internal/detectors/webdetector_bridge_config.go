@@ -58,7 +58,7 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// policy store (default empty) is the only thing that arms a
 		// vhost, so nothing caches until an operator arms one, master on
 		// or not. SITE_CACHE=0 is the panic button: this node's edge stops
-		// caching (no feed poll, no cache gate, no stamp, no stats push)
+		// caching (no cache gate, no stamp)
 		// ~10s after this is written (~15s from saving detectors.conf),
 		// without disarming any vhost, so re-arming is instant.
 		SiteCache: kvBool(wdKV, "SITE_CACHE", true),
@@ -70,9 +70,6 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// in DRY-RUN (verdict on the observe header, no ngx.exec, nothing
 		// stored) without disarming any vhost.
 		MicroCacheEnforce: kvBool(wdKV, "MICRO_CACHE_ENFORCE", true),
-		// cfm-edge's own Site Cache rules decide (cfm-edge NATIVE-CACHE.md,
-		// S2). Off: the Lua's do, and the two are compared.
-		SiteCacheNative: kvBool(wdKV, "SITE_CACHE_NATIVE", false),
 		// The operator's own WAF test addresses (docs/waf.md "Testing the
 		// WAF from your own address"); empty by default.
 		WAFTestIPs: wafTestIPs(wdKV),

@@ -839,7 +839,7 @@ comments included):
 |---|---|---|---|
 | 1 | The WAF | ~20,000 | the rules done 2026-12-29 (`NATIVE-WAF.md`); left: what `cfm_waf.lua` does with a hit, ~6,300 |
 | 2 | Clearance (item 7) | ~600 | done 2026-12-29, the `Set-Cookie` filter too (cfm-edge `NATIVE-CLEARANCE.md`) |
-| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | measured and planned 2026-12-29 (cfm-edge `NATIVE-CACHE.md`): nginx keeps storing, `ngx_cfm` decides; any lifetime, purge on the owner's change |
+| 3 | Site Cache: cookies, keys, policy per site | ~2,000 | **moved 2026-12-29** (`edge-native/0015-site-cache-rules`): nginx keeps storing, `ngx_cfm` decides; any lifetime, purge on the owner's change. The small part that chooses the location goes with the main flow |
 | 4 | Bans, client deny, lockdown, policies | ~1,700 | done 2026-12-29 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. Traffic rules (matched by the daemon) and the shared helpers go with piece 7 |
 | 5 | Logging and counters (items 8 and 9) | ~1,500 | changes the wire format to the daemon |
 | 6 | Panel ports | ~2,200 | logins and cPanel transfers: with care |

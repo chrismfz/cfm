@@ -28,6 +28,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   decides (`SITE_CACHE_NATIVE = 1`), it keeps passing them by.
 
 ### Changed
+- **The Site Cache's rules are cfm-edge's alone** (its module decides; the edge's Lua had a copy of them). Nothing changes for a
+  site: both gave the same answers. What does: a purge or a changed policy is at the edge in about 2 s on every node, also
+  while `SITE_CACHE = 0`, so an incident needs no edge reload any more (`docs/site-cache-runbook.md` §8); without cfm-edge's word
+  nothing is cached, and `edge_health` `native-cache` warns. Needs cfm-edge 1.31.11-20261229.103720 or newer.
+- **`SITE_CACHE_NATIVE` does nothing any more**: `/etc/cfm/detectors.d/78-site-cache-native.conf`, where it is, can go.
+- **`cfm webtop site-cache stats` counts since the daemon's start** and at once (it was the edge's, pushed once a minute); a save
+  of `detectors.conf` no longer empties it. The `X-CFM-Cache` debug stamp shows a page's lifetime and old copy, not the recipe's name.
 - **WAF: no rule has a Lua any more.** 501, 502 and 512 (logins, WordPress's login probed, XML-RPC calls: the rules that count)
   are cfm-edge's native engine's alone, as the other 129 since 2026.12.29. Same tags, windows, thresholds and modes. A
   request that the engine cannot count passes, and `cfm edge check` says so. Nothing is compared any more:

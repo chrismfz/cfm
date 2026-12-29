@@ -74,7 +74,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| The Site Cache's rules: which request may be served from a copy, which `Set-Cookie` keeps an answer out | `cfm_cache.lua`: `micro_decision`, `static_gate`, `micro_setcookie_filter`. The marks of uncacheable pages, the counts and the locations stay. Since S3 the lifetime of a stored page and the end of an old copy are cfm-edge's doing, asked by `micro_settle` | cfm-edge `ngx_cfm`, `cfm_cache_policy` (`modules/cfm_cache`, `src/cache.rs`; its `NATIVE-CACHE.md`), asked by `cfm_cache_native.lua` | 1: compared; 2 with `SITE_CACHE_NATIVE = 1` | 2026-12-29 |
+| (nothing at the moment) | | | | |
 
 ## Entries
 
@@ -94,6 +94,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | [`0012-waf-body-rules`](0012-waf-body-rules/README.md) | 20 WAF rules on a body's bytes and on cfm_body's facts (401 to 405, 412, 414 to 420, 426, 431, 434, 436 to 439): their detectors in `cfm_waf_detectors.lua`, the reader of `$cfm_body_facts`, and in `cfm_waf.lua` the comparison of each with `$cfm_waf_hits` | cfm-edge's native WAF engine, the rules in `configs/cfm-waf.rules` (engine 18, cfm-edge 1.31.11-20261228.214051) | 2026-12-29 |
 | [`0013-waf-cve-rules`](0013-waf-cve-rules/README.md) | The WAF's 43 CVE rules (10001 to 10014, 10016 to 10034, 10036 to 10045): their detectors in `cfm_waf_detectors.lua`, and what `cfm_waf.lua` read a request with for them | cfm-edge's native WAF engine, the rules in `configs/cfm-waf.rules` (engine 18, cfm-edge 1.31.11-20261228.214051) | 2026-12-29 |
 | [`0014-waf-counting-rules`](0014-waf-counting-rules/README.md) | The last three WAF rules with a Lua, those that count (501, 502, 512): their detectors and their counter in `cfm_waf_detectors.lua`; and what compared the engine with the Lua, in `cfm_waf_native_request.lua` and `cfm_waf.lua` (`native_source`, `kind=waf_parity`) | cfm-edge's native WAF engine, the rules in `configs/cfm-waf.rules`, the counts by `cfm_waf_rate_v1` (engine 18, cfm-edge 1.31.11-20261228.214051) | 2026-12-29 |
+| [`0015-site-cache-rules`](0015-site-cache-rules/README.md) | The Site Cache's rules, its policies at the edge and its counters: `cfm_cache_native.lua` and `cfm_cache_log.lua` whole, five sixths of `cfm_cache.lua` | cfm-edge `ngx_cfm`, `cfm_cache_policy` (`modules/cfm_cache`), from the daemon's `/var/lib/cfm/site-cache.policy` (cfm-edge 1.31.11-20261229.103720); the counters in the daemon | 2026-12-29 |
 
 The other native readings so far (`h2fp`, `tls_rtt`, `tcpfp`, `cfm_body`) are new readings, not replacements, and their Lua
 counterparts still run.

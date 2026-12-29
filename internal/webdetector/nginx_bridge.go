@@ -151,14 +151,6 @@ type NginxBridge struct {
 	// held; dispatched async.
 	OnWAFStats func(hourUnix int64, host string, count int)
 
-	// OnCacheStats is called once per row of the Site Cache stats snapshot
-	// pushed by Lua (cfm_cache.lua schedule_stats_flush_if_needed). Each row carries a per-vhost
-	// map of cache status (HIT/MISS/BYPASS/…) to an ABSOLUTE count since the
-	// edge dict was created; the persister UPSERTs (replaces) the vhost's
-	// counts. Set via SetCacheStatsHook. Called without b.mu held; a push's
-	// rows are delivered by ONE async hook event, in order.
-	OnCacheStats func(host string, counts map[string]int)
-
 	// OnObserve is called when the edge (or others) reports an observed request outcome.
 	// Typical use: WAF returns 403, but we want webdetector to "see" that 403 and escalate.
 	// Called without b.mu held.
@@ -188,10 +180,8 @@ type NginxBridge struct {
 	// ListCachePolicy returns the per-vhost Site Cache policy feed: every vhost
 	// with an enabled tier, plus an opt-out row (no tier) for an all-off entry
 	// — exact host or narrower wildcard — that a broader armed wildcard covers
-	// (siteCacheStore.PolicyFeed). The Lua
-	// worker polls this via /nginx/cache/config to refresh its per-worker
-	// cache, which gates the edge's proxy_cache locations. See
-	// configs/lua/cfm_cache.lua and site_cache.go.
+	// (siteCacheStore.PolicyFeed). edge_cache.go writes it to the file cfm-edge
+	// reads.
 	ListCachePolicy func() []CachePolicyRow
 
 	// RuleDecision evaluates dynamic traffic rules for the current request
@@ -287,7 +277,7 @@ type NginxBridge struct {
 	// retired bridge stays the listener's handler until its successor
 	// attaches, so a handler can dispatch after the bridge stopped.
 	hookMu sync.RWMutex
-	// hooksMu guards OnTrigger / OnObserve / OnWAFStats / OnCacheStats: the
+	// hooksMu guards OnTrigger / OnObserve / OnWAFStats: the
 	// wrapper may clear them when its Engine stops while the retired bridge
 	// still answers (bridge_listener.go). Handlers read them once, through
 	// triggerHook etc., and call the copy they read.
@@ -566,49 +556,6 @@ type nginxWAFStatsRow struct {
 	HourUnix int64  `json:"hour_unix"`
 	Host     string `json:"host"`
 	Count    int    `json:"count"`
-}
-
-// nginxCacheStatsMsg is the Site Cache snapshot pushed by Lua's
-// cfm_cache.lua schedule_stats_flush_if_needed. Each row is one armed vhost's absolute
-// cache-verdict counts (status -> count); Go upserts idempotently
-// so repeated pushes replace a vhost's counts.
-type nginxCacheStatsMsg struct {
-	Rows []nginxCacheStatsRow `json:"rows"`
-}
-
-type nginxCacheStatsRow struct {
-	Host   string                    `json:"host"`
-	Counts map[string]cacheStatCount `json:"counts"`
-}
-
-// cacheStatCount is one pushed counter. The edge encodes it with cjson, which
-// writes a number of 1e14 or more in exponent form ("1e+14"): decoded into an
-// int that failed the WHOLE push, so every vhost lost its stats for it. Any
-// JSON number is accepted, clamped to [0, 2^53].
-type cacheStatCount int
-
-func (c *cacheStatCount) UnmarshalJSON(b []byte) error {
-	var f float64
-	if err := json.Unmarshal(b, &f); err != nil {
-		return err
-	}
-	switch {
-	case f < 0:
-		f = 0
-	case f > 1<<53:
-		f = 1 << 53
-	}
-	*c = cacheStatCount(f)
-	return nil
-}
-
-// ints returns the row's counts as the hook takes them.
-func (r nginxCacheStatsRow) ints() map[string]int {
-	out := make(map[string]int, len(r.Counts))
-	for k, v := range r.Counts {
-		out[k] = int(v)
-	}
-	return out
 }
 
 type nginxIPClearMsg struct {
@@ -1394,19 +1341,6 @@ func (b *NginxBridge) SetWAFStatsHook(fn func(hourUnix int64, host string, count
 	b.hooksMu.Unlock()
 }
 
-// SetCacheStatsHook registers a callback that fires once per row of the Site
-// Cache stats snapshot pushed by Lua. Rows carry a per-vhost map of cache
-// status to absolute count; the consumer should UPSERT (replace) the vhost's
-// counts.
-func (b *NginxBridge) SetCacheStatsHook(fn func(host string, counts map[string]int)) {
-	if b == nil {
-		return
-	}
-	b.hooksMu.Lock()
-	b.OnCacheStats = fn
-	b.hooksMu.Unlock()
-}
-
 // hookQueueSize is the buffer depth for the async hook dispatcher. Sized so
 // that a short scanner burst (a few thousand WAF triggers/sec for a second
 // or two) can be absorbed without dropping; sustained overload will drop
@@ -1484,12 +1418,6 @@ func (b *NginxBridge) wafStatsHook() func(hourUnix int64, host string, count int
 	b.hooksMu.RLock()
 	defer b.hooksMu.RUnlock()
 	return b.OnWAFStats
-}
-
-func (b *NginxBridge) cacheStatsHook() func(host string, counts map[string]int) {
-	b.hooksMu.RLock()
-	defer b.hooksMu.RUnlock()
-	return b.OnCacheStats
 }
 
 // HookDroppedCount returns the cumulative number of hook events dropped
@@ -1987,9 +1915,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/clam/overrides", b.instrument("/nginx/clam/overrides", b.handleClamExcludes))
 	mux.HandleFunc("/nginx/clam/mode_overrides", b.instrument("/nginx/clam/mode_overrides", b.handleClamModeOverrides))
 	mux.HandleFunc("/nginx/h3/config", b.instrument("/nginx/h3/config", b.handleHTTP3Config))
-	mux.HandleFunc("/nginx/cache/config", b.instrument("/nginx/cache/config", b.handleCacheConfig))
 	mux.HandleFunc("/nginx/waf/stats", b.instrument("/nginx/waf/stats", b.handleWAFStats))
-	mux.HandleFunc("/nginx/cache/stats", b.instrument("/nginx/cache/stats", b.handleCacheStats))
 	mux.HandleFunc("/nginx/status", b.instrument("/nginx/status", b.handleStatus))
 	mux.HandleFunc("/nginx/upload", b.instrument("/nginx/upload", b.handleUpload))
 	mux.HandleFunc("/nginx/upload/scan", b.instrument("/nginx/upload/scan", b.handleUploadScanSync))
@@ -3432,37 +3358,6 @@ func (b *NginxBridge) handleHTTP3Config(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(map[string]any{"hosts": hosts})
 }
 
-// handleCacheConfig returns the per-vhost Site Cache policy feed (armed vhosts
-// plus opt-out rows — see ListCachePolicy). Polled by configs/lua/cfm_cache.lua
-// every ~60s; it drives the edge's per-vhost cache gates. The body is
-// marshalled to a buffer and sent with an explicit Content-Length so the
-// minimal Lua cosocket reader is never handed a chunked-encoded body (the same
-// requirement the clam-override handlers document).
-func (b *NginxBridge) handleCacheConfig(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	rows := make([]CachePolicyRow, 0)
-	if b.ListCachePolicy != nil {
-		if got := b.ListCachePolicy(); got != nil {
-			rows = got
-		}
-	}
-	buf, err := json.Marshal(map[string]any{"entries": rows})
-	if err != nil {
-		http.Error(w, "encode", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(buf)))
-	_, _ = w.Write(buf)
-}
-
 // maxWAFStatsRows bounds how many (hour,host) rows a single /nginx/waf/stats
 // push may fan out into per-row persistence hooks. The edge flusher snapshots
 // at most get_keys(2000) buckets per push (cfm.lua maybe_flush_waf_insp), so
@@ -3511,70 +3406,6 @@ func (b *NginxBridge) handleWAFStats(w http.ResponseWriter, r *http.Request) {
 				onWAFStats(hr, host, cnt)
 			})
 		}
-	}
-	w.WriteHeader(http.StatusOK)
-}
-
-// maxCacheStatsRows bounds how many per-vhost rows a single /nginx/cache/stats
-// push may hand to the hook. The edge keys only ARMED policies, of which the
-// store holds at most maxSiteCacheEntries — the bound is that, not less (it
-// was 4096, so on a store past that some armed vhosts never got stats);
-// excess rows from a buggy/compromised edge are dropped.
-const maxCacheStatsRows = maxSiteCacheEntries
-
-// maxCacheStatsBody bounds a /nginx/cache/stats push body (see handleCacheStats).
-const maxCacheStatsBody = 4 << 20
-
-// handleCacheStats accepts the periodic Site Cache snapshot pushed by Lua's
-// cfm_cache.lua schedule_stats_flush_if_needed. Body: {"rows":[{host, counts:{status:count,…}}]}
-// with absolute counts per armed vhost; Go upserts each row idempotently.
-//
-// Set via b.OnCacheStats; if no consumer is wired the request is accepted
-// silently so the edge does not spin on retries during a config reload.
-func (b *NginxBridge) handleCacheStats(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	// Cap body size. The edge pushes one row per armed policy key (at most
-	// maxSiteCacheEntries), each a host of up to 253 bytes plus seven counters
-	// (14 digits at most as cjson writes them): ~130 bytes for a typical host
-	// (5000 rows measured at ~0.64 MB), ~445 at worst, so ~2.2 MB — above the
-	// 2 MiB this used to be, which would have rejected the WHOLE push. The
-	// ceiling only stops a compromised edge streaming a huge array.
-	r.Body = http.MaxBytesReader(w, r.Body, maxCacheStatsBody)
-
-	var msg nginxCacheStatsMsg
-	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
-		return
-	}
-	if fn := b.cacheStatsHook(); fn != nil && len(msg.Rows) > 0 {
-		rows := msg.Rows
-		if len(rows) > maxCacheStatsRows {
-			rows = rows[:maxCacheStatsRows]
-		}
-		// ONE hook event per push, not one per row: a push of a few thousand
-		// rows used to overflow the hook queue (hookQueueSize) and drop the
-		// excess, leaving those vhosts without stats.
-		b.dispatchHook(func() {
-			for i := range rows {
-				// Per row: one panicking row must not drop the rest of the
-				// push (the drainer recovers per event, and this is one).
-				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							logging.Logf("[nginx_bridge] cache stats hook panic on %q: %v", siteCacheAuditClip(rows[i].Host, 256), r)
-						}
-					}()
-					fn(rows[i].Host, rows[i].ints())
-				}()
-			}
-		})
 	}
 	w.WriteHeader(http.StatusOK)
 }

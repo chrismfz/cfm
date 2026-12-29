@@ -2,11 +2,11 @@
 //
 // Mirrors the daemon's store rules (internal/webdetector/site_cache.go: host
 // validation, TTL parsing, recipe vocabularies, cookie-name rules, the set
-// merge) and the edge's reading of a micro TTL (configs/lua/cfm_cache.lua
-// micro_seconds), so the page validates and previews what the node will
+// merge) and the edge's reading of a micro TTL (cfm-edge's cfm_cache,
+// lifetime), so the page validates and previews what the node will
 // really do. The daemon stays authoritative: every write is re-validated
 // server-side. site-cache-model.test.js pins the recipe lists, the limits and
-// the limits to their Go / Lua sources, so a second copy cannot drift
+// the names to their Go source and cfm-edge's cases, so a second copy cannot drift
 // (CLAUDE.md §5).
 //
 // What the settings do at the edge (docs/site-cache-runbook.md §1):
@@ -24,7 +24,7 @@ export const MICRO_RECIPES = Object.freeze(["micro_safe", "micro_aggressive", "m
 // Recipes the editor offers for a new selection. fullpage_advanced ships
 // disabled (design §8): it stays selectable only on an entry that already uses it.
 export const MICRO_RECIPES_OFFERED = Object.freeze(["micro_safe", "micro_aggressive", "micro_custom"]);
-// How long a page may be good for, in seconds (cfm_cache.lua MICRO_MIN, MICRO_MAX), and the
+// How long a page may be good for, in seconds (cfm-edge's cfm_cache, lifetime), and the
 // times the editor offers.
 export const MICRO_MIN = 5;
 export const MICRO_MAX = 86400;
@@ -32,7 +32,7 @@ export const MICRO_TTLS = Object.freeze(["5s", "10s", "30s", "1m", "2m", "5m", "
 export const MAX_AUTH_COOKIES = 32;
 export const MAX_TRACKING_COOKIES = 32;
 // The response-side tracking cookies the edge always lets a micro page be
-// stored with (and strips): cfm_cache.lua MICRO_SETCOOKIE_TRACKING_EXACT plus
+// stored with (and strips): cfm-edge's cfm_cache TRACKING plus
 // its _ga_<ID> / ttcsid_<code> patterns. Shown on the page, never sent;
 // site-cache-model.test.js pins the exact names to the Lua table.
 export const BUILTIN_TRACKING = Object.freeze([
@@ -140,7 +140,7 @@ export const PRESETS = Object.freeze({
   long: { ttl: "1h", stale: "6h", autoPurge: "saves" },
 });
 
-// microSeconds mirrors cfm_cache.lua micro_seconds: the edge reads
+// microSeconds: the daemon and the edge read
 // "[+]<n><unit>" (a bare number or inner spaces too) as 5 s to 24 h, and
 // anything empty / unparseable / <= 0 as 5 s.
 export function microSeconds(ttl) {
@@ -255,8 +255,8 @@ export const TRACKING_SESSION_WORDS = Object.freeze([
 
 // TRACKING_SESSION_PREFIXES / TRACKING_SESSION_EXACT mirror
 // siteCacheTrackingSessionPrefixes / siteCacheTrackingSessionExact (pinned by
-// site-cache-model.test.js; the Go side is pinned to cfm_cache.lua's session
-// lists).
+// site-cache-model.test.js; the Go side is pinned to cfm-edge's
+// cases).
 export const TRACKING_SESSION_PREFIXES = Object.freeze([
   "sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
 ]);
@@ -587,7 +587,7 @@ export function validateForm(form, { original = null, inScope = () => true, exis
 
 // coveringWildcard: the stored "*.suffix" policy the edge would apply to host
 // without a policy of its own — the most specific (longest) match, as
-// cfm_cache.lua orders them. "" when none covers it.
+// the edge picks them. "" when none covers it.
 export function coveringWildcard(host, entries) {
   const h = canonHost(host);
   let best = "";

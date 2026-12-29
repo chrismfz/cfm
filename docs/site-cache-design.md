@@ -6,8 +6,8 @@ verifying, stats, purge, turning Tier B on, incidents — is
 [`site-cache-runbook.md`](site-cache-runbook.md).
 
 - **Built:** the per-vhost store + API + CLI with scope checks
-  (`internal/webdetector/site_cache*.go`); the edge feed and decision module
-  (`configs/lua/cfm_cache.lua`); the `SITE_CACHE` kill switch; **Tier A**
+  (`internal/webdetector/site_cache*.go`); cfm-edge's own rules and
+  policies (its `NATIVE-CACHE.md`), asked by `configs/lua/cfm_cache.lua`; the `SITE_CACHE` kill switch; **Tier A**
   (static assets) for armed vhosts; **Tier B** (micro-cache of anonymous
   pages, HTML or not) with the full §4 rails, enforced for an armed vhost
   (`MICRO_CACHE_ENFORCE = 1`, the default); purge (generation bump);
@@ -24,10 +24,13 @@ the CLI (`cfm webtop site-cache …`); read through MCP.
 
 ---
 
-**On its way into cfm-edge** (its `NATIVE-CACHE.md`; S1 and S2 built 2026-12-29): the rules of §4 and §4.1 are in
-its `cfm_cache` crate too, held to `cfm_cache.lua` by `scripts/tests/fixtures/site_cache_cases.txt`. **A changed rule
-changes in both, with its cases.** The policies reach it in a file (`internal/webdetector/edge_cache.go`),
-not over the bridge. `SITE_CACHE_NATIVE` says who decides (runbook §2).
+**Who does what (2026-12-29).** The rules of §4 and §4.1 are cfm-edge's (its `cfm_cache` crate and
+`NATIVE-CACHE.md`), and so are the policies at the edge: the daemon writes them to a file
+(`internal/webdetector/edge_cache.go`) and cfm-edge reads it within a second. `cfm_cache.lua` asks and does what it says:
+which location, the gate variables, the marks of §5, the stamp. **A changed rule is a change of
+cfm-edge**, with its cases in `scripts/tests/fixtures/site_cache_cases.txt`, which both repositories hold alike. The Lua that
+had the rules, polled the policies and counted: `edge-native/0015-site-cache-rules`. Names such as `MICRO_AUTH_*` below are
+that Lua's; the crate has the same lists.
 
 ## 0. The governing principle (why this exists and how it stays safe)
 
@@ -88,8 +91,6 @@ can purge (§10) — never user A's session served to user B.
 The ripped-out global cache left code behind. What became of it, where it
 still guides a decision:
 
-- `cfm_cache_log.lua` (an orphaned counter) and the never-declared
-  `ngx.shared.cfm_cache_stats` are now the §11 stats path.
 - `/var/cache/nginx/cfm_micro` (one undivided micro dir) is **retired**: the
   zones are `cfm_micro_<n>s` per bucket. It may linger on older nodes
   (runbook §10).
@@ -120,11 +121,11 @@ Two tiers, one management model.
                      │ ┌ location @cfm_micro_<n>s  ×8  (internal) ──────────────────────┐  TIER B zones     │
                      │ │ proxy_cache cfm_micro_<n>s;  valid 200 <n>s; origin CC off     │                   │
                      │ └────────────────────────────────────────────────────────────────┘                   │
-                     │ log phase: cfm_cache_log counters · micro_note · stats push (1 worker/node)          │
-                     │   ▲ GET /nginx/cache/config  (each worker, every 60 s)                               │
-                     │   │ POST /nginx/cache/stats  (one worker per node, every ~60 s)  ▼                   │
+                     │ log phase: micro_note · the log line (cs / cy / cw: §11)                             │
+                     │   ▲ /var/lib/cfm/site-cache.policy  (cfm-edge looks every second)                    │
+                     │   │ ingest line per request  (/run/cfm/ingest.sock)              ▼                   │
                      └───┼──────────────────────────────────────────────────────────────┼───────────────────┘
-                         │   unix socket /var/run/cfm/cfm_nginx.sock, token-gated       │
+                         │                                                              │
                      ┌───┴─────────────────────── DAEMON (internal/webdetector) ────────┴───────────────────┐
                      │ siteCacheStore ←→ /var/lib/cfm/webdetector_site_cache.json · stats store (RAM)       │
                      │ API /api/v1/site-cache/*   CLI cfm webtop site-cache                                 │
@@ -362,24 +363,14 @@ $cfm_cache_skip $cfm_cache_non200 $cfm_req_auth …;` (§0, §4) and the key of
 §4 (Tier A `g$cfm_cache_gen|$server_addr|$scheme|$cf_xfp://$host$request_uri`,
 Tier B the same with `sc1|` after the generation). The guard pins every one.
 
-### 5.2 Per-request decision transport: edge-pull → per-worker table → local lookup
+### 5.2 Per-request decision: cfm-edge's own table
 
-The WAF-exclude / H3 model, **not** the fppolicy per-key RPC model:
-fingerprints are high-cardinality and need an RPC budget; cache policy is per
-vhost — low cardinality — so the edge **polls the whole table**
-(`GET /nginx/cache/config`) and each request does a local lookup. Zero RPC on
-the hot path, no budget to tune.
-
-`cfm_cache.lua` mirrors `cfm_h3_config.lua`: each worker keeps its own table
-(no shared dict), refreshed every 60 s (fixed, `_refresh_sec`) by an async
-`ngx.timer.at(0)` that the first request finding it stale schedules; a failed
-pull keeps the last table. `rebuild_cache` turns the feed into exact hosts +
-`*.suffix` wildcards (most specific first); `policy_for(host)` returns the raw
-policy `{gen, static, micro, strict_cookies, auth_cookies, tracking_cookies}` (or nil). The
-public entry points are `static_gate`, `micro_gate`, `observe`,
-`policy_key_for`, `maybe_flush_stats`, `micro_note` and
-`micro_setcookie_filter`. It is a `require`d module, not a file-local: an
-`access_by_lua_file` resets file-locals per request.
+Cache policy is per vhost, low cardinality, so the edge has the whole table and each request is a local lookup: no RPC
+on the hot path. The daemon writes `/var/lib/cfm/site-cache.policy` when a policy changes (a spare in `/run/cfm` while
+the disk is full); `cfm_cache_policy` in the conf has each worker of cfm-edge look at it once a second. A file it cannot read
+leaves the last one in place (`edge_health` `native-cache`). `cfm_cache.lua` asks through the
+`cfm_cache_*_v1` functions; its entry points are `static_gate`, `micro_gate`, `note_skip`, `micro_setcookie_filter`,
+`micro_note`, `observe` and `stats`. No answer is "do not cache".
 
 ### 5.3 Insertion points in `cfm.lua`
 
@@ -406,7 +397,7 @@ rail. `micro_cache_target()` calls `cfm_cache.micro_gate()` under a pcall;
 
 ```lua
 ngx.var.cfm_cache_skip = "0"
-ngx.var.cfm_cache_gen  = tostring(p.gen or 0)
+ngx.var.cfm_cache_gen  = "t2" .. gen
 return "@cfm_micro_" .. bucket .. "s"   -- cfm.lua then: return ngx.exec(target)
 ```
 
@@ -427,7 +418,7 @@ decision RPC, one table lookup; the latter returns at once when
 `proxy_cache_valid` is a per-location directive that is **not** variablizable, so
 until 2026-12-29 each lifetime was a zone and a location of its own (seven buckets, 5 to 300 s). nginx
 sends an answer's headers *before* it works out how long the copy is valid, and keeps a time that is
-already set: cfm-edge sets it there (`cfm_cache_keep_v1`, called by `cfm_cache.lua` `micro_settle`
+already set: cfm-edge sets it there (`cfm_cache_keep_v1`, called by `cfm_cache.lua`
 from the header filter), any from 5 s to 24 h.
 
 - **Tiers:** `MICRO_BUCKETS = {60, 300, 3600, 86400}` s in `cfm_cache.lua`: a zone
@@ -438,11 +429,9 @@ from the header filter), any from 5 s to 24 h.
   `proxy_cache_valid 200 5s` is what a page gets when nobody set its time.
 - **Another lifetime is a new generation**: a stored page keeps the one it was stored with.
 - **An old copy whose page may not be stored any more goes** (`cfm_cache_drop_v1`: a new cookie,
-  `private`, a 404), not for an origin in trouble. Its key's mark is then the ordinary
-  one; `MICRO_UNCACHEABLE_STALE_TTL` is for a conf from before.
-- **Version skew:** a conf whose `$cfm_micro_max` is 300 or less has the seven old buckets, and
-  the Lua goes to the nearest (`OLD_BUCKETS`); one without it stops at 120 s (with
-  `$cfm_sc_unsafe`) or 60 s.
+  `private`, a 404), not for an origin in trouble. Its key's mark is the ordinary one.
+- **Version skew:** the conf says its largest tier in `$cfm_micro_max`. With another one than the Lua's (the package
+  deploys the conf only when `-t` passes) no page is cached until the conf is deployed.
 - **TTL source:** only the micro tier's `ttl` (`--micro-ttl`); a recipe name
   does not set it. It is read with the units the daemon accepts (`s`/`m`/`h`/`d`, an optional
   leading `+`), as 5 s at least and 24 h at most; an empty or unparseable one is 5 s. A change
@@ -664,10 +653,9 @@ tenant's domain list to other tenants; legacy entries are trimmed on load and
 the file rewritten, as for a stored `:port` or a duplicate host.) Access is
 gated by the live token scope at the API, never by this field.
 
-**Feed (`/nginx/cache/config`) and wildcards.** The feed carries every vhost
+**What the edge gets (`PolicyFeed`) and wildcards.** It has every vhost
 with an armed tier: exact hosts first, then `*.suffix` wildcards most
-specific (longest) first — `cfm_cache.lua` sorts the same way and takes the
-first matching wildcard, so `x.shop.example.com` gets `*.shop.example.com`
+specific (longest) first — cfm-edge takes the most specific, so `x.shop.example.com` gets `*.shop.example.com`
 over `*.example.com`. An all-off EXACT host that an armed wildcard covers is
 sent as an **opt-out row** (no tier): the exact match wins, so that host
 caches nothing — a tenant can opt its vhost out of an admin wildcard. An
@@ -844,21 +832,12 @@ cookie cases, run by the JS model (all), the daemon
 TTL through `parseCacheTTL`) and the edge (`cfm_cache_ui_parity_test.lua`:
 lifetimes).
 
-### 7.4 Bridge (daemon↔edge, `nginx_bridge.go`)
+### 7.4 To the edge (`edge_cache.go`)
 
-- `GET /nginx/cache/config` (`handleCacheConfig`) →
-  `{"entries":[{host, gen, static?:{on,recipe,ttl}, micro?:{…}, strict_cookies?, auth_cookies?, tracking_cookies?}, …]}`
-  (`tracking_cookies` only on a row whose micro tier is on)
-  — a disabled tier is omitted, an opt-out row has no tier; token-gated,
-  **explicit Content-Length** (the minimal Lua reader needs it);
-  `{"entries":[]}`, never null, when empty. Backed by the `ListCachePolicy`
-  bridge hook (`siteCacheStore.PolicyFeed`). Pinned against the edge by
-  `site_cache_edge_parity_test.go` + `cfm_cache_edge_parity_test.lua`.
-- `POST /nginx/cache/stats` (`handleCacheStats`) ← the edge's stats push,
-  `{"rows":[{host, counts:{STATUS:n}}]}`, token-gated, 4 MiB body cap, one
-  hook event per push (§11).
-- **Purge is not a push.** It is the `generation` in the pulled config: each
-  worker applies it on its next poll (≤ ~60 s).
+`/var/lib/cfm/site-cache.policy`: a first line with a number, the time and a checksum, then a line per host (the letters are in
+`edgeCacheRows`). Written on every change, atomically, and checked against the store every minute. cfm-edge refuses a damaged file and
+goes on with the last. Pinned by `TestEdgeCacheFixture` and cfm-edge's crate (`fixtures/site_cache.policy`, `.hosts`). The bridge
+has no part in it any more.
 
 ---
 
@@ -958,12 +937,7 @@ admin-only.
 - **Surfaces:** `POST /api/v1/site-cache/purge?host=[&path=]` (admin or the owning
   scoped user) and `?all=1` (admin); CLI `purge <host>` / `purge --all`;
   cfm-admin per-row **Purge** and, for an admin, **Purge all**.
-- **Latency:** each edge worker applies the new generation on its next feed
-  poll, within ~60 s (the poll is triggered by traffic); until then that
-  worker serves the old objects. An edge reload applies it at once. While
-  `SITE_CACHE = 0` no worker polls, so after a purge reload the edge while the
-  switch is still `0`, then restore it (runbook §8); reloading after the
-  restore leaves an old worker serving the old generation until its next poll.
+- **Latency:** about 2 s, whatever `SITE_CACHE` says.
 - **Disk:** old objects stay until `inactive` (static: 7 d) or the zone's LRU
   (`max_size`, static 10 GB) removes them — unreachable, not served.
 - **A purge covers ONE policy key.** The edge keys a request on the
@@ -983,72 +957,35 @@ admin-only.
 ## 11. Cache statistics & observability
 
 Per-vhost cache effectiveness for the admin (all vhosts) and a scoped user
-(their own). Every counter is incremented in the http-level `log_by_lua`,
-after the response is served. It is a **live totals view**; nothing is
-persisted.
+(their own), counted by the daemon from the edge's log lines (`cs`: `$upstream_cache_status`; `cy`: why a page was not
+asked of the cache; `cw`: a save or an order), `noteSiteCache` in `site_cache_history.go`. Until 2026-12-29 the edge had a
+shared dict of counters and pushed it.
 
-### 11.1 Edge counters (live, in-memory)
+### 11.1 Live totals (`site_cache_stats.go`)
 
-- `lua_shared_dict cfm_cache_stats 8m` (the edge conf), written by
-  `cfm_cache_log.lua`.
 - **Counted:** a response with status 200 or 304 that went through a cache
   location — the static-asset locations, and `@cfm_micro_<n>s` (reached only
-  while `MICRO_CACHE_ENFORCE = 1`) — for a host that `policy_key_for` maps to
-  an ARMED policy key (the exact host or the matching `*.suffix`, never the
-  raw request Host, so a client cannot explode the dict with sub-hosts).
+  while `MICRO_CACHE_ENFORCE = 1`) — for a host with an ARMED policy, under that policy's
+  key (the exact host or the matching `*.suffix`, never the raw request Host).
   A non-cacheable 404/3xx MISS is not counted, so a broken asset URL cannot
   depress a vhost's hit ratio.
-- **Keys:** per armed key, `cvh:<md5(policy key)>:<STATUS>` for the seven
-  `$upstream_cache_status` values — both tiers in one set. A digest key
-  (≤ 48 bytes) takes the same small slot whatever the host's length, so the
-  8m dict holds ~65 000 counters: the 5000-policy limit × 7 statuses with
-  room to spare (measured on nginx 1.24 with 5000 armed vhosts + 3000
-  disarmed: every row complete with 25- to 253-character hosts). Past
-  capacity, LRU evicts the least recently touched counters, a disarmed
-  vhost's first. Plus per-zone totals over the same armed keys,
-  `cache:zone:{cfm_static|cfm_micro}:status:<S>` / `…:total`, `cache:total`
-  and `cache:last_seen_ts`, which `cfm_stats.lua` exposes in the
-  `/cfm-admin/lua-stats` JSON under `cache.zones`.
-- **Counting** goes through `cfm_shdict.incr` (`incr` without init, then
-  `add`): `incr(key, n, init)` in lua-nginx-module 0.10.26 loses counters when
-  two keys' crc32 collide (~13% odds per node at 35 000 counters).
 - **BYPASS** is a counted request that could not use the cache: a static
   asset of an armed policy whose static tier is off (a micro-only vhost shows
   its assets as BYPASS — expected), a cache-location request with an
   `Authorization` header, a panel / service host under an armed wildcard, or
-  anything while `SITE_CACHE = 0` (counted, not pushed). It is **not** the
+  anything while `SITE_CACHE = 0`. It is **not** the
   §4.1 cookie rails nor any Tier B request-side decline: those requests stay
-  in `location /`, which has no `proxy_cache`, so they are not counted at all
-  — the debug stamp (§11.3) is the view of those.
-- A reload keeps the counters (a `lua_shared_dict` survives it unless its
-  size changes); a restart resets them.
+  in `location /`, which has no `proxy_cache` — the debug stamp (§11.3), `mwhy=` and the history show those.
+- In memory since the daemon's start (a config reload keeps them), at most one row per stored policy; the
+  rows of keys disarmed since are hidden at once and dropped every 5 minutes.
+- The seven statuses + a derived STRICT hit ratio (hit ÷
+  (hit+miss+expired+stale+updating+revalidated); BYPASS excluded), per policy
+  key, both tiers together. STALE / UPDATING / REVALIDATED are served from cache
+  but sit in the denominator, so read the full breakdown.
 
-### 11.2 Daemon live-totals store (in-memory, scoped)
+### 11.2 History (`site_cache_history.go`)
 
-The edge **pushes** its snapshot: one worker per node (a cross-worker lock),
-about every 60 s, from the HTTP-level `log_by_lua` (`maybe_flush_stats`, so
-an HTTP-only box pushes too): `POST /nginx/cache/stats` with
-`{"rows":[{host, counts:{STATUS:n}}]}` for every armed key the feed names
-(`stats_keys`), read by name, so every armed vhost is pushed complete. The
-body is ≤ ~2.2 MB at the 5000-policy limit (cap 4 MiB; a count cjson writes
-in exponent form is read as a number, clamped to 2^53). The daemon
-(`site_cache_stats.go`) keeps the latest row per key — only for a key armed
-at that moment (`armedCacheKeys`), only the seven statuses, at most one row
-per stored policy — and prunes the rows of keys disarmed since, every 5
-minutes. A push is one hook event.
-
-The counts are absolute since the edge last restarted, so a daemon restart
-empties the view only until the next push. So does any save of
-`detectors.conf` or a `detectors.d/*.conf` overlay, and the rotation of a log
-a detector tails: each config reload builds a new webdetector `Engine`, and
-with it a new, empty store. This store is what the API and MCP read, so
-scoping is enforced daemon-side.
-
-As built: the seven statuses + a derived STRICT hit ratio (hit ÷
-(hit+miss+expired+stale+updating+revalidated); BYPASS excluded), per policy
-key, both tiers together. STALE / UPDATING / REVALIDATED are served from cache
-but sit in the denominator, so read the full breakdown. No last-seen, no
-per-tier split (only the per-zone totals, §11.1), no history (§14).
+Per tier, people and bots, by the hour for 48 hours and the day for 30, across restarts (§5.4.1).
 
 ### 11.3 Surfaces
 
@@ -1061,9 +998,7 @@ per-tier split (only the per-zone totals, §11.1), no history (§14).
   (and `site_cache_status` for the policies).
 - **cfm-admin:** a HIT % column in the policy table and the Hit counts table
   (§7.3).
-- **Debug stamp** `X-CFM-Cache: observe [opt-out ]static=<r>/<ttl>
-  micro=<r>/<ttl> gen=<n> [status=<cache status>] [microcache=would/<n>s |
-  microcache=bypass:<reason>]`, only on a request that sends
+- **Debug stamp** `X-CFM-Cache: observe static=on|off micro=<ttl>s[+<old>s]|off gen=<n> …`, only on a request that sends
   `X-CFM-Cache-Debug` from a trusted source (loopback / link-local, the box's
   own IPs, `IGNORE_IPS` / `IGNORE_NETS`), and only on the HTTPS listener
   (:9043; `observe` runs in that server's header filter). The reason
@@ -1072,7 +1007,7 @@ per-tier split (only the per-zone totals, §11.1), no history (§14).
   `up=cfm_apache_static|cfm_apache_micro|cfm_apache` on every request
   (`edge_access_tail`).
 
-Counting has no knob; `SITE_CACHE = 0` stops the push.
+Counting has no knob.
 
 ---
 
@@ -1080,14 +1015,14 @@ Counting has no knob; `SITE_CACHE = 0` stops the push.
 
 | Knob | Default | Meaning |
 |---|---|---|
-| `SITE_CACHE` | `1` (ON) | node-wide **kill switch** (not an opt-in — the per-vhost store arms vhosts); `0` = no caching, no stamp, no stats push on this node within ~15 s of saving `detectors.conf`, policies kept. Published via `webdetector_bridge_config.go` → `cfm_bridge_config.lua` (read by `cfm_bridge_cfg.lua`, absent = on) |
+| `SITE_CACHE` | `1` (ON) | node-wide **kill switch** (not an opt-in — the per-vhost store arms vhosts); `0` = no caching, no stamp on this node within ~15 s of saving `detectors.conf`, policies kept. Published via `webdetector_bridge_config.go` → `cfm_bridge_config.lua` (read by `cfm_bridge_cfg.lua`, absent = on) |
 | `MICRO_CACHE_ENFORCE` | `1` (ON; `0` until 2026-09-23) | Tier B **kill switch**: `1` = an armed, anonymous, cacheable GET/HEAD through the HTTPS `location /` (HTML or not) is served from its micro tier, `0` = a dry run on this node (the debug stamp shows the verdict, nothing is micro-cached, no vhost disarmed). Arming a vhost's micro tier is the opt-in (§5.7 before a new kind of app). Same publication path; the edge reads an absent field as off (fail-safe: the daemon always writes it) |
 | `SITE_CACHE_STORE_PATH` | `/var/lib/cfm/webdetector_site_cache.json` | the per-vhost store (§6) |
 
 The defaults are pinned by `webdetector_bridge_config_test.go` (code, the
 reference `detectors.conf`, the rendered file) and `cfm_bridge_cfg_test.lua`
 (the reader). There is no daemon-side gate: with `SITE_CACHE = 0` the API and
-the feed keep working and only the edge ignores the feed. The daemon logs
+the policies keep working and only `cfm_cache.lua` does not ask. The daemon logs
 `cfm_bridge_config.lua written … site_cache=… micro_cache_enforce=…` on every
 publish. `GET /api/v1/site-cache/list` (and so `site_cache_status`, the CLI
 `list` and the page) returns the published pair as `switches`: recorded after
@@ -1100,9 +1035,8 @@ also readable through MCP `detectors_config` and `GET /api/v1/detectors/config`.
 
 Not built (the behaviour is fixed in code instead):
 `SITE_CACHE_SCOPED` (self-service is always on, §9),
-`SITE_CACHE_CFG_REFRESH_SEC` (the feed poll is a fixed 60 s),
 `SITE_CACHE_STATS` (counting has no switch), `SITE_CACHE_AUTH_COOKIES` (the
-built-in list is `MICRO_AUTH_*` in `cfm_cache.lua`; per-vhost `auth_cookies`
+built-in list is cfm-edge's; per-vhost `auth_cookies`
 extends it).
 
 ---
@@ -1142,13 +1076,11 @@ keep it strict and mutation-test any change. In short:
    `cfm-cache-dirs.sh`'s lists too. (The conf-to-conf parity went with
    OpenResty on 2026-12-13: one conf.)
 5. **Beyond the conf:** `cfm_micro_entry_structure_test.lua` (micro only at
-   Step 4); the Go↔Lua feed / stats-key parity through a generated fixture
-   (`site_cache_edge_parity_test.go` → `fixtures/site_cache_edge_parity.lua`
-   → `cfm_cache_edge_parity_test.lua`; regenerate with `-update-edge-parity`
-   and review the diff) and `TestCachePolicyRowWireFields`; the UI parity of
-   §7.3. The edge uses a recipe name only as a label, so the recipe
-   vocabulary needs no Lua mirror.
-6. **Logrotate:** stats live in a shdict; a new `/var/log/cfm/…` cache log
+   Step 4); `cfm_cache_test.lua` (what the Lua does with cfm-edge's word); the policy file's fixture
+   (`TestEdgeCacheFixture`, regenerate with `-update-edge-parity`; cfm-edge's CI compares its copy); the rules' cases
+   (`site_cache_cases.txt`, cfm-edge's); the tracking names a vhost may list against them
+   (`TestSiteCacheTrackingNamesAreTheEdges`); the UI parity of §7.3.
+6. **Logrotate:** a new `/var/log/cfm/…` cache log
    would need a rotation entry (`check_logrotate_coverage.sh`).
 
 ---
@@ -1294,21 +1226,18 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
 - **Daemon** (`internal/webdetector/`): `site_cache.go` (store, model,
   validation, `PolicyFeed`, `StatsKeyFor`), `site_cache_api_handlers.go` (API,
   audit, `switches`), `site_cache_stats.go` (live stats, prune),
-  `cli_site_cache.go` (+ the `cli.go` dispatch), `nginx_bridge.go`
-  (`handleCacheConfig`, `handleCacheStats`), `engine.go`, `http_api.go`
+  `cli_site_cache.go` (+ the `cli.go` dispatch), `edge_cache.go` (the policy file),
+  `site_cache_history.go`, `site_cache_autopurge.go`, `site_cache_purge.go`, `engine.go`, `http_api.go`
   (routes, `SharedAPIPrefixes`), `webdetector_config.go`. Elsewhere:
   `internal/detectors/webdetector_bridge_config.go` (the two switches) and
   `webdetector_register.go` (`SITE_CACHE_STORE_PATH`),
   `internal/sslcollector/token.go` (bridge-config fields),
   `internal/mcpserver/status_reads.go` (MCP tools, registered in `tools.go`),
   `cmd/cfm/site_cache_dirs.go` (cache dirs on every start).
-- **Edge:** `configs/lua/cfm_cache.lua` (feed, gates, rails, stamp, stats
-  push, remembered-uncacheable, Set-Cookie filter), `cfm_cache_log.lua`
-  (counters), `cfm_shdict.lua`, `cfm_hostmatch.lua`, `cfm_panel_hosts.lua`,
-  `cfm_selfip.lua` (trusted debug sources), `cfm_bridge_cfg.lua`,
-  `cfm_stats.lua` (zone totals), `cfm.lua` (the Step 4 entry only). Both
-  confs: zones, the two shared dicts, the rail maps, the static-asset and
-  `@cfm_micro_<n>s` locations, the `location /` sentinel, the HTTPS header
+- **Edge:** cfm-edge (`modules/cfm_cache`, `modules/ngx_cfm/src/cache.rs`; its `NATIVE-CACHE.md`);
+  `configs/lua/cfm_cache.lua` (gates, marks, stamp), `cfm_selfip.lua` (trusted debug sources), `cfm_bridge_cfg.lua`,
+  `cfm.lua` (the micro entries), `log-cfm.lua` (`cs`, `cy`, `cw`). The conf: zones, the marks' shared dict, the rail
+  maps, the static-asset and `@cfm_micro_<n>s` locations, the `location /` sentinel, the HTTPS header
   filter, the log-phase hook.
 - **UI:** `internal/webui/static/webdetector/site-cache/index.html`,
   `assets/webdet/pages/site-cache.js`, `feature-site-cache.js`,
@@ -1316,16 +1245,14 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
   hooks.
 - **Install:** `scripts/cfm-cache-dirs.sh` (deb postinst, rpm `%post`, both
   installers); `configs/detectors.conf` (`[webdetector]` knobs).
-- **Tests:** Go `site_cache_test.go`, `site_cache_stats_test.go`,
-  `site_cache_edge_parity_test.go`, `site_cache_ui_parity_test.go`,
+- **Tests:** Go `site_cache*_test.go`, `edge_cache_test.go`,
   `cli_site_cache_test.go`, `webdetector_bridge_config_test.go`,
   `token_test.go`, `site_cache_dirs_test.go`; Lua `cfm_cache_test.lua`,
-  `cfm_cache_log_test.lua`, `cfm_cache_edge_parity_test.lua`,
-  `cfm_cache_ui_parity_test.lua`, `cfm_micro_entry_structure_test.lua`,
-  `cfm_bridge_cfg_test.lua`, `cfm_hostmatch_test.lua`,
-  `cfm_cache_load_test.lua`; JS `site-cache-model.test.js`,
-  `site-cache-recipes.test.js`; fixtures `site_cache_edge_parity.lua`,
-  `site_cache_ui_parity.txt`; CI `check_site_cache_config.sh` (§13).
+  `cfm_cache_load_test.lua`, `cfm_micro_entry_structure_test.lua`,
+  `cfm_log_cache_test.lua`, `cfm_bridge_cfg_test.lua`; JS `site-cache-model.test.js`,
+  `site-cache-recipes.test.js`; fixtures `site_cache_cases.txt`, `site_cache.policy`, `site_cache.hosts`,
+  `site_cache_ui_parity.txt`; CI `check_site_cache_config.sh` (§13); cfm-edge's crate tests, `tests/t/cfm_cache.t`,
+  `tests/cfm-conf.sh`.
 
 ---
 

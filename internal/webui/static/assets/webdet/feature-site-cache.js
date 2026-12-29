@@ -375,7 +375,7 @@ export const siteCacheMixin = {
     },
     scHitTitle(row) {
       const s = row.stats;
-      if (!s) return row.optOut ? "Opt-out: nothing to count." : "No counts from the edge yet (pushed about every 60 s, armed vhosts only).";
+      if (!s) return row.optOut ? "Opt-out: nothing to count." : "No counts yet (armed vhosts only).";
       return `HIT ${s.hit} · MISS ${s.miss} · EXPIRED ${s.expired} · STALE ${s.stale} · UPDATING ${s.updating} · REVALIDATED ${s.revalidated} · BYPASS ${s.bypass}. Strict ratio: HIT ÷ everything but BYPASS.`;
     },
 
@@ -470,7 +470,7 @@ export const siteCacheMixin = {
       try {
         const res = await this.postJSON("v1/site-cache/set", patch);
         const entry = (res && res.entry) || null;
-        this.actionMsg = `Saved the policy for ${patch.host}. Each edge worker applies it within about 60 s.`;
+        this.actionMsg = `Saved the policy for ${patch.host}. The edge applies it in about 2 s.`;
         // Load the stored result into the editor, unless the operator moved on
         // (another row, Clear) while the save was in flight.
         if (entry && this.scFormEpoch === epoch) {
@@ -508,7 +508,7 @@ export const siteCacheMixin = {
       if (!window.confirm(`Turn caching off for ${host}? Both tiers go off and the policy stays, as an opt-out: ${scope}. Nothing is served from its cache while it is off, and turning it on again starts from an empty cache.`)) return;
       return this.runSCAction("Turn off", async () => {
         await this.postJSON("v1/site-cache/set", offPatch(host));
-        return `${host} is opted out. Each edge worker applies it within about 60 s.`;
+        return `${host} is opted out. The edge applies it in about 2 s.`;
       });
     },
     // An unloadable row belongs to a policy this build cannot read (maybe
@@ -532,7 +532,7 @@ export const siteCacheMixin = {
         if (bad) throw new Error(bad);
         const done = await this.postJSON(`v1/site-cache/purge?host=${encodeURIComponent(host)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, {});
         // (with too many paths purged apart, the node purges the whole site)
-        return `Purged ${done && done.path ? `${path} of ` : "all of "}${host}. The edge stops serving the old objects within about 60 s (2 s where cfm-edge decides, SITE_CACHE_NATIVE = 1).`;
+        return `Purged ${done && done.path ? `${path} of ` : "all of "}${host}. The edge stops serving the old objects in about 2 s.`;
       });
     },
     removeSC(host) {
@@ -563,7 +563,7 @@ export const siteCacheMixin = {
       return this.runSCAction("Purge all", async () => {
         const res = await this.postJSON("v1/site-cache/purge?all=1", {});
         const n = Number((res && res.purged) || 0);
-        return `Purged ${n} ${n === 1 ? "policy" : "policies"}. Each edge worker stops serving the old objects within about 60 s.`;
+        return `Purged ${n} ${n === 1 ? "policy" : "policies"}. The edge stops serving the old objects in about 2 s.`;
       });
     },
     checkSC(host) {
@@ -617,7 +617,7 @@ export const siteCacheMixin = {
           await this.postJSON("v1/site-cache/set", patch);
           done.push(patch.host);
         }
-        this.actionMsg = `Applied "${this.scSelectedRecipe.title}" to ${done.join(", ")}. Each edge worker applies it within about 60 s.`;
+        this.actionMsg = `Applied "${this.scSelectedRecipe.title}" to ${done.join(", ")}. The edge applies it in about 2 s.`;
         this.scRecipeKey = "";
         this.scMode = "editor";
       } catch (err) {

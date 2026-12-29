@@ -1,4 +1,5 @@
-# Made by CFM's cfm_cache.lua: see scripts/tests/cache_cases.lua there. A changed answer is a changed rule.
+# The rules of the Site Cache, as cases: cfm-edge's modules/cfm_cache/tests/cases.txt and CFM's scripts/tests/fixtures/site_cache_cases.txt are one file. A changed answer is a changed rule.
+# (fields: cfm-edge modules/cfm_cache/tests/cases.rs. The first answers, to 2026-12-29, were CFM's Lua's: its edge-native/0015-site-cache-rules.)
 # every name of its lists: as a request's cookie, as the start of one, and set by a site that calls it tracking
 page	s	GET	/x		a.gr	table=1			*/*		strict:table
 page		GET	/x		a.gr	TABLEx=1			*/*		ok
@@ -611,3 +612,7 @@ page	t=age_gate*	GET	/x		a.gr	age_gate=1			*/*		auth:age_gate
 page	t=hu-consent	GET	/x		a.gr	hu-consent=1			*/*		auth:hu-consent
 set	t=cmplz_*		cmplz_marketing=allow; path=/	site:cmplz_marketing
 set	t=cmplz_marketing		cmplz_marketing=; expires=Thu, 01 Jan 1970 00:00:00 GMT	site:cmplz_marketing
+# every name of CFM's cfm_panel_hosts.lua
+page		GET	/x		cpanel.a.gr				*/*		panel
+page		GET	/x		whm.a.gr				*/*		panel
+page		GET	/x		webdisk.a.gr				*/*		panel

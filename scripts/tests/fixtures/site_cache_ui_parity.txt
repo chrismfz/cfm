@@ -24,7 +24,7 @@ ttl	1.5s	invalid
 ttl	99999999999999999999s	invalid
 ttl	<empty>	invalid
 #
-# lifetime: how long a page is good for at the edge with a stored TTL (cfm_cache.lua micro_seconds).
+# lifetime: how long a page is good for at the edge with a stored TTL (cfm-edge's cfm_cache, lifetime).
 lifetime	1s	5
 lifetime	5s	5
 lifetime	7s	7
