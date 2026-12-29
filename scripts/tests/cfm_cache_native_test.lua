@@ -4,7 +4,7 @@
 
 package.path = "configs/lua/?.lua;" .. package.path
 local ffi = require "ffi"
-pcall(ffi.cdef, "typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t site; uint32_t why_len; unsigned char why[144]; } cfm_cache_v1_t;")
+pcall(ffi.cdef, "typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t site; uint32_t why_len; unsigned char why[144]; uint32_t old; } cfm_cache_v1_t;")
 
 local decides = false
 package.loaded["cjson.safe"] = { decode = function() end }
@@ -36,14 +36,15 @@ local function give(kind)
     if kind == "answer" then asked.version, asked.edge, asked.strip = tonumber(a), b, d end
     if not s then return -1 end
     out.version, out.ttl, out.tracking, out.why_len = s[2] or 0, s[3] or 0, s[4] or 0, #(s[5] or "")
-    out.site = s[6] or 0
+    out.site, out.old = s[6] or 0, s.old or 0
     ffi.copy(out.why, s[5] or "")
     return s[1]
   end
 end
-local kept, dropped, can_drop = nil, 0, 1
+local kept, dropped, can_drop, old = nil, 0, 1, nil
 nat._reset({ cfm_cache_page_v1 = give "page", cfm_cache_asset_v1 = give "asset", cfm_cache_answer_v1 = give "answer",
   cfm_cache_keep_v1 = function(_, secs) kept = tonumber(secs); return 1 end,
+  cfm_cache_old_v1 = function(_, secs) old = tonumber(secs); return 1 end,
   cfm_cache_drop_v1 = function() dropped = dropped + 1; return can_drop end }, ffi,
   function() return "r" end)
 
@@ -118,7 +119,7 @@ eq(asset("none.test"), "1 0", "no policy")
 -- an answer: lines, the unsafe mark it leaves, and what the log phase compares
 local marked
 local function answer(lines, st, was, more)
-  request("a.test"); kept, dropped, marked = nil, 0, nil
+  request("a.test"); kept, dropped, marked, old = nil, 0, nil, nil
   marks.set = function(self, k, v, ttl) marked = ttl; self.data[k] = v end
   local v = ngx.var
   v.cfm_upstream, v.cfm_cache_gen, v.cfm_sc_unsafe, v.cfm_edge_sc = "cfm_apache_micro", "ct27", "1", "own=1"
@@ -156,6 +157,9 @@ says.answer = { 1, 7, 60, 0 }
 answer(nil); eq(kept, 60, "a new page: its site's lifetime"); eq(dropped, 0, "nothing goes"); eq(marked, nil, "no mark")
 answer(nil, nil, "EXPIRED"); eq(kept, 60, "one fetched again"); eq(dropped, 0, "is put in place of the old")
 answer(nil, nil, "HIT"); eq(kept, nil, "a copy keeps its time")
+answer(nil, nil, "STALE", { cfm_sc_unsafe = "" }); eq(kept, nil, "an old one too")
+-- the copy's own turn cleared the shared variable; the page fetched behind it sets a cookie
+eq(answer("PHPSESSID=1", nil, "EXPIRED", { cfm_sc_unsafe = "" }), "1", "that is never stored"); eq(dropped, 1, "and the copy goes")
 says.answer = { 0, 7, 60, 0, "setcookie:x", 1 }
 answer("x=1"); eq(kept, nil, "not stored: no lifetime"); eq(dropped, 0, "there was no copy"); eq(marked, 60, "marked")
 answer("x=1", nil, "EXPIRED"); eq(dropped, 1, "the old copy goes"); eq(marked, 60, "and the mark is the ordinary one")
@@ -166,6 +170,19 @@ answer(nil, "404", "EXPIRED"); eq(dropped, 1, "a page that is gone")
 answer(nil, nil, "EXPIRED", { cfm_cc_nostore = "1" }); eq(dropped, 1, "one that turned private")
 answer(nil, "503", "EXPIRED"); eq(dropped, 0, "an origin in trouble: the copy stays"); eq(marked, nil, "no mark")
 answer(nil, "429", "EXPIRED"); eq(dropped, 0, "nor for what one client provoked")
+
+-- a site whose old copies may be given for a while longer
+cache._rebuild_cache({ { host = "a.test", gen = 7, page_gen = 9, static = { on = true }, micro = { on = true, ttl = "60s", stale = "1h" } } })
+request("a.test"); ngx.var.cfm_micro_max = "86400"
+eq(cache.micro_gate(), "@cfm_micro_86400s", "its zone keeps them that long")
+eq(ngx.var.cfm_cache_gen, "t29", "its pages have a version of their own")
+cache.static_gate(); eq(ngx.var.cfm_cache_gen, "7", "and its files the site's")
+says.answer = nil
+answer(nil); eq(kept, 60, "the page's lifetime"); eq(old, 3600, "and the time after it")
+answer("x=1"); eq(old, nil, "none for what is not stored")
+cache._rebuild_cache({ { host = "a.test", gen = 7, static = { on = true }, micro = { on = true, ttl = "60s" } },
+  { host = "s.test", gen = 8, static = { on = true } } })
+answer(nil); eq(old, nil, "a site that did not ask for it")
 
 -- ---- cfm-edge decides -----------------------------------------------------------------
 decides = true
@@ -192,6 +209,8 @@ eq(asset("a.test"), "0 7", "not reported: the Lua")
 
 says.answer = { 1, 7, 7200, 1 }
 answer("_ga=1"); eq(kept, 7200, "its lifetime")
+says.answer.old = 60
+answer("_ga=1"); eq(old, 60, "and the time after it")
 says.answer = { 0, 7, 7200, 0, "setcookie:x", 1 }
 answer("x=1", nil, "EXPIRED"); eq(kept, nil, "none for what is not stored"); eq(dropped, 1, "and the old copy goes")
 says.answer = { 1, 7, 60, 1 }

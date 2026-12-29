@@ -138,7 +138,7 @@ func (s *siteCacheStore) PurgePath(host, path string) (SiteCacheEntry, bool) {
 			}
 		}
 		if len(kept) >= maxSiteCachePaths {
-			e.Generation, e.Purged = s.nextGenerationLocked(), nil
+			s.renewLocked(e)
 			return
 		}
 		e.Purged = append(kept, SiteCachePath{Path: path, Generation: s.nextGenerationLocked()})

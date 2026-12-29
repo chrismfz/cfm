@@ -128,6 +128,11 @@ type LogRec struct {
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
+	// CacheStatus / CacheWhy / CacheWrote: the Site Cache's part of the line
+	// (ingest_ext.go cs, cy, cw; site_cache_history.go).
+	CacheStatus byte
+	CacheWhy    string
+	CacheWrote  int8
 	// HdrOrder / HdrOrderN: the header order's hash and count on a GET for
 	// a page (hdrorder_readings.go, step 6); HdrOrderN 0 = not reported.
 	HdrOrder  uint32
@@ -214,6 +219,9 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Bypass:       bypass,
 		Auth:         auth,
 		Form:         form,
+		CacheStatus:  ext.CacheStatus,
+		CacheWhy:     ext.CacheWhy,
+		CacheWrote:   ext.CacheWrote,
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 		ConnReq:      ext.ConnReq,
 		TLSResumed:   ext.TLSResumed,
@@ -2026,6 +2034,8 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 	if rec.Pixel {
 		return
 	}
+	// What the Site Cache gave, and a save that empties a site's pages. Own locks.
+	e.noteSiteCache(&rec)
 	wpLogin := false
 	if rec.Auth != "" {
 		if af, ok := parseAuthField(rec.Auth); ok {

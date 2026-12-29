@@ -28,11 +28,12 @@ local function native()
   local bok, base = pcall(require, "resty.core.base")
   if not ok or not bok or type(base) ~= "table" or not base.get_request then return _C end
   pcall(ffi.cdef, [[
-    typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t site; uint32_t why_len; unsigned char why[144]; } cfm_cache_v1_t;
+    typedef struct { int64_t version; int64_t ttl; uint32_t tracking; uint32_t site; uint32_t why_len; unsigned char why[144]; uint32_t old; } cfm_cache_v1_t;
     int cfm_cache_page_v1(void *r, cfm_cache_v1_t *out);
     int cfm_cache_asset_v1(void *r, cfm_cache_v1_t *out);
     int cfm_cache_answer_v1(void *r, int64_t version, const unsigned char *edge, size_t edge_len, int strip, cfm_cache_v1_t *out);
     int cfm_cache_keep_v1(void *r, int64_t secs);
+    int cfm_cache_old_v1(void *r, int64_t secs);
     int cfm_cache_drop_v1(void *r);
   ]])
   local found = pcall(function()
@@ -54,7 +55,7 @@ end
 local function read(v)
   if v == 2 then return false end
   if v ~= 0 and v ~= 1 then return nil end
-  return { ok = v == 1, gen = tonumber(_out.version), bucket = tonumber(_out.ttl), tracking = tonumber(_out.tracking), site = tonumber(_out.site),
+  return { ok = v == 1, gen = tonumber(_out.version), bucket = tonumber(_out.ttl), old = tonumber(_out.old), tracking = tonumber(_out.tracking), site = tonumber(_out.site),
     why = v == 1 and "ok" or _ffi.string(_out.why, _out.why_len) }
 end
 
@@ -78,7 +79,8 @@ function _M.answer(gen, edge, strip)
   return ask(c_answer, tonumber(gen) or 0, type(edge) == "string" and edge or "", strip)
 end
 
--- What nginx is about to store, or to replace (S3): keep, it is good for that long; drop, the old copy goes.
+-- What nginx is about to store, or to replace (S3): keep, it is good for that long; old, and may be given for
+-- so long after that while a new one is fetched (S4); drop, the old copy goes.
 -- True when done. An older cfm-edge, or a conf without cfm_cache_keep, does neither.
 local function act(name, ...)
   local C = native()
@@ -87,6 +89,7 @@ local function act(name, ...)
   return ok and v == 1
 end
 function _M.keep(secs) return act("cfm_cache_keep_v1", secs) end
+function _M.old(secs) return act("cfm_cache_old_v1", secs) end
 function _M.drop() return act("cfm_cache_drop_v1") end
 
 -- as the log has a reason (cfm_cache.lua note_micro_why), without a limit cfm-edge does not have
@@ -106,8 +109,8 @@ local function compare(kind, lua, n)
   if n == nil then return native() and count(kind, "none") end
   if not lua or not n or lua.gen ~= n.gen then return count(kind, "policy") end
   local a, b = token(lua.why), n.why
-  if lua.ok ~= n.ok or a ~= b or (lua.ok and kind == "page" and lua.bucket ~= n.bucket) then
-    return differs(kind, a .. "/" .. tostring(lua.bucket), b .. "/" .. tostring(n.bucket))
+  if lua.ok ~= n.ok or a ~= b or (lua.ok and kind == "page" and (lua.bucket ~= n.bucket or lua.old ~= n.old)) then
+    return differs(kind, a .. "/" .. tostring(lua.bucket) .. "/" .. tostring(lua.old), b .. "/" .. tostring(n.bucket) .. "/" .. tostring(n.old))
   end
   count(kind, "same")
 end

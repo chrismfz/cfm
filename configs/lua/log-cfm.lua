@@ -122,6 +122,8 @@
 --                                         "ck" the count of site cookie
 --                                         names (not cfm_*; never a name
 --                                         or a value).
+--                                         "cs" / "cy" / "cw" the Site
+--                                         Cache's (cache_ext).
 --                                         Always the 17th field when
 --                                         sent: columns 14 and 15 are then
 --                                         "-" where they carry nothing. An
@@ -996,6 +998,29 @@ end
 -- and the daemon reads no Sec-Fetch / Sec-CH-UA expectation. No cr, rs,
 -- stack, RTT or header order: those are the proxy's connection, and the
 -- proxy may reorder headers.
+-- The Site Cache's part (2026-12-29; internal/webdetector/site_cache_history.go): "cs" the cache's word on the
+-- request (h a copy, m / e / b fetched, s / u an old copy, r checked again), "cy" why a page of an armed vhost was
+-- not even asked of the cache (its first words, never a cookie's name), "cw" $cfm_cache_wrote: 1 the
+-- site's owner saved something, 2 a customer ordered.
+local CACHE_STATUS = { HIT = "h", MISS = "m", EXPIRED = "e", BYPASS = "b", STALE = "s", UPDATING = "u", REVALIDATED = "r" }
+local function cache_ext(var, parts)
+  local s = CACHE_STATUS[var.upstream_cache_status or ""]
+  if s then
+    parts[#parts + 1] = '"cs":"' .. s .. '"'
+  else
+    local why = var.cfm_micro_why
+    if type(why) == "string" and why ~= "-" and why ~= "" then
+      local a, b = why:match("^([%w_%-]+):?([%w_%-]*)")
+      if a then
+        if a == "uncacheable" and b ~= "" then a = a .. "/" .. b end
+        parts[#parts + 1] = '"cy":"' .. a:sub(1, 40) .. '"'
+      end
+    end
+  end
+  local w = var.cfm_cache_wrote
+  if w == "1" or w == "2" then parts[#parts + 1] = '"cw":' .. w end
+end
+
 local function proxied_ext(var)
   local parts = { '"px":1' }
   local okh, hb = pcall(hdr_bits, var)
@@ -1010,6 +1035,7 @@ local function proxied_ext(var)
   local okc, ck = pcall(site_cookies, var)
   if okc and ck then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
   pcall(page_hints, var, parts)
+  pcall(cache_ext, var, parts)
   return "{" .. table.concat(parts, ",") .. "}"
 end
 
@@ -1097,6 +1123,7 @@ local function ext_field(var)
   local okc, ck = pcall(site_cookies, var)
   if okc and ck and (ck > 0 or #parts > 0) then parts[#parts + 1] = '"ck":' .. string.format("%d", ck) end
   if #parts > 0 then pcall(page_hints, var, parts) end
+  pcall(cache_ext, var, parts)
   if #parts == 0 then return nil end
   return "{" .. table.concat(parts, ",") .. "}"
 end
