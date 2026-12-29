@@ -2120,10 +2120,11 @@ are not asked as the rules above:
   101 to 104, 201, 202, 301 to 310, 312 to 339, 410, 411, 413, 440, 510, 511, 530, 531, 601 to
   609, 612, 613, 701, 702 and 801. The engine's answer is the only one, on the compared
   requests too, and `native_source` does not reach them: switch one off by its mode or an
-  exclude (604's takes 613 with it, 329's 333). They read as far as the engine does (8 KB of a path
-  or a query, 2 KB for the rules on single parameters and for some on a body), whatever `uri_scan_len`
-  and `max_scan_len` are set to; the others read a body as far as `body_scan_budget` says for
-  its type. Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
+  exclude (604's takes 613 with it, 329's 333). They read as far as the engine does, whatever `uri_scan_len`
+  and `max_scan_len` are set to: mostly 8 KB of a path or a query, 2 KB for the rules on single
+  parameters, and of a body as far as `body_scan_budget` says for its type. Some read a query or a
+  body to 2 KB, some all of it whatever the budget (304, 326, 338, 440, 601):
+  `edge-native/0011-waf-query-body-rules`, "Behaviour kept and changed". Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
   load one or could not answer, the request passes without that rule: `edge_health` check M
   warns, and a worker that has not all of them says which at its first request (`not_run=`).
   Where the request itself brought that about, rule 614 challenges it. The rest (uploads and whole

