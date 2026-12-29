@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strconv"
 	"time"
+
+	"cfm/internal/edgealone"
 )
 
 // SelfIPsLuaPath is the edge's snapshot of this server's own addresses: the
@@ -27,6 +29,7 @@ var SelfIPsLuaPath = "/var/lib/cfm/lua/cfm_self_ips.lua"
 // addresses), atomically (a temp file renamed over it), mode 0640, group cfm
 // (the edge's workers read it as cfm).
 func WriteSelfIPsLua(local []string) error {
+	edgealone.SetOwn(local) // for cfm-edge itself (the edge tables), whatever becomes of the file
 	path := SelfIPsLuaPath
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {

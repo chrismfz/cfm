@@ -5,14 +5,17 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/firewall"
 )
 
@@ -140,6 +143,14 @@ func (ig *IPIgnore) OverlapsPrefix(p netip.Prefix) bool {
 	return false
 }
 
+// prefixes is the whole list as the edge tables have it.
+func (ig *IPIgnore) prefixes() []netip.Prefix {
+	if ig == nil {
+		return nil
+	}
+	return edgealone.Prefixes(slices.Collect(maps.Keys(ig.exact)), ig.nets)
+}
+
 // LogIgnoredReports επιστρέφει αν πρέπει να περνάνε τα ignored events στα sinks.
 // Ελέγχεται από το LOG_IGNORED στο [global].
 func (ig *IPIgnore) LogIgnoredReports() bool {
@@ -180,6 +191,7 @@ func (ig *IPIgnore) LogIgnoredReports() bool {
 // table even when no IGNORE_* keys are configured). Writes are atomic via
 // the .tmp + rename pattern; concurrent callers race-safely overwrite.
 func (ig *IPIgnore) WriteLuaCache(path string) error {
+	edgealone.SetIgnore(ig.prefixes()) // for cfm-edge itself (the edge tables), whatever becomes of the file
 	if path == "" {
 		return fmt.Errorf("ignore-nets lua cache: empty path")
 	}

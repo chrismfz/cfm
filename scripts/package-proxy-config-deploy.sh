@@ -681,6 +681,20 @@ process_engine() {
             return 0
         fi
     fi
+    # The same for the throttles' counters (cfm-edge NATIVE-TABLES.md, "The throttles").
+    if sed 's/#.*//' "$pe_main_src" | grep -Eq '^[[:space:]]*cfm_throttle[[:space:]]+on'; then
+        pe_rc=0
+        grep -qaF cfm_throttle "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's edge config (no cfm_throttle)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
+    fi
     # The same for the edge tables' second file (cfm-edge NATIVE-TABLES.md, T4): a
     # cfm-edge without spare= refuses the directive. "invalid spare=" is one of
     # its messages.

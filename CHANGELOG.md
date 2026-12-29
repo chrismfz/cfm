@@ -20,17 +20,21 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-### Added
+### Changed
+- **The rules that throttle are counted by cfm-edge itself** (traffic rules with `throttle` / `throttle_total`, `cfm bots throttle`), the
+  edge's Lua only where cfm-edge cannot. A window now opens with a client's first request. A forced unblock no longer clears a
+  throttle, which ends by itself within 10 seconds. **Needs the cfm-edge released with this: upgrade cfm-edge first, or both together.**
+- **WAF rule 444 (logonly) also reads a form's text decoded**, tags `FORM_…`. None of the WAF changes needs a new cfm-edge.
 
+### Added
+- **cfm-edge has the addresses CFM leaves alone and the trusted proxies' ranges** in the daemon's file of edge tables, and answers for them next to
+  the Lua, which still decides. `cfm edge tables` counts both, `cfm edge tables find <address>` says whether an address is on
+  either and by which entry, and `edge_health` `native-tables` warns when the two do not agree (`docs/edge-health.md`).
 - **WAF rules 445 and 446 (logonly): template injection.** An expression that makes a template engine run code (Twig, Smarty, Jinja,
   FreeMarker, ERB and others) or a server-side include: 445 in the path or the query, 446 in a POST body (`WAF_SSTI:EXPR`, `EXPR_BODY`). A week of access
   logs of five nodes had one scanner's requests and no visitor's.
 - **WAF rule 605 reads the path too (logonly):** a line end and a response's header there is `WAF_CRLF:CRLF_PATH`. What it says of the
   query and the body is unchanged.
-
-### Changed
-
-- **WAF rule 444 (logonly) also reads a form's text decoded**, tags `FORM_…`. None of these needs a new cfm-edge.
 
 ## 2026.12.29
 

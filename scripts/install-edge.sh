@@ -417,6 +417,10 @@ require_own_store() {
     rc=0
     grep -qaF cfm_clear_guard "$EDGE_BIN" || rc=$?
     [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_clear_guard): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
+    # and the throttles' counters (cfm-edge NATIVE-TABLES.md, "The throttles")
+    rc=0
+    grep -qaF cfm_throttle "$EDGE_BIN" || rc=$?
+    [ "$rc" -ne 1 ] || die "$EDGE_BIN is too old for this CFM's edge config (no cfm_throttle): upgrade cfm-edge, then run this again; nothing in $EDGE_CONF_DIR was changed"
 }
 
 adopt_cfm_edge() {

@@ -713,7 +713,7 @@ happened yet: check I), or when cfm-edge gives no status of its own.
 
 cfm-edge answers from a file the daemon writes (`cfm edge tables`; cfm-edge `NATIVE-TABLES.md`):
 edge bans, client denies, vhost lockdowns, clearances taken back, fingerprint policies and user-agent
-rules. **Nothing is behind it**: without the file none of them acts at the edge (nft goes on
+rules, and since 2026-12-29 the clients CFM leaves alone and the trusted proxies (the last two next to the Lua). **Nothing is behind the first six**: without the file none of them acts at the edge (nft goes on
 dropping its own bans; what a CDN carries passes).
 
 | Count, by list, since the edge's start | Meaning |
@@ -731,7 +731,15 @@ dropping its own bans; what a CDN carries passes).
 - the daemon cannot write `/var/lib/cfm/edge-tables.bin` (a full disk) and writes
   `/run/cfm/edge-tables.bin`, in memory, which cfm-edge reads too: the lists are current;
 - cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
-  off nor still to come from cfm-web.
+  off nor still to come from cfm-web;
+- cfm-edge did not count a request of a rule that throttles in the last hour (`throttle` `none`): the Lua's counter did;
+- the daemon's file does not have the clients left alone or the trusted proxies (`trusted_proxies.conf` could not be read);
+- cfm-edge and the edge's Lua gave different answers about an address in the last day (`addresses`: `agree`, `differ`):
+  whether CFM leaves the client alone (this server's own addresses, `IGNORE_IPS`, `IGNORE_NETS`), the key it is counted under,
+  whether it is a trusted proxy's. The Lua decides. The two read a
+  change at different moments, so what differs in the first 3 minutes of a kind is counted apart (`once`) and is no warning;
+  many of them with no change of `IGNORE_IPS`, `IGNORE_NETS` or the addresses are worth a look. `grep '\[cfm_selfip\]' /var/log/cfm-edge/error.log` has the address, one line a minute, and `cfm edge
+  tables find <address>` what the file says of it.
 
 A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules
 stay until each one's end, denies and fingerprint policies for 10 minutes.
