@@ -422,7 +422,7 @@ func TestSiteCacheHistoryCookies(t *testing.T) {
 		"auth:cmplz_*":               "2 cmplz_* false false",
 		"auth:lang":                  "1  false true",
 		"strict:abc":                 "1  false true", // strict is off
-		"set:" + long:                "2 " + long + " false false",
+		"set:" + long:                "2  false true",
 		"set:_listed":                "1  true false",
 		"set:cmplz_*":                "1  false true",
 		"set:__Secure-_clck":         "1 _clck false false",
@@ -458,6 +458,8 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 	}
 	prefix, auth := on, on
 	prefix.TrackingCookies = []string{"_app*", "cmp*", "cmplz_mark*"}
+	folded, secure := on, on
+	folded.TrackingCookies, secure.AuthCookies = []string{"visitor_id*"}, []string{"__Secure-_clck", "cmplz_marketing"}
 	auth.TrackingCookies, auth.AuthCookies = []string{"my*"}, []string{"mychoice"}
 	for _, x := range []struct {
 		how, name string
@@ -475,6 +477,14 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 		{"strict", "connect.sid", on, "", false},
 		{"set", "PHPSESSID", on, "", false},
 		{"set", "WHMCS*", on, "", false},
+		{"set", "fe_typo_user", on, "", false}, // sessions no list of words knows
+		{"set", "osCsid", on, "", false},
+		{"set", "MoodleSessionmysite", on, "", false},
+		{"strict", "lang", on, "", false},
+		{"set", "_hjSessionUser_*", on, "_hjSessionUser_*", false},
+		{"set", "visitor_id*", folded, "", true},
+		{"set", "__Secure-_clck", secure, "", false},
+		{"auth", "cmplz_*", secure, "", false},
 		{"set", "my_cart", on, "", false},
 		{"set", "_app_id", prefix, "", true},
 		{"set", "_app_login", prefix, "", false}, // the edge does not let the prefix cover it
@@ -511,5 +521,35 @@ func TestSiteCacheCookiesBounded(t *testing.T) {
 	}
 	if len(rows) != siteCacheTopCookies || rows[0].Cookie != "PHPSESSID" || other != all {
 		t.Errorf("%+v %d", rows, other)
+	}
+}
+
+func TestSiteCacheCutCookie(t *testing.T) {
+	b := &siteCacheBucket{Cookies: map[string]int{"set:abcdef_one": 1, "set:abcdef_two": 1, "set:long_name_*": 1, "set:*": 1}}
+	for in, want := range map[string]string{"set:abcdef_o": "set:abcdef_one", "set:abcdef_": "other", "set:long_name_4f": "set:long_name_*", "set:zz": "other"} {
+		if got := b.wholeCookie(in); got != want {
+			t.Errorf("%s: %s, not %s", in, got, want)
+		}
+	}
+}
+
+// Known names must be ones a save takes; the page's own menu offers no other.
+func TestSiteCacheKnownTracking(t *testing.T) {
+	if _, err := normalizeTrackingCookieNames(siteCacheKnownTracking, nil); err != nil {
+		t.Error(err)
+	}
+}
+
+// A policy that lists a WHMCS cookie, from before they were a session's, keeps caching.
+func TestSiteCacheLoadDropsWHMCS(t *testing.T) {
+	path := t.TempDir() + "/s.json"
+	row := `[{"host":"a.test","static":{"enabled":false},"micro":{"enabled":true,"recipe":"micro_custom"},"tracking_cookies":["WHMCSAffiliateID","_clck"],"generation":1798550266869}]`
+	if err := os.WriteFile(path, []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := newSiteCacheStore(path).Get("a.test")
+	file, _ := os.ReadFile(path)
+	if !ok || !e.Micro.Enabled || !sameStringSlice(e.TrackingCookies, []string{"_clck"}) || strings.Contains(string(file), "WHMCS") {
+		t.Errorf("%+v %s", e, file)
 	}
 }

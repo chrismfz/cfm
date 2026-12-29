@@ -299,8 +299,9 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
 - **By tier:** `site-cache history`.
 - **Which cookies keep the pages out:** `site-cache history <host>`, or cfm-admin's Site Cache page under "What the cache
   gave", by name (never a value; `*` is a random part, "other" what had no room). "The visitor sent it": such a request is not
-  asked of the cache. "The page set it": the answer is not stored. Next to one that may go on the vhost's tracking cookies
-  the page has a button that adds it, and the cache starts over. For `cmplz_*` read §3 first. A request counts under the first such
+  asked of the cache. "The page set it": the answer is not stored. Next to a known one of ads or statistics
+  the page has a button that adds it to the vhost's tracking cookies, and the cache starts over. Any other name may be a login: find
+  out what it is, then list it by hand (§3). For `cmplz_*` read §3 first. A request counts under the first such
   cookie in it, so another may show once one is ignored.
 
 ## 5a. Longer lifetimes: presets, old copy, auto-purge

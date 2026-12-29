@@ -232,8 +232,8 @@ export function ignoreText(c) {
   }
   return {
     button: "Ignore it",
-    ask: `Ignore ${c.ignore} on ${c.host}? Only for a cookie of ads or statistics: a page that sets it is then stored for everyone, and the edge takes the cookie out of ` +
-      "the site's cached pages, so a visitor does not get it from them. If the site needs it (a language, a choice, a login), do not.",
+    ask: `Ignore ${c.ignore} on ${c.host}? Only if it is a cookie of ads or statistics. A visitor who has it then gets the same stored page as everyone, a page that sets it is ` +
+      "stored, and the edge takes the cookie out of the site's cached pages. If the site reads it (a login, a cart, a language, a choice), one visitor's page would be shown to another.",
   };
 }
 

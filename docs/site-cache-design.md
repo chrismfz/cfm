@@ -989,8 +989,8 @@ Per tier, people and bots, by the hour for 48 hours and the day for 30, across r
 stored. A client chooses the names it sends, so an hour or a day keeps 24 and a site's row gives 12, the rest are "other"; with no
 room the one seen least goes, so made-up names push each other out. A random part is `*` (`wordpress_logged_in_*`), Complianz'
 cookies are one row. `ignorable` decides what the site's tracking-cookie list can do about one, by the same check as a save
-(`normalizeTrackingCookieNames`): cfm-admin's button, the CLI and MCP only show it. Never: a session, login or cart cookie, a name with a
-random part, and a consent cookie the page itself sets.
+(`normalizeTrackingCookieNames`): cfm-admin's button, the CLI and MCP only show it. It offers `siteCacheKnownTracking` and `cmplz_*` only: no list of words tells every app's
+session (`fe_typo_user`, `osCsid`), so any other name is for the operator to list by hand. Never a consent cookie the page itself sets.
 
 ### 11.3 Surfaces
 

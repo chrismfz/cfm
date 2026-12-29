@@ -142,16 +142,22 @@ func (b *siteCacheBucket) cookie(key string, cut bool) {
 
 // wholeCookie: the name a cut one is the start of. The answer that set it was booked whole, up to a minute before.
 func (b *siteCacheBucket) wholeCookie(key string) string {
-	found := siteCacheCookieOther
+	whole, folded := []string{}, []string{}
 	for k := range b.Cookies {
 		if strings.HasPrefix(k, key) {
-			return k
-		}
-		if head, folded := strings.CutSuffix(k, "*"); folded && !strings.HasSuffix(head, ":") && strings.HasPrefix(key, head) {
-			found = k
+			whole = append(whole, k)
+		} else if head, ok := strings.CutSuffix(k, "*"); ok && !strings.HasSuffix(head, ":") && strings.HasPrefix(key, head) {
+			folded = append(folded, k)
 		}
 	}
-	return found
+	for _, found := range [][]string{whole, folded} {
+		if len(found) == 1 {
+			return found[0]
+		} else if len(found) > 1 {
+			break // it may be either
+		}
+	}
+	return siteCacheCookieOther
 }
 
 // siteCacheCookieRows: the most first; other: the pages of the rest.
@@ -197,25 +203,48 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 		r.WhyNot = "the page itself sets this visitor's answer: it is never stored, listed or not"
 	case r.How == siteCacheCookieAuth && !consent:
 		r.WhyNot = "a login, a session, a cart, or what changes the page for its visitor"
-	case !consent && strings.HasSuffix(entry, "*"):
-		if siteCacheTrackingNameError(entry) != nil {
-			r.WhyNot = "it looks like a session's"
-		} else {
-			r.WhyNot = "its name changes, as a session's does; if it is one of ads or statistics, list it by hand"
-		}
+	case siteCacheTrackingNameError(entry) != nil:
+		r.WhyNot = "a session's, a login's or a cart's by its name, or one the edge cannot match"
+	case slices.ContainsFunc(e.AuthCookies, func(a string) bool {
+		k := siteCacheEdgeCookieName(a)
+		return k == siteCacheEdgeCookieName(entry) || consent && strings.HasPrefix(k, siteCacheConsentPrefix)
+	}):
+		r.WhyNot = "it is on the site's auth cookies"
+	case siteCacheTracks(e.TrackingCookies, entry):
+		r.Listed = true
+	case !consent && !siteCacheTracks(siteCacheKnownTracking, entry):
+		r.WhyNot = "CFM does not know it: a login may have any name. If it is of ads or statistics, list it by hand"
 	default:
-		if err := siteCacheTrackingNameError(entry); err != nil {
-			r.WhyNot = err.Error()
-		} else if _, err := normalizeTrackingCookieNames([]string{entry}, e.AuthCookies); err != nil {
-			r.WhyNot = "it is on the site's auth cookies"
-		} else if siteCacheTracks(e.TrackingCookies, entry) {
-			r.Listed = true
-		} else if _, err := normalizeTrackingCookieNames(append(slices.Clone(e.TrackingCookies), entry), e.AuthCookies); err != nil {
+		if _, err := normalizeTrackingCookieNames(append(slices.Clone(e.TrackingCookies), entry), e.AuthCookies); err != nil {
 			r.WhyNot = err.Error() // no room on the list
 		} else {
 			r.Ignore = entry
 		}
 	}
+}
+
+// siteCacheKnownTracking: cookies of ads and statistics no site's pages are made from, beyond the edge's built-in
+// ones. Only these (and Complianz') are offered: no list of words tells every app's session (TYPO3's is
+// fe_typo_user, osCommerce's osCsid), and ignoring one would show a visitor's page to another. The operator can
+// still list any other name that siteCacheTrackingNameError takes.
+var siteCacheKnownTracking = []string{
+	"_clck", "_clsk", // Microsoft Clarity
+	"_hjSessionUser_*", "_hjSession_*", // Hotjar
+	"__utma", "__utmb", "__utmc", "__utmt", "__utmz", "__gads", "__gpi", // Google
+	"__hstc", "__hssc", "__hssrc", "hubspotutk", // HubSpot
+	"_ym_uid", "_ym_d", "_ym_isad", // Yandex Metrica
+	"_scid", "_rdt_uuid", "_li_fat_id", "_tt_enable_cookie", // Snapchat, Reddit, LinkedIn, TikTok
+}
+
+// siteCacheEdgeCookieName is a listed name as the edge compares it (cfm-edge's cfm_cache, key).
+func siteCacheEdgeCookieName(s string) string {
+	s = strings.ReplaceAll(siteCacheASCIILower(s), ".", "_")
+	for _, p := range []string{"__host-", "__secure-"} {
+		if rest, ok := strings.CutPrefix(s, p); ok {
+			return rest
+		}
+	}
+	return s
 }
 
 // siteCacheTracks: whether list has name, itself or by a prefix.

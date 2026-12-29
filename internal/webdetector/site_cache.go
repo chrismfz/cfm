@@ -41,6 +41,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1461,6 +1462,14 @@ func (s *siteCacheStore) load() {
 		}
 		var norm SiteCacheEntry
 		if err == nil {
+			// WHMCS' names were accepted until 2026-12-29: one there must not switch the site's caching off.
+			kept := slices.DeleteFunc(slices.Clone(e.TrackingCookies), func(c string) bool {
+				return strings.HasPrefix(siteCacheASCIILower(strings.TrimSpace(c)), "whmcs")
+			})
+			if len(kept) != len(e.TrackingCookies) {
+				logging.Logf("[webdetector][site-cache] policy for %q: WHMCS cookies taken off its tracking cookies, the edge keeps them as a session's (path=%s)", siteCacheAuditClip(e.Host, 256), s.path)
+				e.TrackingCookies, rewrite = kept, true
+			}
 			norm, err = s.normalizeEntry(e)
 		}
 		if err != nil {
