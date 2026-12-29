@@ -437,6 +437,13 @@ page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	x_csrf_y=1			*/*		auth:x_csrf
 page		GET	/x		a.gr	sbjs_session=1			*/*		ok
 page	s	GET	/x		a.gr	sbjs_session=1			*/*		strict:sbjs_session
 page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	sbjs_session=1			*/*		strict:sbjs_session
+page		GET	/x		a.gr	pys_start_session=true			*/*		ok
+page	s	GET	/x		a.gr	pys_start_session=true			*/*		strict:pys_start_session
+page	a=pys_start_session	GET	/x		a.gr	pys_start_session=true			*/*		auth:pys_start_session
+page		GET	/x		a.gr	pys_start_session=true; PHPSESSID=1			*/*		auth:PHPSESSID
+page		GET	/x		a.gr	xpys_start_session=true			*/*		auth:xpys_start_session
+page		GET	/x		a.gr	pys_start_session_sid=1			*/*		auth:pys_start_session_sid
+set	t=pys_start_session*		pys_start_session=true; path=/	site:pys_start_session
 page		GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
 page	s	GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
 page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
