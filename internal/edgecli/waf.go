@@ -23,9 +23,7 @@ import (
 // $cfm_waf_hits, one on the request alone through cfm_waf_native_request.lua) and,
 // per rule, its CFG.native_source says who decides (the engine, with the Lua behind it, or
 // nothing behind it for the rules whose Lua is gone: native_request.lua ALONE;
-// and a disagreement is logged kind=waf_parity). What
-// 426 (logonly) says of an upload past its first 32 KB only the engine reads:
-// off, nobody does.
+// and a disagreement is logged kind=waf_parity).
 //
 // The drop-in is the state, the operator's "off" included; there is no
 // cfm.conf key. A cfm-edge without the
@@ -120,8 +118,8 @@ const wafUsage = `Usage: cfm edge waf [status]
             test the config, never reload
 The engine blocks nothing itself: cfm_waf.lua's native_source says who decides
 per rule (as shipped the engine, and the Lua where it has no answer; docs/waf.md).
-With it off the Lua decides the rules it still has, rule 426 (logonly) reads only the
-first 32 KB of an upload, and the rules that only the engine has do not run (docs/waf.md).
+With it off the Lua decides the rules it still has (the CVE rules and 501, 502, 512), and the
+others do not run: none reads an uploaded file or a body for a webshell (docs/waf.md).
 `
 
 func runWaf(args []string, d deps) int {

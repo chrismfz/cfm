@@ -92,14 +92,22 @@ case and it was dropped.)
 
 ## In the WAF
 
-cfm.lua reads the facts of every body it reads for the WAF and passes them to
-the rules (`waf_ctx.body_facts`). Rules 419 (block since 2026-12-18) and 418
-(block since 2026-12-19, PHP context in a file only), both with their ban held,
-read them (`docs/waf.md` "Rules 418 and 419"), and so does 420 (block since
-2026-12-23, ban held, "Rule 420"); cfm.lua logs
-`body_facts_prefilter_miss` when a body-PHP rule hits a body whose facts hold
-no marker. A body the WAF does not read has no facts at that point, and an
-edge without the module reports none: both are "not reported".
+Two things of the module's reading reach the WAF, both through cfm-edge's native engine:
+
+- **The parts as it reads them.** The engine's rules on an uploaded file or a form field have no
+  other reader (since 2026-12-29 no Lua stands behind them).
+- **The facts line.** cfm.lua reads it for every body it reads for the WAF and hands it to the
+  engine (`waf_ctx.body_facts_line`), for rules 419 (block since 2026-12-18), 418
+  (block since 2026-12-19, PHP context in a file only) and 420 (block since
+  2026-12-23), all with their ban held (`docs/waf.md` "Rules 418 and 419", "Rule 420"). A body the
+  WAF does not read has no facts at that point, and an
+  edge without the module reports none: both are "not reported".
+
+**With it off** (`cfm edge body off`) these do not run: 412, 415, 418 to 420, 426, 427, 441 and
+443; 417 on a multipart body; 402 where a short tag counts only for the superglobal beside it; 401
+for a name that only PHP puts together from the bytes. The rules on a body's raw bytes go on: the
+rest of 401 and 402, 403 to 405, 414, 416, 417 on forms and JSON, 428, 431, 434, 436 to 439, 442.
+`cfm edge` and `cfm edge check` say so (check M, once such a request came).
 
 **A long line is incomplete, never clean.** The line is kept under 4 KB.
 From cfm-edge #68 (2026-12-18) it drops whole parts to fit, plain fields
@@ -110,8 +118,7 @@ files (PHP's default) always fit, in a compact token if needed; with more
 418 blocks on go first, so each rule still finds its own. An older
 cfm-edge cut it instead (`cut=1`: 0.68% of the 8 nodes' bodies on
 2026-12-17, nearly all WordPress admin saves with 100–2000 fields, none with
-`past=1`). `parse_body_facts` reads both as `f.incomplete`: the prefilter
-measurement stands down on it, and rule 418 tags a body with `past=1` and
+`past=1`). Rule 418 tags a body with `past=1` and
 `hidden>0` and no listed part to name `FACTS_HIDDEN` (logonly). It is weak
 evidence and expected to be noisy: `past` is any marker past 32 KB anywhere
 in the body, and `hidden` counts any evidence that did not fit (a lone

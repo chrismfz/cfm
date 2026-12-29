@@ -31,6 +31,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   before them, that is now most of the WAF on an ordinary request. `uri_scan_len` and `max_scan_len` in
   `cfm_waf_config.lua` no longer change how far they read; `body_scan_budget` still does. The way
   back: `edge-native/0011-waf-query-body-rules`.
+- **The Lua of the 20 WAF rules on a body and its uploaded files** (401 to 405, 412, 414 to 420, 426, 431,
+  434, 436 to 439): webshells by name and by content, PHP in a post, obfuscated code, disguised files.
+  cfm-edge's native engine has decided them since 2026.12.28. What they match, their modes, bans and order
+  are the same. **With `cfm edge waf off`, or on a cfm-edge without the engine, no upload and no body is
+  checked for a webshell**, but for the CVE rules on their own endpoints. **With `cfm edge body off`** those
+  that need the parts of a body do not run: 412, 415, 418 to 420, 426, 417 on a multipart body, parts of 401
+  and 402; `cfm edge` and `cfm edge check` say so. Such nodes had the Lua for most of these until now: turn
+  it on (`cfm edge body on`). `max_scan_len`, `php_webshell_*`, `script_obfuscation_*` and
+  `upload_obfuscation_*` in `cfm_waf_config.lua` no longer change how these read. The log lines
+  `kind=waf_parity_summary` and `body_facts_prefilter_miss` are gone. The way back:
+  `edge-native/0012-waf-body-rules`.
 
 ## 2026.12.29
 

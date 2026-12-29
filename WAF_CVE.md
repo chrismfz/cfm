@@ -304,7 +304,7 @@ tested in the `php_upload_progress` files, 10029 in
   both CVEs (same plugin, endpoints, exploit). Rename leg: extension match
   `_cve_sfl_has_exec_ext` (`.php[0-9]?`, `.pht`, `.phtm`, `.phtml`, `.phar` at
   a value boundary), kept in step with `bad_fname()` (rule 401). Upload leg
-  delegates to the hardened rule-402 scanner `_M.detect_upload_content`
+  delegates to the hardened scanner `_M.detect_upload_content` (rule 402's until that moved to cfm-edge)
   (multipart only, binary-safe short-echo check) rather than a naive `<?php`
   substring, which would bring back the rule-402 image-body FP. Sources:
   `0xGunrunner/CVE-2025-34085` and the CVE-2020-36847 upload/rename PoC.
@@ -920,7 +920,7 @@ and returning a `<TAG>` on a hit, `nil` otherwise.
   `scripts/tests/php_request_fields_oracle.py check` passing against a real
   PHP.
 - **Reuse hardened helpers** (`_M.detect_upload_content`,
-  `has_php_short_echo`, the rule-401 filename matcher) instead of re-rolling
+  `has_php_short_echo`, `detect_upload_filename`) instead of re-rolling
   body scans; a naive `<?php` substring on a raw body is a known FP source.
 - `cap(…, CFG.max_scan_len)` before lowercasing large bodies; `%f[%W]`
   frontier patterns for extension matches. Must parse under LuaJIT

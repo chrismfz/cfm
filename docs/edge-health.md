@@ -524,15 +524,17 @@ CFM reads the rules file itself (`internal/edgewaf`) and asks one running
 worker (`/__ssl_debug?waf_set=<the file's sha256, first 12 hex>&waf_ids=<its
 ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
-`waf_engine` must be there. One that is not runs only where it still has a Lua, which reads
-the first 32 KB of a body. Those without do not run at all: 66 rules on the path, the headers,
-the query and the start of a body (`docs/waf.md` lists them), 614, and (logonly) 427, 428 and 441 to 443; and 426 (logonly) reads no upload past them.
+`waf_engine` must be there. One that is not runs only where it still has a Lua (the CVE rules,
+501, 502 and 512). Those without do not run at all: 86 rules on the path, the headers,
+the query, a body and its uploaded files (`docs/waf.md` lists them), 614, and (logonly) 427, 428
+and 441 to 443.
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;
 - all of them loaded, and the engine had no answer for a reason of ours: `warn`. The edge counts
   that by the hour (`waf_silent=`, evidence `no_answer`; this hour and the last), and writes one
   `[cfm_waf] kind=waf_no_answer what= why=` line a minute and kind:
-  - `rules`: rules it did not report: the body facts are off (`cfm edge body on`), or a rule
+  - `rules`: rules it did not report: the body facts are off (`cfm edge body on`; without them the
+    rules on uploaded files and form fields do not run: `docs/edge-body-facts.md` "In the WAF"), or a rule
     failed three times and the worker gave it up (`panicked` in the edge's error log). Counted
     from engine 18 on: an older one cannot tell these from what the request brought about;
   - `gave_up`: a worker that asks no more after three errors, or never could, until the edge's

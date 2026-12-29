@@ -12,8 +12,8 @@ package apiserver
 // native_state), not of a log line, which says what a load printed and not
 // what serves.
 //
-// A rule that is not loaded runs only where it still has a Lua twin, which reads the
-// first 32 KB of a body. The others do not run: those whose Lua is gone
+// A rule that is not loaded runs only where it still has a Lua twin (the CVE rules, 501,
+// 502 and 512). The others do not run: those whose Lua is gone, all on uploads among them
 // (cfm_waf_native_request.lua ALONE) and those made for the engine (cfm_waf.lua
 // NATIVE_ALONE). So an engine that is off is a warn too.
 //
@@ -61,7 +61,7 @@ var wafSilentKinds = []struct {
 	from             int
 }{
 	{"gave_up", "requests in a worker that does not ask the engine any more, or never could", "reload the edge; edge_error_tail with `kind=waf_request_error` says what failed", 1},
-	{"rules", "requests with rules it did not report", "`cfm edge body on` if the body facts are off (rules on a request's body need them); else edge_error_tail with `panicked` names a rule that failed three times, which an edge reload runs again", 1},
+	{"rules", "requests with rules it did not report", "`cfm edge body on` if the body facts are off (without them the rules on uploaded files and form fields do not run: 412, 415, 418 to 420, 426, parts of 401 and 402); else edge_error_tail with `panicked` names a rule that failed three times, which an edge reload runs again", 1},
 	{"request", "requests it gave no answer for", "edge_error_tail with `kind=waf_no_answer` or `kind=waf_request_error` says why", 20},
 	{"body", "bodies it said nothing of", "edge_error_tail with `kind=waf_no_answer` names some", 20},
 }
