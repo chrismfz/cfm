@@ -852,8 +852,12 @@ carries it, then removed with its `edge-native/` record:
    (phase 4c, 2026-12-25; `edge-native/0002-certificate-store/`). The
    switches and guards of the phases before it went on 2026-12-26. Left:
    cfm-edge's side of them (its `NATIVE-CERTS.md`).
-2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. Done: rules 418 and 419 block on the facts since 2026-12-19 and 18, the Lua scan
-   gone on 2026-12-30 (`edge-native/0016-body-scan`). Its counts of read, cut and unread bodies and the WAF's time stay in Lua.
+2. **Body**: done. cfm-edge reads whole bodies (`cfm_body`, `$cfm_body_facts`) and its WAF engine runs the rules on them, 2026-12-29.
+   **[decided 2026-12-30]** `cfm_body_facts.lua`, the measurement that asked whether that was worth building, is
+   deleted (`git log --diff-filter=D -- configs/lua/cfm_body_facts.lua`). Its last week on orion, 1.45 M
+   requests with a body: 74 % read whole in the first 32 KB, 0.3 % larger, 3.5 % on a site whose WAF is off, 14 % to CFM's own
+   addresses (the challenge), 2.6 % answered by the edge, 2.4 % on a panel port, 2.1 % from a crawler or CDN on the bypass
+   list, 1.0 % on an exempted address (Autodiscover, webmail); 74 bodies of a type the gate does not read.
 3. **Request reading and decoding**: `php_request_fields`
    (`cfm_waf_detectors.lua`) and `cfm_waf_util.lua`'s decoders and strips
    (`url_decode_once`, the SQL comment strips; §1's "Decoding /

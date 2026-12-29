@@ -760,25 +760,6 @@ local function form_field(var)
 end
 _M._form_field = form_field -- exposed for scripts/tests/cfm_log_form_test.lua
 
--- WAF body coverage measurement (cfm_body_facts, log-only): counts bodies the
--- WAF never reached and writes its window summary. Loaded once per worker;
--- a failure there never touches the ingest line below.
-local bf_mod, bf_err_logged
-local function body_facts()
-  if bf_mod == nil then
-    local ok, m = pcall(require, "cfm_body_facts")
-    bf_mod = (ok and type(m) == "table" and m.on_log) and m or false
-  end
-  if bf_mod then
-    local ok, err = pcall(bf_mod.on_log)
-    -- Once per worker: a fault here would otherwise repeat on every request.
-    if not ok and not bf_err_logged then
-      bf_err_logged = true
-      ngx.log(ngx.ERR, "[cfm_body_facts] on_log failed (logged once per worker): ", tostring(err))
-    end
-  end
-end
-
 -- ── Column 16: the extension object (ingest_ext.go) ─────────────────────────
 -- Built by hand: fixed keys, integers and edge-measured strings of
 -- [A-Za-z0-9_/-] only (never a client string), so it is cheap, deterministic
@@ -1156,7 +1137,6 @@ local function ext_field(var)
 end
 
 function _M.log()
-  body_facts()
   local var = ngx.var
   local af, ff, xf
   do
