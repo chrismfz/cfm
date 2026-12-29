@@ -185,11 +185,9 @@ do
   check(r.rule_id == 416 and r.action == "block", "416 alone blocks: the PHPUnit sweep (" .. show(r) .. ")")
 end
 
--- 332 and 438 are armed: they block where they are.
+-- 438 is armed: it blocks where it is. (332, armed too, has no Lua.)
 do
-  local r = run{ args = "s=%3C%3F%3D%2F**%2Ffile_put_contents(%22runtime%2Farchive%2Fxz.php%22%2Cbase64_decode(%22R2lm%22))%3F%3E" }
-  check(r.rule_id == 332 and r.action == "block", "332 blocks the ThinkPHP payload (" .. show(r) .. ")")
-  r = run{ method = "POST", uri = "/wp-json/bricks/v1/render_element", ct = "application/json",
+  local r = run{ method = "POST", uri = "/wp-json/bricks/v1/render_element", ct = "application/json",
            body = '{"postId":"1","nonce":"x","element":{"name":"code","settings":{"code":"PD9waHAgc3lzdGVtKCRfR0VUWyJjIl0pOyA/Pg=="}}}' }
   check(r.rule_id == 438 and r.action == "block", "438 blocks a Bricks render_element base64 opener (" .. show(r) .. ")")
   r = run{ method = "POST", uri = "/wp-admin/admin-ajax.php", ct = "application/x-www-form-urlencoded",

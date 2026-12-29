@@ -1849,8 +1849,8 @@ do
   check(src[104] == "native" and src[336] == "native" and #lines == 1
     and lines[1]:find("native_source[336] = lua ignored: only cfm-edge's engine has this rule", 1, true),
     "a rule without a Lua: " .. tostring(lines[1]))
-  src, lines = load({ [101] = "native", [335] = "lua" })
-  check(src[101] == "native" and src[335] == "lua" and #lines == 0, "101 at native: " .. tostring(lines[1]))
+  src, lines = load({ [301] = "native", [305] = "lua" })
+  check(src[301] == "native" and src[305] == "lua" and #lines == 0, "301 at native: " .. tostring(lines[1]))
   for _, v in ipairs({ "native", "shadow", true, 1 }) do
     src, lines = load(v)
     check(type(src) == "table" and src[434] == "native" and #lines == 1, "native_source = " .. tostring(v) .. ": as shipped, logged")
@@ -1882,8 +1882,8 @@ do
   check(cut == 32768, "the body the Lua gets: " .. tostring(cut))
   for _, v in ipairs({ 65536, 16384 }) do
     det.BODY_CUT = v
-    src, lines = load({ [401] = "native", [101] = "native" })
-    check(src[401] == "shadow" and src[101] == "shadow" and src[104] == "native" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
+    src, lines = load({ [401] = "native", [301] = "native" })
+    check(src[401] == "shadow" and src[301] == "shadow" and src[104] == "native" and #lines == 1 and lines[1]:find("CFM_WAF_BODY_MAX_LEN = " .. v, 1, true), "a body of " .. v)
   end
   det.BODY_CUT = cut
 end

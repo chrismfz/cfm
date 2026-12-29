@@ -1487,16 +1487,16 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 		t.Fatalf("%s: no TOGETHER", lua)
 	}
 	groups := regexp.MustCompile(`\{([\d, ]+)\}`).FindAllSubmatch(together[1], -1)
-	if len(groups) != 6 {
-		t.Errorf("TOGETHER: %d groups read, 6 expected", len(groups))
+	if len(groups) != 5 {
+		t.Errorf("TOGETHER: %d groups read, 5 expected", len(groups))
 	}
 	// the rules whose Lua is gone: a disabled one would run nowhere, whatever a node says
-	alone := regexp.MustCompile(`(?m)^local ALONE = \{(.*)\}$`).FindSubmatch(b)
+	alone := regexp.MustCompile(`(?ms)^local ALONE = \{(.*?)\}$`).FindSubmatch(b)
 	if alone == nil {
 		t.Fatalf("%s: no ALONE", lua)
 	}
 	gone := regexp.MustCompile(`\[(\d+)\] = true`).FindAllSubmatch(alone[1], -1)
-	if len(gone) < 6 {
+	if len(gone) < 38 {
 		t.Errorf("ALONE: %d rules read", len(gone))
 	}
 	for _, m := range gone {

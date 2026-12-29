@@ -106,18 +106,8 @@ local function fname(cd) return { ct = MP, body = part(cd) } end
 for _, c in ipairs({
   { fname("name=f; filename * = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
   { fname("name=f; filename = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
-  { { ct = FORM, te = "chunked, identity", body = "x" }, "WAF_HTTP_SMUGGLING:MULTI_TE" },
-  { { ct = FORM, te = "gzip, chunked ", body = "x" }, nil },
-  { { ct = FORM, te = "chunked, ,", body = "x" }, nil },
-  { { args = "q=<img src=x onerror =alert(1)>" }, "WAF_XSS" },
-  { { args = "q=1) and 1=(chr(113)||chr(106))" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
-  { { args = "q=1) and 1=(chr(113)|| ( chr(106)))" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
-  { { args = "q=1 and char(113) + ( char(106)" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
-  { { args = "q=1 and char(113)+char(106)" }, "WAF_SQLI_SHAPE:CHR_CONCAT" },
   { { ct = FORM, body = "q=<?php $_SERVER ['HTTP_X'] ('id');" }, "WAF_BACKDOOR:SG_SERVER_HTTP_CALL" },
   { { ct = FORM, body = "q=<?php $_SERVER['REQUEST_URI'] ('id');" }, nil },
-  { { ct = "multipart/form-data; boundary=----=_x", body = "x" }, nil },
-  { { ct = "multipart/form-data; boundary=--a<b", body = "x" }, "WAF_CT_ANOMALY:CT_BAD_BOUNDARY" },
   { { args = "q=;echo+a+>+'/tmp/x/shell.php')];" }, "WAF_RCE:SHELL_REDIRECT_TO_EXEC" },
 }) do
   local _, reason = waf.check(request(c[1]))
