@@ -333,6 +333,7 @@ local CFG = {
   -- rule_padded_body (428): the same in a JSON, XML or text body.
   -- rule_b64_deep_field (441): PHP, or 427's words, in base64 (DEEP_<kind>) or in base64 twice (DEEP2_<kind>) in a form's field, wherever in the body (added 2026-12-28 logonly). Only cfm-edge's engine opens it (17): no Lua behind it.
   -- rule_b64_deep_body (442): the same in a JSON, XML or text body; rule_b64_deep_file (443): PHP and a shell's words so in an uploaded file.
+  -- rule_php_hidden_deep (444): what 431, 434 and 436 to 439 look for, in the first 32 KB of a POST body where those read 2 KB (added 2026-12-29 logonly). WAF_PHP_HIDDEN:<their tag>. No hit where one of them has recorded one, or would not look. Their limit goes up once its hits are read.
   -- rule_body_facts_past (418): rule 418 (WAF_PHP_WEBSHELL_BODY): cfm-edge's body facts ($cfm_body_facts, ngx_cfm) saw PHP in a body with a marker past the 32 KB these rules read (past=1): PHP context (<?php, <?=, the verified short tag php_short, a webshell's name), or a call next to a request superglobal (sg_*; narrowed 2026-12-16, so a bare eval( in an article is not PHP). Shadow 2026-12-16..19: every hit was a code editor's save (WordPress's file editor newcontent, WPCode), which no longer counts since 2026-12-19 (cfm-edge facts.rs: complete facts, the field once, the raw path); the replay of every node's facts (5.2 M lines) then left 0 hits, and the test address's samples answered as the container did. Block since 2026-12-19, ONLY for PHP context in an uploaded FILE (det.body_facts_past_enforced): the facts' past=1 is the body's, not the marker's, so a field whose <?php sits in the first 32 KB (a long post explaining PHP) would count once any marker ends past 32 KB (independent review); in a file that early <?php is 402's block already. A field (_FIELD), a call next to a superglobal (_SG_; the test corpus's PHP tutorial) and HIDDEN stay logonly in every mode: cfm-edge #83 reports past per marker (pm=1; a field then counts only on a marker that is itself past, a file on any PHP context once a marker of that part is past), but a second <?php block late in a post still counts, so fields wait for a burn-in; the enforced tag wins over a decoy part in front of it. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_418 = 0; WAF_PHP_WEBSHELL_BODY is armed by 416), so it runs late, with the held rules (after 419). <?= in a binary part counts only next to a call or a superglobal (cfm-edge facts.rs). Not on is_known_legit_php_upload_endpoint. Off without the facts (an edge without ngx_cfm, cfm_body off): not reported, never "clean".
   -- rule_body_facts_disguise (419): rule 419 (WAF_UPLOAD_CONTENT): the facts say an uploaded file is not what it claims, whole: a script name over other bytes or with another declared type (DISGUISE, `~mm`), or an image / PDF / audio file carrying a PHP marker (POLYGLOT). 402 / 412 / 415 read only what is within 32 KB. Shadow 2026-12-16..18; block since 2026-12-18: the replay of every body on 8 nodes after #2133 (3.2 M) found 12 hits, all attacks (.php as GIF / PNG with eval / system, wp-file-manager and comment-image shell uploads, the DedeCMS PNG), 0 FP. Edge 403 only: the ban is held per rule (HoldAutoblock, RULE_419 = 0), so it runs late, with the held rules (after 415). Not on is_known_legit_php_upload_endpoint. No facts (an older cfm-edge, cfm_body off): not reported, the rule stands down.
   -- rule_body_facts_glued (420): rule 420 (WAF_UPLOAD_CONTENT): the facts say `glued=1`: the body's own multipart delimiter stands inside an uploaded file, as a line of its own but not at a line's start (FACTS_GLUED). PHP can read other parts from such a body than the ones the facts list, so 418 / 419 cannot vouch for it. No browser or HTTP library puts its own delimiter there: they pick a random one. Block from the start (CLAUDE.md §6: the marker is the evasion itself), edge 403 only: the ban is held per rule (HoldAutoblock, RULE_420 = 0), so it runs late, last but for 613: a rule that names a payload keeps the headline. No exempt endpoint: a plugin zip or a snippet save has no such line either. An older cfm-edge does not write the key: not reported.
@@ -701,6 +702,7 @@ local RULE_IDS = {
   rule_b64_deep_field          = 441,
   rule_b64_deep_body           = 442,
   rule_b64_deep_file           = 443,
+  rule_php_hidden_deep         = 444,
   rule_body_facts_past         = 418,
   rule_body_facts_disguise     = 419,
   rule_body_facts_glued        = 420,
@@ -1246,6 +1248,16 @@ local OWNERS = { SQL = { 301, 309, 319 }, LOOKUP = { 328 }, READ = { 305, 307, 7
 for _, kind in ipairs({ "SHELL", "PERSIST", "FETCH", "MINER" }) do OWNERS[kind] = { 322, 323, 324, 325, 327 } end
 local IN_B64 = { 304, 338 }
 local PADDED = { [427] = "WAF_PADDED:", [428] = "WAF_PADDED:" }
+-- 444: whose shape each of its tags is; the others are 434's.
+local HIDDEN = { B64_PHP_OPENER = 438, JS_HEX_OPENER = 437, CHAR_POOL_BUILDER = 431, DECODE_CHAIN = 436,
+                 NUMERIC_XOR_OBFUSCATION = 439 }
+local HIDES = { [431] = true, [434] = true, [436] = true, [437] = true, [438] = true, [439] = true }
+-- For 437 and 438: whether a path is in /wp-admin/, and whether it is one of the two there that
+-- answer anybody (step 59).
+local function in_wp_admin(uri)
+  local admin = uri:find("^/wp%-admin/", 1, false) ~= nil
+  return admin, admin and (uri:find("admin%-ajax%.php", 1, false) or uri:find("admin%-post%.php", 1, false)) ~= nil
+end
 local function owner_hit(st, rid, kind)
   for _, id in ipairs(PADDED[rid] and OWNERS[kind] or IN_B64) do
     if st[id] then return true end
@@ -2494,10 +2506,7 @@ local function check_impl(ctx, st)
     -- regardless of 438's global tier during this burn-in. The rest of
     -- /wp-admin/ (authed editors) keeps both openers carved out as before;
     -- non-/wp-admin/ paths are unaffected.
-    local wp_admin = uri:find("^/wp%-admin/", 1, false) ~= nil
-    local wp_preauth = wp_admin
-      and (uri:find("admin%-ajax%.php", 1, false)
-           or uri:find("admin%-post%.php", 1, false)) ~= nil
+    local wp_admin, wp_preauth = in_wp_admin(uri)
     if not wp_admin or wp_preauth then
       local h = in_body[438] or in_body[437]
       local is_b64 = in_body[438] ~= nil
@@ -3266,7 +3275,7 @@ local function check_impl(ctx, st)
   end
   -- What the rules find only in more of the body than body_scan_budget lets them read
   -- (body_scan_wide): a hit of 427 on a form, else of 428, that names them. Logonly whatever the
-  -- modes are, and the very last. A rule that is switched off or excluded here is not named.
+  -- modes are, and last but for 444. A rule that is switched off or excluded here is not named.
   if final_sev < SEV_BLOCK and not critical_only then
     local ct = lower(util.header_string(headers["content-type"]) or "")
     local rid = (ct:find("urlencoded", 1, true) or ct:find("multipart", 1, true)) and 427 or 428
@@ -3282,6 +3291,24 @@ local function check_impl(ctx, st)
         log_evidence(rid, ctx.host, ip, "wide=" .. table.concat(tags, ",") .. " len=" .. #body)
         record("WAF_PADDED:WIDE:" .. table.concat(ids, ",", 1, math.min(#ids, 8)), CFG.default_ttl_sec, "logonly", rid)
       end
+    end
+  end
+  -- What 431, 434 and 436 to 439 would find if they read 32 KB of a body and not 2 (444): of a
+  -- request where none of them has recorded a hit, on the pages they look at, and not of a rule that
+  -- is switched off or excluded here. After 427's and 428's, whose headline it does not take.
+  if in_body[444] and body_inspect_ok and final_sev < SEV_BLOCK and not critical_only then
+    local h = in_body[444]
+    local id = HIDDEN[h.tag] or 434
+    local mode = rule_mode(CFG.rule_php_hidden_deep, "logonly")
+    local admin, public = in_wp_admin(uri)
+    local looks = not legit_archive_upload
+    if id == 437 then looks = not admin elseif id == 438 then looks = not admin or public end
+    for _, x in ipairs(hits) do looks = looks and not HIDES[x.waf_rule_id] end
+    if looks and mode ~= "disabled" and rule_mode(CFG[MODES[id].name], "disabled") ~= "disabled"
+       and not (skip_rule_ids and (skip_rule_ids[444] or skip_rule_ids[id])) then
+      log_evidence(RULE_IDS.rule_php_hidden_deep, ctx.host, ip, "for=" .. id .. " tag=" .. h.tag .. " len=" .. #body)
+      record("WAF_PHP_HIDDEN:" .. h.tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode,
+        RULE_IDS.rule_php_hidden_deep)
     end
   end
   if final_sev == 0 then

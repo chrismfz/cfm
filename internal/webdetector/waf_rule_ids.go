@@ -314,6 +314,10 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	{ID: 441, Name: "rule_b64_deep_field", ReasonFamily: "WAF_B64_INJECT"},
 	{ID: 442, Name: "rule_b64_deep_body", ReasonFamily: "WAF_B64_INJECT"},
 	{ID: 443, Name: "rule_b64_deep_file", ReasonFamily: "WAF_B64_INJECT"},
+	// 444: what 431, 434 and 436 to 439 look for, in 32 KB of the body where those read 2
+	// (2026-12-29): their new finds before they read as far themselves. Not in their family, which is armed, nor in
+	// 427's, whose push window it would share.
+	{ID: 444, Name: "rule_php_hidden_deep", ReasonFamily: "WAF_PHP_HIDDEN"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},

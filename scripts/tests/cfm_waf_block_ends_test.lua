@@ -45,7 +45,7 @@ local GONE = {}
 -- 502, 501 and 512 have cases of their own (cfm_waf_native_request_test.lua), the others are no
 -- match of one request or one part of it
 local APART = { [LAST] = true, [501] = true, [502] = true, [512] = true, [427] = true, [428] = true, [441] = true,
-                [442] = true, [443] = true, [614] = true }
+                [442] = true, [443] = true, [444] = true, [614] = true }
 for id in pairs(require("cfm_waf_modes")) do if not APART[id] then GONE[#GONE + 1] = id end end
 table.sort(GONE)
 local on, other_ttl, silent = {}, {}, {}

@@ -703,7 +703,7 @@ func nativeRuleProblems(r map[string]json.RawMessage, sites map[int]bool, reads,
 // waf_body_max_len.
 const nativeReadsHead = 2048
 
-var nativeReads = map[int]int{401: 0, 403: 8192, 405: 8192, 412: 64, 414: 0, 415: 16384, 417: 0}
+var nativeReads = map[int]int{401: 0, 403: 8192, 405: 8192, 412: 64, 414: 0, 415: 16384, 417: 0, 444: 0}
 
 var nativeBodyMaxRE = regexp.MustCompile(`(?m)^\s*waf_body_max_len\s*=\s*tonumber\(os\.getenv\("CFM_WAF_BODY_MAX_LEN"\) or "(\d+)"\)`)
 
@@ -1294,6 +1294,58 @@ func TestNativeWAFRules_WholeTogether(t *testing.T) {
 				t.Errorf("%s: %d needles end where %q does, the engine takes 32", stream, ends, n)
 			}
 		}
+	}
+}
+
+// 444 looks for what 431, 434 and 436 to 439 look for, under their tags, and only reads further.
+// It is the last on a body, so that the engine's budget is every other rule's first, and asks for
+// the openers last: /wp-admin/ may send those, and the engine tells the first shape alone.
+func TestNativeWAFRules_HiddenDeep(t *testing.T) {
+	_, rules := readNativeRules(t)
+	legs := map[string]map[string]string{} // by rule, by tag: the rest of the leg
+	last, order := "", []string{}
+	for _, r := range rules {
+		id := string(r["id"])
+		if string(r["phase"]) == `"body"` {
+			last = id
+		}
+		if !slices.Contains([]string{"431", "434", "436", "437", "438", "439", "444"}, id) {
+			continue
+		}
+		list := []map[string]json.RawMessage{r}
+		if r["legs"] != nil {
+			list = nil
+			if err := json.Unmarshal(r["legs"], &list); err != nil {
+				t.Fatal(err)
+			}
+		}
+		legs[id] = map[string]string{}
+		for _, l := range list {
+			if want := map[bool]string{true: "32768", false: "2048"}[id == "444"]; string(l["head"]) != want {
+				t.Errorf("%s %s: head %s, want %s", id, l["tag"], l["head"], want)
+			}
+			if id == "444" {
+				order = append(order, string(l["tag"]))
+			}
+			legs[id][string(l["tag"])] = fmt.Sprintf("when %s where %s tf %s match %s", r["when"], l["where"], l["tf"], l["match"])
+		}
+	}
+	if n := len(order); last != "444" || n < 2 || !slices.Equal(order[n-2:], []string{`"B64_PHP_OPENER"`, `"JS_HEX_OPENER"`}) {
+		t.Errorf("the last rule on a body is %s, 444's shapes are %v", last, order)
+	}
+	deep := legs["444"]
+	delete(legs, "444")
+	n := 0
+	for id, own := range legs {
+		for tag, l := range own {
+			n++
+			if deep[tag] != l {
+				t.Errorf("%s of %s: 444 has\n%s\nnot\n%s", tag, id, deep[tag], l)
+			}
+		}
+	}
+	if len(legs) != 6 || n != 10 || len(deep) != n {
+		t.Errorf("%d rules with %d shapes, 444 has %d", len(legs), n, len(deep))
 	}
 }
 
