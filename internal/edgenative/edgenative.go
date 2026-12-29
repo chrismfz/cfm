@@ -56,6 +56,21 @@ type TablesSeen struct {
 	Deny     TablesCount `json:"deny"`
 	FP       TablesCount `json:"fp"` // the fingerprint policies
 	UA       TablesCount `json:"ua"` // the user-agent emergency rules
+	// Addr: this cfm-edge also answers for the clients left alone and the trusted proxies.
+	Addr     bool        `json:"addr"`
+	Throttle TablesCount `json:"throttle"` // Yes: a request refused; None: one it did not count
+}
+
+// AddrSeen compares cfm-edge's answers about addresses (left alone, the counter's key, a
+// trusted proxy) with the Lua's, which decide (cfm_selfip.lua). Agree is counted by 64 per
+// worker. Once: a difference in the first 3 minutes of its kind (a change of the lists, which the
+// two read at different moments); Differ: one after that.
+type AddrSeen struct {
+	Since    int64 `json:"since"`
+	Agree    int64 `json:"agree"`
+	Once     int64 `json:"once"`
+	Differ   int64 `json:"differ"`
+	DifferAt int64 `json:"differ_at"`
 }
 
 // TablesCount: Yes, an entry applied; None, cfm-edge had no such list; Unsure, a
@@ -64,6 +79,7 @@ type TablesCount struct {
 	Yes    int64 `json:"yes"`
 	None   int64 `json:"none"`
 	Unsure int64 `json:"unsure"`
+	NoneAt int64 `json:"none_at"` // the last None; 0: none, or an older Lua
 }
 
 // GeoOn reports whether conf holds the directive outside a comment.
@@ -318,6 +334,7 @@ type Stats struct {
 	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
+	AddrSeen    *AddrSeen   `json:"addr_seen"`   // nil: an older Lua
 }
 
 // CacheSeen is what the edge's Lua had of cfm-edge's Site Cache rules since the edge's

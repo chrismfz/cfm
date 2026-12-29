@@ -50,6 +50,14 @@ local function client_key(ip)
 end
 
 
+-- NATIVE: cfm-edge counts (cfm_throttle, cfm-edge NATIVE-TABLES.md "The throttles"; cfm_tables.lua throttle):
+-- how many seconds to wait, or false. Stage 3: it decides; nil, it did not count (an older cfm-edge, its config
+-- without `cfm_throttle on`), and the counters below do.
+-- A window there opens with a client's first request, here at every tenth second. A forced unblock clears only
+-- the counters below: one of cfm-edge's ends by itself within 10 s.
+local tables_ok, edge_tables = pcall(require, "cfm_tables")
+local native_wait = tables_ok and type(edge_tables) == "table" and edge_tables.throttle or function() end
+
 -- throttle_hit returns (hit, retry_after). hit==true means reject (429).
 --
 -- Lock-free fixed-window counter (audit F21): ONE atomic SH:incr per request
@@ -73,11 +81,6 @@ end
 -- across a NAT/proxy's or a /64's users; that is a deeper design question the
 -- finding raises separately.)
 local function throttle_hit(profileName, host, ip)
-  if not SH then
-    -- Intentional degraded mode: fail open and allow requests when cfm_decisions SHM is unavailable.
-    return false, 0
-  end
-
   local p = profile_for(profileName)
   -- WINDOW = burst/rate reproduces the profile's long-run rate ONLY while burst is
   -- an integer multiple of rate and rate <= burst (true for all 3 shipped
@@ -86,6 +89,13 @@ local function throttle_hit(profileName, host, ip)
   -- ever changes.
   local window = math.max(1, math.floor(p.burst / p.rate))
   local limit  = p.burst
+  local wait = native_wait("tr|" .. tostring(profileName or "soft_bot") .. "|" .. tostring(host or "-"),
+    client_key(tostring(ip or "-")), limit, window)
+  if wait ~= nil then return wait and true or false, wait or 0 end
+  if not SH then
+    -- Intentional degraded mode: fail open and allow requests when cfm_decisions SHM is unavailable.
+    return false, 0
+  end
   local now = ngx.now()
   local win = math.floor(now / window)
   -- The client is the LAST field on purpose: cfm_purge.purge_ip finds throttle
@@ -133,11 +143,13 @@ local TOTAL_WINDOW = 10
 -- throttle_hit. Key: trt|<rule id>|<host or *>|<window>; no client in it, so
 -- cfm_purge.purge_ip (which matches a trailing client) never touches it.
 local function total_hit(rule_id, rate, per, host)
-  if not SH then return false, 0 end
   local limit = math.max(1, math.floor(rate * TOTAL_WINDOW + 0.5))
+  local scope = (per == "vhost") and tostring(host or "-") or "*"
+  local wait = native_wait("trt|" .. rule_id .. "|" .. scope, "", limit, TOTAL_WINDOW)
+  if wait ~= nil then return wait and true or false, wait or 0 end
+  if not SH then return false, 0 end
   local now = ngx.now()
   local win = math.floor(now / TOTAL_WINDOW)
-  local scope = (per == "vhost") and tostring(host or "-") or "*"
   local key = "trt|" .. rule_id .. "|" .. scope .. "|" .. win
   local count, err = shd.incr(SH, key, 1, TOTAL_WINDOW * 2)
   if not count then

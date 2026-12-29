@@ -155,7 +155,7 @@ func TestLoadEdgeBanTrustedProxies(t *testing.T) {
 	_ = os.WriteFile(good, []byte("set_real_ip_from 173.245.48.0/20;\n"), 0o600)
 	old := edgeBanTrustedProxyFiles
 	edgeBanTrustedProxyFiles = []string{filepath.Join(dir, "missing.conf"), empty, good}
-	t.Cleanup(func() { edgeBanTrustedProxyFiles = old; edgeban.SetTrustedProxies(nil) })
+	t.Cleanup(func() { edgeBanTrustedProxyFiles, edgeBanTrustedProxies = old, ""; edgeban.SetTrustedProxies(nil) })
 
 	loadEdgeBanTrustedProxies()
 	s := newReconcileStore(t, "173.245.48.10", "203.0.113.5")
@@ -165,6 +165,17 @@ func TestLoadEdgeBanTrustedProxies(t *testing.T) {
 	}
 	if b, _ := s.Banned("203.0.113.5"); !b {
 		t.Error("an ordinary banned address is not")
+	}
+	// read again: the same is no change, an edited one is
+	v := edgeban.Version()
+	loadEdgeBanTrustedProxies()
+	if edgeban.Version() != v {
+		t.Error("the same file is a change")
+	}
+	_ = os.WriteFile(good, []byte("set_real_ip_from 203.0.113.0/24;\n"), 0o600)
+	loadEdgeBanTrustedProxies()
+	if edgeban.Version() == v || !edgeban.IsTrustedProxy(net.ParseIP("203.0.113.5")) || edgeban.IsTrustedProxy(net.ParseIP("173.245.48.10")) {
+		t.Error("an edited file is not read")
 	}
 }
 

@@ -74,7 +74,8 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
-| (nothing at the moment) | | | | |
+| Which clients CFM leaves alone, a trusted proxy's address, a client's key | `cfm_selfip.lua`, `cfm_ipkey.lua` | cfm-edge `cfm_tables` (`NATIVE-TABLES.md`, "The addresses left alone") | 2, compared | 2026-12-29 |
+| The counters of rules that throttle | `cfm_rules.lua`, `cfm_ua_emergency.lua` | cfm-edge `cfm_throttle` (`NATIVE-TABLES.md`, "The throttles") | 3, the Lua is the fallback | 2026-12-29 |
 
 ## Entries
 

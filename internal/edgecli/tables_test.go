@@ -2,6 +2,7 @@ package edgecli
 
 import (
 	"bytes"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +60,16 @@ func TestTables(t *testing.T) {
 	try(0, "Edge ban: yes, 192.0.2.1, until it is lifted\nClearance taken back: not reported", "find", "192.0.2.1")
 	try(0, "Edge ban: yes, 2001:db8:0:1::/64, until 2", "find", "2001:db8:0:1::5")
 	try(0, "Edge ban: no", "find", "192.0.2.9") // expired
+
+	try(0, "Left alone: not reported\nTrusted proxy: not reported", "find", "192.0.2.9")
+	tb.Alone = &edgetables.Nets{Head: head, Nets: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("fe80::/10")}}
+	tb.Proxies = &edgetables.Nets{Head: head, Nets: []netip.Prefix{netip.MustParsePrefix("173.245.48.0/20")}}
+	write(tb)
+	try(0, "Left alone:            enforce, 2 addresses or networks\n")
+	try(0, "Left alone: yes, 10.0.0.0/8\nTrusted proxy: no", "find", "::ffff:10.1.2.3")
+	try(0, "Left alone: no\nTrusted proxy: yes, 173.245.48.0/20", "find", "173.245.48.9")
+	try(0, "Left alone: yes, always", "find", "127.0.0.1")
+	try(0, "Left alone: no, an IPv6 link-local address never is", "find", "fe80::1")
 
 	tb.Written, tb.Bans.Confirmed = now-600, now-900
 	write(tb)

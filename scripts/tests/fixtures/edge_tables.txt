@@ -6,6 +6,9 @@
 #   revoked <now> <address> <answer>
 #   lockdown <now> <host> <answer>
 #   deny <now> <address> <country or -> <ASN or -> <answer>
+#   alone <now> <address> yes|no                CFM leaves this client alone (loopback too)
+#   proxy <now> <address> yes|no                a trusted proxy's own address
+#   count <now> <address> <key>                 what it is counted as
 #
 # An answer: no, log, enforce, enforce/64 (by the client's IPv6 /64), unsure (a country or
 # an ASN that is not known is needed), none (the list is not reported, or too old).
@@ -62,3 +65,56 @@ deny 2 2001:db9::1 GR 1 no
 # the daemon last had this list at 1: believed for 600 s
 deny 601 198.51.100.1 - - log
 deny 602 198.51.100.1 - - none
+alone 0 0.0.0.0 yes
+alone 0 0.0.0.1 no
+alone 0 9.255.255.255 no
+alone 0 10.0.0.0 yes
+alone 0 10.255.255.255 yes
+alone 0 11.0.0.0 no
+alone 0 ::ffff:10.9.9.9 yes
+alone 0 192.0.2.127 yes
+alone 0 192.0.2.128 no
+alone 0 192.0.2.200 yes
+alone 0 255.255.255.255 yes
+alone 0 255.255.255.254 no
+alone 0 127.0.0.1 yes
+alone 0 127.200.0.1 yes
+alone 0 169.254.3.4 yes
+alone 0 169.255.0.1 no
+alone 0 ::1 yes
+alone 0 :: no
+alone 0 ::2 no
+alone 0 fe80::1 no
+alone 0 febf::1 no
+alone 0 fec0::1 no
+alone 0 2001:db8:0:5::7 yes
+alone 0 2001:db8:0:5::8 no
+alone 0 2001:db8:0:5::6 no
+alone 0 2001:db8:1:ffff::1 yes
+alone 0 2001:db8:2:: no
+alone 0 2001:db8:2:3:7fff:: no
+alone 0 2001:db8:2:3:8000:: yes
+alone 0 2001:db8:2:3:ffff:ffff:ffff:ffff yes
+alone 0 2001:db8:2:4:: no
+alone 0 198.51.100.7 no
+proxy 0 198.51.100.7 yes
+proxy 0 ::ffff:198.51.100.7 yes
+proxy 0 198.51.99.255 no
+proxy 0 198.51.101.0 no
+proxy 0 2001:db8:9:1::1 yes
+proxy 0 2001:db8:a:: no
+proxy 0 10.0.0.1 no
+proxy 0 127.0.0.1 no
+count 0 203.0.113.9 203.0.113.9
+count 0 ::ffff:203.0.113.9 203.0.113.9
+count 0 2001:db8:0:4::7 2001:db8:0:4::/64
+count 0 2001:db8:0:5::9 2001:db8:0:5::9
+count 0 2001:db8:1:77::1 2001:db8:1:77::1
+count 0 2001:db8:2:3::1 2001:db8:2:3::1
+count 0 2001:db8:2:2:ffff::1 2001:db8:2:2::/64
+count 0 2001:db8:2:4::1 2001:db8:2:4::/64
+count 0 2001:db8:2:5::1 2001:db8:2:5::1
+count 0 2001:db8:2:6::1 2001:db8:2:6::/64
+count 0 fe80::9 fe80::9
+count 0 ::1 ::1
+count 0 2002:0:0:1::5 2002:0:0:1::/64
