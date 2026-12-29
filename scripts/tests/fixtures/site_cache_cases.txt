@@ -695,3 +695,30 @@ page		GET	/x		a.gr	wp_consent_csrf=1			*/*	h	auth:wp_consent_csrf
 send	a=1; cmplz_marketing=allow; wp_consent_marketing=allow; wpgmza-api-consent-given=1; dont_track_me=0	a=1
 send	wp.consent_marketing=allow; wp%255Fconsent%255Fstatistics=allow; WP_CONSENT_x=1; __Secure-wp_consent_y=1; b=2	b=2
 send	wp_consent=1; xwp_consent_a=1	as it is
+# WooCommerce's "recently viewed" list: a session's, but where the site has it ignored (r) and is not sent it; the exact name only
+page		GET	/x		a.gr	woocommerce_recently_viewed=7%257C9			*/*	h	auth:woocommerce_recently_viewed
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7%257C9			*/*	h	ok
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*		auth:woocommerce_recently_viewed
+page	r,s	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*	h	ok
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7; woocommerce_cart_hash=1			*/*	h	auth:woocommerce_cart_hash
+page	r	GET	/x		a.gr	woocommerce_recently_viewed=7; wp_woocommerce_session_1=1			*/*	h	auth:wp_woocommerce_session_1
+page	r	GET	/x		a.gr	woocommerce_items_in_cart=1; woocommerce_recently_viewed=7			*/*	h	auth:woocommerce_items_in_cart
+page	r	GET	/x		a.gr	woocommerce_recently_viewedx=7			*/*	h	auth:woocommerce_recently_viewedx
+page	r	GET	/x		a.gr	Woocommerce_Recently_Viewed=7			*/*	h	auth:Woocommerce_Recently_Viewed
+page	r	GET	/x		a.gr	woocommerce.recently_viewed=7			*/*	h	auth:woocommerce.recently_viewed
+page	r	GET	/x		a.gr	woocommerce_recently_viewed[1]=7			*/*	h	auth:woocommerce_recently_viewed_1_
+page	r	GET	/x		a.gr	__Secure-woocommerce_recently_viewed=7			*/*	h	auth:__Secure-woocommerce_recently_viewed
+page	r,a=woocommerce_recently_viewed	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*	h	auth:woocommerce_recently_viewed
+page	t=woocommerce_recently_viewed	GET	/x		a.gr	woocommerce_recently_viewed=7			*/*	h	auth:woocommerce_recently_viewed
+set			woocommerce_recently_viewed=7; path=/	site:woocommerce_recently_viewed
+set	r		woocommerce_recently_viewed=7%257C9; path=/	tracking
+open	r		woocommerce_recently_viewed=7; path=/	site:woocommerce_recently_viewed
+back	r		woocommerce_recently_viewed=7; path=/	tracking
+set	r,a=woocommerce_recently_viewed		woocommerce_recently_viewed=7	site:woocommerce_recently_viewed
+set	r		__Host-woocommerce_recently_viewed=7	site:__Host-woocommerce_recently_viewed
+set	r		woocommerce_recently_viewedx=7	site:woocommerce_recently_viewedx
+set	r		wp_woocommerce_session_1=7	site:wp_woocommerce_session_1
+set	r		woocommerce_recently_viewed=7, a=1	site:?
+# hidden in every spelling that PHP reads as it, whatever the policy
+send	a=1; woocommerce_recently_viewed=7%257C9; b=2	a=1; b=2
+send	Woocommerce.recently_viewed=7; woocommerce_recently_viewed[1]=2; woocommerce_recently_viewedx=1	woocommerce_recently_viewedx=1

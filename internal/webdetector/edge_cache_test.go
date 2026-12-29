@@ -26,7 +26,7 @@ const edgeParityStore = `[
   "strict_cookies":true,"auth_cookies":["my_sess","__Host-app"],"tracking_cookies":["_clck","_hjSessionUser_*"]},
  {"host":"www.myip.gr","generation":1758585600002,
   "static":{"enabled":false,"recipe":"static_lean"},
-  "micro":{"enabled":true,"recipe":"micro_aggressive","ttl":"30s"}},
+  "micro":{"enabled":true,"recipe":"micro_aggressive","ttl":"30s"},"ignore_recently_viewed":true},
  {"host":"*.example.com","generation":1758585600003,
   "static":{"enabled":true,"recipe":"static_lean","ttl":"1h"},"micro":{"enabled":false}},
  {"host":"*.shop.example.com","generation":1758585600004,
@@ -44,7 +44,7 @@ const edgeParityStore = `[
  {"host":"xn--bcher-kva.example","generation":1758585600010,
   "static":{"enabled":true,"recipe":"static_lean","ttl":"1d"},"micro":{"enabled":false}},
  {"host":"trial.test","generation":1758585600012,"trial_since":"2026-12-30T08:00:00Z",
-  "static":{"enabled":false},"micro":{"enabled":false},"auth_cookies":["my_sess"],"tracking_cookies":["_clck"]},
+  "static":{"enabled":false},"micro":{"enabled":false},"auth_cookies":["my_sess"],"tracking_cookies":["_clck"],"ignore_recently_viewed":true},
  {"host":"Upper.Example.NET.","generation":1758585600011,
   "static":{"enabled":true,"recipe":"static_lean"},"micro":{"enabled":false}}
 ]`
@@ -123,6 +123,9 @@ func TestEdgeCacheFixture(t *testing.T) {
 				old, _ = parseCacheTTL(r.Micro.Stale)
 			}
 			want = fmt.Sprintf("%d %d %s %d %d", gen, static, page, int64(old/time.Second), max(gen, r.PageGeneration))
+			if r.IgnoreViewed {
+				want += " viewed"
+			}
 		}
 		fmt.Fprintf(&hosts, "%s\t%s\t%s\n", h, strings.ReplaceAll(url.PathEscape(a.path), "%2F", "/"), want)
 	}

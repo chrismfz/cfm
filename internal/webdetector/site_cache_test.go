@@ -4,6 +4,7 @@ package webdetector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cfm/internal/edgenative"
 )
 
 // ── store round-trip ─────────────────────────────────────────────────────────
@@ -1567,5 +1570,117 @@ func TestSiteCacheTrackingNamesAreTheEdges(t *testing.T) {
 	}
 	if kept < 60 || listed < 60 || ok < 5 {
 		t.Fatalf("read only %d, %d and %d cases: the file has another form", kept, listed, ok)
+	}
+}
+
+// WooCommerce's "recently viewed" cookie: one site's own switch, off until it is said.
+func TestSiteCacheIgnoreViewed(t *testing.T) {
+	s := newTestSiteCacheStore(t)
+	micro := &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("micro_safe"), TTL: strPtr("5m")}
+	line := func(h string) bool {
+		t.Helper()
+		rows, left := edgeCacheRows(s.PolicyFeed())
+		if len(left) != 0 {
+			t.Fatal(left)
+		}
+		_, after, ok := strings.Cut(string(rows), "h "+h+" ")
+		after, _, _ = strings.Cut(after, "\nh ")
+		return ok && strings.Contains(after+"\n", "\nr 1\n")
+	}
+	set := func(p SiteCachePatch) SiteCacheEntry {
+		t.Helper()
+		e, err := s.Apply(p, false)
+		if err != nil {
+			t.Fatalf("%+v: %v", p, err)
+		}
+		return e
+	}
+	a := set(SiteCachePatch{Host: "a.test", Micro: micro, Static: &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("static_lean")}})
+	if x := siteCacheAuditState(SiteCacheEntry{IgnoreViewed: true}); !strings.Contains(x, "ignore_recently_viewed=true") {
+		t.Error(x)
+	}
+	if a.IgnoreViewed || line("a.test") {
+		t.Error("on by itself")
+	}
+	on := set(SiteCachePatch{Host: "a.test", IgnoreViewed: boolp(true)})
+	if !on.IgnoreViewed || !line("a.test") || !line("www.a.test") {
+		t.Error("not on")
+	}
+	if on.Generation != a.Generation || on.PageGeneration <= a.Generation {
+		t.Errorf("the pages start over, the static files stay: %d %d, %d %d", a.Generation, a.PageGeneration, on.Generation, on.PageGeneration)
+	}
+	if e := set(SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{TTL: strPtr("5m")}}); !e.IgnoreViewed || e.PageGeneration != on.PageGeneration {
+		t.Errorf("another edit: %+v", e)
+	}
+	// it is of the page cache: static files alone need no line, and no cfm-edge that knows it
+	if set(SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{Enabled: boolp(false)}}); line("a.test") {
+		t.Error("a line without pages")
+	}
+	if set(SiteCachePatch{Host: "a.test", Trial: boolp(true)}); !line("a.test") {
+		t.Error("a trial judges by it")
+	}
+	b, err := os.ReadFile(s.path)
+	if again := newSiteCacheStore(s.path); err != nil || !strings.Contains(string(b), `"ignore_recently_viewed": true`) || !again.entries["a.test"].IgnoreViewed {
+		t.Errorf("not kept: %v %s", err, b)
+	}
+	if e := set(SiteCachePatch{Host: "a.test", IgnoreViewed: boolp(false)}); e.IgnoreViewed || line("a.test") {
+		t.Error("still on")
+	}
+	if b, _ = os.ReadFile(s.path); strings.Contains(string(b), "ignore_recently_viewed") {
+		t.Error("off must leave nothing an older daemon does not know")
+	}
+	for _, p := range []SiteCachePatch{
+		{Host: "*.a.test", Micro: micro, IgnoreViewed: boolp(true)},
+		{Host: "c.test", Micro: micro, IgnoreViewed: boolp(true), AuthCookies: &[]string{"Woocommerce.Recently_Viewed"}},
+	} {
+		if _, err := s.Apply(p, false); err == nil {
+			t.Errorf("taken: %+v", p)
+		}
+	}
+}
+
+func TestSiteCacheIgnoreViewedNeedsTheEdge(t *testing.T) {
+	e := &Engine{siteCache: newTestSiteCacheStore(t)}
+	old := siteCacheEdgeStats
+	t.Cleanup(func() { siteCacheEdgeStats = old })
+	for stats, why := range map[string]string{
+		`{"native":{"cache":{"state":"on","hide_consent":true,"loaded":{"trial":0}}}}`:             "upgrade cfm-edge first",
+		`{"native":{"cache":{"state":"on","hide_consent":false,"loaded":{"trial":0,"viewed":0}}}}`: "does not hide the cookie",
+		`{"native":{"cache":{"state":"on","hide_consent":true,"loaded":{"trial":0,"viewed":0}}}}`:  "",
+	} {
+		ok := why == ""
+		siteCacheEdgeStats = func() (st edgenative.Stats, err error) { return st, json.Unmarshal([]byte(stats), &st) }
+		p := SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("micro_safe")}, IgnoreViewed: boolp(true)}
+		if _, err := e.SiteCacheApply(p, false); (err == nil) != ok || err != nil && !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", stats, err)
+		}
+		if p.IgnoreViewed = boolp(false); ok {
+			siteCacheEdgeStats = func() (st edgenative.Stats, err error) { return st, errors.New("down") }
+		}
+		if _, err := e.SiteCacheApply(p, false); err != nil {
+			t.Errorf("off must work whatever the edge is: %v", err)
+		}
+	}
+}
+
+func TestSiteCacheViewedRow(t *testing.T) {
+	on := SiteCacheEntry{Host: "a.test", Micro: SiteCacheTier{Enabled: true}}
+	ignored, wild, off, listed := on, on, on, on
+	listed.AuthCookies = []string{"woocommerce_recently_viewed"}
+	ignored.IgnoreViewed, wild.Host, off.Micro.Enabled = true, "*.a.test", false
+	for _, how := range []string{siteCacheCookieAuth, siteCacheCookieSet} {
+		for i, c := range []struct {
+			e       SiteCacheEntry
+			setting string
+		}{{on, "ignore_recently_viewed"}, {ignored, ""}, {wild, ""}, {off, ""}, {listed, ""}} {
+			r := SiteCacheCookieRow{Cookie: siteCacheViewedCookie, How: how}
+			if r.ignorable(c.e); r.Setting != c.setting || r.Ignore != "" || r.WhyNot == "" {
+				t.Errorf("%s %d: %+v", how, i, r)
+			}
+		}
+	}
+	r := SiteCacheCookieRow{Cookie: "woocommerce_items_in_cart", How: siteCacheCookieAuth}
+	if r.ignorable(on); r.Setting != "" {
+		t.Errorf("a cart: %+v", r)
 	}
 }

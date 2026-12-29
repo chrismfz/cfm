@@ -41,6 +41,7 @@ import {
   trialView,
   cookieRows,
   ignoreText,
+  VIEWED_ASK,
   withTracking,
   bytesText,
 } from "./site-cache-model.js";
@@ -294,6 +295,14 @@ export const siteCacheMixin = {
         return `${c.ignore} is on the tracking cookies of ${c.host}. Its page cache starts over; the edge applies it in about 2 s.`;
       });
     },
+    // The other one a site may ignore, by a switch of its policy (the daemon says when: `setting`).
+    async ignoreSCViewed(host) {
+      if (!window.confirm(`${VIEWED_ASK}\n\nIgnore it on ${host}?`)) return;
+      return this.runSCAction("Ignore the cookie", async () => {
+        await this.postJSON("v1/site-cache/set", { host, ignore_recently_viewed: true });
+        return `${host} ignores WooCommerce's "recently viewed" cookie. The edge applies it in about 2 s; a page it just found could not be stored, in about a minute.`;
+      });
+    },
     // A preset fills the form; the save sends what differs, as for any edit.
     scApplyPreset(name) {
       const p = PRESETS[name];
@@ -425,6 +434,7 @@ export const siteCacheMixin = {
         row.autoPurge ? `auto-purge: ${row.autoPurge}` : "",
         row.purged.length ? `${row.purged.length} paths purged apart` : "",
         row.strictCookies ? "strict cookies" : "",
+        row.ignoreViewed ? "the \"recently viewed\" cookie ignored" : "",
         row.authCookies.length ? `auth cookies: ${row.authCookies.join(", ")}` : "",
         row.trackingCookies.length ? `tracking cookies: ${row.trackingCookies.join(", ")}` : "",
       ].filter(Boolean).join("; ");

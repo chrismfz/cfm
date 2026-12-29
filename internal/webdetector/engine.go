@@ -5414,6 +5414,11 @@ func (e *Engine) SiteCacheApply(p SiteCachePatch, scoped bool) (SiteCacheEntry, 
 			return SiteCacheEntry{}, err
 		}
 	}
+	if p.IgnoreViewed != nil && *p.IgnoreViewed {
+		if err := siteCacheViewedEdge(); err != nil {
+			return SiteCacheEntry{}, err
+		}
+	}
 	return e.siteCache.Apply(p, scoped)
 }
 

@@ -41,8 +41,12 @@ type Tables struct {
 		Spare   bool   `json:"spare"` // from edgetables.SparePath
 		// Trial (the Site Cache's only): sites whose pages are on trial; nil: a cfm-edge that knows of none.
 		Trial *int `json:"trial"`
+		// Viewed (the same): sites that ignore WooCommerce's "recently viewed" cookie; nil: as above.
+		Viewed *int `json:"viewed"`
 	} `json:"loaded"`
 	Trouble *string `json:"trouble"` // why the file on disk is not loaded
+	// HideConsent (the Site Cache's only): the configuration has cfm_cache_hide_consent on; nil: not reported.
+	HideConsent *bool `json:"hide_consent"`
 }
 
 // TablesSeen counts cfm-edge's answers by list since the edge's start

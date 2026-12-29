@@ -31,3 +31,12 @@ test("it sends nothing on a no, for a cookie without an entry, or when the polic
     assert.deepEqual(p.posts, []);
   }
 });
+
+test("the \"recently viewed\" button asks with the price, and sends that switch alone", async () => {
+  for (const yes of [true, false]) {
+    const p = page(stored, yes);
+    await p.ignoreSCViewed("a.com");
+    assert.match(p.asked[0], /widget is empty/);
+    assert.deepEqual(p.posts, yes ? [["v1/site-cache/set", { host: "a.com", ignore_recently_viewed: true }]] : []);
+  }
+});
