@@ -108,7 +108,6 @@ if not ok_clearance then
     panel_scope = function(...) return "web" end,
   }
 end
-local bit = require "bit"
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
