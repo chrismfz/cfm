@@ -35,6 +35,12 @@ func TestParseSiteCacheSetFlags(t *testing.T) {
 			`{"host":"a.com","auth_cookies":[]}`},
 		{"tracking cookies replace", []string{"--tracking-cookies", "_clck, _hj*"},
 			`{"host":"a.com","tracking_cookies":["_clck","_hj*"]}`},
+		{"preset alone", []string{"--preset", "normal"},
+			`{"host":"a.com","preset":"normal"}`},
+		{"auto-purge alone", []string{"--auto-purge=off"},
+			`{"host":"a.com","auto_purge":"off"}`},
+		{"old copy alone", []string{"--micro-stale", "1h"},
+			`{"host":"a.com","micro":{"stale":"1h"}}`},
 		{"tracking cookies clear", []string{"--no-tracking-cookies"},
 			`{"host":"a.com","tracking_cookies":[]}`},
 	} {
