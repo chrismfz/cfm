@@ -4,7 +4,7 @@ Logins counted (501), WordPress's login asked for as no browser does (502), call
 counted (512). With them no WAF rule has a Lua, so the comparison went too: `native_source`, the twins'
 turn on one request in 64, `kind=waf_parity` and `kind=waf_request_summary`.
 
-`original/` holds, at commit `ec53ca20` (the last that ran them), verbatim:
+`original/` holds, verbatim, what went, as it was at commit `ec53ca20` (the last that ran it):
 
 | File | From |
 |---|---|
@@ -76,24 +76,30 @@ nothing left to compare, the comparison was the larger part of what remained.
 
 **First choice: the previous CFM package.** Its Lua has them, and stands behind the engine.
 
-**To bring the Lua back in a new release:**
+**To bring the Lua back in a new release: `git revert` of the commit that wrote this entry.** It
+brings the files, their tests and fixtures, the corpus runner and the Makefile's targets back as one, and it is
+the way that was tried. Then a line in `CHANGELOG.md`, and:
 
-1. The two pieces of `cfm_waf_detectors.fragments.lua`, each at the place its line number says of `ec53ca20`:
-   `window_count` to `detect_wp_login_probe` after `client_key` (without the `BODY_CUT` line that is
-   there now), the other after `is_jetpack_ip`. They need `cap` among the module's upvalues and in
-   `init()`, `local shd = require "cfm_shdict"` at its top, and `json_unescape_ascii` from
-   `cfm_waf_util.fragments.lua` in `cfm_waf_util.lua`.
-2. `cfm_waf_native_request.lua` whole, as it is here. It answers `ask()` with three values, not two, and
-   its `init()` takes `native_parity`: `cfm_waf.lua` follows in the same change (3).
-3. In `cfm_waf.lua`, all of its fragments: `CFG.native_source`, the line that fills it, `NATIVE_ALONE` and the
-   reader of `cfm_waf_config.lua`; `native_parity`; `shdict` and `spare` in `check()`; the three sites; and
-   in `_M.check()` the slots of `st`, `settle()` and `raised()`.
-4. The tests: `original/tests/`, and the lines that
-   `git show <the commit that wrote this entry> -- scripts/tests internal` takes out. cfm-edge
-   compares with a frozen copy (`modules/cfm_waf/tests/frozen_login.lua`); a Lua that lives
-   again is compared with itself (`lua_twins.lua`).
-5. After the reload: `kind=waf_request_native` in the error log names the three under `spared=`, and
-   `cfm edge check` is ok.
+- after the reload `kind=waf_request_native` in the error log names the three under `spared=`, and
+  `cfm edge check` is ok;
+- cfm-edge compares with a frozen copy (`modules/cfm_waf/tests/frozen_login.lua`); a Lua that lives again is
+  compared with itself (`lua_twins.lua`).
+
+**By hand**, where later changes stand in the way of a revert (it is one change: a part of it raises on a
+clean request):
+
+1. `cfm_waf_util.lua`: its fragments, all of them if the tests are to come back, else
+   `json_unescape_ascii` alone.
+2. `cfm_waf_detectors.lua`: its two fragments, each at the place its line number says of `ec53ca20`
+   (without the `BODY_CUT` line that is there now), `cap` among the upvalues and in `init()`, and
+   `local shd = require "cfm_shdict"` at the top.
+3. `cfm_waf_native_request.lua` whole, as it is here.
+4. `cfm_waf.lua`: **every** fragment. That file's `ask()` gives three values, not two, and its answer
+   for "none hit" is the number 0: without `st.native ~= 0` at both places that read `st.native`, `check()`
+   raises on every clean request. Without `local shdict = ctx.shdict` nothing counts.
+5. `original/tests/`, `original/scripts/` (to `scripts/waf_corpus/`; `libinjection_scan_replay.sh` is
+   `libinjection_scan/replay.sh`) with the Makefile's two targets, and what
+   `git show <that commit> -- scripts/tests internal Makefile` takes out.
 
 One of the older groups needs this entry back first: its steps speak of `ALONE`, `spare` and
 `native_source`, which went here. A rule that changed in `configs/cfm-waf.rules` after this entry has to

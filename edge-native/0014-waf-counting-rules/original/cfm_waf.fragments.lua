@@ -1,6 +1,7 @@
 -- Fragments of configs/lua/cfm_waf.lua at ec53ca20: the sites of rules 501, 502 and 512 with
 -- their Lua behind the engine, CFG.native_source with its reader, and the comparison (kind=waf_parity),
--- in its order: not a module, never loaded. A line that was only reworded is here as it was.
+-- in its order: not a module, never loaded. Every line that went or was changed is here as it was,
+-- but for the words "cfm-edge's engine alone (native_req.ALONE)" behind the other rules' sites.
 
 -- ===== line 534
   -- Scan cap of the detectors here that read the start of a query or of a body
@@ -114,6 +115,10 @@ local ALONE_FAMILY = { [427] = "WAF_PADDED:", [428] = "WAF_PADDED:" }
 
 -- ===== line 1329
   for _, id in ipairs(ALONE_FAMILY[rid] and OWNERS[kind] or IN_B64) do
+    if type(st[id]) == "string" then return true end -- 0: it did not run
+
+-- ===== line 1357
+  local shdict  = ctx.shdict
 
 -- ===== line 1379
   -- site drops. None is of a kept family, so they do not count at all (no
@@ -266,8 +271,17 @@ local ALONE_FAMILY = { [427] = "WAF_PADDED:", [428] = "WAF_PADDED:" }
        and (type(CFG.native_source) ~= "table" or CFG.native_source[rid] ~= "lua") then
       local a = st.native and st.native ~= 0 and st.native.hits[rid]
 
+-- ===== line 3341
+  if st.native and st.native ~= 0 then
+
 -- ===== line 3412
   -- native_req's part, one slot per rule it compares (0: its twin did not run): a
   -- table with its slots there costs less than one that grows on every request
   local st = { native = false, twin_hit = false,
                [501] = 0, [502] = 0, [512] = 0 }
+
+-- ===== line 3418
+    if st.native then native_req.settle(st.native, st, ctx) end
+
+-- ===== line 3421
+  if st.native then native_req.raised() end

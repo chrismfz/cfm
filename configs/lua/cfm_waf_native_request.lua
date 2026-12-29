@@ -14,7 +14,8 @@
 --
 -- Where there is no answer (a rule it did not report or did not load, a call that failed, no
 -- engine) the request passes without that rule. native_silent counts that of a worker with an
--- engine to ask, and edge_health's waf-native-rules says when there is none. An error here
+-- engine to ask (but not a request with more header lines than an engine before 18 reads), and
+-- edge_health's waf-native-rules says when there is none. An error here
 -- never costs the request: the calls are caught, and after MAX_ERRORS a worker asks no more.
 -- A worker says once which rules it does not have:
 --   [cfm_waf] kind=waf_request_native rules=<how many it runs> not_run=<ids, or ->

@@ -331,6 +331,7 @@ end
 
 -- ── The rules that count (501, 512 and a HEAD of 502) ────────────────────────
 do
+  local TTL = { [501] = 600, [502] = 600, [512] = 1800 }
   local COUNTS = { -- the window's key, its seconds, the limit's key, how many, the tag, a request
     [501] = { "auth_window_sec", 20, "auth_burst_threshold", 8, "AUTH_WP_LOGIN", "POST" },
     [502] = { "auth_wp_login_head_window_sec", 20, "auth_wp_login_head_threshold", 3, "AUTH_WP_LOGIN_HEAD", "HEAD" },
@@ -348,8 +349,9 @@ do
     fresh()
     set_only({ id })
     for i = 1, t[4] + 2 do
-      local _, r = one()
+      local _, r, ttl = one()
       check(r == (i >= t[4] and "WAF_AUTH_BURST:" .. t[5] or nil), s .. "at " .. i .. ": " .. tostring(r))
+      if r then check(ttl == TTL[id], s .. "its ttl: " .. tostring(ttl)) end
     end
     check(rated[key("192.0.2.1", t[2] * 1000)] == t[4] + 2 and rated.n == t[4] + 2, s .. "each one counted once, for its client and window")
     -- an IPv6 client is its /64
@@ -533,6 +535,19 @@ do
   fresh()
   ask({ uri = "/a" }, {})
   check(calls == 1 and n("gave_up") == 0, "a new worker asks")
+  -- an engine with rules, and no way to name the request to it: said too
+  now = now + 7200
+  local real, C = ffi, { cfm_waf_request_v1 = function() end, cfm_waf_loaded_v1 = function() return 1 end }
+  package.loaded["ffi"] = { cdef = function() end, C = setmetatable(C, { __index = function(_, k) error("no symbol " .. k) end }) }
+  req._set(nil)
+  ask({ uri = "/a" }, {})
+  check(n("gave_up") == 1, "no resty.core.base: " .. n("gave_up"))
+  C.cfm_waf_loaded_v1 = function() return 0 end
+  req._set(nil)
+  ask({ uri = "/a" }, {})
+  check(n("gave_up") == 1, "nor has the engine rules: nothing to say")
+  package.loaded["ffi"] = real
+  now = now + 7200
   -- no engine at all is edge_health's to say
   req._set(nil)
   ask({ uri = "/a" }, {})

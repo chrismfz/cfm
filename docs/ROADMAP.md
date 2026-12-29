@@ -837,7 +837,7 @@ comments included):
 
 | | Piece | Lines | Note |
 |---|---|---|---|
-| 1 | The WAF | ~20,000 | in progress (`NATIVE-WAF.md`) |
+| 1 | The WAF | ~20,000 | the rules done 2026-12-29 (`NATIVE-WAF.md`); left: what `cfm_waf.lua` does with a hit, ~6,300 |
 | 2 | Clearance (item 7) | ~600 | done 2026-12-29, the `Set-Cookie` filter too (cfm-edge `NATIVE-CLEARANCE.md`) |
 | 3 | Site Cache: cookies, keys, policy per site | ~2,000 | measured and planned 2026-12-29 (cfm-edge `NATIVE-CACHE.md`): nginx keeps storing, `ngx_cfm` decides; any lifetime, purge on the owner's change |
 | 4 | Bans, client deny, lockdown, policies | ~1,700 | done 2026-12-29 (cfm-edge `NATIVE-TABLES.md`): one file the daemon writes. Traffic rules (matched by the daemon) and the shared helpers go with piece 7 |
