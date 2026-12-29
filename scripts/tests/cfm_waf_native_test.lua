@@ -556,8 +556,8 @@ do
     -- where the rule does not look, or not here
     seen = #logged
     check(ask(L, c({ skip_rule_ids = { [own] = true } })) == "", tag .. ": an exclude of " .. own)
-    check(ask(L, c({ skip_rule_ids = { [444] = true } })) == "", tag .. ": an exclude of 444")
-    check(ask(L, c({ critical_only = true })) == "", tag .. ": the site's owner switched the WAF off")
+    check(ask(L, c({ ip = "192.0.2." .. 40 + n, skip_rule_ids = { [444] = true } })) == "", tag .. ": an exclude of 444")
+    check(ask(L, c({ ip = "192.0.2." .. 60 + n, critical_only = true })) == "", tag .. ": the site's owner switched the WAF off")
     check(ask(L, c({ method = "PUT" })) == "" and ask(L, c({ body = "" })) == "", tag .. ": a POST with a body alone")
     check(not table.concat(logged, "\n", seen + 1):find("evidence rule=444", 1, true), tag .. ": no evidence of what is no hit")
     local opener = own == 437 or own == 438

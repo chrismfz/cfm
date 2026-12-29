@@ -1973,6 +1973,7 @@ if they read as far as 417 does, before they do.
   `for=<rule> tag=<tag> len=<bytes>`.
 - It stands behind every other rule on a body in the rules file, so what it costs comes out of no other rule's share.
   A family of its own: 431's is armed, and 427's would share its push window.
+- **What it costs:** nothing on a GET, a login or a small form, 0.07 to 0.15 ms on a photo (cfm-edge `BENCHMARKS.md`).
 
 **What comes next:** hits of a rule's shape without a visitor among them, and that rule's `head` in
 `configs/cfm-waf.rules` goes to 32768 and its leg here away. A forum, a support ticket or a snippet
