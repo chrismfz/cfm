@@ -162,6 +162,7 @@ local BODY = {
   { 437, "JS_HEX_OPENER", "WAF_BACKDOOR:JS_HEX_OPENER", FORM, false },
   { 438, "B64_PHP_OPENER", "WAF_BACKDOOR:B64_PHP_OPENER", FORM, false },
   { 439, "NUMERIC_XOR_OBFUSCATION", "WAF_BACKDOOR:NUMERIC_XOR_OBFUSCATION", FORM, true },
+  { 446, "EXPR", "WAF_SSTI_BODY:EXPR", FORM, true },
 }
 local ASSET = "option=com_sppagebuilder&task=asset.uploadCustomIcon"
 local WHOLE = { [427] = true, [428] = true, [441] = true, [442] = true, [443] = true, [444] = true, [614] = true } -- cases of their own, below
@@ -534,6 +535,7 @@ end
 do
   check(MODES[444].mode == "logonly" and not MODES[444].hold, "444 ships logonly")
   local OWN = { B64_PHP_OPENER = 438, JS_HEX_OPENER = 437, CHAR_POOL_BUILDER = 431, DECODE_CHAIN = 436, NUMERIC_XOR_OBFUSCATION = 439,
+                FORM_SG_CALL = 434, FORM_CHAR_POOL = 431, FORM_DECODE_CHAIN = 436, FORM_JS_HEX_OPENER = 437,
                 SG_GET_CALL = 434, SG_POST_CALL = 434, SG_REQUEST_CALL = 434, SG_COOKIE_CALL = 434, SG_SERVER_HTTP_CALL = 434 }
   local shipped = {}
   for _, id in ipairs({ 431, 434, 436, 437, 438, 439, 444, 402, 427 }) do shipped[MODES[id].name] = MODES[id].mode end
@@ -549,7 +551,7 @@ do
     ask(L, c({ ip = "192.0.2." .. n }))
     check(table.concat(logged, "\n", seen + 1):find('evidence rule=444 [^\n]*value="for=' .. own .. " tag=" .. tag .. ' len=3"'), tag .. ": its evidence")
     -- the rule itself has hit: it has said so, and acted
-    check(not ask(at(own, tag) .. L, c()):find("444", 1, true), tag .. " in the first 2 KB")
+    check(not ask(at(own, (tag:gsub("^FORM_", ""))) .. L, c()):find("444", 1, true), tag .. " in the first 2 KB")
     -- one that matched there and was let go says nothing: the shape further down is told
     local other = own == 436 and 431 or 436
     check(ask(at(other, "X") .. L, c({ skip_rule_ids = { [other] = true } })) == want, tag .. " where " .. other .. " has hit and is excluded")
@@ -582,7 +584,7 @@ do
     waf.set_rule("rule_php_hidden_deep", "disabled")
     check(ask(L, c()) == "", tag .. ": 444 is switched off")
   end
-  check(n == 10, "its tags")
+  check(n == 14, "its tags")
   set_only(shipped)
   local admin = c({ uri = "/wp-admin/admin.php", raw_uri = "/wp-admin/admin.php" })
   check(ask(at(438, "B64_PHP_OPENER") .. at(444, "DECODE_CHAIN"), admin) == "444 WAF_PHP_HIDDEN:DECODE_CHAIN logonly", "behind an opener that /wp-admin/ may send")

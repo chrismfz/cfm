@@ -1770,11 +1770,11 @@ domain), since the Host is the client's.
 
 **FP evidence:** the access log holds no Content-Type or body; the dropper's
 footprint (a POST over 2 KB to a `*.php` with a `.php` name in its query)
-matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
+matched only one site in 7 days. The burn-in above was the measurement.
 
 **Source: cfm-edge's native engine alone (since 2026-12-29).** The rules on a body's bytes
 have no Lua any more: 401 to 405, 412, 414 to 417, 426, 431, 434 and 436 to 439, and 427, 428 and
-441 to 444, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
+441 to 444 and 446, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
 engine (`cfm edge waf`, on by default; cfm-edge `NATIVE-WAF.md`) runs them from
 `configs/cfm-waf.rules` while the body passes nginx, and says what it found in `$cfm_waf_hits`;
 `cfm_waf.lua` reads that line once a request (`native_now`, `native_hits`) and records a hit where
@@ -1782,7 +1782,7 @@ the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in 
 (below).
 
 - **How far each reads is fixed** in the rules file: 2 KB (402, 404, 431, 434, 436 to 439), 8 KB (403,
-  405), 16 KB of files (415), 32 KB (401, 414, 417, 444), a file's first 64 bytes (412), all of it (426,
+  405), 16 KB of files (415), 32 KB (401, 414, 417, 444, 446), a file's first 64 bytes (412), all of it (426,
   427, 428, 441 to 443). `max_scan_len` and `body_scan_budget` in `cfm_waf_config.lua` do not move
   them, and the keys `php_webshell_*`, `script_obfuscation_*` and `upload_obfuscation_*` do nothing
   any more: switch one off by its mode or an exclude.
@@ -1961,13 +1961,13 @@ family's first and arm its ban: hold it (`hold`).
 
 `WAF_PHP_HIDDEN:<tag>`, **`logonly`** since 2026-12-29. 431, 434 and 436 to 439 read the first
 2 KB of a POST body; this looks for the same shapes, under the same tags, in its first 32 KB
-(`TestNativeWAFRules_HiddenDeep` keeps the two alike). It is there to say what they would find
+(`TestNativeWAFRules_HiddenDeep` keeps the two alike), and in a form's decoded text (`FORM_<shape>`). It is there to say what they would find
 if they read as far as 417 does, before they do.
 
 - **No hit** where one of the six has recorded one, where a rule has blocked, where the rule whose shape it
   is does not look (the installer and code-editor endpoints; `/wp-admin/` for 437, and for 438 but
   on `admin-ajax.php` and `admin-post.php`), or where that rule is switched off or excluded.
-- It tells one shape a request, the first of its legs that matches: 434's, 431's, 436's, 439's, 438's, 437's
+- It tells one shape a request, the first of its legs that matches: 434's, 431's, 436's, 439's, a form's, 438's, 437's
   (the openers last, for `/wp-admin/` may send those). A shape in the first 2 KB that its rule let go hides a later one.
 - A `[cfm_waf] evidence rule=444` line says whose shape it was and how much of the body was there:
   `for=<rule> tag=<tag> len=<bytes>`.
@@ -3143,13 +3143,13 @@ reading of it, bodies and uploads included.
 
 ### Baseline: 2026-12-29, BlazeHTTP `afc88a94`, GoTestWAF `5daeba07`
 
-cfm-edge's engine 18, 138 rules. One attack of each corpus is nginx's 400 and is not counted.
+cfm-edge's engine 18, 141 rules (with 444 to 446). One attack of each corpus is nginx's 400 and is not counted.
 
 | | BlazeHTTP attack (657) | benign (33,219) | GoTestWAF attack (678) | benign (141) |
 |---|---|---|---|---|
 | block | 126 (19.2%) | 181 (0.54%) | 30 (4.4%) | 0 |
 | block + challenge tiers | 221 (33.6%) | 203 (0.61%) | 156 (23.0%) | 1 (0.7%) |
-| any, incl. logonly | 225 (34.2%) | 204 (0.61%) | 166 (24.5%) | 1 (0.7%) |
+| any, incl. logonly | 228 (34.7%) | 204 (0.61%) | 197 (29.1%) | 1 (0.7%) |
 
 Before: 32.0% and 0.60% on 2026-11-18, 12.1% and 0.7% on 2026-12-12. Most of the gain is 330
 (`rule_xss_body`), a challenge since 2026-12-27: 72 of GoTestWAF's. The last Lua that had every rule decides
@@ -3756,9 +3756,43 @@ hit on the same request from a refusal into a log line. Behind a block they
 are listed in `also_rule_ids`.
 
 **Not covered:** a canary host written as an IP or a private OAST server, a
-template expression that is not a product of two numbers, an absolute file
+template expression that is not a product of two numbers (445 and 446), an absolute file
 in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
 `scripts/tests/cfm_waf_engine_alone_test.lua` for the tiers.
+
+### Template engines made to run code (445, 446) — `WAF_SSTI`, `WAF_SSTI_BODY`, `logonly`
+
+Since 2026-12-29. The labelled corpora had said that no rule knows the kind, but for `SSTI_ARITH`'s log line.
+
+- **445** `rule_template_injection`, `WAF_SSTI:EXPR`: in the path or the query, `%XX` decoded twice.
+- **446** `rule_template_injection_body`, `WAF_SSTI_BODY:EXPR`, a family of its own so that a hit of 445 does not keep it out of the log: in the first 32 KB of a POST body: a form's text decoded, a
+  multipart form's text fields, or a JSON, XML or text body, JSON's `\u` escapes undone. No uploaded file, and not on the installer and
+  code-editor endpoints. Apart, because a visitor's query never has one and an administrator's form may.
+
+It wants an expression (`{{ }}`, `{% %}`, `${ }`, `#{ }`, `*{ }`, `<% %>`, `<# >`, `#set(`, a Smarty `{…}`) **and** in it what
+runs code or reaches what does:
+
+| Engines | Such as |
+|---|---|
+| Twig, Smarty | a `filter` / `map` / `sort` / `reduce` given a function that runs code, `_self.env`, `{php}`, `{system('…')}`, `{$smarty.version}` |
+| Jinja, Mako | `__globals__`, `__class__` and their like, `config.items()`, `.popen(`, <code>&#124;attr(</code> |
+| FreeMarker, Velocity, Spring's EL | `freemarker.template`, `?new(`, `T(java.…)`, `getRuntime(`, `.forName(` |
+| ERB, Handlebars and others | `system(` or a backtick right behind `<%=`, `constructor.constructor`, `child_process` |
+| server-side includes | `<!--#exec`, `#printenv`, an `#include` of `/etc/…` |
+| 446 only | a product of two numbers, `{{7*7}}`, which in the query is 335's |
+
+A template by itself is none: `{{ user.name }}`, `{% for i in config.items %}`, Elementor's `{{WRAPPER}}`, a script's
+`${config[key]}` or `{exec(s){…}}`, bash's `$((60*60))`, classic ASP's `<!--#include file="../a.asp"-->`, a Java stack trace, PHP's
+`printf('<%s>')` next to `__CLASS__`, a script's `function run(){exec("bold")}`. What an editor of templates may well send and is one: `{$smarty.version}`,
+an old page's `<!--#echo var=…-->`, a sum such as `{{ 24*7 }}`.
+
+**Measured** over a week of access logs of five nodes, before it was written into the file: 66 requests of one scanner
+(Jinja, Twig, FreeMarker, Spring) and nothing else. **Bodies are logged nowhere**, so read 446's hits first: who saves
+templates or code in an admin page (a theme editor, a mail template) may send such words. It is recorded last, so it takes
+no other rule's headline (445 and 446 both). Tests: cfm-edge's `modules/cfm_waf/tests/templates.rs`.
+
+**605 reads the path too** since then, tag `CRLF_PATH`, `logonly` at any mode and recorded last as well: a line end and a
+response's header in the path. No match in the same logs.
 
 ### Cloudflare with no client (337) — `WAF_CF_NOCLIENT`, `logonly`
 

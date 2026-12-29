@@ -12,6 +12,7 @@
 //               [--strict-cookies|--no-strict-cookies] given (merge)
 //               [--auth-cookies a,b,c|--no-auth-cookies]
 //               [--tracking-cookies a,b*|--no-tracking-cookies]
+//               [--ignore-recently-viewed|--no-ignore-recently-viewed]
 //   off     <vhost>                          — caching OFF: both tiers off, kept as an
 //                                              opt-out that also overrides a broader
 //                                              armed *.suffix wildcard (alias: disable)
@@ -69,9 +70,9 @@ func runSiteCacheWebTop(baseURL string, args []string) error {
 		return runSiteCacheGet(baseURL, host)
 	case "set":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: cfm webtop site-cache set <vhost> [--preset NAME] [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--micro-stale D|off] [--auto-purge off|saves|orders] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
+			return fmt.Errorf("usage: cfm webtop site-cache set <vhost> [--preset NAME] [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--micro-stale D|off] [--auto-purge off|saves|orders] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies] [--ignore-recently-viewed|--no-ignore-recently-viewed]")
 		}
-		host, ok, err := cliHostArg(args[1], "usage: cfm webtop site-cache set <vhost> [--preset NAME] [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--micro-stale D|off] [--auto-purge off|saves|orders] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
+		host, ok, err := cliHostArg(args[1], "usage: cfm webtop site-cache set <vhost> [--preset NAME] [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--micro-stale D|off] [--auto-purge off|saves|orders] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies] [--ignore-recently-viewed|--no-ignore-recently-viewed]")
 		if !ok {
 			return err
 		}
@@ -173,6 +174,11 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
                          response. Exact names, or name* for a prefix;
                          session-looking names are refused (replaces the list).
   --no-tracking-cookies  clear the extra tracking-cookie list
+  --ignore-recently-viewed  micro: WooCommerce's woocommerce_recently_viewed (its "Recently viewed
+                         products" widget sets it on every product page) keeps no page out. The price:
+                         the widget is empty in stored pages, and what a visitor sees on
+                         them does not go on their list. Not for a wildcard
+  --no-ignore-recently-viewed  back to the default: such a page is each visitor's own
 
 Scope: admin tokens manage any host; scoped (cPanel) tokens manage only their
 own vhosts. purge --all is admin only.`)
@@ -401,7 +407,9 @@ func runSiteCacheHistory(baseURL string, args []string) error {
 		fmt.Fprintln(w, "COOKIE\tHOW\tPAGES\tTRACKING COOKIE?")
 		for _, c := range r.Cookies {
 			may := "no: " + c.WhyNot
-			if c.Listed {
+			if c.Setting != "" {
+				may = c.WhyNot
+			} else if c.Listed {
 				may = "listed now"
 			} else if c.Ignore != "" {
 				may = c.Ignore + ", if it is of ads or statistics"
@@ -609,6 +617,11 @@ func parseSiteCacheSetFlags(host string, flags []string) (SiteCachePatch, error)
 				return SiteCachePatch{}, err
 			}
 			p.StrictCookies = boolPtrCLI(name == "--strict-cookies")
+		case "--ignore-recently-viewed", "--no-ignore-recently-viewed":
+			if err := noValue(); err != nil {
+				return SiteCachePatch{}, err
+			}
+			p.IgnoreViewed = boolPtrCLI(name == "--ignore-recently-viewed")
 		case "--auth-cookies":
 			v, err := takeVal()
 			if err != nil {

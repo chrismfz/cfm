@@ -39,17 +39,27 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **The rules that throttle are counted by cfm-edge itself** (traffic rules with `throttle` / `throttle_total`, `cfm bots throttle`), the
   edge's Lua only where cfm-edge cannot. A window now opens with a client's first request. A forced unblock no longer clears a
   throttle, which ends by itself within 10 seconds. **Needs the cfm-edge released with this: upgrade cfm-edge first, or both together.**
+- **WAF rule 444 (logonly) also reads a form's text decoded**, tags `FORM_…`. None of the WAF changes needs a new cfm-edge; with it they cost a large body less.
 
 ### Added
 - **cfm-edge has the addresses CFM leaves alone and the trusted proxies' ranges** in the daemon's file of edge tables, and answers for them next to
   the Lua, which still decides. `cfm edge tables` counts both, `cfm edge tables find <address>` says whether an address is on
   either and by which entry, and `edge_health` `native-tables` warns when the two do not agree (`docs/edge-health.md`).
+- **WAF rules 445 and 446 (logonly): template injection.** An expression that makes a template engine run code (Twig, Smarty, Jinja,
+  FreeMarker, ERB and others) or a server-side include: 445 in the path or the query, 446 in a POST body (`WAF_SSTI:EXPR`, `WAF_SSTI_BODY:EXPR`). A week of access
+  logs of five nodes had one scanner's requests and no visitor's.
+- **WAF rule 605 reads the path too (logonly):** a line end and a response's header there is `WAF_CRLF:CRLF_PATH`. What it says of the
+  query and the body is unchanged.
 - **Site Cache: which sites would gain from the page cache.** cfm-admin's Site Cache page lists the sites without it by the server time that
   copies would save, over the last 24 hours (`cfm webtop site-cache candidates`, MCP `site_cache_candidates`). The numbers are an upper bound, for the
   log does not say which cookies a visitor has.
 - **Site Cache: a trial.** "Start a trial" (`cfm webtop site-cache trial <vhost>`) judges a site's pages by the real rules, stores none and changes
   nothing for its visitors. It says how many would have been copies, which cookies kept the others out and what to do about each
   (`docs/site-cache-runbook.md` §7a). **It needs the cfm-edge released with this**: with an older one the daemon starts none.
+- **Site Cache: a shop can ignore WooCommerce's "recently viewed" cookie**, which that widget sets on every product page and so keeps all of them
+  out of the page cache. Off for every site; one site at a time in cfm-admin or with `--ignore-recently-viewed`. The site is not sent the cookie for
+  a stored page, so nobody gets another visitor's list. **The price: the widget is empty in stored pages, and what a visitor sees on them does not go on their list.** Carts and logins
+  stay out as ever (`docs/site-cache-runbook.md` §3). **It needs the cfm-edge released with this**: with an older one the daemon refuses it.
 
 ### Security
 

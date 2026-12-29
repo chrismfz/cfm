@@ -15,6 +15,9 @@ const (
 	siteCacheTopCookies  = 12 // names a site's row gives
 	siteCacheCookieOther = "other"
 
+	// WooCommerce's list for its "Recently viewed products" widget (SiteCacheEntry.IgnoreViewed).
+	siteCacheViewedCookie = "woocommerce_recently_viewed"
+
 	// How a cookie keeps a page out.
 	siteCacheCookieAuth   = "auth"   // sent by the visitor: a session's, a login's, a cart's or one that changes the page
 	siteCacheCookieStrict = "strict" // sent by the visitor, on a site with strict cookies
@@ -31,6 +34,8 @@ type SiteCacheCookieRow struct {
 	Ignore string `json:"ignore,omitempty"`
 	Listed bool   `json:"listed,omitempty"`
 	WhyNot string `json:"why_not,omitempty"`
+	// Setting: the switch of the site's policy that lets such pages in instead (ignore_recently_viewed); WhyNot has its price.
+	Setting string `json:"setting,omitempty"`
 }
 
 // siteCacheCookieKey is rec's cookie as a bucket counts it ("" for none): how, ":" and the name. cut: the edge
@@ -185,7 +190,7 @@ func siteCacheCookieRows(m map[string]int) (rows []SiteCacheCookieRow, other int
 // ignorable says what the site's tracking-cookie list can do about the cookie, by the policy it has now. The entry
 // is one that saving the list takes (normalizeTrackingCookieNames) and the edge acts on (cfm-edge's cfm_cache).
 func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
-	r.Ignore, r.Listed, r.WhyNot = "", false, ""
+	r.Ignore, r.Listed, r.WhyNot, r.Setting = "", false, "", ""
 	entry := r.Cookie
 	for _, p := range []string{"__host-", "__secure-"} { // (the edge strips it)
 		if r.How != siteCacheCookieAuth && strings.HasPrefix(siteCacheASCIILower(entry), p) {
@@ -197,6 +202,13 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 	switch {
 	case !e.Micro.Enabled:
 		r.WhyNot = "the site's page cache is off"
+	case r.Cookie == siteCacheViewedCookie && e.IgnoreViewed:
+		r.WhyNot = "the site ignores it now"
+	case r.Cookie == siteCacheViewedCookie && siteCacheAuthHas(e.AuthCookies, siteCacheViewedCookie):
+		r.WhyNot = "it is on the site's auth cookies"
+	case r.Cookie == siteCacheViewedCookie && !strings.HasPrefix(e.Host, "*."):
+		r.Setting = "ignore_recently_viewed"
+		r.WhyNot = "WooCommerce's \"Recently viewed\" widget: the site can ignore it (--ignore-recently-viewed), and the widget is then empty in stored pages"
 	case r.How == siteCacheCookieStrict && !e.StrictCookies:
 		r.WhyNot = "strict cookies are off now: it keeps no page out any more"
 	case r.How == siteCacheCookieSet && strings.HasPrefix(entry, siteCacheConsentPrefix):
@@ -249,6 +261,11 @@ func siteCacheEdgeCookieName(s string) string {
 		}
 	}
 	return s
+}
+
+// siteCacheAuthHas: whether a site's auth cookies hold name, as the edge compares them.
+func siteCacheAuthHas(auth []string, name string) bool {
+	return slices.ContainsFunc(auth, func(a string) bool { return siteCacheEdgeCookieName(a) == name })
 }
 
 // siteCacheTracks: whether list has name, itself or by a prefix.
