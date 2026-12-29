@@ -33,6 +33,7 @@ func TestMain(m *testing.M) {
 	ChallengeFlowPath = dir + "/challenge_flow.json"
 	VhostVolumePath = dir + "/vhost_volume.json.gz"
 	SiteCacheHistoryPath = dir + "/site_cache_history.json.gz"
+	SiteCacheGainPath = dir + "/site_cache_gain.json.gz"
 	// The pixel's restart gate (pixelSince) would read every test's missing
 	// fetch as unknown; TestPixel_RestartGate covers it.
 	pixelSince = time.Time{}

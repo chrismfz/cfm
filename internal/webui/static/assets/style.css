@@ -1420,3 +1420,14 @@ code.au-text { font-size: .82em; white-space: pre-wrap; }
 .gr-members-head h3 { margin: 0; }
 .gr-members { max-height: 16rem; overflow: auto; font-size: .8rem; background: var(--bg); border: 1px solid var(--border-soft); border-radius: 6px; padding: .5rem .6rem; margin: .4rem 0 0; white-space: pre; }
 @media (max-width: 640px) { .gr-kv { grid-template-columns: minmax(0, 1fr); } }
+
+/* Site Cache: where the pages of a site on trial went */
+.sc-trial { margin-bottom: 14px; }
+.sc-bar { display: flex; gap: 2px; height: 20px; border-radius: 5px; overflow: hidden; margin: 6px 0; }
+.sc-bar i { flex: 0 1 0; }
+.sc-legend span { margin-right: 18px; }
+.sc-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+i.sc-copy { background: var(--ch-3); }
+i.sc-first { background: var(--ch-1); }
+i.sc-cookie { background: var(--ch-2); }
+i.sc-other { background: var(--muted); }

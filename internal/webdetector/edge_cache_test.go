@@ -43,6 +43,8 @@ const edgeParityStore = `[
   "static":{"enabled":false,"recipe":"static_lean"},"micro":{"enabled":false}},
  {"host":"xn--bcher-kva.example","generation":1758585600010,
   "static":{"enabled":true,"recipe":"static_lean","ttl":"1d"},"micro":{"enabled":false}},
+ {"host":"trial.test","generation":1758585600012,"trial_since":"2026-12-30T08:00:00Z",
+  "static":{"enabled":false},"micro":{"enabled":false},"auth_cookies":["my_sess"],"tracking_cookies":["_clck"]},
  {"host":"Upper.Example.NET.","generation":1758585600011,
   "static":{"enabled":true,"recipe":"static_lean"},"micro":{"enabled":false}}
 ]`
@@ -57,6 +59,7 @@ var edgeParityHosts = []string{
 	"off.example.com", "a.off.example.com",
 	"frozen.example.com",
 	"lonely.org", "a.quiet.net", "quiet.net",
+	"trial.test", "www.trial.test",
 	"xn--bcher-kva.example", "upper.example.net", "a.upper.example.net",
 	"[::1]", "[::1]:443", "127.0.0.1", "",
 }
@@ -104,6 +107,8 @@ func TestEdgeCacheFixture(t *testing.T) {
 			if r.Micro != nil {
 				d, _ := parseCacheTTL(r.Micro.TTL)
 				page = fmt.Sprint(int(d.Seconds()))
+			} else if r.Trial {
+				page = fmt.Sprint("trial:", siteCacheGainLife)
 			}
 			gen := r.Generation
 			for _, p := range r.Purged {
@@ -143,12 +148,13 @@ func TestEdgeCacheRows(t *testing.T) {
 		{Host: "a.test", Generation: 5, Static: on, Micro: on, StrictCookies: true, AuthCookies: []string{"cart[id]"}, TrackingCookies: []string{"foo*"}, Purged: []SiteCachePath{{"/x/*", 6}}},
 		{Host: "b.test", Generation: 6, Micro: &CacheTierRow{On: true}},
 		{Host: "c.test", Generation: 7, Micro: &CacheTierRow{On: true, TTL: "9999999999d"}},
+		{Host: "try.test", Generation: 7, Static: on, Trial: true, AuthCookies: []string{"x"}},
 		{Host: "nl.test", Generation: 8, Static: on, Micro: on, AuthCookies: []string{"a\nh evil.test 1 1 5 0"}},
 		{Host: "Upper.test", Generation: 9, Static: on},
 		{Host: "x.test:80", Static: on},
 		{Host: "a.test", Generation: 10, Static: on},
 	})
-	want := "h a.test 5 1 120 1\na cart[id]\nt foo*\np 6 /x/*\nh b.test 6 0 0 0\nh c.test 7 0 9223372036 0\nh nl.test 8 0 - 0\nend 4\n"
+	want := "h a.test 5 1 120 1\na cart[id]\nt foo*\np 6 /x/*\nh b.test 6 0 0 0\nh c.test 7 0 9223372036 0\nh try.test 7 1 3600 0\na x\nm 1\nh nl.test 8 0 - 0\nend 5\n"
 	if string(rows) != want {
 		t.Errorf("rows:\n%s", rows)
 	}

@@ -19,6 +19,8 @@
 //                                              covering *.suffix wildcard (alias: rm)
 //   purge   <vhost> [/path | /start/*] | --all — bump generation (--all is admin-only)
 //   stats   [vhost]                          — per-vhost cache verdict counts
+//   candidates                               — sites without a page cache that would gain, and the trials
+//   trial   <vhost> [on|off]                 — judge a site's pages, store none
 //
 // HTTP goes through internal/clihttp (the sanctioned CLI transport, CLAUDE.md §5).
 
@@ -98,9 +100,13 @@ func runSiteCacheWebTop(baseURL string, args []string) error {
 		return runSiteCacheStats(baseURL, args[1:])
 	case "history":
 		return runSiteCacheHistory(baseURL, args[1:])
+	case "candidates":
+		return runSiteCacheCandidates(baseURL, args[1:])
+	case "trial":
+		return runSiteCacheTrial(baseURL, args[1:])
 	default:
 		printSiteCacheHelp()
-		return fmt.Errorf("unknown site-cache subcommand %q (use list|get|set|off|remove|purge|stats|history)", args[0])
+		return fmt.Errorf("unknown site-cache subcommand %q (use list|get|set|off|remove|purge|stats|history|candidates|trial)", args[0])
 	}
 }
 
@@ -130,6 +136,10 @@ Usage:
   cfm webtop site-cache history [vhost] [--hours N]   what the cache gave: people and bots, what it
                                                       saved, why not (24 h; up to 720 = 30 days); of
                                                       one vhost the cookies that kept pages out, too
+  cfm webtop site-cache candidates                    the sites without a page cache that would gain
+                                                      most, and what the trials say
+  cfm webtop site-cache trial <vhost> [on|off]        judge a site's pages as if its page cache were on;
+                                                      nothing is stored (off: end it)
 
 set flags (set changes ONLY the flags you pass; the rest of the policy is kept;
 turning static on, or re-enabling micro, starts the vhost from an empty cache):
@@ -202,7 +212,7 @@ func runSiteCacheList(baseURL string) error {
 	fmt.Fprintln(w, "VHOST\tSTATIC\tMICRO\tGEN\tUPDATED")
 	for _, e := range payload.Rows {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n",
-			e.Host, siteCacheTierCLI(e.Static), siteCacheTierCLI(e.Micro), e.Generation,
+			e.Host, siteCacheTierCLI(e.Static), siteCacheMicroCLI(e), e.Generation,
 			e.UpdatedAt.Format("2006-01-02 15:04"))
 	}
 	return w.Flush()
@@ -221,6 +231,88 @@ func siteCacheSwitchesLine(sw *SiteCacheSwitches) string {
 	default:
 		return "Node: MICRO_CACHE_ENFORCE = 1, the micro tier of an armed vhost is enforced."
 	}
+}
+
+func siteCacheMicroCLI(e SiteCacheEntry) string {
+	if e.TrialSince != nil {
+		return "on trial"
+	}
+	return siteCacheTierCLI(e.Micro)
+}
+
+func runSiteCacheTrial(baseURL string, args []string) error {
+	const usage = "usage: cfm webtop site-cache trial <vhost> [on|off]"
+	if len(args) == 0 || len(args) > 2 || len(args) == 2 && args[1] != "on" && args[1] != "off" {
+		return fmt.Errorf(usage)
+	}
+	on := len(args) == 1 || args[1] == "on"
+	host, ok, err := cliHostArg(args[0], usage)
+	if !ok {
+		return err
+	}
+	e, err := postSiteCachePatch(baseURL, SiteCachePatch{Host: host, Trial: &on}, "site-cache trial")
+	if err != nil {
+		return err
+	}
+	if on {
+		fmt.Printf("✓ %s is on trial: its pages are judged, none is stored. See: cfm webtop site-cache candidates\n", e.Host)
+	} else {
+		fmt.Printf("✓ the trial of %s is over\n", e.Host)
+	}
+	return nil
+}
+
+func runSiteCacheCandidates(baseURL string, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("usage: cfm webtop site-cache candidates")
+	}
+	resp, err := clihttp.Get(strings.TrimRight(baseURL, "/") + "/api/v1/site-cache/candidates")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("site-cache candidates HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var payload struct {
+		Hours int                  `json:"hours"`
+		Rows  []SiteCacheCandidate `json:"rows"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return fmt.Errorf("site-cache candidates: server returned non-JSON (%d bytes)", len(body))
+	}
+	pct := func(n, all int) string {
+		if all == 0 {
+			return "-"
+		}
+		return fmt.Sprintf("%.0f%%", 100*float64(n)/float64(all))
+	}
+	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
+	fmt.Printf("Sites without a page cache, the last %d hours. Could: an upper bound, copies up to 1 h old.\n", payload.Hours)
+	fmt.Fprintln(w, "VHOST\tPEOPLE\tCOULD\tBOTS\tCOULD\tLOGGED IN\tA PAGE TAKES\tTIME SAVED")
+	for _, r := range payload.Rows {
+		if r.Trial == nil {
+			fmt.Fprintf(w, "%s\t%d\t%s\t%d\t%s\t%s\t%.1fs\t%.0fs\n", r.Host, r.People, pct(r.PeopleCould, r.People), r.Bots, pct(r.BotsCould, r.Bots),
+				pct(r.LoggedIn, r.People), float64(r.AvgMS)/1000, r.SavedSeconds)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, r := range payload.Rows {
+		t := r.Trial
+		if t == nil {
+			continue
+		}
+		all := t.Copies + t.First + t.Cookie + t.Other
+		fmt.Printf("\n%s, on trial since %s: of %d pages of people %s a copy, %s the first request, %s kept out by a cookie, %s by another reason. %.0fs saved. If the site stopped giving everyone a session, or a cookie it can do without: up to %s a copy.\n",
+			r.Host, t.Since.Local().Format("2006-01-02 15:04"), all, pct(t.Copies, all), pct(t.First, all), pct(t.Cookie, all), pct(t.Other, all), t.SavedSeconds, pct(t.Copies+t.Freed, all))
+		for _, c := range t.Cookies {
+			fmt.Printf("  %s (%s): %d pages\n", c.Cookie, c.How, c.Pages)
+		}
+	}
+	return nil
 }
 
 func siteCacheTierCLI(t SiteCacheTier) string {

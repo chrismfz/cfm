@@ -1094,6 +1094,21 @@ keep it strict and mutation-test any change. In short:
 
 ---
 
+### 11.1 Candidates and trials (2026-12-30)
+
+Until then a site without the page cache had no numbers, and which one to turn on was a guess. `site_cache_gain.go` counts two things apart:
+- **from the log line, for every site**: pages asked for, and how many of them had their URL asked for less than an hour before. No cookies in
+  it, so an upper bound. URLs are kept as hashes with a random seed, in memory, for two hours; the numbers by the hour, for 24, in
+  `/var/lib/cfm/site_cache_gain.json.gz`.
+- **a trial** (`trial_since` in the policy, `m 1` in the edge's file): cfm-edge judges by the rules and never says yes (`trial` in its place), the Lua asks
+  it about the answer too, and both words go in the log line that was there (`mwhy=`, `cy`, `cn`). Judging every site all the time was the
+  alternative: it costs each request a question for numbers nobody reads.
+
+**Decided (operator, 2026-12-30): the lifetime stays low.** A longer limit than 24 h was measured (two nodes, 8 days: 24 h serves 71 and 80 % of people's
+repeatable pages, 7 days 89 and 87 %) and turned down: old pages are what an owner notices, and WordPress' form codes end in 12 to 24 h. The gain is in going from
+seconds to an hour (18 to 38 %, 30 to 59 %), and in turning it on for more sites. The size limits (5 MB, 10 MB) refused under 60 requests
+in a day on 8 nodes: they stay.
+
 ## 14. As shipped, decisions, open items
 
 **As shipped (Sep–Oct 2026, small PRs):** (1) store + API + CLI + scope;

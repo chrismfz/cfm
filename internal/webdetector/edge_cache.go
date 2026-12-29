@@ -54,7 +54,7 @@ var edgeCache edgeCacheState
 
 // edgeCacheRows is the file but for its first line, and what has no form in it. A line's
 // letters: h a host, a its session cookies, t its tracking cookies, p its purged paths,
-// o how long an old page may still be given, v its pages' own version. cfm-edge caches nothing for
+// o how long an old page may still be given, v its pages' own version, m its pages are on trial. cfm-edge caches nothing for
 // a host with a letter it does not know, so a new kind of limit needs only a new letter.
 func edgeCacheRows(rows []CachePolicyRow) (out []byte, left []string) {
 	var b bytes.Buffer
@@ -77,6 +77,8 @@ func edgeCacheRows(rows []CachePolicyRow) (out []byte, left []string) {
 				ttl = math.MaxInt64
 			}
 			page = strconv.FormatInt(int64(ttl/time.Second), 10)
+		} else if r.Trial {
+			page = strconv.Itoa(siteCacheGainLife)
 		}
 		if r.StrictCookies {
 			strict = 1
@@ -98,6 +100,8 @@ func edgeCacheRows(rows []CachePolicyRow) (out []byte, left []string) {
 			if r.PageGeneration > 0 {
 				fmt.Fprintf(&names, "v %d\n", r.PageGeneration)
 			}
+		} else if r.Trial { // (a cfm-edge that does not know the letter caches nothing for the host)
+			names.WriteString("m 1\n")
 		}
 		for _, p := range r.Purged {
 			fmt.Fprintf(&names, "p %d %s\n", p.Generation, p.Path)

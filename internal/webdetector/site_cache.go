@@ -120,6 +120,10 @@ type SiteCacheTier struct {
 // siteCacheArmed reports whether an entry has at least one tier on.
 func siteCacheArmed(e SiteCacheEntry) bool { return e.Static.Enabled || e.Micro.Enabled }
 
+// siteCacheSaid reports whether the edge is told of an entry for its own sake: a tier is on, or its pages
+// are on trial.
+func siteCacheSaid(e SiteCacheEntry) bool { return siteCacheArmed(e) || e.TrialSince != nil }
+
 // siteCacheMinGeneration / siteCacheMaxGeneration bound a generation. Below
 // the floor (1e12 ms = 2001-09-09) is a LEGACY value: stores written before
 // generations were wall-clock ms counted every policy from 0, so an exact host
@@ -205,9 +209,13 @@ type SiteCacheEntry struct {
 	AutoPurge string `json:"auto_purge,omitempty"`
 	// Purged: the paths purged apart from the site, with their versions
 	// (site_cache_purge.go).
-	Purged    []SiteCachePath `json:"purged,omitempty"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
+	Purged []SiteCachePath `json:"purged,omitempty"`
+	// TrialSince: the site's pages are on trial since then (site_cache_gain.go): the edge judges them as if
+	// the page cache were on and stores none. Never with Micro on. An entry made for a trial alone has it
+	// equal to CreatedAt, and goes with it.
+	TrialSince *time.Time `json:"trial_since,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 	// A NEW field must be `omitempty`, with its zero value meaning the old
 	// behaviour: load freezes any row with a field it does not know (see
 	// siteCacheStore.frozen), so a field an older build would see on every
@@ -246,6 +254,7 @@ type siteCacheStore struct {
 type siteCacheDecided struct {
 	host          string // of the row; "" none
 	static, micro bool
+	trial         int64 // since when, Unix ms; 0: none
 }
 
 // siteCacheFrozenRow is one stored row this build could not load; host is its
@@ -286,6 +295,8 @@ type SiteCachePatch struct {
 	// Preset sets the page tier, its times and AutoPurge at once
 	// (siteCachePresets); what else the patch says wins.
 	Preset string `json:"preset,omitempty"`
+	// Trial starts or ends a trial of the site's pages (SiteCacheEntry.TrialSince).
+	Trial *bool `json:"trial,omitempty"`
 }
 
 func applySiteCacheTierPatch(t *SiteCacheTier, p *SiteCacheTierPatch) {
@@ -757,6 +768,11 @@ func (s *siteCacheStore) normalizeEntry(in SiteCacheEntry) (SiteCacheEntry, erro
 	if r.AutoPurge, err = siteCacheAutoPurge(r.AutoPurge); err != nil {
 		return SiteCacheEntry{}, err
 	}
+	if r.Micro.Enabled { // the real thing ends it
+		r.TrialSince = nil
+	} else if r.TrialSince != nil && strings.HasPrefix(h, "*.") {
+		return SiteCacheEntry{}, errors.New("a trial is of one site, not of a wildcard")
+	}
 	if r.AutoPurge != "" && strings.HasPrefix(h, "*.") {
 		return SiteCacheEntry{}, errors.New("auto_purge is not for a wildcard: a change of one site would empty them all")
 	}
@@ -811,7 +827,7 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 	if !existed {
 		merged = SiteCacheEntry{Host: h}
 		if s.hasFrozenLocked(h) && ((p.Static != nil && p.Static.Enabled != nil && *p.Static.Enabled) ||
-			(p.Micro != nil && p.Micro.Enabled != nil && *p.Micro.Enabled)) {
+			(p.Micro != nil && p.Micro.Enabled != nil && *p.Micro.Enabled) || p.Trial != nil && *p.Trial) {
 			// The host has a stored policy this build cannot load: merging onto
 			// an empty one would silently drop that policy's settings (its
 			// cookie rails first). Only an explicit off is allowed — it
@@ -841,14 +857,68 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 			merged.AutoPurge = siteCacheAutoSaves
 		}
 	}
-	if !existed && !merged.Static.Enabled && !merged.Micro.Enabled &&
+	ended, err := s.trialLocked(&merged, p, existed)
+	if err != nil {
+		return SiteCacheEntry{}, err
+	} else if ended && merged.CreatedAt.Equal(*s.entries[h].TrialSince) && !siteCacheArmed(merged) {
+		return s.dropTrialLocked(merged)
+	}
+	if !existed && !siteCacheSaid(merged) &&
 		!(siteCacheTierPatchOff(p.Static) && siteCacheTierPatchOff(p.Micro)) {
+		if p.Trial != nil {
+			if o := s.ownerLocked(s.feedEntriesLocked(), h); o != h {
+				return SiteCacheEntry{}, fmt.Errorf("no trial goes by this name: the site's policy is that of %s", o)
+			}
+			return SiteCacheEntry{}, errors.New("there is no trial of this host")
+		}
 		return SiteCacheEntry{}, errors.New("new policy enables no tier: enable static and/or micro with a recipe, or set BOTH tiers off explicitly for an opt-out")
 	}
 	if !existed && scoped {
 		merged.ScopeHosts = []string{h}
 	}
 	return s.setLocked(merged)
+}
+
+// trialLocked starts or ends a trial in e as p says; ended: one that ran is over, and p says nothing of the
+// tiers. Caller holds s.mu.
+func (s *siteCacheStore) trialLocked(e *SiteCacheEntry, p SiteCachePatch, existed bool) (ended bool, err error) {
+	optOut := siteCacheTierPatchOff(p.Static) && siteCacheTierPatchOff(p.Micro)
+	switch {
+	case p.Trial != nil && *p.Trial:
+		if e.Micro.Enabled {
+			return false, errors.New("its page cache is on: there is nothing to try")
+		}
+		if !existed {
+			if o := s.ownerLocked(s.feedEntriesLocked(), e.Host); o != e.Host {
+				return false, fmt.Errorf("the policy of %s covers this host, and one of its own would replace it: try %s", o, o)
+			}
+			for h, w := range s.entries {
+				if strings.HasPrefix(h, "*.") && strings.HasSuffix(e.Host, h[1:]) && siteCacheArmed(w) {
+					return false, fmt.Errorf("the policy of %s covers this host, and one of its own would replace it: give it that first", h)
+				}
+			}
+		}
+		if e.TrialSince == nil {
+			now := time.Now().UTC()
+			e.TrialSince = &now
+		}
+	case e.TrialSince != nil && (p.Trial != nil || optOut):
+		e.TrialSince = nil
+		return !optOut, nil
+	}
+	return false, nil
+}
+
+// dropTrialLocked removes an entry that was made for a trial alone: left behind it would be an opt-out nobody
+// asked for. Returns it as it was, off. Caller holds s.mu.
+func (s *siteCacheStore) dropTrialLocked(e SiteCacheEntry) (SiteCacheEntry, error) {
+	prev := s.entries[e.Host]
+	delete(s.entries, e.Host)
+	if err := s.saveLocked(); err != nil {
+		s.entries[e.Host] = prev
+		return SiteCacheEntry{}, err
+	}
+	return e, nil
 }
 
 // siteCacheTierPatchOff reports whether a tier patch explicitly turns the tier
@@ -903,6 +973,9 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 		// policy gets a generation this host has never used (a remove + re-add
 		// must not bring the old one's cached objects back).
 		norm.CreatedAt = now
+		if norm.TrialSince != nil {
+			norm.TrialSince = &now
+		}
 		s.renewLocked(&norm)
 	}
 	norm.UpdatedAt = now
@@ -1102,6 +1175,7 @@ type CachePolicyRow struct {
 	Generation    int64
 	Static        *CacheTierRow
 	Micro         *CacheTierRow
+	Trial         bool // the pages are judged, none is stored; never with Micro
 	StrictCookies bool
 	AuthCookies   []string
 	// TrackingCookies: the vhost's own tracking cookie names; only with the micro tier on.
@@ -1136,7 +1210,7 @@ func (s *siteCacheStore) PolicyFeed() []CachePolicyRow {
 	}
 	out := make([]CachePolicyRow, 0, len(entries))
 	for _, e := range entries {
-		if !siteCacheArmed(e) && !siteCacheWildcardCovers(armedWild, e.Host) {
+		if !siteCacheSaid(e) && !siteCacheWildcardCovers(armedWild, e.Host) {
 			continue
 		}
 		row := CachePolicyRow{
@@ -1152,6 +1226,8 @@ func (s *siteCacheStore) PolicyFeed() []CachePolicyRow {
 			row.Micro = &CacheTierRow{On: true, Recipe: e.Micro.Recipe, TTL: e.Micro.TTL, Stale: e.Micro.Stale}
 			row.PageGeneration = e.PageGeneration
 			row.TrackingCookies = e.TrackingCookies
+		} else if e.TrialSince != nil {
+			row.Trial, row.TrackingCookies = true, e.TrackingCookies
 		}
 		if siteCacheArmed(e) {
 			row.Purged = e.Purged
@@ -1190,7 +1266,7 @@ func siteCacheTwin(h string) string {
 // feedEntriesLocked's.
 func (s *siteCacheStore) twinLocked(entries map[string]SiteCacheEntry, e SiteCacheEntry) string {
 	t := siteCacheTwin(e.Host)
-	if t == "" || !siteCacheArmed(e) {
+	if t == "" || !siteCacheSaid(e) {
 		return ""
 	}
 	if _, own := entries[t]; own || s.hasFrozenLocked(t) {
@@ -1425,7 +1501,10 @@ func (s *siteCacheStore) policyOf(host string, now time.Time) siteCacheDecided {
 	d, ok := s.decided[host]
 	if !ok {
 		if _, e, found := s.PolicyFor(host); found {
-			d = siteCacheDecided{e.Host, e.Static.Enabled, e.Micro.Enabled}
+			d = siteCacheDecided{host: e.Host, static: e.Static.Enabled, micro: e.Micro.Enabled}
+			if e.TrialSince != nil {
+				d.trial = e.TrialSince.UnixMilli()
+			}
 		}
 		s.decided[strings.Clone(host)] = d // (a key must not pin the log line)
 	}
