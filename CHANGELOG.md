@@ -29,6 +29,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **`native_source` and `uri_scan_len` in `/etc/cfm/cfm_waf_config.lua` do nothing** (the first is named in the edge's log at a
   reload). A rule is switched off by its mode or an exclude.
 
+### Fixed
+- **`cfm webtop site-cache set <vhost> --preset NAME`, or `--auto-purge WHEN`, works on its own**: it answered
+  "nothing to change" unless another flag was given too.
+
 ### Removed
 - **`make waf-corpus` and `make waf-corpus-gotestwaf`**: they ran the labelled corpora through the Lua WAF, which has no rule
   left (`docs/waf.md` "Labelled corpora").
