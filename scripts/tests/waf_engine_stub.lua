@@ -4,7 +4,10 @@
 --   local engine = dofile("scripts/tests/waf_engine_stub.lua")
 --   engine.says({ { 104, "ENV" } })            every request is a hit of 104 from now on
 --   engine.says({ { 410, "PATH", "shell.php" } })   with the bytes it matched
---   engine.says(function(q) … end)             by q.uri, q.query, q.method, q.host, q.headers
+--   engine.says(function(q) … end)             by q.uri, q.query, q.method, q.host, q.body, q.headers;
+--                                              q.budget: how much of the body it was told to read
+--   engine.finds({ { "union select", 301, "SQLI" } })   where the text stands in the path, the query or as
+--                                              much of the body as it may read (%XX and + decoded, lowercase)
 --   engine.gone()                              this cfm-edge has no engine
 local ffi = require("ffi")
 local req = require("cfm_waf_native_request")
@@ -20,7 +23,7 @@ local function ask(_, q, out)
   local list = said
   if type(list) == "function" then
     list = list({ uri = str(q.uri), query = str(q.query), method = str(q.method), host = str(q.host),
-                  headers = headers }) or {}
+                  body = str(q.body), budget = tonumber(q.body_budget), headers = headers }) or {}
   end
   keep = {} -- the strings live as long as the answer
   hit = hit or ffi.new("cfm_waf_hit_t[16]")
@@ -42,6 +45,17 @@ function M.says(list)
     req._set(ask, loaded, function() return nil end)
     M.on = true
   end
+end
+function M.finds(list)
+  local normalize = require("cfm_waf_util").normalize
+  M.says(function(q)
+    local text = normalize(q.uri .. "?" .. q.query .. "&" .. q.body:sub(1, q.budget)):gsub("%+", " ")
+    local out = {}
+    for _, f in ipairs(list) do
+      if text:find(f[1], 1, true) then out[#out + 1] = { unpack(f, 2, 5) } end
+    end
+    return out
+  end)
 end
 function M.gone()
   M.on = false

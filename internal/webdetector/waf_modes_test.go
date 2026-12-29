@@ -158,13 +158,22 @@ func TestWAFModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	lua = append(lua, regexp.MustCompile(`"modes": *\{[^}]*\}`).ReplaceAll(b, nil)...)
+	// or gets them from a check of the engine's (304, 307, 328): what cfm-edge's own tests
+	// recorded that it answers
+	b, err = os.ReadFile("../../scripts/tests/fixtures/waf_native_body.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`\d=(WAF_[A-Z0-9_:]+)`).FindAllSubmatch(b, -1) {
+		lua = append(lua, `"`+string(m[1])+`"`...)
+	}
 	for _, r := range rules {
 		have[r.ID] = true
 		for _, p := range wafModeProblems(r) {
 			t.Errorf("rule %d: %s", r.ID, p)
 		}
 		// a typing error would leave the tag at the rule's mode: every part of it is a
-		// string of the Lua (its detector's, or what cfm_waf.lua adds) or a tag of the file's
+		// string of the Lua (its detector's, or what cfm_waf.lua adds) or a tag of the engine's
 		for tag := range r.Modes {
 			for _, part := range strings.FieldsFunc(tag, func(c rune) bool { return c == '+' || c == ':' }) {
 				if !regexp.MustCompile(`["+:_]` + part + `["+:_]`).Match(lua) {

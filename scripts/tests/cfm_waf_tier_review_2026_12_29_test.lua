@@ -48,6 +48,12 @@ dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
   if who and SECRETS[file] then list[#list + 1] = { 201, who .. "+NO_ACCEPT+NO_REFERER+" .. SECRETS[file], nil, 7 }
   elseif who then list[#list + 1] = { 201, who .. "+NO_ACCEPT+NO_REFERER", nil, 4 } end
   if ua:sub(1, 1) == '"' then list[#list + 1] = { 202, "QUOTED" } end
+  if e.query:find("UNION%20SELECT", 1, true) then list[#list + 1] = { 301, "SQLI" } end
+  if e.query:find("/dev/tcp/", 1, true) then list[#list + 1] = { 322, "BASH_TCP" } end
+  if e.query:find("\1", 1, true) then list[#list + 1] = { 601, "CTRL_CHARS" } end
+  if e.query:find("rentry.co/", 1, true) then list[#list + 1] = { 702, "RENTRY" } end
+  if e.query:find("transfer.sh/", 1, true) then list[#list + 1] = { 702, "TRANSFER_SH" } end
+  if e.body:find("rentry.co", 1, true) then list[#list + 1] = { 702, "RENTRY_BODY" } end
   return list
 end)
 

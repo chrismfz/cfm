@@ -26,6 +26,13 @@ end
 
 local SQLI = "q=1' UNION SELECT user_pass FROM wp_users-- -"
 local FORM = "application/x-www-form-urlencoded"
+-- 301 and 328 have no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge
+H.real_waf()
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.says(function(q)
+  return { q.headers["x-a"] and { 328, "DATE:HDR:x-a" } or q.body:find("UNION SELECT", 1, true) and { 301, "SQLI" },
+           q.headers["x-a"] and q.body:find("UNION SELECT", 1, true) and { 301, "SQLI" } or nil }
+end)
 local function post(t)
   local vars = { http_content_type = t.ct or FORM, http_content_length = t.cl }
   if t.buffered then vars.cfm_body_buffered = "1" end

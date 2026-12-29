@@ -81,6 +81,8 @@ local function run(s, o) return M.evaluate(waf, assert(M.parse(s)), o or opts, 1
 local UA = "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " ..
            "(KHTML, like Gecko) Chrome/120.0 Safari/537.36\r\nAccept: text/html\r\nAccept-Language: en-US,en;q=0.9\r\n"
 
+-- 301 has no Lua: a stand-in for cfm-edge, for what the runner makes of a verdict
+dofile("scripts/tests/waf_engine_stub.lua").finds({ { "union select", 301, "SQLI" } })
 local sqli = run("GET /item?id=1%27%20union%20select%201,2,3--%20 HTTP/1.1\r\nHost: a.example\r\n" .. UA .. "\r\n")
 eq(sqli.outcome, "block", "union select in the query blocks")
 eq(sqli.headline, 301, "as rule 301")

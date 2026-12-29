@@ -21,6 +21,9 @@ local function check(cond, msg)
 end
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
+H.real_waf()
+-- 301 has no Lua: a stand-in for cfm-edge
+dofile("scripts/tests/waf_engine_stub.lua").finds({ { "1' or '1'='1", 301, "SQLI" } })
 local function desc(r)
   return ("ok=%s action=%s up=%s exit=%s rpcs=%s err=%s"):format(tostring(r.ok), tostring(r.action),
     tostring(r.upstream), tostring(r.exited), r.rpcs, tostring(r.err))

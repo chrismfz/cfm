@@ -1487,8 +1487,8 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 		t.Fatalf("%s: no TOGETHER", lua)
 	}
 	groups := regexp.MustCompile(`\{([\d, ]+)\}`).FindAllSubmatch(together[1], -1)
-	if len(groups) != 5 {
-		t.Errorf("TOGETHER: %d groups read, 5 expected", len(groups))
+	if len(groups) != 3 {
+		t.Errorf("TOGETHER: %d groups read, 3 expected", len(groups))
 	}
 	// the rules whose Lua is gone: a disabled one would run nowhere, whatever a node says
 	alone := regexp.MustCompile(`(?ms)^local ALONE = \{(.*?)\}$`).FindSubmatch(b)
@@ -1496,7 +1496,7 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 		t.Fatalf("%s: no ALONE", lua)
 	}
 	gone := regexp.MustCompile(`\[(\d+)\] = true`).FindAllSubmatch(alone[1], -1)
-	if len(gone) < 38 {
+	if len(gone) < 66 {
 		t.Errorf("ALONE: %d rules read", len(gone))
 	}
 	for _, m := range gone {
@@ -1523,8 +1523,9 @@ func TestNativeWAFRules_RequestRules(t *testing.T) {
 	}
 }
 
-// The engine's answers for the rules in waf_native_twins.tsv and waf_native_body.tsv (what
-// the Lua is tested against) are of the rules the fixtures name. The rules that ship
+// The engine's answers for the rules in waf_native_twins.tsv (what the Lua is tested
+// against) and waf_native_body.tsv (what the removed Lua was: cfm-edge's tests hold the
+// engine to them) are of the rules the fixtures name. The rules that ship
 // must be those: otherwise a leg dropped, moved or retagged passes every test
 // here, and only the edge's shadow would say so.
 func TestNativeWAFRules_TheRecordedRules(t *testing.T) {

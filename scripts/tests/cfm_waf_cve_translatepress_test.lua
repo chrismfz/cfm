@@ -278,6 +278,8 @@ check(hit == true and reason == IDS, "defaults: the id walk is attributed to 100
 
 -- A held rule (10019/10020) must not take the headline, and with it the ban
 -- and alert, from an armed one on the same request.
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
+engine.finds({ { "union select", 301, "SQLI" } }) -- it has no Lua
 hit, reason = waf.check(post(AJAX, "", "id=1+UNION+SELECT+user_pass+FROM+wp_users--&action=trp_get_translations_regular&string_ids=%5B1%5D"))
 check(hit == true and reason ~= IDS and tostring(reason):find("^WAF_SQLI") ~= nil,
       "defaults: SQLi with a string_ids decoy stays attributed to the armed SQLi rule (got " .. tostring(reason) .. ")")

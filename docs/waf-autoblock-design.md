@@ -419,8 +419,8 @@ is held per rule (`RULE_319 = 0`): the 403 stops the request, and a ban would
 land on a home address that does not come back. Its family
 (`SQLI_UNION_VARIANT`) is armed by the block rule; the hold is what keeps it
 from banning. 319 was step 21bb, ahead of the armed CVE and upload rules; it
-now runs in the late group, before 303 (`cfm_waf_sqli_gaps_test.lua` pins an
-armed 332, which runs after the old step, keeping the headline). Panel ports:
+now runs in the late group, before 303 (`cfm_waf_engine_alone_test.lua` pins that
+the armed ones keep the headline). Panel ports:
 no 319 hit on any of the 9 panel nodes in the same 7 days
 (`waf_rule_detail`), so the panel gate's block adds nothing there today.
 
