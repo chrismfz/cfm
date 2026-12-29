@@ -116,6 +116,17 @@ local at = {}
 for i, id in ipairs(order) do at[id] = at[id] or i end
 check(at[10030] and at[10038] and at[10030] < at[10038], "10030 in front of 10038: " .. table.concat(order, ","))
 
+-- of two held ones, that of the late group (10028) stands where it is found, in front of one that
+-- waited for the group's end (10038)
+local xml = '<!doctype r [<!ENTITY a "b">]><custom_options><extension_attributes><file_info>x</file_info></extension_attributes></custom_options>'
+local _, first, _, _, both = w.check({ uri = "/rest/V1/guest-carts/a/items", raw_uri = "/rest/V1/guest-carts/a/items",
+  args = "", method = "POST", host = "t.example", ip = "192.0.2.1", cookie = "", body = xml,
+  headers = { ["user-agent"] = "Mozilla/5.0", accept = "*/*", ["accept-language"] = "el", ["content-type"] = "text/xml",
+    ["content-length"] = tostring(#xml) } })
+order = {}
+for _, h in ipairs(both or {}) do order[#order + 1] = h.waf_rule_id end
+check(table.concat(order, ",") == "10028,10038", "10028 in front of 10038: " .. table.concat(order, ",") .. " " .. tostring(first))
+
 -- a rule that ships disabled does nothing here, whatever the engine finds, and what the operator
 -- switches on does (the engine itself runs none that is disabled in its file)
 local off = {}

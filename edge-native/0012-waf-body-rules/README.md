@@ -116,7 +116,7 @@ WAF does not read (the panel ports, one too large) is none of theirs, as before.
    first**: without them they are globals of the worker, and one request is read with another's answer.
 3. `cfm.fragments.lua`: the parsed facts go into `waf_ctx.body_facts`.
 4. In `cfm_waf_native_request.lua`: the ids out of `ALONE`, and 418 to 420's lines back.
-5. The tests: `original/tests/`, and the lines that
+5. The tests: `original/tests/`, `internal/detectors/takeover/parity_test.go` of `a93a98f1`, and the lines that
    `git show <the commit that wrote this entry> -- scripts internal` takes out
    (`cfm_waf_body_facts_test.lua` reads cfm-edge's `modules/cfm_body/tests/fixtures/rule419.txt`, which stood here as
    `scripts/tests/fixtures/rule419.txt`). cfm-edge compares with a frozen copy

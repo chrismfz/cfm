@@ -635,11 +635,6 @@ end
     end
   end
 
-  -- The late group starts here: every armed block family has run, so a held block is
-  -- recorded where it is found from now on. Those that came before it are at the group's end
-  -- (record_held()).
-  st.late = true
-
 -- ===== 415 (line 3873)
   do
     local mode = rule_mode(CFG.rule_upload_content_deep, "logonly")

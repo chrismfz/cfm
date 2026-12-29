@@ -3035,6 +3035,10 @@ local function check_impl(ctx, st)
          RULE_IDS.rule_php_file_body) then goto done end
   end
 
+  -- The late group starts here: every armed block family has run, so a held block is
+  -- recorded where it is found from now on. Those that came before it are at the group's end
+  -- (record_held()).
+  st.late = true
   -- ── CVE-2026-19632 TranslatePress unauth account takeover (10018-10020) ──
   -- Placed after every armed block-tier family, next to traversal, for the
   -- same reason: 10019 and 10020 block at the edge but their autoblock is

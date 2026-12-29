@@ -345,9 +345,9 @@ func parseFilePart(t string) (filePart, bool) {
 	return fp, true
 }
 
-// scriptExt is what a web server runs, by an uploaded file's extension. It
-// mirrors cfm_waf_detectors.lua BF_SCRIPT_EXT (cfm-edge's magic.rs ext_group
-// Script); TestScriptExtLuaParity pins the two.
+// scriptExt is what a web server runs, by an uploaded file's extension: the list of
+// WAF rule 419, which is cfm-edge's (modules/cfm_body/src/magic.rs, ext_group Script). Its
+// `make test-rust` reads this one and fails where they differ.
 var scriptExt = map[string]bool{
 	"php": true, "php2": true, "php3": true, "php4": true, "php5": true, "php6": true,
 	"php7": true, "php8": true, "phtml": true, "pht": true, "phps": true, "phar": true,
