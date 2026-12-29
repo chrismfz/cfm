@@ -492,10 +492,6 @@ local function challenge_state()
     return sh
 end
 
-local function ttl_key(ip, host)
-    return "panel_ok|" .. tostring(ip or "-") .. "|" .. tostring(host or "-")
-end
-
 local function cooldown_key(ip, host)
     return "panel_cooldown|" .. tostring(ip or "-") .. "|" .. tostring(host or "-")
 end
@@ -540,30 +536,6 @@ local function mark_challenge_issued(ip, host, cooldown_ttl)
     if not sh then return end
 
     sh:set(cooldown_key(ip, host), 1, ttl)
-end
-
-local function mark_passed(ip, host, ok_ttl)
-    local ttl = tonumber(ok_ttl or 0) or 0
-    if ttl <= 0 then return end
-
-    local sh = challenge_state()
-    if not sh then return end
-
-    sh:set(ttl_key(ip, host), 1, ttl)
-end
-
-local function has_bypass_ttl(ip, host)
-    local sh = challenge_state()
-    if not sh then return false end
-
-    return sh:get(ttl_key(ip, host)) ~= nil
-end
-
-local function cooldown_active(ip, host)
-    local sh = challenge_state()
-    if not sh then return false end
-
-    return sh:get(cooldown_key(ip, host)) ~= nil
 end
 
 local decision_uri = "/__cfm_panel_decide"
