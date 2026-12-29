@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -144,10 +145,17 @@ func (s *siteCacheGainStore) key(parts ...string) uint64 {
 	return h.Sum64()
 }
 
+// siteCacheGainPanel: the first labels of cPanel's own names, which cfm-edge never caches (its cfm_cache, panel_host;
+// TestSiteCacheGainPanelNames holds the two together).
+var siteCacheGainPanel = []string{"cpanel", "whm", "webmail", "webdisk", "mail", "autodiscover", "autoconfig", "cpcalendars", "cpcontacts"}
+
 // siteCacheGainName is a request host's site, x for www.x; "" for one that is no site's.
 func siteCacheGainName(host string) string {
 	h := siteCacheEdgeNormalizeHost(host)
 	if len(h) > maxSiteCacheHostLen || !strings.Contains(h, ".") || net.ParseIP(h) != nil || siteCacheHostError(h) != nil {
+		return ""
+	}
+	if label, _, _ := strings.Cut(h, "."); slices.Contains(siteCacheGainPanel, label) {
 		return ""
 	}
 	if bare := siteCacheTwin(h); strings.HasPrefix(h, "www.") && bare != "" {
@@ -223,7 +231,7 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 	}
 	s := &siteCacheGains
 	client := s.key(site, ipkey.Client(rec.IP), rec.UA)
-	url := s.key(site, rec.URI)
+	url := s.key(siteCacheEdgeNormalizeHost(rec.Host), rec.URI) // (x and www.x never share a copy: $host is in the key)
 	bot, ms := rec.Bypass || volUAExcluded(rec.UA), int64(rec.URT*1000)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -478,67 +486,80 @@ type SiteCacheCandidate struct {
 	Trial        *SiteCacheTrialRow `json:"trial,omitempty"`
 }
 
+// row is the trial for a reader; e is the site's policy.
+func (t *siteCacheTrial) row(e SiteCacheEntry) *SiteCacheTrialRow {
+	r := &SiteCacheTrialRow{Since: *e.TrialSince}
+	if t == nil || t.Since != e.TrialSince.UnixMilli() {
+		return r
+	}
+	r.Copies, r.First, r.Cookie, r.Other, r.Freed, r.Bots, r.BotsCopies = t.Copies, t.First, t.Cookie, t.Other, t.Freed, t.Bots, t.BotsHit
+	r.SavedSeconds, r.FreedSeconds, r.Why = float64(t.SavedMS)/1000, float64(t.FreedMS)/1000, maps.Clone(t.Seen.Pages.Why)
+	r.Cookies, r.CookiesOther = siteCacheCookieRows(t.Seen.Cookies)
+	e.Micro.Enabled = true // what the list could do about a cookie once the page cache is on
+	for i := range r.Cookies {
+		r.Cookies[i].ignorable(e)
+	}
+	return r
+}
+
 // candidates: the trials that run, then the sites that would save most time. A row has the name whose policy decides,
 // if there is one: a trial is started and ended by that name. hostOf names a site without one for the caller, "" for one
 // that is not theirs; may: whether they may act on this very name.
 func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(string) string, may func(string) bool, now time.Time) (rows []SiteCacheCandidate, hours int) {
+	policies := store.List()
 	last := now.Unix() / 3600
 	first := last
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(last)
-	s.dropTrialsLocked(store)
-	counted := map[string]bool{}
-	row := func(site, host string, st *siteCacheGainSite, e SiteCacheEntry) SiteCacheCandidate {
-		r := SiteCacheCandidate{Host: host, Static: e.Static.Enabled}
-		var sum siteCacheGainHour
-		if st != nil {
-			for _, h := range st.Hours {
-				sum.add(*h)
+	sums := map[string]siteCacheGainHour{}
+	trials := map[string]*SiteCacheTrialRow{} // by the policy's host
+	// The log reader waits for this lock: the policies of the sites, which take longer, are looked up after it.
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.pruneLocked(last)
+		s.dropTrialsLocked(store)
+		for site, st := range s.sites {
+			var sum siteCacheGainHour
+			for h, b := range st.Hours {
+				first = min(first, h) // since when there are numbers at all
+				sum.add(*b)
+			}
+			sums[site] = sum
+		}
+		for _, e := range policies {
+			if e.TrialSince != nil && may(e.Host) {
+				trials[e.Host] = s.trials[e.Host].row(e)
 			}
 		}
-		r.People, r.PeopleCould, r.Bots, r.BotsCould, r.LoggedIn = sum.People, sum.PeopleCould, sum.Bots, sum.BotsCould, sum.LoggedIn
+	}()
+	row := func(site, host string, static bool) SiteCacheCandidate {
+		sum := sums[site]
+		r := SiteCacheCandidate{Host: host, Static: static, People: sum.People, PeopleCould: sum.PeopleCould, Bots: sum.Bots, BotsCould: sum.BotsCould,
+			LoggedIn: sum.LoggedIn, SavedSeconds: float64(sum.SavedMS) / 1000}
 		if n := sum.People + sum.Bots; n > 0 {
 			r.AvgMS = sum.MS / int64(n)
 		}
-		r.SavedSeconds = float64(sum.SavedMS) / 1000
-		if e.TrialSince != nil {
-			r.Trial = &SiteCacheTrialRow{Since: *e.TrialSince}
-			if t := s.trials[e.Host]; t != nil {
-				r.Trial = &SiteCacheTrialRow{Since: *e.TrialSince, Copies: t.Copies, First: t.First, Cookie: t.Cookie, Other: t.Other, Freed: t.Freed,
-					Bots: t.Bots, BotsCopies: t.BotsHit, SavedSeconds: float64(t.SavedMS) / 1000, FreedSeconds: float64(t.FreedMS) / 1000, Why: map[string]int{}}
-				for w, n := range t.Seen.Pages.Why {
-					r.Trial.Why[w] = n
-				}
-				r.Trial.Cookies, r.Trial.CookiesOther = siteCacheCookieRows(t.Seen.Cookies)
-				asOn := e // what the list could do about a cookie once the page cache is on
-				asOn.Micro.Enabled = true
-				for i := range r.Trial.Cookies {
-					r.Trial.Cookies[i].ignorable(asOn)
-				}
-			}
-		}
-		counted[site] = true
 		return r
 	}
-	for _, st := range s.sites { // since when there are numbers at all
-		for h := range st.Hours {
-			first = min(first, h)
+	onTrial := map[string]bool{}
+	for _, e := range policies {
+		if t := trials[e.Host]; t != nil {
+			site := siteCacheGainName(e.Host)
+			onTrial[site] = true
+			r := row(site, e.Host, e.Static.Enabled)
+			r.Trial = t
+			rows = append(rows, r)
 		}
 	}
-	for _, e := range store.List() {
-		if e.TrialSince == nil {
-			continue
-		}
-		site := siteCacheGainName(e.Host)
-		if may(e.Host) {
-			rows = append(rows, row(site, e.Host, s.sites[site], e))
-		}
-	}
-	trials := len(rows)
-	for site, st := range s.sites {
+	slices.SortFunc(rows, func(a, b SiteCacheCandidate) int {
+		return cmp.Or(cmp.Compare(b.SavedSeconds, a.SavedSeconds), strings.Compare(a.Host, b.Host))
+	})
+	sites := slices.SortedFunc(maps.Keys(sums), func(a, b string) int {
+		return cmp.Or(cmp.Compare(sums[b].SavedMS, sums[a].SavedMS), strings.Compare(a, b))
+	})
+	for n := 0; n < siteCacheGainRows && len(sites) > 0; sites = sites[1:] {
+		site := sites[0]
 		host := hostOf(site)
-		if host == "" || counted[site] {
+		if host == "" || onTrial[site] || sums[site].People+sums[site].Bots == 0 {
 			continue
 		}
 		_, e, ok := store.PolicyFor(site)
@@ -550,17 +571,8 @@ func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(strin
 				continue
 			}
 		}
-		if r := row(site, host, st, e); r.People+r.Bots > 0 {
-			rows = append(rows, r)
-		}
-	}
-	byGain := func(a, b SiteCacheCandidate) int {
-		return cmp.Or(cmp.Compare(b.SavedSeconds, a.SavedSeconds), strings.Compare(a.Host, b.Host))
-	}
-	slices.SortFunc(rows[:trials], byGain)
-	slices.SortFunc(rows[trials:], byGain)
-	if len(rows) > trials+siteCacheGainRows {
-		rows = rows[:trials+siteCacheGainRows]
+		rows = append(rows, row(site, host, e.Static.Enabled))
+		n++
 	}
 	return rows, int(last-first) + 1
 }

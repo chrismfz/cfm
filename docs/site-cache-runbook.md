@@ -403,7 +403,8 @@ cfm webtop site-cache trial shop.example off
 - The usual find is `PHPSESSID` set on every page. **Never ignore it**: find what opens the session. On the fleet that was PixelYourSite in most
   cases (its settings can turn its session off) and one shop platform. `woocommerce_recently_viewed` comes from WooCommerce's
   "Recently viewed" widget, on product pages.
-- Turning the page cache on ends the trial and keeps the cookie lists. Ending the trial of a site that had no policy leaves none.
+- Turning the page cache on ends the trial and keeps the cookie lists. Ending the trial of a site that had no policy leaves none, and
+  cookie lists set meanwhile go with it.
 - **cfm-edge first.** The daemon starts no trial with one that does not know of them. After a downgrade, though, one from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included. A daemon from before then (a
   downgrade) cannot read the policy of a site on trial either, with the same result: end the trials first.
 - A site is tried by the name that has its policy (`x` or `www.x`); a host that a wildcard's policy covers needs a policy of its own first.

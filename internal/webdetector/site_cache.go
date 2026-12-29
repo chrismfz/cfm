@@ -864,6 +864,12 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 	}
 	if !existed && !siteCacheSaid(merged) &&
 		!(siteCacheTierPatchOff(p.Static) && siteCacheTierPatchOff(p.Micro)) {
+		if p.Trial != nil {
+			if o := s.ownerLocked(s.feedEntriesLocked(), h); o != h {
+				return SiteCacheEntry{}, fmt.Errorf("no trial goes by this name: the site's policy is that of %s", o)
+			}
+			return SiteCacheEntry{}, errors.New("there is no trial of this host")
+		}
 		return SiteCacheEntry{}, errors.New("new policy enables no tier: enable static and/or micro with a recipe, or set BOTH tiers off explicitly for an opt-out")
 	}
 	if !existed && scoped {

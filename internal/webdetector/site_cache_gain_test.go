@@ -129,10 +129,10 @@ func TestSiteCacheGain(t *testing.T) {
 	siteCachePut(t, s, SiteCachePatch{Host: "has.test", Preset: "normal"})
 	siteCachePut(t, s, SiteCachePatch{Host: "out.test", Static: &SiteCacheTierPatch{Enabled: boolp(false)}, Micro: &SiteCacheTierPatch{Enabled: boolp(false)}})
 	const a, b = "192.0.2.1", "192.0.2.2"
-	// off: the first of a URL is the fetch, the next ones could be copies; its www. name is the same site
+	// off: the first of a URL is the fetch, the next ones could be copies; its www. name is the same site, with copies of its own
 	gainLine(t, e, a, "off.test", "/x", gainPerson, "", 200, "2.0", 100)
-	gainLine(t, e, b, "www.off.test", "/x", gainPerson, "", 304, "1.0", 90)
-	gainLine(t, e, b, "off.test", "/x?page=2", gainPerson, "", 200, "1.0", 80)
+	gainLine(t, e, b, "off.test", "/x", gainPerson, "", 304, "1.0", 90)
+	gainLine(t, e, b, "www.off.test", "/x", gainPerson, "", 200, "1.0", 80)
 	gainLine(t, e, b, "off.test", "/x", gainRobot, "", 200, "1.0", 70)
 	// no visitor's pages, and an owner's: seen in the admin before
 	gainLine(t, e, a, "off.test", "/wp-login.php", gainPerson, "", 200, "1.0", 60)
@@ -140,7 +140,7 @@ func TestSiteCacheGain(t *testing.T) {
 	gainLine(t, e, "192.0.2.9", "off.test", "/wp-admin/index.php", gainPerson, "", 200, "1.0", 50)
 	gainLine(t, e, "192.0.2.9", "off.test", "/x", gainPerson, "", 200, "1.0", 40)
 	// not candidates
-	for _, h := range []string{"has.test", "out.test", "192.0.2.7", "nodots", "bad host.test"} {
+	for _, h := range []string{"has.test", "out.test", "192.0.2.7", "nodots", "webmail.off.test", "bad host.test"} {
 		gainLine(t, e, a, h, "/x", gainPerson, "", 200, "9.0", 30)
 	}
 	r := gainAsk(t, e, "")
@@ -392,5 +392,126 @@ func TestSiteCacheFreeable(t *testing.T) {
 		if siteCacheFreeable(key) != want {
 			t.Errorf("%s: %v", key, !want)
 		}
+	}
+}
+
+// cfm-edge says `panel` to these names whatever the policy: no candidates.
+func TestSiteCacheGainPanelNames(t *testing.T) {
+	b, err := os.ReadFile("../../scripts/tests/fixtures/site_cache_cases.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]bool{}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Split(l, "\t"); f[0] == "page" && len(f) == 12 {
+			name := siteCacheGainName(f[5])
+			if f[11] == "panel" {
+				label, _, _ := strings.Cut(strings.ToLower(f[5]), ".")
+				labels[label] = true
+				if name != "" {
+					t.Errorf("%s is a candidate", f[5])
+				}
+			} else if f[11] == "ok" && strings.Contains(f[5], ".") && name == "" {
+				t.Errorf("%s is none", f[5])
+			}
+		}
+	}
+	for _, l := range siteCacheGainPanel {
+		if !labels[l] {
+			t.Errorf("no case says cfm-edge takes %s for the panel's", l)
+		}
+	}
+}
+
+func TestSiteCacheTrialNamesShareNoCopy(t *testing.T) {
+	newGainStore(t)
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	siteCachePut(t, s, SiteCachePatch{Host: "x.test", Trial: boolp(true)})
+	for _, h := range []string{"x.test", "www.x.test"} {
+		gainLine(t, e, "192.0.2.1", h, "/x", gainPerson, `{"cy":"trial"}`, 200, "1.0", 5)
+	}
+	if tr := gainAsk(t, e, "").Rows[0].Trial; tr.Copies != 0 || tr.First != 2 {
+		t.Errorf("%+v", tr)
+	}
+	// a crawler of the bypass list has copies of its own, too
+	rec := LogRec{Host: "x.test", URI: "/x", Method: "get", Status: 200, UpstreamName: "cfm_apache", CacheWhy: "trial", Bypass: true}
+	e.noteSiteCache(&rec)
+	if tr := gainAsk(t, e, "").Rows[0].Trial; tr.Bots != 1 || tr.BotsCopies != 0 {
+		t.Errorf("%+v", tr)
+	}
+	rec.UpstreamName = "cfm_block"
+	e.noteSiteCache(&rec)
+	if tr := gainAsk(t, e, "").Rows[0].Trial; tr.Bots != 1 {
+		t.Error("an answer that is not the site's counts")
+	}
+	if r := gainAsk(t, e, "?host=other.test").Rows; len(r) != 0 {
+		t.Errorf("another's trial: %+v", r)
+	}
+	siteCachePut(t, s, SiteCachePatch{Host: "x.test", Static: &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("static_lean")}})
+	if r := gainAsk(t, e, "").Rows; len(r) != 1 {
+		t.Errorf("one site, two rows: %+v", r)
+	}
+}
+
+// Ending a trial leaves what was there before it, or came during it.
+func TestSiteCacheTrialEnds(t *testing.T) {
+	s := newTestSiteCacheStore(t)
+	off, on := &SiteCacheTierPatch{Enabled: boolp(false)}, &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("static_lean")}
+	end := func(h string) (SiteCacheEntry, bool) {
+		t.Helper()
+		siteCachePut(t, s, SiteCachePatch{Host: h, Trial: boolp(false)})
+		return s.Get(h)
+	}
+	siteCachePut(t, s, SiteCachePatch{Host: "out.test", Static: off, Micro: off})
+	siteCachePut(t, s, SiteCachePatch{Host: "out.test", Trial: boolp(true)})
+	if e, ok := end("out.test"); !ok || e.TrialSince != nil {
+		t.Errorf("an opt-out went with its trial: %v %+v", ok, e)
+	}
+	siteCachePut(t, s, SiteCachePatch{Host: "during.test", Trial: boolp(true)})
+	siteCachePut(t, s, SiteCachePatch{Host: "during.test", Static: on})
+	if e, ok := end("during.test"); !ok || !e.Static.Enabled {
+		t.Errorf("static files turned on during it: %v %+v", ok, e)
+	}
+	siteCachePut(t, s, SiteCachePatch{Host: "x.test", Trial: boolp(true)})
+	for h, why := range map[string]string{"www.x.test": "that of x.test", "none.test": "no trial of this host"} {
+		if _, err := s.Apply(SiteCachePatch{Host: h, Trial: boolp(false)}, false); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v", h, err)
+		}
+	}
+	// the store cannot be written: it still runs
+	if err := os.Mkdir(s.path+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Apply(SiteCachePatch{Host: "x.test", Trial: boolp(false)}, false); err == nil {
+		t.Error("said done")
+	}
+	if e, ok := s.Get("x.test"); !ok || e.TrialSince == nil {
+		t.Errorf("not rolled back: %v %+v", ok, e)
+	}
+}
+
+// The daemon's own save and load carry them; old hours go.
+func TestSiteCacheGainKept(t *testing.T) {
+	newGainStore(t)
+	dir := t.TempDir()
+	hist, gain := SiteCacheHistoryPath, SiteCacheGainPath
+	SiteCacheHistoryPath, SiteCacheGainPath = dir+"/h", dir+"/g"
+	t.Cleanup(func() { SiteCacheHistoryPath, SiteCacheGainPath = hist, gain })
+	if _, err := LoadSiteCacheHistory(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix() / 3600
+	siteCacheGains.sites["a.test"] = &siteCacheGainSite{Hours: map[int64]*siteCacheGainHour{now: {People: 1}, now - siteCacheGainHours: {People: 10}, now + 2: {People: 100}}}
+	if err := SaveSiteCacheHistory(); err != nil {
+		t.Fatal(err)
+	}
+	newGainStore(t)
+	if _, err := LoadSiteCacheHistory(); err != nil {
+		t.Fatal(err)
+	}
+	st := siteCacheGains.sites["a.test"]
+	if st == nil || len(st.Hours) != 1 || st.Hours[now].People != 1 {
+		t.Errorf("%+v", st)
 	}
 }
