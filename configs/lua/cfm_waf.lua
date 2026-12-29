@@ -3331,7 +3331,7 @@ local function check_impl(ctx, st)
   if in_body[446] and body_inspect_ok and not legit_archive_upload then
     local mode = rule_mode(CFG.rule_template_injection_body, "logonly")
     if mode ~= "disabled" then
-      record("WAF_SSTI:" .. in_body[446].tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode,
+      record("WAF_SSTI_BODY:" .. in_body[446].tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode,
         RULE_IDS.rule_template_injection_body)
     end
   end

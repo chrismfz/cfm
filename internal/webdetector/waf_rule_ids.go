@@ -323,7 +323,7 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// query, 446 in a body, where who edits templates and code may send one. Arithmetic
 	// (`{{7*7}}`) in the query is 335's.
 	{ID: 445, Name: "rule_template_injection", ReasonFamily: "WAF_SSTI"},
-	{ID: 446, Name: "rule_template_injection_body", ReasonFamily: "WAF_SSTI"},
+	{ID: 446, Name: "rule_template_injection_body", ReasonFamily: "WAF_SSTI_BODY"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},

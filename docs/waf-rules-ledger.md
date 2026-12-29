@@ -64,9 +64,9 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
   leg of 444 goes. 403 and 405 only after them: they score text, and a long script has more of it.
 - **427, 428, 441 to 443:** they read the whole body and only log. The next step up is worth the most of
   all here; it waits for evidence on who sends the hits.
-- **445, 446 (template injection) and 605's `CRLF_PATH`:** new and logonly. Read who sends them, 446 first. Of the kinds
-  the corpora say are missed (`docs/waf.md`, "Labelled corpora"), NoSQL, LDAP and mail commands are open. A rule change has its
-  corpus numbers before the merge (`make waf-corpus` in cfm-edge).
+- **445, 446 (template injection) and 605's `CRLF_PATH`:** new and logonly. Read who sends them, 446 first; before a
+  step up of either, measure again what a hostile body costs it. A rule change has its corpus numbers before the merge
+  (`make waf-corpus` in cfm-edge; `docs/waf.md`, "Labelled corpora").
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 418 on form
   fields on 2027-01-04.
 

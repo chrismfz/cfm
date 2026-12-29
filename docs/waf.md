@@ -1770,7 +1770,7 @@ domain), since the Host is the client's.
 
 **FP evidence:** the access log holds no Content-Type or body; the dropper's
 footprint (a POST over 2 KB to a `*.php` with a `.php` name in its query)
-matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
+matched only one site in 7 days. The burn-in above was the measurement.
 
 **Source: cfm-edge's native engine alone (since 2026-12-29).** The rules on a body's bytes
 have no Lua any more: 401 to 405, 412, 414 to 417, 426, 431, 434 and 436 to 439, and 427, 428 and
@@ -3760,12 +3760,12 @@ template expression that is not a product of two numbers (445 and 446), an absol
 in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
 `scripts/tests/cfm_waf_engine_alone_test.lua` for the tiers.
 
-### Template engines made to run code (445, 446) — `WAF_SSTI`, `logonly`
+### Template engines made to run code (445, 446) — `WAF_SSTI`, `WAF_SSTI_BODY`, `logonly`
 
 Since 2026-12-29. The labelled corpora had said that no rule knows the kind, but for `SSTI_ARITH`'s log line.
 
-- **445** `rule_template_injection`, `EXPR`: in the path or the query, `%XX` decoded twice.
-- **446** `rule_template_injection_body`, `EXPR_BODY`: in the first 32 KB of a POST body: a form's text decoded, a
+- **445** `rule_template_injection`, `WAF_SSTI:EXPR`: in the path or the query, `%XX` decoded twice.
+- **446** `rule_template_injection_body`, `WAF_SSTI_BODY:EXPR`, a family of its own so that a hit of 445 does not keep it out of the log: in the first 32 KB of a POST body: a form's text decoded, a
   multipart form's text fields, or a JSON, XML or text body, JSON's `\u` escapes undone. No uploaded file, and not on the installer and
   code-editor endpoints. Apart, because a visitor's query never has one and an administrator's form may.
 
@@ -3779,10 +3779,12 @@ runs code or reaches what does:
 | FreeMarker, Velocity, Spring's EL | `freemarker.template`, `?new(`, `T(java.…)`, `getRuntime(`, `.forName(` |
 | ERB, Handlebars and others | `system(` or a backtick right behind `<%=`, `constructor.constructor`, `child_process` |
 | server-side includes | `<!--#exec`, `#printenv`, an `#include` of `/etc/…` |
-| 446 only | 335's `{{7*7}}`, which in the query is 335's |
+| 446 only | a product of two numbers, `{{7*7}}`, which in the query is 335's |
 
 A template by itself is none: `{{ user.name }}`, `{% for i in config.items %}`, Elementor's `{{WRAPPER}}`, a script's
-`${config[key]}` or `{exec(s){…}}`, bash's `$((60*60))`, classic ASP's `<!--#include file="../a.asp"-->`, a Java stack trace.
+`${config[key]}` or `{exec(s){…}}`, bash's `$((60*60))`, classic ASP's `<!--#include file="../a.asp"-->`, a Java stack trace, PHP's
+`printf('<%s>')` next to `__CLASS__`, a script's `function run(){exec("bold")}`. What an editor of templates may well send and is one: `{$smarty.version}`,
+an old page's `<!--#echo var=…-->`, a sum such as `{{ 24*7 }}`.
 
 **Measured** over a week of access logs of five nodes, before it was written into the file: 66 requests of one scanner
 (Jinja, Twig, FreeMarker, Spring) and nothing else. **Bodies are logged nowhere**, so read 446's hits first: who saves
