@@ -664,7 +664,7 @@ dereferences as a relative URL; SP Page Builder emits an unquoted
 rule ("one path segment ≥ 800 bytes = stuffed payload") had no notion of a
 template artifact.
 
-**Fix (PR #912):** `detect_long_path_segment` skips when the path contains
+**Fix (PR #912):** rule 102 (then `detect_long_path_segment`) skips when the path contains
 `;base64,` or `data:<type>/<subtype>[,;]` anywhere. Path-wide, because base64
 contains `/` and splits into many segments. Loophole, accepted: prefixing
 `;base64,` suppresses **only** this rule; RCE, traversal, SQLi and the base64
@@ -679,7 +679,7 @@ template can put in HTML that a crawler follows as a URL: inline `data:` URIs,
 **Shape:** a WordPress admin using WPML's translation editor:
 `/wp-admin/edit.php?…&ateJobCreationError=101&jobId=63`.
 
-**Why it tripped:** `detect_xss` used a plain substring find for `onerror=`,
+**Why it tripped:** `detect_xss` (302, then in Lua) used a plain substring find for `onerror=`,
 which sits inside `creati`**`onerror=`**. A real event-handler attribute is
 preceded by a delimiter; the tests only used payloads that had one.
 
@@ -874,7 +874,7 @@ payment notifications a day got a challenge, which a server-to-server POST
 can never solve.
 
 **Why it tripped:** 201 drops its NO_ACCEPT / NO_REFERER penalties on
-machine-style endpoints (`is_machine_style_endpoint`), but two entries could
+machine-style endpoints, but two entries could
 never match: the detector gets the decoded path only, so `/?wc-api=` matched
 nothing, and `/webhook` needed a leading slash (`viva_webhook.php` has none).
 
@@ -886,7 +886,7 @@ path relaxes nothing. Machine-style suppresses only the two +1 header
 penalties; the empty-UA +2, the sensitive-file +4 and the score-99 scanners
 still apply. 30-day check: ~15 non-Viva score-4 hits fleet-wide, none on a
 path the new patterns match, pinned as negatives in
-`scripts/tests/cfm_waf_bad_ua_machine_endpoint_test.lua`.
+cfm-edge's `modules/cfm_waf/tests` (`heads.rs`, `fixtures/line_cfm.tsv`).
 
 **Lesson:** a detector that sees only the decoded path cannot match a query
 pattern; test each allowlist entry against the input the detector really gets.
@@ -1060,7 +1060,7 @@ rejected: written from memory, not the PoC, for a server we don't run. 603
 keeps httpoxy (`Proxy:`) and CVE-2025-24813 (Tomcat partial
 `PUT …/session` + `Content-Range`). Apache mod_dav's `If:` bug
 (CVE-2006-20001) is fixed by an httpd update, not by blocking every WebDAV
-client. Test: `scripts/tests/cfm_waf_header_vulns_test.lua`.
+client. Test: cfm-edge's `modules/cfm_waf/tests/heads.rs`.
 
 **Lesson:** a header's mere presence is a signal only if no legitimate client
 sends it, and a CVE rule must target software the fleet runs.
@@ -1712,7 +1712,8 @@ exclusions first: planned as a separate logonly rule (form fields, JSON string
 values, cookies). **Order:** runs late, beside 330, so a payload that also
 trips an armed block rule keeps that rule's headline.
 
-Tests: `scripts/tests/cfm_waf_php_code_args_test.lua`.
+Tests: `scripts/tests/cfm_waf_php_code_args_test.lua` (416); 332's are cfm-edge's
+(`modules/cfm_waf/tests/query.rs`).
 
 ### Rule 416 — `rule_php_file_body`
 
@@ -2050,16 +2051,13 @@ are not asked as the rules above:
   came. A detector that did not run (its rule `disabled`, or an earlier block rule ended
   the check) is not compared: a hit of the engine is then counted under `not_run`. A
   vhost's exclude and `critical_only` do not keep the detector from running, so those
-  are compared; but an exclude of 604 switches 613 off too.
+  are compared.
 - **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
-  (410 and 413 with the file's name, 201 with its score) and `why=`: the User-Agent (201,
-  202, 411 with the Content-Length, 10023 with the
-  Content-Type), the Content-Type (604, 613), the two lengths (608),
-  the path as it was sent, without the query (103, 10026), where the request
-  came from (530: the Referer and the User-Agent), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10038, 10039, 10042,
+  and `why=`: the User-Agent (10023 with the Content-Type),
+  the path as it was sent, without the query (10026), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10038, 10039, 10042,
   10043, 338, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
   is there.
-  Never the header 308 or 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
+  Never the header 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
   The rules on the query have no `why=`: nginx's own error line ends with the request line.
   Nor do those on the body: nothing of a body is written.
 - **The counts are one line for all of them**, per worker, for each 5 minutes in which it
@@ -2113,16 +2111,19 @@ are not asked as the rules above:
   - A rule at `native` **keeps its Lua** where the engine did not load it or is not there
     to ask (an older cfm-edge), where the node
     reads to another length (`off=`, below), and where one detector answers for several
-    rules and not all of them are at `native`: 312 to 317, 329 and 333, 510 and
+    rules and not all of them are at `native`: 329 and 333, 510 and
     511, 10011 and 10042, 10018 and 10020, 10039 and 10041; of those, one
     that is `nr` brings the detector back for all. Each worker says
     which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids> alone=<ids> not_run=<ids>`.
     With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow. (Not
     the rules without a Lua, next.)
-- **104, 336, 410, 413, 602 and 612 have no Lua any more** (`alone=`, since 2026-12-29;
-  `edge-native/0008-waf-request-rules`). The engine's answer is the only one, on the compared
+- **The rules on a request's path, headers and query have no Lua any more** (`alone=`, since
+  2026-12-29; `edge-native/0008-waf-request-rules` and `0009-waf-query-header-rules`):
+  101 to 104, 201, 202, 302, 306, 308, 310, 312 to 317, 320, 321, 332, 334 to 337, 339, 410,
+  411, 413, 530, 531, 602 to 604, 607 to 609, 612, 613 and 801. The engine's answer is the only one, on the compared
   requests too, and `native_source` does not reach them: switch one off by its mode or an
-  exclude. Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
+  exclude (604's takes 613 with it). They read as far as the engine does (8 KB of a path or a query, 2 KB for the
+  rules on single parameters), whatever `uri_scan_len` and `max_scan_len` are set to. Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
   load one or could not answer, the request passes without that rule: `edge_health` check M
   warns, and a worker that has not all of them says which at its first request (`not_run=`).
   Where the request itself brought that about, rule 614 challenges it. The rest of
@@ -2130,10 +2131,10 @@ are not asked as the rules above:
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
   addresses are Jetpack's (510 to 512). Such
-  hits of the engine are dropped before they are compared. 308 and 321 go through the
+  hits of the engine are dropped before they are compared. 328 goes through the
   headers in no fixed order, so of two that match the two sides may name one each: only
-  that both hit is compared (328's headers the same, but a tag that may challenge never
-  counts as one that stays logonly). 330's hit by someone logged in, on
+  that both hit is compared, but a tag that may challenge never
+  counts as one that stays logonly. 330's hit by someone logged in, on
   a CMS's admin pages or from the site's own pages (`xss_body_own_client`), 333's on WP All
   Import's upload (`is_wp_all_import_upload`) and 701's `ftp://` under `/wp-admin/` are dropped too. For 307 the
   tag ends with `+EXTERNAL` where the entity is from elsewhere, without which its block is
@@ -2153,7 +2154,7 @@ Tokens the engine writes since version 2:
 **A rule for a newer engine is not a fault.** `configs/cfm-waf.rules` may
 carry a rule whose `engine_min` is above the node's engine; the engine leaves
 it out and the Lua decides it (426: within the first 32 KB, the rest is not
-read; 427, 428, 441 to 443, 614 and the six above have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
+read; 427, 428, 441 to 443, 614 and those above have no Lua, and do not run). `cfm edge waf on` and `edge_health` check M
 (`waf-native-rules`, `docs/edge-health.md`) decide that from CFM's own file
 (`internal/edgewaf`), never from the reason the engine prints: every rule with
 `engine_min` at most the engine's must be loaded, any other may be missing.
@@ -3445,8 +3446,10 @@ so the per-IP counting rules (501, 512) cannot fire. The `Host` header, and the
 host the WAF is told about, are `waf-corpus.example` (`--keep-host` uses the
 sample's): the corpus's attacks name an IP literal and its benign samples a
 hostname, so rule 602 would otherwise "detect" the layout (32.0% → 85.7%). **The rules
-without a Lua (104, 336, 410, 413, 602, 612) are not run**, as cfm-edge's engine is not there: the
-report names them, and an attack that only they stop counts as missed. A
+without a Lua are not run** (since 2026-12-29 those on the path, the headers and the query, 38 of them),
+as cfm-edge's engine is not there: the report names them, and an attack that only they stop counts as
+missed. So a detection rate from here says nothing of the edge's any more, and is no number to
+hold against one from before. A
 request with an absolute-form target (`GET http://host/…`) takes its host
 from the target, as nginx does. A file that is not an HTTP/1.x request is
 `parse_error`; leading empty lines are skipped, as nginx skips them.
@@ -4002,7 +4005,7 @@ or PhpRegexScanner), none a legitimate request. BlazeHTTP corpus
 | `EXEC_COMMENT` | 9 | 2 |
 | `SLEEP_SPACE` (added the same day, second read) | 26 | 19 |
 
-**What it matches** (`detect_sqli_shape`, path + query only; the body carries
+**What it matches** (path + query only; the body carries
 SQL consoles and code snippets):
 - `UNION_OPERAND`: `union [all|distinct] [(] select` (also comment-collapsed,
   `unionselect`) whose select list opens with a SQL operand (`null`, a quoted
@@ -4042,7 +4045,7 @@ the same address the same day was seen on 2026-12-21).
 **Not covered:** Acunetix's `'nvOpzp; AND 1=1 OR (<'">…` (a `;` before `and`)
 and anything in a POST body. (`/search/test' AND SLEEP(3)-- ` in a path is
 309's, blocked; the spaced `SLEEP (3)` is `SLEEP_SPACE`.) Tests:
-`scripts/tests/cfm_waf_sqli_shape_test.lua`.
+cfm-edge's `modules/cfm_waf/tests/body.rs`.
 
 ### Probe markers (335) and scanner User-Agents (336) — `WAF_PROBE`, `WAF_SCANNER_UA`, `block`, bans held
 
@@ -4093,7 +4096,7 @@ node in three days: it is not a browser. `Bulid/` was measured and dropped:
 real Huawei browsers send `Bulid/HUAWEI…` and load pages and their assets
 like people (2 298 static files on titan alone).
 
-**What it matches.** 335 (`detect_probe_marker`, path + query):
+**What it matches.** 335 (path + query):
 - `VITE_FS`: `/@fs/` anywhere in the path, `/@fs<drive>:`, or a path that
   starts `/@id/__vite`. A handle such as `/@fsociety` or `/@john/…` is not
   one.
@@ -4141,7 +4144,8 @@ are listed in `also_rule_ids`.
 
 **Not covered:** a canary host written as an IP or a private OAST server, a
 template expression that is not a product of two numbers, an absolute file
-in a POST body. Tests: `scripts/tests/cfm_waf_probe_marker_test.lua`.
+in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
+`scripts/tests/cfm_waf_engine_alone_test.lua` for the tiers.
 
 ### Cloudflare with no client (337) — `WAF_CF_NOCLIENT`, `logonly`
 
