@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.29
+
 ### Removed
 
 - **The Lua of the other 32 WAF rules on a request's path, headers and query** (101 to 103, 201, 202,
@@ -29,8 +33,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   the same. **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run.** A node
   that set `uri_scan_len` or `max_scan_len` in `cfm_waf_config.lua` no longer changes how far they read.
   The way back: `edge-native/0010-waf-query-header-rules`.
-
-## 2026.12.29
 
 ### Removed
 - **The edge's Lua that took a site's `Set-Cookie` for the challenge's cookies out of its answers.**
