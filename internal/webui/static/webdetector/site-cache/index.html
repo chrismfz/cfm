@@ -285,7 +285,7 @@
                 </td>
                 <td :title="scStaticTitle(row)"><span :class="row.staticOn ? 'pill ok' : 'muted'">{{ scStaticText(row) }}</span></td>
                 <td :title="scMicroTitle(row)">
-                  <span :class="row.microOn ? (scMicroMode === 'dryrun' || scCacheOff ? 'pill warn' : 'pill ok') : 'muted'">{{ scMicroText(row) }}</span>
+                  <span :class="row.trial ? 'pill info' : row.microOn ? (scMicroMode === 'dryrun' || scCacheOff ? 'pill warn' : 'pill ok') : 'muted'">{{ scMicroText(row) }}</span>
                   <span class="muted" v-if="row.microOn && scCacheOff"> off</span>
                   <span class="muted" v-else-if="row.microOn && scMicroMode === 'dryrun'"> dry run</span>
                   <span class="muted" v-if="row.microOn && (row.strictCookies || row.authCookies.length || row.trackingCookies.length)"> · cookies</span>
@@ -309,6 +309,59 @@
           </table>
         </div>
         <p class="muted">A policy change or a purge is at the edge in about 2 s.</p>
+      </section>
+
+      <section class="card wide" v-if="shouldShow('site_cache')">
+        <h2>Would gain most</h2>
+        <p class="muted">Sites without the page cache, by the server time that copies could save<span v-if="scGainHours"> (the last {{ scGainHours }} h)</span>.
+          "Up to": if nothing stood in the way, with copies up to 1 h old. The log does not say which cookies a visitor has, so only a
+          <strong>trial</strong> gives the real number: it stores nothing and changes nothing for visitors.</p>
+        <ul class="msg-list errors" v-if="scGainError"><li>{{ scGainError }}</li></ul>
+        <div class="callout warn compact" v-if="scTrials.length && (scCacheOff || scMicroMode === 'dryrun')">
+          <strong>No trial counts now:</strong> the page cache is off on this node (<code>SITE_CACHE</code> / <code>MICRO_CACHE_ENFORCE</code>).</div>
+
+        <div class="mini-card sc-trial" v-for="t in scTrials" :key="t.host">
+          <h3>{{ t.host }} <span class="pill info">on trial, day {{ t.day }}</span></h3>
+          <p class="muted" v-if="!t.judged">No page judged yet: the site had no visitor since the trial began, or the page cache is switched off on this node.</p>
+          <p class="muted" v-else-if="!t.people">No page of people yet. Bots: {{ t.botPct }} % would have been a copy.</p>
+          <template v-else>
+            <p class="muted">Where {{ t.people }} pages of people went<span v-if="!t.enough">: too few to tell much yet</span></p>
+            <div class="sc-bar"><i v-for="p in t.parts" :key="p.key" :class="'sc-' + p.key" :style="{ flexGrow: p.pages }" :title="p.text + ': ' + p.pages"></i></div>
+            <p class="sc-legend"><span v-for="p in t.parts" :key="p.key"><i :class="'sc-' + p.key"></i>{{ p.pct }} % {{ p.text }}</span></p>
+            <p><strong>{{ t.copyPct }} %</strong> would have been a copy, {{ t.saved }} of server time saved since it began.
+              <span v-if="t.freedPct != null">If the site stopped giving everyone a session, or a cookie it can do without: up to <strong>{{ t.freedPct }} %</strong>, {{ t.freed }}.</span>
+              <span class="muted" v-if="t.botPct != null"> Bots: {{ t.botPct }} %.</span></p>
+            <div class="table-wrap" v-if="t.cookies.length">
+              <table>
+                <thead><tr><th>Cookie in the way</th><th>What happened</th><th title="Of people and bots">Pages</th><th>What to do</th></tr></thead>
+                <tbody><tr v-for="c in t.cookies" :key="c.what + c.cookie"><td><code>{{ c.cookie }}</code></td><td>{{ c.what }}</td><td>{{ c.pages }}</td><td>{{ c.advice }}</td></tr></tbody>
+              </table>
+            </div>
+            <p class="muted" v-if="t.why.length">Why pages were kept out: {{ t.why.join(' · ') }}</p>
+          </template>
+          <div class="toolbar">
+            <button class="btn-sm" :disabled="scBusy" @click="turnOnSCTrial(t.host)">Turn the page cache on</button>
+            <button class="btn-quiet btn-sm" :disabled="scBusy" @click="endSCTrial(t.host)">End the trial</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Vhost</th><th>Pages, people</th><th>Could be copies</th><th title="People's and bots' together">Time saved</th><th>A page takes</th><th></th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="c in scCandidates" :key="c.host">
+                <td><code>{{ c.host }}</code></td>
+                <td>{{ c.people }}<span class="muted"> · {{ c.bots }} bots</span></td>
+                <td>{{ c.couldPct == null ? '-' : 'up to ' + c.couldPct + ' %' }}</td>
+                <td>up to {{ c.saved }}</td>
+                <td>{{ c.takes }}</td>
+                <td class="muted">{{ c.note }}</td>
+                <td><button class="btn-quiet btn-sm" :disabled="scBusy" @click="startSCTrial(c.host)">Start a trial</button></td>
+              </tr>
+              <tr v-if="!scCandidates.length"><td colspan="7" class="muted">No numbers yet. They start with the traffic after the upgrade.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section class="card wide" v-if="shouldShow('site_cache')">

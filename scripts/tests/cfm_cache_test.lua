@@ -181,6 +181,28 @@ cache.micro_setcookie_filter(); cache.micro_note()
 eq(asked.answer, before, "another location's answer is not looked at"); eq(next(marks.data), nil, "nor marked")
 answer("MISS", nil, { cfm_cache_gen = "7" }); eq(asked.version, 0, "a key of no page")
 
+-- ---- a site on trial: judged, never let in ------------------------------------------------------
+local function trial(status, answered, more)
+  says.page, says.answer = { 0, 8, 3600, "trial" }, answered
+  request(more)
+  eq(cache.micro_gate(), nil, "a trial goes to no cache location"); eq(ngx.var.cfm_cache_skip, "1", "the gate stays shut")
+  ngx.var.cfm_upstream, ngx.var.upstream_status, asked.answer = "cfm_apache", status, 0
+  cache.micro_setcookie_filter(); cache.micro_note()
+  eq(next(marks.data), nil, "a trial remembers nothing"); eq(done.keep or done.drop or done.old, nil, "nor acts on a copy")
+  return ngx.var.cfm_micro_why
+end
+done = {}
+eq(trial("200", { 1, 8, 3600 }), "trial", "it could be stored")
+eq(asked.version .. " " .. asked.strip, "8 0", "by the policy it was judged by, nothing taken out")
+eq(trial("200", { 0, 8, 3600, "setcookie:PHPSESSID", site = 1 }), "uncacheable:setcookie:PHPSESSID", "it could not")
+eq(#trial("200", { 0, 8, 3600, "setcookie:" .. ("n"):rep(128), site = 1 }), 80, "a long name is cut")
+eq(trial("200", nil), "trial", "not reported: as the request was")
+for _, st in ipairs({ "304", "404", "502, 200" }) do
+  eq(trial(st, { 0, 8, 3600, "status:304" }), "trial", st); eq(asked.answer, 0, st .. ": says nothing of the page")
+end
+says.page = { 0, 8, 3600, "auth:PHPSESSID" }; request(); cache.micro_gate(); ngx.var.upstream_status, asked.answer = "200", 0
+cache.micro_setcookie_filter(); eq(ngx.var.cfm_micro_why, "auth:PHPSESSID", "the visitor's cookie came first"); eq(asked.answer, 0, "not asked")
+
 -- ---- the stamp -------------------------------------------------------------------------------
 local function stamp(more)
   request(more); if ngx.var.http_x_cfm_cache_debug == nil then ngx.var.http_x_cfm_cache_debug = "1" end

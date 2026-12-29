@@ -509,6 +509,9 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
     the same way);
   - the `webdetector` `ClientRepeatPath` (`/var/lib/cfm/client_repeat.bin`, the
     same way);
+  - the `webdetector` `SiteCacheHistoryPath` and `SiteCacheGainPath`
+    (`/var/lib/cfm/site_cache_history.json.gz`, `site_cache_gain.json.gz`, the
+    same way);
   - the edge tables (`/var/lib/cfm/edge-tables.bin`, `internal/edgetables`):
     written by a serving bridge under `defaultStateDir`, so `SetDefaultDirsForTest`
     moves it.
@@ -1042,6 +1045,10 @@ cPanel — every rule here exists because of that. Design + as-built:
   keyspace (`gc<gen>|…`, `ngx.ctx.cfm_micro_class`), so a page stored for a
   crawler never reaches a visitor. `cfm_micro_entry_structure_test.lua` pins
   all three entries.
+- **A trial never stores** (`trial_since`; runbook §7a): cfm-edge answers no to
+  every page of it, `trial` where it would be yes, and the daemon counts
+  (`site_cache_gain.go`). The candidates' own numbers are an upper bound from the
+  log line, which has no cookies: never present them as what a site would get.
 - **Tier A's static recipe/TTL are labels.** The static locations follow the
   origin's Cache-Control/Expires with a 1 h fallback; don't document or
   promise a static TTL the edge doesn't apply. A micro TTL is any from 5 s to

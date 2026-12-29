@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Fixed
+- **Every upload the edge hands to ClamAV is scanned, or has a line that says why not.** Some had an `[upload]` line in `cfm.clam.log` and
+  no result; they are scanned now. Files over 1 MB have a queue and a worker of their own and up to 130 s each, since a large archive of
+  a site's code needs more than a minute; the small ones do not wait for them, and a slow file does not count as "clamd is down". Over 100 MB,
+  which clamd does not look into, is `result=skipped_size` (`docs/clamav.md`).
+- **A queued upload is not removed before its scan** when the queue is more than 10 minutes long, and one that a changed `cfm.conf` drops has its line.
+
 ### Changed
+
+- **Site Cache: visitors of a site with PixelYourSite get stored pages.** The plugin's `pys_start_session` cookie looked like a
+  session's and kept out everyone who carried it. **Needs the next cfm-edge release.** Nothing to set on a site.
 - **The rules that throttle are counted by cfm-edge itself** (traffic rules with `throttle` / `throttle_total`, `cfm bots throttle`), the
   edge's Lua only where cfm-edge cannot. A window now opens with a client's first request. A forced unblock no longer clears a
   throttle, which ends by itself within 10 seconds. **Needs the cfm-edge released with this: upgrade cfm-edge first, or both together.**
@@ -35,6 +45,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   logs of five nodes had one scanner's requests and no visitor's.
 - **WAF rule 605 reads the path too (logonly):** a line end and a response's header there is `WAF_CRLF:CRLF_PATH`. What it says of the
   query and the body is unchanged.
+- **Site Cache: which sites would gain from the page cache.** cfm-admin's Site Cache page lists the sites without it by the server time that
+  copies would save, over the last 24 hours (`cfm webtop site-cache candidates`, MCP `site_cache_candidates`). The numbers are an upper bound, for the
+  log does not say which cookies a visitor has.
+- **Site Cache: a trial.** "Start a trial" (`cfm webtop site-cache trial <vhost>`) judges a site's pages by the real rules, stores none and changes
+  nothing for its visitors. It says how many would have been copies, which cookies kept the others out and what to do about each
+  (`docs/site-cache-runbook.md` §7a). **It needs the cfm-edge released with this**: with an older one the daemon starts none.
+
+### Security
+
+- **Site Cache: a visitor with PixelYourSite's `pys_advanced_form_data` cookie (name, email, phone) always passes by the page cache.**
+  Older versions of the plugin (up to 11.4.1; Pro 12.6.6 does, 12.6.8 does not) print it into the page, and that page could be stored for everyone.
+  **Needs the next cfm-edge release**; until then `cfm webtop site-cache set <vhost> --auth-cookies pys_advanced_form_data` does it for
+  one site (the option replaces the list). It can no longer be listed as a tracking cookie.
 
 ## 2026.12.29
 

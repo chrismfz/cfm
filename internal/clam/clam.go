@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"cfm/internal/enrich"
@@ -61,8 +63,8 @@ type Job struct {
 	FileName    string
 	Reason      string
 	WAF         WAFOutcome // what the edge WAF did with this upload
-	TempCopy    bool   // worker must handle file after scan
-	InfectedDir string // where to move infected evidence
+	TempCopy    bool       // worker must handle file after scan
+	InfectedDir string     // where to move infected evidence
 }
 
 type Manager struct {
@@ -70,9 +72,15 @@ type Manager struct {
 	client  *Client
 	enr     *enrich.Enricher
 	jobs    chan Job
+	large   chan Job // files over largeFile (queue.go)
 	stopCh  chan struct{}
-	started bool
+	started atomic.Bool // set and unset under heldMu, so that nothing is queued after Stop has emptied the queues
 	health  *scanHealth
+
+	heldMu    sync.Mutex
+	held      map[string]int64 // the queued files, by path: their size
+	heldLarge int64            // the bytes of the large ones
+	reserved  int64            // of the large ones being copied (Reserve)
 }
 
 type Enqueuer interface {
@@ -123,6 +131,8 @@ func NewManager(cfg Config) *Manager {
 		cfg:    cfg,
 		client: New(cfg),
 		jobs:   make(chan Job, cfg.QueueSize),
+		large:  make(chan Job, largeQueue),
+		held:   map[string]int64{},
 		stopCh: make(chan struct{}),
 		health: &scanHealth{},
 	}
@@ -203,6 +213,11 @@ func (c *Client) Version() (string, error) {
 }
 
 func (c *Client) ScanFile(path string) (*Result, error) {
+	return c.ScanFileWithin(path, c.cfg.Timeout)
+}
+
+// ScanFileWithin is ScanFile that waits up to d for the answer.
+func (c *Client) ScanFileWithin(path string, d time.Duration) (*Result, error) {
 	path = filepath.Clean(strings.TrimSpace(path))
 	if path == "" {
 		return nil, fmt.Errorf("clam: empty path")
@@ -216,7 +231,7 @@ func (c *Client) ScanFile(path string) (*Result, error) {
 		return nil, fmt.Errorf("clam: %s is a directory, use ScanPath()", path)
 	}
 
-	resp, err := c.cmd("SCAN " + path)
+	resp, err := c.cmdTimeout("SCAN "+path, d)
 	if err != nil {
 		return nil, err
 	}
@@ -284,26 +299,33 @@ func (c *Client) ScanPath(path string) ([]Result, error) {
 }
 
 func (m *Manager) Start() {
-	if m == nil || m.started || !m.client.Enabled() {
+	if m == nil || !m.client.Enabled() || !m.started.CompareAndSwap(false, true) {
 		return
 	}
-	m.started = true
 	for i := 0; i < m.cfg.MaxWorkers; i++ {
-		go m.worker(i + 1)
+		go m.worker(i+1, m.jobs)
 	}
+	go m.worker(0, m.large)
+	go m.sweepLoop()
 	go m.healthLoop()
 }
 
 func (m *Manager) Stop() {
-	if m == nil || !m.started {
+	if m == nil {
+		return
+	}
+	m.heldMu.Lock()
+	was := m.started.Swap(false)
+	m.heldMu.Unlock()
+	if !was {
 		return
 	}
 	close(m.stopCh)
-	m.started = false
+	m.dropQueued()
 }
 
 func (m *Manager) Enqueue(job Job) bool {
-	if m == nil || !m.started {
+	if m == nil {
 		return false
 	}
 
@@ -312,19 +334,22 @@ func (m *Manager) Enqueue(job Job) bool {
 		return false
 	}
 
-	select {
-	case m.jobs <- job:
+	switch m.enqueue(job) {
+	case queued:
 		return true
-	default:
-		m.health.queueDrops.Add(1)
-		logf("[clam] result=queue_full path=%s ip=%s host=%s uri=%s reason=%s",
-			job.Path, job.IP, job.Host, job.URI, job.Reason)
+	case stopped:
+		logf("[clam_scan] result=dropped ip=%s host=%s uri=%s reason=%s why=%q",
+			job.IP, job.Host, job.URI, job.Reason, "the scanner is stopped or restarted")
 		return false
 	}
+	m.health.queueDrops.Add(1)
+	logf("[clam] result=queue_full path=%s ip=%s host=%s uri=%s reason=%s",
+		job.Path, job.IP, job.Host, job.URI, job.Reason)
+	return false
 }
 
 func (m *Manager) Enabled() bool {
-	return m != nil && m.started && m.client.Enabled()
+	return m != nil && m.started.Load() && m.client.Enabled()
 }
 
 func (m *Manager) PendingDir() string {
@@ -341,14 +366,14 @@ func (m *Manager) InfectedDir() string {
 	return m.cfg.InfectedDir
 }
 
-// QueueDepth returns the current number of jobs buffered in the worker
-// channel and its capacity. Both zero when the manager is nil. Cheap
+// QueueDepth returns the current number of jobs buffered in the two queues
+// and their capacity. Both zero when the manager is nil. Cheap
 // snapshot intended for `cfm clam status`; not for hot-path metrics.
 func (m *Manager) QueueDepth() (int, int) {
 	if m == nil || m.jobs == nil {
 		return 0, 0
 	}
-	return len(m.jobs), cap(m.jobs)
+	return len(m.jobs) + len(m.large), cap(m.jobs) + cap(m.large)
 }
 
 func (m *Manager) SetEnricher(e *enrich.Enricher) {
@@ -358,16 +383,17 @@ func (m *Manager) SetEnricher(e *enrich.Enricher) {
 	m.enr = e
 }
 
-func (m *Manager) worker(id int) {
+func (m *Manager) worker(id int, jobs chan Job) {
 	for {
 		select {
 		case <-m.stopCh:
 			return
-		case job, ok := <-m.jobs:
+		case job, ok := <-jobs:
 			if !ok {
 				return
 			}
 			func() {
+				defer m.release(job)
 				defer func() {
 					if rec := recover(); rec != nil {
 						logf("[clam_worker] panic worker=%d path=%s ip=%s host=%s uri=%s err=%v",
@@ -378,6 +404,11 @@ func (m *Manager) worker(id int) {
 			}()
 		}
 	}
+}
+
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (m *Manager) process(job Job) {
@@ -450,7 +481,21 @@ func (m *Manager) process(job Job) {
 		}
 	}
 
-	r, err := m.client.ScanFile(job.Path)
+	began := time.Now()
+	r, err := m.client.ScanFileWithin(job.Path, m.scanTime(fi.Size()))
+	unfinished := fi.Size() > largeFile && err == nil && !r.Infected && time.Since(began) >= clamdStops
+	if unfinished || fi.Size() > largeFile && timedOut(err) {
+		// A large archive that takes too long says nothing of clamd, whom the prober asks
+		// every 10 s: it must not open the breaker, and every other upload with it.
+		m.health.scanErrors.Add(1)
+		countDaily(job.Host, dailyErrors)
+		logf("[clam_scan] result=timeout ip=%s host=%s uri=%s reason=%s bytes=%d after=%s",
+			job.IP, job.Host, job.URI, job.Reason, fi.Size(), time.Since(began).Round(time.Second))
+		if job.TempCopy {
+			_ = os.Remove(job.Path)
+		}
+		return
+	}
 	if err != nil {
 		m.recordScan(false, err.Error())
 		countDaily(job.Host, dailyErrors)

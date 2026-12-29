@@ -437,6 +437,19 @@ page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	x_csrf_y=1			*/*		auth:x_csrf
 page		GET	/x		a.gr	sbjs_session=1			*/*		ok
 page	s	GET	/x		a.gr	sbjs_session=1			*/*		strict:sbjs_session
 page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	sbjs_session=1			*/*		strict:sbjs_session
+page		GET	/x		a.gr	pys_start_session=true			*/*		ok
+page	s	GET	/x		a.gr	pys_start_session=true			*/*		strict:pys_start_session
+page	a=pys_start_session	GET	/x		a.gr	pys_start_session=true			*/*		auth:pys_start_session
+page		GET	/x		a.gr	pys_start_session=true; PHPSESSID=1			*/*		auth:PHPSESSID
+page		GET	/x		a.gr	xpys_start_session=true			*/*		auth:xpys_start_session
+page		GET	/x		a.gr	pys_start_session_sid=1			*/*		auth:pys_start_session_sid
+set	t=pys_start_session*		pys_start_session=true; path=/	site:pys_start_session
+# PixelYourSite's other cookie: a visitor's name, email and phone, which its older versions print into the page
+page		GET	/x		a.gr	pys_advanced_form_data=1			*/*		auth:pys_advanced_form_data
+page		GET	/x		a.gr	pys_start_session=true; pbid=a; pys_advanced_form_data=%7B%22email%22%3A%22a%22%7D			*/*		auth:pys_advanced_form_data
+page	t=pys_*	GET	/x		a.gr	PYS_Advanced_Form_Data=1			*/*		auth:PYS_Advanced_Form_Data
+page		GET	/x		a.gr	pys_advanced_form_datax=1			*/*		ok
+set	t=pys_*		pys_advanced_form_data=1; path=/	site:pys_advanced_form_data
 page		GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
 page	s	GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
 page	s,a=myx,a=connect.sid,t=myx*,t=a	GET	/x		a.gr	cfm_clearance=1; _ga=2			*/*		ok
@@ -626,6 +639,9 @@ set	t=my_whmcs		my_whmcs=1; path=/	tracking
 page		GET	/x		cpanel.a.gr				*/*		panel
 page		GET	/x		whm.a.gr				*/*		panel
 page		GET	/x		webdisk.a.gr				*/*		panel
+page		GET	/x		autodiscover.a.gr				*/*		panel
+page		GET	/x		cpcalendars.a.gr				*/*		panel
+page		GET	/x		cpcontacts.a.gr				*/*		panel
 # the consent (Complianz) hidden from the site: it keeps no page out, but where the site says that its pages differ by it
 page		GET	/x		a.gr	cmplz_marketing=allow; cmplz_consented_services=x			*/*	h	ok
 page	s	GET	/x		a.gr	cmplz_policy_id=2			*/*	h	ok

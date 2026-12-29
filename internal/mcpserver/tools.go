@@ -98,6 +98,7 @@ func registerTools(srv *mcp.Server, d Deps) {
 	registerSiteCacheStatus(srv, d)
 	registerSiteCacheStats(srv, d)
 	registerSiteCacheHistory(srv, d)
+	registerSiteCacheCandidates(srv, d)
 	registerMailRuntime(srv, d)
 	registerMySQLLogTail(srv, d)
 	registerMySQLSlowQueries(srv, d)
