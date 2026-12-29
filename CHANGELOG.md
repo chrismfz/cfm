@@ -42,6 +42,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **WAF rule 444 (logonly) also reads a form's text decoded**, tags `FORM_…`. None of the WAF changes needs a new cfm-edge; with it they cost a large body less.
 
 ### Added
+- **Site Cache: how it goes, at a glance.** cfm-admin's page starts with the node's totals (sites with the page cache, how many of people's pages came
+  from a copy, the site time and bytes saved), and a new table says of each site with the page cache whether it gains and what could be done next:
+  longer copies (5 minutes, then 1 hour), a cookie to ignore, a plugin that opens a session for everyone, or a site nobody asks for here any more.
+  Nothing changes until you press a button. `cfm webtop site-cache history` and the MCP tool say the same.
 - **cfm-edge has the addresses CFM leaves alone and the trusted proxies' ranges** in the daemon's file of edge tables, and answers for them next to
   the Lua, which still decides. `cfm edge tables` counts both, `cfm edge tables find <address>` says whether an address is on
   either and by which entry, and `edge_health` `native-tables` warns when the two do not agree (`docs/edge-health.md`).

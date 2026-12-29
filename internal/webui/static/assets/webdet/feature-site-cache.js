@@ -41,6 +41,10 @@ import {
   trialView,
   cookieRows,
   ignoreText,
+  siteView,
+  longerText,
+  cacheTotals,
+  windowText,
   VIEWED_ASK,
   withTracking,
   bytesText,
@@ -77,6 +81,8 @@ export const siteCacheMixin = {
       scPresets: Object.keys(PRESETS),
       scHistory: [],
       scHistoryHours: 24,
+      scHistoryWindow: 24, // of the numbers on the page: another one may be on its way
+      scAdvice: [],
       scHistoryError: "",
       scGain: [],
       scGainHours: 0,
@@ -114,6 +120,22 @@ export const siteCacheMixin = {
       const vf = this.scVhostFilter;
       const q = this.scSearch.toLowerCase();
       return (this.scHistory || []).filter((r) => r && r.host && (!vf || r.host === canonHost(vf)) && (!q || r.host.includes(q)));
+    },
+    scTotals() {
+      return cacheTotals(this.scHistory, this.scEntries, this.scAdvice);
+    },
+    scWindow() {
+      return windowText(this.scHistoryWindow);
+    },
+    // Those with something to do first, then by the pages people asked for.
+    scSites() {
+      const vf = canonHost(this.scVhostFilter);
+      const q = this.scSearch.toLowerCase();
+      const rows = new Map((this.scHistory || []).map((r) => [r && r.host, r]));
+      const entries = new Map(this.scEntries.map((e) => [e.host, e]));
+      return this.scAdvice.filter((a) => a && entries.has(a.host) && (!vf || a.host === vf) && (!q || a.host.includes(q)))
+        .map((a) => siteView(a, rows.get(a.host), entries.get(a.host)))
+        .sort((a, b) => Boolean(b.step) - Boolean(a.step) || b.people - a.people || a.host.localeCompare(b.host));
     },
     scCookieRows() {
       return cookieRows(this.scHistoryShown);
@@ -311,8 +333,12 @@ export const siteCacheMixin = {
     },
     async refreshSCHistory() {
       try {
-        const payload = await this.fetchJSON(`v1/site-cache/history?hours=${this.scHistoryHours}`);
+        const hours = this.scHistoryHours;
+        const payload = await this.fetchJSON(`v1/site-cache/history?hours=${hours}`);
+        if (hours !== this.scHistoryHours) return; // another window was picked meanwhile
         this.scHistory = this.extractRows(payload, "rows");
+        this.scAdvice = Array.isArray(payload && payload.sites) ? payload.sites : [];
+        this.scHistoryWindow = Number((payload && payload.hours) || hours);
         this.scHistoryError = "";
       } catch (err) {
         this.scHistoryError = `Could not load the numbers: ${this.formatApiError(err)}`;
@@ -327,6 +353,14 @@ export const siteCacheMixin = {
       } catch (err) {
         this.scGainError = `Could not load who would gain: ${this.formatApiError(err)}`;
       }
+    },
+    // The daemon's proposal, sent as it is.
+    longerSC(site) {
+      if (!site.set || !window.confirm(longerText(site.set))) return;
+      return this.runSCAction("Set", async () => {
+        await this.postJSON("v1/site-cache/set", site.set);
+        return `Copies of ${site.host}'s pages live longer now. The numbers tell tomorrow whether it helped.`;
+      });
     },
     startSCTrial(host) {
       return this.runSCAction("Start the trial", async () => {

@@ -40,3 +40,25 @@ test("the \"recently viewed\" button asks with the price, and sends that switch 
     assert.deepEqual(p.posts, yes ? [["v1/site-cache/set", { host: "a.com", ignore_recently_viewed: true }]] : []);
   }
 });
+
+test("a longer lifetime: the daemon's patch as it is, after a yes", async () => {
+  const set = { host: "a.com", micro: { ttl: "1h" } };
+  for (const yes of [true, false]) {
+    const p = page(stored, yes);
+    await p.longerSC({ host: "a.com", set });
+    assert.match(p.asked[0], /1 h/);
+    assert.deepEqual(p.posts, yes ? [["v1/site-cache/set", set]] : []);
+  }
+  const p = page(stored, true);
+  await p.longerSC({ host: "a.com", set: null });
+  assert.deepEqual([p.asked, p.posts], [[], []]);
+});
+
+test("the sites: only those with a policy on the page, those with a step first", () => {
+  const p = { scVhostFilter: "", scSearch: "", scHistory: [{ host: "b.com", pages: { people: { copy: 500 } } }], scEntries: [{ host: "a.com" }, { host: "b.com" }],
+    scAdvice: [{ host: "b.com", state: "good" }, { host: "a.com", state: "little", step: "longer" }, { host: "gone.com", state: "few" }] };
+  const hosts = () => siteCacheMixin.computed.scSites.call(p).map((s) => s.host);
+  assert.deepEqual(hosts(), ["a.com", "b.com"]);
+  p.scSearch = "b.c";
+  assert.deepEqual(hosts(), ["b.com"]);
+});

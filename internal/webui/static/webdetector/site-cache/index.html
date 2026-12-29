@@ -28,6 +28,12 @@
           every rule below holds whatever a policy says. The operator guide is
           <code>docs/site-cache-runbook.md</code>.
         </p>
+        <div class="kpi-grid sc-tiles" v-if="scLoaded && scEntries.length">
+          <div class="mini-card"><span class="muted">Page cache on</span><strong>{{ scTotals.on }} {{ scTotals.on === 1 ? 'site' : 'sites' }}</strong><span class="muted">{{ scTotals.trial }} on trial</span></div>
+          <div class="mini-card"><span class="muted">People served a copy, {{ scWindow }}</span><strong>{{ scTotals.pct == null ? '-' : scTotals.pct + ' %' }}</strong><span class="muted">{{ scTotals.copies }} of {{ scTotals.people }} pages</span></div>
+          <div class="mini-card"><span class="muted">Site time saved, {{ scWindow }}</span><strong>{{ scTotals.savedText }}</strong><span class="muted">next to {{ scTotals.fetchedText }} for what was fetched</span></div>
+          <div class="mini-card"><span class="muted">Given from copies, {{ scWindow }}</span><strong>{{ scTotals.bytesText }}</strong><span class="muted">pages and static files</span></div>
+        </div>
         <div class="callout-row">
           <div class="callout">
             <strong>Static tier (A).</strong> css, js, fonts and images, on HTTP and HTTPS, kept as
@@ -364,6 +370,32 @@
                 <td><button class="btn-quiet btn-sm" :disabled="scBusy" @click="startSCTrial(c.host)">Start a trial</button></td>
               </tr>
               <tr v-if="!scCandidates.length"><td colspan="7" class="muted">No numbers yet. They start with the traffic after the upgrade.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card wide" v-if="shouldShow('site_cache')">
+        <h2>Sites with the page cache</h2>
+        <p class="muted">What each gained over the last {{ scWindow }}, and what could be done next. An estimate from the site's own numbers: nothing changes until you press a button.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Vhost</th><th>State</th><th title="Of the whole pages people opened: what a script fetches, API and admin paths are left out, so the table below may say less">People, a copy</th><th title="The copies of pages times what a fetch of the same site took">Time saved</th><th>Copies live</th><th>Next step</th></tr></thead>
+            <tbody>
+              <tr v-for="s in scSites" :key="s.host">
+                <td><code>{{ s.host }}</code></td>
+                <td><span class="pill" :class="s.pill">{{ s.state }}</span></td>
+                <td>{{ s.copyPct == null ? '-' : s.copyPct + ' %' }}<span class="muted" v-if="s.people"> of {{ s.people }}</span></td>
+                <td>{{ s.saved || '-' }}</td>
+                <td>{{ s.live }}</td>
+                <td><span :class="{ muted: !s.step }">{{ s.say || 'none' }}</span>
+                  <button class="btn-quiet btn-sm" v-if="s.step === 'longer' && s.set" :disabled="scBusy" @click="longerSC(s)">Set</button>
+                  <button class="btn-quiet btn-sm" v-else-if="s.step === 'ignore'" :disabled="scBusy" @click="ignoreSCCookie(s)">Ignore it</button>
+                  <button class="btn-quiet btn-sm" v-else-if="s.step === 'viewed'" :disabled="scBusy" @click="ignoreSCViewed(s.host)">Ignore it</button>
+                  <button class="btn-quiet btn-sm btn-danger" v-else-if="s.step === 'delete'" :disabled="scBusy" @click="removeSC(s.host)">Delete</button>
+                </td>
+              </tr>
+              <tr v-if="!scSites.length"><td colspan="6" class="muted">{{ scAdvice.length ? 'None matches the filter.' : 'No site has the page cache on.' }}</td></tr>
             </tbody>
           </table>
         </div>

@@ -41,6 +41,10 @@ import {
   isOptOut,
   candidateView,
   trialView,
+  siteView,
+  longerText,
+  cacheTotals,
+  windowText,
   cookieAdvice,
   hoursText,
   emptyForm,
@@ -578,4 +582,28 @@ test("the \"recently viewed\" switch: only when it changed, with the page cache,
   assert.equal(buildRows([on], [])[0].ignoreViewed, true);
   const [c] = cookieRows([{ host: "a.gr", cookies: [{ cookie: "woocommerce_recently_viewed", how: "set", pages: 2, setting: "ignore_recently_viewed" }] }]);
   assert.equal(c.setting, "ignore_recently_viewed");
+});
+
+test("cacheTotals adds up the window, and counts the sites that are on and on trial", () => {
+  const rows = [
+    { host: "a.gr", pages: { people: { copy: 30, old: 10, fetched: 40, passed: 20 }, bots: {}, bytes: 2e6, fetch_ms: 60000, saved_seconds: 90 }, static: { people: { copy: 5 }, bots: {}, bytes: 1e6, fetch_ms: 0, saved_seconds: null } },
+    { host: "b.gr", pages: { people: { fetched: 100 }, bots: {}, fetch_ms: 60000, saved_seconds: 0 } },
+  ];
+  const on = { micro: { enabled: true, recipe: "micro_safe" } };
+  const t = cacheTotals(rows, [{ host: "a.gr", ...on }, { host: "b.gr", ...on }, { host: "c.gr", trial_since: "2026-12-29T10:00:00Z" }, { host: "d.gr" }],
+    [{ host: "a.gr", people: 100, copies: 40 }, { host: "b.gr", people: 100, copies: 0 }]);
+  assert.deepEqual([t.on, t.trial, t.copies, t.people, t.pct, t.savedText, t.fetchedText, t.bytesText], [2, 1, 40, 200, 20, "2 min", "2 min", "3.0 MB"]);
+  assert.equal(cacheTotals([], []).pct, null);
+  assert.deepEqual([24, 48, 168, 720].map(windowText), ["24 h", "48 h", "7 days", "30 days"]);
+});
+
+test("siteView shows the daemon's word with the site's numbers and lifetime", () => {
+  const e = { host: "a.gr", micro: { enabled: true, recipe: "micro_safe", ttl: "2m", stale: "10m" } };
+  const set = { host: "a.gr", micro: { ttl: "5m", stale: "1h" }, auto_purge: "saves" };
+  const v = siteView({ host: "a.gr", state: "little", people: 10, copies: 1, step: "longer", say: "x", set }, { host: "a.gr", pages: { people: { copy: 1, fetched: 9, passed: 90 }, people_copy_pct: 1, saved_seconds: 5400 } }, e);
+  assert.deepEqual([v.state, v.pill, v.copyPct, v.people, v.saved, v.live], ["gains little", "warn", 10, 10, "1.5 h", "2 min, old copy 10 min"]);
+  const quiet = siteView({ host: "a.gr", state: "quiet" }, undefined, e);
+  assert.deepEqual([quiet.copyPct, quiet.people, quiet.saved], [null, 0, null]);
+  assert.match(longerText(set), /a\.gr's pages: 5 min, and the old copy for up to 1 h more.*owner saves/);
+  assert.doesNotMatch(longerText({ host: "a.gr", micro: { ttl: "1h" } }), /old copy|owner saves/);
 });

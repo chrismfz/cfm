@@ -465,12 +465,13 @@ func (e *Engine) handleSiteCacheHistory(w http.ResponseWriter, r *http.Request) 
 		in := want
 		want = func(s string) bool { return s == site && in(s) }
 	}
-	rows := siteCacheHist.rows(hours, host != "", want, time.Now())
+	now := time.Now()
+	rows := siteCacheHist.rows(hours, host != "", want, now)
 	for i := range rows {
 		entry, _ := e.siteCache.Get(rows[i].Host) // (none any more: as one that is off)
 		for j := range rows[i].Cookies {
 			rows[i].Cookies[j].ignorable(entry)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "rows": rows})
+	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "rows": rows, "sites": e.siteCacheAdviceRows(rows, hours, want, now)})
 }
