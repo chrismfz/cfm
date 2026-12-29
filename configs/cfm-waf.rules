@@ -540,20 +540,20 @@
     "match": [{"op": "check", "v": "php_decode_chain"}]},
    {"tag": "NUMERIC_XOR_OBFUSCATION", "where": [{"t": "raw"}], "head": 32768, "tf": ["lua_normalize"],
     "match": [{"op": "check", "v": "php_numeric_xor"}]},
+   {"tag": "FORM_SG_CALL", "where": [{"t": "raw"}], "head": 32768, "tf": ["lua_normalize"],
+    "when": {"media": ["application/x-www-form-urlencoded"]},
+    "match": [{"op": "pm", "v": ["$_get", "$_post", "$_request", "$_cookie", "$_server"]}, {"op": "rx", "v": "\\$_(?:(?:get|post|request|cookie)[\\s+]*\\[[^\\]&]+\\]|server[\\s+]*\\[[^\\]&]*http_[^\\]&]*\\])[\\s+]*\\("}]},
+   {"tag": "FORM_CHAR_POOL", "where": [{"t": "raw"}], "head": 32768, "tf": ["lua_normalize"],
+    "when": {"media": ["application/x-www-form-urlencoded"]},
+    "match": [{"op": "check", "v": "php_char_pool"}]},
+   {"tag": "FORM_DECODE_CHAIN", "where": [{"t": "raw"}], "head": 32768, "tf": ["lua_normalize"],
+    "when": {"media": ["application/x-www-form-urlencoded"]},
+    "match": [{"op": "check", "v": "php_decode_chain"}]},
    {"tag": "B64_PHP_OPENER", "where": [{"t": "raw"}], "head": 32768, "tf": [],
     "match": [{"op": "pm", "v": ["PD9waHA"]}, {"op": "rx", "v": "(?:^|[^A-Za-z0-9+/_-])PD9waHA"}]},
    {"tag": "JS_HEX_OPENER", "where": [{"t": "raw"}], "head": 32768, "tf": ["lowercase"],
     "match": [{"op": "pm", "v": ["\\x3c\\x3fphp"]}]},
-   {"tag": "FORM_SG_CALL", "where": [{"t": "field"}], "raw_max": 32768, "tf": [],
-    "when": {"media": ["application/x-www-form-urlencoded"]},
-    "match": [{"op": "pm", "v": ["$_GET", "$_POST", "$_REQUEST", "$_COOKIE", "$_SERVER"]}, {"op": "rx", "v": "\\$_(?:(?:GET|POST|REQUEST|COOKIE)\\s*\\[[^\\]]+\\]|SERVER\\s*\\[[^\\]]*HTTP_[^\\]]*\\])\\s*\\("}]},
-   {"tag": "FORM_CHAR_POOL", "where": [{"t": "field"}], "raw_max": 32768, "tf": [],
-    "when": {"media": ["application/x-www-form-urlencoded"]},
-    "match": [{"op": "check", "v": "php_char_pool"}]},
-   {"tag": "FORM_DECODE_CHAIN", "where": [{"t": "field"}], "raw_max": 32768, "tf": ["lowercase"],
-    "when": {"media": ["application/x-www-form-urlencoded"]},
-    "match": [{"op": "check", "v": "php_decode_chain"}]},
-   {"tag": "FORM_JS_HEX_OPENER", "where": [{"t": "field"}], "raw_max": 32768, "tf": ["lowercase"],
+   {"tag": "FORM_JS_HEX_OPENER", "where": [{"t": "raw"}], "head": 32768, "tf": ["lua_normalize"],
     "when": {"media": ["application/x-www-form-urlencoded"]},
     "match": [{"op": "pm", "v": ["\\x3c\\x3fphp"]}]}]},
  {"id": 104, "name": "rule_secret_file_path", "mode": "block", "hold": true,
@@ -800,27 +800,12 @@
   "description": "An expression of a template engine that runs code (Twig, Smarty, Jinja, FreeMarker, ERB), or a server-side include",
   "rev": 1, "tags": ["WAF_SSTI"], "engine_min": 16, "phase": "request",
   "legs": [
-   {"tag": "JAVA", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
-     {"op": "pm", "v": ["freemarker.template", "?new(", "java.lang.", "getruntime(", "processbuilder", ".forname(", "getclass()", "getclassloader", "scriptenginemanager", "methodclosure", "(java.", "(org.", "\".exec", "'.exec", "class.inspect("]},
-     {"op": "rx", "v": "(?:[$#*%@~]\\{|\\{\\{|<#|<%|#set\\()[^}]*(?:freemarker\\.template|\\?new\\(|java\\.lang\\.(?:runtime|process|class|string|system|thread)|getruntime\\(|processbuilder|\\.forname\\(|getclass\\(\\)|getclassloader|scriptenginemanager|methodclosure|\\bt\\((?:java|org)\\.|[\"']\\.exec(?:ute)?\\()|\\$class\\.inspect\\("}]},
-   {"tag": "PYTHON", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
-     {"op": "pm", "v": ["__", "subclasses(", "|attr(", "os.system(", "os.popen(", ".popen(", "config.", "config[", "lipsum", "cycler.", "joiner.", "request.application", "get_flashed_messages"]},
-     {"op": "rx", "v": "(?:\\{[{%]|\\$\\{|<%)[^}]*(?:__(?:class|mro|bases?|subclasses|globals|builtins|init|import|getattribute)__|\\bsubclasses\\(|\\|attr\\(|\\bos\\.(?:system|popen)\\(|\\.popen\\(|\\bconfig(?:\\.(?:items|iteritems|from_)|\\[)|\\blipsum\\b|\\b(?:cycler|joiner)\\.|request\\.application|get_flashed_messages)"}]},
-   {"tag": "PHP", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
-     {"op": "pm", "v": ["_self.env", "registerundefinedfiltercallback", "\"system", "'system", "\"exec", "'exec", "\"passthru", "'passthru", "\"shell_exec", "'shell_exec", "\"assert", "'assert", "\"popen", "'popen", "\"proc_open", "'proc_open", "\"file_put_contents", "'file_put_contents", "\"call_user_func", "'call_user_func", "{system(", "{passthru(", "{shell_exec(", "{exec(", "{popen(", "{php}", "smarty_internal_write_file", "$smarty.version", "$smarty.template_object", "phpinfo(", "system("]},
-     {"op": "rx", "v": "\\{[^}]*(?:_self\\.env|registerundefinedfiltercallback|\\|[\\s+]*(?:map|filter|sort|reduce)[\\s+]*\\([\\s+]*[\"'](?:system|exec|passthru|shell_exec|assert|popen|proc_open|file_put_contents|call_user_func))|\\{(?:system|passthru|shell_exec|exec|popen)\\(|\\{php\\}|smarty_internal_write_file|\\{\\$smarty\\.(?:version|template_object)|\\{\\{[^}]*(?:\\b(?:phpinfo|system)\\(|[\"'](?:shell_exec|passthru|call_user_func)[\"'])"}]},
-   {"tag": "RUBY", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
-     {"op": "pm", "v": ["system", "`", "exec", "%x", "io.popen", "open3", "file.open", "file.read", "dir."]},
-     {"op": "rx", "v": "(?:<%=?|#\\{)[\\s+]*(?:system[\\s+]*[('\"]|\\(?`|exec[\\s+]*[('\"]|%x|io\\.popen|open3|file\\.(?:open|read)|dir\\.(?:entries|glob|foreach)|system\\.(?:cmd|shell))"}]},
-   {"tag": "JS", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
-     {"op": "pm", "v": ["constructor.constructor", ".constructor(", "\"constructor", "'constructor", "child_process", "process.mainmodule", "process.binding"]},
-     {"op": "rx", "v": "(?:\\{\\{|[$#]\\{|<%)[^}]*(?:constructor\\.constructor|\\.constructor\\(|string\\.sub[\\s+]*[\"']constructor|child_process|process\\.(?:mainmodule|binding))"}]},
-   {"tag": "SSI", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
-     {"op": "pm", "v": ["<!--#"]},
-     {"op": "rx", "v": "<!--#[\\s+]*(?:exec|include|printenv|echo)\\b"}]},
-   {"tag": "ARITH", "where": [{"t": "scan_body"}], "match": [
-     {"op": "pm", "v": ["*"]},
-     {"op": "rx", "v": "\\{\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*['\"]?[0-9][0-9.]*['\"]?[ +]*\\}\\}|[$#]\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*\\}|<%=[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*%>|\\$\\(\\([ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*\\)\\)"}]}]},
+   {"tag": "EXPR", "where": [{"t": "scan_query"}], "match": [
+     {"op": "pm", "v": ["<!--#", "{php}", "{system(", "{exec(", "{passthru(", "{shell_exec(", "{popen(", "{phpinfo(", "{if ", "{if+", "{$smarty.", "smarty_internal_", "<#", "#set", "$class.inspect(", "{{", "{%", "${", "#{", "*{", "%{", "@{", "~{", "<%"]},
+     {"op": "rx", "v": "(?:[$#*%@~]\\{|\\{\\{|\\{%|<#|<%|#set[\\s+]*\\()[^}]*(?:freemarker\\.template|\\?new\\(|getruntime\\(|processbuilder|java\\.lang\\.runtime|\\.forname\\(|getclass\\(\\)|getclassloader|protectiondomain|scriptenginemanager|methodclosure|\\bt\\((?:java|org)\\.|\\\\?[\"']\\.exec(?:ute)?\\()|\\$class\\.inspect\\(|(?:\\{[{%][\\s+]*(?:\\{\\})?|\\$\\{|<%)[^}]*(?:__(?:class|mro|bases?|subclasses|globals|builtins|import|getattribute)__|\\bsubclasses\\(|\\|[\\s+]*attr\\(|\\bos\\.system\\(|\\.popen\\()|\\{[{%][^}]*\\b(?:config\\.(?:(?:items|iteritems)\\(\\)|from_(?:pyfile|object))|request\\.application)|\\{[{%][^}]*(?:_self\\.env|registerundefinedfiltercallback|\\|[\\s+]*(?:map|filter|sort|reduce)[\\s+]*\\([\\s+]*\\\\?[\"'](?:system|exec|passthru|shell_exec|assert|popen|proc_open|file_put_contents|call_user_func))|\\{(?:\\{[\\s+]*|if[\\s+]+)?(?:(?:system|passthru|shell_exec|exec|popen)\\([\\s+]*(?:\\\\?[\"']|\\$)|phpinfo\\(\\))|\\{php\\}|smarty_internal_write_file|\\{\\$smarty\\.(?:version|template_object)|\\{\\{[^}]*\\\\?[\"'](?:shell_exec|passthru|call_user_func)\\\\?[\"']|(?:<%=?|#\\{)[\\s+]*(?:system[\\s+]*(?:\\(|\\\\?[\"'])|\\(?`|exec[\\s+]*(?:\\(|\\\\?[\"'])|%x|file\\.(?:open|read)[\\s+]*\\([\\s+]*\\\\?[\"']|dir\\.(?:entries|glob|foreach)|system\\.(?:cmd|shell))|(?:<%|#\\{)[^%}]*(?:\\bkernel\\.(?:system|exec)|\\bio\\.popen|\\bopen[34]\\b|=[\\s+]*`)|(?:\\{\\{|[$#]\\{|<%)[^}]*(?:constructor(?:\\.|\\[\\\\?[\"'])constructor|string\\.sub[\\s+]*\\\\?[\"']constructor|child_process|process\\.(?:mainmodule|binding))|<!--#[\\s+]*(?:exec\\b|printenv\\b|echo[\\s+]+var|include[\\s+]+(?:virtual|file)[\\s+]*=[\\s+]*(?:\\\\?[\"'])?(?:/etc/|/proc/|[a-z]:\\\\))"}]},
+   {"tag": "EXPR_BODY", "where": [{"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["<!--#", "{php}", "{system(", "{exec(", "{passthru(", "{shell_exec(", "{popen(", "{phpinfo(", "{if ", "{if+", "{$smarty.", "smarty_internal_", "<#", "#set", "$class.inspect(", "{{", "{%", "${", "#{", "*{", "%{", "@{", "~{", "<%"]},
+     {"op": "rx", "v": "(?:[$#*%@~]\\{|\\{\\{|\\{%|<#|<%|#set[\\s+]*\\()[^}]*(?:freemarker\\.template|\\?new\\(|getruntime\\(|processbuilder|java\\.lang\\.runtime|\\.forname\\(|getclass\\(\\)|getclassloader|protectiondomain|scriptenginemanager|methodclosure|\\bt\\((?:java|org)\\.|\\\\?[\"']\\.exec(?:ute)?\\()|\\$class\\.inspect\\(|(?:\\{[{%][\\s+]*(?:\\{\\})?|\\$\\{|<%)[^}]*(?:__(?:class|mro|bases?|subclasses|globals|builtins|import|getattribute)__|\\bsubclasses\\(|\\|[\\s+]*attr\\(|\\bos\\.system\\(|\\.popen\\()|\\{[{%][^}]*\\b(?:config\\.(?:(?:items|iteritems)\\(\\)|from_(?:pyfile|object))|request\\.application)|\\{[{%][^}]*(?:_self\\.env|registerundefinedfiltercallback|\\|[\\s+]*(?:map|filter|sort|reduce)[\\s+]*\\([\\s+]*\\\\?[\"'](?:system|exec|passthru|shell_exec|assert|popen|proc_open|file_put_contents|call_user_func))|\\{(?:\\{[\\s+]*|if[\\s+]+)?(?:(?:system|passthru|shell_exec|exec|popen)\\([\\s+]*(?:\\\\?[\"']|\\$)|phpinfo\\(\\))|\\{php\\}|smarty_internal_write_file|\\{\\$smarty\\.(?:version|template_object)|\\{\\{[^}]*\\\\?[\"'](?:shell_exec|passthru|call_user_func)\\\\?[\"']|(?:<%=?|#\\{)[\\s+]*(?:system[\\s+]*(?:\\(|\\\\?[\"'])|\\(?`|exec[\\s+]*(?:\\(|\\\\?[\"'])|%x|file\\.(?:open|read)[\\s+]*\\([\\s+]*\\\\?[\"']|dir\\.(?:entries|glob|foreach)|system\\.(?:cmd|shell))|(?:<%|#\\{)[^%}]*(?:\\bkernel\\.(?:system|exec)|\\bio\\.popen|\\bopen[34]\\b|=[\\s+]*`)|(?:\\{\\{|[$#]\\{|<%)[^}]*(?:constructor(?:\\.|\\[\\\\?[\"'])constructor|string\\.sub[\\s+]*\\\\?[\"']constructor|child_process|process\\.(?:mainmodule|binding))|<!--#[\\s+]*(?:exec\\b|printenv\\b|echo[\\s+]+var|include[\\s+]+(?:virtual|file)[\\s+]*=[\\s+]*(?:\\\\?[\"'])?(?:/etc/|/proc/|[a-z]:\\\\))|\\{\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*['\"]?[0-9][0-9.]*['\"]?[ +]*\\}\\}|\\$\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*\\}|#\\{[ +]*[0-9][0-9.]+[ +]*\\*[ +]*[0-9][0-9.]+[ +]*\\}|<%=[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*%>"}]}]},
  {"id": 801, "name": "rule_debug_toggles", "mode": "challenge_v2",
   "description": "A parameter that turns a debugger on",
   "rev": 1, "tag": "DBG_DEBUG", "tags": ["WAF_DEBUG_TOGGLE"], "engine_min": 16, "phase": "request",
@@ -966,9 +951,9 @@
   "rev": 2, "tag": "CRLF", "tags": ["WAF_CRLF"], "engine_min": 16, "phase": "request",
   "legs": [
    {"where": [{"t": "request"}], "match": [{"op": "check", "v": "crlf"}]},
-   {"tag": "CRLF_PATH", "where": [{"t": "raw_uri"}], "tf": ["cut_query", "lua_normalize"], "match": [
-     {"op": "pm", "v": ["set-cookie", "content-type", "content-length", "location", "refresh", "x-", "access-control-"]},
-     {"op": "rx", "v": "(?:[\\r\\n]|\\xe5\\x98[\\x8a\\x8d])[^a-z0-9]*(?:set-cookie|content-(?:type|length)|location|refresh|access-control-[a-z-]+|x-[a-z-]+)\\s*:"}]}]},
+   {"tag": "CRLF_PATH", "where": [{"t": "scan_query"}], "match": [
+     {"op": "pm", "v": ["\r", "\n", "嘊", "嘍"]},
+     {"op": "rx", "v": "^[^?]*(?:[\\r\\n]|\\xe5\\x98[\\x8a\\x8d])[^a-z0-9?]*(?:set-cookie|content-(?:type|length)|location|refresh|access-control-[a-z-]+|x-xss-protection)\\s*:"}]}]},
  {"id": 606, "name": "rule_http_smuggling", "mode": "challenge_v2",
   "description": "A request line inside the query or the body",
   "rev": 1, "tag": "SMUGGLING", "tags": ["WAF_HTTP_SMUGGLING"], "engine_min": 16, "phase": "request",

@@ -1321,11 +1321,12 @@ func TestNativeWAFRules_HiddenDeep(t *testing.T) {
 		}
 		legs[id] = map[string]string{}
 		for _, l := range list {
-			// a form's fields, which it alone reads as PHP does
-			if tag := string(l["tag"]); id == "444" && string(l["where"]) == `[{"t": "field"}]` {
+			// a form's fields decoded, which it alone reads
+			if tag := string(l["tag"]); id == "444" && strings.HasPrefix(tag, `"FORM_`) {
 				form = append(form, tag)
-				if string(l["raw_max"]) != "32768" || !strings.HasPrefix(tag, `"FORM_`) || string(l["when"]) != `{"media": ["application/x-www-form-urlencoded"]}` {
-					t.Errorf("444 %s: raw_max %s, when %s", tag, l["raw_max"], l["when"])
+				order = append(order, tag)
+				if string(l["where"]) != `[{"t": "raw"}]` || string(l["head"]) != "32768" || string(l["tf"]) != `["lua_normalize"]` || string(l["when"]) != `{"media": ["application/x-www-form-urlencoded"]}` {
+					t.Errorf("444 %s: where %s, head %s, tf %s, when %s", tag, l["where"], l["head"], l["tf"], l["when"])
 				}
 				continue
 			}
@@ -1338,7 +1339,7 @@ func TestNativeWAFRules_HiddenDeep(t *testing.T) {
 			legs[id][string(l["tag"])] = fmt.Sprintf("when %s where %s tf %s match %s", r["when"], l["where"], l["tf"], l["match"])
 		}
 	}
-	if n := len(order); last != "444" || n < 2 || !slices.Equal(order[n-2:], []string{`"B64_PHP_OPENER"`, `"JS_HEX_OPENER"`}) {
+	if n := len(order); last != "444" || n < 3 || !slices.Equal(order[n-3:], []string{`"B64_PHP_OPENER"`, `"JS_HEX_OPENER"`, `"FORM_JS_HEX_OPENER"`}) {
 		t.Errorf("the last rule on a body is %s, 444's shapes are %v", last, order)
 	}
 	if want := []string{`"FORM_SG_CALL"`, `"FORM_CHAR_POOL"`, `"FORM_DECODE_CHAIN"`, `"FORM_JS_HEX_OPENER"`}; !slices.Equal(form, want) {
@@ -1539,7 +1540,7 @@ func TestNativeWAFRules_TheRecordedRules(t *testing.T) {
 		}
 		recorded[fmt.Sprint(r["id"])] = r
 	}
-	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "416", "417", "426", "431", "434", "436", "437", "438", "439", "602", "612",
+	want := []string{"102", "103", "201", "202", "308", "321", "411", "603", "604", "607", "608", "609", "613", "10012", "10023", "10032", "104", "336", "401", "402", "403", "404", "405", "410", "412", "413", "414", "415", "416", "417", "426", "431", "434", "436", "437", "438", "439", "444", "445", "602", "612",
 		"301", "303", "304", "305", "307", "309", "318", "319", "322", "323", "324", "325", "326", "327", "328", "330", "331", "334", "601", "605", "606", "701", "702",
 		"329", "333", "338", "440", "530", "10001", "10002", "10003", "10004", "10005", "10006", "10007", "10008", "10009", "10010", "10011", "10013",
 		"10014", "10016", "10017", "10018", "10019", "10020", "10021", "10022", "10024", "10025", "10026", "10027", "10028", "10029", "10030", "10031",

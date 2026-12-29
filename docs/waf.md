@@ -1961,13 +1961,13 @@ family's first and arm its ban: hold it (`hold`).
 
 `WAF_PHP_HIDDEN:<tag>`, **`logonly`** since 2026-12-29. 431, 434 and 436 to 439 read the first
 2 KB of a POST body; this looks for the same shapes, under the same tags, in its first 32 KB
-(`TestNativeWAFRules_HiddenDeep` keeps the two alike), and in a form's fields as PHP reads them (`FORM_<shape>`). It is there to say what they would find
+(`TestNativeWAFRules_HiddenDeep` keeps the two alike), and in a form's decoded text (`FORM_<shape>`). It is there to say what they would find
 if they read as far as 417 does, before they do.
 
 - **No hit** where one of the six has recorded one, where a rule has blocked, where the rule whose shape it
   is does not look (the installer and code-editor endpoints; `/wp-admin/` for 437, and for 438 but
   on `admin-ajax.php` and `admin-post.php`), or where that rule is switched off or excluded.
-- It tells one shape a request, the first of its legs that matches: 434's, 431's, 436's, 439's, 438's, 437's, then a form's
+- It tells one shape a request, the first of its legs that matches: 434's, 431's, 436's, 439's, a form's, 438's, 437's
   (the openers last, for `/wp-admin/` may send those). A shape in the first 2 KB that its rule let go hides a later one.
 - A `[cfm_waf] evidence rule=444` line says whose shape it was and how much of the body was there:
   `for=<rule> tag=<tag> len=<bytes>`.
@@ -3762,31 +3762,33 @@ in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
 
 ### Template engines made to run code (445) — `WAF_SSTI`, `logonly`
 
-`rule_template_injection`, since 2026-12-29. The labelled corpora had said that no rule knows the kind (24 of 24
-missed, but for `SSTI_ARITH`'s log line). It reads the path, the query and the body (as much of it as
+`rule_template_injection`, since 2026-12-29. The labelled corpora had said that no rule knows the kind, but for
+`SSTI_ARITH`'s log line. `EXPR` is a hit in the path or the query, `EXPR_BODY` one in the body (as much of it as
 `body_scan_budget` says; what only the 32 KB of "A longer body, asked about twice" show is logged under its own name, never
-as `WIDE`), `%XX` decoded twice, JSON's escapes undone.
+as `WIDE`). `%XX` is decoded twice, JSON's `\u` escapes undone.
 
-| Tag | An expression (`{{ }}`, `${ }`, `#{ }`, `<% %>`, `{% %}`, `<# >`, …) with |
+It wants an expression (`{{ }}`, `{% %}`, `${ }`, `#{ }`, `*{ }`, `<% %>`, `<# >`, `#set(`, a Smarty `{…}`) **and** in it what
+runs code or reaches what does:
+
+| Engines | Such as |
 |---|---|
-| `PHP` | Twig's `filter` / `map` / `sort` / `reduce` given a function that runs code, `_self.env`; Smarty's `{php}`, `{system(`, `{$smarty.version}` |
-| `PYTHON` | Jinja and Mako: `__globals__`, `__class__` and their like, `config.items`, `os.popen(`, <code>&#124;attr(</code> |
-| `JAVA` | FreeMarker, Velocity, Spring's EL: `freemarker.template`, `?new(`, `T(java.…)`, `getRuntime(`, `.forName(` |
-| `RUBY` | ERB and its like: `system(`, a backtick, `File.open` |
-| `JS` | `constructor.constructor`, `child_process`, `process.mainModule` |
-| `SSI` | a server-side include: `<!--#exec`, `#include`, `#printenv`, `#echo` |
-| `ARITH` | 335's `{{7*7}}`, in a body: in the query it is 335's |
+| Twig, Smarty | a `filter` / `map` / `sort` / `reduce` given a function that runs code, `_self.env`, `{php}`, `{system('…')}`, `{$smarty.version}` |
+| Jinja, Mako | `__globals__`, `__class__` and their like, `config.items()`, `.popen(`, <code>&#124;attr(</code> |
+| FreeMarker, Velocity, Spring's EL | `freemarker.template`, `?new(`, `T(java.…)`, `getRuntime(`, `.forName(` |
+| ERB, Handlebars and others | `system(` or a backtick right behind `<%=`, `constructor.constructor`, `child_process` |
+| server-side includes | `<!--#exec`, `#printenv`, an `#include` of `/etc/…` |
+| in the body only | 335's `{{7*7}}`, which in the query is 335's |
 
-A template by itself is none: `{{ user.name }}`, `{% if %}`, Elementor's `{{WRAPPER}}`, a script's `${a.b(c)}`, a Java
-stack trace in a log.
+A template by itself is none: `{{ user.name }}`, `{% for i in config.items %}`, Elementor's `{{WRAPPER}}`, a script's
+`${config[key]}` or `{exec(s){…}}`, bash's `$((60*60))`, classic ASP's `<!--#include file="../a.asp"-->`, a Java stack trace.
 
 **Measured** over a week of access logs of five nodes, before it was written into the file: 66 requests of one scanner
 (Jinja, Twig, FreeMarker, Spring) and nothing else. **Bodies are logged nowhere**, so read those hits first: who saves
 templates or code in an admin page (a theme editor, a mail template) may send such words. It is recorded last, so it takes
 no other rule's headline. Tests: cfm-edge's `modules/cfm_waf/tests/templates.rs`.
 
-**605 reads the path too** since then, tag `CRLF_PATH`, `logonly` at any mode: a line end and a response's header in the
-path as it was sent. No match in the same logs.
+**605 reads the path too** since then, tag `CRLF_PATH`, `logonly` at any mode and recorded last as well: a line end and a
+response's header in the path. No match in the same logs.
 
 ### Cloudflare with no client (337) — `WAF_CF_NOCLIENT`, `logonly`
 

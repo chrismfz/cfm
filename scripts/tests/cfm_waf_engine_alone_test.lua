@@ -71,7 +71,7 @@ for _, t in ipairs({
   { { 338, "NESTED_SHELL_FETCH_TO_EXEC" }, "logonly WAF_B64_INJECT:NESTED_SHELL_FETCH_TO_EXEC" },
   { { 440, "DOWNLOAD" }, "block WAF_BACKDOOR:PLUGIN_CMD:DOWNLOAD" }, { { 601, "CTRL_CHARS" }, "block WAF_CTRL_CHARS" },
   { { 605, "CRLF_URL_ENCODED" }, "challenge_v2 WAF_CRLF:CRLF_URL_ENCODED" }, { { 605, "CRLF_PATH" }, "logonly WAF_CRLF:CRLF_PATH" },
-  { { 445, "PYTHON" }, "logonly WAF_SSTI:PYTHON" }, { { 445, "ARITH" }, "logonly WAF_SSTI:ARITH" }, { { 606, "SMUG_GET" }, "challenge_v2 WAF_HTTP_SMUGGLING:SMUG_GET" },
+  { { 445, "EXPR" }, "logonly WAF_SSTI:EXPR" }, { { 445, "EXPR_BODY" }, "logonly WAF_SSTI:EXPR_BODY" }, { { 606, "SMUG_GET" }, "challenge_v2 WAF_HTTP_SMUGGLING:SMUG_GET" },
   { { 701, "SSRF_GOPHER" }, "challenge_v2 WAF_SSRF:SSRF_GOPHER" }, { { 702, "NGROK" }, "challenge_v2 WAF_C2:TUNNEL:NGROK" },
   { { 702, "RENTRY" }, "block WAF_C2:TUNNEL:RENTRY" }, { { 702, "RENTRY_BODY" }, "challenge_v2 WAF_C2:TUNNEL:RENTRY_BODY" },
   { { 607, "TRACE" }, "block WAF_EXPLOIT_METHOD:TRACE" }, { { 608, "MULTI_CL" }, "challenge_v2 WAF_HTTP_SMUGGLING:MULTI_CL" },
@@ -119,6 +119,27 @@ for _, h in ipairs({ { 303, "JS_PROTO_PROTO" }, { 303, "JS_PROTO_CONSTRUCTOR" },
   check(got:match("^%d+ (%S+)") == "logonly", h[1] .. " " .. h[2] .. " on a node that only logs it: " .. got)
 end
 ship()
+
+-- ── 605 in the path and 445 take no other rule's headline, nor add to a block's ──
+do
+  local P, X = { 605, "CRLF_PATH" }, { 445, "EXPR" }
+  local FORM = { method = "POST", body = "a=1", headers = { ["content-type"] = "application/x-www-form-urlencoded", ["user-agent"] = "Mozilla/5.0", accept = "*/*" } }
+  is({ X, P, { 335, "OAST" } }, "335 logonly WAF_PROBE:OAST", "beside 335's", nil, "335:logonly 605:logonly 445:logonly")
+  is({ X, P, { 339, "PAY_REDIR_NULL" } }, "339 logonly WAF_CMD_PAYLOAD:PAY_REDIR_NULL", "beside 339", nil, "339:logonly 605:logonly 445:logonly")
+  is({ X, P, { 530, "CRAWLER" } }, "530 logonly WAF_CART_CRAWL:CRAWLER", "beside 530's", nil, "530:logonly 605:logonly 445:logonly")
+  is({ X, P, { 444, "DECODE_CHAIN" } }, "444 logonly WAF_PHP_HIDDEN:DECODE_CHAIN", "beside 444", FORM, "444:logonly 605:logonly 445:logonly")
+  is({ X, P, { 302, "XSS" } }, "302 challenge_v2 WAF_XSS", "beside a challenge", nil, "302:challenge_v2 605:logonly 445:logonly")
+  is({ X, P, { 104, "GIT" } }, "104 block WAF_SECRET_FILE:GIT", "beside a block", nil, "104:block 605:logonly 445:logonly")
+  is({ X, P }, "605 logonly WAF_CRLF:CRLF_PATH", "by themselves", nil, "605:logonly 445:logonly")
+  is({ X, P }, "-", "excluded", { skip_rule_ids = { [445] = true, [605] = true } })
+  is({ X, P }, "-", "the site's owner switched the WAF off", { critical_only = true })
+  waf.set_rule("rule_crlf_injection", "block")
+  is({ P }, "605 logonly WAF_CRLF:CRLF_PATH", "the path only logs at any mode")
+  is({ { 605, "CRLF_SET_COOKIE" } }, "605 block WAF_CRLF:CRLF_SET_COOKIE", "the query does not")
+  waf.set_rule("rule_crlf_injection", "disabled")
+  is({ P }, "-", "605 switched off")
+  ship()
+end
 
 -- ── 201: the score is the engine's, the threshold CFM's ─────────────────────
 is({ { 201, "UA_EMPTY+HEAD", nil, 3 } }, "-", "a score below the threshold")

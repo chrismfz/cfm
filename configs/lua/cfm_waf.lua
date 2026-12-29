@@ -255,7 +255,7 @@ local CFG = {
   -- [top-10] XXE + CRLF + HTTP request smuggling
   -- rule_xxe (307): XXE DOCTYPE/ENTITY SYSTEM in request body. Promoted challenge_v2→block 2026-11-17 (85 hits / 55 IPs in 7 days, all datacenter scanners). Ban held through a burn-in, armed 2026-11-24 (220 hits / 91 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_307 = 1.
   -- rule_crlf_injection (605): CRLF / HTTP response-splitting in args or body; in the path (CRLF_PATH, added 2026-12-29) logonly at any mode.
-  -- rule_template_injection (445): an expression that makes a template engine run code, or a server-side include, in the path, the query or the body (added 2026-12-29 logonly). WAF_SSTI:<engine>. In a week of access logs of five nodes its only matches were one scanner's.
+  -- rule_template_injection (445): an expression that makes a template engine run code, or a server-side include, in the path, the query or the body (added 2026-12-29 logonly). WAF_SSTI:EXPR in the path or the query, EXPR_BODY in the body. In a week of access logs of five nodes its only matches were one scanner's.
                                         -- content-type/content-length are the FP-prone, low-impact tags:
                                         -- they appear legitimately in request BODIES (multipart part
                                         -- headers; page-builder/API/oEmbed save payloads embedding HTTP
@@ -2030,7 +2030,8 @@ local function check_impl(ctx, st)
   end
 
   -- ── 23) CRLF / HTTP response splitting ───────────────────────────────────
-  if said[605] then
+  -- (in the path, CRLF_PATH: at ::done::, for it only logs)
+  if said[605] and said[605] ~= "CRLF_PATH" then
     local mode = rule_mode(CFG.rule_crlf_injection, "logonly")
     local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
     if mode ~= "disabled" and record("WAF_CRLF:" .. said[605], ttl, mode, RULE_IDS.rule_crlf_injection) then goto done end
@@ -3317,8 +3318,12 @@ local function check_impl(ctx, st)
         RULE_IDS.rule_php_hidden_deep)
     end
   end
-  -- A template engine made to run code (445), last like 444: a burn-in takes no headline. What
-  -- only the longer look above finds is logged, whatever its mode.
+  -- 605 in the path, and a template engine made to run code (445): last like 444, for a burn-in
+  -- takes no headline.
+  if said[605] == "CRLF_PATH" and rule_mode(CFG.rule_crlf_injection, "logonly") ~= "disabled" then
+    record("WAF_CRLF:CRLF_PATH", CFG.default_ttl_sec, "logonly", RULE_IDS.rule_crlf_injection)
+  end
+  -- Of 445, what only the longer look above finds is logged, whatever its mode.
   if said[445] or st.ssti_wide then
     local mode = rule_mode(CFG.rule_template_injection, "logonly")
     if mode ~= "disabled" then
