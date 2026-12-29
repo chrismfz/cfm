@@ -27,7 +27,7 @@ const (
 	// One that finds no room in the queue waits for it this long. (cfm-edge puts no more there than 1000 of them and 2 GB.)
 	uploadsWait = 5 * time.Minute
 	// One taken this long ago has met more than one daemon's end: it is not tried for ever.
-	uploadsGiveUp = time.Hour
+	uploadsGiveUp = 6 * time.Hour
 	noteMax       = 64 << 10
 )
 
@@ -91,6 +91,7 @@ func (m *Manager) uploadsLoop() {
 	defer t.Stop()
 	said := ""
 	var seen map[string]time.Time
+	swept := time.Now()
 	for {
 		select {
 		case <-m.stopCh:
@@ -106,6 +107,10 @@ func (m *Manager) uploadsLoop() {
 		}
 		said = ""
 		seen = m.takeUploads(time.Now(), seen)
+		if time.Since(swept) >= sweepEvery { // here, for it may not run while one is being moved
+			swept = time.Now()
+			m.sweepUploads(sweepAge)
+		}
 	}
 }
 
@@ -177,6 +182,9 @@ func (m *Manager) takeUploads(now time.Time, seen map[string]time.Time) map[stri
 		if isInHand(body) {
 			return
 		}
+		if _, err := os.Lstat(body); errors.Is(err, os.ErrNotExist) {
+			_ = os.Rename(filepath.Join(m.cfg.UploadsDir, name+".body"), body)
+		}
 		// one that was done with meanwhile has no note any more
 		if _, err := os.Lstat(filepath.Join(m.takenDir(), note.Name())); err != nil || waits(name, body) {
 			return
@@ -185,14 +193,14 @@ func (m *Manager) takeUploads(now time.Time, seen map[string]time.Time) map[stri
 	})
 	each(m.cfg.UploadsDir, func(name string, note os.FileInfo) {
 		if !waits(name, filepath.Join(m.cfg.UploadsDir, name+".body")) {
-			m.takeUpload(name)
+			m.takeUpload(name, now)
 		}
 	})
 	return still
 }
 
 // takeUpload moves one into root's directory, and queues it.
-func (m *Manager) takeUpload(name string) {
+func (m *Manager) takeUpload(name string, now time.Time) {
 	from, note, body := filepath.Join(m.cfg.UploadsDir, name), filepath.Join(m.takenDir(), name+".note"), m.bodyOf(name)
 	for _, p := range []string{note, body} {
 		if _, err := os.Lstat(p); err == nil { // cfm-edge gives no name twice
@@ -202,25 +210,23 @@ func (m *Manager) takeUpload(name string) {
 			return
 		}
 	}
-	// The body first: without its note it is nobody's, and the sweep's.
-	berr := os.Rename(from+".body", body)
+	// The note first: with it here, the next look finishes what a daemon that was killed in between began.
 	if err := os.Rename(from+".note", note); err != nil {
 		logf("[clam_scan] result=error src=%q why=%q", name, err.Error())
-		_ = os.RemoveAll(body)
 		_ = os.RemoveAll(from + ".note")
 		return
 	}
+	_ = os.Rename(from+".body", body) // queueUpload says so when it is not there
 	fi, err := os.Lstat(note)
+	if err == nil && fi.Mode().IsRegular() {
+		_ = os.Chtimes(note, now, now) // since when it is here: uploadsGiveUp
+	}
 	if err != nil {
 		return
 	}
 	n := readNote(note)
 	logf("[upload] ip=%s host=%s uri=%s filename=%q reason=%s waf=%s via=cfm-edge",
 		n.IP, n.Host, n.URI, n.Filename, n.Reason, NewWAFOutcome(n.WAF, n.WAFRuleID, n.Reason).Token())
-	if size, _ := strconv.ParseInt(n.Size, 10, 64); size > MaxUpload && errors.Is(berr, os.ErrNotExist) {
-		m.uploadNotScanned(name, n, "skipped_size", fmt.Sprintf("%d bytes", size))
-		return
-	}
 	m.queueUpload(name, fi, false)
 }
 
@@ -248,9 +254,13 @@ func (m *Manager) queueUpload(name string, note os.FileInfo, old bool) {
 	fi, err := os.Lstat(path)
 	switch {
 	case old:
-		m.uploadNotScanned(name, n, "dropped", "it was taken an hour ago")
+		m.uploadNotScanned(name, n, "dropped", "it was taken "+uploadsGiveUp.String()+" ago")
 		return
 	case err != nil:
+		if size, _ := strconv.ParseInt(n.Size, 10, 64); size > MaxUpload { // cfm-edge sent the note alone
+			m.uploadNotScanned(name, n, "skipped_size", fmt.Sprintf("%d bytes", size))
+			return
+		}
 		m.uploadNotScanned(name, n, "error", err.Error())
 		return
 	case !fi.Mode().IsRegular() || !sameOwner(fi, note):
@@ -278,11 +288,35 @@ func (m *Manager) queueUpload(name string, note os.FileInfo, old bool) {
 	}
 }
 
-// uploadDone: the scan of one of them is over, whatever came of it.
+// uploadDone: the scan of one of them is over, whatever came of it. One whose note cannot be removed (a disk that is
+// read-only) stays in hand, or it would be scanned again every second.
 func (m *Manager) uploadDone(job Job) {
+	if err := os.Remove(filepath.Join(filepath.Dir(job.Path), job.Note+".note")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		logf("[clam] an upload that was scanned cannot be removed: %v", err)
+		return
+	}
 	_ = os.Remove(job.Path)
-	_ = os.Remove(filepath.Join(filepath.Dir(job.Path), job.Note+".note"))
 	setInHand(job.Path, false)
+}
+
+// DiscardUploads removes what cfm-edge handed over (dir: Config.UploadsDir) while the scanner is off: nobody will take it.
+func DiscardUploads(dir string) {
+	n := 0
+	for _, d := range []string{dir, dir + ".taken"} {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if name := noteName.FindStringSubmatch(e.Name()); name != nil && isInHand(filepath.Join(d, "upload_"+name[1])) ||
+				isInHand(filepath.Join(d, e.Name())) {
+				continue // its scan is not over
+			}
+			if os.RemoveAll(filepath.Join(d, e.Name())) == nil && strings.HasSuffix(e.Name(), ".note") {
+				n++
+			}
+		}
+	}
+	if n > 0 {
+		logf("[clam] %d uploads were waiting for a scan, and the scanner is off: removed", n)
+	}
 }
 
 // sweepUploads removes what has no note, and will have none.

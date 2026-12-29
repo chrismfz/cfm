@@ -46,6 +46,11 @@ func (b *NginxBridge) runEdgeUploads(ctx context.Context) {
 			continue
 		}
 		last, wrote, said = text, time.Now(), ""
+		if on, _ := clamScanPolicy(); !on {
+			if m := b.clamWired().mgr; m == nil || !m.Enabled() {
+				clam.DiscardUploads(EdgeUploadsDir)
+			}
+		}
 	}
 }
 

@@ -154,9 +154,6 @@ func (m *Manager) sweepLoop() {
 			return
 		case <-t.C:
 			m.sweep(m.cfg.PendingDir, sweepAge)
-			if m.cfg.UploadsDir != "" {
-				m.sweepUploads(sweepAge)
-			}
 		}
 	}
 }

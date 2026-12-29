@@ -202,6 +202,69 @@ func TestTakenUploadsOutliveTheirManager(t *testing.T) {
 	}
 }
 
+func TestTakenUploadsKeepTheirTime(t *testing.T) {
+	m, lines := uploadsManager(t, 4)
+	name := drop(t, m, 1, 1, "{}")
+	long := time.Now().Add(-2 * uploadsGiveUp)
+	if err := os.Chtimes(filepath.Join(m.cfg.UploadsDir, name+".note"), long, long); err != nil {
+		t.Fatal(err)
+	}
+	m.takeUploads(time.Now(), nil)
+	m.Stop()
+	next := NewManager(m.cfg)
+	next.started.Store(true)
+	if next.takeUploads(time.Now(), nil); len(next.jobs) != 1 {
+		t.Errorf("%q", lines())
+	}
+	// a scan that is over, and a disk that lets nothing go (a directory with something in it, here): not again
+	j := <-next.jobs
+	note := filepath.Join(m.takenDir(), name+".note")
+	if err := os.Remove(note); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(note, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next.uploadDone(j)
+	if next.takeUploads(time.Now(), nil); len(next.jobs) != 0 || !isInHand(j.Path) {
+		t.Error("scanned again")
+	}
+	setInHand(j.Path, false)
+}
+
+// A daemon killed between the two moves.
+func TestTakeUploadsFinishesAMove(t *testing.T) {
+	m, _ := uploadsManager(t, 4)
+	name := drop(t, m, 1, 3, `{"ip":"192.0.2.7"}`)
+	if err := os.Rename(filepath.Join(m.cfg.UploadsDir, name+".note"), filepath.Join(m.takenDir(), name+".note")); err != nil {
+		t.Fatal(err)
+	}
+	m.takeUploads(time.Now(), nil)
+	if len(m.jobs) != 1 || left(t, m.cfg.UploadsDir) != 0 || left(t, m.takenDir()) != 2 {
+		t.Errorf("%d queued", len(m.jobs))
+	}
+	<-m.jobs
+}
+
+func TestDiscardUploads(t *testing.T) {
+	m, lines := uploadsManager(t, 4)
+	drop(t, m, 1, 1, "{}")
+	drop(t, m, 2, 1, "{}")
+	m.takeUploads(time.Now(), nil)
+	scanning := <-m.jobs
+	m.Stop()
+	drop(t, m, 3, 1, "{}")
+	lines()
+	DiscardUploads(m.cfg.UploadsDir)
+	if l := lines(); left(t, m.cfg.UploadsDir) != 0 || left(t, m.takenDir()) != 2 || len(l) != 1 || !strings.Contains(l[0], " 2 uploads ") {
+		t.Errorf("%q", l)
+	}
+	m.uploadDone(scanning)
+	if left(t, m.takenDir()) != 0 {
+		t.Error("the one that was scanned stays")
+	}
+}
+
 // What only a worker that is no longer cfm-edge's would do.
 func TestTakeUploadsHostile(t *testing.T) {
 	m, lines := uploadsManager(t, 4)

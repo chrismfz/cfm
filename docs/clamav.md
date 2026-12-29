@@ -37,8 +37,8 @@ cfm-edge does it (`cfm_upload_v1`; its `modules/ngx_cfm/README.md`, "The uploads
   (`client_body_buffer_size`) is a file already: it gets a second name there, no copy.
 - The daemon looks every second (`internal/clam/uploads.go`), moves both into `uploads.taken`, which is root's alone, and queues
   it. One that finds the queue full waits for up to 5 minutes. A file stays there until its scan is over, so a daemon that
-  restarts, or was killed, goes on with it (for an hour at most).
-- Of a body over 100 MB only the note goes (`skipped_size`). No more than 1,000 bodies and 2 GB wait in `uploads`; past that,
+  restarts, or was killed, goes on with it (for 6 hours at most). With the scanner off, what is left there is removed.
+- Of a body over 100 MB only the note goes (`skipped_size`). About 1,000 bodies and 2 GB may wait in `uploads`; past that,
   and once the policy file is older than 3 minutes (no daemon), cfm-edge puts nothing there.
 - The `[upload]` line ends in `via=cfm-edge`.
 
