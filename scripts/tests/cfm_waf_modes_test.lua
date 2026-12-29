@@ -57,11 +57,12 @@ check(tm(328, "JNDI:HDR:DATE", "block", "WAF_CVE:LOG4SHELL:JNDI:HDR:DATE") == "b
 check(tm(328, "DATE", "block", "WAF_CVE:LOG4SHELL:DATE") == "logonly", "328: the tag DATE")
 check(tm(101, "ANY", "block") == "block" and tm(999, "ANY", "block") == "block", "a rule without modes of tags")
 
--- 310 is cfm-edge's engine's alone
-local finds = { { 310, "CMD_CMD" } }
+-- 310, 329 and 702 are cfm-edge's engine's alone
+local finds = { { "cmd=", 310, "CMD_CMD" }, { 'b=o:8:"', 329, "PLAIN" }, { "rentry.co/", 702, "RENTRY" },
+                { "pastebin.com/raw/", 702, "PASTEBIN_RAW" } }
 -- a held block waits for an armed one: 310 (held) and a later armed rule on one request
 local function run(w, args)
-  dofile("scripts/tests/waf_engine_stub.lua").says(args:find("cmd=", 1, true) and finds or {})
+  dofile("scripts/tests/waf_engine_stub.lua").finds(finds)
   local hit, reason, _, action = w.check({ uri = "/x", raw_uri = "/x", args = args, method = "GET", host = "t.example",
     ip = "192.0.2.1", headers = { ["user-agent"] = "Mozilla/5.0", accept = "*/*", ["accept-language"] = "el", referer = "https://t.example/" },
     cookie = "" })
@@ -115,7 +116,8 @@ local at = {}
 for i, id in ipairs(order) do at[id] = at[id] or i end
 check(at[10030] and at[10038] and at[10030] < at[10038], "10030 in front of 10038: " .. table.concat(order, ","))
 
--- a rule that ships disabled: not run, and the operator's switch asks the Lua
+-- a rule that ships disabled does nothing here, whatever the engine finds, and what the operator
+-- switches on does (the engine itself runs none that is disabled in its file)
 local off = {}
 for id, r in pairs(shipped) do off[id] = r end
 off[702] = { name = "rule_c2_tunnel", mode = "disabled" }

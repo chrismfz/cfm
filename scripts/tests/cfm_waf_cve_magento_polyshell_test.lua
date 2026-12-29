@@ -247,7 +247,10 @@ do
   waf.set_rule("rule_sqli", "block")
   local env = '<?xml version="1.0" encoding="UTF-16"?><a>x=1 union select 1,2,3 from information_schema.tables</a>'
   local opts = { args = "services=quoteGuestCartItemRepositoryV1", ct = "text/xml" }
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.finds({ { "union select", 301, "SQLI" } }) -- it has no Lua
   local _, reason = waf.check(req("/soap/default", env, opts))
+  engine.says({})
   check(reason == "WAF_SQLI", "an armed 301 keeps the headline (got " .. tostring(reason) .. ")")
   waf.set_rule("rule_sqli", "disabled")
 end

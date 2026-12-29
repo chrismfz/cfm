@@ -4,7 +4,8 @@
 --   PRE='select|concat|case(%20|\+| )when|order(%20|\+|%2520)+by|(=|%3d)[0-9]'
 -- Each shape has a strict form (S, the proposal) and a broad one (B, what lies
 -- around it). One TSV line per shape hit: shape, form, `old` when 301 / 309 /
--- 319 hit already (334 has no Lua any more) or `new`, O (origin answered) or E, status, UA class,
+-- 319 / 334 hit already or `new` (`?`: this checkout has none of them, whose Lua is gone; a
+-- checkout of commit b4056124 or before has), O (origin answered) or E, status, UA class,
 -- host, a per-run client number, and the text around the match with every word
 -- outside a SQL list masked (w, 9). No value or address is printed.
 package.path = arg[1] .. "/?.lua;" .. package.path
@@ -59,15 +60,17 @@ for l in io.lines() do
   end
   local path, q = fld("uri"):match("^([^?]*)%??(.*)$")
   local raw = util.scan_str(path or "", q or "")
-  local sc, s = det.sqli_scan_strings(raw, true)
+  local sc = util.strip_sql_comments_query(raw)
+  local s = sc:gsub("[+%s]+", " ")
   local old
   for _, c in ipairs(C) do
     for form = 2, 3 do
       local at = c[form](s)
       if at then
         if old == nil then
-          old = (det.detect_sqli(sc, s) or det.detect_sqli_probe(sc, s) or det.detect_sqli_blind_lexical(sc, s)
-            or det.detect_sqli_union_variant(sc, s)) and "old" or "new"
+          old = not det.detect_sqli_shape and "?" or (det.detect_sqli(sc, s) or det.detect_sqli_probe(sc, s)
+            or det.detect_sqli_blind_lexical(sc, s) or det.detect_sqli_union_variant(sc, s)
+            or det.detect_sqli_shape(raw, s)) and "old" or "new"
         end
         local ip = fld("cf"); if ip == "" or ip == "-" then ip = fld("client") end
         if not ids[ip] then nid = nid + 1; ids[ip] = nid end

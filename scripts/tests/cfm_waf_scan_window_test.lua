@@ -1,7 +1,8 @@
 -- Tests for the URI+query scan window (audit F30).
 --
--- scan_str() builds the surface that traversal/rce/xss/sqli inspect. It used
--- ONE combined cap: normalize(cap(uri.."?"..args, 2048)). Two payloads escaped:
+-- scan_str() builds the surface that traversal/rce/xss/sqli inspected. Those rules are
+-- cfm-edge's now (edge-native/0010 and 0011), whose tests compare the text it makes with this
+-- one. It used ONE combined cap: normalize(cap(uri.."?"..args, 2048)). Two payloads escaped:
 --   * cross-field eviction — a long path (>=2048 bytes) consumed the whole
 --     window, so the query string was never scanned at all;
 --   * query padding — ~2KB of benign query bytes pushed a `../`, jndi, or UNION
@@ -9,7 +10,7 @@
 -- Fix: cap uri and query INDEPENDENTLY, each to CFG.uri_scan_len (8192), so
 -- each side always gets its own full budget (mirrors get_norm_ab's F09 split).
 --
--- We exercise the REAL production scan_str/detect_traversal: requiring cfm_waf
+-- We exercise the real scan_str: requiring cfm_waf
 -- wires the live CFG (uri_scan_len) into util via util.init(CFG).
 
 _G.ngx = {
@@ -20,9 +21,8 @@ _G.ngx = {
 }
 
 package.path = "configs/lua/?.lua;" .. package.path
-local waf = require("cfm_waf")            -- runs util.init(CFG) / det.init(CFG)
+require("cfm_waf")                        -- runs util.init(CFG) / det.init(CFG)
 local util = require("cfm_waf_util")
-local det  = require("cfm_waf_detectors")
 local scan_str = util.scan_str
 
 local fails = 0
@@ -75,13 +75,6 @@ end
 do
   local s = scan_str("/p", "q=1")
   check(s == "/p?q=1", "single '?' separator between the independently-capped uri and query")
-end
-
--- ── The SQLi rules see payloads padded past the legacy 2048 cap ────────────
-do
-  local pad = string.rep("x", N - 2000)     -- push the payload well past byte 2048
-  local sqli = "pad=" .. pad .. "&x=pg_sleep(5)"
-  check(det.detect_sqli(det.sqli_scan_strings(scan_str("/a", sqli))) == true, "F30: detect_sqli fires on a pg_sleep( token padded past 2048")
 end
 
 -- ── Edge: a literal '?' inside ngx.var.uri is inert (just another byte) ───────

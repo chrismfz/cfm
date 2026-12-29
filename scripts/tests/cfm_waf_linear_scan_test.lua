@@ -1,13 +1,13 @@
--- Linear rewrites of three quadratic scans in cfm_waf_detectors.lua (edge Lua
+-- Linear rewrites of two quadratic scans in cfm_waf_detectors.lua (edge Lua
 -- sweep 2026-10-09, C4). Each old form restarted a pattern at every byte of a
 -- crafted run and ran it to the run's end, so one unauthenticated request cost
 -- 20 ms to over a second of worker CPU:
 --   * rule 10017's legacy multipart scan   (`-name=-name=…`, 0.5-1.3 s)
 --   * rule 10010's gform_unique_id lookup  (name=… without a blank line, ~0.3 s)
---   * detect_crlf_injection's [\r\n]%W*kw   (newlines, 35-100 ms)
--- (Two more, of rules 312 to 317 and 801, went with their Lua: edge-native/0010-waf-query-header-rules.)
+-- (Three more, of rules 312 to 317, 605 and 801, went with their Lua: edge-native/0010-waf-query-header-rules
+-- and 0011-waf-query-body-rules.)
 --
--- The two exact rewrites are fuzzed against the original pattern on seeded
+-- The exact rewrite is fuzzed against the original pattern on seeded
 -- random strings over the bytes that matter (any difference fails); 10017's
 -- reads a bounded name head and is pinned by cases. Every rewrite must also
 -- stay fast on 64 KB of its worst input, where the old forms took seconds.
@@ -45,25 +45,6 @@ end
 
 math.randomseed(20261009)
 local N = 40000
-
--- ── crlf_then == s:find("[\r\n]%W*" .. kw) ─────────────────────────────────
-do
-  local alpha = { "\r", "\n", " ", "-", ":", "\t", "_", "%", "a", "Z", "0", "\128",
-                  "location", "location:", "set-cookie", "content-type", " :" }
-  local kws = { "content%-type%s*:", "content%-length%s*:", "set%-cookie%s*:", "location%s*:" }
-  local bad = 0
-  for _ = 1, N do
-    local s = rand_str(alpha, 14)
-    for _, kw in ipairs(kws) do
-      local want = s:find("[\r\n]%W*" .. kw) ~= nil
-      if det.crlf_then(s, kw) ~= want then
-        bad = bad + 1
-        if bad <= 5 then check(false, "crlf_then(" .. show(s) .. ", " .. kw .. ") ~= old pattern") end
-      end
-    end
-  end
-  check(bad == 0, "crlf_then differs from the old pattern in " .. bad .. " cases")
-end
 
 -- ── gform_unique_id_value == the old two-pattern lookup ────────────────────
 do
@@ -136,8 +117,6 @@ do
     { "10017 ;name=pagename\\n", function()
         det.detect_cve_wp_pagename_traversal("/", "post", "", (";name=pagename\n"):rep(K / 15) .. "\r\n\r\nok", mp) end },
     { "10010 name=",    function() det.gform_unique_id_value(('name="gform_unique_id"'):rep(K / 22)) end },
-    { "crlf \\n",       function() det.crlf_then(("\n"):rep(K), "location%s*:") end },
-    { "crlf \\n-",      function() det.crlf_then(("\n-"):rep(K / 2), "set%-cookie%s*:") end },
     { "10017 quoted spaces", function()
         det.detect_cve_wp_pagename_traversal("/", "post", "", ('-name="' .. (" "):rep(200)):rep(K / 207), mp) end },
   }
@@ -147,15 +126,8 @@ do
   end
 end
 
--- ── The detectors that use them still answer as before ─────────────────────
-do
-  check(det.detect_crlf_injection("x=%0d%0aSet-Cookie:%20a=b", "") == "CRLF_URL_ENCODED", "crlf: encoded set-cookie")
-  check(det.detect_crlf_injection("x=\r\n Location: //e", "") == "CRLF_LOCATION", "crlf: raw location")
-  check(det.detect_crlf_injection("", "a\r\nContent-Type: text/html") == nil, "crlf: a body content-type stays exempt")
-end
-
 if fails > 0 then
   io.stderr:write(("cfm_waf linear-scan tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: cfm_waf linear scans (10017, 10010, crlf)")
+print("ok: cfm_waf linear scans (10017, 10010)")

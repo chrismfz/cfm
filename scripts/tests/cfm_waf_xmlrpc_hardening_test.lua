@@ -20,7 +20,6 @@ _G.ngx = {
 }
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
-local det = require("cfm_waf_detectors")
 
 local fails = 0
 local function check(cond, msg)
@@ -66,90 +65,30 @@ local function run(body, t)
 end
 local function show(r) return r.reason .. "/" .. tostring(r.action) .. " ids=" .. r.ids end
 
--- ── Jetpack markers count only from a Jetpack network ───────────────────────
+-- ── Jetpack's own calls are let go only from its network ───────────────────
+-- 510 and 511 have no Lua (edge-native/0011-waf-query-body-rules): cfm-edge says what is
+-- called, and by a 2 in the hit's number that the request says it is Jetpack's. Which
+-- addresses are Jetpack's is known here.
 do
-  local MC = call("system.multicall")
-  for _, t in ipairs({
-    { args = "for=jetpack" }, { ua = "Jetpack by WordPress.com" }, { ua = "WordPress.com; https://x" },
-  }) do
-    local r = run(MC .. "<!-- jetpack -->", t)
-    check(r.ids:find(",510,", 1, true) and r.action == "block",
-          "multicall with a spoofed Jetpack marker from 203.0.113.7: 510 block (" .. show(r) .. ")")
-    t.ip = "192.0.84.10"
-    r = run(MC, t)
-    check(not r.ids:find(",510,", 1, true), "the same from a Jetpack network: exempt (" .. show(r) .. ")")
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  for _, t in ipairs({ { 510, "AUTH_WP_XMLRPC_MULTICALL" }, { 511, "AUTH_WP_XMLRPC_PINGBACK" } }) do
+    local want = "," .. t[1] .. ","
+    for number = 0, 3 do
+      engine.says({ { t[1], t[2], nil, number } })
+      local r = run(call("x"))
+      check(r.ids:find(want, 1, true) and r.action == "block", t[1] .. "/" .. number .. " from 203.0.113.7: block (" .. show(r) .. ")")
+      r = run(call("x"), { ip = "192.0.84.10" })
+      check((r.ids:find(want, 1, true) == nil) == (number >= 2),
+            t[1] .. "/" .. number .. " from a Jetpack network (" .. show(r) .. ")")
+    end
   end
-end
-
--- ── The method name, as IXR reads it ─────────────────────────────────────────
-do
-  for _, b in ipairs({
-    call("system.multicall", "<!--" .. ("x"):rep(3000) .. "-->"),            -- padded past 2 KB
-    call("system.multicall", (" "):rep(3000)),
-    call("system&#46;multicall"), call("system&#x2E;multicall"),
-    call("<![CDATA[system.multicall]]>"), call("system<!-- -->.multicall"),
-    call("  system.multicall\n"),
-    call("wp.getUsersBlogs") .. "<methodName>system.multicall</methodName>",  -- the last one is the call
-    -- IXR clears its text buffer at every tag: the name is the text after the
-    -- last inner tag. A `>` in an attribute value does not end the tag.
-    call("x" .. ("a"):rep(3000) .. "<x/>system.multicall"),
-    call("<x>" .. ("j"):rep(3000) .. "</x>system.multicall"),
-    '<?xml version="1.0"?><methodCall><!--' .. ("p"):rep(3000) .. '--><methodName a=">">system.multicall</methodName></methodCall>',
-    call("<?pi > ?>system.multicall", "<!--" .. ("p"):rep(3000) .. "-->"),
-    call("&#13;&#9;&#10;&#xd;system.multicall", "<!--" .. ("p"):rep(3000) .. "-->"),
-    ("<methodName>decoy</methodName>"):rep(80):gsub("^", '<?xml version="1.0"?><methodCall>') .. "<methodName>system.multicall</methodName></methodCall>",
-    call("<x><![CDATA[<!--]]></x>system.multicall", "<!--" .. ("p"):rep(3000) .. "-->"),
-    -- IXR first drops one `<?xml…?>` from the first 100 bytes, wherever it is:
-    -- inside an attribute it would otherwise desync the reader.
-    "<methodCall><x a='<?xml' b=\"?>'/><methodName>system&#46;multicall</methodName>" ..
-      "<params><param><value><string>admin</string></value></param></params></methodCall>",
-  }) do
-    local r = run(b)
-    check(r.ids:find(",510,", 1, true), "510 sees " .. b:sub(1, 90):gsub("\n", "<LF>") .. "… (" .. show(r) .. ")")
-  end
-  for _, b in ipairs({ call("pingback&#46;ping", "<!--" .. ("x"):rep(3000) .. "-->"), call("<![CDATA[pingback.ping]]>"),
-                       "<methodCall><methodName <?xml >?>>pingback&#46;ping</methodName></methodCall>" }) do
-    local r = run(b)
-    check(r.ids:find(",511,", 1, true), "511 sees " .. b:sub(1, 90) .. "… (" .. show(r) .. ")")
-  end
-  -- A single ordinary call is not a multicall or a pingback.
-  local r = run(call("wp.getUsersBlogs", "<!--" .. ("x"):rep(3000) .. "-->"))
-  check(not r.ids:find(",510,", 1, true) and not r.ids:find(",511,", 1, true),
-        "wp.getUsersBlogs past 2 KB: neither 510 nor 511 (" .. show(r) .. ")")
-  local names = det.xmlrpc_method_names(call("a&amp;b&#999999;&bogus;"))
-  check(names[1] == "a&b?&bogus;", "entities decoded, non-ASCII neutral, unknown ones kept: " .. tostring(names[1]))
   -- A name the edge cannot see (padded past the 32 KB it reads): reported
   -- under 510 at logonly (burn-in), never blocked.
-  local hidden = '<?xml version="1.0"?><methodCall><!--' .. ("p"):rep(33000) .. "--><methodName>system.multicall</methodName></methodCall>"
-  local r2 = run(hidden:sub(1, 32768))
-  check(r2.ids:find(",510,", 1, true) and r2.action ~= "block" and r2.reason:find("HIDDEN_METHOD", 1, true),
-        "a call with no method name in the first 32 KB: 510 logonly (" .. show(r2) .. ")")
-  -- A decoy name up front and the real one past the cut: IXR calls the last.
-  local decoy = '<?xml version="1.0"?><methodCall><methodName>wp.getOptions</methodName><!--' .. ("p"):rep(33000) ..
-                "--><methodName>system.multicall</methodName></methodCall>"
-  r2 = run(decoy:sub(1, 32768))
-  check(r2.reason:find("HIDDEN_METHOD", 1, true) and r2.action ~= "block",
-        "a decoy name before the cut: 510 logonly (" .. show(r2) .. ")")
-  -- An entity decodes to its own case: `wp.upload&#x46;ile` is still the
-  -- upload call (lowercased after decoding).
-  local nm = det.xmlrpc_method_names(call("wp.upload&#x46;ile"))
-  check(nm[1] == "wp.uploadfile", "names are lowercased after entity decoding: " .. tostring(nm[1]))
-  local big = call("metaWeblog.newMediaObject") .. ("<!-- " .. ("b"):rep(1000) .. " -->"):rep(40)
-  r2 = run(big:sub(1, 32768))
-  check(not r2.ids:find(",510,", 1, true), "a large call with its name up front: no 510 (" .. show(r2) .. ")")
-end
-
--- ── The reader is linear: no pattern over attacker text backtracks ─────────
-do
-  for _, b in ipairs({ "<methodName>" .. ("<!--"):rep(8000), "<methodName>" .. ("<![cdata["):rep(3600),
-                       "<methodName>" .. ("<"):rep(32000), "<methodName>" .. ("<a"):rep(16000),
-                       "<methodName>a" .. (" "):rep(32000) .. "b</methodName>", ("<a b='>"):rep(4000),
-                       ("&#"):rep(16000), ("<x>"):rep(10000), ("<>"):rep(16000), ("</>"):rep(10000) }) do
-    local t0 = os.clock()
-    det.xmlrpc_method_names(b:sub(1, 32768))
-    local ms = (os.clock() - t0) * 1000
-    check(ms < 100, ("method-name reader on %q… took %.1f ms"):format(b:sub(1, 16), ms))
-  end
+  engine.says({ { 510, "AUTH_WP_XMLRPC_HIDDEN_METHOD" } })
+  local r = run(call("x"))
+  check(r.ids:find(",510,", 1, true) and r.action == "logonly" and r.reason:find("HIDDEN_METHOD", 1, true),
+        "a call with no method name in the first 32 KB: 510 logonly (" .. show(r) .. ")")
+  engine.says({})
 end
 
 -- ── 512: an atomic per-IP window ────────────────────────────────────────────
@@ -175,4 +114,4 @@ if fails > 0 then
   io.stderr:write(("xmlrpc hardening tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: xmlrpc 510-512 (Jetpack network, IXR method names, atomic burst window)")
+print("ok: xmlrpc 510-512 (Jetpack network, atomic burst window)")

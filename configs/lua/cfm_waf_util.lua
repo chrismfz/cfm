@@ -716,8 +716,9 @@ _M.has_long_b64_blob                  = has_long_b64_blob
 _M.is_known_legit_php_upload_endpoint = is_known_legit_php_upload_endpoint
 _M.is_php_hostile_asset_upload = is_php_hostile_asset_upload
 _M.score_obfuscation_blob             = score_obfuscation_blob
--- begins, is_ipv4_literal, is_ipv6_literal and strip_data_uri: no rule here uses them any more;
--- cfm-edge's tests of the engine against the detectors that did (modules/cfm_waf/tests) do.
+-- begins, is_ipv4_literal, is_ipv6_literal, scan_str, strip_data_uri, strip_sql_comments and
+-- strip_sql_comments_query: no rule here uses them any more; cfm-edge's tests of the engine
+-- against the detectors that did (modules/cfm_waf/tests) do.
 _M.begins                             = begins
 _M.url_decode_once                    = url_decode_once
 _M.json_unescape_ascii                = json_unescape_ascii

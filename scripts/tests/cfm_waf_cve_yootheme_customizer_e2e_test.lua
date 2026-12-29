@@ -4,6 +4,9 @@
 -- The harness's decode_base64 is the identity, so the guest token is the marker.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
+H.real_waf()
+-- 322 has no Lua: a stand-in for cfm-edge
+dofile("scripts/tests/waf_engine_stub.lua").finds({ { ">& /dev/tcp/", 322, "BASH_TCP" } })
 local fails = 0
 local function check(cond, msg)
   if cond then return end

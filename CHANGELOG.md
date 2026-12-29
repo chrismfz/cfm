@@ -36,6 +36,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **Site Cache: a page that may not be stored any more takes its old copy with it** (it began to set a cookie, went
   private, or is gone). Until now the copy could be given once more, to those who came while it was fetched.
 
+### Removed
+
+- **The Lua of 28 more WAF rules, those that read the query with the start of a body** (301, 303 to 305,
+  307, 309, 318, 319, 322 to 331, 333, 338, 440, 510, 511, 601, 605, 606, 701, 702): SQL injection, PHP
+  wrappers and serialized objects, shell commands, Log4Shell, XXE, SSRF, script markup in a post,
+  XML-RPC's multicall and pingback. cfm-edge's native engine has decided them since 2026.12.28. What
+  they match, their modes, bans and order are the same.
+  **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run**: with the 38
+  before them, that is now most of the WAF on an ordinary request. `uri_scan_len` and `max_scan_len` in
+  `cfm_waf_config.lua` no longer change how far they read; `body_scan_budget` still does. The way
+  back: `edge-native/0011-waf-query-body-rules`.
+
 ## 2026.12.29
 
 ### Added

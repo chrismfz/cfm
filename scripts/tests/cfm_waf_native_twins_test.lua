@@ -157,34 +157,6 @@ local ask = {
   rule_10032 = headed(det.detect_cve_php_oversized_auth),
 }
 
--- The query's and the body's (engine 10) on a whole request: the body behind its length,
--- then the request as above. All of check() with these rules alone, each at a mode that ends
--- nothing; its answer is every hit, "<id>=<reason>" (`/1`: 307's entity is from elsewhere).
-local BODY = {}
-for _, k in ipairs({ "sqli", "js_proto", "b64_injection", "php_wrappers", "xxe", "sqli_blind_lexical", "superglobal_override",
-                     "sqli_union_variant", "reverse_shell", "persistence", "rootkit_artifacts", "lolbin",
-                     "java_deserialize", "coinminer", "log4shell", "xss_body", "shell_write_exec",
-                     "ctrl_chars", "crlf_injection", "http_smuggling", "ssrf", "c2_tunnel" }) do
-  BODY[assert(waf.rule_id_for("rule_" .. k), k)] = "rule_" .. k
-end
-local function whole(s, want)
-  local n, e = s:match("^(%d+):()")
-  local body = s:sub(e, e + n - 1)
-  return headed(function(h, method, uri, raw, query)
-    local _, _, _, _, hits = waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = body, headers = h,
-      host = "example.gr", ip = "192.0.2.1", cookie = util.header_string(h.cookie) })
-    local out = {}
-    for _, x in ipairs(hits or {}) do
-      if BODY[x.waf_rule_id] then
-        out[#out + 1] = x.waf_rule_id .. "=" .. x.reason
-          .. (x.waf_rule_id == 307 and det.xxe_external_entity(body) and "/1" or "")
-      end
-    end
-    table.sort(out)
-    return table.concat(out, " ")
-  end)(s:sub(e + n), want)
-end
-
 local function unhex(h)
   return (h:gsub("%x%x", function(b) return string.char(tonumber(b, 16)) end))
 end
@@ -248,39 +220,6 @@ for l in f:lines() do
   end
 end
 f:close()
-do
-  for k in pairs(waf.get_config()) do if k:find("^rule_") then waf.set_rule(k, "disabled") end end
-  for _, k in pairs(BODY) do waf.set_rule(k, "challenge_v2") end
-  local hits, n, clean = {}, 0, 0
-  for l in io.lines("scripts/tests/fixtures/waf_native_body.tsv") do
-    if l:sub(1, 1) ~= "#" then
-      local h, want = l:match("^(%x+)\t(.*)$")
-      assert(h, "a line this test cannot read: " .. l:sub(1, 80))
-      want = want:gsub("%f[%d]334=%S+ ?", ""):gsub(" $", "") -- 334 has no Lua
-      local got = whole(unhex(h), want)
-      n = n + 1
-      if want == "" then clean = clean + 1 end
-      -- two headers with a lookup: either one, the Lua walks them in no fixed order
-      if (got:gsub(":HDR:%S+", "")) ~= (want:gsub(":HDR:%S+", "")) then
-        fails = fails + 1
-        if fails <= 20 then
-          io.stderr:write(("FAIL: request %s: the Lua says %q, the engine %q\n"):format(h:sub(1, 200), got, want))
-        end
-      end
-      for id in (" " .. want):gmatch(" (%d+)=") do hits[tonumber(id)] = (hits[tonumber(id)] or 0) + 1 end
-    end
-  end
-  if n < 1500 or clean < 200 then
-    fails = fails + 1
-    io.stderr:write(("FAIL: %d requests, %d of them clean\n"):format(n, clean))
-  end
-  for id in pairs(BODY) do
-    if (hits[id] or 0) < 16 then
-      fails = fails + 1
-      io.stderr:write(("FAIL: rule %d: %d hits in the fixture\n"):format(id, hits[id] or 0))
-    end
-  end
-end
 -- What check() said, all of it; and the same with these rules at "native".
 local function verdict(hit, reason, ttl, action, hits)
   local out = { tostring(hit), tostring(reason), tostring(ttl), tostring(action) }

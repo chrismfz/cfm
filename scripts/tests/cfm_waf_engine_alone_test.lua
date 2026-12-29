@@ -1,5 +1,5 @@
--- What check() does with a hit of the rules on a request's path, headers and query that have no
--- Lua (cfm_waf_native_request.lua ALONE; edge-native/0010-waf-query-header-rules): each tag's
+-- What check() does with a hit of the rules on a request and the start of its body that have no
+-- Lua (cfm_waf_native_request.lua ALONE; edge-native/0010 and 0011): each tag's
 -- mode as shipped, the parts of a verdict that stay in Lua, and who has the headline. What is
 -- a hit is cfm-edge's to say and is tested there; what every such rule does alike (excluded,
 -- switched off, not reported) is in cfm_waf_native_request_test.lua.
@@ -53,6 +53,26 @@ for _, t in ipairs({
   { { 531, "NO_REFERER" }, "challenge_v2 WAF_WISHLIST_CRAWL:NO_REFERER" }, { { 531, "NO_REFERER", nil, 1 }, "logonly WAF_WISHLIST_CRAWL:NO_REFERER" },
   { { 603, "HEADER_HTTPOXY" }, "challenge_v2 WAF_HEADER_VULN:HEADER_HTTPOXY" },
   { { 604, "CT_CHARSET_BYPASS", "ibm037" }, "challenge_v2 WAF_CT_ANOMALY:CT_CHARSET_BYPASS:ibm037" },
+  { { 301, "SQLI" }, "block WAF_SQLI" }, { { 303, "JS_PROTO_PROTO" }, "block WAF_JS_PROTO:JS_PROTO_PROTO" },
+  { { 303, "JS_PROTO_CONSTRUCTOR" }, "challenge_v2 WAF_JS_PROTO:JS_PROTO_CONSTRUCTOR" },
+  { { 304, "B64_EXEC" }, "challenge_v2 WAF_B64_INJECT:B64_EXEC" }, { { 304, "B64_OBJ_INJECT" }, "logonly WAF_B64_INJECT:B64_OBJ_INJECT" },
+  { { 305, "WRAP_PHP" }, "block WAF_PHP_WRAPPER:WRAP_PHP" }, { { 307, "XXE_SYSTEM", nil, 1 }, "block WAF_XXE:XXE_SYSTEM" },
+  { { 307, "XXE_SYSTEM" }, "challenge_v2 WAF_XXE:XXE_SYSTEM" }, { { 307, "XXE_PUBLIC", nil, 1 }, "block WAF_XXE:XXE_PUBLIC" },
+  { { 307, "XXE_PUBLIC" }, "challenge_v2 WAF_XXE:XXE_PUBLIC" }, { { 309, "SQLI_LEXICAL" }, "block WAF_SQLI_LEXICAL" },
+  { { 318, "globals" }, "challenge_v2 WAF_SUPERGLOBAL:globals" }, { { 319, "SQLI_UNION_VARIANT" }, "block WAF_SQLI_UNION_VARIANT" },
+  { { 322, "BASH_TCP" }, "challenge_v2 WAF_RCE:REVERSE_SHELL:BASH_TCP" }, { { 323, "CRONTAB_EDIT" }, "challenge_v2 WAF_RCE:PERSISTENCE:CRONTAB_EDIT" },
+  { { 324, "INSMOD_TMP" }, "challenge_v2 WAF_RCE:ROOTKIT:INSMOD_TMP" }, { { 325, "CERTUTIL_URLCACHE" }, "challenge_v2 WAF_RCE:LOLBIN:CERTUTIL_URLCACHE" },
+  { { 326, "B64_PREFIX" }, "challenge_v2 WAF_RCE:JAVA_DESERIALIZE:B64_PREFIX" }, { { 327, "XMRIG_O" }, "challenge_v2 WAF_RCE:COINMINER:XMRIG_O" },
+  { { 328, "JNDI" }, "block WAF_CVE:LOG4SHELL:JNDI" }, { { 328, "LOWER:HDR:x-a" }, "block WAF_CVE:LOG4SHELL:LOWER:HDR:x-a" },
+  { { 328, "JNDI:HDR:DATE" }, "block WAF_CVE:LOG4SHELL:JNDI:HDR:DATE" }, { { 328, "ENV" }, "logonly WAF_CVE:LOG4SHELL:ENV" },
+  { { 328, "SYS:HDR:x-a" }, "logonly WAF_CVE:LOG4SHELL:SYS:HDR:x-a" }, { { 329, "PLAIN" }, "block WAF_RCE:PHP_OBJECT_INJECTION:PLAIN" },
+  { { 330, "SCRIPT_TAG" }, "challenge_v2 WAF_XSS_BODY:SCRIPT_TAG" }, { { 331, "FETCH_TO_EXEC" }, "block WAF_RCE:SHELL_FETCH_TO_EXEC" },
+  { { 333, "PLAIN" }, "block WAF_RCE:PHP_OBJECT_INJECTION:PLAIN:WP_LOGGED_IN" },
+  { { 338, "NESTED_SHELL_FETCH_TO_EXEC" }, "logonly WAF_B64_INJECT:NESTED_SHELL_FETCH_TO_EXEC" },
+  { { 440, "DOWNLOAD" }, "block WAF_BACKDOOR:PLUGIN_CMD:DOWNLOAD" }, { { 601, "CTRL_CHARS" }, "block WAF_CTRL_CHARS" },
+  { { 605, "CRLF_URL_ENCODED" }, "challenge_v2 WAF_CRLF:CRLF_URL_ENCODED" }, { { 606, "SMUG_GET" }, "challenge_v2 WAF_HTTP_SMUGGLING:SMUG_GET" },
+  { { 701, "SSRF_GOPHER" }, "challenge_v2 WAF_SSRF:SSRF_GOPHER" }, { { 702, "NGROK" }, "challenge_v2 WAF_C2:TUNNEL:NGROK" },
+  { { 702, "RENTRY" }, "block WAF_C2:TUNNEL:RENTRY" }, { { 702, "RENTRY_BODY" }, "challenge_v2 WAF_C2:TUNNEL:RENTRY_BODY" },
   { { 607, "TRACE" }, "block WAF_EXPLOIT_METHOD:TRACE" }, { { 608, "MULTI_CL" }, "challenge_v2 WAF_HTTP_SMUGGLING:MULTI_CL" },
   { { 609, "FLOOD", nil, 20000 }, "challenge_v2 WAF_HEADER_FLOOD:FLOOD:20000" },
   { { 613, "CT_REPEATED" }, "block WAF_CT_ANOMALY:CT_REPEATED" }, { { 801, "DBG_DEBUG" }, "challenge_v2 WAF_DEBUG_TOGGLE:DBG_DEBUG" },
@@ -61,6 +81,43 @@ for _, t in ipairs({
   local _, _, ttl = run({ t[1] })
   check(ttl == (t[2]:find("^block") and shipped.block_ttl_sec or shipped.default_ttl_sec), t[1][1] .. "'s ttl: " .. tostring(ttl))
 end
+
+-- ── 510 and 511: ttls of their own ──────────────────────────────────────────
+do
+  local XMLRPC = { uri = "/xmlrpc.php", method = "POST" }
+  local function of(says)
+    local got, _, ttl = run(says, XMLRPC)
+    return got .. " " .. tostring(ttl)
+  end
+  local function want(says, w) local got = of(says); check(got == w, w .. ": " .. got) end
+  want({ { 510, "AUTH_WP_XMLRPC_MULTICALL" } }, "510 block WAF_AUTH_BURST:AUTH_WP_XMLRPC_MULTICALL " .. shipped.auth_xmlrpc_multicall_ttl_sec)
+  -- a pingback WordPress would make stops this request only; the words alone are held for longer
+  want({ { 511, "AUTH_WP_XMLRPC_PINGBACK", nil, 1 } }, "511 block WAF_AUTH_BURST:AUTH_WP_XMLRPC_PINGBACK " .. shipped.block_ttl_sec)
+  want({ { 511, "AUTH_WP_XMLRPC_PINGBACK" } }, "511 block WAF_AUTH_BURST:AUTH_WP_XMLRPC_PINGBACK " .. shipped.auth_xmlrpc_pingback_ttl_sec)
+  -- a method nobody could read is only logged, whatever 510 is set to
+  for _, mode in ipairs({ "challenge_v2", "block" }) do
+    waf.set_rule("rule_xmlrpc_multicall", mode)
+    want({ { 510, "AUTH_WP_XMLRPC_HIDDEN_METHOD" } }, "510 logonly WAF_AUTH_BURST:AUTH_WP_XMLRPC_HIDDEN_METHOD " .. shipped.default_ttl_sec)
+  end
+  waf.set_rule("rule_xmlrpc_multicall", "disabled")
+  want({ { 510, "AUTH_WP_XMLRPC_HIDDEN_METHOD" } }, "- nil")
+  ship()
+end
+
+-- ── Tags that are only measured stay so when the rule is raised, and the weaker ones weaker ──
+for _, t in ipairs({ { 304, "B64_OBJ_INJECT", "logonly", "b64_injection" }, { 304, "B64_EXEC", "block", "b64_injection" },
+                     { 303, "JS_PROTO_CONSTRUCTOR", "challenge_v2", "js_proto" }, { 307, "XXE_PUBLIC", "challenge_v2", "xxe" },
+                     { 328, "NESTED:HDR:x-a", "logonly", "log4shell" }, { 328, "BASE64", "logonly", "log4shell" } }) do
+  waf.set_rule("rule_" .. t[4], "block")
+  local got = run({ { t[1], t[2] } })
+  check(got:match("^%d+ (%S+)") == t[3], t[1] .. " " .. t[2] .. " raised: " .. got)
+end
+for _, k in ipairs({ "js_proto", "xxe", "log4shell", "c2_tunnel" }) do waf.set_rule("rule_" .. k, "logonly") end
+for _, h in ipairs({ { 303, "JS_PROTO_PROTO" }, { 303, "JS_PROTO_CONSTRUCTOR" }, { 307, "XXE_SYSTEM", nil, 1 }, { 328, "JNDI" }, { 702, "RENTRY" } }) do
+  local got = run({ h })
+  check(got:match("^%d+ (%S+)") == "logonly", h[1] .. " " .. h[2] .. " on a node that only logs it: " .. got)
+end
+ship()
 
 -- ── 201: the score is the engine's, the threshold CFM's ─────────────────────
 is({ { 201, "UA_EMPTY+HEAD", nil, 3 } }, "-", "a score below the threshold")
@@ -137,6 +194,18 @@ for _, k in ipairs({ "sqli_shape", "scanner_ua" }) do waf.set_rule("rule_" .. k,
 is({ { 334, "UNION_OPERAND" }, { 336, "UA_MOZLILA" }, { 411, "PING" } }, "411 challenge_v2 WAF_WEBSHELL:PING",
   "at a challenge they are behind a high-risk one", nil, "411:challenge_v2 334:challenge_v2 336:challenge_v2")
 ship()
+-- of the query's and the body's: an armed block in front of the held ones, wherever they stand
+for _, held in ipairs({ { 303, "JS_PROTO_PROTO" }, { 319, "SQLI_UNION_VARIANT" }, { 328, "JNDI" }, { 331, "FETCH_TO_EXEC" }, { 333, "PLAIN" },
+                        { 440, "DOWNLOAD" }, { 601, "CTRL_CHARS" }, { 702, "RENTRY" }, { 511, "AUTH_WP_XMLRPC_PINGBACK" }, { 101, "TRAVERSAL" } }) do
+  for _, armed in ipairs({ { 301, "SQLI" }, { 305, "WRAP_PHP" }, { 307, "XXE_SYSTEM", nil, 1 }, { 309, "SQLI_LEXICAL" }, { 329, "PLAIN" }, { 320, "RCE" } }) do
+    if not (held[1] == 333 and armed[1] == 329) then -- one request is of one of the two
+      local got = run({ held, armed })
+      check(got:match("^%d+ %S+") == armed[1] .. " block", armed[1] .. " before " .. held[1] .. ": " .. got)
+    end
+  end
+end
+-- a measured tag does not stand in front of a challenge: that is what the client gets
+is({ { 338, "NESTED_SHELL_FETCH_TO_EXEC" }, { 322, "BASH_TCP" } }, "322 challenge_v2 WAF_RCE:REVERSE_SHELL:BASH_TCP", "322 before 338")
 -- 337 rides behind whatever else hit, a block too; 612 before 530
 is({ { 104, "GIT" }, { 337, "WORKER" } }, "104 block WAF_SECRET_FILE:GIT", "337 behind 104", nil, "104:block 337:logonly")
 is({ { 612, "NO_FETCH_META_NO_ACCEPT_LANG" }, { 531, "CRAWLER" } }, "612 logonly WAF_FETCH_METADATA:NO_FETCH_META_NO_ACCEPT_LANG",
@@ -148,7 +217,7 @@ for _, c in ipairs({ { uri = "/x", args = "f=../../../../etc/passwd" }, { uri = 
   c.method, c.ip, c.headers = "GET", "203.0.113.5", {}
   check(waf.check(c) == false, "without the engine: " .. c.args)
 end
-check(waf.check({ uri = "/x", args = "id=1%27%20UNION%20SELECT%201,2,3--%20-", method = "GET", ip = "203.0.113.5", headers = {} }) == true,
+check(waf.check({ uri = "/", args = "rest_route=/gravitysmtp/v1/tests/mock-data", method = "GET", ip = "203.0.113.5", headers = {} }) == true,
   "without the engine, a rule that has a Lua")
 
 if fails > 0 then
