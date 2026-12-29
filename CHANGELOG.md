@@ -20,6 +20,12 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+### Fixed
+- **Every upload the edge hands to ClamAV is scanned, or has a line that says why not.** Some had an `[upload]` line in `cfm.clam.log` and
+  no result; they are scanned now. A new line for each of the others: `refused_path`, `skipped_size` (over 256 MB), `error`. clamd
+  gets up to 130 s for a file over 1 MB, since a large archive of a site's code needs more than a minute; one that takes longer is
+  `result=timeout` and does not count as "clamd is down". The scan is the queue's, after the upload: the visitor does not wait for it.
+
 ### Changed
 - **The rules that throttle are counted by cfm-edge itself** (traffic rules with `throttle` / `throttle_total`, `cfm bots throttle`), the
   edge's Lua only where cfm-edge cannot. A window now opens with a client's first request. A forced unblock no longer clears a

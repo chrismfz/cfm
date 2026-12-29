@@ -203,6 +203,11 @@ func (c *Client) Version() (string, error) {
 }
 
 func (c *Client) ScanFile(path string) (*Result, error) {
+	return c.ScanFileWithin(path, c.cfg.Timeout)
+}
+
+// ScanFileWithin is ScanFile that waits up to d for the answer.
+func (c *Client) ScanFileWithin(path string, d time.Duration) (*Result, error) {
 	path = filepath.Clean(strings.TrimSpace(path))
 	if path == "" {
 		return nil, fmt.Errorf("clam: empty path")
@@ -216,7 +221,7 @@ func (c *Client) ScanFile(path string) (*Result, error) {
 		return nil, fmt.Errorf("clam: %s is a directory, use ScanPath()", path)
 	}
 
-	resp, err := c.cmd("SCAN " + path)
+	resp, err := c.cmdTimeout("SCAN "+path, d)
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +385,20 @@ func (m *Manager) worker(id int) {
 	}
 }
 
+// A file over largeFile may take clamd minutes (a 10 MB zip of a site's plugins took
+// 70 s on a busy node, 2026-12-29). clamd itself gives up at 120 s (its MaxScanTime).
+const largeFile = 1 << 20
+
+var largeScanTime = 130 * time.Second // (a var for tests)
+
+// scanTime is how long to wait for the scan of a queued file of this size.
+func (m *Manager) scanTime(size int64) time.Duration {
+	if size > largeFile {
+		return max(m.cfg.Timeout, largeScanTime)
+	}
+	return m.cfg.Timeout
+}
+
 func (m *Manager) process(job Job) {
 	// A temp copy sits in pending, writable by the edge's user: one swapped
 	// for a symlink (to /, say — a root walk of the whole filesystem through
@@ -450,7 +469,19 @@ func (m *Manager) process(job Job) {
 		}
 	}
 
-	r, err := m.client.ScanFile(job.Path)
+	r, err := m.client.ScanFileWithin(job.Path, m.scanTime(fi.Size()))
+	if ne := net.Error(nil); fi.Size() > largeFile && errors.As(err, &ne) && ne.Timeout() {
+		// A large archive that takes too long says nothing of clamd, whom the prober asks
+		// every 10 s: it must not open the breaker, and every other upload with it.
+		m.health.scanErrors.Add(1)
+		countDaily(job.Host, dailyErrors)
+		logf("[clam_scan] result=timeout ip=%s host=%s uri=%s reason=%s bytes=%d err=%q",
+			job.IP, job.Host, job.URI, job.Reason, fi.Size(), err)
+		if job.TempCopy {
+			_ = os.Remove(job.Path)
+		}
+		return
+	}
 	if err != nil {
 		m.recordScan(false, err.Error())
 		countDaily(job.Host, dailyErrors)

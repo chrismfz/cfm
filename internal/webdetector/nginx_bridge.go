@@ -302,16 +302,23 @@ func (b *NginxBridge) SetEnricher(e *enrich.Enricher) {
 	}
 }
 
-// nginxUploadAllowedDirs: where an upload path the edge hands over may live.
-// Decided per edge engine, never derived (CLAUDE.md §5). cfm-edge adds none:
-// nothing it needs reaches this list (CFM's conf sets the same
-// client_body_temp_path on every engine, a directory this list does not
-// name, and the ClamAV spool is checked separately, above). OpenResty's
-// client_body_temp went with OpenResty support (2026-12-13).
+// edgeBodyDir is where the edge writes a request body that does not fit its memory
+// buffer (client_body_temp_path in configs/cfm-edge.conf; a test holds the two
+// together): every upload over 1 MB is handed over as a file there.
+const edgeBodyDir = "/var/lib/cfm/nginx/client_body_temp"
+
+// nginxUploadAllowedDirs: where an upload path the edge hands over may live, besides
+// the ClamAV spool, which is checked separately. Decided per edge engine, never
+// derived (CLAUDE.md §5). A path elsewhere is not scanned, and the log says so.
 var nginxUploadAllowedDirs = []string{
+	edgeBodyDir,
 	"/tmp",
 	"/var/tmp",
 }
+
+// maxUploadCopy: a larger body is not copied for a scan. clamd looks into no file
+// over its MaxFileSize (100 MB as CFM sets it up), so it would only cost the disk.
+const maxUploadCopy = 256 << 20
 
 type bridgeCfg struct {
 	Enabled    bool
@@ -790,15 +797,27 @@ func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Said for each upload that is not scanned: without a line nobody misses its result.
+	notScanned := func(result, why string) {
+		logging.LogfCLAM("[clam_scan] result=%s ip=%s host=%s uri=%s src=%q why=%q", result, ip, host, uri, bodyFile, why)
+		w.WriteHeader(http.StatusOK)
+	}
 	srcPath, ok := validateUploadSourcePath(bodyFile, msg.AlreadyCopied, cw.pending)
 	if !ok {
-		w.WriteHeader(http.StatusOK)
+		notScanned("refused_path", "not a file the edge may hand over")
 		return
 	}
 
 	fi, err := os.Stat(srcPath)
-	if err != nil || fi.IsDir() || fi.Size() == 0 {
+	switch {
+	case err != nil:
+		notScanned("error", err.Error())
+		return
+	case fi.IsDir() || fi.Size() == 0:
 		w.WriteHeader(http.StatusOK)
+		return
+	case !msg.AlreadyCopied && fi.Size() > maxUploadCopy:
+		notScanned("skipped_size", fmt.Sprintf("%d bytes", fi.Size()))
 		return
 	}
 
@@ -992,6 +1011,12 @@ func validateUploadSourcePath(bodyFile string, alreadyCopied bool, clamPending s
 	}
 	for _, base := range nginxUploadAllowedDirs {
 		if p, ok := validatePathWithinDir(srcPath, base); ok {
+			// One link, as above: the edge's user can write there too.
+			if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+				return "", false
+			} else if sys, ok := fi.Sys().(*syscall.Stat_t); ok && sys.Nlink != 1 {
+				return "", false
+			}
 			return p, true
 		}
 	}
