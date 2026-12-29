@@ -1,5 +1,5 @@
 -- Regression: rule 329 (WAF_RCE:PHP_OBJECT_INJECTION) must NOT fire on Joomla
--- 5.4+ automated core updates. FP 2026-09-21 (ardas.gr): the Joomla.org update
+-- 5.4+ automated core updates. FP 2026-09-21: the Joomla.org update
 -- server (UA "Joomla.org Automated Updates Server") POSTs
 -- `index.php?jautoupdate=1` with `instance=base64(serialize(ZIPExtraction))`;
 -- Joomla's index.php hands that request to com_joomlaupdate/extract.php, which

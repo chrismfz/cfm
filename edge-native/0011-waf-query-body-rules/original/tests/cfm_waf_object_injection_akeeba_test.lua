@@ -1,5 +1,5 @@
 -- Regression: rule 329 (WAF_RCE:PHP_OBJECT_INJECTION) must NOT fire on Akeeba
--- Restore endpoints. FP 2026-07-17 (vioygeia.com): a legit Joomla admin running
+-- Restore endpoints. FP 2026-07-17: a legit Joomla admin running
 -- `option=com_joomlaupdate&task=update.install` was blocked+ban-listed on every
 -- extract.php step. Akeeba Restore (which drives Joomla core updates and Akeeba
 -- Backup restores) round-trips its engine state as a base64-encoded PHP-serialized

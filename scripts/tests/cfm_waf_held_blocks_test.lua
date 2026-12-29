@@ -36,11 +36,14 @@ local function req(o)
            skip_rule_ids = o.skip, critical_only = o.critical_only, host = "www.example.test" }
 end
 local COSMIC = '{"address":{"totalsReader":{"collectorList":{"totalCollector":{"sourceData":{"data":"x"}}}}}}'
--- 308, 310 and 321 are cfm-edge's engine's alone
+-- 308, 310, 321, 328 and 329 are cfm-edge's engine's alone
 dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
   local list, h = {}, q.headers
   if (h["user-agent"] or ""):find("() {", 1, true) then list[#list + 1] = { 308, "SHELLSHOCK_HDR", "user-agent" } end
   if q.query:find("cmd=", 1, true) then list[#list + 1] = { 310, "CMD_CMD" } end
+  if (h["x-api-version"] or ""):find("${jndi:", 1, true) then list[#list + 1] = { 328, "JNDI:HDR:x-api-version" } end
+  if q.query:find("${env:", 1, true) then list[#list + 1] = { 328, "ENV" } end
+  if q.query:find("O:4:%22Evil", 1, true) then list[#list + 1] = { 329, "PLAIN" } end
   if h["x-forwarded-for"] then list[#list + 1] = { 321, "PROXY_HDR_SQLI_X_FORWARDED_FOR" } end
   return list
 end)

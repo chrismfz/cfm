@@ -77,7 +77,7 @@ clean(q("q=how to use pastebin"),        "prose mentioning pastebin, no raw/ pat
 
 -- ── Code-host raw URLs count in the query only (2026-12-21) ─────────────────
 -- A forum post / signature linking a raw GitHub file is no C2: 40 of the 46
--- GITHUB_RAW hits in 14 days were members of one forum (mathematica.gr,
+-- GITHUB_RAW hits in 14 days were members of one forum (a forum,
 -- posting.php / ucp.php bodies). The SSRF probes put it in the query.
 local function post(path, qs, body)
   return { uri = path, args = qs, method = "POST", ip = "203.0.113.96",

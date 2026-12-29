@@ -45,6 +45,21 @@ local function new_dict()
   return d
 end
 
+-- 510, 511 and 329 have no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge,
+-- which says of a 511 by the hit's number (1) whether it is the call WordPress makes.
+local also = {}
+dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
+  local out, last = {}, nil
+  for name in q.body:gmatch("<methodName>(.-)</methodName>") do last = name end
+  if q.body:find("<methodName>system.multicall", 1, true) then out[1] = { 510, "AUTH_WP_XMLRPC_MULTICALL" }
+  elseif q.body:find("pingback.ping", 1, true) then
+    out[1] = { 511, "AUTH_WP_XMLRPC_PINGBACK", nil, last == "pingback.ping" and #q.body < 32768 and 1 or 0 }
+  end
+  if q.body:find('O:4:"Evil"', 1, true) then out[#out + 1] = { 329, "PLAIN" } end
+  for _, h in ipairs(also) do out[#out + 1] = h end
+  return out
+end)
+
 local WP_UA = "The Incutio XML-RPC PHP Library -- WordPress/7.1.3"
 local function pingback(extra)
   return '<?xml version="1.0"?><methodCall><methodName>pingback.ping</methodName><params>'
@@ -135,28 +150,8 @@ do
   -- A decoy pingback.ping, padded past the edge's body window, with the real
   -- call behind the cut: the edge cannot see IXR's last name, so it is not a
   -- real pingback (long ttl, counts toward 512).
-  local det = require("cfm_waf_detectors")
   local cut = '<?xml version="1.0"?><methodCall><methodName>pingback.ping</methodName><params>'
     .. '<param><value><string>' .. string.rep("A", 33000) .. '</string></value></param></params>'
-  local tag, real = det.detect_xmlrpc_probe("/xmlrpc.php", "post", cut, "198.51.100.31", "", {})
-  check(tag == "AUTH_WP_XMLRPC_PINGBACK" and real == false,
-        "padded decoy past the cut: tagged 511 but not a real pingback (" .. tostring(tag) .. " " .. tostring(real) .. ")")
-  -- cfm.lua hands the WAF exactly waf_body_max_len (32768) bytes of a longer
-  -- body: that boundary is a cut, not a whole body.
-  local head = '<?xml version="1.0"?><methodCall><methodName>pingback.ping</methodName><params><param><value><string>'
-  local exact = head .. string.rep("A", 32768 - #head)
-  tag, real = det.detect_xmlrpc_probe("/xmlrpc.php", "post", exact, "198.51.100.31", "", {})
-  check(#exact == 32768 and tag == "AUTH_WP_XMLRPC_PINGBACK" and real == false,
-        "decoy cut at exactly 32768 bytes: not a real pingback (" .. tostring(real) .. ")")
-  -- A short read (Content-Length larger than what the edge got) is a cut too.
-  tag, real = det.detect_xmlrpc_probe("/xmlrpc.php", "post", pingback(), "198.51.100.31", "",
-                                      { ["content-length"] = "40000" })
-  check(tag == "AUTH_WP_XMLRPC_PINGBACK" and real == false,
-        "short read (Content-Length > body): not a real pingback (" .. tostring(real) .. ")")
-  tag, real = det.detect_xmlrpc_probe("/xmlrpc.php", "post", pingback(), "198.51.100.31", "",
-                                      { ["content-length"] = tostring(#pingback()) })
-  check(tag == "AUTH_WP_XMLRPC_PINGBACK" and real == true,
-        "whole body (Content-Length == body): a real pingback (" .. tostring(real) .. ")")
   local dict2 = new_dict()
   for _ = 1, 8 do r = run{ body = cut, shdict = dict2, ip = "198.51.100.31" } end
   check(r.rule_id == 512, "8 padded decoys from one IP: 512 burst (" .. show(r) .. ")")
@@ -193,8 +188,8 @@ end
 -- ── A rule that raises behind the deferred block still blocks as 511 ─────────
 do
   local det = require("cfm_waf_detectors")
-  local orig = det.detect_php_object_injection
-  det.detect_php_object_injection = function() error("boom") end
+  local orig = det.detect_cve_pixelyoursite_session_xss -- of those that still have a Lua, one behind step 26
+  det.detect_cve_pixelyoursite_session_xss = function() error("boom") end
   local logged = 0
   local olog = ngx.log
   ngx.log = function(_, ...)
@@ -217,7 +212,7 @@ do
   -- A scanner-UA pingback has both 511 and 201 pending: 511 is the headline,
   -- the 201 hit is kept beside it.
   local hits2, rid2
-  dofile("scripts/tests/waf_engine_stub.lua").says({ { 201, "UA_SQLMAP" } }) -- it has no Lua
+  also[1] = { 201, "UA_SQLMAP" }
   ok, _, _, _, _, hits2, rid2 = pcall(waf.check, {
     uri = "/xmlrpc.php", args = "", raw_uri = "/xmlrpc.php", method = "POST", ip = "203.0.113.7",
     body = pingback(), cookie = "",
@@ -225,7 +220,7 @@ do
   check(ok and rid2 == 511 and hits2 and #hits2 == 2 and hits2[2].waf_rule_id == 201,
         "scanner-UA pingback + a raising rule: 511 headline, 201 kept (" .. tostring(ok) .. " " .. tostring(rid2) .. ")")
   ngx.log = olog
-  det.detect_php_object_injection = orig
+  det.detect_cve_pixelyoursite_session_xss = orig
 end
 
 if fails > 0 then

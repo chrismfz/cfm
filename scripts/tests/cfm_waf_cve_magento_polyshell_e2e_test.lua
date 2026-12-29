@@ -10,6 +10,9 @@
 --     read by the gate and enforced.
 
 local H = dofile("scripts/tests/cfm_lua_harness.lua")
+H.real_waf()
+-- 301 has no Lua: a stand-in for cfm-edge
+dofile("scripts/tests/waf_engine_stub.lua").finds({ { "union select", 301, "SQLI" } })
 
 local fails = 0
 local function check(cond, msg)
