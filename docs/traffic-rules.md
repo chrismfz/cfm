@@ -126,9 +126,8 @@ that list, so a Meta throttle bites.
 - **`throttle_total`** (`action.rate_rps` 0.1–10000, `action.per` `vhost` |
   `node`): one budget for every client the rule matches, per vhost or for the
   whole node (all the vhosts the rule covers together), counted over 10 s
-  windows at the edge (`cfm_rules.lua` `total_hit`, key
-  `trt|<rule id>|<host or *>|<window>`; the limit is `rate × 10` requests a
-  window). Over it a request gets `429` + `Retry-After`, whatever IP it came
+  windows by cfm-edge (`cfm_throttle`, asked by `cfm_rules.lua` `total_hit`, whose own counter is the fallback;
+  the limit is `rate × 10` requests a window, and above 359 requests a second it is counted in shorter windows). Over it a request gets `429` + `Retry-After`, whatever IP it came
   from. It is a fixed window: a window's whole budget can pass at once, and up
   to twice the rate in the second around a window edge. Per vhost is keyed on
   the request's Host, so on a `*` scope a client that reaches rule evaluation

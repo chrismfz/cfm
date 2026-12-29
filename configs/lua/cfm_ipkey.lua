@@ -23,6 +23,8 @@
 -- line: those stay the full address.
 --
 -- It also holds the address parsers cfm_selfip uses (one copy).
+--
+-- NATIVE: goes to cfm-edge with cfm_selfip.lua, whose text says where and at what stage.
 
 local lower = string.lower
 

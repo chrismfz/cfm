@@ -6,7 +6,8 @@
 -- (scanned). These keys are the WAF enforcement/cache state that
 -- lives entirely inside nginx and is invisible to any firewall/blocklist search:
 --
---   tr|<profile>|<host>|<window>|<ip>          throttle window counters (cfm_rules)
+--   tr|<profile>|<host>|<window>|<ip>          throttle window counters (cfm_rules, where cfm-edge
+--                                               does not count: one of its own ends within 10 s)
 --     (legacy pre-F21: tr|<profile>|<host>|<ip>[:lock|:tok|:ts] — still matched)
 --   d|<ip>|<host>|<method>|<scheme>|<uri>      per-URL decision cache (cfm.lua)
 --   ds|<ip>|<host>|<scope>                     static-asset decision cache
