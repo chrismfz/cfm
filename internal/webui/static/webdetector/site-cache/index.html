@@ -379,7 +379,7 @@
         <h2>Sites with the page cache</h2>
         <p class="muted">What each gained over the last {{ scWindow }}, and what could be done next. An estimate from the site's own numbers: nothing changes until you press a button.</p>
         <div class="table-wrap">
-          <table>
+          <table class="sc-table sc-sites">
             <thead><tr><th>Vhost</th><th>State</th><th title="Of the whole pages people opened: what a script fetches, API and admin paths are left out, so the table below may say less">People, a copy</th><th title="The copies of pages times what a fetch of the same site took">Time saved</th><th>Copies live</th><th>Next step</th></tr></thead>
             <tbody>
               <tr v-for="s in scSites" :key="s.host">
