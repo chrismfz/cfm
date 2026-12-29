@@ -208,15 +208,22 @@ that client:
   common WordPress consent / age-gate cookies bypass (Cookie Notice
   `cookie_notice_accepted` / `hu-consent`, CookieYes legacy
   `viewed_cookie_policy`, Moove `moove_gdpr_popup`,
-  Complianz `cmplz_*`, Age Gate `age_gate*` — as do the language / currency
+  Age Gate `age_gate*` — as do the language / currency
   cookies; CookieYes' `cookielawinfo-checkbox-*` do not, they are set for every
   visitor on the first view), so a consenting or age-verified visitor is served
-  uncached (Complianz' may be let by per site: `tracking_cookies`, §6); any
+  uncached (Complianz' `cmplz_*` do not: the site is not sent them, next point); any
   other such cookie of the site goes in the vhost's `auth_cookies`. (A cheaper
   follow-up would key on the value of a short fixed list instead, as WP Rocket's
   "dynamic cookies" do.) WooCommerce Order Attribution's `sbjs_session` (set
   client-side on every page, never read server-side) is exempt from the
   `*_session` rule, or every returning shopper would bypass;
+- on Tier B, **Complianz' answer** (`cmplz_*`; decided 2026-12-29: no site should need a setting for it). Such a request may get a
+  copy (`cfm_cache_hide_consent on`), and the micro locations send the site its cookies without them
+  (`proxy_set_header Cookie $cfm_cache_cookie`; the names that tell other plugins of the answer, `wp_consent_*` and two more, go
+  too), so what is stored is the page of a visitor who did not answer. Of 139
+  installs on the fleet 105 had a page cache of their own that knows nothing of the answer either. From a visitor who agreed the site takes nothing back for want of the
+  consent (`Max-Age=0` for known cookies of ads and statistics: the plugin's shredder); any other deletion keeps the page out. The cost: a
+  `[cmplz-consent-area]` stays blocked in a stored page; `auth_cookies` `cmplz_*` opts a site out;
 - on Tier B, a credential in a **custom header** other than the ones that
   bypass (`Cart-Token` — the WooCommerce Store API's headless session, whose
   cart / checkout GETs send no `Cache-Control` before WooCommerce 10.6 —,
@@ -719,12 +726,7 @@ prefix (the edge strips it); refused when it looks like a session cookie
 / `_sid` end) or is on the vhost's `auth_cookies`. The edge's own rule is the
 real guard (`setcookie_vhost_tracking`): it never treats as tracking a name
 its request-side session lists, the vhost's `auth_cookies` or `cfm_*` match.
-One consent family may be listed, `cmplz_*` (Complianz; spelled so, whole or by
-name): the edge then lets those REQUEST cookies by (`consent_name`), strict or
-not, never one with a session's shape or on `auth_cookies`. A `Set-Cookie` of one
-is not stripped and still stops the store. The operator vouches that the pages
-are the same whatever the visitor answered; the other consent plugins print
-other HTML by the answer and stay refused.
+`cmplz_*` (Complianz) may be listed too, and need not be (§4).
 Names are deduplicated case-insensitively as the edge compares them (ASCII
 only). Anything else is accepted, RFC 6265 token or not (PHP array cookies
 such as `cart[id]`, commas, quotes). A stored row with a name the edge cannot
@@ -989,7 +991,7 @@ Per tier, people and bots, by the hour for 48 hours and the day for 30, across r
 stored. A client chooses the names it sends, so an hour or a day keeps 24 and a site's row gives 12, the rest are "other"; with no
 room the one seen least goes, so made-up names push each other out. A random part is `*` (`wordpress_logged_in_*`), Complianz'
 cookies are one row. `ignorable` decides what the site's tracking-cookie list can do about one, by the same check as a save
-(`normalizeTrackingCookieNames`): cfm-admin's button, the CLI and MCP only show it. It offers `siteCacheKnownTracking` and `cmplz_*` only: no list of words tells every app's
+(`normalizeTrackingCookieNames`): cfm-admin's button, the CLI and MCP only show it. It offers `siteCacheKnownTracking` only: no list of words tells every app's
 session (`fe_typo_user`, `osCsid`), so any other name is for the operator to list by hand. Never a consent cookie the page itself sets.
 
 ### 11.3 Surfaces

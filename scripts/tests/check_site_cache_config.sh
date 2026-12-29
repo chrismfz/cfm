@@ -56,7 +56,9 @@
 #       `proxy_cache_use_stale updating error timeout http_500 http_502
 #       http_503 http_504`, and exactly one `proxy_cache_valid 200 5s` (what a
 #       page gets when cfm-edge did not set its site's lifetime; `cfm_cache_keep
-#       on` must be there for that). A proxy_ignore_headers anywhere else (Tier A, server
+#       on` must be there for that), and the site gets the visitor's cookies without the
+#       consent (`proxy_set_header Cookie $cfm_cache_cookie`, once, with
+#       `cfm_cache_hide_consent on`). A proxy_ignore_headers anywhere else (Tier A, server
 #       or http level, which a location would inherit) may not list them.
 #     * the Tier B sentinel `set $cfm_micro_conf "1";` sits in `location /` of
 #       every server that has micro locations, and nowhere else (cfm_cache.lua
@@ -385,6 +387,7 @@ for f in "$EDG"; do
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]cfm_micro_too_big[[:space:];]")) m = m " proxy_no_cache-$cfm_micro_too_big(a-5MB+-dynamic-download-could-fill-the-micro-zone)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_cart_token[[:space:];]")) m = m " proxy_no_cache-$upstream_http_cart_token(a-WooCommerce-cart-session-could-be-stored)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_woocommerce_session[[:space:];]")) m = m " proxy_no_cache-$upstream_http_woocommerce_session(a-WooGraphQL-session-could-be-stored)"
+        if (body !~ (A "proxy_set_header[[:space:]]+Cookie[[:space:]]+[$]cfm_cache_cookie[[:space:]]*;") || cnt(lb, A "proxy_set_header[[:space:]]+[\"\047]?cookie[\"\047]?[[:space:]]") != 1) m = m " Cookie-not-$cfm_cache_cookie(one-visitor-s-consent-in-everyone-s-page)"
         # a 304 would renew a copy past its lifetime; an intercepted error would answer in its place
         if (body ~ (A "(proxy_cache_revalidate|proxy_intercept_errors)[[:space:]]")) m = m " micro-proxy_cache_revalidate/proxy_intercept_errors-not-allowed"
         if (body !~ (A "proxy_cache_background_update[[:space:]]+off[[:space:]]*;")) m = m " micro-proxy_cache_background_update-must-be-off(stale-page-served-while-refresh-cannot-store)"
@@ -584,6 +587,7 @@ for f in "$EDG"; do
         if (fw == "proxy_cache_path") { z = ST[k]; gsub(/[[:space:]]+/, " ", z); print "CZONE " z }
         if (fw == "proxy_cache_methods" && u ~ /[[:space:]]["\047]?(post|put|patch|delete)["\047]?([[:space:];]|$)/) print "ERR line " SL[k] ": proxy_cache_methods lists a non-GET/HEAD method — a cached POST/PUT result would be served to every client."
       }
+      if (cnt(all, A "cfm_cache_hide_consent[[:space:]]") != 1 || all !~ (A "cfm_cache_hide_consent[[:space:]]+on[[:space:]]*;")) print "ERR no single `cfm_cache_hide_consent on;` — every visitor who answered a consent banner would pass by the page cache."
       if (cnt(all, A "cfm_cache_keep[[:space:]]") != 1 || all !~ (A "cfm_cache_keep[[:space:]]+on[[:space:]]*;")) print "ERR no single `cfm_cache_keep on;` — every page would be good for 5 s, and an old copy whose page may not be stored any more would stay for its tier."
       if (nm1 != 1) print "ERR $cfm_req_auth is written by " nm1 " copies of its map — it must have exactly one."
       if (nm2 != 1) print "ERR $cfm_cache_non200 is written by " nm2 " copies of its map — it must have exactly one."

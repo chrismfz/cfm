@@ -153,7 +153,8 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
                          (analytics / consent / cfm_*) — max safety, less cache
   --no-strict-cookies    back to the named auth-cookie allowlist (the default)
   --auth-cookies a,b,c   extra app-session cookie names that force a bypass
-                         (replaces the stored list)
+                         (replaces the stored list); 'cmplz_*' where the pages
+                         must differ by the answer to Complianz' banner
   --no-auth-cookies      clear the extra auth-cookie list
   --tracking-cookies a,b*  micro: extra tracking cookies (beyond the built-in
                          Meta / Google / TikTok / Pinterest / Microsoft list)
@@ -161,11 +162,6 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
                          stored; the edge strips them from every micro
                          response. Exact names, or name* for a prefix;
                          session-looking names are refused (replaces the list).
-                         cmplz_* (Complianz' banner) is another matter: it
-                         lets visitors who answered it have copies, so only on
-                         a site whose pages do not change with the answer
-                         (docs/site-cache-runbook.md §3); its Set-Cookie still
-                         stops the store and is not stripped
   --no-tracking-cookies  clear the extra tracking-cookie list
 
 Scope: admin tokens manage any host; scoped (cPanel) tokens manage only their
@@ -315,8 +311,6 @@ func runSiteCacheHistory(baseURL string, args []string) error {
 			may := "no: " + c.WhyNot
 			if c.Listed {
 				may = "listed now"
-			} else if strings.HasPrefix(c.Ignore, siteCacheConsentPrefix) {
-				may = c.Ignore + ", only if the pages are the same whatever the visitor answered (runbook §3)"
 			} else if c.Ignore != "" {
 				may = c.Ignore + ", if it is of ads or statistics"
 			}

@@ -134,16 +134,13 @@ cfm webtop site-cache get <host>
   match (`_app*` covers `_app_id`, never `_app_login` or `_app_token`). Changing the list starts the vhost
   from an empty cache (a new generation). `--no-tracking-cookies` clears it.
   The cfm-admin editor and the micro recipes have the same list as a menu.
-- `--tracking-cookies 'cmplz_*'` (Complianz): a visitor who answered its banner
-  carries `cmplz_*` cookies and by default passes by the page cache
-  (`auth:cmplz_…` in WHY NOT), because Complianz can render a page by the
-  answer. List it only after comparing a few pages of the site, the cookie
-  policy page included, fetched with no cookies, with everything allowed and
-  with everything denied: they must differ only in what differs between two
-  plain fetches. Only the request's cookie is let by: an answer that sets a
-  `cmplz_*` cookie is still not stored, and the cookie reaches the visitor. The
-  option replaces the list, so repeat what is there. Deploy the cfm-edge that
-  has it too: an older one keeps passing them by.
+- **Complianz' consent banner needs nothing.** A visitor who answered it (`cmplz_*` cookies) gets stored pages as anyone
+  does. The site is not told of the answer when a page is fetched to be stored, so each copy is the page of a
+  visitor who did not answer, and nobody gets a page made by another's consent; the plugin does the rest in the browser. What
+  that costs: content that the *site* gives by the answer (the plugin's `[cmplz-consent-area]`) stays blocked in the
+  page, for those who agreed too. For such a site `--auth-cookies 'cmplz_*'` (the option replaces the list): then they pass by the
+  cache (`auth:cmplz_…` in WHY NOT). An answer that *sets* a `cmplz_*` cookie is never stored. The other consent
+  plugins' cookies (Cookie Notice, CookieYes, Moove) keep a page out as before.
 - WHMCS' cookies (`WHMCS<random>`, its session) are on the built-in session list since the cfm-edge released with this; for an
   older one, put the install's own name on `--auth-cookies`.
   Such a name on a site's tracking cookies is taken off at the daemon's start, and that site's cache starts over.
@@ -302,7 +299,7 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
   gave", by name (never a value; `*` is a random part, "other" what had no room). "The visitor sent it": such a request is not
   asked of the cache. "The page set it": the answer is not stored. Next to a known one of ads or statistics
   the page has a button that adds it to the vhost's tracking cookies, and the cache starts over. Any other name may be a login: find
-  out what it is, then list it by hand (§3). For `cmplz_*` read §3 first. A request counts under the first such
+  out what it is, then list it by hand (§3). A request counts under the first such
   cookie in it, so another may show once one is ignored.
 
 ## 5a. Longer lifetimes: presets, old copy, auto-purge

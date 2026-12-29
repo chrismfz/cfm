@@ -201,6 +201,10 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 		r.WhyNot = "strict cookies are off now: it keeps no page out any more"
 	case r.How == siteCacheCookieSet && strings.HasPrefix(entry, siteCacheConsentPrefix):
 		r.WhyNot = "the page itself sets this visitor's answer: it is never stored, listed or not"
+	case consent && !slices.ContainsFunc(e.AuthCookies, func(a string) bool {
+		return strings.HasPrefix(siteCacheEdgeCookieName(a), siteCacheConsentPrefix)
+	}):
+		r.WhyNot = "it keeps no page out any more" // (cfm_cache_hide_consent)
 	case r.How == siteCacheCookieAuth && !consent:
 		r.WhyNot = "a login, a session, a cart, or what changes the page for its visitor"
 	case siteCacheTrackingNameError(entry) != nil:
@@ -212,7 +216,7 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 		r.WhyNot = "it is on the site's auth cookies"
 	case siteCacheTracks(e.TrackingCookies, entry):
 		r.Listed = true
-	case !consent && !siteCacheTracks(siteCacheKnownTracking, entry):
+	case !siteCacheTracks(siteCacheKnownTracking, entry):
 		r.WhyNot = "CFM does not know it: a login may have any name. If it is of ads or statistics, list it by hand"
 	default:
 		if _, err := normalizeTrackingCookieNames(append(slices.Clone(e.TrackingCookies), entry), e.AuthCookies); err != nil {
@@ -224,7 +228,7 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 }
 
 // siteCacheKnownTracking: cookies of ads and statistics that scripts in the browser read, beyond the edge's built-in
-// ones. Not __utmz either: sites' PHP reads the visit's source from it. Only these (and Complianz') are offered: no list of words tells every app's session (TYPO3's is
+// ones. Not __utmz either: sites' PHP reads the visit's source from it. Only these are offered: no list of words tells every app's session (TYPO3's is
 // fe_typo_user, osCommerce's osCsid), and ignoring one would show a visitor's page to another. The operator can
 // still list any other name that siteCacheTrackingNameError takes.
 var siteCacheKnownTracking = []string{
