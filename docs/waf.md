@@ -3093,109 +3093,70 @@ cfm.lua's vhost-controls panel still shows the "WAF on/off for this host" toggle
 
 Hit-rates (next section) say how often a rule fires on real traffic; they
 cannot say what the WAF **misses**, and a "noisy" rule may be catching real
-attacks. Two labelled corpora answered both until 2026-12-29. `make waf-corpus` and
-`make waf-corpus-gotestwaf` ran them through the Lua WAF under LuaJIT, one request at a time;
-no rule has a Lua any more, so the runner went with the last of them
-(`edge-native/0014-waf-counting-rules/original/scripts`). **Nothing runs these corpora against
-cfm-edge's engine yet** (`docs/ROADMAP.md` §1). The numbers below are what the Lua WAF
-answered on their dates.
+attacks. Two labelled corpora answer both. In cfm-edge, after `make package deb`:
 
-- [BlazeHTTP](https://github.com/chaitin/blazehttp): ~33 k benign and ~650 attack raw-HTTP
-  samples. GPL-3.0: run it, never vendor its samples or code into this repo.
-- "Detected" is a block or a challenge tier. Each sample was a different client, so the
-  counting rules (501, 512) could not fire, and all had one `Host`, or 602 would have "detected"
-  the layout: the attacks name an IP literal, the benign samples a hostname (32.0% → 85.7%).
-- `cfm.lua` was not run: no bypass lists, excludes, clearance, traffic rules or body read gate.
+```bash
+make waf-corpus                                  # this WAF (CFM_DIR=, default ../cfm)
+make waf-corpus BASE_DIR=/path/to/cfm-before     # and every request whose answer the change changed
+```
 
-### Baseline — 2026-11-18, BlazeHTTP `afc88a94`
+It sends each request to a running cfm-edge with CFM's `check()` and rules (`tools/waf-corpus.py`): nginx's own
+reading of it, bodies and uploads included.
 
-Over the samples the WAF saw: 657 of the 658 attacks (one is nginx's 400)
-and all 33 219 benign ones.
+- [BlazeHTTP](https://github.com/chaitin/blazehttp): 33,219 benign and 658 attack raw-HTTP
+  samples. GPL-3.0: run it, never vendor its samples or code into a repo of ours.
+- [GoTestWAF](https://github.com/wallarm/gotestwaf) (MIT) sends each payload through **encoders** and into
+  **places** (URL, header, form, multipart, JSON, SOAP, XML, …): 679 attacks. Read it as a detection corpus: its
+  benign side is 141 short texts.
+- "Caught" is a block or a challenge tier. Each request is a client of its own, so the
+  counting rules (501, 502, 512) cannot fire, and all have one `Host`, or 602 would "detect"
+  the layout: BlazeHTTP's attacks name an IP literal, its benign samples a hostname.
+- `cfm.lua` is not run: no bypass lists, excludes, clearance or traffic rules. A body is read by its rule
+  (`waf_should_read_body`) but for the list of paths that are always read.
+- **The fleet decides a rule change, not the corpus.** BlazeHTTP's benign side is Chinese traffic, much of it
+  telemetry no tenant of ours runs.
 
-| | attack (657) | benign (33 219) |
-|---|---|---|
-| block | 112 (17.0%) | 2 (0.01%) |
-| block + challenge tiers | 210 (32.0%) | 199 (0.60%) |
-| any, incl. logonly | 214 (32.6%) | 204 (0.61%) |
+### Baseline: 2026-12-29, BlazeHTTP `afc88a94`, GoTestWAF `5daeba07`
 
-- **False positives** are almost all rule 601 (`rule_ctrl_chars`,
-  challenge_v2): 178 of 199, all analytics / telemetry POST bodies carrying
-  binary or compressed bytes, which the edge reads: 113 declared `text/plain`,
-  36 sent no Content-Type, 28 `application/x-www-form-urlencoded`, 1
-  `application/json`. A fix keyed on "no Content-Type" would clear only the
-  36. None of it shows on the fleet: over the 7 days to 2026-11-18, 601 hit
-  56 times on the 8 edge nodes, and only 9 of those were a visitor's request
-  (FP case 13; the beacons above are Chinese analytics our tenants do not
-  run). So 601's logic was not changed for the corpus: the fleet, not the
-  corpus, decides a rule change. Then 302 (`rule_xss`) 17. The two block FPs are arguable
-  labels: a `HEAD /?protocol=authentication` from an MSIE 8 UA (201) and a URL
-  carrying `%00` (101).
-- **Misses** by DVWA module: reflected XSS 59 / 243 detected, SQLi 53 / 118,
-  command execution 0 / 14 (`ip=127.0.0.1; cat /etc/passwd`, `ip=1|whoami`:
-  shell metacharacters in an arbitrarily named parameter, which 310 does not
-  read by design), file inclusion 7 / 10, upload 20 / 20; the non-DVWA samples
-  67 / 243. Examples of what passes: `<xss onafterscriptexecute=alert(1)>`, the
-  JSON `\u`-escaped and `\x`-escaped JS payloads, base64-wrapped template
-  injection.
+cfm-edge's engine 18, 138 rules. One attack of each corpus is nginx's 400 and is not counted.
 
-After the 2026-11-18 SQLi fixes: block 114 (17.4%), block + challenge tiers 212 (32.3%), benign
-unchanged.
+| | BlazeHTTP attack (657) | benign (33,219) | GoTestWAF attack (678) | benign (141) |
+|---|---|---|---|---|
+| block | 126 (19.2%) | 181 (0.54%) | 30 (4.4%) | 0 |
+| block + challenge tiers | 221 (33.6%) | 203 (0.61%) | 156 (23.0%) | 1 (0.7%) |
+| any, incl. logonly | 225 (34.2%) | 204 (0.61%) | 166 (24.5%) | 1 (0.7%) |
 
-### Evasion corpus (GoTestWAF)
+Before: 32.0% and 0.60% on 2026-11-18, 12.1% and 0.7% on 2026-12-12. Most of the gain is 330
+(`rule_xss_body`), a challenge since 2026-12-27: 72 of GoTestWAF's. The last Lua that had every rule decides
+as the engine does on 34,696 of the 34,697 (cfm-edge `BENCHMARKS.md`).
 
-BlazeHTTP mostly sends each attack once, plain. [GoTestWAF](https://github.com/wallarm/gotestwaf)
-(MIT) sends each payload through **encoders** (`Base64Flat`, `URL`, `Plain`,
-`JSUnicode`, `XMLEntity`) and **placeholders** (URL path / param, header,
-User-Agent, urlencoded form, multipart, JSON, SOAP, XML, GraphQL, raw
-requests). That is the question the [next] "Decoding / normalization
-transforms" item (`docs/ROADMAP.md` §1) needs answered before a normalisation
-changes.
+- **False positives** are 601 (`rule_ctrl_chars`) but for 25: 178 analytics / telemetry POSTs with
+  binary or compressed bodies, 113 of them declared `text/plain`, 36 without a Content-Type, 28
+  `application/x-www-form-urlencoded`, 1 `application/json`; 140 are one Chinese video site's. They are a 403
+  since 601 blocks (2026-12-29, its ban held). The fleet showed no visitor among 601's hits since November
+  (`docs/waf-rules-ledger.md`). The rest: 302 (`rule_xss`) 17, 330 4, and one each of 101, 201, 310, 701
+  (arguable labels: a `HEAD` from an MSIE 8 UA, a URL carrying `%00`).
+- **`Base64Flat` is 235 of GoTestWAF's attacks, and 1 is caught.** Mostly by design: a parameter holding a base64
+  blob is no attack on an app that does not decode it. 87 of them carry a payload that is caught when it
+  is written plainly. Without them: 155 of 443 (35.0%).
+- **By place**, GoTestWAF's attacks caught of those sent:
 
-**Read it as a detection corpus.** Its benign side is 141 short texts
-(`testcases/false-pos`); BlazeHTTP and the fleet logs decide false positives.
-
-#### Baseline: 2026-12-12, GoTestWAF `5daeba07`
-
-820 requests: 679 attacks and 141 benign. The WAF saw 678 of the attacks (one
-is nginx's 400) and all 141 benign.
-
-| | attack (678) | benign (141) |
-|---|---|---|
-| block | 27 (4.0%) | 0 |
-| block + challenge tiers | 82 (12.1%) | 1 (0.7%) |
-| any, incl. logonly | 154 (22.7%) | 1 (0.7%) |
-
-- **`Base64Flat` is 235 of the attacks, and 1 is detected.** Most of those
-  misses are by design: a parameter holding a base64 blob is not an attack
-  on an app that does not decode it, and decoding every value as base64
-  would raise false positives everywhere. Without it, the enforcing rate is
-  81 of 443 (18.3%).
-- **By placeholder**, attacks detected (block or a challenge tier) of those
-  sent:
-
-  | Placeholder | Detected / sent |
+  | Place | Caught / sent |
   |---|---|
-  | URL param | 46 / 145 |
-  | URL path | 14 / 106 |
+  | URL param | 48 / 145 |
+  | urlencoded form | 32 / 160 |
+  | multipart | 31 / 145 |
+  | JSON | 22 / 78 |
+  | URL path | 14 / 105 |
   | XML body | 6 / 9 |
-  | urlencoded form | 5 / 160 |
-  | multipart | 4 / 145 |
-  | JSON | 4 / 78 |
   | User-Agent | 3 / 9 |
   | header | 0 / 11 |
   | raw request | 0 / 7 |
   | SOAP | 0 / 5 |
   | GraphQL | 0 / 4 |
 
-  The body gap is mostly XSS: `rule_xss_body` (330) is `logonly` and
-  matched 72 attacks.
-- **Families with no enforcing hit:** NoSQL (50), LDAP (24), mail (24),
-  SSI (24) and SSTI (24) injection, CRLF (7), and the `community-*kb`
-  padded bodies. Those bodies are cut at `waf_body_max_len`, as on the edge.
-- Since 2026-12-27 330 is `challenge_v2`, and a corpus request that carries no
-  Referer of its own site is challenged; this baseline predates it.
-- **The one benign hit** is 302 (`rule_xss`) on `JavaScript: Basics of
-  JavaScript Language` in a URL parameter.
+- **Kinds of which none is caught:** NoSQL (50), LDAP (24), mail (24), SSI (24) and SSTI (24) injection, CRLF (7),
+  and the 15 behind padding.
 
 ---
 

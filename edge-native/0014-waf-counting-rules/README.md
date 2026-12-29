@@ -12,7 +12,7 @@ turn on one request in 64, `kind=waf_parity` and `kind=waf_request_summary`.
 | `cfm_waf_util.fragments.lua` | `cfm_waf_util.lua`: helpers of rules that went before, which nothing called any more (SQL comments, the path and query as one text, a JSON body's escapes, IP literals) |
 | `cfm_waf.fragments.lua` | `cfm_waf.lua`: the three sites; `CFG.native_source` and how `cfm_waf_config.lua` set it; `native_parity`; `settle` at the check's end |
 | `cfm_waf_native_request.lua` | all of the file as it was: which rule's Lua to run, the comparison and its counts. The one that goes on is a third of it |
-| `scripts/` | the runner of the two labelled corpora (`make waf-corpus`), and two scripts that asked the Lua WAF |
+| `scripts/` | the runner of the two labelled corpora (`make waf-corpus`; cfm-edge has one for its engine since, `docs/waf.md` "Labelled corpora"), and two scripts that asked the Lua WAF |
 | `tests/` | the tests of `scripts/tests` about what these rules match, about those helpers, and the twins' |
 
 The sixth group and the last, after [`0008`](../0008-waf-request-rules/README.md),
