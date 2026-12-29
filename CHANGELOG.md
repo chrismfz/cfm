@@ -20,7 +20,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **`cfm webtop site-cache set <vhost> --preset NAME`, or `--auto-purge WHEN`, works on its own**: it answered
+  "nothing to change" unless another flag was given too.
 
 ## 2026.12.29
 

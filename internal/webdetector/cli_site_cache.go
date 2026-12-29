@@ -67,9 +67,9 @@ func runSiteCacheWebTop(baseURL string, args []string) error {
 		return runSiteCacheGet(baseURL, host)
 	case "set":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: cfm webtop site-cache set <vhost> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
+			return fmt.Errorf("usage: cfm webtop site-cache set <vhost> [--preset NAME] [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--micro-stale D|off] [--auto-purge off|saves|orders] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
 		}
-		host, ok, err := cliHostArg(args[1], "usage: cfm webtop site-cache set <vhost> [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
+		host, ok, err := cliHostArg(args[1], "usage: cfm webtop site-cache set <vhost> [--preset NAME] [--static RECIPE|off] [--micro RECIPE|off] [--static-ttl D] [--micro-ttl D] [--micro-stale D|off] [--auto-purge off|saves|orders] [--strict-cookies|--no-strict-cookies] [--auth-cookies a,b,c|--no-auth-cookies] [--tracking-cookies a,b*|--no-tracking-cookies]")
 		if !ok {
 			return err
 		}
@@ -527,8 +527,8 @@ func parseSiteCacheSetFlags(host string, flags []string) (SiteCachePatch, error)
 			return SiteCachePatch{}, fmt.Errorf("unknown flag %q (see: cfm webtop site-cache help)", a)
 		}
 	}
-	if p.Static == nil && p.Micro == nil && p.StrictCookies == nil && p.AuthCookies == nil && p.TrackingCookies == nil {
-		return SiteCachePatch{}, fmt.Errorf("nothing to change: pass --static RECIPE and/or --micro RECIPE, or another set flag ('off' turns caching off)")
+	if len(flags) == 0 { // (every flag read above changes something)
+		return SiteCachePatch{}, fmt.Errorf("nothing to change: pass --preset NAME, --static RECIPE and/or --micro RECIPE, or another set flag ('off' turns caching off)")
 	}
 	return p, nil
 }
