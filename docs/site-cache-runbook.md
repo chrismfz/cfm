@@ -402,7 +402,9 @@ cfm webtop site-cache trial shop.example off
   cases (its settings can turn its session off) and one shop platform. `woocommerce_recently_viewed` comes from WooCommerce's
   "Recently viewed" widget, on product pages.
 - Turning the page cache on ends the trial and keeps the cookie lists. Ending the trial of a site that had no policy leaves none.
-- **cfm-edge first.** One from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included.
+- **cfm-edge first.** One from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included. A daemon from before then (a
+  downgrade) cannot read the policy of a site on trial either, with the same result: end the trials first.
+- A site is tried by the name that has its policy (`x` or `www.x`); a host that a wildcard's policy covers needs a policy of its own first.
 - How long: up to 1 hour (preset `long`) is enough for nearly every site. A longer one gains more on paper, but a WordPress page holds
   one-time codes for its forms that end after 12 to 24 hours, and an old page is what a visitor notices.
 

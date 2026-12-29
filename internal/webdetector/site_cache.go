@@ -826,7 +826,7 @@ func (s *siteCacheStore) Apply(p SiteCachePatch, scoped bool) (SiteCacheEntry, e
 	if !existed {
 		merged = SiteCacheEntry{Host: h}
 		if s.hasFrozenLocked(h) && ((p.Static != nil && p.Static.Enabled != nil && *p.Static.Enabled) ||
-			(p.Micro != nil && p.Micro.Enabled != nil && *p.Micro.Enabled)) {
+			(p.Micro != nil && p.Micro.Enabled != nil && *p.Micro.Enabled) || p.Trial != nil && *p.Trial) {
 			// The host has a stored policy this build cannot load: merging onto
 			// an empty one would silently drop that policy's settings (its
 			// cookie rails first). Only an explicit off is allowed — it
@@ -882,6 +882,9 @@ func (s *siteCacheStore) trialLocked(e *SiteCacheEntry, p SiteCachePatch, existe
 			return false, errors.New("its page cache is on: there is nothing to try")
 		}
 		if !existed {
+			if o := s.ownerLocked(s.feedEntriesLocked(), e.Host); o != e.Host {
+				return false, fmt.Errorf("the policy of %s covers this host, and one of its own would replace it: try %s", o, o)
+			}
 			for h, w := range s.entries {
 				if strings.HasPrefix(h, "*.") && strings.HasSuffix(e.Host, h[1:]) && siteCacheArmed(w) {
 					return false, fmt.Errorf("the policy of %s covers this host, and one of its own would replace it: give it that first", h)

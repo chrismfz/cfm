@@ -37,7 +37,7 @@ var SiteCacheGainPath = "/var/lib/cfm/site_cache_gain.json.gz"
 const (
 	siteCacheGainLife    = 3600    // s: how old a copy may be in these numbers, and the lifetime a trial is judged with
 	siteCacheGainHours   = 24      // kept, by the hour
-	siteCacheGainSites   = 5000    // a client chooses the hosts it asks for
+	siteCacheGainSites   = 5000    // a client chooses the hosts it asks for: with no room the least asked for go
 	siteCacheGainSeen    = 200_000 // hashes an hour keeps, per kind
 	siteCacheGainRows    = 50      // sites a reading gives, besides the trials
 	siteCacheGainVersion = 1
@@ -85,7 +85,6 @@ type siteCacheTrial struct {
 
 type siteCacheGainSite struct {
 	Hours map[int64]*siteCacheGainHour `json:"hours"` // by Unix hour
-	Trial *siteCacheTrial              `json:"trial,omitempty"`
 }
 
 // siteCacheSeen remembers hashes and when, for the hour that runs and the one before.
@@ -122,14 +121,16 @@ func (s *siteCacheSeen) copy(k uint64, at int64) bool {
 type siteCacheGainStore struct {
 	mu     sync.Mutex
 	sites  map[string]*siteCacheGainSite
+	trials map[string]*siteCacheTrial // by the policy's host: x and www.x may each have one
 	pruned int64
+	made   int64 // when room was last made, Unix s
 	seed   maphash.Seed
 	// any: a URL anyone fetched; judged: one of a trial that could be stored; admin: clients that used a site's admin pages.
 	any, judged, admin siteCacheSeen
 }
 
 // (package state: an Engine rebuild keeps it)
-var siteCacheGains = siteCacheGainStore{sites: map[string]*siteCacheGainSite{}, seed: maphash.MakeSeed()}
+var siteCacheGains = siteCacheGainStore{sites: map[string]*siteCacheGainSite{}, trials: map[string]*siteCacheTrial{}, seed: maphash.MakeSeed()}
 
 func (s *siteCacheGainStore) key(parts ...string) uint64 {
 	var h maphash.Hash
@@ -157,10 +158,12 @@ func siteCacheGainName(host string) string {
 // asks): only what is plainly no visitor's page, so that the list is not led by an API or an admin's.
 func siteCacheGainPage(rec *LogRec) (page, admin bool) {
 	path, args, _ := strings.Cut(siteCacheASCIILower(rec.URI), "?")
-	for _, p := range []string{"/wp-admin/", "/administrator/", "/admin/"} {
-		if strings.HasPrefix(path, p) {
-			return false, !strings.HasSuffix(path, "/admin-ajax.php")
-		}
+	if name, ok := strings.CutPrefix(path, "/wp-admin/"); ok {
+		// WordPress sends a stranger to its login page; these three it answers for anyone
+		return false, name != "admin-ajax.php" && name != "load-styles.php" && name != "load-scripts.php"
+	}
+	if strings.HasPrefix(path, "/administrator/") || strings.HasPrefix(path, "/admin/") {
+		return false, false
 	}
 	return !strings.HasPrefix(path, "/.well-known/") && !strings.HasPrefix(path, "/__") && !strings.HasSuffix(path, ".php") &&
 		!strings.Contains(args, "doing_wp_cron"), false
@@ -202,6 +205,21 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 		s.admin.put(client, at.Unix())
 		return
 	}
+	if h := now.Unix() / 3600; h != s.pruned {
+		s.pruned = h
+		s.pruneLocked(h)
+		s.dropTrialsLocked(e.siteCache)
+	}
+	in := !bot && s.admin.last(client, at.Unix()) > 0
+	could := !in && s.any.copy(url, at.Unix())
+	if p.trial != 0 && rec.CacheWhy != "" {
+		t := s.trials[p.host]
+		if t == nil || t.Since != p.trial {
+			t = &siteCacheTrial{Since: p.trial}
+			s.trials[p.host] = t
+		}
+		could = s.trialLocked(t, rec, url, at.Unix(), bot, could, ms)
+	}
 	st := s.siteLocked(site, now)
 	if st == nil {
 		return
@@ -211,14 +229,6 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 	if h == nil {
 		h = &siteCacheGainHour{}
 		st.Hours[hour] = h
-	}
-	in := !bot && s.admin.last(client, at.Unix()) > 0
-	could := !in && s.any.copy(url, at.Unix())
-	if p.trial != 0 && rec.CacheWhy != "" {
-		if st.Trial == nil || st.Trial.Since != p.trial {
-			st.Trial = &siteCacheTrial{Since: p.trial}
-		}
-		could = s.trialLocked(st.Trial, rec, url, at.Unix(), bot, could, ms)
 	}
 	h.MS += ms
 	if could {
@@ -265,6 +275,9 @@ func (s *siteCacheGainStore) trialLocked(t *siteCacheTrial, rec *LogRec, url uin
 	if rec.Bypass {
 		url++ // a crawler's copies are its own
 	}
+	if rec.Status == 304 && s.judged.last(url, at) == 0 {
+		return false // "not changed" says nothing of whether the page could be stored
+	}
 	hit := s.judged.copy(url, at)
 	switch {
 	case bot && hit:
@@ -284,11 +297,11 @@ func (s *siteCacheGainStore) trialLocked(t *siteCacheTrial, rec *LogRec, url uin
 }
 
 func (s *siteCacheGainStore) siteLocked(site string, now time.Time) *siteCacheGainSite {
-	if h := now.Unix() / 3600; h != s.pruned {
-		s.pruned = h
-		s.pruneLocked(h)
-	}
 	st := s.sites[site]
+	if st == nil && len(s.sites) >= siteCacheGainSites && now.Unix()-s.made >= 60 {
+		s.made = now.Unix()
+		s.roomLocked()
+	}
 	if st == nil && len(s.sites) < siteCacheGainSites {
 		st = &siteCacheGainSite{Hours: map[int64]*siteCacheGainHour{}}
 		s.sites[strings.Clone(site)] = st
@@ -303,8 +316,37 @@ func (s *siteCacheGainStore) pruneLocked(hour int64) {
 				delete(st.Hours, h)
 			}
 		}
-		if len(st.Hours) == 0 && st.Trial == nil {
+		if len(st.Hours) == 0 {
 			delete(s.sites, site)
+		}
+	}
+}
+
+// roomLocked drops the tenth of the sites with the fewest pages: names a client made up go before real sites.
+func (s *siteCacheGainStore) roomLocked() {
+	type site struct {
+		name  string
+		pages int
+	}
+	all := make([]site, 0, len(s.sites))
+	for name, st := range s.sites {
+		n := 0
+		for _, h := range st.Hours {
+			n += h.People + h.Bots
+		}
+		all = append(all, site{name, n})
+	}
+	slices.SortFunc(all, func(a, b site) int { return cmp.Or(a.pages-b.pages, strings.Compare(a.name, b.name)) })
+	for _, x := range all[:len(all)/10] {
+		delete(s.sites, x.name)
+	}
+}
+
+// dropTrialsLocked forgets the trials that are over.
+func (s *siteCacheGainStore) dropTrialsLocked(store *siteCacheStore) {
+	for host, t := range s.trials {
+		if e, ok := store.Get(host); t == nil || !ok || e.TrialSince == nil || e.TrialSince.UnixMilli() != t.Since {
+			delete(s.trials, host)
 		}
 	}
 }
@@ -314,11 +356,12 @@ func (s *siteCacheGainStore) pruneLocked(hour int64) {
 type siteCacheGainSnap struct {
 	Version int                           `json:"v"`
 	Sites   map[string]*siteCacheGainSite `json:"sites"`
+	Trials  map[string]*siteCacheTrial    `json:"trials,omitempty"`
 }
 
 func (s *siteCacheGainStore) save(path string) error {
 	s.mu.Lock()
-	b, err := json.Marshal(siteCacheGainSnap{siteCacheGainVersion, s.sites})
+	b, err := json.Marshal(siteCacheGainSnap{siteCacheGainVersion, s.sites, s.trials})
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -366,6 +409,11 @@ func (s *siteCacheGainStore) load(path string, now time.Time) error {
 		}
 		s.sites[site] = st
 	}
+	for host, t := range snap.Trials {
+		if t != nil && s.trials[host] == nil && len(s.trials) < maxSiteCacheEntries {
+			s.trials[host] = t
+		}
+	}
 	s.pruneLocked(now.Unix() / 3600)
 	return nil
 }
@@ -403,14 +451,16 @@ type SiteCacheCandidate struct {
 	Trial        *SiteCacheTrialRow `json:"trial,omitempty"`
 }
 
-// candidates: the trials that run, then the sites that would save most time. hostOf names a site's row for the
-// caller, "" for one that is not theirs.
-func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(string) string, now time.Time) (rows []SiteCacheCandidate, hours int) {
+// candidates: the trials that run, then the sites that would save most time. A row has the name whose policy decides,
+// if there is one: a trial is started and ended by that name. hostOf names a site without one for the caller, "" for one
+// that is not theirs; may: whether they may act on this very name.
+func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(string) string, may func(string) bool, now time.Time) (rows []SiteCacheCandidate, hours int) {
 	last := now.Unix() / 3600
 	first := last
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(last)
+	s.dropTrialsLocked(store)
 	counted := map[string]bool{}
 	row := func(site, host string, st *siteCacheGainSite, e SiteCacheEntry) SiteCacheCandidate {
 		r := SiteCacheCandidate{Host: host, Static: e.Static.Enabled}
@@ -427,8 +477,7 @@ func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(strin
 		r.SavedSeconds = float64(sum.SavedMS) / 1000
 		if e.TrialSince != nil {
 			r.Trial = &SiteCacheTrialRow{Since: *e.TrialSince}
-			if st != nil && st.Trial != nil && st.Trial.Since == e.TrialSince.UnixMilli() {
-				t := st.Trial
+			if t := s.trials[e.Host]; t != nil {
 				r.Trial = &SiteCacheTrialRow{Since: *e.TrialSince, Copies: t.Copies, First: t.First, Cookie: t.Cookie, Other: t.Other, Freed: t.Freed,
 					Bots: t.Bots, BotsCopies: t.BotsHit, SavedSeconds: float64(t.SavedMS) / 1000, FreedSeconds: float64(t.FreedMS) / 1000, Why: map[string]int{}}
 				for w, n := range t.Seen.Pages.Why {
@@ -455,8 +504,8 @@ func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(strin
 			continue
 		}
 		site := siteCacheGainName(e.Host)
-		if host := hostOf(e.Host); host != "" {
-			rows = append(rows, row(site, host, s.sites[site], e))
+		if may(e.Host) {
+			rows = append(rows, row(site, e.Host, s.sites[site], e))
 		}
 	}
 	trials := len(rows)
@@ -468,6 +517,11 @@ func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(strin
 		_, e, ok := store.PolicyFor(site)
 		if ok && (e.Micro.Enabled || !e.Static.Enabled) {
 			continue
+		}
+		if ok && !strings.HasPrefix(e.Host, "*.") {
+			if host = e.Host; !may(host) {
+				continue
+			}
 		}
 		if r := row(site, host, st, e); r.People+r.Bots > 0 {
 			rows = append(rows, r)
@@ -486,7 +540,8 @@ func (s *siteCacheGainStore) candidates(store *siteCacheStore, hostOf func(strin
 
 // GET /api/v1/site-cache/candidates[?host=<host>]
 //
-// Scope: a scoped token gets its own hosts only (by either of a site's two names). hours: how many of the last 24
+// Scope: a scoped token gets its own hosts only: a site that has a policy when it holds that policy's name, else one by
+// either of its two names. hours: how many of the last 24
 // there are numbers of.
 func (e *Engine) handleSiteCacheCandidates(w http.ResponseWriter, r *http.Request) {
 	if e == nil || e.siteCache == nil {
@@ -519,6 +574,7 @@ func (e *Engine) handleSiteCacheCandidates(w http.ResponseWriter, r *http.Reques
 		}
 		return ""
 	}
-	rows, hours := siteCacheGains.candidates(e.siteCache, hostOf, time.Now())
+	may := func(h string) bool { return (only == "" || siteCacheGainName(h) == only) && vhostAllowed(h, scope) }
+	rows, hours := siteCacheGains.candidates(e.siteCache, hostOf, may, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{"rows": rows, "hours": hours, "copy_seconds": siteCacheGainLife})
 }

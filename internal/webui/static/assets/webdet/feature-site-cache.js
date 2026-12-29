@@ -213,6 +213,7 @@ export const siteCacheMixin = {
       if (!f.host.trim()) return "Pick a vhost, then turn on a tier (or leave both off for an opt-out).";
       const host = canonHost(f.host);
       const where = isWildcard(host) ? `every sub-host of ${host.slice(2)} without a policy of its own (or a narrower wildcard)` : host;
+      if (!f.staticOn && !f.microOn && this.scOriginal && this.scOriginal.trial_since) return `${where}: on trial; its pages are judged, none is stored.`;
       if (!f.staticOn && !f.microOn) return `${where}: never cached (opt-out).`;
       const parts = [];
       if (f.staticOn) parts.push(`static assets cached by the origin's headers, 1 h fallback (${recipeLabel(f.staticRecipe)})`);

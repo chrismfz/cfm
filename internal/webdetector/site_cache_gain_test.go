@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,7 +15,8 @@ func newGainStore(t *testing.T) {
 	t.Helper()
 	reset := func() {
 		siteCacheGains.mu.Lock()
-		siteCacheGains.sites, siteCacheGains.pruned = map[string]*siteCacheGainSite{}, 0
+		siteCacheGains.sites, siteCacheGains.pruned, siteCacheGains.made = map[string]*siteCacheGainSite{}, 0, 0
+		siteCacheGains.trials = map[string]*siteCacheTrial{}
 		siteCacheGains.any, siteCacheGains.judged, siteCacheGains.admin = siteCacheSeen{}, siteCacheSeen{}, siteCacheSeen{}
 		siteCacheGains.mu.Unlock()
 	}
@@ -160,7 +162,9 @@ func TestSiteCacheTrialCounts(t *testing.T) {
 	s := newTestSiteCacheStore(t)
 	e := &Engine{siteCache: s}
 	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(true)})
-	line := func(uri, ua, ext string, urt string) { gainLine(t, e, "192.0.2.1", "try.test", uri, ua, ext, 200, urt, 5) }
+	line := func(uri, ua, ext string, urt string) {
+		gainLine(t, e, "192.0.2.1", "try.test", uri, ua, ext, 200, urt, 5)
+	}
 	yes := `{"cy":"trial"}`
 	line("/a", gainPerson, yes, "1.0")
 	line("/a", gainPerson, yes, "1.0")
@@ -248,5 +252,104 @@ func TestSiteCacheSeenIsBounded(t *testing.T) {
 	}
 	if s.copy(uint64(siteCacheGainSeen+5), 7201) || !s.copy(5, 7201) {
 		t.Error("one it had no room for counts, or one it has does not")
+	}
+}
+
+// A trial must not take from a site what it has: another name's policy covers it, or one this build cannot read.
+func TestSiteCacheTrialTakesNothing(t *testing.T) {
+	newGainStore(t)
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	siteCachePut(t, s, SiteCachePatch{Host: "www.x.test", Static: &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("static_lean")}})
+	siteCachePut(t, s, SiteCachePatch{Host: "full.test", Preset: "normal"})
+	for host, owner := range map[string]string{"x.test": "try www.x.test", "www.full.test": "try full.test"} {
+		if _, err := s.Apply(SiteCachePatch{Host: host, Trial: boolp(true)}, false); err == nil || !strings.Contains(err.Error(), owner) {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+	gainLine(t, e, "192.0.2.1", "x.test", "/x", gainPerson, "", 200, "1.0", 5)
+	if r := gainAsk(t, e, "").Rows; len(r) != 1 || r[0].Host != "www.x.test" || !r[0].Static {
+		t.Errorf("the name to start it by: %+v", r)
+	}
+	for scope, want := range map[string]int{"www.x.test": 1, "x.test": 0} { // x.test alone may not act on the policy
+		w := httptest.NewRecorder()
+		e.handleSiteCacheCandidates(w, scopedReq("GET", "/api/v1/site-cache/candidates", scope))
+		if got := strings.Count(w.Body.String(), `"host"`); got != want {
+			t.Errorf("%s: %s", scope, w.Body)
+		}
+	}
+	const stored = `[{"host":"f.test","generation":1758585600001,"static":{"enabled":true,"recipe":"static_lean"},"micro":{"enabled":false},"a_future_field":1}]`
+	path := filepath.Join(t.TempDir(), "s.json")
+	if err := os.WriteFile(path, []byte(stored), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newSiteCacheStore(path)
+	if _, err := f.Apply(SiteCachePatch{Host: "f.test", Trial: boolp(true)}, false); err == nil {
+		t.Error("a trial replaced a policy this build cannot load")
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "a_future_field") {
+		t.Errorf("%s", b)
+	}
+}
+
+func TestSiteCacheTrialsApart(t *testing.T) {
+	newGainStore(t)
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	static := &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("static_lean")}
+	for _, h := range []string{"x.test", "www.x.test"} {
+		siteCachePut(t, s, SiteCachePatch{Host: h, Static: static})
+		siteCachePut(t, s, SiteCachePatch{Host: h, Trial: boolp(true)})
+	}
+	for range 5 {
+		gainLine(t, e, "192.0.2.1", "x.test", "/x", gainPerson, `{"cy":"trial"}`, 200, "1.0", 5)
+		gainLine(t, e, "192.0.2.1", "www.x.test", "/x", gainPerson, `{"cy":"auth","cn":"PHPSESSID"}`, 200, "1.0", 5)
+	}
+	// not changed, of a page nobody has judged; and of one that could be stored
+	gainLine(t, e, "192.0.2.1", "x.test", "/private", gainPerson, `{"cy":"trial"}`, 304, "1.0", 5)
+	gainLine(t, e, "192.0.2.1", "x.test", "/x", gainPerson, `{"cy":"trial"}`, 304, "1.0", 5)
+	got := map[string]string{}
+	for _, r := range gainAsk(t, e, "").Rows {
+		got[r.Host] = fmt.Sprint(r.Trial.Copies, r.Trial.First, r.Trial.Cookie)
+	}
+	if fmt.Sprint(got) != "map[www.x.test:0 0 5 x.test:5 1 0]" {
+		t.Errorf("%v", got)
+	}
+	// over: its numbers go
+	siteCachePut(t, s, SiteCachePatch{Host: "x.test", Trial: boolp(false)})
+	gainAsk(t, e, "")
+	if len(siteCacheGains.trials) != 1 {
+		t.Errorf("%d trials kept", len(siteCacheGains.trials))
+	}
+}
+
+func TestSiteCacheGainMakesRoom(t *testing.T) {
+	newGainStore(t)
+	s := newTestSiteCacheStore(t)
+	e := &Engine{siteCache: s}
+	siteCachePut(t, s, SiteCachePatch{Host: "try.test", Trial: boolp(true)})
+	hour := time.Now().Unix() / 3600
+	for i := range siteCacheGainSites {
+		siteCacheGains.sites[fmt.Sprintf("s%d.test", i)] = &siteCacheGainSite{Hours: map[int64]*siteCacheGainHour{hour: {People: 1 + i%7}}}
+	}
+	siteCacheGains.sites["s0.test"].Hours[hour].People = 1000
+	siteCacheGains.pruned, siteCacheGains.made = hour, time.Now().Unix()
+	gainLine(t, e, "192.0.2.1", "try.test", "/x", gainPerson, `{"cy":"trial"}`, 200, "1.0", 0) // no room now, and a trial counts all the same
+	if tr := gainAsk(t, e, "?host=try.test").Rows; len(tr) != 1 || tr[0].Trial.First != 1 || tr[0].People != 0 {
+		t.Errorf("%+v", tr)
+	}
+	siteCacheGains.made = 0
+	gainLine(t, e, "192.0.2.1", "new.test", "/x", gainPerson, "", 200, "1.0", 0)
+	if n := len(siteCacheGains.sites); n != siteCacheGainSites*9/10+1 || siteCacheGains.sites["s0.test"] == nil || siteCacheGains.sites["new.test"] == nil {
+		t.Errorf("%d sites", n)
+	}
+}
+
+func TestSiteCacheGainPage(t *testing.T) {
+	for uri, want := range map[string]string{"/x": "true false", "/wp-admin/index.php": "false true", "/wp-admin/admin-ajax.php?a=1": "false false",
+		"/wp-admin/load-styles.php": "false false", "/administrator/index.php": "false false", "/a.php": "false false", "/?doing_wp_cron=1": "false false"} {
+		if p, a := siteCacheGainPage(&LogRec{URI: uri}); fmt.Sprint(p, a) != want {
+			t.Errorf("%s: %v %v", uri, p, a)
+		}
 	}
 }

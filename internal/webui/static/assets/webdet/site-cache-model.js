@@ -671,7 +671,7 @@ export function validateForm(form, { original = null, inScope = () => true, exis
   if (!f.microOn && ((f.strictCookies && strictTouched) || (cookies.names.length && cookiesTouched))) {
     warnings.push("Strict cookies and auth cookies apply to the micro tier only; they do nothing while it is off.");
   }
-  if (!f.staticOn && !f.microOn) {
+  if (!f.staticOn && !f.microOn && !(original && original.trial_since)) {
     warnings.push(isWildcard(host)
       ? "Both tiers off: an opt-out. Nothing under this wildcard is cached, unless a more specific policy arms it."
       : "Both tiers off: an opt-out. This host is never cached, even under an armed wildcard.");
