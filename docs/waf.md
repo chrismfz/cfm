@@ -1774,7 +1774,7 @@ matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 
 **Source: cfm-edge's native engine alone (since 2026-12-29).** The rules on a body's bytes
 have no Lua any more: 401 to 405, 412, 414 to 417, 426, 431, 434 and 436 to 439, and 427, 428 and
-441 to 444, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
+441 to 444 and 446, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
 engine (`cfm edge waf`, on by default; cfm-edge `NATIVE-WAF.md`) runs them from
 `configs/cfm-waf.rules` while the body passes nginx, and says what it found in `$cfm_waf_hits`;
 `cfm_waf.lua` reads that line once a request (`native_now`, `native_hits`) and records a hit where
@@ -1782,7 +1782,7 @@ the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in 
 (below).
 
 - **How far each reads is fixed** in the rules file: 2 KB (402, 404, 431, 434, 436 to 439), 8 KB (403,
-  405), 16 KB of files (415), 32 KB (401, 414, 417, 444), a file's first 64 bytes (412), all of it (426,
+  405), 16 KB of files (415), 32 KB (401, 414, 417, 444, 446), a file's first 64 bytes (412), all of it (426,
   427, 428, 441 to 443). `max_scan_len` and `body_scan_budget` in `cfm_waf_config.lua` do not move
   them, and the keys `php_webshell_*`, `script_obfuscation_*` and `upload_obfuscation_*` do nothing
   any more: switch one off by its mode or an exclude.
@@ -3756,16 +3756,18 @@ hit on the same request from a refusal into a log line. Behind a block they
 are listed in `also_rule_ids`.
 
 **Not covered:** a canary host written as an IP or a private OAST server, a
-template expression that is not a product of two numbers (445's), an absolute file
+template expression that is not a product of two numbers (445 and 446), an absolute file
 in a POST body. Tests: cfm-edge's `modules/cfm_waf/tests/query.rs`, and
 `scripts/tests/cfm_waf_engine_alone_test.lua` for the tiers.
 
-### Template engines made to run code (445) — `WAF_SSTI`, `logonly`
+### Template engines made to run code (445, 446) — `WAF_SSTI`, `logonly`
 
-`rule_template_injection`, since 2026-12-29. The labelled corpora had said that no rule knows the kind, but for
-`SSTI_ARITH`'s log line. `EXPR` is a hit in the path or the query, `EXPR_BODY` one in the body (as much of it as
-`body_scan_budget` says; what only the 32 KB of "A longer body, asked about twice" show is logged under its own name, never
-as `WIDE`). `%XX` is decoded twice, JSON's `\u` escapes undone.
+Since 2026-12-29. The labelled corpora had said that no rule knows the kind, but for `SSTI_ARITH`'s log line.
+
+- **445** `rule_template_injection`, `EXPR`: in the path or the query, `%XX` decoded twice.
+- **446** `rule_template_injection_body`, `EXPR_BODY`: in the first 32 KB of a POST body: a form's text fields, decoded
+  once as PHP does, or a JSON, XML or text body, JSON's `\u` escapes undone. No uploaded file, and not on the installer and
+  code-editor endpoints. Apart, because a visitor's query never has one and an administrator's form may.
 
 It wants an expression (`{{ }}`, `{% %}`, `${ }`, `#{ }`, `*{ }`, `<% %>`, `<# >`, `#set(`, a Smarty `{…}`) **and** in it what
 runs code or reaches what does:
@@ -3777,15 +3779,15 @@ runs code or reaches what does:
 | FreeMarker, Velocity, Spring's EL | `freemarker.template`, `?new(`, `T(java.…)`, `getRuntime(`, `.forName(` |
 | ERB, Handlebars and others | `system(` or a backtick right behind `<%=`, `constructor.constructor`, `child_process` |
 | server-side includes | `<!--#exec`, `#printenv`, an `#include` of `/etc/…` |
-| in the body only | 335's `{{7*7}}`, which in the query is 335's |
+| 446 only | 335's `{{7*7}}`, which in the query is 335's |
 
 A template by itself is none: `{{ user.name }}`, `{% for i in config.items %}`, Elementor's `{{WRAPPER}}`, a script's
 `${config[key]}` or `{exec(s){…}}`, bash's `$((60*60))`, classic ASP's `<!--#include file="../a.asp"-->`, a Java stack trace.
 
 **Measured** over a week of access logs of five nodes, before it was written into the file: 66 requests of one scanner
-(Jinja, Twig, FreeMarker, Spring) and nothing else. **Bodies are logged nowhere**, so read those hits first: who saves
+(Jinja, Twig, FreeMarker, Spring) and nothing else. **Bodies are logged nowhere**, so read 446's hits first: who saves
 templates or code in an admin page (a theme editor, a mail template) may send such words. It is recorded last, so it takes
-no other rule's headline. Tests: cfm-edge's `modules/cfm_waf/tests/templates.rs`.
+no other rule's headline (445 and 446 both). Tests: cfm-edge's `modules/cfm_waf/tests/templates.rs`.
 
 **605 reads the path too** since then, tag `CRLF_PATH`, `logonly` at any mode and recorded last as well: a line end and a
 response's header in the path. No match in the same logs.

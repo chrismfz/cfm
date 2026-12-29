@@ -77,6 +77,7 @@ return {
   [443] = { name = "rule_b64_deep_file", family = "WAF_B64_INJECT", mode = "logonly" },
   [444] = { name = "rule_php_hidden_deep", family = "WAF_PHP_HIDDEN", mode = "logonly" },
   [445] = { name = "rule_template_injection", family = "WAF_SSTI", mode = "logonly" },
+  [446] = { name = "rule_template_injection_body", family = "WAF_SSTI", mode = "logonly" },
   [501] = { name = "rule_auth_burst", family = "WAF_AUTH_BURST", mode = "challenge_v2" },
   [502] = { name = "rule_auth_wp_checks", family = "WAF_AUTH_BURST", mode = "challenge_v2" },
   [510] = { name = "rule_xmlrpc_multicall", family = "WAF_AUTH_BURST", mode = "block" },

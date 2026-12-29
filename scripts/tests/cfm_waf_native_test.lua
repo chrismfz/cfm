@@ -162,6 +162,7 @@ local BODY = {
   { 437, "JS_HEX_OPENER", "WAF_BACKDOOR:JS_HEX_OPENER", FORM, false },
   { 438, "B64_PHP_OPENER", "WAF_BACKDOOR:B64_PHP_OPENER", FORM, false },
   { 439, "NUMERIC_XOR_OBFUSCATION", "WAF_BACKDOOR:NUMERIC_XOR_OBFUSCATION", FORM, true },
+  { 446, "EXPR_BODY", "WAF_SSTI:EXPR_BODY", FORM, true },
 }
 local ASSET = "option=com_sppagebuilder&task=asset.uploadCustomIcon"
 local WHOLE = { [427] = true, [428] = true, [441] = true, [442] = true, [443] = true, [444] = true, [614] = true } -- cases of their own, below

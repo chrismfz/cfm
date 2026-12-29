@@ -255,7 +255,7 @@ local CFG = {
   -- [top-10] XXE + CRLF + HTTP request smuggling
   -- rule_xxe (307): XXE DOCTYPE/ENTITY SYSTEM in request body. Promoted challenge_v2→block 2026-11-17 (85 hits / 55 IPs in 7 days, all datacenter scanners). Ban held through a burn-in, armed 2026-11-24 (220 hits / 91 IPs in 5.5 days, all datacenter, 0 GR/CY): RULE_307 = 1.
   -- rule_crlf_injection (605): CRLF / HTTP response-splitting in args or body; in the path (CRLF_PATH, added 2026-12-29) logonly at any mode.
-  -- rule_template_injection (445): an expression that makes a template engine run code, or a server-side include, in the path, the query or the body (added 2026-12-29 logonly). WAF_SSTI:EXPR in the path or the query, EXPR_BODY in the body. In a week of access logs of five nodes its only matches were one scanner's.
+  -- rule_template_injection (445): an expression that makes a template engine run code, or a server-side include, in the path or the query (added 2026-12-29 logonly); rule_template_injection_body (446): the same in a body. WAF_SSTI:EXPR, EXPR_BODY. In a week of access logs of five nodes its only matches were one scanner's.
                                         -- content-type/content-length are the FP-prone, low-impact tags:
                                         -- they appear legitimately in request BODIES (multipart part
                                         -- headers; page-builder/API/oEmbed save payloads embedding HTTP
@@ -705,6 +705,7 @@ local RULE_IDS = {
   rule_b64_deep_file           = 443,
   rule_php_hidden_deep         = 444,
   rule_template_injection      = 445,
+  rule_template_injection_body = 446,
   rule_body_facts_past         = 418,
   rule_body_facts_disguise     = 419,
   rule_body_facts_glued        = 420,
@@ -3287,9 +3288,7 @@ local function check_impl(ctx, st)
       local ids, tags = {}, {}
       for _, h in ipairs(native_req.look_wider(ctx, st.native) or native_req.NONE) do
         local id = h[1]
-        if id == 445 then
-          st.ssti_wide = h[2] -- a burn-in of its own, below: not one of those WIDE measures
-        elseif rule_mode(CFG[MODES[id].name], "disabled") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[id]) then
+        if rule_mode(CFG[MODES[id].name], "disabled") ~= "disabled" and not (skip_rule_ids and skip_rule_ids[id]) then
           ids[#ids + 1], tags[#tags + 1] = id, id .. ":" .. h[2]
         end
       end
@@ -3318,17 +3317,22 @@ local function check_impl(ctx, st)
         RULE_IDS.rule_php_hidden_deep)
     end
   end
-  -- 605 in the path, and a template engine made to run code (445): last like 444, for a burn-in
-  -- takes no headline.
+  -- 605 in the path, and a template engine made to run code, in the path or the query (445) or in
+  -- the body (446): last like 444, for a burn-in takes no headline.
   if said[605] == "CRLF_PATH" and rule_mode(CFG.rule_crlf_injection, "logonly") ~= "disabled" then
     record("WAF_CRLF:CRLF_PATH", CFG.default_ttl_sec, "logonly", RULE_IDS.rule_crlf_injection)
   end
-  -- Of 445, what only the longer look above finds is logged, whatever its mode.
-  if said[445] or st.ssti_wide then
+  if said[445] then
     local mode = rule_mode(CFG.rule_template_injection, "logonly")
     if mode ~= "disabled" then
-      if not said[445] then mode = "logonly" end
-      record("WAF_SSTI:" .. (said[445] or st.ssti_wide), (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_template_injection)
+      record("WAF_SSTI:" .. said[445], (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_template_injection)
+    end
+  end
+  if in_body[446] and body_inspect_ok and not legit_archive_upload then
+    local mode = rule_mode(CFG.rule_template_injection_body, "logonly")
+    if mode ~= "disabled" then
+      record("WAF_SSTI:" .. in_body[446].tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode,
+        RULE_IDS.rule_template_injection_body)
     end
   end
   if final_sev == 0 then

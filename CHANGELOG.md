@@ -22,8 +22,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Added
 
-- **WAF rule 445 (logonly): template injection.** An expression that makes a template engine run code (Twig, Smarty, Jinja,
-  FreeMarker, ERB and others) or a server-side include: `WAF_SSTI:EXPR` in the path or the query, `EXPR_BODY` in the body. A week of access
+- **WAF rules 445 and 446 (logonly): template injection.** An expression that makes a template engine run code (Twig, Smarty, Jinja,
+  FreeMarker, ERB and others) or a server-side include: 445 in the path or the query, 446 in a POST body (`WAF_SSTI:EXPR`, `EXPR_BODY`). A week of access
   logs of five nodes had one scanner's requests and no visitor's.
 - **WAF rule 605 reads the path too (logonly):** a line end and a response's header there is `WAF_CRLF:CRLF_PATH`. What it says of the
   query and the body is unchanged.

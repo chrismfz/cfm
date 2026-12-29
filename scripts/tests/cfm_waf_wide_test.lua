@@ -60,16 +60,6 @@ engine.says(function(q) return { { 444, "DECODE_CHAIN" }, q.budget > 8192 and { 
 hits, action, reason = ask(pad(9000, "x"))
 check(reason == "WAF_PADDED:WIDE:301" and hits == WIDE .. " 444=WAF_PHP_HIDDEN:DECODE_CHAIN=logonly", "beside 444: " .. hits)
 engine.finds({ { "union select", 301, "SQLI" }, { "<script", 330, "SCRIPT" } })
--- 445 speaks for itself, and only logs what it finds there
-engine.finds({ { "union select", 301, "SQLI" }, { "{{config.items", 445, "EXPR_BODY" } })
-waf.set_rule("rule_template_injection", "block")
-check(ask(pad(9000, SQL .. "{{config.items()}}")) == WIDE .. " 445=WAF_SSTI:EXPR_BODY=logonly", "445 behind padding, beside 301")
-check(ask(pad(9000, "{{config.items()}}"), { skip_rule_ids = { [445] = true } }) == "", "an exclude of 445")
-check(ask("b={{config.items()}}") == "445=WAF_SSTI:EXPR_BODY=block", "445 in what it reads")
-waf.set_rule("rule_template_injection", "disabled")
-check(ask(pad(9000, "{{config.items()}}")) == "", "445 switched off")
-waf.set_rule("rule_template_injection", "logonly")
-engine.finds({ { "union select", 301, "SQLI" }, { "<script", 330, "SCRIPT" } })
 -- who may post script, may behind padding
 check(ask(pad(9000, XSS)) == "427=WAF_PADDED:WIDE:330=logonly", "script behind padding")
 check(ask(pad(9000, XSS), { cookie = "wordpress_logged_in_x=1" }) == "", "script of a logged-in user")
@@ -95,8 +85,7 @@ for id, r in pairs(MODES) do
     for _, tag in ipairs(tags) do
       engine.says(function(q) return q.budget > 8192 and { { id, tag, "x", 0 } } or {} end)
       hits = ask(pad(9000, "x"))
-      local want = id == 445 and "445=WAF_SSTI:" .. tag .. "=logonly" or "427=WAF_PADDED:WIDE:" .. id .. "=logonly"
-      check(hits == "" and id ~= 445 or hits == want, id .. " " .. tag .. ": " .. hits)
+      check(hits == "" or hits == "427=WAF_PADDED:WIDE:" .. id .. "=logonly", id .. " " .. tag .. ": " .. hits)
     end
   end
 end
