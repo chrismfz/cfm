@@ -55,6 +55,10 @@ check(ask("b=" .. XSS .. "&" .. pad(9000, XSS)) == SCRIPT, "what the first quest
 engine.says(function(q) return { { 328, q.budget > 8192 and "PLAIN" or "ENV" } } end)
 hits = ask(pad(9000, "x"))
 check(hits == "328=WAF_CVE:LOG4SHELL:ENV=logonly 427=WAF_PADDED:WIDE:328=logonly", "a tag that says more: " .. hits)
+-- 444 (what 431 to 439 do not reach) stands behind it
+engine.says(function(q) return { { 444, "DECODE_CHAIN" }, q.budget > 8192 and { 301, "SQLI" } or nil } end)
+hits, action, reason = ask(pad(9000, "x"))
+check(reason == "WAF_PADDED:WIDE:301" and hits == WIDE .. " 444=WAF_PHP_HIDDEN:DECODE_CHAIN=logonly", "beside 444: " .. hits)
 engine.finds({ { "union select", 301, "SQLI" }, { "<script", 330, "SCRIPT" } })
 -- who may post script, may behind padding
 check(ask(pad(9000, XSS)) == "427=WAF_PADDED:WIDE:330=logonly", "script behind padding")

@@ -542,7 +542,7 @@ do
   local n = 0
   for tag, own in pairs(OWN) do
     n = n + 1
-    local L, want = at(444, tag), "444 WAF_PADDED:HIDDEN:" .. tag .. " logonly"
+    local L, want = at(444, tag), "444 WAF_PHP_HIDDEN:" .. tag .. " logonly"
     set_only(shipped)
     local seen = #logged
     check(ask(L, c()) == want, tag .. ": " .. ask(L, c()))
@@ -550,11 +550,16 @@ do
     check(table.concat(logged, "\n", seen + 1):find('evidence rule=444 [^\n]*value="for=' .. own .. " tag=" .. tag .. ' len=3"'), tag .. ": its evidence")
     -- the rule itself has hit: it has said so, and acted
     check(not ask(at(own, tag) .. L, c()):find("444", 1, true), tag .. " in the first 2 KB")
+    -- one that matched there and was let go says nothing: the shape further down is told
+    local other = own == 436 and 431 or 436
+    check(ask(at(other, "X") .. L, c({ skip_rule_ids = { [other] = true } })) == want, tag .. " where " .. other .. " has hit and is excluded")
     -- where the rule does not look, or not here
+    seen = #logged
     check(ask(L, c({ skip_rule_ids = { [own] = true } })) == "", tag .. ": an exclude of " .. own)
     check(ask(L, c({ skip_rule_ids = { [444] = true } })) == "", tag .. ": an exclude of 444")
     check(ask(L, c({ critical_only = true })) == "", tag .. ": the site's owner switched the WAF off")
     check(ask(L, c({ method = "PUT" })) == "" and ask(L, c({ body = "" })) == "", tag .. ": a POST with a body alone")
+    check(not table.concat(logged, "\n", seen + 1):find("evidence rule=444", 1, true), tag .. ": no evidence of what is no hit")
     local opener = own == 437 or own == 438
     for uri, on in pairs({ ["/wp-admin/admin.php"] = not opener, ["/wp-admin/admin-ajax.php"] = own ~= 437,
                            ["/wp-admin/admin-post.php"] = own ~= 437, ["/wp-admin/update.php"] = false }) do
@@ -563,6 +568,13 @@ do
     end
     -- never ahead of what acts, and nothing where a rule has blocked
     check(not ask(at(402, "UPLOAD_PHP_TAG") .. L, c()):find("444", 1, true), tag .. " behind a block")
+    local q = c({ ip = "192.0.2." .. 20 + n })
+    ngx.var.cfm_waf_hits = NONE .. at(405, "OBFUSCATED_0000") .. L
+    waf.set_rule("rule_script_obfuscation", "challenge_v2")
+    local _, reason, ttl, action, hits = waf.check(q)
+    check(action == "challenge_v2" and reason:find("^WAF_SCRIPT_OBFUSCATION") and #hits == 2 and hits[2].waf_rule_id == 444
+      and hits[2].ttl == waf.get_config().default_ttl_sec, tag .. " beside a challenge: " .. tostring(reason) .. " " .. tostring(ttl))
+    waf.set_rule("rule_script_obfuscation", "disabled")
     check(ask(at(427, "SQL") .. L, c()) == "427 WAF_PADDED:SQL logonly; " .. want, tag .. " beside 427: " .. ask(at(427, "SQL") .. L, c()))
     waf.set_rule(MODES[own].name, "disabled")
     check(ask(L, c()) == "", tag .. ": " .. own .. " is switched off")
@@ -572,6 +584,8 @@ do
   end
   check(n == 10, "its tags")
   set_only(shipped)
+  local admin = c({ uri = "/wp-admin/admin.php", raw_uri = "/wp-admin/admin.php" })
+  check(ask(at(438, "B64_PHP_OPENER") .. at(444, "DECODE_CHAIN"), admin) == "444 WAF_PHP_HIDDEN:DECODE_CHAIN logonly", "behind an opener that /wp-admin/ may send")
   check(ask(" nr=444", c()) == "" and ask(at(444, "DECODE_CHAIN", nil, true), c()) == "", "not reported, or past the first 32 KB")
 end
 

@@ -1298,11 +1298,17 @@ func TestNativeWAFRules_WholeTogether(t *testing.T) {
 }
 
 // 444 looks for what 431, 434 and 436 to 439 look for, under their tags, and only reads further.
+// It is the last on a body, so that the engine's budget is every other rule's first, and asks for
+// the openers last: /wp-admin/ may send those, and the engine tells the first shape alone.
 func TestNativeWAFRules_HiddenDeep(t *testing.T) {
 	_, rules := readNativeRules(t)
 	legs := map[string]map[string]string{} // by rule, by tag: the rest of the leg
+	last, order := "", []string{}
 	for _, r := range rules {
 		id := string(r["id"])
+		if string(r["phase"]) == `"body"` {
+			last = id
+		}
 		if !slices.Contains([]string{"431", "434", "436", "437", "438", "439", "444"}, id) {
 			continue
 		}
@@ -1318,8 +1324,14 @@ func TestNativeWAFRules_HiddenDeep(t *testing.T) {
 			if want := map[bool]string{true: "32768", false: "2048"}[id == "444"]; string(l["head"]) != want {
 				t.Errorf("%s %s: head %s, want %s", id, l["tag"], l["head"], want)
 			}
+			if id == "444" {
+				order = append(order, string(l["tag"]))
+			}
 			legs[id][string(l["tag"])] = fmt.Sprintf("when %s where %s tf %s match %s", r["when"], l["where"], l["tf"], l["match"])
 		}
+	}
+	if n := len(order); last != "444" || n < 2 || !slices.Equal(order[n-2:], []string{`"B64_PHP_OPENER"`, `"JS_HEX_OPENER"`}) {
+		t.Errorf("the last rule on a body is %s, 444's shapes are %v", last, order)
 	}
 	deep := legs["444"]
 	delete(legs, "444")

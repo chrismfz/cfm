@@ -23,7 +23,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Added
 
 - **WAF rule 444 (logonly):** the PHP shapes of rules 431, 434 and 436 to 439, which read the first 2 KB of a
-  POST body, looked for in its first 32 KB. It only logs (`WAF_PADDED:HIDDEN:<tag>`), and its hits decide which of
+  POST body, looked for in its first 32 KB. It only logs (`WAF_PHP_HIDDEN:<tag>`), and its hits decide which of
   the six reads further (`docs/waf.md`, "Rule 444"). Needs no new cfm-edge.
 
 ## 2026.12.29

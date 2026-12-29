@@ -1959,18 +1959,20 @@ family's first and arm its ban: hold it (`hold`).
 
 ### Rule 444 — `rule_php_hidden_deep`
 
-`WAF_PADDED:HIDDEN:<tag>`, **`logonly`** since 2026-12-29. 431, 434 and 436 to 439 read the first
+`WAF_PHP_HIDDEN:<tag>`, **`logonly`** since 2026-12-29. 431, 434 and 436 to 439 read the first
 2 KB of a POST body; this looks for the same shapes, under the same tags, in its first 32 KB
 (`TestNativeWAFRules_HiddenDeep` keeps the two alike). It is there to say what they would find
 if they read as far as 417 does, before they do.
 
-- **No hit** where one of the six has hit, where a rule has blocked, where the rule whose shape it
+- **No hit** where one of the six has recorded one, where a rule has blocked, where the rule whose shape it
   is does not look (the installer and code-editor endpoints; `/wp-admin/` for 437, and for 438 but
   on `admin-ajax.php` and `admin-post.php`), or where that rule is switched off or excluded.
-- It tells one shape a request, the first of its legs that matches: 438's, 437's, 434's, 431's, 436's, 439's.
+- It tells one shape a request, the first of its legs that matches: 434's, 431's, 436's, 439's, 438's, 437's
+  (the openers last, for `/wp-admin/` may send those). A shape in the first 2 KB that its rule let go hides a later one.
 - A `[cfm_waf] evidence rule=444` line says whose shape it was and how much of the body was there:
   `for=<rule> tag=<tag> len=<bytes>`.
 - It stands behind every other rule on a body in the rules file, so what it costs comes out of no other rule's share.
+  A family of its own: 431's is armed, and 427's would share its push window.
 
 **What comes next:** hits of a rule's shape without a visitor among them, and that rule's `head` in
 `configs/cfm-waf.rules` goes to 32768 and its leg here away. A forum, a support ticket or a snippet
