@@ -498,7 +498,7 @@ end
 -- each side always gets its own full budget. The old single combined cap let
 -- an attacker prepend ~2KB of benign query bytes to push `../`, a jndi marker,
 -- a UNION payload, etc. past the cap before any detector ran (audit F30);
--- capping each side is the same split get_norm_ab uses for args+body (F09).
+-- capping each side is the split the engine's texts of args+body have too (F09).
 -- The per-side budget is CFG.uri_scan_len (the request-line scan budget, = the
 -- urlencoded POST-body budget), falling back to max_scan_len then 2048 for
 -- older configs. This window is wider than the legacy 2048, which is safe only

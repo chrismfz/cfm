@@ -8,7 +8,7 @@
 --   * query padding — ~2KB of benign query bytes pushed a `../`, jndi, or UNION
 --     payload past byte 2048 before any detector ran.
 -- Fix: cap uri and query INDEPENDENTLY, each to CFG.uri_scan_len (8192), so
--- each side always gets its own full budget (mirrors get_norm_ab's F09 split).
+-- each side always gets its own full budget (as the engine's texts of query and body do, F09).
 --
 -- We exercise the real scan_str: requiring cfm_waf
 -- wires the live CFG (uri_scan_len) into util via util.init(CFG).

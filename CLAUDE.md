@@ -609,7 +609,7 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 `configs/cfm-waf.rules`** (since 2026-12-28; `docs/waf.md` "Promoting a rule"): change them
 there and run `make waf-modes`. **Some rules have no Lua any more** (`ALONE` in
 `cfm_waf_native_request.lua`; the rest follow in groups, `edge-native/0008-waf-request-rules`,
-`0010-waf-query-header-rules` and `0011-waf-query-body-rules`):
+`0010-waf-query-header-rules`, `0011-waf-query-body-rules` and `0013-waf-cve-rules`, all the CVE rules):
 what such a rule matches stands in that file alone, its cases by hand in cfm-edge's
 `modules/cfm_waf/tests`, and the Lua tests here take `waf_engine_stub.lua` for the engine.
 
@@ -831,6 +831,11 @@ decisions).
   cutoff predates most target CVEs — get the exact method/endpoint/marker from
   a public PoC, the vendor patch, NVD references, or operator-supplied
   logs/captures. A param *name* legit traffic also sends is not exact enough.
+- **What a CVE rule matches is cfm-edge's native engine's alone** since 2026-12-29: no Lua detector
+  (`edge-native/0013-waf-cve-rules`). A new one is a rule in `configs/cfm-waf.rules`, as data where the
+  engine's operators say it, or with a check in cfm-edge's `modules/cfm_waf` (Rust), which every node
+  has to run first; here it gets its id, its mode, a line in `RULES` / `MODE` / `ALONE` of
+  `cfm_waf_native_request.lua` and its site in `check()`. `WAF_CVE.md` §7 has the steps.
 - **`WAF_CVE` is armed by default** (`CVE = 1`): an un-armed family is dropped
   by `wafsec` before the sink, so `CVE = 0` would notify nothing. Hold a
   lower-confidence CVE rule per rule (`RULE_<id> = 0` / `HoldAutoblock`), not
@@ -840,18 +845,19 @@ decisions).
 - **Lua↔Go id parity is enforced, and a mode stands once.** A new `10xxx` id needs matching
   entries in `configs/lua/cfm_waf.lua` `RULE_IDS` **and**
   `internal/webdetector/waf_rule_ids.go` (`TestWAFRuleIDs_LuaParity`), plus
-  positive+negative Lua tests. A promotion/demotion edits `mode` / `modes` / `hold` of
+  positive+negative cases in cfm-edge's `modules/cfm_waf/tests` and its tags in
+  `cfm_waf_engine_alone_test.lua`. A promotion/demotion edits `mode` / `modes` / `hold` of
   the rule in `configs/cfm-waf.rules`, then `make waf-modes` writes the Lua's and Go's
   copies (`TestWAFModesAreTheRulesFiles`); never edit those, nor write a default in
   `cfm_waf.lua`. `mode: block` is the `waf_security` arming source.
-- Key the detector on the exact endpoint/marker, reuse hardened helpers
-  (`detect_upload_content`, not a raw `<?php` scan), and decide autoblock
-  intent in the same change. **A rule keyed on a request FIELD reads it through
-  `php_request_fields`** (`cfm_waf_detectors.lua`), never a hand-rolled split:
-  a field the edge reads differently from PHP is a bypass. Change that reader
-  only with `scripts/tests/php_request_fields_oracle.py check` passing against
-  a real PHP (`php -S` runs the same rfc1867.c as php-fpm), then `record` the
-  CI fixture.
+- Key the rule on the exact endpoint/marker, reuse the engine's hardened checks
+  (its upload rules' `php.rs` / `names.rs`, not a raw `<?php` scan), and decide autoblock
+  intent in the same change. **A rule keyed on a request FIELD reads it as PHP registers it**:
+  `fields.rs` in cfm-edge (`Field`, `Req::each`), `php_request_fields` (`cfm_waf_detectors.lua`) for what still
+  reads one in Lua, never a hand-rolled split: a field the edge reads differently from PHP is a
+  bypass. The two are held to one fixture of a real PHP. Change either only with cfm-edge's `make
+  test-rust` and `scripts/tests/php_request_fields_oracle.py check` passing against a real PHP
+  (`php -S` runs the same rfc1867.c as php-fpm), then `record` the CI fixture.
 
 ### Concurrency / process lifecycle
 - When spawning subprocesses or background refreshers, ensure reaping, bounded

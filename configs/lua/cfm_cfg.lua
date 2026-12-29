@@ -59,8 +59,8 @@ local M = {
   -- `body_scan_budget` (json = 32768 today), otherwise this reader truncates
   -- the body BEFORE the WAF applies its budget and the larger budgets are never
   -- realised — a payload past byte 8192 in a JSON/multipart/xml body escaped
-  -- every body-aware rule. Kept at the max budget so the get_norm_ab rules'
-  -- per-type budget is the effective limit. (Raw-body detectors that ignore
+  -- every body-aware rule. Kept at the max budget so the
+  -- per-type budget is the effective limit of the rules that go by it. (Raw-body detectors that ignore
   -- body_budget — e.g. detect_upload_filename — are truncated directly by this
   -- cap, so it also sets their scan window, now above the nominal multipart
   -- budget.) The invariant is asserted by

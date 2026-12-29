@@ -1,8 +1,7 @@
 -- What of a body is decoded, and how much of one is read (edge Lua sweep 2026-10-09, PR 4b):
 -- util.json_unescape_ascii and util.body_budget. The rules that read these texts are
 -- cfm-edge's now, which is told the budget with each request (cfm_waf_body_budget_test.lua);
--- what this file asked of them: edge-native/0011-waf-query-body-rules. The CVE rules here still
--- read them (get_norm_ab).
+-- what this file asked of them: edge-native/0011-waf-query-body-rules.
 
 _G.ngx = {
   now           = function() return 1000 end,

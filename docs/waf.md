@@ -1556,7 +1556,7 @@ terminal at `/?dark&term=1`, took commands as a POST form field:
 `curl -o … .php`, `echo <base64> | base64 -d > upgrade.php`,
 `touch -d '2025-07-10 20:39' g.php`. Rules 310-317 read the query only.
 
-**Matches**, on the decoded, lowercased args and body (`get_norm_ab`), a
+**Matches**, on the decoded, lowercased args and body, a
 command at a command position (a value start, after `;` `|` `&` a backtick
 `$(` or a newline, inside a JSON value or `sh -c '…'`), the verb optionally
 behind a `…bin/` path or up to three prefix words (`sudo`, `nohup`, `env`,
@@ -2052,13 +2052,9 @@ are not asked as the rules above:
   vhost's exclude and `critical_only` do not keep the detector from running, so those
   are compared.
 - **A disagreement** is the same `kind=waf_parity` line, with the tag as the Lua says it
-  and `why=`: the User-Agent (10023 with the Content-Type),
-  the path as it was sent, without the query (10026), the body's length and type as said (10011, 10021, 10022, 10028, 10030, 10033, 10034, 10038, 10039, 10042,
-  10043, 10045), and for 10045 the Accept and whether a Joomla session or login cookie
-  is there.
-  Never the header 10032 hit, nor the cookie 10004 or 10025 did: it may be a secret.
-  The rules on the query have no `why=`: nginx's own error line ends with the request line.
-  Nor do those on the body: nothing of a body is written.
+  and `why=`: the User-Agent (502), the body's length and type as said (501, 512) and
+  cfm-edge's line about it (418 to 420). Nothing of a body is written, nor of a header that
+  may hold a secret.
 - **The counts are one line for all of them**, per worker, for each 5 minutes in which it
   asked (written when it asks again after them, so the last one is lost at a reload):
 
@@ -2069,10 +2065,7 @@ are not asked as the rules above:
   `clean=`: no hit on either side, of any of them. It is no count per rule: a detector
   that did not run is in it too, and `off=` names the rules that are not compared: they are
   `disabled` (613 also where 604 is, 333 where 329 is), or they have a Lua and the node sets another
-  `uri_scan_len` than 8192 (10011, 10017 to 10020, 10029, 10030, 10034, 10036, 10042 to 10045) or another
-  `max_scan_len` than 2048 (512, 10001 to 10003, 10005, 10006, 10008, 10009, 10014, 10016), the
-  lengths the engine reads; for 10030 also another
-  `body_scan_budget.json` than 32768. Only a
+  `max_scan_len` than 2048 (512), the length the engine reads. Only a
   rule's own hits (`agree`) are evidence for it. `r<id>=` only for a rule that had one:
   `agree/other_tag/lua_only/native_only/nr/not_run/decided`. `more_headers=`: more header lines
   than the WAF reads (0 since cfm-edge's engine 18, which reads the first ones as the Lua does). `not_loaded=`: rules the engine left out, which are not compared.
@@ -2107,28 +2100,28 @@ are not asked as the rules above:
   - **501, 502 and 512 count in the engine** (`cfm_waf_rate_v1`), on the compared requests
     too. Where the engine cannot count a request, the Lua does.
   - A rule at `native` **keeps its Lua** where the engine did not load it or is not there
-    to ask (an older cfm-edge), where the node
-    reads to another length (`off=`, below), and where one detector answers for several
-    rules and not all of them are at `native`: 10011 and 10042, 10018 and 10020, 10039 and 10041; of those, one
-    that is `nr` brings the detector back for all. Each worker says
+    to ask (an older cfm-edge), and where the node
+    reads to another length (`off=`, above). Each worker says
     which at its first request: `[cfm_waf] kind=waf_request_native spared=<ids> kept=<ids> alone=<ids> not_run=<ids>`.
     With another `CFM_WAF_BODY_MAX_LEN` than 32768 all of them are back in shadow. (Not
     the rules without a Lua, next.)
-- **The rules on a request's path, headers and query, and those that read the query with the
-  start of a body, have no Lua any more** (`alone=`, since 2026-12-29;
-  `edge-native/0008-waf-request-rules`, `0010-waf-query-header-rules` and `0011-waf-query-body-rules`):
+- **The rules on a request's path, headers and query, those that read the query with the
+  start of a body, and the CVE rules have no Lua any more** (`alone=`, since 2026-12-29;
+  `edge-native/0008-waf-request-rules`, `0010-waf-query-header-rules`, `0011-waf-query-body-rules` and
+  `0013-waf-cve-rules`):
   101 to 104, 201, 202, 301 to 310, 312 to 339, 410, 411, 413, 440, 510, 511, 530, 531, 601 to
-  609, 612, 613, 701, 702 and 801. The engine's answer is the only one, on the compared
+  609, 612, 613, 701, 702, 801 and 10001 to 10045. The engine's answer is the only one, on the compared
   requests too, and `native_source` does not reach them: switch one off by its mode or an
   exclude (604's takes 613 with it, 329's 333). They read as far as the engine does, whatever `uri_scan_len`
   and `max_scan_len` are set to: mostly 8 KB of a path or a query, 2 KB for the rules on single
   parameters, and of a body as far as `body_scan_budget` says for its type. Some read a query or a
-  body to 2 KB, some all of it whatever the budget (304, 326, 338, 440, 601):
-  `edge-native/0011-waf-query-body-rules`, "Behaviour kept and changed". Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
+  body to 2 KB, some all of it whatever the budget (304, 326, 338, 440, 601, and the CVE rules but
+  for 10011's and 10030's marks): "Behaviour kept and changed" in `edge-native/0011-waf-query-body-rules`
+  and `0013-waf-cve-rules`. Where there is no engine (`cfm edge waf off`, a cfm-edge without it), or it did not
   load one or could not answer, the request passes without that rule: `edge_health` check M
   warns, and a worker that has not all of them says which at its first request (`not_run=`).
   Where the request itself brought that about, rule 614 challenges it. The rest (uploads and whole
-  bodies, the CVEs, the ones that count) follow in groups.
+  bodies, the ones that count) follow.
 - **What stays in the Lua:** that a cPanel web disk (`webdisk.<domain>`) serves its own
   files (104), 201's threshold (`bad_ua_min_score`; the engine gives the score), and which
   addresses are Jetpack's (510 to 512). Such
@@ -3851,7 +3844,7 @@ traffic *should* pass through the edge:
 
 #### `CFG.body_scan_budget` (Content-Type-keyed body scan budget)
 
-The rules on the query together with the body (in cfm-edge's engine, and the CVE rules here) read a normalized `args & body` string. The engine is given the body's budget with each request; the CVE rules' Lua gets the same string from `get_norm_ab()` in `cfm_waf.lua`. Each request picks its byte budget from `CFG.body_scan_budget` based on the request's `Content-Type`:
+The rules on the query together with the body (in cfm-edge's engine) read a normalized `args & body` string. The engine is given the body's budget with each request. Each request picks its byte budget from `CFG.body_scan_budget` based on the request's `Content-Type`:
 
 | Key | Default | Matches |
 |---|---|---|
@@ -3865,7 +3858,7 @@ Every type the header names counts and the largest budget wins (since 2026-10-09
 parameter naming another type (`application/json; x=multipart/form-data`) never shrinks it.
 
 That budget caps the **body** side. The query side of the same string gets the request-line
-budget (8192; `uri_scan_len` moves it for the Lua alone) when that is larger (since 2026-10-09; on a GET the "other"
+budget (8192) when that is larger (since 2026-10-09; on a GET the "other"
 2 KB used to cap it, so query padding hid a payload). A JSON body (by media type, or one
 that opens with `{` / `[`) has its printable `\u0020`-`\u007E` and `\/` escapes decoded first
 (`util.json_unescape_ascii`; `\\` stays one unit, so Gutenberg's `\\u0027` stays text). Control
@@ -3874,7 +3867,7 @@ multi-line SQL example in a code block would read as an injection.
 JSON / XML are matched by subtype or suffix (`/json`, `+json`, `/xml`, `+xml`): an office
 document (`vnd.openxmlformats-…`) is a zip and keeps the 2 KB budget.
 
-`CFG.max_scan_len` (default `2048`) is what the detectors in `cfm_waf_detectors.lua` that read only the start of a query or of a body go by; only `get_norm_ab` is on the budget table.
+`CFG.max_scan_len` (default `2048`) is what the detectors in `cfm_waf_detectors.lua` that read only the start of a query or of a body go by.
 
 The `util.body_budget(headers)` helper is hardened against malformed user overrides (non-table values, missing keys, non-positive numbers, non-numeric values) — it falls back to `body_scan_budget.other`, then `CFG.max_scan_len`, then `2048`, so a bad `cfm_waf_config.lua` cannot crash the worker on every body-aware request.
 

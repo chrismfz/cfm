@@ -22,6 +22,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ### Removed
 
+- **The Lua of the 43 CVE rules** (10001 to 10045, `WAF_CVE.md`): exploits of WordPress, Joomla, Magento, Drupal,
+  vBulletin and PHP itself. cfm-edge's native engine has decided them since 2026.12.28. What they match,
+  their modes, bans, order and alerts (`WAF/CVE-…`) are the same, and a site owner's WAF switch still
+  leaves them on.
+  **With `cfm edge waf off`, or on a cfm-edge without the engine, these do not run.** `uri_scan_len` and
+  `max_scan_len` in `cfm_waf_config.lua` no longer change how far they read. The way back:
+  `edge-native/0013-waf-cve-rules`. A new CVE rule is written in `configs/cfm-waf.rules` now, and in cfm-edge
+  where it needs code (`WAF_CVE.md` §7).
 - **The Lua of 28 more WAF rules, those that read the query with the start of a body** (301, 303 to 305,
   307, 309, 318, 319, 322 to 331, 333, 338, 440, 510, 511, 601, 605, 606, 701, 702): SQL injection, PHP
   wrappers and serialized objects, shell commands, Log4Shell, XXE, SSRF, script markup in a post,
