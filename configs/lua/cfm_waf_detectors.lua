@@ -1010,9 +1010,9 @@ end
 -- Rule 415 (cfm-edge's engine alone): PHP or JSP code in an uploaded file, in the body's first
 -- 16 KB. Of a short open tag (`<?` / `<?=`, never `<?php`) in a binary file that opens no
 -- plain-text statement the engine says UPLOAD_PHP_TAG_CHANCE, when no file holds any other code:
--- compressed data spells `<? x(` by chance. It counts as code, but on two upload pages behind a
--- login, which only this file knows: a PDF attached in Roundcube was blocked three times on
--- qualityweb (2026-12-18), then a product photo in WordPress's media library. Two wider waivers
+-- compressed data spells `<? x(` by chance. It counts as code, but on the upload pages of Roundcube and
+-- WordPress, behind a login, which only this file knows: a PDF attached in Roundcube was blocked three times on
+-- qualityweb (2026-12-18), then a product photo in WordPress's media library, then a small size of one (2026-12-29). Two wider waivers
 -- were reviewed and dropped (2026-12-19): one read from cfm-edge's facts (their short-tag check is
 -- narrower, and a decoy file could vouch for the shell), one keyed on the bytes holding no
 -- superglobal or shell call (a `<?=` shell built from getenv() / getallheaders() avoids any such
@@ -1038,30 +1038,42 @@ local function bf415_webmail_upload(raw_uri, args, host)
   return (a:match("^_action=upload%f[&%z]") or a:match("&_action=upload%f[&%z]")) ~= nil
 end
 
--- WordPress's media upload (`/wp-admin/async-upload.php`, at the root or under
--- one directory), on the RAW path exactly: no `%`, `//` or dot segment, and in
--- the shape WordPress's uploader sends it: a `wordpress_logged_in_*` cookie, a
--- `_wpnonce` field and the file in the `async-upload` field. WordPress refuses
--- it without a logged-in user who may upload files (auth_redirect, then
--- current_user_can('upload_files')), and keeps a file only under an allowed
--- media extension. Before it (2026-12-16) an admin's WebP product
+-- WordPress's media upload, at the root or up to three directories down, on the RAW path
+-- exactly: no `%`, `//` or dot (so no dot segment and no other script in front of it), in
+-- the shape WordPress's own pages send it, a `wordpress_logged_in_*` cookie included:
+--   - `/wp-admin/async-upload.php`: a `_wpnonce` field and the file in `async-upload`;
+--   - `/wp-json/wp/v2/media` and `/wp-json/wp/v2/media/<id>/sideload`: an `X-WP-Nonce` header and
+--     the file in `file`. The second takes the small sizes of an image, which the browser makes
+--     and sends one by one since WordPress 7.1: a dozen files where there was one.
+-- WordPress refuses each without a logged-in user who may upload files, and keeps a file only
+-- under an allowed media extension. Before it (2026-12-16) an admin's WebP product
 -- photo was refused four times in five minutes. Residual (review 2026-12-21):
 -- the edge cannot tell that the vhost runs WordPress. On a site whose front
 -- controller takes every path and stores uploads without a login, a sender
 -- who forges this shape and knows what the engine takes for chance gets a short-tag file past
 -- 415 (`<?php` still blocks); the shape only keeps the waiver off requests
 -- not aimed at it.
+local function bf415_wp_media_page(path)
+  for dirs = 0, 3 do
+    local rest = path:match("^" .. ("/[%w_%-]+"):rep(dirs) .. "(/wp%-.*)$")
+    if rest == "/wp-admin/async-upload.php" then return "form" end
+    if rest and (rest == "/wp-json/wp/v2/media" or rest:match("^/wp%-json/wp/v2/media/%d+/sideload$")) then return "rest" end
+  end
+end
+-- WordPress takes the REST route from a `rest_route` parameter before the path, so none may be there.
+local BF415_WP_ROUTE = { rest_route = true }
 local function bf415_wp_media_upload(raw_uri, body, ct, headers)
   if type(raw_uri) ~= "string" then return false end
-  local path = raw_uri:match("^[^?]*")
-  if not (path == "/wp-admin/async-upload.php"
-          or path:match("^/[%w_%-]+/wp%-admin/async%-upload%.php$")) then
-    return false
-  end
+  local path, query = raw_uri:match("^([^?]*)%??(.*)$")
+  local page = bf415_wp_media_page(path)
+  if not page then return false end
   local ck = lower(header_string(headers["cookie"] or headers["Cookie"]))
   if not has(ck, "wordpress_logged_in_") then return false end
   local _, names = php_multipart_parse(body, ct)
-  return names["async-upload"] == true and names["_wpnonce"] == true
+  if page == "form" then return names["async-upload"] == true and names["_wpnonce"] == true end
+  return header_string(headers["x-wp-nonce"] or headers["X-WP-Nonce"]):match("^%x+$") ~= nil
+     and names["file"] == true
+     and next(_M.php_request_fields("post", query, body, headers, BF415_WP_ROUTE)) == nil
 end
 local BF415_WP_MEDIA_EXT = {
   jpg = true, jpeg = true, jpe = true, png = true, gif = true, webp = true, avif = true,

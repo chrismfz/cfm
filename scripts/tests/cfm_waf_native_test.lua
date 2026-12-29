@@ -325,6 +325,41 @@ do
     ["another page"] = media({ "a.jpg" }, function(c) c.raw_uri = "/wp-admin/admin-ajax.php" end),
     ["no nonce"] = media({ "a.jpg" }, function(c) c.body = c.body:gsub("_wpnonce", "nonce") end),
   }) do check(hits(CHANCE, c) ~= "", "WordPress, " .. what) end
+  -- WordPress's REST route, and the one that takes the small sizes the browser made of an image (7.1):
+  -- the file first, then its fields, as the block editor and the media library send them
+  local function rest(path, f, names, fields)
+    local p = {}
+    for i, n in ipairs(names or { "a.webp" }) do p[#p + 1] = { 'name="' .. (i == 1 and "file" or "g") .. '"; filename="' .. n .. '"', "x" } end
+    for _, n in ipairs(fields or { "image_size", "convert_format" }) do p[#p + 1] = { 'name="' .. n .. '"', "medium" } end
+    local c = form(p)
+    c.uri, c.raw_uri = path:match("^[^?]*"), path
+    c.headers["cookie"], c.headers["x-wp-nonce"] = "wordpress_logged_in_x=1", "0a1b2c3d4e"
+    if f then f(c) end
+    return c
+  end
+  local SIDE, DIRS = "/wp-json/wp/v2/media/2059/sideload", "/one/two_wp"
+  for _, u in ipairs({ SIDE, SIDE .. "?_locale=user", DIRS .. SIDE .. "?_locale=user", "/wp-json/wp/v2/media", "/a/b/c-d/wp-json/wp/v2/media?_locale=user&_fields=id,link" }) do
+    check(hits(CHANCE, rest(u)) == "", "WordPress REST, " .. u)
+    check(hits(DEEP, rest(u)) ~= "", "WordPress REST with code, " .. u)
+  end
+  check(hits(CHANCE, media({ "a.jpg" }, function(c) c.raw_uri = DIRS .. "/wp-admin/async-upload.php" end)) == "", "two directories down")
+  check(hits(CHANCE, rest(SIDE, nil, nil, { "image_size[0]", "image_size[1]" })) == "", "several sizes")
+  check(hits(CHANCE, rest(SIDE, function(c) c.body = c.body:gsub("\r\n%-%-.*$", ("y"):rep(40)) end)) == "", "a file longer than what is read")
+  for _, u in ipairs({ "/wp-json/wp/v2/media/2059", "/wp-json/wp/v2/media/2059/sideload/", "/wp-json/wp/v2/media/a/sideload", "/wp-json/wp/v2/mediax",
+    "/wp-json/x/v1/media", "/x.php" .. SIDE, "/index.php" .. SIDE, "/a/b/c/d" .. SIDE, "/" .. SIDE, "/a/.." .. SIDE, "/%61" .. SIDE, "/wp-json/wp/v2/media/%32/sideload",
+    SIDE .. "?rest_route=/x/v1/up", SIDE .. "?_locale=user&rest_route=x", SIDE .. "?rest.route=x", SIDE .. "?rest+route=x", SIDE .. "?rest%5Froute=x",
+    SIDE .. "?rest[route=x", SIDE .. "?rest_route[]=x", SIDE .. "?REST_ROUTE=x", SIDE .. "?a=b&%72est.route=x" }) do
+    check(hits(CHANCE, rest(u)) ~= "", "not WordPress's REST route: " .. u)
+  end
+  for _, n in ipairs({ "rest_route", "rest.route", "rest route", "rest[route", "rest_route[]", " rest_route" }) do
+    check(hits(CHANCE, rest(SIDE, nil, nil, { "image_size", n })) ~= "", "another route in the body: " .. n)
+  end
+  for what, c in pairs({
+    ["another extension"] = rest(SIDE, nil, { "a.php" }), ["one of two"] = rest(SIDE, nil, { "a.webp", "b.phtml" }), ["no file"] = rest(SIDE, nil, {}),
+    ["no login"] = rest(SIDE, function(c) c.headers["cookie"] = "x=1" end), ["no nonce"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = nil end),
+    ["no such nonce"] = rest(SIDE, function(c) c.headers["x-wp-nonce"] = "x y" end),
+    ["another field"] = rest(SIDE, function(c) c.body = c.body:gsub('name="file"', 'name="files"') end),
+  }) do check(hits(CHANCE, c) ~= "", "WordPress REST, " .. what) end
 end
 
 -- ── What a reason names of the upload, which the engine's tag does not ────────

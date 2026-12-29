@@ -2881,7 +2881,7 @@ local function check_impl(ctx, st)
   -- armed rule's ban (CLAUDE.md §6). 402 (armed) still runs at step 18 and
   -- owns every file whose head it reads.
   -- (Its UPLOAD_PHP_TAG_CHANCE, a short tag that only
-  -- chance put into a binary file and no code in any other, is let go on two upload pages.)
+  -- chance put into a binary file and no code in any other, is let go on Roundcube's and WordPress's upload pages.)
   if in_body[415] and body_inspect_ok and not legit_archive_upload
      and not (in_body[415].tag == "UPLOAD_PHP_TAG_CHANCE"
               and det.upload_chance_let_go(body, headers, raw_uri, args, ctx.host)) then

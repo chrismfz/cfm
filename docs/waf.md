@@ -1406,17 +1406,25 @@ login, a sender who forges that shape and knows the test below gets a
 short-tag file past 415; `<?php` still blocks. The shape keeps the waiver off
 every request not aimed at it.
 
-**On both, the short tag must not look like a statement.** A `<?` in the file
+**WordPress's REST media routes (2026-12-30).** Since WordPress 7.1 the browser makes an image's small sizes and sends each
+by itself, so one photo is a dozen files, to `/wp-json/wp/v2/media` and `/wp-json/wp/v2/media/<id>/sideload`; an
+administrator's upload on earth was refused at one of them (2026-12-29), and the edge's answer to its address took the
+rest of the photo along. The waiver holds there too: the same cookie, an `X-WP-Nonce` header, the file in the `file`
+field, and no `rest_route` parameter as PHP reads names (WordPress takes the route from that before the path). WordPress
+asks for a login that may upload files on both (its `upload_files`). Both of its pages may stand up to three directories
+down; `async-upload.php` was one.
+
+**On all of them, the short tag must not look like a statement.** A `<?` in the file
 opens one when, before the first non-text byte, the printable text after it
 holds a `;` (or ends with `?>`) and a `(`, a backtick, `include` or
 `require`. That test, and the file's first bytes, are the engine's (tag
-`UPLOAD_PHP_TAG_CHANCE`: such a short tag, and no code in any other file); which of the two
+`UPLOAD_PHP_TAG_CHANCE`: such a short tag, and no code in any other file); which of the
 pages it is, and that every file on WordPress's has a media extension, is `cfm_waf_detectors.lua`'s
 (`upload_chance_let_go`). Everywhere else it counts as code. Chance bytes do not: 4 GB of random bytes
 behind a WebP header tripped the short-tag read in 40 parts (about one per
 100 MB of uploads), and none had such a statement; the longest printable run
 after the opener was 10 bytes. Every short-tag shell of the reviews below
-does, so it still blocks on both endpoints, as does `<?php`, a text file or a
+does, so it still blocks on these pages, as does `<?php`, a text file or a
 non-media name. A sender who knows the test can defeat it (a high byte in a
 string before the call); that is why it waives only where the endpoint
 itself needs a login, never elsewhere. More than 64 openers in a part count
@@ -1791,7 +1799,7 @@ the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in 
   426, and no ban follows; a file sent without any `name=`, which PHP does store, is.
 - **What stays in Lua:** which requests (a POST with a body, 416 also a PUT or PATCH but to a WebDAV
   target), the installer and code-editor endpoints, `/wp-admin/` for 404, 437 and 438, the Joomla
-  media pages for 414, the two pages where 415 lets a chance match go ("Rule 415"), 416's
+  media pages for 414, the pages where 415 lets a chance match go ("Rule 415"), 416's
   Content-Type class and the mode of its multipart leg, "417 only where 404 has said nothing",
   "438 before 437", 439 recorded last, 418's tags that only log; and the modes, excludes, held bans
   and the order. The engine reads every upload's zip, so a `414:ZIP_PHP` in
@@ -3041,7 +3049,7 @@ cfm webtop waf exclude list
 Wrong answers, for reference:
 - `cfm webtop waf exclude add www.iqdevelopment.gr --type host` — disables the **entire WAF** for that vhost. Way too broad.
 - `rule_bad_ua = "disabled"` in `cfm_waf_config.lua` — turns rule 201 off for every vhost. Worse.
-- Editing the Lua detector — rule 201's bot signal is correct in general; the fix is operator-side configuration.
+- Editing the rule in `configs/cfm-waf.rules` — rule 201's bot signal is correct in general; the fix is operator-side configuration.
 
 ### API
 
