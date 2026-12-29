@@ -1774,7 +1774,7 @@ matched only dmkomotinis.gr in 7 days. The burn-in above was the measurement.
 
 **Source: cfm-edge's native engine alone (since 2026-12-29).** The rules on a body's bytes
 have no Lua any more: 401 to 405, 412, 414 to 417, 426, 431, 434 and 436 to 439, and 427, 428 and
-441 to 443, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
+441 to 444, which never had one (`edge-native/0012-waf-body-rules`, with the Lua that went). The
 engine (`cfm edge waf`, on by default; cfm-edge `NATIVE-WAF.md`) runs them from
 `configs/cfm-waf.rules` while the body passes nginx, and says what it found in `$cfm_waf_hits`;
 `cfm_waf.lua` reads that line once a request (`native_now`, `native_hits`) and records a hit where
@@ -1782,7 +1782,7 @@ the detector stood. 418 to 420, on `cfm_body`'s facts, are the engine's too, in 
 (below).
 
 - **How far each reads is fixed** in the rules file: 2 KB (402, 404, 431, 434, 436 to 439), 8 KB (403,
-  405), 16 KB of files (415), 32 KB (401, 414, 417), a file's first 64 bytes (412), all of it (426,
+  405), 16 KB of files (415), 32 KB (401, 414, 417, 444), a file's first 64 bytes (412), all of it (426,
   427, 428, 441 to 443). `max_scan_len` and `body_scan_budget` in `cfm_waf_config.lua` do not move
   them, and the keys `php_webshell_*`, `script_obfuscation_*` and `upload_obfuscation_*` do nothing
   any more: switch one off by its mode or an exclude.
@@ -1956,6 +1956,25 @@ settings in base64, optimisers `data:` scripts with `eval(` in them, a saved mai
 carries what it quotes. The family is a high-risk one: at any challenge tier a cleared
 visitor's hit is a 403. A block would be the
 family's first and arm its ban: hold it (`hold`).
+
+### Rule 444 — `rule_php_hidden_deep`
+
+`WAF_PADDED:HIDDEN:<tag>`, **`logonly`** since 2026-12-29. 431, 434 and 436 to 439 read the first
+2 KB of a POST body; this looks for the same shapes, under the same tags, in its first 32 KB
+(`TestNativeWAFRules_HiddenDeep` keeps the two alike). It is there to say what they would find
+if they read as far as 417 does, before they do.
+
+- **No hit** where one of the six has hit, where a rule has blocked, where the rule whose shape it
+  is does not look (the installer and code-editor endpoints; `/wp-admin/` for 437, and for 438 but
+  on `admin-ajax.php` and `admin-post.php`), or where that rule is switched off or excluded.
+- It tells one shape a request, the first of its legs that matches: 438's, 437's, 434's, 431's, 436's, 439's.
+- A `[cfm_waf] evidence rule=444` line says whose shape it was and how much of the body was there:
+  `for=<rule> tag=<tag> len=<bytes>`.
+- It stands behind every other rule on a body in the rules file, so what it costs comes out of no other rule's share.
+
+**What comes next:** hits of a rule's shape without a visitor among them, and that rule's `head` in
+`configs/cfm-waf.rules` goes to 32768 and its leg here away. A forum, a support ticket or a snippet
+may hold PHP further down than 2 KB: read who sent it first.
 
 ### Rule 417 — `rule_php_webshell_body_deep`
 

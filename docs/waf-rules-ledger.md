@@ -25,7 +25,7 @@ State of 2026-12-28.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (14) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 614, 701 |
+| `wait` (15) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 614, 701 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -59,9 +59,9 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
 - **427 and 428, `WIDE:<ids>` and the kinds `SQLI` and `XSS`:** logonly since the release of 2026-12-29.
   Read on 2027-01-02: who sends them, a visitor or a scanner. If no visitor, `body_scan_budget` goes
   up to 32 KB and the second question away (`docs/waf.md`, "A longer body, asked about twice").
-- **431, 434, 436 to 439:** the PHP body rules with a limit of their own (`docs/waf.md`, "How far each
-  reads is fixed") are to read as much as 417 does, their new finds logonly first. 403 and 405 only after them:
-  they score text, and a long script has more of it.
+- **431, 434, 436 to 439:** what they would find in 32 KB of a body and not 2 is 444's, logonly. Read its hits
+  by rule (`for=`) a week after it is on the nodes; a rule without a visitor among them gets `head` 32768, and its
+  leg of 444 goes. 403 and 405 only after them: they score text, and a long script has more of it.
 - **427, 428, 441 to 443:** they read the whole body and only log. The next step up is worth the most of
   all here; it waits for evidence on who sends the hits.
 - **New rules, logonly first:** template injection and header injection (CRLF), kinds of which the corpora say that
@@ -209,6 +209,7 @@ who met a challenge and left.
 | 441 | `b64_deep_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): PHP and an attack's words in base64, once or twice, anywhere in a form's field; 304, 338 and 438 read 2 to 32 KB. Read who sends them (page builders, snippet plugins, settings saved as base64) before a step up. | wait |
 | 442 | `b64_deep_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, in a JSON, XML or text body. | wait |
 | 443 | `b64_deep_file` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, PHP and a shell's words in an uploaded file (a saved mail, an export, a backup may have them). | wait |
+| 444 | `php_hidden_deep` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): the shapes of 431, 434 and 436 to 439 in the first 32 KB of a body, where those read 2. Its hits decide which of them reads further. | wait |
 | 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: an exclude of the rule for that path, on its node. | keep |
 | 502 | `auth_wp_checks` | challenge_v2 | 2026-05-05 / 2026-09-23 | 100 | 72 | 1 | 23 | 2026-12-27 | A third of the addresses solve the challenge; most of the rest are hosting networks with a tool User-Agent. The challenge does the job. | keep |
 | 510 | `xmlrpc_multicall` | block | 2026-05-05 / 2026-08-23 | 23,480 | 23,040 | 0 | 0 | 2026-12-27 | No FP known. Jetpack's own networks are exempt. | keep |

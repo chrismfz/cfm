@@ -76,6 +76,7 @@ var wafModes = map[int]wafMode{
 	441:   {mode: "logonly"},
 	442:   {mode: "logonly"},
 	443:   {mode: "logonly"},
+	444:   {mode: "logonly"},
 	501:   {mode: "challenge_v2"},
 	502:   {mode: "challenge_v2"},
 	510:   {mode: "block"},

@@ -164,7 +164,7 @@ local BODY = {
   { 439, "NUMERIC_XOR_OBFUSCATION", "WAF_BACKDOOR:NUMERIC_XOR_OBFUSCATION", FORM, true },
 }
 local ASSET = "option=com_sppagebuilder&task=asset.uploadCustomIcon"
-local WHOLE = { [427] = true, [428] = true, [441] = true, [442] = true, [443] = true, [614] = true } -- cases of their own, below
+local WHOLE = { [427] = true, [428] = true, [441] = true, [442] = true, [443] = true, [444] = true, [614] = true } -- cases of their own, below
 do
   local n, on = 1, {} -- 414 apart, below
   for _, r in ipairs(BODY) do n = n + 1; on[MODES[r[1]].name] = MODES[r[1]].mode end
@@ -528,6 +528,51 @@ do
   end
   engine.gone()
   waf._native_set_loaded(every)
+end
+
+-- ── Rule 444: what 431, 434 and 436 to 439 look for, further than they read ───
+do
+  check(MODES[444].mode == "logonly" and not MODES[444].hold, "444 ships logonly")
+  local OWN = { B64_PHP_OPENER = 438, JS_HEX_OPENER = 437, CHAR_POOL_BUILDER = 431, DECODE_CHAIN = 436, NUMERIC_XOR_OBFUSCATION = 439,
+                SG_GET_CALL = 434, SG_POST_CALL = 434, SG_REQUEST_CALL = 434, SG_COOKIE_CALL = 434, SG_SERVER_HTTP_CALL = 434 }
+  local shipped = {}
+  for _, id in ipairs({ 431, 434, 436, 437, 438, 439, 444, 402, 427 }) do shipped[MODES[id].name] = MODES[id].mode end
+  local JSON = "application/json"
+  local function c(more) local q = upload(JSON, "a=1"); q.uri, q.raw_uri = "/x", "/x"; for k, v in pairs(more or {}) do q[k] = v end return q end
+  local n = 0
+  for tag, own in pairs(OWN) do
+    n = n + 1
+    local L, want = at(444, tag), "444 WAF_PADDED:HIDDEN:" .. tag .. " logonly"
+    set_only(shipped)
+    local seen = #logged
+    check(ask(L, c()) == want, tag .. ": " .. ask(L, c()))
+    ask(L, c({ ip = "192.0.2." .. n }))
+    check(table.concat(logged, "\n", seen + 1):find('evidence rule=444 [^\n]*value="for=' .. own .. " tag=" .. tag .. ' len=3"'), tag .. ": its evidence")
+    -- the rule itself has hit: it has said so, and acted
+    check(not ask(at(own, tag) .. L, c()):find("444", 1, true), tag .. " in the first 2 KB")
+    -- where the rule does not look, or not here
+    check(ask(L, c({ skip_rule_ids = { [own] = true } })) == "", tag .. ": an exclude of " .. own)
+    check(ask(L, c({ skip_rule_ids = { [444] = true } })) == "", tag .. ": an exclude of 444")
+    check(ask(L, c({ critical_only = true })) == "", tag .. ": the site's owner switched the WAF off")
+    check(ask(L, c({ method = "PUT" })) == "" and ask(L, c({ body = "" })) == "", tag .. ": a POST with a body alone")
+    local opener = own == 437 or own == 438
+    for uri, on in pairs({ ["/wp-admin/admin.php"] = not opener, ["/wp-admin/admin-ajax.php"] = own ~= 437,
+                           ["/wp-admin/admin-post.php"] = own ~= 437, ["/wp-admin/update.php"] = false }) do
+      local q = c({ uri = uri, raw_uri = uri, args = uri:find("update", 1, true) and "action=upload-plugin" or "" })
+      check(ask(L, q) == (on and want or ""), tag .. " on " .. uri .. ": " .. ask(L, q))
+    end
+    -- never ahead of what acts, and nothing where a rule has blocked
+    check(not ask(at(402, "UPLOAD_PHP_TAG") .. L, c()):find("444", 1, true), tag .. " behind a block")
+    check(ask(at(427, "SQL") .. L, c()) == "427 WAF_PADDED:SQL logonly; " .. want, tag .. " beside 427: " .. ask(at(427, "SQL") .. L, c()))
+    waf.set_rule(MODES[own].name, "disabled")
+    check(ask(L, c()) == "", tag .. ": " .. own .. " is switched off")
+    waf.set_rule(MODES[own].name, MODES[own].mode)
+    waf.set_rule("rule_php_hidden_deep", "disabled")
+    check(ask(L, c()) == "", tag .. ": 444 is switched off")
+  end
+  check(n == 10, "its tags")
+  set_only(shipped)
+  check(ask(" nr=444", c()) == "" and ask(at(444, "DECODE_CHAIN", nil, true), c()) == "", "not reported, or past the first 32 KB")
 end
 
 -- ── Rule 614: a rule that acts could not be asked about the body ─────────────
