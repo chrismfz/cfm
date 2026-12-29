@@ -82,7 +82,7 @@ type NginxBridge struct {
 	okState map[okStateKey]time.Time // (ip,host,scope) → solved-ok expiry (bypasses matching vhost challenge)
 	// bypassFn is IGNORE_IPS / IGNORE_NETS (SetBypassFunc; read through
 	// bypassed). Atomic: a detectors.conf reload sets it again while the
-	// handlers and the edge ban rebuild beside the polls read it.
+	// handlers and the edge tables' loop read it.
 	bypassFn atomic.Pointer[func(string) bool]
 	// wafTestFn is [webdetector] WAF_TEST_IPS (SetWAFTestFunc; read through
 	// IsWAFTestIP): an operator's own test addresses. Their decisions are the
@@ -2442,8 +2442,8 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 		scope = "web"
 	}
 	// Answered on every full decision (clearance_revoke.go): an edge that
-	// still lists the IP after a solve drops its copy on a 0, at once,
-	// instead of on its next poll.
+	// still lists the IP after a solve overrules its list on a 0, at once,
+	// instead of with the next file.
 	clrRevoked := 0
 	if scope == "web" && b.clearanceRevokedLocked(ip, now) {
 		clrRevoked = 1

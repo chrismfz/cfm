@@ -97,10 +97,9 @@ const (
 	ipPolicyMinBits6 = 16
 )
 
-// fpPolicyEdgeCacheTTL is what the lookup response tells the edge to cache
-// the answer for (seconds). Policy changes (arm/disarm centrally) propagate in
-// at most pull-interval + this TTL — keep it small; the lookup is a local
-// unix-socket call amortised per distinct fingerprint.
+// fpPolicyEdgeCacheTTL is how long the edge keeps an answer of
+// /nginx/ippolicy (seconds): a change reaches a cleared client that much after
+// the pull. Keep it small; the question is a local unix-socket call.
 const fpPolicyEdgeCacheTTL = 30
 
 var fpPolicyActions = map[string]bool{

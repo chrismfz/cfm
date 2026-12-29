@@ -705,7 +705,7 @@ again with the edge; a request without the cookie is not counted.
   (`cfm_clear_guard: a site's Set-Cookie`).
 
 `unknown` while the edge runs a Lua from before 2026-12-28 (a reload that has not
-happened yet: check I).
+happened yet: check I), or when cfm-edge gives no status of its own.
 
 ### R. The edge tables (`native-tables`)
 

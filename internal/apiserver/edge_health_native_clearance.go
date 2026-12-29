@@ -33,6 +33,10 @@ func nativeClearanceFinding(ctx context.Context, engine string, sev *severityTra
 	switch {
 	case !*c.Available:
 		return sev.add(check, "warn", "the running cfm-edge cannot check the clearance cookie: on the sites, whoever solves the challenge meets it again; the panel ports let everybody pass it", ev, "upgrade cfm-edge (1.31.11-20261227.231205 or newer), or restart it when a newer one is installed: a reload keeps the old binary")
+	case st.Native == nil:
+		return sev.add(check, "unknown", "cfm-edge does not say whether it keeps a site from deleting the challenge's cookies ("+st.NotReported+"); "+line, ev, "")
+	case st.Native.Clear == nil:
+		return sev.add(check, "warn", "the running cfm-edge cannot keep a site from deleting the challenge's cookies (it has no cfm_clear_guard), and nothing else does: "+line, ev, "upgrade cfm-edge, or restart it when a newer one is installed: a reload keeps the old binary")
 	case !guard:
 		return sev.add(check, "warn", "nothing keeps a site from deleting the challenge's cookies (cfm_clear_guard is not on in the running cfm-edge): a cookie-consent plugin that clears unknown cookies makes each of its visitors meet the challenge on every page; "+line, ev, "deploy CFM's edge config (scripts/package-proxy-config-deploy.sh) and reload cfm-edge")
 	case time.Now().Unix()-c.NotMadeAt < 86400:

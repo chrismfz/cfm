@@ -2,7 +2,9 @@ package webdetector
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strconv"
@@ -153,5 +155,29 @@ func TestClientDenyBeforeTheFirstPull(t *testing.T) {
 	SetFingerprintPolicies(nil)
 	if l := edgeLists(b); l.Denies == nil || l.Policies == nil {
 		t.Error("a pull with nothing in it is a list")
+	}
+}
+
+// The decision says that a client deny is what refuses: the edge logs it as
+// cfm_block_policy, which the 403 counters skip, in every mode of the edge's own match.
+func TestDecisionSaysPolicyDeny(t *testing.T) {
+	resetClientDeny(t)
+	b := NewNginxBridge("/tmp/clientdeny-test3.sock", "tok", time.Minute, time.Minute)
+	SetFingerprintPolicies([]FingerprintPolicy{{ID: "RU", Kind: "country", Action: "deny"}})
+	for _, mode := range []string{"enforce", "log", "off"} {
+		SetEdgeClientDenyMode(mode)
+		for country, want := range map[string]any{"RU": true, "GR": nil} {
+			req := httptest.NewRequest("GET", "/nginx/decision?ip=203.0.113.77&host=shop.example.com&uri=/&method=GET&country="+country, nil)
+			req.Header.Set("X-CFM-Token", "tok")
+			rec := httptest.NewRecorder()
+			b.handleDecision(rec, req)
+			var out map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			if out["policy_deny"] != want || (out["ip_action"] == "block") != (want != nil) {
+				t.Errorf("%s, %s: %v", mode, country, out)
+			}
+		}
 	}
 }

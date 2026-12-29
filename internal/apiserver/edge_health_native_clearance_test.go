@@ -32,7 +32,8 @@ func TestNativeClearanceFinding(t *testing.T) {
 		{name: "only refused", stats: `{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"bad_sig":1}}`, sev: "ok", text: "taken 0", measured: true},
 		{name: "one not made", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now), sev: "warn", text: "did not make", measured: true},
 		{name: "the guard off", stats: `{"native":{"clear":{"guard":false}},"clearance":{"available":true,"since":9,"ok":1}}`, sev: "warn", text: "cfm_clear_guard is not on", measured: true},
-		{name: "a cfm-edge without the guard", stats: `{"native":{"v":1},"clearance":{"available":true}}`, sev: "warn", text: "cfm_clear_guard is not on", measured: false},
+		{name: "a cfm-edge without the guard", stats: `{"native":{"v":1},"clearance":{"available":true}}`, sev: "warn", text: "it has no cfm_clear_guard", measured: false},
+		{name: "no status", stats: `{"not_reported":"not ready","clearance":{"available":true}}`, sev: "unknown", text: "(not ready)", measured: false},
 		{name: "long ago", stats: fmt.Sprintf(`{"native":{"clear":{"guard":true}},"clearance":{"available":true,"since":9,"ok":70,"not_made":1,"not_made_at":%d}}`, now-90000), sev: "ok", text: "not made 1", measured: true},
 	} {
 		edgeHealthGeoAsk = func(context.Context, int) (edgenative.Stats, error) {

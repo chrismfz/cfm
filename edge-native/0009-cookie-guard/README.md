@@ -1,4 +1,4 @@
-# 0008: a site may not set or delete the challenge's cookies
+# 0009: a site may not set or delete the challenge's cookies
 
 `original/` holds, verbatim at commit `b2f908e5` (a `main` that still ran it): `git show b2f908e5:<path>`.
 

@@ -1,5 +1,5 @@
 # Set-Cookie lines of a site's answer, and what becomes of them (cfm-edge: modules/cfm_clear;
-# cfm: cfm_clearance.lua's origin_setcookie_filter). The same file in both repositories. Tab
+# cfm: scripts/tests/cfm_clear_guard_conf_test.lua, the names). The same file in both repositories. Tab
 # separated: remove or keep, the lines the edge added itself, the line. "-": none. \t, \n: those.
 remove	-	cfm_clearance=deleted; expires=Thu, 01-Jan-1970 00:00:01 GMT; Max-Age=0
 remove	-	cfm_clearance=deleted; Max-Age=0; domain=.example.test
