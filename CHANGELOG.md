@@ -20,7 +20,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **The Site Cache's rules also run in cfm-edge itself** (its `NATIVE-CACHE.md`, S1 and S2), next to the edge's
+  Lua: the daemon writes the policies to `/var/lib/cfm/site-cache.policy`, and every answer of the two is
+  compared. `edge_health` has a new check, `native-cache`. **`[webdetector] SITE_CACHE_NATIVE = 1`** lets
+  cfm-edge decide, with the Lua behind it; `0`, the default, only compares. No site's settings change. With
+  it on, a purge or a changed policy reaches the edge in ~2 seconds, not in up to 60. **Needs the cfm-edge
+  that has `cfm_cache_policy`**: upgrade cfm-edge before this package, or both together; with an older one
+  the edge's new config is not deployed, and the edge keeps the one it has.
 
 ## 2026.12.29
 

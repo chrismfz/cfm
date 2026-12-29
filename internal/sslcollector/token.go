@@ -304,6 +304,9 @@ type WebdetectorBridgeConfig struct {
 	// renders the field in every file; the edge reads an ABSENT field (an older
 	// daemon's file) as false (cfm_bridge_cfg.lua), a fail-safe.
 	MicroCacheEnforce bool
+	// SiteCacheNative mirrors [webdetector] SITE_CACHE_NATIVE: cfm-edge's own
+	// Site Cache rules decide, not the Lua's (cfm_cache_native.lua). Absent: off.
+	SiteCacheNative bool
 	// WAFTestIPs mirrors [webdetector] WAF_TEST_IPS to the edge: the
 	// operator's own test addresses (canonical net.IP strings, at most a
 	// handful; the detectors parser validates them). cfm.lua logs every WAF
@@ -355,6 +358,7 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 			"  fp_policy = %s,\n"+
 			"  site_cache = %s,\n"+
 			"  micro_cache_enforce = %s,\n"+
+			"  site_cache_native = %s,\n"+
 			"  waf_test_ips = {%s},\n"+
 			"}\n",
 		luaBool(cfg.ClearanceRefresh),
@@ -369,6 +373,7 @@ func WriteWebdetectorBridgeConfig(luaPath string, cfg WebdetectorBridgeConfig, c
 		luaBool(cfg.FPPolicy),
 		luaBool(cfg.SiteCache),
 		luaBool(cfg.MicroCacheEnforce),
+		luaBool(cfg.SiteCacheNative),
 		luaAddrSet(cfg.WAFTestIPs),
 	)
 	return writeLuaFileAtomic(luaPath, content, cfmGID, "sslcollector", "[sslcollector]", "webdetector bridge config")

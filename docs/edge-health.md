@@ -68,6 +68,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | P | `native-fp` | the edge's `/cfm-admin/native-stats` |
 | Q | `native-clearance` | the edge's `/cfm-admin/native-stats` |
 | R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin`, `/run/cfm/edge-tables.bin` |
+| S | `native-cache` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/site-cache.policy`, `/run/cfm/site-cache.policy` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -737,6 +738,29 @@ stay until each one's end, denies and fingerprint policies for 10 minutes.
 `unknown` while the edge runs a Lua from before 2026-12-29 (a reload that has not happened yet:
 check I).
 
+### S. The Site Cache's rules (`native-cache`)
+
+The rules of the Site Cache (which request may be served from a stored copy, which answer may be
+stored) run in the edge's Lua and in cfm-edge (its `NATIVE-CACHE.md`). `[webdetector] SITE_CACHE_NATIVE`
+says who decides: the Lua (`0`, the default) or cfm-edge (`1`, the Lua only where it says nothing). While
+the Lua decides every answer of the two is compared: `page`, `asset` (static files) and `answer`.
+
+| Count, since the edge's start | Meaning |
+|---|---|
+| `same`, `differ` | they said the same, or not |
+| `policy` | they had another policy for the site: the Lua asks the daemon once a minute, cfm-edge sees its file within a second |
+| `none` | cfm-edge said nothing, and the Lua decided |
+
+`warn`:
+- a difference in the last 24 h: keep `SITE_CACHE_NATIVE = 0`. `[cfm_cache] native differs` in the edge's error
+  log has both answers and the site (one line a minute per worker);
+- another policy more than 10 minutes after the daemon's last change;
+- cfm-edge does not have the daemon's file 10 s after it was written, or has none, or said nothing in the
+  last hour;
+- `SITE_CACHE_NATIVE = 1` with a cfm-edge that has no such rules.
+
+Never `critical`: the Lua decides wherever cfm-edge does not, and without either nothing is stored.
+
 ## Output
 
 ```jsonc
@@ -756,7 +780,7 @@ check I).
       "evidence": { "status_421_total": 1204, "warm_reuse_421": 1180, "recent_warm_421": 312, "…": "…" },
       "next": "…"
     }
-    // one finding per check A–C, E–Q, most severe first
+    // one finding per check A–C, E–S, most severe first
   ]
 }
 ```

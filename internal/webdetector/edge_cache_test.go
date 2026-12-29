@@ -1,0 +1,181 @@
+package webdetector
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The file cfm-edge reads, and whose policy each host has: made here, run by its cfm_cache
+// crate (modules/cfm_cache/tests, the same two files). -update-edge-parity writes them.
+func TestEdgeCacheFixture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "site_cache.json")
+	if err := os.WriteFile(path, []byte(edgeParityStore), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := newSiteCacheStore(path)
+	rows, left := edgeCacheRows(store.PolicyFeed())
+	if len(left) != 0 {
+		t.Errorf("left out: %v", left)
+	}
+	feed := map[string]CachePolicyRow{}
+	for _, r := range store.PolicyFeed() {
+		feed[r.Host] = r
+	}
+	var hosts bytes.Buffer
+	for _, h := range edgeParityHosts {
+		want := "none"
+		key, _, ok := store.PolicyFor(h)
+		if r, in := feed[key]; ok && in {
+			static, page := 0, "-"
+			if r.Static != nil {
+				static = 1
+			}
+			if r.Micro != nil {
+				d, _ := parseCacheTTL(r.Micro.TTL)
+				page = fmt.Sprint(int(d.Seconds()))
+			}
+			want = fmt.Sprintf("%d %d %s", r.Generation, static, page)
+		}
+		fmt.Fprintf(&hosts, "%s\t%s\n", h, want)
+	}
+	for name, got := range map[string][]byte{
+		"site_cache.policy": edgeCacheEncode(1, 1_798_000_000, rows),
+		"site_cache.hosts":  hosts.Bytes(),
+	} {
+		f := filepath.Join("../../scripts/tests/fixtures", name)
+		if *updateEdgeParity {
+			if err := os.WriteFile(f, got, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want, err := os.ReadFile(f); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s is not what the daemon writes now (%v): -update-edge-parity, and look at the difference", name, err)
+		}
+	}
+}
+
+func TestEdgeCacheRows(t *testing.T) {
+	on := &CacheTierRow{On: true, TTL: "2m"}
+	rows, left := edgeCacheRows([]CachePolicyRow{
+		{Host: "a.test", Generation: 5, Static: on, Micro: on, StrictCookies: true, AuthCookies: []string{"cart[id]"}, TrackingCookies: []string{"foo*"}},
+		{Host: "b.test", Generation: 6, Micro: &CacheTierRow{On: true}},
+		{Host: "c.test", Generation: 7, Micro: &CacheTierRow{On: true, TTL: "9999999999d"}},
+		{Host: "nl.test", Generation: 8, Static: on, Micro: on, AuthCookies: []string{"a\nh evil.test 1 1 5 0"}},
+		{Host: "Upper.test", Generation: 9, Static: on},
+		{Host: "x.test:80", Static: on},
+		{Host: "a.test", Generation: 10, Static: on},
+	})
+	want := "h a.test 5 1 120 1\na cart[id]\nt foo*\nh b.test 6 0 0 0\nh c.test 7 0 9223372036 0\nh nl.test 8 0 - 0\nend 4\n"
+	if string(rows) != want {
+		t.Errorf("rows:\n%s", rows)
+	}
+	if got := strings.Join(left, " "); got != `"nl.test" "Upper.test" "x.test:80" "a.test"` {
+		t.Errorf("left out: %s", got)
+	}
+}
+
+func TestEdgeCacheWrites(t *testing.T) {
+	dir := t.TempDir()
+	old := edgeCacheSpare
+	edgeCache = edgeCacheState{}
+	t.Cleanup(func() { edgeCacheSpare = old; edgeCache = edgeCacheState{} })
+	sub := filepath.Join(dir, "lib")
+	path := filepath.Join(sub, edgeCacheFile)
+	edgeCacheSpare = filepath.Join(dir, "spare")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := NewNginxBridge("/tmp/edge-cache-test.sock", "tok", time.Minute, time.Minute)
+	gen := int64(1)
+	b.ListCachePolicy = func() []CachePolicyRow {
+		return []CachePolicyRow{{Host: "a.test", Generation: gen, Static: &CacheTierRow{On: true}}}
+	}
+	now := time.Unix(1_800_000_000, 0)
+	read := func(p string) (uint64, int64, string) {
+		t.Helper()
+		f, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seq, written, rows, err := edgeCacheDecode(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seq, written, string(rows)
+	}
+	expect := func(p string, seq uint64, written int64, gen int64) {
+		t.Helper()
+		s, w, r := read(p)
+		if s != seq || w != 1_800_000_000+written || !strings.HasPrefix(r, fmt.Sprintf("h a.test %d ", gen)) {
+			t.Errorf("content %d, written +%d, %q", s, w-1_800_000_000, r)
+		}
+	}
+	write := func(want bool) {
+		t.Helper()
+		if b.writeEdgeCache(context.Background(), path, now) != want {
+			t.Errorf("written: %v", !want)
+		}
+	}
+	write(true)
+	expect(path, 1, 0, 1)
+	write(true) // nothing changed
+	expect(path, 1, 0, 1)
+	gen = 2 // a purge in the same second is still the newer file
+	write(true)
+	expect(path, 2, 1, 2)
+	os.Remove(path)
+	write(true) // it is back
+	expect(path, 2, 2, 2)
+
+	// an older one from a backup, whole as it is, does not stay
+	if err := os.WriteFile(path+".old", edgeCacheEncode(1, 1_800_000_000, []byte("h a.test 1 1 - 0\nend 1\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".old", path); err != nil {
+		t.Fatal(err)
+	}
+	write(true)
+	expect(path, 2, 3, 2)
+
+	// it cannot be written: the spare has the purge, once
+	if err := os.RemoveAll(sub); err != nil {
+		t.Fatal(err)
+	}
+	gen = 3
+	write(false)
+	expect(edgeCacheSpare, 3, 4, 3)
+	if seq, written, err := EdgeCachePolicyFile(); err != nil || seq != 3 || written != 1_800_000_004 {
+		t.Errorf("the newer file: %d, %d, %v", seq, written, err)
+	}
+	write(false)
+	expect(edgeCacheSpare, 3, 4, 3)
+	edgeCache = edgeCacheState{} // a restart meanwhile goes on from it
+	write(false)
+	expect(edgeCacheSpare, 3, 4, 3)
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(true)
+	expect(path, 3, 5, 3)
+	if _, err := os.Stat(edgeCacheSpare); !os.IsNotExist(err) {
+		t.Errorf("the spare stays: %v", err)
+	}
+	// a damaged file is made anew
+	if err := os.WriteFile(path, []byte("CFMCACHE1 9 9 x\nend 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	edgeCache = edgeCacheState{}
+	write(true)
+	expect(path, 1, 0, 3)
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	if gen = 4; b.writeEdgeCache(done, path, now) {
+		t.Error("a bridge that has a successor writes")
+	}
+}
