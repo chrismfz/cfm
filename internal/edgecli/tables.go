@@ -23,7 +23,8 @@ var tablesPath, tablesSpare = edgetables.Path, edgetables.SparePath
 // tablesOld is when the daemon should have written it again, twice over.
 const tablesOld = 2*time.Minute + 30*time.Second
 
-// tablesSymbol is the export of a cfm-edge that answers for all six lists.
+// tablesSymbol is the export of a cfm-edge that answers for the six lists nothing else is
+// behind. (The addresses: the daemon writes them only for one that knows them.)
 const tablesSymbol = "cfm_tables_ua_v1"
 
 // tablesState: can this cfm-edge, the installed and the running one?
@@ -59,11 +60,13 @@ const tablesUsage = `Usage: cfm edge tables [status]
        cfm edge tables find <address>
   status  the file the daemon writes for cfm-edge (edge bans, client denies,
           fingerprint policies, vhost lockdowns, clearances taken back,
-          user-agent rules): how many of each, the mode, when it was
+          user-agent rules, clients left alone, trusted proxies): how
+          many of each, the mode, when it was
           written, and whether this cfm-edge can read it (cfm-edge
           NATIVE-TABLES.md)
   find    whether an address is in the file's edge bans (under itself or its
-          IPv6 /64) or its clearances taken back (itself only)
+          IPv6 /64) or its clearances taken back (itself only), left alone
+          (this server's addresses, IGNORE_IPS, IGNORE_NETS) or a trusted proxy
 Both change nothing. cfm-edge always answers from the file: there is no on or off.
 `
 
@@ -129,6 +132,25 @@ func tablesFind(d deps, t *edgetables.Tables, ip netip.Addr, now time.Time) {
 			fmt.Fprintf(d.out, "%s: yes, %s, until %s\n", l.name, key, time.Unix(until, 0).Format(time.RFC3339))
 		}
 	}
+	six := ip.Unmap()
+	for _, l := range []struct {
+		name string
+		n    *edgetables.Nets
+	}{{"Left alone", t.Alone}, {"Trusted proxy", t.Proxies}} {
+		p, ok := l.n.Of(ip)
+		switch {
+		case l.n == nil:
+			fmt.Fprintf(d.out, "%s: not reported\n", l.name)
+		case l.n == t.Alone && (six.IsLoopback() || six.Is4() && six.IsLinkLocalUnicast()):
+			fmt.Fprintf(d.out, "%s: yes, always\n", l.name)
+		case l.n == t.Alone && six.IsLinkLocalUnicast():
+			fmt.Fprintf(d.out, "%s: no, an IPv6 link-local address never is\n", l.name)
+		case ok:
+			fmt.Fprintf(d.out, "%s: yes, %s\n", l.name, p)
+		default:
+			fmt.Fprintf(d.out, "%s: no\n", l.name)
+		}
+	}
 }
 
 func tablesStatus(d deps, t *edgetables.Tables, now time.Time) int {
@@ -179,5 +201,14 @@ func tablesStatus(d deps, t *edgetables.Tables, now time.Time) int {
 	} else {
 		line("User-agent rules:", false, edgetables.Head{}, "")
 	}
+	nets := func(name string, n *edgetables.Nets) {
+		if n == nil {
+			line(name, false, edgetables.Head{}, "")
+			return
+		}
+		line(name, true, n.Head, fmt.Sprintf("%d addresses or networks", len(n.Nets)))
+	}
+	nets("Left alone:", t.Alone)
+	nets("Trusted proxies:", t.Proxies)
 	return rc
 }

@@ -43,6 +43,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/firewall"
 	"cfm/internal/ipkey"
 	"cfm/internal/logging"
@@ -109,6 +110,7 @@ var (
 // one (a Cloudflare Worker's subrequest), so a ban of that address would
 // 403 every visitor who arrives the same way.
 func SetTrustedProxies(nets []*net.IPNet) {
+	edgealone.SetProxies(nets)
 	a := &allowSet{}
 	for _, n := range nets {
 		a.addNet(n)

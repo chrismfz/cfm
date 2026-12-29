@@ -24,6 +24,14 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 - **Site Cache: visitors of a site with PixelYourSite get stored pages.** The plugin's `pys_start_session` cookie looked like a
   session's and kept out everyone who carried it. **Needs the next cfm-edge release.** Nothing to set on a site.
+- **The rules that throttle are counted by cfm-edge itself** (traffic rules with `throttle` / `throttle_total`, `cfm bots throttle`), the
+  edge's Lua only where cfm-edge cannot. A window now opens with a client's first request. A forced unblock no longer clears a
+  throttle, which ends by itself within 10 seconds. **Needs the cfm-edge released with this: upgrade cfm-edge first, or both together.**
+
+### Added
+- **cfm-edge has the addresses CFM leaves alone and the trusted proxies' ranges** in the daemon's file of edge tables, and answers for them next to
+  the Lua, which still decides. `cfm edge tables` counts both, `cfm edge tables find <address>` says whether an address is on
+  either and by which entry, and `edge_health` `native-tables` warns when the two do not agree (`docs/edge-health.md`).
 
 ### Security
 

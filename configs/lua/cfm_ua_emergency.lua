@@ -71,6 +71,11 @@ local BOX_BURST = 20                                -- requests allowed within o
 local WINDOW    = math.max(1, math.floor(BOX_BURST / BOX_RATE))  -- seconds (20/10 = 2)
 local LIMIT     = BOX_BURST                         -- max requests per window
 
+-- NATIVE: cfm-edge counts (cfm_throttle; cfm_tables.lua throttle). Stage 3, as in cfm_rules.lua: nil, it did
+-- not, and the counter below does.
+local tables_ok, edge_tables = pcall(require, "cfm_tables")
+local native_wait = tables_ok and type(edge_tables) == "table" and edge_tables.throttle or function() end
+
 local _SH = ngx.shared.cfm_ua_throttle
 -- One-shot per-worker guard: a missing dict disables the throttle, so warn once
 -- (see the _SH-nil branch in throttle). _SH is bound at module load and never
@@ -84,6 +89,10 @@ local _dict_missing_warned = false
 -- is integer-seconds per RFC 7231 — a fractional value floors to 0 ("retry now")
 -- and defeats the throttle.
 function _M.throttle(normalized_ua)
+  if normalized_ua and normalized_ua ~= "" and normalized_ua ~= "-" then
+    local wait = native_wait("ua_emerg|" .. normalized_ua, "", LIMIT, WINDOW)
+    if wait ~= nil then return wait and true or false, wait or 0 end
+  end
   if not _SH then
     -- The dedicated dict is not declared — e.g. a hand-edited live /etc/cfm nginx
     -- conf that didn't pick up the new `lua_shared_dict cfm_ua_throttle` line on

@@ -17,6 +17,15 @@
 --   revoke_over(d, ip)       the daemon has just said that it no longer is
 --   fp(tuple)                the policy armed for a tls_fp tuple ("" none), its fingerprint's id
 --   ua(user_agent)           { ua = its one form, action = "block" / "throttle" } or nil
+--   addr(ip)                 is this client left alone (the node's own address, loopback, IGNORE_IPS /
+--                            IGNORE_NETS), is it a trusted proxy's own address: true, false or nil each,
+--                            nil: not known here
+--   client(ip, count)        what the address is counted as (count) or banned as: an IPv6 client's /64,
+--                            else ip itself; nil: not known here
+--   throttle(what, who, limit, window)
+--                            one more request of `who` ("": one budget for all) for `what`, of
+--                            which `limit` may come in `window` seconds: false, it may pass; the seconds to
+--                            wait; nil, not counted
 --   stats()                  for cfm_native.stats() (edge_health `native-tables`)
 --
 -- FAIL-OPEN, as nft's own absence would be: a cfm-edge without these functions, no file yet or
@@ -29,13 +38,14 @@ local hm  = require "cfm_hostmatch"
 local _M = {}
 
 local PREFIX = "ntab:"
-local KINDS  = { "ban", "deny", "lockdown", "revoked", "fp", "ua" }
+local KINDS  = { "ban", "deny", "lockdown", "revoked", "fp", "ua", "throttle" }
 local MODE   = { [0] = false, "log", "enforce" }
 local FP     = { [0] = "", "challenge", "challenge_v2", "deny" }
 local UA     = { "throttle", "block" }
 local OVER, OVER_SEC = "clrrv_over|", 5
 
 local _ffi, _C, _id, _out, _len
+local _A, _T, _key -- cfm-edge from 2026-12-30 on: the addresses, the throttles
 
 local function native()
   if _C ~= nil then return _C end
@@ -60,6 +70,16 @@ local function native()
     _C, _ffi = ffi.C, ffi
     _id, _out, _len = ffi.new("unsigned char[8]"), ffi.new("unsigned char[1024]"), ffi.new("size_t[1]")
   end
+  if not found then return _C end
+  pcall(ffi.cdef, [[
+    int cfm_tables_addr_v1(const unsigned char *ip, size_t len);
+    int cfm_tables_client_v1(const unsigned char *ip, size_t len, int count, unsigned char *out);
+    int cfm_throttle_v1(const unsigned char *what, size_t what_len, const unsigned char *who, size_t who_len,
+      uint32_t limit, uint32_t window_ms);
+  ]])
+  _A = pcall(function() return ffi.C.cfm_tables_addr_v1, ffi.C.cfm_tables_client_v1 end)
+  _T = pcall(function() return ffi.C.cfm_throttle_v1 end)
+  _key = ffi.new("unsigned char[48]")
   return _C
 end
 
@@ -74,7 +94,10 @@ local function count(kind, what)
   end
   d:add(PREFIX .. "since", ngx.time())
   shd.incr(d, PREFIX .. kind .. ":" .. what, 1)
-  if what == "none" then d:set(PREFIX .. "none_at", ngx.time()) end
+  if what == "none" then
+    d:set(PREFIX .. "none_at", ngx.time())
+    d:set(PREFIX .. kind .. ":none_at", ngx.time())
+  end
 end
 
 -- One question: the answer's word (false, "log", "enforce"), then whether it is by the /64.
@@ -156,11 +179,57 @@ function _M.ua(raw)
   return ok and rule or nil
 end
 
+local bit = require "bit"
+
+local function addr(ip)
+  local C = native()
+  if not C or not _A or type(ip) ~= "string" then return nil end
+  local v = C.cfm_tables_addr_v1(ip, #ip)
+  local alone, proxy = bit.band(v, 1) ~= 0, bit.band(v, 4) ~= 0
+  if bit.band(v, 2) ~= 0 and not alone then alone = nil end
+  if bit.band(v, 8) ~= 0 then proxy = nil end
+  return alone, proxy
+end
+
+function _M.addr(ip)
+  local ok, alone, proxy = pcall(addr, ip)
+  if ok then return alone, proxy end
+end
+
+local function client(ip, count_it)
+  local C = native()
+  if not C or not _A or type(ip) ~= "string" then return nil end
+  local n = C.cfm_tables_client_v1(ip, #ip, count_it and 1 or 0, _key)
+  if n < 0 then return nil end
+  return n > 0 and _ffi.string(_key, n) or ip
+end
+
+function _M.client(ip, count_it)
+  local ok, key = pcall(client, ip, count_it)
+  return ok and key or nil
+end
+
+local function throttle(what, who, limit, window)
+  local C = native()
+  if not C or not _T then return nil end
+  local v = C.cfm_throttle_v1(what, #what, who, #who, limit, window * 1000)
+  if v < 0 then count("throttle", "none") return nil end
+  if v == 0 then return false end
+  count("throttle", "yes")
+  return v
+end
+
+function _M.throttle(...)
+  local ok, v = pcall(throttle, ...)
+  if ok then return v end
+end
+
 -- native: this cfm-edge has the functions. yes: an entry applied; none: cfm-edge had no such
 -- list, counted once a second by each worker; unsure: a deny that needs a country or an ASN that was not known.
 function _M.stats()
   local d = ngx.shared.cfm_metrics
   local out = { native = native() and true or false }
+  out.addr = _A and true or false
   if not d then return out end
   out.since, out.none_at = tonumber(d:get(PREFIX .. "since")), tonumber(d:get(PREFIX .. "none_at"))
   for _, k in ipairs(KINDS) do
@@ -168,12 +237,15 @@ function _M.stats()
     for _, what in ipairs({ "yes", "none", "unsure" }) do
       out[k][what] = tonumber(d:get(PREFIX .. k .. ":" .. what)) or 0
     end
+    out[k].none_at = tonumber(d:get(PREFIX .. k .. ":none_at"))
   end
   return out
 end
 
 function _M._reset(C, ffi) -- tests
   _C, _ffi, _none = C, ffi, {}
+  _A, _T = C and true, C and true
+  if ffi then _key = ffi.new("unsigned char[48]") end
   if ffi then _id, _out, _len = ffi.new("unsigned char[8]"), ffi.new("unsigned char[1024]"), ffi.new("size_t[1]") end
 end
 

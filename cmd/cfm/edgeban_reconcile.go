@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"cfm/internal/edgeban"
@@ -52,8 +53,16 @@ var edgeBanTrustedProxyFiles = append(
 	"/usr/share/cfm/configs/trusted_proxies.conf",
 )
 
+// edgeBanTrustedProxies is the file as last handed over. Used by one goroutine at a
+// time: the start, then runEdgeBanReconcile.
+var (
+	edgeBanTrustedProxies string
+	edgeBanProxiesOnce    sync.Once // the line that there is none
+)
+
 // loadEdgeBanTrustedProxies hands the first readable trusted_proxies.conf to
-// the store (an address in it is never edge-banned).
+// the store (an address in it is never edge-banned), if it is another than the last. Read again with each
+// reconcile, as nginx may be reloaded with an edited one.
 func loadEdgeBanTrustedProxies() {
 	for _, p := range edgeBanTrustedProxyFiles {
 		raw, err := os.ReadFile(p) // #nosec G304 -- fixed system paths
@@ -61,11 +70,18 @@ func loadEdgeBanTrustedProxies() {
 			continue
 		}
 		if nets := edgeban.ParseTrustedProxies(string(raw)); len(nets) > 0 {
-			edgeban.SetTrustedProxies(nets)
+			if string(raw) != edgeBanTrustedProxies { // (each set of them is a new version of the ban feed)
+				edgeBanTrustedProxies = string(raw)
+				edgeban.SetTrustedProxies(nets)
+			}
 			return
 		}
 	}
-	logging.Logf("[edgeban] no trusted_proxies.conf found: proxy addresses are not guarded")
+	if edgeBanTrustedProxies == "" {
+		edgeBanProxiesOnce.Do(func() {
+			logging.Logf("[edgeban] no trusted_proxies.conf found: proxy addresses are not guarded")
+		})
+	}
 }
 
 // readEdgeBanSnapshot reads every set, or fails: a partial read (one set
@@ -182,5 +198,6 @@ func runEdgeBanReconcile(s *edgeban.Store, be firewall.Backend) {
 	for {
 		fails = edgeBanReconcileOnce(s, be, fails)
 		<-t.C
+		loadEdgeBanTrustedProxies()
 	}
 }
