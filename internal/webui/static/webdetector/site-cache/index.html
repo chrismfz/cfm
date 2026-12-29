@@ -377,15 +377,15 @@
 
       <section class="card wide" v-if="shouldShow('site_cache')">
         <h2>Sites with the page cache</h2>
-        <p class="muted">What each gained over the last {{ scWindow }}, and what could be done next. An estimate from the site's own numbers: nothing changes until you press a button.</p>
+        <p class="muted">How each does, and what could be done next: from the pages people opened over the last 48 h, and only since its policy last changed. Nothing changes until you press a button.</p>
         <div class="table-wrap">
           <table class="sc-table sc-sites">
-            <thead><tr><th>Vhost</th><th>State</th><th title="Of the whole pages people opened: what a script fetches, API and admin paths are left out, so the table below may say less">People, a copy</th><th title="The copies of pages times what a fetch of the same site took">Time saved</th><th>Copies live</th><th>Next step</th></tr></thead>
+            <thead><tr><th>Vhost</th><th>State</th><th title="Of the whole pages people opened: what a script fetches, API and admin paths are left out">People, a copy</th><th title="The copies of pages times what a fetch of the same site took">Time saved, {{ scWindow }}</th><th>Copies live</th><th>Next step</th></tr></thead>
             <tbody>
               <tr v-for="s in scSites" :key="s.host">
                 <td><code>{{ s.host }}</code></td>
                 <td><span class="pill" :class="s.pill">{{ s.state }}</span></td>
-                <td>{{ s.copyPct == null ? '-' : s.copyPct + ' %' }}<span class="muted" v-if="s.people"> of {{ s.people }}</span></td>
+                <td>{{ s.copyPct == null ? '-' : s.copyPct + ' %' }}<span class="muted" v-if="s.people"> of {{ s.people }} in {{ s.hours }} h</span></td>
                 <td>{{ s.saved || '-' }}</td>
                 <td>{{ s.live }}</td>
                 <td><span :class="{ muted: !s.step }">{{ s.say || 'none' }}</span>
@@ -395,7 +395,7 @@
                   <button class="btn-quiet btn-sm btn-danger" v-else-if="s.step === 'delete'" :disabled="scBusy" @click="removeSC(s.host)">Delete</button>
                 </td>
               </tr>
-              <tr v-if="!scSites.length"><td colspan="6" class="muted">{{ scAdvice.length ? 'None matches the filter.' : 'No site has the page cache on.' }}</td></tr>
+              <tr v-if="!scSites.length"><td colspan="6" class="muted">{{ scSitesEmpty }}</td></tr>
             </tbody>
           </table>
         </div>

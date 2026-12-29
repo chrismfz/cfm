@@ -18,6 +18,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,7 @@ type SiteCacheCounts struct {
 	Old     int `json:"old,omitempty"`    // an old copy, while a new one was fetched
 	Fetched int `json:"fetched"`          // the site answered, and the cache was asked
 	Passed  int `json:"passed,omitempty"` // a page the cache was not asked for (see Why)
+	Parts   int `json:"parts,omitempty"`  // of Passed: no whole page (siteCacheNoPage)
 }
 
 func (c *SiteCacheCounts) add(o SiteCacheCounts) {
@@ -53,6 +55,7 @@ func (c *SiteCacheCounts) add(o SiteCacheCounts) {
 	c.Old += o.Old
 	c.Fetched += o.Fetched
 	c.Passed += o.Passed
+	c.Parts += o.Parts
 }
 
 // SiteCacheTierHist is one tier's.
@@ -98,6 +101,8 @@ type siteCacheBucket struct {
 	Purges int               `json:"purges,omitempty"` // by the owner's saves
 	// Cookies that kept pages out, by siteCacheCookieKey (site_cache_cookies.go).
 	Cookies map[string]int `json:"cookies,omitempty"`
+	// Opened: the whole pages people opened, each in one place (site_cache_advice.go); an hour's only.
+	Opened *siteCacheOpened `json:"opened,omitempty"`
 }
 
 func (b *siteCacheBucket) add(o *siteCacheBucket) {
@@ -116,12 +121,15 @@ func (b *siteCacheBucket) add(o *siteCacheBucket) {
 type siteCacheSiteHist struct {
 	Hours map[int64]*siteCacheBucket `json:"hours"`
 	Days  map[int64]*siteCacheBucket `json:"days"`
+	// Asked: the last day (Unix, UTC) of any request for the site, whatever became of it.
+	Asked int64 `json:"asked,omitempty"`
 }
 
 type siteCacheHistStore struct {
 	mu     sync.Mutex
 	sites  map[string]*siteCacheSiteHist
-	pruned int64 // the hour of the last prune
+	days   map[int64]bool // the days on which Asked was kept: a node that counted nothing knows nothing
+	pruned int64          // the hour of the last prune
 	loaded bool
 }
 
@@ -160,10 +168,11 @@ func (s *siteCacheHistStore) pruneLocked(hour int64) {
 		maps.DeleteFunc(st.Days, func(k int64, b *siteCacheBucket) bool {
 			return b == nil || k <= hour/24-siteCacheHistDays || k > hour/24
 		})
-		if len(st.Hours) == 0 && len(st.Days) == 0 {
+		if len(st.Hours) == 0 && len(st.Days) == 0 && st.Asked <= hour/24-siteCacheHistDays {
 			delete(s.sites, site)
 		}
 	}
+	maps.DeleteFunc(s.days, func(d int64, _ bool) bool { return d < hour/24-siteCacheQuietDays || d > hour/24 })
 }
 
 func (s *siteCacheHistStore) notePurge(site string, now time.Time) {
@@ -182,6 +191,7 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 		e.noteWrote(rec.Host, rec.CacheWrote)
 	}
 	e.noteSiteCacheGain(rec)
+	e.noteSiteCacheAsked(rec.Host)
 	if e.siteCache == nil || rec.CacheStatus == 0 && rec.CacheWhy == "" || rec.Status != 200 && rec.Status != 304 {
 		return // nearly every request
 	}
@@ -210,16 +220,19 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 	s := &siteCacheHist
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, b := range s.bucketsLocked(p.host, at, now) {
+	for i, b := range s.bucketsLocked(p.host, at, now) {
 		if b == nil {
 			return
+		}
+		if i == 0 && pages && !bot {
+			b.opened(rec, cookie, cut)
 		}
 		t := &b.Static
 		if pages {
 			t = &b.Pages
 		}
 		if cookie != "" {
-			b.cookie(cookie, cut)
+			b.Cookies = bookSiteCacheCookie(b.Cookies, cookie, cut)
 		}
 		c := &t.People
 		if bot {
@@ -234,6 +247,9 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 			t.Bytes += rec.Bytes
 		case 0:
 			c.Passed++
+			if slices.Contains(siteCacheNoPage, rec.CacheWhy) {
+				c.Parts++
+			}
 			t.why(strings.Clone(rec.CacheWhy), 1) // (a key must not pin the log line)
 		default:
 			c.Fetched++
@@ -248,11 +264,12 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 type siteCacheHistSnap struct {
 	Version int                           `json:"v"`
 	Sites   map[string]*siteCacheSiteHist `json:"sites"`
+	Days    map[int64]bool                `json:"asked_days,omitempty"`
 }
 
 func (s *siteCacheHistStore) save(path string) error {
 	s.mu.Lock()
-	b, err := json.Marshal(siteCacheHistSnap{siteCacheHistVersion, s.sites})
+	b, err := json.Marshal(siteCacheHistSnap{siteCacheHistVersion, s.sites, s.days})
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -295,6 +312,9 @@ func (s *siteCacheHistStore) load(r io.Reader, now time.Time) (int, error) {
 		if s.sites[site] == nil {
 			s.sites[site] = st
 		}
+	}
+	for d := range snap.Days {
+		s.dayLocked(d)
 	}
 	s.pruneLocked(now.Unix() / 3600)
 	return len(s.sites), nil
@@ -473,5 +493,5 @@ func (e *Engine) handleSiteCacheHistory(w http.ResponseWriter, r *http.Request) 
 			rows[i].Cookies[j].ignorable(entry)
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "rows": rows, "sites": e.siteCacheAdviceRows(rows, hours, want, now)})
+	writeJSON(w, http.StatusOK, map[string]any{"hours": hours, "rows": rows, "sites": e.siteCacheAdviceRows(want, now)})
 }

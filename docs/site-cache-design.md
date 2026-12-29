@@ -1003,12 +1003,14 @@ cookies are one row. `ignorable` decides what the site's tracking-cookie list ca
 session (`fe_typo_user`, `osCsid`), so any other name is for the operator to list by hand. Never a consent cookie the page itself sets.
 
 **Each site's state and next step** (`site_cache_advice.go`, `sites` in the answer; the page, the CLI and MCP only show it). Every site with the
-page cache on, by the share of the pages people opened that came from a copy: 40 % works well, 15 % gains some, less is little; under 200 pages nothing is
-said. Requests for no whole page (`fragment`, `path`, `range`, …) do not count: on one shop they were 2,500 of 3,200. The step is the largest cause
-over 10 % that somebody can do something about: a cookie, the site's headers, or copies that end too soon. Reasons and cookies are counted for people and
-bots together, so people's part is an estimate. **Longer copies are proposed in two steps, 5 minutes and 1 hour, never more** (operator, 2026-12-29), not
-within a day of a change, and not where the owner's saves empty the pages more often than they end. "No traffic here" needs a week of the node's own
-counting in which nobody asked for the site. Nothing acts on any of it.
+page cache on, by the share of the pages people opened that came from a copy: 40 % works well, 15 % gains some, less is little; under 200 pages nothing
+is said. It has numbers of its own (`Opened`, in the hours): people only, each page in one place, over 48 hours at most and only since
+the policy last changed, so a step is never proposed on what another policy gave. Requests for no whole page (`fragment`, `path`, `range`, …) do not
+count. For a page that was fetched and could not be stored the edge says why (`cy` next to `cs`, since the same release), else a site
+that sends `private` would look like one whose copies end too soon. The step is the largest cause from 10 % on that somebody can do something about: a cookie, a
+session opened for everyone, the site's headers, or copies that end too soon. **Longer copies are proposed in two steps, 5 minutes and 1 hour, never more**
+(operator, 2026-12-29), not within a day of a change, and not where the owner's saves empty the pages more often than they end. "No traffic here" is no
+request at all, of any status, in a week in which the node counted. Nothing acts on any of it.
 
 ### 11.3 Surfaces
 

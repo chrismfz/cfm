@@ -305,7 +305,7 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
 - **By tier:** `site-cache history`.
 - **What next?** The same command, and cfm-admin's "Sites with the page cache", say of each site whether it gains and what could be done:
   copies that live longer (a "Set" button: 5 minutes, then 1 hour), a cookie to ignore, a plugin that opens a session for everyone, or a site that
-  nobody asked for here in a week. It is an estimate from the site's own numbers, and waits a day after a change.
+  nobody asked for here in a week. It reads the pages people opened over the last 48 hours, only since the policy last changed, and waits a day after a change.
 - **Which cookies keep the pages out:** `site-cache history <host>`, or cfm-admin's Site Cache page under "What the cache
   gave", by name (never a value; `*` is a random part, "other" what had no room). "The visitor sent it": such a request is not
   asked of the cache. "The page set it": the answer is not stored. Next to a known one of ads or statistics

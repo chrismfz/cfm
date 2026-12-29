@@ -82,8 +82,10 @@ export const siteCacheMixin = {
       scHistory: [],
       scHistoryHours: 24,
       scHistoryWindow: 24, // of the numbers on the page: another one may be on its way
-      scAdvice: [],
+      scAdvice: null, // null: not loaded, or a daemon that does not say
+      scHistorySeq: 0,
       scHistoryError: "",
+      scHistoryLoaded: false,
       scGain: [],
       scGainHours: 0,
       scGainError: "",
@@ -122,7 +124,7 @@ export const siteCacheMixin = {
       return (this.scHistory || []).filter((r) => r && r.host && (!vf || r.host === canonHost(vf)) && (!q || r.host.includes(q)));
     },
     scTotals() {
-      return cacheTotals(this.scHistory, this.scEntries, this.scAdvice);
+      return cacheTotals(this.scHistory, this.scEntries);
     },
     scWindow() {
       return windowText(this.scHistoryWindow);
@@ -133,9 +135,15 @@ export const siteCacheMixin = {
       const q = this.scSearch.toLowerCase();
       const rows = new Map((this.scHistory || []).map((r) => [r && r.host, r]));
       const entries = new Map(this.scEntries.map((e) => [e.host, e]));
-      return this.scAdvice.filter((a) => a && entries.has(a.host) && (!vf || a.host === vf) && (!q || a.host.includes(q)))
+      return (this.scAdvice || []).filter((a) => a && entries.has(a.host) && (!vf || a.host === vf) && (!q || a.host.includes(q)))
         .map((a) => siteView(a, rows.get(a.host), entries.get(a.host)))
         .sort((a, b) => Boolean(b.step) - Boolean(a.step) || b.people - a.people || a.host.localeCompare(b.host));
+    },
+    scSitesEmpty() {
+      if (this.scHistoryError || this.scLoadError) return "Not loaded.";
+      if (!this.scLoaded || !this.scHistoryLoaded) return "Loading…";
+      if (!this.scAdvice) return "This daemon does not say.";
+      return this.scAdvice.length ? "None matches the filter." : "No site has the page cache on.";
     },
     scCookieRows() {
       return cookieRows(this.scHistoryShown);
@@ -332,15 +340,18 @@ export const siteCacheMixin = {
       Object.assign(this.scForm, { microOn: true, microTTL: p.ttl, microStale: p.stale, autoPurge: p.autoPurge || "off" });
     },
     async refreshSCHistory() {
+      const seq = ++this.scHistorySeq; // an older answer that comes later is dropped, and so is its error
+      const hours = this.scHistoryHours;
       try {
-        const hours = this.scHistoryHours;
         const payload = await this.fetchJSON(`v1/site-cache/history?hours=${hours}`);
-        if (hours !== this.scHistoryHours) return; // another window was picked meanwhile
+        if (seq !== this.scHistorySeq) return;
+        this.scHistoryLoaded = true;
         this.scHistory = this.extractRows(payload, "rows");
-        this.scAdvice = Array.isArray(payload && payload.sites) ? payload.sites : [];
+        this.scAdvice = Array.isArray(payload && payload.sites) ? payload.sites : null;
         this.scHistoryWindow = Number((payload && payload.hours) || hours);
         this.scHistoryError = "";
       } catch (err) {
+        if (seq !== this.scHistorySeq) return;
         this.scHistoryError = `Could not load the numbers: ${this.formatApiError(err)}`;
       }
     },
@@ -354,10 +365,13 @@ export const siteCacheMixin = {
         this.scGainError = `Could not load who would gain: ${this.formatApiError(err)}`;
       }
     },
-    // The daemon's proposal, sent as it is.
+    // The daemon's proposal, sent as it is, if the policy is still the one it was made for.
     longerSC(site) {
       if (!site.set || !window.confirm(longerText(site.set))) return;
       return this.runSCAction("Set", async () => {
+        const res = await this.fetchJSON(`v1/site-cache/get?host=${encodeURIComponent(site.host)}`);
+        const entry = res && res.entry;
+        if (!entry || entry.host !== site.host || entry.updated_at !== site.updated) throw new Error(`the policy of ${site.host} changed meanwhile: nothing was sent`);
         await this.postJSON("v1/site-cache/set", site.set);
         return `Copies of ${site.host}'s pages live longer now. The numbers tell tomorrow whether it helped.`;
       });

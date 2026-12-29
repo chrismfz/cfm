@@ -512,9 +512,9 @@ func TestSiteCacheCookieIgnorable(t *testing.T) {
 func TestSiteCacheCookiesBounded(t *testing.T) {
 	b, all := &siteCacheBucket{}, 0
 	for i := range 20000 {
-		b.cookie(fmt.Sprintf("strict:junk%c%c%c", 'a'+i%26, 'a'+i/26%26, 'a'+i/676%26), false)
+		b.Cookies = bookSiteCacheCookie(b.Cookies, fmt.Sprintf("strict:junk%c%c%c", 'a'+i%26, 'a'+i/26%26, 'a'+i/676%26), false)
 		if i%20 == 0 {
-			b.cookie("auth:PHPSESSID", false)
+			b.Cookies = bookSiteCacheCookie(b.Cookies, "auth:PHPSESSID", false)
 		}
 	}
 	for _, n := range b.Cookies {
@@ -535,7 +535,7 @@ func TestSiteCacheCookiesBounded(t *testing.T) {
 func TestSiteCacheCutCookie(t *testing.T) {
 	b := &siteCacheBucket{Cookies: map[string]int{"set:abcdef_one": 1, "set:abcdef_two": 1, "set:long_name_*": 1, "set:*": 1}}
 	for in, want := range map[string]string{"set:abcdef_o": "set:abcdef_one", "set:abcdef_": "other", "set:long_name_4f": "set:long_name_*", "set:zz": "other"} {
-		if got := b.wholeCookie(in); got != want {
+		if got := wholeSiteCacheCookie(b.Cookies, in); got != want {
 			t.Errorf("%s: %s, not %s", in, got, want)
 		}
 	}

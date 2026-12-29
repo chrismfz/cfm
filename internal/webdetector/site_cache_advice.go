@@ -1,23 +1,25 @@
 package webdetector
 
 // Each site with the page cache on: does it gain from it, and what could be done next (GET /api/v1/site-cache/history,
-// `sites`; the page, `cfm webtop site-cache history` and the MCP tool all say what is said here). Read from the site's
-// own numbers over the window. Nothing is decided or changed: a step is the operator's.
+// `sites`; the page, `cfm webtop site-cache history` and the MCP tool all say what is said here). Nothing is decided or
+// changed: a step is the operator's.
+//
+// It has numbers of its own, not those of the history: only whole pages that people opened, each counted in one place,
+// and only since the site's policy last changed. So a cause is measured, never guessed from people's and bots' together.
 
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	siteCacheAdvicePages = 200 // pages of people before their shares mean something
-	siteCacheAdviceGood  = 40  // % of people's pages from a copy: nothing to do
+	siteCacheAdvicePages = 200 // pages before their shares mean something
+	siteCacheAdviceGood  = 40  // % from a copy: nothing to do
 	siteCacheAdviceSome  = 15
-	siteCacheAdviceShare = 0.10 // of people's pages: below that a cause is not worth a step
+	siteCacheAdviceShare = 10 // % of the pages: below that a cause is not worth a step
 	siteCacheQuietDays   = 7
 
 	// A site's state.
@@ -37,12 +39,12 @@ const (
 	siteCacheStepCookie  = "cookie"  // the site sets another cookie for everyone
 	siteCacheStepIgnore  = "ignore"  // a cookie that may go on the tracking list (Ignore)
 	siteCacheStepViewed  = "viewed"  // WooCommerce's "recently viewed" (IgnoreViewed)
-	siteCacheStepHeader  = "header"  // the site's own headers say no
+	siteCacheStepHeader  = "header"  // the site's answers cannot be stored
 )
 
 // siteCacheNoPage: reasons not to ask the cache that are of no whole page a visitor opens: a script's fetch of a part, an
 // API or admin path, a file's range. They would make a site look worse than it is.
-var siteCacheNoPage = []string{"fragment", "path", "method", "range", "event-stream", "authorization", "credential-header", "self-ip", "panel"}
+var siteCacheNoPage = []string{"fragment", "path", "method", "range", "event-stream", "authorization", "credential-header", "self-ip", "selfip", "panel"}
 
 // siteCacheStateText: the page has the same (site-cache-model.js SITE_STATES; TestSiteCacheStatesAreThePage).
 var siteCacheStateText = map[string]string{
@@ -50,17 +52,113 @@ var siteCacheStateText = map[string]string{
 	siteCacheStateGood: "works well", siteCacheStateSome: "gains some", siteCacheStateLittle: "gains little",
 }
 
+// siteCacheOpened are the whole pages people opened. Each is in one place.
+type siteCacheOpened struct {
+	Copies int `json:"copies,omitempty"`
+	// Anew: fetched, and nothing kept the answer from being stored: there was no copy, or it had ended.
+	Anew    int            `json:"anew,omitempty"`
+	Cookies map[string]int `json:"cookies,omitempty"` // kept out by a cookie, by siteCacheCookieKey
+	Why     map[string]int `json:"why,omitempty"`     // by something else
+}
+
+func (o *siteCacheOpened) add(p *siteCacheOpened) {
+	if p == nil {
+		return
+	}
+	o.Copies += p.Copies
+	o.Anew += p.Anew
+	for _, m := range []struct{ to, from *map[string]int }{{&o.Cookies, &p.Cookies}, {&o.Why, &p.Why}} {
+		for k, n := range *m.from {
+			if *m.to == nil {
+				*m.to = map[string]int{}
+			}
+			(*m.to)[k] += n
+		}
+	}
+}
+
+func (o *siteCacheOpened) all() int {
+	n := o.Copies + o.Anew
+	for _, m := range []map[string]int{o.Cookies, o.Why} {
+		for _, c := range m {
+			n += c
+		}
+	}
+	return n
+}
+
+// opened books a page of people.
+func (b *siteCacheBucket) opened(rec *LogRec, cookie string, cut bool) {
+	if rec.CacheStatus == 0 && slices.Contains(siteCacheNoPage, rec.CacheWhy) {
+		return
+	}
+	if b.Opened == nil {
+		b.Opened = &siteCacheOpened{}
+	}
+	o := b.Opened
+	switch {
+	case strings.IndexByte("hrsu", rec.CacheStatus) >= 0:
+		o.Copies++
+	case cookie != "":
+		o.Cookies = bookSiteCacheCookie(o.Cookies, cookie, cut)
+	case rec.CacheWhy != "":
+		t := SiteCacheTierHist{Why: o.Why} // (for its limit)
+		t.why(strings.Clone(rec.CacheWhy), 1)
+		o.Why = t.Why
+	default:
+		o.Anew++
+	}
+}
+
+// noteSiteCacheAsked: somebody asked for the host today, whatever became of it. Once an hour for each.
+func (e *Engine) noteSiteCacheAsked(host string) {
+	if e.siteCache == nil {
+		return
+	}
+	now := time.Now()
+	if !e.siteCache.firstAsk(host, now.Unix()/3600) {
+		return
+	}
+	p := e.siteCache.policyOf(host, now)
+	s, day := &siteCacheHist, now.Unix()/86400
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dayLocked(day)
+	if p.host == "" {
+		return
+	}
+	st := s.sites[p.host]
+	if st == nil {
+		if len(s.sites) >= maxSiteCacheEntries {
+			return
+		}
+		st = &siteCacheSiteHist{Hours: map[int64]*siteCacheBucket{}, Days: map[int64]*siteCacheBucket{}}
+		s.sites[p.host] = st
+	}
+	st.Asked = max(st.Asked, day)
+}
+
+func (s *siteCacheHistStore) dayLocked(day int64) {
+	if s.days == nil {
+		s.days = map[int64]bool{}
+	}
+	s.days[day] = true
+}
+
 // SiteCacheAdvice is one site's.
 type SiteCacheAdvice struct {
 	Host  string `json:"host"`
 	State string `json:"state"`
-	// People: pages people opened, without siteCacheNoPage's; Copies: of them, from a copy.
-	People int    `json:"people"`
-	Copies int    `json:"copies"`
-	Step   string `json:"step,omitempty"`
+	// Pages people opened over the last Hours (at most 48, and only since the policy last changed), and the Copies among them.
+	Pages  int `json:"pages"`
+	Copies int `json:"copies"`
+	Hours  int `json:"hours"`
+	// Updated: the policy these were read under. Another one since: ask again before doing anything.
+	Updated time.Time `json:"policy_updated_at"`
+	Step    string    `json:"step,omitempty"`
 	// Say: the state's reason and the step, in a sentence or two.
 	Say string `json:"say,omitempty"`
-	// Pct: about how many of people's pages the step is about.
+	// Pct: how many of the pages the step is about.
 	Pct    int    `json:"pct,omitempty"`
 	Cookie string `json:"cookie,omitempty"`
 	Ignore string `json:"ignore,omitempty"` // the entry for the tracking list, for siteCacheStepIgnore
@@ -68,105 +166,121 @@ type SiteCacheAdvice struct {
 	Set *SiteCachePatch `json:"set,omitempty"`
 }
 
-// siteCacheAdvise: e has the page cache on; row is its reading over the last hours, its cookies judged by e
-// (SiteCacheCookieRow.ignorable). quiet: siteCacheHistStore.quiet.
-func siteCacheAdvise(e SiteCacheEntry, row SiteCacheHistoryRow, hours int, off, quiet bool, now time.Time) SiteCacheAdvice {
-	people, bots := row.Pages.People, row.Pages.Bots
-	// The reasons and the cookies are counted for people and bots together: people's part of them is taken to be as
-	// large as their part of the pages not asked of the cache, or fetched.
-	part := func(n, of int) float64 { return float64(n) / float64(max(n+of, 1)) }
-	passed, fetched := part(people.Passed, bots.Passed), part(people.Fetched, bots.Fetched)
-	noPage := 0
-	for _, w := range siteCacheNoPage {
-		noPage += row.Pages.Why[w]
+// siteCacheOpenedRead is a site's numbers since its policy last changed.
+type siteCacheOpenedRead struct {
+	siteCacheOpened
+	hours, purges int
+	quiet         bool // nobody asked for it in a week
+}
+
+// openedSince reads a site. quiet needs a week of the node's own counting.
+func (s *siteCacheHistStore) openedSince(site string, since, now time.Time) (r siteCacheOpenedRead) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	hour, day := now.Unix()/3600, now.Unix()/86400
+	from := max(hour-siteCacheHistHours+1, since.Unix()/3600+1) // (the hour of the change is of both)
+	r.hours = int(max(hour-from+1, 0))
+	st, counted := s.sites[site], 0
+	for d := day - siteCacheQuietDays; d <= day; d++ { // a week and the day that runs
+		if s.days[d] {
+			counted++
+		}
 	}
-	all := people.Copy + people.Old + people.Fetched + max(people.Passed-int(float64(noPage)*passed+0.5), 0)
-	a := SiteCacheAdvice{Host: e.Host, People: all, Copies: people.Copy + people.Old}
+	r.quiet = counted >= siteCacheQuietDays && (st == nil || st.Asked < day-siteCacheQuietDays) && since.Before(now.AddDate(0, 0, -siteCacheQuietDays))
+	if st == nil {
+		return r
+	}
+	for h, b := range st.Hours {
+		if h >= from && h <= hour && b != nil {
+			r.add(b.Opened)
+			r.purges += b.Purges
+		}
+	}
+	return r
+}
+
+// siteCacheAdvise: e has the page cache on.
+func siteCacheAdvise(e SiteCacheEntry, r siteCacheOpenedRead, off bool, now time.Time) SiteCacheAdvice {
+	all := r.all()
+	a := SiteCacheAdvice{Host: e.Host, Pages: all, Copies: r.Copies, Hours: r.hours, Updated: e.UpdatedAt}
+	recent := now.Sub(e.UpdatedAt) < 24*time.Hour
+	if recent {
+		a.Step, a.Say = siteCacheStepWait, "Changed or purged less than a day ago: look again tomorrow."
+	}
+	copies := 100 * r.Copies / max(all, 1)
 	switch {
 	case off:
-		a.State, a.Say = siteCacheStateOff, "The page cache is switched off on this node."
+		a.State, a.Step, a.Say = siteCacheStateOff, "", "The page cache is switched off on this node."
 		return a
-	case quiet && e.UpdatedAt.Before(now.AddDate(0, 0, -siteCacheQuietDays)):
+	case r.quiet:
 		a.State, a.Step = siteCacheStateQuiet, siteCacheStepDelete
 		a.Say = fmt.Sprintf("Nobody asked for it here in %d days. If the site moved away, delete its policy.", siteCacheQuietDays)
 		return a
 	case all < siteCacheAdvicePages:
-		a.State, a.Say = siteCacheStateFew, fmt.Sprintf("Only %d pages of people: too few to tell.", all)
+		if a.State = siteCacheStateFew; !recent {
+			a.Say = fmt.Sprintf("People opened %d pages in %d hours: too few to tell.", all, r.hours)
+		}
 		return a
-	}
-	copies := 100 * float64(a.Copies) / float64(all)
-	switch {
 	case copies >= siteCacheAdviceGood:
-		a.State = siteCacheStateGood
+		a.State, a.Step, a.Say = siteCacheStateGood, "", ""
 		return a
 	case copies >= siteCacheAdviceSome:
 		a.State = siteCacheStateSome
 	default:
 		a.State = siteCacheStateLittle
 	}
-	if ago := now.Sub(e.UpdatedAt); ago < min(24*time.Hour, time.Duration(hours)*time.Hour) {
-		a.Step, a.Say = siteCacheStepWait, "Changed or purged less than a day ago: these numbers are partly from before. Look again tomorrow."
+	if recent {
 		return a
 	}
 
-	sets := 0
-	for _, c := range row.Cookies {
-		if c.How == siteCacheCookieSet {
-			sets += c.Pages
-		}
-	}
-	// a page that sets a cookie is fetched once, then remembered as one not to ask for
-	setPassed := min(row.Pages.Why["uncacheable/setcookie"], sets)
-	setFetched := float64(sets-setPassed) * fetched
-	setPart := (float64(setPassed)*passed + setFetched) / float64(max(sets, 1))
-
 	type cause struct {
-		SiteCacheAdvice
-		pages float64
+		step, cookie, ignore string
+		pages                int
 	}
-	causes := map[string]*cause{}
-	add := func(step, cookie, ignore string, pages float64) {
-		c := causes[step+" "+cookie]
-		if c == nil {
-			c = &cause{SiteCacheAdvice: SiteCacheAdvice{Step: step, Cookie: cookie, Ignore: ignore}}
-			causes[step+" "+cookie] = c
-		}
-		c.pages += pages
-	}
-	for _, c := range row.Cookies {
-		p := passed
-		if c.How == siteCacheCookieSet {
-			p = setPart
-		}
-		if step := siteCacheCookieStep(c, e); step != "" {
-			add(step, c.Cookie, c.Ignore, float64(c.Pages)*p)
+	causes := []cause{{step: siteCacheStepLonger, pages: r.Anew}}
+	rows, _ := siteCacheCookieRows(r.Cookies)
+	for _, c := range rows {
+		c.ignorable(e)
+		step := siteCacheCookieStep(c, e)
+		if i := slices.IndexFunc(causes, func(x cause) bool { return x.cookie == c.Cookie && x.step == step }); i >= 0 {
+			causes[i].pages += c.Pages // sent, and set
+		} else {
+			causes = append(causes, cause{step, c.Cookie, c.Ignore, c.Pages})
 		}
 	}
-	for why, n := range row.Pages.Why {
+	for why, n := range r.Why {
 		if w, ok := strings.CutPrefix(why, "uncacheable/"); ok && w != "setcookie" {
-			add(siteCacheStepHeader, w, "", float64(n)*passed)
+			causes = append(causes, cause{step: siteCacheStepHeader, cookie: w, pages: n})
 		}
 	}
-	add(siteCacheStepLonger, "", "", float64(people.Fetched)-setFetched)
-
-	keys := slices.SortedFunc(maps.Keys(causes), func(x, y string) int {
-		return cmp.Or(cmp.Compare(causes[y].pages, causes[x].pages), strings.Compare(x, y))
-	})
-	for _, k := range keys {
-		c := causes[k]
-		if c.pages < siteCacheAdviceShare*float64(all) {
+	slices.SortFunc(causes, func(x, y cause) int { return cmp.Or(y.pages-x.pages, strings.Compare(x.cookie, y.cookie)) })
+	for _, c := range causes {
+		b := a
+		if b.Pct = 100 * c.pages / all; b.Pct < siteCacheAdviceShare {
 			break
 		}
-		c.Host, c.State, c.People, c.Copies, c.Pct = a.Host, a.State, a.People, a.Copies, int(100*c.pages/float64(all)+0.5)
-		if c.say(e, row.Purges, hours) {
-			return c.SiteCacheAdvice
+		b.Step, b.Cookie, b.Ignore = c.step, c.cookie, c.ignore
+		if c.step != "" && b.say(e, r.purges, r.hours) {
+			return b
 		}
 	}
-	a.Say = "Nothing to do: the rest are one visitor's (a login, a cart), admin pages, or asked for too rarely."
-	if e.StrictCookies {
-		a.Say = "Strict cookies are on: every cookie that is on no list keeps its visitor's pages out."
+	a.Say = "Nothing to do here: what is left has many small causes, or is asked for too rarely."
+	if c := causes[0]; c.step == "" && 100*c.pages/all >= siteCacheAdviceShare {
+		a.Say = fmt.Sprintf("Nothing to do here: the cookie %s keeps out %d %% of the pages people open, and may be a login's or a cart's.", c.cookie, 100*c.pages/all)
+		if e.StrictCookies {
+			a.Say = fmt.Sprintf("Strict cookies are on, and the cookie %s keeps out %d %% of the pages people open.", c.cookie, 100*c.pages/all)
+		}
 	}
 	return a
+}
+
+// siteCacheSessions: cookies by which an app, or a plugin of one, knows every visitor, logged in or not; as
+// siteCacheEdgeCookieName has them. "*": Joomla's, a name of random letters.
+var siteCacheSessions = []string{"*", "phpsessid", "laravel_session", "ci_session", "ocsessid", "jsessionid", "asp_net_sessionid", "connect_sid", "sessionid", "sessid", "frontend"}
+
+func siteCacheOpensSession(name string) bool {
+	return slices.Contains(siteCacheSessions, name) || strings.HasPrefix(name, "prestashop-") || strings.HasPrefix(name, "sess") ||
+		strings.HasSuffix(name, "_session") || strings.HasSuffix(name, "_sid")
 }
 
 // siteCacheCookieStep: what can be done about a cookie that keeps pages out; "" for a login's or a cart's, and for one
@@ -174,13 +288,13 @@ func siteCacheAdvise(e SiteCacheEntry, row SiteCacheHistoryRow, hours int, off, 
 func siteCacheCookieStep(c SiteCacheCookieRow, e SiteCacheEntry) string {
 	name := siteCacheEdgeCookieName(c.Cookie)
 	switch {
-	case c.Listed || c.How == siteCacheCookieStrict && !e.StrictCookies || name == siteCacheViewedCookie && e.IgnoreViewed:
+	case c.Listed || name == siteCacheViewedCookie && e.IgnoreViewed:
 		return ""
 	case c.Setting != "":
 		return siteCacheStepViewed
 	case c.Ignore != "":
 		return siteCacheStepIgnore
-	case name == "phpsessid":
+	case siteCacheOpensSession(name):
 		return siteCacheStepSession
 	case c.How != siteCacheCookieSet || strings.HasPrefix(name, siteCacheConsentPrefix) || siteCacheTrackingNameError(c.Cookie) != nil:
 		return "" // (what it is called says that it is one visitor's)
@@ -190,10 +304,14 @@ func siteCacheCookieStep(c SiteCacheCookieRow, e SiteCacheEntry) string {
 
 // say words the step; false: there is none after all.
 func (a *SiteCacheAdvice) say(e SiteCacheEntry, purges, hours int) bool {
-	of := fmt.Sprintf("about %d %% of people's pages", a.Pct)
+	of := fmt.Sprintf("%d %% of the pages people open", a.Pct)
 	switch a.Step {
 	case siteCacheStepSession:
-		a.Say = fmt.Sprintf("The site opens a session (%s) for its visitors: %s. Mostly a plugin does it; PixelYourSite has a setting for it. CFM never ignores this cookie, for a login may use it.", a.Cookie, of)
+		by := "Find what does: the app itself, or a plugin."
+		if strings.EqualFold(a.Cookie, "PHPSESSID") {
+			by = "Mostly a plugin does; PixelYourSite has a setting for it."
+		}
+		a.Say = fmt.Sprintf("The site opens a session (cookie %s) for its visitors, which keeps out %s. %s CFM never ignores this cookie, for a login may use it.", a.Cookie, of, by)
 	case siteCacheStepCookie:
 		a.Say = fmt.Sprintf("Pages set the cookie %s, so each is one visitor's: %s. Find what sets it, and whether everyone needs it.", a.Cookie, of)
 	case siteCacheStepIgnore:
@@ -201,7 +319,7 @@ func (a *SiteCacheAdvice) say(e SiteCacheEntry, purges, hours int) bool {
 	case siteCacheStepViewed:
 		a.Say = fmt.Sprintf("WooCommerce's \"Recently viewed\" widget keeps out %s. The site can ignore its cookie; the widget is then empty in stored pages.", of)
 	case siteCacheStepHeader:
-		a.Say = fmt.Sprintf("The site's own answer says not to store it (%s): %s.", a.Cookie, of)
+		a.Say = fmt.Sprintf("The site's answers cannot be stored (%s): %s. Look at the headers it sends.", a.Cookie, of)
 		a.Cookie = ""
 	case siteCacheStepLonger:
 		return a.longer(e, purges, hours, of)
@@ -230,20 +348,22 @@ func (a *SiteCacheAdvice) longer(e SiteCacheEntry, purges, hours int, of string)
 	}
 	a.Say = fmt.Sprintf("Copies end after %s, and %s were fetched anew. Try %s", siteCacheDur(life), of, ttl)
 	if strings.HasPrefix(e.Host, "*.") {
-		a.Say += ": a change of a site then shows that much later, for a wildcard has no auto-purge."
+		a.Say += ". A change of a site then shows that much later, for a wildcard has no auto-purge."
+		return true
+	}
+	if old+to > 24*hour {
+		a.Say += ", with a shorter time for the old copy: the two are at most 24h together."
 		return true
 	}
 	a.Set = &SiteCachePatch{Host: e.Host, Micro: &SiteCacheTierPatch{TTL: &ttl}}
 	if stale := "1h"; old < hour {
 		a.Set.Micro.Stale = &stale
 		a.Say += ", with the old copy for up to 1h more while a new one is fetched"
-	} else if old+to > 24*hour {
-		a.Set = nil // (more than the edge takes)
 	}
 	a.Say += "."
-	if saves := siteCacheAutoSaves; a.Set != nil && e.AutoPurge == "" {
+	if saves := siteCacheAutoSaves; e.AutoPurge == "" {
 		a.Set.AutoPurge = &saves
-		a.Say += " Its pages would go when the owner saves (WordPress and WooCommerce; another app shows a change when the copy ends)."
+		a.Say += " Its pages would go when the owner saves in WordPress or WooCommerce; any other change, an order too, shows when both times end."
 	}
 	return true
 }
@@ -260,50 +380,15 @@ func siteCacheDur(d time.Duration) string {
 	return s
 }
 
-// quiet: the sites that nobody asked for in the last days, for a node that counted others then; nil: it did not, and
-// nothing can be told.
-func (s *siteCacheHistStore) quiet(sites []string, now time.Time) map[string]bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	today := now.Unix() / 86400
-	counted := map[int64]bool{}
-	asked := map[string]bool{}
-	for site, st := range s.sites {
-		for d := today - siteCacheQuietDays; d <= today; d++ { // (a week and the day that runs)
-			if st.Days[d] != nil {
-				counted[d], asked[site] = true, true
-			}
-		}
-	}
-	if len(counted) < siteCacheQuietDays {
-		return nil
-	}
-	out := map[string]bool{}
-	for _, h := range sites {
-		out[h] = !asked[h]
-	}
-	return out
-}
-
-// siteCacheAdviceRows: every site with the page cache on that want takes, by the rows of the same window.
-func (e *Engine) siteCacheAdviceRows(rows []SiteCacheHistoryRow, hours int, want func(string) bool, now time.Time) []SiteCacheAdvice {
+// siteCacheAdviceRows: every site with the page cache on that want takes.
+func (e *Engine) siteCacheAdviceRows(want func(string) bool, now time.Time) []SiteCacheAdvice {
 	sw := publishedSiteCacheSwitches.Load()
 	off := sw != nil && !(sw.SiteCache && sw.MicroCacheEnforce)
-	by := map[string]SiteCacheHistoryRow{}
-	for _, r := range rows {
-		by[r.Host] = r
-	}
-	var entries []SiteCacheEntry
-	var hosts []string
+	out := []SiteCacheAdvice{}
 	for _, p := range e.siteCache.List() {
 		if p.Micro.Enabled && want(p.Host) {
-			entries, hosts = append(entries, p), append(hosts, p.Host)
+			out = append(out, siteCacheAdvise(p, siteCacheHist.openedSince(p.Host, p.UpdatedAt, now), off, now))
 		}
-	}
-	quiet := siteCacheHist.quiet(hosts, now)
-	out := make([]SiteCacheAdvice, 0, len(entries))
-	for _, p := range entries {
-		out = append(out, siteCacheAdvise(p, by[p.Host], hours, off, quiet[p.Host], now))
 	}
 	return out
 }

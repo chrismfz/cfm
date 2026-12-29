@@ -330,7 +330,7 @@ export function siteView(advice, historyRow, entry) {
   const pages = (historyRow && historyRow.pages) || {};
   return {
     host: String(a.host || ""), state, pill, step: String(a.step || ""), say: String(a.say || ""), ignore: String(a.ignore || ""), set: a.set || null,
-    copyPct: pctOf(Number(a.copies || 0), Number(a.people || 0)), people: Number(a.people || 0),
+    copyPct: pctOf(Number(a.copies || 0), Number(a.pages || 0)), people: Number(a.pages || 0), hours: Number(a.hours || 0), updated: String(a.policy_updated_at || ""),
     saved: pages.saved_seconds == null ? null : hoursText(pages.saved_seconds),
     live: mi.enabled ? durationText(microSeconds(mi.ttl)) + (mi.stale ? `, old copy ${durationText(microSeconds(mi.stale))}` : "") : "-",
   };
@@ -341,12 +341,12 @@ export function longerText(set) {
   const mi = (set && set.micro) || {};
   return `Copies of ${set.host}'s pages: ${durationText(microSeconds(mi.ttl))}` +
     (mi.stale ? `, and the old copy for up to ${durationText(microSeconds(mi.stale))} more while a new one is fetched` : "") + ". " +
-    (set.auto_purge ? "They go when the owner saves, which only WordPress and WooCommerce tell. " : "") +
-    "A change that no auto-purge sees (another app, cron, the command line, admin-ajax.php) shows that much later. Its page cache starts over.";
+    (set.auto_purge ? "They go when the owner saves in WordPress or WooCommerce. " : "") +
+    "A change that no auto-purge sees (another app, cron, the command line, admin-ajax.php; an order, unless auto-purge says orders) shows that much later. Its page cache starts over.";
 }
 
 // cacheTotals: the tiles, over the same window as the rows.
-export function cacheTotals(history, entries, advice) {
+export function cacheTotals(history, entries) {
   const t = { on: 0, trial: 0, copies: 0, people: 0, saved: 0, fetched: 0, bytes: 0 };
   for (const e of entries || []) {
     if (tierOf(e, "micro").enabled) t.on++;
@@ -354,13 +354,12 @@ export function cacheTotals(history, entries, advice) {
   }
   for (const row of history || []) {
     const v = historyView(row);
+    // (what a script fetches, API and admin paths are no pages anybody opened)
+    t.copies += v.peopleCopies;
+    t.people += v.peopleAll - Number((row && row.pages && row.pages.people && row.pages.people.parts) || 0);
     t.saved += v.seconds || 0;
     t.bytes += v.bytes;
     for (const tier of [row && row.pages, row && row.static]) t.fetched += Number((tier && tier.fetch_ms) || 0) / 1000;
-  }
-  for (const a of advice || []) {
-    t.copies += Number((a && a.copies) || 0);
-    t.people += Number((a && a.people) || 0);
   }
   return { ...t, pct: pctOf(t.copies, t.people), savedText: hoursText(t.saved), fetchedText: hoursText(t.fetched), bytesText: bytesText(t.bytes) };
 }

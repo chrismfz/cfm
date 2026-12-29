@@ -308,7 +308,7 @@ func (e *Engine) noteSiteCacheGain(rec *LogRec) {
 func (s *siteCacheGainStore) trialLocked(t *siteCacheTrial, rec *LogRec, url uint64, at int64, bot, again bool, ms int64) bool {
 	key, cut := siteCacheCookieKey(rec)
 	if key != "" {
-		t.Seen.cookie(key, cut)
+		t.Seen.Cookies = bookSiteCacheCookie(t.Seen.Cookies, key, cut)
 	}
 	if rec.CacheWhy != siteCacheTrialWhy {
 		t.Seen.Pages.why(strings.Clone(rec.CacheWhy), 1) // (a key must not pin the log line)

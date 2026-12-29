@@ -15,7 +15,10 @@ for _, x in ipairs({
   { { cfm_micro_why = "uncacheable:setcookie:_" }, '"cy":"uncacheable/setcookie"' },
   { { cfm_micro_why = "uncacheable:status:404" }, '"cy":"uncacheable/status"' },
   { { upstream_cache_status = "MISS", cfm_upstream = "cfm_apache_micro" }, '"cs":"m","cn":"lang"', "setcookie:lang" },
-  { { upstream_cache_status = "EXPIRED", cfm_upstream = "cfm_apache_micro" }, '"cs":"e"', "cache-control" },
+  { { upstream_cache_status = "EXPIRED", cfm_upstream = "cfm_apache_micro" }, '"cs":"e","cy":"uncacheable/cache-control"', "cache-control" },
+  { { upstream_cache_status = "MISS", cfm_upstream = "cfm_apache_micro" }, '"cs":"m","cy":"uncacheable/status"', "status:404" },
+  { { upstream_cache_status = "MISS", cfm_upstream = "cfm_apache_micro" }, '"cs":"m","cy":"uncacheable/setcookie"', "setcookie:_" },
+  { { upstream_cache_status = "MISS", cfm_upstream = "cfm_apache_micro" }, '"cs":"m"', "not-reported" },
   { { upstream_cache_status = "MISS", cfm_upstream = "cfm_apache_micro" }, '"cs":"m"', false }, -- stored
   { { upstream_cache_status = "HIT", cfm_upstream = "cfm_apache_micro" }, '"cs":"h"', "setcookie:lang" },
   { { upstream_cache_status = "MISS", cfm_upstream = "cfm_apache_static" }, '"cs":"m"', "setcookie:lang" },

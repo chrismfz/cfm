@@ -1016,7 +1016,13 @@ local function cache_ext(var, parts)
     parts[#parts + 1] = '"cs":"' .. s .. '"'
     if (s == "m" or s == "e") and var.cfm_upstream == "cfm_apache_micro" and type(ngx.ctx) == "table" then
       local no = ngx.ctx.cfm_micro_unstorable -- cfm_cache.lua micro_setcookie_filter
-      if type(no) == "string" then cache_cookie(no:match("^setcookie:(.+)$"), parts) end
+      if type(no) == "string" then
+        local name = no:match("^setcookie:(.+)$")
+        cache_cookie(name, parts)
+        -- why it could not be stored, when no cookie's name says it
+        local word = (not name or name == "_") and no ~= "not-reported" and no:match("^[%w_%-]+")
+        if word then parts[#parts + 1] = '"cy":"uncacheable/' .. word:sub(1, 28) .. '"' end
+      end
     end
   else
     local why = var.cfm_micro_why
