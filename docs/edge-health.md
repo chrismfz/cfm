@@ -526,7 +526,7 @@ ids>`, loopback only, answered by `cfm_waf.lua` `native_state`): `waf=ok`,
 `waf_engine=<n>`, `waf_loaded=<ids>`. Every rule whose `engine_min` is at most
 `waf_engine` must be there. One that is not runs only where it still has a Lua (501, 502
 and 512). Those without do not run at all: 129 rules on the path, the headers,
-the query, a body and its uploaded files, and all the CVE rules (`docs/waf.md` lists them), 614, and (logonly) 427, 428
+the query, a body and its uploaded files, the CVE rules among them (`docs/waf.md` lists them), 614, and (logonly) 427, 428
 and 441 to 443.
 - all of them loaded: `ok`; the rules for a newer cfm-edge are named
   (evidence `needs_newer_engine`), they are no fault;

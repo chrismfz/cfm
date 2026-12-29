@@ -615,7 +615,7 @@ do
   if ok and type(usercfg) == "table" then
     for k, v in pairs(usercfg) do
       if k == "native_source" and type(v) == "table" then
-        -- by rule: `native_source = { [434] = "native" }` moves that one and leaves
+        -- by rule: `native_source = { [501] = "shadow" }` moves that one and leaves
         -- the others where they ship
         for id, src in pairs(v) do
           if native_req.ALONE[id] then

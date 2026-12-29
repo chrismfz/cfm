@@ -1830,7 +1830,7 @@ decides: …`.
 
 ```lua
 return {
-  native_source = { [10006] = "lua" },   -- lua | shadow | native
+  native_source = { [501] = "lua" },   -- lua | shadow | native
 }
 ```
 
@@ -3643,7 +3643,7 @@ multi-line SQL example in a code block would read as an injection.
 JSON / XML are matched by subtype or suffix (`/json`, `+json`, `/xml`, `+xml`): an office
 document (`vnd.openxmlformats-…`) is a zip and keeps the 2 KB budget.
 
-`CFG.max_scan_len` (default `2048`) is what the code left in `cfm_waf_detectors.lua` that reads only the start of a query or of a body goes by; only `get_norm_ab` is on the budget table.
+`CFG.max_scan_len` (default `2048`) is what the code left in `cfm_waf_detectors.lua` that reads only the start of a query or of a body goes by (512); it is not on the budget table.
 
 The `util.body_budget(headers)` helper is hardened against malformed user overrides (non-table values, missing keys, non-positive numbers, non-numeric values) — it falls back to `body_scan_budget.other`, then `CFG.max_scan_len`, then `2048`, so a bad `cfm_waf_config.lua` cannot crash the worker on every body-aware request.
 
