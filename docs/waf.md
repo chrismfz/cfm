@@ -1392,7 +1392,7 @@ stored outside every docroot. Residual, as for 302: with
 app.
 
 **WordPress's media upload (2026-12-21).** The same waiver holds on
-`/wp-admin/async-upload.php` (at the root or under one directory, the raw
+`/wp-admin/async-upload.php` (at the root or in a directory, the raw
 path exactly, as for Roundcube) for a file under a media extension (images,
 PDF, audio / video, legacy Office) whose own bytes say a binary format, sent
 in the shape WordPress's uploader sends it: a `wordpress_logged_in_*` cookie,
@@ -1400,19 +1400,21 @@ a `_wpnonce` field and the file in the `async-upload` field. An admin on
 beprincess.gr (mars) was refused a WebP product photo four times in five
 minutes on 2026-12-16. WordPress refuses that endpoint without a login that
 may upload files and keeps a file only under an allowed extension. Residual
-(review 2026-12-21): the edge cannot tell that the vhost runs WordPress. On a
+(review 2026-12-21): the edge cannot tell that the vhost runs WordPress, or that the path is its own there. On a
 site whose front controller takes every path and stores uploads without a
 login, a sender who forges that shape and knows the test below gets a
 short-tag file past 415; `<?php` still blocks. The shape keeps the waiver off
 every request not aimed at it.
 
 **WordPress's REST media routes (2026-12-30).** Since WordPress 7.1 the browser makes an image's small sizes and sends each
-by itself, so one photo is a dozen files, to `/wp-json/wp/v2/media` and `/wp-json/wp/v2/media/<id>/sideload`; an
+by itself, so one photo is many requests, to `/wp-json/wp/v2/media` and `/wp-json/wp/v2/media/<id>/sideload`; an
 administrator's upload on earth was refused at one of them (2026-12-29), and the edge's answer to its address took the
 rest of the photo along. The waiver holds there too: the same cookie, an `X-WP-Nonce` header, the file in the `file`
-field, and no `rest_route` parameter as PHP reads names (WordPress takes the route from that before the path). WordPress
-asks for a login that may upload files on both (its `upload_files`). Both of its pages may stand up to three directories
-down; `async-upload.php` was one.
+field, and no `rest_route` parameter in what the rule reads, named as PHP reads names (WordPress takes the route from that
+before the path). WordPress's code asks for the `upload_files` right on both. The residual above is theirs too. Refused as before:
+a site with plain permalinks or another REST prefix, a client without the login cookie, a type not in the list.
+
+On all three of WordPress's addresses, since then: up to three directories in front (it was one), and no file in any other field.
 
 **On all of them, the short tag must not look like a statement.** A `<?` in the file
 opens one when, before the first non-text byte, the printable text after it

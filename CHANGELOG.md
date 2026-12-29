@@ -24,7 +24,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 - **WAF rule 415 no longer refuses a photo of WordPress 7.1's media library by chance.** The browser now makes the small sizes and sends each by
   itself to a new address, where the rule did not know that an administrator uploads images: bytes that spell a short PHP tag by chance were a 403,
-  and the rest of the photo went with it. `<?php` and anything that reads as code still block there, and so does every other address.
+  and the rest of the photo went with it. The old upload page is known up to three directories down too, not one. `<?php` and anything that reads as
+  code still block there.
 
 ## 2026.12.29
 
