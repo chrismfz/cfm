@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"cfm/internal/logging"
 )
 
 // SiteCacheHistoryPath is the snapshot (a var so the tests point it at a temp dir).
@@ -179,6 +181,7 @@ func (e *Engine) noteSiteCache(rec *LogRec) {
 	if rec.CacheWrote > 0 {
 		e.noteWrote(rec.Host, rec.CacheWrote)
 	}
+	e.noteSiteCacheGain(rec)
 	if e.siteCache == nil || rec.CacheStatus == 0 && rec.CacheWhy == "" || rec.Status != 200 && rec.Status != 304 {
 		return // nearly every request
 	}
@@ -305,7 +308,7 @@ func SaveSiteCacheHistory() error {
 	if !loaded {
 		return nil
 	}
-	return siteCacheHist.save(SiteCacheHistoryPath)
+	return errors.Join(siteCacheHist.save(SiteCacheHistoryPath), siteCacheGains.save(SiteCacheGainPath))
 }
 
 // LoadSiteCacheHistory restores the store at start. A file it cannot read is moved
@@ -316,6 +319,9 @@ func LoadSiteCacheHistory() (int, error) {
 		siteCacheHist.loaded = true
 		siteCacheHist.mu.Unlock()
 	}()
+	if err := siteCacheGains.load(SiteCacheGainPath, time.Now()); err != nil {
+		logging.Logf("[site-cache] the numbers of the sites that would gain start anew: %v", err)
+	}
 	removeStaleTemps(SiteCacheHistoryPath, ".site_cache_history-*.json.gz")
 	f, err := os.Open(SiteCacheHistoryPath)
 	if errors.Is(err, os.ErrNotExist) {

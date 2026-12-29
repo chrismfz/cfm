@@ -243,6 +243,70 @@ export function withTracking(entry, name) {
   return list.includes(name) ? list : [...list, name];
 }
 
+// ── Who would gain, and the trials (GET v1/site-cache/candidates; site_cache_gain.go) ───────────────────────
+
+const pctOf = (n, all) => (all > 0 ? Math.round((100 * n) / all) : null);
+
+// hoursText: server time, "2.1 h", "14 min", "8 s".
+export function hoursText(seconds) {
+  const s = Number(seconds || 0);
+  if (s >= 3600) return `${(s / 3600).toFixed(1)} h`;
+  return s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`;
+}
+
+// candidateView: a site without a page cache. What could be copies is an upper bound: the log has no cookies in it.
+export function candidateView(row) {
+  const people = Number(row.people || 0);
+  const inPct = pctOf(Number(row.logged_in || 0), people) || 0;
+  return {
+    host: String(row.host || ""), people, bots: Number(row.bots || 0),
+    couldPct: pctOf(Number(row.people_could || 0), people),
+    saved: hoursText(row.saved_seconds), takes: `${(Number(row.avg_ms || 0) / 1000).toFixed(1)} s`,
+    loggedInPct: inPct, note: inPct >= 30 ? `${inPct} % by people logged in` : "",
+  };
+}
+
+// trialView: where 100 pages of people went, and what to do about what kept them out.
+export function trialView(row, nowMs = Date.now()) {
+  const t = (row && row.trial) || {};
+  const n = (k) => Number(t[k] || 0);
+  const all = n("copies") + n("first") + n("cookie") + n("other");
+  const since = Date.parse(t.since || "");
+  return {
+    host: String((row && row.host) || ""),
+    day: Number.isNaN(since) ? 1 : Math.max(1, Math.floor((nowMs - since) / 86400000) + 1),
+    people: all, judged: all + n("bots"), enough: all >= TRIAL_ENOUGH,
+    parts: [
+      { key: "copy", text: "a copy", pages: n("copies") }, { key: "first", text: "first request", pages: n("first") },
+      { key: "cookie", text: "a cookie", pages: n("cookie") }, { key: "other", text: "other", pages: n("other") },
+    ].map((p) => ({ ...p, pct: pctOf(p.pages, all) || 0 })),
+    copyPct: pctOf(n("copies"), all), freedPct: n("freed") ? pctOf(n("copies") + n("freed"), all) : null,
+    saved: hoursText(t.saved_seconds), freed: hoursText(Number(t.saved_seconds || 0) + Number(t.freed_seconds || 0)),
+    botPct: pctOf(n("bots_copies"), n("bots")),
+    why: Object.entries(t.why || {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 4).map(([w, c]) => `${whyText(w)}: ${c}`),
+    cookies: (t.cookies || []).slice(0, 5).map((c) => ({
+      cookie: String(c.cookie), pages: Number(c.pages || 0), what: COOKIE_HOW[c.how] || String(c.how), advice: cookieAdvice(c),
+    })),
+  };
+}
+const TRIAL_ENOUGH = 200; // pages of people, before the shares mean much
+
+// cookieAdvice: what an owner can do about a cookie that keeps pages out. Never "ignore it" for a session's, a login's or
+// a cart's: what may be ignored is the daemon's to say (`ignore`).
+export function cookieAdvice(c) {
+  const name = String((c && c.cookie) || "");
+  if (/^wordpress_(logged_in|sec)_/.test(name)) return "Somebody logged in: as it should be.";
+  if (/^PHPSESSID$/i.test(name)) {
+    return c.how === "set"
+      ? "The site opens a session for the visitor. When it does so on every page, a plugin mostly does it: PixelYourSite, for one, has a setting that turns its session off. CFM never ignores this cookie, for a login may use it."
+      : "A session the site opened earlier. Once it opens none for every visitor, these go too. CFM never ignores this cookie, for a login may use it.";
+  }
+  if (name === "woocommerce_recently_viewed") return "WooCommerce's \"Recently viewed\" widget, on product pages. Without the widget these pages can be stored.";
+  if (/^(woocommerce_|wp_woocommerce_session_)/.test(name)) return "A cart: as it should be.";
+  if (c && c.ignore) return `If it is a cookie of ads or statistics, ${c.ignore} can go on the site's tracking cookies once its page cache is on.`;
+  return String((c && c.why_not) || "");
+}
+
 const WHY = Object.freeze({
   auth: "logged in, or a cart", strict: "a cookie (strict)", authorization: "a password", method: "not a GET",
   path: "an admin or API path", "uncacheable/setcookie": "the page sets a cookie", "uncacheable/status": "not a 200",
@@ -431,7 +495,7 @@ function tierOf(entry, kind) {
 }
 
 export function isOptOut(entry) {
-  return !tierOf(entry, "static").enabled && !tierOf(entry, "micro").enabled;
+  return !tierOf(entry, "static").enabled && !tierOf(entry, "micro").enabled && !(entry && entry.trial_since);
 }
 
 // ── Editor form ─────────────────────────────────────────────────────────────
@@ -607,7 +671,7 @@ export function validateForm(form, { original = null, inScope = () => true, exis
   if (!f.microOn && ((f.strictCookies && strictTouched) || (cookies.names.length && cookiesTouched))) {
     warnings.push("Strict cookies and auth cookies apply to the micro tier only; they do nothing while it is off.");
   }
-  if (!f.staticOn && !f.microOn) {
+  if (!f.staticOn && !f.microOn && !(original && original.trial_since)) {
     warnings.push(isWildcard(host)
       ? "Both tiers off: an opt-out. Nothing under this wildcard is cached, unless a more specific policy arms it."
       : "Both tiers off: an opt-out. This host is never cached, even under an armed wildcard.");
@@ -667,7 +731,8 @@ export function rowView(entry, stats) {
     microStale: mi.stale,
     autoPurge: String((entry && entry.auto_purge) || ""),
     purged: (entry && entry.purged) || [],
-    optOut: !st.enabled && !mi.enabled,
+    trial: Boolean(entry && entry.trial_since),
+    optOut: isOptOut(entry),
     strictCookies: Boolean(entry && entry.strict_cookies),
     authCookies: (entry && entry.auth_cookies) || [],
     trackingCookies: (entry && entry.tracking_cookies) || [],

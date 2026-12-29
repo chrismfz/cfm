@@ -626,6 +626,9 @@ set	t=my_whmcs		my_whmcs=1; path=/	tracking
 page		GET	/x		cpanel.a.gr				*/*		panel
 page		GET	/x		whm.a.gr				*/*		panel
 page		GET	/x		webdisk.a.gr				*/*		panel
+page		GET	/x		autodiscover.a.gr				*/*		panel
+page		GET	/x		cpcalendars.a.gr				*/*		panel
+page		GET	/x		cpcontacts.a.gr				*/*		panel
 # the consent (Complianz) hidden from the site: it keeps no page out, but where the site says that its pages differ by it
 page		GET	/x		a.gr	cmplz_marketing=allow; cmplz_consented_services=x			*/*	h	ok
 page	s	GET	/x		a.gr	cmplz_policy_id=2			*/*	h	ok

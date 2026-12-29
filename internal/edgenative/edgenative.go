@@ -39,6 +39,8 @@ type Tables struct {
 		Written int64  `json:"written"`
 		At      int64  `json:"at"`    // when that worker read it
 		Spare   bool   `json:"spare"` // from edgetables.SparePath
+		// Trial (the Site Cache's only): sites whose pages are on trial; nil: a cfm-edge that knows of none.
+		Trial *int `json:"trial"`
 	} `json:"loaded"`
 	Trouble *string `json:"trouble"` // why the file on disk is not loaded
 }

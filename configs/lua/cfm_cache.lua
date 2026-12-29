@@ -10,7 +10,8 @@
 -- ever opens the gate:
 --   static_gate()             the static-asset location's access phase (Tier A)
 --   micro_gate(class)         cfm.lua's plain allow, HTTPS `location /` only: the location to exec to (Tier B)
---   micro_setcookie_filter()  the HTTPS server's header filter: the cookies, the lifetime, the old copy
+--   micro_setcookie_filter()  the HTTPS server's header filter: the cookies, the lifetime, the old copy; of a site on
+--                             trial, only whether its answer could have been stored
 --   micro_note()              the log phase: remembers a page that could not be stored
 --   note_skip(why)            cfm.lua let a request by without asking
 --   observe()                 the X-CFM-Cache debug stamp
@@ -78,7 +79,7 @@ end
 
 local function c_page(C) return C.cfm_cache_page_v1(_request(), _out) end
 local function c_asset(C) return C.cfm_cache_asset_v1(_request(), _out) end
-local function c_answer(C, gen, edge) return C.cfm_cache_answer_v1(_request(), gen, edge, #edge, 1, _out) end
+local function c_answer(C, gen, edge, strip) return C.cfm_cache_answer_v1(_request(), gen, edge, #edge, strip or 1, _out) end
 
 -- What nginx is about to store, or to replace: keep, it is good for that long; old, and may be given for so
 -- long after that while a new one is fetched; drop, the old copy goes. True when done.
@@ -168,13 +169,22 @@ local function marked_why(m)
 end
 
 -- ---------------------------------------------------------------------------
+-- The site's answer to a page of a trial (cfm-edge said "trial": it could be a copy, and never is): could it have been
+-- stored? If not, why, in the log line. Nothing is taken out of it. A 304 says nothing of the page.
+local function trial_answer(v)
+  if v.cfm_micro_why ~= "trial" or v.upstream_status ~= "200" then return end
+  local edge = v.cfm_edge_sc
+  local n = ask(c_answer, get_ctx("cfm_micro_trial") or 0, type(edge) == "string" and edge or "", 0)
+  if n and not n.ok then v.cfm_micro_why = ("uncacheable:" .. n.why):sub(1, 80) end
+end
+
 -- An answer from a micro location, fetched or a copy: the cookies of ads and statistics are taken out of it, and
 -- $cfm_sc_unsafe is cleared when no other is left but the edge's own ($cfm_edge_sc). nginx reads it after the header
 -- filters (proxy_no_cache). A fetched one that may be stored is told how long it is good for; the copy of a page that
 -- may not be any more goes at once. Without cfm-edge's word the "1" stays: not stored.
 function _M.micro_setcookie_filter()
   local v = ngx.var
-  if v.cfm_upstream ~= "cfm_apache_micro" then return end
+  if v.cfm_upstream ~= "cfm_apache_micro" then return trial_answer(v) end
   -- An old copy given at once and the fetch behind it (a subrequest) share these variables, and this runs for
   -- both: what was said of the copy must not let the fetched page be stored.
   v.cfm_sc_unsafe = "1"
@@ -259,6 +269,7 @@ function _M.micro_gate(class)
   if not n then return nil end
   if why then
     note_why(why)
+    if why == "trial" then put_ctx("cfm_micro_trial", n.gen) end
     return nil
   end
   v.cfm_cache_skip = "0"
