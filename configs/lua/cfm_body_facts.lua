@@ -740,7 +740,7 @@ local MAGIC = {
 -- Every class a part can be given, in summary order.
 local MAGIC_NAMES = { "zip", "gzip", "bzip2", "xz", "rar", "7z", "pdf", "ole", "rtf",
   "jpeg", "png", "gif", "webp", "tiff", "ico", "heif_mp4", "riff", "mkv", "mp3", "ogg",
-  "flac", "elf", "exe", "php", "xml", "svg", "html", "text", "bin", "empty" }
+  "flac", "elf", "exe", "php", "xml", "svg", "html", "ps", "uu", "text", "bin", "empty" }
 _M.MAGIC_NAMES = MAGIC_NAMES
 
 -- The class of a part from its first bytes `s` (lowercased).
@@ -757,7 +757,11 @@ function _M.magic_class(s)
   end
   local ctrl = string.find(s, "[%z\1-\8\14-\26\28-\31]")
   if string.sub(s, 1, 2) == "mz" and ctrl then return "exe" end
-  return ctrl and "bin" or "text"
+  if ctrl then return "bin" end
+  -- text in ASCII85 (PostScript) or uuencoded: "<?=" stands there by chance
+  if string.sub(s, 1, 4) == "%!ps" then return "ps" end
+  if string.find(s, "^begin [0-7][0-7][0-7][0-7]? ") then return "uu" end
+  return "text"
 end
 
 -- A binary class a declared type or an extension promises; nil when it
@@ -775,6 +779,10 @@ local EXT_GROUP = {
   tif = "image", tiff = "image", ico = "image", heic = "media", heif = "media", avif = "media",
   mp4 = "media", m4a = "media", mov = "media", ["3gp"] = "media", webm = "media",
   mkv = "media", mp3 = "media", ogg = "media", wav = "media", flac = "media", avi = "media",
+}
+local ENCODED_EXT = {
+  ps = { eps = true, epsf = true, epsi = true, ps = true, ai = true },
+  uu = { uu = true, uue = true },
 }
 local function ct_group(ct)
   if not ct then return nil end
@@ -893,6 +901,9 @@ local function scan_parts(r, lb, bnd)
     p.size = ce - cs + 1
     local head = string.sub(lb, cs, math.min(ce, cs + MAGIC_LEN - 1))
     p.mg = _M.magic_class(head)
+    -- the first line is the sender's: only a file named as one is "ps" / "uu"
+    -- (cfm-edge also asks for no script extension inside the name)
+    if ENCODED_EXT[p.mg] and not (p.ext and ENCODED_EXT[p.mg][p.ext]) then p.mg = "text" end
     local want = (p.ext and EXT_GROUP[p.ext]) or ct_group(p.ct)
     if want and p.size > 0 and CLASS_GROUP[p.mg] ~= want then p.mm = true end
     if not nd then return end

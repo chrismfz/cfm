@@ -84,6 +84,10 @@ check(mc(("<?PHP echo 1;"):lower()) == "php" and mc("<?= 1 ?>") == "php", "php")
 check(mc("hello world\r\n") == "text", "text")
 check(mc("mzansi tours") == "text" and mc("mz\144\0\3\0") == "exe", "MZ only with binary bytes is exe")
 check(mc("ab\0cd") == "bin", "a NUL is bin")
+check(mc(("%!PS-Adobe-3.0 EPSF-3.0\n"):lower()) == "ps" and mc("%!tex program") == "text", "PostScript")
+check(mc("%!ps\0") == "bin", "PostScript with binary bytes is bin")
+check(mc("begin 644 a.gif\n") == "uu" and mc("begin 0644 a\n") == "uu", "uuencoded")
+check(mc("begin 64 a") == "text" and mc("begin 689 a") == "text" and mc("begin 64444 a") == "text", "no file mode, no uuencode")
 check(mc("") == "empty" and mc(nil) == "empty", "empty")
 for _, name in ipairs(bf.MAGIC_NAMES) do check(name:match("^[%w_]+$"), "class name is one token: " .. name) end
 
@@ -123,6 +127,12 @@ r = bf.marker_scan("x=1&" .. body, nil, WIN, MP, nil)
 check(r.mp.bsrc == "none" and #r.mp.parts == 0, "no boundary anywhere")
 r = bf.marker_scan(body, nil, WIN, MP, "other")
 check(r.mp.bsrc == "hdr_nodelim" and #r.mp.parts == 0, "a header boundary the body never uses")
+
+-- PostScript's first line counts only in a file named so, never in a field
+local ps = "%!PS-Adobe-3.0\n" .. pad(40000)
+r = bf.marker_scan(part('name="a"; filename="logo.EPS"', nil, ps) .. part('name="b"; filename="a.txt"', nil, ps)
+  .. part('name="c"', nil, ps) .. "--xyz--\r\n", nil, WIN, MP, "xyz")
+check(r.mp.parts[1].mg == "ps" and r.mp.parts[2].mg == "text" and r.mp.parts[3].mg == "text", "ps by its name too")
 
 -- LF-only line ends, and an open part (the scan ended inside it)
 local lf = "--q\nContent-Disposition: form-data; name=\"f\"; filename=\"a.png\"\n\n" .. "\137PNG\r\n\26\n" .. pad(40000)

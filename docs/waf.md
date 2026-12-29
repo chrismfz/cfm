@@ -576,7 +576,7 @@ reads what the body carries, so the scanner's design rests on what arrives
 rather than on guesses. A multipart body: each part's kind (`F` a file part,
 `f` a field), field name, file extension, declared Content-Type, the class of
 its first 512 bytes (`zip`, `gzip`, `pdf`, `jpeg`, `png`, `webp`,
-`heif_mp4`, `exe`, `elf`, `php`, `svg`, `html`, `text`, `bin`, `empty`, …:
+`heif_mp4`, `exe`, `elf`, `php`, `svg`, `html`, `ps`, `uu`, `text`, `bin`, `empty`, …:
 `cfm_body_facts.MAGIC_NAMES`), its size (`+` when the scan ended inside it),
 `~mm` when its extension (first) or declared type names a binary class
 (image, archive, pdf, media) its bytes are not, and the past-window markers
@@ -2205,6 +2205,27 @@ The replay below found the lone tag only in WordPress media uploads (JPEG /
 PNG / WebP of 0.1–3 MB, through `async-upload.php` and
 `/wp-json/wp/v2/media`) and in an app's own 1.5 MB binary deploy upload,
 never in an attack.
+
+**A short tag alone in PostScript or uuencoded text is no evidence either** (2026-12-29).
+The images in an `.eps`, `.ps` or old `.ai` file are often ASCII85, whose alphabet
+(`!` to `u`) has `<`, `?` and `=`; uuencode's has them too. Measured on random bytes, per MB:
+
+| | `<?=` | `<?=` that PHP follows | `php_short` |
+|---|---|---|---|
+| ASCII85 | 1.6 | 0.10 | 0.11 |
+| uuencode | 3.7 | 0.23 | up to 0.38 |
+
+So 418 refused four in five ASCII85 files of 1 MB, and with the verified form only it would
+still refuse one in five. cfm-edge now gives them classes of their own, `ps` and `uu`, and
+there `<?=` and the short tag count only next to a call or a superglobal. Everything else
+counts alone, as before.
+- **Which files:** an uploaded file whose first line and extension both say PostScript or
+  uuencode, with no script extension in its name. Every other file, a form field and a raw
+  body keep the class `text` and its rules.
+- **What is left:** per MB, so it grows with the file: about one file of 1 MB in 200, one of 20 MB in ten.
+- **The fleet:** no such upload and no `PAST_PHP_ECHO_FILE` hit. `body_facts.log` of the 8 nodes, 2026-12-22 to 12-29,
+  14.4 M bodies; 418's hits in `cfm.waf.log` since 2026-12-16. The class
+  is in `body_facts.log`, so the next reading can count them.
 
 **Simulation (2026-12-16).** 15 attacks and 11 benign bodies of the shapes the facts are for,
 each whole body through cfm-edge's own parser and the WAF, as the edge does
