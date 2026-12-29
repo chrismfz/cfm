@@ -902,6 +902,7 @@ local function scan_parts(r, lb, bnd)
     local head = string.sub(lb, cs, math.min(ce, cs + MAGIC_LEN - 1))
     p.mg = _M.magic_class(head)
     -- the first line is the sender's: only a file named as one is "ps" / "uu"
+    -- (cfm-edge also asks for no script extension inside the name)
     if ENCODED_EXT[p.mg] and not (p.ext and ENCODED_EXT[p.mg][p.ext]) then p.mg = "text" end
     local want = (p.ext and EXT_GROUP[p.ext]) or ct_group(p.ct)
     if want and p.size > 0 and CLASS_GROUP[p.mg] ~= want then p.mm = true end

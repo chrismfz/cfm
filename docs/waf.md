@@ -2215,7 +2215,7 @@ The images in an `.eps`, `.ps` or old `.ai` file are often ASCII85, whose alphab
 | ASCII85 | 1.6 | 0.10 | 0.11 |
 | uuencode | 3.7 | 0.23 | up to 0.38 |
 
-So 418 refused four in five such files of 1 MB, and with the verified form only it would
+So 418 refused four in five ASCII85 files of 1 MB, and with the verified form only it would
 still refuse one in five. cfm-edge now gives them classes of their own, `ps` and `uu`, and
 there `<?=` and the short tag count only next to a call or a superglobal. Everything else
 counts alone, as before.
