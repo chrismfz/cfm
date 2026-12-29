@@ -395,14 +395,16 @@ cfm webtop site-cache trial shop.example off
   has no cookies in it, so a site that opens a session for every visitor looks as good as any.
 - **A trial** gives the real number. cfm-edge judges each page as if the page cache were on (its cookies, its headers, the site's
   answer) and says no to every one, so nothing is stored and nothing changes for a visitor. After a day or two it says how many pages would have
-  been copies, which cookies kept the others out, and how many more there would be without those that are not a login's.
-- What a trial does not see: a request without `Accept-Encoding` (never stored), and the pages that a save would have emptied. It counts
+  been copies, which cookies kept the others out, and how many more there could be at most if the site stopped giving everyone a
+  `PHPSESSID`, the recently-viewed cookie or one of statistics. A login's or a cart's is never counted so.
+- What a trial does not see: a request without `Accept-Encoding` (never stored), and the pages that a save would have emptied. A cookie
+  that the site sets only for who agreed to Complianz' banner keeps a page out of a trial, and not out of the cache, which hides the answer. It counts
   nothing while `SITE_CACHE` or `MICRO_CACHE_ENFORCE` is 0.
 - The usual find is `PHPSESSID` set on every page. **Never ignore it**: find what opens the session. On the fleet that was PixelYourSite in most
   cases (its settings can turn its session off) and one shop platform. `woocommerce_recently_viewed` comes from WooCommerce's
   "Recently viewed" widget, on product pages.
 - Turning the page cache on ends the trial and keeps the cookie lists. Ending the trial of a site that had no policy leaves none.
-- **cfm-edge first.** One from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included. A daemon from before then (a
+- **cfm-edge first.** The daemon starts no trial with one that does not know of them. After a downgrade, though, one from before 2026-12-30 does not know the policy file's line for a trial and caches nothing for that site, its static files included. A daemon from before then (a
   downgrade) cannot read the policy of a site on trial either, with the same result: end the trials first.
 - A site is tried by the name that has its policy (`x` or `www.x`); a host that a wildcard's policy covers needs a policy of its own first.
 - How long: up to 1 hour (preset `long`) is enough for nearly every site. A longer one gains more on paper, but a WordPress page holds

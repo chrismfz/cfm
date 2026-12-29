@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"cfm/internal/edgenative"
 )
 
 func newGainStore(t *testing.T) {
@@ -350,6 +353,44 @@ func TestSiteCacheGainPage(t *testing.T) {
 		"/wp-admin/load-styles.php": "false false", "/administrator/index.php": "false false", "/a.php": "false false", "/?doing_wp_cron=1": "false false"} {
 		if p, a := siteCacheGainPage(&LogRec{URI: uri}); fmt.Sprint(p, a) != want {
 			t.Errorf("%s: %v %v", uri, p, a)
+		}
+	}
+}
+
+func TestSiteCacheTrialNeedsTheEdge(t *testing.T) {
+	e := &Engine{siteCache: newTestSiteCacheStore(t)}
+	old := siteCacheEdgeStats
+	t.Cleanup(func() { siteCacheEdgeStats = old })
+	for stats, why := range map[string]string{
+		"":                                    "cannot ask",
+		`{}`:                                  "no Site Cache policies",
+		`{"native":{"cache":{"state":"on"}}}`: "no Site Cache policies",
+		`{"native":{"cache":{"state":"on","loaded":{"seq":1,"static":1}}}}`: "upgrade cfm-edge first",
+		`{"native":{"cache":{"state":"on","loaded":{"seq":1,"trial":0}}}}`:  "",
+	} {
+		siteCacheEdgeStats = func() (st edgenative.Stats, err error) {
+			if stats == "" {
+				return st, errors.New("refused")
+			}
+			return st, json.Unmarshal([]byte(stats), &st)
+		}
+		_, err := e.SiteCacheApply(SiteCachePatch{Host: "a.test", Trial: boolp(true)}, false)
+		if _, there := e.siteCache.Get("a.test"); why == "" && (err != nil || !there) || why != "" && (err == nil || there || !strings.Contains(err.Error(), why)) {
+			t.Errorf("%s: %v %v", stats, err, there)
+		}
+		if _, err := e.SiteCacheApply(SiteCachePatch{Host: "a.test", Trial: boolp(false), Static: &SiteCacheTierPatch{Enabled: boolp(false)}, Micro: &SiteCacheTierPatch{Enabled: boolp(false)}}, false); err != nil {
+			t.Errorf("%s: a trial must end whatever the edge is: %v", stats, err)
+		}
+		e.siteCache.Remove("a.test")
+	}
+}
+
+func TestSiteCacheFreeable(t *testing.T) {
+	for key, want := range map[string]bool{"auth:PHPSESSID": true, "set:woocommerce_recently_viewed": true, "strict:_clck": true,
+		"auth:woocommerce_items_in_cart": false, "auth:wp_woocommerce_session_*": false, "set:wp_woocommerce_session_*": false,
+		"auth:wordpress_logged_in_*": false, "auth:laravel_session": false, "set:foo": false} {
+		if siteCacheFreeable(key) != want {
+			t.Errorf("%s: %v", key, !want)
 		}
 	}
 }

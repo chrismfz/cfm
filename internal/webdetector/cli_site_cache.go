@@ -306,7 +306,7 @@ func runSiteCacheCandidates(baseURL string, args []string) error {
 			continue
 		}
 		all := t.Copies + t.First + t.Cookie + t.Other
-		fmt.Printf("\n%s, on trial since %s: of %d pages of people %s a copy, %s the first request, %s kept out by a cookie, %s by another reason. %.0fs saved; without the cookies that are not a login's %s a copy.\n",
+		fmt.Printf("\n%s, on trial since %s: of %d pages of people %s a copy, %s the first request, %s kept out by a cookie, %s by another reason. %.0fs saved. If the site stopped giving everyone a session, or a cookie it can do without: up to %s a copy.\n",
 			r.Host, t.Since.Local().Format("2006-01-02 15:04"), all, pct(t.Copies, all), pct(t.First, all), pct(t.Cookie, all), pct(t.Other, all), t.SavedSeconds, pct(t.Copies+t.Freed, all))
 		for _, c := range t.Cookies {
 			fmt.Printf("  %s (%s): %d pages\n", c.Cookie, c.How, c.Pages)

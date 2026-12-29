@@ -541,7 +541,9 @@ test("trialView: where the pages went", () => {
   assert.equal(v.why[0], "logged in, or a cart: 80");
   assert.match(v.cookies[0].advice, /opens a session/);
   const empty = trialView({ host: "b.gr", trial: { since } }, Date.parse(since));
-  assert.deepEqual([empty.day, empty.people, empty.copyPct, empty.freedPct, empty.botPct], [1, 0, null, null, null]);
+  assert.deepEqual([empty.day, empty.people, empty.judged, empty.copyPct, empty.freedPct, empty.botPct], [1, 0, 0, null, null, null]);
+  const bots = trialView({ host: "c.gr", trial: { since, bots: 50, bots_copies: 30 } });
+  assert.deepEqual([bots.people, bots.judged, bots.botPct], [0, 50, 60]);
 });
 
 test("cookieAdvice never offers to ignore a session, a login or a cart", () => {

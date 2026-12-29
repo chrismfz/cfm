@@ -322,13 +322,14 @@
 
         <div class="mini-card sc-trial" v-for="t in scTrials" :key="t.host">
           <h3>{{ t.host }} <span class="pill info">on trial, day {{ t.day }}</span></h3>
-          <p class="muted" v-if="!t.people">No page judged yet. If it stays so for an hour, cfm-edge is older than this page: upgrade it.</p>
+          <p class="muted" v-if="!t.judged">No page judged yet: the site had no visitor since the trial began, or the page cache is switched off on this node.</p>
+          <p class="muted" v-else-if="!t.people">No page of people yet. Bots: {{ t.botPct }} % would have been a copy.</p>
           <template v-else>
             <p class="muted">Where {{ t.people }} pages of people went<span v-if="!t.enough">: too few to tell much yet</span></p>
             <div class="sc-bar"><i v-for="p in t.parts" :key="p.key" :class="'sc-' + p.key" :style="{ flexGrow: p.pages }" :title="p.text + ': ' + p.pages"></i></div>
             <p class="sc-legend"><span v-for="p in t.parts" :key="p.key"><i :class="'sc-' + p.key"></i>{{ p.pct }} % {{ p.text }}</span></p>
             <p><strong>{{ t.copyPct }} %</strong> would have been a copy, {{ t.saved }} of server time saved since it began.
-              <span v-if="t.freedPct != null">Without the cookies below that are not a login's: about <strong>{{ t.freedPct }} %</strong>, {{ t.freed }}.</span>
+              <span v-if="t.freedPct != null">If the site stopped giving everyone a session, or a cookie it can do without: up to <strong>{{ t.freedPct }} %</strong>, {{ t.freed }}.</span>
               <span class="muted" v-if="t.botPct != null"> Bots: {{ t.botPct }} %.</span></p>
             <div class="table-wrap" v-if="t.cookies.length">
               <table>

@@ -335,11 +335,15 @@ export const siteCacheMixin = {
     // The page cache on, as the preset "normal" has it; what the trial's policy says of cookies stays.
     turnOnSCTrial(host) {
       const p = PRESETS.normal;
-      if (!window.confirm(`${this.scMicroNodeText}: anonymous pages of ${host} will be served from cache for ${p.ttl}, and the old copy for up to ${p.stale} more ` +
+      const idle = this.scCacheOff || this.scMicroMode === "dryrun";
+      const node = idle ? "The page cache is switched off on this node now. Once it is on again" : this.scMicroNodeText;
+      if (!window.confirm(`${node}: anonymous pages of ${host} will be served from cache for ${p.ttl}, and the old copy for up to ${p.stale} more ` +
         `while a new one is fetched; they go when the owner saves (WordPress). ${this.scCookieCheckText}`)) return;
       return this.runSCAction("Turn on", async () => {
         await this.postJSON("v1/site-cache/set", { host, preset: "normal" });
-        return `The page cache of ${host} is on. The edge applies it in about 2 s.`;
+        return idle
+          ? `The policy of ${host} is saved. Nothing is cached while the page cache is switched off on this node.`
+          : `The page cache of ${host} is on. The edge applies it in about 2 s.`;
       });
     },
     // The editor's tracking-cookie menu: a preset is "all" when every one of

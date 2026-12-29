@@ -275,7 +275,7 @@ export function trialView(row, nowMs = Date.now()) {
   return {
     host: String((row && row.host) || ""),
     day: Number.isNaN(since) ? 1 : Math.max(1, Math.floor((nowMs - since) / 86400000) + 1),
-    people: all, enough: all >= TRIAL_ENOUGH,
+    people: all, judged: all + n("bots"), enough: all >= TRIAL_ENOUGH,
     parts: [
       { key: "copy", text: "a copy", pages: n("copies") }, { key: "first", text: "first request", pages: n("first") },
       { key: "cookie", text: "a cookie", pages: n("cookie") }, { key: "other", text: "other", pages: n("other") },
@@ -304,7 +304,7 @@ export function cookieAdvice(c) {
   if (name === "woocommerce_recently_viewed") return "WooCommerce's \"Recently viewed\" widget, on product pages. Without the widget these pages can be stored.";
   if (/^(woocommerce_|wp_woocommerce_session_)/.test(name)) return "A cart: as it should be.";
   if (c && c.ignore) return `If it is a cookie of ads or statistics, ${c.ignore} can go on the site's tracking cookies once its page cache is on.`;
-  return c && c.why_not ? `Not to be ignored: ${c.why_not}.` : "";
+  return String((c && c.why_not) || "");
 }
 
 const WHY = Object.freeze({

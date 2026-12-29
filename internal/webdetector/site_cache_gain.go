@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/edgenative"
 	"cfm/internal/ipkey"
 )
 
@@ -75,7 +77,7 @@ type siteCacheTrial struct {
 	Other   int `json:"other,omitempty"`
 	Bots    int `json:"bots,omitempty"`
 	BotsHit int `json:"bots_copies,omitempty"`
-	// Freed: of Cookie, what would have been a copy without the cookie; not those of a login.
+	// Freed: of Cookie, what would have been a copy without it, where the site can stop giving it (siteCacheFreeable).
 	Freed   int   `json:"freed,omitempty"`
 	SavedMS int64 `json:"saved_ms,omitempty"` // by the copies, people's and bots'
 	FreedMS int64 `json:"freed_ms,omitempty"`
@@ -167,6 +169,31 @@ func siteCacheGainPage(rec *LogRec) (page, admin bool) {
 	}
 	return !strings.HasPrefix(path, "/.well-known/") && !strings.HasPrefix(path, "/__") && !strings.HasSuffix(path, ".php") &&
 		!strings.Contains(args, "doing_wp_cron"), false
+}
+
+// siteCacheEdgeStats asks the running edge about itself (a seam for tests).
+var siteCacheEdgeStats = func() (edgenative.Stats, error) { return edgenative.Fetch(context.Background(), nginxAdminHTTPPort()) }
+
+// siteCacheTrialEdge: may a trial start? A cfm-edge that does not know of trials caches nothing for a site on one, its
+// static files included: a trial would then change something.
+func siteCacheTrialEdge() error {
+	st, err := siteCacheEdgeStats()
+	switch {
+	case err != nil:
+		return fmt.Errorf("cannot ask the edge whether it knows of trials, and an older one would stop caching this site's static files: %w", err)
+	case st.Native == nil || st.Native.Cache == nil || st.Native.Cache.Loaded == nil:
+		return errors.New("cfm-edge has no Site Cache policies loaded (edge_health native-cache says why)")
+	case st.Native.Cache.Loaded.Trial == nil:
+		return errors.New("this node's cfm-edge does not know of trials, and would stop caching this site's static files: upgrade cfm-edge first")
+	}
+	return nil
+}
+
+// siteCacheFreeable: a cookie that a site can stop giving to every visitor, so that its pages could be copies: a PHP
+// session (mostly a plugin's), the "Recently viewed" widget's, one of ads or statistics. Not a login's or a cart's.
+func siteCacheFreeable(key string) bool {
+	_, name, _ := strings.Cut(key, ":")
+	return strings.EqualFold(name, "PHPSESSID") || name == "woocommerce_recently_viewed" || siteCacheTracks(siteCacheKnownTracking, name)
 }
 
 // noteSiteCacheGain books one page of a site that has no page cache.
@@ -265,7 +292,7 @@ func (s *siteCacheGainStore) trialLocked(t *siteCacheTrial, rec *LogRec, url uin
 			t.Other++
 		default:
 			t.Cookie++
-			if again && !strings.HasPrefix(key, siteCacheCookieAuth+":wordpress_") {
+			if again && siteCacheFreeable(key) {
 				t.Freed++
 				t.FreedMS += ms
 			}
@@ -427,7 +454,7 @@ type SiteCacheTrialRow struct {
 	First        int                  `json:"first"`
 	Cookie       int                  `json:"cookie"`
 	Other        int                  `json:"other"`
-	Freed        int                  `json:"freed"` // copies more, without the cookies that are not a login's
+	Freed        int                  `json:"freed"` // at most: copies more, if the site stopped giving everyone the cookies it can stop
 	Bots         int                  `json:"bots"`
 	BotsCopies   int                  `json:"bots_copies"`
 	SavedSeconds float64              `json:"saved_seconds"`
