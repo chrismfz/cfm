@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.29
+
 ### Removed
 - **The edge's Lua that took a site's `Set-Cookie` for the challenge's cookies out of its answers.**
   cfm-edge does it alone (`cfm_clear_guard`, since 2026-12-28; `edge-native/0009-cookie-guard`), so this CFM
