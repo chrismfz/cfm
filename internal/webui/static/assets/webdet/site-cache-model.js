@@ -240,7 +240,7 @@ export function ignoreText(c) {
 // VIEWED_ASK: before a site ignores WooCommerce's "recently viewed" cookie.
 export const VIEWED_COOKIE = "woocommerce_recently_viewed";
 export const VIEWED_ASK = "WooCommerce's \"Recently viewed products\" widget sets this cookie on every product page. Ignored, product pages can be stored, and " +
-  "the widget is empty for visitors who get stored pages. Nobody gets another visitor's list: the site is not sent the cookie for a stored page. Carts and logins stay out as ever.";
+  "the widget is empty in stored pages, and what a visitor sees on them does not go on their list. Nobody gets another visitor's list: the site is not sent the cookie for a stored page. Carts and logins stay out as ever.";
 
 // withTracking: an entry's tracking cookies and one more. The API replaces the list, so all of them are sent.
 export function withTracking(entry, name) {
@@ -307,7 +307,7 @@ export function cookieAdvice(c) {
       : "A session the site opened earlier. Once it opens none for every visitor, these go too. CFM never ignores this cookie, for a login may use it.";
   }
   if (name === "woocommerce_recently_viewed") return (c && c.setting)
-    ? "WooCommerce's \"Recently viewed\" widget, on product pages. The site can ignore it (its policy's switch), and the widget is then empty for visitors who get stored pages; or remove the widget."
+    ? "WooCommerce's \"Recently viewed\" widget, on product pages. The site can ignore it (Edit, \"Recently viewed\"), and the widget is then empty in stored pages; or remove the widget."
     : String((c && c.why_not) || "WooCommerce's \"Recently viewed\" widget, on product pages. Without the widget these pages can be stored.");
   if (/^(woocommerce_|wp_woocommerce_session_)/.test(name)) return "A cart: as it should be.";
   if (c && c.ignore) return `If it is a cookie of ads or statistics, ${c.ignore} can go on the site's tracking cookies once its page cache is on.`;

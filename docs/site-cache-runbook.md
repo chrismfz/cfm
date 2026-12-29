@@ -144,7 +144,8 @@ cfm webtop site-cache get <host>
 - **`--ignore-recently-viewed`** (off by default, one site at a time, micro only). WooCommerce's "Recently viewed products"
   widget has every product page set `woocommerce_recently_viewed`, so none can be stored. With this they can. The site is
   never sent the cookie when a page is fetched to be stored, and the edge takes it out of the answer, so nobody gets another
-  visitor's list. **The price:** the widget is empty for visitors who get stored pages; ask the owner first. Only that exact
+  visitor's list. **The price:** the widget is empty in stored pages, and products seen on them do not go on the visitor's list,
+  which anything else that reads the cookie misses too; ask the owner first. Only that exact
   name: a login, a session or a cart next to it keeps the page out as ever. Changing it starts the site's pages from an empty cache.
   The daemon refuses it where the running cfm-edge does not know of it; after a downgrade such a cfm-edge caches nothing for the
   site, and an older daemon cannot read its policy: turn it off first. It can be set during a trial, which then counts such pages as copies.

@@ -189,8 +189,8 @@
               </div>
               <label for="sc-viewed">Recently viewed</label>
               <div>
-                <label class="form-check"><input id="sc-viewed" type="checkbox" v-model="scForm.ignoreViewed" :disabled="!scForm.ignoreViewed && (!scForm.microOn || scFormWildcard)" /><span>ignore WooCommerce's <code>woocommerce_recently_viewed</code></span></label>
-                <p class="muted form-hint">Its "Recently viewed products" widget sets the cookie on every product page, so none can be stored. Ignored, they can, and the widget is empty for visitors who get stored pages. Carts and logins stay out as ever. Not for a wildcard.</p>
+                <label class="form-check"><input id="sc-viewed" type="checkbox" v-model="scForm.ignoreViewed" :disabled="!scForm.ignoreViewed && (!(scForm.microOn || (scOriginal && scOriginal.trial_since)) || scFormWildcard)" /><span>ignore WooCommerce's <code>woocommerce_recently_viewed</code></span></label>
+                <p class="muted form-hint">Its "Recently viewed products" widget sets the cookie on every product page, so none can be stored. Ignored, they can, and the widget is empty in stored pages; what a visitor sees on them does not go on their list. Carts and logins stay out as ever. Not for a wildcard.</p>
               </div>
               <label for="sc-strict">Strict</label>
               <label class="form-check"><input id="sc-strict" type="checkbox" v-model="scForm.strictCookies" :disabled="!scForm.microOn" /><span>skip any request with a cookie that is not on the ignore list (analytics, consent, <code>cfm_*</code>)</span></label>

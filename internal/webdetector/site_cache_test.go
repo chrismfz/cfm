@@ -1596,6 +1596,9 @@ func TestSiteCacheIgnoreViewed(t *testing.T) {
 		return e
 	}
 	a := set(SiteCachePatch{Host: "a.test", Micro: micro, Static: &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("static_lean")}})
+	if x := siteCacheAuditState(SiteCacheEntry{IgnoreViewed: true}); !strings.Contains(x, "ignore_recently_viewed=true") {
+		t.Error(x)
+	}
 	if a.IgnoreViewed || line("a.test") {
 		t.Error("on by itself")
 	}
@@ -1640,13 +1643,15 @@ func TestSiteCacheIgnoreViewedNeedsTheEdge(t *testing.T) {
 	e := &Engine{siteCache: newTestSiteCacheStore(t)}
 	old := siteCacheEdgeStats
 	t.Cleanup(func() { siteCacheEdgeStats = old })
-	for stats, ok := range map[string]bool{
-		`{"native":{"cache":{"state":"on","loaded":{"trial":0}}}}`:            false,
-		`{"native":{"cache":{"state":"on","loaded":{"trial":0,"viewed":0}}}}`: true,
+	for stats, why := range map[string]string{
+		`{"native":{"cache":{"state":"on","hide_consent":true,"loaded":{"trial":0}}}}`:             "upgrade cfm-edge first",
+		`{"native":{"cache":{"state":"on","hide_consent":false,"loaded":{"trial":0,"viewed":0}}}}`: "does not hide the cookie",
+		`{"native":{"cache":{"state":"on","hide_consent":true,"loaded":{"trial":0,"viewed":0}}}}`:  "",
 	} {
+		ok := why == ""
 		siteCacheEdgeStats = func() (st edgenative.Stats, err error) { return st, json.Unmarshal([]byte(stats), &st) }
 		p := SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{Enabled: boolp(true), Recipe: strPtr("micro_safe")}, IgnoreViewed: boolp(true)}
-		if _, err := e.SiteCacheApply(p, false); (err == nil) != ok || err != nil && !strings.Contains(err.Error(), "upgrade cfm-edge first") {
+		if _, err := e.SiteCacheApply(p, false); (err == nil) != ok || err != nil && !strings.Contains(err.Error(), why) {
 			t.Errorf("%s: %v", stats, err)
 		}
 		if p.IgnoreViewed = boolp(false); ok {
@@ -1660,13 +1665,14 @@ func TestSiteCacheIgnoreViewedNeedsTheEdge(t *testing.T) {
 
 func TestSiteCacheViewedRow(t *testing.T) {
 	on := SiteCacheEntry{Host: "a.test", Micro: SiteCacheTier{Enabled: true}}
-	ignored, wild, off := on, on, on
+	ignored, wild, off, listed := on, on, on, on
+	listed.AuthCookies = []string{"woocommerce_recently_viewed"}
 	ignored.IgnoreViewed, wild.Host, off.Micro.Enabled = true, "*.a.test", false
 	for _, how := range []string{siteCacheCookieAuth, siteCacheCookieSet} {
 		for i, c := range []struct {
 			e       SiteCacheEntry
 			setting string
-		}{{on, "ignore_recently_viewed"}, {ignored, ""}, {wild, ""}, {off, ""}} {
+		}{{on, "ignore_recently_viewed"}, {ignored, ""}, {wild, ""}, {off, ""}, {listed, ""}} {
 			r := SiteCacheCookieRow{Cookie: siteCacheViewedCookie, How: how}
 			if r.ignorable(c.e); r.Setting != c.setting || r.Ignore != "" || r.WhyNot == "" {
 				t.Errorf("%s %d: %+v", how, i, r)

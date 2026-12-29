@@ -176,7 +176,8 @@ turning static on, or re-enabling micro, starts the vhost from an empty cache):
   --no-tracking-cookies  clear the extra tracking-cookie list
   --ignore-recently-viewed  micro: WooCommerce's woocommerce_recently_viewed (its "Recently viewed
                          products" widget sets it on every product page) keeps no page out. The price:
-                         the widget is empty for visitors who get stored pages. Not for a wildcard
+                         the widget is empty in stored pages, and what a visitor sees on
+                         them does not go on their list. Not for a wildcard
   --no-ignore-recently-viewed  back to the default: such a page is each visitor's own
 
 Scope: admin tokens manage any host; scoped (cPanel) tokens manage only their

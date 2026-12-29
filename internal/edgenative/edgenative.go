@@ -45,6 +45,8 @@ type Tables struct {
 		Viewed *int `json:"viewed"`
 	} `json:"loaded"`
 	Trouble *string `json:"trouble"` // why the file on disk is not loaded
+	// HideConsent (the Site Cache's only): the configuration has cfm_cache_hide_consent on; nil: not reported.
+	HideConsent *bool `json:"hide_consent"`
 }
 
 // TablesSeen counts cfm-edge's answers by list since the edge's start

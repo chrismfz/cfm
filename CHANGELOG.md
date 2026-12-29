@@ -47,7 +47,7 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`docs/site-cache-runbook.md` §7a). **It needs the cfm-edge released with this**: with an older one the daemon starts none.
 - **Site Cache: a shop can ignore WooCommerce's "recently viewed" cookie**, which that widget sets on every product page and so keeps all of them
   out of the page cache. Off for every site; one site at a time in cfm-admin or with `--ignore-recently-viewed`. The site is not sent the cookie for
-  a stored page, so nobody gets another visitor's list. **The price: the widget is empty for visitors who get stored pages.** Carts and logins
+  a stored page, so nobody gets another visitor's list. **The price: the widget is empty in stored pages, and what a visitor sees on them does not go on their list.** Carts and logins
   stay out as ever (`docs/site-cache-runbook.md` §3). **It needs the cfm-edge released with this**: with an older one the daemon refuses it.
 
 ### Security

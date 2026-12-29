@@ -784,7 +784,7 @@ func (s *siteCacheStore) normalizeEntry(in SiteCacheEntry) (SiteCacheEntry, erro
 	if r.IgnoreViewed && strings.HasPrefix(h, "*.") {
 		return SiteCacheEntry{}, errors.New("ignore_recently_viewed is a site's own decision, not a wildcard's")
 	}
-	if r.IgnoreViewed && slices.ContainsFunc(r.AuthCookies, func(a string) bool { return siteCacheEdgeCookieName(a) == siteCacheViewedCookie }) {
+	if r.IgnoreViewed && siteCacheAuthHas(r.AuthCookies, siteCacheViewedCookie) {
 		return SiteCacheEntry{}, errors.New(siteCacheViewedCookie + " is on the auth cookies: take it off them to ignore it")
 	}
 	return r, nil

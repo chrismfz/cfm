@@ -574,4 +574,8 @@ test("the \"recently viewed\" switch: only when it changed, with the page cache,
   assert.match(validateForm({ ...fresh, authCookies: "Woocommerce_recently_viewed" }).errors.join(), /take it off/);
   assert.equal(validateForm(fresh).errors.length, 0);
   assert.match(cookieAdvice({ cookie: "woocommerce_recently_viewed", how: "set", setting: "ignore_recently_viewed", why_not: "x" }), /can ignore it/);
+  assert.ok(validateForm({ ...formFromEntry(STORED), ignoreViewed: true }, { original: STORED }).warnings.some((w) => /recently viewed/.test(w)));
+  assert.equal(buildRows([on], [])[0].ignoreViewed, true);
+  const [c] = cookieRows([{ host: "a.gr", cookies: [{ cookie: "woocommerce_recently_viewed", how: "set", pages: 2, setting: "ignore_recently_viewed" }] }]);
+  assert.equal(c.setting, "ignore_recently_viewed");
 });

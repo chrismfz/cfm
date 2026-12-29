@@ -300,7 +300,7 @@ export const siteCacheMixin = {
       if (!window.confirm(`${VIEWED_ASK}\n\nIgnore it on ${host}?`)) return;
       return this.runSCAction("Ignore the cookie", async () => {
         await this.postJSON("v1/site-cache/set", { host, ignore_recently_viewed: true });
-        return `${host} ignores WooCommerce's "recently viewed" cookie. The edge applies it in about 2 s.`;
+        return `${host} ignores WooCommerce's "recently viewed" cookie. The edge applies it in about 2 s; a page it just found could not be stored, in about a minute.`;
       });
     },
     // A preset fills the form; the save sends what differs, as for any edit.

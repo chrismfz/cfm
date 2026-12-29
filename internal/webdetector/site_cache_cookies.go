@@ -204,9 +204,11 @@ func (r *SiteCacheCookieRow) ignorable(e SiteCacheEntry) {
 		r.WhyNot = "the site's page cache is off"
 	case r.Cookie == siteCacheViewedCookie && e.IgnoreViewed:
 		r.WhyNot = "the site ignores it now"
+	case r.Cookie == siteCacheViewedCookie && siteCacheAuthHas(e.AuthCookies, siteCacheViewedCookie):
+		r.WhyNot = "it is on the site's auth cookies"
 	case r.Cookie == siteCacheViewedCookie && !strings.HasPrefix(e.Host, "*."):
 		r.Setting = "ignore_recently_viewed"
-		r.WhyNot = "WooCommerce's \"Recently viewed\" widget: the site can ignore it (--ignore-recently-viewed), and the widget is then empty for visitors who get stored pages"
+		r.WhyNot = "WooCommerce's \"Recently viewed\" widget: the site can ignore it (--ignore-recently-viewed), and the widget is then empty in stored pages"
 	case r.How == siteCacheCookieStrict && !e.StrictCookies:
 		r.WhyNot = "strict cookies are off now: it keeps no page out any more"
 	case r.How == siteCacheCookieSet && strings.HasPrefix(entry, siteCacheConsentPrefix):
@@ -259,6 +261,11 @@ func siteCacheEdgeCookieName(s string) string {
 		}
 	}
 	return s
+}
+
+// siteCacheAuthHas: whether a site's auth cookies hold name, as the edge compares them.
+func siteCacheAuthHas(auth []string, name string) bool {
+	return slices.ContainsFunc(auth, func(a string) bool { return siteCacheEdgeCookieName(a) == name })
 }
 
 // siteCacheTracks: whether list has name, itself or by a prefix.

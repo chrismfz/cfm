@@ -202,9 +202,18 @@ func siteCacheTrialEdge() error {
 	return siteCacheEdgeKnows("trials", func(t *edgenative.Tables) *int { return t.Loaded.Trial })
 }
 
-// siteCacheViewedEdge: may a site ignore the "recently viewed" cookie?
+// siteCacheViewedEdge: may a site ignore the "recently viewed" cookie? The edge does it only where its configuration
+// hides the cookie from the site.
 func siteCacheViewedEdge() error {
-	return siteCacheEdgeKnows("ignore_recently_viewed", func(t *edgenative.Tables) *int { return t.Loaded.Viewed })
+	hidden := false
+	err := siteCacheEdgeKnows("ignore_recently_viewed", func(t *edgenative.Tables) *int {
+		hidden = t.HideConsent != nil && *t.HideConsent
+		return t.Loaded.Viewed
+	})
+	if err == nil && !hidden {
+		err = errors.New("this node's edge configuration does not hide the cookie from the site (cfm_cache_hide_consent), so it cannot be ignored: deploy the packaged one")
+	}
+	return err
 }
 
 // siteCacheFreeable: a cookie that a site can stop giving to every visitor, so that its pages could be copies: a PHP
