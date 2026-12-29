@@ -10,9 +10,8 @@
 --     them all must not cost a match per overlapping name (zip_bad_index).
 --   * 402's short-echo matcher missed `<?=\f(`, `<?=/**/f(`, `<?=#x` LF `f(`,
 --     `<?=print`…``, `<?= new X(`, `<?=0||f(`, `<?=true?f():1` …
---   * 402 reads the body's first 2 KB only: a webshell after 2 KB of image
---     data went unseen. New rule 415 reads the uploaded files to the multipart
---     budget for the openers, logonly (burn-in).
+-- The rules are cfm-edge's now (edge-native/0012-waf-body-rules); their detectors are here for as
+-- long as the CVE rules on uploads ask them.
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -40,8 +39,13 @@ local function part(cd, content, ctype)
          (ctype and ("Content-Type: " .. ctype .. "\r\n") or "") .. "\r\n" .. content .. "\r\n"
 end
 local function body(...) return table.concat({ ... }) .. "--XB--\r\n" end
+-- 401's and 402's detectors; with `t`, check() of the SP Page Builder rule (10014)
 local function run(b, t)
-  t = t or {}
+  if not t then
+    local name, content = det.detect_upload_filename(b, H), det.detect_upload_content(b, H)
+    return { hit = (name or content) ~= nil, reason = tostring(name or content), action = (name or content) and "block",
+             ids = "," .. (name and "401=block," or "") .. (content and "402=block," or "") }
+  end
   local hit, reason, _, action, hits = waf.check({
     uri = t.uri or "/upload.php", args = t.args or "", method = "POST", ip = "203.0.113.9", body = b,
     headers = { ["content-type"] = MP, ["user-agent"] = UA, accept = "text/html" },
@@ -79,8 +83,7 @@ do
     local b = body(part('name="pad"', ("PK\3\4"):rep(n)), part('name="file"; filename="icons.zip"', zip, "application/zip"))
     check(det.detect_upload_archive_php(b, H) ~= nil, n .. " decoy headers before the zip: the php entry is still found")
     local r = run(b, { uri = "/index.php", args = "option=com_sppagebuilder&task=asset.uploadCustomIcon" })
-    -- 10014 (the SP Page Builder CVE rule) reads the same zip scanner and runs first.
-    check(r.action == "block" and (r.ids:find(",414=block,", 1, true) or r.ids:find(",10014=block,", 1, true)),
+    check(r.action == "block" and r.ids:find(",10014=block,", 1, true),
           n .. " decoys: the SP Page Builder zip is blocked: " .. show(r))
   end
   -- zip_bad_index answers exactly what _zip_entry_bad_ext does on every range.
@@ -151,8 +154,8 @@ do
   for _, s in ipairs({ "<?xml version=\"1.0\"?>", "a<?=b", "x <? y", "<?=9", "data<?\0=",
                        "<?\v$x", "<?=\f$x", "<?\fecho $x", "<? $ 5" }) do
     local r = run(body(part('name="f"; filename="x.svg"', s, "image/svg+xml")))
-    check(not r.ids:find(",402=", 1, true) and not r.ids:find(",415=", 1, true),
-          "no 402 / 415 on " .. s:gsub("%z", "\\0") .. ": " .. show(r))
+    check(not r.ids:find(",402=", 1, true),
+          "no 402 on " .. s:gsub("%z", "\\0") .. ": " .. show(r))
   end
   -- A ticket quoting a translation call (`__(` / `_e(` / `_(`): no 402 block.
   -- `?>` ends the tag (never an operator), and past a constant's operator only
@@ -164,44 +167,6 @@ do
                          '<?= user.name || "anon" ?>', "<?= x;\n?>", "<?= 5 - (2 ?>" }) do
     local r = run(body(part('name="message"', txt)))
     check(not r.hit, "a ticket quoting " .. txt .. " stays clean: " .. show(r))
-  end
-end
-
--- ── 415: the openers in uploaded files past 402's 2 KB ────────────────────
-do
-  local img = "\255\216\255\224" .. ("\1\2\3\4\5\6\7\8"):rep(400)   -- ~3.2 KB of "JPEG"
-  local r = run(body(part('name="f"; filename="photo.jpg"', img .. "<?php system($_GET['c']); ?>", "image/jpeg")))
-  check(r.ids:find(",415=block,", 1, true) and r.reason:find("UPLOAD_PHP_TAG_DEEP", 1, true),
-        "a webshell after 3 KB of image data → 415 (block): " .. show(r))
-  check(not r.ids:find(",402=", 1, true), "…which 402 (2 KB) does not see: " .. show(r))
-  r = run(body(part('name="a"', ("x"):rep(3000)), part('name="f"; filename="b.png"', "<?=`id`?>", "image/png")))
-  check(r.ids:find(",415=block,", 1, true), "a second file past 2 KB → 415: " .. show(r))
-  -- Text FIELDS (no filename) and superglobal words are not 415's.
-  r = run(body(part('name="msg"', ("x"):rep(3000) .. " <?php echo 1; ?> $_POST is empty")))
-  check(not r.ids:find(",415=", 1, true), "a text field quoting PHP past 2 KB: not 415: " .. show(r))
-  r = run(body(part('name="f"; filename="notes.txt"', ("y"):rep(3000) .. " $_POST and $_GET are empty", "text/plain")))
-  check(not r.ids:find(",415=", 1, true), "superglobal words in a file past 2 KB: not 415: " .. show(r))
-  r = run(body(part('name="f"; filename="photo.jpg"', img, "image/jpeg")))
-  check(not r.hit, "a clean 3 KB image stays clean: " .. show(r))
-  -- An opener inside 402's 2 KB with its code padded past the edge: 402 sees
-  -- `<?=` and blanks, so 415 reads the part from its start.
-  r = run(body(part('name="f"; filename="a.gif"',
-    "GIF89a" .. ("\1"):rep(1850) .. "<?=" .. (" "):rep(300) .. "system($_GET[0]);?>", "image/gif")))
-  check(r.ids:find(",415=block,", 1, true), "an opener straddling 402's edge → 415: " .. show(r))
-  -- The `<?` short open tag: 415 (file bytes), never 402, which reads text
-  -- fields too — a ticket quoting `<? echo $title; ?>` is no webshell.
-  for _, php in ipairs({ '<? echo strtoupper("ok3");?>', "<? $x = `id`; ?>", "<?\nsystem('id');",
-                        "<? @eval($x);?>", "<? system ('id');?>", "<? \\system('id');", "<? /**/system('id');",
-                        "<?system('id');?>", "<?$x='id';system($x)?>", "<?/**/system('id')?>",
-                        "<?$a;system('id');", "<? ;system('id');", "<?{system('id');}", "<?if(1)system('id');" }) do
-    r = run(body(part('name="f"; filename="x.jpg"', php, "image/jpeg")))
-    check(r.ids:find(",415=block,", 1, true) and not r.ids:find(",402=", 1, true),
-          "short open tag in a small file → 415, not 402: " .. php:gsub("\n", "<LF>") .. ": " .. show(r))
-  end
-  for _, txt in ipairs({ "After the PHP 8 upgrade my theme shows raw code: <? echo $title; ?> help",
-                         "Is <? print_r($x) ?> still allowed?" }) do
-    r = run(body(part('name="message"', txt)))
-    check(not r.hit, "a ticket quoting a short tag stays clean: " .. show(r))
   end
 end
 
@@ -242,4 +207,4 @@ if fails > 0 then
   io.stderr:write(("cfm_waf upload-hardening tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: cfm_waf upload hardening (401 folding, 414 decoys, 402 short echo, 415 deep)")
+print("ok: cfm_waf upload hardening (401 folding, 414 decoys, 402 short echo)")

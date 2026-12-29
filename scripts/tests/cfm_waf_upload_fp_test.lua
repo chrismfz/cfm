@@ -1,6 +1,7 @@
 -- False positives on the block-tier upload rules (edge Lua sweep 2026-10-09,
 -- PR 10a). Both rules are autoblock-armed: a hit is a 6 h nft ban of the
--- uploader.
+-- uploader. The rules are cfm-edge's now (edge-native/0012-waf-body-rules); their detectors are
+-- here for as long as the CVE rules on uploads ask them.
 --   * 401 matched its special file names as substrings: `.env` in
 --     `Q3.environmental-report.pdf`, `user.ini` in `superuser.ini`. They are
 --     anchored now like the extension matchers (a non-word character or the
@@ -19,7 +20,8 @@ _G.ngx = {
   ERR           = 0, WARN = 1, INFO = 2,
 }
 package.path = "configs/lua/?.lua;" .. package.path
-local waf = require("cfm_waf")
+require("cfm_waf") -- gives the detectors their config
+local det = require("cfm_waf_detectors")
 
 local fails = 0
 local function check(cond, msg)
@@ -28,7 +30,6 @@ local function check(cond, msg)
   io.stderr:write("FAIL: " .. msg .. "\n")
 end
 
-local UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 local MP = "multipart/form-data; boundary=XB"
 local function part(cd, content, ctype)
   return "--XB\r\nContent-Disposition: form-data; " .. cd .. "\r\n" ..
@@ -36,13 +37,10 @@ local function part(cd, content, ctype)
 end
 local function body(...) return table.concat({ ... }) .. "--XB--\r\n" end
 local function run(b)
-  local _, reason, _, action, hits = waf.check({
-    uri = "/submitticket.php", args = "", method = "POST", ip = "203.0.113.9", body = b,
-    headers = { ["content-type"] = MP, ["user-agent"] = UA, accept = "text/html" },
-  })
-  local ids = {}
-  for _, h in ipairs(hits or {}) do ids[#ids + 1] = tostring(h.waf_rule_id) end
-  return { reason = tostring(reason), action = action, ids = "," .. table.concat(ids, ",") .. "," }
+  local h = { ["content-type"] = MP }
+  local name, content = det.detect_upload_filename(b, h), det.detect_upload_content(b, h)
+  return { reason = tostring(name or content), action = (name or content) and "block",
+           ids = "," .. (name and "401," or "") .. (content and "402," or "") }
 end
 local function show(r) return r.reason .. "/" .. tostring(r.action) .. " " .. r.ids end
 

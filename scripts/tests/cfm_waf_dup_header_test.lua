@@ -1,8 +1,8 @@
 -- A repeated request header arrives from ngx.req.get_headers() as a Lua table.
 -- Pins the places that took one as a string:
---   * rule 412 (detect_polyglot_upload) called :match on it, so two
+--   * a detector called :match on it, so two
 --     Content-Type headers made check() raise; cfm.lua fails open, and every
---     rule after 412 (traversal 101/103, the 10xxx CVE legs, ...) went unrun;
+--     rule after it (traversal 101/103, the 10xxx CVE legs, ...) went unrun;
 --   * cfm.lua's /nginx/ip push carried UA / Referer / Content-Type as a table,
 --     which cjson encodes as an array and the daemon's string field refuses:
 --     the whole push (ban, cfm.waf.log, history, v2 mark) was dropped;
@@ -32,49 +32,7 @@ end
 local CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " ..
                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
--- ── rule 412 with two Content-Type headers ──────────────────────────────────
-local poly = "--XB\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.jpg\"\r\n" ..
-             "Content-Type: image/jpeg\r\n\r\n<?php system($_GET['c']); ?>\r\n--XB--\r\n"
-local one = det.detect_polyglot_upload(poly, { ["content-type"] = "multipart/form-data; boundary=XB" })
-check(one ~= nil, "412 sees the polyglot with one Content-Type (fixture sanity)")
-local ok, two = pcall(det.detect_polyglot_upload, poly,
-  { ["content-type"] = { "multipart/form-data; boundary=XB", "text/plain" } })
-check(ok, "412 must not raise on a repeated Content-Type (" .. tostring(two) .. ")")
-check(ok and two == one, "412 reads the joined Content-Type when it repeats (got " .. tostring(two) .. ")")
-ok = pcall(det.detect_polyglot_upload, poly, { ["content-type"] = {} })
-check(ok, "412 must not raise on an empty header table")
--- The boundary PHP splits on, wherever it sits (both reviews of the first
--- cut of this fix): in a second header (Apache joins them with ", "), before
--- a comma, or quoted.
-check(det.detect_polyglot_upload(poly,
-        { ["content-type"] = { "multipart/form-data", "boundary=XB" } }) == one,
-      "412 finds a boundary carried by a second Content-Type")
-check(det.detect_polyglot_upload(poly,
-        { ["content-type"] = "multipart/form-data; boundary=XB,y" }) == one,
-      "412 cuts the boundary at a comma, as PHP does")
-local qpoly = poly:gsub("%-%-XB", "--X B")
-check(det.detect_polyglot_upload(qpoly,
-        { ["content-type"] = 'multipart/form-data; boundary="X B"' }) == one,
-      "412 reads a quoted boundary whole")
-check(det.detect_polyglot_upload(poly,
-        { ["Content-Type"] = "multipart/form-data; boundary=XB" }) == one,
-      "412 reads the canonical-case header name")
--- An empty boundary is valid to PHP: parts split on bare `--` lines.
-local epoly = poly:gsub("%-%-XB", "--")
-for _, ct in ipairs({ "multipart/form-data; boundary=", 'multipart/form-data; boundary=""' }) do
-  check(det.detect_polyglot_upload(epoly, { ["content-type"] = ct }) == one,
-        "412 walks an empty boundary (" .. ct .. ")")
-end
--- PHP's media type is the joined value's first: text/plain first means PHP
--- parses no upload, so 412 has nothing to scan.
-check(det.detect_polyglot_upload(poly,
-        { ["content-type"] = { "text/plain", "multipart/form-data; boundary=XB" } }) == nil,
-      "412 skips a body PHP reads as text/plain")
-check(det.detect_polyglot_upload(poly,
-        { ["content-type"] = "text/plain; x=multipart/form-data; boundary=XB" }) == nil,
-      "412 skips multipart named only in a parameter")
-
--- ── check(): the rules after 412 still run ─────────────────────────────────
+-- ── check(): the late rules still run ──────────────────────────────────────
 local body = "--XB\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.txt\"\r\n" ..
              "Content-Type: text/plain\r\n\r\nhello\r\n--XB--\r\n"
 dofile("scripts/tests/waf_engine_stub.lua").says({ { 101, "TRAVERSAL" } }) -- it has no Lua
@@ -180,8 +138,7 @@ for _, pad in ipairs({ "\t", " ", " \t ", ("\t"):rep(9000) }) do
     local h = { ["content-type"] = ct }
     local f = det.php_request_fields("post", "", MULTI, h)
     check(f.action and f.action[1] == "x", "a padded multipart type: the field is read")
-    check(det.detect_upload_content_deep(MULTI, h, "/u.php", "", "h") == "UPLOAD_PHP_TAG_DEEP:php",
-          "a padded multipart type: 415 reads the file past 402's 2 KB")
+    check(det.detect_upload_filename("x" .. MULTI:gsub("a%.php", "a.p\r\nhp"), h) == "UPLOAD_FNAME:php:a.php", "a padded multipart type: the file is read")
   end
 end
 -- Inside the value white space is the client's: PHP's media type is then
@@ -193,4 +150,4 @@ if fails > 0 then
   io.stderr:write(("cfm_waf dup-header tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: repeated request headers (412 crash, push strings, burst key)")
+print("ok: repeated request headers (push strings, burst key, white space)")

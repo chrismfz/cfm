@@ -26,10 +26,11 @@ end
 
 local SQLI = "q=1' UNION SELECT user_pass FROM wp_users-- -"
 local FORM = "application/x-www-form-urlencoded"
--- 301 and 328 have no Lua (edge-native/0011-waf-query-body-rules): a stand-in for cfm-edge
+-- 301, 328 and 416 have no Lua (edge-native/0011 and 0012): a stand-in for cfm-edge
 H.real_waf()
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 engine.says(function(q)
+  if q.body:find("^<%?php") then return { { 416, "PHP_FILE" } } end
   return { q.headers["x-a"] and { 328, "DATE:HDR:x-a" } or q.body:find("UNION SELECT", 1, true) and { 301, "SQLI" },
            q.headers["x-a"] and q.body:find("UNION SELECT", 1, true) and { 301, "SQLI" } or nil }
 end)

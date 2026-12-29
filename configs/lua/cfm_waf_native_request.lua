@@ -3,11 +3,12 @@
 -- rule's detector here (its twin) stands behind it.
 --
 -- NATIVE: stage 3 since 2026-12-28, for every rule of phase `request` in
--- configs/cfm-waf.rules: RULES below. In shadow from 2026-12-26 (the first ones). cfm_waf.lua's
+-- configs/cfm-waf.rules (RULES below); 418 to 420, 501, 502 and 512 with what cfm-edge counts or
+-- reads for them. In shadow from 2026-12-26 (the first ones). cfm_waf.lua's
 -- CFG.native_source switches each back to "shadow" (both run, the twin decides) or "lua".
 --
--- The body rules ($cfm_waf_hits, native_decide in cfm_waf.lua) are asked one by one.
--- These would be 116 on every GET, so they go another way:
+-- The rules on a body's bytes say it in $cfm_waf_hits, which cfm_waf.lua reads. These would be
+-- 116 questions on every GET, so they go another way:
 --   ask()     one call where check() starts. 0 is "none of the rules this worker loaded
 --             hit", the answer of nearly every request;
 --   the twins that run (in shadow all) each leave an answer in check()'s `st`, by rule id:
@@ -30,7 +31,7 @@
 -- engine did not load it, reads to another limit, or shares its twin with a rule that is not
 -- at "native" (TOGETHER): of such a group, one that the engine did not report brings the twin
 -- back for all.
--- The rules of ALONE have no Lua twin any more (edge-native/0008, 0010 and 0011): the
+-- The rules of ALONE have no Lua twin any more (edge-native/0008 and 0010 to 0012): the
 -- engine's answer is the only one, on the compared requests too, whatever CFG.native_source
 -- says. Where it has none the request passes without them: native_silent counts that of a
 -- worker with an engine to ask, and edge_health's waf-native-rules says when there is none.
@@ -347,7 +348,9 @@ local MODE = { [104] = "rule_secret_file_path", [336] = "rule_scanner_ua", [410]
                [510] = "rule_xmlrpc_multicall", [511] = "rule_xmlrpc_pingback", [512] = "rule_xmlrpc_post_burst",
                [531] = "rule_wc_wishlist_get_crawl" }
 _M.MODE = MODE
--- The rules whose Lua is gone. One moves here together with its entry in edge-native/.
+-- The rules whose Lua is gone. One moves here together with its entry in edge-native/. 401 to
+-- 417, 426 and 431 to 439 are on a body's bytes: cfm_waf.lua reads their answer in
+-- $cfm_waf_hits, and here they only count as the engine's (source).
 local ALONE = { [101] = true, [102] = true, [103] = true, [104] = true, [201] = true, [202] = true,
                 [301] = true, [302] = true, [303] = true, [304] = true, [305] = true, [306] = true,
                 [307] = true, [308] = true, [309] = true, [310] = true, [312] = true, [313] = true,
@@ -355,10 +358,14 @@ local ALONE = { [101] = true, [102] = true, [103] = true, [104] = true, [201] = 
                 [320] = true, [321] = true, [322] = true, [323] = true, [324] = true, [325] = true,
                 [326] = true, [327] = true, [328] = true, [329] = true, [330] = true, [331] = true,
                 [332] = true, [333] = true, [334] = true, [335] = true, [336] = true, [337] = true,
-                [338] = true, [339] = true, [410] = true, [411] = true, [413] = true, [440] = true,
-                [510] = true, [511] = true, [530] = true, [531] = true, [601] = true, [602] = true,
-                [603] = true, [604] = true, [605] = true, [606] = true, [607] = true, [608] = true,
-                [609] = true, [612] = true, [613] = true, [701] = true, [702] = true, [801] = true }
+                [338] = true, [339] = true, [401] = true, [402] = true, [403] = true, [404] = true,
+                [405] = true, [410] = true, [411] = true, [412] = true, [413] = true, [414] = true,
+                [415] = true, [416] = true, [417] = true, [418] = true, [419] = true, [420] = true,
+                [426] = true, [431] = true, [434] = true, [436] = true, [437] = true, [438] = true,
+                [439] = true, [440] = true, [510] = true, [511] = true, [530] = true, [531] = true,
+                [601] = true, [602] = true, [603] = true, [604] = true, [605] = true, [606] = true,
+                [607] = true, [608] = true, [609] = true, [612] = true, [613] = true, [701] = true,
+                [702] = true, [801] = true }
 _M.ALONE = ALONE
 local function source(id)
   return ALONE[id] and "native" or type(CFG.native_source) == "table" and CFG.native_source[id] or nil
@@ -373,14 +380,6 @@ local function sent(_, h)
   return "cl=" .. header(h, "content-length"):sub(1, 20) .. " te=" .. header(h, "transfer-encoding"):sub(1, 20)
     .. " ct=" .. header(h, "content-type")
 end
--- without the parts that have nothing to say: the line may be 4 KB, and 200 bytes are written
-local function facts(_, _, ctx)
-  local out = {}
-  for t in (ctx.body_facts_line or ""):gmatch("%S+") do
-    if not t:find("^[Ff]:") or t:find("!", 1, true) or t:find("~mm", 1, true) then out[#out + 1] = t end
-  end
-  return table.concat(out, " ")
-end
 -- never 10004's, 10025's or 10032's: the value is a cookie or a credential
 local WHY = {
   [10026] = raw_path,
@@ -394,7 +393,6 @@ local WHY = {
       .. " login=" .. (c:find("joomla_user_state=logged_in", 1, true) and 1 or 0) .. " " .. sent(_, h)
   end,
   [502] = ua,
-  [418] = facts, [419] = facts, [420] = facts,
   [501] = sent, [512] = sent,
   [10023] = function(_, h) return "ua=" .. header(h, "user-agent"):sub(1, 60) .. " ct=" .. header(h, "content-type") end,
 }

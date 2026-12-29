@@ -42,7 +42,7 @@ end
 
 -- the rules without a Lua twin (req.ALONE): the last part of this file is about them
 local GONE = {}
-for id in pairs(req.ALONE) do GONE[#GONE + 1] = id end
+for id in pairs(req.ALONE) do if req.RULES[id] then GONE[#GONE + 1] = id end end -- the others: $cfm_waf_hits
 table.sort(GONE)
 local GONE_IDS = table.concat(GONE, ",")
 
@@ -318,7 +318,7 @@ do
   }) do HIT[id] = { t[1], t[2], "", t[3] or t[2], t[4] } end
   local function facts(line)
     local c = post("/", "a=1")
-    c.body_facts_line, c.body_facts = line, det.parse_body_facts(line)
+    c.body_facts_line = line
     return c
   end
   local function rpc(name) return { uri = "/xmlrpc.php", method = "POST", headers = {},
@@ -326,7 +326,7 @@ do
   -- the engine's tag, the twin's words, the number
   for id, t in pairs({
     [337] = { { uri = "/", ip = PROXY, peer = PROXY, headers = { ["cf-worker"] = "a.dev" } }, "NOCLIENT", "NOCLIENT:CFW", 1 },
-    [418] = { (facts("enc=mp n=1 past=1 pm=1 F:a:.jpg:image/jpeg:other:70000!php_tag+past_php_tag+sg_get+past_sg_get")), "X" },
+    [418] = { (facts("enc=mp n=1 past=1 pm=1 F:a:.jpg:image/jpeg:other:70000!php_tag+past_php_tag+sg_get+past_sg_get")), "PAST_PHP_TAG_FILE" },
     [419] = { (facts("enc=mp n=1 F:a:.php:image/jpeg:jpeg:70000~mm")), "DISGUISE" },
     [420] = { (facts("enc=mp n=1 glued=1 F:a:.jpg:image/jpeg:jpeg:70000")), "GLUED" },
     [501] = { post("/wp-login.php", "log=a&pwd=b"), "AUTH_WP_LOGIN" },
@@ -337,8 +337,6 @@ do
     [531] = { { uri = "/", args = "add_to_wishlist=9", headers = { ["user-agent"] = "Mozilla/5.0 musical_ly" } }, "NO_REFERER",
               "NO_REFERER+IN_APP", 1 },
   }) do HIT[id] = { t[1], t[2], "", t[3] or t[2], t[4] } end
-  HIT[418][2] = det.detect_body_facts_past(HIT[418][1].body_facts, "/", "")
-  HIT[418][4] = HIT[418][2]
   HIT[10020] = { copy(HIT[10018][1]), "LOSTPASSWORD", "", "LOSTPASSWORD" }
   HIT[10020][1].cookie = LOGIN
 end
@@ -358,12 +356,6 @@ for id, t in pairs(HIT) do
   local clean = { uri = "/a", headers = {} }
   -- these run on a POST with a body only
   if POSTED[id] then clean.method, clean.body = "POST", "a=1" end
-  -- and 418 to 420 where cfm_body said something
-  if id >= 418 and id <= 420 then
-    clean = copy(HIT[id][1])
-    clean.body_facts_line = "enc=mp n=1 F:a:.jpg:image/jpeg:jpeg:700"
-    clean.body_facts = det.parse_body_facts(clean.body_facts_line)
-  end
   -- the first of those that count is no hit yet
   local first = (id == 501 or id == 502 or id == 512) and "none" or "logonly"
   local function one(c, answer)
@@ -694,7 +686,6 @@ do
     [10021] = "te= ct=multipart/form-data; boundary=x", [10022] = "cl= te= ct=multipart/form-data",
     [10028] = "te= ct=application/json", [10033] = "te= ct=multipart/form-data", [10038] = "te= ct=application/json",
     [10039] = "te= ct=multipart/form-data", [10045] = "accept= session=0 login=0 cl= te= ct=",
-    [418] = "enc=mp n=1 past=1", [419] = "enc=mp n=1 F:a", [420] = "enc=mp n=1 glued=1",
     [501] = "cl= te= ct=application/x-www-form", [502] = "Mozilla", [512] = "cl= te= ct=",
     [10023] = "ua=php2shell-1 ct=",
   }
@@ -1111,7 +1102,8 @@ do
     [326] = "WAF_RCE:JAVA_DESERIALIZE:", [327] = "WAF_RCE:COINMINER:", [328] = "WAF_CVE:LOG4SHELL:",
     [329] = "WAF_RCE:PHP_OBJECT_INJECTION:", [330] = "WAF_XSS_BODY:", [331] = "WAF_RCE:SHELL_", [338] = "WAF_B64_INJECT:",
     [440] = "WAF_BACKDOOR:PLUGIN_CMD:", [605] = "WAF_CRLF:", [606] = "WAF_HTTP_SMUGGLING:", [701] = "WAF_SSRF:",
-    [702] = "WAF_C2:TUNNEL:", [337] = "WAF_CF_NOCLIENT:", [530] = "WAF_CART_CRAWL:", [801] = "WAF_DEBUG_TOGGLE:", [103] = "WAF_TRAVERSAL:" }) do
+    [702] = "WAF_C2:TUNNEL:", [337] = "WAF_CF_NOCLIENT:", [530] = "WAF_CART_CRAWL:", [801] = "WAF_DEBUG_TOGGLE:", [103] = "WAF_TRAVERSAL:",
+    [418] = "WAF_PHP_WEBSHELL_BODY:FACTS_", [419] = "WAF_UPLOAD_CONTENT:FACTS_", [420] = "WAF_UPLOAD_CONTENT:FACTS_" }) do
     SAYS[id] = { SAID[id][2], SAID[id][3], front .. SAID[id][4], SAID[id][5] }
   end
   SAYS[101], SAYS[302], SAYS[320] = { "TRAVERSAL", "", "WAF_TRAVERSAL" }, { "XSS", "", "WAF_XSS" }, { "RCE", "", "WAF_RCE" }
@@ -1137,6 +1129,11 @@ do
     end
     for _, id in ipairs(gone) do
       local t = SAYS[id]
+      local function X(more) -- 418 to 420 are of a POST with a body
+        local c = id >= 418 and id <= 420 and { uri = "/x", method = "POST", body = "a=1", headers = {} } or { uri = "/x" }
+        for k, v in pairs(more or {}) do c[k] = v end
+        return c
+      end
       check(t and NAME[id] and req.RULES[id], "rule " .. id .. " has a case here")
       set_only({ id, WITH[id] })
       waf.set_rule(NAME[id], "block")
@@ -1146,23 +1143,23 @@ do
       -- every request, the compared ones among them (one with a hit in HIT_SAMPLE)
       local n, other = 0, 0
       for _ = 1, 40 do
-        local hit, r, _, action, _, rid = ask({ uri = "/x" }, { hits = { { id, t[1], t[2], t[4] } } })
+        local hit, r, _, action, _, rid = ask(X(), { hits = { { id, t[1], t[2], t[4] } } })
         if hit and r == t[3] and rid == id and action == (t[1]:find("IN_APP") and "logonly" or "block") then n = n + 1 else other = r end
       end
       check(n == 40 and counts(id) == "decided40", at .. n .. " of 40, " .. counts(id) .. " " .. tostring(other))
       check(#lines("kind=waf_parity rule=" .. id .. " ") == 0, at .. "nothing to compare it with")
       -- and nothing else says it
-      check(not ask({ uri = "/x" }, {}), at .. "no hit")
-      check(not ask({ uri = "/x" }, { nr = { id } }) and counts(id) == "nr1 decided40", at .. "not reported: " .. counts(id))
-      for _, a in ipairs({ { ret = -1 }, { ret = -2 }, { raise = "x" } }) do check(not ask({ uri = "/x" }, a), at .. "no answer") end
+      check(not ask(X(), {}), at .. "no hit")
+      check(not ask(X(), { nr = { id } }) and counts(id) == "nr1 decided40", at .. "not reported: " .. counts(id))
+      for _, a in ipairs({ { ret = -1 }, { ret = -2 }, { raise = "x" } }) do check(not ask(X(), a), at .. "no answer") end
       local more = { hits = { { id, t[1], t[2], t[4] } } }
-      check(not ask({ uri = "/x", skip_rule_ids = { [id] = true } }, more), at .. "excluded")
-      check((ask({ uri = "/x", critical_only = true }, more) == true) == (id == 328 or id == 410 or id == 411 or id == 413), at .. "its owner's switch")
+      check(not ask(X({ skip_rule_ids = { [id] = true } }), more), at .. "excluded")
+      check((ask(X({ critical_only = true }), more) == true) == (id == 328 or id == 410 or id == 411 or id == 413), at .. "its owner's switch")
       waf.set_rule(NAME[id], "disabled")
-      check(not ask({ uri = "/x" }, more), at .. "switched off here")
+      check(not ask(X(), more), at .. "switched off here")
       start(function() return 0 end)
       waf.set_rule(NAME[id], "block")
-      check(not ask({ uri = "/x" }, {}), at .. "not loaded")
+      check(not ask(X(), {}), at .. "not loaded")
     end
   end
   -- the line that says what this worker has

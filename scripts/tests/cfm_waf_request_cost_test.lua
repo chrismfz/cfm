@@ -104,15 +104,10 @@ end
 
 -- ── The rewritten matches answer as they did ────────────────────────────────
 local function fname(cd) return { ct = MP, body = part(cd) } end
-for _, c in ipairs({
-  { fname("name=f; filename * = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
-  { fname("name=f; filename = a.php"), "WAF_UPLOAD_FNAME:UPLOAD_FNAME:php:a.php" },
-  { { ct = FORM, body = "q=<?php $_SERVER ['HTTP_X'] ('id');" }, "WAF_BACKDOOR:SG_SERVER_HTTP_CALL" },
-  { { ct = FORM, body = "q=<?php $_SERVER['REQUEST_URI'] ('id');" }, nil },
-}) do
-  local _, reason = waf.check(request(c[1]))
-  check(reason == c[2], ("%s %s %s: %s, not %s"):format(c[1].uri or "", c[1].args or "", c[1].body or "",
-    tostring(reason), tostring(c[2])))
+local det = require("cfm_waf_detectors")
+for _, cd in ipairs({ "name=f; filename * = a.php", "name=f; filename = a.php" }) do
+  local tag = det.detect_upload_filename(fname(cd).body, { ["content-type"] = MP })
+  check(tag == "UPLOAD_FNAME:php:a.php", cd .. ": " .. tostring(tag))
 end
 
 if fails > 0 then

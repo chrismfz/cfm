@@ -1,8 +1,7 @@
 -- The Lua functions cfm-edge's native WAF engine has twins of, against the
 -- engine's own answers (fixtures/waf_native_twins.tsv says where they are from).
 -- cfm-edge's `make test-rust` compares the functions the engine has a check of
--- its own for on hundreds of thousands of values (not the detectors of 434,
--- 437 and 438, whose rules are needles and patterns: here only);
+-- its own for on hundreds of thousands of values;
 -- this is the same question in CFM's CI, so that a change to a twinned function
 -- fails with the change, not when the edge's shadow disagrees later.
 -- ngx.decode_base64: padding or none, nothing else than the alphabet
@@ -46,42 +45,13 @@ local function inner(f, name)
 end
 local short_echo = inner(det.detect_upload_content, "has_php_short_echo")
 local open_tag_loose = inner(det.detect_upload_content, "php_open_tag_loose")
-local deep = det.detect_upload_content_deep
-local binary, shell_like = inner(deep, "bf415_binary_magic"), inner(deep, "bf415_shell_like")
 
 local FORM = { ["content-type"] = "multipart/form-data; boundary=b" }
--- Rule 415's answers against the engine's: on an ordinary endpoint, and as an
--- attachment in Roundcube, where the Lua lets a chance short tag go. (The second
--- value says that the tag was one: the engine names it apart.) Whether each hits
--- is the same everywhere. So is the tag of one file, but where a chance opener
--- stands in front of `<jsp:`: the Lua names the opener, the engine the JSP. With
--- more files the tag may be another one's.
--- Gives back the engine's answer when the two agree.
-local function rule_415(one)
-  return function(s, want)
-    local tag, chanced = deep(s, FORM)
-    local rtag, rwaived = deep(s, FORM, "/cpsess1/3rdparty/roundcube/", "_action=upload", "webmail.a.gr")
-    local chance = want == "UPLOAD_PHP_TAG_CHANCE"
-    local hit = want ~= "nil"
-    tag, rtag = tag and tag:match("^[^:]+"), rtag and rtag:match("^[^:]+")
-    local ok = (tag ~= nil) == hit
-      and (rtag ~= nil) == (hit and not chance)
-      and (rtag ~= nil or (rwaived == "UPLOAD_PHP_TAG_CHANCE") == chance)
-    if ok and one and hit then
-      ok = (chance or rtag == want)
-        and (want == "UPLOAD_JSP_TAG_DEEP" and (tag == want or chanced ~= nil)
-             or tag == "UPLOAD_PHP_TAG_DEEP" and (chanced ~= nil) == chance)
-    end
-    return ok and want
-      or tostring(tag) .. "/" .. tostring(chanced) .. ", in Roundcube " .. tostring(rtag) .. "/" .. tostring(rwaived)
-  end
-end
-
 local function hex(v)
   return v and (v:gsub(".", function(c) return ("%02x"):format(c:byte()) end)) or "nil"
 end
 local function bit(v) return v and "1" or "0" end
--- rules 401, 403 to 405, 412, 414, 417 and 439 on a whole request: its Content-Type lines,
+-- rules 401 and 414 on a whole request: its Content-Type lines,
 -- each with a \n behind it, a \0, the body
 local function request(f)
   return function(s)
@@ -119,14 +89,12 @@ end
 local function headed(f) return asked(f, 4) end
 
 local ask = {
-  rule_403 = request(det.detect_upload_obfuscation),
-  rule_404 = request(det.detect_php_webshell_body),
-  rule_405 = request(det.detect_script_obfuscation),
-  rule_412 = request(det.detect_polyglot_upload),
-  rule_417 = request(function(b, h) return det.detect_php_webshell_body(b, h, 32768) end),
-  rule_439 = request(det.detect_php_numeric_xor_obfuscation),
-  rule_401 = request(function(b, h) return det.upload_filename_kind(det.detect_upload_filename(b, h)) end),
-  rule_414 = request(function(b, h) return det.upload_archive_kind(det.detect_upload_archive_php(b, h)) end),
+  -- the kind of name in the engine's words
+  rule_401 = request(function(b, h)
+    local kind = (det.detect_upload_filename(b, h) or ""):match("^UPLOAD_FNAME:%.?([^:]+):")
+    return kind and "UPLOAD_FNAME_" .. kind:upper():gsub("%.", "_")
+  end),
+  rule_414 = request(function(b, h) return (det.detect_upload_archive_php(b, h) or ""):match("^ZIP_%u+") end),
   php_short_echo = function(s) return bit(short_echo(s)) end,
   -- detect_upload_content's own condition (rule_402 runs all of it)
   php_opener_loose = function(s)
@@ -136,22 +104,6 @@ local ask = {
   json_unescape_ascii = function(s) return hex(util.json_unescape_ascii(s)) end,
   remove_sql_comments = function(s) return hex(util.strip_sql_comments(s)) end,
   rule_402 = function(s) return det.detect_upload_content(s, FORM) or "nil" end,
-  php_short_tag = function(s) return bit(short_echo(s, true)) end,
-  -- detect_upload_content_deep's condition where chance does not count
-  php_short_tag_code = function(s)
-    return bit(short_echo(s, true) and not (binary(s) and not shell_like(s)))
-  end,
-  rule_415 = rule_415(true),
-  rule_415_files = rule_415(false),
-  rule_431 = function(s) return det.detect_php_char_pool_obfuscation(s, {}) or "nil" end,
-  rule_436 = function(s) return det.detect_php_decode_chain(s, {}) or "nil" end,
-  rule_434 = function(s) return det.detect_php_superglobal_callable(s, {}) or "nil" end,
-  -- one detector, each rule its own answer
-  rule_437 = function(s) return select(2, det.detect_php_encoded_opener(s, {})) or "nil" end,
-  rule_438 = function(s)
-    local tag = det.detect_php_encoded_opener(s, {})
-    return tag == "B64_PHP_OPENER" and tag or "nil"
-  end,
   rule_10012 = headed(det.detect_cve_woocommerce_payments),
   rule_10023 = headed(det.detect_cve_php2shell_tool),
   rule_10032 = headed(det.detect_cve_php_oversized_auth),
@@ -390,7 +342,7 @@ do
         -- a counter of its own for each request: its first hit
         answer = verdict(waf.check({ method = method, uri = uri, raw_uri = raw, args = query, body = body, headers = hdr, host = "example.gr",
           ip = ip, peer = peer, cookie = util.header_string(hdr.cookie), body_unread = is == "unread",
-          body_facts_line = line, body_facts = det.parse_body_facts(line),
+          body_facts_line = line,
           shdict = { incr = function() return nil, "not found" end, add = function() return true end } }))
       end)(s:sub(at)) return answer end
       local shadow = check()
@@ -430,10 +382,8 @@ end
 -- positive evidence: every twin was asked, with every kind of answer
 for name in pairs(ask) do
   local s = seen[name] or { n = 0, kinds = 0 }
-  local kinds = name == "rule_402" and 5 or name == "rule_434" and 6 or name == "rule_430" and 9
-    or name == "rule_432" and 8 or name == "rule_421" and 4 or name == "rule_412" and 4
-    or (name == "rule_404" or name == "rule_417") and 12 or (name == "rule_403" or name == "rule_405") and 20
-    or name:sub(1, 8) == "rule_415" and 4 or name == "rule_401" and 24 or name == "rule_414" and 8
+  local kinds = name == "rule_402" and 5
+    or name == "rule_401" and 24 or name == "rule_414" and 8
     or name == "rule_104" and 23 or (name == "rule_336" or name == "rule_612") and 4
     or name == "rule_410" and 15 or name == "rule_413" and 18 or 2
   local least = 80

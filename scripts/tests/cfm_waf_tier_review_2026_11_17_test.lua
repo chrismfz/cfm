@@ -64,8 +64,8 @@ local function run(o)
 end
 local function show(r) return r.reason .. "/" .. tostring(r.action) .. " id=" .. tostring(r.rule_id) end
 
--- What cfm-edge's engine finds: 301, 303 and 307 have no Lua (what they match, 701's numbers and
--- 601's beacon: edge-native/0011-waf-query-body-rules).
+-- What cfm-edge's engine finds: 301, 303, 307, 416 and 438 have no Lua (what they match:
+-- edge-native/0011-waf-query-body-rules and 0012-waf-body-rules).
 dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
   local list, text = {}, q.query .. "&" .. q.body
   if q.query:find("union%20select", 1, true) then list[#list + 1] = { 301, "SQLI" } end
@@ -73,6 +73,8 @@ dofile("scripts/tests/waf_engine_stub.lua").says(function(q)
   elseif text:find("constructor", 1, true) then list[#list + 1] = { 303, "JS_PROTO_CONSTRUCTOR" } end
   if q.body:find("<!DOCTYPE svg", 1, true) then list[#list + 1] = { 307, "XXE_PUBLIC" }
   elseif q.body:find("<!DOCTYPE", 1, true) then list[#list + 1] = { 307, "XXE_SYSTEM", nil, 1 } end
+  if q.body:find("^<%?php") then list[#list + 1] = { 416, "PHP_FILE" } end
+  if q.body:find("PD9waHA", 1, true) then list[#list + 1] = { 438, "B64_PHP_OPENER" } end
   return list
 end)
 
@@ -194,7 +196,7 @@ do
   check(r.rule_id == 416 and r.action == "block", "416 alone blocks: the PHPUnit sweep (" .. show(r) .. ")")
 end
 
--- 438 is armed: it blocks where it is. (332, armed too, has no Lua.)
+-- 438 is armed: it blocks where it is.
 do
   local r = run{ method = "POST", uri = "/wp-json/bricks/v1/render_element", ct = "application/json",
            body = '{"postId":"1","nonce":"x","element":{"name":"code","settings":{"code":"PD9waHAgc3lzdGVtKCRfR0VUWyJjIl0pOyA/Pg=="}}}' }
