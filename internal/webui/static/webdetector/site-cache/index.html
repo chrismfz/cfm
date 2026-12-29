@@ -36,7 +36,7 @@
             <code>private</code> by the origin.
           </div>
           <div class="callout" :class="{ warn: scMicroMode !== 'enforced' || scCacheOff }">
-            <strong>Micro tier (B).</strong> Anonymous GET/HEAD over HTTPS, for 5–300 s.
+            <strong>Micro tier (B).</strong> Anonymous GET/HEAD over HTTPS, for 5 s to 24 h.
             <template v-if="scCacheOff">This node: <strong>off</strong>
               (<code>SITE_CACHE = 0</code>, below)<span v-if="scMicroMode === 'enforced'">; with
               <code>MICRO_CACHE_ENFORCE = 1</code>, an armed micro tier is live again once it is back on</span>.</template>
@@ -150,9 +150,9 @@
               <label for="sc-micro-on">Cache</label>
               <label class="form-check"><input id="sc-micro-on" type="checkbox" v-model="scForm.microOn" /><span>anonymous pages over HTTPS (GET/HEAD through <code>location /</code>)</span></label>
               <label for="sc-micro-ttl">TTL</label>
-              <select id="sc-micro-ttl" class="input" v-model="scForm.microTTL" :disabled="!scForm.microOn">
-                <option v-for="o in scMicroTTLOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-              </select>
+              <input id="sc-micro-ttl" class="input" type="text" list="sc-micro-ttls" v-model.trim="scForm.microTTL" :disabled="!scForm.microOn" placeholder="30s" />
+              <datalist id="sc-micro-ttls"><option v-for="t in scMicroTTLs" :key="t" :value="t"></option></datalist>
+              <p class="muted form-hint">Any time from 5 s to 24 h: a number and s, m, h or d. A change of the site shows after it, or after a purge.</p>
               <label for="sc-micro-recipe">Recipe</label>
               <select id="sc-micro-recipe" class="input" v-model="scForm.microRecipe" :disabled="!scForm.microOn">
                 <option v-for="r in scMicroRecipeOptions" :key="r" :value="r">{{ scRecipeLabel(r) }}</option>
@@ -253,7 +253,7 @@
               <tr>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('host')">Vhost {{ scSortArrow('host') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('tiers')" title="Sort by which tiers are on">Static {{ scSortArrow('tiers') }}</button></th>
-                <th><button class="btn-quiet btn-sm" @click="setSCSort('ttl')" title="Sort by the micro TTL bucket">Micro {{ scSortArrow('ttl') }}</button></th>
+                <th><button class="btn-quiet btn-sm" @click="setSCSort('ttl')" title="Sort by the micro TTL">Micro {{ scSortArrow('ttl') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('gen')" title="When the cache last started over (a purge or a re-enable)">Cache since {{ scSortArrow('gen') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('updated')">Updated {{ scSortArrow('updated') }}</button></th>
                 <th><button class="btn-quiet btn-sm" @click="setSCSort('hit')" title="Strict hit ratio: HIT ÷ everything but BYPASS">HIT % {{ scSortArrow('hit') }}</button></th>

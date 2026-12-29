@@ -32,6 +32,8 @@ local function native()
     int cfm_cache_page_v1(void *r, cfm_cache_v1_t *out);
     int cfm_cache_asset_v1(void *r, cfm_cache_v1_t *out);
     int cfm_cache_answer_v1(void *r, int64_t version, const unsigned char *edge, size_t edge_len, int strip, cfm_cache_v1_t *out);
+    int cfm_cache_keep_v1(void *r, int64_t secs);
+    int cfm_cache_drop_v1(void *r);
   ]])
   local found = pcall(function()
     return ffi.C.cfm_cache_page_v1, ffi.C.cfm_cache_asset_v1, ffi.C.cfm_cache_answer_v1
@@ -75,6 +77,17 @@ function _M.asset() return ask(c_asset) end
 function _M.answer(gen, edge, strip)
   return ask(c_answer, tonumber(gen) or 0, type(edge) == "string" and edge or "", strip)
 end
+
+-- What nginx is about to store, or to replace (S3): keep, it is good for that long; drop, the old copy goes.
+-- True when done. An older cfm-edge, or a conf without cfm_cache_keep, does neither.
+local function act(name, ...)
+  local C = native()
+  if not C then return false end
+  local ok, v = pcall(function(...) return C[name](_request(), ...) end, ...)
+  return ok and v == 1
+end
+function _M.keep(secs) return act("cfm_cache_keep_v1", secs) end
+function _M.drop() return act("cfm_cache_drop_v1") end
 
 -- as the log has a reason (cfm_cache.lua note_micro_why), without a limit cfm-edge does not have
 local function token(why) return (tostring(why):gsub("[^%w_%.:%-]", "_")) end

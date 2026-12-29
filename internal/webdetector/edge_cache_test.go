@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,17 +20,31 @@ func TestEdgeCacheFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newSiteCacheStore(path)
-	rows, left := edgeCacheRows(store.PolicyFeed())
+	list := store.PolicyFeed()
+	for i := range list { // (the store tells the edge only of the last days' purges)
+		if list[i].Host == "myip.gr" {
+			list[i].Purged = []SiteCachePath{{"/shop/*", 1758585700001}, {"/shop/x%20y", 1758585700002}, {"/", 1758585700003}, {"/%CE%B1*", 1758585700004}}
+		}
+	}
+	rows, left := edgeCacheRows(list)
 	if len(left) != 0 {
 		t.Errorf("left out: %v", left)
 	}
 	feed := map[string]CachePolicyRow{}
-	for _, r := range store.PolicyFeed() {
+	for _, r := range list {
 		feed[r.Host] = r
 	}
 	var hosts bytes.Buffer
+	type ask struct{ host, path string }
+	var asks []ask
 	for _, h := range edgeParityHosts {
-		want := "none"
+		asks = append(asks, ask{h, "/x"})
+	}
+	for _, p := range []string{"/", "/shop", "/shop/", "/shop/a/b", "/shop/x y", "/shop/x", "/Shop/", "/α", "/αβ/c", ""} {
+		asks = append(asks, ask{"myip.gr", p}, ask{"www.myip.gr", p})
+	}
+	for _, a := range asks {
+		h, want := a.host, "none"
 		key, _, ok := store.PolicyFor(h)
 		if r, in := feed[key]; ok && in {
 			static, page := 0, "-"
@@ -40,9 +55,17 @@ func TestEdgeCacheFixture(t *testing.T) {
 				d, _ := parseCacheTTL(r.Micro.TTL)
 				page = fmt.Sprint(int(d.Seconds()))
 			}
-			want = fmt.Sprintf("%d %d %s", r.Generation, static, page)
+			gen := r.Generation
+			for _, p := range r.Purged {
+				raw, starts := strings.CutSuffix(p.Path, "*")
+				raw, _ = url.PathUnescape(raw)
+				if a.path == raw || starts && strings.HasPrefix(a.path, raw) {
+					gen = max(gen, p.Generation)
+				}
+			}
+			want = fmt.Sprintf("%d %d %s", gen, static, page)
 		}
-		fmt.Fprintf(&hosts, "%s\t%s\n", h, want)
+		fmt.Fprintf(&hosts, "%s\t%s\t%s\n", h, strings.ReplaceAll(url.PathEscape(a.path), "%2F", "/"), want)
 	}
 	for name, got := range map[string][]byte{
 		"site_cache.policy": edgeCacheEncode(1, 1_798_000_000, rows),
@@ -63,7 +86,7 @@ func TestEdgeCacheFixture(t *testing.T) {
 func TestEdgeCacheRows(t *testing.T) {
 	on := &CacheTierRow{On: true, TTL: "2m"}
 	rows, left := edgeCacheRows([]CachePolicyRow{
-		{Host: "a.test", Generation: 5, Static: on, Micro: on, StrictCookies: true, AuthCookies: []string{"cart[id]"}, TrackingCookies: []string{"foo*"}},
+		{Host: "a.test", Generation: 5, Static: on, Micro: on, StrictCookies: true, AuthCookies: []string{"cart[id]"}, TrackingCookies: []string{"foo*"}, Purged: []SiteCachePath{{"/x/*", 6}}},
 		{Host: "b.test", Generation: 6, Micro: &CacheTierRow{On: true}},
 		{Host: "c.test", Generation: 7, Micro: &CacheTierRow{On: true, TTL: "9999999999d"}},
 		{Host: "nl.test", Generation: 8, Static: on, Micro: on, AuthCookies: []string{"a\nh evil.test 1 1 5 0"}},
@@ -71,7 +94,7 @@ func TestEdgeCacheRows(t *testing.T) {
 		{Host: "x.test:80", Static: on},
 		{Host: "a.test", Generation: 10, Static: on},
 	})
-	want := "h a.test 5 1 120 1\na cart[id]\nt foo*\nh b.test 6 0 0 0\nh c.test 7 0 9223372036 0\nh nl.test 8 0 - 0\nend 4\n"
+	want := "h a.test 5 1 120 1\na cart[id]\nt foo*\np 6 /x/*\nh b.test 6 0 0 0\nh c.test 7 0 9223372036 0\nh nl.test 8 0 - 0\nend 4\n"
 	if string(rows) != want {
 		t.Errorf("rows:\n%s", rows)
 	}

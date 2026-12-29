@@ -68,7 +68,7 @@ Caching is bypass-by-default. What is never cached, whatever a policy says
 | Knob | Default | Effect |
 |---|---|---|
 | `SITE_CACHE` | `1` | The node-wide kill switch. It is not an opt-in: the per-vhost store arms vhosts. `0` stops caching, stamping and the stats push on this node within about 15 s, and leaves every policy as it is. While it is `0` the edge also stops reading the policy feed (see §8 before turning it back on). |
-| `MICRO_CACHE_ENFORCE` | `1` | The Tier B kill switch (the default was `0` until 2026-09-23). `1` serves armed, anonymous, cacheable responses from the micro buckets; `0` is a dry run on this node, and leaves every policy as it is. Arming a vhost's micro tier is the opt-in (§7). |
+| `MICRO_CACHE_ENFORCE` | `1` | The Tier B kill switch (the default was `0` until 2026-09-23). `1` serves armed, anonymous, cacheable responses from the micro tier; `0` is a dry run on this node, and leaves every policy as it is. Arming a vhost's micro tier is the opt-in (§7). |
 | `SITE_CACHE_NATIVE` | `0` | Who applies the rules: the edge's Lua (`0`; cfm-edge's own answers are compared with it, `edge_health` `native-cache`), or cfm-edge (`1`), and then a purge or a changed policy is at the edge in ~2 s. No policy changes with it. |
 | `SITE_CACHE_STORE_PATH` | `/var/lib/cfm/webdetector_site_cache.json` | The per-vhost policy store (file mode 0600). |
 
@@ -100,7 +100,7 @@ Three ways to manage policies:
 - the cfm-admin **Site cache** page (Policy), which also has recipes,
   the debug-stamp command for one URL, and the hit counts;
 - the admin CLI `cfm webtop site-cache …` (alias `cache`), which can also set
-  a custom micro TTL (it snaps to a bucket) and the static TTL label;
+  a custom micro TTL (5 s to 24 h) and the static TTL label;
 - the API at `/api/v1/site-cache/*`.
 
 A scoped cPanel token manages its own vhosts through the page or the API.
@@ -108,7 +108,7 @@ Purge all is admin only.
 
 ```bash
 cfm webtop site-cache set shop.example --static static_lean            # Tier A
-cfm webtop site-cache set shop.example --micro micro_safe --micro-ttl 5s   # Tier B (5 s bucket)
+cfm webtop site-cache set shop.example --micro micro_safe --micro-ttl 5s   # Tier B (5 s; any up to 24h)
 cfm webtop site-cache set '*.example.com' --static static_lean          # every sub-host (not example.com itself)
 cfm webtop site-cache off tenant.example.com    # opt-out: never cached, even under the armed wildcard
 cfm webtop site-cache remove tenant.example.com # delete the policy (the host follows the wildcard again)
@@ -310,14 +310,22 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
 
 ```bash
 cfm webtop site-cache purge shop.example    # one policy key (a wildcard purges all its sub-hosts)
+cfm webtop site-cache purge shop.example /news/        # one path, with any query
+cfm webtop site-cache purge shop.example '/shop/*'     # all that starts with it (quote the *)
 cfm webtop site-cache purge --all           # every vhost (admin only)
 ```
 
 - A purge issues a new **generation**, which is part of every cache key, so
   the old objects become unreachable.
-- Each edge worker picks the new generation up on its next feed poll, within
+- With `SITE_CACHE_NATIVE = 1` it is at the edge in about 2 s. With `0`,
+  each edge worker picks the new generation up on its next feed poll, within
   about 60 s. Until then that worker can still serve old objects. While
   `SITE_CACHE = 0` there is no poll at all (see §8).
+- **A path** is as the browser asks for it (a URL works too); its query does not count.
+  `/news` and `/news/` are two paths. The front page is `/`, and `/*` is the whole site. A purge
+  of a path takes that page and nothing that also shows its content (a home page, a category): purge
+  those too, or the site.
+- Another micro TTL purges too: a stored page keeps the one it was stored with.
 - Old objects stay on disk until they age out (`inactive`) or LRU evicts them.
 - A purge covers one policy key. A host that goes back under a covering
   wildcard serves the wildcard's objects; purge the wildcard to clear those.
@@ -396,13 +404,13 @@ wildcard too (§6).
 | Change | Reaches the edge |
 |---|---|
 | `SITE_CACHE` / `MICRO_CACHE_ENFORCE` (save `detectors.conf`) | ~15 s (~5 s for the daemon, then ~10 s for the edge), no reload |
-| Policy set / off / remove / purge | ≤ ~60 s per worker (next feed poll), or at once with an edge reload. There is no poll while `SITE_CACHE = 0`. |
+| Policy set / off / remove / purge | ~2 s with `SITE_CACHE_NATIVE = 1`; else ≤ ~60 s per worker (next feed poll), or at once with an edge reload. There is no poll while `SITE_CACHE = 0`. |
 | Stats | pushed ~every 60 s |
 
 ## 10. Disk and housekeeping
 
 - **Where the caches live.** Under `/var/cache/nginx`: `cfm_static` (10 GB,
-  `inactive=7d`) and `cfm_micro_{5,10,30,60,90,120,300}s` (512 MB to 1 GB each). The retired `cfm_micro_1s` and `cfm_micro_2s` dirs of an older install are left in place (no conf uses them; `rm -rf` them once every edge runs the new conf). Downgrading cfm below 2026-11-20 needs the older edge conf back too (the package deploys it when its `-t` passes): the older Lua still routes a stored 1 s / 2 s or empty micro TTL to `@cfm_micro_1s`, which the new conf no longer has (a 500 for that vhost's anonymous visitors).
+  `inactive=7d`) and `cfm_micro_{60,300,3600,86400}s` (2 to 3 GB at most each; a page is in the first its lifetime fits). The retired `cfm_micro_{1,2,5,10,30,90,120}s` dirs of an older install are left in place (no conf uses them; `rm -rf` them once every edge runs the new conf). Downgrading cfm below 2026-11-20 needs the older edge conf back too (the package deploys it when its `-t` passes): the older Lua still routes a stored 1 s / 2 s or empty micro TTL to `@cfm_micro_1s`, which the new conf no longer has (a 500 for that vhost's anonymous visitors). The same holds below 2026-12-29 (`@cfm_micro_5s` to `_120s`).
   The daemon creates them on start and the installers and packages create them
   before any `-t`, owned `root:cfm`.
 - **Disk rails.** They bound how much the cache can write; they do not make
@@ -492,9 +500,7 @@ entry stays held.
 Tell them apart by how often each key repeats. A request holds an entry for
 for about `proxy_read_timeout` (600 s) at most (longer only if the origin
 or the client trickles bytes slower than the timeouts), so a slow-origin key repeats at
-most about 600 / `inactive` + 1 times: 11 in the 5 s and 10 s zones, 6 in
-the 30 s zone, 4 in the 60 s and 90 s zones, 3 in the 120 s zone, 2 in the
-300 s zone.
+most about 600 / `inactive` + 1 times: 6 in the 60 s zone, 2 in the 300 s zone, 1 in the others.
 
 ```bash
 L=/var/log/cfm-edge/error.log
@@ -510,7 +516,7 @@ To map one key to its URL, hash the micro key for a candidate URL from the
 access log and compare: `printf '%s' 'g<gen>|sc1|<server_addr>|https|https://<host><uri>' | md5sum`.
 `<server_addr>` is the address in the access log's `dst=` without the port.
 Read `<gen>` from the `KEY:` line of any stored file of the same vhost
-(`grep -ar 'https://<host>/' /var/cache/nginx/cfm_micro_5s | grep -a KEY: | head -1`).
+(`grep -ar 'https://<host>/' /var/cache/nginx/cfm_micro_60s | grep -a KEY: | head -1`).
 It is `t<n>` for a visitor and `ct<n>` for a crawler. A held key usually has
 no file on disk, because its fetch has not finished.
 
@@ -519,11 +525,9 @@ a key repeats past the bound above, or when it comes with `exited on signal`.
 Otherwise report it as the vhost whose origin is slow (the third command)
 and look at that account (LVE faults, the clients behind the MISSes).
 
-Don't silence it by raising the micro zones' `inactive` above
-`proxy_read_timeout`: the uncacheable mark (420 s) must outlast every micro
-`inactive`, and `check_site_cache_config.sh` pins that margin (design,
-the "remembers an uncacheable key" row). Raising it would
-also let a stale page be served longer on a failing origin (design, the
+Don't silence it by raising a micro zone's `inactive`:
+`check_site_cache_config.sh` keeps it within twice the zone's longest lifetime (design §5.4). Raising it
+would let a stale page be served longer on a failing origin (design, the
 `use_stale` row).
 
 Measured on orion, 2026-12-17 01:27-01:34: 1326 lines and 386 keys. 381 of

@@ -65,7 +65,7 @@ check(type(entries) == "table" and #entries > 0, "fixture feed has entries")
 
 -- Every field of the feed is one cfm_cache.lua knows (rebuild_cache keeps
 -- the tiers as tables; on/ttl decide, recipe labels the debug header).
-local KNOWN = { host = true, gen = true, static = true, micro = true, strict_cookies = true, auth_cookies = true, tracking_cookies = true }
+local KNOWN = { host = true, gen = true, static = true, micro = true, strict_cookies = true, auth_cookies = true, tracking_cookies = true, purged = true }
 local KNOWN_TIER = { on = true, recipe = true, ttl = true }
 for _, e in ipairs(entries) do
   for k, v in pairs(e) do

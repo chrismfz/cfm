@@ -25,13 +25,15 @@
 //                                                  (also under a broader armed wildcard)
 //   POST /api/v1/site-cache/remove?host=         — DELETE a vhost's policy (the host
 //                                                  then follows a covering *.suffix)
-//   POST /api/v1/site-cache/purge?host= | ?all=1 — bump generation (all=admin)
+//   POST /api/v1/site-cache/purge?host=[&path=] | ?all=1 — bump generation (all=admin);
+//                                                  path: one path, or /start/*
 //   GET  /api/v1/site-cache/stats[?host=]        — per-vhost cache verdict counts
 //                                                  (site_cache_stats.go)
 
 package webdetector
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -240,6 +242,7 @@ func (e *Engine) handleSiteCacheRemove(w http.ResponseWriter, r *http.Request) {
 }
 
 // POST /api/v1/site-cache/purge?host=<host>   (per-vhost; admin or owning scoped)
+// POST /api/v1/site-cache/purge?host=<host>&path=</a/page | /a/* | a URL of the vhost>
 // POST /api/v1/site-cache/purge?all=1         (global; admin only)
 func (e *Engine) handleSiteCachePurge(w http.ResponseWriter, r *http.Request) {
 	if e == nil {
@@ -271,6 +274,30 @@ func (e *Engine) handleSiteCachePurge(w http.ResponseWriter, r *http.Request) {
 		logSiteCacheAudit(r, "purge", host, "denied", "host not in scope")
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "host not in scope"})
 		return
+	}
+	// (present but empty is a mistake, not the whole site)
+	if q := r.URL.Query(); q.Has("path") {
+		path, all, err := siteCachePurgePath(host, q.Get("path"))
+		if err != nil {
+			logSiteCacheAudit(r, "purge", host, "rejected", "path: "+err.Error())
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path: " + err.Error()})
+			return
+		}
+		if !all {
+			entry, ok := e.SiteCachePurgePath(host, path)
+			if !ok {
+				logSiteCacheAudit(r, "purge", host, "notfound", "")
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": e.siteCacheNoPolicyMsg(host)})
+				return
+			}
+			gen, what := entry.Generation, "" // too many paths: the site was purged
+			if n := len(entry.Purged); n > 0 {
+				gen, what = entry.Purged[n-1].Generation, path
+			}
+			logSiteCacheAudit(r, "purge", entry.Host, "ok", fmt.Sprintf("gen=%d path=%s", gen, siteCacheAuditClip(cmp.Or(what, "(all)"), 200)))
+			writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "generation": gen, "path": what})
+			return
+		}
 	}
 	entry, ok := e.SiteCachePurge(host)
 	if !ok {

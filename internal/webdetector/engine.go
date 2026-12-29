@@ -5408,6 +5408,14 @@ func (e *Engine) SiteCachePurge(host string) (SiteCacheEntry, bool) {
 	return e.siteCache.Purge(host)
 }
 
+// SiteCachePurgePath: path in the form siteCachePurgePath gives.
+func (e *Engine) SiteCachePurgePath(host, path string) (SiteCacheEntry, bool) {
+	if e == nil || e.siteCache == nil {
+		return SiteCacheEntry{}, false
+	}
+	return e.siteCache.PurgePath(host, path)
+}
+
 func (e *Engine) SiteCachePurgeAll() int {
 	if e == nil || e.siteCache == nil {
 		return 0
