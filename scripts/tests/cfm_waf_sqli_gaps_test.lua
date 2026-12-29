@@ -6,7 +6,6 @@
 --   * `/*!NNNNN…*/` content (run by MySQL) was deleted with the comment;
 --   * `' order by 3--`, `procedure analyse(`, `') and ('x'='x`, `1 and 1=1`,
 --     `utl_inaddr.get_host_address(` (rule 301);
---   * `${@var_dump(md5(31337))}` (rule 332).
 
 _G.ngx = {
   now           = function() return 1000 end,
@@ -123,7 +122,10 @@ do
   check(select(2, waf.check(get(q))) == "WAF_SQLI_UNION_VARIANT", "the same request fires 319 alone")
   local q2 = "id=1%27+union+all+select+1--+&x=file_put_contents(%27a.php%27,%27%3C?php+eval($_POST[1]);%27)"
   set_only({ rule_php_code_args = "block", rule_sqli_union_variant = "block" })
+  local engine = dofile("scripts/tests/waf_engine_stub.lua")
+  engine.says({ { 332, "OPEN" } }) -- it has no Lua
   hit, reason, _, action, _, id = waf.check(get(q2))
+  engine.says({})
   check(hit == true and id == 332 and tostring(reason):sub(1, 7) == "WAF_RCE",
     "332 + 319: the armed 332 keeps the headline (got " .. tostring(reason) .. " " .. tostring(id) .. ")")
   set_only({ rule_sqli_union_variant = "block" })
@@ -162,15 +164,6 @@ clean("q=procedure+analysis",                       "prose: procedure analysis")
 clean("q=x+and+(%27a%27%3D%27a%27)",                "tautology with no value break before `and`")
 clean("q=mysql+procedure+analyse(+)+syntax",        "prose: procedure analyse( with no value break")
 clean("q=/*+a+comment+*/hello",                     "a plain block comment")
-
--- ── Rule 332: the var_dump(md5(N)) probe ────────────────────────────────────
-check(det.detect_php_code_args("language=%24%7B%40var_dump(md5(631881373))%7D%3B") == "VAR_DUMP_MD5",
-      "332: ${@var_dump(md5(N))};")
-check(det.detect_php_code_args("x=var_dump+(+md5(+31337+)+)") == "VAR_DUMP_MD5", "332: spaced")
-check(det.detect_php_code_args("q=var_dump+tutorial") == nil, "332: the word var_dump")
-check(det.detect_php_code_args("q=var_dump(md5(%24x))") == nil, "332: md5 of a variable is not the probe")
-check(det.detect_php_code_args("q=md5(123)") == nil, "332: md5 alone")
-check(det.detect_php_code_args("q=php+var_dump(md5(123))") == nil, "332: a forum search with a small number")
 
 if fails > 0 then
   io.stderr:write("\n" .. fails .. " check(s) failed in cfm_waf_sqli_gaps_test.lua\n")

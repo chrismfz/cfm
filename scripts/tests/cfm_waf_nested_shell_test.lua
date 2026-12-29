@@ -1,6 +1,5 @@
--- Rules 338 (rule_b64_nested) and 339 (rule_cmd_payload_shell_redirect), both
--- logonly: a payload under a second base64 layer, and a shell redirection in
--- the query. The PHP in the bodies only prints a word.
+-- Rule 338 (rule_b64_nested), logonly: a payload under a second base64 layer.
+-- The PHP in the bodies only prints a word.
 
 local B64 = dofile("scripts/tests/cfm_b64.lua")
 _G.ngx = {
@@ -87,23 +86,9 @@ clean(338, { body = "data=" .. enc("data:image/png;base64," .. inner) }, "a data
 clean(338, { body = "token=" .. ("a1B2"):rep(40) }, "a long token")
 clean(338, { body = "comment=" .. enc("see " .. php .. " for the code, it is long enough to read") }, "prose")
 
--- ── 339 ─────────────────────────────────────────────────────────────────────
-local OUT, NUL = "WAF_CMD_PAYLOAD:PAY_REDIR_STDOUT", "WAF_CMD_PAYLOAD:PAY_REDIR_NULL"
-fires(339, { args = "c=id%202%3E%261" }, OUT, "encoded")
-fires(339, { args = "c=id+2>%261" }, OUT, "`+` and a raw >")
-fires(339, { args = "c=id;ls%202%3E&1" }, OUT, "a raw &")
-fires(339, { args = "q=find%20.%20-name%20x%202%3E%2Fdev%2Fnull" }, NUL, "to /dev/null")
-fires(339, { args = "q=ls+2>+/dev/null" }, NUL, "a blank after the >")
-fires(339, { args = "pad=" .. ("x"):rep(3000) .. "&c=id%202%3E%261" }, OUT, "behind 3 KB of padding")
-clean(339, { args = "q=price%202%3E1" }, "a comparison")
-clean(339, { args = "q=12%3E%261" }, "a number ending in 2")
-clean(339, { args = "q=2%3E%2610" }, "another number after the &")
-clean(339, { args = "q=2%3E%2Fdev%2Fnullable" }, "a longer word")
-clean(339, { body = "comment=" .. enc("run it with 2>&1 to see the errors") }, "a comment: the query only")
-
 check(waf.get_config().rule_b64_nested == "logonly", "338 ships logonly")
 check(waf.get_config().rule_cmd_payload_shell_redirect == "logonly", "339 ships logonly")
-check(det.detect_b64_nested("post", nil, nil, nil) == nil and det.detect_query_shell_redirect(nil) == nil, "nil inputs are clean")
+check(det.detect_b64_nested("post", nil, nil, nil) == nil, "nil inputs are clean")
 
 -- The worst bodies the edge hands them stay cheap (a loose bound: CI is slow).
 for name, b in pairs({

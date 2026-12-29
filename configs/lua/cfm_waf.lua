@@ -33,7 +33,6 @@ local lower         = util.lower
 local cap           = util.cap
 local normalize     = util.normalize
 local scan_str      = util.scan_str
-local strip_data_uri = util.strip_data_uri
 local header_string = util.header_string
 local is_known_legit_php_upload_endpoint = util.is_known_legit_php_upload_endpoint
 local is_php_hostile_asset_upload = util.is_php_hostile_asset_upload
@@ -62,7 +61,7 @@ local CFG = {
   -- rule_traversal (101): ../, null bytes, basic traversal markers
                                        -- (signal-confirmed: encoded forms, null bytes,
                                        --  multi-hop, or single ../ paired with a
-                                       --  sensitive sink — see detect_traversal).
+                                       --  sensitive sink).
                                        -- Promoted challenge→block 2026-09-05 after a
                                        -- clean 6-server FP review: 11 507 hits/7 d,
                                        -- 0 from GR, every sampled hit a scanner
@@ -173,11 +172,10 @@ local CFG = {
   -- ── Audit / payload rules ─────────────────────────────────────────────────
   -- rule_cmd_params (310): suspicious parameter keys: exec= passthru= shell_exec= eval= assert= system= cmd= command=. Block since 2026-12-27 (scanners only, 0 GR/CY); ban held (HoldAutoblock, RULE_310 = 0), recorded late
                                          -- (cmd=/system=/command= are now value-aware: fires only
-                                         --  when value contains shell metachars or known shell tokens —
-                                         --  see detect_cmd_param_key in cfm_waf_detectors.lua)
+                                         --  when value contains shell metachars or known shell tokens)
   rule_cmd_payload      = "challenge_v2", -- fallback/default mode for payload-y separators/tokens in args
                                        -- (every emitted tag has an explicit override below; this value
-                                       --  is the safety net for any new tag added to detect_cmd_payload)
+                                       --  is the safety net for a tag without one)
   -- rule_debug_toggles (801): xdebug, trace, debug, stacktrace
                                        -- (promoted from logonly: narrow value-equality match —
                                        --  debug=1|true, trace=1|true, etc. — 0 hits in 6 weeks;
@@ -368,7 +366,7 @@ local CFG = {
   -- ── Phase 2 — post-exploitation / RCE markers (logonly rollout) ───────────
   -- Sources: docs/waf.md "Detector phases" §Phase 2 (R2/R3/R4). All three
   -- emit family WAF_RCE so they share high-risk post-clearance routing.
-  -- C1 (Log4Shell) is NOT here — already covered by detect_rce (rule 320).
+  -- C1 (Log4Shell) is NOT here — already covered by rule 320.
   -- rule_persistence (323): crontab -e, /etc/cron.d/, [Unit] ExecStart= …
                                         -- (post-exploit; never appears in legitimate HTTP)
   -- rule_rootkit_artifacts (324): LD_PRELOAD=, /etc/ld.so.preload, insmod /tmp/
@@ -526,8 +524,7 @@ local CFG = {
   -- Body scan budget, keyed by request Content-Type. The merged args+body
   -- string fed to the body-aware rules (sqli, php wrappers, ssrf, js proto,
   -- log4shell, superglobal, c2, php object injection … via get_norm_ab()
-  -- below; traversal 101, rce 320 and xss 302 read scan_str, the URI and
-  -- query only, never the body) is capped, body side, to the entry
+  -- below) is capped, body side, to the entry
   -- that matches the request's Content-Type. cap() enforces the byte
   -- ceiling per call, so a single huge body cannot starve the worker —
   -- work scales with the budget, not the request size.
@@ -546,14 +543,14 @@ local CFG = {
   },
 
   -- Legacy fallback scan cap. Used by the args-only / body-only callsites
-  -- without request-headers context (get_norm_args, get_body_lc, and body
+  -- without request-headers context (get_body_lc, and body
   -- detectors invoked outside the engine's hot path). Body-aware rules in the
   -- engine prefer body_scan_budget above via util.body_budget(headers); the
   -- URI+query surface (scan_str) uses uri_scan_len below.
   max_scan_len      = 2048,
 
   -- Request-line (URI + query string) scan budget for scan_str() — the surface
-  -- shared by traversal/rce/xss/sqli. Capped PER SIDE (uri and query each) so a
+  -- shared by the SQLi rules and the RCE-marker ones. Capped PER SIDE (uri and query each) so a
   -- long path can't evict the query scan and query padding can't push a payload
   -- past the cap before any detector runs (audit F30). Set to the urlencoded
   -- POST-body budget: these same detectors already scan bodies to that depth, so
@@ -610,8 +607,9 @@ local CFG = {
   -- disagreement is logged kind=waf_parity. "lua": this file alone.
   -- NATIVE: stage 3 since 2026-12-28 (all 133 rules at native on the 8 nodes that night).
   -- 427, 428, 441 to 443 and 614 were made for the engine and have no Lua: "lua" switches them off.
-  -- The Lua of 104, 336, 410, 413, 602 and 612 is gone (2026-12-29, native_req.ALONE,
-  -- edge-native/0008-waf-request-rules): the engine decides them whatever is written here.
+  -- The Lua of native_req.ALONE's rules is gone (since 2026-12-29; edge-native/0008 and 0010):
+  -- the engine decides them whatever is written here, and reads as far as it ships to read,
+  -- whatever max_scan_len and uri_scan_len say.
   -- What stays the Lua's of a rule at "native": the gates that only the host can answer (the
   -- RULES of cfm_waf_native_request.lua; 415's two waivers, so its hits are the Lua's), the
   -- order, modes, excludes and bans. 426 reads each uploaded file whole: past the first 32 KB
@@ -1533,7 +1531,7 @@ end
 
 -- Of NATIVE_ALONE, by a hit's kind: the rules that look for the same, and read the start of a
 -- body
-local OWNERS = { SQL = { 301, 309, 319, 334 }, LOOKUP = { 328 }, READ = { 305, 307, 701 } }
+local OWNERS = { SQL = { 301, 309, 319 }, LOOKUP = { 328 }, READ = { 305, 307, 701 } }
 for _, kind in ipairs({ "SHELL", "PERSIST", "FETCH", "MINER" }) do OWNERS[kind] = { 322, 323, 324, 325, 327 } end
 local IN_B64 = { 304, 338 }
 local ALONE_FAMILY = { [427] = "WAF_PADDED:", [428] = "WAF_PADDED:" }
@@ -1571,8 +1569,8 @@ local function check_impl(ctx, st)
   current.headers = nil
   local body    = ctx.body    or ""
   local cookie  = ctx.cookie  or ""
-  -- The RAW $request_uri (undecoded, dot segments intact) — only rule 103
-  -- reads it. nil when the caller does not pass it (the panel gate).
+  -- The RAW $request_uri (undecoded, dot segments intact), which rule 103
+  -- and some of the CVE rules read. nil when the caller does not pass it (the panel gate).
   local raw_uri = ctx.raw_uri
   -- skip_rule_ids: optional set { [rule_id] = true } of IDs to suppress.
   -- Populated by cfm.lua from the per-vhost waf-excludes snapshot when the
@@ -1622,10 +1620,10 @@ local function check_impl(ctx, st)
   local php_hostile_asset_upload = is_php_hostile_asset_upload(uri, args)
 
   -- Pre-computed normalized scan strings, lazily initialised on first use.
-  -- scan_str(uri,args) is shared by traversal/rce/xss/sqli (4 rules).
+  -- scan_str(uri,args) is shared by the SQLi rules and the RCE-marker ones.
   -- norm_args_body is shared by php_wrappers/ssrf/js_proto (3 rules).
   -- Without this, each rule independently calls normalize()+url_decode twice.
-  local _scan_ua, _scan_ua_nodata, _norm_ab, _norm_args, _norm_args_wide, _body_lc, _norm_body
+  local _scan_ua, _norm_ab, _body_lc, _norm_body
   -- Comment-stripped SQLi scan pair (sc, scw), memoized PER SURFACE so the
   -- three SQLi rules share one strip_sql_comments + '+'-collapse pass instead
   -- of recomputing it each (uri+args and args+body surfaces) — audit F30b.
@@ -1634,52 +1632,6 @@ local function check_impl(ctx, st)
   local function get_scan_ua()
     if not _scan_ua then _scan_ua = scan_str(uri, args) end
     return _scan_ua
-  end
-
-  -- Same URI+args scan surface, but with an embedded `data:` URI in the PATH
-  -- truncated at the scheme (strip_data_uri). Used ONLY by XSS (302): a data:
-  -- payload's inline on…=/<script (incl. slashless/empty-mime data: URIs the
-  -- detector's own uri_is_data_uri_path guard doesn't cover) would false-positive
-  -- reflected-XSS. RCE (320) deliberately scans the RAW surface instead — its
-  -- structural markers (${jndi:…}, ;wget/;curl) must stay full-surface so a data:
-  -- prefix can't smuggle them past a block-tier rule, and its lone base64 FP is
-  -- already paren-anchored + inline-gated. Structural rules (traversal/long-path)
-  -- likewise keep get_scan_ua() (the RAW uri) so a data:-prefixed ../ can't slip.
-  local function get_scan_ua_nodata()
-    if not _scan_ua_nodata then
-      local u = strip_data_uri(uri)
-      -- No data: URI in the path (the overwhelming common case) → the stripped
-      -- surface is byte-identical to the raw one, so reuse the memoized
-      -- get_scan_ua() instead of paying a second normalize pass per request.
-      if u == uri then
-        _scan_ua_nodata = get_scan_ua()
-      else
-        _scan_ua_nodata = scan_str(u, args)
-      end
-    end
-    return _scan_ua_nodata
-  end
-
-  -- args-only normalize, shared by cmd_param_key/cmd_payload/debug_toggles/
-  -- php_serialize (audit F58) — each used to recompute it per request.
-  -- Must use CFG.max_scan_len (the detectors' cap), which is the SAME CFG object
-  -- passed to det.init, so the memoized string is byte-identical to theirs.
-  local function get_norm_args()
-    if not _norm_args then _norm_args = normalize(cap(args or "", CFG.max_scan_len)) end
-    return _norm_args
-  end
-  -- The same, to the request-line budget (uri_scan_len): for a rule whose
-  -- payload query padding would otherwise push past max_scan_len (306).
-  local function get_norm_args_wide()
-    if not _norm_args_wide then
-      if #(args or "") <= CFG.max_scan_len then _norm_args_wide = get_norm_args()
-      else
-        local n = util.uri_scan_cap()
-        if n <= CFG.max_scan_len then _norm_args_wide = get_norm_args()  -- never narrower
-        else _norm_args_wide = normalize(cap(args, n)) end
-      end
-    end
-    return _norm_args_wide
   end
 
   -- lower(cap(body,max_scan_len)), shared by the five RCE-marker detectors
@@ -2099,51 +2051,39 @@ local function check_impl(ctx, st)
   end
 
   -- ── 1) Bad User-Agent (scored) ──────────────────────────────────────────
-  do
+  if said[201] then -- cfm-edge's engine alone (native_req.ALONE); its score is over the threshold
     local mode = rule_mode(CFG.rule_bad_ua, "logonly")
-    if mode ~= "disabled" and not spare[201] then
-      local score, tag
-      if said[201] then
-        tag, score = said[201]:match("^(.*):score=(%d+)$")
-        score = tonumber(score)
-      else
-        score, tag = det.detect_bad_ua_scored(headers, uri, method, args)
+    if mode ~= "disabled" then
+      local tag, score = said[201]:match("^(.*):score=(%d+)$")
+      score = tonumber(score)
+      -- 99: a scanner's own name or a client that cannot be. A challenge
+      -- has no security value for these hits, so challenge-tier rule 201
+      -- promotes this hit only to block. Keep an explicit logonly override
+      -- audit-only, and preserve an explicit block override for all scores.
+      -- The same for a secret's path (URI_ENV, URI_GIT, a configuration or
+      -- backup file) asked for with an empty User-Agent or a script's: ~9,300
+      -- requests in the logs of 8 nodes, no visitor (ledger, 2026-12-28).
+      -- Not on a panel's own ports or paths: there a script fetches a backup
+      -- (/cpsess<N>/getsqlbackup/), as 104 knows.
+      local action = mode
+      local secret = tag:find("URI_", 1, true) and not ctx.body_unread
+        and not uri:find("^/cpsess%d+/") and not uri:find("^/get%l*backup/")
+      if (score >= 99 or secret) and mode ~= "logonly" then
+        action = "block"
       end
-      local threshold = tonumber(CFG.bad_ua_min_score) or 4
-      -- NATIVE: stage 3 (CFG.native_source[201]), cfm_waf_native_request.lua.
-      st[201] = false
-      if score >= threshold then
-        st[201], st.twin_hit = tag .. ":score=" .. score, true
-        -- score >= 99 is reserved by detect_bad_ua_scored() for deterministic,
-        -- high-confidence scanner / synthetic-client identities. A challenge
-        -- has no security value for these hits, so challenge-tier rule 201
-        -- promotes this hit only to block. Keep an explicit logonly override
-        -- audit-only, and preserve an explicit block override for all scores.
-        -- The same for a secret's path (URI_ENV, URI_GIT, a configuration or
-        -- backup file) asked for with an empty User-Agent or a script's: ~9,300
-        -- requests in the logs of 8 nodes, no visitor (ledger, 2026-12-28).
-        -- Not on a panel's own ports or paths: there a script fetches a backup
-        -- (/cpsess<N>/getsqlbackup/), as 104 knows.
-        local action = mode
-        local secret = tag:find("URI_", 1, true) and not ctx.body_unread
-          and not uri:find("^/cpsess%d+/") and not uri:find("^/get%l*backup/")
-        if (score >= 99 or secret) and mode ~= "logonly" then
-          action = "block"
-        end
-        local ttl = (action == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        local reason = "WAF_BAD_UA:" .. tag .. ":score=" .. score
-        -- A block is recorded late (before traversal, see "Bad UA block,
-        -- deferred" below): WAF_BAD_UA has no block-tier rule, so its
-        -- autoblock is not armed, and as the first block hit it owned the
-        -- headline and `goto done` skipped the armed families. `sqlmap` with
-        -- a SQLi payload lost the 6h ban and the alert; a CVE probe from
-        -- nuclei lost the WAF/CVE alert.
-        if action == "block" then
-          -- a secret's path waits longer: 104 (late too) names what was asked for
-          st.bad_ua = { reason = reason, ttl = ttl, last = score < 99 and mode ~= "block" }
-        else
-          record(reason, ttl, action, RULE_IDS.rule_bad_ua)
-        end
+      local ttl = (action == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      local reason = "WAF_BAD_UA:" .. said[201]
+      -- A block is recorded late (before traversal, see "Bad UA block,
+      -- deferred" below): WAF_BAD_UA has no block-tier rule, so its
+      -- autoblock is not armed, and as the first block hit it owned the
+      -- headline and `goto done` skipped the armed families. `sqlmap` with
+      -- a SQLi payload lost the 6h ban and the alert; a CVE probe from
+      -- nuclei lost the WAF/CVE alert.
+      if action == "block" then
+        -- a secret's path waits longer: 104 (late too) names what was asked for
+        st.bad_ua = { reason = reason, ttl = ttl, last = score < 99 and mode ~= "block" }
+      else
+        record(reason, ttl, action, RULE_IDS.rule_bad_ua)
       end
     end
   end
@@ -2152,51 +2092,24 @@ local function check_impl(ctx, st)
   -- Block, ban held (the addresses are Tor exits), so recorded behind the armed
   -- families. A family of its own: a block rule in WAF_BAD_UA would arm the ban
   -- of 201's own blocks.
-  do
+  if said[202] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_ua_quoted, "logonly")
-    if mode ~= "disabled" and not spare[202] then
-      local tag = said[202]
-      if tag == nil then tag = det.detect_quoted_ua(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[202]), cfm_waf_native_request.lua.
-      st[202] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_UA_QUOTED:" .. tag, ttl, mode, RULE_IDS.rule_ua_quoted) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_UA_QUOTED:" .. said[202], ttl, mode, RULE_IDS.rule_ua_quoted) then goto done end
   end
 
   -- ── 2) Header vulnerabilities (httpoxy / CVE-2025-24813) ─────────────────
-  do
+  if said[603] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_header_vulns, "logonly")
-    if mode ~= "disabled" and not spare[603] then
-      local tag = said[603]
-      if tag == nil then tag = det.detect_header_vulns(headers, uri, method) end
-      -- NATIVE: stage 3 (CFG.native_source[603]), cfm_waf_native_request.lua.
-      st[603] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_HEADER_VULN:" .. tag, ttl, mode, RULE_IDS.rule_header_vulns) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_HEADER_VULN:" .. said[603], ttl, mode, RULE_IDS.rule_header_vulns) then goto done end
   end
 
   -- ── 3) Proxy header SQLi / injection ─────────────────────────────────────
-  do
+  if said[321] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_proxy_header_sqli, "logonly")
-    if mode ~= "disabled" and not spare[321] then
-      local tag = said[321]
-      if tag == nil then tag = det.detect_proxy_header_sqli(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[321]), cfm_waf_native_request.lua.
-      st[321] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        record("WAF_PROXY_HDR:" .. tag, ttl, mode, RULE_IDS.rule_proxy_header_sqli)
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_PROXY_HDR:" .. said[321], ttl, mode, RULE_IDS.rule_proxy_header_sqli) end
   end
 
   -- ── 3b) LiteSpeed Cache privesc (CVE-2024-28000): litespeed_hash/role cookie ─
@@ -2426,51 +2339,18 @@ local function check_impl(ctx, st)
   -- WAF_CVE.md and the 2026-08 red-team history.)
 
   -- ── 4) Content-Type anomaly (charset bypass / malformed boundary) ─────────
-  do
+  if said[604] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_content_type_anomaly, "logonly")
-    if mode ~= "disabled" and not spare[604] then
-      local tag = said[604]
-      if tag == nil then tag = det.detect_content_type_anomaly(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[604]), cfm_waf_native_request.lua.
-      st[604] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CT_ANOMALY:" .. tag, ttl, mode, RULE_IDS.rule_content_type_anomaly) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CT_ANOMALY:" .. said[604], ttl, mode, RULE_IDS.rule_content_type_anomaly) then goto done end
   end
 
   -- ── 6) RCE ────────────────────────────────────────────────────────────────
-  -- RCE scans the RAW surface (get_scan_ua), NOT the data:-stripped one. Its
-  -- structural markers (${jndi:…}, ;wget/;curl/|bash) are never valid inside a
-  -- base64/image/JS data: payload, so they MUST stay full-surface — otherwise a
-  -- data: path prefix (`/data:image/x,${jndi:…}`) evades this block-tier rule.
-  -- detect_rce already suppresses the one real data: FP (a base64 blob whose
-  -- letters spell eval/exec/system) surgically: that branch is paren-anchored
-  -- (`eval(` can't occur in base64) AND inline-gated on uri_is_data_uri_path, so
-  -- the raw surface needs no outer strip here.
-  do
+  if said[320] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_rce, "block")
-    -- A raw `+` in the query string read as the space it is there
-    -- (`;wget+http://…`), as PHP reads it: normalize() leaves it as is. The
-    -- path's `+`, and a `%2B`, stay a literal plus. This rule's markers only.
-    -- Rebuilt only when a raw `+` could matter: every marker that has a space
-    -- also has a `;` or `|`, so a scan without one needs no second pass.
-    if mode ~= "disabled" and not spare[320] then
-      local rce_s = get_scan_ua()
-      if not said[320] and (args or ""):find("+", 1, true) and rce_s:find("[;|]") then
-        rce_s = util.scan_str(uri, (args:gsub("%+", " ")))
-      end
-      -- NATIVE: stage 3 (CFG.native_source[320]), cfm_waf_native_request.lua.
-      st[320] = (said[320] or det.detect_rce(uri, args, rce_s)) and "RCE" or false
-      if st[320] then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        ttl, mode = mode_ttl_action(mode, ttl)
-        if record("WAF_RCE", ttl, mode, RULE_IDS.rule_rce) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    ttl, mode = mode_ttl_action(mode, ttl)
+    if mode ~= "disabled" and record("WAF_RCE", ttl, mode, RULE_IDS.rule_rce) then goto done end
   end
 
   -- ── 6a) Log4Shell evasion variants (C1 extension; rule_rce 320 catches  ──
@@ -2495,41 +2375,19 @@ local function check_impl(ctx, st)
   end
 
   -- ── 7) Shellshock (CVE-2014-6271) ────────────────────────────────────────
-  do
+  if said[308] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_shellshock, "logonly")
-    if mode ~= "disabled" and not spare[308] then
-      local tag = said[308]
-      if tag == nil then tag = det.detect_shellshock(headers, uri) end
-      -- NATIVE: stage 3 (CFG.native_source[308]), cfm_waf_native_request.lua.
-      st[308] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        record("WAF_SHELLSHOCK:" .. tag, ttl, mode, RULE_IDS.rule_shellshock)
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_SHELLSHOCK:" .. said[308], ttl, mode, RULE_IDS.rule_shellshock) end
   end
 
   -- ── 8) Exploit methods ────────────────────────────────────────────────────
-  do
+  if said[607] then -- cfm-edge's engine alone (native_req.ALONE)
+    -- TRACE, TRACK and CONNECT: blocked at any mode that acts
     local mode = rule_mode(CFG.rule_exploit_methods, "challenge")
-    if mode ~= "disabled" and not spare[607] then
-      local maction, mtag = "block", said[607]
-      if mtag == nil then maction, mtag = det.detect_exploit_method(method) end
-      -- NATIVE: stage 3 (CFG.native_source[607]), cfm_waf_native_request.lua.
-      st[607] = mtag or false
-      if mtag then st.twin_hit = true end
-      local reason = mtag and ("WAF_EXPLOIT_METHOD:" .. mtag) or "WAF_EXPLOIT_METHOD"
-      if maction == "block" then
-        local final = (mode == "logonly") and "logonly" or "block"
-        local ttl = (final == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record(reason, ttl, final, RULE_IDS.rule_exploit_methods) then goto done end
-      elseif maction == "challenge" then
-        local final = (mode == "block") and "block" or mode
-        local ttl = (final == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record(reason, ttl, final, RULE_IDS.rule_exploit_methods) then goto done end
-      end
-    end
+    if mode ~= "logonly" and mode ~= "disabled" then mode = "block" end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_EXPLOIT_METHOD:" .. said[607], ttl, mode, RULE_IDS.rule_exploit_methods) then goto done end
   end
 
   -- ── 9) PHP wrappers ───────────────────────────────────────────────────────
@@ -2887,17 +2745,10 @@ local function check_impl(ctx, st)
   end
 
   -- ── 20) XSS ───────────────────────────────────────────────────────────────
-  do
+  if said[302] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_xss, "challenge")
-    if mode ~= "disabled" and not spare[302] then
-      -- NATIVE: stage 3 (CFG.native_source[302]), cfm_waf_native_request.lua.
-      st[302] = (said[302] or det.detect_xss(uri, args, get_scan_ua_nodata())) and "XSS" or false
-      if st[302] then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_XSS", ttl, mode, RULE_IDS.rule_xss) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_XSS", ttl, mode, RULE_IDS.rule_xss) then goto done end
   end
 
   -- ── 21) SQLi (+ SQL comment bypass) ──────────────────────────────────────
@@ -3223,67 +3074,34 @@ local function check_impl(ctx, st)
   end
 
   -- ── 29) Suspicious command parameter keys ─────────────────────────────────
-  do
+  if said[310] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cmd_params, "logonly")
-    if mode ~= "disabled" and not spare[310] then
-      local tag = said[310]
-      if tag == nil then tag = det.detect_cmd_param_key(args, get_norm_args(), uri) end
-      -- NATIVE: stage 3 (CFG.native_source[310]), cfm_waf_native_request.lua.
-      st[310] = tag or false
-      if tag then
-        st.twin_hit = true
-        record("WAF_CMD_PARAM:" .. tag, (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec, mode, RULE_IDS.rule_cmd_params)
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_CMD_PARAM:" .. said[310], ttl, mode, RULE_IDS.rule_cmd_params) end
   end
 
   -- ── 30) Suspicious payload markers ───────────────────────────────────────
-  if not spare[312] then
+  if said ~= native_req.NONE then -- cfm-edge's engine alone (native_req.ALONE)
     local tag = said[312] or said[313] or said[314] or said[315] or said[316] or said[317]
-    if tag == nil then tag = det.detect_cmd_payload(args, get_norm_args()) end
-    -- NATIVE: stage 3 (CFG.native_source[312] to [317], a rule for each tag),
-    -- cfm_waf_native_request.lua. The one function runs at any mode, so all six have an answer.
-    st[312], st[313], st[314], st[315], st[316], st[317] = false, false, false, false, false, false
-    if tag then
-      st[rule_id_for_cmd_payload(tag)] = tag
-      st.twin_hit = true
-      local mode = cmd_payload_mode(tag)
-      if mode ~= "disabled" then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CMD_PAYLOAD:" .. tag, ttl, mode, rule_id_for_cmd_payload(tag)) then goto done end
-      end
+    local mode = tag and cmd_payload_mode(tag)
+    if tag and mode ~= "disabled" then
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CMD_PAYLOAD:" .. tag, ttl, mode, rule_id_for_cmd_payload(tag)) then goto done end
     end
   end
 
   -- ── 30b) A shell redirection in the query (339, logonly) ─────────────────
-  do
+  if said[339] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cmd_payload_shell_redirect, "logonly")
-    if mode ~= "disabled" and not spare[339] then
-      local tag = said[339]
-      if tag == nil then tag = det.detect_query_shell_redirect(get_norm_args_wide()) end
-      -- NATIVE: stage 3 (CFG.native_source[339]), cfm_waf_native_request.lua.
-      st[339] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CMD_PAYLOAD:" .. tag, ttl, mode, RULE_IDS.rule_cmd_payload_shell_redirect) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CMD_PAYLOAD:" .. said[339], ttl, mode, RULE_IDS.rule_cmd_payload_shell_redirect) then goto done end
   end
 
   -- ── 31) Debug toggles ─────────────────────────────────────────────────────
-  do
+  if said[801] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_debug_toggles, "logonly")
-    if mode ~= "disabled" and not spare[801] then
-      local tag = said[801]
-      if tag == nil then tag = det.detect_debug_toggles(args, get_norm_args()) end
-      -- NATIVE: stage 3 (CFG.native_source[801]), cfm_waf_native_request.lua.
-      st[801] = tag or false
-      if tag then
-        st.twin_hit = true
-        if record("WAF_DEBUG_TOGGLE:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_debug_toggles) then goto done end
-      end
-    end
+    local ttl = CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_DEBUG_TOGGLE:" .. said[801], ttl, mode, RULE_IDS.rule_debug_toggles) then goto done end
   end
 
   -- ── 31b) Unauth PHP object injection → WAF_RCE (armed block) ───────────────
@@ -3356,18 +3174,10 @@ local function check_impl(ctx, st)
   end
 
   -- ── 32) PHP serialize markers ─────────────────────────────────────────────
-  do
+  if said[306] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_serialize, "logonly")
-    if mode ~= "disabled" and not spare[306] then
-      local tag = said[306]
-      if tag == nil then tag = det.detect_php_serialize(args, get_norm_args_wide()) end
-      -- NATIVE: stage 3 (CFG.native_source[306]), cfm_waf_native_request.lua.
-      st[306] = tag or false
-      if tag then
-        st.twin_hit = true
-        if record("WAF_SERIALIZE:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_serialize) then goto done end
-      end
-    end
+    local ttl = CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_SERIALIZE:" .. said[306], ttl, mode, RULE_IDS.rule_serialize) then goto done end
   end
 
   -- ── 33) Base64 POST body scanner ──────────────────────────────────────────
@@ -3460,19 +3270,10 @@ local function check_impl(ctx, st)
   -- POST + empty UA + Content-Length:0 + URI ending in .php/.phtml/.phar.
   -- Pattern fingerprints C2 channels keeping a webshell warm; legit traffic
   -- almost never matches all four signals at once.
-  do
+  if said[411] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_webshell_ping, "logonly")
-    if mode ~= "disabled" and not spare[411] then
-      local tag = said[411]
-      if tag == nil then tag = det.detect_webshell_ping(method, headers, uri) end
-      -- NATIVE: stage 3 (CFG.native_source[411]), cfm_waf_native_request.lua.
-      st[411] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_WEBSHELL:" .. tag, ttl, mode, RULE_IDS.rule_webshell_ping) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_WEBSHELL:" .. said[411], ttl, mode, RULE_IDS.rule_webshell_ping) then goto done end
   end
 
   -- ── 37) Persistence markers (R2) ─────────────────────────────────────────
@@ -3565,7 +3366,7 @@ local function check_impl(ctx, st)
         -- cap get_norm_ab gives it (the body budget or the request-line budget,
         -- whichever is larger), not max_scan_len: 2 KB of query padding must not
         -- push the URL out of reach.
-        local na = get_norm_args()
+        local na = normalize(cap(args or "", CFG.max_scan_len))
         if #(args or "") > CFG.max_scan_len then
           local acap = util.body_budget(headers)
           local ucap = util.uri_scan_cap()
@@ -3607,56 +3408,29 @@ local function check_impl(ctx, st)
   -- Content-Length + Transfer-Encoding both present, multiple CL/TE values,
   -- malformed CL. Distinct from rule 606 (which catches embedded HTTP verbs
   -- in body/args); both share family WAF_HTTP_SMUGGLING for log triage.
-  do
+  if said[608] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_smuggling_cl, "logonly")
-    if mode ~= "disabled" and not spare[608] then
-      local tag = said[608]
-      if tag == nil then tag = det.detect_smuggling_cl(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[608]), cfm_waf_native_request.lua.
-      st[608] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_HTTP_SMUGGLING:" .. tag, ttl, mode, RULE_IDS.rule_smuggling_cl) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_HTTP_SMUGGLING:" .. said[608], ttl, mode, RULE_IDS.rule_smuggling_cl) then goto done end
   end
 
   -- ── 44) Long URL path segment (B3) ───────────────────────────────────────
   -- Single path segment (between two `/`) ≥ 256 chars. Indicator of token
   -- stuffing, base64 in path, or buffer-overflow probing.
-  do
+  if said[102] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_long_path_segment, "logonly")
-    if mode ~= "disabled" and not spare[102] then
-      local tag = said[102]
-      if tag == nil then tag = det.detect_long_path_segment(uri) end
-      -- NATIVE: stage 3 (CFG.native_source[102]), cfm_waf_native_request.lua.
-      st[102] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_LONG_PATH:" .. tag, ttl, mode, RULE_IDS.rule_long_path_segment) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_LONG_PATH:" .. said[102], ttl, mode, RULE_IDS.rule_long_path_segment) then goto done end
   end
 
   -- ── 45) Header bag flood (B4) ────────────────────────────────────────────
   -- Total header bytes > 16 KB after subtracting Cookie / Authorization
   -- volume (those are session-state, not flood). Different mechanism from
   -- rule 603 (header_vulns) which checks specific CVE headers.
-  do
+  if said[609] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_header_flood, "logonly")
-    if mode ~= "disabled" and not spare[609] then
-      local tag = said[609]
-      if tag == nil then tag = det.detect_header_flood(headers) end
-      -- NATIVE: stage 3 (CFG.native_source[609]), cfm_waf_native_request.lua.
-      st[609] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_HEADER_FLOOD:" .. tag, ttl, mode, RULE_IDS.rule_header_flood) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_HEADER_FLOOD:" .. said[609], ttl, mode, RULE_IDS.rule_header_flood) then goto done end
   end
 
   -- ── 46) Polyglot upload (W4) ─────────────────────────────────────────────
@@ -3907,23 +3681,12 @@ local function check_impl(ctx, st)
   -- ── 60d) PHP code in the query string (332, block, armed) ──────────────
   -- Late, beside 330: an eval payload can also carry a marker an armed
   -- block rule reads (php://, a SQLi breakout), and that rule keeps the
-  -- headline. The detector takes the RAW query (to the request-line budget):
-  -- it splits it on `&` before decoding, as PHP does, so an encoded `%26`
-  -- inside a payload stays in its parameter. Query only: the same payload in
+  -- headline. Query only: the same payload in
   -- a POST form is not read (docs/waf.md "Rules 332 and 416").
-  do
+  if said[332] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_php_code_args, "logonly")
-    if mode ~= "disabled" and not spare[332] then
-      local tag = said[332]
-      if tag == nil then tag = (args or "") ~= "" and det.detect_php_code_args(cap(args, util.uri_scan_cap())) end
-      -- NATIVE: stage 3 (CFG.native_source[332]), cfm_waf_native_request.lua.
-      st[332] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_RCE:PHP_ARGS_" .. tag, ttl, mode, RULE_IDS.rule_php_code_args) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_RCE:PHP_ARGS_" .. said[332], ttl, mode, RULE_IDS.rule_php_code_args) then goto done end
   end
 
   -- ── 60e) A PHP file as the raw body (416, block, armed) ───────────────────
@@ -4582,43 +4345,28 @@ local function check_impl(ctx, st)
   -- only — an operator who arms TRAVERSAL and un-arms an earlier family
   -- (RCE = 0 after an FP) gets the mirror image; and a traversal-only scanner
   -- request runs the remaining detectors before blocking instead of
-  -- short-circuiting at step 5 (~11.5k such requests/week fleet-wide — a few
-  -- string scans each, negligible). Pushing every block-tier hit instead was
+  -- short-circuiting at step 5 (~11.5k such requests/week fleet-wide, negligible). Pushing every block-tier hit instead was
   -- considered and REJECTED: it needs the block short-circuit removed, and
   -- cheap-first with the heavy scanners skipped on blocked requests is the
   -- design. Revisit only if a second held family appears, and then by letting
   -- record() continue past a HELD family's block only.
-  do
+  if said[101] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_traversal, "block")
-    if mode ~= "disabled" and not spare[101] then
-      -- NATIVE: stage 3 (CFG.native_source[101]), cfm_waf_native_request.lua.
-      st[101] = (said[101] or det.detect_traversal(uri, args, get_scan_ua())) and "TRAVERSAL" or false
-      if st[101] then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        ttl, mode = mode_ttl_action(mode, ttl)
-        if record("WAF_TRAVERSAL", ttl, mode, RULE_IDS.rule_traversal) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    ttl, mode = mode_ttl_action(mode, ttl)
+    if mode ~= "disabled" and record("WAF_TRAVERSAL", ttl, mode, RULE_IDS.rule_traversal) then goto done end
   end
 
   -- ── Raw-path traversal (rule 103) — same family, same late position ───────
   -- A `..` segment in the RAW request path, which nginx resolved away before
-  -- rule 101 saw `uri` (see detect_raw_path_dotdot). WAF_TRAVERSAL like 101, so
+  -- rule 101 saw `uri`. WAF_TRAVERSAL like 101, so
   -- it sits beside it after every armed block family for the same shadowing
   -- reason; 101 runs first so a request both catch keeps its classic label.
-  do
+  if said[103] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_traversal_raw_path, "block")
-    if mode ~= "disabled" and not spare[103] then
-      -- NATIVE: stage 3 (CFG.native_source[103]), cfm_waf_native_request.lua.
-      st[103] = (said[103] or det.detect_raw_path_dotdot(raw_uri)) and "RAW_PATH" or false
-      if st[103] then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        ttl, mode = mode_ttl_action(mode, ttl)
-        if record("WAF_TRAVERSAL:RAW_PATH", ttl, mode, RULE_IDS.rule_traversal_raw_path) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    ttl, mode = mode_ttl_action(mode, ttl)
+    if mode ~= "disabled" and record("WAF_TRAVERSAL:RAW_PATH", ttl, mode, RULE_IDS.rule_traversal_raw_path) then goto done end
   end
 
   -- ── Shell command writing an executable file (331) — block, ban held, so late
@@ -4740,21 +4488,12 @@ local function check_impl(ctx, st)
   -- armed them) keeps the headline and its ban. 604 switched off or excluded
   -- on the vhost stands 613 down too: that let such a client through before
   -- 613 existed, and must still.
-  do
+  if said[613] and rule_mode(CFG.rule_content_type_anomaly, "logonly") ~= "disabled"
+     and not (skip_rule_ids and skip_rule_ids[RULE_IDS.rule_content_type_anomaly]) then
+    -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_content_type_repeated, "block")
-    if rule_mode(CFG.rule_content_type_anomaly, "logonly") == "disabled"
-       or (ctx.skip_rule_ids and ctx.skip_rule_ids[RULE_IDS.rule_content_type_anomaly]) then
-      mode = "disabled"
-    end
-    if mode ~= "disabled" and not spare[613] then
-      -- NATIVE: stage 3 (CFG.native_source[613]), cfm_waf_native_request.lua.
-      st[613] = (said[613] or det.detect_content_type_repeated(headers)) and "CT_REPEATED" or false
-      if st[613] then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" and record("WAF_CT_ANOMALY:CT_REPEATED", ttl, mode, RULE_IDS.rule_content_type_repeated) then goto done end
   end
 
   -- ── Fetch-metadata missing (headless / automation tell) — logonly ───────
@@ -4802,87 +4541,44 @@ local function check_impl(ctx, st)
   -- the headline and 530 is in also_rule_ids. A challenged NO_REFERER
   -- (2026-12-15) outranks 612's logonly hit and takes the headline, 612 then
   -- in also_rule_ids (its tagged push is not made for that request).
-  do
+  if said[530] or said[531] then -- cfm-edge's engine alone (native_req.ALONE)
     local cart_tag
     local mode = rule_mode(CFG.rule_wc_cart_get_crawl, "challenge_v2")
-    if mode ~= "disabled" and not spare[530] then
-      local tag, in_app = said[530], nil
-      if tag then
-        in_app = tag:find("+IN_APP", 1, true) ~= nil
-        tag = tag:match("^[^+]*")
-      else
-        tag, in_app = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab)
-      end
+    if said[530] and mode ~= "disabled" then
+      st[530] = said[530] -- with the +IN_APP that the reason leaves out: record() looks up its mode
       -- 530 excluded on this vhost records nothing: 531 then takes the link.
-      -- NATIVE: stage 3 (CFG.native_source[530]), cfm_waf_native_request.lua.
-      st[530] = tag and (in_app and tag .. "+IN_APP" or tag) or false
-      if tag then st.twin_hit = true end
-      cart_tag = tag and not (skip_rule_ids and skip_rule_ids[RULE_IDS.rule_wc_cart_get_crawl])
-      if tag then
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_CART_CRAWL:" .. tag, ttl, mode, RULE_IDS.rule_wc_cart_get_crawl) then goto done end
-      end
+      cart_tag = not (skip_rule_ids and skip_rule_ids[RULE_IDS.rule_wc_cart_get_crawl])
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_CART_CRAWL:" .. said[530]:match("^[^+]*"), ttl, mode, RULE_IDS.rule_wc_cart_get_crawl) then goto done end
     end
-    -- The wishlist link (531): the same detector on another field. Not when 530
+    -- The wishlist link (531): the same tell on another field. Not when 530
     -- counted the request, so a link that carries both fields is counted once.
     mode = rule_mode(CFG.rule_wc_wishlist_get_crawl, "logonly")
-    if mode ~= "disabled" and not spare[531] and not cart_tag then
-      local tag, in_app = said[531], nil
-      if tag then
-        in_app = tag:find("+IN_APP", 1, true) ~= nil
-        tag = tag:match("^[^+]*")
-      else
-        tag, in_app = det.detect_wc_cart_get_crawl(m_lower, args, headers, cookie, ctx.host, get_norm_ab, "add_to_wishlist")
-      end
-      -- NATIVE: stage 3 (CFG.native_source[531]), cfm_waf_native_request.lua.
-      st[531] = tag and (in_app and tag .. "+IN_APP" or tag) or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        if record("WAF_WISHLIST_CRAWL:" .. tag, ttl, mode, RULE_IDS.rule_wc_wishlist_get_crawl) then goto done end
-      end
+    if said[531] and mode ~= "disabled" and not cart_tag then
+      st[531] = said[531]
+      local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+      if record("WAF_WISHLIST_CRAWL:" .. said[531]:match("^[^+]*"), ttl, mode, RULE_IDS.rule_wc_wishlist_get_crawl) then goto done end
     end
   end
 
   ::done::
   -- SQLi shapes past the value-break guard (334), probe markers (335) and
   -- scanner User-Agents rule 201 does not know (336). Path, query and
-  -- User-Agent only (see the detectors). Here, last: blocks with the ban held,
+  -- User-Agent only. Here, last: blocks with the ban held,
   -- and where one is at a challenge (a node's own mode), the first hit of a
   -- tier owns the headline, and a cleared client's hit is judged by that
   -- headline, so placed earlier it would turn a high-risk challenge-tier hit
   -- behind it (a reverse shell), which a cleared client gets as a 403, into
   -- logonly. Behind a block they ride also_rule_ids.
-  do
+  if said[334] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_sqli_shape, "challenge_v2")
-    if mode ~= "disabled" and not spare[334] then
-      local tag = said[334]
-      if tag == nil then
-        local _, scw = get_sqli_ua()
-        tag = det.detect_sqli_shape(get_scan_ua(), scw)
-      end
-      -- NATIVE: stage 3 (CFG.native_source[334]), cfm_waf_native_request.lua.
-      st[334] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        record("WAF_SQLI_SHAPE:" .. tag, ttl, mode, RULE_IDS.rule_sqli_shape)
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_SQLI_SHAPE:" .. said[334], ttl, mode, RULE_IDS.rule_sqli_shape) end
   end
-  do
+  if said[335] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_probe_marker, "challenge_v2")
-    if mode ~= "disabled" and not spare[335] then
-      local tag = said[335]
-      if tag == nil then tag = det.detect_probe_marker(uri, get_scan_ua(), get_norm_args()) end
-      -- NATIVE: stage 3 (CFG.native_source[335]), cfm_waf_native_request.lua.
-      st[335] = tag or false
-      if tag then
-        st.twin_hit = true
-        local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
-        record("WAF_PROBE:" .. tag, ttl, mode, RULE_IDS.rule_probe_marker)
-      end
-    end
+    local ttl = (mode == "block") and CFG.block_ttl_sec or CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_PROBE:" .. said[335], ttl, mode, RULE_IDS.rule_probe_marker) end
   end
   do
     local mode = rule_mode(CFG.rule_scanner_ua, "challenge_v2")
@@ -4957,20 +4653,10 @@ local function check_impl(ctx, st)
   -- so it rides also_rule_ids behind a stronger hit (the .git probes it
   -- measures are rule 104 blocks) and is the headline only when nothing
   -- else hit. The Cloudflare ranges are the edge's own trusted_proxies.conf.
-  do
+  if said[337] then -- cfm-edge's engine alone (native_req.ALONE)
     local mode = rule_mode(CFG.rule_cf_noclient, "logonly")
-    if mode ~= "disabled" and not spare[337] and ctx.peer then
-      local okr, sip = pcall(require, "cfm_selfip")
-      local tp = okr and type(sip) == "table" and sip.is_trusted_proxy or nil
-      local tag = said[337]
-      if tag == nil then tag = tp and det.detect_cf_noclient(ip, ctx.peer, ctx.cf_ip, ctx.headers, tp) end
-      -- NATIVE: stage 3 (CFG.native_source[337]), cfm_waf_native_request.lua.
-      if tp then st[337] = tag or false end
-      if tag then
-        st.twin_hit = true
-        record("WAF_CF_NOCLIENT:" .. tag, CFG.default_ttl_sec, mode, RULE_IDS.rule_cf_noclient)
-      end
-    end
+    local ttl = CFG.default_ttl_sec
+    if mode ~= "disabled" then record("WAF_CF_NOCLIENT:" .. said[337], ttl, mode, RULE_IDS.rule_cf_noclient) end
   end
   -- An earlier block ended evaluation before a deferred block (10042, 10041,
   -- 333, the held ones', 511, 201) was recorded: keep the hit (it does not take the headline,
@@ -5023,23 +4709,17 @@ function _M.check(ctx)
   -- native_req's part, one slot per rule it compares (0: its twin did not run): a
   -- table with its slots there costs less than one that grows on every request
   local st = { native = false, twin_hit = false,
-               [102] = 0, [103] = 0, [104] = 0, [201] = 0, [202] = 0, [308] = 0, [321] = 0, [336] = 0,
-               [410] = 0, [411] = 0, [413] = 0, [602] = 0, [603] = 0, [604] = 0, [607] = 0, [608] = 0,
-               [609] = 0, [612] = 0, [613] = 0, [10012] = 0, [10023] = 0, [10032] = 0,
-               [101] = 0, [302] = 0, [306] = 0, [310] = 0, [312] = 0, [313] = 0, [314] = 0, [315] = 0,
-               [316] = 0, [317] = 0, [320] = 0, [332] = 0, [335] = 0, [801] = 0,
-               [301] = 0, [303] = 0, [304] = 0, [305] = 0, [307] = 0, [309] = 0, [318] = 0, [319] = 0,
-               [322] = 0, [323] = 0, [324] = 0, [325] = 0, [326] = 0, [327] = 0, [328] = 0, [330] = 0,
-               [331] = 0, [334] = 0, [601] = 0, [605] = 0, [606] = 0, [701] = 0, [702] = 0,
-               [329] = 0, [333] = 0, [440] = 0, [530] = 0, [10004] = 0, [10005] = 0, [10006] = 0,
-               [10007] = 0, [10008] = 0, [10009] = 0, [10010] = 0, [10011] = 0, [10013] = 0, [10017] = 0,
-               [10018] = 0, [10019] = 0, [10020] = 0, [10025] = 0, [10026] = 0, [10029] = 0, [10030] = 0,
-               [10034] = 0, [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0,
-               [10001] = 0, [10002] = 0, [10003] = 0, [10014] = 0, [10016] = 0, [10021] = 0, [10022] = 0,
-               [10024] = 0, [10027] = 0, [10028] = 0, [10031] = 0, [10033] = 0, [10038] = 0, [10039] = 0,
-               [10040] = 0, [10041] = 0, [10044] = 0, [338] = 0, [339] = 0, [10045] = 0,
-               [337] = 0, [418] = 0, [419] = 0, [420] = 0, [501] = 0, [502] = 0, [510] = 0, [511] = 0,
-               [512] = 0, [531] = 0 }
+               [10012] = 0, [10023] = 0, [10032] = 0, [301] = 0, [303] = 0, [304] = 0, [305] = 0, [307] = 0,
+               [309] = 0, [318] = 0, [319] = 0, [322] = 0, [323] = 0, [324] = 0, [325] = 0, [326] = 0,
+               [327] = 0, [328] = 0, [330] = 0, [331] = 0, [601] = 0, [605] = 0, [606] = 0, [701] = 0,
+               [702] = 0, [329] = 0, [333] = 0, [440] = 0, [10004] = 0, [10005] = 0, [10006] = 0, [10007] = 0,
+               [10008] = 0, [10009] = 0, [10010] = 0, [10011] = 0, [10013] = 0, [10017] = 0, [10018] = 0,
+               [10019] = 0, [10020] = 0, [10025] = 0, [10026] = 0, [10029] = 0, [10030] = 0, [10034] = 0,
+               [10036] = 0, [10037] = 0, [10042] = 0, [10043] = 0, [10001] = 0, [10002] = 0, [10003] = 0,
+               [10014] = 0, [10016] = 0, [10021] = 0, [10022] = 0, [10024] = 0, [10027] = 0, [10028] = 0,
+               [10031] = 0, [10033] = 0, [10038] = 0, [10039] = 0, [10040] = 0, [10041] = 0, [10044] = 0,
+               [338] = 0, [10045] = 0, [418] = 0, [419] = 0, [420] = 0, [501] = 0, [502] = 0, [510] = 0,
+               [511] = 0, [512] = 0 }
   local ok, hit, reason, ttl, action, hits, rule_id = xpcall(check_impl, debug.traceback, ctx, st)
   if ok then
     if st.native then native_req.settle(st.native, st, ctx) end

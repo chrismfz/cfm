@@ -6,10 +6,8 @@
 --     whose value holds a `..` segment. get_page_template() builds
 --     page-{$pagename}.php from it without the `..` check.
 --
---   rule 103    rule_traversal_raw_path         (WAF_TRAVERSAL, block)
---     a `..` segment in the RAW request path. ngx.var.uri (ctx.uri, what rule
---     101 scans) is already dot-segment-resolved by nginx; the origin gets the
---     raw path, which WordPress pretty permalinks turn into `pagename`.
+-- (Rule 103, a `..` segment in the RAW request path, is cfm-edge's engine's alone:
+-- edge-native/0010-waf-query-header-rules. Here only who has the headline.)
 --
 -- Positives use inert placeholder targets: the detectors key on the `..`
 -- segment in the vector, not on what the traversal reaches.
@@ -143,47 +141,22 @@ clean(get("/wp-admin/edit.php", "post_type=page&orderby=title"), "ordinary admin
 clean(post("/wp-json/x/v1/y", "pagename=templates/../../placeholder", "application/json"),
       "a non-form body never becomes $_POST")
 
--- ═══ Rule 103 — a `..` segment in the RAW path ═══════════════════════════════
-set_only({ rule_traversal_raw_path = "block" })
-local RAW = "WAF_TRAVERSAL:RAW_PATH"
--- nginx resolves these before the WAF, so ctx.uri is the collapsed path.
-fires(get("/placeholder/", "", "/templates/%2e%2e/%2e%2e/placeholder/"), "encoded dots", RAW)
-fires(get("/placeholder/", "", "/a/b/../../placeholder/"), "literal dots (curl --path-as-is)", RAW)
-fires(get("/placeholder", "", "/templates/..%2F..%2Fplaceholder"), "encoded slash", RAW)
-fires(get("/placeholder", "", "/templates/%252e%252e/placeholder"), "double-encoded dots", RAW)
-fires(get("/placeholder", "", "/templates%5c..%5cplaceholder"), "backslash separators", RAW)
-fires(get("/", "", "/a/%2E%2E"), "trailing encoded segment", RAW)
-fires(get("/placeholder", "", "/" .. string.rep("a", 3000) .. "/%2e%2e/placeholder"),
-      "dot segment past 2 KB of path (uri_scan_len budget)", RAW)
-
-clean(get("/about/", "", "/about/"), "an ordinary path")
-clean(get("/product/ring...gold/", "", "/product/ring...gold/"), "ellipsis slug")
-clean(get("/a/.../b", "", "/a/.../b"), "a three-dot segment")
-clean(get("/file..ext", "", "/file..ext"), "dots inside a segment")
-clean(get("/a/..hidden/b", "", "/a/..hidden/b"), "a segment that only starts with ..")
-clean(get("/a/b", "", "/a/./b"), "single-dot segment")
-clean(get("/\206\177/", "", "/%CE%B1%CE%B8%CE%AE%CE%BD%CE%B1/"), "percent-encoded Greek slug")
-fires(get("/placeholder", "", "/templates/.%2E/placeholder"), "one literal, one encoded dot", RAW)
-clean(get("/", "next=../../x", "/?next=../../x"), "traversal only in the query (rules 101/10017 own it)")
-clean({ uri = "/", args = "", method = "GET", ip = "203.0.113.83", headers = {}, body = "" },
-      "no raw_uri (the panel gate) — inert")
-
--- ═══ Attribution with every shipped default ══════════════════════════════════
 -- Restore the shipped tiers: the armed CVE owns a pagename traversal (ban +
 -- alert) ahead of rule 101 — which also matches it but runs last because its
 -- family's autoblock is held — and 101 keeps a request both it and 103 match.
 for k, v in pairs(cfg) do
   if k:sub(1, 5) == "rule_" then waf.set_rule(k, v) end
 end
+dofile("scripts/tests/waf_engine_stub.lua").says({ { 101, "TRAVERSAL" }, { 103, "RAW_PATH" } })
 local hit, reason = waf.check(get("/", "pagename=templates/../../../../placeholder"))
 check(hit == true and reason == ARG,
       "defaults: pagename traversal is attributed to the armed CVE rule (got " .. tostring(reason) .. ")")
 hit, reason = waf.check(get("/placeholder/", "", "/templates/%2e%2e/%2e%2e/placeholder/"))
-check(hit == true and reason == RAW,
-      "defaults: a raw-path-only traversal blocks as rule 103 (got " .. tostring(reason) .. ")")
+check(hit == true and reason == "WAF_TRAVERSAL",
+      "defaults: 101 has the headline of a request that is both its and 103's (got " .. tostring(reason) .. ")")
 
 if fails > 0 then
   io.stderr:write(("cfm_waf CVE-2026-87902 tests: %d FAILED\n"):format(fails))
   os.exit(1)
 end
-print("ok: cfm_waf WordPress pagename traversal (rule 10017, CVE-2026-87902) + raw-path traversal (rule 103)")
+print("ok: cfm_waf WordPress pagename traversal (rule 10017, CVE-2026-87902)")

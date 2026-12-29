@@ -38,7 +38,18 @@ end
 -- What cfm-edge's engine finds: these rules have no Lua.
 local FILES = { [".env"] = { 104, "ENV" }, ["shell.php"] = { 410, "PATH", "shell.php" }, ["adminer.php"] = { 410, "TOOL", "adminer.php" },
                 ["ws.php"] = { 410, "TOOL", "ws.php" }, ["c99.php"] = { 413, "PATH", "c99.php" } }
-dofile("scripts/tests/waf_engine_stub.lua").says(function(e) local h = FILES[e.uri:match("[^/]*$")]; return h and { h } end)
+-- 201's score of a script's or no User-Agent, by what it asks for
+local SECRETS = { ["config.php"] = "URI_CONFIG_PHP", ["passwords.txt"] = "URI_CRED_FILE", [".env"] = "URI_ENV",
+                  ["shop_db.sql.gz"] = "URI_SQL_DUMP" }
+dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
+  local file, ua = e.uri:match("[^/]*$"), e.headers["user-agent"] or ""
+  local list = { FILES[file] }
+  local who = ua == "" and "UA_EMPTY" or ua:find("^python%-requests") and "UA_PY_REQUESTS"
+  if who and SECRETS[file] then list[#list + 1] = { 201, who .. "+NO_ACCEPT+NO_REFERER+" .. SECRETS[file], nil, 7 }
+  elseif who then list[#list + 1] = { 201, who .. "+NO_ACCEPT+NO_REFERER", nil, 4 } end
+  if ua:sub(1, 1) == '"' then list[#list + 1] = { 202, "QUOTED" } end
+  return list
+end)
 
 -- Every new block's ban is held.
 for _, id in ipairs({ 202, 334, 335, 336, 403, 404, 410, 439, 601, 702 }) do

@@ -189,6 +189,7 @@ end
 -- A non-block 333 never takes the headline from a later logonly rule.
 set_only({ rule_php_object_injection_wp_cookie = "logonly", rule_serialize = "logonly" })
 do
+  dofile("scripts/tests/waf_engine_stub.lua").says({ { 306, "SER_O_PLAIN" } }) -- it has no Lua
   local _, reason, _, action = waf.check(get('d=O:4:"Evil":0:{}', WP_COOKIE))
   check(type(reason) == "string" and reason:find("^WAF_SERIALIZE") ~= nil and action == "logonly",
     "a later logonly rule keeps the headline over a logonly 333 (got " .. tostring(reason) .. ")")

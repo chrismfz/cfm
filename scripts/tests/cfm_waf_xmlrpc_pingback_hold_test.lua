@@ -217,6 +217,7 @@ do
   -- A scanner-UA pingback has both 511 and 201 pending: 511 is the headline,
   -- the 201 hit is kept beside it.
   local hits2, rid2
+  dofile("scripts/tests/waf_engine_stub.lua").says({ { 201, "UA_SQLMAP" } }) -- it has no Lua
   ok, _, _, _, _, hits2, rid2 = pcall(waf.check, {
     uri = "/xmlrpc.php", args = "", raw_uri = "/xmlrpc.php", method = "POST", ip = "203.0.113.7",
     body = pingback(), cookie = "",

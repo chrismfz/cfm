@@ -45,6 +45,7 @@ local function set_only(map)
   end
 end
 
+local engine = dofile("scripts/tests/waf_engine_stub.lua")
 local function fresh_ctx(overrides)
   local ctx = {
     uri     = "/",
@@ -77,26 +78,16 @@ do
   check(snap.rule_xss == "challenge_v2", "1: config snapshot shows challenge_v2 (got " .. tostring(snap.rule_xss) .. ")")
 end
 
--- ── 2: the operator's XSS test — rule 302 at challenge_v2 fires with that tier ─
--- The exact smoke-test payload the fleet operator uses against the challenge:
--- ?q=<script>alert('XSS')</script> (also asserted in its %2F-encoded form,
--- which is how it typically arrives on the wire).
+-- ── 2: a hit of rule 302 at challenge_v2 carries that tier (what is one: cfm-edge) ──
 do
   set_only({ rule_xss = "challenge_v2" })
-
-  local hit, reason, ttl, action, hits, rule_id = waf.check(fresh_ctx({
-    uri = "/page", args = "q=<script>alert('XSS')</script>",
-  }))
+  engine.says({ { 302, "XSS" } })
+  local hit, reason, _, action, hits, rule_id = waf.check(fresh_ctx({ uri = "/page", args = "q=<script>" }))
   check(hit == true,                "2: xss v2 — hit=true")
   check(reason == "WAF_XSS",        "2: xss v2 — reason WAF_XSS (got " .. tostring(reason) .. ")")
   check(action == "challenge_v2",   "2: xss v2 — action challenge_v2 (got " .. tostring(action) .. ")")
   check(rule_id == 302,             "2: xss v2 — rule id 302 (got " .. tostring(rule_id) .. ")")
   check(hits and hits[1] and hits[1].action == "challenge_v2", "2: xss v2 — hits[1] carries the v2 tier")
-
-  local hit2, _r2, _t2, action2 = waf.check(fresh_ctx({
-    uri = "/page", args = "q=%3Cscript%3Ealert('XSS')%3C%2Fscript%3E",
-  }))
-  check(hit2 == true and action2 == "challenge_v2", "2: xss v2 — encoded form fires too")
 end
 
 -- ── 3: severity — challenge_v2 beats challenge and logonly ───────────────────
@@ -104,6 +95,7 @@ end
 -- must own the headline (higher severity wins, order-independent).
 do
   set_only({ rule_bad_ua = "challenge", rule_xss = "challenge_v2" })
+  engine.says({ { 201, "UA_EMPTY+NO_ACCEPT+NO_REFERER", nil, 4 }, { 302, "XSS" } })
 
   local hit, reason, _ttl, action, hits = waf.check(fresh_ctx({
     uri     = "/login",
@@ -121,6 +113,7 @@ end
 -- Bad UA at challenge_v2 fires first; RCE at block fires later and must win.
 do
   set_only({ rule_bad_ua = "challenge_v2", rule_rce = "block" })
+  engine.says({ { 201, "UA_EMPTY+NO_ACCEPT+NO_REFERER", nil, 4 }, { 320, "RCE" } })
 
   local hit, reason, _ttl, action, hits = waf.check(fresh_ctx({
     args    = "x=${jndi:ldap://",
@@ -138,6 +131,7 @@ end
 do
   set_only({ rule_xss = "challenge_v2" })
   local snap = waf.get_config()
+  engine.says({ { 302, "XSS" } })
 
   local _hit, _reason, ttl = waf.check(fresh_ctx({
     uri = "/page", args = "q=<script>alert(1)</script>",
@@ -173,6 +167,9 @@ end
 -- ── 6b: challenge_click, the same with the button's click asked at verify ────
 do
   check(waf.set_rule("rule_xss", "challenge_click") == true, "6b: set_rule takes it")
+  engine.says(function(q)
+    return { { 201, "UA_EMPTY+NO_ACCEPT+NO_REFERER", nil, 4 }, q.query:find("jndi", 1, true) and { 320, "RCE" } or { 302, "XSS" } }
+  end)
   local function strongest(modes, args)
     set_only(modes)
     local _, _, ttl, action = waf.check(fresh_ctx({ uri = "/login", args = args, method = "POST", headers = { ["User-Agent"] = "" } }))

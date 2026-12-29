@@ -117,20 +117,6 @@ local function asked(f, n)
   end
 end
 local function headed(f) return asked(f, 4) end
--- 308 and 321 walk the headers in no fixed order: of two that match, the Lua may name the
--- other one on the next run. Then the one the engine named must be a hit on its own.
-local function any_of(f)
-  return headed(function(h, _, uri, _, _, want)
-    local tag = f(h, uri)
-    if tag and tag ~= want then
-      for k, v in pairs(h) do
-        if f({ [k] = v }, uri) == want then return want end
-      end
-    end
-    return tag
-  end)
-end
-local function args(q) return util.normalize(util.cap(q, 2048)) end
 
 local ask = {
   rule_403 = request(det.detect_upload_obfuscation),
@@ -166,42 +152,9 @@ local ask = {
     local tag = det.detect_php_encoded_opener(s, {})
     return tag == "B64_PHP_OPENER" and tag or "nil"
   end,
-  rule_102 = headed(function(_, _, uri) return det.detect_long_path_segment(uri) end),
-  rule_103 = headed(function(_, _, _, raw) return det.detect_raw_path_dotdot(raw) end),
-  rule_201 = headed(function(h, m, uri, _, query)
-    local score, tag = det.detect_bad_ua_scored(h, uri, m, query)
-    return score > 0 and tag .. ":score=" .. score
-  end),
-  rule_202 = headed(det.detect_quoted_ua),
-  rule_308 = any_of(det.detect_shellshock),
-  rule_321 = any_of(det.detect_proxy_header_sqli),
-  rule_411 = headed(function(h, m, uri) return det.detect_webshell_ping(m, h, uri) end),
-  rule_603 = headed(function(h, m, uri) return det.detect_header_vulns(h, uri, m) end),
-  rule_604 = headed(det.detect_content_type_anomaly),
-  rule_607 = headed(function(_, m) return (select(2, det.detect_exploit_method(m))) end),
-  rule_608 = headed(det.detect_smuggling_cl),
-  rule_609 = headed(det.detect_header_flood),
-  rule_613 = headed(function(h) return det.detect_content_type_repeated(h) and "CT_REPEATED" end),
   rule_10012 = headed(det.detect_cve_woocommerce_payments),
   rule_10023 = headed(det.detect_cve_php2shell_tool),
   rule_10032 = headed(det.detect_cve_php_oversized_auth),
-  -- the query's, each called as cfm_waf.lua does; 312 is all of 312 to 317
-  rule_101 = headed(function(_, _, uri, _, q) return det.detect_traversal(uri, q, util.scan_str(uri, q)) and "TRAVERSAL" end),
-  rule_302 = headed(function(_, _, uri, _, q)
-    return det.detect_xss(uri, q, util.scan_str(util.strip_data_uri(uri), q)) and "XSS"
-  end),
-  rule_306 = headed(function(_, _, _, _, q) return det.detect_php_serialize(q, util.normalize(util.cap(q, 8192))) end),
-  rule_310 = headed(function(_, _, uri, _, q) return det.detect_cmd_param_key(q, args(q), uri) end),
-  rule_312 = headed(function(_, _, _, _, q) return det.detect_cmd_payload(q, args(q)) end),
-  rule_320 = headed(function(_, _, uri, _, q)
-    local s = util.scan_str(uri, q)
-    if q:find("+", 1, true) and s:find("[;|]") then s = util.scan_str(uri, (q:gsub("%+", " "))) end
-    return det.detect_rce(uri, q, s) and "RCE"
-  end),
-  rule_332 = headed(function(_, _, _, _, q) return q ~= "" and det.detect_php_code_args(util.cap(q, 8192)) end),
-  rule_335 = headed(function(_, _, uri, _, q) return det.detect_probe_marker(uri, util.scan_str(uri, q), args(q)) end),
-  rule_339 = headed(function(_, _, _, _, q) return det.detect_query_shell_redirect(util.normalize(util.cap(q, 8192))) end),
-  rule_801 = headed(function(_, _, _, _, q) return det.detect_debug_toggles(q, args(q)) end),
 }
 
 -- The query's and the body's (engine 10) on a whole request: the body behind its length,
@@ -210,7 +163,7 @@ local ask = {
 local BODY = {}
 for _, k in ipairs({ "sqli", "js_proto", "b64_injection", "php_wrappers", "xxe", "sqli_blind_lexical", "superglobal_override",
                      "sqli_union_variant", "reverse_shell", "persistence", "rootkit_artifacts", "lolbin",
-                     "java_deserialize", "coinminer", "log4shell", "xss_body", "shell_write_exec", "sqli_shape",
+                     "java_deserialize", "coinminer", "log4shell", "xss_body", "shell_write_exec",
                      "ctrl_chars", "crlf_injection", "http_smuggling", "ssrf", "c2_tunnel" }) do
   BODY[assert(waf.rule_id_for("rule_" .. k), k)] = "rule_" .. k
 end
@@ -303,10 +256,11 @@ do
     if l:sub(1, 1) ~= "#" then
       local h, want = l:match("^(%x+)\t(.*)$")
       assert(h, "a line this test cannot read: " .. l:sub(1, 80))
+      want = want:gsub("%f[%d]334=%S+ ?", ""):gsub(" $", "") -- 334 has no Lua
       local got = whole(unhex(h), want)
       n = n + 1
       if want == "" then clean = clean + 1 end
-      -- two headers with a lookup: either one (as any_of above)
+      -- two headers with a lookup: either one, the Lua walks them in no fixed order
       if (got:gsub(":HDR:%S+", "")) ~= (want:gsub(":HDR:%S+", "")) then
         fails = fails + 1
         if fails <= 20 then
@@ -349,6 +303,9 @@ local function at_native(ids, engine, check)
   cfg.native_source = was
   return v
 end
+
+-- What the count of a hit is called: of a rule without a Lua nothing is compared.
+local function outcome(id) return req.ALONE[id] and "decided" or "agree" end
 
 -- The rules on a request as a whole (engines 11 to 13), the way the edge runs them: check() with
 -- these alone in shadow, an engine that answers what cfm-edge's answered of this request
@@ -415,11 +372,11 @@ do
         or asked_of.read ~= det.BODY_CUT then bad[1] = "what the engine was given" end
       for _, id in ipairs(WHOLE) do
         for k, v in pairs(sum[id] or {}) do
-          if k ~= "agree" then bad[#bad + 1] = id .. " " .. k .. "=" .. v end
+          if k ~= outcome(id) then bad[#bad + 1] = id .. " " .. k .. "=" .. v end
         end
       end
       for _, x in ipairs(said) do
-        if not (sum[x.id] and sum[x.id].agree == 1) then bad[#bad + 1] = x.id .. " is not agreed on" end
+        if not (sum[x.id] and sum[x.id][outcome(x.id)] == 1) then bad[#bad + 1] = x.id .. " is not agreed on" end
       end
       if at_native(WHOLE, engine, check) ~= shadow then bad[#bad + 1] = "another verdict at native" end
       if (sum.spared or 0) ~= (#said == 0 and 1 or 0) then bad[#bad + 1] = "spared=" .. tostring(sum.spared) end
@@ -506,7 +463,7 @@ do
       end
       for _, id in ipairs(IDS) do
         for k, v in pairs(sum[id] or {}) do
-          if k ~= "agree" then bad[#bad + 1] = id .. " " .. k .. "=" .. v end
+          if k ~= outcome(id) then bad[#bad + 1] = id .. " " .. k .. "=" .. v end
         end
       end
       if at_native(IDS, engine, check) ~= shadow then bad[#bad + 1] = "another verdict at native" end

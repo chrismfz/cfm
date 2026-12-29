@@ -395,6 +395,10 @@ end
 do
   set_only({ rule_php_code_args = "block", rule_upload_content_deep = "block",
              rule_php_webshell_body = "challenge_v2", rule_php_webshell_body_deep = "block" })
+  -- 332 has no Lua: cfm-edge's engine says it
+  dofile("scripts/tests/waf_engine_stub.lua").says(function(e)
+    return { e.query:find("file_put_contents", 1, true) and { 332, "OPEN" } or nil }
+  end)
   local q = "x=" .. urlenc("file_put_contents('a.php','<?php system($_GET[c]);')")
   -- 415: a .png carrying <?php past 402's head (the novamotors.sa Bricksforge upload).
   local c = req("--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.png\"\r\nContent-Type: image/png\r\n\r\n" ..
