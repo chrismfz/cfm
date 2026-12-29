@@ -277,7 +277,7 @@ func (e *Engine) handleSiteCachePurge(w http.ResponseWriter, r *http.Request) {
 	}
 	// (present but empty is a mistake, not the whole site)
 	if q := r.URL.Query(); q.Has("path") {
-		path, all, err := siteCachePurgePath(q.Get("path"))
+		path, all, err := siteCachePurgePath(host, q.Get("path"))
 		if err != nil {
 			logSiteCacheAudit(r, "purge", host, "rejected", "path: "+err.Error())
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "path: " + err.Error()})

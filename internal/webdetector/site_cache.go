@@ -151,7 +151,8 @@ type SiteCacheEntry struct {
 	// on must not reach them. (Both tiers share the generation, so re-arming
 	// one also starts the other from an empty cache — a refill, never a wrong
 	// answer. A FIRST micro enable, with no stored recipe, has no old micro
-	// objects to hide, so it keeps the static cache.)
+	// objects to hide, so it keeps the static cache.) So does a new micro TTL:
+	// a stored page keeps the one it was stored with.
 	// A value must NEVER be issued twice: a remove + re-add that reused an old
 	// value (it used to restart at 0) made that value's still-on-disk objects
 	// (static entries live 7 days, and may carry a year of origin max-age) HITs
@@ -402,6 +403,13 @@ func parseCacheTTL(v string) (time.Duration, error) {
 	default:
 		return 0, fmt.Errorf("bad unit %q", string(unit))
 	}
+}
+
+// siteCachePageLife is a page's lifetime as the edge has it (cfm_cache.lua
+// micro_seconds).
+func siteCachePageLife(t SiteCacheTier) time.Duration {
+	d, _ := parseCacheTTL(t.TTL)
+	return min(max(d, 5*time.Second), 24*time.Hour)
 }
 
 func normalizeCacheTier(t SiteCacheTier, kind cacheTierKind) (SiteCacheTier, error) {
@@ -787,6 +795,15 @@ func (s *siteCacheStore) setLocked(in SiteCacheEntry) (SiteCacheEntry, error) {
 			// longer served, and re-enabling it starts a new generation
 			// anyway, so a bump would only empty the static tier's cache.
 			norm.Generation = s.nextGenerationLocked()
+		} else if norm.Micro.Enabled && prev.Micro.Enabled && siteCachePageLife(prev.Micro) != siteCachePageLife(norm.Micro) {
+			// A stored page keeps the lifetime it was stored with: a shorter one
+			// must count for the pages that are there, and those from before must
+			// not come back when it is made long again.
+			norm.Generation = s.nextGenerationLocked()
+		}
+		// A new generation is past every path's own.
+		if norm.Generation != prev.Generation {
+			norm.Purged = nil
 		}
 		// Preserve the original opt-in attribution: an admin edit (nil scope →
 		// empty ScopeHosts) must not erase which tenant first enabled caching.
@@ -1020,7 +1037,6 @@ func (s *siteCacheStore) PolicyFeed() []CachePolicyRow {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	entries := s.feedEntriesLocked()
-	now := time.Now()
 	var armedWild []string
 	for _, e := range entries {
 		if strings.HasPrefix(e.Host, "*.") && (e.Static.Enabled || e.Micro.Enabled) {
@@ -1046,7 +1062,7 @@ func (s *siteCacheStore) PolicyFeed() []CachePolicyRow {
 			row.TrackingCookies = e.TrackingCookies
 		}
 		if siteCacheArmed(e) {
-			row.Purged = liveSiteCachePaths(e.Purged, now)
+			row.Purged = e.Purged
 		}
 		out = append(out, row)
 	}

@@ -490,6 +490,7 @@ export function validateForm(form, { original = null, inScope = () => true, exis
     const st = tierOf(original, "static");
     const mi = tierOf(original, "micro");
     if (!st.enabled && f.staticOn) warnings.push("Turning the static tier on starts this vhost from an empty cache (a new generation) for both tiers.");
+    if (mi.enabled && f.microOn && microSeconds(mi.ttl) !== microSeconds(String(f.microTTL || ""))) warnings.push("Another micro TTL starts this vhost from an empty cache (a new generation): a stored page keeps the one it was stored with.");
     if (!mi.enabled && f.microOn && mi.recipe) warnings.push("Re-enabling the micro tier starts this vhost from an empty cache (a new generation) for both tiers.");
   } else if (!herr && (unloadable || []).some((u) => canonHost(u) === host)) {
     errors.push(`${host} has a stored policy this version cannot read: use Turn off or Delete in the list.`);

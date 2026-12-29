@@ -385,6 +385,8 @@ for f in "$EDG"; do
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]cfm_micro_too_big[[:space:];]")) m = m " proxy_no_cache-$cfm_micro_too_big(a-5MB+-dynamic-download-could-fill-the-micro-zone)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_cart_token[[:space:];]")) m = m " proxy_no_cache-$upstream_http_cart_token(a-WooCommerce-cart-session-could-be-stored)"
         if (body !~ (A "proxy_no_cache[[:space:]][^;]*[$]upstream_http_woocommerce_session[[:space:];]")) m = m " proxy_no_cache-$upstream_http_woocommerce_session(a-WooGraphQL-session-could-be-stored)"
+        # a 304 would renew a copy past micro_settle; an intercepted error would answer in its place
+        if (body ~ (A "(proxy_cache_revalidate|proxy_intercept_errors)[[:space:]]")) m = m " micro-proxy_cache_revalidate/proxy_intercept_errors-not-allowed"
         if (body !~ (A "proxy_cache_background_update[[:space:]]+off[[:space:]]*;")) m = m " micro-proxy_cache_background_update-must-be-off(stale-page-served-while-refresh-cannot-store)"
         if (cnt(body, A "proxy_cache_use_stale[[:space:]]") != 1 || body !~ (A "proxy_cache_use_stale[[:space:]]+updating[[:space:]]+error[[:space:]]+timeout[[:space:]]+http_500[[:space:]]+http_502[[:space:]]+http_503[[:space:]]+http_504[[:space:]]*;")) m = m " micro-proxy_cache_use_stale-must-be-exactly-updating-error-timeout-http_500-http_502-http_503-http_504"
         # The lifetime of a site is set by cfm-edge (cfm_cache_keep); the one of the
@@ -806,7 +808,8 @@ static_n=${nstatic_of[$EDG]:-?}
 # inactive is above its longest lifetime (N, in its name) and at most twice that. A
 # copy whose page may not be stored any more goes at once (cfm_cache.lua
 # micro_settle, nat.drop).
-grep -q 'nat\.drop()' "$LUA_CACHE" || err "$LUA_CACHE: nothing calls nat.drop() — an old copy whose page may not be stored any more would be served again at each fetch."
+# (that they do it: cfm_cache_native_test.lua)
+grep -q 'nat\.drop()' "$LUA_CACHE" && grep -q 'nat\.keep(' "$LUA_CACHE" || err "$LUA_CACHE: nothing calls nat.keep() or nat.drop() — every page would be good for 5 s, and an old copy whose page may not be stored any more would be served again at each fetch."
 for f in "$EDG"; do
   # the parsed statements: comments stripped, a directive wrapped over lines
   # joined, and the LAST inactive= wins (as in nginx)

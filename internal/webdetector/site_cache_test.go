@@ -356,8 +356,8 @@ func TestSiteCacheStore_ApplyMerges(t *testing.T) {
 	if !got.StrictCookies || len(got.AuthCookies) != 1 || got.AuthCookies[0] != "my_session" {
 		t.Fatalf("cookie settings were reset by a TTL retune: strict=%v auth=%v", got.StrictCookies, got.AuthCookies)
 	}
-	if got.Generation != created.Generation || !got.CreatedAt.Equal(created.CreatedAt) {
-		t.Fatal("a merge changed the generation or CreatedAt")
+	if got.Generation <= created.Generation || !got.CreatedAt.Equal(created.CreatedAt) {
+		t.Fatal("another TTL is a new generation (the stored pages have the old one), and changes no CreatedAt")
 	}
 
 	// Explicit values ARE applied: disable a tier (recipe kept), strict off,
@@ -640,8 +640,13 @@ func TestSiteCacheStore_RearmIssuesFreshGeneration(t *testing.T) {
 	}
 	g0 := gen()
 	apply(SiteCachePatch{Micro: &SiteCacheTierPatch{TTL: strPtr("30s")}})
+	if gen() <= g0 {
+		t.Fatal("a TTL change left the pages stored with the old one")
+	}
+	g0 = gen()
+	apply(SiteCachePatch{Micro: &SiteCacheTierPatch{TTL: strPtr("30s")}, Static: &SiteCacheTierPatch{TTL: strPtr("1h")}})
 	if gen() != g0 {
-		t.Fatal("a TTL change changed the generation")
+		t.Fatal("the same TTL, or the static label, changed the generation")
 	}
 	apply(SiteCachePatch{Micro: off})
 	if gen() != g0 {
@@ -1341,10 +1346,10 @@ func TestSiteCacheTrackingCookies(t *testing.T) {
 		t.Fatalf("%d tracking cookies: err = %v", len(many), err)
 	}
 	// unrelated changes keep the generation; a list change issues a new one
-	ttl := "10s"
-	e, err = s.Apply(SiteCachePatch{Host: "a.com", Micro: &SiteCacheTierPatch{TTL: &ttl}}, false)
+	strict := true
+	e, err = s.Apply(SiteCachePatch{Host: "a.com", StrictCookies: &strict}, false)
 	if err != nil || e.Generation != gen || len(e.TrackingCookies) != 5 {
-		t.Fatalf("a TTL retune: %v gen %d→%d list %v", err, gen, e.Generation, e.TrackingCookies)
+		t.Fatalf("strict cookies: %v gen %d→%d list %v", err, gen, e.Generation, e.TrackingCookies)
 	}
 	same := []string{"_pk_id*", "_hjSession_*", "_hjSessionUser_*", "_clsk", "_clck"}
 	if e, err = s.Apply(SiteCachePatch{Host: "a.com", TrackingCookies: &same}, false); err != nil || e.Generation != gen {

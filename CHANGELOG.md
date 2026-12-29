@@ -29,7 +29,8 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Changed
 - **Site Cache: a page's lifetime is any time from 5 s to 24 h** (it was the nearest of 5, 10, 30, 60, 90, 120
   and 300 s). Every stored setting keeps its value. cfm-admin warns above 5 minutes: a change of the
-  site shows after that time, or after a purge. The page zones are now four
+  site shows after that time, or after a purge. Another TTL starts the vhost
+  from an empty cache. The page zones are now four
   (`cfm_micro_60s`, `_300s`, `_3600s`, `_86400s`) instead of seven; pages start from an empty cache once.
   The new edge config needs the cfm-edge of this day; with an older one the old config and its seven lifetimes stay.
 - **Site Cache: a page that may not be stored any more takes its old copy with it** (it began to set a cookie, went

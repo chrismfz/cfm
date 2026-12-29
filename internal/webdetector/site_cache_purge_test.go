@@ -29,6 +29,12 @@ func TestSiteCachePurgePath(t *testing.T) {
 		"/a\nh evil.test 1 1 5 0":           "/a%0Ah%20evil.test%201%201%205%200",
 		"/a%2A":                             "/a%2A",
 		"/" + strings.Repeat("a", 1023):     "/" + strings.Repeat("a", 1023),
+		"/go/https://b.test/x":              "/go/https%3A/b.test/x",
+		"/a?u=https://b.test/x":             "/a",
+		"/a#x://y/z":                        "/a",
+		"HTTPS://A.test:443/x":              "/x",
+		"https://b.test/x":                  "error",
+		"ftp://a.test/x":                    "error",
 		"/*":                                "all",
 		"/x/../*":                           "all",
 		"":                                  "error",
@@ -39,12 +45,12 @@ func TestSiteCachePurgePath(t *testing.T) {
 		"/" + strings.Repeat("a", 1024):     "error",
 		"/" + strings.Repeat("%CE%B1", 200): "error",
 	} {
-		got, all, err := siteCachePurgePath(in)
+		got, all, err := siteCachePurgePath("a.test", in)
 		if err != nil {
 			got = "error"
 		} else if all {
 			got = "all"
-		} else if again, _, err := siteCachePurgePath(got); err != nil || again != got {
+		} else if again, _, err := siteCachePurgePath("a.test", got); err != nil || again != got {
 			t.Errorf("%q: not the same again: %q, %v", got, again, err)
 		}
 		if got != want {
@@ -55,8 +61,8 @@ func TestSiteCachePurgePath(t *testing.T) {
 
 func TestSiteCachePurgeOfPaths(t *testing.T) {
 	s := newTestSiteCacheStore(t)
-	on, recipe := true, "micro_safe"
-	if _, err := s.Apply(SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{Enabled: &on, Recipe: &recipe}}, false); err != nil {
+	on, recipe, ttl := true, "micro_safe", "1h"
+	if _, err := s.Apply(SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{Enabled: &on, Recipe: &recipe, TTL: &ttl}}, false); err != nil {
 		t.Fatal(err)
 	}
 	site, _ := s.Get("a.test")
@@ -93,8 +99,7 @@ func TestSiteCachePurgeOfPaths(t *testing.T) {
 		t.Error("the site's own version changed")
 	}
 	// they outlive a restart and another setting, and no version is issued twice
-	ttl := "1h"
-	if _, err := s.Apply(SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{TTL: &ttl}}, false); err != nil {
+	if _, err := s.Apply(SiteCachePatch{Host: "a.test", StrictCookies: &on}, false); err != nil {
 		t.Fatal(err)
 	}
 	e, _ := s.Get("a.test")
@@ -117,19 +122,34 @@ func TestSiteCachePurgeOfPaths(t *testing.T) {
 	if _, ok := s.PurgePath("none.test", "/a"); ok {
 		t.Error("a host without a policy")
 	}
-	// an old one is not told to the edge any more, and goes with the next
+	// a purge does not end by time: a copy from before may still be there
 	purge("/a")
 	s.mu.Lock()
 	e = s.entries["a.test"]
-	e.Purged = []SiteCachePath{{Path: "/old", Generation: time.Now().Add(-9 * 24 * time.Hour).UnixMilli()}, e.Purged[0]}
+	e.Purged = []SiteCachePath{{Path: "/old", Generation: time.Now().Add(-90 * 24 * time.Hour).UnixMilli()}, e.Purged[0]}
 	s.entries["a.test"] = e
 	s.mu.Unlock()
-	if row := s.PolicyFeed()[0]; len(row.Purged) != 1 || row.Purged[0].Path != "/a" {
+	purge("/c")
+	if row := s.PolicyFeed()[0]; len(row.Purged) != 3 || row.Purged[0].Path != "/old" {
 		t.Errorf("feed: %+v", row.Purged)
 	}
-	purge("/c")
-	if got := paths(); !slices.Equal(got, []string{"/a", "/c"}) {
-		t.Errorf("%v", got)
+	// another lifetime: what is stored has the old one, and none of the paths' versions is needed
+	before, _ = s.Get("a.test")
+	for _, x := range []struct {
+		ttl string
+		new bool
+	}{{"3600s", false}, {"2h", true}, {"1h", true}} {
+		if _, err := s.Apply(SiteCachePatch{Host: "a.test", Micro: &SiteCacheTierPatch{TTL: &x.ttl}}, false); err != nil {
+			t.Fatal(err)
+		}
+		now, _ := s.Get("a.test")
+		if (now.Generation != before.Generation) != x.new || x.new && now.Purged != nil {
+			t.Errorf("%s: %d after %d, %v", x.ttl, now.Generation, before.Generation, now.Purged)
+		}
+		before = now
+	}
+	if w, _, err := siteCachePurgePath("*.b.test", "https://x.b.test/y"); err != nil || w != "/y" {
+		t.Errorf("a wildcard's: %q %v", w, err)
 	}
 }
 

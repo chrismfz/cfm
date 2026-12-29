@@ -476,7 +476,7 @@ func runSiteCachePurge(baseURL string, args []string) error {
 			if len(args) > 2 {
 				return fmt.Errorf("one path at a time; quote one with a *: '/shop/*'")
 			}
-			path, _, err := siteCachePurgePath(args[1])
+			path, _, err := siteCachePurgePath(host, args[1])
 			if err != nil {
 				return fmt.Errorf("path %q: %w", args[1], err)
 			}
@@ -505,6 +505,9 @@ func siteCachePostStatus(u, okMsg, label string) error {
 	}
 	if errMsg, ok := result["error"].(string); ok {
 		return fmt.Errorf("%s error: %s", label, errMsg)
+	}
+	if p, ok := result["path"]; ok && p == "" {
+		okMsg = "✓ purged the whole site: it had too many paths purged apart\n"
 	}
 	fmt.Print(okMsg)
 	return nil

@@ -484,8 +484,9 @@ export const siteCacheMixin = {
       return this.runSCAction("Purge", async () => {
         const bad = purgePathError(path);
         if (bad) throw new Error(bad);
-        await this.postJSON(`v1/site-cache/purge?host=${encodeURIComponent(host)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, {});
-        return `Purged ${path ? `${path} of ` : ""}${host}. The edge stops serving the old objects within about 60 s (2 s where cfm-edge decides, SITE_CACHE_NATIVE = 1).`;
+        const done = await this.postJSON(`v1/site-cache/purge?host=${encodeURIComponent(host)}${path ? `&path=${encodeURIComponent(path)}` : ""}`, {});
+        // (with too many paths purged apart, the node purges the whole site)
+        return `Purged ${done && done.path ? `${path} of ` : "all of "}${host}. The edge stops serving the old objects within about 60 s (2 s where cfm-edge decides, SITE_CACHE_NATIVE = 1).`;
       });
     },
     removeSC(host) {

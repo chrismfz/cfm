@@ -79,8 +79,7 @@ can purge (§10) — never user A's session served to user B.
 - **Not** an integration with the `ngm1` MCP `site_cache_*` tools — a separate
   product. CFM's own read-only MCP tools happen to share the prefix
   (`site_cache_status`, `site_cache_stats`).
-- **Not** arbitrary per-request TTL to the second (nginx constraint, §5.4): a
-  menu of TTL buckets instead.
+- **Not** a TTL per request: one per vhost, any from 5 s to 24 h (§5.4).
 
 ---
 
@@ -437,6 +436,7 @@ from the header filter), any from 5 s to 24 h.
   fetched again gets the old copy, however old, and only a zone's `inactive` bounds that (at most twice
   the tier's longest lifetime; the guard checks it). The locations' own
   `proxy_cache_valid 200 5s` is what a page gets when nobody set its time.
+- **Another lifetime is a new generation**: a stored page keeps the one it was stored with.
 - **An old copy whose page may not be stored any more goes** (`cfm_cache_drop_v1`: a new cookie,
   `private`, a 404), not for an origin in trouble. Its key's mark is then the ordinary
   one; `MICRO_UNCACHEABLE_STALE_TTL` is for a conf from before.
@@ -847,7 +847,7 @@ uses one only in the debug stamp. What decides caching is the tier's `on`
 and, for micro, its `ttl` 5 s to 24 h (empty = 5 s; §5.4) — so
 `micro_aggressive` without `--micro-ttl` behaves as 5 s, every static recipe
 behaves the same (origin headers, 1 h fallback), and `fullpage_advanced` is
-an ordinary micro label, clamped to 300 s. The page's recipes therefore
+an ordinary micro label. The page's recipes therefore
 always send the micro TTL.
 
 Stored vocabulary: `static_lean`, `static_aggressive` (static);
@@ -930,7 +930,7 @@ admin-only.
   space → old entries age out under `inactive`. No filesystem walk, no
   `proxy_cache_purge` (commercial) dependency.
 - **One path** (`site_cache_purge.go`): a version of its own for `/a/page`, or for all that starts
-  with `/a/`, in the entry's `purged` (kept 8 days, at most 64, then the site is purged). A request's
+  with `/a/`, in the entry's `purged` (at most 64, then the site is purged; no end by time, for a copy from before may outlive any). A request's
   version is the greatest of its site's and those it falls under: versions only go up.
 - **Surfaces:** `POST /api/v1/site-cache/purge?host=[&path=]` (admin or the owning
   scoped user) and `?all=1` (admin); CLI `purge <host>` / `purge --all`;
@@ -1223,7 +1223,7 @@ rows, and tracking-cookie storage + the 90 s / 120 s buckets.
   agents 0.7–19 % per node, highest on virgo and orion) is not the key:
   - **bots:** ~63 % of the MISSes carry a crawler or bot user agent (a
     rough regex; 40–83 % per node), walking the long tail one URL at a
-    time, far apart compared with a 5–300 s TTL;
+    time, far apart compared with a TTL of minutes;
   - **facets:** the permutations of shop filters, which no normalisation
     joins.
 
