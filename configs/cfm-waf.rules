@@ -520,8 +520,8 @@
   "where": [{"t": "raw"}], "head": 32768,
   "match": [{"op": "check", "v": "zip_php_entry"}]},
  {"id": 444, "name": "rule_php_hidden_deep", "mode": "logonly",
-  "description": "What 431, 434 and 436 to 439 look for, in the first 32 KB of a POST body where they read 2",
-  "rev": 1, "tags": ["WAF_PHP_HIDDEN"], "engine_min": 16, "phase": "body",
+  "description": "What 431, 434 and 436 to 439 look for, in the first 32 KB of a POST body where they read 2, and in a form's fields as PHP reads them",
+  "rev": 2, "tags": ["WAF_PHP_HIDDEN"], "engine_min": 16, "phase": "body",
   "when": {"method": ["POST"]},
   "legs": [
    {"tag": "SG_GET_CALL", "where": [{"t": "raw"}], "head": 32768, "tf": [],
@@ -543,6 +543,18 @@
    {"tag": "B64_PHP_OPENER", "where": [{"t": "raw"}], "head": 32768, "tf": [],
     "match": [{"op": "pm", "v": ["PD9waHA"]}, {"op": "rx", "v": "(?:^|[^A-Za-z0-9+/_-])PD9waHA"}]},
    {"tag": "JS_HEX_OPENER", "where": [{"t": "raw"}], "head": 32768, "tf": ["lowercase"],
+    "match": [{"op": "pm", "v": ["\\x3c\\x3fphp"]}]},
+   {"tag": "FORM_SG_CALL", "where": [{"t": "field"}], "raw_max": 32768, "tf": [],
+    "when": {"media": ["application/x-www-form-urlencoded"]},
+    "match": [{"op": "pm", "v": ["$_GET", "$_POST", "$_REQUEST", "$_COOKIE", "$_SERVER"]}, {"op": "rx", "v": "\\$_(?:(?:GET|POST|REQUEST|COOKIE)\\s*\\[[^\\]]+\\]|SERVER\\s*\\[[^\\]]*HTTP_[^\\]]*\\])\\s*\\("}]},
+   {"tag": "FORM_CHAR_POOL", "where": [{"t": "field"}], "raw_max": 32768, "tf": [],
+    "when": {"media": ["application/x-www-form-urlencoded"]},
+    "match": [{"op": "check", "v": "php_char_pool"}]},
+   {"tag": "FORM_DECODE_CHAIN", "where": [{"t": "field"}], "raw_max": 32768, "tf": ["lowercase"],
+    "when": {"media": ["application/x-www-form-urlencoded"]},
+    "match": [{"op": "check", "v": "php_decode_chain"}]},
+   {"tag": "FORM_JS_HEX_OPENER", "where": [{"t": "field"}], "raw_max": 32768, "tf": ["lowercase"],
+    "when": {"media": ["application/x-www-form-urlencoded"]},
     "match": [{"op": "pm", "v": ["\\x3c\\x3fphp"]}]}]},
  {"id": 104, "name": "rule_secret_file_path", "mode": "block", "hold": true,
   "description": "A GET / HEAD / POST for a file that holds secrets, by its name: .env, .git/, an SSH key, wp-config.php and its copies, a database dump",
@@ -784,6 +796,31 @@
    {"tag": "SSTI_ARITH", "where": [{"t": "scan_query"}], "match": [
      {"op": "pm", "v": ["*"]},
      {"op": "rx", "v": "\\{\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*['\"]?[0-9][0-9.]*['\"]?[ +]*\\}\\}|[$#]\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*\\}|<%=[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*%>|\\$\\(\\([ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*\\)\\)"}]}]},
+ {"id": 445, "name": "rule_template_injection", "mode": "logonly",
+  "description": "An expression of a template engine that runs code (Twig, Smarty, Jinja, FreeMarker, ERB), or a server-side include",
+  "rev": 1, "tags": ["WAF_SSTI"], "engine_min": 16, "phase": "request",
+  "legs": [
+   {"tag": "JAVA", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["freemarker.template", "?new(", "java.lang.", "getruntime(", "processbuilder", ".forname(", "getclass()", "getclassloader", "scriptenginemanager", "methodclosure", "(java.", "(org.", "\".exec", "'.exec", "class.inspect("]},
+     {"op": "rx", "v": "(?:[$#*%@~]\\{|\\{\\{|<#|<%|#set\\()[^}]*(?:freemarker\\.template|\\?new\\(|java\\.lang\\.(?:runtime|process|class|string|system|thread)|getruntime\\(|processbuilder|\\.forname\\(|getclass\\(\\)|getclassloader|scriptenginemanager|methodclosure|\\bt\\((?:java|org)\\.|[\"']\\.exec(?:ute)?\\()|\\$class\\.inspect\\("}]},
+   {"tag": "PYTHON", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["__", "subclasses(", "|attr(", "os.system(", "os.popen(", ".popen(", "config.", "config[", "lipsum", "cycler.", "joiner.", "request.application", "get_flashed_messages"]},
+     {"op": "rx", "v": "(?:\\{[{%]|\\$\\{|<%)[^}]*(?:__(?:class|mro|bases?|subclasses|globals|builtins|init|import|getattribute)__|\\bsubclasses\\(|\\|attr\\(|\\bos\\.(?:system|popen)\\(|\\.popen\\(|\\bconfig(?:\\.(?:items|iteritems|from_)|\\[)|\\blipsum\\b|\\b(?:cycler|joiner)\\.|request\\.application|get_flashed_messages)"}]},
+   {"tag": "PHP", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["_self.env", "registerundefinedfiltercallback", "\"system", "'system", "\"exec", "'exec", "\"passthru", "'passthru", "\"shell_exec", "'shell_exec", "\"assert", "'assert", "\"popen", "'popen", "\"proc_open", "'proc_open", "\"file_put_contents", "'file_put_contents", "\"call_user_func", "'call_user_func", "{system(", "{passthru(", "{shell_exec(", "{exec(", "{popen(", "{php}", "smarty_internal_write_file", "$smarty.version", "$smarty.template_object", "phpinfo(", "system("]},
+     {"op": "rx", "v": "\\{[^}]*(?:_self\\.env|registerundefinedfiltercallback|\\|[\\s+]*(?:map|filter|sort|reduce)[\\s+]*\\([\\s+]*[\"'](?:system|exec|passthru|shell_exec|assert|popen|proc_open|file_put_contents|call_user_func))|\\{(?:system|passthru|shell_exec|exec|popen)\\(|\\{php\\}|smarty_internal_write_file|\\{\\$smarty\\.(?:version|template_object)|\\{\\{[^}]*(?:\\b(?:phpinfo|system)\\(|[\"'](?:shell_exec|passthru|call_user_func)[\"'])"}]},
+   {"tag": "RUBY", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["system", "`", "exec", "%x", "io.popen", "open3", "file.open", "file.read", "dir."]},
+     {"op": "rx", "v": "(?:<%=?|#\\{)[\\s+]*(?:system[\\s+]*[('\"]|\\(?`|exec[\\s+]*[('\"]|%x|io\\.popen|open3|file\\.(?:open|read)|dir\\.(?:entries|glob|foreach)|system\\.(?:cmd|shell))"}]},
+   {"tag": "JS", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["constructor.constructor", ".constructor(", "\"constructor", "'constructor", "child_process", "process.mainmodule", "process.binding"]},
+     {"op": "rx", "v": "(?:\\{\\{|[$#]\\{|<%)[^}]*(?:constructor\\.constructor|\\.constructor\\(|string\\.sub[\\s+]*[\"']constructor|child_process|process\\.(?:mainmodule|binding))"}]},
+   {"tag": "SSI", "where": [{"t": "scan_query"}, {"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["<!--#"]},
+     {"op": "rx", "v": "<!--#[\\s+]*(?:exec|include|printenv|echo)\\b"}]},
+   {"tag": "ARITH", "where": [{"t": "scan_body"}], "match": [
+     {"op": "pm", "v": ["*"]},
+     {"op": "rx", "v": "\\{\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*['\"]?[0-9][0-9.]*['\"]?[ +]*\\}\\}|[$#]\\{[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*\\}|<%=[ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*%>|\\$\\(\\([ +]*[0-9][0-9.]*[ +]*\\*[ +]*[0-9][0-9.]*[ +]*\\)\\)"}]}]},
  {"id": 801, "name": "rule_debug_toggles", "mode": "challenge_v2",
   "description": "A parameter that turns a debugger on",
   "rev": 1, "tag": "DBG_DEBUG", "tags": ["WAF_DEBUG_TOGGLE"], "engine_min": 16, "phase": "request",
@@ -924,10 +961,14 @@
   "legs": [
    {"where": [{"t": "query"}], "match": [{"op": "check", "v": "control_query"}]},
    {"where": [{"t": "body"}], "match": [{"op": "check", "v": "control_body"}]}]},
- {"id": 605, "name": "rule_crlf_injection", "mode": "challenge_v2",
-  "description": "A line end and a response's header in the query or the body",
-  "rev": 1, "tag": "CRLF", "tags": ["WAF_CRLF"], "engine_min": 16, "phase": "request",
-  "where": [{"t": "request"}], "match": [{"op": "check", "v": "crlf"}]},
+ {"id": 605, "name": "rule_crlf_injection", "mode": "challenge_v2", "modes": {"CRLF_PATH": "logonly"},
+  "description": "A line end and a response's header in the query, the body or the path",
+  "rev": 2, "tag": "CRLF", "tags": ["WAF_CRLF"], "engine_min": 16, "phase": "request",
+  "legs": [
+   {"where": [{"t": "request"}], "match": [{"op": "check", "v": "crlf"}]},
+   {"tag": "CRLF_PATH", "where": [{"t": "raw_uri"}], "tf": ["cut_query", "lua_normalize"], "match": [
+     {"op": "pm", "v": ["set-cookie", "content-type", "content-length", "location", "refresh", "x-", "access-control-"]},
+     {"op": "rx", "v": "(?:[\\r\\n]|\\xe5\\x98[\\x8a\\x8d])[^a-z0-9]*(?:set-cookie|content-(?:type|length)|location|refresh|access-control-[a-z-]+|x-[a-z-]+)\\s*:"}]}]},
  {"id": 606, "name": "rule_http_smuggling", "mode": "challenge_v2",
   "description": "A request line inside the query or the body",
   "rev": 1, "tag": "SMUGGLING", "tags": ["WAF_HTTP_SMUGGLING"], "engine_min": 16, "phase": "request",

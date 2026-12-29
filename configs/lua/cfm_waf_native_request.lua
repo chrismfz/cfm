@@ -123,6 +123,7 @@ local RULES = {
   [334] = same,
   [601] = same,
   [605] = same,
+  [445] = same,
   [606] = same,
   -- an ftp:// address among a WordPress plugin's own settings
   [701] = function(tag, _, ctx)

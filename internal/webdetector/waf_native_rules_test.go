@@ -1303,7 +1303,7 @@ func TestNativeWAFRules_WholeTogether(t *testing.T) {
 func TestNativeWAFRules_HiddenDeep(t *testing.T) {
 	_, rules := readNativeRules(t)
 	legs := map[string]map[string]string{} // by rule, by tag: the rest of the leg
-	last, order := "", []string{}
+	last, order, form := "", []string{}, []string{}
 	for _, r := range rules {
 		id := string(r["id"])
 		if string(r["phase"]) == `"body"` {
@@ -1321,6 +1321,14 @@ func TestNativeWAFRules_HiddenDeep(t *testing.T) {
 		}
 		legs[id] = map[string]string{}
 		for _, l := range list {
+			// a form's fields, which it alone reads as PHP does
+			if tag := string(l["tag"]); id == "444" && string(l["where"]) == `[{"t": "field"}]` {
+				form = append(form, tag)
+				if string(l["raw_max"]) != "32768" || !strings.HasPrefix(tag, `"FORM_`) || string(l["when"]) != `{"media": ["application/x-www-form-urlencoded"]}` {
+					t.Errorf("444 %s: raw_max %s, when %s", tag, l["raw_max"], l["when"])
+				}
+				continue
+			}
 			if want := map[bool]string{true: "32768", false: "2048"}[id == "444"]; string(l["head"]) != want {
 				t.Errorf("%s %s: head %s, want %s", id, l["tag"], l["head"], want)
 			}
@@ -1332,6 +1340,9 @@ func TestNativeWAFRules_HiddenDeep(t *testing.T) {
 	}
 	if n := len(order); last != "444" || n < 2 || !slices.Equal(order[n-2:], []string{`"B64_PHP_OPENER"`, `"JS_HEX_OPENER"`}) {
 		t.Errorf("the last rule on a body is %s, 444's shapes are %v", last, order)
+	}
+	if want := []string{`"FORM_SG_CALL"`, `"FORM_CHAR_POOL"`, `"FORM_DECODE_CHAIN"`, `"FORM_JS_HEX_OPENER"`}; !slices.Equal(form, want) {
+		t.Errorf("444 looks in a form's fields for %v, want %v", form, want)
 	}
 	deep := legs["444"]
 	delete(legs, "444")

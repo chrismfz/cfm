@@ -318,6 +318,10 @@ var wafRuleIDs = withWAFModes([]WAFRule{
 	// (2026-12-29): their new finds before they read as far themselves. Not in their family, which is armed, nor in
 	// 427's, whose push window it would share.
 	{ID: 444, Name: "rule_php_hidden_deep", ReasonFamily: "WAF_PHP_HIDDEN"},
+	// 445: an expression that makes a template engine run code (Twig, Smarty, Jinja, FreeMarker,
+	// ERB, Handlebars), or a server-side include, in the path, the query or the body (2026-12-29).
+	// Its arithmetic (`{{7*7}}`) in the query is 335's.
+	{ID: 445, Name: "rule_template_injection", ReasonFamily: "WAF_SSTI"},
 
 	// 5xx auth abuse
 	{ID: 501, Name: "rule_auth_burst", ReasonFamily: "WAF_AUTH_BURST"},

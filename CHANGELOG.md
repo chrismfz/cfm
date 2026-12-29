@@ -20,7 +20,17 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- **WAF rule 445 (logonly): template injection.** An expression that makes a template engine run code (Twig, Smarty, Jinja,
+  FreeMarker, ERB and others) or a server-side include, in the path, the query or the body: `WAF_SSTI:<engine>`. A week of access
+  logs of five nodes had one scanner's requests and no visitor's.
+- **WAF rule 605 reads the path too (logonly):** a line end and a response's header there is `WAF_CRLF:CRLF_PATH`. What it says of the
+  query and the body is unchanged.
+
+### Changed
+
+- **WAF rule 444 (logonly) also reads a form's fields decoded**, tags `FORM_…`. None of these needs a new cfm-edge.
 
 ## 2026.12.29
 

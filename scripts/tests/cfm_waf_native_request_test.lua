@@ -96,6 +96,7 @@ local SAYS = { -- the engine's tag, the value, the reason, the number
   [602] = { "IP_HOST", "192.0.2.7", "WAF_IP_HOST" },
   [603] = { "HEADER_HTTPOXY", "", "WAF_HEADER_VULN:HEADER_HTTPOXY" },
   [604] = { "CT_CHARSET_BYPASS", "utf-7", "WAF_CT_ANOMALY:CT_CHARSET_BYPASS:utf-7" },
+  [445] = { "PHP", "", "WAF_SSTI:PHP" },
   [605] = { "CRLF_URL_ENCODED", "", "WAF_CRLF:CRLF_URL_ENCODED" },
   [606] = { "SMUG_GET", "", "WAF_HTTP_SMUGGLING:SMUG_GET" },
   [607] = { "TRACE", "trace", "WAF_EXPLOIT_METHOD:TRACE" },

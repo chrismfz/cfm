@@ -25,7 +25,7 @@ State of 2026-12-28.
 | `fix` (0) | hits legitimate requests, or one part of it is ready and another is not | none |
 | `delete` (0) | did not work out, or another rule does the job | none |
 | `review` (22) | silent, or an open question; not yet a reason to delete | 306, 311, 312, 313, 314, 315, 316, 317, 318, 322, 323, 324, 325, 326, 327, 405, 411, 412, 437, 606, 607, 608 |
-| `wait` (15) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 614, 701 |
+| `wait` (16) | burn-in still running | 330, 338, 339, 426, 427, 428, 431, 434, 436, 441, 442, 443, 444, 445, 614, 701 |
 | `measure` (2) | a measurement on purpose, never to be enforced | 337, 612 |
 | `keep` (101) | right where it is | the rest |
 
@@ -64,9 +64,9 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
   leg of 444 goes. 403 and 405 only after them: they score text, and a long script has more of it.
 - **427, 428, 441 to 443:** they read the whole body and only log. The next step up is worth the most of
   all here; it waits for evidence on who sends the hits.
-- **New rules, logonly first:** template injection and header injection (CRLF), kinds of which the corpora say that
-  none is caught (`docs/waf.md`, "Labelled corpora"). A rule change has its corpus numbers before the merge
-  (`make waf-corpus` in cfm-edge).
+- **445 (template injection) and 605's `CRLF_PATH`:** new and logonly. Read who sends them, the bodies first. Of the kinds
+  the corpora say are missed (`docs/waf.md`, "Labelled corpora"), NoSQL, LDAP and mail commands are open. A rule change has its
+  corpus numbers before the merge (`make waf-corpus` in cfm-edge).
 - **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 418 on form
   fields on 2027-01-04.
 
@@ -209,7 +209,8 @@ who met a challenge and left.
 | 441 | `b64_deep_field` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | New (2026-12-28): PHP and an attack's words in base64, once or twice, anywhere in a form's field; 304, 338 and 438 read 2 to 32 KB. Read who sends them (page builders, snippet plugins, settings saved as base64) before a step up. | wait |
 | 442 | `b64_deep_body` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, in a JSON, XML or text body. | wait |
 | 443 | `b64_deep_file` | logonly | 2026-12-28 / 2026-12-28 | 0 | 0 | 0 | 0 | none | As 441, PHP and a shell's words in an uploaded file (a saved mail, an export, a backup may have them). | wait |
-| 444 | `php_hidden_deep` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): the shapes of 431, 434 and 436 to 439 in the first 32 KB of a body, where those read 2. Its hits decide which of them reads further. | wait |
+| 444 | `php_hidden_deep` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): the shapes of 431, 434 and 436 to 439 in the first 32 KB of a body, where those read 2; and in a form's fields (`FORM_`). Its hits decide which of them reads further. | wait |
+| 445 | `template_injection` | logonly | 2026-12-29 / 2026-12-29 | 0 | 0 | 0 | 0 | none | New (2026-12-29): an expression that makes a template engine run code, or a server-side include, in the path, the query or the body. Access logs of a week on five nodes before it: its only matches were 66 requests of one scanner. Bodies are not logged, so read those hits first (editors of templates and of code). | wait |
 | 501 | `auth_burst` | challenge_v2 | 2026-05-05 / 2026-09-23 | 2,371 | 802 | 19 | 19 | 2026-12-27 | Real people logging in meet it by design and solve it. Never block. One site's own mobile login path meets it each time: an exclude of the rule for that path, on its node. | keep |
 | 502 | `auth_wp_checks` | challenge_v2 | 2026-05-05 / 2026-09-23 | 100 | 72 | 1 | 23 | 2026-12-27 | A third of the addresses solve the challenge; most of the rest are hosting networks with a tool User-Agent. The challenge does the job. | keep |
 | 510 | `xmlrpc_multicall` | block | 2026-05-05 / 2026-08-23 | 23,480 | 23,040 | 0 | 0 | 2026-12-27 | No FP known. Jetpack's own networks are exempt. | keep |
@@ -226,7 +227,7 @@ who met a challenge and left.
 | 602 | `ip_host` | challenge_v2 | 2026-05-05 / 2026-09-23 | 22,444 (+3,079) | 14,040 | 45 | 16 | 2026-12-27 | Visits to a bare IP address. People do it too (45 GR/CY, 16 solved). Not for block. | keep |
 | 603 | `header_vulns` | challenge_v2 | 2026-05-05 / 2026-09-23 | 0 | 0 | 0 | 0 | 2026-11-12 | None in the window; 2 in November. Fixed: WebDAV clients (FP case 12), which had been all of its hits. The challenge stays. | keep |
 | 604 | `content_type_anomaly` | challenge_v2 | 2026-05-05 / 2026-09-23 | 18 (+2) | 6 | 0 | 0 | 2026-12-27 | Few hits, all scanners. Its family bans since 613: hold the ban if it is ever promoted to block. | keep |
-| 605 | `crlf_injection` | challenge_v2 | 2026-05-05 / 2026-09-23 | 4 | 4 | 0 | 0 | 2026-12-15 | 27 hits in 30 days of logs, most of them form spam, 0 GR/CY. | keep |
+| 605 | `crlf_injection` | challenge_v2 | 2026-05-05 / 2026-09-23 | 4 | 4 | 0 | 0 | 2026-12-15 | 27 hits in 30 days of logs, most of them form spam, 0 GR/CY. Since 2026-12-29 the path too (`CRLF_PATH`), which only logs. | keep |
 | 606 | `http_smuggling` | challenge_v2 | 2026-05-05 / 2026-09-23 | 0 | 0 | 0 | 0 | none | No hit in 30 days of logs. | review |
 | 607 | `exploit_methods` | challenge_v2 | 2026-05-05 / 2026-09-23 | 0 | 0 | 0 | 0 | none | No hit in 30 days of logs. | review |
 | 608 | `smuggling_cl` | challenge_v2 | 2026-05-09 / 2026-09-23 | 0 | 0 | 0 | 0 | none | No hit in 30 days of logs. nginx refuses most of these requests itself, before the WAF. | review |
