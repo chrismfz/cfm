@@ -128,7 +128,8 @@ Usage:
   cfm webtop site-cache purge --all                   invalidate ALL vhosts (admin only)
   cfm webtop site-cache stats [vhost]                 per-vhost HIT/MISS/hit-ratio since the edge started
   cfm webtop site-cache history [vhost] [--hours N]   what the cache gave: people and bots, what it
-                                                      saved, why not (24 h; up to 720 = 30 days)
+                                                      saved, why not (24 h; up to 720 = 30 days); of
+                                                      one vhost the cookies that kept pages out, too
 
 set flags (set changes ONLY the flags you pass; the rest of the policy is kept;
 turning static on, or re-enabling micro, starts the vhost from an empty cache):
@@ -299,6 +300,32 @@ func runSiteCacheHistory(baseURL string, args []string) error {
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%d\t%s\t%d\t%s\n", r.Host, of(r.Pages.People), pct, of(r.Pages.Bots),
 			r.Static.copies(), (r.Pages.Bytes+r.Static.Bytes)/1e6, saved, r.Purges, strings.Join(whys[:min(3, len(whys))], " "))
+	}
+	if err := w.Flush(); err != nil || q.Get("host") == "" {
+		return err
+	}
+	for _, r := range payload.Rows {
+		if len(r.Cookies) == 0 && r.CookiesOther == 0 {
+			fmt.Println("\nNo cookie kept a page out of the cache.")
+			continue
+		}
+		fmt.Printf("\nCookies that kept pages of %s out of the cache:\n", r.Host)
+		fmt.Fprintln(w, "COOKIE\tHOW\tPAGES\tTRACKING COOKIE?")
+		for _, c := range r.Cookies {
+			may := "no: " + c.WhyNot
+			if c.Listed {
+				may = "listed now"
+			} else if strings.HasPrefix(c.Ignore, siteCacheConsentPrefix) {
+				may = c.Ignore + ", only if the pages are the same whatever the visitor answered (runbook §3)"
+			} else if c.Ignore != "" {
+				may = c.Ignore + ", if it is of ads or statistics"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%d\t%s\n", c.Cookie, map[string]string{siteCacheCookieSet: "the page set it", siteCacheCookieAuth: "sent",
+				siteCacheCookieStrict: "sent (strict)"}[c.How], c.Pages, may)
+		}
+		if r.CookiesOther > 0 {
+			fmt.Fprintf(w, "other\t\t%d\t\n", r.CookiesOther)
+		}
 	}
 	return w.Flush()
 }

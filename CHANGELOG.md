@@ -20,7 +20,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **Site Cache: which cookies keep a site's pages out of the page cache, by name** (never a value): in cfm-admin under "What the
+  cache gave", `cfm webtop site-cache history <vhost>`, the API and the MCP tool `site_cache_history`. It counts the ones visitors
+  send and the ones a page sets, also when the page was fetched and not stored for it. Next to a name that may go on the
+  site's tracking cookies there is a button that adds it; sessions, logins and carts have none. `cmplz_*` (Complianz) only for a
+  site whose pages are the same whatever the visitor answered (`docs/site-cache-runbook.md` §3). Counted from this version on.
+- **Site Cache: WHMCS' session cookie (`WHMCS<random>`) is on the built-in session list**, so a logged-in client area is
+  never served from, or stored in, the page cache. Needs the cfm-edge released with it; until then list the name with
+  `--auth-cookies`.
 
 ## 2026.12.29
 

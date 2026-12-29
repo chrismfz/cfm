@@ -144,6 +144,8 @@ cfm webtop site-cache get <host>
   `cmplz_*` cookie is still not stored, and the cookie reaches the visitor. The
   option replaces the list, so repeat what is there. Deploy the cfm-edge that
   has it too: an older one keeps passing them by.
+- WHMCS' cookies (`WHMCS<random>`, its session) are on the built-in session list since the cfm-edge released with this; for an
+  older one, put the install's own name on `--auth-cookies`.
 - A change reaches the edge in about 2 s, also while `SITE_CACHE = 0`: the daemon writes
   `/var/lib/cfm/site-cache.policy` and cfm-edge reads it itself.
 
@@ -184,7 +186,7 @@ remembered mark lasts. `<why>` is one of:
 
 | `<why>` | The origin's answer |
 |---|---|
-| `setcookie:<name>` | sets a cookie that is not a tracking one: the first such cookie's NAME (never its value). An analytics cookie here (e.g. `setcookie:_clck`) can go on the vhost's tracking cookies (§3); a session cookie means the page really is per visitor |
+| `setcookie:<name>` | sets a cookie that is not a tracking one: the first such cookie's NAME (never its value; one over 27 letters is cut and ends in `.` once remembered). An analytics cookie here (e.g. `setcookie:_clck`) can go on the vhost's tracking cookies (§3); a session cookie means the page really is per visitor |
 | `setcookie:_` | a `Set-Cookie` line the edge cannot read (no `=`, several cookies joined by `,`) |
 | `not-reported` | cfm-edge said nothing (`edge_health` `native-cache`) |
 | `cache-control` | `Cache-Control: private` / `no-store` / `no-cache` / `s-maxage=0` (often a PHP `session_start()`) |
@@ -295,6 +297,11 @@ cfm webtop site-cache stats [host]      # also: MCP site_cache_stats, GET /api/v
   common one), or the
   location is misconfigured.
 - **By tier:** `site-cache history`.
+- **Which cookies keep the pages out:** `site-cache history <host>`, or cfm-admin's Site Cache page under "What the cache
+  gave", by name (never a value; `*` is a random part, "other" what had no room). "The visitor sent it": such a request is not
+  asked of the cache. "The page set it": the answer is not stored. Next to one that may go on the vhost's tracking cookies
+  the page has a button that adds it, and the cache starts over. For `cmplz_*` read §3 first. A request counts under the first such
+  cookie in it, so another may show once one is ignored.
 
 ## 5a. Longer lifetimes: presets, old copy, auto-purge
 

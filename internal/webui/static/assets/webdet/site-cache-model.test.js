@@ -30,6 +30,9 @@ import {
   PRESETS,
   presetName,
   historyView,
+  cookieRows,
+  ignoreText,
+  withTracking,
   bytesText,
   purgePathError,
   runsAsStored,
@@ -489,4 +492,28 @@ test("a site's numbers", () => {
     bytes: 1500, seconds: 3.5, purges: 2, why: ["logged in, or a cart: 2", "zz: 1"] });
   assert.equal(historyView({ host: "b.com" }).seconds, null, "not measured is not 0");
   assert.deepEqual([500, 2.5e6, 3e9].map(bytesText), ["1 kB", "2.5 MB", "3.0 GB"]);
+});
+
+test("the cookies that keep pages out", () => {
+  const rows = cookieRows([
+    { host: "a.com", cookies: [{ cookie: "PHPSESSID", how: "auth", pages: 5, why_not: "a login" }, { cookie: "_clck", how: "set", pages: 9, ignore: "_clck" }], cookies_other: 7 },
+    { host: "b.com", cookies: [{ cookie: "cmplz_*", how: "auth", pages: 8, ignore: "cmplz_*" }, { cookie: "_x", how: "strict", pages: 1, listed: true }] },
+    { host: "c.com" },
+  ]);
+  assert.deepEqual(rows.map((r) => [r.host, r.cookie, r.pages, r.ignore, r.listed, r.whyNot]), [
+    ["a.com", "_clck", 9, "_clck", false, ""], ["b.com", "cmplz_*", 8, "cmplz_*", false, ""], ["a.com", "", 7, "", false, ""],
+    ["a.com", "PHPSESSID", 5, "", false, "a login"], ["b.com", "_x", 1, "", true, ""]]);
+  assert.deepEqual(cookieRows(null), []);
+  assert.match(ignoreText(rows[1]).button, /whatever the visitor answered/);
+  assert.match(ignoreText(rows[1]).ask, /ONLY if .*everything denied/);
+  assert.equal(ignoreText(rows[0]).button, "Ignore it");
+  assert.match(ignoreText(rows[0]).ask, /_clck on a\.com/);
+});
+
+test("one more tracking cookie keeps the ones that are there", () => {
+  const entry = { tracking_cookies: ["_clck", "_hj*"] };
+  assert.deepEqual(withTracking(entry, "cmplz_*"), ["_clck", "_hj*", "cmplz_*"]);
+  assert.deepEqual(withTracking(entry, "_clck"), ["_clck", "_hj*"]);
+  assert.deepEqual(withTracking({}, "x_y"), ["x_y"]);
+  assert.deepEqual(entry.tracking_cookies, ["_clck", "_hj*"], "the entry stays as it was");
 });

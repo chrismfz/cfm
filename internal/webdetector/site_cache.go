@@ -619,7 +619,7 @@ var siteCacheTrackingSessionWords = []string{
 // consent and currency cookies included): TestSiteCacheTrackingNamesAreTheEdges
 // fails until every name its cases have is refused here too.
 var siteCacheTrackingSessionPrefixes = []string{
-	"sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
+	"sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-", "whmcs",
 }
 
 var siteCacheTrackingSessionExact = map[string]struct{}{

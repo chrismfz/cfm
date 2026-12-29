@@ -128,10 +128,11 @@ type LogRec struct {
 	// TCPRTT: $tcpinfo_rtt in microseconds on a connection's first request
 	// (rtt_readings.go, step 5); 0 = not reported.
 	TCPRTT uint32
-	// CacheStatus / CacheWhy / CacheWrote: the Site Cache's part of the line
-	// (ingest_ext.go cs, cy, cw; site_cache_history.go).
+	// CacheStatus / CacheWhy / CacheCookie / CacheWrote: the Site Cache's part
+	// of the line (ingest_ext.go cs, cy, cn, cw; site_cache_history.go).
 	CacheStatus byte
 	CacheWhy    string
+	CacheCookie string
 	CacheWrote  int8
 	// HdrOrder / HdrOrderN: the header order's hash and count on a GET for
 	// a page (hdrorder_readings.go, step 6); HdrOrderN 0 = not reported.
@@ -226,6 +227,7 @@ func parseTSVCols(line string, upstreamCol bool) (LogRec, bool) {
 		Form:         form,
 		CacheStatus:  ext.CacheStatus,
 		CacheWhy:     ext.CacheWhy,
+		CacheCookie:  ext.CacheCookie,
 		CacheWrote:   ext.CacheWrote,
 		Pixel:        upstreamCol && isVerifyBeaconLine(f[3], f[4], st, by),
 		ConnReq:      ext.ConnReq,

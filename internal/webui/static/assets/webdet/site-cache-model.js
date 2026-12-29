@@ -198,6 +198,51 @@ export function historyView(row) {
   };
 }
 
+// cookieRows: the cookies that kept pages out of the cache, of every site in GET v1/site-cache/history, the most first.
+// The daemon says which may be ignored (site_cache_cookies.go ignorable): nothing is decided here.
+export function cookieRows(history) {
+  const out = [];
+  for (const row of history || []) {
+    const host = String((row && row.host) || "");
+    if (!host) continue;
+    for (const c of row.cookies || []) {
+      out.push({
+        host, cookie: String(c.cookie), how: String(c.how), pages: Number(c.pages || 0),
+        what: COOKIE_HOW[c.how] || String(c.how), ignore: String(c.ignore || ""),
+        listed: Boolean(c.listed), whyNot: String(c.why_not || ""),
+      });
+    }
+    if (row.cookies_other) out.push({ host, cookie: "", how: "", pages: Number(row.cookies_other), what: "all the others", ignore: "", listed: false, whyNot: "" });
+  }
+  return out.sort((a, b) => b.pages - a.pages || a.host.localeCompare(b.host) || a.cookie.localeCompare(b.cookie));
+}
+const COOKIE_HOW = Object.freeze({
+  auth: "the visitor sent it", strict: "the visitor sent it (strict cookies)", set: "the page set it",
+});
+
+// ignoreText: the button next to a cookie, and what it asks before the save.
+export function ignoreText(c) {
+  if (c.ignore.startsWith(CONSENT_PREFIX)) {
+    return {
+      button: "Ignore it, if the pages are the same whatever the visitor answered",
+      ask: `${c.ignore} on ${c.host} is a visitor's answer to Complianz' banner. Ignore it ONLY if the site's pages are the same whatever that answer was: ` +
+        "compare a few of them, the cookie policy page too, with no cookies, with everything allowed and with everything denied (runbook §3). " +
+        "If they differ, a visitor who refused gets the page of one who did not.",
+    };
+  }
+  return {
+    button: "Ignore it",
+    ask: `Ignore ${c.ignore} on ${c.host}? Only for a cookie of ads or statistics: a page that sets it is then stored for everyone, and the edge takes the cookie out of ` +
+      "the site's cached pages, so a visitor does not get it from them. If the site needs it (a language, a choice, a login), do not.",
+  };
+}
+
+// withTracking: an entry's tracking cookies and one more. The API replaces the list, so all of them are sent.
+export function withTracking(entry, name) {
+  const list = [...((entry && entry.tracking_cookies) || [])];
+  return list.includes(name) ? list : [...list, name];
+}
+
 const WHY = Object.freeze({
   auth: "logged in, or a cart", strict: "a cookie (strict)", authorization: "a password", method: "not a GET",
   path: "an admin or API path", "uncacheable/setcookie": "the page sets a cookie", "uncacheable/status": "not a 200",
@@ -258,7 +303,7 @@ export const TRACKING_SESSION_WORDS = Object.freeze([
 // site-cache-model.test.js; the Go side is pinned to cfm-edge's
 // cases).
 export const TRACKING_SESSION_PREFIXES = Object.freeze([
-  "sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-",
+  "sess", "ssess", "wp_", "wp-", "age_gate", "cmplz_", "horde", "mage-", "prestashop-", "whmcs",
 ]);
 export const TRACKING_SESSION_EXACT = Object.freeze([
   "sid", "frontend", "private_content_version", "cpsession", "whmsession",

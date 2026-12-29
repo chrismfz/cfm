@@ -342,6 +342,28 @@
             </tbody>
           </table>
         </div>
+        <h3>Cookies that keep pages out of the cache</h3>
+        <p class="muted">Names only, over the same time; <code>*</code> stands for a random part. A page counts under the first such cookie in it, so
+          when one is ignored another may show.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Vhost</th><th>Cookie</th><th>What happened</th><th title="Of people and bots">Pages</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="c in scCookieRows.slice(0, 50)" :key="c.host + ' ' + c.how + ' ' + c.cookie">
+                <td><code>{{ c.host }}</code></td>
+                <td><code v-if="c.cookie">{{ c.cookie }}</code><span v-else class="muted">other</span></td>
+                <td>{{ c.what }}</td>
+                <td>{{ c.pages }}</td>
+                <td>
+                  <button class="btn-quiet btn-sm" v-if="c.ignore" :disabled="scBusy" @click="ignoreSCCookie(c)" :title="'Add ' + c.ignore + ' to the tracking cookies of ' + c.host">{{ scIgnoreText(c).button }}</button>
+                  <span v-else class="muted">{{ c.listed ? 'on its tracking cookies now' : c.whyNot }}</span>
+                </td>
+              </tr>
+              <tr v-if="!scCookieRows.length"><td colspan="5" class="muted">None in this time.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted" v-if="scCookieRows.length > 50">The first 50 of {{ scCookieRows.length }}: filter by vhost above for the rest.</p>
       </section>
 
       <section class="card wide" v-if="shouldShow('site_cache')">

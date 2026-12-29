@@ -2,8 +2,10 @@ package webdetector
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -330,5 +332,184 @@ func TestSiteCacheTwinAPI(t *testing.T) {
 	s.Remove("x.test")
 	if d := s.policyOf("www.x.test", now.Add(time.Second)); d.host != "" {
 		t.Errorf("a second later: %+v", d)
+	}
+}
+
+func TestSiteCacheCookieFold(t *testing.T) {
+	for in, want := range map[string]string{
+		"wordpress_logged_in_0123456789abcdef0123456789abcdef": "wordpress_logged_in_*",
+		"wordpress_logged_in_":                                 "wordpress_logged_in_",
+		"comment_author_email_0123":                            "comment_author_email_*",
+		"wp_woocommerce_session_ab":                            "wp_woocommerce_session_*",
+		"PrestaShop-0123456789abcdef":                          "PrestaShop-*",
+		"WHMCSaBcDeFgHiJkL":                                    "WHMCS*",
+		"SESS0123456789abcdef0123456789":                       "SESS*",
+		"0123456789abcdef0123456789abcdef":                     "*",
+		"visitor_id123456":                                     "visitor_id*",
+		"app_x7Kq2LmZpQ":                                       "app_*",
+		"cmplz_marketing":                                      "cmplz_*",
+		"cmplz_session":                                        "cmplz_session", // the edge never lets it by
+		"CMPLZ_marketing":                                      "CMPLZ_marketing",
+		"PHPSESSID":                                            "PHPSESSID",
+		"woocommerce_items_in_cart":                            "woocommerce_items_in_cart",
+		"wp-settings-time-1":                                   "wp-settings-time-1",
+		"cookielawinfo-checkbox-necessary":                     "cookielawinfo-checkbox-necessary",
+		"connect.sid":                                          "connect.sid",
+		"_clck":                                                "_clck",
+	} {
+		if got := siteCacheCookieFold(in); got != want {
+			t.Errorf("%s: %s, not %s", in, got, want)
+		}
+	}
+}
+
+// The names from the edge's line to the API, and what may be ignored.
+func TestSiteCacheHistoryCookies(t *testing.T) {
+	s := newTestSiteCacheStore(t)
+	siteCachePut(t, s, SiteCachePatch{Host: "h.test", Preset: "normal", TrackingCookies: &[]string{"_listed"}, AuthCookies: &[]string{"lang"}})
+	siteCachePut(t, s, SiteCachePatch{Host: "o.test", Preset: "normal"})
+	e := &Engine{siteCache: s}
+	siteCacheHist.mu.Lock()
+	siteCacheHist.sites = map[string]*siteCacheSiteHist{}
+	siteCacheHist.mu.Unlock()
+	line := func(host, up, ext string) {
+		rec, ok := parseSocketTSV(fmt.Sprintf("%.3f\t192.0.2.1\t%s\tGET\t/x\tHTTP/2.0\t200\t9\t0.1\t0.1\t-\tmozilla/5.0 chrome/130\t%s\t0\t-\t-\t%s", float64(time.Now().Unix()), host, up, ext))
+		if !ok {
+			t.Fatal("not a line")
+		}
+		e.noteSiteCache(&rec)
+	}
+	page, micro := "cfm_apache", "cfm_apache_micro"
+	for i := range 3 {
+		line("h.test", page, fmt.Sprintf(`{"cy":"auth","cn":"wordpress_logged_in_%032d"}`, i))
+	}
+	line("h.test", page, `{"px":1,"cy":"auth","cn":"cmplz_marketing"}`)
+	line("www.h.test", page, `{"cy":"auth","cn":"cmplz_policy_id"}`)
+	line("h.test", page, `{"cy":"auth","cn":"lang"}`)
+	line("h.test", page, `{"cy":"strict","cn":"abc"}`)
+	const long = "a_name_of_more_than_27_letters"
+	line("h.test", micro, `{"cs":"m","cn":"`+long+`"}`)
+	line("h.test", page, `{"cy":"uncacheable/setcookie","cn":"`+long[:26]+`."}`)
+	line("h.test", page, `{"cy":"uncacheable/setcookie","cn":"never_seen_whole_before_xx."}`)
+	line("h.test", micro, `{"cs":"m","cn":"_listed"}`)
+	line("h.test", micro, `{"cs":"m","cn":"cmplz_marketing"}`)
+	line("h.test", micro, `{"cs":"m","cn":"__Secure-_clck"}`)
+	line("h.test", page, `{"cy":"path","cn":"x"}`)               // no cookie's reason
+	line("h.test", page, `{"cy":"auth","cn":"<b>"}`)             // not a name
+	line("h.test", "cfm_apache_static", `{"cs":"m","cn":"x_y"}`) // not a page
+	line("o.test", page, `{"cy":"auth","cn":"PHPSESSID"}`)
+	type answer struct {
+		Rows []SiteCacheHistoryRow `json:"rows"`
+	}
+	ask := func(r *http.Request) (a answer) {
+		w := httptest.NewRecorder()
+		e.handleSiteCacheHistory(w, r)
+		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil {
+			t.Fatal(err, w.Body)
+		}
+		return a
+	}
+	a := ask(adminReq("GET", "/api/v1/site-cache/history?host=h.test"))
+	if len(a.Rows) != 1 {
+		t.Fatalf("%+v", a)
+	}
+	got := map[string]string{}
+	for _, c := range a.Rows[0].Cookies {
+		got[c.How+":"+c.Cookie] = fmt.Sprintf("%d %s %t %t", c.Pages, c.Ignore, c.Listed, c.WhyNot != "")
+	}
+	want := map[string]string{
+		"auth:wordpress_logged_in_*": "3  false true",
+		"auth:cmplz_*":               "2 cmplz_* false false",
+		"auth:lang":                  "1  false true",
+		"strict:abc":                 "1  false true", // strict is off
+		"set:" + long:                "2 " + long + " false false",
+		"set:_listed":                "1  true false",
+		"set:cmplz_*":                "1  false true",
+		"set:__Secure-_clck":         "1 _clck false false",
+	}
+	if !maps.Equal(got, want) || a.Rows[0].CookiesOther != 1 {
+		t.Errorf("%v, not %v; other %d", got, want, a.Rows[0].CookiesOther)
+	}
+	// what is offered is what a save takes, and it is then listed
+	siteCachePut(t, s, SiteCachePatch{Host: "h.test", TrackingCookies: &[]string{"_listed", "cmplz_*", "_clck"}})
+	for _, c := range ask(adminReq("GET", "/api/v1/site-cache/history?host=h.test")).Rows[0].Cookies {
+		if k := c.How + ":" + c.Cookie; (k == "auth:cmplz_*" || k == "set:__Secure-_clck") && (!c.Listed || c.Ignore != "") {
+			t.Errorf("%+v", c)
+		}
+	}
+	// a scoped token: its own sites' only
+	for _, r := range []*http.Request{scopedReq("GET", "/api/v1/site-cache/history", "o.test")} {
+		if a := ask(r); len(a.Rows) != 1 || a.Rows[0].Host != "o.test" || len(a.Rows[0].Cookies) != 1 {
+			t.Errorf("%+v", a)
+		}
+	}
+	// no policy any more: nothing to act on
+	s.Remove("o.test")
+	if c := ask(adminReq("GET", "/api/v1/site-cache/history")); len(c.Rows) == 2 && c.Rows[1].Cookies[0].WhyNot == "" {
+		t.Errorf("%+v", c)
+	}
+}
+
+func TestSiteCacheCookieIgnorable(t *testing.T) {
+	on := SiteCacheEntry{Micro: SiteCacheTier{Enabled: true}, StrictCookies: true}
+	full := on
+	for i := range maxSiteCacheTrackingCookies {
+		full.TrackingCookies = append(full.TrackingCookies, fmt.Sprintf("_t%c", 'A'+i))
+	}
+	prefix, auth := on, on
+	prefix.TrackingCookies = []string{"_app*", "cmp*", "cmplz_mark*"}
+	auth.TrackingCookies, auth.AuthCookies = []string{"my*"}, []string{"mychoice"}
+	for _, x := range []struct {
+		how, name string
+		e         SiteCacheEntry
+		ignore    string
+		listed    bool
+	}{
+		{"strict", "_clck", on, "_clck", false},
+		{"set", "_clck", on, "_clck", false},
+		{"set", "_clck", full, "", false},
+		{"set", "_clck", SiteCacheEntry{}, "", false},
+		{"auth", "_clck", on, "", false}, // (not a name of the edge's: a site's own)
+		{"strict", "visitor_id*", on, "", false},
+		{"strict", "*", on, "", false},
+		{"strict", "connect.sid", on, "", false},
+		{"set", "PHPSESSID", on, "", false},
+		{"set", "WHMCS*", on, "", false},
+		{"set", "my_cart", on, "", false},
+		{"set", "_app_id", prefix, "", true},
+		{"set", "_app_login", prefix, "", false}, // the edge does not let the prefix cover it
+		{"auth", "cmplz_*", prefix, "cmplz_*", false},
+		{"auth", "CMPLZ_x", on, "", false},
+		{"set", "mychoice", auth, "", false},
+	} {
+		c := SiteCacheCookieRow{Cookie: x.name, How: x.how}
+		c.ignorable(x.e)
+		if c.Ignore != x.ignore || c.Listed != x.listed || (c.WhyNot == "") != (x.ignore != "" || x.listed) {
+			t.Errorf("%s %s: %+v", x.how, x.name, c)
+		}
+	}
+}
+
+// Names a client makes up: a bucket stays small, its sum right, and the cookie that is there often stays.
+func TestSiteCacheCookiesBounded(t *testing.T) {
+	b, all := &siteCacheBucket{}, 0
+	for i := range 20000 {
+		b.cookie(fmt.Sprintf("strict:junk%c%c%c", 'a'+i%26, 'a'+i/26%26, 'a'+i/676%26), false)
+		if i%20 == 0 {
+			b.cookie("auth:PHPSESSID", false)
+		}
+	}
+	for _, n := range b.Cookies {
+		all += n
+	}
+	if len(b.Cookies) > siteCacheHistCookies+1 || all != 21000 || b.Cookies["auth:PHPSESSID"] < 500 {
+		t.Errorf("%d names, %d pages, %v", len(b.Cookies), all, b.Cookies)
+	}
+	rows, other := siteCacheCookieRows(b.Cookies)
+	for _, r := range rows {
+		other += r.Pages
+	}
+	if len(rows) != siteCacheTopCookies || rows[0].Cookie != "PHPSESSID" || other != all {
+		t.Errorf("%+v %d", rows, other)
 	}
 }
