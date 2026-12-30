@@ -208,50 +208,22 @@ local CFG = setmetatable({
 
 local clamav_ok, clamav = pcall(require, "cfm_clamav")
 if clamav_ok then
-  -- Hook on/off lives in /var/lib/cfm/lua/cfm_clamav_config.lua, written
-  -- by the cfm daemon on every cfm.conf reload (CLAMD_ENABLED &&
-  -- CLAMD_NGINX_HOOK_ENABLED). Missing/unloadable file falls back to
-  -- enabled=true so an upgrade lag (cfm daemon old, Lua new) does not
-  -- silently turn the hook off. Cached (10s TTL) via cfm_filecache so the
-  -- toggle no longer costs a loadfile() on every request.
-  local _CLAMAV_CONFIG_FILE = "/var/lib/cfm/lua/cfm_clamav_config.lua"
-  local clamav_hook_enabled = true
-  local clamav_scan_default = false
-  local clamav_scan_mode = "async"
-  local clamav_inline_timeout_ms = 3000
-  do
-    local val = fc.get(_CLAMAV_CONFIG_FILE, {
-      ttl = 10,
-      transform = function(v)
-        if type(v) ~= "table" then error("did not return a table") end
-        -- enabled fails SAFE to true (upgrade lag must not silently disable the
-        -- hook); scan_default fails SAFE to false — if the rendered config is
-        -- missing/corrupt we do NOT scan (conservative in an unknown state; the
-        -- ON deploy default lives in the Go config, not this degraded fallback).
-        -- scan_mode fails SAFE to async — blocking must never arm through a
-        -- corrupt render.
-        return {
-          enabled           = (v.enabled ~= false),
-          scan_default      = (v.scan_default == true),
-          scan_mode         = (v.scan_mode == "inline") and "inline" or "async",
-          inline_timeout_ms = tonumber(v.inline_timeout_ms) or 3000,
-        }
-      end,
-    })
-    if type(val) == "table" then
-      clamav_hook_enabled = val.enabled
-      clamav_scan_default = val.scan_default
-      clamav_scan_mode = val.scan_mode
-      clamav_inline_timeout_ms = val.inline_timeout_ms
-    end
-  end
+  -- The hook's switch and the longest wait for a verdict: cfm_clamav_config.lua, written by the
+  -- daemon on every cfm.conf reload. Missing or unloadable: on (which sites are scanned, and how, is
+  -- cfm-edge's to say, from another file of the daemon's).
+  local val = fc.get("/var/lib/cfm/lua/cfm_clamav_config.lua", {
+    ttl = 10,
+    transform = function(v)
+      if type(v) ~= "table" then error("did not return a table") end
+      return { enabled = v.enabled ~= false, inline_timeout_ms = tonumber(v.inline_timeout_ms) }
+    end,
+  })
+  val = type(val) == "table" and val or {}
   clamav.init({
     token             = CFG.token,
     sock_path         = CFG.sock_path,
-    enabled           = clamav_hook_enabled,
-    scan_default      = clamav_scan_default,
-    scan_mode         = clamav_scan_mode,
-    inline_timeout_ms = clamav_inline_timeout_ms,
+    enabled           = val.enabled ~= false,
+    inline_timeout_ms = val.inline_timeout_ms or 3000,
   })
 end
 
@@ -465,17 +437,11 @@ local function normalize_host(raw)
   return h
 end
 
--- Self-origin / IGNORE_NETS bypass predicate — extracted to cfm_selfip so the
--- web edge and cfm_panel.lua share ONE implementation (no drift; §5). The module
--- encapsulates the cfm_filecache-backed self-ips + ignore-nets caches and the
--- loopback/link-local rule; see cfm_selfip.lua for the fc-cache PITFALL and the
--- IGNORE_NETS semantics. Deployed by the installer manifest, so require is safe.
-local selfip = require("cfm_selfip")
-local normalize_ip = selfip.normalize_ip
-local is_self_origin = selfip.is_self_origin
--- count_key: a per-client counter's key (an IPv6 client's /64; cfm_selfip),
--- the client key alone when an older cfm_selfip lacks it.
-local count_key = selfip.count_key or require("cfm_ipkey").client
+-- Is this a client CFM leaves alone (loopback, the node's own addresses, IGNORE_IPS / IGNORE_NETS)? cfm-edge
+-- answers from the daemon's list. Without it only loopback is.
+local function is_self_origin(addr) return tables_ok and (tables.addr(addr)) == true end
+-- A per-client counter's key (an IPv6 client's /64).
+local count_key = tables_ok and tables.count_key or function(addr) return addr end
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- WAF BODY INSPECTION
@@ -1480,16 +1446,15 @@ do
     return
   end
   if not has_cf and p ~= "" then
-    p = normalize_ip(p)
     local b2 = tonumber(p:match("^172%.(%d+)%."))
-    if (p == normalize_ip(srv))
+    if (p == srv)
        or (p:sub(1, 8) == "192.168.") or (p:sub(1, 3) == "10.")
        or (b2 and b2 >= 16 and b2 <= 31) then
       ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
       return
     end
   end
-  if has_cf and srv ~= "" and normalize_ip(ip) == normalize_ip(srv) then
+  if has_cf and srv ~= "" and ip == srv then
     ngx.var.cfm_upstream = "cfm_apache"; ngx.var.cfm_pass = origin_pass_for(scheme)
     return
   end

@@ -872,7 +872,8 @@ carries it, then removed with its `edge-native/` record:
 5. **Client tables**: the country (done), the edge bans, denies, lockdowns,
    clearances taken back, fingerprint policies and user-agent rules (**done
    2026-12-29**, cfm-edge `NATIVE-TABLES.md`, `edge-native/0007-edge-lists`),
-   `cfm_selfip.lua`, and the proxied-client filter.
+   the clients left alone and the key a client is counted under (**done 2026-12-30**,
+   `edge-native/0019-addresses-uploads`), and the proxied-client filter.
    - **Geo and ASN: done 2026-12-26, cfm-edge `NATIVE-GEO.md`**. G0 and
      G1 run on the fleet: the daemon writes the table (`internal/edgegeo`,
      `cfm edge geo`). G2, `cfm edge geo on`, makes the edge answer from it in
@@ -986,15 +987,13 @@ carries it, then removed with its `edge-native/` record:
      than TSV) then has the daemon read both during the switch.
    - **The bridge RPC** (`cfm_decision.lua`) was not measured at the edge.
      In the daemon its decisions cost more than the ingest does.
-10. **Uploads to ClamAV**: `cfm_clamav.lua` copies a multipart body to a
-    temp file for the bridge; streamed instead (clamd INSTREAM) from the
-    bytes `cfm_body` already reads. The timeouts and the fail-open on a slow
-    or absent clamd (`docs/clamav.md`) decide it.
+10. **Uploads to ClamAV**: **done 2026-12-30** but for inline mode (`docs/clamav.md`, "How an upload gets to the
+    daemon"; `edge-native/0019-addresses-uploads`), which goes with `cfm.lua`: a site's visitor waits there.
 11. **libinjection**: [decided 2026-12-24] not built, §1's entry. Since rule
     334 it would add 17 attack requests against 11 ordinary ones in a week.
 
 The glue (`cfm_cfg`, `cfm_bridge_cfg`, `cfm_origin_ka`, `cfm_h3_config`,
-`cfm_purge`, `cfm_filecache`, `cfm_hostmatch`, `cfm_ipkey`) goes with the
+`cfm_purge`, `cfm_filecache`, `cfm_hostmatch`) goes with the
 last job that needs it. Policy that stays: `cfm.lua`'s steps, `cfm_waf*`,
 `cfm_waf_excl`, `cfm_rules`, `cfm_panel*`,
 `cfm_ua_emergency` (the throttle), and `cfm_cache` (its C form is "Site Cache in the edge"

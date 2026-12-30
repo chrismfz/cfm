@@ -313,9 +313,8 @@ client rotating its address inside it would get a fresh identity per address.
 So per-client counters, rate limits and bans key on the /64 (an IPv4 client
 on its address), always the whole /64 for a ban, with no per-node switch.
 
-- **One key, two twins:** `internal/ipkey` (Go) and `configs/lua/cfm_ipkey.lua`
-  (edge), pinned by the shared `scripts/tests/fixtures/ipkey.txt` (plus a
-  Go↔Lua differential fuzz, 50k addresses, no difference). The key is the
+- **One key, two twins:** `internal/ipkey` (Go) and cfm-edge's `modules/cfm_tables`
+  (`client`; the edge's Lua asks it, `cfm_tables.lua`), pinned by the shared `scripts/tests/fixtures/ipkey.txt`. The key is the
   prefix text (`2001:db8:1:2::/64`); a v4-mapped address is IPv4. Left as
   they are: loopback, link-local (a /64 there is the whole link), anything in
   `::/64` (it holds `::1`, the origin hop's source), multicast,
@@ -495,7 +494,7 @@ on its address), always the whole /64 for a ban, with no per-node switch.
   429), the auth-endpoint burst (rule 501, and its one
   resumed-login pass a window, `abrs|`), the `wp-login.php` HEAD probe (502)
   and the XML-RPC POST burst (rule 512; cfm-edge counts all three) key on
-  `cfm_selfip.count_key`: an IPv6 client's /64 (`cfm_ipkey.client`), the
+  `cfm_tables.count_key`: an IPv6 client's /64 (`cfm_tables.client`), the
   address where the /64 holds this node's own address or an `IGNORE_IPS` /
   `IGNORE_NETS` entry (the daemon's `firewall.CountKey`, with the guards the
   edge has: its gateway, the nft allow sets and the trusted proxies are not

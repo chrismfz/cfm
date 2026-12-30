@@ -292,7 +292,7 @@ local ready             -- the ctx that `inp` tells of
 local last = { ctx = nil, twice = false, wide = false, over = {} }
 local ffi, C_ask, C_loaded, C_rate, C_upload, C_judge, C_decide, get_request, inp, out, file
 local i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body, i_client, i_peer, i_facts -- inp's strings
-local is_trusted_proxy
+local addr -- cfm_tables.addr: left alone, a trusted proxy's
 
 local function log(...)
   if ngx and ngx.log then ngx.log(ngx.WARN, "[cfm_waf] ", ...) end
@@ -356,8 +356,8 @@ local function start()
   i_method, i_uri, i_raw_uri, i_query, i_host, i_cookie, i_body =
     inp.method, inp.uri, inp.raw_uri, inp.query, inp.host, inp.cookie, inp.body
   i_client, i_peer, i_facts = inp.client, inp.peer, inp.facts
-  local ok_s, sip = pcall(require, "cfm_selfip")
-  is_trusted_proxy = ok_s and type(sip) == "table" and sip.is_trusted_proxy or nil
+  local ok_t, tab = pcall(require, "cfm_tables")
+  addr = ok_t and type(tab) == "table" and tab.addr or nil
   on = true
 end
 
@@ -392,7 +392,7 @@ local function tell(ctx)
   give(i_client, ctx.ip)
   give(i_peer, ctx.peer)
   give(i_facts, ctx.body_facts_line)
-  inp.client_flags = is_trusted_proxy and is_trusted_proxy(ctx.ip) == true and 1 or 0
+  inp.client_flags = addr and select(2, addr(ctx.ip)) == true and 1 or 0
 end
 
 -- This request's hits, { hits = { [id] = { tag, <in the log's words, or nil>, number, value } },

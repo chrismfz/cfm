@@ -281,19 +281,19 @@ end
 
 -- ---------------------------------------------------------------------------
 -- The debug stamp, for `X-CFM-Cache-Debug` from the box, its own addresses or IGNORE_IPS / IGNORE_NETS only
--- (cfm_selfip.lua; without it nothing is stamped):
+-- (cfm_tables.addr; without it nothing is stamped):
 --   curl -sk -I -H 'X-CFM-Cache-Debug: 1' --resolve site:9043:<site-ip> https://site:9043/
 -- Such a request passes cfm.lua by (Step 0a), so microcache= says what a visitor's would get; what real traffic got
 -- is in the access log (ucache=, up=, mwhy=).
-local ok_si, selfip = pcall(require, "cfm_selfip")
-if not ok_si or type(selfip) ~= "table" or type(selfip.is_self_origin) ~= "function" then selfip = nil end
+local ok_ta, tables = pcall(require, "cfm_tables")
+if not ok_ta or type(tables) ~= "table" or type(tables.addr) ~= "function" then tables = nil end
 
 function _M.observe()
   if not site_cache_enabled() then return end
   local v = ngx.var
   local dbg = v.http_x_cfm_cache_debug
-  if not dbg or dbg == "" or not selfip then return end
-  local ok, trusted = pcall(selfip.is_self_origin, v.remote_addr)
+  if not dbg or dbg == "" or not tables then return end
+  local ok, trusted = pcall(tables.addr, v.remote_addr)
   if not ok or trusted ~= true then return end
   local a = ask(c_asset)
   if not a then -- no policy, or not reported

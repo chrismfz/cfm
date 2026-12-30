@@ -749,7 +749,7 @@ func runDaemon(args []string) {
 		{"/var/lib/cfm/sslcollector", 0o750, ownCfm, false},
 		// scanner: root:cfm 0750, traversable by the edge. pending:
 		// root:cfm 0770 — the edge worker (cfm user) writes upload spool
-		// files there via cfm_clamav.lua when the request body is not
+		// files there via cfm_clamav.lua (inline mode) when the request body is not
 		// already on disk as nginx's client body temp (without
 		// group-write it logs "[cfm_clamav] cannot write temp: Permission
 		// denied" on every multipart POST). infected: root only — the
@@ -1483,23 +1483,17 @@ func runDaemon(args []string) {
 			logging.LogfCLAM("[clam] disabled")
 		}
 
-		// Render the cfm_clamav.lua hook switch every reload, even when
-		// the master pipeline is disabled. The Lua hook should also be
-		// off when CLAMD_ENABLED=false — there is nothing for it to
-		// notify, so we squash both flags together for the Lua side.
-		// The edge picks up the new file via loadfile() in cfm.lua on the
-		// next worker init / cycle; no SIGHUP needed.
+		// What the edge's Lua is told of the scan, on every reload, off too: with
+		// CLAMD_ENABLED=false there is nobody to scan anything, so both flags are one there.
 		hookEnabled := cfg.Clam.Enabled && cfg.Clam.NginxHookEnabled
 		const clamavLuaConfigPath = "/var/lib/cfm/lua/cfm_clamav_config.lua"
 		inlineTimeoutMs := int(cfg.Clam.InlineTimeout / time.Millisecond)
-		if err := sslcollector.WriteClamavLuaConfig(clamavLuaConfigPath, hookEnabled, cfg.Clam.ScanDefault, cfg.Clam.ScanMode, inlineTimeoutMs, cfmGID); err != nil {
+		if err := sslcollector.WriteClamavLuaConfig(clamavLuaConfigPath, hookEnabled, inlineTimeoutMs, cfmGID); err != nil {
 			logging.LogfCLAM("[clam] cfm_clamav_config.lua write failed path=%s err=%v", clamavLuaConfigPath, err)
 		} else {
-			logging.LogfCLAM("[clam] cfm_clamav_config.lua written path=%s enabled=%v scan_default=%v scan_mode=%s", clamavLuaConfigPath, hookEnabled, cfg.Clam.ScanDefault, cfg.Clam.ScanMode)
+			logging.LogfCLAM("[clam] cfm_clamav_config.lua written path=%s enabled=%v inline_timeout_ms=%d", clamavLuaConfigPath, hookEnabled, inlineTimeoutMs)
 		}
-		// Mirror the same policy into the webdetector package so the
-		// vhost-controls API reports the effective per-vhost scan state
-		// consistently with what the edge enforces.
+		// The policy itself: cfm-edge's (webdetector/edge_uploads.go) and the vhost-controls API's.
 		webdet.SetClamScanPolicy(hookEnabled, cfg.Clam.ScanDefault, cfg.Clam.ScanMode == "inline")
 
 		for _, ln := range cfg.Summary() {

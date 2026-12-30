@@ -34,6 +34,7 @@ local function new_dict()
   return dict
 end
 
+package.loaded["cfm_tables"] = dofile("scripts/tests/tables_stub.lua")()
 local dict = new_dict()
 local now = 1000.0
 
@@ -165,7 +166,7 @@ end
 
 -- ── an IPv6 client is throttled as its /64 ───────────────────────────────────
 -- Rotating the address inside the /64 does not refill the budget
--- (cfm_selfip.count_key); another /64 has its own.
+-- (cfm_tables.count_key); another /64 has its own.
 do
   now = 5000
   for i = 1, LIMIT do

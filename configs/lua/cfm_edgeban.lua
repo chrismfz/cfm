@@ -19,7 +19,6 @@
 
 local tables = require "cfm_tables"
 -- An IPv6 client's automatic ban is its /64 (internal/ipkey; docs/edge-ipv6.md).
-local ipkey = require "cfm_ipkey"
 
 local M = {}
 
@@ -39,7 +38,7 @@ local function verdict(ip)
   local mode = word == "enforce" and "block" or "log"
   -- One line per ban (the /64 for a client's /64 ban, so a client rotating
   -- inside it cannot flood the log).
-  local k = wide and ipkey.client(ip) or ip
+  local k = wide and tables.client(ip) or ip
   local d = ngx.shared.cfm_metrics
   if d and d:add("eb:l|" .. k, 1, LOG_SEC) then
     ngx.log(ngx.WARN, "[cfm] ", (mode == "block") and "block" or "would_block",

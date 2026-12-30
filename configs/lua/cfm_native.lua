@@ -273,8 +273,6 @@ function _M.stats()
   if cok and type(clr) == "table" and clr.native_stats then out.clearance = clr.native_stats() end
   local tok, tab = pcall(require, "cfm_tables")
   if tok and type(tab) == "table" and tab.stats then out.tables_seen = tab.stats() end
-  local aok, sip = pcall(require, "cfm_selfip")
-  if aok and type(sip) == "table" and sip.native_stats then out.addr_seen = sip.native_stats() end
   local jok, jd = pcall(require, "cfm_waf_judge")
   if jok and type(jd) == "table" and jd.native_stats then out.judge_seen = jd.native_stats() end
   local sok, sc = pcall(require, "cfm_cache")

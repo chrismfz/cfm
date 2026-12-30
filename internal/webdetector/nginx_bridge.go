@@ -162,13 +162,11 @@ type NginxBridge struct {
 	ListWAFExcludes func() []excludeEntry
 
 	// ListClamScanOverrides returns the per-vhost ClamAV upload-scan opt-out list
-	// (host entries). Polled by configs/lua/cfm_clamav.lua so the edge upload
-	// hook can skip excluded vhosts.
+	// (host entries), for cfm-edge's policy (edge_uploads.go).
 	ListClamScanOverrides func() []excludeEntry
 
 	// ListClamModeOverrides returns the per-vhost ClamAV scan-MODE flip list
-	// (host entries; XOR against the global CLAM_SCAN_MODE). Polled by
-	// cfm_clamav.lua to decide async vs inline per host.
+	// (host entries; XOR against the global CLAM_SCAN_MODE), for the same policy.
 	ListClamModeOverrides func() []excludeEntry
 
 	// ListHTTP3Hosts returns the per-vhost HTTP/3 opt-in list. The Lua
@@ -757,141 +755,6 @@ type nginxUploadMsg struct {
 	AlreadyCopied bool   `json:"already_copied,omitempty"`
 }
 
-func (b *NginxBridge) handleUpload(w http.ResponseWriter, r *http.Request) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadMsg)
-
-	var msg nginxUploadMsg
-	if err := json.NewDecoder(r.Body).Decode(&msg); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
-		return
-	}
-
-	ip := strings.TrimSpace(msg.IP)
-	host := normalizeHost(msg.Host)
-	uri := strings.TrimSpace(msg.URI)
-	bodyFile := strings.TrimSpace(msg.BodyFile)
-	reason := strings.TrimSpace(msg.Reason)
-	filename := strings.TrimSpace(msg.Filename)
-
-	waf := clam.NewWAFOutcome(msg.WAF, msg.WAFRuleID, reason)
-
-	logging.LogfCLAM("[upload] ip=%s host=%s uri=%s filename=%q reason=%s waf=%s",
-		ip, host, uri, filename, reason, waf.Token())
-
-	cw := b.clamWired()
-
-	// Said for each upload that is not scanned: without a line nobody misses its result.
-	notScanned := func(result, why string) {
-		logging.LogfCLAM("[clam_scan] result=%s ip=%s host=%s uri=%s src=%q why=%q", result, ip, host, uri, bodyFile, why)
-		w.WriteHeader(http.StatusOK)
-	}
-	if bodyFile == "" || cw.mgr == nil || !cw.mgr.Enabled() {
-		notScanned("skipped", "the scanner is off")
-		return
-	}
-	srcPath, ok := validateUploadSourcePath(bodyFile, msg.AlreadyCopied, cw.pending)
-	if !ok {
-		notScanned("refused_path", "not a file the edge may hand over")
-		return
-	}
-
-	fi, err := os.Stat(srcPath)
-	switch {
-	case err != nil:
-		notScanned("error", err.Error())
-		return
-	case fi.IsDir() || fi.Size() == 0:
-		notScanned("skipped", "empty")
-		return
-	case fi.Size() > clam.MaxUpload:
-		if msg.AlreadyCopied {
-			_ = os.Remove(srcPath)
-		}
-		notScanned("skipped_size", fmt.Sprintf("%d bytes", fi.Size()))
-		return
-	}
-	done := func() {}
-	if q, ok := cw.mgr.(interface {
-		Reserve(int64) (func(), bool)
-	}); ok && !msg.AlreadyCopied {
-		if done, ok = q.Reserve(fi.Size()); !ok {
-			notScanned("queue_full", "not copied")
-			return
-		}
-		defer done()
-	}
-
-	var scanPath string
-	var tempOwned bool
-
-	if msg.AlreadyCopied {
-		scanPath = srcPath
-		tempOwned = true
-	} else {
-
-		safeIP := sanitizeForFilename(ip)
-		// A new file (O_EXCL), read without following a symlink: pending
-		// is writable by the edge's user (safefs.CopyToNew).
-		dst, err := safefs.CopyToNewMax(srcPath, cw.pending,
-			fmt.Sprintf("upload_%d_%s_", time.Now().UnixNano(), safeIP), clam.MaxUpload)
-		if err != nil {
-			notScanned("copy_failed", err.Error())
-			return
-		}
-		scanPath = dst
-		tempOwned = true
-	}
-
-	label := clam.UploadLabel(reason, filename)
-
-	done()
-	enqueued := cw.mgr.Enqueue(clam.Job{
-		Path:        scanPath,
-		IP:          ip,
-		Host:        host,
-		URI:         uri,
-		FileName:    filename,
-		Reason:      label,
-		WAF:         waf,
-		TempCopy:    true,
-		InfectedDir: cw.infected,
-	})
-
-	if !enqueued && tempOwned && scanPath != "" {
-		_ = os.Remove(scanPath)
-		logging.LogfCLAM("[upload] enqueue dropped path=%s ip=%s host=%s", scanPath, ip, host)
-	}
-
-	w.WriteHeader(http.StatusOK)
-}
-
-func sanitizeForFilename(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') ||
-			(r >= 'A' && r <= 'Z') ||
-			(r >= '0' && r <= '9') ||
-			r == '.' || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('_')
-		}
-	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		return "unknown"
-	}
-	return out
-}
-
 // clamSyncResponse is the inline-scan verdict returned to cfm_clamav.lua.
 // The edge obeys ONLY `block` — every policy decision (breaker, scope,
 // sig-ignore, dry-run) already happened in clam.ScanUploadSync. Failure of
@@ -903,12 +766,12 @@ type clamSyncResponse struct {
 	WouldBlock bool   `json:"would_block,omitempty"`
 }
 
-// handleUploadScanSync is the blocking counterpart of handleUpload for
+// handleUploadScanSync is the blocking scan of an upload, for
 // CLAM_SCAN_MODE=inline. Ownership: a Lua-written temp (already_copied) is
 // consumed HERE (removed after the scan — quarantine copies, never moves);
 // an nginx spool file belongs to nginx and is left alone. The response body
-// carries an explicit Content-Length for the minimal Lua parser (same
-// no-chunking guarantee as handleClamExcludes).
+// carries an explicit Content-Length for the minimal Lua parser (net/http
+// would chunk a longer one).
 func (b *NginxBridge) handleUploadScanSync(w http.ResponseWriter, r *http.Request) {
 	if !b.checkToken(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -1948,12 +1811,9 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	mux.HandleFunc("/nginx/ok/touch", b.instrument("/nginx/ok/touch", b.handleOKTouch))
 	mux.HandleFunc("/nginx/observe", b.instrument("/nginx/observe", b.handleObserve))
 	mux.HandleFunc("/nginx/waf/excludes", b.instrument("/nginx/waf/excludes", b.handleWAFExcludes))
-	mux.HandleFunc("/nginx/clam/overrides", b.instrument("/nginx/clam/overrides", b.handleClamExcludes))
-	mux.HandleFunc("/nginx/clam/mode_overrides", b.instrument("/nginx/clam/mode_overrides", b.handleClamModeOverrides))
 	mux.HandleFunc("/nginx/h3/config", b.instrument("/nginx/h3/config", b.handleHTTP3Config))
 	mux.HandleFunc("/nginx/waf/stats", b.instrument("/nginx/waf/stats", b.handleWAFStats))
 	mux.HandleFunc("/nginx/status", b.instrument("/nginx/status", b.handleStatus))
-	mux.HandleFunc("/nginx/upload", b.instrument("/nginx/upload", b.handleUpload))
 	mux.HandleFunc("/nginx/upload/scan", b.instrument("/nginx/upload/scan", b.handleUploadScanSync))
 	mux.HandleFunc("/nginx/ippolicy", b.instrument("/nginx/ippolicy", b.handleIPPolicy))
 
@@ -3337,55 +3197,6 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items})
-}
-
-// handleClamExcludes returns the per-vhost ClamAV upload-scan override set.
-// Polled by configs/lua/cfm_clamav.lua, which FLIPS a listed host relative to
-// the global CLAM_SCAN_DEFAULT (opt-out when the default is ON, opt-in when it
-// is OFF). Host entries only (upload scanning is a whole-vhost on/off).
-//
-// The edge reader (cfm_clamav.lua fetch_overrides) is a minimal HTTP parser
-// that splits on CRLFCRLF and decodes the remainder, so it needs a
-// Content-Length-delimited body. net/http auto-chunks once a response exceeds
-// its ~2KB write buffer (~25 entries here), which that parser can't decode — so
-// marshal first and set Content-Length explicitly to guarantee no chunking at
-// any list size.
-func (b *NginxBridge) handleClamExcludes(w http.ResponseWriter, r *http.Request) {
-	b.serveClamHostEntries(w, r, b.ListClamScanOverrides)
-}
-
-// handleClamModeOverrides serves the per-vhost mode-flip set for
-// cfm_clamav.lua — same wire contract as the scan overrides.
-func (b *NginxBridge) handleClamModeOverrides(w http.ResponseWriter, r *http.Request) {
-	b.serveClamHostEntries(w, r, b.ListClamModeOverrides)
-}
-
-func (b *NginxBridge) serveClamHostEntries(w http.ResponseWriter, r *http.Request, list func() []excludeEntry) {
-	if !b.checkToken(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodGet {
-		http.Error(w, "method", http.StatusMethodNotAllowed)
-		return
-	}
-	items := make([]excludeEntry, 0)
-	if list != nil {
-		for _, e := range list() {
-			if strings.TrimSpace(e.Type) == "" || strings.TrimSpace(e.Value) == "" {
-				continue
-			}
-			items = append(items, e)
-		}
-	}
-	buf, err := json.Marshal(map[string]any{"entries": items})
-	if err != nil {
-		http.Error(w, "encode", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Length", strconv.Itoa(len(buf)))
-	_, _ = w.Write(buf)
 }
 
 // handleHTTP3Config returns the per-vhost HTTP/3 opt-in list. Polled by

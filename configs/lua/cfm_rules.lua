@@ -38,25 +38,16 @@ local function profile_for(name)
   return PROFILES[k] or PROFILES.soft_bot
 end
 
--- client_key: the per-client counter key for ip (cfm_selfip.count_key: an
--- IPv6 client's /64, docs/edge-ipv6.md "IPv6 /64 grouping"); the address
--- itself when cfm_selfip cannot load (the client key then, cfm_ipkey).
-local function client_key(ip)
-  local ok, sip = pcall(require, "cfm_selfip")
-  if ok and type(sip) == "table" and sip.count_key then return sip.count_key(ip) end
-  local ok2, ik = pcall(require, "cfm_ipkey")
-  if ok2 and type(ik) == "table" and ik.client then return ik.client(ip) end
-  return ip
-end
-
-
 -- NATIVE: cfm-edge counts (cfm_throttle, cfm-edge NATIVE-TABLES.md "The throttles"; cfm_tables.lua throttle):
 -- how many seconds to wait, or false. Stage 3: it decides; nil, it did not count (an older cfm-edge, its config
 -- without `cfm_throttle on`), and the counters below do.
 -- A window there opens with a client's first request, here at every tenth second. A forced unblock clears only
 -- the counters below: one of cfm-edge's ends by itself within 10 s.
 local tables_ok, edge_tables = pcall(require, "cfm_tables")
-local native_wait = tables_ok and type(edge_tables) == "table" and edge_tables.throttle or function() end
+tables_ok = tables_ok and type(edge_tables) == "table"
+local native_wait = tables_ok and edge_tables.throttle or function() end
+-- The per-client counter key for ip: an IPv6 client's /64 (docs/edge-ipv6.md "IPv6 /64 grouping").
+local client_key = tables_ok and edge_tables.count_key or function(ip) return ip end
 
 -- throttle_hit returns (hit, retry_after). hit==true means reject (429).
 --

@@ -71,6 +71,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | S | `native-cache` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/site-cache.policy`, `/run/cfm/site-cache.policy` |
 | T | `native-log` | the edge's `/cfm-admin/native-stats` |
 | U | `native-waf-judge` | the edge's `/cfm-admin/native-stats` |
+| V | `native-uploads` | `/var/lib/cfm/nginx/uploads.conf`, the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -725,7 +726,8 @@ dropping its own bans; what a CDN carries passes).
 | `unsure` | a deny asks for a country or an ASN that is not known at the edge: the daemon was asked |
 
 `critical`: this cfm-edge cannot read the file (too old), the edge's config does not have
-`cfm_tables`, or nothing is loaded. None of the lists acts.
+`cfm_tables`, or nothing is loaded. None of the lists acts. Or the clients left alone (this server's own addresses, `IGNORE_IPS`,
+`IGNORE_NETS`) are not in the file, or not known to this cfm-edge: they are checked like a visitor.
 
 `warn`:
 - the daemon's file is not usable, or older than 150 s (it is written every minute), or cfm-edge does
@@ -735,13 +737,7 @@ dropping its own bans; what a CDN carries passes).
 - cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
   off nor still to come from cfm-web;
 - cfm-edge did not count a request of a rule that throttles in the last hour (`throttle` `none`): the Lua's counter did;
-- the daemon's file does not have the clients left alone or the trusted proxies (`trusted_proxies.conf` could not be read);
-- cfm-edge and the edge's Lua gave different answers about an address in the last day (`addresses`: `agree`, `differ`):
-  whether CFM leaves the client alone (this server's own addresses, `IGNORE_IPS`, `IGNORE_NETS`), the key it is counted under,
-  whether it is a trusted proxy's. The Lua decides. The two read a
-  change at different moments, so what differs in the first 3 minutes of a kind is counted apart (`once`) and is no warning;
-  many of them with no change of `IGNORE_IPS`, `IGNORE_NETS` or the addresses are worth a look. `grep '\[cfm_selfip\]' /var/log/cfm-edge/error.log` has the address, one line a minute, and `cfm edge
-  tables find <address>` what the file says of it.
+- the daemon's file does not have the trusted proxies (`trusted_proxies.conf` could not be read): WAF rule 337 stays silent.
 
 A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules
 stay until each one's end, denies and fingerprint policies for 10 minutes.
@@ -799,6 +795,15 @@ seconds.
 - `unknown`: some of the last day could not be compared; the same log says why (`kind=waf_judge_failed`).
 - `ok` with `measured` false: an older cfm-edge, or fewer than 32 hits of a worker since the edge's start; or nothing is compared any more
   (`off`): `[webdetector] WAF_JUDGE = lua`, or a node with settings of its own (`cfm_waf_config.lua`). What was counted before is then in `before`.
+
+### V. The uploads for ClamAV (`native-uploads`)
+
+cfm-edge hands them to the daemon ([clamav.md](clamav.md), "How an upload gets to the daemon"), and what it cannot hand over is not scanned.
+
+- `warn`: the daemon's policy is not there or over 3 minutes old (no upload is scanned: `[edge-uploads]` in the daemon's log, a full disk?); or, in
+  the last day, `failed` uploads could not be handed over (the edge's error log says why: too much waited, a full disk), or `unknown` forms came while
+  there was no policy (the daemon was stopped for over 3 minutes).
+- `unknown`: a cfm-edge that does not count them.
 
 ## Output
 

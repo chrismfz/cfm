@@ -135,15 +135,11 @@ function _M.xss_body_admin_request(uri, cookie, headers, host)
   return false
 end
 
--- client_key: the per-client counter key for ip (cfm_selfip.count_key: an
--- IPv6 client's /64, docs/edge-ipv6.md "IPv6 /64 grouping"); the address
--- itself when cfm_selfip cannot load (the client key then, cfm_ipkey).
+-- client_key: the per-client counter key for ip (cfm_tables.count_key: an
+-- IPv6 client's /64, docs/edge-ipv6.md "IPv6 /64 grouping").
 function _M.client_key(ip) -- not a local: the chunk is at LuaJIT's 200-local cap
-  local ok, sip = pcall(require, "cfm_selfip")
-  if ok and type(sip) == "table" and sip.count_key then return sip.count_key(ip) end
-  local ok2, ik = pcall(require, "cfm_ipkey")
-  if ok2 and type(ik) == "table" and ik.client then return ik.client(ip) end
-  return ip
+  local ok, t = pcall(require, "cfm_tables")
+  return ok and type(t) == "table" and t.count_key and t.count_key(ip) or ip
 end
 
 

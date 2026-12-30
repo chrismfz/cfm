@@ -1276,7 +1276,7 @@ runtime PR adds a `CHANGELOG.md [Unreleased]` entry.
   `internal/mcpserver/status_reads.go` (MCP tools, registered in `tools.go`),
   `cmd/cfm/site_cache_dirs.go` (cache dirs on every start).
 - **Edge:** cfm-edge (`modules/cfm_cache`, `modules/ngx_cfm/src/cache.rs`; its `NATIVE-CACHE.md`);
-  `configs/lua/cfm_cache.lua` (gates, marks, stamp), `cfm_selfip.lua` (trusted debug sources), `cfm_bridge_cfg.lua`,
+  `configs/lua/cfm_cache.lua` (gates, marks, stamp), `cfm_tables.lua` (trusted debug sources), `cfm_bridge_cfg.lua`,
   `cfm.lua` (the micro entries), cfm-edge's line (`cs`, `cy`, `cw`). The conf: zones, the marks' shared dict, the rail
   maps, the static-asset and `@cfm_micro_<n>s` locations, the `location /` sentinel, the HTTPS header
   filter, the log-phase hook.

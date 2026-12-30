@@ -3,12 +3,15 @@
 package bantest
 
 import (
+	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"cfm/internal/config"
+	"cfm/internal/edgealone"
 	"cfm/internal/firewall"
 )
 
@@ -83,10 +86,10 @@ func RunSMTPBlockAndSelfSync(t *testing.T, newBackend func() firewall.Backend) {
 	if v4 := nft("list", "set", "inet", "cfm", "self_v4"); !strings.Contains(v4, "192.0.2.20") {
 		t.Fatalf("self_v4 after the sync lacks the new address:\n%s", v4)
 	}
-	// The edge's copy follows on both engines (nftlib never wrote it before
-	// 2026-12). The engine's TestMain points SelfIPsLuaPath at a temp dir.
-	if lua, err := os.ReadFile(firewall.SelfIPsLuaPath); err != nil || !strings.Contains(string(lua), `["192.0.2.20"] = true`) {
-		t.Fatalf("%s after the sync lacks the new address (err=%v):\n%s", firewall.SelfIPsLuaPath, err, lua)
+	// The edge's list follows, on both engines.
+	edgealone.SetIgnore(nil)
+	if own, ok := edgealone.Alone(); !ok || !slices.Contains(own, netip.MustParsePrefix("192.0.2.20/32")) {
+		t.Fatalf("the edge's list after the sync lacks the new address: %v", own)
 	}
 	if wrote, _, _ := syncer.SyncSelfSets(); wrote {
 		t.Error("a second SyncSelfSets with no change wrote again")

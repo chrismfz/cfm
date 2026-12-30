@@ -103,7 +103,7 @@ const SelfSetRetryInterval = 10 * time.Minute
 // SMTP_ALLOWLOCAL accept matches daddr @self_v4) until a restart.
 type SelfSetSyncer interface {
 	// SyncSelfSets re-reads the local addresses and rewrites the sets (and
-	// the edge's self-IP file, where the engine writes it) when they differ
+	// hands them to the edge, internal/edgealone) when they differ
 	// from the ones last written, or when the last write failed. It reports
 	// whether it wrote, and the addresses it found. A failed interface read
 	// is an error and writes nothing (the sets keep what they hold).

@@ -4,6 +4,7 @@ package nft
 
 import (
 	cfgpkg "cfm/internal/config"
+	"cfm/internal/edgealone"
 	enrichpkg "cfm/internal/enrich"
 	"cfm/internal/firewall"
 	"cfm/internal/firewall/autoblock"
@@ -1918,7 +1919,7 @@ func (b *Backend) refreshSelfSets() {
 }
 
 // SyncSelfSets (firewall.SelfSetSyncer) re-reads the local addresses and
-// rewrites self_v4/self_v6 and the edge's self-IP file when they changed
+// rewrites self_v4/self_v6 (and hands them to the edge, edgealone) when they changed
 // since the last write, or the last write failed. An address that comes up
 // after the daemon started (a NIC that got its IP late after a power cut)
 // reaches the sets within firewall.SelfSetSyncInterval instead of never.
@@ -1937,8 +1938,7 @@ func (b *Backend) SyncSelfSets() (bool, []string, error) {
 // self set. If nft refuses that write, writeSelfSetFallback retries each set
 // on its own, then with loopback and link-local only; a write that ran out of
 // time is not retried here (a retry waits for the same busy nft slots; the
-// next SyncSelfSets tries again). It reports whether both sets and the edge's
-// self-IP file now hold local.
+// next SyncSelfSets tries again). It reports whether both sets now hold local.
 func (b *Backend) writeSelfSets(local []string) bool {
 	v4, v6 := firewall.SelfSetElems(local)
 	ok := true
@@ -1954,10 +1954,7 @@ func (b *Backend) writeSelfSets(local []string) bool {
 			}
 		}
 	}
-	if err := firewall.WriteSelfIPsLua(local); err != nil {
-		logging.Logf("[nft] %v", err)
-		ok = false
-	}
+	edgealone.SetOwn(local) // the edge's own list of them
 	return ok
 }
 

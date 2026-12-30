@@ -79,6 +79,9 @@ end
 ans.client = 13; check(T.client("2001:db8::7", true) == "2001:db8::/64" and args.count == 1, "a client's key")
 ans.client = 0; check(T.client("192.0.2.1") == "192.0.2.1" and args.count == 0 and T.client(nil) == nil, "else the address")
 ans.client = -1; check(T.client("2001:db8::7", true) == nil, "not reported")
+check(T.count_key("2001:db8::7") == "2001:db8::7", "nothing is known: the address")
+C.cfm_tables_client_v1 = function(_, _, count, out) if count == 1 then return -1 end ffi.copy(out, "2001:db8::/64", 13) return 13 end
+check(T.count_key("2001:db8::7") == "2001:db8::/64", "not which are left alone: its /64")
 ans.throttle = 0; check(T.throttle("r", "", 5, 10) == false and args.throttle[5] == 5 and args.throttle[6] == 10000, "within its budget")
 ans.throttle = 7; check(T.throttle("r", "x", 5, 10) == 7 and n("throttle", "yes") == 1, "the wait")
 ans.throttle = -1; check(T.throttle("r", "x", 5, 10) == nil and n("throttle", "none") == 1, "not counted")
@@ -134,6 +137,7 @@ check(#logs == 1 and logs[1]:find("[cfm] block edge_ban ip=203.0.113.5 (one line
 eb.verdict("203.0.113.5"); check(#logs == 1, "one a minute")
 now = now + 60; eb.verdict("203.0.113.5"); check(#logs == 2, "a minute later: again")
 ans.ban = 10; logs = {}
+C.cfm_tables_client_v1 = function(_, _, _, out) ffi.copy(out, "2001:db8:1:2::/64", 17) return 17 end
 eb.verdict("2001:db8:1:2::9"); eb.verdict("2001:db8:1:2::a")
 check(#logs == 1 and logs[1]:find("ip=2001:db8:1:2::9 ban=2001:db8:1:2::/64", 1, true), "one line for its /64: " .. tostring(logs[1]))
 ans.ban = 1; logs = {}

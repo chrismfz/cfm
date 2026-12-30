@@ -24,6 +24,19 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 - **cfm-edge can decide on the WAF's hits itself** (`[webdetector] WAF_JUDGE = native`; needs the next cfm-edge, engine 21): what is refused, challenged, logged and banned
   is by the same rules as before, in one call and without the Lua. Off by default. Where cfm-edge gives no verdict the Lua decides, and `edge_health`
   `native-waf-judge` warns.
+- **`edge_health` `native-uploads`**: a warning when uploads are not scanned for ClamAV, because cfm-edge could not hand them over (too many wait, a full disk) or the
+  daemon's policy for it is old. Nothing said so before but a log line.
+
+### Changed
+- **Needs the next cfm-edge release**: the packages refuse an older one next to this CFM, so upgrade both together.
+- **cfm-edge alone says whom CFM leaves alone at the edge** (this server's own addresses, `IGNORE_IPS`, `IGNORE_NETS`), under which key a client is
+  counted, and which address is a trusted proxy's. The Lua it was compared with for a day (13 million answers on 8 nodes, none
+  different) is gone, with the two files the daemon wrote for it. A change of `IGNORE_*` acts within seconds, not 30.
+- **`edge_health` `native-tables` is critical when the edge does not know these clients**: they would be checked like a visitor.
+
+### Removed
+- **The Lua's own way of handing an upload to ClamAV**, for sites whose visitors do not wait for the verdict (all of them by default): cfm-edge has done
+  it since 2026-12-30. `/var/lib/cfm/lua/cfm_self_ips.lua` and `cfm_ignore_nets.lua` stay behind on a node and are read by nothing: they can be deleted.
 
 ## 2026.12.30
 

@@ -23,7 +23,7 @@ local function install_fakes()
   package.loaded["cfm_tlsfp"] = {
     value = function() return "771,4865-4866,23-65281,29-23-24,0" end,
   }
-  package.loaded["cfm_tables"] = {
+  package.loaded["cfm_tables"] = dofile("scripts/tests/tables_stub.lua"){
     deny = function() return nil end,
     fp = function(raw)
       lookups[#lookups + 1] = raw

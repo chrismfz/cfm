@@ -1290,8 +1290,7 @@ local function check_impl(ctx, st)
   -- a future code path, a test harness, an admin tool — would otherwise
   -- still run every rule against cron / cpanel / monitoring traffic.
   -- ctx.self_origin is computed once by cfm.lua via is_self_origin(ip)
-  -- (loopback + link-local + the self-IP set written by Go at
-  -- /var/lib/cfm/lua/cfm_self_ips.lua); we just honour it here.
+  -- (loopback, the node's own addresses, IGNORE_IPS / IGNORE_NETS); we just honour it here.
   if ctx.self_origin then
     return false, nil, nil, nil
   end
@@ -2057,7 +2056,7 @@ local function check_impl(ctx, st)
 
   -- ── 25) WP-specific auth checks ──────────────────────────────────────────
   -- 501, 502 and 512 count per client ACROSS vhosts (native_req.over; a client is its
-  -- address, an IPv6 one its /64: cfm_selfip.count_key). That is how the fleet's thresholds
+  -- address, an IPv6 one its /64: cfm_tables.count_key). That is how the fleet's thresholds
   -- were tuned, and a count per vhost would let a spray split across a server's vhosts stay
   -- under every threshold.
   do

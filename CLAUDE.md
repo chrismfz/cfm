@@ -490,8 +490,6 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   - the `sslcollector` `defaultCacheDir`;
   - the `edgegeo` `Path` (`/var/lib/cfm/edge-geo.bin` and its status file, set
     per test; `Run` is started only by the daemon);
-  - the `firewall` `SelfIPsLuaPath` (both engines' EnsureBase and self-set sync
-    rewrite the edge's self-IP list; set by the nft and nftlib `TestMain`);
   - the `notify` and `detectorscfg` `systemConfigPath` (via
     `SetSystemConfigPathForTest` from the apiserver `TestMain`; the
     detectors-config code otherwise prefers the live `/etc/cfm/detectors.conf`);
@@ -542,12 +540,12 @@ Runtime/generated artifacts (incl. rendered Lua) live under `/var/lib/cfm/`.
   and `/run` and a tmpfs over the CFM dirs (seeded), then look at what landed.
 - **Match surrounding style.** Go packages are small and single-purpose;
   keep new code in the right package rather than widening `main.go`.
-- **A per-client key is `ipkey.Client` (Go) / `cfm_ipkey.client` (Lua):** an
+- **A per-client key is `ipkey.Client` (Go) / `cfm_tables.client` (the edge's Lua; cfm-edge answers):** an
   IPv6 client is its /64 (`docs/edge-ipv6.md` "IPv6 /64 grouping"). Never key
   an allow, an exact match, a clearance cookie or a log line on it, and never
   add another private "IPv4 or /64" helper: both twins run
   `scripts/tests/fixtures/ipkey.txt`. A counter or rate limit keys on
-  `firewall.CountKey` (`core.ClientKey` in a detector, `cfm_selfip.count_key`
+  `firewall.CountKey` (`core.ClientKey` in a detector, `cfm_tables.count_key`
   at the edge, which knows only the self and IGNORE guards): the /64 only
   where a ban could take it (a guarded /64 counts per address, as its ban does). Its
   alert carries a real address (`Extra["ip"]`), which the sink's checks read

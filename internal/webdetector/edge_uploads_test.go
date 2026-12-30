@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"cfm/internal/clam"
 )
 
 func TestEdgeUploadsPolicy(t *testing.T) {
@@ -30,7 +28,7 @@ func TestEdgeUploadsPolicy(t *testing.T) {
 	if _, ok := b.edgeUploadsPolicy(); ok {
 		t.Error("a policy without a scanner")
 	}
-	b.clam.Store(&clamWiring{mgr: &queueScanner{}})
+	b.clam.Store(&clamWiring{mgr: &fakeSyncScanner{}})
 	b.ListClamScanOverrides, b.ListClamModeOverrides = hosts("off.test"), hosts("Wait.test", "off.test")
 	for _, x := range []struct {
 		on, scan, inline bool
@@ -47,7 +45,6 @@ func TestEdgeUploadsPolicy(t *testing.T) {
 			t.Errorf("%+v: %v %q", x, ok, got)
 		}
 	}
-	var _ clam.Enqueuer = (*queueScanner)(nil)
 }
 
 // A body can be linked only within one mount: cfm-edge's unit makes one of /var/lib/cfm/nginx.

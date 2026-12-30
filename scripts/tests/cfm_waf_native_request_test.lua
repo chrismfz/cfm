@@ -212,9 +212,8 @@ local function rate(rule, kind, kind_len, client, client_len, window)
   return rate_says or rated[key]
 end
 -- which addresses are a trusted proxy's; a shared dictionary
-local sip = require("cfm_selfip")
 local PROXY = "172.70.1.1"
-sip.is_trusted_proxy = function(ip) return ip == PROXY end
+package.loaded["cfm_tables"] = dofile("scripts/tests/tables_stub.lua")({ addr = function(ip) return false, ip == PROXY end })
 local function new_dict()
   local v = {}
   return { incr = function(_, k, by) if not v[k] then return nil, "not found" end v[k] = v[k] + by return v[k] end,
@@ -278,12 +277,13 @@ do
   ask({ uri = "/a" })
   check(got.client == "192.0.2.1" and got.peer == nil and got.who == 0 and got.facts == nil, "a client of its own")
   -- where the proxies' addresses cannot be read nobody is one
-  local was = sip.is_trusted_proxy
-  sip.is_trusted_proxy = function() return nil end
+  local tab = package.loaded["cfm_tables"]
+  local was = tab.addr
+  tab.addr = function() return false, nil end
   fresh()
   ask({ uri = "/a", ip = PROXY, peer = PROXY })
   check(got.client == PROXY and got.peer == PROXY and got.who == 0, "no list of proxies: no proxy")
-  sip.is_trusted_proxy = was
+  tab.addr = was
   fresh()
 end
 

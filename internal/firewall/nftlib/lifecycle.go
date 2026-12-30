@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"cfm/internal/edgealone"
 	"cfm/internal/firewall"
 	"cfm/internal/logging"
 	"github.com/google/nftables"
@@ -290,18 +291,14 @@ func (b *Backend) SyncSelfSets() (bool, []string, error) {
 	return b.selfSets.Write(local, false, b.writeSelfSets), local, nil
 }
 
-// writeSelfSets replaces both sets (each in one netlink transaction) and the
-// edge's self-IP file (firewall.WriteSelfIPsLua, which this engine never
-// wrote before 2026-12), and reports whether all three writes succeeded.
+// writeSelfSets replaces both sets (each in one netlink transaction), hands local to
+// the edge tables (edgealone), and reports whether both writes succeeded.
 func (b *Backend) writeSelfSets(local []string) bool {
 	v4, v6 := firewall.SelfSetElems(local)
 	err4 := b.ReplaceSetFlushAdd("self_v4", v4, nil) // logs its own failure
 	err6 := b.ReplaceSetFlushAdd("self_v6", v6, nil)
-	errLua := firewall.WriteSelfIPsLua(local)
-	if errLua != nil {
-		logging.Logf("[nftlib] %v", errLua)
-	}
-	return err4 == nil && err6 == nil && errLua == nil
+	edgealone.SetOwn(local) // the edge's own list of them
+	return err4 == nil && err6 == nil
 }
 
 // applyBaseInputRules installs all permanent set-matching rules in the input chain.
