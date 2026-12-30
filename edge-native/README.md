@@ -75,7 +75,6 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
 | Which clients CFM leaves alone, a trusted proxy's address, a client's key | `cfm_selfip.lua`, `cfm_ipkey.lua` | cfm-edge `cfm_tables` (`NATIVE-TABLES.md`, "The addresses left alone") | 2, compared | 2026-12-29 |
-| The line of each request, for the daemon | `log-cfm.lua` | cfm-edge `cfm_log` (its `NATIVE-LOG.md`) | 2, compared: a change to a column or a key is one in both | 2026-12-30 |
 | What is done with the WAF's hits: `check()`, its order, modes, held bans, the headline | `cfm_waf.lua`, `cfm_waf_detectors.lua` | cfm-edge `modules/cfm_waf/src/judge.rs` (its `NATIVE-WAF-DECIDE.md`) | 1, compared in cfm-edge's tests: a change is one in both | 2026-12-30 |
 | Handing an upload to ClamAV (not its inline mode) | `cfm_clamav.lua` | cfm-edge `cfm_upload_v1` (its `modules/ngx_cfm/README.md`, "The uploads") | 3, the Lua is the fallback | 2026-12-30 |
 | The counters of rules that throttle | `cfm_rules.lua`, `cfm_ua_emergency.lua` | cfm-edge `cfm_throttle` (`NATIVE-TABLES.md`, "The throttles") | 3, the Lua is the fallback | 2026-12-29 |
@@ -101,6 +100,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 | [`0015-site-cache-rules`](0015-site-cache-rules/README.md) | The Site Cache's rules, its policies at the edge and its counters: `cfm_cache_native.lua` and `cfm_cache_log.lua` whole, five sixths of `cfm_cache.lua` | cfm-edge `ngx_cfm`, `cfm_cache_policy` (`modules/cfm_cache`), from the daemon's `/var/lib/cfm/site-cache.policy` (cfm-edge 1.31.11-20261229.103720); the counters in the daemon | 2026-12-29 |
 | [`0016-body-scan`](0016-body-scan/README.md) | The scan of a body over 32 KB for attack markers and for what it is made of, and the timing of its check by detector (log only): two thirds of `cfm_body_facts.lua` | cfm-edge `cfm_body` (`$cfm_body_facts`, `body_facts.log`; since 2026-12-15) | 2026-12-30 |
 | [`0017-php-field-reader`](0017-php-field-reader/README.md) | The reader of a form's fields and files as PHP has them (`php_request_fields`), and what still asked it: the leaves of rules 333 and 415, the name of a hit's file, the log's form column | cfm-edge's engine 19 (`fields.rs`, `files.rs`, `cfm_waf_upload_v1`, `cfm_waf_fields_v1`) | 2026-12-30 |
+| [`0018-log-line`](0018-log-line/README.md) | The line of each request that the daemon lives on, and its sending: `log-cfm.lua` whole, `auth_endpoint_tag` of `cfm_waf_detectors.lua`, the fingerprints' counts of `cfm_native.lua` | cfm-edge `ngx_cfm`, `cfm_log /run/cfm/ingest.sock;` (`modules/cfm_log`, `src/log.rs`; first in the cfm-edge release after 2026-12-30 13:10 UTC) | 2026-12-30 |
 
 The other native readings so far (`h2fp`, `tls_rtt`, `tcpfp`) are new readings, not replacements, and their Lua
 counterparts still run.

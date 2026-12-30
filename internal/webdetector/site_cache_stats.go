@@ -38,7 +38,7 @@ const (
 	siteCacheStatsPruneGap = 5 * time.Minute
 )
 
-// siteCacheStatuses: the log line's letters (configs/lua/log-cfm.lua CACHE_STATUS).
+// siteCacheStatuses: the log line's letters (cfm-edge modules/cfm_log/src/ext.rs).
 var siteCacheStatuses = map[byte]string{
 	'h': "HIT", 'm': "MISS", 'b': "BYPASS", 'e': "EXPIRED", 's': "STALE", 'u': "UPDATING", 'r': "REVALIDATED",
 }

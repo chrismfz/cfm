@@ -157,7 +157,7 @@ func TestManagerSyncsGovernorConfigInTheFactorySweep(t *testing.T) {
 	capture := regexp.MustCompile(`readErr, firstLoad := err, !m\.running`).FindStringIndex(body)
 	earlyReturn := strings.Index(body, "sig == m.lastSig")
 	call := strings.Index(body, "syncPendingGovernor(secs.ByName, readErr, firstLoad)")
-	loop := strings.LastIndex(body, "for secName, kv := range secs.ByName {")
+	loop := strings.LastIndex(body, "for _, secName := range startOrder(secs.ByName) {")
 	switch {
 	case read < 0 || capture == nil || earlyReturn < 0 || call < 0 || loop < 0:
 		t.Fatalf("maybeReload is missing a piece: read=%d capture=%v early-return=%d sync=%d loop=%d",

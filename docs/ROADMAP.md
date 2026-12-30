@@ -948,8 +948,8 @@ carries it, then removed with its `edge-native/` record:
    `log-cfm.lua`'s ingest record (16 TSV columns to `/run/cfm/ingest.sock`,
    batched, with backoff; the edge reads no log file).
    **[measured 2026-12-22: not for CPU; the ingest writer goes last]**
-   **[2026-12-30: the record first; cfm-edge's `NATIVE-LOG.md` has the steps]** cfm-edge makes the line and the Lua
-   compares; then cfm-edge sends it, and keeps it while the daemon restarts; the RPC goes with the main flow. Measured
+   **[2026-12-30: the record is done]** cfm-edge makes and sends the line (`cfm_log`; its `NATIVE-LOG.md`), and keeps it while the
+   daemon restarts; `log-cfm.lua` is gone (`edge-native/0018-log-line`). Left: the RPC, with the main flow. Measured
    that day: of 9.2 M GET and HEAD 72 % never reach the Lua's access phase, 13 % take under 1 ms there, 15 % wait 1 ms or
    more (1.7 ms on average, 0.7 % over 5 ms).
    - **The daemon's side:** the ingest parse is at most 0.6 % of a core at

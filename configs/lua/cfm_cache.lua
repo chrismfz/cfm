@@ -184,6 +184,8 @@ end
 -- may not be any more goes at once. Without cfm-edge's word the "1" stays: not stored.
 function _M.micro_setcookie_filter()
   local v = ngx.var
+  -- (an answer of the edge's own, or to a request nginx refused before it had these variables: a warning for each one read)
+  if not v.upstream_cache_status and not v.upstream_status then return end
   if v.cfm_upstream ~= "cfm_apache_micro" then return trial_answer(v) end
   -- An old copy given at once and the fetch behind it (a subrequest) share these variables, and this runs for
   -- both: what was said of the copy must not let the fetched page be stored.

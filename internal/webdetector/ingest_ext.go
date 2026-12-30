@@ -8,7 +8,7 @@ import (
 	"cfm/internal/tlsfp"
 )
 
-// The ingest extension column (2026-12-13, SHADOW). log-cfm.lua sends one
+// The ingest extension column (2026-12-13, SHADOW). cfm-edge sends one
 // more TSV column, always the 17th field, holding a JSON object for the
 // per-request readings the fixed columns do not carry; the 15th (login
 // facts) and 16th (form facts) are "-" on such a line where they carry
@@ -18,7 +18,7 @@ import (
 // form POST the last fact keeps a stray tail for the seconds an upgrade
 // takes), so the edge and the daemon still ship together.
 //
-// Keys today (log-cfm.lua ext_field):
+// Keys today (cfm-edge's line):
 //
 //	cr  $connection_requests: this request's number on its connection (a
 //	    browser reuses one connection for many requests; a farm on a
@@ -101,7 +101,7 @@ type ingestExt struct {
 	// (H2Known false = not reported).
 	H2      uint32
 	H2Known bool
-	// Proxied: "px":1, a request a trusted proxy relayed (log-cfm.lua
+	// Proxied: "px":1, a request a trusted proxy relayed (cfm-edge
 	// proxied_ext, 2026-12-14): only the visitor's own headers (sf, ck) are
 	// read from it, booked apart (header_readings.go px_*).
 	Proxied bool

@@ -22,7 +22,7 @@
 -- the first one's answer nothing whatever becomes of it.
 -- And what stands beside a hit on an uploaded file, or in the log's line of a form, which only a
 -- reader of forms can say (engine 19; CFM has none of its own any more, edge-native/0017-php-field-reader):
--- upload_words(), upload_ext(), wordpress_media() and fields(). An older cfm-edge answers none of
+-- upload_words(), upload_ext() and wordpress_media(). An older cfm-edge answers none of
 -- them: the reason then names no file, a form's line says "unknown".
 -- A worker says once which rules it does not have:
 --   [cfm_waf] kind=waf_request_native rules=<how many it runs> not_run=<ids, or ->
@@ -248,9 +248,6 @@ int cfm_waf_rate_v1(uint32_t rule, const unsigned char *kind, size_t kind_len,
                     const unsigned char *client, size_t client_len, uint32_t window_ms);
 typedef struct { uint32_t size, leave; cfm_waf_str_t name; } cfm_waf_upload_t;
 int cfm_waf_upload_v1(void *r, const cfm_waf_request_t *in, uint32_t id, size_t at, cfm_waf_upload_t *out);
-typedef struct { uint32_t size, reserved; uint64_t names; cfm_waf_str_t first; } cfm_waf_fields_t;
-int cfm_waf_fields_v1(void *r, const unsigned char *body, size_t len,
-                      const unsigned char *names, size_t names_len, cfm_waf_fields_t *out);
 ]]
 
 local NONE = {}
@@ -514,37 +511,6 @@ function _M.wordpress_media(ctx)
   local _, leave = uploaded(ctx, 415)
   return leave
 end
-
--- Which of `names` (lowercase, a `,` between two, 50 at most) the request's body carries as
--- fields, as PHP reads them: { [<n>] = true } by their place in the list, and the first one's value
--- if every one it was sent with is the same. nil: not reported. For log-cfm.lua, in any phase and
--- in a worker that has not asked about a request yet.
-local forms = { tried = false }
-function _M.fields(body, names)
-  if not forms.tried then
-    forms.tried = true
-    local ok_f, f = pcall(require, "ffi")
-    local ok_b, base = pcall(require, "resty.core.base")
-    if ok_f and ok_b and type(base) == "table" and base.get_request then
-      _M.cdef(f)
-      local ok, fn = pcall(function() return f.C.cfm_waf_fields_v1 end)
-      if ok and fn then
-        forms.fn, forms.ffi, forms.request = fn, f, base.get_request
-      end
-    end
-  end
-  if not forms.fn then return nil end
-  local o = forms.out or forms.ffi.new("cfm_waf_fields_t")
-  forms.out, o.size = o, forms.ffi.sizeof(o)
-  if forms.fn(forms.request(), body, #body, names, #names, o) ~= 0 then return nil end
-  local has, bits, n = {}, tonumber(o.names), 1
-  while bits > 0 do
-    if bits % 2 == 1 then has[n] = true end
-    bits, n = math.floor(bits / 2), n + 1
-  end
-  return has, o.first.data ~= nil and forms.ffi.string(o.first.data, o.first.len) or nil
-end
-_M._forms = forms -- for tests
 
 -- clean: cfm_waf's native_clean (client bytes for a log line); silent: its native_silent.
 function _M.init(cfg, detectors, utils, native_clean, native_silent)

@@ -284,10 +284,9 @@ type Decides struct {
 }
 
 // FP counts the TLS connections with cfm-edge's own ClientHello fingerprints and
-// without, since the edge's start, by their first request (cfm_native.lua
-// fp_count). Seen is counted by 16 per worker. Panel: the panel ports. Q: qtp,
-// over HTTP/3 only. Run: how many had none since the last
-// one seen (None's: since the last batch of 16).
+// without, since the edge's start, by their first request (its
+// cfm_log). Panel: the panel ports. Q: qtp, over HTTP/3 only. Run: how many had none since the last
+// one seen.
 type FP struct {
 	Since     int64 `json:"since"`
 	Seen      int64 `json:"seen"`
@@ -333,6 +332,7 @@ type Stats struct {
 		} `json:"clear"` // nil: a cfm-edge without it
 		Tables *Tables `json:"tables"` // nil: a cfm-edge without them
 		Cache  *Tables `json:"cache"`  // the Site Cache's policies; nil: a cfm-edge without them
+		Log    *Log    `json:"log"`    // nil: a cfm-edge without it
 	} `json:"native"`
 	NotReported string      `json:"not_reported"`
 	Decides     *Decides    `json:"geo_decides"`
@@ -341,19 +341,20 @@ type Stats struct {
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
 	AddrSeen    *AddrSeen   `json:"addr_seen"`   // nil: an older Lua
-	LogSeen     *LogSeen    `json:"log_seen"`    // nil: an older Lua or cfm-edge, or too few requests yet
 }
 
-// LogSeen is how the edge's Lua found cfm-edge's line of each request next to its own, which is the one it sends
-// (log-cfm.lua compare). Agree is counted by 256 per worker. What names the columns and keys of the last difference.
-type LogSeen struct {
-	Since    int64  `json:"since"`
-	Agree    int64  `json:"agree"`
-	Differ   int64  `json:"differ"`
-	DifferAt int64  `json:"differ_at"`
-	Failed   int64  `json:"failed"` // not compared, though this cfm-edge can
-	FailedAt int64  `json:"failed_at"`
-	What     string `json:"what"`
+// Log is what cfm-edge did with the line of each request it sends the daemon (cfm-edge NATIVE-LOG.md), all workers
+// since the edge's start.
+type Log struct {
+	State     string `json:"state"` // on, off
+	Since     int64  `json:"since"`
+	Sent      int64  `json:"sent"`
+	SentAt    int64  `json:"sent_at"`
+	Dropped   int64  `json:"dropped"` // waited too long for the daemon, or were too many
+	DroppedAt int64  `json:"dropped_at"`
+	Failed    int64  `json:"failed"` // could not be made
+	FailedAt  int64  `json:"failed_at"`
+	AwayAt    int64  `json:"away_at"` // the last time the daemon was not there
 }
 
 // CacheSeen is what the edge's Lua had of cfm-edge's Site Cache rules since the edge's

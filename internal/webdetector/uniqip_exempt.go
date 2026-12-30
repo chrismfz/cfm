@@ -33,7 +33,7 @@ import (
 // vhost-wide challenge for one request at the edge (handleDecision), so a
 // client that passes the vhost challenge is not counted:
 //   - the bypass list (challenge_waf_bypass.conf, cfm.lua Step 0), which the
-//     edge reports per request (log-cfm.lua column 13, LogRec.Bypass); the
+//     edge reports per request (cfm-edge's line, column 13, LogRec.Bypass); the
 //     daemon never loads that file itself;
 //   - an FCrDNS-verified good bot, under CHALLENGE_GOODBOT_EXEMPT
 //     (handleDecision's goodBotDowngrade), from the same cache;
