@@ -1,4 +1,4 @@
-CFMEXCL1 7 1798000000 32693a5c1691c7c540b994bfff3774d859d693a963b3001c832ee4327fcfab40
+CFMEXCL1 7 1798000000 cc164ab2decf33752b5efd4825281e98f8af6bbb2ced66bbc9fa5a33a805df6d
 e host rules 4000000000 2 0 2 2 a.b.myshop.gr
 r 201
 r 701
@@ -23,10 +23,6 @@ e host rules 0 2 1 0 0 a.b.forum?example
 r 402
 r 701
 s a.b.mail.gr
-e host rules 0 2 1 0 0 xn--shop-9ta.com.gr
-r 402
-r 404
-s www.forum?gr
 e host rules 0 3 1 0 0 myshop.example
 r 415
 r 701
@@ -47,6 +43,10 @@ r 404
 s s-1.gr
 e host all 0 0 1 0 0 www.mail.example
 s www.blog.com.gr
+e host rules 0 2 1 0 0 xn--shop-9ta.com.gr
+r 402
+r 404
+s www.forum?gr
 e host rules 0 2 1 0 0 x.%CE%B1%CE%B2.com.gr
 r 415
 r 499
