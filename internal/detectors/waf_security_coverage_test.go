@@ -131,7 +131,7 @@ func TestWAFSecurityFamilyCoverage(t *testing.T) {
 // wins.
 func TestWAFSecurityRuleHolds(t *testing.T) {
 	// The challenge rules that can: the edge turns a cleared client's challenge
-	// hit of a high-risk family into a block (cfm_waf.lua post_clearance_action),
+	// hit of a high-risk family into a block (cfm-edge's judge),
 	// and WAF_BACKDOOR is armed. Such a client may be a logged-in user pasting
 	// code (2026-12-27). 439 is logonly after clearance; held all the same, for a node
 	// that sets CFM_WAF_AFTER_CLEARANCE_CHALLENGE = block.

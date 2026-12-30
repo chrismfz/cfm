@@ -90,7 +90,6 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-tables":          "the edge does not have the daemon's bans, denies and lockdowns, or has old ones",
 	"native-log":             "the edge's request lines do not reach the daemon, or some were lost: the web detector sees none of that traffic",
 	"native-uploads":         "uploads that cfm-edge could not hand over for their ClamAV scan, or none is",
-	"native-waf-judge":       "cfm-edge's judge makes something else of a WAF hit than the edge's Lua, which decides",
 	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 

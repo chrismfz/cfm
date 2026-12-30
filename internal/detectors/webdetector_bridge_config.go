@@ -70,9 +70,6 @@ func webdetectorBridgeConfig(global, wdKV map[string]string) sslcollector.Webdet
 		// in DRY-RUN (verdict on the observe header, no ngx.exec, nothing
 		// stored) without disarming any vhost.
 		MicroCacheEnforce: kvBool(wdKV, "MICRO_CACHE_ENFORCE", true),
-		// Who says what the WAF does with a hit (cfm_waf_judge.lua): compare, the Lua, next to
-		// cfm-edge's judge; native, cfm-edge; lua, the Lua alone.
-		WAFJudge: kvStrClean(wdKV, "WAF_JUDGE", "compare"),
 		// The operator's own WAF test addresses (docs/waf.md "Testing the
 		// WAF from your own address"); empty by default.
 		WAFTestIPs: wafTestIPs(wdKV),

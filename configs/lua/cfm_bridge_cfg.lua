@@ -92,11 +92,6 @@ local OPTS = {
     if type(val.panel_fp_policy_mode) == "string" then
       out.panel_fp_policy_mode = val.panel_fp_policy_mode
     end
-    -- [webdetector] WAF_JUDGE: who says what the WAF does with a hit, "compare" (the Lua, next to
-    -- cfm-edge's judge), "native" (cfm-edge) or "lua" (the Lua alone): cfm_waf_judge.lua
-    if type(val.waf_judge) == "string" then
-      out.waf_judge = val.waf_judge
-    end
     -- Post-clearance nav-cadence shadow (cfm_pcw, B2). Default TRUE (nil on an
     -- older daemon's file → on), off only when explicitly published false — same
     -- fail-safe idiom as clearance_refresh.

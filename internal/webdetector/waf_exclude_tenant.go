@@ -40,8 +40,8 @@ import (
 // vulnerability being exploited, or a webshell being reached, is never the
 // site's own traffic. Decided 2026-11-25 (the operator keeps full control: an
 // operator's exclude has no such limit). The edge twin is
-// cfm_waf.lua WAF_TENANT_KEPT_REASONS; TestWAFTenantKeptFamilies_LuaParity
-// keeps the two equal.
+// cfm-edge's judge (modules/cfm_waf/src/judge.rs `KEPT_FAMILIES`), whose tests (its
+// `make test-rust`) read this list and keep the two equal.
 //
 // WAF_UNREAD (rule 614) stands for a rule that could not be asked about a request.
 // Where a site's WAF is switched off it does so only for a rule of the other two.

@@ -1,6 +1,6 @@
 -- A POST that the edge kept during a challenge and puts back: cfm-edge's engine reads it in
--- one call (cfm_waf_body_v1), and its answer is the rule's, as $cfm_waf_hits is for a body
--- that came through nginx. Never the variables: they speak of the GET that carried it.
+-- one call (cfm_waf_body_v1), and its answer goes into the verdict, as $cfm_waf_hits does for a
+-- body that came through nginx. Never the variables: they speak of the GET that carried it.
 package.path = "configs/lua/?.lua;" .. package.path
 
 local fails, n = 0, 0
@@ -17,7 +17,6 @@ _G.ngx = { log = function() end, WARN = 1, ERR = 2, INFO = 3, now = function() r
 local waf = require("cfm_waf")
 local native_req = require("cfm_waf_native_request")
 local ffi = require("ffi")
-waf._native_set_loaded(function(set, len, id) return ffi.string(set, len) == SET and id == 416 and 1 or 0 end, function() return 16 end)
 
 -- what cfm_waf_body_v1 answers, and what it was asked
 local says, asked
@@ -53,24 +52,26 @@ local function post(body, answer)
   return reason, facts
 end
 
+local stub = dofile("scripts/tests/waf_engine_stub.lua")
+stub.says({})
 with(engine)
-local reason, facts = post(PHP, { hits = HIT, facts = "o=full us=1" })
+local _, facts = post(PHP, { hits = HIT, facts = "o=full us=1" })
 check(asked and asked.r == "the request" and asked.body == PHP and asked.len == #PHP and asked.size == 40, "the call")
 check(facts == "o=full us=1", "its facts, not the variable's: " .. tostring(facts))
-check(tostring(reason):find("BODY_IS_PHP_FILE"), "its hit: " .. tostring(reason))
-reason = post(PHP, { hits = CLEAN })
-check(not tostring(reason):find("BODY_IS_"), "its clean answer is the rule's: " .. tostring(reason))
+check(stub.told.line == HIT, "its hits go into the verdict: " .. tostring(stub.told.line))
+post(PHP, { hits = CLEAN })
+check(stub.told.line == CLEAN, "its clean answer too: " .. tostring(stub.told.line))
 
--- not reported: no rule on the body, and never the variable
+-- not reported: no line, and never the variable
 for what, answer in pairs({ ["refused"] = { rc = -2 }, ["nothing there"] = { rc = -1 }, ["a panic"] = { rc = -4, hits = CLEAN, facts = "x" },
                             ["no rule on a body"] = { facts = "o=full us=1" }, ["an error"] = { raise = true } }) do
-  reason, facts = post(PHP, answer)
-  check(not tostring(reason):find("BODY_IS_"), what .. ": " .. tostring(reason))
+  _, facts = post(PHP, answer)
+  check(stub.told.line == nil, what .. ": " .. tostring(stub.told.line))
   check(facts == (answer.rc == nil and not answer.raise and "o=full us=1" or nil), what .. ": facts " .. tostring(facts))
 end
 with(nil)
-reason, facts = post(PHP, {})
-check(facts == nil and not tostring(reason):find("BODY_IS_"), "an older cfm-edge")
+_, facts = post(PHP, {})
+check(facts == nil and stub.told.line == nil, "an older cfm-edge")
 
 -- one replay's lines are not the next request's
 with(engine)
@@ -79,32 +80,6 @@ check(ngx.ctx.cfm_waf_replay == HIT and (waf.native_replay("x") == nil) and says
 says = { rc = -1 }
 waf.native_replay("x")
 check(ngx.ctx.cfm_waf_replay == nil, "a call that failed leaves none")
-
--- a body longer than the Lua gets: the engine has all of it, and what it finds there is a hit
-do
-  waf._native_set_loaded(function(set, len, id) return (id == 426 or id == 416) and 1 or 0 end, function() return 16 end)
-  waf.set_rule("rule_upload_content_whole", "logonly")
-  waf.set_rule("rule_body_facts_past", "logonly")
-  local big = "--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.png\"\r\n\r\n" .. ("x"):rep(40000) .. "<jsp:x>\r\n--b--\r\n"
-  says = { hits = CLEAN .. " 426:WHOLE_JSP_TAG;t=file;k=f;o=40080;past=1",
-    facts = "enc=mp bytes=40100 n=1 closed=1 past=1 F:f:.png:-:text:40007!php_tag+sg_get@40010 us=9" }
-  ngx.ctx = { cfm_resumed_post = true }
-  ngx.var = {}
-  local line = waf.native_replay(big)
-  check(asked.len == #big and asked.body == big, "all of it")
-  check(line == says.facts, "its facts: " .. tostring(line))
-  -- the engine reads them in the request's own call
-  local told
-  native_req._set(function(_, q, out) told = ffi.string(q.facts.data, q.facts.len); out.hits, out.unread = 0, 0; return 0 end,
-    function() return 1 end, function() end)
-  local _, _, _, _, hits = waf.check({ uri = "/x", raw_uri = "/x", args = "", method = "POST", host = "t.example", ip = "192.0.2.1",
-    cookie = "", body = big:sub(1, 32768), headers = { ["content-type"] = "multipart/form-data; boundary=b" },
-    body_facts_line = line })
-  local ids = {}
-  for _, h in ipairs(hits or {}) do ids[h.waf_rule_id] = h.reason end
-  check(ids[426] == "WAF_UPLOAD_CONTENT:WHOLE_JSP_TAG_PAST", "426 past the window: " .. tostring(ids[426]))
-  check(told == line, "418 to 420 get its facts")
-end
 
 -- cfm.lua: the facts of a replayed POST come from here alone, and the body is kept for it
 local f = assert(io.open("configs/lua/cfm.lua"))

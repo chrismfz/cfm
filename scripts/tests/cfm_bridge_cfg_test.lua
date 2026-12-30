@@ -114,12 +114,6 @@ fixture = "return { clearance_refresh = true }"
 cfg = bc.get()
 check(cfg.panel_waf_mode == nil, "old daemon file: panel_waf_mode nil → resolver defaults enforce")
 check(cfg.panel_decision_mode == nil, "old daemon file: panel_decision_mode nil → resolver defaults enforce")
-check(cfg.waf_judge == nil, "old daemon file: waf_judge nil → compared")
-for v, want in pairs({ ['"lua"'] = "lua", ['"compare"'] = "compare", ["true"] = false }) do
-  expire()
-  fixture = "return { clearance_refresh = true, waf_judge = " .. v .. " }"
-  check((bc.get().waf_judge or false) == want, "daemon file: waf_judge = " .. v)
-end
 
 -- 4c) Site Cache gates. SITE_CACHE absent (old daemon) → on. MICRO_CACHE_ENFORCE
 --     defaults ON in the daemon, which always writes the field, so an absent

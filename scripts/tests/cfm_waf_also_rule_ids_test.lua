@@ -40,15 +40,9 @@ check(#capped == 16, "capped at 16")
 check(capped[16] == 10014 and capped[1] == 101, "cap keeps evaluation order, then sorts (got " .. show(capped) .. ")")
 
 -- ── From a real check(): a challenge headline with the 612 tell behind it ───
--- Enable only the XSS rule (challenge_v2) and the 612 tell (logonly). A
+-- A
 -- header-poor Chrome GET with an XSS payload in the query trips both; the XSS
 -- rule owns the headline, and 612 is what also_rule_ids must surface.
-local snap = waf.get_config()
-for k, _ in pairs(snap) do
-  if k:sub(1, 5) == "rule_" then waf.set_rule(k, "disabled") end
-end
-waf.set_rule("rule_xss", "challenge_v2")
-waf.set_rule("rule_fetch_metadata_missing", "logonly")
 local engine = dofile("scripts/tests/waf_engine_stub.lua")
 engine.says({ { 302, "XSS" }, { 612, "NO_FETCH_META_NO_ACCEPT_LANG" } })
 local hit, reason, _, action, hits, rule_id = waf.check({
@@ -66,7 +60,7 @@ check(same(also, { 612 }), "612 surfaces behind the XSS headline (got " .. show(
 do
   local f = assert(io.open("configs/lua/cfm.lua", "r"))
   local src = f:read("*a"); f:close()
-  check(src:find("waf_action, waf_hits, waf_rule_id = xpcall(waf.check, debug.traceback, waf_ctx)", 1, true) ~= nil,
+  check(src:find("waf_action, waf_hits, waf_rule_id, waf_cleared = xpcall(waf.check, debug.traceback, waf_ctx)", 1, true) ~= nil,
         "cfm.lua keeps the check()'s hits list (waf_hits)")
   check(src:find("waf.also_rule_ids(waf_hits, waf_rule_id)", 1, true) ~= nil,
         "cfm.lua computes also_rule_ids from the hits and the headline id")
