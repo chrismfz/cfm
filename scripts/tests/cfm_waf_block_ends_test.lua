@@ -57,11 +57,11 @@ for _, id in ipairs(GONE) do
   if both[LAST] then on[#on + 1] = id end
 end
 local function is(got, want, what) got = table.concat(got, " "); check(got == want, what .. ": " .. got .. ", not " .. want) end
-check(#GONE == 130, "the rules: " .. #GONE)
+check(#GONE == 131, "the rules: " .. #GONE)
 is(silent, "", "rules that did not block here")
 is(other_ttl, "306:600 337:600 510:1800 801:600", "blocks with a ttl of their own (id:seconds)")
--- 334 to 336, 420, 530, 531, 612 and 613 stand behind 104, 337, 439, 445 and 446 are recorded last
-is(on, "334 335 336 337 420 439 445 446 530 531 612 613", "blocks that 104 is still recorded after")
+-- 334 to 336, 420, 530, 531, 612 and 613 stand behind 104, 337, 439 and 445 to 447 are recorded last
+is(on, "334 335 336 337 420 439 445 446 447 530 531 612 613", "blocks that 104 is still recorded after")
 
 if fails > 0 then io.stderr:write(fails .. " failure(s)\n"); os.exit(1) end
 print("cfm_waf_block_ends_test: ok")

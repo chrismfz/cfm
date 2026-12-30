@@ -97,6 +97,7 @@ local SAYS = { -- the engine's tag, the value, the reason, the number
   [603] = { "HEADER_HTTPOXY", "", "WAF_HEADER_VULN:HEADER_HTTPOXY" },
   [604] = { "CT_CHARSET_BYPASS", "utf-7", "WAF_CT_ANOMALY:CT_CHARSET_BYPASS:utf-7" },
   [445] = { "EXPR", "", "WAF_SSTI:EXPR" },
+  [447] = { "UPLOADS", "", "WAF_PHP_DIR:UPLOADS" },
   [605] = { "CRLF_URL_ENCODED", "", "WAF_CRLF:CRLF_URL_ENCODED" },
   [606] = { "SMUG_GET", "", "WAF_HTTP_SMUGGLING:SMUG_GET" },
   [607] = { "TRACE", "trace", "WAF_EXPLOIT_METHOD:TRACE" },
@@ -722,6 +723,15 @@ do
   package.loaded["cfm_panel_hosts"] = nil
   package.preload["cfm_panel_hosts"] = function() error("absent") end
   check(disk("webdisk.a.gr"), "nobody to ask")
+  -- 447: the same
+  package.preload["cfm_panel_hosts"] = nil
+  package.loaded["cfm_panel_hosts"] = { is_proxy_panel_host = function(h) return h == "cpanel.a.gr" end,
+                                        proxy_hosts_reach_panel = function() return true end }
+  set_only({ 447 })
+  env = { hits = { { 447, "UPLOADS", "" } } }
+  check(not disk("webdisk.a.gr") and disk("a.gr"), "a PHP file saved on the owner's web disk")
+  check(ask({ uri = "/wp-content/uploads/x.php/remote.php/", host = "a.gr" }, env), "447: /remote.php/ behind a shell")
+  package.loaded["cfm_panel_hosts"] = nil
   package.preload["cfm_panel_hosts"] = nil
 end
 
