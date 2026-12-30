@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.30
+
 ### Added
 - **cfm-edge can decide on the WAF's hits itself** (`[webdetector] WAF_JUDGE = native`; needs the next cfm-edge, engine 21): what is refused, challenged, logged and banned
   is by the same rules as before, in one call and without the Lua. Off by default. Where cfm-edge gives no verdict the Lua decides, and `edge_health`
@@ -37,8 +41,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Removed
 - **The Lua's own way of handing an upload to ClamAV**, for sites whose visitors do not wait for the verdict (all of them by default): cfm-edge has done
   it since 2026-12-30. `/var/lib/cfm/lua/cfm_self_ips.lua` and `cfm_ignore_nets.lua` stay behind on a node and are read by nothing: they can be deleted.
-
-## 2026.12.30
 
 ### Added
 - **One ignore list: `cfm.ignore` for a node, an `IGNORE` feed for the fleet.** An address on it is never banned or challenged per IP by this
