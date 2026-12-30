@@ -2762,7 +2762,11 @@ func (e *Engine) ingest(rec LogRec, rawLine string) {
 		}
 	}
 
-	b.sumRT += rec.RT
+	// A 101's time is how long the WebSocket stayed open (hours), not how long
+	// the site took to answer: one would swamp the vhost's average.
+	if rec.Status != 101 {
+		b.sumRT += rec.RT
+	}
 	b.sumBytes += rec.Bytes
 
 }
@@ -4918,9 +4922,10 @@ func pathHasScriptExt(lp string) bool {
 // (UpstreamName "cfm_apache*", or empty on an edge whose log has no such
 // column), 0 when the edge answered it itself or sent it to CFM's challenge
 // server. URT is the origin's own time (every try summed, parseUpstreamTime);
-// the request time is never used, as it adds the client's own transfer.
+// the request time is never used, as it adds the client's own transfer. 0 for
+// a 101 too: its upstream time is how long the WebSocket stayed open.
 func originSeconds(rec LogRec) float64 {
-	if !rec.Upstream {
+	if !rec.Upstream || rec.Status == 101 {
 		return 0
 	}
 	if rec.UpstreamName != "" && !strings.HasPrefix(rec.UpstreamName, "cfm_apache") {

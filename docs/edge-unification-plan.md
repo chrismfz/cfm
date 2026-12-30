@@ -51,7 +51,6 @@ the only clearance model.
    - `origin_pass_for()` would proxy panel traffic to Apache instead of cpsrvd.
    - `clearance_scope` is `"web"`, a permanent `scope_mismatch` loop against
      the `panel:<port>` mint.
-   - The web servers' `proxy_hide_header Upgrade` kills panel websockets.
    - WAF body buffering and POST-resume break 24 h binary transfer streams.
    - The `$cfm_bypass_ip` geo bypass would become an unauthenticated panel
      bypass.
