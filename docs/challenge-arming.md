@@ -1022,22 +1022,36 @@ products alike.
   met, 41 were persons on a GR/CY home ISP. The query patterns of `url_crawl`
   would have met 455 in fewer visits, and miss a shop whose filters are paths.
 - **A UA is a population, so the crowd alone is not enough.** Left out, with a
-  `crowd_spared= … why=` line: a client that loaded 3 files of the vhost in the
-  last hour (`loaded_files`); a vhost where fewer than 5 clients did in 24 h
-  (`no_visitors`: its files live elsewhere, it only redirects, or the daemon
-  just started); a full table (`unknown`); an ASN the node reads as people's
-  (`clean_asn`, §6.6, with the segment arm on or off); the networks that relay
-  real visitors, no ASN, a vhost in the Challenge excludes (as G3's). Without a
-  line: clients behind a trusted proxy, and what is no page (as G3's).
+  `crowd_spared= … why=` line: a client that loaded 3 different files of the
+  vhost and asked it for something in the last hour (`loaded_files`); an ASN the
+  node reads as people's (`clean_asn`, §6.6, with the segment arm on or off); a
+  vhost whose own visitors load no files (`no_visitors`, below); a full table
+  (`unknown`); the networks that relay real visitors, no ASN, a vhost in the
+  Challenge excludes (as G3's). Without a line: clients behind a trusted proxy,
+  and what is no page (as G3's).
+- **Where "loads nothing" proves nothing it stands down** (`no_visitors`). On a
+  site with its files on a CDN every visitor reads as the crowd does. The clean
+  ASNs' clients say which it is: of those served a page here in 24 h, 5 and a
+  quarter must have loaded 3 files. Read 2026-12-30 over the client ledger: 27 to
+  93 % on nearly every shop with a crowd, 0 to 13 % on the CDN, news and
+  redirecting names. So it also stands down on www.arkoudis-service.gr (4 of 245),
+  www.charakidas-store.gr (82 of 394) and where no clean ASN's client comes.
+- **The crowd must span 10 networks** (IPv4 /24, IPv6 /32) with requests that ask
+  for a page as a browser does, so a few addresses of one block in a visitor's
+  browser, or browsers loading an image script from here, challenge nobody.
 - **It acts as G3 does:** a vhost challenge for that one client, the same lifts,
   the same rung, pages only, never a block. `src=crowd`; an outcome only it and
   G3 cover is not booked in `asn_rep`.
 - **It still counts toward the vhost's arm**, like a G3 client: a crowd over
   `UNIQIP_ON` arms the whole site as before. Leaving those clients out of the
   count is a decision of its own, after `uniq_no_group=` is read.
-- **Known limits:** a farm that rotates its UA, or loads three files from each
-  address, is not met. A visitor with the crowd's browser from a network the node
-  does not know meets one challenge at the first page.
+- **Known limits:** a farm with a UA of its own per address, or three files from
+  each, is not met, and one address loading many files with the crowd's UA hides
+  the crowd (the reading's bars are shares of requests). A visitor with the
+  crowd's browser from a network the node does not know meets one challenge at the
+  first page. An iframe, or a script endpoint no list names, reads as a page.
+  Faking a crowd in a visitor's browser takes 30 clients in 10 networks and
+  outweighing that browser's real visitors.
 - **Exit contract (the bar proposed):** 2 days on one node. People = strong-input
   solves whose only source is `crowd`, and GR/CY home ISP clients with a
   `crowd_challenge=` line and no solve: under 1 % of the outcomes, and the

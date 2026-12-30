@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
+	"math/bits"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -45,19 +46,41 @@ func newCrowdRig(t *testing.T, visitors int) crowdRig {
 	})
 	now := time.Now()
 	for i := 0; i < visitors; i++ {
-		crowdLoad(fmt.Sprintf("192.0.2.%d", i), crowdHst, dvUA2, crowdMinFiles, now.Add(-2*time.Hour))
+		crowdVisit(fmt.Sprintf("192.0.2.%d", i), crowdHst, crowdMinFiles, now.Add(-2*time.Hour))
 	}
-	dvCrowd(distributedVhost, 0, 60, dvUA, now.Add(-time.Minute))
+	crowdOf(distributedVhost, 60, 1<<8, now.Add(-time.Minute))
 	b := NewNginxBridge("/tmp/cfm-test.sock", "tok", time.Minute, time.Minute)
 	b.chalExcludeASNFn = func(string) uint32 { return 64500 }
 	return crowdRig{b, lines, now}
 }
 
-// crowdLoad has a client load n files of host.
-func crowdLoad(ip, host, ua string, n int, at time.Time) {
+// crowdOf sends a page from each of n addresses, step apart, one a second.
+func crowdOf(d *distributedVhostT, n, step int, at time.Time) {
 	for i := 0; i < n; i++ {
-		crowdFiles.observe(tmOrigin(ip, host, "get", fmt.Sprintf("/a%d.css?v=1", i), ua, 200, 0), host, true, at)
+		d.observe(dvRec(dvIP(i*step), fmt.Sprintf("/p/%d", i), dvUA), crowdHst, true, at.Add(time.Duration(i)*time.Second))
 	}
+}
+
+// crowdLoad has a client load n files of host, each with a bit of its own.
+func crowdLoad(ip, host, ua string, n int, at time.Time) {
+	crowdLoadIn(crowdFiles, ip, host, ua, n, at)
+}
+
+func crowdLoadIn(s *crowdFilesT, ip, host, ua string, n int, at time.Time) {
+	seen := map[uint64]bool{}
+	for i := 0; len(seen) < n; i++ {
+		path := fmt.Sprintf("/a%d.css", i)
+		if bit := maphash.String(s.seed, path) % 16; !seen[bit] {
+			seen[bit] = true
+			s.observe(tmOrigin(ip, host, "get", path+"?v=1", ua, 200, 0), host, true, at, nil)
+		}
+	}
+}
+
+// crowdVisit is a page and n files of a client on a clean ASN.
+func crowdVisit(ip, host string, n int, at time.Time) {
+	crowdFiles.observe(tmOrigin(ip, host, "get", "/", dvUA2, 200, 0), host, true, at, func(string) bool { return true })
+	crowdLoad(ip, host, dvUA2, n, at)
 }
 
 func (r crowdRig) decide(ip string, set ...string) (ipA, vhA string) {
@@ -164,6 +187,15 @@ func TestCrowdChallenge_Spared(t *testing.T) {
 	r.b.HostChallengeExcluded = func(h string) bool { return h == crowdHst }
 	spared(r, "203.0.113.23", "vhost_excluded")
 	r.b.HostChallengeExcluded = nil
+	// a vhost challenged as a whole challenges a spared client too: no line
+	r.b.ChallengeVhostWithReason(crowdHst, time.Minute, "manual")
+	n := len(*r.lines)
+	if _, vhA := r.decide("198.51.100.1"); vhA != "challenge" || len(*r.lines) != n {
+		t.Errorf("under a manual arm: %s, line %q", vhA, r.last())
+	}
+	r.b.mu.Lock()
+	delete(r.b.vhState, crowdHst)
+	r.b.mu.Unlock()
 	crowdFiles.hosts[crowdHst].full = r.now.Unix()
 	spared(r, "203.0.113.24", "unknown")
 	if _, vhA := r.decide("198.51.100.2"); vhA != "challenge" {
@@ -171,36 +203,94 @@ func TestCrowdChallenge_Spared(t *testing.T) {
 	}
 }
 
-// Where nobody is seen loading files, "loads nothing" proves nothing: a site
-// whose files live on another name, a daemon that just started.
+// Where visitors load nothing, "loads nothing" proves nothing: a site whose
+// files live on another name, a daemon that just started.
 func TestCrowdChallenge_NeedsVisitors(t *testing.T) {
 	r := newCrowdRig(t, crowdMinVisitors-1)
-	if _, vhA := r.decide(crowdUser); vhA != "allow" || !strings.HasSuffix(r.last(), " why=no_visitors") {
-		t.Fatalf("%s %q", vhA, r.last())
+	n := 60
+	decide := func() string {
+		n++
+		_, vhA := r.decide(fmt.Sprintf("203.0.113.%d", n))
+		return vhA
 	}
-	// the same client again is no fifth visitor, an old one neither
-	crowdLoad("192.0.2.0", crowdHst, dvUA2, 9, r.now)
-	crowdLoad("192.0.2.200", crowdHst, dvUA2, crowdMinFiles, r.now.Add(-25*time.Hour))
-	if _, vhA := r.decide(crowdUser); vhA != "allow" {
+	if decide() != "allow" || !strings.HasSuffix(r.last(), " why=no_visitors") {
+		t.Fatalf("%q", r.last())
+	}
+	// no fifth visitor: the same one again, one of over a day ago, one that
+	// loaded files with no page, one of another network, two files
+	crowdVisit("192.0.2.0", crowdHst, crowdMinFiles, r.now)
+	crowdVisit("192.0.2.200", crowdHst, crowdMinFiles, r.now.Add(-25*time.Hour))
+	crowdLoad("192.0.2.202", crowdHst, dvUA2, crowdMinFiles, r.now)
+	crowdFiles.observe(tmOrigin("192.0.2.203", crowdHst, "get", "/", dvUA2, 200, 0), crowdHst, true, r.now, func(string) bool { return false })
+	crowdLoad("192.0.2.203", crowdHst, dvUA2, crowdMinFiles, r.now)
+	crowdVisit("192.0.2.204", crowdHst, crowdMinFiles-1, r.now)
+	if decide() != "allow" {
 		t.Error("four visitors were enough")
 	}
+	// files first, the page after: a visitor all the same
 	crowdLoad("192.0.2.201", crowdHst, dvUA2, crowdMinFiles, r.now)
-	if _, vhA := r.decide(crowdUser); vhA != "challenge" {
+	crowdVisit("192.0.2.201", crowdHst, 0, r.now)
+	if decide() != "challenge" {
 		t.Error("five visitors are not enough")
 	}
+	// a few browse (an editor, the site's own staff), most load nothing here
+	for i := 0; i < 20; i++ {
+		crowdVisit(fmt.Sprintf("198.51.100.%d", i), crowdHst, 1, r.now)
+	}
+	if decide() != "allow" || !strings.HasSuffix(r.last(), " why=no_visitors") {
+		t.Error("a CDN site's visitors were challenged")
+	}
 	delete(crowdFiles.hosts, crowdHst)
-	if _, vhA := r.decide("203.0.113.30"); vhA != "allow" {
+	if decide() != "allow" {
 		t.Error("a vhost nothing is known of was challenged")
 	}
 }
 
+// Thirty addresses of one block, or thirty browsers that load an image script
+// from here, are no crowd to act on.
+func TestCrowdChallenge_NeedsNetworks(t *testing.T) {
+	now := time.Now()
+	d := dvWarmed()
+	crowdOf(d, 60, 1, now.Add(-time.Minute))
+	if e := d.entries[dvKey{crowdHst, dvUA}]; e.since.IsZero() {
+		t.Fatal("the reading itself changed")
+	}
+	if d.crowded(crowdHst, crowdUA, now) {
+		t.Error("one /24 is a crowd")
+	}
+	d = dvWarmed()
+	for i := 0; i < 60; i++ {
+		d.observe(dvRec(fmt.Sprintf("2001:db8:%x::1", i), "/p", dvUA), crowdHst, true, now.Add(-time.Minute))
+	}
+	if d.crowded(crowdHst, crowdUA, now) {
+		t.Error("one IPv6 /32 is a crowd")
+	}
+	for accept, want := range map[byte]bool{'s': false, 'o': false, 'n': false, 'h': true, 0: true} {
+		d = dvWarmed()
+		for i := 0; i < 60; i++ {
+			rec := dvRec(dvIP(i<<8), "/thumb.php?src=1", dvUA)
+			rec.Accept = accept
+			d.observe(rec, crowdHst, true, now.Add(time.Duration(i-60)*time.Second))
+		}
+		if got := d.crowded(crowdHst, crowdUA, now); got != want {
+			t.Errorf("accept %q: crowded %v", accept, got)
+		}
+	}
+	for a, b := range map[string]string{"192.0.2.1": "192.0.2.0/24", "::ffff:192.0.2.1": "192.0.2.0/24", "2001:db8:1::1": "2001:db8::/32", "x": ""} {
+		if got := crowdNet(a); got != b {
+			t.Errorf("%s: %q", a, got)
+		}
+	}
+}
+
 // What is no visitor's file: an error, a bot, a client behind a proxy, a page,
-// an API's JSON.
+// an API's JSON, the same file again.
 func TestCrowdFiles_WhatCounts(t *testing.T) {
 	now := time.Now()
 	for name, mut := range map[string]func(*LogRec){
 		"404":      func(r *LogRec) { r.Status = 404 },
 		"302":      func(r *LogRec) { r.Status = 302 },
+		"HEAD":     func(r *LogRec) { r.Method = "head" },
 		"proxied":  func(r *LogRec) { r.Proxied = true },
 		"bypass":   func(r *LogRec) { r.Bypass = true },
 		"bot":      func(r *LogRec) { r.UA = "mozilla/5.0 (compatible; googlebot/2.1)" },
@@ -212,21 +302,64 @@ func TestCrowdFiles_WhatCounts(t *testing.T) {
 		s := newCrowdFiles()
 		rec := tmOrigin("192.0.2.1", crowdHst, "get", "/a.css", dvUA, 200, 0)
 		mut(&rec)
-		s.observe(rec, crowdHst, true, now)
+		s.observe(rec, crowdHst, true, now, nil)
 		if h := s.hosts[crowdHst]; h != nil && len(h.clients) != 0 {
 			t.Errorf("%s was counted", name)
 		}
 	}
 	s := newCrowdFiles()
-	s.observe(tmOrigin("192.0.2.1", crowdHst, "get", "/a.css", dvUA, 304, 0), crowdHst, true, now)
-	s.observe(tmOrigin("192.0.2.1", crowdHst, "get", "/a.css", dvUA, 200, 0), crowdHst, false, now)
-	if h := s.hosts[crowdHst]; h == nil || len(h.clients) != 1 || h.clients[maphashOf(s, "192.0.2.1")].files != 1 {
-		t.Error("a 304 is a file, a non-browser's is not")
+	for i := 0; i < 9; i++ {
+		s.observe(tmOrigin("192.0.2.1", crowdHst, "get", "/a.avif", dvUA, 304, 0), crowdHst, true, now, nil)
+	}
+	s.observe(tmOrigin("192.0.2.1", crowdHst, "get", "/b.css", dvUA, 200, 0), crowdHst, false, now, nil)
+	h := s.hosts[crowdHst]
+	if h == nil || len(h.clients) != 1 || bits.OnesCount16(h.clients[maphashOf(s, "192.0.2.1")].mask) != 1 {
+		t.Error("a 304 is a file once, a non-browser's is not")
 	}
 	// a clock ahead does not hold a client longer
-	s.observe(tmOrigin("192.0.2.2", crowdHst, "get", "/a.css", dvUA, 200, 0), crowdHst, true, now.Add(48*time.Hour))
-	if at := s.hosts[crowdHst].clients[maphashOf(s, "192.0.2.2")].at; at > time.Now().Unix() {
+	s.observe(tmOrigin("192.0.2.2", crowdHst, "get", "/a.css", dvUA, 200, 0), crowdHst, true, now.Add(48*time.Hour), nil)
+	if at := h.clients[maphashOf(s, "192.0.2.2")].at; at > time.Now().Unix() {
 		t.Error("a future time was kept")
+	}
+	// the ASN is asked for a page of a client not known as a person, only
+	asked := 0
+	ask := func(string) bool { asked++; return true }
+	for i := 0; i < 3; i++ {
+		s.observe(tmOrigin("192.0.2.3", crowdHst, "get", "/", dvUA, 200, 0), crowdHst, true, now, ask)
+	}
+	s.observe(tmOrigin("192.0.2.4", crowdHst, "get", "/a.css", dvUA, 200, 0), crowdHst, true, now, ask)
+	s.observe(tmOrigin("192.0.2.5", crowdHst, "get", "/", dvUA, 302, 0), crowdHst, true, now, ask)
+	if asked != 1 || len(h.people) != 1 {
+		t.Errorf("asked %d, people %d", asked, len(h.people))
+	}
+}
+
+// A visitor whose files are cached stays one while the pages go on.
+func TestCrowdFiles_PagesKeepAVisitor(t *testing.T) {
+	r := newCrowdRig(t, crowdMinVisitors)
+	page := func(ip string, at time.Time) {
+		crowdFiles.observe(tmOrigin(ip, crowdHst, "get", "/x/", dvUA, 200, 0), crowdHst, true, at, nil)
+	}
+	crowdLoad("198.51.100.1", crowdHst, dvUA, crowdMinFiles, r.now.Add(-100*time.Minute))
+	page("198.51.100.1", r.now.Add(-50*time.Minute))
+	if _, vhA := r.decide("198.51.100.1"); vhA != "allow" {
+		t.Error("challenged in the middle of a visit")
+	}
+	// over an hour away it starts over, and pages alone bring nothing back
+	crowdLoad("198.51.100.2", crowdHst, dvUA, crowdMinFiles, r.now.Add(-100*time.Minute))
+	page("198.51.100.2", r.now.Add(-30*time.Minute))
+	if _, vhA := r.decide("198.51.100.2"); vhA != "challenge" {
+		t.Error("a page revived an old visitor")
+	}
+	crowdLoad("198.51.100.2", crowdHst, dvUA, 1, r.now)
+	if _, vhA := r.decide("198.51.100.2"); vhA != "challenge" {
+		t.Error("one file revived the old ones")
+	}
+	// files keep it too
+	crowdLoad("198.51.100.3", crowdHst, dvUA, crowdMinFiles, r.now.Add(-100*time.Minute))
+	crowdLoad("198.51.100.3", crowdHst, dvUA, 1, r.now.Add(-50*time.Minute))
+	if _, vhA := r.decide("198.51.100.3"); vhA != "allow" {
+		t.Error("a later file did not keep the visitor")
 	}
 }
 
@@ -236,7 +369,7 @@ func TestCrowdChallenge_Ends(t *testing.T) {
 	key := dvKey{crowdHst, dvUA}
 	open := func() *distributedVhostT {
 		d := dvWarmed()
-		dvCrowd(d, 0, 60, dvUA, now.Add(-time.Minute))
+		crowdOf(d, 60, 1<<8, now.Add(-time.Minute))
 		if !d.crowded(crowdHst, crowdUA, now) {
 			t.Fatal("no crowd")
 		}
@@ -250,7 +383,6 @@ func TestCrowdChallenge_Ends(t *testing.T) {
 	if len(*d.open.Load()) != 0 || d.entries[key].openUntil != nil {
 		t.Error("published after off")
 	}
-	dvCrowd(d, 100, 60, dvUA, now.Add(time.Second))
 	d = open()
 	d.mu.Lock()
 	d.drop(key)
@@ -266,7 +398,7 @@ func TestCrowdChallenge_Ends(t *testing.T) {
 	// while it goes on, the published end follows
 	d = open()
 	before := (*d.open.Load())[key].Load()
-	dvCrowd(d, 200, 60, dvUA, now.Add(-30*time.Second))
+	crowdOf(d, 60, 3<<8, now.Add(-30*time.Second))
 	if after := (*d.open.Load())[key].Load(); after < before || after != d.entries[key].until.Unix() {
 		t.Errorf("end %d after %d, the entry's %d", after, before, d.entries[key].until.Unix())
 	}
@@ -294,8 +426,8 @@ func TestCrowdChallenge_LiftedLikeAVhostChallenge(t *testing.T) {
 	r.b.ipState["203.0.113.43"] = bridgeIPEntry{Action: "block", Expires: time.Now().Add(time.Minute)}
 	r.b.mu.Unlock()
 	r.b.cfg.OkIPTTL = time.Minute
-	allow("a solve", "203.0.113.42")
 	n := len(*r.lines)
+	allow("a solve", "203.0.113.42")
 	if ipA, _ := r.decide("203.0.113.43"); ipA != "block" || len(*r.lines) != n {
 		t.Error("a blocked client was softened or logged")
 	}
@@ -334,54 +466,78 @@ func TestCrowdChallenge_Verify(t *testing.T) {
 func TestCrowdFiles_Bounds(t *testing.T) {
 	now := time.Now()
 	s := newCrowdFiles()
-	add := func(i int, host string, at time.Time) {
-		s.observe(tmOrigin(dvIP(i), host, "get", "/a.css", dvUA, 200, 0), host, true, at)
+	one := func(i int, host string) {
+		s.observe(tmOrigin(dvIP(i), host, "get", "/a.css", dvUA, 200, 0), host, true, now, nil)
 	}
+	// one-file passers give way: a flood of them blinds nobody
+	crowdLoadIn(s, "192.0.2.1", "a.gr", dvUA, crowdMinFiles, now)
 	for i := 0; i < crowdMaxClients+50; i++ {
-		add(i, "a.gr", now)
+		one(i, "a.gr")
 	}
-	if n := len(s.hosts["a.gr"].clients); n != crowdMaxClients || s.kept != n {
+	h := s.hosts["a.gr"]
+	if n := len(h.clients); n > crowdMaxClients || s.kept != n || s.spares("a.gr", "192.0.2.1", now) != "loaded_files" || s.spares("a.gr", "203.0.113.1", now) == "unknown" {
 		t.Fatalf("%d clients, kept %d", n, s.kept)
 	}
-	if why := s.spares("a.gr", "203.0.113.1", now); why != "unknown" {
-		t.Errorf("why %q", why)
+	for i := 0; len(h.clients) < crowdMaxClients || h.full == 0; i++ {
+		c := uint64(i)*2654435761 + 1
+		if _, ok := h.clients[c]; !ok && len(h.clients) < crowdMaxClients {
+			s.kept++
+			h.clients[c] = crowdClient{mask: 7, at: now.Unix()}
+			continue
+		}
+		for c, v := range h.clients {
+			v.mask = 7
+			h.clients[c] = v
+		}
+		one(1<<20, "a.gr")
 	}
-	// an hour later the old ones make room, and the vhost is known again
-	s.swept = 0
-	s.mu.Lock()
-	s.sweep(now.Add(2 * time.Hour).Unix())
-	s.mu.Unlock()
-	if s.kept != 0 || s.spares("a.gr", "203.0.113.1", now.Add(2*time.Hour)) != "no_visitors" {
-		t.Errorf("kept %d", s.kept)
+	if len(h.clients) != crowdMaxClients || s.spares("a.gr", "203.0.113.1", now) != "unknown" {
+		t.Errorf("%d clients, %q", len(h.clients), s.spares("a.gr", "203.0.113.1", now))
 	}
 	s = newCrowdFiles()
 	s.kept = crowdBudget
-	add(1, "a.gr", now)
+	one(1, "a.gr")
 	if len(s.hosts["a.gr"].clients) != 0 || s.spares("a.gr", "203.0.113.1", now) != "unknown" {
 		t.Error("the node's budget is not a bound")
 	}
+	// invented names give way to real ones
 	s = newCrowdFiles()
+	crowdLoadIn(s, "192.0.2.1", "real.gr", dvUA, crowdMinFiles, now)
+	one(2, "real.gr")
 	for i := 0; i < crowdMaxHosts+10; i++ {
-		add(1, fmt.Sprintf("h%d.gr", i), now)
+		one(1, fmt.Sprintf("h%d.gr", i))
 	}
-	if len(s.hosts) != crowdMaxHosts || s.spares("new.gr", "203.0.113.1", now) != "unknown" {
-		t.Errorf("%d vhosts", len(s.hosts))
+	kept := 0
+	for _, h := range s.hosts {
+		kept += len(h.clients)
 	}
-	// a day unseen forgets a vhost
-	s.swept = 0
-	s.mu.Lock()
-	s.sweep(now.Add(25 * time.Hour).Unix())
-	s.mu.Unlock()
-	if len(s.hosts) != 0 || s.kept != 0 {
-		t.Errorf("%d vhosts, kept %d", len(s.hosts), s.kept)
+	if len(s.hosts) > crowdMaxHosts || s.hosts["real.gr"] == nil || s.hosts[fmt.Sprintf("h%d.gr", crowdMaxHosts+9)] == nil || s.kept != kept {
+		t.Errorf("%d vhosts, kept %d of %d", len(s.hosts), s.kept, kept)
 	}
-	// the latest visitors are the ones kept
-	h := &crowdHost{visitors: map[uint64]int64{}}
-	for i := int64(1); i <= 20; i++ {
-		h.visit(uint64(i), i)
+	// the latest people are the ones kept
+	for i := 0; i < crowdMaxPeople+5; i++ {
+		s.observe(tmOrigin(dvIP(i), "real.gr", "get", "/", dvUA, 200, 0), "real.gr", true, now.Add(time.Duration(i-1000)*time.Second), func(string) bool { return true })
 	}
-	if h.visit(99, 2); len(h.visitors) != crowdMinVisitors || h.visitors[20] != 20 || h.visitors[16] != 16 {
-		t.Errorf("visitors %v", h.visitors)
+	h = s.hosts["real.gr"]
+	if _, last := h.people[maphashOf(s, dvIP(crowdMaxPeople+4))]; !last || len(h.people) > crowdMaxPeople || len(h.people) < crowdMaxPeople/2 {
+		t.Errorf("%d people, the last kept %v", len(h.people), last)
+	}
+	if _, first := h.people[maphashOf(s, dvIP(0))]; first {
+		t.Error("the oldest was kept")
+	}
+	// the tick forgets: clients in an hour, people in a day
+	old := crowdFiles
+	defer func() { crowdFiles = old }()
+	crowdFiles = s
+	e := &Engine{}
+	e.cfg.AbuseShadow = true
+	e.flushCrowdFiles(now.Add(2 * time.Hour))
+	if s.kept != 0 || len(s.hosts) != 1 || len(h.people) == 0 {
+		t.Errorf("after 2 h: kept %d, %d vhosts, %d people", s.kept, len(s.hosts), len(h.people))
+	}
+	e.flushCrowdFiles(now.Add(25 * time.Hour))
+	if len(s.hosts) != 0 {
+		t.Errorf("after a day: %d vhosts", len(s.hosts))
 	}
 }
 
@@ -429,7 +585,7 @@ func TestCrowdUAHash(t *testing.T) {
 func BenchmarkCrowded(b *testing.B) {
 	d := dvWarmed()
 	now := time.Now()
-	dvCrowd(d, 0, 60, dvUA, now.Add(-time.Minute))
+	crowdOf(d, 60, 1<<8, now.Add(-time.Minute))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		d.crowded("other.gr", crowdUA, now)

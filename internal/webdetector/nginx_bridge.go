@@ -2635,7 +2635,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	// seg_fleet= (shadow, fleet_clean.go): still challenged here, by a vhost
 	// arm the segment arm may narrow, and the fleet's clean list would spare it.
-	if fleetClean.Load() != nil && !locked && vhAction == "challenge" && ipAction == "allow" && scope == "web" && !groupArm &&
+	if fleetClean.Load() != nil && !locked && vhAction == "challenge" && ipAction == "allow" && scope == "web" && !groupArm && !crowdArm &&
 		automaticVhostArmReason(vhReason) &&
 		fleetWouldSpare(uint(asnInline()), now) &&
 		b.AutoArmOnly != nil && b.AutoArmOnly(host) {
@@ -2654,7 +2654,7 @@ func (b *NginxBridge) handleDecision(w http.ResponseWriter, r *http.Request) {
 	case ipAction == "block" || solvedOK:
 	case crowdArm && vhAction == "challenge":
 		noteCrowdChallenge(ip, host, uri, qs, ua, country, crowdASN, now)
-	case crowdSpared != "":
+	case crowdSpared != "" && ipAction == "allow" && vhAction == "allow":
 		logTargetedArm(crowdArmLog, "crowd_spared", []string{crowdUAHash(ua)}, ip, host, uri, qs, country, crowdASN, " why="+crowdSpared, now)
 		noteFlowSpared(srcCrowd, host, ip, now)
 	}

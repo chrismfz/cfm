@@ -2,6 +2,7 @@ package webdetector
 
 import (
 	"hash/maphash"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
@@ -160,8 +161,9 @@ type dvKey struct{ host, ua string }
 type dvBucket struct {
 	id      int64
 	req, ev int64
-	ips     map[uint64]int32 // client hash -> requests
-	level   uint8            // kept: the clients whose hash ends in level zero bits
+	ips     map[uint64]int32    // client hash -> requests
+	nets    map[uint64]struct{} // the networks that asked for a page, at most crowdMinNets (challenge_crowd_gate.go)
+	level   uint8               // kept: the clients whose hash ends in level zero bits
 }
 
 // dvKept reports whether a client is in the sample of a level.
@@ -235,6 +237,7 @@ type distributedVhostT struct {
 	pending []string // lines written by the next flush (never under mu)
 	// open holds the pairs with an open episode and the unix second each
 	// holds until, for crowded: the map is replaced, never written.
+	// 0 until the crowd spans crowdMinNets networks.
 	open atomic.Pointer[map[dvKey]*atomic.Int64]
 
 	// since the last caps line
@@ -330,13 +333,16 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 
 	if b := &e.buckets[slot]; b.id <= id {
 		if b.id != id {
-			*b = dvBucket{id: id, ips: map[uint64]int32{}}
+			*b = dvBucket{id: id, ips: map[uint64]int32{}, nets: map[uint64]struct{}{}}
 		}
 		b.req++
 		if ev {
 			b.ev++
 		}
 		b.add(client)
+		if !ev && (rec.Accept == 0 || rec.Accept == 'h') && len(b.nets) < crowdMinNets {
+			b.nets[maphash.String(d.seed, crowdNet(rec.IP))] = struct{}{}
+		}
 	}
 	if !at.Before(e.nextEval) && at.Sub(h.first) >= d.warm {
 		e.nextEval = at.Add(dvEvalEvery)
@@ -350,7 +356,9 @@ func (d *distributedVhostT) observe(rec LogRec, host string, browser bool, at ti
 			}
 			if u := at.Add(dvHold); u.After(e.until) {
 				e.until = u
-				e.openUntil.Store(u.Unix())
+				if e.crowdNets(id) >= crowdMinNets {
+					e.openUntil.Store(u.Unix())
+				}
 			}
 		}
 	}
@@ -693,6 +701,35 @@ func dvUAKey(ua string) string {
 	return cutUTF8(strings.ToLower(strings.TrimSpace(ua)), tmMaxClientLen)
 }
 
+// crowdNets counts the networks of the window ending with bucket id, up to
+// crowdMinNets a bucket.
+func (e *dvEntry) crowdNets(id int64) int {
+	union := map[uint64]struct{}{}
+	for i := range e.buckets {
+		if b := &e.buckets[i]; b.id > id-dvBuckets && b.id <= id {
+			for n := range b.nets {
+				union[n] = struct{}{}
+			}
+		}
+	}
+	return len(union)
+}
+
+// crowdNet is the network an address counts under: its IPv4 /24 or IPv6 /32.
+func crowdNet(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ""
+	}
+	a = a.Unmap()
+	n := 32
+	if a.Is4() {
+		n = 24
+	}
+	p, _ := a.Prefix(n)
+	return p.String()
+}
+
 // publish renews the pairs crowded reads. Caller holds mu.
 func (d *distributedVhostT) publish() {
 	open := map[dvKey]*atomic.Int64{}
@@ -704,7 +741,8 @@ func (d *distributedVhostT) publish() {
 	d.open.Store(&open)
 }
 
-// crowded reports whether an episode of this UA on host (normalised) is open.
+// crowded reports whether an episode of this UA on host (normalised) is open
+// and spans crowdMinNets networks.
 // Lock-free: it runs on every decision.
 func (d *distributedVhostT) crowded(host, ua string, now time.Time) bool {
 	open := d.open.Load()
