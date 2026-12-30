@@ -69,7 +69,7 @@ func applyListFile(be listSets, filePath string, isAllow bool, seen map[string]s
 	})
 }
 
-// applyListEntries hands each entry in force to add, with its time (nil =
+// applyListEntries is applyListFile's loop. It hands each entry in force to add, with its time (nil =
 // permanent), in file order. An entry whose until= has passed is skipped. seen
 // holds what was applied (element -> perm|ttl=…|until=…), so an unchanged line
 // is not applied again, which would restart a ttl=.

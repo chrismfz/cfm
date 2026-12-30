@@ -9,7 +9,7 @@ import (
 	"cfm/internal/proxyipfilter"
 )
 
-// The flood / port-scan autoblock skips an address on a NOBAN feed, before it
+// The flood / port-scan autoblock skips an address on the ignore list, before it
 // reads any set.
 func TestAutoBlockSkipsANoBanFeed(t *testing.T) {
 	proxyipfilter.ResetForTest()

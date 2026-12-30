@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"cfm/internal/firewall"
+	"cfm/internal/proxyipfilter"
 )
 
 type excludeSetsBE struct {
@@ -49,6 +50,28 @@ func TestTTLBanExcludeNetSources(t *testing.T) {
 	}
 	if !host(net.ParseIP("2001:db8:1:2::77")) || host(net.ParseIP("2001:db8:1:2::78")) {
 		t.Error("the host exclude is exact")
+	}
+}
+
+// The exclude reads the ignore list as the daemon applies it: a line the list
+// skips (too wide, over) must not free every saved ban, and an IGNORE feed
+// counts as cfm.ignore does.
+func TestTTLBanExcludeIgnoreList(t *testing.T) {
+	proxyipfilter.ResetForTest()
+	t.Cleanup(proxyipfilter.ResetForTest)
+	proxyipfilter.PrepareNoBanFeed("MYIGNORE", []string{"192.0.2.50"}, []string{"2001:db8:9:9::7"}).Publish()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "cfm.ignore"), []byte("0.0.0.0/0\n203.0.113.5 until=2020-01-01T00:00:00Z\n203.0.113.6\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, nets := ttlBanExclude(excludeSetsBE{}, dir)
+	for ip, want := range map[string]bool{"198.51.100.1": false, "203.0.113.5": false, "203.0.113.6": true, "192.0.2.50": true} {
+		if got := host(net.ParseIP(ip)); got != want {
+			t.Errorf("exclude %s = %v, want %v", ip, got, want)
+		}
+	}
+	if !nets(netip.MustParsePrefix("2001:db8:9:9::/64")) {
+		t.Error("a /64 ban that holds an address of an IGNORE feed is restored")
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"cfm/internal/edgeban"
 	"cfm/internal/firewall"
 	"cfm/internal/logging"
+	"cfm/internal/proxyipfilter"
 	"cfm/internal/ttlban"
 )
 
@@ -32,8 +33,9 @@ const ttlBanShutdownBudget = 10 * time.Second
 
 // ttlBanExclude builds the restore's "must not be blocked" test: nft's allow
 // and ignore sets as they are now (a warm restart), cfm.allow / cfm.ignore
-// (a fresh table: the daemon loads them only later in startup) and [global]
-// IGNORE_IPS / IGNORE_NETS. An unreadable source is logged and skipped: the
+// (a fresh table: the daemon loads them only later in startup), the IGNORE
+// feeds (their saved copies, PreloadNoBan) and [global] IGNORE_IPS /
+// IGNORE_NETS. An unreadable source is logged and skipped: the
 // others still apply, and nft's own allow accepts come before its drops.
 //
 // The second matcher is the same test for an IPv6 client /64 ban: any
@@ -53,36 +55,40 @@ func ttlBanExclude(be firewall.Backend, cfgDir string) (func(net.IP) bool, func(
 	}
 	var ig *detectors.IPIgnore
 	if cfgDir != "" {
-		for _, name := range []string{"cfm.allow", "cfm.ignore"} {
-			// Hostnames resolved as the daemon's own cfm.allow apply does.
-			opts := allowlist.ReadOptions{ResolveHostnames: name == "cfm.allow", ResolverTimeout: 2 * time.Second}
-			entries, _, err := allowlist.ReadEntriesFromFile(context.Background(), filepath.Join(cfgDir, name), opts)
-			if err != nil {
-				logging.Logf("[ttlban] restore: cannot read %s (%v); not excluded from it", name, err)
-				continue
+		// Hostnames resolved as the daemon's own cfm.allow apply does.
+		opts := allowlist.ReadOptions{ResolveHostnames: true, ResolverTimeout: 2 * time.Second}
+		entries, _, err := allowlist.ReadEntriesFromFile(context.Background(), filepath.Join(cfgDir, "cfm.allow"), opts)
+		if err != nil {
+			logging.Logf("[ttlban] restore: cannot read cfm.allow (%v); not excluded from it", err)
+		}
+		now := time.Now()
+		for _, e := range entries {
+			if e.Over(now) {
+				continue // allows nothing any more
 			}
-			now := time.Now()
-			for _, e := range entries {
-				if e.Over(now) {
-					continue // allows and ignores nothing any more
-				}
-				if e.Kind == allowlist.KindCIDR {
-					elems = append(elems, e.CIDR)
-				} else if e.IP != nil {
-					elems = append(elems, e.IP.String())
-				}
+			if e.Kind == allowlist.KindCIDR {
+				elems = append(elems, e.CIDR)
+			} else if e.IP != nil {
+				elems = append(elems, e.IP.String())
 			}
 		}
-		var err error
+		// As the ignore list itself reads it: a line it skips excludes nothing.
+		lines, err := readIgnoreFile(filepath.Join(cfgDir, "cfm.ignore"), time.Now(), logging.Logf)
+		if err != nil {
+			logging.Logf("[ttlban] restore: cannot read cfm.ignore (%v); not excluded from it", err)
+		}
+		for _, l := range lines {
+			elems = append(elems, l.Elem)
+		}
 		if ig, err = detectors.GlobalIgnoreFromFile(filepath.Join(cfgDir, "detectors.conf")); err != nil {
 			logging.Logf("[ttlban] restore: cannot read IGNORE_IPS (%v); not excluded from it", err)
 		}
 	}
 	inSets, overlaps := edgeban.AddrMatcher(elems), edgeban.AddrOverlapMatcher(elems)
 	return func(ip net.IP) bool {
-			return inSets(ip) || ig.ShouldIgnore(ip.String())
+			return inSets(ip) || ig.ShouldIgnore(ip.String()) || len(proxyipfilter.NoBan(ip.String())) > 0
 		}, func(p netip.Prefix) bool {
-			return overlaps(p) || ig.OverlapsPrefix(p)
+			return overlaps(p) || ig.OverlapsPrefix(p) || proxyipfilter.NoBanOverlaps(p)
 		}
 }
 

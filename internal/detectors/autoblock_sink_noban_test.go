@@ -8,7 +8,7 @@ import (
 	"cfm/internal/proxyipfilter"
 )
 
-// A detector finding on a NOBAN address is recorded, and bans or reports
+// A detector finding on an ignored address is recorded, and bans or reports
 // nothing; an unlisted address is banned as before.
 func TestSectionSinkNeverBansANoBanFeed(t *testing.T) {
 	proxyipfilter.ResetForTest()

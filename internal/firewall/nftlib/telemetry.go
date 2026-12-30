@@ -393,7 +393,7 @@ func (b *Backend) shouldSkipAutoBlock(ip string) (bool, string) {
 	if f == 0 {
 		return false, ""
 	}
-	// A NOBAN feed: in the daemon's memory, no set to read.
+	// The ignore list: in the daemon's memory, no set to read.
 	if l := proxyipfilter.NoBan(ip); len(l) > 0 {
 		return true, "never auto-banned (" + strings.Join(l, ",") + ")"
 	}
@@ -488,7 +488,7 @@ func (b *Backend) emitAutoBlockNotify(ip, fam, mode, reason string, ttlSeconds, 
 		Section:  "autoblock",
 		When:     time.Now(),
 		Severity: "warning",
-		// A NOBAN address trips this again and again, by design: stored, no mail.
+		// An ignored address trips this again and again, by design: stored, no mail.
 		Mute: mode == "ignored" && len(proxyipfilter.NoBan(ip)) > 0,
 		Extra: map[string]string{
 			"family": fam,
