@@ -249,9 +249,9 @@ func DoMany(ctx context.Context, ips []net.IP, opts Options) map[string]*Result 
 	}
 
 	// 4a) WAF planes (edge Lua): webdetector challenge/block + per-IP
-	// shared-dict caches (throttle, decision cache, geo, ok-touch, waf-push).
+	// shared-dict caches (decision cache, ok-touch, waf-push).
 	// These live entirely outside the firewall/blocklist, so a "force unblock"
-	// that ignores them can leave a user stuck behind a challenge/throttle even
+	// that ignores them can leave a user stuck behind a challenge even
 	// though every blocklist search comes back empty. Best-effort by design;
 	// the edge purges one IP per request.
 	if opts.WAF != nil {

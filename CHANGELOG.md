@@ -20,7 +20,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+- **A request of a rule that throttles is counted by cfm-edge alone**, as it has been since 2026-12-30; the Lua's own counters behind it are gone
+  (`edge-native/0020-throttle-counters`). What cfm-edge does not count passes, and `edge_health` `native-tables` warns of it.
+- **`cfm unblock` no longer names a throttle among what it cleared**: one ends by itself within 10 seconds.
+
+### Removed
+- `/var/lib/cfm/lua/cfm_ua_emergency_config.lua` (`fail_closed`), a setting for the counter that is gone, is read no more. No node of the fleet has it.
 
 ## 2026.12.30
 

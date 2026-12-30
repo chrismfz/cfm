@@ -736,7 +736,7 @@ dropping its own bans; what a CDN carries passes).
   `/run/cfm/edge-tables.bin`, in memory, which cfm-edge reads too: the lists are current;
 - cfm-edge was asked about a list it did not have in the last hour (`none_at`), and the list is neither
   off nor still to come from cfm-web;
-- cfm-edge did not count a request of a rule that throttles in the last hour (`throttle` `none`): the Lua's counter did;
+- cfm-edge did not count a request of a rule that throttles in the last hour (`throttle` `none`), and let it pass;
 - the daemon's file does not have the trusted proxies (`trusted_proxies.conf` could not be read): WAF rule 337 stays silent.
 
 A daemon that stopped leaves the last file: bans, lockdowns, clearances taken back and user-agent rules

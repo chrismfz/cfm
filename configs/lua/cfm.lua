@@ -227,12 +227,9 @@ if clamav_ok then
   })
 end
 
--- [R3] cfm_rules is optional (throttle enforcement)
+-- [R3] The throttles of traffic rules and user-agent emergency rules (cfm-edge counts).
 local rules_ok, rules = pcall(require, "cfm_rules")
-if rules_ok and rules and rules.init then rules.init(CFG) end
-
--- The counter behind a user-agent emergency rule's throttle (Step 0b).
-local ua_emerg_ok, ua_emerg = pcall(require, "cfm_ua_emergency")
+rules_ok = rules_ok and type(rules) == "table"
 
 -- The daemon's lists as cfm-edge answers from them (cfm_tables.lua): lockdowns,
 -- client denies, clearances taken back, fingerprint policies, user-agent rules
@@ -1527,11 +1524,11 @@ if tables_ok then
       log_route(ngx.WARN, "ua_emerg=block ua=" .. tostring(emerg.ua) ..
         " ip=" .. tostring(ip) .. " host=" .. host)
       return ngx.exit(444)
-    elseif emerg.action == "throttle" and ua_emerg_ok and ua_emerg then
-      local hit, retry = ua_emerg.throttle(emerg.ua)
-      if hit then
+    elseif emerg.action == "throttle" and rules_ok then
+      local retry = rules.ua_wait(emerg.ua)
+      if retry then
         ngx.header["X-CFM-UA-Emergency"] = "throttle"
-        ngx.header["Retry-After"] = tostring(math.max(1, math.floor(retry + 0.5)))
+        ngx.header["Retry-After"] = tostring(retry)
         log_route(ngx.WARN, "ua_emerg=throttle ua=" .. tostring(emerg.ua) ..
           " retry=" .. tostring(retry) .. " ip=" .. tostring(ip))
         return exit_refused(429)
@@ -2324,22 +2321,13 @@ if ip_action == "challenge" or vh_action == "challenge" or rule_action == "chall
 end
 
 -- [R1] Throttle
-if rule_action == "throttle" then
-  if rules_ok and rules and rules.apply then
-    local r = rules.apply({ rule_action = rule_action, throttle_profile = throttle_profile,
-        rule_id = rule_id, throttle_rate = d.throttle_rate, throttle_per = d.throttle_per },
-      { ip = ip, host = host, uri = uri, method = method, profile = throttle_profile })
-    if r and r.action == "throttle" then
-      ngx.header["X-CFM-Action"] = "throttle"
-      if r.retry_after and tonumber(r.retry_after) then
-        ngx.header["Retry-After"] = tostring(math.max(1, math.floor(tonumber(r.retry_after))))
-      end
-      log_route(ngx.WARN, "throttle ip=" .. ip .. " host=" .. host ..
-        (rule_id ~= "" and (" rule_id=" .. rule_id) or ""))
-      return exit_refused(429)
-    end
-  else
-    ngx.header["X-CFM-Action"] = "throttle"; ngx.header["Retry-After"] = "5"
+if rule_action == "throttle" and rules_ok then
+  local wait = rules.wait(d, host, ip)
+  if wait then
+    ngx.header["X-CFM-Action"] = "throttle"
+    ngx.header["Retry-After"] = tostring(wait)
+    log_route(ngx.WARN, "throttle ip=" .. ip .. " host=" .. host ..
+      (rule_id ~= "" and (" rule_id=" .. rule_id) or ""))
     return exit_refused(429)
   end
 end

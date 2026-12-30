@@ -340,7 +340,7 @@ internal/           # all daemon logic, one package per concern:
   sslcollector/     #   cert discovery + unix-socket API for the edge proxy
   ... (~45 packages total; `ls internal/` for the full list)
 configs/            # REFERENCE configs (packaged to /usr/share/cfm/configs/)
-  lua/              #   in-path Lua: cfm_clearance, cfm_waf, cfm_rules, cfm_panel, ...
+  lua/              #   in-path Lua: cfm_clearance, cfm_waf, cfm_panel, ...
   cfm-edge.conf     #   the edge config (deployed to /etc/cfm-edge)
 plugins/cfm-plugin-cpanel/   # cPanel plugin (install/uninstall, templates, lib)
 packaging/          # debian/ + rpm/ build assets
