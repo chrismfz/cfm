@@ -60,6 +60,14 @@ env.ngx.var.cfm_origin_ka_conf = "1"
 env.ngx.var.server_addr = "2001:db8::1"
 check(origin_pass_for("https"), "https://cfm_origin_https", "keepalive armed: named https upstream")
 check(origin_pass_for("http"), "http://cfm_origin_http", "keepalive armed: named http upstream")
+-- A WebSocket never: a pooled connection the origin had closed is tried again,
+-- and the browser then got a 101 without its Upgrade.
+env.ngx.var.server_addr = "203.0.113.7"
+env.ngx.var.cfm_ws_upgrade = "websocket"
+check(origin_pass_for("https"), "https://203.0.113.7:443", "keepalive armed: a WebSocket goes direct (https)")
+check(origin_pass_for("http"), "http://203.0.113.7:80", "keepalive armed: a WebSocket goes direct (http)")
+env.ngx.var.cfm_ws_upgrade = ""
+check(origin_pass_for("http"), "http://cfm_origin_http", "keepalive armed: any other request does not")
 
 if failures > 0 then
   print(string.format("%d failure(s)", failures))

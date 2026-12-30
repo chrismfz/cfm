@@ -250,7 +250,8 @@ access log:
   `cfm_clearance` cookie, on an edge conf older than 2026-11-24 only: since,
   the fast path is a micro entry and gives micro's own reasons), `waf` (a logonly WAF hit other than rule 337 or 531 alone, or an uninspected request) and
   `self-ip` (the node's own addresses), and `cdn` for a CDN of the bypass list
-  (QUIC.cloud), which is never micro-cached. A crawler of the bypass list
+  (QUIC.cloud), which is never micro-cached. So does `websocket`: a WebSocket
+  handshake always goes to the origin. A crawler of the bypass list
   (Googlebot, Bingbot, Applebot, …) on a micro-armed vhost IS micro-cached,
   in its own keyspace (`up=cfm_apache_micro`; its entries never reach a
   visitor; `site-cache stats` counts its HITs with the visitors'). It carries a cookie's NAME only, never its value, with

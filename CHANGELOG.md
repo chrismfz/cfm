@@ -27,6 +27,15 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   WordPress's own are left out
   (`docs/waf.md`, "A PHP file in a folder of data").
 
+### Fixed
+- **WebSockets work through the edge.** With `cfm edge on` every WebSocket on ports 80 and 443 failed: the edge dropped the handshake on its way to
+  the site, and the site's answer on its way back. NGM's web terminal ("session ended — reload to reconnect"), live chats and Node.js apps are
+  the usual ones. Panel ports (2083, 2087, …) were not affected. A site with the page cache on is covered too. Works with any cfm-edge; nothing to
+  set. The WAF, the challenge and the bans see the handshake, not what is sent after it. One with no traffic for 10 minutes is closed. After an edge reload, the old worker process stays until its
+  open WebSockets close, and a cfm-edge upgrade while an earlier one still waits for them restarts the edge out of the path, as for a long download.
+- **The hours a WebSocket stays open do not count as the site's answer time** in `cfm webtop`, the traffic mix and the
+  abuse shadow's origin time.
+
 ## 2026.12.29
 
 ### Fixed

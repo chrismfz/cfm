@@ -45,7 +45,7 @@ const (
 
 // siteCacheNoPage: reasons not to ask the cache that are of no whole page a visitor opens: a script's fetch of a part, an
 // API or admin path, a file's range. They would make a site look worse than it is.
-var siteCacheNoPage = []string{"fragment", "path", "method", "range", "event-stream", "authorization", "credential-header", "self-ip", "selfip", "panel"}
+var siteCacheNoPage = []string{"fragment", "path", "method", "range", "event-stream", "authorization", "credential-header", "self-ip", "selfip", "panel", "websocket"}
 
 // siteCacheStateText: the page has the same (site-cache-model.js SITE_STATES; TestSiteCacheStatesAreThePage).
 var siteCacheStateText = map[string]string{
