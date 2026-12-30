@@ -30,15 +30,23 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   (`kind=waf_judge_differs`), without the visitor's address, host or path. `WAF_JUDGE = lua` turns it off within 15 seconds.
 
 ### Changed
+- **cfm-edge sends the daemon the line of each request itself, and no line is lost while the daemon restarts.** The web detector lives on these
+  lines; until now those of each restart, a few seconds of them, were gone. cfm-edge keeps them, up to 2 minutes, and gives them when
+  the daemon is back, each counted in the time it is from. **Needs the next cfm-edge release**: the packages refuse an older one next to
+  this CFM, so upgrade both together. `log-cfm.lua` is gone (`edge-native/0018-log-line`).
+- **`edge_health` `native-log`** says whether the lines reach the daemon: critical when they do not, a warning when some were lost in the last day.
 - **`cfm-waf.rules` says of each rule where it stands and how its reason reads** (`cfm`), for the day cfm-edge decides on a hit itself: its judge
   goes by it. What is refused, challenged or banned is as before.
+
+### Fixed
+- **The edge's error log no longer fills with `using uninitialized "cfm_micro_why" variable`**, thousands a day since 2026-12-29, most
+  from the panel ports. It had no other effect.
 
 ### Removed
 - **The edge's Lua reads no form any more: cfm-edge does, for every rule and for the log** (`edge-native/0017-php-field-reader`). Two readers that had to
   agree with PHP and with each other are one. The reasons of upload rules, WordPress's and WP All Import's exceptions and the form column of the log are
   as before. **Needs the cfm-edge released with it: upgrade cfm-edge first.** On an older one a photo in WordPress's library may be refused by chance,
-  WP All Import's upload is refused, and the form-abuse counts are wrong (WooCommerce's account page and AJAX forms are missing, a password reset
-  counts twice).
+  and WP All Import's upload is refused.
 
 ## 2026.12.30
 

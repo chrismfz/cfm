@@ -162,7 +162,7 @@ origin drop: on 2026-12-17 a deploy on qualityweb read `warn`, "12 of 50000
   `/run/cfm/` or `/var/run/cfm/` (the bridge, `cfm_nginx.sock`).
 
 The bridge's own `connect() to unix:/var/run/cfm/cfm_nginx.sock failed` lines
-in the error log come from the Lua cosockets (the decision RPC, log-cfm),
+in the error log come from the Lua cosockets (the decision RPC),
 which never set `$upstream_addr`: they do not reach this check at all; the
 socket test only guards a future `proxy_pass` to it. Both fields are read from
 the line with its quoted values blanked, so a client-written `up=` or
@@ -648,16 +648,16 @@ reach logs and counts; nothing decides from them, but for
 `CHALLENGE_V2_ASK_UA_STACK` (off by default). **The tuple decides**: its hash is
 the key of the fingerprint policies (a `deny` included), the group challenge, the
 solver-farm detector and the Continue ask by networks; the group ask has it in its
-key. `log-cfm.lua` counts the TLS connections with a `ja4` and
+key. cfm-edge (its `cfm_log`) counts the TLS connections with a `ja4` and
 without, by their first request; `cfm_tlsfp.lua` the requests with a tuple and
 without, at each reading. Never behind a trusted proxy.
 
 | Count | Meaning |
 |---|---|
-| `seen`, `none` | the web listeners: with a `ja4` (counted by 16 per worker), and without (a hello past 8 KB, a broken one) |
+| `seen`, `none` | the web listeners: with a `ja4`, and without (a hello past 8 KB, a broken one) |
 | `panel`, `panel_none` | the same on the panel ports |
 | `q_seen`, `q_none` | the same for `qtp`, over HTTP/3 only |
-| `*_run` | how many had none since the last one seen (web: since the last 16 seen by a worker) |
+| `*_run` | how many had none since the last one seen |
 | `syn` (the daemon's count, since its start) | TLS connections with the client's SYN (`$cfm_syn`) and without, by their first request: `seen`, `none`, and `none_run`, how many in a row had none |
 | `tuple` | the requests that needed a `tls_fp`: `seen` (by 16 per worker), `none`, `none_at` the last time there was none, `panel_seen` and `panel_none` on the panel ports. `tuple_measured` is false until one was counted: with `FP_POLICY = 0` only a WAF hit and `/__cfm_verify` need one |
 
@@ -671,7 +671,7 @@ without, at each reading. Never behind a trusted proxy.
   1.31.11-20261227.231205, or a SYN flood): `os_lie` and the group challenge's SYN
   reading do not see them.
 
-`unknown` when the edge's Lua does not count them (workers older than CFM's Lua),
+`unknown` when nothing counts them (the config has no `cfm_log`: check T; workers older than CFM's Lua),
 or when no request read a tuple in 1000 connections and `FP_POLICY` is on.
 The counts start again with the edge. `measured: false` before a connection. To
 turn them all off: a file
@@ -766,15 +766,18 @@ Never `critical`: the sites are served as without a cache.
 
 ### T. The line of a request (`native-log`)
 
-The edge sends the daemon a line of each request (`/run/cfm/ingest.sock`), which the web detector lives on. The edge's Lua makes it
-(`log-cfm.lua`), and since 2026-12-30 cfm-edge makes one too (its `NATIVE-LOG.md`); the Lua compares the two and sends its own.
+cfm-edge sends the daemon a line of each request (`cfm_log` in `/etc/cfm-edge/nginx.conf`, to `/run/cfm/ingest.sock`; its
+`NATIVE-LOG.md`), which the web detector lives on. While the daemon restarts it keeps them, up to 2 minutes, and 4 MB a worker.
 
-- `lines`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), and `what`: the columns of the last difference, or the readings' keys (`ext.<key>`).
-- `warn`: they differed in the last day. Nothing is lost by it. `grep '\[log-cfm\]' /var/log/cfm-edge/error.log` names the
-  columns, one line a minute for each set of them, never a value. `trt`, the kernel's round trip, is read twice and may change in
-  between: only whether both lines have it counts.
-- `unknown`: requests of the last day could not be compared; the same log says why.
-- `ok` with `measured` false: an older cfm-edge, or fewer than 256 requests of a worker since the edge's start.
+`lines`: what all workers did since the edge's start: `sent`; `dropped` (they waited over 2 minutes or were too many, or cfm-edge
+was stopped while they waited); `failed` (could not be made: a bug); `away_at`, the last time the daemon was not there.
+
+- `critical`: this cfm-edge has no `cfm_log`, the config does not have it, cfm-edge does not reach the socket now, or the daemon takes
+  none of what is sent. No flood, scan or
+  login attack in the traffic is seen meanwhile. `ls -l /run/cfm/ingest.sock` (root:cfm 0660), `systemctl status cfm`.
+  Not said in the daemon's first 30 s: it takes no line until cfm-web's policies are there, 10 s at most, so that a client that a policy
+  holds is not counted as a visitor.
+- `warn`: lines were lost in the last day. `grep cfm_log /var/log/cfm-edge/error.log` says when the daemon was away and when it came back.
 
 ### U. What the WAF's hits do (`native-waf-judge`)
 

@@ -29,8 +29,9 @@ Requires(pre): shadow-utils
 # 2026-12-27 has that, $cfm_syn, and the certificate store (own=on) the edge config
 # needs. The one after 2026-12-28 has cfm_tables with its spare= (the edge bans and the
 # other lists of the daemon). The one after 2026-12-29 19:00 has cfm_throttle and
-# cfm_cache_hide_consent, which the edge config needs too. Only where cfm-edge is installed; dnf then upgrades both together.
-Conflicts: cfm-edge < 1.31.11-20261229.191632
+# cfm_cache_hide_consent, which the edge config needs too. The first with cfm_log (built after 2026-12-30 13:10 UTC) sends the daemon the line of
+# each request: over an older one the daemon hears of none. Only where cfm-edge is installed; dnf then upgrades both together.
+Conflicts: cfm-edge < 1.31.11-20261230.131000
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge

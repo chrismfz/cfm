@@ -233,9 +233,9 @@ overrides the query's. A key on path + query read every such submit as plain
 admin-ajax (the heartbeat, every plugin's AJAX), so the ledger could neither
 count nor arm them, even in a flood.
 - **The edge** writes the body's action as the form facts' `aa=` key (§4)
-  when it is on a fixed list (log-cfm.lua `AJAX_FORM_ACTIONS`), each read
+  when it is on a fixed list (cfm-edge `modules/cfm_log/src/form.rs`), each read
   from the plugin's own source (its `wp_ajax_nopriv_<action>` hook and the
-  JS or hidden input that posts it; the version read is in log-cfm.lua):
+  JS or hidden input that posts it; the version read is in `edge-native/0018-log-line`):
 
   | Action | Plugin | Kind |
   |---|---|---|
@@ -328,9 +328,9 @@ The daemon's ingest already has a lot:
 It lacks what tells a form submit apart. For a POST to a known form
 endpoint, the edge adds one more column the way column 14 (the login
 column) did. An older daemon folds extra columns into the bypass flag
-(log-cfm.lua), so this ships the same way. The column carries:
+(cfm-edge's `cfm_log`), so this ships the same way. The column carries:
 - **which body fields are present**, never their values (`register` /
-  `email` vs `login` / `password`), read by cfm-edge (`cfm_waf_fields_v1`; an older one:
+  `email` vs `login` / `password`), read by cfm-edge (its `cfm_log`; a body it did not have:
   `b=0`, unknown);
 - **the `wordpress_logged_in_` cookie** set on the response. WooCommerce
   logs the user in right after registering, so this means **an account
@@ -341,7 +341,7 @@ column) did. An older daemon folds extra columns into the bypass flag
 
 As built (2026-12-09): column 15 of the ingest line (`-` on a POST without
 facts when the extension column, column 16, follows: 2026-12-13),
-`b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>[;aa=<action>];f=<names>` (log-cfm.lua `form_field`,
+`b=<0|1>;ac=<0|1>;aj=<0|1>;j=<0|1>[;aa=<action>];f=<names>` (cfm-edge `modules/cfm_log/src/form.rs`,
 parsed by `parseFormField`). `b=0` means the body was not there to read
 (spooled, a streaming location, over 64 KB, or a truncated header read): the fields are unknown, never "none". The
 edge sends it for a POST its gate takes (`form_gate`: path and query words, a

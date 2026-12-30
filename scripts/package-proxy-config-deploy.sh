@@ -695,6 +695,20 @@ process_engine() {
             return 0
         fi
     fi
+    # The same for the line of each request (cfm-edge NATIVE-LOG.md): the text is one of its messages.
+    if sed 's/#.*//' "$pe_main_src" | grep -Eq '^[[:space:]]*cfm_log[[:space:]]'; then
+        pe_rc=0
+        grep -qaF "a line of each request to" "$pe_bin" || pe_rc=$?
+        if [ "$pe_rc" -eq 1 ]; then
+            echo "################################################################"
+            echo "WARNING: CFM proxy config: $pe_bin is too old for this CFM's edge config (no cfm_log)."
+            echo "WARNING: the edge config was NOT deployed; $pe_unchanged."
+            echo "WARNING: the edge goes on with its present config, and once it reloads the daemon hears of no request. Upgrade cfm-edge, then run:"
+            echo "WARNING:     /usr/share/cfm/scripts/package-proxy-config-deploy.sh && systemctl reload $pe_unit"
+            echo "################################################################"
+            return 0
+        fi
+    fi
     # The same for the edge tables' second file (cfm-edge NATIVE-TABLES.md, T4): a
     # cfm-edge without spare= refuses the directive. "invalid spare=" is one of
     # its messages.

@@ -68,6 +68,8 @@ func nativeFPFinding(ctx context.Context, engine string, sev *severityTracker) m
 		return sev.add(check, "warn", "the edge's fingerprints did not start ("+st.Native.FP.State+"): "+fpNoTuple, map[string]any{"measured": false}, "cfm_fp in the edge's error log")
 	case !st.Native.FP.Tuple:
 		return sev.add(check, "warn", "this cfm-edge gives the JA4 and "+fpNoTuple, map[string]any{"measured": false}, fpNoTupleNext)
+	case st.FP == nil && (st.Native.Log == nil || st.Native.Log.State != "on"):
+		return sev.add(check, "unknown", "the edge computes fingerprints and nothing counts them: its config has no cfm_log", map[string]any{"measured": false}, "native-log says what to do")
 	case st.FP == nil || st.FP.Tuple == nil || st.FP.Tuple.Seen == nil:
 		return sev.add(check, "unknown", "the edge computes fingerprints and its Lua does not count them", map[string]any{"measured": false}, "the edge's workers may predate CFM's Lua (edge-reload-stale)")
 	}

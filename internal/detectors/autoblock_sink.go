@@ -1145,7 +1145,7 @@ func extractUserAgent(samples []string) string {
 		}
 
 		// --- (1) TSV mode ---
-		// A webdetector line (log-cfm.lua / cfm_tsv) has the UA at column 11;
+		// A webdetector line (cfm-edge's / cfm_tsv) has the UA at column 11;
 		// the edge socket adds the upstream name, the bypass flag and, on a
 		// login POST, the login field after it, so "the last column" was the
 		// bypass flag ("0") and would now be WP_LOGIN;li=…. Shorter TSV keeps

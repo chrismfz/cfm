@@ -147,7 +147,7 @@ var (
 	ehUaddrRe = regexp.MustCompile(`(?:^|\s)uaddr=(\S+)`)
 	// up= is $cfm_upstream: where cfm.lua / the conf routed the request
 	// ("cfm_apache*" the origin, "cfm_challenge*" / "cfm_own" CFM's own
-	// challenge server; log-cfm.lua column 12 documents the labels). Read
+	// challenge server; cfm-edge's line, column 12 documents the labels). Read
 	// ONLY from a stripQuoted line: cf="…" sits before it and can carry a
 	// client-written " up=cfm_own" that would otherwise hide a real origin drop.
 	ehUpRe = regexp.MustCompile(`(?:^|\s)up=(\S+)`)

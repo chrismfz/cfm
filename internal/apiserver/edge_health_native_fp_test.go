@@ -48,7 +48,7 @@ func TestNativeFPFinding(t *testing.T) {
 		{name: "an older cfm-edge", stats: `{"native":{"v":1}}`, sev: "warn", text: "no policy on a fingerprint acts", measured: false},
 		{name: "off", stats: `{"native":{"v":1,"fp":{"state":"off"}}}`, sev: "warn", text: "turned off", measured: false},
 		{name: "failed", stats: `{"native":{"v":1,"fp":{"state":"failed"}}}`, sev: "warn", text: "did not start", measured: false},
-		{name: "an older Lua", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_compared":{"agree":9}}`, sev: "unknown", text: "does not count", measured: false},
+		{name: "an older Lua", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_compared":{"agree":9}}`, sev: "unknown", text: "nothing counts them", measured: false},
 		{name: "a Lua that does not count the tuple", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_seen":{"seen":16}}`, sev: "unknown", text: "does not count", measured: false},
 		{name: "the Lua that compared two tuples", stats: `{"native":{"v":1,"fp":{"state":"on","tuple":true}},"fp_seen":{"seen":1600,"tuple":{"same":160,"differ":0,"lua":0,"edge":0,"panel_same":0,"panel_differ":0,"panel_lua":0,"panel_edge":0,"bad_at":0}}}`, sev: "unknown", text: "does not count", measured: false},
 		{name: "no tuple read", stats: on(`"seen":1600,"tuple":{"seen":0}`), sev: "unknown", text: "no request read its tls_fp", measured: true},

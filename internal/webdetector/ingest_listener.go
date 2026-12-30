@@ -18,7 +18,7 @@ import (
 //
 // The same gap as the bridge's (bridge_listener.go): every detectors reload
 // built a new IngestSocket that removed /run/cfm/ingest.sock, listened, and
-// removed it again on stop, so log-cfm.lua's connects failed in between (and
+// removed it again on stop, so cfm-edge's connects failed in between (and
 // nginx logged a [crit] for each), and a late Remove of the old generation
 // could even unlink the new one's file. Worse, each connection was bound to
 // the Engine that accepted it and closed when that Engine stopped, while the

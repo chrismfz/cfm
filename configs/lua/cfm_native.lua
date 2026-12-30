@@ -14,9 +14,7 @@
 --   asn_first()    asn_arg, only where it decides, for the clearance path's
 --                  policy question (cfm_fppolicy.lookup_ip).
 --   asn()          the ASN itself, only where it decides (cfm_tables.lua deny).
---   fp_count()     how many connections have cfm-edge's fingerprints of the
---                  ClientHello (NATIVE-FP.md; read in cfm_tlsfp.ja4).
---   tuple_count()  whether a TLS request had cfm-edge's `tls_fp` tuple (the same).
+--   tuple_count()  whether a TLS request had cfm-edge's `tls_fp` tuple (NATIVE-FP.md).
 --   stats()        all of it, for /cfm-admin/lua-stats and native-stats.
 --
 -- Whether the native ones decide is $cfm_geo_native, a constant of the drop-in
@@ -205,57 +203,15 @@ end
 
 -- ── the fingerprints ─────────────────────────────────────────────────────────
 
--- Whether a TLS connection has cfm-edge's fingerprints, by its first request
--- (log-cfm.lua, never behind a trusted proxy):
---   seen, none               the web listeners
---   panel, panel_none        the panel ports
---   q_seen, q_none           qtp, over HTTP/3 only
---   *_run                    how many in a row had none (since the last batch
---                            seen): a loss shows at once, however many came before
-
-local _fp            -- does this worker's cfm-edge compute them?
-local _fp_tuple      -- and the tls_fp tuple?
-local _seen = 0
+local _fp_tuple      -- does this worker's cfm-edge build the tls_fp tuple?
 
 local function fp_on()
-  if _fp == nil then
+  if _fp_tuple == nil then
     local st, why = _M.status()
     if not st and why == "nothing to report yet" then return false end
-    _fp = type(st) == "table" and type(st.fp) == "table" and st.fp.state == "on"
-    _fp_tuple = _fp and st.fp.tuple == true
+    _fp_tuple = type(st) == "table" and type(st.fp) == "table" and st.fp.state == "on" and st.fp.tuple == true
   end
-  return _fp
-end
-
-local function fp_one(d, k, none, has)
-  if has then
-    shd.incr(d, FP .. k, 1)
-    d:set(FP .. none .. "_run", 0)
-  else
-    shd.incr(d, FP .. none, 1)
-    shd.incr(d, FP .. none .. "_run", 1)
-  end
-end
-
-function _M.fp_count(var, ja4, qtp)
-  local d = ngx.shared.cfm_metrics
-  if not d or not fp_on() then return end
-  d:add(FP .. "since", ngx.time())
-  if var.is_panel_listener_port == "1" then
-    fp_one(d, "panel", "panel_none", ja4)
-    return
-  end
-  if ja4 then
-    _seen = _seen + 1
-    if _seen >= BATCH then
-      shd.incr(d, FP .. "seen", _seen)
-      d:set(FP .. "none_run", 0)
-      _seen = 0
-    end
-  else
-    fp_one(d, "seen", "none", false)
-  end
-  if var.server_protocol == "HTTP/3.0" then fp_one(d, "q_seen", "q_none", qtp) end
+  return _fp_tuple
 end
 
 -- The `tls_fp` tuple (NATIVE-FP.md, F6): did a TLS request that needed one have
@@ -268,7 +224,7 @@ local _tuple = {}      -- seen, not yet written, by key
 
 function _M.tuple_count(var, has)
   local d = ngx.shared.cfm_metrics
-  if not d or not fp_on() or not _fp_tuple then return end
+  if not d or not fp_on() then return end
   local kind = has and "tuple_seen" or "tuple_none"
   if var.is_panel_listener_port == "1" then kind = "panel_" .. kind end
   if has then
@@ -286,19 +242,19 @@ function _M.tuple_count(var, has)
   d:add(FP .. "since", ngx.time())
 end
 
-local function fp_stats()
+-- The tuple's, next to cfm-edge's own counts of the connections with fingerprints and without (its `cfm_log`):
+-- seen, none             the web listeners, by each connection's first request
+-- panel, panel_none      the panel ports
+-- q_seen, q_none         qtp, over HTTP/3 only
+-- *_run                  how many in a row had none
+local function fp_stats(st)
+  local seen = type(st.log) == "table" and st.log.fp
   local d = ngx.shared.cfm_metrics
-  if not d or not fp_on() then return nil end
-  local out = {}
-  for _, k in ipairs({ "since", "seen", "none", "panel", "panel_none", "q_seen", "q_none",
-    "none_run", "panel_none_run", "q_none_run" }) do
-    out[k] = tonumber(d:get(FP .. k)) or 0
-  end
-  if _fp_tuple then
-    out.tuple = {}
-    for _, k in ipairs({ "tuple_seen", "tuple_none", "tuple_none_at", "panel_tuple_seen", "panel_tuple_none" }) do
-      out.tuple[k:gsub("tuple_", "")] = tonumber(d:get(FP .. k)) or 0
-    end
+  if not d or not fp_on() or type(seen) ~= "table" then return nil end
+  local out = { since = st.log.since, tuple = {} }
+  for k, v in pairs(seen) do out[k] = v end
+  for _, k in ipairs({ "tuple_seen", "tuple_none", "tuple_none_at", "panel_tuple_seen", "panel_tuple_none" }) do
+    out.tuple[k:gsub("tuple_", "")] = tonumber(d:get(FP .. k)) or 0
   end
   return out
 end
@@ -306,17 +262,19 @@ end
 -- native: the status, or not_reported and why. fp_seen: absent when this
 -- cfm-edge computes no fingerprints.
 function _M.stats()
-  local out = { ts = ngx.time(), geo_decides = decides(), fp_seen = fp_stats() }
+  local out = { ts = ngx.time(), geo_decides = decides() }
   local st, why = _M.status()
-  if st then out.native = st else out.not_reported = why end
+  if st then
+    out.native, out.fp_seen = st, fp_stats(st)
+  else
+    out.not_reported = why
+  end
   local cok, clr = pcall(require, "cfm_clearance")
   if cok and type(clr) == "table" and clr.native_stats then out.clearance = clr.native_stats() end
   local tok, tab = pcall(require, "cfm_tables")
   if tok and type(tab) == "table" and tab.stats then out.tables_seen = tab.stats() end
   local aok, sip = pcall(require, "cfm_selfip")
   if aok and type(sip) == "table" and sip.native_stats then out.addr_seen = sip.native_stats() end
-  local lok, lg = pcall(require, "log-cfm")
-  if lok and type(lg) == "table" and lg.native_stats then out.log_seen = lg.native_stats() end
   local jok, jd = pcall(require, "cfm_waf_judge")
   if jok and type(jd) == "table" and jd.native_stats then out.judge_seen = jd.native_stats() end
   local sok, sc = pcall(require, "cfm_cache")

@@ -51,7 +51,7 @@ func TestManagerRetainsTheEdgeSocketsAcrossReloads(t *testing.T) {
 		body = body[:end+1]
 	}
 	stop := strings.Index(body, "m.stopAll()")
-	loop := strings.LastIndex(body, "for secName, kv := range secs.ByName {")
+	loop := strings.LastIndex(body, "for _, secName := range startOrder(secs.ByName) {")
 	collect := strings.Index(body, "edgeSocks = append(edgeSocks, es.EdgeSockPaths()...)")
 	retain := strings.Index(body, "webdet.RetainEdgeSockets(edgeSocks...)")
 	switch {

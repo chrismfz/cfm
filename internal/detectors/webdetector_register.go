@@ -253,7 +253,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 		}
 
 		// Log ingest Unix socket (preferred source for cfm-edge via
-		// log_by_lua_block). Runs unconditionally — if nothing connects, the
+		// cfm-edge's cfm_log). Runs unconditionally — if nothing connects, the
 		// arbiter transparently falls back to the file tailer. Zero config.
 		// The socket outlives this Engine (webdet ingest_listener.go): Serve
 		// only makes this Engine the one its lines feed.
@@ -261,6 +261,7 @@ func (w *webdetectorWrapped) RunOnce(ctx context.Context, out chan<- core.Alert)
 			w.srvWG.Add(1)
 			go func() {
 				defer w.srvWG.Done()
+				webdet.WaitForClientPolicies(pctx, webdet.PolicyWait)
 				if err := sock.Serve(pctx, w.eng); err != nil {
 					logging.Logf("[webdetector] ingest socket exited: %v", err)
 				}
@@ -1312,7 +1313,7 @@ func init() {
 		// (notifier + alert log). Same replace-not-append shape.
 		webdet.SetTenantPolicySink(notifyTenantPolicy)
 
-		// Wire the Unix ingest socket (log_by_lua_block path). Attached
+		// Wire the Unix ingest socket (cfm-edge's cfm_log). Attached
 		// unconditionally — the arbiter in Engine.RunOnce picks between
 		// socket and file based purely on whether lines are arriving,
 		// without any config change.
