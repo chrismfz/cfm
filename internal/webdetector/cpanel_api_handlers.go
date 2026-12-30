@@ -12,7 +12,6 @@
 package webdetector
 
 import (
-	"bufio"
 	"cfm/internal/panelauth"
 	"cfm/internal/panelmap"
 	"crypto/hmac"
@@ -33,7 +32,9 @@ import (
 )
 
 type cpanelUserInfo struct {
-	User      string   `json:"user"`
+	User string `json:"user"`
+	// Accounts is set for a reseller only: the accounts the lists below cover.
+	Accounts  []string `json:"accounts,omitempty"`
 	Domains   []string `json:"domains"`
 	DBUsers   []string `json:"db_users"`
 	Databases []string `json:"databases"`
@@ -54,7 +55,8 @@ func (e *Engine) handleCpanelUserInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tokenUser, authStatus, authErr, authDebug := authorizePluginAssertion(r)
+	claims, authStatus, authErr, authDebug := authorizePluginAssertion(r)
+	tokenUser := claims.Sub
 	if authErr != nil {
 		userForCounter := userHint
 		if tokenUser != "" {
@@ -91,7 +93,14 @@ func (e *Engine) handleCpanelUserInfo(w http.ResponseWriter, r *http.Request) {
 	user := tokenUser
 	pluginAuthFailTracker.clearSuccess(srcIP, user)
 
-	info, dataStatus, dataErr, dataDebug := loadUserMetadata(user)
+	// The reseller's wider answer hangs on the signed claim alone, never on
+	// anything in the request: only the auth broker signs it, after it saw a
+	// WHM session of that user (panelauth).
+	load := loadUserMetadata
+	if claims.Scope == panelauth.ScopeReseller {
+		load = loadResellerMetadata
+	}
+	info, dataStatus, dataErr, dataDebug := load(user)
 	if dataErr != nil {
 		if dataDebug != "" && cfmDebugEnabledForRequest(r) {
 			writeJSON(w, dataStatus, map[string]string{
@@ -126,8 +135,36 @@ func loadUserMetadata(user string) (cpanelUserInfo, int, error, string) {
 	return info, http.StatusOK, nil, ""
 }
 
+// loadResellerMetadata is loadUserMetadata for a reseller: the domains and
+// databases of every account they own, and of their own. Which accounts those
+// are is cPanel's word (panelmap.ResellerAccounts), never the caller's. The
+// aliases are taken account by account, so a name one account's userdata lists
+// under another's domain stays out.
+func loadResellerMetadata(user string) (cpanelUserInfo, int, error, string) {
+	if !cpanelUserExists(user) {
+		return cpanelUserInfo{}, http.StatusNotFound, fmt.Errorf("%s", "user not found"), "data-phase: cpanel user metadata file does not exist"
+	}
+	accounts := panelmap.ResellerAccounts(user)
+	if len(accounts) == 0 {
+		return cpanelUserInfo{}, http.StatusForbidden, fmt.Errorf("%s", "not a reseller"), "data-phase: not in cPanel's reseller list, or the list is unreadable"
+	}
+	info := cpanelUserInfo{User: user, Accounts: accounts}
+	domains := panelmap.DomainsOf(accounts)
+	for _, account := range accounts {
+		if !isValidCpanelUsername(account) {
+			continue
+		}
+		info.Domains = append(info.Domains, panelmap.WithWebAliases(account, domains[account])...)
+		users, databases := cpanelDBInfoForUser(account)
+		info.DBUsers = append(info.DBUsers, users...)
+		info.Databases = append(info.Databases, databases...)
+	}
+	return info, http.StatusOK, nil, ""
+}
+
 type pluginActorClaims struct {
 	Sub   string      `json:"sub"`
+	Scope string      `json:"scope"` // "" (the account) or panelauth.ScopeReseller
 	Aud   interface{} `json:"aud"`
 	Iat   int64       `json:"iat"`
 	Exp   int64       `json:"exp"`
@@ -158,31 +195,31 @@ type cpanelAuthFailTracker struct {
 
 var pluginAuthFailTracker cpanelAuthFailTracker
 
-func authorizePluginAssertion(r *http.Request) (string, int, error, string) {
+func authorizePluginAssertion(r *http.Request) (pluginActorClaims, int, error, string) {
 	// Assertions travel only in the dedicated header; Authorization: Bearer is
 	// the CFM admin/scoped token namespace and never carries an assertion.
 	raw := strings.TrimSpace(r.Header.Get("X-CFM-Actor-Assertion"))
 	if raw == "" {
-		return "", http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), "token_missing"
+		return pluginActorClaims{}, http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), "token_missing"
 	}
 	secret, err := panelauth.DerivePluginAssertionKey()
 	if err != nil {
-		return "", http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), err.Error()
+		return pluginActorClaims{}, http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), err.Error()
 	}
 	claims, reason := verifyPluginAssertion(raw, secret, time.Now().UTC())
 	if reason != "" {
 		switch reason {
 		case "token_expired":
-			return "", http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), reason
+			return pluginActorClaims{}, http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), reason
 		case "token_replay":
-			return "", http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), reason
+			return pluginActorClaims{}, http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), reason
 		case "actor_mismatch":
-			return "", http.StatusForbidden, fmt.Errorf("%s", "actor mismatch"), reason
+			return pluginActorClaims{}, http.StatusForbidden, fmt.Errorf("%s", "actor mismatch"), reason
 		default:
-			return "", http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), "token_invalid_signature"
+			return pluginActorClaims{}, http.StatusUnauthorized, fmt.Errorf("%s", "authorization required"), "token_invalid_signature"
 		}
 	}
-	return claims.Sub, http.StatusOK, nil, ""
+	return claims, http.StatusOK, nil, ""
 }
 
 func (t *cpanelAuthFailTracker) checkDeny(ip, user string, now time.Time) (bool, time.Duration) {
@@ -373,6 +410,9 @@ func verifyPluginAssertion(raw string, secret []byte, now time.Time) (pluginActo
 	if !isValidCpanelUsername(claims.Sub) {
 		return pluginActorClaims{}, "actor_mismatch"
 	}
+	if claims.Scope != "" && claims.Scope != panelauth.ScopeReseller {
+		return pluginActorClaims{}, "token_invalid_signature"
+	}
 	if !pluginAssertionAudienceOK(claims.Aud) {
 		return pluginActorClaims{}, "token_invalid_signature"
 	}
@@ -447,12 +487,18 @@ func cfmDebugEnabledForRequest(r *http.Request) bool {
 		strings.TrimSpace(r.Header.Get("X-Forwarded-For")) == ""
 }
 
+// cPanel's per-account files. Package vars so tests can point them at fixtures.
+var (
+	cpanelUsersDir     = "/var/cpanel/users"
+	cpanelDatabasesDir = "/var/cpanel/databases"
+)
+
 // cpanelUserExists checks /var/cpanel/users/<user> exists.
 func cpanelUserExists(user string) bool {
 	if !isValidCpanelUsername(user) {
 		return false
 	}
-	_, err := os.Stat("/var/cpanel/users/" + user)
+	_, err := os.Stat(cpanelUsersDir + "/" + user)
 	return err == nil
 }
 
@@ -463,91 +509,18 @@ func isValidCpanelUsername(user string) bool {
 	return cpanelUsernameRE.MatchString(user)
 }
 
-// cpanelDomainsForUser reads /etc/userdatadomains (fast, root-readable).
-// Falls back to /etc/userdomains then /var/cpanel/userdata/<user>/.
+// cpanelDomainsForUser returns the account's domains from cPanel's maps
+// (panelmap.DomainsOf), else from its userdata directory.
 func cpanelDomainsForUser(user string) []string {
-	domains := parseUserDataDomains(user)
-	if len(domains) > 0 {
-		return domains
-	}
-	domains = parseUserDomains(user)
-	if len(domains) > 0 {
+	if domains := panelmap.DomainsOf([]string{user})[user]; len(domains) > 0 {
+		sort.Strings(domains)
 		return domains
 	}
 	return scanUserdataDir(user)
 }
 
-func parseUserDataDomains(user string) []string {
-	f, err := os.Open("/etc/userdatadomains")
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	var out []string
-	seen := map[string]bool{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || !strings.Contains(line, ":") {
-			continue
-		}
-		// format: domain.tld: cpaneluser==role==...
-		colon := strings.Index(line, ":")
-		domain := strings.ToLower(strings.TrimSpace(line[:colon]))
-		rest := strings.TrimSpace(line[colon+1:])
-		parts := strings.SplitN(rest, "==", 2)
-		if len(parts) == 0 {
-			continue
-		}
-		lineUser := strings.ToLower(strings.TrimSpace(parts[0]))
-		if lineUser != user {
-			continue
-		}
-		if domain != "" && !seen[domain] {
-			seen[domain] = true
-			out = append(out, domain)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func parseUserDomains(user string) []string {
-	f, err := os.Open("/etc/userdomains")
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-
-	var out []string
-	seen := map[string]bool{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || !strings.Contains(line, ":") {
-			continue
-		}
-		parts := strings.SplitN(line, ":", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		domain := strings.ToLower(strings.TrimSpace(parts[0]))
-		lineUser := strings.ToLower(strings.TrimSpace(parts[1]))
-		if lineUser != user || domain == "" {
-			continue
-		}
-		if !seen[domain] {
-			seen[domain] = true
-			out = append(out, domain)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 func scanUserdataDir(user string) []string {
-	dir := "/var/cpanel/userdata/" + user
+	dir := panelmap.UserDataDir + "/" + user
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -591,7 +564,7 @@ func scanUserdataDir(user string) []string {
 
 // cpanelDBInfoForUser reads /var/cpanel/databases/<user>.json.
 func cpanelDBInfoForUser(user string) (dbUsers []string, databases []string) {
-	path := "/var/cpanel/databases/" + user + ".json"
+	path := cpanelDatabasesDir + "/" + user + ".json"
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil

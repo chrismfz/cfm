@@ -21,7 +21,7 @@ function get_current_cpanel_user(): string
 
 function cfm_bootstrap(string $mode): void
 {
-    if (!in_array($mode, ['whm', 'cpanel'], true)) {
+    if (!in_array($mode, ['whm', 'whm-reseller', 'cpanel'], true)) {
         cgi_send_headers();
         echo '<p>Invalid mode</p>';
         exit;
@@ -74,9 +74,17 @@ function cfm_bootstrap(string $mode): void
         exit;
     }
 
-    // cPanel mode.
-    $currentUser = get_current_cpanel_user();
+    // cPanel mode, and a reseller in WHM: the same page and the same handshake.
+    // Only the panel named to the auth broker differs: "whm" asks for a token
+    // over all the reseller's accounts, and needs a WHM session. The reseller
+    // is who WHM says (REMOTE_USER); this CGI's own USER is "nobody".
+    $isReseller  = $mode === 'whm-reseller';
+    $panel       = $isReseller ? 'whm' : 'cpanel';
+    $currentUser = $isReseller
+        ? strtolower(trim((string)($_SERVER['REMOTE_USER'] ?? '')))
+        : get_current_cpanel_user();
     $domains     = [];
+    $accounts    = [];
     $dbUsers     = [];
     $databases   = [];
     $error       = '';
@@ -86,10 +94,10 @@ function cfm_bootstrap(string $mode): void
     $socketUIBase = '';
 
     if ($currentUser === '') {
-        $error = 'Could not determine cPanel username.';
+        $error = 'Could not determine the panel username.';
     } else {
         // Ask CFM (running as root) for the user's domains and DB info.
-        $userInfoResult = cfm_get_user_info($currentUser);
+        $userInfoResult = cfm_get_user_info($currentUser, $panel);
 
         if (!($userInfoResult['ok'] ?? false)) {
             $httpCode = (int)($userInfoResult['http_code'] ?? 0);
@@ -139,10 +147,12 @@ function cfm_bootstrap(string $mode): void
             // readable. This is expected/non-fatal as long as socket scoped-token
             // mint logs success immediately afterward.
             $domains   = $userInfo['domains'] ?? [];
+            $accounts  = $userInfo['accounts'] ?? [];
             $dbUsers   = $userInfo['db_users'] ?? [];
             $databases = $userInfo['databases'] ?? [];
 
             if (!is_array($domains)) $domains = [];
+            if (!is_array($accounts)) $accounts = [];
             if (!is_array($dbUsers)) $dbUsers = [];
             if (!is_array($databases)) $databases = [];
 
@@ -176,6 +186,10 @@ function cfm_bootstrap(string $mode): void
         }
     }
 
+    // A reseller's hosts are hundreds: the bar gives their count.
+    $scopeSummary = $isReseller
+        ? $currentUser . '  ·  ' . count($accounts) . ' accounts  ·  ' . count($domains) . ' host names'
+        : implode('  ·  ', $domains);
     $iframeUrl    = $iframeBase . '/cfm-admin/api/v1/embed/bootstrap?code=' . rawurlencode($code)
         . '&next=' . rawurlencode($iframeNext);
     $parsed       = parse_url($iframeBase);

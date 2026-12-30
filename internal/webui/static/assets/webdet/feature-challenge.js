@@ -83,8 +83,8 @@ export const challengeMixin = {
     },
     async fetchScopedActiveChallengeVhosts() {
       if (!this.hasScopedVhosts) return [];
-      const checks = this.allowedVhosts.map(async (host) => {
-        const status = await this.fetchJSONSafe(`v1/challenge/vhost/status?host=${encodeURIComponent(host)}`, null);
+      const answer = await this.fetchJSONSafe("v1/challenge/vhost/active", { rows: [] });
+      return this.extractRows(answer, "rows").map((status) => {
         if (!status || typeof status !== "object") return null;
         const manualActive = Boolean(status.manual_active);
         const autoActive = Boolean(status.auto_active);
@@ -97,7 +97,7 @@ export const challengeMixin = {
         else if (manualActive) mode = "manual";
         else if (autoActive) mode = "auto";
         return {
-          host: String(status.host || host),
+          host: String(status.host || ""),
           mode,
           manual_active: manualActive,
           auto_active: autoActive,
@@ -116,11 +116,9 @@ export const challengeMixin = {
           cost_pressure: Number(status.cost_pressure) || 0,
           dc_fraction: Number(status.dc_fraction) || 0,
         };
-      });
-      const rows = await Promise.all(checks);
-      return rows.filter(Boolean);
+      }).filter(Boolean);
     },
-    // Refresh the active-challenge list (scoped tokens poll per-vhost status).
+    // Refresh the active-challenge list (a scoped token reads its own vhosts).
     async refreshChallengeVhosts() {
       const rows = this.isScoped
         ? await this.fetchScopedActiveChallengeVhosts()

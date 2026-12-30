@@ -346,10 +346,7 @@ func formatSiteCacheAudit(r *http.Request, action, host, result, detail string) 
 			}, h))
 		}
 		sort.Strings(hosts)
-		if len(hosts) > 5 { // a large token scope must not balloon every line
-			hosts = append(hosts[:5], fmt.Sprintf("…(+%d)", len(hosts)-5))
-		}
-		actor = "scoped:" + strings.Join(hosts, ",")
+		actor = "scoped:" + strings.Join(clipHosts(hosts), ",")
 	}
 	line := fmt.Sprintf("[site_cache] action=%s host=%q result=%s actor=%s remote=%s", action, siteCacheAuditClip(host, 256), result, actor, r.RemoteAddr)
 	if detail != "" {

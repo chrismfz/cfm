@@ -104,6 +104,7 @@ func (e *Engine) apiRoutes() []apiRoute {
 		{"/api/v1/challenge/vhost/remove", requirePOST(e.handleChallengeVhostRemove)},
 		{"/api/v1/challenge/vhost/lockdown", requirePOST(e.handleChallengeVhostLockdown)}, // lockdown on/off on an armed manual challenge (no client exemption)
 		{"/api/v1/challenge/vhost/status", e.handleChallengeVhostStatus},
+		{"/api/v1/challenge/vhost/active", e.handleChallengeVhostActive},              // scoped: the caller's own vhosts under a challenge, in one call
 		{"/api/v1/challenge/vhost/attack", requirePOST(e.handleChallengeVhostAttack)}, // ?host=&on=1|0[&ttl=] (under-attack override; on arms the challenge too)
 		{"/api/v1/challenge/exclude/list", e.handleChallengeExcludeList},
 		{"/api/v1/challenge/exclude/add", requirePOST(e.handleChallengeExcludeAdd)},

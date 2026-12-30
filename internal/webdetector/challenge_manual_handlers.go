@@ -716,6 +716,36 @@ func (e *Engine) handleChallengeVhostStatus(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, e.vhostChallengeStatus(host))
 }
 
+// GET /api/v1/challenge/vhost/active
+//
+// The scoped twin of the admin-only /challenge/vhosts: the caller's own vhosts
+// with a challenge on, or forced under attack, each as /challenge/vhost/status
+// gives it. One request, whatever the token holds: the WebUI asked for the
+// status of every host in turn, and a reseller's hundreds of names used up the
+// token's rate limit on each refresh.
+func (e *Engine) handleChallengeVhostActive(w http.ResponseWriter, r *http.Request) {
+	if !RequireScopedOrAdmin(w, r) {
+		return
+	}
+	scope := vhostScopeFromContext(r.Context())
+	if scope == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "for a scoped token; an admin reads /api/v1/challenge/vhosts"})
+		return
+	}
+	rows := []map[string]interface{}{}
+	for _, h := range scopeMapToHosts(scope) {
+		host := normalizeHost(h)
+		if host == "" {
+			continue
+		}
+		st := e.vhostChallengeStatus(host)
+		if st["manual_active"] == true || st["auto_active"] == true || st["state"] == "under_attack" {
+			rows = append(rows, st)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"rows": rows})
+}
+
 // vhostAutoChallengeActive reports whether an AUTOMATIC vhost challenge
 // covers host, and since when (zero when the store keeps no row): the one
 // reading the status API and signal=vhost_profile share.
