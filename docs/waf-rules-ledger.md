@@ -67,12 +67,16 @@ What is open, in order. Whoever does one writes the outcome in the rule's row an
 - **445, 446 (template injection) and 605's `CRLF_PATH`:** new and logonly. Read who sends them, 446 first; before a
   step up of either, measure again what a hostile body costs it. A rule change has its corpus numbers before the merge
   (`make waf-corpus` in cfm-edge; `docs/waf.md`, "Labelled corpora").
-- **447 (a PHP file in a folder of data):** new and logonly. Read its hits by folder a week after it is on the nodes, and of
-  each folder those that no block stands beside: a 200 from a script of the site's own is a false positive, a 200 from
-  anything else is a shell. The step up is a 403 with the ban held, folder by folder (`modes` by tag) in
-  the order they have in the rule, `UPLOADS` first (why: `docs/waf.md`, "The tag"); `SITE_DIR` after a read of its own.
-- **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 418 on form
-  fields on 2027-01-04.
+- **447 (a PHP file in a folder of data):** new and logonly, merged on 2026-12-30 and on no node before the release after
+  that. **Read on 2027-01-03** if it has been on the nodes for 3 days by then; if not, 3 to 4 days after the release. A
+  one-time scheduled task reads it that morning and only reports: it writes nothing here. As long as this line stands
+  after that date, the read is still open: take the task's report if there is one, or else do it by hand
+  (`/waf-review 447`). Read the hits by folder, attackers and false positives apart, and of each folder those that no
+  block stands beside: a 200 from a script of the site's own is a false positive, a 200 from anything else is a shell.
+  The step up is a 403 with the ban held, folder by folder (`modes` by tag) in the order they have in the rule,
+  `UPLOADS` first (why: `docs/waf.md`, "The tag"); `SITE_DIR` after a read of its own.
+- **Dated reads:** 502 and 512 on 2026-12-30 (rare since their Lua went), 426 on 2026-12-31, 447 on 2027-01-03 (above),
+  418 on form fields on 2027-01-04.
 
 ## Reading the numbers
 
