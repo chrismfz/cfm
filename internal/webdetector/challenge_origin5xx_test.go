@@ -572,3 +572,23 @@ func TestChallengePaths_SampleStatusUncounted(t *testing.T) {
 			a.Extra["status"], a.Extra["status_uncounted"])
 	}
 }
+
+// A NOBAN feed exempts from the per-IP triggers as an allow source does, and a
+// lockdown withdraws it the same way.
+func TestChallengeSkipNoBanFeed(t *testing.T) {
+	proxyipfilter.ResetForTest()
+	t.Cleanup(proxyipfilter.ResetForTest)
+	const monitor = "192.0.2.10"
+	proxyipfilter.PrepareNoBanFeed("MYNOBAN", []string{monitor}, nil).Publish()
+	e := origin5xxTestEngine()
+	if why := e.challengeSkip(monitor, "a.example", "", "CHALLENGE_ERR_RATIO"); why != "noban:feed:MYNOBAN" {
+		t.Fatalf("challengeSkip(listed) = %q", why)
+	}
+	if why := e.challengeSkip("192.0.2.11", "a.example", "", "CHALLENGE_ERR_RATIO"); why != "" {
+		t.Fatalf("challengeSkip(unlisted) = %q", why)
+	}
+	e.nginxBridge.setVhostLockdowns(map[string]time.Time{"a.example": time.Now().Add(time.Hour)})
+	if why := e.challengeSkip(monitor, "a.example", "", "CHALLENGE_ERR_RATIO"); why != "" {
+		t.Fatalf("a lockdown must withdraw it: %q", why)
+	}
+}

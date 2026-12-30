@@ -360,7 +360,8 @@ on its address), always the whole /64 for a ban, with no per-node switch.
     `ignore_v6_nets`, `IGNORE_IPS` / `IGNORE_NETS`), or a trusted proxy's
     range (`trusted_proxies.conf`, loaded before the TTL restore: a
     detector that saw a proxy's own address must not ban the proxy's /64),
-    since nft accepts none of those before its drops; an allowed address or
+    since nft accepts none of those before its drops; an address on a `NOBAN`
+    feed (`docs/noban-feeds.md`); an allowed address or
     network (the manual allow sets, read per ban, and the fleet whitelist
     from the edge ban store's last read): nft would still accept it, but the
     edge never answers a /64 an allow touches and the restore drops one, so

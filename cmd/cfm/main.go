@@ -1108,6 +1108,8 @@ func runDaemon(args []string) {
 	)
 
 	blMgr = blocklists.NewManager(blocklists.ApplierFunc(be.ApplyFeed))
+	blMgr.SetNoBanDir(blocklists.NoBanDir)
+	blMgr.SetLatePrune(be.PruneExternalFeeds)
 	blocklists.SetActive(blMgr) // read by GET /api/v1/firewall/feeds
 
 	// The node's own allow/block sets for the proxied-client filter
@@ -1789,6 +1791,16 @@ func runDaemon(args []string) {
 		done = step("initial:applyCFMConfigEarly")
 		applyCFMConfigEarly(cfg)
 		done()
+	}
+
+	// The NOBAN lists' last copies, before anything can ban (the feeds
+	// themselves load after the detectors, below).
+	if cfgDir != "" {
+		if b, err := os.ReadFile(filepath.Join(cfgDir, "cfm.blocklists")); err == nil {
+			if feeds, _, err := blocklists.ParseConfigReport(bytes.NewReader(b)); err == nil {
+				blocklists.PreloadNoBan(blocklists.NoBanDir, feeds)
+			}
+		}
 	}
 
 	done = step("initial:detectorsStart")

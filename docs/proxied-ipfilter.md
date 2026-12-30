@@ -136,7 +136,8 @@ In enforce it is a challenge **floor**, the geo policy's, at the same place in
 `cfm.lua` Step 2b), a real per-IP entry overrides it, a solve (okState) clears
 it, and the machine-to-machine carve-out (payment webhooks, WooCommerce REST),
 the verified good-bot and Challenge Access exemptions lift it. Every allow
-source (MYALLOW, cfm.allow, dyndns) cancels it. A solve it caused carries
+source (MYALLOW, cfm.allow, dyndns) cancels it; a `NOBAN` feed
+(`docs/noban-feeds.md`) does not, and cancels no block. A solve it caused carries
 `src=list`. Panel scope (`cfm_panel.lua`) is never challenged by it, and mail
 ports never see it.
 

@@ -21,6 +21,13 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ## [Unreleased]
 
 ### Added
+- **A feed type for "never ban it automatically" that opens no port: `NOBAN`.** An `ALLOW` feed opens every port of
+  the node to its addresses, though a monitor, a payment provider or a customer's office only has to survive a
+  detector. On a `NOBAN` feed an address is never banned or challenged per IP by this node on its own; the port policy,
+  the block lists, a manual ban, the WAF and the vhost challenges apply as to anyone. What it did is still logged and
+  stored, without a mail. The list survives a restart while its source is down, and an answer with no address in it.
+  Shipped commented out, as `MYNOBAN`, for cfm-web's new ignore list; nothing changes until the line is on. It does not
+  lift a ban that already exists. An older cfm skips the line (`docs/noban-feeds.md`).
 - **WAF rule 447 logs a PHP file asked for in a folder that holds none to run**: `wp-content/uploads`, `cache`, `languages`, `mu-plugins`,
   `wp-includes`, `.well-known`, Joomla's `/images`, `/tmp` and others, where a backdoor is dropped and run whatever its name is.
   `logonly`: nothing is refused. The log says the folder (`WAF_PHP_DIR:UPLOADS`). Autoptimize's and WebP Converter's scripts and two of

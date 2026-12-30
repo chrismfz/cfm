@@ -227,6 +227,12 @@ and a trusted proxy's own address (`ignored_trusted_proxy`: the ranges of
 `trusted_proxies.conf`, a Cloudflare edge, which stands for every visitor
 behind it; it is logged, never banned, challenged or reported).
 
+An address on a `NOBAN` feed ([`noban-feeds.md`](noban-feeds.md)) is not banned,
+challenged or reported either: the finding is logged with `Blocked: No (never
+auto-banned: feed:<NAME>)` and stored without a mail. The webdetector's own
+challenges ask the feed before they reach the sink, where a vhost in lockdown
+withdraws the exemption.
+
 - `no`: alert only, no firewall write and no report.
 - `dryrun`: runs the policy and logs "would block" without enforcement.
 - `permanent`: non-expiring nft block.
@@ -778,7 +784,7 @@ nothing else (no challenge, store entry, history row, edge push, alert or ban):
   `edg/`, two platforms in one UA, Windows with a Safari-only `Version/6+`)
   read. `asn`: the memoised geo, never a decision. `ignored` / `allowed` /
   `excluded` / `host_bypass`: what the enforce path's gates would have done
-  (`allowed`: an nft allow source, such as the fleet allow feed, unless the
+  (`allowed`: an nft allow source, such as the fleet allow feed, or a `NOBAN` feed, unless the
   client reached a vhost in lockdown). `excluded`
   runs the same exclude matcher as enforce, fed only the enricher's cached
   or mmdb data (no fresh reverse DNS on the tick), and its UA input is the

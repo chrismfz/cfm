@@ -11,6 +11,7 @@ import (
 	cfgpkg "cfm/internal/config"
 	"cfm/internal/firewall"
 	"cfm/internal/logging"
+	"cfm/internal/proxyipfilter"
 
 	_ "modernc.org/sqlite"
 )
@@ -95,6 +96,14 @@ func runAuthAutoblock(ctx context.Context, cfg *cfgpkg.Config, be firewall.Backe
 			series = series[:n]
 			failTSByIP[key] = series
 			if len(series) < authAutoblockFailLimit || time.Since(lastBlock[key]) < authAutoblockWindow {
+				continue
+			}
+
+			// A NOBAN feed (docs/noban-feeds.md): nothing banned, nothing
+			// reported, in any mode; said once per window.
+			if l := proxyipfilter.NoBan(addr); len(l) > 0 {
+				lastBlock[key] = time.Now()
+				logging.LogfAPI("[apiserver][auth-autoblock] ip=%s fails=%d/%dm -> never auto-banned (%s)", addr, len(series), int(authAutoblockWindow.Minutes()), strings.Join(l, ","))
 				continue
 			}
 

@@ -76,7 +76,8 @@ DNAT accepts are scoped `ct status dnat` rules.
 **The lists:**
 
 - `cfm.blocklists`: the shipped file has `MYALLOW` on and `MYBLOCK`
-  **commented out**; uncomment it for the fleet blacklist.
+  **commented out**; uncomment it for the fleet blacklist. `MYNOBAN` (the
+  fleet ignore list, [`noban-feeds.md`](noban-feeds.md)) is commented out too.
 - `cfm.allow` / `cfm.dyndns`: the management hosts (cfm-web's own address
   is allowed automatically from `API_URL`).
 

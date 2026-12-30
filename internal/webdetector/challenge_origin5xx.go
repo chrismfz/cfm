@@ -438,6 +438,10 @@ var nftAllowSource = func(ip string) string {
 	return ""
 }
 
+// noBanSource names the NOBAN feeds ip is on (docs/noban-feeds.md), "" for
+// none: this node starts no per-IP challenge on them, as on an allow source.
+func noBanSource(ip string) string { return strings.Join(proxyipfilter.NoBan(ip), ",") }
+
 // challengeSkip says why a per-IP challenge trigger must not challenge ip, ""
 // when it may:
 //   - "ignore": IGNORE_IPS / IGNORE_NETS;
@@ -449,6 +453,9 @@ var nftAllowSource = func(ip string) string {
 //     vhost_lockdown.go) when the client reached any locked-down vhost in
 //     the window, not only the sample's: the threshold and unique-host
 //     triggers sum a client's requests across vhosts;
+//   - "noban:<feed>": a NOBAN feed (docs/noban-feeds.md): an uptime monitor or
+//     a customer's server cannot solve a challenge either. Withdrawn by a
+//     lockdown, as the allow is;
 //   - "exclude": a challenge exclude rule (isExcluded).
 //
 // For the per-IP triggers only: a vhost challenge (manual or automatic) keeps
@@ -459,6 +466,9 @@ func (e *Engine) challengeSkip(ip, host, ua, rule string) string {
 	}
 	if src := nftAllowSource(ip); src != "" && !e.clientOnLockedVhost(ip, host) {
 		return "allow:" + src
+	}
+	if src := noBanSource(ip); src != "" && !e.clientOnLockedVhost(ip, host) {
+		return "noban:" + src
 	}
 	if e.isExcluded(ip, host, ua, rule) {
 		return "exclude"

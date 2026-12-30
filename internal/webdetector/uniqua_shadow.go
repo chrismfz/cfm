@@ -165,7 +165,7 @@ func (e *Engine) uniqUAWouldChallenge(ip, client string, uniq map[uint64]struct{
 	asn, excl := "-", e.isExcludedWith(ip, gateHost, ctx.UA, "CHALLENGE_UNIQUA", lookup)
 	// The allow-list gate challengeSkip applies on the enforce path (the
 	// caller holds no e.mu: clientOnLockedVhost takes it).
-	allowed := nftAllowSource(ip) != "" && !e.clientOnLockedVhost(ip, gateHost)
+	allowed := (nftAllowSource(ip) != "" || noBanSource(ip) != "") && !e.clientOnLockedVhost(ip, gateHost)
 	if e.enr != nil {
 		if r := e.enr.LookupCachedOrGeo(ip); r.ASN != 0 { // mmdb only, no DNS
 			asn = "AS" + strconv.FormatUint(uint64(r.ASN), 10)

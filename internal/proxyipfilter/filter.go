@@ -61,11 +61,13 @@ type source struct {
 	allow bool
 	// challenge: a CHALLENGE feed (challenge.go), never a block source.
 	challenge bool
-	t         table
+	// noban: a NOBAN feed (noban.go), neither a block nor an allow source.
+	noban bool
+	t     table
 }
 
 type snapshot struct {
-	blocks, allows, challenges []*source
+	blocks, allows, challenges, nobans []*source
 }
 
 var (
@@ -327,6 +329,8 @@ func publishLocked() {
 		switch {
 		case s.challenge:
 			snap.challenges = append(snap.challenges, s)
+		case s.noban:
+			snap.nobans = append(snap.nobans, s)
 		case s.allow:
 			snap.allows = append(snap.allows, s)
 		default:
@@ -345,6 +349,7 @@ func publishLocked() {
 	byLabel(snap.blocks)
 	byLabel(snap.allows)
 	byLabel(snap.challenges)
+	byLabel(snap.nobans)
 	cur.Store(snap)
 }
 
@@ -578,7 +583,7 @@ func evictLogKeys(t int64) {
 func Stats() map[string]any {
 	snap := cur.Load()
 	srcs := map[string]any{}
-	for _, l := range [][]*source{snap.blocks, snap.allows, snap.challenges} {
+	for _, l := range [][]*source{snap.blocks, snap.allows, snap.challenges, snap.nobans} {
 		for _, s := range l {
 			srcs[s.label] = map[string]int{"entries": s.t.n, "unparsed": s.t.bad}
 		}

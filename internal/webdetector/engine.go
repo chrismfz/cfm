@@ -4659,7 +4659,14 @@ func (e *Engine) emitIPBlocks(now time.Time, out chan<- core.Alert) {
 		}
 
 		outcome := action
-		if action == "challenge" && e.nginxBridge != nil {
+		noBan := noBanSource(row.IP) // docs/noban-feeds.md
+		if action == "challenge" && e.clientOnLockedVhost(row.IP, "") {
+			noBan = "" // a lockdown withdraws it, as in challengeSkip
+		}
+		if noBan != "" {
+			outcome = "exempt_noban"
+		}
+		if action == "challenge" && noBan == "" && e.nginxBridge != nil {
 			ttl := e.cfg.ChallengeCooldown
 			if ttl <= 0 {
 				ttl = 10 * time.Minute
@@ -4669,18 +4676,25 @@ func (e *Engine) emitIPBlocks(now time.Time, out chan<- core.Alert) {
 			// seen in the window is (its busiest ones, maxClientAddrs). A new
 			// one keeps the /64's count up and is challenged on the next emit.
 			for _, other := range row.Addrs {
-				if other != row.IP {
+				if other != row.IP && (noBanSource(other) == "" || e.clientOnLockedVhost(other, "")) {
 					e.nginxBridge.ChallengeIPWithReason(other, ttl, blockReason)
 				}
 			}
 		}
 		payload := map[string]interface{}{"reasons": strings.Join(row.Reasons, ","), "outcome": outcome, "req": row.Req, "vhosts": row.Vhosts, "action": action}
+		if noBan != "" {
+			payload["noban"] = noBan
+		}
 		if row.Client != "" {
 			payload["client"] = row.Client
 			payload["client_addrs"] = len(row.Addrs)
 		}
 		e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "block_trigger", IP: row.IP, Reason: blockReason, Score: row.Score, RPS: row.RPS, Payload: payload})
 		e.appendHistory(HistoryEvent{TsUnix: now.Unix(), Type: "suspicious_snapshot", IP: row.IP, Reason: strings.Join(row.Reasons, ","), Score: row.Score, RPS: row.RPS, Payload: map[string]interface{}{"req": row.Req, "vhosts": row.Vhosts}})
+
+		if action == "challenge" && noBan != "" {
+			continue // the sink takes a webdetector challenge alert as decided
+		}
 
 		samples := e.ipSamples(row.IP, maxSamples)
 
