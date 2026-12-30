@@ -852,8 +852,12 @@ carries it, then removed with its `edge-native/` record:
    (phase 4c, 2026-12-25; `edge-native/0002-certificate-store/`). The
    switches and guards of the phases before it went on 2026-12-26. Left:
    cfm-edge's side of them (its `NATIVE-CERTS.md`).
-2. **Body**: `cfm_body_facts.lua`'s shadow scan → `cfm_body`. Done: rules 418 and 419 block on the facts since 2026-12-19 and 18, the Lua scan
-   gone on 2026-12-30 (`edge-native/0016-body-scan`). Its counts of read, cut and unread bodies and the WAF's time stay in Lua.
+2. **Body**: done. cfm-edge reads whole bodies (`cfm_body`, `$cfm_body_facts`) and its WAF engine runs the rules on them, 2026-12-29.
+   **[decided 2026-12-30]** `cfm_body_facts.lua`, the measurement that asked whether that was worth building, is
+   deleted (`git log --diff-filter=D -- configs/lua/cfm_body_facts.lua`). Its last week on orion, 1.45 M
+   requests with a body: 74 % read whole in the first 32 KB, 0.3 % larger, 3.5 % on a site whose WAF is off, 14 % to CFM's own
+   addresses (the challenge), 2.6 % answered by the edge, 2.4 % on a panel port, 2.1 % from a crawler or CDN on the bypass
+   list, 1.0 % on an exempted address (Autodiscover, webmail); 74 bodies of a type the gate does not read.
 3. **Request reading and decoding**: the reader of fields and files as PHP has them is cfm-edge's alone since 2026-12-30
    (`edge-native/0017-php-field-reader`). Left: `cfm_waf_util.lua`'s decoders and strips, for what the Lua around the engine still reads.
 4. **Fingerprints**: the JA4, `ja4n` and `qtp` (done), the `tls_fp` tuple (done), the
@@ -944,6 +948,10 @@ carries it, then removed with its `edge-native/` record:
    `log-cfm.lua`'s ingest record (16 TSV columns to `/run/cfm/ingest.sock`,
    batched, with backoff; the edge reads no log file).
    **[measured 2026-12-22: not for CPU; the ingest writer goes last]**
+   **[2026-12-30: the record first; cfm-edge's `NATIVE-LOG.md` has the steps]** cfm-edge makes the line and the Lua
+   compares; then cfm-edge sends it, and keeps it while the daemon restarts; the RPC goes with the main flow. Measured
+   that day: of 9.2 M GET and HEAD 72 % never reach the Lua's access phase, 13 % take under 1 ms there, 15 % wait 1 ms or
+   more (1.7 ms on average, 0.7 % over 5 ms).
    - **The daemon's side:** the ingest parse is at most 0.6 % of a core at
      peak (pprof, 2026-12-19).
    - **The edge's side:** `log-cfm.lua`'s log call, one in 64 timed in the

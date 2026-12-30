@@ -341,6 +341,19 @@ type Stats struct {
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
 	AddrSeen    *AddrSeen   `json:"addr_seen"`   // nil: an older Lua
+	LogSeen     *LogSeen    `json:"log_seen"`    // nil: an older Lua or cfm-edge, or too few requests yet
+}
+
+// LogSeen is how the edge's Lua found cfm-edge's line of each request next to its own, which is the one it sends
+// (log-cfm.lua compare). Agree is counted by 256 per worker. What names the columns and keys of the last difference.
+type LogSeen struct {
+	Since    int64  `json:"since"`
+	Agree    int64  `json:"agree"`
+	Differ   int64  `json:"differ"`
+	DifferAt int64  `json:"differ_at"`
+	Failed   int64  `json:"failed"` // not compared, though this cfm-edge can
+	FailedAt int64  `json:"failed_at"`
+	What     string `json:"what"`
 }
 
 // CacheSeen is what the edge's Lua had of cfm-edge's Site Cache rules since the edge's

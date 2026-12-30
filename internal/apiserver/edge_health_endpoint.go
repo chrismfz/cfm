@@ -768,6 +768,7 @@ func buildEdgeHealthReport(ctx context.Context, window int) map[string]any {
 
 	// ── Check R: the edge tables (edge_health_native_tables.go) ─
 	findings = append(findings, nativeTablesFinding(ctx, engine, time.Unix(now, 0), &sev))
+	findings = append(findings, nativeLogFinding(ctx, engine, time.Unix(now, 0), &sev))
 
 	// ── Check S: the Site Cache's rules, the Lua and cfm-edge (edge_health_native_cache.go) ─
 	findings = append(findings, nativeCacheFinding(ctx, engine, time.Unix(now, 0), &sev))

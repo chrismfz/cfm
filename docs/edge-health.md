@@ -69,6 +69,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | Q | `native-clearance` | the edge's `/cfm-admin/native-stats` |
 | R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin`, `/run/cfm/edge-tables.bin` |
 | S | `native-cache` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/site-cache.policy`, `/run/cfm/site-cache.policy` |
+| T | `native-log` | the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
 
@@ -761,6 +762,18 @@ stored) are cfm-edge's alone since 2026-12-29 (its `NATIVE-CACHE.md`), by the po
 - it said nothing of requests in the last hour (`none`; a few at a reload are no fault).
 
 Never `critical`: the sites are served as without a cache.
+
+### T. The line of a request (`native-log`)
+
+The edge sends the daemon a line of each request (`/run/cfm/ingest.sock`), which the web detector lives on. The edge's Lua makes it
+(`log-cfm.lua`), and since 2026-12-30 cfm-edge makes one too (its `NATIVE-LOG.md`); the Lua compares the two and sends its own.
+
+- `lines`: `agree`, `differ`, `differ_at`, `failed` (not compared, though this cfm-edge can), and `what`: the columns of the last difference, or the readings' keys (`ext.<key>`).
+- `warn`: they differed in the last day. Nothing is lost by it. `grep '\[log-cfm\]' /var/log/cfm-edge/error.log` names the
+  columns, one line a minute for each set of them, never a value. `trt`, the kernel's round trip, is read twice and may change in
+  between: only whether both lines have it counts.
+- `unknown`: requests of the last day could not be compared; the same log says why.
+- `ok` with `measured` false: an older cfm-edge, or fewer than 256 requests of a worker since the edge's start.
 
 ## Output
 

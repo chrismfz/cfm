@@ -88,6 +88,7 @@ var edgeHealthCheckTitles = map[string]string{
 	"native-fp":              "the edge gives no TLS fingerprints",
 	"native-clearance":       "cfm-edge does not check or make the clearance cookie",
 	"native-tables":          "the edge does not have the daemon's bans, denies and lockdowns, or has old ones",
+	"native-log":             "cfm-edge's line of a request is not the one the edge's Lua reports",
 	"native-cache":           "cfm-edge's own Site Cache rules are missing, old, or say something else than the Lua's",
 }
 
