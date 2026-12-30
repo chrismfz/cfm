@@ -245,27 +245,30 @@ func TestCrowdChallenge_NeedsVisitors(t *testing.T) {
 	if decide() != "allow" || !strings.HasSuffix(r.last(), " why=no_visitors") {
 		t.Error("a CDN site's visitors were challenged")
 	}
-	// of 20 and more a quarter is enough, of fewer half
-	crowdFiles.reset()
-	for i := 0; i < 20; i++ {
-		crowdVisit(fmt.Sprintf("198.51.100.%d", i), crowdHst, []int{crowdMinFiles, 0, 0, 0}[i%4], r.now)
-	}
-	if decide() != "challenge" {
-		t.Error("5 of 20 are not enough")
-	}
-	crowdFiles.reset()
-	for i := 0; i < 11; i++ {
-		crowdVisit(fmt.Sprintf("198.51.100.%d", i), crowdHst, []int{0, crowdMinFiles}[i%2], r.now)
-	}
-	if decide() != "allow" {
-		t.Error("5 of 11 are enough")
+	// of 60 and more a quarter is enough, of up to 20 half, of 40 three eighths
+	for _, c := range []struct {
+		people, files int
+		want          string
+	}{{60, 15, "challenge"}, {60, 14, "allow"}, {90, 23, "challenge"}, {40, 15, "challenge"}, {40, 14, "allow"},
+		{20, 10, "challenge"}, {20, 9, "allow"}, {10, 5, "challenge"}, {11, 5, "allow"}, {8, 4, "allow"}} {
+		crowdFiles.reset()
+		for i := 0; i < c.people; i++ {
+			files := 0
+			if i < c.files {
+				files = crowdMinFiles
+			}
+			crowdVisit(fmt.Sprintf("198.51.100.%d", i), crowdHst, files, r.now)
+		}
+		if got := decide(); got != c.want {
+			t.Errorf("%d of %d: %s", c.files, c.people, got)
+		}
 	}
 	// staff in the back office, and visitors that met a challenge, say nothing
 	crowdFiles.reset()
 	yes := func(string) bool { return true }
 	for i := 0; i < 9; i++ {
 		ip := fmt.Sprintf("192.0.2.%d", i)
-		for _, u := range []string{"/wp-admin/edit.php", "/wp-admin/load-styles.css", "/wp-admin/b.css", "/wp-admin/c.js", "/shop/administrator/"} {
+		for _, u := range []string{"/wp-login.php", "/wp-admin/edit.php", "/wp-admin/load-styles.css", "/wp-admin/b.css", "/wp-admin/c.js", "/shop/administrator/"} {
 			crowdFiles.observe(tmOrigin(ip, crowdHst, "get", u, dvUA2, 200, 0), crowdHst, true, r.now, yes)
 		}
 		rec := tmOrigin(ip, crowdHst, "get", "/shop/", dvUA2, 200, 0)
@@ -554,6 +557,9 @@ func TestCrowdFiles_Bounds(t *testing.T) {
 	}
 	if len(h.clients) != crowdMaxClients || s.spares("a.gr", "203.0.113.1", now) != "unknown" {
 		t.Errorf("%d clients, %q", len(h.clients), s.spares("a.gr", "203.0.113.1", now))
+	}
+	if s.spares("a.gr", "203.0.113.1", now.Add(2*time.Minute)) == "unknown" {
+		t.Error("a refused client blinds the vhost for long")
 	}
 	s = newCrowdFiles()
 	s.kept = crowdBudget

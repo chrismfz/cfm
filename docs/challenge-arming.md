@@ -1032,8 +1032,8 @@ products alike.
 - **Where "loads nothing" proves nothing it stands down** (`no_visitors`). On a
   site with its files on a CDN every visitor reads as the crowd does. The clean
   ASNs' clients say which it is: of those served a page here in 24 h (no admin
-  page, no challenge), 5 and a quarter must have loaded 3 files, half while they
-  are under 20. Read 2026-12-30 over the client ledger: 27 to
+  page, no challenge), 5 and a quarter must have loaded 3 files (half while they
+  are up to 20, a quarter from 60 on). Read 2026-12-30 over the client ledger: 27 to
   93 % on nearly every shop with a crowd, 0 to 13 % on the CDN, news and
   redirecting names. So it also stands down on www.arkoudis-service.gr (4 of 245),
   www.charakidas-store.gr (82 of 394) and where no clean ASN's client comes.

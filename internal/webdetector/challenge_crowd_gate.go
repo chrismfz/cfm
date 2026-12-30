@@ -39,8 +39,9 @@ import (
 //     CDN), a name that only redirects, a page shown inside other sites. Who is a
 //     visitor is asked of the clean ASNs: of their clients that were served a
 //     page here (no admin one, crowdAdminPath: staff load files anywhere) in the
-//     last crowdVisitorMemory, crowdMinVisitors and crowdMinShare must have
-//     loaded files, half of them while they are under crowdFewPeople. Measured 2026-12-30, share of them
+//     last crowdVisitorMemory, crowdMinVisitors and a share must have loaded
+//     files: half while they are up to crowdFewPeople, crowdMinShare from
+//     crowdManyPeople on, in between in between. Measured 2026-12-30, share of them
 //     per vhost: 27 to 93 % on nearly every shop a crowd was read on, 0 to 13 %
 //     on the news sites and the CDN ones. A restart forgets them, so the
 //     challenge starts on a vhost once its visitors are seen again.
@@ -95,6 +96,7 @@ const (
 	crowdMinVisitors   = 5
 	crowdMinShare      = 0.25
 	crowdFewPeople     = 20
+	crowdManyPeople    = 60
 	crowdMinNets       = 10
 	crowdMemory        = time.Hour
 	crowdVisitorMemory = 24 * time.Hour
@@ -104,7 +106,8 @@ const (
 	crowdMaxClients = 8192   // clients kept per vhost
 	crowdBudget     = 200000 // clients kept node-wide
 	crowdSweepEvery = 10 * time.Second
-	crowdDropEvery  = 2 // seconds between two scans for passers
+	crowdDropEvery  = 2  // seconds between two scans for passers
+	crowdFullMemory = 60 // seconds a refused client makes the strangers unknown
 )
 
 var crowdArmOn atomic.Bool
@@ -154,7 +157,7 @@ func newCrowdFiles() *crowdFilesT {
 
 // crowdAdminPath: an application's back office, whose files its staff load from
 // the site itself even where the pages' files live elsewhere.
-var crowdAdminPath = regexp.MustCompile(`^/([^/]+/)?(wp-admin|administrator|admin[a-z0-9_-]*|backend|dashboard)(/|$)`)
+var crowdAdminPath = regexp.MustCompile(`^/([^/]+/)?(wp-admin|wp-login\.php|administrator|admin[a-z0-9_-]*|backend|dashboard)(/|$)`)
 
 // crowdFile reports a static file; .avif is one isStaticAssetPath does not name.
 func crowdFile(path string) bool { return groupStaticFile(path) || strings.HasSuffix(path, ".avif") }
@@ -353,7 +356,7 @@ func (s *crowdFilesT) sweep(now int64) {
 // client out, "" when they do not.
 func (s *crowdFilesT) spares(host, ip string, at time.Time) string {
 	now := at.Unix()
-	fresh := func(t int64) bool { return t > 0 && now-t < int64(crowdMemory/time.Second) }
+	full := func(t int64) bool { return t > 0 && now-t < crowdFullMemory }
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.hosts[host]
@@ -361,10 +364,10 @@ func (s *crowdFilesT) spares(host, ip string, at time.Time) string {
 		return "no_visitors"
 	}
 	if c, ok := h.clients[maphash.String(s.seed, ipkey.Client(ip))]; ok {
-		if c.browses() && fresh(c.at) {
+		if c.browses() && now-c.at < int64(crowdMemory/time.Second) {
 			return "loaded_files"
 		}
-	} else if fresh(h.full) || fresh(s.full) {
+	} else if full(h.full) || full(s.full) {
 		return "unknown"
 	}
 	people, files := 0, 0
@@ -376,10 +379,8 @@ func (s *crowdFilesT) spares(host, ip string, at time.Time) string {
 			}
 		}
 	}
-	share := crowdMinShare
-	if people < crowdFewPeople {
-		share = 0.5
-	}
+	few := float64(crowdManyPeople-people) / (crowdManyPeople - crowdFewPeople) // 1: few, 0: many
+	share := crowdMinShare + (0.5-crowdMinShare)*max(0, min(1, few))
 	if files < crowdMinVisitors || float64(files) < share*float64(people) {
 		return "no_visitors"
 	}
