@@ -1104,6 +1104,7 @@ decision = require("cfm_decision").new(CFG, {
 -- request paid an unnecessary cjson.decode of the shdict snapshot. Moving the
 -- state to a require'd module restores the cache.
 local wx = require "cfm_waf_excl"
+local wxn_ok, wxn = pcall(require, "cfm_waf_excluded") -- cfm-edge's answer to the same, compared
 
 -- WAF excludes snapshot
 --
@@ -1150,7 +1151,7 @@ end
 -- Exclude matching (scope, then value) lives in cfm_waf_excl (the excludes
 -- module) so it is unit-testable and has one canonical Lua home; it mirrors
 -- the Go enforcement matcher (internal/webdetector/exclude_store.go
--- MatchWAFRules: compiledScopeMatcher + compiledValueMatcher). See that
+-- MatchWAFRules: wafExcludeMatcher). See that
 -- module for the scope and host/path boundary semantics.
 
 local function load_waf_excludes_local_cache()
@@ -1695,6 +1696,8 @@ if waf_runs then
       return ok and asn or nil
     end,
   })
+  -- NATIVE: cfm-edge says the same from the daemon's file (cfm_waf_excluded.lua, X1): compared, the Lua decides
+  if wxn_ok then pcall(wxn.compare, host, uri, native_ok and native.ours(ip), skip_all, skip_rule_ids, waf_critical_only) end
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
   else

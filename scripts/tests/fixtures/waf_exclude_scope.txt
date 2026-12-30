@@ -45,22 +45,18 @@ shop.g?                www.shop.gr       0
 a+*.gr                 a+x.gr            1
 a+*.gr                 aax.gr            0
 a%*.gr                 a%x.gr            1
-a\.*                   a.gr              1
+a\.*                   a.gr              0
 a\.*                   axgr              0
-# Bracket classes (the characters a host name holds).
-shop[0-9].gr           shop1.gr          1
-shop[0-9].gr           shopa.gr          0
-shop[!0-9].gr          shopa.gr          1
-shop[!0-9].gr          shop1.gr          0
-shop[^ab].gr           shopc.gr          1
-shop[^ab].gr           shopa.gr          0
-[ab]x.gr               ax.gr             1
-[ab]x.gr               cx.gr             0
-[a-c.]x.gr             .x.gr             1
-# An unusable glob takes no host, and a scope made only of them takes none
-# (it must never read as "no scope").
+# [ ] and \ are plain text, which no host has: such a scope host takes none, and
+# a scope of only such hosts takes none (it must never read as "no scope").
+shop[0-9].gr           shop1.gr          0
+shop[!0-9].gr          shopa.gr          0
+[ab]x.gr               ax.gr             0
 shop[a.gr              shop.gr           0
 shop[a.gr              shopa.gr          0
 shop*\                 shop.gr           0
 shop[a.gr,b.gr         b.gr              1
 shop[a.gr,b.gr         shop.gr           0
+# Letters that are not ASCII.
+αβ.gr                  www.αβ.gr         1
+*.αβ.gr                x.αβ.gr           1

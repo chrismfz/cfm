@@ -1,0 +1,320 @@
+CFMEXCL1 7 1798000000 32693a5c1691c7c540b994bfff3774d859d693a963b3001c832ee4327fcfab40
+e host rules 4000000000 2 0 2 2 a.b.myshop.gr
+r 201
+r 701
+c CY
+c GR
+n 6799
+n 4294967294
+e host rules 4000000000 2 0 0 0 a.b.xn--shop-9ta.gr
+r 201
+r 499
+e host rules 0 1 0 0 0 s-1.example
+r 499
+e host rules 0 1 0 0 0 shop.gr
+r 499
+e host critical 4000000000 0 1 0 0 myshop.gr*
+s a.b.forum.gr
+e host rules 0 2 1 0 0 forum.com.gr
+r 402
+r 701
+s a.b.forum.gr
+e host rules 0 2 1 0 0 a.b.forum?example
+r 402
+r 701
+s a.b.mail.gr
+e host rules 0 2 1 0 0 xn--shop-9ta.com.gr
+r 402
+r 404
+s www.forum?gr
+e host rules 0 3 1 0 0 myshop.example
+r 415
+r 701
+r 10033
+s a.b.shop.gr
+e host rules 0 2 1 0 2 a.b.%CE%B1%CE%B2.gr
+r 201
+r 404
+s a.b.xn--shop-9ta.gr
+n 6799
+n 4294967294
+e host rules 4000000000 2 1 0 0 www.mail.gr
+r 201
+r 499
+s forum.?r
+e host rules 0 1 1 0 0 a.b.blog.gr
+r 404
+s s-1.gr
+e host all 0 0 1 0 0 www.mail.example
+s www.blog.com.gr
+e host rules 0 2 1 0 0 x.%CE%B1%CE%B2.com.gr
+r 415
+r 499
+s www.myshop.gr
+e host critical 0 0 1 0 0 a.b.s-1.gr
+s www.xn--shop-9ta.gr
+e host rules 0 1 1 0 0 x.xn--shop-9ta.gr**
+r 404
+s x.blog**
+e path rules 0 2 0 0 0 //ab/api.php
+r 402
+r 10033
+e path rules 0 3 0 0 0 //ap*
+r 404
+r 415
+r 10033
+e path rules 0 3 0 0 0 /admin/admin/admin*
+r 201
+r 404
+r 10033
+e path rules 0 3 0 0 0 /api/a/*%20y
+r 201
+r 499
+r 10033
+e path rules 0 1 0 2 2 /api/%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82
+r 415
+c CY
+c GR
+n 6799
+n 4294967294
+e path rules 0 2 0 0 0 /w*min/
+r 415
+r 701
+e path rules 4000000000 2 0 2 0 /wp-json/admin/ab.php
+r 402
+r 415
+c CY
+c GR
+e path rules 4000000000 1 0 0 0 /wp-json/wp-admin/%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82.php
+r 415
+e path critical 0 0 0 0 0 /x%20y/ab/img%5B1%5D.jpg/
+e path rules 4000000000 1 0 0 0 /x%20y/x%20y
+r 415
+e path critical 4000000000 0 2 0 0 /ab/wp-admin/wp-json
+s a.*hop.ex*ple
+s xn--shop-9ta.com.gr**
+e path rules 4000000000 3 2 0 0 /api/?/
+r 201
+r 499
+r 701
+s a.b.blog.gr
+s mai?.gr*
+e path rules 0 1 2 0 0 /api/a/
+r 404
+s a.b.blog.gr
+s x.shop.gr
+e path rules 0 2 2 0 0 /x%20y//x%20y
+r 415
+r 701
+s a.b.forum.com.gr
+s %CE%B1%CE%B2.gr
+e path all 4000000000 0 3 0 0 /x%20y//%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82.php
+s a.b.forum.gr
+s a.b.%CE%B1%CE%B2.com.gr
+s mail.gr
+e path rules 0 3 3 0 0 //caf%C3%A9.php
+r 402
+r 404
+r 10033
+s a.b.forum.gr
+s x.%CE%B1%CE%B2.com.gr
+s %CE%B1%CE%B2.example
+e path rules 0 1 3 0 0 /ad*in/admin
+r 701
+s a.b.myshop.example
+s mail.com.gr
+s www.mail.gr**
+e path critical 0 0 3 0 0 /x%20*p*
+s a.b.myshop.gr*
+s www.mail.com.gr
+s www.s-1.com.gr
+e path rules 4000000000 1 2 0 0 /x%20y/caf%C3%A9.php
+r 404
+s a.b.myshop.gr
+s www.s-1.com.gr
+e path rules 4000000000 1 2 0 0 /api/
+r 404
+s a.b.s-1.com.gr
+s a.b.xn--shop-9ta.com.gr
+e path rules 4000000000 1 2 0 0 /caf%C3%A9/
+r 402
+s a.b.s-1.com.gr
+s x.blog.gr
+e path rules 0 1 2 0 0 /wp-json.php
+r 415
+s a.b.xn--shop-9ta.com.gr
+s shop.example
+e path rules 0 2 3 0 0 /wp-json/*
+r 402
+r 701
+s blog.example
+s forum.gr
+s s-1.example
+e path rules 0 2 3 0 0 /wp-json/wp-adm*admin
+r 201
+r 10033
+s blog.example
+s mail.com.gr
+s www.myshop.gr
+e path all 4000000000 0 2 0 0 /wp-admin.php
+s blog.gr
+s www.s-1.com.gr
+e path rules 0 2 3 0 0 /a//a
+r 201
+r 10033
+s mail.example
+s www.mail.gr
+s xn--shop-9ta.com.gr
+e path rules 0 2 2 0 0 //%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82.php
+r 701
+r 10033
+s mail.gr
+s shop.gr*
+e path rules 0 2 2 0 0 /*
+r 404
+r 415
+s myshop.com.gr
+s x.s-1.com.gr
+e path rules 0 1 2 0 0 /wp-json/%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82/wp-json/
+r 402
+s myshop.gr
+s www.shop.gr
+e path rules 0 3 2 0 0 /x%20y/admin//
+r 201
+r 499
+r 701
+s s-1.example
+s www.s-1.example
+e path rules 0 2 2 0 0 /img%5B1%5D.jpg/img%5B1%5D.jpg
+r 404
+r 499
+s shop.gr
+s x.%CE%B1%CE%B2.com.gr
+e path rules 0 2 2 0 0 /a/*
+r 415
+r 10033
+s www.s-1.com.gr
+s x.s-1.gr
+e path rules 0 2 1 0 0 /wp-json/
+r 404
+r 701
+s www.%CE%B1%CE%B2.com.gr
+e path critical 0 0 1 0 0 //admin/caf%C3%A9.php
+s www.%CE%B1%CE%B2.example
+e path critical 4000000000 0 2 0 0 /%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82/a//
+s www.%CE%B1%CE%B2.gr
+s xn--shop-9ta.com.gr
+e path all 0 0 1 0 0 /api/admin.php
+s x.forum.gr
+e path rules 4000000000 1 2 0 0 /api/caf%C3%A9/a/
+r 10033
+s x.mail.gr
+s xn--shop-9ta.gr
+e path all 4000000000 0 1 0 0 /**
+s x.s?1.gr
+e path critical 0 0 1 0 0 /wp-json
+s www.shop.gr
+e path rules 4000000000 3 0 0 0 //%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82
+r 402
+r 415
+r 10033
+e path critical 0 0 3 0 0 /wp-admin/ab/%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82.php
+s myshop.gr
+s www.mail.gr
+s x.forum.gr
+e path rules 0 2 1 0 0 /a/
+r 415
+r 10033
+s %CE%B1%CE%B2.gr
+e path rules 4000000000 3 1 0 0 /%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82
+r 201
+r 499
+r 10033
+s a.b.s-1.gr
+e host rules 0 1 1 0 0 a.b.myshop.gr
+r 701
+s a.b.%CE%B1%CE%B2.example
+e path rules 0 2 2 0 0 /api/caf%C3%A9
+r 402
+r 10033
+s x.blog.com.gr
+s x.s-1.gr
+e host rules 4000000000 1 1 0 0 x.%CE%B1%CE%B2.gr
+r 415
+s www.blog.com.gr
+e path rules 4000000000 2 0 0 0 /admin/ab*
+r 404
+r 701
+e path rules 0 1 1 0 0 /%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82/api
+r 499
+s blog.com.gr
+e path all 4000000000 0 1 0 0 /admin/img%5B1%5D.jpg
+s x.xn--shop-9ta.example
+e host rules 4000000000 2 0 0 0 myshop.example
+r 201
+r 10033
+e path rules 0 1 3 0 0 /x%20y/wp-json/.php
+r 404
+s *for?m.gr
+s ww?.forum.com.gr*
+s www.xn--shop-9ta.com.gr
+e path critical 4000000000 0 2 0 0 ///
+s shop.gr
+s xn--shop-9ta.example
+e path rules 0 2 1 0 0 /*mg%5B1%5D.jpg/x%20y
+r 402
+r 499
+s x.mail.example
+e path rules 0 2 1 0 0 /ab/wp-json/
+r 201
+r 499
+s blog.com.gr
+e path rules 0 1 1 0 0 /wp-json/%CE%BA%CE%B1%CF%84%CE%AC%CE%BB%CE%BF%CE%B3%CE%BF%CF%82?api/
+r 10033
+s x.xn--shop-9ta.gr
+e host rules 4000000000 3 1 0 0 x.myshop.com.gr
+r 402
+r 415
+r 499
+s forum.gr
+e path rules 0 1 3 0 0 /caf%C3%A9/x%20y/ab*
+r 404
+s a.b.%CE%B1%CE%B2.gr
+s blog.gr
+s www.mail.gr
+e path rules 0 1 1 0 0 /ab/wp-*in*
+r 201
+s x.shop.*
+e path rules 0 1 3 0 0 /admin/wp-admin/ab.php
+r 402
+s a.b.shop.gr
+s x.blog.example
+s x.shop.com.g**
+e path rules 4000000000 2 3 0 0 /wp-json/caf%C3%A9.php
+r 402
+r 10033
+s forum.com.gr
+s www.shop.gr
+s x.mail.example
+e path rules 0 1 3 0 0 /api/
+r 10033
+s a.b.%CE%B1%CE%B2.example
+s www.blog.gr
+s www.s-1.gr
+e host all 0 0 1 0 0 www.s-1.gr
+s a.b.s-1.com.gr
+e host rules 0 2 1 0 0 a.b.%CE%B1%CE%B2.example
+r 404
+r 415
+s a.b.myshop.gr
+e host rules 0 2 1 0 0 www.shop.*gr
+r 404
+r 701
+s www.xn--shop-9ta.example
+e path rules 0 2 1 0 0 /x%20y/wp-admin.php
+r 201
+r 404
+s www.myshop.com.gr
+e path rules 4000000000 1 0 0 0 /wp-admin//caf%C3%A9
+r 10033
+end 82

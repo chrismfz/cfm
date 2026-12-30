@@ -320,7 +320,9 @@ type Stats struct {
 		} `json:"clear"` // nil: a cfm-edge without it
 		Tables *Tables `json:"tables"` // nil: a cfm-edge without them
 		Cache  *Tables `json:"cache"`  // the Site Cache's policies; nil: a cfm-edge without them
-		Log    *Log    `json:"log"`    // nil: a cfm-edge without it
+		// WAFExcludes is the list of the WAF's excludes; nil: a cfm-edge without them.
+		WAFExcludes *Excludes `json:"waf_excludes"`
+		Log         *Log      `json:"log"` // nil: a cfm-edge without it
 		// Uploads counts what was not handed over for its scan; nil: a cfm-edge that does not say.
 		Uploads *Uploads `json:"uploads"`
 	} `json:"native"`
@@ -330,6 +332,42 @@ type Stats struct {
 	Clearance   *Clearance  `json:"clearance"`   // nil: an older Lua
 	TablesSeen  *TablesSeen `json:"tables_seen"` // nil: off, or an older Lua
 	CacheSeen   *CacheSeen  `json:"cache_seen"`  // nil: an older Lua
+
+	ExcludesSeen *ExcludesSeen `json:"excludes_seen"` // nil: an older Lua or cfm-edge
+}
+
+// Excludes is cfm-edge's list of the WAF's excludes (cfm-edge NATIVE-WAF-EXCLUDES.md), in the worker that answered.
+type Excludes struct {
+	State  string `json:"state"` // on, off, failed
+	Loaded *struct {
+		Seq     uint64 `json:"seq"`
+		Written int64  `json:"written"`
+		At      int64  `json:"at"`
+		Spare   bool   `json:"spare"`
+		All     int    `json:"all"`
+		// Critical: the whole WAF but for the kept families.
+		Critical int `json:"critical"`
+		Rules    int `json:"rules"`
+		// LeftOut: entries this cfm-edge cannot read; the rules run there.
+		LeftOut int `json:"left_out"`
+	} `json:"loaded"`
+	Trouble *string `json:"trouble"` // why the last file was not taken
+	Panics  int64   `json:"panics"`
+}
+
+// ExcludesSeen is how the edge's Lua found cfm-edge's answer next to its own (cfm_waf_excluded.lua), since the edge's
+// start. Neither: nothing was excluded, by both.
+type ExcludesSeen struct {
+	Since    int64 `json:"since"`
+	Neither  int64 `json:"neither"`
+	All      int64 `json:"all"`
+	Critical int64 `json:"critical"`
+	Rules    int64 `json:"rules"`
+	Once     int64 `json:"once"` // a difference seen the first time: the Lua is up to 10 s behind
+	Differ   int64 `json:"differ"`
+	DifferAt int64 `json:"differ_at"`
+	None     int64 `json:"none"` // cfm-edge said nothing
+	NoneAt   int64 `json:"none_at"`
 }
 
 // Uploads is what cfm-edge could not hand the daemon for its ClamAV scan since the edge's start.

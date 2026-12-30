@@ -2638,7 +2638,8 @@ cfm webtop waf exclude remove <value> [--type host|path] [--rule N|Nxx|N-M ...] 
 ```
 
 `<value>` is matched at a domain/path **boundary** (not a raw substring), or
-as a glob when it contains any of `* ? [ ]`. For `--type host` a literal is the
+as a glob when it contains `*` (any run without a `/`) or `?` (one character that is none); `[`, `]` and `\` are plain
+text (until 2026-12-31 the daemon read `[abc]` as a set of characters, and the edge did not). Case does not count, in Greek either. For `--type host` a literal is the
 exact host or a dot-boundary subdomain suffix (`shop.gr` matches `shop.gr` and
 `www.shop.gr`, never `myshop.gr` / `shop.gr.evil.com`); for `--type path` it is
 the exact path or a path-segment prefix (`/admin` matches `/admin` and
@@ -2667,15 +2668,20 @@ A scope host is matched more narrowly than a `--type host` value: a literal is
 that host and its `www.` alias only (`--scope shop.gr` takes `www.shop.gr`,
 not `shop.shop.gr`; cPanel lists a domain without its `www.` name, and a
 tenant's exclude written before 2026-11-19 holds only the bare domain), and one
-containing `* ? [ ]` is an anchored glob with no alias (`*.shop.gr` takes every
+containing `*` or `?` is an anchored glob with no alias (`*.shop.gr` takes every
 sub-host, not `shop.gr` itself). A scope whose every
-host is an unusable glob (`shop[a`, a trailing `\`) takes no host; it does not
-fall back to "every vhost". The in-path WAF (`cfm_waf_excl.lua`) and the Go
-matcher apply the same rules, and both run
-`scripts/tests/fixtures/waf_exclude_scope.txt`. Until the release whose
+host is none (`shop[a`) takes no host; it does not
+fall back to "every vhost". The in-path WAF (`cfm_waf_excl.lua`), the Go
+matcher (`waf_exclude_match.go`) and cfm-edge (`modules/cfm_waf/src/excludes.rs`, compared: `edge_health` `native-waf-excludes`)
+apply the same rules, and all run `scripts/tests/fixtures/waf_exclude_scope.txt`; `waf_exclude_value.txt` holds the values, with the rows that the
+Lua still reads otherwise. Until the release whose
 CHANGELOG says "the in-path WAF honours an exclude's `scope_hosts`", the edge
 ignored them: a scoped path exclude applied on that path of every vhost, and a
 scoped host exclude on every sub-host its value covers.
+
+**Limits:** 2,000 entries on a server, 1,024 bytes in a value, 256 sites in one entry (a host entry counts only the sites its value can
+match). An add over one is refused, as is every add while the daemon cannot read its list; a change that cannot be saved is answered with an error and
+holds until the daemon restarts.
 
 Rule-ID spec accepts:
 

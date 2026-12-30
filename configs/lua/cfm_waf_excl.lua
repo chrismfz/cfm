@@ -66,8 +66,8 @@ _M.paths = {}
 --
 -- Lives here (not inline in cfm.lua) so it is unit-testable and so the boundary
 -- semantics have one canonical home on the Lua side. It must stay consistent
--- with the Go enforcement matcher — internal/webdetector/exclude_store.go
--- `compiledValueMatcher` (the log-driven path) — or the in-path (Lua) and
+-- with the Go enforcement matcher — internal/webdetector/waf_exclude_match.go
+-- `wafExcludeMatcher` (the log-driven path) — or the in-path (Lua) and
 -- log-driven (Go) engines would disagree about which requests an exclude covers.
 -- ─────────────────────────────────────────────────────────────────────────────
 
@@ -81,21 +81,16 @@ end
 --   `*` -> `[^/]*`  (a run of non-'/' chars)
 --   `?` -> `[^/]`   (exactly one non-'/' char)
 -- The wildcards MUST NOT cross a path-segment separator, to match the Go
--- enforcement matcher globToRegex (internal/webdetector/exclude_store.go),
+-- enforcement matcher (internal/webdetector/waf_exclude_match.go),
 -- which uses `[^/]*`/`[^/]`. The old `*`->`.*` / `?`->`.` crossed `/`, so an
 -- exclude like `/wp-admin/*` switched the WAF off for `/wp-admin/a/b/c` in-path
 -- while the Go log-driven matcher did not — a silent, one-sided widening of the
 -- WAF-off region. (For hosts there is no `/`, so this is a no-op there.)
 --
--- NOTE (audit F10 residual, tracked as F10b): `[...]` bracket-class globs are
--- NOT yet ported. Go treats a rule containing `[`/`]` as a character class;
--- this matcher does not glob-detect brackets, so such a rule is matched
--- LITERALLY (exact / path-segment-prefix / host-suffix). For the intended class
--- meaning Lua is narrower (more protective in-path). The one case where Lua is
--- WIDER than Go: a request whose value literally contains the bracket text
--- (rule `/foo[abc]`, request `/foo[abc]`) matches here but not Go's anchored
--- class regex — contrived (needs literal, usually percent-encoded, brackets in
--- both the rule and the live URL). A full port closes both directions.
+-- NATIVE: this module goes to cfm-edge (modules/cfm_waf/src/excludes.rs; its
+-- NATIVE-WAF-EXCLUDES.md). Until then it differs from the daemon and cfm-edge in
+-- letters that are not ASCII: it lowers ASCII only, and `?` is one byte here
+-- (the rows marked "lua" in scripts/tests/fixtures/waf_exclude_value.txt).
 -- Anchored-pattern cache, keyed by the rule string (F32). matches_rule ran the
 -- two gsubs below once per glob rule on every WAF-eligible request; Go compiles
 -- its regexp once at rebuild. The keys are exclude RULES (a bounded operator
@@ -126,7 +121,7 @@ _M.glob_to_lua_pattern = glob_to_lua_pattern
 -- A glob rule (`*`/`?`) keeps anchored matching. The previous plain substring
 -- (`value:find(rule)`) silently disabled the WAF on unintended vhosts/paths —
 -- a `shop.gr` exclude also covered every `*shop.gr*` host. Mirrors the Go
--- compiledValueMatcher in internal/webdetector/exclude_store.go.
+-- wafPattern.takes in internal/webdetector/waf_exclude_match.go.
 function _M.matches_rule(value, rule, kind)
   value = lower(tostring(value or "")); rule = lower(tostring(rule or ""))
   if value == "" or rule == "" then return false end
@@ -155,19 +150,16 @@ end
 -- the whole WAF) off on that path of EVERY vhost, and a host exclude covered
 -- sub-hosts its scope did not list: a silent WAF bypass across tenants.
 --
--- Same semantics as the Go compiledScopeMatcher (internal/webdetector/
--- exclude_store.go), pinned by scripts/tests/fixtures/waf_exclude_scope.txt,
+-- Same semantics as the Go wafExcludeMatcher.scopeTakes (internal/webdetector/
+-- waf_exclude_match.go), pinned by scripts/tests/fixtures/waf_exclude_scope.txt,
 -- which both sides run:
 --   * no scope (absent / empty after normalisation) = every host;
---   * a scope host without `* ? [ ]` matches that exact host and its www.
+--   * a scope host without `* ?` matches that exact host and its www.
 --     alias only (`shop.gr` takes `www.shop.gr`, NOT `shop.shop.gr`);
---   * one with them is an anchored glob (compileGlob): `*` = `[^/]*`,
---     `?` = `[^/]` (a host has no `/`, so `*` crosses dots), `[...]` a class;
---   * a scope whose every host is an unusable glob takes NO host.
--- Bracket classes are ported for the characters a host name holds (letters,
--- digits, `.`, `-`, ranges, a leading `!`/`^`); anything else in a class
--- makes that scope host match nothing here (narrower than Go = the WAF runs,
--- the fail-safe direction).
+--   * one with `*` or `?` is an anchored glob: `*` = `[^/]*`, `?` = `[^/]`
+--     (a host has no `/`, so `*` crosses dots);
+--   * `[`, `]` and `\` are plain text, which no host has: a scope of only such
+--     hosts takes NO host.
 -- ─────────────────────────────────────────────────────────────────────────────
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
@@ -189,54 +181,9 @@ function _M.normalize_scope(list)
   return out
 end
 
-local function lit(c)
-  -- A literal char in a Lua pattern: alphanumerics as is (`%a` etc. would be
-  -- classes), everything else escaped.
-  if c:match("^%w$") then return c end
-  return "%" .. c
-end
-
--- Anchored-pattern cache for scope globs; `false` caches an unusable glob.
--- Keys are operator scope strings (a bounded list), never request values.
-local _scope_pat_cache = {}
 local function scope_glob_to_lua_pattern(glob)
-  local hit = _scope_pat_cache[glob]
-  if hit ~= nil then return hit or nil end
-  local out, i, n = { "^" }, 1, #glob
-  local bad = false
-  while i <= n and not bad do
-    local c = glob:sub(i, i)
-    if c == "*" then
-      out[#out+1] = "[^/]*"
-    elseif c == "?" then
-      out[#out+1] = "[^/]"
-    elseif c == "\\" then
-      -- Go: `\x` is a literal x; a trailing `\` fails compileGlob.
-      if i == n then bad = true else i = i + 1; out[#out+1] = lit(glob:sub(i, i)) end
-    elseif c == "[" then
-      local cls = { "[" }
-      i = i + 1
-      local nc = glob:sub(i, i)
-      if nc == "!" or nc == "^" then cls[#cls+1] = "^"; i = i + 1 end
-      local closed, members = false, 0
-      while i <= n do
-        local d = glob:sub(i, i)
-        if d == "]" then closed = true; break end
-        if not d:match("^[%w%.%-]$") then break end
-        cls[#cls+1] = d; members = members + 1
-        i = i + 1
-      end
-      -- Unterminated (Go fails it too), empty, or holding a char not ported.
-      if not closed or members == 0 then bad = true else cls[#cls+1] = "]"; out[#out+1] = table.concat(cls) end
-    else
-      out[#out+1] = lit(c)
-    end
-    i = i + 1
-  end
-  local p = false
-  if not bad then p = table.concat(out) .. "$" end
-  _scope_pat_cache[glob] = p
-  return p or nil
+  if glob:find("[%[%]\\]") then return nil end
+  return glob_to_lua_pattern(glob)
 end
 _M.scope_glob_to_lua_pattern = scope_glob_to_lua_pattern
 
@@ -249,7 +196,7 @@ function _M.compile_scope(scope)
   local c = { set = {}, globs = {} }
   for _, h in ipairs(scope) do
     if type(h) == "string" then
-      if h:find("[%*%?%[%]]") then
+      if h:find("[%*%?%[%]\\]") then
         local p = scope_glob_to_lua_pattern(h)
         if p then c.globs[#c.globs+1] = p end
       else

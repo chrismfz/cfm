@@ -25,6 +25,7 @@ func TestMain(m *testing.M) {
 	defaultStateDir, defaultLogDir = dir, dir
 	edgeTablesSpare = filepath.Join(dir, "spare-"+edgetables.FileName)
 	edgeCacheSpare = filepath.Join(dir, "spare-"+edgeCacheFile)
+	edgeExcludesSpare = filepath.Join(dir, "spare-"+edgeExcludesFile)
 	ChallengeGroupsPath = dir + "/challenge_groups.json"
 	FormAbusePath = dir + "/form_abuse.json"
 	VhostArmsPath = dir + "/vhost_arms.json"

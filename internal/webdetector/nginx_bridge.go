@@ -160,6 +160,8 @@ type NginxBridge struct {
 	ListUAEmergency func() []UAEmergencyRule
 	// ListWAFExcludes returns current dynamic WAF exclude entries.
 	ListWAFExcludes func() []excludeEntry
+	// WAFExcludesUnread: their file is there and cannot be read, so the list is not known.
+	WAFExcludesUnread func() bool
 
 	// ListClamScanOverrides returns the per-vhost ClamAV upload-scan opt-out list
 	// (host entries), for cfm-edge's policy (edge_uploads.go).
@@ -1834,6 +1836,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
 	go b.runEdgeTables(ctx)
 	go b.runEdgeCache(ctx)
+	go b.runEdgeExcludes(ctx)
 	go b.runEdgeUploads(ctx)
 
 	<-ctx.Done()

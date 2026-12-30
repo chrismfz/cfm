@@ -70,6 +70,7 @@ none it can parse, the line counts as fresh (fail-safe toward flagging).
 | R | `native-tables` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/edge-tables.bin`, `/run/cfm/edge-tables.bin` |
 | S | `native-cache` | the edge's `/cfm-admin/native-stats`, `/var/lib/cfm/site-cache.policy`, `/run/cfm/site-cache.policy` |
 | T | `native-log` | the edge's `/cfm-admin/native-stats` |
+| U | `native-waf-excludes` | the daemon's list of WAF excludes, `/var/lib/cfm/waf-excludes.policy`, `/run/cfm/waf-excludes.policy`, the edge's `/cfm-admin/native-stats` |
 | V | `native-uploads` | `/var/lib/cfm/nginx/uploads.conf`, the edge's `/cfm-admin/native-stats` |
 
 ### A. Engine + version trap (`engine-version-trap`)
@@ -775,6 +776,21 @@ was stopped while they waited); `failed` (could not be made: a bug); `away_at`, 
   Not said in the daemon's first 30 s: it takes no line until cfm-web's policies are there, 10 s at most, so that a client that a policy
   holds is not counted as a visitor.
 - `warn`: lines were lost in the last day. `grep cfm_log /var/log/cfm-edge/error.log` says when the daemon was away and when it came back.
+
+### U. What is excluded from the WAF (`native-waf-excludes`)
+
+The daemon writes its WAF excludes for cfm-edge into a file, within a second of a change and every minute
+(cfm-edge `NATIVE-WAF-EXCLUDES.md`). Today the edge's Lua still decides, by the list it asks the bridge for, and
+compares cfm-edge's answer with its own on each request the WAF runs for (`cfm_waf_excluded.lua`).
+
+- `critical`: the daemon cannot read its own list (`webdetector_waf_excludes.json`: damaged, empty). Then what is excluded is not
+  known, nothing is written over the file, and no new exclude is taken. Repair the file (a copy, or `[]` for none) and restart the daemon.
+- `warn`: the last change could not be saved (a full disk), so a restart undoes it; the edge's config has no `cfm_waf_excludes`; cfm-edge has no list,
+  cannot read an entry, is behind the daemon for more than 10 seconds or fell over on a question; the daemon has not written the file for 3 minutes.
+- `warn`: the two differed within the last day. A difference counts when the same request still has it 25 seconds later, for the Lua is up to
+  10 seconds behind; `kind=waf_excludes_differ` in the edge's error log says what each made of which request.
+- `ok` with counts: requests with something excluded, and with nothing (`seen`: `all`, `critical`, `rules`, `neither`; `once`: a difference
+  that did not stand). A cfm-edge that does not read them: `measured: false`.
 
 ### V. The uploads for ClamAV (`native-uploads`)
 
