@@ -302,8 +302,8 @@ edge health checks ([`docs/edge-health.md`](docs/edge-health.md)), and the
   [`docs/webui-api-curl-recipes.md`](docs/webui-api-curl-recipes.md); which
   endpoint a scoped token may call: [`docs/endpoint_scope_inventory.md`](docs/endpoint_scope_inventory.md).
 - **cfm-admin**: `/cfm-admin/` through the edge or `:6061`. The cPanel / WHM
-  plugin (`plugins/cfm-plugin-cpanel`) embeds it for tenants (scoped) and
-  root (admin SSO).
+  plugin (`plugins/cfm-plugin-cpanel`) embeds it for tenants (scoped),
+  WHM resellers (scoped to their accounts, off by default) and root (admin SSO).
 - **MCP**: a read-only MCP server at `/mcp` for Claude and other MCP clients.
   [`MCP.md`](MCP.md)
 - How the control plane is protected: [`docs/security/control-plane.md`](docs/security/control-plane.md).

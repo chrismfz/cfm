@@ -20,7 +20,18 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+- **A WHM reseller can see CFM for all their accounts on one page** (WHM > Plugins > CFM Security): challenges, WAF hits, traffic, exceptions,
+  rules and site cache, as each account sees its own in cPanel. Off by default; on a node: `bash
+  /usr/share/cfm/plugins/cfm-plugin-cpanel/reseller.sh on` (`off` removes it). The accounts are those cPanel says the reseller owns, and it
+  needs a login to WHM: the same user's cPanel or webmail session does not open it (`docs/cpanel-plugin-token-transport.md`).
+
+### Fixed
+- **CFM in cPanel opens for an account with many domains.** With more than about 2 KB of host names (some 15 domains) the page said "CFM API
+  auth failed": the daemon sent its answer in chunks, which the plugin cannot read. Past 16 KB the token itself was refused too; that limit is
+  512 KB now.
+- **The WebDetector page of a cPanel login asks once for its challenged sites**, not once per site every 5 seconds: an account with some 50 names
+  ran into its own rate limit there.
 
 ## 2026.12.30
 

@@ -396,7 +396,8 @@ function cfm_should_log_auth_token_missing_once(): bool
     return true;
 }
 
-function cfm_issue_actor_assertion(string $user): array
+// $panel: 'cpanel' for the user's own account, 'whm' for a reseller's accounts.
+function cfm_issue_actor_assertion(string $user, string $panel = 'cpanel'): array
 {
     $sock = cfm_socket_auth_path();
     $confPath = '/etc/cfm/cfm.conf';
@@ -439,7 +440,7 @@ function cfm_issue_actor_assertion(string $user): array
     }
 
     $req = [
-        'panel' => 'cpanel',
+        'panel' => $panel,
         'user' => strtolower(trim($user)),
         'cpsess' => $secTok,
         'ts' => $ts,
@@ -457,7 +458,8 @@ function cfm_issue_actor_assertion(string $user): array
         cfm_debug_log('auth_socket_scoped_token_mint_failed', ['user' => $user, 'reason' => 'assertion_issue_failed', 'source' => $source, 'sock' => $sock]);
         return ['ok' => false, 'reason' => 'socket_connect_failed', 'error' => 'Auth socket unavailable (' . $sock . ')'];
     }
-    stream_set_timeout($fp, 2);
+    // A reseller's token is built from every account they own.
+    stream_set_timeout($fp, $panel === 'whm' ? 8 : 2);
     $http = "POST /auth/issue HTTP/1.1\r\n" .
         "Host: localhost\r\n" .
         "Content-Type: application/json\r\n" .
@@ -540,7 +542,7 @@ function cfm_issue_actor_assertion(string $user): array
 
 // Get user info (domains, db_users, databases) from CFM's local API.
 // CFM runs as root and has full access to cPanel metadata files.
-function cfm_get_user_info(string $user): array
+function cfm_get_user_info(string $user, string $panel = 'cpanel'): array
 {
     if ($user === '') {
         return [
@@ -555,12 +557,16 @@ function cfm_get_user_info(string $user): array
     $localBase = cfm_local_base_url();
 
     try {
-        $issued = cfm_issue_actor_assertion($user);
+        $issued = cfm_issue_actor_assertion($user, $panel);
         if (!($issued['ok'] ?? false)) {
             $reason = trim((string)($issued['reason'] ?? 'auth_failed'));
             $error = trim((string)($issued['error'] ?? 'authorization required'));
             if ($reason === 'session_not_found') {
                 $hints[] = 'cPanel session not found or expired; open CFM from cPanel again to refresh session context';
+            } elseif ($reason === 'panel_unsupported') {
+                $hints[] = 'The CFM daemon is older than this plugin; upgrade cfm and restart it';
+            } elseif ($reason === 'reseller_off') {
+                $hints[] = 'CFM for resellers is not on for this server';
             } elseif ($reason === 'secret_missing') {
                 $hints[] = 'CFM daemon assertion secret is not configured';
             } elseif ($reason === 'token_malformed') {
@@ -599,7 +605,7 @@ function cfm_get_user_info(string $user): array
         if ($usedMintedUserInfo) {
             $data = $mintedUserInfo;
         } else {
-            $freshIssued = cfm_issue_actor_assertion($user);
+            $freshIssued = cfm_issue_actor_assertion($user, $panel);
             if (!($freshIssued['ok'] ?? false)) {
                 $reason = trim((string)($freshIssued['reason'] ?? 'auth_failed'));
                 $error = trim((string)($freshIssued['error'] ?? 'authorization required'));

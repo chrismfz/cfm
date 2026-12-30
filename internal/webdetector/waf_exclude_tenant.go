@@ -25,11 +25,14 @@ package webdetector
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"cfm/internal/panelmap"
 )
 
 // wafTenantKeptFamilies are the WAF reason families a tenant can neither
@@ -63,7 +66,7 @@ const (
 	adminWAFExcludeMaxTTL = 366 * 24 * time.Hour
 	excludeByScoped       = "scoped"
 	// scopedWAFRuleExcludeMax caps the live rule excludes the sites of one
-	// scoped token may hold. The edge walks every exclude row for each
+	// account may hold (a reseller's token: times its accounts, scopeAccounts). The edge walks every exclude row for each
 	// inspected request, and each write notifies the operator, so the number
 	// one account can create is bounded; renewing an existing one (the same
 	// type, value, rule AND scope) stays allowed at the cap.
@@ -127,20 +130,32 @@ func scopedHoldsLiterally(scope map[string]struct{}, host string) bool {
 	return ok
 }
 
+// scopeAccounts is how many cPanel accounts own the hosts of scope: 1 for an
+// account's own token (and off cPanel), more for a reseller's.
+func scopeAccounts(scope map[string]struct{}) int {
+	return max(1, len(panelmap.OwnerSet(scopeMapToHosts(scope))))
+}
+
 // scopedWAFEntryCounts counts the live WAF entries scoped tokens wrote on the
-// sites of scope: those with a rule, and all of them (the switches too).
+// sites of scope: those with a rule, and all of them (the switches too). A host
+// entry is on the site it names. Its scope_hosts is the writer's whole token,
+// which for a reseller is every customer's sites: counted by it, one
+// customer's excludes would use up the room of all the others.
 func scopedWAFEntryCounts(entries []excludeEntry, scope map[string]struct{}) (rules, total int) {
 	for _, e := range entries {
 		if e.By != excludeByScoped {
 			continue
 		}
-		for _, h := range e.ScopeHosts {
-			if _, ok := scope[h]; ok {
-				total++
-				if len(e.RuleIDs) > 0 {
-					rules++
-				}
-				break
+		var mine bool
+		if e.Type == "host" {
+			mine = scopedExcludeHostAllowed(e.Value, scope)
+		} else {
+			mine = slices.ContainsFunc(e.ScopeHosts, func(h string) bool { _, ok := scope[h]; return ok })
+		}
+		if mine {
+			total++
+			if len(e.RuleIDs) > 0 {
+				rules++
 			}
 		}
 	}

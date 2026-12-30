@@ -57,6 +57,16 @@ func parseOwnerLine(line string, userDataDomains bool) (host, owner string, ok b
 // empty host set). A missing/unreadable file is a silent no-op (the box may not
 // be cPanel, or the file may not exist).
 func collectFile(path string, userDataDomains bool, want map[string]struct{}, fn func(host, owner string)) {
+	scanFile(path, userDataDomains, func(host, owner string) {
+		if _, keep := want[host]; keep {
+			fn(host, owner)
+		}
+	})
+}
+
+// scanFile invokes fn(host, owner) for every valid line of one map file, with
+// collectFile's silence about a file that is not there.
+func scanFile(path string, userDataDomains bool, fn func(host, owner string)) {
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -70,13 +80,9 @@ func collectFile(path string, userDataDomains bool, want map[string]struct{}, fn
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
 		host, owner, ok := parseOwnerLine(sc.Text(), userDataDomains)
-		if !ok {
-			continue
+		if ok {
+			fn(host, owner)
 		}
-		if _, keep := want[host]; !keep {
-			continue
-		}
-		fn(host, owner)
 	}
 }
 

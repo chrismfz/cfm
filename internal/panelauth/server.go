@@ -31,6 +31,13 @@ const (
 	defaultSockPath = "/var/run/cfm-auth.sock"
 	expectedAud     = "cfm-plugin-cpanel"
 	maxSessionFiles = 64
+
+	// ScopeReseller is the assertion's "scope" claim for a WHM reseller: the
+	// token covers every account they own. Without it, the one account.
+	ScopeReseller = "reseller"
+
+	// whmApp is the service cPanel's session file names for a WHM login.
+	whmApp = "whostmgrd"
 )
 
 var (
@@ -38,6 +45,10 @@ var (
 	safeSessionComponentRE = regexp.MustCompile(`^[a-z0-9._-]+$`)
 	defaultSessionDirs     = []string{"/var/cpanel/sessions/cache", "/var/cpanel/sessions/raw"}
 	sessionLookupDirs      = loadSessionLookupDirs()
+
+	// resellerAppConfig is there while the reseller page is on: reseller.sh
+	// writes and removes it, in a directory only root can write.
+	resellerAppConfig = "/var/cpanel/apps/cfm_whm_reseller.conf"
 )
 
 type issueReq struct {
@@ -59,6 +70,7 @@ type issueResp struct {
 }
 
 type cpanelUserInfo struct {
+	Accounts  []string `json:"accounts,omitempty"` // a reseller's, else absent
 	Domains   []string `json:"domains"`
 	DBUsers   []string `json:"db_users"`
 	Databases []string `json:"databases"`
@@ -150,7 +162,11 @@ func handleIssue(w http.ResponseWriter, r *http.Request) {
 		writeIssue(w, http.StatusUnauthorized, issueResp{Error: "authorization required", Reason: "secret_missing"})
 		return
 	}
-	assertion, err := signAssertion(userName, req.Nonce, secret, time.Now().UTC())
+	scope, label := "", "cpanel:"+userName
+	if strings.EqualFold(strings.TrimSpace(req.Panel), "whm") {
+		scope, label = ScopeReseller, "whm-reseller:"+userName
+	}
+	assertion, err := signAssertion(userName, scope, req.Nonce, secret, time.Now().UTC())
 	if err != nil {
 		logging.Logf("[panel-auth] issue failed panel=%s user=%s reason=issue_failed err=%v", strings.TrimSpace(req.Panel), userName, err)
 		logging.Logf("[panel-auth] assertion_issue_failed panel=%s user=%s reason=issue_failed", strings.TrimSpace(req.Panel), userName)
@@ -165,7 +181,7 @@ func handleIssue(w http.ResponseWriter, r *http.Request) {
 	logging.Logf("[panel-auth] issue ok panel=%s user=%s", strings.TrimSpace(req.Panel), userName)
 	logging.Logf("[panel-auth] assertion_issue_ok panel=%s user=%s", strings.TrimSpace(req.Panel), userName)
 
-	userInfo, scopedToken, err := mintScopedViewerToken(userName, assertion)
+	userInfo, scopedToken, err := mintScopedViewerToken(userName, label, assertion)
 	if err != nil {
 		logging.Logf("[panel-auth] scoped_token_mint_failed panel=%s user=%s err=%v", strings.TrimSpace(req.Panel), userName, err)
 		writeIssue(w, http.StatusUnauthorized, issueResp{Error: "authorization required", Reason: "scoped_token_issue_failed"})
@@ -241,7 +257,7 @@ func sanitizeHost(v string) string {
 	return host
 }
 
-func mintScopedViewerToken(userName, assertion string) (cpanelUserInfo, string, error) {
+func mintScopedViewerToken(userName, label, assertion string) (cpanelUserInfo, string, error) {
 	baseURL, authToken, err := loadRuntimeAPIAuthConfig()
 	if err != nil {
 		return cpanelUserInfo{}, "", err
@@ -259,7 +275,7 @@ func mintScopedViewerToken(userName, assertion string) (cpanelUserInfo, string, 
 		"databases": userInfo.Databases,
 		"role":      "viewer",
 		"ttl":       "4h",
-		"label":     "cpanel:" + userName,
+		"label":     label,
 	}
 	var out struct {
 		Token string `json:"token"`
@@ -413,19 +429,43 @@ func decodeJSONResponse(resp *http.Response, out any) error {
 	return nil
 }
 
+// writeIssue sends the answer with its Content-Length. The plugin reads the
+// socket itself and knows no chunked encoding, which net/http picks for a body
+// over 2 KB without one: an account with a few dozen host names got
+// "CFM API auth failed" with its token minted.
 func writeIssue(w http.ResponseWriter, code int, resp issueResp) {
+	body, err := json.Marshal(resp)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(resp)
+	_, _ = w.Write(body)
 }
 
 func validateCpanelRequest(req issueReq, now time.Time) (string, string, map[string]any) {
-	if !strings.EqualFold(strings.TrimSpace(req.Panel), "cpanel") {
+	requireApp := ""
+	switch strings.ToLower(strings.TrimSpace(req.Panel)) {
+	case "cpanel":
+	case "whm":
+		// The reseller's token covers all their accounts, so it takes a login to
+		// WHM itself: the same user's cPanel, webmail or webdav session does not
+		// open it.
+		requireApp = whmApp
+		if _, err := os.Stat(resellerAppConfig); err != nil {
+			return "", "reseller_off", nil
+		}
+	default:
 		return "", "panel_unsupported", nil
 	}
 	userName := strings.ToLower(strings.TrimSpace(req.User))
 	if userName == "" {
 		return "", "token_missing", nil
+	}
+	if requireApp != "" && userName == "root" {
+		return "", "root_has_admin", nil // cfm_whm.cgi is root's way in
 	}
 	cpsess := strings.TrimSpace(req.CPSess)
 	if !cpsessRE.MatchString(cpsess) {
@@ -450,14 +490,14 @@ func validateCpanelRequest(req issueReq, now time.Time) (string, string, map[str
 		return true
 	})
 	sid := strings.TrimPrefix(cpsess, "/cpsess")
-	ok, debug := validateSessionFile(userName, sid, cpsess)
+	ok, debug := validateSessionFile(userName, sid, cpsess, requireApp)
 	if !ok {
 		return "", "session_not_found", debug
 	}
 	return userName, "", debug
 }
 
-func validateSessionFile(userName, sid, cpsess string) (bool, map[string]any) {
+func validateSessionFile(userName, sid, cpsess, requireApp string) (bool, map[string]any) {
 	debug := map[string]any{
 		"paths":                 []map[string]any{},
 		"probed_dirs":           append([]string(nil), sessionLookupDirs...),
@@ -508,7 +548,7 @@ func validateSessionFile(userName, sid, cpsess string) (bool, map[string]any) {
 		entry["exists"] = true
 		anyCandidateExists = true
 		filesReadOK++
-		rowUser, token, parseMode, parseErr := parseSessionRecord(b)
+		row, parseMode, parseErr := parseSessionRecord(b)
 		if parseErr != nil {
 			parseErrors++
 			entry["parse_error"] = parseErr.Error()
@@ -522,16 +562,21 @@ func validateSessionFile(userName, sid, cpsess string) (bool, map[string]any) {
 			filesParseKV++
 		}
 		entry["parse_mode"] = parseMode
-		rowUserMatched := rowUser == "" || strings.EqualFold(rowUser, userName)
-		tokenMatched := token == cpsess
+		rowUserMatched := row.user == "" || strings.EqualFold(row.user, userName)
+		tokenMatched := row.token == cpsess
+		appMatched := requireApp == "" || row.app == requireApp
 		if tokenMatched {
 			tokenMatches++
 		}
-		entry["row_user"] = rowUser
+		entry["row_user"] = row.user
 		entry["row_user_matched"] = rowUserMatched
 		entry["cp_security_token_matched"] = tokenMatched
 		pathEntries = append(pathEntries, entry)
-		if rowUserMatched && tokenMatched {
+		if requireApp != "" {
+			entry["row_app"] = row.app
+			entry["row_app_matched"] = appMatched
+		}
+		if rowUserMatched && tokenMatched && appMatched {
 			debug["paths"] = pathEntries
 			debug["any_candidate_exists"] = anyCandidateExists
 			debug["scanned_file_count"] = len(pathEntries)
@@ -676,19 +721,29 @@ func buildSessionCandidatePaths(userName string, baseDirs []string, maxFiles int
 	return paths, totalCandidates
 }
 
-func parseSessionRecord(raw []byte) (string, string, string, error) {
+// sessionRecord is what the broker reads of a cPanel session file.
+type sessionRecord struct {
+	user  string
+	token string // cp_security_token
+	app   string // the service that was logged in to (cpaneld, whostmgrd, …), "" when unclear
+}
+
+func parseSessionRecord(raw []byte) (sessionRecord, string, error) {
 	var row struct {
 		User            string `json:"user"`
 		CPSecurityToken string `json:"cp_security_token"`
+		Origin          string `json:"origin_as_string"`
 	}
 	if err := json.Unmarshal(raw, &row); err == nil {
-		return strings.TrimSpace(row.User), strings.TrimSpace(row.CPSecurityToken), "json", nil
+		return sessionRecord{
+			user:  strings.TrimSpace(row.User),
+			token: strings.TrimSpace(row.CPSecurityToken),
+			app:   sessionOriginApp(row.Origin),
+		}, "json", nil
 	}
 
-	var (
-		userName string
-		token    string
-	)
+	var rec sessionRecord
+	origins := 0
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -702,15 +757,38 @@ func parseSessionRecord(raw []byte) (string, string, string, error) {
 		value = strings.TrimSpace(value)
 		switch key {
 		case "user":
-			userName = value
+			rec.user = value
 		case "cp_security_token":
-			token = value
+			rec.token = value
+		case "origin_as_string":
+			origins++
+			rec.app = sessionOriginApp(value)
 		}
 	}
-	if userName == "" && token == "" {
-		return "", "", "", errors.New("unsupported session format")
+	if origins > 1 {
+		rec.app = "" // cPanel writes one; with two, neither is believed
 	}
-	return userName, token, "kv", nil
+	if rec.user == "" && rec.token == "" {
+		return sessionRecord{}, "", errors.New("unsupported session format")
+	}
+	return rec, "kv", nil
+}
+
+// sessionOriginApp takes the service out of cPanel's origin_as_string
+// ("address=…,app=whostmgrd,creator=…,method=handle_form_login,path=form").
+// "" when it names none, or more than one.
+func sessionOriginApp(origin string) string {
+	app, seen := "", 0
+	for _, part := range strings.Split(origin, ",") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(part), "app="); ok {
+			seen++
+			app = strings.TrimSpace(v)
+		}
+	}
+	if seen != 1 {
+		return ""
+	}
+	return app
 }
 
 func processIdentity() (int, int, int, int, string, string) {
@@ -755,7 +833,7 @@ func isSafeSessionComponent(v string) bool {
 	return safeSessionComponentRE.MatchString(v)
 }
 
-func signAssertion(sub, nonce string, secret []byte, now time.Time) (string, error) {
+func signAssertion(sub, scope, nonce string, secret []byte, now time.Time) (string, error) {
 	headJSON := []byte(`{"alg":"HS256","typ":"JWT"}`)
 	claims := map[string]interface{}{
 		"sub":   sub,
@@ -763,6 +841,9 @@ func signAssertion(sub, nonce string, secret []byte, now time.Time) (string, err
 		"iat":   now.Unix(),
 		"exp":   now.Add(2 * time.Minute).Unix(),
 		"nonce": nonce,
+	}
+	if scope != "" {
+		claims["scope"] = scope
 	}
 	payloadJSON, err := json.Marshal(claims)
 	if err != nil {

@@ -2,9 +2,11 @@ package webdetector
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -171,6 +173,15 @@ func scopeMapToHosts(scope map[string]struct{}) []string {
 		out = append(out, h)
 	}
 	return normalizeScopeHosts(out)
+}
+
+// clipHosts keeps a log line readable when a token holds many hosts (a
+// reseller's holds hundreds): the first five, and how many more.
+func clipHosts(hosts []string) []string {
+	if len(hosts) <= 5 {
+		return hosts
+	}
+	return append(slices.Clone(hosts[:5]), fmt.Sprintf("…(+%d)", len(hosts)-5))
 }
 
 func (s *excludeStore) Add(t, v string, scope map[string]struct{}) bool {

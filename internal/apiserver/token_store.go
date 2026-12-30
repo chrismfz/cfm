@@ -409,7 +409,8 @@ func RegisterTokenEndpoint(m *http.ServeMux, store *TokenStore) {
 			return
 		}
 		var req tokenIssueRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		// A reseller's token names every host of every account they own (hundreds).
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10)).Decode(&req); err != nil {
 			w.Header().Set("Content-Type", "application/json")
 			http.Error(w, `{"error":"invalid JSON"}`, http.StatusBadRequest)
 			return

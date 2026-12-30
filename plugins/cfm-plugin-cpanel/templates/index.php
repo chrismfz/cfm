@@ -83,7 +83,7 @@ iframe {
 
 <div class="bar">
   <strong>CFM Security</strong>
-  <span class="domains"><?= htmlspecialchars(implode('  ·  ', $domains), ENT_QUOTES, 'UTF-8') ?></span>
+  <span class="domains"><?= htmlspecialchars($scopeSummary, ENT_QUOTES, 'UTF-8') ?></span>
 </div>
 <div id="cfm-ack-warning" class="warn-banner" role="alert" aria-live="polite">
   <strong>Secure session handshake delayed.</strong>
@@ -114,6 +114,7 @@ iframe {
     var path = window.location.pathname || '';
     var cpanelCgiPathRe = /^\/cpsess[^/]+\/3rdparty\/cfm_cpanel\.cgi(?:\/|$)/;
     if (cpanelCgiPathRe.test(path)) reasons.push('cgi_path');
+    if (/^\/cpsess[^/]+\/cgi\/cfm_whm_reseller\.cgi(?:\/|$)/.test(path)) reasons.push('whm_cgi_path');
     if (typeof window.CPANEL !== 'undefined') reasons.push('global_cpanel');
     if (typeof window.CPANEL_THEME !== 'undefined') reasons.push('global_cpanel_theme');
     if (typeof window.LOCALE !== 'undefined') reasons.push('global_locale');

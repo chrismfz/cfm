@@ -5146,7 +5146,7 @@ func formatExcludeChange(kind, action, typ, value string, scope map[string]struc
 	}
 	sc := "global"
 	if hs := scopeMapToHosts(scope); len(hs) > 0 {
-		sc = strings.Join(hs, ",")
+		sc = strings.Join(clipHosts(hs), ",")
 	}
 	rid := "all"
 	if len(ruleIDs) > 0 {

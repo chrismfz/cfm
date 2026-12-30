@@ -46,12 +46,12 @@ func TestAuthorizePluginAssertionAcceptsDerivedKey(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/cpanel/user-info", nil)
 	req.Header.Set("X-CFM-Actor-Assertion", token)
-	user, status, authErr, reason := authorizePluginAssertion(req)
+	claims, status, authErr, reason := authorizePluginAssertion(req)
 	if authErr != nil {
 		t.Fatalf("authorize error=%v reason=%s status=%d", authErr, reason, status)
 	}
-	if user != "alice" {
-		t.Fatalf("expected user alice, got %q", user)
+	if claims.Sub != "alice" || claims.Scope != "" {
+		t.Fatalf("expected user alice with no scope, got %+v", claims)
 	}
 }
 
@@ -68,15 +68,15 @@ func TestAuthorizePluginAssertionIgnoresBearerAuthorization(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/cpanel/user-info", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	user, status, authErr, reason := authorizePluginAssertion(req)
+	claims, status, authErr, reason := authorizePluginAssertion(req)
 	if authErr == nil {
 		t.Fatal("Bearer must not carry a plugin assertion")
 	}
 	if status != http.StatusUnauthorized || reason != "token_missing" {
 		t.Fatalf("expected 401/token_missing, got status=%d reason=%q", status, reason)
 	}
-	if user != "" {
-		t.Fatalf("expected empty user, got %q", user)
+	if claims.Sub != "" {
+		t.Fatalf("expected empty user, got %q", claims.Sub)
 	}
 }
 
@@ -163,6 +163,11 @@ func setConfigDir(t *testing.T, dir string) {
 
 func signedAssertionForTest(t *testing.T, sub, nonce string, key []byte, now time.Time) string {
 	t.Helper()
+	return scopedAssertionForTest(t, sub, "", nonce, key, now)
+}
+
+func scopedAssertionForTest(t *testing.T, sub, scope, nonce string, key []byte, now time.Time) string {
+	t.Helper()
 	head := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
 	claims := map[string]any{
 		"sub":   sub,
@@ -170,6 +175,9 @@ func signedAssertionForTest(t *testing.T, sub, nonce string, key []byte, now tim
 		"iat":   now.Unix(),
 		"exp":   now.Add(2 * time.Minute).Unix(),
 		"nonce": nonce,
+	}
+	if scope != "" {
+		claims["scope"] = scope
 	}
 	payloadJSON, err := json.Marshal(claims)
 	if err != nil {

@@ -599,6 +599,9 @@ changing it, read `docs/cpanel-plugin-token-transport.md` and
 - Avoid assertion **nonce reuse**; watch for `token_replay`.
 - `panelauth` mints scoped viewer tokens; the plugin must not use admin
   tokens.
+- A **reseller's** token (WHM, `reseller.sh on`) covers other people's accounts:
+  it takes a WHM session (`app=whostmgrd`), and its accounts come from cPanel's
+  files through the signed `scope` claim, never from the request.
 - cPanel **account transfers** (DNAT/rsync `/acctxfer*`, WHM live-transfer)
   need challenge/WAF bypass and generous timeouts (several hang incidents).
 - **One list for cPanel's own API/SSO/transfer endpoints:**
