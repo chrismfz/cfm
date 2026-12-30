@@ -20,6 +20,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## 2026.12.30
+
 ### Added
 - **One ignore list: `cfm.ignore` for a node, an `IGNORE` feed for the fleet.** An address on it is never banned or challenged per IP by this
   node on its own; no port is opened to it, and the WAF, the block lists and a manual ban still apply. `IGNORE` in `cfm.blocklists` is the
@@ -77,8 +81,6 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   agree with PHP and with each other are one. The reasons of upload rules, WordPress's and WP All Import's exceptions and the form column of the log are
   as before. **Needs the cfm-edge released with it: upgrade cfm-edge first.** On an older one a photo in WordPress's library may be refused by chance,
   and WP All Import's upload is refused.
-
-## 2026.12.30
 
 ### Added
 - **A feed type for "never ban it automatically" that opens no port: `NOBAN`.** An `ALLOW` feed opens every port of
