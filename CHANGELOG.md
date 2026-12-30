@@ -33,6 +33,9 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
   `logonly`: nothing is refused. The log says the folder (`WAF_PHP_DIR:UPLOADS`). Autoptimize's and WebP Converter's scripts and two of
   WordPress's own are left out
   (`docs/waf.md`, "A PHP file in a folder of data").
+- **`edge_health` `native-log`: is cfm-edge's line of a request the one the edge's Lua sends the daemon?** cfm-edge makes the line itself
+  now (its `NATIVE-LOG.md`); the Lua still sends its own and compares each. **Needs the next cfm-edge release** to compare; without it nothing
+  changes.
 
 ### Fixed
 
@@ -52,9 +55,10 @@ of every earlier entry is in the git history of this file. The first ~1000 PRs
 ### Removed
 
 - **The edge's Lua no longer scans a long body a second time.** What a body over 32 KB holds is said by cfm-edge, for every body and whole, in
-  `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and in a week on the 8 nodes named nothing more than `<?=` by chance and words inside zip files (ClamAV reads those, where it is on). The
-  `kind=markers`, `kind=parts` and `kind=prof` lines are gone from the edge's error log (`kind=bodies` and `kind=timing` stay); `body_prof` and
+  `body_facts.log`; the Lua's own scan cost as much as the WAF's check of such a body and in a week on the 8 nodes named nothing more than `<?=` by chance and words inside zip files (ClamAV reads those, where it is on). `body_prof` and
   `body_markers` in `cfm_waf_config.lua` do nothing (`edge-native/0016-body-scan`).
+- **The edge's Lua no longer measures the bodies the WAF reads** (`cfm_body_facts.lua`; the `[cfm_body_facts]` lines in the edge's error log).
+  It counted read, cut and unread bodies, to ask whether whole bodies are worth reading, and cfm-edge reads them now. `body_facts.log`, cfm-edge's own, stays.
 
 ## 2026.12.29
 

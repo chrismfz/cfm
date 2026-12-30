@@ -760,25 +760,6 @@ local function form_field(var)
 end
 _M._form_field = form_field -- exposed for scripts/tests/cfm_log_form_test.lua
 
--- WAF body coverage measurement (cfm_body_facts, log-only): counts bodies the
--- WAF never reached and writes its window summary. Loaded once per worker;
--- a failure there never touches the ingest line below.
-local bf_mod, bf_err_logged
-local function body_facts()
-  if bf_mod == nil then
-    local ok, m = pcall(require, "cfm_body_facts")
-    bf_mod = (ok and type(m) == "table" and m.on_log) and m or false
-  end
-  if bf_mod then
-    local ok, err = pcall(bf_mod.on_log)
-    -- Once per worker: a fault here would otherwise repeat on every request.
-    if not ok and not bf_err_logged then
-      bf_err_logged = true
-      ngx.log(ngx.ERR, "[cfm_body_facts] on_log failed (logged once per worker): ", tostring(err))
-    end
-  end
-end
-
 -- ── Column 16: the extension object (ingest_ext.go) ─────────────────────────
 -- Built by hand: fixed keys, integers and edge-measured strings of
 -- [A-Za-z0-9_/-] only (never a client string), so it is cheap, deterministic
@@ -1155,8 +1136,75 @@ local function ext_field(var)
   return "{" .. table.concat(parts, ",") .. "}"
 end
 
+-- ── cfm-edge's line next to this one ─────────────────────────────────────────
+-- NATIVE: cfm-edge makes the same line itself (cfm_log_compare_v1; its NATIVE-LOG.md, modules/cfm_log). Stage 2:
+-- this one is sent, and each is compared with the module's, byte for byte (but for `trt`, which each reads anew). A change to a column or a
+-- key here is one there too (its tests run this file on made-up requests). Nothing to compare on an older cfm-edge.
+-- Counted per node (native_stats, edge_health `native-log`); the error log names what differs, never a value.
+local CMP, CMP_BUF = nil, 512
+local CMP_BATCH, CMP_KEY = 256, "nlog:"
+local cmp_ffi, cmp_out, cmp_agree = nil, nil, 0
+local function compare(line)
+  if CMP == false then return end
+  if CMP == nil then
+    CMP = false
+    local ok, ffi = pcall(require, "ffi")
+    if not ok then return end
+    pcall(ffi.cdef, [[int cfm_log_compare_v1(void *r, const unsigned char *line, size_t len,
+      const unsigned char *unstorable, size_t unstorable_len, unsigned char *out, size_t cap);]])
+    local found, f = pcall(function() return ffi.C.cfm_log_compare_v1 end)
+    if not found then return end
+    CMP, cmp_ffi, cmp_out = f, ffi, ffi.new("unsigned char[?]", CMP_BUF)
+  end
+  local d = ngx.shared.cfm_metrics
+  local r = require("resty.core.base").get_request()
+  if not d then return end
+  if not r then error("no request") end
+  -- (ngx.ctx is a new table for a request that had none: asked only where it can matter)
+  local no = ngx.var.cfm_upstream == "cfm_apache_micro" and ngx.ctx.cfm_micro_unstorable
+  if type(no) ~= "string" then no = nil end
+  local n = CMP(r, line, #line, no, no and #no or 0, cmp_out, CMP_BUF)
+  if n < 0 then error("cfm_log_compare_v1 says " .. n) end
+  if n == 0 then
+    cmp_agree = cmp_agree + 1
+    if cmp_agree < CMP_BATCH then return end
+    d:add(CMP_KEY .. "since", ngx.time())
+    shd.incr(d, CMP_KEY .. "agree", cmp_agree)
+    cmp_agree = 0
+    return
+  end
+  local what = cmp_ffi.string(cmp_out, n)
+  d:add(CMP_KEY .. "since", ngx.time())
+  shd.incr(d, CMP_KEY .. "differ", 1)
+  d:set(CMP_KEY .. "differ_at", ngx.time())
+  d:set(CMP_KEY .. "what", what)
+  if d:add(CMP_KEY .. "said:" .. what, 1, 60) then
+    ngx.log(ngx.WARN, "[log-cfm] cfm-edge's line differs in ", what, " (one line a minute for each such set)")
+  end
+end
+
+-- A comparison that was not made is not one that agreed: counted, and said.
+local function compare_failed(err)
+  local d = ngx.shared.cfm_metrics
+  if not d then return end
+  d:add(CMP_KEY .. "since", ngx.time())
+  shd.incr(d, CMP_KEY .. "failed", 1)
+  d:set(CMP_KEY .. "failed_at", ngx.time())
+  if d:add(CMP_KEY .. "said:failed", 1, 60) then
+    ngx.log(ngx.WARN, "[log-cfm] not compared with cfm-edge's line: ", tostring(err), " (one line a minute)")
+  end
+end
+
+-- For cfm_native.stats(). nil: nothing to compare with.
+function _M.native_stats()
+  local d = ngx.shared.cfm_metrics
+  if not d or not d:get(CMP_KEY .. "since") then return nil end
+  local out = { what = d:get(CMP_KEY .. "what") }
+  for _, k in ipairs({ "since", "agree", "differ", "differ_at", "failed", "failed_at" }) do out[k] = tonumber(d:get(CMP_KEY .. k)) or 0 end
+  return out
+end
+
 function _M.log()
-  body_facts()
   local var = ngx.var
   local af, ff, xf
   do
@@ -1187,6 +1235,8 @@ function _M.log()
   if ff or xf then line = line .. "\t" .. clean(ff or "-") end
   if xf then line = line .. "\t" .. xf end
   line = line .. "\n"
+  local compared, cerr = pcall(compare, line)
+  if not compared then pcall(compare_failed, cerr) end
 
   buf_n     = buf_n + 1
   buf_bytes = buf_bytes + #line

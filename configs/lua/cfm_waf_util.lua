@@ -323,22 +323,14 @@ end
 -- Pure (no upvalues beyond ct_is_inspectable / a default cap) so it is unit-
 -- tested directly; cfm.lua isn't loadable, this is where the read/skip truth
 -- table lives.
--- waf_body_gate_reason is the truth table: nil = read, else why not ("ct",
--- "nocl", "big"). waf_body_gate is its boolean; cfm_body_facts logs the
--- reason, so the measurement can never disagree with the gate.
-local function waf_body_gate_reason(ct, cl, max_cl, buffered)
-  if not ct_is_inspectable(ct) then return "ct" end
+local function waf_body_gate(ct, cl, max_cl, buffered)
+  if not ct_is_inspectable(ct) then return false end
   -- Where nginx buffers the body anyway, read it whatever its size: only the
   -- first waf_body_max_len bytes are scanned, and skipping a large one let a
   -- body padded past max_cl carry a payload past the WAF on a clean route.
-  if buffered == true then return nil end
-  if cl == nil then return "nocl" end                   -- chunked/unmeasurable → stream
-  if cl > (max_cl or 1048576) then return "big" end     -- too large → stream
-  return nil
-end
-
-local function waf_body_gate(ct, cl, max_cl, buffered)
-  return waf_body_gate_reason(ct, cl, max_cl, buffered) == nil
+  if buffered == true then return true end
+  if cl == nil then return false end -- chunked/unmeasurable → stream
+  return cl <= (max_cl or 1048576)   -- too large → stream
 end
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -347,7 +339,6 @@ end
 
 _M.ct_is_inspectable                  = ct_is_inspectable
 _M.waf_body_gate                      = waf_body_gate
-_M.waf_body_gate_reason               = waf_body_gate_reason
 _M.has                                = has
 _M.header_string                      = header_string
 _M.lower                              = lower
