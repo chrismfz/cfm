@@ -1026,8 +1026,8 @@ CFM once shipped a GLOBAL cache and it broke redirects, SSO, webmail and
 cPanel — every rule here exists because of that. Design + as-built:
 `docs/site-cache-design.md`; operating it: `docs/site-cache-runbook.md`.
 - **Bypass-by-default, pinned by `check_site_cache_config.sh`.** The confs
-  pre-set `$cfm_cache_skip "1"`; only `cfm_cache.lua` (`static_gate` /
-  `micro_gate`) flips it. Keep the guard strict and mutation-test any change
+  pre-set `$cfm_cache_skip "1"`; only cfm-edge (`cfm_flow`, static files) and `cfm_cache.lua`
+  (`micro_gate`) flip it. Keep the guard strict and mutation-test any change
   to it (its header lists what it pins). nginx `set` / `map` / a regex named
   capture / `set_by_lua*` on a `$http_*` / `$upstream_http_*` / `$cookie_*` /
   `$arg_*` variable SHADOWS the real value (a `map` for the whole http block),

@@ -206,7 +206,7 @@ interceptors make such contradictions common among people.
 |---|---|
 | 0 | **Static bypass list** (`challenge_waf_bypass.conf`): `<cidr> 1;` crawlers and `<cidr> 2;` CDN fetchers skip everything, the WAF included. A vhost lockdown withdraws the `1` kind for that host. |
 | 0e | **Edge ban** (`cfm_edgeban.lua`): a web-banned client behind a trusted proxy gets a 403. Every exemption below comes after it. |
-| 0 / 0a / 0a1 | The cPanel / webmail targeted bypass, local origin, and `/.well-known/` (ACME / DCV). None of these is ever challenged. |
+| 0a / 0a1 | Local origin, and `/.well-known/` (ACME / DCV). Neither is ever challenged. |
 | 0b | Box-wide UA emergency rules. |
 | 0c | **Fingerprint policy** (operator-armed, cfm-web): `deny` gives a 403 before the clearance check; `challenge` / `challenge_v2` are a *floor* for uncleared clients. |
 | 0d | The cPanel proxy-subdomain API passthrough. It runs after 0b and 0c, so a UA emergency rule and a fingerprint `deny` still apply to it. |

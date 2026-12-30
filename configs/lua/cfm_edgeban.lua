@@ -5,8 +5,8 @@
 -- web-related and manual bans in its edge-ban store (internal/edgeban), and
 -- cfm-edge answers from it (cfm_tables.lua). cfm.lua asks at its top (Step 0e),
 -- before every path that never reaches the daemon's decision (a clearance
--- cookie, the panel hostnames, /.well-known/, a cached allow), and the static
--- locations call static_gate().
+-- cookie, the panel hostnames, /.well-known/, a cached allow). For a static file
+-- cfm-edge does it by itself (cfm_flow, its NATIVE-FLOW.md).
 --
 -- MODE ([webdetector] EDGE_BAN_MODE, in the daemon's file): "enforce" (the default)
 -- answers 403; "log" logs what it would block. One line per ban per minute.
@@ -52,23 +52,6 @@ end
 function M.verdict(ip)
   local ok, v = pcall(verdict, ip)
   return ok and v or nil
-end
-
--- static_gate is for the static locations (they skip cfm.lua): in enforce mode
--- a banned proxied client gets 403 there too. It ends the request or returns; it
--- never raises.
-function M.static_gate()
-  local ok, addr = pcall(function() return ngx.var.remote_addr end)
-  if not ok or M.verdict(addr) ~= "block" then return end
-  -- A refusal of this client only: a CDN must never keep it for others. Set
-  -- on its own, so a failed variable write below cannot skip it.
-  pcall(function() ngx.header["Cache-Control"] = "private, no-store" end)
-  pcall(function()
-    ngx.var.cfm_upstream = "cfm_block"
-    ngx.header["X-CFM-Action"] = "block"
-    ngx.header["X-CFM-Edge-Ban"] = "1"
-  end)
-  return ngx.exit(403)
 end
 
 return M

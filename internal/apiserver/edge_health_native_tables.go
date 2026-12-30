@@ -108,6 +108,10 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 		}
 	}
 	line := "requests an entry applied to since the edge's start: " + strings.Join(parts, ", ")
+	flow := st.Native.Flow
+	if flow != nil && flow.Refused+flow.WouldRefuse > 0 {
+		line += fmt.Sprintf(", edge bans of static files %d", flow.Refused+flow.WouldRefuse)
+	}
 	if s.Throttle.Yes > 0 {
 		line += fmt.Sprintf(", throttled %d", s.Throttle.Yes)
 	}
@@ -122,6 +126,15 @@ func nativeTablesFinding(ctx context.Context, engine string, now time.Time, sev 
 	}
 	if file.Proxies == nil {
 		return sev.add(check, "warn", "the daemon's file does not have the trusted proxies: WAF rule 337 stays silent; "+line, ev, "cfm edge tables; can the daemon read trusted_proxies.conf?")
+	}
+	if flow == nil {
+		return sev.add(check, "warn", "this cfm-edge does not have cfm_flow: a banned client behind a trusted proxy still gets a site's static files, and none is cached; "+line, ev, "upgrade cfm-edge, then /usr/share/cfm/scripts/package-proxy-config-deploy.sh")
+	}
+	if !flow.Static {
+		return sev.add(check, "warn", "the edge's config does not have cfm_flow: a banned client behind a trusted proxy still gets a site's static files, and none is cached; "+line, ev, "/usr/share/cfm/scripts/package-proxy-config-deploy.sh, then reload cfm-edge")
+	}
+	if flow.Failed > 0 {
+		return sev.add(check, "warn", fmt.Sprintf("cfm-edge failed on %d requests for static files since the edge's start, and cfm.lua had them: they were not cached; ", flow.Failed)+line, ev, "\"cfm_flow failed\" in the edge's error log")
 	}
 	if now.Unix()-s.Throttle.NoneAt < 3600 {
 		return sev.add(check, "warn", "in the last hour cfm-edge did not count a request of a rule that throttles, and let it pass; "+line, ev, "is `cfm_throttle on;` in /etc/cfm-edge/nginx.conf? If not: /usr/share/cfm/scripts/package-proxy-config-deploy.sh, then reload cfm-edge")

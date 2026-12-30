@@ -7,8 +7,7 @@
 -- edge-native/0015-site-cache-rules. Design and operating it: docs/site-cache-design.md, docs/site-cache-runbook.md.
 --
 -- nginx's proxy_cache stores and serves, bypass by default ($cfm_cache_skip "1" in the conf); this only
--- ever opens the gate:
---   static_gate()             the static-asset location's access phase (Tier A)
+-- ever opens the gate. A static file's (Tier A) cfm-edge opens itself (cfm_flow, its NATIVE-FLOW.md).
 --   micro_gate(class)         cfm.lua's plain allow, HTTPS `location /` only: the location to exec to (Tier B)
 --   micro_setcookie_filter()  the HTTPS server's header filter: the cookies, the lifetime, the old copy; of a site on
 --                             trial, only whether its answer could have been stored
@@ -243,16 +242,6 @@ end
 -- cache on.
 function _M.note_skip(why)
   if site_cache_enabled() and page_verdict() then note_why(why) end
-end
-
--- Access phase of the static-asset location. Its request cookies are not looked at: a static file's own answer
--- says whether it may be stored (docs/site-cache-design.md §14).
-function _M.static_gate()
-  if not site_cache_enabled() then return end
-  local n = ask(c_asset)
-  if not n or not n.ok then return end
-  ngx.var.cfm_cache_skip = "0"
-  ngx.var.cfm_cache_gen  = tostring(n.gen)
 end
 
 -- The internal location to serve this page from, or nil. The caller ngx.exec()s it outside its pcall.

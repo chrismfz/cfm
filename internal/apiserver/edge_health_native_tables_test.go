@@ -19,7 +19,7 @@ func TestNativeTablesFinding(t *testing.T) {
 	edgeHealthCertPorts = func() (int, int) { return 9080, 9043 }
 	now := time.Unix(1_800_000_000, 0)
 	on := func(written int64, trouble, rest string) string {
-		return fmt.Sprintf(`{"native":{"tables":{"state":"on","loaded":{"seq":3,"written":%d,"at":1},"trouble":%s}}%s}`, written, trouble, rest)
+		return fmt.Sprintf(`{"native":{"tables":{"state":"on","loaded":{"seq":3,"written":%d,"at":1},"trouble":%s},"flow":{"static":true}}%s}`, written, trouble, rest)
 	}
 	seen := `,"tables_seen":{"native":true,"addr":true,"since":9,"ban":{"yes":7},"deny":{"unsure":1}}`
 	missing := func(ago int64) string {
@@ -45,6 +45,10 @@ func TestNativeTablesFinding(t *testing.T) {
 		{name: "behind", stats: on(now.Unix()-60, `"damaged"`, seen), written: now.Unix() - 20, sev: "warn", text: "40s older than the daemon's file: damaged"},
 		{name: "renewed this moment", stats: on(now.Unix()-60, "null", seen), written: now.Unix(), sev: "ok", text: "edge bans 7,"},
 		{name: "good", stats: on(now.Unix()-5, "null", seen), written: now.Unix() - 4, sev: "ok", text: "edge bans 7, denies 0, lockdowns 0,"},
+		{name: "no cfm_flow", stats: strings.Replace(on(now.Unix()-5, "null", seen), `"static":true`, `"static":false`, 1), written: now.Unix() - 4, sev: "warn", text: "the edge's config does not have cfm_flow"},
+		{name: "an older cfm-edge without it", stats: strings.Replace(on(now.Unix()-5, "null", seen), `,"flow":{"static":true}`, "", 1), written: now.Unix() - 4, sev: "warn", text: "this cfm-edge does not have cfm_flow"},
+		{name: "it failed on a static file", stats: strings.Replace(on(now.Unix()-5, "null", seen), `"static":true`, `"static":true,"failed":4`, 1), written: now.Unix() - 4, sev: "warn", text: "failed on 4 requests for static files"},
+		{name: "a ban at a static file", stats: strings.Replace(on(now.Unix()-5, "null", seen), `"static":true`, `"static":true,"refused":2,"would_refuse":1`, 1), written: now.Unix() - 4, sev: "ok", text: "edge bans of static files 3"},
 		{name: "it does not know addresses", stats: on(now.Unix()-5, "null", `,"tables_seen":{"native":true,"since":9}`), written: now.Unix() - 4, sev: "crit", text: "does not know the clients left alone"},
 		{name: "throttles not counted", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"native":true,"addr":true,"since":9,"none_at":5,"throttle":{"none":3,"none_at":%d}}`, now.Unix()-60)), written: now.Unix() - 4, sev: "warn", text: "did not count a request of a rule that throttles, and let it pass"},
 		{name: "a throttle long ago, another list now", stats: on(now.Unix()-5, "null", fmt.Sprintf(`,"tables_seen":{"native":true,"addr":true,"since":9,"none_at":%d,"throttle":{"none":3,"none_at":5}}`, now.Unix()-60)), written: now.Unix() - 4, sev: "ok", text: "edge bans 0"},

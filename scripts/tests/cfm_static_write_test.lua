@@ -2,9 +2,9 @@
 -- skip cfm.lua. Only a read may stay there: a site that rewrites unknown files
 -- to index.php runs PHP for `POST /x.js`, so its body used to reach the
 -- application without meeting the WAF (found 2026-12-22 on a vBulletin forum).
--- This runs the locations' real access block with a stub ngx, and pins the
--- @cfm_static_write location it leaves for: `location /`'s proxying, cfm.lua
--- inherited from the server.
+-- cfm-edge decides which requests leave it (cfm_flow; its tests/t/cfm_flow.t). This
+-- pins that both locations have it, and the @cfm_static_write location it leaves for:
+-- `location /`'s proxying, cfm.lua inherited from the server.
 
 local fails = 0
 local function check(cond, msg)
@@ -42,44 +42,15 @@ local function directives(block)
   return d
 end
 
--- ── The gate: which requests leave the static path ──────────────────────────
-local gates = {}
-for _, a in ipairs(find_all("\n        location ~* \"^(?!.*\\.(?:phtml")) do
-  local b = block_at(a + 1)
-  local src = b:match("access_by_lua_block {\n(.-)\n            }\n")
-  check(src ~= nil, "a static-asset location has an access block")
-  gates[#gates + 1] = { src = src or "", at = a }
+-- ── cfm-edge has the static path (cfm_flow) ─────────────────────────────────
+local statics = find_all("\n        location ~* \"^(?!.*\\.(?:phtml")
+check(#statics == 2, "2 static-asset locations (got " .. #statics .. ")")
+for i, a in ipairs(statics) do
+  local d = directives(block_at(a + 1))
+  check(d["cfm_flow static @cfm_static_write;"], "location " .. i .. ": cfm_flow, and where what is no read goes")
+  for l in pairs(d) do check(not l:find("_by_lua", 1, true), "location " .. i .. ": no Lua of its own") end
 end
-check(#gates == 2, "2 static-asset locations (got " .. #gates .. ")")
-
-local order
-package.loaded["cfm_edgeban"] = { static_gate = function() order[#order + 1] = "ban" end }
-package.loaded["cfm_cache"]   = { static_gate = function() order[#order + 1] = "cache" end }
-local function run(src, method, args)
-  order = {}
-  local target
-  _G.ngx = {
-    var = args or {},
-    req = { get_method = function() return method end },
-    exec = function(t) target = t; order[#order + 1] = "exec" end,
-  }
-  assert(loadstring(src))()
-  return target, table.concat(order, ",")
-end
-for i, g in ipairs(gates) do
-  for _, m in ipairs({ "GET", "HEAD", "OPTIONS" }) do
-    local t, o = run(g.src, m)
-    check(t == nil and o == "ban,cache", "location " .. i .. ": " .. m .. " stays static (got " .. tostring(t) .. " " .. o .. ")")
-  end
-  for _, m in ipairs({ "POST", "post", "PUT", "PATCH", "DELETE", "PROPFIND", "FOO" }) do
-    local t, o = run(g.src, m)
-    check(t == "@cfm_static_write" and o == "ban,exec",
-          "location " .. i .. ": " .. m .. " goes through cfm.lua (got " .. tostring(t) .. " " .. o .. ")")
-  end
-  -- The GET that replays a challenged POST is cfm.lua's to turn back into one.
-  check(run(g.src, "GET", { arg_cfm_rt = "abc" }) == "@cfm_static_write", "location " .. i .. ": a cfm_rt GET goes through cfm.lua")
-  check(run(g.src, "GET", { arg_cfm_rt = "" }) == nil, "location " .. i .. ": an empty cfm_rt stays static")
-end
+check(#find_all("cfm_flow static") == 2, "and nowhere else")
 
 -- ── The location it leaves for ──────────────────────────────────────────────
 local writes = find_all("\n        location @cfm_static_write {")
