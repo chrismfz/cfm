@@ -76,6 +76,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 |---|---|---|---|---|
 | Which clients CFM leaves alone, a trusted proxy's address, a client's key | `cfm_selfip.lua`, `cfm_ipkey.lua` | cfm-edge `cfm_tables` (`NATIVE-TABLES.md`, "The addresses left alone") | 2, compared | 2026-12-29 |
 | The line of each request, for the daemon | `log-cfm.lua` | cfm-edge `cfm_log` (its `NATIVE-LOG.md`) | 2, compared: a change to a column or a key is one in both | 2026-12-30 |
+| What is done with the WAF's hits: `check()`, its order, modes, held bans, the headline | `cfm_waf.lua`, `cfm_waf_detectors.lua` | cfm-edge `modules/cfm_waf/src/judge.rs` (its `NATIVE-WAF-DECIDE.md`) | 1, compared in cfm-edge's tests: a change is one in both | 2026-12-30 |
 | Handing an upload to ClamAV (not its inline mode) | `cfm_clamav.lua` | cfm-edge `cfm_upload_v1` (its `modules/ngx_cfm/README.md`, "The uploads") | 3, the Lua is the fallback | 2026-12-30 |
 | The counters of rules that throttle | `cfm_rules.lua`, `cfm_ua_emergency.lua` | cfm-edge `cfm_throttle` (`NATIVE-TABLES.md`, "The throttles") | 3, the Lua is the fallback | 2026-12-29 |
 
