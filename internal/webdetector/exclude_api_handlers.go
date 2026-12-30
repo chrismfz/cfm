@@ -541,8 +541,15 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns}); !ok {
+	opt := excludeOpts{ExpiresUnix: expiryFromTTL(ttl), CountryIn: countries, ASNIn: asns}
+	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs, opt) {
+		return
+	}
+	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, opt); !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to add exclude (invalid or exists)"})
+		return
+	}
+	if !e.wafExcludeSaved(w, true) {
 		return
 	}
 	resp := map[string]string{"status": "ok"}
@@ -550,6 +557,51 @@ func (e *Engine) handleWAFExcludeAdd(w http.ResponseWriter, r *http.Request) {
 		resp["note"] = note
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// wafExcludeWritable answers itself, and false, where the WAF's list takes no such entry.
+func (e *Engine) wafExcludeWritable(w http.ResponseWriter, typ, value string, scope map[string]struct{}, ruleIDs []int, opt excludeOpts) bool {
+	if e == nil || e.wafExcludes == nil {
+		return true // the add says it
+	}
+	if !e.wafExcludesKnown(w) {
+		return false
+	}
+	typ, value, _ = e.wafExcludes.normalize(typ, value)
+	countries, asns, _ := normalizeExcludeClient(opt.CountryIn, opt.ASNIn)
+	x := excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: normalizeRuleIDs(ruleIDs), By: opt.By, CountryIn: countries, ASNIn: asns}
+	if err := wafExcludeProblem(x); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return false
+	}
+	if err := e.wafExcludes.Room(x); err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		return false
+	}
+	return true
+}
+
+// wafExcludesKnown answers itself, and false, where the daemon could not read its list.
+func (e *Engine) wafExcludesKnown(w http.ResponseWriter) bool {
+	if !e.wafExcludes.Unread() {
+		return true
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "the list of WAF excludes on this server cannot be read, and is not changed until it is repaired"})
+	return false
+}
+
+// wafExcludeSaved answers itself, and false, where the change just made is not in the file.
+func (e *Engine) wafExcludeSaved(w http.ResponseWriter, admin bool) bool {
+	err := e.wafExcludes.Trouble()
+	if err == nil {
+		return true
+	}
+	msg := "done, but it could not be saved yet: it is tried again, and lost if the server's daemon ends before that"
+	if admin {
+		msg += " (" + err.Error() + ")"
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": msg})
+	return false
 }
 
 // scopedWAFExcludeAdd is a scoped token's WAF exclude add: the switch, one
@@ -634,6 +686,9 @@ func (e *Engine) scopedWAFExcludeAdd(w http.ResponseWriter, r *http.Request, typ
 	if exists && old.By == excludeByScoped && old.ExpiresUnix > 0 &&
 		opt.ExpiresUnix > 0 && opt.ExpiresUnix-old.ExpiresUnix < int64(scopedWAFRenewMinGain/time.Second) {
 		// The same exclude again, with (nearly) the expiry it already has.
+		if !e.wafExcludeSaved(w, false) {
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"status": "ok", "unchanged": true, "expires_unix": old.ExpiresUnix})
 		return
 	}
@@ -646,6 +701,13 @@ func (e *Engine) scopedWAFExcludeAdd(w http.ResponseWriter, r *http.Request, typ
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many WAF excludes on your sites; remove one first, or ask the administrator"})
 			return
 		}
+		if scopedWAFEntryBytes(e.WAFExcludeList(), ctxScope, excludeEntry{Type: typ, Value: value, ScopeHosts: scopeMapToHosts(scope), RuleIDs: ruleIDs}) > accounts*scopedWAFBytesMax {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "the WAF excludes on your sites name too many sites in all; name fewer in this one (scope_hosts), or remove one first"})
+			return
+		}
+	}
+	if !e.wafExcludeWritable(w, typ, value, scope, ruleIDs, opt) {
+		return
 	}
 	if ok := e.WAFExcludeAddEntry(typ, value, scope, ruleIDs, opt); !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to add exclude (invalid or exists)"})
@@ -660,6 +722,9 @@ func (e *Engine) scopedWAFExcludeAdd(w http.ResponseWriter, r *http.Request, typ
 		RuleIDs: normalizeRuleIDs(ruleIDs), KeepCritical: opt.KeepCritical, ExpiresUnix: opt.ExpiresUnix,
 		Remote: r.RemoteAddr,
 	})
+	if !e.wafExcludeSaved(w, false) {
+		return
+	}
 	resp := map[string]interface{}{"status": "ok"}
 	if opt.ExpiresUnix > 0 {
 		resp["expires_unix"] = opt.ExpiresUnix
@@ -716,6 +781,9 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to remove exclude (invalid or not found)"})
 		return
 	}
+	if !e.wafExcludesKnown(w) {
+		return
+	}
 	if !admin && path {
 		strip, code, msg := challengePathExcludeScope(r, false)
 		if code != 0 {
@@ -725,6 +793,9 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 		gone := e.wafExcludes.RemoveTenantPathHosts(value, strip, ruleIDs)
 		logExcludeChange("waf", "remove", "path", value, strip, ruleIDs, len(gone) > 0)
 		if len(gone) == 0 {
+			if !e.wafExcludeSaved(w, false) { // asked again, perhaps because it could not be saved
+				return
+			}
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to remove exclude (invalid or not found)"})
 			return
 		}
@@ -740,11 +811,17 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 			Action: "remove", Hosts: normalizeScopeHosts(hosts), Type: "path", Value: gone[0].Value,
 			RuleIDs: gone[0].RuleIDs, Remote: r.RemoteAddr,
 		})
+		if !e.wafExcludeSaved(w, false) {
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 		return
 	}
 	scope := effectiveExcludeScope(r)
 	if ok := e.WAFExcludeRemoveEntry(typ, value, scope, ruleIDs, countries, asns); !ok {
+		if !e.wafExcludeSaved(w, admin) {
+			return
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to remove exclude (invalid or not found)"})
 		return
 	}
@@ -755,6 +832,9 @@ func (e *Engine) handleWAFExcludeRemove(w http.ResponseWriter, r *http.Request) 
 			Value: strings.ToLower(strings.TrimSpace(value)), RuleIDs: ids,
 			Remote: r.RemoteAddr,
 		})
+	}
+	if !e.wafExcludeSaved(w, admin) {
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

@@ -1,0 +1,84 @@
+# What a WAF exclude's value takes, run by both sides: the daemon
+# (internal/webdetector/waf_exclude_match.go, TestWAFExcludeValue) and cfm-edge
+# (modules/cfm_waf/src/excludes.rs; the same file is in its tests/). The Lua
+# reads the rows marked "lua" otherwise, until it goes.
+# Columns, by tabs: KIND VALUE REQUEST EXPECT [lua]. REQUEST is the host or the
+# path, %XX for a byte. EXPECT 1 = the value takes it.
+host	shop.gr	shop.gr	1
+host	shop.gr	a.b.shop.gr	1
+host	shop.gr	SHOP.gr	1
+host	shop.gr	myshop.gr	0
+host	shop.gr	shop.gr.evil.com	0
+host	shop.gr.	shop.gr	0
+host	.shop.gr	shop.gr	0
+host	.shop.gr	www.shop.gr	0
+host	shop.gr:8443	shop.gr	0
+host	*	anything.example	1
+host	*.shop.gr	shop.gr	0
+host	*.shop.gr	a.b.shop.gr	1
+host	shop.g?	shop.gr	1
+host	shop.g?	www.shop.gr	0
+host	192.0.2.1	192.0.2.1	1
+host	_	_	1
+host	shop.gr		0
+host	[2001:db8::1]	[2001:db8::1]	1
+host	[2001:db8::1]	d	0
+host	shop[0-9].gr	shop1.gr	0
+host	αβ.gr	ΑΒ.gr	1	lua
+host	*.αβ.gr	x.αβ.gr	1
+path	/admin	/admin	1
+path	/admin	/admin/x	1
+path	/ADMIN	/Admin/x	1
+path	/admin	/administrator	0
+path	/admin	/x/admin	0
+path	/admin	/admin%20	0
+path	/admin	/admin%C2%A0	0
+path	/admin/	/admin	0
+path	/admin/	/admin/	1
+path	/admin/	/admin/x/y	1
+path	/	/	1
+path	/	/anything/x	1
+path	/a/*	/a/	1
+path	/a/*	/a/b	1
+path	/a/*	/a	0
+path	/a/*	/a/b/c	0
+path	/a/**	/a/b/c	0
+path	/a*/b	/ax/b	1
+path	/a*/b	/ax/b/c	0
+path	/a?b	/a/b	0
+path	/a?b	/axb	1
+path	/a?b	/ab	0
+path	/a/*	/a/b%0Ac	1
+path	/a/*	/a/%E9	1
+path	/a?	/a%E9	1
+path	/a?	/a%E9%E9	0
+path	/*.php	/x.php	1
+path	/*.php	/x.php.txt	0
+path	/*ab*ab	/xababxab	1
+path	/*ab*ab	/xab	0
+path	/a*b*c/d	/a1b2b3c/d	1
+path	/*?	/	0
+path	/*?	/x	1
+path	/ΚΑΤΑΛΟΓΟΣ	/ΚΑΤΑΛΟΓΟΣ/x	1	lua
+path	/ΚΑΤΑΛΟΓΟΣ	/καταλογοσ/x	1	lua
+path	/ΚΑΤΑΛΟΓΟΣ	/καταλογος/x	0
+path	/κατάλογος/*	/κατάλογος/x	1
+path	/Κατάλογος/*	/Κατάλογος/x	1	lua
+path	/café/*	/café/x	1
+path	/a/*/b	/a/αβγ/b	1
+path	/?/x	/α/x	1	lua
+path	/??/x	/α/x	0	lua
+path	/İx	/İx	1	lua
+path	/a\b	/a\b	1
+path	/a\*b	/a\xb	1
+path	/a\*b	/a*b	0
+path	/a*\	/ab\	1
+path	/a[bc]	/ab	0
+path	/a[bc]	/a[bc]	1
+path	/img[1].jpg	/img[1].jpg	1
+path	/a[!x]b	/a/b	0
+path	/a[bc	/a[bc	1
+path	/a]b	/a]b	1
+path	/a%b*	/a%25bc	1
+path	/a.b+(c)*	/a.b+(c)d	1
+path	/a.b	/axb	0

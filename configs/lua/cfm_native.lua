@@ -181,6 +181,11 @@ function _M.asn_first(ip)
   return first() and _M.asn_arg(ip) or ""
 end
 
+-- Does cfm-edge's table decide for this address: is it this request's client, and is the table on?
+function _M.ours(ip)
+  return first() and type(ip) == "string" and ip == ngx.var.remote_addr and ip:sub(1, 5) ~= "unix:"
+end
+
 -- The ASN itself where the native one decides, as digits; "0": looked up, no
 -- record. nil: not known here (cfm_tables.lua deny: the daemon is asked then).
 function _M.asn(ip)
@@ -273,6 +278,8 @@ function _M.stats()
   if cok and type(clr) == "table" and clr.native_stats then out.clearance = clr.native_stats() end
   local tok, tab = pcall(require, "cfm_tables")
   if tok and type(tab) == "table" and tab.stats then out.tables_seen = tab.stats() end
+  local wok, wxn = pcall(require, "cfm_waf_excluded")
+  if wok and type(wxn) == "table" and wxn.stats then out.excludes_seen = wxn.stats() end
   local sok, sc = pcall(require, "cfm_cache")
   if sok and type(sc) == "table" and sc.stats then out.cache_seen = sc.stats() end
   return out

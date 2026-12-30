@@ -1104,6 +1104,7 @@ decision = require("cfm_decision").new(CFG, {
 -- request paid an unnecessary cjson.decode of the shdict snapshot. Moving the
 -- state to a require'd module restores the cache.
 local wx = require "cfm_waf_excl"
+local wxn_ok, wxn = pcall(require, "cfm_waf_excluded") -- cfm-edge's answer to the same, compared
 
 -- WAF excludes snapshot
 --
@@ -1139,10 +1140,14 @@ local function refresh_waf_excludes_if_needed()
     SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
     SH:delete("wxsnap4_lock"); return
   end
-  local entries = (cjson.decode(body) or {}).entries or {}
+  local answer = cjson.decode(body) or {}
+  local entries = answer.entries or {}
   local hosts, paths = wx.rows_from_entries(entries)
+  -- the list's number in the daemon's file (cfm_waf_excluded.lua): none while the list is written, and gone before it
+  SH:set("wxseq4", 0)
   SH:set("wxhosts4", cjson.encode(hosts), math.max(1, CFG.waf_excl_meta_ttl_sec))
   SH:set("wxpaths4", cjson.encode(paths), math.max(1, CFG.waf_excl_meta_ttl_sec))
+  SH:set("wxseq4", tonumber(answer.seq) or 0, math.max(1, CFG.waf_excl_meta_ttl_sec - 1))
   SH:set("wxsnap4_ts", now, math.max(1, CFG.waf_excl_refresh_sec))
   SH:delete("wxsnap4_lock")
 end
@@ -1150,11 +1155,11 @@ end
 -- Exclude matching (scope, then value) lives in cfm_waf_excl (the excludes
 -- module) so it is unit-testable and has one canonical Lua home; it mirrors
 -- the Go enforcement matcher (internal/webdetector/exclude_store.go
--- MatchWAFRules: compiledScopeMatcher + compiledValueMatcher). See that
+-- MatchWAFRules: wafExcludeMatcher). See that
 -- module for the scope and host/path boundary semantics.
 
 local function load_waf_excludes_local_cache()
-  if not SH then wx.ts = 0; wx.hosts = {}; wx.paths = {}; return end
+  if not SH then wx.ts = 0; wx.hosts = {}; wx.paths = {}; wx.seq = nil; return end
   local ts = tonumber(SH:get("wxsnap4_ts") or "0") or 0
   -- This shortcut is the whole point of the cache; before the
   -- access_by_lua_file pitfall fix, wx.ts (then `wx_local_ts`) reset
@@ -1164,8 +1169,10 @@ local function load_waf_excludes_local_cache()
   -- short-circuit here without re-decoding the shdict snapshot.
   if ts == wx.ts then return end
   wx.ts = ts
+  local seq = SH:get("wxseq4")
   wx.hosts = cjson.decode(SH:get("wxhosts4") or "[]") or {}
   wx.paths = cjson.decode(SH:get("wxpaths4") or "[]") or {}
+  wx.seq = seq == SH:get("wxseq4") and seq or nil -- another worker wrote between the reads: of no one list
 end
 
 -- waf_skip_for(host, uri, client) returns (cfm_waf_excl.skip_for; client: its
@@ -1647,6 +1654,8 @@ if waf_runs then
       return ok and asn or nil
     end,
   })
+  -- NATIVE: cfm-edge says the same from the daemon's file (cfm_waf_excluded.lua, X1): compared, the Lua decides
+  if wxn_ok then pcall(wxn.compare, host, uri, native_ok and native.ours and native.ours(ip), skip_all, skip_rule_ids, waf_critical_only, wx.seq) end
   if skip_all then
     if CFG.debug_headers then ngx.header["X-CFM-WAF-Excluded"] = "1" end
   else

@@ -32,8 +32,9 @@ Requires(pre): shadow-utils
 # cfm_cache_hide_consent, which the edge config needs too. The first with cfm_log (built after 2026-12-30 13:10 UTC) sends the daemon the line of
 # each request: over an older one the daemon hears of none. The one
 # after 2026-12-30 17:00 UTC hands over every upload for its scan that nobody waits for, and the one after
-# 19:00 UTC takes a node's own WAF settings (engine 22). Its verdict on a request is the only one. Only where cfm-edge is installed; dnf then upgrades both together.
-Conflicts: cfm-edge < 1.31.11-20261230.205000
+# 19:00 UTC takes a node's own WAF settings (engine 22). Its verdict on a request is the only one. The one after 22:35 UTC
+# has cfm_waf_excludes, which the edge config needs. Only where cfm-edge is installed; dnf then upgrades both together.
+Conflicts: cfm-edge < 1.31.11-20261230.223500
 # In one transaction cfm-edge goes first: %%post's config deploy looks at the
 # installed binary, and nothing runs it again after a refusal.
 OrderWithRequires: cfm-edge

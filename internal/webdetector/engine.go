@@ -963,7 +963,8 @@ func NewEngine(cfg Config) *Engine {
 	e.chalAPI = NewChallengeAPIStore(50000)
 	e.chalExpiredSeen = make(map[string]time.Time)
 	e.challengeExcludes = newExcludeStore(cfg.ChallengeExcludeStorePath)
-	e.wafExcludes = newExcludeStore(cfg.WAFExcludeStorePath)
+	e.wafExcludes = nextWAFExcludeStore(cfg.WAFExcludeStorePath, wafExcludesNow.Load())
+	wafExcludesNow.Store(e.wafExcludes)
 	e.clamScanOverrides = newExcludeStore(cfg.ClamScanOverrideStorePath)
 	e.clamModeOverrides = newExcludeStore(cfg.ClamModeOverrideStorePath)
 	e.clamSigIgnores = newClamSigIgnoreStore(cfg.ClamSigIgnoreStorePath)
@@ -993,6 +994,9 @@ func NewEngine(cfg Config) *Engine {
 	e.nginxBridge.goodBotExempt = cfg.ChallengeGoodBotExempt
 	e.nginxBridge.onClearanceRevoked = e.chalAPI.RestartSolvedChallenge
 	e.nginxBridge.ListWAFExcludes = e.WAFExcludeList
+	e.nginxBridge.WAFExcludesUnread = e.wafExcludes.Unread
+	e.nginxBridge.WAFExcludesVersion = e.wafExcludes.Version
+	e.nginxBridge.WAFExcludesSaveAgain = e.wafExcludes.SaveAgain
 	e.nginxBridge.ListUAEmergency = e.uaEmergency.List
 	e.nginxBridge.ListClamScanOverrides = e.ClamOverrideList
 	e.nginxBridge.ListClamModeOverrides = e.ClamModeOverrideList

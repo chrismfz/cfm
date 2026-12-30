@@ -10,16 +10,11 @@ package webdetector
 
 import (
 	"bytes"
-	"cmp"
 	"context"
-	"crypto/sha256"
-	"errors"
 	"fmt"
 	"math"
-	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"cfm/internal/logging"
@@ -37,20 +32,16 @@ const (
 // edgeCacheSpare: "" in the tests, nowhere.
 var edgeCacheSpare = "/run/cfm/" + edgeCacheFile
 
-// edgeCacheState is the file as this process last left it, for all bridges.
-type edgeCacheState struct {
-	mu      sync.Mutex
-	path    string
-	rows    []byte // nil: none, or not usable
-	seq     uint64
-	written int64
-	spare   bool        // the last write went to the spare
-	is      os.FileInfo // the file in its place, as this process left it
-	failed  string      // the last error logged
-	left    string      // the rows left out, as last logged
-}
+type edgeCacheState = edgePolicyState
 
-var edgeCache edgeCacheState
+var (
+	edgeCache     edgeCacheState
+	edgeCacheLeft string // the hosts left out, as last logged
+)
+
+func edgeCacheKind() edgePolicyKind {
+	return edgePolicyKind{magic: edgeCacheMagic, spare: edgeCacheSpare, tag: "[site-cache]", what: "the policies"}
+}
 
 // edgeCacheRows is the file but for its first line, and what has no form in it. A line's
 // letters: h a host, a its session cookies, t its tracking cookies, p its purged paths,
@@ -124,48 +115,17 @@ func edgeCacheRows(rows []CachePolicyRow) (out []byte, left []string) {
 }
 
 func edgeCacheEncode(seq uint64, written int64, rows []byte) []byte {
-	about := fmt.Sprintf("%d %d", seq, written)
-	sum := sha256.Sum256(append([]byte(about+"\n"), rows...))
-	return append(fmt.Appendf(nil, "%s %s %x\n", edgeCacheMagic, about, sum), rows...)
+	return edgePolicyEncode(edgeCacheMagic, seq, written, rows)
 }
 
-// edgeCacheDecode is the file's rows, if it is whole.
 func edgeCacheDecode(file []byte) (seq uint64, written int64, rows []byte, err error) {
-	first, rows, ok := bytes.Cut(file, []byte("\n"))
-	f := strings.Fields(string(first))
-	if !ok || len(f) != 4 || f[0] != edgeCacheMagic {
-		return 0, 0, nil, errors.New("not a cache policy file")
-	}
-	seq, err = strconv.ParseUint(f[1], 10, 64)
-	if err == nil {
-		written, err = strconv.ParseInt(f[2], 10, 64)
-	}
-	if err == nil && !bytes.Equal(edgeCacheEncode(seq, written, rows), file) {
-		err = errors.New("damaged: the checksum does not match")
-	}
-	return seq, written, rows, err
+	return edgePolicyDecode(edgeCacheMagic, file)
 }
 
 // EdgeCachePolicyFile: the content number of the file cfm-edge should have, and when
 // it was written.
 func EdgeCachePolicyFile() (seq uint64, written int64, err error) {
-	for _, p := range []string{defaultStatePath(edgeCacheFile), edgeCacheSpare} {
-		file, ferr := os.ReadFile(p)
-		var s uint64
-		var w int64
-		if ferr == nil {
-			s, w, _, ferr = edgeCacheDecode(file)
-		}
-		if ferr == nil && w > written {
-			seq, written = s, w
-		} else if err == nil {
-			err = ferr
-		}
-	}
-	if written > 0 {
-		err = nil
-	}
-	return seq, written, err
+	return edgeCacheKind().newest(defaultStatePath(edgeCacheFile))
 }
 
 // runEdgeCache keeps the file current while this bridge serves.
@@ -195,74 +155,21 @@ func (b *NginxBridge) runEdgeCache(ctx context.Context) {
 
 // writeEdgeCache writes the file if a policy changed or it is gone; false: it could not.
 func (b *NginxBridge) writeEdgeCache(ctx context.Context, path string, now time.Time) bool {
-	s := &edgeCache
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ctx.Err() != nil {
-		return false // a successor writes now
-	}
-	if s.path != path {
-		s.path, s.rows, s.seq, s.written, s.is = path, nil, 0, 0, nil
-		for _, p := range []string{path, edgeCacheSpare} { // go on from the newer one's numbers
-			old, err := os.ReadFile(p)
-			if p == "" || err != nil {
-				continue
-			}
-			if p == path {
-				s.is, _ = os.Stat(path)
-			}
-			seq, written, rows, err := edgeCacheDecode(old)
-			if err != nil {
-				logging.Logf("[site-cache] %s: %v; made anew", p, err)
-			} else if written > s.written {
-				s.seq, s.written, s.rows, s.spare = seq, written, rows, p != path
+	return edgeCache.write(ctx, edgeCacheKind(), path, now, func() []byte {
+		policies := b.ListCachePolicy()
+		if sw := publishedSiteCacheSwitches.Load(); sw != nil && !sw.SiteCache {
+			// SITE_CACHE = 0: cfm-edge asks only this file about a static file. (Of a page the Lua asks, which has the switch.)
+			for i := range policies {
+				policies[i].Static = nil
 			}
 		}
-	}
-	policies := b.ListCachePolicy()
-	if sw := publishedSiteCacheSwitches.Load(); sw != nil && !sw.SiteCache {
-		// SITE_CACHE = 0: cfm-edge asks only this file about a static file. (Of a page the Lua asks, which has the switch.)
-		for i := range policies {
-			policies[i].Static = nil
+		rows, left := edgeCacheRows(policies)
+		if l := strings.Join(left, " "); l != edgeCacheLeft {
+			edgeCacheLeft = l
+			if l != "" {
+				logging.Logf("[site-cache] cfm-edge caches nothing for %d hosts whose policy has no form in its file: %.500s", len(left), l)
+			}
 		}
-	}
-	rows, left := edgeCacheRows(policies)
-	if l := strings.Join(left, " "); l != s.left {
-		s.left = l
-		if l != "" {
-			logging.Logf("[site-cache] cfm-edge caches nothing for %d hosts whose policy has no form in its file: %.500s", len(left), l)
-		}
-	}
-	// one put back from a backup is as good as none: it may undo a purge
-	is, err := os.Stat(path)
-	same := err == nil && s.is != nil && os.SameFile(is, s.is) && is.Size() == s.is.Size() && is.ModTime().Equal(s.is.ModTime())
-	if same && !s.spare && bytes.Equal(rows, s.rows) {
-		return true
-	}
-	seq := s.seq
-	if !bytes.Equal(rows, s.rows) {
-		seq++
-	}
-	written := max(now.Unix(), s.written+1)
-	file := edgeCacheEncode(seq, written, rows)
-	if err := installEdgeTables(path, file); err != nil {
-		if why := errCause(err); s.failed != why {
-			s.failed = why
-			logging.Logf("[site-cache] cannot write the policies for cfm-edge: %v; writing %s until it can", err, cmp.Or(edgeCacheSpare, "nothing"))
-		}
-		if edgeCacheSpare != "" && !(s.spare && bytes.Equal(rows, s.rows)) && installEdgeTables(edgeCacheSpare, file) == nil {
-			s.seq, s.written, s.rows, s.spare = seq, written, rows, true
-		}
-		return false
-	}
-	if s.spare {
-		_ = os.Remove(edgeCacheSpare)
-	}
-	if s.failed != "" {
-		s.failed = ""
-		logging.Logf("[site-cache] the policies for cfm-edge are written again")
-	}
-	s.seq, s.written, s.rows, s.spare = seq, written, rows, false
-	s.is, _ = os.Stat(path)
-	return true
+		return rows
+	})
 }

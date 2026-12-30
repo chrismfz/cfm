@@ -136,7 +136,8 @@ func TestHostExcludeKeepsOnlyTheScopeItCanApplyTo(t *testing.T) {
 		if !s.AddEntry("host", value, scope, nil, excludeOpts{}) {
 			t.Fatalf("add %s", value)
 		}
-		full := compiledExcludeEntry{Type: "host", Scope: compileScopeMatcher(scopeMapToHosts(scope)), Value: compileValueMatcher("host", value)}
+		full := compiledExcludeEntry{Type: "host", Scope: compileScopeMatcher(scopeMapToHosts(scope)), Value: compileValueMatcher("host", value),
+			waf: newWAFExcludeMatcher(excludeEntry{Type: "host", Value: value, ScopeHosts: scopeMapToHosts(scope)})}
 		for _, h := range hosts {
 			if got, want := s.MatchWAF(h, "/"), full.wafCovers(h, "/"); got != want {
 				t.Errorf("%s on %s: %v, with the whole scope %v", value, h, got, want)

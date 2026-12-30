@@ -179,7 +179,19 @@ do
       rpc_body = function(kind) if kind == "waf_excludes" then return "EXCL" end end }
     return r, seen
   end
-  local r, seen = run("shop.gr", "/import/x")
+  -- what cfm.lua hands to the comparison with cfm-edge (cfm_waf_excluded.lua): the answer, and which list it is from
+  local compared
+  excludes.seq = 41
+  local real = package.loaded.cfm_waf_excluded
+  package.loaded.cfm_waf_excluded = { compare = function(...) compared = { n = select("#", ...), ... } end }
+  local r, seen = run("shop.gr", "/api/x")
+  check(compared and compared.n == 7 and compared[1] == "shop.gr" and compared[2] == "/api/x" and compared[4] == false and compared[5] and compared[5][402]
+    and not compared[6] and compared[7] == 41, "cfm.lua: the comparison gets the answer and the list's number")
+  excludes.seq, compared = nil, nil
+  run("victim.gr", "/import/x")
+  check(compared and compared[4] == false and compared[5] == nil and compared[7] == 0, "cfm.lua: a daemon that says no number")
+  package.loaded.cfm_waf_excluded = real
+  r, seen = run("shop.gr", "/import/x")
   check(r.ok and seen.calls == 0, "cfm.lua: a whole-WAF exclude skips the WAF on its scope host (calls=" .. seen.calls .. ", err=" .. tostring(r.err) .. ")")
   r, seen = run("victim.gr", "/import/x")
   check(r.ok and seen.calls == 1, "cfm.lua: the same path on another vhost meets the WAF (calls=" .. seen.calls .. ", err=" .. tostring(r.err) .. ")")

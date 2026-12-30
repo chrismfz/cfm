@@ -2,7 +2,9 @@ package webdetector
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -81,6 +83,33 @@ type excludeStore struct {
 	// expires): the lock-free fast path of PurgeExpired and of the matchers'
 	// "is anything expired" test. Written under mu in rebuildCompiledLocked.
 	nextExpiry atomic.Int64
+	// waf: the WAF's store (newWAFExcludeStore). Its list goes to cfm-edge, so it has limits
+	// (wafExcludeProblem, wafExcludeMax), and one it cannot read is never taken for an empty one.
+	waf bool
+	// unread: why the file that is there could not be read. Nothing is saved over it.
+	unread error
+	// pending: a change is not in the file yet; unsaved: why it could not be saved (SaveAgain).
+	pending bool
+	unsaved error
+	saver   *excludeSaver
+	// version is another number after every change, and of every store (the WAF's).
+	version atomic.Uint64
+}
+
+var excludeVersions atomic.Uint64
+
+// excludeSaver is held for a write of a store's file, and the store's mu never is: the edge's Lua decides by a list
+// it asks for under mu, and forgets it after some seconds without an answer. The next engine's store of the file takes
+// it over (owner), so that a write of the last one that still waits for the disk does not undo a newer one.
+type excludeSaver struct {
+	sync.Mutex
+	owner atomic.Pointer[excludeStore]
+}
+
+func (s *excludeStore) ownSaver(v *excludeSaver) *excludeStore {
+	s.saver = v
+	v.owner.Store(s)
+	return s
 }
 
 type compiledExcludeEntry struct {
@@ -91,6 +120,7 @@ type compiledExcludeEntry struct {
 	Raw     string // the stored value, for log lines
 	Scoped  bool   // ScopeHosts non-empty
 	Entry   excludeEntry
+	waf     wafExcludeMatcher // how the WAF reads the value and the scope
 }
 
 // expired: see excludeEntry.expired. now is excludeStore.expiryClock().
@@ -117,7 +147,83 @@ func newExcludeStore(path string) *excludeStore {
 		entries: make(map[string]excludeEntry),
 	}
 	s.load()
-	return s
+	return s.ownSaver(new(excludeSaver))
+}
+
+// newWAFExcludeStore is the WAF's store.
+func newWAFExcludeStore(path string) *excludeStore { return nextWAFExcludeStore(path, nil) }
+
+// nextWAFExcludeStore is the store of a new engine. A change that is not in the file of prev, the last engine's, is
+// taken over from it, or a config reload would undo it; SaveAgain saves it.
+func nextWAFExcludeStore(path string, prev *excludeStore) *excludeStore {
+	s := &excludeStore{path: strings.TrimSpace(path), entries: make(map[string]excludeEntry), waf: true}
+	saver := new(excludeSaver)
+	if prev != nil && prev.path == s.path {
+		saver = prev.saver
+		prev.mu.RLock()
+		if prev.pending && prev.unread == nil {
+			s.pending, s.unsaved, s.entries = true, prev.unsaved, maps.Clone(prev.entries)
+		}
+		prev.mu.RUnlock()
+	}
+	if s.pending {
+		s.rebuildCompiledLocked()
+	} else {
+		s.load()
+	}
+	return s.ownSaver(saver)
+}
+
+// SaveAgain saves what is not saved yet.
+func (s *excludeStore) SaveAgain() {
+	s.mu.RLock()
+	pending, failed := s.pending, s.unsaved != nil
+	s.mu.RUnlock()
+	if pending && s.save() == nil && failed {
+		logging.Logf("[exclude] %s is saved again", s.path)
+	}
+}
+
+// unlockAndSave ends a change: *changed says whether there was one.
+func (s *excludeStore) unlockAndSave(changed *bool) {
+	s.pending = s.pending || *changed
+	s.mu.Unlock()
+	if *changed {
+		_ = s.save()
+	}
+}
+
+// Version: another number means that the list may be another one. It takes the expired entries out first.
+func (s *excludeStore) Version() uint64 {
+	s.PurgeExpired()
+	return s.version.Load()
+}
+
+// Trouble says why the list on disk is not the one in force: it could not be read, or the last change
+// could not be saved. nil: it is.
+func (s *excludeStore) Trouble() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.unread != nil {
+		return fmt.Errorf("%s cannot be read, and is left as it is: %w", s.path, s.unread)
+	}
+	if s.unsaved != nil {
+		return fmt.Errorf("the last change is not saved: %w", s.unsaved)
+	}
+	return nil
+}
+
+// Unread: the file is there, and what is in it is not known.
+func (s *excludeStore) Unread() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unread != nil
 }
 
 func (s *excludeStore) normalize(t, v string) (string, string, bool) {
@@ -216,14 +322,25 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 	if err != nil || clientExcludeProblem(t, v, ruleIDs, len(countries)+len(asns) > 0) != nil {
 		return false
 	}
+	if s.waf && wafExcludeProblem(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts}) != nil {
+		return false
+	}
+	changed := false
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndSave(&changed)
+	if s.unread != nil {
+		return false
+	}
 	k := s.key(t, v, scopeHosts, ruleIDs) + excludeClientKey(countries, asns)
 	now := time.Now()
+	if s.waf && s.roomLocked(excludeEntry{Type: t, Value: v, ScopeHosts: scopeHosts, RuleIDs: ruleIDs, By: opt.By, CountryIn: countries, ASNIn: asns}) != nil {
+		return false
+	}
 	if old, exists := s.entries[k]; exists && !old.expired(now.Unix()) {
 		renew := old.ExpiresUnix > 0 && opt.ExpiresUnix > 0 && old.By == opt.By && old.KeepCritical == opt.KeepCritical
 		if !renew {
-			return false
+			changed = s.unsaved != nil // asked again because it could not be saved: this tries it
+			return changed
 		}
 	}
 	s.entries[k] = excludeEntry{
@@ -232,8 +349,43 @@ func (s *excludeStore) AddEntry(t, v string, scope map[string]struct{}, ruleIDs 
 		CountryIn: countries, ASNIn: asns,
 	}
 	s.rebuildCompiledLocked()
-	_ = s.saveLocked()
+	changed = true
 	return true
+}
+
+// Room says why one more entry like e does not fit; nil: it does, or it is there already. The operator always has
+// some room that site owners cannot take.
+func (s *excludeStore) Room(e excludeEntry) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.roomLocked(e)
+}
+
+func (s *excludeStore) roomLocked(e excludeEntry) error {
+	if e.Type == "host" {
+		e.ScopeHosts = scopeHostsForValue(e.Value, e.ScopeHosts) // as AddEntry stores it
+	}
+	if _, there := s.entries[s.key(e.Type, e.Value, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)]; there {
+		return nil
+	}
+	most, bytes := wafExcludeMax, edgeExcludesMaxBytes
+	if e.By != "" {
+		most, bytes = wafExcludeOwnersMax, edgeExcludesMaxBytes/4*3
+	}
+	n, size := 1, len(edgeExcludesRow(e))
+	for _, o := range s.entries {
+		if e.By == "" || o.By != "" {
+			n++
+		}
+		size += len(edgeExcludesRow(o))
+	}
+	if n <= most && size <= bytes {
+		return nil
+	}
+	if e.By != "" {
+		return errors.New("no more WAF excludes fit on this server; remove one of yours, or ask the administrator")
+	}
+	return fmt.Errorf("this server takes %d WAF excludes, and %d KB of them for the edge; remove some first", wafExcludeMax, edgeExcludesMaxBytes>>10)
 }
 
 // scopeHostsForValue keeps the scope hosts a host entry on v can apply to. An
@@ -278,8 +430,9 @@ func (s *excludeStore) RemoveEntry(t, v string, scope map[string]struct{}, ruleI
 	}
 	scopeHosts := scopeMapToHosts(scope)
 	ruleIDs = normalizeRuleIDs(ruleIDs)
+	changed := false
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndSave(&changed)
 	ck := excludeClientKey(countries, asns)
 	k := s.key(t, v, scopeHosts, ruleIDs) + ck
 	if _, exists := s.entries[k]; !exists && t == "host" {
@@ -291,7 +444,7 @@ func (s *excludeStore) RemoveEntry(t, v string, scope map[string]struct{}, ruleI
 		return false
 	}
 	s.rebuildCompiledLocked()
-	_ = s.saveLocked()
+	changed = true
 	return true
 }
 
@@ -344,9 +497,9 @@ func (s *excludeStore) RemovePathHosts(v string, strip map[string]struct{}) bool
 	for h := range strip {
 		drop[strings.ToLower(strings.TrimSpace(h))] = struct{}{}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	changed := false
+	s.mu.Lock()
+	defer s.unlockAndSave(&changed)
 	for k, e := range s.entries {
 		if e.Type != t || e.Value != v || len(e.ScopeHosts) == 0 {
 			continue
@@ -373,7 +526,6 @@ func (s *excludeStore) RemovePathHosts(v string, strip map[string]struct{}) bool
 	}
 	if changed {
 		s.rebuildCompiledLocked()
-		_ = s.saveLocked()
 	}
 	return changed
 }
@@ -390,8 +542,9 @@ func (s *excludeStore) RemoveTenantPathHosts(v string, strip map[string]struct{}
 		return nil
 	}
 	want := ruleIDsKey(normalizeRuleIDs(ruleIDs))
+	changed := false
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockAndSave(&changed)
 	var touched []excludeEntry
 	for k, e := range s.entries {
 		if e.Type != t || e.Value != v || e.By != excludeByScoped || len(e.ScopeHosts) == 0 || ruleIDsKey(e.RuleIDs) != want {
@@ -418,7 +571,7 @@ func (s *excludeStore) RemoveTenantPathHosts(v string, strip map[string]struct{}
 	}
 	if len(touched) > 0 {
 		s.rebuildCompiledLocked()
-		_ = s.saveLocked()
+		changed = true
 	}
 	return touched
 }
@@ -484,9 +637,9 @@ func (s *excludeStore) PurgeExpired() bool {
 	if next == 0 || now < next {
 		return false
 	}
+	gone, save := false, false
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	gone := false
+	defer s.unlockAndSave(&save)
 	for k, e := range s.entries {
 		if e.expired(now) {
 			delete(s.entries, k)
@@ -495,9 +648,8 @@ func (s *excludeStore) PurgeExpired() bool {
 	}
 	// Rebuild even when nothing went (nextExpiry was stale after a remove).
 	s.rebuildCompiledLocked()
-	if gone {
-		_ = s.saveLocked()
-	}
+	s.pending = s.pending || gone
+	save = gone && !s.waf // the WAF's list is read by the edge, which waits for no disk: SaveAgain does it
 	return gone
 }
 
@@ -686,8 +838,7 @@ func (s *excludeStore) MatchWAFDecision(host, path string) (skipAll bool, skipID
 func (s *excludeStore) MatchWAFClient(host, path, country string, asn uint32) (skipAll bool, skipIDs map[int]struct{}, criticalOnly bool) {
 	start, profEnabled := globalExcludeProfiler.start()
 	defer globalExcludeProfiler.end("match_waf", start, profEnabled)
-	host = strings.ToLower(strings.TrimSpace(host))
-	path = strings.ToLower(strings.TrimSpace(path))
+	host, path = lowerKeep(host), lowerKeep(path)
 	if host == "" || path == "" {
 		return false, nil, false
 	}
@@ -769,18 +920,7 @@ func (e compiledExcludeEntry) scopeTakes(host string) bool {
 
 // wafCovers is MatchWAFRules' per-entry test: the entry's scope takes host,
 // and its value matches host (a host entry) or path (a path entry).
-func (e compiledExcludeEntry) wafCovers(host, path string) bool {
-	if !e.scopeTakes(host) {
-		return false
-	}
-	switch e.Type {
-	case "host":
-		return e.Value.Match(host)
-	case "path":
-		return e.Value.Match(path)
-	}
-	return false
-}
+func (e compiledExcludeEntry) wafCovers(host, path string) bool { return e.waf.covers(host, path) }
 
 // challengePathScopeCovers is MatchChallengePath's scope test: only a SCOPED
 // path entry counts, and a literal scope host also covers its www. alias
@@ -806,10 +946,10 @@ func (s *excludeStore) WAFEntriesForHost(host string) []excludeEntry {
 	var out []excludeEntry
 	now := s.expiryClock()
 	for _, e := range s.wafEntries {
-		if e.expired(now) || !e.scopeTakes(host) {
+		if e.expired(now) || !e.waf.scopeTakes(host) {
 			continue
 		}
-		if e.Type == "path" || (e.Type == "host" && e.Value.Match(host)) {
+		if e.Type == "path" || e.waf.covers(host, "") {
 			out = append(out, e.Entry)
 		}
 	}
@@ -876,7 +1016,7 @@ func (s *excludeStore) FirstWAFHostMatch(host string) (excludeEntry, bool) {
 	found := false
 	now := s.expiryClock()
 	for _, e := range s.wafEntries {
-		if e.expired(now) || e.Type != "host" || len(e.RuleIDs) > 0 || !e.scopeTakes(host) || !e.Value.Match(host) {
+		if e.expired(now) || e.Type != "host" || len(e.RuleIDs) > 0 || !e.waf.covers(host, "") {
 			continue
 		}
 		if !found || excludeEntryLess(e.Entry, best) {
@@ -897,12 +1037,18 @@ func (s *excludeStore) load() {
 		return
 	}
 	b, err := os.ReadFile(s.path)
-	if err != nil || len(b) == 0 {
+	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	var arr []json.RawMessage
-	if err := json.Unmarshal(b, &arr); err != nil {
+	if err == nil {
+		err = json.Unmarshal(b, &arr) // (an empty file is none of ours: no list is "[]")
+	}
+	if err != nil {
 		logging.Logf("[exclude] %s is not readable, no exclude loaded: %v", s.path, err)
+		if s.waf {
+			s.unread = err
+		}
 		return
 	}
 	s.mu.Lock()
@@ -927,13 +1073,20 @@ func (s *excludeStore) load() {
 		}
 		e.Type, e.Value = t, v
 		e.ScopeHosts = normalizeScopeHosts(e.ScopeHosts)
+		ruled := len(e.RuleIDs) > 0
 		e.RuleIDs = normalizeRuleIDs(e.RuleIDs)
+		if ruled && len(e.RuleIDs) == 0 {
+			// without its rules it would switch the whole WAF off
+			logging.Logf("[exclude] %s: entry %d left out, none of its rule ids is one: type=%s value=%q", s.path, i+1, t, v)
+			continue
+		}
 		s.entries[s.key(t, v, e.ScopeHosts, e.RuleIDs)+excludeClientKey(e.CountryIn, e.ASNIn)] = e
 	}
 	s.rebuildCompiledLocked()
 }
 
 func (s *excludeStore) rebuildCompiledLocked() {
+	s.version.Store(excludeVersions.Add(1))
 	challenge := make([]compiledExcludeEntry, 0, len(s.entries))
 	waf := make([]compiledExcludeEntry, 0, len(s.entries))
 	pathEntries := make([]compiledExcludeEntry, 0, len(s.entries))
@@ -946,6 +1099,7 @@ func (s *excludeStore) rebuildCompiledLocked() {
 			Raw:     e.Value,
 			Scoped:  len(e.ScopeHosts) > 0,
 			Entry:   e,
+			waf:     newWAFExcludeMatcher(e),
 		}
 		switch e.Type {
 		case "host":
@@ -1047,14 +1201,40 @@ func globToRegex(pattern string) (string, bool) {
 	return b.String(), true
 }
 
-func (s *excludeStore) saveLocked() error {
+// save writes the list as it is now; not under mu.
+func (s *excludeStore) save() error {
 	if s == nil || s.path == "" {
 		return nil
 	}
+	s.saver.Lock()
+	defer s.saver.Unlock()
+	if s.saver.owner.Load() != s {
+		return nil // the next engine's store has what was not saved
+	}
+	s.mu.RLock()
+	unread, version := s.unread, s.version.Load()
 	arr := make([]excludeEntry, 0, len(s.entries))
 	for _, e := range s.entries {
 		arr = append(arr, e.stored())
 	}
+	s.mu.RUnlock()
+	if unread != nil {
+		return unread
+	}
+	err := writeExcludes(s.path, arr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil && (s.unsaved == nil || s.unsaved.Error() != err.Error()) {
+		logging.Logf("[exclude] %s could not be saved, the last change holds until the daemon ends: %v", s.path, err)
+	}
+	s.unsaved = err
+	if err == nil && version == s.version.Load() {
+		s.pending = false
+	}
+	return err
+}
+
+func writeExcludes(path string, arr []excludeEntry) error {
 	sort.Slice(arr, func(i, j int) bool {
 		if arr[i].Type != arr[j].Type {
 			return arr[i].Type < arr[j].Type
@@ -1071,15 +1251,26 @@ func (s *excludeStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // or a power cut leaves an empty file, which is no list
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
-	return os.Chmod(s.path, 0o600)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }

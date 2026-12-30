@@ -160,6 +160,12 @@ type NginxBridge struct {
 	ListUAEmergency func() []UAEmergencyRule
 	// ListWAFExcludes returns current dynamic WAF exclude entries.
 	ListWAFExcludes func() []excludeEntry
+	// WAFExcludesUnread: their file is there and cannot be read, so the list is not known.
+	WAFExcludesUnread func() bool
+	// WAFExcludesVersion: the list may be another one when this is another number.
+	WAFExcludesVersion func() uint64
+	// WAFExcludesSaveAgain saves a change that could not be saved.
+	WAFExcludesSaveAgain func()
 
 	// ListClamScanOverrides returns the per-vhost ClamAV upload-scan opt-out list
 	// (host entries), for cfm-edge's policy (edge_uploads.go).
@@ -1834,6 +1840,7 @@ func (b *NginxBridge) ServeDecisions(ctx context.Context) error {
 	logging.Logf("[nginx_bridge] decision handler attached on unix:%s", sockPath)
 	go b.runEdgeTables(ctx)
 	go b.runEdgeCache(ctx)
+	go b.runEdgeExcludes(ctx)
 	go b.runEdgeUploads(ctx)
 
 	<-ctx.Done()
@@ -3181,12 +3188,22 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	items := make([]excludeEntry, 0)
+	version := func() uint64 {
+		if b.WAFExcludesVersion == nil {
+			return 0
+		}
+		return b.WAFExcludesVersion()
+	}
+	seq := uint64(0)
 	if b.ListWAFExcludes != nil {
+		is := version()
 		list := b.ListWAFExcludes()
 		if r.URL.Query().Get("client") != "1" {
 			// A Lua that does not know country_in / asn_in would apply such an
 			// entry to every client.
 			list = everyClient(list)
+		} else if is == version() {
+			seq = edgeExcludesSeqOf(is)
 		}
 		for _, e := range list {
 			if strings.TrimSpace(e.Type) == "" || strings.TrimSpace(e.Value) == "" {
@@ -3195,8 +3212,10 @@ func (b *NginxBridge) handleWAFExcludes(w http.ResponseWriter, r *http.Request) 
 			items = append(items, e)
 		}
 	}
+	// seq: the content number of the file with this same list; the edge's Lua compares cfm-edge's answer
+	// with its own only where both have it (cfm_waf_excluded.lua). 0: not written yet, or not the whole of it.
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items})
+	_ = json.NewEncoder(w).Encode(map[string]any{"entries": items, "seq": seq})
 }
 
 // handleHTTP3Config returns the per-vhost HTTP/3 opt-in list. Polled by

@@ -74,6 +74,7 @@ note change at each stage; at stage 4 the row becomes an entry below.
 
 | What | Lua | Where it goes | Stage | Since |
 |---|---|---|---|---|
+| What is excluded from the WAF for a request (host, path, scope, client, expiry) | `cfm_waf_excl.lua`, its fetching in `cfm.lua` | cfm-edge `cfm_waf_excludes` (its `NATIVE-WAF-EXCLUDES.md`) | 2, compared (`cfm_waf_excluded.lua`) | 2026-12-31 |
 | What happens to a request: `cfm.lua`'s steps | `cfm.lua`, `cfm_decision.lua` and what they ask | cfm-edge `modules/ngx_cfm/src/flow.rs` (its `NATIVE-FLOW.md`) | step 1 of 8 is done (`0022`) | 2026-12-30 |
 | Handing an upload to ClamAV on a site whose visitors wait (inline mode) | `cfm_clamav.lua` | with `cfm.lua` | not begun; every other upload: `0019` | 2026-12-30 |
 

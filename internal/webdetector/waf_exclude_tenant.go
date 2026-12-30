@@ -75,6 +75,9 @@ const (
 	// (the switches included: a token holding a glob could otherwise write one
 	// per sub-host name).
 	scopedWAFEntryMax = 200
+	// scopedWAFBytesMax caps what they take in the edge's file: a path exclude for all
+	// of a thousand sites is 30 KB, and a few dozen would use up every account's room.
+	scopedWAFBytesMax = 128 << 10
 	// scopedWAFRenewMinGain: a repeated add of a live rule exclude is a
 	// renewal only when it moves the expiry at least this far; otherwise it
 	// changes nothing and is answered without a write, a history row or a
@@ -160,6 +163,17 @@ func scopedWAFEntryCounts(entries []excludeEntry, scope map[string]struct{}) (ru
 		}
 	}
 	return rules, total
+}
+
+// scopedWAFEntryBytes is what the entries that scopedWAFEntryCounts counts take in the edge's file, with one more.
+func scopedWAFEntryBytes(entries []excludeEntry, scope map[string]struct{}, more excludeEntry) int {
+	size := len(edgeExcludesRow(more))
+	for _, e := range entries {
+		if _, n := scopedWAFEntryCounts([]excludeEntry{e}, scope); n > 0 {
+			size += len(edgeExcludesRow(e))
+		}
+	}
+	return size
 }
 
 // tenantWAFAddMu makes a scoped add's "is there room" check and its write

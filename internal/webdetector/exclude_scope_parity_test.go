@@ -68,7 +68,7 @@ func scopeSetOf(hosts []string) map[string]struct{} {
 func TestWAFExcludeScope_EdgeParity(t *testing.T) {
 	for _, c := range readWAFExcludeScopeFixture(t) {
 		host := strings.ToLower(c.host)
-		e := compiledExcludeEntry{Scope: compileScopeMatcher(normalizeScopeHosts(c.scope)), Scoped: len(c.scope) > 0}
+		e := newWAFExcludeMatcher(excludeEntry{Type: "path", Value: "/", ScopeHosts: normalizeScopeHosts(c.scope)})
 		if got := e.scopeTakes(host); got != c.want {
 			t.Errorf("scope %q host %q: scopeTakes = %v, want %v", c.scope, c.host, got, c.want)
 		}

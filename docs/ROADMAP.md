@@ -151,9 +151,7 @@ WAF→autoblock: `docs/waf-autoblock-design.md`. CVE rules: **`WAF_CVE.md`**
   4. A `logonly` rule for invalid `%xx`, a NUL or `%u` encoding in the
      body (the query is checked already).
 - **Edge Lua residuals** — [idea, low]. `cfm_purge.lua` `purge_ip` scans the
-  whole `cfm_decisions` dict under lock on a force-unblock (perf); `[...]`
-  bracket-class globs in excludes match literally in Lua but as a class in Go
-  (narrower in-path, so protective).
+  whole `cfm_decisions` dict under lock on a force-unblock (perf).
 
 ## 2. Panel enforcement (edge unification follow-up)
 
