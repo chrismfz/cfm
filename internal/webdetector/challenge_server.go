@@ -7,6 +7,7 @@ import (
 	"cfm/internal/tlsfp"
 	"cfm/internal/uaplausible"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -2422,6 +2423,8 @@ func (s *ChallengeServer) rlFirewallBlock(ip net.IP, kind int) {
 	// Never shortens a longer block; an IPv6 client is banned as its /64.
 	if elem, _, err := firewall.ExtendClientBlock(s.fw, ip, ttl); err == nil {
 		edgeban.BanElem(elem, &ttl, "challenge_selfprotect")
+	} else if errors.Is(err, firewall.ErrNoBan) {
+		logging.LogfCHALLENGES("[challenge_selfprotect] ip=%s not banned: %v", logToken(ipStr), err)
 	}
 }
 
@@ -2554,6 +2557,9 @@ func (s *ChallengeServer) abuseObserve(ipStr string, host, uri string, status in
 			// Never shortens a longer block; an IPv6 client is banned as its /64.
 			if elem, _, err := firewall.ExtendClientBlock(s.fw, ip, ttl); err == nil {
 				edgeban.BanElem(elem, &ttl, "challenge_abuse")
+			} else if errors.Is(err, firewall.ErrNoBan) {
+				logging.LogfCHALLENGES("[challenge_abuse] ip=%s not banned: %v", logToken(ipStr), err)
+				return
 			}
 		}
 	}

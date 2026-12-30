@@ -31,7 +31,18 @@ const (
 	// log by default). For a list whose members include people (Tor exits),
 	// where a block is too much.
 	TypeChallenge
+	// TypeNoBan: never written to nft either. The addresses this node's own
+	// automatic bans and per-IP challenges skip (docs/noban-feeds.md): what
+	// ALLOW gives, without opening any port. The daemon keeps the list in
+	// memory (internal/proxyipfilter) and its last good copy on disk
+	// (noban_store.go).
+	TypeNoBan
 )
+
+// InNFT reports whether a feed of this type has nft sets. The others live
+// only in the daemon's memory; every nft applier, prune and set listing asks
+// here, so a type that must never become a block cannot fall through to one.
+func (t ListType) InNFT() bool { return t == TypeBlock || t == TypeAllow }
 
 func (t ListType) String() string {
         switch t {
@@ -39,6 +50,8 @@ func (t ListType) String() string {
                 return "ALLOW"
         case TypeChallenge:
                 return "CHALLENGE"
+        case TypeNoBan:
+                return "NOBAN"
         default:
                 return "BLOCK"
         }
@@ -46,7 +59,7 @@ func (t ListType) String() string {
 
 type Feed struct {
 	Name     string         // e.g. SPAMDROP
-	Type     ListType       // BLOCK, ALLOW or CHALLENGE
+	Type     ListType       // BLOCK, ALLOW, CHALLENGE or NOBAN
 	Interval time.Duration  // refresh interval
 	Max      int            // 0 = all
 	URL      string         // source URL
@@ -93,16 +106,19 @@ func ParseConfigReport(r io.Reader) ([]Feed, []string, error) {
 			typ = TypeAllow
 		case "CHALLENGE":
 			typ = TypeChallenge
+		case "NOBAN":
+			typ = TypeNoBan
 		case "IGNORE":
 			// Parsed once as its own type, then applied by every consumer as
 			// a BLOCK (the nft appliers and the proxied filter knew only
 			// ALLOW), so an IGNORE feed dropped the addresses it was meant to
-			// spare. Never-block addresses go in cfm.ignore or [global]
-			// IGNORE_IPS / IGNORE_NETS; a feed that cancels a block is ALLOW.
-			warnings = append(warnings, fmt.Sprintf("line %d (%s): type IGNORE is not supported, the feed is skipped (never-block: cfm.ignore or IGNORE_IPS; cancel a block: ALLOW)", ln, name))
+			// spare. Never an alias of NOBAN: a daemon before 2026.11.27
+			// still applies the word as a BLOCK, and one line is often
+			// copied to every node. NOBAN is unknown there, so skipped.
+			warnings = append(warnings, fmt.Sprintf("line %d (%s): type IGNORE is not supported, the feed is skipped (never auto-ban: NOBAN; cancel a block: ALLOW)", ln, name))
 			continue
 		default:
-			warnings = append(warnings, fmt.Sprintf("line %d (%s): type %q is none of BLOCK, ALLOW, CHALLENGE: the feed is skipped", ln, name, typS))
+			warnings = append(warnings, fmt.Sprintf("line %d (%s): type %q is none of BLOCK, ALLOW, CHALLENGE, NOBAN: the feed is skipped", ln, name, typS))
 			continue
 		}
 		ivalS := strings.TrimSpace(parts[2])

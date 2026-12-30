@@ -16,6 +16,7 @@ import (
 
 	"cfm/internal/ipkey"
 	"cfm/internal/logging"
+	"cfm/internal/proxyipfilter"
 )
 
 // Automatic L7 bans of an IPv6 client take its /64 (docs/edge-ipv6.md "IPv6
@@ -40,7 +41,8 @@ import (
 //     address or network (ignore_v6 / ignore_v6_nets, and IGNORE_IPS /
 //     IGNORE_NETS), or a trusted proxy's range (Cloudflare's: a detector that
 //     saw a proxy's own address must not ban the proxy's /64). The last two
-//     come through SetClientNetExempt. nft has no accept for any of them
+//     come through SetClientNetExempt, as does an address on a NOBAN feed
+//     (docs/noban-feeds.md). nft has no accept for any of them
 //     before its drops;
 //   - the backend cannot write the set (no SetElemWriter, a read or write
 //     error).
@@ -258,6 +260,25 @@ func ClientNetExempted(p netip.Prefix) string {
 	return ""
 }
 
+// ErrNoBan is an automatic ban's refusal of an address on a NOBAN feed
+// (docs/noban-feeds.md).
+var ErrNoBan = errors.New("on a NOBAN feed, never banned automatically")
+
+// noBanErr is ErrNoBan for a listed ip, nil for any other. Every automatic
+// ban asks it: ExtendClientBlock and BlockClientPermanent (the L7 blockers),
+// and both backends' shouldSkipAutoBlock (the flood / port-scan autoblock).
+// A manual ban does not: the operator's word is above the list.
+func noBanErr(ip net.IP) error {
+	if l := proxyipfilter.NoBan(ip.String()); len(l) > 0 {
+		return fmt.Errorf("%s: %w (%s)", ip, ErrNoBan, strings.Join(l, ","))
+	}
+	return nil
+}
+
+// A /64 holding a listed address is not banned as a whole: the offending
+// address in it is.
+func init() { SetClientNetExempt("noban_feeds", proxyipfilter.NoBanOverlaps) }
+
 // localAddrs are this node's interface addresses (a var: tests replace it).
 var localAddrs = net.InterfaceAddrs
 
@@ -274,8 +295,12 @@ func ClientNet(ip net.IP) (netip.Prefix, bool) {
 // ExtendClientBlock is ExtendBlock for an automatic L7 blocker: an IPv6
 // client is banned as its /64. elem is what was banned (the /64, or the
 // address), which the caller hands to the edge ban store (edgeban.BanElem)
-// so the edge answers for exactly what nft drops.
+// so the edge answers for exactly what nft drops. An address on a NOBAN feed
+// is refused (ErrNoBan).
 func ExtendClientBlock(be Backend, ip net.IP, ttl time.Duration) (elem string, kept bool, err error) {
+	if err := noBanErr(ip); err != nil {
+		return "", false, err
+	}
 	if p, ok := ClientNet(ip); ok {
 		if res, done := extendClientNet(be, ip, p, ttl); done {
 			return p.String(), res.Kept > 0, nil
@@ -294,8 +319,11 @@ func ExtendClientBlock(be Backend, ip net.IP, ttl time.Duration) (elem string, k
 // BlockClientPermanent is an automatic L7 blocker's permanent ban: an IPv6
 // client's /64 (a permanent element of block_v6_clients), else AddBlock of
 // the address. elem as in ExtendClientBlock. Like a permanent host ban from a
-// detector, it is not written to cfm.deny.
+// detector, it is not written to cfm.deny. ErrNoBan as in ExtendClientBlock.
 func BlockClientPermanent(be Backend, ip net.IP, comment string) (elem string, err error) {
+	if err := noBanErr(ip); err != nil {
+		return "", err
+	}
 	if p, ok := ClientNet(ip); ok {
 		if _, done, _ := writeClientNet(be, ip, p, nil); done {
 			return p.String(), nil

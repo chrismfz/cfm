@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"cfm/internal/logging"
 	"cfm/internal/proxyipfilter"
 )
 
@@ -38,6 +39,10 @@ type Manager struct {
 	client  *http.Client
 	applier Applier
 	auth    APIAuth // cfm-web credential for feeds on the API_URL origin; guarded by mu
+	// noBanDir holds the NOBAN feeds' last good copies (noban_store.go); ""
+	// keeps none. Set before Start.
+	noBanDir  string
+	latePrune func(active []string) error // see SetLatePrune
 
 	feeds map[string]Feed
 	runs  map[string]*runner
@@ -77,6 +82,7 @@ type runner struct {
 	// synchronization, as the fetch goroutine writes them lock-free.
 	lastHash  [32]byte
 	haveHash  bool
+	noBanN    int // a NOBAN feed: how many entries are in force
 	lastApply time.Time
 }
 
@@ -154,18 +160,22 @@ func (m *Manager) Reload(feeds []Feed) {
 		next[f.Name] = f
 	}
 
-	// stop removed runners, and a runner whose feed crossed the CHALLENGE
-	// line (TOR|BLOCK edited to TOR|CHALLENGE, or back): an in-place edit
+	// Stop removed runners, and a runner whose feed changed type to or from
+	// one outside nft (TOR|BLOCK edited to TOR|CHALLENGE, MYALLOW|ALLOW to
+	// MYALLOW|NOBAN, or back): an in-place edit
 	// otherwise keeps the running runner, and with it the old type, until a
 	// restart (see feedResyncInterval's NOTE); here that would go on writing
 	// the nft block sets the prune below removes. A fetch of the old runner
-	// still in flight can finish its nft write after the prune; the next
-	// reload or restart removes what it left.
+	// still in flight can finish its nft write after the prune: it prunes
+	// again itself (pruneAfterLateApply).
 	for name, r := range m.runs {
 		nf, ok := next[name]
-		if !ok || (nf.Type == TypeChallenge) != (r.feed.Type == TypeChallenge) {
+		if !ok || nf.Type != r.feed.Type && (!nf.Type.InNFT() || !r.feed.Type.InNFT()) {
 			m.stopOneLocked(name)
 			proxyipfilter.DropFeed(name)
+			if r.feed.Type == TypeNoBan {
+				m.dropNoBanLocked(name)
+			}
 		}
 	}
 	m.feeds = next
@@ -207,6 +217,12 @@ func (m *Manager) startOneLocked(name string) {
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
+		// A NOBAN feed answers from its last good copy until that fetch: with
+		// cfm-web unreachable at a restart, the listed addresses would
+		// otherwise be bannable until a later fetch works.
+		if r.feed.Type == TypeNoBan {
+			m.loadNoBan(ctx, r)
+		}
 		// Immediate fetch στην αρχή
 		m.fetchOnce(ctx, r)
 
@@ -252,6 +268,16 @@ func (m *Manager) fetchOnce(ctx context.Context, r *runner) {
 		}
 	}
 	err = redactErr(err, r.feed.URL)
+	if err == nil && res != nil && r.feed.Type == TypeNoBan {
+		dropWide(r.feed.Name, res)
+		// An empty answer (a maintenance page, a 204) is no order to forget
+		// everyone: the list in force and its copy stay. To retire the list,
+		// remove its line.
+		if len(res.V4)+len(res.V6) == 0 && r.noBanN > 0 {
+			err = fmt.Errorf("the answer lists no address; the %d of the last good one stay in force", r.noBanN)
+			logging.Logf("[feeds] NOBAN feed=%s: %v", r.feed.Name, err)
+		}
+	}
 	m.mu.Lock()
 	r.lastFetch = time.Now()
 	r.lastErr = err
@@ -282,10 +308,15 @@ func (m *Manager) fetchOnce(ctx context.Context, r *runner) {
 		return
 	}
 
-	// A CHALLENGE feed never reaches nft: it lives only in the daemon's
-	// memory, below.
-	if r.feed.Type != TypeChallenge {
-		if err := m.applier.ApplyFeed(ctx, r.feed, res); err != nil {
+	// A CHALLENGE or NOBAN feed never reaches nft: it lives only in the
+	// daemon's memory, below.
+	if r.feed.Type.InNFT() {
+		err := m.applier.ApplyFeed(ctx, r.feed, res)
+		if ctx.Err() != nil {
+			m.pruneAfterLateApply()
+			return
+		}
+		if err != nil {
 			m.mu.Lock()
 			r.lastErr = fmt.Errorf("apply feed %q: %w", r.feed.Name, err)
 			m.mu.Unlock()
@@ -302,28 +333,63 @@ func (m *Manager) fetchOnce(ctx context.Context, r *runner) {
 	// feed's: a fetch that finishes after Reload removed the feed (and dropped
 	// it from the filter) must not bring it back.
 	var prep proxyipfilter.PreparedFeed
-	if r.feed.Type == TypeChallenge {
+	switch r.feed.Type {
+	case TypeChallenge:
 		prep = proxyipfilter.PrepareChallengeFeed(r.feed.Name, res.V4, res.V6)
-	} else {
+	case TypeNoBan:
+		prep = proxyipfilter.PrepareNoBanFeed(r.feed.Name, res.V4, res.V6)
+	default:
 		prep = proxyipfilter.PrepareFeed(r.feed.Name, r.feed.Type == TypeAllow, res.V4, res.V6)
 	}
 	m.mu.Lock()
 	if cur, ok := m.runs[r.feed.Name]; ok && cur == r && ctx.Err() == nil {
 		prep.Publish()
+		if r.feed.Type == TypeNoBan {
+			r.noBanN = len(res.V4) + len(res.V6)
+			m.saveNoBanLocked(r.feed, res)
+		}
 	}
 	r.lastAppliedAt = r.lastApply
 	r.lastErr = nil
 	m.mu.Unlock()
 }
 
-// NFTFeedNames is the names of the feeds that have nft sets: every feed but a
-// CHALLENGE one. The nft prune keeps the sets of exactly these, so a feed
-// turned from BLOCK into CHALLENGE loses its old block sets (left in place,
-// they would go on dropping every listed client).
+// SetLatePrune gives the manager the backend's PruneExternalFeeds, for
+// pruneAfterLateApply. Call before Start.
+func (m *Manager) SetLatePrune(prune func(active []string) error) {
+	m.mu.Lock()
+	m.latePrune = prune
+	m.mu.Unlock()
+}
+
+// pruneAfterLateApply undoes an nft write that ended after its runner was
+// stopped (the applier ignores ctx), when Reload's own prune may be over: an
+// ALLOW feed turned into NOBAN would otherwise keep every port open to its
+// addresses until the next reload. Under m.mu, so no feed is added meanwhile.
+func (m *Manager) pruneAfterLateApply() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.latePrune == nil || m.ctx == nil || m.ctx.Err() != nil {
+		return // not wired, or the daemon is stopping: nft keeps the feeds
+	}
+	feeds := make([]Feed, 0, len(m.feeds))
+	for _, f := range m.feeds {
+		feeds = append(feeds, f)
+	}
+	if err := m.latePrune(NFTFeedNames(feeds)); err != nil {
+		logging.Logf("[feeds] prune after a stopped feed's last apply: %v", err)
+	}
+}
+
+// NFTFeedNames is the names of the feeds that have nft sets (ListType.InNFT).
+// The nft prune keeps the sets of exactly these, so a feed turned from BLOCK
+// into CHALLENGE loses its old block sets (left in place, they would go on
+// dropping every listed client), and one turned from ALLOW into NOBAN its
+// allow sets (they would keep every port open to it).
 func NFTFeedNames(feeds []Feed) []string {
 	out := make([]string, 0, len(feeds))
 	for _, f := range feeds {
-		if f.Type != TypeChallenge {
+		if f.Type.InNFT() {
 			out = append(out, f.Name)
 		}
 	}

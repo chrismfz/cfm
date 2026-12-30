@@ -16,6 +16,7 @@ import (
 	"cfm/internal/firewall"
 	"cfm/internal/logging"
 	"cfm/internal/notify"
+	"cfm/internal/proxyipfilter"
 	webdet "cfm/internal/webdetector"
 
 	"strings"
@@ -87,6 +88,43 @@ type ptrCacheEntry struct {
 }
 
 var ptrCache sync.Map
+
+// spareNoBan records a finding on an address of a NOBAN feed
+// (docs/noban-feeds.md) and reports whether it was one: the caller then bans,
+// challenges and reports nothing. The finding is kept in the detector log
+// (outcomeBlocked names the feed) and the alert store, muted: a customer's
+// office failing its logins for days is worth seeing, not worth a mail per
+// window.
+func (s *sectionSink) spareNoBan(a, out core.Alert, ipStr string) bool {
+	l := proxyipfilter.NoBan(ipStr)
+	if len(l) == 0 {
+		return false
+	}
+	out.Extra["blocked"] = "no"
+	out.Extra["noban"] = strings.Join(l, ",")
+	smp := out.Samples
+	if len(smp) > 10 {
+		smp = smp[:10]
+	}
+	ev := notify.Event{
+		Kind:     string(a.Kind),
+		Section:  s.section,
+		SrcIP:    ipStr,
+		Reason:   firstNonEmpty(out.Extra["reason"], string(a.Kind)),
+		Count:    a.Count,
+		When:     a.When,
+		Severity: "info",
+		Samples:  smp,
+		Extra:    map[string]string{"key": a.Key, "noban": out.Extra["noban"]},
+		Mute:     true,
+	}
+	copyAlertFields(ev.Extra, out.Extra)
+	notify.Enqueue(ev)
+	if s.inner != nil {
+		s.inner.Publish(out)
+	}
+	return true
+}
 
 func (s *sectionSink) Publish(a core.Alert) {
 	// Default outcome
@@ -248,6 +286,12 @@ func (s *sectionSink) Publish(a core.Alert) {
 	// --- CHALLENGE branch ---
 	// Triggered when detector emits Extra["action"]="challenge"
 	if out.Extra != nil && out.Extra["action"] == "challenge" {
+		// A NOBAN address is not challenged per IP either. The webdetector's
+		// own triggers have asked already (challengeSkip), and there a vhost
+		// in lockdown withdraws the exemption: their answer stands.
+		if out.Extra["detector"] != "webdetector" && s.spareNoBan(a, out, ipStr) {
+			return
+		}
 
 		// --- Challenge exclude / whitelist (ASN+UA+PTR combos etc.) ---
 		if s.chalExclude != nil {
@@ -517,6 +561,11 @@ func (s *sectionSink) Publish(a core.Alert) {
 		if s.inner != nil {
 			s.inner.Publish(out)
 		}
+		return
+	}
+
+	// --- NOBAN feeds (docs/noban-feeds.md): never banned by a detector ---
+	if s.spareNoBan(a, out, ipStr) {
 		return
 	}
 

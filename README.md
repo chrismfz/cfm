@@ -160,7 +160,7 @@ tokens, stores) lives in `/var/lib/cfm/`.
 | `detectors.conf` (+ `detectors.d/*.conf` overlays) | every detector section, `[global]` ignores, `[webdetector]`, `[waf_security]`, per-section `BLOCK` policy | [`docs/DETECTORS.md`](docs/DETECTORS.md) |
 | `notify.conf` | notifier channels (sendmail / SMTP / Slack), dedupe, routing | cfm-admin Notifier page |
 | `cfm.allow` / `cfm.deny` / `cfm.ignore` / `cfm.dyndns` | static allow / permanent deny / never-block / hostnames resolved into allow | |
-| `cfm.blocklists` | external feed pulls into allow / block sets | |
+| `cfm.blocklists` | external feeds: `BLOCK` / `ALLOW` (nft sets), `CHALLENGE`, `NOBAN` (never banned automatically, no port opened) | [`docs/noban-feeds.md`](docs/noban-feeds.md) |
 | `cfm.dnat_bypass` / `cfm.dnat_cpanel_bypass` | sources that skip the web / panel DNAT | [`docs/dnat-bypass.md`](docs/dnat-bypass.md) |
 | `kernsec.conf` / `lsm.conf` | kernel hardening and BPF LSM policy | kernsec / cfm-lsm docs |
 | `cfm_waf_config.lua` (optional) | per-rule WAF mode overrides; the daemon copies it for the edge, then reload the edge | [`docs/waf.md`](docs/waf.md) "Promoting a rule" |
@@ -321,7 +321,8 @@ edge health checks ([`docs/edge-health.md`](docs/edge-health.md)), and the
 - The edge's unix sockets (decision bridge, SSLCollector) carry tokens kept in
   `/var/lib/cfm/secrets`; the edge workers must run as the `cfm` user.
 - Keep `IGNORE_IPS` / `IGNORE_NETS` narrow: an ignored address skips the WAF and
-  every challenge. Never add a source whose target URL anyone can choose
+  every challenge. Keep `ALLOW` lists to your own addresses: they open every port.
+  To only spare an address automatic bans, use a `NOBAN` feed. Never add a source whose target URL anyone can choose
   (uptime checkers, webhooks) to a bypass.
 - The MySQL governor's `alter_user` action needs `CREATE USER`: grant it to
   `'cfm_governor'@'localhost'` only, and run the governor in `monitor` mode

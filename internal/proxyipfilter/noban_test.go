@@ -1,0 +1,73 @@
+package proxyipfilter
+
+import (
+	"fmt"
+	"net/netip"
+	"testing"
+)
+
+// A NOBAN feed names its addresses, and is neither an allow (it must not
+// cancel a block, a CHALLENGE list or open anything) nor a block source.
+func TestNoBanFeed(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	PrepareNoBanFeed("MYNOBAN", []string{"192.0.2.10", "198.51.100.0/24"}, []string{"2001:db8:1::/48", "2001:db8:2::7"}).Publish()
+
+	for ip, want := range map[string]string{
+		"192.0.2.10": "[feed:MYNOBAN]", "::ffff:192.0.2.10": "[feed:MYNOBAN]", "198.51.100.200": "[feed:MYNOBAN]",
+		"2001:db8:1:5::1": "[feed:MYNOBAN]", "2001:db8:2::7": "[feed:MYNOBAN]",
+		"192.0.2.11": "[]", "2001:db8:2::8": "[]", "x": "[]", "": "[]",
+	} {
+		if got := fmt.Sprint(NoBan(ip)); got != want {
+			t.Errorf("NoBan(%q) = %v, want %v", ip, got, want)
+		}
+	}
+	if a := Allows("192.0.2.10"); a != nil {
+		t.Errorf("a NOBAN feed is an allow source: %v", a)
+	}
+	if v := Check("192.0.2.10"); v.Listed() {
+		t.Errorf("a NOBAN feed is a block source: %+v", v)
+	}
+
+	// Another list still applies to it.
+	SetFeed("MYBLOCK", false, []string{"192.0.2.10"}, nil)
+	PrepareChallengeFeed("TOR", []string{"192.0.2.10"}, nil).Publish()
+	if v := Check("192.0.2.10"); !v.Enforce || len(v.Allows) != 0 {
+		t.Errorf("NOBAN cancelled a BLOCK feed: %+v", v)
+	}
+	if v := CheckChallenge("192.0.2.10"); !v.Enforce {
+		t.Errorf("NOBAN cancelled a CHALLENGE feed: %+v", v)
+	}
+	DropFeed("MYNOBAN")
+	if NoBan("192.0.2.10") != nil {
+		t.Error("a dropped feed still answers")
+	}
+}
+
+func TestNoBanOverlaps(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	if NoBanOverlaps(netip.MustParsePrefix("::/0")) || NoBanOverlaps(netip.Prefix{}) {
+		t.Fatal("an empty list overlaps")
+	}
+	PrepareNoBanFeed("N", []string{"192.0.2.10", "198.51.100.0/24"},
+		[]string{"2001:db8:1::/48", "2001:db8:2:3::7", "2001:db8:9:9:8000::/65"}).Publish()
+	for p, want := range map[string]bool{
+		"2001:db8:1:5::/64": true, // inside a listed net
+		"2001:db8:2:3::/64": true, // holds a listed host
+		"2001:db8:9:9::/64": true, // holds a listed net
+		"2001:db8:2:4::/64": false,
+		"2001:db8:0:0::/64": false,
+		"2001:db8:9:8::/64": false,
+		"2001:db8::/32":     true,
+		"192.0.2.0/24":      true,
+		"192.0.2.0/29":      false,
+		"198.51.100.128/25": true,
+		"198.51.101.0/24":   false,
+		"198.51.0.0/16":     true,
+	} {
+		if got := NoBanOverlaps(netip.MustParsePrefix(p)); got != want {
+			t.Errorf("NoBanOverlaps(%s) = %v, want %v", p, got, want)
+		}
+	}
+}

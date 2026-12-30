@@ -8,6 +8,7 @@ import (
 	"cfm/internal/firewall/nlcounters"
 	"cfm/internal/logging"
 	"cfm/internal/notify"
+	"cfm/internal/proxyipfilter"
 	"context"
 	"errors"
 	"fmt"
@@ -984,6 +985,8 @@ func (b *Backend) emitAutoBlockNotify(ip, fam, mode, reason string, ttlSeconds, 
 		Section:  "autoblock",
 		When:     time.Now(),
 		Severity: "warning",
+		// A NOBAN address trips this again and again, by design: stored, no mail.
+		Mute: mode == "ignored" && len(proxyipfilter.NoBan(ip)) > 0,
 		Extra: map[string]string{
 			"family": fam,
 			"mode":   mode, // "ttl" | "permanent"
@@ -1015,6 +1018,10 @@ func (b *Backend) shouldSkipAutoBlock(ip string) (bool, string) {
 	f := autoblock.ParseIPFam(ip)
 	if f == 0 {
 		return false, ""
+	}
+	// A NOBAN feed: in the daemon's memory, no set to read.
+	if l := proxyipfilter.NoBan(ip); len(l) > 0 {
+		return true, "never auto-banned (" + strings.Join(l, ",") + ")"
 	}
 
 	// manual + dyn allow/ignore first (fast paths)
